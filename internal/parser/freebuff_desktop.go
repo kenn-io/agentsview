@@ -225,9 +225,11 @@ type freebuffDesktopThreadRow struct {
 	projectHint string
 	// sourcePath is the virtual "<store>#<thread>" identity recorded on the
 	// session, so sibling threads in one store keep distinct source identities.
-	sourcePath  string
-	fileSize    int64
-	fileMtimeNS int64
+	sourcePath string
+	// fileSize is the physical store's size. Every thread in one project
+	// shares it, so it is a container fact rather than a per-thread one and is
+	// recorded beside, never as, the thread's own mtime.
+	fileSize int64
 }
 
 const freebuffDesktopThreadSelect = `
@@ -467,7 +469,6 @@ func parseFreebuffDesktopSession(
 	thread.sourcePath = freebuffDesktopVirtualPath(dbPath, thread.id)
 	if info, err := os.Stat(dbPath); err == nil {
 		thread.fileSize = info.Size()
-		thread.fileMtimeNS = info.ModTime().UnixNano()
 	}
 	thread.projectHint = freebuffDesktopProjectHint(
 		ctx, thread.projectPath, thread.branch, dbPath,
@@ -1112,9 +1113,24 @@ func freebuffDesktopSession(
 		File: FileInfo{
 			Path:  row.sourcePath,
 			Size:  row.fileSize,
-			Mtime: row.fileMtimeNS,
+			Mtime: freebuffDesktopThreadMtimeNS(row, thread.lastMsgTS),
 		},
 	}
+}
+
+// freebuffDesktopThreadMtimeNS is the thread's own logical modification time:
+// the newest of the row's update stamp and its messages' timestamps, converted
+// from the store's millisecond epoch. It is deliberately not the physical
+// store's mtime. Every thread in a project shares one database file, so that
+// mtime says when SQLite last wrote, not when this thread last changed, and the
+// sync engine's DB-backed change detection compares a stored session's mtime
+// against the mtime its provider reports for the same thread. The two have to
+// be the same number, which is why the provider's session-meta query computes
+// this same expression.
+func freebuffDesktopThreadMtimeNS(
+	row freebuffDesktopThreadRow, lastMsgTS int64,
+) int64 {
+	return freebuffDesktopMtimeNS(max(row.updatedAt, lastMsgTS))
 }
 
 // freebuffDesktopSessionName prefers the thread's own title and falls back to

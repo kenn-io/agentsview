@@ -8069,10 +8069,10 @@ func (e *Engine) syncAllLocked(
 	// through the provider facade in the file-sync phase above, so no
 	// dedicated DB-backed sync pass is needed here.
 
-	// Sync Warp, Forge, Piebald, ZCode, Goose, and Crush sessions. These are
-	// provider-authoritative DB-backed providers: a shared SQLite DB hosts every
-	// session, so the provider facade enumerates sources and parses only the
-	// changed ones.
+	// Sync Warp, Forge, Piebald, ZCode, Goose, Crush, and Freebuff Desktop
+	// sessions. These are provider-authoritative DB-backed providers: a shared
+	// SQLite DB hosts every session, so the provider facade enumerates sources
+	// and parses only the changed ones.
 	if scope.includesAny(e.sources().agentDirs[parser.AgentWarp]) {
 		if e.syncProviderDBBackedAgent(
 			ctx, parser.AgentWarp, "warp",
@@ -8121,6 +8121,15 @@ func (e *Engine) syncAllLocked(
 	if scope.includesAny(e.sources().agentDirs[parser.AgentCrush]) {
 		if e.syncProviderDBBackedAgent(
 			ctx, parser.AgentCrush, "crush",
+			writeMode, verbose, scope, &stats, advanceDBProgress,
+		) {
+			stats.Aborted = true
+			return stats
+		}
+	}
+	if scope.includesAny(e.sources().agentDirs[parser.AgentFreebuffDesktop]) {
+		if e.syncProviderDBBackedAgent(
+			ctx, parser.AgentFreebuffDesktop, "freebuff desktop",
 			writeMode, verbose, scope, &stats, advanceDBProgress,
 		) {
 			stats.Aborted = true
@@ -9808,10 +9817,10 @@ func (e *Engine) providerDBBackedSourceFresh(ctx context.Context,
 }
 
 // syncProviderDBBackedAgent runs the full-sync phase for a provider-authoritative
-// DB-backed agent (Crush, Forge, Goose, Piebald, Warp, ZCode). It mirrors
-// syncOpenCodeFormatAgent:
-// only changed sessions are parsed (so the second sync of unchanged data is a
-// no-op), and the per-session write semantics match the legacy DB sync.
+// DB-backed agent (Crush, Forge, Freebuff Desktop, Goose, Piebald, Warp,
+// ZCode). It mirrors syncOpenCodeFormatAgent: only changed sessions are parsed
+// (so the second sync of unchanged data is a no-op), and the per-session write
+// semantics match the legacy DB sync.
 func (e *Engine) syncProviderDBBackedAgent(
 	ctx context.Context, agent parser.AgentType, label string,
 	writeMode syncWriteMode, verbose bool, scope *rootSyncScope,
@@ -14457,10 +14466,27 @@ func (e *Engine) providerSkipCacheEntryFreshInDB(ctx context.Context,
 	return matched, matched
 }
 
+// processFileUsesProvider reports whether a shared-database agent's sources are
+// streamed by the dedicated DB-backed sync phase rather than by the file phase.
+// Such an agent owns one SQLite container for many sessions, so its full-sync
+// enumeration happens once, in syncProviderDBBacked, with that pass's bulk
+// progress reporting and bulk write batching. Listing it here also stops
+// discoverProviderSources from building an archive-sized slice it would discard,
+// and stops a watcher event from forcing a parse the thread's own content
+// fingerprint gate already decides.
+//
+// Freebuff Desktop belongs here for the same reason as its peers: one store per
+// project holds many threads, and syncProviderDBBackedAgent now streams them.
+// Its presence here changes no watcher behavior: every one of its sources is a
+// virtual "<store>#<thread>" path, so providerChangedPathForceParse already
+// reached the same answer through the general provider-authoritative path. That
+// path relies on FingerprintHashRequiredForFreshness, which the agent declares
+// for the same reason Goose does.
 func processFileUsesProvider(agent parser.AgentType) bool {
 	switch agent {
 	case parser.AgentForge, parser.AgentGoose, parser.AgentPiebald,
-		parser.AgentWarp, parser.AgentZCode, parser.AgentCrush:
+		parser.AgentWarp, parser.AgentZCode, parser.AgentCrush,
+		parser.AgentFreebuffDesktop:
 		return true
 	default:
 		return false
@@ -14511,6 +14537,19 @@ func (e *Engine) shouldSkipProviderSource(ctx context.Context,
 	) >= db.CurrentDataVersion()
 }
 
+// providerSourceSupportsPersistedFreshness reports whether an agent's stored
+// source stat signature, its content hash, and its data version together prove
+// a source unchanged. False forces the content-hash freshness path.
+//
+// Freebuff Desktop is deliberately absent, and must stay absent. Its store
+// timestamps are epoch milliseconds and the desktop app rewrites a turn's parts
+// and metrics rows in place while the turn streams, so a same-size, same-mtime
+// rewrite is an ordinary event rather than an exotic one. Admitting it would
+// let a stat match short-circuit the content check and silently keep stale
+// usage: a turn whose counters fill in after its message row exists would never
+// be re-read, and its tokens and cost would stay frozen at the first parse. The
+// agent therefore stays on the content-hash freshness path, which is what its
+// provider already declares through FingerprintHashRequiredForFreshness.
 func providerSourceSupportsPersistedFreshness(agent parser.AgentType) bool {
 	switch agent {
 	case parser.AgentForge, parser.AgentGoose, parser.AgentWarp, parser.AgentZCode,

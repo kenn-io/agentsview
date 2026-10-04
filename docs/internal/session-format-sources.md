@@ -3770,11 +3770,17 @@ schemas keep their existing ordering behavior.
   out of reach. Rows are read inside one read transaction, and the content
   fingerprint covers the thread row, its messages, and its run state, because
   the store rewrites a turn's parts and metrics in place while it streams and a
-  millisecond stat cannot see it. Attachments become marker lines, never their
-  paths. Opaque gateway model pointers (`m-<digest>` and an encrypted `fbm1.`
-  blob) are never stored as model names; when every step of the thread's own
-  resolution chain dead-ends on one, the run state's `agentType` is recorded
-  instead, because a usage row without a model is stored but never reported.
+  millisecond stat cannot see it. Every thread in a project shares one database
+  file, so a session records the store's size but the thread's own logical
+  modification time (the newer of `threads.updated_at` and the thread's own
+  `messages.ts`), not the container's physical mtime; the sync engine's
+  DB-backed change detection compares a stored session's mtime against the
+  provider's fingerprint for the same thread, so the two must be one number.
+  Attachments become marker lines, never their paths. Opaque gateway model
+  pointers (`m-<digest>` and an encrypted `fbm1.` blob) are never stored as
+  model names; when every step of the thread's own resolution chain dead-ends on
+  one, the run state's `agentType` is recorded instead, because a usage row
+  without a model is stored but never reported.
 - **Session totals are parser-derived:** the store keeps counters per turn and
   no session aggregate, so the session's total output tokens and peak context
   tokens are summed in the parser from the usage events it emits

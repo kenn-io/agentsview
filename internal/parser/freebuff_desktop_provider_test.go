@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -325,6 +326,68 @@ func TestFreebuffDesktopProviderSyncSemanticsRequireTheContentHash(t *testing.T)
 	)
 	assert.Equal(t, CapabilityUnsupported, caps.Source.StoredSourceHints)
 	assert.Equal(t, CapabilitySupported, caps.Source.ExplicitDeletionOnly)
+}
+
+// TestFreebuffDesktopSessionMtimeMatchesTheProviderFingerprint pins the one
+// number the sync engine's DB-backed change detection compares. Every thread in
+// a project shares the store file, so the session must report the thread's own
+// logical time rather than the container's physical mtime: the provider reports
+// the former as the thread's fingerprint mtime, and a session row carrying the
+// latter would make every dedicated pass see every thread as changed.
+func TestFreebuffDesktopSessionMtimeMatchesTheProviderFingerprint(t *testing.T) {
+	root := newFreebuffDesktopTestRoot(t)
+	store := newFreebuffDesktopTestStore(t, root, "demo")
+	store.write(t, freebuffDesktopTestThread{
+		ID: "thread-mtime", Title: "Mtime", Model: "z-ai/glm-5.3-flash",
+		CreatedAt: freebuffDesktopTestTS, UpdatedAt: freebuffDesktopTestTS + 500,
+		Outcome: "completed",
+		Messages: []freebuffDesktopTestMessage{{
+			Role:  "assistant",
+			Parts: freebuffDesktopTestParts(`{"kind":"text","text":"a"}`),
+			Metrics: freebuffDesktopTestMetrics(
+				20, 15, 5, "0", false,
+			),
+			TS: freebuffDesktopTestTS + 250,
+		}},
+	})
+
+	session, _ := store.parse(t, "thread-mtime")
+
+	fingerprint, found, err := providerFingerprintForTestStore(
+		t, store.dbPath, "thread-mtime",
+	)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, fingerprint, session.File.Mtime,
+		"the session and the provider must report the same thread mtime")
+	assert.Equal(t,
+		freebuffDesktopTestTS+500, fingerprint/int64(time.Millisecond),
+		"the newest of the thread's update stamp and its message timestamps",
+	)
+}
+
+// providerFingerprintForTestStore is the provider's own fingerprint for one
+// thread, read the way discovery reads it.
+func providerFingerprintForTestStore(
+	t *testing.T, dbPath, threadID string,
+) (int64, bool, error) {
+	t.Helper()
+	provider := newFreebuffDesktopProviderFactory(AgentDef{
+		Type: AgentFreebuffDesktop, IDPrefix: "freebuff-desktop:",
+	}).NewProvider(ProviderConfig{Roots: []string{filepath.Dir(dbPath)}})
+	sources, err := provider.Discover(t.Context())
+	require.NoError(t, err)
+	for _, source := range sources {
+		if source.Opaque.(dbBackedSource).SessionID != threadID {
+			continue
+		}
+		fingerprint, err := provider.Fingerprint(t.Context(), source)
+		if err != nil {
+			return 0, false, err
+		}
+		return fingerprint.MTimeNS, true, nil
+	}
+	return 0, false, nil
 }
 
 func freebuffDesktopSessionIDs(t *testing.T, dbPath string) []string {
