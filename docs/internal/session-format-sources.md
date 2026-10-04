@@ -3775,6 +3775,18 @@ schemas keep their existing ordering behavior.
   blob) are never stored as model names; when every step of the thread's own
   resolution chain dead-ends on one, the run state's `agentType` is recorded
   instead, because a usage row without a model is stored but never reported.
+- **Session totals are parser-derived:** the store keeps counters per turn and
+  no session aggregate, so the session's total output tokens and peak context
+  tokens are summed in the parser from the usage events it emits
+  (`UsageEventTokenAggregate` in `buildFreebuffDesktopResult`). They must stay
+  there. The sync layer's own event-derived reconciliation
+  (`ingest.UsageEventTokenTotalsContext`, mirrored for batch writes in
+  `db.sanitizeSessionBatchWriteContext`) treats events whose `Source` is
+  `session` as authoritative session summaries and excludes them, and every
+  event this provider emits carries that `Source`. Moving the rollup
+  downstream instead of leaving it in the parser would therefore store zeros
+  for every thread, so a refactor that does so changes what usage reports even
+  though the events themselves are unchanged.
 
 ## Evener (`evener`)
 

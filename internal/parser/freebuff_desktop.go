@@ -594,10 +594,16 @@ func buildFreebuffDesktopResult(
 	// context.usedTokens is occupancy, not billing. Each event's input,
 	// cache-creation, and cache-read counters recompose the store's
 	// inputTokens + cacheCreationInputTokens, so the same rollup yields both the
-	// per-turn prompt and its maximum. This has to happen here because the sync
-	// layer's own event-derived reconciliation skips Source == "session"
-	// events, which is every event this parser emits. A thread with no
-	// attributable usage claims neither total.
+	// per-turn prompt and its maximum.
+	//
+	// The rollup has to live here, in the parser. The sync layer reconciles
+	// session totals from its own event-derived total
+	// (ingest.UsageEventTokenTotalsContext, mirrored for batch writes in
+	// db.sanitizeSessionBatchWriteContext), and both skip events whose Source is
+	// "session" as authoritative session summaries. Every event this provider
+	// emits carries that Source, so moving the derivation downstream would leave
+	// both totals zero. A thread with no attributable usage claims neither
+	// total.
 	totalOut, hasOut, peak, hasPeak := UsageEventTokenAggregate(events)
 	if hasOut {
 		session.TotalOutputTokens = totalOut

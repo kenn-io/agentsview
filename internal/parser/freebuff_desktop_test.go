@@ -1260,6 +1260,113 @@ var freebuffDesktopTestObservedToolNames = map[string]string{
 	"write_todos":           "Tool",
 }
 
+// TestFreebuffDesktopSessionTotalsAreTheEventAggregate pins the session totals
+// to the rollup of the very events the parser emits. Nothing downstream can
+// reconstruct them: the sync layer's event-derived reconciliation treats
+// events whose Source is "session" as authoritative summaries and skips them,
+// and every event this provider emits carries that Source. A refactor that
+// stops deriving the totals here would therefore store zeros, which only this
+// comparison can catch.
+func TestFreebuffDesktopSessionTotalsAreTheEventAggregate(t *testing.T) {
+	root := newFreebuffDesktopTestRoot(t)
+	store := newFreebuffDesktopTestStore(t, root, "demo")
+	store.write(t, freebuffDesktopTestThread{
+		ID: "thread-aggregate", Title: "Aggregate",
+		Model: "z-ai/glm-5.3-flash", CreatedAt: freebuffDesktopTestTS,
+		Outcome: "completed",
+		Messages: []freebuffDesktopTestMessage{
+			{
+				Role:  "assistant",
+				Parts: freebuffDesktopTestParts(`{"kind":"text","text":"first"}`),
+				Metrics: fmt.Sprintf(
+					`{"context":{"usedTokens":%d,"windowTokens":1000000},`+
+						`"usage":{"inputTokens":9000,"cachedInputTokens":7000,`+
+						`"cacheCreationInputTokens":500,"outputTokens":120},`+
+						`"costUsd":0,"usageIncomplete":0}`,
+					freebuffDesktopTestOccupancy,
+				),
+				TS: freebuffDesktopTestTS,
+			},
+			{
+				Role:  "assistant",
+				Parts: freebuffDesktopTestParts(`{"kind":"text","text":"second"}`),
+				Metrics: fmt.Sprintf(
+					`{"context":{"usedTokens":%d,"windowTokens":1000000},`+
+						`"usage":{"inputTokens":2000,"cachedInputTokens":0,`+
+						`"cacheCreationInputTokens":0,"outputTokens":30},`+
+						`"costUsd":0,"usageIncomplete":0}`,
+					freebuffDesktopTestOccupancy,
+				),
+				TS: freebuffDesktopTestTS + 1,
+			},
+			{
+				// Counters the app could not attribute: they reach neither
+				// total, so the aggregate below stays the two emitted events.
+				Role:  "assistant",
+				Parts: freebuffDesktopTestParts(`{"kind":"text","text":"third"}`),
+				Metrics: freebuffDesktopTestMetrics(
+					700_000, 690_000, 999, "0", true,
+				),
+				TS: freebuffDesktopTestTS + 2,
+			},
+		},
+	})
+
+	session, _ := store.parse(t, "thread-aggregate")
+
+	require.Len(t, session.UsageEvents, 2)
+	totalOut, hasOut, peak, hasPeak := UsageEventTokenAggregate(
+		session.UsageEvents,
+	)
+	assert.Equal(t, hasOut, session.HasTotalOutputTokens)
+	assert.Equal(t, totalOut, session.TotalOutputTokens)
+	assert.Equal(t, hasPeak, session.HasPeakContextTokens)
+	assert.Equal(t, peak, session.PeakContextTokens)
+	// The unattributable turn's counters are absent from both rollups, so the
+	// comparison above cannot pass by counting the whole thread.
+	assert.Equal(t, 120+30, session.TotalOutputTokens)
+	// The first turn's prompt: 9,000 input of which 7,000 is cached, so the
+	// billable input is 2,000, plus the 7,000 read from cache and the 500
+	// written to it. The second turn's 2,000 prompt is smaller.
+	assert.Equal(t, 9_000-7_000+7_000+500, session.PeakContextTokens)
+}
+
+// TestFreebuffDesktopSessionTotalsAreAbsentWithoutEmittedEvents is the other
+// half of the pin: a thread with no attributable turn must claim neither total,
+// so the aggregate comparison above cannot pass on a zero-and-absent pair.
+func TestFreebuffDesktopSessionTotalsAreAbsentWithoutEmittedEvents(t *testing.T) {
+	root := newFreebuffDesktopTestRoot(t)
+	store := newFreebuffDesktopTestStore(t, root, "demo")
+	store.write(t, freebuffDesktopTestThread{
+		ID: "thread-no-events", Title: "No events",
+		Model: "z-ai/glm-5.3-flash", CreatedAt: freebuffDesktopTestTS,
+		Outcome: "completed",
+		Messages: []freebuffDesktopTestMessage{{
+			Role:  "assistant",
+			Parts: freebuffDesktopTestParts(`{"kind":"text","text":"a"}`),
+			Metrics: freebuffDesktopTestMetrics(
+				900_000, 890_000, 500, "0", true,
+			),
+			TS: freebuffDesktopTestTS,
+		}},
+	})
+
+	session, _ := store.parse(t, "thread-no-events")
+
+	require.Empty(t, session.UsageEvents)
+	totalOut, hasOut, peak, hasPeak := UsageEventTokenAggregate(
+		session.UsageEvents,
+	)
+	assert.False(t, hasOut)
+	assert.False(t, hasPeak)
+	assert.Zero(t, totalOut)
+	assert.Zero(t, peak)
+	assert.Equal(t, hasOut, session.HasTotalOutputTokens)
+	assert.Zero(t, session.TotalOutputTokens)
+	assert.Equal(t, hasPeak, session.HasPeakContextTokens)
+	assert.Zero(t, session.PeakContextTokens)
+}
+
 func TestFreebuffDesktopObservedToolNamesMapToCategories(t *testing.T) {
 	for name, want := range freebuffDesktopTestObservedToolNames {
 		assert.Equalf(t, want, NormalizeToolCategory(name), "tool %q", name)
