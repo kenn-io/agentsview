@@ -131,8 +131,10 @@ func newFreebuffDesktopTestStore(
 
 // freebuffDesktopTestOccupancy is the context-occupancy number every synthetic
 // metrics block carries. It is deliberately unlike any prompt in these
-// fixtures, so a test can prove occupancy never reaches a token total.
-const freebuffDesktopTestOccupancy = int64(64_799)
+// fixtures, so a test can prove occupancy never reaches a token total. It is
+// untyped so it compares against an int token count rather than passing on a
+// type mismatch alone.
+const freebuffDesktopTestOccupancy = 64_799
 
 // freebuffDesktopTestMetrics builds a real assistant metrics block:
 // inputTokens inclusive of the cached prefix, a separate output count, and the
