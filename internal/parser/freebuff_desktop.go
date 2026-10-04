@@ -697,12 +697,14 @@ func freebuffDesktopToolResultContent(content []jsontext.Value) string {
 // inference model, then the agent template's model for the run state's own
 // agentType.
 //
-// Every step is guarded, because the store writes two opaque gateway shapes in
-// each of them: a ten-hex-digit "m-..." digest alias and an "fbm1." prefix
-// followed by an encrypted blob. Neither names a model this archive can price or
-// display, so an opaque value is never returned, at any step. That guard is why
-// this chain does not simply call codebuffTurnModel: that helper returns its
-// BYOK and template values unchecked.
+// The last three steps are the shared run-state reads codebuffTurnModel uses
+// for the CLI, so the rule itself is written once. What differs is this chain's
+// two extra inputs and its guard: the thread's model column has no CLI
+// equivalent, and every resolved value is checked because the store writes two
+// opaque gateway shapes in each of them — a ten-hex-digit "m-..." digest alias
+// and an "fbm1." prefix followed by an encrypted blob. Neither names a model
+// this archive can price or display, so an opaque value is never returned, at
+// any step, and each value is also whitespace-normalized on the way out.
 //
 // The last resort is the agent type itself, an agent template id such as
 // "freebuff-desktop-thread-local-v3", which is also where the CLI parser's
@@ -714,51 +716,45 @@ func freebuffDesktopToolResultContent(content []jsontext.Value) string {
 func freebuffDesktopModel(
 	thread freebuffDesktopThreadRow, harness *freebuffDesktopHarnessState,
 ) string {
-	agentType := freebuffDesktopAgentType(harness)
+	state := freebuffDesktopModelState(harness)
+	agentType := codebuffRunStateAgentType(state)
 	if model := freebuffDesktopModelName(
 		strings.TrimSpace(thread.model),
 	); model != "" {
 		return model
 	}
-	if harness != nil && harness.Inference != nil &&
-		harness.Inference.Source == "byok" {
-		if model := freebuffDesktopModelName(
-			strings.TrimSpace(harness.Inference.Model),
-		); model != "" {
-			return model
-		}
+	if model := freebuffDesktopModelName(
+		strings.TrimSpace(codebuffByokModel(state)),
+	); model != "" {
+		return model
 	}
 	if model := freebuffDesktopModelName(
-		freebuffDesktopTemplateModel(harness, agentType),
+		codebuffTemplateModel(state),
 	); model != "" {
 		return model
 	}
 	return agentType
 }
 
-// freebuffDesktopAgentType reads the run state's agent type, which is both the
-// key into the template catalog and the id recorded when no model name
-// resolves.
-func freebuffDesktopAgentType(harness *freebuffDesktopHarnessState) string {
-	if harness == nil || harness.SessionState == nil ||
-		harness.SessionState.MainAgentState == nil {
-		return ""
+// freebuffDesktopModelState normalizes a thread's run state into the shared
+// model-resolution view. The store vendors the same run-state shape the CLI
+// writes, so the fileContext member is already the CLI's wire type; only the
+// agent type needs this chain's normalization, because it doubles as a reported
+// model id here.
+func freebuffDesktopModelState(
+	harness *freebuffDesktopHarnessState,
+) codebuffModelState {
+	if harness == nil {
+		return codebuffModelState{}
 	}
-	return strings.TrimSpace(harness.SessionState.MainAgentState.AgentType)
-}
-
-// freebuffDesktopTemplateModel reads the agent template's own model for
-// agentType. The catalog is the run state's fileContext member the CLI parser
-// reads, so the shared wire struct is reused rather than restated; a missing
-// entry is a map miss and yields the zero template.
-func freebuffDesktopTemplateModel(
-	harness *freebuffDesktopHarnessState, agentType string,
-) string {
-	if agentType == "" || harness == nil || harness.SessionState == nil ||
-		harness.SessionState.FileContext == nil {
-		return ""
+	state := codebuffModelState{inference: harness.Inference}
+	if ss := harness.SessionState; ss != nil {
+		state.fileContext = ss.FileContext
+		if ss.MainAgentState != nil {
+			state.agentType = strings.TrimSpace(ss.MainAgentState.AgentType)
+		}
 	}
-	return harness.SessionState.FileContext.AgentTemplates[agentType].Model
+	return state
 }
 
 // freebuffDesktopModelName drops a resolved value that is still a gateway

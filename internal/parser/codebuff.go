@@ -529,6 +529,68 @@ func readCodebuffChatMeta(path string) codebuffChatMeta {
 	}
 }
 
+// codebuffModelState is the part of a run state that model resolution reads,
+// normalized from either on-disk shape. The CLI writes a run state as its own
+// JSON file or embeds it in a message; the desktop app writes the same shape
+// into a thread's harness_state column, adding messageHistory to the main agent
+// state. Their precedence rule is therefore written once, here, over three
+// small reads, instead of being restated per chain where the two copies can
+// drift apart unnoticed.
+type codebuffModelState struct {
+	// inference is the run state's inference member, nil when absent.
+	inference *codebuffWireInference
+	// agentType is the run state's own agent type, empty when absent. It is
+	// both the key into the template catalog and the id recorded when no
+	// model name resolves.
+	agentType string
+	// fileContext is the run state's fileContext, nil when absent. It carries
+	// the agent template catalog.
+	fileContext *codebuffWireFileContext
+}
+
+// codebuffWireModelState normalizes a CLI run state. A nil run state yields the
+// zero state, so every read below reports nothing rather than failing.
+func codebuffWireModelState(rs *codebuffWireRunState) codebuffModelState {
+	if rs == nil {
+		return codebuffModelState{}
+	}
+	state := codebuffModelState{inference: rs.Inference}
+	if ss := rs.SessionState; ss != nil {
+		state.fileContext = ss.FileContext
+		if ss.MainAgentState != nil {
+			state.agentType = ss.MainAgentState.AgentType
+		}
+	}
+	return state
+}
+
+// codebuffByokModel reports the model a bring-your-own-key connection names. It
+// is empty for every other inference source and for an empty model, so a hosted
+// run falls through to the agent template catalog. The value is returned as
+// recorded; a chain that normalizes whitespace applies that itself.
+func codebuffByokModel(state codebuffModelState) string {
+	if state.inference == nil || state.inference.Source != "byok" {
+		return ""
+	}
+	return state.inference.Model
+}
+
+// codebuffRunStateAgentType reports the run state's own agent type, empty when
+// the run state recorded no main agent state.
+func codebuffRunStateAgentType(state codebuffModelState) string {
+	return state.agentType
+}
+
+// codebuffTemplateModel reports the agent template catalog's model for the run
+// state's own agent type. It is empty when the run state recorded no agent type,
+// no fileContext, or no catalog entry for that type.
+func codebuffTemplateModel(state codebuffModelState) string {
+	if state.agentType == "" || state.fileContext == nil {
+		return ""
+	}
+	return state.fileContext.AgentTemplates[state.agentType].Model
+}
+
 // codebuffTurnModel resolves the model a billed turn ran. Each run state is
 // checked in turn (the message's metadata.runState, then run-state.json) for
 // a BYOK inference.model, then agentTemplates[agentType].model. When neither
@@ -539,18 +601,16 @@ func codebuffTurnModel(runStates ...*codebuffWireRunState) string {
 		if rs == nil {
 			continue
 		}
-		if inf := rs.Inference; inf != nil && inf.Source == "byok" && inf.Model != "" {
-			return inf.Model
+		state := codebuffWireModelState(rs)
+		if model := codebuffByokModel(state); model != "" {
+			return model
 		}
-		ss := rs.SessionState
-		if ss == nil || ss.MainAgentState == nil || ss.MainAgentState.AgentType == "" {
+		agentType := codebuffRunStateAgentType(state)
+		if agentType == "" {
 			continue
 		}
-		agentType := ss.MainAgentState.AgentType
-		if ss.FileContext != nil {
-			if model := ss.FileContext.AgentTemplates[agentType].Model; model != "" {
-				return model
-			}
+		if model := codebuffTemplateModel(state); model != "" {
+			return model
 		}
 		if fallback == "" {
 			fallback = agentType

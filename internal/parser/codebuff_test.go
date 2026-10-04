@@ -1477,6 +1477,70 @@ func TestParseCodebuffSessionTurnModelResolution(t *testing.T) {
 	}
 }
 
+// TestCodebuffAndFreebuffDesktopModelResolutionAgree pins the two chains to
+// one rule. They share the run-state reads that decide a model, so a run state
+// both surfaces can decode has to produce the same answer from both. A future
+// edit to one chain and not the other fails here rather than silently changing
+// what one agent reports.
+//
+// The thread row carries no model column value, which leaves the shared steps
+// as the only ones left: the CLI format has no such column.
+func TestCodebuffAndFreebuffDesktopModelResolutionAgree(t *testing.T) {
+	const template = `{"model":"z-ai/glm-5.3-flash"}`
+	tests := []struct {
+		name     string
+		runState string
+		want     string
+	}{
+		{
+			name: "the template catalog names a real model",
+			runState: `{"sessionState":{"mainAgentState":` +
+				`{"agentType":"freebuff-desktop-thread-local-v3"},"fileContext":` +
+				`{"agentTemplates":{"freebuff-desktop-thread-local-v3":` +
+				template + `}}}}`,
+			want: "z-ai/glm-5.3-flash",
+		},
+		{
+			name: "a byok connection outranks the template catalog",
+			runState: `{"inference":{"source":"byok",` +
+				`"model":"anthropic/claude-sonnet-4-5"},"sessionState":` +
+				`{"mainAgentState":{"agentType":"agent-a"},"fileContext":` +
+				`{"agentTemplates":{"agent-a":` + template + `}}}}`,
+			want: "anthropic/claude-sonnet-4-5",
+		},
+		{
+			name: "an unlisted template falls back to the agent type",
+			runState: `{"sessionState":{"mainAgentState":` +
+				`{"agentType":"freebuff-desktop-thread-local-v3"},"fileContext":` +
+				`{"agentTemplates":{"other-agent":` + template + `}}}}`,
+			want: "freebuff-desktop-thread-local-v3",
+		},
+		{
+			name: "a hosted run with no template falls back to the agent type",
+			runState: `{"inference":{"source":"codebuff","model":"ignored"},` +
+				`"sessionState":{"mainAgentState":` +
+				`{"agentType":"freebuff-desktop-thread-local-v3"}}}`,
+			want: "freebuff-desktop-thread-local-v3",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var wire codebuffWireRunState
+			require.NoError(t, json.Unmarshal([]byte(tc.runState), &wire))
+			harness := decodeFreebuffDesktopHarnessState(tc.runState)
+			require.NotNil(t, harness,
+				"the desktop chain must decode the same run state")
+
+			cli := codebuffTurnModel(&wire)
+			assert.Equal(t, tc.want, cli)
+			assert.Equal(t, cli,
+				freebuffDesktopModel(freebuffDesktopThreadRow{}, harness),
+				"both chains must resolve one run state the same way",
+			)
+		})
+	}
+}
+
 func TestParseCodebuffSession_PlanBlock(t *testing.T) {
 	chatMessages := `[
 		{
