@@ -660,6 +660,9 @@ func TestFreebuffDesktopIncompleteUsageEmitsNothing(t *testing.T) {
 	assert.False(t, session.HasPeakContextTokens,
 		"an unattributable turn contributes no prompt, so no peak is claimed")
 	assert.Zero(t, session.PeakContextTokens)
+	assert.False(t, session.HasTotalOutputTokens,
+		"an unattributable turn contributes no output, so no total is claimed")
+	assert.Zero(t, session.TotalOutputTokens)
 }
 
 // TestFreebuffDesktopPeakContextIsTheLargestBilledPrompt pins the peak to the
@@ -763,6 +766,74 @@ func TestFreebuffDesktopNoPeakWithoutAttributableUsage(t *testing.T) {
 	assert.False(t, session.HasPeakContextTokens)
 	assert.Zero(t, session.PeakContextTokens,
 		"occupancy alone is never a billed prompt")
+	assert.False(t, session.HasTotalOutputTokens,
+		"no attributable turn means no session output total is claimed")
+	assert.Zero(t, session.TotalOutputTokens)
+}
+
+// TestFreebuffDesktopSessionOutputTokensAreThePerTurnSum pins the session-level
+// output total to the turns the app could attribute. The store keeps counters
+// per turn and no session total of its own, so the parser rolls the turn counts
+// up itself. A turn the app could not attribute must not be added, and the
+// peak prompt must still be the largest billed one.
+func TestFreebuffDesktopSessionOutputTokensAreThePerTurnSum(t *testing.T) {
+	root := newFreebuffDesktopTestRoot(t)
+	store := newFreebuffDesktopTestStore(t, root, "demo")
+	store.write(t, freebuffDesktopTestThread{
+		ID: "thread-output-total", Title: "Output total",
+		Model:     "z-ai/glm-5.3-flash",
+		CreatedAt: freebuffDesktopTestTS, Outcome: "completed",
+		Messages: []freebuffDesktopTestMessage{
+			{
+				Role:  "assistant",
+				Parts: freebuffDesktopTestParts(`{"kind":"text","text":"first"}`),
+				Metrics: freebuffDesktopTestMetrics(
+					1_842_018, 1_718_912, 65_241, "0", false,
+				),
+				TS: freebuffDesktopTestTS,
+			},
+			{
+				Role:  "assistant",
+				Parts: freebuffDesktopTestParts(`{"kind":"text","text":"second"}`),
+				Metrics: fmt.Sprintf(
+					`{"context":{"usedTokens":%d,"windowTokens":1000000},`+
+						`"usage":{"inputTokens":4000,"cachedInputTokens":900,`+
+						`"cacheCreationInputTokens":1000,"outputTokens":30},`+
+						`"costUsd":0,"usageIncomplete":0}`,
+					freebuffDesktopTestOccupancy,
+				),
+				TS: freebuffDesktopTestTS + 1,
+			},
+			{
+				// Counters the app could not attribute: they reach neither the
+				// session total nor the peak.
+				Role:  "assistant",
+				Parts: freebuffDesktopTestParts(`{"kind":"text","text":"third"}`),
+				Metrics: freebuffDesktopTestMetrics(
+					900_000, 800_000, 40, "0", true,
+				),
+				TS: freebuffDesktopTestTS + 2,
+			},
+		},
+	})
+
+	session, _ := store.parse(t, "thread-output-total")
+
+	require.Len(t, session.UsageEvents, 2)
+	assert.True(t, session.HasTotalOutputTokens)
+	assert.Equal(t, 65_241+30, session.TotalOutputTokens,
+		"the session total is the sum of the attributable turns")
+	assert.NotEqual(t, 65_241+30+40, session.TotalOutputTokens,
+		"a turn the app could not attribute contributes nothing")
+
+	// Adding the session total leaves peak context exactly as the turn
+	// counters alone make it: the first turn's 1,842,018-token prompt, which
+	// is larger than the second turn's 4,000 input plus 1,000 written to
+	// cache, and never the occupancy or the unattributable turn's 900,000.
+	assert.True(t, session.HasPeakContextTokens)
+	assert.Equal(t, 1_842_018, session.PeakContextTokens)
+	assert.NotEqual(t, freebuffDesktopTestOccupancy, session.PeakContextTokens)
+	assert.NotEqual(t, 900_000, session.PeakContextTokens)
 }
 
 func TestFreebuffDesktopModelResolution(t *testing.T) {

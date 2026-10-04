@@ -585,17 +585,25 @@ func buildFreebuffDesktopResult(
 		}
 	}
 
-	session := freebuffDesktopSession(thread, model, machine)
+	session := freebuffDesktopSession(thread, machine)
 	events := freebuffDesktopUsageEvents(session.ID, thread)
-	// Peak context is the largest prompt the thread sent, taken from the request
-	// counters rather than from the store's context block: context.usedTokens
-	// is occupancy, not billing. Each event's input, cache-creation, and
-	// cache-read counters recompose the store's inputTokens +
-	// cacheCreationInputTokens, so the shared event rollup yields both the
+	// The store holds no session-level token counters of its own, so the two
+	// session totals are rolled up from the per-turn events this parser already
+	// emitted. Peak context is the largest prompt the thread sent, taken from
+	// the request counters rather than from the store's context block:
+	// context.usedTokens is occupancy, not billing. Each event's input,
+	// cache-creation, and cache-read counters recompose the store's
+	// inputTokens + cacheCreationInputTokens, so the same rollup yields both the
 	// per-turn prompt and its maximum. This has to happen here because the sync
-	// layer's own event-derived reconciliation skips Source == "session" events,
-	// which is every event this parser emits.
-	if _, _, peak, hasPeak := UsageEventTokenAggregate(events); hasPeak {
+	// layer's own event-derived reconciliation skips Source == "session"
+	// events, which is every event this parser emits. A thread with no
+	// attributable usage claims neither total.
+	totalOut, hasOut, peak, hasPeak := UsageEventTokenAggregate(events)
+	if hasOut {
+		session.TotalOutputTokens = totalOut
+		session.HasTotalOutputTokens = true
+	}
+	if hasPeak {
 		session.PeakContextTokens = peak
 		session.HasPeakContextTokens = true
 	}
@@ -1065,7 +1073,7 @@ func freebuffDesktopCost(raw jsontext.Value) *money.Money {
 // timestamp, so a turn that finished after the row was stamped still ends at
 // the right moment.
 func freebuffDesktopSession(
-	thread *freebuffDesktopThread, model, machine string,
+	thread *freebuffDesktopThread, machine string,
 ) ParsedSession {
 	row := thread.row
 	sessionID := string(AgentFreebuffDesktop) + ":" + row.id
