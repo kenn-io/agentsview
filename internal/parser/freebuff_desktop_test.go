@@ -1,0 +1,1030 @@
+package parser
+
+import (
+	"database/sql"
+	"encoding/json/jsontext"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	_ "github.com/mattn/go-sqlite3"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/agentsview/internal/money"
+)
+
+// freebuffDesktopTestSchema mirrors the columns the parser reads from a real
+// project store. Producer columns the parser does not read are left out on
+// purpose: it must not depend on them.
+const freebuffDesktopTestSchema = `
+	CREATE TABLE projects (
+		id TEXT PRIMARY KEY,
+		root_path TEXT NOT NULL,
+		default_branch TEXT NOT NULL DEFAULT 'main',
+		created_at INTEGER NOT NULL
+	);
+	CREATE TABLE threads (
+		id TEXT PRIMARY KEY,
+		project_id TEXT NOT NULL,
+		project_path TEXT NOT NULL,
+		title TEXT NOT NULL DEFAULT 'New thread',
+		status TEXT NOT NULL DEFAULT 'open',
+		harness_id TEXT,
+		model TEXT,
+		branch TEXT,
+		last_prompt_at INTEGER,
+		last_turn_finished_at INTEGER,
+		last_turn_outcome TEXT,
+		created_at INTEGER NOT NULL,
+		updated_at INTEGER NOT NULL,
+		harness_state TEXT
+	);
+	CREATE TABLE messages (
+		seq INTEGER PRIMARY KEY AUTOINCREMENT,
+		thread_id TEXT NOT NULL,
+		request_id TEXT,
+		input_id TEXT,
+		role TEXT NOT NULL,
+		parts_json TEXT NOT NULL DEFAULT '[]',
+		attachments_json TEXT NOT NULL DEFAULT '[]',
+		metrics_json TEXT NOT NULL DEFAULT '{}',
+		ts INTEGER NOT NULL
+	);
+	CREATE INDEX idx_messages_thread ON messages (thread_id, seq);
+`
+
+// freebuffDesktopTestTS is a 2026-era epoch-millisecond value. Reading it as
+// seconds would land in the year 57000, which is how the unit is asserted.
+const freebuffDesktopTestTS = int64(1_789_093_626_487)
+
+// freebuffDesktopTestStore is one synthetic project store beneath a projects
+// root. Building it from Go structs keeps every test down to its own fixtures
+// plus its own assertions.
+type freebuffDesktopTestStore struct {
+	projectsRoot string
+	projectDir   string
+	dbPath       string
+	db           *sql.DB
+}
+
+type freebuffDesktopTestThread struct {
+	ID               string
+	Title            string
+	Status           string
+	Model            string
+	Branch           string
+	Outcome          string
+	HarnessState     string
+	LastTurnFinished int64
+	CreatedAt        int64
+	UpdatedAt        int64
+	RootPath         string
+	Messages         []freebuffDesktopTestMessage
+}
+
+type freebuffDesktopTestMessage struct {
+	Role        string
+	Parts       string
+	Attachments string
+	Metrics     string
+	TS          int64
+}
+
+// newFreebuffDesktopTestRoot creates a projects root that holds no store.
+func newFreebuffDesktopTestRoot(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(root, 0o755))
+	return root
+}
+
+// newFreebuffDesktopTestStore creates <root>/<slug>/desktop-v2.db. An empty
+// slug puts the store directly in the root, the shape a user gets by pointing
+// the env var at one project directory.
+func newFreebuffDesktopTestStore(
+	t *testing.T, projectsRoot, slug string,
+) *freebuffDesktopTestStore {
+	t.Helper()
+	store := &freebuffDesktopTestStore{projectsRoot: projectsRoot}
+	store.projectDir = projectsRoot
+	if slug != "" {
+		store.projectDir = filepath.Join(projectsRoot, slug)
+	}
+	require.NoError(t, os.MkdirAll(store.projectDir, 0o755))
+	store.dbPath = filepath.Join(store.projectDir, FreebuffDesktopDBName)
+	db, err := sql.Open("sqlite3", store.dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	store.db = db
+	_, err = db.ExecContext(t.Context(), freebuffDesktopTestSchema)
+	require.NoError(t, err)
+	return store
+}
+
+// freebuffDesktopTestMetrics builds a real assistant metrics block:
+// inputTokens inclusive of the cached prefix, a separate output count, and the
+// context-occupancy block the store also writes.
+func freebuffDesktopTestMetrics(
+	input, cached, output int64, cost string, incomplete bool,
+) string {
+	costField := `"costUsd":0`
+	if cost != "" {
+		costField = `"costUsd":` + cost
+	}
+	incompleteField := `"usageIncomplete":0`
+	if incomplete {
+		incompleteField = `"usageIncomplete":1`
+	}
+	return fmt.Sprintf(
+		`{"context":{"usedTokens":64799,"compactionThresholdTokens":400000,`+
+			`"windowTokens":1000000},"compactions":[],`+
+			`"usage":{"inputTokens":%d,"cachedInputTokens":%d,`+
+			`"outputTokens":%d,"reasoningOutputTokens":11,`+
+			`"totalTokens":%d},%s,%s}`,
+		input, cached, output, input+output, costField, incompleteField,
+	)
+}
+
+// freebuffDesktopTestRunState builds a harness_state blob whose messageHistory
+// carries one tool result per supplied toolCallId.
+func freebuffDesktopTestRunState(
+	agentType, model string, results map[string]string,
+) string {
+	entries := make([]string, 0, len(results))
+	for _, id := range slices.Sorted(maps.Keys(results)) {
+		entries = append(entries, fmt.Sprintf(
+			`{"role":"tool","toolName":"read_files","toolCallId":%s,`+
+				`"content":[{"type":"json","value":%s}]}`,
+			strconv.Quote(id), results[id],
+		))
+	}
+	return fmt.Sprintf(
+		`{"traceSessionId":"trace-1","sessionState":{"mainAgentState":`+
+			`{"agentType":%s,"creditsUsed":3,"messageHistory":[%s]},`+
+			`"fileContext":{"cwd":"/workspace/demo","agentTemplates":{%s:`+
+			`{"model":%s}}}}}`,
+		strconv.Quote(agentType), strings.Join(entries, ","),
+		strconv.Quote(agentType), strconv.Quote(model),
+	)
+}
+
+// write fills the store from the thread fixtures.
+func (s *freebuffDesktopTestStore) write(
+	t *testing.T, threads ...freebuffDesktopTestThread,
+) *freebuffDesktopTestStore {
+	t.Helper()
+	for _, thread := range threads {
+		rootPath := thread.RootPath
+		if rootPath == "" {
+			rootPath = "/workspace/demo"
+		}
+		_, err := s.db.ExecContext(t.Context(), `
+			INSERT OR REPLACE INTO projects (id, root_path, created_at)
+			VALUES ('project-1', ?, ?)
+		`, rootPath, thread.CreatedAt)
+		require.NoError(t, err)
+		_, err = s.db.ExecContext(t.Context(), `
+			INSERT OR REPLACE INTO threads (
+				id, project_id, project_path, title, status, model, branch,
+				last_turn_finished_at, last_turn_outcome, created_at,
+				updated_at, harness_state
+			) VALUES (?, 'project-1', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, thread.ID, rootPath, thread.Title, thread.Status, thread.Model,
+			thread.Branch, thread.LastTurnFinished, thread.Outcome,
+			thread.CreatedAt, thread.UpdatedAt, thread.HarnessState)
+		require.NoError(t, err)
+		for _, message := range thread.Messages {
+			_, err = s.db.ExecContext(t.Context(), `
+				INSERT INTO messages (
+					thread_id, role, parts_json, attachments_json,
+					metrics_json, ts
+				) VALUES (?, ?, ?, ?, ?, ?)
+			`, thread.ID, message.Role, message.Parts,
+				freebuffDesktopTestOrDefault(
+					message.Attachments, "[]",
+				),
+				freebuffDesktopTestOrDefault(message.Metrics, "{}"),
+				message.TS)
+			require.NoError(t, err)
+		}
+	}
+	return s
+}
+
+func freebuffDesktopTestOrDefault(value, fallback string) string {
+	if value == "" {
+		return fallback
+	}
+	return value
+}
+
+// parse reads one thread out of the store.
+func (s *freebuffDesktopTestStore) parse(
+	t *testing.T, threadID string,
+) (*ParsedSession, []ParsedMessage) {
+	t.Helper()
+	session, messages, err := parseFreebuffDesktopSession(
+		t.Context(), s.dbPath, threadID, "workstation", false,
+	)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	return session, messages
+}
+
+func freebuffDesktopTestParts(parts ...string) string {
+	return "[" + strings.Join(parts, ",") + "]"
+}
+
+func TestFreebuffDesktopBasicParse(t *testing.T) {
+	root := newFreebuffDesktopTestRoot(t)
+	store := newFreebuffDesktopTestStore(t, root, "demo-__VG_UUID_1__")
+	store.write(t, freebuffDesktopTestThread{
+		ID: "72a23027-f0e4-4d1e-9c1a-1b2c3d4e5f60",
+		// A 120-rune CJK title proves the name cuts on rune boundaries.
+		Title:            strings.Repeat("自由", 60),
+		Status:           "closed",
+		Model:            "z-ai/glm-5.3-flash",
+		Branch:           "feat/desktop",
+		Outcome:          "completed",
+		CreatedAt:        freebuffDesktopTestTS,
+		UpdatedAt:        freebuffDesktopTestTS + 5_000,
+		LastTurnFinished: freebuffDesktopTestTS + 4_000,
+		RootPath:         "/workspace/demo",
+		Messages: []freebuffDesktopTestMessage{
+			{
+				Role:  "user",
+				Parts: freebuffDesktopTestParts(`{"kind":"text","text":"Add the parser"}`),
+				TS:    freebuffDesktopTestTS,
+			},
+			{
+				Role:  "assistant",
+				Parts: freebuffDesktopTestParts(`{"kind":"text","text":"Added."}`),
+				TS:    freebuffDesktopTestTS + 4_000,
+			},
+		},
+	})
+
+	session, messages := store.parse(t, "72a23027-f0e4-4d1e-9c1a-1b2c3d4e5f60")
+
+	assert.Equal(t, "freebuff-desktop:72a23027-f0e4-4d1e-9c1a-1b2c3d4e5f60", session.ID)
+	assert.Equal(t, AgentFreebuffDesktop, session.Agent)
+	assert.Equal(t, "Freebuff Desktop", session.AgentLabel)
+	assert.Equal(t, "workstation", session.Machine)
+	assert.Equal(t, "demo", session.Project)
+	assert.Equal(t, "/workspace/demo", session.Cwd)
+	assert.Equal(t, "feat/desktop", session.GitBranch)
+	assert.Equal(t, FreebuffDesktopSourceVersion, session.SourceVersion)
+	assert.Equal(t, "Add the parser", session.FirstMessage)
+	assert.Equal(t, 2, session.MessageCount)
+	assert.Equal(t, 1, session.UserMessageCount)
+	// Epoch milliseconds: a seconds read would be the year 57000.
+	assert.Equal(t,
+		time.UnixMilli(freebuffDesktopTestTS).UTC(), session.StartedAt,
+	)
+	// EndedAt takes the greatest of finished-turn, updated_at, and last ts.
+	assert.Equal(t,
+		time.UnixMilli(freebuffDesktopTestTS+5_000).UTC(), session.EndedAt,
+	)
+	assert.Equal(t, TerminationClean, session.TerminationStatus)
+
+	require.Len(t, messages, 2)
+	for i, message := range messages {
+		assert.Equal(t, i, message.Ordinal)
+	}
+	assert.Equal(t, RoleUser, messages[0].Role)
+	assert.False(t, messages[0].IsSystem)
+	assert.Equal(t, RoleAssistant, messages[1].Role)
+	assert.Equal(t, "z-ai/glm-5.3-flash", messages[1].Model)
+
+	assert.True(t, strings.HasSuffix(session.SessionName, "..."))
+	assert.Equal(t, freebuffDesktopNameMaxRunes+3,
+		utf8.RuneCountInString(session.SessionName),
+	)
+	assert.True(t, utf8.ValidString(session.SessionName))
+}
+
+func TestFreebuffDesktopRoleAttributionComesFromTheRoleColumn(t *testing.T) {
+	root := newFreebuffDesktopTestRoot(t)
+	store := newFreebuffDesktopTestStore(t, root, "demo")
+	store.write(t, freebuffDesktopTestThread{
+		ID: "thread-roles", Title: "Roles", CreatedAt: freebuffDesktopTestTS,
+		Messages: []freebuffDesktopTestMessage{
+			{
+				Role:  "user",
+				Parts: freebuffDesktopTestParts(`{"kind":"text","text":"hi"}`),
+				TS:    freebuffDesktopTestTS,
+			},
+			{
+				Role:  "assistant",
+				Parts: freebuffDesktopTestParts(`{"kind":"text","text":"hello"}`),
+				TS:    freebuffDesktopTestTS + 1,
+			},
+			{
+				// A row the app injected must not read as human speech.
+				Role:  "tool",
+				Parts: freebuffDesktopTestParts(`{"kind":"text","text":"internal"}`),
+				TS:    freebuffDesktopTestTS + 2,
+			},
+		},
+	})
+
+	session, messages := store.parse(t, "thread-roles")
+
+	require.Len(t, messages, 3)
+	assert.Equal(t, RoleUser, messages[0].Role)
+	assert.False(t, messages[0].IsSystem)
+	assert.Equal(t, RoleAssistant, messages[1].Role)
+	assert.Equal(t, RoleSystem, messages[2].Role)
+	assert.True(t, messages[2].IsSystem)
+	assert.Equal(t, 1, session.UserMessageCount,
+		"an injected system row is not a user turn")
+}
+
+func TestFreebuffDesktopPartMapping(t *testing.T) {
+	root := newFreebuffDesktopTestRoot(t)
+	store := newFreebuffDesktopTestStore(t, root, "demo")
+	store.write(t, freebuffDesktopTestThread{
+		ID: "thread-parts", Title: "Parts", CreatedAt: freebuffDesktopTestTS,
+		Messages: []freebuffDesktopTestMessage{
+			{
+				Role: "assistant",
+				Parts: freebuffDesktopTestParts(
+					`{"kind":"text","text":"Working on it."}`,
+					`{"kind":"tool","id":"call-1","toolName":"read_files","input":{"paths":["a.go"]}}`,
+					`{"kind":"ad","id":"ad-1","ad":{"sponsor":"acme"}}`,
+					`{"kind":"changes","id":"ch-1","files":[{"path":"a.go","operation":"modified"}]}`,
+					`{"kind":"compaction","id":"cp-1","receipt":{"trigger":"auto","thresholdTokens":400000,"preTokens":180000,"postTokens":40000,"durationMs":812}}`,
+					`{"kind":"notice","id":"nt-1","notice":"turn-resumed","text":"Continuing from the last saved step."}`,
+				),
+				TS: freebuffDesktopTestTS,
+			},
+			{
+				// An assistant turn whose only part is sponsored placement
+				// still exists and must not be dropped.
+				Role: "assistant",
+				Parts: freebuffDesktopTestParts(
+					`{"kind":"ad","id":"ad-2","ad":{"sponsor":"other"}}`,
+				),
+				TS: freebuffDesktopTestTS + 1,
+			},
+		},
+	})
+
+	_, messages := store.parse(t, "thread-parts")
+
+	require.Len(t, messages, 2)
+	first := messages[0]
+	assert.Contains(t, first.Content, "Working on it.")
+	require.Len(t, first.ToolCalls, 1)
+	assert.Equal(t, "call-1", first.ToolCalls[0].ToolUseID)
+	assert.Equal(t, "read_files", first.ToolCalls[0].ToolName)
+	assert.Equal(t, "Read", first.ToolCalls[0].Category)
+	assert.JSONEq(t, `{"paths":["a.go"]}`, first.ToolCalls[0].InputJSON)
+	assert.Contains(t, first.Content, "Changed files:")
+	assert.Contains(t, first.Content, "modified a.go")
+	assert.Contains(t, first.Content, "Context compacted (trigger auto")
+	assert.Contains(t, first.Content, "180000 tokens before")
+	assert.Contains(t, first.Content, "40000 after")
+	assert.Contains(t, first.Content, "[Freebuff notice: turn-resumed]")
+	assert.True(t, first.IsCompactBoundary)
+	// Sponsored placement is neither conversation content nor a result.
+	assert.NotContains(t, strings.ToLower(first.Content), "sponsor")
+	assert.NotContains(t, strings.ToLower(first.Content), "acme")
+
+	second := messages[1]
+	assert.Equal(t, RoleAssistant, second.Role)
+	assert.Empty(t, second.Content)
+	assert.Empty(t, second.ToolCalls)
+}
+
+func TestFreebuffDesktopReasoningPartsAccumulate(t *testing.T) {
+	root := newFreebuffDesktopTestRoot(t)
+	store := newFreebuffDesktopTestStore(t, root, "demo")
+	store.write(t, freebuffDesktopTestThread{
+		ID: "thread-reasoning", Title: "Reasoning",
+		CreatedAt: freebuffDesktopTestTS,
+		Messages: []freebuffDesktopTestMessage{{
+			Role: "assistant",
+			Parts: freebuffDesktopTestParts(
+				`{"kind":"reasoning","id":"r-1","text":"Inspect auth.go first.","open":true}`,
+				`{"kind":"reasoning","id":"r-2","text":"Then check the middleware.","open":false,"collapse":true}`,
+				`{"kind":"text","text":"Both files look right."}`,
+			),
+			TS: freebuffDesktopTestTS,
+		}},
+	})
+
+	_, messages := store.parse(t, "thread-reasoning")
+
+	require.Len(t, messages, 1)
+	assert.True(t, messages[0].HasThinking)
+	assert.Contains(t, messages[0].ThinkingText, "Inspect auth.go first.")
+	assert.Contains(t, messages[0].ThinkingText, "Then check the middleware.")
+}
+
+func TestFreebuffDesktopToolCallIdentityIsPerCall(t *testing.T) {
+	root := newFreebuffDesktopTestRoot(t)
+	store := newFreebuffDesktopTestStore(t, root, "demo")
+	store.write(t, freebuffDesktopTestThread{
+		ID: "thread-identity", Title: "Identity", CreatedAt: freebuffDesktopTestTS,
+		Messages: []freebuffDesktopTestMessage{{
+			Role: "assistant",
+			Parts: freebuffDesktopTestParts(
+				`{"kind":"tool","id":"rs-1","toolName":"str_replace","input":{"path":"a.go"}}`,
+				`{"kind":"tool","id":"rs-2","toolName":"str_replace","input":{"path":"a.go"}}`,
+				`{"kind":"tool","id":"cmd-1","toolName":"run_terminal_command","input":{"command":"go test"}}`,
+			),
+			TS: freebuffDesktopTestTS,
+		}},
+	})
+
+	_, messages := store.parse(t, "thread-identity")
+
+	require.Len(t, messages, 1)
+	calls := messages[0].ToolCalls
+	require.Len(t, calls, 3)
+	assert.Equal(t, "rs-1", calls[0].ToolUseID)
+	assert.Equal(t, "rs-2", calls[1].ToolUseID)
+	assert.NotEqual(t, calls[0].ToolUseID, calls[1].ToolUseID,
+		"two str_replace calls in one turn must not share an ID")
+	// InputJSON is the part's input verbatim.
+	assert.JSONEq(t, `{"path":"a.go"}`, calls[0].InputJSON)
+	assert.JSONEq(t, `{"command":"go test"}`, calls[2].InputJSON)
+	assert.Equal(t, "Bash", calls[2].Category)
+}
+
+func TestFreebuffDesktopToolResultMergeUsesTheRunStateWindow(t *testing.T) {
+	root := newFreebuffDesktopTestRoot(t)
+	store := newFreebuffDesktopTestStore(t, root, "demo")
+	store.write(t, freebuffDesktopTestThread{
+		ID: "thread-results", Title: "Results", CreatedAt: freebuffDesktopTestTS,
+		HarnessState: freebuffDesktopTestRunState(
+			"freebuff-desktop-thread-local-v3", "upstage/solar-pro4",
+			map[string]string{
+				"call-retained": `["auth.go:12"]`,
+				"call-empty":    `""`,
+			},
+		),
+		Messages: []freebuffDesktopTestMessage{{
+			Role: "assistant",
+			Parts: freebuffDesktopTestParts(
+				`{"kind":"tool","id":"call-retained","toolName":"read_files","input":{"paths":["auth.go"]}}`,
+				`{"kind":"tool","id":"call-empty","toolName":"read_files","input":{"paths":["empty.go"]}}`,
+				`{"kind":"tool","id":"call-pruned","toolName":"read_files","input":{"paths":["old.go"]}}`,
+			),
+			TS: freebuffDesktopTestTS + 7,
+		}},
+	})
+
+	session, messages := store.parse(t, "thread-results")
+
+	require.Len(t, messages, 1)
+	calls := messages[0].ToolCalls
+	require.Len(t, calls, 3)
+
+	require.Len(t, calls[0].ResultEvents, 1)
+	retained := calls[0].ResultEvents[0]
+	assert.Equal(t, "call-retained", retained.ToolUseID)
+	assert.Equal(t, "completed", retained.Status)
+	assert.Contains(t, retained.Content, "auth.go:12")
+	assert.Equal(t, time.UnixMilli(freebuffDesktopTestTS+7).UTC(),
+		retained.Timestamp,
+		"the result carries its turn's time",
+	)
+
+	// A present but empty result still completes its call.
+	require.Len(t, calls[1].ResultEvents, 1)
+	assert.Equal(t, "completed", calls[1].ResultEvents[0].Status)
+
+	// The window is pruned: a call with no history entry stays unresolved and
+	// is never given invented output.
+	assert.Empty(t, calls[2].ResultEvents)
+	assert.Equal(t, TerminationToolCallPending, session.TerminationStatus,
+		"an unresolved trailing call is visible, not reported clean")
+}
+
+func TestFreebuffDesktopTokenMappingSplitsTheCachedPrefix(t *testing.T) {
+	root := newFreebuffDesktopTestRoot(t)
+	store := newFreebuffDesktopTestStore(t, root, "demo")
+	store.write(t, freebuffDesktopTestThread{
+		ID: "thread-usage", Title: "Usage", Model: "z-ai/glm-5.3-flash",
+		CreatedAt: freebuffDesktopTestTS,
+		Messages: []freebuffDesktopTestMessage{{
+			Role:    "assistant",
+			Parts:   freebuffDesktopTestParts(`{"kind":"text","text":"done"}`),
+			Metrics: freebuffDesktopTestMetrics(1_842_018, 1_718_912, 65_241, "0", false),
+			TS:      freebuffDesktopTestTS + 1,
+		}},
+	})
+
+	session, _ := store.parse(t, "thread-usage")
+
+	require.Len(t, session.UsageEvents, 1)
+	event := session.UsageEvents[0]
+	assert.Equal(t, "z-ai/glm-5.3-flash", event.Model)
+	require.NotNil(t, event.MessageOrdinal)
+	assert.Equal(t, 0, *event.MessageOrdinal)
+	// inputTokens is inclusive of the cached prefix, so the billable input is
+	// the remainder and the two recompose the stored number.
+	assert.Equal(t, 1_842_018-1_718_912, event.InputTokens)
+	assert.Equal(t, 1_718_912, event.CacheReadInputTokens)
+	assert.Equal(t, 1_842_018, event.InputTokens+event.CacheReadInputTokens)
+	assert.Equal(t, 65_241, event.OutputTokens)
+	assert.Equal(t, 11, event.ReasoningTokens)
+	assert.Equal(t, "session", event.Source)
+
+	// context.usedTokens is occupancy, not billing, and never reaches a total.
+	assert.Zero(t, session.PeakContextTokens)
+	assert.False(t, session.HasPeakContextTokens)
+}
+
+func TestFreebuffDesktopCostPresence(t *testing.T) {
+	root := newFreebuffDesktopTestRoot(t)
+	store := newFreebuffDesktopTestStore(t, root, "demo")
+	store.write(t, freebuffDesktopTestThread{
+		ID: "thread-cost", Title: "Cost", CreatedAt: freebuffDesktopTestTS,
+		Messages: []freebuffDesktopTestMessage{
+			{
+				Role:    "assistant",
+				Parts:   freebuffDesktopTestParts(`{"kind":"text","text":"zero"}`),
+				Metrics: freebuffDesktopTestMetrics(100, 90, 10, "0", false),
+				TS:      freebuffDesktopTestTS + 1,
+			},
+			{
+				Role:  "assistant",
+				Parts: freebuffDesktopTestParts(`{"kind":"text","text":"absent"}`),
+				Metrics: `{"usage":{"inputTokens":100,"cachedInputTokens":0,` +
+					`"outputTokens":5,"totalTokens":105}}`,
+				TS: freebuffDesktopTestTS + 2,
+			},
+			{
+				Role:    "assistant",
+				Parts:   freebuffDesktopTestParts(`{"kind":"text","text":"paid"}`),
+				Metrics: freebuffDesktopTestMetrics(200, 150, 20, "0.0123", false),
+				TS:      freebuffDesktopTestTS + 3,
+			},
+		},
+	})
+
+	session, _ := store.parse(t, "thread-cost")
+
+	require.Len(t, session.UsageEvents, 3)
+	// A reported zero stays a reported cost, distinguishable from an absent
+	// field so catalog pricing can fill a real number in later.
+	require.NotNil(t, session.UsageEvents[0].Cost)
+	assert.Equal(t, money.Money{Microdollars: 0}, *session.UsageEvents[0].Cost)
+	assert.Equal(t, "reported", session.UsageEvents[0].CostStatus)
+	assert.Equal(t, "session", session.UsageEvents[0].CostSource)
+	assert.Nil(t, session.UsageEvents[1].Cost,
+		"an absent costUsd leaves the cost unset for pricing")
+	assert.Empty(t, session.UsageEvents[1].CostStatus)
+	require.NotNil(t, session.UsageEvents[2].Cost)
+	assert.Equal(t,
+		money.Money{Microdollars: 12_300}, *session.UsageEvents[2].Cost,
+	)
+}
+
+func TestFreebuffDesktopIncompleteUsageEmitsNothing(t *testing.T) {
+	root := newFreebuffDesktopTestRoot(t)
+	store := newFreebuffDesktopTestStore(t, root, "demo")
+	store.write(t, freebuffDesktopTestThread{
+		ID: "thread-incomplete", Title: "Incomplete",
+		CreatedAt: freebuffDesktopTestTS,
+		Messages: []freebuffDesktopTestMessage{
+			{
+				// usageIncomplete with counters present: the app could not
+				// attribute the turn, so zeros would be a lie.
+				Role:    "assistant",
+				Parts:   freebuffDesktopTestParts(`{"kind":"text","text":"?"}`),
+				Metrics: freebuffDesktopTestMetrics(500, 400, 30, "0", true),
+				TS:      freebuffDesktopTestTS + 1,
+			},
+			{
+				// usageIncomplete with no usage object at all.
+				Role:    "assistant",
+				Parts:   freebuffDesktopTestParts(`{"kind":"text","text":"??"}`),
+				Metrics: `{"usageIncomplete":1}`,
+				TS:      freebuffDesktopTestTS + 2,
+			},
+			{
+				// A user row never emits usage.
+				Role:    "user",
+				Parts:   freebuffDesktopTestParts(`{"kind":"text","text":"again"}`),
+				Metrics: freebuffDesktopTestMetrics(900, 800, 40, "0", false),
+				TS:      freebuffDesktopTestTS + 3,
+			},
+		},
+	})
+
+	session, _ := store.parse(t, "thread-incomplete")
+
+	assert.Empty(t, session.UsageEvents,
+		"an unattributable turn is not a row of zeros, and a user row is not usage")
+}
+
+func TestFreebuffDesktopModelResolution(t *testing.T) {
+	root := newFreebuffDesktopTestRoot(t)
+	store := newFreebuffDesktopTestStore(t, root, "demo")
+	assistant := func(text string) []freebuffDesktopTestMessage {
+		return []freebuffDesktopTestMessage{{
+			Role:    "assistant",
+			Parts:   freebuffDesktopTestParts(`{"kind":"text","text":"` + text + `"}`),
+			Metrics: freebuffDesktopTestMetrics(10, 5, 2, "0", false),
+			TS:      freebuffDesktopTestTS,
+		}}
+	}
+	store.write(t,
+		freebuffDesktopTestThread{
+			ID: "thread-direct", Title: "Direct", CreatedAt: freebuffDesktopTestTS,
+			Model: "z-ai/glm-5.3-flash", Outcome: "completed",
+			Messages: assistant("a"),
+		},
+		freebuffDesktopTestThread{
+			ID: "thread-alias", Title: "Alias", CreatedAt: freebuffDesktopTestTS,
+			// A digest alias is not a model name, so it falls through to the
+			// run state's agent template.
+			Model:   "m-00032eaeec",
+			Outcome: "completed",
+			HarnessState: freebuffDesktopTestRunState(
+				"freebuff-desktop-thread-local-v3", "upstage/solar-pro4", nil,
+			),
+			Messages: assistant("b"),
+		},
+		freebuffDesktopTestThread{
+			ID: "thread-encrypted", Title: "Encrypted",
+			CreatedAt: freebuffDesktopTestTS,
+			// Both the thread column and the template hold an opaque gateway
+			// pointer, so no model is recorded at all.
+			Model:   "fbm1.AAEAAUPlPCIL-dcRP30x0Dhx0NhwejQ8y7cmALZU6",
+			Outcome: "completed",
+			HarnessState: freebuffDesktopTestRunState(
+				"freebuff-desktop-thread-local-v3",
+				"fbm1.AAEAAUPrd0axwfHo-58Gv0MPf-q_MpzpXqudfcXtx", nil,
+			),
+			Messages: assistant("c"),
+		},
+		freebuffDesktopTestThread{
+			ID: "thread-null-model", Title: "No model",
+			CreatedAt: freebuffDesktopTestTS, Outcome: "completed",
+			Messages: assistant("d"),
+		},
+	)
+
+	direct, _ := store.parse(t, "thread-direct")
+	require.Len(t, direct.UsageEvents, 1)
+	assert.Equal(t, "z-ai/glm-5.3-flash", direct.UsageEvents[0].Model)
+
+	alias, aliasMessages := store.parse(t, "thread-alias")
+	require.Len(t, alias.UsageEvents, 1)
+	assert.Equal(t, "upstage/solar-pro4", alias.UsageEvents[0].Model)
+	assert.Equal(t, "upstage/solar-pro4", aliasMessages[0].Model)
+
+	// An opaque pointer is dropped rather than stored as a model name, and
+	// the turn's tokens still land.
+	encrypted, _ := store.parse(t, "thread-encrypted")
+	require.Len(t, encrypted.UsageEvents, 1)
+	assert.Empty(t, encrypted.UsageEvents[0].Model)
+	assert.Equal(t, 5, encrypted.UsageEvents[0].InputTokens)
+
+	noModel, _ := store.parse(t, "thread-null-model")
+	require.Len(t, noModel.UsageEvents, 1)
+	assert.Empty(t, noModel.UsageEvents[0].Model)
+	assert.Equal(t, 5, noModel.UsageEvents[0].InputTokens)
+}
+
+func TestFreebuffDesktopModelIsStampedOnToolOnlyTurns(t *testing.T) {
+	root := newFreebuffDesktopTestRoot(t)
+	store := newFreebuffDesktopTestStore(t, root, "demo")
+	store.write(t, freebuffDesktopTestThread{
+		ID: "thread-toolonly", Title: "Tool only", Model: "z-ai/glm-5.3-flash",
+		CreatedAt: freebuffDesktopTestTS, Outcome: "completed",
+		Messages: []freebuffDesktopTestMessage{{
+			Role: "assistant",
+			Parts: freebuffDesktopTestParts(
+				`{"kind":"tool","id":"only","toolName":"run_terminal_command","input":{"command":"go test"}}`,
+			),
+			Metrics: freebuffDesktopTestMetrics(20, 15, 5, "0", false),
+			TS:      freebuffDesktopTestTS,
+		}},
+	})
+
+	_, messages := store.parse(t, "thread-toolonly")
+
+	require.Len(t, messages, 1)
+	assert.True(t, messages[0].HasToolUse)
+	assert.Equal(t, "z-ai/glm-5.3-flash", messages[0].Model,
+		"a turn with no prose keeps its model attribution")
+}
+
+func TestFreebuffDesktopUsageEventDedupKeysAreStable(t *testing.T) {
+	root := newFreebuffDesktopTestRoot(t)
+	store := newFreebuffDesktopTestStore(t, root, "demo")
+	store.write(t, freebuffDesktopTestThread{
+		ID: "thread-idempotent", Title: "Idempotent",
+		Model: "z-ai/glm-5.3-flash", CreatedAt: freebuffDesktopTestTS,
+		Messages: []freebuffDesktopTestMessage{
+			{
+				Role:    "assistant",
+				Parts:   freebuffDesktopTestParts(`{"kind":"text","text":"one"}`),
+				Metrics: freebuffDesktopTestMetrics(10, 5, 2, "0", false),
+				TS:      freebuffDesktopTestTS,
+			},
+			{
+				Role:    "assistant",
+				Parts:   freebuffDesktopTestParts(`{"kind":"text","text":"two"}`),
+				Metrics: freebuffDesktopTestMetrics(20, 15, 4, "0", false),
+				TS:      freebuffDesktopTestTS + 1,
+			},
+		},
+	})
+
+	first, _ := store.parse(t, "thread-idempotent")
+	second, _ := store.parse(t, "thread-idempotent")
+
+	require.Len(t, first.UsageEvents, 2)
+	require.Len(t, second.UsageEvents, 2)
+	firstKeys := []string{
+		first.UsageEvents[0].DedupKey, first.UsageEvents[1].DedupKey,
+	}
+	assert.Equal(t, firstKeys, []string{
+		second.UsageEvents[0].DedupKey, second.UsageEvents[1].DedupKey,
+	})
+	assert.NotEqual(t, firstKeys[0], firstKeys[1],
+		"each turn gets its own dedup key")
+	assert.Contains(t, firstKeys[0], "thread-idempotent")
+}
+
+func TestFreebuffDesktopMissingRunStateStillParses(t *testing.T) {
+	root := newFreebuffDesktopTestRoot(t)
+	store := newFreebuffDesktopTestStore(t, root, "demo")
+	store.write(t, freebuffDesktopTestThread{
+		ID: "thread-no-state", Title: "No run state",
+		Model: "upstage/solar-pro4", CreatedAt: freebuffDesktopTestTS,
+		Outcome: "completed",
+		Messages: []freebuffDesktopTestMessage{{
+			Role: "assistant",
+			Parts: freebuffDesktopTestParts(
+				`{"kind":"text","text":"hello"}`,
+				`{"kind":"tool","id":"lonely","toolName":"list_directory","input":{"path":"."}}`,
+			),
+			Metrics: freebuffDesktopTestMetrics(30, 20, 6, "0", false),
+			TS:      freebuffDesktopTestTS,
+		}},
+	})
+
+	session, messages := store.parse(t, "thread-no-state")
+
+	require.Len(t, messages, 1)
+	require.Len(t, messages[0].ToolCalls, 1)
+	assert.Empty(t, messages[0].ToolCalls[0].ResultEvents)
+	require.Len(t, session.UsageEvents, 1)
+	assert.Equal(t, "upstage/solar-pro4", session.UsageEvents[0].Model)
+	assert.Equal(t, 1, session.MessageCount)
+}
+
+func TestFreebuffDesktopEmptyThreadYieldsASession(t *testing.T) {
+	root := newFreebuffDesktopTestRoot(t)
+	store := newFreebuffDesktopTestStore(t, root, "demo")
+	store.write(t, freebuffDesktopTestThread{
+		ID: "thread-empty", Title: "Draft", CreatedAt: freebuffDesktopTestTS,
+	})
+
+	session, messages := store.parse(t, "thread-empty")
+
+	assert.Empty(t, messages)
+	assert.Equal(t, 0, session.MessageCount)
+	assert.Equal(t, 0, session.UserMessageCount)
+	assert.Equal(t, "Draft", session.SessionName)
+	assert.Empty(t, session.TerminationStatus,
+		"no transcript means nothing to classify")
+}
+
+func TestFreebuffDesktopDefaultTitleFallsBackToFirstPrompt(t *testing.T) {
+	root := newFreebuffDesktopTestRoot(t)
+	store := newFreebuffDesktopTestStore(t, root, "demo")
+	store.write(t, freebuffDesktopTestThread{
+		ID: "thread-untitled", Title: freebuffDesktopDefaultThreadTitle,
+		CreatedAt: freebuffDesktopTestTS,
+		Messages: []freebuffDesktopTestMessage{{
+			Role:  "user",
+			Parts: freebuffDesktopTestParts(`{"kind":"text","text":"Explain the store layout"}`),
+			TS:    freebuffDesktopTestTS,
+		}},
+	})
+
+	session, _ := store.parse(t, "thread-untitled")
+
+	assert.Equal(t, "Explain the store layout", session.SessionName)
+}
+
+func TestFreebuffDesktopAttachmentsBecomeMarkerLines(t *testing.T) {
+	root := newFreebuffDesktopTestRoot(t)
+	store := newFreebuffDesktopTestStore(t, root, "demo")
+	store.write(t, freebuffDesktopTestThread{
+		ID: "thread-attachments", Title: "Attachments",
+		CreatedAt: freebuffDesktopTestTS,
+		Messages: []freebuffDesktopTestMessage{{
+			Role:  "user",
+			Parts: freebuffDesktopTestParts(`{"kind":"text","text":"look"}`),
+			Attachments: `[
+				{"path":"/tmp/paste-1.png","name":"paste-1.png","kind":"image"},
+				{"path":"/tmp/other/diagram.png","name":"diagram.png","kind":"image"},
+				{"name":"notes.txt","kind":"file"}
+			]`,
+			TS: freebuffDesktopTestTS,
+		}},
+	})
+
+	_, messages := store.parse(t, "thread-attachments")
+
+	require.Len(t, messages, 1)
+	content := messages[0].Content
+	assert.Contains(t, content, "[Image: paste-1.png]")
+	assert.Contains(t, content, "[Image: diagram.png]")
+	assert.Contains(t, content, "[File: notes.txt]")
+	assert.NotContains(t, content, "/tmp/",
+		"an attachment path is a local path and is never stored")
+}
+
+func TestFreebuffDesktopProjectJSONSuppliesTheWorkingDirectory(t *testing.T) {
+	root := newFreebuffDesktopTestRoot(t)
+	store := newFreebuffDesktopTestStore(t, root, "demo")
+	require.NoError(t, os.WriteFile(
+		filepath.Join(store.projectDir, FreebuffDesktopProjectFileName),
+		[]byte(`{"version":1,"projectId":"p","projectPath":"/srv/api","database":`+
+			`"`+FreebuffDesktopDBName+`","legacy_signature":"do-not-store"}`),
+		0o600,
+	))
+	store.write(t, freebuffDesktopTestThread{
+		ID: "thread-project", Title: "Project", CreatedAt: freebuffDesktopTestTS,
+		RootPath: "/ignored/by/sidecar",
+		Messages: []freebuffDesktopTestMessage{{
+			Role:  "user",
+			Parts: freebuffDesktopTestParts(`{"kind":"text","text":"go"}`),
+			TS:    freebuffDesktopTestTS,
+		}},
+	})
+
+	session, _ := store.parse(t, "thread-project")
+
+	assert.Equal(t, "/srv/api", session.Cwd,
+		"project.json outranks the projects table")
+	assert.Equal(t, "api", session.Project)
+}
+
+func TestFreebuffDesktopSecretsBesideTheStoreAreNeverRead(t *testing.T) {
+	root := newFreebuffDesktopTestRoot(t)
+	store := newFreebuffDesktopTestStore(t, root, "demo")
+	const secret = "sk-live-do-not-ingest-this-value"
+	for _, name := range []string{
+		"state.json",
+		"state.json.device-key.json",
+		"state.json.session-refunds.json",
+		"state.json.orchestrator-lock.sqlite",
+		FreebuffDesktopDBName + ".browser.json",
+	} {
+		require.NoError(t, os.WriteFile(
+			filepath.Join(root, name), []byte(secret), 0o600,
+		))
+	}
+	require.NoError(t, os.WriteFile(
+		filepath.Join(store.projectDir, "state.json"),
+		[]byte(secret), 0o600,
+	))
+	store.write(t, freebuffDesktopTestThread{
+		ID: "thread-secrets", Title: "Secrets", Model: "z-ai/glm-5.3-flash",
+		CreatedAt: freebuffDesktopTestTS, Outcome: "completed",
+		Messages: []freebuffDesktopTestMessage{
+			{
+				Role:    "assistant",
+				Parts:   freebuffDesktopTestParts(`{"kind":"text","text":"ok"}`),
+				Metrics: freebuffDesktopTestMetrics(10, 5, 2, "0", false),
+				TS:      freebuffDesktopTestTS,
+			},
+		},
+	})
+
+	session, messages := store.parse(t, "thread-secrets")
+	rendered := fmt.Sprintf(
+		"%+v %+v %v", session, messages, session.UsageEvents,
+	)
+	assert.NotContains(t, rendered, secret,
+		"auth material beside the store must not reach the archive")
+	assert.NotContains(t, rendered, "device-key")
+	assert.NotContains(t, rendered, "browser.json")
+	assert.Equal(t, FreebuffDesktopDBName, filepath.Base(session.File.Path))
+}
+
+// freebuffDesktopTestObservedToolNames is every tool name the desktop app's own
+// agent template declares, together with the category each must normalize to.
+var freebuffDesktopTestObservedToolNames = map[string]string{
+	"ask_questions":         "Tool",
+	"code_search":           "Grep",
+	"glob":                  "Glob",
+	"list_directory":        "Read",
+	"preview_click":         "Tool",
+	"preview_close":         "Tool",
+	"preview_evaluate":      "Tool",
+	"preview_logs":          "Tool",
+	"preview_navigate":      "Tool",
+	"preview_open":          "Tool",
+	"preview_resize":        "Tool",
+	"preview_screenshot":    "Tool",
+	"preview_snapshot":      "Tool",
+	"preview_status":        "Tool",
+	"preview_wait":          "Tool",
+	"read_files":            "Read",
+	"read_url":              "Tool",
+	"register_preview":      "Tool",
+	"run_file_change_hooks": "Tool",
+	"run_terminal_command":  "Bash",
+	"str_replace":           "Edit",
+	"suggest_prompts":       "Tool",
+	"web_search":            "Tool",
+	"write_file":            "Write",
+	"write_todos":           "Tool",
+}
+
+func TestFreebuffDesktopObservedToolNamesMapToCategories(t *testing.T) {
+	for name, want := range freebuffDesktopTestObservedToolNames {
+		assert.Equalf(t, want, NormalizeToolCategory(name), "tool %q", name)
+	}
+}
+
+func TestFreebuffDesktopContextOccupancyNeverFeedsATokenTotal(t *testing.T) {
+	root := newFreebuffDesktopTestRoot(t)
+	store := newFreebuffDesktopTestStore(t, root, "demo")
+	store.write(t, freebuffDesktopTestThread{
+		ID: "thread-occupancy", Title: "Occupancy", Model: "z-ai/glm-5.3-flash",
+		CreatedAt: freebuffDesktopTestTS, Outcome: "completed",
+		Messages: []freebuffDesktopTestMessage{{
+			Role:  "assistant",
+			Parts: freebuffDesktopTestParts(`{"kind":"text","text":"a"}`),
+			// Occupancy is 88,824 while the request counters total far less;
+			// only the request counters may be used.
+			Metrics: `{"context":{"usedTokens":88824,` +
+				`"compactionThresholdTokens":320000,"windowTokens":1000000},` +
+				`"usage":{"inputTokens":1000,"cachedInputTokens":900,` +
+				`"outputTokens":50,"totalTokens":1050},"costUsd":0}`,
+			TS: freebuffDesktopTestTS,
+		}},
+	})
+
+	session, _ := store.parse(t, "thread-occupancy")
+
+	require.Len(t, session.UsageEvents, 1)
+	event := session.UsageEvents[0]
+	assert.Equal(t, 100, event.InputTokens)
+	assert.Equal(t, 900, event.CacheReadInputTokens)
+	assert.Equal(t, 50, event.OutputTokens)
+	assert.Zero(t, session.PeakContextTokens)
+	assert.NotContains(t, fmt.Sprint(event), "88824")
+}
+
+func TestFreebuffDesktopAbortOutcomesAreNotClean(t *testing.T) {
+	for outcome, want := range map[string]TerminationStatus{
+		"error":     TerminationTruncated,
+		"stopped":   TerminationTruncated,
+		"completed": TerminationClean,
+	} {
+		t.Run(outcome, func(t *testing.T) {
+			root := newFreebuffDesktopTestRoot(t)
+			store := newFreebuffDesktopTestStore(t, root, "demo")
+			store.write(t, freebuffDesktopTestThread{
+				ID: "thread-outcome", Title: "Outcome", Outcome: outcome,
+				CreatedAt: freebuffDesktopTestTS,
+				Messages: []freebuffDesktopTestMessage{{
+					Role:  "assistant",
+					Parts: freebuffDesktopTestParts(`{"kind":"text","text":"done"}`),
+					TS:    freebuffDesktopTestTS,
+				}},
+			})
+
+			session, _ := store.parse(t, "thread-outcome")
+
+			assert.Equal(t, want, session.TerminationStatus)
+		})
+	}
+}
+
+func TestFreebuffDesktopHistoryContentIsRenderedVerbatim(t *testing.T) {
+	assert.Equal(t, `[{"type":"json","value":7}]`,
+		freebuffDesktopToolResultContent([]jsontext.Value{
+			jsontext.Value(`[{"type":"json","value":7}]`),
+		}),
+	)
+	assert.Empty(t,
+		freebuffDesktopToolResultContent([]jsontext.Value{
+			jsontext.Value("null"),
+		}),
+	)
+	assert.Empty(t, freebuffDesktopToolResultContent(nil))
+}
