@@ -538,6 +538,7 @@ func TestRegistryCompleteness(t *testing.T) {
 		AgentPoolside,
 		AgentOmnigent,
 		AgentCodebuff,
+		AgentFreebuffDesktop,
 		AgentCrush,
 	}
 

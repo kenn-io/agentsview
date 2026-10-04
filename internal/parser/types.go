@@ -90,7 +90,10 @@ const (
 	AgentOmnigent       AgentType = "omnigent"
 	AgentCodebuff       AgentType = "codebuff"
 	AgentFreebuff       AgentType = "freebuff"
-	AgentCrush          AgentType = "crush"
+	// AgentFreebuffDesktop is the desktop app, which stores sessions in its
+	// own per-project SQLite databases rather than the CLI's JSONL chats.
+	AgentFreebuffDesktop AgentType = "freebuff-desktop"
+	AgentCrush           AgentType = "crush"
 )
 
 const AgentDeepSeekHarness AgentType = "deepseek-harness"
@@ -1158,6 +1161,37 @@ var Registry = []AgentDef{
 		Usage: UsageCapabilities{
 			NoPerMessageTokenData: true,
 		},
+	},
+	{
+		// Freebuff Desktop keeps one WAL-mode SQLite store per project under
+		// <config-root>/freebuff-desktop/projects/<project>/, where a thread
+		// is a session. It is a separate id from the CLI's shared
+		// codebuff/freebuff provider because the discovery unit, the
+		// transcript shape, and the freshness model all differ: the CLI
+		// shares JSONL chat directories with Codebuff, while the desktop app
+		// has its own store per project.
+		//
+		// The root is deliberately the projects directory. Auth sessions and
+		// the device key live one level up beside state.json, so widening the
+		// root to the config directory would put them within reach of raw
+		// sync. The orchestrator joins homedir() + ".config" +
+		// "freebuff-desktop" and consults no XDG or FREEBUFF_CONFIG_DIR
+		// variable for it, so there is no upstream root override to honor.
+		Type:        AgentFreebuffDesktop,
+		DisplayName: "Freebuff Desktop",
+		EnvVar:      "FREEBUFF_DESKTOP_DIR",
+		ConfigKey:   "freebuff_desktop_dirs",
+		DefaultDirs: []string{".config/freebuff-desktop/projects"},
+		IDPrefix:    "freebuff-desktop:",
+		FileBased:   false,
+		// Session rows live in a WAL-mode SQLite store whose change events
+		// are not authoritative; periodic reconcile covers store churn.
+		PeriodicReconcile: true,
+		// Usage stays empty on purpose: unlike the CLI, this store records
+		// real per-turn provider token counters and a USD cost, so it must not
+		// claim NoPerMessageTokenData. It also must not claim
+		// AICreditsDenominated; the store reports dollars.
+		Usage: UsageCapabilities{},
 	},
 	{
 		// Charm Crush keeps one SQLite store per project at

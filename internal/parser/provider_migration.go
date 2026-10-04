@@ -90,6 +90,7 @@ var providerMigrationModes = map[AgentType]ProviderMigrationMode{
 	AgentCodebuff:       ProviderMigrationProviderAuthoritative,
 	AgentCrush:          ProviderMigrationProviderAuthoritative,
 
+	AgentFreebuffDesktop: ProviderMigrationProviderAuthoritative,
 	AgentDeepSeekHarness: ProviderMigrationProviderAuthoritative,
 }
 
