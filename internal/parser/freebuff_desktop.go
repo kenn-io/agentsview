@@ -223,7 +223,9 @@ type freebuffDesktopThreadRow struct {
 	projectPath string
 	// projectHint is the display project name.
 	projectHint string
-	dbPath      string
+	// sourcePath is the virtual "<store>#<thread>" identity recorded on the
+	// session, so sibling threads in one store keep distinct source identities.
+	sourcePath  string
 	fileSize    int64
 	fileMtimeNS int64
 }
@@ -242,9 +244,7 @@ const freebuffDesktopThreadSelect = `
 	       COALESCE(t.updated_at, 0)
 	  FROM threads t`
 
-type freebuffDesktopScanner interface{ Scan(...any) error }
-
-func scanFreebuffDesktopThread(row freebuffDesktopScanner) (
+func scanFreebuffDesktopThread(row interface{ Scan(...any) error }) (
 	freebuffDesktopThreadRow, error,
 ) {
 	var thread freebuffDesktopThreadRow
@@ -278,7 +278,7 @@ const freebuffDesktopMessageSelect = `
 	       COALESCE(m.ts, 0)
 	  FROM messages m`
 
-func scanFreebuffDesktopMessage(row freebuffDesktopScanner) (
+func scanFreebuffDesktopMessage(row interface{ Scan(...any) error }) (
 	freebuffDesktopMessageRow, error,
 ) {
 	var message freebuffDesktopMessageRow
@@ -481,7 +481,11 @@ func parseFreebuffDesktopSession(
 		)
 	}
 
-	thread.dbPath = dbPath
+	// The stored source path is the virtual one. Every thread in a project
+	// store shares one database file, so recording the bare file path would
+	// give sibling threads the same source identity and collapse them into a
+	// single archived session.
+	thread.sourcePath = freebuffDesktopVirtualPath(dbPath, thread.id)
 	if info, err := os.Stat(dbPath); err == nil {
 		thread.fileSize = info.Size()
 		thread.fileMtimeNS = info.ModTime().UnixNano()
@@ -1066,7 +1070,7 @@ func freebuffDesktopSession(
 		SourceVersion:     FreebuffDesktopSourceVersion,
 		TerminationStatus: freebuffDesktopTermination(thread),
 		File: FileInfo{
-			Path:  row.dbPath,
+			Path:  row.sourcePath,
 			Size:  row.fileSize,
 			Mtime: row.fileMtimeNS,
 		},

@@ -754,9 +754,9 @@ func TestFreebuffDesktopUsageEventDedupKeysAreStable(t *testing.T) {
 	firstKeys := []string{
 		first.UsageEvents[0].DedupKey, first.UsageEvents[1].DedupKey,
 	}
-	assert.Equal(t, firstKeys, []string{
+	assert.Equal(t, []string{
 		second.UsageEvents[0].DedupKey, second.UsageEvents[1].DedupKey,
-	})
+	}, firstKeys)
 	assert.NotEqual(t, firstKeys[0], firstKeys[1],
 		"each turn gets its own dedup key")
 	assert.Contains(t, firstKeys[0], "thread-idempotent")
@@ -920,7 +920,9 @@ func TestFreebuffDesktopSecretsBesideTheStoreAreNeverRead(t *testing.T) {
 		"auth material beside the store must not reach the archive")
 	assert.NotContains(t, rendered, "device-key")
 	assert.NotContains(t, rendered, "browser.json")
-	assert.Equal(t, FreebuffDesktopDBName, filepath.Base(session.File.Path))
+	// The recorded source identity is the store plus the thread id, never a
+	// sibling the parser has no business reading.
+	assert.Equal(t, store.dbPath+"#thread-secrets", session.File.Path)
 }
 
 // freebuffDesktopTestObservedToolNames is every tool name the desktop app's own
