@@ -419,6 +419,7 @@ keeps its default directories.
 | DeepSeek TUI          | `~/.codewhale/sessions/` and `~/.deepseek/sessions/`                                                                                                             | JSON per session                                                                                                                                              |
 | DeepSeek Harness      | `~/.dsh/sessions/` (or `$DSH_HOME/sessions/`)                                                                                                                    | Plain or multi-frame zstd JSONL per session                                                                                                                   |
 | Forge                 | `~/.forge/`                                                                                                                                                      | SQLite database (`.forge.db`)                                                                                                                                 |
+| Freebuff Desktop      | `~/.config/freebuff-desktop/projects/`                                                                                                                           | Per-project SQLite `desktop-v2.db`, one session per thread, with real per-turn token counters and a recorded dollar cost                                    |
 | Gemini CLI            | `~/.gemini/`                                                                                                                                                     | JSONL in `tmp/` subdirectory                                                                                                                                  |
 | Goose                 | (platform-specific, see below)                                                                                                                                   | SQLite `sessions.db` with transcripts, tool activity, relationships, usage, and recorded costs                                                                |
 | gptme                 | `~/.local/share/gptme/logs/`                                                                                                                                     | JSONL logs                                                                                                                                                    |
@@ -725,6 +726,31 @@ parser classifies each session. Both CLIs move their config directory to
 under `<FREEBUFF_CONFIG_DIR>/projects` instead of `~/.config/manicode/projects`.
 `CODEBUFF_DIR` or `agents.codebuff.dirs` take precedence over both.
 
+**Freebuff Desktop** is a separate agent. The desktop application keeps each
+project in its own SQLite store under
+`~/.config/freebuff-desktop/projects/<project>/desktop-v2.db`, and a thread in
+that store is a session. Set `FREEBUFF_DESKTOP_DIR` or
+`agents.freebuff-desktop.dirs` to the projects directory, to one project
+directory, or to a `desktop-v2.db` file. The desktop app builds this root from
+your home directory with no environment override, so there is no variable to
+re-root it.
+
+Unlike the CLI, the desktop store records real provider token counters and a
+dollar cost for each turn, so these sessions report genuine usage. The stored
+input count includes the cached prefix; AgentsView reports the difference as
+billable input and the prefix as cache reads, so the two add back up to the
+number the provider recorded.
+
+Tool results are the one gap. The desktop app keeps them only for the recent
+window of each conversation, inside the thread's own run state, so an older
+tool call can show without its output. That is a property of the store, not a
+parse gap: AgentsView never invents a result to fill it in.
+
+A few turns name their model only by an encrypted pointer that the Freebuff
+gateway resolves. AgentsView records those turns' tokens and recorded cost but
+leaves the model blank rather than storing the pointer as a model name, so
+catalog pricing cannot resolve a rate for them.
+
 **OpenHands CLI shallow watch:** OpenHands stores each conversation in its own
 subdirectory, which would consume one recursive file watch per session and can
 exhaust inotify limits on Linux. AgentsView watches the root
@@ -919,6 +945,7 @@ export CURSOR_PROJECTS_DIR=~/custom/cursor
 export DEEPSEEK_TUI_SESSIONS_DIR=~/custom/deepseek/sessions
 export DEEPSEEK_HARNESS_SESSIONS_DIR=~/custom/deepseek-harness/sessions
 export FORGE_DIR=~/custom/forge
+export FREEBUFF_DESKTOP_DIR=~/custom/freebuff-desktop/projects
 export GEMINI_DIR=~/custom/gemini
 export GOOSE_PATH_ROOT=~/custom/goose
 export GPTME_DIR=~/custom/gptme/logs

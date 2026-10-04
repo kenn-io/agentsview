@@ -11,6 +11,15 @@ The latest published release is
 
 **New features**
 
+- Conversations you had in the Freebuff Desktop app now appear in AgentsView
+  with their transcript, tool activity, and real per-turn token and cost
+  totals, under their own `freebuff-desktop` agent. Set `FREEBUFF_DESKTOP_DIR`
+  or `agents.freebuff-desktop.dirs` if you keep the app's data somewhere other
+  than `~/.config/freebuff-desktop/projects/`. Tool output is the one gap: the
+  desktop app only keeps results for the recent window of each conversation, so
+  an older tool call can appear without its result. That is the store's
+  behavior, not a parse gap, and AgentsView does not invent output to fill it
+  in.
 - The web UI reports an anonymous `app_opened` event through the server when it
   loads and on the first focus of each later UTC day.
   `AGENTSVIEW_TELEMETRY_ENABLED=0` turns it off with the daemon ping.

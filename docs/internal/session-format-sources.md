@@ -3702,6 +3702,79 @@ schemas keep their existing ordering behavior.
   `tool_call_pending` or `clean`. Watch events on `log.jsonl`, `trace.jsonl`,
   and `.tmp` siblings are ignored.
 
+## Freebuff Desktop (`freebuff-desktop`)
+
+- **Format:** One WAL-mode SQLite store per project at
+  `<config-root>/freebuff-desktop/projects/<project-slug>-<project-uuid>/desktop-v2.db`,
+  beside a `project.json` carrying `version`, `projectId`, `projectPath`, and
+  `database`. The store holds `projects(id, root_path, default_branch,
+  created_at)`, a `threads` table (title, status, model, branch,
+  `last_turn_finished_at`, `last_turn_outcome`, `harness_state`, timestamps),
+  and `messages(seq, thread_id, role, parts_json, attachments_json,
+  metrics_json, ts)` with `seq` as an autoincrement key. `ts` and the thread
+  timestamps are epoch milliseconds. A thread is a session; a message is a
+  turn. `parts_json` is a tagged array whose observed kinds are `text`,
+  `reasoning`, `tool`, `changes`, `compaction`, `ad` (a sponsored placement),
+  and `notice` (an app-injected diagnostic such as `turn-resumed`). A
+  `queue_items` row records delivery, not conversation content, and is not
+  ingested. The config root is assembled as
+  `homedir()/.config/freebuff-desktop` with no environment override;
+  `FREEBUFF_DESKTOP_STATE_PATH` moves only `state.json`, never the store.
+- **Evidence:** `no-public-source`.
+
+- **Upstream:** No first-party document describes Desktop storage. The schema
+  and the runtime facts were read from a local install of the desktop app
+  (bundle identifier `com.freebuff.desktop`, version 0.0.156), whose packaged
+  orchestrator bundle at
+  `Freebuff.app/Contents/Resources/orchestrator/orchestrator.js` was searched
+  2026-10-04 for the store filename, the config root, the pricing schema, and
+  the credit fields. The bundle imports its own sources by monorepo path
+  (`../common/src/actions.ts`, `../common/src/util/project-ignore.ts` and
+  siblings), which ties the desktop build to the same upstream repository as
+  the CLI, and it contains `input_cache_read`, `input_cache_write`,
+  `cacheCreationInputTokens`, `costUsd`, `usageIncomplete`, the
+  `freebuff-desktop-sessions.ts` slot constants, and the
+  `freebucksDailyBonus`, `freebucksShortfall`, and `freebucksRefund` names.
+  Those are consumer observations from a shipped bundle, not a published
+  contract: a future re-verification must re-inspect the installed app rather
+  than trust this entry or any pinned commit.
+- **Usage and cost:** Each assistant message's `metrics_json.usage` holds
+  `inputTokens`, `cachedInputTokens`, `outputTokens`,
+  `reasoningOutputTokens`, and `totalTokens`, plus a top-level `costUsd`.
+  `inputTokens` is inclusive of the cached prefix, so the billable input is the
+  difference; `totalTokens` equals `inputTokens + outputTokens`. Counters are
+  per turn and must be summed, never treated as a running total. `costUsd` was
+  0 on every turn of the inspected corpus, consistent with the
+  daily-allocation credit model; presence is decoded explicitly so a reported
+  zero stays distinguishable from an absent field and catalog pricing can fill
+  a real number in. `metrics_json.context.usedTokens` is context occupancy, not
+  billing. `usageIncomplete` is an integer `0`/`1` flag and marks a turn the
+  app could not attribute; such a turn emits no usage row.
+- **Tool results:** `messages` holds no result part and no `tool`-role row.
+  Results live in the thread's `harness_state` run state, under
+  `sessionState.mainAgentState.messageHistory`, as `role: "tool"` entries keyed
+  by `toolCallId`. That history is a pruned recent window, so most calls in a
+  long thread have no result anywhere on disk; absence is normal and is never
+  filled in. The blob is otherwise the same run-state shape the CLI writes to
+  `run-state.json`, so the CLI's wire structs decode its `inference` and
+  `agentTemplates` members.
+- **Subagents:** None observed. `mainAgentState` carries `runId`,
+  `childRunIds`, and `ancestorRunIds`, and the bundle defines
+  `freebuff-desktop-thread` and `freebuff-desktop-autorun` agent ids, but no
+  column ties one stored thread to a parent thread. Agentsview therefore records
+  no parent relationship for this provider; revisit if a parent reference
+  appears.
+- **Agentsview:** `internal/parser/freebuff_desktop.go` and
+  `internal/parser/freebuff_desktop_provider.go`. The provider's root is the
+  `projects` directory, so auth sessions and the device key one level up stay
+  out of reach. Rows are read inside one read transaction, and the content
+  fingerprint covers the thread row, its messages, and its run state, because
+  the store rewrites a turn's parts and metrics in place while it streams and a
+  millisecond stat cannot see it. Attachments become marker lines, never their
+  paths. Opaque gateway model pointers (`m-<digest>` and an encrypted `fbm1.`
+  blob) are dropped rather than stored as model names, so those turns keep
+  their tokens and cost but carry no model.
+
 ## Evener (`evener`)
 
 - **Format:** newline-framed semantic transcript v2; header followed by entries
