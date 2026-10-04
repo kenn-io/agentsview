@@ -399,27 +399,6 @@ type freebuffDesktopMainAgentState struct {
 	MessageHistory []freebuffDesktopHistoryEntry `json:"messageHistory"`
 }
 
-// runState projects the decoded blob onto the Codebuff run-state view, so
-// model resolution runs the same lookup the CLI parser uses instead of a
-// second copy of its rules.
-func (h *freebuffDesktopHarnessState) runState() *codebuffWireRunState {
-	if h == nil {
-		return nil
-	}
-	state := &codebuffWireRunState{Inference: h.Inference}
-	if h.SessionState != nil {
-		state.SessionState = &codebuffWireSessionState{
-			FileContext: h.SessionState.FileContext,
-		}
-		if h.SessionState.MainAgentState != nil {
-			state.SessionState.MainAgentState = &codebuffWireMainAgentState{
-				AgentType: h.SessionState.MainAgentState.AgentType,
-			}
-		}
-	}
-	return state
-}
-
 // freebuffDesktopThread is everything read for one thread in one snapshot.
 type freebuffDesktopThread struct {
 	row       freebuffDesktopThreadRow
@@ -608,6 +587,18 @@ func buildFreebuffDesktopResult(
 
 	session := freebuffDesktopSession(thread, model, machine)
 	events := freebuffDesktopUsageEvents(session.ID, thread)
+	// Peak context is the largest prompt the thread sent, taken from the request
+	// counters rather than from the store's context block: context.usedTokens
+	// is occupancy, not billing. Each event's input, cache-creation, and
+	// cache-read counters recompose the store's inputTokens +
+	// cacheCreationInputTokens, so the shared event rollup yields both the
+	// per-turn prompt and its maximum. This has to happen here because the sync
+	// layer's own event-derived reconciliation skips Source == "session" events,
+	// which is every event this parser emits.
+	if _, _, peak, hasPeak := UsageEventTokenAggregate(events); hasPeak {
+		session.PeakContextTokens = peak
+		session.HasPeakContextTokens = true
+	}
 	session.UsageEvents = events
 	return ParseResult{
 		Session:     session,
@@ -696,15 +687,29 @@ func freebuffDesktopToolResultContent(content []jsontext.Value) string {
 // freebuffDesktopModel resolves the model a thread's turns ran on, in the order
 // the store's own evidence supports: the thread's model column, then a BYOK
 // inference model, then the agent template's model for the run state's own
-// agentType. A gateway pointer resolves to nothing. The store writes two such
-// shapes, a ten-hex-digit "m-..." digest alias and an "fbm1." prefix followed
-// by an encrypted blob, and neither names a model this archive can price or
-// display. Dropping them leaves that turn's tokens and recorded cost intact but
-// unattributed, which beats storing a pointer as a model name.
+// agentType.
+//
+// Every step is guarded, because the store writes two opaque gateway shapes in
+// each of them: a ten-hex-digit "m-..." digest alias and an "fbm1." prefix
+// followed by an encrypted blob. Neither names a model this archive can price or
+// display, so an opaque value is never returned, at any step. That guard is why
+// this chain does not simply call codebuffTurnModel: that helper returns its
+// BYOK and template values unchecked.
+//
+// The last resort is the agent type itself, an agent template id such as
+// "freebuff-desktop-thread-local-v3", which is also where the CLI parser's
+// lookup ends. It is the difference between a stored row and a reportable one,
+// because usage reporting counts only rows that name a model; a thread whose
+// model is a gateway pointer is the common case, not the exception. A thread
+// that records no agent type at all keeps an empty model, the one case where
+// real counters have nothing to be attributed to.
 func freebuffDesktopModel(
 	thread freebuffDesktopThreadRow, harness *freebuffDesktopHarnessState,
 ) string {
-	if model := freebuffDesktopModelName(strings.TrimSpace(thread.model)); model != "" {
+	agentType := freebuffDesktopAgentType(harness)
+	if model := freebuffDesktopModelName(
+		strings.TrimSpace(thread.model),
+	); model != "" {
 		return model
 	}
 	if harness != nil && harness.Inference != nil &&
@@ -715,12 +720,37 @@ func freebuffDesktopModel(
 			return model
 		}
 	}
+	if model := freebuffDesktopModelName(
+		freebuffDesktopTemplateModel(harness, agentType),
+	); model != "" {
+		return model
+	}
+	return agentType
+}
+
+// freebuffDesktopAgentType reads the run state's agent type, which is both the
+// key into the template catalog and the id recorded when no model name
+// resolves.
+func freebuffDesktopAgentType(harness *freebuffDesktopHarnessState) string {
 	if harness == nil || harness.SessionState == nil ||
-		harness.SessionState.MainAgentState == nil ||
-		harness.SessionState.MainAgentState.AgentType == "" {
+		harness.SessionState.MainAgentState == nil {
 		return ""
 	}
-	return freebuffDesktopModelName(codebuffTurnModel(harness.runState()))
+	return strings.TrimSpace(harness.SessionState.MainAgentState.AgentType)
+}
+
+// freebuffDesktopTemplateModel reads the agent template's own model for
+// agentType. The catalog is the run state's fileContext member the CLI parser
+// reads, so the shared wire struct is reused rather than restated; a missing
+// entry is a map miss and yields the zero template.
+func freebuffDesktopTemplateModel(
+	harness *freebuffDesktopHarnessState, agentType string,
+) string {
+	if agentType == "" || harness == nil || harness.SessionState == nil ||
+		harness.SessionState.FileContext == nil {
+		return ""
+	}
+	return harness.SessionState.FileContext.AgentTemplates[agentType].Model
 }
 
 // freebuffDesktopModelName drops a resolved value that is still a gateway

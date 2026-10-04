@@ -746,10 +746,13 @@ window of each conversation, inside the thread's own run state, so an older
 tool call can show without its output. That is a property of the store, not a
 parse gap: AgentsView never invents a result to fill it in.
 
-A few turns name their model only by an encrypted pointer that the Freebuff
-gateway resolves. AgentsView records those turns' tokens and recorded cost but
-leaves the model blank rather than storing the pointer as a model name, so
-catalog pricing cannot resolve a rate for them.
+Most threads name their model only by a pointer that the Freebuff gateway
+resolves, such as a short digest or an encrypted blob. AgentsView never stores
+that pointer as a model name. Instead it records the agent template id the
+thread's own run state names, such as `freebuff-desktop-thread-local-v3`, so
+those turns' tokens and the store's recorded cost reach your usage reports
+instead of being hidden. The template id has no catalog rate of its own, so it
+is listed as an unpriced model.
 
 **OpenHands CLI shallow watch:** OpenHands stores each conversation in its own
 subdirectory, which would consume one recursive file watch per session and can

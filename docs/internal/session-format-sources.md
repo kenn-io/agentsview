@@ -3772,8 +3772,9 @@ schemas keep their existing ordering behavior.
   the store rewrites a turn's parts and metrics in place while it streams and a
   millisecond stat cannot see it. Attachments become marker lines, never their
   paths. Opaque gateway model pointers (`m-<digest>` and an encrypted `fbm1.`
-  blob) are dropped rather than stored as model names, so those turns keep
-  their tokens and cost but carry no model.
+  blob) are never stored as model names; when every step of the thread's own
+  resolution chain dead-ends on one, the run state's `agentType` is recorded
+  instead, because a usage row without a model is stored but never reported.
 
 ## Evener (`evener`)
 

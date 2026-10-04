@@ -129,6 +129,11 @@ func newFreebuffDesktopTestStore(
 	return store
 }
 
+// freebuffDesktopTestOccupancy is the context-occupancy number every synthetic
+// metrics block carries. It is deliberately unlike any prompt in these
+// fixtures, so a test can prove occupancy never reaches a token total.
+const freebuffDesktopTestOccupancy = int64(64_799)
+
 // freebuffDesktopTestMetrics builds a real assistant metrics block:
 // inputTokens inclusive of the cached prefix, a separate output count, and the
 // context-occupancy block the store also writes.
@@ -144,12 +149,13 @@ func freebuffDesktopTestMetrics(
 		incompleteField = `"usageIncomplete":1`
 	}
 	return fmt.Sprintf(
-		`{"context":{"usedTokens":64799,"compactionThresholdTokens":400000,`+
+		`{"context":{"usedTokens":%d,"compactionThresholdTokens":400000,`+
 			`"windowTokens":1000000},"compactions":[],`+
 			`"usage":{"inputTokens":%d,"cachedInputTokens":%d,`+
 			`"outputTokens":%d,"reasoningOutputTokens":11,`+
 			`"totalTokens":%d},%s,%s}`,
-		input, cached, output, input+output, costField, incompleteField,
+		freebuffDesktopTestOccupancy, input, cached, output, input+output,
+		costField, incompleteField,
 	)
 }
 
@@ -173,6 +179,23 @@ func freebuffDesktopTestRunState(
 			`{"model":%s}}}}}`,
 		strconv.Quote(agentType), strings.Join(entries, ","),
 		strconv.Quote(agentType), strconv.Quote(model),
+	)
+}
+
+// freebuffDesktopTestByokRunState builds a harness_state blob whose inference
+// block records a BYOK connection, the second step of model resolution. The
+// messageHistory is empty: this blob is about the inference and template
+// members only.
+func freebuffDesktopTestByokRunState(
+	agentType, inferenceModel, templateModel string,
+) string {
+	return fmt.Sprintf(
+		`{"traceSessionId":"trace-1","inference":{"source":"byok","model":%s},`+
+			`"sessionState":{"mainAgentState":{"agentType":%s,"creditsUsed":3,`+
+			`"messageHistory":[]},"fileContext":{"cwd":"/workspace/demo",`+
+			`"agentTemplates":{%s:{"model":%s}}}}}`,
+		strconv.Quote(inferenceModel), strconv.Quote(agentType),
+		strconv.Quote(agentType), strconv.Quote(templateModel),
 	)
 }
 
@@ -541,9 +564,13 @@ func TestFreebuffDesktopTokenMappingSplitsTheCachedPrefix(t *testing.T) {
 	assert.Equal(t, 11, event.ReasoningTokens)
 	assert.Equal(t, "session", event.Source)
 
-	// context.usedTokens is occupancy, not billing, and never reaches a total.
-	assert.Zero(t, session.PeakContextTokens)
-	assert.False(t, session.HasPeakContextTokens)
+	// Peak context is the billed prompt this turn sent, 1,842,018 =
+	// inputTokens + cacheCreationInputTokens, and not the 64,799 the same turn
+	// also records as context occupancy.
+	assert.True(t, session.HasPeakContextTokens)
+	assert.Equal(t, 1_842_018, session.PeakContextTokens)
+	assert.NotEqual(t, freebuffDesktopTestOccupancy, session.PeakContextTokens,
+		"occupancy must never be reported as the peak prompt")
 }
 
 func TestFreebuffDesktopCostPresence(t *testing.T) {
@@ -628,6 +655,112 @@ func TestFreebuffDesktopIncompleteUsageEmitsNothing(t *testing.T) {
 
 	assert.Empty(t, session.UsageEvents,
 		"an unattributable turn is not a row of zeros, and a user row is not usage")
+	assert.False(t, session.HasPeakContextTokens,
+		"an unattributable turn contributes no prompt, so no peak is claimed")
+	assert.Zero(t, session.PeakContextTokens)
+}
+
+// TestFreebuffDesktopPeakContextIsTheLargestBilledPrompt pins the peak to the
+// request counters. The later turn here sends the larger prompt, and the
+// uncached, cached, and cache-creation counters of that turn must recompose the
+// stored prompt exactly, so a peak built from any subset of them, or from the
+// context-occupancy block, fails.
+func TestFreebuffDesktopPeakContextIsTheLargestBilledPrompt(t *testing.T) {
+	root := newFreebuffDesktopTestRoot(t)
+	store := newFreebuffDesktopTestStore(t, root, "demo")
+	turn := func(
+		text string, used, input, cached, cacheCreation, output int64,
+		incomplete bool,
+	) freebuffDesktopTestMessage {
+		incompleteField := `"usageIncomplete":0`
+		if incomplete {
+			incompleteField = `"usageIncomplete":1`
+		}
+		return freebuffDesktopTestMessage{
+			Role:  "assistant",
+			Parts: freebuffDesktopTestParts(`{"kind":"text","text":"` + text + `"}`),
+			Metrics: fmt.Sprintf(
+				`{"context":{"usedTokens":%d,"windowTokens":1000000},`+
+					`"usage":{"inputTokens":%d,"cachedInputTokens":%d,`+
+					`"cacheCreationInputTokens":%d,"outputTokens":%d},`+
+					`"costUsd":0,%s}`,
+				used, input, cached, cacheCreation, output, incompleteField,
+			),
+		}
+	}
+	store.write(t, freebuffDesktopTestThread{
+		ID: "thread-peak", Title: "Peak", Model: "z-ai/glm-5.3-flash",
+		CreatedAt: freebuffDesktopTestTS, Outcome: "completed",
+		Messages: []freebuffDesktopTestMessage{
+			turn("first", 90_000, 1_000, 0, 0, 20, false),
+			// The largest prompt: 4,000 input of which 900 is cached, plus
+			// 1,000 written to cache this turn.
+			turn("second", 4_500, 4_000, 900, 1_000, 30, false),
+			// A far larger prompt the app could not attribute, so it must
+			// not become the peak.
+			turn("third", 500_000, 900_000, 800_000, 0, 40, true),
+		},
+	})
+
+	session, _ := store.parse(t, "thread-peak")
+
+	require.Len(t, session.UsageEvents, 2,
+		"the unattributable turn emits nothing to roll up")
+	assert.True(t, session.HasPeakContextTokens)
+	assert.Equal(t, 5_000, session.PeakContextTokens,
+		"the peak is the largest prompt the thread sent, 4,000 input plus "+
+			"1,000 written to cache")
+	assert.NotEqual(t, 90_000, session.PeakContextTokens)
+	assert.NotEqual(t, 4_500, session.PeakContextTokens)
+	assert.NotEqual(t, 900_000, session.PeakContextTokens,
+		"a turn the app could not attribute contributes no peak")
+}
+
+// TestFreebuffDesktopNoPeakWithoutAttributableUsage covers the thread whose
+// every turn lacks a usage object or is flagged incomplete: there is no billed
+// prompt anywhere, so claiming a peak would report a number the store never
+// gave.
+func TestFreebuffDesktopNoPeakWithoutAttributableUsage(t *testing.T) {
+	root := newFreebuffDesktopTestRoot(t)
+	store := newFreebuffDesktopTestStore(t, root, "demo")
+	store.write(t, freebuffDesktopTestThread{
+		ID: "thread-no-peak", Title: "No peak", Model: "z-ai/glm-5.3-flash",
+		CreatedAt: freebuffDesktopTestTS, Outcome: "completed",
+		Messages: []freebuffDesktopTestMessage{
+			{
+				Role:    "assistant",
+				Parts:   freebuffDesktopTestParts(`{"kind":"text","text":"a"}`),
+				Metrics: freebuffDesktopTestMetrics(500, 400, 30, "0", true),
+				TS:      freebuffDesktopTestTS,
+			},
+			{
+				// Occupancy with no usage object at all: the largest number
+				// on the row is not a prompt.
+				Role:  "assistant",
+				Parts: freebuffDesktopTestParts(`{"kind":"text","text":"b"}`),
+				Metrics: fmt.Sprintf(
+					`{"context":{"usedTokens":%d},"usageIncomplete":1}`,
+					700_000,
+				),
+				TS: freebuffDesktopTestTS + 1,
+			},
+			{
+				Role:  "assistant",
+				Parts: freebuffDesktopTestParts(`{"kind":"text","text":"c"}`),
+				Metrics: fmt.Sprintf(
+					`{"context":{"usedTokens":%d}}`, 800_000,
+				),
+				TS: freebuffDesktopTestTS + 2,
+			},
+		},
+	})
+
+	session, _ := store.parse(t, "thread-no-peak")
+
+	assert.Empty(t, session.UsageEvents)
+	assert.False(t, session.HasPeakContextTokens)
+	assert.Zero(t, session.PeakContextTokens,
+		"occupancy alone is never a billed prompt")
 }
 
 func TestFreebuffDesktopModelResolution(t *testing.T) {
@@ -659,22 +792,61 @@ func TestFreebuffDesktopModelResolution(t *testing.T) {
 			Messages: assistant("b"),
 		},
 		freebuffDesktopTestThread{
+			ID: "thread-digest-deadend", Title: "Digest dead end",
+			CreatedAt: freebuffDesktopTestTS,
+			// The digest alias appears in both the thread column and the
+			// template, so the template id is all that is left.
+			Model:   "m-22ff70c712",
+			Outcome: "completed",
+			HarnessState: freebuffDesktopTestRunState(
+				"freebuff-desktop-thread-local-v3", "m-00032eaeec", nil,
+			),
+			Messages: assistant("c"),
+		},
+		freebuffDesktopTestThread{
 			ID: "thread-encrypted", Title: "Encrypted",
 			CreatedAt: freebuffDesktopTestTS,
 			// Both the thread column and the template hold an opaque gateway
-			// pointer, so no model is recorded at all.
+			// pointer, so the agent template id stands in for the model.
 			Model:   "fbm1.AAEAAUPlPCIL-dcRP30x0Dhx0NhwejQ8y7cmALZU6",
 			Outcome: "completed",
 			HarnessState: freebuffDesktopTestRunState(
 				"freebuff-desktop-thread-local-v3",
 				"fbm1.AAEAAUPrd0axwfHo-58Gv0MPf-q_MpzpXqudfcXtx", nil,
 			),
-			Messages: assistant("c"),
+			Messages: assistant("d"),
+		},
+		freebuffDesktopTestThread{
+			ID: "thread-byok", Title: "BYOK",
+			CreatedAt: freebuffDesktopTestTS,
+			// A BYOK connection names a model directly and outranks the
+			// template even though the thread column is an alias.
+			Model:   "m-00032eaeec",
+			Outcome: "completed",
+			HarnessState: freebuffDesktopTestByokRunState(
+				"freebuff-desktop-thread-local-v3", "anthropic/claude-sonnet-4-5",
+				"upstage/solar-pro4",
+			),
+			Messages: assistant("e"),
+		},
+		freebuffDesktopTestThread{
+			ID: "thread-byok-opaque", Title: "BYOK pointer",
+			CreatedAt: freebuffDesktopTestTS,
+			// An opaque BYOK model is skipped like any other pointer, so the
+			// template catalog still gets its turn.
+			Model:   "m-00032eaeec",
+			Outcome: "completed",
+			HarnessState: freebuffDesktopTestByokRunState(
+				"freebuff-desktop-thread-local-v3",
+				"fbm1.AAEAAUPrd0axwfHo-58Gv0MPf-q_MpzpXqudfcXtx",
+				"upstage/solar-pro4",
+			),
+			Messages: assistant("f"),
 		},
 		freebuffDesktopTestThread{
 			ID: "thread-null-model", Title: "No model",
 			CreatedAt: freebuffDesktopTestTS, Outcome: "completed",
-			Messages: assistant("d"),
+			Messages: assistant("g"),
 		},
 	)
 
@@ -687,17 +859,77 @@ func TestFreebuffDesktopModelResolution(t *testing.T) {
 	assert.Equal(t, "upstage/solar-pro4", alias.UsageEvents[0].Model)
 	assert.Equal(t, "upstage/solar-pro4", aliasMessages[0].Model)
 
-	// An opaque pointer is dropped rather than stored as a model name, and
-	// the turn's tokens still land.
-	encrypted, _ := store.parse(t, "thread-encrypted")
-	require.Len(t, encrypted.UsageEvents, 1)
-	assert.Empty(t, encrypted.UsageEvents[0].Model)
-	assert.Equal(t, 5, encrypted.UsageEvents[0].InputTokens)
+	byok, _ := store.parse(t, "thread-byok")
+	require.Len(t, byok.UsageEvents, 1)
+	assert.Equal(t, "anthropic/claude-sonnet-4-5", byok.UsageEvents[0].Model,
+		"a BYOK inference model outranks the template catalog")
 
+	// The guard is not confined to the thread column: a pointer found mid-chain
+	// is skipped the same way and resolution continues.
+	byokPointer, _ := store.parse(t, "thread-byok-opaque")
+	require.Len(t, byokPointer.UsageEvents, 1)
+	assert.Equal(t, "upstage/solar-pro4", byokPointer.UsageEvents[0].Model,
+		"an opaque BYOK model falls through to the template catalog")
+
+	// Both opaque shapes dead-end the whole chain, so the run state's agent
+	// type stands in. Its tokens still land.
+	for _, threadID := range []string{"thread-digest-deadend", "thread-encrypted"} {
+		fallback, _ := store.parse(t, threadID)
+		require.Len(t, fallback.UsageEvents, 1)
+		assert.Equal(t,
+			"freebuff-desktop-thread-local-v3", fallback.UsageEvents[0].Model,
+			"%s records an agent template id when no model name resolves", threadID,
+		)
+		assert.False(t, freebuffDesktopOpaqueModel(fallback.UsageEvents[0].Model),
+			"an opaque gateway pointer is never stored as a model name")
+		assert.Equal(t, 5, fallback.UsageEvents[0].InputTokens)
+	}
+
+	// A thread with no run state at all records no agent type, so there is
+	// nothing to fall back to.
 	noModel, _ := store.parse(t, "thread-null-model")
 	require.Len(t, noModel.UsageEvents, 1)
 	assert.Empty(t, noModel.UsageEvents[0].Model)
 	assert.Equal(t, 5, noModel.UsageEvents[0].InputTokens)
+}
+
+// TestFreebuffDesktopOpaqueModelKeepsTheUsageRowReportable covers the common
+// store shape: most threads carry a gateway pointer rather than a model name.
+// Usage reporting counts only rows that name a model, so an empty model here
+// would leave those turns' tokens and cost stored and invisible.
+func TestFreebuffDesktopOpaqueModelKeepsTheUsageRowReportable(t *testing.T) {
+	root := newFreebuffDesktopTestRoot(t)
+	store := newFreebuffDesktopTestStore(t, root, "demo")
+	store.write(t, freebuffDesktopTestThread{
+		ID: "thread-reportable", Title: "Reportable",
+		Model:   "m-00032eaeec",
+		Outcome: "completed",
+		HarnessState: freebuffDesktopTestRunState(
+			"freebuff-desktop-thread-local-v3", "m-22ff70c712", nil,
+		),
+		Messages: []freebuffDesktopTestMessage{{
+			Role:    "assistant",
+			Parts:   freebuffDesktopTestParts(`{"kind":"text","text":"hi"}`),
+			Metrics: freebuffDesktopTestMetrics(4_000, 3_000, 120, "0.02", false),
+			TS:      freebuffDesktopTestTS,
+		}},
+	})
+
+	session, messages := store.parse(t, "thread-reportable")
+
+	require.Len(t, session.UsageEvents, 1)
+	event := session.UsageEvents[0]
+	assert.Equal(t, "freebuff-desktop-thread-local-v3", event.Model)
+	assert.Equal(t, event.Model, messages[0].Model,
+		"the turn and its usage row agree on the model")
+	assert.NotEmpty(t, event.Model,
+		"a usage row without a model is stored but never reported")
+	assert.NotContains(t, event.Model, "m-00032eaeec")
+	assert.NotContains(t, event.Model, "m-22ff70c712")
+	assert.Equal(t, 1_000, event.InputTokens)
+	assert.Equal(t, 3_000, event.CacheReadInputTokens)
+	require.NotNil(t, event.Cost)
+	assert.Equal(t, money.Money{Microdollars: 20_000}, *event.Cost)
 }
 
 func TestFreebuffDesktopModelIsStampedOnToolOnlyTurns(t *testing.T) {
@@ -962,6 +1194,9 @@ func TestFreebuffDesktopObservedToolNamesMapToCategories(t *testing.T) {
 }
 
 func TestFreebuffDesktopContextOccupancyNeverFeedsATokenTotal(t *testing.T) {
+	// The occupancy this turn reports, distinct from its billed prompt so the
+	// two cannot be confused.
+	const occupancy = 88_824
 	root := newFreebuffDesktopTestRoot(t)
 	store := newFreebuffDesktopTestStore(t, root, "demo")
 	store.write(t, freebuffDesktopTestThread{
@@ -972,10 +1207,13 @@ func TestFreebuffDesktopContextOccupancyNeverFeedsATokenTotal(t *testing.T) {
 			Parts: freebuffDesktopTestParts(`{"kind":"text","text":"a"}`),
 			// Occupancy is 88,824 while the request counters total far less;
 			// only the request counters may be used.
-			Metrics: `{"context":{"usedTokens":88824,` +
-				`"compactionThresholdTokens":320000,"windowTokens":1000000},` +
-				`"usage":{"inputTokens":1000,"cachedInputTokens":900,` +
-				`"outputTokens":50,"totalTokens":1050},"costUsd":0}`,
+			Metrics: fmt.Sprintf(
+				`{"context":{"usedTokens":%d,`+
+					`"compactionThresholdTokens":320000,"windowTokens":1000000},`+
+					`"usage":{"inputTokens":1000,"cachedInputTokens":900,`+
+					`"outputTokens":50,"totalTokens":1050},"costUsd":0}`,
+				occupancy,
+			),
 			TS: freebuffDesktopTestTS,
 		}},
 	})
@@ -987,7 +1225,12 @@ func TestFreebuffDesktopContextOccupancyNeverFeedsATokenTotal(t *testing.T) {
 	assert.Equal(t, 100, event.InputTokens)
 	assert.Equal(t, 900, event.CacheReadInputTokens)
 	assert.Equal(t, 50, event.OutputTokens)
-	assert.Zero(t, session.PeakContextTokens)
+	// The peak is the 1,000-token request prompt, not the 88,824-token
+	// occupancy the store records beside it.
+	assert.True(t, session.HasPeakContextTokens)
+	assert.Equal(t, 1_000, session.PeakContextTokens)
+	assert.NotEqual(t, occupancy, session.PeakContextTokens,
+		"a turn that bills 1,000 tokens never had 88,824 tokens of context")
 	assert.NotContains(t, fmt.Sprint(event), "88824")
 }
 
