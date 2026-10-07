@@ -20,6 +20,12 @@ The latest published release is
   an older tool call can appear without its result. That is the store's
   behavior, not a parse gap, and AgentsView does not invent output to fill it
   in.
+- Freebuff Desktop usage reports now show the model each session ran on. The
+  desktop app records many model selections only as an opaque catalog key, and
+  every such session previously showed the same agent template name. Those
+  sessions now show the app's own model key, so different models appear as
+  different rows instead of one shared bucket. The first sync after upgrading
+  re-reads existing Freebuff Desktop sessions once.
 - The web UI reports an anonymous `app_opened` event through the server when it
   loads and on the first focus of each later UTC day.
   `AGENTSVIEW_TELEMETRY_ENABLED=0` turns it off with the daemon ping.

@@ -867,8 +867,9 @@ func TestFreebuffDesktopModelResolution(t *testing.T) {
 		freebuffDesktopTestThread{
 			ID: "thread-digest-deadend", Title: "Digest dead end",
 			CreatedAt: freebuffDesktopTestTS,
-			// The digest alias appears in both the thread column and the
-			// template, so the template id is all that is left.
+			// No step names a model, but the thread's own column
+			// records a digest alias, which is the model's stable
+			// identity, so that key is what the thread reports.
 			Model:   "m-22ff70c712",
 			Outcome: "completed",
 			HarnessState: freebuffDesktopTestRunState(
@@ -944,19 +945,24 @@ func TestFreebuffDesktopModelResolution(t *testing.T) {
 	assert.Equal(t, "upstage/solar-pro4", byokPointer.UsageEvents[0].Model,
 		"an opaque BYOK model falls through to the template catalog")
 
-	// Both opaque shapes dead-end the whole chain, so the run state's agent
-	// type stands in. Its tokens still land.
-	for _, threadID := range []string{"thread-digest-deadend", "thread-encrypted"} {
-		fallback, _ := store.parse(t, threadID)
-		require.Len(t, fallback.UsageEvents, 1)
-		assert.Equal(t,
-			"freebuff-desktop-thread-local-v3", fallback.UsageEvents[0].Model,
-			"%s records an agent template id when no model name resolves", threadID,
-		)
-		assert.False(t, freebuffDesktopOpaqueModel(fallback.UsageEvents[0].Model),
-			"an opaque gateway pointer is never stored as a model name")
-		assert.Equal(t, 5, fallback.UsageEvents[0].InputTokens)
-	}
+	// No step names a model. A digest alias is the model's stable
+	// identity, so the thread's own key is reported and its tokens
+	// stay attributed to a distinct model row.
+	digest, _ := store.parse(t, "thread-digest-deadend")
+	require.Len(t, digest.UsageEvents, 1)
+	assert.Equal(t, "m-22ff70c712", digest.UsageEvents[0].Model,
+		"a thread whose own column records a digest alias reports that key")
+	assert.Equal(t, 5, digest.UsageEvents[0].InputTokens)
+
+	// An encrypted blob is not deterministic, so it cannot identify
+	// a model and the run state's agent type stands in. Its tokens
+	// still land.
+	encrypted, _ := store.parse(t, "thread-encrypted")
+	require.Len(t, encrypted.UsageEvents, 1)
+	assert.Equal(t,
+		"freebuff-desktop-thread-local-v3", encrypted.UsageEvents[0].Model,
+		"an encrypted blob leaves only the agent template id")
+	assert.Equal(t, 5, encrypted.UsageEvents[0].InputTokens)
 
 	// A thread with no run state at all records no agent type, so there is
 	// nothing to fall back to.
@@ -992,17 +998,65 @@ func TestFreebuffDesktopOpaqueModelKeepsTheUsageRowReportable(t *testing.T) {
 
 	require.Len(t, session.UsageEvents, 1)
 	event := session.UsageEvents[0]
-	assert.Equal(t, "freebuff-desktop-thread-local-v3", event.Model)
+	assert.Equal(t, "m-00032eaeec", event.Model,
+		"a thread recorded only as a digest alias reports that key")
 	assert.Equal(t, event.Model, messages[0].Model,
 		"the turn and its usage row agree on the model")
 	assert.NotEmpty(t, event.Model,
 		"a usage row without a model is stored but never reported")
-	assert.NotContains(t, event.Model, "m-00032eaeec")
-	assert.NotContains(t, event.Model, "m-22ff70c712")
+	assert.NotContains(t, event.Model, "fbm1.")
 	assert.Equal(t, 1_000, event.InputTokens)
 	assert.Equal(t, 3_000, event.CacheReadInputTokens)
 	require.NotNil(t, event.Cost)
 	assert.Equal(t, money.Money{Microdollars: 20_000}, *event.Cost)
+}
+
+// TestFreebuffDesktopDigestKeysKeepModelsDistinct covers the reporting
+// granularity the digest fallback buys: two threads on different
+// gateway models, both recorded only as catalog keys, report two
+// distinct models rather than collapsing into one shared
+// agent-template bucket.
+func TestFreebuffDesktopDigestKeysKeepModelsDistinct(t *testing.T) {
+	root := newFreebuffDesktopTestRoot(t)
+	store := newFreebuffDesktopTestStore(t, root, "demo")
+	assistant := func() []freebuffDesktopTestMessage {
+		return []freebuffDesktopTestMessage{{
+			Role:    "assistant",
+			Parts:   freebuffDesktopTestParts(`{"kind":"text","text":"hi"}`),
+			Metrics: freebuffDesktopTestMetrics(10, 5, 2, "0", false),
+			TS:      freebuffDesktopTestTS,
+		}}
+	}
+	store.write(t,
+		freebuffDesktopTestThread{
+			ID: "thread-key-a", Title: "Key A",
+			CreatedAt: freebuffDesktopTestTS,
+			Model:     "m-7e20df6765", Outcome: "completed",
+			HarnessState: freebuffDesktopTestRunState(
+				"freebuff-desktop-thread-local-v3", "m-7e20df6765", nil,
+			),
+			Messages: assistant(),
+		},
+		freebuffDesktopTestThread{
+			ID: "thread-key-b", Title: "Key B",
+			CreatedAt: freebuffDesktopTestTS,
+			Model:     "m-9a7e098cc1", Outcome: "completed",
+			HarnessState: freebuffDesktopTestRunState(
+				"freebuff-desktop-thread-local-v3", "m-9a7e098cc1", nil,
+			),
+			Messages: assistant(),
+		},
+	)
+
+	first, _ := store.parse(t, "thread-key-a")
+	second, _ := store.parse(t, "thread-key-b")
+
+	require.Len(t, first.UsageEvents, 1)
+	require.Len(t, second.UsageEvents, 1)
+	assert.Equal(t, "m-7e20df6765", first.UsageEvents[0].Model)
+	assert.Equal(t, "m-9a7e098cc1", second.UsageEvents[0].Model)
+	assert.NotEqual(t, first.UsageEvents[0].Model, second.UsageEvents[0].Model,
+		"two gateway models recorded only as keys stay distinct")
 }
 
 func TestFreebuffDesktopModelIsStampedOnToolOnlyTurns(t *testing.T) {

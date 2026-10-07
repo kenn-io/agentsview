@@ -3776,11 +3776,18 @@ schemas keep their existing ordering behavior.
   `messages.ts`), not the container's physical mtime; the sync engine's
   DB-backed change detection compares a stored session's mtime against the
   provider's fingerprint for the same thread, so the two must be one number.
-  Attachments become marker lines, never their paths. Opaque gateway model
-  pointers (`m-<digest>` and an encrypted `fbm1.` blob) are never stored as
-  model names; when every step of the thread's own resolution chain dead-ends on
-  one, the run state's `agentType` is recorded instead, because a usage row
-  without a model is stored but never reported.
+  Attachments become marker lines, never their paths. Model resolution
+  prefers a readable name from any step — the thread's `model` column,
+  a BYOK inference model, or the run state's agent-template catalog —
+  because a gateway-selected thread can carry an opaque column while its
+  template entry names the model in plain text. When no step names a
+  model but the selection is recorded as a gateway catalog key
+  (`m-<digest>`), that key is reported verbatim: it is the model's
+  stable identity, so distinct gateway models stay distinct in usage
+  reports. An encrypted `fbm1.` blob is never reported (its ciphertext
+  is not deterministic, so it cannot identify a model), and a thread
+  that records nothing falls back to the run state's `agentType`,
+  because a usage row without a model is stored but never reported.
 - **Session totals are parser-derived:** the store keeps counters per turn and
   no session aggregate, so the session's total output tokens and peak context
   tokens are summed in the parser from the usage events it emits

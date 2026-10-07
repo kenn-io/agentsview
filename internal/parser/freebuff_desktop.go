@@ -699,46 +699,53 @@ func freebuffDesktopToolResultContent(content []jsontext.Value) string {
 	return strings.Join(blocks, "\n")
 }
 
-// freebuffDesktopModel resolves the model a thread's turns ran on, in the order
-// the store's own evidence supports: the thread's model column, then a BYOK
-// inference model, then the agent template's model for the run state's own
-// agentType.
+// freebuffDesktopModel resolves the model a thread's turns ran on, in the
+// order the store's own evidence supports.
 //
-// The last three steps are the shared run-state reads codebuffTurnModel uses
-// for the CLI, so the rule itself is written once. What differs is this chain's
-// two extra inputs and its guard: the thread's model column has no CLI
-// equivalent, and every resolved value is checked because the store writes two
-// opaque gateway shapes in each of them — a ten-hex-digit "m-..." digest alias
-// and an "fbm1." prefix followed by an encrypted blob. Neither names a model
-// this archive can price or display, so an opaque value is never returned, at
-// any step, and each value is also whitespace-normalized on the way out.
+// First, a readable name at any step wins, whatever the earlier steps
+// recorded: the thread's own model column, then a BYOK inference model,
+// then the agent template's model for the run state's agentType. A
+// gateway-selected thread can carry an opaque column while its template
+// catalog entry names the model in plain text, so the readable name must
+// not be masked by the opaque value ahead of it.
+//
+// When no step names a model, the thread's own column, the BYOK
+// connection, and the template catalog still record the selection as a
+// digest alias — the same `m-<hex>` key space the app's settings write
+// as its model selection. That key is the model's stable identity: two
+// threads on the same gateway model carry the same key, and two different
+// models never share one. Reporting it verbatim keeps distinct gateway
+// models distinct in usage reports, where the agent template id would
+// collapse them into one bucket. An `fbm1.` blob is deliberately excluded
+// from this fallback: its ciphertext is not deterministic (two threads on
+// one model carry different blobs), so it cannot identify a model.
 //
 // The last resort is the agent type itself, an agent template id such as
-// "freebuff-desktop-thread-local-v3", which is also where the CLI parser's
-// lookup ends. It is the difference between a stored row and a reportable one,
-// because usage reporting counts only rows that name a model; a thread whose
-// model is a gateway pointer is the common case, not the exception. A thread
-// that records no agent type at all keeps an empty model, the one case where
-// real counters have nothing to be attributed to.
+// "freebuff-desktop-thread-local-v3", reached only when a thread records
+// nothing but the agent type. It is the difference between a stored row
+// and a reportable one, because usage reporting counts only rows that
+// name a model; a thread that records no agent type at all keeps an
+// empty model, the one case where real counters have nothing to be
+// attributed to.
 func freebuffDesktopModel(
 	thread freebuffDesktopThreadRow, harness *freebuffDesktopHarnessState,
 ) string {
 	state := freebuffDesktopModelState(harness)
 	agentType := codebuffRunStateAgentType(state)
-	if model := freebuffDesktopModelName(
+	candidates := []string{
 		strings.TrimSpace(thread.model),
-	); model != "" {
-		return model
-	}
-	if model := freebuffDesktopModelName(
 		strings.TrimSpace(codebuffByokModel(state)),
-	); model != "" {
-		return model
-	}
-	if model := freebuffDesktopModelName(
 		codebuffTemplateModel(state),
-	); model != "" {
-		return model
+	}
+	for _, candidate := range candidates {
+		if model := freebuffDesktopModelName(candidate); model != "" {
+			return model
+		}
+	}
+	for _, candidate := range candidates {
+		if freebuffDesktopDigestModelRE.MatchString(candidate) {
+			return candidate
+		}
 	}
 	return agentType
 }

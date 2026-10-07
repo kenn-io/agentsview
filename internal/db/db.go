@@ -565,7 +565,12 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // rows with source_subtype peer_message instead of user prompts. Re-parse
 // unchanged Claude sources so user-message counts and first messages drop
 // them.)
-const dataVersion = 126
+// (127: Freebuff Desktop threads whose model the app records only as a
+// gateway catalog key now report that key as the model instead of the
+// agent template id, so distinct gateway models stay distinct in usage
+// reports. Re-parse unchanged Freebuff Desktop sources because the stored
+// messages.model and usage-event model change while source bytes do not.)
+const dataVersion = 127
 
 const tokenCoverageRepairStatsKey = "token_coverage_repair_v1"
 
