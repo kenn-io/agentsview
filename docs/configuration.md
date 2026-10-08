@@ -772,7 +772,10 @@ AgentsView records each key it meets, with a blank name, in that file on
 the next successful sync; you fill in the names. Use the exact spelling
 the Freebuff CLI reports for the same model (run `agentsview sync` against
 your CLI sessions, or check their session detail), so usage of one model
-on both surfaces lands on a single row. An alias is only a fallback: a
+on both surfaces lands on a single row. The `scripts/freebuff-models`
+helper (`go run ./scripts/freebuff-models`) fetches the gateway catalog
+with your Freebuff login and fills in the names it can match, keeping
+entries you already curated. An alias is only a fallback: a
 readable name recorded by the store itself always wins over the table.
 AgentsView never writes names into the file, only blank keys, and it
 preserves your entries byte-for-byte. The file is operator knowledge, not
