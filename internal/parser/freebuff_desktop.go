@@ -474,7 +474,7 @@ func parseFreebuffDesktopSession(
 		ctx, thread.projectPath, thread.branch, dbPath,
 	)
 
-	result, err := buildFreebuffDesktopResult(&freebuffDesktopThread{
+	result, err := buildFreebuffDesktopResult(ctx, &freebuffDesktopThread{
 		row:       thread,
 		messages:  messages,
 		seqs:      seqs,
@@ -572,12 +572,12 @@ func freebuffDesktopProjectHint(
 // buildFreebuffDesktopResult merges the pruned tool results, resolves the
 // model, and assembles the session with its usage events.
 func buildFreebuffDesktopResult(
-	thread *freebuffDesktopThread, machine string,
+	ctx context.Context, thread *freebuffDesktopThread, machine string,
 ) (ParseResult, error) {
 	harness := decodeFreebuffDesktopHarnessState(thread.row.harnessState)
 	mergeFreebuffDesktopToolResults(thread.messages, harness)
 
-	model := freebuffDesktopModel(thread.row, harness)
+	model := freebuffDesktopModel(ctx, thread.row, harness)
 	for i := range thread.messages {
 		// Stamp the resolved model on every assistant turn, including
 		// tool-only ones, so a turn with no prose keeps its attribution.
@@ -714,11 +714,13 @@ func freebuffDesktopToolResultContent(content []jsontext.Value) string {
 // digest alias — the same `m-<hex>` key space the app's settings write
 // as its model selection. That key is the model's stable identity: two
 // threads on the same gateway model carry the same key, and two different
-// models never share one. Reporting it verbatim keeps distinct gateway
-// models distinct in usage reports, where the agent template id would
-// collapse them into one bucket. An `fbm1.` blob is deliberately excluded
-// from this fallback: its ciphertext is not deterministic (two threads on
-// one model carry different blobs), so it cannot identify a model.
+// models never share one. An operator-maintained alias table (see
+// modelalias) can name a key with the model it maps to; a resolved
+// alias is reported in the key's place, so the same model appears under
+// one name whether the alias was filled in or not. An `fbm1.` blob is
+// deliberately excluded from this fallback: its ciphertext is not
+// deterministic (two threads on one model carry different blobs), so it
+// cannot identify a model.
 //
 // The last resort is the agent type itself, an agent template id such as
 // "freebuff-desktop-thread-local-v3", reached only when a thread records
@@ -728,7 +730,7 @@ func freebuffDesktopToolResultContent(content []jsontext.Value) string {
 // empty model, the one case where real counters have nothing to be
 // attributed to.
 func freebuffDesktopModel(
-	thread freebuffDesktopThreadRow, harness *freebuffDesktopHarnessState,
+	ctx context.Context, thread freebuffDesktopThreadRow, harness *freebuffDesktopHarnessState,
 ) string {
 	state := freebuffDesktopModelState(harness)
 	agentType := codebuffRunStateAgentType(state)
@@ -738,14 +740,23 @@ func freebuffDesktopModel(
 		codebuffTemplateModel(state),
 	}
 	for _, candidate := range candidates {
+		if freebuffDesktopDigestModelRE.MatchString(candidate) {
+			RecordModelAlias(ctx, candidate)
+		}
+	}
+	for _, candidate := range candidates {
 		if model := freebuffDesktopModelName(candidate); model != "" {
 			return model
 		}
 	}
 	for _, candidate := range candidates {
-		if freebuffDesktopDigestModelRE.MatchString(candidate) {
-			return candidate
+		if !freebuffDesktopDigestModelRE.MatchString(candidate) {
+			continue
 		}
+		if model := ResolveModelAlias(ctx, candidate); model != "" {
+			return model
+		}
+		return candidate
 	}
 	return agentType
 }

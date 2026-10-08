@@ -3784,10 +3784,14 @@ schemas keep their existing ordering behavior.
   model but the selection is recorded as a gateway catalog key
   (`m-<digest>`), that key is reported verbatim: it is the model's
   stable identity, so distinct gateway models stay distinct in usage
-  reports. An encrypted `fbm1.` blob is never reported (its ciphertext
-  is not deterministic, so it cannot identify a model), and a thread
-  that records nothing falls back to the run state's `agentType`,
-  because a usage row without a model is stored but never reported.
+  reports. An operator-maintained alias table in the data directory
+  (`model-aliases.json`) may rename keys to the exact model ids used
+  by the Freebuff CLI, so desktop and CLI usage of the same model
+  share one row. An encrypted
+  `fbm1.` blob is never reported (its ciphertext is not deterministic,
+  so it cannot identify a model), and a thread that records nothing
+  falls back to the run state's `agentType`, because a usage row without
+  a model is stored but never reported.
 - **Session totals are parser-derived:** the store keeps counters per turn and
   no session aggregate, so the session's total output tokens and peak context
   tokens are summed in the parser from the usage events it emits

@@ -890,6 +890,7 @@ func coordinateLocalSync(
 		Machine:                 appCfg.InstallationID,
 		BlockedResultCategories: appCfg.ResultContentBlockedCategories,
 		ArchiveContent:          appCfg.ArchiveContent,
+		ModelAliasesDir:         appCfg.DataDir,
 	})
 	defer engine.Close()
 

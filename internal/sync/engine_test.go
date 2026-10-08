@@ -25,6 +25,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/modelalias"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -12182,4 +12183,41 @@ func TestReconcileWatchRootsAfterConstructorCancellation(t *testing.T) {
 	cancel()
 	require.NoError(t, engine.ReconcileWatchRoots(t.Context(), []string{root}, false))
 	assert.True(t, engine.LastReconciliationResult().Complete)
+}
+
+// TestEngineModelAliasesReachParseContexts proves the
+// engine loads the operator's alias table once from the
+// data directory and attaches it at parsePolicyContext,
+// the choke point every parse path decorates through, so
+// an alias-consuming parser resolves opaque model keys on
+// every entry point without per-path wiring.
+func TestEngineModelAliasesReachParseContexts(t *testing.T) {
+	dir := t.TempDir()
+	table := modelalias.Load(dir)
+	table.Merge(map[string]string{
+		"m-7e20df6765": "z-ai/glm-5.3-flash",
+	})
+	require.NoError(t, table.Write(modelalias.AliasesPath(dir)))
+
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		ModelAliasesDir: dir,
+	})
+	t.Cleanup(engine.Close)
+	require.NotNil(t, engine.modelAliases,
+		"the engine loads the alias table from the data directory")
+
+	ctx := engine.parsePolicyContext(t.Context())
+	assert.Equal(t, "z-ai/glm-5.3-flash",
+		parser.ResolveModelAlias(ctx, "m-7e20df6765"),
+		"a parse context carries the alias table")
+	assert.Empty(t, parser.ResolveModelAlias(ctx, "m-9a7e098cc1"),
+		"a key without an entry resolves to no name")
+
+	plain := NewEngine(t.Context(), openTestDB(t), EngineConfig{})
+	t.Cleanup(plain.Close)
+	assert.Nil(t, plain.modelAliases)
+	assert.Empty(t, parser.ResolveModelAlias(
+		plain.parsePolicyContext(t.Context()), "m-7e20df6765"),
+		"an engine without a data directory resolves nothing")
 }

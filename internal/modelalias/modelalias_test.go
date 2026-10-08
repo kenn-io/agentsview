@@ -1,0 +1,226 @@
+package modelalias
+
+import (
+	"encoding/json/v2"
+	"os"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestLoadMissingFileYieldsEmptyTable(t *testing.T) {
+	table := Load(t.TempDir())
+
+	require.NotNil(t, table)
+	assert.True(t, table.IsEmpty())
+	assert.Empty(t, table.Resolve("m-7e20df6765"))
+}
+
+func TestLoadMalformedFileLeavesFileUntouched(t *testing.T) {
+	dir := t.TempDir()
+	path := AliasesPath(dir)
+	raw := "{not json"
+	require.NoError(t, os.WriteFile(path, []byte(raw), 0o600))
+
+	table := Load(dir)
+
+	assert.True(t, table.IsEmpty(),
+		"a malformed file disables aliases for this run")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, raw, string(data),
+		"the malformed file is left exactly as the operator left it")
+}
+
+func TestResolveBlankAndUnknownKeys(t *testing.T) {
+	dir := t.TempDir()
+	raw := `{"version":1,"models":{"m-blank":"","m-named":"z-ai/glm-5.3-flash"}}`
+	require.NoError(t, os.WriteFile(AliasesPath(dir), []byte(raw), 0o600))
+
+	table := Load(dir)
+
+	assert.Empty(t, table.Resolve("m-blank"),
+		"a key the operator left blank resolves to no name")
+	assert.Empty(t, table.Resolve("m-unknown"))
+	assert.Empty(t, table.Resolve("   "))
+}
+
+func TestResolveTrimsWhitespace(t *testing.T) {
+	dir := t.TempDir()
+	raw := `{"version":1,"models":{" m-22ff70c712 ":"  Name With Spaces  "}}`
+	require.NoError(t, os.WriteFile(AliasesPath(dir), []byte(raw), 0o600))
+
+	table := Load(dir)
+
+	assert.Equal(t, "Name With Spaces", table.Resolve("  m-22ff70c712  "),
+		"a hand-edited file with stray spaces still resolves")
+}
+
+func TestFlushPreservesOperatorNames(t *testing.T) {
+	dir := t.TempDir()
+	path := AliasesPath(dir)
+	raw := `{"version":1,"models":{"m-named":"operator-name","m-blank":""}}`
+	require.NoError(t, os.WriteFile(path, []byte(raw), 0o600))
+
+	table := Load(dir)
+	table.Record("m-new")
+	require.NoError(t, table.Flush(dir))
+
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), `"operator-name"`,
+		"the operator's name is preserved byte-for-byte")
+	assert.Contains(t, string(data), `"m-blank": ""`,
+		"an intentionally blank name survives the rewrite")
+	assert.Contains(t, string(data), `"m-new": ""`,
+		"a newly seen key is appended blank")
+}
+
+func TestFlushSkipsRewriteWithoutGrowth(t *testing.T) {
+	dir := t.TempDir()
+	path := AliasesPath(dir)
+	raw := `{"version":1,"models":{"m-present":"name"}}`
+	require.NoError(t, os.WriteFile(path, []byte(raw), 0o600))
+
+	table := Load(dir)
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	require.NoError(t, table.Flush(dir))
+
+	info2, err := os.Stat(path)
+	require.NoError(t, err)
+	assert.Equal(t, info.ModTime(), info2.ModTime(),
+		"a flush that adds nothing must not rewrite the file")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, raw, string(data))
+}
+
+func TestFlushKeepsDeletedKeysDeleted(t *testing.T) {
+	dir := t.TempDir()
+	path := AliasesPath(dir)
+	raw := `{"version":1,"models":{"m-keep":"name","m-drop":"name2"}}`
+	require.NoError(t, os.WriteFile(path, []byte(raw), 0o600))
+
+	table := Load(dir)
+	// Operator deletes a key between Load and Flush.
+	require.NoError(t, os.WriteFile(path,
+		[]byte(`{"version":1,"models":{"m-keep":"name"}}`), 0o600))
+	table.Record("m-fresh")
+	require.NoError(t, table.Flush(dir))
+
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), "m-drop",
+		"a key the operator deleted is not resurrected")
+	assert.Contains(t, string(data), "m-fresh")
+}
+
+func TestFlushResurrectsKeyMetAgain(t *testing.T) {
+	dir := t.TempDir()
+	path := AliasesPath(dir)
+	require.NoError(t, os.WriteFile(path,
+		[]byte(`{"version":1,"models":{"m-x":"name"}}`), 0o600))
+
+	table := Load(dir)
+	require.NoError(t, os.WriteFile(path,
+		[]byte(`{"version":1,"models":{}}`), 0o600))
+	table.Record("m-x")
+	require.NoError(t, table.Flush(dir))
+
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), `"m-x": ""`,
+		"a key met again this run reappears blank")
+}
+
+func TestFlushAtomicWriteLeavesNoTempFile(t *testing.T) {
+	dir := t.TempDir()
+	table := Load(dir)
+	table.Record("m-new")
+	require.NoError(t, table.Flush(dir))
+
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	for _, entry := range entries {
+		assert.Equal(t, AliasesFileName, entry.Name(),
+			"no staging file is left behind")
+	}
+	data, err := os.ReadFile(AliasesPath(dir))
+	require.NoError(t, err)
+	var shape fileShape
+	require.NoError(t, json.Unmarshal(data, &shape),
+		"the published file is complete and parseable")
+
+	info, err := os.Stat(AliasesPath(dir))
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+}
+
+func TestSerializedTableContainsOnlyKeysAndNames(t *testing.T) {
+	dir := t.TempDir()
+	table := Load(dir)
+	table.Record("m-new")
+	require.NoError(t, table.Flush(dir))
+
+	data, err := os.ReadFile(AliasesPath(dir))
+	require.NoError(t, err)
+	assert.Contains(t, string(data), `"version"`,
+		"the envelope carries a version field")
+	assert.NotContains(t, string(data), "session")
+	assert.NotContains(t, string(data), "project")
+	assert.NotContains(t, string(data), "path")
+
+	var top map[string]any
+	require.NoError(t, json.Unmarshal(data, &top))
+	for key := range top {
+		assert.Contains(t, []string{"version", "models"}, key,
+			"no private data leaks into the file")
+	}
+}
+
+func TestResolveOnNilTableIsEmpty(t *testing.T) {
+	var table *Table
+
+	assert.True(t, table.IsEmpty())
+	assert.Empty(t, table.Resolve("m-7e20df6765"))
+}
+
+func TestWriteRoundTripsThroughLoad(t *testing.T) {
+	dir := t.TempDir()
+	table := Load(dir)
+	table.Merge(map[string]string{
+		"m-7e20df6765": "z-ai/glm-5.3-flash",
+		"m-9a7e098cc1": "upstage/solar-pro4",
+	})
+
+	require.NoError(t, table.Write(AliasesPath(dir)))
+
+	reloaded := Load(dir)
+	assert.Equal(t, "z-ai/glm-5.3-flash", reloaded.Resolve("m-7e20df6765"))
+	assert.Equal(t, "upstage/solar-pro4", reloaded.Resolve("m-9a7e098cc1"))
+
+	info, err := os.Stat(AliasesPath(dir))
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+}
+
+func TestMergeKeepsExistingEntries(t *testing.T) {
+	table := Load(t.TempDir())
+
+	added := table.Merge(map[string]string{
+		"m-7e20df6765": "z-ai/glm-5.3-flash",
+		"m-9a7e098cc1": "upstage/solar-pro4",
+	})
+	require.Equal(t, 2, added)
+
+	added = table.Merge(map[string]string{
+		"m-7e20df6765": "operator-curated-name",
+		"m-00032eaeec": "mimo/mimo-v2.5",
+	})
+
+	assert.Equal(t, 1, added)
+	assert.Equal(t, "z-ai/glm-5.3-flash", table.Resolve("m-7e20df6765"))
+	assert.Equal(t, "mimo/mimo-v2.5", table.Resolve("m-00032eaeec"))
+}

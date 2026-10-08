@@ -334,6 +334,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 			Machine:                 cfg.InstallationID,
 			BlockedResultCategories: cfg.ResultContentBlockedCategories,
 			ArchiveContent:          cfg.ArchiveContent,
+			ModelAliasesDir:         cfg.DataDir,
 			Emitter:                 emitter,
 			DeferStartupMaintenance: deferStartupMaintenance(
 				opts.SkipInitialSync, workerSyncDone,

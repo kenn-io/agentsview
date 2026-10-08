@@ -746,13 +746,38 @@ window of each conversation, inside the thread's own run state, so an older
 tool call can show without its output. That is a property of the store, not a
 parse gap: AgentsView never invents a result to fill it in.
 
-Most threads name their model only by a pointer that the Freebuff gateway
-resolves, such as a short digest or an encrypted blob. AgentsView never stores
-that pointer as a model name. Instead it records the agent template id the
-thread's own run state names, such as `freebuff-desktop-thread-local-v3`, so
-those turns' tokens and the store's recorded cost reach your usage reports
-instead of being hidden. The template id has no catalog rate of its own, so it
-is listed as an unpriced model.
+Most threads name their model only by a pointer that the Freebuff
+gateway resolves, such as a short digest or an encrypted blob. AgentsView
+never reports an encrypted blob as a model. A readable name at any step of
+the thread's own evidence wins — the thread's `model` column, a BYOK
+inference model, or the run state's agent-template catalog — so a
+gateway-selected thread whose template names the model in plain text still
+reports that name. Otherwise the digest key is reported verbatim: it is the
+model's stable identity, so distinct gateway models stay distinct in usage
+reports.
+
+To replace those keys with real model names, edit
+`<data-dir>/model-aliases.json`:
+
+```json
+{
+  "version": 1,
+  "models": {
+    "m-22ff70c712": "stealth/space-bunny-alpha"
+  }
+}
+```
+
+AgentsView records each key it meets, with a blank name, in that file on
+the next successful sync; you fill in the names. Use the exact spelling
+the Freebuff CLI reports for the same model (run `agentsview sync` against
+your CLI sessions, or check their session detail), so usage of one model
+on both surfaces lands on a single row. An alias is only a fallback: a
+readable name recorded by the store itself always wins over the table.
+AgentsView never writes names into the file, only blank keys, and it
+preserves your entries byte-for-byte. The file is operator knowledge, not
+source data, so it is not synced to PostgreSQL, ClickHouse, or DuckDB
+replicas, and it is not added to the archive schema.
 
 **OpenHands CLI shallow watch:** OpenHands stores each conversation in its own
 subdirectory, which would consume one recursive file watch per session and can

@@ -20,12 +20,14 @@ The latest published release is
   an older tool call can appear without its result. That is the store's
   behavior, not a parse gap, and AgentsView does not invent output to fill it
   in.
-- Freebuff Desktop usage reports now show the model each session ran on. The
-  desktop app records many model selections only as an opaque catalog key, and
-  every such session previously showed the same agent template name. Those
-  sessions now show the app's own model key, so different models appear as
-  different rows instead of one shared bucket. The first sync after upgrading
-  re-reads existing Freebuff Desktop sessions once.
+- Freebuff Desktop usage reports now show the model each session ran on. Many
+  model selections were recorded only as an opaque gateway key, which previously
+  collapsed sessions into the shared agent template name. Those sessions now show
+  the key, and a new `model-aliases.json` file in the data directory lets you
+  name those keys, so one model stops splitting across two usage rows.
+  AgentsView adds each key it meets to the file with a blank name; fill in the
+  names and run `agentsview sync --full` once so existing sessions are re-read
+  under their named models.
 - The web UI reports an anonymous `app_opened` event through the server when it
   loads and on the first focus of each later UTC day.
   `AGENTSVIEW_TELEMETRY_ENABLED=0` turns it off with the daemon ping.

@@ -29,6 +29,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/ingest"
+	"go.kenn.io/agentsview/internal/modelalias"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/secrets"
@@ -539,6 +540,13 @@ type EngineConfig struct {
 	// stalled. Zero uses the production default. Tests and embedders may use a
 	// shorter interval without changing the daemon-wide policy.
 	ProgressStallAfter time.Duration
+	// ModelAliasesDir holds the operator-maintained model alias
+	// table (model-aliases.json), which names opaque model keys a
+	// provider records instead of a model id. Empty disables alias
+	// resolution: parsers then report the raw key, which is the
+	// model's stable identity. The table is loaded once here and
+	// reaches parsers through parsePolicyContext.
+	ModelAliasesDir string
 	// ProviderFactories and ProviderMigrationModes select which concrete
 	// providers own discovery and parsing for their agents. Nil uses the
 	// parser package registry/manifest.
@@ -774,6 +782,14 @@ type Engine struct {
 	reconciliationMu           gosync.RWMutex
 	lastReconciliation         ReconciliationResult
 	reconciliationSpoolFactory func(context.Context, string) (reconciliationSpoolStore, error)
+	// modelAliases names opaque model keys a provider records
+	// instead of a model id. Nil when ModelAliasesDir is empty or
+	// the alias file is absent; parsers consult it through
+	// parsePolicyContext.
+	modelAliases *modelalias.Table
+	// modelAliasesDir is where the table flushes back to. Empty
+	// when no alias file is configured.
+	modelAliasesDir string
 }
 
 // forceParseRequested centralizes the parse modes that require complete source
@@ -951,6 +967,15 @@ func NewEngine(ctx context.Context,
 		// choice.
 		parser.SetAllowProtectedPathProbes(true)
 	}
+	// The alias table is engine-lifetime state: loaded once, read-only
+	// during a sync, and attached to every parse context the engine
+	// builds. A missing file is the empty table (the feature is opt-in);
+	// a malformed one is logged and left disabled rather than failing a
+	// sync over an operator's side file.
+	var modelAliases *modelalias.Table
+	if cfg.ModelAliasesDir != "" {
+		modelAliases = modelalias.Load(cfg.ModelAliasesDir)
+	}
 	progressStallAfter := cfg.ProgressStallAfter
 	if progressStallAfter <= 0 {
 		progressStallAfter = defaultProgressStallAfter
@@ -994,6 +1019,8 @@ func NewEngine(ctx context.Context,
 		completeSourceMirror:    cfg.CompleteSourceMirror,
 		emitter:                 cfg.Emitter,
 		providerMigrationModes:  providerModes,
+		modelAliases:            modelAliases,
+		modelAliasesDir:         cfg.ModelAliasesDir,
 		digestVerifiedAt:        make(map[string]time.Time),
 		providerWatchRoots:      make(map[parser.AgentType][]parser.WatchRoot),
 		projectIdentityCache:    make(map[string]projectIdentityCacheEntry),
@@ -1885,12 +1912,32 @@ func (e *Engine) applyChangedPathSyncLocked(
 // reaches provider parsing -- full syncs, streamed reconciliation, changed
 // paths, single-session refreshes, source lookups, and parse diffs -- so a
 // working directory recorded in a transcript is never probed on the local
-// host regardless of which entry point triggered the parse.
+// host regardless of which entry point triggered the parse. The model alias
+// table rides the same choke point, so every parse that can reach an
+// alias-consuming parser resolves opaque model keys against the operator's
+// table.
 func (e *Engine) parsePolicyContext(ctx context.Context) context.Context {
+	if e.modelAliases != nil {
+		ctx = parser.WithModelAliases(ctx, e.modelAliases)
+	}
 	if e.disableProjectDiscovery {
 		return parser.WithoutFilesystemProjectDiscovery(ctx)
 	}
 	return ctx
+}
+
+// flushModelAliases persists opaque keys the parsers met during a
+// completed sync. It must run only when the archive write succeeded,
+// and only where the engine is allowed to write (never on a
+// read-only parse-diff engine). A flush failure is logged, not
+// fatal: the table is an optimization over the operator's file.
+func (e *Engine) flushModelAliases() {
+	if e.modelAliases == nil || e.modelAliasesDir == "" {
+		return
+	}
+	if err := e.modelAliases.Flush(e.modelAliasesDir); err != nil {
+		log.Printf("flushing model aliases: %v", err)
+	}
 }
 
 // file watcher threads the serve shutdown context through here.
@@ -4410,6 +4457,7 @@ func (e *Engine) syncThenRunLocked(
 	if !stats.ProcessingComplete() {
 		return stats, nil
 	}
+	e.flushModelAliases()
 	// work typically scans and pushes SQLite rows, so flush any
 	// deferred signal recomputes first (inline: syncMu is held) or
 	// pushed sessions could carry stale signal/secret fields.
@@ -4946,6 +4994,9 @@ func (e *Engine) syncAll(
 		ctx, onProgress, time.Time{}, nil, syncWriteDefault, true,
 		forceFullParse && !allowCachedFailures,
 	)
+	if ctx.Err() == nil && !stats.Aborted && stats.ProcessingComplete() {
+		e.flushModelAliases()
+	}
 	return
 }
 

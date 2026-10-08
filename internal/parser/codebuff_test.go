@@ -1534,7 +1534,9 @@ func TestCodebuffAndFreebuffDesktopModelResolutionAgree(t *testing.T) {
 			cli := codebuffTurnModel(&wire)
 			assert.Equal(t, tc.want, cli)
 			assert.Equal(t, cli,
-				freebuffDesktopModel(freebuffDesktopThreadRow{}, harness),
+				freebuffDesktopModel(
+					t.Context(), freebuffDesktopThreadRow{}, harness,
+				),
 				"both chains must resolve one run state the same way",
 			)
 		})

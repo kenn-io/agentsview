@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json/jsontext"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/modelalias"
 	"go.kenn.io/agentsview/internal/money"
 )
 
@@ -256,8 +258,15 @@ func (s *freebuffDesktopTestStore) parse(
 	t *testing.T, threadID string,
 ) (*ParsedSession, []ParsedMessage) {
 	t.Helper()
+	return s.parseCtx(t, t.Context(), threadID)
+}
+
+func (s *freebuffDesktopTestStore) parseCtx(
+	t *testing.T, ctx context.Context, threadID string,
+) (*ParsedSession, []ParsedMessage) {
+	t.Helper()
 	session, messages, err := parseFreebuffDesktopSession(
-		t.Context(), s.dbPath, threadID, "workstation", false,
+		ctx, s.dbPath, threadID, "workstation", false,
 	)
 	require.NoError(t, err)
 	require.NotNil(t, session)
@@ -1057,6 +1066,98 @@ func TestFreebuffDesktopDigestKeysKeepModelsDistinct(t *testing.T) {
 	assert.Equal(t, "m-9a7e098cc1", second.UsageEvents[0].Model)
 	assert.NotEqual(t, first.UsageEvents[0].Model, second.UsageEvents[0].Model,
 		"two gateway models recorded only as keys stay distinct")
+}
+
+// TestFreebuffDesktopModelAliasesNameDigestKeys covers the
+// alias seam: a thread recorded only as a gateway catalog key
+// reports the model an operator-maintained alias names for that
+// key. A key with no alias keeps the raw key, and a readable
+// model name at any step still wins over an alias, so an alias
+// can only ever name an opaque pointer, never mask a name.
+func TestFreebuffDesktopModelAliasesNameDigestKeys(t *testing.T) {
+	root := newFreebuffDesktopTestRoot(t)
+	store := newFreebuffDesktopTestStore(t, root, "demo")
+	assistant := func(text string) []freebuffDesktopTestMessage {
+		return []freebuffDesktopTestMessage{{
+			Role:    "assistant",
+			Parts:   freebuffDesktopTestParts(`{"kind":"text","text":"` + text + `"}`),
+			Metrics: freebuffDesktopTestMetrics(10, 5, 2, "0", false),
+			TS:      freebuffDesktopTestTS,
+		}}
+	}
+	store.write(t,
+		freebuffDesktopTestThread{
+			ID: "thread-aliased", Title: "Aliased",
+			CreatedAt: freebuffDesktopTestTS,
+			Model:     "m-7e20df6765", Outcome: "completed",
+			HarnessState: freebuffDesktopTestRunState(
+				"freebuff-desktop-thread-local-v3", "m-7e20df6765", nil,
+			),
+			Messages: assistant("a"),
+		},
+		freebuffDesktopTestThread{
+			ID: "thread-unaliased", Title: "Unaliased",
+			CreatedAt: freebuffDesktopTestTS,
+			Model:     "m-9a7e098cc1", Outcome: "completed",
+			HarnessState: freebuffDesktopTestRunState(
+				"freebuff-desktop-thread-local-v3", "m-9a7e098cc1", nil,
+			),
+			Messages: assistant("b"),
+		},
+		freebuffDesktopTestThread{
+			ID: "thread-readable", Title: "Readable",
+			CreatedAt: freebuffDesktopTestTS,
+			// The template catalog names the model in plain text, so the
+			// alias for the opaque template key must not mask it.
+			Model: "m-7e20df6765", Outcome: "completed",
+			HarnessState: freebuffDesktopTestRunState(
+				"freebuff-desktop-thread-local-v3", "z-ai/glm-5.3-flash", nil,
+			),
+			Messages: assistant("c"),
+		},
+	)
+
+	aliasDir := t.TempDir()
+	seed := modelalias.Load(aliasDir)
+	seed.Merge(map[string]string{
+		"m-7e20df6765": "z-ai/glm-5.3-flash",
+	})
+	require.NoError(t, seed.Write(modelalias.AliasesPath(aliasDir)))
+	table := modelalias.Load(aliasDir)
+	ctx := WithModelAliases(t.Context(), table)
+
+	aliased, aliasedMessages := store.parseCtx(t, ctx, "thread-aliased")
+	require.Len(t, aliased.UsageEvents, 1)
+	assert.Equal(t, "z-ai/glm-5.3-flash", aliased.UsageEvents[0].Model,
+		"an alias names the thread's digest key")
+	assert.Equal(t, "z-ai/glm-5.3-flash", aliasedMessages[0].Model,
+		"the turn and its usage row agree on the aliased model")
+
+	unaliased, _ := store.parseCtx(t, ctx, "thread-unaliased")
+	require.Len(t, unaliased.UsageEvents, 1)
+	assert.Equal(t, "m-9a7e098cc1", unaliased.UsageEvents[0].Model,
+		"a key with no alias keeps the raw key")
+
+	readable, _ := store.parseCtx(t, ctx, "thread-readable")
+	require.Len(t, readable.UsageEvents, 1)
+	assert.Equal(t, "z-ai/glm-5.3-flash", readable.UsageEvents[0].Model,
+		"a readable template model wins over an alias for its key")
+
+	// Without the seam the thread reports its own key, exactly as
+	// before the alias feature existed.
+	plain, _ := store.parse(t, "thread-aliased")
+	require.Len(t, plain.UsageEvents, 1)
+	assert.Equal(t, "m-7e20df6765", plain.UsageEvents[0].Model)
+
+	// Every opaque key met is recorded for the operator's file;
+	// the operator's existing name is preserved on flush.
+	require.NoError(t, table.Flush(aliasDir))
+	raw, err := os.ReadFile(modelalias.AliasesPath(aliasDir))
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"m-9a7e098cc1": ""`,
+		"a newly seen key is appended blank")
+	assert.Contains(t, string(raw), `"m-7e20df6765": "z-ai/glm-5.3-flash"`,
+		"an in-memory name survives the flush")
 }
 
 func TestFreebuffDesktopModelIsStampedOnToolOnlyTurns(t *testing.T) {
