@@ -40,6 +40,10 @@ The latest release is
   of latency, a test push of new sessions went from about 27 to about 1,100
   sessions a minute. Pushes of sessions already in PostgreSQL work as before.
 
+- Hub containers can pull workstation transcripts over SSH. The image now
+  includes an SSH client; see [hub container SSH](/docs/configuration/#hub-container-ssh)
+  for dedicated-key mounts and connection checks.
+
 **Bug fixes**
 
 - Archive capture works on Windows ReFS volumes whose directory entries lack
