@@ -8,8 +8,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/rawparity"
+	"go.kenn.io/agentsview/internal/storage"
 )
 
 // Each raw-capable provider crosses the real push/adoption/publication boundary.
@@ -23,17 +25,23 @@ func TestRawParityAdoptedPushProviders(t *testing.T) {
 		agent := factory.Definition().Type
 		t.Run(string(agent), func(t *testing.T) {
 			id := string(agent) + ":portable"
+			local := testDB(t)
+			require.NoError(t, local.UpsertSession(t.Context(), db.Session{ID: id, Agent: string(agent), Project: "synthetic", Machine: "archive", StartedAt: new("2026-01-01T00:00:00Z"), MessageCount: 1, UserMessageCount: 1}))
+			require.NoError(t, local.InsertMessages(t.Context(), []db.Message{{SessionID: id, Ordinal: 0, Role: "user", Content: "hello", ContentLength: 5}}))
 			f := newProjectionFixture(t, func(pg *sql.DB) {
-				_, err := pg.ExecContext(t.Context(), `INSERT INTO sessions(id,project,machine,agent,started_at,message_count,user_message_count) VALUES($1,'synthetic','archive',$2,'2026-01-01T00:00:00Z',1,1)`, id, agent)
+				var schema string
+				require.NoError(t, pg.QueryRowContext(t.Context(), `SELECT current_schema()`).Scan(&schema))
+				syncer, err := New(testPGURL(t), schema, local, "archive", true, storage.PusherOptions{})
 				require.NoError(t, err)
-				_, err = pg.ExecContext(t.Context(), `INSERT INTO messages(session_id,ordinal,role,content,content_length,timestamp) VALUES($1,0,'user','hello',5,'2026-01-01T00:00:00Z')`, id)
+				defer func() { require.NoError(t, syncer.Close()) }()
+				result, err := syncer.Push(t.Context(), true, nil)
 				require.NoError(t, err)
+				require.Zero(t, result.Errors)
 			})
 			out := projectionOutcome("hello")
 			r := &out.Outcome.Results[0].Result
 			r.Session.ID, r.Session.Agent = id, agent
 			r.Messages, r.UsageEvents = r.Messages[:1], nil
-			r.Messages[0].Timestamp, r.Messages[0].ContentLength = r.Session.StartedAt, len(r.Messages[0].Content)
 			m, _ := f.accept(t, "device-a", "capture", "", agent)
 			require.NoError(t, f.sink.Project(t.Context(), f.lease(t, m), m, out))
 			require.NoError(t, CheckHostedTenant(t.Context(), f.runtime, f.schema, f.tenant))
