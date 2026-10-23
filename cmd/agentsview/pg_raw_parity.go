@@ -15,6 +15,7 @@ import (
 
 func newPGRawParityCommand() *cobra.Command {
 	var scope rawparity.Scope
+	var asJSON bool
 	cmd := &cobra.Command{Use: "raw-parity [target]", Short: "Compare hosted raw projections with retained pushed sessions", Args: cobra.MaximumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		cfg, err := config.LoadMinimalFor(config.ScopePG)
 		if err != nil {
@@ -33,7 +34,7 @@ func newPGRawParityCommand() *cobra.Command {
 		}
 		// OpenHosted uses the existing CheckHostedTenant runtime-role gate. No
 		// owner-mode bypass, schema provisioning, worker or local archive open.
-		database, err := postgres.OpenHosted(cmd.Context(), pg.URL, pg.Schema, pg.RawTenant, pg.AllowInsecure)
+		database, err := postgres.OpenHosted(pg.URL, pg.Schema, pg.RawTenant, pg.AllowInsecure)
 		if err != nil {
 			return err
 		}
@@ -50,11 +51,11 @@ func newPGRawParityCommand() *cobra.Command {
 		if err = tx.Commit(); err != nil {
 			return err
 		}
-		return writeRawParityReport(cmd.OutOrStdout(), cmd.ErrOrStderr(), report, outputFormat(cmd) == "json")
+		return writeRawParityReport(cmd.OutOrStdout(), cmd.ErrOrStderr(), report, asJSON)
 	}}
 	cmd.Flags().StringVar(&scope.Device, "device", "", "Select a source device ID")
 	cmd.Flags().StringVar(&scope.Provider, "provider", "", "Select a provider")
-	registerFormatFlags(cmd.Flags())
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Print the complete report as JSON; summary goes to stderr")
 	return cmd
 }
 
