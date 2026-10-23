@@ -9,6 +9,8 @@ The latest release is
 
 ## Unreleased
 
+- Hosted cutover tooling can read complete session content and source readiness in one read-only PostgreSQL snapshot, including trashed sessions.
+
 **Improvements**
 
 - Conversation exports can list repositories each session worked in, in
