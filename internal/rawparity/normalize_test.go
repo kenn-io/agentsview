@@ -222,6 +222,24 @@ func TestSQLTimestampRepresentations(t *testing.T) {
 	}, hegel.WithTestCases(1000))
 }
 
+func TestFrictionPhysicalIdentityFormatting(t *testing.T) {
+	propertyTest(t, func(ht *hegel.T) {
+		a, b := sample(), sample()
+		id := "raw-row-" + hegel.Draw(ht, hegel.Text())
+		a.Friction[0].Kind, b.Friction[0].Kind = "deferral", "deferral"
+		a.Friction[0].Label, b.Friction[0].Label = "next session", "next session"
+		a.Friction[0].Title = "[friction/deferral] pushed: next session"
+		a.Friction[0].Fingerprint = "pushed-title-hash"
+		b.Friction[0].Title = "[friction/deferral] " + id + ": next session"
+		b.Friction[0].Fingerprint = "raw-title-hash"
+		got, err := Compare(a, b)
+		require.NoError(ht, err)
+		assert.Empty(ht, got.Differing)
+	}, hegel.WithTestCases(1000))
+}
+
+// Minimal shrunk witnesses: an empty generated suffix after " !", and midnight
+// with zero fractional seconds in SQLite's space-separated timestamp form.
 func TestTrailingJSONMinimalCounterexamples(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -333,8 +351,8 @@ func TestCollectionOrder(t *testing.T) {
 		// Bound allocation after drawing, preserving the full generator domain.
 		count := hegel.Draw(ht, hegel.Integers(uint(0), ^uint(0))) % 32
 		for range count {
-			a.Messages = append(a.Messages, db.Message{Ordinal: 5 + len(a.Messages), Content: text})
-			b.Messages = append(b.Messages, db.Message{Ordinal: 5 + len(b.Messages), Content: text})
+			a.Messages = append(a.Messages, db.Message{Ordinal: len(a.Messages), Content: text})
+			b.Messages = append(b.Messages, db.Message{Ordinal: len(b.Messages), Content: text})
 		}
 		slices.Reverse(b.Messages[0].ToolCalls[0].ResultEvents)
 		slices.Reverse(b.Messages[0].ToolCalls)
@@ -350,7 +368,7 @@ func TestCollectionOrder(t *testing.T) {
 }
 
 func TestMultiplicityMatters(t *testing.T) {
-	for _, part := range []string{"usage", "findings"} {
+	for _, part := range []string{"messages", "tool_calls", "usage", "findings"} {
 		t.Run(part, func(t *testing.T) {
 			propertyTest(t, func(ht *hegel.T) {
 				a, b := sample(), sample()
@@ -359,6 +377,10 @@ func TestMultiplicityMatters(t *testing.T) {
 				a.Usage[0].Model, b.Usage[0].Model = text, text
 				a.Secrets[0].RuleName, b.Secrets[0].RuleName = text, text
 				switch part {
+				case "messages":
+					b.Messages = append(b.Messages, b.Messages[0])
+				case "tool_calls":
+					b.Messages[0].ToolCalls = append(b.Messages[0].ToolCalls, b.Messages[0].ToolCalls[0])
 				case "usage":
 					b.Usage = append(b.Usage, b.Usage[0])
 				case "findings":
