@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/rawderive"
 	"go.kenn.io/agentsview/internal/rawparity"
 	"go.kenn.io/agentsview/internal/rawtest"
+	"go.kenn.io/agentsview/internal/storage"
 )
 
 // Retained pushed rows predate explicit SourceSessionID evidence. Real parser
@@ -43,14 +44,15 @@ func TestRawParityNativeParserWithRetainedPush(t *testing.T) {
 				_, err := tx.ExecContext(t.Context(), `UPDATE sessions SET source_session_id=''`)
 				return err
 			}))
-			legacyID := string(agent) + ":" + native
 			f := newProjectionFixture(t, func(pg *sql.DB) {
-				// Seed the retained legacy row directly. Hosted-owned projections
-				// reject the general PG pusher by design.
-				_, err := pg.ExecContext(t.Context(), `INSERT INTO sessions(id,project,machine,agent,provenance_kind,source_session_id,started_at,message_count,user_message_count) VALUES($1,'unknown','hosted',$2,'legacy','','2026-01-01T00:00:00Z',1,1)`, legacyID, agent)
+				var schema string
+				require.NoError(t, pg.QueryRowContext(t.Context(), `SELECT current_schema()`).Scan(&schema))
+				pusher, err := New(testPGURL(t), schema, local, "capture-device", true, storage.PusherOptions{})
 				require.NoError(t, err)
-				_, err = pg.ExecContext(t.Context(), `INSERT INTO messages(session_id,ordinal,role,content,content_length,timestamp) VALUES($1,0,'user','hello',5,'2026-01-01T00:00:01Z')`, legacyID)
+				defer func() { require.NoError(t, pusher.Close()) }()
+				result, err := pusher.Push(t.Context(), true, nil)
 				require.NoError(t, err)
+				require.Zero(t, result.Errors)
 			})
 			provider, ok := parser.NewProvider(agent, parser.ProviderConfig{Roots: []string{root}, Machine: "capture-device"})
 			require.True(t, ok)
@@ -63,16 +65,10 @@ func TestRawParityNativeParserWithRetainedPush(t *testing.T) {
 				m, _ := f.accept(t, device, "native", "", agent)
 				require.NoError(t, f.sink.Project(t.Context(), f.lease(t, m), m, rawderive.ParsedManifest{Outcome: parsed}))
 			}
-			// A retained legacy push carries the hosted alias as an additional
-			// public identity on the raw group. Recreate that link directly.
-			_, err = f.runtime.ExecContext(t.Context(), `INSERT INTO raw_session_public_aliases(alias_id,group_id,anchor_branch)
-				SELECT hosted_legacy_alias($1),group_id,branch_id FROM raw_session_branches
-				WHERE member_id=$2 AND active ON CONFLICT(alias_id,group_id) DO NOTHING`, legacyID, string(agent)+":"+native)
-			require.NoError(t, err)
 			got, err := rawparity.Run(t.Context(), RawParityReader{Tx: parityTx(t, f.runtime), Version: "parser-1"}, rawparity.Scope{})
 			require.NoError(t, err)
-			assert.False(t, got.Pass)
-			assert.Equal(t, 1, got.Counts["differs"])
+			assert.True(t, got.Pass)
+			assert.Equal(t, 1, got.Counts["equal"])
 			assert.Zero(t, got.Counts["unmatchable"])
 			var groups int
 			require.NoError(t, f.runtime.QueryRowContext(t.Context(), `SELECT count(DISTINCT group_id) FROM raw_session_branches WHERE active`).Scan(&groups))
