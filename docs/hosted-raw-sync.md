@@ -310,9 +310,10 @@ Exhausted jobs stay failed until a new source or processing-version selection
 provides new work, or an operator runs `replica pg raw-reparse --repair`.
 
 Equivalent content from several devices coalesces when it shares a stable
-provider session identity. Piebald's numeric database IDs stay scoped to their
-source, so unrelated chats on different devices do not merge. Without a stable
-provider identity, sources stay separate even when their content matches.
+provider session identity. Piebald's numeric database IDs and Hermes session IDs
+stay scoped to their physical source, so unrelated chats, profiles, or devices
+do not merge. Without a stable provider identity, sources stay separate even
+when their content matches.
 
 Device machine filters are available in 0.47.0 and later. The **Machine** filter
 lists contributing devices by their enrollment display names. Its stable
@@ -511,6 +512,30 @@ Keep the same device ID, credential, server, and provider configuration for the
 handoff. Because the watcher owns the same checkpoint writer and continues from
 the acknowledged source heads left by the backfill, do not run both commands at
 the same time.
+
+### Hermes homes and profiles
+
+On `main` after v0.46.1, Hermes supports native raw backfill and watch. Select it
+with `--provider hermes` during backfill. Each home or profile uploads as one
+source: an online backup of `state.db`, when present, plus its JSONL and legacy
+`session_*.json` transcripts. Committed WAL content is included in the backup;
+SQLite coordination files are not uploaded separately. Homes containing only
+legacy transcripts are also supported. Augure Desktop remains separate and does
+not support raw capture.
+
+Every selected configured root must exist. For a database-only home without a
+`sessions/` directory, set `hermes_sessions_dirs` to the existing home itself.
+Remove unavailable alternate-platform roots or profile containers before the
+initial backfill. A configured profiles container stays the owner of its
+individual profile sources, including profiles created later.
+
+Hosted Hermes refreshes replace session content but preserve archived sessions
+omitted from later snapshots, including removed database rows or transcripts.
+Delete or exclude archived sessions explicitly in AgentsView. Identical native
+session IDs in different homes stay separate, and adding or removing a home's
+database keeps the same source identity. Offset-free transcript timestamps use
+the parser machine's timezone; exact local/hosted timestamp parity requires the
+same timezone.
 
 ## Laptop raw watch daemon
 
