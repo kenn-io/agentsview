@@ -45,6 +45,11 @@ HTTP endpoint. Broader delivery work, including accepted-generation retention,
 garbage collection, and disaster rebuilds, is tracked in
 [agentsview#1352](https://github.com/kenn-io/agentsview/issues/1352).
 
+When a reparse first discovers a provider's native session ID, hosted processing
+keeps the saved names, stars, pins, trash and purge decisions from that source.
+Existing variant URLs continue to resolve. Conflicting saved names or pin notes
+stop publication with an error; reconcile the saved curation before retrying.
+
 ## Provision a hosted instance
 
 Run one PostgreSQL schema, one restricted runtime role, and one server instance
