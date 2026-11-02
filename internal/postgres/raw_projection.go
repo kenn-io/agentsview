@@ -177,6 +177,9 @@ func (s *RawProjectionStore) Project(ctx context.Context, lease rawderive.JobLea
 			return nil
 		}
 		if exists {
+			if _, promoting := promotions[group]; promoting {
+				old.Session.SourceSessionID = c.Session.SourceSessionID
+			}
 			history = &ingest.PriorSession{
 				Session: old.Session,
 				LoadMessages: func(ctx context.Context) ([]db.Message, error) {
