@@ -88,6 +88,20 @@ func (s *RawProjectionStore) Project(ctx context.Context, lease rawderive.JobLea
 		if _, duplicate := candidates[group]; duplicate {
 			return errors.New("duplicate raw projection member")
 		}
+		// Native evidence can arrive on a later parse of the same source/member.
+		if _, nativeExists := priorByGroup[group]; c.Session.SourceSessionID != "" && !nativeExists {
+			local := c.Session
+			local.SourceSessionID = ""
+			localGroup, _ := rawGroupID(m, local)
+			if previous, ok := priorByGroup[localGroup]; ok && localGroup != group && previous.Member == c.Session.ID {
+				metadata, err := decodeRawPayload(previous.Payload)
+				if err != nil { return err }
+				if metadata.Session.SourceSessionID == "" && metadata.Session.Agent == c.Session.Agent {
+					promotions[group] = previous
+					priorByGroup[group] = previous
+				}
+			}
+		}
 		groups[group] = rawBaseAlias(m, c.Session)
 		keys[group] = key
 		candidates[group] = c
