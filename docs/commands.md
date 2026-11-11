@@ -2307,6 +2307,7 @@ agentsview session compactions --active-since 2024-01-01T00:00:00Z --json
 agentsview session commits <id>          # commits and their prompts
 agentsview session tool-calls <id>       # flat tool-call list
 agentsview session export <id>           # stream raw source, secrets masked
+agentsview session materialize <id> --cwd <path> # install files for native resume
 agentsview session sync <path-or-id>     # parse + insert
 agentsview session watch <id>            # NDJSON event stream
 agentsview session search <pattern>      # content search across sessions
@@ -2321,6 +2322,29 @@ agentsview session parent <id> <parent>  # record the launching session
 
 `session export` can locate the source through saved rows during a scoped
 parser upgrade. It reads the current source file.
+
+`session materialize <id> --cwd <path>` installs the original Claude Code
+transcript and its native companions for an existing local checkout, then
+prints a resume command. It reads the local archive without starting a daemon
+and finds originals in configured local roots, remote mirrors, or configured
+S3 roots. It does not recover retained or attached captures yet; Pi and Codex
+are not yet supported. The transcript and companions together are limited to
+512 MiB. `--server` and `--pg` are unavailable. Use `--json` for
+the source, installed paths, checkout, command, and installed or unchanged
+status. Claude's native home and supported environment overrides determine
+the destination, independently of discovery roots.
+
+Existing identical files are reused; a different or non-regular file causes
+an error. Dependencies are installed before the transcript. If publication
+stops partway through, retry to reuse the files already installed. The command
+does not rewrite existing transcript records. If its last worktree binding is
+non-null, it appends Claude's native null worktree-state record to prevent
+restoring the original checkout, as observed in Claude Code 2.1.322.
+
+An already-running Claude session can attach in that process's existing
+directory. Claude's in-app resume picker can also fall back to a recorded
+project path for an unbound session. Start the printed command in a new process
+when the selected checkout matters.
 
 In `session compactions`, `--limit` counts sessions per page rather than
 response bytes, and `--limit 0` uses the default of 20. Keep the same
