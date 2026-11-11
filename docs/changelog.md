@@ -96,6 +96,11 @@ The latest release is
   credentials) on the active generation so callers can identify which embedding
   server search uses. See [Semantic Search](/docs/semantic-search/).
 
+**New features**
+
+- Resume a Claude session in a local checkout by installing its original files
+  from configured sources with `agentsview session materialize`.
+
 **Improvements**
 
 - `agentsview db compact` shows live step progress and cuts the write pause on
