@@ -2371,7 +2371,8 @@ when the selected checkout matters: end the existing running session first.
 Materialize after Claude and any S3 uploader finish; S3 files can otherwise
 reflect different upload moments.
 If the destination is a configured Claude or Pi source root, a later sync may
-also discover the installed copy as a separate local session.
+discover the installed copy and deduplicate it by native session ID. The stored
+file path or checkout directory may then update.
 
 In `session compactions`, `--limit` counts sessions per page rather than
 response bytes, and `--limit 0` uses the default of 20. Keep the same
