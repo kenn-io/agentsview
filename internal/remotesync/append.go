@@ -43,7 +43,7 @@ func tailSHA256(r io.ReaderAt, offset int64) (string, error) {
 func mirrorDeltaAppends(mirrorRoot string, fetch []string) []DeltaAppend {
 	var appends []DeltaAppend
 	for _, remotePath := range fetch {
-		local, err := SafeRemappedRemotePath(mirrorRoot, remotePath)
+		local, err := safeRemappedRemotePath(mirrorRoot, remotePath)
 		if err != nil {
 			continue
 		}
