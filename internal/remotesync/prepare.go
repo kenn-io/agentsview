@@ -963,7 +963,7 @@ func mirrorFileScopedRoots(
 	var roots []string
 	for _, remoteDirs := range dirs {
 		for _, remoteDir := range remoteDirs {
-			root, err := SafeRemappedRemotePath(mirrorRoot, remoteDir)
+			root, err := safeRemappedRemotePath(mirrorRoot, remoteDir)
 			if err != nil {
 				return nil, err
 			}
@@ -1507,6 +1507,7 @@ func (p *PreparedRemote) antigravityTitlesPending() (bool, error) {
 					current[store] = state
 				}
 			}
+
 
 		}
 	}
