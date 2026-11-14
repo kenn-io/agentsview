@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -9,7 +8,6 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sessionmaterialize"
 	"go.kenn.io/agentsview/internal/shellquote"
@@ -52,15 +50,18 @@ func newSessionMaterializeCommand() *cobra.Command {
 			if id == "" {
 				return fmt.Errorf("session not in local archive: %s", args[0])
 			}
-			session, err := loadMaterializeSession(cmd.Context(), database, id, args[0])
+			session, err := database.GetSessionFull(cmd.Context(), id)
 			if err != nil {
 				return err
+			}
+			if session == nil {
+				return fmt.Errorf("session not in local archive: %s", args[0])
 			}
 			result, err := sessionmaterialize.Materialize(cmd.Context(), cfg, session, cwd)
 			if err != nil {
 				if session.Agent == "pi" {
 					if differs, ok := errors.AsType[*sessionmaterialize.DestinationDiffersError](err); ok {
-						return &piResumeConflictError{err: err, command: piResumeCommand(result.Cwd, differs.Path, runtime.GOOS == "windows")}
+						return &cliDiagnosticError{err: err, kind: "error", display: "destination differs; if this is the same session, resume it with: " + piResumeCommand(result.Cwd, differs.Path, runtime.GOOS == "windows")}
 					}
 				}
 				return err
