@@ -756,9 +756,13 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // in place; source and session identities are unchanged.)
 // (207: preserve Cursor conversation keys when exporting usage.)
 // (208: prevent older binaries from writing archives with pushed sessions.)
+// (209: title a Codex-format session by the first user message that is not a
+// Claude Code slash-command envelope or other text Claude Code injects.
+// Re-parse Codex, TraeX, Augure Code, and Open Interpreter sources in place;
+// source and session identities are unchanged.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = SessionPushDataVersion
+	dataVersion                         = 209
 )
 
 const archiveOnlyVersionBase = 1 << 20
