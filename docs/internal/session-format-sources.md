@@ -3670,17 +3670,19 @@ schemas keep their existing ordering behavior.
   (`cli/src/utils/sdk-event-handlers.ts`). Nested blocks carry no timestamps.
 - **Evidence:** `source`.
 - **Upstream:** Clone `https://github.com/CodebuffAI/freebuff.git` at
-  `ab18ec9d88d449e8766f9c25db52cf5c5ae3c869`, checked 2026-09-26. The snapshot
-  SHA is rewritten over time, so re-verify before quoting. See
-  [chat.ts](https://github.com/CodebuffAI/freebuff/blob/ab18ec9d88d449e8766f9c25db52cf5c5ae3c869/cli/src/types/chat.ts)
+  `6290d46535553a108bd43bd21d57ba19b926316a`, checked 2026-10-17. The snapshot
+  SHA is rewritten over time, so re-verify before quoting. The five pinned
+  files below were re-confirmed at that revision, and session files written by
+  the bundled CLI build 0.2.29 (October 2026) match this description. See
+  [chat.ts](https://github.com/CodebuffAI/freebuff/blob/6290d46535553a108bd43bd21d57ba19b926316a/cli/src/types/chat.ts)
   for `ChatMessage` and `ContentBlock`,
-  [session-state.ts](https://github.com/CodebuffAI/freebuff/blob/ab18ec9d88d449e8766f9c25db52cf5c5ae3c869/common/src/types/session-state.ts)
+  [session-state.ts](https://github.com/CodebuffAI/freebuff/blob/6290d46535553a108bd43bd21d57ba19b926316a/common/src/types/session-state.ts)
   for `AgentState`,
-  [file.ts](https://github.com/CodebuffAI/freebuff/blob/ab18ec9d88d449e8766f9c25db52cf5c5ae3c869/common/src/util/file.ts)
+  [file.ts](https://github.com/CodebuffAI/freebuff/blob/6290d46535553a108bd43bd21d57ba19b926316a/common/src/util/file.ts)
   for `ProjectFileContext`,
-  [run-state.ts](https://github.com/CodebuffAI/freebuff/blob/ab18ec9d88d449e8766f9c25db52cf5c5ae3c869/sdk/src/run-state.ts)
+  [run-state.ts](https://github.com/CodebuffAI/freebuff/blob/6290d46535553a108bd43bd21d57ba19b926316a/sdk/src/run-state.ts)
   for `RunState`, and
-  [config-dir.ts](https://github.com/CodebuffAI/freebuff/blob/ab18ec9d88d449e8766f9c25db52cf5c5ae3c869/cli/src/utils/config-dir.ts)
+  [config-dir.ts](https://github.com/CodebuffAI/freebuff/blob/6290d46535553a108bd43bd21d57ba19b926316a/cli/src/utils/config-dir.ts)
   for `FREEBUFF_CONFIG_DIR`.
 - **Usage and cost:** `creditsUsed` resets at each user prompt, so
   `run-state.json` holds only the last prompt's spend. Each completed AI
@@ -3690,7 +3692,14 @@ schemas keep their existing ordering behavior.
   agent template (`agentType`, e.g. `base2-deepseek`) names only a model
   family. `contextTokenBaseline.model` is a context anchor, not a billing model.
   `contextTokenCount` is context occupancy, not billed tokens. No per-message
-  input/output/cache tokens are persisted. Freebuff has no credits.
+  input/output/cache tokens are persisted. Freebuff meters model time in
+  hours, with the tariff server-owned: a session response carries
+  `FreebuffFreebucksInfo` — a per-model session `prices` map, dated
+  `priceChanges`, peak and off-peak windows, balance, and refunds — all of it
+  delivered at runtime and never persisted with the session. Freebuff has no
+  credits: free sessions persist `credits: 0` with no hour, price, or balance
+  field anywhere in the files. Session artifacts reverified 2026-10-17 against
+  bundled CLI build 0.2.29.
 - **Agentsview:** `internal/parser/codebuff.go` and
   `internal/parser/codebuff_provider.go`. Each positive per-message `credits`
   becomes a reported-cost event; transcripts without them fall back to
