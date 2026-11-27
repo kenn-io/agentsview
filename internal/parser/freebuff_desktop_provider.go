@@ -37,6 +37,7 @@ func freebuffDesktopProviderCapabilities() Capabilities {
 	// Watcher events use the bounded row cursor below, so scheduling stored
 	// path hints would enumerate every archived thread for each WAL event.
 	source.StoredSourceHints = CapabilityUnsupported
+	source.SharedSessionIDs = CapabilitySupported
 	// A present database is authoritative for a thread's absence: the desktop
 	// app deletes threads rather than losing them, so a missing thread should
 	// retire its archived session instead of leaving a permanent orphan.
@@ -331,7 +332,12 @@ func freebuffDesktopSessionFingerprint(
 		return "", false, err
 	}
 	defer db.Close()
-	thread, err := scanFreebuffDesktopThread(db.QueryRowContext(
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return "", false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	thread, err := scanFreebuffDesktopThread(tx.QueryRowContext(
 		ctx, freebuffDesktopThreadSelect+" WHERE t.id = ?", threadID,
 	))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -352,10 +358,11 @@ func freebuffDesktopSessionFingerprint(
 		// The run state holds the tool results, so a turn that gained one
 		// must change the fingerprint even though no row was inserted.
 		thread.harnessState,
+		freebuffDesktopProjectPath(ctx, tx, dbPath, thread.projectID),
 	} {
 		freebuffDesktopWriteFingerprintField(hasher, value)
 	}
-	rows, err := db.QueryContext(ctx, `
+	rows, err := tx.QueryContext(ctx, `
 		SELECT CAST(seq AS TEXT), COALESCE(role, ''), COALESCE(parts_json, ''),
 		       COALESCE(attachments_json, ''), COALESCE(metrics_json, ''),
 		       CAST(COALESCE(ts, 0) AS TEXT)

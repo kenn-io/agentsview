@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -418,4 +419,72 @@ func TestClassifyFreebuffDesktopChangedPathRunsTheThread(t *testing.T) {
 	assert.Equal(t, "freebuff-desktop:thread-001", result.results[0].Session.ID)
 	require.Len(t, result.results[0].UsageEvents, 1)
 	assert.Equal(t, 120, result.results[0].UsageEvents[0].OutputTokens)
+}
+
+func TestSyncFreebuffDesktopRefreshesProjectMetadata(t *testing.T) {
+	root := t.TempDir()
+	path := writeSyncFreebuffDesktopStore(t, root, "demo", syncFreebuffDesktopFixtureThread("thread-001"))
+	archive := openTestDB(t)
+	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{
+		parser.AgentFreebuffDesktop: {root},
+	}, Machine: "devbox"})
+	t.Cleanup(engine.Close)
+	runSyncAndAssert(t, engine, SyncStats{TotalSessions: 1, Synced: 1})
+
+	require.NoError(t, os.WriteFile(
+		filepath.Join(filepath.Dir(path), "project.json"),
+		[]byte(`{"projectPath":"/workspace/renamed"}`), 0o600,
+	))
+	runSyncAndAssert(t, engine, SyncStats{TotalSessions: 1, Synced: 1})
+	session, err := archive.GetSession(t.Context(), "freebuff-desktop:thread-001")
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Equal(t, "/workspace/renamed", session.Cwd)
+	runSyncAndAssert(t, engine, SyncStats{})
+}
+
+func TestSyncFreebuffDesktopKeepsThreadsSharingAnID(t *testing.T) {
+	root := t.TempDir()
+	a := syncFreebuffDesktopFixtureThread("same-thread")
+	a.rootPath = "/workspace/a"
+	b := syncFreebuffDesktopFixtureThread("same-thread")
+	b.rootPath = "/workspace/b"
+	writeSyncFreebuffDesktopStore(t, root, "demo-a", a)
+	pathB := writeSyncFreebuffDesktopStore(t, root, "demo-b", b)
+	archive := openTestDB(t)
+	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{
+		parser.AgentFreebuffDesktop: {root},
+	}, Machine: "devbox"})
+	t.Cleanup(engine.Close)
+	runSyncAndAssert(t, engine, SyncStats{TotalSessions: 2, Synced: 2})
+	runSyncAndAssert(t, engine, SyncStats{})
+
+	page, err := archive.ListSessions(t.Context(), db.SessionFilter{})
+	require.NoError(t, err)
+	require.Len(t, page.Sessions, 2)
+	byCwd := make(map[string]string)
+	for _, session := range page.Sessions {
+		byCwd[session.Cwd] = session.ID
+		assert.Empty(t, session.RelationshipType)
+		events, err := archive.GetUsageEvents(t.Context(), session.ID)
+		require.NoError(t, err)
+		require.Len(t, events, 1)
+		assert.Equal(t, 120, events[0].OutputTokens)
+	}
+	assert.Equal(t, "freebuff-desktop:same-thread", byCwd["/workspace/a"])
+	altID := byCwd["/workspace/b"]
+	require.Contains(t, altID, "_alt-")
+
+	provider, ok := parser.NewProvider(parser.AgentFreebuffDesktop, parser.ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	req := parser.FindSourceRequest{FullSessionID: altID, StoredFilePath: pathB + "#same-thread", RequireFreshSource: true}
+	source, found, err := provider.FindSource(t.Context(), req)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, req.StoredFilePath, source.DisplayPath)
+
+	req.StoredFilePath = ""
+	_, found, err = provider.FindSource(t.Context(), req)
+	require.NoError(t, err)
+	assert.False(t, found)
 }

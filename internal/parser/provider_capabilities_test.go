@@ -57,7 +57,7 @@ func TestProviderCapabilitiesSharedSessionIDsOptIn(t *testing.T) {
 	for _, factory := range ProviderFactories() {
 		agent := factory.Definition().Type
 		want := CapabilityUnsupported
-		if agent == AgentGemini || agent == AgentCursor {
+		if agent == AgentGemini || agent == AgentCursor || agent == AgentFreebuffDesktop {
 			want = CapabilitySupported
 		}
 		assert.Equalf(t, want, factory.Capabilities().Source.SharedSessionIDs, "%s", agent)

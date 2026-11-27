@@ -3768,10 +3768,12 @@ schemas keep their existing ordering behavior.
   `internal/parser/freebuff_desktop_provider.go`. The provider's root is the
   `projects` directory, so auth sessions and the device key one level up stay
   out of reach. Rows are read inside one read transaction, and the content
-  fingerprint covers the thread row, its messages, and its run state, because
-  the store rewrites a turn's parts and metrics in place while it streams and a
-  millisecond stat cannot see it. Every thread in a project shares one database
-  file, so a session records the store's size but the thread's own logical
+  fingerprint covers the resolved project path, thread row, messages, and
+  run state. This detects project metadata changes and in-place turn edits
+  that leave the thread timestamp unchanged. When two stores share a thread
+  ID, source collision handling preserves both archived sessions. Every thread
+  in a project shares one database file, so a session records the store's size
+  but the thread's own logical
   modification time (the newer of `threads.updated_at` and the thread's own
   `messages.ts`), not the container's physical mtime; the sync engine's
   DB-backed change detection compares a stored session's mtime against the
