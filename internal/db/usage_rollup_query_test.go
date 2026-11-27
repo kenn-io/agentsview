@@ -17,6 +17,57 @@ import (
 	"go.kenn.io/agentsview/internal/money"
 )
 
+func TestVerifyUsageRollupQueryChecksEveryChunk(t *testing.T) {
+	database := testDB(t)
+	snapshot, err := database.captureUsageQuery(
+		t.Context(), UsageFilter{}, usageQueryKindToken)
+	require.NoError(t, err)
+	cache, err := database.usageCache.Generation(t.Context(), snapshot.DatabaseID)
+	require.NoError(t, err)
+	tx, err := cache.db.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	defer tx.Rollback()
+	_, err = tx.ExecContext(t.Context(), `INSERT INTO usage_rollup_timezones
+		(id, timezone_key, timezone_name, interval_fingerprint, last_requested_at) VALUES (1, 'UTC', 'UTC', '', '')`)
+	require.NoError(t, err)
+	installs := make(map[string]usageRollupInstall)
+	for i := range maxSQLVars + 2 {
+		sessionID := "session-" + strconv.Itoa(i)
+		if i == maxSQLVars+1 {
+			sessionID = usageRollupCursorSessionID
+			snapshot.CursorHighWater = 1
+		} else {
+			snapshot.Sessions = append(snapshot.Sessions,
+				usageQuerySession{ID: sessionID})
+		}
+		install := usageRollupInstall{
+			ID: int64(i + 1), InstallRevision: int64(i + 10),
+			PricingHash: "pricing-" + strconv.Itoa(i),
+		}
+		_, err := tx.ExecContext(t.Context(), `INSERT INTO usage_rollup_installs(
+			id, timezone_id, session_id, source_change_revision, source_pricing, source_sync_marker, source_transcript_rev,
+			usage_event_fingerprint, fact_install_revision, baked_agent,
+			baked_started_at, pricing_inputs, pricing_hash, install_revision, cached_at
+		) VALUES (?, 1, ?, 0, '', '', '', '', 1, '', '', '', ?, ?, '')`,
+			install.ID, sessionID, install.PricingHash, install.InstallRevision)
+		require.NoError(t, err)
+		installs[sessionID] = install
+	}
+	require.NoError(t, tx.Commit())
+	conn, err := cache.db.Conn(t.Context())
+	require.NoError(t, err)
+	defer conn.Close()
+	_, err = verifyUsageRollupQuery(
+		t.Context(), conn, "UTC", snapshot, installs)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(t.Context(), `UPDATE usage_rollup_installs
+		SET install_revision = install_revision + 1 WHERE session_id = ?`,
+		usageRollupCursorSessionID)
+	require.NoError(t, err)
+	_, err = verifyUsageRollupQuery(t.Context(), conn, "UTC", snapshot, installs)
+	assert.ErrorIs(t, err, errUsageCacheSourceChanged)
+}
+
 func TestUsageRollupDailyMatchesFacts(t *testing.T) {
 	database := openDailyUsageFixtureDB(t)
 	for _, filter := range []UsageFilter{
@@ -130,14 +181,20 @@ func TestUsageRollupDailyMatchesLastCopilotReportedCost(t *testing.T) {
 			},
 		},
 	))
-	filter := UsageFilter{
-		From: "2026-08-10", To: "2026-08-10", Timezone: "UTC",
+	for _, filter := range []UsageFilter{{}, {Model: " , "}, {ExcludeModel: " , "}, {Model: " , ", ExcludeModel: " , "}} {
+		filter.From, filter.To, filter.Timezone = "2026-08-10", "2026-08-10", "UTC"
+		legacy := getDailyUsageLegacyForRollupTest(t, database, filter)
+		rollup := getDailyUsageRollupForTest(t, database, filter)
+		assert.Equal(t, money.MustParseDollars("3.00"), legacy.Totals.TotalCost)
+		assert.Equal(t, legacy, rollup)
+		legacyTop, err := database.getTopSessionsByCostLegacy(t.Context(), filter, 10)
+		require.NoError(t, err)
+		top, err := database.GetTopSessionsByCost(t.Context(), filter, 10)
+		require.NoError(t, err)
+		require.Len(t, top, 1)
+		assert.Equal(t, money.MustParseDollars("3.00"), top[0].Cost)
+		assert.Equal(t, legacyTop, top)
 	}
-
-	legacy := getDailyUsageLegacyForRollupTest(t, database, filter)
-	rollup := getDailyUsageRollupForTest(t, database, filter)
-	assert.Equal(t, money.MustParseDollars("3.00"), legacy.Totals.TotalCost)
-	assert.Equal(t, legacy, rollup)
 }
 
 func countUsageRollupExceptionRows(t *testing.T, database *DB) int {
@@ -308,9 +365,9 @@ func TestUsageRollupCrossIdentityQueriesUseIndexes(t *testing.T) {
 		usage_rollup_build_sessions(session_id TEXT PRIMARY KEY) WITHOUT ROWID`)
 	require.NoError(t, err)
 
-	plan := func(query string) string {
+	plan := func(query string, args ...any) string {
 		t.Helper()
-		rows, err := conn.QueryContext(t.Context(), `EXPLAIN QUERY PLAN `+query)
+		rows, err := conn.QueryContext(t.Context(), `EXPLAIN QUERY PLAN `+query, args...)
 		require.NoError(t, err)
 		defer rows.Close()
 		var details []string
@@ -330,6 +387,22 @@ func TestUsageRollupCrossIdentityQueriesUseIndexes(t *testing.T) {
 	usageKeyPlan := plan(usageRollupCrossUsageKeySQL)
 	assert.Contains(t, usageKeyPlan, "usage_facts_usage_dedup_key")
 	assert.Contains(t, usageKeyPlan, "cursor_usage_facts_dedup_key")
+	// Each account probes a dedup key, so scanning facts here grows with both tables.
+	_, err = conn.ExecContext(t.Context(), `CREATE TEMP TABLE IF NOT EXISTS
+		usage_changed_identities(kind INTEGER NOT NULL, first TEXT NOT NULL, second TEXT NOT NULL,
+		PRIMARY KEY (kind, first, second)) WITHOUT ROWID`)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, query string
+		args        []any
+	}{
+		{"collisions", usageAccountCollisionSQL, nil},
+		{"invalidation", usageAccountInvalidationSQL, []any{usageRollupCursorSessionID}},
+	} {
+		detail := plan(tc.query, tc.args...)
+		assert.Contains(t, detail, "INDEX usage_facts_usage_dedup_key", tc.name)
+		assert.NotContains(t, detail, "SCAN f", tc.name)
+	}
 
 	// A partial identity index can still scan the entire archive. The
 	// selected batch must drive the query, even as unrelated facts grow.
@@ -338,8 +411,8 @@ func TestUsageRollupCrossIdentityQueriesUseIndexes(t *testing.T) {
 			WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x < ?)
 			INSERT OR IGNORE INTO usage_cached_sessions(
 				session_id, source_sync_marker, source_transcript_rev,
-				usage_event_fingerprint, install_revision)
-			SELECT 'unrelated-' || x, '', '0', '', x FROM n`, size)
+				usage_event_fingerprint, install_revision, source_usage_generation)
+			SELECT 'unrelated-' || x, '', '0', '', x, '' FROM n`, size)
 		require.NoError(t, err)
 		_, err = conn.ExecContext(t.Context(), `INSERT OR IGNORE INTO usage_facts(
 			cached_session_id, fact_index, source, uses_session_start, model,
@@ -533,19 +606,19 @@ func TestUsageRollupQueryRejectsDifferentInstallOrPricing(t *testing.T) {
 		SET install_revision = install_revision + 1 WHERE id = ?`, required.ID)
 	require.NoError(t, err)
 
-	_, err = cache.usageRollupQuery(t.Context(), snapshot, filter, installs, resolver)
+	_, err = cache.usageRollupQuery(t.Context(), usagePreparedWindow{snapshot: snapshot, installs: installs}, filter, resolver, 0)
 	require.ErrorIs(t, err, errUsageCacheSourceChanged)
 	_, err = cache.db.ExecContext(t.Context(), `UPDATE usage_rollup_installs
 		SET install_revision = ? WHERE id = ?`,
 		required.InstallRevision-1, required.ID)
 	require.NoError(t, err)
-	_, err = cache.usageRollupQuery(t.Context(), snapshot, filter, installs, resolver)
+	_, err = cache.usageRollupQuery(t.Context(), usagePreparedWindow{snapshot: snapshot, installs: installs}, filter, resolver, 0)
 	require.ErrorIs(t, err, errUsageCacheSourceChanged)
 	_, err = cache.db.ExecContext(t.Context(), `UPDATE usage_rollup_installs
 		SET install_revision = ?, pricing_hash = 'changed' WHERE id = ?`,
 		required.InstallRevision, required.ID)
 	require.NoError(t, err)
-	_, err = cache.usageRollupQuery(t.Context(), snapshot, filter, installs, resolver)
+	_, err = cache.usageRollupQuery(t.Context(), usagePreparedWindow{snapshot: snapshot, installs: installs}, filter, resolver, 0)
 	assert.ErrorIs(t, err, errUsageCacheSourceChanged)
 }
 
@@ -577,7 +650,7 @@ func getDailyUsageRollupForTest(
 		t.Context(), snapshot, fills, resolver)
 	require.NoError(t, err)
 	result, err := cache.usageRollupQuery(
-		t.Context(), snapshot, filter, installs, resolver)
+		t.Context(), usagePreparedWindow{snapshot: snapshot, installs: installs}, filter, resolver, 0)
 	require.NoError(t, err)
 	daily, err := database.assembleDailyUsageFacts(
 		t.Context(), filter, result, resolver)

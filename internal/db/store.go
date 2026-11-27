@@ -18,7 +18,7 @@ func (readOnlyError) Error() string { return "not available in remote mode" }
 
 // Store is the interface the HTTP server uses for all data access.
 // Any new server-visible query or mutation belongs here, not only on
-// the SQLite *DB type, so PostgreSQL and DuckDB fail compilation until
+// the SQLite *DB type, so PostgreSQL and ClickHouse fail compilation until
 // they implement the same capability surface. The backendcontract package
 // centralizes compile-time assertions for every concrete provider.
 type Store interface {
@@ -52,6 +52,7 @@ type Store interface {
 	// Search.
 	HasFTS(ctx context.Context) bool
 	HasSemantic() bool
+	// Search pages may be shared; callers must not modify them.
 	Search(ctx context.Context, f SearchFilter) (SearchPage, error)
 	SearchSession(ctx context.Context, sessionID, query string) ([]int, error)
 	SearchContent(ctx context.Context, f ContentSearchFilter) (ContentSearchPage, error)
@@ -60,6 +61,7 @@ type Store interface {
 
 	// SSE change detection.
 	GetSessionVersion(ctx context.Context, id string) (count int, version int64, ok bool)
+	GetSessionTreeMarker(ctx context.Context, id string) (SessionTreeSnapshot, error)
 
 	// Metadata.
 	GetStats(ctx context.Context, excludeOneShot, excludeAutomated bool) (Stats, error)
@@ -67,6 +69,7 @@ type Store interface {
 	GetActiveProjectLabels(ctx context.Context) ([]string, error)
 	GetAgents(ctx context.Context, excludeOneShot, excludeAutomated bool) ([]AgentInfo, error)
 	GetMachines(ctx context.Context, excludeOneShot, excludeAutomated bool) ([]string, error)
+	GetMatchingMachineIDs(ctx context.Context, candidates []string) ([]string, error)
 	GetMachineLabels(ctx context.Context) (map[string]string, error)
 	GetMachineAliases(ctx context.Context) (map[string]string, error)
 	GetBranches(ctx context.Context, excludeOneShot, excludeAutomated bool) ([]BranchInfo, error)
@@ -87,6 +90,7 @@ type Store interface {
 	GetAnalyticsProjects(ctx context.Context, f AnalyticsFilter) (ProjectsAnalyticsResponse, error)
 	GetAnalyticsHourOfWeek(ctx context.Context, f AnalyticsFilter) (HourOfWeekResponse, error)
 	GetAnalyticsSessionShape(ctx context.Context, f AnalyticsFilter) (SessionShapeResponse, error)
+	// Tools, Velocity, Signals, and Trends reports may be shared; callers must not modify them.
 	GetAnalyticsTools(ctx context.Context, f AnalyticsFilter) (ToolsAnalyticsResponse, error)
 	GetAnalyticsSkills(ctx context.Context, f AnalyticsFilter, granularity string) (SkillsAnalyticsResponse, error)
 	GetAnalyticsVelocity(ctx context.Context, f AnalyticsFilter) (VelocityResponse, error)
@@ -102,7 +106,9 @@ type Store interface {
 	GetTopSessionsByCost(ctx context.Context, f UsageFilter, limit int) ([]TopSessionEntry, error)
 	GetUsageSessionCounts(ctx context.Context, f UsageFilter) (UsageSessionCounts, error)
 	GetUsageMatchingSessionCount(ctx context.Context, f UsageFilter) (int, error)
+	GetPlanUsageSessionCounts(ctx context.Context, f UsageFilter) (PlanUsageSessionCounts, error)
 	GetSessionUsage(ctx context.Context, sessionID string, includeBreakdown bool) (*SessionUsage, error)
+	GetSessionPlanUsage(ctx context.Context, sessionID string) (*SessionPlanUsage, error)
 
 	// Stars.
 	StarSession(ctx context.Context, sessionID string) (bool, error)

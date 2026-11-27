@@ -155,6 +155,23 @@ func SanitizeGitRemoteForStorage(raw string) string {
 	return sanitized
 }
 
+// WithRecordedGitRemote applies a repository URL that the session source
+// recorded at session time. The source names no git config remote.
+func WithRecordedGitRemote(
+	obs ProjectIdentityObservation, remote string,
+) ProjectIdentityObservation {
+	remote = SanitizeGitRemoteForStorage(remote)
+	if remote == "" {
+		return obs
+	}
+	obs.GitRemote = remote
+	obs.GitRemoteName = ""
+	obs.RemoteResolution = ProjectResolutionResolved
+	obs.RemoteCandidateCount = 1
+	obs.SourceRecorded = true
+	return obs
+}
+
 func SanitizeStoredProjectIdentityObservation(
 	obs ProjectIdentityObservation,
 ) ProjectIdentityObservation {
@@ -377,7 +394,7 @@ func AggregateIdentityScope(scopes []IdentityScope) IdentityScope {
 }
 
 // LegacySharedStoreIdentityScope provides a deterministic response scope for
-// PostgreSQL and DuckDB stores populated before source archive identities were
+// PostgreSQL and ClickHouse stores populated before source archive identities were
 // published. Shared-store catalog keys are response-scoped selectors, not
 // durable project identities; this fallback prevents unrelated labels from
 // collapsing without scanning or mutating legacy session rows.
@@ -753,8 +770,7 @@ func looksWindowsDrivePath(path string) bool {
 }
 
 func splitSCPGitRemote(raw string) (host, repoPath string, ok bool) {
-	if at := strings.LastIndex(raw, "@"); at >= 0 {
-		rest := raw[at+1:]
+	if _, rest, found := strings.CutLast(raw, "@"); found {
 		colon := strings.Index(rest, ":")
 		if colon <= 0 || colon == len(rest)-1 {
 			return "", "", false

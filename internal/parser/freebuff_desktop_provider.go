@@ -215,7 +215,7 @@ func forEachFreebuffDesktopSessionMeta(
 	if !IsRegularFile(dbPath) {
 		return nil
 	}
-	db, err := openFreebuffDesktopDB(dbPath, stableSnapshot)
+	db, err := openFreebuffDesktopDB(ctx, dbPath, stableSnapshot)
 	if err != nil {
 		return err
 	}
@@ -271,7 +271,7 @@ func freebuffDesktopSessionMeta(
 	if !IsRegularFile(dbPath) {
 		return dbBackedSessionMeta{}, false, nil
 	}
-	db, err := openFreebuffDesktopDB(dbPath, stableSnapshot)
+	db, err := openFreebuffDesktopDB(ctx, dbPath, stableSnapshot)
 	if err != nil {
 		return dbBackedSessionMeta{}, false, err
 	}
@@ -327,7 +327,7 @@ func freebuffDesktopSessionFingerprint(
 	if !IsRegularFile(dbPath) {
 		return "", false, nil
 	}
-	db, err := openFreebuffDesktopDB(dbPath, stableSnapshot)
+	db, err := openFreebuffDesktopDB(ctx, dbPath, stableSnapshot)
 	if err != nil {
 		return "", false, err
 	}

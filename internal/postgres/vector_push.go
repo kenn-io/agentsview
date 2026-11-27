@@ -6,27 +6,20 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"math"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
 	"go.kenn.io/agentsview/internal/storage"
+	kitvec "go.kenn.io/kit/vector"
+	"go.kenn.io/kit/vector/pgvector"
 )
-
-// vectorChunkInsertBatch caps rows per multi-row INSERT so parameter counts
-// stay well under PG's 65535 bound (each chunk row binds 3 parameters).
-const vectorChunkInsertBatch = 200
 
 // vectorProgressStride bounds how many unchanged sessions the delta scan
 // examines between progress reports; pushed sessions always report.
 const vectorProgressStride = 2000
 
-// vectorGeneration is the resolved PG generation this push targets: its id and
-// the schema-qualified halfvec type. The type must be qualified because the
-// connection's search_path is the target schema only, while pgvector's types
-// live in whichever schema first installed the extension.
+// vectorGeneration identifies the resolved PostgreSQL generation for this push.
 // machineRecorded reports whether this pusher's scoped witness record already
 // existed for the generation before this push touched it: recreating the
 // vector tables restarts the id sequence, so a reused id can satisfy the memo
@@ -36,7 +29,6 @@ const vectorProgressStride = 2000
 type vectorGeneration struct {
 	id              int64
 	createdAt       time.Time
-	halfvecType     string
 	machineRecorded bool
 }
 
@@ -49,6 +41,7 @@ type vectorGeneration struct {
 // positional-parameter limit.
 type vectorPushScope struct {
 	gen    vectorGeneration
+	chunks *pgvector.Chunks[string]
 	genIDs []int64
 	owner  vectorOwnerIdentity
 }
@@ -143,6 +136,31 @@ func (s *Sync) pushVectors(
 		log.Printf("vector push: no changed sessions; deferring reconciliation to the next generation-wide push")
 		return res, nil
 	}
+	// A source that builds embeddings on demand prepares only after the
+	// replica proves it can store and register its generation, so a push
+	// that would skip vectors does no build work.
+	baseSchemaReady := false
+	if preparer, ok := s.vectorSource.(storage.VectorExportPreparer); ok {
+		if skipped, err := s.prepareVectorBaseSchema(ctx, &res); err != nil || skipped {
+			return res, err
+		}
+		baseSchemaReady = true
+		planned, building, err := preparer.PlannedGeneration(ctx)
+		if err != nil {
+			return res, fmt.Errorf("planning local vector generation: %w", err)
+		}
+		if building {
+			if _, err := s.registerVectorGeneration(ctx, planned); err != nil {
+				if s.skipVectorsOnPrivilegeError(err, &res) {
+					return res, nil
+				}
+				return res, err
+			}
+		}
+		if err := preparer.PrepareExport(ctx); err != nil {
+			return res, fmt.Errorf("preparing local vector generation: %w", err)
+		}
+	}
 	export, hasGen, err := s.vectorSource.BeginExport(ctx, scope)
 	if errors.Is(err, storage.ErrVectorSourceNotReady) {
 		res.Skipped, res.SkippedReason = true, err.Error()
@@ -165,16 +183,10 @@ func (s *Sync) pushVectors(
 		}
 	}()
 	gen := export.Generation()
-	unavailable, err := ensureVectorBaseSchemaPG(ctx, s.pg)
-	if err != nil {
-		if s.skipVectorsOnPrivilegeError(err, &res) {
-			return res, nil
+	if !baseSchemaReady {
+		if skipped, err := s.prepareVectorBaseSchema(ctx, &res); err != nil || skipped {
+			return res, err
 		}
-		return res, err
-	}
-	if unavailable != "" {
-		res.Skipped, res.SkippedReason = true, unavailable
-		return res, nil
 	}
 	witnessKey, err := s.vectorGenerationWitnessKey(ctx)
 	if err != nil {
@@ -425,10 +437,6 @@ func (s *Sync) lookupVectorGeneration(
 	if err != nil {
 		return vectorGeneration{}, false, fmt.Errorf("looking up vector generation: %w", err)
 	}
-	extSchema, err := vectorExtensionSchema(ctx, s.pg)
-	if err != nil {
-		return vectorGeneration{}, false, err
-	}
 	var machineRecorded bool
 	if err := s.pg.QueryRowContext(ctx, `
 SELECT EXISTS (
@@ -442,7 +450,6 @@ SELECT EXISTS (
 	return vectorGeneration{
 		id:              genID,
 		createdAt:       createdAt,
-		halfvecType:     extSchema + ".halfvec",
 		machineRecorded: machineRecorded,
 	}, true, nil
 }
@@ -455,6 +462,26 @@ SELECT EXISTS (
 // pgvector, instead of failing a push whose session phase succeeded.
 // Privilege errors AFTER setup (mid-push writes) never reach this and still
 // fail the push loudly.
+// prepareVectorBaseSchema installs pgvector and the base vector tables. It
+// reports true when vectors are unavailable on this server or to this role,
+// with res marked skipped.
+func (s *Sync) prepareVectorBaseSchema(
+	ctx context.Context, res *storage.VectorPushResult,
+) (bool, error) {
+	unavailable, err := ensureVectorBaseSchemaPG(ctx, s.pg)
+	if err != nil {
+		if s.skipVectorsOnPrivilegeError(err, res) {
+			return true, nil
+		}
+		return false, err
+	}
+	if unavailable != "" {
+		res.Skipped, res.SkippedReason = true, unavailable
+		return true, nil
+	}
+	return false, nil
+}
+
 func (s *Sync) skipVectorsOnPrivilegeError(err error, res *storage.VectorPushResult) bool {
 	if !isInsufficientPrivilege(err) {
 		return false
@@ -481,9 +508,10 @@ func (s *Sync) skipVectorsOnPrivilegeError(err error, res *storage.VectorPushRes
 // Failed sessions are excluded from eviction the same way: the local hash map
 // only lists sessions with embedded docs, so a failed session whose docs all
 // vanished locally would otherwise be evicted — vector state running ahead of
-// the sessions/messages rows its session-phase push failed to write. full
-// re-sends
-// unchanged sessions too, while still honoring out-of-scope exclusion,
+// the sessions/messages rows its session-phase push failed to write. full,
+// or a session's entry in s.fullVectorSessions, re-sends unchanged sessions
+// too, except those the running full push already pushed before an
+// interruption, while still honoring out-of-scope exclusion,
 // ownership conflicts, and failed-session deferral. onProgress, when non-nil,
 // receives a Phase "vectors" report after every pushed session and every
 // vectorProgressStride examined ones, so long delta scans stay visible
@@ -536,15 +564,17 @@ func (s *Sync) applyVectorDeltas(
 			res.Conflicts++
 			continue
 		}
-		if !full && hasState && prev.docAggHash == agg {
+		_, repair := s.fullVectorSessions[sessionID]
+		if !repair && hasState && prev.docAggHash == agg &&
+			(!full || s.fullRun.vectorDone(gen.id, sessionID, agg)) {
 			res.SessionsUnchanged++
 			continue
 		}
 		if _, failed := failedSessions[sessionID]; failed {
-			res.SessionsDeferred++
+			res.DeferSession(sessionID)
 			continue
 		}
-		outcome, err := s.pushVectorSession(ctx, scope, export, sessionID, agg)
+		outcome, err := s.pushVectorSession(ctx, &scope, export, sessionID, agg)
 		if err != nil {
 			return err
 		}
@@ -552,13 +582,16 @@ func (s *Sync) applyVectorDeltas(
 			res.Conflicts++
 		}
 		if outcome.deferred {
-			res.SessionsDeferred++
+			res.DeferSession(sessionID)
 		}
 		if outcome.pushed {
 			res.SessionsPushed++
 			res.DocsPushed += outcome.docs
 			res.ChunksPushed += outcome.chunks
 			res.DocsDeleted += outcome.deleted
+			if err := s.fullRun.recordVector(ctx, gen.id, sessionID, agg); err != nil {
+				return err
+			}
 			report()
 		} else if examined%vectorProgressStride == 0 {
 			report()
@@ -566,7 +599,7 @@ func (s *Sync) applyVectorDeltas(
 	}
 	report()
 
-	var evict []string
+	var evict, foreign []string
 	for sessionID, st := range pgState {
 		if _, inLocal := local[sessionID]; inLocal {
 			continue
@@ -575,17 +608,41 @@ func (s *Sync) applyVectorDeltas(
 			continue
 		}
 		if _, failed := failedSessions[sessionID]; failed {
-			res.SessionsDeferred++
+			res.DeferSession(sessionID)
 			continue
 		}
 		switch {
 		case !st.sessionExists || owner.owns(st.ownerMarker, st.machine):
 			evict = append(evict, sessionID)
 		default:
-			res.Conflicts++
+			foreign = append(foreign, sessionID)
 		}
 	}
+	conflicts, err := s.countLocalForeignVectorSessions(ctx, foreign)
+	if err != nil {
+		return err
+	}
+	res.Conflicts += conflicts
 	return s.evictVectorSessions(ctx, scope, evict, res)
+}
+
+// countLocalForeignVectorSessions counts the foreign-owned eviction candidates
+// that still have a live local sessions row. pgState spans every machine
+// pushing into the generation, so most foreign-owned rows are simply another
+// machine's sessions that this archive never held: those are neither evicted
+// nor conflicts. Only a session this archive also holds, whose vectors this
+// pusher would otherwise evict, is a genuine ownership conflict.
+func (s *Sync) countLocalForeignVectorSessions(
+	ctx context.Context, sessionIDs []string,
+) (int, error) {
+	if len(sessionIDs) == 0 {
+		return 0, nil
+	}
+	present, err := s.local.SessionProjectsByIDs(ctx, sessionIDs)
+	if err != nil {
+		return 0, fmt.Errorf("reading local foreign vector sessions: %w", err)
+	}
+	return len(present), nil
 }
 
 // vectorSessionsOutOfScope computes the set of candidate sessions a filtered
@@ -765,6 +822,50 @@ func vectorOutOfScopeQuery(
 		[]any{ids, excludeProjects}
 }
 
+// publishGenerationRecipe records gen's recipe for adoption by other hosts.
+// It runs only on generation-wide pushes. A writer that may not add the
+// params column or update the row keeps pushing vectors without publishing.
+func (s *Sync) publishGenerationRecipe(
+	ctx context.Context, gen storage.VectorGenerationInfo,
+) error {
+	if gen.Params == nil {
+		return nil
+	}
+	err := ensureVectorRecipeColumn(ctx, s.pg)
+	if err == nil {
+		err = publishVectorRecipe(ctx, s.pg, gen.Fingerprint, gen.Params)
+	}
+	if !isInsufficientPrivilege(err) {
+		return err
+	}
+	if !s.recipePrivilegeLogged {
+		s.recipePrivilegeLogged = true
+		log.Printf("vector push: cannot publish the embedding recipe "+
+			"(insufficient privilege); pushing vectors without it: %v", err)
+	}
+	return nil
+}
+
+// registerVectorGeneration registers gen, publishes its recipe, and creates
+// its chunk table, returning the generation id.
+func (s *Sync) registerVectorGeneration(
+	ctx context.Context, gen storage.VectorGenerationInfo,
+) (int64, error) {
+	genID, err := ensureVectorGeneration(
+		ctx, s.pg, gen.Fingerprint, gen.Model, gen.Dimension,
+	)
+	if err != nil {
+		return 0, err
+	}
+	if err := s.publishGenerationRecipe(ctx, gen); err != nil {
+		return 0, err
+	}
+	if err := ensureVectorChunkTable(ctx, s.pg, genID, gen.Dimension); err != nil {
+		return 0, err
+	}
+	return genID, nil
+}
+
 // resolveVectorGeneration registers the generation, creates its chunk table,
 // and reads whether this machine has already completed a generation-wide push
 // against it. Its id is the generation
@@ -776,16 +877,7 @@ func vectorOutOfScopeQuery(
 func (s *Sync) resolveVectorGeneration(
 	ctx context.Context, gen storage.VectorGenerationInfo, witnessKey string,
 ) (vectorGeneration, error) {
-	genID, err := ensureVectorGeneration(
-		ctx, s.pg, gen.Fingerprint, gen.Model, gen.Dimension,
-	)
-	if err != nil {
-		return vectorGeneration{}, err
-	}
-	if err := ensureVectorChunkTable(ctx, s.pg, genID, gen.Dimension); err != nil {
-		return vectorGeneration{}, err
-	}
-	extSchema, err := vectorExtensionSchema(ctx, s.pg)
+	genID, err := s.registerVectorGeneration(ctx, gen)
 	if err != nil {
 		return vectorGeneration{}, err
 	}
@@ -806,7 +898,6 @@ SELECT EXISTS (
 	return vectorGeneration{
 		id:              genID,
 		createdAt:       createdAt,
-		halfvecType:     extSchema + ".halfvec",
 		machineRecorded: machineRecorded,
 	}, nil
 }
@@ -938,22 +1029,15 @@ type vectorSessionOutcome struct {
 // generation's chunks for them (see deleteParkedVectorDocs). This mirrors the
 // local mirror's park-to-sentinel slot replacement (internal/vector/mirror.go).
 func (s *Sync) pushVectorSession(
-	ctx context.Context, scope vectorPushScope, export storage.VectorExport, sessionID, aggHash string,
+	ctx context.Context, scope *vectorPushScope, export storage.VectorExport, sessionID, aggHash string,
 ) (vectorSessionOutcome, error) {
-	tx, err := s.pg.BeginTx(ctx, nil)
+	tx, err := s.pg.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return vectorSessionOutcome{}, fmt.Errorf("begin vector push tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	// FOR UPDATE locks the sessions row for the life of this tx so a concurrent
-	// pusher cannot take ownership between this probe and the vector writes
-	// below (under READ COMMITTED an unlocked probe could read a stale owner).
-	// This is deadlock-safe: the session push phase has already committed before
-	// pushVectors runs (see pushVectors), so no session-push tx holds this row
-	// concurrently, and each vector push tx locks exactly one session row (by
-	// primary key) before its own vector-table writes — a single, consistent
-	// lock so two vector pushes cannot form a cycle.
+	// Lock the session until vector writes commit to prevent ownership changes.
 	var ownerMarker, machine sql.NullString
 	err = tx.QueryRowContext(ctx,
 		`SELECT owner_marker, machine FROM sessions WHERE id = $1 FOR UPDATE`,
@@ -970,10 +1054,7 @@ func (s *Sync) pushVectorSession(
 		return vectorSessionOutcome{conflict: true}, nil
 	}
 
-	// Export the full docs (content + decoded chunk blobs) only after the
-	// session passes the existence/ownership probe. A local-only session with no
-	// PG row, or one owned elsewhere, skips forever; fetching docs first would
-	// re-export them on every push for sessions that never land.
+	// Export only after the session passes the existence and ownership check.
 	docs, exportHash, err := export.SessionDocs(ctx, sessionID)
 	if err != nil {
 		return vectorSessionOutcome{}, fmt.Errorf(
@@ -991,13 +1072,48 @@ func (s *Sync) pushVectorSession(
 		return vectorSessionOutcome{deferred: true}, nil
 	}
 
+	if scope.chunks == nil {
+		scope.chunks, err = pgvector.AttachChunks[string](ctx, tx, vectorChunkTable(scope.gen.id))
+		if err != nil {
+			return vectorSessionOutcome{}, err
+		}
+	}
+	outcome, err := writeVectorPushSession(ctx, tx, *scope, sessionID, aggHash, docs)
+	if err != nil {
+		return vectorSessionOutcome{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return vectorSessionOutcome{}, fmt.Errorf("commit vector push tx: %w", err)
+	}
+	return outcome, nil
+}
+
+func writeVectorPushSession(ctx context.Context, tx *sql.Tx, scope vectorPushScope, sessionID, aggHash string, docs []storage.VectorPushDoc) (vectorSessionOutcome, error) {
+	for _, doc := range docs {
+		for _, chunk := range doc.Chunks {
+			if len(chunk.Embedding) > 0 && !slices.ContainsFunc(chunk.Embedding, func(v float32) bool { return v != 0 }) {
+				return vectorSessionOutcome{}, fmt.Errorf("document %s chunk %d has a zero vector; run agentsview index embeddings build --repair-invalid", doc.DocKey, chunk.ChunkIndex)
+			}
+		}
+	}
+	return writeSessionVectorsKeeping(ctx, tx, scope, sessionID, aggHash, docs, nil, nil)
+}
+
+func writeSessionVectorsKeeping(ctx context.Context, tx *sql.Tx, scope vectorPushScope, sessionID, aggHash string, docs, covered []storage.VectorPushDoc, loadChunks func(string) ([]storage.VectorPushChunk, error)) (vectorSessionOutcome, error) {
 	if err := parkSessionVectorDocs(ctx, tx, sessionID); err != nil {
 		return vectorSessionOutcome{}, err
 	}
 	if err := upsertVectorDocs(ctx, tx, docs); err != nil {
 		return vectorSessionOutcome{}, err
 	}
-	chunks, err := replaceVectorChunks(ctx, tx, scope.gen, sessionID, docs)
+	if err := upsertVectorDocs(ctx, tx, covered); err != nil {
+		return vectorSessionOutcome{}, err
+	}
+	keep := make([]string, 0, len(covered))
+	for _, doc := range covered {
+		keep = append(keep, doc.DocKey)
+	}
+	chunks, err := replaceVectorChunks(ctx, tx, scope.chunks, sessionID, docs, keep, loadChunks)
 	if err != nil {
 		return vectorSessionOutcome{}, err
 	}
@@ -1013,9 +1129,6 @@ DO UPDATE SET doc_agg_hash = EXCLUDED.doc_agg_hash`,
 		scope.gen.id, sessionID, aggHash); err != nil {
 		return vectorSessionOutcome{}, fmt.Errorf(
 			"upserting vector push state %s: %w", sessionID, err)
-	}
-	if err := tx.Commit(); err != nil {
-		return vectorSessionOutcome{}, fmt.Errorf("commit vector push tx: %w", err)
 	}
 	return vectorSessionOutcome{
 		pushed: true, docs: len(docs), chunks: chunks, deleted: deleted,
@@ -1083,65 +1196,50 @@ ON CONFLICT (doc_key) DO UPDATE SET
 	return nil
 }
 
-// replaceVectorChunks deletes all of the session's chunk rows for genID and
-// re-inserts the current chunk set. Sessions are small, so wholesale replace is
-// simpler and correct versus per-doc surgical deletes. It returns the number of
-// chunk rows inserted.
-func replaceVectorChunks(
-	ctx context.Context, tx *sql.Tx, gen vectorGeneration,
-	sessionID string, docs []storage.VectorPushDoc,
-) (int, error) {
-	table := vectorChunkTable(gen.id)
-	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`
-DELETE FROM %s WHERE doc_key IN (
-    SELECT doc_key FROM vector_documents WHERE session_id = $1)`, table),
-		sessionID); err != nil {
-		return 0, fmt.Errorf("clearing chunks for session %s: %w", sessionID, err)
+// replaceVectorChunks replaces all session chunks except covered documents.
+func replaceVectorChunks(ctx context.Context, tx *sql.Tx, store *pgvector.Chunks[string], sessionID string, docs []storage.VectorPushDoc, keep []string, loadChunks func(string) ([]storage.VectorPushChunk, error)) (int, error) {
+	covered := make(map[string]struct{}, len(keep))
+	for _, key := range keep {
+		covered[key] = struct{}{}
 	}
-
-	type chunkRow struct {
-		docKey     string
-		chunkIndex int
-		embedding  string
-	}
-	var rows []chunkRow
-	for _, doc := range docs {
-		for _, chunk := range doc.Chunks {
-			literal, err := halfvecLiteral(chunk.Embedding)
-			if err != nil {
-				return 0, fmt.Errorf(
-					"doc %s chunk %d: %w", doc.DocKey, chunk.ChunkIndex, err)
+	keys, err := func() (keys []string, err error) {
+		rows, err := tx.QueryContext(ctx, `SELECT doc_key FROM vector_documents WHERE session_id=$1`, sessionID)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { err = errors.Join(err, rows.Close()) }()
+		for rows.Next() {
+			var key string
+			if err := rows.Scan(&key); err != nil {
+				return nil, err
 			}
-			rows = append(rows, chunkRow{
-				docKey:     doc.DocKey,
-				chunkIndex: chunk.ChunkIndex,
-				embedding:  literal,
-			})
-		}
-	}
-
-	for start := 0; start < len(rows); start += vectorChunkInsertBatch {
-		end := min(start+vectorChunkInsertBatch, len(rows))
-		batch := rows[start:end]
-		var values strings.Builder
-		args := make([]any, 0, len(batch)*3)
-		for i, r := range batch {
-			if i > 0 {
-				values.WriteByte(',')
+			if _, ok := covered[key]; !ok {
+				keys = append(keys, key)
 			}
-			base := i * 3
-			fmt.Fprintf(&values, "($%d,$%d,$%d::%s)",
-				base+1, base+2, base+3, gen.halfvecType)
-			args = append(args, r.docKey, r.chunkIndex, r.embedding)
 		}
-		stmt := fmt.Sprintf(
-			`INSERT INTO %s (doc_key, chunk_index, embedding) VALUES %s`,
-			table, values.String())
-		if _, err := tx.ExecContext(ctx, stmt, args...); err != nil {
-			return 0, fmt.Errorf("inserting chunks for session %s: %w", sessionID, err)
-		}
+		return keys, rows.Err()
+	}()
+	if err != nil {
+		return 0, err
 	}
-	return len(rows), nil
+	return store.ReplaceTx(ctx, tx, keys, func(yield func(pgvector.Chunk[string], error) bool) {
+		for _, doc := range docs {
+			chunks := doc.Chunks
+			if loadChunks != nil {
+				var err error
+				chunks, err = loadChunks(doc.DocKey)
+				if err != nil {
+					yield(pgvector.Chunk[string]{}, fmt.Errorf("loading chunks for doc %s: %w", doc.DocKey, err))
+					return
+				}
+			}
+			for _, chunk := range chunks {
+				if !yield(pgvector.Chunk[string]{Doc: doc.DocKey, ChunkIndex: chunk.ChunkIndex, Vector: kitvec.Vector(chunk.Embedding)}, nil) {
+					return
+				}
+			}
+		}
+	})
 }
 
 // evictVectorSessions removes each session's chunks and push state for the
@@ -1327,28 +1425,6 @@ func deleteOrphanVectorDocs(
 		return 0, fmt.Errorf("counting pruned docs for session %s: %w", sessionID, err)
 	}
 	return int(affected), nil
-}
-
-// halfvecLiteral renders v in pgvector's text input format ("[1,2,3]"), bound
-// as a parameter and cast with ::halfvec. It errors on any non-finite element
-// (NaN, +Inf, -Inf): pgvector rejects those on input, so a single pathological
-// vector would otherwise abort the whole multi-row INSERT with an opaque driver
-// error. Catching it here lets the caller attribute the failure to a doc/chunk.
-func halfvecLiteral(v []float32) (string, error) {
-	var b strings.Builder
-	b.WriteByte('[')
-	for i, f := range v {
-		if i > 0 {
-			b.WriteByte(',')
-		}
-		f64 := float64(f)
-		if math.IsNaN(f64) || math.IsInf(f64, 0) {
-			return "", fmt.Errorf("non-finite embedding value at index %d", i)
-		}
-		b.WriteString(strconv.FormatFloat(f64, 'g', -1, 32))
-	}
-	b.WriteByte(']')
-	return b.String(), nil
 }
 
 // clearUsageOnlyVectorSessions discovers indexed sessions in PostgreSQL rather

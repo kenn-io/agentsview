@@ -6,24 +6,20 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 	"time"
 
+	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/service"
 )
 
-// Exit codes for the token-use subcommand.
-const (
-	tokenUseExitOK            = 0
-	tokenUseExitErr           = 1
-	tokenUseExitNotFound      = 2
-	tokenUseExitNoTokenData   = 3
-	tokenUseResolveMatchLimit = 2
-)
+const tokenUseResolveMatchLimit = 2
 
 // resolveRawSessionID translates a user-supplied session ID into
 // the canonical form stored in sessions.id. Callers may pass
@@ -84,6 +80,12 @@ func resolveRawSessionID(
 		return matches[0], true
 	}
 
+	// An archive-only database resolves IDs from its stored history. A mode
+	// lookup failure also leaves receiving-host sources untouched.
+	if err := database.RequireSourceSync(ctx); err != nil {
+		return input, false
+	}
+
 	// Canonical disk probe: if the input starts with a known
 	// agent prefix, trust that interpretation first and strip
 	// before resolving the source (which rejects IDs with
@@ -98,7 +100,7 @@ func resolveRawSessionID(
 		}
 		bareID := strings.TrimPrefix(input, def.IDPrefix)
 		for _, dir := range agentDirs[def.Type] {
-			if findAgentSourceFile(def, dir, bareID) != "" {
+			if findAgentSourceFile(ctx, def, dir, bareID) != "" {
 				return input, true
 			}
 		}
@@ -114,7 +116,7 @@ func resolveRawSessionID(
 			continue
 		}
 		for _, dir := range agentDirs[def.Type] {
-			if findAgentSourceFile(def, dir, input) != "" {
+			if findAgentSourceFile(ctx, def, dir, input) != "" {
 				return def.IDPrefix + input, true
 			}
 		}
@@ -141,14 +143,14 @@ func agentHasDiskSourceLookup(def parser.AgentDef) bool {
 // findAgentSourceFile resolves a raw agent session ID to an on-disk source path
 // under dir via the provider's FindSource (RawSessionID lookup). Returns ""
 // when no source resolves or the agent has no on-disk lookup.
-func findAgentSourceFile(def parser.AgentDef, dir, rawID string) string {
+func findAgentSourceFile(ctx context.Context, def parser.AgentDef, dir, rawID string) string {
 	factory, ok := parser.ProviderFactoryByType(def.Type)
 	if !ok {
 		return ""
 	}
 	provider := factory.NewProvider(parser.ProviderConfig{Roots: []string{dir}})
 	source, found, err := provider.FindSource(
-		context.Background(),
+		ctx,
 		parser.FindSourceRequest{RawSessionID: rawID},
 	)
 	if err != nil || !found {
@@ -175,15 +177,16 @@ func providerSourcePath(source parser.SourceRef) (string, bool) {
 	return "", false
 }
 
-// usageExitCode classifies a SessionUsage into an exit code: 2 when
-// the session is not in the DB, 0 when token data OR cost is present,
-// 3 when the session exists but has neither. Cost-only sessions
-// (e.g. Hermes) return 0 so callers do not discard useful cost.
-func usageExitCode(u *db.SessionUsage) int {
-	if u == nil {
+// usageExitCode classifies a usage document into an exit code: 2 when
+// the session is not in the DB, 0 when it reports token data, cost, or
+// plan usage figures, 3 when the session exists but has none of them.
+// Cost-only sessions (e.g. Hermes) and plan-only codex-cloud sessions
+// return 0 so callers do not discard what is printed.
+func usageExitCode(out *sessionUsageOutput) int {
+	if out == nil {
 		return tokenUseExitNotFound
 	}
-	if u.HasTokenData || u.HasCost {
+	if out.HasTokenData || out.HasCost || hasPlanFigures(out.Plan) {
 		return tokenUseExitOK
 	}
 	return tokenUseExitNoTokenData
@@ -192,10 +195,14 @@ func usageExitCode(u *db.SessionUsage) int {
 // sessionUsageOutput is the JSON shape emitted by `session usage`
 // and the deprecated `token-use`. It is a strict superset of the
 // historical token-use output (same fields, plus cost). The shape
-// is experimental and may change.
+// is experimental and may change. The usage document itself is the
+// shared service.SessionUsageReport that the MCP get_session_usage
+// tool also returns.
 type sessionUsageOutput struct {
-	db.SessionUsage
-	ServerRunning bool `json:"server_running"`
+	service.SessionUsageReport
+	ServerRunning     bool `json:"server_running"`
+	RefreshIncomplete bool `json:"refresh_incomplete,omitzero"`
+	WaitIncomplete    bool `json:"wait_incomplete,omitzero"`
 }
 
 // startupWaitTimeout is how long CLI subcommands wait for a
@@ -203,32 +210,30 @@ type sessionUsageOutput struct {
 // on-demand sync or direct DB access.
 const startupWaitTimeout = 30 * time.Second
 
-func runTokenUse(args []string) {
+func runTokenUse(cmd *cobra.Command, args []string) error {
 	if len(args) != 1 {
-		fmt.Fprintln(os.Stderr,
-			"usage: agentsview token-use <session-id>")
-		os.Exit(tokenUseExitErr)
+		return withCLIHint(withExitCode(
+			errors.New("usage: agentsview token-use <session-id>"), tokenUseExitErr,
+		), "Run `agentsview token-use --help` for usage.")
 	}
-	fmt.Fprintln(os.Stderr,
-		"note: 'token-use' is deprecated; use 'session usage <id>' instead")
+	fmt.Fprintln(cmd.ErrOrStderr(),
+		"note: 'token-use' is deprecated; use 'agentsview session usage <id> --json' instead")
 
-	out, code, err := sessionUsageData(args[0])
+	out, code, err := sessionUsageData(cmd.Context(), args[0])
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
-		os.Exit(tokenUseExitErr)
+		return withExitCode(err, tokenUseExitErr)
 	}
 	if out != nil {
-		enc := jsontext.NewEncoder(os.Stdout, jsontext.WithIndent("  "))
+		enc := jsontext.NewEncoder(cmd.OutOrStdout(), jsontext.WithIndent("  "))
 		if encErr := json.MarshalEncode(enc, out); encErr != nil {
-			fmt.Fprintf(os.Stderr, "error: %v\n", encErr)
-			os.Exit(tokenUseExitErr)
+			return withExitCode(encErr, tokenUseExitErr)
 		}
 	}
-	os.Exit(code)
+	return sessionUsageExitError(args[0], code)
 }
 
-func sessionUsageData(sessionID string) (*sessionUsageOutput, int, error) {
-	appCfg, err := config.LoadMinimal()
+func sessionUsageData(ctx context.Context, sessionID string) (*sessionUsageOutput, int, error) {
+	appCfg, err := config.LoadMinimalFor(config.ScopeLocal)
 	if err != nil {
 		return nil, tokenUseExitErr, fmt.Errorf("loading config: %w", err)
 	}
@@ -238,12 +243,12 @@ func sessionUsageData(sessionID string) (*sessionUsageOutput, int, error) {
 			fmt.Errorf("creating data dir: %w", err)
 	}
 
-	ctx := context.Background()
 	backend, cleanup, err := resolveArchiveQueryBackendWithConfig(
 		ctx,
 		appCfg,
 		archiveQueryPolicy{
 			AutoStart:            true,
+			SkipInitialSync:      true,
 			ReadOnlyDaemon:       archiveQueryUseReadOnlyDaemon,
 			DirectReadOnlyAction: "refresh session usage directly",
 		},

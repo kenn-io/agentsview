@@ -1,9 +1,12 @@
-import { describe, it, expect, vi, beforeEach } from "vite-plus/test";
+import { reportSyncFailed } from "../utils/telemetry.js";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
 import { commitsDisagree, sync } from "./sync.svelte.js";
 import type {
   SyncSyncStats as SyncStats,
   UpdateCheckResponse as UpdateCheck,
 } from "../api/generated/index.js";
+
+vi.mock("../utils/telemetry.js", () => ({ reportSyncFailed: vi.fn() }));
 
 const api = vi.hoisted(() => ({
   triggerSync: vi.fn(),
@@ -15,6 +18,7 @@ const api = vi.hoisted(() => ({
   checkForUpdate: vi.fn(),
   isRemoteConnection: vi.fn(),
   setEventsAvailable: vi.fn(),
+  settleStartup: vi.fn(),
   ApiError: class MockGeneratedApiError extends Error {
     status: number;
 
@@ -32,7 +36,8 @@ vi.mock("../api/client.js", () => ({
   watchSession: api.watchSession,
 }));
 
-vi.mock("../api/runtime.js", () => ({
+vi.mock("../api/runtime.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../api/runtime.js")>()),
   ApiError: api.ApiError,
 
   isRemoteConnection: api.isRemoteConnection,
@@ -53,6 +58,7 @@ vi.mock("../api/generated/index", () => ({
 vi.mock("./events.svelte.js", () => ({
   events: {
     setAvailable: api.setEventsAvailable,
+    settleStartup: api.settleStartup,
   },
 }));
 
@@ -91,6 +97,180 @@ function mockResyncFailure(error: Error): void {
     done: Promise.reject(error),
   });
 }
+
+describe("remote API version", () => {
+  afterEach(() => {
+    sync.serverVersion = null;
+    api.isRemoteConnection.mockReset();
+    api.getVersion.mockReset();
+    vi.clearAllMocks();
+  });
+
+  it.each([
+    { remote: true, apiVersion: 27, allowed: false },
+    { remote: true, apiVersion: 28, allowed: true },
+    { remote: false, apiVersion: 27, allowed: true },
+  ])(
+    "gates session updates for remote=$remote API $apiVersion",
+    async ({ remote, apiVersion, allowed }) => {
+      api.isRemoteConnection.mockReturnValue(remote);
+      api.getVersion.mockResolvedValue({
+        api_version: apiVersion,
+        version: "test",
+        commit: "test",
+      });
+      await sync.loadVersion();
+      expect(sync.remoteLiveAllowed).toBe(allowed);
+    },
+  );
+});
+
+describe("hidden status polling", () => {
+  it("leaves a hidden tab quiet and polls again when visible", async () => {
+    vi.useFakeTimers();
+    const visibility = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    const load = vi.spyOn(sync, "loadStatus").mockResolvedValue();
+    try {
+      sync.startPolling();
+      sync.startPolling();
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(20 * 60 * 1000);
+      expect(load).not.toHaveBeenCalled();
+      visibility.mockReturnValue(false);
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(load).toHaveBeenCalledOnce();
+      sync.stopPolling();
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(load).toHaveBeenCalledOnce();
+    } finally {
+      sync.stopPolling();
+      visibility.mockRestore();
+      load.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("session watch visibility", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    api.watchSession.mockImplementation(() => Object.assign(new EventTarget(), { close: vi.fn() }));
+  });
+
+  afterEach(() => {
+    sync.unwatchSession();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("acknowledges only the latest successful refresh", async () => {
+    const acknowledge = vi.fn();
+    api.watchSession.mockImplementation((_id, update) => {
+      const stream = Object.assign(new EventTarget(), { close: vi.fn(), acknowledge });
+      stream.addEventListener("session_updated", update);
+      return stream;
+    });
+    let finish!: (value: boolean) => void;
+    const onUpdate = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<boolean>((resolve) => {
+            finish = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
+    void sync.watchSession("session-a", onUpdate);
+    const stream = api.watchSession.mock.results[0]!.value;
+    const emit = (receipt: string) =>
+      stream.dispatchEvent(Object.assign(new Event("session_updated"), { receipt }));
+    emit("old");
+    emit("failed");
+    finish(true);
+    await Promise.resolve();
+    expect(acknowledge).not.toHaveBeenCalled();
+    emit("current");
+    await Promise.resolve();
+    expect(acknowledge).toHaveBeenCalledExactlyOnceWith("current");
+  });
+
+  it.each(["session_ready", "session_missing", "error", "hidden", "timeout"])(
+    "releases the initial read on %s and keeps ready updates",
+    async (reason) => {
+      vi.useFakeTimers();
+      if (reason === "hidden") vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+      const onUpdate = vi.fn().mockResolvedValue(true);
+      const settled = vi.fn();
+      const ready = sync.watchSession("session-a", onUpdate);
+      void ready.then(settled);
+      const stream = api.watchSession.mock.results[0]?.value;
+      if (reason === "session_ready" || reason === "session_missing" || reason === "error") {
+        await Promise.resolve();
+        expect(settled).not.toHaveBeenCalled();
+        stream.dispatchEvent(new Event(reason));
+      } else if (reason === "timeout") {
+        await vi.advanceTimersByTimeAsync(999);
+        expect(settled).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+      } else {
+        expect(api.watchSession).not.toHaveBeenCalled();
+      }
+      expect(await ready).toBe(reason === "session_ready");
+      expect(vi.getTimerCount()).toBe(0);
+      if (stream) {
+        const initialUpdates = reason === "session_ready" || reason === "session_missing" ? 1 : 0;
+        expect(onUpdate).toHaveBeenCalledTimes(initialUpdates);
+        stream.dispatchEvent(new Event("session_ready"));
+        stream.dispatchEvent(new Event("session_ready"));
+        expect(onUpdate).toHaveBeenCalledTimes(initialUpdates + 2);
+      }
+    },
+  );
+
+  it.each(["hidden", "closed"])("closes a %s stream and refreshes on return", (reason) => {
+    api.watchSession.mockImplementation(() =>
+      Object.assign(new EventTarget(), { readyState: 1, close: vi.fn() }),
+    );
+    const onUpdate = vi.fn().mockResolvedValue(true);
+    void sync.watchSession("session-a", onUpdate);
+    const first = api.watchSession.mock.results[0]!.value;
+    first.dispatchEvent(new Event("session_ready"));
+    if (reason === "hidden") {
+      vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+      document.dispatchEvent(new Event("visibilitychange"));
+      vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    } else {
+      first.readyState = 2;
+    }
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(first.close).toHaveBeenCalledOnce();
+    expect(api.watchSession).toHaveBeenCalledTimes(2);
+    first.dispatchEvent(new Event("session_ready"));
+    const second = api.watchSession.mock.results[1]!.value;
+    second.dispatchEvent(new Event("session_ready"));
+    expect(onUpdate).toHaveBeenCalledTimes(3);
+    second.dispatchEvent(new Event("error"));
+    second.dispatchEvent(new Event("open"));
+    second.dispatchEvent(new Event("session_ready"));
+    expect(onUpdate).toHaveBeenCalledTimes(4);
+  });
+
+  it("opens only the latest selected session when a hidden tab returns", () => {
+    vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    void sync.watchSession("session-a", vi.fn().mockResolvedValue(true));
+    const onUpdate = vi.fn().mockResolvedValue(true);
+    const onTiming = vi.fn();
+    void sync.watchSession("session-b", onUpdate, onTiming);
+    expect(api.watchSession).not.toHaveBeenCalled();
+    vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(api.watchSession).toHaveBeenCalledOnce();
+    expect(api.watchSession).toHaveBeenCalledWith("session-b", expect.any(Function), onTiming);
+  });
+});
 
 describe("commitsDisagree", () => {
   it.each([
@@ -301,6 +481,86 @@ describe("SyncStore.triggerSync", () => {
   });
 });
 
+describe("SyncStore.triggerSync stale archive", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    const s = sync as unknown as Record<string, unknown>;
+    s.syncing = false;
+    s.progress = null;
+    s.serverVersion = null;
+    s.archiveStale = false;
+    s.lastSyncError = null;
+    s.syncCompleteListeners = [];
+  });
+
+  afterEach(() => {
+    const s = sync as unknown as Record<string, unknown>;
+    s.archiveStale = false;
+    s.lastSyncError = null;
+  });
+
+  it("rebuilds the archive instead of syncing when it is stale", async () => {
+    mockResyncSuccess();
+    const s = sync as unknown as Record<string, unknown>;
+    s.archiveStale = true;
+    const onComplete = vi.fn();
+
+    sync.triggerSync(onComplete);
+
+    await vi.waitFor(() => {
+      expect(onComplete).toHaveBeenCalled();
+    });
+    expect(api.triggerSync).not.toHaveBeenCalled();
+    expect(api.triggerResync).toHaveBeenCalledTimes(1);
+  });
+
+  it("rebuilds the archive when the server rejects a sync as needing one", async () => {
+    vi.mocked(api.triggerSync).mockReturnValue({
+      abort: vi.fn(),
+      done: Promise.reject(new api.ApiError(409, "archive data version changed")),
+    });
+    mockResyncSuccess();
+    const onComplete = vi.fn();
+
+    sync.triggerSync(onComplete);
+
+    await vi.waitFor(() => {
+      expect(onComplete).toHaveBeenCalled();
+    });
+    expect(api.triggerSync).toHaveBeenCalledTimes(1);
+    expect(api.triggerResync).toHaveBeenCalledTimes(1);
+    expect(sync.lastSyncStats).toEqual(MOCK_STATS);
+    expect(sync.lastSyncError).toBeNull();
+    expect(reportSyncFailed).not.toHaveBeenCalled();
+  });
+
+  it("keeps a sync failure for the status bar until a sync succeeds", async () => {
+    const error = new Error("the required archive rebuild did not complete");
+    vi.mocked(api.triggerSync).mockReturnValue({ abort: vi.fn(), done: Promise.reject(error) });
+
+    sync.triggerSync();
+
+    await vi.waitFor(() => {
+      expect(sync.lastSyncError).toBe(error.message);
+    });
+    expect(api.triggerResync).not.toHaveBeenCalled();
+    expect(sync.syncing).toBe(false);
+
+    vi.mocked(api.triggerSync).mockReturnValue({
+      abort: vi.fn(),
+      done: Promise.resolve(MOCK_STATS),
+    });
+    mockResyncSuccess();
+    const onComplete = vi.fn();
+    sync.triggerSync(onComplete);
+
+    await vi.waitFor(() => {
+      expect(onComplete).toHaveBeenCalled();
+    });
+    expect(sync.lastSyncError).toBeNull();
+  });
+});
+
 describe("SyncStore.triggerResync", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -331,8 +591,21 @@ describe("SyncStore.triggerResync", () => {
 
     await vi.waitFor(() => {
       expect(onError).toHaveBeenCalledWith(error);
+      expect(reportSyncFailed).toHaveBeenCalledExactlyOnceWith(error);
     });
     expect(sync.syncing).toBe(false);
+  });
+
+  it.each([
+    new DOMException("Cancelled", "AbortError"),
+    Object.assign(new Error("Cancelled"), { name: "AbortError" }),
+  ])("ignores a cancelled resync: %s", async (error) => {
+    mockResyncFailure(error);
+    sync.triggerResync();
+    await expect(api.triggerResync.mock.results[0]!.value.done).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    expect(reportSyncFailed).not.toHaveBeenCalled();
   });
 
   it("resets syncing on non-Error rejection", async () => {
@@ -384,6 +657,30 @@ describe("SyncStore.triggerResync", () => {
     expect(sync.lastSyncStats).toEqual(MOCK_STATS);
   });
 
+  it("does not report a sync failure when onComplete throws after success", async () => {
+    mockResyncSuccess();
+    api.getVersion.mockResolvedValue({
+      build_date: "",
+      commit: "abc123",
+      read_only: false,
+      version: "dev",
+    });
+    const error = new Error("completion callback failed");
+    const onComplete = vi.fn(() => {
+      throw error;
+    });
+    const onError = vi.fn();
+    sync.triggerResync(onComplete, onError);
+
+    await vi.waitFor(() => {
+      expect(onError).toHaveBeenCalledExactlyOnceWith(error);
+    });
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    expect(sync.syncing).toBe(false);
+    expect(sync.lastSyncStats).toEqual(MOCK_STATS);
+    expect(reportSyncFailed).not.toHaveBeenCalled();
+  });
+
   it("rejects full resync for read-only backends", () => {
     const s = sync as unknown as Record<string, unknown>;
     s.serverVersion = {
@@ -403,6 +700,20 @@ describe("SyncStore.triggerResync", () => {
         message: "Full resync is unavailable for read-only backends.",
       }),
     );
+  });
+
+  it("blocks sync and resync for an archive-only server", async () => {
+    api.getVersion.mockResolvedValue({
+      version: "dev",
+      commit: "unknown",
+      build_date: "",
+      archive_only: true,
+    });
+    await sync.loadVersion();
+    sync.triggerSync();
+    expect(sync.triggerResync()).toBe(false);
+    expect(api.triggerSync).not.toHaveBeenCalled();
+    expect(api.triggerResync).not.toHaveBeenCalled();
   });
 });
 
@@ -474,6 +785,45 @@ describe("SyncStore.remoteUnreachable", () => {
     s.backendDegraded = false;
     s.backendDegradedMessage = null;
     s.statusHydrated = false;
+    s.syncPending = false;
+    s.upgradePending = false;
+    s.writesPaused = false;
+  });
+
+  it("hydrates freshness and writer pause independently", async () => {
+    sync.serverVersion = {
+      api_version: 31,
+      build_date: "",
+      commit: "abc123",
+      data_version: 1,
+      friction_available: false,
+      friction_build_allowed: false,
+      insight_generation_available: false,
+      kata_available: false,
+      read_only: false,
+      session_stats_available: false,
+      version: "dev",
+    };
+    vi.mocked(api.getSyncStatus).mockResolvedValue({
+      last_sync: "",
+      stats: MOCK_STATS,
+      upgrade_pending: true,
+      writes_paused: true,
+    });
+
+    await sync.loadStatus();
+    expect(sync.upgradePending).toBe(true);
+    expect(sync.writesPaused).toBe(true);
+
+    vi.mocked(api.getSyncStatus).mockResolvedValue({
+      last_sync: "",
+      stats: MOCK_STATS,
+      upgrade_pending: true,
+      writes_paused: false,
+    });
+    await sync.loadStatus();
+    expect(sync.upgradePending).toBe(true);
+    expect(sync.writesPaused).toBe(false);
   });
 
   it("flags unreachable when a remote load fails", async () => {
@@ -670,14 +1020,14 @@ describe("SyncStore.remoteUnreachable", () => {
 
     expect(sync.remoteUnreachable).toBe(false);
     expect(sync.backendDegraded).toBe(true);
-    expect(sync.backendDegradedMessage).toBe("sync not ready");
+    expect(sync.backendDegradedMessage).toBe("Session data unavailable. Click to retry.");
   });
 
   it("keeps backend degraded when status recovers", async () => {
     vi.mocked(api.isRemoteConnection).mockReturnValue(true);
     const s = sync as unknown as Record<string, unknown>;
     s.backendDegraded = true;
-    s.backendDegradedMessage = "sync not ready";
+    s.backendDegradedMessage = "Session data unavailable. Click to retry.";
     vi.mocked(api.getSyncStatus).mockResolvedValue({
       last_sync: "",
       stats: MOCK_STATS,
@@ -688,14 +1038,14 @@ describe("SyncStore.remoteUnreachable", () => {
 
     expect(sync.remoteUnreachable).toBe(false);
     expect(sync.backendDegraded).toBe(true);
-    expect(sync.backendDegradedMessage).toBe("sync not ready");
+    expect(sync.backendDegradedMessage).toBe("Session data unavailable. Click to retry.");
   });
 
   it("retries stats when status loads while backend is degraded", async () => {
     vi.mocked(api.isRemoteConnection).mockReturnValue(true);
     const s = sync as unknown as Record<string, unknown>;
     s.backendDegraded = true;
-    s.backendDegradedMessage = "sync not ready";
+    s.backendDegradedMessage = "Session data unavailable. Click to retry.";
     vi.mocked(api.getSyncStatus).mockResolvedValue({
       last_sync: "",
       stats: MOCK_STATS,
@@ -719,7 +1069,7 @@ describe("SyncStore.remoteUnreachable", () => {
     vi.mocked(api.isRemoteConnection).mockReturnValue(true);
     const s = sync as unknown as Record<string, unknown>;
     s.backendDegraded = true;
-    s.backendDegradedMessage = "sync not ready";
+    s.backendDegradedMessage = "Session data unavailable. Click to retry.";
     vi.mocked(api.getVersion).mockResolvedValue({
       build_date: "",
       commit: "abc123",
@@ -730,10 +1080,11 @@ describe("SyncStore.remoteUnreachable", () => {
 
     expect(sync.remoteUnreachable).toBe(false);
     expect(sync.backendDegraded).toBe(true);
-    expect(sync.backendDegradedMessage).toBe("sync not ready");
+    expect(sync.backendDegradedMessage).toBe("Session data unavailable. Click to retry.");
   });
 
   it("retries version mode detection after status recovers", async () => {
+    vi.mocked(api.isRemoteConnection).mockReturnValue(false);
     const s = sync as unknown as Record<string, unknown>;
     s.serverVersion = null;
     vi.mocked(api.getVersion)
@@ -752,6 +1103,7 @@ describe("SyncStore.remoteUnreachable", () => {
     await sync.loadVersion();
 
     expect(api.setEventsAvailable).not.toHaveBeenCalled();
+    expect(api.settleStartup).toHaveBeenCalledTimes(1);
 
     await sync.loadStatus();
 
@@ -783,7 +1135,7 @@ describe("SyncStore.remoteUnreachable", () => {
     vi.mocked(api.isRemoteConnection).mockReturnValue(true);
     const s = sync as unknown as Record<string, unknown>;
     s.backendDegraded = true;
-    s.backendDegradedMessage = "sync not ready";
+    s.backendDegradedMessage = "Session data unavailable. Click to retry.";
     vi.mocked(api.getStats).mockResolvedValue({
       earliest_session: null,
       machine_count: 1,
@@ -802,7 +1154,7 @@ describe("SyncStore.remoteUnreachable", () => {
     vi.mocked(api.isRemoteConnection).mockReturnValue(true);
     const s = sync as unknown as Record<string, unknown>;
     s.backendDegraded = true;
-    s.backendDegradedMessage = "sync not ready";
+    s.backendDegradedMessage = "Session data unavailable. Click to retry.";
     vi.mocked(api.getSyncStatus).mockRejectedValue(new TypeError("Failed to fetch"));
 
     await sync.loadStatus();

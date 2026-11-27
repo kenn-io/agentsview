@@ -18,11 +18,16 @@ type reportingSourceLoadStats struct {
 }
 
 type reportingExportSource struct {
+	localMachineID      string
+	machineAliases      map[string]string
 	activitySessions    []reportingSourceSession
 	activityEvents      []activity.ActivityEvent
 	usageSessions       []activity.SessionMeta
 	usageCandidates     []activityReportUsageCandidate
 	standaloneUsage     []activity.UsageRow
+	accountUsage        []reportingAccountRow
+	cursorEvents        []reportingCursorEventRow
+	cursorPolls         []reportingCursorPollRow
 	pricing             []export.EffectivePricingRow
 	createdAt           map[string]time.Time
 	projectObservations []export.ProjectIdentityObservation
@@ -40,12 +45,18 @@ type reportingSourceSession struct {
 }
 
 type reportingDaySource struct {
+	localMachineID   string
+	machineAliases   map[string]string
+	archiveID        string
 	activitySessions []activity.SessionMeta
 	activityIDs      []string
 	activityEvents   []activity.ActivityEvent
 	usageSessions    []activity.SessionMeta
 	usageCandidates  []activityReportUsageCandidate
 	standaloneUsage  []activity.UsageRow
+	accountUsage     []reportingAccountRow
+	cursorEvents     []reportingCursorEventRow
+	cursorPolls      []reportingCursorPollRow
 	pricing          []export.EffectivePricingRow
 	createdAt        map[string]time.Time
 	projects         map[string]export.ProjectMapEntry
@@ -109,8 +120,8 @@ func (db *DB) loadReportingExportSource(
 		return source, err
 	}
 
-	lowerBound := paddedUTCBound(start.UTC().Format(time.RFC3339), -14)
-	upperBound := paddedUTCBound(end.UTC().Format(time.RFC3339), 14)
+	lowerBound := PaddedUTCBound(start.UTC().Format(time.RFC3339), -14)
+	upperBound := PaddedUTCBound(end.UTC().Format(time.RFC3339), 14)
 	usageSessions, usageIDs, err := db.reportingUsageSessionsFrom(
 		ctx, tx, lowerBound, upperBound,
 	)
@@ -124,7 +135,7 @@ func (db *DB) loadReportingExportSource(
 		return source, err
 	}
 	standaloneUsage, err := db.reportingStandaloneUsageCandidatesFrom(
-		ctx, tx, query,
+		ctx, tx, query, schemaVersion, &source,
 	)
 	if err != nil {
 		return source, err
@@ -158,10 +169,10 @@ func (db *DB) loadReportingExportSource(
 	}
 
 	allSessions := mergeReportingSessions(sessions, usageSessions)
-	labels := activityReportProjectLabels(allSessions)
+	labels := activity.ProjectLabels(allSessions)
 	observations := []export.ProjectIdentityObservation{}
 	archiveScope := export.IdentityScope{}
-	if len(labels) > 0 || schemaVersion == export.ReportingJointSchemaVersion {
+	if len(labels) > 0 || export.IsJointReportingSchema(schemaVersion) {
 		archiveID, archiveSalt, scopeErr := reportingArchiveScope(ctx, tx)
 		if scopeErr != nil {
 			return source, scopeErr
@@ -180,7 +191,7 @@ func (db *DB) loadReportingExportSource(
 		}
 	}
 	var references map[string]export.ProjectReference
-	if schemaVersion == export.ReportingJointSchemaVersion {
+	if export.IsJointReportingSchema(schemaVersion) {
 		references, err = db.reportingSessionReferences(ctx, tx, allSessions)
 		if err != nil {
 			return source, err
@@ -210,67 +221,59 @@ func (src reportingExportSource) forDate(
 	date, end time.Time,
 ) reportingDaySource {
 	startBound, endBound := reportingRangeStringBounds(date, end)
-	selectedSessions := make([]activity.SessionMeta, 0, len(src.activitySessions))
-	activityIDs := make([]string, 0, len(src.activitySessions))
-	selected := make(map[string]struct{}, len(src.activitySessions))
-	for _, candidate := range src.activitySessions {
-		eligible := candidate.effectiveEnd >= startBound
-		if !eligible && candidate.terminalTimestamp >= startBound {
-			eligible = true
-		}
-		if !eligible || candidate.effectiveStart >= endBound {
-			continue
-		}
-		selectedSessions = append(selectedSessions, candidate.meta)
-		activityIDs = append(activityIDs, candidate.meta.SessionID)
+	selectedSessions := filterReportingRows(src.activitySessions, func(candidate *reportingSourceSession) bool {
+		eligible := candidate.effectiveEnd >= startBound || candidate.terminalTimestamp >= startBound
+		return eligible && candidate.effectiveStart < endBound
+	})
+	activitySessions := make([]activity.SessionMeta, len(selectedSessions))
+	activityIDs := make([]string, len(selectedSessions))
+	selected := make(map[string]struct{}, len(selectedSessions))
+	for i, candidate := range selectedSessions {
+		activitySessions[i] = candidate.meta
+		activityIDs[i] = candidate.meta.SessionID
 		selected[candidate.meta.SessionID] = struct{}{}
 	}
 
-	activityEvents := make([]activity.ActivityEvent, 0, len(src.activityEvents))
-	for _, event := range src.activityEvents {
-		if _, ok := selected[event.SessionID]; ok {
-			activityEvents = append(activityEvents, event)
+	activityEvents := filterReportingRows(src.activityEvents, func(event *activity.ActivityEvent) bool {
+		_, ok := selected[event.SessionID]
+		return ok
+	})
+
+	lowerBound := PaddedUTCBound(date.Format(time.RFC3339), -14)
+	upperBound := PaddedUTCBound(end.Format(time.RFC3339), 14)
+	usageCandidates := filterReportingRows(src.usageCandidates, func(candidate *activityReportUsageCandidate) bool {
+		return candidate.scan.ts >= lowerBound && candidate.scan.ts <= upperBound
+	})
+	usageIDs := make(map[string]struct{}, len(usageCandidates))
+	for i := range usageCandidates {
+		if id := usageCandidates[i].scan.sessionID; id != "" {
+			usageIDs[id] = struct{}{}
+		}
+	}
+	usageSessions := filterReportingRows(src.usageSessions, func(session *activity.SessionMeta) bool {
+		_, ok := usageIDs[session.SessionID]
+		return ok
+	})
+	standaloneUsage := filterReportingRows(src.standaloneUsage, func(row *activity.UsageRow) bool {
+		return row.Timestamp >= lowerBound && row.Timestamp <= upperBound
+	})
+	var accountUsage []reportingAccountRow
+	for _, row := range src.accountUsage {
+		if !row.at.Before(date) && row.at.Before(end) {
+			accountUsage = append(accountUsage, row)
 		}
 	}
 
-	lowerBound := paddedUTCBound(date.Format(time.RFC3339), -14)
-	upperBound := paddedUTCBound(end.Format(time.RFC3339), 14)
-	usageCandidates := make([]activityReportUsageCandidate, 0, len(src.usageCandidates))
-	usageIDs := make(map[string]struct{}, len(src.usageCandidates))
-	for _, candidate := range src.usageCandidates {
-		if candidate.row.Timestamp < lowerBound || candidate.row.Timestamp > upperBound {
-			continue
-		}
-		usageCandidates = append(usageCandidates, candidate)
-		if candidate.row.SessionID != "" {
-			usageIDs[candidate.row.SessionID] = struct{}{}
-		}
-	}
-	usageSessions := make([]activity.SessionMeta, 0, len(src.usageSessions))
-	for _, session := range src.usageSessions {
-		if _, ok := usageIDs[session.SessionID]; ok {
-			usageSessions = append(usageSessions, session)
-		}
-	}
-	standaloneUsage := make([]activity.UsageRow, 0, len(src.standaloneUsage))
-	for _, row := range src.standaloneUsage {
-		if row.Timestamp >= lowerBound && row.Timestamp <= upperBound {
-			standaloneUsage = append(standaloneUsage, row)
-		}
-	}
-
-	allSessions := mergeReportingSessions(selectedSessions, usageSessions)
-	labels := activityReportProjectLabels(allSessions)
+	allSessions := mergeReportingSessions(activitySessions, usageSessions)
+	labels := activity.ProjectLabels(allSessions)
 	labelSet := make(map[string]struct{}, len(labels))
 	for _, label := range labels {
 		labelSet[label] = struct{}{}
 	}
-	observations := make([]export.ProjectIdentityObservation, 0, len(src.projectObservations))
-	for _, observation := range src.projectObservations {
-		if _, ok := labelSet[observation.Project]; ok {
-			observations = append(observations, observation)
-		}
-	}
+	observations := filterReportingRows(src.projectObservations, func(observation *export.ProjectIdentityObservation) bool {
+		_, ok := labelSet[observation.Project]
+		return ok
+	})
 	projects := export.BuildProjectsMapWithScope(
 		labels, observations, src.archiveScope,
 	)
@@ -287,17 +290,43 @@ func (src reportingExportSource) forDate(
 		}
 	}
 	return reportingDaySource{
-		activitySessions: selectedSessions,
+		localMachineID:   src.localMachineID,
+		machineAliases:   src.machineAliases,
+		archiveID:        src.archiveScope.ArchiveID,
+		activitySessions: activitySessions,
 		activityIDs:      activityIDs,
 		activityEvents:   activityEvents,
 		usageSessions:    usageSessions,
 		usageCandidates:  usageCandidates,
 		standaloneUsage:  standaloneUsage,
+		accountUsage:     accountUsage,
+		cursorEvents:     filterReportingRows(src.cursorEvents, func(row *reportingCursorEventRow) bool { return !row.at.Before(date) && row.at.Before(end) }),
+		cursorPolls:      filterReportingRows(src.cursorPolls, func(row *reportingCursorPollRow) bool { return !row.at.Before(date) && row.at.Before(end) }),
 		pricing:          src.pricing,
 		createdAt:        createdAt,
 		projects:         projects,
 		references:       references,
 	}
+}
+
+// filterReportingRows copies the rows that keep accepts into a slice with no
+// spare capacity. A digest calls forDate once per date over source rows loaded
+// for the whole range, so sizing each date's copy by the source would allocate
+// about the range's rows for every date and multiply the digest's peak memory.
+func filterReportingRows[T any](rows []T, keep func(*T) bool) []T {
+	count := 0
+	for i := range rows {
+		if keep(&rows[i]) {
+			count++
+		}
+	}
+	out := make([]T, 0, count)
+	for i := range rows {
+		if keep(&rows[i]) {
+			out = append(out, rows[i])
+		}
+	}
+	return out
 }
 
 func reportingRangeStringBounds(start, end time.Time) (string, string) {
@@ -328,7 +357,7 @@ func reportingCreatedAtFrom(
 	rawValues := make(map[string]string, len(ids))
 	parsedValues := make(map[string]time.Time, len(ids))
 	if err := queryChunked(ids, func(chunk []string) error {
-		placeholders, args := inPlaceholders(chunk)
+		placeholders, args := InPlaceholders(chunk)
 		rows, err := q.QueryContext(
 			ctx,
 			`SELECT id, created_at FROM sessions WHERE id IN `+placeholders,
@@ -366,7 +395,7 @@ func reportingTerminalTimestampsFrom(
 ) (map[string]string, error) {
 	out := make(map[string]string, len(ids))
 	err := queryChunked(ids, func(chunk []string) error {
-		placeholders, args := inPlaceholders(chunk)
+		placeholders, args := InPlaceholders(chunk)
 		args = append(args, lowerBound)
 		rows, err := q.QueryContext(ctx, `
 			SELECT session_id, MAX(timestamp)

@@ -1,15 +1,26 @@
----
-last_edited: 2026-09-11
----
-
 # agentsview
 
 Browse, search, and track costs across your AI coding agents. Your session
 archive stays on your machine unless you choose a feature that shares it.
 
 This README and the [documentation](https://agentsview.io/docs/) follow `main`.
-The latest release is **v0.44.0**. Check the
+The latest release is **v0.48.0**. Check the
 [changelog](https://agentsview.io/docs/changelog/) for what it includes.
+
+Version 0.48.0 adds Chrome Sync for
+[ChatGPT, Gemini Apps, and Grok web](https://agentsview.io/docs/chat-import/), a
+[`t` prompt picker](https://agentsview.io/docs/usage/#jump-to-a-prompt),
+word-order full-text search across SQLite and mirrors, optional
+[OCR search for tool-result images](https://agentsview.io/docs/configuration/#image-text),
+and
+[Factory Droid](https://agentsview.io/docs/configuration/#session-discovery),
+[Muse Personal](https://agentsview.io/docs/configuration/#muse-personal), and
+[Direct API](https://agentsview.io/docs/token-usage/#direct-api-sessions)
+support. It also adds
+[`agentsview agent setup`](https://agentsview.io/docs/commands/#agentsview-agent-setup)
+and the Claude Code plugin marketplace, default secret masking in exports, a
+calmer transcript layout with Reading width and Match device theme settings,
+faster startup and reporting, and x86-64-v2 CPU compatibility.
 
 <p align="center">
   <img src="https://agentsview.io/assets/generated/screenshots/dashboard.png" alt="Analytics dashboard" width="720">
@@ -59,7 +70,8 @@ agentsview daemon status   # show daemon status
 agentsview daemon restart  # restart from current configuration
 agentsview daemon stop     # stop the server, web UI, and sync
 agentsview session list    # read from the daemon if warm, otherwise SQLite
-agentsview usage daily     # print daily cost summary
+agentsview index embeddings build  # turn on search by meaning
+agentsview report usage daily     # print daily cost summary
 ```
 
 On first run, agentsview discovers sessions from every supported agent on your
@@ -69,9 +81,9 @@ machine, syncs them into a local SQLite database, and serves a web UI at
 The daemon is the server: the web UI, API, session sync, and file watchers share
 one process. Choose `serve` for a foreground process or `daemon start` for a
 background process. Running `serve` when a compatible daemon is already running
-reports its URL and exits. `daemon stop` and `serve stop` both stop that
-writable server, including sync; `serve stop` also stops read-only mirror
-servers for the same data directory.
+reports its URL and exits with an error (status 1) in the foreground.
+`daemon stop` and `serve stop` both stop that writable server, including sync;
+`serve stop` also stops read-only replica servers for the same data directory.
 
 For custom directories, additional agent homes, and supported S3 sources, see
 [Session discovery](https://agentsview.io/docs/configuration/#session-discovery).
@@ -81,17 +93,18 @@ The same guide explains how to choose
 The desktop app and ordinary session CLI commands share a detached local daemon
 and start one when needed. Dedicated diagnostics such as
 `db adopt-machine --list` and `doctor sync` read the archive without starting
-it. Commands such as `sync`, `usage`, `token-use`, `pg push`, `duckdb push`, and
+it. Commands such as `sync`, `usage`, `token-use`, `pg push`, and
 `clickhouse push` auto-start the daemon when needed. Daily usage reports read
-saved archive data; run `agentsview sync` first to include new source changes.
-The server remains running after these commands exit and also serves the web UI.
-For a one-shot sync with no background server, stop the daemon first and run
-`AGENTSVIEW_NO_DAEMON=1 agentsview sync`.
+saved archive data; run `agentsview source sync` first to include new source
+changes. The server remains running after these commands exit and also serves
+the web UI. For a one-shot sync with no background server, stop the daemon first
+and run `AGENTSVIEW_NO_DAEMON=1 agentsview source sync`.
 
 Use `agentsview daemon start` when you want to start the writable SQLite daemon
 explicitly. It loads the normal effective configuration from `config.toml` and
 supported environment variables; `daemon start` and `daemon restart` accept no
-serve-specific flags. Background daemons self-exit after an idle period unless a
+serve-specific flags. `daemon start` and `daemon restart` stay running until
+stopped. Automatically started daemons self-exit after an idle period unless a
 client request or daemon-owned job is active.
 
 The existing `agentsview serve --background`, `agentsview serve status`, and
@@ -128,8 +141,18 @@ for the listener, browser URL, and managed Caddy port rules.
 
 ## Docker
 
-The container image defaults to local `agentsview serve`. Set `PG_SERVE=1` to
-switch the startup command to `agentsview pg serve` instead.
+The image runs the `agentsview` binary directly. With no command it starts
+`agentsview serve`; set `AGENTSVIEW_MODE=pg-serve` (or pass `pg serve`) to read
+PostgreSQL instead. The older `PG_SERVE=1` selector still works.
+
+The image listens on `0.0.0.0` inside the container, does not open a browser,
+and requires bearer-token authentication. Those defaults come from environment
+variables, so flags you pass, such as `--port 9000`, keep them. On first start
+the image generates a token and stores it in `/data/config.toml`; read it with
+`docker exec <container> grep auth_token /data/config.toml`, or supply your own
+through a mounted secret file named by `AGENTSVIEW_AUTH_TOKEN_FILE`. See the
+[container deployment guide](https://agentsview.io/docs/configuration/#container-deployment)
+for every variable.
 
 `docker-compose.prod.yaml` is included as a production example:
 
@@ -143,9 +166,8 @@ The container runs as root, so prefer a named volume for `/data` over a host
 bind mount; if you do bind-mount, pre-create the directory with the desired
 ownership to avoid root-owned files in your home directory.
 
-The examples publish the UI on loopback only (`127.0.0.1`). If you need to
-expose it beyond localhost, enable `--require-auth` and publish the port
-intentionally.
+The examples publish the UI on loopback only (`127.0.0.1`), and every request
+needs the bearer token. Publish the port beyond localhost only intentionally.
 
 Important: a containerized agentsview instance can only discover agent sessions
 from directories you explicitly mount into the container. If you do not mount an
@@ -156,73 +178,30 @@ Example PostgreSQL-backed startup:
 
 ```bash
 docker run --rm -p 127.0.0.1:8080:8080 \
-  -e PG_SERVE=1 \
+  -e AGENTSVIEW_MODE=pg-serve \
   -e AGENTSVIEW_PG_URL='postgres://user:password@postgres.example.com:5432/agentsview?sslmode=require' \
   ghcr.io/kenn-io/agentsview:latest
 ```
 
-Example DuckDB mirror startup:
-
-```bash
-# Populate /data/sessions.duckdb from the mounted SQLite archive.
-docker run --rm \
-  -v agentsview-data:/data \
-  -v "$HOME/.claude/projects:/agents/claude:ro" \
-  -e CLAUDE_PROJECTS_DIR=/agents/claude \
-  ghcr.io/kenn-io/agentsview:latest duckdb push --full
-
-# Serve the populated mirror read-only.
-docker run --rm -p 127.0.0.1:8080:8080 \
-  -v agentsview-data:/data \
-  ghcr.io/kenn-io/agentsview:latest duckdb serve
-```
-
-Example Quack startup:
-
-```bash
-# Expose the local DuckDB mirror over Quack from the host/container.
-QUACK_TOKEN="$(openssl rand -base64 32)"
-docker run --rm -p 127.0.0.1:9494:9494 \
-  -v agentsview-data:/data \
-  ghcr.io/kenn-io/agentsview:latest \
-  duckdb quack serve \
-    --bind quack:0.0.0.0:9494 \
-    --token "$QUACK_TOKEN" \
-    --allow-insecure
-
-# Serve the web UI from a remote Quack endpoint.
-# The client url uses the native quack:HOST:PORT form; the Quack extension
-# does not accept quack:http:// or quack:https:// urls. A non-loopback host
-# needs --allow-insecure.
-docker run --rm -p 127.0.0.1:8080:8080 \
-  -e AGENTSVIEW_DUCKDB_URL='quack:duckdb.example.com:9494' \
-  -e AGENTSVIEW_DUCKDB_TOKEN="$QUACK_TOKEN" \
-  ghcr.io/kenn-io/agentsview:latest duckdb serve --allow-insecure
-```
-
-Keep Quack on loopback or behind TLS. Plain HTTP Quack on a non-loopback bind
-requires `--allow-insecure` and should only be used behind a trusted tunnel or
-reverse proxy.
-
 ## Token Usage and Cost Tracking
 
-`agentsview usage` tracks token consumption and compute costs across **all**
-your coding agents -- not just Claude Code. Reports read from the same local
-SQLite archive that powers the UI.
+`agentsview report usage` tracks token consumption and compute costs across
+**all** your coding agents -- not just Claude Code. Reports read from the same
+local SQLite archive that powers the UI.
 
 ```bash
 # Daily cost summary (default: last 30 days)
-agentsview usage daily
+agentsview report usage daily
 
 # Per-model breakdown
-agentsview usage daily --breakdown
+agentsview report usage daily --breakdown
 
 # Filter by agent and date range
-agentsview usage daily --agent claude --since 2026-04-01
+agentsview report usage daily --agent claude --since 2026-04-01
 
 # One-line summary for shell prompts / status bars
-agentsview usage daily --all --json
-agentsview usage statusline
+agentsview report usage daily --all --json
+agentsview report usage statusline
 ```
 
 Features:
@@ -253,6 +232,12 @@ agentsview session usage <id>
 agentsview session usage <id> --format json
 ```
 
+To investigate an expensive archived session, run
+`agentsview session diagnose <id>`. It combines usage with context growth,
+compactions, large tool results, retry candidates, and child links. See the
+[diagnosis contract](https://agentsview.io/docs/session-api/#agentsview-session-diagnose)
+for coverage and output options.
+
 The same per-session usage data is available from the REST API:
 
 ```bash
@@ -279,9 +264,9 @@ server, or watcher. See
 
 ## Session Stats
 
-`agentsview stats` emits window-scoped analytics over recorded sessions: totals,
-archetypes (automation vs. quick/standard/deep/marathon), distributions for
-session duration, user-message count, peak context, and tools-per-turn, plus
+`agentsview report stats` emits window-scoped analytics over recorded sessions:
+totals, archetypes (automation vs. quick/standard/deep/marathon), distributions
+for session duration, user-message count, peak context, and tools-per-turn, plus
 cache economics, tool/model/agent mix, and a temporal hourly breakdown. The
 `--format json` output follows a versioned v1 schema (`schema_version: 1`)
 suitable for downstream consumers.
@@ -294,16 +279,16 @@ outcomes).
 
 ```bash
 # Human-readable summary over the last 28 days
-agentsview stats
+agentsview report stats
 
 # Machine-readable JSON over a fixed date range
-agentsview stats --format json --since 2026-04-01 --until 2026-04-15
+agentsview report stats --format json --since 2026-04-01 --until 2026-04-15
 
 # Restrict to one agent and inspect the schema
-agentsview stats --format json --agent claude | jq '.schema_version'
+agentsview report stats --format json --agent claude | jq '.schema_version'
 
 # Include expensive local git outcome metrics explicitly
-agentsview stats --include-git-outcomes
+agentsview report stats --include-git-outcomes
 ```
 
 ## Session Browser
@@ -320,23 +305,34 @@ agentsview stats --include-git-outcomes
   filters in the command palette and optional CJK character and phrase search
   for Chinese, Japanese, and Korean text in SQLite, including Chinese word
   segmentation through `simple`/cppjieba
-- **Semantic search** (opt-in) -- index session content with any
-  OpenAI-compatible embeddings endpoint and search by meaning with
-  `agentsview session search --semantic` or `--hybrid`; every content-search
-  match cites the conversation unit it came from
-  ([docs](https://agentsview.io/semantic-search/))
+- **Semantic search** (opt-in) -- search by meaning using local embeddings by
+  default. Choose Settings → Embeddings → Turn on or run
+  `agentsview index embeddings build` to set it up. Agents use keyword search
+  until indexing is ready; content-search matches cite the conversation unit
+  they came from. Configure other providers in
+  [Semantic Search](https://agentsview.io/semantic-search/#enabling-vector)
 - **Token usage and cost dashboard** -- per-session and per-model cost
-  breakdowns, daily spend charts, all in the web UI
+  breakdowns, total and uncached input counts, and daily spend charts with
+  Smooth, Lines, and Bars views
 - **Analytics dashboard** -- activity heatmaps, tool usage, velocity metrics,
-  project breakdowns
+  project breakdowns, message roles, and Git outcome totals
+- **Activity dashboard** -- concurrency, user-message and assistant-message
+  frequency, active time, and cost over the selected dates
+- **Tool sequences** -- follow errors, retries, tool switches, and recovery back
+  to the recorded calls, with no model calls or token charges
 - **Recent Edits feed** -- the files your agents changed most recently across
   every session, grouped by project and path, each linking to the message that
   made the change
 - **Project mapping** -- manage worktree rules from Data. An
   [opt-in workspace](https://agentsview.io/docs/data/#enable-the-project-workspace)
   adds folder suggestions, session previews, and bulk corrections
-- **Recall corpus browser** -- explore experimental distilled knowledge and jump
-  from entries to their supporting transcript evidence
+- **Recall corpus browser** -- approve or archive experimental extracted
+  knowledge and jump from entries to their supporting transcript evidence
+- **Conversation memory** -- Claude Code and Codex setup lets agents search past
+  decisions and cite source messages; see
+  [MCP memory setup](https://agentsview.io/docs/mcp/#focused-memory-profile)
+- **Eight interface languages** -- Azerbaijani, English, French, Japanese,
+  Korean, Spanish, Simplified Chinese, and Traditional Chinese
 - **Live updates** via SSE as active sessions receive new messages
 - **Keyboard-first** navigation (`j`/`k`/`[`/`]`, `Ctrl/Cmd+K` search,
   `Ctrl/Cmd+G` to open a session by ID or UUID, `?` for all shortcuts)
@@ -363,6 +359,7 @@ local Amp thread JSON files.
 | OpenClaude            | `~/.openclaude/projects/`                                                                                                                                                                                                                            |
 | Claude Cowork         | `~/Library/Application Support/Claude/local-agent-mode-sessions/` (macOS)                                                                                                                                                                            |
 | Codex                 | `~/.codex/sessions/`                                                                                                                                                                                                                                 |
+| Codex Cloud           | Fetched from OpenAI (ChatGPT dot, Codex web and cloud tasks); off until `[agents.codex-cloud] enabled = true`                                                                                                                                        |
 | Copilot CLI           | `~/.copilot/`                                                                                                                                                                                                                                        |
 | Devin CLI             | `~/.local/share/devin/` (Linux), `~/Library/Application Support/devin/` (macOS); point `DEVIN_DIR` / `agents.devin.dirs` at the root that contains `cli/`                                                                                            |
 | Evener                | `~/.local/state/evener/projects/` (or `$XDG_STATE_HOME/evener/projects/`; semantic transcript v2)                                                                                                                                                    |
@@ -370,6 +367,7 @@ local Amp thread JSON files.
 | Cursor                | `~/.cursor/projects/`                                                                                                                                                                                                                                |
 | DeepSeek TUI          | `~/.codewhale/sessions/`, `~/.deepseek/sessions/`                                                                                                                                                                                                    |
 | DeepSeek Harness      | `~/.dsh/sessions/` (or `$DSH_HOME/sessions/`)                                                                                                                                                                                                        |
+| Factory Droid         | `~/.factory/sessions/`                                                                                                                                                                                                                               |
 | Forge                 | `~/.forge/`                                                                                                                                                                                                                                          |
 | Freebuff Desktop      | `~/.config/freebuff-desktop/projects/<project>/desktop-v2.db` (one SQLite store per project)                                                                                                                                                         |
 | Gemini CLI            | `~/.gemini/`                                                                                                                                                                                                                                         |
@@ -388,17 +386,22 @@ local Amp thread JSON files.
 | Kiro IDE              | `~/Library/Application Support/Kiro/` (macOS)                                                                                                                                                                                                        |
 | MiMoCode              | `~/.local/share/mimocode/`                                                                                                                                                                                                                           |
 | Mistral Vibe          | `~/.vibe/logs/session/`                                                                                                                                                                                                                              |
+| Muse Code             | `~/.local/share/muse/sessions/` (`$XDG_DATA_HOME/muse/sessions/` when `XDG_DATA_HOME` is set)                                                                                                                                                        |
+| Muse Personal         | `~/agents/agent-<uuid>/sessions/` on your Muse's hosted machine                                                                                                                                                                                      |
 | OpenClaw              | `~/.openclaw/agents/`                                                                                                                                                                                                                                |
 | OpenCode              | `~/.local/share/opencode/`                                                                                                                                                                                                                           |
 | Open Code Review      | `~/.opencodereview/sessions/`                                                                                                                                                                                                                        |
+| Open Interpreter      | `~/.openinterpreter/sessions/`, `~/.openinterpreter/archived_sessions/`                                                                                                                                                                              |
 | OpenHands CLI         | `~/.openhands/conversations/`                                                                                                                                                                                                                        |
 | OMO                   | `~/.omo/agent/sessions/`                                                                                                                                                                                                                             |
 | OhMyPi                | `~/.omp/agent/sessions/`                                                                                                                                                                                                                             |
 | Omnigent              | `~/.omnigent/chat.db`                                                                                                                                                                                                                                |
 | Pi                    | `~/.pi/agent/sessions/`                                                                                                                                                                                                                              |
+| fx                    | `~/.fx/sessions/`                                                                                                                                                                                                                                    |
 | Tau                   | `~/.tau/sessions/`                                                                                                                                                                                                                                   |
 | Prime Agent           | `~/.prime/agent/sessions/`                                                                                                                                                                                                                           |
 | StepCode              | `~/.stepcode/agent/sessions/`                                                                                                                                                                                                                        |
+| Direct API            | `~/.agentsview/direct-api/`                                                                                                                                                                                                                          |
 | Poolside              | `~/Library/Application Support/poolside/trajectories/` (macOS), `~/.local/state/poolside/trajectories/` (Linux), `%APPDATA%\\poolside\\trajectories\\` (Windows)                                                                                     |
 | Piebald               | `~/.local/share/piebald/`                                                                                                                                                                                                                            |
 | Posit Assistant       | `~/.posit/assistant/workspaces/`                                                                                                                                                                                                                     |
@@ -424,9 +427,11 @@ local Amp thread JSON files.
 Grok sessions are read from `summary.json` (title, timestamps, project),
 optional `signals.json` (token counters), and `chat_history.jsonl` when present
 for the full transcript (user turns, assistant replies, thinking, and tool
-calls). If `chat_history.jsonl` is missing, AgentsView falls back to
-summary-only mode. Set `GROK_DIR` or `agents.grok.dirs` to override the default
-directory.
+calls). Grok trims `chat_history.jsonl` each time it compacts a session, so
+AgentsView rebuilds the turns before each compaction from `updates.jsonl` and
+marks each compaction in the transcript. If `chat_history.jsonl` is missing,
+AgentsView falls back to summary-only mode. Set `GROK_DIR` or `agents.grok.dirs`
+to override the default directory.
 
 Goose sessions are read from its shared SQLite `sessions.db`, including
 transcript content, thinking, tool calls and results, session relationships,
@@ -452,8 +457,9 @@ projects directory, one project directory, or a `desktop-v2.db` file.
 
 Cline support covers the CLI, not the VS Code extension. Augure Code is tracked
 separately from Codex and resumes through the Augure CLI; its proprietary models
-remain unpriced. Augure Desktop support covers version 3 beta and does not
-include remote sync. See
+remain unpriced. Open Interpreter, which is now a Codex fork, is also tracked
+separately and resumes with `interpreter resume`. Augure Desktop support covers
+version 3 beta and does not include remote sync. See
 [session discovery](https://agentsview.io/docs/configuration/#session-discovery)
 for provider details and limits.
 
@@ -565,11 +571,11 @@ RooCode-derived VS Code extension that wrote per-task JSON under
 
 Local imports use a persisted installation ID, so updates and network changes do
 not split sessions across machine identities. `telemetry-install-id` stores the
-ID independently of telemetry. The display label defaults to the current
-hostname; set `local_machine_name` in `config.toml` for a fixed label after a
-daemon restart. Upgrades adopt historical local sessions when the archive has
-saved ownership. Older archives keep historical keys until you select the local
-ones with `agentsview db adopt-machine`; see the
+ID. The display label defaults to the current hostname; set `local_machine_name`
+in `config.toml` for a fixed label after a daemon restart. Upgrades adopt
+historical local sessions when the archive has saved ownership. Older archives
+keep historical keys until you select the local ones with
+`agentsview db adopt-machine`; see the
 [upgrade guide](https://agentsview.io/configuration/#upgrading-historical-machine-keys).
 
 One primary AgentsView instance can ingest native agent session directories
@@ -586,10 +592,10 @@ Structured sources are additive to existing `agents.copilot.dirs`,
 `agents.claude.dirs`, and other per-agent settings. They label sessions by
 source machine without namespacing native session IDs. Transport source session
 files only -- never copy `sessions.db` or its WAL files. Machine keys are
-captured at first ingestion; ordinary sync and `agentsview sync --full` preserve
-the stored key. Use a peer's ID from `telemetry-install-id` for remote roots.
-For local roots, omit `machine`, removing any existing hostname setting. Adopted
-old keys remain aliases for existing filters and URLs.
+captured at first ingestion; ordinary sync and `agentsview source sync --full`
+preserve the stored key. Use a peer's ID from `telemetry-install-id` for remote
+roots. For local roots, omit `machine`, removing any existing hostname setting.
+Adopted old keys remain aliases for existing filters and URLs.
 
 See the [Filesystem Session Sync guide](https://agentsview.io/filesystem-sync/)
 for Git, rsync, shared-mount, freshness, and operational guidance.
@@ -599,14 +605,23 @@ for Git, rsync, shared-mount, freshness, and operational guidance.
 Push session data to a shared PostgreSQL instance for team dashboards:
 
 ```bash
-agentsview pg push             # push local data to the default PG target
-agentsview pg push archive     # push to one named PG target
-agentsview pg push --all       # push every configured PG target sequentially
-agentsview pg status           # show status for the default PG target
-agentsview pg status archive   # show status for one named PG target
-agentsview pg status --all     # show status for every configured PG target
-agentsview pg serve            # serve web UI from the default PG target (read-only)
+agentsview replica pg push             # push local data to the default PG target
+agentsview replica pg push archive     # push to one named PG target
+agentsview replica pg push --all       # push every configured PG target sequentially
+agentsview replica pg status           # show status for the default PG target
+agentsview replica pg status archive   # show status for one named PG target
+agentsview replica pg status --all     # show status for every configured PG target
+agentsview replica pg serve            # serve web UI from the default PG target (read-only)
 ```
+
+```bash
+AGENTSVIEW_DATA_DIR=/data agentsview replica pg serve --push-watch
+```
+
+Use `--push-watch` to ingest mounted sessions and serve them from PostgreSQL in
+one process; see
+[PostgreSQL Sync](https://agentsview.io/docs/pg-sync/#agentsview-pg-serve) for
+setup and shutdown.
 
 Opt-in [hosted raw processing](docs/hosted-raw-sync.md) lets `pg serve` parse
 uploaded sources directly into PostgreSQL. It requires explicit tenant/schema
@@ -645,10 +660,10 @@ run the auto-push daemon. It watches your session directories and pushes shortly
 after new sessions are recorded, with a periodic floor as a safety net:
 
 ```bash
-agentsview pg push --watch                 # foreground, Ctrl-C to stop
-agentsview pg push archive --watch         # watch one named PG target
-agentsview pg push --watch --debounce 1m   # custom coalesce window
-agentsview pg push --watch --interval 5m   # custom floor interval
+agentsview replica pg push --watch                 # foreground, Ctrl-C to stop
+agentsview replica pg push archive --watch         # watch one named PG target
+agentsview replica pg push --watch --debounce 1m   # custom coalesce window
+agentsview replica pg push --watch --interval 5m   # custom floor interval
 ```
 
 `--watch` follows the default PG target unless you pass one target name.
@@ -667,10 +682,10 @@ To run it unattended as an OS service (launchd on macOS, `systemd --user` on
 Linux):
 
 ```bash
-agentsview pg service install     # generate the unit, enable + start it
-agentsview pg service status      # show manager status
-agentsview pg service logs -f     # follow the service log
-agentsview pg service uninstall   # stop and remove
+agentsview replica pg service install     # generate the unit, enable + start it
+agentsview replica pg service status      # show manager status
+agentsview replica pg service logs -f     # follow the service log
+agentsview replica pg service uninstall   # stop and remove
 ```
 
 `pg serve` and `pg service` always use the effective default PG target. In
@@ -695,11 +710,11 @@ Push session data to a ClickHouse instance. `clickhouse push` writes the copy;
 as PostgreSQL:
 
 ```bash
-agentsview clickhouse push             # push local data to the default target
-agentsview clickhouse push archive     # push to one named target
-agentsview clickhouse push --all       # push every configured target sequentially
-agentsview clickhouse status           # show status for the default target
-agentsview clickhouse serve            # serve web UI from the default target (read-only)
+agentsview replica clickhouse push             # push local data to the default target
+agentsview replica clickhouse push archive     # push to one named target
+agentsview replica clickhouse push --all       # push every configured target sequentially
+agentsview replica clickhouse status           # show status for the default target
+agentsview replica clickhouse serve            # serve web UI from the default target (read-only)
 ```
 
 Single-target configs use the legacy `[clickhouse]` block. To manage more than
@@ -727,8 +742,8 @@ legacy `[clickhouse]` field names `url`, `database`, `machine_name`,
 only to the effective default target.
 
 ```bash
-agentsview clickhouse push --watch                 # foreground, Ctrl-C to stop
-agentsview clickhouse service install              # launchd / systemd --user
+agentsview replica clickhouse push --watch                 # foreground, Ctrl-C to stop
+agentsview replica clickhouse service install              # launchd / systemd --user
 ```
 
 `--all --watch` is rejected. `clickhouse serve` and `clickhouse service` always
@@ -738,68 +753,13 @@ use the effective default target. Non-loopback URLs require verified TLS unless
 See [ClickHouse docs](https://agentsview.io/docs/clickhouse-sync/) for setup and
 configuration.
 
-## DuckDB Mirror and Quack
-
-DuckDB support is a mirror backend, not a replacement for the local SQLite
-archive. `agentsview serve` still performs primary ingestion into SQLite. Use
-DuckDB when you want a portable analytics file, read-only local serving from a
-mirror, or remote read access through DuckDB's Quack protocol.
-
-```bash
-agentsview duckdb push          # mirror SQLite into DuckDB
-agentsview duckdb status        # show mirror sync status
-agentsview duckdb serve         # serve web UI from DuckDB (read-only)
-agentsview duckdb quack serve   # expose the local DuckDB file over Quack
-```
-
-`agentsview duckdb serve` reads `[duckdb].path` or `AGENTSVIEW_DUCKDB_PATH`. To
-serve from a remote Quack endpoint, set `AGENTSVIEW_DUCKDB_URL` and
-`AGENTSVIEW_DUCKDB_TOKEN` instead. Quack is still a new DuckDB protocol, so
-agentsview keeps conservative defaults: local Quack serving binds to loopback,
-requires a token, and rejects non-loopback plain HTTP unless `--allow-insecure`
-is explicit. For remote use, prefer a TLS URL or put Quack behind an
-authenticated tunnel/proxy.
-
-Backend modes:
-
-- SQLite: primary local archive, file sync, FTS5 search, and writable UI.
-- PostgreSQL: optional shared team backend; push from SQLite, serve read-only.
-- ClickHouse: optional remote backend; push from SQLite, serve read-only.
-- DuckDB: optional mirror file or Quack endpoint; push from SQLite, serve
-  read-only.
-
-Troubleshooting:
-
-- If `duckdb push` fails to open the mirror, confirm the binary was built with
-  the DuckDB Go driver for your platform and that `AGENTSVIEW_DUCKDB_PATH`
-  points to a writable file location.
-- If Quack commands fail with extension errors, update the agentsview binary so
-  the embedded DuckDB runtime includes the Quack extension.
-- If a remote attach fails, check the token, the `quack:` URL, TLS/proxy
-  termination, and whether the server was intentionally started with
-  `--allow-insecure` for plain non-loopback binds.
-- DuckDB search currently uses substring/regex fallback behavior. SQLite FTS5
-  remains the indexed search path for primary local serving.
-
 ## Privacy
-
-agentsview sends limited anonymous telemetry to PostHog: a `daemon_active` ping
-when the server starts and every 24 hours while it runs, and an `app_opened`
-event when the web UI loads and on the first focus of a later UTC day. The web
-UI also reports searches (search mode), session views (the session's agent
-type), exports (format), generated insights (insight kind) and analytics page
-views (page name), each with one value from a fixed list in the server that
-drops anything else. All events use a stable random install ID as the event
-`DistinctId`. The events include
-`application=agentsview`, app version, commit, OS, and CPU architecture, with
-`$process_person_profile=false` and `$geoip_disable=true`. It does not include
-session, project, prompt, file path, account, or machine identity. Disable
-telemetry with `AGENTSVIEW_TELEMETRY_ENABLED=0` or `TELEMETRY_ENABLED=0`.
-Telemetry is also hard-disabled in Go test binaries, regardless of environment.
 
 All session data stays on your machine. The server binds to `127.0.0.1` by
 default. The update check is optional and can be disabled with
 `--no-update-check`.
+
+See [Usage Reporting](docs/configuration.md#usage-reporting) for telemetry.
 
 ## Documentation
 
@@ -815,7 +775,7 @@ ______________________________________________________________________
 
 ## Development
 
-Requires Go 1.27+ (CGO), Node.js 24.11+.
+Requires Go 1.27.4+ (CGO), Node.js 24.22.1+.
 
 ```bash
 make dev            # Go server (dev mode)
@@ -826,23 +786,45 @@ make install        # install to ~/.local/bin
 
 ```bash
 make test           # Go tests (CGO_ENABLED=1 -tags "fts5")
-make bench-backends # compare SQLite, DuckDB, and PostgreSQL store reads
+make bench-backends # compare SQLite and PostgreSQL store reads
 make lint           # golangci-lint + NilAway
 make nilaway        # NilAway through custom golangci-lint
 make e2e            # Playwright E2E tests
 ```
 
 `make bench-backends` requires Docker. It starts a PostgreSQL container with
-testcontainers, mirrors the same SQLite fixture into DuckDB and PostgreSQL, and
-benchmarks the shared `db.Store` read queries for relative comparison. The
-default fixture is 1,000 sessions and 64,000 messages; use
-`BENCH_BACKENDS_SESSIONS` and `BENCH_BACKENDS_MESSAGES_PER_SESSION` to scale it.
-When the Docker CLI uses a non-default socket, export `DOCKER_HOST` for that
-socket before running the benchmark.
+testcontainers, mirrors the same SQLite fixture into PostgreSQL, and benchmarks
+the shared `db.Store` read queries for relative comparison. The default fixture
+is 1,000 sessions and 64,000 messages; use `BENCH_BACKENDS_SESSIONS` and
+`BENCH_BACKENDS_MESSAGES_PER_SESSION` to scale it. When the Docker CLI uses a
+non-default socket, export `DOCKER_HOST` for that socket before running the
+benchmark.
 
 Pre-commit and pre-push hooks via [prek](https://github.com/j178/prek): run
-`make lint-tools` and `make install-hooks` after cloning (requires `prek` and
-`uv`).
+`make lint-tools` and `make install-hooks` after cloning (requires `prek` 0.5.7
+or newer and `uv`).
+
+### Shared Go build cache
+
+`make` targets build and test Go code with `-trimpath`. Compiled packages then
+record module-relative source paths instead of the checkout's absolute path, so
+every clone and git worktree shares one Go build cache. Without it, each
+worktree compiles and stores its own copy of every package.
+
+- Opt out for one command with `make test GOFLAGS=-trimpath=false`.
+- Plain `go` commands outside `make` do not add the flag. Run
+  `go env -w GOFLAGS=-trimpath` to make it your default; `make` keeps flags
+  saved this way and appends `-trimpath` only when it is missing.
+
+Trimmed binaries need a source mapping in Delve:
+
+- `dlv debug` and `dlv test` inherit `GOFLAGS` and cannot find source files.
+  Pass `--build-flags=-trimpath=false`. Debug builds disable optimizations, so
+  they never shared cache entries with normal builds anyway.
+- For `dlv exec` or `dlv attach` on a trimmed binary, start Delve from the
+  repository root and run `config substitute-path -guess` (Delve 1.24 or
+  newer). It maps the module path to your checkout, the standard library to
+  `GOROOT`, and dependencies to the module cache.
 
 ### Project Layout
 

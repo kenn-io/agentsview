@@ -3,7 +3,6 @@
 package postgres
 
 import (
-	"context"
 	"database/sql"
 	"errors"
 	"strings"
@@ -27,7 +26,7 @@ func insertSemDoc(
 	offsets, content string,
 ) {
 	t.Helper()
-	_, err := pg.Exec(`
+	_, err := pg.ExecContext(t.Context(), `
 INSERT INTO vector_documents (
     doc_key, session_id, source_uuid, ordinal, ordinal_end,
     subordinate, offsets, content, content_hash)
@@ -52,22 +51,24 @@ VALUES ($1, $2, '', $3, $4, $5, $6, $7, 'h')`,
 // searchMaxInputChars=20, anchors to member B (ordinal 12, snippet runMemberB).
 func setupSemanticSearch(t *testing.T) (*Store, int64, string) {
 	t.Helper()
-	pgURL := testPGURL(t)
+	pgURL := testPGSchemaURL(t, semanticSearchSchema)
 
-	pg, err := Open(pgURL, semanticSearchSchema, true)
+	pg, err := Open(t.Context(), pgURL, semanticSearchSchema, true)
 	require.NoError(t, err, "Open")
 	defer pg.Close()
-	ctx := context.Background()
-	_, err = pg.Exec(`DROP SCHEMA IF EXISTS ` + semanticSearchSchema + ` CASCADE`)
-	require.NoError(t, err, "drop schema")
-	require.NoError(t, EnsureSchema(ctx, pg, semanticSearchSchema), "EnsureSchema")
+	ctx := t.Context()
+	if !takeFreshSchemaCopy(t, pgURL, semanticSearchSchema) {
+		_, err = pg.ExecContext(t.Context(), `DROP SCHEMA IF EXISTS `+semanticSearchSchema+` CASCADE`)
+		require.NoError(t, err, "drop schema")
+		require.NoError(t, EnsureSchema(ctx, pg, semanticSearchSchema), "EnsureSchema")
+	}
 	unavailable, err := ensureVectorBaseSchemaPG(ctx, pg)
 	require.NoError(t, err, "ensureVectorBaseSchemaPG")
 	if unavailable != "" {
 		t.Skip(unavailable)
 	}
 
-	store, err := NewStore(pgURL, semanticSearchSchema, true)
+	store, err := NewStore(t.Context(), pgURL, semanticSearchSchema, true)
 	require.NoError(t, err, "NewStore")
 	t.Cleanup(func() { store.Close() })
 
@@ -80,7 +81,7 @@ func setupSemanticSearch(t *testing.T) (*Store, int64, string) {
 // chunk table.
 func seedSemanticFixture(t *testing.T, store *Store) (int64, string) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 	pg := store.DB()
 
 	const start, end = "2026-05-01T10:00:00Z", "2026-05-01T10:30:00Z"
@@ -107,11 +108,11 @@ func seedSemanticFixture(t *testing.T, store *Store) (int64, string) {
 	halfvec := extSchema + ".halfvec"
 	table := vectorChunkTable(genID)
 
-	insertSearchChunk(t, pg, table, halfvec, "dsub", 0, []float32{1, 0, 0, 0})
-	insertSearchChunk(t, pg, table, halfvec, "d1", 0, []float32{1, 0.2, 0, 0})
-	insertSearchChunk(t, pg, table, halfvec, "d2", 0, []float32{1, 0.5, 0, 0})
-	insertSearchChunk(t, pg, table, halfvec, "run1", 0, []float32{0, 0, 1, 0})
-	insertSearchChunk(t, pg, table, halfvec, "run1", 1, []float32{1, 1, 0, 0})
+	insertSearchChunk(t, pg, table, halfvec, "dsub", 0, "[1,0,0,0]")
+	insertSearchChunk(t, pg, table, halfvec, "d1", 0, "[1,0.2,0,0]")
+	insertSearchChunk(t, pg, table, halfvec, "d2", 0, "[1,0.5,0,0]")
+	insertSearchChunk(t, pg, table, halfvec, "run1", 0, "[0,0,1,0]")
+	insertSearchChunk(t, pg, table, halfvec, "run1", 1, "[1,1,0,0]")
 
 	return genID, table
 }
@@ -150,10 +151,11 @@ func semMatchesByKey(
 // reorders them, snippets come from message content, Location is "message", and
 // a run hit carries the unit's ordinal range with the anchor member's snippet.
 func TestPGSemanticSearchRankedResults(t *testing.T) {
+	t.Parallel()
 	store, genID, _ := setupSemanticSearch(t)
 	wireSemanticSearcher(t, store, genID)
 
-	page, err := store.SearchContent(context.Background(), db.ContentSearchFilter{
+	page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{
 		Pattern: "content", Mode: "semantic", Limit: 50,
 	})
 	require.NoError(t, err, "SearchContent semantic")
@@ -197,10 +199,11 @@ func TestPGSemanticSearchRankedResults(t *testing.T) {
 // TestPGSemanticSearchProjectFilter pins that a project filter drops sessions
 // whose metadata does not match, before the ranking is assembled.
 func TestPGSemanticSearchProjectFilter(t *testing.T) {
+	t.Parallel()
 	store, genID, _ := setupSemanticSearch(t)
 	wireSemanticSearcher(t, store, genID)
 
-	page, err := store.SearchContent(context.Background(), db.ContentSearchFilter{
+	page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{
 		Pattern: "content", Mode: "semantic", Limit: 50, Project: "alpha",
 	})
 	require.NoError(t, err, "SearchContent semantic")
@@ -214,9 +217,10 @@ func TestPGSemanticSearchProjectFilter(t *testing.T) {
 // TestPGSemanticSearchScope pins Scope: "top" drops subordinate units and
 // "subordinate" keeps only them, applied before the penalty and the limit.
 func TestPGSemanticSearchScope(t *testing.T) {
+	t.Parallel()
 	store, genID, _ := setupSemanticSearch(t)
 	wireSemanticSearcher(t, store, genID)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	top, err := store.SearchContent(ctx, db.ContentSearchFilter{
 		Pattern: "content", Mode: "semantic", Limit: 50, Scope: "top",
@@ -237,15 +241,81 @@ func TestPGSemanticSearchScope(t *testing.T) {
 	assert.True(t, sub.Matches[0].Subordinate)
 }
 
+func TestPGSearchAuditPromotionPreservesCachedSubordination(t *testing.T) {
+	t.Parallel()
+	store, genID, table := setupSemanticSearch(t)
+	wireSemanticSearcher(t, store, genID)
+	ctx := t.Context()
+	pg := store.DB()
+	_, err := pg.ExecContext(t.Context(), `UPDATE sessions SET session_kind = 'non-interactive',
+		is_automated = true WHERE id = 'S2'`)
+	require.NoError(t, err)
+	// A sidechain's cached flag remains true even when its session is top-level.
+	_, err = pg.ExecContext(t.Context(), `UPDATE sessions SET relationship_type = '',
+		parent_session_id = NULL WHERE id = 'Ssub'`)
+	require.NoError(t, err)
+	_, err = pg.ExecContext(t.Context(), `UPDATE messages SET is_sidechain = true WHERE session_id = 'Ssub'`)
+	require.NoError(t, err)
+	_, err = backfillIsAutomatedPGWithProgress(ctx, pg)
+	require.NoError(t, err)
+	var relationship string
+	require.NoError(t, pg.QueryRowContext(t.Context(), `SELECT relationship_type FROM sessions WHERE id = 'S2'`).Scan(&relationship))
+	assert.Equal(t, "subagent", relationship)
+	var cached bool
+	require.NoError(t, pg.QueryRowContext(t.Context(), `SELECT subordinate FROM vector_documents WHERE doc_key = 'd2'`).Scan(&cached))
+	assert.False(t, cached, "audit leaves the old vector cache untouched")
+
+	for _, mode := range []string{"semantic", "hybrid", "hybrid keyword only"} {
+		t.Run(mode, func(t *testing.T) {
+			searchMode := mode
+			if mode == "hybrid keyword only" {
+				searchMode = "hybrid"
+				_, err := pg.ExecContext(t.Context(), `DELETE FROM `+table+` WHERE doc_key IN ('d2', 'dsub')`)
+				require.NoError(t, err)
+			}
+			for _, scope := range []string{"", "top", "subordinate"} {
+				t.Run("scope="+scope, func(t *testing.T) {
+					page, err := store.SearchContent(ctx, db.ContentSearchFilter{
+						Pattern: "content", Mode: searchMode, Scope: scope, Limit: 50,
+						IncludeAutomated: true,
+					})
+					require.NoError(t, err)
+					byKey := semMatchesByKey(t, page)
+					if scope == "top" {
+						assert.Len(t, byKey, 2)
+						assert.Contains(t, byKey, semKey{"S1", 0})
+						assert.Contains(t, byKey, semKey{"S1", 12})
+						return
+					}
+					wantCount := 4
+					if scope == "subordinate" {
+						wantCount = 2
+					}
+					assert.Len(t, byKey, wantCount)
+					for _, id := range []string{"S2", "Ssub"} {
+						match, ok := byKey[semKey{id, 0}]
+						require.True(t, ok, "subordinate unit %s survives", id)
+						assert.True(t, match.Subordinate, "unit %s stays subordinate", id)
+					}
+					if scope == "" {
+						assert.Equal(t, "S1", page.Matches[0].SessionID, "top-level units rank ahead of subordinate units")
+					}
+				})
+			}
+		})
+	}
+}
+
 // TestPGSemanticSearchSubordinatePenaltyReorders pins the one-leg RRF fusion:
 // the subordinate unit ranks first by cosine score yet lands last after the
 // penalty, while every match keeps the searcher's own score (not the fusion
 // score).
 func TestPGSemanticSearchSubordinatePenaltyReorders(t *testing.T) {
+	t.Parallel()
 	store, genID, _ := setupSemanticSearch(t)
 	wireSemanticSearcher(t, store, genID)
 
-	page, err := store.SearchContent(context.Background(), db.ContentSearchFilter{
+	page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{
 		Pattern: "content", Mode: "semantic", Limit: 50,
 	})
 	require.NoError(t, err, "SearchContent semantic")
@@ -265,10 +335,11 @@ func TestPGSemanticSearchSubordinatePenaltyReorders(t *testing.T) {
 // TestPGSemanticSearchNoSearcherUnavailable pins that a store with no searcher
 // wired returns db.ErrSemanticUnavailable carrying the configured reason.
 func TestPGSemanticSearchNoSearcherUnavailable(t *testing.T) {
+	t.Parallel()
 	store := setupContentSearch(t)
 	store.SetSemanticUnavailableReason("no embeddings generation built")
 
-	_, err := store.SearchContent(context.Background(), db.ContentSearchFilter{
+	_, err := store.SearchContent(t.Context(), db.ContentSearchFilter{
 		Pattern: "hello", Mode: "semantic", Limit: 50,
 	})
 	require.Error(t, err)
@@ -283,9 +354,10 @@ func TestPGSemanticSearchNoSearcherUnavailable(t *testing.T) {
 // *db.SearchInputError, validated before the capability gate even with a
 // searcher wired.
 func TestPGSemanticSearchInvalidInput(t *testing.T) {
+	t.Parallel()
 	store, genID, _ := setupSemanticSearch(t)
 	wireSemanticSearcher(t, store, genID)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	cases := map[string]db.ContentSearchFilter{
 		"cursor": {Pattern: "x", Mode: "semantic", Cursor: 1, Limit: 50},

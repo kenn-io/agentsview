@@ -1,7 +1,6 @@
 package db
 
 import (
-	"regexp"
 	"strings"
 	"testing"
 
@@ -35,6 +34,7 @@ func TestBuildSessionFilterSQLRendersEquivalentDialectFilters(t *testing.T) {
 		MinUserMessages:      2,
 		ExcludeOneShot:       true,
 		ExcludeAutomated:     false,
+		AutomatedScope:       "automated",
 		Outcome:              []string{"success", "failed"},
 		HealthGrade:          []string{"A", "C"},
 		MinToolFailures:      &minToolFailures,
@@ -70,6 +70,7 @@ func TestBuildSessionFilterSQLRendersEquivalentDialectFilters(t *testing.T) {
 				"user_message_count >= ?",
 				"(termination_status = 'clean' OR termination_status = 'awaiting_user')",
 				"(user_message_count > 1 OR is_automated = 1)",
+				"AND is_automated = 1",
 				"outcome IN (?,?)",
 				"health_grade IN (?,?)",
 				"tool_failure_signal_count >= ?",
@@ -97,37 +98,11 @@ func TestBuildSessionFilterSQLRendersEquivalentDialectFilters(t *testing.T) {
 				"user_message_count >= $14",
 				"(termination_status = 'clean' OR termination_status = 'awaiting_user')",
 				"(user_message_count > 1 OR is_automated = TRUE)",
+				"AND is_automated = TRUE",
 				"outcome IN ($15,$16)",
 				"health_grade IN ($17,$18)",
 				"tool_failure_signal_count >= $19",
 				"secret_leak_count > 0 AND secrets_rules_version IN ($20,$21)",
-			},
-		},
-		{
-			name:    "duckdb",
-			dialect: DuckDBQueryDialect(),
-			wantParts: []string{
-				"message_count > 0",
-				"deleted_at IS NULL",
-				"relationship_type NOT IN ('subagent', 'fork')",
-				"project = ?",
-				"project != ?",
-				"machine IN (?,?)",
-				"agent IN (?,?)",
-				"CAST(COALESCE(ended_at, (SELECT MAX(m.timestamp) FROM messages m WHERE m.session_id = sessions.id AND m.timestamp IS NOT NULL), started_at, created_at) AS TIMESTAMP) >= CAST(? AS TIMESTAMP)",
-				"CAST(COALESCE(started_at, created_at) AS TIMESTAMP) < CAST(? AS TIMESTAMP)",
-				"CAST(COALESCE(ended_at, (SELECT MAX(m.timestamp) FROM messages m WHERE m.session_id = sessions.id AND m.timestamp IS NOT NULL), started_at, created_at) AS TIMESTAMP) >= CAST(? AS TIMESTAMP)",
-				"CAST(COALESCE(started_at, created_at) AS TIMESTAMP) < CAST(? AS TIMESTAMP)",
-				"CAST(COALESCE(ended_at, (SELECT MAX(m.timestamp) FROM messages m WHERE m.session_id = sessions.id AND m.timestamp IS NOT NULL), started_at, created_at) AS TIMESTAMP) >= CAST(? AS TIMESTAMP)",
-				"message_count >= ?",
-				"message_count <= ?",
-				"user_message_count >= ?",
-				"(termination_status = 'clean' OR termination_status = 'awaiting_user')",
-				"(user_message_count > 1 OR is_automated = TRUE)",
-				"outcome IN (?,?)",
-				"health_grade IN (?,?)",
-				"tool_failure_signal_count >= ?",
-				"secret_leak_count > 0 AND secrets_rules_version IN (?,?)",
 			},
 		},
 	}
@@ -171,7 +146,6 @@ func TestBuildSessionFilterSQLResolvesDSTDateBounds(t *testing.T) {
 	}{
 		{name: "sqlite", dialect: SQLiteQueryDialect()},
 		{name: "postgres", dialect: PostgresQueryDialect()},
-		{name: "duckdb", dialect: DuckDBQueryDialect()},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -197,10 +171,10 @@ func TestBuildSessionFilterSQLRendersIncludeChildrenCTE(t *testing.T) {
 		name     string
 		dialect  QueryDialect
 		wantArgs []any
+		wantJoin string
 	}{
-		{"sqlite", SQLiteQueryDialect(), []any{"laptop", "server", "claude"}},
-		{"postgres", PostgresQueryDialect(), []any{"laptop", "server", "claude"}},
-		{"duckdb", DuckDBQueryDialect(), []any{"laptop", "server", "claude"}},
+		{"sqlite", SQLiteQueryDialect(), []any{"laptop", "server", "claude"}, ""},
+		{"postgres", PostgresQueryDialect(), []any{"laptop", "server", "claude"}, "FROM sessions s JOIN tree t ON s.parent_session_id = t.id"},
 	}
 
 	for _, tt := range tests {
@@ -208,7 +182,9 @@ func TestBuildSessionFilterSQLRendersIncludeChildrenCTE(t *testing.T) {
 			got, args := BuildSessionFilterSQL(filter, tt.dialect)
 			normalized := normalizeSQL(got)
 			assert.Contains(t, normalized, "WITH RECURSIVE tree(id) AS")
-			assert.Contains(t, normalized, "JOIN tree t ON s.parent_session_id = t.id")
+			if tt.wantJoin != "" {
+				assert.Contains(t, normalized, tt.wantJoin)
+			}
 			assert.Contains(t, normalized, "id IN (WITH RECURSIVE tree(id) AS")
 			assert.Contains(t, normalized,
 				"NOT (root_session.relationship_type IN ('subagent', 'fork', 'continuation'))")
@@ -262,15 +238,6 @@ func TestBuildSessionFilterSQLRendersBranchPairs(t *testing.T) {
 				"agent = $6",
 			},
 		},
-		{
-			name:    "duckdb",
-			dialect: DuckDBQueryDialect(),
-			wantParts: []string{
-				"machine = ?",
-				"((project = ? AND git_branch = ?) OR (project = ? AND git_branch = ?))",
-				"agent = ?",
-			},
-		},
 	}
 
 	for _, tt := range tests {
@@ -284,20 +251,6 @@ func TestBuildSessionFilterSQLRendersBranchPairs(t *testing.T) {
 			assert.Equal(t, []any{"laptop", "alpha", "", "alpha", "unknown", "claude"}, args)
 		})
 	}
-}
-
-func TestBranchPairClauseArgsKeepsEmptyBranchDistinct(t *testing.T) {
-	tokens := encodeBranchFilterTokensForTest(
-		BranchInfo{Project: "alpha", Branch: ""},
-		BranchInfo{Project: "alpha", Branch: "unknown"},
-	)
-
-	got, args := BranchPairClauseArgs("project", "git_branch", tokens, nil)
-
-	assert.Equal(t,
-		"((project = ? AND git_branch = ?) OR (project = ? AND git_branch = ?))",
-		normalizeSQL(got))
-	assert.Equal(t, []any{"alpha", "", "alpha", "unknown"}, args)
 }
 
 func TestSessionCursorFragmentsAreParameterized(t *testing.T) {
@@ -327,13 +280,6 @@ func TestSessionCursorFragmentsAreParameterized(t *testing.T) {
 			startIndex: 20,
 			wantWhere:  "(COALESCE(ended_at, started_at, created_at), id) < ($21::timestamptz, $22)",
 			wantLimit:  "LIMIT $23 OFFSET $24",
-		},
-		{
-			name:       "duckdb",
-			dialect:    DuckDBQueryDialect(),
-			startIndex: 0,
-			wantWhere:  `(COALESCE(ended_at, started_at, created_at), id) < (CAST(? AS TIMESTAMP), ?)`,
-			wantLimit:  "LIMIT ? OFFSET ?",
 		},
 	}
 
@@ -375,13 +321,6 @@ func TestQueryDialectPredicatesKeepUserValuesParameterized(t *testing.T) {
 			wantRegex: "body ~* $2",
 			wantArgs:  []any{"%" + EscapeLikePattern(userPattern) + "%", userRegex},
 		},
-		{
-			name:      "duckdb",
-			dialect:   DuckDBQueryDialect(),
-			wantLike:  "body ILIKE ? ESCAPE '\\'",
-			wantRegex: "regexp_matches(body, ?)",
-			wantArgs:  []any{"%" + EscapeLikePattern(userPattern) + "%", userRegex},
-		},
 	}
 
 	for _, tt := range tests {
@@ -403,7 +342,7 @@ func TestQueryDialectQualifyIdentifier(t *testing.T) {
 	assert.Equal(t, `"catalog"."schema"."sessions"`,
 		PostgresQueryDialect().Qualify("catalog", "schema", "sessions"))
 	assert.Equal(t, `"safe_name"`,
-		DuckDBQueryDialect().Qualify("", "", "safe_name"))
+		PostgresQueryDialect().Qualify("", "", "safe_name"))
 
 	require.Panics(t, func() {
 		SQLiteQueryDialect().Qualify("", "", `sessions"; DROP TABLE sessions; --`)
@@ -414,7 +353,33 @@ func normalizeSQL(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-func TestNormalizeSQLHelperDoesNotMaskPlaceholders(t *testing.T) {
-	require.True(t, regexp.MustCompile(`\?\)|\$1`).MatchString(
-		normalizeSQL("value IN (?,?) OR value = $1")))
+func TestBuildSessionFilterSQLPRHost(t *testing.T) {
+	for _, dialect := range []QueryDialect{SQLiteQueryDialect(), PostgresQueryDialect(), ClickHouseQueryDialect()} {
+		t.Run(dialect.name, func(t *testing.T) {
+			where, args := BuildSessionFilterSQL(SessionFilter{PR: PRFilter{Number: 12}}, dialect)
+			assert.Equal(t, []any{12}, args)
+			numberPredicate := map[string]string{
+				"sqlite":     "EXISTS (SELECT 1 FROM json_each(NULLIF(pr_links, '')) pl WHERE 1=1 AND json_extract(pl.value, '$.number') = ?)",
+				"postgres":   "EXISTS (SELECT 1 FROM jsonb_array_elements(NULLIF(pr_links, '')::jsonb) pl WHERE TRUE AND (pl->>'number')::bigint = $1)",
+				"clickhouse": "arrayExists(pl -> true AND JSONExtractInt(pl, 'number') = ?, JSONExtractArrayRaw(pr_links))",
+			}
+			assert.Contains(t, where, numberPredicate[dialect.name])
+			for _, host := range []string{"", "GITHUB.COM"} {
+				_, args := BuildSessionFilterSQL(SessionFilter{PR: PRFilter{Repository: "OWNER/REPO", Number: 12, Host: host}}, dialect)
+				wantArgs := []any{"owner/repo", 12}
+				if host != "" {
+					wantArgs = append(wantArgs, "github.com")
+				}
+				assert.Equal(t, wantArgs, args)
+			}
+		})
+	}
+}
+
+func TestQueryDialectPosition(t *testing.T) {
+	assert.Equal(t, "position('needle' in content)", PostgresQueryDialect().Position("content", "'needle'"))
+	assert.Equal(t, "position(content, 'needle')", ClickHouseQueryDialect().Position("content", "'needle'"))
+	assert.PanicsWithValue(t, "SQL position is unsupported for dialect missing", func() {
+		QueryDialect{name: "missing"}.Position("content", "'needle'")
+	})
 }

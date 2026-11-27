@@ -47,8 +47,8 @@ func TestPreparedHTTPSyncRebuildContributor(t *testing.T) {
 	}
 	mtime := time.Date(2026, 7, 10, 12, 0, 0, 0, time.UTC)
 	manifest := Manifest{Files: []ManifestEntry{
-		{Path: remoteFile, Size: int64(len(sessionBody)), MtimeNS: mtime.UnixNano()},
 		{Path: skippedFile, Size: int64(len(usageBody)), MtimeNS: mtime.UnixNano()},
+		{Path: remoteFile, Size: int64(len(sessionBody)), MtimeNS: mtime.UnixNano()},
 	}}
 	archive := func(t *testing.T) []byte {
 		t.Helper()
@@ -99,8 +99,8 @@ func TestPreparedHTTPSyncRebuildContributor(t *testing.T) {
 	require.NoError(t, database.ReplaceRemoteSkippedFiles(t.Context(), "devbox", map[string]int64{
 		remoteFile: mtime.UnixNano(),
 	}))
-	hs := HTTPSync{
-		Host: "devbox", URL: server.URL, DataDir: t.TempDir(), DB: database,
+	hs := RemoteSync{
+		Host: "devbox", Source: HTTPSource{URL: server.URL}, DataDir: t.TempDir(), DB: database,
 	}
 	prepared, err := hs.Prepare(t.Context())
 	require.NoError(t, err)
@@ -474,6 +474,51 @@ func TestImporterHydratesIcodematePersistedToolResult(t *testing.T) {
 		messages[1].ToolCalls[0].ResultContent)
 }
 
+// A remote journal that lists only a changed Claude tool-result sidecar must
+// re-read the owning session, not every Claude session on the host.
+func TestPreparePendingClaudeToolResultChangeReadsOnlyOwningSession(t *testing.T) {
+	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	extracted := t.TempDir()
+	remoteRoot := "/remote/claude/projects"
+	for _, name := range []string{"owner", "other"} {
+		local := remappedRemotePath(extracted, remoteRoot+"/project/"+name+".jsonl")
+		require.NoError(t, os.MkdirAll(filepath.Dir(local), 0o755))
+		require.NoError(t, os.WriteFile(local, []byte(testjsonl.NewSessionBuilder().
+			AddClaudeUser("2024-01-01T00:00:00Z", name).String()), 0o644))
+	}
+	localResult := remappedRemotePath(
+		extracted, remoteRoot+"/project/owner/tool-results/output.txt",
+	)
+	require.NoError(t, os.MkdirAll(filepath.Dir(localResult), 0o755))
+	require.NoError(t, os.WriteFile(localResult, []byte("first output\n"), 0o644))
+	targets := TargetSet{Dirs: map[parser.AgentType][]string{
+		parser.AgentClaude: {remoteRoot},
+	}}
+	importer := Importer{Host: "devbox", DB: database, Root: extracted, Targets: targets}
+	seed, err := importer.ImportExtracted(t.Context(), targets, extracted)
+	require.NoError(t, err)
+	require.Equal(t, 2, seed.SessionsSynced)
+
+	require.NoError(t, os.WriteFile(localResult, []byte("second output\n"), 0o644))
+	path, err := mirrorRelativeLocalChangePath(extracted, localResult)
+	require.NoError(t, err)
+	pending, err := importer.PreparePending(t.Context(), DeltaImportRequest{
+		Journal: MirrorChangeJournal{
+			Version: mirrorJournalVersion,
+			Entries: []MirrorChangeEntry{{Path: path, InvalidateCache: true}},
+		},
+	})
+	require.NoError(t, err)
+	stats, err := pending.Execute(t.Context())
+	require.NoError(t, err)
+
+	assert.Zero(t, stats.FallbackProviders)
+	assert.Equal(t, 1, stats.ExactSources)
+	assert.Equal(t, 1, stats.FilesProcessed)
+}
+
 func TestImporterReturnsPartialStatsWhenOneSourceFails(t *testing.T) {
 	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
 	require.NoError(t, err)
@@ -685,9 +730,10 @@ func TestImporterMapsHermesStateDBExtraFileAndRefreshesWALChanges(t *testing.T) 
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 
+	const root = "/srv/hermes/profile"
 	extracted := t.TempDir()
-	remoteSessionsDir := "/home/remote/.hermes/profiles/research/sessions"
-	remoteStateDB := "/home/remote/.hermes/profiles/research/state.db"
+	remoteSessionsDir := root + "/sessions"
+	remoteStateDB := root + "/state.db"
 	localStateDB := remappedRemotePath(extracted, remoteStateDB)
 	require.NoError(t, os.MkdirAll(filepath.Dir(localStateDB), 0o755))
 	require.NoError(t, os.MkdirAll(
@@ -717,7 +763,7 @@ func TestImporterMapsHermesStateDBExtraFileAndRefreshesWALChanges(t *testing.T) 
 	require.NoError(t, err)
 	require.NotNil(t, full)
 	require.NotNil(t, full.FilePath)
-	assert.Equal(t, "devbox:"+remoteStateDB, *full.FilePath,
+	assert.Equal(t, "devbox:"+remoteStateDB+"#database-only", *full.FilePath,
 		"state.db extra file must map to its original remote path")
 	assert.NotContains(t, *full.FilePath, extracted,
 		"the import must not leak the local extraction dir into FilePath")
@@ -739,7 +785,7 @@ func TestImporterMapsHermesStateDBExtraFileAndRefreshesWALChanges(t *testing.T) 
 	require.NoError(t, err)
 	require.NotEmpty(t, remoteCache,
 		"the state.db skip entry must survive the import, not be discarded")
-	_, ok := remoteCache[remoteStateDB+"?agent=hermes"]
+	_, ok := remoteCache[remoteStateDB+"#database-only?agent=hermes"]
 	assert.True(t, ok,
 		"skip cache must key the state.db entry by its remote path, got %v",
 		remoteCache)
@@ -907,4 +953,25 @@ func TestRemoteSkipCacheRoundTripsQualifiedExtraFile(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, map[string]int64{qualified: 123}, remoteCache,
 		"temporary translation must restore the identical remote cache key")
+}
+
+func TestRemoteHermesMemberPathsRoundTrip(t *testing.T) {
+	for _, remoteDB := range []string{"/srv/hermes/state.db", `C:\Users\remote\.hermes\state.db`, `\\server\share\.hermes\state.db`} {
+		t.Run(remoteDB, func(t *testing.T) {
+			root := t.TempDir()
+			localDB := remappedRemotePath(root, remoteDB)
+			remoteMember := remoteDB + "#cron_job.daily_20261012_120000"
+			localMember := localDB + "#cron_job.daily_20261012_120000"
+			paths := remotePathMap{host: "devbox", root: root, remoteDirs: []string{remoteDB}, localDirs: []string{localDB}}
+			assert.Equal(t, "devbox:"+remoteMember, paths.pathRewriter()(localMember))
+			resolved, ok := paths.storedPathResolver()("devbox:" + remoteMember)
+			require.True(t, ok)
+			assert.Equal(t, localMember, resolved)
+			remoteCache := map[string]int64{remoteMember + "?agent=hermes": 123}
+			localCache := translateRemoteCacheToTemp(remoteCache, paths.remoteDirs, paths.localDirs)
+			assert.Equal(t, map[string]int64{localMember + "?agent=hermes": 123}, localCache)
+			assert.Equal(t, remoteCache, remoteTempSkipCache(localCache, paths))
+			assert.True(t, remotePathWithinAnyRoot(remoteMember, []string{remoteDB}))
+		})
+	}
 }

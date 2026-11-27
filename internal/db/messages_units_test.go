@@ -1,6 +1,7 @@
 package db
 
 import (
+	"math"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -8,6 +9,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// UncappedRunRunes keeps runs bounded only by user rows, sessions, and sidechains.
+const UncappedRunRunes = math.MaxInt
 
 // scanUnits runs ScanEmbeddableUnits and collects every emitted unit in
 // stream order, failing the test on error.
@@ -17,13 +21,85 @@ func scanUnits(
 	t.Helper()
 	var got []EmbeddableUnit
 	maxEnded, err := d.ScanEmbeddableUnits(
-		t.Context(), since, includeAutomated,
+		t.Context(), since, includeAutomated, nil, UncappedRunRunes,
 		func(u EmbeddableUnit) error {
 			got = append(got, u)
 			return nil
 		})
 	require.NoError(t, err)
 	return got, maxEnded
+}
+
+func TestScanEmbeddableUnitsRunCap(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		contents []string
+		roles    []string
+		sessions []string
+		side     []bool
+		spans    [][2]int
+	}{
+		{name: "runes and separators reach cap", contents: []string{"界界", "éé", "cc"}, spans: [][2]int{{0, 1}, {2, 2}}},
+		{name: "oversized member", contents: []string{"1234567", "bb", "cc"}, spans: [][2]int{{0, 0}, {1, 2}}},
+		{name: "user resets count", contents: []string{"aaaa", "ask", "bb", "cc"}, roles: []string{"assistant", "user", "assistant", "assistant"}, spans: [][2]int{{0, 0}, {1, 1}, {2, 3}}},
+		{name: "session resets count", contents: []string{"aaaa", "bb", "cc"}, sessions: []string{"a", "b", "b"}, spans: [][2]int{{0, 0}, {1, 2}}},
+		{name: "sidechain resets count", contents: []string{"aaaa", "bb", "cc"}, side: []bool{false, true, true}, spans: [][2]int{{0, 0}, {1, 2}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			d := testDB(t)
+			insertSession(t, d, "a", "project")
+			insertSession(t, d, "b", "project")
+			for i, content := range tt.contents {
+				msg := Message{SessionID: "a", Ordinal: i, Role: "assistant", Content: content, Timestamp: tsZero, SourceUUID: "uuid-" + content}
+				if tt.roles != nil {
+					msg.Role = tt.roles[i]
+				}
+				if tt.sessions != nil {
+					msg.SessionID = tt.sessions[i]
+				}
+				if tt.side != nil {
+					msg.IsSidechain = tt.side[i]
+				}
+				insertMessages(t, d, msg)
+			}
+			var units []EmbeddableUnit
+			_, err := d.ScanEmbeddableUnits(t.Context(), "", true, nil, 6, func(u EmbeddableUnit) error {
+				units = append(units, u)
+				return nil
+			})
+			require.NoError(t, err)
+			require.Len(t, units, len(tt.spans))
+			for i, span := range tt.spans {
+				assert.Equal(t, span[0], units[i].Ordinal)
+				assert.Equal(t, span[1], units[i].OrdinalEnd)
+				assert.Equal(t, "uuid-"+tt.contents[span[0]], units[i].SourceUUID)
+				kind := "run"
+				if tt.roles != nil && tt.roles[span[0]] == "user" {
+					kind = "user"
+				}
+				assert.Equal(t, kind, units[i].Kind)
+				if kind == "run" {
+					require.NotEmpty(t, units[i].Offsets)
+					assert.Equal(t, UnitOffset{Ordinal: span[0]}, units[i].Offsets[0])
+				}
+			}
+			// Append after all existing rows. Every earlier closed piece must
+			// retain its full identity, text, and offsets.
+			sid := "a"
+			if tt.sessions != nil {
+				sid = "b"
+			}
+			insertMessages(t, d, Message{SessionID: sid, Ordinal: len(tt.contents), Role: "assistant", Content: "tail", Timestamp: tsHour1})
+			var after []EmbeddableUnit
+			_, err = d.ScanEmbeddableUnits(t.Context(), "", true, nil, 6, func(u EmbeddableUnit) error {
+				after = append(after, u)
+				return nil
+			})
+			require.NoError(t, err)
+			require.GreaterOrEqual(t, len(after), len(units))
+			assert.Equal(t, units[:len(units)-1], after[:len(units)-1])
+		})
+	}
 }
 
 // TestScanEmbeddableUnitsUserAssistantAlternation asserts that alternating
@@ -698,4 +774,28 @@ func TestScanEmbeddableUnitsSessionChangeClosesOpenRun(t *testing.T) {
 	assert.Equal(t, 1, got[0].OrdinalEnd)
 	assert.Equal(t, "sess-b", got[1].SessionID)
 	assert.Equal(t, 0, got[1].Ordinal)
+}
+
+func TestScanEmbeddableUnitsAgents(t *testing.T) {
+	d := testDB(t)
+	for _, agent := range []string{"claude", "codex"} {
+		insertSession(t, d, agent, "project", func(s *Session) { s.Agent = agent })
+		insertMessages(t, d, Message{SessionID: agent, Role: "user", Content: agent + " text", SourceUUID: agent})
+	}
+	insertSession(t, d, "auto", "project", func(s *Session) { s.Agent = "claude"; s.IsAutomated = true })
+	insertMessages(t, d, Message{SessionID: "auto", Role: "user", Content: "automated text", SourceUUID: "auto"})
+	for _, since := range []string{"", "2020-01-01T00:00:00Z"} {
+		var got []string
+		_, err := d.ScanEmbeddableUnits(t.Context(), since, false, []string{"claude"}, UncappedRunRunes, func(u EmbeddableUnit) error { got = append(got, u.SessionID); return nil })
+		require.NoError(t, err)
+		assert.Equal(t, []string{"claude"}, got)
+		got = nil
+		_, err = d.ScanEmbeddableUnits(t.Context(), since, true, []string{"claude"}, UncappedRunRunes, func(u EmbeddableUnit) error { got = append(got, u.SessionID); return nil })
+		require.NoError(t, err)
+		assert.ElementsMatch(t, []string{"auto", "claude"}, got)
+	}
+	err := d.ScanEmbeddableUnitsForSession(t.Context(), "codex", false, []string{"claude"}, UncappedRunRunes, func(EmbeddableUnit) error { assert.Fail(t, "excluded session returned"); return nil })
+	require.NoError(t, err)
+	got, _ := scanUnits(t, d, "", false)
+	assert.Len(t, got, 2)
 }

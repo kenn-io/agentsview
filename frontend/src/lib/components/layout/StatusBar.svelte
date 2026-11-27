@@ -1,19 +1,23 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { StatusBar } from "@kenn-io/kit-ui";
+  import { StatusBar, Tooltip } from "@kenn-io/kit-ui";
   import { m } from "../../i18n/index.js";
   import { sync } from "../../stores/sync.svelte.js";
   import { perf } from "../../stores/perf.svelte.js";
   import { ui } from "../../stores/ui.svelte.js";
   import { router } from "../../stores/router.svelte.js";
+  import { codexCloudStatus } from "../../stores/codexCloud.svelte.js";
+  import { SERVER_URL_CHANGE_EVENT } from "../../api/runtime.js";
+  import { codexCloudStatusLine } from "../../utils/codexCloudStatus.js";
   import { ActivityIcon } from "../../icons.js";
   import {
-    formatNumber,
+    formatCount,
     formatRelativeTime,
     formatTimestamp,
   } from "../../utils/format.js";
 
   const RELATIVE_TIME_REFRESH_MS = 10_000;
+  const CODEX_CLOUD_STATUS_REFRESH_MS = 10_000;
   const isMac = navigator.platform.toUpperCase().includes("MAC");
   const mod = isMac ? "⌘" : "Ctrl";
   let relativeTimeTick = $state(0);
@@ -65,11 +69,36 @@
     sync.lastSync ? formatTimestamp(sync.lastSync) : null,
   );
 
+  let codexCloudLine = $derived(codexCloudStatusLine(codexCloudStatus.rows));
+
+  // Read-only and archive-only backends cannot rebuild the archive.
+  let canRebuildArchive = $derived(!sync.syncing && !sync.readOnly && !sync.archiveOnly);
+
+  let showSyncError = $derived(!sync.syncing && sync.lastSyncError !== null);
+  let showArchiveNotice = $derived(
+    sync.archiveStale || sync.syncPending || sync.upgradePending || sync.writesPaused,
+  );
+
   onMount(() => {
     const interval = window.setInterval(() => {
       relativeTimeTick = Date.now();
     }, RELATIVE_TIME_REFRESH_MS);
-    return () => window.clearInterval(interval);
+    const loadCodexCloudStatus = () => {
+      if (!document.hidden) void codexCloudStatus.load();
+    };
+    loadCodexCloudStatus();
+    const codexCloudInterval = window.setInterval(
+      loadCodexCloudStatus,
+      CODEX_CLOUD_STATUS_REFRESH_MS,
+    );
+    // Some server switches skip the page reload; load at once so the
+    // previous server's rows do not linger until the next poll.
+    window.addEventListener(SERVER_URL_CHANGE_EVENT, loadCodexCloudStatus);
+    return () => {
+      window.clearInterval(interval);
+      window.clearInterval(codexCloudInterval);
+      window.removeEventListener(SERVER_URL_CHANGE_EVENT, loadCodexCloudStatus);
+    };
   });
 </script>
 
@@ -79,17 +108,17 @@
       <span class="counts">
         <span>{m.status_bar_sessions({
           count: sync.stats.session_count,
-          countLabel: formatNumber(sync.stats.session_count),
+          countLabel: formatCount(sync.stats.session_count),
         })}</span>
         <span class="sep">&middot;</span>
         <span>{m.status_bar_messages({
           count: sync.stats.message_count,
-          countLabel: formatNumber(sync.stats.message_count),
+          countLabel: formatCount(sync.stats.message_count),
         })}</span>
         <span class="sep">&middot;</span>
         <span>{m.status_bar_projects({
           count: sync.stats.project_count,
-          countLabel: formatNumber(sync.stats.project_count),
+          countLabel: formatCount(sync.stats.project_count),
         })}</span>
       </span>
     {/if}
@@ -117,6 +146,16 @@
       </button>
       <span class="sep">&middot;</span>
     {/if}
+    {#if sync.statusError}
+      <button
+        class="backend-warn"
+        onclick={() => void sync.retryStatus()}
+        title={sync.statusError}
+      >
+        {m.status_bar_status_unavailable()}
+      </button>
+      <span class="sep">&middot;</span>
+    {/if}
     {#if sync.backendDegraded}
       <button
         class="backend-warn"
@@ -125,6 +164,23 @@
       >
         {m.status_bar_sync_not_ready()}
       </button>
+      <span class="sep">&middot;</span>
+    {/if}
+    {#if codexCloudLine}
+      {@const detail = codexCloudLine.detail}
+      <!-- The tooltip class opts the bubble into the fixed overlay zoom
+           compensation in app.css. -->
+      <Tooltip focusable align="end" class="tooltip">
+        {#snippet content()}
+          <span class="codex-cloud-detail">{detail}</span>
+        {/snippet}
+        <span
+          class="codex-cloud-status"
+          class:codex-cloud-status--warn={codexCloudLine.warn}
+        >
+          {codexCloudLine.summary}
+        </span>
+      </Tooltip>
       <span class="sep">&middot;</span>
     {/if}
     {#if sync.isDesktop}
@@ -175,19 +231,42 @@
         {m.status_bar_version_mismatch()}
       </button>
     {/if}
-    {#if progressText}
+    {#if showArchiveNotice}
       {#if sync.versionMismatch}<span class="sep">&middot;</span>{/if}
+      {#if sync.archiveStale && sync.syncing && sync.progress?.resync}
+        <span class="archive-warn" role="status">{m.status_bar_archive_rebuilding()}</span>
+      {:else if sync.archiveStale && canRebuildArchive}
+        <button class="archive-warn archive-rebuild" onclick={() => sync.triggerSync()}>
+          {m.status_bar_archive_stale_rebuild()}
+        </button>
+      {:else if sync.upgradePending}
+        <span class="archive-warn" role="status">{m.status_bar_upgrade_pending()}</span>
+        {#if sync.writesPaused}<span class="sep">&middot;</span><span class="archive-warn" role="status">{m.status_bar_writes_paused()}</span>{/if}
+      {:else if sync.writesPaused}
+        <span class="archive-warn" role="status">{m.status_bar_writes_paused()}</span>
+      {:else}
+        <span class="archive-warn" role="status">{m.status_bar_archive_stale()}</span>
+      {/if}
+    {/if}
+    {#if showSyncError}
+      {#if sync.versionMismatch || showArchiveNotice}<span class="sep">&middot;</span>{/if}
+      <span class="sync-error" role="alert" title={sync.lastSyncError ?? undefined}>
+        {m.status_bar_sync_failed()}
+      </span>
+    {/if}
+    {#if progressText}
+      {#if sync.versionMismatch || showArchiveNotice || showSyncError}<span class="sep">&middot;</span>{/if}
       <span class="sync-progress" title={progressTitle ?? undefined}>
         {progressText}
       </span>
     {:else if lastSyncText}
-      {#if sync.versionMismatch}<span class="sep">&middot;</span>{/if}
+      {#if sync.versionMismatch || showArchiveNotice || showSyncError}<span class="sep">&middot;</span>{/if}
       <span title={lastSyncTimestamp ?? undefined}>
         {m.status_bar_synced_ago({ time: lastSyncText })}
       </span>
     {/if}
     {#if sync.serverVersion}
-      {#if sync.versionMismatch || progressText || sync.lastSync}
+      {#if sync.versionMismatch || showArchiveNotice || showSyncError || progressText || sync.lastSync}
         <span class="sep">&middot;</span>
       {/if}
       <button
@@ -218,8 +297,39 @@
     color: var(--border-default);
   }
 
+  .archive-warn {
+    color: var(--accent-orange);
+  }
+
+  .archive-rebuild:hover {
+    text-decoration: underline;
+  }
+
+  .sync-error {
+    color: var(--accent-red);
+    font-weight: 500;
+  }
+
   .sync-progress {
     color: var(--accent-green);
+  }
+
+  .codex-cloud-status {
+    font-size: 10px;
+    white-space: nowrap;
+    cursor: default;
+  }
+
+  .codex-cloud-status--warn {
+    color: var(--accent-red);
+    font-weight: 500;
+  }
+
+  /* The detail is one line per fact; long home paths break anywhere to
+   * stay inside the bubble. */
+  .codex-cloud-detail {
+    white-space: pre-line;
+    overflow-wrap: anywhere;
   }
 
   .perf-toggle {

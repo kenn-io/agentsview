@@ -39,7 +39,7 @@ func TestCodexProviderSourceMethods(t *testing.T) {
 	require.Len(t, plan.Roots, 2)
 	assert.Equal(t, root, plan.Roots[0].Path)
 	assert.True(t, plan.Roots[0].Recursive)
-	assert.Equal(t, []string{"*.jsonl"}, plan.Roots[0].IncludeGlobs)
+	assert.Equal(t, []string{"*.jsonl", "*.jsonl.zst"}, plan.Roots[0].IncludeGlobs)
 	assert.Equal(t, base, plan.Roots[1].Path)
 	assert.False(t, plan.Roots[1].Recursive)
 	assert.Equal(t, []string{CodexSessionIndexFilename}, plan.Roots[1].IncludeGlobs)
@@ -122,7 +122,7 @@ func TestCodexProviderUnresolvedParentNeedsRetry(t *testing.T) {
 	require.Len(t, outcome.Results, 1)
 	result := outcome.Results[0]
 	assert.Equal(t, DataVersionNeedsRetry, result.DataVersion)
-	assert.Contains(t, result.RetryReason, "parent turns")
+	assert.Contains(t, result.RetryReason, "forked from")
 	require.Len(t, result.Result.Messages, 2)
 	assert.Equal(t, "child task", result.Result.Messages[0].Content)
 	assert.Equal(t, "child answer", result.Result.Messages[1].Content)
@@ -315,19 +315,6 @@ func TestCodexProviderForceParseReloadsSameStatSessionIndex(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, forced.Results, 1)
 	assert.Equal(t, "Bravo title", forced.Results[0].Result.Session.SessionName)
-}
-
-func TestCodexProviderAdvertisesIncrementalAppend(t *testing.T) {
-	root := t.TempDir()
-	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229e2"
-	writeCodexProviderSession(t, root, uuid, "hello")
-
-	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
-	require.True(t, ok)
-	assert.Equal(t,
-		CapabilitySupported,
-		provider.Capabilities().Source.IncrementalAppend,
-	)
 }
 
 func TestCodexProviderFactoryScopesCursorCache(t *testing.T) {
@@ -2310,8 +2297,14 @@ func TestCodexProviderIncrementalUserBoundaryDoesNotBackfillCommittedUsage(t *te
 		)
 		require.NoError(t, err)
 		assert.Equal(t, IncrementalApplied, status)
-		require.Len(t, outcome.Messages, 1)
+		require.Len(t, outcome.Messages, 2)
 		assert.Equal(t, RoleUser, outcome.Messages[0].Role)
+		hidden := outcome.Messages[1]
+		assert.Equal(t, RoleAssistant, hidden.Role)
+		assert.True(t, hidden.IsSystem, "the usage-only row stays out of the transcript")
+		assert.Empty(t, hidden.Content)
+		assert.Equal(t, 100_000, hidden.ContextTokens)
+		assert.Equal(t, 250, hidden.OutputTokens)
 		assert.Empty(t, outcome.MessageTokenUsageUpdates,
 			"usage after a real user boundary must not update the prior turn")
 	})
@@ -2351,4 +2344,122 @@ func TestCodexProviderIncrementalUserBoundaryDoesNotBackfillCommittedUsage(t *te
 		assert.NotEmpty(t, outcome.Messages[1].TokenUsage)
 		assert.Empty(t, outcome.MessageTokenUsageUpdates)
 	})
+}
+
+// Codex's home directory holds the title index next to Codex's own databases,
+// logs, and lock files. Only the index, and the transcript roots inside the
+// home directory, may keep a watch event alive.
+func TestCodexChangedPathRelevance(t *testing.T) {
+	home := t.TempDir()
+	sessions := filepath.Join(home, "sessions")
+	archived := filepath.Join(home, "archived_sessions")
+	rollout := filepath.Join(sessions, "2026", "11", "15", "rollout-2026-11-15T10-00-00-019eb791-cf7d-75c1-8439-9ed74c1229e3.jsonl")
+	other := t.TempDir()
+	newProvider := func(agent AgentType) Provider {
+		def, ok := AgentByType(agent)
+		require.True(t, ok)
+		factory := newCodexProviderFactory(def)
+		if agent == AgentTraeX {
+			factory = newTraeXProviderFactory(def)
+		}
+		return factory.NewProvider(ProviderConfig{Roots: []string{sessions, archived}})
+	}
+	for _, tc := range []struct {
+		name      string
+		agent     AgentType
+		watchRoot string
+		path      string
+		want      ChangedPathRelevance
+	}{
+		{"own database", AgentCodex, home, filepath.Join(home, "logs_2.sqlite"), ChangedPathNonData},
+		{"own database log", AgentCodex, home, filepath.Join(home, "state_5.sqlite-wal"), ChangedPathNonData},
+		{"index lock", AgentCodex, home, filepath.Join(home, "session_index.jsonl.lock"), ChangedPathNonData},
+		{"installation id", AgentCodex, home, filepath.Join(home, "installation_id"), ChangedPathNonData},
+		{"polled activity hints", AgentCodex, home, filepath.Join(home, "history.jsonl"), ChangedPathNonData},
+		{"title index", AgentCodex, home, filepath.Join(home, CodexSessionIndexFilename), ChangedPathDataBearing},
+		{"transcript root", AgentCodex, home, sessions, ChangedPathUnclassified},
+		{"archive root", AgentCodex, home, archived, ChangedPathUnclassified},
+		{"rollout", AgentCodex, sessions, rollout, ChangedPathUnclassified},
+		{"nested under home", AgentCodex, home, filepath.Join(home, "log", "codex-tui.log"), ChangedPathUnclassified},
+		{"unrelated directory", AgentCodex, other, filepath.Join(other, "logs_2.sqlite"), ChangedPathUnclassified},
+		{"fork", AgentTraeX, home, filepath.Join(home, "logs_2.sqlite"), ChangedPathUnclassified},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ResolveChangedPathRelevance(t.Context(), newProvider(tc.agent),
+				ChangedPathRequest{Path: tc.path, WatchRoot: tc.watchRoot})
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestCodexLabeledRunDiscoveryAndParse(t *testing.T) {
+	const id = "019eb791-cf7d-75c1-8439-9ed74c1229e1"
+	for _, tc := range []struct {
+		name, homeDir, project string
+		roots                  []string
+	}{
+		{"nested", "experiment/case/.codex-run-v1-abc", "experiment/case", []string{"."}},
+		{"root", ".codex-run-v1-abc", ".", []string{"."}},
+		{"outer root first", "team/case/.codex-run-v1-abc", "team/case", []string{".", "team"}},
+		{"inner root first", "team/case/.codex-run-v1-abc", "team/case", []string{"team", "."}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			home := filepath.Join(root, filepath.FromSlash(tc.homeDir))
+			meta := testjsonl.CodexSessionMetaJSON(id, "/work/project", "codex_exec", tsEarly)
+			path := writeCodexProviderSessionContent(t, filepath.Join(home, "sessions"), id, testjsonl.JoinJSONL(meta, testjsonl.CodexMsgJSON("user", "hello", tsEarlyS1)))
+			roots := make([]string, len(tc.roots))
+			for i, dir := range tc.roots {
+				roots[i] = filepath.Join(root, filepath.FromSlash(dir))
+			}
+			provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: roots})
+			require.True(t, ok)
+			sources, err := provider.Discover(t.Context())
+			require.NoError(t, err)
+			require.Len(t, sources, 1)
+			assert.Equal(t, path, sources[0].DisplayPath)
+			outcome, err := provider.Parse(t.Context(), ParseRequest{Source: sources[0]})
+			require.NoError(t, err)
+			require.Len(t, outcome.Results, 1)
+			assert.Equal(t, tc.project, outcome.Results[0].Result.Session.Project)
+			assert.Equal(t, SessionKindRoborev, outcome.Results[0].Result.Session.SessionKind)
+			index := filepath.Join(home, CodexSessionIndexFilename)
+			changed, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{Path: index, EventKind: "write"})
+			require.NoError(t, err)
+			require.Len(t, changed, 1)
+			assert.Equal(t, path, changed[0].DisplayPath)
+		})
+	}
+}
+
+func TestCodexLookupAndDiscoverySelectCopies(t *testing.T) {
+	const id = "019eb791-cf7d-75c1-8439-9ed74c1229e1"
+	root := t.TempDir()
+	content := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(id, "/work/project", "codex_exec", tsEarly))
+	writeCodexProviderSessionContent(t, filepath.Join(root, "team", "older", ".codex-run-v1-abc", "sessions"), id, content)
+	writeCodexProviderSessionContent(t, root, id, content)
+	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	newer := writeCodexProviderSessionContent(t, filepath.Join(root, "team", "newer", ".codex-run-v1-abc", "sessions"), id, content)
+	now := time.Now().Add(time.Hour)
+	require.NoError(t, os.Chtimes(newer, now, now))
+	require.NoError(t, os.WriteFile(newer+".zst", zstdCompress(t, []byte(content)), 0o600))
+	check := func(want string) {
+		t.Helper()
+		found, ok, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: id})
+		require.NoError(t, err)
+		require.True(t, ok)
+		assert.Equal(t, want, found.DisplayPath)
+		sources, err := provider.Discover(t.Context())
+		require.NoError(t, err)
+		require.Len(t, sources, 1)
+		assert.Equal(t, want, sources[0].DisplayPath)
+	}
+	require.NoError(t, os.Remove(newer))
+	require.NoError(t, os.Chtimes(newer+".zst", now, now))
+	check(newer + ".zst")
+	require.NoError(t, os.WriteFile(newer, []byte(content), 0o600))
+	require.NoError(t, os.Chtimes(newer, now, now))
+	check(newer)
 }

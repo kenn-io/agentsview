@@ -221,6 +221,7 @@ func TestDirectBackend_Stats_CursorAttribution(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.NotNil(t, stats)
+	assert.Equal(t, 1, stats.Totals.SessionsAll)
 	source := requireCursorAttributionSource(t, stats)
 	assert.Equal(t, "available", source.Status)
 	assert.Equal(t, "machine_local", source.Scope)
@@ -233,6 +234,13 @@ func TestDirectBackend_Stats_CursorAttribution(t *testing.T) {
 		"claude-3.5-sonnet",
 		source.Metrics.ConversationCounts[0].Model,
 	)
+
+	outcomes, err := svc.Stats(t.Context(), service.StatsFilter{
+		Since: "28d", Agent: "cursor", OutcomesOnly: true,
+	})
+	require.NoError(t, err)
+	assert.Zero(t, outcomes.Totals)
+	assert.Nil(t, outcomes.CodeAttribution)
 }
 
 func TestDirectBackend_Stats_CursorAttributionIgnoredForNonCursorFilter(
@@ -270,6 +278,27 @@ func TestDirectBackend_Stats_CursorAttributionReportsMissingDB(t *testing.T) {
 	require.NotEmpty(t, source.Warnings)
 	assert.Contains(t, source.Warnings[0],
 		"Cursor attribution database is unavailable")
+}
+
+func TestDirectBackend_Stats_ArchiveOnlySkipsCursorAttribution(t *testing.T) {
+	svc, env := newDirectTestSvc(t)
+	committed := time.Now().Add(-2 * time.Hour)
+	path := seedCursorAttributionDB(t, []cursorCommitFixture{{
+		commitHash: "receiving-host", scoredAt: committed.UnixMilli(),
+		commitDate: formatCursorCommitDate(committed), linesAdded: 100,
+	}}, nil)
+	t.Setenv("AGENTSVIEW_CURSOR_ATTRIBUTION_DB", path)
+	ordinary, err := svc.Stats(t.Context(), service.StatsFilter{Since: "28d", Agent: "cursor"})
+	require.NoError(t, err)
+	require.Equal(t, "available", requireCursorAttributionSource(t, ordinary).Status)
+	assert.EqualValues(t, 100, requireCursorAttributionSource(t, ordinary).Metrics.LinesAdded)
+	require.NoError(t, env.db.EnableArchiveOnly(t.Context()))
+	archived, err := svc.Stats(t.Context(), service.StatsFilter{Since: "28d", Agent: "cursor"})
+	require.NoError(t, err)
+	source := requireCursorAttributionSource(t, archived)
+	assert.Equal(t, "unavailable", source.Status)
+	assert.Nil(t, source.Metrics)
+	assert.Contains(t, source.Warnings, "Cursor attribution is unavailable in an archive-only database")
 }
 
 func TestDirectBackend_Stats_CursorAttributionReportsLoadError(t *testing.T) {
@@ -587,6 +616,19 @@ func TestDirectBackend_List_InvalidActiveSince(t *testing.T) {
 	assert.Contains(t, err.Error(), "RFC3339")
 }
 
+func TestDirectBackend_SearchContent_InvalidExcludeActiveSince(t *testing.T) {
+	svc, _ := newDirectTestSvc(t)
+	for _, cutoff := range []string{"yesterday", "0001-01-01T00:00:00Z"} {
+		t.Run(cutoff, func(t *testing.T) {
+			page, err := svc.SearchContent(t.Context(), service.ContentSearchRequest{
+				Pattern: "needle", ExcludeActiveSince: cutoff,
+			})
+			require.ErrorContains(t, err, "invalid exclude_active_since")
+			assert.Nil(t, page)
+		})
+	}
+}
+
 func TestDirectBackend_List_ValidDatesAccepted(t *testing.T) {
 	t.Parallel()
 	svc, _ := newDirectTestSvc(t)
@@ -902,6 +944,83 @@ func TestDirectBackend_Sync_WindsurfPhysicalDBPathAmbiguous(t *testing.T) {
 	msg := err.Error()
 	assert.Contains(t, msg, "2 sessions found")
 	assert.Contains(t, msg, "session sync <id>")
+}
+
+func TestDirectBackend_Sync_CodexPath(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mode string
+	}{
+		{"configured duplicate path", "duplicate"},
+		{"unconfigured path", "unconfigured"},
+		{"unstored Codex ID", "unstored"},
+		{"ID whose source was removed", "removed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			const id = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+			name := "rollout-2026-10-08T12-00-00-" + id + ".jsonl"
+			roots := []string{filepath.Join(root, "ordinary"), filepath.Join(root, "logs")}
+			paths := []string{
+				filepath.Join(roots[0], "2026", "10", "08", name),
+				filepath.Join(roots[1], "b", ".codex-run-v1-abc", "sessions", "2026", "10", "08", name),
+			}
+			unconfigured := filepath.Join(root, "unconfigured", name)
+			write := func(path, content string) {
+				t.Helper()
+				meta := testjsonl.CodexSessionMetaJSON(id, "/work/project", "codex_exec", "2026-10-08T12:00:00Z")
+				dbtest.WriteTestFile(t, path, []byte(meta+"\n"+testjsonl.CodexMsgJSON("user", content, "2026-10-08T12:00:01Z")+"\n"))
+			}
+			switch tc.mode {
+			case "duplicate":
+				write(paths[0], "ordinary")
+				write(paths[1], "b")
+			case "unconfigured":
+				write(unconfigured, "unconfigured")
+			case "unstored", "removed":
+				write(paths[1], "b")
+			}
+			d := dbtest.OpenTestDB(t)
+			engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{Machine: "local", DisableFilesystemProjectDiscovery: true, AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: roots}})
+			t.Cleanup(engine.Close)
+			if tc.mode == "duplicate" || tc.mode == "removed" {
+				require.NoError(t, engine.SyncPathsContext(t.Context(), []string{paths[1]}))
+			}
+			input := service.SyncInput{Path: paths[0]}
+			switch tc.mode {
+			case "unconfigured":
+				input.Path = unconfigured
+			case "unstored", "removed":
+				input = service.SyncInput{ID: "codex:" + id}
+			}
+			if tc.mode == "removed" {
+				require.NoError(t, os.Remove(paths[1]))
+			}
+			detail, err := service.NewDirectBackend(d, engine).Sync(t.Context(), input)
+			if tc.mode == "unconfigured" {
+				require.ErrorContains(t, err, "no session found")
+				assert.Nil(t, detail)
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, detail)
+			assert.Equal(t, "codex:"+id, detail.ID)
+		})
+	}
+}
+
+func TestDirectBackend_Sync_RemoteCodexID(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	path := "remote:/archive/session.jsonl"
+	const id = "remote~codex:cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: id, Agent: "codex", Machine: "remote", Project: "archived", FilePath: &path}))
+	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+	detail, err := service.NewDirectBackend(d, engine).Sync(t.Context(), service.SyncInput{ID: id})
+	require.NoError(t, err)
+	require.NotNil(t, detail)
+	assert.Equal(t, id, detail.ID)
+	assert.Equal(t, "archived", detail.Project)
 }
 
 func TestDirectBackend_Sync_VSCopilotIDRefreshesOnlyRequestedConversation(t *testing.T) {
@@ -1262,6 +1381,8 @@ func TestDirectBackend_Messages_AroundMutuallyExclusiveWithFrom(t *testing.T) {
 	})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "around is mutually exclusive with from/direction")
+	_, err = svc.Messages(t.Context(), sid, service.MessageFilter{Around: &around, CompactBoundaryOnly: true})
+	assert.ErrorIs(t, err, service.ErrAroundMutuallyExclusive)
 }
 
 // TestDirectBackend_Messages_AroundMutuallyExclusiveWithDirection is the
@@ -1651,4 +1772,32 @@ func TestDirectBackendSyncVisualStudioCopilotByIDFollowsConversationToSibling(
 	assert.Nil(t, other,
 		"a scoped single-session sync must not insert unrelated conversations "+
 			"from the same trace file")
+}
+
+func TestDirectBackend_Stats_ArchiveOnlyHostOutcomesUnavailable(t *testing.T) {
+	svc, env := newDirectTestSvc(t)
+	require.NoError(t, env.db.EnableArchiveOnly(t.Context()))
+	stats, err := svc.Stats(t.Context(), service.StatsFilter{
+		Since: "28d", Agent: "claude", IncludeGitOutcomes: true, IncludeGitHubOutcomes: true,
+	})
+	require.NoError(t, err)
+	assert.Nil(t, stats.OutcomeStats)
+	require.NotNil(t, stats.CodeAttribution)
+	require.Len(t, stats.CodeAttribution.Sources, 2)
+	for i, provider := range []string{"git", "github"} {
+		source := stats.CodeAttribution.Sources[i]
+		assert.Equal(t, provider, source.Provider)
+		assert.Equal(t, "unavailable", source.Status)
+		assert.Nil(t, source.Metrics)
+		assert.Contains(t, source.Warnings, provider+" outcomes are unavailable in an archive-only database")
+	}
+}
+
+func TestValidateUsageRefreshRequiresCombinedID(t *testing.T) {
+	for _, input := range []service.SyncInput{
+		{UsageRefresh: true, Subagents: true},
+		{ID: "parent", UsageRefresh: true},
+	} {
+		require.ErrorIs(t, service.ValidateUsageRefresh(input), service.ErrInvalidUsageRefresh)
+	}
 }

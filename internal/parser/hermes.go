@@ -8,14 +8,18 @@ import (
 	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -25,25 +29,41 @@ import (
 
 const hermesIDPrefix = string(AgentHermes) + ":"
 
+var hermesCronSessionID = regexp.MustCompile(`^cron_([A-Za-z0-9][A-Za-z0-9._-]*)_\d{8}_\d{6}$`)
+
+// hermesCronAncestorsQuery returns every ancestor row reachable from one
+// session ID. UNION drops a repeated (id, parent) row, which ends the walk
+// on a parent cycle.
+const hermesCronAncestorsQuery = `WITH RECURSIVE chain(id, parent) AS (
+	SELECT id, COALESCE(parent_session_id, '') FROM sessions WHERE id = ?
+	UNION
+	SELECT s.id, COALESCE(s.parent_session_id, '')
+	FROM chain JOIN sessions s ON s.id = chain.parent
+)
+SELECT id, parent FROM chain`
+
 type hermesStateSession struct {
-	id               string
-	source           string
-	model            string
-	parentSessionID  string
-	startedAt        time.Time
-	endedAt          time.Time
-	messageCount     int
-	inputTokens      int
-	outputTokens     int
-	cacheReadTokens  int
-	cacheWriteTokens int
-	reasoningTokens  int
-	estimatedCost    sql.NullFloat64
-	actualCost       sql.NullFloat64
-	costStatus       string
-	costSource       string
-	title            string
-	apiCallCount     int
+	id                  string
+	source              string
+	model               string
+	parentSessionID     string
+	startedAt           time.Time
+	endedAt             time.Time
+	messageCount        int
+	inputTokens         int
+	outputTokens        int
+	cacheReadTokens     int
+	cacheWriteTokens    int
+	reasoningTokens     int
+	estimatedCost       sql.NullFloat64
+	actualCost          sql.NullFloat64
+	costStatus          string
+	costSource          string
+	title               string
+	cronJob             string
+	apiCallCount        int
+	modelUsage          []hermesModelUsage
+	hasArchivedMessages bool
 }
 
 type hermesStateMessage struct {
@@ -58,6 +78,8 @@ type hermesStateMessage struct {
 	reasoningDetails    string
 	codexReasoningItems string
 	codexMessageItems   string
+	displayOrder        sql.NullInt64
+	displayMetadata     string
 }
 
 func hermesToolInputJSON(tc gjson.Result) string {
@@ -172,8 +194,19 @@ func (p *hermesProvider) parseSession(path, project, machine string) (*ParsedSes
 	return parseHermesJSONLSession(path, project, machine)
 }
 
+// hermesTranscriptParses counts full decodes of a Hermes transcript file
+// (JSON or JSONL), the expensive step fingerprinting must not pay for a
+// sibling it hasn't confirmed changed. HermesTranscriptParses exposes it so
+// tests can assert that count stays flat as sibling count grows.
+var hermesTranscriptParses atomic.Int64
+
+// HermesTranscriptParses returns how many Hermes transcript files have
+// been fully decoded (JSON or JSONL) since process start.
+func HermesTranscriptParses() int64 { return hermesTranscriptParses.Load() }
+
 // parseHermesJSONLSession parses a Hermes Agent JSONL session file.
 func parseHermesJSONLSession(path, project, machine string) (*ParsedSession, []ParsedMessage, error) {
+	hermesTranscriptParses.Add(1)
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil, nil, fmt.Errorf("stat %s: %w", path, err)
@@ -359,6 +392,7 @@ func parseHermesJSONLSession(path, project, machine string) (*ParsedSession, []P
 	}
 
 	sess := &ParsedSession{
+		MalformedLines:             lr.SkippedLines(),
 		ID:                         fullID,
 		Project:                    project,
 		projectSynthesizedByHermes: projectSynthesized,
@@ -376,11 +410,13 @@ func parseHermesJSONLSession(path, project, machine string) (*ParsedSession, []P
 		},
 	}
 
+	setHermesCronGroup(sess, sessionPlatform, hermesCronRunJob(sessionID))
 	return sess, messages, nil
 }
 
 // parseHermesJSONSession parses a Hermes CLI-format JSON session file.
 func parseHermesJSONSession(path, project, machine string) (*ParsedSession, []ParsedMessage, error) {
+	hermesTranscriptParses.Add(1)
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil, nil, fmt.Errorf("stat %s: %w", path, err)
@@ -566,7 +602,56 @@ func parseHermesJSONSession(path, project, machine string) (*ParsedSession, []Pa
 		},
 	}
 
+	setHermesCronGroup(sess, sessionPlatform, hermesCronRunJob(sessionID))
 	return sess, messages, nil
+}
+
+// HermesRootResolvesToStateDB reports whether a configured Hermes/Augure
+// Desktop root resolves to a real state.db home, the same way discovery
+// does: the root itself can be the state.db file, a directory containing
+// it, a not-yet-created "sessions" directory whose sibling state.db
+// already exists, or a profiles container (.hermes/profiles) that expands
+// to at least one child home resolving to a state.db. A flat os.Stat on
+// the configured root alone misses all but the simplest of these cases.
+func HermesRootResolvesToStateDB(root string) bool {
+	if _, _, ok := hermesStatePaths(root); ok {
+		return true
+	}
+	if !isHermesProfilesContainer(root) {
+		return false
+	}
+	profileRoots, _ := hermesProfileArchiveRoots(root)
+	for _, profileRoot := range profileRoots {
+		if _, _, ok := hermesStatePaths(profileRoot); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// HermesStoredPathIsAggregateArchive reports whether path is the bare
+// state.db archive path rather than a per-session "state.db#<id>" member
+// path or a standalone transcript file. A session synced before the
+// per-session rework has its stored FilePath stamped as this bare path,
+// since the old whole-archive write stamped it for every session alike.
+// A caller resolving one specific session must not treat that stamp as a
+// match for the session it's asking about.
+func HermesStoredPathIsAggregateArchive(path string) bool {
+	if path == "" {
+		return false
+	}
+	// ParseVirtualSourcePathForBase, not the bare ParseVirtualSourcePath:
+	// a literal "#" can appear in a real directory name ancestor to
+	// state.db (e.g. a profile directory named "profile#one"), which the
+	// bare split would misread as a virtual member suffix even though
+	// the container part's basename is never "state.db". Requiring the
+	// container to actually end in "state.db" is what tells apart a
+	// genuine "state.db#<id>" member from an unrelated "#" elsewhere in
+	// the path.
+	if _, _, ok := ParseVirtualSourcePathForBase(path, "state.db"); ok {
+		return false
+	}
+	return filepath.Base(path) == "state.db"
 }
 
 func hermesStatePaths(root string) (stateDB, sessionsDir string, ok bool) {
@@ -605,7 +690,20 @@ func (p *hermesProvider) parseStateDB(ctx context.Context,
 	if err != nil {
 		return nil, err
 	}
+	parents := make(map[string]string, len(sessions))
+	for _, ss := range sessions {
+		parents[ss.id] = ss.parentSessionID
+	}
+	for i := range sessions {
+		if err := resolveHermesStateCronJob(&sessions[i], func(id string) (string, error) { return parents[id], nil }); err != nil {
+			return nil, err
+		}
+	}
 	messages, err := readHermesStateMessages(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+	archived, err := readHermesArchivedSessions(ctx, conn)
 	if err != nil {
 		return nil, err
 	}
@@ -613,11 +711,16 @@ func (p *hermesProvider) parseStateDB(ctx context.Context,
 	var results []ParseResult
 	seen := make(map[string]struct{}, len(sessions))
 	for _, ss := range sessions {
+		ss.hasArchivedMessages = archived[ss.id]
 		res, ok := buildHermesStateResult(
 			ss, messages[ss.id], sessionsDir, stateDB, project, machine,
 		)
 		if ok {
 			results = append(results, res)
+			seen[ss.id] = struct{}{}
+		} else if hermesStateMessagesAuthoritative(ss.hasArchivedMessages, messages[ss.id]) {
+			// Keep unfiltered companion transcripts from resurrecting a state.db
+			// session whose rows were all archived or hidden by compaction.
 			seen[ss.id] = struct{}{}
 		}
 	}
@@ -684,22 +787,28 @@ func readHermesStateSessions(ctx context.Context,
 		ss.endedAt = hermesUnixTime(ended)
 		out = append(out, ss)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	usage, err := readHermesModelUsage(ctx, conn, "")
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].modelUsage = usage[out[i].id]
+	}
+	return out, nil
 }
 
 func readHermesStateMessages(ctx context.Context,
 	conn *sql.DB,
 ) (map[string][]hermesStateMessage, error) {
-	rows, err := conn.QueryContext(ctx, `
-		SELECT session_id, role, COALESCE(content, ''),
-			COALESCE(tool_call_id, ''), COALESCE(tool_calls, ''),
-			timestamp, COALESCE(finish_reason, ''),
-			COALESCE(reasoning, ''), COALESCE(reasoning_content, ''),
-			COALESCE(reasoning_details, ''),
-			COALESCE(codex_reasoning_items, ''),
-			COALESCE(codex_message_items, '')
-		FROM messages
-		ORDER BY session_id ASC, timestamp ASC, id ASC`)
+	cols, err := readHermesMessageColumns(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := conn.QueryContext(ctx, hermesStateMessagesQueryString(cols, false))
 	if err != nil {
 		return nil, fmt.Errorf("query hermes messages: %w", err)
 	}
@@ -715,7 +824,8 @@ func readHermesStateMessages(ctx context.Context,
 			&hm.toolCalls, &ts, &hm.finishReason,
 			&hm.reasoning, &hm.reasoningContent,
 			&hm.reasoningDetails, &hm.codexReasoningItems,
-			&hm.codexMessageItems,
+			&hm.codexMessageItems, &hm.displayOrder,
+			&hm.displayMetadata,
 		); err != nil {
 			return nil, fmt.Errorf("scan hermes message: %w", err)
 		}
@@ -725,35 +835,215 @@ func readHermesStateMessages(ctx context.Context,
 	return out, rows.Err()
 }
 
+type hermesMessageColumns struct {
+	hasActive          bool
+	hasDisplayOrder    bool
+	hasDisplayMetadata bool
+}
+
+func readHermesMessageColumns(ctx context.Context, conn *sql.DB) (hermesMessageColumns, error) {
+	rows, err := conn.QueryContext(ctx, `PRAGMA table_info(messages)`)
+	if err != nil {
+		return hermesMessageColumns{}, fmt.Errorf("inspect hermes messages schema: %w", err)
+	}
+	defer rows.Close()
+
+	var cols hermesMessageColumns
+	for rows.Next() {
+		var cid int
+		var name, colType string
+		var notNull int
+		var dfltValue any
+		var pk int
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dfltValue, &pk); err != nil {
+			return hermesMessageColumns{}, fmt.Errorf("scan hermes messages schema: %w", err)
+		}
+		switch name {
+		case "active":
+			cols.hasActive = true
+		case "display_order":
+			cols.hasDisplayOrder = true
+		case "display_metadata":
+			cols.hasDisplayMetadata = true
+		}
+	}
+	return cols, rows.Err()
+}
+
+func hermesStateMessagesQueryString(cols hermesMessageColumns, singleSession bool) string {
+	displayOrderCol := "NULL"
+	if cols.hasDisplayOrder {
+		displayOrderCol = "display_order"
+	}
+	displayMetadataCol := "''"
+	if cols.hasDisplayMetadata {
+		displayMetadataCol = "COALESCE(display_metadata, '')"
+	}
+
+	var whereParts []string
+	if singleSession {
+		whereParts = append(whereParts, "session_id = ?")
+	}
+	if cols.hasActive {
+		whereParts = append(whereParts, "COALESCE(active, 1) = 1")
+	}
+	whereClause := ""
+	if len(whereParts) > 0 {
+		whereClause = "WHERE " + strings.Join(whereParts, " AND ")
+	}
+
+	orderPrefix := ""
+	if !singleSession {
+		orderPrefix = "session_id ASC, "
+	}
+	orderCols := "timestamp ASC, id ASC"
+	if cols.hasDisplayOrder {
+		orderCols = "(display_order IS NULL) ASC, display_order ASC, timestamp ASC, id ASC"
+	}
+
+	selectPrefix := ""
+	if !singleSession {
+		selectPrefix = "session_id, "
+	}
+
+	return fmt.Sprintf(`
+		SELECT %srole, COALESCE(content, ''), COALESCE(tool_call_id, ''),
+			COALESCE(tool_calls, ''), timestamp,
+			COALESCE(finish_reason, ''), COALESCE(reasoning, ''),
+			COALESCE(reasoning_content, ''),
+			COALESCE(reasoning_details, ''),
+			COALESCE(codex_reasoning_items, ''),
+			COALESCE(codex_message_items, ''),
+			%s, %s
+		FROM messages
+		%s
+		ORDER BY %s%s`,
+		selectPrefix, displayOrderCol, displayMetadataCol, whereClause, orderPrefix, orderCols,
+	)
+}
+
+func readHermesArchivedSessions(ctx context.Context, conn *sql.DB) (map[string]bool, error) {
+	cols, err := readHermesMessageColumns(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+	if !cols.hasActive {
+		return nil, nil
+	}
+	rows, err := conn.QueryContext(ctx, `SELECT DISTINCT session_id FROM messages WHERE COALESCE(active, 1) = 0`)
+	if err != nil {
+		return nil, fmt.Errorf("query hermes archived sessions: %w", err)
+	}
+	defer rows.Close()
+
+	archived := make(map[string]bool)
+	for rows.Next() {
+		var sid string
+		if err := rows.Scan(&sid); err != nil {
+			return nil, fmt.Errorf("scan hermes archived session: %w", err)
+		}
+		archived[sid] = true
+	}
+	return archived, rows.Err()
+}
+
+func hermesSessionHasArchivedMessages(
+	ctx context.Context, conn *sql.DB, rawSessionID string,
+) (bool, error) {
+	cols, err := readHermesMessageColumns(ctx, conn)
+	if err != nil {
+		return false, err
+	}
+	if !cols.hasActive {
+		return false, nil
+	}
+	var archived bool
+	err = conn.QueryRowContext(
+		ctx,
+		`SELECT EXISTS(SELECT 1 FROM messages WHERE session_id = ? AND COALESCE(active, 1) = 0)`,
+		rawSessionID,
+	).Scan(&archived)
+	if err != nil {
+		return false, fmt.Errorf("check hermes archived messages for %s: %w", rawSessionID, err)
+	}
+	return archived, nil
+}
+
+func hermesStateMessagesAuthoritative(
+	hasArchived bool, stateMessages []hermesStateMessage,
+) bool {
+	if hasArchived {
+		return true
+	}
+	for _, hm := range stateMessages {
+		if hm.displayOrder.Valid || isHermesInflightRestatement(hm.displayMetadata) {
+			return true
+		}
+	}
+	return false
+}
+
+func hermesStateMessageTimestampsQueryString(cols hermesMessageColumns) string {
+	displayOrderCol := "NULL"
+	if cols.hasDisplayOrder {
+		displayOrderCol = "display_order"
+	}
+	if cols.hasActive {
+		return fmt.Sprintf(
+			`SELECT timestamp, %s FROM messages WHERE session_id = ? AND COALESCE(active, 1) = 1`,
+			displayOrderCol,
+		)
+	}
+	return fmt.Sprintf(`SELECT timestamp, %s FROM messages WHERE session_id = ?`, displayOrderCol)
+}
+
+const hermesStateSessionColumns = `id, source, COALESCE(model, ''),
+		COALESCE(parent_session_id, ''), started_at,
+		COALESCE(ended_at, 0), COALESCE(message_count, 0),
+		COALESCE(input_tokens, 0), COALESCE(output_tokens, 0),
+		COALESCE(cache_read_tokens, 0),
+		COALESCE(cache_write_tokens, 0),
+		COALESCE(reasoning_tokens, 0),
+		estimated_cost_usd, actual_cost_usd,
+		COALESCE(cost_status, ''), COALESCE(cost_source, ''),
+		COALESCE(title, ''), COALESCE(api_call_count, 0)`
+
+const hermesStateSessionQuery = `SELECT ` + hermesStateSessionColumns + `
+	FROM sessions
+	WHERE id = ?`
+
+// checkHermesStateSchema prepares the per-session read queries, so a
+// database whose tables or columns cannot satisfy them fails before any of
+// its sessions are treated as readable.
+func checkHermesStateSchema(ctx context.Context, conn *sql.DB) error {
+	cols, err := readHermesMessageColumns(ctx, conn)
+	if err != nil {
+		return fmt.Errorf("check hermes state schema: %w", err)
+	}
+	for _, query := range []string{hermesStateSessionQuery, hermesStateMessagesQueryString(cols, true)} {
+		if err := prepareHermesStateQuery(ctx, conn, query); err != nil {
+			return fmt.Errorf("check hermes state schema: %w", err)
+		}
+	}
+	return nil
+}
+
+func prepareHermesStateQuery(ctx context.Context, conn *sql.DB, query string) error {
+	stmt, err := conn.PrepareContext(ctx, query)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	return nil
+}
+
 func readHermesStateSession(ctx context.Context,
 	conn *sql.DB, rawSessionID string,
 ) (hermesStateSession, bool, error) {
-	row := conn.QueryRowContext(ctx, `
-		SELECT id, source, COALESCE(model, ''),
-			COALESCE(parent_session_id, ''), started_at,
-			COALESCE(ended_at, 0), COALESCE(message_count, 0),
-			COALESCE(input_tokens, 0), COALESCE(output_tokens, 0),
-			COALESCE(cache_read_tokens, 0),
-			COALESCE(cache_write_tokens, 0),
-			COALESCE(reasoning_tokens, 0),
-			estimated_cost_usd, actual_cost_usd,
-			COALESCE(cost_status, ''), COALESCE(cost_source, ''),
-			COALESCE(title, ''), COALESCE(api_call_count, 0)
-		FROM sessions
-		WHERE id = ?`,
-		rawSessionID,
+	ss, err := scanHermesStateSession(
+		conn.QueryRowContext(ctx, hermesStateSessionQuery, rawSessionID),
 	)
-	var ss hermesStateSession
-	var started, ended float64
-	err := row.Scan(
-		&ss.id, &ss.source, &ss.model,
-		&ss.parentSessionID, &started, &ended,
-		&ss.messageCount, &ss.inputTokens, &ss.outputTokens,
-		&ss.cacheReadTokens, &ss.cacheWriteTokens,
-		&ss.reasoningTokens, &ss.estimatedCost, &ss.actualCost,
-		&ss.costStatus, &ss.costSource, &ss.title, &ss.apiCallCount,
-	)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return hermesStateSession{}, false, nil
 	}
 	if err != nil {
@@ -761,27 +1051,43 @@ func readHermesStateSession(ctx context.Context,
 			"query hermes session %s: %w", rawSessionID, err,
 		)
 	}
+	usage, err := readHermesModelUsage(ctx, conn, rawSessionID)
+	if err != nil {
+		return hermesStateSession{}, false, err
+	}
+	ss.modelUsage = usage[rawSessionID]
+	return ss, true, nil
+}
+
+// scanHermesStateSession scans one hermesStateSessionQuery row. It accepts
+// *sql.Row and *sql.Rows so a caller that must tell a query failure from a
+// row that fails to scan can iterate the rows itself.
+func scanHermesStateSession(row interface{ Scan(...any) error }) (hermesStateSession, error) {
+	var ss hermesStateSession
+	var started, ended float64
+	if err := row.Scan(
+		&ss.id, &ss.source, &ss.model,
+		&ss.parentSessionID, &started, &ended,
+		&ss.messageCount, &ss.inputTokens, &ss.outputTokens,
+		&ss.cacheReadTokens, &ss.cacheWriteTokens,
+		&ss.reasoningTokens, &ss.estimatedCost, &ss.actualCost,
+		&ss.costStatus, &ss.costSource, &ss.title, &ss.apiCallCount,
+	); err != nil {
+		return hermesStateSession{}, err
+	}
 	ss.startedAt = hermesUnixTime(started)
 	ss.endedAt = hermesUnixTime(ended)
-	return ss, true, nil
+	return ss, nil
 }
 
 func readHermesStateMessagesForSession(ctx context.Context,
 	conn *sql.DB, rawSessionID string,
 ) ([]hermesStateMessage, error) {
-	rows, err := conn.QueryContext(ctx, `
-		SELECT role, COALESCE(content, ''), COALESCE(tool_call_id, ''),
-			COALESCE(tool_calls, ''), timestamp,
-			COALESCE(finish_reason, ''), COALESCE(reasoning, ''),
-			COALESCE(reasoning_content, ''),
-			COALESCE(reasoning_details, ''),
-			COALESCE(codex_reasoning_items, ''),
-			COALESCE(codex_message_items, '')
-		FROM messages
-		WHERE session_id = ?
-		ORDER BY timestamp ASC, id ASC`,
-		rawSessionID,
-	)
+	cols, err := readHermesMessageColumns(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := conn.QueryContext(ctx, hermesStateMessagesQueryString(cols, true), rawSessionID)
 	if err != nil {
 		return nil, fmt.Errorf(
 			"query hermes messages for %s: %w", rawSessionID, err,
@@ -797,7 +1103,8 @@ func readHermesStateMessagesForSession(ctx context.Context,
 			&hm.role, &hm.content, &hm.toolCallID, &hm.toolCalls, &ts,
 			&hm.finishReason, &hm.reasoning, &hm.reasoningContent,
 			&hm.reasoningDetails, &hm.codexReasoningItems,
-			&hm.codexMessageItems,
+			&hm.codexMessageItems, &hm.displayOrder,
+			&hm.displayMetadata,
 		); err != nil {
 			return nil, fmt.Errorf(
 				"scan hermes message for %s: %w", rawSessionID, err,
@@ -857,6 +1164,11 @@ func readHermesStateSessionSourceConn(ctx context.Context,
 	if err != nil {
 		return hermesStateSession{}, nil, "", hermesStateLookupError{err: err}
 	}
+	hasArchived, err := hermesSessionHasArchivedMessages(ctx, conn, rawSessionID)
+	if err != nil {
+		return hermesStateSession{}, nil, "", hermesStateLookupError{err: err}
+	}
+	ss.hasArchivedMessages = hasArchived
 	selectedPath, _, _, _ := chooseHermesStateSessionSource(
 		ss,
 		messages,
@@ -866,6 +1178,53 @@ func readHermesStateSessionSourceConn(ctx context.Context,
 		"",
 	)
 	return ss, messages, selectedPath, nil
+}
+
+// readHermesStateSessionFingerprintInputs reads a member's DB-side session
+// and messages, plus every transcript candidate path that exists on disk,
+// without deciding which candidate Parse would pick or decoding any of
+// their content. Fingerprinting only needs to detect whether a candidate
+// changed, not which one is the richer source -- that decision
+// (chooseHermesStateSessionSource) fully parses a candidate transcript's
+// messages just to score it, which makes fingerprinting as expensive as a
+// real parse for every sibling on every pass. Hashing every existing
+// candidate's bytes, rather than only the parsed winner's, still catches
+// any change to any candidate while skipping that decode entirely; the
+// real Parse path still makes the authoritative richer-source choice when
+// a session is actually reparsed.
+func readHermesStateSessionFingerprintInputs(ctx context.Context,
+	conn *sql.DB, stateDB, rawSessionID string, usage []hermesModelUsage,
+) (hermesStateSession, []hermesStateMessage, []string, error) {
+	ss, err := scanHermesStateSession(conn.QueryRowContext(ctx, hermesStateSessionQuery, rawSessionID))
+	found := !errors.Is(err, sql.ErrNoRows)
+	if !found {
+		err = nil
+	}
+	ss.modelUsage = usage
+	if err != nil {
+		return hermesStateSession{}, nil, nil, hermesStateLookupError{err: err}
+	}
+	if !found {
+		return hermesStateSession{}, nil, nil, fmt.Errorf(
+			"hermes session %s not found in %s: %w",
+			rawSessionID, stateDB, os.ErrNotExist,
+		)
+	}
+	messages, err := readHermesStateMessagesForSession(ctx, conn, rawSessionID)
+	if err != nil {
+		return hermesStateSession{}, nil, nil, hermesStateLookupError{err: err}
+	}
+	sessionsDir := filepath.Join(filepath.Dir(stateDB), "sessions")
+	var candidates []string
+	for _, p := range []string{
+		filepath.Join(sessionsDir, "session_"+rawSessionID+".json"),
+		filepath.Join(sessionsDir, rawSessionID+".jsonl"),
+	} {
+		if IsRegularFile(p) {
+			candidates = append(candidates, p)
+		}
+	}
+	return ss, messages, candidates, nil
 }
 
 func copyHermesTranscriptFile(w io.Writer, path string) error {
@@ -951,7 +1310,8 @@ func buildHermesStateResult(
 	usageEvents := hermesUsageEvents(ss, "hermes:"+ss.id)
 	if sess == nil {
 		msgs = convertHermesStateMessages(stateMessages)
-		if len(msgs) == 0 && len(usageEvents) == 0 {
+		if len(msgs) == 0 && len(usageEvents) == 0 &&
+			!hermesStateMessagesAuthoritative(ss.hasArchivedMessages, stateMessages) {
 			return ParseResult{}, false
 		}
 		sess = &ParsedSession{
@@ -968,11 +1328,10 @@ func buildHermesStateResult(
 
 	applyHermesStateMetadata(sess, ss, selectedPath, project)
 	// Match transcript parsing: advance stale or unset end times from messages.
-	// Both state.db readers sort by timestamp ASC, id ASC, so the last is newest.
-	if len(stateMessages) > 0 {
-		if latest := stateMessages[len(stateMessages)-1].timestamp; latest.After(sess.EndedAt) && latest.After(sess.StartedAt) {
-			sess.EndedAt = latest
-		}
+	// Both state.db readers sort by display_order (when present) then timestamp
+	// ASC, id ASC, so the last non-scaffold element is the final turn message.
+	if latest := lastHermesStateTimestamp(stateMessages); latest.After(sess.EndedAt) && latest.After(sess.StartedAt) {
+		sess.EndedAt = latest
 	}
 	return ParseResult{
 		Session:     *sess,
@@ -987,6 +1346,9 @@ func chooseHermesStateSessionSource(
 	sessionsDir, stateDB, project, machine string,
 ) (selectedPath string, sess *ParsedSession, msgs []ParsedMessage, err error) {
 	selectedPath = stateDB
+	if hermesStateMessagesAuthoritative(ss.hasArchivedMessages, stateMessages) {
+		return selectedPath, nil, nil, nil
+	}
 	jsonPath := filepath.Join(sessionsDir, "session_"+ss.id+".json")
 	jsonlPath := filepath.Join(sessionsDir, ss.id+".jsonl")
 	if IsRegularFile(jsonPath) {
@@ -1030,6 +1392,7 @@ func applyHermesStateMetadata(
 		sess.ParentSessionID = "hermes:" + ss.parentSessionID
 		sess.RelationshipType = RelContinuation
 	}
+	setHermesCronGroup(sess, ss.source, ss.cronJob)
 	sess.SourceSessionID = ss.id
 	sess.SourceVersion = "hermes-state-db"
 	sess.SessionName = ss.title
@@ -1073,7 +1436,7 @@ func hermesHasCostSource(costSource string) bool {
 	return costSource != "" && costSource != "none"
 }
 
-func hermesUsageEvents(
+func hermesSummaryUsageEvents(
 	ss hermesStateSession, sessionID string,
 ) []ParsedUsageEvent {
 	if ss.model == "" {
@@ -1131,6 +1494,9 @@ func convertHermesStateMessages(
 ) []ParsedMessage {
 	msgs := make([]ParsedMessage, 0, len(stateMessages))
 	for _, hm := range stateMessages {
+		if isHermesInflightRestatement(hm.displayMetadata) {
+			continue
+		}
 		ordinal := len(msgs)
 		switch hm.role {
 		case "user":
@@ -1223,8 +1589,12 @@ func hermesMessageQuality(msgs []ParsedMessage) int {
 }
 
 func hermesStateQuality(msgs []hermesStateMessage) int {
-	score := len(msgs) * 1000
+	score := 0
 	for _, msg := range msgs {
+		if isHermesInflightRestatement(msg.displayMetadata) {
+			continue
+		}
+		score += 1000
 		score += len(msg.content)
 		if msg.toolCalls != "" {
 			score += 100
@@ -1237,6 +1607,24 @@ func hermesStateQuality(msgs []hermesStateMessage) int {
 		}
 	}
 	return score
+}
+
+func isHermesInflightRestatement(displayMetadata string) bool {
+	if displayMetadata == "" || !gjson.Valid(displayMetadata) {
+		return false
+	}
+	parsed := gjson.Parse(displayMetadata)
+	return parsed.Get("compaction_inflight_task_restatement").Bool() ||
+		parsed.Get("display_kind").Str == "compaction_inflight_task_restatement"
+}
+
+func lastHermesStateTimestamp(msgs []hermesStateMessage) time.Time {
+	for _, msg := range slices.Backward(msgs) {
+		if !isHermesInflightRestatement(msg.displayMetadata) {
+			return msg.timestamp
+		}
+	}
+	return time.Time{}
 }
 
 func hermesUnixTime(v float64) time.Time {
@@ -1284,7 +1672,8 @@ func firstHermesMessage(msgs []ParsedMessage) string {
 func isHermesCompactBoundary(s string) bool {
 	s = strings.TrimSpace(s)
 	return strings.HasPrefix(s, "[CONTEXT COMPACTION - REFERENCE ONLY]") ||
-		strings.HasPrefix(s, "[CONTEXT COMPACTION – REFERENCE ONLY]")
+		strings.HasPrefix(s, "[CONTEXT COMPACTION \u2013 REFERENCE ONLY]") ||
+		strings.HasPrefix(s, "[CONTEXT COMPACTION \u2014 REFERENCE ONLY]")
 }
 
 func sourceTypeIf(ok bool, value string) string {
@@ -1303,6 +1692,10 @@ func firstNonEmptyHermes(values ...string) string {
 	return ""
 }
 
+func isValidHermesSessionID(id string) bool {
+	return IsValidSessionID(id) || hermesCronSessionID.MatchString(id)
+}
+
 // HermesSessionID extracts the session ID from a Hermes filename.
 // "20260403_153620_5a3e2ff1.jsonl" -> "20260403_153620_5a3e2ff1"
 func HermesSessionID(name string) string {
@@ -1310,27 +1703,6 @@ func HermesSessionID(name string) string {
 	name = strings.TrimSuffix(name, ".json")
 	name = strings.TrimPrefix(name, "session_")
 	return name
-}
-
-// discoverHermesSessions finds Hermes session sources under root. When a
-// sibling state.db exists, it prefers that archive root; otherwise it returns
-// transcript files from the sessions directory. It is the provider-owned
-// discovery body folded off the package-level entrypoint.
-func discoverHermesSessions(sessionsDir string) []DiscoveredFile {
-	if sessionsDir == "" {
-		return nil
-	}
-	if stateDB, _, ok := hermesStatePaths(sessionsDir); ok {
-		return []DiscoveredFile{{
-			Path:  stateDB,
-			Agent: AgentHermes,
-		}}
-	}
-	childSessions := filepath.Join(sessionsDir, "sessions")
-	if info, err := os.Stat(childSessions); err == nil && info.IsDir() {
-		return discoverHermesTranscriptFiles(childSessions)
-	}
-	return discoverHermesTranscriptFiles(sessionsDir)
 }
 
 func discoverHermesTranscriptFiles(sessionsDir string) []DiscoveredFile {
@@ -1386,7 +1758,7 @@ func discoverHermesTranscriptFiles(sessionsDir string) []DiscoveredFile {
 // sessionsDir. It is the provider-owned find-source body folded off the
 // package-level entrypoint.
 func findHermesSourceFile(sessionsDir, sessionID string) string {
-	if !IsValidSessionID(sessionID) {
+	if !isValidHermesSessionID(sessionID) {
 		return ""
 	}
 	candidate := filepath.Join(sessionsDir, sessionID+".jsonl")
@@ -1475,4 +1847,112 @@ func stripHermesSkillPrefix(s string) string {
 		return "[Skill: " + skillName + "]"
 	}
 	return s
+}
+
+// hermesCronJobID follows parents until a cron run identifies its job.
+func hermesCronJobID(id string, parent func(string) string) string {
+	seen := make(map[string]bool)
+	for id != "" && !seen[id] {
+		seen[id] = true
+		if job := hermesCronRunJob(id); job != "" {
+			return job
+		}
+		id = parent(id)
+	}
+	return ""
+}
+
+func setHermesCronGroup(sess *ParsedSession, platform, job string) {
+	if platform == "" {
+		return
+	}
+	if platform != "cron" {
+		sess.GroupKey = ""
+		sess.KeepStoredGroupKey = false
+		return
+	}
+	sess.GroupKey = job
+	sess.KeepStoredGroupKey = job == ""
+}
+
+// hermesCronRunJob returns the job ID from a native cron run ID, or empty for other sessions.
+func hermesCronRunJob(id string) string {
+	if match := hermesCronSessionID.FindStringSubmatch(id); match != nil {
+		return match[1]
+	}
+	return ""
+}
+
+func resolveHermesStateCronJob(ss *hermesStateSession, parent func(string) (string, error)) error {
+	if ss.source != "cron" {
+		return nil
+	}
+	var lookupErr error
+	ss.cronJob = hermesCronJobID(ss.id, func(id string) string {
+		if id == ss.id {
+			return ss.parentSessionID
+		}
+		var next string
+		next, lookupErr = parent(id)
+		if lookupErr != nil {
+			return ""
+		}
+		return next
+	})
+	return lookupErr
+}
+
+// resolveHermesStateCronJobConn resolves a cron member's job from state.db.
+// It loads the member's whole ancestry in one query on the first lookup, so
+// the walk costs at most one query per member instead of one per hop.
+// Missing IDs resolve to an empty parent, as in the bulk parse.
+func resolveHermesStateCronJobConn(
+	ctx context.Context, conn *sql.DB, ss *hermesStateSession,
+) error {
+	var parents map[string]string
+	return resolveHermesStateCronJob(ss, func(id string) (string, error) {
+		if parents == nil {
+			var err error
+			if parents, err = hermesCronAncestors(ctx, conn, id); err != nil {
+				return "", err
+			}
+		}
+		return parents[id], nil
+	})
+}
+
+func hermesCronAncestors(
+	ctx context.Context, conn *sql.DB, id string,
+) (map[string]string, error) {
+	rows, err := conn.QueryContext(ctx, hermesCronAncestorsQuery, id)
+	if err != nil {
+		return nil, fmt.Errorf("query hermes cron ancestors: %w", err)
+	}
+	defer rows.Close()
+	parents := make(map[string]string)
+	for rows.Next() {
+		var child, parent string
+		if err := rows.Scan(&child, &parent); err != nil {
+			return nil, fmt.Errorf("scan hermes cron ancestor: %w", err)
+		}
+		parents[child] = parent
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read hermes cron ancestors: %w", err)
+	}
+	return parents, nil
+}
+
+// HermesCronJobName strips the run timestamp from a recorded job title.
+func HermesCronJobName(job, title string) string {
+	job, _, _ = strings.Cut(job, ":")
+	before, after, ok := strings.CutLast(title, " · ")
+	if !ok || strings.TrimSpace(after) == "" {
+		return ""
+	}
+	name := strings.TrimSpace(before)
+	if name == job || name == "cron "+job {
+		return ""
+	}
+	return name
 }

@@ -3,7 +3,9 @@ package export
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"go.kenn.io/agentsview/internal/money"
@@ -16,27 +18,68 @@ const (
 	// ReportingSchemaVersion is the current wire version for hour, day, and
 	// digest exports consumed by downstream integrations.
 	ReportingSchemaVersion = 3
-	// ReportingJointSchemaVersion adds opt-in session-free joint bucket cells.
-	ReportingJointSchemaVersion = 4
+	// ReportingJointSchemaVersion adds opt-in session-free joint bucket cells,
+	// with project contributions partitioned by identity evidence.
+	ReportingJointSchemaVersion = 5
+	// ReportingAccountSchemaVersion adds Cursor account usage parts.
+	ReportingAccountSchemaVersion = 6
+	// ReportingCursorSchemaVersion adds Cursor event and poll ledgers.
+	ReportingCursorSchemaVersion = 7
 )
 
 // IsSupportedReportingSchemaVersion reports whether reporting exports can
 // still produce the requested wire semantics.
 func IsSupportedReportingSchemaVersion(version int) bool {
-	return version == ReportingSchemaVersion || version == ReportingJointSchemaVersion
+	return version == ReportingSchemaVersion || IsJointReportingSchema(version)
+}
+
+// IsJointReportingSchema reports whether the schema includes joint activity.
+func IsJointReportingSchema(version int) bool {
+	return version == ReportingJointSchemaVersion || IsAccountReportingSchema(version)
+}
+
+// IsAccountReportingSchema reports whether the schema includes account parts.
+func IsAccountReportingSchema(version int) bool {
+	return version == ReportingAccountSchemaVersion || version == ReportingCursorSchemaVersion
+}
+
+// ReportingCursorEvent identifies one Cursor billing event across archives.
+type ReportingCursorEvent struct {
+	ConversationID   string      `json:"conversation_id,omitempty"`
+	At               string      `json:"at"`
+	Key              string      `json:"key"`
+	Model            string      `json:"model"`
+	InputTokens      int64       `json:"input_tokens"`
+	OutputTokens     int64       `json:"output_tokens"`
+	CacheWriteTokens int64       `json:"cache_write_tokens"`
+	CacheReadTokens  int64       `json:"cache_read_tokens"`
+	Cost             money.Money `json:"cost"`
+	Account          string      `json:"account"`
+	PolledAt         string      `json:"polled_at"`
+}
+
+// ReportingCursorPoll records the latest observed poll for an account-hour.
+type ReportingCursorPoll struct {
+	Account  string `json:"account"`
+	PolledAt string `json:"polled_at"`
 }
 
 // ReportingHour is one immutable UTC-hour export. Digest identifies the
 // canonical document body with the derived Digest field omitted.
 type ReportingHour struct {
-	SchemaVersion int               `json:"schema_version"`
-	BucketSeconds int               `json:"bucket_seconds,omitzero"`
-	Period        string            `json:"period"`
-	Digest        string            `json:"digest"`
-	HasData       bool              `json:"has_data"`
-	Activity      ReportingActivity `json:"activity"`
-	Usage         ReportingUsage    `json:"usage"`
-	Joint         *ReportingJoint   `json:"joint,omitempty"`
+	CursorEvents   []ReportingCursorEvent   `json:"cursor_events,omitempty"`
+	CursorPolls    []ReportingCursorPoll    `json:"cursor_polls,omitempty"`
+	PolledAt       string                   `json:"polled_at,omitempty"`
+	SchemaVersion  int                      `json:"schema_version"`
+	BucketSeconds  int                      `json:"bucket_seconds,omitzero"`
+	Period         string                   `json:"period"`
+	Digest         string                   `json:"digest"`
+	HasData        bool                     `json:"has_data"`
+	Activity       ReportingActivity        `json:"activity"`
+	Usage          ReportingUsage           `json:"usage"`
+	Joint          *ReportingJoint          `json:"joint,omitempty"`
+	LocalMachineID string                   `json:"local_machine_id,omitempty"`
+	Machines       map[string]ReportingHour `json:"machines,omitempty"`
 }
 
 // ReportingDay is one UTC date exported from a single read snapshot. A
@@ -231,13 +274,18 @@ func FinalizeReportingHour(hour ReportingHour) (ReportingHour, []byte, error) {
 	}
 
 	digest, err := DigestCanonical(reportingHourDigestInput{
-		SchemaVersion: hour.SchemaVersion,
-		BucketSeconds: hour.BucketSeconds,
-		Period:        hour.Period,
-		HasData:       hour.HasData,
-		Activity:      hour.Activity,
-		Usage:         hour.Usage,
-		Joint:         hour.Joint,
+		SchemaVersion:  hour.SchemaVersion,
+		CursorEvents:   hour.CursorEvents,
+		CursorPolls:    hour.CursorPolls,
+		PolledAt:       hour.PolledAt,
+		BucketSeconds:  hour.BucketSeconds,
+		Period:         hour.Period,
+		HasData:        hour.HasData,
+		Activity:       hour.Activity,
+		Usage:          hour.Usage,
+		Joint:          hour.Joint,
+		LocalMachineID: hour.LocalMachineID,
+		Machines:       hour.Machines,
 	})
 	if err != nil {
 		return ReportingHour{}, nil, fmt.Errorf("digest reporting hour: %w", err)
@@ -322,13 +370,18 @@ func FinalizeReportingDay(day ReportingDay) (ReportingDay, []byte, error) {
 }
 
 type reportingHourDigestInput struct {
-	SchemaVersion int               `json:"schema_version"`
-	BucketSeconds int               `json:"bucket_seconds,omitzero"`
-	Period        string            `json:"period"`
-	HasData       bool              `json:"has_data"`
-	Activity      ReportingActivity `json:"activity"`
-	Usage         ReportingUsage    `json:"usage"`
-	Joint         *ReportingJoint   `json:"joint,omitempty"`
+	CursorEvents   []ReportingCursorEvent   `json:"cursor_events,omitempty"`
+	CursorPolls    []ReportingCursorPoll    `json:"cursor_polls,omitempty"`
+	PolledAt       string                   `json:"polled_at,omitempty"`
+	SchemaVersion  int                      `json:"schema_version"`
+	BucketSeconds  int                      `json:"bucket_seconds,omitzero"`
+	Period         string                   `json:"period"`
+	HasData        bool                     `json:"has_data"`
+	Activity       ReportingActivity        `json:"activity"`
+	Usage          ReportingUsage           `json:"usage"`
+	Joint          *ReportingJoint          `json:"joint,omitempty"`
+	LocalMachineID string                   `json:"local_machine_id,omitempty"`
+	Machines       map[string]ReportingHour `json:"machines,omitempty"`
 }
 
 func parseReportingHour(value string) (time.Time, error) {
@@ -340,6 +393,15 @@ func parseReportingHour(value string) (time.Time, error) {
 }
 
 func normalizeReportingHour(hour ReportingHour) ReportingHour {
+	hour.CursorEvents = slices.Clone(hour.CursorEvents)
+	hour.CursorPolls = slices.Clone(hour.CursorPolls)
+	slices.SortFunc(hour.CursorEvents, func(a, b ReportingCursorEvent) int {
+		if c := strings.Compare(a.Key, b.Key); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ConversationID, b.ConversationID)
+	})
+	slices.SortFunc(hour.CursorPolls, func(a, b ReportingCursorPoll) int { return strings.Compare(a.Account, b.Account) })
 	hour.Activity.Buckets = cloneOrEmpty(hour.Activity.Buckets)
 	hour.Activity.ByModel = cloneOrEmpty(hour.Activity.ByModel)
 	hour.Activity.ByAgent = cloneOrEmpty(hour.Activity.ByAgent)

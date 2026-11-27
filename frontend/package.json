@@ -14,50 +14,56 @@
     "precheck": "npm run i18n:compile && npm run check:api:if-available",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "check:kit-ui": "kit-ui-check src",
+    "fmt": "vp fmt",
+    "precheck:vp": "npm run i18n:compile",
+    "check:vp": "vp check",
     "test": "vp test run",
     "e2e": "playwright test"
   },
   "dependencies": {
-    "@kenn-io/kit-ui": "git+https://github.com/kenn-io/kit-ui.git#ceff715d835017daa9ec099446fa6ce71233829f",
-    "@lucide/svelte": "1.43.0",
-    "@tanstack/virtual-core": "3.17.9",
+    "@kenn-io/kit-ui": "git+https://github.com/kenn-io/kit-ui.git#f354f5f0540500a1ae09a8245dd7bcb75e64305d",
+    "@lucide/svelte": "1.64.0",
+    "@tanstack/virtual-core": "3.19.9",
     "d3-hierarchy": "3.1.2",
     "d3-scale": "4.0.2",
     "d3-shape": "3.2.0",
     "d3-time": "3.1.0",
-    "dompurify": "3.4.16",
-    "eventsource": "^4.1.0",
-    "eventsource-parser": "^3.1.0",
-    "layerchart": "2.4.1",
-    "marked": "18.0.12",
-    "mermaid": "12.0.0",
-    "shiki": "4.4.3"
+    "dompurify": "3.4.17",
+    "eventsource": "^5.0.0",
+    "eventsource-parser": "^4.0.0",
+    "layerchart": "2.9.1",
+    "marked": "18.1.2",
+    "mermaid": "12.2.0",
+    "shiki": "4.5.0"
   },
   "devDependencies": {
-    "@inlang/paraglide-js": "^2.20.2",
+    "@inlang/paraglide-js": "^3.0.0",
     "@inlang/plugin-m-function-matcher": "^2.2.9",
     "@inlang/plugin-message-format": "^4.4.0",
-    "@playwright/test": "1.63.0",
-    "@sveltejs/vite-plugin-svelte": "7.3.0",
+    "@playwright/test": "1.64.1",
+    "@sveltejs/vite-plugin-svelte": "7.3.1",
     "@testing-library/svelte": "^5.3.1",
     "@tsconfig/svelte": "5.0.8",
     "@types/d3-hierarchy": "3.1.7",
     "@types/d3-scale": "4.0.9",
-    "jsdom": "30.0.1",
-    "orval": "8.30.0",
-    "svelte": "5.57.0",
-    "svelte-check": "4.7.6",
+    "@types/node": "26.6.6",
+    "jsdom": "31.0.0",
+    "orval": "8.45.0",
+    "svelte": "5.57.3",
+    "svelte-check": "4.7.7",
     "typescript": "6.0.3",
-    "vite": "npm:@voidzero-dev/vite-plus-core@1.0.0",
-    "vite-plus": "1.0.0",
-    "vitest": "5.0.1"
+    "vite": "npm:@voidzero-dev/vite-plus-core@1.5.0",
+    "vite-plus": "1.5.0",
+    "vitest": "5.1.0"
   },
   "overrides": {
-    "vite": "npm:@voidzero-dev/vite-plus-core@1.0.0",
+    "katex": "0.19.1",
+    "mermaid": "$mermaid",
+    "vite": "npm:@voidzero-dev/vite-plus-core@1.5.0",
     "vitest": "$vitest"
   },
   "engines": {
-    "node": "^24.11.0 || >=26.0.0"
+    "node": "^24.22.1 || >=26.12.1"
   },
-  "packageManager": "npm@12.0.2"
+  "packageManager": "npm@12.2.1"
 }

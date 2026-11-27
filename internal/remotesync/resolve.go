@@ -2,7 +2,6 @@ package remotesync
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -22,7 +21,7 @@ import (
 // its entire mirror subtree and re-transfer everything once the error
 // clears. Failing closed matches how manifest walks already treat
 // read errors under dir-scoped roots.
-func ResolveTargets(cfg config.Config) (TargetSet, error) {
+func ResolveTargets(ctx context.Context, cfg config.Config) (TargetSet, error) {
 	dirs := make(map[parser.AgentType][]string)
 	files := make(map[parser.AgentType][]string)
 	providerExtraFiles := make(map[parser.AgentType][]string)
@@ -31,7 +30,7 @@ func ResolveTargets(cfg config.Config) (TargetSet, error) {
 	for _, factory := range parser.ProviderFactories() {
 		def := factory.Definition()
 		resolvedDirs := cfg.ResolveDirs(def.Type)
-		if def.RemoteSyncExcluded {
+		if def.RemoteHostSyncBlocked() {
 			for _, dir := range resolvedDirs {
 				forbiddenRoots = appendUniqueForbiddenRoot(forbiddenRoots, dir)
 			}
@@ -66,8 +65,18 @@ func ResolveTargets(cfg config.Config) (TargetSet, error) {
 				}
 				continue
 			}
+			if def.Type == parser.AgentAntigravityCLI {
+				cliDirs, err := resolveAntigravityCLITargets(dir)
+				if err != nil {
+					return TargetSet{}, err
+				}
+				if len(cliDirs) > 0 {
+					dirs[def.Type] = append(dirs[def.Type], cliDirs...)
+				}
+				continue
+			}
 			if def.Type == parser.AgentAider {
-				targets, err := resolveAiderTargets(dir)
+				targets, err := resolveAiderTargets(ctx, dir)
 				if err != nil {
 					return TargetSet{}, err
 				}
@@ -85,7 +94,7 @@ func ResolveTargets(cfg config.Config) (TargetSet, error) {
 				continue
 			}
 			if def.Type == parser.AgentRooCode {
-				root, targetFiles, err := resolveRooCodeTarget(dir)
+				root, targetFiles, err := resolveRooCodeTarget(ctx, dir)
 				if err != nil {
 					return TargetSet{}, err
 				}
@@ -96,7 +105,7 @@ func ResolveTargets(cfg config.Config) (TargetSet, error) {
 				continue
 			}
 			if def.Type == parser.AgentCline {
-				root, targetFiles, err := resolveClineTarget(dir)
+				root, targetFiles, err := resolveClineTarget(ctx, dir)
 				if err != nil {
 					return TargetSet{}, err
 				}
@@ -110,7 +119,7 @@ func ResolveTargets(cfg config.Config) (TargetSet, error) {
 				continue
 			}
 			if def.Type == parser.AgentKiloLegacy {
-				root, targetFiles, err := resolveKiloLegacyTarget(dir)
+				root, targetFiles, err := resolveKiloLegacyTarget(ctx, dir)
 				if err != nil {
 					return TargetSet{}, err
 				}
@@ -128,7 +137,7 @@ func ResolveTargets(cfg config.Config) (TargetSet, error) {
 				continue
 			}
 			if emptyFileScopeAgent(def.Type) {
-				root, targetFiles, err := resolveFileScopedTarget(def.Type, dir)
+				root, targetFiles, err := resolveFileScopedTarget(ctx, def.Type, dir)
 				if err != nil {
 					return TargetSet{}, err
 				}
@@ -179,13 +188,14 @@ func ResolveTargets(cfg config.Config) (TargetSet, error) {
 		Dirs: dirs, Files: files, ProviderExtraFiles: providerExtraFiles,
 		CodexIndexFiles: codexIndexFiles,
 		ForbiddenRoots:  forbiddenRoots,
+		InstallationID:  cfg.InstallationID,
 	}), nil
 }
 
 // resolveFileScopedTarget asks the provider for the exact session files it
 // consumes. Provider-owned companions travel with each source; editor workspace
 // manifests preserve project attribution. The root is the authorization boundary.
-func resolveFileScopedTarget(agent parser.AgentType, root string) (string, []string, error) {
+func resolveFileScopedTarget(ctx context.Context, agent parser.AgentType, root string) (string, []string, error) {
 	root = filepath.Clean(root)
 	ok, err := curatedRoot(root)
 	if err != nil || !ok {
@@ -195,7 +205,7 @@ func resolveFileScopedTarget(agent parser.AgentType, root string) (string, []str
 	if !ok {
 		return "", nil, nil
 	}
-	sources, err := discoverProviderSources(provider)
+	sources, err := discoverProviderSources(ctx, provider)
 	if err != nil {
 		return "", nil, fmt.Errorf("discover %s remote sync targets under %q: %w",
 			agent, root, err)
@@ -203,13 +213,13 @@ func resolveFileScopedTarget(agent parser.AgentType, root string) (string, []str
 	seen := make(map[string]struct{})
 	var files []string
 	for _, source := range sources {
-		if agent == parser.AgentEvener {
-			plan, supported, err := parser.ResolveRawCapturePlan(context.Background(), provider, source)
+		if agent == parser.AgentEvener || agent == parser.AgentMusePersonal {
+			plan, supported, err := parser.ResolveRawCapturePlan(ctx, provider, source)
 			if err != nil {
 				return "", nil, err
 			}
 			if !supported {
-				return "", nil, errors.New("evener provider does not declare source companions")
+				return "", nil, fmt.Errorf("%s provider does not declare source companions", agent)
 			}
 			for _, entry := range plan.Entries {
 				// Capture validation canonicalizes paths; retain the configured
@@ -280,13 +290,13 @@ func resolveFileScopedTarget(agent parser.AgentType, root string) (string, []str
 // convert traversal failures into an authoritative empty enumeration,
 // DiscoverEach propagates them, so an unreadable root cannot resolve
 // to an empty curated target and evict the client's mirror.
-func discoverProviderSources(provider parser.Provider) ([]parser.SourceRef, error) {
+func discoverProviderSources(ctx context.Context, provider parser.Provider) ([]parser.SourceRef, error) {
 	streamer, ok := provider.(parser.StreamingDiscoverer)
 	if !ok {
-		return provider.Discover(context.Background())
+		return provider.Discover(ctx)
 	}
 	var sources []parser.SourceRef
-	err := streamer.DiscoverEach(context.Background(), func(source parser.SourceRef) error {
+	err := streamer.DiscoverEach(ctx, func(source parser.SourceRef) error {
 		sources = append(sources, source)
 		return nil
 	})
@@ -411,6 +421,22 @@ func appendUniqueForbiddenRoot(roots []string, root string) []string {
 	return append(roots, root)
 }
 
+func resolveAntigravityCLITargets(root string) ([]string, error) {
+	expanded, err := parser.ExpandAntigravityCLIRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	var dirs []string
+	for _, candidate := range expanded {
+		info, statErr := os.Stat(candidate)
+		if statErr != nil || !info.IsDir() {
+			continue
+		}
+		dirs = append(dirs, candidate)
+	}
+	return dirs, nil
+}
+
 func resolveHermesTargets(root string) ([]string, []string) {
 	root = filepath.Clean(root)
 	if filepath.Base(root) != "profiles" ||
@@ -503,7 +529,7 @@ func hermesStateFiles(stateDB string, includeDB bool) []string {
 }
 
 func resolveAgentHasOnDiskSource(def parser.AgentDef) bool {
-	if def.RemoteSyncExcluded {
+	if def.RemoteHostSyncBlocked() {
 		return false
 	}
 	if !def.FileBased {
@@ -518,7 +544,7 @@ func resolveAgentHasOnDiskSource(def parser.AgentDef) bool {
 	}
 }
 
-func resolveAiderTargets(root string) ([]string, error) {
+func resolveAiderTargets(ctx context.Context, root string) ([]string, error) {
 	if isAiderUnsafeRoot(root) {
 		return nil, nil
 	}
@@ -531,7 +557,7 @@ func resolveAiderTargets(root string) ([]string, error) {
 	// Aider stays on batch Discover: its streaming enumeration yields
 	// different source references than the batch path this resolver's
 	// history-file filter matches.
-	sources, err := provider.Discover(context.Background())
+	sources, err := provider.Discover(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("discover aider remote sync targets under %q: %w",
 			root, err)
@@ -566,7 +592,7 @@ func resolveWindsurfTarget(root string) (string, []string) {
 // caches, and checkpoints — none of which may be archived. Only the
 // discovered tasks/<id>/history_item.json files and their
 // ui_messages.json siblings are exported.
-func resolveRooCodeTarget(root string) (string, []string, error) {
+func resolveRooCodeTarget(ctx context.Context, root string) (string, []string, error) {
 	targetRoot := filepath.Clean(root)
 	ok, err := statCuratedDir(targetRoot)
 	if err != nil || !ok {
@@ -578,7 +604,7 @@ func resolveRooCodeTarget(root string) (string, []string, error) {
 	if !ok {
 		return "", nil, nil
 	}
-	sources, err := discoverProviderSources(provider)
+	sources, err := discoverProviderSources(ctx, provider)
 	if err != nil {
 		return "", nil, fmt.Errorf("discover roocode remote sync targets under %q: %w",
 			targetRoot, err)
@@ -614,7 +640,7 @@ func resolveRooCodeTarget(root string) (string, []string, error) {
 
 // resolveClineTarget resolves a Cline root directory to only the per-session
 // metadata and transcript files (<id>.json, <id>.messages.json).
-func resolveClineTarget(root string) (string, []string, error) {
+func resolveClineTarget(ctx context.Context, root string) (string, []string, error) {
 	targetRoot := filepath.Clean(root)
 	ok, err := curatedRoot(targetRoot)
 	if err != nil || !ok {
@@ -639,7 +665,7 @@ func resolveClineTarget(root string) (string, []string, error) {
 	if !ok {
 		return "", nil, nil
 	}
-	sources, err := discoverProviderSources(provider)
+	sources, err := discoverProviderSources(ctx, provider)
 	if err != nil {
 		return "", nil, fmt.Errorf("discover cline remote sync targets under %q: %w",
 			targetRoot, err)
@@ -700,7 +726,7 @@ func resolveClineTarget(root string) (string, []string, error) {
 // api_conversation_history.json). This avoids recursively transferring
 // the entire globalStorage directory, which can contain MCP settings,
 // API credentials, caches, and other unrelated data.
-func resolveKiloLegacyTarget(root string) (string, []string, error) {
+func resolveKiloLegacyTarget(ctx context.Context, root string) (string, []string, error) {
 	targetRoot := filepath.Clean(root)
 	ok, err := statCuratedDir(targetRoot)
 	if err != nil || !ok {
@@ -712,7 +738,7 @@ func resolveKiloLegacyTarget(root string) (string, []string, error) {
 	if !ok {
 		return "", nil, nil
 	}
-	sources, err := discoverProviderSources(provider)
+	sources, err := discoverProviderSources(ctx, provider)
 	if err != nil {
 		return "", nil, fmt.Errorf("discover kilo legacy remote sync targets under %q: %w",
 			targetRoot, err)
@@ -966,9 +992,9 @@ func SelectAllowedTargets(allowed TargetSet, requested TargetSet) (TargetSet, bo
 		}
 	}
 	for agent, files := range requested.Files {
-		allowedFiles := allowed.Files[agent]
+		allowedFiles := newAllowedStringLookup(allowed.Files[agent], len(files))
 		for _, file := range files {
-			selectedFile, ok := selectAllowedString(allowedFiles, file)
+			selectedFile, ok := allowedFiles.selectString(file)
 			if !ok {
 				if !authorizedStaleCuratedFile(allowed, forbidden, agent, file, files) {
 					return TargetSet{}, false
@@ -987,8 +1013,9 @@ func SelectAllowedTargets(allowed TargetSet, requested TargetSet) (TargetSet, bo
 			selected.Files[agent] = append(selected.Files[agent], selectedFile)
 		}
 	}
+	allowedExtraFiles := newAllowedStringLookup(allowed.ExtraFiles, len(requested.ExtraFiles))
 	for _, file := range requested.ExtraFiles {
-		selectedFile, ok := selectAllowedString(allowed.ExtraFiles, file)
+		selectedFile, ok := allowedExtraFiles.selectString(file)
 		if !ok {
 			return TargetSet{}, false
 		}
@@ -1002,8 +1029,9 @@ func SelectAllowedTargets(allowed TargetSet, requested TargetSet) (TargetSet, bo
 		if !ok {
 			return TargetSet{}, false
 		}
+		allowedFileIndex := newAllowedStringLookup(allowedFiles, len(files))
 		for _, file := range files {
-			selectedFile, ok := selectAllowedString(allowedFiles, file)
+			selectedFile, ok := allowedFileIndex.selectString(file)
 			if !ok || forbidden.within(selectedFile) {
 				return TargetSet{}, false
 			}
@@ -1026,6 +1054,32 @@ func selectAllowedString(allowed []string, requested string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+type allowedStringLookup struct {
+	values []string
+	index  map[string]string
+}
+
+func newAllowedStringLookup(allowed []string, requests int) allowedStringLookup {
+	lookup := allowedStringLookup{values: allowed}
+	// A single lookup costs less than building an index of the entire scope.
+	if requests <= 1 {
+		return lookup
+	}
+	lookup.index = make(map[string]string, len(allowed))
+	for _, value := range allowed {
+		lookup.index[value] = value
+	}
+	return lookup
+}
+
+func (lookup allowedStringLookup) selectString(requested string) (string, bool) {
+	if lookup.index != nil {
+		value, ok := lookup.index[requested]
+		return value, ok
+	}
+	return selectAllowedString(lookup.values, requested)
 }
 
 // rooCodeSessionFileShape reports whether rel — a slash-separated path
@@ -1167,6 +1221,16 @@ func authorizedStaleCuratedFile(
 			vscodeWorkspaceChatVanished(allowed, forbidden, dir, rel, requestedFiles) {
 			return true
 		}
+		if agent == parser.AgentMusePersonal && filepath.Base(file) == "sessions.json" {
+			// The index is a companion only while a discovered transcript shares its
+			// sessions directory. A removed last transcript leaves no exportable index.
+			for _, candidate := range allowed.Files[agent] {
+				if filepath.Dir(candidate) == filepath.Dir(file) && strings.HasSuffix(candidate, ".jsonl") {
+					return false
+				}
+			}
+			return true
+		}
 		if agent == parser.AgentEvener && strings.HasSuffix(file, ".meta.json") {
 			// Metadata left behind by a deleted transcript is no longer a source companion.
 			_, err := os.Lstat(strings.TrimSuffix(file, ".meta.json") + ".transcript.jsonl")
@@ -1239,6 +1303,8 @@ func vscodeWorkspaceChatVanished(
 // for the given agent type.
 func sessionFileShape(agent parser.AgentType, root, rel string) bool {
 	switch agent {
+	case parser.AgentMusePersonal:
+		return parser.MusePersonalSessionFileShape(rel)
 	case parser.AgentEvener:
 		parts := strings.Split(rel, "/")
 		validLayout := len(parts) == 4 && parts[0] == "projects" && parts[2] == "sessions" ||
@@ -1347,9 +1413,16 @@ func isAiderUnsafeRoot(dir string) bool {
 // symlinked ancestors that would escape the allowed root.
 func SelectAllowedFiles(allowed TargetSet, files []string) ([]string, bool) {
 	forbidden := newForbiddenRootMatcher(allowed.ForbiddenRoots)
+	extraFiles := newAllowedStringLookup(allowed.AllExtraFiles(), len(files))
+	curatedFiles := make(map[parser.AgentType]allowedStringLookup, len(allowed.Files))
+	for agent, allowedFiles := range allowed.Files {
+		if verbatimFileScopedAgent(agent) || snapshotFileScopedAgent(agent) {
+			curatedFiles[agent] = newAllowedStringLookup(allowedFiles, len(files))
+		}
+	}
 	selected := make([]string, 0, len(files))
 	for _, file := range files {
-		canonical, ok := selectAllowedFile(allowed, forbidden, file, files)
+		canonical, ok := selectAllowedFile(allowed, forbidden, file, files, extraFiles, curatedFiles)
 		if !ok {
 			return nil, false
 		}
@@ -1371,12 +1444,13 @@ func SelectAllowedFiles(allowed TargetSet, files []string) ([]string, bool) {
 // file is omitted from the delta (a stale curated reference).
 func selectAllowedFile(
 	allowed TargetSet, forbidden forbiddenRootMatcher, file string,
-	requestedFiles []string,
+	requestedFiles []string, extraFiles allowedStringLookup,
+	curatedFiles map[parser.AgentType]allowedStringLookup,
 ) (string, bool) {
-	if canonical, ok := selectAllowedString(allowed.AllExtraFiles(), file); ok {
+	if canonical, ok := extraFiles.selectString(file); ok {
 		return canonical, !forbidden.within(canonical)
 	}
-	for agent, files := range allowed.Files {
+	for agent := range allowed.Files {
 		if !verbatimFileScopedAgent(agent) && !snapshotFileScopedAgent(agent) {
 			continue
 		}
@@ -1386,7 +1460,7 @@ func selectAllowedFile(
 		// session-shaped file missing from the fresh resolution is
 		// still authorized (deletion race) but omitted, so the delta
 		// archive and manifest agree that the file no longer exists.
-		if canonical, ok := selectAllowedString(files, file); ok {
+		if canonical, ok := curatedFiles[agent].selectString(file); ok {
 			return canonical, !forbidden.within(canonical)
 		}
 		if authorizedStaleCuratedFile(allowed, forbidden, agent, file, requestedFiles) {

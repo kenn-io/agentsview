@@ -8,6 +8,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/config"
@@ -40,17 +41,23 @@ const (
 	// Manifest v2 replaces usage_events[].cost_usd floats with exact
 	// integer-microdollar cost objects. Manifest v3 adds the optional
 	// session_kind provenance field. Manifest v4 adds the optional
-	// provider_id billing field on usage events; v2 and v3 manifests still
-	// decode, with the fields defaulting to empty.
-	manifestFormatVersion    = 4
+	// provider_id billing field on usage events. Manifest v5 adds session group_key,
+	// v6 adds session pr_links, and v7 adds plan_usage and capture_coverage.
+	// Older manifests decode with missing fields empty. Export writes the
+	// lowest version that holds the session's fields.
+	manifestPRLinksVersion   = 6
+	manifestFormatVersion    = 7
 	manifestMinDecodeVersion = 2
 	// Segment v2 adds the optional prompt_source provenance field on
 	// message records. Segment v3 adds the optional provider_id billing
-	// field. Segment v4 adds the optional reasoning_effort field; v1 through
-	// v3 segments still decode, with the fields defaulting to empty.
-	messageSegmentFormatVersion    = 4
-	messageSegmentMinDecodeVersion = 1
-	metadataEventFormatVersion     = 1
+	// field. Segment v4 adds reasoning_effort, and v5 adds dialogue_text
+	// and ranges that reconstruct it from content.
+	// Earlier segments still decode with missing fields empty. Export writes
+	// the lowest version that holds every record in the segment.
+	messageSegmentPreDialogueVersion = 4
+	messageSegmentFormatVersion      = 5
+	messageSegmentMinDecodeVersion   = 1
+	metadataEventFormatVersion       = 1
 )
 
 // metadataEventExtension is the file extension for metadata event artifacts.
@@ -68,11 +75,10 @@ func validateArtifactName(name string) error {
 
 func normalizeMetadataName(name string) (filename, hash string, err error) {
 	base := strings.TrimSuffix(name, metadataEventExtension)
-	idx := strings.LastIndex(base, "-")
-	if idx < 0 {
+	_, hash, ok := strings.CutLast(base, "-")
+	if !ok {
 		return "", "", fmt.Errorf("%w: metadata artifact missing hash suffix", ErrArtifactInvalid)
 	}
-	hash = base[idx+1:]
 	if err := validateHashHex(hash); err != nil {
 		return "", "", err
 	}
@@ -138,6 +144,35 @@ type manifest struct {
 	SessionHasToolCalls   bool                    `json:"session_has_tool_calls,omitzero"`
 	SessionHasContextData bool                    `json:"session_has_context_data,omitzero"`
 	SessionQualitySignals *manifestQualitySignals `json:"session_quality_signals,omitempty"`
+	// PlanUsage and CaptureCoverage are the session's codex-cloud plan usage
+	// and live token capture coverage, nil when the session has none. They
+	// omit only when nil, so a present but empty value still round-trips.
+	PlanUsage       *artifactPlanUsage       `json:"plan_usage,omitzero"`
+	CaptureCoverage *artifactCaptureCoverage `json:"capture_coverage,omitzero"`
+}
+
+// artifactPlanUsage is the wire form of a session's plan usage report and
+// the newest outcome after it. Field names match db.PlanUsageView.
+// CountedUnder is the usage root's session ID on the exporting origin.
+type artifactPlanUsage struct {
+	DataAsOf        string                     `json:"data_as_of,omitempty"`
+	DataStatus      string                     `json:"data_status,omitempty"`
+	UsageSource     string                     `json:"usage_source,omitempty"`
+	WeeklyPercent   *float64                   `json:"weekly_percent,omitzero"`
+	FiveHourPercent *float64                   `json:"five_hour_percent,omitzero"`
+	Credits         *string                    `json:"credits,omitzero"`
+	Groups          []db.SessionPlanUsageGroup `json:"groups,omitempty"`
+	Final           bool                       `json:"final,omitzero"`
+	OutcomeKind     string                     `json:"outcome_kind,omitempty"`
+	OutcomeAt       string                     `json:"outcome_at,omitempty"`
+	CountedUnder    string                     `json:"counted_under,omitempty"`
+}
+
+// artifactCaptureCoverage is the wire form of a session's live token
+// capture coverage. Field names match db.CaptureCoverageView.
+type artifactCaptureCoverage struct {
+	LastCaptureAt   string `json:"last_capture_at,omitempty"`
+	UncapturedTurns int    `json:"uncaptured_turns,omitzero"`
 }
 
 type artifactUsageEvent struct {
@@ -188,6 +223,9 @@ type segmentMessage struct {
 	Ordinal           int               `json:"ordinal"`
 	Role              string            `json:"role"`
 	Content           string            `json:"content"`
+	DialogueText      *string           `json:"dialogue_text,omitzero"`
+	DialogueIsContent bool              `json:"dialogue_is_content,omitzero"`
+	DialogueRanges    [][2]int          `json:"dialogue_ranges,omitzero"`
 	ThinkingText      string            `json:"thinking_text,omitempty"`
 	Timestamp         string            `json:"timestamp,omitempty"`
 	HasThinking       bool              `json:"has_thinking,omitzero"`
@@ -282,9 +320,15 @@ func ValidateRawSource(raw *RawSourceRef) error {
 }
 
 func encodeSegment(msgs []db.Message) ([]byte, error) {
+	version := messageSegmentPreDialogueVersion
+	if slices.ContainsFunc(msgs, func(msg db.Message) bool { return msg.DialogueText != nil }) {
+		version = messageSegmentFormatVersion
+	}
 	var buf bytes.Buffer
 	for _, msg := range msgs {
-		data, err := canonicalJSON(segmentMessageFromDB(msg))
+		record := segmentMessageFromDB(msg)
+		record.Version = version
+		data, err := canonicalJSON(record)
 		if err != nil {
 			return nil, fmt.Errorf("encoding message segment: %w", err)
 		}
@@ -293,12 +337,41 @@ func encodeSegment(msgs []db.Message) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// Limit range overhead and fall back to literal dialogue for fragmented text.
+const maxDialogueRanges = 4096
+
+func dialogueContentRanges(content, dialogue string) [][2]int {
+	var ranges [][2]int
+	pos := 0
+	for i := range len(dialogue) {
+		start := pos
+		if pos >= len(content) || content[pos] != dialogue[i] {
+			offset := strings.IndexByte(content[pos:], dialogue[i])
+			if offset < 0 {
+				return nil
+			}
+			start += offset
+		}
+		pos = start + 1
+		if len(ranges) > 0 && ranges[len(ranges)-1][1] == start {
+			ranges[len(ranges)-1][1] = pos
+		} else {
+			// A range needs at most 45 JSON bytes with 64-bit offsets.
+			if len(ranges) >= maxDialogueRanges || (len(ranges)+1)*45 >= len(dialogue) {
+				return nil
+			}
+			ranges = append(ranges, [2]int{start, pos})
+		}
+	}
+	return ranges
+}
+
 func segmentMessageFromDB(msg db.Message) segmentMessage {
 	record := segmentMessage{
-		Version:           messageSegmentFormatVersion,
 		Ordinal:           msg.Ordinal,
 		Role:              msg.Role,
 		Content:           msg.Content,
+		DialogueText:      msg.DialogueText,
 		ThinkingText:      msg.ThinkingText,
 		Timestamp:         msg.Timestamp,
 		HasThinking:       msg.HasThinking,
@@ -322,6 +395,16 @@ func segmentMessageFromDB(msg db.Message) segmentMessage {
 		SourceParentUUID:  msg.SourceParentUUID,
 		IsSidechain:       msg.IsSidechain,
 		IsCompactBoundary: msg.IsCompactBoundary,
+	}
+	if msg.DialogueText != nil && *msg.DialogueText == msg.Content {
+		record.DialogueText = nil
+		record.DialogueIsContent = true
+	}
+	if msg.DialogueText != nil && *msg.DialogueText != "" && !record.DialogueIsContent {
+		record.DialogueRanges = dialogueContentRanges(msg.Content, *msg.DialogueText)
+		if len(record.DialogueRanges) > 0 {
+			record.DialogueText = nil
+		}
 	}
 	if len(msg.ToolCalls) > 0 {
 		record.ToolCalls = make([]segmentToolCall, len(msg.ToolCalls))

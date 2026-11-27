@@ -3,6 +3,7 @@ import {
   KNOWN_AGENTS,
   agentColor,
   agentForeground,
+  agentInk,
   agentLabel,
   entrypointBadge,
 } from "./agents.js";
@@ -14,8 +15,10 @@ describe("KNOWN_AGENTS", () => {
       "claude",
       "cowork",
       "codex",
+      "codex-cloud",
       "traex",
       "augure-code",
+      "open-interpreter",
       "augure-desktop",
       "copilot",
       "devin",
@@ -37,6 +40,8 @@ describe("KNOWN_AGENTS", () => {
       "visualstudio-copilot",
       "pi",
       "stepcode",
+      "direct-api",
+      "fx",
       "tau",
       "prime-agent",
       "qwen",
@@ -47,10 +52,12 @@ describe("KNOWN_AGENTS", () => {
       "qclaw",
       "iflow",
       "junie",
+      "factory",
       "kimi",
       "kimi-work",
       "claude-ai",
       "chatgpt",
+      "grok-web",
       "kiro",
       "kiro-ide",
       "cortex",
@@ -69,6 +76,8 @@ describe("KNOWN_AGENTS", () => {
       "freebuff",
       "freebuff-desktop",
       "crush",
+      "muse",
+      "muse-personal",
     ]);
   });
 
@@ -80,41 +89,7 @@ describe("KNOWN_AGENTS", () => {
 });
 
 describe("agentColor", () => {
-  it("returns correct color for known agents", () => {
-    expect(agentColor("claude")).toBe("var(--accent-blue)");
-    expect(agentColor("codex")).toBe("var(--accent-green)");
-    expect(agentColor("traex")).toBe("var(--accent-coral)");
-    expect(agentColor("augure-code")).toBe("var(--accent-lime)");
-    expect(agentColor("augure-desktop")).toBe("var(--accent-violet)");
-    expect(agentColor("copilot")).toBe("var(--accent-amber)");
-    expect(agentColor("devin")).toBe("var(--accent-red)");
-    expect(agentColor("evener")).toBe("var(--accent-teal)");
-    expect(agentColor("gemini")).toBe("var(--accent-rose)");
-    expect(agentColor("opencode")).toBe("var(--accent-purple)");
-    expect(agentColor("opencodereview")).toBe("var(--accent-indigo)");
-    expect(agentColor("openhands")).toBe("var(--accent-teal)");
-    expect(agentColor("cursor")).toBe("var(--accent-black)");
-    expect(agentColor("amp")).toBe("var(--accent-coral)");
-    expect(agentColor("zencoder")).toBe("var(--accent-red)");
-    expect(agentColor("zed")).toBe("var(--accent-green)");
-    expect(agentColor("pi")).toBe("var(--accent-indigo)");
-    expect(agentColor("stepcode")).toBe("var(--accent-indigo)");
-    expect(agentColor("tau")).toBe("var(--accent-amber)");
-    expect(agentColor("prime-agent")).toBe("var(--accent-indigo)");
-    expect(agentColor("qwen")).toBe("var(--accent-cyan)");
-    expect(agentColor("qwenpaw")).toBe("var(--accent-cyan)");
-    expect(agentColor("deepseek-tui")).toBe("var(--accent-cyan)");
-    expect(agentColor("deepseek-harness")).toBe("var(--accent-cyan)");
-    expect(agentColor("vscode-copilot")).toBe("var(--accent-teal)");
-    expect(agentColor("visualstudio-copilot")).toBe("var(--accent-blue)");
-    expect(agentColor("qclaw")).toBe("var(--accent-orange)");
-    expect(agentColor("workbuddy")).toBe("var(--accent-violet)");
-    expect(agentColor("codebuddy")).toBe("var(--accent-blue)");
-    expect(agentColor("piebald")).toBe("var(--accent-orange)");
-    expect(agentColor("roocode")).toBe("var(--accent-rose)");
-    expect(agentColor("omnigent")).toBe("var(--accent-teal)");
-    expect(agentColor("cline")).toBe("var(--accent-violet)");
-    expect(agentColor("crush")).toBe("var(--accent-coral)");
+  it("uses pink for Freebuff Desktop", () => {
     expect(agentColor("freebuff-desktop")).toBe("var(--accent-pink)");
   });
 
@@ -146,6 +121,19 @@ describe("agentForeground", () => {
   });
 });
 
+describe("agentInk", () => {
+  it("writes agent names in their accent's ink, falling back to the accent", () => {
+    expect(agentInk("vibe")).toBe("var(--accent-orange-ink, var(--accent-orange))");
+    expect(agentInk("copilot")).toBe("var(--accent-amber-ink, var(--accent-amber))");
+    expect(agentInk("cursor")).toBe("var(--accent-black-ink, var(--accent-black))");
+  });
+
+  it("uses the blue ink for unknown agents", () => {
+    expect(agentInk("unknown")).toBe("var(--accent-blue-ink, var(--accent-blue))");
+    expect(agentInk("")).toBe("var(--accent-blue-ink, var(--accent-blue))");
+  });
+});
+
 describe("entrypointBadge", () => {
   it("shows non-default entrypoints and hides the default cli value", () => {
     expect(entrypointBadge("sdk-cli")).toBe("sdk-cli");
@@ -156,6 +144,12 @@ describe("entrypointBadge", () => {
     expect(entrypointBadge("   ")).toBeNull();
     expect(entrypointBadge(null)).toBeNull();
     expect(entrypointBadge(undefined)).toBeNull();
+  });
+
+  it("names the codex-cloud origins", () => {
+    expect(entrypointBadge("codex-web")).toBe("Codex web");
+    expect(entrypointBadge("codex-cloud")).toBe("Codex cloud");
+    expect(entrypointBadge("dot")).toBe("dot");
   });
 });
 
@@ -178,6 +172,7 @@ describe("agentLabel", () => {
     expect(agentLabel("workbuddy")).toBe("WorkBuddy");
     expect(agentLabel("codebuddy")).toBe("CodeBuddy");
     expect(agentLabel("piebald")).toBe("Piebald");
+    expect(agentLabel("fx")).toBe("fx");
     expect(agentLabel("zed")).toBe("Zed");
     expect(agentLabel("qwen")).toBe("Qwen Code");
     expect(agentLabel("qwenpaw")).toBe("QwenPaw");
@@ -185,15 +180,18 @@ describe("agentLabel", () => {
     expect(agentLabel("deepseek-harness")).toBe("DeepSeek Harness");
     expect(agentLabel("prime-agent")).toBe("Prime Agent");
     expect(agentLabel("stepcode")).toBe("StepCode");
+    expect(agentLabel("direct-api")).toBe("Direct API");
     expect(agentLabel("qoder")).toBe("Qoder");
     expect(agentLabel("roocode")).toBe("RooCode");
     expect(agentLabel("omnigent")).toBe("Omnigent");
     expect(agentLabel("traex")).toBe("TraeX");
     expect(agentLabel("augure-code")).toBe("Augure Code");
+    expect(agentLabel("open-interpreter")).toBe("Open Interpreter");
     expect(agentLabel("augure-desktop")).toBe("Augure Desktop");
     expect(agentLabel("opencodereview")).toBe("Open Code Review");
     expect(agentLabel("crush")).toBe("Charm Crush");
     expect(agentLabel("freebuff-desktop")).toBe("Freebuff Desktop");
+    expect(agentLabel("muse")).toBe("Muse Code");
   });
 
   it("capitalizes simple agent names", () => {

@@ -17,23 +17,25 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parsertest"
 	pricingpkg "go.kenn.io/agentsview/internal/pricing"
+	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
 func TestPaddedUTCBoundClampsBeforeYearOne(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t,
 		"0001-01-01T00:00:00Z",
-		paddedUTCBound("0001-01-01T00:00:00Z", -14),
+		PaddedUTCBound("0001-01-01T00:00:00Z", -14),
 	)
 	assert.Equal(t,
 		"2026-03-10T10:00:00Z",
-		paddedUTCBound("2026-03-11T00:00:00Z", -14),
+		PaddedUTCBound("2026-03-11T00:00:00Z", -14),
 	)
 }
 
@@ -464,7 +466,8 @@ func TestUsageRowQueryPushesDateBoundsIntoUnion(t *testing.T) {
 	assert.NotContains(t, normalized, " or ")
 	assert.NotContains(t, normalized, "display_name")
 	assert.NotContains(t, normalized, "first_message")
-	assert.NotContains(t, normalized, "cost_status")
+	// Cost status decides whether a harness-recorded cost prices the row.
+	assert.Contains(t, normalized, "u.cost_status")
 	assert.Contains(t, normalized, "u.cost_source")
 	assert.NotContains(t, normalized, "user_message_count")
 	assert.NotContains(t, normalized, "session_activity_at")
@@ -485,15 +488,16 @@ func TestUsageRowQueryPushesDateBoundsIntoUnion(t *testing.T) {
 	assert.Contains(t, normalized, "m.timestamp <= ?")
 	assert.Contains(t, normalized, "ue.occurred_at <= ?")
 	assert.Contains(t, normalized, "s.started_at <= ?")
-	require.Len(t, args, 8)
-	assert.Equal(t, "2024-05-31T10:00:00Z", args[0])
-	assert.Equal(t, "2024-07-01T13:59:59Z", args[1])
-	assert.Equal(t, "2024-05-31T10:00:00Z", args[2])
-	assert.Equal(t, "2024-07-01T13:59:59Z", args[3])
-	assert.Equal(t, "2024-05-31T10:00:00Z", args[4])
-	assert.Equal(t, "2024-07-01T13:59:59Z", args[5])
-	assert.Equal(t, "2024-05-31T10:00:00Z", args[6])
-	assert.Equal(t, "2024-07-01T13:59:59Z", args[7])
+	assert.Contains(t, normalized, "ue.occurred_at_us >= ?")
+	assert.Contains(t, normalized, "ue.occurred_at_us <= ?")
+	padded := []any{"2024-05-31T10:00:00Z", "2024-07-01T13:59:59Z"}
+	var want []any
+	want = append(want, padded...) // m.timestamp
+	want = append(want, int64(1717149600000000), int64(1719842399000000))
+	want = append(want, padded...) // unparsed ue.occurred_at
+	want = append(want, padded...) // message s.started_at
+	want = append(want, padded...) // event s.started_at
+	assert.Equal(t, want, args)
 }
 
 func TestTopSessionsUsageRowQueryUsesNarrowScan(t *testing.T) {
@@ -506,7 +510,8 @@ func TestTopSessionsUsageRowQueryUsesNarrowScan(t *testing.T) {
 	normalized := strings.ToLower(query)
 	assert.NotContains(t, normalized, "display_name")
 	assert.NotContains(t, normalized, "first_message")
-	assert.NotContains(t, normalized, "cost_status")
+	// Cost status decides whether a harness-recorded cost prices the row.
+	assert.Contains(t, normalized, "u.cost_status")
 	assert.Contains(t, normalized, "u.cost_source")
 	assert.NotContains(t, normalized, "user_message_count")
 	assert.NotContains(t, normalized, "session_activity_at")
@@ -519,6 +524,7 @@ func TestTopSessionsUsageRowQueryUsesNarrowScan(t *testing.T) {
 	assert.Contains(t, normalized, "ue.occurred_at is null")
 	assert.Contains(t, normalized, "m.timestamp >= ?")
 	assert.Contains(t, normalized, "ue.occurred_at >= ?")
+	assert.Contains(t, normalized, "ue.occurred_at_us >= ?")
 	assert.Contains(t, normalized,
 		"nullif(m.timestamp, '') is null\n\tand s.started_at >= ?")
 	assert.Contains(t, normalized,
@@ -528,19 +534,22 @@ func TestTopSessionsUsageRowQueryUsesNarrowScan(t *testing.T) {
 	assert.Contains(t, normalized, "julianday(u.ts) >= julianday(?)")
 	assert.Contains(t, normalized, "julianday(u.ts) < julianday(?)")
 	padded := []any{"2024-05-31T10:00:00Z", "2024-07-01T13:59:59Z"}
+	paddedMicros := []any{int64(1717149600000000), int64(1719842399000000)}
 	window := []any{
 		"2024-06-01T04:00:00Z", "2024-06-01",
 		"2024-07-01T04:00:00Z", "2024-06-30",
 	}
 	var want []any
-	want = append(want, padded...) // duplicate-request pass
-	want = append(want, padded...) // ranked rows: m.timestamp
-	want = append(want, padded...) // ranked rows: s.started_at
-	want = append(want, window...) // ranked rows: exact window
-	for range 4 {                  // row source branches
-		want = append(want, padded...)
-	}
-	want = append(want, window...) // survivors: exact window
+	want = append(want, padded...)       // duplicate-request pass
+	want = append(want, padded...)       // ranked rows: m.timestamp
+	want = append(want, padded...)       // ranked rows: s.started_at
+	want = append(want, window...)       // ranked rows: exact window
+	want = append(want, padded...)       // row source: m.timestamp
+	want = append(want, paddedMicros...) // row source: ue.occurred_at_us
+	want = append(want, padded...)       // row source: unparsed ue.occurred_at
+	want = append(want, padded...)       // row source: message s.started_at
+	want = append(want, padded...)       // row source: event s.started_at
+	want = append(want, window...)       // survivors: exact window
 	assert.Equal(t, want, args)
 }
 
@@ -595,7 +604,7 @@ func TestUsageEventsReplaceAndList(t *testing.T) {
 	require.NotNil(t, got[0].Cost, "Cost want %v", cost)
 	require.Equal(t, cost, *got[0].Cost, "Cost")
 	require.Equal(t, "session:hermes:event", got[0].DedupKey, "DedupKey")
-	fps, err := d.UsageEventFingerprints([]string{"hermes:event", "missing"})
+	fps, err := d.UsageEventFingerprints(t.Context(), []string{"hermes:event", "missing"})
 	require.NoError(t, err, "UsageEventFingerprints")
 	require.NotEmpty(t, fps["hermes:event"],
 		"expected non-empty usage event fingerprint")
@@ -1697,11 +1706,11 @@ func TestParseUsageTokenCounters(t *testing.T) {
 	assert.Equal(t, 20, cacheCreate)
 	assert.Equal(t, 300, cacheRead)
 
-	in, out, cacheCreate, cacheRead, reasoning := parseUsageTokenCountersWithReasoning(
-		`{"input_tokens":100,"output_tokens":50,` +
+	in, out, cacheCreate, cacheRead, reasoning := parsedUsageTokenCountersWithReasoning(
+		usagefacts.ParseTokenUsage(`{"input_tokens":100,"output_tokens":50,` +
 			`"cache_creation_input_tokens":20,` +
 			`"cache_read_input_tokens":300,` +
-			`"reasoning_tokens":75}`,
+			`"reasoning_tokens":75}`),
 	)
 	assert.Equal(t, 100, in)
 	assert.Equal(t, 50, out)
@@ -1802,60 +1811,6 @@ func TestUsageAggregationClampsMessageTokenJSON(t *testing.T) {
 	require.NotNil(t, usage, "session usage")
 	require.True(t, usage.HasCost, "HasCost")
 	assert.Equal(t, money.MustParseDollars("20"), usage.Cost, "Cost")
-}
-
-func TestGetDailyUsage_DedupesByClaudeMessageAndRequestID(t *testing.T) {
-	d := testDB(t)
-	require.NoError(t, d.UpsertModelPricing([]ModelPricing{{
-		ModelPattern:         "claude-opus-4-6",
-		InputPerMTok:         money.MustParseDollars("15.0"),
-		OutputPerMTok:        money.MustParseDollars("75.0"),
-		CacheCreationPerMTok: money.MustParseDollars("18.75"),
-		CacheReadPerMTok:     money.MustParseDollars("1.50"),
-	}}), "seed pricing")
-
-	mustExec := func(q string, args ...any) {
-		t.Helper()
-		_, err := d.getWriter().Exec(t.Context(), q, args...)
-		require.NoError(t, err, "exec %q", q)
-	}
-	mustExec(`INSERT INTO sessions (id, project, machine, agent, started_at, ended_at)
-	          VALUES (?, ?, 'local', 'claude', ?, ?)`,
-		"s-main", "proj", "2026-04-10T10:00:00Z", "2026-04-10T10:05:00Z")
-	mustExec(`INSERT INTO sessions (id, project, machine, agent, started_at, ended_at, parent_session_id, relationship_type)
-	          VALUES (?, ?, 'local', 'claude', ?, ?, 's-main', 'fork')`,
-		"s-fork", "proj", "2026-04-10T10:01:00Z", "2026-04-10T10:06:00Z")
-
-	shared := `{"input_tokens":100,"output_tokens":500,"cache_creation_input_tokens":1000,"cache_read_input_tokens":50000}`
-	unique := `{"input_tokens":20,"output_tokens":80,"cache_creation_input_tokens":200,"cache_read_input_tokens":5000}`
-
-	for _, row := range []struct {
-		sid, ts, usage, mid, rid string
-		ord                      int
-	}{
-		{"s-main", "2026-04-10T10:02:00Z", shared, "msg_dup", "req_dup", 0},
-		{"s-fork", "2026-04-10T10:02:00Z", shared, "msg_dup", "req_dup", 0},
-		{"s-fork", "2026-04-10T10:03:00Z", unique, "msg_uniq", "req_uniq", 1},
-	} {
-		mustExec(`INSERT INTO messages
-			(session_id, ordinal, role, content, timestamp,
-			 model, token_usage,
-			 claude_message_id, claude_request_id,
-			 has_output_tokens, has_context_tokens)
-			VALUES (?, ?, 'assistant', '', ?, 'claude-opus-4-6', ?, ?, ?, 1, 1)`,
-			row.sid, row.ord, row.ts, row.usage, row.mid, row.rid)
-	}
-
-	result, err := d.GetDailyUsage(t.Context(), UsageFilter{
-		From: "2026-04-10", To: "2026-04-10", Timezone: "UTC",
-	})
-	require.NoError(t, err, "GetDailyUsage")
-	require.Len(t, result.Daily, 1, "daily entries =")
-	day := result.Daily[0]
-	assert.Equal(t, 120, day.InputTokens, "input")
-	assert.Equal(t, 580, day.OutputTokens, "output")
-	assert.Equal(t, 1200, day.CacheCreationTokens, "cache_cr")
-	assert.Equal(t, 55000, day.CacheReadTokens, "cache_rd")
 }
 
 func TestGetDailyUsage_DistinguishesClaudeIDsContainingNUL(t *testing.T) {
@@ -2025,40 +1980,6 @@ func TestGetDailyUsageRanksTruncatedClaudeSnapshot(t *testing.T) {
 	assert.Equal(t, money.MustParseDollars("0.040775"), result.Totals.TotalCost)
 }
 
-func TestGetDailyUsagePrefersTimestampedEqualClaudeSnapshot(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	seedOpusPricing(t, d)
-	insertSession(t, d, "a-null-snapshot", "proj", func(s *Session) {
-		s.Agent = "claude"
-	})
-	insertSession(t, d, "z-timestamped-snapshot", "proj", func(s *Session) {
-		s.Agent = "claude"
-		s.StartedAt = new("2026-05-20T10:00:00Z")
-	})
-	insertMessages(t, d,
-		Message{
-			SessionID: "a-null-snapshot", Ordinal: 0, Role: "assistant",
-			Model: "claude-opus-4-6", ClaudeMessageID: "msg-null-ts",
-			ClaudeRequestID: "req-null-ts",
-			TokenUsage: jsontext.Value(
-				`{"input_tokens":10,"output_tokens":100}`),
-		},
-		Message{
-			SessionID: "z-timestamped-snapshot", Ordinal: 0, Role: "assistant",
-			Timestamp: "2026-05-20T10:30:00Z", Model: "claude-opus-4-6",
-			ClaudeMessageID: "msg-null-ts", ClaudeRequestID: "req-null-ts",
-			TokenUsage: jsontext.Value(
-				`{"input_tokens":900,"output_tokens":100}`),
-		},
-	)
-
-	result, err := d.GetDailyUsage(ctx, UsageFilter{Timezone: "UTC"})
-	requireNoError(t, err, "GetDailyUsage")
-	assert.Equal(t, 900, result.Totals.InputTokens)
-	assert.Equal(t, 100, result.Totals.OutputTokens)
-}
-
 // seedSnapshotTiePair stores one Claude request (msg-tie/req-tie) streamed
 // into two sessions with equal output tokens: z-snapshot carries the larger
 // input count at zTimestamp and a-snapshot the smaller one at aTimestamp.
@@ -2067,7 +1988,9 @@ func seedSnapshotTiePair(t *testing.T, d *DB, zTimestamp, aTimestamp string) {
 	for _, id := range []string{"z-snapshot", "a-snapshot"} {
 		insertSession(t, d, id, "proj", func(s *Session) {
 			s.Agent = "claude"
-			s.StartedAt = new("2026-05-20T10:00:00Z")
+			if id == "z-snapshot" || aTimestamp != "" {
+				s.StartedAt = new("2026-05-20T10:00:00Z")
+			}
 		})
 	}
 	insertMessages(t, d,
@@ -2119,18 +2042,7 @@ func querySnapshotRankedRows(
 	return out
 }
 
-func TestSnapshotRankedDailyUsageRowsPrefersLatestEqualOutput(t *testing.T) {
-	d := testDB(t)
-	seedSnapshotTiePair(t, d,
-		"2026-05-20T10:31:00Z", "2026-05-20T10:30:00Z")
-	got := querySnapshotRankedRows(t, d, UsageFilter{})
-	require.Len(t, got, 1)
-	assert.Equal(t, "z-snapshot", got[0][0])
-	assert.Equal(t, "a-snapshot", got[0][1])
-	assert.JSONEq(t, `{"input_tokens":900,"output_tokens":100}`, got[0][2])
-}
-
-func TestSnapshotRankedDailyUsageRowsNormalizesRFC3339Timestamps(t *testing.T) {
+func TestSnapshotRankedDailyUsageRowsOrdersTimestamps(t *testing.T) {
 	tests := []struct {
 		name         string
 		zTimestamp   string
@@ -2140,6 +2052,13 @@ func TestSnapshotRankedDailyUsageRowsNormalizesRFC3339Timestamps(t *testing.T) {
 		wantInput    int
 	}{
 		{
+			name:         "missing timestamp",
+			zTimestamp:   "2026-05-20T10:30:00Z",
+			wantSession:  "z-snapshot",
+			wantAttribut: "z-snapshot",
+			wantInput:    900,
+		},
+		{
 			name:         "mixed fractional precision",
 			zTimestamp:   "2026-05-20T10:30:00.1Z",
 			aTimestamp:   "2026-05-20T10:30:00Z",
@@ -2148,7 +2067,15 @@ func TestSnapshotRankedDailyUsageRowsNormalizesRFC3339Timestamps(t *testing.T) {
 			wantInput:    900,
 		},
 		{
-			name:         "equivalent offsets use session fallback",
+			name:         "later timestamp overrides session ID",
+			zTimestamp:   "2026-05-20T05:30:00-05:00",
+			aTimestamp:   "2026-05-20T10:31:00Z",
+			wantSession:  "a-snapshot",
+			wantAttribut: "z-snapshot",
+			wantInput:    10,
+		},
+		{
+			name:         "equal instant with offset uses session ID",
 			zTimestamp:   "2026-05-20T05:30:00-05:00",
 			aTimestamp:   "2026-05-20T10:30:00Z",
 			wantSession:  "z-snapshot",
@@ -2225,57 +2152,97 @@ func TestSnapshotRankedDailyUsageRowsRanksOnlyDuplicatedRequests(t *testing.T) {
 	}, got)
 }
 
-func TestGetDailyUsage_DedupKeyVariants(t *testing.T) {
-	d := testDB(t)
-	require.NoError(t, d.UpsertModelPricing([]ModelPricing{{
-		ModelPattern:         "claude-opus-4-6",
-		InputPerMTok:         money.MustParseDollars("15.0"),
-		OutputPerMTok:        money.MustParseDollars("75.0"),
-		CacheCreationPerMTok: money.MustParseDollars("18.75"),
-		CacheReadPerMTok:     money.MustParseDollars("1.50"),
-	}}), "seed pricing")
+func TestDailyTopSessionsAndSessionCountsDedupClaudeKeyVariants(t *testing.T) {
+	for _, tc := range []struct{ name, requestID, sourceUUID string }{
+		{"complete Claude pair", "req_dup", ""},
+		{"message ID and source UUID without request ID", "", "source-1"},
+		{"message ID without request ID", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sourceUUID := tc.sourceUUID
+			uniqueSourceUUID := ""
+			if sourceUUID != "" {
+				uniqueSourceUUID = "source-unique"
+			}
+			d := testDB(t)
+			require.NoError(t, d.UpsertModelPricing([]ModelPricing{{
+				ModelPattern:         "claude-opus-4-6",
+				InputPerMTok:         money.MustParseDollars("15.0"),
+				OutputPerMTok:        money.MustParseDollars("75.0"),
+				CacheCreationPerMTok: money.MustParseDollars("18.75"),
+				CacheReadPerMTok:     money.MustParseDollars("1.50"),
+			}}), "seed pricing")
 
-	insertSession(t, d, "source-main", "proj", func(s *Session) {
-		s.Agent = "claude"
-		s.StartedAt = new("2026-04-10T10:00:00Z")
-		s.EndedAt = new("2026-04-10T10:05:00Z")
-	})
-	insertSession(t, d, "source-fork", "proj", func(s *Session) {
-		s.Agent = "claude"
-		s.StartedAt = new("2026-04-10T10:01:00Z")
-		s.EndedAt = new("2026-04-10T10:06:00Z")
-		s.ParentSessionID = new("source-main")
-		s.RelationshipType = "fork"
-	})
+			insertSession(t, d, "source-main", "proj", func(s *Session) {
+				s.Agent = "claude"
+				s.StartedAt = new("2026-04-10T10:00:00Z")
+				s.EndedAt = new("2026-04-10T10:05:00Z")
+			})
+			insertSession(t, d, "source-fork", "proj", func(s *Session) {
+				s.Agent = "claude"
+				s.StartedAt = new("2026-04-10T10:01:00Z")
+				s.EndedAt = new("2026-04-10T10:06:00Z")
+				s.ParentSessionID = new("source-main")
+				s.RelationshipType = "fork"
+			})
+
+			shared := jsontext.Value(`{"input_tokens":100,"output_tokens":500,"cache_creation_input_tokens":1000,"cache_read_input_tokens":50000}`)
+
+			insertMessages(t, d,
+				Message{
+					SessionID: "source-main", Ordinal: 0,
+					Role: "assistant", Timestamp: "2026-04-10T10:02:00Z",
+					Model: "claude-opus-4-6", TokenUsage: shared, HasOutputTokens: true,
+					ClaudeMessageID: "msg_dup", ClaudeRequestID: tc.requestID, SourceUUID: sourceUUID,
+				},
+				Message{
+					SessionID: "source-fork", Ordinal: 0,
+					Role: "assistant", Timestamp: "2026-04-10T10:02:01Z",
+					Model: "claude-opus-4-6", TokenUsage: shared, HasOutputTokens: true,
+					ClaudeMessageID: "msg_dup", ClaudeRequestID: tc.requestID, SourceUUID: sourceUUID,
+				},
+			)
+			insertMessages(t, d, Message{
+				SessionID: "source-fork", Ordinal: 1, Role: "assistant", Timestamp: "2026-04-10T10:03:00Z",
+				Model: "claude-opus-4-6", TokenUsage: jsontext.Value(`{"input_tokens":20,"output_tokens":80,"cache_creation_input_tokens":200,"cache_read_input_tokens":5000}`),
+				ClaudeMessageID: "msg_uniq", ClaudeRequestID: tc.requestID, SourceUUID: uniqueSourceUUID,
+			})
+			result, err := d.GetDailyUsage(t.Context(), UsageFilter{
+				From: "2026-04-10", To: "2026-04-10", Timezone: "UTC",
+			})
+			require.NoError(t, err, "GetDailyUsage")
+			require.Len(t, result.Daily, 1, "daily entries =")
+			day := result.Daily[0]
+			assert.Equal(t, 120, day.InputTokens)
+			assert.Equal(t, 580, day.OutputTokens)
+			assert.Equal(t, 1200, day.CacheCreationTokens)
+			assert.Equal(t, 55000, day.CacheReadTokens)
+			filter := UsageFilter{From: "2026-04-10", To: "2026-04-10", Timezone: "UTC"}
+			top, err := d.GetTopSessionsByCost(t.Context(), filter, 20)
+			require.NoError(t, err, "GetTopSessionsByCost")
+			require.Len(t, top, 2)
+			assert.Equal(t, "source-main", top[0].SessionID)
+			assert.Equal(t, 51600, top[0].TotalTokens)
+			assert.Equal(t, "source-fork", top[1].SessionID)
+			assert.Equal(t, 5300, top[1].TotalTokens)
+			counts, err := d.GetUsageSessionCounts(t.Context(), filter)
+			require.NoError(t, err, "GetUsageSessionCounts")
+			assert.Equal(t, 2, counts.Total)
+			assert.Equal(t, map[string]int{"proj": 2}, counts.ByProject)
+			assert.Equal(t, map[string]int{"claude": 2}, counts.ByAgent)
+		})
+	}
+}
+
+func TestGetDailyUsageCountsRowsWithoutDedupKeys(t *testing.T) {
+	d := testDB(t)
 	insertSession(t, d, "missing-keys", "proj", func(s *Session) {
 		s.Agent = "claude"
 		s.StartedAt = new("2026-04-11T10:00:00Z")
 		s.EndedAt = new("2026-04-11T10:05:00Z")
 	})
-
-	shared := jsontext.Value(`{"input_tokens":100,"output_tokens":500,"cache_creation_input_tokens":1000,"cache_read_input_tokens":50000}`)
-	unique := jsontext.Value(`{"input_tokens":20,"output_tokens":80,"cache_creation_input_tokens":200,"cache_read_input_tokens":5000}`)
 	missingKeysUsage := jsontext.Value(`{"input_tokens":0,"output_tokens":10,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}`)
-
 	insertMessages(t, d,
-		Message{
-			SessionID: "source-main", Ordinal: 0,
-			Role: "assistant", Timestamp: "2026-04-10T10:02:00Z",
-			Model: "claude-opus-4-6", TokenUsage: shared, HasOutputTokens: true,
-			ClaudeMessageID: "msg_dup", SourceUUID: "source_dup",
-		},
-		Message{
-			SessionID: "source-fork", Ordinal: 0,
-			Role: "assistant", Timestamp: "2026-04-10T10:02:00Z",
-			Model: "claude-opus-4-6", TokenUsage: shared, HasOutputTokens: true,
-			ClaudeMessageID: "msg_dup", SourceUUID: "source_dup",
-		},
-		Message{
-			SessionID: "source-fork", Ordinal: 1,
-			Role: "assistant", Timestamp: "2026-04-10T10:03:00Z",
-			Model: "claude-opus-4-6", TokenUsage: unique, HasOutputTokens: true,
-			ClaudeMessageID: "msg_uniq", SourceUUID: "source_uniq",
-		},
 		Message{
 			SessionID: "missing-keys", Ordinal: 0,
 			Role: "assistant", Timestamp: "2026-04-11T10:02:00Z",
@@ -2289,30 +2256,14 @@ func TestGetDailyUsage_DedupKeyVariants(t *testing.T) {
 			HasOutputTokens: true,
 		},
 	)
-
-	t.Run("dedupes by source uuid when claude pair incomplete", func(t *testing.T) {
-		result, err := d.GetDailyUsage(t.Context(), UsageFilter{
-			From: "2026-04-10", To: "2026-04-10", Timezone: "UTC",
-		})
-		require.NoError(t, err, "GetDailyUsage")
-		require.Len(t, result.Daily, 1, "daily entries =")
-		day := result.Daily[0]
-		assert.Equal(t, 120, day.InputTokens, "input")
-		assert.Equal(t, 580, day.OutputTokens, "output")
-		assert.Equal(t, 1200, day.CacheCreationTokens, "cache_cr")
-		assert.Equal(t, 55000, day.CacheReadTokens, "cache_rd")
+	result, err := d.GetDailyUsage(t.Context(), UsageFilter{
+		From: "2026-04-11", To: "2026-04-11", Timezone: "UTC",
 	})
-
-	t.Run("missing dedup keys counted every time", func(t *testing.T) {
-		result, err := d.GetDailyUsage(t.Context(), UsageFilter{
-			From: "2026-04-11", To: "2026-04-11", Timezone: "UTC",
-		})
-		require.NoError(t, err, "GetDailyUsage")
-		require.Len(t, result.Daily, 1,
-			"output want 20 (both no-key rows counted): %v", result.Daily)
-		assert.Equal(t, 20, result.Daily[0].OutputTokens,
-			"output want 20 (both no-key rows counted): %v", result.Daily)
-	})
+	require.NoError(t, err, "GetDailyUsage")
+	require.Len(t, result.Daily, 1,
+		"output want 20 (both no-key rows counted): %v", result.Daily)
+	assert.Equal(t, 20, result.Daily[0].OutputTokens,
+		"output want 20 (both no-key rows counted): %v", result.Daily)
 }
 
 func TestGetDailyUsageLongLivedSession(t *testing.T) {
@@ -2619,6 +2570,8 @@ func TestGetTopSessionsByCost(t *testing.T) {
 	// Expensive session
 	insertSession(t, d, "sBig", "proj-a", func(s *Session) {
 		s.Agent = "claude"
+		s.Machine = "test-machine"
+		s.GroupKey = "test-group"
 		s.SessionName = new("Big Session")
 		s.StartedAt = new("2024-06-15T10:00:00Z")
 	})
@@ -2659,6 +2612,9 @@ func TestGetTopSessionsByCost(t *testing.T) {
 	// Ordered cost desc — sBig first
 	assert.Equal(t, "sBig", top[0].SessionID, "top[0].SessionID")
 	assert.Equal(t, "Big Session", top[0].DisplayName, "top[0].DisplayName")
+	assert.Equal(t, "test-machine", top[0].Machine)
+	assert.Equal(t, "test-group", top[0].GroupKey)
+	assert.Equal(t, "Big Session", top[0].SessionName)
 	assert.Equal(t, "proj-a", top[0].Project, "top[0].Project")
 	assert.Equal(t, "claude", top[0].Agent, "top[0].Agent")
 	// TotalTokens = 5000 + 2000 + 1000 + 3000 = 11000
@@ -2845,176 +2801,6 @@ func TestGetTopSessionsByCost_DisplayNameFallback(t *testing.T) {
 		"s-proj DisplayName")
 	assert.Equal(t, "s-id", byID["s-id"].DisplayName,
 		"s-id DisplayName")
-}
-
-// TestGetTopSessionsByCost_DedupesByClaudeMessageAndRequestID
-// mirrors TestGetDailyUsage_DedupesByClaudeMessageAndRequestID
-// for the top-sessions query: a parent session and a forked
-// session that both replay the same Claude message should only
-// count that message once in the per-session totals. The
-// earliest-timestamp session wins the credit.
-func TestGetTopSessionsByCost_DedupesByClaudeMessageAndRequestID(
-	t *testing.T,
-) {
-	d := testDB(t)
-	ctx := t.Context()
-
-	requireNoError(t, d.UpsertModelPricing([]ModelPricing{{
-		ModelPattern:         "claude-sonnet",
-		InputPerMTok:         money.MustParseDollars("3.0"),
-		OutputPerMTok:        money.MustParseDollars("15.0"),
-		CacheCreationPerMTok: money.MustParseDollars("3.75"),
-		CacheReadPerMTok:     money.MustParseDollars("0.30"),
-	}}), "UpsertModelPricing")
-
-	// Parent session starts first.
-	insertSession(t, d, "s-parent", "proj", func(s *Session) {
-		s.Agent = "claude"
-		s.StartedAt = new("2024-06-15T10:00:00Z")
-	})
-	// Forked session starts a minute later.
-	insertSession(t, d, "s-fork", "proj", func(s *Session) {
-		s.Agent = "claude"
-		s.StartedAt = new("2024-06-15T10:01:00Z")
-		s.ParentSessionID = new("s-parent")
-		s.RelationshipType = "fork"
-	})
-
-	shared := jsontext.Value(
-		`{"input_tokens":1000,"output_tokens":500,` +
-			`"cache_creation_input_tokens":200,` +
-			`"cache_read_input_tokens":3000}`)
-	unique := jsontext.Value(
-		`{"input_tokens":10,"output_tokens":20,` +
-			`"cache_creation_input_tokens":0,` +
-			`"cache_read_input_tokens":0}`)
-
-	// The shared message exists on both sessions with the same
-	// Claude IDs; the parent's timestamp is earlier so it should
-	// win the dedup.
-	insertMessages(t, d, Message{
-		SessionID: "s-parent", Ordinal: 0,
-		Role: "assistant", Timestamp: "2024-06-15T10:02:00Z",
-		Model: "claude-sonnet", TokenUsage: shared,
-		ClaudeMessageID: "msg_dup", ClaudeRequestID: "req_dup",
-	})
-	insertMessages(t, d, Message{
-		SessionID: "s-fork", Ordinal: 0,
-		Role: "assistant", Timestamp: "2024-06-15T10:03:00Z",
-		Model: "claude-sonnet", TokenUsage: shared,
-		ClaudeMessageID: "msg_dup", ClaudeRequestID: "req_dup",
-	})
-	// Plus a unique fork-only message so the fork still appears.
-	insertMessages(t, d, Message{
-		SessionID: "s-fork", Ordinal: 1,
-		Role: "assistant", Timestamp: "2024-06-15T10:04:00Z",
-		Model: "claude-sonnet", TokenUsage: unique,
-		ClaudeMessageID: "msg_uniq", ClaudeRequestID: "req_uniq",
-	})
-
-	top, err := d.GetTopSessionsByCost(ctx, UsageFilter{
-		From: "2024-06-15", To: "2024-06-15", Timezone: "UTC",
-	}, 20)
-	requireNoError(t, err, "GetTopSessionsByCost")
-
-	require.Len(t, top, 2, "len")
-
-	byID := map[string]TopSessionEntry{}
-	for _, e := range top {
-		byID[e.SessionID] = e
-	}
-
-	parent, ok := byID["s-parent"]
-	require.True(t, ok, "s-parent missing from top sessions")
-	// Parent owns shared: 1000+500+200+3000 = 4700 tokens.
-	assert.Equal(t, 4700, parent.TotalTokens, "parent.TotalTokens")
-
-	fork, ok := byID["s-fork"]
-	require.True(t, ok, "s-fork missing from top sessions")
-	// Fork should only own the unique message: 10+20 = 30
-	// tokens. If the dedup were missing, the shared row would
-	// be counted again and this would jump to 4730.
-	assert.Equal(t, 30, fork.TotalTokens,
-		"fork.TotalTokens want 30 "+
-			"(shared message should be deduped)")
-
-	// Total across both entries must equal the undeduped
-	// message sum: parent 4700 + fork 30 = 4730.
-	total := parent.TotalTokens + fork.TotalTokens
-	assert.Equal(t, 4730, total, "sum of per-session totals")
-}
-
-func TestGetTopSessionsByCost_DedupesBySourceUUIDWhenClaudePairIncomplete(
-	t *testing.T,
-) {
-	d := testDB(t)
-	ctx := t.Context()
-
-	requireNoError(t, d.UpsertModelPricing([]ModelPricing{{
-		ModelPattern:         "claude-sonnet",
-		InputPerMTok:         money.MustParseDollars("3.0"),
-		OutputPerMTok:        money.MustParseDollars("15.0"),
-		CacheCreationPerMTok: money.MustParseDollars("3.75"),
-		CacheReadPerMTok:     money.MustParseDollars("0.30"),
-	}}), "UpsertModelPricing")
-
-	insertSession(t, d, "s-parent", "proj", func(s *Session) {
-		s.Agent = "claude"
-		s.StartedAt = new("2024-06-15T10:00:00Z")
-	})
-	insertSession(t, d, "s-fork", "proj", func(s *Session) {
-		s.Agent = "claude"
-		s.StartedAt = new("2024-06-15T10:01:00Z")
-		s.ParentSessionID = new("s-parent")
-		s.RelationshipType = "fork"
-	})
-
-	shared := jsontext.Value(
-		`{"input_tokens":1000,"output_tokens":500,` +
-			`"cache_creation_input_tokens":200,` +
-			`"cache_read_input_tokens":3000}`)
-	unique := jsontext.Value(
-		`{"input_tokens":10,"output_tokens":20,` +
-			`"cache_creation_input_tokens":0,` +
-			`"cache_read_input_tokens":0}`)
-
-	insertMessages(t, d, Message{
-		SessionID: "s-parent", Ordinal: 0,
-		Role: "assistant", Timestamp: "2024-06-15T10:02:00Z",
-		Model: "claude-sonnet", TokenUsage: shared,
-		ClaudeMessageID: "msg_dup", SourceUUID: "source_dup",
-	})
-	insertMessages(t, d, Message{
-		SessionID: "s-fork", Ordinal: 0,
-		Role: "assistant", Timestamp: "2024-06-15T10:03:00Z",
-		Model: "claude-sonnet", TokenUsage: shared,
-		ClaudeMessageID: "msg_dup", SourceUUID: "source_dup",
-	})
-	insertMessages(t, d, Message{
-		SessionID: "s-fork", Ordinal: 1,
-		Role: "assistant", Timestamp: "2024-06-15T10:04:00Z",
-		Model: "claude-sonnet", TokenUsage: unique,
-		ClaudeMessageID: "msg_uniq", SourceUUID: "source_uniq",
-	})
-
-	top, err := d.GetTopSessionsByCost(ctx, UsageFilter{
-		From: "2024-06-15", To: "2024-06-15", Timezone: "UTC",
-	}, 20)
-	requireNoError(t, err, "GetTopSessionsByCost")
-
-	require.Len(t, top, 2, "len")
-	byID := map[string]TopSessionEntry{}
-	for _, e := range top {
-		byID[e.SessionID] = e
-	}
-
-	parent, ok := byID["s-parent"]
-	require.True(t, ok, "s-parent missing from top sessions")
-	assert.Equal(t, 4700, parent.TotalTokens, "parent.TotalTokens")
-
-	fork, ok := byID["s-fork"]
-	require.True(t, ok, "s-fork missing from top sessions")
-	assert.Equal(t, 30, fork.TotalTokens, "fork.TotalTokens want 30")
 }
 
 func TestGetTopSessionsByCostLimit(t *testing.T) {
@@ -3513,106 +3299,6 @@ func TestNewUsageSessionCounts(t *testing.T) {
 		"claude": 2,
 		"codex":  1,
 	}, counts.ByAgent, "ByAgent")
-}
-
-// TestGetUsageSessionCounts_DedupesByClaudeMessageAndRequestID
-// mirrors the dedup regression coverage on the other two usage
-// queries. A fork session whose only qualifying messages are
-// replays of its parent's (same claude_message_id +
-// claude_request_id) contributes zero cost after dedup in
-// GetDailyUsage, so it must also NOT be counted in
-// GetUsageSessionCounts — otherwise the summary cards disagree
-// with the charts.
-func TestGetUsageSessionCounts_DedupesByClaudeMessageAndRequestID(
-	t *testing.T,
-) {
-	d := testDB(t)
-	ctx := t.Context()
-
-	// Parent starts first.
-	insertSession(t, d, "s-parent", "proj", func(s *Session) {
-		s.Agent = "claude"
-		s.StartedAt = new("2024-06-15T10:00:00Z")
-	})
-	// Fork starts a minute later.
-	insertSession(t, d, "s-fork", "proj", func(s *Session) {
-		s.Agent = "claude"
-		s.StartedAt = new("2024-06-15T10:01:00Z")
-		s.ParentSessionID = new("s-parent")
-		s.RelationshipType = "fork"
-	})
-
-	shared := jsontext.Value(
-		`{"input_tokens":100,"output_tokens":50}`)
-
-	// Parent has one unique message.
-	insertMessages(t, d, Message{
-		SessionID: "s-parent", Ordinal: 0,
-		Role: "assistant", Timestamp: "2024-06-15T10:02:00Z",
-		Model: "claude-sonnet", TokenUsage: shared,
-		ClaudeMessageID: "msg_dup", ClaudeRequestID: "req_dup",
-	})
-	// Fork's ONLY qualifying message is a replay of the parent
-	// row — same claude IDs. After dedup the fork contributes
-	// nothing and must not be counted.
-	insertMessages(t, d, Message{
-		SessionID: "s-fork", Ordinal: 0,
-		Role: "assistant", Timestamp: "2024-06-15T10:03:00Z",
-		Model: "claude-sonnet", TokenUsage: shared,
-		ClaudeMessageID: "msg_dup", ClaudeRequestID: "req_dup",
-	})
-
-	counts, err := d.GetUsageSessionCounts(ctx, UsageFilter{
-		From: "2024-06-15", To: "2024-06-15", Timezone: "UTC",
-	})
-	requireNoError(t, err, "GetUsageSessionCounts")
-
-	assert.Equal(t, 1, counts.Total,
-		"Total want 1 (fork should dedup out)")
-	assert.Equal(t, 1, counts.ByProject["proj"], "ByProject[proj]")
-	assert.Equal(t, 1, counts.ByAgent["claude"], "ByAgent[claude]")
-}
-
-func TestGetUsageSessionCounts_DedupesBySourceUUIDWhenClaudePairIncomplete(
-	t *testing.T,
-) {
-	d := testDB(t)
-	ctx := t.Context()
-
-	insertSession(t, d, "s-parent", "proj", func(s *Session) {
-		s.Agent = "claude"
-		s.StartedAt = new("2024-06-15T10:00:00Z")
-	})
-	insertSession(t, d, "s-fork", "proj", func(s *Session) {
-		s.Agent = "claude"
-		s.StartedAt = new("2024-06-15T10:01:00Z")
-		s.ParentSessionID = new("s-parent")
-		s.RelationshipType = "fork"
-	})
-
-	shared := jsontext.Value(`{"input_tokens":100,"output_tokens":50}`)
-
-	insertMessages(t, d, Message{
-		SessionID: "s-parent", Ordinal: 0,
-		Role: "assistant", Timestamp: "2024-06-15T10:02:00Z",
-		Model: "claude-sonnet", TokenUsage: shared,
-		ClaudeMessageID: "msg_dup", SourceUUID: "source_dup",
-	})
-	insertMessages(t, d, Message{
-		SessionID: "s-fork", Ordinal: 0,
-		Role: "assistant", Timestamp: "2024-06-15T10:03:00Z",
-		Model: "claude-sonnet", TokenUsage: shared,
-		ClaudeMessageID: "msg_dup", SourceUUID: "source_dup",
-	})
-
-	counts, err := d.GetUsageSessionCounts(ctx, UsageFilter{
-		From: "2024-06-15", To: "2024-06-15", Timezone: "UTC",
-	})
-	requireNoError(t, err, "GetUsageSessionCounts")
-
-	assert.Equal(t, 1, counts.Total, "Total want 1 (fork should dedup out)")
-	assert.Equal(t, 1, counts.ByProject["proj"], "ByProject[proj]")
-	assert.Equal(t, 1, counts.ByAgent["claude"], "ByAgent[claude]")
 }
 
 // TestUsageQueryEligibilityParity seeds messages that fail each
@@ -4491,7 +4177,7 @@ func BenchmarkUsageRollup(b *testing.B) {
 				ctx, conn, timezoneID, snapshot, window.filter)
 			require.NoError(b, readErr)
 			groups, aggregateErr := aggregateUsageRollupExceptions(
-				exceptions, snapshot, window.filter, resolver)
+				exceptions, nil, snapshot, window.filter, resolver, &usageFactsResult{})
 			require.NoError(b, aggregateErr)
 			exceptionRows := len(exceptions)
 			exceptionGroups := len(groups)
@@ -4507,7 +4193,7 @@ func BenchmarkUsageRollup(b *testing.B) {
 					require.NoError(b, readErr)
 				}
 				groups, aggregateErr = aggregateUsageRollupExceptions(
-					exceptions, snapshot, window.filter, resolver)
+					exceptions, nil, snapshot, window.filter, resolver, &usageFactsResult{})
 				if aggregateErr != nil {
 					require.NoError(b, aggregateErr)
 				}
@@ -4830,6 +4516,47 @@ func benchClaudeID(kind string, session, ordinal int) string {
 		strconv.Itoa(ordinal)
 }
 
+func TestGetDailyUsage_OverlappingPricingAliases(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte(`
+[custom_model_pricing.deployment]
+price_as = "model-b"
+[custom_model_pricing.model-b]
+price_as = "model-c"
+[custom_model_pricing.zero-model]
+`), 0o600))
+	cfg, err := config.LoadReadOnlyAt(dir)
+	require.NoError(t, err)
+	pricingpkg.SetConfiguredAliases(config.PricingAliases(cfg.CustomModelPricing))
+	t.Cleanup(func() { pricingpkg.SetConfiguredAliases(nil) })
+	d := testDB(t)
+	d.SetCustomPricing(cfg.CustomModelPricing)
+	require.NoError(t, d.UpsertModelPricing([]ModelPricing{
+		{ModelPattern: "model-b", InputPerMTok: money.MustParseDollars("2")},
+		{ModelPattern: "model-c", InputPerMTok: money.MustParseDollars("3")},
+		{ModelPattern: "zero-model", InputPerMTok: money.MustParseDollars("4")},
+	}))
+	for _, model := range []string{"deployment", "model-b", "zero-model"} {
+		insertSession(t, d, model, "project")
+		require.NoError(t, d.InsertMessages(t.Context(), []Message{{
+			SessionID: model, Role: "assistant", Model: model, Timestamp: "2026-08-10T12:00:00Z",
+			TokenUsage: []byte(`{"input_tokens":1000000}`),
+		}}))
+	}
+	got, err := d.GetDailyUsage(t.Context(), UsageFilter{Timezone: "UTC"})
+	require.NoError(t, err)
+	require.Len(t, got.Daily, 1)
+	costs := make(map[string]money.Money)
+	for _, model := range got.Daily[0].ModelBreakdowns {
+		costs[model.ModelName] = model.Cost
+	}
+	assert.Equal(t, map[string]money.Money{
+		"deployment": money.MustParseDollars("2"),
+		"model-b":    money.MustParseDollars("3"),
+		"zero-model": {},
+	}, costs)
+}
+
 func TestGetDailyUsage_PricingPrecedence(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
@@ -5111,13 +4838,24 @@ func TestGetSessionUsage_BreakdownOrderingAndBuckets(t *testing.T) {
 		},
 	)
 
+	ordinal := 1
+	require.NoError(t, d.ReplaceSessionUsageEvents(ctx, "claude:s-breakdown", []UsageEvent{{
+		SessionID: "claude:s-breakdown", MessageOrdinal: &ordinal,
+		Source: "step", Model: "claude-opus-4-6",
+		InputTokens: 250, OutputTokens: 125,
+		CacheCreationInputTokens: 50, CacheReadInputTokens: 25,
+		OccurredAt: "2026-05-20T10:40:00Z", DedupKey: "step:1",
+	}}))
+
 	u, err := d.GetSessionUsage(ctx, "claude:s-breakdown", true)
 	requireNoError(t, err, "GetSessionUsage")
-	require.Len(t, u.Breakdown, 2, "Breakdown")
+	require.Len(t, u.Breakdown, 3, "Breakdown")
 	assert.Equal(t, 650, u.TotalOutputTokens, "TotalOutputTokens")
 	assert.Equal(t, 1500, u.PeakContextTokens, "PeakContextTokens")
 
 	first := u.Breakdown[0]
+	assert.Equal(t, 1, first.Ordinal)
+	assert.Equal(t, "message", first.Source)
 	require.NotNil(t, first.MessageOrdinal, "first MessageOrdinal")
 	assert.Equal(t, 0, *first.MessageOrdinal, "first MessageOrdinal")
 	assert.Equal(t, "Prompt 1", first.Label, "first Label")
@@ -5127,6 +4865,7 @@ func TestGetSessionUsage_BreakdownOrderingAndBuckets(t *testing.T) {
 	assert.Equal(t, 40, first.CacheReadInputTokens, "first CacheReadInputTokens")
 
 	second := u.Breakdown[1]
+	assert.Equal(t, 2, second.Ordinal)
 	require.NotNil(t, second.MessageOrdinal, "second MessageOrdinal")
 	assert.Equal(t, 1, *second.MessageOrdinal, "second MessageOrdinal")
 	assert.Equal(t, "Prompt 2", second.Label, "second Label")
@@ -5135,107 +4874,70 @@ func TestGetSessionUsage_BreakdownOrderingAndBuckets(t *testing.T) {
 	assert.Equal(t, 10, second.CacheCreationInputTokens, "second CacheCreationInputTokens")
 	assert.Equal(t, 20, second.CacheReadInputTokens, "second CacheReadInputTokens")
 
-	breakdownCost := money.MustAdd(first.Cost, second.Cost)
+	third := u.Breakdown[2]
+	assert.Equal(t, 3, third.Ordinal)
+	assert.Equal(t, "Step 2", third.Label)
+	assert.Equal(t, "step", third.Source)
+	assert.Equal(t, 250, third.InputTokens)
+	assert.Equal(t, 125, third.OutputTokens)
+	assert.Equal(t, 50, third.CacheCreationInputTokens)
+	assert.Equal(t, 25, third.CacheReadInputTokens)
+
+	breakdownCost := money.MustAdd(money.MustAdd(first.Cost, second.Cost), third.Cost)
 	assert.Equal(t, breakdownCost, u.Cost,
 		"breakdown cost should sum to total cost")
 }
 
-func TestGetSessionUsage_DedupesDuplicateClaudeRows(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	seedOpusPricing(t, d)
-	insertSession(t, d, "claude:s6", "proj", func(s *Session) {
-		s.Agent = "claude-code"
-		s.StartedAt = new("2026-05-20T10:00:00Z")
-	})
-	// Two rows sharing the same claude message+request id (a
-	// fork/replay) must be counted once, not doubled, with the latest copy
-	// supplying the surviving row.
-	insertMessages(t, d,
-		Message{
-			SessionID: "claude:s6", Ordinal: 0, Role: "assistant",
-			Timestamp: "2026-05-20T10:30:00Z", Model: "claude-opus-4-6",
-			ClaudeMessageID: "msg-1", ClaudeRequestID: "req-1",
-			TokenUsage: jsontext.Value(`{"input_tokens":1000,"output_tokens":500}`),
-		},
-		Message{
-			SessionID: "claude:s6", Ordinal: 1, Role: "assistant",
-			Timestamp: "2026-05-20T10:31:00Z", Model: "claude-opus-4-6",
-			ClaudeMessageID: "msg-1", ClaudeRequestID: "req-1",
-			TokenUsage: jsontext.Value(`{"input_tokens":1000,"output_tokens":500}`),
-		},
-	)
-	u, err := d.GetSessionUsage(ctx, "claude:s6", true)
-	requireNoError(t, err, "GetSessionUsage")
-	// One row priced at 1000*5/1e6 + 500*25/1e6 = 0.0175; deduped, not 0.035.
-	assert.Equal(t, money.MustParseDollars("0.0175"), u.Cost, "Cost want 0.0175 (deduped)")
-	assert.True(t, u.HasCost, "HasCost = false, want true")
-	require.Len(t, u.Breakdown, 1, "Breakdown")
-	require.NotNil(t, u.Breakdown[0].MessageOrdinal, "MessageOrdinal")
-	assert.Equal(t, 1, *u.Breakdown[0].MessageOrdinal, "MessageOrdinal")
-}
-
-func TestGetSessionUsage_PrefersCompleteClaudeSnapshot(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	seedOpusPricing(t, d)
-	insertSession(t, d, "claude:streamed", "proj", func(s *Session) {
-		s.Agent = "claude-code"
-		s.StartedAt = new("2026-05-20T10:00:00Z")
-		s.TotalOutputTokens = 636
-		s.HasTotalOutputTokens = true
-	})
-	insertMessages(t, d,
-		Message{
-			SessionID: "claude:streamed", Ordinal: 0, Role: "assistant",
-			Timestamp: "2026-05-20T10:30:00Z", Model: "claude-opus-4-6",
-			ClaudeMessageID: "msg-stream", ClaudeRequestID: "req-stream",
-			TokenUsage: jsontext.Value(`{"input_tokens":1000,"output_tokens":5}`),
-		},
-		Message{
-			SessionID: "claude:streamed", Ordinal: 1, Role: "assistant",
-			Timestamp: "2026-05-20T10:31:00Z", Model: "claude-opus-4-6",
-			ClaudeMessageID: "msg-stream", ClaudeRequestID: "req-stream",
-			TokenUsage: jsontext.Value(`{"input_tokens":1000,"output_tokens":631}`),
-		},
-	)
-
-	u, err := d.GetSessionUsage(ctx, "claude:streamed", true)
-	requireNoError(t, err, "GetSessionUsage")
-	assert.Equal(t, 631, u.TotalOutputTokens)
-	assert.Equal(t, money.MustParseDollars("0.020775"), u.Cost)
-	require.Len(t, u.Breakdown, 1)
-	assert.Equal(t, 631, u.Breakdown[0].OutputTokens)
-	require.NotNil(t, u.Breakdown[0].MessageOrdinal)
-	assert.Equal(t, 1, *u.Breakdown[0].MessageOrdinal)
-}
-
-func TestGetSessionUsage_DedupesBySourceUUIDWhenClaudePairIncomplete(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	seedOpusPricing(t, d)
-	insertSession(t, d, "claude:s7", "proj", func(s *Session) {
-		s.Agent = "claude-code"
-		s.StartedAt = new("2026-05-20T10:00:00Z")
-	})
-	insertMessages(t, d,
-		Message{
-			SessionID: "claude:s7", Ordinal: 0, Role: "assistant",
-			Timestamp: "2026-05-20T10:30:00Z", Model: "claude-opus-4-6",
-			ClaudeMessageID: "msg-1", SourceUUID: "source-1",
-			TokenUsage: jsontext.Value(`{"input_tokens":1000,"output_tokens":500}`),
-		},
-		Message{
-			SessionID: "claude:s7", Ordinal: 1, Role: "assistant",
-			Timestamp: "2026-05-20T10:31:00Z", Model: "claude-opus-4-6",
-			ClaudeMessageID: "msg-1", SourceUUID: "source-1",
-			TokenUsage: jsontext.Value(`{"input_tokens":1000,"output_tokens":500}`),
-		},
-	)
-	u, err := d.GetSessionUsage(ctx, "claude:s7", true)
-	requireNoError(t, err, "GetSessionUsage")
-	assert.Equal(t, money.MustParseDollars("0.0175"), u.Cost, "Cost want 0.0175 (deduped)")
-	assert.True(t, u.HasCost, "HasCost = false, want true")
+func TestGetSessionUsage_PricesClaudeKeyVariants(t *testing.T) {
+	for _, tc := range []struct {
+		name, requestID, cost   string
+		firstOutput, lastOutput int
+	}{
+		{"complete snapshot", "req-1", "0.020775", 5, 631},
+		{"incomplete pair source UUID", "", "0.0175", 500, 500},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sourceUUID := ""
+			if tc.requestID == "" {
+				sourceUUID = "source-1"
+			}
+			d := testDB(t)
+			ctx := t.Context()
+			seedOpusPricing(t, d)
+			insertSession(t, d, "claude:s6", "proj", func(s *Session) {
+				s.Agent = "claude-code"
+				s.StartedAt = new("2026-05-20T10:00:00Z")
+				if tc.requestID != "" {
+					s.TotalOutputTokens = 636
+					s.HasTotalOutputTokens = true
+				}
+			})
+			insertMessages(t, d,
+				Message{
+					SessionID: "claude:s6", Ordinal: 0, Role: "assistant",
+					Timestamp: "2026-05-20T10:30:00Z", Model: "claude-opus-4-6",
+					ClaudeMessageID: "msg-1", ClaudeRequestID: tc.requestID, SourceUUID: sourceUUID,
+					TokenUsage: jsontext.Value(fmt.Sprintf(`{"input_tokens":1000,"output_tokens":%d}`, tc.firstOutput)),
+				},
+				Message{
+					SessionID: "claude:s6", Ordinal: 1, Role: "assistant",
+					Timestamp: "2026-05-20T10:31:00Z", Model: "claude-opus-4-6",
+					ClaudeMessageID: "msg-1", ClaudeRequestID: tc.requestID, SourceUUID: sourceUUID,
+					TokenUsage: jsontext.Value(fmt.Sprintf(`{"input_tokens":1000,"output_tokens":%d}`, tc.lastOutput)),
+				},
+			)
+			u, err := d.GetSessionUsage(ctx, "claude:s6", true)
+			requireNoError(t, err, "GetSessionUsage")
+			assert.Equal(t, money.MustParseDollars(tc.cost), u.Cost)
+			assert.True(t, u.HasCost)
+			if tc.requestID != "" {
+				assert.Equal(t, 631, u.TotalOutputTokens)
+				require.Len(t, u.Breakdown, 1)
+				require.NotNil(t, u.Breakdown[0].MessageOrdinal)
+				assert.Equal(t, 1, *u.Breakdown[0].MessageOrdinal)
+			}
+		})
+	}
 }
 
 func TestGetSessionUsage_NoTokenRowsKeepsMetadata(t *testing.T) {
@@ -5562,7 +5264,7 @@ func TestAICreditsFromCost(t *testing.T) {
 // TestCostUSDFromCost pins the deprecated cost_usd compatibility
 // conversion (see SessionUsage.CostUSD): present and equal to
 // microdollars/1e6 exactly when hasCost is true, nil otherwise. Every
-// backend (SQLite, PostgreSQL, DuckDB) and the subagent combiner call
+// backend (SQLite, PostgreSQL, ClickHouse) and the subagent combiner call
 // this single function, so this is the one place the arithmetic is
 // pinned.
 func TestCostUSDFromCost(t *testing.T) {
@@ -5660,7 +5362,10 @@ func TestGetDailyUsage_CodebuffCostOnly(t *testing.T) {
 // UTC cutoff and K3 rates at and after it. The explicit k2d6-agent alias stays
 // on K2.6, while static k3/k3-agent rows price flat at K3.
 func TestGetDailyUsage_KimiAliasPricing(t *testing.T) {
+	pricingpkg.SetConfiguredAliases(map[string]string{"gateway-kimi": "kimi-for-coding"})
+	t.Cleanup(func() { pricingpkg.SetConfiguredAliases(nil) })
 	d := testDB(t)
+	d.SetCustomPricing(map[string]config.CustomModelRate{"gateway-kimi": {PriceAs: "kimi-for-coding"}})
 	ctx := t.Context()
 
 	// K2.6 era rates (matching the moonshot/kimi-k2.6 snapshot row) and
@@ -5708,6 +5413,12 @@ func TestGetDailyUsage_KimiAliasPricing(t *testing.T) {
 		wantCost       money.Money
 		wantPriceModel string // key expected in the pricing block
 	}{
+		{
+			name: "gateway before cutoff", model: "gateway-kimi", ts: "2026-07-18T23:59:58Z", wantCost: k26Cost, wantPriceModel: "moonshot/kimi-k2.6",
+		},
+		{
+			name: "gateway at cutoff", model: "gateway-kimi", ts: "2026-07-19T00:00:00Z", wantCost: k3Cost, wantPriceModel: "kimi-k3",
+		},
 		{
 			name:           "kimi-for-coding one second before cutoff",
 			model:          "kimi-for-coding",
@@ -5789,7 +5500,11 @@ func TestGetDailyUsage_KimiAliasPricing(t *testing.T) {
 
 	for i, tt := range tests {
 		sessionID := "kimi-dates-" + strconv.Itoa(i)
-		insertSession(t, d, sessionID, "proj", func(s *Session) {
+		project := "proj"
+		if tt.model == "gateway-kimi" {
+			project = "gateway-project"
+		}
+		insertSession(t, d, sessionID, project, func(s *Session) {
 			s.Agent = "kimi"
 			s.StartedAt = new(tt.ts)
 		})
@@ -5827,6 +5542,16 @@ func TestGetDailyUsage_KimiAliasPricing(t *testing.T) {
 					tt.wantPriceModel)
 			}
 		})
+	}
+	for i, tc := range tests[:2] {
+		session, err := d.GetSessionUsage(ctx, "kimi-dates-"+strconv.Itoa(i), true)
+		require.NoError(t, err)
+		assert.Equal(t, tc.wantCost, session.Cost)
+		q, err := activity.ResolveQuery(activity.QueryInput{Preset: "day", Date: tc.ts[:10], Timezone: "UTC"}, time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC))
+		require.NoError(t, err)
+		report, err := d.GetActivityReport(ctx, AnalyticsFilter{Project: "gateway-project", Timezone: "UTC"}, q)
+		require.NoError(t, err)
+		assert.Equal(t, tc.wantCost, report.Totals.Cost)
 	}
 }
 
@@ -5958,7 +5683,7 @@ func TestGetDailyUsage_CodexAutoReviewLunaPricing(t *testing.T) {
 
 func TestGetDailyUsage_CodexNamespacedPricing(t *testing.T) {
 	d := testDB(t)
-	d.SetEmptyCatalogPricing(fallbackRateMap())
+	d.SetEmptyCatalogPricing(FallbackRateMap())
 	// This region-qualified row is newer than the embedded snapshot.
 	d.SetEffectivePricing(map[string]export.ModelRates{
 		"bedrock_mantle/us-gov-west-1/openai.gpt-5.4": {
@@ -6110,4 +5835,207 @@ func TestDailyUsageAmountsPrefersExactCustomKimiAlias(t *testing.T) {
 	resolutions := block.Models["kimi-for-coding"].Resolutions
 	require.Len(t, resolutions, 1)
 	assert.Equal(t, "kimi-for-coding", resolutions[0].PricedModel)
+}
+
+func TestGroupTopSessions(t *testing.T) {
+	entries := []TopSessionEntry{
+		{GroupKey: "job-a", InputTokens: 5, OutputTokens: 1, CacheCreationTokens: 2, CacheReadTokens: 3, TotalTokens: 11, Cost: money.Money{Microdollars: 4_000_000}},
+		{GroupKey: "job-a", InputTokens: 5, OutputTokens: 1, CacheCreationTokens: 2, CacheReadTokens: 3, TotalTokens: 11, Cost: money.Money{Microdollars: 4_000_000}},
+		{GroupKey: "job-b", InputTokens: 30, OutputTokens: 5, CacheCreationTokens: 6, CacheReadTokens: 7, TotalTokens: 48, Cost: money.Money{Microdollars: 2_000_000}},
+		{GroupKey: "job-c", InputTokens: 20, OutputTokens: 2, CacheCreationTokens: 3, CacheReadTokens: 4, TotalTokens: 29, Cost: money.Money{Microdollars: 1_000_000}},
+	}
+	for _, tc := range []struct {
+		name  string
+		input []TopSessionEntry
+		limit int
+		sort  string
+		want  []TopSessionEntry
+	}{
+		{
+			name: "same job ID in different homes", limit: 100, sort: TopSessionsSortCost,
+			input: []TopSessionEntry{
+				{Project: "hermes-cron", Machine: "local", GroupKey: "job-1:home-a", SessionName: "Digest · Oct 07 12:00", InputTokens: 10},
+				{Project: "hermes-cron", Machine: "local", GroupKey: "job-1:home-a", SessionName: "Digest · Oct 08 12:00", InputTokens: 20},
+				{Project: "hermes-cron", Machine: "local", GroupKey: "job-1:home-b", SessionName: "Backup · Oct 08 12:00", InputTokens: 5},
+			},
+			want: []TopSessionEntry{
+				{Project: "hermes-cron", Machine: "local", GroupKey: "job-1:home-a", GroupLabel: "Digest", DisplayName: "Digest", InputTokens: 30},
+				{Project: "hermes-cron", Machine: "local", GroupKey: "job-1:home-b", GroupLabel: "Backup", DisplayName: "Backup", InputTokens: 5},
+			},
+		},
+		{
+			name: "scoped unnamed jobs show their job ID", limit: 100, sort: TopSessionsSortCost,
+			input: []TopSessionEntry{
+				{GroupKey: "job-1:home-a"},
+				{GroupKey: "job-1:home-b"},
+			},
+			want: []TopSessionEntry{
+				{GroupKey: "job-1:home-a", DisplayName: "job-1"},
+				{GroupKey: "job-1:home-b", DisplayName: "job-1"},
+			},
+		},
+		{
+			name: "latest recorded label", limit: 100, sort: TopSessionsSortCost,
+			input: []TopSessionEntry{
+				{SessionID: "z", Project: "hermes-cron", GroupKey: "job-a", SessionName: "Earlier · Oct 08 12:00", StartedAt: "2026-10-08T13:00:00+02:00"},
+				{SessionID: "b", Project: "hermes-cron", GroupKey: "job-a", SessionName: "Tie winner · Oct 08 12:00", StartedAt: "2026-10-08T12:00:00Z"},
+				{SessionID: "c", Project: "hermes-cron", GroupKey: "job-a", StartedAt: "2026-10-09T12:00:00Z"},
+				{SessionID: "d", Project: "hermes-cron", GroupKey: "job-a", StartedAt: "2026-10-09T14:00:00+02:00"},
+				{SessionID: "a", Project: "hermes-cron", GroupKey: "job-a", SessionName: "Newer · Oct 08 12:00", StartedAt: "2026-10-08T12:00:00Z"},
+				{SessionID: "ordinary", DisplayName: "Ungrouped run", Project: "hermes-cron", TotalTokens: 15},
+			},
+			want: []TopSessionEntry{
+				{Project: "hermes-cron", GroupKey: "job-a", GroupLabel: "Tie winner", DisplayName: "Tie winner", StartedAt: "2026-10-09T14:00:00+02:00"},
+				{SessionID: "ordinary", DisplayName: "Ungrouped run", Project: "hermes-cron", TotalTokens: 15},
+			},
+		},
+		{
+			name: "newest unlabeled run keeps older label", limit: 100, sort: TopSessionsSortCost,
+			input: []TopSessionEntry{
+				{SessionID: "new", GroupKey: "job-a", StartedAt: "2026-10-09T12:00:00Z"},
+				{SessionID: "old", GroupKey: "job-a", SessionName: "Digest · Oct 08 12:00", StartedAt: "2026-10-08T12:00:00Z"},
+			},
+			want: []TopSessionEntry{
+				{GroupKey: "job-a", GroupLabel: "Digest", DisplayName: "Digest", StartedAt: "2026-10-09T12:00:00Z"},
+			},
+		},
+		{
+			name: "missing and invalid timestamps tie at zero", limit: 100, sort: TopSessionsSortCost,
+			input: []TopSessionEntry{
+				{SessionID: "z", GroupKey: "job-a"},
+				{SessionID: "a", GroupKey: "job-a", StartedAt: "invalid"},
+			},
+			want: []TopSessionEntry{
+				{GroupKey: "job-a", DisplayName: "job-a"},
+			},
+		},
+		{
+			name: "ranks ties by group", limit: 1, sort: TopSessionsSortTokens,
+			input: []TopSessionEntry{
+				{Project: "hermes-cron", GroupKey: "job-b", InputTokens: 10},
+				{Project: "hermes-cron", GroupKey: "job-a", InputTokens: 10},
+			},
+			want: []TopSessionEntry{
+				{Project: "hermes-cron", GroupKey: "job-a", DisplayName: "job-a", InputTokens: 10},
+				{InputTokens: 10},
+			},
+		},
+		{
+			name: "ranks matching jobs by machine on a tie", limit: 100, sort: TopSessionsSortCost,
+			input: []TopSessionEntry{
+				{Project: "hermes-cron", GroupKey: "job-a", Machine: "host-b"},
+				{Project: "hermes-cron", GroupKey: "job-a", Machine: "host-a"},
+			},
+			want: []TopSessionEntry{
+				{Project: "hermes-cron", GroupKey: "job-a", Machine: "host-a", DisplayName: "job-a"},
+				{Project: "hermes-cron", GroupKey: "job-a", Machine: "host-b", DisplayName: "job-a"},
+			},
+		},
+		{
+			name: "cost truncation", input: entries, limit: 1, sort: TopSessionsSortCost,
+			want: []TopSessionEntry{
+				{GroupKey: "job-a", DisplayName: "job-a", InputTokens: 10, OutputTokens: 2, CacheCreationTokens: 4, CacheReadTokens: 6, TotalTokens: 22, Cost: money.Money{Microdollars: 8_000_000}},
+				{InputTokens: 50, OutputTokens: 7, CacheCreationTokens: 9, CacheReadTokens: 11, TotalTokens: 77, Cost: money.Money{Microdollars: 3_000_000}},
+			},
+		},
+		{
+			name: "tokens truncation", input: entries, limit: 1, sort: TopSessionsSortTokens,
+			want: []TopSessionEntry{
+				{GroupKey: "job-b", DisplayName: "job-b", InputTokens: 30, OutputTokens: 5, CacheCreationTokens: 6, CacheReadTokens: 7, TotalTokens: 48, Cost: money.Money{Microdollars: 2_000_000}},
+				{InputTokens: 30, OutputTokens: 4, CacheCreationTokens: 7, CacheReadTokens: 10, TotalTokens: 51, Cost: money.Money{Microdollars: 9_000_000}},
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rows, err := GroupTopSessions(tc.input, tc.limit, tc.sort, UsageTokenTypesAll)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, rows)
+		})
+	}
+}
+
+func TestSortedUsageEventFingerprints(t *testing.T) {
+	record := func(inputTokens int, occurredAt string) string {
+		return fmt.Sprintf(
+			"false|0|7:session|5:model|0:|%d|0|0|0|0|false|0|0:|0:|%d:%s|0:;",
+			inputTokens, len(occurredAt), occurredAt,
+		)
+	}
+	dropZeroFraction := func(value string) string {
+		return strings.Replace(value, ".000Z", "Z", 1)
+	}
+	tests := []struct {
+		name       string
+		events     []UsageEvent
+		normalize  func(string) string
+		wantRaw    string
+		wantSorted string
+	}{
+		{
+			name: "normalizes the comparison timestamp",
+			events: []UsageEvent{
+				{InputTokens: 10, OccurredAt: "2026-07-01T12:00:00.123456789Z"},
+			},
+			normalize: func(string) string {
+				return "2026-07-01T12:00:00.123456Z"
+			},
+			wantRaw:    record(10, "2026-07-01T12:00:00.123456789Z"),
+			wantSorted: record(10, "2026-07-01T12:00:00.123456Z"),
+		},
+		{
+			name: "sorts normalized records",
+			events: []UsageEvent{
+				{InputTokens: 10, OccurredAt: "2026-07-01T12:00:00Z"},
+				{InputTokens: 20, OccurredAt: "2026-07-01T12:00:00.5Z"},
+				{InputTokens: 5, OccurredAt: "2026-07-01T12:00:00.000Z"},
+			},
+			normalize: dropZeroFraction,
+			wantRaw: record(5, "2026-07-01T12:00:00.000Z") +
+				record(20, "2026-07-01T12:00:00.5Z") +
+				record(10, "2026-07-01T12:00:00Z"),
+			wantSorted: record(10, "2026-07-01T12:00:00Z") +
+				record(20, "2026-07-01T12:00:00.5Z") +
+				record(5, "2026-07-01T12:00:00Z"),
+		},
+		{
+			name: "sorts records without a normalizer",
+			events: []UsageEvent{
+				{InputTokens: 9, OccurredAt: "2026-07-01T12:00:00.1Z"},
+				{InputTokens: 1, OccurredAt: "2026-07-01T12:00:00.2Z"},
+			},
+			wantRaw: record(9, "2026-07-01T12:00:00.1Z") +
+				record(1, "2026-07-01T12:00:00.2Z"),
+			wantSorted: record(1, "2026-07-01T12:00:00.2Z") +
+				record(9, "2026-07-01T12:00:00.1Z"),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			database := testDB(t)
+			ctx := t.Context()
+			const id = "hermes:usage"
+			insertSession(t, database, id, "project")
+			for i := range tt.events {
+				tt.events[i].SessionID = id
+				tt.events[i].Source = "session"
+				tt.events[i].Model = "model"
+			}
+			require.NoError(t, database.ReplaceSessionUsageEvents(ctx, id, tt.events))
+			ids := []string{id, "missing"}
+
+			sorted, err := database.SortedUsageEventFingerprints(
+				ctx, ids, tt.normalize,
+			)
+			require.NoError(t, err)
+			assert.Equal(t, map[string]string{
+				id: tt.wantSorted, "missing": "",
+			}, sorted)
+
+			raw, err := database.UsageEventFingerprints(t.Context(), ids)
+			require.NoError(t, err)
+			assert.Equal(t, map[string]string{
+				id: tt.wantRaw, "missing": "",
+			}, raw)
+		})
+	}
 }

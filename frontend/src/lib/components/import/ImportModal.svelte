@@ -1,12 +1,23 @@
 <script lang="ts">
- import type { ImporterImportStats as ImportStats } from "../../api/generated/index.js";
-  import { Button, Modal, Spinner } from "@kenn-io/kit-ui";
+  import { ImportService, type ChromeStatusOutputBody, type ImporterImportStats as ImportStats } from "../../api/generated/index.js";
+  import { Button, Card, Chip, CodeBlock, Modal, Notice, Spinner } from "@kenn-io/kit-ui";
+  import { LatestRead } from "../../utils/latest-read.js";
   import { m } from "../../i18n/index.js";
   import { untrack } from "svelte";
   import {
     importClaudeAI,
     importChatGPT,
+    connectClaudeAI,
+    relayHost,
   } from "../../api/client.js";
+  import {
+    browserSync,
+    browserSyncPlatforms,
+    type BrowserSyncPlatform,
+  } from "../../stores/browserSync.svelte.js";
+  import { getBrowserHost } from "../../api/browserHost.js";
+  import { sync as syncState } from "../../stores/sync.svelte.js";
+  import { ApiError, isRemoteConnection } from "../../api/runtime.js";
   import {
     FileCheckIcon,
     FileIcon,
@@ -27,26 +38,104 @@
     onimported,
   }: Props = $props();
 
-  type ImportResult = {
-    imported: number;
-    updated: number;
-    skipped: number;
-    errors: number;
-  };
-
   let fileInput: HTMLInputElement | undefined = $state();
   let selectedFile = $state<File | null>(null);
-  let provider: "claude-ai" | "chatgpt" =
-    $state("claude-ai");
+  let provider = $state<BrowserSyncPlatform>("claude-ai");
   let importing = $state(false);
   let dragOver = $state(false);
   let dragCount = $state(0);
-  let result = $state<ImportResult | null>(null);
+  let result = $state<ImportStats | null>(null);
   let error = $state<string | null>(null);
   let phase = $state<"importing" | "indexing">(
     "importing",
   );
   let progressStats = $state<ImportStats | null>(null);
+  const host = getBrowserHost();
+  // The desktop app relays Claude.ai only; other platforms use Chrome there too.
+  const activeHost = $derived(relayHost(provider, host));
+  const platform = $derived(browserSyncPlatforms[provider]);
+  let chromeRefused = $state(false);
+  const canSync = $derived(open && !isRemoteConnection() && !syncState.readOnly && !chromeRefused);
+  let chromeStatus = $state<ChromeStatusOutputBody | null>(null);
+  let signInError = $state<string | null>(null);
+  const chromeRead = new LatestRead();
+  // A file import blocks the dialog; a running Sync does not.
+  const busy = $derived(importing || browserSync.running);
+  const shownResult = $derived(result ?? browserSync.result);
+  const shownProgress = $derived(browserSync.running ? browserSync.progress : progressStats);
+  const chromeState = $derived(
+    browserSync.running ? "connected" :
+    browserSync.flag === "chrome_host_update_required" ? "extension-update" :
+    !activeHost && !chromeStatus ? "checking" :
+    !activeHost && !chromeStatus?.connected ? "disconnected" :
+    browserSync.flag === "browser_sync_auth_required" ? "signed-out" : "connected",
+  );
+  const syncDisabled = $derived(busy || ["checking", "disconnected"].includes(chromeState));
+
+  async function refreshChrome() {
+    if (!canSync || activeHost || browserSync.running || document.hidden) return;
+    const signal = chromeRead.begin();
+    try {
+      const status = await ImportService.getApiV1ImportClaudeAiChrome({ signal });
+      if (chromeRead.isCurrent(signal)) {
+        chromeStatus = status;
+      }
+    } catch (e) {
+      if (chromeRead.isCurrent(signal)) {
+        if (e instanceof ApiError && [403, 501].includes(e.status)) chromeRefused = true;
+      }
+    } finally {
+      chromeRead.finish(signal);
+    }
+  }
+
+  $effect(() => {
+    if (!canSync || activeHost || browserSync.running) return;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    function resume() {
+      if (timer !== undefined) clearInterval(timer);
+      chromeRead.cancel();
+      if (document.hidden) return;
+      void refreshChrome();
+      timer = setInterval(() => void refreshChrome(), 2000);
+    }
+    untrack(resume);
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("focus", resume);
+    return () => {
+      clearInterval(timer);
+      chromeRead.cancel();
+      document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("focus", resume);
+    };
+  });
+
+  $effect(() => {
+    if (open) return;
+    chromeStatus = null;
+    chromeRefused = false;
+    signInError = null;
+    // Closing hides a running Sync; its outcome waits for the next open.
+    untrack(() => {
+      if (!browserSync.running) browserSync.dismiss();
+    });
+  });
+
+  async function connect() {
+    signInError = null;
+    try {
+      if (activeHost) await connectClaudeAI(activeHost);
+      else window.open(platform.signInURL, "_blank", "noopener,noreferrer");
+    } catch (e) { signInError = e instanceof Error ? e.message : String(e); }
+  }
+
+  function sync() {
+    if (!canSync || busy) return;
+    error = null;
+    signInError = null;
+    result = null;
+    void browserSync.start(provider, activeHost, onimported);
+  }
 
   const fileSize = $derived(
     selectedFile
@@ -61,10 +150,10 @@
   );
 
   const totalProcessed = $derived(
-    result
-      ? result.imported +
-          result.updated +
-          result.skipped
+    shownResult
+      ? shownResult.imported +
+          shownResult.updated +
+          shownResult.skipped
       : 0,
   );
 
@@ -80,11 +169,15 @@
     error = null;
     untrack(() => {
       if (fileInput) fileInput.value = "";
+      // Provider pills are disabled while Sync runs, so any outcome here
+      // belongs to the previous provider.
+      if (!browserSync.running) browserSync.dismiss();
+      signInError = null;
     });
   });
 
   function selectProvider(p: typeof provider) {
-    if (importing) return;
+    if (busy) return;
     provider = p;
   }
 
@@ -98,7 +191,7 @@
   function handleDragEnter(e: DragEvent) {
     e.preventDefault();
     dragCount++;
-    if (!importing) dragOver = true;
+    if (!busy) dragOver = true;
   }
 
   function handleDragOver(e: DragEvent) {
@@ -118,7 +211,7 @@
     e.preventDefault();
     dragCount = 0;
     dragOver = false;
-    if (importing) return;
+    if (busy) return;
 
     const file = e.dataTransfer?.files[0];
     if (!file) return;
@@ -146,7 +239,7 @@
   }
 
   async function handleImport() {
-    if (importing || !selectedFile) return;
+    if (busy || !selectedFile) return;
     importing = true;
     error = null;
     result = null;
@@ -194,12 +287,14 @@
     selectedFile = null;
     result = null;
     error = null;
+    signInError = null;
+    browserSync.dismiss();
     if (fileInput) fileInput.value = "";
   }
 </script>
 
 {#snippet actions()}
-  {#if result}
+  {#if shownResult}
     <Button
       label={m.import_import_more()}
       tone="neutral"
@@ -214,7 +309,7 @@
     />
   {:else}
     <Button
-      label={m.import_cancel()}
+      label={browserSync.running ? m.import_close_aria() : m.import_cancel()}
       tone="neutral"
       surface="outline"
       disabled={importing}
@@ -224,7 +319,7 @@
       label={m.import_import()}
       tone="info"
       surface="solid"
-      disabled={!selectedFile || importing}
+      disabled={!selectedFile || busy}
       onclick={handleImport}
     />
   {/if}
@@ -241,7 +336,7 @@
     onclose={handleClose}
     footer={actions}
   >
-    {#if result}
+    {#if shownResult}
       <!-- ── Results ── -->
       <div class="result-view">
         <div class="result-check">
@@ -255,28 +350,28 @@
         <div class="result-stats">
           <div class="stat">
             <span class="stat-num new">
-              {result.imported}
+              {shownResult.imported}
             </span>
             <span class="stat-lbl">{m.import_new()}</span>
           </div>
           <div class="stat">
             <span class="stat-num updated">
-              {result.updated}
+              {shownResult.updated}
             </span>
             <span class="stat-lbl">{m.import_updated()}</span>
           </div>
-          {#if result.skipped > 0}
+          {#if shownResult.skipped > 0}
             <div class="stat">
               <span class="stat-num skipped">
-                {result.skipped}
+                {shownResult.skipped}
               </span>
               <span class="stat-lbl">{m.import_unchanged()}</span>
             </div>
           {/if}
-          {#if result.errors > 0}
+          {#if shownResult.errors > 0}
             <div class="stat">
               <span class="stat-num errors">
-                {result.errors}
+                {shownResult.errors}
               </span>
               <span class="stat-lbl">{m.import_errors()}</span>
             </div>
@@ -290,7 +385,7 @@
           class="provider-pill"
           class:selected={provider === "claude-ai"}
           onclick={() => selectProvider("claude-ai")}
-          disabled={importing}
+          disabled={busy}
         >
           <span class="pdot claude"></span>
           <span>Claude.ai</span>
@@ -299,42 +394,100 @@
           class="provider-pill"
           class:selected={provider === "chatgpt"}
           onclick={() => selectProvider("chatgpt")}
-          disabled={importing}
+          disabled={busy}
         >
           <span class="pdot chatgpt"></span>
           <span>ChatGPT</span>
         </button>
       </div>
 
-      <p class="hint">
-        {#if provider === "claude-ai"}
-          {m.import_hint_claude({ json: "conversations.json", zip: ".zip" })}
-        {:else}
-          {m.import_hint_chatgpt({ zip: ".zip" })}
-        {/if}
-      </p>
+      {#if canSync}
+        <Card class="chrome-card" level="inset" padding="sm" title={activeHost ? m.import_claude_desktop_title() : m.import_sync_chrome_title()}>
+          {#snippet actions()}
+            {#if chromeState === "signed-out"}
+              <Chip size="xs" tone="warning">{m.import_sync_status_signed_out()}</Chip>
+            {:else if chromeState === "extension-update"}
+              <Chip size="xs" tone="warning">{m.import_sync_status_update()}</Chip>
+            {:else if chromeState === "disconnected"}
+              <Chip size="xs" tone="muted">{m.import_sync_status_disconnected()}</Chip>
+            {:else if !activeHost && chromeState === "connected"}
+              <Chip size="xs" tone="success">{m.import_sync_status_connected()}</Chip>
+            {/if}
+            {#if browserSync.running}
+              <Button size="sm" label={m.import_sync_stop()} tone="neutral" surface="outline" onclick={() => browserSync.stop()} />
+            {:else}
+              {#if activeHost || chromeState === "signed-out"}
+                <Button size="sm" label={m.import_sync_connect()} ariaLabel={activeHost ? undefined : m.import_sync_signed_out({ site: platform.site })} tone={chromeState === "signed-out" ? "info" : "neutral"} surface={chromeState === "signed-out" ? "soft" : "outline"} disabled={busy} onclick={connect} />
+              {/if}
+              <Button size="sm" label={m.import_sync()} tone={chromeState === "signed-out" ? "neutral" : "info"} surface={chromeState === "signed-out" ? "outline" : "soft"} disabled={syncDisabled} onclick={sync} />
+            {/if}
+          {/snippet}
+          <div class="chrome-body">
+            {#if activeHost}
+              <p class="hint">{m.import_claude_desktop_note()}</p>
+            {:else if chromeState === "disconnected"}
+              <p class="hint">{m.import_sync_open_chrome()}</p>
+            {:else if chromeState === "connected"}
+              <p class="hint">{m.import_sync_tab_note({ site: platform.site })}</p>
+            {:else if chromeState === "signed-out"}
+              <p class="hint">{m.import_sync_signed_out({ site: platform.site })}</p>
+            {:else if chromeState === "extension-update"}
+              <p class="hint">{m.import_sync_update_app()}</p>
+            {/if}
+            {#if !activeHost && (chromeState === "extension-update" || chromeState === "disconnected")}
+              <CodeBlock code="agentsview source chrome setup" title={m.import_sync_terminal()} wrapToggle={false} copyLabel={m.import_sync_copy_command()} copiedLabel={m.common_copied()} />
+              <p class="hint">
+                {chromeState === "extension-update" ? m.import_sync_reload_extension({ url: "chrome://extensions" }) : m.import_sync_setup_load({ url: "chrome://extensions" })}
+              </p>
+            {/if}
+            {#if browserSync.error}
+              <Notice tone="error" toneLabel={m.import_sync_failed()} message={browserSync.error} actionLabel={m.shared_retry()} onaction={sync} />
+            {/if}
+            {#if signInError}
+              <Notice tone="error" toneLabel={m.import_sync_sign_in_failed()} message={signInError} />
+            {/if}
+            {#if !browserSync.running && browserSync.progress && (browserSync.error || browserSync.flag)}
+              {@const p = browserSync.progress}
+              <p class="hint">{m.import_processed({ count: p.imported + p.updated + p.skipped + p.errors })}</p>
+            {/if}
+          </div>
+        </Card>
+      {/if}
+
+      {#if !browserSync.running}
+        <p class="hint">
+          {#if provider === "claude-ai"}
+            {m.import_hint_claude({ json: "conversations.json", zip: ".zip" })}
+          {:else}
+            {m.import_hint_chatgpt({ zip: ".zip" })}
+          {/if}
+        </p>
+      {/if}
 
       <!-- ── Drop zone ── -->
-      {#if importing}
+      {#if busy}
         <div class="zone zone-importing">
           <Spinner />
-          {#if phase === "indexing"}
+          {#if !browserSync.running && phase === "indexing"}
             <span class="importing-label">
               {m.import_rebuilding_index()}
             </span>
-          {:else if progressStats}
+          {:else if shownProgress}
             {@const n =
-              progressStats.imported +
-              progressStats.updated +
-              progressStats.skipped +
-              progressStats.errors}
+              shownProgress.imported +
+              shownProgress.updated +
+              shownProgress.skipped +
+              shownProgress.errors}
             <span class="importing-label">
               {m.import_processing_progress({ count: n })}
             </span>
           {:else}
             <span class="importing-label">
-              {m.import_importing()}
+              {browserSync.running ? m.import_sync_syncing() : m.import_importing()}
             </span>
+          {/if}
+          {#if browserSync.running}
+            <span class="importing-label">{m.import_sync_background()}</span>
           {/if}
         </div>
       {:else if selectedFile}
@@ -409,6 +562,20 @@
 {/if}
 
 <style>
+  :global(.chrome-card) {
+    margin-bottom: 12px;
+  }
+
+  .chrome-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+  }
+
+  .chrome-body .hint {
+    margin-bottom: 0;
+  }
+
   /* ── Provider strip ── */
   .provider-strip {
     display: flex;

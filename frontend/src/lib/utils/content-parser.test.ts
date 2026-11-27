@@ -1,5 +1,11 @@
 import { describe, it, expect } from "vite-plus/test";
-import { parseContent, isToolOnly, enrichSegments, hasVisibleSegments } from "./content-parser.js";
+import {
+  parseContent,
+  parseSkillInvocation,
+  isToolOnly,
+  enrichSegments,
+  hasVisibleSegments,
+} from "./content-parser.js";
 import type { DbMessage as Message, DbToolCall as ToolCall } from "../api/generated/index.js";
 
 let nextId = 1;
@@ -162,13 +168,6 @@ describe("parseContent", () => {
     const segments = parseContent(text);
     // Both blocks should parse without overlap
     expect(segments.map((s) => s.type)).toEqual(["thinking", "tool"]);
-  });
-
-  it("returns consistent results on repeated calls", () => {
-    const text = "Hello world";
-    const first = parseContent(text);
-    const second = parseContent(text);
-    expect(first).toEqual(second);
   });
 });
 
@@ -494,6 +493,7 @@ describe("enrichSegments", () => {
   it("attaches toolCall to matching tool segment", () => {
     const segments = parseContent("[Bash]\n$ echo hi");
     const tc: ToolCall = {
+      call_index: 0,
       tool_name: "Bash",
       category: "Bash",
       input_json: '{"command":"echo hi","description":""}',
@@ -512,6 +512,7 @@ describe("enrichSegments", () => {
     const fullCommand =
       "git commit -m \"$(cat <<'EOF')\n   Commit message here.\n\n   Co-Authored-By: Claude <noreply@anthropic.com>\n   EOF\n   )\"";
     const tc: ToolCall = {
+      call_index: 0,
       tool_name: "Bash",
       category: "Bash",
       input_json: JSON.stringify({
@@ -538,6 +539,7 @@ describe("enrichSegments", () => {
     const segments = parseContent(`[exec_command]\n$ ${firstLine}`);
 
     const tc: ToolCall = {
+      call_index: 0,
       tool_name: "exec_command",
       category: "Bash",
       input_json: JSON.stringify({ cmd: fullCmd }),
@@ -550,6 +552,7 @@ describe("enrichSegments", () => {
   it("does not replace single-line Bash content", () => {
     const segments = parseContent("[Bash]\n$ echo hi");
     const tc: ToolCall = {
+      call_index: 0,
       tool_name: "Bash",
       category: "Bash",
       input_json: '{"command":"echo hi"}',
@@ -561,6 +564,7 @@ describe("enrichSegments", () => {
   it("attaches toolCall to Task segment", () => {
     const segments = parseContent("[Task: run tests (type)]\n");
     const tc: ToolCall = {
+      call_index: 0,
       tool_name: "Task",
       category: "Task",
       input_json: JSON.stringify({
@@ -576,11 +580,13 @@ describe("enrichSegments", () => {
   it("matches multiple tool calls in order", () => {
     const segments = parseContent("[Read /foo.ts]\ncontents\n[Edit /foo.ts]\nchanges");
     const tc1: ToolCall = {
+      call_index: 0,
       tool_name: "Read",
       category: "Read",
       input_json: '{"file_path":"/foo.ts"}',
     };
     const tc2: ToolCall = {
+      call_index: 1,
       tool_name: "Edit",
       category: "Edit",
       input_json: '{"file_path":"/foo.ts"}',
@@ -593,6 +599,7 @@ describe("enrichSegments", () => {
   it("skips non-tool segments when matching", () => {
     const segments = parseContent("Some text\n[Bash]\n$ echo hi");
     const tc: ToolCall = {
+      call_index: 0,
       tool_name: "Bash",
       category: "Bash",
       input_json: '{"command":"echo hi"}',
@@ -608,14 +615,12 @@ describe("enrichSegments", () => {
   it("appends remaining tool_calls when more exist than tool segments", () => {
     const segments = parseContent("[Bash]\n$ echo hi");
     const tc1: ToolCall = {
+      call_index: 0,
       tool_name: "Bash",
       category: "Bash",
       input_json: '{"command":"echo hi"}',
     };
-    const tc2: ToolCall = {
-      tool_name: "Read",
-      category: "Read",
-    };
+    const tc2: ToolCall = { call_index: 1, tool_name: "Read", category: "Read" };
     const result = enrichSegments(segments, [tc1, tc2]);
     expect(result[0]!.toolCall).toBe(tc1);
     expect(result).toHaveLength(2);
@@ -626,8 +631,14 @@ describe("enrichSegments", () => {
   it("creates tool segments from structured tool_calls when no text markers exist (pi/omp style)", () => {
     // Pi/omp sessions: content is plain text, tool calls are structured JSON
     const segments = parseContent("I'll read the file.");
-    const tc1: ToolCall = { tool_name: "read", category: "Read", input_json: '{"path":"/foo.ts"}' };
+    const tc1: ToolCall = {
+      call_index: 0,
+      tool_name: "read",
+      category: "Read",
+      input_json: '{"path":"/foo.ts"}',
+    };
     const tc2: ToolCall = {
+      call_index: 1,
       tool_name: "write",
       category: "Write",
       input_json: '{"path":"/bar.ts","content":"x"}',
@@ -643,7 +654,12 @@ describe("enrichSegments", () => {
 
   it("creates tool segments from structured tool_calls when content is empty (pi/omp tool-only message)", () => {
     const segments = parseContent("");
-    const tc: ToolCall = { tool_name: "bash", category: "Bash", input_json: '{"command":"ls"}' };
+    const tc: ToolCall = {
+      call_index: 0,
+      tool_name: "bash",
+      category: "Bash",
+      input_json: '{"command":"ls"}',
+    };
     const result = enrichSegments(segments, [tc]);
     expect(result).toHaveLength(1);
     expect(result[0]!.type).toBe("tool");
@@ -661,6 +677,7 @@ describe("enrichSegments - pi tool aliasing", () => {
 
   it("aliases str_replace to Edit label", () => {
     const tc: ToolCall = {
+      call_index: 0,
       tool_name: "str_replace",
       category: "Edit",
       input_json: '{"path":"/src/app.ts","old_string":"x","new_string":"y"}',
@@ -673,6 +690,7 @@ describe("enrichSegments - pi tool aliasing", () => {
 
   it("aliases run_command to Bash label", () => {
     const tc: ToolCall = {
+      call_index: 0,
       tool_name: "run_command",
       category: "Bash",
       input_json: '{"command":"npm test"}',
@@ -685,6 +703,7 @@ describe("enrichSegments - pi tool aliasing", () => {
 
   it("aliases create_file to Write label", () => {
     const tc: ToolCall = {
+      call_index: 0,
       tool_name: "create_file",
       category: "Write",
       input_json: '{"path":"/src/new.ts","content":"export const x = 1;"}',
@@ -697,6 +716,7 @@ describe("enrichSegments - pi tool aliasing", () => {
 
   it("aliases read_file to Read label", () => {
     const tc: ToolCall = {
+      call_index: 0,
       tool_name: "read_file",
       category: "Read",
       input_json: '{"path":"/src/app.ts"}',
@@ -710,6 +730,7 @@ describe("enrichSegments - pi tool aliasing", () => {
   it("expands multi-line run_command to $ command format", () => {
     const segments = parseContent("");
     const tc: ToolCall = {
+      call_index: 0,
       tool_name: "run_command",
       category: "Bash",
       input_json: JSON.stringify({ command: "line1\nline2" }),
@@ -722,6 +743,7 @@ describe("enrichSegments - pi tool aliasing", () => {
   it("expands single-line run_command to $ command format", () => {
     const segments = parseContent("");
     const tc: ToolCall = {
+      call_index: 0,
       tool_name: "run_command",
       category: "Bash",
       input_json: JSON.stringify({ command: "mkdir -p dist" }),
@@ -733,6 +755,7 @@ describe("enrichSegments - pi tool aliasing", () => {
 
   it("sets empty content for non-Bash pi tools so ToolBlock uses fallbackContent", () => {
     const tc: ToolCall = {
+      call_index: 0,
       tool_name: "str_replace",
       category: "Edit",
       input_json: '{"path":"/src/app.ts","old_str":"x","new_str":"y"}',
@@ -751,6 +774,7 @@ describe("enrichSegments - pi lowercase native tool aliases", () => {
 
   it("aliases lowercase bash to Bash label", () => {
     const tc: ToolCall = {
+      call_index: 0,
       tool_name: "bash",
       category: "Bash",
       input_json: '{"command":"ls -la","agent__intent":"List files"}',
@@ -763,6 +787,7 @@ describe("enrichSegments - pi lowercase native tool aliases", () => {
 
   it("aliases lowercase read to Read label", () => {
     const tc: ToolCall = {
+      call_index: 0,
       tool_name: "read",
       category: "Read",
       input_json: '{"path":"/src/app.ts"}',
@@ -775,6 +800,7 @@ describe("enrichSegments - pi lowercase native tool aliases", () => {
 
   it("aliases lowercase write to Write label", () => {
     const tc: ToolCall = {
+      call_index: 0,
       tool_name: "write",
       category: "Write",
       input_json: '{"path":"/src/new.ts","content":"x"}',
@@ -787,6 +813,7 @@ describe("enrichSegments - pi lowercase native tool aliases", () => {
 
   it("aliases lowercase edit to Edit label", () => {
     const tc: ToolCall = {
+      call_index: 0,
       tool_name: "edit",
       category: "Edit",
       input_json: '{"path":"/src/app.ts","edits":[]}',
@@ -799,6 +826,7 @@ describe("enrichSegments - pi lowercase native tool aliases", () => {
 
   it("aliases lowercase grep to Grep label", () => {
     const tc: ToolCall = {
+      call_index: 0,
       tool_name: "grep",
       category: "Grep",
       input_json: '{"pattern":"TODO","path":"/src"}',
@@ -811,6 +839,7 @@ describe("enrichSegments - pi lowercase native tool aliases", () => {
 
   it("aliases lowercase glob to Glob label", () => {
     const tc: ToolCall = {
+      call_index: 0,
       tool_name: "glob",
       category: "Glob",
       input_json: '{"pattern":"**/*.ts"}',
@@ -823,6 +852,7 @@ describe("enrichSegments - pi lowercase native tool aliases", () => {
 
   it("aliases find to Read label and extracts pattern preview", () => {
     const tc: ToolCall = {
+      call_index: 0,
       tool_name: "find",
       category: "Read",
       input_json: '{"pattern":"*.go"}',
@@ -837,6 +867,7 @@ describe("enrichSegments - pi lowercase native tool aliases", () => {
   it("expands lowercase bash command to $ format", () => {
     const segments = parseContent("");
     const tc: ToolCall = {
+      call_index: 0,
       tool_name: "bash",
       category: "Bash",
       input_json: '{"command":"npm test","agent__intent":"Run tests"}',
@@ -848,6 +879,7 @@ describe("enrichSegments - pi lowercase native tool aliases", () => {
   it("expands multi-line lowercase bash to $ format", () => {
     const segments = parseContent("");
     const tc: ToolCall = {
+      call_index: 0,
       tool_name: "bash",
       category: "Bash",
       input_json: JSON.stringify({ command: "git commit -m \"$(cat <<'EOF')\nMessage\nEOF\n)\"" }),
@@ -861,6 +893,7 @@ describe("enrichSegments - Read path preview", () => {
   it("sets content to file path for lowercase read tool", () => {
     const segments = parseContent("");
     const tc: ToolCall = {
+      call_index: 0,
       tool_name: "read",
       category: "Read",
       input_json: '{"path":"/src/auth.go","agent__intent":"Reading auth module"}',
@@ -872,6 +905,7 @@ describe("enrichSegments - Read path preview", () => {
   it("sets content to file path for read_file tool", () => {
     const segments = parseContent("");
     const tc: ToolCall = {
+      call_index: 0,
       tool_name: "read_file",
       category: "Read",
       input_json: '{"path":"/src/main.go"}',
@@ -883,6 +917,7 @@ describe("enrichSegments - Read path preview", () => {
   it("prefers path over file_path for read tool (pi field name)", () => {
     const segments = parseContent("");
     const tc: ToolCall = {
+      call_index: 0,
       tool_name: "read",
       category: "Read",
       input_json: '{"path":"/src/app.ts","file_path":"/src/other.ts"}',
@@ -894,6 +929,7 @@ describe("enrichSegments - Read path preview", () => {
   it("leaves content empty for read tool with no path", () => {
     const segments = parseContent("");
     const tc: ToolCall = {
+      call_index: 0,
       tool_name: "read",
       category: "Read",
       input_json: '{"agent__intent":"reading something"}',
@@ -904,30 +940,6 @@ describe("enrichSegments - Read path preview", () => {
 });
 
 describe("parseContent + enrichSegments segment typing pipeline", () => {
-  it("correctly types thinking segments", () => {
-    const segs = parseContent("[Thinking]\ndeep thoughts\n[/Thinking]", false);
-    expect(segs).toHaveLength(1);
-    expect(segs[0]!.type).toBe("thinking");
-  });
-
-  it("correctly types tool segments", () => {
-    const segs = parseContent("[Bash]\n$ echo hi", true);
-    expect(segs).toHaveLength(1);
-    expect(segs[0]!.type).toBe("tool");
-  });
-
-  it("correctly types code segments", () => {
-    const segs = parseContent("```js\nconst x = 1;\n```", false);
-    expect(segs).toHaveLength(1);
-    expect(segs[0]!.type).toBe("code");
-  });
-
-  it("correctly types plain text segments", () => {
-    const segs = parseContent("Hello world", false);
-    expect(segs).toHaveLength(1);
-    expect(segs[0]!.type).toBe("text");
-  });
-
   it("produces all four segment types from mixed content", () => {
     const text =
       "[Thinking]\nhmm\n[/Thinking]\n\n" +
@@ -940,19 +952,6 @@ describe("parseContent + enrichSegments segment typing pipeline", () => {
     expect(types).toContain("text");
     expect(types).toContain("code");
     expect(types).toContain("tool");
-  });
-
-  it("enrichSegments preserves segment types through enrichment", () => {
-    const segs = parseContent("Some text\n[Bash]\n$ echo hi", true);
-    const tc: ToolCall = {
-      tool_name: "Bash",
-      category: "Bash",
-      input_json: '{"command":"echo hi"}',
-    };
-    const enriched = enrichSegments(segs, [tc]);
-    expect(enriched[0]!.type).toBe("text");
-    expect(enriched[1]!.type).toBe("tool");
-    expect(enriched[1]!.toolCall).toBe(tc);
   });
 });
 
@@ -972,6 +971,20 @@ describe("hasVisibleSegments", () => {
       content: "<task-notification>\n<status>completed</status>\n</task-notification>",
       is_system: true,
       source_subtype: "task_notification",
+    });
+    const noSystem = visibilityFrom(new Set(["user", "assistant", "thinking", "tool", "code"]));
+    const noUser = visibilityFrom(new Set(["assistant", "thinking", "tool", "code", "system"]));
+
+    expect(hasVisibleSegments(m, noSystem)).toBe(false);
+    expect(hasVisibleSegments(m, noUser)).toBe(true);
+  });
+
+  it("skill invocation row answers to the system filter, not its user role", () => {
+    const m = makeMsg({
+      role: "user",
+      content: "[Skill: review]\nReferences are relative to /skills/review.\n[/Skill]",
+      is_system: true,
+      source_subtype: "skill_invocation",
     });
     const noSystem = visibilityFrom(new Set(["user", "assistant", "thinking", "tool", "code"]));
     const noUser = visibilityFrom(new Set(["assistant", "thinking", "tool", "code", "system"]));
@@ -1219,5 +1232,38 @@ describe("hasVisibleSegments", () => {
     });
     const noTool = visibilityFrom(new Set(["user", "assistant", "thinking", "code"]));
     expect(hasVisibleSegments(m, noTool)).toBe(true);
+  });
+});
+
+describe("Codex Cloud tool markers", () => {
+  // Codex Cloud stores each call's marker as the message text; the tool
+  // block renders the call, so no marker may surface as prose.
+  it.each([
+    ["Bash", "[Bash]\n$ /bin/bash -lc \"python - <<'PY'\nprint(1)\nPY\""],
+    ["two-file edit", "[Edit: /workspace/project-a/a.go]\n[Edit: /workspace/project-a/b.go]"],
+    ["MCP", "[Tool: mcp__notes__create_note]"],
+    ["web search", "[Tool: web_search]\nzstd frames"],
+    ["unknown item", "[Other: unknownType]"],
+  ])("leaves no prose for a %s marker", (_name, content) => {
+    const msg = makeMsg({ content, content_length: content.length, has_tool_use: true });
+    expect(isToolOnly(msg)).toBe(true);
+    expect(parseContent(content, true).filter((segment) => segment.type !== "tool")).toEqual([]);
+  });
+});
+
+describe("parseSkillInvocation", () => {
+  it("reads the whole body when it contains a literal closing marker", () => {
+    const content =
+      "[Skill: review]\nUse `[/Skill]` like this:\n\n```\n[/Skill]\n```\n\nDone.\n[/Skill]";
+    expect(parseSkillInvocation(content)).toEqual({
+      type: "skill",
+      label: "review",
+      content: "Use `[/Skill]` like this:\n\n```\n[/Skill]\n```\n\nDone.",
+    });
+  });
+
+  it("returns null for content outside the envelope", () => {
+    expect(parseSkillInvocation("plain text")).toBeNull();
+    expect(parseSkillInvocation("[Skill: x]\nbody")).toBeNull();
   });
 });

@@ -33,6 +33,7 @@
   "app_auth_placeholder": "Collez le token d'authentification",
   "app_auth_authenticate": "S'authentifier",
   "app_auth_disconnect_reset": "Déconnecter et réinitialiser",
+  "session_delete_failed": "Impossible de déplacer vers la corbeille : {reason}",
   "app_undo_session_deleted": "Session supprimée",
   "app_undo_undo": "Annuler",
   "nav_toggle_sidebar": "Afficher/masquer la barre latérale",
@@ -47,45 +48,42 @@
   "nav_activity": "Activité",
   "nav_more_navigation": "Plus de navigation",
   "nav_more": "Plus",
-  "nav_trends": "Tendances",
   "nav_recall": "Rappel",
   "nav_pinned": "Épinglés",
   "nav_quality": "Qualité",
   "nav_trash": "Corbeille",
   "nav_search_sessions": "Rechercher des sessions...",
   "nav_search_sessions_shortcut": "Rechercher des sessions ({shortcut})",
-  "header_transcript_normal_title": "Transcription normale — afficher tous les messages",
-  "header_transcript_normal_label": "Mode transcription normale",
-  "header_transcript_normal": "Normale",
-  "header_transcript_focused_title": "Transcription ciblée — uniquement les prompts et les réponses finales",
-  "header_transcript_focused_label": "Mode transcription ciblée",
-  "header_transcript_focused": "Ciblée",
-  "header_transcript_filter_title": "Filtrer les types de blocs",
-  "header_transcript_filter_label": "Filtrer les types de blocs",
   "header_transcript_visibility": "Visibilité des blocs",
   "header_transcript_show_all": "Tout afficher",
+  "header_view_trigger": "Vue : {layout}",
+  "header_view_trigger_focused": "Vue : {layout} · Requêtes et réponses",
+  "header_view_trigger_label": "Vue de la transcription : {layout}",
+  "header_view_trigger_label_focused": "Vue de la transcription : {layout}, requêtes et réponses",
+  "header_view_menu_label": "Vue de la transcription",
+  "header_view_layout_heading": "Mise en page",
+  "header_view_layout_default_description": "Messages développés",
+  "header_view_layout_compact_description": "Le même contenu, plus resserré",
+  "header_view_layout_stream_description": "Conversation sans libellés d'interlocuteur",
+  "header_view_layout_skim_description": "Une ligne par message et par appel d'outil",
+  "header_view_mode_heading": "Contenu",
+  "header_view_mode_normal": "Tous les messages et appels d'outils",
+  "header_view_mode_focused": "Seulement vos requêtes et les réponses finales",
   "header_transcript_blocks_user": "Messages utilisateur",
   "header_transcript_blocks_assistant": "Texte de l'assistant",
   "header_transcript_blocks_thinking": "Blocs de réflexion",
   "header_transcript_blocks_tool": "Appels d'outil",
   "header_transcript_blocks_code": "Blocs de code",
   "header_transcript_blocks_system": "Limites système",
+  "header_transcript_blocks_hook": "Hooks",
   "header_actions_follow_latest": "Suivre les derniers messages",
   "header_actions_toggle_sort": "Inverser l'ordre de tri (o)",
-  "header_actions_cycle_layout": "Changer de disposition : {layout} (l)",
-  "header_actions_cycle_layout_label": "Changer la disposition des messages",
-  "header_actions_export_options": "Options d'export de la session",
-  "header_actions_export_session": "Exporter la session",
   "header_actions_download_html": "Télécharger l'export HTML",
-  "header_actions_copied_markdown_link": "Lien markdown copié",
   "header_actions_copy_markdown_link": "Copier le lien d'export markdown",
   "header_actions_copy_source_path": "Copier le chemin du fichier source",
-  "header_actions_publish_title": "Publier sur Gist (p)",
-  "header_actions_publish_label": "Publier sur Gist",
   "header_actions_publish_public": "Publier un Gist public",
   "header_actions_publish_secret": "Publier un Gist secret",
   "header_actions_more_actions": "Plus d'actions",
-  "header_actions_layout": "Disposition : {layout}",
   "header_actions_refresh_data": "Actualiser les données",
   "header_actions_refresh_data_shortcut": "Actualiser les données (r)",
   "header_actions_sync_sessions": "Synchroniser les sessions",
@@ -93,12 +91,20 @@
   "header_actions_refresh": "Actualiser",
   "header_actions_sync": "Synchroniser",
   "header_actions_import_unavailable": "Import indisponible en mode lecture seule",
+  "header_actions_import_archive_only": "Import indisponible en mode archive seule",
   "header_actions_import_conversations": "Importer des conversations",
   "header_actions_import": "Importer",
+  "header_actions_import_syncing": "La synchronisation {service} est en cours. Ouvrez Importer pour suivre la progression ou l'arrêter.",
   "header_actions_toggle_theme": "Changer de thème",
   "header_actions_settings": "Paramètres",
   "header_actions_keyboard_shortcuts": "Raccourcis clavier",
   "header_actions_keyboard_shortcuts_shortcut": "Raccourcis clavier (?)",
+  "status_bar_archive_stale": "Les résultats des archives peuvent être obsolètes.",
+  "status_bar_upgrade_pending": "Certains résultats de session peuvent être obsolètes après une mise à jour de l’analyseur.",
+  "status_bar_writes_paused": "Les modifications de l’archive sont en pause.",
+  "status_bar_archive_rebuilding": "Les résultats des archives peuvent être obsolètes. Les modifications sont suspendues jusqu'à la fin de la reconstruction.",
+  "status_bar_archive_stale_rebuild": "Les résultats des archives peuvent être obsolètes. Cliquez pour reconstruire.",
+  "status_bar_sync_failed": "Échec de la synchronisation",
   "status_bar_sessions": [
     {
       "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
@@ -134,10 +140,11 @@
   "status_bar_remote_unreachable_title": "Impossible de joindre le serveur distant. Ouvrez les paramètres pour vérifier l'URL, le token, ou vous déconnecter.",
   "status_bar_remote_unreachable": "serveur distant injoignable",
   "status_bar_sync_not_ready": "synchronisation non prête",
+  "status_bar_status_unavailable": "statut indisponible",
   "status_bar_zoom_out": "Zoom arrière ({shortcut} -)",
   "status_bar_reset_zoom": "Réinitialiser le zoom ({shortcut} 0)",
   "status_bar_zoom_in": "Zoom avant ({shortcut} +)",
-  "status_bar_update_available_title": "Une nouvelle version est disponible : {version}",
+  "status_bar_update_available_title": "Une nouvelle version est disponible\u202f: {version}",
   "status_bar_update_available": "mise à jour disponible",
   "status_bar_version_mismatch_title": "Les versions du frontend et du backend diffèrent. Cliquez pour recharger.",
   "status_bar_version_mismatch": "versions incompatibles — recharger",
@@ -145,8 +152,9 @@
   "status_bar_syncing_percent": "Synchronisation {percent}% ({done}/{total})",
   "status_bar_syncing": "Synchronisation...",
   "status_bar_synced_ago": "synchronisé {time}",
-  "status_bar_build": "Build : {commit}",
+  "status_bar_build": "Build\u202f: {commit}",
   "command_palette_placeholder": "Rechercher dans les sessions et les messages...",
+  "command_palette_clear_search": "Effacer la recherche",
   "command_palette_search_mode_label": "Mode de recherche",
   "command_palette_mode_fulltext": "Texte intégral",
   "command_palette_mode_semantic": "Sémantique",
@@ -154,8 +162,10 @@
   "command_palette_search_error": "Recherche indisponible",
   "command_palette_search_failed": "La recherche a échoué. Veuillez réessayer.",
   "command_palette_semantic_setup_title": "La recherche sémantique n'est pas configurée",
-  "command_palette_semantic_setup_config_step": "1. Ajoutez une section [vector] à config.toml, en adaptant le modèle et l'endpoint à votre serveur d'embeddings (tout endpoint compatible OpenAI convient, p. ex. Ollama) :",
-  "command_palette_semantic_setup_build_step": "2. Redémarrez le démon, puis construisez l'index :",
+  "command_palette_semantic_setup_config_step": "1. Ajoutez ceci à config.toml :",
+  "command_palette_semantic_setup_local": "Vous utilisez déjà Nomic avec Ollama ? Suivez la configuration complète pour conserver votre index en passant au serveur local partagé.",
+  "command_palette_semantic_setup_local_link": "Paramètres du serveur",
+  "command_palette_semantic_setup_build_step": "2. Redémarrez le démon, puis créez l'index. La CLI demande votre accord avant le premier téléchargement :",
   "command_palette_semantic_copy_config": "Copier l'extrait de configuration",
   "command_palette_semantic_copy_command": "Copier la commande",
   "command_palette_semantic_copied": "Copié !",
@@ -164,9 +174,6 @@
   "command_palette_semantic_ready_intro": "La recherche sémantique est configurée, mais l'index d'embeddings n'a pas encore été construit pour cette archive.",
   "command_palette_semantic_build_button": "Construire les embeddings",
   "command_palette_semantic_build_hint": "La construction s'exécute en arrière-plan sur le serveur ; cette recherche sera relancée une fois terminée.",
-  "command_palette_semantic_building_title": "Construction de l'index d'embeddings...",
-  "command_palette_semantic_building_scanning": "Analyse de l'archive...",
-  "command_palette_semantic_building_progress": "{percentLabel} intégré",
   "command_palette_semantic_failed_title": "Échec de la construction des embeddings",
   "command_palette_search_timeout_title": "La recherche a pris trop de temps",
   "command_palette_search_timeout_detail": "Réessayez. La première recherche sémantique ou hybride peut être plus lente, le temps que le modèle d'embedding démarre.",
@@ -178,7 +185,6 @@
   "command_palette_recent_sessions": "Sessions récentes",
   "session_breadcrumb_back_to_sessions": "Retour aux sessions",
   "session_breadcrumb_sessions": "Sessions",
-  "session_breadcrumb_session_health": "Santé de la session",
   "session_breadcrumb_resume_session_in_terminal": "Reprendre la session dans le terminal",
   "session_breadcrumb_session_actions": "Actions de la session",
   "session_breadcrumb_resume_session": "Reprendre la session",
@@ -189,7 +195,7 @@
   "session_breadcrumb_copy_directory_path": "Copier le chemin du répertoire",
   "session_breadcrumb_open_in": "Ouvrir dans",
   "session_breadcrumb_copy_session_id": "Copier l'ID de la session",
-  "session_breadcrumb_copy_session_id_value": "Copier l'ID de la session : {id}",
+  "session_breadcrumb_copy_session_id_value": "Copier l'ID de la session\u202f: {id}",
   "session_breadcrumb_copied": "Copié !",
   "session_breadcrumb_estimated_session_cost": "Coût estimé de la session",
   "session_breadcrumb_total_cost": "Total",
@@ -236,21 +242,21 @@
   "session_breadcrumb_summary_mode_tooltip": "Les résultats d'outil, la réflexion et les diffs sont absents de cette transcription. La fidélité complète nécessite le sidecar agy-reader — installez-le, ou s'il est déjà installé, laissez-le rattraper son retard. Cliquez pour savoir comment.",
   "session_breadcrumb_malformed_lines": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "{count} ligne mal formée",
-        "countPlural=other": "{count} lignes mal formées"
+        "countPlural=one": "{countLabel} ligne mal formée",
+        "countPlural=other": "{countLabel} lignes mal formées"
       }
     }
   ],
   "session_breadcrumb_malformed_lines_tooltip": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "{count} ligne du fichier source n'a pas pu être analysée",
-        "countPlural=other": "{count} lignes du fichier source n'ont pas pu être analysées"
+        "countPlural=one": "{countLabel} ligne du fichier source n'a pas pu être analysée",
+        "countPlural=other": "{countLabel} lignes du fichier source n'ont pas pu être analysées"
       }
     }
   ],
@@ -359,7 +365,7 @@
   "shared_failed_to_load": "Échec du chargement",
   "subagent_inline_loading": "Chargement...",
   "subagent_inline_no_messages": "Aucun message",
-  "skill_block_label": "Skill : {name}",
+  "skill_block_label": "Skill\u202f: {name}",
   "tool_block_copy_input": "Copier l'entrée",
   "tool_block_copied_input": "Entrée copiée",
   "tool_block_copy_output": "Copier la sortie",
@@ -369,9 +375,9 @@
   "tool_block_formatted": "Formaté",
   "tool_block_output_mode": "Format de sortie",
   "tool_block_history": "historique",
-  "tool_block_status_label": "état :",
-  "tool_block_source_label": "source :",
-  "tool_block_agent_label": "agent :",
+  "tool_block_status_label": "état\u202f:",
+  "tool_block_source_label": "source\u202f:",
+  "tool_block_agent_label": "agent\u202f:",
   "tool_block_show_less": "afficher moins",
   "tool_block_show_all_lines": [
     {
@@ -383,9 +389,23 @@
       }
     }
   ],
+  "tool_block_image_alt": "Image issue de la sortie de l'outil",
+  "tool_block_image_open": "Afficher l'image en taille réelle",
+  "tool_block_image_close": "Fermer l'image en taille réelle",
   "thinking_block_label": "Réflexion",
   "compact_boundary_title": "Fenêtre de contexte compactée à ce stade",
   "compact_boundary_label": "Contexte compacté",
+  "transcript_empty_messages": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} message vide",
+        "countPlural=other": "{count} messages vides"
+      }
+    }
+  ],
+  "transcript_empty_messages_title": "Ces messages ne contiennent ni texte, ni réflexion, ni appel d’outil",
   "compact_boundary_show_full_summary": "Afficher le résumé complet",
   "sidebar_session_count": [
     {
@@ -404,7 +424,7 @@
   "sidebar_clear_selection": "Effacer la sélection",
   "sidebar_batch_clear": "Effacer",
   "sidebar_batch_all": "Tout",
-  "sidebar_selected_count": "Sélection : {countLabel}",
+  "sidebar_selected_count": "Sélection\u202f: {countLabel}",
   "sidebar_move_selected_to_trash": "Déplacer les sessions sélectionnées vers la corbeille",
   "sidebar_deleting": "Suppression...",
   "sidebar_delete": "Supprimer",
@@ -440,10 +460,18 @@
   "sidebar_filters_no_match": "Aucun résultat",
   "sidebar_filters_no_agents": "Aucun agent",
   "sidebar_filters_machine": "Machine",
+  "sidebar_filters_machine_loading": "Chargement des machines...",
+  "sidebar_filters_machine_update_failed": "Impossible de mettre à jour le filtre des machines. Réessayez.",
   "sidebar_filters_search_machines": "Rechercher des machines...",
   "sidebar_filters_no_machines": "Aucune machine",
   "sidebar_filters_min_prompts": "Prompts min.",
   "sidebar_filters_clear_filters": "Effacer les filtres",
+  "sidebar_filters_labels": "Libellés",
+  "sidebar_filters_label_input": "Filtrer par libellé",
+  "sidebar_filters_label_placeholder": "Ajouter un libellé, p. ex. ticket=example",
+  "sidebar_filters_pull_request": "Pull request",
+  "sidebar_filters_pull_request_input": "Filtrer par pull request",
+  "sidebar_filters_pull_request_placeholder": "owner/repo#123",
   "sidebar_row_expand": "Déplier",
   "sidebar_row_collapse": "Replier",
   "sidebar_row_select_session": "Sélectionner la session",
@@ -451,6 +479,17 @@
   "sidebar_row_star_session": "Ajouter la session aux favoris",
   "sidebar_row_unstar_session": "Retirer la session des favoris",
   "sidebar_row_rename": "Renommer",
+  "sidebar_row_user_message_count": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} message de l'utilisateur",
+        "countPlural=other": "{countLabel} messages de l'utilisateur",
+        "countPlural=many": "{countLabel} messages de l'utilisateur"
+      }
+    }
+  ],
   "sidebar_row_open_in_new_tab": "Ouvrir dans un nouvel onglet",
   "sidebar_row_delete": "Supprimer",
   "sidebar_row_change_project": "Changer de projet…",
@@ -458,7 +497,7 @@
   "shared_project_filter_placeholder": "Filtrer les projets...",
   "shared_select_project": "Sélectionner un projet",
   "shared_no_matching_projects": "Aucun projet correspondant",
-  "shared_active_filters_label": "Filtres :",
+  "shared_active_filters_label": "Filtres\u202f:",
   "shared_active_filters_clear_project": "Effacer le filtre de projet",
   "shared_active_filters_remove_machine": "Retirer le filtre {machine}",
   "shared_active_filters_remove_agent": "Retirer le filtre {agent}",
@@ -474,6 +513,8 @@
   "shared_active_filters_clear_automated": "Effacer le filtre des sessions automatisées",
   "shared_active_filters_automated_included": "Automatisées incluses",
   "shared_active_filters_remove_model": "Retirer le filtre de modèle {model}",
+  "shared_active_filters_remove_label": "Retirer le filtre de libellé {label}",
+  "shared_active_filters_clear_pull_request": "Effacer le filtre de pull request",
   "shared_active_filters_clear_all": "Effacer tous les filtres",
   "shared_active_filters_clear_all_label": "Tout effacer",
   "shared_range_select_date_range": "Sélectionner une plage de dates",
@@ -531,6 +572,9 @@
   "shared_refresh_step_skills": "Compétences",
   "shared_refresh_step_top_sessions": "Sessions principales",
   "shared_refresh_step_context_summary": "Résumé de la période",
+  "shared_refresh_step_attribution_summary": "Répartition des coûts",
+  "shared_refresh_step_reference_summary": "Répartition des coûts de la période",
+  "shared_refresh_step_zoom": "Groupes du projet",
   "shared_refresh_step_signals": "Signaux",
   "shared_refresh_step_comparison": "Comparaison",
   "shared_refresh_step_pairwise": "Comparaison par paires",
@@ -561,6 +605,7 @@
   "analytics_export_csv": "Exporter en CSV",
   "analytics_activity_by_day_hour": "Activité par jour et par heure",
   "analytics_summary_sessions": "Sessions",
+  "analytics_summary_sessions_scope": "{range} · sous-agents inclus",
   "analytics_summary_messages": "Messages",
   "analytics_summary_projects": "Projets",
   "analytics_summary_active_days": "Jours actifs",
@@ -572,7 +617,7 @@
   "analytics_status_unclean": "Interrompue",
   "analytics_filters_clear_date": "Effacer le filtre de date",
   "analytics_filters_remove_status": "Retirer {status} du filtre d'état",
-  "analytics_filters_status": "État : {status}",
+  "analytics_filters_status": "État\u202f: {status}",
   "analytics_filters_only_automated": "Automatisées uniquement",
   "analytics_filters_clear_time": "Effacer le filtre horaire",
   "analytics_agent_comparison_title": "Comparaison des agents",
@@ -651,8 +696,8 @@
   ],
   "analytics_total_count": "{countLabel} au total",
   "analytics_projects_empty": "Aucune donnée de projet",
-  "analytics_activity_timeline_tooltip_value": "{label} : {value} {metric}",
-  "analytics_activity_timeline_tooltip_messages": "utilisateur : {user} / assistant : {assistant} / autre : {other}",
+  "analytics_activity_timeline_tooltip_value": "{label}\u202f: {value} {metric}",
+  "analytics_activity_timeline_tooltip_messages": "utilisateur\u202f: {user} / assistant\u202f: {assistant} / autre\u202f: {other}",
   "analytics_activity_timeline_mode_absolute": "Absolu",
   "analytics_activity_timeline_mode_percent": "Pourcentage",
   "analytics_metric_messages": "Messages",
@@ -704,7 +749,7 @@
   "analytics_velocity_no_breakdown": "Aucune donnée de répartition",
   "analytics_grade_distribution_title": "Répartition des notes",
   "analytics_outcome_distribution_title": "Répartition des issues",
-  "analytics_outcome_count": "{outcome} : {count}",
+  "analytics_outcome_count": "{outcome}\u202f: {count}",
   "analytics_health_trend_title": "Tendance de santé",
   "analytics_health_trend_no_scored_sessions": "aucune session notée",
   "analytics_health_trend_caption": "Score de santé moyen par jour · couleur de la barre = note",
@@ -733,8 +778,8 @@
       ],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "{skill} : {countLabel} appel ({pct} %)",
-        "countPlural=other": "{skill} : {countLabel} appels ({pct} %)"
+        "countPlural=one": "{skill}\u202f: {countLabel} appel ({pct} %)",
+        "countPlural=other": "{skill}\u202f: {countLabel} appels ({pct} %)"
       }
     }
   ],
@@ -757,9 +802,13 @@
       }
     }
   ],
-  "analytics_top_skills_agent_breakdown": "Répartition par agent",
   "analytics_top_skills_agents": "Agents",
-  "analytics_top_skills_projects": "Projets : {projects}",
+  "analytics_top_skills_col_skill": "Skill",
+  "analytics_top_skills_col_share": "Part",
+  "analytics_top_skills_col_calls": "Appels",
+  "analytics_top_skills_col_sessions": "Sessions",
+  "analytics_top_skills_col_last_used": "Dernière utilisation",
+  "analytics_top_skills_projects_label": "Projets",
   "analytics_top_skills_empty": "Aucune donnée d'utilisation des skills",
   "analytics_skill_trend_title": "Utilisation des skills dans le temps",
   "analytics_skill_trend_other": "Autre",
@@ -774,9 +823,9 @@
   "usage_mode_cost": "Coût",
   "usage_mode_tokens": "Tokens",
   "usage_token_types_label": "Types de tokens",
-  "usage_token_types_all": "Types de tokens : Tous",
-  "usage_token_types_single": "Types de tokens : {tokenType}",
-  "usage_token_types_multiple": "Types de tokens : {countLabel} sélectionnés",
+  "usage_token_types_all": "Types de tokens\u202f: Tous",
+  "usage_token_types_single": "Types de tokens\u202f: {tokenType}",
+  "usage_token_types_multiple": "Types de tokens\u202f: {countLabel} sélectionnés",
   "usage_token_type_input": "Entrée",
   "usage_token_type_cache_write": "Écritures de cache",
   "usage_token_type_cache_read": "Lecture en cache",
@@ -798,10 +847,10 @@
   "usage_summary_vs_prior": "{value} vs précédent",
   "usage_summary_cached_tokens": "{value} en cache",
   "usage_summary_avg_day": "moy./jour",
-  "usage_filter_all": "{label} : tout",
-  "usage_filter_selected": "{label} : {countLabel} sélectionné(s)",
-  "usage_filter_none": "{label} : aucun",
-  "usage_filter_hidden": "{label} : {countLabel} masqué(s)",
+  "usage_filter_all": "{label}\u202f: tout",
+  "usage_filter_selected": "{label}\u202f: {countLabel} sélectionné(s)",
+  "usage_filter_none": "{label}\u202f: aucun",
+  "usage_filter_hidden": "{label}\u202f: {countLabel} masqué(s)",
   "usage_filter_search": "Rechercher...",
   "usage_filter_select_all": "Tout sélectionner",
   "usage_filter_deselect_all": "Tout désélectionner",
@@ -810,8 +859,8 @@
       "declarations": ["input label", "input count", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "Tout : {label}",
-        "countPlural=other": "Tout : {label}"
+        "countPlural=one": "Tout\u202f: {label}",
+        "countPlural=other": "Tout\u202f: {label}"
       }
     }
   ],
@@ -821,14 +870,15 @@
   "usage_tokens_attribution_title": "Répartition des tokens",
   "usage_attribution_treemap": "Treemap",
   "usage_attribution_list": "Liste",
+  "usage_tile_scale_title": "Échelle de taille des tuiles",
+  "usage_tile_scale_linear": "Linéaire",
+  "usage_tile_scale_sqrt": "Racine",
+  "usage_tile_scale_log": "Log",
   "usage_chart_style": "Style du graphique",
   "usage_chart_style_smooth": "Lissé",
   "usage_chart_style_lines": "Lignes",
   "usage_chart_style_bars": "Barres",
-  "usage_chart_day_label": "{date} : {value}",
-  "usage_click_to_hide_hint": "Cliquez pour masquer dans le graphique",
-  "usage_click_to_hide": "Cliquez pour masquer {label}",
-  "usage_hide_from_chart": "Masquer {label} du graphique",
+  "usage_chart_day_label": "{date}\u202f: {value}",
   "usage_cache_efficiency_title": "Efficacité du cache",
   "usage_cache_reads": "Lectures de cache",
   "usage_cache_writes": "Écritures de cache",
@@ -850,12 +900,11 @@
   "settings_search_empty": "Aucun paramètre correspondant",
   "settings_search_clear": "Effacer la recherche",
   "settings_search_result": "Affichage de {category}",
-  "settings_search_keywords_appearance": "thème contraste disposition texte police blocs theme contrast layout text font blocks zoom",
+  "settings_search_keywords_appearance": "thème contraste disposition texte police blocs theme contrast layout text font blocks zoom couleur daltonisme color largeur width",
   "settings_search_keywords_language": "langue paramètres régionaux traduction language locale translation",
   "settings_search_keywords_date_ranges": "date plage pages liées date range linked pages",
   "settings_search_keywords_terminal": "terminal reprise lancement exécutable arguments presse-papiers terminal resume launch binary clipboard",
   "settings_search_keywords_agent_directories": "agent dossiers chemins analyse sessions agent directories paths scan",
-  "settings_search_keywords_worktree_mappings": "arbres de travail associations projets chemins dispositions worktree mappings projects paths layouts",
   "settings_search_keywords_embeddings": "plongements recherche sémantique vecteurs index générations embeddings semantic search vectors generations",
   "settings_search_keywords_github": "GitHub Gist jeton publication intégration token publish",
   "settings_search_keywords_remote_access": "distant serveur connexion authentification jeton réseau remote server connection auth token network",
@@ -864,7 +913,7 @@
   "settings_load_failed": "Impossible de charger les paramètres",
   "settings_save_failed": "Impossible d’enregistrer les paramètres",
   "settings_date_ranges_title": "Plages de dates",
-  "settings_date_ranges_description": "Partager la sélection de dates entre Sessions, Consommation, Activité, Tendances et Qualité.",
+  "settings_date_ranges_description": "Partager la sélection de dates entre Sessions, Consommation, Activité et Qualité.",
   "settings_date_ranges_link": "Lier les plages de dates entre les pages",
   "settings_resync_title_unavailable": "Resynchronisation complète indisponible en mode lecture seule",
   "settings_resync_unavailable_hint": "Indisponible lorsqu'on est connecté à un backend en lecture seule",
@@ -1057,7 +1106,7 @@
   "data_no_matches": "Aucun projet ne correspond au filtre",
   "data_unknown_project_key": "Le projet lié est introuvable dans l'archive. Affichage de tous les projets.",
   "data_project_unclassified": "Non classé",
-  "data_reclassify_original": "Projet actuel : {project}",
+  "data_reclassify_original": "Projet actuel\u202f: {project}",
   "data_reclassify_candidates_loading": "Recherche des dossiers de session…",
   "data_reclassify_candidates_failed": "Impossible de trouver les dossiers de session",
   "data_reclassify_no_candidates": "Aucun dossier de session trouvé pour ce projet.",
@@ -1225,12 +1274,31 @@
   "recent_edits_title": "Modifications récentes",
   "recent_edits_empty": "Aucune modification de fichier pour l'instant.",
   "recent_edits_loading": "Chargement des modifications récentes...",
-  "recent_edits_count": "{count} modifications",
+  "recent_edits_count": [
+    {
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural",
+        "local countNumber = count: number"
+      ],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countNumber} modification",
+        "countPlural=other": "{countNumber} modifications",
+        "countPlural=many": "{countNumber} modifications"
+      }
+    }
+  ],
   "recent_edits_truncated": "affichage des {shown} plus récentes sur {total}",
   "recent_edits_load_more": "Charger plus",
-  "recent_edits_refresh": "Actualiser",
+  "recent_edits_refresh": "Recharger la liste",
   "recent_edits_search_placeholder": "Filtrer par chemin de fichier",
   "recent_edits_clear_search": "Effacer la recherche par chemin de fichier",
+  "recent_edits_col_project": "Projet",
+  "recent_edits_col_file": "Fichier",
+  "recent_edits_col_edits": "Modifications",
+  "recent_edits_col_last_edit": "Dernière modification",
+  "recent_edits_resize_column": "Redimensionner la colonne {column}",
   "activity_insight_waiting_server": "En attente de la version du serveur",
   "activity_insight_generate_insight": "Générer une analyse",
   "activity_insight_generation_failed": "Échec de la génération",
@@ -1284,7 +1352,7 @@
   "activity_peak_at": "pic {count} à {time}",
   "activity_all_sessions_overlay": "Superposition globale",
   "activity_class_split": "int {int} / sous-agents {sub} / auto {auto}",
-  "activity_message_bucket_label": "{range}, {metric} : {count}. Filtrer les sessions de cette période.",
+  "activity_message_bucket_label": "{range}, {metric}\u202f: {count}. Filtrer les sessions de cette période.",
   "activity_timeline_metric": "Mesure de la chronologie",
   "activity_user_messages": "Messages utilisateur",
   "activity_assistant_messages": "Messages assistant",
@@ -1301,7 +1369,7 @@
   "activity_window": "Fenêtre",
   "activity_sessions": "Sessions",
   "activity_clear_time_filter": "Effacer le filtre horaire",
-  "activity_active_filter": "Actif : {label}",
+  "activity_active_filter": "Actif\u202f: {label}",
   "activity_total_count": "{count} au total",
   "activity_session": "Session",
   "activity_automated_session": "Session automatisée",
@@ -1343,7 +1411,7 @@
   "analytics_weekday_fri": "Ven",
   "analytics_weekday_sat": "Sam",
   "analytics_weekday_sun": "Dim",
-  "active_filters_label": "Filtres :",
+  "active_filters_label": "Filtres\u202f:",
   "active_filters_clear_date": "Effacer le filtre de date",
   "active_filters_clear_project": "Effacer le filtre de projet",
   "active_filters_remove_filter": "Retirer le filtre {name}",
@@ -1352,7 +1420,7 @@
   "active_filters_clear_recently_active": "Effacer le filtre d'activité récente",
   "active_filters_active24h": "Actives 24 h",
   "active_filters_remove_status": "Retirer {status} du filtre d'état",
-  "active_filters_status_prefix": "État : {status}",
+  "active_filters_status_prefix": "État\u202f: {status}",
   "active_filters_clear_single_turn": "Effacer le filtre à un tour",
   "active_filters_single_turn_hidden": "Un seul tour masqué",
   "active_filters_clear_automated": "Effacer le filtre des sessions automatisées",
@@ -1363,7 +1431,7 @@
   "active_filters_clear_all": "Tout effacer",
   "analytics_messages": "Messages",
   "analytics_sessions": "Sessions",
-  "analytics_user_assistant_split": "utilisateur : {user} / assistant : {assistant}",
+  "analytics_user_assistant_split": "utilisateur\u202f: {user} / assistant\u202f: {assistant}",
   "analytics_day": "Jour",
   "analytics_week": "Semaine",
   "analytics_month": "Mois",
@@ -1428,7 +1496,7 @@
   "analytics_skills_count": "{count} skills",
   "analytics_agent_breakdown": "Répartition par agent",
   "analytics_agents": "Agents",
-  "analytics_projects_breakdown": "Projets : {breakdown}",
+  "analytics_projects_breakdown": "Projets\u202f: {breakdown}",
   "analytics_no_skill_data": "Aucune donnée d'utilisation des skills",
   "analytics_velocity": "Vélocité",
   "analytics_overview": "Vue d'ensemble",
@@ -1514,7 +1582,9 @@
   "recall_generated_export": "Exporter",
   "recall_generated_publish": "Publier",
   "recall_generated_publish_secret": "Secret",
-  "recall_page_subtitle": "Parcourir les entrées distillées et la couverture d’extraction.",
+  "recall_generated_group_sessions": "Sessions",
+  "recall_generated_group_report": "Rapport",
+  "recall_generated_read_only_reason": "Cette archive est en lecture seule : impossible d’y générer de nouveaux rapports.",
   "recall_page_search_placeholder": "Rechercher dans le rappel…",
   "recall_page_clear_search": "Effacer la recherche de rappel",
   "recall_page_type_filter": "Type d’entrée",
@@ -1535,7 +1605,7 @@
   "recall_page_review_archive_message": "Archiver « {title} » comme rejetée ? Elle restera exclue du corpus Recall servi.",
   "recall_page_review_cancel": "Annuler",
   "recall_page_review_close": "Fermer la confirmation d’archivage",
-  "recall_page_review_error": "Impossible de vérifier cette entrée Recall : {error}",
+  "recall_page_review_error": "Impossible de vérifier cette entrée Recall\u202f: {error}",
   "recall_page_table_label": "Entrées de rappel",
   "recall_page_fact_column": "Fait",
   "recall_page_project_column": "Projet",
@@ -1545,14 +1615,12 @@
   "recall_page_uncertainty_label": "Incertitude",
   "recall_page_loading": "Chargement des entrées de rappel…",
   "recall_page_empty": "Aucune entrée de rappel ne correspond à ces filtres.",
-  "recall_page_error": "Impossible de charger les entrées de rappel.",
   "recall_page_load_more": "Afficher plus",
   "recall_page_loading_more": "Chargement…",
   "recall_page_ranked_result_cap": "La recherche classée est limitée aux {countLabel} premiers résultats.",
-  "recall_page_entries_shown": "Entrées affichées : {countLabel}",
+  "recall_page_entries_shown": "Entrées affichées\u202f: {countLabel}",
   "recall_page_extraction_title": "État de l’extraction",
   "recall_page_extraction_unconfigured": "L’extraction du rappel n’est pas configurée.",
-  "recall_page_extraction_error": "Impossible de charger l’état de l’extraction.",
   "recall_page_status_done": "{countLabel} terminées",
   "recall_page_status_failed": "{countLabel} échouées",
   "recall_page_status_eligible": "{countLabel} éligibles",
@@ -1573,7 +1641,6 @@
   "recall_page_progress_units_column": "Unités",
   "recall_page_progress_updated_column": "Mis à jour",
   "recall_page_progress_empty": "Aucune session d’extraction en attente, partielle ou échouée.",
-  "recall_page_progress_error": "Impossible de charger la progression de l’extraction.",
   "recall_page_progress_retry_ready": "Nouvelle tentative disponible",
   "recall_page_progress_retry_after": "Nouvelle tentative après {date}",
   "recall_page_progress_load_more": "Charger plus de progression",
@@ -1587,7 +1654,7 @@
   "recall_page_generation_close": "Fermer la confirmation de génération",
   "recall_page_generation_activate_message": "Activer {model} ({fingerprint}) ? Ses entrées automatiques remplaceront le corpus distillé actuellement servi.",
   "recall_page_generation_retire_message": "Retirer {model} ({fingerprint}) ? Ses entrées automatiques resteront archivées.",
-  "recall_page_generation_action_error": "Impossible de mettre à jour la génération d’extraction : {error}",
+  "recall_page_generation_action_error": "Impossible de mettre à jour la génération d’extraction\u202f: {error}",
   "session_vitals_title": "Analyse",
   "session_vitals_close": "Fermer l'analyse de la session",
   "session_vitals_resize": "Redimensionner le panneau d'analyse de la session",
@@ -1598,6 +1665,10 @@
   "session_vitals_repository_copied": "Dépôt copié",
   "session_vitals_copy_worktree": "Copier l’arbre de travail",
   "session_vitals_worktree_copied": "Arbre de travail copié",
+  "session_vitals_pull_requests": "Pull requests",
+  "session_vitals_open_pull_request": "Ouvrir {pr} dans un nouvel onglet",
+  "session_vitals_labels": "Libellés",
+  "session_vitals_filter_by_label": "Afficher les sessions avec le libellé {label}",
   "session_vitals_running": "en cours",
   "session_vitals_running_duration": "en cours depuis {duration}+",
   "session_vitals_tool_calls": "appels d'outil",
@@ -1655,15 +1726,38 @@
   "signal_panel_not_enough_activity": "Activité insuffisante pour analyser cette session.",
   "signal_panel_health_grade": "Note de santé {grade}",
   "signal_panel_outcome_confidence": "{outcome} (confiance {confidence})",
-  "signal_panel_based_on": "Basé sur :",
+  "signal_panel_based_on": "Basé sur\u202f:",
   "signal_panel_basis_title": "{factor} pris en compte dans le score",
   "signal_panel_compaction_interrupted": "{mid} sur {total} ont interrompu un travail en cours",
   "signal_panel_compaction_title": "Compactions du contexte dans cette session",
   "signal_panel_compaction_count": "{count} compactions",
   "signal_panel_mid_task": "{count} en pleine tâche",
   "signal_panel_no_penalties": "Aucune pénalité",
-  "signal_panel_penalties": "Pénalités :",
+  "signal_panel_penalties": "Pénalités\u202f:",
   "signal_panel_penalty_title": "{label} a retiré {value} au score",
+  "grade_outcome_completed": "Terminée",
+  "grade_outcome_abandoned": "Abandonnée",
+  "grade_outcome_errored": "En erreur",
+  "grade_outcome_unknown": "Issue inconnue",
+  "grade_basis_outcome": "Issue",
+  "grade_basis_tool_health": "Santé des outils",
+  "grade_basis_context_pressure": "Pression du contexte",
+  "grade_basis_prompt_quality": "Qualité des prompts",
+  "grade_basis_context_quality": "Qualité du contexte",
+  "grade_basis_workflow_quality": "Qualité du workflow",
+  "grade_penalty_outcome_errored": "issue (erreur)",
+  "grade_penalty_outcome_abandoned": "issue (abandon)",
+  "grade_penalty_tool_failure_signals": "échecs d’outils",
+  "grade_penalty_tool_retries": "nouvelles tentatives",
+  "grade_penalty_edit_churn": "remaniements d’édition",
+  "grade_penalty_consecutive_failures": "série d’échecs",
+  "grade_penalty_compactions": "compactions",
+  "grade_penalty_mid_task_compactions": "compactions en pleine tâche",
+  "grade_penalty_context_pressure_high": "pression du contexte",
+  "grade_penalty_repeated_failing_tool_cycles": "cycles d’outils en échec répétés",
+  "grade_penalty_constraintless_first_prompt": "début de tâche non structuré",
+  "grade_penalty_missing_success_criteria": "critères de réussite absents",
+  "grade_penalty_stuck_repeated_prompts": "prompts répétés sans progrès",
   "subagent_inline_subagent_session": "Session de sous-agent",
   "thinking_block_thinking": "Réflexion",
   "perf_aria_label": "Débogage des performances",
@@ -1705,6 +1799,14 @@
   "insights_page_template_tool_reliability": "Fiabilité des outils",
   "insights_page_template_model_cost": "Modèle et coût",
   "insights_page_template_instruction_opportunities": "Opportunités d'instruction",
+  "insights_page_template_friction_review": "Revue des frictions",
+  "friction_review_summary_title": "Résumé rédigé par un modèle",
+  "friction_review_summary_notice": "Rédigé par un modèle à partir du résumé, des titres de motifs et des sources et messages de diagnostic regroupés de ce rapport. Il ne modifie ni les constats, ni les rapports, ni les tickets.",
+  "friction_review_summary_empty": "Aucun résumé pour ce rapport pour l'instant.",
+  "friction_review_summary_generate": "Générer le résumé",
+  "friction_review_summary_regenerate": "Régénérer",
+  "friction_review_summary_generating": "Génération : {phase}",
+  "friction_review_summary_unavailable": "La génération de résumés n'est pas disponible pour cette archive.",
   "insights_page_scope_no_automated": "Sans les automatisées",
   "insights_page_scope_both": "Les deux",
   "insights_page_scope_only_automated": "Automatisées uniquement",
@@ -1722,6 +1824,10 @@
   "insights_page_calibration_no_affected": "Aucune session affectée",
   "insights_page_calibration_incomplete_rate": "{rate} % incomplètes",
   "insights_page_calibration_incomplete_lift": "{lift}× incomplètes",
+  "insights_page_column_signal": "Signal",
+  "insights_page_column_count": "Nombre",
+  "insights_page_column_sessions": "Sessions",
+  "insights_page_column_outcome": "Résultat",
   "insights_page_signal_examples": "Exemples de signaux",
   "insights_page_grade_badge": "Note {grade}",
   "insights_page_unscored": "Non notée",
@@ -1748,11 +1854,9 @@
   "quality_page_refresh": "Actualiser la qualité",
   "quality_page_help_intro": "Les signaux de qualité et les recommandations sont calculés directement à partir des données de session.",
   "quality_page_help_docs": "Lire la documentation sur la qualité",
-  "insights_page_could_not_load": "Impossible de charger les analyses déterministes.",
   "insights_page_retry": "Réessayer",
   "insights_page_no_scored_data": "Aucune donnée de qualité notée pour cette plage.",
   "insights_page_no_scored_data_hint": "Synchronisez ou réalimentez les sessions avec les signaux de qualité de la phase 3 pour alimenter les motifs de prompt, de contexte, de workflow et d'outils.",
-  "insights_page_cached_warning": "Affichage des données déterministes en cache. La dernière actualisation a échoué : {error}",
   "insights_page_average_score": "Score moyen",
   "insights_page_no_scored_sessions": "Aucune session notée",
   "insights_page_scored_sessions": "Sessions notées",
@@ -1765,11 +1869,16 @@
   "insights_page_pct_affected": "{pct} % affectées",
   "insights_pattern_recommendation_rationale": [
     {
-      "declarations": ["input affected", "input total", "local totalPlural = total: plural"],
+      "declarations": [
+        "input affectedLabel",
+        "input total",
+        "input totalLabel",
+        "local totalPlural = total: plural"
+      ],
       "selectors": ["totalPlural"],
       "match": {
-        "totalPlural=one": "{affected} session sur {total} présente ce motif déterministe.",
-        "totalPlural=other": "{affected} sessions sur {total} présentent ce motif déterministe."
+        "totalPlural=one": "{affectedLabel} session sur {totalLabel} présente ce motif déterministe.",
+        "totalPlural=other": "{affectedLabel} sessions sur {totalLabel} présentent ce motif déterministe."
       }
     }
   ],
@@ -1821,14 +1930,15 @@
     {
       "declarations": [
         "input count",
+        "input countLabel",
         "input completedRate",
         "input failureSignals",
         "local countPlural = count: plural"
       ],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "{count} session, {completedRate} % terminées, {failureSignals} échecs en moyenne",
-        "countPlural=other": "{count} sessions, {completedRate} % terminées, {failureSignals} échecs en moyenne"
+        "countPlural=one": "{countLabel} session, {completedRate} % terminées, {failureSignals} échecs en moyenne",
+        "countPlural=other": "{countLabel} sessions, {completedRate} % terminées, {failureSignals} échecs en moyenne"
       }
     }
   ],
@@ -1902,7 +2012,7 @@
   "breadcrumb_copy_command": "Copier la commande",
   "breadcrumb_copy_directory_path": "Copier le chemin du répertoire",
   "breadcrumb_open_in": "Ouvrir dans",
-  "breadcrumb_copy_session_id_value": "Copier l'ID de la session : {id}",
+  "breadcrumb_copy_session_id_value": "Copier l'ID de la session\u202f: {id}",
   "breadcrumb_copy_session_id": "Copier l'ID de la session",
   "breadcrumb_copied": "Copié !",
   "breadcrumb_estimated_cost": "Coût estimé de la session",
@@ -1951,12 +2061,16 @@
   "resync_start": "Lancer la resynchronisation complète",
   "resync_syncing_progress": "Synchronisation de {done} / {total} sessions...",
   "resync_preparing": "Préparation...",
-  "resync_sessions_synced": "Sessions synchronisées : {count}",
-  "resync_failed": "Échecs : {count}",
+  "resync_sessions_synced": "Sessions synchronisées\u202f: {count}",
+  "resync_failed": "Échecs\u202f: {count}",
   "resync_close_btn": "Fermer",
   "resync_retry": "Réessayer",
   "resync_error_read_only": "La resynchronisation complète est indisponible sur un backend en lecture seule.",
   "resync_error_in_progress": "Une synchronisation est déjà en cours.",
+  "shortcuts_group_navigation": "Navigation",
+  "shortcuts_group_messages": "Messages",
+  "shortcuts_group_sessions": "Sessions",
+  "shortcuts_group_actions": "Actions",
   "shortcuts_open_command_palette": "Ouvrir la palette de commandes",
   "shortcuts_find_in_session": "Rechercher dans la session",
   "shortcuts_close_palette": "Fermer la palette / la fenêtre / la recherche",
@@ -1982,7 +2096,7 @@
   "shortcuts_close": "Fermer les raccourcis",
   "update_title": "Mise à jour du logiciel",
   "update_close": "Fermer la fenêtre de mise à jour",
-  "update_available": "Une nouvelle version est disponible : {version}",
+  "update_available": "Une nouvelle version est disponible\u202f: {version}",
   "update_current": "Vous utilisez la version {version}.",
   "update_instructions": "Exécutez {cmd} en ligne de commande pour l'installer.",
   "update_latest": "Vous utilisez la dernière version ({version}).",
@@ -2010,7 +2124,7 @@
   "settings_session_providers_save_failed": "Impossible de mettre à jour les fournisseurs de sessions. La sélection précédente reste active.",
   "settings_session_providers_homes_title": "Répertoires personnels alternatifs",
   "settings_session_providers_homes_hint": "Ajoutez un répertoire personnel d'agent, par exemple un {envVar} personnalisé. AgentsView en déduit automatiquement les répertoires de sessions.",
-  "settings_session_providers_homes_placeholder": "~/.{agent}-work",
+  "settings_session_providers_homes_placeholder": "ex. ~/.{agent}-work",
   "settings_session_providers_homes_add": "Ajouter un répertoire",
   "settings_session_providers_homes_input_aria": "Nouveau répertoire personnel {provider}",
   "settings_session_providers_homes_remove_aria": "Supprimer le répertoire {provider} {home}",
@@ -2026,12 +2140,19 @@
   "appearance_title": "Apparence",
   "appearance_description": "Préférences de thème, de disposition, de couleurs des graphiques et de visibilité des blocs.",
   "appearance_theme": "Thème",
+  "appearance_match_device": "Selon l’appareil",
   "appearance_light": "Clair",
   "appearance_dark": "Sombre",
   "appearance_chart_palette": "Couleurs des graphiques",
   "appearance_chart_palette_agentsview": "Agentsview",
   "appearance_chart_palette_matplotlib": "Matplotlib",
+  "appearance_chart_palette_colorblind": "Adapté au daltonisme",
   "appearance_message_layout": "Disposition des messages",
+  "appearance_always_show_year": "Toujours afficher l’année",
+  "appearance_reading_width": "Largeur de lecture",
+  "appearance_reading_width_default": "Par défaut",
+  "appearance_reading_width_wider": "Plus large",
+  "appearance_reading_width_full": "Pleine largeur",
   "appearance_block_visibility": "Visibilité des blocs",
   "settings_github_token_saved": "Token GitHub enregistré.",
   "settings_github_save_failed": "Échec de l'enregistrement du token",
@@ -2049,56 +2170,33 @@
   "settings_embeddings_load_failed": "Échec du chargement de l'état des embeddings",
   "settings_embeddings_model_label": "Modèle",
   "settings_embeddings_dimension_label": "Dimensions",
-  "settings_embeddings_status_label": "État",
-  "settings_embeddings_status_idle": "Inactif",
-  "settings_embeddings_status_scanning": "Analyse",
-  "settings_embeddings_status_embedding": "Calcul des embeddings",
-  "settings_embeddings_status_running": "En cours",
   "settings_embeddings_scanning_hint": "Analyse des sessions à la recherche de changements - la quantité totale de travail n'est pas encore connue.",
-  "settings_embeddings_progress_chunks": [
-    {
-      "declarations": [
-        "input count",
-        "input doneLabel",
-        "input totalLabel",
-        "local countPlural = count: plural"
-      ],
-      "selectors": ["countPlural"],
-      "match": {
-        "countPlural=one": "{doneLabel} / {totalLabel} chunk",
-        "countPlural=other": "{doneLabel} / {totalLabel} chunks"
-      }
-    }
-  ],
   "settings_embeddings_rate": [
     {
       "declarations": ["input count", "input rateLabel", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "{rateLabel} chunk/s",
-        "countPlural=other": "{rateLabel} chunks/s"
+        "countPlural=one": "{rateLabel} section de texte/s",
+        "countPlural=other": "{rateLabel} sections de texte/s"
       }
     }
   ],
   "settings_embeddings_elapsed": "Écoulé {duration}",
-  "settings_embeddings_eta": "ETA {duration}",
-  "settings_embeddings_eta_estimating": "Estimation du temps restant...",
   "settings_embeddings_duration_hours_minutes": "{hours} h {minutes} min",
   "settings_embeddings_duration_minutes_seconds": "{minutes} min {seconds} s",
   "settings_embeddings_duration_seconds": "{seconds} s",
   "settings_embeddings_last_build_label": "Dernière construction",
   "settings_embeddings_last_build_completed": "Terminée",
-  "settings_embeddings_last_build_failed": "Échouée",
   "settings_embeddings_last_build_activated": "nouvelle génération activée",
   "settings_embeddings_last_build_documents": "Documents traités",
-  "settings_embeddings_last_build_chunks": "Chunks traités",
+  "settings_embeddings_last_build_chunks": "Sections de texte indexées",
   "settings_embeddings_generations_title": "Générations",
   "settings_embeddings_generations_empty": "Aucune génération d'embeddings n'existe pour l'instant.",
   "settings_embeddings_state_active": "Active",
   "settings_embeddings_state_building": "En construction",
   "settings_embeddings_state_retired": "Retirée",
   "settings_embeddings_coverage": "{embeddedLabel} traités · {missingLabel} manquants",
-  "settings_embeddings_progress_aria": "Progression du calcul des embeddings",
+  "settings_remote_live_updates_unavailable": "Les sessions ne se mettront pas à jour en direct : ce serveur utilise l’API {apiVersion}. Mettez-le à jour vers l’API {requiredVersion}, ou rechargez pour voir les nouveaux messages.",
   "settings_remote_connected_version": "Connecté (v{version})",
   "settings_remote_server_returned": "Le serveur a renvoyé {status}",
   "settings_remote_connection_failed": "Échec de la connexion",
@@ -2109,8 +2207,8 @@
   "settings_remote_require_auth": "Exiger un token d'authentification",
   "settings_remote_enabled": "Activé",
   "settings_remote_disabled": "Désactivé",
-  "settings_remote_restart_note": "Remarque : la modification de l'authentification nécessite un redémarrage du serveur pour prendre effet.",
-  "settings_remote_security_warning": "Avertissement : les connexions distantes utilisent du HTTP non chiffré. Utilisez un tunnel sécurisé (Tailscale, tunnel SSH, ou un reverse proxy avec TLS) pour protéger vos données en transit.",
+  "settings_remote_restart_note": "Les modifications de l'authentification s'appliquent immédiatement.",
+  "settings_remote_security_warning": "Avertissement\u202f: les connexions distantes utilisent du HTTP non chiffré. Utilisez un tunnel sécurisé (Tailscale, tunnel SSH, ou un reverse proxy avec TLS) pour protéger vos données en transit.",
   "settings_remote_auth_token": "Token d'authentification",
   "settings_remote_copied": "Copié",
   "settings_remote_copy": "Copier",
@@ -2125,6 +2223,20 @@
   "settings_remote_testing": "Test en cours...",
   "settings_remote_test_connection": "Tester la connexion",
   "settings_remote_connect": "Se connecter",
+  "settings_restart_now": "Redémarrer maintenant",
+  "settings_restart_restarting": "Redémarrage…",
+  "settings_restart_consequence": "Le redémarrage interrompt cette page et arrête toute synchronisation en cours.",
+  "settings_restart_sign_in": "Vous devrez peut-être vous reconnecter.",
+  "settings_restart_manual": "Redémarrez AgentsView de la même façon que vous l'avez lancé, puis rechargez cette page.",
+  "settings_restart_reconnect_failed": "AgentsView ne s’est pas reconnecté. Il est peut-être encore en cours de démarrage.",
+  "settings_restart_check_connection": "Vérifier la connexion",
+  "settings_restart_request_uncertain": "La demande de redémarrage n’a peut-être pas atteint AgentsView.",
+  "settings_restart_address": "Exécutez {command} et ouvrez l’adresse indiquée.",
+  "settings_restart_if_stopped": "Si le serveur s’est arrêté ou n’a pas redémarré, redémarrez AgentsView comme vous l’avez lancé, puis rechargez cette page.",
+  "settings_restart_identify_failed": "Impossible d’identifier le serveur en cours d’exécution",
+  "settings_restart_status_missing": "Le paramètre a été enregistré, mais le serveur n’a pas indiqué si un redémarrage est nécessaire. Mettez AgentsView à jour et redémarrez-le pour appliquer le paramètre.",
+  "settings_restart_refused": "AgentsView n’a pas pu redémarrer depuis cette page.",
+  "settings_restart_reason": "Motif : {error}.",
   "settings_terminal_mode_auto": "Détection automatique",
   "settings_terminal_mode_custom": "Personnalisé",
   "settings_terminal_mode_clipboard": "Presse-papiers uniquement",
@@ -2136,8 +2248,6 @@
   "settings_terminal_args_hint": "(utilisez \\{cmd\\} comme espace réservé)",
   "settings_terminal_saving": "Enregistrement...",
   "settings_terminal_save": "Enregistrer",
-  "settings_worktree_moved": "Les règles de classement des projets ont été déplacées vers Données.",
-  "settings_worktree_moved_link": "Ouvrir Données › Règles",
   "worktree_failed_load": "Échec du chargement des mappages",
   "worktree_failed_save": "Échec de l'enregistrement du mappage",
   "worktree_failed_delete": "Échec de la suppression du mappage",
@@ -2165,6 +2275,8 @@
   "worktree_saving": "Enregistrement...",
   "worktree_add_mapping": "Ajouter un mappage",
   "worktree_save_mapping": "Enregistrer le mappage",
+  "worktree_form_new_title": "Nouveau mappage",
+  "worktree_form_edit_title": "Modifier le mappage",
   "worktree_cancel": "Annuler",
   "worktree_applying": "Application...",
   "worktree_apply_mappings": "Appliquer les mappages",
@@ -2181,8 +2293,11 @@
   "system_boundary_interrupted": "Requête interrompue",
   "system_boundary_task_notification": "Notification de tâche",
   "system_boundary_stop_hook": "Retour du hook d'arrêt",
+  "system_boundary_hook_success": "Sortie du hook",
+  "system_boundary_stop_hook_summary": "Résumé des hooks d’arrêt",
+  "system_boundary_hook_cancelled": "Hook annulé",
   "system_boundary_peer_message": "Message d'une autre session",
-  "system_boundary_title": "Limite système : {subtype}",
+  "system_boundary_title": "Limite système\u202f: {subtype}",
   "system_boundary_show_content": "Afficher le contenu",
   "trash_loading": "Chargement de la corbeille...",
   "trash_empty": "La corbeille est vide",
@@ -2205,32 +2320,13 @@
   "trash_restore": "Restaurer",
   "trash_permanently_delete": "Supprimer définitivement",
   "trash_delete_forever": "Supprimer définitivement",
-  "trends_term": "Terme",
-  "trends_per1k_messages": "Pour 1k messages",
-  "trends_count": "Nombre",
-  "trends_occurrences_per1k": "Occurrences / 1k messages",
-  "trends_no_occurrences_in_range": "Aucune occurrence dans cette plage",
-  "trends_occurrences": "Occurrences",
-  "trends_no_trend_data": "Aucune donnée de tendance",
-  "trends_chart_aria_normalized": "Tendances d'occurrences des termes pour 1 000 messages",
-  "trends_chart_aria": "Tendances d'occurrences des termes",
-  "trends_title": "Tendances",
-  "trends_date_range": "du {from} au {to}",
-  "trends_reset": "Réinitialiser",
-  "trends_refreshing": "Actualisation",
-  "trends_refresh": "Actualiser",
-  "trends_terms": "Termes",
-  "trends_one_per_line": "un par ligne",
   "trends_group_by": "Grouper par",
-  "trends_normalize": "Normaliser par le nombre de messages",
-  "trends_computing": "Calcul des tendances...",
   "usage_cost_attribution": "Répartition des coûts",
   "usage_project": "Projet",
   "usage_agent": "Agent",
   "usage_treemap": "Treemap",
   "usage_list": "Liste",
   "usage_no_data_period": "Aucune donnée pour cette période",
-  "usage_click_to_hide_item": "Cliquez pour masquer {label}",
   "usage_cache_efficiency": "Efficacité du cache",
   "usage_cost_over_time": "Coût dans le temps",
   "filter_dropdown_all": "Tout",
@@ -2240,7 +2336,7 @@
   "filter_dropdown_search": "Rechercher...",
   "filter_dropdown_select_all": "Tout sélectionner",
   "filter_dropdown_deselect_all": "Tout désélectionner",
-  "filter_dropdown_all_items": "Tout : {label}",
+  "filter_dropdown_all_items": "Tout\u202f: {label}",
   "filter_dropdown_no_matches": "Aucune correspondance",
   "usage_retry": "Réessayer",
   "usage_no_sessions_range": "Aucune session dans cette plage",
@@ -2265,7 +2361,7 @@
   "usage_pairwise_not_enough_data": "Il faut au moins deux ensembles de modèles ou de projets dans cette plage pour les comparer.",
   "usage_pairwise_metric": "Métrique",
   "usage_pairwise_delta": "Delta",
-  "usage_pairwise_side_heading": "{dimension} : {value}",
+  "usage_pairwise_side_heading": "{dimension}\u202f: {value}",
   "usage_pairwise_cost_per_session": "Coût / session",
   "usage_pairwise_total_tokens": "Total des tokens",
   "usage_pairwise_tokens_per_session": "Tokens / session",
@@ -2306,18 +2402,15 @@
   "appearance_on": "Activé",
   "appearance_off": "Désactivé",
   "appearance_zoom": "Zoom",
-  "settings_archive_content_title": "Contenu de l'archive",
-  "settings_archive_content_description": "Ce que l'ingestion conserve des résultats d'outils.",
-  "settings_search_keywords_archive_content": "archive contenu images rétention résultats outils substituts stockage retention tool results placeholders storage",
   "settings_tool_result_images": "Images des résultats d'outils",
   "settings_tool_result_images_keep": "Conserver",
   "settings_tool_result_images_drop": "Supprimer",
   "settings_tool_result_images_offload": "Stocker séparément",
   "settings_tool_result_images_hint": "Les résultats déjà stockés gardent la règle appliquée lors de leur écriture, et revenir à Conserver ne restaure pas les données déjà supprimées. Lancez agentsview db migrate --images pour traiter les lignes existantes.",
-  "settings_tool_result_images_restart_notice": "Redémarrez le démon AgentsView pour appliquer ce changement aux nouvelles sessions ingérées.",
+  "settings_tool_result_images_restart_notice": "Les nouvelles sessions utilisent ce paramètre après le redémarrage d'AgentsView.",
   "settings_tool_images_title": "Images des résultats d'outils",
   "settings_tool_images_description": "Images intégrées stockées dans les résultats d'outils.",
-  "settings_search_keywords_tool_images": "images résultats outils suppression nettoyage charges octets stockage",
+  "settings_search_keywords_tool_images": "images résultats outils suppression nettoyage charges octets stockage archive contenu rétention substituts retention tool results placeholders storage",
   "settings_image_cleanup_intro": "Prévisualisez les résultats d'outils stockés qui contiennent encore des charges d'images intégrées, puis remplacez ces charges par des espaces réservés lisibles.",
   "settings_image_cleanup_project_label": "Le projet contient",
   "settings_image_cleanup_project_placeholder": "Tous les projets",
@@ -2406,6 +2499,805 @@
   "analytics_outcome_loading": "Lecture de l'historique git...",
   "analytics_outcome_empty": "Aucune activité git sur cette période.",
   "analytics_outcome_filters_unsupported": "Supprimez les filtres de machine, modèle, fin de session, nombre minimal de messages, activité récente et heure pour afficher les totaux des résultats.",
-  "analytics_outcome_partial": "Non comptabilisé :",
-  "analytics_outcome_partial_entry": "{repo} ({op}) : {reason}"
+  "analytics_outcome_partial": "Non comptabilisé\u202f:",
+  "analytics_outcome_partial_entry": "{repo} ({op})\u202f: {reason}",
+  "session_breadcrumb_session_health_and_tool_sequences": "État de la session et séquences d’outils",
+  "tool_sequences_title": "Séquences d’outils observées",
+  "tool_sequences_loading": "Chargement des séquences d’outils…",
+  "tool_sequences_error": "Impossible de charger les séquences d’outils.",
+  "tool_sequences_unavailable": "Cette archive n’enregistre pas les versions de la transcription, donc les séquences d’outils ne sont pas disponibles.",
+  "tool_sequences_none_recorded": "Aucun appel d’outil enregistré dans cette session.",
+  "tool_sequences_no_sequences": "Aucun appel d’outil n’a renvoyé d’erreur ni de résultat vide.",
+  "tool_sequences_sequence_count": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} séquence",
+        "countPlural=other": "{countLabel} séquences",
+        "countPlural=many": "{countLabel} séquences"
+      }
+    }
+  ],
+  "tool_sequences_ending_recovered": "Récupérée",
+  "tool_sequences_ending_abandoned": "Abandonnée",
+  "tool_sequences_ending_open": "En cours",
+  "tool_sequences_ending_unknown": "Inconnue",
+  "tool_sequences_recovered_explanation": "Un appel ultérieur a renvoyé du contenu.",
+  "tool_sequences_abandoned_explanation": "La session s’est terminée après une erreur ou un résultat vide.",
+  "tool_sequences_open_explanation": "La trace s’arrête avant la fin de la séquence.",
+  "tool_sequences_unknown_explanation": "La trace n’indique pas comment cette séquence s’est terminée.",
+  "tool_sequences_outcome_errored": "Erreur",
+  "tool_sequences_outcome_empty": "Vide",
+  "tool_sequences_outcome_content": "Contenu",
+  "tool_sequences_outcome_unknown": "Inconnu",
+  "tool_sequences_repeat_identical": "même entrée",
+  "tool_sequences_repeat_near_identical": "même entrée, reformatée",
+  "tool_sequences_tool_changed": "outil changé",
+  "tool_sequences_missing_identity": "Aucun ID d’appel d’outil",
+  "tool_sequences_input": "Entrée",
+  "tool_sequences_no_input": "Aucune entrée enregistrée.",
+  "tool_sequences_byte_count": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} octet",
+        "countPlural=other": "{countLabel} octets",
+        "countPlural=many": "{countLabel} octets"
+      }
+    }
+  ],
+  "tool_sequences_result": "Résultat",
+  "tool_sequences_result_unknown": "Ce résultat n’est pas du texte, son issue est donc inconnue.",
+  "tool_sequences_result_unavailable": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Le texte conservé de {countLabel} octet est indisponible ici.",
+        "countPlural=other": "Le texte conservé de {countLabel} octets est indisponible ici.",
+        "countPlural=many": "Le texte conservé de {countLabel} octets est indisponible ici."
+      }
+    }
+  ],
+  "tool_sequences_result_empty": "L’outil n’a rien renvoyé.",
+  "tool_sequences_result_size_unknown": "Taille du résultat inconnue.",
+  "tool_sequences_not_measured": "Non mesuré",
+  "tool_sequences_duration": "Durée",
+  "tool_sequences_repeat_near_identical_title": "Même entrée avec un format JSON différent",
+  "tool_sequences_flag_identical": "Entrée répétée",
+  "tool_sequences_flag_near_identical": "Répétition reformatée",
+  "tool_sequences_flag_tool_switch": "Outil changé",
+  "tool_sequences_sequence_calls": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} appel dans des séquences",
+        "countPlural=other": "{countLabel} appels dans des séquences",
+        "countPlural=many": "{countLabel} appels dans des séquences"
+      }
+    }
+  ],
+  "tool_sequences_session_calls": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} appel d’outil dans la session",
+        "countPlural=other": "{countLabel} appels d’outils dans la session",
+        "countPlural=many": "{countLabel} appels d’outils dans la session"
+      }
+    }
+  ],
+  "tool_sequences_legend": "Couleurs des issues",
+  "tool_sequences_message": "Message {ordinal}",
+  "tool_sequences_messages_range": "Messages {first}–{last}",
+  "tool_sequences_jump_label": "Message {ordinal}\u202f: ouvrir l’appel {tool} dans la transcription",
+  "tool_sequences_more_calls": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "+{countLabel} autre",
+        "countPlural=other": "+{countLabel} autres",
+        "countPlural=many": "+{countLabel} autres"
+      }
+    }
+  ],
+  "tool_sequences_calls_hidden_between": [
+    {
+      "declarations": [
+        "input count",
+        "input countLabel",
+        "input from",
+        "input to",
+        "local countPlural = count: plural"
+      ],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} autre appel entre le message {from} et le message {to} n’est pas affiché.",
+        "countPlural=other": "{countLabel} autres appels entre le message {from} et le message {to} ne sont pas affichés.",
+        "countPlural=many": "{countLabel} autres appels entre le message {from} et le message {to} ne sont pas affichés."
+      }
+    }
+  ],
+  "tool_sequences_calls_in_row": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} appel d’affilée.",
+        "countPlural=other": "{countLabel} appels d’affilée.",
+        "countPlural=many": "{countLabel} appels d’affilée."
+      }
+    }
+  ],
+  "tool_sequences_showing_sequences": [
+    {
+      "declarations": [
+        "input count",
+        "input countLabel",
+        "input shownLabel",
+        "local countPlural = count: plural"
+      ],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{shownLabel} séquence affichée sur {countLabel}. Les autres viennent plus tard dans la session.",
+        "countPlural=other": "{shownLabel} séquences affichées sur {countLabel}. Les autres viennent plus tard dans la session.",
+        "countPlural=many": "{shownLabel} séquences affichées sur {countLabel}. Les autres viennent plus tard dans la session."
+      }
+    }
+  ],
+  "tool_sequences_calls_not_shown": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} appel des séquences n’est pas affiché dans cette vue.",
+        "countPlural=other": "{countLabel} appels des séquences ne sont pas affichés dans cette vue.",
+        "countPlural=many": "{countLabel} appels des séquences ne sont pas affichés dans cette vue."
+      }
+    }
+  ],
+  "tool_sequences_preview_shows": [
+    {
+      "declarations": [
+        "input count",
+        "input countLabel",
+        "input shownLabel",
+        "local countPlural = count: plural"
+      ],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "L’aperçu montre {shownLabel} octet sur {countLabel}.",
+        "countPlural=other": "L’aperçu montre {shownLabel} octets sur {countLabel}.",
+        "countPlural=many": "L’aperçu montre {shownLabel} octets sur {countLabel}."
+      }
+    }
+  ],
+  "tool_sequences_full_input_in_message": "L’entrée complète se trouve dans le message {ordinal}.",
+  "tool_sequences_full_result_in_message": "Le résultat complet se trouve dans le message {ordinal}.",
+  "tool_sequences_retry": "Réessayer",
+  "import_sync_connect": "Se connecter",
+  "import_sync_running": "Une synchronisation Chrome est déjà en cours.",
+  "import_sync": "Synchroniser",
+  "import_sync_chrome_title": "Chrome",
+  "import_claude_desktop_title": "Compte",
+  "import_sync_status_disconnected": "Non connecté",
+  "import_sync_status_connected": "Connecté",
+  "import_sync_status_signed_out": "Déconnecté",
+  "import_sync_status_update": "Mise à jour requise",
+  "import_sync_stop": "Arrêter",
+  "import_sync_terminal": "Terminal",
+  "import_sync_copy_command": "Copier la commande",
+  "import_sync_setup_load": "Redémarrez ensuite AgentsView, ouvrez {url}, activez le Mode développeur, choisissez Charger l’extension non empaquetée et sélectionnez le dossier indiqué.",
+  "import_sync_open_chrome": "Ouvrez Chrome avec l’extension AgentsView activée. Si vous avez lancé la configuration après avoir démarré AgentsView, redémarrez AgentsView.",
+  "import_sync_tab_note": "La synchronisation ouvre un onglet {site} en arrière-plan si aucun n'est ouvert. L'onglet reste ouvert après la synchronisation.",
+  "import_sync_signed_out": "Connectez-vous à {site} dans le profil Chrome avec l'extension AgentsView. Activez l'extension dans un seul profil Chrome. La synchronisation utilise le premier profil qui se connecte.",
+  "import_sync_reload_extension": "Rechargez ensuite l’extension dans {url}.",
+  "import_sync_update_app": "Redémarrez AgentsView si vous l'avez mis à jour.",
+  "import_sync_syncing": "Synchronisation...",
+  "import_sync_background": "La synchronisation continue si vous fermez cette boîte de dialogue.",
+  "import_sync_failed": "Échec de la synchronisation",
+  "import_sync_sign_in_failed": "Échec de la connexion",
+  "import_claude_desktop_note": "La connexion utilise un code reçu par e-mail. Pour les comptes Google, synchronisez depuis l’interface web dans Chrome.",
+  "usage_click_project": "Cliquer pour cibler {label}, double-cliquer pour ouvrir ses groupes et sessions",
+  "usage_click_project_hint": "Sélectionnez un projet pour filtrer la page, ou ouvrez-le pour voir ses groupes et sessions.",
+  "usage_click_to_focus": "Cliquer pour cibler {label}",
+  "usage_click_to_focus_hint": "Cliquer pour cibler, recliquer pour effacer",
+  "session_breadcrumb_tool_effectiveness": "Analyser l'efficacité des outils",
+  "insights_page_tool_effectiveness": "Efficacité des outils",
+  "tool_effectiveness_model_assessment": "Évaluation du modèle",
+  "tool_effectiveness_no_omissions": "Rien n'a été retiré de l'entrée du modèle.",
+  "tool_effectiveness_assessment_helped": "Utile",
+  "tool_effectiveness_assessment_did_not_help": "Pas utile",
+  "tool_effectiveness_assessment_unknown": "Incertain",
+  "tool_effectiveness_omission_budget_input": [
+    {
+      "declarations": [
+        "input count",
+        "input countLabel",
+        "input keptLabel",
+        "local countPlural = count: plural"
+      ],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} entrée d’appel réduite à {keptLabel} octets au plus",
+        "countPlural=other": "{countLabel} entrées d’appel réduites à {keptLabel} octets au plus chacune",
+        "countPlural=many": "{countLabel} entrées d’appel réduites à {keptLabel} octets au plus chacune"
+      }
+    }
+  ],
+  "tool_effectiveness_omission_budget_result": [
+    {
+      "declarations": [
+        "input count",
+        "input countLabel",
+        "input keptLabel",
+        "local countPlural = count: plural"
+      ],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} résultat d’appel réduit à {keptLabel} octets au plus",
+        "countPlural=other": "{countLabel} résultats d’appel réduits à {keptLabel} octets au plus chacun",
+        "countPlural=many": "{countLabel} résultats d’appel réduits à {keptLabel} octets au plus chacun"
+      }
+    }
+  ],
+  "tool_effectiveness_omission_unretained": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} résultat d’appel non conservé",
+        "countPlural=other": "{countLabel} résultats d’appel non conservés",
+        "countPlural=many": "{countLabel} résultats d’appel non conservés"
+      }
+    }
+  ],
+  "tool_effectiveness_omission_no_result": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} appel sans résultat enregistré",
+        "countPlural=other": "{countLabel} appels sans résultat enregistré",
+        "countPlural=many": "{countLabel} appels sans résultat enregistré"
+      }
+    }
+  ],
+  "tool_effectiveness_omission_previews": [
+    {
+      "declarations": [
+        "input count",
+        "input countLabel",
+        "input charsLabel",
+        "local countPlural = count: plural"
+      ],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} message affiché en aperçu de {charsLabel} caractères",
+        "countPlural=other": "{countLabel} messages affichés en aperçus de {charsLabel} caractères",
+        "countPlural=many": "{countLabel} messages affichés en aperçus de {charsLabel} caractères"
+      }
+    }
+  ],
+  "tool_effectiveness_details_unavailable": "Les détails du rapport sont indisponibles, le texte enregistré est affiché à la place.",
+  "tool_effectiveness_session_changed": [
+    {
+      "declarations": [
+        "input count",
+        "input countLabel",
+        "input currentLabel",
+        "local countPlural = count: plural"
+      ],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "La session a changé après ce rapport\u202f: le modèle a évalué {countLabel} appel et la session en compte maintenant {currentLabel}.",
+        "countPlural=other": "La session a changé après ce rapport\u202f: le modèle a évalué {countLabel} appels et la session en compte maintenant {currentLabel}.",
+        "countPlural=many": "La session a changé après ce rapport\u202f: le modèle a évalué {countLabel} appels et la session en compte maintenant {currentLabel}."
+      }
+    }
+  ],
+  "tool_effectiveness_session_revised": "La session a changé après la génération de ce rapport\u202f: les faits ci-dessous peuvent donc différer de ce que le modèle a évalué.",
+  "tool_sequences_message_call": "Message {ordinal}, appel {callNumber}",
+  "tool_sequences_jump_call_label": "Message {ordinal}, appel {callNumber}\u202f: ouvrir l’appel {tool} dans la transcription",
+  "tool_effectiveness_calls_judged": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} appel évalué",
+        "countPlural=other": "{countLabel} appels évalués"
+      }
+    }
+  ],
+  "tool_effectiveness_conclusion_count": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} conclusion",
+        "countPlural=other": "{countLabel} conclusions"
+      }
+    }
+  ],
+  "tool_effectiveness_count_helped": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} utile",
+        "countPlural=other": "{countLabel} utiles",
+        "countPlural=many": "{countLabel} utiles"
+      }
+    }
+  ],
+  "tool_effectiveness_count_did_not_help": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} inutile",
+        "countPlural=other": "{countLabel} inutiles",
+        "countPlural=many": "{countLabel} inutiles"
+      }
+    }
+  ],
+  "tool_effectiveness_count_unknown": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} incertaine",
+        "countPlural=other": "{countLabel} incertaines",
+        "countPlural=many": "{countLabel} incertaines"
+      }
+    }
+  ],
+  "tool_effectiveness_calls_cited": [
+    {
+      "declarations": [
+        "input count",
+        "input countLabel",
+        "input citedLabel",
+        "local countPlural = count: plural"
+      ],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{citedLabel} sur {countLabel} appel cité",
+        "countPlural=other": "{citedLabel} sur {countLabel} appels cités",
+        "countPlural=many": "{citedLabel} sur {countLabel} appels cités"
+      }
+    }
+  ],
+  "tool_effectiveness_select_citation": "Sélectionnez une citation pour voir les appels",
+  "tool_effectiveness_citation_count": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} citation",
+        "countPlural=other": "{countLabel} citations"
+      }
+    }
+  ],
+  "tool_effectiveness_message_label": "Message",
+  "tool_effectiveness_message_no_call": "Texte du message, sans appel d'outil",
+  "tool_effectiveness_left_out": "Retiré de l'entrée du modèle",
+  "tool_effectiveness_model_saw": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "le modèle a vu {countLabel} octet",
+        "countPlural=other": "le modèle a vu {countLabel} octets",
+        "countPlural=many": "le modèle a vu {countLabel} octets"
+      }
+    }
+  ],
+  "tool_effectiveness_open_session": "Ouvrir la session",
+  "tool_effectiveness_message_count": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} message",
+        "countPlural=other": "{countLabel} messages"
+      }
+    }
+  ],
+  "analytics_tool_empty_rate": "Taux vide",
+  "analytics_tool_repeat_rate": "Taux de répétition",
+  "analytics_tool_recovery_rate": "Taux de récupération",
+  "analytics_tool_name": "Outil",
+  "analytics_tool_coverage": "Analysés",
+  "analytics_tool_sessions": "Sessions",
+  "analytics_tool_share": "Part",
+  "analytics_tool_unavailable": "Indisponible",
+  "analytics_tool_show_all": "Tous les outils",
+  "analytics_tool_show_less": "Moins d’outils",
+  "analytics_tool_more_sessions": "Plus de sessions",
+  "analytics_tool_empty_explanation": "{count}/{total} résultats vides parmi les résultats connus.",
+  "analytics_tool_repeat_explanation": "{count}/{total} appels de suivi identiques ou presque parmi les appels analysés.",
+  "analytics_tool_recovery_explanation": "{count}/{total} séquences récupérées. Ouvertes\u202f: {open}. Inconnues\u202f: {unknown}.",
+  "analytics_tool_coverage_explanation": "Appels analysés / tous les appels. Les recalculs en attente et les anciennes sessions sans calcul ont une couverture incomplète.",
+  "analytics_tool_recovery_note": "La récupération signifie qu’un appel ultérieur a renvoyé du contenu. Le taux appartient à l’outil qui a commencé la séquence.",
+  "analytics_tool_evidence_count": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} session",
+        "countPlural=other": "{countLabel} sessions"
+      }
+    }
+  ],
+  "analytics_tool_history_note": "Les taux excluent les appels des sessions en cours de recalcul ou enregistrées sans résultats d'outils.",
+  "analytics_tool_rate_button_label": "{tool} – {rate}\u202f: {value}",
+  "analytics_tool_latest_matching_call": "Dernier appel correspondant\u202f: {date}",
+  "analytics_tool_matching_calls": "Appels correspondants\u202f: {count}",
+  "usage_all_projects": "Tous les projets",
+  "usage_clear_selection": "Effacer la sélection",
+  "usage_open_project": "Ouvrir",
+  "usage_loading": "Chargement...",
+  "plan_usage_title": "Utilisation du forfait",
+  "plan_usage_trigger_weekly": "Utilisation du forfait\u202f: {percent} % par semaine",
+  "plan_usage_as_of": "Utilisation du forfait, au {time}",
+  "plan_usage_not_checked": "Utilisation du forfait\u202f: pas encore vérifiée",
+  "plan_usage_still_updating": "Utilisation du forfait\u202f: mise à jour en cours, au {time}",
+  "plan_usage_not_reported_yet": "Utilisation du forfait\u202f: pas encore communiquée, au {time}",
+  "plan_usage_partial": "Utilisation du forfait partielle, au {time}",
+  "plan_usage_not_reported": "Non communiquée par OpenAI",
+  "plan_usage_too_many_subagents": "Trop de conversations de sous-agents pour le rapport d'utilisation d'OpenAI",
+  "plan_usage_could_not_check": "AgentsView n'a pas pu vérifier l'utilisation du forfait",
+  "plan_usage_account_unavailable": "L'utilisation n'est pas disponible pour ce compte",
+  "plan_usage_counted_under": "Comptée dans la conversation {title}",
+  "plan_usage_stale": "Depuis lors\u202f: {reason} ({time}). Ces chiffres ne sont peut-être plus à jour.",
+  "plan_usage_left_out_later": "Le rapport d'utilisation d'OpenAI a omis cette conversation",
+  "plan_usage_weekly_share": "{percent} % de la limite hebdomadaire de Codex",
+  "plan_usage_five_hour_share": "{percent} % de la limite de cinq heures de Codex",
+  "plan_usage_credits": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} crédit",
+        "countPlural=other": "{countLabel} crédits"
+      }
+    }
+  ],
+  "plan_usage_credits_note": "Les crédits sont affichés tels que le rapport d'utilisation d'OpenAI les fournit.",
+  "plan_usage_col_split": "Modèle, effort, vitesse",
+  "plan_usage_col_weekly": "Semaine",
+  "plan_usage_col_five_hour": "5 heures",
+  "plan_usage_col_credits": "Crédits",
+  "capture_tokens_live": "Tokens capturés en direct, au {time}",
+  "capture_turns_not_captured": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} tour non capturé",
+        "countPlural=other": "{countLabel} tours non capturés"
+      }
+    }
+  ],
+  "capture_turns_not_captured_covered": [
+    {
+      "declarations": [
+        "input count",
+        "input countLabel",
+        "input time",
+        "local countPlural = count: plural"
+      ],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} tour non capturé ; l'utilisation du forfait le compte s'il a eu lieu avant {time}",
+        "countPlural=other": "{countLabel} tours non capturés ; l'utilisation du forfait compte ceux qui ont eu lieu avant {time}"
+      }
+    }
+  ],
+  "status_bar_codex_cloud_waiting": "Codex Cloud\u202f: en attente de la première synchronisation",
+  "status_bar_codex_cloud_importing_found": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Codex Cloud\u202f: importation, {countLabel} conversation trouvée pour l'instant",
+        "countPlural=other": "Codex Cloud\u202f: importation, {countLabel} conversations trouvées pour l'instant"
+      }
+    }
+  ],
+  "status_bar_codex_cloud_importing_progress": "Codex Cloud\u202f: importation de {imported} conversations sur {total}",
+  "status_bar_codex_cloud_up_to_date": "Codex Cloud\u202f: à jour au {time}",
+  "status_bar_codex_cloud_retrying": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Codex Cloud\u202f: {countLabel} conversation n'a pas pu être importée",
+        "countPlural=other": "Codex Cloud\u202f: {countLabel} conversations n'ont pas pu être importées"
+      }
+    }
+  ],
+  "status_bar_codex_cloud_error": "Codex Cloud\u202f: erreur",
+  "status_bar_codex_cloud_off": "Codex Cloud\u202f: désactivé",
+  "status_bar_codex_cloud_config_error": "Codex Cloud\u202f: erreur de réglages",
+  "status_bar_codex_cloud_live_attention": "Codex Cloud\u202f: les jetons en direct demandent votre attention",
+  "status_bar_codex_cloud_oldest_failure": "Plus ancien échec\u202f: {time}",
+  "status_bar_codex_cloud_last_success": "Dernière synchronisation réussie\u202f: {time}",
+  "status_bar_codex_cloud_homes": "Dossiers Codex\u202f: {homes}",
+  "appearance_message_colors": "Couleurs des messages",
+  "appearance_message_colors_description": "Attribuez une couleur à chaque type de message. Le préréglage daltonisme utilise des teintes qui restent distinctes avec les déficiences de la vision des couleurs les plus courantes et ajoute des motifs de ligne, pour distinguer les types par la forme autant que par la couleur.",
+  "appearance_message_colors_preset": "Préréglage des couleurs de message",
+  "appearance_message_colors_preset_default": "Thème par défaut",
+  "appearance_message_colors_preset_colorblind": "Adapté au daltonisme",
+  "appearance_message_colors_preset_custom": "Personnalisé",
+  "appearance_message_colors_patterns": "Distinguer les types de message par des motifs de ligne en plus de la couleur",
+  "appearance_message_colors_reset_all": "Rétablir les valeurs par défaut",
+  "appearance_message_colors_reset_role": "Réinitialiser",
+  "appearance_message_colors_reset_role_label": "Réinitialiser la couleur : {role}",
+  "appearance_message_colors_role_label": "Couleur : {role}",
+  "appearance_message_colors_picker": "Ouvrir le sélecteur de couleur",
+  "appearance_message_colors_hex": "Couleur hexadécimale",
+  "appearance_message_colors_warning_text": "Le texte risque d’être difficile à lire en {modes} ({ratio}:1, minimum {required}:1).",
+  "appearance_message_colors_warning_marker": "Le repère de couleur risque d’être peu visible en {modes} ({ratio}:1, minimum {required}:1).",
+  "appearance_message_colors_mode_light": "mode clair",
+  "appearance_message_colors_mode_dark": "mode sombre",
+  "appearance_message_colors_mode_high_contrast_light": "mode clair à contraste élevé",
+  "appearance_message_colors_mode_high_contrast_dark": "mode sombre à contraste élevé",
+  "appearance_message_colors_swatch_blue": "Bleu",
+  "appearance_message_colors_swatch_vermillion": "Vermillon",
+  "appearance_message_colors_swatch_bluish_green": "Vert bleuté",
+  "appearance_message_colors_swatch_reddish_purple": "Pourpre rougeâtre",
+  "appearance_message_colors_swatch_dark_yellow": "Jaune foncé",
+  "appearance_message_colors_swatch_gray": "Gris",
+  "appearance_message_colors_preview": "Aperçu",
+  "appearance_message_colors_preview_user": "Pourquoi le test de date échoue-t-il ?",
+  "appearance_message_colors_preview_assistant": "Le jeu de test attend l’UTC. Je l’ai corrigé.",
+  "nav_friction": "Journal des frictions",
+  "friction_page_help_docs": "Fonctionnement du journal des frictions",
+  "friction_page_refresh": "Actualiser le journal des frictions",
+  "friction_date_label": "Date du résumé",
+  "friction_date_previous": "Résumé précédent",
+  "friction_date_next": "Résumé suivant",
+  "friction_date_no_match": "Aucune date correspondante",
+  "friction_build_now": "Générer maintenant",
+  "friction_build_title": "Génère un résumé pour chaque journée complète qui n'en a pas encore",
+  "friction_build_done": [
+    {
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural",
+        "local countNumber = count: number"
+      ],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countNumber} résumé généré",
+        "countPlural=other": "{countNumber} résumés générés"
+      }
+    }
+  ],
+  "friction_build_nothing": "Chaque journée complète a déjà un résumé.",
+  "friction_build_failed": "Échec de la génération : {error}",
+  "friction_empty_title": "Aucun résumé de frictions pour l'instant",
+  "friction_empty_hint": "Un résumé est généré automatiquement une fois chaque journée locale terminée, et la tâche horaire rattrape toute journée manquée. Utilisez Générer maintenant pour générer tout de suite les journées manquantes.",
+  "friction_empty_hint_remote": "Un résumé est généré automatiquement une fois chaque journée locale terminée, et la tâche horaire rattrape toute journée manquée. Pour générer tout de suite les journées manquantes, ouvrez cette page sur la machine qui exécute AgentsView, ou activez require_auth sur le serveur.",
+  "friction_load_error": "Impossible de charger le journal des frictions",
+  "friction_retry": "Réessayer",
+  "friction_issue_open": "Ouvrir {issue} dans Kata",
+  "friction_issue_file": "Créer dans Kata",
+  "friction_issue_file_title": "Créer un ticket Kata pour ce motif, ou lier celui que Kata possède déjà",
+  "friction_issue_link": "Lier un ticket",
+  "friction_issue_link_label": "Ticket Kata",
+  "friction_issue_link_placeholder": "agentsview#f001",
+  "friction_issue_link_submit": "Lier",
+  "friction_issue_cancel": "Annuler",
+  "friction_issue_unlink": "Délier",
+  "friction_issue_unlink_title": "Supprimer le lien ; le ticket Kata reste inchangé",
+  "friction_filing_retry": "Échec de la création, nouvel essai prévu",
+  "friction_filing_needs_person": "Création arrêtée",
+  "friction_filing_paused": "Création automatique en pause",
+  "friction_filing_paused_title": "La création automatique ignore ce motif, car son lien a été supprimé. Créez ou liez un ticket pour la reprendre.",
+  "friction_digest_heading": "Journal des frictions — {date}",
+  "friction_digest_built": "Généré le {when} ({timezone})",
+  "friction_p0_failed": [
+    {
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural",
+        "local countNumber = count: number"
+      ],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "a échoué dans {countNumber} session",
+        "countPlural=other": "a échoué dans {countNumber} sessions"
+      }
+    }
+  ],
+  "friction_clean_title": "Aucune friction trouvée",
+  "friction_clean_hint": [
+    {
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural",
+        "local countNumber = count: number"
+      ],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Rien n’a été signalé dans la {countNumber} session analysée.",
+        "countPlural=other": "Rien n’a été signalé dans les {countNumber} sessions analysées."
+      }
+    }
+  ],
+  "friction_clean_no_sessions": "Aucune session n’a été active ce jour-là.",
+  "friction_deferral_said": "Travail reporté : « {phrase} »",
+  "friction_pattern_retry_loop": "Boucle de nouvelles tentatives",
+  "friction_pattern_runaway_loop": "Boucle d’outils incontrôlée",
+  "friction_pattern_edit_churn": "Modifications répétées",
+  "friction_pattern_mid_task_compaction": "Compaction en cours de tâche",
+  "friction_pattern_context_pressure": "Pression sur le contexte",
+  "friction_pattern_iteration_runaway": "Longue exécution sans message de l’utilisateur",
+  "friction_digest_missing": "Aucun résumé n'existe pour le {date}.",
+  "friction_scanned": [
+    {
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural",
+        "local countNumber = count: number"
+      ],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countNumber} session analysée",
+        "countPlural=other": "{countNumber} sessions analysées"
+      }
+    }
+  ],
+  "friction_headline_title": "À examiner",
+  "friction_p0_title": "Outils en échec dans plusieurs sessions",
+  "friction_patterns_new": "Nouveaux motifs",
+  "friction_patterns_recurring": "Motifs récurrents",
+  "friction_pattern_occurrences": [
+    {
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural",
+        "local countNumber = count: number"
+      ],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countNumber} occurrence",
+        "countPlural=other": "{countNumber} occurrences"
+      }
+    }
+  ],
+  "friction_pattern_sessions": [
+    {
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural",
+        "local countNumber = count: number"
+      ],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countNumber} session",
+        "countPlural=other": "{countNumber} sessions"
+      }
+    }
+  ],
+  "friction_pattern_first_seen": "Vu pour la première fois le {date}",
+  "friction_section_corrections": "Corrections",
+  "friction_section_errors": "Erreurs",
+  "friction_section_workarounds": "Contournements",
+  "friction_section_deferrals": "Reports",
+  "friction_section_patterns": "Motifs",
+  "friction_section_frustration": "Frustration",
+  "friction_section_interruptions": "Interruptions",
+  "friction_section_diagnostics": "Diagnostics",
+  "friction_diagnostic_count": "x{count}",
+  "friction_interruption_count": [
+    {
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural",
+        "local countNumber = count: number"
+      ],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countNumber} interruption",
+        "countPlural=other": "{countNumber} interruptions"
+      }
+    }
+  ],
+  "friction_kind_correction": "Correction",
+  "friction_kind_error": "Erreur",
+  "friction_kind_workaround": "Contournement",
+  "friction_kind_deferral": "Report",
+  "friction_kind_pattern": "Motif",
+  "friction_kind_frustration": "Frustration",
+  "friction_kind_interruption": "Interruption",
+  "friction_kind_diagnostic": "Diagnostic",
+  "friction_disabled_title": "Le journal des frictions est désactivé sur ce serveur",
+  "friction_disabled_hint": "Ce serveur ne génère pas de résumés. Définissez [friction] enabled = true dans config.toml, puis redémarrez le démon. Une archive en lecture seule ne peut pas générer de résumés.",
+  "friction_markdown_title": "Markdown",
+  "friction_markdown_show": "Afficher le Markdown",
+  "friction_markdown_copy": "Copier le Markdown",
+  "friction_markdown_copied": "Markdown copié",
+  "friction_markdown_download": "Télécharger le Markdown",
+  "friction_markdown_loading": "Chargement du Markdown…",
+  "friction_markdown_error": "Impossible de charger le résumé Markdown.",
+  "friction_open_session": "Ouvrir {session} au message {ordinal}",
+  "friction_open_session_start": "Ouvrir {session}",
+  "friction_quality_card_title": "Journal des frictions",
+  "friction_quality_card_body": "Résumés quotidiens des corrections, erreurs d'outils, contournements, reports et motifs récurrents trouvés dans vos sessions.",
+  "friction_quality_card_open": "Ouvrir le journal des frictions",
+  "friction_session_title": "Constats de friction",
+  "friction_session_loading": "Chargement des constats de friction…",
+  "friction_session_error": "Les constats de friction ne sont pas disponibles.",
+  "friction_session_empty": "Aucun constat de friction dans cette session.",
+  "friction_session_jump": "Message {ordinal}",
+  "friction_session_jump_title": "Aller au message {ordinal}",
+  "docbank_subagent_open_session": "Les fichiers correspondants apparaissent à l’ouverture en tant que session.",
+  "docbank_checking": "Recherche dans Docbank…",
+  "docbank_current": "Version actuelle",
+  "docbank_prior": "Version antérieure",
+  "docbank_trash": "Corbeille",
+  "docbank_not_found": "Absent de Docbank",
+  "docbank_read_unavailable": "Fichiers de session indisponibles",
+  "docbank_unavailable": "Docbank indisponible",
+  "docbank_limit_exceeded": "Limite de recherche Docbank atteinte",
+  "docbank_bytes_not_kept": "Octets de l'image non conservés",
+  "docbank_file": "Fichier {n} · {mediaType} · {size}",
+  "docbank_file_without_size": "Fichier {n} · {mediaType}",
+  "docbank_more": "+{count} dans Docbank",
+  "meaning_name": "Recherche par sens",
+  "meaning_off": "Désactivée",
+  "meaning_on": "Activée",
+  "meaning_uses_ollama": "Utilise Ollama une fois activé",
+  "meaning_ollama": "Activée · Ollama",
+  "meaning_turning_on": "Activation",
+  "meaning_turn_on": "Activer",
+  "meaning_download": "Télécharge {size} une fois, partagés entre les applications Kenn",
+  "meaning_downloaded": "Déjà sur cet ordinateur",
+  "meaning_configured": "Utilise votre serveur configuré",
+  "meaning_downloading": "Téléchargement de {done} sur {total}",
+  "meaning_indexing": "Indexation de {done} sur {total} {items}",
+  "meaning_time_left": "{time} restantes",
+  "meaning_meanwhile": "La recherche par mots reste disponible",
+  "meaning_under_minute": "moins d’une minute",
+  "meaning_about_time": "environ {time}",
+  "meaning_progress": "Configuration de la recherche par sens",
+  "meaning_hint": "La recherche par sens est désactivée",
+  "meaning_chunks": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": { "countPlural=one": "section de texte", "countPlural=other": "sections de texte" }
+    }
+  ],
+  "empty_archive_title": "Aucune session pour l'instant",
+  "empty_archive_desc": "AgentsView lit les sessions dans ces dossiers. Elles apparaîtront ici dès qu'un agent écrira dans l'un d'eux.",
+  "empty_archive_choose_folders": "Choisir les dossiers",
+  "usage_tooltip_no_usage": "Aucune utilisation",
+  "usage_tooltip_total": "Total",
+  "session_toc_toggle": "Aller à un prompt",
+  "session_toc_toggle_shortcut": "Aller à un prompt (T)",
+  "session_toc_empty": "Aucun prompt dans cette session",
+  "session_toc_loading": "Chargement des prompts…",
+  "session_toc_more": "Les {shown} plus récents sur {total}. Tapez pour affiner.",
+  "session_toc_load_failed": "Impossible de charger les prompts",
+  "session_toc_empty_prompt": "Prompt vide",
+  "session_toc_search": "Rechercher dans les prompts",
+  "session_toc_no_match": "Aucun prompt ne correspond",
+  "shortcuts_toggle_session_toc": "Aller à un prompt",
+  "getting_started_title": "Bien démarrer",
+  "getting_started_dismiss": "Fermer",
+  "getting_started_open_session": "Ouvrir une session",
+  "getting_started_search": "Rechercher dans votre historique",
+  "getting_started_usage": "Voir votre utilisation des jetons",
+  "getting_started_insights": "Lire vos analyses",
+  "session_diagnostics_hide": "Masquer les diagnostics"
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"slices"
 	"sort"
@@ -18,6 +19,11 @@ import (
 // maxSQLVars is the maximum bind variables per IN clause to stay
 // within SQLite's default SQLITE_MAX_VARIABLE_NUMBER (999).
 const maxSQLVars = 500
+
+// analyticsDateIndexMaxWindow matches 90 days, the widest short range preset
+// in the UI (frontend/src/lib/components/shared/rangeSelection.ts).
+// Wider windows keep the scan plan to avoid fetching most rows in date-index order.
+const analyticsDateIndexMaxWindow = 90 * 24 * time.Hour
 
 var ErrUnsupportedAnalyticsSignal = errors.New(
 	"unsupported analytics signal",
@@ -48,9 +54,8 @@ func IsSupportedAnalyticsSignal(signal string) bool {
 	return ok
 }
 
-// inPlaceholders returns a "(?,?,...)" string and []any args for
-// a slice of string IDs.
-func inPlaceholders(ids []string) (string, []any) {
+// InPlaceholders binds string IDs with question-mark placeholders.
+func InPlaceholders(ids []string) (string, []any) {
 	ph := make([]string, len(ids))
 	args := make([]any, len(ids))
 	for i, id := range ids {
@@ -66,13 +71,11 @@ func queryChunked(
 	ids []string,
 	fn func(chunk []string) error,
 ) error {
-	return queryChunkedSize(ids, maxSQLVars, fn)
+	return QueryChunkedSize(ids, maxSQLVars, fn)
 }
 
-// queryChunkedSize is queryChunked with an explicit per-chunk size, for
-// queries that bind each ID more than once (and so need a smaller chunk to
-// keep the total bind count within SQLite's variable limit).
-func queryChunkedSize(
+// QueryChunkedSize executes ID batches in order, stopping on the first error.
+func QueryChunkedSize(
 	ids []string,
 	size int,
 	fn func(chunk []string) error,
@@ -88,10 +91,14 @@ func queryChunkedSize(
 
 // AnalyticsFilter is the shared filter for all analytics queries.
 type AnalyticsFilter struct {
-	From    string // ISO date YYYY-MM-DD, inclusive
-	To      string // ISO date YYYY-MM-DD, inclusive
-	Machine string // optional machine filter
-	Project string // optional project filter
+	ToolCategory   string
+	ToolName       string
+	ToolMetric     string
+	EvidenceOffset int
+	From           string // ISO date YYYY-MM-DD, inclusive
+	To             string // ISO date YYYY-MM-DD, inclusive
+	Machine        string // optional machine filter
+	Project        string // optional project filter
 	// GitBranch is a branchListSep-joined list of opaque (project, branch) tokens (EncodeBranchFilterToken).
 	GitBranch        string
 	Agent            string // optional agent filter
@@ -126,10 +133,17 @@ type AnalyticsFilter struct {
 	IncludeForks bool
 }
 
+// TrendsSessionFilter keeps session-level filters for Trends candidate selection.
+func (f AnalyticsFilter) TrendsSessionFilter() AnalyticsFilter {
+	f.From, f.To, f.Model = "", "", ""
+	f.DayOfWeek, f.Hour = nil, nil
+	return f
+}
+
 // RelationshipExclusionSQL returns the relationship_type predicate for
 // analytics aggregation. The default excludes subagent and fork rows
 // (matching the session list); IncludeSubagents and IncludeForks each
-// lift one exclusion. Exported so the PostgreSQL and DuckDB analytics
+// lift one exclusion. Exported so the PostgreSQL and ClickHouse analytics
 // builders apply the same rule.
 func (f AnalyticsFilter) RelationshipExclusionSQL() string {
 	return RelationshipExclusionSQL(f.IncludeSubagents, f.IncludeForks, "")
@@ -156,16 +170,9 @@ func RelationshipExclusionSQL(includeSubagents, includeForks bool, colPrefix str
 	}
 }
 
-// OneShotExclusionSQL wraps the one-shot exclusion predicate so it does
-// not drop subagent rows when subagents are being counted. Workflow
-// subagents are inherently one-shot (a single orchestrator prompt
-// yields one result) but represent real work, so the one-shot filter
-// would otherwise re-hide exactly the sessions IncludeSubagents is
-// meant to surface. Exported so the PostgreSQL and DuckDB builders
-// apply the same rule. base must be a self-contained boolean clause.
-func (f AnalyticsFilter) OneShotExclusionSQL(base string) string {
+func (f AnalyticsFilter) oneShotExclusionSQL(base, colPrefix string) string {
 	if f.IncludeSubagents {
-		return "(" + base + " OR relationship_type = 'subagent')"
+		return "(" + base + " OR " + colPrefix + "relationship_type = 'subagent')"
 	}
 	return base
 }
@@ -236,6 +243,14 @@ func (f AnalyticsFilter) messageWindowBoundsUTC() (string, string) {
 }
 
 func analyticsMessageWindowPred(col, from, to string) (string, []any) {
+	rangePred, args := analyticsMessageRangePred(col, from, to)
+	if rangePred == "" {
+		return "", nil
+	}
+	return "(" + col + " IS NULL OR " + col + " = '' OR strftime('%Y', " + col + ") IS NULL OR " + rangePred + ")", args
+}
+
+func analyticsMessageRangePred(col, from, to string) (string, []any) {
 	var preds []string
 	var args []any
 	if from != "" {
@@ -249,7 +264,7 @@ func analyticsMessageWindowPred(col, from, to string) (string, []any) {
 	if len(preds) == 0 {
 		return "", nil
 	}
-	return "(" + col + " IS NULL OR " + col + " = '' OR strftime('%Y', " + col + ") IS NULL OR (" + strings.Join(preds, " AND ") + "))", args
+	return "(" + strings.Join(preds, " AND ") + ")", args
 }
 
 var analyticsQueryObserver func(string)
@@ -266,9 +281,22 @@ func (f AnalyticsFilter) toolSessionWindowSQL(dateCol, sessionID string) (string
 	if sessionPred == "" {
 		return "", nil
 	}
-	messagePred, messageArgs := analyticsMessageWindowPred("wm.timestamp", from, to)
-	return "(" + sessionPred + " OR EXISTS (SELECT 1 FROM messages wm WHERE wm.session_id = " + sessionID + " AND " + messagePred + "))", append(args, messageArgs...)
+	// A message matches when its timestamp is in the window or cannot be
+	// read. Two EXISTS probes keep each case on its own index: the in-window
+	// probe stops at the first match, and idx_messages_unparsed_timestamp
+	// holds only the unreadable rows, so sessions outside the window no
+	// longer parse every message timestamp.
+	rangePred, rangeArgs := analyticsMessageRangePred("wm.timestamp", from, to)
+	return "(" + sessionPred +
+			" OR EXISTS (SELECT 1 FROM messages wm WHERE wm.session_id = " + sessionID + " AND " + rangePred + ")" +
+			" OR EXISTS (SELECT 1 FROM messages wm WHERE wm.session_id = " + sessionID + " AND " + unparsedMessageTimestampSQL + "))",
+		append(args, rangeArgs...)
 }
+
+// unparsedMessageTimestampSQL matches the WHERE clause of
+// idx_messages_unparsed_timestamp, which SQLite requires before it uses the
+// partial index.
+const unparsedMessageTimestampSQL = "(wm.timestamp IS NULL OR wm.timestamp = '' OR strftime('%Y', wm.timestamp) IS NULL)"
 
 func sqliteAnalyticsMinuteKey() string {
 	return "COALESCE(strftime('%Y-%m-%dT%H:%M', m.timestamp), m.timestamp, '')"
@@ -290,7 +318,8 @@ func (f AnalyticsFilter) buildWhereWithoutDate() (string, []any) {
 	return f.buildWhereWithDate("", false, "sessions.id")
 }
 
-func csvFilterValues(raw string) []string {
+// CSVFilterValues splits a comma-separated filter and drops blank entries.
+func CSVFilterValues(raw string) []string {
 	values := strings.Split(raw, ",")
 	out := values[:0]
 	for _, value := range values {
@@ -302,24 +331,10 @@ func csvFilterValues(raw string) []string {
 	return out
 }
 
-func sqliteAnalyticsCSVPredicate(
-	col string,
-	raw string,
-) (string, []any) {
-	values := csvFilterValues(raw)
-	if len(values) == 0 {
-		return "", nil
-	}
-	if len(values) == 1 {
-		return col + " = ?", []any{values[0]}
-	}
-	placeholders := make([]string, len(values))
-	args := make([]any, 0, len(values))
-	for i, value := range values {
-		placeholders[i] = "?"
-		args = append(args, value)
-	}
-	return col + " IN (" + strings.Join(placeholders, ",") + ")", args
+func sqliteAnalyticsCSVPredicate(col, raw string) (string, []any) {
+	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+	pred := b.ValuesPredicate(col, CSVFilterValues(raw), true)
+	return pred, b.Args()
 }
 
 func (db *DB) getAnalyticsFilteredMessageCounts(
@@ -352,7 +367,7 @@ func (db *DB) getAnalyticsModelScopedMessages(
 	if scope == nil {
 		return map[string][]ScopedMessage{}, nil
 	}
-	return scope.MessagesBySession(), nil
+	return scope, nil
 }
 
 func (db *DB) getAnalyticsFilteredMessageStats(
@@ -370,163 +385,37 @@ func (db *DB) getAnalyticsFilteredMessageStats(
 	return scope.StatsBySession(), nil
 }
 
-func (f AnalyticsFilter) buildWhereWithDate(
-	dateCol string,
-	includeDate bool,
-	sessionIDExpr string,
-) (string, []any) {
+func (f AnalyticsFilter) buildWhereWithDate(dateCol string, includeDate bool, sessionIDExpr string) (string, []any) {
+	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+	var dates []string
+	if includeDate {
+		start, startErr := time.Parse(time.DateOnly, f.From)
+		end, endErr := time.Parse(time.DateOnly, f.To)
+		if startErr != nil || endErr != nil || end.Sub(start) > analyticsDateIndexMaxWindow {
+			// Wide windows keep the scan plan instead of fetching rows through the date index.
+			dateCol = "+" + dateCol
+		}
+		from, to := f.utcRange()
+		dates = append(dates, dateCol+" >= "+b.Add(from), dateCol+" <= "+b.Add(to))
+	}
 	if sessionIDExpr == "" {
 		sessionIDExpr = "sessions.id"
 	}
-	preds := []string{
-		"message_count > 0",
-		f.RelationshipExclusionSQL(),
-		"deleted_at IS NULL",
-	}
-	var args []any
-
-	if includeDate {
-		utcFrom, utcTo := f.utcRange()
-		preds = append(preds, dateCol+" >= ?")
-		args = append(args, utcFrom)
-		preds = append(preds, dateCol+" <= ?")
-		args = append(args, utcTo)
-	}
-
-	if f.Machine != "" {
-		machines := csvFilterValues(f.Machine)
-		if len(machines) == 1 {
-			preds = append(preds, "machine = ?")
-			args = append(args, machines[0])
-		} else if len(machines) > 1 {
-			placeholders := make(
-				[]string, len(machines),
-			)
-			for i, machine := range machines {
-				placeholders[i] = "?"
-				args = append(args, machine)
-			}
-			preds = append(preds,
-				"machine IN ("+
-					strings.Join(placeholders, ",")+
-					")",
-			)
-		}
-	}
-
-	if f.Project != "" {
-		preds = append(preds, "project = ?")
-		args = append(args, f.Project)
-	}
-
-	if f.GitBranch != "" {
-		var clause string
-		clause, args = BranchPairClauseArgs("project", "git_branch", f.GitBranch, args)
-		preds = append(preds, clause)
-	}
-
-	if f.Agent != "" {
-		agents := csvFilterValues(f.Agent)
-		if len(agents) == 1 {
-			preds = append(preds, "agent = ?")
-			args = append(args, agents[0])
-		} else if len(agents) > 1 {
-			placeholders := make(
-				[]string, len(agents),
-			)
-			for i, a := range agents {
-				placeholders[i] = "?"
-				args = append(args, a)
-			}
-			preds = append(preds,
-				"agent IN ("+
-					strings.Join(placeholders, ",")+
-					")",
-			)
-		}
-	}
-
-	if f.Model != "" {
-		models := csvFilterValues(f.Model)
-		if len(models) == 1 {
-			preds = append(preds,
-				"EXISTS (SELECT 1 FROM messages m WHERE "+
-					"m.session_id = "+sessionIDExpr+" AND "+
-					"m.model = ?)")
-			args = append(args, models[0])
-		} else if len(models) > 1 {
-			placeholders := make(
-				[]string, len(models),
-			)
-			for i, m := range models {
-				placeholders[i] = "?"
-				args = append(args, m)
-			}
-			preds = append(preds,
-				"EXISTS (SELECT 1 FROM messages m WHERE "+
-					"m.session_id = "+sessionIDExpr+" AND "+
-					"m.model IN ("+
-					strings.Join(placeholders, ",")+
-					"))")
-		}
-	}
-
-	if f.MinUserMessages > 0 {
-		preds = append(preds, "user_message_count >= ?")
-		args = append(args, f.MinUserMessages)
-	}
-	scope := normalizeAutomatedScope(f.AutomatedScope, f.ExcludeAutomated)
-	if f.ExcludeOneShot {
-		if scope != "human" {
-			preds = append(preds,
-				f.OneShotExclusionSQL(
-					"(user_message_count > 1 OR is_automated = 1)"))
-		} else {
-			preds = append(preds,
-				f.OneShotExclusionSQL("user_message_count > 1"))
-		}
-	}
-	if pred := automatedScopePredicate(scope, "is_automated"); pred != "" {
-		preds = append(preds, pred)
-	}
-	if f.ExcludeInteractive {
-		preds = append(preds, "is_automated = 1")
-	}
-
-	if f.ActiveSince != "" {
-		preds = append(preds,
-			"COALESCE(NULLIF(ended_at, ''), NULLIF(started_at, ''), created_at) >= ?")
-		args = append(args, f.ActiveSince)
-	}
-
-	if pred, pargs := buildTerminationPredSQLite(f.Termination); pred != "" {
-		preds = append(preds, pred)
-		args = append(args, pargs...)
-	}
-
-	return strings.Join(preds, " AND "), args
+	where := BuildAnalyticsWhere(f, b, "", sessionIDExpr, dates)
+	return where, b.Args()
 }
 
-func normalizeAutomatedScope(scope string, excludeAutomated bool) string {
-	switch strings.TrimSpace(scope) {
+// NormalizeAutomatedScope resolves the explicit scope and legacy exclusion flag.
+func NormalizeAutomatedScope(scope string, excludeAutomated bool) string {
+	scope = strings.TrimSpace(scope)
+	switch scope {
 	case "human", "all", "automated":
-		return strings.TrimSpace(scope)
+		return scope
 	}
 	if excludeAutomated {
 		return "human"
 	}
 	return "all"
-}
-
-func automatedScopePredicate(scope, col string) string {
-	switch scope {
-	case "human":
-		return col + " = 0"
-	case "automated":
-		return col + " = 1"
-	default:
-		return ""
-	}
 }
 
 func (db *DB) queryAnalyticsModels(
@@ -575,15 +464,19 @@ func (db *DB) getAnalyticsModelsSQLiteSummary(
 	}
 
 	where, args := sqliteAnalyticsWhereSQL(f, dateCol, "s.id", true)
-	return db.queryAnalyticsModels(ctx, `
+	return db.queryAnalyticsModels(ctx, analyticsModelsQuery(where), args)
+}
+
+// analyticsModelsQuery lists the distinct models of the sessions matching
+// where. It reads messages through idx_messages_analytics_metadata.
+func analyticsModelsQuery(where string) string {
+	return `
 		SELECT DISTINCT m.model
 		FROM sessions s
 		JOIN messages m ON m.session_id = s.id
-		WHERE `+where+`
-		AND COALESCE(m.model, '') <> ''
-		ORDER BY m.model`,
-		args,
-	)
+		WHERE ` + where + `
+		AND m.model <> ''
+		ORDER BY m.model`
 }
 
 func (db *DB) getAnalyticsModelsForSessionIDs(
@@ -593,25 +486,17 @@ func (db *DB) getAnalyticsModelsForSessionIDs(
 	if len(sessionIDs) == 0 {
 		return []string{}, nil
 	}
-	seen := make(map[string]struct{}, len(sessionIDs))
-	unique := make([]string, 0, len(sessionIDs))
-	for _, sessionID := range sessionIDs {
-		if _, ok := seen[sessionID]; ok {
-			continue
-		}
-		seen[sessionID] = struct{}{}
-		unique = append(unique, sessionID)
-	}
+	unique := UniqueAnalyticsIDs(sessionIDs)
 
 	modelSet := make(map[string]struct{})
 	models := make([]string, 0)
 	if err := queryChunked(unique, func(chunk []string) error {
-		ph, args := inPlaceholders(chunk)
+		ph, args := InPlaceholders(chunk)
 		found, err := db.queryAnalyticsModels(ctx, `
 			SELECT DISTINCT model
 			FROM messages
 			WHERE session_id IN `+ph+`
-			AND COALESCE(model, '') <> ''
+			AND model <> ''
 			ORDER BY model`,
 			args,
 		)
@@ -641,17 +526,9 @@ func (db *DB) getAnalyticsModelsForSessionIDsFiltered(
 	if len(sessionIDs) == 0 {
 		return []string{}, nil
 	}
-	seen := make(map[string]struct{}, len(sessionIDs))
-	unique := make([]string, 0, len(sessionIDs))
-	for _, sessionID := range sessionIDs {
-		if _, ok := seen[sessionID]; ok {
-			continue
-		}
-		seen[sessionID] = struct{}{}
-		unique = append(unique, sessionID)
-	}
+	unique := UniqueAnalyticsIDs(sessionIDs)
 
-	filterModels := csvFilterValues(f.Model)
+	filterModels := CSVFilterValues(f.Model)
 	allowedModels := make(map[string]struct{}, len(filterModels))
 	for _, model := range filterModels {
 		allowedModels[model] = struct{}{}
@@ -660,12 +537,12 @@ func (db *DB) getAnalyticsModelsForSessionIDsFiltered(
 	modelSet := make(map[string]struct{})
 	models := make([]string, 0)
 	if err := queryChunked(unique, func(chunk []string) error {
-		ph, args := inPlaceholders(chunk)
+		ph, args := InPlaceholders(chunk)
 		rows, err := db.getReader().QueryContext(ctx, `
 			SELECT model, COALESCE(timestamp, '')
 			FROM messages
 			WHERE session_id IN `+ph+`
-			AND COALESCE(model, '') <> ''`,
+			AND model <> ''`,
 			args...,
 		)
 		if err != nil {
@@ -684,7 +561,7 @@ func (db *DB) getAnalyticsModelsForSessionIDsFiltered(
 				}
 			}
 			if f.HasTimeFilter() {
-				t, ok := localTime(ts, loc)
+				t, ok := LocalTime(ts, loc)
 				if !ok || !f.matchesTimeFilter(t) {
 					continue
 				}
@@ -892,7 +769,7 @@ func (db *DB) filteredSessionIDs(
 		if ids[sid] {
 			continue // already matched
 		}
-		t, ok := localTime(msgTS, loc)
+		t, ok := LocalTime(msgTS, loc)
 		if !ok {
 			continue
 		}
@@ -925,17 +802,15 @@ func (db *DB) filteredSessionIDsModel(
 		return nil, err
 	}
 	ids := make(map[string]bool)
-	if scope != nil {
-		for id := range scope.MessagesBySession() {
-			ids[id] = true
-		}
+	for id := range scope {
+		ids[id] = true
 	}
 	return ids, nil
 }
 
-// localTime parses a UTC timestamp string and converts it to the
+// LocalTime parses a UTC timestamp string and converts it to the
 // given location. Returns the local time and true on success.
-func localTime(
+func LocalTime(
 	ts string, loc *time.Location,
 ) (time.Time, bool) {
 	t, err := time.Parse(time.RFC3339Nano, ts)
@@ -948,10 +823,10 @@ func localTime(
 	return t.In(loc), true
 }
 
-// localDate converts a UTC timestamp string to a local date
+// LocalDate converts a UTC timestamp string to a local date
 // string (YYYY-MM-DD) in the given location.
-func localDate(ts string, loc *time.Location) string {
-	t, ok := localTime(ts, loc)
+func LocalDate(ts string, loc *time.Location) string {
+	t, ok := LocalTime(ts, loc)
 	if !ok {
 		if len(ts) >= 10 {
 			return ts[:10]
@@ -961,9 +836,9 @@ func localDate(ts string, loc *time.Location) string {
 	return t.Format("2006-01-02")
 }
 
-// percentileFloat returns the value at the given percentile
+// PercentileFloat returns the value at the given percentile
 // from a pre-sorted float64 slice.
-func percentileFloat(sorted []float64, pct float64) float64 {
+func PercentileFloat(sorted []float64, pct float64) float64 {
 	n := len(sorted)
 	if n == 0 {
 		return 0
@@ -975,10 +850,10 @@ func percentileFloat(sorted []float64, pct float64) float64 {
 	return sorted[idx]
 }
 
-// inDateRange checks if a local date falls within [from, to].
+// InDateRange checks if a local date falls within [from, to].
 // Empty bounds are treated as unbounded so callers can pass a
 // zero AnalyticsFilter to get every session.
-func inDateRange(date, from, to string) bool {
+func InDateRange(date, from, to string) bool {
 	if from != "" && date < from {
 		return false
 	}
@@ -988,10 +863,10 @@ func inDateRange(date, from, to string) bool {
 	return true
 }
 
-// medianInt returns the median of a sorted int slice of
+// MedianInt returns the median of a sorted int slice of
 // length n. For even n, returns the average of the two
 // middle elements.
-func medianInt(sorted []int, n int) int {
+func MedianInt(sorted []int, n int) int {
 	if n == 0 {
 		return 0
 	}
@@ -1030,6 +905,12 @@ type AnalyticsSummary struct {
 func (db *DB) GetAnalyticsSummary(
 	ctx context.Context, f AnalyticsFilter,
 ) (AnalyticsSummary, error) {
+	release, err := db.acquireBulkRead(ctx)
+	if err != nil {
+		return AnalyticsSummary{}, err
+	}
+	defer release()
+
 	// The summary is a token/session aggregate, so subagent sessions
 	// (including workflow subagents) are counted here.
 	f.IncludeSubagents = true
@@ -1074,8 +955,8 @@ func (db *DB) GetAnalyticsSummary(
 				SELECT CAST(AVG(message_count) AS INTEGER)
 				FROM ranked
 				WHERE rn IN (
-					CAST(((n + 1) / 2) AS INTEGER),
-					CAST(((n + 2) / 2) AS INTEGER)
+					(n + 1) / 2,
+					(n + 2) / 2
 				)
 			), 0) AS median_messages,
 			COALESCE((
@@ -1113,7 +994,7 @@ func (db *DB) GetAnalyticsSummary(
 	}
 	if !rows.Next() {
 		rows.Close()
-		return s, nil
+		return s, rows.Err()
 	}
 	if err := rows.Scan(
 		&s.TotalSessions,
@@ -1154,7 +1035,7 @@ func (db *DB) GetAnalyticsSummary(
 			FROM sessions
 			WHERE `+where+`
 		)
-		SELECT agent, COUNT(*), COALESCE(SUM(message_count), 0)
+		SELECT agent, COUNT(*), SUM(message_count)
 		FROM filtered
 		GROUP BY agent`,
 		args...,
@@ -1236,8 +1117,8 @@ func (db *DB) getAnalyticsSummaryGo(
 			return AnalyticsSummary{},
 				fmt.Errorf("scanning summary row: %w", err)
 		}
-		date := localDate(ts, loc)
-		if !inDateRange(date, f.From, f.To) {
+		date := LocalDate(ts, loc)
+		if !InDateRange(date, f.From, f.To) {
 			continue
 		}
 		if timeIDs != nil && !timeIDs[id] {
@@ -1391,8 +1272,8 @@ type ActivityResponse struct {
 	Series      []ActivityEntry `json:"series"`
 }
 
-// bucketDate truncates a date to the start of its bucket.
-func bucketDate(date string, granularity string) string {
+// BucketDate truncates a date to the start of its bucket.
+func BucketDate(date string, granularity string) string {
 	t, err := time.Parse("2006-01-02", date)
 	if err != nil {
 		return date
@@ -1422,10 +1303,10 @@ func (db *DB) getModelScopedToolCallCounts(
 	if len(sessionIDs) == 0 || strings.TrimSpace(f.Model) == "" {
 		return counts, nil
 	}
-	flt := f.messageScopeFilter()
+	flt := f.MessageScopeFilter()
 	loc := f.location()
 	if err := queryChunked(sessionIDs, func(chunk []string) error {
-		ph, args := inPlaceholders(chunk)
+		ph, args := InPlaceholders(chunk)
 		rows, err := db.getReader().QueryContext(ctx, `
 			SELECT tc.session_id, m.model, COALESCE(m.timestamp, ''), COUNT(*)
 			FROM tool_calls tc
@@ -1449,7 +1330,7 @@ func (db *DB) getModelScopedToolCallCounts(
 			if _, ok := flt.Models[model]; !ok {
 				continue
 			}
-			parsed, has := localTime(ts, loc)
+			parsed, has := LocalTime(ts, loc)
 			if !flt.MatchesDayHour(parsed, has) {
 				continue
 			}
@@ -1499,8 +1380,8 @@ func (db *DB) getAnalyticsActivityFilteredByModelTime(
 			return ActivityResponse{},
 				fmt.Errorf("scanning analytics activity session: %w", err)
 		}
-		date := localDate(ts, loc)
-		if !inDateRange(date, f.From, f.To) {
+		date := LocalDate(ts, loc)
+		if !InDateRange(date, f.From, f.To) {
 			continue
 		}
 		if timeIDs != nil && !timeIDs[id] {
@@ -1529,7 +1410,7 @@ func (db *DB) getAnalyticsActivityFilteredByModelTime(
 
 	buckets := make(map[string]*ActivityEntry)
 	for _, session := range sessions {
-		bucket := bucketDate(session.date, granularity)
+		bucket := BucketDate(session.date, granularity)
 		entry := buckets[bucket]
 		if entry == nil {
 			entry = &ActivityEntry{
@@ -1561,6 +1442,19 @@ func (db *DB) getAnalyticsActivityFilteredByModelTime(
 	}, nil
 }
 
+func activityMessageCounts(role string, thinking, system bool, subtype string, count int) (user, assistant, thought int) {
+	if role == "user" && !system && subtype != "tool_result" {
+		user = count
+	}
+	if role == "assistant" {
+		assistant = count
+	}
+	if thinking {
+		thought = count
+	}
+	return
+}
+
 // GetAnalyticsActivity returns session/message counts grouped
 // by time bucket.
 func (db *DB) GetAnalyticsActivity(
@@ -1570,6 +1464,17 @@ func (db *DB) GetAnalyticsActivity(
 	if granularity == "" {
 		granularity = "day"
 	}
+	if sessions, parts, handled, err := db.dashboardParts(ctx, f); err != nil {
+		return ActivityResponse{}, err
+	} else if handled {
+		return dashboardActivity(sessions, parts, f, granularity), nil
+	}
+	release, err := db.acquireBulkRead(ctx)
+	if err != nil {
+		return ActivityResponse{}, err
+	}
+	defer release()
+
 	if strings.TrimSpace(f.Model) != "" {
 		return db.getAnalyticsActivityFilteredByModelTime(
 			ctx, f, granularity,
@@ -1626,14 +1531,14 @@ func (db *DB) GetAnalyticsActivity(
 				fmt.Errorf("scanning activity row: %w", err)
 		}
 
-		date := localDate(ts, loc)
-		if !inDateRange(date, f.From, f.To) {
+		date := LocalDate(ts, loc)
+		if !InDateRange(date, f.From, f.To) {
 			continue
 		}
 		if timeIDs != nil && !timeIDs[sid] {
 			continue
 		}
-		bucket := bucketDate(date, granularity)
+		bucket := BucketDate(date, granularity)
 
 		entry, ok := buckets[bucket]
 		if !ok {
@@ -1655,17 +1560,10 @@ func (db *DB) GetAnalyticsActivity(
 		if role != nil {
 			entry.Messages += count
 			entry.ByAgent[agent] += count
-			switch *role {
-			case "user":
-				if !sys && sourceSubtype != "tool_result" {
-					entry.UserMessages += count
-				}
-			case "assistant":
-				entry.AssistantMessages += count
-			}
-			if hasThinking != nil && *hasThinking {
-				entry.ThinkingMessages += count
-			}
+			user, assistant, thinking := activityMessageCounts(*role, hasThinking != nil && *hasThinking, sys, sourceSubtype, count)
+			entry.UserMessages += user
+			entry.AssistantMessages += assistant
+			entry.ThinkingMessages += thinking
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -1710,7 +1608,7 @@ func (db *DB) mergeActivityToolCalls(
 	buckets map[string]*ActivityEntry,
 	model string,
 ) error {
-	ph, args := inPlaceholders(chunk)
+	ph, args := InPlaceholders(chunk)
 	q := `SELECT tc.session_id, COUNT(*)
 		FROM tool_calls tc`
 	if model != "" {
@@ -1785,6 +1683,11 @@ func (db *DB) GetAnalyticsHeatmap(
 	if metric == "" {
 		metric = "messages"
 	}
+	release, err := db.acquireBulkRead(ctx)
+	if err != nil {
+		return HeatmapResponse{}, err
+	}
+	defer release()
 
 	loc := f.location()
 	dateCol := "COALESCE(NULLIF(started_at, ''), created_at)"
@@ -1834,8 +1737,8 @@ func (db *DB) GetAnalyticsHeatmap(
 			return HeatmapResponse{},
 				fmt.Errorf("scanning heatmap row: %w", err)
 		}
-		date := localDate(ts, loc)
-		if !inDateRange(date, f.From, f.To) {
+		date := LocalDate(ts, loc)
+		if !InDateRange(date, f.From, f.To) {
 			continue
 		}
 		if timeIDs != nil && !timeIDs[id] {
@@ -1879,7 +1782,6 @@ func (db *DB) GetAnalyticsHeatmap(
 		}
 	}
 
-	// Choose which map to use based on metric
 	source := dayCounts
 	switch metric {
 	case "sessions":
@@ -1887,43 +1789,31 @@ func (db *DB) GetAnalyticsHeatmap(
 	case "output_tokens":
 		source = dayOutputTokens
 	}
+	return BuildHeatmapResponse(f.From, f.To, metric, source), nil
+}
 
-	// For output_tokens, an empty source means no sessions
-	// reported token coverage. Return an empty heatmap so the
-	// UI can show "no data" instead of a misleading zero grid.
+// BuildHeatmapResponse builds one entry per day in [from, to], clamped to
+// MaxHeatmapDays, with quartile levels from the displayed days' values. An
+// output_tokens source with no days means no session reported token coverage,
+// so the response has no entries and the UI shows "no data".
+func BuildHeatmapResponse(
+	from, to, metric string, source map[string]int,
+) HeatmapResponse {
+	entriesFrom := clampFrom(from, to)
+	out := HeatmapResponse{Metric: metric, EntriesFrom: entriesFrom}
 	if metric == "output_tokens" && len(source) == 0 {
-		return HeatmapResponse{
-			Metric:      metric,
-			EntriesFrom: clampFrom(f.From, f.To),
-		}, nil
+		return out
 	}
-
-	// Determine effective date range (clamped to MaxHeatmapDays)
-	entriesFrom := clampFrom(f.From, f.To)
-
-	// Collect non-zero values from the displayed range only,
-	// so outliers outside the window don't skew intensity.
 	var values []int
-	for date, v := range source {
-		if v > 0 && date >= entriesFrom && date <= f.To {
-			values = append(values, v)
+	for date, value := range source {
+		if value > 0 && date >= entriesFrom && date <= to {
+			values = append(values, value)
 		}
 	}
 	sort.Ints(values)
-
-	levels := computeQuartileLevels(values)
-
-	// Build entries for each day in the clamped range
-	entries := buildDateEntries(
-		entriesFrom, f.To, source, levels,
-	)
-
-	return HeatmapResponse{
-		Metric:      metric,
-		Entries:     entries,
-		Levels:      levels,
-		EntriesFrom: entriesFrom,
-	}, nil
+	out.Levels = computeQuartileLevels(values)
+	out.Entries = buildDateEntries(entriesFrom, to, source, out.Levels)
+	return out
 }
 
 // computeQuartileLevels computes thresholds from sorted values.
@@ -2035,6 +1925,12 @@ type ProjectsAnalyticsResponse struct {
 func (db *DB) GetAnalyticsProjects(
 	ctx context.Context, f AnalyticsFilter,
 ) (ProjectsAnalyticsResponse, error) {
+	release, err := db.acquireBulkRead(ctx)
+	if err != nil {
+		return ProjectsAnalyticsResponse{}, err
+	}
+	defer release()
+
 	// Per-project session/token breakdown is an aggregate, so subagent
 	// sessions (including workflow subagents) are counted here.
 	f.IncludeSubagents = true
@@ -2094,8 +1990,8 @@ func (db *DB) GetAnalyticsProjects(
 			return ProjectsAnalyticsResponse{},
 				fmt.Errorf("scanning project row: %w", err)
 		}
-		date := localDate(ts, loc)
-		if !inDateRange(date, f.From, f.To) {
+		date := LocalDate(ts, loc)
+		if !InDateRange(date, f.From, f.To) {
 			continue
 		}
 		if timeIDs != nil && !timeIDs[id] {
@@ -2185,7 +2081,7 @@ func (db *DB) GetAnalyticsProjects(
 			FirstSession:   pd.first,
 			LastSession:    pd.last,
 			AvgMessages:    avg,
-			MedianMessages: medianInt(pd.counts, n),
+			MedianMessages: MedianInt(pd.counts, n),
 			Agents:         pd.agents,
 			DailyTrend:     trend,
 		})
@@ -2218,6 +2114,17 @@ type HourOfWeekResponse struct {
 func (db *DB) GetAnalyticsHourOfWeek(
 	ctx context.Context, f AnalyticsFilter,
 ) (HourOfWeekResponse, error) {
+	if sessions, parts, handled, err := db.dashboardParts(ctx, f); err != nil {
+		return HourOfWeekResponse{}, err
+	} else if handled {
+		return dashboardHours(sessions, parts), nil
+	}
+	release, err := db.acquireBulkRead(ctx)
+	if err != nil {
+		return HourOfWeekResponse{}, err
+	}
+	defer release()
+
 	if strings.TrimSpace(f.Model) != "" {
 		return db.getAnalyticsHourOfWeekFilteredByModel(ctx, f)
 	}
@@ -2245,11 +2152,11 @@ func (db *DB) GetAnalyticsHourOfWeek(
 			return HourOfWeekResponse{},
 				fmt.Errorf("scanning hour-of-week row: %w", err)
 		}
-		sessDate := localDate(sessTS, loc)
-		if !inDateRange(sessDate, f.From, f.To) {
+		sessDate := LocalDate(sessTS, loc)
+		if !InDateRange(sessDate, f.From, f.To) {
 			continue
 		}
-		t, ok := localTime(msgTS, loc)
+		t, ok := LocalTime(msgTS, loc)
 		if !ok {
 			continue
 		}
@@ -2298,7 +2205,7 @@ func (db *DB) analyticsModelCandidateSessionIDs(
 		if err := rows.Scan(&id, &ts); err != nil {
 			return nil, fmt.Errorf("scanning model candidate session: %w", err)
 		}
-		if !inDateRange(localDate(ts, loc), f.From, f.To) {
+		if !InDateRange(LocalDate(ts, loc), f.From, f.To) {
 			continue
 		}
 		ids = append(ids, id)
@@ -2328,16 +2235,14 @@ func (db *DB) getAnalyticsHourOfWeekFilteredByModel(
 	}
 
 	var grid [7][24]int
-	if scope != nil {
-		for _, msgs := range scope.MessagesBySession() {
-			for _, m := range msgs {
-				if !m.HasLocalTime {
-					continue
-				}
-				// Go Sunday=0, convert to ISO Monday=0
-				dow := (int(m.LocalTime.Weekday()) + 6) % 7
-				grid[dow][m.LocalTime.Hour()]++
+	for _, msgs := range scope {
+		for _, m := range msgs {
+			if !m.HasLocalTime {
+				continue
 			}
+			// Go Sunday=0, convert to ISO Monday=0
+			dow := (int(m.LocalTime.Weekday()) + 6) % 7
+			grid[dow][m.LocalTime.Hour()]++
 		}
 	}
 
@@ -2377,8 +2282,8 @@ type SessionShapeResponse struct {
 	AutonomyDistribution []DistributionBucket `json:"autonomy_distribution"`
 }
 
-// lengthBucket returns the bucket label for a message count.
-func lengthBucket(mc int) string {
+// LengthBucket returns the bucket label for a message count.
+func LengthBucket(mc int) string {
 	switch {
 	case mc <= 5:
 		return "1-5"
@@ -2395,9 +2300,9 @@ func lengthBucket(mc int) string {
 	}
 }
 
-// durationBucket returns the bucket label for a duration in
+// DurationBucket returns the bucket label for a duration in
 // minutes.
-func durationBucket(mins float64) string {
+func DurationBucket(mins float64) string {
 	switch {
 	case mins < 5:
 		return "<5m"
@@ -2414,8 +2319,8 @@ func durationBucket(mins float64) string {
 	}
 }
 
-// autonomyBucket returns the bucket label for an autonomy ratio.
-func autonomyBucket(ratio float64) string {
+// AutonomyBucket returns the bucket label for an autonomy ratio.
+func AutonomyBucket(ratio float64) string {
 	switch {
 	case ratio < 0.5:
 		return "<0.5"
@@ -2472,11 +2377,32 @@ func mapToBuckets(
 	return buckets
 }
 
+// LengthDistributionBuckets orders message-count buckets for display.
+func LengthDistributionBuckets(counts map[string]int) []DistributionBucket {
+	return mapToBuckets(counts, lengthOrder)
+}
+
+// DurationDistributionBuckets orders duration buckets for display.
+func DurationDistributionBuckets(counts map[string]int) []DistributionBucket {
+	return mapToBuckets(counts, durationOrder)
+}
+
+// AutonomyDistributionBuckets orders autonomy-ratio buckets for display.
+func AutonomyDistributionBuckets(counts map[string]int) []DistributionBucket {
+	return mapToBuckets(counts, autonomyOrder)
+}
+
 // GetAnalyticsSessionShape returns distribution histograms for
 // session length, duration, and autonomy ratio.
 func (db *DB) GetAnalyticsSessionShape(
 	ctx context.Context, f AnalyticsFilter,
 ) (SessionShapeResponse, error) {
+	release, err := db.acquireBulkRead(ctx)
+	if err != nil {
+		return SessionShapeResponse{}, err
+	}
+	defer release()
+
 	loc := f.location()
 	modelFilter := strings.TrimSpace(f.Model) != ""
 	dateCol := "COALESCE(NULLIF(started_at, ''), created_at)"
@@ -2517,8 +2443,8 @@ func (db *DB) GetAnalyticsSessionShape(
 			return SessionShapeResponse{},
 				fmt.Errorf("scanning session shape row: %w", err)
 		}
-		date := localDate(ts, loc)
-		if !inDateRange(date, f.From, f.To) {
+		date := LocalDate(ts, loc)
+		if !InDateRange(date, f.From, f.To) {
 			continue
 		}
 		if timeIDs != nil && !timeIDs[id] {
@@ -2527,18 +2453,18 @@ func (db *DB) GetAnalyticsSessionShape(
 
 		totalCount++
 		if !modelFilter {
-			lengthCounts[lengthBucket(mc)]++
+			lengthCounts[LengthBucket(mc)]++
 		}
 		sessionIDs = append(sessionIDs, id)
 
 		if startedAt != nil && endedAt != nil &&
 			*startedAt != "" && *endedAt != "" {
-			tStart, okS := localTime(*startedAt, loc)
-			tEnd, okE := localTime(*endedAt, loc)
+			tStart, okS := LocalTime(*startedAt, loc)
+			tEnd, okE := LocalTime(*endedAt, loc)
 			if okS && okE {
 				mins := tEnd.Sub(tStart).Minutes()
 				if mins >= 0 {
-					durationCounts[durationBucket(mins)]++
+					durationCounts[DurationBucket(mins)]++
 				}
 			}
 		}
@@ -2564,11 +2490,11 @@ func (db *DB) GetAnalyticsSessionShape(
 			}
 			seen[sessionID] = struct{}{}
 			stat := stats[sessionID]
-			lengthCounts[lengthBucket(stat.Messages)]++
+			lengthCounts[LengthBucket(stat.Messages)]++
 			if stat.UserMessages > 0 {
 				ratio := float64(stat.ToolUseMessages) /
 					float64(stat.UserMessages)
-				autonomyCounts[autonomyBucket(ratio)]++
+				autonomyCounts[AutonomyBucket(ratio)]++
 			}
 		}
 	} else if len(sessionIDs) > 0 {
@@ -2585,10 +2511,22 @@ func (db *DB) GetAnalyticsSessionShape(
 
 	return SessionShapeResponse{
 		Count:                totalCount,
-		LengthDistribution:   mapToBuckets(lengthCounts, lengthOrder),
-		DurationDistribution: mapToBuckets(durationCounts, durationOrder),
-		AutonomyDistribution: mapToBuckets(autonomyCounts, autonomyOrder),
+		LengthDistribution:   LengthDistributionBuckets(lengthCounts),
+		DurationDistribution: DurationDistributionBuckets(durationCounts),
+		AutonomyDistribution: AutonomyDistributionBuckets(autonomyCounts),
 	}, nil
+}
+
+func autonomyChunkSQL(placeholders string) string {
+	return `SELECT session_id,
+		SUM(CASE WHEN role='user' AND is_system=0
+			AND source_subtype <> 'tool_result'
+			THEN 1 ELSE 0 END),
+		SUM(CASE WHEN role='assistant'
+			AND has_tool_use=1 THEN 1 ELSE 0 END)
+		FROM messages
+		WHERE session_id IN ` + placeholders + `
+		GROUP BY session_id`
 }
 
 // queryAutonomyChunk queries autonomy stats for a chunk of
@@ -2598,18 +2536,8 @@ func (db *DB) queryAutonomyChunk(
 	chunk []string,
 	counts map[string]int,
 ) error {
-	ph, args := inPlaceholders(chunk)
-	q := `SELECT session_id,
-		SUM(CASE WHEN role='user' AND is_system=0
-			AND COALESCE(source_subtype, '') <> 'tool_result'
-			THEN 1 ELSE 0 END),
-		SUM(CASE WHEN role='assistant'
-			AND has_tool_use=1 THEN 1 ELSE 0 END)
-		FROM messages
-		WHERE session_id IN ` + ph + `
-		GROUP BY session_id`
-
-	rows, err := db.getReader().QueryContext(ctx, q, args...)
+	ph, args := InPlaceholders(chunk)
+	rows, err := db.getReader().QueryContext(ctx, autonomyChunkSQL(ph), args...)
 	if err != nil {
 		return fmt.Errorf("querying autonomy: %w", err)
 	}
@@ -2625,7 +2553,7 @@ func (db *DB) queryAutonomyChunk(
 		}
 		if userCount > 0 {
 			ratio := float64(toolCount) / float64(userCount)
-			counts[autonomyBucket(ratio)]++
+			counts[AutonomyBucket(ratio)]++
 		}
 	}
 	return rows.Err()
@@ -2650,11 +2578,16 @@ type ToolAgentBreakdown struct {
 
 // ToolUsageAnalysis holds ranked usage for one concrete tool name.
 type ToolUsageAnalysis struct {
-	ToolName     string  `json:"tool_name"`
-	Category     string  `json:"category"`
-	CallCount    int     `json:"call_count"`
-	SessionCount int     `json:"session_count"`
-	Pct          float64 `json:"pct"`
+	ToolEffectivenessCounts
+	MissingCalls int      `json:"missing_calls"`
+	EmptyRate    *float64 `json:"empty_rate"`
+	RepeatRate   *float64 `json:"repeat_rate"`
+	RecoveryRate *float64 `json:"recovery_rate"`
+	ToolName     string   `json:"tool_name"`
+	Category     string   `json:"category"`
+	CallCount    int      `json:"call_count"`
+	SessionCount int      `json:"session_count"`
+	Pct          float64  `json:"pct"`
 }
 
 // ToolTrendEntry holds tool call counts for one time bucket.
@@ -2675,6 +2608,11 @@ type ToolsAnalyticsResponse struct {
 // ToolAnalyticsRow is a backend-neutral intermediate row used to
 // aggregate concrete tool usage after native stores apply their filters.
 type ToolAnalyticsRow struct {
+	ToolEffectivenessCounts
+	Project string
+	// Ordinal is the first ordinal among the row's calls whose message still
+	// exists; nil when none do, so evidence never links to a missing message.
+	Ordinal   *int
 	SessionID string
 	ToolName  string
 	Category  string
@@ -2733,6 +2671,7 @@ type SkillAnalyticsRow struct {
 }
 
 type toolUsageAccumulator struct {
+	ToolEffectivenessCounts
 	toolName   string
 	category   string
 	callCount  int
@@ -2770,16 +2709,13 @@ func BuildToolsAnalytics(rows []ToolAnalyticsRow) ToolsAnalyticsResponse {
 		}
 		agentCats[row.Agent][row.Category] += row.Count
 
-		week := bucketDate(row.Date, "week")
+		week := BucketDate(row.Date, "week")
 		if trendBuckets[week] == nil {
 			trendBuckets[week] = make(map[string]int)
 		}
 		trendBuckets[week][row.Category] += row.Count
 
-		name := strings.TrimSpace(row.ToolName)
-		if name == "" {
-			name = "Unknown"
-		}
+		name := normalizeToolName(row.ToolName)
 		key := row.Category + "\x00" + name
 		acc := toolCounts[key]
 		if acc == nil {
@@ -2790,6 +2726,7 @@ func BuildToolsAnalytics(rows []ToolAnalyticsRow) ToolsAnalyticsResponse {
 			}
 			toolCounts[key] = acc
 		}
+		acc.Add(row.ToolEffectivenessCounts)
 		acc.callCount += row.Count
 		if row.SessionID != "" {
 			acc.sessionIDs[row.SessionID] = struct{}{}
@@ -2858,11 +2795,16 @@ func BuildToolsAnalytics(rows []ToolAnalyticsRow) ToolsAnalyticsResponse {
 			float64(acc.callCount)/float64(resp.TotalCalls)*1000,
 		) / 10
 		resp.ByTool = append(resp.ByTool, ToolUsageAnalysis{
-			ToolName:     acc.toolName,
-			Category:     acc.category,
-			CallCount:    acc.callCount,
-			SessionCount: len(acc.sessionIDs),
-			Pct:          pct,
+			ToolEffectivenessCounts: acc.ToolEffectivenessCounts,
+			MissingCalls:            acc.callCount - acc.AnalyzedCalls,
+			EmptyRate:               toolRate(acc.EmptyCalls, acc.KnownOutcomeCalls),
+			RepeatRate:              toolRate(acc.RepeatedCalls, acc.AnalyzedCalls),
+			RecoveryRate:            toolRate(acc.RecoveredSequences, acc.RecoveredSequences+acc.AbandonedSequences),
+			ToolName:                acc.toolName,
+			Category:                acc.category,
+			CallCount:               acc.callCount,
+			SessionCount:            len(acc.sessionIDs),
+			Pct:                     pct,
 		})
 	}
 	sort.Slice(resp.ByTool, func(i, j int) bool {
@@ -2907,8 +2849,8 @@ func timestampAfter(a, b string) bool {
 	if a == "" {
 		return false
 	}
-	ta, aok := localTime(a, time.UTC)
-	tb, bok := localTime(b, time.UTC)
+	ta, aok := LocalTime(a, time.UTC)
+	tb, bok := LocalTime(b, time.UTC)
 	if aok && bok {
 		return ta.After(tb)
 	}
@@ -2972,7 +2914,7 @@ func BuildSkillsAnalytics(
 			acc.lastUsedAt = row.LastUsedAt
 		}
 		if row.Date != "" {
-			date := bucketDate(row.Date, bucket)
+			date := BucketDate(row.Date, bucket)
 			if trendBuckets[date] == nil {
 				trendBuckets[date] = map[string]int{}
 			}
@@ -3064,14 +3006,15 @@ func analyticsToolsQuery(
 	modelPred string,
 	windowPred string,
 	includeMessageMeta bool,
+	groupExpr string,
 ) string {
 	query := `SELECT tc.session_id, tc.category,
-			TRIM(COALESCE(tc.tool_name, '')), COUNT(*)`
+			TRIM(tc.tool_name), COUNT(*)`
 	if includeMessageMeta {
-		query += `, MAX(COALESCE(m.timestamp, ''))`
+		query += `, MAX(COALESCE(m.timestamp, '')), MIN(m.ordinal)` + ToolEffectivenessSQL("tc", "s.quality_signal_version")
 	}
 	query += `
-		FROM tool_calls tc`
+		FROM tool_calls tc JOIN sessions s ON s.id = tc.session_id`
 	if includeMessageMeta {
 		query += `
 		LEFT JOIN messages m
@@ -3088,11 +3031,79 @@ func analyticsToolsQuery(
 	}
 	query += `
 		GROUP BY tc.session_id, tc.category,
-			TRIM(COALESCE(tc.tool_name, ''))`
+			TRIM(tc.tool_name)`
 	if includeMessageMeta {
-		query += `, ` + sqliteAnalyticsMinuteKey()
+		query += `, ` + groupExpr
 	}
 	return query
+}
+
+// sqliteToolsDateKey uses SQLite for canonical UTC timestamps and keeps Go's
+// timestamp parsing for other inputs. The bounded offset periods cover the
+// padded message window; timestamps outside it, and ranges with no bounded
+// periods, use the same Go fallback.
+func sqliteToolsDateKey(f AnalyticsFilter) string {
+	sessionTS := `COALESCE(NULLIF(s.started_at, ''), s.created_at)`
+	ts := `(CASE WHEN COALESCE(m.timestamp, '') = '' THEN ` + sessionTS + ` ELSE m.timestamp END)`
+	fallback := `agentsview_local_date(COALESCE(m.timestamp, ''), ` + sessionTS + `, ?)`
+	loc := f.location()
+	if loc == time.UTC {
+		// SQLite counts characters; Go's invalid-date fallback takes ten bytes.
+		return `(CASE WHEN substr(` + ts + `, -1) = 'Z' AND length(CAST(substr(` + ts + `, 1, 10) AS BLOB)) = 10 THEN substr(` + ts + `, 1, 10) ELSE ` + fallback + ` END)`
+	}
+	periods := ToolsDatePeriods(f)
+	if len(periods) == 0 {
+		return fallback
+	}
+	seconds := `substr(` + ts + `, 1, 19)`
+	var localDate strings.Builder
+	localDate.WriteString(`(CASE WHEN ` + seconds + ` < '` + periods[0].Start.Format("2006-01-02T15:04:05") + `' THEN NULL`)
+	for _, period := range periods {
+		localDate.WriteString(` WHEN ` + seconds + ` < '` + period.End.Format("2006-01-02T15:04:05") + `' THEN strftime('%Y-%m-%d', ` + seconds + `, '` + fmt.Sprintf("%+d seconds", period.Offset) + `')`)
+	}
+	localDate.WriteString(` END)`)
+	// Invalid timestamps use their first ten bytes. When SQLite's date agrees
+	// with those bytes, both parsers produce the same date. Strip fractions
+	// before SQLite rounds; resolve the remaining cases with Go.
+	return `(CASE WHEN substr(` + ts + `, -1) = 'Z' AND ` + localDate.String() + ` = substr(` + ts + `, 1, 10) THEN substr(` + ts + `, 1, 10) ELSE ` + fallback + ` END)`
+}
+
+// ToolsDatePeriod describes one UTC interval with a constant local offset.
+type ToolsDatePeriod struct {
+	Start, End time.Time
+	Offset     int
+}
+
+// ToolsDatePeriods bounds the timezone transitions used for tool date grouping;
+// ranges needing more than 128 periods return nil.
+func ToolsDatePeriods(f AnalyticsFilter) []ToolsDatePeriod {
+	if f.From == "" || f.To == "" {
+		return nil
+	}
+	start, err := time.Parse("2006-01-02", f.From)
+	if err != nil {
+		return nil
+	}
+	end, err := time.Parse("2006-01-02", f.To)
+	if err != nil || end.Before(start) {
+		return nil
+	}
+	start, end = start.Add(-48*time.Hour), end.Add(72*time.Hour)
+	loc := LoadLocationOr(f.Timezone, time.UTC)
+	var periods []ToolsDatePeriod
+	for cursor := start; cursor.Before(end); {
+		_, offset := cursor.In(loc).Zone()
+		_, until := cursor.In(loc).ZoneBounds()
+		if until.IsZero() || until.After(end) {
+			until = end
+		}
+		if !until.After(cursor) || len(periods) == 128 {
+			return nil
+		}
+		periods = append(periods, ToolsDatePeriod{Start: cursor.UTC(), End: until.UTC(), Offset: offset})
+		cursor = until
+	}
+	return periods
 }
 
 func analyticsSkillsQuery(
@@ -3106,7 +3117,7 @@ func analyticsSkillsQuery(
 		LEFT JOIN messages m
 			ON m.session_id = tc.session_id AND m.id = tc.message_id
 		WHERE tc.session_id IN ` + placeholders + `
-			AND TRIM(COALESCE(tc.skill_name, '')) != ''`
+			AND TRIM(tc.skill_name) != ''`
 	if modelPred != "" {
 		query += `
 			AND ` + modelPred
@@ -3122,9 +3133,67 @@ func analyticsSkillsQuery(
 
 // GetAnalyticsTools returns tool usage analytics aggregated
 // from the tool_calls table.
-func (db *DB) GetAnalyticsTools(
+func (db *DB) GetAnalyticsTools(ctx context.Context, f AnalyticsFilter) (ToolsAnalyticsResponse, error) {
+	if TerminationUsesTime(f.Termination) {
+		return db.analyticsTools(ctx, f)
+	}
+	return keptAnalyticsWithIdentity(ctx, db, "tools", f, func(ctx context.Context, f AnalyticsFilter, identity string) (ToolsAnalyticsResponse, error) {
+		return db.analyticsToolsWithIdentity(ctx, f, &identity)
+	})
+}
+
+func (db *DB) analyticsTools(ctx context.Context, f AnalyticsFilter) (ToolsAnalyticsResponse, error) {
+	return db.analyticsToolsWithIdentity(ctx, f, nil)
+}
+
+func (db *DB) analyticsToolsWithIdentity(ctx context.Context, f AnalyticsFilter, identity *string) (ToolsAnalyticsResponse, error) {
+	release, err := db.acquireBulkRead(ctx)
+	if err != nil {
+		return ToolsAnalyticsResponse{}, err
+	}
+	defer release()
+
+	db.trendsPartsDisk()
+	if db.trendsDisk.Enabled() {
+		if identity == nil {
+			id, err := db.GetDatabaseID(ctx)
+			if err == nil {
+				identity = &id
+			}
+		}
+		if identity != nil && *identity != "" {
+			if result, handled, err := db.toolsFromParts(ctx, *identity, f); handled {
+				return result, err
+			}
+		}
+	}
+	rows, err := db.analyticsToolRows(ctx, f)
+	return BuildToolsAnalytics(rows), err
+}
+
+type toolSessionInfo struct {
+	ts, agent, project, fingerprint string
+	toolsGeneration                 *string
+}
+
+func (db *DB) analyticsToolRows(
 	ctx context.Context, f AnalyticsFilter,
-) (ToolsAnalyticsResponse, error) {
+) ([]ToolAnalyticsRow, error) {
+	sessions, err := db.toolSessions(ctx, f, false)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(sessions))
+	for id := range sessions {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return db.toolRowsFor(ctx, f, sessions, ids)
+}
+
+const toolsSessionFingerprintSQL = `json_array(COALESCE(usage_generation, ''), COALESCE(quality_signal_version, ''), COALESCE(agent, ''), COALESCE(started_at, ''), COALESCE(created_at, ''), tools_generation)`
+
+func (db *DB) toolSessions(ctx context.Context, f AnalyticsFilter, withFingerprint bool) (map[string]toolSessionInfo, error) {
 	dateCol := "COALESCE(NULLIF(started_at, ''), created_at)"
 	where, args := f.buildWhereWithoutDate()
 	if pred, windowArgs := f.toolSessionWindowSQL(dateCol, "sessions.id"); pred != "" {
@@ -3133,62 +3202,69 @@ func (db *DB) GetAnalyticsTools(
 	}
 
 	// Fetch filtered session IDs and their metadata.
-	sessQ := `SELECT id, ` + dateCol + `, agent
-		FROM sessions WHERE ` + where
+	fingerprint, generation := `''`, `NULL`
+	if withFingerprint {
+		fingerprint = toolsSessionFingerprintSQL
+		generation = `tools_generation`
+	}
+	sessQ := `SELECT id, ` + dateCol + `, agent, project, ` + fingerprint + `, ` + generation + ` FROM sessions WHERE ` + where
 
 	sessRows, err := db.getReader().QueryContext(ctx, sessQ, args...)
 	if err != nil {
-		return ToolsAnalyticsResponse{},
+		return nil,
 			fmt.Errorf("querying tool sessions: %w", err)
 	}
 	defer sessRows.Close()
 
-	type sessInfo struct {
-		ts    string
-		agent string
-	}
-	sessionMap := make(map[string]sessInfo)
-	var sessionIDs []string
+	sessionMap := make(map[string]toolSessionInfo)
 
 	for sessRows.Next() {
-		var id, ts, agent string
-		if err := sessRows.Scan(&id, &ts, &agent); err != nil {
-			return ToolsAnalyticsResponse{},
+		var id, ts, agent, project, fingerprint string
+		var generation *string
+		if err := sessRows.Scan(&id, &ts, &agent, &project, &fingerprint, &generation); err != nil {
+			return nil,
 				fmt.Errorf("scanning tool session: %w", err)
 		}
-		sessionMap[id] = sessInfo{ts: ts, agent: agent}
-		sessionIDs = append(sessionIDs, id)
+		sessionMap[id] = toolSessionInfo{ts: ts, agent: agent, project: project, fingerprint: fingerprint, toolsGeneration: generation}
 	}
 	if err := sessRows.Err(); err != nil {
-		return ToolsAnalyticsResponse{},
+		return nil,
 			fmt.Errorf("iterating tool sessions: %w", err)
 	}
 
-	resp := ToolsAnalyticsResponse{
-		ByCategory: []ToolCategoryCount{},
-		ByAgent:    []ToolAgentBreakdown{},
-		ByTool:     []ToolUsageAnalysis{},
-		Trend:      []ToolTrendEntry{},
-	}
+	return sessionMap, nil
+}
 
+func (db *DB) toolRowsFor(ctx context.Context, f AnalyticsFilter, sessionMap map[string]toolSessionInfo, sessionIDs []string) ([]ToolAnalyticsRow, error) {
 	if len(sessionIDs) == 0 {
-		return resp, nil
+		return nil, nil
 	}
 
 	// Query tool_calls for filtered sessions (chunked).
 	var toolRows []ToolAnalyticsRow
 
-	err = queryChunked(sessionIDs,
+	err := queryChunked(sessionIDs,
 		func(chunk []string) error {
-			ph, chunkArgs := inPlaceholders(chunk)
+			ph, chunkArgs := InPlaceholders(chunk)
 			modelPred, modelArgs := sqliteAnalyticsCSVPredicate(
 				"m.model", f.Model,
 			)
 			chunkArgs = append(chunkArgs, modelArgs...)
+			for _, predicate := range ToolSelectionPredicates("tc", "s.quality_signal_version", f, func(value string) string { chunkArgs = append(chunkArgs, value); return "?" }) {
+				if modelPred != "" {
+					modelPred += " AND "
+				}
+				modelPred += predicate
+			}
 			from, to := f.messageWindowBoundsUTC()
 			windowPred, windowArgs := analyticsMessageWindowPred("m.timestamp", from, to)
 			chunkArgs = append(chunkArgs, windowArgs...)
-			q := analyticsToolsQuery(ph, modelPred, windowPred, true)
+			groupExpr := sqliteAnalyticsMinuteKey()
+			if !f.HasTimeFilter() {
+				groupExpr = sqliteToolsDateKey(f)
+				chunkArgs = append(chunkArgs, f.Timezone)
+			}
+			q := analyticsToolsQuery(ph, modelPred, windowPred, true, groupExpr)
 			observeAnalyticsQuery(q)
 			rows, qErr := db.getReader().QueryContext(
 				ctx, q, chunkArgs...,
@@ -3202,8 +3278,10 @@ func (db *DB) GetAnalyticsTools(
 			for rows.Next() {
 				var sid, cat, toolName, ts string
 				var count int
+				var ordinal *int
+				var facts ToolEffectivenessCounts
 				if err := rows.Scan(
-					&sid, &cat, &toolName, &count, &ts,
+					append([]any{&sid, &cat, &toolName, &count, &ts, &ordinal}, facts.ScanTargets()...)...,
 				); err != nil {
 					return fmt.Errorf(
 						"scanning tool_call: %w", err,
@@ -3220,6 +3298,7 @@ func (db *DB) GetAnalyticsTools(
 					continue
 				}
 				toolRows = append(toolRows, ToolAnalyticsRow{
+					ToolEffectivenessCounts: facts, Ordinal: ordinal, Project: info.project,
 					SessionID: sid,
 					Category:  cat,
 					ToolName:  toolName,
@@ -3231,14 +3310,14 @@ func (db *DB) GetAnalyticsTools(
 			return rows.Err()
 		})
 	if err != nil {
-		return ToolsAnalyticsResponse{}, err
+		return nil, err
 	}
 
 	if len(toolRows) == 0 {
-		return resp, nil
+		return nil, nil
 	}
 
-	return BuildToolsAnalytics(toolRows), nil
+	return toolRows, nil
 }
 
 // ResolveSkillRowTime resolves the timestamp for a single skill call and
@@ -3259,12 +3338,12 @@ func (f AnalyticsFilter) ResolveSkillRowTime(
 	if strings.TrimSpace(usedTS) == "" {
 		usedTS = sessionTS
 	}
-	date = localDate(usedTS, loc)
-	if !inDateRange(date, f.From, f.To) {
+	date = LocalDate(usedTS, loc)
+	if !InDateRange(date, f.From, f.To) {
 		return usedTS, date, false
 	}
 	if f.HasTimeFilter() {
-		t, ok := localTime(usedTS, loc)
+		t, ok := LocalTime(usedTS, loc)
 		if !ok || !f.matchesTimeFilter(t) {
 			return usedTS, date, false
 		}
@@ -3278,6 +3357,12 @@ func (f AnalyticsFilter) ResolveSkillRowTime(
 func (db *DB) GetAnalyticsSkills(
 	ctx context.Context, f AnalyticsFilter, granularity string,
 ) (SkillsAnalyticsResponse, error) {
+	release, err := db.acquireBulkRead(ctx)
+	if err != nil {
+		return SkillsAnalyticsResponse{}, err
+	}
+	defer release()
+
 	dateCol := "COALESCE(NULLIF(started_at, ''), created_at)"
 	where, args := f.buildWhereWithoutDate()
 	if pred, windowArgs := f.toolSessionWindowSQL(dateCol, "sessions.id"); pred != "" {
@@ -3329,7 +3414,7 @@ func (db *DB) GetAnalyticsSkills(
 	var skillRows []SkillAnalyticsRow
 	err = queryChunked(sessionIDs,
 		func(chunk []string) error {
-			ph, chunkArgs := inPlaceholders(chunk)
+			ph, chunkArgs := InPlaceholders(chunk)
 			modelPred, modelArgs := sqliteAnalyticsCSVPredicate(
 				"m.model", f.Model,
 			)
@@ -3388,37 +3473,29 @@ func (db *DB) GetAnalyticsSkills(
 
 // --- Velocity ---
 
-// velocityMsg holds per-message data needed for velocity
-// calculations.
-type velocityMsg struct {
-	role          string
-	ts            time.Time
-	valid         bool
-	contentLength int
-}
-
 // queryVelocityMsgs fetches messages for a chunk of session IDs
 // and appends them to sessionMsgs, keyed by session ID.
 func (db *DB) queryVelocityMsgs(
 	ctx context.Context,
+	q messageRowsQuerier,
 	chunk []string,
 	loc *time.Location,
-	sessionMsgs map[string][]velocityMsg,
+	sessionMsgs map[string][]TimingMessage,
 ) error {
-	ph, args := inPlaceholders(chunk)
+	ph, args := InPlaceholders(chunk)
 	// COALESCE the nullable timestamp column to '' so a NULL (only present
 	// on imported/migrated archives) does not fail rows.Scan with
-	// "converting NULL to string is unsupported". localTime treats "" as
+	// "converting NULL to string is unsupported". LocalTime treats "" as
 	// invalid, so the row is excluded from velocity stats rather than
 	// crashing the analytics endpoint. This matches the NULL-safe
-	// PostgreSQL and DuckDB velocity twins.
-	q := `SELECT session_id, ordinal, role,
+	// PostgreSQL and ClickHouse velocity twins.
+	query := `SELECT session_id, ordinal, role,
 		COALESCE(timestamp, ''), content_length
 		FROM messages
-		WHERE session_id IN ` + ph + `
+		WHERE ` + ExcludeClaudeHooksSQL("source_subtype") + ` AND session_id IN ` + ph + `
 		ORDER BY session_id, ordinal`
 
-	rows, err := db.getReader().QueryContext(ctx, q, args...)
+	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf(
 			"querying velocity messages: %w", err,
@@ -3438,11 +3515,11 @@ func (db *DB) queryVelocityMsgs(
 				"scanning velocity msg: %w", err,
 			)
 		}
-		t, ok := localTime(ts, loc)
+		t, ok := LocalTime(ts, loc)
 		sessionMsgs[sid] = append(sessionMsgs[sid],
-			velocityMsg{
-				role: role, ts: t, valid: ok,
-				contentLength: cl,
+			TimingMessage{
+				Role: role, Time: t, Valid: ok,
+				ContentLength: cl,
 			})
 	}
 	return rows.Err()
@@ -3452,8 +3529,8 @@ func (db *DB) getAnalyticsVelocityMessages(
 	ctx context.Context,
 	sessionIDs []string,
 	f AnalyticsFilter,
-) (map[string][]velocityMsg, error) {
-	sessionMsgs := make(map[string][]velocityMsg, len(sessionIDs))
+) (map[string][]TimingMessage, error) {
+	sessionMsgs := make(map[string][]TimingMessage, len(sessionIDs))
 	if len(sessionIDs) == 0 {
 		return sessionMsgs, nil
 	}
@@ -3461,7 +3538,7 @@ func (db *DB) getAnalyticsVelocityMessages(
 	loc := f.location()
 	if strings.TrimSpace(f.Model) == "" {
 		err := queryChunked(sessionIDs, func(chunk []string) error {
-			return db.queryVelocityMsgs(ctx, chunk, loc, sessionMsgs)
+			return db.queryVelocityMsgs(ctx, db.getReader(), chunk, loc, sessionMsgs)
 		})
 		return sessionMsgs, err
 	}
@@ -3473,15 +3550,7 @@ func (db *DB) getAnalyticsVelocityMessages(
 	if scope == nil {
 		return sessionMsgs, nil
 	}
-	for sessionID, rows := range scope.TimingBySession() {
-		for _, row := range rows {
-			sessionMsgs[sessionID] = append(sessionMsgs[sessionID], velocityMsg{
-				role: row.Role, ts: row.Time, valid: row.Valid,
-				contentLength: row.ContentLength,
-			})
-		}
-	}
-	return sessionMsgs, nil
+	return scope.TimingBySession(), nil
 }
 
 // Percentiles holds p50 and p90 values.
@@ -3513,9 +3582,9 @@ type VelocityResponse struct {
 	ByComplexity []VelocityBreakdown `json:"by_complexity"`
 }
 
-// complexityBucket returns the complexity label based on
+// ComplexityBucket returns the complexity label based on
 // message count.
-func complexityBucket(mc int) string {
+func ComplexityBucket(mc int) string {
 	switch {
 	case mc <= 15:
 		return "1-15"
@@ -3537,122 +3606,53 @@ type velocityAccumulator struct {
 	sessions       int
 }
 
-// populateVelocityAccumulator fetches per-message timestamps and tool
-// counts for the given sessions and feeds them through
-// processSessionVelocity into a single accumulator. Used by
-// GetSessionStats, which already has its filtered session list and
-// only needs the overall velocity slice — no agent/complexity
-// breakdowns. Sessions with fewer than two messages are silently
-// skipped, matching GetAnalyticsVelocity.
-func populateVelocityAccumulator(
-	ctx context.Context, db *DB, sessionIDs []string,
-	loc *time.Location,
-) (*velocityAccumulator, error) {
-	accum := &velocityAccumulator{}
-	if len(sessionIDs) == 0 {
-		return accum, nil
-	}
-
-	sessionMsgs := make(map[string][]velocityMsg)
-	if err := queryChunked(sessionIDs,
-		func(chunk []string) error {
-			return db.queryVelocityMsgs(
-				ctx, chunk, loc, sessionMsgs,
-			)
-		}); err != nil {
-		return nil, err
-	}
-
-	toolCountMap := make(map[string]int)
-	err := queryChunked(sessionIDs,
-		func(chunk []string) error {
-			ph, chunkArgs := inPlaceholders(chunk)
-			q := `SELECT session_id, COUNT(*)
-				FROM tool_calls
-				WHERE session_id IN ` + ph + `
-				GROUP BY session_id`
-			rows, qErr := db.getReader().QueryContext(
-				ctx, q, chunkArgs...,
-			)
-			if qErr != nil {
-				return fmt.Errorf(
-					"querying velocity tool_calls: %w", qErr,
-				)
-			}
-			defer rows.Close()
-			for rows.Next() {
-				var sid string
-				var count int
-				if err := rows.Scan(&sid, &count); err != nil {
-					return fmt.Errorf(
-						"scanning velocity tool_call: %w", err,
-					)
-				}
-				toolCountMap[sid] = count
-			}
-			return rows.Err()
-		})
-	if err != nil {
-		return nil, err
-	}
-
-	for _, sid := range sessionIDs {
-		msgs := sessionMsgs[sid]
-		if len(msgs) < 2 {
-			continue
-		}
-		processSessionVelocity(
-			[]*velocityAccumulator{accum},
-			msgs, toolCountMap[sid],
-		)
-	}
-	return accum, nil
+// SessionVelocity is one session's contribution to velocity analytics.
+// It depends only on the session's own messages, so a store can compute it
+// once when it writes the session and reuse it for every filter.
+type SessionVelocity struct {
+	// Messages is the number of timing rows, valid or not.
+	Messages int
+	// TurnCycles holds each user-to-assistant gap in seconds, in
+	// conversation order.
+	TurnCycles []float64
+	// FirstResponse is the gap from the first user message to the first
+	// assistant message after it, or nil when either is missing.
+	FirstResponse  *float64
+	ActiveSeconds  float64
+	AssistantChars int
 }
 
-// processSessionVelocity updates every accumulator in accums with one
-// session's turn cycles, first response, and throughput contribution.
-// Shared by GetAnalyticsVelocity (which tracks overall/byAgent/
-// byComplexity) and GetSessionStats (which tracks a single overall).
-//
-// Caller must pass len(msgs) >= 2 in ordinal order. The function
-// itself bumps each accumulator's sessions counter.
-func processSessionVelocity(
-	accums []*velocityAccumulator,
-	msgs []velocityMsg,
-	toolCount int,
-) {
+// ComputeSessionVelocity reduces one session's timing rows, in ordinal
+// order, to its velocity contribution.
+func ComputeSessionVelocity(msgs []TimingMessage) SessionVelocity {
 	const maxCycleSec = 1800.0
 	// Shared with the Top Sessions "active duration" SQL so the two
 	// "active" definitions stay in lockstep.
 	const maxGapSec = ActiveGapCapSec
 
-	for _, a := range accums {
-		a.sessions++
-	}
+	v := SessionVelocity{Messages: len(msgs)}
 
 	// Turn cycles: user→assistant transitions
 	for i := 1; i < len(msgs); i++ {
 		prev := msgs[i-1]
 		cur := msgs[i]
-		if !prev.valid || !cur.valid {
+		if !prev.Valid || !cur.Valid {
 			continue
 		}
-		if prev.role == "user" && cur.role == "assistant" {
-			delta := cur.ts.Sub(prev.ts).Seconds()
+		if prev.Role == "user" && cur.Role == "assistant" {
+			delta := cur.Time.Sub(prev.Time).Seconds()
 			if delta > 0 && delta <= maxCycleSec {
-				for _, a := range accums {
-					a.turnCycles = append(a.turnCycles, delta)
-				}
+				v.TurnCycles = append(v.TurnCycles, delta)
 			}
 		}
 	}
 
 	// First response: first user → first assistant after it.
 	// Scan by ordinal (conversation order), not timestamp.
-	var firstUser, firstAsst *velocityMsg
+	var firstUser, firstAsst *TimingMessage
 	firstUserIdx := -1
 	for i := range msgs {
-		if msgs[i].role == "user" && msgs[i].valid {
+		if msgs[i].Role == "user" && msgs[i].Valid {
 			firstUser = &msgs[i]
 			firstUserIdx = i
 			break
@@ -3660,47 +3660,52 @@ func processSessionVelocity(
 	}
 	if firstUserIdx >= 0 {
 		for i := firstUserIdx + 1; i < len(msgs); i++ {
-			if msgs[i].role == "assistant" && msgs[i].valid {
+			if msgs[i].Role == "assistant" && msgs[i].Valid {
 				firstAsst = &msgs[i]
 				break
 			}
 		}
 	}
 	if firstUser != nil && firstAsst != nil {
-		delta := firstAsst.ts.Sub(firstUser.ts).Seconds()
+		delta := firstAsst.Time.Sub(firstUser.Time).Seconds()
 		// Clamp negative deltas to 0: ordinal order is
 		// authoritative, so a negative delta means clock skew,
 		// not a missing response.
-		if delta < 0 {
-			delta = 0
-		}
-		for _, a := range accums {
-			a.firstResponses = append(a.firstResponses, delta)
-		}
+		v.FirstResponse = new(max(delta, 0))
 	}
 
-	// Active minutes and throughput
-	activeSec := 0.0
-	asstChars := 0
+	// Active time and throughput
 	for i, m := range msgs {
-		if m.role == "assistant" {
-			asstChars += m.contentLength
+		if m.Role == "assistant" {
+			v.AssistantChars += m.ContentLength
 		}
-		if i > 0 && msgs[i-1].valid && m.valid {
-			gap := m.ts.Sub(msgs[i-1].ts).Seconds()
+		if i > 0 && msgs[i-1].Valid && m.Valid {
+			gap := m.Time.Sub(msgs[i-1].Time).Seconds()
 			if gap > 0 {
 				if gap > maxGapSec {
 					gap = maxGapSec
 				}
-				activeSec += gap
+				v.ActiveSeconds += gap
 			}
 		}
 	}
-	activeMins := activeSec / 60.0
-	if activeMins > 0 {
-		for _, a := range accums {
-			a.totalMsgs += len(msgs)
-			a.totalChars += asstChars
+	return v
+}
+
+// addSessionVelocity adds one session's contribution to every accumulator.
+func addSessionVelocity(
+	accums []*velocityAccumulator, v SessionVelocity, toolCount int,
+) {
+	activeMins := v.ActiveSeconds / 60.0
+	for _, a := range accums {
+		a.sessions++
+		a.turnCycles = append(a.turnCycles, v.TurnCycles...)
+		if v.FirstResponse != nil {
+			a.firstResponses = append(a.firstResponses, *v.FirstResponse)
+		}
+		if activeMins > 0 {
+			a.totalMsgs += v.Messages
+			a.totalChars += v.AssistantChars
 			a.totalToolCalls += toolCount
 			a.activeMinutes += activeMins
 		}
@@ -3738,15 +3743,15 @@ func (a *velocityAccumulator) computeOverview() VelocityOverview {
 	var v VelocityOverview
 	v.TurnCycleSec = Percentiles{
 		P50: math.Round(
-			percentileFloat(a.turnCycles, 0.5)*10) / 10,
+			PercentileFloat(a.turnCycles, 0.5)*10) / 10,
 		P90: math.Round(
-			percentileFloat(a.turnCycles, 0.9)*10) / 10,
+			PercentileFloat(a.turnCycles, 0.9)*10) / 10,
 	}
 	v.FirstResponseSec = Percentiles{
 		P50: math.Round(
-			percentileFloat(a.firstResponses, 0.5)*10) / 10,
+			PercentileFloat(a.firstResponses, 0.5)*10) / 10,
 		P90: math.Round(
-			percentileFloat(a.firstResponses, 0.9)*10) / 10,
+			PercentileFloat(a.firstResponses, 0.9)*10) / 10,
 	}
 	if a.activeMinutes > 0 {
 		v.MsgsPerActiveMin = math.Round(
@@ -3764,6 +3769,21 @@ func (a *velocityAccumulator) computeOverview() VelocityOverview {
 func (db *DB) GetAnalyticsVelocity(
 	ctx context.Context, f AnalyticsFilter,
 ) (VelocityResponse, error) {
+	return keptAnalytics(ctx, db, "velocity", f, db.analyticsVelocity)
+}
+
+func (db *DB) analyticsVelocity(ctx context.Context, f AnalyticsFilter) (VelocityResponse, error) {
+	if sessions, parts, handled, err := db.dashboardParts(ctx, f); err != nil {
+		return VelocityResponse{}, err
+	} else if handled {
+		return dashboardVelocity(sessions, parts), nil
+	}
+	release, err := db.acquireBulkRead(ctx)
+	if err != nil {
+		return VelocityResponse{}, err
+	}
+	defer release()
+
 	loc := f.location()
 	dateCol := "COALESCE(NULLIF(started_at, ''), created_at)"
 	where, args := f.buildWhere(dateCol)
@@ -3790,11 +3810,7 @@ func (db *DB) GetAnalyticsVelocity(
 	}
 	defer sessRows.Close()
 
-	type sessInfo struct {
-		agent string
-		mc    int
-	}
-	sessionMap := make(map[string]sessInfo)
+	sessionMap := make(map[string]VelocitySession)
 	var sessionIDs []string
 
 	for sessRows.Next() {
@@ -3806,14 +3822,14 @@ func (db *DB) GetAnalyticsVelocity(
 			return VelocityResponse{},
 				fmt.Errorf("scanning velocity session: %w", err)
 		}
-		date := localDate(ts, loc)
-		if !inDateRange(date, f.From, f.To) {
+		date := LocalDate(ts, loc)
+		if !InDateRange(date, f.From, f.To) {
 			continue
 		}
 		if timeIDs != nil && !timeIDs[id] {
 			continue
 		}
-		sessionMap[id] = sessInfo{agent: agent, mc: mc}
+		sessionMap[id] = VelocitySession{Agent: agent, MessageCount: mc}
 		sessionIDs = append(sessionIDs, id)
 	}
 	if err := sessRows.Err(); err != nil {
@@ -3836,7 +3852,7 @@ func (db *DB) GetAnalyticsVelocity(
 		}
 		for _, sid := range sessionIDs {
 			info := sessionMap[sid]
-			info.mc = stats[sid].Messages
+			info.MessageCount = stats[sid].Messages
 			sessionMap[sid] = info
 		}
 	}
@@ -3860,7 +3876,7 @@ func (db *DB) GetAnalyticsVelocity(
 		toolCountMap = make(map[string]int)
 		err = queryChunked(sessionIDs,
 			func(chunk []string) error {
-				ph, chunkArgs := inPlaceholders(chunk)
+				ph, chunkArgs := InPlaceholders(chunk)
 				q := `SELECT session_id, COUNT(*)
 					FROM tool_calls
 					WHERE session_id IN ` + ph + `
@@ -3893,6 +3909,29 @@ func (db *DB) GetAnalyticsVelocity(
 		}
 	}
 
+	return BuildVelocityResponseFromSessions(sessionIDs, sessionMap, SessionVelocities(sessionMsgs), toolCountMap), nil
+}
+
+// VelocitySession supplies the metadata used for velocity breakdowns.
+type VelocitySession struct {
+	Agent        string
+	MessageCount int
+}
+
+// SessionVelocities reduces each session's timing rows to its velocity
+// contribution.
+func SessionVelocities(msgs map[string][]TimingMessage) map[string]SessionVelocity {
+	out := make(map[string]SessionVelocity, len(msgs))
+	for sid, timings := range msgs {
+		out[sid] = ComputeSessionVelocity(timings)
+	}
+	return out
+}
+
+// BuildVelocityResponseFromSessions aggregates per-session velocity
+// contributions and tool counts by agent and complexity. A session missing
+// from velocities, or with fewer than two timing rows, contributes nothing.
+func BuildVelocityResponseFromSessions(sessionIDs []string, sessionMap map[string]VelocitySession, velocities map[string]SessionVelocity, toolCountMap map[string]int) VelocityResponse {
 	// Process per-session metrics
 	overall := &velocityAccumulator{}
 	byAgent := make(map[string]*velocityAccumulator)
@@ -3900,13 +3939,13 @@ func (db *DB) GetAnalyticsVelocity(
 
 	for _, sid := range sessionIDs {
 		info := sessionMap[sid]
-		msgs := sessionMsgs[sid]
-		if len(msgs) < 2 {
+		velocity := velocities[sid]
+		if velocity.Messages < 2 {
 			continue
 		}
 
-		agentKey := info.agent
-		compKey := complexityBucket(info.mc)
+		agentKey := info.Agent
+		compKey := ComplexityBucket(info.MessageCount)
 
 		if byAgent[agentKey] == nil {
 			byAgent[agentKey] = &velocityAccumulator{}
@@ -3915,11 +3954,11 @@ func (db *DB) GetAnalyticsVelocity(
 			byComplexity[compKey] = &velocityAccumulator{}
 		}
 
-		processSessionVelocity(
+		addSessionVelocity(
 			[]*velocityAccumulator{
 				overall, byAgent[agentKey], byComplexity[compKey],
 			},
-			msgs, toolCountMap[sid],
+			velocity, toolCountMap[sid],
 		)
 	}
 
@@ -3973,7 +4012,7 @@ func (db *DB) GetAnalyticsVelocity(
 			})
 	}
 
-	return resp, nil
+	return resp
 }
 
 // --- Signals ---
@@ -4051,8 +4090,10 @@ type SignalCalibration struct {
 // SignalSessionsResponse returns concrete sessions that triggered
 // an aggregate signal, including the best available message excerpt.
 type SignalSessionsResponse struct {
-	Signal   string                 `json:"signal"`
-	Sessions []SignalSessionExample `json:"sessions"`
+	Total      *int                   `json:"total,omitempty"`
+	NextOffset *int                   `json:"next_offset,omitempty"`
+	Signal     string                 `json:"signal"`
+	Sessions   []SignalSessionExample `json:"sessions"`
 }
 
 type SignalSessionExample struct {
@@ -4060,7 +4101,7 @@ type SignalSessionExample struct {
 	Project        string  `json:"project"`
 	Agent          string  `json:"agent"`
 	Date           string  `json:"date"`
-	IsAutomated    bool    `json:"is_automated"`
+	IsAutomated    *bool   `json:"is_automated,omitempty"`
 	Outcome        string  `json:"outcome"`
 	HealthScore    *int    `json:"health_score"`
 	HealthGrade    *string `json:"health_grade"`
@@ -4068,9 +4109,9 @@ type SignalSessionExample struct {
 	ReasonCode     string  `json:"reason_code"`
 	Excerpt        string  `json:"excerpt"`
 	MessageOrdinal *int    `json:"message_ordinal,omitempty"`
-	FailureSignals int     `json:"failure_signals"`
-	Retries        int     `json:"retries"`
-	EditChurn      int     `json:"edit_churn"`
+	FailureSignals *int    `json:"failure_signals,omitempty"`
+	Retries        *int    `json:"retries,omitempty"`
+	EditChurn      *int    `json:"edit_churn,omitempty"`
 }
 
 type SignalMessage struct {
@@ -4118,6 +4159,7 @@ type SignalsProjectRow struct {
 // from its own SELECT and feed them into AggregateSignals
 // without duplicating the aggregation logic.
 type SignalRow struct {
+	transcriptVersion           string
 	ID                          string
 	Agent                       string
 	Project                     string
@@ -4154,10 +4196,20 @@ type SignalRow struct {
 // used the model, but the totals stay session-level aggregates and are not
 // re-attributed per model -- per-model signal attribution is not well defined
 // for most signals and is intentionally not computed here. The PostgreSQL and
-// DuckDB stores mirror this.
+// ClickHouse stores mirror this.
 func (db *DB) GetAnalyticsSignals(
 	ctx context.Context, f AnalyticsFilter,
 ) (SignalsAnalyticsResponse, error) {
+	return keptAnalytics(ctx, db, "signals", f, db.analyticsSignals)
+}
+
+func (db *DB) analyticsSignals(ctx context.Context, f AnalyticsFilter) (SignalsAnalyticsResponse, error) {
+	release, err := db.acquireBulkRead(ctx)
+	if err != nil {
+		return SignalsAnalyticsResponse{}, err
+	}
+	defer release()
+
 	loc := f.location()
 	dateCol := "COALESCE(NULLIF(started_at, ''), created_at)"
 	where, args := f.buildWhere(dateCol)
@@ -4183,7 +4235,8 @@ func (db *DB) GetAnalyticsSignals(
 		short_prompt_count, unstructured_start,
 		missing_success_criteria_count,
 		missing_verification_count, duplicate_prompt_count,
-		no_code_context_count, runaway_tool_loop_count
+		no_code_context_count, runaway_tool_loop_count,
+		transcript_revision || '|' || created_at
 		FROM sessions WHERE ` + where
 
 	rows, err := db.getReader().QueryContext(
@@ -4216,14 +4269,15 @@ func (db *DB) GetAnalyticsSignals(
 			&r.MissingVerificationCount,
 			&r.DuplicatePromptCount,
 			&r.NoCodeContextCount, &r.RunawayToolLoopCount,
+			&r.transcriptVersion,
 		); err != nil {
 			return SignalsAnalyticsResponse{},
 				fmt.Errorf(
 					"scanning signals row: %w", err,
 				)
 		}
-		r.Date = localDate(ts, loc)
-		if !inDateRange(r.Date, f.From, f.To) {
+		r.Date = LocalDate(ts, loc)
+		if !InDateRange(r.Date, f.From, f.To) {
 			continue
 		}
 		if timeIDs != nil && !timeIDs[r.ID] {
@@ -4254,8 +4308,22 @@ func (db *DB) GetAnalyticsSignalSessions(
 	signal string,
 	limit int,
 ) (SignalSessionsResponse, error) {
-	if !IsSupportedAnalyticsSignal(signal) {
+	if !IsToolMetric(signal) && !IsSupportedAnalyticsSignal(signal) {
 		return SignalSessionsResponse{}, ErrUnsupportedAnalyticsSignal
+	}
+	release, err := db.acquireBulkRead(ctx)
+	if err != nil {
+		return SignalSessionsResponse{}, err
+	}
+	defer release()
+
+	if IsToolMetric(signal) {
+		f.ToolMetric = signal
+		rows, err := db.analyticsToolRows(ctx, f)
+		if err != nil {
+			return SignalSessionsResponse{}, err
+		}
+		return BuildToolMetricEvidence(rows, signal, f.ToolName, f.EvidenceOffset, limit), nil
 	}
 	if limit <= 0 || limit > 20 {
 		limit = 10
@@ -4264,8 +4332,10 @@ func (db *DB) GetAnalyticsSignalSessions(
 	if err != nil {
 		return SignalSessionsResponse{}, err
 	}
-	if err := db.populateFrustrationMarkers(ctx, rows); err != nil {
-		return SignalSessionsResponse{}, err
+	if signal == "frustration_marker_count" {
+		if err := db.populateFrustrationMarkers(ctx, rows); err != nil {
+			return SignalSessionsResponse{}, err
+		}
 	}
 	candidates := SignalCandidates(rows, signal, limit)
 	messages, err := db.signalMessages(ctx, candidates, f)
@@ -4307,7 +4377,8 @@ func (db *DB) signalRows(
 		short_prompt_count, unstructured_start,
 		missing_success_criteria_count,
 		missing_verification_count, duplicate_prompt_count,
-		no_code_context_count, runaway_tool_loop_count
+		no_code_context_count, runaway_tool_loop_count,
+		transcript_revision || '|' || created_at
 		FROM sessions WHERE ` + where
 
 	rows, err := db.getReader().QueryContext(ctx, query, args...)
@@ -4323,7 +4394,7 @@ func (db *DB) signalRows(
 		if err != nil {
 			return nil, err
 		}
-		if !inDateRange(r.Date, f.From, f.To) {
+		if !InDateRange(r.Date, f.From, f.To) {
 			continue
 		}
 		if timeIDs != nil && !timeIDs[r.ID] {
@@ -4346,17 +4417,69 @@ func (db *DB) populateFrustrationMarkers(
 	if len(rows) == 0 {
 		return nil
 	}
+	m := &db.frustrationMemo
+	generation := m.Generation()
 	idx := make(map[string]int, len(rows))
 	ids := make([]string, 0, len(rows))
 	for i := range rows {
+		if count, ok := m.Lookup(generation, rows[i].ID, rows[i].transcriptVersion); ok {
+			rows[i].FrustrationMarkerCount = count
+			continue
+		}
 		idx[rows[i].ID] = i
 		ids = append(ids, rows[i].ID)
 	}
-	return queryChunked(ids, func(chunk []string) error {
-		ph, args := inPlaceholders(chunk)
-		q := `SELECT session_id, ordinal, content, is_system
+	hasMarkers := true
+	// Read-only archives may predate this table. Remove this fallback if
+	// read-only open starts requiring the table.
+	if db.readOnly {
+		if err := db.getReader().QueryRowContext(ctx, `SELECT EXISTS(
+			SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_frustration_markers'
+		)`).Scan(&hasMarkers); err != nil {
+			return fmt.Errorf("checking frustration markers table: %w", err)
+		}
+	}
+	if hasMarkers {
+		err := queryChunked(ids, func(chunk []string) error {
+			ph, args := InPlaceholders(chunk)
+			args = append([]any{signals.FrustrationMarkerVersion}, args...)
+			stored, err := db.getReader().QueryContext(ctx, `SELECT session_id, transcript_key, count
+				FROM session_frustration_markers WHERE marker_version = ? AND session_id IN `+ph, args...)
+			if err != nil {
+				return err
+			}
+			defer stored.Close()
+			for stored.Next() {
+				var id, key string
+				var count int
+				if err := stored.Scan(&id, &key, &count); err != nil {
+					return err
+				}
+				if i, ok := idx[id]; ok && rows[i].transcriptVersion == key {
+					rows[i].FrustrationMarkerCount = count
+					m.Store(generation, id, key, count)
+					delete(idx, id)
+				}
+			}
+			return stored.Err()
+		})
+		if err != nil {
+			return fmt.Errorf("reading frustration markers: %w", err)
+		}
+	}
+	pending := ids[:0]
+	for _, id := range ids {
+		if _, ok := idx[id]; ok {
+			pending = append(pending, id)
+		}
+	}
+	ids = pending
+	err := queryChunked(ids, func(chunk []string) error {
+		ph, args := InPlaceholders(chunk)
+		q := `SELECT session_id, content
 			FROM messages
-			WHERE role = 'user' AND COALESCE(source_subtype, '') <> 'tool_result' AND session_id IN ` + ph
+			WHERE role = 'user' AND source_subtype <> 'tool_result'
+				AND is_system = 0 AND session_id IN ` + ph
 		msgRows, err := db.getReader().QueryContext(ctx, q, args...)
 		if err != nil {
 			return fmt.Errorf(
@@ -4366,17 +4489,13 @@ func (db *DB) populateFrustrationMarkers(
 		defer msgRows.Close()
 		for msgRows.Next() {
 			var sessionID, content string
-			var ordinal int
-			var isSystem bool
-			if err := msgRows.Scan(
-				&sessionID, &ordinal, &content, &isSystem,
-			); err != nil {
+			if err := msgRows.Scan(&sessionID, &content); err != nil {
 				return fmt.Errorf(
 					"scanning frustration marker: %w", err,
 				)
 			}
 			i, ok := idx[sessionID]
-			if !ok || isSystem {
+			if !ok {
 				continue
 			}
 			if signals.IsFrustrationMarker(content) {
@@ -4390,6 +4509,54 @@ func (db *DB) populateFrustrationMarkers(
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if len(ids) > 0 && !db.readOnly && !db.usageOnlyStorage() {
+		if err := db.storeFrustrationMarkers(ctx, generation, ids, idx, rows); err != nil {
+			log.Printf("storing frustration markers: %v", err)
+			return ctx.Err()
+		}
+	}
+	for _, id := range ids {
+		r := rows[idx[id]]
+		m.Store(generation, id, r.transcriptVersion, r.FrustrationMarkerCount)
+	}
+	return nil
+}
+
+func (db *DB) storeFrustrationMarkers(ctx context.Context, generation uint64, ids []string, idx map[string]int, rows []SignalRow) error {
+	if err := db.lockWriterCtx(ctx); err != nil {
+		return err
+	}
+	defer db.mu.Unlock()
+	if db.frustrationMemo.Generation() != generation {
+		return nil
+	}
+	tx, err := db.getWriter().BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, id := range ids {
+		r := rows[idx[id]]
+		_, err := tx.ExecContext(ctx, `INSERT INTO session_frustration_markers
+			(session_id, transcript_key, marker_version, count)
+			SELECT id, ?, ?, ? FROM sessions
+			WHERE id = ? AND transcript_revision || '|' || created_at = ?
+			ON CONFLICT(session_id) DO UPDATE SET
+				transcript_key = excluded.transcript_key,
+				marker_version = excluded.marker_version,
+				count = excluded.count`,
+			r.transcriptVersion, signals.FrustrationMarkerVersion, r.FrustrationMarkerCount, id, r.transcriptVersion)
+		if err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func scanSignalRow(rs rowScanner, loc *time.Location) (SignalRow, error) {
@@ -4410,12 +4577,13 @@ func scanSignalRow(rs rowScanner, loc *time.Location) (SignalRow, error) {
 		&r.MissingVerificationCount,
 		&r.DuplicatePromptCount,
 		&r.NoCodeContextCount, &r.RunawayToolLoopCount,
+		&r.transcriptVersion,
 	); err != nil {
 		return SignalRow{}, fmt.Errorf(
 			"scanning signal row: %w", err,
 		)
 	}
-	r.Date = localDate(ts, loc)
+	r.Date = LocalDate(ts, loc)
 	return r, nil
 }
 
@@ -4489,18 +4657,18 @@ func (db *DB) signalMessages(
 		}
 		return out, nil
 	}
-	filterModels := csvFilterValues(f.Model)
+	filterModels := CSVFilterValues(f.Model)
 	err := queryChunked(ids, func(chunk []string) error {
-		ph, args := inPlaceholders(chunk)
+		ph, args := InPlaceholders(chunk)
 		q := `SELECT session_id, ordinal, role, content,
-					COALESCE(timestamp, ''), is_system, has_tool_use, COALESCE(source_subtype, '')
+					COALESCE(timestamp, ''), is_system, has_tool_use, source_subtype
 				FROM messages
 				WHERE session_id IN ` + ph
 		if len(filterModels) == 1 {
 			q += ` AND model = ?`
 			args = append(args, filterModels[0])
 		} else if len(filterModels) > 1 {
-			modelPH, modelArgs := inPlaceholders(filterModels)
+			modelPH, modelArgs := InPlaceholders(filterModels)
 			q += ` AND model IN ` + modelPH
 			args = append(args, modelArgs...)
 		}
@@ -4551,7 +4719,7 @@ func BuildSignalExamples(
 			Project:        r.Project,
 			Agent:          r.Agent,
 			Date:           r.Date,
-			IsAutomated:    r.IsAutomated,
+			IsAutomated:    new(r.IsAutomated),
 			Outcome:        r.Outcome,
 			HealthScore:    r.HealthScore,
 			HealthGrade:    r.HealthGrade,
@@ -4559,9 +4727,9 @@ func BuildSignalExamples(
 			ReasonCode:     signalReason(signal),
 			Excerpt:        truncateExcerpt(excerpt, 180),
 			MessageOrdinal: ordinal,
-			FailureSignals: r.ToolFailureSignalCount,
-			Retries:        r.ToolRetryCount,
-			EditChurn:      r.EditChurnCount,
+			FailureSignals: new(r.ToolFailureSignalCount),
+			Retries:        new(r.ToolRetryCount),
+			EditChurn:      new(r.EditChurnCount),
 		})
 	}
 	return examples
@@ -5329,13 +5497,13 @@ func calibrateSignal(rows []SignalRow, signal string) SignalCalibration {
 		BaselineSessions: baseline.count,
 	}
 	if affected.count > 0 {
-		result.AffectedIncompleteRate = round1(
+		result.AffectedIncompleteRate = Round1(
 			float64(affected.incomplete) /
 				float64(affected.count) * 100,
 		)
 	}
 	if baseline.count > 0 {
-		result.BaselineIncompleteRate = round1(
+		result.BaselineIncompleteRate = Round1(
 			float64(baseline.incomplete) /
 				float64(baseline.count) * 100,
 		)
@@ -5343,14 +5511,14 @@ func calibrateSignal(rows []SignalRow, signal string) SignalCalibration {
 	if baseline.count > 0 &&
 		result.BaselineIncompleteRate > 0 &&
 		affected.count > 0 {
-		lift := round1(
+		lift := Round1(
 			result.AffectedIncompleteRate /
 				result.BaselineIncompleteRate,
 		)
 		result.IncompleteLift = &lift
 	}
 	if affected.scoreCount > 0 && baseline.scoreCount > 0 {
-		delta := round1(
+		delta := Round1(
 			float64(affected.scoreSum)/
 				float64(affected.scoreCount) -
 				float64(baseline.scoreSum)/
@@ -5424,7 +5592,8 @@ func isIncompleteOrLowQuality(r SignalRow) bool {
 	return *r.HealthGrade == "D" || *r.HealthGrade == "F"
 }
 
-func round1(v float64) float64 {
+// Round1 rounds v to one decimal place.
+func Round1(v float64) float64 {
 	return math.Round(v*10) / 10
 }
 
@@ -5490,7 +5659,8 @@ func sqliteActiveDurationExpr(sessionIDCol string) string {
 				) AS delta_ms
 			FROM messages m2
 				WHERE m2.session_id = %[2]s
-			) inner2)`, ActiveGapCapMs, sessionIDCol)
+					AND %[3]s
+			) inner2)`, ActiveGapCapMs, sessionIDCol, ExcludeClaudeHooksSQL("m2.source_subtype"))
 }
 
 // GetAnalyticsTopSessions returns the top 10 sessions by the
@@ -5502,6 +5672,12 @@ func (db *DB) GetAnalyticsTopSessions(
 	if metric == "" {
 		metric = "messages"
 	}
+	release, err := db.acquireBulkRead(ctx)
+	if err != nil {
+		return TopSessionsResponse{}, err
+	}
+	defer release()
+
 	if !f.canUseSQLiteTimeSQL() || strings.TrimSpace(f.Model) != "" {
 		return db.getAnalyticsTopSessionsGo(ctx, f, metric)
 	}
@@ -5511,8 +5687,7 @@ func (db *DB) GetAnalyticsTopSessions(
 	durationExpr := `ROUND((julianday(ended_at) -
 		julianday(started_at)) * 1440, 1)`
 	durationSelectExpr := "COALESCE(" + durationExpr + ", 0)"
-	activeDurationSelectExpr := "COALESCE(" +
-		sqliteActiveDurationExpr("sessions.id") + ", 0)"
+	activeDurationSelectExpr := sqliteActiveDurationExpr("sessions.id")
 	needsGoSort := metric == "duration"
 	var orderExpr string
 	switch metric {
@@ -5619,8 +5794,7 @@ func (db *DB) getAnalyticsTopSessionsGo(
 	// under concurrent requests.
 	activeDurationSelectExpr := "0.0"
 	if needsGoSort {
-		activeDurationSelectExpr = "COALESCE(" +
-			sqliteActiveDurationExpr("sessions.id") + ", 0)"
+		activeDurationSelectExpr = sqliteActiveDurationExpr("sessions.id")
 	}
 	query := `SELECT id, ` + dateCol + `, project,
 		first_message,
@@ -5654,8 +5828,8 @@ func (db *DB) getAnalyticsTopSessionsGo(
 			return TopSessionsResponse{},
 				fmt.Errorf("scanning top session: %w", err)
 		}
-		date := localDate(ts, loc)
-		if !inDateRange(date, f.From, f.To) {
+		date := LocalDate(ts, loc)
+		if !InDateRange(date, f.From, f.To) {
 			continue
 		}
 		if timeIDs != nil && !timeIDs[id] {
@@ -5663,8 +5837,8 @@ func (db *DB) getAnalyticsTopSessionsGo(
 		}
 		durMin := 0.0
 		if startedAt != nil && endedAt != nil {
-			tS, okS := localTime(*startedAt, loc)
-			tE, okE := localTime(*endedAt, loc)
+			tS, okS := LocalTime(*startedAt, loc)
+			tE, okE := LocalTime(*endedAt, loc)
 			if okS && okE {
 				durMin = math.Round(
 					tE.Sub(tS).Minutes()*10) / 10
@@ -5752,8 +5926,8 @@ func rankTopSessions(sessions []TopSession, needsGoSort bool) []TopSession {
 		})
 	}
 	for i := range sessions {
-		sessions[i].DurationMin = round1(sessions[i].DurationMin)
-		sessions[i].ActiveDurationMin = round1(sessions[i].ActiveDurationMin)
+		sessions[i].DurationMin = Round1(sessions[i].DurationMin)
+		sessions[i].ActiveDurationMin = Round1(sessions[i].ActiveDurationMin)
 	}
 	return sessions
 }

@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -49,11 +50,50 @@ func TestStarSessionReturns503WhileWriterClosed(t *testing.T) {
 	require.NoError(t, te.db.CloseWriter())
 	defer func() { assert.NoError(t, te.db.ReopenWriter()) }()
 
-	w := te.put(t, "/api/v1/sessions/s1/star", `{}`)
-	require.Equal(t, http.StatusServiceUnavailable, w.Code,
-		"body: %s", w.Body.String())
-	assert.Equal(t, "5", w.Header().Get("Retry-After"),
-		"a writer-closed write must advertise Retry-After")
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodPut, "/api/v1/sessions/s1/star"},
+		{http.MethodPost, "/api/v1/export/conversations/initialize"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			w := te.requestJSON(t, tc.method, tc.path, `{}`)
+			require.Equal(t, http.StatusServiceUnavailable, w.Code, w.Body.String())
+			assert.Equal(t, "5", w.Header().Get("Retry-After"))
+			assert.Contains(t, w.Body.String(), "archive is read-only for a maintenance pass; retry after it finishes")
+		})
+	}
+}
+
+func TestScopedUpgradeFreshnessStatusAndHeader(t *testing.T) {
+	te := setup(t)
+	te.seedSession(t, "s1", "alpha", 2)
+	require.NoError(t, te.db.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(),
+			"INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)",
+		)
+		return err
+	}))
+
+	type statusResponse struct {
+		ArchiveStale   bool `json:"archive_stale"`
+		UpgradePending bool `json:"upgrade_pending"`
+	}
+	assertStatus := func(w *httptest.ResponseRecorder, upgradePending bool) {
+		t.Helper()
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		status := decode[statusResponse](t, w)
+		assert.False(t, status.ArchiveStale)
+		assert.Equal(t, upgradePending, status.UpgradePending)
+	}
+
+	assertStatus(te.get(t, "/api/v1/sync/status"), true)
+	read := te.get(t, "/api/v1/sessions")
+	require.Equal(t, http.StatusOK, read.Code, read.Body.String())
+	assert.Equal(t, "true", read.Header().Get("X-Agentsview-Archive-Stale"))
+
+	require.NoError(t, te.db.CompleteScopedUpgrade(t.Context()))
+	assertStatus(te.get(t, "/api/v1/sync/status"), false)
+	read = te.get(t, "/api/v1/sessions")
+	assert.Empty(t, read.Header().Get("X-Agentsview-Archive-Stale"))
 }
 
 func TestStarredHandlers(t *testing.T) {

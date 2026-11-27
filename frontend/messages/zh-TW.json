@@ -33,6 +33,7 @@
   "app_auth_placeholder": "貼上 auth token",
   "app_auth_authenticate": "驗證",
   "app_auth_disconnect_reset": "中斷並重置",
+  "session_delete_failed": "無法移至垃圾桶：{reason}",
   "app_undo_session_deleted": "對話已刪除",
   "app_undo_undo": "復原",
   "nav_toggle_sidebar": "切換側邊欄",
@@ -47,45 +48,42 @@
   "nav_activity": "活動",
   "nav_more_navigation": "更多導航",
   "nav_more": "更多",
-  "nav_trends": "趨勢",
   "nav_recall": "召回",
   "nav_pinned": "已釘選",
   "nav_quality": "品質",
   "nav_trash": "垃圾桶",
   "nav_search_sessions": "搜尋對話...",
   "nav_search_sessions_shortcut": "搜尋對話 ({shortcut})",
-  "header_transcript_normal_title": "普通 transcript - 顯示所有訊息",
-  "header_transcript_normal_label": "普通 transcript 模式",
-  "header_transcript_normal": "普通",
-  "header_transcript_focused_title": "聚焦 transcript - 僅顯示使用者提示和最終回答",
-  "header_transcript_focused_label": "聚焦 transcript 模式",
-  "header_transcript_focused": "聚焦",
-  "header_transcript_filter_title": "篩選 block 類型",
-  "header_transcript_filter_label": "篩選 block 類型",
   "header_transcript_visibility": "Block 可見性",
   "header_transcript_show_all": "全部顯示",
+  "header_view_trigger": "檢視：{layout}",
+  "header_view_trigger_focused": "檢視：{layout} · 提示和回答",
+  "header_view_trigger_label": "對話檢視：{layout}",
+  "header_view_trigger_label_focused": "對話檢視：{layout}，提示和回答",
+  "header_view_menu_label": "對話檢視",
+  "header_view_layout_heading": "版面",
+  "header_view_layout_default_description": "展開的訊息",
+  "header_view_layout_compact_description": "內容相同，間距更緊湊",
+  "header_view_layout_stream_description": "不顯示說話者標籤的聊天",
+  "header_view_layout_skim_description": "每則訊息和工具呼叫各佔一行",
+  "header_view_mode_heading": "內容",
+  "header_view_mode_normal": "所有訊息和工具呼叫",
+  "header_view_mode_focused": "只顯示你的提示和最終回答",
   "header_transcript_blocks_user": "使用者訊息",
   "header_transcript_blocks_assistant": "助手文本",
   "header_transcript_blocks_thinking": "思考區塊",
   "header_transcript_blocks_tool": "工具使用",
   "header_transcript_blocks_code": "程式碼區塊",
   "header_transcript_blocks_system": "系統邊界",
+  "header_transcript_blocks_hook": "Hook",
   "header_actions_follow_latest": "跟隨最新訊息",
   "header_actions_toggle_sort": "切換排序 (o)",
-  "header_actions_cycle_layout": "切換佈局：{layout} (l)",
-  "header_actions_cycle_layout_label": "切換訊息佈局",
-  "header_actions_export_options": "匯出對話選項",
-  "header_actions_export_session": "匯出對話",
   "header_actions_download_html": "下載 HTML 匯出",
-  "header_actions_copied_markdown_link": "已複製 Markdown 連結",
   "header_actions_copy_markdown_link": "複製 Markdown 匯出連結",
   "header_actions_copy_source_path": "複製來源檔案路徑",
-  "header_actions_publish_title": "發布到 Gist (p)",
-  "header_actions_publish_label": "發布到 Gist",
   "header_actions_publish_public": "發布公開 Gist",
   "header_actions_publish_secret": "發布私密 Gist",
   "header_actions_more_actions": "更多操作",
-  "header_actions_layout": "佈局：{layout}",
   "header_actions_refresh_data": "重整資料",
   "header_actions_refresh_data_shortcut": "重整資料 (r)",
   "header_actions_sync_sessions": "同步對話",
@@ -93,12 +91,20 @@
   "header_actions_refresh": "重新整理",
   "header_actions_sync": "同步",
   "header_actions_import_unavailable": "唯讀模式下無法匯入",
+  "header_actions_import_archive_only": "僅封存模式下無法匯入",
   "header_actions_import_conversations": "匯入對話",
   "header_actions_import": "匯入",
+  "header_actions_import_syncing": "{service} 同步正在執行。開啟匯入可查看進度或停止同步。",
   "header_actions_toggle_theme": "切換主題",
   "header_actions_settings": "設定",
   "header_actions_keyboard_shortcuts": "鍵盤快捷鍵",
   "header_actions_keyboard_shortcuts_shortcut": "鍵盤快捷鍵 (?)",
+  "status_bar_archive_stale": "封存資料結果可能已過時。",
+  "status_bar_upgrade_pending": "剖析器升級後，部分工作階段結果可能已過時。",
+  "status_bar_writes_paused": "封存資料的變更已暫停。",
+  "status_bar_archive_rebuilding": "封存資料結果可能已過時。重建完成前，變更操作已暫停。",
+  "status_bar_archive_stale_rebuild": "封存資料結果可能已過時。按一下以重建。",
+  "status_bar_sync_failed": "同步失敗",
   "status_bar_sessions": [
     {
       "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
@@ -131,6 +137,7 @@
   "status_bar_remote_unreachable_title": "無法連線遠端伺服器。開啟設定檢查 URL、token 或中斷連線。",
   "status_bar_remote_unreachable": "遠端伺服器不可達",
   "status_bar_sync_not_ready": "同步未就緒",
+  "status_bar_status_unavailable": "狀態無法使用",
   "status_bar_zoom_out": "縮小 ({shortcut} -)",
   "status_bar_reset_zoom": "重置縮放 ({shortcut} 0)",
   "status_bar_zoom_in": "放大 ({shortcut} +)",
@@ -144,6 +151,7 @@
   "status_bar_synced_ago": "已同步 {time}",
   "status_bar_build": "Build: {commit}",
   "command_palette_placeholder": "搜尋對話和訊息...",
+  "command_palette_clear_search": "清除搜尋",
   "command_palette_search_mode_label": "搜尋模式",
   "command_palette_mode_fulltext": "全文",
   "command_palette_mode_semantic": "語意",
@@ -151,8 +159,10 @@
   "command_palette_search_error": "搜尋無法使用",
   "command_palette_search_failed": "搜尋失敗。請再試一次。",
   "command_palette_semantic_setup_title": "語意搜尋尚未設定",
-  "command_palette_semantic_setup_config_step": "1. 在 config.toml 中新增 [vector] 區段，並依你的嵌入伺服器調整模型與端點（任何相容 OpenAI 的端點皆可，例如 Ollama）：",
-  "command_palette_semantic_setup_build_step": "2. 重新啟動常駐程式，然後建置索引：",
+  "command_palette_semantic_setup_config_step": "1. 將以下內容加入 config.toml：",
+  "command_palette_semantic_setup_local": "已在 Ollama 中使用 Nomic？切換至共用本機伺服器時，請使用完整設定範例以保留索引。",
+  "command_palette_semantic_setup_local_link": "伺服器設定",
+  "command_palette_semantic_setup_build_step": "2. 重新啟動守護程序，然後建立索引。CLI 會在首次下載前徵求許可：",
   "command_palette_semantic_copy_config": "複製設定片段",
   "command_palette_semantic_copy_command": "複製指令",
   "command_palette_semantic_copied": "已複製！",
@@ -161,9 +171,6 @@
   "command_palette_semantic_ready_intro": "語意搜尋已設定完成，但尚未為此封存建置嵌入索引。",
   "command_palette_semantic_build_button": "建置嵌入",
   "command_palette_semantic_build_hint": "建置會在伺服器背景執行；完成後將自動重新執行此搜尋。",
-  "command_palette_semantic_building_title": "正在建置嵌入索引...",
-  "command_palette_semantic_building_scanning": "正在掃描封存...",
-  "command_palette_semantic_building_progress": "已嵌入 {percentLabel}",
   "command_palette_semantic_failed_title": "嵌入建置失敗",
   "command_palette_search_timeout_title": "搜尋耗時過長",
   "command_palette_search_timeout_detail": "請再試一次。嵌入模型預熱時，首次語意或混合搜尋可能會較慢。",
@@ -175,7 +182,6 @@
   "command_palette_recent_sessions": "最近對話",
   "session_breadcrumb_back_to_sessions": "返回對話列表",
   "session_breadcrumb_sessions": "對話",
-  "session_breadcrumb_session_health": "對話健康度",
   "session_breadcrumb_resume_session_in_terminal": "在終端繼續對話",
   "session_breadcrumb_session_actions": "對話操作",
   "session_breadcrumb_resume_session": "繼續對話",
@@ -232,19 +238,19 @@
   "session_breadcrumb_summary_mode_tooltip": "此 transcript 缺少工具結果、思考內容和程式碼差異。需要 agy-reader sidecar 才能獲得完整保真度 — 請安裝它，若已安裝，請等待其同步完成。點擊了解如何操作。",
   "session_breadcrumb_malformed_lines": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=other": "{count} 行格式錯誤"
+        "countPlural=other": "{countLabel} 行格式錯誤"
       }
     }
   ],
   "session_breadcrumb_malformed_lines_tooltip": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=other": "來源檔案中有 {count} 行無法解析"
+        "countPlural=other": "來源檔案中有 {countLabel} 行無法解析"
       }
     }
   ],
@@ -371,9 +377,22 @@
       }
     }
   ],
+  "tool_block_image_alt": "工具輸出中的圖片",
+  "tool_block_image_open": "檢視原尺寸圖片",
+  "tool_block_image_close": "關閉原尺寸圖片",
   "thinking_block_label": "思考",
   "compact_boundary_title": "上下文窗口在此處被壓縮",
   "compact_boundary_label": "上下文已壓縮",
+  "transcript_empty_messages": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=other": "{count} 則空訊息"
+      }
+    }
+  ],
+  "transcript_empty_messages_title": "這些訊息沒有文字、思考內容或工具呼叫",
   "compact_boundary_show_full_summary": "顯示完整摘要",
   "sidebar_session_count": [
     {
@@ -427,10 +446,18 @@
   "sidebar_filters_no_match": "無匹配",
   "sidebar_filters_no_agents": "無 agents",
   "sidebar_filters_machine": "Machine",
+  "sidebar_filters_machine_loading": "正在載入機器...",
+  "sidebar_filters_machine_update_failed": "無法更新機器篩選條件。請重試。",
   "sidebar_filters_search_machines": "搜尋 machines...",
   "sidebar_filters_no_machines": "無 machines",
   "sidebar_filters_min_prompts": "最少提示數",
   "sidebar_filters_clear_filters": "清除篩選器",
+  "sidebar_filters_labels": "標籤",
+  "sidebar_filters_label_input": "依標籤篩選",
+  "sidebar_filters_label_placeholder": "新增標籤，例如 ticket=example",
+  "sidebar_filters_pull_request": "拉取請求",
+  "sidebar_filters_pull_request_input": "依拉取請求篩選",
+  "sidebar_filters_pull_request_placeholder": "owner/repo#123",
   "sidebar_row_expand": "展開",
   "sidebar_row_collapse": "摺疊",
   "sidebar_row_select_session": "選擇對話",
@@ -438,6 +465,13 @@
   "sidebar_row_star_session": "釘選對話",
   "sidebar_row_unstar_session": "取消釘選對話",
   "sidebar_row_rename": "重新命名",
+  "sidebar_row_user_message_count": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": { "countPlural=other": "{countLabel} 則使用者訊息" }
+    }
+  ],
   "sidebar_row_open_in_new_tab": "在新分頁開啟",
   "sidebar_row_delete": "刪除",
   "sidebar_row_change_project": "變更專案…",
@@ -461,6 +495,8 @@
   "shared_active_filters_clear_automated": "清除自動對話篩選器",
   "shared_active_filters_automated_included": "已包含自動對話",
   "shared_active_filters_remove_model": "移除 {model} model 篩選器",
+  "shared_active_filters_remove_label": "移除標籤 {label} 篩選器",
+  "shared_active_filters_clear_pull_request": "清除拉取請求篩選器",
   "shared_active_filters_clear_all": "清除所有篩選器",
   "shared_active_filters_clear_all_label": "全部清除",
   "shared_range_select_date_range": "選擇日期範圍",
@@ -517,6 +553,9 @@
   "shared_refresh_step_skills": "技能",
   "shared_refresh_step_top_sessions": "熱門會話",
   "shared_refresh_step_context_summary": "時間視窗概覽",
+  "shared_refresh_step_attribution_summary": "成本歸因",
+  "shared_refresh_step_reference_summary": "時間視窗成本歸因",
+  "shared_refresh_step_zoom": "專案分組",
   "shared_refresh_step_signals": "信號",
   "shared_refresh_step_comparison": "對比",
   "shared_refresh_step_pairwise": "成對對比",
@@ -547,6 +586,7 @@
   "analytics_export_csv": "匯出 CSV",
   "analytics_activity_by_day_hour": "按日期和小時查看活動",
   "analytics_summary_sessions": "對話",
+  "analytics_summary_sessions_scope": "{range} · 含 Subagent",
   "analytics_summary_messages": "訊息",
   "analytics_summary_projects": "專案",
   "analytics_summary_active_days": "活躍天數",
@@ -733,9 +773,13 @@
       }
     }
   ],
-  "analytics_top_skills_agent_breakdown": "Agent 分解",
   "analytics_top_skills_agents": "Agents",
-  "analytics_top_skills_projects": "專案：{projects}",
+  "analytics_top_skills_col_skill": "Skill",
+  "analytics_top_skills_col_share": "占比",
+  "analytics_top_skills_col_calls": "調用",
+  "analytics_top_skills_col_sessions": "對話",
+  "analytics_top_skills_col_last_used": "最近使用",
+  "analytics_top_skills_projects_label": "專案",
   "analytics_top_skills_empty": "無 skill 使用資料",
   "analytics_skill_trend_title": "Skill 使用趨勢",
   "analytics_skill_trend_other": "其他",
@@ -794,14 +838,15 @@
   "usage_tokens_attribution_title": "Token 歸因",
   "usage_attribution_treemap": "矩形樹圖",
   "usage_attribution_list": "列表",
+  "usage_tile_scale_title": "圖塊大小比例",
+  "usage_tile_scale_linear": "線性",
+  "usage_tile_scale_sqrt": "平方根",
+  "usage_tile_scale_log": "對數",
   "usage_chart_style": "圖表樣式",
   "usage_chart_style_smooth": "平滑",
   "usage_chart_style_lines": "折線",
   "usage_chart_style_bars": "長條",
   "usage_chart_day_label": "{date}：{value}",
-  "usage_click_to_hide_hint": "點擊可從圖表隱藏",
-  "usage_click_to_hide": "點擊隱藏 {label}",
-  "usage_hide_from_chart": "從圖表隱藏 {label}",
   "usage_cache_efficiency_title": "快取效率",
   "usage_cache_reads": "快取讀取",
   "usage_cache_writes": "快取寫入",
@@ -823,12 +868,11 @@
   "settings_search_empty": "沒有相符的設定",
   "settings_search_clear": "清除搜尋",
   "settings_search_result": "顯示：{category}",
-  "settings_search_keywords_appearance": "主題 對比度 版面配置 文字 字體 區塊 theme contrast layout text font blocks 縮放 zoom",
+  "settings_search_keywords_appearance": "主題 對比度 版面配置 文字 字體 區塊 theme contrast layout text font blocks 縮放 zoom 顏色 色盲 color 寬度 width",
   "settings_search_keywords_language": "語言 地區設定 翻譯 language locale translation",
   "settings_search_keywords_date_ranges": "日期 範圍 關聯 頁面 date range linked pages",
   "settings_search_keywords_terminal": "終端機 繼續 啟動 執行檔 參數 剪貼簿 terminal resume launch binary arguments clipboard",
   "settings_search_keywords_agent_directories": "代理 目錄 路徑 掃描 對話 agent directories paths scan sessions",
-  "settings_search_keywords_worktree_mappings": "工作樹 對應 專案 路徑 版面配置 worktree mappings projects paths layouts",
   "settings_search_keywords_embeddings": "嵌入 語意 搜尋 向量 索引 世代 embeddings semantic search vectors index generations",
   "settings_search_keywords_github": "GitHub Gist 權杖 發佈 整合 token publish integration",
   "settings_search_keywords_remote_access": "遠端 伺服器 連線 驗證 權杖 網路 remote server connection auth token network",
@@ -837,7 +881,7 @@
   "settings_load_failed": "無法載入設定",
   "settings_save_failed": "無法儲存設定",
   "settings_date_ranges_title": "日期範圍",
-  "settings_date_ranges_description": "在對話、用量、活動、趨勢和品質頁面之間共享日期選擇。",
+  "settings_date_ranges_description": "在對話、用量、活動和品質頁面之間共享日期選擇。",
   "settings_date_ranges_link": "跨頁面連結日期範圍",
   "settings_resync_title_unavailable": "唯讀模式下無法完整重新同步",
   "settings_resync_unavailable_hint": "連線到唯讀後端時不可用",
@@ -1156,9 +1200,14 @@
   "recent_edits_count": "{count} 次編輯",
   "recent_edits_truncated": "顯示最新 {shown}（共 {total} 條）",
   "recent_edits_load_more": "載入更多",
-  "recent_edits_refresh": "重新整理",
+  "recent_edits_refresh": "重新載入清單",
   "recent_edits_search_placeholder": "按檔案路徑篩選",
   "recent_edits_clear_search": "清除檔案路徑搜尋",
+  "recent_edits_col_project": "專案",
+  "recent_edits_col_file": "檔案",
+  "recent_edits_col_edits": "編輯",
+  "recent_edits_col_last_edit": "最後編輯",
+  "recent_edits_resize_column": "調整「{column}」欄寬",
   "activity_insight_waiting_server": "正在等待伺服器版本",
   "activity_insight_generate_insight": "生成洞察",
   "activity_insight_generation_failed": "生成失敗",
@@ -1437,7 +1486,9 @@
   "recall_generated_export": "匯出",
   "recall_generated_publish": "發布",
   "recall_generated_publish_secret": "私密",
-  "recall_page_subtitle": "瀏覽提煉項目和擷取涵蓋情況。",
+  "recall_generated_group_sessions": "工作階段",
+  "recall_generated_group_report": "報告",
+  "recall_generated_read_only_reason": "此封存為唯讀，無法在此產生新報告。",
   "recall_page_search_placeholder": "搜尋召回項目…",
   "recall_page_clear_search": "清除召回搜尋",
   "recall_page_type_filter": "項目類型",
@@ -1468,14 +1519,12 @@
   "recall_page_uncertainty_label": "不確定性",
   "recall_page_loading": "正在載入召回項目…",
   "recall_page_empty": "沒有符合這些篩選條件的召回項目。",
-  "recall_page_error": "無法載入召回項目。",
   "recall_page_load_more": "載入更多",
   "recall_page_loading_more": "正在載入更多…",
   "recall_page_ranked_result_cap": "排序搜尋僅顯示前 {countLabel} 個相符項目。",
   "recall_page_entries_shown": "顯示項目：{countLabel}",
   "recall_page_extraction_title": "擷取狀態",
   "recall_page_extraction_unconfigured": "尚未設定召回擷取。",
-  "recall_page_extraction_error": "無法載入擷取狀態。",
   "recall_page_status_done": "已完成 {countLabel}",
   "recall_page_status_failed": "失敗 {countLabel}",
   "recall_page_status_eligible": "符合條件 {countLabel}",
@@ -1496,7 +1545,6 @@
   "recall_page_progress_units_column": "單元",
   "recall_page_progress_updated_column": "更新時間",
   "recall_page_progress_empty": "沒有待處理、部分完成或失敗的擷取工作階段。",
-  "recall_page_progress_error": "無法載入擷取進度。",
   "recall_page_progress_retry_ready": "可重試",
   "recall_page_progress_retry_after": "{date} 後重試",
   "recall_page_progress_load_more": "載入更多進度",
@@ -1521,6 +1569,10 @@
   "session_vitals_repository_copied": "已複製儲存庫",
   "session_vitals_copy_worktree": "複製工作樹",
   "session_vitals_worktree_copied": "已複製工作樹",
+  "session_vitals_pull_requests": "拉取請求",
+  "session_vitals_open_pull_request": "在新分頁中開啟 {pr}",
+  "session_vitals_labels": "標籤",
+  "session_vitals_filter_by_label": "顯示帶有標籤 {label} 的對話",
   "session_vitals_running": "執行中",
   "session_vitals_running_duration": "執行中 {duration}+",
   "session_vitals_tool_calls": "工具使用",
@@ -1586,6 +1638,29 @@
   "signal_panel_no_penalties": "無扣分",
   "signal_panel_penalties": "扣分：",
   "signal_panel_penalty_title": "{label} 從評分中扣除 {value}",
+  "grade_outcome_completed": "已完成",
+  "grade_outcome_abandoned": "已放棄",
+  "grade_outcome_errored": "出錯",
+  "grade_outcome_unknown": "結果未知",
+  "grade_basis_outcome": "結果",
+  "grade_basis_tool_health": "工具健康度",
+  "grade_basis_context_pressure": "上下文壓力",
+  "grade_basis_prompt_quality": "提示品質",
+  "grade_basis_context_quality": "上下文品質",
+  "grade_basis_workflow_quality": "工作流程品質",
+  "grade_penalty_outcome_errored": "結果（出錯）",
+  "grade_penalty_outcome_abandoned": "結果（放棄）",
+  "grade_penalty_tool_failure_signals": "工具失敗",
+  "grade_penalty_tool_retries": "重試",
+  "grade_penalty_edit_churn": "編輯反覆",
+  "grade_penalty_consecutive_failures": "連續失敗",
+  "grade_penalty_compactions": "壓縮",
+  "grade_penalty_mid_task_compactions": "任務中途壓縮",
+  "grade_penalty_context_pressure_high": "上下文壓力",
+  "grade_penalty_repeated_failing_tool_cycles": "反覆失敗的工具循環",
+  "grade_penalty_constraintless_first_prompt": "無結構的任務開頭",
+  "grade_penalty_missing_success_criteria": "缺少成功標準",
+  "grade_penalty_stuck_repeated_prompts": "卡住的重複提示",
   "subagent_inline_subagent_session": "子代理對話",
   "thinking_block_thinking": "思考",
   "perf_aria_label": "效能除錯",
@@ -1627,6 +1702,14 @@
   "insights_page_template_tool_reliability": "工具可靠度",
   "insights_page_template_model_cost": "模型與成本",
   "insights_page_template_instruction_opportunities": "指令最佳化機會",
+  "insights_page_template_friction_review": "摩擦檢討",
+  "friction_review_summary_title": "模型撰寫的摘要",
+  "friction_review_summary_notice": "由模型根據此日報的摘要、模式標題，以及分組後的診斷來源與訊息撰寫。不會修改發現項目、日報或議題。",
+  "friction_review_summary_empty": "此日報尚無摘要。",
+  "friction_review_summary_generate": "產生摘要",
+  "friction_review_summary_regenerate": "重新產生",
+  "friction_review_summary_generating": "正在產生：{phase}",
+  "friction_review_summary_unavailable": "此封存無法產生摘要。",
   "insights_page_scope_no_automated": "排除自動化",
   "insights_page_scope_both": "全部",
   "insights_page_scope_only_automated": "僅自動化",
@@ -1644,6 +1727,10 @@
   "insights_page_calibration_no_affected": "無受影響對話",
   "insights_page_calibration_incomplete_rate": "{rate}% 未完成",
   "insights_page_calibration_incomplete_lift": "{lift}x 未完成",
+  "insights_page_column_signal": "訊號",
+  "insights_page_column_count": "次數",
+  "insights_page_column_sessions": "工作階段",
+  "insights_page_column_outcome": "結果",
   "insights_page_signal_examples": "信號示例",
   "insights_page_grade_badge": "評等 {grade}",
   "insights_page_unscored": "未評分",
@@ -1670,11 +1757,9 @@
   "quality_page_refresh": "重新整理品質",
   "quality_page_help_intro": "品質訊號和建議直接根據工作階段資料計算。",
   "quality_page_help_docs": "查看品質文件",
-  "insights_page_could_not_load": "無法載入確定性洞察。",
   "insights_page_retry": "重試",
   "insights_page_no_scored_data": "此範圍內無評分品質資料。",
   "insights_page_no_scored_data_hint": "請同步或回填帶有第 3 階段品質信號的對話，以填充提示詞、上下文、工作流程和工具模式。",
-  "insights_page_cached_warning": "正在顯示快取的確定性資料。最近一次刷新失敗：{error}",
   "insights_page_average_score": "平均分",
   "insights_page_no_scored_sessions": "無評分對話",
   "insights_page_scored_sessions": "已評分對話",
@@ -1687,10 +1772,15 @@
   "insights_page_pct_affected": "{pct}% 受影響",
   "insights_pattern_recommendation_rationale": [
     {
-      "declarations": ["input affected", "input total", "local totalPlural = total: plural"],
+      "declarations": [
+        "input affectedLabel",
+        "input total",
+        "input totalLabel",
+        "local totalPlural = total: plural"
+      ],
       "selectors": ["totalPlural"],
       "match": {
-        "totalPlural=other": "{total} 個對話中有 {affected} 個觸發此確定性模式。"
+        "totalPlural=other": "{totalLabel} 個對話中有 {affectedLabel} 個觸發此確定性模式。"
       }
     }
   ],
@@ -1742,13 +1832,14 @@
     {
       "declarations": [
         "input count",
+        "input countLabel",
         "input completedRate",
         "input failureSignals",
         "local countPlural = count: plural"
       ],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=other": "{count} 個對話，{completedRate}% 已完成，平均 {failureSignals} 個失敗信號"
+        "countPlural=other": "{countLabel} 個對話，{completedRate}% 已完成，平均 {failureSignals} 個失敗信號"
       }
     }
   ],
@@ -1876,6 +1967,10 @@
   "resync_retry": "重試",
   "resync_error_read_only": "唯讀後端不支援完整重新同步。",
   "resync_error_in_progress": "同步已在進行中。",
+  "shortcuts_group_navigation": "導覽",
+  "shortcuts_group_messages": "訊息",
+  "shortcuts_group_sessions": "對話",
+  "shortcuts_group_actions": "操作",
   "shortcuts_open_command_palette": "開啟命令面板",
   "shortcuts_find_in_session": "在對話中尋找",
   "shortcuts_close_palette": "關閉面板 / 視窗 / 尋找",
@@ -1929,7 +2024,7 @@
   "settings_session_providers_save_failed": "無法更新工作階段提供者。先前的選擇仍然有效。",
   "settings_session_providers_homes_title": "備用主目錄",
   "settings_session_providers_homes_hint": "新增代理主目錄，例如自訂的 {envVar}。AgentsView 會自動推導其工作階段目錄。",
-  "settings_session_providers_homes_placeholder": "~/.{agent}-work",
+  "settings_session_providers_homes_placeholder": "例如 ~/.{agent}-work",
   "settings_session_providers_homes_add": "新增主目錄",
   "settings_session_providers_homes_input_aria": "新的 {provider} 主目錄",
   "settings_session_providers_homes_remove_aria": "移除 {provider} 主目錄 {home}",
@@ -1945,12 +2040,19 @@
   "appearance_title": "外觀",
   "appearance_description": "主題、版面配置、圖表配色與內容區塊顯示偏好。",
   "appearance_theme": "主題",
+  "appearance_match_device": "跟隨裝置",
   "appearance_light": "淺色",
   "appearance_dark": "深色",
   "appearance_chart_palette": "圖表配色",
   "appearance_chart_palette_agentsview": "Agentsview",
   "appearance_chart_palette_matplotlib": "Matplotlib",
+  "appearance_chart_palette_colorblind": "色盲友善",
   "appearance_message_layout": "訊息佈局",
+  "appearance_always_show_year": "一律顯示年份",
+  "appearance_reading_width": "閱讀寬度",
+  "appearance_reading_width_default": "預設",
+  "appearance_reading_width_wider": "更寬",
+  "appearance_reading_width_full": "全寬",
   "appearance_block_visibility": "區塊可見性",
   "settings_github_token_saved": "GitHub token 已儲存。",
   "settings_github_save_failed": "儲存 token 失敗",
@@ -1968,54 +2070,32 @@
   "settings_embeddings_load_failed": "載入嵌入狀態失敗",
   "settings_embeddings_model_label": "模型",
   "settings_embeddings_dimension_label": "維度",
-  "settings_embeddings_status_label": "狀態",
-  "settings_embeddings_status_idle": "閒置",
-  "settings_embeddings_status_scanning": "掃描中",
-  "settings_embeddings_status_embedding": "嵌入中",
-  "settings_embeddings_status_running": "執行中",
   "settings_embeddings_scanning_hint": "正在掃描對話變更 - 總工作量尚未確定。",
-  "settings_embeddings_progress_chunks": [
-    {
-      "declarations": [
-        "input count",
-        "input doneLabel",
-        "input totalLabel",
-        "local countPlural = count: plural"
-      ],
-      "selectors": ["countPlural"],
-      "match": {
-        "countPlural=other": "{doneLabel} / {totalLabel} 個區塊"
-      }
-    }
-  ],
   "settings_embeddings_rate": [
     {
       "declarations": ["input count", "input rateLabel", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=other": "{rateLabel} 區塊/秒"
+        "countPlural=other": "{rateLabel} 文字片段/秒"
       }
     }
   ],
   "settings_embeddings_elapsed": "已用 {duration}",
-  "settings_embeddings_eta": "預計剩餘 {duration}",
-  "settings_embeddings_eta_estimating": "正在估算剩餘時間...",
   "settings_embeddings_duration_hours_minutes": "{hours} 小時 {minutes} 分",
   "settings_embeddings_duration_minutes_seconds": "{minutes} 分 {seconds} 秒",
   "settings_embeddings_duration_seconds": "{seconds} 秒",
   "settings_embeddings_last_build_label": "上次建置",
   "settings_embeddings_last_build_completed": "已完成",
-  "settings_embeddings_last_build_failed": "失敗",
   "settings_embeddings_last_build_activated": "已啟用新生成",
   "settings_embeddings_last_build_documents": "已嵌入文件數",
-  "settings_embeddings_last_build_chunks": "已嵌入區塊數",
+  "settings_embeddings_last_build_chunks": "已建立索引的文字片段數",
   "settings_embeddings_generations_title": "嵌入生成",
   "settings_embeddings_generations_empty": "尚無嵌入生成。",
   "settings_embeddings_state_active": "作用中",
   "settings_embeddings_state_building": "建置中",
   "settings_embeddings_state_retired": "已停用",
   "settings_embeddings_coverage": "已嵌入 {embeddedLabel} · 缺少 {missingLabel}",
-  "settings_embeddings_progress_aria": "嵌入進度",
+  "settings_remote_live_updates_unavailable": "工作階段不會即時更新：此伺服器執行的是 API {apiVersion}。請將其升級至 API {requiredVersion}，或重新載入以查看新訊息。",
   "settings_remote_connected_version": "已連線 (v{version})",
   "settings_remote_server_returned": "伺服器返回 {status}",
   "settings_remote_connection_failed": "連線失敗",
@@ -2026,7 +2106,7 @@
   "settings_remote_require_auth": "需要認證 token",
   "settings_remote_enabled": "已啟用",
   "settings_remote_disabled": "已停用",
-  "settings_remote_restart_note": "注意：切換認證需要重啟伺服器才能生效。",
+  "settings_remote_restart_note": "認證變更會立即生效。",
   "settings_remote_security_warning": "警告：遠端連線使用未加密的 HTTP。請使用安全隧道（Tailscale、SSH 隧道或帶 TLS 的反向代理）以保護傳輸中的資料。",
   "settings_remote_auth_token": "認證 token",
   "settings_remote_copied": "已複製",
@@ -2042,6 +2122,20 @@
   "settings_remote_testing": "正在測試...",
   "settings_remote_test_connection": "測試連線",
   "settings_remote_connect": "連線",
+  "settings_restart_now": "立即重新啟動",
+  "settings_restart_restarting": "正在重新啟動…",
+  "settings_restart_consequence": "重新啟動會暫時中斷此頁面，並停止進行中的同步。",
+  "settings_restart_sign_in": "你可能需要重新登入。",
+  "settings_restart_manual": "請以啟動 AgentsView 的方式重新啟動它，然後重新載入此頁面。",
+  "settings_restart_reconnect_failed": "AgentsView 尚未重新連線，可能仍在啟動。",
+  "settings_restart_check_connection": "檢查連線",
+  "settings_restart_request_uncertain": "重新啟動請求可能未送達 AgentsView。",
+  "settings_restart_address": "執行 {command} 並開啟顯示的位址。",
+  "settings_restart_if_stopped": "如果伺服器已停止或未重新啟動，請使用原本的方式重啟 AgentsView，然後重新載入此頁面。",
+  "settings_restart_identify_failed": "無法識別執行中的伺服器",
+  "settings_restart_status_missing": "設定已儲存，但伺服器未回報是否需要重新啟動。請更新並重新啟動 AgentsView 以套用此設定。",
+  "settings_restart_refused": "無法從此頁面重啟 AgentsView。",
+  "settings_restart_reason": "原因：{error}。",
   "settings_terminal_mode_auto": "自動偵測",
   "settings_terminal_mode_custom": "自定義",
   "settings_terminal_mode_clipboard": "僅剪貼簿",
@@ -2053,8 +2147,6 @@
   "settings_terminal_args_hint": "（使用 \\{cmd\\} 作為佔位符）",
   "settings_terminal_saving": "正在儲存...",
   "settings_terminal_save": "儲存",
-  "settings_worktree_moved": "專案分類規則已移至資料。",
-  "settings_worktree_moved_link": "開啟資料 › 規則",
   "worktree_failed_load": "載入映射失敗",
   "worktree_failed_save": "儲存映射失敗",
   "worktree_failed_delete": "刪除映射失敗",
@@ -2082,6 +2174,8 @@
   "worktree_saving": "正在儲存...",
   "worktree_add_mapping": "新增映射",
   "worktree_save_mapping": "儲存映射",
+  "worktree_form_new_title": "新映射",
+  "worktree_form_edit_title": "編輯映射",
   "worktree_cancel": "取消",
   "worktree_applying": "正在套用...",
   "worktree_apply_mappings": "套用映射",
@@ -2098,6 +2192,9 @@
   "system_boundary_interrupted": "請求中斷",
   "system_boundary_task_notification": "任務通知",
   "system_boundary_stop_hook": "停止 Hook 回饋",
+  "system_boundary_hook_success": "Hook 輸出",
+  "system_boundary_stop_hook_summary": "停止 Hook 摘要",
+  "system_boundary_hook_cancelled": "Hook 已取消",
   "system_boundary_peer_message": "來自其他工作階段的訊息",
   "system_boundary_title": "系統邊界：{subtype}",
   "system_boundary_show_content": "顯示內容",
@@ -2121,32 +2218,13 @@
   "trash_restore": "還原",
   "trash_permanently_delete": "永久刪除",
   "trash_delete_forever": "永久刪除",
-  "trends_term": "詞項",
-  "trends_per1k_messages": "每千則訊息",
-  "trends_count": "數量",
-  "trends_occurrences_per1k": "每千則訊息出現次數",
-  "trends_no_occurrences_in_range": "此範圍內沒有出現記錄",
-  "trends_occurrences": "出現次數",
-  "trends_no_trend_data": "無趨勢資料",
-  "trends_chart_aria_normalized": "每千則訊息的詞項出現趨勢",
-  "trends_chart_aria": "詞項出現趨勢",
-  "trends_title": "趨勢",
-  "trends_date_range": "{from} 至 {to}",
-  "trends_reset": "重置",
-  "trends_refreshing": "重整中",
-  "trends_refresh": "重新整理",
-  "trends_terms": "詞項",
-  "trends_one_per_line": "每行一個",
   "trends_group_by": "分組方式",
-  "trends_normalize": "按訊息數量正規化",
-  "trends_computing": "正在計算趨勢...",
   "usage_cost_attribution": "成本歸因",
   "usage_project": "專案",
   "usage_agent": "代理",
   "usage_treemap": "樹狀圖",
   "usage_list": "列表",
   "usage_no_data_period": "此時段無資料",
-  "usage_click_to_hide_item": "點擊隱藏 {label}",
   "usage_cache_efficiency": "快取效率",
   "usage_cost_over_time": "成本隨時間變化",
   "filter_dropdown_all": "全部",
@@ -2224,18 +2302,15 @@
   "appearance_on": "開",
   "appearance_off": "關",
   "appearance_zoom": "縮放",
-  "settings_archive_content_title": "封存內容",
-  "settings_archive_content_description": "擷取時從工具結果保存的內容。",
-  "settings_search_keywords_archive_content": "封存 內容 圖片 影像 保留 工具結果 佔位符 儲存 archive content images retention tool results placeholders storage",
   "settings_tool_result_images": "工具結果圖片",
   "settings_tool_result_images_keep": "保留",
   "settings_tool_result_images_drop": "捨棄",
   "settings_tool_result_images_offload": "另存圖片",
   "settings_tool_result_images_hint": "已儲存的結果維持寫入時的政策，改回「保留」也無法還原已刪除的資料。執行 agentsview db migrate --images 可處理既有記錄。",
-  "settings_tool_result_images_restart_notice": "重新啟動 AgentsView 常駐程式後，此變更才會套用到新擷取的對話。",
+  "settings_tool_result_images_restart_notice": "重新啟動 AgentsView 後，新的對話將使用此設定。",
   "settings_tool_images_title": "工具結果圖像",
   "settings_tool_images_description": "儲存在工具結果中的內嵌圖像。",
-  "settings_search_keywords_tool_images": "圖像 工具結果 刪除 清理 有效載荷 位元組 儲存",
+  "settings_search_keywords_tool_images": "圖像 工具結果 刪除 清理 有效載荷 位元組 儲存 封存 內容 圖片 影像 保留 佔位符 archive content images retention tool results placeholders storage",
   "settings_image_cleanup_intro": "預覽仍包含內嵌圖像有效載荷的已儲存工具結果，然後用可讀的佔位符替換這些有效載荷。",
   "settings_image_cleanup_project_label": "專案包含",
   "settings_image_cleanup_project_placeholder": "所有專案",
@@ -2325,5 +2400,756 @@
   "analytics_outcome_empty": "此時間範圍內沒有 git 活動。",
   "analytics_outcome_filters_unsupported": "清除機器、模型、終止狀態、最少訊息數、近期活動和時段篩選條件，以查看成果總計。",
   "analytics_outcome_partial": "未計入：",
-  "analytics_outcome_partial_entry": "{repo}（{op}）：{reason}"
+  "analytics_outcome_partial_entry": "{repo}（{op}）：{reason}",
+  "session_breadcrumb_session_health_and_tool_sequences": "工作階段健康與工具序列",
+  "tool_sequences_title": "觀察到的工具序列",
+  "tool_sequences_loading": "正在載入工具序列…",
+  "tool_sequences_error": "無法載入工具序列。",
+  "tool_sequences_unavailable": "此封存不記錄對話紀錄的版本，因此無法顯示工具序列。",
+  "tool_sequences_none_recorded": "此工作階段未記錄工具呼叫。",
+  "tool_sequences_no_sequences": "沒有工具呼叫傳回錯誤或空結果。",
+  "tool_sequences_sequence_count": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} 個序列",
+        "countPlural=other": "{countLabel} 個序列"
+      }
+    }
+  ],
+  "tool_sequences_ending_recovered": "已恢復",
+  "tool_sequences_ending_abandoned": "已結束",
+  "tool_sequences_ending_open": "未結束",
+  "tool_sequences_ending_unknown": "未知",
+  "tool_sequences_recovered_explanation": "後續呼叫傳回了內容。",
+  "tool_sequences_abandoned_explanation": "工作階段在錯誤或空結果後結束。",
+  "tool_sequences_open_explanation": "追蹤記錄在序列完成前結束。",
+  "tool_sequences_unknown_explanation": "軌跡未顯示此序列如何結束。",
+  "tool_sequences_outcome_errored": "錯誤",
+  "tool_sequences_outcome_empty": "空",
+  "tool_sequences_outcome_content": "有內容",
+  "tool_sequences_outcome_unknown": "未知",
+  "tool_sequences_repeat_identical": "相同輸入",
+  "tool_sequences_repeat_near_identical": "相同輸入，格式不同",
+  "tool_sequences_tool_changed": "切換了工具",
+  "tool_sequences_missing_identity": "沒有工具呼叫 ID",
+  "tool_sequences_input": "輸入",
+  "tool_sequences_no_input": "未記錄輸入。",
+  "tool_sequences_byte_count": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} 位元組",
+        "countPlural=other": "{countLabel} 位元組"
+      }
+    }
+  ],
+  "tool_sequences_result": "結果",
+  "tool_sequences_result_unknown": "此結果不是文字，因此結果未知。",
+  "tool_sequences_result_unavailable": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "此處無法顯示保留的 {countLabel} 位元組結果文字。",
+        "countPlural=other": "此處無法顯示保留的 {countLabel} 位元組結果文字。"
+      }
+    }
+  ],
+  "tool_sequences_result_empty": "工具未傳回任何內容。",
+  "tool_sequences_result_size_unknown": "結果大小未知。",
+  "tool_sequences_not_measured": "未測量",
+  "tool_sequences_duration": "耗時",
+  "tool_sequences_repeat_near_identical_title": "輸入相同，但 JSON 格式不同",
+  "tool_sequences_flag_identical": "重複相同輸入",
+  "tool_sequences_flag_near_identical": "格式不同的重複",
+  "tool_sequences_flag_tool_switch": "切換了工具",
+  "tool_sequences_sequence_calls": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "序列中 {countLabel} 次呼叫",
+        "countPlural=other": "序列中 {countLabel} 次呼叫"
+      }
+    }
+  ],
+  "tool_sequences_session_calls": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "工作階段中 {countLabel} 次工具呼叫",
+        "countPlural=other": "工作階段中 {countLabel} 次工具呼叫"
+      }
+    }
+  ],
+  "tool_sequences_legend": "結果顏色",
+  "tool_sequences_message": "訊息 {ordinal}",
+  "tool_sequences_messages_range": "訊息 {first}–{last}",
+  "tool_sequences_jump_label": "訊息 {ordinal}：在對話中開啟 {tool} 呼叫",
+  "tool_sequences_more_calls": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": { "countPlural=one": "+{countLabel} 次", "countPlural=other": "+{countLabel} 次" }
+    }
+  ],
+  "tool_sequences_calls_hidden_between": [
+    {
+      "declarations": [
+        "input count",
+        "input countLabel",
+        "input from",
+        "input to",
+        "local countPlural = count: plural"
+      ],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "訊息 {from} 與訊息 {to} 之間還有 {countLabel} 次呼叫未顯示。",
+        "countPlural=other": "訊息 {from} 與訊息 {to} 之間還有 {countLabel} 次呼叫未顯示。"
+      }
+    }
+  ],
+  "tool_sequences_calls_in_row": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "連續 {countLabel} 次呼叫。",
+        "countPlural=other": "連續 {countLabel} 次呼叫。"
+      }
+    }
+  ],
+  "tool_sequences_showing_sequences": [
+    {
+      "declarations": [
+        "input count",
+        "input countLabel",
+        "input shownLabel",
+        "local countPlural = count: plural"
+      ],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "顯示 {countLabel} 個序列中的 {shownLabel} 個。其餘序列在工作階段後面。",
+        "countPlural=other": "顯示 {countLabel} 個序列中的 {shownLabel} 個。其餘序列在工作階段後面。"
+      }
+    }
+  ],
+  "tool_sequences_calls_not_shown": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "此檢視未顯示序列中的 {countLabel} 次呼叫。",
+        "countPlural=other": "此檢視未顯示序列中的 {countLabel} 次呼叫。"
+      }
+    }
+  ],
+  "tool_sequences_preview_shows": [
+    {
+      "declarations": [
+        "input count",
+        "input countLabel",
+        "input shownLabel",
+        "local countPlural = count: plural"
+      ],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "預覽顯示 {countLabel} 位元組中的 {shownLabel} 位元組。",
+        "countPlural=other": "預覽顯示 {countLabel} 位元組中的 {shownLabel} 位元組。"
+      }
+    }
+  ],
+  "tool_sequences_full_input_in_message": "完整輸入在訊息 {ordinal} 中。",
+  "tool_sequences_full_result_in_message": "完整結果在訊息 {ordinal} 中。",
+  "tool_sequences_retry": "重試",
+  "import_sync_connect": "登入",
+  "import_sync_running": "Chrome 同步已在進行中。",
+  "import_sync": "同步",
+  "import_sync_chrome_title": "Chrome",
+  "import_claude_desktop_title": "帳戶",
+  "import_sync_status_disconnected": "未連線",
+  "import_sync_status_connected": "已連線",
+  "import_sync_status_signed_out": "未登入",
+  "import_sync_status_update": "需要更新",
+  "import_sync_stop": "停止",
+  "import_sync_terminal": "終端機",
+  "import_sync_copy_command": "複製指令",
+  "import_sync_setup_load": "接著重新啟動 AgentsView，開啟 {url}，啟用開發人員模式，選擇載入未封裝項目，再選取指令顯示的資料夾。",
+  "import_sync_open_chrome": "開啟 Chrome 並啟用 AgentsView 擴充功能。如果你在啟動 AgentsView 之後執行了設定，請重新啟動 AgentsView。",
+  "import_sync_tab_note": "如果沒有開啟 {site} 分頁，同步會在背景開啟一個。同步後，該分頁會保持開啟。",
+  "import_sync_signed_out": "請在安裝了 AgentsView 擴充功能的 Chrome 設定檔中登入 {site}。請僅在一個 Chrome 設定檔中啟用擴充功能。同步會使用最先連線的設定檔。",
+  "import_sync_reload_extension": "接著在 {url} 中重新載入擴充功能。",
+  "import_sync_update_app": "如果你升級了 AgentsView，請重新啟動它。",
+  "import_sync_syncing": "同步中...",
+  "import_sync_background": "關閉此對話框後，同步仍會繼續。",
+  "import_sync_failed": "同步失敗",
+  "import_sync_sign_in_failed": "登入失敗",
+  "import_claude_desktop_note": "登入使用電子郵件驗證碼。Google 帳戶請在 Chrome 中透過網頁介面同步。",
+  "usage_click_project": "點擊聚焦 {label}，雙擊開啟其群組和工作階段",
+  "usage_click_project_hint": "選取專案以篩選頁面，開啟專案可查看其分組與會話。",
+  "usage_click_to_focus": "點擊聚焦 {label}",
+  "usage_click_to_focus_hint": "點擊聚焦，再次點擊清除",
+  "session_breadcrumb_tool_effectiveness": "分析工具成效",
+  "insights_page_tool_effectiveness": "工具成效",
+  "tool_effectiveness_model_assessment": "模型評估",
+  "tool_effectiveness_no_omissions": "模型輸入沒有省略任何內容。",
+  "tool_effectiveness_assessment_helped": "有幫助",
+  "tool_effectiveness_assessment_did_not_help": "沒有幫助",
+  "tool_effectiveness_assessment_unknown": "不明確",
+  "tool_effectiveness_omission_budget_input": [
+    {
+      "declarations": [
+        "input count",
+        "input countLabel",
+        "input keptLabel",
+        "local countPlural = count: plural"
+      ],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} 個呼叫輸入截斷為最多 {keptLabel} 位元組",
+        "countPlural=other": "{countLabel} 個呼叫輸入截斷為最多 {keptLabel} 位元組"
+      }
+    }
+  ],
+  "tool_effectiveness_omission_budget_result": [
+    {
+      "declarations": [
+        "input count",
+        "input countLabel",
+        "input keptLabel",
+        "local countPlural = count: plural"
+      ],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} 個呼叫結果截斷為最多 {keptLabel} 位元組",
+        "countPlural=other": "{countLabel} 個呼叫結果截斷為最多 {keptLabel} 位元組"
+      }
+    }
+  ],
+  "tool_effectiveness_omission_unretained": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} 個呼叫結果未保留",
+        "countPlural=other": "{countLabel} 個呼叫結果未保留"
+      }
+    }
+  ],
+  "tool_effectiveness_omission_no_result": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} 個呼叫沒有記錄到結果",
+        "countPlural=other": "{countLabel} 個呼叫沒有記錄到結果"
+      }
+    }
+  ],
+  "tool_effectiveness_omission_previews": [
+    {
+      "declarations": [
+        "input count",
+        "input countLabel",
+        "input charsLabel",
+        "local countPlural = count: plural"
+      ],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} 則訊息以 {charsLabel} 字元預覽顯示",
+        "countPlural=other": "{countLabel} 則訊息以 {charsLabel} 字元預覽顯示"
+      }
+    }
+  ],
+  "tool_effectiveness_details_unavailable": "報告詳細資料無法使用，因此顯示已儲存的文字。",
+  "tool_effectiveness_session_changed": [
+    {
+      "declarations": [
+        "input count",
+        "input countLabel",
+        "input currentLabel",
+        "local countPlural = count: plural"
+      ],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "此報告產生後工作階段已變更：模型評估了 {countLabel} 次呼叫，工作階段現在有 {currentLabel} 次。",
+        "countPlural=other": "此報告產生後工作階段已變更：模型評估了 {countLabel} 次呼叫，工作階段現在有 {currentLabel} 次。"
+      }
+    }
+  ],
+  "tool_effectiveness_session_revised": "此報告產生後工作階段已變更，因此下方事實可能與模型評估的內容不同。",
+  "tool_sequences_message_call": "訊息 {ordinal}，呼叫 {callNumber}",
+  "tool_sequences_jump_call_label": "訊息 {ordinal}，呼叫 {callNumber}：在對話中開啟 {tool} 呼叫",
+  "tool_effectiveness_calls_judged": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "已評估 {countLabel} 次呼叫",
+        "countPlural=other": "已評估 {countLabel} 次呼叫"
+      }
+    }
+  ],
+  "tool_effectiveness_conclusion_count": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} 條結論",
+        "countPlural=other": "{countLabel} 條結論"
+      }
+    }
+  ],
+  "tool_effectiveness_count_helped": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "有幫助 {countLabel}",
+        "countPlural=other": "有幫助 {countLabel}"
+      }
+    }
+  ],
+  "tool_effectiveness_count_did_not_help": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "無幫助 {countLabel}",
+        "countPlural=other": "無幫助 {countLabel}"
+      }
+    }
+  ],
+  "tool_effectiveness_count_unknown": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "不明確 {countLabel}",
+        "countPlural=other": "不明確 {countLabel}"
+      }
+    }
+  ],
+  "tool_effectiveness_calls_cited": [
+    {
+      "declarations": [
+        "input count",
+        "input countLabel",
+        "input citedLabel",
+        "local countPlural = count: plural"
+      ],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "引用了 {countLabel} 次呼叫中的 {citedLabel} 次",
+        "countPlural=other": "引用了 {countLabel} 次呼叫中的 {citedLabel} 次"
+      }
+    }
+  ],
+  "tool_effectiveness_select_citation": "選擇引用以檢視呼叫",
+  "tool_effectiveness_citation_count": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} 條引用",
+        "countPlural=other": "{countLabel} 條引用"
+      }
+    }
+  ],
+  "tool_effectiveness_message_label": "訊息",
+  "tool_effectiveness_message_no_call": "訊息文字，無工具呼叫",
+  "tool_effectiveness_left_out": "未包含在模型輸入中",
+  "tool_effectiveness_model_saw": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "模型看到 {countLabel} 位元組",
+        "countPlural=other": "模型看到 {countLabel} 位元組"
+      }
+    }
+  ],
+  "tool_effectiveness_open_session": "開啟工作階段",
+  "tool_effectiveness_message_count": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{countLabel} 則訊息",
+        "countPlural=other": "{countLabel} 則訊息"
+      }
+    }
+  ],
+  "analytics_tool_empty_rate": "空結果率",
+  "analytics_tool_repeat_rate": "重複率",
+  "analytics_tool_recovery_rate": "恢復率",
+  "analytics_tool_name": "工具",
+  "analytics_tool_coverage": "已分析",
+  "analytics_tool_sessions": "工作階段",
+  "analytics_tool_share": "占比",
+  "analytics_tool_unavailable": "無法使用",
+  "analytics_tool_show_all": "顯示所有工具",
+  "analytics_tool_show_less": "收起工具",
+  "analytics_tool_more_sessions": "更多工作階段",
+  "analytics_tool_empty_explanation": "已知結果中空結果為 {count}/{total}。",
+  "analytics_tool_repeat_explanation": "已分析呼叫中相同或近似的後續呼叫為 {count}/{total}。",
+  "analytics_tool_recovery_explanation": "已恢復序列為 {count}/{total}。未結束：{open}。未知：{unknown}。",
+  "analytics_tool_coverage_explanation": "已分析呼叫 / 所有呼叫。等待重新計算及尚未計算的舊工作階段缺少涵蓋。",
+  "analytics_tool_recovery_note": "恢復表示後續呼叫傳回了內容。恢復率歸屬於開始該序列的工具。",
+  "analytics_tool_evidence_count": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=other": "{countLabel} 個對話"
+      }
+    }
+  ],
+  "analytics_tool_history_note": "比率不包含仍在重新計算或未儲存工具結果的工作階段中的呼叫。",
+  "analytics_tool_rate_button_label": "{tool} {rate}：{value}",
+  "analytics_tool_latest_matching_call": "最近符合的呼叫：{date}",
+  "analytics_tool_matching_calls": "符合的呼叫：{count}",
+  "usage_all_projects": "所有專案",
+  "usage_clear_selection": "清除選擇",
+  "usage_open_project": "開啟",
+  "usage_loading": "正在載入...",
+  "plan_usage_title": "方案用量",
+  "plan_usage_trigger_weekly": "方案用量：每週 {percent}%",
+  "plan_usage_as_of": "方案用量（截至 {time}）",
+  "plan_usage_not_checked": "方案用量：尚未檢查",
+  "plan_usage_still_updating": "方案用量：仍在更新（截至 {time}）",
+  "plan_usage_not_reported_yet": "方案用量：尚未回報（截至 {time}）",
+  "plan_usage_partial": "部分方案用量（截至 {time}）",
+  "plan_usage_not_reported": "OpenAI 未回報",
+  "plan_usage_too_many_subagents": "子代理聊天過多，OpenAI 用量報告無法納入",
+  "plan_usage_could_not_check": "AgentsView 無法檢查方案用量",
+  "plan_usage_account_unavailable": "此帳戶無法取得用量",
+  "plan_usage_counted_under": "計入聊天 {title}",
+  "plan_usage_stale": "此後：{reason}（{time}）。這些數字可能已過時。",
+  "plan_usage_left_out_later": "OpenAI 用量報告未納入此聊天",
+  "plan_usage_weekly_share": "Codex 每週上限的 {percent}%",
+  "plan_usage_five_hour_share": "Codex 五小時上限的 {percent}%",
+  "plan_usage_credits": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=other": "{countLabel} 點數"
+      }
+    }
+  ],
+  "plan_usage_credits_note": "點數依 OpenAI 用量報告提供的數值顯示。",
+  "plan_usage_col_split": "模型、推理強度、速度",
+  "plan_usage_col_weekly": "每週",
+  "plan_usage_col_five_hour": "5 小時",
+  "plan_usage_col_credits": "點數",
+  "capture_tokens_live": "即時擷取 token（截至 {time}）",
+  "capture_turns_not_captured": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=other": "{countLabel} 輪未擷取"
+      }
+    }
+  ],
+  "capture_turns_not_captured_covered": [
+    {
+      "declarations": [
+        "input count",
+        "input countLabel",
+        "input time",
+        "local countPlural = count: plural"
+      ],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=other": "{countLabel} 輪未擷取；{time} 之前的輪次已計入方案用量"
+      }
+    }
+  ],
+  "status_bar_codex_cloud_waiting": "Codex Cloud：等待首次同步",
+  "status_bar_codex_cloud_importing_found": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=other": "Codex Cloud：匯入中，目前已找到 {countLabel} 個聊天"
+      }
+    }
+  ],
+  "status_bar_codex_cloud_importing_progress": "Codex Cloud：正在匯入 {imported}/{total} 個聊天",
+  "status_bar_codex_cloud_up_to_date": "Codex Cloud：截至 {time} 已是最新",
+  "status_bar_codex_cloud_retrying": [
+    {
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=other": "Codex Cloud：{countLabel} 個聊天無法匯入"
+      }
+    }
+  ],
+  "status_bar_codex_cloud_error": "Codex Cloud：錯誤",
+  "status_bar_codex_cloud_off": "Codex Cloud：已關閉",
+  "status_bar_codex_cloud_config_error": "Codex Cloud：設定錯誤",
+  "status_bar_codex_cloud_live_attention": "Codex Cloud：即時權杖需要處理",
+  "status_bar_codex_cloud_oldest_failure": "最早的失敗：{time}",
+  "status_bar_codex_cloud_last_success": "上次成功同步：{time}",
+  "status_bar_codex_cloud_homes": "Codex 主目錄：{homes}",
+  "appearance_message_colors": "訊息顏色",
+  "appearance_message_colors_description": "為每種訊息類型設定獨立的顏色。色盲友善預設使用在常見色覺缺陷下仍可區分的色調，並加入線條樣式，讓類型在形狀與顏色上都有區別。",
+  "appearance_message_colors_preset": "訊息顏色預設",
+  "appearance_message_colors_preset_default": "主題預設",
+  "appearance_message_colors_preset_colorblind": "色盲友善",
+  "appearance_message_colors_preset_custom": "自訂",
+  "appearance_message_colors_patterns": "除了顏色，也用線條樣式標示訊息類型",
+  "appearance_message_colors_reset_all": "恢復預設",
+  "appearance_message_colors_reset_role": "重設",
+  "appearance_message_colors_reset_role_label": "重設{role}的顏色",
+  "appearance_message_colors_role_label": "{role}的顏色",
+  "appearance_message_colors_picker": "開啟取色器",
+  "appearance_message_colors_hex": "十六進位顏色",
+  "appearance_message_colors_warning_text": "在{modes}下文字可能難以閱讀（{ratio}:1，需要 {required}:1）。",
+  "appearance_message_colors_warning_marker": "在{modes}下顏色標記可能難以看清（{ratio}:1，需要 {required}:1）。",
+  "appearance_message_colors_mode_light": "淺色模式",
+  "appearance_message_colors_mode_dark": "深色模式",
+  "appearance_message_colors_mode_high_contrast_light": "高對比淺色模式",
+  "appearance_message_colors_mode_high_contrast_dark": "高對比深色模式",
+  "appearance_message_colors_swatch_blue": "藍色",
+  "appearance_message_colors_swatch_vermillion": "朱紅色",
+  "appearance_message_colors_swatch_bluish_green": "藍綠色",
+  "appearance_message_colors_swatch_reddish_purple": "紫紅色",
+  "appearance_message_colors_swatch_dark_yellow": "暗黃色",
+  "appearance_message_colors_swatch_gray": "灰色",
+  "appearance_message_colors_preview": "預覽",
+  "appearance_message_colors_preview_user": "日期測試為什麼會失敗？",
+  "appearance_message_colors_preview_assistant": "測試夾具要求 UTC，我已更新。",
+  "nav_friction": "摩擦日誌",
+  "friction_page_help_docs": "摩擦日誌的運作方式",
+  "friction_page_refresh": "重新整理摩擦日誌",
+  "friction_date_label": "摘要日期",
+  "friction_date_previous": "上一份摘要",
+  "friction_date_next": "下一份摘要",
+  "friction_date_no_match": "沒有相符的日期",
+  "friction_build_now": "立即產生",
+  "friction_build_title": "為每個尚無摘要的完整日期產生摘要",
+  "friction_build_done": [
+    {
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural",
+        "local countNumber = count: number"
+      ],
+      "selectors": ["countPlural"],
+      "match": { "countPlural=other": "已產生 {countNumber} 份摘要" }
+    }
+  ],
+  "friction_build_nothing": "每個完整日期都已有摘要。",
+  "friction_build_failed": "產生失敗：{error}",
+  "friction_empty_title": "尚無摩擦摘要",
+  "friction_empty_hint": "每個本地日期結束後會自動產生摘要，每小時執行的工作會補上遺漏的日期。使用「立即產生」可馬上產生缺少的日期。",
+  "friction_empty_hint_remote": "每個本地日期結束後會自動產生摘要，每小時執行的工作會補上遺漏的日期。若要馬上產生缺少的日期，請在執行 AgentsView 的電腦上開啟此頁面，或在伺服器上啟用 require_auth。",
+  "friction_load_error": "無法載入摩擦日誌",
+  "friction_retry": "重試",
+  "friction_issue_open": "在 Kata 中開啟 {issue}",
+  "friction_issue_file": "提交到 Kata",
+  "friction_issue_file_title": "將此模式提交到 Kata，或連結 Kata 中已有的對應問題",
+  "friction_issue_link": "連結問題",
+  "friction_issue_link_label": "Kata 問題",
+  "friction_issue_link_placeholder": "agentsview#f001",
+  "friction_issue_link_submit": "連結",
+  "friction_issue_cancel": "取消",
+  "friction_issue_unlink": "取消連結",
+  "friction_issue_unlink_title": "移除連結；Kata 問題保持不變",
+  "friction_filing_retry": "提交失敗，將重試",
+  "friction_filing_needs_person": "提交已停止",
+  "friction_filing_paused": "自動提交已暫停",
+  "friction_filing_paused_title": "此模式的連結已被移除，自動提交會略過它。提交或連結後即可恢復。",
+  "friction_digest_heading": "摩擦日誌 — {date}",
+  "friction_digest_built": "產生於 {when}（{timezone}）",
+  "friction_p0_failed": [
+    {
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural",
+        "local countNumber = count: number"
+      ],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=other": "在 {countNumber} 個工作階段中失敗"
+      }
+    }
+  ],
+  "friction_clean_title": "未發現摩擦",
+  "friction_clean_hint": [
+    {
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural",
+        "local countNumber = count: number"
+      ],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=other": "掃描的 {countNumber} 個工作階段中沒有標記任何問題。"
+      }
+    }
+  ],
+  "friction_clean_no_sessions": "這一天沒有活躍的工作階段。",
+  "friction_deferral_said": "推遲了工作：「{phrase}」",
+  "friction_pattern_retry_loop": "重試迴圈",
+  "friction_pattern_runaway_loop": "失控的工具迴圈",
+  "friction_pattern_edit_churn": "反覆編輯",
+  "friction_pattern_mid_task_compaction": "任務中途壓縮上下文",
+  "friction_pattern_context_pressure": "上下文壓力",
+  "friction_pattern_iteration_runaway": "長時間執行且無使用者輸入",
+  "friction_digest_missing": "{date} 沒有摘要。",
+  "friction_scanned": [
+    {
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural",
+        "local countNumber = count: number"
+      ],
+      "selectors": ["countPlural"],
+      "match": { "countPlural=other": "已掃描 {countNumber} 個對話" }
+    }
+  ],
+  "friction_headline_title": "需要關注",
+  "friction_p0_title": "在多個工作階段中失敗的工具",
+  "friction_patterns_new": "新模式",
+  "friction_patterns_recurring": "反覆出現的模式",
+  "friction_pattern_occurrences": [
+    {
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural",
+        "local countNumber = count: number"
+      ],
+      "selectors": ["countPlural"],
+      "match": { "countPlural=other": "出現 {countNumber} 次" }
+    }
+  ],
+  "friction_pattern_sessions": [
+    {
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural",
+        "local countNumber = count: number"
+      ],
+      "selectors": ["countPlural"],
+      "match": { "countPlural=other": "{countNumber} 個對話" }
+    }
+  ],
+  "friction_pattern_first_seen": "首次出現於 {date}",
+  "friction_section_corrections": "糾正",
+  "friction_section_errors": "錯誤",
+  "friction_section_workarounds": "暫時解法",
+  "friction_section_deferrals": "延後事項",
+  "friction_section_patterns": "模式",
+  "friction_section_frustration": "挫折",
+  "friction_section_interruptions": "中斷",
+  "friction_section_diagnostics": "診斷",
+  "friction_diagnostic_count": "{count} 次",
+  "friction_interruption_count": [
+    {
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural",
+        "local countNumber = count: number"
+      ],
+      "selectors": ["countPlural"],
+      "match": { "countPlural=other": "中斷 {countNumber} 次" }
+    }
+  ],
+  "friction_kind_correction": "糾正",
+  "friction_kind_error": "錯誤",
+  "friction_kind_workaround": "暫時解法",
+  "friction_kind_deferral": "延後事項",
+  "friction_kind_pattern": "模式",
+  "friction_kind_frustration": "挫折",
+  "friction_kind_interruption": "中斷",
+  "friction_kind_diagnostic": "診斷",
+  "friction_disabled_title": "此伺服器已關閉摩擦日誌",
+  "friction_disabled_hint": "此伺服器不產生摘要。請在 config.toml 中設定 [friction] enabled = true 並重新啟動常駐程式。唯讀封存無法產生摘要。",
+  "friction_markdown_title": "Markdown",
+  "friction_markdown_show": "顯示 Markdown",
+  "friction_markdown_copy": "複製 Markdown",
+  "friction_markdown_copied": "已複製 Markdown",
+  "friction_markdown_download": "下載 Markdown",
+  "friction_markdown_loading": "正在載入 Markdown…",
+  "friction_markdown_error": "無法載入 Markdown 摘要。",
+  "friction_open_session": "在第 {ordinal} 則訊息開啟 {session}",
+  "friction_open_session_start": "開啟 {session}",
+  "friction_quality_card_title": "摩擦日誌",
+  "friction_quality_card_body": "在你的對話中發現的糾正、工具錯誤、暫時解法、延後事項和反覆出現模式的每日摘要。",
+  "friction_quality_card_open": "開啟摩擦日誌",
+  "friction_session_title": "摩擦發現",
+  "friction_session_loading": "正在載入摩擦發現…",
+  "friction_session_error": "摩擦發現無法使用。",
+  "friction_session_empty": "此對話中沒有摩擦發現。",
+  "friction_session_jump": "訊息 {ordinal}",
+  "friction_session_jump_title": "跳至訊息 {ordinal}",
+  "docbank_subagent_open_session": "作為工作階段開啟後會顯示檔案比對結果。",
+  "docbank_checking": "正在查詢 Docbank…",
+  "docbank_current": "目前版本",
+  "docbank_prior": "先前版本",
+  "docbank_trash": "垃圾桶",
+  "docbank_not_found": "Docbank 中找不到",
+  "docbank_read_unavailable": "無法讀取工作階段檔案",
+  "docbank_unavailable": "Docbank 無法使用",
+  "docbank_limit_exceeded": "已達到 Docbank 查詢上限",
+  "docbank_bytes_not_kept": "未保留圖片位元組",
+  "docbank_file": "檔案 {n} · {mediaType} · {size}",
+  "docbank_file_without_size": "檔案 {n} · {mediaType}",
+  "docbank_more": "Docbank 中還有 {count} 項",
+  "meaning_name": "依含義搜尋",
+  "meaning_off": "關閉",
+  "meaning_on": "開啟",
+  "meaning_uses_ollama": "開啟後使用 Ollama",
+  "meaning_ollama": "開啟 · Ollama",
+  "meaning_turning_on": "正在開啟",
+  "meaning_turn_on": "開啟",
+  "meaning_download": "一次下載 {size}，供所有 Kenn 應用程式共用",
+  "meaning_downloaded": "已在此電腦上",
+  "meaning_configured": "使用已設定的伺服器",
+  "meaning_downloading": "正在下載 {done}，共 {total}",
+  "meaning_indexing": "正在索引 {done}，共 {total} {items}",
+  "meaning_time_left": "剩餘 {time}",
+  "meaning_meanwhile": "期間仍可使用關鍵字搜尋",
+  "meaning_under_minute": "不到一分鐘",
+  "meaning_about_time": "約 {time}",
+  "meaning_progress": "依含義搜尋設定",
+  "meaning_hint": "依含義搜尋已關閉",
+  "meaning_chunks": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": { "countPlural=one": "文字片段", "countPlural=other": "文字片段" }
+    }
+  ],
+  "empty_archive_title": "尚無對話",
+  "empty_archive_desc": "AgentsView 會從這些資料夾讀取對話。代理寫入其中任一資料夾後，對話就會顯示在這裡。",
+  "empty_archive_choose_folders": "選擇資料夾",
+  "usage_tooltip_no_usage": "無使用",
+  "usage_tooltip_total": "合計",
+  "session_toc_toggle": "跳至提示",
+  "session_toc_toggle_shortcut": "跳至提示 (T)",
+  "session_toc_empty": "此對話中沒有提示",
+  "session_toc_loading": "正在載入提示…",
+  "session_toc_more": "顯示 {total} 則中最新的 {shown} 則。輸入以縮小範圍。",
+  "session_toc_load_failed": "無法載入提示",
+  "session_toc_empty_prompt": "空白提示",
+  "session_toc_search": "搜尋提示",
+  "session_toc_no_match": "沒有相符的提示",
+  "shortcuts_toggle_session_toc": "跳至提示",
+  "getting_started_title": "開始使用",
+  "getting_started_dismiss": "關閉",
+  "getting_started_open_session": "開啟工作階段",
+  "getting_started_search": "搜尋歷史記錄",
+  "getting_started_usage": "查看權杖用量",
+  "getting_started_insights": "閱讀洞察",
+  "session_diagnostics_hide": "隱藏診斷"
 }

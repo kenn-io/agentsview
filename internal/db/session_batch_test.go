@@ -6,7 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/friction"
 )
 
 func messageCountWrite(id string, count int) SessionBatchWrite {
@@ -259,6 +262,8 @@ func TestWriteSessionBatchAtomicFillsEmptyToolResults(t *testing.T) {
 	require.NoError(t, err)
 	_, err = d.PinMessage(ctx, id, fillTestMessageID(t, d, id, 1), nil)
 	require.NoError(t, err)
+	_, err = d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{messageCountWrite("other-session", 1)})
+	require.NoError(t, err)
 
 	const messagesQuery = `SELECT * FROM messages WHERE session_id = ? ORDER BY ordinal`
 	const unfilledCallsQuery = `SELECT tc.* FROM tool_calls tc
@@ -356,6 +361,8 @@ func TestWriteSessionBatchAtomicExtendsTruncatedText(t *testing.T) {
 		_, err := d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{{
 			Session: extendTestSession(id, len(msgs)), Messages: msgs, ReplaceMessages: true,
 		}})
+		require.NoError(t, err)
+		_, err = d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{messageCountWrite("other-session", 1)})
 		require.NoError(t, err)
 	}
 	candidateWrite := func(id string, complete bool) SessionBatchWrite {
@@ -457,6 +464,99 @@ func TestWriteSessionBatchAtomicExtendsTruncatedText(t *testing.T) {
 	})
 }
 
+func TestWriteSessionBatchAtomicExtendedDialogueSearch(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		dialogue *string
+	}{
+		{"classified", new("cut short and finished with quillword")},
+		{"unclassified", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			const id = "dialogue-extend"
+			stored := extendTestMsg(id, 0, "cut short [Thinking] reasoning")
+			stored.DialogueText = new("cut short")
+			_, err := d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{{
+				Session: extendTestSession(id, 1), Messages: []Message{stored}, ReplaceMessages: true,
+			}})
+			require.NoError(t, err)
+			messages, err := d.GetAllMessages(ctx, id)
+			require.NoError(t, err)
+			require.Len(t, messages, 1)
+			require.Equal(t, new("cut short"), messages[0].DialogueText)
+
+			candidate := extendTestMsg(id, 0, "cut short [Thinking] reasoning and finished with quillword")
+			candidate.DialogueText = tc.dialogue
+			_, err = d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{{
+				Session: extendTestSession(id, 1), Messages: []Message{candidate}, CompleteStoredRows: true,
+			}})
+			require.NoError(t, err)
+
+			results, err := d.SearchContent(ctx, ContentSearchFilter{
+				Pattern: "quillword", Mode: "substring", Sources: []string{"messages"},
+				IncludeOneShot: true, IncludeAutomated: true, Limit: 10,
+			})
+			require.NoError(t, err)
+			require.Len(t, results.Matches, 1)
+			require.Equal(t, id, results.Matches[0].SessionID)
+		})
+	}
+}
+
+func TestWriteSessionBatchAtomicCompletesOnlyEmptySourceIdentitiesAndModels(t *testing.T) {
+	for _, initial := range []Message{
+		{},
+		{SourceUUID: "original", Model: "gpt-4o"},
+		{SourceParentUUID: "original-parent"},
+		{SourceUUID: "incoming", SourceParentUUID: "incoming-parent", Model: "gpt-4o"},
+	} {
+		t.Run(initial.SourceUUID+"/"+initial.SourceParentUUID, func(t *testing.T) {
+			d := testDB(t)
+			write := messageCountWrite("identities", 1)
+			write.Messages[0].SourceUUID = initial.SourceUUID
+			write.Messages[0].SourceParentUUID = initial.SourceParentUUID
+			write.Messages[0].Model = initial.Model
+			_, err := d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{write})
+			require.NoError(t, err)
+			before, err := d.GetAllMessages(t.Context(), "identities")
+			require.NoError(t, err)
+			require.Len(t, before, 1)
+			// Keep a higher message ID so replacement cannot reuse the target row's ID.
+			_, err = d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{messageCountWrite("other-session", 1)})
+			require.NoError(t, err)
+
+			write.CompleteStoredRows = true
+			write.ReplaceMessages = false
+			write.Messages[0].SourceUUID = "incoming"
+			write.Messages[0].SourceParentUUID = "incoming-parent"
+			write.Messages[0].Model = "gpt-5"
+			_, err = d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{write})
+			require.NoError(t, err)
+			after, err := d.GetAllMessages(t.Context(), "identities")
+			require.NoError(t, err)
+			require.Len(t, after, 1)
+			assert.Equal(t, before[0].ID, after[0].ID)
+			assert.Equal(t, before[0].Content, after[0].Content)
+			wantID, wantParent := "incoming", "incoming-parent"
+			if initial.SourceUUID != "" {
+				wantID = initial.SourceUUID
+			}
+			if initial.SourceParentUUID != "" {
+				wantParent = initial.SourceParentUUID
+			}
+			assert.Equal(t, wantID, after[0].SourceUUID)
+			assert.Equal(t, wantParent, after[0].SourceParentUUID)
+			wantModel := "gpt-5"
+			if initial.Model != "" {
+				wantModel = initial.Model
+			}
+			assert.Equal(t, wantModel, after[0].Model)
+		})
+	}
+}
+
 func extendTestExportActive(t *testing.T, d *DB) bool {
 	t.Helper()
 	var active bool
@@ -556,4 +656,64 @@ func TestWriteSessionBatchAtomicExtendedTextReconcilesConversationExport(t *test
 		}
 		require.True(t, found)
 	})
+}
+
+func TestUsageOnlyBatchWritesClearExistingFriction(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		atomic bool
+	}{
+		{name: "context batch"},
+		{name: "atomic batch", atomic: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := testDB(t)
+			_, err := d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{
+				messageCountWrite("session", 4),
+			})
+			require.NoError(t, err)
+
+			findings := frictionFixture("session")
+			require.NoError(t, d.replaceSessionFriction(
+				t.Context(), "session", findings,
+				friction.RulesVersion,
+				FrictionHash(findings, friction.RulesVersion),
+			))
+			existingFindings, err := d.SessionFrictionFindings(
+				t.Context(), "session",
+			)
+			require.NoError(t, err)
+			require.Len(t, existingFindings, len(findings))
+			d.SetArchiveContent(config.ArchiveContentUsage)
+
+			write := messageCountWrite("session", 4)
+			var result SessionBatchResult
+			if tc.atomic {
+				result, err = d.WriteSessionBatchAtomic(
+					t.Context(), []SessionBatchWrite{write},
+				)
+			} else {
+				result, err = d.WriteSessionBatchContext(
+					t.Context(), []SessionBatchWrite{write},
+				)
+			}
+			require.NoError(t, err)
+			require.Equal(t, 1, result.WrittenSessions)
+
+			storedFindings, err := d.SessionFrictionFindings(
+				t.Context(), "session",
+			)
+			require.NoError(t, err)
+			assert.Empty(t, storedFindings)
+			stored, err := d.GetSessionFull(t.Context(), "session")
+			require.NoError(t, err)
+			require.NotNil(t, stored)
+			assert.Zero(t, stored.FrictionCount)
+			assert.Equal(t, friction.RulesVersion, stored.FrictionRulesVersion)
+			assert.Equal(t,
+				FrictionHash(nil, friction.RulesVersion),
+				stored.FrictionHash,
+			)
+		})
+	}
 }

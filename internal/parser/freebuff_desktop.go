@@ -67,7 +67,7 @@ var freebuffDesktopDigestModelRE = regexp.MustCompile(`^m-[0-9a-f]{10}$`)
 // reserved for explicit stable snapshots: a live read must see the -wal file,
 // because an immutable read of a WAL store ignores it and reports the newest
 // turns as missing.
-func openFreebuffDesktopDB(dbPath string, stableSnapshot bool) (*sql.DB, error) {
+func openFreebuffDesktopDB(ctx context.Context, dbPath string, stableSnapshot bool) (*sql.DB, error) {
 	db, err := openSQLiteReadOnly(dbPath, sqliteReadOptions{
 		stableSnapshot: stableSnapshot,
 		busyTimeoutMS:  3000,
@@ -77,7 +77,7 @@ func openFreebuffDesktopDB(dbPath string, stableSnapshot bool) (*sql.DB, error) 
 			"opening freebuff desktop database %s: %w", dbPath, err,
 		)
 	}
-	if err := db.PingContext(context.Background()); err != nil {
+	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf(
 			"opening freebuff desktop database %s: %w", dbPath, err,
@@ -419,7 +419,7 @@ func parseFreebuffDesktopSession(
 	if !IsRegularFile(dbPath) {
 		return nil, nil, nil
 	}
-	db, err := openFreebuffDesktopDB(dbPath, stableSnapshot)
+	db, err := openFreebuffDesktopDB(ctx, dbPath, stableSnapshot)
 	if err != nil {
 		return nil, nil, err
 	}

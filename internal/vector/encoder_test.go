@@ -2,11 +2,15 @@ package vector
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -112,6 +116,51 @@ func TestEncoderRequestsDimensionsWhenConfigured(t *testing.T) {
 	_, err = enc(t.Context(), []string{"alpha"})
 	require.NoError(t, err)
 	assert.JSONEq(t, "3", string(gotReq.Dimensions))
+}
+
+// base64Vector encodes components as the little-endian float32 payload of
+// the OpenAI base64 embedding format.
+func base64Vector(components ...float32) string {
+	data := make([]byte, 4*len(components))
+	for i, c := range components {
+		binary.LittleEndian.PutUint32(data[4*i:], math.Float32bits(c))
+	}
+	return base64.StdEncoding.EncodeToString(data)
+}
+
+func TestEncoderRejectsInvalidVectors(t *testing.T) {
+	nan := float32(math.NaN())
+	inf := float32(math.Inf(1))
+	for _, tt := range []struct {
+		name      string
+		embedding any
+		err       string
+	}{
+		{"short", []float32{1, 0}, "2 dimensions"},
+		{"oversized", []float32{1, 0, 0, 0}, "4 dimensions"},
+		{"zero", []float32{0, 0, 0}, "zero norm"},
+		{"float32 overflow", []float64{1e39, 1, 0}, "not finite"},
+		{"base64 NaN", base64Vector(nan, 1, 0), "not finite"},
+		{"base64 infinity", base64Vector(inf, 1, 0), "not finite"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				writeJSON(t, w, http.StatusOK, map[string]any{"data": []map[string]any{
+					{"index": 0, "embedding": tt.embedding},
+				}})
+			}))
+			defer srv.Close()
+
+			cfg := testEncoderConfig(srv.URL + "/v1")
+			cfg.MaxRetries = 0
+			enc, err := NewEncoder(cfg, embedconfig.RoleDocument)
+			require.NoError(t, err)
+
+			out, err := enc(t.Context(), []string{"alpha"})
+			require.ErrorContains(t, err, tt.err)
+			assert.Nil(t, out, "invalid output must not leave usable vectors")
+		})
+	}
 }
 
 // rateLimitedServer answers 429 for the first limited calls, then succeeds.
@@ -263,4 +312,78 @@ func TestEncoderCredentialRejectionIsNotPermanent(t *testing.T) {
 	require.Error(t, err)
 	assert.False(t, isPermanentEncodeError(err),
 		"a rejected key must abort the build instead of skipping every document")
+}
+
+// slowBatchServer answers requests of at most maxInputs inputs and holds
+// larger ones until the client gives up, like a CPU server that cannot finish
+// a full batch within the request timeout. It records each request's size.
+func slowBatchServer(t *testing.T, maxInputs int) (*httptest.Server, *[]int, *sync.Mutex) {
+	t.Helper()
+	var mu sync.Mutex
+	var sizes []int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req embeddingsRequest
+		if !assert.NoError(t, json.UnmarshalRead(r.Body, &req)) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		sizes = append(sizes, len(req.Input))
+		mu.Unlock()
+		if len(req.Input) > maxInputs {
+			<-r.Context().Done()
+			return
+		}
+		writeJSON(t, w, http.StatusOK, vectorsResponse(len(req.Input), []float32{1, 0, 0}))
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &sizes, &mu
+}
+
+func TestEncoderHalvesBatchAfterTimeout(t *testing.T) {
+	srv, sizes, mu := slowBatchServer(t, 2)
+	cfg := testEncoderConfig(srv.URL + "/v1")
+	cfg.Transport.Timeout = time.Second
+	cfg.RetryRateLimits = true
+	enc, err := NewEncoder(cfg, embedconfig.RoleDocument)
+	require.NoError(t, err)
+
+	out, err := enc(t.Context(), []string{"a", "b", "c", "d"})
+	require.NoError(t, err, "a timed-out batch is retried as smaller requests")
+	assert.Len(t, out, 4)
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, []int{4, 2, 2}, *sizes,
+		"the timed-out batch is split at once instead of retried at the same size")
+}
+
+func TestEncoderNamesRequestTimeout(t *testing.T) {
+	tests := []struct {
+		name            string
+		retryRateLimits bool
+		role            embedconfig.Role
+	}{
+		{name: "document build", retryRateLimits: true, role: embedconfig.RoleDocument},
+		{name: "query", role: embedconfig.RoleQuery},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv, sizes, mu := slowBatchServer(t, 0)
+			cfg := testEncoderConfig(srv.URL + "/v1")
+			cfg.Transport.Timeout = time.Second
+			cfg.MaxRetries = 1
+			cfg.RetryRateLimits = tt.retryRateLimits
+			enc, err := NewEncoder(cfg, tt.role)
+			require.NoError(t, err)
+
+			_, err = enc(t.Context(), []string{"alpha"})
+			require.EqualError(t, err, "embed request timed out")
+			_, ok := errors.AsType[*embedclient.TransportError](err)
+			assert.True(t, ok, "the timeout keeps its transport error type")
+			assert.False(t, isPermanentEncodeError(err), "a timeout aborts the fill for a later retry")
+			mu.Lock()
+			defer mu.Unlock()
+			assert.Equal(t, []int{1}, *sizes, "a single input cannot be split further")
+		})
+	}
 }

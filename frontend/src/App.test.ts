@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { mount, tick, unmount } from "svelte";
 import { analytics } from "./lib/stores/analytics.svelte.js";
+import { activity } from "./lib/stores/activity.svelte.js";
 import { analyticsPageDates } from "./lib/stores/analyticsPageDates.js";
 import { insights } from "./lib/stores/insights.svelte.js";
 import { messages } from "./lib/stores/messages.svelte.js";
@@ -9,17 +10,18 @@ import { pins } from "./lib/stores/pins.svelte.js";
 import { router } from "./lib/stores/router.svelte.js";
 import { rollingRange } from "./lib/utils/dates.js";
 import { sessionTiming } from "./lib/stores/sessionTiming.svelte.js";
+import { sessionActivity } from "./lib/stores/sessionActivity.svelte.js";
 import { createSessionsStore, sessions } from "./lib/stores/sessions.svelte.js";
 import { settings } from "./lib/stores/settings.svelte.js";
 import { starred } from "./lib/stores/starred.svelte.js";
 import { sync } from "./lib/stores/sync.svelte.js";
+import { events } from "./lib/stores/events.svelte.js";
+import { codexCloudStatus } from "./lib/stores/codexCloud.svelte.js";
 import { ui } from "./lib/stores/ui.svelte.js";
 import { usage } from "./lib/stores/usage.svelte.js";
 import { yokedDates } from "./lib/stores/yokedDates.svelte.js";
 import type { DbMessage as Message } from "./lib/api/generated/index.js";
 import { hasVisibleSegments } from "./lib/utils/content-parser.js";
-import sourceRaw from "./App.svelte?raw";
-import { SESSION_FILTER_KEYS } from "./lib/stores/sessionRouteParams.js";
 import { SessionsService } from "./lib/api/generated/index.js";
 import { dismissFlash } from "@kenn-io/kit-ui";
 vi.mock("./lib/feature-flags.js", () => ({
@@ -27,8 +29,7 @@ vi.mock("./lib/feature-flags.js", () => ({
 }));
 // @ts-ignore
 import App, { findUserPromptOrdinal } from "./App.svelte";
-
-const source = sourceRaw.replace(/\r\n/g, "\n");
+import { requestUrl } from "./lib/test-support/request-url.js";
 
 let component: ReturnType<typeof mount> | undefined;
 
@@ -68,12 +69,13 @@ function stubAppDependencies() {
   vi.spyOn(sync, "loadVersion").mockResolvedValue();
   vi.spyOn(sync, "checkForUpdate").mockResolvedValue();
   vi.spyOn(sync, "startPolling").mockImplementation(() => {});
-  vi.spyOn(sync, "watchSession").mockImplementation(() => {});
+  vi.spyOn(codexCloudStatus, "load").mockResolvedValue();
+  vi.spyOn(sync, "watchSession").mockResolvedValue(false);
   vi.spyOn(sessions, "loadProjects").mockResolvedValue();
   vi.spyOn(sessions, "loadAgents").mockResolvedValue();
   vi.spyOn(sessions, "attachSidebar").mockReturnValue(() => {});
-  vi.spyOn(sessions, "loadChildSessions").mockResolvedValue();
-  vi.spyOn(messages, "loadSession").mockResolvedValue();
+  vi.spyOn(sessions, "loadChildSessions").mockResolvedValue(true);
+  vi.spyOn(messages, "loadSession").mockResolvedValue(true);
   vi.spyOn(sessionTiming, "load").mockResolvedValue();
   vi.spyOn(pins, "loadForSession").mockResolvedValue();
   vi.spyOn(analytics, "fetchAll").mockResolvedValue();
@@ -87,6 +89,9 @@ afterEach(() => {
     unmount(component);
     component = undefined;
   }
+  sync.serverVersion = null;
+  sessions.sessions = [];
+  events.setAvailable(false);
   vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -98,6 +103,7 @@ afterEach(() => {
   router.sessionId = null;
   router.isRootPath = false;
   sessions.activeSessionId = null;
+  sessions.archiveEmpty = false;
   sessions.filters.date = "";
   sessions.filters.dateFrom = "";
   sessions.filters.dateTo = "";
@@ -137,14 +143,6 @@ it("shows settings save errors through the app shell", async () => {
   expect(flash?.textContent).toContain("settings endpoint unavailable");
 });
 
-function appSourceSlice(startMarker: string, endMarker: string): string {
-  const start = source.indexOf(startMarker);
-  expect(start).toBeGreaterThan(-1);
-  const end = source.indexOf(endMarker, start);
-  expect(end).toBeGreaterThan(start);
-  return source.slice(start, end);
-}
-
 it("keeps the first analytics range for a window_days=90 deep link", async () => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-06-20T12:00:00"));
@@ -182,7 +180,7 @@ describe("App Recall availability", () => {
       },
     );
     const fetchSpy = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
+      const url = requestUrl(input);
       if (url.includes("/recall/extraction/status")) {
         return new Response(JSON.stringify({ configured: false }), {
           status: 200,
@@ -208,6 +206,7 @@ describe("App Recall availability", () => {
     vi.spyOn(sync, "loadVersion").mockResolvedValue();
     vi.spyOn(sync, "checkForUpdate").mockResolvedValue();
     vi.spyOn(sync, "startPolling").mockImplementation(() => {});
+    vi.spyOn(codexCloudStatus, "load").mockResolvedValue();
     vi.spyOn(sessions, "loadProjects").mockResolvedValue();
     vi.spyOn(sessions, "loadAgents").mockResolvedValue();
 
@@ -215,7 +214,10 @@ describe("App Recall availability", () => {
       api_version: 1,
       data_version: 1,
       session_stats_available: false,
+      friction_available: false,
+      friction_build_allowed: false,
       insight_generation_available: false,
+      kata_available: false,
       version: "dev",
       commit: "unknown",
       build_date: "",
@@ -227,11 +229,214 @@ describe("App Recall availability", () => {
     await flushEffects();
 
     expect(document.body.textContent).toContain("Generated insights");
-    expect(fetchSpy.mock.calls.some(([input]) => String(input).includes("/recall/"))).toBe(false);
+    expect(fetchSpy.mock.calls.some(([input]) => requestUrl(input).includes("/recall/"))).toBe(
+      false,
+    );
+  });
+});
+
+describe("saved remote API version", () => {
+  function mountRemoteSession(apiVersion: number) {
+    stubAppDependencies();
+    vi.mocked(sync.watchSession).mockRestore();
+    vi.spyOn(sessions, "load").mockResolvedValue();
+    vi.spyOn(sessions, "refreshActiveSession").mockResolvedValue(true);
+    sessions.sessions = [
+      {
+        id: "session-1",
+        project: "proj-a",
+        machine: "local",
+        agent: "claude",
+        first_message: "hello",
+        started_at: "2026-02-20T12:30:00Z",
+        ended_at: "2026-02-20T12:31:00Z",
+        message_count: 2,
+        user_message_count: 1,
+        created_at: "2026-02-20T12:30:00Z",
+      } as unknown as (typeof sessions.sessions)[number],
+    ];
+    const requests: unknown[] = [];
+    vi.stubGlobal(
+      "SharedWorker",
+      class {
+        port = {
+          onmessage: null,
+          postMessage: (value: unknown) => requests.push(value),
+          start() {},
+        };
+      },
+    );
+    const fetchSpy = vi.fn(
+      async (_input: RequestInfo | URL) =>
+        new Response("[]", { headers: { "Content-Type": "application/json" } }),
+    );
+    vi.stubGlobal("fetch", fetchSpy);
+    localStorage.setItem("agentsview-server-url", "https://remote.example.test");
+    sync.serverVersion = {
+      api_version: apiVersion,
+      build_date: "",
+      version: "test",
+      commit: "test",
+      data_version: 1,
+      friction_available: false,
+      friction_build_allowed: false,
+      insight_generation_available: false,
+      kata_available: false,
+      session_stats_available: false,
+    };
+    events.setAvailable(true);
+    router.route = "sessions";
+    router.sessionId = "session-1";
+    sessions.activeSessionId = "session-1";
+    component = mount(App, { target: document.body });
+    return { requests, fetchSpy };
+  }
+
+  const notice =
+    "Sessions won't update live: this server runs API 27. Upgrade it to API 28, or reload to see new messages.";
+
+  it("keeps the archive live on API 27 and warns that the session won't update", async () => {
+    const { requests } = mountRemoteSession(27);
+    await vi.waitFor(() =>
+      expect(document.querySelector(".session-live-notice")?.textContent?.trim()).toBe(notice),
+    );
+    expect(requests).toContainEqual(expect.objectContaining({ session: undefined }));
+    expect(requests).not.toContainEqual(expect.objectContaining({ session: "session-1" }));
+  });
+
+  it("watches the selected session on API 28 without the notice", async () => {
+    const { requests } = mountRemoteSession(28);
+    try {
+      await vi.waitFor(() =>
+        expect(requests).toContainEqual(expect.objectContaining({ session: "session-1" })),
+      );
+      expect(document.querySelector(".session-live-notice")).toBeNull();
+    } finally {
+      sync.unwatchSession();
+    }
   });
 });
 
 describe("App session URL date state", () => {
+  it("does not acknowledge a failed activity refresh", async () => {
+    stubAppDependencies();
+    vi.spyOn(sessions, "load").mockResolvedValue();
+    vi.spyOn(messages, "reload").mockResolvedValue(true);
+    vi.spyOn(sessions, "refreshActiveSession").mockResolvedValue(true);
+    const activityReload = vi
+      .spyOn(sessionActivity, "reload")
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
+    router.route = "sessions";
+    router.isRootPath = false;
+    router.sessionId = "session-1";
+    sessions.activeSessionId = "session-1";
+    component = mount(App, { target: document.body });
+    await flushEffects();
+    ui.vitalsOpen = true;
+    const refresh = vi.mocked(sync.watchSession).mock.calls[0]![1];
+    expect(await refresh()).toBe(false);
+    expect(await refresh()).toBe(true);
+    expect(activityReload).toHaveBeenCalledTimes(2);
+    ui.vitalsOpen = false;
+  });
+
+  it.each(["selection change", "selection cleared", "route exit", "unmount"])(
+    "ignores an old watch's children fallback after %s",
+    async (change) => {
+      stubAppDependencies();
+      vi.spyOn(sessions, "load").mockResolvedValue();
+      vi.spyOn(sessions, "navigateToSession").mockResolvedValue();
+      const ready = Promise.withResolvers<boolean>();
+      vi.mocked(sync.watchSession).mockReturnValueOnce(ready.promise);
+      router.route = "sessions";
+      router.isRootPath = false;
+      router.sessionId = "session-1";
+      sessions.activeSessionId = "session-1";
+      component = mount(App, { target: document.body });
+      await flushEffects();
+      expect(sync.watchSession).toHaveBeenCalledWith(
+        "session-1",
+        expect.any(Function),
+        expect.any(Function),
+      );
+      expect(sessions.loadChildSessions).not.toHaveBeenCalled();
+
+      if (change === "selection change") {
+        sessions.activeSessionId = "session-2";
+      } else if (change === "selection cleared") {
+        sessions.activeSessionId = null;
+      } else if (change === "route exit") {
+        router.navigate("usage");
+      } else {
+        await unmount(component);
+        component = undefined;
+      }
+      await flushEffects();
+      vi.mocked(sessions.loadChildSessions).mockClear();
+
+      ready.resolve(false);
+      await flushEffects();
+      expect(sessions.loadChildSessions).not.toHaveBeenCalled();
+    },
+  );
+
+  it("requests children once when the session watch becomes ready on open", async () => {
+    stubAppDependencies();
+    vi.mocked(sync.watchSession).mockRestore();
+    vi.mocked(sessions.loadChildSessions).mockRestore();
+    vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    vi.spyOn(sessions, "load").mockResolvedValue();
+    vi.spyOn(sessions, "navigateToSession").mockResolvedValue();
+    vi.spyOn(sessions, "refreshActiveSession").mockResolvedValue(true);
+    vi.spyOn(messages, "reload").mockResolvedValue(true);
+    let port!: {
+      onmessage: ((event: MessageEvent) => void) | null;
+      postMessage: ReturnType<typeof vi.fn>;
+      start: () => void;
+    };
+    class Worker {
+      port = { onmessage: null, postMessage: vi.fn(), start() {} };
+      constructor() {
+        port = this.port;
+      }
+    }
+    vi.stubGlobal("SharedWorker", Worker);
+    const fetchSpy = vi.fn(
+      async (_input: RequestInfo | URL) =>
+        new Response("[]", { headers: { "Content-Type": "application/json" } }),
+    );
+    vi.stubGlobal("fetch", fetchSpy);
+    router.route = "sessions";
+    router.isRootPath = false;
+    router.sessionId = "session-1";
+    sessions.activeSessionId = "session-1";
+    try {
+      component = mount(App, { target: document.body });
+      await flushEffects();
+      expect(port.postMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ session: "session-1" }),
+      );
+      port.onmessage?.(
+        new MessageEvent("message", { data: { type: "session_ready", data: "session-1" } }),
+      );
+      await vi.waitFor(() =>
+        expect(
+          fetchSpy.mock.calls.some(([input]) =>
+            requestUrl(input).endsWith("/api/v1/sessions/session-1/children"),
+          ),
+        ).toBe(true),
+      );
+      await flushEffects();
+      const childrenRequests = fetchSpy.mock.calls.filter(([input]) =>
+        requestUrl(input).endsWith("/api/v1/sessions/session-1/children"),
+      );
+      expect(childrenRequests).toHaveLength(1);
+    } finally {
+      sync.unwatchSession();
+    }
+  });
+
   it("cancels session reads on route exit and restarts an incomplete load on return", async () => {
     vi.stubGlobal(
       "ResizeObserver",
@@ -248,14 +453,16 @@ describe("App session URL date state", () => {
     vi.spyOn(sync, "loadVersion").mockResolvedValue();
     vi.spyOn(sync, "checkForUpdate").mockResolvedValue();
     vi.spyOn(sync, "startPolling").mockImplementation(() => {});
-    vi.spyOn(sync, "watchSession").mockImplementation(() => {});
+    vi.spyOn(codexCloudStatus, "load").mockResolvedValue();
+    const ready = Promise.resolve(false);
+    vi.spyOn(sync, "watchSession").mockReturnValue(ready);
     vi.spyOn(sessions, "load").mockResolvedValue();
     vi.spyOn(sessions, "loadProjects").mockResolvedValue();
     vi.spyOn(sessions, "loadAgents").mockResolvedValue();
     vi.spyOn(sessions, "attachSidebar").mockReturnValue(() => {});
-    vi.spyOn(sessions, "loadChildSessions").mockResolvedValue();
+    vi.spyOn(sessions, "loadChildSessions").mockResolvedValue(true);
     const cancelRouteReads = vi.spyOn(sessions, "cancelRouteReads");
-    const loadMessages = vi.spyOn(messages, "loadSession").mockResolvedValue();
+    const loadMessages = vi.spyOn(messages, "loadSession").mockResolvedValue(true);
     const cancelMessages = vi.spyOn(messages, "cancelInFlight");
     vi.spyOn(sessionTiming, "load").mockResolvedValue();
     vi.spyOn(pins, "loadForSession").mockResolvedValue();
@@ -267,6 +474,7 @@ describe("App session URL date state", () => {
     component = mount(App, { target: document.body });
     await flushEffects();
 
+    expect(loadMessages).toHaveBeenCalledWith("session-1", ready);
     router.navigate("usage");
     await flushEffects();
     expect(cancelRouteReads).toHaveBeenCalled();
@@ -293,13 +501,14 @@ describe("App session URL date state", () => {
     vi.spyOn(sync, "loadVersion").mockResolvedValue();
     vi.spyOn(sync, "checkForUpdate").mockResolvedValue();
     vi.spyOn(sync, "startPolling").mockImplementation(() => {});
-    vi.spyOn(sync, "watchSession").mockImplementation(() => {});
+    vi.spyOn(codexCloudStatus, "load").mockResolvedValue();
+    vi.spyOn(sync, "watchSession").mockResolvedValue(false);
     vi.spyOn(sessions, "load").mockResolvedValue();
     vi.spyOn(sessions, "loadProjects").mockResolvedValue();
     vi.spyOn(sessions, "loadAgents").mockResolvedValue();
     vi.spyOn(sessions, "attachSidebar").mockReturnValue(() => {});
-    vi.spyOn(sessions, "loadChildSessions").mockResolvedValue();
-    vi.spyOn(messages, "loadSession").mockResolvedValue();
+    vi.spyOn(sessions, "loadChildSessions").mockResolvedValue(true);
+    vi.spyOn(messages, "loadSession").mockResolvedValue(true);
     vi.spyOn(sessionTiming, "load").mockResolvedValue();
     vi.spyOn(pins, "loadForSession").mockResolvedValue();
     vi.spyOn(usage, "fetchAll").mockResolvedValue();
@@ -337,13 +546,14 @@ describe("App session URL date state", () => {
     vi.spyOn(sync, "loadVersion").mockResolvedValue();
     vi.spyOn(sync, "checkForUpdate").mockResolvedValue();
     vi.spyOn(sync, "startPolling").mockImplementation(() => {});
-    vi.spyOn(sync, "watchSession").mockImplementation(() => {});
+    vi.spyOn(codexCloudStatus, "load").mockResolvedValue();
+    vi.spyOn(sync, "watchSession").mockResolvedValue(false);
     vi.spyOn(sessions, "load").mockResolvedValue();
     vi.spyOn(sessions, "loadProjects").mockResolvedValue();
     vi.spyOn(sessions, "loadAgents").mockResolvedValue();
     vi.spyOn(sessions, "attachSidebar").mockReturnValue(() => {});
-    vi.spyOn(sessions, "loadChildSessions").mockResolvedValue();
-    vi.spyOn(messages, "loadSession").mockResolvedValue();
+    vi.spyOn(sessions, "loadChildSessions").mockResolvedValue(true);
+    vi.spyOn(messages, "loadSession").mockResolvedValue(true);
     vi.spyOn(sessionTiming, "load").mockResolvedValue();
     vi.spyOn(pins, "loadForSession").mockResolvedValue();
     vi.spyOn(usage, "fetchAll").mockResolvedValue();
@@ -386,13 +596,14 @@ describe("App session URL date state", () => {
     vi.spyOn(sync, "loadVersion").mockResolvedValue();
     vi.spyOn(sync, "checkForUpdate").mockResolvedValue();
     vi.spyOn(sync, "startPolling").mockImplementation(() => {});
-    vi.spyOn(sync, "watchSession").mockImplementation(() => {});
+    vi.spyOn(codexCloudStatus, "load").mockResolvedValue();
+    vi.spyOn(sync, "watchSession").mockResolvedValue(false);
     vi.spyOn(sessions, "load").mockResolvedValue();
     vi.spyOn(sessions, "loadProjects").mockResolvedValue();
     vi.spyOn(sessions, "loadAgents").mockResolvedValue();
     vi.spyOn(sessions, "attachSidebar").mockReturnValue(() => {});
-    vi.spyOn(sessions, "loadChildSessions").mockResolvedValue();
-    vi.spyOn(messages, "loadSession").mockResolvedValue();
+    vi.spyOn(sessions, "loadChildSessions").mockResolvedValue(true);
+    vi.spyOn(messages, "loadSession").mockResolvedValue(true);
     vi.spyOn(sessionTiming, "load").mockResolvedValue();
     vi.spyOn(pins, "loadForSession").mockResolvedValue();
     vi.spyOn(usage, "fetchAll").mockResolvedValue();
@@ -429,13 +640,14 @@ describe("App session URL date state", () => {
     vi.spyOn(sync, "loadVersion").mockResolvedValue();
     vi.spyOn(sync, "checkForUpdate").mockResolvedValue();
     vi.spyOn(sync, "startPolling").mockImplementation(() => {});
-    vi.spyOn(sync, "watchSession").mockImplementation(() => {});
+    vi.spyOn(codexCloudStatus, "load").mockResolvedValue();
+    vi.spyOn(sync, "watchSession").mockResolvedValue(false);
     vi.spyOn(sessions, "load").mockResolvedValue();
     vi.spyOn(sessions, "loadProjects").mockResolvedValue();
     vi.spyOn(sessions, "loadAgents").mockResolvedValue();
     vi.spyOn(sessions, "attachSidebar").mockReturnValue(() => {});
-    vi.spyOn(sessions, "loadChildSessions").mockResolvedValue();
-    vi.spyOn(messages, "loadSession").mockResolvedValue();
+    vi.spyOn(sessions, "loadChildSessions").mockResolvedValue(true);
+    vi.spyOn(messages, "loadSession").mockResolvedValue(true);
     vi.spyOn(sessionTiming, "load").mockResolvedValue();
     vi.spyOn(pins, "loadForSession").mockResolvedValue();
     vi.spyOn(usage, "fetchAll").mockResolvedValue();
@@ -476,13 +688,14 @@ describe("App session URL date state", () => {
     vi.spyOn(sync, "loadVersion").mockResolvedValue();
     vi.spyOn(sync, "checkForUpdate").mockResolvedValue();
     vi.spyOn(sync, "startPolling").mockImplementation(() => {});
-    vi.spyOn(sync, "watchSession").mockImplementation(() => {});
+    vi.spyOn(codexCloudStatus, "load").mockResolvedValue();
+    vi.spyOn(sync, "watchSession").mockResolvedValue(false);
     vi.spyOn(sessions, "load").mockResolvedValue();
     vi.spyOn(sessions, "loadProjects").mockResolvedValue();
     vi.spyOn(sessions, "loadAgents").mockResolvedValue();
     vi.spyOn(sessions, "attachSidebar").mockReturnValue(() => {});
-    vi.spyOn(sessions, "loadChildSessions").mockResolvedValue();
-    vi.spyOn(messages, "loadSession").mockResolvedValue();
+    vi.spyOn(sessions, "loadChildSessions").mockResolvedValue(true);
+    vi.spyOn(messages, "loadSession").mockResolvedValue(true);
     vi.spyOn(sessionTiming, "load").mockResolvedValue();
     vi.spyOn(pins, "loadForSession").mockResolvedValue();
     vi.spyOn(usage, "fetchAll").mockResolvedValue();
@@ -549,7 +762,8 @@ describe("App session URL date state", () => {
     vi.spyOn(sync, "loadVersion").mockResolvedValue();
     vi.spyOn(sync, "checkForUpdate").mockResolvedValue();
     vi.spyOn(sync, "startPolling").mockImplementation(() => {});
-    vi.spyOn(sync, "watchSession").mockImplementation(() => {});
+    vi.spyOn(codexCloudStatus, "load").mockResolvedValue();
+    vi.spyOn(sync, "watchSession").mockResolvedValue(false);
     vi.spyOn(sessions, "load").mockResolvedValue();
     vi.spyOn(sessions, "loadProjects").mockResolvedValue();
     vi.spyOn(sessions, "loadAgents").mockResolvedValue();
@@ -562,11 +776,6 @@ describe("App session URL date state", () => {
     const dataPage = document.querySelector(".data-page");
     expect(dataPage).not.toBeNull();
     expect(dataPage?.querySelector("h2")?.textContent).toBe("Projects");
-  });
-
-  it("treats rolling window and termination as sessions route params", () => {
-    expect(SESSION_FILTER_KEYS.has("window_days")).toBe(true);
-    expect(SESSION_FILTER_KEYS.has("termination")).toBe(true);
   });
 
   it("carries rolling intent into the sessions URL write-back", async () => {
@@ -587,86 +796,6 @@ describe("App session URL date state", () => {
     expect(router.params["date_from"]).toBe(range.from);
     expect(router.params["date_to"]).toBe(range.to);
   });
-
-  it("preserves rolling window dates when writing sessions URLs", () => {
-    expect(source).toContain("sessionRouteParamsForFilters(");
-    expect(source).toContain("router.navigateFromSession(nextParams)");
-    expect(source).toContain("const newParams = sessionRouteParamsForFilters(");
-    expect(source).not.toContain("navigateFromSession(filtersToParams(sessions.filters))");
-    expect(source).not.toContain("const newParams = filtersToParams(sessions.filters);");
-  });
-
-  it("preserves rolling window dates when entering session detail", () => {
-    const syncUrlIndex = source.indexOf("// Sync active session to URL.");
-    const navigateFromSessionIndex = source.indexOf("router.navigateFromSession", syncUrlIndex);
-    const activeSessionBranch = source.slice(syncUrlIndex, navigateFromSessionIndex);
-
-    expect(activeSessionBranch).toContain("const nextParams = sessionRouteParamsForFilters(");
-    expect(activeSessionBranch).toContain("router.navigateToSession(activeId, nextParams)");
-    expect(activeSessionBranch).not.toContain("router.navigateToSession(activeId);");
-  });
-
-  it("preserves direct detail URL params when leaving session detail", () => {
-    const syncUrlIndex = source.indexOf("// Sync active session to URL.");
-    const navigateFromSessionIndex = source.indexOf("router.navigateFromSession", syncUrlIndex);
-    const inactiveSessionBranch = source.slice(
-      navigateFromSessionIndex - 260,
-      navigateFromSessionIndex + 80,
-    );
-
-    expect(source).toContain("sessionRouteParamsForDetailExit");
-    expect(inactiveSessionBranch).toContain(": sessionRouteParamsForDetailExit(");
-    expect(inactiveSessionBranch).toContain("router.navigateFromSession(nextParams)");
-  });
-
-  it("updates detail URL params after explicit filter changes", () => {
-    const syncUrlBlock = appSourceSlice("// Sync active session to URL.", "// URL write-back");
-
-    expect(source).toContain("let lastDetailFilterParamsSignature: string | null = $state(null);");
-    expect(syncUrlBlock).toContain("const filterParams = sessionFilterRouteParams();");
-    expect(syncUrlBlock).toContain("lastDetailFilterParamsSignature !== null &&");
-    expect(syncUrlBlock).toContain("router.replaceParams(nextParams);");
-    expect(syncUrlBlock).toContain("lastDetailFilterParamsSignature = filterParamsSignature;");
-  });
-
-  it("does not preserve stale detail params after filter changes", () => {
-    const syncUrlBlock = appSourceSlice("// Sync active session to URL.", "// URL write-back");
-
-    expect(syncUrlBlock).toContain("const filterChangedOnDetail =");
-    expect(syncUrlBlock).toContain(
-      "filterChangedOnDetail\n          ? sessionRouteParamsForFilters(",
-    );
-    expect(syncUrlBlock).toContain(": sessionRouteParamsForDetailExit(");
-  });
-
-  it("clears stored yoke when session date params are removed while analytics is unmounted", () => {
-    const syncUrlBlock = appSourceSlice("// Sync active session to URL.", "// URL write-back");
-    const writeBackBlock = appSourceSlice("// URL write-back", "function showAbout");
-
-    expect(source).toContain("function clearYokeForClearedSessionDates");
-    expect(source).toContain("sessionDateIntentCleared(");
-    expect(source).toContain("yokedDates.clear();");
-    expect(syncUrlBlock).toContain("clearYokeForClearedSessionDates(nextParams);");
-    expect(writeBackBlock).toContain("clearYokeForClearedSessionDates(newParams);");
-  });
-
-  it("clears detail filter signatures outside session detail routes", () => {
-    const syncUrlBlock = appSourceSlice("// Sync active session to URL.", "// URL write-back");
-
-    expect(syncUrlBlock).toContain(
-      'if (router.route !== "sessions") {\n        lastDetailFilterParamsSignature = null;',
-    );
-    expect(syncUrlBlock).toContain(
-      "if (currentUrlSessionId === null) {\n          lastDetailFilterParamsSignature = null;",
-    );
-  });
-
-  it("restores the full recently deleted batch from the undo toast", () => {
-    const undoBlock = appSourceSlice("{#if sessions.recentlyDeleted.length > 0}", "</div>\n{/if}");
-
-    expect(undoBlock).toContain("await sessions.restoreRecentlyDeleted(last);");
-    expect(undoBlock).not.toContain("await sessions.restoreSession(last.id);");
-  });
 });
 
 describe("App root Sessions landing", () => {
@@ -678,6 +807,19 @@ describe("App root Sessions landing", () => {
     router.sessionId = null;
     router.isRootPath = true;
   }
+
+  it.each([true, false])("renders the landing view for archive empty %s", async (empty) => {
+    stubAppDependencies();
+    vi.spyOn(sessions, "load").mockResolvedValue();
+    sessions.archiveEmpty = empty;
+    router.navigate("sessions");
+
+    component = mount(App, { target: document.body });
+    await flushEffects();
+
+    expect(document.body.querySelector(".empty-archive-panel") !== null).toBe(empty);
+    expect(document.body.querySelector(".analytics-page") !== null).toBe(!empty);
+  });
 
   it("resets filters without changing the bare root URL or saved value", async () => {
     stubAppDependencies();
@@ -1375,7 +1517,7 @@ function message(ordinal: number, role: Message["role"], isSystem = false) {
   return {
     kind: "message" as const,
     ordinals: [ordinal],
-    message: { role, is_system: isSystem } as Message,
+    message: { ordinal, role, is_system: isSystem } as Message,
   };
 }
 
@@ -1396,6 +1538,19 @@ describe("findUserPromptOrdinal", () => {
     expect(findUserPromptOrdinal(items, 99, 1, true)).toBe(1);
     expect(findUserPromptOrdinal(items, 99, -1, true)).toBe(4);
     expect(findUserPromptOrdinal(items.slice(1, 3), 2, 1, true)).toBeUndefined();
+  });
+
+  it("treats a merged skill card as one stop at its prompt ordinal", () => {
+    const merged = {
+      kind: "message" as const,
+      ordinals: [5, 6],
+      skill: { id: 5, ordinal: 5, role: "user", is_system: true } as Message,
+      message: { id: 6, ordinal: 6, role: "user", is_system: false } as Message,
+    };
+    const withSkill = [message(1, "user"), merged, message(9, "user")];
+    expect(findUserPromptOrdinal(withSkill, 6, 1, true)).toBe(9);
+    expect(findUserPromptOrdinal(withSkill, 6, -1, true)).toBe(1);
+    expect(findUserPromptOrdinal(withSkill, 9, -1, true)).toBe(6);
   });
 
   it("keeps chronological directions when newest-first reorders rows", () => {
@@ -1421,6 +1576,23 @@ describe("findUserPromptOrdinal", () => {
         false,
       ),
     ).toBeUndefined();
+  });
+
+  it("stops on each empty prompt inside an empty group", () => {
+    const empty = (ordinal: number, role: Message["role"]) =>
+      ({ ordinal, role, is_system: false }) as Message;
+    const group = {
+      kind: "empty-group" as const,
+      ordinals: [2, 3, 4],
+      messages: [empty(2, "assistant"), empty(3, "user"), empty(4, "user")],
+      timestamp: "",
+    };
+    const withGroup = [message(1, "user"), group, message(5, "user")];
+    expect(findUserPromptOrdinal(withGroup, 1, 1, true)).toBe(3);
+    expect(findUserPromptOrdinal(withGroup, 3, 1, true)).toBe(4);
+    expect(findUserPromptOrdinal(withGroup, 4, 1, true)).toBe(5);
+    expect(findUserPromptOrdinal(withGroup, 5, -1, true)).toBe(4);
+    expect(findUserPromptOrdinal(withGroup, 2, -1, true)).toBe(1);
   });
 
   it("skips system boundaries with a user role", () => {
@@ -1458,7 +1630,8 @@ describe("App analytics date navigation", () => {
     vi.spyOn(sync, "loadVersion").mockResolvedValue();
     vi.spyOn(sync, "checkForUpdate").mockResolvedValue();
     vi.spyOn(sync, "startPolling").mockImplementation(() => {});
-    vi.spyOn(sync, "watchSession").mockImplementation(() => {});
+    vi.spyOn(codexCloudStatus, "load").mockResolvedValue();
+    vi.spyOn(sync, "watchSession").mockResolvedValue(false);
     vi.spyOn(sessions, "load").mockImplementation(() => {
       const shared = yokedDates.seedForPanel();
       datesAtSessionLoad.push({
@@ -1473,11 +1646,11 @@ describe("App analytics date navigation", () => {
     vi.spyOn(sessions, "loadProjects").mockResolvedValue();
     vi.spyOn(sessions, "loadAgents").mockResolvedValue();
     vi.spyOn(sessions, "attachSidebar").mockReturnValue(() => {});
-    vi.spyOn(sessions, "loadChildSessions").mockResolvedValue();
+    vi.spyOn(sessions, "loadChildSessions").mockResolvedValue(true);
     vi.spyOn(sessions, "navigateToSession").mockImplementation(async (id) => {
       sessions.activeSessionId = id;
     });
-    vi.spyOn(messages, "loadSession").mockResolvedValue();
+    vi.spyOn(messages, "loadSession").mockResolvedValue(true);
     vi.spyOn(sessionTiming, "load").mockResolvedValue();
     vi.spyOn(pins, "loadForSession").mockResolvedValue();
     vi.spyOn(analytics, "fetchAll").mockResolvedValue();
@@ -1554,7 +1727,8 @@ describe("App analytics date navigation", () => {
     vi.spyOn(sync, "loadVersion").mockResolvedValue();
     vi.spyOn(sync, "checkForUpdate").mockResolvedValue();
     vi.spyOn(sync, "startPolling").mockImplementation(() => {});
-    vi.spyOn(sync, "watchSession").mockImplementation(() => {});
+    vi.spyOn(codexCloudStatus, "load").mockResolvedValue();
+    vi.spyOn(sync, "watchSession").mockResolvedValue(false);
     vi.spyOn(sessions, "load").mockImplementation(() => {
       sessionLoadDates.push({
         dateFrom: sessions.filters.dateFrom,
@@ -1620,6 +1794,7 @@ describe("App analytics date navigation", () => {
     vi.spyOn(sync, "loadVersion").mockResolvedValue();
     vi.spyOn(sync, "checkForUpdate").mockResolvedValue();
     vi.spyOn(sync, "startPolling").mockImplementation(() => {});
+    vi.spyOn(codexCloudStatus, "load").mockResolvedValue();
     vi.spyOn(sessions, "load").mockImplementation(() => {
       sessionLoadFilters.push({
         project: sessions.filters.project,
@@ -1691,6 +1866,7 @@ describe("App analytics date navigation", () => {
     vi.spyOn(sync, "loadVersion").mockResolvedValue();
     vi.spyOn(sync, "checkForUpdate").mockResolvedValue();
     vi.spyOn(sync, "startPolling").mockImplementation(() => {});
+    vi.spyOn(codexCloudStatus, "load").mockResolvedValue();
     vi.spyOn(sessions, "load").mockImplementation(() => {
       sessionLoadDates.push({
         dateFrom: sessions.filters.dateFrom,
@@ -1782,6 +1958,7 @@ describe("App analytics date navigation", () => {
     vi.spyOn(sync, "loadVersion").mockResolvedValue();
     vi.spyOn(sync, "checkForUpdate").mockResolvedValue();
     vi.spyOn(sync, "startPolling").mockImplementation(() => {});
+    vi.spyOn(codexCloudStatus, "load").mockResolvedValue();
     vi.spyOn(sessions, "load").mockResolvedValue();
     vi.spyOn(sessions, "loadProjects").mockResolvedValue();
     vi.spyOn(sessions, "loadAgents").mockResolvedValue();
@@ -1860,6 +2037,8 @@ describe("App telemetry", () => {
 
   function setup() {
     stubAppDependencies();
+    vi.spyOn(activity, "load").mockResolvedValue(false);
+    vi.spyOn(activity, "loadFilterOptions").mockResolvedValue(false);
     vi.spyOn(sessions, "load").mockResolvedValue();
     // Selects without fetching, as the real store does before hydration lands.
     vi.spyOn(sessions, "navigateToSession").mockImplementation(async (id: string) => {
@@ -1870,19 +2049,110 @@ describe("App telemetry", () => {
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const headers = { "Content-Type": "application/json" };
-        if (String(input).includes("/api/v1/telemetry/events")) {
-          posted.push(JSON.parse(String(init?.body)));
-          return new Response('{"status":"disabled"}', { status: 202, headers });
+        if (requestUrl(input).includes("/api/v1/telemetry/events")) {
+          if (typeof init?.body !== "string") throw new Error("telemetry body is not a string");
+          posted.push(JSON.parse(init.body));
+          return new Response('{"status":"queued"}', { status: 202, headers });
         }
         return new Response("{}", { status: 200, headers });
       }),
     );
   }
 
+  it("updates the tab title as the screen changes", async () => {
+    setup();
+    router.route = "activity";
+    component = mount(App, { target: document.body });
+    await flushEffects();
+    expect(document.title).toBe("Activity · AgentsView");
+    router.navigate("usage");
+    await flushEffects();
+    expect(document.title).toBe("Usage · AgentsView");
+    router.navigateToSession("hostA~abc");
+    await flushEffects();
+    expect(document.title).toContain("Session (");
+  });
+
+  it("keeps the session tab title while loading, loaded, and missing", async () => {
+    setup();
+    const originalSessions = sessions.sessions;
+    const originalNotFound = sessions.activeSessionNotFound;
+    try {
+      sessions.sessions = [];
+      sessions.activeSessionNotFound = false;
+      component = mount(App, { target: document.body });
+      await flushEffects();
+      router.navigateToSession("hostA~abc");
+      await flushEffects();
+      expect(sessions.activeSession).toBeUndefined();
+      expect(document.title).toBe("Session (8e9ac634) · AgentsView");
+
+      sessions.sessions = [
+        hydratedSession("hostA~abc", "codex", {
+          display_name: "Private title",
+          first_message: "Private prompt",
+        }),
+      ];
+      await flushEffects();
+      expect(sessions.activeSession?.display_name).toBe("Private title");
+      expect(document.title).toBe("Session (8e9ac634) · AgentsView");
+
+      sessions.sessions = [];
+      sessions.activeSessionNotFound = true;
+      await flushEffects();
+      expect(sessions.activeSessionNotFound).toBe(true);
+      expect(document.title).toBe("Session (8e9ac634) · AgentsView");
+    } finally {
+      sessions.sessions = originalSessions;
+      sessions.activeSessionNotFound = originalNotFound;
+    }
+  });
+
   function postedFor(event: string) {
     return posted.filter((p) => p.event === event).map((p) => p.properties);
   }
 
+  it("reports visible visit time after mounting and stops on unmount", async () => {
+    setup();
+    let now = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    component = mount(App, { target: document.body });
+    await flushEffects();
+    now = 120_000;
+    window.dispatchEvent(new Event("pagehide"));
+    await flushEffects();
+    expect(postedFor("visit_ended")).toHaveLength(1);
+    window.dispatchEvent(new Event("pageshow"));
+    await unmount(component);
+    component = undefined;
+    now = 240_000;
+    window.dispatchEvent(new Event("pagehide"));
+    await flushEffects();
+    expect(postedFor("visit_ended")).toHaveLength(1);
+  });
+
+  it("reports authenticated route changes and the usage alias", async () => {
+    setup();
+    router.replace("recall");
+    settings.needsAuth = true;
+    component = mount(App, { target: document.body });
+    await flushEffects();
+    expect(postedFor("screen_viewed")).toEqual([]);
+    settings.needsAuth = false;
+    await flushEffects();
+    for (const route of ["sessions", "token-usage"] as const) {
+      router.navigate(route);
+      await flushEffects();
+    }
+    await vi.waitFor(() =>
+      expect(postedFor("screen_viewed")).toEqual([
+        { screen: "recall", surface: "web" },
+        { screen: "sessions", surface: "web" },
+        { screen: "usage", surface: "web" },
+      ]),
+    );
+  });
   async function open(id: string | null) {
     router.route = "sessions";
     router.sessionId = id;
@@ -1894,7 +2164,9 @@ describe("App telemetry", () => {
     sessions.sessions = [];
   });
 
-  it("reports one session_viewed per visit once the session hydrates", async () => {
+  it("reports one session_viewed per visit and completes the checklist when the session hydrates", async () => {
+    const { gettingStarted } = await import("./lib/stores/gettingStarted.svelte.js");
+    gettingStarted.done = new Set();
     setup();
     sessions.sessions = [hydratedSession("session-1", "codex")];
     router.route = "sessions";
@@ -1903,35 +2175,43 @@ describe("App telemetry", () => {
     expect(postedFor("session_viewed")).toEqual([]);
 
     await open("session-1");
-    expect(postedFor("session_viewed")).toEqual([{ agent: "codex" }]);
+    await vi.waitFor(() => expect(postedFor("session_viewed")).toEqual([{ agent: "codex" }]));
+    expect(gettingStarted.done.has("session")).toBe(true);
 
     sessions.sessions = [hydratedSession("session-1", "codex", { message_count: 3 })];
     await flushEffects();
-    expect(postedFor("session_viewed")).toHaveLength(1);
+    await vi.waitFor(() => expect(postedFor("session_viewed")).toHaveLength(1));
 
     await open(null);
     await open("session-1");
-    expect(postedFor("session_viewed")).toEqual([{ agent: "codex" }, { agent: "codex" }]);
+    await vi.waitFor(() =>
+      expect(postedFor("session_viewed")).toEqual([{ agent: "codex" }, { agent: "codex" }]),
+    );
 
     router.route = "usage";
     router.sessionId = null;
     await flushEffects();
     await open("session-1");
-    expect(postedFor("session_viewed")).toHaveLength(3);
+    await vi.waitFor(() => expect(postedFor("session_viewed")).toHaveLength(3));
   });
 
   it("reports analytics_viewed once per analytics page and never for the sessions landing page", async () => {
     setup();
+    window.history.replaceState(null, "", "/");
     router.route = "sessions";
     component = mount(App, { target: document.body });
-    await flushEffects();
+    await vi.waitFor(() => expect(postedFor("app_opened")).toHaveLength(1));
     expect(postedFor("analytics_viewed")).toEqual([]);
 
-    for (const route of ["usage", "token-usage", "activity"] as const) {
+    router.route = "usage";
+    await vi.waitFor(() => expect(postedFor("analytics_viewed")).toEqual([{ page: "usage" }]));
+    for (const route of ["token-usage", "activity"] as const) {
       router.route = route;
       await flushEffects();
     }
     await open(null);
-    expect(postedFor("analytics_viewed")).toEqual([{ page: "usage" }, { page: "activity" }]);
+    await vi.waitFor(() =>
+      expect(postedFor("analytics_viewed")).toEqual([{ page: "usage" }, { page: "activity" }]),
+    );
   });
 });

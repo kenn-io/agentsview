@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // This additive migration owns only local conversation export state. Historical
@@ -16,7 +17,7 @@ CREATE TRIGGER IF NOT EXISTS conversation_messages_revision AFTER INSERT ON conv
 WHEN NEW.revision = 0
 BEGIN
  INSERT INTO archive_metadata(key,value) VALUES ('conversation_publication_revision','1')
- ON CONFLICT(key) DO UPDATE SET value=CAST(CAST(value AS INTEGER)+1 AS TEXT);
+ ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1;
  UPDATE conversation_messages SET revision=(SELECT CAST(value AS INTEGER) FROM archive_metadata WHERE key='conversation_publication_revision')
  WHERE session_id=NEW.session_id AND message_id=NEW.message_id;
 END;
@@ -29,14 +30,14 @@ WHEN OLD.ordinal IS NOT NEW.ordinal OR OLD.role IS NOT NEW.role OR OLD.timestamp
  OR OLD.removed IS NOT NEW.removed
 BEGIN
  INSERT INTO archive_metadata(key,value) VALUES ('conversation_publication_revision','1')
- ON CONFLICT(key) DO UPDATE SET value=CAST(CAST(value AS INTEGER)+1 AS TEXT);
+ ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1;
  UPDATE conversation_messages SET revision=(SELECT CAST(value AS INTEGER) FROM archive_metadata WHERE key='conversation_publication_revision')
  WHERE session_id=NEW.session_id AND message_id=NEW.message_id;
 END;
 CREATE TRIGGER IF NOT EXISTS conversation_session_delete AFTER DELETE ON sessions
 BEGIN
  UPDATE conversation_messages SET deleted=1,removed=1,body=NULL WHERE session_id=OLD.id AND removed=0;
- INSERT INTO archive_metadata(key,value) VALUES ('conversation_publication_revision','1') ON CONFLICT(key) DO UPDATE SET value=CAST(CAST(value AS INTEGER)+1 AS TEXT);
+ INSERT INTO archive_metadata(key,value) VALUES ('conversation_publication_revision','1') ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1;
  INSERT INTO conversation_session_changes(session_id,revision,deleted) SELECT OLD.id,CAST(value AS INTEGER),1 FROM archive_metadata WHERE key='conversation_publication_revision'
  ON CONFLICT(session_id) DO UPDATE SET revision=excluded.revision,deleted=1;
 END;
@@ -44,21 +45,21 @@ CREATE TRIGGER IF NOT EXISTS conversation_session_trash AFTER UPDATE OF deleted_
 WHEN OLD.deleted_at IS NOT NEW.deleted_at
 BEGIN
  UPDATE conversation_messages SET deleted=(NEW.deleted_at IS NOT NULL) WHERE session_id=NEW.id AND removed=0;
- INSERT INTO archive_metadata(key,value) VALUES ('conversation_publication_revision','1') ON CONFLICT(key) DO UPDATE SET value=CAST(CAST(value AS INTEGER)+1 AS TEXT);
+ INSERT INTO archive_metadata(key,value) VALUES ('conversation_publication_revision','1') ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1;
  INSERT INTO conversation_session_changes(session_id,revision,deleted) SELECT NEW.id,CAST(value AS INTEGER),(NEW.deleted_at IS NOT NULL) FROM archive_metadata WHERE key='conversation_publication_revision'
  ON CONFLICT(session_id) DO UPDATE SET revision=excluded.revision,deleted=excluded.deleted;
 END;
 CREATE TRIGGER IF NOT EXISTS conversation_session_project AFTER UPDATE OF project,machine ON sessions
 WHEN (OLD.project IS NOT NEW.project OR OLD.machine IS NOT NEW.machine) AND (EXISTS(SELECT 1 FROM conversation_messages WHERE session_id=NEW.id AND removed=0) OR EXISTS(SELECT 1 FROM conversation_session_changes WHERE session_id=NEW.id))
 BEGIN
- INSERT INTO archive_metadata(key,value) VALUES ('conversation_publication_revision','1') ON CONFLICT(key) DO UPDATE SET value=CAST(CAST(value AS INTEGER)+1 AS TEXT);
+ INSERT INTO archive_metadata(key,value) VALUES ('conversation_publication_revision','1') ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1;
  INSERT INTO conversation_session_changes(session_id,revision,deleted) SELECT NEW.id,CAST(value AS INTEGER),(NEW.deleted_at IS NOT NULL) FROM archive_metadata WHERE key='conversation_publication_revision'
  ON CONFLICT(session_id) DO UPDATE SET revision=excluded.revision,deleted=excluded.deleted;
 END;
 CREATE TRIGGER IF NOT EXISTS conversation_project_insert AFTER INSERT ON session_project_identity_snapshots
 WHEN EXISTS(SELECT 1 FROM conversation_messages WHERE session_id=NEW.session_id AND removed=0) OR EXISTS(SELECT 1 FROM conversation_session_changes WHERE session_id=NEW.session_id)
 BEGIN
- INSERT INTO archive_metadata(key,value) VALUES ('conversation_publication_revision','1') ON CONFLICT(key) DO UPDATE SET value=CAST(CAST(value AS INTEGER)+1 AS TEXT);
+ INSERT INTO archive_metadata(key,value) VALUES ('conversation_publication_revision','1') ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1;
  INSERT INTO conversation_session_changes(session_id,revision,deleted) SELECT NEW.session_id,CAST(value AS INTEGER),COALESCE((SELECT deleted_at IS NOT NULL FROM sessions WHERE id=NEW.session_id),1) FROM archive_metadata WHERE key='conversation_publication_revision'
  ON CONFLICT(session_id) DO UPDATE SET revision=excluded.revision,deleted=excluded.deleted;
 END;
@@ -70,14 +71,14 @@ WHEN (OLD.project IS NOT NEW.project OR OLD.machine IS NOT NEW.machine OR OLD.ro
  OR OLD.checkout_state IS NOT NEW.checkout_state OR OLD.git_branch IS NOT NEW.git_branch
  OR OLD.remote_resolution IS NOT NEW.remote_resolution) AND (EXISTS(SELECT 1 FROM conversation_messages WHERE session_id=NEW.session_id AND removed=0) OR EXISTS(SELECT 1 FROM conversation_session_changes WHERE session_id=NEW.session_id))
 BEGIN
- INSERT INTO archive_metadata(key,value) VALUES ('conversation_publication_revision','1') ON CONFLICT(key) DO UPDATE SET value=CAST(CAST(value AS INTEGER)+1 AS TEXT);
+ INSERT INTO archive_metadata(key,value) VALUES ('conversation_publication_revision','1') ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1;
  INSERT INTO conversation_session_changes(session_id,revision,deleted) SELECT NEW.session_id,CAST(value AS INTEGER),COALESCE((SELECT deleted_at IS NOT NULL FROM sessions WHERE id=NEW.session_id),1) FROM archive_metadata WHERE key='conversation_publication_revision'
  ON CONFLICT(session_id) DO UPDATE SET revision=excluded.revision,deleted=excluded.deleted;
 END;
 CREATE TRIGGER IF NOT EXISTS conversation_project_delete AFTER DELETE ON session_project_identity_snapshots
 WHEN EXISTS(SELECT 1 FROM conversation_messages WHERE session_id=OLD.session_id AND removed=0) OR EXISTS(SELECT 1 FROM conversation_session_changes WHERE session_id=OLD.session_id)
 BEGIN
- INSERT INTO archive_metadata(key,value) VALUES ('conversation_publication_revision','1') ON CONFLICT(key) DO UPDATE SET value=CAST(CAST(value AS INTEGER)+1 AS TEXT);
+ INSERT INTO archive_metadata(key,value) VALUES ('conversation_publication_revision','1') ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1;
  INSERT INTO conversation_session_changes(session_id,revision,deleted) SELECT OLD.session_id,CAST(value AS INTEGER),COALESCE((SELECT deleted_at IS NOT NULL FROM sessions WHERE id=OLD.session_id),1) FROM archive_metadata WHERE key='conversation_publication_revision'
  ON CONFLICT(session_id) DO UPDATE SET revision=excluded.revision,deleted=excluded.deleted;
 END;`
@@ -91,6 +92,15 @@ func ensureConversationSchemaLocked(ctx context.Context, w *writerHandle) error 
 	if _, err := tx.ExecContext(ctx, conversationSchemaSQL); err != nil {
 		return fmt.Errorf("creating conversation export state: %w", err)
 	}
+	if err := ensureConversationVisibleSchema(ctx, tx); err != nil {
+		return err
+	}
+	if err := ensureConversationUsageSchema(ctx, tx); err != nil {
+		return err
+	}
+	if err := ensureConversationToolSchema(ctx, tx); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -101,6 +111,14 @@ const conversationExportInitializedKey = "conversation_export_initialized"
 func conversationExportActiveTx(tx transactionQueries) (bool, error) {
 	var active bool
 	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM archive_metadata WHERE key=?)`, conversationExportInitializedKey).Scan(&active)
+	return active, err
+}
+
+// ConversationExportActive reports whether the archive maintains its
+// conversation index, without taking the writer.
+func (db *DB) ConversationExportActive(ctx context.Context) (bool, error) {
+	var active bool
+	err := db.getReader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM archive_metadata WHERE key=?)`, conversationExportInitializedKey).Scan(&active)
 	return active, err
 }
 
@@ -155,6 +173,9 @@ func initializeConversationExportTx(ctx context.Context, tx *sql.Tx, usageOnly b
 			return err
 		}
 	}
+	if err := journalConversationToolSessionsTx(ctx, tx); err != nil {
+		return err
+	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO archive_metadata(key,value) VALUES (?,'1')`, conversationExportInitializedKey)
 	return err
 }
@@ -162,14 +183,14 @@ func initializeConversationExportTx(ctx context.Context, tx *sql.Tx, usageOnly b
 // A session written under usage policy keeps its gap until a full rewrite,
 // even when the projection is rebuilt from text that is present again.
 func applyConversationPolicyGapsTx(ctx context.Context, tx *sql.Tx, where string) error {
-	_, err := tx.ExecContext(ctx, `UPDATE conversation_messages SET body=NULL,digest='',text_bytes=0,gap='archive_content_excluded'
+	_, err := tx.ExecContext(ctx, `UPDATE conversation_messages SET body=NULL,digest='',text_bytes=0,gap='archive_content_excluded',visible_digest='',visible_text_bytes=0,visible_gap='archive_content_excluded'
 	 WHERE removed=0 AND session_id IN (SELECT session_id FROM conversation_session_changes WHERE gap='archive_content_excluded') AND `+where)
 	return err
 }
 
 const conversationCopyColumns = `session_id,message_id,ordinal,role,timestamp,source_id,digest,text_bytes,gap,deleted,removed`
 
-const refreshConversationMessagesSQL = `SELECT m.session_id,m.ordinal,m.role,m.content,COALESCE(m.timestamp,''),m.source_uuid,
+const refreshConversationMessagesSQL = `SELECT m.session_id,m.ordinal,m.role,m.content,` + sqliteDialogueExprM + `,COALESCE(m.timestamp,''),m.source_uuid,
 	 COALESCE(c.message_id,lower(hex(randomblob(16)))),COALESCE(c.gap,''),COUNT(*) OVER (PARTITION BY m.session_id,m.source_uuid)
 	 FROM (SELECT * FROM messages WHERE role IN ('user','assistant') AND is_system=0 AND source_subtype!='tool_result' AND %s) m
 	 LEFT JOIN conversation_messages c ON c.session_id=m.session_id AND c.ordinal=m.ordinal AND c.removed=0
@@ -196,7 +217,7 @@ func refreshConversationMessagesFromArchiveTx(ctx context.Context, tx *sql.Tx, w
 		var msg Message
 		var id, gap string
 		var sourceCount int
-		if err := rows.Scan(&msg.SessionID, &msg.Ordinal, &msg.Role, &msg.Content, &msg.Timestamp, &msg.SourceUUID, &id, &gap, &sourceCount); err != nil {
+		if err := rows.Scan(&msg.SessionID, &msg.Ordinal, &msg.Role, &msg.Content, &msg.DialogueText, &msg.Timestamp, &msg.SourceUUID, &id, &gap, &sourceCount); err != nil {
 			return err
 		}
 		if msg.SessionID != session || len(pending) == conversationRowsPerStmt {
@@ -229,7 +250,7 @@ func refreshConversationMessagesFromArchiveTx(ctx context.Context, tx *sql.Tx, w
 // copyConversationRowsTx copies conversation state between archives in the
 // same cold or active state. A rebuild takes its source's state from
 // CopyArchiveIdentityFrom before any copy, so a mismatch is a caller bug.
-func copyConversationRowsTx(ctx context.Context, tx *sql.Tx, where string) error {
+func copyConversationRowsTx(ctx context.Context, tx *sql.Tx, where, sessionID string) error {
 	var initialized bool
 	if oldDBHasTable(ctx, tx, "conversation_messages") {
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM old_db.archive_metadata WHERE key=?)`, conversationExportInitializedKey).Scan(&initialized); err != nil {
@@ -246,22 +267,22 @@ func copyConversationRowsTx(ctx context.Context, tx *sql.Tx, where string) error
 	if !active {
 		// Session evidence outlives the messages a later scan rebuilds from.
 		if oldDBHasTable(ctx, tx, "conversation_session_changes") {
-			return copyConversationSessionStatesTx(ctx, tx, where)
+			return copyConversationSessionStatesTx(ctx, tx, where, sessionID)
 		}
 		return nil
 	}
-	_, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO main.conversation_messages (`+conversationCopyColumns+`) SELECT `+conversationCopyColumns+` FROM old_db.conversation_messages WHERE `+where)
+	_, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO main.conversation_messages (`+conversationCopyColumns+conversationVisibleCopyColumns+`) SELECT `+sessionID+strings.TrimPrefix(conversationCopySelect(ctx, tx), "session_id")+` FROM old_db.conversation_messages WHERE `+where)
 	if err != nil {
 		return err
 	}
-	return copyConversationSessionStatesTx(ctx, tx, where)
+	return copyConversationSessionStatesTx(ctx, tx, where, sessionID)
 }
 
 func retainConversationTombstonesTx(ctx context.Context, tx *sql.Tx) error {
 	if !oldDBHasTable(ctx, tx, "conversation_messages") {
 		return nil
 	}
-	if err := copyConversationRowsTx(ctx, tx, "session_id NOT IN (SELECT id FROM main.sessions)"); err != nil {
+	if err := copyConversationRowsTx(ctx, tx, "session_id NOT IN (SELECT id FROM main.sessions) AND session_id NOT IN (SELECT source_id FROM _codex_page_metadata)", "session_id"); err != nil {
 		return err
 	}
 	_, err := tx.ExecContext(ctx, `UPDATE main.conversation_messages SET deleted=1,removed=1,body=NULL
@@ -269,9 +290,9 @@ func retainConversationTombstonesTx(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
-func copyConversationSessionStatesTx(ctx context.Context, tx *sql.Tx, where string) error {
-	rows, err := tx.QueryContext(ctx, `SELECT session_id,gap,
-	 COALESCE((SELECT deleted_at IS NOT NULL FROM main.sessions WHERE id=s.session_id),1)
+func copyConversationSessionStatesTx(ctx context.Context, tx *sql.Tx, where, sessionID string) error {
+	rows, err := tx.QueryContext(ctx, `SELECT `+sessionID+`,gap,
+	 COALESCE((SELECT deleted_at IS NOT NULL FROM main.sessions WHERE id=`+sessionID+`),1)
 	 FROM old_db.conversation_session_changes s WHERE `+where)
 	if err != nil {
 		return err
@@ -304,7 +325,7 @@ func copyConversationSessionStatesTx(ctx context.Context, tx *sql.Tx, where stri
 // projection rows, reading text from the archived message at the same ordinal.
 func conversationMessagesTx(ctx context.Context, tx *sql.Tx, sessionID string) ([]Message, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT c.ordinal,c.role,c.timestamp,c.source_id,
-	 CASE WHEN c.digest='' THEN '' ELSE COALESCE(m.content,'') END
+	 CASE WHEN c.digest='' THEN '' ELSE COALESCE(m.content,'') END,`+sqliteDialogueExprM+`
 	 FROM main.conversation_messages c LEFT JOIN main.messages m ON m.session_id=c.session_id AND m.ordinal=c.ordinal
 	 WHERE c.session_id=? AND c.removed=0 ORDER BY c.ordinal`, sessionID)
 	if err != nil {
@@ -314,7 +335,7 @@ func conversationMessagesTx(ctx context.Context, tx *sql.Tx, sessionID string) (
 	var msgs []Message
 	for rows.Next() {
 		msg := Message{SessionID: sessionID}
-		if err := rows.Scan(&msg.Ordinal, &msg.Role, &msg.Timestamp, &msg.SourceUUID, &msg.Content); err != nil {
+		if err := rows.Scan(&msg.Ordinal, &msg.Role, &msg.Timestamp, &msg.SourceUUID, &msg.Content, &msg.DialogueText); err != nil {
 			return nil, err
 		}
 		msgs = append(msgs, msg)
@@ -325,6 +346,14 @@ func conversationMessagesTx(ctx context.Context, tx *sql.Tx, sessionID string) (
 // Rebuilt archives preserve opaque IDs from the old projection before matching
 // freshly parsed messages. The new database keeps its own publication counter.
 func reconcileConversationResyncTx(ctx context.Context, tx *sql.Tx, usageOnly bool) error {
+	if oldDBHasTable(ctx, tx, "conversation_session_changes") {
+		if err := copyConversationSessionStatesTx(ctx, tx,
+			"session_id IN (SELECT source_id FROM _codex_page_metadata)",
+			"(SELECT target_id FROM _codex_page_metadata WHERE source_id=s.session_id)"); err != nil {
+			return err
+		}
+	}
+
 	if active, err := conversationExportActiveTx(contextTransaction{ctx: ctx, tx: tx}); err != nil || !active {
 		return err
 	}
@@ -332,16 +361,20 @@ func reconcileConversationResyncTx(ctx context.Context, tx *sql.Tx, usageOnly bo
 		return nil
 	}
 	// Trash was copied without reparsing, so keep its original projection and gaps.
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM main.sessions s WHERE deleted_at IS NULL
-	 AND EXISTS (SELECT 1 FROM old_db.conversation_messages c WHERE c.session_id=s.id)`)
+	rows, err := tx.QueryContext(ctx, `SELECT s.id, COALESCE(mapped.source_id, s.id) FROM main.sessions s
+	 LEFT JOIN _codex_page_metadata mapped ON mapped.target_id = s.id
+	 WHERE deleted_at IS NULL
+	 AND EXISTS (SELECT 1 FROM old_db.conversation_messages c WHERE c.session_id=COALESCE(mapped.source_id, s.id))
+	 AND NOT EXISTS (SELECT 1 FROM _codex_session_ids old WHERE old.source_id=s.id AND old.is_page=1)`)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
-	var ids []string
+	type mappedSession struct{ id, sourceID string }
+	var ids []mappedSession
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var id mappedSession
+		if err := rows.Scan(&id.id, &id.sourceID); err != nil {
 			return err
 		}
 		ids = append(ids, id)
@@ -349,7 +382,8 @@ func reconcileConversationResyncTx(ctx context.Context, tx *sql.Tx, usageOnly bo
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return err
 	}
-	for _, id := range ids {
+	for _, mapped := range ids {
+		id := mapped.id
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -360,7 +394,7 @@ func reconcileConversationResyncTx(ctx context.Context, tx *sql.Tx, usageOnly bo
 		if _, err := tx.ExecContext(ctx, `DELETE FROM main.conversation_messages WHERE session_id=?`, id); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO main.conversation_messages (`+conversationCopyColumns+`) SELECT `+conversationCopyColumns+` FROM old_db.conversation_messages WHERE session_id=?`, id); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO main.conversation_messages (`+conversationCopyColumns+conversationVisibleCopyColumns+`) SELECT ?`+strings.TrimPrefix(conversationCopySelect(ctx, tx), "session_id")+` FROM old_db.conversation_messages WHERE session_id=?`, id, mapped.sourceID); err != nil {
 			return err
 		}
 		if err := reconcileConversationMessagesTx(tx, id, msgs, true, usageOnly); err != nil {

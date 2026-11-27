@@ -7,12 +7,7 @@ import type { RecallEntry } from "../../api/types/recall.js";
 
 // @ts-ignore
 import RecallCorpusPanel from "./RecallCorpusPanel.svelte";
-
-function requestURL(input: RequestInfo | URL): string {
-  if (typeof input === "string") return input;
-  if (input instanceof URL) return input.toString();
-  return input.url;
-}
+import { requestUrl } from "../../test-support/request-url.js";
 
 function reviewFixture(overrides: Partial<RecallEntry> = {}): RecallEntry {
   return {
@@ -59,7 +54,7 @@ describe("RecallCorpusPanel", () => {
   beforeEach(() => {
     setLocale("en");
     fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
+      const url = requestUrl(input);
       if (url.includes("/recall/extraction/status")) {
         return new Response(
           JSON.stringify({
@@ -243,6 +238,39 @@ describe("RecallCorpusPanel", () => {
     document.body.innerHTML = "";
   });
 
+  it("shows a failed entries load with Retry instead of an empty corpus", async () => {
+    const respond = fetchMock.getMockImplementation() as (
+      input: RequestInfo | URL,
+    ) => Promise<Response>;
+    let failed = false;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      if (!failed && requestUrl(input).includes("/recall/entries?")) {
+        failed = true;
+        return new Response(JSON.stringify({ error: "recall index unavailable" }), {
+          status: 503,
+        });
+      }
+      return respond(input);
+    });
+
+    component = mount(RecallCorpusPanel, { target: document.body });
+    const alert = await vi.waitFor(() => {
+      const el = document.querySelector('[role="alert"]');
+      expect(el).not.toBeNull();
+      return el!;
+    });
+
+    expect(alert.textContent).toContain("Failed to load");
+    expect(alert.textContent).toContain("recall index unavailable");
+    expect(document.body.textContent).not.toContain("No Recall entries match these filters.");
+
+    alert.querySelector<HTMLButtonElement>("button")!.click();
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain("Keep extraction passes bounded");
+    });
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+  });
+
   it("shows corpus entries and extraction coverage", async () => {
     component = mount(RecallCorpusPanel, { target: document.body });
     await tick();
@@ -251,6 +279,7 @@ describe("RecallCorpusPanel", () => {
       expect(document.body.textContent).toContain("Keep extraction passes bounded");
     });
     expect(document.querySelector('table[aria-label="Recall entries"]')).not.toBeNull();
+    expect(document.querySelector("h2")?.textContent).toBe("Recall");
     expect(document.body.textContent).not.toContain(
       "Limit model-backed passes to an explicit session count.",
     );
@@ -273,7 +302,7 @@ describe("RecallCorpusPanel", () => {
     expect(document.body.textContent).toContain("Messages 12–14");
     expect(expand!.getAttribute("aria-expanded")).toBe("true");
     expect(expand!.getAttribute("aria-label")).toBe("Collapse Keep extraction passes bounded");
-    expect(document.body.textContent).toContain("Extraction status");
+    expect(document.body.textContent).toContain("Processing status");
     expect(document.body.textContent).toContain("8 done");
     expect(document.body.textContent).toContain("1 failed");
     expect(document.body.textContent).toContain("3 eligible");
@@ -293,7 +322,7 @@ describe("RecallCorpusPanel", () => {
     let entryRequests = 0;
     let statusRequests = 0;
     fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
+      const url = requestUrl(input);
       if (url.includes("/recall/entries?")) {
         entryRequests++;
         if (entryRequests > 1) {
@@ -387,7 +416,7 @@ describe("RecallCorpusPanel", () => {
     let entryRequests = 0;
     let statusRequests = 0;
     fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
+      const url = requestUrl(input);
       if (url.includes("/recall/entries?")) {
         entryRequests++;
         if (entryRequests > 1) nowMs += 500;
@@ -406,17 +435,25 @@ describe("RecallCorpusPanel", () => {
       expect(document.body.textContent).toContain("Keep extraction passes bounded");
     });
     // The initial entries load reports itself on its own.
-    expect(await queryTimeline()).toEqual({ names: ["Entries"], total: "0 ms" });
+    expect(await queryTimeline()).toEqual({
+      names: ["Entries"],
+      total: "0 ms",
+    });
 
     document.querySelector<HTMLButtonElement>('button[aria-label="Refresh"]')!.click();
     await vi.waitFor(() => {
-      expect(document.querySelector(".status-error")).not.toBeNull();
+      expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+        "extraction status unavailable",
+      );
     });
     expect(entryRequests).toBe(2);
     expect(statusRequests).toBe(2);
     // The entries request succeeded, but the pair did not: the timeline still
     // shows the earlier standalone load rather than a fresh partial result.
-    expect(await queryTimeline()).toEqual({ names: ["Entries"], total: "0 ms" });
+    expect(await queryTimeline()).toEqual({
+      names: ["Entries"],
+      total: "0 ms",
+    });
   });
 
   it("does not publish a refresh whose entries request a filter change superseded", async () => {
@@ -424,7 +461,7 @@ describe("RecallCorpusPanel", () => {
     let entryRequests = 0;
     let releaseRefreshEntries: (() => void) | undefined;
     fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
+      const url = requestUrl(input);
       if (url.includes("/recall/entries?")) {
         entryRequests++;
         // Hold the refresh's entries request open until the test releases it.
@@ -473,7 +510,7 @@ describe("RecallCorpusPanel", () => {
     let statusRequests = 0;
     let releaseRefreshStatus: (() => void) | undefined;
     fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
+      const url = requestUrl(input);
       if (url.includes("/recall/entries?")) entryRequests++;
       if (url.includes("/recall/extraction/status")) {
         statusRequests++;
@@ -581,7 +618,7 @@ describe("RecallCorpusPanel", () => {
       init?: RequestInit,
     ) => Promise<Response>;
     fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(input).includes("/recall/extraction/progress")) {
+      if (requestUrl(input).includes("/recall/extraction/progress")) {
         return await new Promise<Response>((_resolve, reject) => {
           init?.signal?.addEventListener(
             "abort",
@@ -626,7 +663,7 @@ describe("RecallCorpusPanel", () => {
   it("hides extraction progress when the backend does not support it", async () => {
     const defaultFetch = fetchMock as unknown as (input: RequestInfo | URL) => Promise<Response>;
     fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
+      const url = requestUrl(input);
       if (url.includes("/recall/extraction/status")) {
         return new Response(
           JSON.stringify({
@@ -666,7 +703,7 @@ describe("RecallCorpusPanel", () => {
       init?: RequestInit,
     ) => Promise<Response>;
     fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
+      const url = requestUrl(input);
       if (url.includes("/recall/extraction/status")) {
         return new Response(
           JSON.stringify({
@@ -737,9 +774,9 @@ describe("RecallCorpusPanel", () => {
     activate!.click();
     await tick();
 
-    const confirmActivate = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(
-      (button) => button.textContent?.trim() === "Activate generation",
-    );
+    const confirmActivate = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'),
+    ).find((button) => button.textContent?.trim() === "Activate");
     expect(confirmActivate).toBeDefined();
     confirmActivate!.click();
     await vi.waitFor(() => {
@@ -747,11 +784,7 @@ describe("RecallCorpusPanel", () => {
         "/api/v1/recall/extraction/activate",
         expect.objectContaining({ method: "POST" }),
       );
-      expect(
-        Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(
-          (button) => button.textContent?.trim() === "Activate generation",
-        ),
-      ).toBeUndefined();
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
     });
 
     const retire = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(
@@ -761,9 +794,9 @@ describe("RecallCorpusPanel", () => {
     retire!.click();
     await tick();
 
-    const confirmRetire = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(
-      (button) => button.textContent?.trim() === "Retire generation",
-    );
+    const confirmRetire = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'),
+    ).find((button) => button.textContent?.trim() === "Retire");
     expect(confirmRetire).toBeDefined();
     confirmRetire!.click();
     await vi.waitFor(() => {
@@ -829,7 +862,7 @@ describe("RecallCorpusPanel", () => {
     const defaultFetch = fetchMock as unknown as (input: RequestInfo | URL) => Promise<Response>;
     let initialPageRequests = 0;
     fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
+      const url = requestUrl(input);
       if (url.includes("/recall/entries?") && url.includes("cursor=cursor-2")) {
         return new Response(
           JSON.stringify({
@@ -918,7 +951,7 @@ describe("RecallCorpusPanel", () => {
       init?: RequestInit,
     ) => Promise<Response>;
     fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (requestURL(input).includes("/recall/entries?")) {
+      if (requestUrl(input).includes("/recall/entries?")) {
         return new Response(
           JSON.stringify({
             entries: [
@@ -970,7 +1003,7 @@ describe("RecallCorpusPanel", () => {
     expect(archive).toHaveLength(2);
     expect(archive.every((button) => !button.disabled)).toBe(true);
     expect(document.body.textContent).toContain(
-      "Approval is unavailable because the source evidence was revoked.",
+      "You can't approve this entry because its source messages could not be verified.",
     );
     expect(document.body.textContent).toContain("Human approved");
   });
@@ -982,7 +1015,7 @@ describe("RecallCorpusPanel", () => {
     ) => Promise<Response>;
     let entryRequests = 0;
     fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = requestURL(input);
+      const url = requestUrl(input);
       if (url.includes("/recall/entries?")) entryRequests++;
       if (url.endsWith("/recall/entries/recall-1/review")) {
         return new Response(
@@ -1043,7 +1076,7 @@ describe("RecallCorpusPanel", () => {
     ) => Promise<Response>;
     let entryRequests = 0;
     fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = requestURL(input);
+      const url = requestUrl(input);
       if (url.includes("/recall/entries?")) entryRequests++;
       if (url.endsWith("/recall/entries/recall-1/review")) {
         return new Response(
@@ -1108,7 +1141,7 @@ describe("RecallCorpusPanel", () => {
       init?: RequestInit,
     ) => Promise<Response>;
     fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = requestURL(input);
+      const url = requestUrl(input);
       if (url.includes("review_state=human_rejected") && url.includes("status=archived")) {
         return new Response(
           JSON.stringify({
@@ -1167,7 +1200,7 @@ describe("RecallCorpusPanel", () => {
       init?: RequestInit,
     ) => Promise<Response>;
     fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (requestURL(input).endsWith("/recall/entries/recall-1/review")) {
+      if (requestUrl(input).endsWith("/recall/entries/recall-1/review")) {
         return new Response(
           JSON.stringify(
             reviewFixture({
@@ -1240,7 +1273,7 @@ describe("RecallCorpusPanel", () => {
     ) => Promise<Response>;
     let resolveReview!: (response: Response) => void;
     fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (requestURL(input).endsWith("/recall/entries/recall-1/review")) {
+      if (requestUrl(input).endsWith("/recall/entries/recall-1/review")) {
         return await new Promise<Response>((resolve) => {
           resolveReview = resolve;
         });

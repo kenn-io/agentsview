@@ -4,7 +4,9 @@ import { flushSync, mount, unmount } from "svelte";
 import { fireEvent, screen } from "@testing-library/svelte";
 import SessionFilterControl from "./SessionFilterControl.svelte";
 import SessionActiveFilters from "./SessionActiveFilters.svelte";
-import { sessions, filtersToParams } from "../../stores/sessions.svelte.js";
+import { sessions } from "../../stores/sessions.svelte.js";
+import { filtersToParams } from "../../stores/sessionFilters.js";
+import { ApiError } from "../../api/runtime.js";
 import { MetadataService } from "../../api/generated/index.js";
 
 let component: ReturnType<typeof mount> | undefined;
@@ -19,6 +21,8 @@ afterEach(() => {
   sessions.machineLabels = {};
   sessions.filters.machine = "";
   sessions.filters.minUserMessages = 0;
+  sessions.filters.labels = [];
+  sessions.filters.pr = "";
   vi.restoreAllMocks();
 });
 
@@ -28,7 +32,9 @@ it("shows and searches machine labels while selecting the stored machine key", a
     machine_labels: { "installation-a": "Workstation A" },
     machine_aliases: {},
   };
-  vi.spyOn(MetadataService, "getApiV1Machines").mockResolvedValue(response);
+  vi.spyOn(MetadataService, "getApiV1Machines").mockImplementation(async (params) =>
+    params?.machine ? { ...response, resolved_machines: ["installation-a"] } : response,
+  );
   vi.spyOn(sessions, "loadAgents").mockResolvedValue();
   vi.spyOn(sessions, "load").mockResolvedValue();
   await sessions.loadMachines();
@@ -51,7 +57,78 @@ it("shows and searches machine labels while selecting the stored machine key", a
   expect(sessions.filters.machine).toBe("");
 });
 
+it("shows a temporary machine failure, disables rows, and retries when reopened", async () => {
+  vi.spyOn(sessions, "loadAgents").mockResolvedValue();
+  vi.spyOn(sessions, "load").mockResolvedValue();
+  sessions.setMachineFilter("Retry label");
+  let fail!: (reason: unknown) => void;
+  vi.spyOn(MetadataService, "getApiV1Machines")
+    .mockReturnValueOnce(
+      new Promise((_, reject) => {
+        fail = reject;
+      }),
+    )
+    .mockResolvedValue({
+      machines: ["retry-machine", "another-machine"],
+      resolved_machines: ["retry-machine"],
+      machine_labels: {},
+      machine_aliases: {},
+    });
+  sessions.machines = ["retry-machine", "another-machine"];
+  component = mount(SessionFilterControl, { target: document.body });
+  await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+  expect(screen.getByRole("status").textContent).toBe("Loading machines...");
+  expect(
+    (screen.getByRole("button", { name: "another-machine" }) as HTMLButtonElement).disabled,
+  ).toBe(true);
+  fail(new ApiError(500, "internal error"));
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "Couldn't update the machine filter. Try again.",
+  );
+  expect(
+    (screen.getByRole("button", { name: "another-machine" }) as HTMLButtonElement).disabled,
+  ).toBe(true);
+  sessions.machines = [];
+  flushSync();
+  expect(screen.queryByText("No machines")).toBeNull();
+  await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+  await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+  await vi.waitFor(() =>
+    expect(
+      (screen.getByRole("button", { name: "another-machine" }) as HTMLButtonElement).disabled,
+    ).toBe(false),
+  );
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 describe("SessionFilterControl agent options", () => {
+  it("refreshes agent and machine options when reopened after an import", async () => {
+    const agents = vi
+      .spyOn(MetadataService, "getApiV1Agents")
+      .mockResolvedValueOnce({ agents: [{ name: "claude", session_count: 1 }] })
+      .mockResolvedValueOnce({ agents: [{ name: "codex", session_count: 1 }] });
+    const machines = vi
+      .spyOn(MetadataService, "getApiV1Machines")
+      .mockResolvedValueOnce({ machines: ["old-machine"], machine_labels: {}, machine_aliases: {} })
+      .mockResolvedValueOnce({
+        machines: ["new-machine"],
+        machine_labels: {},
+        machine_aliases: {},
+      });
+    vi.spyOn(sessions, "loadProjects").mockResolvedValue();
+    component = mount(SessionFilterControl, { target: document.body });
+
+    await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    await screen.findByRole("button", { name: "old-machine" });
+    await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+
+    expect(await screen.findByRole("button", { name: "new-machine" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Codex/ })).toBeTruthy();
+    expect(agents).toHaveBeenCalledTimes(2);
+    expect(machines).toHaveBeenCalledTimes(2);
+  });
+
   it("keeps custom session labels under one base Claude option", () => {
     sessions.agents = [{ name: "claude", session_count: 2 }];
     vi.spyOn(sessions, "loadAgents").mockResolvedValue();
@@ -107,5 +184,62 @@ describe("SessionFilterControl minimum prompt filter", () => {
     expect(sessions.filters.agent).toBe("claude");
     expect(filtersToParams(sessions.filters).agent).toBe("claude");
     expect(filtersToParams(sessions.filters).min_user_messages).toBeUndefined();
+  });
+});
+
+describe("SessionFilterControl label and pull request filters", () => {
+  async function openControl(props: Record<string, unknown> = {}) {
+    vi.spyOn(sessions, "loadAgents").mockResolvedValue();
+    vi.spyOn(sessions, "loadMachines").mockResolvedValue();
+    vi.spyOn(sessions, "load").mockResolvedValue();
+
+    component = mount(SessionFilterControl, { target: document.body, props });
+    await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+  }
+
+  async function submit(input: HTMLElement, value: string) {
+    await fireEvent.input(input, { target: { value } });
+    await fireEvent.keyDown(input, { key: "Enter" });
+  }
+
+  it("adds labels on Enter and removes one from its row", async () => {
+    await openControl();
+    const input = screen.getByRole("textbox", { name: "Filter by label" });
+
+    await submit(input, "ticket=example");
+    await submit(input, "role=reviewer");
+    expect(sessions.filters.labels).toEqual(["ticket=example", "role=reviewer"]);
+    expect((input as HTMLInputElement).value).toBe("");
+
+    await fireEvent.click(screen.getByRole("button", { name: "ticket=example" }));
+    expect(sessions.filters.labels).toEqual(["role=reviewer"]);
+  });
+
+  it("applies a pull request filter and clears it from its row", async () => {
+    await openControl();
+    const input = screen.getByRole("textbox", { name: "Filter by pull request" });
+
+    await submit(input, "acme/widgets#42");
+    expect(sessions.filters.pr).toBe("acme/widgets#42");
+
+    await fireEvent.click(screen.getByRole("button", { name: "acme/widgets#42" }));
+    expect(sessions.filters.pr).toBe("");
+  });
+
+  it("preserves hidden label and pull request filters when shared filters clear", async () => {
+    sessions.filters.labels = ["ticket=example"];
+    sessions.filters.pr = "acme/widgets#42";
+    await openControl({ showLabelFilters: false });
+
+    expect(screen.queryByRole("textbox", { name: "Filter by label" })).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Filter by pull request" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
+
+    sessions.filters.agent = "claude";
+    flushSync();
+    await fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(sessions.filters.agent).toBe("");
+    expect(sessions.filters.labels).toEqual(["ticket=example"]);
+    expect(sessions.filters.pr).toBe("acme/widgets#42");
   });
 });

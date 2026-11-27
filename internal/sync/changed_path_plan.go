@@ -20,9 +20,10 @@ type ChangedPathPlan struct {
 }
 
 type changedPathAttribution struct {
-	files             []parser.DiscoveredFile
-	fallbackProviders []parser.AgentType
-	provenIrrelevant  bool
+	files               []parser.DiscoveredFile
+	fallbackProviders   []parser.AgentType
+	failedSummaryStores []string
+	provenIrrelevant    bool
 }
 
 // ChangedPathPruneScope is the cache-invalidation projection of a plan.
@@ -118,6 +119,28 @@ func (e *Engine) planOneChangedPath(
 			attribution.files = append(
 				attribution.files, e.classifyCodexIndexPath(ctx, path)...,
 			)
+			continue
+		}
+		if isAntigravitySummariesEventPath(agent, path) {
+			// Titles reconcile after the plan runs, while workspace or parent
+			// changes in conversation_summaries.db select only the sessions
+			// whose stored summary fingerprint digest no longer matches.
+			files, summaryReadErr, fallbackErr, summaryErr := e.classifyAntigravitySummariesPath(
+				ctx, agent, provider, roots, path,
+			)
+			if summaryErr != nil {
+				return changedPathAttribution{}, false, summaryErr
+			}
+			attribution.files = append(attribution.files, files...)
+			if summaryReadErr != nil {
+				store := strings.TrimSuffix(filepath.Clean(path), "-wal")
+				attribution.failedSummaryStores = watchAppendUniqueString(
+					attribution.failedSummaryStores, store,
+				)
+			}
+			if fallbackErr != nil {
+				attribution.addFallback(agent)
+			}
 			continue
 		}
 		matchingWatchRoots := matchingChangedPathRoots(path, watchRoots)
@@ -483,6 +506,18 @@ func (plan *ChangedPathPlan) rebuildAggregates() {
 	plan.FallbackProviders = slices.Compact(providers)
 }
 
+func (plan *ChangedPathPlan) failedSummaryStores() []string {
+	var stores []string
+	for _, attribution := range plan.attribution {
+		stores = append(stores, attribution.failedSummaryStores...)
+	}
+	if len(stores) == 0 {
+		return nil
+	}
+	slices.Sort(stores)
+	return slices.Compact(stores)
+}
+
 func sortAndDedupeChangedPathFiles(files []parser.DiscoveredFile) []parser.DiscoveredFile {
 	merged := make(map[string]parser.DiscoveredFile, len(files))
 	keys := make([]string, 0, len(files))
@@ -579,25 +614,38 @@ func normalizeChangedPathSet(paths map[string]struct{}) map[string]struct{} {
 	return normalized
 }
 
+type changedPathFallbackDiscovery struct {
+	files      []parser.DiscoveredFile
+	counts     map[parser.AgentType]int
+	incomplete []error
+}
+
+func (discovery changedPathFallbackDiscovery) applyFailures(stats *SyncStats) {
+	stats.providerFailures += len(discovery.incomplete)
+	for _, err := range discovery.incomplete {
+		stats.RecordFailed()
+		stats.Warnings = append(stats.Warnings, err.Error())
+	}
+}
+
 func (e *Engine) discoverChangedPathFallbackProviders(
 	ctx context.Context,
 	agents []parser.AgentType,
-) ([]parser.DiscoveredFile, map[parser.AgentType]int, error) {
+) (changedPathFallbackDiscovery, error) {
 	selected := append([]parser.AgentType(nil), agents...)
 	slices.SortFunc(selected, func(a, b parser.AgentType) int {
 		return strings.Compare(string(a), string(b))
 	})
 	selected = slices.Compact(selected)
-	var files []parser.DiscoveredFile
-	counts := make(map[parser.AgentType]int, len(selected))
+	discovery := changedPathFallbackDiscovery{counts: make(map[parser.AgentType]int, len(selected))}
 	for _, agent := range selected {
 		if e.providerMigrationModes[agent] != parser.ProviderMigrationProviderAuthoritative {
-			return nil, nil, fmt.Errorf("fallback provider %s is not authoritative", agent)
+			return changedPathFallbackDiscovery{}, fmt.Errorf("fallback provider %s is not authoritative", agent)
 		}
 		factory := e.sources().providerFactories[agent]
 		roots := e.sources().agentDirs[agent]
 		if factory == nil || len(roots) == 0 {
-			return nil, nil, fmt.Errorf("fallback provider %s is not configured", agent)
+			return changedPathFallbackDiscovery{}, fmt.Errorf("fallback provider %s is not configured", agent)
 		}
 		provider := factory.NewProvider(parser.ProviderConfig{
 			Roots: roots, Machine: e.machine, PathRewriter: e.pathRewriter,
@@ -605,7 +653,12 @@ func (e *Engine) discoverChangedPathFallbackProviders(
 		})
 		sources, err := provider.Discover(ctx)
 		if err != nil {
-			return nil, nil, fmt.Errorf("discover fallback provider %s: %w", agent, err)
+			wrapped := fmt.Errorf("discover fallback provider %s: %w", agent, err)
+			_, incomplete := errors.AsType[parser.DiscoveryIncompleteError](err)
+			if !incomplete || ctx.Err() != nil || !provider.Capabilities().Sync.PartialDiscovery {
+				return changedPathFallbackDiscovery{}, wrapped
+			}
+			discovery.incomplete = append(discovery.incomplete, wrapped)
 		}
 		var providerFiles []parser.DiscoveredFile
 		for _, source := range sources {
@@ -616,8 +669,9 @@ func (e *Engine) discoverChangedPathFallbackProviders(
 		providerFiles = sortAndDedupeChangedPathFiles(providerFiles)
 		providerFiles = e.dedupeClaudeDiscoveredFiles(ctx, providerFiles)
 		providerFiles = sortAndDedupeChangedPathFiles(providerFiles)
-		counts[agent] = len(providerFiles)
-		files = append(files, providerFiles...)
+		discovery.counts[agent] = len(providerFiles)
+		discovery.files = append(discovery.files, providerFiles...)
 	}
-	return sortAndDedupeChangedPathFiles(files), counts, nil
+	discovery.files = sortAndDedupeChangedPathFiles(discovery.files)
+	return discovery, nil
 }

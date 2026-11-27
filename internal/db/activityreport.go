@@ -5,13 +5,18 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/kept"
 	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/usagefacts"
+	"golang.org/x/sync/errgroup"
 )
 
 // activityReportRangeBoundsUTC returns the exact [start, end) UTC bounds
@@ -25,9 +30,7 @@ import (
 // sessions in the first sub-second of the range. A zone-less bound is a
 // strict prefix of every stored RFC3339Nano-UTC value at that second, so
 // whole-second and fractional values both compare correctly.
-// PostgreSQL/DuckDB compare parsed instants and keep the zone in their own
-// copies of this helper; this divergence makes SQLite match their
-// already-correct boundary behavior.
+// PostgreSQL uses ActivityReportInstantBoundsUTC for parsed instants with a zone suffix.
 func activityReportRangeBoundsUTC(q activity.Query) (string, string) {
 	const boundLayout = "2006-01-02T15:04:05"
 	return q.RangeStart.UTC().Format(boundLayout),
@@ -56,9 +59,130 @@ func (db *DB) GetActivityReport(
 	if err != nil {
 		return activity.Report{}, err
 	}
-	artifacts.Report.BySession = artifacts.Sessions
-	artifacts.Report.SessionsTotal = len(artifacts.Sessions)
-	return artifacts.Report, nil
+	return activity.ReportWithSessions(artifacts), nil
+}
+
+type activityReportBackend struct {
+	*DB
+	filter                 AnalyticsFilter
+	lowerBound, upperBound string
+	read                   *[]string
+	counted                *activityReportCounted
+	usage                  activityUsageWindow
+	keptUsage              *activityKeptUsage
+	usageResult            *activityKeptUsage
+}
+
+func (b activityReportBackend) ActivityReportEvidence(ctx context.Context, q activity.Query) ([]activity.SessionMeta, error) {
+	start, end := activityReportRangeBoundsUTC(q)
+	sessions, _, err := b.activityReportSessionsFromWhere(ctx, b.getReader(), AnalyticsFilter{Timezone: b.filter.Timezone, IncludeSubagents: true, IncludeForks: true}, start, end, true)
+	if err == nil && b.read != nil && !q.Partial {
+		for _, session := range sessions {
+			*b.read = append(*b.read, session.SessionID)
+		}
+	}
+	return sessions, err
+}
+
+func (b activityReportBackend) ActivityReportLaunchers(ctx context.Context, sessions []activity.SessionMeta, selected map[string]bool, q activity.Query) (activity.Launchers, error) {
+	where, args := b.filter.buildWhereWithDate("", false, "s.id")
+	result, err := activity.ResolveLaunchers(ctx, sessions, selected, func(ctx context.Context, ids []string) ([]activity.Launcher, error) {
+		encoded, err := json.Marshal(ids)
+		if err != nil {
+			return nil, err
+		}
+		queryArgs := append(slices.Clone(args), string(encoded))
+		rows, err := b.getReader().QueryContext(ctx, `SELECT s.id, s.is_automated, s.relationship_type = 'subagent', `+activityLaunchedSQL()+`, CASE WHEN s.relationship_type = 'subagent' THEN COALESCE(s.parent_session_id, '') ELSE '' END, CASE WHEN (`+where+`) THEN 1 ELSE 0 END FROM sessions s WHERE s.id IN (SELECT value FROM json_each(?)) AND s.deleted_at IS NULL`, queryArgs...)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		var result []activity.Launcher
+		for rows.Next() {
+			var row activity.Launcher
+			if err := rows.Scan(&row.ID, &row.IsAutomated, &row.IsSubagent, &row.IsLaunched, &row.ParentSessionID, &row.MatchesFilter); err != nil {
+				return nil, err
+			}
+			result = append(result, row)
+		}
+		return result, rows.Err()
+	})
+	if err == nil && b.read != nil && !q.Partial {
+		*b.read = append(*b.read, result.Examined...)
+	}
+	return result, err
+}
+
+// activityReportCounted holds the counted messages of the build's sessions,
+// from the memo or its pairing scan, so message counts read no messages.
+type activityReportCounted struct {
+	sessions map[string]activityMemoCounted
+	complete bool
+}
+
+// ActivityReportCandidateSource is the candidate stream the report's runs
+// stand for. Reports sweep the runs; see ActivityReportRunSource.
+func (b activityReportBackend) ActivityReportCandidateSource(
+	ids []string, q activity.Query,
+) activity.CandidateSource {
+	return b.activityReportCandidateSource(ids, q)
+}
+
+func (b activityReportBackend) ActivityReportRunSource(ids []string, q activity.Query) activity.RunSource {
+	return func(ctx context.Context, yield func(activity.Run) error) error {
+		runs, counted, err := b.activityReportRuns(ctx, ids, q)
+		if err != nil {
+			return err
+		}
+		b.counted.sessions, b.counted.complete = counted, true
+		// The consumer checks for cancellation before each run.
+		for _, run := range runs {
+			if err := yield(run); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+}
+
+func (b activityReportBackend) ActivityReportSecondRead() (func(), bool) {
+	return b.tryAcquireBulkRead()
+}
+
+func (b activityReportBackend) ActivityReportUsage(
+	ctx context.Context, ids []string, q activity.Query,
+) ([]activity.UsageRow, *export.PricingBlock, error) {
+	if b.keptUsage != nil {
+		return b.keptUsage.rows, b.keptUsage.pricing, nil
+	}
+	rows, pricing, read, next, err := b.activityReportCachedUsage(
+		ctx, b.usage, ids, b.lowerBound, b.upperBound, q, b.read != nil, b.usageResult != nil)
+	if err == nil && b.usageResult != nil {
+		b.usageResult.rows, b.usageResult.pricing, b.usageResult.from, b.usageResult.next = rows, pricing, q.EffectiveEnd, next
+	}
+	if b.read != nil {
+		*b.read = append(*b.read, read...)
+	}
+	return rows, pricing, err
+}
+
+func (b activityReportBackend) ActivityReportMessageCounts(
+	ctx context.Context, ids []string, q activity.Query, artifacts *activity.CandidateArtifacts,
+) error {
+	if !b.counted.complete {
+		return errors.New("activity message counts requested before pairing finished")
+	}
+	counts := activity.NewMessageAccumulator(q, artifacts)
+	add := newActivityMessageCounter(q, counts)
+	for _, id := range ids {
+		session := b.counted.sessions[id]
+		counts.AddSorted(id, "user", session.users)
+		counts.AddSorted(id, "assistant", session.assistants)
+		for _, message := range session.other {
+			add(id, message)
+		}
+	}
+	return ctx.Err()
 }
 
 func (db *DB) BuildActivityReportArtifacts(
@@ -67,119 +191,152 @@ func (db *DB) BuildActivityReportArtifacts(
 	q activity.Query,
 	onProgress activity.ProgressFunc,
 ) (activity.CandidateArtifacts, error) {
-	reportProgress(onProgress, activity.Progress{Phase: activity.ProgressLoadingSessions})
 	f.IncludeSubagents = true
 	f.IncludeForks = true
+	held, err := db.acquireBulkRead(ctx)
+	if err != nil {
+		return activity.CandidateArtifacts{}, err
+	}
+	release := held
+	defer func() { release() }()
+	activity.ReportProgress(onProgress, activity.Progress{Phase: activity.ProgressLoadingSessions})
+
+	var selection, version string
+	var revision int64
+	if !db.readOnly && !TerminationUsesTime(f.Termination) {
+		version, revision, err = db.activityKeptVersion(ctx)
+		if err != nil {
+			return activity.CandidateArtifacts{}, err
+		}
+		if q.Partial {
+			selection = activityUsageSelection(f, q)
+		} else {
+			selection = kept.Selection(f, q)
+		}
+	}
+	if selection != "" && !q.Partial {
+		report, hit, err := db.keptActivityReport(ctx, selection, version, revision, f, q)
+		if err != nil {
+			return activity.CandidateArtifacts{}, err
+		}
+		if hit {
+			activity.ReportProgress(onProgress, report.Done)
+			return report.Artifacts, nil
+		}
+	}
 	rangeStartUTC, rangeEndUTC := activityReportRangeBoundsUTC(q)
-	lowerBound := paddedUTCBound(q.RangeStart.UTC().Format(time.RFC3339), -14)
-	upperBound := paddedUTCBound(q.RangeEnd.UTC().Format(time.RFC3339), 14)
+	lowerBound := PaddedUTCBound(q.RangeStart.UTC().Format(time.RFC3339), -14)
+	upperBound := PaddedUTCBound(q.RangeEnd.UTC().Format(time.RFC3339), 14)
 
 	sessions, ids, err := db.activityReportSessions(
 		ctx, f, rangeStartUTC, rangeEndUTC)
 	if err != nil {
 		return activity.CandidateArtifacts{}, err
 	}
-	reportProgress(onProgress, activity.Progress{
+	activity.ReportProgress(onProgress, activity.Progress{
 		Phase: activity.ProgressLoadingUsage, SessionsTotal: len(sessions),
 	})
-
-	usage, pricing, err := db.activityReportUsage(ctx, ids, lowerBound, upperBound, q)
-	if err != nil {
-		return activity.CandidateArtifacts{}, err
+	// A report without candidate sessions reads no usage, so it leaves the
+	// cache alone.
+	var usage activityUsageWindow
+	var cachedUsage *activityKeptUsage
+	if q.Partial && selection != "" && len(ids) > 0 {
+		if entries, ok := db.activityKept.Get(selection, version); ok {
+			entry := entries[0]
+			if entry.usage != nil && !q.EffectiveEnd.Before(entry.usage.from) && !q.EffectiveEnd.After(entry.usage.next) {
+				var valid bool
+				valid, err = db.keptActivityChangesValid(ctx, entry.revision, entry.read, ids, f, q)
+				if err != nil {
+					return activity.CandidateArtifacts{}, err
+				}
+				if valid {
+					if revision > entry.revision {
+						entry.revision = revision
+						db.activityKept.Put(selection, version, []activityKept{entry})
+					}
+					cachedUsage = entry.usage
+				}
+			}
+		}
 	}
-
-	rowsProcessed := int64(0)
-	source := db.activityReportCandidateSource(ids, q)
-	artifacts, err := activity.BuildCandidateArtifactsFromSourceWithSurvivorUsage(ctx, activity.Params{
-		RangeStart:    q.RangeStart,
-		RangeEnd:      q.RangeEnd,
-		Loc:           q.Loc,
-		EffectiveEnd:  q.EffectiveEnd,
-		Partial:       q.Partial,
-		GapCapSeconds: q.GapCapSeconds,
-		Bucket:        q.Bucket,
-	}, sessions, func(
-		ctx context.Context, yield func(activity.IntervalCandidate) error,
-	) error {
-		reportProgress(onProgress, activity.Progress{
-			Phase: activity.ProgressScanningActivity, SessionsTotal: len(sessions),
-		})
-		return source(ctx, func(candidate activity.IntervalCandidate) error {
-			rowsProcessed++
-			reportProgress(onProgress, activity.Progress{
-				Phase:         activity.ProgressScanningActivity,
-				SessionsTotal: len(sessions), RowsProcessed: rowsProcessed,
-			})
-			return yield(candidate)
-		})
-	}, usage)
-	if err != nil {
-		return activity.CandidateArtifacts{}, fmt.Errorf("aggregating activity report: %w", err)
-	}
-	if err := db.activityReportMessageCounts(ctx, ids, q, &artifacts); err != nil {
-		return activity.CandidateArtifacts{}, err
-	}
-	reportProgress(onProgress, activity.Progress{
-		Phase: activity.ProgressFinalizing, SessionsTotal: len(sessions),
-		SessionsProcessed: len(sessions), RowsProcessed: rowsProcessed,
-	})
-	artifacts.Report.SchemaVersion = export.ActivityReportSchemaVersion
-	artifacts.Report.Pricing = pricing
-	projects, err := db.BuildProjectIdentityMap(ctx,
-		activityReportProjectLabels(sessions))
-	if err != nil {
-		return activity.CandidateArtifacts{}, err
-	}
-	artifacts.Report.BySession = artifacts.Sessions
-	activity.SanitizeProjectLabels(&artifacts.Report, projects)
-	artifacts.Sessions = artifacts.Report.BySession
-	artifacts.Report.BySession = []activity.SessionRow{}
-	artifacts.Report.Projects = export.ProjectMapForWire(projects)
-	reportProgress(onProgress, activity.Progress{
-		Phase: activity.ProgressDone, SessionsTotal: len(sessions),
-		SessionsProcessed: len(sessions), RowsProcessed: rowsProcessed,
-	})
-	return artifacts, nil
-}
-
-func reportProgress(callback activity.ProgressFunc, progress activity.Progress) {
-	if callback != nil {
-		callback(progress)
-	}
-}
-
-func (db *DB) activityReportMessageCounts(
-	ctx context.Context, ids []string, q activity.Query, artifacts *activity.CandidateArtifacts,
-) error {
-	counts := activity.NewMessageAccumulator(q, artifacts)
-	return queryChunked(ids, func(chunk []string) error {
-		ph, args := inPlaceholders(chunk)
-		args = append(args,
-			paddedUTCBound(q.RangeStart.Format(time.RFC3339Nano), -14),
-			paddedUTCBound(q.EffectiveEnd.Format(time.RFC3339Nano), 14),
-		)
-		rows, err := db.getReader().QueryContext(ctx, `
-			SELECT session_id, role, timestamp
-			FROM messages INDEXED BY idx_messages_velocity
-			WHERE session_id IN `+ph+`
-				AND role IN ('user', 'assistant') AND is_system = 0
-				AND COALESCE(source_subtype, '') <> 'tool_result'
-				AND timestamp >= ? AND timestamp < ?`, args...)
+	if len(ids) > 0 && cachedUsage == nil {
+		// Filling the usage cache takes its own archive reads. Waiting for
+		// them while holding one could exhaust the bulk-read slots.
+		release()
+		release = func() {}
+		usage, err = db.prepareActivityUsageWindow(ctx, lowerBound, upperBound)
 		if err != nil {
-			return fmt.Errorf("querying activity message counts: %w", err)
+			return activity.CandidateArtifacts{}, err
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var sessionID, role, timestamp string
-			if err := rows.Scan(&sessionID, &role, &timestamp); err != nil {
-				return fmt.Errorf("scanning activity message counts: %w", err)
-			}
-			if parsed, err := parseTimestamp(timestamp); err == nil {
-				counts.Add(sessionID, role, parsed)
-			}
+		if held, err = db.acquireBulkRead(ctx); err != nil {
+			return activity.CandidateArtifacts{}, err
 		}
-		return rows.Err()
-	})
+		release = held
+	}
+
+	var read []string
+	var readSet *[]string
+	if selection != "" {
+		read = slices.Clone(ids)
+		readSet = &read
+	}
+	var usageResult *activityKeptUsage
+	if q.Partial && selection != "" && len(ids) > 0 && cachedUsage == nil {
+		usageResult = &activityKeptUsage{}
+	}
+	backend := activityReportBackend{
+		keptUsage: cachedUsage, usageResult: usageResult,
+		read:       readSet,
+		DB:         db,
+		filter:     f,
+		lowerBound: lowerBound, upperBound: upperBound,
+		counted: &activityReportCounted{},
+		usage:   usage,
+	}
+	artifacts, done, err := activity.BuildReportArtifacts(
+		ctx, backend, sessions, ids, q, onProgress, "aggregating activity report")
+	if err == nil && selection != "" && (!q.Partial || usageResult != nil) {
+		slices.Sort(read)
+		read = slices.Compact(read)
+		boundedRead := make([]string, len(read))
+		copy(boundedRead, read)
+		read = boundedRead
+		entry := activityKept{revision: revision, read: read}
+		if q.Partial {
+			entry.usage = usageResult
+		} else {
+			entry.report = kept.Report{Artifacts: artifacts, Done: done}
+			entry.labels = activity.ProjectLabels(sessions)
+		}
+		entry.size = activityKeptSize(entry)
+		db.activityKept.Put(selection, version, []activityKept{entry})
+	}
+	return artifacts, err
+}
+
+func activityMessageCountBounds(q activity.Query) (lower, upper string) {
+	return PaddedUTCBound(q.RangeStart.Format(time.RFC3339Nano), -14),
+		PaddedUTCBound(q.EffectiveEnd.Format(time.RFC3339Nano), 14)
+}
+
+// newActivityMessageCounter returns a function that counts one message into
+// counts when its stored timestamp lies in q's padded range.
+func newActivityMessageCounter(
+	q activity.Query, counts *activity.MessageAccumulator,
+) func(string, activityCountedMessage) {
+	lower, upper := activityMessageCountBounds(q)
+	return func(sessionID string, m activityCountedMessage) {
+		if m.timestamp < lower || m.timestamp >= upper {
+			return
+		}
+		role := "assistant"
+		if m.user {
+			role = "user"
+		}
+		if parsed, err := parseTimestamp(m.timestamp); err == nil {
+			counts.Add(sessionID, role, parsed)
+		}
+	}
 }
 
 // GetSessionUsageRows returns the backend-priced usage rows for the supplied
@@ -217,7 +374,7 @@ func (db *DB) GetSessionUsageRows(
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		ph, args := inPlaceholders(chunk)
+		ph, args := InPlaceholders(chunk)
 		query := usageRowSelect() + ` AND u.session_id IN ` + ph
 		rows, queryErr := db.getReader().QueryContext(ctx, query, args...)
 		if queryErr != nil {
@@ -256,14 +413,13 @@ func (db *DB) GetSessionUsageRows(
 		return nil, err
 	}
 	snapshotRows := make([]activity.UsageRow, len(rowsAcc))
-	rowContributes := make([]bool, len(rowsAcc))
-	rawOutputTokensBySession := make(map[string]int)
 	for i, o := range rowsAcc {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		inputTok, outputTok, cacheCrTok, cacheRdTok, reasoningTok := sqliteSessionUsageRowTokens(o.scan)
 		snapshotRows[i] = activity.UsageRow{
+			Model:               o.scan.model,
 			SessionID:           o.scan.sessionID,
 			Timestamp:           o.scan.ts,
 			MessageOrdinal:      o.ordinal,
@@ -272,66 +428,22 @@ func (db *DB) GetSessionUsageRows(
 			OutputTokens:        outputTok,
 			CacheCreationTokens: cacheCrTok,
 			CacheReadTokens:     cacheRdTok,
-			WebSearchRequests: usageRowWebSearchRequests(
-				o.scan.usageSource, o.scan.tokenJSON),
-			Agent:           o.scan.agent,
-			ProviderID:      o.scan.providerID,
-			ClaudeMessageID: o.scan.claudeMessageID,
-			ClaudeRequestID: o.scan.claudeRequestID,
-			SourceUUID:      o.scan.sourceUUID,
-			UsageDedupKey:   o.scan.usageDedupKey,
+			WebSearchRequests:   scanRowWebSearchRequests(o.scan),
+			Agent:               o.scan.agent,
+			ProviderID:          o.scan.providerID,
+			ClaudeMessageID:     o.scan.claudeMessageID,
+			ClaudeRequestID:     o.scan.claudeRequestID,
+			SourceUUID:          o.scan.sourceUUID,
+			UsageDedupKey:       o.scan.usageDedupKey,
 		}
-		rowContributes[i] = activity.UsageDataContributes(
+		snapshotRows[i].Contributes = activity.UsageDataContributes(
 			o.scan.cost.Valid, inputTok, outputTok, reasoningTok,
 			cacheCrTok, cacheRdTok,
-			usageRowWebSearchRequests(o.scan.usageSource, o.scan.tokenJSON))
-		rawOutputTokensBySession[o.scan.sessionID] += outputTok
+			scanRowWebSearchRequests(o.scan))
 	}
-	canonicalTokenCoverageBySession, err := activity.CanonicalSessionTokenCoverageContext(ctx, snapshotRows)
-	if err != nil {
-		return nil, err
-	}
-	snapshotMask, snapshotAttribution, snapshotWebSearchRequests, err := activity.ClaudeSnapshotSurvivorSelectionContext(ctx, snapshotRows)
-	if err != nil {
-		return nil, err
-	}
-	seen := make(map[usageDedupToken]struct{})
-	deduplicatedOutputTokens := make(map[string]int)
-	discardedContributingSessions := make(map[string]struct{})
-	out := make([]activity.UsageRow, 0, len(rowsAcc))
-	for i, o := range rowsAcc {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		if !snapshotMask[i] {
-			deduplicatedOutputTokens[o.scan.sessionID] += snapshotRows[i].OutputTokens
-			if rowContributes[i] {
-				discardedContributingSessions[o.scan.sessionID] = struct{}{}
-			}
-			continue
-		}
+	return activity.SelectSessionUsageRows(ctx, snapshotRows, func(i int, webSearches int) (activity.UsagePrice, error) {
+		o := rowsAcc[i]
 		r := o.scan
-		inputTok, outputTok, cacheCrTok, cacheRdTok, _ := sqliteSessionUsageRowTokens(r)
-		attributionSessionID := snapshotAttribution[i]
-		if attributionSessionID != r.sessionID {
-			deduplicatedOutputTokens[r.sessionID] += outputTok
-			if rowContributes[i] {
-				discardedContributingSessions[r.sessionID] = struct{}{}
-			}
-		}
-		if key, ok := usageDedupTokenForRow(
-			r.usageSource, r.agent, r.claudeMessageID,
-			r.claudeRequestID, r.sourceUUID, r.usageDedupKey,
-		); ok {
-			if _, dup := seen[key]; dup {
-				deduplicatedOutputTokens[r.sessionID] += outputTok
-				if rowContributes[i] {
-					discardedContributingSessions[r.sessionID] = struct{}{}
-				}
-				continue
-			}
-			seen[key] = struct{}{}
-		}
 		costRow := r
 		var sessionCost *money.Money
 		if r.costSource == CopilotReportedCostSource && r.cost.Valid {
@@ -340,51 +452,23 @@ func (db *DB) GetSessionUsageRows(
 			costRow.cost = sql.NullInt64{}
 			rateResolver.RecordUnattributedReported()
 		}
+		costRow.cost = ReportedCostForPricing(costRow.cost, costRow.costStatus,
+			catalogPricesAt(rateResolver, costRow.model, costRow.pricingTS))
 		cost, priced, contributes, priceErr := sessionRowCostWithWebSearchRequests(
-			costRow, snapshotWebSearchRequests[i], rateResolver)
+			costRow, webSearches, rateResolver)
 		if priceErr != nil {
-			return nil, priceErr
+			return activity.UsagePrice{}, priceErr
 		}
 		costSource := export.CostSourceComputed
 		if costRow.cost.Valid {
 			costSource = export.CostSourceReported
 		}
-		out = append(out, activity.UsageRow{
-			SessionID:       attributionSessionID,
-			SourceSessionID: r.sessionID,
-			Model:           r.model,
-			Timestamp:       r.ts,
-			OutputTokens:    outputTok,
-			Cost:            cost,
-			CostSource:      costSource,
-			SessionCost:     sessionCost,
-			Priced:          priced,
-			Contributes:     contributes,
-			Agent:           r.agent,
-			ProviderID:      r.providerID,
-			ClaudeMessageID: r.claudeMessageID,
-			ClaudeRequestID: r.claudeRequestID,
-			SourceUUID:      r.sourceUUID,
-			UsageDedupKey:   r.usageDedupKey,
-
-			UsageSource:         r.usageSource,
-			MessageOrdinal:      usageRowMessageOrdinal(r.messageOrdinal),
-			InputTokens:         inputTok,
-			CacheCreationTokens: cacheCrTok,
-			CacheReadTokens:     cacheRdTok,
-			WebSearchRequests:   snapshotWebSearchRequests[i],
-		})
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	return &activity.SessionUsageRows{
-		Rows:                            out,
-		RawOutputTokensBySession:        rawOutputTokensBySession,
-		DeduplicatedOutputTokens:        deduplicatedOutputTokens,
-		DiscardedContributingSessions:   discardedContributingSessions,
-		CanonicalTokenCoverageBySession: canonicalTokenCoverageBySession,
-	}, nil
+		recorded, _ := RecordedRowCost(r.cost, r.costStatus, costRow.cost)
+		return activity.UsagePrice{
+			Cost: cost, CostSource: costSource, SessionCost: sessionCost,
+			RecordedCost: recorded, Priced: priced, Contributes: contributes,
+		}, nil
+	})
 }
 
 func stableSortContext[T any](
@@ -439,9 +523,9 @@ func stableSortContext[T any](
 	return ctx.Err()
 }
 
-// nullInt64Pointer converts a nullable message ordinal into the pointer
+// NullInt64Pointer converts a nullable message ordinal into the pointer
 // shape SessionUsageBreakdownEntry and activity.UsageRow use.
-func nullInt64Pointer(v sql.NullInt64) *int {
+func NullInt64Pointer(v sql.NullInt64) *int {
 	if !v.Valid {
 		return nil
 	}
@@ -449,9 +533,9 @@ func nullInt64Pointer(v sql.NullInt64) *int {
 	return &out
 }
 
-// usageRowMessageOrdinal renders a nullable message ordinal in
+// UsageRowMessageOrdinal renders a nullable message ordinal in
 // activity.UsageRow's COALESCE(message_ordinal, -1) convention.
-func usageRowMessageOrdinal(v sql.NullInt64) int64 {
+func UsageRowMessageOrdinal(v sql.NullInt64) int64 {
 	if !v.Valid {
 		return -1
 	}
@@ -462,9 +546,9 @@ func sqliteSessionUsageRowTokens(
 	r usageScanRow,
 ) (inputTok, outputTok, cacheCrTok, cacheRdTok, reasoningTok int) {
 	if r.usageSource == "message" {
-		return clampedUsageTokenCountersWithReasoning(r.tokenJSON)
+		return clampedUsageTokenCountersWithReasoning(r.tokenUsage())
 	}
-	inputTok, outputTok, cacheCrTok, cacheRdTok = usageEventRowTokens(
+	inputTok, outputTok, cacheCrTok, cacheRdTok = UsageEventRowTokens(
 		r.usageSource,
 		r.inputTokens, r.outputTokens,
 		r.cacheCreationInputTokens, r.cacheReadInputTokens,
@@ -503,16 +587,6 @@ func sqliteSessionUsageRowLess(
 	return !a.validTS && a.scan.ts < b.scan.ts
 }
 
-func activityReportProjectLabels(
-	sessions []activity.SessionMeta,
-) []string {
-	set := make(map[string]struct{}, len(sessions))
-	for _, session := range sessions {
-		set[session.Project] = struct{}{}
-	}
-	return sortedSetKeys(set)
-}
-
 // activityReportSessions returns the candidate sessions whose window
 // overlaps the exact range [rangeStartUTC, rangeEndUTC), plus their
 // IDs. The ID set defines the scope for the activity and usage fetches.
@@ -541,8 +615,19 @@ func (db *DB) activityReportSessionsFrom(
 	f AnalyticsFilter,
 	rangeStartUTC, rangeEndUTC string,
 ) ([]activity.SessionMeta, []string, error) {
-	where, args := f.buildWhereWithDate("", false, "s.id")
-	args = append(args, rangeStartUTC, rangeStartUTC, rangeEndUTC)
+	return db.activityReportSessionsFromWhere(ctx, q, f, rangeStartUTC, rangeEndUTC, false)
+}
+
+func activityLaunchedSQL() string {
+	return `EXISTS (SELECT 1 FROM session_external_parents ep WHERE ep.session_id = s.id AND ep.parent_session_id = s.parent_session_id AND s.relationship_type = 'subagent' AND COALESCE(s.parser_parent_session_id, '') = '' AND NOT ` + spawnEdgeExistsSQL("s") + `)`
+}
+
+func (db *DB) activityReportSessionsFromWhere(ctx context.Context, q sessionExportQuerier, f AnalyticsFilter, rangeStartUTC, rangeEndUTC string, onlySubagents bool) ([]activity.SessionMeta, []string, error) {
+	where, args := activityReportSessionSelectionWhere(f, rangeStartUTC, rangeEndUTC)
+	launched := activityLaunchedSQL()
+	if onlySubagents {
+		where += " AND " + launched
+	}
 
 	// Each Title candidate is NULLIF'd independently (not a nested
 	// COALESCE-then-NULLIF) so an empty display_name cannot mask a real
@@ -556,25 +641,12 @@ func (db *DB) activityReportSessionsFrom(
 		s.machine,
 		COALESCE(s.started_at, ''),
 		COALESCE(s.ended_at, ''),
-		COALESCE(s.is_automated, 0),
-		s.relationship_type = 'subagent'
+		s.is_automated,
+		s.relationship_type = 'subagent',
+		` + launched + `,
+		CASE WHEN s.relationship_type = 'subagent' THEN COALESCE(s.parent_session_id, '') ELSE '' END
 	FROM sessions s
-	WHERE ` + where + `
-		AND (COALESCE(NULLIF(s.ended_at, ''),
-				(SELECT MAX(m.timestamp) FROM messages m
-					WHERE m.session_id = s.id AND m.timestamp != ''),
-				NULLIF(s.started_at, ''), s.created_at) >= ?
-			OR EXISTS (
-				SELECT 1 FROM tool_result_events tre
-				WHERE tre.session_id = s.id
-					AND tre.source = 'tool_execution'
-					AND tre.status IN ('completed', 'errored')
-					AND tre.timestamp IS NOT NULL
-					AND tre.timestamp != ''
-					AND agentsview_timestamp_unix_micro(tre.timestamp) IS NOT NULL
-					AND tre.timestamp >= ?
-			))
-		AND COALESCE(NULLIF(s.started_at, ''), s.created_at) < ?`
+	WHERE ` + where
 
 	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -589,7 +661,7 @@ func (db *DB) activityReportSessionsFrom(
 		var s activity.SessionMeta
 		if err := rows.Scan(
 			&s.SessionID, &s.Title, &s.Project, &s.Agent,
-			&s.Machine, &s.StartedAt, &s.EndedAt, &s.IsAutomated, &s.IsSubagent,
+			&s.Machine, &s.StartedAt, &s.EndedAt, &s.IsAutomated, &s.IsSubagent, &s.IsLaunched, &s.ParentSessionID,
 		); err != nil {
 			return nil, nil, fmt.Errorf(
 				"scanning activity report session: %w", err)
@@ -611,6 +683,37 @@ func (db *DB) activityReportSessionsFrom(
 	return sessions, ids, nil
 }
 
+func activityReportSessionSelectionWhere(
+	f AnalyticsFilter,
+	rangeStartUTC, rangeEndUTC string,
+) (string, []any) {
+	where, args := f.buildWhereWithDate("", false, "s.id")
+	args = append(args, rangeStartUTC, rangeStartUTC, rangeEndUTC)
+	return where + " AND " + activityReportSessionWindowPredicate(), args
+}
+
+func activityReportSessionWindowPredicate() string {
+	return `(
+		(
+			COALESCE(NULLIF(s.ended_at, ''),
+				(SELECT MAX(m.timestamp) FROM messages m
+					WHERE m.session_id = s.id AND m.timestamp != ''),
+				NULLIF(s.started_at, ''), s.created_at) >= ?
+			OR EXISTS (
+				SELECT 1 FROM tool_result_events tre
+				WHERE tre.session_id = s.id
+					AND tre.source = 'tool_execution'
+					AND tre.status IN ('completed', 'errored')
+					AND tre.timestamp IS NOT NULL
+					AND tre.timestamp != ''
+					AND agentsview_timestamp_unix_micro(tre.timestamp) IS NOT NULL
+					AND tre.timestamp >= ?
+			)
+		)
+		AND COALESCE(NULLIF(s.started_at, ''), s.created_at) < ?
+	)`
+}
+
 func (db *DB) activityReportActivityFrom(
 	ctx context.Context, q sessionExportQuerier, ids []string,
 ) ([]activity.ActivityEvent, error) {
@@ -619,9 +722,9 @@ func (db *DB) activityReportActivityFrom(
 		return out, nil
 	}
 	err := queryChunked(ids, func(chunk []string) error {
-		ph, args := inPlaceholders(chunk)
+		ph, args := InPlaceholders(chunk)
 		query := `SELECT session_id, ordinal, role,
-			COALESCE(timestamp, ''), model
+			timestamp, model
 		FROM messages
 		WHERE session_id IN ` + ph + `
 			AND timestamp IS NOT NULL
@@ -687,67 +790,35 @@ func (db *DB) activityReportCandidates(
 	return out, err
 }
 
-const activityReportCandidatesSQL = `SELECT
-	m.session_id, m.ordinal, successor.ordinal,
-	m.timestamp, successor.timestamp,
-	successor.role, successor.model,
-	COALESCE((
-		SELECT prior.model
-		FROM messages prior
-		WHERE prior.session_id = m.session_id
-			AND prior.ordinal <= m.ordinal
-			AND prior.role = 'assistant'
-			AND prior.model != ''
-			AND prior.timestamp IS NOT NULL
-			AND prior.timestamp != ''
-			AND agentsview_timestamp_unix_micro(prior.timestamp) IS NOT NULL
-			AND agentsview_timestamp_unix_micro(prior.timestamp) > (
-				SELECT agentsview_timestamp_unix_micro(prior_previous.timestamp)
-				FROM messages prior_previous
-				WHERE prior_previous.session_id = prior.session_id
-					AND prior_previous.ordinal < prior.ordinal
-					AND prior_previous.timestamp IS NOT NULL
-					AND prior_previous.timestamp != ''
-					AND agentsview_timestamp_unix_micro(
-						prior_previous.timestamp) IS NOT NULL
-				ORDER BY prior_previous.ordinal DESC
-				LIMIT 1
-			)
-		ORDER BY prior.ordinal DESC
-		LIMIT 1
-	), 'unknown')
-FROM messages m INDEXED BY idx_messages_velocity
-JOIN messages successor ON successor.id = (
-	SELECT next.id
-	FROM messages next
-	WHERE next.session_id = m.session_id
-		AND next.ordinal > m.ordinal
-		AND next.timestamp IS NOT NULL
-		AND next.timestamp != ''
-		AND agentsview_timestamp_unix_micro(next.timestamp) IS NOT NULL
-	ORDER BY next.ordinal
-	LIMIT 1
-)
-WHERE m.session_id IN (SELECT value FROM json_each(?))
-	AND m.timestamp IS NOT NULL
-	AND m.timestamp != ''
-	AND m.timestamp >= ?
-	AND m.timestamp < ?
-	AND agentsview_timestamp_unix_micro(m.timestamp) IS NOT NULL
-	AND agentsview_timestamp_unix_micro(m.timestamp) >= ?
-	AND agentsview_timestamp_unix_micro(m.timestamp) < ?
-ORDER BY agentsview_timestamp_unix_micro(m.timestamp),
-	m.session_id, m.ordinal`
+// activityReportMessagesSQL reads the timestamped messages of the candidate
+// sessions in transcript order. Pairing them in Go parses each timestamp once;
+// correlated successor and prior-model lookups in SQL parsed it many times per
+// pair through a Go callback. The last column marks messages that message
+// counts include.
+const activityReportMessagesSQL = `SELECT session_id, ordinal, role, timestamp, model,
+	is_system = 0 AND source_subtype <> 'tool_result'
+FROM messages INDEXED BY idx_messages_velocity
+WHERE session_id IN (SELECT value FROM json_each(?))
+	AND timestamp IS NOT NULL AND timestamp != ''
+ORDER BY session_id, ordinal`
+
+// activityCountedMessage is a user or assistant message that Activity message
+// counts include, kept with its stored timestamp.
+type activityCountedMessage struct {
+	timestamp string
+	user      bool
+}
 
 const activityReportTerminalCandidatesSQL = `WITH
 	session_ids AS (
 		SELECT value AS session_id FROM json_each(?)
 	),
-	terminal_events AS (
+	terminal_events AS MATERIALIZED (
 		SELECT tre.session_id, tre.tool_call_message_ordinal AS ordinal,
-			tre.call_index, tre.event_index, tre.timestamp
-		FROM tool_result_events tre
-		JOIN session_ids ids ON ids.session_id = tre.session_id
+			tre.call_index, tre.event_index, tre.timestamp,
+			agentsview_timestamp_unix_micro(tre.timestamp) AS ts_us
+		FROM session_ids ids
+		CROSS JOIN tool_result_events tre ON tre.session_id = ids.session_id
 		WHERE tre.source = 'tool_execution'
 			AND tre.status IN ('completed', 'errored')
 			AND tre.timestamp IS NOT NULL
@@ -761,11 +832,12 @@ const activityReportTerminalCandidatesSQL = `WITH
 	ordered_terminal AS (
 		SELECT te.*,
 			LEAD(te.ordinal) OVER terminal_order AS next_terminal_ordinal,
-			LEAD(te.timestamp) OVER terminal_order AS next_terminal_timestamp
+			LEAD(te.timestamp) OVER terminal_order AS next_terminal_timestamp,
+			LEAD(te.ts_us) OVER terminal_order AS next_terminal_us
 		FROM terminal_events te
 		WINDOW terminal_order AS (
 			PARTITION BY te.session_id
-			ORDER BY agentsview_timestamp_unix_micro(te.timestamp),
+			ORDER BY te.ts_us,
 				te.call_index, te.event_index
 		)
 	),
@@ -773,7 +845,15 @@ const activityReportTerminalCandidatesSQL = `WITH
 		SELECT ot.*, next_message.ordinal AS next_message_ordinal,
 			next_message.timestamp AS next_message_timestamp,
 			next_message.role AS next_message_role,
-			next_message.model AS next_message_model
+			next_message.model AS next_message_model,
+			-- CASE, unlike OR, keeps SQLite from calling the timestamp
+			-- function on a NULL.
+			CASE
+				WHEN ot.next_terminal_us IS NULL THEN 0
+				WHEN next_message.timestamp IS NULL THEN 1
+				ELSE ot.next_terminal_us <
+					agentsview_timestamp_unix_micro(next_message.timestamp)
+			END AS tool_closes
 		FROM ordered_terminal ot
 		LEFT JOIN messages next_message ON next_message.id = (
 			SELECT next.id
@@ -782,14 +862,14 @@ const activityReportTerminalCandidatesSQL = `WITH
 				AND next.ordinal > ot.ordinal
 				AND next.timestamp IS NOT NULL
 				AND next.timestamp != ''
-				AND agentsview_timestamp_unix_micro(next.timestamp) >
-					agentsview_timestamp_unix_micro(ot.timestamp)
+				AND agentsview_timestamp_unix_micro(next.timestamp) > ot.ts_us
 			ORDER BY next.ordinal
 			LIMIT 1
 		)
 	),
 	last_messages AS (
-		SELECT m.session_id, m.ordinal, m.timestamp
+		SELECT m.session_id, m.ordinal, m.timestamp,
+			agentsview_timestamp_unix_micro(m.timestamp) AS ts_us
 		FROM terminal_sessions ts
 		JOIN messages m ON m.id = (
 			SELECT latest.id
@@ -803,60 +883,30 @@ const activityReportTerminalCandidatesSQL = `WITH
 		)
 	),
 	first_tail_events AS (
-		SELECT lm.session_id, lm.ordinal, lm.timestamp,
+		SELECT lm.session_id, lm.ordinal, lm.timestamp, lm.ts_us,
 			te.call_index, te.event_index, te.timestamp AS terminal_timestamp,
 			ROW_NUMBER() OVER (
 				PARTITION BY lm.session_id
-				ORDER BY agentsview_timestamp_unix_micro(te.timestamp),
-					te.call_index, te.event_index
+				ORDER BY te.ts_us, te.call_index, te.event_index
 			) AS row_num
 		FROM last_messages lm
 		JOIN terminal_events te ON te.session_id = lm.session_id
-		WHERE agentsview_timestamp_unix_micro(te.timestamp) >
-				agentsview_timestamp_unix_micro(lm.timestamp)
+		WHERE te.ts_us > lm.ts_us
 	),
 	candidates AS (
 		SELECT twm.session_id, twm.ordinal AS start_ordinal,
-			CASE
-				WHEN twm.next_terminal_timestamp IS NOT NULL AND
-					(twm.next_message_timestamp IS NULL OR
-					 agentsview_timestamp_unix_micro(twm.next_terminal_timestamp) <
-					 agentsview_timestamp_unix_micro(twm.next_message_timestamp))
-				THEN twm.next_terminal_ordinal
-				ELSE twm.next_message_ordinal
-			END AS end_ordinal,
-			twm.timestamp AS start_timestamp,
-			CASE
-				WHEN twm.next_terminal_timestamp IS NOT NULL AND
-					(twm.next_message_timestamp IS NULL OR
-					 agentsview_timestamp_unix_micro(twm.next_terminal_timestamp) <
-					 agentsview_timestamp_unix_micro(twm.next_message_timestamp))
-				THEN twm.next_terminal_timestamp
-				ELSE twm.next_message_timestamp
-			END AS end_timestamp,
-			CASE
-				WHEN twm.next_terminal_timestamp IS NOT NULL AND
-					(twm.next_message_timestamp IS NULL OR
-					 agentsview_timestamp_unix_micro(twm.next_terminal_timestamp) <
-					 agentsview_timestamp_unix_micro(twm.next_message_timestamp))
-				THEN 'tool'
-				ELSE twm.next_message_role
-			END AS closing_role,
-			CASE
-				WHEN twm.next_terminal_timestamp IS NOT NULL AND
-					(twm.next_message_timestamp IS NULL OR
-					 agentsview_timestamp_unix_micro(twm.next_terminal_timestamp) <
-					 agentsview_timestamp_unix_micro(twm.next_message_timestamp))
-				THEN ''
-				ELSE twm.next_message_model
-			END AS closing_model,
+			CASE WHEN twm.tool_closes THEN twm.next_terminal_ordinal ELSE twm.next_message_ordinal END AS end_ordinal,
+			twm.timestamp AS start_timestamp, twm.ts_us AS start_us,
+			CASE WHEN twm.tool_closes THEN twm.next_terminal_timestamp ELSE twm.next_message_timestamp END AS end_timestamp,
+			CASE WHEN twm.tool_closes THEN 'tool' ELSE twm.next_message_role END AS closing_role,
+			CASE WHEN twm.tool_closes THEN '' ELSE twm.next_message_model END AS closing_model,
 			twm.call_index, twm.event_index
 		FROM terminal_with_message twm
 
 		UNION ALL
 
 		SELECT fte.session_id, fte.ordinal, fte.ordinal,
-			fte.timestamp, fte.terminal_timestamp, 'tool', '',
+			fte.timestamp, fte.ts_us, fte.terminal_timestamp, 'tool', '',
 			fte.call_index, fte.event_index
 		FROM first_tail_events fte
 		WHERE fte.row_num = 1
@@ -866,7 +916,7 @@ SELECT candidate.session_id, candidate.start_ordinal, candidate.end_ordinal,
 	candidate.closing_role, candidate.closing_model,
 	COALESCE((
 		SELECT prior.model
-		FROM messages prior
+		FROM messages prior INDEXED BY idx_messages_assistant_model
 		WHERE prior.session_id = candidate.session_id
 			AND prior.ordinal <= candidate.start_ordinal
 			AND prior.role = 'assistant'
@@ -876,115 +926,181 @@ SELECT candidate.session_id, candidate.start_ordinal, candidate.end_ordinal,
 	), 'unknown')
 FROM candidates candidate
 WHERE candidate.end_timestamp IS NOT NULL
-	AND agentsview_timestamp_unix_micro(candidate.start_timestamp) < ?
-ORDER BY agentsview_timestamp_unix_micro(candidate.start_timestamp),
-	candidate.session_id, candidate.start_ordinal,
+	AND candidate.start_us < ?
+ORDER BY candidate.start_us, candidate.session_id, candidate.start_ordinal,
 	candidate.call_index, candidate.event_index`
 
-func (db *DB) activityReportCandidateSource(
-	ids []string, q activity.Query,
+// activityReportCandidateSQL pairs the sessions' messages. When counted is set,
+// it also receives each counted message whose time lies in the pairing window.
+func (db *DB) activityReportCandidateSQL(
+	ids []string, q activity.Query, counted func(string, activityCountedMessage),
 ) activity.CandidateSource {
-	return func(
-		ctx context.Context,
-		yield func(activity.IntervalCandidate) error,
-	) error {
-		if len(ids) == 0 {
-			return nil
-		}
-		encodedIDs, err := json.Marshal(ids)
+	return func(ctx context.Context, yield func(activity.IntervalCandidate) error) error {
+		terminal, pairs, err := db.readActivityCandidates(ctx, ids, q, counted)
 		if err != nil {
-			return fmt.Errorf("encoding activity report session IDs: %w", err)
-		}
-		gapCap := time.Duration(q.GapCapSeconds) * time.Second
-		lowerTime := q.RangeStart.Add(-gapCap).UTC()
-		upperTime := q.EffectiveEnd.UTC()
-		lower := lowerTime.UnixMicro()
-		upper := upperTime.UnixMicro()
-		paddedLower := paddedUTCBound(lowerTime.Format(time.RFC3339), -14)
-		paddedUpper := paddedUTCBound(upperTime.Format(time.RFC3339), 14)
-		scanCandidate := func(
-			row interface{ Scan(dest ...any) error },
-		) (activity.IntervalCandidate, error) {
-			var candidate activity.IntervalCandidate
-			var start, end string
-			if err := row.Scan(
-				&candidate.SessionID, &candidate.StartOrdinal,
-				&candidate.EndOrdinal, &start, &end,
-				&candidate.ClosingRole, &candidate.ClosingModel,
-				&candidate.PriorModel,
-			); err != nil {
-				return candidate, fmt.Errorf(
-					"scanning activity report candidate: %w", err)
-			}
-			candidate.Start, err = time.Parse(time.RFC3339Nano, start)
-			if err != nil {
-				return candidate, fmt.Errorf(
-					"parsing activity candidate start: %w", err)
-			}
-			candidate.End, err = time.Parse(time.RFC3339Nano, end)
-			if err != nil {
-				return candidate, fmt.Errorf(
-					"parsing activity candidate end: %w", err)
-			}
-			candidate.Start = candidate.Start.UTC()
-			candidate.End = candidate.End.UTC()
-			return candidate, nil
-		}
-
-		terminalRows, err := db.getReader().QueryContext(
-			ctx, activityReportTerminalCandidatesSQL,
-			string(encodedIDs), lower, upper,
-		)
-		if err != nil {
-			return fmt.Errorf("querying activity report terminal candidates: %w", err)
-		}
-		defer terminalRows.Close()
-		var terminal []activity.IntervalCandidate
-		for terminalRows.Next() {
-			candidate, scanErr := scanCandidate(terminalRows)
-			if scanErr != nil {
-				terminalRows.Close()
-				return scanErr
-			}
-			terminal = append(terminal, candidate)
-		}
-		if err := terminalRows.Err(); err != nil {
-			terminalRows.Close()
 			return err
 		}
-		if err := terminalRows.Close(); err != nil {
-			return err
-		}
-
-		messageSource := func(
-			ctx context.Context,
-			yield func(activity.IntervalCandidate) error,
-		) error {
-			rows, queryErr := db.getReader().QueryContext(
-				ctx, activityReportCandidatesSQL,
-				string(encodedIDs), paddedLower, paddedUpper, lower, upper,
-			)
-			if queryErr != nil {
-				return fmt.Errorf(
-					"querying activity report candidates: %w", queryErr)
-			}
-			defer rows.Close()
-			for rows.Next() {
+		sort.Slice(pairs, func(i, j int) bool {
+			return activity.CandidateLess(pairs[i], pairs[j])
+		})
+		messageSource := func(ctx context.Context, yield func(activity.IntervalCandidate) error) error {
+			for _, candidate := range pairs {
 				if err := ctx.Err(); err != nil {
 					return err
-				}
-				candidate, scanErr := scanCandidate(rows)
-				if scanErr != nil {
-					return scanErr
 				}
 				if err := yield(candidate); err != nil {
 					return err
 				}
 			}
-			return rows.Err()
+			return nil
 		}
 		return activity.MergeCandidateSlice(terminal, messageSource)(ctx, yield)
 	}
+}
+
+// readActivityCandidates reads the sessions' terminal tool candidates, in
+// candidate stream order, and pairs their messages, appending each
+// session's pairs together. The two reads need no result of each other, so
+// when a bulk-read slot is free the terminal read takes it and runs beside
+// the message read. When counted is set, it receives each counted message
+// whose time lies in the pairing window, from the message read only.
+func (db *DB) readActivityCandidates(
+	ctx context.Context, ids []string, q activity.Query, counted func(string, activityCountedMessage),
+) (terminal, pairs []activity.IntervalCandidate, err error) {
+	encoded, err := json.Marshal(ids)
+	if err != nil {
+		return nil, nil, fmt.Errorf("encoding activity report session IDs: %w", err)
+	}
+	encodedIDs := string(encoded)
+	gapCap := time.Duration(q.GapCapSeconds) * time.Second
+	lowerTime := q.RangeStart.Add(-gapCap).UTC()
+	upperTime := q.EffectiveEnd.UTC()
+	lower := lowerTime.UnixMicro()
+	upper := upperTime.UnixMicro()
+	readTerminal := func(ctx context.Context) (err error) {
+		terminal, err = db.readActivityTerminalCandidates(ctx, encodedIDs, lower, upper)
+		return err
+	}
+	readMessages := func(ctx context.Context) (err error) {
+		pairs, err = db.readActivityMessagePairs(ctx, encodedIDs, lowerTime, upperTime, counted)
+		return err
+	}
+	release, ok := db.tryAcquireBulkRead()
+	if !ok {
+		if err := readTerminal(ctx); err != nil {
+			return nil, nil, err
+		}
+		if err := readMessages(ctx); err != nil {
+			return nil, nil, err
+		}
+		return terminal, pairs, nil
+	}
+	g, readCtx := errgroup.WithContext(ctx)
+	g.Go(func() error {
+		defer release()
+		return readTerminal(readCtx)
+	})
+	g.Go(func() error { return readMessages(readCtx) })
+	if err := g.Wait(); err != nil {
+		return nil, nil, err
+	}
+	return terminal, pairs, nil
+}
+
+// readActivityTerminalCandidates reads the sessions' terminal tool
+// candidates in candidate stream order.
+func (db *DB) readActivityTerminalCandidates(
+	ctx context.Context, encodedIDs string, lower, upper int64,
+) ([]activity.IntervalCandidate, error) {
+	rows, err := db.getReader().QueryContext(ctx, activityReportTerminalCandidatesSQL, encodedIDs, lower, upper)
+	if err != nil {
+		return nil, fmt.Errorf("querying activity report terminal candidates: %w", err)
+	}
+	defer rows.Close()
+	var terminal []activity.IntervalCandidate
+	for rows.Next() {
+		var candidate activity.IntervalCandidate
+		var start, end string
+		if err := rows.Scan(
+			&candidate.SessionID, &candidate.StartOrdinal,
+			&candidate.EndOrdinal, &start, &end,
+			&candidate.ClosingRole, &candidate.ClosingModel,
+			&candidate.PriorModel,
+		); err != nil {
+			return nil, fmt.Errorf("scanning activity report candidate: %w", err)
+		}
+		candidate.Start, err = time.Parse(time.RFC3339Nano, start)
+		if err != nil {
+			return nil, fmt.Errorf("parsing activity candidate start: %w", err)
+		}
+		candidate.End, err = time.Parse(time.RFC3339Nano, end)
+		if err != nil {
+			return nil, fmt.Errorf("parsing activity candidate end: %w", err)
+		}
+		candidate.Start = candidate.Start.UTC()
+		candidate.End = candidate.End.UTC()
+		terminal = append(terminal, candidate)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return terminal, rows.Close()
+}
+
+// readActivityMessagePairs pairs the sessions' messages, one session at a
+// time, so each session's pairs sit together in the result.
+func (db *DB) readActivityMessagePairs(
+	ctx context.Context, encodedIDs string, lowerTime, upperTime time.Time,
+	counted func(string, activityCountedMessage),
+) ([]activity.IntervalCandidate, error) {
+	lower, upper := lowerTime.UnixMicro(), upperTime.UnixMicro()
+	paddedLower := PaddedUTCBound(lowerTime.Format(time.RFC3339), -14)
+	paddedUpper := PaddedUTCBound(upperTime.Format(time.RFC3339), 14)
+	rows, err := db.getReader().QueryContext(ctx, activityReportMessagesSQL, encodedIDs)
+	if err != nil {
+		return nil, fmt.Errorf("querying activity report messages: %w", err)
+	}
+	defer rows.Close()
+	var pairs []activity.IntervalCandidate
+	var sessionID string
+	var session []activity.TranscriptMessage
+	// Scan targets live outside the loop: Scan takes their addresses,
+	// so per-row variables would each escape to the heap.
+	var id, timestamp string
+	var m activity.TranscriptMessage
+	var countable bool
+	for rows.Next() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if err := rows.Scan(
+			&id, &m.Ordinal, &m.Role, &timestamp, &m.Model, &countable,
+		); err != nil {
+			return nil, fmt.Errorf("scanning activity report message: %w", err)
+		}
+		if id != sessionID {
+			pairs = activity.AppendTranscriptPairs(pairs, sessionID, session)
+			sessionID, session = id, session[:0]
+		}
+		at, ok := ParseStoredTimestamp(timestamp)
+		if !ok {
+			continue
+		}
+		m.At = at.UTC()
+		if counted != nil && countable &&
+			(m.Role == "user" || m.Role == "assistant") &&
+			!m.At.Before(lowerTime) && m.At.Before(upperTime) {
+			counted(id, activityCountedMessage{timestamp, m.Role == "user"})
+		}
+		us := m.At.UnixMicro()
+		m.Starts = us >= lower && us < upper &&
+			timestamp >= paddedLower && timestamp < paddedUpper
+		session = append(session, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return activity.AppendTranscriptPairs(pairs, sessionID, session), rows.Close()
 }
 
 // ActivityReportCandidateSource exposes the backend's mechanical pairing
@@ -999,11 +1115,14 @@ func (db *DB) ActivityReportCandidateSource(
 // activityReportUsage selects complete snapshots across the padded range,
 // then keeps rows attributed to the candidate sessions. Rows are ordered on
 // parsed instants so mixed RFC3339 representations remain chronological.
+// Reports read the same rows from the usage cache through
+// activityReportCachedUsage; this raw-row path is the tests' oracle.
 func (db *DB) activityReportUsage(
 	ctx context.Context, ids []string, lowerBound, upperBound string, q activity.Query,
-) ([]activity.UsageRow, *export.PricingBlock, error) {
+	collectRead bool,
+) ([]activity.UsageRow, *export.PricingBlock, []string, error) {
 	return db.activityReportUsageFrom(
-		ctx, db.getReader(), ids, lowerBound, upperBound, q,
+		ctx, db.getReader(), ids, lowerBound, upperBound, q, collectRead,
 	)
 }
 
@@ -1013,28 +1132,37 @@ func (db *DB) activityReportUsageFrom(
 	ids []string,
 	lowerBound, upperBound string,
 	q activity.Query,
-) ([]activity.UsageRow, *export.PricingBlock, error) {
+	collectRead bool,
+) ([]activity.UsageRow, *export.PricingBlock, []string, error) {
 	candidates, _, rateResolver, err := db.loadActivityReportUsageCandidatesFrom(
 		ctx, source, ids, lowerBound, upperBound, false,
 	)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	sortActivityReportUsageCandidates(candidates)
-	baseRows := make([]activity.UsageRow, len(candidates))
-	for i, candidate := range candidates {
-		row := candidate.row
-		_, row.OutputTokens, _, _, _ = dailyUsageRowTokens(candidate.scan)
-		row.WebSearchRequests = usageRowWebSearchRequests(
-			candidate.scan.usageSource, candidate.scan.tokenJSON)
-		baseRows[i] = row
+	selection := make([]activity.UsageSelectionRow, len(candidates))
+	var read []string
+	if collectRead {
+		read = make([]string, 0, len(candidates))
 	}
-	mask, attribution, webSearchRequests := activity.UsageSurvivorSelectionForSessions(
-		q.RangeStart, q.RangeEnd, q.EffectiveEnd, baseRows, ids,
-	)
-	return materializeActivityReportUsageCandidates(
+	for i := range candidates {
+		c := &candidates[i]
+		r := &c.scan
+		if collectRead {
+			read = append(read, r.sessionID)
+		}
+		_, output, _, _, _ := dailyUsageRowTokens(*r)
+		selection[i] = activity.UsageSelectionRow{SessionID: r.sessionID, MessageOrdinal: c.ordinal, Timestamp: c.ts, TimestampValid: c.validTS, OutputTokens: output, WebSearchRequests: usageRowWebSearchRequests(r.usageSource, r.tokenJSON), Agent: r.agent, ClaudeMessageID: r.claudeMessageID, ClaudeRequestID: r.claudeRequestID, SourceUUID: r.sourceUUID, UsageDedupKey: r.usageDedupKey}
+	}
+	mask, attribution, webSearchRequests, err := activity.SelectUsageSurvivorsForSessions(ctx, q.RangeStart, q.RangeEnd, q.EffectiveEnd, selection, ids)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	rows, pricing, err := materializeActivityReportUsageCandidates(
 		candidates, mask, attribution, webSearchRequests, rateResolver,
 	)
+	return rows, pricing, read, err
 }
 
 // activityReportUsageCandidate retains the scanned source fields until the
@@ -1042,11 +1170,45 @@ func (db *DB) activityReportUsageFrom(
 // the ordinary activity report, while reporting export can materialize every
 // raw candidate and perform its one combined survivor pass later.
 type activityReportUsageCandidate struct {
-	row     activity.UsageRow
 	scan    dailyUsageScanRow
 	ts      time.Time
 	validTS bool
 	ordinal int64
+}
+
+func activityReportClaudePeerPredicate(candidateSessions string) string {
+	return `m.claude_message_id != ''
+		AND (m.claude_message_id, m.claude_request_id) IN (
+			SELECT m.claude_message_id, m.claude_request_id
+			FROM messages m
+			JOIN sessions s ON s.id = m.session_id
+			WHERE ` + usageMessageEligibility + `
+				AND m.session_id IN ` + candidateSessions + `
+				AND m.claude_message_id != ''
+				AND COALESCE(NULLIF(m.timestamp, ''), s.started_at, '') >= ?
+				AND COALESCE(NULLIF(m.timestamp, ''), s.started_at, '') <= ?
+		)`
+}
+
+// usageRow builds the unpriced row on demand; keeping it on every candidate
+// doubled the candidate set's memory.
+func (c *activityReportUsageCandidate) usageRow() activity.UsageRow {
+	r := &c.scan
+	return activity.UsageRow{
+		SessionID:       r.sessionID,
+		Model:           r.model,
+		Timestamp:       r.ts,
+		Project:         r.project,
+		Machine:         r.machine,
+		MessageOrdinal:  c.ordinal,
+		UsageSource:     r.usageSource,
+		Agent:           r.agent,
+		ProviderID:      r.providerID,
+		ClaudeMessageID: r.claudeMessageID,
+		ClaudeRequestID: r.claudeRequestID,
+		SourceUUID:      r.sourceUUID,
+		UsageDedupKey:   r.usageDedupKey,
+	}
 }
 
 func (db *DB) loadActivityReportUsageCandidatesFrom(
@@ -1088,19 +1250,7 @@ func (db *DB) loadActivityReportUsageCandidatesFrom(
 		// Exclude candidate sessions here: UNION ALL must not load them twice.
 		peerWhere := usageMessageEligibility + `
 			AND m.session_id NOT IN ` + candidateSessions + `
-			AND m.claude_message_id != ''
-			AND m.claude_request_id != ''
-			AND (m.claude_message_id, m.claude_request_id) IN (
-				SELECT m.claude_message_id, m.claude_request_id
-				FROM messages m
-				JOIN sessions s ON s.id = m.session_id
-				WHERE ` + usageMessageEligibility + `
-					AND m.session_id IN ` + candidateSessions + `
-					AND m.claude_message_id != ''
-					AND m.claude_request_id != ''
-					AND COALESCE(NULLIF(m.timestamp, ''), s.started_at, '') >= ?
-					AND COALESCE(NULLIF(m.timestamp, ''), s.started_at, '') <= ?
-			)`
+			AND ` + activityReportClaudePeerPredicate(candidateSessions)
 		rowsSQL += "\nUNION ALL\n" + fmt.Sprintf(
 			dailyUsageMessageRowsSQLTemplate, "messages", peerWhere,
 		)
@@ -1116,7 +1266,7 @@ func (db *DB) loadActivityReportUsageCandidatesFrom(
 	}
 	defer rows.Close()
 
-	var candidates []activityReportUsageCandidate
+	candidates := []activityReportUsageCandidate{}
 	for rows.Next() {
 		r, scanErr := scanDailyUsageRowWithMachine(rows, true)
 		if scanErr != nil {
@@ -1133,21 +1283,6 @@ func (db *DB) loadActivityReportUsageCandidatesFrom(
 			scan:    r,
 			ts:      parsedTS,
 			validTS: tsErr == nil,
-			row: activity.UsageRow{
-				SessionID:       r.sessionID,
-				Model:           r.model,
-				Timestamp:       r.ts,
-				Project:         r.project,
-				Machine:         r.machine,
-				MessageOrdinal:  ord,
-				UsageSource:     r.usageSource,
-				Agent:           r.agent,
-				ProviderID:      r.providerID,
-				ClaudeMessageID: r.claudeMessageID,
-				ClaudeRequestID: r.claudeRequestID,
-				SourceUUID:      r.sourceUUID,
-				UsageDedupKey:   r.usageDedupKey,
-			},
 		})
 	}
 	if err := rows.Err(); err != nil {
@@ -1156,31 +1291,64 @@ func (db *DB) loadActivityReportUsageCandidatesFrom(
 	return candidates, pricing, rateResolver, nil
 }
 
+// sortActivityReportUsageCandidates sorts stably. Candidates are large, and
+// merge sort moves each one many times, so it sorts indexes and then moves
+// every candidate once.
 func sortActivityReportUsageCandidates(
 	candidates []activityReportUsageCandidate,
 ) {
-	sort.SliceStable(candidates, func(i, j int) bool {
-		a, b := candidates[i], candidates[j]
-		if a.validTS && b.validTS {
-			if !a.ts.Equal(b.ts) {
-				return a.ts.Before(b.ts)
-			}
-		} else {
-			if a.validTS != b.validTS {
-				return a.validTS
-			}
-			if a.row.Timestamp != b.row.Timestamp {
-				return a.row.Timestamp < b.row.Timestamp
-			}
+	order := make([]int, len(candidates))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortFunc(order, func(i, j int) int {
+		if c := compareActivityReportUsageCandidates(&candidates[i], &candidates[j]); c != 0 {
+			return c
 		}
-		if a.row.SessionID != b.row.SessionID {
-			return a.row.SessionID < b.row.SessionID
-		}
-		if a.ordinal != b.ordinal {
-			return a.ordinal < b.ordinal
-		}
-		return compareDailyUsageSemantic(a.scan, b.scan) < 0
+		return cmp.Compare(i, j)
 	})
+	// order[k] names the candidate that belongs at k. Follow each cycle,
+	// marking finished positions with order[k] = k.
+	for start := range order {
+		if order[start] == start {
+			continue
+		}
+		held := candidates[start]
+		k := start
+		for order[k] != start {
+			next := order[k]
+			candidates[k] = candidates[next]
+			order[k] = k
+			k = next
+		}
+		candidates[k] = held
+		order[k] = k
+	}
+}
+
+func compareActivityReportUsageCandidates(a, b *activityReportUsageCandidate) int {
+	switch {
+	case a.validTS && b.validTS:
+		if c := a.ts.Compare(b.ts); c != 0 {
+			return c
+		}
+	case a.validTS != b.validTS:
+		if a.validTS {
+			return -1
+		}
+		return 1
+	default:
+		if c := cmp.Compare(a.scan.ts, b.scan.ts); c != 0 {
+			return c
+		}
+	}
+	if c := cmp.Compare(a.scan.sessionID, b.scan.sessionID); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(a.ordinal, b.ordinal); c != 0 {
+		return c
+	}
+	return compareDailyUsageSemantic(a.scan, b.scan)
 }
 
 func materializeActivityReportUsageCandidates(
@@ -1190,11 +1358,21 @@ func materializeActivityReportUsageCandidates(
 	webSearchRequests []int,
 	rateResolver *export.PricingResolver,
 ) ([]activity.UsageRow, *export.PricingBlock, error) {
-	out := make([]activity.UsageRow, 0, len(candidates))
-	for i, candidate := range candidates {
+	survivors := len(candidates)
+	if mask != nil {
+		survivors = 0
+		for _, keep := range mask {
+			if keep {
+				survivors++
+			}
+		}
+	}
+	out := make([]activity.UsageRow, 0, survivors)
+	for i := range candidates {
 		if mask != nil && !mask[i] {
 			continue
 		}
+		candidate := &candidates[i]
 		inputTok, outputTok, cacheCrTok, cacheRdTok, _ := dailyUsageRowTokens(candidate.scan)
 		costRow := candidate.scan
 		var sessionCost *money.Money
@@ -1205,6 +1383,8 @@ func materializeActivityReportUsageCandidates(
 			costRow.cost = sql.NullInt64{}
 			rateResolver.RecordUnattributedReported()
 		}
+		costRow.cost = ReportedCostForPricing(costRow.cost, costRow.costStatus,
+			catalogPricesAt(rateResolver, costRow.model, costRow.pricingTS))
 		webSearches := usageRowWebSearchRequests(
 			candidate.scan.usageSource, candidate.scan.tokenJSON)
 		if webSearchRequests != nil {
@@ -1219,7 +1399,7 @@ func materializeActivityReportUsageCandidates(
 		if costRow.cost.Valid {
 			costSource = export.CostSourceReported
 		}
-		row := candidate.row
+		row := candidate.usageRow()
 		if attribution != nil {
 			row.SessionID = attribution[i]
 		}
@@ -1293,32 +1473,52 @@ func sqliteActivityReportRowStatus(
 func sqliteActivityReportRowStatusWithWebSearchRequests(
 	r dailyUsageScanRow, webSearches int, pricing *export.PricingResolver,
 ) (cost money.Money, priced, contributes bool, err error) {
-	pricedModel, lookup := pricing.ResolveAt(
-		r.model, usageLookupModel(r.model, r.pricingTS),
-		usagePricingTimestamp(r.pricingTS),
-	)
-	var inTok, outTok, crTok, cr1hTok, rdTok int
-	reasoningTok := r.reasoningTokens
+	var tokens activityReportRowTokens
+	tokens.reasoning = r.reasoningTokens
 	if r.usageSource == "message" {
-		inTok, outTok, crTok, rdTok, reasoningTok = clampedUsageTokenCountersWithReasoning(r.tokenJSON)
-		cr1hTok = clampedCacheCreation1hTokens(r.tokenJSON)
+		parsed := usagefacts.ParseTokenUsage(r.tokenJSON)
+		tokens.input, tokens.output, tokens.cacheCreation, tokens.cacheRead, tokens.reasoning = clampedUsageTokenCountersWithReasoning(parsed)
+		tokens.cacheCreation1h = clampedCacheCreation1hTokens(parsed)
 	} else {
-		inTok, outTok, crTok, rdTok = usageEventRowTokens(
+		tokens.input, tokens.output, tokens.cacheCreation, tokens.cacheRead = UsageEventRowTokens(
 			r.usageSource,
 			r.inputTokens, r.outputTokens,
 			r.cacheCreationInputTokens, r.cacheReadInputTokens)
 	}
+	return activityReportRowCost(
+		r.model, r.pricingTS, r.providerID, r.cost,
+		UsageRowIsRequestScoped(r.usageSource, r.messageOrdinal),
+		tokens, webSearches, pricing)
+}
 
-	if r.cost.Valid {
-		pricing.RecordResolvedReported(r.model, pricedModel, lookup)
-		return money.Money{Microdollars: r.cost.Int64}, true, true, nil
+// activityReportRowTokens holds one usage row's normalized token counters.
+type activityReportRowTokens struct {
+	input, output, reasoning, cacheCreation, cacheCreation1h, cacheRead int
+}
+
+// activityReportRowCost prices one Activity usage row from its normalized
+// tokens, recording the lookup it used.
+func activityReportRowCost(
+	model, pricingTS, providerID string, reported sql.NullInt64,
+	requestScoped bool, tokens activityReportRowTokens, webSearches int,
+	pricing *export.PricingResolver,
+) (cost money.Money, priced, contributes bool, err error) {
+	pricedModel, lookup := pricing.ResolveAt(
+		model, usageLookupModel(model, pricingTS),
+		usagePricingTimestamp(pricingTS),
+	)
+	inTok, outTok, reasoningTok := tokens.input, tokens.output, tokens.reasoning
+	crTok, cr1hTok, rdTok := tokens.cacheCreation, tokens.cacheCreation1h, tokens.cacheRead
+	if reported.Valid {
+		pricing.RecordResolvedReported(model, pricedModel, lookup)
+		return money.Money{Microdollars: reported.Int64}, true, true, nil
 	}
 	if inTok == 0 && outTok == 0 && reasoningTok == 0 &&
 		crTok == 0 && rdTok == 0 && webSearches == 0 {
 		return money.Money{}, true, false, nil
 	}
 	if !lookup.OK {
-		pricing.RecordResolvedComputed(r.model, pricedModel, lookup)
+		pricing.RecordResolvedComputed(model, pricedModel, lookup)
 		fee, feeErr := export.WebSearchFee(webSearches)
 		if feeErr != nil {
 			return money.Money{}, false, false, feeErr
@@ -1326,27 +1526,26 @@ func sqliteActivityReportRowStatusWithWebSearchRequests(
 		return fee, false, true, nil
 	}
 	pricedModel, lookup, err = pricing.ResolveBilledAt(
-		r.providerID, r.model, usageLookupModel(r.model, r.pricingTS),
-		usagePricingTimestamp(r.pricingTS))
+		providerID, model, usageLookupModel(model, pricingTS),
+		usagePricingTimestamp(pricingTS))
 	if err != nil {
 		return money.Money{}, false, false, err
 	}
-	requestScoped := usageRowIsRequestScoped(r.usageSource, r.messageOrdinal)
 	cost, err = lookup.Rates.CostForTokensScoped(
 		requestScoped,
 		inTok, outTok, reasoningTok, crTok, cr1hTok, rdTok)
 	if err != nil {
 		return money.Money{}, false, false,
-			fmt.Errorf("pricing activity usage for model %q: %w", r.model, err)
+			fmt.Errorf("pricing activity usage for model %q: %w", model, err)
 	}
 	cost, err = export.AddWebSearchFee(cost, webSearches)
 	if err != nil {
 		return money.Money{}, false, false,
-			fmt.Errorf("pricing activity usage for model %q: %w", r.model, err)
+			fmt.Errorf("pricing activity usage for model %q: %w", model, err)
 	}
-	recordComputedUsagePricing(
+	RecordComputedUsagePricing(
 		pricing,
-		r.model,
+		model,
 		pricedModel,
 		lookup,
 		requestScoped,

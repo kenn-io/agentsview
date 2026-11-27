@@ -10,22 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestProviderCapabilitiesWatchRootsDefaultUnsupported(t *testing.T) {
-	assert.Equal(t, CapabilityUnsupported, (SourceCapabilities{}).WatchRoots)
-}
-
-func TestProviderCapabilitiesStreamingDiscoveryDefaultUnsupported(t *testing.T) {
-	assert.Equal(t, CapabilityUnsupported, (SourceCapabilities{}).StreamingDiscovery)
-}
-
-func TestProviderCapabilitiesPersistentArchiveDefaultUnsupported(t *testing.T) {
-	assert.Equal(t, CapabilityUnsupported, (SourceCapabilities{}).PersistentArchive)
-}
-
-func TestProviderCapabilitiesS3DiscoveryDefaultUnsupported(t *testing.T) {
-	assert.Equal(t, CapabilityUnsupported, (SourceCapabilities{}).S3Discovery)
-}
-
 func TestProviderCapabilitiesS3DiscoveryMatchConsumers(t *testing.T) {
 	assert.Equal(t, CapabilityUnsupported, (SourceCapabilities{}).S3Discovery,
 		"new providers must opt in explicitly")
@@ -52,15 +36,12 @@ func TestProviderCapabilitiesS3DiscoveryMatchConsumers(t *testing.T) {
 	}
 }
 
-// Only the providers with reported same-id files opt into keeping both.
-func TestProviderCapabilitiesSharedSessionIDsOptIn(t *testing.T) {
-	for _, factory := range ProviderFactories() {
-		agent := factory.Definition().Type
-		want := CapabilityUnsupported
-		if agent == AgentGemini || agent == AgentCursor || agent == AgentFreebuffDesktop {
-			want = CapabilitySupported
+func TestProviderCapabilitiesAppOwnedStorePaths(t *testing.T) {
+	for _, agent := range []AgentType{AgentHermes, AgentAugureDesktop, AgentPi, AgentClaude, AgentType("unknown")} {
+		for _, path := range []string{"state.db", "state.db#one", "profile#one/state.db#two", "sessions/one.jsonl", "session_one.json", ""} {
+			want := (agent == AgentHermes || agent == AgentAugureDesktop) && (path == "state.db" || path == "state.db#one" || path == "profile#one/state.db#two")
+			assert.Equalf(t, want, OwnsAppStore(agent, path), "%s: %s", agent, path)
 		}
-		assert.Equalf(t, want, factory.Capabilities().Source.SharedSessionIDs, "%s", agent)
 	}
 }
 
@@ -71,11 +52,11 @@ func TestProviderCapabilitiesActivityHintsMatchConsumers(t *testing.T) {
 	for _, factory := range ProviderFactories() {
 		agent := factory.Definition().Type
 		got := factory.Capabilities().Source.ActivityHints
-		// TraeX and Augure Code inherit the Codex hint reader through the
-		// shared provider. A fork that writes no history.jsonl (none has been
+		// Codex forks inherit the Codex hint reader through the shared
+		// provider. A fork that writes no history.jsonl (none has been
 		// observed for Augure) simply yields no hints; the capability claim
 		// itself must stay consistent with the shared factory.
-		if agent == AgentCodex || agent == AgentTraeX || agent == AgentAugureCode {
+		if IsCodexFormatAgent(agent) {
 			assert.Equal(t, CapabilitySupported, got)
 			provider := factory.NewProvider(ProviderConfig{
 				Roots: []string{t.TempDir()},
@@ -97,7 +78,10 @@ func TestProviderCapabilitiesChangedPathRelevanceMatchConsumers(t *testing.T) {
 		got := factory.Capabilities().Source.ChangedPathRelevance
 		if agent == AgentOpenCode || agent == AgentKilo ||
 			agent == AgentMiMoCode || agent == AgentIcodemate || agent == AgentJunie ||
-			agent == AgentCodebuff {
+			agent == AgentCodebuff || agent == AgentVibe ||
+			agent == AgentAntigravityCLI || agent == AgentAntigravity ||
+			agent == AgentGemini || agent == AgentPi ||
+			agent == AgentOMO || agent == AgentStepCode || agent == AgentCodex {
 			assert.Equal(t, CapabilitySupported, got)
 			provider := factory.NewProvider(ProviderConfig{
 				Roots: []string{t.TempDir()},
@@ -126,6 +110,17 @@ func TestProviderCapabilitiesStoredMemberFreshnessListingMatchConsumers(t *testi
 			container, ok := ResolveStoredMemberFreshnessContainer(provider, dbPath)
 			assert.True(t, ok)
 			assert.Equal(t, dbPath, container)
+			continue
+		}
+		if agent == AgentHermes || agent == AgentAugureDesktop {
+			assert.Equal(t, CapabilitySupported, got)
+			if agent == AgentAugureDesktop {
+				createHermesStateDB(t, root)
+				path := filepath.Join(root, "state.db")
+				container, ok := ResolveStoredMemberFreshnessContainer(provider, path)
+				assert.True(t, ok)
+				assert.Equal(t, path, container)
+			}
 			continue
 		}
 		assert.Equalf(t, CapabilityUnsupported, got,
@@ -474,4 +469,16 @@ func (p *watchRootCapabilityTestProvider) Parse(
 	ParseRequest,
 ) (ParseOutcome, error) {
 	return ParseOutcome{}, nil
+}
+
+// Only the providers with reported same-id files opt into keeping both.
+func TestProviderCapabilitiesSharedSessionIDsOptIn(t *testing.T) {
+	for _, factory := range ProviderFactories() {
+		agent := factory.Definition().Type
+		want := CapabilityUnsupported
+		if agent == AgentGemini || agent == AgentCursor || agent == AgentFreebuffDesktop {
+			want = CapabilitySupported
+		}
+		assert.Equalf(t, want, factory.Capabilities().Source.SharedSessionIDs, "%s", agent)
+	}
 }

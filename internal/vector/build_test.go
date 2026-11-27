@@ -2,7 +2,9 @@ package vector
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -18,6 +20,7 @@ import (
 	"go.kenn.io/kit/vector/sqlitevec"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 )
 
 // fakeBuildEncoder returns a deterministic 3-dimensional encoder that never
@@ -71,7 +74,7 @@ type failingRefreshSource struct {
 }
 
 func (s failingRefreshSource) ScanEmbeddableUnits(
-	_ context.Context, _ string, _ bool,
+	_ context.Context, _ string, _ bool, _ []string, _ int,
 	fn func(db.EmbeddableUnit) error,
 ) (string, error) {
 	if err := fn(s.unit); err != nil {
@@ -432,6 +435,130 @@ func TestBuildScopeChangeToIncludeAutomatedForcesFullRefreshAndEmbedsOlderDoc(t 
 	assert.Equal(t, 1, result.Fill.Documents, "only the newly in-scope automated doc is embedded")
 	assert.ElementsMatch(t, []string{"u:s1:human", "u:s2:auto"}, mirrorDocKeys(t, ix),
 		"the older automated doc must be picked up despite predating the stored refresh watermark")
+}
+
+func TestBuildMatchingClassifierAuditEmbedsLateWorker(t *testing.T) {
+	for _, automated := range []bool{true, false} {
+		t.Run(fmt.Sprintf("automation=%t", automated), func(t *testing.T) {
+			ctx := t.Context()
+			archive := dbtest.OpenTestDB(t)
+			seedEndedSession(t, archive, "human", "hello", "2024-01-02T00:00:00Z")
+			ix := openTestIndex(t)
+			gen := fakeGeneration("fake-model")
+			_, err := ix.Build(ctx, archive, fakeBuildEncoder(), gen, BuildOptions{})
+			require.NoError(t, err)
+			raw, err := sql.Open("sqlite3", archive.Path())
+			require.NoError(t, err)
+			defer raw.Close()
+			_, err = raw.ExecContext(ctx, `INSERT INTO sessions (id, machine, project, agent, session_kind, ended_at, user_message_count, is_automated)
+ VALUES ('late-worker', 'local', 'project', 'codex', 'non-interactive', '2024-01-01T00:00:00Z', 1, ?)`, automated)
+			require.NoError(t, err)
+			_, err = raw.ExecContext(ctx, `INSERT INTO messages (session_id, ordinal, role, content) VALUES ('late-worker', 0, 'user', 'older worker content')`)
+			require.NoError(t, err)
+			require.NoError(t, archive.Close())
+			repaired, err := db.Open(ctx, archive.Path())
+			require.NoError(t, err)
+			defer repaired.Close()
+			result, err := ix.Build(ctx, repaired, fakeBuildEncoder(), gen, BuildOptions{})
+			require.NoError(t, err)
+			assert.Equal(t, 1, result.Fill.Documents)
+			hits, err := ix.Search(ctx, fakeBuildEncoder(), "older worker content", 10)
+			require.NoError(t, err)
+			var found bool
+			for _, hit := range hits {
+				if hit.SessionID == "late-worker" {
+					found = true
+					assert.True(t, hit.Subordinate)
+				}
+			}
+			assert.True(t, found, "a repaired worker below the watermark becomes searchable")
+		})
+	}
+}
+
+func TestBuildClassifierChangeEmbedsOlderReclassifiedSession(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		includeAutomated bool
+	}{
+		{"audit before build", false},
+		{"build before reclassification", false},
+		{"audit before build", true},
+		{"build before reclassification", true},
+	} {
+		t.Run(fmt.Sprintf("all=%t/%s", tc.includeAutomated, tc.name), func(t *testing.T) {
+			ctx := t.Context()
+			previousMatches := db.UserAutomationExactMatches()
+			t.Cleanup(func() { db.SetUserAutomationExactMatches(previousMatches) })
+			db.SetUserAutomationExactMatches([]string{"older session content"})
+			archive := dbtest.OpenTestDB(t)
+			seedEndedSession(t, archive, "human", "hello", "2024-01-02T00:00:00Z")
+			seedEndedSession(t, archive, "unrelated", "unrelated old content", "2023-01-01T00:00:00Z")
+			seedEndedSession(t, archive, "reclassified", "older session content", "2024-01-01T00:00:00Z")
+			databaseID, err := archive.GetDatabaseID(ctx)
+			require.NoError(t, err)
+			ix := openTestIndex(t)
+			gen := fakeGeneration("fake-model")
+			result, err := ix.Build(ctx, archive, fakeBuildEncoder(), gen, BuildOptions{IncludeAutomated: tc.includeAutomated})
+			require.NoError(t, err)
+			wantIDs := []string{"human", "unrelated"}
+			if tc.includeAutomated {
+				wantIDs = append(wantIDs, "reclassified")
+			}
+			require.Equal(t, len(wantIDs), result.Fill.Documents)
+			require.ElementsMatch(t, wantIDs, mirrorSessionIDs(t, ix))
+			watermark, err := ix.refreshWatermark(ctx)
+			require.NoError(t, err)
+			require.Equal(t, "2024-01-02T00:00:00Z", watermark)
+			db.SetUserAutomationExactMatches(nil)
+			if tc.name == "build before reclassification" {
+				readOnlyArchive, err := db.OpenReadOnly(ctx, archive.Path())
+				require.NoError(t, err)
+				defer readOnlyArchive.Close()
+				result, err = ix.Build(ctx, readOnlyArchive, fakeBuildEncoder(), gen, BuildOptions{IncludeAutomated: tc.includeAutomated})
+				require.NoError(t, err)
+				require.Zero(t, result.Fill.Documents)
+				require.ElementsMatch(t, wantIDs, mirrorSessionIDs(t, ix))
+			}
+			require.NoError(t, archive.ForceBackfillIsAutomated(ctx))
+			currentID, err := archive.GetDatabaseID(ctx)
+			require.NoError(t, err)
+			require.Equal(t, databaseID, currentID)
+			result, err = ix.Build(ctx, archive, fakeBuildEncoder(), gen, BuildOptions{IncludeAutomated: tc.includeAutomated})
+			require.NoError(t, err)
+			wantEmbedded, wantUnchanged := 1, 1
+			if tc.includeAutomated {
+				wantEmbedded, wantUnchanged = 0, 2
+			}
+			assert.Equal(t, wantEmbedded, result.Fill.Documents)
+			assert.Equal(t, wantUnchanged, result.Refresh.Unchanged, "unrelated old transcripts stay below the watermark")
+			hits, err := ix.Search(ctx, fakeBuildEncoder(), "older session content", 10)
+			require.NoError(t, err)
+			var sessionIDs []string
+			for _, hit := range hits {
+				sessionIDs = append(sessionIDs, hit.SessionID)
+			}
+			assert.ElementsMatch(t, []string{"human", "reclassified", "unrelated"}, sessionIDs)
+
+			result, err = ix.Build(ctx, archive, fakeBuildEncoder(), gen, BuildOptions{IncludeAutomated: tc.includeAutomated})
+			require.NoError(t, err)
+			assert.Zero(t, result.Fill.Documents)
+			assert.Equal(t, 1, result.Refresh.Unchanged, "unchanged classifier returns to scanning at the watermark")
+			db.SetUserAutomationExactMatches([]string{"older session content"})
+			require.NoError(t, archive.ForceBackfillIsAutomated(ctx))
+			result, err = ix.Build(ctx, archive, fakeBuildEncoder(), gen, BuildOptions{IncludeAutomated: tc.includeAutomated})
+			require.NoError(t, err)
+			assert.Zero(t, result.Fill.Documents)
+			assert.Equal(t, wantUnchanged, result.Refresh.Unchanged)
+			assert.ElementsMatch(t, wantIDs, mirrorSessionIDs(t, ix), "classification also removes rows leaving default scope")
+			db.SetUserAutomationExactMatches([]string{"older session content", "unmatched prompt"})
+			require.NoError(t, archive.ForceBackfillIsAutomated(ctx))
+			result, err = ix.Build(ctx, archive, fakeBuildEncoder(), gen, BuildOptions{IncludeAutomated: tc.includeAutomated})
+			require.NoError(t, err)
+			assert.Zero(t, result.Fill.Documents)
+			assert.Equal(t, 1, result.Refresh.Unchanged, "pattern changes without repaired rows keep the incremental scan")
+		})
+	}
 }
 
 // TestBuildScopeChangeToExcludeAutomatedRemovesOutOfScopeMirrorRow covers the
@@ -899,7 +1026,7 @@ func TestResolveBuildTargetRetiresOtherBuildingGeneration(t *testing.T) {
 	require.NoError(t, err)
 
 	genB := fakeGeneration("model-b")
-	target, wasBuilding, err := ix.resolveBuildTarget(ctx, genB, genB.Fingerprint(), embedmodel.Descriptor{}, false)
+	target, wasBuilding, err := ix.resolveBuildTarget(ctx, genB, genB.Fingerprint(), false, false)
 	require.NoError(t, err)
 	assert.True(t, wasBuilding)
 	assert.Equal(t, genB.Fingerprint(), target)
@@ -936,7 +1063,7 @@ func TestBuildRetiresAbandonedBuildingGenerationEndToEnd(t *testing.T) {
 	src := twoDocSource()
 
 	genA := fakeGeneration("model-a")
-	_, err := ix.Refresh(ctx, src, true, true)
+	_, err := ix.Refresh(ctx, src, true, true, nil)
 	require.NoError(t, err)
 	fpA, err := ix.EnsureGeneration(ctx, genA, sqlitevec.StateBuilding)
 	require.NoError(t, err)
@@ -1014,4 +1141,157 @@ func TestBuildActiveFingerprintEarlyReturnRetiresAbandonedBuildingGeneration(t *
 	_, ok, err := ix.BuildingFingerprint(ctx)
 	require.NoError(t, err)
 	assert.False(t, ok, "no generation should remain in state building")
+}
+
+type agentScopeSource struct {
+	*db.DB
+	since  string
+	agents []string
+}
+
+func (s *agentScopeSource) ScanEmbeddableUnits(ctx context.Context, since string, includeAutomated bool, agents []string, maxRunRunes int, fn func(db.EmbeddableUnit) error) (string, error) {
+	s.since = since
+	s.agents = slices.Clone(agents)
+	return s.DB.ScanEmbeddableUnits(ctx, since, includeAutomated, agents, maxRunRunes, fn)
+}
+
+func TestBuildAgentScopeReconciles(t *testing.T) {
+	ctx := t.Context()
+	archive := dbtest.OpenTestDB(t)
+	for _, item := range []struct{ agent, ended string }{{"claude", "2024-01-02T00:00:00Z"}, {"codex", "2024-01-01T00:00:00Z"}} {
+		dbtest.SeedSessionWithMessages(t, archive, item.agent, "project", []db.Message{dbtest.UserMsg(item.agent, 0, item.agent+" text")}, func(s *db.Session) { s.Agent = item.agent; s.EndedAt = new(item.ended) })
+	}
+	ix := openTestIndex(t)
+	gen := fakeGeneration("fake-model")
+	source := &agentScopeSource{DB: archive}
+	build := func(agents []string) BuildResult {
+		result, err := ix.Build(ctx, source, fakeBuildEncoder(), gen, BuildOptions{Agents: agents})
+		require.NoError(t, err)
+		return result
+	}
+	build([]string{"claude"})
+	assert.Equal(t, []string{"claude"}, mirrorSessionIDs(t, ix))
+	assert.Equal(t, 1, build(nil).Fill.Documents)
+	assert.Equal(t, []string{"claude", "codex"}, mirrorSessionIDs(t, ix))
+	build([]string{"claude"})
+	assert.Equal(t, []string{"claude"}, mirrorSessionIDs(t, ix))
+	build([]string{"claude", "codex"})
+	build([]string{"codex", "claude", "codex"})
+	assert.Equal(t, []string{"claude", "codex"}, source.agents)
+	assert.NotEmpty(t, source.since)
+	build(nil)
+	require.NoError(t, ix.metaDelete(ctx, scopeAgentsKey))
+	source.since = ""
+	build(nil)
+	assert.NotEmpty(t, source.since)
+}
+
+func TestBuildAgentScopeFailureThenRestore(t *testing.T) {
+	ctx := t.Context()
+	archive := dbtest.OpenTestDB(t)
+	for _, item := range []struct{ id, agent, ended string }{
+		{"a-old", "claude", "2024-01-01T00:00:00Z"},
+		{"b-old", "claude", "2024-01-02T00:00:00Z"},
+		{"c-new", "codex", "2024-01-03T00:00:00Z"},
+	} {
+		dbtest.SeedSessionWithMessages(t, archive, item.id, "project", []db.Message{dbtest.UserMsg(item.id, 0, item.id)}, func(s *db.Session) { s.Agent = item.agent; s.EndedAt = new(item.ended) })
+	}
+	ix := openTestIndex(t)
+	gen := fakeGeneration("fake-model")
+	build := func(agent string) error {
+		_, err := ix.Build(ctx, archive, fakeBuildEncoder(), gen, BuildOptions{Agents: []string{agent}})
+		return err
+	}
+	require.NoError(t, build("claude"))
+	_, err := ix.db.ExecContext(ctx, `CREATE TRIGGER fail_scope_delete BEFORE DELETE ON vector_messages WHEN OLD.session_id = 'b-old' BEGIN SELECT RAISE(FAIL, 'injected failure'); END`)
+	require.NoError(t, err)
+	require.ErrorContains(t, build("codex"), "injected failure")
+	assert.NotContains(t, mirrorSessionIDs(t, ix), "a-old")
+	_, err = ix.db.ExecContext(ctx, `DROP TRIGGER fail_scope_delete`)
+	require.NoError(t, err)
+	require.NoError(t, build("claude"))
+	assert.Equal(t, []string{"a-old", "b-old"}, mirrorSessionIDs(t, ix))
+}
+
+func seedRoleSession(t *testing.T, archive *db.DB, msgs ...db.Message) {
+	t.Helper()
+	dbtest.SeedSessionWithMessages(t, archive, "s", "project", msgs, func(s *db.Session) {
+		s.Agent = "claude"
+		s.EndedAt = new("2024-01-01T00:00:00Z")
+	})
+}
+
+func roleSessionMessages() []db.Message {
+	return []db.Message{
+		dbtest.UserMsg("s", 0, "first question"), dbtest.AsstMsg("s", 1, "first answer"),
+		dbtest.AsstMsg("s", 2, "more answer"), dbtest.UserMsg("s", 3, "second question"),
+		dbtest.AsstMsg("s", 4, "second answer"),
+	}
+}
+
+func assertEncodedOnly(t *testing.T, encoded []string, want, reject string) {
+	t.Helper()
+	require.NotEmpty(t, encoded)
+	for _, text := range encoded {
+		assert.Contains(t, text, want)
+		assert.NotContains(t, text, reject)
+	}
+}
+
+func TestBuildRoleScopeReconciles(t *testing.T) {
+	ctx := t.Context()
+	archive := dbtest.OpenTestDB(t)
+	seedRoleSession(t, archive, roleSessionMessages()...)
+	ix := openTestIndex(t)
+	source := &agentScopeSource{DB: archive}
+	gen := fakeGeneration("fake-model")
+	var encoded []string
+	build := func(roles ...string) {
+		t.Helper()
+		encoded = nil
+		source.since = ""
+		_, err := ix.Build(ctx, source, recordingEncoder(&encoded), gen, BuildOptions{Agents: []string{"claude"}, Roles: roles})
+		require.NoError(t, err)
+	}
+	build("user")
+	stored, _, err := ix.metaGet(ctx, scopeAgentsKey)
+	require.NoError(t, err)
+	assert.Equal(t, "claude;roles=user", stored)
+	users := mirrorDocKeys(t, ix)
+	require.Len(t, users, 2)
+	assertEncodedOnly(t, encoded, "question", "answer")
+
+	require.NoError(t, archive.ReplaceSessionMessages(ctx, "s", append(roleSessionMessages(), dbtest.AsstMsg("s", 5, "late answer"))))
+	build("user")
+	assert.NotEmpty(t, source.since, "the append uses an incremental scan")
+	assert.Empty(t, encoded, "an appended reply adds nothing to a user-only index")
+	assert.Equal(t, users, mirrorDocKeys(t, ix))
+
+	build("assistant")
+	runs := mirrorDocKeys(t, ix)
+	require.Len(t, runs, 2)
+	assertEncodedOnly(t, encoded, "answer", "question")
+
+	build()
+	stored, _, err = ix.metaGet(ctx, scopeAgentsKey)
+	require.NoError(t, err)
+	assert.Equal(t, "claude", stored)
+	all := mirrorDocKeys(t, ix)
+	require.Len(t, all, 4)
+	assert.Subset(t, all, runs)
+	assertEncodedOnly(t, encoded, "question", "answer")
+
+	build("user")
+	assert.Equal(t, users, mirrorDocKeys(t, ix))
+	assert.Empty(t, encoded, "prompts kept across scope changes are not re-embedded")
+	build("assistant", "user", "assistant")
+	assert.Equal(t, all, mirrorDocKeys(t, ix))
+	assertEncodedOnly(t, encoded, "answer", "question")
+
+	stored, _, err = ix.metaGet(ctx, scopeAgentsKey)
+	require.NoError(t, err)
+	assert.Equal(t, "claude", stored, "both roles store the value older writers store")
+	build()
+	assert.NotEmpty(t, source.since, "a value with no roles suffix needs no rescan")
+	assert.Empty(t, encoded)
 }

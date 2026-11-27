@@ -16,12 +16,17 @@ import (
 	"regexp"
 	"strings"
 	"text/template"
+
+	"go.kenn.io/agentsview/internal/shellquote"
 )
 
 //go:embed templates/*.md.tmpl templates/LICENSE
 var templatesFS embed.FS
 
-//go:generate go run ./cmd/render-memory-plugin -out ../../plugins/agentsview-memory -version 0.1.0
+// Bump MemoryPluginVersion and both plugin manifests when shipped contents change.
+const MemoryPluginVersion = "0.1.1"
+
+//go:generate go run ./cmd/render-memory-plugin -out ../../plugins/agentsview-memory
 
 // Harness identifies a skill discovery convention.
 type Harness string
@@ -48,6 +53,13 @@ const licenseFileName = "LICENSE"
 // fragment in the delegation guard and as the base of the search agent's
 // install path.
 const claudeAgentDir = ".claude/agents"
+
+const (
+	standaloneToolPrefix = "mcp__agentsview__"
+	pluginName           = "agentsview-memory"
+	pluginServer         = "agentsview"
+	pluginToolPrefix     = "mcp__plugin_" + pluginName + "_" + pluginServer + "__"
+)
 
 // delegatePhrases supplies the harness-specific instruction that replaces
 // {{.Delegate}} in the template: whether the harness can dispatch a search
@@ -121,36 +133,17 @@ func (r Remote) Validate() error {
 	return nil
 }
 
-// shellSafe reports whether c can appear unquoted in a POSIX shell word.
-func shellSafe(c rune) bool {
-	switch {
-	case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
-		return true
-	}
-	return strings.ContainsRune("@%+=:,./-_~", c)
-}
-
-// shellQuote returns s as a single shell word, quoting only when needed so
-// the common case stays readable. Generated examples are meant to be run
-// verbatim, so a token path with a space must survive as one argument.
-func shellQuote(s string) string {
-	if s != "" && strings.IndexFunc(s, func(c rune) bool { return !shellSafe(c) }) < 0 {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
 // Args returns the leading-space CLI flags to append to example commands,
 // or empty when no remote is configured.
 func (r Remote) Args() string {
 	var b strings.Builder
 	if s := strings.TrimSpace(r.Server); s != "" {
 		b.WriteString(" --server ")
-		b.WriteString(shellQuote(s))
+		b.WriteString(shellquote.POSIX(s))
 	}
 	if f := strings.TrimSpace(r.TokenFile); f != "" {
 		b.WriteString(" --server-token-file ")
-		b.WriteString(shellQuote(f))
+		b.WriteString(shellquote.POSIX(f))
 	}
 	return b.String()
 }
@@ -185,8 +178,11 @@ func ParseRemote(content string) Remote {
 
 // templateData is the data passed to the finding-history template.
 type templateData struct {
-	Delegate   string
-	ServerArgs string
+	Delegate            string
+	Plugin              bool
+	ServerArgs          string
+	ToolPrefix          string
+	AlternateToolPrefix string
 	// AgentDir is the harness's project-level agent directory, included in
 	// the delegation guard when the harness installs the search agent. Empty
 	// for harnesses that do not install one, so the guard text omits the
@@ -209,6 +205,10 @@ type Rendered struct {
 // line two, inside the frontmatter fence, so the rendered file still begins
 // with "---".
 func Render(h Harness, version string, remote Remote) (Rendered, error) {
+	return render(h, version, remote, false)
+}
+
+func render(h Harness, version string, remote Remote, plugin bool) (Rendered, error) {
 	delegate, ok := delegatePhrases[h]
 	if !ok {
 		return Rendered{}, fmt.Errorf("skills: unknown harness %q", h)
@@ -216,8 +216,11 @@ func Render(h Harness, version string, remote Remote) (Rendered, error) {
 	if err := remote.Validate(); err != nil {
 		return Rendered{}, err
 	}
+	if plugin {
+		delegate = "Use the `" + pluginName + ":agentsview-search-conversations` agent when the agent and AgentsView memory tools are available; otherwise follow these steps directly"
+	}
 
-	data := templateData{Delegate: delegate, ServerArgs: remote.Args()}
+	data := templateData{Delegate: delegate, ServerArgs: remote.Args(), Plugin: plugin}
 	if h == HarnessClaude {
 		data.AgentDir = claudeAgentDir
 	}
@@ -243,7 +246,11 @@ func Render(h Harness, version string, remote Remote) (Rendered, error) {
 // the recall skill and its LICENSE sidecar; Claude also gets the bounded
 // search agent used by it.
 func RenderPackage(h Harness, version string, remote Remote) ([]Rendered, error) {
-	skill, err := Render(h, version, remote)
+	return renderPackage(h, version, remote, false)
+}
+
+func renderPackage(h Harness, version string, remote Remote, plugin bool) ([]Rendered, error) {
+	skill, err := render(h, version, remote, plugin)
 	if err != nil {
 		return nil, err
 	}
@@ -258,11 +265,16 @@ func RenderPackage(h Harness, version string, remote Remote) ([]Rendered, error)
 	artifacts := []Rendered{skill, license}
 
 	if h == HarnessClaude {
+		data := templateData{ServerArgs: remote.Args(), ToolPrefix: standaloneToolPrefix}
+		if plugin {
+			data.ToolPrefix = pluginToolPrefix
+			data.AlternateToolPrefix = standaloneToolPrefix
+		}
 		agent, err := renderTemplate(
 			"agentsview-search-conversations",
 			filepath.Join(claudeAgentDir, "agentsview-search-conversations.md"),
 			"search-conversations.md.tmpl",
-			templateData{},
+			data,
 			version,
 			"",
 		)
@@ -276,11 +288,9 @@ func RenderPackage(h Harness, version string, remote Remote) ([]Rendered, error)
 }
 
 // RenderPluginPackage produces the native plugin artifacts from the same
-// templates as the standalone Claude package. Keeping the rendered content
-// byte-identical lets lifecycle diagnostics recognize a duplicate standalone
-// install without maintaining a second copy of the behavioral instructions.
+// templates as the standalone Claude package. The LICENSE stays byte-identical.
 func RenderPluginPackage(version string) ([]Rendered, error) {
-	artifacts, err := RenderPackage(HarnessClaude, version, Remote{})
+	artifacts, err := renderPackage(HarnessClaude, version, Remote{}, true)
 	if err != nil {
 		return nil, err
 	}

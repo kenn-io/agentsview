@@ -12,20 +12,50 @@ import (
 	"syscall"
 )
 
-// FailureSummary maps an HTTP remote sync error to a short,
+// Transports outside this package classify their own errors through these
+// interfaces; remotesync cannot import them.
+type hostAvailabilityError interface {
+	error
+	HostUnavailable() bool
+}
+
+type failureSummaryError interface {
+	error
+	FailureSummary() string
+}
+
+type remoteRefusalError interface {
+	error
+	RemoteRefused() bool
+}
+
+// isRemoteRefusal reports a remote that understood the request and refused
+// it, which prepareMirror answers by retrying a delta as a full archive.
+func isRemoteRefusal(err error) bool {
+	if _, ok := errors.AsType[*StatusError](err); ok {
+		return true
+	}
+	refusal, ok := errors.AsType[remoteRefusalError](err)
+	return ok && refusal.RemoteRefused()
+}
+
+// FailureSummary maps a remote sync error to a short,
 // actionable message that is safe to surface through the API and
 // CLI. Raw errors can embed the full remote URL and response
 // bodies, so callers log the raw error locally and hand users this
 // summary instead. Unrecognized errors collapse to the generic
 // message rather than leaking their text.
 func FailureSummary(err error) string {
-	const generic = "HTTP remote sync failed"
+	const generic = "remote sync failed"
 	if err == nil {
 		return generic
 	}
 	if _, ok := errors.AsType[*PendingCleanupError](err); ok {
-		return "HTTP remote sync blocked: cleanup from an earlier sync " +
+		return "remote sync blocked: cleanup from an earlier sync " +
 			"still owns resources"
+	}
+	if summary, ok := errors.AsType[failureSummaryError](err); ok {
+		return summary.FailureSummary()
 	}
 
 	if statusErr, ok := errors.AsType[*StatusError](err); ok {
@@ -61,7 +91,7 @@ func FailureSummary(err error) string {
 			"on both hosts"
 	}
 
-	if errors.Is(err, syscall.ECONNREFUSED) {
+	if isAnyErrno(err, connRefusedErrnos) {
 		return "HTTP remote sync failed: connection refused; check " +
 			"that the remote daemon is running and bound to a " +
 			"reachable address (serve --host 0.0.0.0 or host in its " +
@@ -100,19 +130,17 @@ func IsHostUnavailable(err error) bool {
 	}](err); ok {
 		return false
 	}
+	if availability, ok := errors.AsType[hostAvailabilityError](err); ok {
+		return availability.HostUnavailable()
+	}
 	// Private-network names may stop resolving while the network is offline.
 	// Treat this like an unreachable host so other sources can still sync.
 	if _, ok := errors.AsType[*net.DNSError](err); ok {
 		return true
 	}
 	if errors.Is(err, context.DeadlineExceeded) ||
-		errors.Is(err, syscall.ECONNREFUSED) ||
-		errors.Is(err, syscall.ECONNRESET) ||
-		errors.Is(err, syscall.ECONNABORTED) ||
-		errors.Is(err, syscall.EPIPE) ||
-		errors.Is(err, syscall.ETIMEDOUT) ||
-		errors.Is(err, syscall.EHOSTUNREACH) ||
-		errors.Is(err, syscall.ENETUNREACH) {
+		isAnyErrno(err, connRefusedErrnos) ||
+		isAnyErrno(err, unreachableErrnos) {
 		return true
 	}
 	if errors.Is(err, io.EOF) {
@@ -133,6 +161,30 @@ func IsHostUnavailable(err error) bool {
 		return false
 	}
 	return netErr.Timeout()
+}
+
+// connRefusedErrnos and unreachableErrnos are the socket errors that mean
+// the remote host cannot be reached. Windows sockets report their own WSA
+// codes, which platformConnRefusedErrnos and platformUnreachableErrnos add.
+var (
+	connRefusedErrnos = append([]error{syscall.ECONNREFUSED}, platformConnRefusedErrnos...)
+	unreachableErrnos = append([]error{
+		syscall.ECONNRESET,
+		syscall.ECONNABORTED,
+		syscall.EPIPE,
+		syscall.ETIMEDOUT,
+		syscall.EHOSTUNREACH,
+		syscall.ENETUNREACH,
+	}, platformUnreachableErrnos...)
+)
+
+func isAnyErrno(err error, errnos []error) bool {
+	for _, errno := range errnos {
+		if errors.Is(err, errno) {
+			return true
+		}
+	}
+	return false
 }
 
 // statusLabel renders an HTTP status for user-facing messages using

@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
 )
 
 // seedReplaceSession stores a renamed three-message session with a tool call, two pins, and a usage event.
@@ -103,23 +104,104 @@ func TestReplaceSessionKeepingTrashedCopy(t *testing.T) {
 	assert.Equal(t, int64(1), restored)
 }
 
+func TestReplaceSessionKeepingTrashedCopyPreservesLauncherParent(t *testing.T) {
+	for _, prior := range []string{"", "subagent"} {
+		t.Run(prior, func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			seedReplaceSession(t, d)
+			original, err := d.GetSessionFull(ctx, "replace")
+			require.NoError(t, err)
+			original.RelationshipType = prior
+			require.NoError(t, d.UpsertSession(ctx, *original))
+			insertSession(t, d, "manager", "proj")
+			link, err := d.SetSessionExternalParent(ctx, "replace", "manager")
+			require.NoError(t, err)
+			require.True(t, link.Applied)
+
+			copyID, err := d.ReplaceSessionKeepingTrashedCopy(ctx, replaceWrite("new transcript"))
+			require.NoError(t, err)
+			for _, id := range []string{"replace", copyID} {
+				session, err := d.GetSessionFull(ctx, id)
+				require.NoError(t, err)
+				require.NotNil(t, session)
+				assert.Equal(t, Ptr("manager"), session.ParentSessionID, id)
+				assert.Equal(t, "subagent", session.RelationshipType, id)
+			}
+			_, err = d.RestoreSession(ctx, copyID)
+			require.NoError(t, err)
+			link, err = d.GetSessionExternalParent(ctx, copyID)
+			require.NoError(t, err)
+			assert.True(t, link.Applied)
+			exported, err := d.GetArtifactExportSession(ctx, copyID)
+			require.NoError(t, err)
+			assert.Nil(t, exported.ParentSessionID)
+			assert.Equal(t, prior, exported.RelationshipType)
+		})
+	}
+}
+
 func TestReplaceSessionKeepingTrashedCopyRollsBack(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		pinLoss bool
+	}{
+		{"invalid ordinals", false},
+		{"pin loss after copy", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			before := seedReplaceSession(t, d)
+
+			write := replaceWrite("first", "second")
+			if tt.pinLoss {
+				_, err := d.getWriter().Exec(ctx, `CREATE TRIGGER reject_replacement_copy BEFORE INSERT ON messages
+			WHEN NEW.session_id LIKE 'replace:replaced:%' AND EXISTS(SELECT 1 FROM messages WHERE session_id = 'replace' AND content = 'Changed pinned turn')
+			BEGIN SELECT RAISE(ABORT, 'replacement rejected'); END`)
+				require.NoError(t, err)
+				write = replaceWrite("Changed pinned turn", "Changed reply")
+				write.KeepTrashedCopyOnlyOnPinLoss = true
+			} else {
+				write.Messages[1].Ordinal = 0
+			}
+			_, err := d.ReplaceSessionKeepingTrashedCopy(ctx, write)
+			require.Error(t, err)
+			if tt.pinLoss {
+				require.ErrorContains(t, err, "replacement rejected")
+			}
+
+			assert.Empty(t, trashedSessionIDs(t, d))
+			after, err := d.GetAllMessages(ctx, "replace")
+			require.NoError(t, err)
+			assert.Equal(t, before, after)
+			pins, err := d.ListPinnedMessages(ctx, "replace", "")
+			require.NoError(t, err)
+			require.Len(t, pins, 2)
+			assert.Equal(t, Ptr("note"), pins[0].Note)
+		})
+	}
+}
+
+func TestReplaceSessionKeepingTrashedCopyOnlyOnPinLoss(t *testing.T) {
 	d := testDB(t)
-	ctx := t.Context()
 	before := seedReplaceSession(t, d)
-
-	write := replaceWrite("first", "second")
-	write.Messages[1].Ordinal = 0
-	_, err := d.ReplaceSessionKeepingTrashedCopy(ctx, write)
-	require.Error(t, err)
-
+	write := replaceWrite(before[0].Content, before[1].Content, "Changed unpinned turn")
+	write.Messages[0] = before[0]
+	write.Messages[1] = before[1]
+	write.KeepTrashedCopyOnlyOnPinLoss = true
+	copyID, err := d.ReplaceSessionKeepingTrashedCopy(t.Context(), write)
+	require.NoError(t, err)
+	assert.Empty(t, copyID)
 	assert.Empty(t, trashedSessionIDs(t, d))
-	after, err := d.GetAllMessages(ctx, "replace")
+	pins, err := d.ListPinnedMessages(t.Context(), "replace", "")
 	require.NoError(t, err)
-	assert.Equal(t, before, after)
-	pins, err := d.ListPinnedMessages(ctx, "replace", "")
+	require.Len(t, pins, 2)
+	assert.Equal(t, Ptr("note"), pins[0].Note)
+	stored, err := d.GetAllMessages(t.Context(), "replace")
 	require.NoError(t, err)
-	assert.Len(t, pins, 2)
+	require.Len(t, stored, 3)
+	assert.Equal(t, "Changed unpinned turn", stored[2].Content)
 }
 
 func TestReplaceSessionKeepingTrashedCopyRefusals(t *testing.T) {
@@ -139,4 +221,126 @@ func TestReplaceSessionKeepingTrashedCopyRefusals(t *testing.T) {
 		require.ErrorIs(t, err, ErrSessionTrashed)
 		assert.Equal(t, []string{"replace"}, trashedSessionIDs(t, d))
 	})
+}
+
+func TestReplaceSessionKeepingTrashedCopyPinIdentities(t *testing.T) {
+	msg := func(uuid, content string) Message {
+		return Message{SourceUUID: uuid, Role: "user", Content: content, ContentLength: len(content)}
+	}
+	d := testDB(t)
+	write := replaceWrite()
+	write.Session.Agent = "claude-ai"
+	write.Session.MessageCount = 2
+	write.Messages = []Message{msg("a", "same"), msg("", "other")}
+	for i := range write.Messages {
+		write.Messages[i].SessionID = "replace"
+		write.Messages[i].Ordinal = i
+	}
+	_, err := d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{write})
+	require.NoError(t, err)
+	stored, err := d.GetAllMessages(t.Context(), "replace")
+	require.NoError(t, err)
+	for _, i := range []int{0, 1} {
+		_, err := d.PinMessage(t.Context(), "replace", stored[i].ID, Ptr("saved note"))
+		require.NoError(t, err)
+	}
+	write.Messages = []Message{msg("a", "other")}
+	write.Session.MessageCount = 1
+	write.KeepTrashedCopyOnlyOnPinLoss = true
+	for i := range write.Messages {
+		write.Messages[i].SessionID = "replace"
+		write.Messages[i].Ordinal = i
+	}
+	copyID, err := d.ReplaceSessionKeepingTrashedCopy(t.Context(), write)
+	require.NoError(t, err)
+	require.NotEmpty(t, copyID)
+	pins, err := d.ListPinnedMessages(t.Context(), "replace", "")
+	require.NoError(t, err)
+	var ordinals []int
+	for _, pin := range pins {
+		ordinals = append(ordinals, pin.Ordinal)
+		assert.Equal(t, Ptr("saved note"), pin.Note)
+	}
+	assert.Equal(t, []int{0}, ordinals)
+
+	oldPins, err := d.ListPinnedMessages(t.Context(), copyID, "")
+	require.NoError(t, err)
+	require.Len(t, oldPins, 2)
+	assert.Equal(t, Ptr("saved note"), oldPins[0].Note)
+}
+
+// A usage-only replace that only drops the trailing user turn leaves every retained row unchanged. The live pin survives because its row is untouched, and the trashed copy must carry it too.
+func TestReplaceSessionKeepingTrashedCopyKeepsPinsWhenRetainedRowsUnchanged(t *testing.T) {
+	d := testDB(t)
+	d.SetArchiveContent(config.ArchiveContentUsage)
+	ctx := t.Context()
+	build := func(count int) SessionBatchWrite {
+		write := replaceWrite("prompt", "reply", "follow-up")
+		write.Messages = write.Messages[:count]
+		write.Session.MessageCount = count
+		write.Messages[1].Role = "assistant"
+		write.Messages[1].Model = "model-a"
+		write.Messages[1].TokenUsage = []byte(`{"input_tokens":10,"output_tokens":2}`)
+		return write
+	}
+	_, err := d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{build(3)})
+	require.NoError(t, err)
+	stored, err := d.GetAllMessages(ctx, "replace")
+	require.NoError(t, err)
+	require.Len(t, stored, 1, "usage-only storage keeps only the billed assistant row")
+	_, err = d.PinMessage(ctx, "replace", stored[0].ID, Ptr("keep me"))
+	require.NoError(t, err)
+
+	copyID, err := d.ReplaceSessionKeepingTrashedCopy(ctx, build(2))
+	require.NoError(t, err)
+	require.NotEmpty(t, copyID)
+
+	live, err := d.ListPinnedMessages(ctx, "replace", "")
+	require.NoError(t, err)
+	require.Len(t, live, 1)
+	copied, err := d.ListPinnedMessages(ctx, copyID, "")
+	require.NoError(t, err)
+	require.Len(t, copied, 1, "the trashed copy must keep the pin")
+	assert.Equal(t, stored[0].Ordinal, copied[0].Ordinal)
+	assert.Equal(t, live[0].Note, copied[0].Note, "usage-only storage may clear the note, but both sides must agree")
+}
+
+// A replacement whose rows only gain source IDs keeps the live rows and their
+// pins, and the trashed copy of the old transcript still gets the pins.
+func TestReplaceSessionKeepingTrashedCopyWhenRowsGainSourceUUIDs(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	before := seedReplaceSession(t, d)
+	write := messageCountWrite("replace", 3)
+	write.Session.Agent = "chatgpt"
+	write.Session.FilePath = Ptr("/exports/replace.json")
+	write.Messages[1].HasToolUse = true
+	write.Messages[1].ToolCalls = []ToolCall{{
+		ToolName: "Bash", Category: "Bash", ToolUseID: "tool-use-1",
+		ResultContent: "build output", ResultContentLength: 12,
+	}}
+	for i := range write.Messages {
+		write.Messages[i].SourceUUID = "native-" + string(rune('a'+i))
+	}
+
+	copyID, err := d.ReplaceSessionKeepingTrashedCopy(ctx, write)
+	require.NoError(t, err)
+	require.NotEmpty(t, copyID)
+
+	live, err := d.GetAllMessages(ctx, "replace")
+	require.NoError(t, err)
+	require.Len(t, live, 3)
+	for i := range live {
+		assert.Equal(t, before[i].ID, live[i].ID, "live row %d stays in place", i)
+		assert.Equal(t, write.Messages[i].SourceUUID, live[i].SourceUUID)
+	}
+	livePins, err := d.ListPinnedMessages(ctx, "replace", "")
+	require.NoError(t, err)
+	assert.Len(t, livePins, 2)
+	copyPins, err := d.ListPinnedMessages(ctx, copyID, "")
+	require.NoError(t, err)
+	require.Len(t, copyPins, 2)
+	assert.ElementsMatch(t, []int{0, 1}, []int{copyPins[0].Ordinal, copyPins[1].Ordinal})
+	require.NotNil(t, copyPins[0].Note)
+	assert.Equal(t, "note", *copyPins[0].Note)
 }

@@ -11,7 +11,7 @@ import type { DbMessage as Message } from "../api/generated/index.js";
 import type { BlockType } from "../stores/ui.svelte.js";
 import { hasVisibleSegments } from "../utils/content-parser.js";
 import { buildDisplayItems, type DisplayItem } from "../utils/display-items.js";
-import { isSystemMessage } from "../utils/messages.js";
+import { isSkillInvocationMessage, isSystemMessage } from "../utils/messages.js";
 import { filterDisplayItemsByTranscriptMode } from "../utils/transcript-mode.js";
 import type { SearchBlockKind } from "./block-text.js";
 
@@ -60,6 +60,7 @@ function kindVisible(
       return isVisible("thinking");
     case "code":
       return isVisible("code");
+    case "tool-meta":
     case "tool-input":
     case "tool-output":
     case "tool-history":
@@ -85,10 +86,43 @@ export function projectSessionScope(input: SessionScopeInput): SessionScope {
   const filteredItems = buildDisplayItems(baseMessages, {
     skipToolGrouping: !isVisible("tool"),
   });
-  const itemVisible = (item: DisplayItem): boolean =>
-    item.kind === "tool-group" || hasVisibleSegments(item.message, isTranscriptBlockVisible);
+  const messageVisible = (message: Message): boolean =>
+    hasVisibleSegments(message, isTranscriptBlockVisible);
+  // An empty group keeps the members whose role is still shown, so hiding an
+  // unrelated block type does not hide an empty prompt.
+  const visibleItems = (source: DisplayItem[]): DisplayItem[] =>
+    source.flatMap((item): DisplayItem[] => {
+      if (item.kind === "tool-group") return [item];
+      if (item.kind === "message") {
+        const skill = item.skill;
+        if (skill !== undefined) {
+          // The skill disclosure and its prompt are filtered independently:
+          // split them back apart when only one block type is shown.
+          const skillShown = messageVisible(skill);
+          const promptShown = messageVisible(item.message);
+          if (skillShown && promptShown) return [item];
+          if (skillShown) return [{ kind: "message", message: skill, ordinals: [skill.ordinal] }];
+          if (promptShown) {
+            return [{ kind: "message", message: item.message, ordinals: [item.message.ordinal] }];
+          }
+          return [];
+        }
+        return messageVisible(item.message) ? [item] : [];
+      }
+      const members = item.messages.filter(messageVisible);
+      const [first] = members;
+      if (first === undefined) return [];
+      return [
+        {
+          kind: "empty-group",
+          messages: members,
+          ordinals: members.map((message) => message.ordinal),
+          timestamp: first.timestamp,
+        },
+      ];
+    });
 
-  const normalItems = hasBlockFilters ? filteredItems.filter(itemVisible) : baseItems;
+  const normalItems = hasBlockFilters ? visibleItems(filteredItems) : baseItems;
   let items: DisplayItem[];
   if (transcriptMode === "normal") {
     items = normalItems;
@@ -97,16 +131,18 @@ export function projectSessionScope(input: SessionScopeInput): SessionScope {
       keepAnswerBeforeTrailingTools: input.keepAnswerBeforeTrailingTools,
     });
   } else {
-    items = filterDisplayItemsByTranscriptMode(filteredItems, "focused", {
-      keepAnswerBeforeTrailingTools: input.keepAnswerBeforeTrailingTools,
-      isMessageVisible: (message) => hasVisibleSegments(message, isTranscriptBlockVisible),
-    }).filter(itemVisible);
+    items = visibleItems(
+      filterDisplayItemsByTranscriptMode(filteredItems, "focused", {
+        keepAnswerBeforeTrailingTools: input.keepAnswerBeforeTrailingTools,
+        isMessageVisible: messageVisible,
+      }),
+    );
   }
 
   const messages: Message[] = [];
   const included = new Set<Message>();
   for (const item of items) {
-    const group = item.kind === "tool-group" ? item.messages : [item.message];
+    const group = item.kind === "message" ? [item.message] : item.messages;
     for (const message of group) {
       if (included.has(message)) continue;
       included.add(message);
@@ -118,7 +154,11 @@ export function projectSessionScope(input: SessionScopeInput): SessionScope {
     items,
     normalItems,
     messages,
+    // Skill expansions are never searchable, whether they render on their own
+    // row or attached to the prompt that follows them.
     allowsBlock: (message, kind) =>
-      included.has(message) && kindVisible(isVisible, message.role, kind),
+      !isSkillInvocationMessage(message) &&
+      included.has(message) &&
+      kindVisible(isVisible, message.role, kind),
   };
 }

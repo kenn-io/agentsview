@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -111,6 +112,34 @@ func (s *stubGetService) ToolCalls(context.Context, string) (*service.ToolCallLi
 	panic("ToolCalls not expected")
 }
 
+func (s *stubGetService) ChildSessions(context.Context, string) ([]db.Session, error) {
+	panic("ChildSessions not expected")
+}
+
+func (s *stubGetService) RecentEdits(context.Context, service.RecentEditsFilter) (*db.RecentEditsResult, error) {
+	panic("RecentEdits not expected")
+}
+
+func (s *stubGetService) ActivityReport(context.Context, service.ActivityReportRequest) (*activity.Report, error) {
+	panic("ActivityReport not expected")
+}
+
+func (s *stubGetService) TermTrends(context.Context, service.TermTrendsRequest) (*db.TrendsTermsResponse, error) {
+	panic("TermTrends not expected")
+}
+
+func (s *stubGetService) ToolAnalytics(context.Context, service.AnalyticsRequest) (*db.ToolsAnalyticsResponse, error) {
+	panic("ToolAnalytics not expected")
+}
+
+func (s *stubGetService) SignalAnalytics(context.Context, service.AnalyticsRequest) (*db.SignalsAnalyticsResponse, error) {
+	panic("SignalAnalytics not expected")
+}
+
+func (s *stubGetService) SignalSessions(context.Context, service.SignalSessionsRequest) (*db.SignalSessionsResponse, error) {
+	panic("SignalSessions not expected")
+}
+
 func (s *stubGetService) Sync(context.Context, service.SyncInput) (*service.SessionDetail, error) {
 	panic("Sync not expected")
 }
@@ -133,6 +162,10 @@ func (s *stubGetService) SearchContent(context.Context, service.ContentSearchReq
 
 func (s *stubGetService) UsageSummary(context.Context, service.UsageRequest) (*service.UsageSummaryResult, error) {
 	panic("UsageSummary not expected")
+}
+
+func (s *stubGetService) SessionUsage(context.Context, service.SessionUsageRequest) (*service.SessionUsageReport, error) {
+	panic("SessionUsage not expected")
 }
 
 func (s *stubGetService) UsagePairwiseComparison(context.Context, service.UsagePairwiseComparisonRequest) (*service.UsagePairwiseComparisonResponse, error) {
@@ -821,4 +854,12 @@ func TestCodebuffMachineMatches_EmptyFilter(t *testing.T) {
 	assert.False(t, codebuffMachineMatches(
 		"other", "", "test-machine",
 	), "empty filter must still reject mismatched machines")
+}
+
+func (s *stubGetService) SessionCommits(context.Context, string) (*db.SessionCommitList, error) {
+	panic("SessionCommits not expected")
+}
+
+func (s *stubGetService) CommitSessions(context.Context, []string) (*db.CommitSessionList, error) {
+	panic("CommitSessions not expected")
 }

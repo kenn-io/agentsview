@@ -1217,10 +1217,11 @@ func copyRecallExtractStateFromAttachedTx(
 			session_id, generation_fingerprint, unit_cursor, units_total,
 			state, content_digest, content_stamped_at, last_error, updated_at
 		)
-		SELECT session_id, generation_fingerprint, unit_cursor, units_total,
+		SELECT COALESCE(mapped.target_id, session_id), generation_fingerprint, unit_cursor, units_total,
 		       state, content_digest, `+stampSource+`, last_error, updated_at
 		FROM old_db.recall_extract_progress
-		WHERE session_id IN (SELECT id FROM main.sessions)`); err != nil {
+		LEFT JOIN _codex_page_metadata mapped ON mapped.source_id = session_id
+		WHERE COALESCE(mapped.target_id, session_id) IN (SELECT id FROM main.sessions)`); err != nil {
 		return fmt.Errorf("copying extract progress: %w", err)
 	}
 	return nil
@@ -2039,10 +2040,10 @@ func rebindExtractedSessionEvidenceTx(
 		}
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE recall_evidence
-			SET content_digest = ?,
-			    message_start_source_uuid = ?,
-			    message_end_source_uuid = ?
-			WHERE id = ?`,
+			SET content_digest = ?1, message_start_source_uuid = ?2,
+			    message_end_source_uuid = ?3
+			WHERE id = ?4 AND (content_digest, message_start_source_uuid,
+			    message_end_source_uuid) IS NOT (?1, ?2, ?3)`,
 			metadata.ContentDigest,
 			metadata.MessageStartSourceUUID,
 			metadata.MessageEndSourceUUID,
@@ -2220,7 +2221,7 @@ func (db *DB) ExtractProgressStats(
 	}
 	rows, err := db.getReader().QueryContext(ctx, `
 		SELECT state, COUNT(*),
-			COALESCE(SUM(unit_cursor), 0), COALESCE(SUM(units_total), 0)
+			SUM(unit_cursor), SUM(units_total)
 		FROM recall_extract_progress
 		WHERE generation_fingerprint = ?
 		GROUP BY state`, fingerprint)

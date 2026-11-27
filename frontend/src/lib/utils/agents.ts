@@ -8,8 +8,14 @@ export const KNOWN_AGENTS: readonly AgentMeta[] = [
   { name: "claude", color: "var(--accent-blue)" },
   { name: "cowork", color: "var(--accent-sky)", label: "Claude Cowork" },
   { name: "codex", color: "var(--accent-green)" },
+  { name: "codex-cloud", color: "var(--accent-red)", label: "Codex Cloud" },
   { name: "traex", color: "var(--accent-coral)", label: "TraeX" },
   { name: "augure-code", color: "var(--accent-lime)", label: "Augure Code" },
+  {
+    name: "open-interpreter",
+    color: "var(--accent-pink)",
+    label: "Open Interpreter",
+  },
   {
     name: "augure-desktop",
     color: "var(--accent-violet)",
@@ -47,6 +53,8 @@ export const KNOWN_AGENTS: readonly AgentMeta[] = [
   },
   { name: "pi", color: "var(--accent-indigo)", label: "Pi" },
   { name: "stepcode", color: "var(--accent-indigo)", label: "StepCode" },
+  { name: "direct-api", color: "var(--accent-indigo)", label: "Direct API" },
+  { name: "fx", color: "var(--accent-sky)", label: "fx" },
   { name: "tau", color: "var(--accent-amber)", label: "Tau" },
   {
     name: "prime-agent",
@@ -77,6 +85,7 @@ export const KNOWN_AGENTS: readonly AgentMeta[] = [
   },
   { name: "iflow", color: "var(--accent-sky)", label: "iFlow" },
   { name: "junie", color: "var(--accent-lime)", label: "Junie" },
+  { name: "factory", color: "var(--accent-orange)", label: "Factory Droid" },
   { name: "kimi", color: "var(--accent-pink)", label: "Kimi" },
   {
     name: "kimi-work",
@@ -85,6 +94,7 @@ export const KNOWN_AGENTS: readonly AgentMeta[] = [
   },
   { name: "claude-ai", color: "var(--accent-violet)", label: "Claude.ai" },
   { name: "chatgpt", color: "var(--accent-lime)", label: "ChatGPT" },
+  { name: "grok-web", color: "var(--accent-black)", label: "Grok Web" },
   { name: "kiro", color: "var(--accent-lime)", label: "Kiro" },
   { name: "kiro-ide", color: "var(--accent-lime)", label: "Kiro IDE" },
   { name: "cortex", color: "var(--accent-cyan)", label: "Cortex Code" },
@@ -123,6 +133,8 @@ export const KNOWN_AGENTS: readonly AgentMeta[] = [
     color: "var(--accent-coral)",
     label: "Charm Crush",
   },
+  { name: "muse", color: "var(--accent-sky)", label: "Muse Code" },
+  { name: "muse-personal", color: "var(--accent-teal)", label: "Muse Personal" },
 ];
 
 const agentColorMap = new Map(KNOWN_AGENTS.map((a) => [a.name, a.color]));
@@ -155,6 +167,17 @@ function accentForeground(color: string): string {
   return accentForegroundMap.get(color) ?? "var(--accent-blue-foreground)";
 }
 
+/**
+ * The color an agent's name is written in: its accent's ink token
+ * (--accent-*-ink in app.css), which darkens light-theme accents too faint
+ * for text. Falls back to the accent itself if an accent has no ink yet.
+ */
+export function agentInk(agent: string): string {
+  const color = agentColor(agent);
+  const accent = /^var\((--accent-[a-z]+)\)$/.exec(color)?.[1];
+  return accent ? `var(${accent}-ink, ${color})` : color;
+}
+
 export function agentForeground(agent: string): string {
   return accentForeground(agentColor(agent));
 }
@@ -171,8 +194,15 @@ export function agentLabel(agent: string, override?: string | null): string {
 // non-default entrypoints (sdk-cli, sdk-py, ...) are worth surfacing.
 const DEFAULT_ENTRYPOINT = "cli";
 
+// codex-cloud records where a thread started in the entrypoint; these are
+// the product names for the values it writes ("dot" is already its name).
+const ENTRYPOINT_LABELS: Record<string, string> = {
+  "codex-web": "Codex web",
+  "codex-cloud": "Codex cloud",
+};
+
 export function entrypointBadge(entrypoint?: string | null): string | null {
   const value = entrypoint?.trim();
   if (!value || value === DEFAULT_ENTRYPOINT) return null;
-  return value;
+  return ENTRYPOINT_LABELS[value] ?? value;
 }

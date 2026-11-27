@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -32,13 +33,23 @@ import (
 )
 
 // requirePOSIXSignals skips the test on platforms without POSIX signal
-// semantics, where graceful SIGTERM termination and zombie-based liveness
-// checks do not apply.
+// semantics, such as graceful SIGTERM termination.
 func requirePOSIXSignals(t *testing.T, reason string) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip(reason)
 	}
+}
+
+func TestProbeDaemonRecordRejectsPIDMismatch(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"ok":true,"service":"agentsview","pid":43}`)
+	}))
+	t.Cleanup(ts.Close)
+	ep := serverEndpoint(t, ts)
+	_, ok := probeDaemonRecord(daemon.RuntimeRecord{PID: 42, Address: ep.Addr}, "")
+	assert.False(t, ok)
 }
 
 func setStartProbeTickForTest(t *testing.T, tick time.Duration) {
@@ -51,9 +62,7 @@ func setStartProbeTickForTest(t *testing.T, tick time.Duration) {
 }
 
 // startSleepProcess starts a long-lived child process and reaps it during
-// cleanup. The returned PID is alive for the duration of the test, and once
-// signalled the child becomes a zombie that daemon.ProcessAlive still reports
-// as alive until cleanup reaps it.
+// cleanup. Once signalled, the child becomes a zombie until cleanup reaps it.
 func startSleepProcess(t *testing.T) int {
 	t.Helper()
 	return startProcessKilledOnCleanup(t, exec.CommandContext(t.Context(), "sleep", "60"))
@@ -115,9 +124,7 @@ func startProcessKilledOnCleanup(t *testing.T, cmd *exec.Cmd) int {
 }
 
 // startReapedSleepProcess starts a long-lived child and reaps it concurrently,
-// so once the process is signalled it leaves the zombie state and
-// daemon.ProcessAlive reports it as dead. The returned channel closes when the
-// child has been reaped.
+// so the returned channel closes once the signalled child has been reaped.
 func startReapedSleepProcess(t *testing.T) (int, <-chan struct{}) {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), "sleep", "60")
@@ -363,7 +370,7 @@ func TestSameProcessStartMarkerNeverReportsExternal(t *testing.T) {
 		UnmarkDaemonStarting(dir)
 	})
 
-	deadline := time.Now().Add(300 * time.Millisecond)
+	deadline := time.Now().Add(300 * time.Millisecond) //nolint:kennlint // deadlinetest: absence check; repeated lock probes must never classify this process as an external startup
 	for time.Now().Before(deadline) {
 		require.False(t, isExternalDaemonStarting(dir),
 			"same-process start marker reported as external")
@@ -372,7 +379,9 @@ func TestSameProcessStartMarkerNeverReportsExternal(t *testing.T) {
 
 func holdExternalDaemonStartLock(t *testing.T, dataDir string) func() {
 	t.Helper()
-	stdin := startExternalDaemonStartLockHelper(t, dataDir)
+	lockPath, err := runtimeStore(dataDir).LockPath()
+	require.NoError(t, err)
+	stdin := startExternalDaemonStartLockHelper(t, lockPath)
 
 	var once sync.Once
 	unlock := func() {
@@ -388,7 +397,7 @@ func holdExternalDaemonStartLock(t *testing.T, dataDir string) func() {
 	return unlock
 }
 
-func startExternalDaemonStartLockHelper(t *testing.T, dataDir string) io.Closer {
+func startExternalDaemonStartLockHelper(t *testing.T, lockPath string) io.Closer {
 	t.Helper()
 
 	cmd := exec.CommandContext(t.Context(),
@@ -398,7 +407,7 @@ func startExternalDaemonStartLockHelper(t *testing.T, dataDir string) io.Closer 
 	cmd.Env = append(
 		os.Environ(),
 		"AGENTSVIEW_HOLD_EXTERNAL_START_LOCK_HELPER=1",
-		"AGENTSVIEW_HOLD_EXTERNAL_START_LOCK_DATA_DIR="+dataDir,
+		"AGENTSVIEW_HOLD_EXTERNAL_START_LOCK_PATH="+lockPath,
 	)
 	stdin, err := cmd.StdinPipe()
 	require.NoError(t, err)
@@ -428,10 +437,6 @@ func startExternalDaemonStartLockHelper(t *testing.T, dataDir string) io.Closer 
 		_ = cmd.Process.Kill()
 		require.Equal(t, "ready", strings.TrimSpace(line))
 	}
-	require.Eventually(t, func() bool {
-		return isExternalDaemonStarting(dataDir)
-	}, 2*time.Second, 10*time.Millisecond,
-		"external daemon start lock should be visible to parent")
 	return stdin
 }
 
@@ -501,10 +506,8 @@ func TestHoldExternalDaemonStartLockHelperProcess(t *testing.T) {
 	if os.Getenv("AGENTSVIEW_HOLD_EXTERNAL_START_LOCK_HELPER") != "1" {
 		return
 	}
-	dataDir := os.Getenv("AGENTSVIEW_HOLD_EXTERNAL_START_LOCK_DATA_DIR")
-	require.NotEmpty(t, dataDir)
-	lockPath, err := runtimeStore(dataDir).LockPath()
-	require.NoError(t, err)
+	lockPath := os.Getenv("AGENTSVIEW_HOLD_EXTERNAL_START_LOCK_PATH")
+	require.NotEmpty(t, lockPath)
 	lock := flock.New(lockPath)
 	locked, err := lock.TryLock()
 	require.NoError(t, err)
@@ -608,7 +611,7 @@ func writeStartupFallbackFixture(
 func failRuntimeRecordListing(t *testing.T) {
 	t.Helper()
 	oldList := listDaemonRuntimeRecords
-	listDaemonRuntimeRecords = func(daemon.RuntimeStore) ([]daemon.RuntimeRecord, error) {
+	listDaemonRuntimeRecords = func(daemonRuntimeStore) ([]daemon.RuntimeRecord, error) {
 		return nil, errors.New("store unavailable")
 	}
 	t.Cleanup(func() { listDaemonRuntimeRecords = oldList })
@@ -784,7 +787,7 @@ func TestWriteDaemonRuntimeFailurePreservesUpdateLaunchArgs(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, os.Mkdir(runtimePath, 0o700))
 
-	_, err = WriteDaemonRuntimeWithAuthAndNoSync(
+	_, err = WriteDaemonRuntimeWithAuthAndNoSync(nil,
 		dir, host, port, "test", "https://viewer.example/base", false, true, true, new(port),
 	)
 	require.Error(t, err)
@@ -825,7 +828,7 @@ func TestWriteDaemonRuntimeFailurePreservesManagedCaddyIdentity(t *testing.T) {
 	caddyCreateTime, ok := processCreateTimeMillis(os.Getpid())
 	require.True(t, ok)
 
-	_, err = WriteDaemonRuntimeWithAuthAndNoSync(
+	_, err = WriteDaemonRuntimeWithAuthAndNoSync(nil,
 		dir, host, port, "test", "", false, false, false, nil, os.Getpid(),
 	)
 	require.Error(t, err)
@@ -1047,7 +1050,7 @@ func TestWriteAndRemoveDaemonRuntime(t *testing.T) {
 	dir := runtimeTestDir(t)
 	endpoint := newPingDaemon(t)
 
-	path, err := WriteDaemonRuntimeWithAuthAndNoSync(
+	path, err := WriteDaemonRuntimeWithAuthAndNoSync(nil,
 		dir, endpoint.Host, endpoint.Port, "1.0.0", "", false, true, true, nil,
 	)
 	require.NoError(t, err)
@@ -1073,9 +1076,121 @@ func TestWriteAndRemoveDaemonRuntime(t *testing.T) {
 	assertPathRemoved(t, path, "runtime record not removed")
 }
 
+func TestDaemonRuntimeStoreLegacyRecords(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		wrongPID bool
+	}{
+		{name: "record whose PID differs from its filename is ignored", wrongPID: true},
+		{name: "older legacy record precedes new runtime record"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			store := daemonRuntimeStore{Dir: filepath.Join(dir, "run"), legacyDir: dir}
+			rec := daemon.NewRuntimeRecord(daemonService, "test", daemon.Endpoint{
+				Network: daemon.NetworkTCP, Address: "127.0.0.1:1",
+			})
+			filenamePID := rec.PID
+			if tt.wrongPID {
+				filenamePID = deadPID(t)
+			}
+			path := filepath.Join(dir, fmt.Sprintf("daemon.%d.json", filenamePID))
+			body, err := json.Marshal(rec)
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(path, body, 0o600))
+			var newPath string
+			if !tt.wrongPID {
+				newRec := rec
+				newRec.PID++
+				newRec.StartedAt = rec.StartedAt.Add(time.Hour)
+				newPath, err = store.Write(newRec)
+				require.NoError(t, err)
+			}
+
+			records, err := store.List()
+			require.NoError(t, err)
+			if tt.wrongPID {
+				assert.Empty(t, records)
+				assert.FileExists(t, path)
+				return
+			}
+			require.Len(t, records, 2)
+			assert.Equal(t, newPath, records[1].SourcePath)
+			assert.Equal(t, rec.PID, records[0].PID)
+			assert.Equal(t, path, records[0].SourcePath)
+			assert.FileExists(t, path)
+		})
+	}
+}
+
 func TestFindDaemonRuntime_NoFiles(t *testing.T) {
 	dir := runtimeTestDir(t)
 	assert.Nil(t, FindDaemonRuntime(dir))
+}
+
+func TestDaemonRuntimeUnknownIdentityWithoutLocalPID(t *testing.T) {
+	for _, reachable := range []bool{true, false} {
+		t.Run(fmt.Sprintf("reachable_%t", reachable), func(t *testing.T) {
+			dir := runtimeTestDir(t)
+			pid := deadPID(t)
+			ts := httptest.NewServer(daemon.NewPingHandler(daemon.PingHandlerOptions{
+				Service: daemonService, Version: "test", PID: pid,
+			}))
+			t.Cleanup(ts.Close)
+			rec := runtimeRecordForEndpoint(serverEndpoint(t, ts), withRuntimePID(pid))
+			// The identity cannot be judged here, and its PID is not visible.
+			// Kit applies the same unknown state across Linux PID namespaces.
+			rec.ProcessIdentityV2 = "future-v1:unavailable"
+			path := writeRuntimeRecordFixture(t, dir, rec)
+			if !reachable {
+				ts.Close()
+			}
+
+			rt := FindDaemonRuntime(dir)
+			if reachable {
+				require.NotNil(t, rt)
+				assert.Equal(t, pid, rt.Record.PID)
+			} else {
+				assert.Nil(t, rt)
+			}
+			assert.FileExists(t, path, "a failed local PID check or ping cannot prove the owner exited")
+			assert.True(t, hasLiveDaemonRuntime(dir))
+			assert.True(t, hasLiveWritableDaemonRuntime(dir))
+			assert.Len(t, liveDaemonRecords(dir), 1)
+			writers, err := writableDaemonRecords(dir, "")
+			require.NoError(t, err)
+			assert.Len(t, writers, 1, "an unjudged owner must prevent a second writer")
+
+			deps := defaultDaemonCommandDeps()
+			deps.loadReadOnlyConfig = func() (config.Config, error) {
+				return config.Config{DataDir: dir}, nil
+			}
+			var out bytes.Buffer
+			require.NoError(t, runDaemonStatus(&out, deps))
+			if reachable {
+				assert.Contains(t, out.String(), "agentsview running at")
+			} else {
+				assert.Contains(t, out.String(), "not responding")
+			}
+
+			if reachable {
+				waitDeps := defaultDaemonLaunchWaitDeps()
+				waitDeps.loadReadOnlyConfig = deps.loadReadOnlyConfig
+				observation := waitForDaemonLaunchContentionWithDeps(dir, waitDeps)
+				require.NoError(t, observation.Err)
+				assert.Len(t, observation.Records, 1)
+				assert.Empty(t, observation.UnconfirmedRecords)
+
+				rec.Metadata[runtimeAPIVersion] = "0"
+				_, err := runtimeStore(dir).Write(rec)
+				require.NoError(t, err)
+				incompatible, err := FindIncompatibleDaemonRuntime(dir)
+				require.Error(t, err)
+				require.NotNil(t, incompatible)
+				assert.Equal(t, pid, incompatible.Record.PID)
+			}
+		})
+	}
 }
 
 func TestFindDaemonRuntime_StaleFile(t *testing.T) {
@@ -1127,7 +1242,7 @@ func TestFindDaemonRuntime_IgnoresIncompatibleRuntime(t *testing.T) {
 	dir := runtimeTestDir(t)
 	writeLiveRuntime(t, dir, false,
 		withRuntimeVersion("old"),
-		withRuntimeAPIVersion(0),
+		withRuntimeAPIVersion(14), // API 14 cannot interpret idle catch-up readiness.
 	)
 
 	assert.Nil(t, FindDaemonRuntime(dir))
@@ -1174,6 +1289,22 @@ func TestFindDaemonRuntime_UsesAuthToken(t *testing.T) {
 	require.NotNil(t, result, "expected discovery with bearer token")
 	assert.Equal(t, port, result.Port)
 	assert.False(t, result.ReadOnly)
+}
+
+func TestFindDaemonRuntimeWithSignedLoopbackService(t *testing.T) {
+	t.Setenv("AGENTSVIEW_SIGNING_URL", "https://127.0.0.1:4443")
+	t.Setenv("AGENTSVIEW_SIGNING_KEY_ID", "example")
+	t.Setenv("AGENTSVIEW_SIGNING_KEY_FILE", filepath.Join(t.TempDir(), "key"))
+	dir := runtimeTestDir(t)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprintf(w, `{"ok":true,"service":"agentsview","pid":%d,"project_identity_backfill_error":"blocked"}`, os.Getpid())
+	}))
+	t.Cleanup(ts.Close)
+	ep := serverEndpoint(t, ts)
+	writeDaemonRuntimeForTest(t, dir, ep.Host, ep.Port, "test", false)
+	rt := FindWritableDaemonRuntime(dir, "")
+	require.NotNil(t, rt)
+	assert.Equal(t, "blocked", rt.BackfillError)
 }
 
 func TestIsDaemonActive_LivePIDNoPingClaimsOwnership(t *testing.T) {
@@ -1323,7 +1454,7 @@ func errorThenRecoverableTryLock(t *testing.T, dir string) func(daemon.RuntimeSt
 	t.Helper()
 	calls := 0
 	return func(store daemon.RuntimeStore, ctx context.Context) (func(), bool, error) {
-		require.Equal(t, dir, store.Dir)
+		require.Equal(t, config.RuntimeDir(dir), store.Dir)
 		calls++
 		if calls == 1 {
 			return nil, false, errors.New("simulated lock probe failure")
@@ -1785,14 +1916,14 @@ func TestWaitForDaemonStartup_AlreadyRunning(t *testing.T) {
 	dir := runtimeTestDir(t)
 	writeLiveRuntime(t, dir, false, withRuntimeVersion("1.0.0"))
 
-	assert.True(t, WaitForDaemonStartup(dir, 100*time.Millisecond),
+	assert.True(t, WaitForDaemonStartupContext(t.Context(), dir, time.Second),
 		"expected true, server is running")
 }
 
 func TestWaitForDaemonStartup_LockClearsNoServer(t *testing.T) {
 	dir := runtimeTestDir(t)
 
-	assert.False(t, WaitForDaemonStartup(dir, 100*time.Millisecond),
+	assert.False(t, WaitForDaemonStartupContext(t.Context(), dir, time.Second),
 		"expected false, no start lock and no server")
 }
 
@@ -1817,10 +1948,12 @@ func TestDaemonRuntime_ReadOnlyPersisted(t *testing.T) {
 	dir := runtimeTestDir(t)
 	host, port := testPingServer(t)
 
-	path, err := WriteDaemonRuntime(dir, host, port, "test", true)
+	path, err := WriteDaemonRuntimeWithAuthAndNoSync(&daemonLifetime{Persistent: true}, dir, host, port, "test", "", true, false, false, nil)
 	require.NoError(t, err)
 
 	rec := readRuntimeRecord(t, path)
+	assert.NotContains(t, rec.Metadata, runtimePersistent)
+	assert.NotContains(t, rec.Metadata, runtimeIdleTimeout)
 	assert.Equal(t, "true", rec.Metadata[runtimeReadOnly])
 	assert.Equal(t, strconv.Itoa(port), rec.Metadata[runtimePort])
 	assert.Equal(t, "test", rec.Version)
@@ -1858,4 +1991,73 @@ func TestBasePathDaemonDiscoveryAndAPITransport(t *testing.T) {
 			assert.Equal(t, http.StatusOK, resp.StatusCode)
 		})
 	}
+}
+
+func TestDaemonRuntimePublishesLifetime(t *testing.T) {
+	for _, lifetime := range []daemonLifetime{{IdleTimeout: 2 * time.Second}, {Persistent: true}} {
+		t.Run(strconv.FormatBool(lifetime.Persistent), func(t *testing.T) {
+			dir := runtimeTestDir(t)
+			path, err := WriteDaemonRuntimeWithAuthAndNoSync(&lifetime, dir, "127.0.0.1", 8080, "test", "", false, false, false, nil)
+			require.NoError(t, err)
+			rt := daemonRuntimeFromRecord(readRuntimeRecord(t, path))
+			assert.Equal(t, lifetime.Persistent, rt.Persistent)
+			require.NotNil(t, rt.IdleTimeout)
+			assert.Equal(t, lifetime.IdleTimeout, *rt.IdleTimeout)
+		})
+	}
+}
+
+func TestRuntimePublicationFailurePreservesLifetimeThroughUpdate(t *testing.T) {
+	for _, persistent := range []bool{false, true} {
+		t.Run(strconv.FormatBool(persistent), func(t *testing.T) {
+			// A configured zero timeout does not imply explicit persistence.
+			dir := runtimeTestDir(t)
+			MarkDaemonStarting(dir)
+			t.Cleanup(func() { UnmarkDaemonStarting(dir) })
+			writer := newStartupStateWriter(dir, time.Now)
+			writer.state.Persistent = persistent
+			writer.state.IdleTimeout = "0s"
+			writer.SetPhase("starting HTTP server")
+			host, port := testPingServer(t)
+			path, err := runtimeStore(dir).Path(os.Getpid())
+			require.NoError(t, err)
+			require.NoError(t, os.Mkdir(path, 0o700))
+			_, err = WriteDaemonRuntimeWithAuthAndNoSync(nil, dir, host, port, "test", "", false, false, false, nil)
+			require.Error(t, err)
+			rt := FindWritableDaemonRuntime(dir)
+			require.NotNil(t, rt)
+			assert.Equal(t, persistent, rt.Persistent)
+			require.NotNil(t, rt.IdleTimeout)
+			assert.Zero(t, *rt.IdleTimeout)
+			oldStop := stopDaemonRuntimeForUpgrade
+			stopDaemonRuntimeForUpgrade = func(context.Context, config.Config, *DaemonRuntime) error { return nil }
+			t.Cleanup(func() { stopDaemonRuntimeForUpgrade = oldStop })
+			result, err := stopWritableDaemonsForUpdate(t.Context(), config.Config{DataDir: dir})
+			require.NoError(t, err)
+			assert.True(t, result.Stopped)
+			assert.Equal(t, persistent, result.Persistent)
+		})
+	}
+}
+
+func TestFailedFallbackPromotionPreservesAutomaticLifetime(t *testing.T) {
+	dir := runtimeTestDir(t)
+	MarkDaemonStarting(dir)
+	t.Cleanup(func() { UnmarkDaemonStarting(dir) })
+	writer := newStartupStateWriter(dir, time.Now)
+	writer.state.IdleTimeout = "2s"
+	writer.SetPhase("starting HTTP server")
+	host, port := testPingServer(t)
+	path, err := runtimeStore(dir).Path(os.Getpid())
+	require.NoError(t, err)
+	require.NoError(t, os.Mkdir(path, 0o700))
+	_, err = WriteDaemonRuntimeWithAuthAndNoSync(nil, dir, host, port, "test", "", false, false, false, nil)
+	require.Error(t, err)
+	require.NoError(t, os.Mkdir(filepath.Join(dir, startupStateFileName+".tmp"), 0o700))
+	require.Error(t, publishPersistentDaemon(dir))
+	rt := FindWritableDaemonRuntime(dir)
+	require.NotNil(t, rt)
+	assert.False(t, rt.Persistent)
+	require.NotNil(t, rt.IdleTimeout)
+	assert.Equal(t, 2*time.Second, *rt.IdleTimeout)
 }

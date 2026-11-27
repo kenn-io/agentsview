@@ -34,7 +34,7 @@ func newUsageDedupIdentitySet() usageDedupIdentitySet {
 func (set usageDedupIdentitySet) add(
 	messageID, requestID, sourceUUID, usageKey string,
 ) {
-	if messageID != "" && requestID != "" {
+	if messageID != "" {
 		set.snapshot[[2]string{messageID, requestID}] = true
 	}
 	if sourceUUID != "" {
@@ -199,7 +199,7 @@ func classifyUsageRollupFacts(
 	for _, index := range plain {
 		survivors = append(survivors, usageRollupSurvivor{Fact: facts[index]})
 	}
-	for _, key := range usageSortedMapKeys(snapshots) {
+	for _, key := range SortedKeys(snapshots) {
 		members := snapshots[key]
 		if len(members) == 0 {
 			continue
@@ -212,7 +212,7 @@ func classifyUsageRollupFacts(
 		}
 		survivors = append(survivors, rankSafeSnapshotGroup(facts, members))
 	}
-	for _, key := range usageSortedMapKeys(generals) {
+	for _, key := range SortedKeys(generals) {
 		members := generals[key]
 		if len(members) == 0 {
 			continue
@@ -291,11 +291,11 @@ const usageRollupCrossSnapshotSQL = `SELECT DISTINCT
 	FROM usage_rollup_build_sessions selected
 	CROSS JOIN usage_cached_sessions cs ON cs.session_id = selected.session_id
 	CROSS JOIN usage_facts f ON f.cached_session_id = cs.id
-	WHERE f.claude_message_id != '' AND f.claude_request_id != ''
+	WHERE f.claude_message_id != ''
 	  AND EXISTS (SELECT 1 FROM usage_facts other
 		WHERE other.claude_message_id = f.claude_message_id
 		  AND other.claude_request_id = f.claude_request_id
-		  AND other.claude_message_id != '' AND other.claude_request_id != ''
+		  AND other.claude_message_id != ''
 		  AND other.cached_session_id != f.cached_session_id)`
 
 const usageRollupCrossSourceUUIDSQL = `SELECT DISTINCT f.source_uuid
@@ -393,7 +393,7 @@ func usageFactIdentitiesForSessions(
 ) (usageDedupIdentitySet, error) {
 	set := newUsageDedupIdentitySet()
 	err := queryChunked(sessionIDs, func(chunk []string) error {
-		placeholders, args := inPlaceholders(chunk)
+		placeholders, args := InPlaceholders(chunk)
 		return scanUsageIdentityFactRows(ctx, runner, `SELECT DISTINCT
 			f.claude_message_id, f.claude_request_id, f.source_uuid,
 			f.usage_dedup_key
@@ -403,25 +403,6 @@ func usageFactIdentitiesForSessions(
 	})
 	if err != nil {
 		return set, fmt.Errorf("collecting cached usage identities: %w", err)
-	}
-	return set, nil
-}
-
-// usageSpoolIdentitiesForSessions returns the distinct dedup identities the
-// attached fill spool carries for the given source sessions.
-func usageSpoolIdentitiesForSessions(
-	ctx context.Context, runner usageCacheStatementRunner, sessionIDs []string,
-) (usageDedupIdentitySet, error) {
-	set := newUsageDedupIdentitySet()
-	err := queryChunked(sessionIDs, func(chunk []string) error {
-		placeholders, args := inPlaceholders(chunk)
-		return scanUsageIdentityFactRows(ctx, runner, `SELECT DISTINCT
-			claude_message_id, claude_request_id, source_uuid, usage_dedup_key
-			FROM usage_fill_spool.facts
-			WHERE session_id IN `+placeholders, args, set)
-	})
-	if err != nil {
-		return set, fmt.Errorf("collecting spooled usage identities: %w", err)
 	}
 	return set, nil
 }
@@ -445,6 +426,16 @@ func scanUsageIdentityFactRows(
 	return rows.Err()
 }
 
+// usageAccountInvalidationSQL deletes the account install when a changed
+// session usage key matches an account key. The empty-key predicate lets
+// SQLite probe the partial usage key index.
+const usageAccountInvalidationSQL = `DELETE FROM usage_rollup_installs
+	WHERE session_id = ? AND EXISTS (
+		SELECT 1 FROM usage_changed_identities c
+		JOIN cursor_usage_facts cf ON c.kind = 2 AND cf.dedup_key = c.first
+		WHERE EXISTS (SELECT 1 FROM usage_facts f
+			WHERE f.usage_dedup_key = c.first AND f.usage_dedup_key != ''))`
+
 // invalidateUsageDedupSharers deletes every timezone rollup install of the
 // sessions, other than the excluded ones, that store a fact matching one of
 // the changed dedup identities. Their next read reclassifies groups whose
@@ -453,9 +444,9 @@ func scanUsageIdentityFactRows(
 func invalidateUsageDedupSharers(
 	ctx context.Context, runner usageCacheStatementRunner,
 	changed usageDedupIdentitySet, excluded map[string]bool,
-) error {
+) ([]string, error) {
 	if changed.isEmpty() {
-		return nil
+		return nil, nil
 	}
 	if _, err := runner.ExecContext(ctx, `CREATE TEMP TABLE IF NOT EXISTS
 		usage_changed_identities(
@@ -463,7 +454,7 @@ func invalidateUsageDedupSharers(
 			PRIMARY KEY (kind, first, second)
 		) WITHOUT ROWID;
 		DELETE FROM usage_changed_identities`); err != nil {
-		return fmt.Errorf("preparing changed usage identities: %w", err)
+		return nil, fmt.Errorf("preparing changed usage identities: %w", err)
 	}
 	rows := make([][3]any, 0,
 		len(changed.snapshot)+len(changed.sourceUUID)+len(changed.usageKey))
@@ -486,15 +477,19 @@ func invalidateUsageDedupSharers(
 			args = append(args, row[0], row[1], row[2])
 		}
 		if _, err := runner.ExecContext(ctx, query, args...); err != nil {
-			return fmt.Errorf("recording changed usage identities: %w", err)
+			return nil, fmt.Errorf("recording changed usage identities: %w", err)
 		}
 	}
+	return invalidatePreparedUsageDedupSharers(ctx, runner, excluded)
+}
+
+func invalidatePreparedUsageDedupSharers(ctx context.Context, runner usageCacheStatementRunner, excluded map[string]bool) ([]string, error) {
 	sharerRows, err := runner.QueryContext(ctx, `
 		SELECT DISTINCT cs.session_id
 		FROM usage_changed_identities c
 		JOIN usage_facts f ON c.kind = 0
 			AND f.claude_message_id = c.first AND f.claude_request_id = c.second
-			AND f.claude_message_id != '' AND f.claude_request_id != ''
+			AND f.claude_message_id != ''
 		JOIN usage_cached_sessions cs ON cs.id = f.cached_session_id
 		UNION
 		SELECT DISTINCT cs.session_id
@@ -509,7 +504,7 @@ func invalidateUsageDedupSharers(
 			AND f.usage_dedup_key = c.first AND f.usage_dedup_key != ''
 		JOIN usage_cached_sessions cs ON cs.id = f.cached_session_id`)
 	if err != nil {
-		return fmt.Errorf("finding usage dedup sharers: %w", err)
+		return nil, fmt.Errorf("finding usage dedup sharers: %w", err)
 	}
 	defer sharerRows.Close()
 	var sharers []string
@@ -517,20 +512,27 @@ func invalidateUsageDedupSharers(
 		var sessionID string
 		if err := sharerRows.Scan(&sessionID); err != nil {
 			_ = sharerRows.Close()
-			return err
+			return nil, err
 		}
 		if !excluded[sessionID] {
 			sharers = append(sharers, sessionID)
 		}
 	}
 	if err := sharerRows.Close(); err != nil {
-		return err
+		return nil, err
 	}
 	if err := sharerRows.Err(); err != nil {
-		return err
+		return nil, err
 	}
-	return queryChunked(sharers, func(chunk []string) error {
-		placeholders, args := inPlaceholders(chunk)
+	// Account totals price only keys no session reports. A session key that
+	// now matches an account key moves that account row back to the
+	// exception tier, so the account install rebuilds.
+	if _, err := runner.ExecContext(ctx, usageAccountInvalidationSQL,
+		usageRollupCursorSessionID); err != nil {
+		return nil, fmt.Errorf("invalidating account usage totals: %w", err)
+	}
+	err = queryChunked(sharers, func(chunk []string) error {
+		placeholders, args := InPlaceholders(chunk)
 		if _, err := runner.ExecContext(ctx,
 			`DELETE FROM usage_rollup_installs WHERE session_id IN `+placeholders,
 			args...); err != nil {
@@ -538,4 +540,5 @@ func invalidateUsageDedupSharers(
 		}
 		return nil
 	})
+	return sharers, err
 }

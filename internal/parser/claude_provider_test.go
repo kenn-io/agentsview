@@ -9,12 +9,120 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
+
+func TestClaudeProviderScopedDiscoveryBoundsTraversal(t *testing.T) {
+	base := filepath.Clean(t.TempDir())
+	for i := range 128 {
+		writeSourceFile(t, filepath.Join(base, fmt.Sprintf("sibling-%d", i), "other.jsonl"), claudeProviderFixture("other"))
+	}
+	for _, mode := range []string{"project", "subagents", "file", "gone", "ancestor file", "unreadable scope", "overlap", "multi-root", "unreadable nested", "symlink", "yield error", "root yield error", "file yield error"} {
+		t.Run(mode, func(t *testing.T) {
+			root := base
+			if mode == "symlink" || mode == "root yield error" {
+				root = filepath.Clean(t.TempDir())
+			}
+			project := filepath.Join(root, "target")
+			if mode == "symlink" {
+				require.NoError(t, os.Symlink(filepath.Clean(t.TempDir()), project))
+			}
+			main := filepath.Join(project, "session-main.jsonl")
+			subagents := filepath.Join(project, "session-main", "subagents")
+			child := filepath.Join(subagents, "agent-child.jsonl")
+			healthy := filepath.Join(root, "healthy", "session-healthy.jsonl")
+			writeSourceFile(t, main, claudeProviderFixture("main"))
+			writeSourceFile(t, child, claudeProviderFixture("child"))
+			writeSourceFile(t, filepath.Join(project, "blocked"), "file")
+			roots := []string{root}
+			if mode == "multi-root" {
+				roots = append(roots, filepath.Clean(t.TempDir()))
+				healthy = filepath.Join(roots[1], "healthy", "session-healthy.jsonl")
+			}
+			writeSourceFile(t, healthy, claudeProviderFixture("healthy"))
+			bounded := mode == "project" || mode == "subagents" || mode == "file" || mode == "gone" || mode == "ancestor file" || mode == "unreadable scope"
+			requested := []string{subagents, project, filepath.Dir(healthy)}
+			want := []string{main, child, healthy}
+			switch mode {
+			case "project":
+				requested, want = []string{project}, []string{main, child}
+			case "subagents":
+				requested, want = []string{subagents}, []string{child}
+			case "file", "file yield error":
+				requested, want = []string{main}, []string{main}
+			case "gone":
+				requested, want = []string{filepath.Join(root, "gone")}, nil
+			case "ancestor file":
+				requested, want = []string{filepath.Join(project, "blocked", "subagents")}, nil
+			case "unreadable scope":
+				requested, want = []string{project}, nil
+			case "unreadable nested":
+				want = []string{main, healthy}
+			case "root yield error":
+				requested = []string{root}
+			}
+			provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: roots})
+			require.True(t, ok)
+			var scopes []ReconciliationScope
+			for _, path := range requested {
+				plan, err := provider.ResolveReconciliationScopes(t.Context(), ReconciliationScopeRequest{Roots: []string{path}})
+				require.NoError(t, err)
+				scopes = append(scopes, plan.Scopes...)
+			}
+			reads := make(map[string]int)
+			ctx := withStreamingDirectoryReader(t.Context(), func(ctx context.Context, path string, yield func(os.DirEntry) error) error {
+				reads[path]++
+				if mode == "unreadable scope" && path == project || mode == "unreadable nested" && path == subagents {
+					return os.ErrPermission
+				}
+				return streamDirectoryEntriesDirect(ctx, path, yield)
+			})
+			var paths []string
+			stop := errors.New("consumer stopped")
+			err := provider.(ScopedStreamingDiscoverer).DiscoverScopesEach(ctx, scopes, func(source SourceRef) error {
+				paths = append(paths, source.DisplayPath)
+				wantRoot, wantProject := root, "target"
+				if source.DisplayPath == healthy {
+					wantRoot, wantProject = roots[len(roots)-1], "healthy"
+				}
+				assert.Equal(t, wantRoot, source.Opaque.(claudeSource).Root)
+				assert.Equal(t, wantProject, source.ProjectHint)
+				if strings.HasSuffix(mode, "yield error") {
+					return stop
+				}
+				return nil
+			})
+			switch mode {
+			case "unreadable scope", "unreadable nested":
+				require.ErrorIs(t, err, os.ErrPermission)
+				assert.ElementsMatch(t, want, paths)
+			case "yield error", "root yield error", "file yield error":
+				require.Equal(t, stop, err)
+				assert.Len(t, paths, 1)
+			default:
+				require.NoError(t, err)
+				assert.ElementsMatch(t, want, paths)
+			}
+			if bounded {
+				assert.LessOrEqual(t, len(reads), 3, "discovery work must stay constant as siblings grow")
+				for path := range reads {
+					assert.True(t, reconciliationScopeWithinOrSame(path, requested[0]), "read outside the requested subtree: %s", path)
+				}
+			}
+			if mode == "multi-root" {
+				assert.Equal(t, map[string]int{project: 1, filepath.Dir(subagents): 1, subagents: 1, filepath.Dir(healthy): 1}, reads)
+			}
+			for path, count := range reads {
+				assert.Equal(t, 1, count, "repeated directory read: %s", path)
+			}
+		})
+	}
+}
 
 func TestClaudeProviderSourceMethods(t *testing.T) {
 	root := t.TempDir()
@@ -129,7 +237,7 @@ func TestClaudeFullParseHonorsContextBetweenLines(t *testing.T) {
 	ctx := newCancelOnErrCheckContext(t, 4)
 
 	_, _, err := claudeParseFile(
-		path, "project", "machine", claudeParseOptions{ctx: ctx},
+		ctx, path, "project", "machine", claudeParseOptions{},
 	)
 
 	require.ErrorIs(t, err, context.Canceled)
@@ -275,6 +383,49 @@ func TestClaudeProviderStreamingDiscoveryPropagatesProjectSymlinkErrors(t *testi
 }
 
 func TestClaudeRawCaptureRootReplacementIsIncomplete(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		file bool
+		err  error
+	}{
+		{name: "project temporarily vanishes after enumeration", err: os.ErrNotExist},
+		{name: "project temporarily becomes a file after enumeration", file: true, err: syscall.ENOTDIR},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := t.TempDir()
+			root := filepath.Join(base, "sessions")
+			project := filepath.Join(root, "project")
+			writeSourceFile(t, filepath.Join(project, "session-main.jsonl"), claudeProviderFixture("hello claude"))
+			provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
+			require.True(t, ok)
+			ctx := withStreamingDirectoryReader(t.Context(), func(ctx context.Context, path string, yield func(os.DirEntry) error) error {
+				return streamDirectoryEntriesDirect(ctx, path, func(entry os.DirEntry) error {
+					if path != root || entry.Name() != "project" {
+						return yield(entry)
+					}
+					moved := filepath.Join(base, "moved-project")
+					require.NoError(t, os.Rename(project, moved))
+					if tc.file {
+						require.NoError(t, os.WriteFile(project, []byte("replacement"), 0o600))
+					}
+					err := yield(entry)
+					if tc.file {
+						require.NoError(t, os.Remove(project))
+					}
+					require.NoError(t, os.Rename(moved, project))
+					return err
+				})
+			})
+
+			discovery, err := DiscoverRawCaptureSources(ctx, provider)
+
+			require.ErrorIs(t, err, tc.err)
+			var incomplete DiscoveryIncompleteError
+			require.ErrorAs(t, err, &incomplete)
+			assert.False(t, discovery.Complete)
+		})
+	}
+
 	base := t.TempDir()
 	root := filepath.Join(base, "sessions")
 	require.NoError(t, os.Mkdir(root, 0o700))
@@ -689,6 +840,59 @@ func TestClaudeProviderParseResolvesPersistedToolResultsThroughStoredPathResolve
 		"a stored persisted-output path must resolve through ParseRequest.StoredPathResolver")
 }
 
+// A changed tool result must recapture every source whose raw capture plan
+// uploads it. Sync selects only the owning transcript, because a subagent's
+// transcript-only fingerprint cannot change with its parent's results.
+func TestClaudeToolResultChangeSelectsSourcesByConsumer(t *testing.T) {
+	root := t.TempDir()
+	projectDir := filepath.Join(root, "project-a")
+	owner := filepath.Join(projectDir, "session-1.jsonl")
+	subagent := filepath.Join(projectDir, "session-1", "subagents", "agent-a1.jsonl")
+	for _, path := range []string{owner, subagent, filepath.Join(projectDir, "session-2.jsonl")} {
+		writeSourceFile(t, path, claudeProviderFixture(filepath.Base(path)))
+	}
+	result := filepath.Join(projectDir, "session-1", "tool-results", "out.txt")
+	writeSourceFile(t, result, "output\n")
+	resultInfo, err := os.Stat(result)
+	require.NoError(t, err)
+
+	provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	discovered, err := provider.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, discovered, 3)
+	var uploaders []string
+	for _, source := range discovered {
+		plan, supported, err := ResolveRawCapturePlan(t.Context(), provider, source)
+		require.NoError(t, err)
+		require.True(t, supported)
+		for _, entry := range plan.Entries {
+			info, err := os.Stat(entry.LocalPath)
+			require.NoError(t, err)
+			if os.SameFile(resultInfo, info) {
+				uploaders = append(uploaders, source.Key)
+			}
+		}
+	}
+	keys := func(sources []SourceRef) []string {
+		out := make([]string, 0, len(sources))
+		for _, source := range sources {
+			out = append(out, source.Key)
+		}
+		return out
+	}
+
+	req := ChangedPathRequest{Path: result, EventKind: "change", WatchRoot: root}
+	captured, err := RawCaptureSourcesForChangedPath(t.Context(), provider, req)
+	require.NoError(t, err)
+	synced, err := provider.SourcesForChangedPath(t.Context(), req)
+	require.NoError(t, err)
+
+	assert.ElementsMatch(t, []string{owner, subagent}, uploaders)
+	assert.ElementsMatch(t, uploaders, keys(captured))
+	assert.Equal(t, []string{owner}, keys(synced))
+}
+
 func TestClaudePlanRawCaptureCarriesLineageSiblingInputs(t *testing.T) {
 	root := t.TempDir()
 	projectDir := filepath.Join(root, "demo-project")
@@ -770,6 +974,7 @@ func TestClaudeProviderParseIncremental(t *testing.T) {
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "-Users-dev-code-demo", "inc.jsonl")
 	initial := testjsonl.JoinJSONL(
+		`{"type":"agent-setting","entrypoint":"sdk-cli"}`,
 		testjsonl.ClaudeUserJSON("hello world", tsEarly),
 		testjsonl.ClaudeAssistantJSON("hi there", tsEarlyS1),
 	)
@@ -803,11 +1008,13 @@ func TestClaudeProviderParseIncremental(t *testing.T) {
 	outcome, status, err := provider.ParseIncremental(
 		t.Context(),
 		IncrementalRequest{
-			Source:       source,
-			Fingerprint:  SourceFingerprint{Key: sourcePath, Size: currentInfo.Size()},
-			SessionID:    "inc",
-			Offset:       info.Size(),
-			StartOrdinal: 2,
+			Source:                 source,
+			Fingerprint:            SourceFingerprint{Key: sourcePath, Size: currentInfo.Size()},
+			SessionID:              "inc",
+			Offset:                 info.Size(),
+			StartOrdinal:           2,
+			StoredEntrypoint:       "sdk-cli",
+			StoredUserMessageCount: 1,
 		},
 	)
 	require.NoError(t, err)
@@ -821,6 +1028,41 @@ func TestClaudeProviderParseIncremental(t *testing.T) {
 	assert.Equal(t, 3, outcome.Messages[1].Ordinal)
 	assert.Equal(t, RoleAssistant, outcome.Messages[1].Role)
 	assert.Contains(t, outcome.Messages[1].Content, "got it")
+}
+
+func TestClaudeProviderFirstPromptReparseEligibleKinds(t *testing.T) {
+	for _, tc := range []struct {
+		kind string
+		want IncrementalStatus
+	}{
+		{"", IncrementalNeedsFullParse},
+		{SessionKindRoborev, IncrementalApplied},
+		{SessionKindNonInteractive, IncrementalApplied},
+	} {
+		t.Run("kind="+tc.kind, func(t *testing.T) {
+			root := t.TempDir()
+			path := filepath.Join(root, "project", "first.jsonl")
+			initial := `{"type":"agent-setting","entrypoint":"sdk-cli"}` + "\n"
+			prompt := `{"type":"user","uuid":"first","turnOrigin":"sdk","message":{"content":"Review the change."}}` + "\n"
+			writeSourceFile(t, path, initial+prompt)
+			provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}, Machine: "local"})
+			require.True(t, ok)
+			source, found, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: "first"})
+			require.NoError(t, err)
+			require.True(t, found)
+			outcome, status, err := provider.ParseIncremental(t.Context(), IncrementalRequest{
+				Source: source, Fingerprint: SourceFingerprint{Key: path, Size: int64(len(initial) + len(prompt))},
+				SessionID: "first", Offset: int64(len(initial)), StoredEntrypoint: "sdk-cli", StoredSessionKind: tc.kind,
+			})
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, status)
+			assert.Equal(t, tc.want == IncrementalNeedsFullParse, outcome.ForceReplace)
+			if tc.want == IncrementalApplied {
+				require.Len(t, outcome.Messages, 1)
+				assert.Equal(t, "Review the change.", outcome.Messages[0].Content)
+			}
+		})
+	}
 }
 
 func TestClaudeProviderParseIncrementalWebSearchResultNeedsFullParse(t *testing.T) {
@@ -880,6 +1122,77 @@ func TestClaudeProviderParseIncrementalWebSearchResultNeedsFullParse(t *testing.
 	assert.Equal(t, IncrementalNeedsFullParse, status)
 	assert.True(t, outcome.ForceReplace,
 		"the stored assistant row must be rewritten with the billed search")
+}
+
+// A tool result can split one response, so an appended search can belong to
+// a response whose earlier records and searches are already stored. Only a
+// full parse sees the response's whole search total.
+func TestClaudeProviderParseIncrementalSplitResponseSearchNeedsFullParse(t *testing.T) {
+	root := t.TempDir()
+	sourcePath := filepath.Join(
+		root, "-Users-dev-code-demo", "inc-split-search.jsonl")
+	initial := testjsonl.JoinJSONL(
+		`{"type":"user","timestamp":"2026-07-30T10:00:00Z",`+
+			`"uuid":"u1","message":{"content":"find something"}}`,
+		`{"type":"assistant","timestamp":"2026-07-30T10:00:01Z",`+
+			`"uuid":"a1","parentUuid":"u1","message":{"id":"msg_1",`+
+			`"model":"claude-sonnet-4-5","content":[{"type":"tool_use",`+
+			`"id":"toolu_s1","name":"WebSearch","input":{"query":"a"}}],`+
+			`"usage":{"input_tokens":10,"output_tokens":5,`+
+			`"server_tool_use":{"web_search_requests":0}}}}`,
+		`{"type":"user","timestamp":"2026-07-30T10:00:04Z",`+
+			`"uuid":"u2","parentUuid":"a1","message":{"content":[{"type":`+
+			`"tool_result","tool_use_id":"toolu_s1","content":"hits"}]},`+
+			`"toolUseResult":{"query":"a","searchCount":2}}`,
+	)
+	writeSourceFile(t, sourcePath, initial)
+
+	appended := testjsonl.JoinJSONL(
+		`{"type":"assistant","timestamp":"2026-07-30T10:00:05Z",`+
+			`"uuid":"a2","parentUuid":"u2","message":{"id":"msg_1",`+
+			`"model":"claude-sonnet-4-5","content":[{"type":"tool_use",`+
+			`"id":"toolu_s2","name":"WebSearch","input":{"query":"b"}}],`+
+			`"usage":{"input_tokens":10,"output_tokens":5,`+
+			`"server_tool_use":{"web_search_requests":0}}}}`,
+		`{"type":"user","timestamp":"2026-07-30T10:00:08Z",`+
+			`"uuid":"u3","parentUuid":"a2","message":{"content":[{"type":`+
+			`"tool_result","tool_use_id":"toolu_s2","content":"hits"}]},`+
+			`"toolUseResult":{"query":"b","searchCount":3}}`,
+	)
+	f, err := os.OpenFile(sourcePath, os.O_APPEND|os.O_WRONLY, 0o644)
+	require.NoError(t, err)
+	_, err = f.WriteString(appended)
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+
+	provider, ok := NewProvider(AgentClaude, ProviderConfig{
+		Roots:   []string{root},
+		Machine: "devbox",
+	})
+	require.True(t, ok)
+	source, ok, err := provider.FindSource(t.Context(), FindSourceRequest{
+		RawSessionID: "inc-split-search",
+	})
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	outcome, status, err := provider.ParseIncremental(
+		t.Context(),
+		IncrementalRequest{
+			Source: source,
+			Fingerprint: SourceFingerprint{
+				Key:  sourcePath,
+				Size: int64(len(initial) + len(appended)),
+			},
+			SessionID:     "inc-split-search",
+			Offset:        int64(len(initial)),
+			StartOrdinal:  3,
+			LastEntryUUID: "u2",
+		},
+	)
+	require.NoError(t, err)
+	assert.Equal(t, IncrementalNeedsFullParse, status)
+	assert.True(t, outcome.ForceReplace)
 }
 
 func TestClaudeProviderParseIncrementalPreservesLinkWithoutMessage(t *testing.T) {

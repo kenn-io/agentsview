@@ -3,10 +3,12 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"encoding/json/v2"
 	"fmt"
 	"log"
 
 	"go.kenn.io/agentsview/internal/storage"
+	"golang.org/x/mod/semver"
 )
 
 // vectorBaseDDL creates the backend-agnostic vector tables. Chunk tables
@@ -21,6 +23,7 @@ CREATE TABLE IF NOT EXISTS vector_generations (
     fingerprint TEXT NOT NULL UNIQUE,
     model       TEXT NOT NULL,
     dimension   INTEGER NOT NULL,
+    params      JSONB,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS vector_generation_machines (
@@ -87,11 +90,24 @@ SELECT EXISTS (
 	return hasHalfvec, version, nil
 }
 
+func vectorUnavailableReason(hasHalfvec bool, version string) string {
+	if version == "" {
+		return "pgvector extension unavailable"
+	}
+	if !hasHalfvec {
+		return fmt.Sprintf("pgvector %s lacks the halfvec type; upgrade to pgvector 0.8.0+", version)
+	}
+	if !semver.IsValid("v"+version) || semver.Compare("v"+version, "v0.8.0") < 0 {
+		return fmt.Sprintf("pgvector %s lacks iterative scan; upgrade to pgvector 0.8.0+", version)
+	}
+	return ""
+}
+
 // ensureVectorBaseSchemaPG best-effort-installs pgvector and creates the
 // base vector tables. A non-empty reason (with nil error) means vectors are
 // unavailable on this server: like createContentSearchIndexesPG it never
 // fails schema setup — CockroachDB, a missing package, a role without CREATE
-// privilege, or a pgvector too old for halfvec leave semantic search
+// privilege, or an unsupported pgvector version leave semantic search
 // unavailable with a one-line notice.
 func ensureVectorBaseSchemaPG(ctx context.Context, pg *sql.DB) (string, error) {
 	if _, err := pg.ExecContext(ctx,
@@ -109,7 +125,7 @@ func ensureVectorBaseSchemaPG(ctx context.Context, pg *sql.DB) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !hasHalfvec {
+	if vectorUnavailableReason(hasHalfvec, version) != "" {
 		// CREATE EXTENSION IF NOT EXISTS never upgrades an existing
 		// extension object, so a server whose pgvector package was upgraded
 		// in place can still run an old extension version. ALTER EXTENSION
@@ -121,10 +137,7 @@ func ensureVectorBaseSchemaPG(ctx context.Context, pg *sql.DB) (string, error) {
 			return "", err
 		}
 	}
-	if !hasHalfvec {
-		reason := fmt.Sprintf(
-			"pgvector %s lacks the halfvec type; upgrade the server to pgvector 0.7.0+",
-			version)
+	if reason := vectorUnavailableReason(hasHalfvec, version); reason != "" {
 		log.Printf("pg schema: %s; semantic search disabled", reason)
 		return reason, nil
 	}
@@ -150,7 +163,7 @@ func vectorChunkTable(genID int64) string {
 // halfvec_cosine_ops must be schema-qualified with it, or every schema
 // besides the one that happened to install the extension fails to resolve
 // them.
-func vectorExtensionSchema(ctx context.Context, pg *sql.DB) (string, error) {
+func vectorExtensionSchema(ctx context.Context, pg pgProjectIdentityExecer) (string, error) {
 	var extSchema string
 	if err := pg.QueryRowContext(ctx,
 		`SELECT n.nspname FROM pg_extension e
@@ -170,7 +183,7 @@ func vectorExtensionSchema(ctx context.Context, pg *sql.DB) (string, error) {
 // cosine index. halfvec stays under HNSW's dimension limits (covers
 // 2560-dim models plain vector cannot index) and halves storage.
 func ensureVectorChunkTable(
-	ctx context.Context, pg *sql.DB, genID int64, dimension int,
+	ctx context.Context, pg pgProjectIdentityExecer, genID int64, dimension int,
 ) error {
 	extSchema, err := vectorExtensionSchema(ctx, pg)
 	if err != nil {
@@ -194,10 +207,45 @@ CREATE TABLE IF NOT EXISTS %s (
 	return nil
 }
 
+// ensureVectorRecipeColumn adds vector_generations.params for writers whose
+// tables predate recipe publication. It runs only on the push path, never in
+// serve-side schema preparation.
+func ensureVectorRecipeColumn(ctx context.Context, pg *sql.DB) error {
+	existing, err := loadExistingColumns(ctx, pg, nil, "vector_generations")
+	if err != nil {
+		return fmt.Errorf("checking vector recipe column: %w", err)
+	}
+	if _, err := ensureColumns(ctx, pg, existing, []columnMigration{{
+		table: "vector_generations", column: "params", def: "params JSONB",
+	}}); err != nil {
+		return fmt.Errorf("adding vector recipe column: %w", err)
+	}
+	return nil
+}
+
+// publishVectorRecipe records params for fingerprint's generation when the
+// row has none. Stored params are never overwritten: a fingerprint names
+// one immutable recipe.
+func publishVectorRecipe(
+	ctx context.Context, pg pgProjectIdentityExecer, fingerprint string, params map[string]string,
+) error {
+	encoded, err := json.Marshal(params, json.Deterministic(true))
+	if err != nil {
+		return fmt.Errorf("encoding vector recipe: %w", err)
+	}
+	if _, err := pg.ExecContext(ctx, `
+UPDATE vector_generations SET params = $2::jsonb
+WHERE fingerprint = $1 AND params IS NULL`,
+		fingerprint, string(encoded)); err != nil {
+		return fmt.Errorf("publishing vector recipe: %w", err)
+	}
+	return nil
+}
+
 // ensureVectorGeneration registers fingerprint's generation, returning its
 // id. Machines with matching embedding configs share one generation.
 func ensureVectorGeneration(
-	ctx context.Context, pg *sql.DB, fingerprint, model string, dimension int,
+	ctx context.Context, pg pgProjectIdentityExecer, fingerprint, model string, dimension int,
 ) (int64, error) {
 	if _, err := pg.ExecContext(ctx, `
 INSERT INTO vector_generations (fingerprint, model, dimension)
@@ -221,7 +269,7 @@ VALUES ($1, $2, $3) ON CONFLICT (fingerprint) DO NOTHING`,
 // treated as a clean not-found, not an error, so pg serve degrades to a
 // plain "semantic search unavailable" notice instead of failing startup.
 func LookupVectorGeneration(
-	ctx context.Context, pg *sql.DB, fingerprint string,
+	ctx context.Context, pg pgProjectIdentityExecer, fingerprint string,
 ) (int64, int, bool, error) {
 	var id int64
 	var dim int
@@ -262,15 +310,18 @@ func VectorChunkTableExists(
 }
 
 // ListVectorGenerationInfo returns every registered generation's identity
-// ordered by id (oldest first), for the serve startup notice when no generation matches
-// the local config. A missing vector_generations table (SQLSTATE 42P01)
-// yields an empty slice, not an error, matching LookupVectorGeneration's
-// tolerance for a database without pgvector.
+// and published recipe ordered by id (oldest first), for recipe adoption and
+// the serve startup notice when no generation matches the local config. A
+// missing vector_generations table (SQLSTATE 42P01) yields an empty slice,
+// not an error, matching LookupVectorGeneration's tolerance for a database
+// without pgvector. Reading params through to_jsonb tolerates tables that
+// predate the params column, so read-only servers need no migration.
 func ListVectorGenerationInfo(
 	ctx context.Context, pg *sql.DB,
 ) ([]storage.VectorGenerationInfo, error) {
 	rows, err := pg.QueryContext(ctx,
-		`SELECT fingerprint, model, dimension FROM vector_generations ORDER BY id`)
+		`SELECT fingerprint, model, dimension, to_jsonb(g)->>'params'
+		 FROM vector_generations g ORDER BY id`)
 	if isUndefinedTable(err) {
 		return nil, nil
 	}
@@ -282,8 +333,15 @@ func ListVectorGenerationInfo(
 	var gens []storage.VectorGenerationInfo
 	for rows.Next() {
 		var g storage.VectorGenerationInfo
-		if err := rows.Scan(&g.Fingerprint, &g.Model, &g.Dimension); err != nil {
+		var params sql.NullString
+		if err := rows.Scan(&g.Fingerprint, &g.Model, &g.Dimension, &params); err != nil {
 			return nil, fmt.Errorf("scanning vector generation: %w", err)
+		}
+		// A recipe this build cannot decode is unsupported, not a read
+		// failure: the generation is listed without params.
+		if params.Valid &&
+			json.Unmarshal([]byte(params.String), &g.Params) != nil {
+			g.Params = nil
 		}
 		gens = append(gens, g)
 	}

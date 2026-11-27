@@ -20,10 +20,12 @@ import (
 var errUnwatchedPollStopped = errors.New("unwatched poll coordinator stopped")
 
 type unwatchedPollSyncer interface {
-	// ReconcileProviderRootsGrouped runs one bounded pass per provider group
-	// while sharing a single archive-sized epilogue across the batch; the
-	// coordinator issues exactly one grouped call per poll pass.
-	ReconcileProviderRootsGrouped(context.Context, []agentsync.ProviderRootsGroup) error
+	// PollProviderRootsGrouped runs one bounded pass per provider group,
+	// syncing only changed files for roots whose metadata it can compare and
+	// reconciling the rest with a single archive-sized epilogue. authoritative
+	// reconciles every root. The coordinator issues one call per poll pass,
+	// and a call with no groups releases retained metadata.
+	PollProviderRootsGrouped(context.Context, []agentsync.ProviderRootsGroup, bool) error
 }
 
 type unwatchedPollAdd struct {
@@ -39,8 +41,9 @@ type pollingScope struct {
 }
 
 type pollingObligation struct {
-	Key    string
-	Scopes []pollingScope
+	Key           string
+	Scopes        []pollingScope
+	ReleaseScopes []pollingScope
 	// Probe mirrors sync.PollingObligation.Probe: the physical watcher path
 	// whose availability gates this obligation's reconciliation scopes. When
 	// it is missing, the scopes are deferred rather than reconciled
@@ -48,7 +51,9 @@ type pollingObligation struct {
 	// vanish while its configured scope <root> still exists, and reconciling
 	// the scope then would tombstone every session under the missing
 	// subtree. Empty means the Scopes' roots themselves are probed.
-	Probe string
+	Probe          string
+	releasePending bool
+	releaseVersion uint64 // A completed pass must preserve newer polling ownership.
 }
 
 type sharedUnwatchedPollCoordinator struct {
@@ -72,23 +77,39 @@ type sharedUnwatchedPollCoordinator struct {
 	// coordinator loop; each entry keeps its probe so availability is
 	// evaluated per obligation at poll time.
 	pollObligations []pollingObligation
+	// gap, when set, is the owner's shortest allowed time between passes
+	// started by the ticker. It can exceed the tick, so background collection
+	// polls less often than the ticker fires. Guarded by pollMu.
+	gap func() time.Duration
 	// lastCompletion is the wall-clock time the most recent pass completed.
 	// Zero means no prior pass; a zero value skips the cooldown on the first wake.
 	lastCompletion time.Time
-	stop           chan struct{}
-	done           chan struct{}
-	stopOnce       sync.Once
+	// lastPassDuration is how long the most recent pass ran. The cooldown is
+	// at least this long, so polling occupies at most half of wall-clock time
+	// however slow a pass gets.
+	lastPassDuration time.Duration
+	// pollRetained reports that a pass may have left metadata snapshots in
+	// the engine. Only the poll worker reads or writes it.
+	pollRetained bool
+	stop         chan struct{}
+	done         chan struct{}
+	stopOnce     sync.Once
 }
 
 func newUnwatchedPollCoordinator(
 	ctx context.Context,
 	engine unwatchedPollSyncer,
 	idleTracker *server.IdleTracker,
+	gap func() time.Duration,
 ) *sharedUnwatchedPollCoordinator {
 	ticker := time.NewTicker(unwatchedPollInterval)
-	return newUnwatchedPollCoordinatorWithTicks(
+	coordinator := newUnwatchedPollCoordinatorWithTicks(
 		ctx, engine, ticker.C, ticker.Stop, idleTracker.Do, nil, time.Now, time.After,
 	)
+	coordinator.pollMu.Lock()
+	coordinator.gap = gap
+	coordinator.pollMu.Unlock()
+	return coordinator
 }
 
 func newUnwatchedPollCoordinatorWithTicks(
@@ -133,6 +154,13 @@ func (c *sharedUnwatchedPollCoordinator) AddObligation(
 }
 
 func (c *sharedUnwatchedPollCoordinator) RemoveObligation(key string) error {
+	if strings.HasPrefix(key, agentsync.FSNotifyFolderPollingPrefix) {
+		if err := c.updateRoots(pollingObligation{Key: key, releasePending: true}, false); err != nil {
+			return err
+		}
+		c.requestPoll()
+		return nil
+	}
 	return c.updateRoots(pollingObligation{Key: key}, true)
 }
 
@@ -141,14 +169,19 @@ func (c *sharedUnwatchedPollCoordinator) updateRoots(
 ) error {
 	request := unwatchedPollAdd{
 		obligation: pollingObligation{
-			Key:    obligation.Key,
-			Scopes: append([]pollingScope(nil), obligation.Scopes...),
-			Probe:  obligation.Probe,
+			Key:            obligation.Key,
+			Scopes:         append([]pollingScope(nil), obligation.Scopes...),
+			ReleaseScopes:  append([]pollingScope(nil), obligation.ReleaseScopes...),
+			Probe:          obligation.Probe,
+			releasePending: obligation.releasePending,
+			releaseVersion: obligation.releaseVersion,
 		},
 		remove: remove,
 		done:   make(chan struct{}),
 	}
 	select {
+	case <-c.workerCtx.Done():
+		return errUnwatchedPollStopped
 	case <-c.done:
 		return errUnwatchedPollStopped
 	case c.add <- request:
@@ -171,6 +204,7 @@ func (c *sharedUnwatchedPollCoordinator) run() {
 	go c.runPollWorker()
 	defer func() { <-c.pollDone }()
 	obligations := make(map[string]pollingObligation)
+	var releaseVersion uint64
 	for {
 		select {
 		case <-c.ctx.Done():
@@ -179,7 +213,19 @@ func (c *sharedUnwatchedPollCoordinator) run() {
 			return
 		case request := <-c.add:
 			if request.remove {
-				delete(obligations, request.obligation.Key)
+				if request.obligation.releaseVersion == 0 || obligations[request.obligation.Key].releaseVersion == request.obligation.releaseVersion {
+					delete(obligations, request.obligation.Key)
+				}
+			} else if request.obligation.releasePending {
+				if obligation, ok := obligations[request.obligation.Key]; ok {
+					releaseVersion++
+					obligation.releasePending = true
+					if len(obligation.ReleaseScopes) > 0 {
+						obligation.Scopes = obligation.ReleaseScopes
+					}
+					obligation.releaseVersion = releaseVersion
+					obligations[obligation.Key] = obligation
+				}
 			} else {
 				obligations[request.obligation.Key] = request.obligation
 			}
@@ -189,9 +235,23 @@ func (c *sharedUnwatchedPollCoordinator) run() {
 			}
 			close(request.done)
 		case <-c.ticks:
-			c.requestPoll()
+			if c.tickDue() {
+				c.requestPoll()
+			}
 		}
 	}
+}
+
+// tickDue reports whether a tick may start a pass under the owner's gap.
+func (c *sharedUnwatchedPollCoordinator) tickDue() bool {
+	c.pollMu.Lock()
+	gapFor, last := c.gap, c.lastCompletion
+	c.pollMu.Unlock()
+	if gapFor == nil {
+		return true
+	}
+	gap := gapFor()
+	return gap != collectionPaused && (last.IsZero() || c.now().Sub(last) >= gap)
 }
 
 func (c *sharedUnwatchedPollCoordinator) setPollObligations(
@@ -237,16 +297,19 @@ func (c *sharedUnwatchedPollCoordinator) runPollWorker() {
 			if c.workerCtx.Err() != nil {
 				return
 			}
-			// Cooldown gate: if the previous pass completed less than
-			// unwatchedPollInterval ago, wait out the remaining idle time.
-			// The gate is here (after consuming the wake) so every path into
-			// a pass crosses it. lastCompletion is zero on first construction,
+			// Cooldown gate: wait until the previous pass completed at least
+			// unwatchedPollInterval ago, or as long ago as that pass ran,
+			// whichever is longer. A pass that takes an hour therefore gets an
+			// hour's break rather than starting again two minutes later. The
+			// gate is here (after consuming the wake) so every path into a
+			// pass crosses it. lastCompletion is zero on first construction,
 			// which means no prior pass and therefore no cooldown on startup.
 			c.pollMu.Lock()
 			last := c.lastCompletion
+			cooldown := max(unwatchedPollInterval, c.lastPassDuration)
 			c.pollMu.Unlock()
 			if !last.IsZero() {
-				remaining := last.Add(unwatchedPollInterval).Sub(c.now())
+				remaining := last.Add(cooldown).Sub(c.now())
 				if remaining > 0 {
 					select {
 					case <-c.workerCtx.Done():
@@ -255,26 +318,44 @@ func (c *sharedUnwatchedPollCoordinator) runPollWorker() {
 					}
 				}
 			}
-			groups := availableUnwatchedPollScopes(c.currentPollObligations())
+			groups, pending := availableUnwatchedPollScopes(c.currentPollObligations())
 			totalRoots := countUniqueRoots(groups)
-			if totalRoots == 0 {
+			if totalRoots == 0 && len(pending) == 0 {
+				if c.pollRetained {
+					// No scope is polled now, so its metadata snapshots are idle.
+					c.pollRetained = false
+					c.doWork(func() { _ = c.engine.PollProviderRootsGrouped(c.workerCtx, nil, false) })
+				}
 				continue
 			}
-			log.Printf("polling %d unwatched root(s): %s", totalRoots, formatUnwatchedPollScopes(groups))
+			c.pollRetained = true
+			if totalRoots > 0 {
+				log.Printf("polling %d unwatched root(s): %s", totalRoots, formatUnwatchedPollScopes(groups))
+			}
 			startedAt := c.now()
 			c.doWork(func() {
 				if c.workerCtx.Err() != nil {
 					return
 				}
-				if err := pollUnwatchedScopesOnce(c.workerCtx, c.engine, groups); err != nil {
+				// A pending release needs a full reconciliation of its scopes.
+				if err := pollUnwatchedScopesOnce(c.workerCtx, c.engine, groups, len(pending) > 0); err != nil {
 					log.Printf("polling unwatched roots failed after %s: %v",
 						c.now().Sub(startedAt).Round(time.Millisecond), err)
+					return
+				}
+				for key, version := range pending {
+					if err := c.updateRoots(pollingObligation{Key: key, releaseVersion: version}, true); err != nil {
+						return
+					}
 				}
 			})
 			completedAt := c.now()
-			log.Printf("polled %d unwatched root(s) in %s", totalRoots, completedAt.Sub(startedAt).Round(time.Millisecond))
+			if totalRoots > 0 {
+				log.Printf("polled %d unwatched root(s) in %s", totalRoots, completedAt.Sub(startedAt).Round(time.Millisecond))
+			}
 			c.pollMu.Lock()
 			c.lastCompletion = completedAt
+			c.lastPassDuration = completedAt.Sub(startedAt)
 			c.pollMu.Unlock()
 		}
 	}
@@ -282,8 +363,7 @@ func (c *sharedUnwatchedPollCoordinator) runPollWorker() {
 
 // availableUnwatchedPollScopes selects the reconciliation scopes whose
 // obligations are currently pollable, grouped by agent. An obligation with a
-// probe path is gated on that physical path: while it is missing, its scopes
-// are deferred entirely rather than authoritatively reconciled.
+// missing probe defers its scopes until recovery queues their final pass.
 //
 // Blocking is conservative in both directions between the empty agent and named
 // agents. The empty agent means "every provider" for deferral (an unscoped
@@ -299,7 +379,7 @@ func (c *sharedUnwatchedPollCoordinator) runPollWorker() {
 // root is also deferred for that agent.
 func availableUnwatchedPollScopes(
 	obligations []pollingObligation,
-) map[parser.AgentType][]string {
+) (map[parser.AgentType][]string, map[string]uint64) {
 	// blocked[agent][cleanRoot] = true when agent's probe is missing.
 	blocked := make(map[parser.AgentType]map[string]struct{})
 	// candidates[agent][root] = true when the root exists and probe is present.
@@ -307,7 +387,7 @@ func availableUnwatchedPollScopes(
 
 	for _, obligation := range obligations {
 		probeMissing := false
-		if obligation.Probe != "" {
+		if obligation.Probe != "" && !obligation.releasePending {
 			if _, err := os.Stat(obligation.Probe); err != nil {
 				probeMissing = true
 			}
@@ -372,7 +452,25 @@ func availableUnwatchedPollScopes(
 			delete(result, agent)
 		}
 	}
-	return result
+	pending := make(map[string]uint64)
+	for _, obligation := range obligations {
+		if !obligation.releasePending {
+			continue
+		}
+		covered := true
+		for _, scope := range obligation.Scopes {
+			if scope.Root == "" || slices.Contains(result[scope.Agent], scope.Root) {
+				continue
+			}
+			if _, err := os.Stat(scope.Root); !errors.Is(err, os.ErrNotExist) {
+				covered = false
+			}
+		}
+		if covered {
+			pending[obligation.Key] = obligation.releaseVersion
+		}
+	}
+	return result, pending
 }
 
 // countUniqueRoots returns the number of unique root paths across all agent groups.
@@ -426,15 +524,16 @@ func unwatchedPollRoots(owned map[string]struct{}) []string {
 	return roots
 }
 
-// pollUnwatchedScopesOnce issues one grouped reconcile call covering every
-// agent group, in agent order. The engine attempts every group even when an
-// earlier one errors and shares one archive-sized epilogue (subagent linking,
-// skip-cache persistence) across the batch, so per-pass database work does not
-// multiply with the number of providers holding obligations.
+// pollUnwatchedScopesOnce issues one grouped poll call covering every agent
+// group, in agent order. The engine attempts every group even when an earlier
+// one errors and shares one archive-sized epilogue (subagent linking,
+// skip-cache persistence) across the reconciled groups, so per-pass database
+// work does not multiply with the number of providers holding obligations.
 func pollUnwatchedScopesOnce(
 	ctx context.Context,
 	engine unwatchedPollSyncer,
 	groups map[parser.AgentType][]string,
+	authoritative bool,
 ) error {
 	if len(groups) == 0 {
 		return nil
@@ -452,5 +551,5 @@ func pollUnwatchedScopesOnce(
 			Agent: agent, Roots: groups[agent],
 		})
 	}
-	return engine.ReconcileProviderRootsGrouped(ctx, grouped)
+	return engine.PollProviderRootsGrouped(ctx, grouped, authoritative)
 }

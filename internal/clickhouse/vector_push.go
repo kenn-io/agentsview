@@ -1,19 +1,32 @@
 package clickhouse
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"hash/fnv"
 	"log"
+	"maps"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
 
+	chdriver "github.com/ClickHouse/clickhouse-go/v2"
+
 	"go.kenn.io/agentsview/internal/storage"
+	"go.kenn.io/agentsview/internal/vector"
 )
 
-// vectorProgressStride bounds how many unchanged sessions the delta scan
-// examines between progress reports; pushed sessions always report.
+// vectorProgressStride bounds how many sessions the delta scan examines
+// between progress reports; every vector batch flush also reports.
 const vectorProgressStride = 2000
+
+// usageOnlyVectorsReason explains why a usage-only archive's push sends no
+// vectors.
+const usageOnlyVectorsReason = "usage-only archive keeps no vectors"
 
 // vectorCompleteMarker is the vector_push_state session_id (never a real
 // session id) recording this archive's clean generation-wide pass.
@@ -37,17 +50,20 @@ const vectorCompleteMarker = ""
 // pass over the generation (first push, tables recreated, or an earlier
 // pass interrupted or deferred sessions), so a partial generation is always
 // completed by the next push rather than only when its sessions change.
-// full re-sends every session's vectors, repairing state rows that wrongly
-// report a session current. failed names sessions whose session-phase push
-// failed this run; their vectors are deferred so vector rows never run
-// ahead of the session rows.
+// fullSince, when nonzero, marks a full push: every session's vectors are
+// re-sent, repairing state rows that wrongly report a session current, except
+// sessions whose state row this push already wrote (version fullSince or
+// later) with the current hash, so a resumed full push keeps its progress.
+// repair re-sends only the sessions it names. failed names sessions whose
+// session-phase push failed this run; their vectors are deferred so vector
+// rows never run ahead of the session rows.
 func (s *Sync) pushVectors(
-	ctx context.Context, full bool, scope []string,
+	ctx context.Context, fullSince uint64, repair []string, scope []string,
 	failed map[string]struct{}, onProgress func(storage.PushProgress),
 ) (storage.VectorPushResult, error) {
 	var res storage.VectorPushResult
 	if s.local.ArchiveContent().UsageOnly() {
-		res.Skipped, res.SkippedReason = true, "usage-only archive keeps no vectors"
+		res.Skipped, res.SkippedReason = true, usageOnlyVectorsReason
 		return res, s.clearUsageOnlyVectors(ctx)
 	}
 	if s.vectorSource == nil {
@@ -129,9 +145,27 @@ func (s *Sync) pushVectors(
 			VectorChunksPushed:  res.ChunksPushed,
 		})
 	}
+	batch := s.newVectorBatch(gen.Fingerprint)
+	flush := func() error {
+		if batch.empty() {
+			return nil
+		}
+		if err := s.flushVectorBatch(ctx, batch); err != nil {
+			return err
+		}
+		res.SessionsPushed += len(batch.sessions)
+		res.DocsPushed += batch.docs
+		res.ChunksPushed += len(batch.chunkRows)
+		batch.reset()
+		report()
+		return nil
+	}
 	var evict []string
 	for sessionID, agg := range local {
 		examined++
+		if examined%vectorProgressStride == 0 {
+			report()
+		}
 		prev, hasState := state[sessionID]
 		if !resident[sessionID] {
 			// The session phase did not push this session (out of the
@@ -142,29 +176,38 @@ func (s *Sync) pushVectors(
 			}
 			continue
 		}
-		if !full && hasState && prev == agg {
+		if hasState && prev.hash == agg && !slices.Contains(repair, sessionID) &&
+			(fullSince == 0 || prev.version >= fullSince) {
 			res.SessionsUnchanged++
 			continue
 		}
 		if _, isFailed := failed[sessionID]; isFailed {
-			res.SessionsDeferred++
+			res.DeferSession(sessionID)
 			continue
 		}
-		outcome, err := s.pushVectorSession(ctx, gen.Fingerprint, export, sessionID, agg)
+		docs, exportHash, err := export.SessionDocs(ctx, sessionID)
 		if err != nil {
-			return res, err
+			return res, fmt.Errorf("reading local docs for session %s: %w", sessionID, err)
 		}
-		if !outcome.pushed {
-			res.SessionsDeferred++
-			if examined%vectorProgressStride == 0 {
-				report()
-			}
+		// The export hash covers exactly the docs read above, in the same
+		// local snapshot. A mismatch with the delta-scan hash means the
+		// local index changed between the scan and this export (an
+		// embeddings rebuild refilling the generation) and the docs may be
+		// a partial view. Defer: the next push re-derives the delta from
+		// the settled index.
+		if exportHash != agg {
+			res.DeferSession(sessionID)
 			continue
 		}
-		res.SessionsPushed++
-		res.DocsPushed += outcome.docs
-		res.ChunksPushed += outcome.chunks
-		report()
+		batch.add(sessionID, agg, docs)
+		if batch.full() {
+			if err := flush(); err != nil {
+				return res, err
+			}
+		}
+	}
+	if err := flush(); err != nil {
+		return res, err
 	}
 	report()
 
@@ -173,17 +216,15 @@ func (s *Sync) pushVectors(
 			continue
 		}
 		if _, isFailed := failed[sessionID]; isFailed {
-			res.SessionsDeferred++
+			res.DeferSession(sessionID)
 			continue
 		}
 		evict = append(evict, sessionID)
 	}
-	for _, sessionID := range evict {
-		if err := s.evictVectorSession(ctx, gen.Fingerprint, sessionID); err != nil {
-			return res, err
-		}
-		res.SessionsEvicted++
+	if err := s.evictVectorSessions(ctx, gen.Fingerprint, evict); err != nil {
+		return res, err
 	}
+	res.SessionsEvicted += len(evict)
 	if scope == nil && res.SessionsDeferred == 0 {
 		if err := insertRows(ctx, s.conn, "vector_push_state", [][]any{{
 			s.archiveID, gen.Fingerprint, vectorCompleteMarker, "", newPushVersion(),
@@ -295,8 +336,12 @@ func (s *Sync) clearUsageOnlyVectors(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	byGeneration := map[string][]string{}
 	for _, o := range evict {
-		if err := s.evictVectorSession(ctx, o.fingerprint, o.sessionID); err != nil {
+		byGeneration[o.fingerprint] = append(byGeneration[o.fingerprint], o.sessionID)
+	}
+	for fingerprint, sessionIDs := range byGeneration {
+		if err := s.evictVectorSessions(ctx, fingerprint, sessionIDs); err != nil {
 			return err
 		}
 	}
@@ -355,16 +400,22 @@ func (s *Sync) archiveVectorSessions(ctx context.Context) ([]archiveVectorSessio
 	return out, rows.Err()
 }
 
+// vectorSessionState is one session's vector_push_state row.
+type vectorSessionState struct {
+	hash    string
+	version uint64
+}
+
 // readVectorPushState returns this archive's per-session aggregate hashes
-// for the generation, limited to scope when non-nil. The completion marker
-// row is not a session and is excluded.
+// and their push versions for the generation, limited to scope when non-nil.
+// The completion marker row is not a session and is excluded.
 func (s *Sync) readVectorPushState(
 	ctx context.Context, fingerprint string, scope []string,
-) (map[string]string, error) {
-	state := map[string]string{}
+) (map[string]vectorSessionState, error) {
+	state := map[string]vectorSessionState{}
 	read := func(where string, args []any) error {
 		rows, err := s.conn.QueryContext(ctx, `
-			SELECT session_id, doc_agg_hash FROM vector_push_state
+			SELECT session_id, doc_agg_hash, push_version FROM vector_push_state
 			WHERE source_archive_id = ? AND generation_fingerprint = ? AND session_id <> ?`+where,
 			append([]any{s.archiveID, fingerprint, vectorCompleteMarker}, args...)...)
 		if err != nil {
@@ -372,11 +423,12 @@ func (s *Sync) readVectorPushState(
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var id, hash string
-			if err := rows.Scan(&id, &hash); err != nil {
+			var id string
+			var st vectorSessionState
+			if err := rows.Scan(&id, &st.hash, &st.version); err != nil {
 				return fmt.Errorf("scanning clickhouse vector push state: %w", err)
 			}
-			state[id] = hash
+			state[id] = st
 		}
 		return rows.Err()
 	}
@@ -394,179 +446,536 @@ func (s *Sync) readVectorPushState(
 
 // archiveResidentSessionIDs reports which of ids have a session row this
 // archive pushed to the mirror.
+//
+// The filter cannot use the sessions sorting key, and a batch of ids in map
+// order spreads over nearly every granule, so each batched read scans almost
+// the whole table. When ids need more than one batch, as on a
+// generation-wide pass, one read of the archive's ids costs about as much as
+// a single batch.
 func (s *Sync) archiveResidentSessionIDs(ctx context.Context, ids []string) (map[string]bool, error) {
+	ids = uniqueIDs(ids)
 	resident := make(map[string]bool, len(ids))
-	for batch := range idBatches(uniqueIDs(ids)) {
-		placeholders, args := inArgs(batch)
-		if err := func() error {
-			rows, err := s.conn.QueryContext(ctx,
-				"SELECT id FROM sessions WHERE source_archive_id = ? AND id IN ("+placeholders+")",
-				append([]any{s.archiveID}, args...)...)
-			if err != nil {
-				return fmt.Errorf("reading clickhouse vector resident sessions: %w", err)
-			}
-			defer rows.Close()
-			for rows.Next() {
-				var id string
-				if err := rows.Scan(&id); err != nil {
-					return fmt.Errorf("scanning clickhouse vector resident session: %w", err)
-				}
-				resident[id] = true
-			}
-			return rows.Err()
-		}(); err != nil {
-			return nil, err
+	if len(ids) == 0 {
+		return resident, nil
+	}
+	query, args := "SELECT id FROM sessions WHERE source_archive_id = ?", []any{s.archiveID}
+	if len(ids) <= idBatchSize {
+		placeholders, idArgs := inArgs(ids)
+		query += " AND id IN (" + placeholders + ")"
+		args = append(args, idArgs...)
+	}
+	wanted := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		wanted[id] = true
+	}
+	rows, err := s.conn.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("reading clickhouse vector resident sessions: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scanning clickhouse vector resident session: %w", err)
 		}
+		if wanted[id] {
+			resident[id] = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("reading clickhouse vector resident sessions: %w", err)
 	}
 	return resident, nil
 }
 
-type vectorSessionOutcome struct {
-	pushed bool
-	docs   int
-	chunks int
+// vectorBatchSessions bounds the sessions one vector flush covers. Their ids
+// appear in the flush's IN lists, so the bound keeps those statements under
+// max_query_size.
+const vectorBatchSessions = idBatchSize
+
+// vectorBatchBytes bounds the estimated document text and embedding payload
+// one flush holds in memory. A single session larger than the bound flushes
+// alone.
+const vectorBatchBytes = 32 << 20
+
+// vectorBatch accumulates the rows of several sessions so one flush writes
+// them with a fixed number of statements.
+type vectorBatch struct {
+	fingerprint string
+	maxSessions int
+	sessions    []string
+	stateHashes []string
+	docRows     [][]any
+	chunkRows   [][]any
+	// keys holds the key of every document and chunk row, for the flush's
+	// DELETEs to spare.
+	keys  []vectorFlushKey
+	docs  int
+	bytes int
 }
 
-// pushVectorSession rewrites one session's documents, chunks, and push state
-// for the generation under one push version. Rows are inserted first, then
-// older versions of the session's rows are deleted, then the state row lands,
-// so an interrupted push leaves the state row behind and the next push
-// repeats the session instead of trusting a half-written one.
-func (s *Sync) pushVectorSession(
-	ctx context.Context, fingerprint string, export storage.VectorExport,
-	sessionID, aggHash string,
-) (vectorSessionOutcome, error) {
-	docs, exportHash, err := export.SessionDocs(ctx, sessionID)
-	if err != nil {
-		return vectorSessionOutcome{}, fmt.Errorf(
-			"reading local docs for session %s: %w", sessionID, err)
+// vectorFlushKey is the key of one row a flush writes: a document's when
+// chunk is -1, else one of its chunks'. Sorted by (docKey, chunk), a
+// document's key comes just before its chunks' keys.
+type vectorFlushKey struct {
+	docKey    string
+	chunk     int
+	sessionID string
+}
+
+func compareVectorFlushKeys(a, b vectorFlushKey) int {
+	return cmp.Or(strings.Compare(a.docKey, b.docKey), cmp.Compare(a.chunk, b.chunk))
+}
+
+// literal returns k as an element of the flush's vector_flushed_docs or
+// vector_flushed_chunks parameter.
+func (k vectorFlushKey) literal() string {
+	if k.chunk < 0 {
+		return "(" + chStringLiteral(k.sessionID) + "," + chStringLiteral(k.docKey) + ")"
 	}
-	// The export hash covers exactly the docs read above, in the same local
-	// snapshot. A mismatch with the delta-scan hash means the local index
-	// changed between the scan and this export (an embeddings rebuild
-	// refilling the generation) and the docs may be a partial view. Defer:
-	// the next push re-derives the delta from the settled index.
-	if exportHash != aggHash {
-		return vectorSessionOutcome{}, nil
+	return "(" + chStringLiteral(k.docKey) + "," + strconv.Itoa(k.chunk) + ")"
+}
+
+func (s *Sync) newVectorBatch(fingerprint string) *vectorBatch {
+	maxSessions := vectorBatchSessions
+	if s.vectorBatchSessions > 0 {
+		maxSessions = s.vectorBatchSessions
 	}
-	version := newPushVersion()
-	docRows := make([][]any, 0, len(docs))
-	var chunkRows [][]any
+	return &vectorBatch{fingerprint: fingerprint, maxSessions: maxSessions}
+}
+
+// add queues one session's documents and chunks. Rows carry no push version
+// yet: the flush stamps one version on the whole batch.
+func (b *vectorBatch) add(sessionID, aggHash string, docs []storage.VectorPushDoc) {
+	b.sessions = append(b.sessions, sessionID)
+	b.stateHashes = append(b.stateHashes, aggHash)
+	b.docs += len(docs)
 	for _, doc := range docs {
 		offsets := doc.OffsetsJSON
 		if offsets == "" {
 			offsets = "[]"
 		}
-		docRows = append(docRows, []any{
+		b.docRows = append(b.docRows, []any{
 			doc.DocKey, doc.SessionID, doc.SourceUUID,
 			int64(doc.Ordinal), int64(doc.OrdinalEnd), doc.Subordinate,
-			offsets, doc.Content, doc.ContentHash, version,
+			offsets, doc.Content, doc.ContentHash, nil,
 		})
+		b.keys = append(b.keys, vectorFlushKey{docKey: doc.DocKey, chunk: -1, sessionID: doc.SessionID})
+		b.bytes += len(doc.DocKey) + len(doc.SessionID) + len(doc.SourceUUID) +
+			len(offsets) + len(doc.Content) + len(doc.ContentHash)
 		for _, chunk := range doc.Chunks {
-			chunkRows = append(chunkRows, []any{
-				fingerprint, doc.DocKey, int64(chunk.ChunkIndex), sessionID,
-				chunk.Embedding, version,
+			b.chunkRows = append(b.chunkRows, []any{
+				b.fingerprint, doc.DocKey, int64(chunk.ChunkIndex), sessionID,
+				chunk.Embedding, nil,
 			})
+			b.keys = append(b.keys, vectorFlushKey{docKey: doc.DocKey, chunk: chunk.ChunkIndex})
+			b.bytes += len(doc.DocKey) + len(sessionID) + 4*len(chunk.Embedding)
 		}
 	}
-	if err := insertRows(ctx, s.conn, "vector_documents", docRows); err != nil {
-		return vectorSessionOutcome{}, err
-	}
-	if err := insertRows(ctx, s.conn, "vector_chunks", chunkRows); err != nil {
-		return vectorSessionOutcome{}, err
-	}
-	// Older versions of this session's rows are now superseded: chunks for
-	// this generation, and every generation's chunks for documents that
-	// vanished locally (a document is shared across generations, so a
-	// vanished doc's rows are stale everywhere).
-	if _, err := s.conn.ExecContext(ctx, `
-		DELETE FROM vector_chunks
-		WHERE session_id = ? AND generation_fingerprint = ? AND push_version < ?`,
-		sessionID, fingerprint, version); err != nil {
-		return vectorSessionOutcome{}, fmt.Errorf("deleting older clickhouse vector chunks for %s: %w", sessionID, err)
-	}
-	if _, err := s.conn.ExecContext(ctx, `
-		DELETE FROM vector_chunks
-		WHERE session_id = ? AND doc_key NOT IN (
-			SELECT doc_key FROM vector_documents WHERE session_id = ? AND push_version >= ?)`,
-		sessionID, sessionID, version); err != nil {
-		return vectorSessionOutcome{}, fmt.Errorf("deleting clickhouse vector chunks of vanished docs for %s: %w", sessionID, err)
-	}
-	if _, err := s.conn.ExecContext(ctx, `
-		DELETE FROM vector_documents WHERE session_id = ? AND push_version < ?`,
-		sessionID, version); err != nil {
-		return vectorSessionOutcome{}, fmt.Errorf("deleting older clickhouse vector documents for %s: %w", sessionID, err)
-	}
-	if err := insertRows(ctx, s.conn, "vector_push_state", [][]any{{
-		s.archiveID, fingerprint, sessionID, aggHash, version,
-	}}); err != nil {
-		return vectorSessionOutcome{}, err
-	}
-	return vectorSessionOutcome{pushed: true, docs: len(docs), chunks: len(chunkRows)}, nil
 }
 
-// evictVectorSession drops this archive's push state for one session and
-// generation. The session's chunks, and its document rows once no
-// generation references them, go only when no other archive still records
-// the session for this generation: after an ownership handoff the new owner's
-// rows must survive the former owner's reconciliation. The state row goes
-// last so a failure midway leaves the session discoverable for the next
-// push to finish.
-func (s *Sync) evictVectorSession(ctx context.Context, fingerprint, sessionID string) error {
-	otherOwners, newest, err := s.vectorEvictionBound(ctx, fingerprint, sessionID)
+func (b *vectorBatch) empty() bool { return len(b.sessions) == 0 }
+
+func (b *vectorBatch) full() bool {
+	return len(b.sessions) >= b.maxSessions || b.bytes >= vectorBatchBytes
+}
+
+func (b *vectorBatch) reset() {
+	b.sessions, b.stateHashes = b.sessions[:0], b.stateHashes[:0]
+	b.docRows, b.chunkRows = nil, nil
+	b.keys = nil
+	b.docs, b.bytes = 0, 0
+}
+
+// flushVectorBatch rewrites the batch's documents, chunks, and push state for
+// the generation under one push version. Rows are inserted first, then the
+// batch sessions' rows the new rows do not replace are deleted, then the
+// state rows land, so an interrupted flush leaves every batch session's state
+// row behind and the next push repeats those sessions instead of trusting
+// half-written ones.
+func (s *Sync) flushVectorBatch(ctx context.Context, b *vectorBatch) error {
+	version := newPushVersion()
+	for _, row := range b.docRows {
+		row[len(row)-1] = version
+	}
+	for _, row := range b.chunkRows {
+		row[len(row)-1] = version
+	}
+	if err := insertRows(ctx, s.conn, "vector_documents", b.docRows); err != nil {
+		return err
+	}
+	if err := insertRows(ctx, s.conn, "vector_chunks", b.chunkRows); err != nil {
+		return err
+	}
+	// Older rows these sessions no longer hold are now stale: this
+	// generation's chunks whose key the flush did not rewrite, every
+	// generation's chunks for documents that vanished locally (a document is
+	// shared across generations, so a vanished doc's rows are stale
+	// everywhere), and documents whose key the flush did not rewrite. Rows
+	// the flush rewrote under the same key are left to ReplacingMergeTree,
+	// which keeps the newest version on merge and on every final=1 read.
+	// Deleting them too would write a patch row per rewritten row, and every
+	// later read of the table applies those patches until merges fold them
+	// in. The flush's keys travel as query parameters, so each DELETE reads
+	// its own table once. The vanished-doc check pairs doc_key with
+	// session_id, so a doc that moved to another session still counts as
+	// vanished from its old one. Rows at or above this version belong to
+	// this flush or to a later push and are never deleted. The doc_key
+	// condition holds for every row of the batch sessions and lets the primary
+	// key skip other sessions' key ranges when the batch is small. A batch
+	// with more keys than one statement carries splits its keys into ranges
+	// with a pair of DELETEs each (vectorFlushRanges).
+	limit, err := s.vectorFlushKeysLimit()
 	if err != nil {
 		return err
 	}
-	if !otherOwners {
-		if err := s.deleteVectorChunksThrough(ctx, fingerprint, sessionID, newest); err != nil {
-			return err
+	keys, params := withVectorFlushParams(b, version)
+	slices.SortFunc(b.keys, compareVectorFlushKeys)
+	for _, r := range vectorFlushRanges(b.keys, limit) {
+		docRange, chunkRange, paramCtx := r.withParams(ctx, params)
+		if _, err := s.conn.ExecContext(paramCtx, `
+			DELETE FROM vector_chunks
+			WHERE session_id IN {vector_flush_sessions:Array(String)} AND `+keys+` AND `+chunkRange+`
+			  AND push_version < {vector_flush_version:UInt64} AND (
+				(session_id, doc_key) NOT IN (`+vectorFlushedDocsSQL+`)
+				OR (generation_fingerprint = {vector_flush_fingerprint:String}
+				    AND (doc_key, chunk_index) NOT IN (`+vectorFlushedChunksSQL+`)))`); err != nil {
+			return fmt.Errorf("deleting stale clickhouse vector chunks for %d session(s): %w", len(b.sessions), err)
 		}
-		if _, err := s.conn.ExecContext(ctx, `
+		if _, err := s.conn.ExecContext(paramCtx, `
 			DELETE FROM vector_documents
-			WHERE session_id = ? AND session_id NOT IN (
-				SELECT session_id FROM vector_chunks WHERE session_id = ?)`,
-			sessionID, sessionID); err != nil {
-			return fmt.Errorf("evicting clickhouse vector documents for %s: %w", sessionID, err)
+			WHERE session_id IN {vector_flush_sessions:Array(String)} AND `+keys+` AND `+docRange+`
+			  AND push_version < {vector_flush_version:UInt64}
+			  AND doc_key NOT IN (SELECT tupleElement(k, 2) FROM (SELECT arrayJoin(
+				{vector_flushed_docs:Array(Tuple(String, String))}) AS k))`); err != nil {
+			return fmt.Errorf("deleting stale clickhouse vector documents for %d session(s): %w", len(b.sessions), err)
 		}
 	}
-	if _, err := s.conn.ExecContext(ctx, `
-		DELETE FROM vector_push_state
-		WHERE source_archive_id = ? AND generation_fingerprint = ? AND session_id = ?`,
-		s.archiveID, fingerprint, sessionID); err != nil {
-		return fmt.Errorf("evicting clickhouse vector push state for %s: %w", sessionID, err)
+	if s.hooks != nil && s.hooks.beforeVectorState != nil {
+		if err := s.hooks.beforeVectorState(b.sessions); err != nil {
+			return err
+		}
+	}
+	stateRows := make([][]any, len(b.sessions))
+	for i, sessionID := range b.sessions {
+		stateRows[i] = []any{s.archiveID, b.fingerprint, sessionID, b.stateHashes[i], version}
+	}
+	return insertRows(ctx, s.conn, "vector_push_state", stateRows)
+}
+
+// vectorFlushedDocsSQL and vectorFlushedChunksSQL select the (session_id,
+// doc_key) and (doc_key, chunk_index) keys a flush rewrote, from the query
+// parameters vectorFlushRange.withParams attaches.
+const (
+	vectorFlushedDocsSQL   = "SELECT untuple(arrayJoin({vector_flushed_docs:Array(Tuple(String, String))}))"
+	vectorFlushedChunksSQL = "SELECT untuple(arrayJoin({vector_flushed_chunks:Array(Tuple(String, Int64))}))"
+)
+
+// withVectorFlushParams returns the doc_key condition and the query parameters
+// every flush DELETE reads: the condition's values and the flush's sessions,
+// generation, and version. The rewritten keys come per range from
+// vectorFlushRange.withParams. Under the default lightweight_delete_mode a
+// DELETE runs as a mutation, which cannot see the query's external tables;
+// ClickHouse substitutes parameters before it runs or stores a statement, so a
+// mutation sees them. A parameter is not query text, so its size does not count
+// against max_query_size. The driver skips positional binding when a statement
+// has parameters, so every value the flush DELETEs use travels here.
+func withVectorFlushParams(b *vectorBatch, version uint64) (string, chdriver.Parameters) {
+	keys, params := vectorKeyCondition(b.sessions)
+	params["vector_flush_sessions"] = chStringArrayLiteral(b.sessions)
+	params["vector_flush_fingerprint"] = chParamString(b.fingerprint)
+	params["vector_flush_version"] = strconv.FormatUint(version, 10)
+	return keys, params
+}
+
+// vectorFlushKeysBytes bounds the URL-encoded size of each rewritten-key
+// parameter of one flush DELETE over HTTP. The driver sends parameters in the
+// request URL, and the server rejects a field over http_max_field_value_size
+// (128 KiB by default, counted before decoding) and a URL over
+// http_max_uri_size (1 MiB). Two parameters at this bound leave room for the
+// session list and the doc_key condition's prefixes.
+const vectorFlushKeysBytes = 96 << 10
+
+// vectorFlushKeysLimit returns the bound vectorFlushRanges splits a flush's
+// keys by, or 0 for none. The native protocol carries parameters in a packet
+// with no such limit, and every extra range costs a pair of DELETEs: a
+// 500-session flush under lightweight_update took five times as long split.
+func (s *Sync) vectorFlushKeysLimit() (int, error) {
+	if s.vectorFlushKeysBytes > 0 {
+		return s.vectorFlushKeysBytes, nil
+	}
+	opt, err := parseDSN(s.target.URL)
+	if err != nil {
+		return 0, fmt.Errorf("parsing clickhouse url: %w", err)
+	}
+	if opt.Protocol == chdriver.HTTP {
+		return vectorFlushKeysBytes, nil
+	}
+	return 0, nil
+}
+
+// vectorFlushRange is one span of a flush's sorted keys, from lo up to but not
+// including hi. A nil bound leaves that side open, so the ranges of one flush
+// cover every key. docs holds the parameter elements of the documents a chunk
+// in the span can belong to, and chunks those of the span's chunks.
+type vectorFlushRange struct {
+	lo, hi *vectorFlushKey
+	docs   []string
+	chunks []string
+}
+
+// vectorFlushRanges splits keys, sorted by compareVectorFlushKeys, into ranges
+// whose parameters each stay under limit bytes, or returns one unbounded range
+// when limit is 0. One unbounded range's DELETEs are those of an unsplit flush.
+// A range may start inside a document's chunks, so it also lists that
+// document: the chunk DELETE spares a chunk only while its document is listed.
+func vectorFlushRanges(keys []vectorFlushKey, limit int) []vectorFlushRange {
+	var ranges []vectorFlushRange
+	var cur vectorFlushRange
+	var docBytes, chunkBytes, added int
+	var doc vectorFlushKey
+	for i, k := range keys {
+		lit := k.literal()
+		if k.chunk < 0 {
+			doc = k
+		}
+		size, over := 0, false
+		if limit > 0 {
+			// The driver's url.Values.Encode escapes with QueryEscape; a
+			// comma joins elements and encodes to 3 bytes.
+			size = len(url.QueryEscape(lit)) + 3
+			over = docBytes+size > limit
+			if k.chunk >= 0 {
+				over = chunkBytes+size > limit
+			}
+		}
+		if over && added > 0 {
+			cur.hi = &keys[i]
+			ranges = append(ranges, cur)
+			cur = vectorFlushRange{lo: &keys[i]}
+			docBytes, chunkBytes, added = 0, 0, 0
+			if k.chunk >= 0 {
+				docLit := doc.literal()
+				cur.docs = append(cur.docs, docLit)
+				docBytes = len(url.QueryEscape(docLit)) + 3
+			}
+		}
+		if k.chunk < 0 {
+			cur.docs = append(cur.docs, lit)
+			docBytes += size
+		} else {
+			cur.chunks = append(cur.chunks, lit)
+			chunkBytes += size
+		}
+		added++
+	}
+	return append(ranges, cur)
+}
+
+// withParams adds the range's keys and bounds to the flush's shared params and
+// returns the range's conditions on document and chunk rows with the context.
+// A document row belongs to the range when its key, sorted as
+// compareVectorFlushKeys sorts (doc_key, -1), falls in it; a chunk row when
+// (doc_key, chunk_index) does.
+func (r vectorFlushRange) withParams(
+	ctx context.Context, shared chdriver.Parameters,
+) (docRange, chunkRange string, _ context.Context) {
+	params := maps.Clone(shared)
+	params["vector_flushed_docs"] = "[" + strings.Join(r.docs, ",") + "]"
+	params["vector_flushed_chunks"] = "[" + strings.Join(r.chunks, ",") + "]"
+	docTerms, chunkTerms := []string{"true"}, []string{"true"}
+	if r.lo != nil {
+		params["vector_flush_lo_key"] = chParamString(r.lo.docKey)
+		if r.lo.chunk < 0 {
+			docTerms = append(docTerms, "doc_key >= {vector_flush_lo_key:String}")
+			chunkTerms = append(chunkTerms, "doc_key >= {vector_flush_lo_key:String}")
+		} else {
+			params["vector_flush_lo_chunk"] = strconv.Itoa(r.lo.chunk)
+			docTerms = append(docTerms, "doc_key > {vector_flush_lo_key:String}")
+			chunkTerms = append(chunkTerms, "(doc_key > {vector_flush_lo_key:String}"+
+				" OR (doc_key = {vector_flush_lo_key:String} AND chunk_index >= {vector_flush_lo_chunk:Int64}))")
+		}
+	}
+	if r.hi != nil {
+		params["vector_flush_hi_key"] = chParamString(r.hi.docKey)
+		if r.hi.chunk < 0 {
+			docTerms = append(docTerms, "doc_key < {vector_flush_hi_key:String}")
+			chunkTerms = append(chunkTerms, "doc_key < {vector_flush_hi_key:String}")
+		} else {
+			params["vector_flush_hi_chunk"] = strconv.Itoa(r.hi.chunk)
+			docTerms = append(docTerms, "doc_key <= {vector_flush_hi_key:String}")
+			chunkTerms = append(chunkTerms, "(doc_key < {vector_flush_hi_key:String}"+
+				" OR (doc_key = {vector_flush_hi_key:String} AND chunk_index < {vector_flush_hi_chunk:Int64}))")
+		}
+	}
+	return strings.Join(docTerms, " AND "), strings.Join(chunkTerms, " AND "),
+		chdriver.Context(ctx, chdriver.WithParameters(params))
+}
+
+// vectorKeyConditionSessions is the largest batch vectorKeyCondition narrows.
+// The server evaluates the condition's terms for every row it reads, and a
+// mutation for every row of a part it rewrites, while more scattered sessions
+// leave fewer ranges to skip. BenchmarkVectorPush on a 31,656-session mirror
+// shows a 100-session eviction using half the CPU under lightweight_update and
+// about 1.5 CPU-seconds more under the default lightweight_delete_mode. At 500
+// sessions an eviction gains nothing under lightweight_update and uses 9 times
+// the CPU under the default.
+const vectorKeyConditionSessions = 100
+
+// vectorKeyCondition returns a condition on doc_key that every document and
+// chunk key of sessions satisfies, and the query parameters it reads. Neither
+// vector table sorts by session_id, so a statement filtering on session_id
+// alone reads the whole table; ANDed with that filter, this condition lets the
+// primary key skip the key ranges other sessions hold. Callers keep their
+// session_id filter. A batch over vectorKeyConditionSessions gets a condition
+// that is always true.
+//
+// The primary key uses a startsWith only when its prefix is constant, so each
+// prefix is its own String parameter, which also keeps the prefixes out of the
+// statement text. Over HTTP each parameter is a URL field, and the server
+// rejects a request with more than http_max_fields (1000) by default.
+func vectorKeyCondition(sessions []string) (string, chdriver.Parameters) {
+	params := chdriver.Parameters{}
+	if len(sessions) > vectorKeyConditionSessions {
+		return "true", params
+	}
+	terms := make([]string, 0, 4*len(sessions))
+	for _, id := range sessions {
+		for _, prefix := range vector.DocKeySessionPrefixes(id) {
+			name := "k" + strconv.Itoa(len(terms))
+			terms = append(terms, "startsWith(doc_key,{"+name+":String})")
+			params[name] = chParamString(prefix)
+		}
+	}
+	return "(" + strings.Join(terms, " OR ") + ")", params
+}
+
+// chParamString encodes v as the value of a String query parameter. The
+// server reads a parameter value in its escaped text format, so a backslash,
+// tab, or newline in v would otherwise decode to something else.
+func chParamString(v string) string {
+	return chParamStringEscaper.Replace(v)
+}
+
+var chParamStringEscaper = strings.NewReplacer(`\`, `\\`, "\t", `\t`, "\n", `\n`, "\r", `\r`)
+
+// evictVectorSessions drops this archive's push state for sessionIDs in one
+// generation, a batch of up to idBatchSize sessions per statement. A
+// session's chunks, and its document rows once no generation references
+// them, go only when no other archive still records the session for this
+// generation: after an ownership handoff the new owner's rows must survive
+// the former owner's reconciliation. Each vector-table statement reads the
+// doc_key ranges of a small batch's sessions (vectorKeyCondition) and the whole
+// table for a larger batch, so batching keeps the statement count proportional
+// to batches instead of sessions. State
+// rows go last so a failure midway leaves the batch discoverable for the
+// next push to finish.
+func (s *Sync) evictVectorSessions(ctx context.Context, fingerprint string, sessionIDs []string) error {
+	for batch := range idBatches(uniqueIDs(sessionIDs)) {
+		bounds, err := s.vectorEvictionBounds(ctx, fingerprint, batch)
+		if err != nil {
+			return err
+		}
+		if err := s.deleteVectorChunksThrough(ctx, fingerprint, bounds); err != nil {
+			return err
+		}
+		if len(bounds) > 0 {
+			ids := slices.Collect(maps.Keys(bounds))
+			keys, params := vectorKeyCondition(ids)
+			params["vector_evict_sessions"] = chStringArrayLiteral(ids)
+			if _, err := s.conn.ExecContext(chdriver.Context(ctx, chdriver.WithParameters(params)), `
+				DELETE FROM vector_documents
+				WHERE session_id IN {vector_evict_sessions:Array(String)} AND `+keys+`
+				  AND session_id NOT IN (
+					SELECT session_id FROM vector_chunks
+					WHERE session_id IN {vector_evict_sessions:Array(String)} AND `+keys+`)`); err != nil {
+				return fmt.Errorf("evicting clickhouse vector documents for %d session(s): %w", len(ids), err)
+			}
+		}
+		placeholders, ids := inArgs(batch)
+		if _, err := s.conn.ExecContext(ctx, `
+			DELETE FROM vector_push_state
+			WHERE source_archive_id = ? AND generation_fingerprint = ? AND session_id IN (`+placeholders+`)`,
+			slices.Concat([]any{s.archiveID, fingerprint}, ids)...); err != nil {
+			return fmt.Errorf("evicting clickhouse vector push state for %d session(s): %w", len(ids), err)
+		}
 	}
 	return nil
 }
 
-// vectorEvictionBound reads whether another archive owns the pair and the
-// newest chunk version it holds. Another archive owns the pair through its
-// state row or through the session now being mirrored under it (a push
-// mirrors sessions before chunks, and chunks before its state row). The
-// caller deletes only through the version seen here so later inserts
-// survive.
-func (s *Sync) vectorEvictionBound(ctx context.Context, fingerprint, sessionID string) (otherOwners bool, newest uint64, err error) {
-	var owners uint64
-	if err := s.conn.QueryRowContext(ctx, `
-		SELECT
-			(SELECT count() FROM vector_push_state
-			  WHERE generation_fingerprint = ? AND session_id = ? AND source_archive_id <> ?)
-			+ (SELECT count() FROM sessions WHERE id = ? AND source_archive_id <> ?),
-			(SELECT coalesce(max(push_version), 0) FROM vector_chunks
-			  WHERE session_id = ? AND generation_fingerprint = ?)`,
-		fingerprint, sessionID, s.archiveID, sessionID, s.archiveID, sessionID, fingerprint,
-	).Scan(&owners, &newest); err != nil {
-		return false, 0, fmt.Errorf("reading clickhouse vector owners for %s: %w", sessionID, err)
+// vectorEvictionBounds returns, for each session in batch that no other
+// archive owns, the newest chunk version it holds in the generation (0 when
+// it holds none). Another archive owns a session through its state row or
+// through the session now being mirrored under it (a push mirrors sessions
+// before chunks, and chunks before its state row). Owners and versions come
+// from one statement, and the caller deletes only through the version seen
+// here so later inserts survive.
+func (s *Sync) vectorEvictionBounds(
+	ctx context.Context, fingerprint string, batch []string,
+) (map[string]uint64, error) {
+	keys, params := vectorKeyCondition(batch)
+	params["vector_evict_sessions"] = chStringArrayLiteral(batch)
+	params["vector_evict_fingerprint"] = chParamString(fingerprint)
+	params["vector_evict_archive"] = chParamString(s.archiveID)
+	rows, err := s.conn.QueryContext(chdriver.Context(ctx, chdriver.WithParameters(params)), `
+		SELECT b.id, coalesce(max(c.push_version), 0)
+		FROM (SELECT arrayJoin({vector_evict_sessions:Array(String)}) AS id) AS b
+		LEFT JOIN (
+			SELECT session_id, push_version FROM vector_chunks
+			WHERE generation_fingerprint = {vector_evict_fingerprint:String}
+			  AND session_id IN {vector_evict_sessions:Array(String)} AND `+keys+`
+		) AS c ON c.session_id = b.id
+		WHERE b.id NOT IN (
+			SELECT session_id FROM vector_push_state
+			WHERE generation_fingerprint = {vector_evict_fingerprint:String}
+			  AND source_archive_id <> {vector_evict_archive:String}
+			  AND session_id IN {vector_evict_sessions:Array(String)})
+		  AND b.id NOT IN (
+			SELECT id FROM sessions
+			WHERE source_archive_id <> {vector_evict_archive:String}
+			  AND id IN {vector_evict_sessions:Array(String)})
+		GROUP BY b.id
+		SETTINGS join_use_nulls = 1`)
+	if err != nil {
+		return nil, fmt.Errorf("reading clickhouse vector owners for %d session(s): %w", len(batch), err)
 	}
-	return owners > 0, newest, nil
+	defer rows.Close()
+	bounds := make(map[string]uint64, len(batch))
+	for rows.Next() {
+		var id string
+		var newest uint64
+		if err := rows.Scan(&id, &newest); err != nil {
+			return nil, fmt.Errorf("scanning clickhouse vector owner: %w", err)
+		}
+		bounds[id] = newest
+	}
+	return bounds, rows.Err()
 }
 
-// deleteVectorChunksThrough removes the pair's chunks at or below newest.
-func (s *Sync) deleteVectorChunksThrough(ctx context.Context, fingerprint, sessionID string, newest uint64) error {
-	if _, err := s.conn.ExecContext(ctx, `
+// deleteVectorChunksThrough removes each session's chunks in the generation
+// at or below its bound. Sessions bound at 0 hold no chunks and are skipped.
+func (s *Sync) deleteVectorChunksThrough(ctx context.Context, fingerprint string, bounds map[string]uint64) error {
+	var sessions, versions []string
+	for id, newest := range bounds {
+		if newest > 0 {
+			sessions = append(sessions, id)
+			versions = append(versions, strconv.FormatUint(newest, 10))
+		}
+	}
+	if len(sessions) == 0 {
+		return nil
+	}
+	keys, params := vectorKeyCondition(sessions)
+	params["vector_evict_sessions"] = chStringArrayLiteral(sessions)
+	params["vector_evict_versions"] = "[" + strings.Join(versions, ",") + "]"
+	params["vector_evict_fingerprint"] = chParamString(fingerprint)
+	if _, err := s.conn.ExecContext(chdriver.Context(ctx, chdriver.WithParameters(params)), `
 		DELETE FROM vector_chunks
-		WHERE session_id = ? AND generation_fingerprint = ? AND push_version <= ?`,
-		sessionID, fingerprint, newest); err != nil {
-		return fmt.Errorf("evicting clickhouse vector chunks for %s: %w", sessionID, err)
+		WHERE generation_fingerprint = {vector_evict_fingerprint:String}
+		  AND session_id IN {vector_evict_sessions:Array(String)} AND `+keys+`
+		  AND push_version <= transform(session_id, {vector_evict_sessions:Array(String)},
+			{vector_evict_versions:Array(UInt64)}, 0)`); err != nil {
+		return fmt.Errorf("evicting clickhouse vector chunks for %d session(s): %w", len(sessions), err)
 	}
 	return nil
 }

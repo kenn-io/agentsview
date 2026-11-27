@@ -3,7 +3,6 @@
 package postgres
 
 import (
-	"context"
 	"path/filepath"
 	"testing"
 
@@ -17,16 +16,14 @@ import (
 // transcript_fidelity column is pushed to PostgreSQL, read back correctly,
 // and that a change triggers a re-push via the IS DISTINCT FROM guard.
 func TestPGTranscriptFidelityRoundTripsAndRepushes(t *testing.T) {
-	pgURL := testPGURL(t)
-
-	const schema = "agentsview_transcript_fidelity_test"
-	pg, err := Open(pgURL, schema, true)
+	t.Parallel()
+	const schema = pgPushTestSchema
+	pgURL := testPGSchemaURL(t, schema)
+	pg, err := Open(t.Context(), pgURL, schema, true)
 	require.NoError(t, err, "Open")
 	defer pg.Close()
 
-	ctx := context.Background()
-	_, err = pg.Exec(`DROP SCHEMA IF EXISTS ` + schema + ` CASCADE`)
-	require.NoError(t, err, "drop schema")
+	ctx := t.Context()
 	require.NoError(t, EnsureSchema(ctx, pg, schema), "EnsureSchema")
 
 	localDB, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db"))
@@ -48,6 +45,7 @@ func TestPGTranscriptFidelityRoundTripsAndRepushes(t *testing.T) {
 		Machine:            "test-machine",
 		Agent:              "antigravity-cli",
 		TranscriptFidelity: "summary",
+		GroupKey:           "job-a",
 		CreatedAt:          "2026-01-01T00:00:00Z",
 	}
 	require.NoError(t, localDB.UpsertSession(t.Context(), sess), "UpsertSession (summary)")
@@ -55,7 +53,7 @@ func TestPGTranscriptFidelityRoundTripsAndRepushes(t *testing.T) {
 	_, err = sync.Push(ctx, false, nil)
 	require.NoError(t, err, "Push (summary)")
 
-	store, err := NewStore(pgURL, schema, true)
+	store, err := NewStore(t.Context(), pgURL, schema, true)
 	require.NoError(t, err, "NewStore")
 	defer store.Close()
 
@@ -64,6 +62,7 @@ func TestPGTranscriptFidelityRoundTripsAndRepushes(t *testing.T) {
 	require.NotNil(t, got, "session not found after first push")
 	assert.Equal(t, "summary", got.TranscriptFidelity,
 		"TranscriptFidelity should be 'summary' after first push")
+	assert.Equal(t, "job-a", got.GroupKey)
 
 	// Change fidelity and re-push — exercises the IS DISTINCT FROM clause.
 	sess.TranscriptFidelity = "full"

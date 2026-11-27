@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/rawderive"
@@ -150,6 +151,8 @@ func (s *RawProjectionStore) Project(ctx context.Context, lease rawderive.JobLea
 	}
 	changed := false
 	derivedChanged := false
+	fresh := make(map[string][]byte)
+	dialogueChanges := make([]string, 0)
 	for _, group := range ordered {
 		c, ok := candidates[group]
 		if !ok {
@@ -159,28 +162,79 @@ func (s *RawProjectionStore) Project(ctx context.Context, lease rawderive.JobLea
 		var old ingest.PreparedSession
 		var history *ingest.PriorSession
 		if exists {
-			old, err = loadRawPayload(ctx, tx, previous.CapturedSession)
-			if err != nil {
-				return err
-			}
 			metadata, decodeErr := decodeRawPayload(previous.Payload)
 			if decodeErr != nil {
 				return decodeErr
 			}
 			old.Session = metadata.Session
-			history = &ingest.PriorSession{Session: old.Session, Messages: old.Messages}
+		}
+		oldLoaded := false
+		loadOld := func(ctx context.Context) error {
+			if oldLoaded {
+				return nil
+			}
+			payload, loadErr := loadRawPayload(ctx, tx, previous.CapturedSession)
+			if loadErr != nil {
+				return loadErr
+			}
+			payload.Session = old.Session
+			old = payload
+			oldLoaded = true
+			return nil
+		}
+		if exists {
+			history = &ingest.PriorSession{
+				Session: old.Session,
+				LoadMessages: func(ctx context.Context) ([]db.Message, error) {
+					if err := loadOld(ctx); err != nil {
+						return nil, err
+					}
+					return old.Messages, nil
+				},
+			}
 		}
 		decision, err := ingest.ReconcileProviderHistory(ctx, c, history, s.options.Content)
 		if err != nil {
 			return err
 		}
+		var codexCloud *ingest.CodexCloudPrior
+		if exists && c.Session.Agent == string(parser.AgentCodexCloud) {
+			if err := loadOld(ctx); err != nil {
+				return err
+			}
+			codexCloud = &ingest.CodexCloudPrior{
+				Session: old.Session, UsageEvents: old.UsageEvents, PlanUsage: old.PlanUsage,
+				Current: previous.Version == lease.ProcessingVersion,
+			}
+			if ingest.CodexCloudKeepReason(len(c.Messages), *codexCloud) != "" {
+				decision.Action = ingest.HistoryPreserve
+				decision.PriorContributed = true
+			}
+		}
 		var prepared ingest.PreparedSession
 		if decision.Action == ingest.HistoryPreserve {
+			if err := loadOld(ctx); err != nil {
+				return err
+			}
 			prepared = old
+			if s.options.Content.ArchiveContent.OmitsToolContent() {
+				prepared.Signals.ToolObservations = []db.ToolObservation{}
+			} else if prepared.Signals.ToolObservations == nil {
+				prepared.Signals.ToolObservations = ingest.ComputeToolObservations(prepared.Session, ingest.ExtractToolCallRows(prepared.Messages))
+			}
 		} else {
 			prepared, err = ingest.Finalize(ctx, decision.Candidate, s.options.Content)
 			if err != nil {
 				return err
+			}
+			if codexCloud != nil && ingest.CarryCodexCloudUsage(&prepared, *codexCloud) {
+				decision.PriorContributed = true
+				// Finalize derived the signals before the carry put back the
+				// saved peak context, which the context signals read.
+				prepared.Signals, prepared.Findings = ingest.ComputeSignalsAndSecrets(prepared.Session, prepared.Messages)
+				if s.options.Content.ArchiveContent.OmitsToolContent() {
+					prepared.Signals.ToolObservations = []db.ToolObservation{}
+				}
 			}
 		}
 		prepared.Signals = ingest.RefreshSignalRecencyAt(prepared.Session, prepared.Messages, prepared.Signals, s.options.Now())
@@ -194,9 +248,26 @@ func (s *RawProjectionStore) Project(ctx context.Context, lease rawderive.JobLea
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO raw_content_revisions(session_id,group_id,content_revision,payload) VALUES($1,$2,$3,$4) ON CONFLICT(session_id) DO NOTHING`, sessionID, group, revision, payload)
+		inserted, err := tx.ExecContext(ctx, `INSERT INTO raw_content_revisions(session_id,group_id,content_revision,payload) VALUES($1,$2,$3,$4) ON CONFLICT(session_id) DO NOTHING`, sessionID, group, revision, payload)
 		if err != nil {
 			return err
+		}
+		count, err := inserted.RowsAffected()
+		if err != nil {
+			return err
+		}
+		// Reuse only bytes inserted by this transaction. Conflicts retain
+		// their stored payload and mutable derived state.
+		if count == 1 {
+			fresh[sessionID] = payload
+		}
+		dialogueChanged, err := syncRawDialogue(ctx, tx, sessionID, prepared.Messages)
+		if err != nil {
+			return err
+		}
+		derivedChanged = derivedChanged || dialogueChanged
+		if dialogueChanged {
+			dialogueChanges = append(dialogueChanges, sessionID)
 		}
 		visibleChange, err := publishRawRecency(ctx, tx, sessionID, prepared.Signals)
 		if err != nil {
@@ -257,18 +328,37 @@ func (s *RawProjectionStore) Project(ctx context.Context, lease rawderive.JobLea
 			changed = true
 		}
 	}
-	if changed || derivedChanged {
-		var revision int64
-		err = tx.QueryRowContext(ctx, `INSERT INTO raw_corpus_state(singleton,corpus_revision,identity_revision) VALUES(1,1,CASE WHEN $1 THEN 1 ELSE 0 END) ON CONFLICT(singleton) DO UPDATE SET corpus_revision=raw_corpus_state.corpus_revision+1,identity_revision=raw_corpus_state.identity_revision+EXCLUDED.identity_revision RETURNING corpus_revision`, changed).Scan(&revision)
+	for _, group := range ordered {
+		linksChanged, err := syncSelectedRawPRLinks(ctx, tx, group, dialogueChanges)
 		if err != nil {
 			return err
 		}
-		if changed {
-			for _, group := range ordered {
-				if err = s.materializeGroup(ctx, tx, group, revision); err != nil {
-					return err
-				}
+		derivedChanged = derivedChanged || linksChanged
+	}
+	staleFrictionGroups := make(map[string]bool)
+	for _, group := range ordered {
+		stale, staleErr := rawGroupHasStaleFriction(ctx, tx, group)
+		if staleErr != nil {
+			return staleErr
+		}
+		if stale {
+			staleFrictionGroups[group] = true
+		}
+	}
+	// Materialization is serialized per group by the group locks taken above.
+	// The corpus row is shared with manifest acceptance and every other
+	// projection, so it is locked only after every row write.
+	var embeddings []rawEmbeddingChange
+	if changed || len(staleFrictionGroups) > 0 {
+		for _, group := range ordered {
+			if !changed && !staleFrictionGroups[group] {
+				continue
 			}
+			changes, err := s.materializeGroup(ctx, tx, group, fresh)
+			if err != nil {
+				return err
+			}
+			embeddings = append(embeddings, changes...)
 		}
 	}
 	_, err = tx.ExecContext(ctx, rawSourceProofDeleteSQL, source)
@@ -288,6 +378,13 @@ func (s *RawProjectionStore) Project(ctx context.Context, lease rawderive.JobLea
 	if err != nil {
 		return err
 	}
+	if changed || derivedChanged || len(staleFrictionGroups) > 0 {
+		if err = publishRawRevision(ctx, tx, changed, embeddings); err != nil {
+			return err
+		}
+	}
+	// The job row is already locked, so completing it cannot wait. Checking the
+	// lease after the corpus row wait keeps an expired lease from committing.
 	outcome, err := completeProjectionJob(ctx, tx, lease, complete, s.options.RetryPolicy)
 	if err != nil {
 		return err
@@ -303,11 +400,22 @@ func (s *RawProjectionStore) Project(ctx context.Context, lease rawderive.JobLea
 
 // loadRawPayload is transaction-bound and does not use alias resolution.
 func loadRawPayload(ctx context.Context, tx *sql.Tx, id string) (ingest.PreparedSession, error) {
-	var payload, recency []byte
-	err := tx.QueryRowContext(ctx, `SELECT payload,recency_state FROM raw_content_revisions WHERE session_id=$1`, id).Scan(&payload, &recency)
+	return loadRawPayloadBytes(ctx, tx, id, nil)
+}
+
+func loadRawPayloadBytes(ctx context.Context, tx *sql.Tx, id string, payload []byte) (ingest.PreparedSession, error) {
+	var recency []byte
+	var err error
+	if payload == nil {
+		err = tx.QueryRowContext(ctx, `SELECT payload,recency_state FROM raw_content_revisions WHERE session_id=$1`, id).Scan(&payload, &recency)
+	} else {
+		err = tx.QueryRowContext(ctx, `SELECT recency_state FROM raw_content_revisions WHERE session_id=$1`, id).Scan(&recency)
+	}
 	if err != nil {
 		return ingest.PreparedSession{}, err
 	}
+	// Fresh rows use the same gob representation and mutable overlays as
+	// retained rows; gob can change optional zero values during decoding.
 	p, err := decodeRawPayload(payload)
 	if err != nil {
 		return p, err
@@ -318,6 +426,38 @@ func loadRawPayload(ctx context.Context, tx *sql.Tx, id string) (ingest.Prepared
 			return p, err
 		}
 		state.apply(&p.Signals)
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT ordinal, dialogue_text, is_content FROM raw_message_dialogue WHERE session_id=$1`, id)
+	if err != nil {
+		return p, err
+	}
+	defer rows.Close()
+	type storedDialogue struct {
+		text      string
+		isContent bool
+	}
+	dialogue := make(map[int]storedDialogue)
+	for rows.Next() {
+		var ordinal int
+		var stored storedDialogue
+		if err := rows.Scan(&ordinal, &stored.text, &stored.isContent); err != nil {
+			return p, err
+		}
+		dialogue[ordinal] = stored
+	}
+	if err := rows.Err(); err != nil {
+		return p, err
+	}
+	for i := range p.Messages {
+		stored, ok := dialogue[p.Messages[i].Ordinal]
+		switch {
+		case !ok:
+			p.Messages[i].DialogueText = nil
+		case stored.isContent:
+			p.Messages[i].DialogueText = new(p.Messages[i].Content)
+		default:
+			p.Messages[i].DialogueText = new(stored.text)
+		}
 	}
 	return p, nil
 }

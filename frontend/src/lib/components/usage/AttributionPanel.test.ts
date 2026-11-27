@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { reportErrorShown } from "../../utils/telemetry.js";
+vi.mock("../../utils/telemetry.js", () => ({
+  reportErrorShown: vi.fn(),
+  reportTelemetry: vi.fn(),
+}));
 import { mount, tick, unmount } from "svelte";
-import type { UsageSummaryResponse } from "../../api/generated/index";
+import type { DbTopSessionEntry, UsageSummaryResponse } from "../../api/generated/index";
 import { testMoney } from "../../test/money.js";
 
 const usageServiceMocks = vi.hoisted(() => ({
@@ -20,9 +25,11 @@ vi.mock("../../api/generated/index", () => ({
 }));
 
 import AttributionPanel from "./AttributionPanel.svelte";
+import { sessions } from "../../stores/sessions.svelte.js";
 import { settings } from "../../stores/settings.svelte.js";
 import { usage } from "../../stores/usage.svelte.js";
-import { usageChartColorMaps } from "../../utils/usageChartColors.js";
+import type { SeriesStyle } from "@kenn-io/kit-ui/utils/palette";
+import { usageChartStyleMaps } from "../../utils/usageChartStyles.js";
 
 function summaryWithAgents(agents: string[]): UsageSummaryResponse {
   return {
@@ -108,233 +115,171 @@ function summaryWithModels(): UsageSummaryResponse {
   return summary;
 }
 
-function mountPanel(colorMap?: ReadonlyMap<string, string>) {
+function solid(color: string): SeriesStyle {
+  return { color, fill: "solid", dash: "solid", marker: "circle" };
+}
+
+function mountPanel(styleMap?: ReadonlyMap<string, SeriesStyle>) {
   const groupBy = usage.toggles.attribution.groupBy;
+  usage.mergeKnownProjects((usage.attributionSummary ?? usage.summary)?.projectTotals ?? [], {});
   return mount(AttributionPanel, {
     target: document.body,
     props: {
-      colorMap: colorMap ?? usageChartColorMaps(usage.summary, settings.chartPalette)[groupBy],
+      styleMap: styleMap ?? usageChartStyleMaps(usage.summary, settings.chartPalette)[groupBy],
     },
   });
 }
 
-describe("AttributionPanel agent exclusion", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
+beforeEach(() => {
+  vi.clearAllMocks();
+  usage.selectedProjectKey = "";
+  usage.selectedModel = "";
+  usage.knownProjects = [];
+  usage.attributionSummary = null;
+  usage.backToProjects();
+  usage.excludedProjectKeys = "";
+  usage.excludedAgents = "";
+  usage.excludedModels = "";
+  usageServiceMocks.getApiV1UsageTopSessions.mockResolvedValue([]);
+});
+
+afterEach(() => {
+  usage.backToProjects();
+  usage.selectedProjectKey = "";
+  usage.selectedModel = "";
+  usage.attributionSummary = null;
+  sessions.filters.agent = "";
+});
+
+describe("AttributionPanel selection", () => {
+  it("highlights both agents picked in the header", async () => {
     usage.summary = summaryWithAgents(["claude", "codex"]);
-    usageServiceMocks.getApiV1UsageSummary.mockResolvedValue(
-      summaryWithAgents(["claude", "codex"]),
-    );
-    usage.excludedAgents = "";
+    sessions.filters.agent = "claude,codex";
     usage.toggles.attribution.groupBy = "agent";
     usage.toggles.attribution.view = "list";
-    settings.chartPalette = "agentsview";
-  });
-
-  afterEach(() => {
-    usage.cancelInFlightReads();
-    usage.summary = null;
-    usage.excludedAgents = "";
-    usage.applyDateRange(usage.from, usage.to);
-    usage.toggles.attribution.groupBy = "project";
-    document.body.innerHTML = "";
-  });
-
-  // Drives the real click path: panel click -> store toggle -> outgoing
-  // request. Fails without the baseParams excludeAgent wiring.
-  it("sends agent exclusions in usage queries after an attribution click", async () => {
     const component = mountPanel();
     await tick();
-
-    const rows = document.querySelectorAll<HTMLElement>(".list-row");
-    expect(rows.length).toBe(2);
-    rows[1]!.click(); // exclude "codex"
-
-    await vi.waitFor(() =>
-      expect(usageServiceMocks.getApiV1UsageSummary.mock.lastCall?.[0]).toEqual(
-        expect.objectContaining({ exclude_agent: "codex" }),
-      ),
-    );
-    unmount(component);
-  });
-
-  it("keeps the active chart brush when excluding an attribution row", async () => {
-    usageServiceMocks.getApiV1UsageSummary.mockImplementationOnce(() => new Promise(() => {}));
-    usage.selectedTimeRange = { from: "2024-01-08", to: "2024-01-14" };
-    const component = mountPanel();
-    await tick();
-
-    document.querySelectorAll<HTMLElement>(".list-row")[1]!.click();
-
-    expect(usage.selectedTimeRange).toEqual({
-      from: "2024-01-08",
-      to: "2024-01-14",
-    });
-    unmount(component);
-  });
-
-  it("rolls back an agent exclusion when its active-range refresh fails", async () => {
-    usage.selectedTimeRange = { from: "2024-01-08", to: "2024-01-14" };
-    usage.isTimeRangeSummaryProvisional = false;
-    usageServiceMocks.getApiV1UsageSummary
-      .mockRejectedValueOnce(new Error("filter request failed"))
-      .mockResolvedValueOnce(summaryWithAgents(["claude", "codex"]));
-    const component = mountPanel();
-    await tick();
-
-    document.querySelectorAll<HTMLElement>(".list-row")[1]!.click();
-
-    await vi.waitFor(() => expect(usage.excludedAgents).toBe(""));
-    expect(usage.selectedTimeRange).toEqual({
-      from: "2024-01-08",
-      to: "2024-01-14",
-    });
-    const restoredSelectionParams = usageServiceMocks.getApiV1UsageSummary.mock.calls
-      .map(([params]) => params)
-      .find(
-        (params) =>
-          params.from === "2024-01-08" &&
-          params.to === "2024-01-14" &&
-          params.exclude_agent === undefined,
-      );
-    expect(restoredSelectionParams).toEqual(
-      expect.objectContaining({
-        from: "2024-01-08",
-        to: "2024-01-14",
-      }),
-    );
-    unmount(component);
-  });
-});
-
-describe("AttributionPanel project identity", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    usage.summary = summaryWithDuplicateProjectLabels();
-    usageServiceMocks.getApiV1UsageSummary.mockResolvedValue(summaryWithDuplicateProjectLabels());
-    usage.excludedProjectKeys = "";
-    usage.toggles.attribution.groupBy = "project";
-    usage.toggles.attribution.view = "list";
-    settings.chartPalette = "agentsview";
-  });
-
-  afterEach(() => {
-    usage.summary = null;
-    usage.excludedProjectKeys = "";
-    document.body.innerHTML = "";
-  });
-
-  it("keeps duplicate display labels distinct and filters by project key", async () => {
-    const component = mountPanel();
-    await tick();
-
-    const rows = document.querySelectorAll<HTMLElement>(".list-row");
-    expect(rows.length).toBe(2);
-    rows[1]!.click();
-
-    await vi.waitFor(() =>
-      expect(usageServiceMocks.getApiV1UsageSummary.mock.lastCall?.[0]).toEqual(
-        expect.objectContaining({
-          exclude_project_key: "pl1:sha256:second",
-        }),
-      ),
-    );
-    unmount(component);
-  });
-});
-
-describe("AttributionPanel model exclusion", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    usage.summary = summaryWithModels();
-    usage.excludedModels = "";
-    usage.toggles.attribution.groupBy = "model";
-  });
-
-  afterEach(() => {
-    usage.cancelInFlightReads();
-    usage.summary = null;
-    usage.excludedModels = "";
-    usage.applyDateRange(usage.from, usage.to);
-    usage.toggles.attribution.groupBy = "project";
-    usage.toggles.attribution.view = "list";
-    document.body.innerHTML = "";
+    expect(document.querySelectorAll('.list-row[aria-pressed="true"]')).toHaveLength(2);
+    expect(document.querySelectorAll(".dimmed")).toHaveLength(0);
+    await unmount(component);
   });
 
   it.each([
     ["treemap", ".tile"],
     ["treemap", ".rail-row"],
     ["list", ".list-row"],
-  ] as const)("hides a model through %s %s instead of selecting it", async (view, selector) => {
+  ] as const)("keeps every item through %s %s", async (view, selector) => {
+    const full = summaryWithDuplicateProjectLabels();
+    full.projectTotals[0]!.project = "Project A";
+    full.projectTotals[1]!.project = "Project B";
+    const narrowed = structuredClone(full);
+    narrowed.projectTotals = [narrowed.projectTotals[1]!];
+    usage.summary = full;
+    usageServiceMocks.getApiV1UsageSummary.mockImplementation(async (params) =>
+      params.project_key ? narrowed : full,
+    );
+    usage.toggles.attribution.groupBy = "project";
     usage.toggles.attribution.view = view;
-    const remaining = summaryWithModels();
-    remaining.modelTotals = [remaining.modelTotals[1]!];
-    usageServiceMocks.getApiV1UsageSummary.mockResolvedValue(remaining);
     const component = mountPanel();
     await tick();
-
-    try {
-      document.querySelector(selector)!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-
-      await vi.waitFor(() => {
-        const params = usageServiceMocks.getApiV1UsageSummary.mock.lastCall?.[0];
-        expect(params).toEqual(expect.objectContaining({ exclude_model: "gpt-5.6-sol" }));
-        expect(params.model).toBeUndefined();
-      });
-      await tick();
-      expect(Array.from(document.querySelectorAll(selector), (row) => row.textContent)).toEqual([
-        expect.stringContaining("claude-opus-5"),
-      ]);
-      expect(usage.hasActiveFilters).toBe(true);
-
-      const empty = summaryWithModels();
-      empty.modelTotals = [];
-      usageServiceMocks.getApiV1UsageSummary.mockResolvedValue(empty);
-      document.querySelector(selector)!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-      await vi.waitFor(() =>
-        expect(usageServiceMocks.getApiV1UsageSummary.mock.lastCall?.[0]).toEqual(
-          expect.objectContaining({ exclude_model: "gpt-5.6-sol,claude-opus-5" }),
-        ),
-      );
-      await tick();
-      expect(document.querySelectorAll(selector)).toHaveLength(0);
-
-      usageServiceMocks.getApiV1UsageSummary.mockResolvedValue(summaryWithModels());
-      usage.clearFilters();
-      await vi.waitFor(() => expect(document.querySelectorAll(selector)).toHaveLength(2));
-      expect(
-        usageServiceMocks.getApiV1UsageSummary.mock.lastCall?.[0].exclude_model,
-      ).toBeUndefined();
-    } finally {
-      await unmount(component);
+    document
+      .querySelectorAll(selector)[1]!
+      .dispatchEvent(new MouseEvent("click", { detail: 1, bubbles: true }));
+    await vi.waitFor(() => expect(usage.attributionSummary).toEqual(full));
+    await tick();
+    const rows = document.querySelectorAll(selector);
+    expect(rows).toHaveLength(2);
+    expect(rows[1]!.getAttribute("aria-pressed")).toBe("true");
+    expect(rows[0]!.classList.contains("dimmed")).toBe(true);
+    if (selector !== ".tile") {
+      rows[1]!.dispatchEvent(new MouseEvent("click", { detail: 2, bubbles: true }));
+      rows[1]!.dispatchEvent(new MouseEvent("dblclick", { detail: 2, bubbles: true }));
+      expect(usage.zoomedProject).toEqual({ key: "pl1:sha256:second", label: "Project B" });
     }
+    await unmount(component);
   });
 
-  it("keeps other hidden models and the chart brush when hiding a model", async () => {
-    usage.excludedModels = "model-other";
-    usage.selectedTimeRange = { from: "2024-01-08", to: "2024-01-14" };
-    usage.toggles.attribution.view = "treemap";
-    usageServiceMocks.getApiV1UsageSummary.mockResolvedValue(summaryWithModels());
+  it("keeps every row during the request that clears focus", async () => {
+    const full = summaryWithDuplicateProjectLabels();
+    const narrowed = structuredClone(full);
+    narrowed.projectTotals = [narrowed.projectTotals[0]!];
+    usage.selectedProjectKey = "pl1:sha256:first";
+    usage.summary = narrowed;
+    usage.attributionSummary = full;
+    usageServiceMocks.getApiV1UsageSummary.mockImplementationOnce(() => new Promise(() => {}));
+    usage.toggles.attribution.groupBy = "project";
+    usage.toggles.attribution.view = "list";
     const component = mountPanel();
     await tick();
+    const rows = document.querySelectorAll(".list-row");
+    rows[0]!.dispatchEvent(new MouseEvent("click", { detail: 1, bubbles: true }));
+    await tick();
+    expect(document.querySelectorAll(".list-row")).toHaveLength(2);
+    expect(rows[0]!.getAttribute("aria-pressed")).toBe("false");
+    expect(document.querySelectorAll(".dimmed")).toHaveLength(0);
+    await unmount(component);
+    usage.cancelInFlightReads();
+  });
 
-    try {
-      document.querySelector(".tile")!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-      await vi.waitFor(() =>
-        expect(
-          usageServiceMocks.getApiV1UsageSummary.mock.calls.map(([params]) => params),
-        ).toContainEqual(
-          expect.objectContaining({
-            from: "2024-01-08",
-            to: "2024-01-14",
-            exclude_model: "model-other,gpt-5.6-sol",
-          }),
+  it.each([
+    ["model", "Enter"],
+    ["agent", "Enter"],
+    ["project", "Enter"],
+    ["project", " "],
+  ] as const)("%s row: %j selects it", async (by, key) => {
+    const full =
+      by === "model"
+        ? summaryWithModels()
+        : by === "agent"
+          ? summaryWithAgents(["claude", "codex"])
+          : summaryWithDuplicateProjectLabels();
+    if (by === "project") full.projectTotals[1]!.project = "Project B";
+    usage.summary = full;
+    usageServiceMocks.getApiV1UsageSummary.mockResolvedValue(full);
+    usage.toggles.attribution.groupBy = by;
+    usage.toggles.attribution.view = "list";
+    const component = mountPanel();
+    await tick();
+    const openButton = () =>
+      [
+        ...document.querySelectorAll<HTMLButtonElement>(
+          ".selection-actions:not(.inactive) span:not(.inactive) button",
         ),
-      );
-      expect(usage.selectedTimeRange).toEqual({ from: "2024-01-08", to: "2024-01-14" });
-    } finally {
-      await unmount(component);
+      ].find((button) => button.textContent?.trim() === "Open");
+    const actions = document.querySelector<HTMLElement>(".selection-actions")!;
+    expect(actions.classList.contains("inactive")).toBe(true);
+    const row = document.querySelectorAll(".list-row")[1]!;
+    row.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    if (by === "agent") await usage.fetchAll({ preserveTimeRange: true });
+    await vi.waitFor(() => expect(usage.attributionSummary).toEqual(full));
+    await tick();
+    expect(row.getAttribute("aria-pressed")).toBe("true");
+    expect(actions.classList.contains("inactive")).toBe(false);
+    expect(usage.zoomedProject).toBeNull();
+    if (by !== "project") {
+      // Open appears only for projects; models clear through Clear selection, agents through a quick second click.
+      expect(openButton()).toBeUndefined();
+      if (by === "model")
+        [...actions.querySelectorAll<HTMLButtonElement>("button")]
+          .find((button) => button.textContent?.trim() === "Clear selection")!
+          .click();
+      else row.dispatchEvent(new MouseEvent("click", { detail: 2, bubbles: true }));
+      await tick();
+      expect(row.getAttribute("aria-pressed")).toBe("false");
+      expect(actions.classList.contains("inactive")).toBe(true);
+    } else {
+      expect(openButton()).toBeDefined();
+      usage.attributionSummary = { ...full, projectTotals: [full.projectTotals[0]!] };
+      await tick();
+      expect(openButton()).toBeUndefined();
+      usage.attributionSummary = full;
+      await tick();
+      openButton()!.click();
+      await tick();
+      expect(usage.zoomedProject).toEqual({ key: "pl1:sha256:second", label: "Project B" });
+      expect(openButton()).toBeUndefined();
     }
+    await unmount(component);
   });
 });
 
@@ -348,6 +293,73 @@ describe("AttributionPanel colors", () => {
     settings.chartPalette = "agentsview";
     document.body.innerHTML = "";
   });
+
+  it.each([
+    ["cost", "list", ".list-cost"],
+    ["token", "treemap", ".rail-cost"],
+  ] as const)(
+    "shows Plan usage, not zero, for a plan-only model in %s %s",
+    async (mode, view, cell) => {
+      const summary = summaryWithModels();
+      summary.modelTotals[1]!.planOnlySessions = 2;
+      summary.modelTotals.push({
+        model: "plan-only-model",
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheCreationTokens: 0,
+        cacheReadTokens: 0,
+        cost: testMoney(0),
+        planOnlySessions: 3,
+      });
+      usage.summary = summary;
+      usage.mode = mode;
+      usage.toggles.attribution.groupBy = "model";
+      usage.toggles.attribution.view = view;
+
+      const component = mountPanel();
+      await tick();
+
+      const cells = Array.from(document.querySelectorAll(cell), (el) => el.textContent?.trim());
+      expect(cells).toEqual(
+        mode === "cost" ? ["$8.00", "$4.00", "Plan usage"] : ["90", "60", "Plan usage"],
+      );
+      void unmount(component);
+    },
+  );
+
+  // A tokenless row with a reported cost keeps its cost in cost mode; in
+  // token mode it has no tokens to show, so its plan-only chats name it.
+  it.each([
+    ["cost", ["$8.00", "$4.00", "$2.00"], ["57.1%", "28.6%", "14.3%"]],
+    ["token", ["90", "60", "Plan usage"], ["60.0%", "40.0%", ""]],
+  ] as const)(
+    "shows a tokenless model with a reported cost and plan-only sessions in %s mode",
+    async (mode, values, shares) => {
+      const summary = summaryWithModels();
+      summary.modelTotals.push({
+        model: "shared-model",
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheCreationTokens: 0,
+        cacheReadTokens: 0,
+        cost: testMoney(2),
+        planOnlySessions: 1,
+      });
+      usage.summary = summary;
+      usage.mode = mode;
+      usage.toggles.attribution.groupBy = "model";
+      usage.toggles.attribution.view = "list";
+
+      const component = mountPanel();
+      await tick();
+
+      const text = (selector: string) =>
+        Array.from(document.querySelectorAll(selector), (el) => el.textContent?.trim());
+      expect(text(".list-cost")).toEqual(values);
+      expect(text(".list-pct")).toEqual(shares);
+      void unmount(component);
+    },
+  );
 
   it("keeps colliding model rows distinct", async () => {
     usage.summary = summaryWithModels();
@@ -396,8 +408,40 @@ describe("AttributionPanel colors", () => {
     await tick();
 
     const value = document.querySelector(".tile-value")?.textContent?.trim();
-    expect(value).toBe("1M");
+    expect(value).toBe("1.0M");
     expect(value).not.toContain("$");
+    unmount(component);
+  });
+
+  it("offers the tile scale only in treemap view and resizes the tiles", async () => {
+    usage.summary = summaryWithAgents(["claude", "codex"]);
+    usage.mode = "cost";
+    usage.toggles.attribution.groupBy = "agent";
+    usage.toggles.attribution.view = "treemap";
+    usage.setAttributionTileScale("linear");
+
+    const component = mountPanel();
+    await tick();
+    const scaleGroup = () =>
+      document.querySelector<HTMLElement>('[role="group"][aria-label="Tile size scale"]');
+    const tileWidths = () =>
+      [...document.querySelectorAll("clipPath rect")].map((rect) => rect.getAttribute("width"));
+    const linearWidths = tileWidths();
+
+    const log = [...scaleGroup()!.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Log",
+    )!;
+    log.click();
+    await tick();
+
+    expect(usage.toggles.attribution.tileScale).toBe("log");
+    expect(log.getAttribute("aria-pressed")).toBe("true");
+    expect(tileWidths()).not.toEqual(linearWidths);
+
+    usage.setAttributionView("list");
+    await tick();
+    expect(scaleGroup()).toBeNull();
+    usage.setAttributionTileScale("linear");
     unmount(component);
   });
 
@@ -416,7 +460,7 @@ describe("AttributionPanel colors", () => {
     const component = mountPanel();
     await tick();
 
-    expect(document.querySelector(".tile-value")?.textContent?.trim()).toBe("250k");
+    expect(document.querySelector(".tile-value")?.textContent?.trim()).toBe("250.0K");
     unmount(component);
   });
 
@@ -425,8 +469,8 @@ describe("AttributionPanel colors", () => {
     usage.toggles.attribution.groupBy = "model";
     usage.toggles.attribution.view = "list";
     const supplied = new Map([
-      ["gpt-5.6-sol", "#123456"],
-      ["claude-opus-5", "#abcdef"],
+      ["gpt-5.6-sol", solid("#123456")],
+      ["claude-opus-5", solid("#abcdef")],
     ]);
 
     const component = mountPanel(supplied);
@@ -450,6 +494,34 @@ describe("AttributionPanel colors", () => {
     unmount(component);
   });
 
+  it("fills a patterned series with its pattern and shows it in the swatches", async () => {
+    usage.summary = summaryWithModels();
+    usage.toggles.attribution.groupBy = "model";
+    usage.toggles.attribution.view = "treemap";
+    const supplied = new Map<string, SeriesStyle>([
+      ["gpt-5.6-sol", solid("#123456")],
+      ["claude-opus-5", { ...solid("#abcdef"), fill: "hatch" }],
+    ]);
+
+    const component = mountPanel(supplied);
+    await tick();
+
+    const tiles = Array.from(document.querySelectorAll<SVGRectElement>(".tile rect"));
+    expect(tiles[0]!.getAttribute("fill")).toBe("#123456");
+    const patternRef = tiles[1]!.getAttribute("fill")!.match(/^url\(#(.+)\)$/)?.[1];
+    const pattern = patternRef ? document.getElementById(patternRef) : null;
+    expect(pattern?.tagName.toLowerCase()).toBe("pattern");
+    expect(pattern?.querySelector("rect")?.getAttribute("fill")).toBe("#abcdef");
+
+    const railStyles = Array.from(document.querySelectorAll<HTMLElement>(".rail-dot")).map(
+      (dot) => dot.getAttribute("style") ?? "",
+    );
+    expect(railStyles[0]).not.toContain("gradient");
+    expect(railStyles[1]).toContain("repeating-linear-gradient");
+    expect(railStyles[1]).toContain("#abcdef");
+    unmount(component);
+  });
+
   it("uses aggregate-cost-ranked Matplotlib colors for model representations", async () => {
     settings.chartPalette = "matplotlib";
     usage.summary = summaryWithModels();
@@ -465,8 +537,319 @@ describe("AttributionPanel colors", () => {
     const railColors = Array.from(document.querySelectorAll<HTMLElement>(".rail-dot")).map(
       (dot) => dot.style.background,
     );
-    expect(tileColors).toEqual(["#1f77b4", "#ff7f0e"]);
-    expect(railColors).toEqual(["rgb(31, 119, 180)", "rgb(255, 127, 14)"]);
+    expect(tileColors).toEqual(["#3977a7", "#ef8a46"]);
+    expect(railColors).toEqual(["rgb(57, 119, 167)", "rgb(239, 138, 70)"]);
     unmount(component);
   });
+});
+
+const topSessionForRemainder = (): DbTopSessionEntry => ({
+  sessionId: "",
+  displayName: "",
+  project: "",
+  agent: "",
+  startedAt: "",
+  inputTokens: 0,
+  outputTokens: 0,
+  cacheCreationTokens: 0,
+  cacheReadTokens: 0,
+  totalTokens: 0,
+  cost: testMoney(1),
+});
+
+describe("AttributionPanel job groups", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    usage.backToProjects();
+    usage.zoomRows = null;
+    usage.summary = summaryWithDuplicateProjectLabels();
+    usage.summary.projectTotals[0]!.project = "hermes-cron";
+    usage.mergeKnownProjects(usage.summary.projectTotals, {});
+    usage.excludedProjectKeys = "";
+    usage.mode = "cost";
+    usage.toggles.attribution.groupBy = "project";
+    usage.toggles.attribution.view = "list";
+  });
+  afterEach(() => {
+    usage.cancelInFlightReads();
+    usage.backToProjects();
+    usage.summary = null;
+    usage.excludedProjectKeys = "";
+    usageServiceMocks.getApiV1UsageTopSessions.mockResolvedValue([]);
+    document.body.innerHTML = "";
+    vi.restoreAllMocks();
+  });
+
+  it.each(["list", "treemap"] as const)(
+    "labels a project with no name in the %s view",
+    async (view) => {
+      usage.toggles.attribution.view = view;
+      const component = mountPanel();
+      await tick();
+      const labels = Array.from(
+        document.querySelectorAll(".list-label, .rail-label"),
+        (label) => label.textContent,
+      );
+      expect(labels).toEqual(["hermes-cron", "Unassigned project"]);
+      await unmount(component);
+    },
+  );
+
+  it("reports the analytics kind for a displayed project error", async () => {
+    usage.selectedProjectKey = "pl1:sha256:first";
+    usageServiceMocks.getApiV1UsageTopSessions.mockRejectedValueOnce(new Error("Project failed"));
+    const component = mountPanel();
+    try {
+      await tick();
+      document
+        .querySelector<HTMLElement>(".list-row")!
+        .dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+      await tick();
+      await vi.waitFor(() => expect(usage.errors.zoom).toBe("Project failed"));
+      await tick();
+      expect(document.querySelector('[role="alert"]')?.textContent).toContain("Project failed");
+      expect(reportErrorShown).toHaveBeenCalledExactlyOnceWith("analytics");
+    } finally {
+      await unmount(component);
+    }
+  });
+
+  it.each(["with a summary", "after the summary fails on a date change"])(
+    "keeps the zoom remainder %s",
+    async (situation) => {
+      const withSummary = situation === "with a summary";
+      let component;
+      if (withSummary) {
+        component = mountPanel();
+        await tick();
+        document
+          .querySelectorAll<HTMLElement>(".list-row")[0]!
+          .dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+        expect(document.activeElement).toBe(document.querySelector(".attribution-panel"));
+      } else {
+        usage.applyDateRange("2024-02-01", "2024-02-29");
+        usage.summary = null;
+        usage.setOpenProject("pl1:sha256:first");
+      }
+      await vi.waitFor(() => expect(usage.loading.zoom).toBe(false));
+      usage.zoomRows = [
+        {
+          ...topSessionForRemainder(),
+          groupKey: "job-a",
+          groupLabel: "Digest",
+          cost: testMoney(2),
+        },
+        {
+          ...topSessionForRemainder(),
+          groupKey: "job-b",
+          groupLabel: "Research",
+          cost: testMoney(3),
+        },
+        topSessionForRemainder(),
+      ];
+      component ??= mountPanel();
+      await tick();
+      const rows = [...document.querySelectorAll<HTMLElement>(".list-row")];
+      expect(rows.map((row) => row.querySelector(".list-cost")!.textContent?.trim())).toEqual([
+        "$3.00",
+        "$2.00",
+        "$1.00",
+      ]);
+      expect(rows[2]!.querySelector(".list-label")!.textContent).toBe("Other");
+      expect(rows[2]!.title).toBe("Other");
+      expect(
+        new Set(rows.map((row) => row.querySelector(".list-dot")?.getAttribute("style"))).size,
+      ).toBe(1);
+      if (!withSummary)
+        expect(rows.map((row) => row.querySelector(".list-pct")!.textContent?.trim())).toEqual([
+          "50.0%",
+          "33.3%",
+          "16.7%",
+        ]);
+      await unmount(component);
+    },
+  );
+
+  const machineRows = ["a1b2c3d4-job", "e5f6a7b8-job", "digest"].flatMap((groupKey) =>
+    ["host-a", "host-b"].map((machine) => ({
+      groupKey,
+      machine,
+      groupLabel: groupKey === "digest" ? "Daily digest" : "Digest",
+    })),
+  );
+  const machineLabels = [
+    "Digest · a1b2c3d4 · host-a",
+    "Digest · a1b2c3d4 · host-b",
+    "Digest · e5f6a7b8 · host-a",
+    "Digest · e5f6a7b8 · host-b",
+    "Daily digest · host-a",
+    "Daily digest · host-b",
+  ];
+  const machineTitles = [
+    "Digest · a1b2c3d4-job · host-a",
+    "Digest · a1b2c3d4-job · host-b",
+    "Digest · e5f6a7b8-job · host-a",
+    "Digest · e5f6a7b8-job · host-b",
+    "Daily digest · digest · host-a",
+    "Daily digest · digest · host-b",
+  ];
+  it.each<{
+    name: string;
+    view: "list" | "treemap";
+    rows: Partial<DbTopSessionEntry>[];
+    labels: string[];
+    titles?: string[];
+  }>([
+    {
+      name: "shows an unnamed job's ID",
+      view: "list",
+      rows: [{ groupKey: "digest", groupLabel: "", displayName: "digest" }],
+      labels: ["digest"],
+      titles: ["digest"],
+    },
+    {
+      name: "shortens same-named job IDs",
+      view: "list",
+      rows: [
+        { groupKey: "abcdef-job", groupLabel: "Daily digest" },
+        { groupKey: "abcdef-other", groupLabel: "Daily digest" },
+      ],
+      labels: ["Daily digest · abcdef-j", "Daily digest · abcdef-o"],
+    },
+    {
+      name: "hides the home hash in tooltips and shows it only for the same job in two homes",
+      view: "list",
+      rows: [
+        { groupKey: "job-1:0a1b2c3d", groupLabel: "Digest" },
+        { groupKey: "job-1:4e5f6a7b", groupLabel: "Digest" },
+        { groupKey: "job-2:0a1b2c3d", groupLabel: "Backup" },
+      ],
+      labels: ["Digest · 0a1b2c3d", "Digest · 4e5f6a7b", "Backup"],
+      titles: ["Digest · job-1", "Digest · job-1", "Backup · job-2"],
+    },
+    {
+      name: "distinguishes same-named jobs on two machines in the list",
+      view: "list",
+      rows: machineRows,
+      labels: machineLabels,
+      titles: machineTitles,
+    },
+    {
+      name: "distinguishes same-named jobs on two machines in the treemap rail",
+      view: "treemap",
+      rows: machineRows,
+      labels: machineLabels,
+      titles: machineTitles,
+    },
+    {
+      name: "shortens full IDs for same-named ungrouped sessions",
+      view: "list",
+      rows: ["hermes:run-a", "augure-desktop:run-a"].map((sessionId) => ({
+        groupKey: "",
+        sessionId,
+        displayName: "Repeated run",
+      })),
+      labels: ["Repeated run · hermes:r", "Repeated run · augure-d"],
+    },
+  ])("$name", async ({ view, rows: zoomRows, labels, titles }) => {
+    usage.setOpenProject("pl1:sha256:first");
+    await vi.waitFor(() => expect(usage.loading.zoom).toBe(false));
+    usage.toggles.attribution.view = view;
+    usage.zoomRows = zoomRows.map((row) => ({ ...topSessionForRemainder(), ...row }));
+    const component = mountPanel();
+    await tick();
+    const rows = document.querySelectorAll<HTMLElement>(
+      view === "list" ? ".list-row" : ".rail-row",
+    );
+    expect(
+      Array.from(rows, (row) => row.querySelector(".list-label, .rail-label")!.textContent),
+    ).toEqual(labels);
+    if (titles) expect(Array.from(rows, (row) => row.title)).toEqual(titles);
+    for (const row of rows) {
+      expect(row.hasAttribute("role")).toBe(false);
+      expect(row.hasAttribute("tabindex")).toBe(false);
+      expect(row.hasAttribute("aria-pressed")).toBe(false);
+    }
+    rows[0]!.click();
+    expect(usage.zoomedProject?.key).toBe("pl1:sha256:first");
+    await unmount(component);
+  });
+
+  it.each(["button", "Escape", "Backspace"])(
+    "returns focus to the open project's row after %s Back",
+    async (action) => {
+      usage.summary!.projectTotals[1]!.project = "Project B";
+      usage.selectedProjectKey = "pl1:sha256:second";
+      const component = mountPanel();
+      await tick();
+      const projectRow = () =>
+        [...document.querySelectorAll<HTMLElement>(".list-row")].find(
+          (row) => row.querySelector(".list-label")!.textContent === "Project B",
+        );
+      projectRow()!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+      await vi.waitFor(() => expect(usage.loading.zoom).toBe(false));
+      await tick();
+      expect(usage.zoomedProject?.key).toBe("pl1:sha256:second");
+      if (action === "button") {
+        const back = [
+          ...document.querySelectorAll<HTMLButtonElement>(".attribution-panel button"),
+        ].find((button) => button.textContent?.trim() === "← All projects")!;
+        back.focus();
+        back.click();
+      } else {
+        document.activeElement!.dispatchEvent(
+          new KeyboardEvent("keydown", { key: action, bubbles: true, cancelable: true }),
+        );
+      }
+      await vi.waitFor(() => expect(usage.zoomedProject).toBeNull());
+      await vi.waitFor(() => expect(document.activeElement).toBe(projectRow()));
+      await unmount(component);
+    },
+  );
+
+  it("does not call an open project empty while its refresh is failing", async () => {
+    usage.setOpenProject("pl1:sha256:first");
+    await vi.waitFor(() => expect(usage.loading.zoom).toBe(false));
+    await vi.waitFor(() => expect(usage.isQuerying).toBe(false));
+    usage.zoomRows = [];
+    usage.errors.zoom = "zoom refresh failed";
+    try {
+      const component = mountPanel();
+      await tick();
+
+      expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+        "zoom refresh failed",
+      );
+      expect(document.body.textContent).not.toContain("No data for this period");
+      unmount(component);
+    } finally {
+      usage.errors.zoom = null;
+    }
+  });
+
+  it.each(["switching attribution dimensions", "the project leaving the refreshed summary"])(
+    "handles zoom after %s",
+    async (event) => {
+      usage.setOpenProject("pl1:sha256:first");
+      await vi.waitFor(() => expect(usage.loading.zoom).toBe(false));
+      const switching = event === "switching attribution dimensions";
+      if (!switching) {
+        await vi.waitFor(() => expect(usage.isQuerying).toBe(false));
+        usage.zoomRows = [];
+        usage.summary = summaryWithAgents([]);
+      }
+      const component = mountPanel();
+      await tick();
+      if (switching) {
+        [...document.querySelectorAll<HTMLButtonElement>("button")]
+          .find((button) => button.textContent?.trim() === "Agent")!
+          .click();
+        expect(usage.zoomedProject).toBeNull();
+      } else {
+        expect(document.querySelector(".panel-header")?.textContent).toContain("hermes-cron");
+        expect(document.querySelector(".empty")?.textContent).toBe("No data for this period");
+      }
+      unmount(component);
+    },
+  );
 });

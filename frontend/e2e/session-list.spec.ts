@@ -2,7 +2,11 @@ import { createRequire } from "node:module";
 import { test, expect } from "@playwright/test";
 import { SessionsPage } from "./pages/sessions-page";
 import { clickNavTab } from "./helpers/nav";
-import { createMockSessions, handleSessionsRoute, sessionsRoutePattern } from "./helpers/mock-sessions";
+import {
+  createMockSessions,
+  handleSessionsRoute,
+  sessionsRoutePattern,
+} from "./helpers/mock-sessions";
 
 type RenderLintModule = {
   renderLintSnippet: (scopeSelector: string, options?: Record<string, unknown>) => string;
@@ -10,16 +14,13 @@ type RenderLintModule = {
 
 const require = createRequire(import.meta.url);
 const renderLintPath = process.env.PR_RENDER_LINT_PATH;
-const renderLint = renderLintPath
-  ? (require(renderLintPath) as RenderLintModule)
-  : undefined;
+const renderLint = renderLintPath ? (require(renderLintPath) as RenderLintModule) : undefined;
 
-// Test-fixture assumptions: project-alpha has 2 sessions,
-// project-beta has 3, project-duration has 1 (the duration UX
-// showcase), project-edits has 1 (the recent-edits fixture), and the
-// project-reclassification fixture has 2, totalling 12 sessions.
-const TOTAL_SESSIONS = 12;
-const ALPHA_SESSIONS = 2;
+// Test-fixture assumptions: project-alpha has 3 sessions (including the
+// tool-sequences fixture), project-beta has 3, project-duration has 1,
+// project-edits has 1, and project-reclassification has 2, totalling 13.
+const TOTAL_SESSIONS = 13;
+const ALPHA_SESSIONS = 3;
 const BETA_SESSIONS = 3;
 const SLOW_SESSION_RESPONSE_MS = 5_500;
 
@@ -47,7 +48,10 @@ test("session previews hide a leading system-reminder envelope", async ({ page }
     first_message:
       '<system-reminder data-role="user-context">ctx</system-reminder>\nrefactor the auth guard',
   };
-  await page.route(sessionsRoutePattern, handleSessionsRoute([{ sessions: [session], project: null }]));
+  await page.route(
+    sessionsRoutePattern,
+    handleSessionsRoute([{ sessions: [session], project: null }]),
+  );
   await page.route("**/api/v1/projects*", (route) =>
     route.fulfill({ json: { projects: [{ name: "project-preview", session_count: 1 }] } }),
   );
@@ -68,10 +72,7 @@ test("session previews hide a leading system-reminder envelope", async ({ page }
     await expect(name).toHaveText("refactor the auth guard");
     await expect(name).toHaveAttribute("title", "refactor the auth guard");
     if (renderLint) {
-      const violations = await page.evaluate(
-        (snippet) => (0, eval)(snippet),
-        renderLint.renderLintSnippet("#session-sidebar"),
-      );
+      const violations = await page.evaluate(renderLint.renderLintSnippet("#session-sidebar"));
       console.log(`render-lint width=${width}px violations=${JSON.stringify(violations)}`);
       expect(violations).toEqual([]);
     }
@@ -88,11 +89,6 @@ test.describe("Session list", () => {
 
   test("sessions load and display", async () => {
     await expect(sp.sessionItems).toHaveCount(TOTAL_SESSIONS);
-  });
-
-  test("session count header is visible", async () => {
-    await expect(sp.sessionListHeader).toBeVisible();
-    await expect(sp.sessionListHeader).toContainText("sessions");
   });
 
   test("clicking a session marks it active", async () => {
@@ -113,8 +109,9 @@ test.describe("Session list", () => {
       .toBeVisible({ timeout: 5_000 })
       .then(() => true)
       .catch(() => false);
-    expect(hasMessages || process.env.AGENTSVIEW_E2E_BACKEND === "duckdb").toBe(true);
+    expect(hasMessages).toBe(true);
     await expect(sessionWithMessages).toHaveClass(/active/);
+    await expect(sp.sessionItems).toHaveCount(TOTAL_SESSIONS);
 
     await sessionWithMessages.focus();
     const activeSessionBefore = await sessionWithMessages.getAttribute("data-session-id");
@@ -214,6 +211,7 @@ test.describe("Session list", () => {
       .click();
     await page.getByRole("switch", { name: "Link date ranges across pages" }).check();
 
+    await page.goto("about:blank");
     const requestPromise = page.waitForRequest((request) =>
       new URL(request.url()).pathname.endsWith("/api/v1/sessions/sidebar-index"),
     );
@@ -231,6 +229,8 @@ test.describe("Session list", () => {
     expect(sessionId).toBeTruthy();
     await page.clock.setFixedTime(new Date("2026-07-10T12:00:00"));
 
+    // Unload the previous page so its live refresh cannot satisfy this listener.
+    await page.goto("about:blank");
     const requestPromise = page.waitForRequest((request) =>
       new URL(request.url()).pathname.endsWith("/api/v1/sessions/sidebar-index"),
     );

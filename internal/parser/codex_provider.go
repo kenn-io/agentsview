@@ -5,26 +5,32 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/klauspost/compress/zstd"
 	"go.kenn.io/agentsview/internal/pathutil"
 )
 
 var (
 	_ Provider                          = (*codexProvider)(nil)
 	_ ActivityHintProvider              = (*codexProvider)(nil)
+	_ ChangedPathRelevanceProvider      = (*codexProvider)(nil)
 	_ S3Provider                        = (*codexProvider)(nil)
 	_ RawCaptureProvider                = (*codexProvider)(nil)
 	_ RawCaptureSourceProvider          = (*codexProvider)(nil)
 	_ StreamingRawCaptureSourceProvider = (*codexProvider)(nil)
+	_ ReconciliationSourceResolver      = (*codexProvider)(nil)
+	_ ReconciliationSourceRanker        = (*codexProvider)(nil)
 )
 
 // codexProviderSpec parameterizes the one shared Codex-format provider
-// implementation for Codex and its TraeX fork. Both reuse the same
+// implementation for Codex and its forks. All of them reuse the same
 // discovery, source-lookup, fingerprinting, and parsing code; they differ
 // only in the agent label and ID prefix applied via relabel. TraeX parses
 // through the Codex rollout reader and then relabels the result onto its
@@ -52,6 +58,11 @@ func codexProviderSpecForAgent(agent AgentType) codexProviderSpec {
 			agent:   AgentAugureCode,
 			relabel: relabelCodexResultAsAugureCode,
 		}
+	case AgentInterpreter:
+		return codexProviderSpec{
+			agent:   AgentInterpreter,
+			relabel: relabelCodexResultAsOpenInterpreter,
+		}
 	default:
 		return codexProviderSpec{agent: AgentCodex}
 	}
@@ -62,6 +73,7 @@ type codexProviderFactory struct {
 	spec            codexProviderSpec
 	cursorCache     *codexCursorCache
 	parentTurnCache *codexParentTurnCache
+	threadFiles     codexThreadFileCache
 }
 
 func newCodexProviderFactory(def AgentDef) ProviderFactory {
@@ -96,6 +108,35 @@ func newAugureCodeProviderFactory(def AgentDef) ProviderFactory {
 	}
 }
 
+// newOpenInterpreterProviderFactory serves Open Interpreter's rollout archive
+// with the Codex provider, relabeling every parsed session onto the
+// open-interpreter: ID prefix.
+func newOpenInterpreterProviderFactory(def AgentDef) ProviderFactory {
+	return &codexProviderFactory{
+		def:             cloneAgentDef(def),
+		spec:            codexProviderSpecForAgent(AgentInterpreter),
+		cursorCache:     newProductionCodexCursorCache(),
+		parentTurnCache: newCodexProductionParentTurnCache(),
+	}
+}
+
+// codexFormatAgents lists the agents whose sessions are Codex rollout JSONL
+// served by the shared Codex provider: Codex itself and the forks that
+// relabel its results onto their own ID prefix.
+var codexFormatAgents = []AgentType{
+	AgentCodex, AgentTraeX, AgentAugureCode, AgentInterpreter,
+}
+
+// CodexFormatAgents returns the agents whose sessions are Codex rollout
+// JSONL, Codex first.
+func CodexFormatAgents() []AgentType { return slices.Clone(codexFormatAgents) }
+
+// IsCodexFormatAgent reports whether an agent's sessions are Codex rollout
+// JSONL served by the shared Codex provider.
+func IsCodexFormatAgent(agent AgentType) bool {
+	return slices.Contains(codexFormatAgents, agent)
+}
+
 func (f *codexProviderFactory) Definition() AgentDef {
 	return cloneAgentDef(f.def)
 }
@@ -104,6 +145,9 @@ func (f *codexProviderFactory) Capabilities() Capabilities {
 	caps := codexProviderCapabilities()
 	if f.spec.agent == AgentCodex {
 		caps.Source.S3Discovery = CapabilitySupported
+		caps.Source.PollMetadataScan = CapabilitySupported
+		// Only Codex watches its home directory; see ChangedPathRelevance.
+		caps.Source.ChangedPathRelevance = CapabilitySupported
 	} else {
 		caps.RawCapture = RawCaptureCapabilities{}
 	}
@@ -114,6 +158,7 @@ func (f *codexProviderFactory) NewProvider(cfg ProviderConfig) Provider {
 	cfg = cfg.Clone()
 	sources := newCodexSourceSet(f.spec.agent, cfg.Roots)
 	sources.metadata = CodexMetadata{roots: cfg.MetadataDirs}
+	sources.threadFiles = &f.threadFiles
 	return &codexProvider{
 		Def:             cloneAgentDef(f.def),
 		Caps:            f.Capabilities(),
@@ -141,6 +186,36 @@ func (p *codexProvider) DiscoverEach(ctx context.Context, yield func(SourceRef) 
 	return p.sources.DiscoverEach(ctx, yield)
 }
 
+func (p *codexProvider) ReconciliationSourceRank(source SourceRef) ReconciliationSourceRank {
+	return CodexSourceRank(source)
+}
+
+// SourceForReconciliation allows a rollout restored after discovery to use
+// its plain sibling while retaining the discovered session identity.
+// Only existing files qualify, including when checking for deleted sources.
+func (p *codexProvider) SourceForReconciliation(
+	ctx context.Context, path, _ string,
+) (SourceRef, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return SourceRef{}, false, err
+	}
+	// Reconciliation already ranked this path. Only check its plain sibling;
+	// searching by UUID here repeats discovery for every compressed rollout.
+	if isCompressedCodexRolloutPath(path) && IsRegularFile(codexPlainRolloutPath(path)) {
+		path = codexPlainRolloutPath(path)
+	}
+	for _, root := range p.sources.roots {
+		source, ok := p.sources.sourceRef(root, path, true)
+		if !ok {
+			source, ok = p.sources.directPathSource(root, path, true)
+		}
+		if ok {
+			return source, true, nil
+		}
+	}
+	return SourceRef{}, false, nil
+}
+
 func (p *codexProvider) DiscoverRawCaptureSourcesEach(
 	ctx context.Context,
 	yield func(SourceRef) error,
@@ -155,6 +230,10 @@ func (p *codexProvider) DiscoverRawCaptureSourcesEach(
 			continue
 		}
 		err := p.sources.discoverEachRoot(ctx, root, func(source SourceRef) error {
+			if isCompressedCodexRolloutPath(source.DisplayPath) &&
+				IsRegularFile(codexPlainRolloutPath(source.DisplayPath)) {
+				return nil
+			}
 			// The first root accepting this layout owns the physical file for
 			// the whole pass, including across audit batches. Checking roots
 			// avoids retaining a set that grows with the transcript archive.
@@ -193,6 +272,12 @@ func (p *codexProvider) RawCaptureSourcesForChangedPath(
 	if p.sources.ownsCodexSidecars() &&
 		filepath.Base(req.Path) == CodexSessionIndexFilename {
 		return nil, nil
+	}
+	if isCompressedCodexRolloutPath(req.Path) {
+		plain := codexPlainRolloutPath(req.Path)
+		if IsRegularFile(plain) {
+			req.Path = plain
+		}
 	}
 	roots := p.sources.roots
 	if req.WatchRoot != "" {
@@ -294,6 +379,13 @@ func (p *codexProvider) SourcesForChangedPath(
 	return p.sources.SourcesForChangedPath(ctx, req)
 }
 
+func (p *codexProvider) ChangedPathRelevance(
+	ctx context.Context,
+	req ChangedPathRequest,
+) (ChangedPathRelevance, error) {
+	return p.sources.ChangedPathRelevance(ctx, req)
+}
+
 func (p *codexProvider) FindSource(
 	ctx context.Context,
 	req FindSourceRequest,
@@ -306,7 +398,9 @@ func (p *codexProvider) FindSource(
 // provider's roots whose filename carries the given session UUID, without the
 // live-over-archived deduplication Discover applies. A UUID can exist as both a
 // live dated copy and a flat archived copy under the same root; the sync engine
-// uses the full set so an mtime cutoff can judge each copy independently.
+// uses the full set so an mtime cutoff can judge each copy independently. A
+// compressed copy beside its plain file is left out: the plain file is the one
+// Codex appends to, so no cutoff may choose the compressed one over it.
 func (p *codexProvider) AllSourcePathsForUUID(uuid string) []string {
 	if uuid == "" {
 		return nil
@@ -320,6 +414,10 @@ func (p *codexProvider) AllSourcePathsForUUID(uuid string) []string {
 			}
 			clean := filepath.Clean(path)
 			if _, ok := seen[clean]; ok {
+				continue
+			}
+			if isCompressedCodexRolloutPath(clean) &&
+				IsRegularFile(codexPlainRolloutPath(clean)) {
 				continue
 			}
 			seen[clean] = struct{}{}
@@ -357,6 +455,16 @@ func (p *codexProvider) Fingerprint(
 	return p.sources.Fingerprint(ctx, source)
 }
 
+// parentRoots includes the labeled home that owns a discovered child.
+func (p *codexProvider) parentRoots(path string) []string {
+	for _, root := range p.sources.roots {
+		if _, sessions := codexLabeledSession(root, path); sessions != "" {
+			return append(slices.Clone(p.sources.roots), sessions)
+		}
+	}
+	return p.sources.roots
+}
+
 func (p *codexProvider) PlanRawCapture(
 	ctx context.Context,
 	source SourceRef,
@@ -364,6 +472,7 @@ func (p *codexProvider) PlanRawCapture(
 	if err := ctx.Err(); err != nil {
 		return RawCapturePlan{}, err
 	}
+	ctx = p.parentInventoryContext(ctx)
 	if p.spec.agent != AgentCodex {
 		return RawCapturePlan{}, invalidRawCapturePlan("provider does not own Codex raw companions")
 	}
@@ -373,7 +482,7 @@ func (p *codexProvider) PlanRawCapture(
 	}
 	captureRoot := filepath.Clean(src.Root)
 	indexPath := codexSessionIndexPath(src.Path)
-	if indexPath != "" {
+	if indexPath != "" && CodexSourceLabel(src.Root, src.Path) == "" {
 		// The provider reads this named sibling as session metadata, so raw
 		// capture widens only far enough to preserve the same parse inputs.
 		captureRoot = filepath.Dir(indexPath)
@@ -391,37 +500,55 @@ func (p *codexProvider) PlanRawCapture(
 	}}
 	var sidecarRoots []string
 	if parentID, needed := codexReplayParentIDContext(ctx, src.Path); needed {
-		parentPath := ""
-		for _, root := range p.sources.roots {
+		resolvedSource, err := filepath.EvalSymlinks(src.Path)
+		if err != nil {
+			return RawCapturePlan{}, invalidRawCapturePlan(
+				"resolve Codex source: %s", rawCaptureFilesystemError(err),
+			)
+		}
+		seen := map[string]bool{resolvedSource: true}
+		for _, root := range p.parentRoots(src.Path) {
 			if err := ctx.Err(); err != nil {
 				return RawCapturePlan{}, err
 			}
-			candidate := p.sources.findSourceFile(root, parentID)
-			if candidate == "" || samePath(candidate, src.Path) {
-				continue
+			// Match parentTurnResolver: a fork can replay turns from the
+			// original rollout and any page in any configured root.
+			parentPaths, err := p.sources.findThreadSourceFiles(ctx, root, parentID)
+			if err != nil {
+				return RawCapturePlan{}, invalidRawCapturePlan(
+					"find Codex replay parent: %s", rawCaptureFilesystemError(err),
+				)
 			}
-			parentPath = candidate
-			break
-		}
-		// Missing parents preserve the child's history, matching local parsing.
-		if parentPath != "" {
-			// One named parent may come from any configured root. Give an
-			// external parent its own flat root so it cannot collide with the
-			// child's layout, and hosted lookup can find it by session UUID.
-			parentRel := filepath.Join("replay-parent", filepath.Base(parentPath))
-			if rawCapturePathWithin(captureRoot, parentPath) {
-				parentRel, err = filepath.Rel(captureRoot, parentPath)
+			for _, parentPath := range parentPaths {
+				parentPath = filepath.Clean(parentPath)
+				// Match the file identity used by raw-capture validation.
+				resolvedParent, err := filepath.EvalSymlinks(parentPath)
 				if err != nil {
 					return RawCapturePlan{}, invalidRawCapturePlan(
 						"resolve Codex replay parent: %s", rawCaptureFilesystemError(err),
 					)
 				}
-			} else {
-				sidecarRoots = append(sidecarRoots, filepath.Dir(parentPath))
+				if seen[resolvedParent] {
+					continue
+				}
+				seen[resolvedParent] = true
+				// Separate flat roots preserve even same-named external
+				// rollouts and let hosted discovery find every captured file.
+				parentRel := filepath.Join(fmt.Sprintf("replay-parent-%d", len(entries)), filepath.Base(parentPath))
+				if rawCapturePathWithin(captureRoot, parentPath) {
+					parentRel, err = filepath.Rel(captureRoot, parentPath)
+					if err != nil {
+						return RawCapturePlan{}, invalidRawCapturePlan(
+							"resolve Codex replay parent: %s", rawCaptureFilesystemError(err),
+						)
+					}
+				} else {
+					sidecarRoots = append(sidecarRoots, filepath.Dir(parentPath))
+				}
+				entries = append(entries, RawCaptureEntry{
+					Path: filepath.ToSlash(parentRel), LocalPath: parentPath,
+				})
 			}
-			entries = append(entries, RawCaptureEntry{
-				Path: filepath.ToSlash(parentRel), LocalPath: parentPath,
-			})
 		}
 	}
 	for i, candidate := range p.sources.metadata.IndexPaths(src.Path) {
@@ -435,7 +562,8 @@ func (p *codexProvider) PlanRawCapture(
 			if i > 0 {
 				logical = fmt.Sprintf("alias-homes/%d/%s", i, CodexSessionIndexFilename)
 			}
-			if p.Config.StableSourceSnapshots && rawCapturePathWithin(captureRoot, candidate) {
+			if (p.Config.StableSourceSnapshots || i == 0 && CodexSourceLabel(src.Root, src.Path) != "") &&
+				rawCapturePathWithin(captureRoot, candidate) {
 				// Materialized aliases already have custody paths. Keep their
 				// original ordinals even when missing indexes left gaps.
 				rel, err := filepath.Rel(captureRoot, candidate)
@@ -489,12 +617,53 @@ func (p *codexProvider) ComputeMultiFileStatHash(chatPath string) uint64 {
 	return fileStatTupleDigest(0xC2, paths...)
 }
 
+// ParseSourceSize reports decoded size for memory admission and staging.
+// Codex writes one zstd frame; older frames may omit its decoded size.
+func (p *codexProvider) ParseSourceSize(ctx context.Context, source SourceRef) (int64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	path, ok := p.sources.pathFromSource(source)
+	if !ok {
+		return 0, errors.New("codex source path unavailable")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return 0, err
+	}
+	if !isCompressedCodexRolloutPath(path) {
+		return info.Size(), nil
+	}
+	var prefix [zstd.HeaderMaxSize]byte
+	n, err := io.ReadFull(f, prefix[:])
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return 0, err
+	}
+	var header zstd.Header
+	if err := header.Decode(prefix[:n]); err != nil {
+		return 0, fmt.Errorf("read codex rollout size: %w", err)
+	}
+	if !header.HasFCS || header.FrameContentSize > math.MaxInt64 {
+		return -1, nil
+	}
+	return int64(header.FrameContentSize), nil
+}
+
 func (p *codexProvider) Parse(
 	ctx context.Context,
 	req ParseRequest,
 ) (ParseOutcome, error) {
 	if err := ctx.Err(); err != nil {
 		return ParseOutcome{}, err
+	}
+	// Materialized roots are removed before the engine batch completes.
+	if _, materialized := req.Source.Opaque.(MaterializedFileSource); materialized {
+		ctx = context.WithValue(ctx, codexThreadInventoryContextKey{}, (*codexThreadInventoryBatch)(nil))
 	}
 	path, ok := p.sources.pathFromSource(req.Source)
 	if !ok {
@@ -572,6 +741,10 @@ func ParseCodexSessionStreaming(
 	source SourceRef,
 	sink CodexSessionSink,
 ) (*ParsedSession, []ParsedMessage, []byte, []byte, string, string, error) {
+	// Materialized roots disappear before the enclosing sync batch completes.
+	if _, materialized := source.Opaque.(MaterializedFileSource); materialized {
+		ctx = context.WithValue(ctx, codexThreadInventoryContextKey{}, (*codexThreadInventoryBatch)(nil))
+	}
 	provider, ok := NewProvider(AgentCodex, cfg)
 	if !ok {
 		return nil, nil, nil, nil, "", "",
@@ -587,19 +760,15 @@ func ParseCodexSessionStreaming(
 		return nil, nil, nil, nil, "", "",
 			errors.New("codex source path unavailable")
 	}
-	f, err := os.Open(path)
+	snapshot, err := openCodexRollout(ctx, path)
 	if err != nil {
-		return nil, nil, nil, nil, "", "", fmt.Errorf("open %s: %w", path, err)
+		return nil, nil, nil, nil, "", "", err
 	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return nil, nil, nil, nil, "", "", fmt.Errorf("stat %s: %w", path, err)
-	}
+	defer snapshot.Close()
 	sess, msgs, cursor, safe, hashState, anchorDigest, retryReason, err := cp.parseCodexSessionSnapshotStreaming(
 		ctx, path,
 		firstNonEmptyJSONLString("", cfg.Machine),
-		false, f, info, sink,
+		false, *snapshot, sink,
 	)
 	if err != nil {
 		return nil, nil, nil, nil, "", "", err
@@ -635,6 +804,12 @@ func (p *codexProvider) ParseIncremental(
 			errors.New("codex source path unavailable")
 	}
 	if req.Offset < 0 || req.Fingerprint.Size < req.Offset {
+		return IncrementalOutcome{ForceReplace: true},
+			IncrementalNeedsFullParse, nil
+	}
+	if isCompressedCodexRolloutPath(path) {
+		// A compressed rollout has no byte offsets the stored session could
+		// resume from: it is parsed in full and replaces the stored rows.
 		return IncrementalOutcome{ForceReplace: true},
 			IncrementalNeedsFullParse, nil
 	}
@@ -774,9 +949,10 @@ type codexSourceSet struct {
 	// agent labels the sources this set emits. Codex-format forks share
 	// the layout but must not share a discovery namespace: keying sources
 	// by agent keeps a TraeX UUID from colliding with a Codex one.
-	agent    AgentType
-	roots    []string
-	metadata CodexMetadata
+	agent       AgentType
+	roots       []string
+	metadata    CodexMetadata
+	threadFiles *codexThreadFileCache
 }
 
 func newCodexSourceSet(agent AgentType, roots []string) codexSourceSet {
@@ -797,7 +973,7 @@ func (s codexSourceSet) ownsCodexSidecars() bool {
 }
 
 func (s codexSourceSet) Discover(ctx context.Context) ([]SourceRef, error) {
-	return s.discover(ctx, func(string) bool { return true })
+	return s.discover(ctx, func(string) bool { return true }, true)
 }
 
 func (s codexSourceSet) DiscoverEach(
@@ -823,7 +999,7 @@ func (s codexSourceSet) discoverEachRoot(
 		if !s.ownsCodexSidecars() {
 			return nil
 		}
-		for _, file := range s3PrefixScan(root, codexS3Scanner()) {
+		for _, file := range codexS3PreferredFiles(s3PrefixScan(root, codexS3Scanner())) {
 			if err := yield(s3SourceRefFromDiscoveredFile(root, file)); err != nil {
 				return err
 			}
@@ -855,6 +1031,7 @@ func (s codexSourceSet) discoverEachRoot(
 func (s codexSourceSet) discover(
 	ctx context.Context,
 	includeRoot func(string) bool,
+	withLabeled bool,
 ) ([]SourceRef, error) {
 	var sources []SourceRef
 	byKey := make(map[string]SourceRef)
@@ -870,11 +1047,12 @@ func (s codexSourceSet) discover(
 			// directly and carry each one's durable metadata in the Opaque
 			// payload. Each object is its own session keyed by URI, so the
 			// live-over-archived preference (which inspects a local codexSource
-			// layout) does not apply here.
+			// layout) does not apply here; only a compressed object beside its
+			// plain one is folded into it.
 			if !s.ownsCodexSidecars() {
 				continue
 			}
-			for _, file := range s3PrefixScan(root, codexS3Scanner()) {
+			for _, file := range codexS3PreferredFiles(s3PrefixScan(root, codexS3Scanner())) {
 				source := s3SourceRefFromDiscoveredFile(root, file)
 				if _, ok := byKey[source.Key]; ok {
 					continue
@@ -883,7 +1061,17 @@ func (s codexSourceSet) discover(
 			}
 			continue
 		}
-		for _, path := range s.discoverSessionPaths(root) {
+		paths := s.discoverSessionPaths(root)
+		if withLabeled {
+			dirs, err := labeledSessionDirs(ctx, root)
+			if err != nil {
+				return nil, err
+			}
+			for _, dir := range dirs {
+				paths = append(paths, s.discoverSessionPaths(dir)...)
+			}
+		}
+		for _, path := range paths {
 			source, ok := s.sourceRef(root, path, true)
 			if !ok {
 				source, ok = s.directPathSource(root, path, true)
@@ -903,6 +1091,24 @@ func (s codexSourceSet) discover(
 	}
 	sortJSONLSources(sources)
 	return sources, nil
+}
+
+func labeledSessionDirs(ctx context.Context, root string) ([]string, error) {
+	var dirs []string
+	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return nil //nolint:nilerr // Keep available sessions when a path is unreadable.
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if entry.IsDir() && strings.HasPrefix(entry.Name(), ".codex-run-v1-") {
+			dirs = append(dirs, filepath.Join(path, "sessions"))
+			return filepath.SkipDir
+		}
+		return nil
+	})
+	return dirs, err
 }
 
 // discoverSessionPaths finds all Codex JSONL session file paths under
@@ -967,18 +1173,18 @@ func (s codexSourceSet) findSourceFile(sessionsDir, sessionID string) string {
 			if !isCodexSessionFilename(name) {
 				continue
 			}
-			if extractUUIDFromRollout(name) == sessionID {
-				archived = filepath.Join(sessionsDir, name)
-				break
+			if extractUUIDFromRollout(name) != sessionID {
+				continue
+			}
+			candidate := filepath.Join(sessionsDir, name)
+			if archived == "" || preferCodexRolloutPath(candidate, archived) {
+				archived = candidate
 			}
 		}
 	}
 
 	var live string
 	walkCodexDayDirs(sessionsDir, func(dayPath string) bool {
-		if live != "" {
-			return false
-		}
 		dayEntries, err := os.ReadDir(dayPath)
 		if err != nil {
 			return true
@@ -991,17 +1197,74 @@ func (s codexSourceSet) findSourceFile(sessionsDir, sessionID string) string {
 			if !isCodexSessionFilename(name) {
 				continue
 			}
-			if extractUUIDFromRollout(name) == sessionID {
-				live = filepath.Join(dayPath, name)
-				return false
+			if extractUUIDFromRollout(name) != sessionID {
+				continue
+			}
+			candidate := filepath.Join(dayPath, name)
+			if live == "" || preferCodexRolloutPath(candidate, live) {
+				live = candidate
 			}
 		}
-		return true
+		// The first day directory holding the session has both its forms.
+		return live == ""
 	})
 	if live != "" {
 		return live
 	}
 	return archived
+}
+
+// CodexParentRolloutChecker reports whether the original rollout for a Codex
+// fork's replay parent currently exists under the provider's roots.
+type CodexParentRolloutChecker interface {
+	HasCodexParentRollout(ctx context.Context, childPath, parentID string) (bool, error)
+}
+
+func (p *codexProvider) HasCodexParentRollout(
+	ctx context.Context, childPath, parentID string,
+) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if parentID == "" || !IsValidSessionID(parentID) {
+		return false, nil
+	}
+	ctx = p.parentInventoryContext(ctx)
+	cleanChild := filepath.Clean(childPath)
+	for _, root := range p.parentRoots(childPath) {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		if isS3URI(root) {
+			// S3 parents live outside local directory inventories; let the
+			// full parse hydrate and resolve them.
+			return true, nil
+		}
+		parentPaths, err := p.sources.findThreadSourceFiles(ctx, root, parentID)
+		if err != nil {
+			return false, err
+		}
+		p.sources.threadFiles.recordParent(
+			ctx, root, parentID, parentPaths,
+			CodexParentInventorySource{Agent: p.spec.agent, Path: childPath},
+		)
+		for _, path := range parentPaths {
+			if filepath.Clean(path) != cleanChild &&
+				CodexSessionUUIDFromFilename(filepath.Base(path)) == parentID {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+// findThreadSourceFiles returns every rollout of a thread under sessionsDir,
+// live or archived: its own file and each revert page (<thread>_<rollout>).
+func (s codexSourceSet) findThreadSourceFiles(ctx context.Context, sessionsDir, threadID string) ([]string, error) {
+	if !IsValidSessionID(threadID) {
+		return nil, nil
+	}
+	return s.threadFiles.find(ctx, sessionsDir, threadID)
 }
 
 func (s codexSourceSet) WatchPlan(context.Context) (WatchPlan, error) {
@@ -1014,7 +1277,7 @@ func (s codexSourceSet) WatchPlan(context.Context) (WatchPlan, error) {
 		roots = append(roots, WatchRoot{
 			Path:         root,
 			Recursive:    true,
-			IncludeGlobs: []string{"*.jsonl"},
+			IncludeGlobs: []string{"*" + codexRolloutSuffix, "*" + codexCompressedRolloutSuffix},
 			DebounceKey:  string(s.agent) + ":sessions:" + root,
 		})
 		if !s.ownsCodexSidecars() {
@@ -1038,6 +1301,56 @@ func (s codexSourceSet) WatchPlan(context.Context) (WatchPlan, error) {
 	return WatchPlan{Roots: roots}, nil
 }
 
+// ChangedPathRelevance classifies the direct children of Codex's home
+// directory, which the watch observes without recursion for the title
+// index. Codex also keeps its own SQLite databases, logs, lock files, and
+// caches there and changes them constantly; none of them holds session data.
+// Activity hints in history.jsonl are polled separately and do not need the
+// watch. The title index is data. A transcript root, or a directory that
+// holds one, stays unclassified, as does everything under the transcript
+// roots, for SourcesForChangedPath to map.
+func (s codexSourceSet) ChangedPathRelevance(
+	ctx context.Context,
+	req ChangedPathRequest,
+) (ChangedPathRelevance, error) {
+	if err := ctx.Err(); err != nil {
+		return ChangedPathUnclassified, err
+	}
+	if !s.ownsCodexSidecars() || req.WatchRoot == "" {
+		return ChangedPathUnclassified, nil
+	}
+	home := filepath.Clean(req.WatchRoot)
+	path := filepath.Clean(req.Path)
+	if filepath.Dir(path) != home || !s.isMetadataDir(home) {
+		return ChangedPathUnclassified, nil
+	}
+	if filepath.Base(path) == CodexSessionIndexFilename {
+		return ChangedPathDataBearing, nil
+	}
+	for _, root := range s.roots {
+		if !isS3URI(root) && isWithinRoot(path, root) {
+			return ChangedPathUnclassified, nil
+		}
+	}
+	return ChangedPathNonData, nil
+}
+
+// isMetadataDir reports whether dir is the metadata directory of a local
+// transcript root, which the watch plan observes for the title index.
+func (s codexSourceSet) isMetadataDir(dir string) bool {
+	for _, root := range s.roots {
+		if isS3URI(root) {
+			continue
+		}
+		for _, candidate := range s.metadata.dirs(root) {
+			if filepath.Clean(candidate) == dir {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (s codexSourceSet) SourcesForChangedPath(
 	ctx context.Context,
 	req ChangedPathRequest,
@@ -1049,22 +1362,35 @@ func (s codexSourceSet) SourcesForChangedPath(
 		filepath.Base(req.Path) == CodexSessionIndexFilename {
 		return s.sourcesForIndexPath(ctx, req.Path)
 	}
+	compressed := isCompressedCodexRolloutPath(req.Path)
+	if compressed {
+		// Codex restores this same rollout path before appending. Prefer its
+		// plain sibling, following the producer lifecycle documented in
+		// docs/internal/session-format-sources.md under Codex.
+		plain := codexPlainRolloutPath(req.Path)
+		if IsRegularFile(plain) {
+			req.Path = plain
+		}
+	}
 	for _, root := range s.roots {
 		source, ok := s.sourceRef(root, req.Path, true)
 		if !ok {
 			source, ok = s.directPathSource(root, req.Path, true)
 		}
-		if ok {
-			return []SourceRef{source}, nil
-		}
-		if !jsonlMissingPathFallbackAllowed(req) {
-			continue
-		}
-		source, ok = s.sourceRef(root, req.Path, false)
-		if !ok {
-			source, ok = s.directPathSource(root, req.Path, false)
+		if !ok && jsonlMissingPathFallbackAllowed(req) {
+			source, ok = s.sourceRef(root, req.Path, false)
+			if !ok {
+				source, ok = s.directPathSource(root, req.Path, false)
+			}
 		}
 		if ok {
+			if compressed {
+				preferred, err := s.preferredKnownRolloutSource(ctx, source)
+				if err != nil {
+					return nil, err
+				}
+				source = preferred
+			}
 			return []SourceRef{source}, nil
 		}
 	}
@@ -1087,29 +1413,22 @@ func (s codexSourceSet) FindSource(
 				if !req.RequireFreshSource || req.PreferStoredSource {
 					return source, true, nil
 				}
-				return s.canonicalSource(ctx, source)
+				preferred, err := s.preferredKnownRolloutSource(ctx, source)
+				return preferred, err == nil, err
 			}
 			if source, ok := s.directPathSource(root, path, true); ok {
 				if !req.RequireFreshSource || req.PreferStoredSource {
 					return source, true, nil
 				}
-				return s.canonicalSource(ctx, source)
+				preferred, err := s.preferredKnownRolloutSource(ctx, source)
+				return preferred, err == nil, err
 			}
 		}
 	}
 	if req.RawSessionID == "" {
 		return SourceRef{}, false, nil
 	}
-	for _, root := range s.roots {
-		path := s.findSourceFile(root, req.RawSessionID)
-		if path == "" {
-			continue
-		}
-		if source, ok := s.sourceRef(root, path, true); ok {
-			return s.canonicalSource(ctx, source)
-		}
-	}
-	return SourceRef{}, false, nil
+	return s.findCanonicalSource(ctx, req.RawSessionID)
 }
 
 func (s codexSourceSet) Fingerprint(
@@ -1187,9 +1506,23 @@ func (s codexSourceSet) sourcesForIndexPath(
 		return nil, err
 	}
 	indexDir := filepath.Dir(indexPath)
+	for _, root := range s.roots {
+		if sessions := CodexLabeledIndexSessions(root, indexPath); sessions != "" {
+			var sources []SourceRef
+			for _, path := range s.discoverSessionPaths(sessions) {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+				if ref, ok := s.sourceRef(root, path, true); ok {
+					sources = append(sources, ref)
+				}
+			}
+			return sources, nil
+		}
+	}
 	return s.discover(ctx, func(root string) bool {
 		return slices.Contains(s.metadata.dirs(root), indexDir)
-	})
+	}, false)
 }
 
 func (s codexSourceSet) sourceRef(
@@ -1205,6 +1538,10 @@ func (s codexSourceSet) sourceRef(
 	}
 	if requireRegular && !IsRegularFile(path) {
 		return SourceRef{}, false
+	}
+	labelRoot, label := CodexSourceLabelRoot(s.roots, path)
+	if label != "" {
+		root = labelRoot
 	}
 	return SourceRef{
 		Provider:       s.agent,
@@ -1227,7 +1564,7 @@ func (s codexSourceSet) directPathSource(
 ) (SourceRef, bool) {
 	root = filepath.Clean(root)
 	path = filepath.Clean(path)
-	if !strings.HasSuffix(path, ".jsonl") || !pathUnderRoot(root, path) {
+	if !hasCodexRolloutSuffix(path) || !pathUnderRoot(root, path) {
 		return SourceRef{}, false
 	}
 	if requireRegular && !IsRegularFile(path) {
@@ -1245,37 +1582,80 @@ func (s codexSourceSet) directPathSource(
 	}, true
 }
 
-func (s codexSourceSet) canonicalSource(
+// preferredKnownRolloutSource checks the known filename in each supported
+// layout. Compression keeps that filename and only adds .zst. Do not turn a
+// changed-path event into a UUID scan over every session in every root.
+func (s codexSourceSet) preferredKnownRolloutSource(
 	ctx context.Context,
 	source SourceRef,
-) (SourceRef, bool, error) {
+) (SourceRef, error) {
 	src, ok := source.Opaque.(codexSource)
 	if !ok || src.UUID == "" {
-		return source, true, nil
+		return source, nil
 	}
+	name := filepath.Base(codexPlainRolloutPath(src.Path))
+	relativePaths := []string{name}
+	if src.Layout == CodexLayoutDated {
+		if day, err := filepath.Rel(src.Root, filepath.Dir(src.Path)); err == nil {
+			relativePaths = append(relativePaths, filepath.Join(day, name))
+		}
+	} else {
+		// Flat archives retain the timestamp in the original rollout name.
+		date, _, _ := strings.Cut(strings.TrimPrefix(name, "rollout-"), "T")
+		if day, err := time.Parse("2006-01-02", date); err == nil {
+			relativePaths = append(relativePaths, filepath.Join(day.Format("2006/01/02"), name))
+		}
+	}
+	best := source
+	found := false
+	for _, root := range s.roots {
+		if err := ctx.Err(); err != nil {
+			return SourceRef{}, err
+		}
+		if isS3URI(root) {
+			continue
+		}
+		for _, relative := range relativePaths {
+			for _, suffix := range []string{"", ".zst"} {
+				candidate, ok := s.sourceRef(root, filepath.Join(root, relative)+suffix, true)
+				if ok && (!found || preferCodexSource(candidate, best)) {
+					best, found = candidate, true
+				}
+			}
+		}
+	}
+	return best, nil
+}
+
+func (s codexSourceSet) findCanonicalSource(ctx context.Context, uuid string) (SourceRef, bool, error) {
 	var best SourceRef
 	foundExisting := false
 	for _, root := range s.roots {
 		if err := ctx.Err(); err != nil {
 			return SourceRef{}, false, err
 		}
-		path := s.findSourceFile(root, src.UUID)
-		if path == "" {
-			continue
+		paths := []string{s.findSourceFile(root, uuid)}
+		if s.agent == AgentCodex {
+			dirs, err := labeledSessionDirs(ctx, root)
+			if err != nil {
+				return SourceRef{}, false, err
+			}
+			for _, dir := range dirs {
+				paths = append(paths, s.discoverSessionPaths(dir)...)
+			}
 		}
-		candidate, ok := s.sourceRef(root, path, true)
-		if !ok {
-			continue
-		}
-		if !foundExisting || preferCodexSource(candidate, best) {
-			best = candidate
-			foundExisting = true
+		for _, path := range paths {
+			if extractUUIDFromRollout(filepath.Base(path)) != uuid {
+				continue
+			}
+			candidate, ok := s.sourceRef(root, path, true)
+			if ok && (!foundExisting || preferCodexSource(candidate, best)) {
+				best = candidate
+				foundExisting = true
+			}
 		}
 	}
-	if !foundExisting {
-		return source, true, nil
-	}
-	return best, true, nil
+	return best, foundExisting, nil
 }
 
 func codexSourceKey(agent AgentType, uuid string) string {
@@ -1292,13 +1672,76 @@ func CodexSourceKey(agent AgentType, uuid string) string {
 	return codexSourceKey(agent, uuid)
 }
 
+const codexLabeledSourceClass = 2
+
+// CodexSourceRank ranks a source for duplicate selection.
+func CodexSourceRank(source SourceRef) ReconciliationSourceRank {
+	src, ok := source.Opaque.(codexSource)
+	if !ok || CodexSourceLabel(src.Root, src.Path) == "" {
+		return ReconciliationSourceRank{}
+	}
+	path := src.Path
+	if plain := codexPlainRolloutPath(path); isCompressedCodexRolloutPath(path) && IsRegularFile(plain) {
+		path = plain
+	}
+	var recency int64
+	if info, err := os.Stat(path); err == nil {
+		recency = info.ModTime().UnixNano()
+	}
+	tieBreak := int64(1)
+	if isCompressedCodexRolloutPath(src.Path) {
+		tieBreak = 0
+	}
+	return ReconciliationSourceRank{
+		Class: codexLabeledSourceClass, Recency: recency, TieBreak: tieBreak, Path: src.Path,
+	}
+}
+
+// PreferLabeledCodexSource compares labeled copies, or leaves ordinary copies to the caller.
+func PreferLabeledCodexSource(candidate, current SourceRef) (preferred, compared bool) {
+	candRank, currRank := CodexSourceRank(candidate), CodexSourceRank(current)
+	if candRank.Class != 0 || currRank.Class != 0 {
+		if candRank.Class != currRank.Class {
+			return candRank.Class > currRank.Class, true
+		}
+		if candRank.Recency != currRank.Recency {
+			return candRank.Recency > currRank.Recency, true
+		}
+		if candRank.TieBreak != currRank.TieBreak {
+			return candRank.TieBreak > currRank.TieBreak, true
+		}
+		return candRank.Path < currRank.Path, true
+	}
+	return false, false
+}
+
+// preferCodexSource ranks labeled copies by recency and keeps ordinary layout precedence.
 func preferCodexSource(candidate, current SourceRef) bool {
+	if preferred, compared := PreferLabeledCodexSource(candidate, current); compared {
+		return preferred
+	}
 	cand := candidate.Opaque.(codexSource)
 	curr := current.Opaque.(codexSource)
 	if cand.Layout != curr.Layout {
 		return cand.Layout == CodexLayoutDated
 	}
-	return candidate.DisplayPath < current.DisplayPath
+	return preferCodexRolloutPath(candidate.DisplayPath, current.DisplayPath)
+}
+
+// preferCodexRolloutPath orders two files of one session within a layout:
+// the plain rollout before the compressed one, because Codex appends to the
+// plain file and unpacks a resumed thread back to it, then the lexically
+// smaller path.
+// This is representation precedence. A suffix alone does not establish which
+// of two independently imported copies has newer content; Codex compression
+// does not create divergent copies across configured roots.
+func preferCodexRolloutPath(candidate, current string) bool {
+	candCompressed := isCompressedCodexRolloutPath(candidate)
+	currCompressed := isCompressedCodexRolloutPath(current)
+	if candCompressed != currCompressed {
+		return !candCompressed
+	}
+	return candidate < current
 }
 
 func codexProviderUserMessageCount(messages []ParsedMessage) int {

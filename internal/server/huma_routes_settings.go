@@ -83,6 +83,10 @@ func (s *Server) humaGetSettings(
 		if !def.FileBased && def.EnvVar == "" {
 			continue
 		}
+		// AgentsView writes these roots itself; there is nothing to configure.
+		if def.DataDirRoot != "" {
+			continue
+		}
 		d := s.cfg.ConfiguredDirs(def.Type)
 		if d == nil {
 			d = []string{}
@@ -123,6 +127,12 @@ func (s *Server) humaGetSettings(
 		InsightDefaultAgent: resolvedInsightDefaultAgent(s.cfg),
 		RequireAuth:         s.cfg.RequireAuth,
 		ReadOnly:            s.db.ReadOnly(),
+		RestartSupported:    s.restartSupported(),
+	}
+	if active, ok := s.db.(interface {
+		ToolResultImages() config.ToolResultImages
+	}); ok {
+		resp.RestartRequired = toolResultImagesValue(s.cfg.ToolResultImages) != toolResultImagesValue(active.ToolResultImages())
 	}
 	if isLocalhostContext(ctx) {
 		resp.AuthToken = s.cfg.AuthToken
@@ -136,7 +146,11 @@ func (s *Server) humaUpdateSettings(
 	ctx context.Context,
 	in *settingsInput,
 ) (*jsonOutput[settingsResponse], error) {
-	if s.db.ReadOnly() {
+	// A read-only store blocks writes to session data, not to config.toml.
+	// Display preferences only change how this server renders data, so they
+	// stay editable; fields that change ingestion, archive content, or
+	// access control do not.
+	if s.db.ReadOnly() && !in.Body.displayOnly() {
 		return nil, apiError(http.StatusNotImplemented,
 			"settings cannot be modified in read-only mode")
 	}
@@ -294,7 +308,7 @@ func (s *Server) humaListWorktreeMappings(
 	if machine == "" {
 		machine = localMachine
 	}
-	machine, err = db.ResolveMachineFilter(ctx, localDB, machine)
+	machine, err = db.ResolveMachineAliases(ctx, localDB, machine)
 	if err != nil {
 		return nil, serverError(err)
 	}

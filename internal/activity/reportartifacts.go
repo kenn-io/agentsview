@@ -40,17 +40,19 @@ type ProgressFunc func(Progress)
 // archive changes may force a harmless refresh, while the canonical artifact
 // digest remains the final consistency check.
 type SourceProbe struct {
-	HostedIdentityRevision    int64  `json:"hosted_identity_revision,omitempty"`
-	HostedSelectionRevision   int64  `json:"hosted_selection_revision,omitempty"`
-	HostedCorpusRevision      int64  `json:"hosted_corpus_revision,omitempty"`
-	SessionCount              int64  `json:"session_count"`
-	MaxSessionModified        string `json:"max_session_modified"`
-	MaxDataVersion            int64  `json:"max_data_version"`
-	MaxMessageID              int64  `json:"max_message_id"`
-	MaxUsageID                int64  `json:"max_usage_id"`
-	MaxPricingUpdated         string `json:"max_pricing_updated"`
-	ProjectIdentityGeneration int64  `json:"project_identity_generation"`
-	PreparedUsageFingerprint  string `json:"prepared_usage_fingerprint,omitempty"`
+	HostedIdentityRevision          int64  `json:"hosted_identity_revision,omitempty"`
+	HostedSelectionRevision         int64  `json:"hosted_selection_revision,omitempty"`
+	HostedCorpusRevision            int64  `json:"hosted_corpus_revision,omitempty"`
+	SessionCount                    int64  `json:"session_count"`
+	MaxSessionModified              string `json:"max_session_modified"`
+	MaxDataVersion                  int64  `json:"max_data_version"`
+	MaxMessageID                    int64  `json:"max_message_id"`
+	MaxUsageID                      int64  `json:"max_usage_id"`
+	MaxPricingUpdated               string `json:"max_pricing_updated"`
+	ProjectIdentityGeneration       int64  `json:"project_identity_generation"`
+	UsageChangeRevision             int64  `json:"usage_change_revision,omitempty"`
+	PreparedUsageFingerprint        string `json:"prepared_usage_fingerprint,omitempty"`
+	SessionRelationshipsFingerprint string `json:"session_relationships_fingerprint,omitempty"`
 }
 
 type SessionSort string
@@ -61,6 +63,8 @@ const (
 	SessionSortFirstActive  SessionSort = "first_active"
 	SessionSortProject      SessionSort = "project"
 	SessionSortAgent        SessionSort = "agent"
+	SessionSortSession      SessionSort = "session"
+	SessionSortModel        SessionSort = "model"
 )
 
 type SessionPageOptions struct {
@@ -108,7 +112,7 @@ func NormalizeSessionPageOptions(options SessionPageOptions) (SessionPageOptions
 	}
 	switch options.Sort {
 	case SessionSortAgentMinutes, SessionSortCost, SessionSortFirstActive,
-		SessionSortProject, SessionSortAgent:
+		SessionSortProject, SessionSortAgent, SessionSortSession, SessionSortModel:
 	default:
 		return SessionPageOptions{}, fmt.Errorf("invalid activity session sort %q", options.Sort)
 	}
@@ -279,6 +283,27 @@ func compareSessionRows(left, right SessionRow, sortKey SessionSort) int {
 		return compareInt64(left.Cost.Microdollars, right.Cost.Microdollars)
 	case SessionSortFirstActive:
 		return compareOptionalString(left.FirstActive, right.FirstActive)
+	case SessionSortSession:
+		leftTitle, rightTitle := left.Title, right.Title
+		if leftTitle == "" {
+			leftTitle = left.SessionID
+		}
+		if rightTitle == "" {
+			rightTitle = right.SessionID
+		}
+		return strings.Compare(leftTitle, rightTitle)
+	case SessionSortModel:
+		leftMixed, rightMixed := len(left.Models) > 1, len(right.Models) > 1
+		if leftMixed != rightMixed {
+			if leftMixed {
+				return 1
+			}
+			return -1
+		}
+		if leftMixed {
+			return 0
+		}
+		return strings.Compare(left.PrimaryModel, right.PrimaryModel)
 	case SessionSortProject:
 		return strings.Compare(left.Project, right.Project)
 	case SessionSortAgent:

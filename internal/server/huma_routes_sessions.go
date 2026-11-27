@@ -19,11 +19,15 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/sessionwatch"
+	"go.kenn.io/agentsview/internal/signals"
 	"go.kenn.io/agentsview/internal/stringutil"
+	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
 
 func (s *Server) registerSessionRoutes() {
@@ -35,7 +39,10 @@ func (s *Server) registerSessionRoutes() {
 	s.get(group, "/session-ids/resolve", "Resolve session IDs", s.humaResolveSessionIDs)
 	s.get(group, "/sessions/{id}", "Get session", s.humaGetSession)
 	s.get(group, "/sessions/{id}/messages", "List session messages", s.humaGetMessages)
+	s.get(group, "/sessions/{id}/commits", "List session commits", s.humaSessionCommits)
+	s.get(group, "/sessions/{id}/file-references", "Find session images in Docbank", s.humaFileReferences)
 	s.get(group, "/sessions/{id}/tool-calls", "List session tool calls", s.humaToolCalls)
+	s.get(group, "/sessions/{id}/tool-sequences", "Get session tool sequences", s.humaToolSequences)
 	s.get(group, "/sessions/{id}/children", "List child sessions", s.humaGetChildSessions)
 	s.get(group, "/sessions/{id}/activity", "Get session activity", s.humaGetSessionActivity)
 	s.get(group, "/sessions/{id}/timing", "Get session timing", s.humaSessionTiming)
@@ -73,7 +80,7 @@ type markdownDepth string
 type sessionFilterInput struct {
 	Project          string            `query:"project" doc:"Filter by project"`
 	ExcludeProject   string            `query:"exclude_project" doc:"Exclude a project"`
-	Machine          string            `query:"machine" doc:"Filter by machine"`
+	Machine          string            `query:"machine" doc:"Exact machine ID or alias, comma-separated IDs or aliases, or a unique whole display label (case-sensitive). Blank means all machines; unknown or ambiguous values return HTTP 400."`
 	GitBranch        string            `query:"git_branch" doc:"Filter by git branch; opaque (project, branch) tokens from the /branches endpoint"`
 	Agent            string            `query:"agent" doc:"Filter by agent"`
 	Date             string            `query:"date" format:"date" doc:"Filter sessions active on this YYYY-MM-DD date"`
@@ -84,8 +91,8 @@ type sessionFilterInput struct {
 	MinMessages      int               `query:"min_messages" minimum:"0" doc:"Minimum total message count"`
 	MaxMessages      int               `query:"max_messages" minimum:"0" doc:"Maximum total message count"`
 	MinUserMessages  int               `query:"min_user_messages" minimum:"0" doc:"Minimum user message count"`
-	IncludeOneShot   bool              `query:"include_one_shot" doc:"Include one-shot sessions"`
-	IncludeAutomated bool              `query:"include_automated" doc:"Include automated sessions"`
+	IncludeOneShot   optionalBoolParam `query:"include_one_shot" doc:"Include one-shot sessions"`
+	IncludeAutomated optionalBoolParam `query:"include_automated" doc:"Include automated sessions"`
 	IncludeChildren  bool              `query:"include_children" doc:"Include child sessions"`
 	IncludeSource    bool              `query:"include_source" doc:"Include available source file path, size, and archive-row update time on /sessions; accepted but ignored by /sessions/sidebar-index"`
 	Outcome          string            `query:"outcome" doc:"Filter by detected outcome"`
@@ -96,6 +103,8 @@ type sessionFilterInput struct {
 	MinToolFailures  optionalIntParam  `query:"min_tool_failures" minimum:"0" doc:"Minimum tool failure count"`
 	HasSecret        bool              `query:"has_secret" doc:"Filter sessions with secret findings"`
 	Starred          bool              `query:"starred" doc:"Filter sessions by starred status"`
+	Label            []string          `query:"label,explode" doc:"Keep sessions carrying this exact label; repeat to require several"`
+	PR               string            `query:"pr" doc:"Keep sessions linked to a pull request: owner/repo, owner/repo#123, or github.com::owner/repo#123. Includes URLs in user prompts; a mention does not mean work was done on the PR"`
 	OrderBy          string            `query:"order_by" default:"recent" doc:"Sort order: a comma-separated list of keys, each optionally suffixed :asc or :desc (e.g. messages:desc,started:asc). A key with no suffix uses the descending param, then its natural direction. Valid keys: recent, started, messages, user-messages, output-tokens, peak-context, failures, retries, edit-churn, compactions, context-pressure, health, secrets, id."`
 	Descending       optionalBoolParam `query:"descending" doc:"Default sort direction for keys in order_by that carry no explicit :asc/:desc suffix"`
 }
@@ -106,6 +115,8 @@ type SessionListFilters = sessionFilterInput
 
 // Batch selection belongs only to the session list, not sidebar discovery.
 type listSessionsInput struct {
+	Flat            bool              `query:"flat" doc:"Match child sessions individually when include_children is true"`
+	ExclusionCounts optionalBoolParam `query:"exclusion_counts" doc:"Include default-exclusion counts; true also samples hidden children, false counts only one-shot and automated sessions. First page only."`
 	SessionListFilters
 	IDs    string `query:"ids" doc:"Comma-separated list of 1 to 100 session IDs. Quote IDs containing commas or line breaks with RFC 4180 CSV quoting; IDs containing CRLF are rejected. Raw IDs include host copies; tilde-qualified IDs match exactly. Explicit filters intersect the selection; discovery exclusions do not apply."`
 	IDsSet bool
@@ -131,7 +142,7 @@ func parseSessionIDs(raw string) ([]string, error) {
 		service.SessionIDsRequireCSVEncoding(records[0]) {
 		members = records[0]
 	}
-	if len(members) > 100 {
+	if len(members) > service.MaxListSessionIDs {
 		return nil, apiError(http.StatusBadRequest, "ids must contain 1 to 100 non-empty session IDs")
 	}
 	ids := make([]string, 0, len(members))
@@ -150,6 +161,7 @@ func parseSessionIDs(raw string) ([]string, error) {
 }
 
 type messageListInput struct {
+	CompactBoundary  bool             `query:"compact_boundary" doc:"Only compact boundary messages"`
 	ID               string           `path:"id" required:"true" doc:"Session ID"`
 	Limit            int              `query:"limit" minimum:"0" doc:"Maximum number of messages"`
 	Direction        messageDirection `query:"direction" enum:"asc,desc" doc:"Message ordering direction"`
@@ -191,32 +203,36 @@ func (in *sessionFilterInput) listFilter() (service.ListFilter, error) {
 	}
 	limit := clampLimit(in.Limit, db.DefaultSessionLimit, db.MaxSessionLimit)
 	filter := service.ListFilter{
-		Project:          in.Project,
-		ExcludeProject:   in.ExcludeProject,
-		Machine:          in.Machine,
-		GitBranch:        in.GitBranch,
-		Agent:            in.Agent,
-		Date:             in.Date,
-		DateFrom:         in.DateFrom,
-		DateTo:           in.DateTo,
-		Timezone:         timezone,
-		ActiveSince:      in.ActiveSince,
-		MinMessages:      in.MinMessages,
-		MaxMessages:      in.MaxMessages,
-		MinUserMessages:  in.MinUserMessages,
-		IncludeOneShot:   in.IncludeOneShot,
-		IncludeAutomated: in.IncludeAutomated,
-		IncludeChildren:  in.IncludeChildren,
-		IncludeSource:    in.IncludeSource,
-		Outcome:          in.Outcome,
-		HealthGrade:      in.HealthGrade,
-		Cursor:           in.Cursor,
-		Limit:            limit,
-		Termination:      in.Termination,
-		HasSecret:        in.HasSecret,
-		Starred:          in.Starred,
-		OrderBy:          in.OrderBy,
-		Descending:       optionalBoolValue(in.Descending),
+		Project:            in.Project,
+		ExcludeProject:     in.ExcludeProject,
+		Machine:            in.Machine,
+		GitBranch:          in.GitBranch,
+		Agent:              in.Agent,
+		Date:               in.Date,
+		DateFrom:           in.DateFrom,
+		DateTo:             in.DateTo,
+		Timezone:           timezone,
+		ActiveSince:        in.ActiveSince,
+		MinMessages:        in.MinMessages,
+		MaxMessages:        in.MaxMessages,
+		MinUserMessages:    in.MinUserMessages,
+		IncludeOneShot:     in.IncludeOneShot.Value,
+		OneShotFilterSet:   in.IncludeOneShot.IsSet,
+		IncludeAutomated:   in.IncludeAutomated.Value,
+		AutomatedFilterSet: in.IncludeAutomated.IsSet,
+		IncludeChildren:    in.IncludeChildren,
+		IncludeSource:      in.IncludeSource,
+		Outcome:            in.Outcome,
+		HealthGrade:        in.HealthGrade,
+		Cursor:             in.Cursor,
+		Limit:              limit,
+		Termination:        in.Termination,
+		HasSecret:          in.HasSecret,
+		Starred:            in.Starred,
+		Labels:             in.Label,
+		PR:                 in.PR,
+		OrderBy:            in.OrderBy,
+		Descending:         optionalBoolValue(in.Descending),
 	}
 	if in.MinToolFailures.IsSet {
 		filter.MinToolFailures = &in.MinToolFailures.Value
@@ -242,27 +258,39 @@ func (in *sessionFilterInput) dbFilter(includeChildren bool) (db.SessionFilter, 
 	if in.Limit > 0 {
 		limit = clampLimit(in.Limit, db.DefaultSessionLimit, db.MaxSessionLimit)
 	}
+	pr, err := db.ParsePRFilter(in.PR)
+	if err != nil {
+		return db.SessionFilter{}, apiError(http.StatusBadRequest, err.Error())
+	}
+	labels, err := db.LabelFilterValues(in.Label)
+	if err != nil {
+		return db.SessionFilter{}, apiError(http.StatusBadRequest, err.Error())
+	}
 	return db.SessionFilter{
-		Project:          in.Project,
-		ExcludeProject:   in.ExcludeProject,
-		Machine:          in.Machine,
-		GitBranch:        in.GitBranch,
-		Agent:            in.Agent,
-		Date:             in.Date,
-		DateFrom:         in.DateFrom,
-		DateTo:           in.DateTo,
-		Timezone:         timezone,
-		ActiveSince:      in.ActiveSince,
-		MinMessages:      in.MinMessages,
-		MaxMessages:      in.MaxMessages,
-		MinUserMessages:  in.MinUserMessages,
-		ExcludeOneShot:   !in.IncludeOneShot,
-		ExcludeAutomated: !in.IncludeAutomated,
-		IncludeChildren:  includeChildren,
-		Cursor:           in.Cursor,
-		Limit:            limit,
-		Termination:      in.Termination,
-		Starred:          in.Starred,
+		Project:            in.Project,
+		ExcludeProject:     in.ExcludeProject,
+		Machine:            in.Machine,
+		GitBranch:          in.GitBranch,
+		Agent:              in.Agent,
+		Date:               in.Date,
+		DateFrom:           in.DateFrom,
+		DateTo:             in.DateTo,
+		Timezone:           timezone,
+		ActiveSince:        in.ActiveSince,
+		MinMessages:        in.MinMessages,
+		MaxMessages:        in.MaxMessages,
+		MinUserMessages:    in.MinUserMessages,
+		ExcludeOneShot:     !in.IncludeOneShot.Value,
+		OneShotFilterSet:   in.IncludeOneShot.IsSet,
+		ExcludeAutomated:   !in.IncludeAutomated.Value,
+		AutomatedFilterSet: in.IncludeAutomated.IsSet,
+		IncludeChildren:    includeChildren,
+		Cursor:             in.Cursor,
+		Limit:              limit,
+		Termination:        in.Termination,
+		Starred:            in.Starred,
+		Labels:             labels,
+		PR:                 pr,
 	}, nil
 }
 
@@ -274,6 +302,8 @@ func (s *Server) humaListSessions(
 	if err != nil {
 		return nil, err
 	}
+	filter.Flat = in.Flat
+	filter.ExclusionCounts = optionalBoolValue(in.ExclusionCounts)
 	if in.IDsSet {
 		filter.IDs, err = parseSessionIDs(in.IDs)
 		if err != nil {
@@ -284,6 +314,9 @@ func (s *Server) humaListSessions(
 	if err != nil {
 		if errors.Is(err, db.ErrInvalidCursor) {
 			return nil, apiError(http.StatusBadRequest, "invalid cursor")
+		}
+		if errors.Is(err, db.ErrInvalidPRFilter) || errors.Is(err, db.ErrSessionLabelsInvalid) {
+			return nil, apiError(http.StatusBadRequest, err.Error())
 		}
 		return nil, serverError(err)
 	}
@@ -376,6 +409,7 @@ func (s *Server) humaGetMessages(
 		ExpectedRevision: in.ExpectedRevision,
 		EvidenceSource:   in.EvidenceSource,
 	}
+	filter.CompactBoundaryOnly = in.CompactBoundary
 	if in.From.IsSet {
 		filter.From = &in.From.Value
 	}
@@ -434,6 +468,167 @@ func (s *Server) humaToolCalls(
 	return &jsonOutput[*service.ToolCallList]{Body: list}, nil
 }
 
+const (
+	maxSessionToolSequences      = 20
+	maxSessionToolSequenceCalls  = 10
+	maxToolSequenceInputPreview  = 512
+	maxToolSequenceResultPreview = 1024
+)
+
+type sessionToolSequencesResponse struct {
+	SessionID          string                `json:"session_id"`
+	TranscriptRevision string                `json:"transcript_revision"`
+	TotalToolCalls     int                   `json:"total_tool_calls"`
+	TotalSequences     int                   `json:"total_sequences"`
+	OmittedSequences   int                   `json:"omitted_sequences"`
+	TotalSequenceCalls int                   `json:"total_sequence_calls"`
+	OmittedCalls       int                   `json:"omitted_calls"`
+	Sequences          []sessionToolSequence `json:"sequences"`
+}
+
+type sessionToolSequence struct {
+	Ending        string                    `json:"ending" enum:"recovered,abandoned,open,unknown"`
+	Identical     bool                      `json:"identical"`
+	NearIdentical bool                      `json:"near_identical"`
+	ToolChanged   bool                      `json:"tool_changed"`
+	TotalCalls    int                       `json:"total_calls"`
+	OmittedCalls  int                       `json:"omitted_calls"`
+	Calls         []sessionToolSequenceCall `json:"calls"`
+}
+
+type sessionToolSequenceCall struct {
+	Ordinal              int    `json:"ordinal"`
+	CallIndex            int    `json:"call_index"`
+	ToolUseID            string `json:"tool_use_id"`
+	CallFingerprint      string `json:"call_fingerprint" doc:"Tool name and input fingerprint a jump checks, since some agents derive tool IDs from position"`
+	ToolName             string `json:"tool_name"`
+	Outcome              string `json:"outcome" enum:"errored,empty,content,unknown"`
+	Repeat               string `json:"repeat" enum:"none,identical,near_identical"`
+	ToolChanged          bool   `json:"tool_changed"`
+	InputPreview         string `json:"input_preview"`
+	InputBytes           int    `json:"input_bytes"`
+	InputOmittedBytes    int    `json:"input_omitted_bytes"`
+	ResultPreview        string `json:"result_preview"`
+	ResultBytes          *int   `json:"result_bytes"`
+	ResultOmittedBytes   *int   `json:"result_omitted_bytes"`
+	ResultContentUnknown bool   `json:"result_content_unknown"`
+}
+
+func (s *Server) humaToolSequences(
+	ctx context.Context,
+	in *idPathInput,
+) (*jsonOutput[sessionToolSequencesResponse], error) {
+	response, err := collectSessionToolSequences(ctx, s.db, in.ID)
+	if err != nil {
+		if errors.Is(err, db.ErrSessionChanged) {
+			return nil, apiErrorWithCode(http.StatusConflict, "source_changed", err.Error())
+		}
+		if errors.Is(err, db.ErrSessionRevisionUnavailable) {
+			return nil, apiErrorWithCode(http.StatusNotImplemented, "revision_unavailable", err.Error())
+		}
+		return nil, serverError(err)
+	}
+	if response == nil {
+		return nil, apiError(http.StatusNotFound, "session not found")
+	}
+	return &jsonOutput[sessionToolSequencesResponse]{Body: *response}, nil
+}
+
+func collectSessionToolSequences(ctx context.Context, store db.Store, id string) (*sessionToolSequencesResponse, error) {
+	var messages []db.Message
+	session, err := db.ReadSessionChecked(ctx, store, id, func(*db.Session) error {
+		var err error
+		messages, err = store.GetAllMessages(ctx, id)
+		return err
+	})
+	if err != nil || session == nil {
+		return nil, err
+	}
+	response := buildSessionToolSequences(session, ingest.ExtractToolCallRows(messages))
+	// The checked read guarantees a revision; returning it lets the client tell these sequences from the transcript it shows.
+	response.TranscriptRevision = *session.TranscriptRevision
+	return &response, nil
+}
+
+func buildSessionToolSequences(
+	session *db.Session,
+	rows []signals.ToolCallRow,
+) sessionToolSequencesResponse {
+	extracted := signals.ExtractToolSequences(rows, parser.TerminationComplete(session.TerminationStatus))
+	response := sessionToolSequencesResponse{
+		SessionID:      session.ID,
+		TotalToolCalls: len(extracted.Calls),
+		TotalSequences: len(extracted.Sequences),
+		Sequences:      make([]sessionToolSequence, 0, min(len(extracted.Sequences), maxSessionToolSequences)),
+	}
+	response.OmittedSequences = response.TotalSequences - min(response.TotalSequences, maxSessionToolSequences)
+	for _, sequence := range extracted.Sequences {
+		response.TotalSequenceCalls += sequence.End - sequence.Start
+	}
+	for _, sequence := range extracted.Sequences[:min(len(extracted.Sequences), maxSessionToolSequences)] {
+		count := sequence.End - sequence.Start
+		// A long sequence keeps its first calls and its last, so the panel still shows how it ended.
+		indexes := make([]int, 0, min(count, maxSessionToolSequenceCalls))
+		for i := sequence.Start; i < sequence.End && len(indexes) < maxSessionToolSequenceCalls-1; i++ {
+			indexes = append(indexes, i)
+		}
+		if count > len(indexes) {
+			indexes = append(indexes, sequence.End-1)
+		}
+		projected := sessionToolSequence{
+			Ending:        string(sequence.Ending),
+			Identical:     sequence.Identical,
+			NearIdentical: sequence.NearIdentical,
+			ToolChanged:   sequence.ToolChanged,
+			TotalCalls:    count,
+			OmittedCalls:  count - len(indexes),
+			Calls:         make([]sessionToolSequenceCall, 0, len(indexes)),
+		}
+		for _, index := range indexes {
+			projected.Calls = append(projected.Calls, projectSessionToolSequenceCall(rows[index], extracted.Calls[index]))
+		}
+		response.Sequences = append(response.Sequences, projected)
+	}
+	response.OmittedCalls = response.TotalSequenceCalls
+	for _, sequence := range response.Sequences {
+		response.OmittedCalls -= len(sequence.Calls)
+	}
+	return response
+}
+
+func projectSessionToolSequenceCall(
+	row signals.ToolCallRow,
+	outcome signals.ToolCallOutcome,
+) sessionToolSequenceCall {
+	inputPreview := strings.Clone(stringutil.SafeTruncate(row.InputJSON, maxToolSequenceInputPreview))
+	resultPreview := strings.Clone(stringutil.SafeTruncate(row.ResultContent, maxToolSequenceResultPreview))
+	call := sessionToolSequenceCall{
+		Ordinal:              outcome.MessageOrdinal,
+		CallIndex:            outcome.CallIndex,
+		ToolUseID:            outcome.ToolUseID,
+		CallFingerprint:      row.Fingerprint(),
+		ToolName:             outcome.ToolName,
+		Outcome:              string(outcome.Outcome),
+		Repeat:               string(outcome.Repeat),
+		ToolChanged:          outcome.ToolChanged,
+		InputPreview:         inputPreview,
+		InputBytes:           len(row.InputJSON),
+		InputOmittedBytes:    len(row.InputJSON) - len(inputPreview),
+		ResultPreview:        resultPreview,
+		ResultContentUnknown: row.ResultContentUnknown,
+	}
+	resultLength := db.ResolveResultContentLength(row.ResultContent, row.ResultContentLength)
+	knownEmpty := !row.ResultContentUnknown &&
+		(signals.IsCompletedToolStatus(row.EventStatus) ||
+			(row.EventStatus != "" && signals.IsFailure(row)))
+	if resultLength > 0 || knownEmpty {
+		call.ResultBytes = &resultLength
+		omitted := resultLength - len(resultPreview)
+		call.ResultOmittedBytes = &omitted
+	}
+	return call
+}
+
 func (s *Server) humaGetSessionActivity(
 	ctx context.Context,
 	in *idPathInput,
@@ -470,19 +665,29 @@ type sessionUsageResponse struct {
 	HasCost           bool        `json:"has_cost"`
 	// CostUSD is a deprecated compatibility alias for
 	// Cost.Microdollars/1e6; see db.SessionUsage.CostUSD.
-	CostUSD             *float64                        `json:"cost_usd,omitempty"`
-	CostSource          export.CostSource               `json:"cost_source,omitempty"`
-	AICredits           float64                         `json:"ai_credits,omitzero"`
-	Models              []string                        `json:"models"`
-	UnpricedModels      []string                        `json:"unpriced_models"`
-	BreakdownCount      int                             `json:"breakdown_count"`
-	SubagentCount       int                             `json:"subagent_count,omitzero"`
-	Breakdown           []sessionUsageBreakdownResponse `json:"breakdown"`
-	ServerRunning       bool                            `json:"server_running"`
-	RollupCost          *money.Money                    `json:"rollup_cost,omitempty"`
-	RollupCostSource    export.CostSource               `json:"rollup_cost_source,omitempty"`
-	HasRollupCost       *bool                           `json:"has_rollup_cost,omitempty"`
-	RollupSubagentCount *int                            `json:"rollup_subagent_count,omitempty"`
+	CostUSD        *float64                        `json:"cost_usd,omitempty"`
+	CostSource     export.CostSource               `json:"cost_source,omitempty"`
+	AICredits      float64                         `json:"ai_credits,omitzero"`
+	Models         []string                        `json:"models"`
+	UnpricedModels []string                        `json:"unpriced_models"`
+	BreakdownCount int                             `json:"breakdown_count"`
+	SubagentCount  int                             `json:"subagent_count,omitzero"`
+	Breakdown      []sessionUsageBreakdownResponse `json:"breakdown"`
+	// RecordedCost compares cost with the cost the agent recorded; present
+	// only with breakdown=true and when a row carries a recorded cost.
+	RecordedCost *db.SessionRecordedCost `json:"recorded_cost,omitempty"`
+	// SessionTotal is the usage total the agent recorded for the session
+	// as a whole; see db.SessionUsage.SessionTotal.
+	SessionTotal        *db.SessionUsageTotal `json:"session_total,omitempty"`
+	ServerRunning       bool                  `json:"server_running"`
+	RollupCost          *money.Money          `json:"rollup_cost,omitempty"`
+	RollupCostSource    export.CostSource     `json:"rollup_cost_source,omitempty"`
+	HasRollupCost       *bool                 `json:"has_rollup_cost,omitempty"`
+	RollupSubagentCount *int                  `json:"rollup_subagent_count,omitempty"`
+	// PlanUsage carries codex-cloud plan figures. A session with only plan
+	// usage keeps has_token_data and has_cost false.
+	PlanUsage       *db.PlanUsageView       `json:"plan_usage,omitempty"`
+	CaptureCoverage *db.CaptureCoverageView `json:"capture_coverage,omitempty"`
 }
 
 type sessionUsageInput struct {
@@ -507,11 +712,17 @@ type sessionUsageBreakdownResponse struct {
 	WebSearchRequests        int         `json:"web_search_requests,omitzero"`
 	Cost                     money.Money `json:"cost"`
 	HasCost                  bool        `json:"has_cost"`
+	// RecordedCost is the cost the agent recorded for this row, when it
+	// recorded one; RecordedCostPriced reports that it priced the row
+	// because the catalog has no rate for the model.
+	RecordedCost       *money.Money `json:"recorded_cost,omitempty"`
+	RecordedCostPriced bool         `json:"recorded_cost_priced,omitzero"`
 }
 
 type sessionUsageErrorBody struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Code       string   `json:"code"`
+	Message    string   `json:"message"`
+	Candidates []string `json:"candidates,omitempty"`
 }
 
 type sessionUsageError struct {
@@ -549,6 +760,8 @@ func newSessionUsageHumaResponse(usage *db.SessionUsage) sessionUsageResponse {
 			WebSearchRequests:        entry.WebSearchRequests,
 			Cost:                     entry.Cost,
 			HasCost:                  entry.HasCost,
+			RecordedCost:             entry.RecordedCost,
+			RecordedCostPriced:       entry.RecordedCostPriced,
 		})
 	}
 	return sessionUsageResponse{
@@ -568,7 +781,11 @@ func newSessionUsageHumaResponse(usage *db.SessionUsage) sessionUsageResponse {
 		BreakdownCount:    usage.BreakdownCount,
 		SubagentCount:     usage.SubagentCount,
 		Breakdown:         breakdown,
+		RecordedCost:      usage.RecordedCost,
+		SessionTotal:      usage.SessionTotal,
 		ServerRunning:     true,
+		PlanUsage:         usage.PlanUsage.PlanUsageView(),
+		CaptureCoverage:   usage.PlanUsage.CaptureCoverageView(),
 	}
 }
 
@@ -576,16 +793,68 @@ func (s *Server) humaSessionUsage(
 	ctx context.Context,
 	in *sessionUsageInput,
 ) (*jsonOutput[sessionUsageResponse], error) {
+	response, err := s.exactSessionUsage(ctx, in)
+	usageErr, ok := errors.AsType[*sessionUsageError](err)
+	if !ok || (usageErr.Body.Code != "session_not_found" && usageErr.Body.Code != "ambiguous_session_id") {
+		return response, err
+	}
+	if strings.Contains(in.ID, "~") {
+		return nil, err
+	}
+	if agent, ok := parser.AgentByPrefix(in.ID); ok && agent.IDPrefix != "" {
+		return nil, err
+	}
+	candidates, resolveErr := s.sessions.FindSessionIDsByRawSuffix(ctx, in.ID, 5)
+	if resolveErr != nil {
+		return nil, sessionUsageQueryError(resolveErr)
+	}
+	switch len(candidates) {
+	case 0:
+		return nil, &sessionUsageError{Status: http.StatusNotFound, Body: sessionUsageErrorBody{
+			Code: "session_not_found", Message: "session not found",
+		}}
+	case 1:
+		resolved := *in
+		resolved.ID = candidates[0]
+		return s.exactSessionUsage(ctx, &resolved)
+	default:
+		return nil, &sessionUsageError{Status: http.StatusConflict, Body: sessionUsageErrorBody{
+			Code: "ambiguous_session_id", Message: "multiple sessions match; retry with a canonical candidate ID", Candidates: candidates,
+		}}
+	}
+}
+
+func sessionUsageQueryError(err error) error {
+	if handled := handleHumaContextError(err); handled != nil {
+		return handled
+	}
+	if identity, ok := errors.AsType[*db.SessionIdentityError](err); ok && identity.State == "ambiguous" {
+		return &sessionUsageError{Status: http.StatusConflict, Body: sessionUsageErrorBody{
+			Code: "ambiguous_session_id", Message: "multiple sessions match; retry with a canonical candidate ID",
+			Candidates: identity.Variants[:min(len(identity.Variants), 5)],
+		}}
+	}
+	return &sessionUsageError{Status: http.StatusInternalServerError, Body: sessionUsageErrorBody{
+		Code: "usage_query_failed", Message: "failed to query session usage",
+	}}
+}
+
+func (s *Server) exactSessionUsage(
+	ctx context.Context,
+	in *sessionUsageInput,
+) (*jsonOutput[sessionUsageResponse], error) {
 	if in.Rollup {
 		rollup, err := service.GetSessionUsageRollup(ctx, s.db, in.ID, in.Breakdown)
 		if err != nil {
-			if handled := handleHumaContextError(err); handled != nil {
-				return nil, handled
-			}
-			return nil, &sessionUsageError{Status: http.StatusInternalServerError, Body: sessionUsageErrorBody{Code: "usage_query_failed", Message: "failed to query session usage"}}
+			return nil, sessionUsageQueryError(err)
 		}
 		if rollup == nil {
 			return nil, &sessionUsageError{Status: http.StatusNotFound, Body: sessionUsageErrorBody{Code: "session_not_found", Message: "session not found"}}
+		}
+		// The comparison covers the rows of this response's breakdown, which
+		// is the session's own usage; rollup_* fields carry the subagents.
+		if rollup.Usage.RecordedCost, err = db.SummarizeRecordedCost(rollup.Usage.Breakdown); err != nil {
+			return nil, sessionUsageQueryError(err)
 		}
 		body := newSessionUsageHumaResponse(rollup.Usage)
 		if rollup.HasCost {
@@ -609,15 +878,11 @@ func (s *Server) humaSessionUsage(
 		usage, err = s.db.GetSessionUsage(ctx, in.ID, in.Breakdown)
 	}
 	if err != nil {
-		if handled := handleHumaContextError(err); handled != nil {
-			return nil, handled
-		}
-		return nil, &sessionUsageError{
-			Status: http.StatusInternalServerError,
-			Body: sessionUsageErrorBody{
-				Code:    "usage_query_failed",
-				Message: "failed to query session usage",
-			},
+		return nil, sessionUsageQueryError(err)
+	}
+	if usage != nil {
+		if usage.RecordedCost, err = db.SummarizeRecordedCost(usage.Breakdown); err != nil {
+			return nil, sessionUsageQueryError(err)
 		}
 	}
 	if usage == nil {
@@ -673,6 +938,7 @@ type openSessionResponse struct {
 type publishSessionInput struct {
 	ID     string `path:"id" required:"true" doc:"Session ID"`
 	Secret bool   `query:"secret" doc:"Create a secret gist instead of a public one"`
+	Reveal bool   `query:"reveal" doc:"Publish unredacted secret values; localhost callers only"`
 }
 
 type publishResponse struct {
@@ -760,25 +1026,60 @@ func (s *Server) humaOpenSession(
 	}, nil
 }
 
+// gistDescription names a published session by its project and the start of
+// its first prompt. Unless reveal is set, the prompt is masked. The stored
+// first prompt is a preview cut to 300 characters, so a long private key block
+// can lose its END line, and the detector needs that line to match the block.
+// The description therefore ends before any private key header that masking
+// left in place.
+func gistDescription(project string, firstMessage *string, reveal bool) string {
+	first := ""
+	if firstMessage != nil {
+		first = *firstMessage
+		if !reveal {
+			first = cutAtPrivateKeyHeader(secrets.Redact(first))
+		}
+		first = stringutil.TruncateRunes(first, 100, "...")
+	}
+	return fmt.Sprintf("Agent session: %s - %s", project, first)
+}
+
+// cutAtPrivateKeyHeader returns text up to its first "-----BEGIN ... PRIVATE
+// KEY-----" header, with trailing whitespace removed.
+func cutAtPrivateKeyHeader(text string) string {
+	const begin = "-----BEGIN "
+	for i := 0; ; {
+		j := strings.Index(text[i:], begin)
+		if j < 0 {
+			return text
+		}
+		start := i + j
+		i = start + len(begin)
+		name, _, closed := strings.Cut(text[i:], "-----")
+		if closed && strings.HasSuffix(name, "PRIVATE KEY") && !strings.Contains(name, "\n") {
+			return strings.TrimRight(text[:start], " \t\r\n")
+		}
+	}
+}
+
 func (s *Server) humaPublishSession(
 	ctx context.Context,
 	in *publishSessionInput,
 ) (*jsonOutput[publishResponse], error) {
+	if err := requireLocalReveal(ctx, in.Reveal); err != nil {
+		return nil, err
+	}
 	token := s.githubToken(ctx)
 	if token == "" {
 		return nil, apiError(http.StatusUnauthorized, "GitHub token not configured")
 	}
-	session, msgs, err := s.sessionWithMessages(ctx, in.ID)
+	session, msgs, err := s.sessionWithMessages(ctx, in.ID, in.Reveal)
 	if err != nil {
 		return nil, err
 	}
 	htmlContent := generateExportHTML(session, msgs)
 	filename := session.Project + "-" + formatDateShort(session.StartedAt) + ".html"
-	first := ""
-	if session.FirstMessage != nil {
-		first = stringutil.TruncateRunes(*session.FirstMessage, 100, "...")
-	}
-	description := fmt.Sprintf("Agent session: %s - %s", session.Project, first)
+	description := gistDescription(session.Project, session.FirstMessage, in.Reveal)
 	gist, err := createGist(ctx, token, filename, description, htmlContent, !in.Secret)
 	if err != nil {
 		return nil, apiError(http.StatusBadGateway, err.Error())
@@ -901,6 +1202,14 @@ func (s *Server) humaRestoreSession(ctx context.Context,
 	if n == 0 {
 		return nil, apiError(http.StatusNotFound, "session not found or not in trash")
 	}
+	if s.engine != nil {
+		// Restoring changes no source file, so fallback polling must reconcile
+		// to read a transcript that changed while the session was in the trash.
+		s.engine.ForgetPollScans()
+	}
+	if s.broadcaster != nil {
+		s.broadcaster.Emit("sessions")
+	}
 	s.notifySessionMutation()
 	return &noContentOutput{Status: http.StatusNoContent}, nil
 }
@@ -967,13 +1276,23 @@ type uploadSessionResponse struct {
 }
 
 type markdownInput struct {
-	ID    string        `path:"id" required:"true" doc:"Session ID"`
-	Depth markdownDepth `query:"depth" enum:"1,all" doc:"Child session depth"`
+	ID     string        `path:"id" required:"true" doc:"Session ID"`
+	Depth  markdownDepth `query:"depth" enum:"1,all" doc:"Child session depth"`
+	Reveal bool          `query:"reveal" doc:"Export unredacted secret values; localhost callers only"`
 }
 
+type exportSessionInput struct {
+	ID     string `path:"id" required:"true" doc:"Session ID"`
+	Reveal bool   `query:"reveal" doc:"Export unredacted secret values; localhost callers only"`
+}
+
+// sessionWithMessages loads a session for HTML export or publishing. Unless
+// reveal is set, it masks detected secrets in the messages. Callers check
+// requireLocalReveal first.
 func (s *Server) sessionWithMessages(
 	ctx context.Context,
 	id string,
+	reveal bool,
 ) (*db.Session, []db.Message, error) {
 	session, err := s.db.GetSession(ctx, id)
 	if err != nil {
@@ -986,14 +1305,39 @@ func (s *Server) sessionWithMessages(
 	if err != nil {
 		return nil, nil, apiError(http.StatusInternalServerError, err.Error())
 	}
-	return session, msgs, nil
+	return session, exportMessages(msgs, reveal), nil
+}
+
+// requireLocalReveal rejects a request to reveal secrets from a caller that
+// is not on localhost, as secret listing and search do.
+func requireLocalReveal(ctx context.Context, reveal bool) error {
+	if reveal && !isLocalhostContext(ctx) {
+		return apiError(http.StatusForbidden, "reveal is only permitted from localhost")
+	}
+	return nil
+}
+
+// exportMessages masks detected secrets in messages that leave the archive
+// through a session export, unless the caller asked to reveal them.
+func exportMessages(msgs []db.Message, reveal bool) []db.Message {
+	if reveal {
+		return msgs
+	}
+	masked := make([]db.Message, len(msgs))
+	for i, m := range msgs {
+		masked[i] = service.RedactMessageSecrets(m)
+	}
+	return masked
 }
 
 func (s *Server) humaExportSession(
 	ctx context.Context,
-	in *idPathInput,
+	in *exportSessionInput,
 ) (*bytesOutput, error) {
-	session, msgs, err := s.sessionWithMessages(ctx, in.ID)
+	if err := requireLocalReveal(ctx, in.Reveal); err != nil {
+		return nil, err
+	}
+	session, msgs, err := s.sessionWithMessages(ctx, in.ID, in.Reveal)
 	if err != nil {
 		return nil, err
 	}
@@ -1010,8 +1354,11 @@ func (s *Server) humaMarkdownSession(
 	ctx context.Context,
 	in *markdownInput,
 ) (*bytesOutput, error) {
+	if err := requireLocalReveal(ctx, in.Reveal); err != nil {
+		return nil, err
+	}
 	depth := string(in.Depth)
-	tree, err := s.loadExportSessionTree(ctx, in.ID, depth, map[string]bool{}, 0)
+	tree, err := s.loadExportSessionTree(ctx, in.ID, depth, in.Reveal, map[string]bool{}, 0)
 	if err != nil {
 		return nil, serverError(err)
 	}
@@ -1047,15 +1394,14 @@ func (s *Server) humaWatchSession(
 		}
 		streamCtx := hctx.Context()
 		updates := s.sessionMonitor(streamCtx, in.ID)
+		if !stream.Send("session_ready", in.ID) {
+			return
+		}
 		heartbeat := time.NewTicker(
 			sessionwatch.PollInterval * sessionwatch.HeartbeatTicks,
 		)
 		defer heartbeat.Stop()
-		if t, err := s.db.GetSessionTiming(streamCtx, in.ID); err != nil {
-			log.Printf("session timing initial: %v", err)
-		} else if t != nil {
-			stream.SendJSON("session.timing", t)
-		}
+		s.sendSessionFrame(streamCtx, stream, in.ID, false, false)
 		for {
 			select {
 			case <-streamCtx.Done():
@@ -1064,22 +1410,8 @@ func (s *Server) humaWatchSession(
 				if !ok {
 					return
 				}
-				if identity, ok := s.db.(db.SessionWatchStateStore); ok {
-					state, e := identity.GetSessionWatchState(in.ID)
-					if e != nil {
-						return
-					}
-					if state.State != db.SessionWatchResolved {
-						stream.SendJSON("session.identity", state)
-						return
-					}
-					stream.SendJSON("session.identity", state)
-				}
-				stream.Send("session_updated", in.ID)
-				if t, err := s.db.GetSessionTiming(streamCtx, in.ID); err != nil {
-					log.Printf("session timing update: %v", err)
-				} else if t != nil {
-					stream.SendJSON("session.timing", t)
+				if !s.sendSessionFrame(streamCtx, stream, in.ID, true, false) {
+					return
 				}
 			case <-heartbeat.C:
 				stream.Send("heartbeat", time.Now().UTC().Format(time.RFC3339))
@@ -1088,15 +1420,89 @@ func (s *Server) humaWatchSession(
 	}}, nil
 }
 
-func (s *Server) humaEvents(
-	_ context.Context,
-	_ *emptyInput,
-) (*huma.StreamResponse, error) {
-	if s.broadcaster == nil {
+func (s *Server) sendSessionFrame(ctx context.Context, stream *SSEStream, id string, update, versioned bool) bool {
+	if update {
+		identityFailed := false
+		if identity, ok := s.db.(db.SessionWatchStateStore); ok {
+			state, err := identity.GetSessionWatchState(id)
+			if err != nil {
+				if !versioned {
+					return false
+				}
+				identityFailed = true
+			} else if !stream.SendJSON("session.identity", state) {
+				return false
+			} else if state.State != db.SessionWatchResolved {
+				return true
+			}
+		}
+		marker := ""
+		if versioned && !identityFailed {
+			marker = s.sessionMarker(ctx, id)
+		}
+		if versioned && !stream.SendWithID(marker, "session_updated", id) {
+			return false
+		}
+		if !versioned && !stream.Send("session_updated", id) {
+			return false
+		}
+	}
+	if t, err := s.db.GetSessionTiming(ctx, id); err != nil {
+		log.Printf("session timing: %v", err)
+	} else if t != nil {
+		stream.SendJSON("session.timing", t)
+	}
+	return true
+}
+
+func (s *Server) sessionMarker(ctx context.Context, id string) string {
+	marker, err := s.db.GetSessionTreeMarker(ctx, id)
+	if err != nil {
+		return ""
+	}
+	return marker.Marker
+}
+
+type eventsInput struct {
+	Sessions []string `query:"session,explode" doc:"Session IDs to watch; repeat for each session"`
+}
+
+func (s *Server) humaEvents(ctx context.Context, in *eventsInput) (*huma.StreamResponse, error) {
+	if s.broadcaster == nil && len(in.Sessions) == 0 {
 		return nil, huma.ErrorWithHeaders(
 			apiError(http.StatusServiceUnavailable, "events not available in this mode"),
 			http.Header{"Retry-After": []string{"300"}},
 		)
+	}
+	var found, missing []string
+	for _, id := range in.Sessions {
+		if identity, ok := s.db.(db.SessionWatchStateStore); ok {
+			state, err := identity.GetSessionWatchState(id)
+			if err != nil {
+				if ctx.Err() != nil {
+					return nil, serverError(err)
+				}
+				log.Printf("session watch state %q: %v", id, err)
+			}
+			if err == nil && state.State != db.SessionWatchResolved {
+				missing = append(missing, id)
+				continue
+			}
+		}
+		sess, err := s.sessions.Get(ctx, id)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, serverError(err)
+			}
+			log.Printf("session watch %q: %v", id, err)
+			found = append(found, id)
+			continue
+		}
+		if sess == nil {
+			missing = append(missing, id)
+			continue
+		}
+		found = append(found, id)
 	}
 	return &huma.StreamResponse{Body: func(hctx huma.Context) {
 		stream, ok := newHumaSSEStream(hctx)
@@ -1105,21 +1511,75 @@ func (s *Server) humaEvents(
 				apiResponseError{Message: "streaming not supported"})
 			return
 		}
-		sub, unsub := s.broadcaster.Subscribe()
-		defer unsub()
+		ctx, cancel := context.WithCancel(hctx.Context())
+		defer cancel()
+		var sub <-chan Event
+		if s.broadcaster != nil {
+			var unsub func()
+			sub, unsub = s.broadcaster.Subscribe()
+			defer unsub()
+			defer s.holdSyncInterval(syncpkg.LiveInterval)()
+		}
+		type tick struct {
+			id     string
+			closed bool
+		}
+		ticks := make(chan tick)
+		for _, id := range missing {
+			if !stream.Send("session_missing", id) {
+				return
+			}
+		}
+		for _, id := range found {
+			updates := s.sessionTreeMonitor(ctx, id)
+			go func() {
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case _, ok := <-updates:
+						select {
+						case ticks <- tick{id, !ok}:
+						case <-ctx.Done():
+							return
+						}
+						if !ok {
+							return
+						}
+					}
+				}
+			}()
+			if !stream.SendWithID(s.sessionMarker(ctx, id), "session_ready", id) {
+				return
+			}
+			s.sendSessionFrame(ctx, stream, id, false, true)
+		}
+		if !stream.SendJSON("events_ready", struct{}{}) {
+			return
+		}
 		heartbeat := time.NewTicker(
 			sessionwatch.PollInterval * sessionwatch.HeartbeatTicks,
 		)
 		defer heartbeat.Stop()
 		for {
 			select {
-			case <-hctx.Context().Done():
+			case <-ctx.Done():
 				return
 			case ev, ok := <-sub:
 				if !ok {
 					return
 				}
 				stream.SendJSON("data_changed", map[string]string{"scope": ev.Scope})
+			case t := <-ticks:
+				if t.closed {
+					if !stream.Send("session_missing", t.id) {
+						return
+					}
+					continue
+				}
+				if !s.sendSessionFrame(ctx, stream, t.id, true, true) {
+					return
+				}
 			case <-heartbeat.C:
 				stream.Send("heartbeat", time.Now().Format(time.RFC3339))
 			}
@@ -1134,6 +1594,9 @@ func (s *Server) humaUploadSession(
 	if s.db.ReadOnly() {
 		return nil, apiError(http.StatusNotImplemented,
 			"uploads are not available in read-only mode")
+	}
+	if err := s.requireSourceSync(ctx); err != nil {
+		return nil, err
 	}
 	project := strings.TrimSpace(in.Project)
 	if project == "" {
@@ -1178,7 +1641,7 @@ func (s *Server) humaUploadSession(
 			"claude provider does not support uploads")
 	}
 	results, err := uploader.ParseUploadedTranscript(
-		upload.tempPath, project, machine,
+		ctx, upload.tempPath, project, machine,
 	)
 	if err != nil {
 		return nil, apiError(http.StatusBadRequest,
@@ -1237,6 +1700,9 @@ func (s *Server) humaUploadSession(
 			"failed to save session to database")
 	}
 	cleanupCommittedUpload(uploadCommit)
+	if s.broadcaster != nil {
+		s.broadcaster.Emit("sessions")
+	}
 	main := results[0]
 	return &jsonOutput[uploadSessionResponse]{
 		Body: uploadSessionResponse{
@@ -1613,4 +2079,25 @@ func (s *Server) humaResumeWithOpener(ctx context.Context,
 			Cwd:      launchDir,
 		},
 	}, nil
+}
+
+func (s *Server) humaFileReferences(ctx context.Context, in *idPathInput) (*jsonOutput[service.FileReferencesResult], error) {
+	result, err := service.FileReferences(ctx, s.sessions, in.ID)
+	if err != nil {
+		return nil, fileReferencesError(err)
+	}
+	return &jsonOutput[service.FileReferencesResult]{Body: result}, nil
+}
+
+func fileReferencesError(err error) error {
+	switch {
+	case errors.Is(err, service.ErrSessionNotFound):
+		return apiError(http.StatusNotFound, "session not found")
+	case errors.Is(err, service.ErrRevisionBoundReadUnavailable):
+		return apiError(http.StatusNotImplemented, err.Error())
+	case errors.Is(err, service.ErrSourceChanged):
+		return apiErrorWithCode(http.StatusConflict, "source_changed", err.Error())
+	default:
+		return serverError(err)
+	}
 }

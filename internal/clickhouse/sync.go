@@ -3,10 +3,8 @@ package clickhouse
 import (
 	"context"
 	"database/sql"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -14,10 +12,6 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/storage"
 )
-
-// localSyncTimestampLayout is the layout ListSessionsForMirrorWindow
-// compares sync_marker against.
-const localSyncTimestampLayout = "2006-01-02T15:04:05.000Z"
 
 // Sync pushes the SQLite archive into one ClickHouse mirror. Push is
 // one-way: it never reads content back into SQLite.
@@ -29,11 +23,16 @@ type Sync struct {
 	excludeProjects []string
 	// vectorSource, when non-nil, enables the vector push phase.
 	vectorSource storage.VectorPushSource
+	// sessionBatchSize is how many sessions share one set of insert blocks
+	// and delete statements. Zero selects sessionPushBatchSize.
+	sessionBatchSize int
 
 	connMu sync.Mutex
 	conn   *sql.DB
 	// schemaDone memoizes EnsureSchema for this Sync.
 	schemaDone bool
+	// schemaKey names the mirror database in ensuredSchemas.
+	schemaKey string
 
 	// archiveID caches the local archive identity stamped on every pushed
 	// session row and used to scope the mirror's push cursor.
@@ -43,8 +42,37 @@ type Sync struct {
 	// snapshot syncUsagePrices loaded.
 	pricer *usagePricer
 
+	// genAI is the parsed GenAI pricing row of the document the mirror held
+	// at this Sync's last pricing sync. The pricer uses it instead of reading
+	// the document back, and repeated pushes reuse it until the document
+	// changes.
+	genAI *genAIPricingCache
+
+	// fullRunRecorded reports that the current push recorded its full push
+	// run, so a later failure can resume it.
+	fullRunRecorded bool
+
+	// usageWritten reports that the current push wrote or deleted usage
+	// snapshots, wrote or dropped price records, or wrote the pricing
+	// digest: the inputs of the prepared usage stamp. A push that changed
+	// none of them skips the prepared usage check; see
+	// preparedUsageRebuildDue.
+	usageWritten bool
+
+	// unownedPruned records that this Sync already removed this machine's
+	// mirror sessions without an archive id that the archive no longer
+	// holds. Pushes always record their archive, so no new ones appear.
+	unownedPruned bool
+
 	// hooks is nil in production; tests inject failures at push boundaries.
 	hooks *pushHooks
+	// vectorBatchSessions overrides the vector flush session bound when
+	// positive; tests lower it to cover several flushes in one push.
+	vectorBatchSessions int
+	// vectorFlushKeysBytes overrides the bound on a vector flush DELETE's
+	// key parameters when positive; tests set it to split flushes over the
+	// native protocol too.
+	vectorFlushKeysBytes int
 
 	closeOnce sync.Once
 	closeErr  error
@@ -57,6 +85,9 @@ type pushHooks struct {
 	// its stale rows deleted, before the session rows (and fingerprints)
 	// land.
 	beforeSessionRows func(batch []db.Session) error
+	// beforeVectorState runs after a vector batch's documents and chunks are
+	// written and its stale rows deleted, before its push state rows land.
+	beforeVectorState func(sessionIDs []string) error
 }
 
 // SyncStatus summarizes a mirror from its own metadata.
@@ -83,7 +114,8 @@ func New(
 	if local == nil {
 		return nil, errors.New("clickhouse sync requires a local archive")
 	}
-	if _, err := target.DatabaseName(); err != nil {
+	schemaKey, err := schemaCacheKey(target)
+	if err != nil {
 		return nil, err
 	}
 	archiveID, err := local.GetArchiveID(ctx)
@@ -101,18 +133,34 @@ func New(
 		excludeProjects: append([]string(nil), opts.ExcludeProjects...),
 		vectorSource:    opts.VectorSource,
 		archiveID:       archiveID,
+		schemaKey:       schemaKey,
 	}, nil
 }
 
 // EnsureSchema creates the mirror database and tables and opens the
-// connection every later call uses.
+// connection every later call uses. When this process already ensured the
+// mirror and its tables have not changed since, it only opens the
+// connection; see ensuredSchemas.
 func (s *Sync) EnsureSchema(ctx context.Context) error {
 	s.connMu.Lock()
 	defer s.connMu.Unlock()
 	if s.schemaDone && s.conn != nil {
 		return nil
 	}
+	if _, ok := ensuredSchemas.Load(s.schemaKey); ok && s.conn == nil {
+		// The database may be gone since; creating it needs the full path.
+		if conn, err := Open(ctx, s.target); err == nil {
+			s.conn = conn
+		} else {
+			ensuredSchemas.Delete(s.schemaKey)
+		}
+	}
+	if s.conn != nil && schemaUnchangedSinceEnsured(ctx, s.conn, s.schemaKey) {
+		s.schemaDone = true
+		return nil
+	}
 	if err := EnsureSchema(ctx, s.target); err != nil {
+		ensuredSchemas.Delete(s.schemaKey)
 		return err
 	}
 	if s.conn == nil {
@@ -122,8 +170,25 @@ func (s *Sync) EnsureSchema(ctx context.Context) error {
 		}
 		s.conn = conn
 	}
-	s.schemaDone = true
+	recorded, err := recordEnsuredSchema(ctx, s.conn, s.schemaKey)
+	if err != nil {
+		return err
+	}
+	// A pending snapshot rebuild leaves the schema unrecorded, and this Sync
+	// checks again too, since a watcher reuses it for every push.
+	s.schemaDone = recorded
 	return nil
+}
+
+// forgetEnsuredSchema makes the next EnsureSchema on this Sync, or on any
+// later Sync in this process, check the mirror's tables again. A watcher
+// keeps one Sync across pushes, so the shared record alone would not reach
+// it.
+func (s *Sync) forgetEnsuredSchema() {
+	ensuredSchemas.Delete(s.schemaKey)
+	s.connMu.Lock()
+	s.schemaDone = false
+	s.connMu.Unlock()
 }
 
 // Close releases the mirror connection.
@@ -143,7 +208,7 @@ func (s *Sync) Close() error {
 func (s *Sync) Push(
 	ctx context.Context, full bool, onProgress func(storage.PushProgress),
 ) (storage.PushResult, error) {
-	return s.PushWithOptions(ctx, storage.PushOptions{Full: full}, onProgress)
+	return s.PushWithOptions(ctx, storage.PushOptions{Full: full, RewriteUnchanged: full}, onProgress)
 }
 
 func (s *Sync) isFiltered() bool {
@@ -151,33 +216,7 @@ func (s *Sync) isFiltered() bool {
 }
 
 func (s *Sync) scopeString() string {
-	return canonicalPushScope(s.projects, s.excludeProjects)
-}
-
-// canonicalPushScope renders the project filters so a scope change is
-// detectable across pushes. Unfiltered is the empty string.
-func canonicalPushScope(projects, excludeProjects []string) string {
-	if len(projects) == 0 && len(excludeProjects) == 0 {
-		return ""
-	}
-	scope := struct {
-		Projects []string `json:"projects,omitempty"`
-		Exclude  []string `json:"exclude,omitempty"`
-	}{Projects: sortedCopy(projects), Exclude: sortedCopy(excludeProjects)}
-	data, err := json.Marshal(scope)
-	if err != nil {
-		return ""
-	}
-	return string(data)
-}
-
-func sortedCopy(values []string) []string {
-	if len(values) == 0 {
-		return nil
-	}
-	out := append([]string(nil), values...)
-	sort.Strings(out)
-	return out
+	return db.CanonicalPushScope(s.projects, s.excludeProjects)
 }
 
 // Status reads this archive's push state and the mirror's row counts.

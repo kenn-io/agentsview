@@ -3,19 +3,12 @@ package clickhouse
 import (
 	"unsafe"
 
-	"go.kenn.io/agentsview/internal/activity"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/readbase"
 )
 
-// Byte caps of the memos whose entries can be large. The two report memos
-// together hold as much as the server's own 256 MiB report cache; a range
-// in progress keeps every session's usage rows, so a year of a large mirror
-// still fits.
+// Byte caps of the memos whose entries can be large.
 const (
-	activityReportMemoBytes = 128 << 20
-	activityUsageRangeBytes = 256 << 20
-	activityUsageRowsBytes  = 128 << 20
-	dailyUsageRowsBytes     = 128 << 20
+	dailyUsageRowsBytes = 128 << 20
 )
 
 // The estimates below count a value's own bytes and the bytes of the
@@ -40,29 +33,27 @@ func optionalStringBytes(values ...*string) int64 {
 	return n
 }
 
-func aggregateRowBytes(r chUsageAggregateRow) int64 {
-	return int64(unsafe.Sizeof(r)) + stringBytes(r.date, r.ts, r.pricingTS, r.sessionID, r.project,
-		r.agent, r.machine, r.model, r.providerID, r.priceModel, r.source, r.displayName, r.startedAt)
+func aggregateRowBytes(r CHUsageAggregateRow) int64 {
+	return int64(unsafe.Sizeof(r)) + stringBytes(r.Date, r.TS, r.PricingTS, r.SessionID, r.Project,
+		r.Agent, r.Machine, r.Model, r.ProviderID, r.PriceModel, r.Source, r.DisplayName, r.StartedAt, r.GroupKey, r.SessionName)
 }
 
 func dailyUsageRowBytes(r chDailyUsageGroupRow) int64 {
-	return aggregateRowBytes(r.chUsageAggregateRow) + int64(unsafe.Sizeof(r)-unsafe.Sizeof(r.chUsageAggregateRow)) +
-		stringBytes(r.kind, r.contextID, r.priceError)
+	return aggregateRowBytes(r.CHUsageAggregateRow) + int64(unsafe.Sizeof(r)-unsafe.Sizeof(r.CHUsageAggregateRow)) +
+		stringBytes(r.Kind, r.ContextID, r.PriceError) +
+		int64(len(r.InexactModels)+len(r.InexactProjects))*int64(unsafe.Sizeof("")) +
+		stringBytes(r.InexactModels...) + stringBytes(r.InexactProjects...)
 }
 
 func usageSessionRowBytes(r chUsageSessionRow) int64 {
 	return int64(unsafe.Sizeof(r)) + stringBytes(r.sessionID, r.project, r.agent)
 }
 
-func topSessionBytes(e db.TopSessionEntry) int64 {
-	return int64(unsafe.Sizeof(e)) + stringBytes(e.SessionID, e.DisplayName, e.Agent, e.Project, e.StartedAt)
-}
-
-func analyticsSessionBytes(r chAnalyticsSession) int64 {
+func analyticsSessionBytes(r readbase.AnalyticsSession) int64 {
 	return int64(unsafe.Sizeof(r)) +
-		stringBytes(r.id, r.project, r.machine, r.agent, r.startedAt, r.endedAt, r.createdAt,
-			r.outcome, r.outcomeConfidence) +
-		optionalStringBytes(r.firstMessage, r.displayName, r.terminationStatus, r.healthGrade)
+		stringBytes(r.ID, r.Project, r.Machine, r.Agent, r.StartedAt, r.EndedAt, r.CreatedAt,
+			r.Outcome, r.OutcomeConfidence) +
+		optionalStringBytes(r.FirstMessage, r.DisplayName, r.TerminationStatus, r.HealthGrade)
 }
 
 func sessionListingBytes(l activitySessionListing) int64 {
@@ -78,27 +69,4 @@ func sessionListingBytes(l activitySessionListing) int64 {
 		n += int64(len(id)) + 24
 	}
 	return n
-}
-
-func keptUsageBytes(k *activityUsageKept) int64 {
-	if k == nil {
-		return 0
-	}
-	n := int64(unsafe.Sizeof(*k)) + int64(len(k.arena)) + int64(len(k.data)) + 8*int64(len(k.sessions))
-	for _, v := range k.dict {
-		n += int64(unsafe.Sizeof(v)) + int64(len(v))
-	}
-	return n
-}
-
-func usageRangeBytes(r activityUsageRange) int64 {
-	n := keptUsageBytes(r.rows)
-	for session, revision := range r.revisions {
-		n += int64(len(session)+len(revision)) + 32
-	}
-	return n
-}
-
-func reportEntryBytes(e activityReportEntry) int64 {
-	return activity.EstimatedArtifactBytes(e.artifacts)
 }

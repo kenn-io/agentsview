@@ -3,18 +3,21 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
-	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/cenkalti/backoff/v7"
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/config"
@@ -25,6 +28,12 @@ import (
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
+	"go.kenn.io/agentsview/internal/sync"
+)
+
+var (
+	sessionUsageWaitTimeout  = startupWaitTimeout
+	sessionUsagePollInterval = time.Second
 )
 
 var sessionUsageHTTPClient = &http.Client{Timeout: 30 * time.Second}
@@ -34,16 +43,25 @@ func newSessionUsageCommand() *cobra.Command {
 		Use:   "usage <id>",
 		Short: "Show token usage and cost estimate for a session",
 		Long: "Show token usage and cost estimate for a session.\n\n" +
-			"Totals include every subagent transcript spawned by the " +
-			"session (Claude Code writes those to their own files), so " +
-			"the cost matches what the session actually spent. Pass " +
-			"--own-only to report just the named transcript's rows.",
+			"Totals include archived subagent usage. Source refresh can find " +
+			"Claude subagent transcripts beside the named session. " +
+			"--own-only reports the named transcript's usage.\n\n" +
+			"Missing daemon IDs return a retry error while startup ingestion or an archive rebuild is pending; " +
+			"otherwise they return exit 2. --wait retries missing IDs for up to 30 seconds after daemon discovery; at the deadline, a confirmed absence with clear status returns exit 2, and an incomplete check returns a retry error. Known sessions can refresh during catch-up. Direct and --pg reads do not wait. " +
+			"HTTP --own-only reads archived usage and can start deferred ingestion with --wait. --no-sync never starts source sync. " +
+			"If refresh is refused or fails, the command shows archived usage with a warning; " +
+			"JSON sets refresh_incomplete. Direct mode keeps its targeted source lookup.\n\n" +
+			"Exit 0 means token data, cost, or plan figures are present. " +
+			"A report without any of those figures is printed before a silent exit 3.",
+		Example: "  agentsview session usage <id> --json\n" +
+			"  agentsview session usage <id> --own-only --no-sync --json",
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
-		Run: func(cmd *cobra.Command, args []string) {
-			runSessionUsage(cmd, args[0], outputFormat(cmd))
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runSessionUsage(cmd, args[0], outputFormat(cmd))
 		},
 	}
+	cmd.Flags().Bool("wait", false, "Wait up to 30 seconds for ingestion and refresh")
 	cmd.Flags().Bool("no-sync", false,
 		"Use archived usage without synchronizing source transcripts")
 	cmd.Flags().Bool("own-only", false,
@@ -52,74 +70,146 @@ func newSessionUsageCommand() *cobra.Command {
 }
 
 // runSessionUsage computes usage for one session and renders it,
-// exiting with the shared usage exit code (0 = token data or cost,
-// 2 = not found, 3 = neither). Uses Run + os.Exit (not RunE) so the
-// 2/3 codes survive — cobra RunE errors collapse to exit 1.
-func runSessionUsage(cmd *cobra.Command, sessionID, format string) {
+// returning the shared usage exit code (0 = token data or cost,
+// 2 = not found, 3 = neither) through the CLI error boundary.
+func runSessionUsage(cmd *cobra.Command, sessionID, format string) error {
 	out, code, err := sessionUsageDataForCommand(cmd, sessionID)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
-		os.Exit(tokenUseExitErr)
+		return withExitCode(err, tokenUseExitErr)
 	}
 	if out != nil {
 		if format == "json" {
-			enc := jsontext.NewEncoder(os.Stdout, jsontext.WithIndent("  "))
+			enc := jsontext.NewEncoder(cmd.OutOrStdout(), jsontext.WithIndent("  "))
 			if encErr := json.MarshalEncode(enc, out); encErr != nil {
-				fmt.Fprintf(os.Stderr, "error: %v\n", encErr)
-				os.Exit(tokenUseExitErr)
+				return withExitCode(encErr, tokenUseExitErr)
 			}
 		} else if rerr := renderSessionUsageHuman(
-			os.Stdout, out,
+			cmd.OutOrStdout(), out,
 		); rerr != nil {
-			fmt.Fprintf(os.Stderr, "error: %v\n", rerr)
-			os.Exit(tokenUseExitErr)
+			return withExitCode(rerr, tokenUseExitErr)
 		}
 	}
-	os.Exit(code)
+	return sessionUsageExitError(sessionID, code)
+}
+
+func sessionUsageExitError(sessionID string, code int) error {
+	switch code {
+	case tokenUseExitOK:
+		return nil
+	case tokenUseExitNotFound:
+		return withCLIHint(withExitCode(
+			fmt.Errorf("%w: %s", errSessionNotFound, sessionID), code,
+		), "Run `agentsview session list --json` to find a session ID, then retry `agentsview session usage <id>`.")
+	default:
+		// A successfully rendered report carries no error diagnostic, even when
+		// it contains no token, cost, or plan figures.
+		return withSilentExitCode(errors.New("session has no usage data"), code)
+	}
 }
 
 func sessionUsageDataForCommand(
 	cmd *cobra.Command, sessionID string,
 ) (*sessionUsageOutput, int, error) {
+	read, cleanup, err := resolveSessionUsageReader(cmd)
+	if err != nil {
+		return nil, tokenUseExitErr, err
+	}
+	defer closeArchiveQueryBackend(cleanup)
+	return read(sessionID)
+}
+
+// resolveSessionUsageReader selects and opens one backend for all requested IDs.
+func resolveSessionUsageReader(cmd *cobra.Command) (
+	func(string) (*sessionUsageOutput, int, error), func(), error,
+) {
+	noSync, _ := cmd.Flags().GetBool("no-sync")
+	backend, err := resolveSessionUsageBackend(cmd, noSync)
+	if err != nil {
+		return nil, nil, err
+	}
+	return backend.read, backend.cleanup, nil
+}
+
+type sessionUsageBackend struct {
+	read    func(string) (*sessionUsageOutput, int, error)
+	service service.SessionService
+	cleanup func()
+}
+
+// resolveSessionUsageBackend shares transport selection with archive diagnostics.
+func resolveSessionUsageBackend(cmd *cobra.Command, noSync bool) (*sessionUsageBackend, error) {
 	ctx := cmd.Context()
 	if ctx == nil {
 		ctx = context.Background()
 	}
 
 	ownOnly, _ := cmd.Flags().GetBool("own-only")
-	noSync, _ := cmd.Flags().GetBool("no-sync")
+	wait, _ := cmd.Flags().GetBool("wait")
 	query := sessionUsageQuery{
-		SessionID: sessionID, OwnOnly: ownOnly, NoSync: noSync,
+		OwnOnly: ownOnly, NoSync: noSync, Wait: wait,
 	}
 
 	remote, _ := cmd.Flags().GetString("server")
 	if remote != "" {
 		if pgReadRequested(cmd) {
-			return nil, tokenUseExitErr, errors.New("--server and --pg are mutually exclusive")
+			return nil, errors.New("--server and --pg are mutually exclusive")
 		}
 		token, err := explicitServerToken(cmd)
 		if err != nil {
-			return nil, tokenUseExitErr, err
+			return nil, err
 		}
-		if !query.OwnOnly {
-			if err := requireRemoteSubagentUsageSupport(
-				ctx, remote, token,
-			); err != nil {
-				return nil, tokenUseExitErr, err
+		if query.Wait {
+			capabilities, err := servicehttp.ProbeHTTPServerCapabilities(ctx, remote, token)
+			if err != nil {
+				return nil, err
+			}
+			if capabilities.APIVersion > server.APIVersion {
+				return nil, fmt.Errorf("server API version %d is newer than this client supports; upgrade the client", capabilities.APIVersion)
+			}
+			minimum := server.UsageWaitAPIVersion
+			if query.OwnOnly || query.NoSync {
+				minimum = server.SyncPendingAPIVersion
+			}
+			if capabilities.APIVersion < minimum {
+				return nil, fmt.Errorf("server API version %d does not support --wait; upgrade or restart the server", capabilities.APIVersion)
 			}
 		}
-		return httpSessionUsageData(ctx, remote, token, query)
+		if !query.OwnOnly && !query.Wait {
+			if err := requireRemoteSubagentUsageSupport(
+				ctx, remote, token, !query.NoSync,
+			); err != nil {
+				return nil, err
+			}
+		}
+		return &sessionUsageBackend{
+			service: servicehttp.NewHTTPBackend(remote, token, false, ""),
+			read: func(id string) (*sessionUsageOutput, int, error) {
+				query.SessionID = id
+				return httpSessionUsageData(ctx, remote, token, query)
+			},
+		}, nil
 	}
-	cfg, err := config.LoadPFlags(cmd.Flags())
+	cfg, err := config.LoadPFlagsFor(cmd.Flags(), config.ScopeLocal)
 	if err != nil {
-		return nil, tokenUseExitErr, fmt.Errorf("loading config: %w", err)
+		return nil, fmt.Errorf("loading config: %w", err)
 	}
 	if pgReadRequested(cmd) {
 		pgCfg, _, err := resolvePGReadConfig(cmd, cfg)
 		if err != nil {
-			return nil, tokenUseExitErr, err
+			return nil, err
 		}
-		return pgSessionUsageData(cfg, pgCfg, query)
+		store, cleanup, err := openPGReadStore(ctx, cfg, pgCfg)
+		if err != nil {
+			closeArchiveQueryBackend(cleanup)
+			return nil, fmt.Errorf("opening pg store: %w", err)
+		}
+		return &sessionUsageBackend{
+			service: service.NewReadOnlyBackend(store), cleanup: cleanup,
+			read: func(id string) (*sessionUsageOutput, int, error) {
+				query.SessionID = id
+				return storeSessionUsageData(ctx, "pg", cfg, store, query)
+			},
+		}, nil
 	}
 	backend, cleanup, err := resolveArchiveQueryBackendWithConfig(
 		ctx,
@@ -127,19 +217,32 @@ func sessionUsageDataForCommand(
 		archiveQueryPolicy{
 			NoSync:               noSync,
 			AutoStart:            true,
+			SkipInitialSync:      true,
 			ReadOnlyDaemon:       archiveQueryUseReadOnlyDaemon,
 			DirectReadOnlyAction: "refresh session usage directly",
 		},
 	)
 	if err != nil {
-		return nil, tokenUseExitErr, err
+		return nil, err
 	}
-	defer closeArchiveQueryBackend(cleanup)
-	return backend.SessionUsage(ctx, query)
+	var svc service.SessionService
+	switch b := backend.(type) {
+	case daemonArchiveQueryBackend:
+		svc = servicehttp.NewHTTPBackend(b.tr.URL, b.authToken, b.tr.ReadOnly, b.tr.BrowserURL)
+	case localArchiveQueryBackend:
+		svc = service.NewReadOnlyBackend(b.database)
+	}
+	return &sessionUsageBackend{
+		service: svc, cleanup: cleanup,
+		read: func(id string) (*sessionUsageOutput, int, error) {
+			query.SessionID = id
+			return backend.SessionUsage(ctx, query)
+		},
+	}, nil
 }
 
 func requireRemoteSubagentUsageSupport(
-	ctx context.Context, baseURL, token string,
+	ctx context.Context, baseURL, token string, refresh bool,
 ) error {
 	capabilities, err := servicehttp.ProbeHTTPServerCapabilities(
 		ctx, baseURL, token,
@@ -151,6 +254,13 @@ func requireRemoteSubagentUsageSupport(
 		return fmt.Errorf(
 			"server API version %d does not support combined subagent usage; "+
 				"upgrade or restart the server, or pass --own-only",
+			capabilities.APIVersion,
+		)
+	}
+	if refresh && capabilities.APIVersion < server.UsageRefreshAPIVersion {
+		return fmt.Errorf(
+			"server API version %d does not support usage refresh without waiting for ingestion; "+
+				"upgrade or restart the server, or pass --no-sync",
 			capabilities.APIVersion,
 		)
 	}
@@ -176,96 +286,199 @@ func httpSessionUsageData(
 		ctx = context.Background()
 	}
 	sessionID := query.SessionID
-	resolvedID, err := resolveServiceSessionID(
-		ctx, servicehttp.NewHTTPBackend(baseURL, token, false, ""), sessionID,
-	)
-	if err != nil {
-		if errors.Is(err, errSessionNotFound) {
-			fmt.Fprintf(os.Stderr, "session not found: %s\n", sessionID)
-			return nil, tokenUseExitNotFound, nil
-		}
+	backend := servicehttp.NewHTTPBackend(baseURL, token, false, "")
+	waitCtx := ctx
+	if query.Wait {
+		var cancel context.CancelFunc
+		waitCtx, cancel = context.WithTimeout(ctx, sessionUsageWaitTimeout)
+		defer cancel()
+	}
+	resolvedID, err := resolveServiceSessionID(waitCtx, backend, sessionID)
+	missing := errors.Is(err, errSessionNotFound)
+	if err != nil && !missing && !query.Wait && waitCtx.Err() == nil {
 		return nil, tokenUseExitErr, err
 	}
-	if !query.OwnOnly && !query.NoSync {
-		backend := servicehttp.NewHTTPBackend(baseURL, token, false, "")
-		if _, syncErr := backend.Sync(ctx, service.SyncInput{
-			ID: resolvedID, Subagents: true,
-		}); syncErr != nil && !errors.Is(syncErr, db.ErrReadOnly) {
-			fmt.Fprintf(os.Stderr, "warning: sync failed: %v\n", syncErr)
-		}
-	}
-	// Request the full breakdown so the remote path matches the
-	// shape returned by the direct store paths, and the same subagent
-	// attribution scope so --server and local agree field for field.
-	api, err := apiclient.NewHTTPClient(baseURL, token, sessionUsageHTTPClient)
-	if err != nil {
-		return nil, tokenUseExitErr, err
-	}
-	var subagents *bool
-	if !query.OwnOnly {
-		subagents = new(true)
-	}
-	response, err := api.GetAPIV1SessionsIDUsageWithResponse(ctx, &apiclient.GetAPIV1SessionsIDUsageRequestOptions{
-		PathParams: &apiclient.GetAPIV1SessionsIDUsagePath{ID: url.PathEscape(resolvedID)},
-		Query:      &apiclient.GetAPIV1SessionsIDUsageQuery{Breakdown: new(true), Subagents: subagents},
-	})
-	if response == nil {
-		return nil, tokenUseExitErr, err
-	}
-	resp := response.HTTPResponse
-	if resp.StatusCode == http.StatusNotFound {
-		fmt.Fprintf(os.Stderr, "session not found: %s\n", sessionID)
+	refresh := !query.OwnOnly && !query.NoSync
+	if missing && !query.Wait && !refresh {
 		return nil, tokenUseExitNotFound, nil
 	}
-	if resp.StatusCode != http.StatusOK {
-		body := response.Body
-		return nil, tokenUseExitErr, fmt.Errorf(
-			"usage: HTTP %d: %s", resp.StatusCode, body,
-		)
+	var waitErr error
+	if query.Wait || missing {
+		resolvedID, waitErr = waitSessionUsageReady(waitCtx, baseURL, token, backend, sessionID, resolvedID, query.Wait, !query.NoSync, refresh)
+		if ctx.Err() != nil {
+			return nil, tokenUseExitErr, ctx.Err()
+		}
+		if errors.Is(waitErr, errSessionNotFound) {
+			return nil, tokenUseExitNotFound, nil
+		}
+		if !query.Wait && waitErr != nil {
+			return nil, tokenUseExitErr, waitErr
+		}
+		if waitErr != nil && resolvedID == "" {
+			return nil, tokenUseExitErr, fmt.Errorf("waiting for session usage: %w; wait for syncing or rebuilding to finish, then retry", waitErr)
+		}
 	}
+	refreshIncomplete := false
+	if refresh {
+		syncErr := waitErr
+		if syncErr == nil {
+			syncErr = refreshSessionUsage(waitCtx, backend, resolvedID, query.Wait)
+		}
+		if ctx.Err() != nil {
+			return nil, tokenUseExitErr, ctx.Err()
+		}
+		if syncErr != nil && !errors.Is(syncErr, db.ErrReadOnly) {
+			refreshIncomplete = true
+			fmt.Fprintf(os.Stderr, "warning: couldn't refresh usage; saved totals may be out of date: %v\n", syncErr)
+		}
+	}
+	if waitErr != nil && !refresh {
+		fmt.Fprintf(os.Stderr, "warning: waiting for ingestion did not finish; saved totals may be out of date: %v\n", waitErr)
+	}
+	// The shared HTTP backend requests the full breakdown and the same
+	// subagent scope as the direct store paths, so --server and local
+	// agree field for field. The request keeps the CLI's usage timeout.
+	usageCtx := ctx
+	if timeout := sessionUsageHTTPClient.Timeout; timeout > 0 {
+		var cancel context.CancelFunc
+		usageCtx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	usage, err := backend.SessionUsage(usageCtx, service.SessionUsageRequest{
+		ID: resolvedID, OwnOnly: query.OwnOnly,
+	})
 	if err != nil {
-		return nil, tokenUseExitErr, err
+		return nil, tokenUseExitErr, fmt.Errorf("usage: %w", err)
 	}
-	if len(response.Body) == 0 {
-		return nil, tokenUseExitErr, io.ErrUnexpectedEOF
+	if usage == nil {
+		return nil, tokenUseExitNotFound, nil
 	}
-	wire := response.JSON200
-	out := sessionUsageOutput{
-		SessionID: wire.SessionID, Agent: wire.Agent, Project: wire.Project,
-		TotalOutputTokens: int(wire.TotalOutputTokens), PeakContextTokens: int(wire.PeakContextTokens),
-		HasTokenData: wire.HasTokenData, Cost: wire.Cost, HasCost: wire.HasCost, CostUSD: wire.CostUsd,
-		Models: wire.Models, UnpricedModels: wire.UnpricedModels,
-		BreakdownCount: int(wire.BreakdownCount), Breakdown: wire.Breakdown, ServerRunning: true,
+	out := &sessionUsageOutput{
+		SessionUsageReport: *usage,
+		ServerRunning:      true, RefreshIncomplete: refreshIncomplete, WaitIncomplete: waitErr != nil && !refresh,
 	}
-	if wire.CostSource != nil {
-		out.CostSource = export.CostSource(*wire.CostSource)
-	}
-	if wire.AiCredits != nil {
-		out.AICredits = *wire.AiCredits
-	}
-	if wire.SubagentCount != nil {
-		out.SubagentCount = int(*wire.SubagentCount)
-	}
-	return &out, usageExitCode(&out.SessionUsage), nil
+	return out, usageExitCode(out), nil
 }
 
-func pgSessionUsageData(
-	cfg config.Config, pgCfg config.PGConfig, query sessionUsageQuery,
-) (*sessionUsageOutput, int, error) {
-	store, cleanup, err := openPGReadStore(cfg, pgCfg)
-	if err != nil {
-		if cleanup != nil {
-			cleanup()
+func sessionUsageRetryError(wait bool, err error) error {
+	if !wait {
+		return backoff.Permanent(err)
+	}
+	return err
+}
+
+func waitSessionUsageReady(ctx context.Context, baseURL, token string, backend service.SessionService, sessionID, resolvedID string, wait, allowSync, refresh bool) (string, error) {
+	started := false
+	var startErr error
+	startupCtx, cancelStartup := context.WithCancel(ctx)
+	result := make(chan error, 1)
+	defer func() {
+		cancelStartup()
+		if started && result != nil {
+			<-result
 		}
-		return nil, tokenUseExitErr, fmt.Errorf("opening pg store: %w", err)
+	}()
+	collectStart := func() {
+		select {
+		case err := <-result:
+			result = nil
+			if err != nil {
+				startErr = fmt.Errorf("starting ingestion: %w", err)
+			}
+		default:
+		}
 	}
-	if cleanup != nil {
-		defer cleanup()
+	id, err := backoff.Retry(ctx, func() (string, error) {
+		collectStart()
+		startup, stale, upgradePending, pending, statusErr := httpSessionSyncStatus(ctx, baseURL, token)
+		if statusErr != nil {
+			return resolvedID, sessionUsageRetryError(wait, fmt.Errorf("checking sync status: %w", statusErr))
+		}
+		if !wait && (startup || stale || upgradePending || pending) {
+			return resolvedID, backoff.Permanent(errors.New("session usage is not ready; wait for syncing, parser upgrades, or rebuilding to finish, then retry"))
+		}
+		if !startup && !stale && !upgradePending && resolvedID == "" {
+			found, lookupErr := resolveServiceSessionID(ctx, backend, sessionID)
+			if lookupErr == nil {
+				resolvedID = found
+			} else if !errors.Is(lookupErr, errSessionNotFound) {
+				return resolvedID, sessionUsageRetryError(wait, lookupErr)
+			} else if !pending {
+				if !wait {
+					return resolvedID, backoff.Permanent(errSessionNotFound)
+				}
+				return resolvedID, errSessionNotFound
+			}
+		}
+		if resolvedID != "" && !startup && !stale && !upgradePending && (!pending || refresh) {
+			return resolvedID, nil
+		}
+		if startup && !stale && allowSync && !started {
+			started = true
+			// Startup may become ready before the sync finishes draining sources.
+			go func() {
+				_, err := postDaemonPush[sync.SyncStats, sync.Progress](startupCtx, transport{URL: baseURL}, token, startupSyncOperation, apiclient.DaemonPushRequest{}, nil)
+				result <- err
+			}()
+		}
+		return resolvedID, errors.New("session usage is not ready")
+	}, backoff.WithBackOff(backoff.NewConstantBackOff(sessionUsagePollInterval)), backoff.WithMaxTries(0), backoff.WithMaxElapsedTime(0))
+	if err == nil {
+		return id, nil
 	}
-	return storeSessionUsageData("pg", cfg, store, query)
+	collectStart()
+	err = backoff.AsRetryError(err).LastErr
+	if errors.Is(err, errSessionNotFound) {
+		return id, err
+	}
+	if ctx.Err() != nil {
+		err = errors.Join(ctx.Err(), err)
+	}
+	return id, errors.Join(err, startErr)
+}
+
+func refreshSessionUsage(ctx context.Context, backend service.SessionService, id string, wait bool) error {
+	_, err := backoff.Retry(ctx, func() (struct{}, error) {
+		_, err := backend.Sync(ctx, service.SyncInput{ID: id, Subagents: true, UsageRefresh: true})
+		if err == nil {
+			return struct{}{}, nil
+		}
+		if !wait || !errors.Is(err, sync.ErrSessionRefreshNotStarted) {
+			return struct{}{}, backoff.Permanent(err)
+		}
+		return struct{}{}, err
+	}, backoff.WithBackOff(backoff.NewConstantBackOff(sessionUsagePollInterval)), backoff.WithMaxTries(0), backoff.WithMaxElapsedTime(0))
+	if err == nil {
+		return nil
+	}
+	return backoff.AsRetryError(err).LastErr
+}
+
+func httpSessionSyncStatus(
+	ctx context.Context, baseURL, token string,
+) (startupPending, archiveStale, upgradePending, syncPending bool, err error) {
+	api, err := apiclient.NewHTTPClient(baseURL, token, sessionUsageHTTPClient)
+	if err != nil {
+		return false, false, false, false, err
+	}
+	response, err := api.GetAPIV1SyncStatusWithResponse(ctx)
+	if err != nil {
+		return false, false, false, false, err
+	}
+	if response == nil {
+		return false, false, false, false, io.ErrUnexpectedEOF
+	}
+	if response.JSON200 == nil {
+		return false, false, false, false, fmt.Errorf(
+			"sync status: HTTP %d: %s", response.StatusCode, response.Body,
+		)
+	}
+	return response.JSON200.StartupPending, response.JSON200.ArchiveStale,
+		response.JSON200.UpgradePending, response.JSON200.SyncPending, nil
 }
 
 func storeSessionUsageData(
+	ctx context.Context,
 	storeName string,
 	cfg config.Config,
 	store db.Store,
@@ -277,7 +490,6 @@ func storeSessionUsageData(
 		}
 	}
 
-	ctx := context.Background()
 	sessionID := query.SessionID
 	resolvedID, err := resolveStoreSessionID(ctx, store, sessionID)
 	if err != nil {
@@ -285,34 +497,21 @@ func storeSessionUsageData(
 			return nil, tokenUseExitErr,
 				fmt.Errorf("resolving %s session id: %w", storeName, err)
 		}
-		fmt.Fprintf(os.Stderr, "session not found: %s\n", sessionID)
 		return nil, tokenUseExitNotFound, nil
 	}
 
-	var u *db.SessionUsage
-	if query.OwnOnly {
-		u, err = store.GetSessionUsage(ctx, resolvedID, true)
-	} else {
-		u, err = service.SessionUsageWithSubagents(
-			ctx, store, resolvedID, true)
-	}
+	u, err := service.LoadSessionUsage(ctx, store, service.SessionUsageRequest{
+		ID: resolvedID, OwnOnly: query.OwnOnly,
+	})
 	if err != nil {
 		return nil, tokenUseExitErr,
 			fmt.Errorf("querying %s session usage: %w", storeName, err)
 	}
 	if u == nil {
-		fmt.Fprintf(os.Stderr, "session not found: %s\n", sessionID)
 		return nil, tokenUseExitNotFound, nil
 	}
-	if u.Agent == "" {
-		if def, ok := parser.AgentByPrefix(u.SessionID); ok {
-			u.Agent = string(def.Type)
-		}
-	}
-	return &sessionUsageOutput{
-		SessionUsage:  *u,
-		ServerRunning: false,
-	}, usageExitCode(u), nil
+	out := &sessionUsageOutput{SessionUsageReport: *u}
+	return out, usageExitCode(out), nil
 }
 
 func resolveStoreSessionID(
@@ -356,13 +555,27 @@ func renderSessionUsageHuman(w io.Writer, out *sessionUsageOutput) error {
 		sanitizeTerminal(out.SessionID))
 	fmt.Fprintf(w, "%s %s\n", label("Agent"),
 		sanitizeTerminal(out.Agent))
-	fmt.Fprintf(w, "%s %d\n", label("Output"), out.TotalOutputTokens)
-	fmt.Fprintf(w, "%s %d\n", label("Peak ctx"), out.PeakContextTokens)
+	// A Codex cloud session that live capture never saw has only plan
+	// usage; zeros would read as a session that used nothing. Plan figures
+	// are shares of the plan's limits, never output or context tokens.
+	planOnly := out.Agent == string(parser.AgentCodexCloud) && !out.HasTokenData && !out.HasCost
+	if planOnly {
+		fmt.Fprintf(w, "%s n/a\n", label("Output"))
+		fmt.Fprintf(w, "%s n/a\n", label("Peak ctx"))
+	} else {
+		fmt.Fprintf(w, "%s %d\n", label("Output"), out.TotalOutputTokens)
+		fmt.Fprintf(w, "%s %d\n", label("Peak ctx"), out.PeakContextTokens)
+	}
 	if out.SubagentCount > 0 {
 		fmt.Fprintf(w, "%s %d (included)\n", label("Subagents"),
 			out.SubagentCount)
 	}
-	if out.HasCost {
+	switch {
+	case planOnly && hasPlanFigures(out.Plan):
+		fmt.Fprintf(w, "%s billed as plan usage\n", label("Cost"))
+	case planOnly:
+		fmt.Fprintf(w, "%s n/a\n", label("Cost"))
+	case out.HasCost:
 		models := strings.Join(out.Models, ", ")
 		prefix := "~"
 		if out.CostSource == export.CostSourceReported {
@@ -374,14 +587,243 @@ func renderSessionUsageHuman(w io.Writer, out *sessionUsageOutput) error {
 		}
 		fmt.Fprintf(w, "%s %s%s%s\n", label("Cost"), prefix,
 			money.FormatUSD(out.Cost, money.DisplayCents), suffix)
-	} else if len(out.UnpricedModels) > 0 {
+	case len(out.UnpricedModels) > 0:
 		fmt.Fprintf(w, "%s n/a (unpriced: %s)\n", label("Cost"),
 			sanitizeTerminal(strings.Join(out.UnpricedModels, ", ")))
-	} else {
+	default:
 		fmt.Fprintf(w, "%s n/a\n", label("Cost"))
+	}
+	if line := recordedCostLine(out.RecordedCost); line != "" {
+		fmt.Fprintf(w, "%s %s\n", label("Agent cost"), line)
+	}
+	if line := sessionTotalLine(out.SessionTotal); line != "" {
+		fmt.Fprintf(w, "%s %s\n", label("Agent total"), sanitizeTerminal(line))
 	}
 	if out.AICredits > 0 {
 		fmt.Fprintf(w, "%s %.0f\n", label("AI Credits"), out.AICredits)
 	}
+	if out.RefreshIncomplete {
+		fmt.Fprintln(w, "Usage refresh is incomplete. Saved totals may be out of date.")
+	}
+	if line := planUsageLine(out.Agent, out.Plan); line != "" {
+		fmt.Fprintf(w, "%s %s\n", label("Plan usage"), sanitizeTerminal(line))
+	}
+	if line := captureCoverageLine(out.Coverage, out.Plan); line != "" {
+		fmt.Fprintf(w, "%s %s\n", label("Captured"), sanitizeTerminal(line))
+	}
 	return nil
+}
+
+// recordedCostLine compares the cost the agent recorded with AgentsView's
+// cost for the same rows, "" when no row carries a recorded cost.
+func recordedCostLine(rc *db.SessionRecordedCost) string {
+	if rc == nil {
+		return ""
+	}
+	line := fmt.Sprintf("the agent recorded %s; AgentsView charged %s for the same usage",
+		money.FormatUSD(rc.Recorded, money.DisplayCents),
+		money.FormatUSD(rc.Computed, money.DisplayCents))
+	var notes []string
+	if rc.FallbackRows > 0 {
+		notes = append(notes, fmt.Sprintf("%d priced from the agent's figure because no catalog rate exists", rc.FallbackRows))
+	}
+	if rc.UnpricedRows > 0 {
+		notes = append(notes, fmt.Sprintf("%d with no price from either", rc.UnpricedRows))
+	}
+	if len(notes) > 0 {
+		line += " (" + strings.Join(notes, "; ") + ")"
+	}
+	return line
+}
+
+// sessionTotalLine describes the total the agent recorded for the whole
+// session, "" when it recorded none. The scope note says which AgentsView
+// figure it compares with: one that includes subagents, or the session's
+// own usage.
+func sessionTotalLine(total *db.SessionUsageTotal) string {
+	if total == nil || total.Cost == nil {
+		return ""
+	}
+	line := money.FormatUSD(*total.Cost, money.DisplayCents) + " for the session"
+	switch total.SubagentScope {
+	case parser.SubagentScopeIncluded:
+		line += ", including subagents"
+	case parser.SubagentScopeExcluded:
+		line += ", excluding subagents"
+	}
+	if total.Incomplete {
+		line += "; the agent could not price every model"
+	}
+	return line
+}
+
+// planUsageLine describes a session's plan usage in one line, "" for a
+// session that is not a codex-cloud chat and has no plan usage.
+func planUsageLine(agent string, plan *db.PlanUsageView) string {
+	// A codex-cloud chat with nothing recorded yet has an empty row, so it
+	// counts as plan usage; it reads the same as having no row.
+	if plan == nil || (!hasPlanFigures(plan) && plan.OutcomeKind == "" &&
+		plan.OutcomeAt == "" && plan.DataAsOf == "" && !plan.Final) {
+		if agent == string(parser.AgentCodexCloud) {
+			return "not checked yet; a sync checks it when Codex cloud import is on"
+		}
+		return ""
+	}
+	if plan.OutcomeKind == "counted_under" {
+		return "counted under session " + plan.CountedUnder
+	}
+	if !hasPlanFigures(plan) {
+		if msg := planOutcomeMessage(plan); msg != "" {
+			return msg
+		}
+		if plan.Final {
+			return "not reported by OpenAI"
+		}
+		return "not reported yet" + asOfLocal(cmp.Or(plan.OutcomeAt, plan.DataAsOf))
+	}
+	var parts []string
+	if plan.WeeklyPercent != nil {
+		parts = append(parts, planFigure(*plan.WeeklyPercent)+"% of weekly limit")
+	}
+	if plan.FiveHourPercent != nil {
+		parts = append(parts, planFigure(*plan.FiveHourPercent)+"% of 5-hour limit")
+	}
+	if plan.Credits != nil {
+		parts = append(parts, planCredits(*plan.Credits)+" credits")
+	}
+	line := strings.Join(parts, ", ") + asOfLocal(plan.DataAsOf)
+	if plan.DataStatus == "partial" {
+		if plan.Final {
+			line = "partial: " + line
+		} else {
+			line = "still updating: " + line
+		}
+	}
+	// The stored outcome is newer than the figures, so the figures may
+	// be stale; say what the later check found.
+	if plan.OutcomeKind != "" {
+		line += "; later, " + laterPlanCheck(plan.OutcomeKind)
+		if at := localTime(plan.OutcomeAt); at != "" {
+			line += " (" + at + ")"
+		}
+		line += ", so these figures may be out of date"
+	}
+	return line
+}
+
+// laterPlanCheck says what a plan usage check after the stored figures
+// found.
+func laterPlanCheck(kind string) string {
+	switch kind {
+	case "could_not_check":
+		return "AgentsView could not check plan usage"
+	case "account_unavailable":
+		return "usage became unavailable for this account"
+	case "too_many_descendants":
+		return "the chat had too many sub-agent chats for OpenAI's usage report"
+	case "settled_no_row":
+		return "OpenAI stopped reporting this chat"
+	default:
+		return "OpenAI's usage report left this chat out"
+	}
+}
+
+// planOutcomeMessage describes a plan usage outcome that ends a root's
+// checks without a row, or "" for the other outcomes.
+func planOutcomeMessage(plan *db.PlanUsageView) string {
+	switch plan.OutcomeKind {
+	case "account_unavailable":
+		return "usage isn't available for this account"
+	case "too_many_descendants":
+		return "too many sub-agent chats for OpenAI's usage report"
+	case "could_not_check":
+		return "AgentsView could not check plan usage"
+	case "settled_no_row":
+		return "not reported by OpenAI"
+	default:
+		return ""
+	}
+}
+
+// hasPlanFigures reports whether a plan usage row carries any figure.
+func hasPlanFigures(plan *db.PlanUsageView) bool {
+	return plan != nil && (plan.WeeklyPercent != nil || plan.FiveHourPercent != nil || plan.Credits != nil)
+}
+
+// planFigure rounds a plan usage percentage or credit amount to two
+// decimal places. A nonzero amount that rounds to zero prints as "<0.01",
+// so a small share never reads as none.
+func planFigure(v float64) string {
+	rounded := math.Round(v*100) / 100
+	if rounded == 0 && v > 0 {
+		return "<0.01"
+	}
+	return strconv.FormatFloat(rounded, 'f', -1, 64)
+}
+
+// planCredits formats OpenAI's decimal credits string, such as "0E-10",
+// like a percentage. A string that is not a number prints as sent.
+func planCredits(credits string) string {
+	v, err := strconv.ParseFloat(credits, 64)
+	if err != nil {
+		return credits
+	}
+	return planFigure(v)
+}
+
+// captureCoverageLine describes live token capture for a session, "" when
+// no live capture saw it.
+func captureCoverageLine(
+	coverage *db.CaptureCoverageView, plan *db.PlanUsageView,
+) string {
+	if coverage == nil {
+		return ""
+	}
+	line := "tokens captured live" + asOfLocal(coverage.LastCaptureAt)
+	if coverage.UncapturedTurns == 0 {
+		return line
+	}
+	turns := "turns"
+	if coverage.UncapturedTurns == 1 {
+		turns = "turn"
+	}
+	line += fmt.Sprintf("; %d %s not captured", coverage.UncapturedTurns, turns)
+	if coverage.UncapturedTurns == 1 {
+		line += ", so some of its tokens may be missing from the totals"
+	} else {
+		line += ", so some of their tokens may be missing from the totals"
+	}
+	// A complete report with no later failure counts every turn that ran
+	// before its data time. Whether a missed turn ran before it is not
+	// known here, so the line names the time instead of claiming it.
+	if plan == nil || plan.DataStatus != "available" || plan.OutcomeKind != "" || !hasPlanFigures(plan) {
+		return line
+	}
+	asOf := localTime(plan.DataAsOf)
+	if asOf == "" {
+		return line
+	}
+	if coverage.UncapturedTurns == 1 {
+		return line + "; plan usage counts it if it ran before " + asOf
+	}
+	return line + "; plan usage counts the ones that ran before " + asOf
+}
+
+// asOfLocal renders an RFC 3339 time as ", as of <local time>", or "" when
+// the time is absent or unreadable.
+func asOfLocal(ts string) string {
+	if t := localTime(ts); t != "" {
+		return ", as of " + t
+	}
+	return ""
+}
+
+// localTime renders an RFC 3339 time in the local zone, or "" when the
+// time is absent or unreadable.
+func localTime(ts string) string {
+	t, err := time.Parse(time.RFC3339Nano, ts)
+	if err != nil {
+		return ""
+	}
+	return t.Local().Format("2006-01-02 15:04 MST")
 }

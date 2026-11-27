@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -11,16 +12,66 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/danielgtaylor/huma/v2/adapters/humago"
+	"go.kenn.io/agentsview/internal/chromehost"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/importer"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 func (s *Server) registerImportRoutes() {
 	group := huma.NewGroup(s.api, "/api/v1/import")
 	configureRouteGroup(group, "Import")
+	group.UseSimpleModifier(func(op *huma.Operation) {
+		if op.Method == http.MethodPost && op.Path == "/api/v1/import/{platform}/sync" {
+			if response := op.Responses["409"]; response != nil {
+				response.Description = "Before streaming, code chrome_host_required reports a disconnected Chrome host; chrome_sync_running reports that a Chrome Sync is already running; claude_ai_config_invalid reports an invalid [agents.claude-ai] table in config.toml when syncing claude-ai."
+			}
+		}
+	})
 	s.api.OpenAPI().Components.Schemas.Schema(reflect.TypeFor[importer.ImportStats](), true, "")
+	var results sync.Map
+	localChrome := func(ctx huma.Context, next func(huma.Context)) {
+		r, _ := humago.Unwrap(ctx)
+		if !isLocalhostRequest(r) {
+			_ = huma.WriteErr(s.api, ctx, http.StatusForbidden, "Chrome Sync requires a local connection")
+			return
+		}
+		next(ctx)
+	}
+	registerRoute(group, http.MethodGet, "/claude-ai/chrome", "Get Chrome Sync status", s.humaChromeStatus,
+		func(op *huma.Operation) { op.Middlewares = append(op.Middlewares, localChrome) })
+	s.stream(group, http.MethodPost, "/{platform}/sync", "Sync browser conversations",
+		func(ctx context.Context, in *browserSyncInput) (*huma.StreamResponse, error) {
+			return s.humaSyncBrowser(ctx, in, &results)
+		}, func(op *huma.Operation) {
+			op.Middlewares = append(op.Middlewares, func(ctx huma.Context, next func(huma.Context)) {
+				// Huma binds the first value and treats a valueless key as
+				// "true", so this matches the browser field the handler sees.
+				if ctx.Query("browser") == "chrome" {
+					localChrome(ctx, next)
+					return
+				}
+				next(ctx)
+			})
+			op.Responses["200"].Content["text/event-stream"].Schema.Description = "Server-sent events: fetch asks a relay client (claude-ai without browser=chrome) for a browser response with id and path; progress reports import counts; done returns the final counts; error reports a failed sync with English error text and an optional code: browser_sync_auth_required, chrome_host_update_required."
+		})
+	registerRoute(group, http.MethodPost, "/claude-ai/sync/results/{id}", "Answer Claude.ai browser fetch",
+		func(ctx context.Context, in *browserSyncResultInput) (*struct{}, error) {
+			value, ok := results.LoadAndDelete(in.ID)
+			if !ok {
+				return nil, apiError(http.StatusNotFound, "fetch request expired or already answered")
+			}
+			var fetchErr error
+			if in.Body.Error != "" {
+				fetchErr = errors.New(in.Body.Error)
+			}
+			value.(chan browserSyncResult) <- browserSyncResult{status: in.Body.Status, body: []byte(in.Body.Body), retryAfter: in.Body.RetryAfter, err: fetchErr}
+			return &struct{}{}, nil
+		}, maxBodyBytes(2*importer.BrowserResponseLimit+64<<10))
 
 	s.stream(group, http.MethodPost, "/claude-ai",
 		"Import Claude.ai archive", s.humaImportClaudeAI,
@@ -30,6 +81,149 @@ func (s *Server) registerImportRoutes() {
 		"Import ChatGPT archive", s.humaImportChatGPT,
 		streamJSONResponseSchema("ImporterImportStats"),
 	)
+}
+
+type chromeStatusOutput struct {
+	Body struct {
+		Connected bool `json:"connected"`
+	}
+}
+
+func (s *Server) humaChromeStatus(_ context.Context, _ *struct{}) (*chromeStatusOutput, error) {
+	if s.db.ReadOnly() {
+		return nil, apiError(http.StatusNotImplemented, "import not available in read-only mode")
+	}
+	if _, ok := s.db.(*db.DB); !ok {
+		return nil, apiError(http.StatusNotImplemented, "sync requires a local archive")
+	}
+	out := &chromeStatusOutput{}
+	out.Body.Connected = s.chrome.Connected()
+	return out, nil
+}
+
+type browserSyncInput struct {
+	Platform string `path:"platform" doc:"Platform to sync, named by its agent type, such as claude-ai"`
+	Browser  string `query:"browser" enum:"chrome" doc:"Fetch through the Chrome extension. Required except for claude-ai, which a client can relay"`
+}
+
+type browserSyncResultInput struct {
+	ID   string `path:"id"`
+	Body struct {
+		Status     int    `json:"status" minimum:"0" maximum:"599"`
+		Body       string `json:"body"`
+		RetryAfter string `json:"retry_after,omitempty"`
+		Error      string `json:"error,omitempty"`
+	}
+}
+
+type browserSyncResult struct {
+	err        error
+	status     int
+	body       []byte
+	retryAfter string
+}
+
+func (s *Server) humaSyncBrowser(ctx context.Context, in *browserSyncInput, results *sync.Map) (*huma.StreamResponse, error) {
+	platform, ok := importer.LookupBrowserPlatform(in.Platform)
+	if !ok {
+		return nil, apiError(http.StatusUnprocessableEntity, "unsupported sync platform: "+in.Platform)
+	}
+	chrome := in.Browser == "chrome"
+	if !chrome && !platform.ClientRelay {
+		return nil, apiError(http.StatusBadRequest, platform.Label+" Sync requires browser=chrome")
+	}
+	if s.db.ReadOnly() {
+		return nil, apiError(http.StatusNotImplemented, "import not available in read-only mode")
+	}
+	if err := s.rejectWriterClosedWrite(); err != nil {
+		return nil, err
+	}
+	if err := s.requireSourceSync(ctx); err != nil {
+		return nil, err
+	}
+	store, ok := s.db.(*db.DB)
+	if !ok {
+		return nil, apiError(http.StatusNotImplemented, "sync requires a local archive")
+	}
+	opts := importer.BrowserSyncOptions{Machine: s.cfg.InstallationID}
+	if platform.Agent == parser.AgentClaudeAI {
+		if err := s.cfg.ClaudeAI.Err; err != nil {
+			return nil, apiErrorWithCode(http.StatusConflict, "claude_ai_config_invalid", err.Error())
+		}
+		opts.ClaudeAIOrganizations = s.cfg.ClaudeAI.Organizations
+	}
+	if chrome && !s.chrome.Connected() {
+		return nil, apiErrorWithCode(http.StatusConflict, "chrome_host_required", "Run agentsview source chrome setup, restart AgentsView, and keep Chrome open, then Sync again")
+	}
+	if chrome && !s.chrome.syncMu.TryLock() {
+		return nil, apiErrorWithCode(http.StatusConflict, "chrome_sync_running", "Chrome Sync is already running")
+	}
+	return &huma.StreamResponse{Body: func(hctx huma.Context) {
+		if chrome {
+			defer s.chrome.syncMu.Unlock()
+		}
+		stream, ok := newHumaSSEStream(hctx)
+		if !ok {
+			return
+		}
+		ctx, cancel := context.WithCancel(hctx.Context())
+		defer cancel()
+		fetch := func(ctx context.Context, path string) (importer.BrowserResponse, error) {
+			id := rand.Text()
+			answer := make(chan browserSyncResult, 1)
+			results.Store(id, answer)
+			defer results.Delete(id)
+			if !stream.SendJSON("fetch", map[string]string{"id": id, "path": path}) {
+				cancel()
+				return importer.BrowserResponse{}, ctx.Err()
+			}
+			return awaitBrowserResponse(ctx, answer)
+		}
+		var compatibilityErr error
+		if chrome {
+			fetch = func(ctx context.Context, path string) (importer.BrowserResponse, error) {
+				response, err := s.chrome.fetch(ctx, string(platform.Agent), path)
+				if errors.Is(err, chromehost.ErrCompatibility) && compatibilityErr == nil {
+					compatibilityErr = err
+					cancel()
+				}
+				return response, err
+			}
+		}
+		stats, err := platform.Sync(ctx, store, fetch, opts, &importer.ImportCallbacks{
+			SerializeWrite: func(write func() error) error {
+				return s.SerializeArchiveWrite(ctx, write)
+			},
+			OnProgress: func(stats importer.ImportStats) {
+				if !stream.SendJSON("progress", stats) {
+					cancel()
+				}
+			},
+		})
+		if compatibilityErr != nil {
+			err = compatibilityErr
+		}
+		if stats.Imported+stats.Updated > 0 {
+			if s.broadcaster != nil {
+				s.broadcaster.Emit("sessions")
+			}
+			s.notifySessionMutation()
+			s.notifyRecallCorpusMutation()
+		}
+		if err != nil {
+			payload := map[string]string{"error": err.Error()}
+			if errors.Is(err, importer.ErrBrowserAuthRequired) {
+				payload["error"] = "Sign in to " + platform.Label + ", then Sync again"
+				payload["code"] = "browser_sync_auth_required"
+			}
+			if errors.Is(err, chromehost.ErrCompatibility) {
+				payload["code"] = "chrome_host_update_required"
+			}
+			stream.SendJSON("error", payload)
+			return
+		}
+		stream.SendJSON("done", stats)
+	}}, nil
 }
 
 type importArchiveInput struct {
@@ -51,6 +245,9 @@ func (s *Server) humaImportClaudeAI(
 			"import not available in read-only mode")
 	}
 	if err := s.rejectWriterClosedWrite(); err != nil {
+		return nil, err
+	}
+	if err := s.requireSourceSync(ctx); err != nil {
 		return nil, err
 	}
 	file := in.RawBody.Data().File
@@ -109,14 +306,18 @@ func (s *Server) importClaudeAIFromFileWithCallbacks(
 	}
 	defer cleanup()
 	var stats importer.ImportStats
-	err = s.serializeArchiveWrite(ctx, func() error {
+	err = s.SerializeArchiveWrite(ctx, func() error {
 		var importErr error
 		stats, importErr = importer.ImportClaudeAIWithOptions(ctx, s.db, reader, cb, opts)
 		return importErr
 	})
+	// Refresh after every import attempt; even a failed import can commit title-only changes counted as skipped.
+	if s.broadcaster != nil {
+		s.broadcaster.Emit("sessions")
+	}
 	if err != nil {
 		if errors.Is(err, db.ErrWriterClosed) {
-			return importer.ImportStats{}, writerClosedError()
+			return importer.ImportStats{}, writerClosedError(s.archiveStale())
 		}
 		return importer.ImportStats{}, apiError(http.StatusInternalServerError,
 			"import failed: "+err.Error())
@@ -178,6 +379,9 @@ func (s *Server) humaImportChatGPT(
 			"import not available in read-only mode")
 	}
 	if err := s.rejectWriterClosedWrite(); err != nil {
+		return nil, err
+	}
+	if err := s.requireSourceSync(ctx); err != nil {
 		return nil, err
 	}
 	file := in.RawBody.Data().File
@@ -245,15 +449,19 @@ func (s *Server) importChatGPTFromFile(
 	}
 	defer cleanup()
 	var stats importer.ImportStats
-	err = s.serializeArchiveWrite(ctx, func() error {
+	err = s.SerializeArchiveWrite(ctx, func() error {
 		var importErr error
 		stats, importErr = importer.ImportChatGPTWithOptions(ctx, s.db, dir,
 			filepath.Join(s.cfg.DataDir, "assets"), cb, opts)
 		return importErr
 	})
+	// Refresh after every import attempt; even a failed import can commit title-only changes counted as skipped.
+	if s.broadcaster != nil {
+		s.broadcaster.Emit("sessions")
+	}
 	if err != nil {
 		if errors.Is(err, db.ErrWriterClosed) {
-			return importer.ImportStats{}, writerClosedError()
+			return importer.ImportStats{}, writerClosedError(s.archiveStale())
 		}
 		return importer.ImportStats{}, apiError(http.StatusInternalServerError,
 			"import failed: "+err.Error())

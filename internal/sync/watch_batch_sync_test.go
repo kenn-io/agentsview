@@ -199,7 +199,7 @@ func seedWatchBatchUnrelatedSessions(
 	root := t.TempDir()
 	// These rows supply archive cardinality while changed-source ingestion stays real.
 	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-		stmt, err := tx.PrepareContext(t.Context(), `INSERT INTO sessions (id, agent, project, machine, file_path, message_count, user_message_count) VALUES (?, 'claude', 'cold', 'local', ?, 1, 1)`)
+		stmt, err := tx.PrepareContext(t.Context(), `INSERT INTO sessions (id, agent, project, machine, file_path, message_count, user_message_count, parser_relationship_type) VALUES (?, 'claude', 'cold', 'local', ?, 1, 1, '')`)
 		if err != nil {
 			return err
 		}
@@ -270,6 +270,10 @@ func TestWatchBatchFixtureMatchesUpsertSession(t *testing.T) {
 				require.True(t, ok, "%s must be text", column)
 				_, err := time.Parse(time.RFC3339Nano, value)
 				require.NoError(t, err, "%s must be RFC3339Nano", column)
+			case "trends_generation", "tools_generation":
+				value, ok := values[i].(string)
+				require.True(t, ok, "%s must be text", column)
+				require.NotEmpty(t, value)
 			default:
 				result[column] = values[i]
 			}
@@ -361,7 +365,7 @@ func TestSyncWatchBatchThenRunChangedPathCardinalityAndSerialization(t *testing.
 			select {
 			case err := <-secondDone:
 				require.Failf(t, "concurrent sync entered callback critical section", "%v", err)
-			case <-time.After(25 * time.Millisecond):
+			case <-time.After(25 * time.Millisecond): //nolint:kennlint // deadlinetest: absence check; the held callback keeps the second sync out
 			}
 			close(releaseCallback)
 			require.NoError(t, <-firstDone)

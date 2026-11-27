@@ -1,6 +1,8 @@
 <script lang="ts">
-  import type { Snippet } from "svelte";
+  import { untrack, type Snippet } from "svelte";
+  import { TextInput } from "@kenn-io/kit-ui";
   import { m } from "../../i18n/index.js";
+  import { formatCount } from "../../utils/format.js";
   import { sessions } from "../../stores/sessions.svelte.js";
   import { router } from "../../stores/router.svelte.js";
   import { hasSessionRouteDateIntent } from "../../stores/sessionRouteParams.js";
@@ -17,6 +19,9 @@
     groupMode?: GroupMode;
     showDisplay?: boolean;
     showStarred?: boolean;
+    /** Show label and pull request filters. Pages whose data ignores
+     *  them (usage, analytics) turn this off. */
+    showLabelFilters?: boolean;
     align?: "left" | "right";
     onToggleGroupByAgent?: () => void;
     onToggleGroupByProject?: () => void;
@@ -30,6 +35,7 @@
     groupMode = "none",
     showDisplay = true,
     showStarred = true,
+    showLabelFilters = true,
     align = "right",
     onToggleGroupByAgent,
     onToggleGroupByProject,
@@ -46,6 +52,8 @@
     $state(undefined);
   let agentSearch = $state("");
   let machineSearch = $state("");
+  let labelDraft = $state("");
+  let prDraft = $state("");
 
   const sortedAgents = $derived.by(() => {
     const agents = [...sessions.agents].sort(
@@ -71,15 +79,32 @@
 
   $effect(() => {
     if (open) {
-      sessions.loadAgents();
-      sessions.loadMachines();
+      untrack(() => { sessions.refreshFilterOptions(); });
       agentSearch = "";
       machineSearch = "";
+      labelDraft = "";
+      prDraft = "";
     }
   });
 
+  function onLabelKeydown(event: KeyboardEvent) {
+    if (event.key !== "Enter" || event.isComposing) return;
+    event.preventDefault();
+    if (!labelDraft.trim()) return;
+    sessions.addLabelFilter(labelDraft);
+    labelDraft = "";
+  }
+
+  function onPRKeydown(event: KeyboardEvent) {
+    if (event.key !== "Enter" || event.isComposing) return;
+    event.preventDefault();
+    if (!prDraft.trim()) return;
+    sessions.setPRFilter(prDraft);
+    prDraft = "";
+  }
+
   let hasFilters = $derived(
-    sessions.hasActiveFilters ||
+    (showLabelFilters ? sessions.hasActiveFilters : sessions.hasSharedFilters) ||
       (showStarred && starred.filterOnly) ||
       extraActive,
   );
@@ -125,9 +150,9 @@
     );
     if (sessions.hasActiveFilters && starred.filterOnly) {
       if (showStarred) starred.filterOnly = false;
-      sessions.clearSessionFilters({ clearDateYoke });
+      sessions.clearSessionFilters({ clearDateYoke, preserveLabelsAndPR: !showLabelFilters });
     } else if (sessions.hasActiveFilters) {
-      sessions.clearSessionFilters({ clearDateYoke });
+      sessions.clearSessionFilters({ clearDateYoke, preserveLabelsAndPR: !showLabelFilters });
     } else if (showStarred && starred.filterOnly) {
       starred.filterOnly = false;
       sessions.load();
@@ -172,7 +197,7 @@
             class="toggle-check"
             class:on={groupMode === "agent"}
           ></span>
-          {m.sidebar_filters_group_by_agent()}
+          <span class="toggle-label" title={m.sidebar_filters_group_by_agent()}>{m.sidebar_filters_group_by_agent()}</span>
         </button>
         <button
           class="filter-toggle"
@@ -183,7 +208,7 @@
             class="toggle-check"
             class:on={groupMode === "project"}
           ></span>
-          {m.sidebar_filters_group_by_project()}
+          <span class="toggle-label" title={m.sidebar_filters_group_by_project()}>{m.sidebar_filters_group_by_project()}</span>
         </button>
       </div>
     {/if}
@@ -199,9 +224,9 @@
             class="toggle-check"
             class:on={starred.filterOnly}
           ></span>
-          {m.sidebar_filters_starred_only()}
+          <span class="toggle-label" title={m.sidebar_filters_starred_only()}>{m.sidebar_filters_starred_only()}</span>
           {#if starred.count > 0}
-            <span class="starred-count">{starred.count}</span>
+            <span class="starred-count">{formatCount(starred.count)}</span>
           {/if}
         </button>
       </div>
@@ -220,7 +245,7 @@
           class="toggle-check"
           class:on={isRecentlyActiveOn}
         ></span>
-        {m.sidebar_filters_recently_active()}
+        <span class="toggle-label" title={m.sidebar_filters_recently_active()}>{m.sidebar_filters_recently_active()}</span>
       </button>
     </div>
     <div class="filter-section">
@@ -239,7 +264,7 @@
           class="toggle-check"
           class:on={isHideSingleTurnOn}
         ></span>
-        {m.sidebar_filters_hide_single_turn()}
+        <span class="toggle-label" title={m.sidebar_filters_hide_single_turn()}>{m.sidebar_filters_hide_single_turn()}</span>
       </button>
       <button
         class="filter-toggle"
@@ -253,7 +278,7 @@
           class="toggle-check"
           class:on={isIncludeAutomatedOn}
         ></span>
-        {m.sidebar_filters_include_automated()}
+        <span class="toggle-label" title={m.sidebar_filters_include_automated()}>{m.sidebar_filters_include_automated()}</span>
       </button>
     </div>
     <div class="filter-section">
@@ -270,7 +295,7 @@
           class="toggle-check"
           class:on={isHideUnknownOn}
         ></span>
-        {m.sidebar_filters_hide_unknown()}
+        <span class="toggle-label" title={m.sidebar_filters_hide_unknown()}>{m.sidebar_filters_hide_unknown()}</span>
       </button>
     </div>
     <div class="filter-section">
@@ -296,7 +321,7 @@
             class:on={!sessions.filters.agent}
           >
             {#if !sessions.filters.agent}
-              <CheckIcon size="8" strokeWidth="2.4" aria-hidden="true" />
+              <CheckIcon size="9" strokeWidth="2.4" aria-hidden="true" />
             {/if}
           </span>
           <span class="agent-select-name">{m.sidebar_filters_all_agents()}</span>
@@ -317,7 +342,7 @@
               class:on={selected}
             >
               {#if selected}
-                <CheckIcon size="8" strokeWidth="2.4" aria-hidden="true" />
+                <CheckIcon size="9" strokeWidth="2.4" aria-hidden="true" />
               {/if}
             </span>
             <span
@@ -328,7 +353,7 @@
               {agentLabel(agent.name)}
             </span>
             <span class="agent-select-count">
-              {agent.session_count}
+              {formatCount(agent.session_count)}
             </span>
           </button>
         {:else}
@@ -338,9 +363,14 @@
         {/each}
       </div>
     </div>
-    {#if sessions.machines.length > 0}
+    {#if sessions.machines.length > 0 || sessions.machineFilterPending || sessions.machineFilterUpdateFailed || sessions.machineFilterError}
       <div class="filter-section">
         <div class="filter-section-label">{m.sidebar_filters_machine()}</div>
+        {#if sessions.machineFilterUpdateFailed}
+          <p class="agent-select-empty" role="alert">{m.sidebar_filters_machine_update_failed()}</p>
+        {/if}
+        {#if sessions.machineFilterError}<p role="alert">{sessions.machineFilterError}</p>{/if}
+        {#if sessions.machineFilterPending}<p class="agent-select-empty" role="status">{m.sidebar_filters_machine_loading()}</p>{/if}
         {#if sessions.machines.length > 5}
           <input
             class="agent-search"
@@ -359,6 +389,7 @@
               style:--agent-color={"var(--accent-blue)"}
               style:--agent-foreground={"var(--accent-blue-foreground)"}
               title={machine}
+              disabled={sessions.machineRowsDisabled}
               onclick={() =>
                 sessions.toggleMachineFilter(machine)}
             >
@@ -367,7 +398,7 @@
                 class:on={selected}
               >
                 {#if selected}
-                  <CheckIcon size="8" strokeWidth="2.4" aria-hidden="true" />
+                  <CheckIcon size="9" strokeWidth="2.4" aria-hidden="true" />
                 {/if}
               </span>
               <span class="agent-select-name">
@@ -375,11 +406,57 @@
               </span>
             </button>
           {:else}
-            <span class="agent-select-empty">
-              {machineSearch ? m.sidebar_filters_no_match() : m.sidebar_filters_no_machines()}
-            </span>
+            {#if !sessions.machineFilterPending && !sessions.machineFilterUpdateFailed}
+              <span class="agent-select-empty">
+                {machineSearch ? m.sidebar_filters_no_match() : m.sidebar_filters_no_machines()}
+              </span>
+            {/if}
           {/each}
         </div>
+      </div>
+    {/if}
+    {#if showLabelFilters}
+      <div class="filter-section">
+        <div class="filter-section-label">{m.sidebar_filters_labels()}</div>
+        {#each sessions.filters.labels as label (label)}
+          <button
+            class="filter-toggle active"
+            title={m.shared_active_filters_remove_label({ label })}
+            onclick={() => sessions.removeLabelFilter(label)}
+          >
+            <span class="toggle-check on"></span>
+            <span class="filter-value">{label}</span>
+          </button>
+        {/each}
+        <TextInput
+          size="sm"
+          block
+          bind:value={labelDraft}
+          placeholder={m.sidebar_filters_label_placeholder()}
+          ariaLabel={m.sidebar_filters_label_input()}
+          onkeydown={onLabelKeydown}
+        />
+      </div>
+      <div class="filter-section">
+        <div class="filter-section-label">{m.sidebar_filters_pull_request()}</div>
+        {#if sessions.filters.pr}
+          <button
+            class="filter-toggle active"
+            title={m.shared_active_filters_clear_pull_request()}
+            onclick={() => sessions.setPRFilter("")}
+          >
+            <span class="toggle-check on"></span>
+            <span class="filter-value">{sessions.filters.pr}</span>
+          </button>
+        {/if}
+        <TextInput
+          size="sm"
+          block
+          bind:value={prDraft}
+          placeholder={m.sidebar_filters_pull_request_placeholder()}
+          ariaLabel={m.sidebar_filters_pull_request_input()}
+          onkeydown={onPRKeydown}
+        />
       </div>
     {/if}
     <div class="filter-section">
@@ -446,19 +523,46 @@
     top: 100%;
     right: 0;
     margin-top: 4px;
-    width: 220px;
+    /* Wide enough to keep every option on one line. The sidebar stretches
+       it across its own width. */
+    width: 240px;
     max-height: min(560px, calc(100vh - 128px));
     overflow-y: auto;
     overflow-x: hidden;
     overscroll-behavior: contain;
     scrollbar-gutter: stable;
-    /* card chrome comes from the shared kit-popover-card class */
-    padding: 8px;
+    /* Card chrome comes from the shared kit-popover-card class; a deeper
+       shadow lifts it clear of the rows underneath. */
+    padding: 6px;
+    box-shadow:
+      var(--shadow-lg),
+      0 1px 3px color-mix(in srgb, var(--text-primary) 12%, transparent);
     z-index: var(--z-popover);
     text-transform: none;
     letter-spacing: normal;
     animation: dropdown-in 0.12s ease-out;
     transform-origin: top right;
+  }
+
+  /* The card is usually shorter than its sections, so the clipped edge
+     fades out instead of slicing a row in half. The fade sticks to the
+     card's bottom while there is more below; at the end it sits under the
+     last section, over empty space, and the bottom padding moves into it. */
+  .filter-dropdown {
+    padding-bottom: 0;
+  }
+
+  .filter-dropdown::after {
+    content: "";
+    position: sticky;
+    bottom: 0;
+    display: block;
+    /* Taller than a section heading, so a heading cut by the edge fades
+       out completely instead of showing its top half. */
+    height: 28px;
+    margin-inline: -6px;
+    background: linear-gradient(transparent, var(--bg-popover));
+    pointer-events: none;
   }
 
   .filter-dropdown.left {
@@ -484,17 +588,17 @@
 
   .filter-section + .filter-section {
     border-top: 1px solid var(--border-muted);
-    margin-top: 4px;
-    padding-top: 8px;
+    margin-top: 2px;
+    padding-top: 6px;
   }
 
   .filter-section-label {
-    font-size: 9px;
+    font-size: 10.5px;
     font-weight: 600;
     color: var(--text-muted);
     text-transform: uppercase;
     letter-spacing: 0.04em;
-    margin-bottom: 6px;
+    margin-bottom: 2px;
   }
 
   .filter-toggle {
@@ -502,12 +606,19 @@
     align-items: center;
     gap: 6px;
     width: 100%;
-    padding: 4px 8px;
-    font-size: 11px;
+    padding: 3px 6px;
+    font-size: 12.5px;
     color: var(--text-secondary);
     text-align: left;
     border-radius: 4px;
     transition: background 0.1s, color 0.1s;
+  }
+
+  .toggle-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .filter-toggle:hover {
@@ -520,11 +631,23 @@
     font-weight: 500;
   }
 
+  .filter-value {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .filter-section :global(.kit-text-input) {
+    margin-top: 2px;
+  }
+
   .toggle-check {
-    width: 10px;
-    height: 10px;
-    border-radius: 2px;
-    border: 1.5px solid var(--border-default);
+    width: 12px;
+    height: 12px;
+    border-radius: 3px;
+    border: 1.5px solid var(--text-muted);
     flex-shrink: 0;
     transition: background 0.1s, border-color 0.1s;
   }
@@ -539,7 +662,7 @@
     height: 24px;
     padding: 0 8px;
     margin-bottom: 4px;
-    font-size: 10px;
+    font-size: 12px;
     color: var(--text-primary);
     background: var(--bg-inset);
     border: 1px solid var(--border-muted);
@@ -556,10 +679,15 @@
     border-color: var(--accent-blue);
   }
 
+  /* Rows have a fixed height so the list's visible area ends on a whole
+     row: six rows and their gaps, plus bottom padding that shows once the
+     list is scrolled to its end. */
   .agent-select-list {
+    --agent-row: 25px;
     display: flex;
     flex-direction: column;
-    max-height: 180px;
+    max-height: calc(6 * var(--agent-row) + 5px);
+    padding-bottom: 4px;
     overflow-y: auto;
     overflow-x: hidden;
     gap: 1px;
@@ -570,8 +698,10 @@
     align-items: center;
     gap: 6px;
     width: 100%;
-    padding: 3px 8px;
-    font-size: 11px;
+    box-sizing: border-box;
+    height: var(--agent-row);
+    padding: 0 6px;
+    font-size: 12.5px;
     color: var(--text-secondary);
     text-align: left;
     border-radius: 3px;
@@ -594,10 +724,10 @@
   }
 
   .agent-check {
-    width: 10px;
-    height: 10px;
-    border-radius: 2px;
-    border: 1.5px solid var(--border-default);
+    width: 12px;
+    height: 12px;
+    border-radius: 3px;
+    border: 1.5px solid var(--text-muted);
     flex-shrink: 0;
     transition: background 0.1s, border-color 0.1s;
     color: var(--agent-foreground, var(--accent-blue-foreground));
@@ -613,8 +743,8 @@
   }
 
   .agent-dot-mini {
-    width: 5px;
-    height: 5px;
+    width: 7px;
+    height: 7px;
     border-radius: 50%;
     flex-shrink: 0;
   }
@@ -629,7 +759,7 @@
 
   .agent-select-count {
     flex-shrink: 0;
-    font-size: 9px;
+    font-size: 10.5px;
     font-weight: 500;
     color: var(--text-muted);
     min-width: 14px;
@@ -640,7 +770,7 @@
   .agent-select-empty {
     display: block;
     padding: 6px 8px;
-    font-size: 10px;
+    font-size: 12px;
     color: var(--text-muted);
     text-align: center;
   }
@@ -656,7 +786,7 @@
     align-items: center;
     gap: 4px;
     padding: 2px 8px;
-    font-size: 10px;
+    font-size: 12px;
     color: var(--text-secondary);
     border: 1px solid var(--border-muted);
     border-radius: 4px;
@@ -682,8 +812,8 @@
     display: block;
     width: 100%;
     padding: 4px 8px;
-    margin-top: 8px;
-    font-size: 10px;
+    margin-top: 6px;
+    font-size: 12px;
     color: var(--text-muted);
     text-align: center;
     border-top: 1px solid var(--border-muted);
@@ -693,7 +823,7 @@
 
   .starred-count {
     margin-left: auto;
-    font-size: 9px;
+    font-size: 10.5px;
     font-weight: 600;
     color: var(--accent-amber);
     min-width: 14px;

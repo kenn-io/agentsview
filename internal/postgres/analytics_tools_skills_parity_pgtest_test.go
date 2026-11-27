@@ -4,6 +4,8 @@ package postgres
 
 import (
 	"database/sql"
+	"encoding/json/v2"
+	"os"
 	"testing"
 	"time"
 
@@ -11,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
@@ -22,23 +25,21 @@ import (
 // a session with no timestamp at all, and sessions each default filter
 // must exclude.
 func TestAnalyticsToolsSkillsSQLiteParity(t *testing.T) {
-	const schema = "agentsview_tools_skills_parity_test"
-	pgURL := testPGURL(t)
-	cleanNamedPGSchema(t, pgURL, schema)
-	t.Cleanup(func() { cleanNamedPGSchema(t, pgURL, schema) })
+	const schema = usageTestSchema
+	pgURL := testPGSchemaURL(t, schema)
 
 	local := testDB(t)
 	seedToolsSkillsParityFixture(t, local)
 
 	syncer, err := New(
-		pgURL, schema, local, "parity-machine", true, storage.PusherOptions{},
+		t.Context(), pgURL, schema, local, "parity-machine", true, storage.PusherOptions{},
 	)
 	require.NoError(t, err, "create PostgreSQL sync")
 	t.Cleanup(func() { require.NoError(t, syncer.Close()) })
 	_, err = syncer.Push(t.Context(), false, nil)
 	require.NoError(t, err, "push parity fixture")
 
-	remote, err := NewStore(pgURL, schema, true)
+	remote, err := NewStore(t.Context(), pgURL, schema, true)
 	require.NoError(t, err, "open PostgreSQL store")
 	t.Cleanup(func() { require.NoError(t, remote.Close()) })
 
@@ -169,11 +170,11 @@ func TestAnalyticsToolsSkillsSQLiteParity(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, 9, tools.TotalCalls)
 		assert.Equal(t, []db.ToolUsageAnalysis{
-			{ToolName: "Read", Category: "Read", CallCount: 5, SessionCount: 3, Pct: 55.6},
-			{ToolName: "Bash", Category: "Bash", CallCount: 1, SessionCount: 1, Pct: 11.1},
-			{ToolName: "Edit", Category: "Edit", CallCount: 1, SessionCount: 1, Pct: 11.1},
-			{ToolName: "Grep", Category: "Grep", CallCount: 1, SessionCount: 1, Pct: 11.1},
-			{ToolName: "Unknown", Category: "Other", CallCount: 1, SessionCount: 1, Pct: 11.1},
+			{ToolName: "Read", Category: "Read", CallCount: 5, SessionCount: 3, Pct: 55.6, MissingCalls: 5},
+			{ToolName: "Bash", Category: "Bash", CallCount: 1, SessionCount: 1, Pct: 11.1, MissingCalls: 1},
+			{ToolName: "Edit", Category: "Edit", CallCount: 1, SessionCount: 1, Pct: 11.1, MissingCalls: 1},
+			{ToolName: "Grep", Category: "Grep", CallCount: 1, SessionCount: 1, Pct: 11.1, MissingCalls: 1},
+			{ToolName: "Unknown", Category: "Other", CallCount: 1, SessionCount: 1, Pct: 11.1, MissingCalls: 1},
 		}, tools.ByTool)
 		assert.Equal(t, []db.ToolTrendEntry{
 			{Date: "2024-03-04", ByCat: map[string]int{"Read": 3, "Bash": 1, "Other": 1, "Grep": 1}},
@@ -217,7 +218,11 @@ func TestAnalyticsToolsSkillsSQLiteParity(t *testing.T) {
 		t.Setenv("TZ", "America/New_York")
 		origLocal := time.Local                      //nolint:forbidigo // "Local" analytics follow the process timezone.
 		t.Cleanup(func() { time.Local = origLocal }) //nolint:forbidigo // "Local" analytics follow the process timezone.
-		time.Local = newYork                         //nolint:forbidigo // "Local" analytics follow the process timezone.
+		// Resolve Local before switching zones to reproduce an earlier test
+		// warming the shared timezone cache while the process still uses UTC.
+		time.Local = time.UTC //nolint:forbidigo // Warm the resolver in a different process timezone.
+		db.LoadLocationOr("Local", time.UTC)
+		time.Local = newYork //nolint:forbidigo // "Local" analytics follow the process timezone.
 
 		f := march("Local")
 		wantTools, err := local.GetAnalyticsTools(t.Context(), f)
@@ -248,8 +253,46 @@ func TestAnalyticsToolsSkillsSQLiteParity(t *testing.T) {
 		tools, err = remote.GetAnalyticsTools(t.Context(), f)
 		require.NoError(t, err)
 		assert.Equal(t, []db.ToolUsageAnalysis{
-			{ToolName: "Unknown", Category: "Other", CallCount: 1, SessionCount: 1, Pct: 100},
+			{ToolName: "Unknown", Category: "Other", CallCount: 1, SessionCount: 1, Pct: 100, MissingCalls: 1},
 		}, tools.ByTool, "07:30Z is 03:30 EDT after the spring-forward jump")
+	})
+
+	t.Run("fall-and-fractional-offset", func(t *testing.T) {
+		started := "2024-11-03T05:30:00Z"
+		require.NoError(t, local.UpsertSession(t.Context(), db.Session{
+			ID: "fall", Project: "gamma", Machine: "parity-machine", Agent: "codex",
+			StartedAt: &started, MessageCount: 4, UserMessageCount: 3,
+		}))
+		var messages []db.Message
+		for i, timestamp := range []string{"2024-11-03T05:30:00Z", "2024-11-03T06:30:00Z", "2024-11-03T20:00:00Z", "2024-11-04T05:30:00Z"} {
+			messages = append(messages, db.Message{
+				SessionID: "fall", Ordinal: i, Role: "assistant", Content: "call", Timestamp: timestamp,
+				Model: "model-a", HasToolUse: true,
+				ToolCalls: []db.ToolCall{{SessionID: "fall", ToolName: "Read", Category: "Read"}},
+			})
+		}
+		require.NoError(t, local.InsertMessages(t.Context(), messages))
+		_, err := syncer.Push(t.Context(), false, nil)
+		require.NoError(t, err)
+		for _, tc := range []struct {
+			zone                  string
+			firstWeek, secondWeek int
+		}{
+			{"America/New_York", 3, 1},
+			{"Asia/Kathmandu", 2, 2},
+		} {
+			f := db.AnalyticsFilter{From: "2024-11-03", To: "2024-11-04", Timezone: tc.zone, Project: "gamma"}
+			want, err := local.GetAnalyticsTools(t.Context(), f)
+			require.NoError(t, err)
+			got, err := remote.GetAnalyticsTools(t.Context(), f)
+			require.NoError(t, err)
+			assert.Equal(t, want, got)
+			assert.Equal(t, 4, got.TotalCalls)
+			assert.Equal(t, []db.ToolTrendEntry{
+				{Date: "2024-10-28", ByCat: map[string]int{"Read": tc.firstWeek}},
+				{Date: "2024-11-04", ByCat: map[string]int{"Read": tc.secondWeek}},
+			}, got.Trend)
+		}
 	})
 }
 
@@ -389,4 +432,148 @@ func seedToolsSkillsParityFixture(t *testing.T, local *db.DB) {
 			"seed messages %s", s.id)
 	}
 	require.NoError(t, local.SoftDeleteSession(t.Context(), "deleted"))
+}
+
+func TestToolEffectivenessSQLitePGParity(t *testing.T) {
+	t.Parallel()
+	const schema = usageTestSchema
+	url := testPGSchemaURL(t, schema)
+	local := testDB(t)
+	call := func(id string, ordinal int, ts, tool, model, input, result string) db.Message {
+		return db.Message{SessionID: id, Ordinal: ordinal, Timestamp: ts, Role: "assistant", Model: model, HasToolUse: true, ToolCalls: []db.ToolCall{{SessionID: id, ToolName: tool, Category: tool, InputJSON: input, ResultContent: result}}}
+	}
+	data, err := os.ReadFile("../db/testdata/tool_effectiveness.json")
+	require.NoError(t, err)
+	var cases []db.SessionBatchWrite
+	require.NoError(t, json.Unmarshal(data, &cases))
+	cases = append(cases, db.SessionBatchWrite{Session: db.Session{ID: "successful", Project: "project-a", StartedAt: new("2025-06-01T23:59:00Z"), TerminationStatus: new("clean"), UserMessageCount: 2}, Messages: []db.Message{call("successful", 0, "2025-06-02T05:00:00Z", "Grep", "model-a", `{"pattern":"alpha"}`, "matches"), call("successful", 1, "2025-06-02T05:01:00Z", "Grep", "model-a", `{"pattern":"alpha"}`, "matches"), call("successful", 2, "2025-06-02T05:02:00Z", "Grep", "model-a", `{ "pattern": "alpha" }`, "matches"), call("successful", 3, "2025-06-02T05:03:00Z", "Grep", "model-a", `{"pattern":"beta"}`, "No matches found"), call("successful", 4, "2025-06-02T05:04:00Z", "Grep", "model-a", `{"pattern":"beta"}`, "No matches found"), call("successful", 5, "2025-06-02T05:05:00Z", "Read", "model-a", `{}`, "content")}})
+	for _, fixture := range cases {
+		session := fixture.Session
+		session.Agent, session.Machine, session.MessageCount = "claude", "fixture", len(fixture.Messages)
+		for i := range fixture.Messages {
+			for j := range fixture.Messages[i].ToolCalls {
+				fixture.Messages[i].ToolCalls[j].SessionID = session.ID
+			}
+		}
+		require.NoError(t, local.UpsertSession(t.Context(), session))
+		if session.ID == "legacy" {
+			require.NoError(t, local.InsertMessages(t.Context(), fixture.Messages))
+			continue
+		}
+		update, findings := ingest.ComputeSignalsAndSecrets(session, fixture.Messages)
+		require.NoError(t, local.ReplaceSessionContent(t.Context(), session.ID, fixture.Messages, update, findings))
+	}
+	for _, fixture := range []struct {
+		id, category, model string
+		empty               bool
+	}{{"ordinary-a", "Read", "model-a", true}, {"ordinary-b", "Read", "model-b", true}, {"mcp", "MCP", "model-a", false}} {
+		session := db.Session{ID: fixture.id, Project: "project-a", Agent: "claude", Machine: "fixture", StartedAt: new("2025-06-01T12:00:00Z"), TerminationStatus: new("clean"), UserMessageCount: 2}
+		calls := []db.Message{{SessionID: fixture.id, Ordinal: 0, Role: "assistant", Timestamp: "2025-06-01T12:00:00Z", Model: fixture.model, ToolCalls: []db.ToolCall{{SessionID: fixture.id, ToolName: "readFile", Category: fixture.category, ResultContent: "content"}}}}
+		if fixture.empty {
+			calls = append(calls, db.Message{SessionID: fixture.id, Ordinal: 4, Role: "assistant", Timestamp: "2025-06-02T12:00:00Z", Model: fixture.model, ToolCalls: []db.ToolCall{{SessionID: fixture.id, ToolName: "readFile", Category: fixture.category, ResultEvents: []db.ToolResultEvent{{Status: "completed"}}}}})
+		}
+		if fixture.id == "ordinary-a" {
+			calls[1].ToolCalls[0].ToolName = "\treadFile\u2002"
+		}
+		session.MessageCount = len(calls)
+		require.NoError(t, local.UpsertSession(t.Context(), session))
+		update, findings := ingest.ComputeSignalsAndSecrets(session, calls)
+		require.NoError(t, local.ReplaceSessionContent(t.Context(), session.ID, calls, update, findings))
+	}
+	syncer, err := New(t.Context(), url, schema, local, "fixture", true, storage.PusherOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, syncer.Close()) })
+	_, err = syncer.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	remote, err := NewStore(t.Context(), url, schema, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, remote.Close()) })
+	for _, f := range []db.AnalyticsFilter{
+		{From: "2025-06-01", To: "2025-06-02", Timezone: "UTC", Project: "project-a"},
+		{From: "2025-06-02", To: "2025-06-02", Timezone: "UTC", Project: "project-a"},
+		{From: "2025-06-01", To: "2025-06-02", Timezone: "UTC", Model: "model-a"},
+		{From: "2025-06-01", To: "2025-06-02", Timezone: "UTC", Model: "model-b"},
+	} {
+		want, err := local.GetAnalyticsTools(t.Context(), f)
+		require.NoError(t, err)
+		got, err := remote.GetAnalyticsTools(t.Context(), f)
+		require.NoError(t, err)
+		assert.Equal(t, want, got)
+		f.ToolName = "Grep"
+		f.ToolCategory = "Grep"
+		for _, metric := range []string{"tool_empty_rate", "tool_repeat_rate", "tool_recovery_rate"} {
+			first, err := local.GetAnalyticsSignalSessions(t.Context(), f, metric, 1)
+			require.NoError(t, err)
+			actual, err := remote.GetAnalyticsSignalSessions(t.Context(), f, metric, 1)
+			require.NoError(t, err)
+			assert.Equal(t, first, actual)
+			if first.NextOffset != nil {
+				f.EvidenceOffset = *first.NextOffset
+				second, err := local.GetAnalyticsSignalSessions(t.Context(), f, metric, 1)
+				require.NoError(t, err)
+				actual, err = remote.GetAnalyticsSignalSessions(t.Context(), f, metric, 1)
+				require.NoError(t, err)
+				assert.Equal(t, second, actual)
+				f.EvidenceOffset = 0
+			}
+		}
+	}
+	for _, filter := range []db.AnalyticsFilter{{From: "2025-06-01", To: "2025-06-02", Timezone: "UTC", Project: "project-a"}, {From: "2025-06-02", To: "2025-06-02", Timezone: "UTC", Model: "model-a"}} {
+		want, err := local.GetAnalyticsTools(t.Context(), filter)
+		require.NoError(t, err)
+		got, err := remote.GetAnalyticsTools(t.Context(), filter)
+		require.NoError(t, err)
+		assert.Equal(t, want, got)
+		filter.ToolName = "readFile"
+		filter.ToolCategory = "Read"
+		first, err := local.GetAnalyticsSignalSessions(t.Context(), filter, "tool_empty_rate", 1)
+		require.NoError(t, err)
+		actual, err := remote.GetAnalyticsSignalSessions(t.Context(), filter, "tool_empty_rate", 1)
+		require.NoError(t, err)
+		assert.Equal(t, first, actual)
+		filter.EvidenceOffset = 0
+		filter.ToolCategory = "MCP"
+		none, err := local.GetAnalyticsSignalSessions(t.Context(), filter, "tool_empty_rate", 10)
+		require.NoError(t, err)
+		actual, err = remote.GetAnalyticsSignalSessions(t.Context(), filter, "tool_empty_rate", 10)
+		require.NoError(t, err)
+		assert.Equal(t, none, actual)
+		filter.ToolCategory = ""
+		allCategories, err := local.GetAnalyticsSignalSessions(t.Context(), filter, "tool_empty_rate", 0)
+		require.NoError(t, err)
+		actual, err = remote.GetAnalyticsSignalSessions(t.Context(), filter, "tool_empty_rate", 0)
+		require.NoError(t, err)
+		assert.Equal(t, allCategories, actual)
+		filter.ToolName, filter.ToolCategory = "absent", ""
+		none, err = local.GetAnalyticsSignalSessions(t.Context(), filter, "tool_empty_rate", 10)
+		require.NoError(t, err)
+		actual, err = remote.GetAnalyticsSignalSessions(t.Context(), filter, "tool_empty_rate", 10)
+		require.NoError(t, err)
+		assert.Equal(t, none, actual)
+	}
+	f := db.AnalyticsFilter{From: "2025-06-01", To: "2025-06-02", Timezone: "UTC"}
+	rates, err := remote.GetAnalyticsTools(t.Context(), f)
+	require.NoError(t, err)
+	require.Len(t, rates.ByTool, 4)
+	require.Positive(t, rates.ByTool[0].AnalyzedCalls)
+	session, err := local.GetSessionFull(t.Context(), "abandoned")
+	require.NoError(t, err)
+	messages, err := local.GetAllMessages(t.Context(), "abandoned")
+	require.NoError(t, err)
+	revision := session.TranscriptRevision
+	session.TerminationStatus = nil
+	update := ingest.ComputeSignalsFromMessages(*session, messages)
+	require.NoError(t, local.UpdateSessionSignals(t.Context(), "abandoned", update))
+	after, err := local.GetSessionFull(t.Context(), "abandoned")
+	require.NoError(t, err)
+	assert.Equal(t, revision, after.TranscriptRevision)
+	_, err = syncer.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	want, err := local.GetAnalyticsTools(t.Context(), f)
+	require.NoError(t, err)
+	got, err := remote.GetAnalyticsTools(t.Context(), f)
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
+	require.NotNil(t, got.ByTool[0].RecoveryRate)
+	assert.Equal(t, 1.0, *got.ByTool[0].RecoveryRate)
 }
