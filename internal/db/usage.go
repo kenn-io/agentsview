@@ -373,6 +373,11 @@ const usageEventSourceEligibility = `
 
 const usageSessionEligibility = `s.deleted_at IS NULL`
 
+// messageUsageCounterSQL resolves only counters in the unfinished migration range.
+func messageUsageCounterSQL(column string) string {
+	return fmt.Sprintf(`CASE WHEN m.id > (SELECT CAST(value AS INTEGER) FROM stats WHERE key='usage_counter_fill_cursor') THEN agentsview_%s(m.token_usage) ELSE m.%s END AS %s`, column, column, column)
+}
+
 const usageRowsSQLTemplate = `
 SELECT
 	m.session_id,
@@ -384,7 +389,7 @@ SELECT
 	m.provider_id,
 	m.token_usage,
 	m.usage_output_tokens,
-	m.usage_web_search_requests,
+	NULL AS usage_web_search_requests,
 	0 AS input_tokens,
 	0 AS output_tokens,
 	0 AS cache_creation_input_tokens,
@@ -472,7 +477,7 @@ SELECT
 	m.provider_id,
 	m.token_usage,
 	m.usage_output_tokens,
-	m.usage_web_search_requests,
+	NULL AS usage_web_search_requests,
 	0 AS input_tokens,
 	0 AS output_tokens,
 	0 AS cache_creation_input_tokens,
@@ -537,8 +542,8 @@ SELECT
 	m.model,
 	m.provider_id,
 	m.token_usage,
-	m.usage_output_tokens,
-	m.usage_web_search_requests,
+	%s,
+	%s,
 	0 AS input_tokens,
 	0 AS output_tokens,
 	0 AS cache_creation_input_tokens,
@@ -557,6 +562,10 @@ SELECT
 FROM %s m
 JOIN sessions s ON m.session_id = s.id
 WHERE %s`
+
+func dailyUsageMessageRowsSQL(source, where string) string {
+	return fmt.Sprintf(dailyUsageMessageRowsSQLTemplate, "m.usage_output_tokens", "NULL AS usage_web_search_requests", source, where)
+}
 
 const dailyUsageEventRowsSQLTemplate = `
 SELECT
@@ -644,7 +653,7 @@ message_timestamp_rows AS MATERIALIZED (
 		m.provider_id,
 		m.token_usage,
 		m.usage_output_tokens,
-		m.usage_web_search_requests,
+		NULL AS usage_web_search_requests,
 		m.claude_message_id,
 		m.claude_request_id,
 		m.source_uuid
@@ -656,6 +665,7 @@ usage_event_timestamp_rows AS MATERIALIZED (
 )
 ` + fmt.Sprintf(
 		dailyUsageMessageRowsSQLTemplate,
+		"m.usage_output_tokens", "NULL AS usage_web_search_requests",
 		"message_timestamp_rows",
 		messageTimestampJoinWhere,
 	) + `
@@ -672,6 +682,7 @@ UNION ALL
 
 ` + fmt.Sprintf(
 		dailyUsageMessageRowsSQLTemplate,
+		"m.usage_output_tokens", "NULL AS usage_web_search_requests",
 		"messages",
 		messageFallbackWhere,
 	) + `
@@ -1441,7 +1452,7 @@ func usageSnapshotClaudeMessageRowsSQL(b usageBounds) (string, []any) {
 		args = append(args, timestampArgs...)
 		args = append(args, fallbackArgs...)
 	}
-	return fmt.Sprintf(dailyUsageMessageRowsSQLTemplate, "messages", where), args
+	return fmt.Sprintf(dailyUsageMessageRowsSQLTemplate, messageUsageCounterSQL("usage_output_tokens"), messageUsageCounterSQL("usage_web_search_requests"), "messages", where), args
 }
 
 func scanUsageRow(rows *sql.Rows) (usageScanRow, error) {

@@ -102,7 +102,13 @@ func (db *DB) SearchRepairPending() bool {
 // RepairMessageFTS rebuilds deferred search indexes. Writers wait while it holds db.mu.
 func (db *DB) RepairMessageFTS(ctx context.Context) error {
 	if !db.SearchRepairPending() {
-		return nil
+		pending, err := usageCounterFillPending(db.getReader().QueryRowContext(ctx, usageCounterFillPendingSQL))
+		if err != nil {
+			return err
+		}
+		if !pending {
+			return nil
+		}
 	}
 	for {
 		done, err := RetryAcrossHandoff(ctx, db, func() (bool, error) {
@@ -142,12 +148,22 @@ func (db *DB) RepairMessageFTS(ctx context.Context) error {
 				if err != nil {
 					return false, err
 				}
-				if !done {
-					return false, nil
+				if done {
+					db.toolSubstringRepairPending.Store(false)
 				}
-				db.toolSubstringRepairPending.Store(false)
 			}
-			return true, nil
+			pending, err := usageCounterFillPending(w.QueryRowContext(ctx, usageCounterFillPendingSQL))
+			if err != nil {
+				return false, err
+			}
+			if pending {
+				done, err := fillMessageUsageCounterBatch(ctx, w)
+				if err != nil {
+					return false, fmt.Errorf("filling message usage counters: %w", err)
+				}
+				pending = !done
+			}
+			return !db.toolSubstringRepairPending.Load() && !pending, nil
 		})
 		if err != nil {
 			return err
