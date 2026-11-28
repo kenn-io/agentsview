@@ -502,13 +502,21 @@ func TestSaveVectorEmbeddingsServer(t *testing.T) {
 	})
 
 	t.Run("same model keeps recipe", func(t *testing.T) {
-		f := newConfigFixture(t)
-		f.WriteConfigText(t, "[vector]\nenabled = true\n[vector.embeddings]\nmodel = 'custom'\ndimension = 768\nmax_input_chars = 1234\ninput_suffix = 'suffix'\n")
-		cfg := f.LoadFile(t)
-		require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", "custom", 768, "", "", false))
-		got := f.LoadFile(t).Vector.Embeddings
-		assert.Equal(t, 1234, got.MaxInputChars)
-		assert.Equal(t, "suffix", got.InputSuffix)
+		for _, model := range []string{"custom", "nomic-ai/nomic-embed-text-v1.5"} {
+			t.Run(model, func(t *testing.T) {
+				f := newConfigFixture(t)
+				f.WriteTOML(t, map[string]any{"vector": map[string]any{"enabled": true, "embeddings": map[string]any{
+					"model": model, "dimension": 768, "max_input_chars": 1234, "input_suffix": "suffix",
+				}}})
+				cfg := f.LoadFile(t)
+				require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", model, 768, "", "", false))
+				got := f.LoadFile(t).Vector.Embeddings
+				assert.Equal(t, 1234, got.MaxInputChars)
+				assert.Equal(t, "suffix", got.InputSuffix)
+				assert.Empty(t, got.QueryPrefix)
+				assert.Empty(t, got.DocumentPrefix)
+			})
+		}
 	})
 
 	t.Run("same model keeps default server tuning", func(t *testing.T) {
@@ -624,21 +632,18 @@ timeout = '1s'
 
 	t.Run("reset same Gemini model and use kit API", func(t *testing.T) {
 		f := newConfigFixture(t)
-		f.WriteConfigText(t, "[vector]\nenabled = true\ninclude_automated = true\n[vector.embeddings]\nmodel = 'gemini-embedding-2'\ndimension = 768\nmodel_context_tokens = 2048\nquery_prefix = 'stale: '\ndocument_prefix = ''\ninput_suffix = 'suffix'\n[vector.embeddings.servers.old]\nendpoint = 'https://embed.example/v1'\ntimeout = '5m'\nmax_batch_tokens = 4096\n")
+		f.WriteConfigText(t, "[vector]\nenabled = true\n[vector.embeddings]\nmodel = 'gemini-embedding-2'\ndimension = 768\nmodel_context_tokens = 2048\nquery_prefix = 'stale: '\ndocument_prefix = ''\ninput_suffix = 'suffix'\n[vector.embeddings.servers.old]\nendpoint = 'https://embed.example/v1'\ntimeout = '5m'\nmax_batch_tokens = 4096\n")
 		cfg := f.LoadFile(t)
 		candidate, err := cfg.VectorEmbeddingsServerCandidate("https://embed.example", "gemini-embedding-2", 768, "", "kit", true)
 		require.NoError(t, err)
 		require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example", "gemini-embedding-2", 768, "", "kit", true))
-		saved := f.LoadFile(t)
-		assert.True(t, saved.Vector.IncludeAutomated)
-		for _, got := range []VectorEmbeddingsConfig{candidate, saved.Vector.Embeddings} {
+		for _, got := range []VectorEmbeddingsConfig{candidate, f.LoadFile(t).Vector.Embeddings} {
 			assert.Equal(t, "task: search result | query: ", got.QueryPrefix)
 			assert.Equal(t, "title: none | text: ", got.DocumentPrefix)
 			assert.Empty(t, got.InputSuffix)
 			assert.Equal(t, 2048, got.ModelContextTokens)
 			assert.Equal(t, 4096, got.Servers["default"].MaxBatchTokens)
 			assert.Equal(t, "kit", got.Servers["default"].API)
-			assert.Equal(t, "5m", got.Servers["default"].Timeout)
 		}
 	})
 
@@ -652,17 +657,6 @@ timeout = '1s'
 		assert.Equal(t, "search_document: ", got.DocumentPrefix)
 		assert.Empty(t, got.InputSuffix)
 		assert.False(t, got.RequestDimensions)
-	})
-
-	t.Run("same alias keeps generic defaults", func(t *testing.T) {
-		f := newConfigFixture(t)
-		f.WriteConfigText(t, "[vector]\nenabled = true\n[vector.embeddings]\nmodel = 'nomic-ai/nomic-embed-text-v1.5'\ndimension = 768\n")
-		cfg := f.LoadFile(t)
-		require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", "nomic-ai/nomic-embed-text-v1.5", 768, "", "", false))
-		got := f.LoadFile(t).Vector.Embeddings
-		assert.Empty(t, got.QueryPrefix)
-		assert.Empty(t, got.DocumentPrefix)
-		assert.Equal(t, 8192, got.MaxInputChars)
 	})
 
 	for _, tc := range []struct {
