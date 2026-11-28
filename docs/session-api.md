@@ -728,8 +728,9 @@ stays unlinked.
 
 Only a `git push --porcelain` report can prove a branch update. Ordinary push
 output and commands with dynamic option arguments are skipped. Only `github.com` remotes are supported.
-For forks, lookup searches the fork and its parent. Failed lookups retry after an
-hour. Lookups run at startup and every ten minutes, in batches of 100 branches.
+For forks, lookup searches the fork and its parent. Failed lookups remain
+eligible for the next pass. Lookups run at startup and every ten minutes,
+processing up to 100 branches per pass, least recently attempted first.
 
 All transcript-only and usage-only archives omit the inputs and results
 needed to derive push links. Hosted raw projection does not perform lookups;

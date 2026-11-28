@@ -7,13 +7,15 @@ import (
 )
 
 func TestPushTargets(t *testing.T) {
-	good := []PushTarget{{"github.com", "example/project", "feature"}}
+	good := []PushTarget{{"example/project", "feature"}}
 	porcelain := " \trefs/heads/local:refs/heads/feature\tabc1234..def5678"
 	for _, tt := range []struct {
 		name, command, output string
 		want                  []PushTarget
 	}{
 		{"wrapped", "bash -lc 'git push --porcelain'", porcelain, good},
+		{"env prefix", "env GIT_TERMINAL_PROMPT=0 git push --porcelain", porcelain, good},
+		{"prefixed dry run", "git push --porcelain && timeout 60 git push --dry-run --porcelain", porcelain, nil},
 		{"quoted refspec", `git push --porcelain origin "HEAD:refs/heads/$BRANCH"`, porcelain, good},
 		{"quoted cwd", `git -C "$DIR" push --porcelain`, porcelain, good},
 		{"unqualified output", "git push", " abc1234..def5678 HEAD -> feature", nil},

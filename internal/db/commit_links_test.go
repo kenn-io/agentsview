@@ -974,7 +974,7 @@ func TestCommitLinksNativePollOwnership(t *testing.T) {
 				var calls []commitCall
 				for _, message := range tt.messages {
 					for _, tool := range message.ToolCalls {
-						calls = append(calls, commitCall{CommitLink: CommitLink{ToolUseID: tool.ToolUseID}, input: tool.InputJSON, result: tool.ResultContent, toolName: tool.ToolName})
+						calls = append(calls, commitCall{ToolUseID: tool.ToolUseID, input: tool.InputJSON, result: tool.ResultContent, toolName: tool.ToolName})
 					}
 				}
 				var order []string

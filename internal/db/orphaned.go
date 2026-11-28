@@ -2477,8 +2477,8 @@ func copySessionDataForIDs(
 		return fmt.Errorf("copying sessions: %w", err)
 	}
 	if oldDBHasTable(ctx, tx, "branch_pushes") {
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO branch_pushes(session_id,host,repo,branch,call_at,pr_links,attempted_at)
-SELECT copied.id,p.host,p.repo,p.branch,p.call_at,p.pr_links,p.attempted_at
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO branch_pushes(session_id,repo,branch,call_at,pr_links,attempted_at)
+SELECT copied.id,p.repo,p.branch,p.call_at,p.pr_links,p.attempted_at
 FROM old_db.branch_pushes p JOIN `+tempIDsTable+` copied ON copied.source_id=p.session_id`); err != nil {
 			return fmt.Errorf("copying branch pushes: %w", err)
 		}

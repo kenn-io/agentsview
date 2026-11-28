@@ -2628,7 +2628,7 @@ func TestCompareStoredSessionPromptAndCommandLinks(t *testing.T) {
 			require.Equal(t, 1, written)
 			require.Zero(t, failed)
 			if tc.push {
-				err := d.ResolveBranchPushes(t.Context(), func(context.Context, string, string, string, []time.Time) ([]gitlog.HeadBranchPR, error) {
+				err := d.ResolveBranchPushes(t.Context(), func(context.Context, string, string, []time.Time) ([]gitlog.HeadBranchPR, error) {
 					return []gitlog.HeadBranchPR{{URL: "https://github.com/example/project/pull/42", Repository: "example/project", Number: 42, CreatedAt: "2025-01-01T00:00:00Z"}}, nil
 				})
 				require.NoError(t, err)

@@ -154,9 +154,9 @@ func sortedPRStateEvents(events []PRStateEvent) []PRStateEvent {
 }
 
 // HeadBranchPRs finds PRs in the pushed repository and its parent for a fork.
-func HeadBranchPRs(ctx context.Context, host, repo, branch, token string, calls []time.Time) ([]HeadBranchPR, error) {
+func HeadBranchPRs(ctx context.Context, repo, branch, token string, calls []time.Time) ([]HeadBranchPR, error) {
 	api := func(args ...string) ([]byte, error) {
-		cmd := exec.CommandContext(ctx, "gh", append([]string{"api", "--hostname", host}, args...)...)
+		cmd := exec.CommandContext(ctx, "gh", append([]string{"api", "--hostname", "github.com"}, args...)...)
 		cmd.Env = ghEnv(token)
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr

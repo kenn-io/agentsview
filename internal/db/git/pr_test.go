@@ -175,7 +175,7 @@ esac
 `)
 	prependPath(t, dir)
 	t.Setenv("GH_HOST", "example.org")
-	got, err := HeadBranchPRs(t.Context(), "github.com", "example/fork", "feature", "token", []time.Time{time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC)})
+	got, err := HeadBranchPRs(t.Context(), "example/fork", "feature", "token", []time.Time{time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC)})
 	require.NoError(t, err)
 	require.Len(t, got, 2)
 	assert.Equal(t, "upstream/project", got[1].Repository)
@@ -201,7 +201,7 @@ esac
 `)
 			prependPath(t, dir)
 			t.Setenv("FAIL_STAGE", stage)
-			_, err := HeadBranchPRs(t.Context(), "github.com", "example/project", "feature", "token", []time.Time{time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC)})
+			_, err := HeadBranchPRs(t.Context(), "example/project", "feature", "token", []time.Time{time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC)})
 			require.ErrorContains(t, err, "HTTP 404")
 		})
 	}
@@ -227,7 +227,7 @@ esac
 	t.Setenv("EVENT_LOG", log)
 	t.Setenv("PULLS_FILE", pulls)
 	calls := []time.Time{time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC)}
-	got, err := HeadBranchPRs(t.Context(), "github.com", "example/project", "feature", "token", calls)
+	got, err := HeadBranchPRs(t.Context(), "example/project", "feature", "token", calls)
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	assert.Equal(t, 101, got[0].Number)

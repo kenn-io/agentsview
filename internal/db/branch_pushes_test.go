@@ -21,8 +21,7 @@ func TestBranchPushLinks(t *testing.T) {
 	insertMessages(t, d, commitMessages("push-session", `{"command":"git push --porcelain"}`, "To https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678")...)
 	_, err := d.getWriter().ExecContext(t.Context(), `DELETE FROM artifact_export_queue`)
 	require.NoError(t, err)
-	lookup := func(ctx context.Context, host, repo, branch string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {
-		assert.Equal(t, "github.com", host)
+	lookup := func(ctx context.Context, repo, branch string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {
 		assert.Equal(t, "example/project", repo)
 		assert.Equal(t, "feature", branch)
 		return []gitlog.HeadBranchPR{{URL: "https://github.com/example/project/pull/42", Repository: "example/project", Number: 42, CreatedAt: "2000-01-01T00:00:00Z"}}, nil
@@ -54,7 +53,7 @@ func TestBranchPushPRStateAtCall(t *testing.T) {
 			d := testDB(t)
 			insertSession(t, d, "push-session", "project-a")
 			insertMessages(t, d, commitMessages("push-session", `{"command":"git push --porcelain"}`, "To https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678")...)
-			require.NoError(t, d.ResolveBranchPushes(t.Context(), func(context.Context, string, string, string, []time.Time) ([]gitlog.HeadBranchPR, error) {
+			require.NoError(t, d.ResolveBranchPushes(t.Context(), func(context.Context, string, string, []time.Time) ([]gitlog.HeadBranchPR, error) {
 				pr := gitlog.HeadBranchPR{URL: "https://github.com/example/project/pull/42", Repository: "example/project", Number: 42, CreatedAt: tt.created}
 				return []gitlog.HeadBranchPR{pr}, nil
 			}))
@@ -73,7 +72,7 @@ func TestBranchPushLateResultAndReplacement(t *testing.T) {
 	output := "To https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678"
 	_, err := d.WriteSessionIncremental(t.Context(), "push-session", nil, IncrementalSessionUpdate{MsgCount: 3, NextOrdinal: 3, ToolCallResultUpdates: []ToolCallResultUpdate{{ToolUseID: "commit-call", Position: ToolCallPosition{MessageOrdinal: 2}, Events: []ToolResultEvent{{Source: "tool_result", Content: output}}}}})
 	require.NoError(t, err)
-	lookup := func(context.Context, string, string, string, []time.Time) ([]gitlog.HeadBranchPR, error) {
+	lookup := func(context.Context, string, string, []time.Time) ([]gitlog.HeadBranchPR, error) {
 		return []gitlog.HeadBranchPR{{URL: "https://github.com/example/project/pull/42", Repository: "example/project", Number: 42, CreatedAt: "2023-01-01T00:00:00Z"}}, nil
 	}
 	require.NoError(t, d.ResolveBranchPushes(t.Context(), lookup))
@@ -117,11 +116,11 @@ func TestBranchPushLimitAndRetryOrder(t *testing.T) {
 	d := testDB(t)
 	insertSession(t, d, "push-session", "project-a")
 	for _, branch := range []string{"a", "b"} {
-		_, err := d.getWriter().ExecContext(t.Context(), `INSERT INTO branch_pushes(session_id,host,repo,branch,call_at) VALUES(?,?,?,?,?)`, "push-session", "github.com", "example/project", branch, tsZero)
+		_, err := d.getWriter().ExecContext(t.Context(), `INSERT INTO branch_pushes(session_id,repo,branch,call_at) VALUES(?,?,?,?)`, "push-session", "example/project", branch, tsZero)
 		require.NoError(t, err)
 	}
 	var seen []string
-	lookup := func(_ context.Context, _, _, branch string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {
+	lookup := func(_ context.Context, _, branch string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {
 		seen = append(seen, branch)
 		if branch == "a" {
 			return nil, errors.New("offline")
@@ -130,19 +129,61 @@ func TestBranchPushLimitAndRetryOrder(t *testing.T) {
 	}
 	require.Error(t, d.ResolveBranchPushes(t.Context(), lookup))
 	assert.Equal(t, []string{"a", "b"}, seen)
-	require.NoError(t, d.ResolveBranchPushes(t.Context(), lookup))
-	assert.Equal(t, []string{"a", "b"}, seen)
-	_, err := d.getWriter().ExecContext(t.Context(), `UPDATE branch_pushes SET attempted_at='2000-01-01T00:00:00Z' WHERE branch='a'`)
-	require.NoError(t, err)
 	require.Error(t, d.ResolveBranchPushes(t.Context(), lookup))
 	assert.Equal(t, []string{"a", "b", "a"}, seen)
+}
+
+func TestBranchPushTimeoutsRotate(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "push-session", "project-a")
+	for i := range 7 {
+		_, err := d.getWriter().ExecContext(t.Context(), `INSERT INTO branch_pushes(session_id,repo,branch,call_at) VALUES(?,?,?,?)`, "push-session", "example/project", fmt.Sprintf("branch-%d", i), tsZero)
+		require.NoError(t, err)
+	}
+	var seen []string
+	lookup := func(_ context.Context, _, branch string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {
+		seen = append(seen, branch)
+		if branch != "branch-6" {
+			return nil, context.DeadlineExceeded
+		}
+		return nil, nil
+	}
+	require.ErrorIs(t, d.ResolveBranchPushes(t.Context(), lookup), context.DeadlineExceeded)
+	assert.Equal(t, []string{"branch-0", "branch-1", "branch-2", "branch-3", "branch-4", "branch-5", "branch-6"}, seen)
+	var pending int
+	require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT count(*) FROM branch_pushes WHERE branch='branch-6' AND pr_links IS NULL`).Scan(&pending))
+	assert.Zero(t, pending)
+}
+
+func TestBranchPushPassCancellationRotates(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "push-session", "project-a")
+	for i := range 4 {
+		_, err := d.getWriter().ExecContext(t.Context(), `INSERT INTO branch_pushes(session_id,repo,branch,call_at) VALUES(?,?,?,?)`, "push-session", "example/project", fmt.Sprintf("branch-%d", i), tsZero)
+		require.NoError(t, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	lookup := func(_ context.Context, _, branch string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {
+		if branch == "branch-2" {
+			cancel()
+		}
+		return nil, context.DeadlineExceeded
+	}
+	require.ErrorIs(t, d.ResolveBranchPushes(ctx, lookup), context.Canceled)
+	var seen []string
+	require.NoError(t, d.ResolveBranchPushes(t.Context(), func(_ context.Context, _, branch string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {
+		seen = append(seen, branch)
+		return nil, nil
+	}))
+	assert.Equal(t, []string{"branch-2", "branch-3", "branch-0", "branch-1"}, seen)
 }
 
 func TestBranchPushOrphanPreservesResolvedLinks(t *testing.T) {
 	source := testDB(t)
 	insertSession(t, source, "orphan", "project-a")
 	insertMessages(t, source, commitMessages("orphan", `{"command":"git push --porcelain"}`, "To https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678")...)
-	require.NoError(t, source.ResolveBranchPushes(t.Context(), func(context.Context, string, string, string, []time.Time) ([]gitlog.HeadBranchPR, error) {
+	require.NoError(t, source.ResolveBranchPushes(t.Context(), func(context.Context, string, string, []time.Time) ([]gitlog.HeadBranchPR, error) {
 		return []gitlog.HeadBranchPR{{URL: "https://github.com/example/project/pull/42", Repository: "example/project", Number: 42, CreatedAt: "2023-01-01T00:00:00Z"}}, nil
 	}))
 	destination := testDB(t)
@@ -183,7 +224,7 @@ func TestBranchPushUsageOnlyDropsEvidence(t *testing.T) {
 
 func TestBranchPushSplitOutput(t *testing.T) {
 	calls := []commitCall{
-		{CommitLink: CommitLink{CommittedAt: tsZero}, input: `{"command":"git push --porcelain"}`, result: `{"session_id":7,"output":"To https://github.com/example/"}`},
+		{CommittedAt: tsZero, input: `{"command":"git push --porcelain"}`, result: `{"session_id":7,"output":"To https://github.com/example/"}`},
 		{input: `{"session_id":8}`, toolName: "write_stdin", result: `{"output":"unrelated"}`},
 		{input: `{"session_id":7}`, toolName: "write_stdin", result: `{"output":"project.git\n \trefs/heads/a:refs/heads/feature\tabc1234..def5678\n"}`},
 	}
@@ -197,18 +238,18 @@ func TestBranchPushOlderGroupsAreNotStarved(t *testing.T) {
 	d := testDB(t)
 	insertSession(t, d, "push-session", "project-a")
 	for i := range 250 {
-		_, err := d.getWriter().ExecContext(t.Context(), `INSERT INTO branch_pushes(session_id,host,repo,branch,call_at) VALUES(?,?,?,?,?)`, "push-session", "github.com", "example/project", fmt.Sprintf("old-%03d", i), "2024-01-01T00:00:00Z")
+		_, err := d.getWriter().ExecContext(t.Context(), `INSERT INTO branch_pushes(session_id,repo,branch,call_at) VALUES(?,?,?,?)`, "push-session", "example/project", fmt.Sprintf("old-%03d", i), "2024-01-01T00:00:00Z")
 		require.NoError(t, err)
 	}
 	calls := 0
-	lookup := func(context.Context, string, string, string, []time.Time) ([]gitlog.HeadBranchPR, error) {
+	lookup := func(context.Context, string, string, []time.Time) ([]gitlog.HeadBranchPR, error) {
 		calls++
 		return nil, nil
 	}
 	for cycle := range 3 {
 		before := calls
 		for i := range 50 {
-			_, err := d.getWriter().ExecContext(t.Context(), `INSERT INTO branch_pushes(session_id,host,repo,branch,call_at) VALUES(?,?,?,?,?)`, "push-session", "github.com", "example/project", fmt.Sprintf("new-%d-%03d", cycle, i), "2025-01-01T00:00:00Z")
+			_, err := d.getWriter().ExecContext(t.Context(), `INSERT INTO branch_pushes(session_id,repo,branch,call_at) VALUES(?,?,?,?)`, "push-session", "example/project", fmt.Sprintf("new-%d-%03d", cycle, i), "2025-01-01T00:00:00Z")
 			require.NoError(t, err)
 		}
 		require.NoError(t, d.ResolveBranchPushes(t.Context(), lookup))
@@ -227,14 +268,14 @@ func TestBranchPushOlderGroupsAreNotStarved(t *testing.T) {
 func TestBranchPushLookupUsesPendingSnapshot(t *testing.T) {
 	d := testDB(t)
 	insertSession(t, d, "push-session", "project-a")
-	_, err := d.getWriter().ExecContext(t.Context(), `INSERT INTO branch_pushes(session_id,host,repo,branch,call_at) VALUES('push-session','github.com','example/project','feature','2024-01-01T00:00:00Z')`)
+	_, err := d.getWriter().ExecContext(t.Context(), `INSERT INTO branch_pushes(session_id,repo,branch,call_at) VALUES('push-session','example/project','feature','2024-01-01T00:00:00Z')`)
 	require.NoError(t, err)
 	called := 0
-	lookup := func(ctx context.Context, _, _, _ string, calls []time.Time) ([]gitlog.HeadBranchPR, error) {
+	lookup := func(ctx context.Context, _, _ string, calls []time.Time) ([]gitlog.HeadBranchPR, error) {
 		called++
 		require.Len(t, calls, 1)
 		if called == 1 {
-			_, err := d.getWriter().ExecContext(ctx, `INSERT INTO branch_pushes(session_id,host,repo,branch,call_at) VALUES('push-session','github.com','example/project','feature','2024-02-01T00:00:00Z')`)
+			_, err := d.getWriter().ExecContext(ctx, `INSERT INTO branch_pushes(session_id,repo,branch,call_at) VALUES('push-session','example/project','feature','2024-02-01T00:00:00Z')`)
 			require.NoError(t, err)
 		}
 		return nil, nil
@@ -255,15 +296,14 @@ func TestBranchPushInvalidTimeSkipsLookup(t *testing.T) {
 	insertMessages(t, d, msgs...)
 
 	called := false
-	require.NoError(t, d.ResolveBranchPushes(t.Context(), func(context.Context, string, string, string, []time.Time) ([]gitlog.HeadBranchPR, error) {
+	require.NoError(t, d.ResolveBranchPushes(t.Context(), func(context.Context, string, string, []time.Time) ([]gitlog.HeadBranchPR, error) {
 		called = true
 		return nil, nil
 	}))
 	assert.False(t, called)
-	var links sql.NullString
-	require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT pr_links FROM branch_pushes`).Scan(&links))
-	assert.True(t, links.Valid)
-	assert.Empty(t, links.String)
+	var count int
+	require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT count(*) FROM branch_pushes`).Scan(&count))
+	assert.Zero(t, count)
 }
 
 func TestBranchPushCommandCandidates(t *testing.T) {

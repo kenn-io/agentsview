@@ -197,7 +197,7 @@ func SeedPushPRSession(t *testing.T, d *db.DB) {
 // ResolvePushPRSession supplies the GitHub result without network access.
 func ResolvePushPRSession(t *testing.T, d *db.DB) {
 	t.Helper()
-	require.NoError(t, d.ResolveBranchPushes(t.Context(), func(context.Context, string, string, string, []time.Time) ([]gitlog.HeadBranchPR, error) {
+	require.NoError(t, d.ResolveBranchPushes(t.Context(), func(context.Context, string, string, []time.Time) ([]gitlog.HeadBranchPR, error) {
 		return []gitlog.HeadBranchPR{{URL: "https://github.com/example/project/pull/42", Repository: "example/project", Number: 42, CreatedAt: "2024-01-01T00:00:00Z"}}, nil
 	}))
 }

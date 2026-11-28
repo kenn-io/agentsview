@@ -9,7 +9,7 @@ import (
 
 // PushTarget identifies an existing GitHub branch updated by a push.
 type PushTarget struct {
-	Host, Repository, Branch string
+	Repository, Branch string
 }
 
 // PushTargets accepts only reports that prove the destination is a branch.
@@ -38,10 +38,17 @@ func PushTargets(command, output string) []PushTarget {
 				return true
 			}
 			words, literal := shellWords(call.Args)
-			if len(words) < 2 || !literal[0] || words[0] != "git" {
+			git := -1
+			for i, word := range words {
+				if literal[i] && word == "git" {
+					git = i
+					break
+				}
+			}
+			if git < 0 {
 				return true
 			}
-			for i := 1; i < len(words); i++ {
+			for i := git + 1; i < len(words); i++ {
 				if !literal[i] {
 					if !quotedValue(call.Args[i]) {
 						unsafe = true
@@ -71,7 +78,8 @@ func PushTargets(command, output string) []PushTarget {
 						}
 						continue
 					}
-					if len(words[j]) > 2 && strings.HasPrefix("--dry-run", words[j]) || strings.HasPrefix(words[j], "-") && !strings.HasPrefix(words[j], "--") && strings.Contains(words[j][1:], "n") {
+					// Git accepts unambiguous abbreviations of long options.
+					if len(words[j]) > 2 && strings.HasPrefix("--dry-run", words[j]) || strings.HasPrefix(words[j], "-") && !strings.HasPrefix(words[j], "--") && strings.Contains(words[j][1:], "n") { //nolint:gocritic // Check whether the option abbreviates --dry-run.
 						unsafe = true
 					}
 				}
@@ -85,21 +93,21 @@ func PushTargets(command, output string) []PushTarget {
 		return nil
 	}
 	var targets []PushTarget
-	var host, repo string
-	for _, line := range strings.Split(output, "\n") {
+	var repo string
+	for line := range strings.SplitSeq(output, "\n") {
 		line = strings.TrimRight(line, "\r ")
 		if strings.HasPrefix(line, "To ") {
-			host, repo = "", ""
+			repo = ""
 			remote, ok := export.NormalizeGitRemote(strings.TrimPrefix(line, "To "))
 			if ok {
 				parts := strings.Split(remote, "/")
 				if len(parts) == 3 && parts[0] == "github.com" {
-					host, repo = parts[0], strings.Join(parts[1:], "/")
+					repo = strings.Join(parts[1:], "/")
 				}
 			}
 			continue
 		}
-		if host == "" {
+		if repo == "" {
 			continue
 		}
 		branch := ""
@@ -111,7 +119,7 @@ func PushTargets(command, output string) []PushTarget {
 			}
 		}
 		if branch != "" {
-			targets = append(targets, PushTarget{host, repo, branch})
+			targets = append(targets, PushTarget{repo, branch})
 		}
 	}
 	return targets

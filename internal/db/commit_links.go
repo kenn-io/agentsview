@@ -390,7 +390,7 @@ func shellOutputs(calls []commitCall) []shellOutput {
 					continue
 				}
 			}
-			if index >= 0 {
+			if index >= 0 && index < len(owned) {
 				owned[index].chunks = append(owned[index].chunks, output.text)
 				owned[index].orders = append(owned[index].orders, order)
 				order++
