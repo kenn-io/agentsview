@@ -616,6 +616,18 @@ timeout = '1s'
 		})
 	}
 
+	for _, model := range []string{"gemini-embedding-20", "gemini-embedding-2x", "gemini-embedding-2-other"} {
+		t.Run("unrecognized Gemini-like model "+model, func(t *testing.T) {
+			f := newConfigFixture(t)
+			f.WriteConfigText(t, "[vector]\nenabled = true\n[vector.embeddings]\nmodel = 'custom'\ndimension = 768\n")
+			cfg := f.LoadFile(t)
+			candidate, err := cfg.VectorEmbeddingsServerCandidate("https://embed.example/v1", model, 768, "", "", true)
+			require.NoError(t, err)
+			assert.Empty(t, candidate.QueryPrefix)
+			assert.Empty(t, candidate.DocumentPrefix)
+		})
+	}
+
 	t.Run("same Gemini model keeps recipe", func(t *testing.T) {
 		f := newConfigFixture(t)
 		f.WriteConfigText(t, "[vector]\nenabled = true\n[vector.embeddings]\nmodel = 'gemini-embedding-2'\ndimension = 768\nquery_prefix = 'custom: '\ndocument_prefix = ''\ninput_suffix = 'suffix'\n")

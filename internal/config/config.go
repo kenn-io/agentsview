@@ -4364,10 +4364,10 @@ func (c *Config) vectorEmbeddingsServerCandidate(
 			embeddings = make(map[string]any)
 		}
 		if resetRecipe {
-			for _, key := range []string{"query_prefix", "document_prefix", "input_suffix", "max_input_chars", "request_dimensions"} {
+			for _, key := range []string{"query_prefix", "document_prefix", "input_suffix", "max_input_chars"} {
 				delete(embeddings, key)
 			}
-			if _, ok := server["max_batch_tokens"]; !ok {
+			if _, ok := server["max_batch_tokens"]; !ok || hasNomicDefaults(model) {
 				delete(embeddings, "model_context_tokens")
 			}
 		}
@@ -4386,7 +4386,7 @@ func (c *Config) vectorEmbeddingsServerCandidate(
 					embeddings[key] = value
 				}
 			}
-		} else if (oldModel != model || resetRecipe) && strings.HasPrefix(model, "gemini-embedding-2") {
+		} else if (oldModel != model || resetRecipe) && (model == "gemini-embedding-2" || model == "gemini-embedding-2-preview") {
 			embeddings["query_prefix"] = geminiQueryPrefix
 			embeddings["document_prefix"] = geminiDocumentPrefix
 		}

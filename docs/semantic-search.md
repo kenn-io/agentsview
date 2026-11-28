@@ -139,7 +139,7 @@ same model.
 When the model changes, `nomic-embed-text`, `nomic-embed-text:latest`, `nomic-embed-text:v1.5`,
 `nomic-embed-text-v1.5`, and `nomic-ai/nomic-embed-text-v1.5` start from the Nomic defaults:
 `search_query: ` before queries, `search_document: ` before documents, and the Nomic input limits.
-Changing to `gemini-embedding-2` or a variant sets `task: search result | query: ` before queries and
+Changing to `gemini-embedding-2` or `gemini-embedding-2-preview` sets `task: search result | query: ` before queries and
 `title: none | text: ` before documents.
 
 To use Kit's local server while Ollama stays running, keep your explicit Nomic
