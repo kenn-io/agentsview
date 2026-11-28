@@ -605,6 +605,30 @@ func TestPiProviderStepCodeParentedSessionIsFork(t *testing.T) {
 		"StepCode parented session is classified as a fork")
 }
 
+func TestPiLocalParentHeaderStopsAtOversizedLine(t *testing.T) {
+	root := t.TempDir()
+	parentPath := filepath.Join(root, "2026-07-03T06-00-00-000Z_parent-file.jsonl")
+	childPath := filepath.Join(root, "2026-07-03T06-30-00-000Z_child-file.jsonl")
+	parent := strings.Repeat(" ", 64*1024*1024) + "\n" +
+		`{"type":"session","id":"different-header-id"}` + "\n"
+	require.NoError(t, os.WriteFile(parentPath, []byte(parent), 0o644))
+	parentJSON, err := json.Marshal(parentPath)
+	require.NoError(t, err)
+	child := `{"type":"session","id":"child","parentSession":` + string(parentJSON) + `}` + "\n"
+	require.NoError(t, os.WriteFile(childPath, []byte(child), 0o644))
+
+	t.Run("provider", func(t *testing.T) {
+		session, _, err := parsePiTestSession(t, childPath, "project", "local")
+		require.NoError(t, err)
+		assert.Equal(t, "pi:2026-07-03T06-00-00-000Z_parent-file", session.ParentSessionID)
+	})
+	t.Run("local helper", func(t *testing.T) {
+		session, _, err := parsePiLikeSession(t.Context(), childPath, "project", "local", AgentPi, "pi:")
+		require.NoError(t, err)
+		assert.Equal(t, "pi:2026-07-03T06-00-00-000Z_parent-file", session.ParentSessionID)
+	})
+}
+
 // TestPiProviderNativeParentSessionUsesHeaderIdentity verifies that native
 // Pi parentSession paths resolve to the parent's persisted header ID when the
 // filename stem and header ID differ.

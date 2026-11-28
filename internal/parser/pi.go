@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"bufio"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -972,28 +973,52 @@ func readPiSessionHeader(path string) (string, bool, error) {
 		return "", false, err
 	}
 	defer f.Close()
-	return scanPiSessionHeader(f)
+	return scanPiSessionHeaderStrict(f)
 }
 
+// scanPiSessionHeader skips oversized records, so hosted capture and
+// materialized parent reads still find a valid header after one.
 func scanPiSessionHeader(reader io.Reader) (string, bool, error) {
 	lr := newLineReader(reader, maxLineSize)
 	defer releaseLineReader(lr)
+	header, ok := selectPiSessionHeader(lr.next)
+	return header, ok, lr.Err()
+}
+
+// scanPiSessionHeaderStrict keeps the local parser's historical behavior: an
+// oversized record ends the scan, so the parent falls back to its filename.
+func scanPiSessionHeaderStrict(reader io.Reader) (string, bool, error) {
+	s := bufio.NewScanner(reader)
+	s.Buffer(make([]byte, 0, initialScanBufSize), maxLineSize)
+	header, ok := selectPiSessionHeader(func() (string, bool) {
+		if !s.Scan() {
+			return "", false
+		}
+		return s.Text(), true
+	})
+	return header, ok, s.Err()
+}
+
+// selectPiSessionHeader returns the first session record, skipping blank lines
+// and OMP title slots, from whichever line source the caller supplies.
+func selectPiSessionHeader(next func() (string, bool)) (string, bool) {
 	for {
-		line, ok := lr.next()
+		line, ok := next()
 		if !ok {
-			return "", false, lr.Err()
+			return "", false
 		}
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}
-		if gjson.Get(line, "type").Str == "title" {
+		switch gjson.Get(line, "type").Str {
+		case "title":
 			continue
+		case "session":
+			return line, true
+		default:
+			return "", false
 		}
-		if gjson.Get(line, "type").Str != "session" {
-			return "", false, nil
-		}
-		return line, true, nil
 	}
 }
 

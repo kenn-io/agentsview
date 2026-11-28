@@ -504,7 +504,10 @@ func TestProviderParserHostedPiCaptureResolvesParentAfterOversizedLeadingLine(t 
 	local, err := provider.Parse(t.Context(), parser.ParseRequest{Source: sources[0]})
 	require.NoError(t, err)
 	require.Len(t, local.Results, 1)
-	assert.Equal(t, "pi:stored-parent-header", local.Results[0].Result.Session.ParentSessionID)
+	// Ordinary local parsing keeps the strict header scan, so an oversized
+	// leading record falls back to the parent's filename. Capture and hosted
+	// replay below tolerate it and use the persisted header ID.
+	assert.Equal(t, "pi:parent", local.Results[0].Result.Session.ParentSessionID)
 
 	manifest, objects := manifestFromCapturePlan(t, parser.AgentPi, provider, sources[0])
 	require.Len(t, manifest.Manifest.Entries, 2, "the referenced parent must remain in the capture manifest")
