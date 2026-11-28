@@ -370,9 +370,9 @@ func piPersistedPathBase(value string) string {
 	return filepath.Base(strings.ReplaceAll(value, `\`, "/"))
 }
 
-func (read piHeaderLookup) primeParentIDWithStatus(
+func (read piHeaderLookup) primeParentID(
 	childPath, persistedPath, filenameFallback string,
-) (string, bool) {
+) string {
 	base := piPersistedPathBase(persistedPath)
 	if filenameFallback == "" {
 		filenameFallback = strings.TrimSuffix(base, filepath.Ext(base))
@@ -381,21 +381,17 @@ func (read piHeaderLookup) primeParentIDWithStatus(
 	// pi-subagents names every child session.jsonl, so a nested child's parent
 	// basename can match the child's own file. A session is never its own parent.
 	if filepath.Clean(localSibling) != filepath.Clean(childPath) {
-		if headerID, ok := read.id(localSibling); ok {
-			if headerID != "" {
-				return headerID, true
-			}
+		if headerID, _ := read.id(localSibling); headerID != "" {
+			return headerID
 		}
 	}
 	if filepath.IsAbs(persistedPath) &&
 		filepath.Clean(persistedPath) != filepath.Clean(localSibling) {
-		if headerID, ok := read.id(persistedPath); ok {
-			if headerID != "" {
-				return headerID, true
-			}
+		if headerID, _ := read.id(persistedPath); headerID != "" {
+			return headerID
 		}
 	}
-	return filenameFallback, false
+	return filenameFallback
 }
 
 // piSkillExpansionRE matches the user message Pi builds when it expands
@@ -1056,7 +1052,7 @@ func resolvePiLineage(path, headerLine string, agent AgentType, idPrefix string,
 				parentSessionID = idPrefix + parentID
 			}
 		} else {
-			parentID, _ := read.primeParentIDWithStatus(
+			parentID := read.primeParentID(
 				path, parentSession, parentFilenameID,
 			)
 			parentSessionID = idPrefix + parentID
@@ -1081,7 +1077,7 @@ func resolvePiLineage(path, headerLine string, agent AgentType, idPrefix string,
 		}
 		if parentID := read.subagentParentID(path, fallback); parentID != "" {
 			isPiSubagent = true
-			if parentSessionID == "" || (resolve != nil && !resolvedAlias && parentSessionID == idPrefix+piPersistedPathSessionID(gjson.Get(headerLine, "parentSession").Str) && strings.EqualFold(piPersistedPathBase(gjson.Get(headerLine, "parentSession").Str), filepath.Base(piSubagentParentPath(path)))) {
+			if parentSessionID == "" || (fallback != "" && !resolvedAlias && parentSessionID == idPrefix+fallback) {
 				parentSessionID = idPrefix + parentID
 			}
 		}
