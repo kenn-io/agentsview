@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"path"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/export"
@@ -40,7 +41,7 @@ func PushTargets(command, output string) []PushTarget {
 			words, literal := shellWords(call.Args)
 			git := -1
 			for i, word := range words {
-				if literal[i] && word == "git" {
+				if literal[i] && path.Base(strings.ReplaceAll(word, `\`, "/")) == "git" {
 					git = i
 					break
 				}
