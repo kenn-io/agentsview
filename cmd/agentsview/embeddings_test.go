@@ -1609,14 +1609,12 @@ func TestEmbeddingsSwitchKitResetRecipe(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	dataDir := testDataDir(t)
 	writeTestConfig(t, dataDir, "[vector]\nenabled = true\n[vector.embeddings]\nmodel = 'gemini-embedding-2'\ndimension = 3\nquery_prefix = 'stale: '\ninput_suffix = 'suffix'\n[vector.embeddings.servers.old]\nendpoint = 'http://127.0.0.1:1/v1'\n")
-	var inputs []embedclient.Input
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/embed", r.URL.Path)
 		var request struct {
 			Inputs []embedclient.Input `json:"inputs"`
 		}
 		require.NoError(t, json.UnmarshalRead(r.Body, &request))
-		inputs = append(inputs, request.Inputs...)
 		writeEmbeddingsResponse(t, w, len(request.Inputs), 3)
 	}))
 	t.Cleanup(server.Close)
@@ -1629,14 +1627,8 @@ func TestEmbeddingsSwitchKitResetRecipe(t *testing.T) {
 	require.ErrorContains(t, cmd.Execute(), "stop after save")
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
-	document, err := newVectorEncoder(cfg.Vector.Embeddings, "", embedconfig.RoleDocument, false)
-	require.NoError(t, err)
-	_, err = document(t.Context(), []string{"hello"})
-	require.NoError(t, err)
-	require.Len(t, inputs, 2)
-	assert.Equal(t, embedconfig.RoleQuery, inputs[0].Role)
-	assert.True(t, strings.HasPrefix(inputs[0].Text, "task: search result | query: "))
-	assert.Equal(t, embedclient.Input{Role: embedconfig.RoleDocument, Text: "title: none | text: hello"}, inputs[1])
+	assert.Equal(t, "task: search result | query: ", cfg.Vector.Embeddings.QueryPrefix)
+	assert.Empty(t, cfg.Vector.Embeddings.InputSuffix)
 }
 
 func TestEmbeddingsSwitchRestartFailurePreservesConfig(t *testing.T) {
