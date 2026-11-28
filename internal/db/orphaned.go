@@ -2839,6 +2839,21 @@ FROM old_db.branch_pushes p JOIN `+tempIDsTable+` copied ON copied.source_id=p.s
 	if err := copyPinnedMessagesForIDs(ctx, tx, tempIDsTable); err != nil {
 		return err
 	}
+	return deriveCopiedPushLinks(ctx, tx, tempIDsTable)
+}
+
+func deriveCopiedPushLinks(ctx context.Context, tx *sql.Tx, tempIDsTable string) error {
+	if !oldDBHasTable(ctx, tx, "branch_pushes") {
+		ids, err := copiedSessionIDs(ctx, tx, tempIDsTable)
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if err := refreshSessionCommitLinksTx(contextTransaction{ctx: ctx, tx: tx}, id); err != nil {
+				return fmt.Errorf("deriving copied push links: %w", err)
+			}
+		}
+	}
 	return nil
 }
 

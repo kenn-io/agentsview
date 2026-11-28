@@ -15,7 +15,10 @@ func TestPushTargets(t *testing.T) {
 	}{
 		{"wrapped", "bash -lc 'git push --porcelain'", porcelain, good},
 		{"env prefix", "env GIT_TERMINAL_PROMPT=0 git push --porcelain", porcelain, good},
+		{"env shell", "env bash -c 'git push --porcelain'", porcelain, good},
 		{"prefixed dry run", "git push --porcelain && timeout 60 git push --dry-run --porcelain", porcelain, nil},
+		{"prefixed shell dry run", "git push --porcelain origin feature && env bash -c 'git push --dry-run --porcelain origin dry'", "=\tHEAD:refs/heads/feature\t[up to date]\nTo https://github.com/example/project.git\n \tHEAD:refs/heads/dry\tabc1234..def5678", nil},
+		{"timeout shell dry run", "git push --porcelain && timeout 60 bash -c 'git push --dry-run --porcelain'", porcelain, nil},
 		{"quoted refspec", `git push --porcelain origin "HEAD:refs/heads/$BRANCH"`, porcelain, good},
 		{"quoted cwd", `git -C "$DIR" push --porcelain`, porcelain, good},
 		{"unqualified output", "git push", " abc1234..def5678 HEAD -> feature", nil},

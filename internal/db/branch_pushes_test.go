@@ -175,6 +175,38 @@ func TestBranchPushOrphanPreservesResolvedLinks(t *testing.T) {
 	}
 }
 
+func TestBranchPushCopyFromArchiveWithoutEvidenceTable(t *testing.T) {
+	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentTranscripts, config.ArchiveContentUsage} {
+		for _, trash := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/trash=%t", policy, trash), func(t *testing.T) {
+				source := testDB(t)
+				insertSession(t, source, "orphan", "project-a")
+				insertMessages(t, source, commitMessages("orphan", `{"command":"git push --porcelain"}`, "To https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678")...)
+				if trash {
+					require.NoError(t, source.SoftDeleteSession(t.Context(), "orphan"))
+				}
+				_, err := source.getWriter().ExecContext(t.Context(), `DROP TABLE branch_pushes`)
+				require.NoError(t, err)
+				destination := testDB(t)
+				destination.SetArchiveContent(policy)
+				if trash {
+					_, err = destination.CopyTrashedDataFrom(t.Context(), source.Path())
+				} else {
+					_, err = destination.CopyOrphanedDataFrom(t.Context(), source.Path())
+				}
+				require.NoError(t, err)
+				var count int
+				require.NoError(t, destination.getReader().QueryRowContext(t.Context(), `SELECT count(*) FROM branch_pushes WHERE session_id='orphan'`).Scan(&count))
+				if policy == config.ArchiveContentFull {
+					assert.Equal(t, 1, count)
+				} else {
+					assert.Zero(t, count)
+				}
+			})
+		}
+	}
+}
+
 func TestBranchPushUsageOnlyDropsEvidence(t *testing.T) {
 	d := testDB(t)
 	insertSession(t, d, "usage", "project-a")

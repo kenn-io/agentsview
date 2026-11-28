@@ -33,7 +33,7 @@ func PushTargets(command, output string) []PushTarget {
 			if !ok {
 				return true
 			}
-			if inner, ok := shellCommand(call.Args); ok {
+			if inner, ok := shellCommand(unwrapPRCommand(call.Args, nil)); ok {
 				scan(inner, depth+1)
 				return true
 			}
