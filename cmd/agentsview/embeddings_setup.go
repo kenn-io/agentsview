@@ -233,9 +233,6 @@ func setupRequestError(err error) error {
 }
 
 func (v *liveVectorServing) Setup(approvedBytes int64) error {
-	if v.cfg.HostedRawMode() {
-		return config.ErrHostedRawMode
-	}
 	status, err := v.SetupStatus(v.ctx)
 	if err != nil {
 		return err

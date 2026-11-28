@@ -169,7 +169,7 @@ func selectRawSyncBackfillProviders(
 		if !ok {
 			return nil, errors.New("selected provider is not configured")
 		}
-		if factory.Capabilities().RawCapture.Support != parser.CapabilitySupported {
+		if !supportsRawCapture(factory) {
 			return nil, errors.New("selected provider does not support raw capture")
 		}
 		providerConfig, err := rawSyncProviderConfig(cfg, typ)

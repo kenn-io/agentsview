@@ -1043,12 +1043,15 @@ hosted = true
 services you intend to keep. `source raw watch` and `source raw backfill`
 continue capturing and uploading sources. The local archive is served read-only;
 its stored data remains available, but local semantic search is unavailable
-because query encoding also stops. Hosted server reads are separate.
+because query encoding also stops. Hosted server reads are separate; choose your configured server for current results.
+Hosted local reads skip pricing refresh and use stored, custom, or fallback pricing
+as applicable.
 
 Local parsing, classification, embedding, extraction, replica pushes, and
 archive writes are blocked. This includes sync and artifact exchange, imports,
 pruning, database maintenance, and usage cursor writes. A pending archive
 compaction prevents hosted archive reads until recovery is complete. To recover
 or resume local writes, disable the setting and its environment override, then
-restart local ingestion. Verify uploads and hosted reads before enabling it
-again. `--local` does not re-enable local derivation.
+restart local ingestion. An older archive schema also requires this writable
+restart to upgrade before hosted reads can open it. Verify uploads and hosted
+reads before enabling hosted mode again. `--local` does not re-enable local derivation.

@@ -820,6 +820,9 @@ func countEmbeddingStoreUnits(
 func runEmbeddingsBuildDirect(
 	ctx context.Context, out io.Writer, cfg config.Config, req vector.BuildRequest,
 ) error {
+	if cfg.HostedRawMode() {
+		return config.ErrHostedRawMode
+	}
 	lock, err := tryAcquireNamedLock(cfg.DataDir, vectorsWriteLockFile)
 	if err != nil {
 		return err
@@ -1244,6 +1247,9 @@ func runEmbeddingsGenerationAction(
 	if err != nil {
 		return fmt.Errorf("loading config: %w", err)
 	}
+	if cfg.HostedRawMode() {
+		return config.ErrHostedRawMode
+	}
 	if _, active := activeEmbeddingsDaemon(ctx, cfg); !active {
 		if err := requireVectorEnabled(cfg); err != nil {
 			return err
@@ -1286,6 +1292,9 @@ func runEmbeddingsGenerationAction(
 func directGenerationAction(
 	ctx context.Context, cfg config.Config, spec vector.IndexSpec, id int64, force, retire bool,
 ) error {
+	if cfg.HostedRawMode() {
+		return config.ErrHostedRawMode
+	}
 	lock, err := tryAcquireNamedLock(cfg.DataDir, vectorsWriteLockFile)
 	if err != nil {
 		return err

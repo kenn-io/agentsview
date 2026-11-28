@@ -857,6 +857,9 @@ func initializeUsageCacheDSN(ctx context.Context, path, databaseID string, tempo
 		database, err = openUsageCacheDatabase(ctx, path)
 	}
 	if err != nil {
+		if database != nil {
+			_ = database.Close()
+		}
 		return nil, err
 	}
 	failed := true

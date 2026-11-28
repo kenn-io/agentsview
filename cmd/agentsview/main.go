@@ -334,9 +334,13 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		}
 	}
 
-	if notice := noSyncRebuildNotice(cfg.NoSync, archiveOnly, database.NeedsResync()); notice != "" {
+	if notice := noSyncRebuildNotice(cfg.NoSync && !cfg.HostedRawMode(), archiveOnly, database.NeedsResync()); notice != "" {
 		fmt.Println(notice)
 		log.Print(notice)
+	}
+
+	if cfg.HostedRawMode() {
+		log.Print(hostedLocalHistoryWarning)
 	}
 
 	if n := len(db.UserAutomationPrefixes()); n > 0 {
@@ -1983,6 +1987,9 @@ func openReadOnlyDB(ctx context.Context, cfg config.Config) (*db.DB, error) {
 		database, err = db.OpenEmptyReadOnly(ctx)
 	}
 	if err != nil {
+		if cfg.HostedRawMode() && db.IsSchemaUpgradeRequired(err) {
+			return nil, fmt.Errorf("%w\n\nDisable [raw_sync] hosted and the AGENTSVIEW_RAW_SYNC_HOSTED override, restart local ingestion to upgrade the archive, then re-enable hosted mode.", err)
+		}
 		return nil, schemaUpgradeHint(err)
 	}
 	database.SetArchiveContent(cfg.ArchiveContent)

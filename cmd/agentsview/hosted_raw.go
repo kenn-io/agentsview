@@ -11,10 +11,16 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
+const hostedLocalHistoryWarning = "warning: hosted local history is read-only and may be out of date; choose your configured server for current results"
+
+func supportsRawCapture(factory parser.ProviderFactory) bool {
+	return factory.Capabilities().RawCapture.Support == parser.CapabilitySupported
+}
+
 func unsupportedRawSyncProviders(cfg config.Config) []string {
 	var providers []string
 	for _, factory := range cfg.LocalProviderFactories() {
-		if factory.Capabilities().RawCapture.Support != parser.CapabilitySupported {
+		if !supportsRawCapture(factory) {
 			providers = append(providers, string(factory.Definition().Type))
 		}
 	}

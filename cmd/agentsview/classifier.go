@@ -56,6 +56,9 @@ func newClassifierRebuildCommand() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("loading config: %w", err)
 			}
+			if cfg.HostedRawMode() {
+				return config.ErrHostedRawMode
+			}
 			applyClassifierConfig(cfg)
 			tr, err := detectClientTransportContext(cmd.Context(), &cfg, 0)
 			if err != nil {
@@ -107,6 +110,9 @@ func guardClassifierRebuild(tr transport) error {
 func runClassifierRebuild(
 	ctx context.Context, cfg config.Config, out io.Writer, includePG bool,
 ) error {
+	if cfg.HostedRawMode() {
+		return config.ErrHostedRawMode
+	}
 	prefixes := db.UserAutomationPrefixes()
 	fmt.Fprintf(out,
 		"loaded %d user automation prefix(es) from config:\n",

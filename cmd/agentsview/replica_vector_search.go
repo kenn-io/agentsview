@@ -152,6 +152,12 @@ func wireReplicaReadVectorSearch(
 	if !ok {
 		return
 	}
+	if cfg.HostedRawMode() {
+		if vectorStore, ok := store.(storage.VectorSearchStore); ok {
+			vectorStore.SetSemanticUnavailableReason(config.ErrHostedRawMode.Error())
+		}
+		return
+	}
 	if err := wireReplicaVectorSearch(
 		ctx, cfg, backend, replicaStore, backend.Name()+" read",
 	); err != nil {

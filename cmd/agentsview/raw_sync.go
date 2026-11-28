@@ -383,7 +383,7 @@ func rawSyncProvidersAndRoots(
 	rootIndex := make(map[string]int)
 	var roots []syncpkg.WatchRoot
 	for _, factory := range cfg.LocalProviderFactories() {
-		if factory.Capabilities().RawCapture.Support != parser.CapabilitySupported {
+		if !supportsRawCapture(factory) {
 			continue
 		}
 		def := factory.Definition()

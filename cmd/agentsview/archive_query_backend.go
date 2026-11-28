@@ -88,6 +88,7 @@ func resolveArchiveQueryBackendWithConfig(
 	policy archiveQueryPolicy,
 ) (archiveQueryBackend, func(), error) {
 	if cfg.HostedRawMode() {
+		fmt.Fprintln(os.Stderr, hostedLocalHistoryWarning)
 		policy.NoSync = true
 		policy.ReadOnlyDaemon = archiveQueryUseReadOnlyDaemon
 	}
@@ -394,7 +395,7 @@ func (b localArchiveQueryBackend) SessionUsage(
 	} else if upgradeErr != nil || upgradePending {
 		fmt.Fprintln(os.Stderr, apiclient.ArchiveStaleWarning)
 	}
-	if len(u.UnpricedModels) > 0 && !b.offline {
+	if len(u.UnpricedModels) > 0 && !b.offline && !b.cfg.HostedRawMode() {
 		refreshed, refErr := pricingrefresh.RefreshIfStale(
 			ctx, b.database, pricing.FetchCatalogContext,
 			pricingrefresh.RefreshCooldown, time.Now(),

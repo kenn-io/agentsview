@@ -1,6 +1,8 @@
 package main
 
 import (
+	"database/sql"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/vector"
 )
 
@@ -101,8 +104,18 @@ func TestDaemonArchiveQueryRetainsNoSyncPolicy(t *testing.T) {
 			})
 			registerTestRuntime(t, dir, ts.URL, hosted)
 			cfg := config.Config{DataDir: dir, DBPath: filepath.Join(dir, "sessions.db"), RawSync: config.RawSyncConfig{Hosted: hosted}}
-			backend, cleanup, err := resolveArchiveQueryBackendWithConfig(t.Context(), cfg, archiveQueryPolicy{NoSync: !hosted, ReadOnlyDaemon: archiveQueryRejectReadOnlyDaemon})
+			var backend archiveQueryBackend
+			var cleanup func()
+			var err error
+			warning := captureStderr(t, func() {
+				backend, cleanup, err = resolveArchiveQueryBackendWithConfig(t.Context(), cfg, archiveQueryPolicy{NoSync: !hosted, ReadOnlyDaemon: archiveQueryRejectReadOnlyDaemon})
+			})
 			require.NoError(t, err)
+			if hosted {
+				assert.Equal(t, hostedLocalHistoryWarning+"\n", warning)
+			} else {
+				assert.Empty(t, warning)
+			}
 			t.Cleanup(cleanup)
 			stderr := captureStderr(t, func() {
 				out, code, err := backend.SessionUsage(t.Context(), sessionUsageQuery{SessionID: "codex:stored"})
@@ -146,4 +159,75 @@ func TestHostedSemanticSearchDoesNotEncode(t *testing.T) {
 	_, err = database.SearchContent(t.Context(), db.ContentSearchFilter{Mode: "semantic", Pattern: "test"})
 	require.ErrorIs(t, err, db.ErrSemanticUnavailable)
 	require.Zero(t, calls.Load())
+}
+
+func TestHostedSchemaUpgradeGuidance(t *testing.T) {
+	dir := t.TempDir()
+	cfg := config.Config{DataDir: dir, DBPath: filepath.Join(dir, "sessions.db"), RawSync: config.RawSyncConfig{Hosted: true}}
+	d, err := db.OpenIsolated(t.Context(), cfg.DBPath)
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+	conn, err := sql.Open("sqlite3", cfg.DBPath)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(t.Context(), "DROP TABLE cursor_account_polls")
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
+	_, err = openReadOnlyDB(t.Context(), cfg)
+	require.ErrorContains(t, err, "Disable [raw_sync] hosted")
+	assert.NotContains(t, err.Error(), "restart the daemon to let it run")
+}
+
+func TestHostedDirectMutationsRefused(t *testing.T) {
+	dir := t.TempDir()
+	cfg := vectorTestConfig(dir)
+	cfg.RawSync.Hosted = true
+	for _, pg := range []bool{false, true} {
+		require.ErrorIs(t, runClassifierRebuild(t.Context(), cfg, io.Discard, pg), config.ErrHostedRawMode)
+	}
+	for _, retire := range []bool{false, true} {
+		require.ErrorIs(t, directGenerationAction(t.Context(), cfg, vector.MessageIndexSpec(), 1, false, retire), config.ErrHostedRawMode)
+	}
+	_, err := os.Stat(cfg.Vector.ResolvedDBPath(dir))
+	assert.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestHostedDirectReplicaSearchUnavailable(t *testing.T) {
+	cfg := vectorTestConfig(t.TempDir())
+	cfg.RawSync.Hosted = true
+	store := &postgres.Store{}
+	wireReplicaReadVectorSearch(t.Context(), cfg, pgReplica{}, store)
+	_, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: "fixture", Mode: "semantic"})
+	require.ErrorIs(t, err, db.ErrSemanticUnavailable)
+	assert.Contains(t, err.Error(), config.ErrHostedRawMode.Error())
+}
+
+func TestHostedPGReadEntrypointsDisableLocalEncoding(t *testing.T) {
+	for _, args := range [][]string{{"session", "search", "fixture", "--pg", "--semantic"}, {"mcp", "--pg"}} {
+		t.Run(args[0], func(t *testing.T) {
+			seedScopedConfigArchive(t)
+			t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "true")
+			t.Setenv("AGENTSVIEW_PG_URL", "postgres://example.test/archive")
+			var calls atomic.Int32
+			endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				http.Error(w, "unexpected encoding", http.StatusInternalServerError)
+			}))
+			t.Cleanup(endpoint.Close)
+			t.Setenv("AGENTSVIEW_EMBEDDINGS_ENDPOINT", endpoint.URL)
+			store := &postgres.Store{}
+			stubPGReadStore(t, store)
+			cmd := parseCommand(t, args)
+			resolve := resolveService
+			if args[0] == "mcp" {
+				resolve = resolveMCPService
+			}
+			_, cleanup, err := resolve(cmd)
+			require.NoError(t, err)
+			t.Cleanup(cleanup)
+			_, err = store.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: "fixture", Mode: "semantic"})
+			require.ErrorIs(t, err, db.ErrSemanticUnavailable)
+			assert.Contains(t, err.Error(), config.ErrHostedRawMode.Error())
+			assert.Zero(t, calls.Load())
+		})
+	}
 }
