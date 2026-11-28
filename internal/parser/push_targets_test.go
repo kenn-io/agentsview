@@ -24,6 +24,7 @@ func TestPushTargets(t *testing.T) {
 		{"tracking ref", "git push", " abc1234..def5678 HEAD -> refs/remotes/feature", nil},
 		{"dynamic global flag", "git $flags push --porcelain && git push", " \trefs/heads/a:refs/heads/feature\tabc1234..def5678", nil},
 		{"dynamic flag", "git push $flags --porcelain", " \trefs/heads/a:refs/heads/feature\tabc1234..def5678", nil},
+		{"braced dynamic flag", "git push ${PUSH_FLAGS} --porcelain", " \trefs/heads/a:refs/heads/feature\tabc1234..def5678", nil},
 		{"other dry flag", "git add -n . && git push", " abc1234..def5678 HEAD -> feature", []PushTarget{{"github.com", "example/project", "feature"}}},
 		{"dry", "git push --dry-run", " abc1234..def5678 HEAD -> refs/heads/feature", nil},
 		{"combined dry flag", "git push -nv", " abc1234..def5678 HEAD -> refs/heads/feature", nil},

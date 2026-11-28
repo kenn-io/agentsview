@@ -111,7 +111,7 @@ func TestBranchPushUpgrade(t *testing.T) {
 	_, err := d.getWriter().ExecContext(t.Context(), `DELETE FROM branch_pushes`)
 	require.NoError(t, err)
 	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
-		if err := writeUserVersion(t.Context(), tx, 192); err != nil {
+		if err := writeUserVersion(t.Context(), tx, 194); err != nil {
 			return err
 		}
 		return d.upgradePRLinksTx(t.Context(), tx)

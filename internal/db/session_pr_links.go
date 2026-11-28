@@ -325,7 +325,7 @@ func (db *DB) upgradePRLinksTx(ctx context.Context, tx *sql.Tx) error {
 	if err != nil {
 		return err
 	}
-	if version < 193 && !db.ArchiveContent().OmitsToolContent() {
+	if version < 195 && !db.ArchiveContent().OmitsToolContent() {
 		ids, err := sessionIDsTx(ctx, tx, `id IN (SELECT session_id FROM tool_calls WHERE category='Bash' AND input_json LIKE '%git%' AND input_json LIKE '%push%')`)
 		if err != nil {
 			return err

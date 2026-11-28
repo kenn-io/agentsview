@@ -24,6 +24,7 @@ func TestBranchPushLinksMissingToken(t *testing.T) {
 	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	require.NoError(t, branchPushLinksJob(config.Config{ResolvePushLinks: true}, database, nil).Run(t.Context()))
 	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(t.Context(), `INSERT INTO sessions(id,project) VALUES('push','project')`); err != nil {
 			return err
