@@ -750,6 +750,19 @@ func TestResetNomicContextKeepsSmallerBatchCap(t *testing.T) {
 	}
 }
 
+func TestSwitchNomicModelWithSmallerPreviousBatchCap(t *testing.T) {
+	f := newConfigFixture(t)
+	f.WriteConfigText(t, "[vector]\nenabled = true\n[vector.embeddings]\nmodel = 'other-model'\ndimension = 768\nmodel_context_tokens = 1000\n[vector.embeddings.servers.old]\nendpoint = 'https://embed.example/v1'\nmax_batch_tokens = 1000\n")
+	cfg := f.LoadFile(t)
+	candidate, err := cfg.VectorEmbeddingsServerCandidate("https://embed.example/v1", "nomic-embed-text-v1.5", 768, "", "", false)
+	require.NoError(t, err)
+	require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", "nomic-embed-text-v1.5", 768, "", "", false))
+	for _, got := range []VectorEmbeddingsConfig{candidate, f.LoadFile(t).Vector.Embeddings} {
+		assert.Equal(t, 2048, got.ModelContextTokens)
+		assert.Zero(t, got.Servers["default"].MaxBatchTokens)
+	}
+}
+
 // minimalServers returns the smallest valid servers table for TOML load
 // tests, as the raw map shape loadMinimalWithConfig marshals.
 func minimalServers() map[string]any {
