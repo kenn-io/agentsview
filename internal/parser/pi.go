@@ -888,6 +888,20 @@ func (read piHeaderLookup) ompParentID(childPath, parentReference, childID, stru
 	return ""
 }
 
+// ompStructuralParentID returns the structural parent's header ID, or its
+// original filename identity when the header has none. A session is never its
+// own parent, so a result matching the child's ID yields "".
+func (read piHeaderLookup) ompStructuralParentID(childPath, childID, filenameID string) string {
+	if childID == "" {
+		childID = strings.TrimSuffix(filepath.Base(childPath), ".jsonl")
+	}
+	id := read.transcriptIDWithFallback(filepath.Dir(childPath)+".jsonl", true, filenameID)
+	if id == childID {
+		return ""
+	}
+	return id
+}
+
 // subagentParentID returns the parent Pi session's stored raw ID for a
 // pi-subagents child at <parent>/<runId>/run-N/session.jsonl, or "" when
 // childPath does not have that shape or no Pi transcript sits at
@@ -1028,11 +1042,15 @@ func resolvePiLineage(path, headerLine string, agent AgentType, idPrefix string,
 		if agent == AgentOMP {
 			parentID := read.ompParentID(path, parentSession, sessionID, ompParentID, parentFilenameID)
 			// Hosted replay can only see a case-different spelling of the
-			// structural parent. It never outranks an exact readable parent or
-			// sibling, and a header-less parent keeps its original filename.
-			if parentID == "" && resolve != nil && !resolvedAlias && ompParentID != "" &&
+			// structural parent, whether the stored path was left unresolved
+			// or resolved onto it. It never outranks an exact readable parent
+			// or sibling, and a header-less parent keeps its original filename.
+			if resolve != nil && ompParentID != "" &&
+				(parentID == "" && !resolvedAlias || resolvedAlias && parentID == ompParentID) &&
 				strings.EqualFold(piPersistedPathBase(originalParentSession), filepath.Base(filepath.Dir(path)+".jsonl")) {
-				parentID = read.transcriptIDWithFallback(filepath.Dir(path)+".jsonl", true, parentFilenameID)
+				if id := read.ompStructuralParentID(path, sessionID, parentFilenameID); id != "" {
+					parentID = id
+				}
 			}
 			if parentID != "" {
 				parentSessionID = idPrefix + parentID

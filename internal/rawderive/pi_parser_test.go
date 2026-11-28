@@ -346,6 +346,31 @@ func TestProviderParserHostedOMPV1KeepsOriginalFilenameIdentity(t *testing.T) {
 	assert.Equal(t, parser.RelSubagent, got.RelationshipType)
 }
 
+func TestProviderParserHostedOMPV1StoredAliasKeepsOriginalFilenameIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name, childID, want string
+	}{
+		{"headerless parent", "child", "omp:Parent"},
+		{"fallback is the child's own ID", "Parent", "omp:parent"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parentBody := []byte(`{"type":"session"}` + "\n")
+			childBody := []byte(`{"type":"session","id":"` + tc.childID + `","parentSession":` +
+				strconv.Quote(`C:\sessions\project\Parent.jsonl`) + "}\n")
+			parentObject := objectRefForBytes(t, parentBody)
+			childObject := objectRefForBytes(t, childBody)
+			objects := map[rawsync.ObjectRef][]byte{parentObject: parentBody, childObject: childBody}
+			manifest := parserTestManifest(t, parser.AgentOMP, `C:\sessions\project\parent\worker.jsonl`, []rawsync.Entry{
+				{Path: "project/parent.jsonl", Type: "file", Length: int64(len(parentBody)), Objects: []rawsync.ObjectRef{parentObject}},
+				{Path: "project/parent/worker.jsonl", Type: "file", Length: int64(len(childBody)), Objects: []rawsync.ObjectRef{childObject}},
+			})
+			hosted := derivePiManifest(t, manifest, objects)
+			require.Len(t, hosted.Outcome.Results, 1)
+			assert.Equal(t, tc.want, hosted.Outcome.Results[0].Result.Session.ParentSessionID)
+		})
+	}
+}
+
 func TestProviderParserHostedPiFamilyV1ParentKeepsOriginalFilenameIdentity(t *testing.T) {
 	for _, agent := range []parser.AgentType{parser.AgentPi, parser.AgentOMO} {
 		t.Run(string(agent), func(t *testing.T) {
