@@ -163,13 +163,14 @@ echo '[]'
 func TestHeadBranchPRsFork(t *testing.T) {
 	dir := writeGhStub(t, `#!/bin/sh
 case "$*" in
+ *"--slurp"*) echo "unknown flag: --slurp" >&2; exit 1 ;;
  *"--hostname github.com"*) ;;
  *) echo "missing hostname" >&2; exit 1 ;;
 esac
 case "$*" in
- *"/issues/"*) echo '[[{"event":"closed","created_at":"2026-02-01T00:00:00Z"},{"event":"reopened","created_at":"2026-03-01T00:00:00Z"}]]' ;;
- *repos/example/fork/pulls*) echo '[[{"html_url":"https://github.com/example/fork/pull/1","number":1,"created_at":"2026-01-01T00:00:00Z","head":{"ref":"feature","repo":{"full_name":"example/fork"}}},{"html_url":"https://github.com/example/fork/pull/9","number":9,"created_at":"2026-01-01T00:00:00Z","head":{"ref":"feature","repo":{"full_name":"example/other"}}}]]' ;;
- *repos/upstream/project/pulls*) echo '[[{"html_url":"https://github.com/upstream/project/pull/2","number":2,"created_at":"2026-01-01T00:00:00Z","head":{"ref":"feature","repo":{"full_name":"example/fork"}}}]]' ;;
+ *"/issues/"*) printf '%s\n%s\n' '[{"event":"closed","created_at":"2026-02-01T00:00:00Z"}]' '[{"event":"reopened","created_at":"2026-03-01T00:00:00Z"}]' ;;
+ *repos/example/fork/pulls*) printf '%s\n%s\n' '[{"html_url":"https://github.com/example/fork/pull/1","number":1,"created_at":"2026-01-01T00:00:00Z","head":{"ref":"feature","repo":{"full_name":"example/fork"}}}]' '[{"html_url":"https://github.com/example/fork/pull/9","number":9,"created_at":"2026-01-01T00:00:00Z","head":{"ref":"feature","repo":{"full_name":"example/other"}}}]' ;;
+ *repos/upstream/project/pulls*) printf '%s\n%s\n' '[]' '[{"html_url":"https://github.com/upstream/project/pull/2","number":2,"created_at":"2026-01-01T00:00:00Z","head":{"ref":"feature","repo":{"full_name":"example/fork"}}}]' ;;
  *) echo '{"full_name":"example/fork","parent":{"full_name":"upstream/project"}}' ;;
 esac
 `)
@@ -194,8 +195,8 @@ func TestHeadBranchPRs404Retries(t *testing.T) {
 		t.Run(stage, func(t *testing.T) {
 			dir := writeGhStub(t, `#!/bin/sh
 case "$*" in
- *"/issues/"*) case "$FAIL_STAGE" in events) echo 'HTTP 404: Not Found' >&2; exit 1 ;; *) echo '[[]]' ;; esac ;;
- *"/pulls"*) case "$FAIL_STAGE" in pulls) echo 'HTTP 404: Not Found' >&2; exit 1 ;; *) echo '[[{"html_url":"https://github.com/example/project/pull/1","number":1,"created_at":"2026-01-01T00:00:00Z","head":{"ref":"feature","repo":{"full_name":"example/project"}}}]]' ;; esac ;;
+ *"/issues/"*) case "$FAIL_STAGE" in events) echo 'HTTP 404: Not Found' >&2; exit 1 ;; *) echo '[]' ;; esac ;;
+ *"/pulls"*) case "$FAIL_STAGE" in pulls) echo 'HTTP 404: Not Found' >&2; exit 1 ;; *) echo '[{"html_url":"https://github.com/example/project/pull/1","number":1,"created_at":"2026-01-01T00:00:00Z","head":{"ref":"feature","repo":{"full_name":"example/project"}}}]' ;; esac ;;
  *) case "$FAIL_STAGE" in repo) echo 'HTTP 404: Not Found' >&2; exit 1 ;; *) echo '{"full_name":"example/project"}' ;; esac ;;
 esac
 `)
@@ -222,10 +223,10 @@ func TestHeadBranchPRsSkipsUnrelatedTimelines(t *testing.T) {
 	prs = append(prs, `{"html_url":"https://github.com/example/project/pull/101","number":101,"created_at":"2025-01-01T00:00:00Z","state":"open","closed_at":null,"head":{"ref":"feature","repo":{"full_name":"example/project"}}}`)
 	pulls := filepath.Join(t.TempDir(), "pulls.json")
 	log := filepath.Join(t.TempDir(), "events")
-	require.NoError(t, os.WriteFile(pulls, []byte("[["+strings.Join(prs, ",")+"]]"), 0o600))
+	require.NoError(t, os.WriteFile(pulls, []byte("["+strings.Join(prs, ",")+"]"), 0o600))
 	dir := writeGhStub(t, `#!/bin/sh
 case "$*" in
- *"/issues/"*) printf x >> "$EVENT_LOG"; echo '[[{"event":"closed","created_at":"2026-02-01T00:00:00Z"},{"event":"reopened","created_at":"2026-03-01T00:00:00Z"}]]' ;;
+ *"/issues/"*) printf x >> "$EVENT_LOG"; echo '[{"event":"closed","created_at":"2026-02-01T00:00:00Z"},{"event":"reopened","created_at":"2026-03-01T00:00:00Z"}]' ;;
  *"/pulls"*) cat "$PULLS_FILE" ;;
  *) echo '{"full_name":"example/project"}' ;;
 esac
@@ -242,4 +243,29 @@ esac
 	data, err := os.ReadFile(log)
 	require.NoError(t, err)
 	assert.Equal(t, "x", string(data))
+}
+
+func TestDecodePages(t *testing.T) {
+	for _, tt := range []struct {
+		name, input string
+		want        [][]int
+		wantError   bool
+	}{
+		{"pages", "[1,2]\n[3]", [][]int{{1, 2}, {3}}, false},
+		{"empty page", "[]", [][]int{{}}, false},
+		{"empty response", "", nil, true},
+		{"null page", "null", nil, true},
+		{"malformed later page", "[1]\n[", nil, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var got [][]int
+			err := decodePages([]byte(tt.input), &got)
+			if tt.wantError {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
 }
