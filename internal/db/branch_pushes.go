@@ -114,7 +114,7 @@ type BranchPushLookup func(context.Context, string, string, []time.Time) ([]gitl
 
 type branchPushPending struct{ id, at string }
 
-// ResolveBranchPushes resolves up to 100 due branch groups, oldest first.
+// ResolveBranchPushes resolves up to 100 pending branch groups, ordered by last attempt or call time.
 func (d *DB) ResolveBranchPushes(ctx context.Context, lookup BranchPushLookup) error {
 	type group struct{ repo, branch string }
 	var groups []group
