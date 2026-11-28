@@ -132,7 +132,8 @@ settings; a new model starts from its defaults. The new server uses the key
 supplied to the command. Recall is rebuilt when its embedding index is enabled.
 
 Use `--api kit` for a server that accepts the Kit embedding API. The default is
-`openai`. Use `--reset-recipe` to restore model defaults when switching to the
+`openai` for a new model; switching the same model keeps its existing API unless
+you set `--api`. Use `--reset-recipe` to restore model defaults when switching to the
 same model. It replaces the saved prefixes, suffix, input limits, and requested
 dimensions setting. When the server has a `max_batch_tokens` setting, the
 reset retains its required `model_context_tokens` estimate.

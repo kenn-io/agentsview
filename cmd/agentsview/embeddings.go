@@ -107,7 +107,7 @@ func newEmbeddingsSwitchCommand() *cobra.Command {
 	cmd.Flags().StringVar(&model, "model", "", "Embedding model served by the endpoint")
 	cmd.Flags().IntVar(&dimension, "dimension", 0, "Length of each returned embedding vector")
 	cmd.Flags().StringVar(&apiKeyFile, "api-key-file", "", "File containing the endpoint API key")
-	cmd.Flags().StringVar(&api, "api", "", "Embedding API: openai or kit (default openai)")
+	cmd.Flags().StringVar(&api, "api", "", "Embedding API: openai or kit (same model keeps its API; otherwise openai)")
 	cmd.Flags().BoolVar(&resetRecipe, "reset-recipe", false, "Reset model settings to their defaults")
 	_ = cmd.MarkFlagRequired("model")
 	_ = cmd.MarkFlagRequired("dimension")

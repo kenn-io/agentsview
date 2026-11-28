@@ -522,6 +522,7 @@ model_context_tokens = 512
 default_server = 'selected'
 [vector.embeddings.servers.selected]
 endpoint = 'http://127.0.0.1:1/v1'
+api = 'kit'
 api_key_env = 'OLD_EMBEDDING_KEY'
 timeout = '5m'
 batch_size = 4
@@ -538,6 +539,7 @@ timeout = '1s'
 		require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", "custom", 768, "", "", false))
 		for _, got := range []VectorEmbeddingsConfig{candidate, f.LoadFile(t).Vector.Embeddings} {
 			server := got.Servers["default"]
+			assert.Equal(t, "kit", server.API)
 			assert.Equal(t, "5m", server.Timeout)
 			assert.Equal(t, 4, server.BatchSize)
 			assert.Equal(t, 1024, server.MaxBatchTokens)
@@ -545,6 +547,9 @@ timeout = '1s'
 			assert.Equal(t, 7, server.MaxRetries)
 			assert.Empty(t, server.APIKeyEnv)
 		}
+		override, err := cfg.VectorEmbeddingsServerCandidate("https://embed.example/v1", "custom", 768, "", "openai", false)
+		require.NoError(t, err)
+		assert.Equal(t, "openai", override.Servers["default"].API)
 	})
 
 	t.Run("same model keeps sole server timeout", func(t *testing.T) {
@@ -639,13 +644,14 @@ timeout = '1s'
 
 	t.Run("reset same Nomic model", func(t *testing.T) {
 		f := newConfigFixture(t)
-		f.WriteConfigText(t, "[vector]\nenabled = true\n[vector.embeddings]\nmodel = 'nomic-embed-text-v1.5'\ndimension = 768\nquery_prefix = 'stale: '\ninput_suffix = 'suffix'\n")
+		f.WriteConfigText(t, "[vector]\nenabled = true\n[vector.embeddings]\nmodel = 'nomic-embed-text-v1.5'\ndimension = 768\nrequest_dimensions = true\nquery_prefix = 'stale: '\ninput_suffix = 'suffix'\n")
 		cfg := f.LoadFile(t)
 		got, err := cfg.VectorEmbeddingsServerCandidate("https://embed.example/v1", "nomic-embed-text-v1.5", 768, "", "", true)
 		require.NoError(t, err)
 		assert.Equal(t, "search_query: ", got.QueryPrefix)
 		assert.Equal(t, "search_document: ", got.DocumentPrefix)
 		assert.Empty(t, got.InputSuffix)
+		assert.False(t, got.RequestDimensions)
 	})
 
 	t.Run("same alias keeps generic defaults", func(t *testing.T) {

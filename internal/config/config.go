@@ -306,10 +306,16 @@ const (
 	nomicModelContextTokens = 2048
 	nomicQueryPrefix        = "search_query: "
 	nomicDocumentPrefix     = "search_document: "
+	geminiQueryPrefix       = "task: search result | query: "
+	geminiDocumentPrefix    = "title: none | text: "
 )
 
 func isNomicModel(model string) bool {
 	return model == defaultNomicModel || model == "nomic-embed-text:latest" || model == "nomic-embed-text:v1.5"
+}
+
+func hasNomicDefaults(model string) bool {
+	return isNomicModel(model) || model == "nomic-embed-text-v1.5" || model == "nomic-ai/nomic-embed-text-v1.5"
 }
 
 // ServerNames returns the available server names, including automatic
@@ -4343,6 +4349,11 @@ func (c *Config) vectorEmbeddingsServerCandidate(
 				}
 			}
 			previous, _ := servers[name].(map[string]any)
+			if api == "" {
+				if value, ok := previous["api"]; ok {
+					server["api"] = value
+				}
+			}
 			for _, key := range []string{"timeout", "batch_size", "max_batch_tokens", "concurrency", "max_retries"} {
 				if value, ok := previous[key]; ok {
 					server[key] = value
@@ -4364,7 +4375,7 @@ func (c *Config) vectorEmbeddingsServerCandidate(
 		embeddings["model"] = model
 		embeddings["dimension"] = dimension
 		embeddings["servers"] = map[string]any{"default": server}
-		if (oldModel != model || resetRecipe) && (isNomicModel(model) || model == "nomic-embed-text-v1.5" || model == "nomic-ai/nomic-embed-text-v1.5") {
+		if (oldModel != model || resetRecipe) && hasNomicDefaults(model) {
 			for key, value := range map[string]any{
 				"max_input_chars":      nomicMaxInputChars,
 				"model_context_tokens": nomicModelContextTokens,
@@ -4376,8 +4387,8 @@ func (c *Config) vectorEmbeddingsServerCandidate(
 				}
 			}
 		} else if (oldModel != model || resetRecipe) && strings.HasPrefix(model, "gemini-embedding-2") {
-			embeddings["query_prefix"] = "task: search result | query: "
-			embeddings["document_prefix"] = "title: none | text: "
+			embeddings["query_prefix"] = geminiQueryPrefix
+			embeddings["document_prefix"] = geminiDocumentPrefix
 		}
 		section["embeddings"] = embeddings
 	})
