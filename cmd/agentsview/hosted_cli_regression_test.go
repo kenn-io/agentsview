@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -16,14 +17,22 @@ import (
 func isolateHostedCLITest(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setTestHome(t, home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
 	t.Setenv("XDG_DATA_HOME", filepath.Join(home, "data"))
-	for _, key := range []string{"CLAUDE_CONFIG_DIR", "CLAUDE_PROJECTS_DIR", "CODEX_HOME", "CODEX_SESSIONS_DIR", "PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR", "PI_DIR", "GEMINI_DIR"} {
+	for _, provider := range parser.Registry {
+		if provider.EnvVar != "" {
+			t.Setenv(provider.EnvVar, "")
+		}
+		if provider.DefaultRootEnvVar != "" {
+			t.Setenv(provider.DefaultRootEnvVar, "")
+		}
+	}
+	for _, key := range config.MetaHarnessEnvVars() {
 		t.Setenv(key, "")
 	}
 	dir := filepath.Join(home, "agentsview")
-	require.NoError(t, os.MkdirAll(dir, 0700))
+	require.NoError(t, os.MkdirAll(dir, 0o700))
 	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
 	t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "")
 	return dir
@@ -31,16 +40,20 @@ func isolateHostedCLITest(t *testing.T) string {
 
 func TestHostedCoverageOnlyReportsPresentOrExplicitSources(t *testing.T) {
 	dir := isolateHostedCLITest(t)
-	require.NoError(t, os.MkdirAll(filepath.Join(os.Getenv("HOME"), ".claude", "projects"), 0700))
+	require.NoError(t, os.MkdirAll(filepath.Join(os.Getenv("HOME"), ".claude", "projects"), 0o700))
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
 	assert.Empty(t, unsupportedRawSyncProviders(cfg))
 	require.NotEmpty(t, cfg.ResolveDirs(parser.AgentGemini))
-	require.NoError(t, os.MkdirAll(cfg.ResolveDirs(parser.AgentGemini)[0], 0700))
+	require.NoError(t, os.MkdirAll(cfg.ResolveDirs(parser.AgentGemini)[0], 0o700))
 	cfg, err = config.LoadReadOnly()
 	require.NoError(t, err)
 	assert.Contains(t, unsupportedRawSyncProviders(cfg), "gemini")
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[agents.gemini]\ndirs = [\""+filepath.Join(dir, "missing")+"\"]\n[agents.codex]\ndirs = [\""+filepath.Join(dir, "local")+"\", \"s3://fixture/sessions\"]\n[agents.aider]\ndirs = []\n"), 0600))
+	settings := fmt.Sprintf(
+		"[agents.gemini]\ndirs = [%q]\n[agents.codex]\ndirs = [%q, \"s3://fixture/sessions\"]\n[agents.aider]\ndirs = []\n",
+		filepath.Join(dir, "missing"), filepath.Join(dir, "local"),
+	)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte(settings), 0o600))
 	cfg, err = config.LoadReadOnly()
 	require.NoError(t, err)
 	gaps := unsupportedRawSyncProviders(cfg)
@@ -51,7 +64,7 @@ func TestHostedCoverageOnlyReportsPresentOrExplicitSources(t *testing.T) {
 
 func TestHostedCaptureRunHonorsConfigPrecedenceBeforeProducer(t *testing.T) {
 	dir := isolateHostedCLITest(t)
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[raw_sync]\nhosted = true\n"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[raw_sync]\nhosted = true\n"), 0o600))
 	captureDir := filepath.Join(dir, "capture")
 	cmd := newCaptureRunCommand()
 	cmd.SetArgs([]string{"--provider", "claude", "--occurrence", "fixture", "--capture-dir", captureDir, "--result", filepath.Join(dir, "result.json"), "--", "synthetic-wrapper"})
@@ -108,7 +121,7 @@ func TestHostedCaptureReportRefusesRecoveryButReplaysSealed(t *testing.T) {
 	}
 	err = report(filepath.Join(dir, "replay.json"))
 	require.Error(t, err, "the recorded launch failure is replayed")
-	assert.NotErrorIs(t, err, config.ErrHostedRawMode, "sealed replay is not refused")
+	require.NotErrorIs(t, err, config.ErrHostedRawMode, "sealed replay is not refused")
 
 	var fields map[string]any
 	require.NoError(t, json.Unmarshal(sealedManifest, &fields))
@@ -116,7 +129,7 @@ func TestHostedCaptureReportRefusesRecoveryButReplaysSealed(t *testing.T) {
 	delete(fields, "terminal_error")
 	unfinished, err := json.Marshal(fields)
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(manifestPath, unfinished, 0600))
+	require.NoError(t, os.WriteFile(manifestPath, unfinished, 0o600))
 	err = report(filepath.Join(dir, "recovered.json"))
 	require.ErrorIs(t, err, config.ErrHostedRawMode)
 	assert.NoFileExists(t, filepath.Join(dir, "recovered.json"))

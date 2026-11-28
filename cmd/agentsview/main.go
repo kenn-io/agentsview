@@ -1994,7 +1994,7 @@ func openReadOnlyDB(ctx context.Context, cfg config.Config) (*db.DB, error) {
 	}
 	if err != nil {
 		if cfg.HostedRawMode() && db.IsSchemaUpgradeRequired(err) {
-			return nil, fmt.Errorf("%w\n\nDisable [raw_sync] hosted and the AGENTSVIEW_RAW_SYNC_HOSTED override, restart local ingestion to upgrade the archive, then re-enable hosted mode.", err)
+			return nil, fmt.Errorf("%w\n\nDisable [raw_sync] hosted and the AGENTSVIEW_RAW_SYNC_HOSTED override, restart local ingestion to upgrade the archive, then re-enable hosted mode", err)
 		}
 		return nil, schemaUpgradeHint(err)
 	}

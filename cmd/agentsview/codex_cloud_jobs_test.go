@@ -191,18 +191,20 @@ func TestHostedCloudJobsAcquireMirrorsAndRespectNoSync(t *testing.T) {
 			threads := codexcloudtest.NewThreads()
 			host.ServeThreads(threads)
 			now := time.Now().Unix()
-			threads.Set(codexcloudtest.Thread{ID: "fixture", Name: "fixture", CreatedAt: now - 3600, UpdatedAt: now - 60,
-				Turns: []codexcloudtest.Turn{{ID: "turn", Status: "completed", StartedAt: now - 3600, CompletedAt: now - 120, Items: []codexcloudtest.Item{{ID: "item", Type: "agentMessage", Text: "synthetic reply"}}}}})
+			threads.Set(codexcloudtest.Thread{
+				ID: "fixture", Name: "fixture", CreatedAt: now - 3600, UpdatedAt: now - 60,
+				Turns: []codexcloudtest.Turn{{ID: "turn", Status: "completed", StartedAt: now - 3600, CompletedAt: now - 120, Items: []codexcloudtest.Item{{ID: "item", Type: "agentMessage", Text: "synthetic reply"}}}},
+			})
 			_, dir := isolateServeTestHome(t)
 			home := filepath.Join(t.TempDir(), "codex")
-			require.NoError(t, os.MkdirAll(home, 0700))
+			require.NoError(t, os.MkdirAll(home, 0o700))
 			t.Setenv("CODEX_HOME", home)
 			payload := base64.RawURLEncoding.EncodeToString([]byte(`{"https://api.openai.com/auth":{"chatgpt_user_id":"fixture-user"}}`))
 			auth := `{"tokens":{"access_token":"fixture-token","id_token":"e30.` + payload + `.sig"}}`
-			require.NoError(t, os.WriteFile(filepath.Join(home, "auth.json"), []byte(auth), 0600))
-			require.NoError(t, os.MkdirAll(dir, 0700))
+			require.NoError(t, os.WriteFile(filepath.Join(home, "auth.json"), []byte(auth), 0o600))
+			require.NoError(t, os.MkdirAll(dir, 0o700))
 			settings := fmt.Sprintf("[raw_sync]\nhosted = true\n[agents.codex-cloud]\nenabled = true\nlive_tokens = true\nendpoint = %q\nusage_endpoint = %q\n", host.URL().String(), "http://127.0.0.1:1/")
-			require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte(settings), 0600))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte(settings), 0o600))
 			cfg, err := config.Load(nil)
 			require.NoError(t, err)
 			cfg.Host, cfg.Port, cfg.NoSync = "127.0.0.1", 0, noSync

@@ -195,12 +195,7 @@ func TestRunRawSyncLoopAuditsRetriesAndStopsOnCancellation(t *testing.T) {
 }
 
 func TestRawSyncStatusWithoutCheckpointDoesNotCreateState(t *testing.T) {
-	dataDir := t.TempDir()
-	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("CODEX_HOME", "")
-	t.Setenv("CLAUDE_CONFIG_DIR", "")
-	t.Setenv("PI_CODING_AGENT_DIR", "")
+	dataDir := isolateHostedCLITest(t)
 	settings := "[agents.codex]\ndirs = [\"s3://fixture-bucket/sessions\"]\n"
 	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte(settings), 0o600))
 

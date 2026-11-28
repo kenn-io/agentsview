@@ -1,10 +1,11 @@
 package config
 
 import (
-	"github.com/stretchr/testify/require"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestHostedRawConfigPrecedence(t *testing.T) {
@@ -12,14 +13,16 @@ func TestHostedRawConfigPrecedence(t *testing.T) {
 		name, file, env string
 		want            bool
 	}{
-		{"default", "", "", false}, {"file", "[raw_sync]\nhosted = true\n", "", true},
-		{"env enables", "[raw_sync]\nhosted = false\n", "true", true}, {"env disables", "[raw_sync]\nhosted = true\n", "false", false},
+		{"default", "", "", false},
+		{"file", "[raw_sync]\nhosted = true\n", "", true},
+		{"env enables", "[raw_sync]\nhosted = false\n", "true", true},
+		{"env disables", "[raw_sync]\nhosted = true\n", "false", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			t.Setenv("AGENTSVIEW_DATA_DIR", dir)
 			t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", tc.env)
-			require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte(tc.file), 0600))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte(tc.file), 0o600))
 			cfg, err := LoadReadOnlyFor(ScopeLocal)
 			require.NoError(t, err)
 			require.Equal(t, tc.want, cfg.HostedRawMode())
@@ -48,7 +51,7 @@ func TestHostedRawConfigRejectsUnknownRawSyncKeys(t *testing.T) {
 					dir := t.TempDir()
 					t.Setenv("AGENTSVIEW_DATA_DIR", dir)
 					t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", env)
-					require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte(tc.file), 0600))
+					require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte(tc.file), 0o600))
 					err := load()
 					if tc.reject {
 						require.ErrorContains(t, err, "raw_sync.hostd")

@@ -183,7 +183,10 @@ func TestDaemonArchiveQueryRetainsNoSyncPolicy(t *testing.T) {
 func TestHostedSemanticSearchDoesNotEncode(t *testing.T) {
 	dir := t.TempDir()
 	var calls atomic.Int32
-	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1); http.Error(w, "unexpected encoding", 500) }))
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		http.Error(w, "unexpected encoding", http.StatusInternalServerError)
+	}))
 	t.Cleanup(endpoint.Close)
 	cfg := vectorTestConfig(dir)
 	cfg.RawSync.Hosted = true
