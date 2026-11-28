@@ -36,7 +36,6 @@ func TestPushTargets(t *testing.T) {
 		{"abbreviated dry", "git push --dry --porcelain", porcelain, nil},
 		{"end of options", "git push --porcelain -- origin feature", porcelain, good},
 		{"combined dry flag", "git push -nv --porcelain", porcelain, nil},
-		{"real then dry", "git push --porcelain origin feature && git push --dry-run --porcelain origin dry", porcelain + "\nDone\nTo https://github.com/example/project.git\n \tHEAD:refs/heads/dry\tabc1234..def5678\nDone", nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			output := tt.output

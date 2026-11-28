@@ -811,9 +811,10 @@ func TestCommitLinksNativePollOwnership(t *testing.T) {
 			messages: []Message{
 				call("exec_command", "first", `{"cmd":"git commit -m first"}`, `{"session_id":7,"output":""}`),
 				call("exec_command", "second", `{"cmd":"git commit -m second"}`, "[main abc1234] Second\n"),
-				call("write_stdin", "poll", `{"session_id":7}`, "[main abc1234] First\n"),
+				call("write_stdin", "poll", `{"session_id":7}`, "[main def5678] First\n"),
 			},
 			want: []ownedCommit{
+				{"def5678", "first", "", "Record the parser fix", tsZero, 2},
 				{"abc1234", "second", "", "Record the parser fix", tsZero, 3},
 			},
 		},

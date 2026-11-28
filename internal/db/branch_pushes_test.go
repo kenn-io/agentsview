@@ -134,8 +134,12 @@ func TestBranchPushRebuildKeepsMappedCodexEvidence(t *testing.T) {
 	}))
 	_, err := source.getWriter().ExecContext(t.Context(), `INSERT INTO starred_sessions(session_id) VALUES(?)`, oldID)
 	require.NoError(t, err)
-	_, err = source.getWriter().ExecContext(t.Context(), `PRAGMA user_version=136`)
+	_, err = source.getWriter().ExecContext(t.Context(), `DROP INDEX idx_tool_calls_skill; ALTER TABLE tool_calls DROP COLUMN skill_name`)
 	require.NoError(t, err)
+	needsRepair, err := needsSchemaRepair(t.Context(), source.rawReader())
+	require.NoError(t, err)
+	require.True(t, needsRepair)
+	require.NoError(t, repairLegacySchemaBeforeInit(t.Context(), source.getWriter(), nil))
 
 	rebuilt := testDB(t)
 	insertSession(t, rebuilt, newID, "project-a", func(s *Session) { s.Agent, s.FilePath = "codex", &path })
