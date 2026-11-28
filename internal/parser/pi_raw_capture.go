@@ -241,10 +241,8 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 		// Other Pi-family providers do not use a structural parent path.
 	}
 	structuralParentLogical := ""
-	if pathUnderRoot(src.Root, structuralParentPath) {
-		if rel, err := filepath.Rel(src.Root, structuralParentPath); err == nil {
-			structuralParentLogical = filepath.ToSlash(rel)
-		}
+	if rel, ok := relUnder(src.Root, structuralParentPath); ok {
+		structuralParentLogical = filepath.ToSlash(rel)
 	}
 	type capturedFile struct {
 		path string

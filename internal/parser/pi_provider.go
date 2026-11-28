@@ -284,12 +284,6 @@ func (p *piProvider) Parse(
 	}
 	machine := firstNonEmptyJSONLString(req.Machine, p.Config.Machine)
 	resolver := req.StoredPathResolver
-	if resolver == nil {
-		resolver = p.Config.StoredPathResolver
-	}
-	if p.Config.PathRewriter != nil {
-		ctx = WithoutFilesystemProjectDiscovery(ctx)
-	}
 	sess, msgs, err := parsePiLikeSessionContext(ctx, path, req.Source.ProjectHint, machine, p.Def.Type, p.Def.IDPrefix, p.parentHeaderLookup(resolver), resolver)
 	if err != nil {
 		return ParseOutcome{}, err
@@ -449,8 +443,7 @@ func piSessionIDFromPath(root, path string) string {
 
 func piProviderCapabilities(agent AgentType) Capabilities {
 	caps := Capabilities{
-		RawCapture: RawCaptureCapabilities{Support: CapabilitySupported, Shape: RawCaptureShapeFiles, Append: RawCaptureAppendMany},
-		Source:     jsonlFileProviderSourceCapabilities(),
+		Source: jsonlFileProviderSourceCapabilities(),
 		Content: ContentCapabilities{
 			FirstMessage:         CapabilitySupported,
 			SessionName:          CapabilitySupported,
@@ -462,6 +455,9 @@ func piProviderCapabilities(agent AgentType) Capabilities {
 			PerMessageTokenUsage: CapabilitySupported,
 			Model:                CapabilitySupported,
 		},
+	}
+	if agent == AgentPi || agent == AgentOMP || agent == AgentOMO || agent == AgentStepCode || agent == AgentPrimeAgent {
+		caps.RawCapture = RawCaptureCapabilities{Support: CapabilitySupported, Shape: RawCaptureShapeFiles, Append: RawCaptureAppendMany}
 	}
 	caps.Source.StreamingDiscovery = CapabilitySupported
 	if agent == AgentPi || agent == AgentOMO || agent == AgentStepCode {

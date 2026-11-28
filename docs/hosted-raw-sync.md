@@ -517,9 +517,10 @@ working directory. Periodic audits refresh parent dependencies.
 
 Captures without root aliases use manifest v1, including queued captures from
 older clients. A Pi-family capture whose parent needs an alternate root spelling
-uses manifest v2 and an upgraded server. Upgrade the server first for those sources; rejected
-captures retry after the upgrade. Appends upload only new bytes, but the client
-still reads and hashes the existing prefix of each appendable file.
+uses manifest v2, so upgrade the server first. An older server permanently
+rejects that capture; after the upgrade, a later capture or audit replaces it.
+Appends upload only new bytes, but the client still reads and hashes the
+existing prefix of each appendable file.
 
 You can pass the server URL and device ID as flags or environment variables. The
 device credential is environment-only so it does not appear in process

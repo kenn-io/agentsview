@@ -420,14 +420,7 @@ func matchProviderSource(
 	}
 	var matches, primaryMatches []match
 	for _, source := range sources {
-		// A companion is an input to this source, not another source to plan.
-		// Its own dependencies may be absent from this manifest by design.
-		if !localArchive && !rawCaptureSourceIdentityMatches(
-			source, source.Key, manifest.Manifest.SourceKey, sourceEntry,
-		) {
-			continue
-		}
-		if !localArchive && source.Key == source.DisplayPath {
+		if !localArchive && isPiFamily(manifest.Manifest.Provider) && source.Key == source.DisplayPath {
 			primaryPath, err := materialized.EntryPath(sourceEntry)
 			if err != nil || filepath.Clean(source.DisplayPath) != filepath.Clean(primaryPath) {
 				continue
@@ -494,6 +487,15 @@ func matchProviderSource(
 // identity independently of its physical capture entries. Logical keys must
 // survive capture exactly. A source keyed by its display path instead uses the
 // primary manifest-relative entry as its portable identity.
+func isPiFamily(agent parser.AgentType) bool {
+	switch agent {
+	case parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentPrimeAgent, parser.AgentStepCode:
+		return true
+	default:
+		return false
+	}
+}
+
 func rawCaptureSourceIdentityMatches(
 	source parser.SourceRef,
 	planKey string,
@@ -509,12 +511,11 @@ func rawCaptureSourceIdentityMatches(
 }
 
 type stablePathMap struct {
-	root                    string
-	forward                 map[string]string
-	reverse                 map[string]string
-	windowsReverse          map[string]string
-	ambiguousWindowsReverse map[string]struct{}
-	prefix                  string
+	root           string
+	forward        map[string]string
+	reverse        map[string]string
+	windowsReverse map[string]string
+	prefix         string
 }
 
 func newStablePathMap(
@@ -691,28 +692,23 @@ func (m *stablePathMap) resolve(stable string) (string, bool) {
 			return local, true
 		}
 	}
-	if base, _, hasSuffix := parser.ParseVirtualSourcePath(stable); hasSuffix {
-		if key, windowsPath := windowsStablePathKey(base); windowsPath {
-			local, ok = m.windowsReverse[key]
-		}
-	}
 	return local, ok
 }
 
 func (m *stablePathMap) indexWindowsPaths() {
 	m.windowsReverse = make(map[string]string)
-	m.ambiguousWindowsReverse = make(map[string]struct{})
+	ambiguousWindowsReverse := make(map[string]struct{})
 	for stable, local := range m.reverse {
 		key, windowsPath := windowsStablePathKey(stable)
 		if !windowsPath {
 			continue
 		}
-		if _, ambiguous := m.ambiguousWindowsReverse[key]; ambiguous {
+		if _, ambiguous := ambiguousWindowsReverse[key]; ambiguous {
 			continue
 		}
 		if previous, exists := m.windowsReverse[key]; exists && previous != local {
 			delete(m.windowsReverse, key)
-			m.ambiguousWindowsReverse[key] = struct{}{}
+			ambiguousWindowsReverse[key] = struct{}{}
 			continue
 		}
 		m.windowsReverse[key] = local

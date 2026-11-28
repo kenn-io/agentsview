@@ -218,13 +218,14 @@ func ValidateAndCanonicalize(
 		return CanonicalManifest{}, err
 	}
 
-	canonical := manifest
-	canonical.CapturedAt = manifest.CapturedAt.UTC()
-	canonical.Entries = cloneEntries(manifest.Entries)
-	canonical.RootAliases, err = normalizeRootAliases(manifest.RootAliases)
+	aliases, err := NormalizeRootAliases(manifest.RootAliases)
 	if err != nil {
 		return CanonicalManifest{}, err
 	}
+	canonical := manifest
+	canonical.CapturedAt = manifest.CapturedAt.UTC()
+	canonical.Entries = cloneEntries(manifest.Entries)
+	canonical.RootAliases = aliases
 	slices.SortFunc(canonical.Entries, func(a, b Entry) int {
 		return strings.Compare(a.Path, b.Path)
 	})
@@ -331,9 +332,6 @@ func validateManifestLimits(limits ManifestLimits) error {
 }
 
 func validateManifestCardinality(manifest Manifest, limits ManifestLimits) error {
-	if len(manifest.RootAliases) > maxRootAliases {
-		return fmt.Errorf("%w: manifest root alias limit exceeded", ErrInvalid)
-	}
 	if len(manifest.Entries) > limits.MaxEntries {
 		return fmt.Errorf("%w: manifest entry limit exceeded", ErrInvalid)
 	}
@@ -407,10 +405,6 @@ func validateManifestHeader(manifest Manifest) error {
 // NormalizeRootAliases validates and sorts absolute client-side root aliases.
 // The aliases are lookup prefixes only; hosted replay never probes them.
 func NormalizeRootAliases(aliases []string) ([]string, error) {
-	return normalizeRootAliases(aliases)
-}
-
-func normalizeRootAliases(aliases []string) ([]string, error) {
 	if len(aliases) > maxRootAliases {
 		return nil, fmt.Errorf("%w: manifest root alias limit exceeded", ErrInvalid)
 	}

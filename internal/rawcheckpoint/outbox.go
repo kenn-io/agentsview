@@ -315,9 +315,6 @@ func CaptureMetadataCharge(entries, objectReferences int, rootAliases ...string)
 	metadata := generationMetadataBytes + int64(entries)*entryMetadataBytes +
 		int64(objectReferences)*objectReferenceMetadataBytes
 	for _, alias := range rootAliases {
-		if int64(len(alias)) > int64(^uint64(0)>>1)-metadata-rootAliasMetadataBytes {
-			return int64(^uint64(0) >> 1)
-		}
 		metadata += int64(len(alias)) + rootAliasMetadataBytes
 	}
 	return metadata

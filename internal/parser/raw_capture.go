@@ -320,19 +320,13 @@ func validateRawCapturePlan(
 		return RawCapturePlan{}, err
 	}
 	rootAliases := make([]string, 0, len(plan.RootAliases))
-	seenRootAliases := make(map[string]struct{}, len(plan.RootAliases))
 	for _, alias := range plan.RootAliases {
 		validated, err := validateRawCaptureRootAlias(alias, captureRoot)
 		if err != nil {
 			return RawCapturePlan{}, err
 		}
-		if _, exists := seenRootAliases[validated]; exists {
-			return RawCapturePlan{}, invalidRawCapturePlan("root alias %q is duplicated", validated)
-		}
-		seenRootAliases[validated] = struct{}{}
 		rootAliases = append(rootAliases, validated)
 	}
-	slices.Sort(rootAliases)
 	if len(plan.Entries) == 0 {
 		return RawCapturePlan{}, invalidRawCapturePlan("source has no entries")
 	}

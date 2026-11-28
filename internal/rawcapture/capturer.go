@@ -228,7 +228,7 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 			return Result{}, err
 		}
 		observationRecorded = true
-		reservationBytes := sqliteSnapshotReservationBytes(snapshotBytes, plan.RootAliases...)
+		reservationBytes := sqliteSnapshotReservationBytes(snapshotBytes)
 		reservation, err = c.store.ReserveSourceCapture(ctx, identity, reservationBytes)
 		if errors.Is(err, rawcheckpoint.ErrOutboxFull) {
 			return Result{Status: StatusDegraded, Source: identity}, nil
