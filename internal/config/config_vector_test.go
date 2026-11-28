@@ -656,7 +656,7 @@ timeout = '1s'
 		assert.Equal(t, "search_query: ", got.QueryPrefix)
 		assert.Equal(t, "search_document: ", got.DocumentPrefix)
 		assert.Empty(t, got.InputSuffix)
-		assert.False(t, got.RequestDimensions)
+		assert.True(t, got.RequestDimensions)
 	})
 
 	for _, tc := range []struct {
@@ -687,6 +687,19 @@ timeout = '1s'
 			require.NoError(t, readErr)
 			assert.Equal(t, before, after)
 		})
+	}
+}
+
+func TestResetNomicContextHonorsBatchCap(t *testing.T) {
+	f := newConfigFixture(t)
+	f.WriteConfigText(t, "[vector]\nenabled = true\n[vector.embeddings]\nmodel = 'nomic-embed-text-v1.5'\ndimension = 768\nmodel_context_tokens = 1000\n[vector.embeddings.servers.old]\nendpoint = 'https://embed.example/v1'\nmax_batch_tokens = 4000\n")
+	cfg := f.LoadFile(t)
+	candidate, err := cfg.VectorEmbeddingsServerCandidate("https://embed.example/v1", "nomic-embed-text-v1.5", 768, "", "", true)
+	require.NoError(t, err)
+	require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", "nomic-embed-text-v1.5", 768, "", "", true))
+	for _, got := range []VectorEmbeddingsConfig{candidate, f.LoadFile(t).Vector.Embeddings} {
+		assert.Equal(t, 2048, got.ModelContextTokens)
+		assert.Equal(t, 4000, got.Servers["default"].MaxBatchTokens)
 	}
 }
 

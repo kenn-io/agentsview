@@ -1639,6 +1639,36 @@ func TestEmbeddingsSwitchKitResetRecipe(t *testing.T) {
 	assert.Equal(t, embedclient.Input{Role: embedconfig.RoleDocument, Text: "title: none | text: hello"}, inputs[1])
 }
 
+func TestEmbeddingsSwitchResetKeepsRequestedDimensions(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	dataDir := testDataDir(t)
+	writeTestConfig(t, dataDir, "[vector]\nenabled = true\n[vector.embeddings]\nmodel = 'nomic-embed-text-v1.5'\ndimension = 512\nrequest_dimensions = true\n[vector.embeddings.servers.old]\nendpoint = 'http://127.0.0.1:1/v1'\n")
+	var requested atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Input      []string `json:"input"`
+			Dimensions int      `json:"dimensions"`
+		}
+		require.NoError(t, json.UnmarshalRead(r.Body, &request))
+		requested.Store(int64(request.Dimensions))
+		dimension := 768
+		if request.Dimensions == 512 {
+			dimension = 512
+		}
+		writeEmbeddingsResponse(t, w, len(request.Input), dimension)
+	}))
+	t.Cleanup(server.Close)
+	oldRestart := restartEmbeddingsDaemon
+	t.Cleanup(func() { restartEmbeddingsDaemon = oldRestart })
+	stop := errors.New("stop after save")
+	restartEmbeddingsDaemon = func(context.Context, io.Writer) error { return stop }
+	err := runEmbeddingsSwitch(t.Context(), io.Discard, server.URL+"/v1", "nomic-embed-text-v1.5", 512, "", "", true)
+	require.ErrorIs(t, err, stop, "preflight must request 512 dimensions; got %d", requested.Load())
+	cfg, err := config.LoadReadOnly()
+	require.NoError(t, err)
+	assert.True(t, cfg.Vector.Embeddings.RequestDimensions)
+}
+
 func TestEmbeddingsSwitchRestartFailurePreservesConfig(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	dataDir := testDataDir(t)
