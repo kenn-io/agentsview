@@ -169,10 +169,12 @@ func TestMemoryHookRefreshSkipsServerThatIsNotAnswering(t *testing.T) {
 	}{
 		{"no runtime", func(*testing.T, string) {}},
 		{"starting", func(t *testing.T, dir string) {
+			t.Helper()
 			MarkDaemonStarting(t.Context(), dir)
 			t.Cleanup(func() { UnmarkDaemonStarting(dir) })
 		}},
 		{"unreachable", func(t *testing.T, dir string) {
+			t.Helper()
 			writeUnreachableDaemonRuntime(t, dir, false)
 		}},
 	} {
