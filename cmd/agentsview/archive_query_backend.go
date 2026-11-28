@@ -336,13 +336,18 @@ func (b localArchiveQueryBackend) SessionUsage(
 	ctx context.Context,
 	query sessionUsageQuery,
 ) (*sessionUsageOutput, int, error) {
+	hosted := b.cfg.HostedRawMode()
 	applyCustomPricing(b.database, b.cfg)
-	if !b.cfg.HostedRawMode() {
+	if !hosted {
 		ensureUsagePricing(ctx, b.database, b.offline, b.cfg.CustomModelPricing)
 	}
 
+	agentDirs := b.cfg.AgentDirs
+	if hosted {
+		agentDirs = nil
+	}
 	resolvedID, known := resolveRawSessionID(
-		ctx, b.database, b.cfg.AgentDirs, query.SessionID,
+		ctx, b.database, agentDirs, query.SessionID,
 	)
 
 	stale := b.database.NeedsResync()
@@ -400,7 +405,7 @@ func (b localArchiveQueryBackend) SessionUsage(
 	} else if upgradeErr != nil || upgradePending {
 		fmt.Fprintln(os.Stderr, apiclient.ArchiveStaleWarning)
 	}
-	if len(u.UnpricedModels) > 0 && !b.offline && !b.cfg.HostedRawMode() {
+	if len(u.UnpricedModels) > 0 && !b.offline && !hosted {
 		refreshed, refErr := pricingrefresh.RefreshIfStale(
 			ctx, b.database, pricing.FetchCatalogContext,
 			pricingrefresh.RefreshCooldown, time.Now(),

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"slices"
 	"sort"
 	"strings"
 
@@ -31,32 +30,23 @@ func unsupportedRawSyncProviders(cfg config.Config) []string {
 // a non-empty root that is an S3 location, an explicitly configured path, or a
 // directory that exists, so unused registry defaults stay out of the report.
 func rawSyncProviderHasGap(cfg config.Config, factory parser.ProviderFactory) bool {
-	roots := nonemptyRawSyncRoots(cfg.ResolveDirs(factory.Definition().Type))
-	filesystem := rawSyncFilesystemRoots(roots)
-	switch {
-	case len(roots) == 0:
-		return false
-	case len(filesystem) < len(roots):
-		return true
-	case factory.Capabilities().RawCapture.Support == parser.CapabilitySupported:
-		return false
+	agent := factory.Definition().Type
+	supported := factory.Capabilities().RawCapture.Support == parser.CapabilitySupported
+	explicit := cfg.IsUserConfigured(agent)
+	for _, root := range cfg.ResolveDirs(agent) {
+		if root == "" {
+			continue
+		}
+		if rawSyncS3Root(root) || (!supported && (explicit || rawSyncRootExists(root))) {
+			return true
+		}
 	}
-	return cfg.IsUserConfigured(factory.Definition().Type) || slices.ContainsFunc(filesystem, rawSyncRootExists)
+	return false
 }
 
 func rawSyncRootExists(root string) bool {
 	_, err := os.Stat(root)
 	return err == nil
-}
-
-func nonemptyRawSyncRoots(roots []string) []string {
-	var nonempty []string
-	for _, root := range roots {
-		if root != "" {
-			nonempty = append(nonempty, root)
-		}
-	}
-	return nonempty
 }
 
 func hostedCoverageWarning(cfg config.Config) string {

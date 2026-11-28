@@ -466,8 +466,12 @@ func rawSyncProviderConfig(cfg config.Config, agent parser.AgentType) (parser.Pr
 
 func rawSyncFilesystemRoots(roots []string) []string {
 	return slices.DeleteFunc(append([]string(nil), roots...), func(root string) bool {
-		return root == "" || strings.HasPrefix(strings.ToLower(root), "s3://")
+		return root == "" || rawSyncS3Root(root)
 	})
+}
+
+func rawSyncS3Root(root string) bool {
+	return strings.HasPrefix(strings.ToLower(root), "s3://")
 }
 
 func rawSyncConfiguredRootForPath(configuredRoots []string, watchPath string) string {
