@@ -425,7 +425,7 @@ func applyCustomPricing(database *db.DB, cfg config.Config) {
 func ensureFreshData(
 	ctx context.Context, appCfg config.Config, database *db.DB, skip bool,
 ) {
-	if skip {
+	if skip || appCfg.HostedRawMode() {
 		return
 	}
 	if ctx == nil {
@@ -565,7 +565,7 @@ func ensureUsagePricing(
 	ctx context.Context, database *db.DB, offline bool,
 	custom map[string]config.CustomModelRate,
 ) {
-	if offline && database.ReadOnly() {
+	if database.ReadOnly() {
 		applyFallbackPricing(database, custom)
 		return
 	}

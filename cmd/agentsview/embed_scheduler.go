@@ -701,6 +701,9 @@ func setupVectorServing(
 	ctx context.Context, cfg config.Config, database *db.DB,
 	idle *server.IdleTracker,
 ) (vectorServing, error) {
+	if cfg.HostedRawMode() {
+		return vectorServing{}, nil
+	}
 	if cfg.ArchiveContent.UsageOnly() || database.ArchiveContent().UsageOnly() || !cfg.Vector.Enabled {
 		return vectorServing{}, nil
 	}
@@ -864,7 +867,7 @@ func recallBackstop(cfg config.Config, configured time.Duration) time.Duration {
 // caller must call it when done with d to release the read-only index
 // handle.
 func installDirectVectorSearcher(ctx context.Context, cfg config.Config, d *db.DB) func() error {
-	if cfg.ArchiveContent.UsageOnly() || d.ArchiveContent().UsageOnly() || !cfg.Vector.Enabled {
+	if cfg.HostedRawMode() || cfg.ArchiveContent.UsageOnly() || d.ArchiveContent().UsageOnly() || !cfg.Vector.Enabled {
 		return nil
 	}
 	path := cfg.Vector.ResolvedDBPath(cfg.DataDir)

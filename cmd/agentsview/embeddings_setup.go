@@ -41,7 +41,7 @@ type liveVectorServing struct {
 func newLiveVectorServing(ctx context.Context, cfg config.Config, database *db.DB, idle *server.IdleTracker, reload func() (config.Config, error)) (*liveVectorServing, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	automatic := false
-	if !cfg.Vector.Enabled && cfg.DeploymentEmbeddings == nil && !cfg.ArchiveContent.UsageOnly() && !database.ArchiveContent().UsageOnly() {
+	if !cfg.HostedRawMode() && !cfg.Vector.Enabled && cfg.DeploymentEmbeddings == nil && !cfg.ArchiveContent.UsageOnly() && !database.ArchiveContent().UsageOnly() {
 		chosen, err := embedlocal.ChoiceRecorded()
 		if err != nil {
 			log.Printf("search by meaning: read shared choice: %v", err)
@@ -144,6 +144,9 @@ func (v *liveVectorServing) Manager(store string) server.EmbeddingsManager {
 }
 
 func (v *liveVectorServing) ServerOptions() []server.Option {
+	if v.cfg.HostedRawMode() {
+		return []server.Option{server.WithEmbeddingsUnavailableReason(config.ErrHostedRawMode.Error())}
+	}
 	options := []server.Option{
 		server.WithEmbeddingsRuntime(v),
 		server.WithVectorPushSource(v.push),
@@ -230,6 +233,9 @@ func setupRequestError(err error) error {
 }
 
 func (v *liveVectorServing) Setup(approvedBytes int64) error {
+	if v.cfg.HostedRawMode() {
+		return config.ErrHostedRawMode
+	}
 	status, err := v.SetupStatus(v.ctx)
 	if err != nil {
 		return err

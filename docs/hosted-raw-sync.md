@@ -1029,3 +1029,26 @@ from outside the network. To plan a rollback, remove the machine route and stop
 its listener while keeping replay state, and revoke signing keys and native
 device credentials separately. This feature performs no public routing or
 deployment.
+
+## Stop local derivation
+
+After confirming that raw uploads and hosted server reads work, set:
+
+```toml
+[raw_sync]
+hosted = true
+```
+
+`AGENTSVIEW_RAW_SYNC_HOSTED=true` overrides the config file. Restart the
+services you intend to keep. `source raw watch` and `source raw backfill`
+continue capturing and uploading sources. The local archive is served read-only;
+its stored data remains available, but local semantic search is unavailable
+because query encoding also stops. Hosted server reads are separate.
+
+Local parsing, classification, embedding, extraction, replica pushes, and
+archive writes are blocked. This includes sync and artifact exchange, imports,
+pruning, database maintenance, and usage cursor writes. A pending archive
+compaction prevents hosted archive reads until recovery is complete. To recover
+or resume local writes, disable the setting and its environment override, then
+restart local ingestion. Verify uploads and hosted reads before enabling it
+again. `--local` does not re-enable local derivation.

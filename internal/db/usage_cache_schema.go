@@ -435,6 +435,7 @@ type usageCache struct {
 	db         *sql.DB
 	path       string
 	temporary  bool
+	memory     bool
 	databaseID string
 	fill       *usageFillCoordinator
 	rollup     *usageRollupCoordinator
@@ -461,6 +462,7 @@ type usageCacheManager struct {
 	usageWindowObserver usageWindowObserver
 
 	archivePath string
+	memoryOnly  bool
 	archive     *DB
 	ctx         context.Context
 	cancel      context.CancelFunc
@@ -591,13 +593,23 @@ func (m *usageCacheManager) Generation(
 		return cache, nil
 	}
 
-	cache, err := m.openPersistentGeneration(ctx, databaseID)
-	if err != nil {
+	var cache *usageCache
+	var err error
+	if m.memoryOnly {
+		name := fmt.Sprintf("file:hosted-usage-%d?mode=memory&cache=shared", emptyArchiveSequence.Add(1))
+		cache, err = initializeUsageCacheDSN(ctx, name, databaseID, true, name)
+	} else {
+		cache, err = m.openPersistentGeneration(ctx, databaseID)
+	}
+	if err != nil && !m.memoryOnly {
 		log.Printf("warning: opening persistent usage cache in %s failed; using a temporary cache: %v", filepath.Dir(m.archivePath), err)
 		cache, err = openTemporaryUsageCache(ctx, databaseID)
 		if err != nil {
 			return nil, fmt.Errorf("opening temporary usage cache: %w", err)
 		}
+	}
+	if err != nil {
+		return nil, err
 	}
 	if cache == nil {
 		return nil, errors.New("opening usage cache returned no database")
@@ -828,7 +840,22 @@ func openTemporaryUsageCache(
 func initializeUsageCache(
 	ctx context.Context, path, databaseID string, temporary bool,
 ) (*usageCache, error) {
-	database, err := openUsageCacheDatabase(ctx, path)
+	return initializeUsageCacheDSN(ctx, path, databaseID, temporary, "")
+}
+
+func initializeUsageCacheDSN(ctx context.Context, path, databaseID string, temporary bool, memoryDSN string) (*usageCache, error) {
+	var database *sql.DB
+	var err error
+	if memoryDSN != "" {
+		database, err = sql.Open(sqliteUsageDriverName, memoryDSN)
+		if err == nil {
+			database.SetMaxOpenConns(readerMaxOpenConns)
+			database.SetMaxIdleConns(readerMaxOpenConns)
+			err = database.PingContext(ctx)
+		}
+	} else {
+		database, err = openUsageCacheDatabase(ctx, path)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -882,12 +909,14 @@ func initializeUsageCache(
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("committing usage cache metadata: %w", err)
 	}
-	if err := os.Chmod(path, 0o600); err != nil {
-		return nil, fmt.Errorf("securing usage cache: %w", err)
+	if memoryDSN == "" {
+		if err := os.Chmod(path, 0o600); err != nil {
+			return nil, fmt.Errorf("securing usage cache: %w", err)
+		}
 	}
 	failed = false
 	return &usageCache{
-		db: database, path: path, temporary: temporary, databaseID: databaseID,
+		db: database, path: path, temporary: temporary, memory: memoryDSN != "", databaseID: databaseID,
 	}, nil
 }
 
@@ -1256,7 +1285,9 @@ func retireUsageCaches(
 			errs = append(errs, leaseErr)
 		}
 		if cache.temporary {
-			errs = append(errs, removeUsageCacheFiles(cache.path))
+			if !cache.memory {
+				errs = append(errs, removeUsageCacheFiles(cache.path))
+			}
 		} else if removePersistent && closeErr == nil && leaseErr == nil {
 			_, err := retireUsageCacheGeneration(
 				context.Background(), archivePath, cache.path,

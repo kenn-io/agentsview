@@ -177,11 +177,16 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	if writer := setupDebugLogWriter(cfg.DataDir); writer != nil {
 		defer func() { log.SetOutput(previousLog); _ = writer.Close() }()
 	}
+	if cfg.HostedRawMode() {
+		if err := requireNoPendingCompaction(cfg.DBPath); err != nil {
+			return err
+		}
+	}
 	archiveOnly, err := archiveModeAfterRecovery(ctx, cfg)
 	if err != nil {
 		fatal("reading archive mode: %v", err)
 	}
-	if archiveOnly {
+	if archiveOnly || cfg.HostedRawMode() {
 		cfg.NoSync = true
 	}
 	start := time.Now()
@@ -245,7 +250,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	skipInitialSync := opts.SkipInitialSync
 	workerAfterListen := false
 	firstImport := false
-	if !cfg.NoSync || archiveOnly {
+	if !cfg.HostedRawMode() && (!cfg.NoSync || archiveOnly) {
 		needsResync, fullRebuild, schemaRepair, err := db.ArchiveResyncState(ctx, cfg.DBPath)
 		if err != nil && skipInitialSync {
 			fatal("checking archive before startup: %v", err)
@@ -293,7 +298,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 
 	startupProgress.SetPhase("opening database")
 	databaseProgress := newResyncProgressPrinter(os.Stdout, time.Now)
-	database, writeLock, err := openWriteDBWith(ctx, cfg, func(ctx context.Context, cfg config.Config) (*db.DB, error) {
+	database, writeLock, err := openServeDBWith(ctx, cfg, func(ctx context.Context, cfg config.Config) (*db.DB, error) {
 		return openDBWithOpener(ctx, cfg, db.OpenDaemonWithProgress, func(p db.OpenProgress) {
 			if p.ResyncRequired {
 				fmt.Println(p.Detail)
@@ -315,7 +320,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		}
 	}()
 
-	if archiveOnly && database.NeedsResync() && !startupRebuild {
+	if archiveOnly && !cfg.HostedRawMode() && database.NeedsResync() && !startupRebuild {
 		// The engine disables every provider for an archive-only database and
 		// carries stored sessions forward without accessing receiving-host roots.
 		preserve := sync.NewEngine(ctx, database, sync.EngineConfig{Ephemeral: true, ArchiveContent: cfg.ArchiveContent})
@@ -339,7 +344,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	}
 
 	for _, def := range parser.Registry {
-		if archiveOnly || !cfg.IsUserConfigured(def.Type) {
+		if archiveOnly || cfg.HostedRawMode() || !cfg.IsUserConfigured(def.Type) {
 			continue
 		}
 		warnMissingDirs(
@@ -349,7 +354,9 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	}
 
 	// Remove stale temp DB from a prior crashed resync.
-	cleanResyncTemp(cfg.DBPath)
+	if !cfg.HostedRawMode() {
+		cleanResyncTemp(cfg.DBPath)
+	}
 
 	idleTracker := newDaemonIdleTracker(cfg, func() { requestRestart(nil) })
 
@@ -390,7 +397,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 
 	var ingestion *daemonIngestion
 	var frictionReviews *frictionReviewer
-	if cfg.Friction.Enabled {
+	if cfg.Friction.Enabled && !cfg.HostedRawMode() {
 		frictionReviews = newFrictionReviewer()
 		emitter = notifyTeeEmitter{primary: emitter, notify: frictionReviews.Notify}
 	}
@@ -585,7 +592,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	}
 
 	var identityBackfillFailure atomic.Pointer[string]
-	if !archiveOnly {
+	if !archiveOnly && !cfg.HostedRawMode() {
 		identityBackfillEngine := engine
 		if identityBackfillEngine == nil {
 			identityBackfillEngine = sync.NewEngine(ctx, database, sync.EngineConfig{
@@ -614,12 +621,17 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	// upsert so the first usage page load does not observe an
 	// empty table; the scheduler's background LiteLLM refresh
 	// follows immediately.
-	seedPricing(ctx, database, engine)
+	if !cfg.HostedRawMode() {
+		seedPricing(ctx, database, engine)
+	}
 	codexCloudStatus := codexcloud.NewStatusBoard()
 	codexCloudSync := newCodexCloudSyncer(cfg, config.LoadReadOnly, codexCloudStatus)
 	codexCloudTrigger := &codexCloudTrigger{}
 	codexCloudMonitor := newCodexCloudMonitor(codexCloudSync, codexCloudTrigger, idleTracker)
 	jobs := []poller.Job{pricingRefreshJob(database, engine), codexCloudSyncJob(codexCloudSync, idleTracker), codexCloudLiveJob(codexCloudMonitor, idleTracker)}
+	if cfg.HostedRawMode() {
+		jobs = nil
+	}
 	if imageTextManager != nil {
 		jobs = append(jobs, imageTextJob(imageTextManager, idleTracker))
 	}
@@ -784,14 +796,19 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	if reloadIngestion != nil {
 		srvOpts = append(srvOpts, server.WithIngestionReloader(reloadIngestion))
 	}
-	srvOpts = append(srvOpts, server.WithArtifactExchangeRunner(
-		newDaemonArtifactExchangeRunner(cfg, database, engine, emitter),
-	))
+	if !cfg.HostedRawMode() {
+		srvOpts = append(srvOpts, server.WithArtifactExchangeRunner(
+			newDaemonArtifactExchangeRunner(cfg, database, engine, emitter),
+		))
+	}
 	if ingestion != nil {
 		srvOpts = append(srvOpts, server.WithIngestionFreshness(ingestion))
 	}
 	srv = server.New(cfg, database, engine, srvOpts...)
-	waitFriction := startLocalFrictionReview(ctx, cfg, database, srv, idleTracker)
+	waitFriction := func() {}
+	if !cfg.HostedRawMode() {
+		waitFriction = startLocalFrictionReview(ctx, cfg, database, srv, idleTracker)
+	}
 	defer func() {
 		requestRestart(nil)
 		waitFriction()
@@ -839,7 +856,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	// on-demand sync against our live DB.
 	if _, sfErr := writeDaemonRuntimeWithAuthAndNoSync(
 		&daemonLifetime{Persistent: rt.Cfg.PersistentDaemon, IdleTimeout: effectiveDaemonIdleTimeout(rt.Cfg)},
-		rt.Cfg.DataDir, rt.Cfg.Host, rt.Cfg.Port, version, rt.PublicURL, false,
+		rt.Cfg.DataDir, rt.Cfg.Host, rt.Cfg.Port, version, rt.PublicURL, database.ReadOnly(),
 		rt.Cfg.RequireAuth, rt.Cfg.NoSync, restartExplicitPort,
 		rt.Caddy.Pid(),
 	); sfErr != nil {
@@ -856,10 +873,15 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		idleTracker.Touch()
 		go idleTracker.Run(ctx)
 	}
-	startDaemonUsageCacheBackfill(ctx, database, idleTracker)
+	if !cfg.HostedRawMode() {
+		startDaemonUsageCacheBackfill(ctx, database, idleTracker)
+	}
 	repairDone := make(chan struct{})
 	go func() {
 		defer close(repairDone)
+		if cfg.HostedRawMode() {
+			return
+		}
 		repairMessageFTS(ctx, idleTracker, database.RepairMessageFTS)
 	}()
 	defer func() { requestRestart(nil); <-repairDone }()
@@ -1951,12 +1973,23 @@ func openDBWithOpener(ctx context.Context, cfg config.Config, open func(context.
 
 func openReadOnlyDB(ctx context.Context, cfg config.Config) (*db.DB, error) {
 	applyClassifierConfig(cfg)
+	if cfg.HostedRawMode() {
+		if err := requireNoPendingCompaction(cfg.DBPath); err != nil {
+			return nil, err
+		}
+	}
 	database, err := db.OpenReadOnly(ctx, cfg.DBPath)
+	if cfg.HostedRawMode() && errors.Is(err, os.ErrNotExist) {
+		database, err = db.OpenEmptyReadOnly(ctx)
+	}
 	if err != nil {
 		return nil, schemaUpgradeHint(err)
 	}
 	database.SetArchiveContent(cfg.ArchiveContent)
-	if database.NeedsResync() {
+	if cfg.HostedRawMode() && database.NeedsResync() {
+		log.Print("[raw_sync] hosted: serving stored archive without local resync")
+	}
+	if database.NeedsResync() && !cfg.HostedRawMode() {
 		database.Close()
 		return nil, appendDaemonRestartUpgradeHint(
 			errors.New("opening read-only database: archive data needs resync"))
@@ -2024,6 +2057,9 @@ func openWriteDBWith(
 	ctx context.Context, cfg config.Config,
 	openArchive func(context.Context, config.Config) (*db.DB, error),
 ) (*db.DB, *writeOwnerLock, error) {
+	if cfg.HostedRawMode() {
+		return nil, nil, config.ErrHostedRawMode
+	}
 	if err := rejectLiveWritableDaemonBeforeDirectWrite(ctx, cfg); err != nil {
 		return nil, nil, err
 	}
