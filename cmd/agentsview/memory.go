@@ -398,15 +398,12 @@ func probeHostedReaderPostgreSQL(
 // skips the request, since a server syncs when it starts, and it reports an
 // answering server it can't talk to.
 func requestLocalMemoryRefresh(ctx context.Context, hook bool) error {
-	cfg, err := config.LoadMinimalFor(config.ScopeLocal)
+	cfg, err := loadDaemonClientConfig(config.ScopeLocal)
 	if err != nil {
 		return fmt.Errorf("memory session-start: loading config: %w", err)
 	}
 	var tr transport
 	if hook {
-		if err := cfg.ApplyDeploymentAuth(); err != nil {
-			return fmt.Errorf("memory session-start: loading daemon auth: %w", err)
-		}
 		rt := FindDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken)
 		if rt == nil {
 			_, err = findIncompatibleWritableDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken)
