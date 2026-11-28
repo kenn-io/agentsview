@@ -118,7 +118,11 @@ func newServer(opts ServeOptions) *mcp.Server {
 	if version == "" {
 		version = "dev"
 	}
-	instructions := "Use returned web_url values when linking to recorded sessions."
+	catalog := fullSkills
+	if opts.Profile == ProfileMemory {
+		catalog = memorySkills
+	}
+	instructions := "Use returned web_url values when linking to recorded sessions.\n" + catalog.Instructions()
 	if opts.Profile != ProfileMemory {
 		instructions += routeInstructions
 	}
@@ -133,6 +137,8 @@ func newServer(opts ServeOptions) *mcp.Server {
 			Sizes:    []string{"256x256"},
 		}},
 	}, &mcp.ServerOptions{Instructions: instructions})
+
+	catalog.Register(s)
 
 	s.AddReceivingMiddleware(argumentHints)
 

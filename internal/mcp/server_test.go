@@ -63,7 +63,7 @@ func TestNewServer_RegistersReadOnlyTools(t *testing.T) {
 	require.NotNil(t, srv)
 
 	tools := listCatalog(t, srv)
-	require.Len(t, tools.Tools, 23)
+	require.Len(t, tools.Tools, 24)
 	for _, tl := range tools.Tools {
 		require.NotNil(t, tl.Annotations, "tool %s missing annotations", tl.Name)
 		require.True(t, tl.Annotations.ReadOnlyHint,
@@ -80,7 +80,7 @@ func TestNewServer_MemoryProfileRegistersOnlyEvidenceTools(t *testing.T) {
 	})
 
 	tools := listCatalog(t, srv)
-	require.Len(t, tools.Tools, 4)
+	require.Len(t, tools.Tools, 5)
 	names := make([]string, 0, len(tools.Tools))
 	for _, tool := range tools.Tools {
 		names = append(names, tool.Name)
@@ -92,7 +92,7 @@ func TestNewServer_MemoryProfileRegistersOnlyEvidenceTools(t *testing.T) {
 				"memory-profile tools must not refer to unavailable tools")
 		}
 	}
-	assert.ElementsMatch(t, []string{ToolSearchContent, ToolGetMessages, ToolGetMemoryStatus, ToolGetCompactionSummaries}, names)
+	assert.ElementsMatch(t, []string{ToolSkills, ToolSearchContent, ToolGetMessages, ToolGetMemoryStatus, ToolGetCompactionSummaries}, names)
 }
 
 func TestNewServer_Instructions(t *testing.T) {
@@ -109,7 +109,8 @@ func TestNewServer_Instructions(t *testing.T) {
 			}()
 			instructions := ct.InitializeResult().Instructions
 			if tc.profile == ProfileMemory {
-				assert.Equal(t, "Use returned web_url values when linking to recorded sessions.", instructions)
+				assert.Contains(t, instructions, "Use returned web_url values when linking to recorded sessions.")
+				assert.Contains(t, instructions, ToolSkills)
 				return
 			}
 			catalog, err := ct.ListTools(t.Context(), nil)
@@ -204,8 +205,8 @@ func TestServer_GetMemoryStatus(t *testing.T) {
 // Measured catalogs: full 96,068 bytes, memory 23,406 bytes.
 // Increases need review and matching docs/mcp.md updates.
 const (
-	fullCatalogBudget   = 97_000
-	memoryCatalogBudget = 24_000
+	fullCatalogBudget   = 98_000
+	memoryCatalogBudget = 25_000
 )
 
 func listCatalog(t *testing.T, srv *mcp.Server) *mcp.ListToolsResult {
@@ -297,7 +298,7 @@ func TestNewServer_OmitsRecallToolForUnsupportedBackend(t *testing.T) {
 	st, ct := newInMemoryPair(t, srv)
 	tools, err := ct.ListTools(t.Context(), nil)
 	require.NoError(t, err)
-	require.Len(t, tools.Tools, 20)
+	require.Len(t, tools.Tools, 21)
 	for _, tool := range tools.Tools {
 		assert.NotEqual(t, ToolQueryRecall, tool.Name)
 		assert.NotEqual(t, ToolListRecall, tool.Name)

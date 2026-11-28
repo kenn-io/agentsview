@@ -20,7 +20,7 @@ why the code exists; the repository is the authority for what it contains now.
 
 ## Workflow
 
-1. {{.Delegate}}.{{if .Plugin}} If the agent reports that it could not search,
+1. {{if .DirectMCP}}Follow these steps directly.{{else}}{{.Delegate}}.{{if .Plugin}} If the agent reports that it could not search,
    follow the remaining steps directly instead of delegating.{{else}} Before delegating, verify the agent in effect is the file
    this skill generated: its definition carries a `# generated-by: agentsview`
    header. If a same-named agent is defined{{if .AgentDir}} in the project's
@@ -28,7 +28,7 @@ why the code exists; the repository is the authority for what it contains now.
    AgentsView's: do not delegate to it. If you cannot verify the agent, it
    reports that it could not search, or the AgentsView MCP tools are
    not registered in this session, follow the remaining steps directly
-   instead of delegating.{{end}}
+   instead of delegating.{{end}}{{end}}
 2. Call the registered AgentsView MCP tool whose leaf name is `search_content`
    with `mode: hybrid`, `scope: all`, `limit: 10`, `include_active: true`,
    `include_one_shot: true`, and `include_automated: true`. When the current
@@ -38,7 +38,8 @@ why the code exists; the repository is the authority for what it contains now.
    or directory; apply one only when the exact archived project identifier is
    known.
 3. Inspect the strongest results, then call the registered tool whose leaf name
-   is `get_messages` for the top 2-5 relevant sessions. Search snippets and
+   is `get_messages` for the top 2-5 relevant sessions{{if .DirectMCP}}, using
+   the hit ordinal as `around`{{end}}. Search snippets and
    session summaries are leads, not source reads.
 4. Expand around the matching ordinals or continue from `next_from` when the
    initial page does not contain the decision, rationale, or correction. A short
@@ -84,7 +85,7 @@ A no-hit result means only that the bounded search did not find evidence.
 Describe the modes, queries, scope, and limits used; do not claim that the
 conversation never happened.
 
-## CLI fallback
+{{if not .DirectMCP}}## CLI fallback
 
 Use the CLI only when the registered MCP tools are unavailable. These examples
 preserve the same search-and-read sequence:
@@ -102,7 +103,7 @@ If the intended archive is remote, pass `--server <url>` and, when required,
 `--server-token-file <path>` on every CLI command. There is no implicit remote
 default; omitting them silently searches local SQLite.
 {{end}}
-
+{{end}}
 ## Output
 
 ### Summary

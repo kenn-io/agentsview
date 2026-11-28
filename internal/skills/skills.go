@@ -180,6 +180,7 @@ func ParseRemote(content string) Remote {
 type templateData struct {
 	Delegate            string
 	Plugin              bool
+	DirectMCP           bool
 	ServerArgs          string
 	ToolPrefix          string
 	AlternateToolPrefix string
