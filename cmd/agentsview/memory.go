@@ -395,7 +395,8 @@ func probeHostedReaderPostgreSQL(
 
 // requestLocalMemoryRefresh asks the local server to refresh. A hook never
 // starts, replaces, or waits for a server: without one already answering it
-// skips the request, since a server syncs when it starts.
+// skips the request, since a server syncs when it starts, and it reports an
+// answering server it can't talk to.
 func requestLocalMemoryRefresh(ctx context.Context, hook bool) error {
 	cfg, err := config.LoadMinimalFor(config.ScopeLocal)
 	if err != nil {
@@ -408,7 +409,8 @@ func requestLocalMemoryRefresh(ctx context.Context, hook bool) error {
 		}
 		rt := FindDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken)
 		if rt == nil {
-			return nil
+			_, err = findIncompatibleWritableDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken)
+			return err
 		}
 		tr = transportFromRuntime(rt)
 	} else {

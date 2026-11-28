@@ -180,6 +180,15 @@ func TestMemoryHookRefreshSkipsServerThatIsNotAnswering(t *testing.T) {
 	}
 }
 
+func TestMemoryHookRefreshReportsIncompatibleServer(t *testing.T) {
+	dir := runtimeTestDir(t)
+	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
+	forbidStartBackgroundServeForTransport(t, "hook must not replace a server")
+	writeLiveRuntime(t, dir, false, withRuntimeVersion("old"), withRuntimeAPIVersion(daemonAPIVersion-1))
+	err := requestLocalMemoryRefresh(t.Context(), true)
+	require.ErrorContains(t, err, "restart the daemon after upgrading AgentsView")
+}
+
 func TestMemoryPluginConflictDiagnosticPreservesStandaloneSkill(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
