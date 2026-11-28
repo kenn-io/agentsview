@@ -96,6 +96,54 @@ func TestWorkerDrainSkipsPermanentlyRejectedGeneration(t *testing.T) {
 	assert.Equal(t, 1, status.PermanentFailures)
 }
 
+func TestWorkerPiUnsafeChangedSourceDoesNotBlockSiblings(t *testing.T) {
+	root := t.TempDir()
+	unsafe := filepath.Join(root, "unsafe.jsonl")
+	first := filepath.Join(root, "first.jsonl")
+	last := filepath.Join(root, "last.jsonl")
+	for _, path := range []string{unsafe, first, last} {
+		require.NoError(t, os.WriteFile(path, []byte("{}\n"), 0o600))
+	}
+	base := t.TempDir()
+	store, err := rawcheckpoint.OpenWithOptions(t.Context(), filepath.Join(base, "checkpoint.db"),
+		rawcheckpoint.Options{SpoolDir: filepath.Join(base, "spool"), MaxOutboxBytes: 1 << 20})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	require.NoError(t, store.SetDevice(t.Context(), "device-a"))
+	provider, ok := parser.NewProvider(parser.AgentPi, parser.ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	capturer := rawcapture.New(store)
+	auditor := NewAuditor(store, capturer, 16)
+	queued := NewWorker([]parser.Provider{provider}, capturer, auditor, nil)
+	require.NoError(t, queued.HandleBatch(t.Context(), syncpkg.WatchBatch{Paths: []string{unsafe}}))
+	configured, err := store.ResolveConfiguredRoot(t.Context(), parser.AgentPi, root)
+	require.NoError(t, err)
+	sources, err := parser.RawCaptureSourcesForChangedPath(t.Context(), provider, parser.ChangedPathRequest{Path: unsafe, EventKind: "change", WatchRoot: root})
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	identity := rawcheckpoint.SourceIdentity{Provider: parser.AgentPi, ConfiguredRootID: configured.ID, SourceKey: sources[0].Key}
+	before, ok, err := store.CaptureBase(t.Context(), identity)
+	require.NoError(t, err)
+	require.True(t, ok)
+	outside := filepath.Join(t.TempDir(), "outside.jsonl")
+	require.NoError(t, os.WriteFile(outside, []byte("{}\n"), 0o600))
+	require.NoError(t, os.Remove(unsafe))
+	if err := os.Symlink(outside, unsafe); err != nil {
+		t.Skipf("symlink not supported: %v", err)
+	}
+	transport := &recordingRawUploadTransport{}
+	worker := NewWorker([]parser.Provider{provider}, capturer, auditor, rawupload.New(store, transport, "device-a"))
+
+	err = worker.HandleBatch(t.Context(), syncpkg.WatchBatch{Paths: []string{first, unsafe, last}})
+
+	require.NoError(t, err)
+	assert.Equal(t, 3, transport.commits, "queued and healthy captures must drain")
+	after, ok, err := store.CaptureBase(t.Context(), identity)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, before.CaptureID, after.CaptureID, "unsafe source must not be tombstoned")
+}
+
 func (p *auditProvider) SourcesForChangedPath(
 	_ context.Context,
 	req parser.ChangedPathRequest,

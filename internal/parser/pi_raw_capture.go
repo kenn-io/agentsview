@@ -134,7 +134,23 @@ func (p *piProvider) DiscoverRawCaptureSourcesEach(ctx context.Context, yield fu
 
 func (p *piProvider) RawCaptureSourcesForChangedPath(ctx context.Context, req ChangedPathRequest) ([]SourceRef, error) {
 	// Raw custody includes invalid physical bytes; normalized discovery still filters headers.
-	return p.sources.SourcesForChangedPath(ctx, req)
+	sources, err := p.sources.SourcesForChangedPath(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	confined := sources[:0]
+	for _, source := range sources {
+		src, ok := source.Opaque.(JSONLSource)
+		if !ok {
+			continue
+		}
+		root, rootErr := filepath.EvalSymlinks(src.Root)
+		resolved, pathErr := filepath.EvalSymlinks(src.Path)
+		if rootErr == nil && pathErr == nil && pathUnderRoot(root, resolved) {
+			confined = append(confined, source)
+		}
+	}
+	return confined, nil
 }
 
 // sameCaseInsensitivePathAlias reports whether two differently cased paths
