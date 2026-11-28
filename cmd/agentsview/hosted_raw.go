@@ -15,7 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-const hostedLocalHistoryWarning = "warning: hosted local history is read-only and may be out of date; choose your configured server for current results"
+const hostedLocalHistoryWarning = "warning: hosted local history is read-only and may be out of date. Choose your configured server for current results"
 
 // warnHostedLocalHistory tells a local read that hosted mode froze the archive.
 func warnHostedLocalHistory(w io.Writer, cfg config.Config) {
@@ -76,7 +76,7 @@ func hostedCoverageWarning(cfg config.Config) string {
 	if len(providers) == 0 {
 		return ""
 	}
-	return "WARNING: hosted raw capture cannot cover all configured sources for: " + strings.Join(providers, ", ") + "; these inputs stop deriving locally and need separate collection. Check agentsview source raw status or agentsview doctor for coverage."
+	return "WARNING: hosted raw capture cannot cover all configured sources for " + strings.Join(providers, ", ") + ". These inputs stop deriving locally and need separate collection. Check agentsview source raw status or agentsview doctor for coverage."
 }
 
 func openServeDBWith(ctx context.Context, cfg config.Config, openArchive func(context.Context, config.Config) (*db.DB, error)) (*db.DB, *writeOwnerLock, error) {
@@ -93,7 +93,7 @@ func requireNoPendingCompaction(path string) error {
 		return fmt.Errorf("checking archive compaction recovery: %w", err)
 	}
 	if pending {
-		return errors.New("interrupted archive compaction requires recovery; disable raw_sync.hosted and AGENTSVIEW_RAW_SYNC_HOSTED, then restart local ingestion before retrying hosted mode")
+		return errors.New("interrupted archive compaction requires recovery. Disable raw_sync.hosted and AGENTSVIEW_RAW_SYNC_HOSTED, then restart local ingestion before retrying hosted mode")
 	}
 	return nil
 }

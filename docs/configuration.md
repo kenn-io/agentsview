@@ -2927,6 +2927,8 @@ and search modes.
 
 ## Hosted raw capture mode
 
-After verifying raw uploads and hosted server reads, set `hosted = true` in `[raw_sync]` to stop local derivation. `AGENTSVIEW_RAW_SYNC_HOSTED` overrides the setting.
+After verifying raw uploads and hosted server reads, set `hosted = true` in
+`[raw_sync]` to stop local derivation. The `AGENTSVIEW_RAW_SYNC_HOSTED` variable
+overrides the setting.
 See [Hosted raw sync](hosted-raw-sync.md) for the read-only behavior, blocked
 commands, and recovery steps.

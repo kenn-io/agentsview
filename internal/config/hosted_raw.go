@@ -15,7 +15,7 @@ type RawSyncConfig struct {
 }
 
 // ErrHostedRawMode identifies local work refused by the hosted raw setting.
-var ErrHostedRawMode = errors.New("local archive writes and derivation are disabled by [raw_sync] hosted; use source raw watch or source raw backfill; disable hosted mode to resume local writes")
+var ErrHostedRawMode = errors.New("local archive writes and derivation are disabled by [raw_sync] hosted. Use source raw watch or source raw backfill to keep uploading. Disable hosted mode to resume local writes")
 
 // ErrRawSyncHostedEnv reports an AGENTSVIEW_RAW_SYNC_HOSTED value that is not
 // a boolean.
@@ -45,7 +45,7 @@ func rejectUnknownRawSyncKeys(meta toml.MetaData) error {
 	for _, key := range meta.Undecoded() {
 		if key[0] == "raw_sync" {
 			return fmt.Errorf(
-				"%s: unknown config key; hosted raw mode is not enabled by it",
+				"%s is an unknown config key. Use raw_sync.hosted",
 				key.String())
 		}
 	}
