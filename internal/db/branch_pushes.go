@@ -71,6 +71,47 @@ func refreshSessionBranchPushesTx(tx transactionQueries, id string, calls []comm
 	return nil
 }
 
+// restoreBranchPushLinksTx keeps a resolved lookup from the attached old
+// archive for each push evidence key (session, repo, branch, call time) that
+// the reparsed archive also holds, then refreshes the affected sessions.
+func restoreBranchPushLinksTx(ctx context.Context, tx *sql.Tx) error {
+	if !oldDBHasColumn(ctx, tx, "branch_pushes", "pr_links") {
+		return nil
+	}
+	rows, err := tx.QueryContext(ctx, `UPDATE main.branch_pushes SET pr_links=o.pr_links
+FROM old_db.branch_pushes o
+LEFT JOIN _codex_page_metadata mapped ON mapped.source_id=o.session_id
+  AND NOT EXISTS (SELECT 1 FROM main.sessions WHERE id=o.session_id)
+WHERE main.branch_pushes.session_id=COALESCE(mapped.target_id,o.session_id)
+  AND main.branch_pushes.repo=o.repo AND main.branch_pushes.branch=o.branch
+  AND main.branch_pushes.call_at=o.call_at AND main.branch_pushes.pr_links IS NULL
+  AND o.pr_links IS NOT NULL RETURNING session_id`)
+	if err != nil {
+		return fmt.Errorf("restoring push links: %w", err)
+	}
+	defer rows.Close()
+	ids := make(map[string]struct{})
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		ids[id] = struct{}{}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for id := range ids {
+		if err := refreshSessionPromptPRLinksTx(ctx, contextTransaction{ctx: ctx, tx: tx}, id); err != nil {
+			return fmt.Errorf("refreshing restored push links: %w", err)
+		}
+	}
+	return nil
+}
+
 func shellOutputPayload(text string) string {
 	if strings.HasPrefix(text, "Chunk ID:") || strings.HasPrefix(text, "Process running with session ID ") || strings.HasPrefix(text, "Process exited with code ") {
 		if _, payload, ok := strings.Cut(text, "Final output:\n"); ok {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -118,6 +119,35 @@ func TestBranchPushRebuildKeepsOnlyMatchingEvidence(t *testing.T) {
 			assert.Equal(t, links, DecodePRLinks(encoded))
 		})
 	}
+}
+
+func TestBranchPushRebuildKeepsMappedCodexEvidence(t *testing.T) {
+	const oldID = "codex:33333333-3333-4333-8333-333333333333"
+	const newID = "codex:11111111-1111-4111-8111-111111111111_22222222-2222-4222-8222-222222222222"
+	path := filepath.Join(t.TempDir(), "rollout.jsonl")
+	output := "To https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678"
+	source := testDB(t)
+	insertSession(t, source, oldID, "project-a", func(s *Session) { s.Agent, s.FilePath = "codex", &path })
+	insertMessages(t, source, commitMessages(oldID, `{"command":"git push --porcelain"}`, output)...)
+	require.NoError(t, source.ResolveBranchPushes(t.Context(), func(context.Context, string, string, []time.Time) ([]gitlog.HeadBranchPR, error) {
+		return []gitlog.HeadBranchPR{{URL: "https://github.com/example/project/pull/42", Repository: "example/project", Number: 42, CreatedAt: "2023-01-01T00:00:00Z"}}, nil
+	}))
+	_, err := source.getWriter().ExecContext(t.Context(), `INSERT INTO starred_sessions(session_id) VALUES(?)`, oldID)
+	require.NoError(t, err)
+	_, err = source.getWriter().ExecContext(t.Context(), `PRAGMA user_version=136`)
+	require.NoError(t, err)
+
+	rebuilt := testDB(t)
+	insertSession(t, rebuilt, newID, "project-a", func(s *Session) { s.Agent, s.FilePath = "codex", &path })
+	insertMessages(t, rebuilt, commitMessages(newID, `{"command":"git push --porcelain"}`, output)...)
+	require.NoError(t, rebuilt.CopySessionMetadataFrom(t.Context(), source.Path()))
+	var stars int
+	require.NoError(t, rebuilt.getReader().QueryRowContext(t.Context(), `SELECT count(*) FROM starred_sessions WHERE session_id=?`, newID).Scan(&stars))
+	require.Equal(t, 1, stars, "the existing metadata mapping should recognize the session")
+	links, err := rebuilt.SessionBranchPushPRLinks(t.Context(), newID)
+	require.NoError(t, err)
+	require.Len(t, links, 1)
+	assert.Equal(t, 42, links[0].Number)
 }
 
 func TestBranchPushUpgrade(t *testing.T) {

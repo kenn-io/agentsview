@@ -2211,6 +2211,13 @@ func (d *DB) CopySessionMetadataFrom(
 		}
 	}
 
+	if err := d.finishMetadataCopy(ctx, tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (d *DB) finishMetadataCopy(ctx context.Context, tx *sql.Tx) error {
 	if d.usageOnlyStorage() {
 		// Pin notes are free text, which a usage archive does not store.
 		if _, err := tx.ExecContext(ctx,
@@ -2219,7 +2226,7 @@ func (d *DB) CopySessionMetadataFrom(
 			return fmt.Errorf("clearing copied pin notes: %w", err)
 		}
 	}
-	return tx.Commit()
+	return restoreBranchPushLinksTx(ctx, tx)
 }
 
 // oldDBHasTable checks if a table exists in old_db.
