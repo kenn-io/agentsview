@@ -315,7 +315,6 @@ func TestMemorySessionStartCaptureHasOwnDeadline(t *testing.T) {
 		original := runMemorySessionStart
 		t.Cleanup(func() { runMemorySessionStart = original })
 		database := stubLaunchArchive(t)
-		stubLocalServerRunning(t, true)
 		runMemorySessionStart = func(ctx context.Context, _ memorySessionStartRequest) error {
 			_, err := database.GetSessionExternalParent(ctx, childSessionID)
 			require.ErrorIs(t, err, sql.ErrNoRows)

@@ -43,7 +43,7 @@ type launchProcess struct {
 var (
 	lookupLaunchProcess    = lookupGopsutilProcess
 	resolveLaunchAnnotator = func(ctx context.Context, cmd *cobra.Command) (service.SessionAnnotator, func(), error) {
-		return resolveSessionAnnotatorContext(ctx, cmd, true)
+		return resolveSessionAnnotatorContext(ctx, cmd, false)
 	}
 )
 

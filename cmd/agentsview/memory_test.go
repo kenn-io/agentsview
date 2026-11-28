@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -20,6 +19,7 @@ import (
 	"go.kenn.io/kit/agenthook"
 	"go.kenn.io/kit/daemon"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/skills"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -96,7 +96,6 @@ func TestMemorySessionStartHookReportsFailureWithoutBlocking(t *testing.T) {
 		return errors.New("remote unavailable")
 	}
 	stubLaunchProcesses(t)
-	stubLocalServerRunning(t, true)
 
 	cmd := newRootCommand()
 	var stderr bytes.Buffer
@@ -106,24 +105,10 @@ func TestMemorySessionStartHookReportsFailureWithoutBlocking(t *testing.T) {
 	assert.Contains(t, stderr.String(), "remote unavailable")
 }
 
-func stubLocalServerRunning(t *testing.T, running bool) {
-	t.Helper()
-	original := memoryLocalServerRunning
-	t.Cleanup(func() { memoryLocalServerRunning = original })
-	memoryLocalServerRunning = func(context.Context) (bool, error) { return running, nil }
-}
-
 func TestMemorySessionStartHookSkipsWithoutLocalServer(t *testing.T) {
 	t.Setenv("AGENTSVIEW_DATA_DIR", t.TempDir())
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "")
 	forbidStartBackgroundServeForTransport(t, "hook must not start a server")
-	original := runMemorySessionStart
-	t.Cleanup(func() { runMemorySessionStart = original })
-	runMemorySessionStart = func(context.Context, memorySessionStartRequest) error {
-		require.Fail(t, "hook without a local server must not request a refresh")
-		return nil
-	}
-	database := stubLaunchArchive(t)
 	stubLaunchProcesses(t, fakeProcess{name: "sh"},
 		fakeProcess{name: "claude", env: []string{"CLAUDE_CODE_SESSION_ID=" + claudeLauncherID}},
 		fakeProcess{name: "claude"})
@@ -135,24 +120,37 @@ func TestMemorySessionStartHookSkipsWithoutLocalServer(t *testing.T) {
 	cmd.SetArgs([]string{"memory", "session-start", "--hook"})
 	require.NoError(t, cmd.Execute())
 	assert.Empty(t, stderr.String())
-	_, err := database.GetSessionExternalParent(t.Context(), childSessionID)
-	require.ErrorIs(t, err, sql.ErrNoRows)
+
+	cfg, err := config.LoadMinimalFor(config.ScopeLocal)
+	require.NoError(t, err)
+	database, err := openReadOnlyDB(t.Context(), cfg)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = database.Close() })
+	link, err := database.GetSessionExternalParent(t.Context(), childSessionID)
+	require.NoError(t, err)
+	assert.Equal(t, claudeLauncherID, link.ParentSessionID)
 }
 
-func TestLocalServerRunningFindsLiveServer(t *testing.T) {
+func TestMemoryHookRefreshUsesRunningServer(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
-	running, err := localServerRunning(t.Context())
-	require.NoError(t, err)
-	assert.False(t, running)
-
-	server := httptest.NewServer(daemon.NewPingHandler(daemon.PingHandlerOptions{Service: daemonService, Version: version}))
+	forbidStartBackgroundServeForTransport(t, "hook must not start a server")
+	var refreshed atomic.Bool
+	ping := daemon.NewPingHandler(daemon.PingHandlerOptions{Service: daemonService, Version: version})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/memory/refresh" {
+			refreshed.Store(true)
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		ping.ServeHTTP(w, r)
+	}))
 	t.Cleanup(server.Close)
 	host, port := splitTestServerURL(t, server.URL)
 	writeDaemonRuntimeForTest(t, dir, host, port, version, false)
-	running, err = localServerRunning(t.Context())
-	require.NoError(t, err)
-	assert.True(t, running)
+
+	require.NoError(t, requestLocalMemoryRefresh(t.Context(), true))
+	assert.True(t, refreshed.Load())
 }
 
 func TestMemoryPluginConflictDiagnosticPreservesStandaloneSkill(t *testing.T) {
@@ -244,7 +242,6 @@ func TestMemorySessionStartDisableSwitchSkipsRequest(t *testing.T) {
 
 	database := stubLaunchArchive(t)
 	stubLaunchProcesses(t, fakeProcess{name: "sh"}, fakeProcess{name: "claude", env: []string{"CLAUDE_CODE_SESSION_ID=" + claudeLauncherID}}, fakeProcess{name: "claude"})
-	stubLocalServerRunning(t, true)
 	cmd := newRootCommand()
 	cmd.SetIn(strings.NewReader(sessionStartPayload("startup")))
 	cmd.SetArgs([]string{"memory", "session-start", "--hook"})
@@ -331,7 +328,7 @@ func TestRunMemorySessionStartUsesRoleOwner(t *testing.T) {
 	})
 
 	var calls []string
-	requestMemoryLocalRefresh = func(context.Context) error {
+	requestMemoryLocalRefresh = func(context.Context, bool) error {
 		calls = append(calls, "local")
 		return nil
 	}

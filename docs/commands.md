@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-11-17
+last_edited: 2026-11-28
 title: CLI Reference
 description: All AgentsView commands, flags, and environment variables
 ---
@@ -2589,7 +2589,9 @@ agentsview memory session-start --hook [--plugin-root <path>]
 ```
 
 The default `local` mode makes sure the writable local daemon is available,
-then asks it to run a coalesced background reconciliation.
+then asks it to run a coalesced background reconciliation. With `--hook`, it
+skips the request when no server is running, since a server syncs when it
+starts, and still records the launcher link.
 `hosted-contributor` notifies the already running PostgreSQL push watcher for
 the selected target without starting another writer; that owner keeps its
 existing debounce, credentials, embedding work, and push cadence.
