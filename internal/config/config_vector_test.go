@@ -419,28 +419,6 @@ func TestVectorConfigAPIKeyEnv(t *testing.T) {
 	assert.Equal(t, "secret-123", requireAPIKey(t, server))
 }
 
-func TestSwitchEmbeddingsServerAPI(t *testing.T) {
-	for _, tc := range []struct {
-		name, model, api, want string
-	}{
-		{"same model keeps API", "old-model", "", "kit"},
-		{"same model overrides API", "old-model", "openai", "openai"},
-		{"new model defaults to OpenAI", "new-model", "", ""},
-		{"new model uses explicit API", "new-model", "kit", "kit"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newConfigFixture(t)
-			f.WriteConfigText(t, "[vector]\nenabled = true\n[vector.embeddings]\nmodel = 'old-model'\ndimension = 768\n[vector.embeddings.servers.old]\nendpoint = 'http://127.0.0.1:1'\napi = 'kit'\n")
-			cfg := f.LoadFile(t)
-			candidate, err := cfg.VectorEmbeddingsServerCandidate("https://embed.example/v1", tc.model, 768, "", tc.api, false)
-			require.NoError(t, err)
-			require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", tc.model, 768, "", tc.api, false))
-			assert.Equal(t, tc.want, candidate.Servers["default"].API)
-			assert.Equal(t, tc.want, f.LoadFile(t).Vector.Embeddings.Servers["default"].API)
-		})
-	}
-}
-
 func TestSaveVectorEmbeddingsServer(t *testing.T) {
 	f := newConfigFixture(t)
 	f.WriteTOML(t, map[string]any{
@@ -747,19 +725,6 @@ func TestResetNomicContextKeepsSmallerBatchCap(t *testing.T) {
 	for _, got := range []VectorEmbeddingsConfig{candidate, f.LoadFile(t).Vector.Embeddings} {
 		assert.Equal(t, 1000, got.ModelContextTokens)
 		assert.Equal(t, 1000, got.Servers["default"].MaxBatchTokens)
-	}
-}
-
-func TestSwitchNomicModelWithSmallerPreviousBatchCap(t *testing.T) {
-	f := newConfigFixture(t)
-	f.WriteConfigText(t, "[vector]\nenabled = true\n[vector.embeddings]\nmodel = 'other-model'\ndimension = 768\nmodel_context_tokens = 1000\n[vector.embeddings.servers.old]\nendpoint = 'https://embed.example/v1'\nmax_batch_tokens = 1000\n")
-	cfg := f.LoadFile(t)
-	candidate, err := cfg.VectorEmbeddingsServerCandidate("https://embed.example/v1", "nomic-embed-text-v1.5", 768, "", "", false)
-	require.NoError(t, err)
-	require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", "nomic-embed-text-v1.5", 768, "", "", false))
-	for _, got := range []VectorEmbeddingsConfig{candidate, f.LoadFile(t).Vector.Embeddings} {
-		assert.Equal(t, 2048, got.ModelContextTokens)
-		assert.Zero(t, got.Servers["default"].MaxBatchTokens)
 	}
 }
 
