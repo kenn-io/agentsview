@@ -1053,9 +1053,9 @@ custom, or fallback pricing as applicable.
 
 Raw capture does not cover every provider or S3 root. Check `agentsview source
 raw status` for enabled providers with coverage gaps.
-Those inputs stop deriving locally and need separate collection. Supported
-filesystem roots continue to be captured even when another root uses S3. The
-existing opt-in Codex Cloud fetch and live mirror acquisition continue unless
+Those inputs, configured archive attachments, and remote host sync stop deriving
+locally and need separate collection. Supported filesystem roots continue to be
+captured even when another root uses S3. The existing opt-in Codex Cloud fetch and live mirror acquisition continue unless
 `--no-sync` or archive-only mode disables them.
 
 Local parsing, classification, embedding, extraction, replica pushes, and

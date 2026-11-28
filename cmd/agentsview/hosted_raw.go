@@ -60,11 +60,21 @@ func nonemptyRawSyncRoots(roots []string) []string {
 }
 
 func hostedCoverageWarning(cfg config.Config) string {
-	providers := unsupportedRawSyncProviders(cfg)
-	if len(providers) == 0 {
-		return ""
+	var warnings []string
+	if providers := unsupportedRawSyncProviders(cfg); len(providers) > 0 {
+		warnings = append(warnings, "WARNING: hosted raw capture cannot cover all configured sources for "+strings.Join(providers, ", ")+". These inputs stop deriving locally and need separate collection. Check agentsview source raw status for coverage.")
 	}
-	return "WARNING: hosted raw capture cannot cover all configured sources for " + strings.Join(providers, ", ") + ". These inputs stop deriving locally and need separate collection. Check agentsview source raw status for coverage."
+	var sources []string
+	if len(cfg.ArchiveSources) > 0 {
+		sources = append(sources, "archive attachments")
+	}
+	if len(cfg.RemoteHosts) > 0 {
+		sources = append(sources, "remote host sync")
+	}
+	if len(sources) > 0 {
+		warnings = append(warnings, "WARNING: "+strings.Join(sources, " and ")+" stop deriving locally and need separate collection.")
+	}
+	return strings.Join(warnings, "\n")
 }
 
 func openServeDBWith(ctx context.Context, cfg config.Config, openArchive func(context.Context, config.Config) (*db.DB, error)) (*db.DB, *writeOwnerLock, error) {

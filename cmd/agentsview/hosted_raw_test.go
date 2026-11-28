@@ -276,6 +276,8 @@ func TestHostedServeCoverageWarningReachesStderrWithDebugLog(t *testing.T) {
 	cfg.Host, cfg.Port = "127.0.0.1", 0
 	cfg.RawSync.Hosted = true
 	cfg.AgentDirs[parser.AgentCodex] = []string{"s3://private-bucket/sessions"}
+	cfg.ArchiveSources = []config.ArchiveSource{{Name: "private-archive", Directory: "/private-archive-path"}}
+	cfg.RemoteHosts = []config.RemoteHost{{Host: "private-host"}}
 	output := captureStderr(t, func() {
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan error, 1)
@@ -288,9 +290,17 @@ func TestHostedServeCoverageWarningReachesStderrWithDebugLog(t *testing.T) {
 	assert.Contains(t, output, "codex")
 	assert.Contains(t, output, "source raw status")
 	assert.NotContains(t, output, "private-bucket")
+	assert.Contains(t, output, "archive attachments")
+	assert.Contains(t, output, "remote host sync")
+	assert.NotContains(t, output, "private-archive")
+	assert.NotContains(t, output, "private-host")
 	debug, err := os.ReadFile(filepath.Join(dir, "debug.log"))
 	require.NoError(t, err)
 	assert.Contains(t, string(debug), "WARNING: hosted raw capture")
+	assert.Contains(t, string(debug), "archive attachments")
+	assert.Contains(t, string(debug), "remote host sync")
+	assert.NotContains(t, string(debug), "private-archive")
+	assert.NotContains(t, string(debug), "private-host")
 }
 
 func TestHostedCompactDryRunRemainsAvailable(t *testing.T) {

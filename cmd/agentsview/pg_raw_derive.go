@@ -176,7 +176,10 @@ func prepareHostedPGServe(ctx context.Context, app config.Config, pg config.PGCo
 			return fail(err)
 		}
 	}
-	if err = wireReplicaVectorSearch(ctx, app, pgReplica{}, store, "hosted pg serve"); err != nil {
+	// This server owns hosted query encoding; workstation reads remain blocked.
+	vectorCfg := app
+	vectorCfg.RawSync.Hosted = false
+	if err = wireReplicaVectorSearch(ctx, vectorCfg, pgReplica{}, store, "hosted pg serve"); err != nil {
 		return fail(err)
 	}
 	if pg.RawDerivation {
