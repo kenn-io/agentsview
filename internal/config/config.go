@@ -4367,7 +4367,7 @@ func (c *Config) vectorEmbeddingsServerCandidate(
 			for _, key := range []string{"query_prefix", "document_prefix", "input_suffix", "max_input_chars"} {
 				delete(embeddings, key)
 			}
-			if _, ok := server["max_batch_tokens"]; !ok || hasNomicDefaults(model) {
+			if cap, ok := server["max_batch_tokens"].(int64); !ok || (hasNomicDefaults(model) && (cap == 0 || cap >= nomicModelContextTokens)) {
 				delete(embeddings, "model_context_tokens")
 			}
 		}
