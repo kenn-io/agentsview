@@ -153,6 +153,33 @@ func TestMemoryHookRefreshUsesRunningServer(t *testing.T) {
 	assert.True(t, refreshed.Load())
 }
 
+func TestMemoryHookRefreshSkipsServerThatIsNotAnswering(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T, dir string)
+	}{
+		{"starting", func(t *testing.T, dir string) {
+			MarkDaemonStarting(t.Context(), dir)
+			t.Cleanup(func() { UnmarkDaemonStarting(dir) })
+		}},
+		{"unreachable", func(t *testing.T, dir string) {
+			writeUnreachableDaemonRuntime(t, dir, false)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("AGENTSVIEW_DATA_DIR", dir)
+			forbidStartBackgroundServeForTransport(t, "hook must not start a server")
+			tc.setup(t, dir)
+			ctx, cancel := context.WithTimeout(t.Context(), memorySessionStartTimeout)
+			defer cancel()
+			started := time.Now()
+			require.NoError(t, requestLocalMemoryRefresh(ctx, true))
+			assert.Less(t, time.Since(started), memorySessionStartTimeout/2)
+		})
+	}
+}
+
 func TestMemoryPluginConflictDiagnosticPreservesStandaloneSkill(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

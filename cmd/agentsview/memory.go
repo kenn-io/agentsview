@@ -394,8 +394,8 @@ func probeHostedReaderPostgreSQL(
 }
 
 // requestLocalMemoryRefresh asks the local server to refresh. A hook never
-// starts or replaces a server: with none running it skips the request, since
-// a server syncs when it starts.
+// starts, replaces, or waits for a server: without one already answering it
+// skips the request, since a server syncs when it starts.
 func requestLocalMemoryRefresh(ctx context.Context, hook bool) error {
 	cfg, err := config.LoadMinimalFor(config.ScopeLocal)
 	if err != nil {
@@ -403,17 +403,21 @@ func requestLocalMemoryRefresh(ctx context.Context, hook bool) error {
 	}
 	var tr transport
 	if hook {
-		tr, err = detectClientTransportContext(ctx, &cfg, memorySessionStartTimeout)
+		if err := cfg.ApplyDeploymentAuth(); err != nil {
+			return fmt.Errorf("memory session-start: loading daemon auth: %w", err)
+		}
+		rt := FindDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken)
+		if rt == nil {
+			return nil
+		}
+		tr = transportFromRuntime(rt)
 	} else {
 		tr, err = ensureTransportContext(
 			ctx, &cfg, transportIntentArchiveWrite, memorySessionStartTimeout,
 		)
-	}
-	if err != nil {
-		return fmt.Errorf("memory session-start: local daemon: %w", err)
-	}
-	if hook && tr.Mode == transportDirect && !tr.DirectReadOnly {
-		return nil
+		if err != nil {
+			return fmt.Errorf("memory session-start: local daemon: %w", err)
+		}
 	}
 	if tr.Mode != transportHTTP || tr.ReadOnly {
 		return errors.New(
