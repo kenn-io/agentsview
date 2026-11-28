@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"slices"
 	"sort"
@@ -16,17 +15,6 @@ import (
 )
 
 const hostedLocalHistoryWarning = "warning: hosted local history is read-only and may be out of date. Choose your configured server for current results"
-
-// warnHostedLocalHistory tells a local read that hosted mode froze the archive.
-func warnHostedLocalHistory(w io.Writer, cfg config.Config) {
-	if cfg.HostedRawMode() {
-		fmt.Fprintln(w, hostedLocalHistoryWarning)
-	}
-}
-
-func supportsRawCapture(factory parser.ProviderFactory) bool {
-	return factory.Capabilities().RawCapture.Support == parser.CapabilitySupported
-}
 
 func unsupportedRawSyncProviders(cfg config.Config) []string {
 	var providers []string
@@ -50,7 +38,7 @@ func rawSyncProviderHasGap(cfg config.Config, factory parser.ProviderFactory) bo
 		return false
 	case len(filesystem) < len(roots):
 		return true
-	case supportsRawCapture(factory):
+	case factory.Capabilities().RawCapture.Support == parser.CapabilitySupported:
 		return false
 	}
 	return cfg.IsUserConfigured(factory.Definition().Type) || slices.ContainsFunc(filesystem, rawSyncRootExists)

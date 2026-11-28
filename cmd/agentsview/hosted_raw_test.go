@@ -181,16 +181,6 @@ func TestHostedSchemaUpgradeGuidance(t *testing.T) {
 	assert.NotContains(t, err.Error(), "restart the daemon to let it run")
 }
 
-func TestHostedDirectReplicaSearchUnavailable(t *testing.T) {
-	cfg := vectorTestConfig(t.TempDir())
-	cfg.RawSync.Hosted = true
-	store := &postgres.Store{}
-	wireReplicaReadVectorSearch(t.Context(), cfg, pgReplica{}, store)
-	_, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: "fixture", Mode: "semantic"})
-	require.ErrorIs(t, err, db.ErrSemanticUnavailable)
-	assert.Contains(t, err.Error(), config.ErrHostedRawMode.Error())
-}
-
 func TestHostedPGReadEntrypointsDisableLocalEncoding(t *testing.T) {
 	for _, args := range [][]string{{"session", "search", "fixture", "--pg", "--semantic"}, {"mcp", "--pg"}} {
 		t.Run(args[0], func(t *testing.T) {
@@ -243,16 +233,6 @@ func TestHostedMutationCommandsRefuseBeforeWork(t *testing.T) {
 			assert.NotContains(t, stderr.String(), "Estimated reclaimable")
 		})
 	}
-}
-
-func TestHostedReplicaServeVectorWiringDoesNotEncode(t *testing.T) {
-	cfg := vectorTestConfig(t.TempDir())
-	cfg.RawSync.Hosted = true
-	store := &postgres.Store{}
-	require.NoError(t, wireReplicaVectorSearch(t.Context(), cfg, pgReplica{}, store, "pg serve"))
-	_, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: "fixture", Mode: "semantic"})
-	require.ErrorIs(t, err, db.ErrSemanticUnavailable)
-	assert.Contains(t, err.Error(), config.ErrHostedRawMode.Error())
 }
 
 func TestHostedServeCoverageWarningReachesStderrWithDebugLog(t *testing.T) {

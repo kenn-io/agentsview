@@ -383,7 +383,7 @@ func rawSyncProvidersAndRoots(
 	rootIndex := make(map[string]int)
 	var roots []syncpkg.WatchRoot
 	for _, factory := range cfg.LocalProviderFactories() {
-		if !supportsRawCapture(factory) {
+		if factory.Capabilities().RawCapture.Support != parser.CapabilitySupported {
 			continue
 		}
 		def := factory.Definition()
@@ -495,10 +495,6 @@ func runRawSyncStatus(ctx context.Context, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return runRawSyncStatusWith(ctx, out, cfg)
-}
-
-func runRawSyncStatusWith(ctx context.Context, out io.Writer, cfg config.Config) error {
 	report := struct {
 		rawcheckpoint.ClientStatus
 		UnsupportedEnabledProviders []string `json:"unsupported_enabled_providers,omitempty"`

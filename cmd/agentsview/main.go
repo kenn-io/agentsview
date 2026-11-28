@@ -1999,9 +1999,6 @@ func openReadOnlyDB(ctx context.Context, cfg config.Config) (*db.DB, error) {
 		return nil, schemaUpgradeHint(err)
 	}
 	database.SetArchiveContent(cfg.ArchiveContent)
-	if cfg.HostedRawMode() && database.NeedsResync() {
-		log.Print("[raw_sync] hosted: serving stored archive without local resync")
-	}
 	if database.NeedsResync() && !cfg.HostedRawMode() {
 		database.Close()
 		return nil, appendDaemonRestartUpgradeHint(

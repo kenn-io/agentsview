@@ -13,7 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-func isolateHostedRound3(t *testing.T) string {
+func isolateHostedCLITest(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -30,7 +30,7 @@ func isolateHostedRound3(t *testing.T) string {
 }
 
 func TestHostedCoverageOnlyReportsPresentOrExplicitSources(t *testing.T) {
-	dir := isolateHostedRound3(t)
+	dir := isolateHostedCLITest(t)
 	require.NoError(t, os.MkdirAll(filepath.Join(os.Getenv("HOME"), ".claude", "projects"), 0700))
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
@@ -57,7 +57,7 @@ func TestHostedCaptureRunHonorsConfigPrecedenceBeforeProducer(t *testing.T) {
 		{"toml", "true", "", true}, {"env enables", "false", "true", true}, {"env disables", "true", "false", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := isolateHostedRound3(t)
+			dir := isolateHostedCLITest(t)
 			require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[raw_sync]\nhosted = "+tc.file+"\n"), 0600))
 			t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", tc.env)
 			captureDir := filepath.Join(dir, "capture")
@@ -76,7 +76,7 @@ func TestHostedCaptureRunHonorsConfigPrecedenceBeforeProducer(t *testing.T) {
 }
 
 func TestHostedSessionListWarnsForLocalArchive(t *testing.T) {
-	dir := isolateHostedRound3(t)
+	dir := isolateHostedCLITest(t)
 	seedSessionArchiveRows(t, dir, sessionSeed{id: "fixture-a", project: "fixture"}, sessionSeed{id: "fixture-b", project: "fixture"})
 	url := registerSQLiteDaemonRuntime(t, dir)
 	t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "true")
@@ -104,7 +104,7 @@ func TestHostedSessionListWarnsForLocalArchive(t *testing.T) {
 }
 
 func TestHostedCaptureReportRefusesRecoveryButReplaysSealed(t *testing.T) {
-	dir := isolateHostedRound3(t)
+	dir := isolateHostedCLITest(t)
 	root := t.TempDir()
 	captureDir := filepath.Join(dir, "capture")
 	run := newCaptureRunCommand()

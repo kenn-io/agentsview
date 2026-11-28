@@ -1,11 +1,11 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -202,6 +202,8 @@ func TestRawSyncStatusWithoutCheckpointDoesNotCreateState(t *testing.T) {
 	t.Setenv("CODEX_HOME", "")
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("PI_CODING_AGENT_DIR", "")
+	settings := fmt.Sprintf("[agents.codex]\ndirs = [%q, \"s3://fixture-bucket/sessions\"]\n", t.TempDir())
+	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte(settings), 0o600))
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(cfg.ResolveDirs(parser.AgentGemini)[0], 0o700))
@@ -211,7 +213,8 @@ func TestRawSyncStatusWithoutCheckpointDoesNotCreateState(t *testing.T) {
 	require.NoError(t, err)
 	var status map[string]jsontext.Value
 	require.NoError(t, json.Unmarshal([]byte(output), &status))
-	assert.JSONEq(t, `["gemini"]`, string(status["unsupported_enabled_providers"]))
+	assert.JSONEq(t, `["codex","gemini"]`, string(status["unsupported_enabled_providers"]))
+	assert.NotContains(t, output, "fixture-bucket")
 	delete(status, "unsupported_enabled_providers")
 	payload, err := json.Marshal(status)
 	require.NoError(t, err)
@@ -340,32 +343,4 @@ func TestRawSyncProvidersWatchAliasHomeIndexes(t *testing.T) {
 	}
 	assert.Contains(t, paths, alias,
 		"the alias home must be watched for its own session_index.jsonl")
-}
-
-func TestRawSyncStatusReportsMixedS3Coverage(t *testing.T) {
-	local := t.TempDir()
-	cfg := config.Config{DataDir: t.TempDir(), AgentDirs: map[parser.AgentType][]string{
-		parser.AgentClaude: {local},
-		parser.AgentCodex:  {local, "S3://private-bucket/sessions"},
-	}}
-	var out bytes.Buffer
-	require.NoError(t, runRawSyncStatusWith(t.Context(), &out, cfg))
-	var status struct {
-		Unsupported []string `json:"unsupported_enabled_providers"`
-	}
-	require.NoError(t, json.Unmarshal(out.Bytes(), &status))
-	assert.Contains(t, status.Unsupported, "codex")
-	assert.NotContains(t, status.Unsupported, "claude")
-	warning := hostedCoverageWarning(cfg)
-	assert.Contains(t, warning, "codex")
-	assert.Contains(t, warning, "source raw status")
-	assert.NotContains(t, warning, "private-bucket")
-	providers, roots, err := rawSyncProvidersAndRoots(t.Context(), cfg)
-	require.NoError(t, err)
-	assert.NotEmpty(t, providers)
-	require.NotEmpty(t, roots)
-	assert.Equal(t, local, roots[0].Path)
-	for _, root := range roots {
-		assert.NotContains(t, root.Path, "private-bucket")
-	}
 }

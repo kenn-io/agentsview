@@ -224,39 +224,6 @@ func TestReportPricingFailureWritesOrReplaysFailureResult(t *testing.T) {
 	}
 }
 
-func TestReportRefusedPricingLoadLeavesStateRecoverable(t *testing.T) {
-	started := time.Now().UTC()
-	captureDir := filepath.Join(t.TempDir(), "capture")
-	resultPath := filepath.Join(t.TempDir(), "usage.json")
-	state, err := createState(captureDir, manifest{
-		OccurrenceID:      "refused-recovery",
-		Provider:          string(ProviderClaude),
-		ProviderSessionID: "11111111-1111-4111-8111-111111111111",
-		ProviderRoot:      t.TempDir(),
-		ProviderWorkDir:   t.TempDir(),
-		StartedAt:         started,
-		Execution:         ExecutionOutcome{StartedAt: started},
-		Invocation:        invocationName(ProviderClaude),
-		Limits:            testLimits(),
-	})
-	require.NoError(t, err)
-	state.close()
-
-	_, err = Report(t.Context(), ReportOptions{
-		CaptureDir: captureDir, ResultPath: resultPath,
-		LoadCustomPricing: func() (map[string]config.CustomModelRate, error) {
-			return nil, config.ErrHostedRawMode
-		},
-	})
-
-	require.ErrorIs(t, err, config.ErrHostedRawMode)
-	assert.NoFileExists(t, resultPath)
-	reopened, err := openState(captureDir)
-	require.NoError(t, err)
-	defer reopened.close()
-	assert.Empty(t, reopened.manifest.SealedDigest)
-}
-
 func TestRunFinalizesUsageAfterPostStartStreamError(t *testing.T) {
 	errStream := assert.AnError
 

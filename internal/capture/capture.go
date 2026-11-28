@@ -377,22 +377,8 @@ func Report(ctx context.Context, opts ReportOptions) (ReportingOutcome, error) {
 		)
 		return storeReportResult(state, resultPath, stdout, result, terminalErr)
 	}
-	return recoverReport(ctx, state, resultPath, stdout, opts)
-}
-
-// recoverReport rebuilds an unfinished capture. A hosted-mode refusal from
-// the pricing loader is returned as-is so it neither seals a failure nor
-// touches the recoverable state.
-func recoverReport(
-	ctx context.Context,
-	state *captureState,
-	resultPath string,
-	stdout ioWriter,
-	opts ReportOptions,
-) (ReportingOutcome, error) {
 	customPricing := opts.CustomPricing
 	if opts.LoadCustomPricing != nil {
-		var err error
 		customPricing, err = opts.LoadCustomPricing()
 		if errors.Is(err, config.ErrHostedRawMode) {
 			return ReportingOutcome{}, err
