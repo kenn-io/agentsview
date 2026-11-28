@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -13,6 +15,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/codexcloud"
+	"go.kenn.io/agentsview/internal/codexcloud/codexcloudtest"
+	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/poller"
 	"go.kenn.io/agentsview/internal/server"
 )
@@ -174,5 +179,56 @@ func TestCodexCloudJobsKeepTheDaemonAwakeWhileRunning(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestHostedCloudJobsAcquireMirrorsAndRespectNoSync(t *testing.T) {
+	host := codexcloudtest.NewHost(t)
+	threads := codexcloudtest.NewThreads()
+	host.ServeThreads(threads)
+	now := time.Now().Unix()
+	threads.Set(codexcloudtest.Thread{ID: "fixture", Name: "fixture", CreatedAt: now - 3600, UpdatedAt: now - 60,
+		Turns: []codexcloudtest.Turn{{ID: "turn", Status: "completed", StartedAt: now - 3600, CompletedAt: now - 120,
+			Items: []codexcloudtest.Item{{ID: "item", Type: "agentMessage", Text: "synthetic reply"}}}}})
+	home := t.TempDir()
+	cfg := config.Config{DataDir: t.TempDir(), RawSync: config.RawSyncConfig{Hosted: true}}
+	key := codexcloud.AccountKey("fedcba9876543210fedcba9876543210")
+	for _, noSync := range []bool{false, true} {
+		cfg.NoSync = noSync
+		syncer := newCodexCloudSyncer(cfg, nil, codexcloud.NewStatusBoard())
+		syncer.Gates = func() codexcloud.Gates {
+			return codexcloud.Gates{CodexCloud: config.CodexCloudConfig{Present: true, Enabled: true, LiveTokens: true, Endpoint: host.URL()}, Homes: []string{home}, DefaultHome: home}
+		}
+		syncer.ReadLogin = func(got string) (codexcloud.Login, codexcloud.HomeState, error) {
+			require.Equal(t, home, got)
+			return codexcloud.Login{Home: home, Token: codexcloud.NewToken("fixture-token"), Key: key, Store: "file"}, codexcloud.HomeOK, nil
+		}
+		before := len(host.Handshakes())
+		require.NoError(t, syncer.Run(t.Context()))
+		afterFetch := len(host.Handshakes())
+		monitor := newCodexCloudMonitor(syncer, &codexCloudTrigger{}, server.NewIdleTracker(0, nil))
+		require.NoError(t, monitor.Discover(t.Context()))
+		monitor.CloseAll()
+		if noSync {
+			assert.Len(t, host.Handshakes(), before)
+		} else {
+			assert.Greater(t, afterFetch, before)
+			assert.Greater(t, len(host.Handshakes()), afterFetch)
+			path, err := syncer.Store.MirrorPath(key, "fixture")
+			require.NoError(t, err)
+			_, err = os.Stat(path)
+			require.NoError(t, err)
+			captureCfg := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentCodexCloud: {filepath.Join(cfg.DataDir, "sources", "codex-cloud")}}}
+			providers, _, err := rawSyncProvidersAndRoots(t.Context(), captureCfg)
+			require.NoError(t, err)
+			require.Len(t, providers, 1)
+			discovery, err := parser.DiscoverRawCaptureSources(t.Context(), providers[0])
+			require.NoError(t, err)
+			require.True(t, discovery.Complete)
+			require.Len(t, discovery.Sources, 1)
+			_, supported, err := parser.ResolveRawCapturePlan(t.Context(), providers[0], discovery.Sources[0])
+			require.NoError(t, err)
+			assert.True(t, supported)
+		}
 	}
 }

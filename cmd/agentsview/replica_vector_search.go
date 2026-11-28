@@ -60,6 +60,10 @@ func wireReplicaVectorSearch(
 	if !ok {
 		return nil
 	}
+	if appCfg.HostedRawMode() {
+		vectorStore.SetSemanticUnavailableReason(config.ErrHostedRawMode.Error())
+		return nil
+	}
 	_, hosted := store.(*postgres.HostedStore)
 	hostedHint := "configure [vector] and [vector.embeddings] for the hosted target, then run 'agentsview replica pg hosted-provision provision' with the owner target"
 	provider, ok := backend.(storage.VectorSearchProvider)
@@ -150,12 +154,6 @@ func wireReplicaReadVectorSearch(
 ) {
 	replicaStore, ok := store.(storage.ReplicaStore)
 	if !ok {
-		return
-	}
-	if cfg.HostedRawMode() {
-		if vectorStore, ok := store.(storage.VectorSearchStore); ok {
-			vectorStore.SetSemanticUnavailableReason(config.ErrHostedRawMode.Error())
-		}
 		return
 	}
 	if err := wireReplicaVectorSearch(

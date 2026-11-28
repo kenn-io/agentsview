@@ -1032,7 +1032,8 @@ deployment.
 
 ## Stop local derivation
 
-After confirming that raw uploads and hosted server reads work, set:
+Use a build that supports this setting. After confirming that raw uploads and
+hosted server reads work, set:
 
 ```toml
 [raw_sync]
@@ -1043,9 +1044,16 @@ hosted = true
 services you intend to keep. `source raw watch` and `source raw backfill`
 continue capturing and uploading sources. The local archive is served read-only;
 its stored data remains available, but local semantic search is unavailable
-because query encoding also stops. Hosted server reads are separate; choose your configured server for current results.
-Hosted local reads skip pricing refresh and use stored, custom, or fallback pricing
-as applicable.
+because query encoding also stops. Hosted server reads are separate; choose your
+configured server for current results. Hosted local reads skip pricing refresh and use stored, custom, or
+fallback pricing as applicable.
+
+Raw capture does not cover every provider or S3 root. Check `agentsview source
+raw status` or `agentsview doctor` for enabled providers with coverage gaps.
+Those inputs stop deriving locally and need separate collection. Supported
+filesystem roots continue to be captured even when another root uses S3. The
+existing opt-in Codex Cloud fetch and live mirror acquisition continue unless
+`--no-sync` or archive-only mode disables them.
 
 Local parsing, classification, embedding, extraction, replica pushes, and
 archive writes are blocked. This includes sync and artifact exchange, imports,
@@ -1054,4 +1062,5 @@ compaction prevents hosted archive reads until recovery is complete. To recover
 or resume local writes, disable the setting and its environment override, then
 restart local ingestion. An older archive schema also requires this writable
 restart to upgrade before hosted reads can open it. Verify uploads and hosted
-reads before enabling hosted mode again. `--local` does not re-enable local derivation.
+reads before enabling hosted mode again. `--local` does not re-enable local
+derivation.

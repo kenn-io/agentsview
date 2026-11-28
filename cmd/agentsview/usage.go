@@ -565,7 +565,7 @@ func ensureUsagePricing(
 	ctx context.Context, database *db.DB, offline bool,
 	custom map[string]config.CustomModelRate,
 ) {
-	if database.ReadOnly() {
+	if offline && database.ReadOnly() {
 		applyFallbackPricing(database, custom)
 		return
 	}

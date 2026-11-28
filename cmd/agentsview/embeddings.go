@@ -1292,9 +1292,6 @@ func runEmbeddingsGenerationAction(
 func directGenerationAction(
 	ctx context.Context, cfg config.Config, spec vector.IndexSpec, id int64, force, retire bool,
 ) error {
-	if cfg.HostedRawMode() {
-		return config.ErrHostedRawMode
-	}
 	lock, err := tryAcquireNamedLock(cfg.DataDir, vectorsWriteLockFile)
 	if err != nil {
 		return err

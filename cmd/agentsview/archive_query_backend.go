@@ -265,6 +265,7 @@ func (b localArchiveQueryBackend) ActivityReport(
 	cfg ActivityReportConfig,
 ) (activity.Report, error) {
 	ensureFreshData(ctx, b.cfg, b.database, b.skipFreshData)
+	cfg.Offline = cfg.Offline || b.cfg.HostedRawMode()
 	return resolveActivityReportPriced(
 		ctx, cfg, b.database, b.cfg.CustomModelPricing,
 	)
@@ -280,7 +281,7 @@ func (b localArchiveQueryBackend) DailyUsage(
 		fmt.Fprintln(os.Stderr, apiclient.ArchiveStaleWarning)
 	}
 	ensureUsagePricing(
-		ctx, b.database, b.offline, b.cfg.CustomModelPricing,
+		ctx, b.database, b.offline || b.cfg.HostedRawMode(), b.cfg.CustomModelPricing,
 	)
 	filter := localDailyUsageFilter(query)
 	filter.Machine, err = db.ResolveMachineFilter(ctx, b.database, filter.Machine)
@@ -334,7 +335,7 @@ func (b localArchiveQueryBackend) SessionUsage(
 	query sessionUsageQuery,
 ) (*sessionUsageOutput, int, error) {
 	applyCustomPricing(b.database, b.cfg)
-	ensureUsagePricing(ctx, b.database, b.offline, b.cfg.CustomModelPricing)
+	ensureUsagePricing(ctx, b.database, b.offline || b.cfg.HostedRawMode(), b.cfg.CustomModelPricing)
 
 	resolvedID, known := resolveRawSessionID(
 		ctx, b.database, b.cfg.AgentDirs, query.SessionID,

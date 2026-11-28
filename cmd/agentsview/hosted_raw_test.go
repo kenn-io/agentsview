@@ -1,19 +1,23 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"database/sql"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/vector"
 )
@@ -177,20 +181,6 @@ func TestHostedSchemaUpgradeGuidance(t *testing.T) {
 	assert.NotContains(t, err.Error(), "restart the daemon to let it run")
 }
 
-func TestHostedDirectMutationsRefused(t *testing.T) {
-	dir := t.TempDir()
-	cfg := vectorTestConfig(dir)
-	cfg.RawSync.Hosted = true
-	for _, pg := range []bool{false, true} {
-		require.ErrorIs(t, runClassifierRebuild(t.Context(), cfg, io.Discard, pg), config.ErrHostedRawMode)
-	}
-	for _, retire := range []bool{false, true} {
-		require.ErrorIs(t, directGenerationAction(t.Context(), cfg, vector.MessageIndexSpec(), 1, false, retire), config.ErrHostedRawMode)
-	}
-	_, err := os.Stat(cfg.Vector.ResolvedDBPath(dir))
-	assert.ErrorIs(t, err, os.ErrNotExist)
-}
-
 func TestHostedDirectReplicaSearchUnavailable(t *testing.T) {
 	cfg := vectorTestConfig(t.TempDir())
 	cfg.RawSync.Hosted = true
@@ -230,4 +220,70 @@ func TestHostedPGReadEntrypointsDisableLocalEncoding(t *testing.T) {
 			assert.Zero(t, calls.Load())
 		})
 	}
+}
+
+func TestHostedMutationCommandsRefuseBeforeWork(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("AGENTSVIEW_DATA_DIR", t.TempDir())
+	t.Setenv("CODEX_HOME", "")
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("PI_CODING_AGENT_DIR", "")
+	t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "true")
+	for _, args := range [][]string{
+		{"index", "classifier", "rebuild"},
+		{"index", "embeddings", "activate", "1"},
+		{"index", "embeddings", "retire", "1"},
+		{"db", "compact"},
+	} {
+		t.Run(strings.Join(args, "-"), func(t *testing.T) {
+			var out, stderr bytes.Buffer
+			err := executeCLIWithLegacyFlagCompat(args, &out, &stderr)
+			require.ErrorIs(t, err, config.ErrHostedRawMode)
+			assert.NotContains(t, stderr.String(), "Continue with staged")
+			assert.NotContains(t, stderr.String(), "Estimated reclaimable")
+		})
+	}
+}
+
+func TestHostedReplicaServeVectorWiringDoesNotEncode(t *testing.T) {
+	cfg := vectorTestConfig(t.TempDir())
+	cfg.RawSync.Hosted = true
+	store := &postgres.Store{}
+	require.NoError(t, wireReplicaVectorSearch(t.Context(), cfg, pgReplica{}, store, "pg serve"))
+	_, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: "fixture", Mode: "semantic"})
+	require.ErrorIs(t, err, db.ErrSemanticUnavailable)
+	assert.Contains(t, err.Error(), config.ErrHostedRawMode.Error())
+}
+
+func TestHostedServeCoverageWarningReachesStderrWithDebugLog(t *testing.T) {
+	_, dir := isolateServeTestHome(t)
+	cfg, err := config.Load(nil)
+	require.NoError(t, err)
+	cfg.Host, cfg.Port = "127.0.0.1", 0
+	cfg.RawSync.Hosted = true
+	cfg.AgentDirs[parser.AgentCodex] = []string{"s3://private-bucket/sessions"}
+	output := captureStderr(t, func() {
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- runServe(ctx, cfg, serveOptions{}, 0) }()
+		require.Eventually(t, func() bool { return FindDaemonRuntime(t.Context(), dir) != nil }, 30*time.Second, 100*time.Millisecond)
+		cancel()
+		require.NoError(t, <-done)
+	})
+	assert.Contains(t, output, "WARNING: hosted raw capture")
+	assert.Contains(t, output, "codex")
+	assert.Contains(t, output, "source raw status")
+	assert.NotContains(t, output, "private-bucket")
+	debug, err := os.ReadFile(filepath.Join(dir, "debug.log"))
+	require.NoError(t, err)
+	assert.Contains(t, string(debug), "WARNING: hosted raw capture")
+}
+
+func TestHostedCompactDryRunRemainsAvailable(t *testing.T) {
+	seedScopedConfigArchive(t)
+	t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "true")
+	var stdout, stderr bytes.Buffer
+	err := executeCLIWithLegacyFlagCompat([]string{"db", "compact", "--dry-run"}, &stdout, &stderr)
+	require.NoError(t, err, stderr.String())
+	assert.Contains(t, stdout.String(), "Archive compaction estimate")
 }

@@ -186,6 +186,8 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	if err != nil {
 		fatal("reading archive mode: %v", err)
 	}
+	cloudCfg := cfg
+	cloudCfg.NoSync = cfg.NoSync || archiveOnly
 	if archiveOnly || cfg.HostedRawMode() {
 		cfg.NoSync = true
 	}
@@ -341,6 +343,10 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 
 	if cfg.HostedRawMode() {
 		log.Print(hostedLocalHistoryWarning)
+		if warning := hostedCoverageWarning(cfg); warning != "" {
+			fmt.Fprintln(os.Stderr, warning)
+			log.Print(warning)
+		}
 	}
 
 	if n := len(db.UserAutomationPrefixes()); n > 0 {
@@ -629,12 +635,12 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		seedPricing(ctx, database, engine)
 	}
 	codexCloudStatus := codexcloud.NewStatusBoard()
-	codexCloudSync := newCodexCloudSyncer(cfg, config.LoadReadOnly, codexCloudStatus)
+	codexCloudSync := newCodexCloudSyncer(cloudCfg, config.LoadReadOnly, codexCloudStatus)
 	codexCloudTrigger := &codexCloudTrigger{}
 	codexCloudMonitor := newCodexCloudMonitor(codexCloudSync, codexCloudTrigger, idleTracker)
-	jobs := []poller.Job{pricingRefreshJob(database, engine), codexCloudSyncJob(codexCloudSync, idleTracker), codexCloudLiveJob(codexCloudMonitor, idleTracker)}
-	if cfg.HostedRawMode() {
-		jobs = nil
+	jobs := []poller.Job{codexCloudSyncJob(codexCloudSync, idleTracker), codexCloudLiveJob(codexCloudMonitor, idleTracker)}
+	if !cfg.HostedRawMode() {
+		jobs = append(jobs, pricingRefreshJob(database, engine))
 	}
 	if imageTextManager != nil {
 		jobs = append(jobs, imageTextJob(imageTextManager, idleTracker))
@@ -707,7 +713,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		// server still answers; the serve loop runs it again with the final
 		// settings once this server has stopped.
 		planRestart := func(ctx context.Context, current config.Config) (*foregroundRestartError, error) {
-			args := serveBackgroundArgsWithNoSync(serveReplacementArgs(opts.RestartArgs, current), cfg.NoSync)
+			args := serveBackgroundArgsWithNoSync(serveReplacementArgs(opts.RestartArgs, current), cloudCfg.NoSync)
 			args = append(args, serveHandoffPortArgs(0, restartExplicitPort)...)
 			flags := newServeCommand().Flags()
 			if err := flags.Parse(args); err != nil {
@@ -861,7 +867,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	if _, sfErr := writeDaemonRuntimeWithAuthAndNoSync(
 		&daemonLifetime{Persistent: rt.Cfg.PersistentDaemon, IdleTimeout: effectiveDaemonIdleTimeout(rt.Cfg)},
 		rt.Cfg.DataDir, rt.Cfg.Host, rt.Cfg.Port, version, rt.PublicURL, database.ReadOnly(),
-		rt.Cfg.RequireAuth, rt.Cfg.NoSync, restartExplicitPort,
+		rt.Cfg.RequireAuth, cloudCfg.NoSync, restartExplicitPort,
 		rt.Caddy.Pid(),
 	); sfErr != nil {
 		reportRuntimeRecordWrite(

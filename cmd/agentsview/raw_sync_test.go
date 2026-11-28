@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -336,4 +337,32 @@ func TestRawSyncProvidersWatchAliasHomeIndexes(t *testing.T) {
 	}
 	assert.Contains(t, paths, alias,
 		"the alias home must be watched for its own session_index.jsonl")
+}
+
+func TestRawSyncStatusReportsMixedS3Coverage(t *testing.T) {
+	local := t.TempDir()
+	cfg := config.Config{DataDir: t.TempDir(), AgentDirs: map[parser.AgentType][]string{
+		parser.AgentClaude: {local},
+		parser.AgentCodex:  {local, "S3://private-bucket/sessions"},
+	}}
+	var out bytes.Buffer
+	require.NoError(t, runRawSyncStatusWith(t.Context(), &out, cfg))
+	var status struct {
+		Unsupported []string `json:"unsupported_enabled_providers"`
+	}
+	require.NoError(t, json.Unmarshal(out.Bytes(), &status))
+	assert.Contains(t, status.Unsupported, "codex")
+	assert.NotContains(t, status.Unsupported, "claude")
+	warning := hostedCoverageWarning(cfg)
+	assert.Contains(t, warning, "codex")
+	assert.Contains(t, warning, "source raw status")
+	assert.NotContains(t, warning, "private-bucket")
+	providers, roots, err := rawSyncProvidersAndRoots(t.Context(), cfg)
+	require.NoError(t, err)
+	assert.NotEmpty(t, providers)
+	require.NotEmpty(t, roots)
+	assert.Equal(t, local, roots[0].Path)
+	for _, root := range roots {
+		assert.NotContains(t, root.Path, "private-bucket")
+	}
 }
