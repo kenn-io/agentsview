@@ -357,7 +357,7 @@ func shellOutputs(calls []commitCall) []shellOutput {
 	for _, call := range calls {
 		outputs, running := callOutput(call.result)
 		command := commitCommandText(call.input)
-		isCommand := invokesGitCommit(command) || invokesRealPush(command)
+		isCommand := invokesGitCommit(command) || pushCommandRE.MatchString(command)
 		pollIDs := commitPollIDs(call.input, call.toolName)
 		owner := -1
 		if isCommand {

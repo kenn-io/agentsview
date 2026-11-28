@@ -253,3 +253,50 @@ func TestShellOutputCommitOrder(t *testing.T) {
 	require.Len(t, links, 1)
 	assert.Equal(t, "second", links[0].ToolUseID)
 }
+
+func TestBranchPushWrappedSearchAndArtifactExport(t *testing.T) {
+	d := testDB(t)
+	seedArtifactOrigin(t, d)
+	insertSession(t, d, "push-session", "project-a")
+	insertMessages(t, d, commitMessages("push-session", `{"command":"bash -lc 'git push --porcelain'"}`, "To https://github.com/example/project.git\n \trefs/heads/feature:refs/heads/feature\tabc1234..def5678")...)
+	_, err := d.getWriter().ExecContext(t.Context(), `DELETE FROM artifact_export_queue`)
+	require.NoError(t, err)
+	require.NoError(t, d.ResolveBranchPushes(t.Context(), func(context.Context, string, string, string) ([]gitlog.HeadBranchPR, error) {
+		return []gitlog.HeadBranchPR{{URL: "https://github.com/example/project/pull/42", Repository: "example/project", Number: 42, CreatedAt: "2000-01-01T00:00:00Z"}}, nil
+	}, 50))
+	page, err := d.ListSessions(t.Context(), SessionFilter{PR: PRFilter{Repository: "example/project", Number: 42}})
+	require.NoError(t, err)
+	require.Len(t, page.Sessions, 1)
+	exported, err := d.GetArtifactExportSession(t.Context(), "push-session")
+	require.NoError(t, err)
+	require.Len(t, exported.PRLinks, 1)
+	assert.Equal(t, 42, exported.PRLinks[0].Number)
+	assert.Equal(t, []string{"push-session"}, artifactExportQueueIDs(t, d))
+
+	_, err = d.getWriter().ExecContext(t.Context(), `DELETE FROM artifact_export_queue`)
+	require.NoError(t, err)
+	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "push-session", commitMessages("push-session", `{"command":"true"}`, "")))
+	exported, err = d.GetArtifactExportSession(t.Context(), "push-session")
+	require.NoError(t, err)
+	assert.Empty(t, exported.PRLinks)
+	assert.Equal(t, []string{"push-session"}, artifactExportQueueIDs(t, d))
+}
+
+func TestBranchPushResolvesNewerBeforeBacklog(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "push-session", "project-a")
+	for _, branch := range []string{"old-a", "old-b"} {
+		_, err := d.getWriter().ExecContext(t.Context(), `INSERT INTO branch_pushes(session_id,host,repo,branch,pushed_at) VALUES(?,?,?,?,?)`, "push-session", "github.com", "example/project", branch, "2024-01-01T00:00:00Z")
+		require.NoError(t, err)
+	}
+	var seen []string
+	lookup := func(_ context.Context, _, _, branch string) ([]gitlog.HeadBranchPR, error) {
+		seen = append(seen, branch)
+		return nil, nil
+	}
+	require.NoError(t, d.ResolveBranchPushes(t.Context(), lookup, 1))
+	_, err := d.getWriter().ExecContext(t.Context(), `INSERT INTO branch_pushes(session_id,host,repo,branch,pushed_at) VALUES(?,?,?,?,?)`, "push-session", "github.com", "example/project", "new", "2025-01-01T00:00:00Z")
+	require.NoError(t, err)
+	require.NoError(t, d.ResolveBranchPushes(t.Context(), lookup, 1))
+	assert.Equal(t, []string{"old-a", "new"}, seen)
+}

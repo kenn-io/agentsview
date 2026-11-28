@@ -17,46 +17,60 @@ var pushUpdateRE = regexp.MustCompile(`^\s*\+?\s*[0-9a-fA-F]+\.\.{1,2}[0-9a-fA-F
 
 // PushTargets accepts only reports that prove the destination is a branch.
 func PushTargets(command, output string) []PushTarget {
-	file, err := syntax.NewParser().Parse(strings.NewReader(command), "")
-	if err != nil {
-		return nil
-	}
 	destinations := map[string]string{}
 	pushes := 0
 	dry := false
-	syntax.Walk(file, func(node syntax.Node) bool {
-		call, ok := node.(*syntax.CallExpr)
-		if !ok {
-			return true
+	var scan func(string, int)
+	scan = func(text string, depth int) {
+		if depth > 8 {
+			return
 		}
-		words, literal := shellWords(call.Args)
-		if len(words) < 2 || !literal[0] || words[0] != "git" {
-			return true
+		file, err := syntax.NewParser().Parse(strings.NewReader(text), "")
+		if err != nil {
+			return
 		}
-		for i := 1; i < len(words); i++ {
-			if !literal[i] {
+		syntax.Walk(file, func(node syntax.Node) bool {
+			if _, ok := node.(*syntax.FuncDecl); ok {
+				return false
+			}
+			call, ok := node.(*syntax.CallExpr)
+			if !ok {
 				return true
 			}
-			if words[i] != "push" {
-				continue
+			if inner, ok := shellCommand(call.Args); ok {
+				scan(inner, depth+1)
+				return true
 			}
-			pushes++
-			for j := i + 1; j < len(words); j++ {
-				if !literal[j] {
+			words, literal := shellWords(call.Args)
+			if len(words) < 2 || !literal[0] || words[0] != "git" {
+				return true
+			}
+			for i := 1; i < len(words); i++ {
+				if !literal[i] {
+					return true
+				}
+				if words[i] != "push" {
 					continue
 				}
-				if words[j] == "--dry-run" || strings.HasPrefix(words[j], "-") && !strings.HasPrefix(words[j], "--") && strings.Contains(words[j][1:], "n") {
-					dry = true
+				pushes++
+				for j := i + 1; j < len(words); j++ {
+					if !literal[j] {
+						continue
+					}
+					if words[j] == "--dry-run" || strings.HasPrefix(words[j], "-") && !strings.HasPrefix(words[j], "--") && strings.Contains(words[j][1:], "n") {
+						dry = true
+					}
+					src, dst, ok := strings.Cut(strings.TrimPrefix(words[j], "+"), ":")
+					if ok && src != "" && strings.HasPrefix(dst, "refs/heads/") {
+						destinations[src] = dst
+					}
 				}
-				src, dst, ok := strings.Cut(strings.TrimPrefix(words[j], "+"), ":")
-				if ok && src != "" && strings.HasPrefix(dst, "refs/heads/") {
-					destinations[src] = dst
-				}
+				break
 			}
-			break
-		}
-		return true
-	})
+			return true
+		})
+	}
+	scan(command, 0)
 	if pushes != 1 || dry {
 		return nil
 	}

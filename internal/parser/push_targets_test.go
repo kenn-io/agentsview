@@ -11,6 +11,8 @@ func TestPushTargets(t *testing.T) {
 		name, command, output string
 		want                  []PushTarget
 	}{
+		{"wrapped", "bash -lc 'git push --porcelain'", " \trefs/heads/local:refs/heads/feature\tabc1234..def5678", []PushTarget{{"github.com", "example/project", "feature"}}},
+		{"wrapped dry", "bash -lc 'git push --dry-run --porcelain'", " \trefs/heads/local:refs/heads/feature\tabc1234..def5678", nil},
 		{"ambiguous", "git push", " abc1234..def5678 HEAD -> feature", nil},
 		{"refspec", "git push origin HEAD:refs/heads/feature", " abc1234..def5678 HEAD -> feature", []PushTarget{{"github.com", "example/project", "feature"}}},
 		{"different source", "git push origin main:refs/heads/feature", " abc1234..def5678 HEAD -> feature", nil},

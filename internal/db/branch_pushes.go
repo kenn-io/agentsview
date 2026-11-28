@@ -14,22 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-var pushCommandRE = regexp.MustCompile(`(?:^|[\s;&|(/])git\s+(?:` + commitGlobalOption + `\s+)*push(?:$|[\s;&|)'"\x60])`)
-
-func invokesRealPush(command string) bool {
-	for _, match := range pushCommandRE.FindAllStringIndex(command, -1) {
-		tail := command[match[1]:]
-		if end := strings.IndexAny(tail, ";&|\n"); end >= 0 {
-			tail = tail[:end]
-		}
-		if !pushDryRunRE.MatchString(tail) {
-			return true
-		}
-	}
-	return false
-}
-
-var pushDryRunRE = regexp.MustCompile(`(?:^|\s)(?:--dry-run|-n)(?:$|[\s;&|])`)
+var pushCommandRE = regexp.MustCompile(`(?:^|[\s;&|(/'"\x60])git\s+(?:` + commitGlobalOption + `\s+)*push(?:$|[\s;&|)'"\x60])`)
 
 func refreshSessionBranchPushesTx(tx transactionQueries, id string, calls []commitCall) error {
 	type evidence struct{ host, repo, branch, at string }
@@ -37,7 +22,7 @@ func refreshSessionBranchPushesTx(tx transactionQueries, id string, calls []comm
 	for _, output := range shellOutputs(calls) {
 		call := output.call
 		command := commitCommandText(call.input)
-		if !invokesRealPush(command) || call.CommittedAt == "" {
+		if !pushCommandRE.MatchString(command) || call.CommittedAt == "" {
 			continue
 		}
 		chunks := make([]string, len(output.chunks))
@@ -51,19 +36,22 @@ func refreshSessionBranchPushesTx(tx transactionQueries, id string, calls []comm
 			}
 		}
 	}
-	rows, err := tx.Query(`SELECT host,repo,branch,pushed_at FROM branch_pushes WHERE session_id=?`, id)
+	rows, err := tx.Query(`SELECT host,repo,branch,pushed_at,COALESCE(pr_links,'') FROM branch_pushes WHERE session_id=?`, id)
 	if err != nil {
 		return err
 	}
 	var stale []evidence
+	removedLinks := false
 	for rows.Next() {
 		var e evidence
-		if err := rows.Scan(&e.host, &e.repo, &e.branch, &e.at); err != nil {
+		var links string
+		if err := rows.Scan(&e.host, &e.repo, &e.branch, &e.at, &links); err != nil {
 			rows.Close()
 			return err
 		}
 		if !slices.Contains(found, e) {
 			stale = append(stale, e)
+			removedLinks = removedLinks || links != ""
 		}
 	}
 	err = rows.Err()
@@ -80,6 +68,9 @@ func refreshSessionBranchPushesTx(tx transactionQueries, id string, calls []comm
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO branch_pushes(session_id,host,repo,branch,pushed_at) VALUES(?,?,?,?,?)`, id, e.host, e.repo, e.branch, e.at); err != nil {
 			return err
 		}
+	}
+	if removedLinks {
+		return enqueueArtifactExportTx(tx, id)
 	}
 	return nil
 }
@@ -127,7 +118,7 @@ type BranchPushLookup func(context.Context, string, string, string) ([]gitlog.He
 
 // ResolveBranchPushes resolves at most limit distinct branch groups.
 func (d *DB) ResolveBranchPushes(ctx context.Context, lookup BranchPushLookup, limit int) error {
-	rows, err := d.getReader().QueryContext(ctx, `SELECT host,repo,branch FROM branch_pushes WHERE pr_links IS NULL GROUP BY host,repo,branch ORDER BY MIN(attempted_at),host,repo,branch LIMIT ?`, limit)
+	rows, err := d.getReader().QueryContext(ctx, `SELECT host,repo,branch FROM branch_pushes WHERE pr_links IS NULL GROUP BY host,repo,branch ORDER BY MIN(attempted_at),MAX(julianday(pushed_at)) DESC,host,repo,branch LIMIT ?`, limit)
 	if err != nil {
 		return err
 	}
@@ -206,6 +197,9 @@ func (d *DB) resolveBranchPushGroup(ctx context.Context, host, repo, branch stri
 			_, err = tx.ExecContext(ctx, `UPDATE branch_pushes SET pr_links=?,attempted_at=? WHERE session_id=? AND host=? AND repo=? AND branch=? AND pushed_at=?`, EncodePRLinks(links), time.Now().UTC().Format(time.RFC3339Nano), p.id, host, repo, branch, p.at)
 			if err == nil {
 				err = refreshSessionPromptPRLinksTx(ctx, contextTransaction{ctx: ctx, tx: tx}, p.id)
+			}
+			if err == nil && len(links) > 0 {
+				err = enqueueArtifactExportTx(contextTransaction{ctx: ctx, tx: tx}, p.id)
 			}
 		}
 		if err != nil {

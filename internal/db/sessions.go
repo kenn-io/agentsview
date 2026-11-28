@@ -1278,8 +1278,8 @@ func (db *DB) GetSessionFull(
 	return s, nil
 }
 
-// GetArtifactExportSession returns uncoalesced names and structured PR links,
-// and omits applied launcher parents.
+// GetArtifactExportSession returns uncoalesced names and structured and
+// resolved push PR links, and omits applied launcher parents.
 func (db *DB) GetArtifactExportSession(
 	ctx context.Context, id string,
 ) (*Session, error) {
@@ -1305,8 +1305,21 @@ func (db *DB) GetArtifactExportSession(
 	if err != nil || s == nil {
 		return s, err
 	}
-	s.PRLinks, err = db.GetSessionStructuredPRLinks(ctx, id)
-	return s, err
+	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	var structured string
+	if err := tx.QueryRowContext(ctx, `SELECT structured_pr_links FROM sessions WHERE id=?`, id).Scan(&structured); err != nil {
+		return nil, err
+	}
+	pushLinks, err := branchPushPRLinksTx(contextTransaction{ctx: ctx, tx: tx}, id)
+	if err != nil {
+		return nil, err
+	}
+	s.PRLinks = parser.CombinePRLinks(DecodePRLinks(structured), pushLinks)
+	return s, tx.Commit()
 }
 
 func (db *DB) getSessionFullUncoalesced(
