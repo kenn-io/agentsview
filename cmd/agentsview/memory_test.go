@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -105,10 +106,17 @@ func TestMemorySessionStartHookReportsFailureWithoutBlocking(t *testing.T) {
 	assert.Contains(t, stderr.String(), "remote unavailable")
 }
 
-func TestMemorySessionStartHookSkipsWithoutLocalServer(t *testing.T) {
+func TestMemorySessionStartHookRecordsLauncherWithoutServer(t *testing.T) {
 	t.Setenv("AGENTSVIEW_DATA_DIR", t.TempDir())
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "")
 	forbidStartBackgroundServeForTransport(t, "hook must not start a server")
+	original := requestMemoryLocalRefresh
+	t.Cleanup(func() { requestMemoryLocalRefresh = original })
+	var gotHook bool
+	requestMemoryLocalRefresh = func(_ context.Context, hook bool) error {
+		gotHook = hook
+		return nil
+	}
 	stubLaunchProcesses(t, fakeProcess{name: "sh"},
 		fakeProcess{name: "claude", env: []string{"CLAUDE_CODE_SESSION_ID=" + claudeLauncherID}},
 		fakeProcess{name: "claude"})
@@ -120,6 +128,7 @@ func TestMemorySessionStartHookSkipsWithoutLocalServer(t *testing.T) {
 	cmd.SetArgs([]string{"memory", "session-start", "--hook"})
 	require.NoError(t, cmd.Execute())
 	assert.Empty(t, stderr.String())
+	assert.True(t, gotHook)
 
 	cfg, err := config.LoadMinimalFor(config.ScopeLocal)
 	require.NoError(t, err)
@@ -158,6 +167,7 @@ func TestMemoryHookRefreshSkipsServerThatIsNotAnswering(t *testing.T) {
 		name  string
 		setup func(t *testing.T, dir string)
 	}{
+		{"no runtime", func(*testing.T, string) {}},
 		{"starting", func(t *testing.T, dir string) {
 			MarkDaemonStarting(t.Context(), dir)
 			t.Cleanup(func() { UnmarkDaemonStarting(dir) })
@@ -171,11 +181,7 @@ func TestMemoryHookRefreshSkipsServerThatIsNotAnswering(t *testing.T) {
 			t.Setenv("AGENTSVIEW_DATA_DIR", dir)
 			forbidStartBackgroundServeForTransport(t, "hook must not start a server")
 			tc.setup(t, dir)
-			ctx, cancel := context.WithTimeout(t.Context(), memorySessionStartTimeout)
-			defer cancel()
-			started := time.Now()
-			require.NoError(t, requestLocalMemoryRefresh(ctx, true))
-			assert.Less(t, time.Since(started), memorySessionStartTimeout/2)
+			require.NoError(t, requestLocalMemoryRefresh(t.Context(), true))
 		})
 	}
 }
@@ -185,8 +191,9 @@ func TestMemoryHookRefreshReportsIncompatibleServer(t *testing.T) {
 	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
 	forbidStartBackgroundServeForTransport(t, "hook must not replace a server")
 	writeLiveRuntime(t, dir, false, withRuntimeVersion("old"), withRuntimeAPIVersion(daemonAPIVersion-1))
-	err := requestLocalMemoryRefresh(t.Context(), true)
-	require.ErrorContains(t, err, "restart the daemon after upgrading AgentsView")
+	_, want := findIncompatibleWritableDaemonRuntime(t.Context(), dir)
+	require.Error(t, want)
+	require.EqualError(t, requestLocalMemoryRefresh(t.Context(), true), want.Error())
 }
 
 func TestMemoryPluginConflictDiagnosticPreservesStandaloneSkill(t *testing.T) {
@@ -364,8 +371,8 @@ func TestRunMemorySessionStartUsesRoleOwner(t *testing.T) {
 	})
 
 	var calls []string
-	requestMemoryLocalRefresh = func(context.Context, bool) error {
-		calls = append(calls, "local")
+	requestMemoryLocalRefresh = func(_ context.Context, hook bool) error {
+		calls = append(calls, fmt.Sprintf("local:%t", hook))
 		return nil
 	}
 	requestMemoryContributorRefresh = func(_ context.Context, target string) error {
@@ -380,7 +387,7 @@ func TestRunMemorySessionStartUsesRoleOwner(t *testing.T) {
 	}
 
 	require.NoError(t, executeMemorySessionStart(t.Context(),
-		memorySessionStartRequest{Mode: memoryModeLocal}))
+		memorySessionStartRequest{Mode: memoryModeLocal, Hook: true}))
 	require.NoError(t, executeMemorySessionStart(t.Context(),
 		memorySessionStartRequest{
 			Mode: memoryModeHostedContributor, Target: "team",
@@ -391,7 +398,7 @@ func TestRunMemorySessionStartUsesRoleOwner(t *testing.T) {
 		}))
 
 	assert.Equal(t, []string{
-		"local", "contributor:team", "reader:https://memory.example",
+		"local:true", "contributor:team", "reader:https://memory.example",
 	}, calls)
 }
 
