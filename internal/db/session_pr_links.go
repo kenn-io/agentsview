@@ -331,7 +331,7 @@ func (db *DB) upgradePRLinksTx(ctx context.Context, tx *sql.Tx) error {
 			return err
 		}
 		for _, id := range ids {
-			if err := refreshSessionShellLinksTx(contextTransaction{ctx: ctx, tx: tx}, id); err != nil {
+			if err := refreshSessionCommitLinksTx(contextTransaction{ctx: ctx, tx: tx}, id); err != nil {
 				return fmt.Errorf("backfilling push links: %w", err)
 			}
 		}

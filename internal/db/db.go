@@ -2490,7 +2490,6 @@ func probeDatabase(ctx context.Context, path string, includeScoped bool) (schema
 func probeDatabaseConn(ctx context.Context,
 	conn *sql.DB, includeScoped bool,
 ) (schemaRepairNeeded, dataStale, fullRebuild bool, err error) {
-
 	version, archiveOnly, err := readUserVersion(ctx, conn)
 	if err != nil {
 		return false, false, false, err

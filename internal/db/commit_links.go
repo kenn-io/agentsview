@@ -502,10 +502,6 @@ func bumpIncrementalTranscriptRevisionTx(ctx context.Context, tx transactionQuer
 }
 
 func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error {
-	return refreshSessionShellLinksTx(tx, sessionID)
-}
-
-func refreshSessionShellLinksTx(tx transactionQueries, sessionID string) error {
 	var calls []commitCall
 	var cwd string
 	load := func(filter string, args ...any) error {
@@ -527,7 +523,6 @@ func refreshSessionShellLinksTx(tx transactionQueries, sessionID string) error {
 		}
 		return rows.Err()
 	}
-
 	rows, err := tx.Query(`SELECT id, input_json FROM tool_calls
  WHERE session_id=? AND (category='Bash' OR tool_name='wait')
  AND input_json LIKE '%git%' AND (input_json LIKE '%push%' OR input_json LIKE '%commit%')`, sessionID)
@@ -556,7 +551,6 @@ func refreshSessionShellLinksTx(tx transactionQueries, sessionID string) error {
 			return err
 		}
 	}
-
 	if len(calls) == 0 {
 		if err := refreshSessionBranchPushesTx(tx, sessionID, nil); err != nil {
 			return err
@@ -675,7 +669,7 @@ func (d *DB) backfillCommitLinksLocked(ctx context.Context, w *writerHandle) err
 		if err != nil {
 			return err
 		}
-		if err := refreshSessionShellLinksTx(tx, id); err != nil {
+		if err := refreshSessionCommitLinksTx(tx, id); err != nil {
 			return fmt.Errorf("backfilling commit links: %w", err)
 		}
 		after, err := sessionCommitLinkRows(ctx, tx, "{}", "l.session_id=?", id)

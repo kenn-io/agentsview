@@ -165,11 +165,17 @@ func decodePages[T any](data []byte, pages *[][]T) error {
 	}
 }
 
+func sortedPRStateEvents(events []PRStateEvent) []PRStateEvent {
+	slices.SortStableFunc(events, func(a, b PRStateEvent) int {
+		ta, _ := time.Parse(time.RFC3339Nano, a.CreatedAt)
+		tb, _ := time.Parse(time.RFC3339Nano, b.CreatedAt)
+		return ta.Compare(tb)
+	})
+	return events
+}
+
 // HeadBranchPRs finds PRs in the pushed repository and its parent for a fork.
 func HeadBranchPRs(ctx context.Context, host, repo, branch, token string, calls []time.Time) ([]HeadBranchPR, error) {
-	if host != "github.com" {
-		return nil, fmt.Errorf("unsupported GitHub host %q", host)
-	}
 	api := func(args ...string) ([]byte, error) {
 		cmd := exec.CommandContext(ctx, "gh", append([]string{"api", "--hostname", host}, args...)...)
 		cmd.Env = ghEnv(token)
@@ -185,23 +191,16 @@ func HeadBranchPRs(ctx context.Context, host, repo, branch, token string, calls 
 	if err != nil {
 		return nil, err
 	}
-	if len(bytes.TrimSpace(out)) == 0 {
-		return nil, fmt.Errorf("empty repository response")
-	}
 	var metadata struct {
-		FullName string `json:"full_name"`
-		Parent   *struct {
+		Parent *struct {
 			FullName string `json:"full_name"`
 		} `json:"parent"`
 	}
 	if err := json.Unmarshal(out, &metadata); err != nil {
 		return nil, err
 	}
-	if !strings.EqualFold(metadata.FullName, repo) {
-		return nil, fmt.Errorf("invalid repository response")
-	}
 	repos := []string{repo}
-	if metadata.Parent != nil && metadata.Parent.FullName != "" && !strings.EqualFold(metadata.Parent.FullName, repo) {
+	if metadata.Parent != nil && metadata.Parent.FullName != "" {
 		repos = append(repos, metadata.Parent.FullName)
 	}
 	owner, _, _ := strings.Cut(repo, "/")
@@ -210,9 +209,6 @@ func HeadBranchPRs(ctx context.Context, host, repo, branch, token string, calls 
 		out, err := api("--method", "GET", "--paginate", "repos/"+base+"/pulls", "-f", "head="+owner+":"+branch, "-f", "state=all", "-f", "per_page=100")
 		if err != nil {
 			return nil, err
-		}
-		if len(bytes.TrimSpace(out)) == 0 {
-			return nil, fmt.Errorf("empty pull request response")
 		}
 		var pages [][]struct {
 			URL       string  `json:"html_url"`
@@ -232,16 +228,10 @@ func HeadBranchPRs(ctx context.Context, host, repo, branch, token string, calls 
 		}
 		for _, page := range pages {
 			for _, pr := range page {
-				if pr.Number <= 0 || pr.URL == "" || pr.Head.Ref == "" {
-					return nil, fmt.Errorf("incomplete pull request response")
-				}
-				created, err := time.Parse(time.RFC3339Nano, pr.CreatedAt)
-				if err != nil {
-					return nil, fmt.Errorf("parse PR creation timestamp: %w", err)
-				}
 				if pr.Head.Repo == nil || !strings.EqualFold(pr.Head.Repo.FullName, repo) || pr.Head.Ref != branch {
 					continue
 				}
+				created, _ := time.Parse(time.RFC3339Nano, pr.CreatedAt)
 				var closed time.Time
 				if pr.State == "closed" && pr.ClosedAt != nil {
 					closed, _ = time.Parse(time.RFC3339Nano, *pr.ClosedAt)
@@ -268,21 +258,12 @@ func HeadBranchPRs(ctx context.Context, host, repo, branch, token string, calls 
 				var events []PRStateEvent
 				for _, page := range eventPages {
 					for _, event := range page {
-						if event.Event != "closed" && event.Event != "reopened" {
-							continue
+						if event.Event == "closed" || event.Event == "reopened" {
+							events = append(events, event)
 						}
-						if _, err := time.Parse(time.RFC3339Nano, event.CreatedAt); err != nil {
-							return nil, fmt.Errorf("parse PR event timestamp: %w", err)
-						}
-						events = append(events, event)
 					}
 				}
-				slices.SortStableFunc(events, func(a, b PRStateEvent) int {
-					ta, _ := time.Parse(time.RFC3339Nano, a.CreatedAt)
-					tb, _ := time.Parse(time.RFC3339Nano, b.CreatedAt)
-					return ta.Compare(tb)
-				})
-				result = append(result, HeadBranchPR{URL: pr.URL, Repository: base, Number: pr.Number, CreatedAt: pr.CreatedAt, Events: events})
+				result = append(result, HeadBranchPR{URL: pr.URL, Repository: base, Number: pr.Number, CreatedAt: pr.CreatedAt, Events: sortedPRStateEvents(events)})
 			}
 		}
 	}

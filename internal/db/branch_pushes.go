@@ -29,10 +29,7 @@ func refreshSessionBranchPushesTx(tx transactionQueries, id string, calls []comm
 			chunks[i] = shellOutputPayload(chunk)
 		}
 		for _, target := range parser.PushTargets(command, strings.Join(chunks, "")) {
-			e := evidence{target.Host, target.Repository, target.Branch, call.CommittedAt}
-			if !slices.Contains(found, e) {
-				found = append(found, e)
-			}
+			found = append(found, evidence{target.Host, target.Repository, target.Branch, call.CommittedAt})
 		}
 	}
 	rows, err := tx.Query(`SELECT host,repo,branch,call_at,COALESCE(pr_links,'') FROM branch_pushes WHERE session_id=?`, id)
