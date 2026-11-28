@@ -10,9 +10,10 @@ import (
 	gitlog "go.kenn.io/agentsview/internal/db/git"
 	"go.kenn.io/agentsview/internal/poller"
 	"go.kenn.io/agentsview/internal/server"
+	"go.kenn.io/agentsview/internal/sync"
 )
 
-func branchPushLinksJob(cfg config.Config, database *db.DB, idle *server.IdleTracker) *poller.Job {
+func branchPushLinksJob(cfg config.Config, database *db.DB, idle *server.IdleTracker, emitter sync.Emitter) *poller.Job {
 	if !cfg.ResolvePushLinks || cfg.NoSync || database.ReadOnly() {
 		return nil
 	}
@@ -27,7 +28,7 @@ func branchPushLinksJob(cfg config.Config, database *db.DB, idle *server.IdleTra
 		token := ""
 		var tokenErr error
 		tokenChecked := false
-		return database.ResolveBranchPushes(ctx, func(ctx context.Context, host, repo, branch string, calls []time.Time) ([]gitlog.HeadBranchPR, error) {
+		err := database.ResolveBranchPushes(ctx, func(ctx context.Context, host, repo, branch string, calls []time.Time) ([]gitlog.HeadBranchPR, error) {
 			if !tokenChecked {
 				tokenChecked = true
 				token = resolveGitHubTokenForHost(ctx, "github.com")
@@ -40,5 +41,9 @@ func branchPushLinksJob(cfg config.Config, database *db.DB, idle *server.IdleTra
 			}
 			return gitlog.HeadBranchPRs(ctx, host, repo, branch, token, calls)
 		})
+		if tokenChecked && emitter != nil {
+			emitter.Emit("sessions")
+		}
+		return err
 	}}
 }

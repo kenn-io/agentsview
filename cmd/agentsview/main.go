@@ -620,7 +620,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	codexCloudTrigger := &codexCloudTrigger{}
 	codexCloudMonitor := newCodexCloudMonitor(codexCloudSync, codexCloudTrigger, idleTracker)
 	jobs := []poller.Job{pricingRefreshJob(database, engine), codexCloudSyncJob(codexCloudSync, idleTracker), codexCloudLiveJob(codexCloudMonitor, idleTracker)}
-	if job := branchPushLinksJob(cfg, database, idleTracker); job != nil {
+	if job := branchPushLinksJob(cfg, database, idleTracker, emitter); job != nil {
 		jobs = append(jobs, *job)
 	}
 	if imageTextManager != nil {

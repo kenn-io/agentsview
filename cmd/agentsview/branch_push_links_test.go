@@ -14,8 +14,8 @@ import (
 )
 
 func TestBranchPushLinksDisabled(t *testing.T) {
-	assert.Nil(t, branchPushLinksJob(config.Config{}, nil, nil))
-	assert.Nil(t, branchPushLinksJob(config.Config{ResolvePushLinks: true, NoSync: true}, nil, nil))
+	assert.Nil(t, branchPushLinksJob(config.Config{}, nil, nil, nil))
+	assert.Nil(t, branchPushLinksJob(config.Config{ResolvePushLinks: true, NoSync: true}, nil, nil, nil))
 }
 
 func TestBranchPushLinksMissingToken(t *testing.T) {
@@ -24,7 +24,7 @@ func TestBranchPushLinksMissingToken(t *testing.T) {
 	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
-	require.NoError(t, branchPushLinksJob(config.Config{ResolvePushLinks: true}, database, nil).Run(t.Context()))
+	require.NoError(t, branchPushLinksJob(config.Config{ResolvePushLinks: true}, database, nil, nil).Run(t.Context()))
 	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(t.Context(), `INSERT INTO sessions(id,project) VALUES('push','project')`); err != nil {
 			return err
@@ -32,7 +32,7 @@ func TestBranchPushLinksMissingToken(t *testing.T) {
 		_, err := tx.ExecContext(t.Context(), `INSERT INTO branch_pushes(session_id,host,repo,branch,call_at) VALUES('push','github.com','example/project','feature','2025-01-01T00:00:00Z')`)
 		return err
 	}))
-	job := branchPushLinksJob(config.Config{ResolvePushLinks: true}, database, nil)
+	job := branchPushLinksJob(config.Config{ResolvePushLinks: true}, database, nil, nil)
 	require.NotNil(t, job)
 	require.ErrorContains(t, job.Run(t.Context()), "push link lookup needs a GitHub token")
 }

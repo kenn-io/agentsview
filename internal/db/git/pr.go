@@ -3,11 +3,8 @@ package git
 import (
 	"bytes"
 	"context"
-	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"slices"
@@ -147,24 +144,6 @@ func (pr HeadBranchPR) OpenAt(at time.Time) bool {
 	return open
 }
 
-func decodePages[T any](data []byte, pages *[][]T) error {
-	dec := jsontext.NewDecoder(bytes.NewReader(data))
-	for {
-		var page []T
-		err := json.UnmarshalDecode(dec, &page)
-		if errors.Is(err, io.EOF) && len(*pages) > 0 {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if page == nil {
-			return errors.New("invalid null page")
-		}
-		*pages = append(*pages, page)
-	}
-}
-
 func sortedPRStateEvents(events []PRStateEvent) []PRStateEvent {
 	slices.SortStableFunc(events, func(a, b PRStateEvent) int {
 		ta, _ := time.Parse(time.RFC3339Nano, a.CreatedAt)
@@ -206,7 +185,7 @@ func HeadBranchPRs(ctx context.Context, host, repo, branch, token string, calls 
 	owner, _, _ := strings.Cut(repo, "/")
 	var result []HeadBranchPR
 	for _, base := range repos {
-		out, err := api("--method", "GET", "--paginate", "repos/"+base+"/pulls", "-f", "head="+owner+":"+branch, "-f", "state=all", "-f", "per_page=100")
+		out, err := api("--method", "GET", "--paginate", "--slurp", "repos/"+base+"/pulls", "-f", "head="+owner+":"+branch, "-f", "state=all", "-f", "per_page=100")
 		if err != nil {
 			return nil, err
 		}
@@ -223,7 +202,7 @@ func HeadBranchPRs(ctx context.Context, host, repo, branch, token string, calls 
 				} `json:"repo"`
 			} `json:"head"`
 		}
-		if err := decodePages(out, &pages); err != nil {
+		if err := json.Unmarshal(out, &pages); err != nil {
 			return nil, err
 		}
 		for _, page := range pages {
@@ -247,12 +226,12 @@ func HeadBranchPRs(ctx context.Context, host, repo, branch, token string, calls 
 					continue
 				}
 				endpoint := fmt.Sprintf("repos/%s/issues/%d/events", base, pr.Number)
-				eventJSON, err := api("--paginate", endpoint, "-f", "per_page=100", "--method", "GET")
+				eventJSON, err := api("--paginate", "--slurp", endpoint, "-f", "per_page=100", "--method", "GET")
 				if err != nil {
 					return nil, err
 				}
 				var eventPages [][]PRStateEvent
-				if err := decodePages(eventJSON, &eventPages); err != nil {
+				if err := json.Unmarshal(eventJSON, &eventPages); err != nil {
 					return nil, fmt.Errorf("parse PR events: %w", err)
 				}
 				var events []PRStateEvent
