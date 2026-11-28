@@ -82,6 +82,7 @@ func TestEmbeddingsSwitchHelp(t *testing.T) {
 		"nomic-embed-text,", "nomic-embed-text:latest", "nomic-embed-text:v1.5",
 		"nomic-embed-text-v1.5", "nomic-ai/nomic-embed-text-v1.5",
 		"search_query: ", "search_document: ",
+		"gemini-embedding-2", "task: search result | query: ", "title: none | text: ",
 	} {
 		assert.Contains(t, help, text)
 	}
