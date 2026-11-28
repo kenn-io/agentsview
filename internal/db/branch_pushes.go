@@ -13,7 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-var pushCommandRE = regexp.MustCompile(`(?:^|[\s;&|(/'"\x60])git\s+(?:` + commitGlobalOption + `\s+)*push(?:$|[\s;&|)'"\x60])`)
+var pushCommandRE = regexp.MustCompile(`(?:^|[\s;&|(/'"\x60])git['"]?\s+(?:` + commitGlobalOption + `\s+)*push(?:$|[\s;&|)'"\x60])`)
 
 func refreshSessionBranchPushesTx(tx transactionQueries, id string, calls []commitCall) error {
 	type evidence struct{ repo, branch, at string }

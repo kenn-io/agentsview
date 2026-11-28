@@ -21,6 +21,8 @@ func TestPushTargets(t *testing.T) {
 		{"real then path dry", "git push --porcelain origin feature && /usr/bin/git push --dry-run --porcelain origin dry", porcelain + "\nDone\nTo https://github.com/example/project.git\n \tHEAD:refs/heads/dry\tabc1234..def5678\nDone", nil},
 		{"quoted refspec", `git push --porcelain origin "HEAD:refs/heads/$BRANCH"`, porcelain, good},
 		{"quoted cwd", `git -C "$DIR" push --porcelain`, porcelain, good},
+		{"unquoted cwd", `git -C $DIR push --porcelain`, porcelain, nil},
+		{"dynamic non-push", `git add $FILES && git push --porcelain origin feature`, porcelain, good},
 		{"unqualified output", "git push", " abc1234..def5678 HEAD -> feature", nil},
 		{"forced branch", "git push --force --porcelain", "+\tHEAD:refs/heads/feature\tabc1234...def5678 (forced update)", good},
 		{"ssh remote", "git push --porcelain", "To git@github.com:example/project.git\n" + porcelain, good},

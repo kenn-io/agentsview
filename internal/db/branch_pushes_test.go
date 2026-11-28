@@ -44,6 +44,19 @@ func TestBranchPushLinks(t *testing.T) {
 	assert.Equal(t, []string{"push-session"}, artifactExportQueueIDs(t, d))
 }
 
+func TestBranchPushQuotedExecutable(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "push-session", "project-a")
+	insertMessages(t, d, commitMessages("push-session", `{"command":"\"/usr/bin/git\" push --porcelain"}`, "To https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678")...)
+	require.NoError(t, d.ResolveBranchPushes(t.Context(), func(context.Context, string, string, []time.Time) ([]gitlog.HeadBranchPR, error) {
+		return []gitlog.HeadBranchPR{{URL: "https://github.com/example/project/pull/42", Repository: "example/project", Number: 42, CreatedAt: "2023-01-01T00:00:00Z"}}, nil
+	}))
+	links, err := d.SessionBranchPushPRLinks(t.Context(), "push-session")
+	require.NoError(t, err)
+	require.Len(t, links, 1)
+	assert.Equal(t, 42, links[0].Number)
+}
+
 func TestBranchPushLateResultAndReplacement(t *testing.T) {
 	d := testDB(t)
 	seedArtifactOrigin(t, d)
@@ -237,6 +250,38 @@ func TestBranchPushCopyFromArchiveWithoutEvidenceTable(t *testing.T) {
 					require.NoError(t, source.SoftDeleteSession(t.Context(), "orphan"))
 				}
 				_, err := source.getWriter().ExecContext(t.Context(), `DROP TABLE branch_pushes`)
+				require.NoError(t, err)
+				destination := testDB(t)
+				destination.SetArchiveContent(policy)
+				if trash {
+					_, err = destination.CopyTrashedDataFrom(t.Context(), source.Path())
+				} else {
+					_, err = destination.CopyOrphanedDataFrom(t.Context(), source.Path())
+				}
+				require.NoError(t, err)
+				var count int
+				require.NoError(t, destination.getReader().QueryRowContext(t.Context(), `SELECT count(*) FROM branch_pushes WHERE session_id='orphan'`).Scan(&count))
+				if policy == config.ArchiveContentFull {
+					assert.Equal(t, 1, count)
+				} else {
+					assert.Zero(t, count)
+				}
+			})
+		}
+	}
+}
+
+func TestBranchPushCopyFromArchiveWithEmptyEvidenceTable(t *testing.T) {
+	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentTranscripts, config.ArchiveContentUsage} {
+		for _, trash := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/trash=%t", policy, trash), func(t *testing.T) {
+				source := testDB(t)
+				insertSession(t, source, "orphan", "project-a")
+				insertMessages(t, source, commitMessages("orphan", `{"command":"git push --porcelain"}`, "To https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678")...)
+				if trash {
+					require.NoError(t, source.SoftDeleteSession(t.Context(), "orphan"))
+				}
+				_, err := source.getWriter().ExecContext(t.Context(), `DELETE FROM branch_pushes`)
 				require.NoError(t, err)
 				destination := testDB(t)
 				destination.SetArchiveContent(policy)

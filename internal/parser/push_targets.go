@@ -39,7 +39,7 @@ func PushTargets(command, output string) []PushTarget {
 				return true
 			}
 			words, literal := shellWords(call.Args)
-			git := -1
+			git, dynamic := -1, false
 			for i, word := range words {
 				if literal[i] && path.Base(strings.ReplaceAll(word, `\`, "/")) == "git" {
 					git = i
@@ -52,14 +52,14 @@ func PushTargets(command, output string) []PushTarget {
 			for i := git + 1; i < len(words); i++ {
 				if !literal[i] {
 					if !quotedValue(call.Args[i]) {
-						unsafe = true
+						dynamic = true
 					}
 					continue
 				}
 				if words[i] != "push" {
 					continue
 				}
-				pushes++
+				pushes, unsafe = pushes+1, unsafe || dynamic
 				for j := i + 1; j < len(words); j++ {
 					if !literal[j] {
 						parts := call.Args[j].Parts
