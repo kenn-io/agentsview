@@ -74,6 +74,52 @@ func TestBranchPushLateResultAndReplacement(t *testing.T) {
 	assert.Equal(t, []string{"push-session"}, artifactExportQueueIDs(t, d))
 }
 
+func TestBranchPushRebuildKeepsOnlyMatchingEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name, repo, branch, timestamp string
+		wantLink                      bool
+	}{
+		{"same evidence", "example/project", "feature", tsZero, true},
+		{"changed repository", "example/other", "feature", tsZero, false},
+		{"changed branch", "example/project", "other", tsZero, false},
+		{"changed call time", "example/project", "feature", tsHour1, false},
+		{"no push report", "", "", tsZero, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := testDB(t)
+			insertSession(t, source, "push-session", "project-a")
+			insertMessages(t, source, commitMessages("push-session", `{"command":"git push --porcelain"}`, "To https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678")...)
+			require.NoError(t, source.ResolveBranchPushes(t.Context(), func(context.Context, string, string, []time.Time) ([]gitlog.HeadBranchPR, error) {
+				return []gitlog.HeadBranchPR{{URL: "https://github.com/example/project/pull/42", Repository: "example/project", Number: 42, CreatedAt: "2023-01-01T00:00:00Z"}}, nil
+			}))
+			oldLinks, err := source.SessionBranchPushPRLinks(t.Context(), "push-session")
+			require.NoError(t, err)
+			require.Len(t, oldLinks, 1)
+
+			rebuilt := testDB(t)
+			insertSession(t, rebuilt, "push-session", "project-a")
+			output := ""
+			if tc.repo != "" {
+				output = fmt.Sprintf("To https://github.com/%s.git\n \tHEAD:refs/heads/%s\tabc1234..def5678", tc.repo, tc.branch)
+			}
+			messages := commitMessages("push-session", `{"command":"git push --porcelain"}`, output)
+			messages[2].Timestamp = tc.timestamp
+			insertMessages(t, rebuilt, messages...)
+			require.NoError(t, rebuilt.CopySessionMetadataFrom(t.Context(), source.Path()))
+			links, err := rebuilt.SessionBranchPushPRLinks(t.Context(), "push-session")
+			require.NoError(t, err)
+			if tc.wantLink {
+				assert.Equal(t, oldLinks, links)
+			} else {
+				assert.Empty(t, links)
+			}
+			var encoded string
+			require.NoError(t, rebuilt.getReader().QueryRowContext(t.Context(), `SELECT pr_links FROM sessions WHERE id='push-session'`).Scan(&encoded))
+			assert.Equal(t, links, DecodePRLinks(encoded))
+		})
+	}
+}
+
 func TestBranchPushUpgrade(t *testing.T) {
 	d := testDB(t)
 	insertSession(t, d, "push-session", "project-a")
