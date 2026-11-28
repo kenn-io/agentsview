@@ -138,8 +138,6 @@ func newServer(opts ServeOptions) *mcp.Server {
 		}},
 	}, &mcp.ServerOptions{Instructions: instructions})
 
-	catalog.Register(s)
-
 	s.AddReceivingMiddleware(argumentHints)
 
 	s.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
@@ -185,6 +183,10 @@ func newServer(opts ServeOptions) *mcp.Server {
 		ReadOnlyHint: true, DestructiveHint: &nonDestructive,
 		IdempotentHint: true, OpenWorldHint: &openWorld,
 	}
+	skillsTool := catalog.Tool()
+	skillsTool.Annotations = readOnly
+	s.AddTool(skillsTool, catalog.Handler)
+
 	memoryOnly := opts.Profile == ProfileMemory
 
 	mcp.AddTool(s, &mcp.Tool{Name: ToolGetCompactionSummaries, Description: "Read full compaction summaries for one session_id or sessions active since active_since. Use next_cursor to continue.", Annotations: readOnly}, t.compactionSummaries)

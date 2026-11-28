@@ -29,6 +29,12 @@ hit's location. get_messages reads message text only and omits separate
 thinking and tool payloads. Adjacent dialogue does not verify a matching
 payload.
 
+For a location: message hit whose role is outside the default user and
+assistant roles, include the hit role in the get_messages roles array when it
+is eligible (for example, tool). Verify that the returned ordinal contains
+the match before citing it. If the matching message cannot be read, disclose
+the gap.
+
 Pass a returned transcript_revision as expected_revision to get_messages with
 the full session ID. Consume each body_cursor before advancing next_from. To
 continue, keep session_id and omit around, before, after, from, direction and

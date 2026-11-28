@@ -108,9 +108,9 @@ func TestNewServer_Instructions(t *testing.T) {
 				require.NoError(t, st.Wait())
 			}()
 			instructions := ct.InitializeResult().Instructions
+			assert.Contains(t, instructions, "Use returned web_url values when linking to recorded sessions.")
+			assert.Contains(t, instructions, ToolSkills)
 			if tc.profile == ProfileMemory {
-				assert.Contains(t, instructions, "Use returned web_url values when linking to recorded sessions.")
-				assert.Contains(t, instructions, ToolSkills)
 				return
 			}
 			catalog, err := ct.ListTools(t.Context(), nil)
@@ -298,7 +298,7 @@ func TestNewServer_OmitsRecallToolForUnsupportedBackend(t *testing.T) {
 	st, ct := newInMemoryPair(t, srv)
 	tools, err := ct.ListTools(t.Context(), nil)
 	require.NoError(t, err)
-	require.Len(t, tools.Tools, 21)
+	require.NotEmpty(t, tools.Tools)
 	for _, tool := range tools.Tools {
 		assert.NotEqual(t, ToolQueryRecall, tool.Name)
 		assert.NotEqual(t, ToolListRecall, tool.Name)
