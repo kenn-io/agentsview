@@ -177,7 +177,6 @@ func TestBranchPushUsageOnlyDropsEvidence(t *testing.T) {
 	var count int
 	require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT count(*) FROM branch_pushes`).Scan(&count))
 	require.Equal(t, 1, count)
-	d.SetArchiveContent(config.ArchiveContentTranscripts)
 	d.SetArchiveContent(config.ArchiveContentUsage)
 	session, err := d.GetSession(t.Context(), "usage")
 	require.NoError(t, err)
