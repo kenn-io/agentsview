@@ -1305,21 +1305,16 @@ func (db *DB) GetArtifactExportSession(
 	if err != nil || s == nil {
 		return s, err
 	}
-	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	structured, err := db.GetSessionStructuredPRLinks(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
-	var structured string
-	if err := tx.QueryRowContext(ctx, `SELECT structured_pr_links FROM sessions WHERE id=?`, id).Scan(&structured); err != nil {
-		return nil, err
-	}
-	pushLinks, err := branchPushPRLinksTx(contextTransaction{ctx: ctx, tx: tx}, id)
+	pushLinks, err := db.SessionBranchPushPRLinks(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	s.PRLinks = parser.CombinePRLinks(DecodePRLinks(structured), pushLinks)
-	return s, tx.Commit()
+	s.PRLinks = parser.CombinePRLinks(structured, pushLinks)
+	return s, nil
 }
 
 func (db *DB) getSessionFullUncoalesced(

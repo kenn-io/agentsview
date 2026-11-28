@@ -2490,18 +2490,15 @@ func probeDatabase(ctx context.Context, path string, includeScoped bool) (schema
 func probeDatabaseConn(ctx context.Context,
 	conn *sql.DB, includeScoped bool,
 ) (schemaRepairNeeded, dataStale, fullRebuild bool, err error) {
-	return probeDatabaseConnVersion(ctx, conn, includeScoped, dataVersion)
-}
 
-func probeDatabaseConnVersion(ctx context.Context, conn *sql.DB, includeScoped bool, binaryVersion int) (schemaRepairNeeded, dataStale, fullRebuild bool, err error) {
 	version, archiveOnly, err := readUserVersion(ctx, conn)
 	if err != nil {
 		return false, false, false, err
 	}
-	if version > binaryVersion {
+	if version > dataVersion {
 		return false, false, false, &DataVersionTooNewError{
 			DatabaseVersion: version,
-			BinaryVersion:   binaryVersion,
+			BinaryVersion:   dataVersion,
 		}
 	}
 

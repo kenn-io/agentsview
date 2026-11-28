@@ -13,7 +13,7 @@ import (
 )
 
 func branchPushLinksJob(cfg config.Config, database *db.DB, idle *server.IdleTracker) *poller.Job {
-	if !cfg.ResolvePushLinks || cfg.NoSync || cfg.ArchiveContent == config.ArchiveContentUsage || cfg.ArchiveContent == config.ArchiveContentTranscripts || database.ReadOnly() {
+	if !cfg.ResolvePushLinks || cfg.NoSync || database.ReadOnly() {
 		return nil
 	}
 	return &poller.Job{Name: "branch-push-links", Interval: 10 * time.Minute, RunAtStart: true, Run: func(ctx context.Context) error {
@@ -22,15 +22,23 @@ func branchPushLinksJob(cfg config.Config, database *db.DB, idle *server.IdleTra
 			return nil
 		}
 		defer done()
-		if err := database.BackfillBranchPushes(ctx); err != nil {
-			return err
-		}
-		token := resolveGitHubTokenForHost(ctx, "github.com")
-		if token == "" {
-			return errors.New("push link lookup needs a GitHub token; set AGENTSVIEW_GITHUB_TOKEN or run gh auth login")
-		}
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		defer cancel()
+		token := ""
+		var tokenErr error
+		tokenChecked := false
 		return database.ResolveBranchPushes(ctx, func(ctx context.Context, host, repo, branch string) ([]gitlog.HeadBranchPR, error) {
+			if !tokenChecked {
+				tokenChecked = true
+				token = resolveGitHubTokenForHost(ctx, "github.com")
+				if token == "" {
+					tokenErr = errors.New("push link lookup needs a GitHub token; set AGENTSVIEW_GITHUB_TOKEN or run gh auth login")
+				}
+			}
+			if tokenErr != nil {
+				return nil, tokenErr
+			}
 			return gitlog.HeadBranchPRs(ctx, host, repo, branch, token)
-		}, 50)
+		})
 	}}
 }

@@ -2,14 +2,12 @@ package db
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
 
-	"go.kenn.io/agentsview/internal/config"
 	gitlog "go.kenn.io/agentsview/internal/db/git"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -36,7 +34,7 @@ func refreshSessionBranchPushesTx(tx transactionQueries, id string, calls []comm
 			}
 		}
 	}
-	rows, err := tx.Query(`SELECT host,repo,branch,pushed_at,COALESCE(pr_links,'') FROM branch_pushes WHERE session_id=?`, id)
+	rows, err := tx.Query(`SELECT host,repo,branch,call_at,COALESCE(pr_links,'') FROM branch_pushes WHERE session_id=?`, id)
 	if err != nil {
 		return err
 	}
@@ -60,12 +58,12 @@ func refreshSessionBranchPushesTx(tx transactionQueries, id string, calls []comm
 		return err
 	}
 	for _, e := range stale {
-		if _, err := tx.Exec(`DELETE FROM branch_pushes WHERE session_id=? AND host=? AND repo=? AND branch=? AND pushed_at=?`, id, e.host, e.repo, e.branch, e.at); err != nil {
+		if _, err := tx.Exec(`DELETE FROM branch_pushes WHERE session_id=? AND host=? AND repo=? AND branch=? AND call_at=?`, id, e.host, e.repo, e.branch, e.at); err != nil {
 			return err
 		}
 	}
 	for _, e := range found {
-		if _, err := tx.Exec(`INSERT OR IGNORE INTO branch_pushes(session_id,host,repo,branch,pushed_at) VALUES(?,?,?,?,?)`, id, e.host, e.repo, e.branch, e.at); err != nil {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO branch_pushes(session_id,host,repo,branch,call_at) VALUES(?,?,?,?,?)`, id, e.host, e.repo, e.branch, e.at); err != nil {
 			return err
 		}
 	}
@@ -85,7 +83,7 @@ func shellOutputPayload(text string) string {
 }
 
 func branchPushPRLinksTx(tx transactionQueries, id string) ([]PRLink, error) {
-	rows, err := tx.Query(`SELECT pr_links FROM branch_pushes WHERE session_id=? AND pr_links IS NOT NULL ORDER BY pushed_at,host,repo,branch`, id)
+	rows, err := tx.Query(`SELECT pr_links FROM branch_pushes WHERE session_id=? AND pr_links IS NOT NULL ORDER BY call_at,host,repo,branch`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -116,9 +114,10 @@ func (d *DB) SessionBranchPushPRLinks(ctx context.Context, id string) ([]PRLink,
 
 type BranchPushLookup func(context.Context, string, string, string) ([]gitlog.HeadBranchPR, error)
 
-// ResolveBranchPushes resolves at most limit distinct branch groups.
-func (d *DB) ResolveBranchPushes(ctx context.Context, lookup BranchPushLookup, limit int) error {
-	rows, err := d.getReader().QueryContext(ctx, `SELECT host,repo,branch FROM branch_pushes WHERE pr_links IS NULL GROUP BY host,repo,branch ORDER BY MIN(attempted_at),MAX(julianday(pushed_at)) DESC,host,repo,branch LIMIT ?`, limit)
+// ResolveBranchPushes resolves up to 100 due branch groups, oldest first.
+func (d *DB) ResolveBranchPushes(ctx context.Context, lookup BranchPushLookup) error {
+	cutoff := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339Nano)
+	rows, err := d.getReader().QueryContext(ctx, `SELECT host,repo,branch FROM branch_pushes WHERE pr_links IS NULL GROUP BY host,repo,branch HAVING MAX(CASE WHEN attempted_at='' OR attempted_at<=? THEN 1 ELSE 0 END)=1 ORDER BY MIN(COALESCE(NULLIF(attempted_at,''),call_at)),host,repo,branch LIMIT 100`, cutoff)
 	if err != nil {
 		return err
 	}
@@ -159,7 +158,7 @@ func (d *DB) resolveBranchPushGroup(ctx context.Context, host, repo, branch stri
 		return err
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, `SELECT session_id,pushed_at FROM branch_pushes WHERE host=? AND repo=? AND branch=? AND pr_links IS NULL`, host, repo, branch)
+	rows, err := tx.QueryContext(ctx, `SELECT session_id,call_at FROM branch_pushes WHERE host=? AND repo=? AND branch=? AND pr_links IS NULL`, host, repo, branch)
 	if err != nil {
 		return err
 	}
@@ -180,7 +179,7 @@ func (d *DB) resolveBranchPushGroup(ctx context.Context, host, repo, branch stri
 	}
 	for _, p := range pendingRows {
 		if lookupErr != nil {
-			_, err = tx.ExecContext(ctx, `UPDATE branch_pushes SET attempted_at=? WHERE session_id=? AND host=? AND repo=? AND branch=? AND pushed_at=?`, time.Now().UTC().Format(time.RFC3339Nano), p.id, host, repo, branch, p.at)
+			_, err = tx.ExecContext(ctx, `UPDATE branch_pushes SET attempted_at=? WHERE session_id=? AND host=? AND repo=? AND branch=? AND call_at=?`, time.Now().UTC().Format(time.RFC3339Nano), p.id, host, repo, branch, p.at)
 		} else {
 			var links []PRLink
 			at, parseErr := time.Parse(time.RFC3339Nano, p.at)
@@ -194,7 +193,7 @@ func (d *DB) resolveBranchPushGroup(ctx context.Context, host, repo, branch stri
 					}
 				}
 			}
-			_, err = tx.ExecContext(ctx, `UPDATE branch_pushes SET pr_links=?,attempted_at=? WHERE session_id=? AND host=? AND repo=? AND branch=? AND pushed_at=?`, EncodePRLinks(links), time.Now().UTC().Format(time.RFC3339Nano), p.id, host, repo, branch, p.at)
+			_, err = tx.ExecContext(ctx, `UPDATE branch_pushes SET pr_links=?,attempted_at=? WHERE session_id=? AND host=? AND repo=? AND branch=? AND call_at=?`, EncodePRLinks(links), time.Now().UTC().Format(time.RFC3339Nano), p.id, host, repo, branch, p.at)
 			if err == nil {
 				err = refreshSessionPromptPRLinksTx(ctx, contextTransaction{ctx: ctx, tx: tx}, p.id)
 			}
@@ -207,55 +206,4 @@ func (d *DB) resolveBranchPushGroup(ctx context.Context, host, repo, branch stri
 		}
 	}
 	return tx.Commit()
-}
-
-// BackfillBranchPushes extracts historical push evidence in short transactions.
-func (d *DB) BackfillBranchPushes(ctx context.Context) error {
-	if d.ArchiveContent() != config.ArchiveContentFull {
-		return nil
-	}
-	const batchSize = 128
-	last := ""
-	for {
-		var ids []string
-		err := d.Update(ctx, func(tx *sql.Tx) error {
-			var done int
-			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM stats WHERE key='branch_pushes_backfill_v1' AND value!=0`).Scan(&done); err != nil {
-				return err
-			}
-			if done != 0 {
-				return nil
-			}
-			rows, err := tx.QueryContext(ctx, `SELECT DISTINCT session_id FROM tool_calls WHERE session_id>? AND category='Bash' AND input_json LIKE '%git%' AND input_json LIKE '%push%' ORDER BY session_id LIMIT ?`, last, batchSize)
-			if err != nil {
-				return err
-			}
-			for rows.Next() {
-				var id string
-				if err := rows.Scan(&id); err != nil {
-					rows.Close()
-					return err
-				}
-				ids = append(ids, id)
-			}
-			err = rows.Err()
-			rows.Close()
-			if err != nil {
-				return err
-			}
-			for _, id := range ids {
-				if err := refreshSessionShellLinksTx(contextTransaction{ctx: ctx, tx: tx}, id, false, true); err != nil {
-					return err
-				}
-			}
-			if len(ids) < batchSize {
-				_, err = tx.ExecContext(ctx, `INSERT INTO stats(key,value) VALUES('branch_pushes_backfill_v1',1) ON CONFLICT(key) DO UPDATE SET value=1`)
-			}
-			return err
-		})
-		if err != nil || len(ids) < batchSize {
-			return err
-		}
-		last = ids[len(ids)-1]
-	}
 }

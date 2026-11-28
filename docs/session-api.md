@@ -720,18 +720,21 @@ produce a hostless `-R` link. Transcript-only and usage-only archives do not
 retain tool inputs, so they cannot recover command or child-agent prompt links.
 
 Set `resolve_push_links = true` in `config.toml` to look up pull requests
-for successful pushes to existing GitHub branches. AgentsView sends the
-repository and branch names to GitHub using `gh` and its token, then links PRs
-that were open when the push occurred. Lookups run at startup and every ten
-minutes. The first run scans retained sessions in batches before looking up pushes.
-Only `github.com` remotes with retained Git push reports are supported. A successful
-update must identify a branch through porcelain output or an explicit branch
-refspec. Ordinary reports with an unqualified destination are ambiguous and
-are skipped; quiet output cannot be resolved. A fork's PRs are searched in
-the fork and its parent, so PRs in unrelated repositories are missed. Hosted
-raw projection does not perform lookups; replicas receive links from the local
-archive. Transcript-only and usage-only archives discard tool inputs and results, so
-they cannot derive push links, including when lookup is enabled.
+for successful pushes to existing GitHub branches. AgentsView sends repository
+and branch names to GitHub using `gh` and its token. A PR must be open at the
+timestamp on the message containing the shell call. Calls without a timestamp
+are skipped. If a PR opens later while the command is still running, that push
+stays unlinked.
+
+Reports must show a successful two-dot update or a porcelain update to a branch.
+Quiet output, ordinary forced-update reports, and commands with dynamic arguments
+cannot prove the update and are skipped. Only `github.com` remotes are supported.
+For forks, lookup searches the fork and its parent. Failed lookups retry after an
+hour. Lookups run at startup and every ten minutes, in batches of 100 branches.
+
+Transcript-only and usage-only archives do not retain the inputs and results
+needed to derive push links. Hosted raw projection does not perform lookups;
+replicas receive links from the local archive.
 
 To filter by pull request, use `session list --pr` or the `pr` query parameter.
 Pass `owner/repo` for any pull request in that repository, `owner/repo#123` for

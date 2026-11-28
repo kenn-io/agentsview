@@ -13,13 +13,12 @@ type PushTarget struct {
 	Host, Repository, Branch string
 }
 
-var pushUpdateRE = regexp.MustCompile(`^\s*\+?\s*[0-9a-fA-F]+\.\.{1,2}[0-9a-fA-F]+\s+(\S+)\s+->\s+(\S+)(?:\s+\(forced update\))?\s*$`)
+var pushUpdateRE = regexp.MustCompile(`^\s*[0-9a-fA-F]+\.\.[0-9a-fA-F]+\s+(\S+)\s+->\s+(\S+)\s*$`)
 
 // PushTargets accepts only reports that prove the destination is a branch.
 func PushTargets(command, output string) []PushTarget {
-	destinations := map[string]string{}
 	pushes := 0
-	dry := false
+	unsafe := false
 	var scan func(string, int)
 	scan = func(text string, depth int) {
 		if depth > 8 {
@@ -47,6 +46,11 @@ func PushTargets(command, output string) []PushTarget {
 			}
 			for i := 1; i < len(words); i++ {
 				if !literal[i] {
+					for j := i + 1; j < len(words); j++ {
+						if literal[j] && words[j] == "push" {
+							unsafe = true
+						}
+					}
 					return true
 				}
 				if words[i] != "push" {
@@ -54,15 +58,8 @@ func PushTargets(command, output string) []PushTarget {
 				}
 				pushes++
 				for j := i + 1; j < len(words); j++ {
-					if !literal[j] {
-						continue
-					}
-					if words[j] == "--dry-run" || strings.HasPrefix(words[j], "-") && !strings.HasPrefix(words[j], "--") && strings.Contains(words[j][1:], "n") {
-						dry = true
-					}
-					src, dst, ok := strings.Cut(strings.TrimPrefix(words[j], "+"), ":")
-					if ok && src != "" && strings.HasPrefix(dst, "refs/heads/") {
-						destinations[src] = dst
+					if !literal[j] || words[j] == "--dry-run" || strings.HasPrefix(words[j], "-") && !strings.HasPrefix(words[j], "--") && strings.Contains(words[j][1:], "n") {
+						unsafe = true
 					}
 				}
 				break
@@ -71,7 +68,7 @@ func PushTargets(command, output string) []PushTarget {
 		})
 	}
 	scan(command, 0)
-	if pushes != 1 || dry {
+	if pushes == 0 || unsafe {
 		return nil
 	}
 	var targets []PushTarget
@@ -101,12 +98,8 @@ func PushTargets(command, output string) []PushTarget {
 			}
 		} else if match := pushUpdateRE.FindStringSubmatch(line); match != nil {
 			dst := match[2]
-			if strings.HasPrefix(dst, "refs/heads/") {
+			if !strings.HasPrefix(dst, "refs/") || strings.HasPrefix(dst, "refs/heads/") {
 				branch = strings.TrimPrefix(dst, "refs/heads/")
-			} else if !strings.HasPrefix(dst, "refs/") {
-				if ref, ok := destinations[match[1]]; ok && strings.TrimPrefix(ref, "refs/heads/") == dst {
-					branch = dst
-				}
 			}
 		}
 		if branch != "" {

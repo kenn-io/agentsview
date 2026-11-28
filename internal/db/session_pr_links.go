@@ -322,8 +322,22 @@ const promptPRLinksDataVersion = 184
 // Copy and refresh in the version transaction so old archives never hold derived links.
 func (db *DB) upgradePRLinksTx(ctx context.Context, tx *sql.Tx) error {
 	version, _, err := readUserVersion(ctx, tx)
-	if err != nil || version >= toolPRLinksDataVersion {
+	if err != nil {
 		return err
+	}
+	if version < 193 && !db.ArchiveContent().OmitsToolContent() {
+		ids, err := sessionIDsTx(ctx, tx, `id IN (SELECT session_id FROM tool_calls WHERE category='Bash' AND input_json LIKE '%git%' AND input_json LIKE '%push%')`)
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if err := refreshSessionShellLinksTx(contextTransaction{ctx: ctx, tx: tx}, id); err != nil {
+				return fmt.Errorf("backfilling push links: %w", err)
+			}
+		}
+	}
+	if version >= toolPRLinksDataVersion {
+		return nil
 	}
 	if version < promptPRLinksDataVersion {
 		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET structured_pr_links=pr_links WHERE structured_pr_links IS NOT pr_links`); err != nil {

@@ -342,10 +342,9 @@ func TestArtifactSyncResolvedPushLink(t *testing.T) {
 	require.Equal(t, 1, nodeA.engine.SyncAll(ctx, nil).Synced)
 	assert.Equal(t, 1, syncArtifactNode(t, nodeA, target).ExportedSessions)
 	assert.Equal(t, 1, syncArtifactNode(t, nodeB, target).ImportedSessions)
-	require.NoError(t, nodeA.database.BackfillBranchPushes(ctx))
 	require.NoError(t, nodeA.database.ResolveBranchPushes(ctx, func(context.Context, string, string, string) ([]gitlog.HeadBranchPR, error) {
 		return []gitlog.HeadBranchPR{{URL: "https://github.com/example/project/pull/42", Repository: "example/project", Number: 42, CreatedAt: "2026-01-01T00:00:00Z"}}, nil
-	}, 50))
+	}))
 	assert.Equal(t, 1, syncArtifactNode(t, nodeA, target).ExportedSessions)
 	assert.Equal(t, 1, syncArtifactNode(t, nodeB, target).ImportedSessions)
 	page, err := nodeB.database.ListSessions(ctx, db.SessionFilter{PR: db.PRFilter{Repository: "example/project", Number: 42}})

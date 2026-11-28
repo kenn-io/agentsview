@@ -1897,9 +1897,9 @@ CREATE TABLE IF NOT EXISTS branch_pushes (
     host TEXT NOT NULL,
     repo TEXT NOT NULL,
     branch TEXT NOT NULL,
-    pushed_at TEXT NOT NULL,
+    call_at TEXT NOT NULL,
     pr_links TEXT,
     attempted_at TEXT NOT NULL DEFAULT '',
-    PRIMARY KEY (session_id, host, repo, branch, pushed_at)
+    PRIMARY KEY (session_id, host, repo, branch, call_at)
 );
 CREATE INDEX IF NOT EXISTS idx_branch_pushes_pending ON branch_pushes(host, repo, branch) WHERE pr_links IS NULL;

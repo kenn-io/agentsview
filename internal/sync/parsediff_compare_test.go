@@ -2645,7 +2645,7 @@ func TestCompareStoredSessionBranchPushLinks(t *testing.T) {
 	require.Zero(t, failed)
 	err := d.ResolveBranchPushes(t.Context(), func(context.Context, string, string, string) ([]gitlog.HeadBranchPR, error) {
 		return []gitlog.HeadBranchPR{{URL: "https://github.com/example/project/pull/42", Repository: "example/project", Number: 42, CreatedAt: "2025-01-01T00:00:00Z"}}, nil
-	}, 50)
+	})
 	require.NoError(t, err)
 	links, err := d.SessionBranchPushPRLinks(t.Context(), pw.sess.ID)
 	require.NoError(t, err)

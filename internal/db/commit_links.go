@@ -502,10 +502,10 @@ func bumpIncrementalTranscriptRevisionTx(ctx context.Context, tx transactionQuer
 }
 
 func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error {
-	return refreshSessionShellLinksTx(tx, sessionID, true, true)
+	return refreshSessionShellLinksTx(tx, sessionID)
 }
 
-func refreshSessionShellLinksTx(tx transactionQueries, sessionID string, refreshCommits, refreshPushes bool) error {
+func refreshSessionShellLinksTx(tx transactionQueries, sessionID string) error {
 	var calls []commitCall
 	var cwd string
 	load := func(filter string, args ...any) error {
@@ -527,15 +527,10 @@ func refreshSessionShellLinksTx(tx transactionQueries, sessionID string, refresh
 		}
 		return rows.Err()
 	}
-	filter := `input_json LIKE '%commit%'`
-	if refreshPushes && refreshCommits {
-		filter = `(input_json LIKE '%push%' OR input_json LIKE '%commit%')`
-	} else if refreshPushes {
-		filter = `input_json LIKE '%push%'`
-	}
+
 	rows, err := tx.Query(`SELECT id, input_json FROM tool_calls
  WHERE session_id=? AND (category='Bash' OR tool_name='wait')
- AND input_json LIKE '%git%' AND `+filter, sessionID)
+ AND input_json LIKE '%git%' AND (input_json LIKE '%push%' OR input_json LIKE '%commit%')`, sessionID)
 	if err != nil {
 		return err
 	}
@@ -546,7 +541,7 @@ func refreshSessionShellLinksTx(tx transactionQueries, sessionID string, refresh
 		if err := rows.Scan(&id, &input); err != nil {
 			return err
 		}
-		if (refreshCommits && invokesGitCommit(commitCommandText(input))) || (refreshPushes && pushCommandRE.MatchString(commitCommandText(input))) {
+		if invokesGitCommit(commitCommandText(input)) || pushCommandRE.MatchString(commitCommandText(input)) {
 			ids = append(ids, id)
 		}
 	}
@@ -561,18 +556,16 @@ func refreshSessionShellLinksTx(tx transactionQueries, sessionID string, refresh
 			return err
 		}
 	}
+
 	if len(calls) == 0 {
-		if !refreshCommits && refreshPushes {
-			return refreshSessionBranchPushesTx(tx, sessionID, nil)
+		if err := refreshSessionBranchPushesTx(tx, sessionID, nil); err != nil {
+			return err
 		}
 		var stored bool
 		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM commit_links WHERE session_id=?)`, sessionID).Scan(&stored); err != nil {
 			return err
 		}
 		if !stored {
-			if refreshPushes {
-				return refreshSessionBranchPushesTx(tx, sessionID, nil)
-			}
 			return nil
 		}
 	}
@@ -632,13 +625,8 @@ func refreshSessionShellLinksTx(tx transactionQueries, sessionID string, refresh
 		}
 		return cmp.Compare(a.CallIndex, b.CallIndex)
 	})
-	if refreshPushes {
-		if err := refreshSessionBranchPushesTx(tx, sessionID, calls); err != nil {
-			return err
-		}
-	}
-	if !refreshCommits {
-		return nil
+	if err := refreshSessionBranchPushesTx(tx, sessionID, calls); err != nil {
+		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM commit_links WHERE session_id=?`, sessionID); err != nil {
 		return err
@@ -687,7 +675,7 @@ func (d *DB) backfillCommitLinksLocked(ctx context.Context, w *writerHandle) err
 		if err != nil {
 			return err
 		}
-		if err := refreshSessionShellLinksTx(tx, id, true, false); err != nil {
+		if err := refreshSessionShellLinksTx(tx, id); err != nil {
 			return fmt.Errorf("backfilling commit links: %w", err)
 		}
 		after, err := sessionCommitLinkRows(ctx, tx, "{}", "l.session_id=?", id)
