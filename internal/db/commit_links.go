@@ -405,7 +405,7 @@ func commitLinks(calls []commitCall, cwd string) []CommitLink {
 
 func commitLinkCandidate(input, tool, category string) bool {
 	return (category == "Bash" || tool == "wait") &&
-		(invokesGitCommit(commitCommandText(input)) || len(commitPollIDs(input, tool)) > 0)
+		(invokesGitCommit(commitCommandText(input)) || pushCommandRE.MatchString(commitCommandText(input)) || len(commitPollIDs(input, tool)) > 0)
 }
 
 func bumpIncrementalTranscriptRevisionTx(ctx context.Context, tx transactionQueries, sessionID string, msgs []Message, update IncrementalSessionUpdate, usageOnly bool) error {
@@ -461,7 +461,7 @@ func bumpIncrementalTranscriptRevisionTx(ctx context.Context, tx transactionQuer
 		}
 	}
 	if !usageOnly {
-		if update.ReplaceFromOrdinal != nil {
+		if update.ReplaceFromOrdinal != nil || refresh {
 			if err := refreshSessionPromptPRLinksTx(ctx, tx, sessionID); err != nil {
 				return err
 			}
@@ -496,7 +496,7 @@ func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error 
 	}
 	rows, err := tx.Query(`SELECT id, input_json FROM tool_calls
  WHERE session_id=? AND (category='Bash' OR tool_name='wait')
- AND input_json LIKE '%git%' AND input_json LIKE '%commit%'`, sessionID)
+ AND input_json LIKE '%git%' AND (input_json LIKE '%commit%' OR input_json LIKE '%push%')`, sessionID)
 	if err != nil {
 		return err
 	}
@@ -507,7 +507,7 @@ func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error 
 		if err := rows.Scan(&id, &input); err != nil {
 			return err
 		}
-		if invokesGitCommit(commitCommandText(input)) {
+		if invokesGitCommit(commitCommandText(input)) || pushCommandRE.MatchString(commitCommandText(input)) {
 			ids = append(ids, id)
 		}
 	}
@@ -528,7 +528,7 @@ func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error 
 			return err
 		}
 		if !stored {
-			return nil
+			return refreshSessionBranchPushesTx(tx, sessionID, nil)
 		}
 	}
 	for loaded := 0; loaded < len(calls); {
@@ -587,6 +587,9 @@ func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error 
 		}
 		return cmp.Compare(a.CallIndex, b.CallIndex)
 	})
+	if err := refreshSessionBranchPushesTx(tx, sessionID, calls); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(`DELETE FROM commit_links WHERE session_id=?`, sessionID); err != nil {
 		return err
 	}

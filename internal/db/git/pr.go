@@ -109,3 +109,79 @@ func ghEnv(ghToken string) []string {
 	env = append(env, "GH_TOKEN="+ghToken)
 	return env
 }
+
+// HeadBranchPR describes a PR and the time during which it was open.
+type HeadBranchPR struct {
+	URL        string
+	Repository string
+	Number     int
+	CreatedAt  string
+	ClosedAt   string
+}
+
+// HeadBranchPRs finds PRs in the pushed repository and its parent for a fork.
+func HeadBranchPRs(ctx context.Context, host, repo, branch, token string) ([]HeadBranchPR, error) {
+	if host != "github.com" {
+		return nil, fmt.Errorf("unsupported GitHub host %q", host)
+	}
+	api := func(args ...string) ([]byte, error) {
+		cmd := exec.CommandContext(ctx, "gh", append([]string{"api"}, args...)...)
+		cmd.Env = ghEnv(token)
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		if err != nil {
+			if strings.Contains(stderr.String(), "HTTP 404") {
+				return nil, nil
+			}
+			return nil, fmt.Errorf("gh api: %w: %s", err, strings.TrimSpace(stderr.String()))
+		}
+		return out, nil
+	}
+	out, err := api("repos/" + repo)
+	if err != nil || len(out) == 0 {
+		return nil, err
+	}
+	var metadata struct {
+		Parent *struct {
+			FullName string `json:"full_name"`
+		} `json:"parent"`
+	}
+	if err := json.Unmarshal(out, &metadata); err != nil {
+		return nil, err
+	}
+	repos := []string{repo}
+	if metadata.Parent != nil && metadata.Parent.FullName != "" && !strings.EqualFold(metadata.Parent.FullName, repo) {
+		repos = append(repos, metadata.Parent.FullName)
+	}
+	owner, _, _ := strings.Cut(repo, "/")
+	var result []HeadBranchPR
+	for _, base := range repos {
+		out, err := api("--method", "GET", "--paginate", "--slurp", "repos/"+base+"/pulls", "-f", "head="+owner+":"+branch, "-f", "state=all", "-f", "per_page=100")
+		if err != nil {
+			return nil, err
+		}
+		if len(out) == 0 {
+			continue
+		}
+		var pages [][]struct {
+			URL       string  `json:"html_url"`
+			Number    int     `json:"number"`
+			CreatedAt string  `json:"created_at"`
+			ClosedAt  *string `json:"closed_at"`
+		}
+		if err := json.Unmarshal(out, &pages); err != nil {
+			return nil, err
+		}
+		for _, page := range pages {
+			for _, pr := range page {
+				closed := ""
+				if pr.ClosedAt != nil {
+					closed = *pr.ClosedAt
+				}
+				result = append(result, HeadBranchPR{pr.URL, base, pr.Number, pr.CreatedAt, closed})
+			}
+		}
+	}
+	return result, nil
+}

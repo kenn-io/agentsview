@@ -273,7 +273,11 @@ func refreshSessionPromptPRLinksTx(ctx context.Context, tx transactionQueries, i
 	if err != nil {
 		return err
 	}
-	links := parser.CombinePRLinks(DecodePRLinks(structured), PromptPRLinks(messages), tools)
+	pushes, err := branchPushPRLinksTx(tx, id)
+	if err != nil {
+		return err
+	}
+	links := parser.CombinePRLinks(DecodePRLinks(structured), PromptPRLinks(messages), tools, pushes)
 	return writeSessionPromptPRLinksTx(tx, id, stored, links)
 }
 

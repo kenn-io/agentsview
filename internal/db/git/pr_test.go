@@ -156,3 +156,18 @@ echo '[]'
 	require.NoError(t, err, "read side channel")
 	assert.Equal(t, "injected-token-123", string(got), "GH_TOKEN in env")
 }
+
+func TestHeadBranchPRsFork(t *testing.T) {
+	dir := writeGhStub(t, `#!/bin/sh
+case "$*" in
+ *repos/example/fork/pulls*) echo '[[{"html_url":"https://github.com/example/fork/pull/1","number":1,"created_at":"2026-01-01T00:00:00Z","closed_at":null}]]' ;;
+ *repos/upstream/project/pulls*) echo '[[{"html_url":"https://github.com/upstream/project/pull/2","number":2,"created_at":"2026-01-01T00:00:00Z","closed_at":null}]]' ;;
+ *) echo '{"parent":{"full_name":"upstream/project"}}' ;;
+esac
+`)
+	prependPath(t, dir)
+	got, err := HeadBranchPRs(t.Context(), "github.com", "example/fork", "feature", "token")
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	assert.Equal(t, "upstream/project", got[1].Repository)
+}

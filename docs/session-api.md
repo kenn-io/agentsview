@@ -719,6 +719,16 @@ host/owner/repo` for another host. A command containing `GH_HOST` does not
 produce a hostless `-R` link. Transcript-only and usage-only archives do not
 retain tool inputs, so they cannot recover command or child-agent prompt links.
 
+Set `resolve_push_links = true` in `config.toml` to look up pull requests
+for successful pushes to existing GitHub branches. AgentsView sends the
+repository and branch names to GitHub using `gh` and its token, then links PRs
+that were open when the push occurred. Lookups run at startup and every ten
+minutes. Only `github.com` remotes with retained Git push reports are supported;
+quiet and porcelain output cannot be resolved. A fork's PRs are searched in
+the fork and its parent, so PRs in unrelated repositories are missed. Hosted
+raw projection does not perform lookups; replicas receive links from the local
+archive. Archives that discarded tool results cannot recover older pushes.
+
 To filter by pull request, use `session list --pr` or the `pr` query parameter.
 Pass `owner/repo` for any pull request in that repository, `owner/repo#123` for
 one pull request, or `github.com::owner/repo#123` to restrict matches to a

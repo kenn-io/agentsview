@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"context"
 	"encoding/json/jsontext"
 	"errors"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	gitlog "go.kenn.io/agentsview/internal/db/git"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
@@ -2629,5 +2631,31 @@ func TestCompareStoredSessionPromptAndCommandLinks(t *testing.T) {
 				assert.NotEqual(t, FieldPRLinks, diff.Field)
 			}
 		})
+	}
+}
+
+func TestCompareStoredSessionBranchPushLinks(t *testing.T) {
+	d := openTestDB(t)
+	e := NewEngine(t.Context(), d, EngineConfig{Machine: "test-machine"})
+	pw := pdToolSession("pd-push-links")
+	pw.msgs[1].ToolCalls[1].InputJSON = `{"cmd":"git push"}`
+	pw.msgs[2].ToolResults = append(pw.msgs[2].ToolResults, parser.ParsedToolResult{ToolUseID: "tu2", ContentRaw: `"To https://github.com/example/project.git\n abc1234..def5678 HEAD -> feature"`})
+	written, _, failed, _ := e.writeBatch([]pendingWrite{pw}, syncWriteBulk, false)
+	require.Equal(t, 1, written)
+	require.Zero(t, failed)
+	err := d.ResolveBranchPushes(t.Context(), func(context.Context, string, string, string) ([]gitlog.HeadBranchPR, error) {
+		return []gitlog.HeadBranchPR{{URL: "https://github.com/example/project/pull/42", Repository: "example/project", Number: 42, CreatedAt: "2025-01-01T00:00:00Z"}}, nil
+	}, 50)
+	require.NoError(t, err)
+	links, err := d.SessionBranchPushPRLinks(t.Context(), pw.sess.ID)
+	require.NoError(t, err)
+	require.Len(t, links, 1)
+	prepared, msgs, verdict := e.prepareSessionWrite(pw, nil)
+	require.Equal(t, sessionWriteOK, verdict)
+	stored := pdFetchStored(t, d, prepared.ID)
+	diffs, err := e.compareStoredSession(t.Context(), stored, prepared, msgs, nil)
+	require.NoError(t, err)
+	for _, diff := range diffs {
+		assert.NotEqual(t, FieldPRLinks, diff.Field)
 	}
 }

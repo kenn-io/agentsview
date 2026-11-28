@@ -2222,6 +2222,7 @@ func OpenReadOnly(ctx context.Context, path string) (*DB, error) {
 }
 
 var readOnlyRequiredTables = []string{
+	"branch_pushes",
 	"cursor_account_polls",
 	"commit_trailers",
 	"commit_links",
@@ -3692,6 +3693,9 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 		return err
 	}
 	if err := db.backfillCommitLinksLocked(ctx, w); err != nil {
+		return err
+	}
+	if err := db.backfillBranchPushesLocked(ctx, w); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {

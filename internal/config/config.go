@@ -1177,6 +1177,7 @@ type Config struct {
 	CursorAdminAPIKey    string                      `json:"cursor_admin_api_key,omitempty" toml:"cursor_admin_api_key"`
 	CursorAdminEmail     string                      `json:"cursor_admin_email,omitempty" toml:"cursor_admin_email"`
 	CursorAdminUserID    string                      `json:"cursor_admin_user_id,omitempty" toml:"cursor_admin_user_id"`
+	ResolvePushLinks     bool                        `json:"resolve_push_links" toml:"resolve_push_links"`
 	GithubToken          string                      `json:"github_token,omitempty" toml:"github_token"`
 	Terminal             TerminalConfig              `json:"terminal,omitempty" toml:"terminal"`
 	AuthToken            string                      `json:"auth_token,omitempty" toml:"auth_token"`
@@ -2055,6 +2056,7 @@ func (c *Config) applyConfigTOML(data string) error {
 	var file struct {
 		LocalMachineName               *string                `toml:"local_machine_name"`
 		GithubToken                    string                 `toml:"github_token"`
+		ResolvePushLinks               bool                   `toml:"resolve_push_links"`
 		CursorSecret                   string                 `toml:"cursor_secret"`
 		CursorAdminAPIKey              string                 `toml:"cursor_admin_api_key"`
 		CursorAdminAPIKeyFile          string                 `toml:"cursor_admin_api_key_file"`
@@ -2235,6 +2237,7 @@ func (c *Config) applyConfigTOML(data string) error {
 	}
 	c.RequireAuth = file.RequireAuth || file.RemoteAccess
 	c.DisableUpdateCheck = file.DisableUpdateCheck
+	c.ResolvePushLinks = file.ResolvePushLinks
 	if meta.IsDefined("archive_content") {
 		policy, err := ParseArchiveContent(file.ArchiveContent)
 		if err != nil {

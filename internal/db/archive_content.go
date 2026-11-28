@@ -419,6 +419,9 @@ func clearUsageOnlyTextTx(
 	); err != nil {
 		return fmt.Errorf("clearing usage-only titles for %s: %w", sessionID, err)
 	}
+	if _, err := tx.Exec(`DELETE FROM branch_pushes WHERE session_id=?`, sessionID); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(`UPDATE sessions SET pr_links=structured_pr_links, local_modified_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND pr_links IS NOT structured_pr_links`, sessionID); err != nil {
 		return err
 	}
