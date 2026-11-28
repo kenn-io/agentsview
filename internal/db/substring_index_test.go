@@ -1154,3 +1154,24 @@ func TestToolSubstringBuildBatchBounds(t *testing.T) {
 		assert.Equal(t, fmt.Sprintf("1:0:%d", toolSubstringBatchRows+1), cursor)
 	})
 }
+
+func TestRegexRequiredText(t *testing.T) {
+	for _, tc := range []struct {
+		pattern string
+		want    []RegexText
+	}{
+		{`\bdeadline`, []RegexText{{Text: "deadline"}}},
+		{`fo(o)`, []RegexText{{Text: "foo"}}},
+		{`(?i)KELVINs中文ABC`, []RegexText{{Text: "elvin", Fold: true}, {Text: "abc", Fold: true}}},
+		{`ab\x00cdef`, []RegexText{{Text: "ab"}, {Text: "cdef"}}},
+	} {
+		t.Run(tc.pattern, func(t *testing.T) {
+			assert.Equal(t, tc.want, RegexRequiredText(regexp.MustCompile(tc.pattern)))
+		})
+	}
+	var pattern strings.Builder
+	for i := range 1100 {
+		fmt.Fprintf(&pattern, `\bword%04d `, i)
+	}
+	assert.Len(t, RegexRequiredText(regexp.MustCompile(pattern.String())), 8)
+}

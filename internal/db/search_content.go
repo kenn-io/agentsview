@@ -1256,15 +1256,30 @@ func requiredLiterals(pattern string) []regexLiteral {
 	return literals
 }
 
-// LiteralPrefix extracts a required literal prefix from a regex for use
-// as a cheap SQL LIKE prefilter. Returns "" when no literal prefix exists.
-func LiteralPrefix(pattern string) string {
-	re, err := regexp.Compile(pattern)
-	if err != nil {
-		return ""
-	}
+// RegexText is text required by every match and whether it folds case.
+type RegexText struct {
+	Text string
+	Fold bool
+}
+
+// RegexRequiredText returns safe required text for replica candidate filters.
+func RegexRequiredText(re *regexp.Regexp) []RegexText {
+	var out []RegexText
+	literals := requiredLiterals(re.String())
 	prefix, _ := re.LiteralPrefix()
-	return prefix
+	if !strings.ContainsRune(prefix, 0) {
+		literals = regexBodyLiterals(re, literals)
+	}
+	for _, literal := range literals {
+		if strings.ContainsRune(literal.text, 0) {
+			continue
+		}
+		out = append(out, RegexText{Text: literal.text, Fold: literal.fold})
+		if len(out) == maxRegexSQLLiterals {
+			break
+		}
+	}
+	return out
 }
 
 // errFTSUnavailable is returned by the "fts" and "hybrid" content-search

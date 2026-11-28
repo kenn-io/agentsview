@@ -18,7 +18,7 @@ func SeedDialogueSearch(t *testing.T, d *db.DB) {
 	SeedSession(t, d, id, "dialogue-search", func(s *db.Session) {
 		s.StartedAt = new("2026-05-20T12:00:00Z")
 		s.UserMessageCount = 3
-		s.MessageCount = 11
+		s.MessageCount = 12
 	})
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), id, []db.Message{
 		{SessionID: id, Ordinal: 0, Role: "user", Content: "hello"},
@@ -67,6 +67,7 @@ func SeedDialogueSearch(t *testing.T, d *db.DB) {
 		{SessionID: id, Ordinal: 8, Role: "tool", Content: "classifiedtoolneedle", DialogueText: new("")},
 		{SessionID: id, Ordinal: 9, Role: "tool", Content: "unclassifiedneedle"},
 		{SessionID: id, Ordinal: 10, Role: "assistant", Content: "copiedneedle", DialogueText: new("copiedneedle")},
+		{SessionID: id, Ordinal: 11, Role: "user", Content: "Kelvin ſearch INVOICE Invoice invoice"},
 	}))
 }
 
@@ -177,7 +178,20 @@ func AssertDialogueSearchParity(t *testing.T, archive, mirror db.Store, modes ..
 						assert.Equal(t, want, project(got.Matches), "%s: %s", source, tc.pattern)
 					}
 				}
-				// Tool sources apply the same literal-prefix filter, including
+				for _, pattern := range []string{`\banswer`, `\breasoning`, `\btoolneedle`, `\bresultneedle`, `(?i)NEEDLE`, `(?i)kelvin`, `(?i)search`, `(?i)invoice`, `(?i)answer(?-i)needle`, `(?:answer|reasoning)needle`, `\bprefix_%\\path`} {
+					for _, source := range []string{"messages", "thinking", "tool_input", "tool_result"} {
+						for cursor := range 2 {
+							f := db.ContentSearchFilter{Pattern: pattern, Mode: mode, Sources: []string{source}, Project: "dialogue-search", Limit: 1, Cursor: cursor}
+							want, err := archive.SearchContent(t.Context(), f)
+							require.NoError(t, err)
+							got, err := mirror.SearchContent(t.Context(), f)
+							require.NoError(t, err)
+							assert.Equal(t, project(want.Matches), project(got.Matches), "%s %s cursor %d", source, pattern, cursor)
+							assert.Equal(t, want.NextCursor, got.NextCursor)
+						}
+					}
+				}
+				// Tool sources apply the same required-text filter, including
 				// both scoped branches of tool results.
 				for _, tc := range []struct{ source, pattern, location, snippet string }{
 					{"tool_input", `prefix_%\\\\path\s+input`, "tool_input", `{"command":"prefix_%\\path input"}`},
