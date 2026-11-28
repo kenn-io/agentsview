@@ -78,7 +78,6 @@ func PushTargets(command, output string) []PushTarget {
 						}
 						continue
 					}
-					// Git accepts unambiguous abbreviations of long options.
 					if len(words[j]) > 2 && strings.HasPrefix("--dry-run", words[j]) || strings.HasPrefix(words[j], "-") && !strings.HasPrefix(words[j], "--") && strings.Contains(words[j][1:], "n") { //nolint:gocritic // Check whether the option abbreviates --dry-run.
 						unsafe = true
 					}
