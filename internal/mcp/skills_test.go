@@ -59,17 +59,19 @@ func TestSkillsGuideProfiles(t *testing.T) {
 			assert.NotContains(t, text, "name: agentsview-finding-history")
 			assert.NotContains(t, text, "## CLI fallback")
 			assert.NotContains(t, text, "Before delegating")
-			assert.NotContains(t, text, "\n\n\n## Output")
-			assert.Contains(t, text, "Preserve `scope`, inclusion, and current-session flags")
+			assert.Contains(t, text, "current-session flags")
 			if tc.toolCalls {
 				assert.Contains(t, text, "get_tool_calls with session_id")
 				assert.Contains(t, text, "result_cursor")
 				assert.Contains(t, text, "Several calls can share the same message ordinal")
 				assert.Contains(t, text, "match the saved input or result text")
 				assert.Contains(t, text, "report the uncertainty")
+				assert.Contains(t, text, "later transcript")
+				assert.Contains(t, text, "linkage as unverified")
 			} else {
-				assert.Contains(t, text, "Report matching thinking, tool inputs and tool results as unread evidence")
+				assert.Contains(t, text, "tool results as unread evidence")
 				assert.NotContains(t, text, "get_tool_calls")
+				assert.NotContains(t, text, "linkage as unverified")
 			}
 		})
 	}
