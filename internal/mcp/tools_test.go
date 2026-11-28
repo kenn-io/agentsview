@@ -1426,7 +1426,7 @@ func TestServer_EndToEnd(t *testing.T) {
 		ToolGetMessages, ToolGetCompactionSummaries, ToolGetMemoryStatus, ToolSearchContent, ToolGetUsageSummary, ToolGetSessionUsage,
 		ToolGetToolCalls, ToolGetRecentEdits, ToolGetChildSessions, ToolCompareUsage,
 		ToolGetActivityReport, ToolGetToolUsage, ToolGetQualitySignals, ToolGetTermTrends, ToolSearchDocs,
-		ToolGetFrictionDigest, ToolListFrictionPatterns,
+		ToolGetFrictionDigest, ToolListFrictionPatterns, ToolLookupFrictionError,
 	}, names)
 
 	res, err := ct.CallTool(ctx, callParams("search_sessions", map[string]any{

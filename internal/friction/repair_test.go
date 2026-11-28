@@ -1,0 +1,43 @@
+package friction
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestErrorRepair(t *testing.T) {
+	call := func(ord, index int, tool, input, status string) RawToolCall {
+		return RawToolCall{
+			MessageOrdinal: ord, CallIndex: index, ToolName: tool,
+			InputJSON: input, EventStatus: status, ResultContent: "build failed",
+		}
+	}
+	const args = `{"command":"build"}`
+	fail := call(1, 0, "exec", args, "errored")
+	pass := call(3, 0, "exec", args, "completed")
+	for _, tc := range []struct {
+		name  string
+		calls []RawToolCall
+		want  []*int
+	}{
+		{"first later pass", []RawToolCall{fail, call(2, 0, "exec", args, "error"), pass, call(4, 0, "exec", args, "error"), call(6, 0, "exec", args, "queued")}, []*int{new(3), new(3), nil}},
+		{"same message", []RawToolCall{fail, call(1, 1, "exec", args, "success"), call(1, 2, "exec", args, "error")}, []*int{new(1), nil}},
+		{"same call coordinate", []RawToolCall{fail, call(1, 0, "exec", args, "success")}, []*int{nil}},
+		{"different tool or inputs", []RawToolCall{fail, call(2, 0, "Bash", args, "completed"), call(3, 0, "exec", "{}", "completed")}, []*int{nil}},
+		{"input not retained", []RawToolCall{call(1, 0, "exec", "", "error"), call(2, 0, "exec", "", "completed")}, []*int{nil}},
+		{"no result evidence", []RawToolCall{fail, {MessageOrdinal: 2, ToolName: "exec", InputJSON: args}}, []*int{nil}},
+		{"first of two passes", []RawToolCall{pass, fail, call(2, 0, "exec", args, "completed")}, []*int{new(2)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := BuildSessionInput("s1", Dims{}, false, nil, tc.calls, BuildOptions{})
+			got := DetectErrors(in.Messages, in.SubjectID)
+			require.Len(t, got, len(tc.want))
+			for i, want := range tc.want {
+				assert.Equal(t, want, got[i].RepairOrdinal)
+				assert.NotEmpty(t, got[i].ErrorKey)
+			}
+		})
+	}
+}

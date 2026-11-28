@@ -1,0 +1,70 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json/v2"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
+)
+
+func TestFrictionLookupCLI(t *testing.T) {
+	dataDir := testDataDir(t)
+	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
+	d := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
+	dbtest.SeedFrictionRepair(t, d)
+	ts := localServerProxy(t, d, dataDir)
+
+	for _, tc := range []struct {
+		name    string
+		args    []string
+		stdin   string
+		remote  bool
+		wantErr string
+	}{
+		{"argument", []string{"--json", "--tool", "Bash", "TS2322"}, "", true, ""},
+		{"multiline stdin over HTTP", []string{"--format=json", "--limit=1"}, "src.ts:8:1: error TS2322: different\nmore detail\n", true, ""},
+		{"blank stdin", nil, " \n", false, "text must be nonblank"},
+		{"oversize stdin", nil, strings.Repeat("x", db.MaxFrictionLookupText+1), false, "at most"},
+		{"invalid limit", []string{"--limit=101", "TS2322"}, "", false, "limit must be between"},
+		{"invalid format", []string{"--format=yaml", "TS2322"}, "", false, "--format must be table or json"},
+		{"mutually exclusive transports", []string{"--pg", "TS2322"}, "", true, "--server and --pg are mutually exclusive"},
+		{"extra positional", []string{"a", "b"}, "", false, "accepts at most 1 arg"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := newRootCommand()
+			root.SetIn(strings.NewReader(tc.stdin))
+			var stdout, stderr bytes.Buffer
+			root.SetOut(&stdout)
+			root.SetErr(&stderr)
+			args := []string{"friction", "lookup"}
+			if tc.remote {
+				args = append(args, "--server", ts.URL)
+			}
+			root.SetArgs(append(args, tc.args...))
+			err := root.ExecuteContext(t.Context())
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err, stderr.String())
+			var result db.FrictionLookupResult
+			require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
+			require.Len(t, result.Patterns, 1)
+			require.Len(t, result.Repairs, 1)
+			assert.Equal(t, "Bash", result.Patterns[0].ToolName)
+			assert.Equal(t, "claude:repair", result.Repairs[0].SessionID)
+			assert.Equal(t, 1, result.Repairs[0].FailingOrdinal)
+			assert.Equal(t, 3, result.Repairs[0].RepairOrdinal)
+			if tc.remote {
+				assert.Equal(t, ts.URL+"/sessions/claude/repair?msg=1", result.Repairs[0].WebURL)
+			}
+		})
+	}
+}

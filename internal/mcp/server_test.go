@@ -63,7 +63,7 @@ func TestNewServer_RegistersReadOnlyTools(t *testing.T) {
 	require.NotNil(t, srv)
 
 	tools := listCatalog(t, srv)
-	require.Len(t, tools.Tools, 23)
+	require.Len(t, tools.Tools, 24)
 	for _, tl := range tools.Tools {
 		require.NotNil(t, tl.Annotations, "tool %s missing annotations", tl.Name)
 		require.True(t, tl.Annotations.ReadOnlyHint,
@@ -204,7 +204,7 @@ func TestServer_GetMemoryStatus(t *testing.T) {
 // Measured catalogs: full 96,068 bytes, memory 23,406 bytes.
 // Increases need review and matching docs/mcp.md updates.
 const (
-	fullCatalogBudget   = 97_000
+	fullCatalogBudget   = 98_700
 	memoryCatalogBudget = 24_000
 )
 
@@ -297,7 +297,7 @@ func TestNewServer_OmitsRecallToolForUnsupportedBackend(t *testing.T) {
 	st, ct := newInMemoryPair(t, srv)
 	tools, err := ct.ListTools(t.Context(), nil)
 	require.NoError(t, err)
-	require.Len(t, tools.Tools, 20)
+	require.Len(t, tools.Tools, 21)
 	for _, tool := range tools.Tools {
 		assert.NotEqual(t, ToolQueryRecall, tool.Name)
 		assert.NotEqual(t, ToolListRecall, tool.Name)

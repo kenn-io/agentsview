@@ -212,6 +212,37 @@ func (b *httpBackend) FrictionPatterns(
 	return &page, nil
 }
 
+func (b *httpBackend) LookupFrictionErrors(ctx context.Context, q db.FrictionLookupQuery) (*db.FrictionLookupResult, error) {
+	if err := q.Validate(); err != nil {
+		return nil, err
+	}
+	if b.apiVersion > 0 && b.apiVersion < service.FrictionLookupAPIVersion {
+		return nil, errors.New("friction lookup requires a newer daemon")
+	}
+	api, err := b.apiClient(b.client)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := api.PostAPIV1FrictionLookupWithResponse(ctx, &apiclient.PostAPIV1FrictionLookupRequestOptions{Body: &q})
+	if resp == nil {
+		return nil, err
+	}
+	if err := serviceResponseError(resp.HTTPResponse, resp.Body, err); err != nil {
+		return nil, fmt.Errorf("friction lookup: %w", err)
+	}
+	out := resp.JSON200
+	if out == nil {
+		return nil, errors.New("friction lookup: missing JSON response")
+	}
+	for i := range out.Repairs {
+		r := &out.Repairs[i]
+		if r.WebURL == "" {
+			r.WebURL = friction.SessionURL(b.browserPath(""), r.SessionID, &r.FailingOrdinal)
+		}
+	}
+	return out, nil
+}
+
 // optionalString maps an unset filter to an omitted query parameter.
 func optionalString(s string) *string {
 	if s == "" {

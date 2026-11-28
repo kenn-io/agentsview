@@ -31,6 +31,7 @@ func (s *Server) registerFrictionRoutes() {
 		"Get friction digest as Markdown", "text/markdown", s.humaFrictionDigestMarkdown)
 	s.get(group, "/friction/findings", "List friction findings", s.humaListFrictionFindings)
 	s.get(group, "/friction/patterns", "List friction patterns", s.humaListFrictionPatterns)
+	s.post(group, "/friction/lookup", "Look up a tool error and its repair windows", s.humaLookupFrictionErrors)
 	s.postLong(group, "/friction/run", "Run friction review", s.humaRunFrictionReview)
 	s.post(group, "/diagnostics", "Append a diagnostic", s.humaAppendDiagnostic)
 	s.registerFrictionIssueRoutes(group)
@@ -216,6 +217,30 @@ type frictionRunReport struct {
 	Date    string          `json:"date"`
 	Written bool            `json:"written"`
 	Summary frictionSummary `json:"summary"`
+}
+
+type frictionLookupInput struct {
+	Body db.FrictionLookupQuery
+}
+
+func (s *Server) humaLookupFrictionErrors(ctx context.Context, in *frictionLookupInput) (*jsonOutput[db.FrictionLookupResult], error) {
+	fr, err := s.frictionReader()
+	if err != nil {
+		return nil, err
+	}
+	out, err := fr.LookupFrictionErrors(ctx, in.Body)
+	if errors.Is(err, db.ErrInvalidFrictionLookup) {
+		return nil, apiError(http.StatusBadRequest, err.Error())
+	}
+	if err != nil {
+		return nil, frictionStoreError("look up friction errors", err)
+	}
+	base := s.frictionPublicURL()
+	for i := range out.Repairs {
+		r := &out.Repairs[i]
+		r.WebURL = friction.SessionURL(base, r.SessionID, &r.FailingOrdinal)
+	}
+	return &jsonOutput[db.FrictionLookupResult]{Body: *out}, nil
 }
 
 // --- validation and helpers ---

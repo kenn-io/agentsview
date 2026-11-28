@@ -13,14 +13,14 @@ func insertPGFrictionFindings(
 	findings []db.FrictionFinding,
 ) error {
 	const batch = 50
-	const cols = 14
+	const cols = 16
 	for i := 0; i < len(findings); i += batch {
 		chunk := findings[i:min(i+batch, len(findings))]
 		var b strings.Builder
 		b.WriteString(`INSERT INTO friction_findings (
 			session_id, kind, detector, message_ordinal, call_index,
 			tool_name, label, text, evidence, title, fingerprint,
-			occurred_at, seq, rules_version) VALUES `)
+			occurred_at, seq, rules_version, error_key, repair_ordinal) VALUES `)
 		args := make([]any, 0, len(chunk)*cols)
 		for j, f := range chunk {
 			if j > 0 {
@@ -42,7 +42,7 @@ func insertPGFrictionFindings(
 				sessionID, f.Kind, f.Detector, f.MessageOrdinal, f.CallIndex,
 				sanitizePG(f.ToolName), sanitizePG(f.Label), sanitizePG(f.Text),
 				sanitizePG(f.Evidence), sanitizePG(f.Title), f.Fingerprint,
-				occurred, f.Seq, f.RulesVersion,
+				occurred, f.Seq, f.RulesVersion, f.ErrorKey, f.RepairOrdinal,
 			)
 		}
 		if _, err := tx.ExecContext(ctx, b.String(), args...); err != nil {
@@ -50,6 +50,17 @@ func insertPGFrictionFindings(
 		}
 	}
 	return nil
+}
+
+// LookupFrictionErrors reads matching findings from the PostgreSQL mirror.
+func (s *Store) LookupFrictionErrors(ctx context.Context, q db.FrictionLookupQuery) (*db.FrictionLookupResult, error) {
+	dialect := db.PostgresQueryDialect()
+	out, err := db.QueryFrictionErrors(ctx, s.pg.QueryContext, dialect, q, true)
+	if isUndefinedColumn(err) {
+		// A read-only role may be serving a mirror before its next push.
+		return db.QueryFrictionErrors(ctx, s.pg.QueryContext, dialect, q, false)
+	}
+	return out, err
 }
 
 // pushFrictionFindings replaces one session's findings in the push

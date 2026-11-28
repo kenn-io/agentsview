@@ -126,9 +126,12 @@ func BuildSessionInput(subjectID string, dims Dims, isSubAgent bool, msgs []RawM
 		if c.EventStatus != "" && c.LastEventContent != "" {
 			text = c.LastEventContent
 		}
+		failed := signals.IsFailure(c.row())
+		passed := !failed && (signals.IsCompletedToolStatus(c.EventStatus) ||
+			(c.EventStatus == "" && text != ""))
 		in.Messages = append(in.Messages, Message{
 			Ordinal: c.MessageOrdinal, Role: "tool", Text: text,
-			Failed:   signals.IsFailure(c.row()),
+			Failed: failed, Passed: passed, InputJSON: c.InputJSON,
 			ToolName: c.ToolName, NoiseName: NoiseToolName(c.ToolName, c.Category),
 			CallIndex: c.CallIndex, Timestamp: callTime(c),
 		})

@@ -990,6 +990,50 @@ func (o *GetAPIV1FrictionFindingsRequestOptions) GetHeader() (map[string]string,
 	return nil, nil
 }
 
+// PostAPIV1FrictionLookupRequestOptions is the options needed to make a request to PostAPIV1FrictionLookup.
+type PostAPIV1FrictionLookupRequestOptions struct {
+	Body *PostAPIV1FrictionLookupBody
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *PostAPIV1FrictionLookupRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.Body != nil {
+		if v, ok := any(o.Body).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Body", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *PostAPIV1FrictionLookupRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *PostAPIV1FrictionLookupRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *PostAPIV1FrictionLookupRequestOptions) GetBody() any {
+	return o.Body
+}
+
+// GetHeader returns the headers as a map.
+func (o *PostAPIV1FrictionLookupRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
 // GetAPIV1FrictionPatternsRequestOptions is the options needed to make a request to GetAPIV1FrictionPatterns.
 type GetAPIV1FrictionPatternsRequestOptions struct {
 	Query *GetAPIV1FrictionPatternsQuery
@@ -6085,6 +6129,7 @@ type ClientInterface interface {
 	GetAPIV1FrictionDigestsDateWithResponse(ctx context.Context, options *GetAPIV1FrictionDigestsDateRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1FrictionDigestsDateResp, error)
 	GetAPIV1FrictionDigestsDateMdWithResponse(ctx context.Context, options *GetAPIV1FrictionDigestsDateMdRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1FrictionDigestsDateMdResp, error)
 	GetAPIV1FrictionFindingsWithResponse(ctx context.Context, options *GetAPIV1FrictionFindingsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1FrictionFindingsResp, error)
+	PostAPIV1FrictionLookupWithResponse(ctx context.Context, options *PostAPIV1FrictionLookupRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1FrictionLookupResp, error)
 	GetAPIV1FrictionPatternsWithResponse(ctx context.Context, options *GetAPIV1FrictionPatternsRequestOptions, reqEditors ...runtime.RequestEditorFn) (*GetAPIV1FrictionPatternsResp, error)
 	DeleteAPIV1FrictionPatternsFingerprintIssueWithResponse(ctx context.Context, options *DeleteAPIV1FrictionPatternsFingerprintIssueRequestOptions, reqEditors ...runtime.RequestEditorFn) (*DeleteAPIV1FrictionPatternsFingerprintIssueResp, error)
 	PostAPIV1FrictionPatternsFingerprintIssueWithResponse(ctx context.Context, options *PostAPIV1FrictionPatternsFingerprintIssueRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1FrictionPatternsFingerprintIssueResp, error)
@@ -11272,6 +11317,230 @@ func (c *Client) GetAPIV1FrictionFindingsWithResponse(ctx context.Context, optio
 					ContentType:   resp.Headers.Get("Content-Type"),
 					ContentLength: len(bodyBytes),
 					TargetType:    "GetAPIV1FrictionFindingsErrorResponseJSON504",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	default:
+		return out, runtime.NewClientAPIError(fmt.Errorf("unexpected status code: %d", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	}
+}
+
+// PostAPIV1FrictionLookup Look up a tool error and its repair windows
+func (c *Client) PostAPIV1FrictionLookupWithResponse(ctx context.Context, options *PostAPIV1FrictionLookupRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1FrictionLookupResp, error) {
+	var err error
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:  c.apiClient.GetBaseURL() + "/api/v1/friction/lookup",
+		Method:      "POST",
+		Options:     options,
+		ContentType: "application/json",
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/friction/lookup")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+
+	out := &PostAPIV1FrictionLookupResp{
+		HTTPResponse: resp.Raw,
+		Body:         resp.Content,
+		StatusCode:   resp.StatusCode,
+	}
+
+	switch resp.StatusCode {
+	case 200:
+		out.JSON200 = new(PostAPIV1FrictionLookupResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON200); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1FrictionLookupResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, nil
+	case 400:
+		out.JSON400 = new(PostAPIV1FrictionLookupErrorResponse)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON400); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1FrictionLookupErrorResponse",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 401:
+		out.JSON401 = new(PostAPIV1FrictionLookupErrorResponseJSON)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON401); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1FrictionLookupErrorResponseJSON",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 403:
+		out.JSON403 = new(PostAPIV1FrictionLookupErrorResponseJSON403)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON403); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1FrictionLookupErrorResponseJSON403",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 404:
+		out.JSON404 = new(PostAPIV1FrictionLookupErrorResponseJSON404)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON404); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1FrictionLookupErrorResponseJSON404",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 409:
+		out.JSON409 = new(PostAPIV1FrictionLookupErrorResponseJSON409)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON409); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1FrictionLookupErrorResponseJSON409",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 422:
+		out.JSON422 = new(PostAPIV1FrictionLookupErrorResponseJSON422)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON422); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1FrictionLookupErrorResponseJSON422",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 500:
+		out.JSON500 = new(PostAPIV1FrictionLookupErrorResponseJSON500)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON500); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1FrictionLookupErrorResponseJSON500",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 501:
+		out.JSON501 = new(PostAPIV1FrictionLookupErrorResponseJSON501)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON501); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1FrictionLookupErrorResponseJSON501",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 502:
+		out.JSON502 = new(PostAPIV1FrictionLookupErrorResponseJSON502)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON502); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1FrictionLookupErrorResponseJSON502",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 503:
+		out.JSON503 = new(PostAPIV1FrictionLookupErrorResponseJSON503)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON503); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1FrictionLookupErrorResponseJSON503",
+					Body:          bodyBytes,
+					Err:           err,
+				}
+			}
+		}
+		return out, runtime.NewClientAPIError(fmt.Errorf("API error (status %d)", resp.StatusCode), runtime.WithStatusCode(resp.StatusCode))
+	case 504:
+		out.JSON504 = new(PostAPIV1FrictionLookupErrorResponseJSON504)
+		bodyBytes := resp.Content
+		if len(bodyBytes) > 0 {
+			if err := json.Unmarshal(bodyBytes, out.JSON504); err != nil {
+				return out, &runtime.ResponseDecodeError{
+					StatusCode:    resp.StatusCode,
+					ContentType:   resp.Headers.Get("Content-Type"),
+					ContentLength: len(bodyBytes),
+					TargetType:    "PostAPIV1FrictionLookupErrorResponseJSON504",
 					Body:          bodyBytes,
 					Err:           err,
 				}
@@ -23726,6 +23995,8 @@ type PostAPIV1EmbeddingsGenerationsIDRetireBody = EmbeddingsGenerationActionRequ
 
 type PostAPIV1EmbeddingsSetupBody = EmbeddingsSetupInputBody
 
+type PostAPIV1FrictionLookupBody = DBFrictionLookupQuery
+
 type PostAPIV1FrictionPatternsFingerprintIssueBody = FrictionFileInputBody
 
 type PutAPIV1FrictionPatternsFingerprintIssueBody = FrictionLinkInputBody
@@ -25921,6 +26192,30 @@ type GetAPIV1FrictionFindingsErrorResponseJSON503 = APIErrorResponse
 
 type GetAPIV1FrictionFindingsErrorResponseJSON504 = APIErrorResponse
 
+type PostAPIV1FrictionLookupResponse = db.FrictionLookupResult
+
+type PostAPIV1FrictionLookupErrorResponse = APIErrorResponse
+
+type PostAPIV1FrictionLookupErrorResponseJSON = APIErrorResponse
+
+type PostAPIV1FrictionLookupErrorResponseJSON403 = APIErrorResponse
+
+type PostAPIV1FrictionLookupErrorResponseJSON404 = APIErrorResponse
+
+type PostAPIV1FrictionLookupErrorResponseJSON409 = APIErrorResponse
+
+type PostAPIV1FrictionLookupErrorResponseJSON422 = APIErrorResponse
+
+type PostAPIV1FrictionLookupErrorResponseJSON500 = APIErrorResponse
+
+type PostAPIV1FrictionLookupErrorResponseJSON501 = APIErrorResponse
+
+type PostAPIV1FrictionLookupErrorResponseJSON502 = APIErrorResponse
+
+type PostAPIV1FrictionLookupErrorResponseJSON503 = APIErrorResponse
+
+type PostAPIV1FrictionLookupErrorResponseJSON504 = APIErrorResponse
+
 type GetAPIV1FrictionPatternsResponse = FrictionPatternsResponse
 
 type GetAPIV1FrictionPatternsErrorResponse = APIErrorResponse
@@ -27665,6 +27960,24 @@ type GetAPIV1FrictionFindingsResp struct {
 	JSON504      *GetAPIV1FrictionFindingsErrorResponseJSON504
 }
 
+type PostAPIV1FrictionLookupResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *PostAPIV1FrictionLookupResponse
+	JSON400      *PostAPIV1FrictionLookupErrorResponse
+	JSON401      *PostAPIV1FrictionLookupErrorResponseJSON
+	JSON403      *PostAPIV1FrictionLookupErrorResponseJSON403
+	JSON404      *PostAPIV1FrictionLookupErrorResponseJSON404
+	JSON409      *PostAPIV1FrictionLookupErrorResponseJSON409
+	JSON422      *PostAPIV1FrictionLookupErrorResponseJSON422
+	JSON500      *PostAPIV1FrictionLookupErrorResponseJSON500
+	JSON501      *PostAPIV1FrictionLookupErrorResponseJSON501
+	JSON502      *PostAPIV1FrictionLookupErrorResponseJSON502
+	JSON503      *PostAPIV1FrictionLookupErrorResponseJSON503
+	JSON504      *PostAPIV1FrictionLookupErrorResponseJSON504
+}
+
 type GetAPIV1FrictionPatternsResp struct {
 	HTTPResponse *http.Response
 	Body         []byte
@@ -29397,6 +29710,43 @@ func (d DBDistributionBucketV1) Validate() error {
 	}
 	return errors
 }
+
+type DBFrictionErrorPattern struct {
+	ErrorKey *string `json:"error_key,omitempty"`
+
+	// Fingerprint Filing fingerprint of the most recent matching finding
+	Fingerprint     string  `json:"fingerprint" validate:"required"`
+	LastSeenDate    *string `json:"last_seen_date,omitempty"`
+	OccurrenceCount int64   `json:"occurrence_count"`
+	RepairedCount   int64   `json:"repaired_count"`
+	SessionCount    int64   `json:"session_count"`
+	Title           string  `json:"title" validate:"required"`
+	ToolName        string  `json:"tool_name" validate:"required"`
+}
+
+func (d DBFrictionErrorPattern) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(d))
+}
+
+type DBFrictionErrorRepair struct {
+	ErrorKey       *string `json:"error_key,omitempty"`
+	FailingOrdinal int64   `json:"failing_ordinal"`
+
+	// Fingerprint Representative fingerprint of the matched pattern
+	Fingerprint   string     `json:"fingerprint" validate:"required"`
+	OccurredAt    *time.Time `json:"occurred_at" validate:"required"`
+	RepairOrdinal int64      `json:"repair_ordinal"`
+	SessionID     string     `json:"session_id" validate:"required"`
+	WebURL        *string    `json:"web_url,omitempty"`
+}
+
+func (d DBFrictionErrorRepair) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(d))
+}
+
+type DBFrictionLookupQuery = db.FrictionLookupQuery
+
+type DBFrictionLookupResult = db.FrictionLookupResult
 
 type DBMachineBreakdown struct {
 	CacheCreationTokens int64      `json:"cacheCreationTokens"`

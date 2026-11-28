@@ -110,6 +110,7 @@ client sees these tools:
 | `search_docs`                 | Search the AgentsView guides bundled with this version                                                    |
 | `get_friction_digest`         | Read a dated Friction Log digest as Markdown or the summary object                                        |
 | `list_friction_patterns`      | List recurring friction patterns ranked by occurrences                                                    |
+| `lookup_friction_error`       | Find earlier tool errors and the message ranges where they were fixed                                     |
 
 Every session tool accepts a plain UUID. Ambiguous IDs list up to five matches.
 A trashed exact ID is reported missing. Remote raw ID lookup requires server
@@ -131,6 +132,12 @@ has not linked it in `filing`. Both tools report
 [Friction Log](/docs/configuration/#friction-log) heuristics rather than ground
 truth.
 
+Use `lookup_friction_error` with the error `text` and an optional exact `tool`
+name. It returns matching patterns and recent repair windows with the session ID
+and failing and passing ordinals. Read that range with `get_messages` to
+see what changed. This tool requires API version 35 or later when connected to a
+remote AgentsView daemon.
+
 With `list_sessions`, you can filter by `labels` (every listed label must
 match) and `pr` (`owner/repo`, `owner/repo#123`, or
 `github.com::owner/repo#123`). Each returned row includes the session's labels,
@@ -139,8 +146,8 @@ pull request links, and parent session. For details, see
 [pull request links](/docs/session-api/#pull-request-links).
 Connection instructions use the `pr` filter before `search_content` finds references in tool results.
 
-With Docbank and every optional tool enabled, the full tool list is about 96 KB.
-`TestNewServer_CatalogFitsBudget` fails if it grows past 97 KB.
+With Docbank and every optional tool enabled, the full tool list is about 98 KB.
+`TestNewServer_CatalogFitsBudget` fails if it grows past 98.7 KB.
 
 ### Focused memory profile
 

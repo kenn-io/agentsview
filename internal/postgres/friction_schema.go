@@ -3,6 +3,8 @@ package postgres
 import (
 	"context"
 	"database/sql"
+
+	"go.kenn.io/agentsview/internal/db"
 )
 
 const frictionDDL = `
@@ -27,7 +29,10 @@ CREATE TABLE IF NOT EXISTS friction_findings (
 
 CREATE INDEX IF NOT EXISTS idx_friction_findings_session
     ON friction_findings (session_id);
-`
+
+ALTER TABLE friction_findings ADD COLUMN IF NOT EXISTS error_key TEXT NOT NULL DEFAULT '';
+ALTER TABLE friction_findings ADD COLUMN IF NOT EXISTS repair_ordinal INTEGER;
+` + db.FrictionErrorLookupIndexSQL + `;`
 
 var hostedFrictionTables = []HostedTable{
 	{Name: "diagnostic_events", Key: []string{"id"}},

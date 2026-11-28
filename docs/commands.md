@@ -2656,6 +2656,7 @@ agentsview friction run [--date YYYY-MM-DD] [--rebuild] [--dry-run] [--format hu
 agentsview friction digest [--date D | --from D --to D] [--format md|json | --json]
 agentsview friction findings [--date D] [--kind K] [--session ID] [--limit N] [--cursor C] [--format table|json | --json]
 agentsview friction patterns [--kind K] [--since D] [--limit N] [--cursor C] [--format table|json | --json]
+agentsview friction lookup [error-text] [--tool TOOL] [--limit N] [--format table|json | --json]
 agentsview friction file <fingerprint> [--dry-run] [--format human|json | --json]
 agentsview friction link <fingerprint> <issue>
 agentsview friction unlink <fingerprint>
@@ -2675,6 +2676,28 @@ agentsview friction unlink <fingerprint>
 - `friction file` files a pattern to [Kata](/docs/kata/) or links the issue
   Kata already holds for it, and `friction link` and `friction unlink` set or
   remove a pattern's issue by hand. Only the AgentsView hub files.
+
+Use `friction lookup` to find an earlier failure and the first later passing call
+with the same tool and retained arguments in that session. Pass error text as
+one argument, or pipe multiline output on stdin. For logs larger than 64 KiB,
+pass the relevant error lines. `--tool` filters by the exact recorded name;
+omit it to search across tools.
+
+```bash
+agentsview friction lookup 'error TS2322: Type mismatch' --json
+agentsview friction lookup --tool Bash --json < build-error.txt
+agentsview session messages SESSION_ID --around FAILING_ORDINAL --before 0 --after ORDINAL_DISTANCE
+```
+
+Set `ORDINAL_DISTANCE` to `repair_ordinal - failing_ordinal` to read through the
+passing call. The lookup returns error groups and recent repair windows;
+`--limit` bounds each list separately (default 20, max 100). Compiler codes,
+known test IDs, and normalized text match across changes in output. You can also
+pass an exact `fl1:` fingerprint. If no stable key matches, lookup searches for
+the literal text in stored errors. Calls with missing inputs or no later pass
+have no repair window. Findings from older versions gain keys and repair windows
+as review catches up. The same lookup is available via `POST /api/v1/friction/lookup`
+with JSON fields `text`, `tool` (optional), and `limit` (optional).
 
 Read commands use the running daemon, starting one when needed, or an explicit
 `--server <url>` or `--pg` for the configured PostgreSQL hub. Supply a

@@ -259,6 +259,11 @@ func TestSyncPersistsFrictionFindings(t *testing.T) {
 		}}, "2026-09-16T01:00:04Z"),
 		testjsonl.ClaudeToolResultUserJSON("toolu_1",
 			"bash: go: command not found", "2026-09-16T01:00:05Z"),
+		testjsonl.ClaudeAssistantJSON([]map[string]any{{
+			"type": "tool_use", "id": "toolu_2", "name": "Bash",
+			"input": map[string]string{"command": "go test ./..."},
+		}}, "2026-09-16T01:00:06Z"),
+		testjsonl.ClaudeToolResultUserJSON("toolu_2", "ok  example/build", "2026-09-16T01:00:07Z"),
 	)
 	stats := fx.engine.SyncAll(t.Context(), nil)
 	require.NotZero(t, stats.Synced)
@@ -280,6 +285,15 @@ func TestSyncPersistsFrictionFindings(t *testing.T) {
 	assert.Equal(t, 3, s.FrictionCount)
 	assert.Equal(t, friction.RulesVersion, s.FrictionRulesVersion)
 	assert.NotEmpty(t, s.FrictionHash)
+
+	q := db.FrictionLookupQuery{Text: "bash: go: command not found", Tool: "Bash"}
+	lookup, err := fx.db.LookupFrictionErrors(t.Context(), q)
+	require.NoError(t, err)
+	require.Len(t, lookup.Patterns, 1)
+	require.Len(t, lookup.Repairs, 1)
+	assert.Equal(t, id, lookup.Repairs[0].SessionID)
+	assert.Greater(t, lookup.Repairs[0].RepairOrdinal, lookup.Repairs[0].FailingOrdinal)
+	assert.Equal(t, 1, lookup.Patterns[0].RepairedCount)
 }
 
 func TestFrictionRefreshesAfterIncrementalAppend(t *testing.T) {

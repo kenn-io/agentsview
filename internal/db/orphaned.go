@@ -2811,15 +2811,22 @@ func copySessionDataForIDs(
 		}
 	}
 	if oldDBHasTable(ctx, tx, "friction_findings") {
+		errorKey, repair := "''", "NULL"
+		if oldDBHasColumn(ctx, tx, "friction_findings", "error_key") {
+			errorKey = "error_key"
+		}
+		if oldDBHasColumn(ctx, tx, "friction_findings", "repair_ordinal") {
+			repair = "repair_ordinal"
+		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO friction_findings
 				(session_id, kind, detector, message_ordinal, call_index,
 				 tool_name, label, text, evidence, title, fingerprint,
-				 occurred_at, seq, rules_version, created_at)
+				 occurred_at, seq, rules_version, created_at, error_key, repair_ordinal)
 			SELECT
 				session_id, kind, detector, message_ordinal, call_index,
 				tool_name, label, text, evidence, title, fingerprint,
-				occurred_at, seq, rules_version, created_at
+				occurred_at, seq, rules_version, created_at, `+errorKey+`, `+repair+`
 			FROM old_db.friction_findings
 			WHERE session_id IN (
 				SELECT source_id FROM `+tempIDsTable+` WHERE id = source_id

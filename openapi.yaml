@@ -1612,6 +1612,102 @@ components:
         - units_total
         - entries
       type: object
+    DbFrictionErrorPattern:
+      additionalProperties: false
+      properties:
+        error_key:
+          type: string
+        fingerprint:
+          description: Filing fingerprint of the most recent matching finding
+          type: string
+        last_seen_date:
+          type: string
+        occurrence_count:
+          format: int64
+          type: integer
+        repaired_count:
+          format: int64
+          type: integer
+        session_count:
+          format: int64
+          type: integer
+        title:
+          type: string
+        tool_name:
+          type: string
+      required:
+        - fingerprint
+        - tool_name
+        - title
+        - occurrence_count
+        - session_count
+        - repaired_count
+      type: object
+    DbFrictionErrorRepair:
+      additionalProperties: false
+      properties:
+        error_key:
+          type: string
+        failing_ordinal:
+          format: int64
+          type: integer
+        fingerprint:
+          description: Representative fingerprint of the matched pattern
+          type: string
+        occurred_at:
+          format: date-time
+          type:
+            - string
+            - "null"
+        repair_ordinal:
+          format: int64
+          type: integer
+        session_id:
+          type: string
+        web_url:
+          type: string
+      required:
+        - fingerprint
+        - session_id
+        - failing_ordinal
+        - repair_ordinal
+        - occurred_at
+      type: object
+    DbFrictionLookupQuery:
+      additionalProperties: false
+      properties:
+        limit:
+          description: Maximum patterns and maximum repairs, separately (default 20)
+          format: int64
+          maximum: 100
+          minimum: 0
+          type: integer
+        text:
+          description: Error text or exact fl1 fingerprint
+          maxLength: 65536
+          minLength: 1
+          type: string
+        tool:
+          description: Exact tool name; omit to match across tools
+          type: string
+      required:
+        - text
+      type: object
+    DbFrictionLookupResult:
+      additionalProperties: false
+      properties:
+        patterns:
+          items:
+            $ref: "#/components/schemas/DbFrictionErrorPattern"
+          type: array
+        repairs:
+          items:
+            $ref: "#/components/schemas/DbFrictionErrorRepair"
+          type: array
+      required:
+        - patterns
+        - repairs
+      type: object
     DbHeatmapEntry:
       additionalProperties: false
       properties:
@@ -15385,6 +15481,91 @@ paths:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Gateway Timeout
       summary: List friction findings
+      tags:
+        - Friction
+  /api/v1/friction/lookup:
+    post:
+      operationId: post-api-v1-friction-lookup
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DbFrictionLookupQuery"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DbFrictionLookupResult"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Look up a tool error and its repair windows
       tags:
         - Friction
   /api/v1/friction/patterns:

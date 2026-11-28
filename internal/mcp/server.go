@@ -47,6 +47,7 @@ const (
 	ToolSearchDocs           = "search_docs"
 	ToolGetFrictionDigest    = "get_friction_digest"
 	ToolListFrictionPatterns = "list_friction_patterns"
+	ToolLookupFrictionError  = "lookup_friction_error"
 )
 
 const ToolGetSessionFileReferences = "get_session_file_references"
@@ -382,6 +383,12 @@ func newServer(opts ServeOptions) *mcp.Server {
 				"Filter by kind or since (YYYY-MM-DD).",
 			Annotations: readOnly,
 		}, t.listFrictionPatterns)
+		mcp.AddTool(s, &mcp.Tool{
+			Name: ToolLookupFrictionError,
+			Description: "Look up an archived tool error by text. Returns matching patterns and the most recent " +
+				"repair windows. Read session messages from failing_ordinal through repair_ordinal to see what changed.",
+			Annotations: readOnly,
+		}, t.lookupFrictionError)
 	}
 
 	return s

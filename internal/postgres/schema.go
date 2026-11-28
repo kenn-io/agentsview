@@ -2714,6 +2714,7 @@ func pushSchemaCurrent(ctx context.Context, db *sql.DB) bool {
 	// A push may provision the schema for a read-only serve role. Include
 	// the Activity index so that upgrading through push installs it too.
 	return accountUsageTokensWidePG(ctx, db) &&
+		pgHasIndex(ctx, db, "idx_friction_error_lookup") &&
 		pgHasIndex(ctx, db, "idx_cursor_usage_events_dedup") &&
 		pgHasIndex(ctx, db, "idx_tool_result_events_terminal")
 }

@@ -12,7 +12,7 @@ import (
 
 // RulesVersion identifies the detector rule set. Bump it whenever a
 // detector's output can change for the same input.
-const RulesVersion = "friction-v2"
+const RulesVersion = "friction-v3"
 
 // SkippedRulesVersion marks a session over the review budget: current, so
 // backfill leaves it alone, but never reviewed.
@@ -88,19 +88,21 @@ type Dims struct{ Seat, Agent, Machine, Persona, Channel string }
 
 // Signal is one friction finding. It flattens jilog's five signal structs.
 type Signal struct {
-	Kind        Kind
-	SubjectID   string // session ID, or diagnostic identity
-	SubjectKind string // SubjectSession or SubjectDiagnostic
-	Dims        Dims
-	Detector    string
-	Text        string // correction context, error message, or pattern description
-	ToolName    string
-	Label       string // workaround pattern, deferral item, or pattern kind
-	Evidence    string
-	Ordinal     *int
-	CallIndex   *int
-	OccurredAt  time.Time
-	Seq         int
+	Kind          Kind
+	SubjectID     string // session ID, or diagnostic identity
+	SubjectKind   string // SubjectSession or SubjectDiagnostic
+	Dims          Dims
+	Detector      string
+	Text          string // correction context, error message, or pattern description
+	ToolName      string
+	Label         string // workaround pattern, deferral item, or pattern kind
+	Evidence      string
+	Ordinal       *int
+	CallIndex     *int
+	RepairOrdinal *int
+	ErrorKey      string
+	OccurredAt    time.Time
+	Seq           int
 }
 
 // Message is one entry of the detector stream with content flattened to text.
@@ -111,6 +113,8 @@ type Message struct {
 	ToolName      string
 	CallIndex     int
 	HadToolResult bool
+	InputJSON     string // retained normalized tool input, or empty
+	Passed        bool   // non-failing call with a completed result
 	// Failed marks a tool message whose call failed. DetectErrors reads
 	// only failed tool messages; Text is then the error text.
 	Failed    bool
