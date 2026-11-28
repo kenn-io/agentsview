@@ -88,31 +88,34 @@ func newEmbeddingsCommand() *cobra.Command {
 }
 
 func newEmbeddingsSwitchCommand() *cobra.Command {
-	var model, apiKeyFile string
+	var model, apiKeyFile, api string
 	var dimension int
+	var resetRecipe bool
 	cmd := &cobra.Command{
 		Use:          "switch <endpoint>",
 		Short:        "Switch the embedding server and rebuild the index",
-		Long:         "Switch to one embedding server and rebuild the session index. Before saving, the command sends one sample query and checks the returned vector dimension. The same model keeps its recipe; a new model starts from its defaults.\n\nWhen the model changes, nomic-embed-text, nomic-embed-text:latest, nomic-embed-text:v1.5, nomic-embed-text-v1.5, and nomic-ai/nomic-embed-text-v1.5 use \"search_query: \" for queries and \"search_document: \" for documents. gemini-embedding-2 uses \"task: search result | query: \" for queries and \"title: none | text: \" for documents.\n\nThe command waits for Recall builds and rebuilds Recall when its embedding index is enabled.",
+		Long:         "Switch to one embedding server and rebuild the session index. Before saving, the command sends one sample query and checks the returned vector dimension. The same model keeps its recipe; a new model starts from its defaults. Use --reset-recipe to restore model defaults for the same model.\n\nWhen the model changes or the recipe resets, nomic-embed-text, nomic-embed-text:latest, nomic-embed-text:v1.5, nomic-embed-text-v1.5, and nomic-ai/nomic-embed-text-v1.5 use \"search_query: \" for queries and \"search_document: \" for documents. gemini-embedding-2 and its variants use \"task: search result | query: \" for queries and \"title: none | text: \" for documents.\n\nThe command waits for Recall builds and rebuilds Recall when its embedding index is enabled.",
 		Example:      "  agentsview index embeddings switch https://host/v1 --model embeddinggemma --dimension 768 --api-key-file ~/.config/agentsview/api-key",
 		SilenceUsage: true,
 		Args:         cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runEmbeddingsSwitch(
-				cmd.Context(), cmd.OutOrStdout(), args[0], model, dimension, apiKeyFile,
+				cmd.Context(), cmd.OutOrStdout(), args[0], model, dimension, apiKeyFile, api, resetRecipe,
 			)
 		},
 	}
 	cmd.Flags().StringVar(&model, "model", "", "Embedding model served by the endpoint")
 	cmd.Flags().IntVar(&dimension, "dimension", 0, "Length of each returned embedding vector")
 	cmd.Flags().StringVar(&apiKeyFile, "api-key-file", "", "File containing the endpoint API key")
+	cmd.Flags().StringVar(&api, "api", "", "Embedding API: openai or kit (default openai)")
+	cmd.Flags().BoolVar(&resetRecipe, "reset-recipe", false, "Reset model settings to their defaults")
 	_ = cmd.MarkFlagRequired("model")
 	_ = cmd.MarkFlagRequired("dimension")
 	return cmd
 }
 
 func runEmbeddingsSwitch(
-	ctx context.Context, out io.Writer, endpoint, model string, dimension int, apiKeyFile string,
+	ctx context.Context, out io.Writer, endpoint, model string, dimension int, apiKeyFile, api string, resetRecipe bool,
 ) error {
 	cfg, err := config.LoadReadOnlyFor(config.ScopeLocal)
 	if err != nil {
@@ -145,7 +148,7 @@ func runEmbeddingsSwitch(
 			return fmt.Errorf("resolving API key file: %w", err)
 		}
 	}
-	candidate, err := cfg.VectorEmbeddingsServerCandidate(endpoint, model, dimension, apiKeyFile)
+	candidate, err := cfg.VectorEmbeddingsServerCandidate(endpoint, model, dimension, apiKeyFile, api, resetRecipe)
 	if err != nil {
 		return fmt.Errorf("validating embedding server: %w", err)
 	}
@@ -162,7 +165,7 @@ func runEmbeddingsSwitch(
 			_ = directBuildLock.Close()
 		}
 	}()
-	if err := cfg.SaveVectorEmbeddingsServer(endpoint, model, dimension, apiKeyFile); err != nil {
+	if err := cfg.SaveVectorEmbeddingsServer(endpoint, model, dimension, apiKeyFile, api, resetRecipe); err != nil {
 		return fmt.Errorf("saving embedding server: %w", err)
 	}
 	if directBuildLock != nil {

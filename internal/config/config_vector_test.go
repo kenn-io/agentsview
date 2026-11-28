@@ -280,6 +280,13 @@ func TestVectorConfigValidate(t *testing.T) {
 			},
 		},
 		{
+			name: "server unsupported API",
+			mutate: func(c *VectorConfig) {
+				mutateServer(c, "remote", func(s *VectorEmbeddingsServerConfig) { s.API = "vertex" })
+			},
+			wantErr: "api must be openai or kit",
+		},
+		{
 			name: "server zero concurrency",
 			mutate: func(c *VectorConfig) {
 				mutateServer(c, "remote", func(s *VectorEmbeddingsServerConfig) { s.Concurrency = 0 })
@@ -438,7 +445,7 @@ func TestSaveVectorEmbeddingsServer(t *testing.T) {
 	cfg := f.LoadFile(t)
 	require.NoError(t, cfg.SaveVectorEmbeddingsServer(
 		"https://embed.example/v1", "embeddinggemma", 768, keyPath,
-	))
+		"", false))
 
 	got := f.LoadFile(t)
 	assert.True(t, got.Vector.Enabled)
@@ -460,7 +467,7 @@ func TestSaveVectorEmbeddingsServer(t *testing.T) {
 		cfg := f.LoadFile(t)
 		require.NoError(t, cfg.SaveVectorEmbeddingsServer(
 			"https://embed.example/v1", "nomic-embed-text", 768, "",
-		))
+			"", false))
 		got := f.LoadFile(t).Vector.Embeddings
 		assert.Equal(t, 4000, got.MaxInputChars)
 		assert.Equal(t, 2048, got.ModelContextTokens)
@@ -472,7 +479,7 @@ func TestSaveVectorEmbeddingsServer(t *testing.T) {
 		f := newConfigFixture(t)
 		f.WriteConfigText(t, "[vector]\nenabled = true\n[vector.embeddings]\ndimension = 512\nrequest_dimensions = true\n")
 		cfg := f.LoadFile(t)
-		require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", "nomic-embed-text", 512, ""))
+		require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", "nomic-embed-text", 512, "", "", false))
 		got := f.LoadFile(t).Vector.Embeddings
 		assert.True(t, got.RequestDimensions)
 		assert.Equal(t, 4000, got.MaxInputChars)
@@ -486,7 +493,7 @@ func TestSaveVectorEmbeddingsServer(t *testing.T) {
 		f.WriteConfigText(t, "[vector]\nenabled = true\n[vector.embeddings]\nmodel = 'nomic-embed-text'\ndimension = 768\n")
 		cfg := f.LoadFile(t)
 		before := cfg.Vector.Embeddings
-		require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", "nomic-embed-text", 768, ""))
+		require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", "nomic-embed-text", 768, "", "", false))
 		after := f.LoadFile(t).Vector.Embeddings
 		assert.Equal(t, before.MaxInputChars, after.MaxInputChars)
 		assert.Equal(t, before.ModelContextTokens, after.ModelContextTokens)
@@ -498,7 +505,7 @@ func TestSaveVectorEmbeddingsServer(t *testing.T) {
 		f := newConfigFixture(t)
 		f.WriteConfigText(t, "[vector]\nenabled = true\n[vector.embeddings]\nmodel = 'custom'\ndimension = 768\nmax_input_chars = 1234\ninput_suffix = 'suffix'\n")
 		cfg := f.LoadFile(t)
-		require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", "custom", 768, ""))
+		require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", "custom", 768, "", "", false))
 		got := f.LoadFile(t).Vector.Embeddings
 		assert.Equal(t, 1234, got.MaxInputChars)
 		assert.Equal(t, "suffix", got.InputSuffix)
@@ -526,9 +533,9 @@ endpoint = 'http://127.0.0.1:2/v1'
 timeout = '1s'
 `)
 		cfg := f.LoadFile(t)
-		candidate, err := cfg.VectorEmbeddingsServerCandidate("https://embed.example/v1", "custom", 768, "")
+		candidate, err := cfg.VectorEmbeddingsServerCandidate("https://embed.example/v1", "custom", 768, "", "", false)
 		require.NoError(t, err)
-		require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", "custom", 768, ""))
+		require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", "custom", 768, "", "", false))
 		for _, got := range []VectorEmbeddingsConfig{candidate, f.LoadFile(t).Vector.Embeddings} {
 			server := got.Servers["default"]
 			assert.Equal(t, "5m", server.Timeout)
@@ -544,7 +551,7 @@ timeout = '1s'
 		f := newConfigFixture(t)
 		f.WriteConfigText(t, "[vector]\nenabled = true\n[vector.embeddings]\nmodel = 'custom'\ndimension = 768\n[vector.embeddings.servers.old]\nendpoint = 'http://127.0.0.1:1/v1'\ntimeout = '5m'\n")
 		cfg := f.LoadFile(t)
-		require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", "custom", 768, ""))
+		require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", "custom", 768, "", "", false))
 		assert.Equal(t, "5m", f.LoadFile(t).Vector.Embeddings.Servers["default"].Timeout)
 	})
 
@@ -564,9 +571,9 @@ timeout = '1s'
 				"model": tc.oldModel, "dimension": 768, "input_suffix": "suffix", "query_prefix": "custom: ",
 			}}})
 			cfg := f.LoadFile(t)
-			candidate, err := cfg.VectorEmbeddingsServerCandidate("https://embed.example/v1", tc.model, 768, "")
+			candidate, err := cfg.VectorEmbeddingsServerCandidate("https://embed.example/v1", tc.model, 768, "", "", false)
 			require.NoError(t, err)
-			require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", tc.model, 768, ""))
+			require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", tc.model, 768, "", "", false))
 			for _, got := range []VectorEmbeddingsConfig{candidate, f.LoadFile(t).Vector.Embeddings} {
 				assert.Equal(t, tc.model, got.Model)
 				assert.Equal(t, 768, got.Dimension)
@@ -584,9 +591,9 @@ timeout = '1s'
 			f := newConfigFixture(t)
 			f.WriteConfigText(t, "[vector]\nenabled = true\n[vector.embeddings]\nmodel = 'custom'\ndimension = 768\nquery_prefix = 'old: '\n")
 			cfg := f.LoadFile(t)
-			candidate, err := cfg.VectorEmbeddingsServerCandidate("https://embed.example/v1", model, 768, "")
+			candidate, err := cfg.VectorEmbeddingsServerCandidate("https://embed.example/v1", model, 768, "", "", false)
 			require.NoError(t, err)
-			require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", model, 768, ""))
+			require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", model, 768, "", "", false))
 			for _, got := range []VectorEmbeddingsConfig{candidate, f.LoadFile(t).Vector.Embeddings} {
 				assert.Equal(t, model, got.Model)
 				assert.Equal(t, 768, got.Dimension)
@@ -600,9 +607,9 @@ timeout = '1s'
 		f := newConfigFixture(t)
 		f.WriteConfigText(t, "[vector]\nenabled = true\n[vector.embeddings]\nmodel = 'gemini-embedding-2'\ndimension = 768\nquery_prefix = 'custom: '\ndocument_prefix = ''\ninput_suffix = 'suffix'\n")
 		cfg := f.LoadFile(t)
-		candidate, err := cfg.VectorEmbeddingsServerCandidate("https://embed.example/v1", "gemini-embedding-2", 768, "")
+		candidate, err := cfg.VectorEmbeddingsServerCandidate("https://embed.example/v1", "gemini-embedding-2", 768, "", "", false)
 		require.NoError(t, err)
-		require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", "gemini-embedding-2", 768, ""))
+		require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", "gemini-embedding-2", 768, "", "", false))
 		for _, got := range []VectorEmbeddingsConfig{candidate, f.LoadFile(t).Vector.Embeddings} {
 			assert.Equal(t, "custom: ", got.QueryPrefix)
 			assert.Empty(t, got.DocumentPrefix)
@@ -610,11 +617,40 @@ timeout = '1s'
 		}
 	})
 
+	t.Run("reset same Gemini model and use kit API", func(t *testing.T) {
+		f := newConfigFixture(t)
+		f.WriteConfigText(t, "[vector]\nenabled = true\ninclude_automated = true\n[vector.embeddings]\nmodel = 'gemini-embedding-2'\ndimension = 768\nquery_prefix = 'stale: '\ndocument_prefix = ''\ninput_suffix = 'suffix'\n[vector.embeddings.servers.old]\nendpoint = 'https://embed.example/v1'\ntimeout = '5m'\n")
+		cfg := f.LoadFile(t)
+		candidate, err := cfg.VectorEmbeddingsServerCandidate("https://embed.example", "gemini-embedding-2", 768, "", "kit", true)
+		require.NoError(t, err)
+		require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example", "gemini-embedding-2", 768, "", "kit", true))
+		saved := f.LoadFile(t)
+		assert.True(t, saved.Vector.IncludeAutomated)
+		for _, got := range []VectorEmbeddingsConfig{candidate, saved.Vector.Embeddings} {
+			assert.Equal(t, "task: search result | query: ", got.QueryPrefix)
+			assert.Equal(t, "title: none | text: ", got.DocumentPrefix)
+			assert.Empty(t, got.InputSuffix)
+			assert.Equal(t, "kit", got.Servers["default"].API)
+			assert.Equal(t, "5m", got.Servers["default"].Timeout)
+		}
+	})
+
+	t.Run("reset same Nomic model", func(t *testing.T) {
+		f := newConfigFixture(t)
+		f.WriteConfigText(t, "[vector]\nenabled = true\n[vector.embeddings]\nmodel = 'nomic-embed-text-v1.5'\ndimension = 768\nquery_prefix = 'stale: '\ninput_suffix = 'suffix'\n")
+		cfg := f.LoadFile(t)
+		got, err := cfg.VectorEmbeddingsServerCandidate("https://embed.example/v1", "nomic-embed-text-v1.5", 768, "", "", true)
+		require.NoError(t, err)
+		assert.Equal(t, "search_query: ", got.QueryPrefix)
+		assert.Equal(t, "search_document: ", got.DocumentPrefix)
+		assert.Empty(t, got.InputSuffix)
+	})
+
 	t.Run("same alias keeps generic defaults", func(t *testing.T) {
 		f := newConfigFixture(t)
 		f.WriteConfigText(t, "[vector]\nenabled = true\n[vector.embeddings]\nmodel = 'nomic-ai/nomic-embed-text-v1.5'\ndimension = 768\n")
 		cfg := f.LoadFile(t)
-		require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", "nomic-ai/nomic-embed-text-v1.5", 768, ""))
+		require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", "nomic-ai/nomic-embed-text-v1.5", 768, "", "", false))
 		got := f.LoadFile(t).Vector.Embeddings
 		assert.Empty(t, got.QueryPrefix)
 		assert.Empty(t, got.DocumentPrefix)
@@ -640,7 +676,7 @@ timeout = '1s'
 			}
 			err = cfg.SaveVectorEmbeddingsServer(
 				tc.endpoint, "embeddinggemma", 768, "",
-			)
+				"", false)
 			require.Error(t, err)
 			if tc.deployment {
 				require.ErrorContains(t, err, "cannot be combined with a [vector] section")

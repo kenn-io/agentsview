@@ -2397,7 +2397,7 @@ configuration and search details, see
 
 ```bash
 agentsview index embeddings build           # build or refresh the index
-agentsview index embeddings switch <endpoint> --model <model> --dimension <n> [--api-key-file <path>]
+agentsview index embeddings switch <endpoint> --model <model> --dimension <n> [--api openai|kit] [--reset-recipe] [--api-key-file <path>]
 agentsview index embeddings list            # list embedding generations
 agentsview index embeddings activate <id>   # activate a generation
 agentsview index embeddings retire <id>     # retire a generation

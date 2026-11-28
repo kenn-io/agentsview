@@ -74,7 +74,9 @@ func TestSwitchDrainWaitsForBuildStartedDuringRecall(t *testing.T) {
 	newEndpoint := newEmbeddingsStubServer(t, 3).URL + "/v1"
 	result := make(chan error, 1)
 	var output strings.Builder
-	go func() { result <- runEmbeddingsSwitch(t.Context(), &output, newEndpoint, "new-model", 3, "") }()
+	go func() {
+		result <- runEmbeddingsSwitch(t.Context(), &output, newEndpoint, "new-model", 3, "", "", false)
+	}()
 	select {
 	case <-started:
 	case <-time.After(10 * time.Second):
