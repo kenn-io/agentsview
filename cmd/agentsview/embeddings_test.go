@@ -1614,7 +1614,9 @@ func TestEmbeddingsSwitchKitResetRecipe(t *testing.T) {
 		var request struct {
 			Inputs []embedclient.Input `json:"inputs"`
 		}
-		require.NoError(t, json.UnmarshalRead(r.Body, &request))
+		if !assert.NoError(t, json.UnmarshalRead(r.Body, &request)) {
+			return
+		}
 		writeEmbeddingsResponse(t, w, len(request.Inputs), 3)
 	}))
 	t.Cleanup(server.Close)
