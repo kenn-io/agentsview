@@ -401,7 +401,13 @@ func TestProviderParserHostedOMPCaptureResolvesCaseInsensitiveParentAlias(t *tes
 	local, err := provider.Parse(t.Context(), parser.ParseRequest{Source: sources[0]})
 	require.NoError(t, err)
 	require.Len(t, local.Results, 1)
-	assert.Equal(t, "omp:parent-header", local.Results[0].Result.Session.ParentSessionID)
+	// Ordinary local parsing compares names exactly. A case-insensitive
+	// filesystem resolves the alias; a case-sensitive one has no such parent.
+	wantLocal := ""
+	if _, err := os.Stat(filepath.Join(root, "project", "Parent.jsonl")); err == nil {
+		wantLocal = "omp:parent-header"
+	}
+	assert.Equal(t, wantLocal, local.Results[0].Result.Session.ParentSessionID)
 
 	manifest, objects := manifestFromCapturePlan(t, parser.AgentOMP, provider, sources[0])
 	require.Len(t, manifest.Manifest.Entries, 2, "capture contains one structural parent and the child")
