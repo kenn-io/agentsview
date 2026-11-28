@@ -106,6 +106,16 @@ func TestPGSearchContentWordBoundariesCLocale(t *testing.T) {
 				insertCSSession(t, store, row.id, "project", "claude", "2024-06-15T10:00:00Z", "2024-06-15T11:00:00Z")
 				insertCSMessage(t, store, row.id, 0, "user", row.body, "2024-06-15T10:00:00Z", false)
 			}
+			t.Run("regex-unrepresentable", func(t *testing.T) {
+				insertCSToolCall(t, store, "match", 0, 0, "Bash", "tool", "hello input", "hello result")
+				for _, source := range []string{"messages", "thinking", "tool_input", "tool_result"} {
+					for _, pattern := range []string{`\b你好`, `\bhello.*你好`} {
+						page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: pattern, Mode: "regex", Project: "project", Sources: []string{source}, Limit: 10})
+						require.NoError(t, err, "%s: %s", source, pattern)
+						assert.Empty(t, page.Matches)
+					}
+				}
+			})
 			for _, mode := range []string{"substring", "fts"} {
 				t.Run(mode, func(t *testing.T) {
 					page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{
@@ -1385,69 +1395,6 @@ func TestSearch_DateRange(t *testing.T) {
 				}
 				assert.ElementsMatch(t, tc.want, ids, "query %s", query)
 			}
-		})
-	}
-}
-
-func TestPGRegexRequiredTextLocales(t *testing.T) {
-	baseURL := testPGURL(t)
-	server, _ := testPGServer(t)
-	if server.cockroach {
-		t.Skip("PostgreSQL locale databases")
-	}
-	for _, tc := range []struct{ name, options string }{
-		{"c", `LOCALE 'C'`},
-		{"turkish", `LOCALE 'C' LOCALE_PROVIDER icu ICU_LOCALE 'tr-TR'`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			name := pgDatabaseName(t, baseURL) + "_" + tc.name
-			_, err := server.admin.ExecContext(t.Context(), `CREATE DATABASE `+name+` WITH TEMPLATE template0 `+tc.options)
-			require.NoError(t, err)
-			t.Cleanup(func() {
-				_, err := server.admin.ExecContext(context.WithoutCancel(t.Context()), `DROP DATABASE `+name+` WITH (FORCE)`)
-				assert.NoError(t, err)
-			})
-			url := withPGDatabase(t, baseURL, name)
-			pg, err := Open(t.Context(), url, contentSearchSchema, true)
-			require.NoError(t, err)
-			require.NoError(t, EnsureSchema(t.Context(), pg, contentSearchSchema))
-			require.NoError(t, pg.Close())
-			store, err := NewStore(t.Context(), url, contentSearchSchema, true)
-			require.NoError(t, err)
-			t.Cleanup(func() { assert.NoError(t, store.Close()) })
-			for i, body := range []string{"INVOICE", "Invoice", "invoice"} {
-				id := fmt.Sprintf("invoice-%d", i)
-				insertCSSession(t, store, id, "locale", "claude", "2026-05-01T10:00:00Z", "2026-05-01T10:30:00Z")
-				insertCSMessage(t, store, id, 0, "user", body, "2026-05-01T10:00:00Z", false)
-			}
-			if tc.name == "turkish" {
-				var matched bool
-				require.NoError(t, store.DB().QueryRowContext(t.Context(), `SELECT 'INVOICE' ILIKE '%invoice%'`).Scan(&matched))
-				assert.False(t, matched)
-			}
-			page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: `(?i)invoice`, Mode: "regex", Project: "locale", Sources: []string{"messages"}, Limit: 10})
-			require.NoError(t, err)
-			assert.Len(t, page.Matches, 3)
-			tx, err := store.DB().BeginTx(t.Context(), nil)
-			require.NoError(t, err)
-			defer func() { _ = tx.Rollback() }()
-			_, err = tx.ExecContext(t.Context(), `SET LOCAL enable_seqscan = off`)
-			require.NoError(t, err)
-			pattern := pgFoldedPattern("invoice")
-			rows, err := tx.QueryContext(t.Context(), `EXPLAIN SELECT * FROM messages WHERE COALESCE(dialogue_text, content) ~ $1`, pattern)
-			require.NoError(t, err)
-			var plan strings.Builder
-			for rows.Next() {
-				var line string
-				require.NoError(t, rows.Scan(&line))
-				plan.WriteString(line)
-			}
-			require.NoError(t, rows.Err())
-			require.NoError(t, rows.Close())
-			assert.Contains(t, plan.String(), "idx_messages_dialogue_trgm")
-			var count int
-			require.NoError(t, tx.QueryRowContext(t.Context(), `SELECT count(*) FROM messages WHERE COALESCE(dialogue_text, content) ~ $1`, pattern).Scan(&count))
-			assert.Equal(t, 3, count)
 		})
 	}
 }

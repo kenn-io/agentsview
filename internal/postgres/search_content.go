@@ -441,7 +441,7 @@ func (s *Store) searchContentRegexPG(
 		return db.ContentSearchPage{},
 			&db.SearchInputError{Msg: fmt.Sprintf("search: invalid regex: %v", err)}
 	}
-	lit := db.RegexRequiredText(re)
+	lit := pgEncodableRegexText(db.RegexRequiredText(re), s.serverEncoding)
 
 	rows, err := s.pgRegexCandidateRows(ctx, f, lit)
 	if err != nil {
@@ -500,6 +500,24 @@ func (s *Store) searchContentRegexPG(
 		return db.ContentSearchPage{}, err
 	}
 	return page, nil
+}
+
+// pgEncodableRegexText keeps predicates PostgreSQL can receive in its server encoding.
+func pgEncodableRegexText(literals []db.RegexText, encoding string) []db.RegexText {
+	if encoding == "UTF8" {
+		return literals
+	}
+	maxRune := rune(127)
+	if encoding == "LATIN1" {
+		maxRune = 255
+	}
+	filtered := literals[:0]
+	for _, literal := range literals {
+		if strings.IndexFunc(literal.Text, func(r rune) bool { return r > maxRune }) < 0 {
+			filtered = append(filtered, literal)
+		}
+	}
+	return filtered
 }
 
 // pgRegexCandidateRows fetches full-body rows for regex pre-filtering.

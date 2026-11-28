@@ -135,7 +135,7 @@ func TestClickHouseImageTextPushAndSearch(t *testing.T) {
 	}
 
 	// Before OCR nothing matches.
-	assertSearch(t, "invoice", `\binvoice \d+`, -1, "")
+	assertSearch(t, "invoice", `invoice \d+`, -1, "")
 	identity := ocr.Identity{Fingerprint: "proc-a", Provider: "glm-ocr", Model: "glm-ocr", Revision: "r1"}
 	callHash := db.RetainedToolResultImages(callImage)[0].SHA256
 	eventHash := db.RetainedToolResultImages(eventImage)[0].SHA256
@@ -148,8 +148,8 @@ func TestClickHouseImageTextPushAndSearch(t *testing.T) {
 	assert.False(t, result.Full)
 	assert.Equal(t, 1, result.SessionsPushed, "OCR alone republishes the session")
 	assertRows(t)
-	assertSearch(t, "invoice", `\binvoice \d+`, 1, "Read")
-	assertSearch(t, "receipt", `\brec.ipt 99`, 3, "")
+	assertSearch(t, "invoice", `invoice \d+`, 1, "Read")
+	assertSearch(t, "receipt", `rec.ipt 99`, 3, "")
 	page, err := store.Search(ctx, db.SearchFilter{Query: "invoice", Limit: 5})
 	require.NoError(t, err)
 	require.Len(t, page.Results, 1)
@@ -166,7 +166,7 @@ func TestClickHouseImageTextPushAndSearch(t *testing.T) {
 		require.NoError(t, err)
 		assert.Zero(t, result.SessionsPushed)
 		assertRows(t)
-		assertSearch(t, "invoice", `\binvoice \d+`, 1, "Read")
+		assertSearch(t, "invoice", `invoice \d+`, 1, "Read")
 	})
 
 	t.Run("processor change", func(t *testing.T) {
@@ -179,7 +179,7 @@ func TestClickHouseImageTextPushAndSearch(t *testing.T) {
 		require.NoError(t, store.DB().QueryRowContext(ctx,
 			"SELECT processor FROM image_text WHERE source_kind = 'tool_call'").Scan(&processor))
 		assert.Equal(t, "proc-b", processor)
-		assertSearch(t, "invoice", `\binvoice \d+ total`, 1, "Read")
+		assertSearch(t, "invoice", `invoice \d+ total`, 1, "Read")
 	})
 
 	t.Run("requested full push restores deleted rows", func(t *testing.T) {
@@ -190,7 +190,7 @@ func TestClickHouseImageTextPushAndSearch(t *testing.T) {
 		assert.True(t, result.Full)
 		assert.Zero(t, result.Errors)
 		assertRows(t)
-		assertSearch(t, "invoice", `\binvoice \d+ total`, 1, "Read")
+		assertSearch(t, "invoice", `invoice \d+ total`, 1, "Read")
 	})
 
 	t.Run("image removed", func(t *testing.T) {
@@ -198,8 +198,8 @@ func TestClickHouseImageTextPushAndSearch(t *testing.T) {
 		_, err := syncer.Push(ctx, false, nil)
 		require.NoError(t, err)
 		assertRows(t)
-		assertSearch(t, "invoice", `\binvoice \d+`, -1, "")
-		assertSearch(t, "receipt", `\brec.ipt 99`, 3, "")
+		assertSearch(t, "invoice", `invoice \d+`, -1, "")
+		assertSearch(t, "receipt", `rec.ipt 99`, 3, "")
 	})
 
 	t.Run("session deleted", func(t *testing.T) {

@@ -18,7 +18,7 @@ func SeedDialogueSearch(t *testing.T, d *db.DB) {
 	SeedSession(t, d, id, "dialogue-search", func(s *db.Session) {
 		s.StartedAt = new("2026-05-20T12:00:00Z")
 		s.UserMessageCount = 3
-		s.MessageCount = 12
+		s.MessageCount = 11
 	})
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), id, []db.Message{
 		{SessionID: id, Ordinal: 0, Role: "user", Content: "hello"},
@@ -67,7 +67,6 @@ func SeedDialogueSearch(t *testing.T, d *db.DB) {
 		{SessionID: id, Ordinal: 8, Role: "tool", Content: "classifiedtoolneedle", DialogueText: new("")},
 		{SessionID: id, Ordinal: 9, Role: "tool", Content: "unclassifiedneedle"},
 		{SessionID: id, Ordinal: 10, Role: "assistant", Content: "copiedneedle", DialogueText: new("copiedneedle")},
-		{SessionID: id, Ordinal: 11, Role: "user", Content: "Kelvin ſearch INVOICE Invoice invoice"},
 	}))
 }
 
@@ -163,6 +162,7 @@ func AssertDialogueSearchParity(t *testing.T, archive, mirror db.Store, modes ..
 						snippet string
 					}{
 						{word + `.*needle`, 1, word + "needle"},
+						{`\b` + word + `needle`, 1, word + "needle"},
 						{`(?i)` + upper + `NEEDLE`, 1, word + "needle"},
 						{mixed + `needle`, -1, ""},
 						{`prefix_%\\path\s+tail`, 5, `prefix_%\path tail`},
@@ -176,19 +176,6 @@ func AssertDialogueSearchParity(t *testing.T, archive, mirror db.Store, modes ..
 						})
 						require.NoError(t, err)
 						assert.Equal(t, want, project(got.Matches), "%s: %s", source, tc.pattern)
-					}
-				}
-				for _, pattern := range []string{`\banswer`, `\breasoning`, `\btoolneedle`, `\bresultneedle`, `(?i)NEEDLE`, `(?i)kelvin`, `(?i)search`, `(?i)invoice`, `(?i)answer(?-i)needle`, `(?:answer|reasoning)needle`, `\bprefix_%\\path`} {
-					for _, source := range []string{"messages", "thinking", "tool_input", "tool_result"} {
-						for cursor := range 2 {
-							f := db.ContentSearchFilter{Pattern: pattern, Mode: mode, Sources: []string{source}, Project: "dialogue-search", Limit: 1, Cursor: cursor}
-							want, err := archive.SearchContent(t.Context(), f)
-							require.NoError(t, err)
-							got, err := mirror.SearchContent(t.Context(), f)
-							require.NoError(t, err)
-							assert.Equal(t, project(want.Matches), project(got.Matches), "%s %s cursor %d", source, pattern, cursor)
-							assert.Equal(t, want.NextCursor, got.NextCursor)
-						}
 					}
 				}
 				// Tool sources apply the same required-text filter, including

@@ -27,3 +27,19 @@ func TestRegexPrefilter(t *testing.T) {
 	}
 	assert.Equal(t, `[aA]\.\\\[\]\^\$ 19`, pgFoldedPattern(`a.\[]^$ 19`))
 }
+
+func TestPGEncodableRegexText(t *testing.T) {
+	for _, tc := range []struct {
+		encoding string
+		want     []db.RegexText
+	}{
+		{"UTF8", []db.RegexText{{Text: "hello"}, {Text: "café"}, {Text: "你好"}}},
+		{"LATIN1", []db.RegexText{{Text: "hello"}, {Text: "café"}}},
+		{"WIN1252", []db.RegexText{{Text: "hello"}}},
+	} {
+		t.Run(tc.encoding, func(t *testing.T) {
+			literals := []db.RegexText{{Text: "hello"}, {Text: "café"}, {Text: "你好"}}
+			assert.Equal(t, tc.want, pgEncodableRegexText(literals, tc.encoding))
+		})
+	}
+}

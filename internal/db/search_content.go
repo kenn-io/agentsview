@@ -1271,9 +1271,6 @@ func RegexRequiredText(re *regexp.Regexp) []RegexText {
 		literals = regexBodyLiterals(re, literals)
 	}
 	for _, literal := range literals {
-		if strings.ContainsRune(literal.text, 0) {
-			continue
-		}
 		out = append(out, RegexText{Text: literal.text, Fold: literal.fold})
 		if len(out) == maxRegexSQLLiterals {
 			break

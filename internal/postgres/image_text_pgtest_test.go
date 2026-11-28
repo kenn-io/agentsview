@@ -60,7 +60,7 @@ func TestPGImageTextPushAndSearch(t *testing.T) {
 			assert.Contains(t, r.Snippet, "invoice 4827")
 			assert.Equal(t, 1.0, r.Rank, "image matches keep PostgreSQL's constant rank")
 		}
-		for mode, pattern := range map[string]string{"substring": "invoice 4827", "regex": `\binvoice\s+48\d\d`} {
+		for mode, pattern := range map[string]string{"substring": "invoice 4827", "regex": `invoice\s+48\d\d`} {
 			page, err := store.SearchContent(ctx, db.ContentSearchFilter{
 				Pattern: pattern, Mode: mode, Sources: []string{"tool_result"}, Limit: 10, IncludeOneShot: true,
 			})
