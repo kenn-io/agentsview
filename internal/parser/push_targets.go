@@ -106,7 +106,7 @@ func PushTargets(command, output string) []PushTarget {
 		fields := strings.Split(line, "\t")
 		if len(fields) >= 3 && (strings.TrimSpace(fields[0]) == "" || fields[0] == "+") {
 			_, dst, ok := strings.Cut(fields[1], ":")
-			if ok && strings.HasPrefix(dst, "refs/heads/") && strings.Contains(fields[2], "..") {
+			if ok && strings.HasPrefix(dst, "refs/heads/") {
 				branch = strings.TrimPrefix(dst, "refs/heads/")
 			}
 		}
