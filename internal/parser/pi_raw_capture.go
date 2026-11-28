@@ -73,6 +73,7 @@ func (p *piProvider) DiscoverRawCaptureSourcesEach(ctx context.Context, yield fu
 		}
 		reader := ctx.Value(streamingDirectoryReaderContextKey{}).(streamingDirectoryReader)
 		active := map[string]bool{}
+		var unsafeSources error
 		confined := withStreamingDirectoryReader(ctx, func(readCtx context.Context, dir string, yield func(os.DirEntry) error) error {
 			resolved, err := filepath.EvalSymlinks(dir)
 			if err != nil {
@@ -93,6 +94,16 @@ func (p *piProvider) DiscoverRawCaptureSourcesEach(ctx context.Context, yield fu
 			if !ok {
 				return invalidRawCapturePlan("pi raw source has no physical path")
 			}
+			resolved, err := filepath.EvalSymlinks(src.Path)
+			if err != nil || !pathUnderRoot(canonicalRoot, resolved) {
+				if err == nil {
+					err = invalidRawCapturePlan("pi raw source escapes its configured root")
+				}
+				unsafeSources = errors.Join(unsafeSources, incompleteDiscoveryScope(
+					p.Def.Type, DiscoveryScope{Root: root, Path: src.Path}, "resolve pi raw source", err,
+				))
+				return nil
+			}
 			// Only a completed traversal proves that an earlier overlapping root
 			// already covered this source. An incomplete parent scan may leave a
 			// nested configured root as the only route to its transcripts.
@@ -103,6 +114,7 @@ func (p *piProvider) DiscoverRawCaptureSourcesEach(ctx context.Context, yield fu
 			}
 			return yield(source)
 		})
+		err = errors.Join(err, unsafeSources)
 		if err == nil {
 			completedRoots = append(completedRoots, root)
 		}

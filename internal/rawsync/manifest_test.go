@@ -83,7 +83,7 @@ func TestValidateAndCanonicalizeProducesAuthenticatedStableEnvelope(t *testing.T
 	got, err := ValidateAndCanonicalize(identity, manifest, DefaultManifestLimits())
 	require.NoError(t, err)
 
-	wantJSON := `{"schema_version":2,"tenant_id":"tenant-a","device_id":"device-a","provider":"codex","configured_root_id":"root-a","source_key":"sessions/demo.jsonl#main","capture_id":"capture-a","captured_at":"2026-08-13T12:34:56Z","kind":"snapshot","entries":[{"path":"a.jsonl","type":"file","length":3,"objects":[{"sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","length":3}]},{"path":"z.jsonl","type":"file","length":8,"objects":[{"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","length":4},{"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","length":4}]}]}` + "\n"
+	wantJSON := `{"schema_version":1,"tenant_id":"tenant-a","device_id":"device-a","provider":"codex","configured_root_id":"root-a","source_key":"sessions/demo.jsonl#main","capture_id":"capture-a","captured_at":"2026-08-13T12:34:56Z","kind":"snapshot","entries":[{"path":"a.jsonl","type":"file","length":3,"objects":[{"sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","length":3}]},{"path":"z.jsonl","type":"file","length":8,"objects":[{"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","length":4},{"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","length":4}]}]}` + "\n"
 	assert.Equal(t, wantJSON, string(got.CanonicalJSON))
 	wantSum := sha256.Sum256([]byte(wantJSON))
 	assert.Equal(t, hex.EncodeToString(wantSum[:]), got.ManifestID)
@@ -106,6 +106,7 @@ func TestManifestV2CanonicalizesRootAliases(t *testing.T) {
 	identity, err := NewAuthIdentity("tenant-a", "device-a")
 	require.NoError(t, err)
 	manifest := validManifest()
+	manifest.SchemaVersion = aliasesManifestSchemaVersion
 	manifest.RootAliases = []string{"/configured/alias", "/canonical/root"}
 
 	canonical, err := ValidateAndCanonicalize(identity, manifest, DefaultManifestLimits())
@@ -125,7 +126,7 @@ func TestManifestV1RejectsRootAliases(t *testing.T) {
 	identity, err := NewAuthIdentity("tenant-a", "device-a")
 	require.NoError(t, err)
 	manifest := validManifest()
-	manifest.SchemaVersion = legacyManifestSchemaVersion
+	manifest.SchemaVersion = ManifestSchemaVersion
 	manifest.RootAliases = []string{"/canonical/root"}
 	_, err = ValidateAndCanonicalize(identity, manifest, DefaultManifestLimits())
 	assert.ErrorIs(t, err, ErrInvalid)

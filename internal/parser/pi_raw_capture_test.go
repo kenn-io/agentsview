@@ -102,6 +102,28 @@ func TestPiRawCapturePhysicalDiscovery(t *testing.T) {
 	assert.False(t, discovery.Complete)
 }
 
+func TestPiRawCaptureSkipsEscapingPrimaryAndKeepsHealthySibling(t *testing.T) {
+	root := t.TempDir()
+	healthy := filepath.Join(root, "healthy.jsonl")
+	writePiRawFixture(t, healthy, `{"type":"session","id":"healthy"}`+"\n")
+	outside := filepath.Join(t.TempDir(), "outside.jsonl")
+	writePiRawFixture(t, outside, `{"type":"session","id":"outside"}`+"\n")
+	require.NoError(t, os.Symlink(outside, filepath.Join(root, "unsafe.jsonl")))
+	provider, ok := NewProvider(AgentPi, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	discovery, err := DiscoverRawCaptureSources(t.Context(), provider)
+	var incomplete DiscoveryIncompleteError
+	require.ErrorAs(t, err, &incomplete)
+	assert.False(t, discovery.Complete)
+	require.Len(t, discovery.Sources, 1)
+	assert.Equal(t, healthy, discovery.Sources[0].DisplayPath)
+	plan, supported, err := ResolveRawCapturePlan(t.Context(), provider, discovery.Sources[0])
+	require.NoError(t, err)
+	require.True(t, supported)
+	require.Len(t, plan.Entries, 1)
+	assert.Equal(t, healthy, plan.Entries[0].LocalPath)
+}
+
 func TestPiRawCaptureContinuesAfterUnavailableRoot(t *testing.T) {
 	root := t.TempDir()
 	missing := filepath.Join(root, "missing")
@@ -231,6 +253,8 @@ func TestPiRawCaptureConfinesTraversal(t *testing.T) {
 		t.Run(map[bool]string{false: "escape", true: "cycle"}[cycle], func(t *testing.T) {
 			root := t.TempDir()
 			target := t.TempDir()
+			healthy := filepath.Join(root, "healthy.jsonl")
+			writePiRawFixture(t, healthy, `{"type":"session","id":"healthy"}`+"\n")
 			writePiRawFixture(t, filepath.Join(target, "outside.jsonl"), `{"type":"session","id":"outside"}`+"\n")
 			if cycle {
 				target = root
@@ -250,7 +274,8 @@ func TestPiRawCaptureConfinesTraversal(t *testing.T) {
 			require.Error(t, err)
 			require.NotErrorIs(t, err, sentinel)
 			assert.False(t, discovery.Complete)
-			assert.Empty(t, discovery.Sources)
+			require.Len(t, discovery.Sources, 1)
+			assert.Equal(t, healthy, discovery.Sources[0].DisplayPath)
 		})
 	}
 }
