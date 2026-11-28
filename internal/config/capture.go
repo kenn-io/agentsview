@@ -6,6 +6,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
+
+	"github.com/BurntSushi/toml"
 
 	"go.kenn.io/agentsview/internal/pathutil"
 )
@@ -17,11 +20,28 @@ const maxCaptureConfigBytes = 2 << 20
 // daemon, or runtime-record settings.
 type CaptureConfig struct {
 	CustomModelPricing map[string]CustomModelRate
+	// HostedRawMode mirrors [raw_sync] hosted, with the environment override
+	// taking precedence, so one-shot capture can refuse local derivation.
+	HostedRawMode bool
 }
 
-// LoadCapture reads only custom pricing from the normal read-only config
-// location. It does not construct a Config or resolve any archive backend.
+// LoadCapture reads only custom pricing and the hosted raw setting from the
+// normal read-only config location. It does not construct a Config or resolve
+// any archive backend.
 func LoadCapture() (CaptureConfig, error) {
+	cfg, err := loadCaptureFile()
+	if err != nil {
+		return CaptureConfig{}, err
+	}
+	if v := os.Getenv("AGENTSVIEW_RAW_SYNC_HOSTED"); v != "" {
+		if cfg.HostedRawMode, err = strconv.ParseBool(v); err != nil {
+			return CaptureConfig{}, errors.New("AGENTSVIEW_RAW_SYNC_HOSTED must be a boolean")
+		}
+	}
+	return cfg, nil
+}
+
+func loadCaptureFile() (CaptureConfig, error) {
 	dataDir := dataDirFromEnv()
 	if dataDir == "" {
 		home, err := os.UserHomeDir()
@@ -52,11 +72,23 @@ func LoadCapture() (CaptureConfig, error) {
 		}
 		data = []byte(converted)
 	}
-	customModelPricing, err := decodeCustomModelPricing(string(data))
+	return decodeCaptureConfig(string(data))
+}
+
+func decodeCaptureConfig(data string) (CaptureConfig, error) {
+	customModelPricing, err := decodeCustomModelPricing(data)
 	if err != nil {
 		return CaptureConfig{}, err
 	}
-	return CaptureConfig{CustomModelPricing: customModelPricing}, nil
+	var file struct {
+		RawSync RawSyncConfig `toml:"raw_sync"`
+	}
+	if _, err := toml.Decode(data, &file); err != nil {
+		return CaptureConfig{}, fmt.Errorf("parsing config: %w", err)
+	}
+	return CaptureConfig{
+		CustomModelPricing: customModelPricing, HostedRawMode: file.RawSync.Hosted,
+	}, nil
 }
 
 func readCaptureConfig(path string) ([]byte, bool, error) {

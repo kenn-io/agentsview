@@ -202,13 +202,16 @@ func TestRawSyncStatusWithoutCheckpointDoesNotCreateState(t *testing.T) {
 	t.Setenv("CODEX_HOME", "")
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("PI_CODING_AGENT_DIR", "")
+	cfg, err := config.LoadReadOnly()
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(cfg.ResolveDirs(parser.AgentGemini)[0], 0o700))
 
 	output, err := executeCommand(newRootCommand(), "source", "raw", "status")
 
 	require.NoError(t, err)
 	var status map[string]jsontext.Value
 	require.NoError(t, json.Unmarshal([]byte(output), &status))
-	require.NotEmpty(t, status["unsupported_enabled_providers"])
+	assert.JSONEq(t, `["gemini"]`, string(status["unsupported_enabled_providers"]))
 	delete(status, "unsupported_enabled_providers")
 	payload, err := json.Marshal(status)
 	require.NoError(t, err)

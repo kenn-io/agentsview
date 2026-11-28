@@ -42,6 +42,19 @@ func newCaptureCommand() *cobra.Command {
 	return cmd
 }
 
+// loadCaptureConfig refuses hosted raw mode: one-shot capture parses scratch
+// history locally, which that mode retires.
+func loadCaptureConfig() (config.CaptureConfig, error) {
+	cfg, err := config.LoadCapture()
+	if err != nil {
+		return cfg, fmt.Errorf("loading capture pricing configuration: %w", err)
+	}
+	if cfg.HostedRawMode {
+		return cfg, config.ErrHostedRawMode
+	}
+	return cfg, nil
+}
+
 func newCaptureRunCommand() *cobra.Command {
 	flags := captureRunFlags{}
 	cmd := &cobra.Command{
@@ -52,9 +65,9 @@ func newCaptureRunCommand() *cobra.Command {
 			if cmd.ArgsLenAtDash() != 0 {
 				return errors.New("producer command must follow --")
 			}
-			cfg, err := config.LoadCapture()
+			cfg, err := loadCaptureConfig()
 			if err != nil {
-				return fmt.Errorf("loading capture pricing configuration: %w", err)
+				return err
 			}
 			limits := capture.DefaultLimits()
 			limits.FinalizationWait = flags.finalizationWait
@@ -128,11 +141,8 @@ func newCaptureReportCommand() *cobra.Command {
 				CaptureDir: captureDir, ResultPath: result,
 				Stdout: cmd.OutOrStdout(),
 				LoadCustomPricing: func() (map[string]config.CustomModelRate, error) {
-					cfg, loadErr := config.LoadCapture()
-					if loadErr != nil {
-						return nil, fmt.Errorf("loading capture pricing configuration: %w", loadErr)
-					}
-					return cfg.CustomModelPricing, nil
+					cfg, loadErr := loadCaptureConfig()
+					return cfg.CustomModelPricing, loadErr
 				},
 				AgentsViewVersion: version,
 			})

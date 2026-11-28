@@ -91,17 +91,7 @@ func resolveService(
 		return servicehttp.NewHTTPBackend(remote, token, false, ""),
 			func() {}, nil
 	}
-	scope := config.ScopeLocal
-	for _, name := range []string{"semantic", "hybrid"} {
-		if enabled, _ := cmd.Flags().GetBool(name); enabled {
-			scope |= config.ScopeVector
-		}
-	}
-	mode, _ := cmd.Flags().GetString("mode")
-	mode = strings.ToLower(strings.TrimSpace(mode))
-	if mode == db.RecallQueryModeVector || mode == db.RecallQueryModeHybrid {
-		scope |= config.ScopeVector
-	}
+	scope := sessionReadScope(cmd)
 	cfg, err := config.LoadPFlagsFor(cmd.Flags(), scope)
 	if err != nil {
 		return nil, nil, fmt.Errorf(
@@ -120,11 +110,29 @@ func resolveService(
 		}
 		return newPGReadService(cmd.Context(), cfg, pgCfg)
 	}
+	warnHostedLocalHistory(cmd.ErrOrStderr(), cfg)
 	tr, err := ensureTransportContext(cmd.Context(), &cfg, transportIntentRead, 0)
 	if err != nil {
 		return nil, nil, err
 	}
 	return newService(cmd.Context(), cfg, tr)
+}
+
+// sessionReadScope adds vector config only when the command asks for semantic
+// or hybrid search.
+func sessionReadScope(cmd *cobra.Command) config.ValidationScope {
+	scope := config.ScopeLocal
+	for _, name := range []string{"semantic", "hybrid"} {
+		if enabled, _ := cmd.Flags().GetBool(name); enabled {
+			scope |= config.ScopeVector
+		}
+	}
+	mode, _ := cmd.Flags().GetString("mode")
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	if mode == db.RecallQueryModeVector || mode == db.RecallQueryModeHybrid {
+		scope |= config.ScopeVector
+	}
+	return scope
 }
 
 // resolveSinceFlag validates the --since/--active-since pair shared by
