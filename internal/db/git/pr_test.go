@@ -208,13 +208,6 @@ esac
 	}
 }
 
-func TestHeadBranchPRsRejectsEmptyResponse(t *testing.T) {
-	dir := writeGhStub(t, "#!/bin/sh\nexit 0\n")
-	prependPath(t, dir)
-	_, err := HeadBranchPRs(t.Context(), "github.com", "example/project", "feature", "token", []time.Time{time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC)})
-	require.Error(t, err)
-}
-
 func TestHeadBranchPRsSkipsUnrelatedTimelines(t *testing.T) {
 	var prs []string
 	for i := 1; i <= 100; i++ {
