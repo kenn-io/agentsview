@@ -9,8 +9,10 @@ import (
 
 const ToolSkills = "agentsview.skills"
 
-var fullSkills = mustBundledSkills(true)
-var memorySkills = mustBundledSkills(false)
+var (
+	fullSkills   = mustBundledSkills(true)
+	memorySkills = mustBundledSkills(false)
+)
 
 func mustBundledSkills(full bool) *mcpskills.Catalog {
 	markdown, err := skills.MCPGuide(full)
@@ -20,7 +22,9 @@ func mustBundledSkills(full bool) *mcpskills.Catalog {
 	catalog, err := mcpskills.New(mcpskills.Config{
 		ToolName: ToolSkills,
 		Guides: []mcpskills.Guide{{
-			Entry:    mcpskills.Entry{Name: skills.SkillName, Title: "Finding conversation history", Summary: "Use when prior decisions or rationale may help, when stuck, or before guessing. Search conversation history and read source messages."},
+			Name:     skills.SkillName,
+			Title:    "Finding conversation history",
+			Summary:  "Use when prior decisions or rationale may help, when stuck, or before guessing. Search conversation history and read source messages.",
 			Markdown: markdown,
 		}},
 	})
