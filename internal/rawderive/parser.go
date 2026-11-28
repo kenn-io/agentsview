@@ -599,8 +599,8 @@ func (m *stablePathMap) bindClientAliases(
 			}
 			clientPath := strings.ReplaceAll(entry.Path, "/", rootSeparator)
 			for _, alias := range []string{
-				clientRoot + rootSeparator + clientPath,
-				clientRoot + "/" + entry.Path,
+				strings.TrimRight(clientRoot, "/\\") + rootSeparator + clientPath,
+				strings.TrimRight(clientRoot, "/\\") + "/" + entry.Path,
 			} {
 				if alias == stable {
 					continue
@@ -628,6 +628,9 @@ func clientSourceRoot(sourceKey, sourceEntry string) (string, string) {
 		return "", ""
 	}
 	root := strings.TrimRight(sourceKey[:len(sourceKey)-len(suffix)], "/\\")
+	if root == "" && strings.HasPrefix(sourceKey, "/") {
+		root = "/"
+	}
 	if root == "" {
 		return "", ""
 	}

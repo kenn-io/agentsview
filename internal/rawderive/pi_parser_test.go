@@ -513,3 +513,134 @@ func TestProviderParserHostedPiCaptureResolvesParentAfterOversizedLeadingLine(t 
 	require.Len(t, hosted.Outcome.Results, 1)
 	assert.Equal(t, "pi:stored-parent-header", hosted.Outcome.Results[0].Result.Session.ParentSessionID)
 }
+
+func TestProviderParserHostedPiOmitsUnsafeAndAmbiguousParents(t *testing.T) {
+	for _, ambiguous := range []bool{false, true} {
+		name := "outside root"
+		if ambiguous {
+			name = "ambiguous suffix"
+		}
+		t.Run(name, func(t *testing.T) {
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			require.NoError(t, err)
+			child := filepath.Join(root, "project", "child.jsonl")
+			parent := filepath.Join(t.TempDir(), "parent.jsonl")
+			if ambiguous {
+				suffix := strings.TrimLeft(strings.TrimPrefix(child, filepath.VolumeName(child)), string(filepath.Separator))
+				parent = filepath.Join(root, suffix)
+			}
+			writePiDeriveFixture(t, parent, `{"type":"session","id":"unavailable-parent"}`+"\n")
+			writePiDeriveFixture(t, child, `{"type":"session","id":"child","parentSession":`+strconv.Quote(parent)+"}\n"+
+				`{"type":"message","id":"u1","message":{"role":"user","content":"retained"}}`+"\n")
+			provider, _ := parser.NewProvider(parser.AgentPi, parser.ProviderConfig{Roots: []string{root}})
+			sources, err := parser.RawCaptureSourcesForChangedPath(t.Context(), provider, parser.ChangedPathRequest{Path: child})
+			require.NoError(t, err)
+			require.Len(t, sources, 1)
+			manifest, objects := manifestFromCapturePlan(t, parser.AgentPi, provider, sources[0])
+			assert.Equal(t, 1, manifest.Manifest.SchemaVersion)
+			require.Len(t, manifest.Manifest.Entries, 1)
+			require.NoError(t, os.RemoveAll(root))
+			hosted := derivePiManifest(t, manifest, objects)
+			require.Len(t, hosted.Outcome.Results, 1)
+			result := hosted.Outcome.Results[0].Result
+			assert.Equal(t, "pi:child", result.Session.ID)
+			assert.Equal(t, "pi:"+strings.TrimSuffix(filepath.Base(parent), ".jsonl"), result.Session.ParentSessionID)
+			require.Len(t, result.Messages, 1)
+			assert.Equal(t, "retained", result.Messages[0].Content)
+		})
+	}
+}
+
+func TestProviderParserHostedPiV1ExplicitParentKeepsLocalPrecedence(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	child := filepath.Join(root, "project/parent/task/run-0/session.jsonl")
+	explicit := filepath.Join(root, "other/parent.jsonl")
+	writePiDeriveFixture(t, explicit, `{"type":"session"}`+"\n")
+	writePiDeriveFixture(t, filepath.Join(root, "project/parent.jsonl"), `{"type":"session","id":"structural-id"}`+"\n")
+	writePiDeriveFixture(t, child, `{"type":"session","id":"child","parentSession":`+strconv.Quote(explicit)+"}\n")
+	provider, _ := parser.NewProvider(parser.AgentPi, parser.ProviderConfig{Roots: []string{root}})
+	sources, err := parser.RawCaptureSourcesForChangedPath(t.Context(), provider, parser.ChangedPathRequest{Path: child})
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	manifest, objects := manifestFromCapturePlan(t, parser.AgentPi, provider, sources[0])
+	require.NoError(t, os.RemoveAll(root))
+	hosted := derivePiManifest(t, manifest, objects)
+	require.Len(t, hosted.Outcome.Results, 1)
+	assert.Equal(t, "pi:parent", hosted.Outcome.Results[0].Result.Session.ParentSessionID)
+}
+
+func TestProviderParserHostedPiFilesystemRootReplay(t *testing.T) {
+	child := []byte("{\"type\":\"session\",\"id\":\"child\",\"parentSession\":\"/other/parent.jsonl\"}\n")
+	parent := []byte("{\"type\":\"session\",\"id\":\"parent-header\"}\n")
+	childObject := objectRefForBytes(t, child)
+	parentObject := objectRefForBytes(t, parent)
+	manifest := parserTestManifest(t, parser.AgentPi, "/project/child.jsonl", []rawsync.Entry{
+		{Path: "project/child.jsonl", Type: "file", Length: int64(len(child)), Objects: []rawsync.ObjectRef{childObject}},
+		{Path: "other/parent.jsonl", Type: "file", Length: int64(len(parent)), Objects: []rawsync.ObjectRef{parentObject}},
+	})
+	hosted := derivePiManifest(t, manifest, map[rawsync.ObjectRef][]byte{childObject: child, parentObject: parent})
+	require.Len(t, hosted.Outcome.Results, 1)
+	assert.Equal(t, "pi:parent-header", hosted.Outcome.Results[0].Result.Session.ParentSessionID)
+}
+
+func TestProviderParserHostedPiSymlinkRootManifestVersion(t *testing.T) {
+	root := t.TempDir()
+	configured := filepath.Join(t.TempDir(), "sessions")
+	if err := os.Symlink(root, configured); err != nil {
+		t.Skipf("symlink not supported: %v", err)
+	}
+	third := filepath.Join(t.TempDir(), "alternate")
+	if err := os.Symlink(root, third); err != nil {
+		t.Skipf("symlink not supported: %v", err)
+	}
+	for _, tc := range []struct {
+		name      string
+		reference string
+		version   int
+		parent    bool
+	}{
+		{"standalone", "", 1, false},
+		{"configured parent", filepath.Join(configured, "parents", "parent.jsonl"), 1, true},
+		{"alternate parent", filepath.Join(root, "parents", "parent.jsonl"), 2, true},
+		{"third spelling", filepath.Join(third, "parents", "parent.jsonl"), 2, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parent := filepath.Join(root, "parents", "parent.jsonl")
+			child := filepath.Join(configured, "project", "child.jsonl")
+			writePiDeriveFixture(t, parent, "{\"type\":\"session\",\"id\":\"parent-header\"}\n")
+			body := "{\"type\":\"session\",\"id\":\"child\""
+			if tc.parent {
+				body += ",\"parentSession\":" + strconv.Quote(tc.reference)
+			}
+			writePiDeriveFixture(t, child, body+"}\n")
+			provider, ok := parser.NewProvider(parser.AgentPi, parser.ProviderConfig{Roots: []string{configured}})
+			require.True(t, ok)
+			sources, err := parser.RawCaptureSourcesForChangedPath(t.Context(), provider, parser.ChangedPathRequest{Path: child})
+			require.NoError(t, err)
+			require.Len(t, sources, 1)
+			manifest, objects := manifestFromCapturePlan(t, parser.AgentPi, provider, sources[0])
+			assert.Equal(t, tc.version, int(manifest.Manifest.SchemaVersion))
+			if tc.name == "third spelling" {
+				assert.Equal(t, []string{third}, manifest.Manifest.RootAliases)
+			}
+			hosted := derivePiManifest(t, manifest, objects)
+			require.Len(t, hosted.Outcome.Results, 1)
+			if tc.parent {
+				assert.Equal(t, "pi:parent-header", hosted.Outcome.Results[0].Result.Session.ParentSessionID)
+			}
+		})
+	}
+}
+
+func TestClientSourceRootFilesystemRoots(t *testing.T) {
+	for _, tc := range []struct{ source, root, separator string }{
+		{"/project/child.jsonl", "/", "/"},
+		{`C:\project\child.jsonl`, `C:`, `\`},
+		{"C:/project/child.jsonl", "C:", "/"},
+	} {
+		root, separator := clientSourceRoot(tc.source, "project/child.jsonl")
+		assert.Equal(t, tc.root, root)
+		assert.Equal(t, tc.separator, separator)
+	}
+}

@@ -51,11 +51,7 @@ func TestPiRawCaptureFamily(t *testing.T) {
 			canonicalRoot, err := filepath.EvalSymlinks(root)
 			require.NoError(t, err)
 			assert.Equal(t, canonicalRoot, plan.CaptureRoot)
-			if canonicalRoot != filepath.Clean(root) {
-				assert.Equal(t, []string{canonicalRoot}, plan.RootAliases)
-			} else {
-				assert.Empty(t, plan.RootAliases)
-			}
+			assert.Empty(t, plan.RootAliases)
 			assert.Equal(t, source.Key, plan.SourceKey)
 			paths := []string{}
 			for _, entry := range plan.Entries {
@@ -168,8 +164,11 @@ func TestPiRawCaptureParentBoundary(t *testing.T) {
 			sources, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{Path: child})
 			require.NoError(t, err)
 			require.Len(t, sources, 1)
-			_, _, err = ResolveRawCapturePlan(t.Context(), provider, sources[0])
-			assert.Error(t, err)
+			plan, supported, err := ResolveRawCapturePlan(t.Context(), provider, sources[0])
+			require.NoError(t, err)
+			require.True(t, supported)
+			require.Len(t, plan.Entries, 1)
+			assert.Equal(t, "child.jsonl", plan.Entries[0].Path)
 		})
 	}
 }
@@ -304,7 +303,7 @@ func TestPiRawCaptureCancelledEmptyRoots(t *testing.T) {
 	assert.False(t, discovery.Complete)
 }
 
-func TestPiRawCaptureRejectsAmbiguousPrimarySuffix(t *testing.T) {
+func TestPiRawCaptureOmitsAmbiguousPrimarySuffix(t *testing.T) {
 	for _, agent := range []AgentType{AgentPi, AgentPrimeAgent} {
 		t.Run(string(agent), func(t *testing.T) {
 			root := t.TempDir()
@@ -321,8 +320,11 @@ func TestPiRawCaptureRejectsAmbiguousPrimarySuffix(t *testing.T) {
 			sources, err := RawCaptureSourcesForChangedPath(t.Context(), provider, ChangedPathRequest{Path: child})
 			require.NoError(t, err)
 			require.Len(t, sources, 1)
-			_, _, err = ResolveRawCapturePlan(t.Context(), provider, sources[0])
-			assert.ErrorContains(t, err, "ambiguous primary")
+			plan, supported, err := ResolveRawCapturePlan(t.Context(), provider, sources[0])
+			require.NoError(t, err)
+			require.True(t, supported)
+			require.Len(t, plan.Entries, 1)
+			assert.Equal(t, filepath.ToSlash(strings.TrimPrefix(child, root+string(filepath.Separator))), plan.Entries[0].Path)
 		})
 	}
 }
@@ -443,7 +445,7 @@ func TestOMPRawCaptureDeduplicatesCaseAliasAcrossConfiguredRootSymlink(t *testin
 	plan, supported, err := ResolveRawCapturePlan(t.Context(), provider, sources[0])
 	require.NoError(t, err)
 	require.True(t, supported)
-	assert.Equal(t, []string{canonicalRoot}, plan.RootAliases)
+	assert.Contains(t, plan.RootAliases, canonicalRoot)
 	var paths []string
 	for _, entry := range plan.Entries {
 		paths = append(paths, entry.Path)
@@ -452,4 +454,47 @@ func TestOMPRawCaptureDeduplicatesCaseAliasAcrossConfiguredRootSymlink(t *testin
 		"project/parent.jsonl",
 		"project/parent/worker.jsonl",
 	}, paths, "one case-insensitive directory entry must produce one manifest entry")
+}
+
+func TestPiRawCaptureOmitsUnmappableParentSymlink(t *testing.T) {
+	root := t.TempDir()
+	parent := filepath.Join(root, "parents", "parent.jsonl")
+	child := filepath.Join(root, "project", "child.jsonl")
+	outside := filepath.Join(t.TempDir(), "renamed.jsonl")
+	writePiRawFixture(t, parent, `{"type":"session","id":"parent-header"}`+"\n")
+	if err := os.Symlink(parent, outside); err != nil {
+		t.Skipf("symlink not supported: %v", err)
+	}
+	writePiRawFixture(t, child, `{"type":"session","id":"child","parentSession":`+strconv.Quote(outside)+"}\n")
+	provider, ok := NewProvider(AgentPi, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	sources, err := RawCaptureSourcesForChangedPath(t.Context(), provider, ChangedPathRequest{Path: child})
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	plan, supported, err := ResolveRawCapturePlan(t.Context(), provider, sources[0])
+	require.NoError(t, err)
+	require.True(t, supported)
+	require.Len(t, plan.Entries, 1)
+	assert.Equal(t, "project/child.jsonl", plan.Entries[0].Path)
+	assert.Empty(t, plan.RootAliases)
+}
+
+func TestPiRawCaptureIgnoresUnverifiableOutsideParent(t *testing.T) {
+	root := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "loop.jsonl")
+	if err := os.Symlink(outside, outside); err != nil {
+		t.Skipf("symlink not supported: %v", err)
+	}
+	child := filepath.Join(root, "project", "child.jsonl")
+	writePiRawFixture(t, child, `{"type":"session","id":"child","parentSession":`+strconv.Quote(outside)+"}\n")
+	provider, ok := NewProvider(AgentPi, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	sources, err := RawCaptureSourcesForChangedPath(t.Context(), provider, ChangedPathRequest{Path: child})
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	plan, supported, err := ResolveRawCapturePlan(t.Context(), provider, sources[0])
+	require.NoError(t, err)
+	require.True(t, supported)
+	require.Len(t, plan.Entries, 1)
+	assert.Empty(t, plan.RootAliases)
 }
