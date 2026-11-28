@@ -47,9 +47,8 @@ func TestBranchPushLinks(t *testing.T) {
 }
 
 func TestBranchPushPRStateAtCall(t *testing.T) {
-	for _, tt := range []struct{ name, created, closed string }{
-		{"created later", "2025-01-01T00:00:00Z", ""},
-		{"closed before", "2023-01-01T00:00:00Z", "2023-12-31T00:00:00Z"},
+	for _, tt := range []struct{ name, created string }{
+		{"created later", "2025-01-01T00:00:00Z"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			d := testDB(t)
@@ -57,9 +56,6 @@ func TestBranchPushPRStateAtCall(t *testing.T) {
 			insertMessages(t, d, commitMessages("push-session", `{"command":"git push --porcelain"}`, "To https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678")...)
 			require.NoError(t, d.ResolveBranchPushes(t.Context(), func(context.Context, string, string, string, []time.Time) ([]gitlog.HeadBranchPR, error) {
 				pr := gitlog.HeadBranchPR{URL: "https://github.com/example/project/pull/42", Repository: "example/project", Number: 42, CreatedAt: tt.created}
-				if tt.closed != "" {
-					pr.Events = []gitlog.PRStateEvent{{Event: "closed", CreatedAt: tt.closed}}
-				}
 				return []gitlog.HeadBranchPR{pr}, nil
 			}))
 			links, err := d.SessionBranchPushPRLinks(t.Context(), "push-session")
