@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -186,17 +187,17 @@ func SeedPushPRSession(t *testing.T, d *db.DB) {
 	t.Helper()
 	const id = "push-pr-session"
 	const stamp = "2025-01-01T00:00:00Z"
-	output := "To https://github.com/example/project.git\n abc1234..def5678 HEAD -> feature"
+	output := "To https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678"
 	SeedSessionWithMessages(t, d, id, "push-project", []db.Message{{
 		SessionID: id, Ordinal: 0, Role: "assistant", Timestamp: stamp, HasToolUse: true,
-		ToolCalls: []db.ToolCall{{SessionID: id, ToolName: "Bash", Category: "Bash", ToolUseID: "push", InputJSON: `{"command":"git push"}`, ResultContent: output, ResultEvents: []db.ToolResultEvent{{Source: "tool_result", Content: output}}}},
+		ToolCalls: []db.ToolCall{{SessionID: id, ToolName: "Bash", Category: "Bash", ToolUseID: "push", InputJSON: `{"command":"git push --porcelain"}`, ResultContent: output, ResultEvents: []db.ToolResultEvent{{Source: "tool_result", Content: output}}}},
 	}}, func(s *db.Session) { s.MessageCount = 1; s.StartedAt = Ptr(stamp) })
 }
 
 // ResolvePushPRSession supplies the GitHub result without network access.
 func ResolvePushPRSession(t *testing.T, d *db.DB) {
 	t.Helper()
-	require.NoError(t, d.ResolveBranchPushes(t.Context(), func(context.Context, string, string, string) ([]gitlog.HeadBranchPR, error) {
+	require.NoError(t, d.ResolveBranchPushes(t.Context(), func(context.Context, string, string, string, []time.Time) ([]gitlog.HeadBranchPR, error) {
 		return []gitlog.HeadBranchPR{{URL: "https://github.com/example/project/pull/42", Repository: "example/project", Number: 42, CreatedAt: "2024-01-01T00:00:00Z"}}, nil
 	}))
 }

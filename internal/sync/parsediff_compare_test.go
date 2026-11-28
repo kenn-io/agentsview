@@ -2638,12 +2638,12 @@ func TestCompareStoredSessionBranchPushLinks(t *testing.T) {
 	d := openTestDB(t)
 	e := NewEngine(t.Context(), d, EngineConfig{Machine: "test-machine"})
 	pw := pdToolSession("pd-push-links")
-	pw.msgs[1].ToolCalls[1].InputJSON = `{"cmd":"git push"}`
-	pw.msgs[2].ToolResults = append(pw.msgs[2].ToolResults, parser.ParsedToolResult{ToolUseID: "tu2", ContentRaw: `"To https://github.com/example/project.git\n abc1234..def5678 HEAD -> refs/heads/feature"`})
+	pw.msgs[1].ToolCalls[1].InputJSON = `{"cmd":"git push --porcelain"}`
+	pw.msgs[2].ToolResults = append(pw.msgs[2].ToolResults, parser.ParsedToolResult{ToolUseID: "tu2", ContentRaw: `"To https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678"`})
 	written, _, failed, _ := e.writeBatch([]pendingWrite{pw}, syncWriteBulk, false)
 	require.Equal(t, 1, written)
 	require.Zero(t, failed)
-	err := d.ResolveBranchPushes(t.Context(), func(context.Context, string, string, string) ([]gitlog.HeadBranchPR, error) {
+	err := d.ResolveBranchPushes(t.Context(), func(context.Context, string, string, string, []time.Time) ([]gitlog.HeadBranchPR, error) {
 		return []gitlog.HeadBranchPR{{URL: "https://github.com/example/project/pull/42", Repository: "example/project", Number: 42, CreatedAt: "2025-01-01T00:00:00Z"}}, nil
 	})
 	require.NoError(t, err)

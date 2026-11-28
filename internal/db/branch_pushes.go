@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"regexp"
 	"slices"
@@ -112,7 +113,9 @@ func (d *DB) SessionBranchPushPRLinks(ctx context.Context, id string) ([]PRLink,
 	return links, tx.Commit()
 }
 
-type BranchPushLookup func(context.Context, string, string, string) ([]gitlog.HeadBranchPR, error)
+type BranchPushLookup func(context.Context, string, string, string, []time.Time) ([]gitlog.HeadBranchPR, error)
+
+type branchPushPending struct{ id, at string }
 
 // ResolveBranchPushes resolves up to 100 due branch groups, oldest first.
 func (d *DB) ResolveBranchPushes(ctx context.Context, lookup BranchPushLookup) error {
@@ -138,11 +141,37 @@ func (d *DB) ResolveBranchPushes(ctx context.Context, lookup BranchPushLookup) e
 	}
 	var firstErr error
 	for _, g := range groups {
-		prs, lookupErr := lookup(ctx, g.host, g.repo, g.branch)
+		rows, err := d.getReader().QueryContext(ctx, `SELECT session_id,call_at FROM branch_pushes WHERE host=? AND repo=? AND branch=? AND pr_links IS NULL`, g.host, g.repo, g.branch)
+		if err != nil {
+			return err
+		}
+		var pending []branchPushPending
+		var calls []time.Time
+		for rows.Next() {
+			var p branchPushPending
+			if err := rows.Scan(&p.id, &p.at); err != nil {
+				rows.Close()
+				return err
+			}
+			pending = append(pending, p)
+			if at, err := time.Parse(time.RFC3339Nano, p.at); err == nil {
+				calls = append(calls, at)
+			}
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return err
+		}
+		var prs []gitlog.HeadBranchPR
+		var lookupErr error
+		if len(calls) > 0 {
+			prs, lookupErr = lookup(ctx, g.host, g.repo, g.branch, calls)
+		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if err := d.resolveBranchPushGroup(ctx, g.host, g.repo, g.branch, prs, lookupErr); err != nil {
+		if err := d.resolveBranchPushGroup(ctx, g.host, g.repo, g.branch, pending, prs, lookupErr); err != nil {
 			return err
 		}
 		if firstErr == nil && lookupErr != nil {
@@ -152,37 +181,18 @@ func (d *DB) ResolveBranchPushes(ctx context.Context, lookup BranchPushLookup) e
 	return firstErr
 }
 
-func (d *DB) resolveBranchPushGroup(ctx context.Context, host, repo, branch string, prs []gitlog.HeadBranchPR, lookupErr error) error {
+func (d *DB) resolveBranchPushGroup(ctx context.Context, host, repo, branch string, pendingRows []branchPushPending, prs []gitlog.HeadBranchPR, lookupErr error) error {
 	tx, err := d.getWriter().BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, `SELECT session_id,call_at FROM branch_pushes WHERE host=? AND repo=? AND branch=? AND pr_links IS NULL`, host, repo, branch)
-	if err != nil {
-		return err
-	}
-	type pending struct{ id, at string }
-	var pendingRows []pending
-	for rows.Next() {
-		var p pending
-		if err := rows.Scan(&p.id, &p.at); err != nil {
-			rows.Close()
-			return err
-		}
-		pendingRows = append(pendingRows, p)
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return err
-	}
 	for _, p := range pendingRows {
-		if lookupErr != nil {
-			_, err = tx.ExecContext(ctx, `UPDATE branch_pushes SET attempted_at=? WHERE session_id=? AND host=? AND repo=? AND branch=? AND call_at=?`, time.Now().UTC().Format(time.RFC3339Nano), p.id, host, repo, branch, p.at)
+		at, parseErr := time.Parse(time.RFC3339Nano, p.at)
+		if lookupErr != nil && parseErr == nil {
+			_, err = tx.ExecContext(ctx, `UPDATE branch_pushes SET attempted_at=? WHERE session_id=? AND host=? AND repo=? AND branch=? AND call_at=? AND pr_links IS NULL`, time.Now().UTC().Format(time.RFC3339Nano), p.id, host, repo, branch, p.at)
 		} else {
 			var links []PRLink
-			at, parseErr := time.Parse(time.RFC3339Nano, p.at)
 			if parseErr == nil {
 				for _, pr := range prs {
 					if !pr.OpenAt(at) {
@@ -193,11 +203,16 @@ func (d *DB) resolveBranchPushGroup(ctx context.Context, host, repo, branch stri
 					}
 				}
 			}
-			_, err = tx.ExecContext(ctx, `UPDATE branch_pushes SET pr_links=?,attempted_at=? WHERE session_id=? AND host=? AND repo=? AND branch=? AND call_at=?`, EncodePRLinks(links), time.Now().UTC().Format(time.RFC3339Nano), p.id, host, repo, branch, p.at)
+			var result sql.Result
+			result, err = tx.ExecContext(ctx, `UPDATE branch_pushes SET pr_links=?,attempted_at=? WHERE session_id=? AND host=? AND repo=? AND branch=? AND call_at=? AND pr_links IS NULL`, EncodePRLinks(links), time.Now().UTC().Format(time.RFC3339Nano), p.id, host, repo, branch, p.at)
+			var changed int64
 			if err == nil {
+				changed, err = result.RowsAffected()
+			}
+			if err == nil && changed > 0 {
 				err = refreshSessionPromptPRLinksTx(ctx, contextTransaction{ctx: ctx, tx: tx}, p.id)
 			}
-			if err == nil && len(links) > 0 {
+			if err == nil && changed > 0 && len(links) > 0 {
 				err = enqueueArtifactExportTx(contextTransaction{ctx: ctx, tx: tx}, p.id)
 			}
 		}

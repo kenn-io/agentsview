@@ -1,10 +1,12 @@
 package git
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -173,7 +175,7 @@ esac
 `)
 	prependPath(t, dir)
 	t.Setenv("GH_HOST", "example.org")
-	got, err := HeadBranchPRs(t.Context(), "github.com", "example/fork", "feature", "token")
+	got, err := HeadBranchPRs(t.Context(), "github.com", "example/fork", "feature", "token", []time.Time{time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC)})
 	require.NoError(t, err)
 	require.Len(t, got, 2)
 	assert.Equal(t, "upstream/project", got[1].Repository)
@@ -199,7 +201,7 @@ esac
 `)
 			prependPath(t, dir)
 			t.Setenv("FAIL_STAGE", stage)
-			_, err := HeadBranchPRs(t.Context(), "github.com", "example/project", "feature", "token")
+			_, err := HeadBranchPRs(t.Context(), "github.com", "example/project", "feature", "token", []time.Time{time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC)})
 			require.ErrorContains(t, err, "HTTP 404")
 		})
 	}
@@ -208,6 +210,36 @@ esac
 func TestHeadBranchPRsRejectsEmptyResponse(t *testing.T) {
 	dir := writeGhStub(t, "#!/bin/sh\nexit 0\n")
 	prependPath(t, dir)
-	_, err := HeadBranchPRs(t.Context(), "github.com", "example/project", "feature", "token")
+	_, err := HeadBranchPRs(t.Context(), "github.com", "example/project", "feature", "token", []time.Time{time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC)})
 	require.Error(t, err)
+}
+
+func TestHeadBranchPRsSkipsUnrelatedTimelines(t *testing.T) {
+	var prs []string
+	for i := 1; i <= 100; i++ {
+		prs = append(prs, fmt.Sprintf(`{"html_url":"https://github.com/example/project/pull/%d","number":%d,"created_at":"2025-01-01T00:00:00Z","state":"closed","closed_at":"2025-06-01T00:00:00Z","head":{"ref":"feature","repo":{"full_name":"example/project"}}}`, i, i))
+	}
+	prs = append(prs, `{"html_url":"https://github.com/example/project/pull/101","number":101,"created_at":"2025-01-01T00:00:00Z","state":"open","closed_at":null,"head":{"ref":"feature","repo":{"full_name":"example/project"}}}`)
+	pulls := filepath.Join(t.TempDir(), "pulls.json")
+	log := filepath.Join(t.TempDir(), "events")
+	require.NoError(t, os.WriteFile(pulls, []byte("[["+strings.Join(prs, ",")+"]]"), 0o600))
+	dir := writeGhStub(t, `#!/bin/sh
+case "$*" in
+ *"/issues/"*) printf x >> "$EVENT_LOG"; echo '[[{"event":"closed","created_at":"2026-02-01T00:00:00Z"},{"event":"reopened","created_at":"2026-03-01T00:00:00Z"}]]' ;;
+ *"/pulls"*) cat "$PULLS_FILE" ;;
+ *) echo '{"full_name":"example/project"}' ;;
+esac
+`)
+	prependPath(t, dir)
+	t.Setenv("EVENT_LOG", log)
+	t.Setenv("PULLS_FILE", pulls)
+	calls := []time.Time{time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC)}
+	got, err := HeadBranchPRs(t.Context(), "github.com", "example/project", "feature", "token", calls)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, 101, got[0].Number)
+	assert.True(t, got[0].OpenAt(calls[0]))
+	data, err := os.ReadFile(log)
+	require.NoError(t, err)
+	assert.Equal(t, "x", string(data))
 }

@@ -27,7 +27,7 @@ func branchPushLinksJob(cfg config.Config, database *db.DB, idle *server.IdleTra
 		token := ""
 		var tokenErr error
 		tokenChecked := false
-		return database.ResolveBranchPushes(ctx, func(ctx context.Context, host, repo, branch string) ([]gitlog.HeadBranchPR, error) {
+		return database.ResolveBranchPushes(ctx, func(ctx context.Context, host, repo, branch string, calls []time.Time) ([]gitlog.HeadBranchPR, error) {
 			if !tokenChecked {
 				tokenChecked = true
 				token = resolveGitHubTokenForHost(ctx, "github.com")
@@ -38,7 +38,7 @@ func branchPushLinksJob(cfg config.Config, database *db.DB, idle *server.IdleTra
 			if tokenErr != nil {
 				return nil, tokenErr
 			}
-			return gitlog.HeadBranchPRs(ctx, host, repo, branch, token)
+			return gitlog.HeadBranchPRs(ctx, host, repo, branch, token, calls)
 		})
 	}}
 }

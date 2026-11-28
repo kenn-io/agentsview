@@ -726,13 +726,12 @@ timestamp on the message containing the shell call. Calls without a timestamp
 are skipped. If a PR opens later while the command is still running, that push
 stays unlinked.
 
-Reports must show a successful two-dot update or a porcelain update to a branch.
-Quiet output, ordinary forced-update reports, and commands with dynamic arguments
-cannot prove the update and are skipped. Only `github.com` remotes are supported.
+Only a `git push --porcelain` report can prove a branch update. Ordinary push
+output and commands with dynamic option arguments are skipped. Only `github.com` remotes are supported.
 For forks, lookup searches the fork and its parent. Failed lookups retry after an
 hour. Lookups run at startup and every ten minutes, in batches of 100 branches.
 
-Transcript-only and usage-only archives do not retain the inputs and results
+All transcript-only and usage-only archives omit the inputs and results
 needed to derive push links. Hosted raw projection does not perform lookups;
 replicas receive links from the local archive.
 

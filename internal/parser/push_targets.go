@@ -1,7 +1,6 @@
 package parser
 
 import (
-	"regexp"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/export"
@@ -12,8 +11,6 @@ import (
 type PushTarget struct {
 	Host, Repository, Branch string
 }
-
-var pushUpdateRE = regexp.MustCompile(`^\s*[0-9a-fA-F]+\.\.[0-9a-fA-F]+\s+(\S+)\s+->\s+(\S+)\s*$`)
 
 // PushTargets accepts only reports that prove the destination is a branch.
 func PushTargets(command, output string) []PushTarget {
@@ -46,19 +43,35 @@ func PushTargets(command, output string) []PushTarget {
 			}
 			for i := 1; i < len(words); i++ {
 				if !literal[i] {
-					for j := i + 1; j < len(words); j++ {
-						if literal[j] && words[j] == "push" {
-							unsafe = true
-						}
+					if !quotedValue(call.Args[i]) {
+						unsafe = true
 					}
-					return true
+					continue
 				}
 				if words[i] != "push" {
 					continue
 				}
 				pushes++
 				for j := i + 1; j < len(words); j++ {
-					if !literal[j] || words[j] == "--dry-run" || strings.HasPrefix(words[j], "-") && !strings.HasPrefix(words[j], "--") && strings.Contains(words[j][1:], "n") {
+					if !literal[j] {
+						parts := call.Args[j].Parts
+						if len(parts) > 0 {
+							if quoted, ok := parts[0].(*syntax.DblQuoted); ok {
+								parts = quoted.Parts
+							}
+						}
+						prefix := ""
+						if len(parts) > 0 {
+							if lit, ok := parts[0].(*syntax.Lit); ok {
+								prefix = lit.Value
+							}
+						}
+						if !quotedValue(call.Args[j]) || prefix == "" || strings.HasPrefix(prefix, "-") {
+							unsafe = true
+						}
+						continue
+					}
+					if words[j] == "--dry-run" || strings.HasPrefix(words[j], "-") && !strings.HasPrefix(words[j], "--") && strings.Contains(words[j][1:], "n") {
 						unsafe = true
 					}
 				}
@@ -94,11 +107,6 @@ func PushTargets(command, output string) []PushTarget {
 		if len(fields) >= 3 && (strings.TrimSpace(fields[0]) == "" || fields[0] == "+") {
 			_, dst, ok := strings.Cut(fields[1], ":")
 			if ok && strings.HasPrefix(dst, "refs/heads/") && strings.Contains(fields[2], "..") {
-				branch = strings.TrimPrefix(dst, "refs/heads/")
-			}
-		} else if match := pushUpdateRE.FindStringSubmatch(line); match != nil {
-			dst := match[2]
-			if !strings.HasPrefix(dst, "refs/") || strings.HasPrefix(dst, "refs/heads/") {
 				branch = strings.TrimPrefix(dst, "refs/heads/")
 			}
 		}

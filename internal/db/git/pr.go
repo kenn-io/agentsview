@@ -145,7 +145,7 @@ func (pr HeadBranchPR) OpenAt(at time.Time) bool {
 }
 
 // HeadBranchPRs finds PRs in the pushed repository and its parent for a fork.
-func HeadBranchPRs(ctx context.Context, host, repo, branch, token string) ([]HeadBranchPR, error) {
+func HeadBranchPRs(ctx context.Context, host, repo, branch, token string, calls []time.Time) ([]HeadBranchPR, error) {
 	if host != "github.com" {
 		return nil, fmt.Errorf("unsupported GitHub host %q", host)
 	}
@@ -194,9 +194,11 @@ func HeadBranchPRs(ctx context.Context, host, repo, branch, token string) ([]Hea
 			return nil, fmt.Errorf("empty pull request response")
 		}
 		var pages [][]struct {
-			URL       string `json:"html_url"`
-			Number    int    `json:"number"`
-			CreatedAt string `json:"created_at"`
+			URL       string  `json:"html_url"`
+			Number    int     `json:"number"`
+			CreatedAt string  `json:"created_at"`
+			State     string  `json:"state"`
+			ClosedAt  *string `json:"closed_at"`
 			Head      struct {
 				Ref  string `json:"ref"`
 				Repo *struct {
@@ -215,10 +217,25 @@ func HeadBranchPRs(ctx context.Context, host, repo, branch, token string) ([]Hea
 				if pr.Number <= 0 || pr.URL == "" || pr.Head.Ref == "" {
 					return nil, fmt.Errorf("incomplete pull request response")
 				}
-				if _, err := time.Parse(time.RFC3339Nano, pr.CreatedAt); err != nil {
+				created, err := time.Parse(time.RFC3339Nano, pr.CreatedAt)
+				if err != nil {
 					return nil, fmt.Errorf("parse PR creation timestamp: %w", err)
 				}
 				if pr.Head.Repo == nil || !strings.EqualFold(pr.Head.Repo.FullName, repo) || pr.Head.Ref != branch {
+					continue
+				}
+				var closed time.Time
+				if pr.State == "closed" && pr.ClosedAt != nil {
+					closed, _ = time.Parse(time.RFC3339Nano, *pr.ClosedAt)
+				}
+				eligible := false
+				for _, at := range calls {
+					if !created.After(at) && (closed.IsZero() || closed.After(at)) {
+						eligible = true
+						break
+					}
+				}
+				if !eligible {
 					continue
 				}
 				endpoint := fmt.Sprintf("repos/%s/issues/%d/events", base, pr.Number)
