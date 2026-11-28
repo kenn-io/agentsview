@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"slices"
 	"strings"
 	"time"
 )
@@ -133,24 +132,15 @@ func (pr HeadBranchPR) OpenAt(at time.Time) bool {
 	if err != nil || created.After(at) {
 		return false
 	}
-	open := true
+	open, latest := true, created
 	for _, event := range pr.Events {
 		when, err := time.Parse(time.RFC3339Nano, event.CreatedAt)
-		if err != nil || when.After(at) {
+		if err != nil || when.After(at) || when.Before(latest) {
 			continue
 		}
-		open = event.Event == "reopened"
+		open, latest = event.Event == "reopened", when
 	}
 	return open
-}
-
-func sortedPRStateEvents(events []PRStateEvent) []PRStateEvent {
-	slices.SortStableFunc(events, func(a, b PRStateEvent) int {
-		ta, _ := time.Parse(time.RFC3339Nano, a.CreatedAt)
-		tb, _ := time.Parse(time.RFC3339Nano, b.CreatedAt)
-		return ta.Compare(tb)
-	})
-	return events
 }
 
 // HeadBranchPRs finds PRs in the pushed repository and its parent for a fork.
@@ -196,7 +186,6 @@ func HeadBranchPRs(ctx context.Context, repo, branch, token string, calls []time
 			State     string  `json:"state"`
 			ClosedAt  *string `json:"closed_at"`
 			Head      struct {
-				Ref  string `json:"ref"`
 				Repo *struct {
 					FullName string `json:"full_name"`
 				} `json:"repo"`
@@ -207,7 +196,7 @@ func HeadBranchPRs(ctx context.Context, repo, branch, token string, calls []time
 		}
 		for _, page := range pages {
 			for _, pr := range page {
-				if pr.Head.Repo == nil || !strings.EqualFold(pr.Head.Repo.FullName, repo) || pr.Head.Ref != branch {
+				if pr.Head.Repo == nil || !strings.EqualFold(pr.Head.Repo.FullName, repo) {
 					continue
 				}
 				created, _ := time.Parse(time.RFC3339Nano, pr.CreatedAt)
@@ -242,7 +231,7 @@ func HeadBranchPRs(ctx context.Context, repo, branch, token string, calls []time
 						}
 					}
 				}
-				result = append(result, HeadBranchPR{URL: pr.URL, Repository: base, Number: pr.Number, CreatedAt: pr.CreatedAt, Events: sortedPRStateEvents(events)})
+				result = append(result, HeadBranchPR{URL: pr.URL, Repository: base, Number: pr.Number, CreatedAt: pr.CreatedAt, Events: events})
 			}
 		}
 	}

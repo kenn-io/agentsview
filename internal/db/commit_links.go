@@ -490,7 +490,7 @@ func bumpIncrementalTranscriptRevisionTx(ctx context.Context, tx transactionQuer
 		}
 	}
 	if !usageOnly {
-		if update.ReplaceFromOrdinal != nil || refresh {
+		if update.ReplaceFromOrdinal != nil {
 			if err := refreshSessionPromptPRLinksTx(ctx, tx, sessionID); err != nil {
 				return err
 			}
