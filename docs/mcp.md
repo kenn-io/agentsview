@@ -107,7 +107,7 @@ client sees these tools:
 | `get_tool_usage`              | Count tool calls by category, agent, and tool name                                                        |
 | `get_quality_signals`         | Show health grades, outcomes, failures, and example sessions                                              |
 | `get_term_trends`             | Legacy term-frequency counts over time, kept for agent harnesses                                          |
-| `agentsview.skills`           | List and read the bundled conversation-history guide                                                       |
+| `agentsview.skills`           | List and read the bundled conversation-history guide                                                      |
 | `search_docs`                 | Search the AgentsView guides bundled with this version                                                    |
 | `get_friction_digest`         | Read a dated Friction Log digest as Markdown or the summary object                                        |
 | `list_friction_patterns`      | List recurring friction patterns ranked by occurrences                                                    |
