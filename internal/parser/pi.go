@@ -850,7 +850,7 @@ func piTimestamp(line string) time.Time {
 // ompParentID preserves raw parent IDs and resolves path references
 // through transcript headers. A stale path can use a matching local structural
 // parent or sibling, but must not borrow an unrelated directory parent.
-func (read piHeaderLookup) ompParentID(childPath, parentReference, childID, structuralParentID, _ string) string {
+func (read piHeaderLookup) ompParentID(childPath, parentReference, childID, structuralParentID string) string {
 	if !strings.ContainsAny(parentReference, `/\`) &&
 		!strings.HasSuffix(parentReference, ".jsonl") {
 		return parentReference
@@ -882,6 +882,31 @@ func (read piHeaderLookup) ompParentID(childPath, parentReference, childID, stru
 		}
 	}
 	return ""
+}
+
+// hostedOMPParentID resolves an OMP parentSession reference in local lookup
+// order. Hosted replay can only see a case-different spelling of the structural
+// parent, whether the stored path was left unresolved or resolved onto it. That
+// spelling never outranks an exact readable parent or sibling, and a header-less
+// parent keeps its original filename identity.
+func (read piHeaderLookup) hostedOMPParentID(
+	childPath, parentSession, originalParentSession, childID, structuralParentID string,
+	hosted, resolvedAlias bool,
+) string {
+	parentID := read.ompParentID(childPath, parentSession, childID, structuralParentID)
+	structuralPath := filepath.Dir(childPath) + ".jsonl"
+	if !hosted || structuralParentID == "" ||
+		!strings.EqualFold(piPersistedPathBase(originalParentSession), filepath.Base(structuralPath)) {
+		return parentID
+	}
+	if resolvedAlias && filepath.Clean(parentSession) != filepath.Clean(structuralPath) ||
+		!resolvedAlias && parentID != "" {
+		return parentID
+	}
+	if id := read.ompStructuralParentID(childPath, childID, piPersistedPathSessionID(originalParentSession)); id != "" {
+		return id
+	}
+	return parentID
 }
 
 // ompStructuralParentID returns the structural parent's header ID, or its
@@ -1036,19 +1061,9 @@ func resolvePiLineage(path, headerLine string, agent AgentType, idPrefix string,
 			}
 		}
 		if agent == AgentOMP {
-			parentID := read.ompParentID(path, parentSession, sessionID, ompParentID, parentFilenameID)
-			// Hosted replay can only see a case-different spelling of the
-			// structural parent, whether the stored path was left unresolved
-			// or resolved onto it. It never outranks an exact readable parent
-			// or sibling, and a header-less parent keeps its original filename.
-			if resolve != nil && ompParentID != "" &&
-				(parentID == "" && !resolvedAlias || resolvedAlias && parentID == ompParentID) &&
-				strings.EqualFold(piPersistedPathBase(originalParentSession), filepath.Base(filepath.Dir(path)+".jsonl")) {
-				if id := read.ompStructuralParentID(path, sessionID, parentFilenameID); id != "" {
-					parentID = id
-				}
-			}
-			if parentID != "" {
+			if parentID := read.hostedOMPParentID(
+				path, parentSession, originalParentSession, sessionID, ompParentID, resolve != nil, resolvedAlias,
+			); parentID != "" {
 				parentSessionID = idPrefix + parentID
 			}
 		} else {

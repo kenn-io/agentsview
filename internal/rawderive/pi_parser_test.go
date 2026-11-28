@@ -348,22 +348,32 @@ func TestProviderParserHostedOMPV1KeepsOriginalFilenameIdentity(t *testing.T) {
 
 func TestProviderParserHostedOMPV1StoredAliasKeepsOriginalFilenameIdentity(t *testing.T) {
 	for _, tc := range []struct {
-		name, childID, want string
+		name, childID, reference, distinct, want string
 	}{
-		{"headerless parent", "child", "omp:Parent"},
-		{"fallback is the child's own ID", "Parent", "omp:parent"},
+		{"headerless parent", "child", `C:\sessions\project\Parent.jsonl`, "", "omp:Parent"},
+		{"fallback is the child's own ID", "Parent", `C:\sessions\project\Parent.jsonl`, "", "omp:parent"},
+		// An exact readable parent keeps precedence even when its header ID
+		// matches the headerless structural parent's filename identity.
+		{"distinct resolved parent", "child", `C:\sessions\other\Parent.jsonl`, `{"type":"session","id":"parent"}`, "omp:parent"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			parentBody := []byte(`{"type":"session"}` + "\n")
 			childBody := []byte(`{"type":"session","id":"` + tc.childID + `","parentSession":` +
-				strconv.Quote(`C:\sessions\project\Parent.jsonl`) + "}\n")
+				strconv.Quote(tc.reference) + "}\n")
 			parentObject := objectRefForBytes(t, parentBody)
 			childObject := objectRefForBytes(t, childBody)
 			objects := map[rawsync.ObjectRef][]byte{parentObject: parentBody, childObject: childBody}
-			manifest := parserTestManifest(t, parser.AgentOMP, `C:\sessions\project\parent\worker.jsonl`, []rawsync.Entry{
+			entries := []rawsync.Entry{
 				{Path: "project/parent.jsonl", Type: "file", Length: int64(len(parentBody)), Objects: []rawsync.ObjectRef{parentObject}},
 				{Path: "project/parent/worker.jsonl", Type: "file", Length: int64(len(childBody)), Objects: []rawsync.ObjectRef{childObject}},
-			})
+			}
+			if tc.distinct != "" {
+				body := []byte(tc.distinct + "\n")
+				object := objectRefForBytes(t, body)
+				objects[object] = body
+				entries = append(entries, rawsync.Entry{Path: "other/Parent.jsonl", Type: "file", Length: int64(len(body)), Objects: []rawsync.ObjectRef{object}})
+			}
+			manifest := parserTestManifest(t, parser.AgentOMP, `C:\sessions\project\parent\worker.jsonl`, entries)
 			hosted := derivePiManifest(t, manifest, objects)
 			require.Len(t, hosted.Outcome.Results, 1)
 			assert.Equal(t, tc.want, hosted.Outcome.Results[0].Result.Session.ParentSessionID)
