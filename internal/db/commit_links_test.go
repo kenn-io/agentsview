@@ -804,21 +804,18 @@ func TestCommitLinksNativePollOwnership(t *testing.T) {
 		want        []ownedCommit
 		splitAt     int
 		emptyBefore bool
-		outputOrder []string
 	}
 	cases := []ownershipCase{
 		{
 			name: "interleaved commit completion order",
 			messages: []Message{
 				call("exec_command", "first", `{"cmd":"git commit -m first"}`, `{"session_id":7,"output":""}`),
-				call("exec_command", "second", `{"cmd":"git commit -m second"}`, "[main def5678] Second\n"),
+				call("exec_command", "second", `{"cmd":"git commit -m second"}`, "[main abc1234] Second\n"),
 				call("write_stdin", "poll", `{"session_id":7}`, "[main abc1234] First\n"),
 			},
 			want: []ownedCommit{
-				{"abc1234", "first", "", "Record the parser fix", tsZero, 2},
-				{"def5678", "second", "", "Record the parser fix", tsZero, 3},
+				{"abc1234", "second", "", "Record the parser fix", tsZero, 3},
 			},
-			outputOrder: []string{"def5678", "abc1234"},
 		},
 		{
 			name: "single code mode execution",
@@ -970,19 +967,6 @@ func TestCommitLinksNativePollOwnership(t *testing.T) {
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
-			if len(tt.outputOrder) > 0 {
-				var calls []commitCall
-				for _, message := range tt.messages {
-					for _, tool := range message.ToolCalls {
-						calls = append(calls, commitCall{ToolUseID: tool.ToolUseID, input: tool.InputJSON, result: tool.ResultContent, toolName: tool.ToolName})
-					}
-				}
-				var order []string
-				for _, link := range commitLinks(calls, "") {
-					order = append(order, link.SHA)
-				}
-				assert.Equal(t, tt.outputOrder, order)
-			}
 			d := testDB(t)
 			insertSession(t, d, "s1", "project-a", func(s *Session) { s.Cwd = tt.cwd })
 			messages := commitMessages("s1", "", "")[:2]

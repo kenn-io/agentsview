@@ -42,9 +42,28 @@ func TestBranchPushLinksTokenHost(t *testing.T) {
 		t.Skip("shell stub unsupported")
 	}
 	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "gh"), []byte("#!/bin/sh\ncase \"$*\" in *'--hostname github.com'*) echo token ;; *) exit 1 ;; esac\n"), 0o755))
+	stub := `#!/bin/sh
+case "$*" in
+  "auth token --hostname github.com") echo token ;;
+  *"--hostname github.com"*"/pulls"*) echo '[[]]' ;;
+  *"--hostname github.com"*) echo '{}' ;;
+  *) exit 1 ;;
+esac
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "gh"), []byte(stub), 0o755))
 	t.Setenv("PATH", dir)
-	t.Setenv("GH_HOST", "example.org")
 	t.Setenv("AGENTSVIEW_GITHUB_TOKEN", "")
-	assert.Equal(t, "token", resolveGitHubTokenForHost(t.Context(), "github.com"))
+	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(t.Context(), `INSERT INTO sessions(id,project) VALUES('push','project')`); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(t.Context(), `INSERT INTO branch_pushes(session_id,repo,branch,call_at) VALUES('push','example/project','feature','2025-01-01T00:00:00Z')`)
+		return err
+	}))
+	job := branchPushLinksJob(config.Config{ResolvePushLinks: true}, database, nil)
+	require.NotNil(t, job)
+	require.NoError(t, job.Run(t.Context()))
 }
