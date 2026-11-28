@@ -39,15 +39,15 @@ max_chars_per_message within its limit or disclose the unread remainder.
 
 const mcpToolCalls = `
 For tool_input or tool_result hits, use get_tool_calls with session_id and
-include_results: true to inspect saved, masked inputs and results; match the call ordinal to the hit.
-Cite only payload text actually found. Follow
+include_results: true to inspect saved, masked inputs and results. Several calls can share the same message ordinal. Inspect all calls at that
+ordinal and match the saved input or result text. If the matching call cannot be
+distinguished, report the uncertainty. Cite only payload text actually found. Follow
 next_cursor for calls and each result_cursor for truncated results or events;
 restart if the source changed. Inputs can be truncated and thinking is not
 available through this tool. Disclose unread or unavailable evidence.
 `
 
 const mcpMemoryLimit = `
-This profile cannot read separate thinking, tool inputs or tool results. Report
-the matching location and unread payload as incomplete evidence; corroborate
-user decisions in direct conversation.
+Report matching thinking, tool inputs and tool results as unread evidence in this
+profile. Corroborate user decisions in direct conversation.
 `

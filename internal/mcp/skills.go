@@ -20,7 +20,7 @@ func mustBundledSkills(full bool) *mcpskills.Catalog {
 	catalog, err := mcpskills.New(mcpskills.Config{
 		ToolName: ToolSkills,
 		Guides: []mcpskills.Guide{{
-			Entry:    mcpskills.Entry{Name: "agentsview-finding-history", Title: "Finding conversation history", Summary: "Search prior conversations and read source messages before drawing conclusions."},
+			Entry:    mcpskills.Entry{Name: skills.SkillName, Title: "Finding conversation history", Summary: "Use when prior decisions or rationale may help, when stuck, or before guessing. Search conversation history and read source messages."},
 			Markdown: markdown,
 		}},
 	})

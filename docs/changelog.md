@@ -11,6 +11,9 @@ The latest release is
 
 **Improvements**
 
+- MCP clients can list and read the bundled conversation history guide in both
+  server profiles, with guidance for searching and reading evidence.
+
 - `agentsview archive copy` creates a self-contained copy of a stopped archive
   for a throwaway preview instance, retaining history and usage caches while
   clearing host paths and connections. Recovery vaults are omitted.

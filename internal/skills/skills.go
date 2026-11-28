@@ -41,9 +41,9 @@ func AllHarnesses() []Harness {
 	return []Harness{HarnessClaude, HarnessAgents}
 }
 
-// skillName is the directory and frontmatter name for the only skill this
+// SkillName is the directory and frontmatter name for the only skill this
 // package currently renders.
-const skillName = "agentsview-finding-history"
+const SkillName = "agentsview-finding-history"
 
 // licenseFileName is the MIT sidecar installed next to SKILL.md so the
 // model-facing skill and agent files do not carry the copyright text.
@@ -234,7 +234,7 @@ func render(h Harness, version string, remote Remote, plugin bool) (Rendered, er
 		remoteLine = installRemotePrefix + string(payload) + "\n"
 	}
 	return renderTemplate(
-		skillName,
+		SkillName,
 		"",
 		"finding-history.md.tmpl",
 		data,
@@ -255,9 +255,9 @@ func renderPackage(h Harness, version string, remote Remote, plugin bool) ([]Ren
 	if err != nil {
 		return nil, err
 	}
-	skill.RelativePath = filepath.Join(skillsSubdir[h], skillName, "SKILL.md")
+	skill.RelativePath = filepath.Join(skillsSubdir[h], SkillName, "SKILL.md")
 	license, err := renderLicense(
-		filepath.Join(skillsSubdir[h], skillName, licenseFileName),
+		filepath.Join(skillsSubdir[h], SkillName, licenseFileName),
 		version,
 	)
 	if err != nil {
@@ -357,7 +357,7 @@ func renderLicense(relativePath, version string) (Rendered, error) {
 // <base>/<claude-or-agents path>/agentsview-finding-history. base is the
 // home dir for user-level installs or the project root for --project.
 func TargetDir(h Harness, base string) string {
-	return filepath.Join(base, skillsSubdir[h], skillName)
+	return filepath.Join(base, skillsSubdir[h], SkillName)
 }
 
 // InstalledState classifies an existing file against a fresh render.

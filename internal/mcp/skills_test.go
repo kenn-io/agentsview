@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -33,6 +34,18 @@ func TestSkillsGuideProfiles(t *testing.T) {
 			require.False(t, list.IsError)
 			require.Len(t, list.Content, 1)
 			assert.Contains(t, list.Content[0].(*mcp.TextContent).Text, "agentsview-finding-history")
+			raw, err := json.Marshal(list.StructuredContent)
+			require.NoError(t, err)
+			var metadata struct {
+				Skills []struct {
+					Name    string `json:"name"`
+					Summary string `json:"summary"`
+				} `json:"skills"`
+			}
+			require.NoError(t, json.Unmarshal(raw, &metadata))
+			require.Len(t, metadata.Skills, 1)
+			assert.Equal(t, "agentsview-finding-history", metadata.Skills[0].Name)
+			assert.Contains(t, metadata.Skills[0].Summary, "when stuck")
 			guide, err := cs.CallTool(t.Context(), callParams(ToolSkills, map[string]any{"name": "agentsview-finding-history"}))
 			require.NoError(t, err)
 			require.False(t, guide.IsError)
@@ -41,12 +54,21 @@ func TestSkillsGuideProfiles(t *testing.T) {
 			assert.Contains(t, text, "# Finding Conversation History")
 			assert.Contains(t, text, "hit ordinal as `around`")
 			assert.Contains(t, text, "body_cursor")
+			assert.Contains(t, text, "`mode: substring`")
+			assert.Contains(t, text, "`pattern`")
+			assert.NotContains(t, text, "name: agentsview-finding-history")
+			assert.NotContains(t, text, "## CLI fallback")
+			assert.NotContains(t, text, "Before delegating")
+			assert.NotContains(t, text, "\n\n\n## Output")
 			assert.Contains(t, text, "Preserve `scope`, inclusion, and current-session flags")
 			if tc.toolCalls {
 				assert.Contains(t, text, "get_tool_calls with session_id")
 				assert.Contains(t, text, "result_cursor")
+				assert.Contains(t, text, "Several calls can share the same message ordinal")
+				assert.Contains(t, text, "match the saved input or result text")
+				assert.Contains(t, text, "report the uncertainty")
 			} else {
-				assert.Contains(t, text, "cannot read separate thinking, tool inputs or tool results")
+				assert.Contains(t, text, "Report matching thinking, tool inputs and tool results as unread evidence")
 				assert.NotContains(t, text, "get_tool_calls")
 			}
 		})
