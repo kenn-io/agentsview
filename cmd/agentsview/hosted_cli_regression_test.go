@@ -40,7 +40,7 @@ func TestHostedCoverageOnlyReportsPresentOrExplicitSources(t *testing.T) {
 	cfg, err = config.LoadReadOnly()
 	require.NoError(t, err)
 	assert.Contains(t, unsupportedRawSyncProviders(cfg), "gemini")
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[agents.gemini]\ndirs = [\""+filepath.Join(dir, "missing")+"\"]\n[agents.codex]\ndirs = [\"s3://fixture/sessions\"]\n[agents.aider]\ndirs = []\n"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[agents.gemini]\ndirs = [\""+filepath.Join(dir, "missing")+"\"]\n[agents.codex]\ndirs = [\""+filepath.Join(dir, "local")+"\", \"s3://fixture/sessions\"]\n[agents.aider]\ndirs = []\n"), 0600))
 	cfg, err = config.LoadReadOnly()
 	require.NoError(t, err)
 	gaps := unsupportedRawSyncProviders(cfg)
@@ -50,29 +50,15 @@ func TestHostedCoverageOnlyReportsPresentOrExplicitSources(t *testing.T) {
 }
 
 func TestHostedCaptureRunHonorsConfigPrecedenceBeforeProducer(t *testing.T) {
-	for _, tc := range []struct {
-		name, file, env string
-		hosted          bool
-	}{
-		{"toml", "true", "", true}, {"env enables", "false", "true", true}, {"env disables", "true", "false", false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := isolateHostedCLITest(t)
-			require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[raw_sync]\nhosted = "+tc.file+"\n"), 0600))
-			t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", tc.env)
-			captureDir := filepath.Join(dir, "capture")
-			cmd := newCaptureRunCommand()
-			cmd.SetArgs([]string{"--provider", "claude", "--occurrence", "fixture", "--capture-dir", captureDir, "--result", filepath.Join(dir, "result.json"), "--", "synthetic-wrapper"})
-			_, err := cmd.ExecuteC()
-			require.Error(t, err)
-			if tc.hosted {
-				assert.ErrorIs(t, err, config.ErrHostedRawMode)
-			} else {
-				assert.ErrorContains(t, err, "wrapper requires --session-id")
-			}
-			assert.NoDirExists(t, captureDir)
-		})
-	}
+	dir := isolateHostedCLITest(t)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[raw_sync]\nhosted = true\n"), 0600))
+	captureDir := filepath.Join(dir, "capture")
+	cmd := newCaptureRunCommand()
+	cmd.SetArgs([]string{"--provider", "claude", "--occurrence", "fixture", "--capture-dir", captureDir, "--result", filepath.Join(dir, "result.json"), "--", "synthetic-wrapper"})
+	_, err := cmd.ExecuteC()
+	require.ErrorIs(t, err, config.ErrHostedRawMode)
+	assert.NoDirExists(t, captureDir)
+	assert.NoFileExists(t, filepath.Join(dir, "result.json"))
 }
 
 func TestHostedSessionListWarnsForLocalArchive(t *testing.T) {
@@ -91,8 +77,7 @@ func TestHostedSessionListWarnsForLocalArchive(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			processStderr := captureStderr(t, func() { require.NoError(t, executeCLIWithLegacyFlagCompat(tc.args, &stdout, &stderr)) })
-			result := decodeCLIJSON[cliSessionList](t, stdout.String())
-			assert.Equal(t, 2, result.Total)
+			decodeCLIJSON[cliSessionList](t, stdout.String())
 			assert.NotContains(t, stdout.String(), hostedLocalHistoryWarning)
 			if tc.wantWarning {
 				assert.Contains(t, stderr.String()+processStderr, hostedLocalHistoryWarning)

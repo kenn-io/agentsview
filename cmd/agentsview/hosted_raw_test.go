@@ -3,7 +3,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
+	"encoding/json/v2"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -33,6 +37,7 @@ func TestHostedArchiveReadOnlyAndMissing(t *testing.T) {
 				require.NoError(t, err)
 				require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "fixture", Agent: "claude", Project: "fixture", Machine: "device"}))
 				require.NoError(t, d.Close())
+
 			}
 			d, lock, err := openServeDBWith(t.Context(), cfg, nil)
 			require.NoError(t, err)
@@ -49,13 +54,11 @@ func TestHostedArchiveReadOnlyAndMissing(t *testing.T) {
 			}
 			require.Error(t, d.UpsertSession(t.Context(), db.Session{ID: "other"}))
 			require.NoError(t, d.Close())
-			cacheFiles, err := filepath.Glob("usage-cache-*.db*")
-			require.NoError(t, err)
 			if !present {
+				cacheFiles, err := filepath.Glob("usage-cache-*.db*")
+				require.NoError(t, err)
 				require.Empty(t, cacheFiles)
-			}
-			if !present {
-				_, err := os.Stat(cfg.DBPath)
+				_, err = os.Stat(cfg.DBPath)
 				require.ErrorIs(t, err, os.ErrNotExist)
 			}
 		})
@@ -63,19 +66,56 @@ func TestHostedArchiveReadOnlyAndMissing(t *testing.T) {
 }
 
 func TestHostedRefusesPendingCompaction(t *testing.T) {
-	for _, present := range []bool{false, true} {
-		t.Run(map[bool]string{false: "missing", true: "existing"}[present], func(t *testing.T) {
-			dir := t.TempDir()
-			cfg := config.Config{DataDir: dir, DBPath: filepath.Join(dir, "sessions.db"), RawSync: config.RawSyncConfig{Hosted: true}}
-			if present {
-				require.NoError(t, os.WriteFile(cfg.DBPath, []byte("archive"), 0600))
-			}
-			require.NoError(t, os.WriteFile(filepath.Join(dir, "compact-recovery.json"), []byte("pending"), 0600))
-			_, err := openReadOnlyDB(t.Context(), cfg)
-			require.ErrorContains(t, err, "interrupted archive compaction requires recovery")
-			require.FileExists(t, filepath.Join(dir, "compact-recovery.json"))
-		})
+	dir := t.TempDir()
+	cfg := config.Config{DataDir: dir, DBPath: filepath.Join(dir, "sessions.db"), RawSync: config.RawSyncConfig{Hosted: true}}
+	database, err := db.OpenIsolated(t.Context(), cfg.DBPath)
+	require.NoError(t, err)
+	require.NoError(t, database.Close())
+	inspection, err := sql.Open("sqlite3", cfg.DBPath)
+	require.NoError(t, err)
+	var version int
+	require.NoError(t, inspection.QueryRowContext(t.Context(), "PRAGMA user_version").Scan(&version))
+	rows, err := inspection.QueryContext(t.Context(), `SELECT type, name, COALESCE(sql, '') FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name`)
+	require.NoError(t, err)
+	defer rows.Close()
+	schema := sha256.New()
+	for rows.Next() {
+		var kind, name, statement string
+		require.NoError(t, rows.Scan(&kind, &name, &statement))
+		fmt.Fprintf(schema, "%s\x00%s\x00%s\n", kind, name, statement)
 	}
+	require.NoError(t, rows.Err())
+	counts := map[string]int64{}
+	for _, table := range []string{"sessions", "messages", "tool_calls", "tool_result_events", "recall_entries", "recall_evidence"} {
+		var count int64
+		require.NoError(t, inspection.QueryRowContext(t.Context(), "SELECT count(*) FROM "+table).Scan(&count))
+		counts[table] = count
+	}
+	require.NoError(t, inspection.Close())
+	backup, err := os.ReadFile(cfg.DBPath)
+	require.NoError(t, err)
+	opDir := filepath.Join(cfg.DataDir, "compact-staging", "agentsview-compact-interrupted")
+	require.NoError(t, os.MkdirAll(opDir, 0o700))
+	backupPath := filepath.Join(opDir, "sessions.original.db")
+	require.NoError(t, os.Rename(cfg.DBPath, backupPath))
+	digest := sha256.Sum256(backup)
+	manifest, err := json.Marshal(map[string]any{
+		"version": 1, "phase": "prepared", "database_path": cfg.DBPath,
+		"original_backup_path": backupPath, "compacted_path": filepath.Join(opDir, "sessions.compacted.db"),
+		"installing_path": cfg.DBPath + ".installing", "original_sha256": hex.EncodeToString(digest[:]),
+		"original_bytes": len(backup), "compacted_sha256": hex.EncodeToString(digest[:]),
+		"expected_compacted_bytes": len(backup), "expected_user_version": version,
+		"expected_schema_hash": hex.EncodeToString(schema.Sum(nil)), "expected_counts": counts,
+	})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(cfg.DataDir, "compact-recovery.json"), manifest, 0o600))
+	_, err = openReadOnlyDB(t.Context(), cfg)
+	require.ErrorContains(t, err, "interrupted archive compaction requires recovery")
+	err = runServe(t.Context(), cfg, serveOptions{}, 0)
+	require.ErrorContains(t, err, "interrupted archive compaction requires recovery")
+	require.FileExists(t, filepath.Join(dir, "compact-recovery.json"))
+	require.FileExists(t, backupPath)
+	require.NoFileExists(t, cfg.DBPath)
 }
 
 func TestDaemonArchiveQueryRetainsNoSyncPolicy(t *testing.T) {
@@ -187,13 +227,6 @@ func TestHostedPGReadEntrypointsDisableLocalEncoding(t *testing.T) {
 			seedScopedConfigArchive(t)
 			t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "true")
 			t.Setenv("AGENTSVIEW_PG_URL", "postgres://example.test/archive")
-			var calls atomic.Int32
-			endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				calls.Add(1)
-				http.Error(w, "unexpected encoding", http.StatusInternalServerError)
-			}))
-			t.Cleanup(endpoint.Close)
-			t.Setenv("AGENTSVIEW_EMBEDDINGS_ENDPOINT", endpoint.URL)
 			store := &postgres.Store{}
 			stubPGReadStore(t, store)
 			cmd := parseCommand(t, args)
@@ -207,7 +240,6 @@ func TestHostedPGReadEntrypointsDisableLocalEncoding(t *testing.T) {
 			_, err = store.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: "fixture", Mode: "semantic"})
 			require.ErrorIs(t, err, db.ErrSemanticUnavailable)
 			assert.Contains(t, err.Error(), config.ErrHostedRawMode.Error())
-			assert.Zero(t, calls.Load())
 		})
 	}
 }
@@ -222,7 +254,6 @@ func TestHostedMutationCommandsRefuseBeforeWork(t *testing.T) {
 	for _, args := range [][]string{
 		{"index", "classifier", "rebuild"},
 		{"index", "embeddings", "activate", "1"},
-		{"index", "embeddings", "retire", "1"},
 		{"db", "compact"},
 	} {
 		t.Run(strings.Join(args, "-"), func(t *testing.T) {

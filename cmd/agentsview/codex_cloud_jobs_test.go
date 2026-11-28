@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -17,7 +20,6 @@ import (
 	"go.kenn.io/agentsview/internal/codexcloud"
 	"go.kenn.io/agentsview/internal/codexcloud/codexcloudtest"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/poller"
 	"go.kenn.io/agentsview/internal/server"
 )
@@ -183,52 +185,48 @@ func TestCodexCloudJobsKeepTheDaemonAwakeWhileRunning(t *testing.T) {
 }
 
 func TestHostedCloudJobsAcquireMirrorsAndRespectNoSync(t *testing.T) {
-	host := codexcloudtest.NewHost(t)
-	threads := codexcloudtest.NewThreads()
-	host.ServeThreads(threads)
-	now := time.Now().Unix()
-	threads.Set(codexcloudtest.Thread{ID: "fixture", Name: "fixture", CreatedAt: now - 3600, UpdatedAt: now - 60,
-		Turns: []codexcloudtest.Turn{{ID: "turn", Status: "completed", StartedAt: now - 3600, CompletedAt: now - 120,
-			Items: []codexcloudtest.Item{{ID: "item", Type: "agentMessage", Text: "synthetic reply"}}}}})
-	home := t.TempDir()
-	cfg := config.Config{DataDir: t.TempDir(), RawSync: config.RawSyncConfig{Hosted: true}}
-	key := codexcloud.AccountKey("fedcba9876543210fedcba9876543210")
 	for _, noSync := range []bool{false, true} {
-		cfg.NoSync = noSync
-		syncer := newCodexCloudSyncer(cfg, nil, codexcloud.NewStatusBoard())
-		syncer.Gates = func() codexcloud.Gates {
-			return codexcloud.Gates{CodexCloud: config.CodexCloudConfig{Present: true, Enabled: true, LiveTokens: true, Endpoint: host.URL()}, Homes: []string{home}, DefaultHome: home}
-		}
-		syncer.ReadLogin = func(got string) (codexcloud.Login, codexcloud.HomeState, error) {
-			require.Equal(t, home, got)
-			return codexcloud.Login{Home: home, Token: codexcloud.NewToken("fixture-token"), Key: key, Store: "file"}, codexcloud.HomeOK, nil
-		}
-		before := len(host.Handshakes())
-		require.NoError(t, syncer.Run(t.Context()))
-		afterFetch := len(host.Handshakes())
-		monitor := newCodexCloudMonitor(syncer, &codexCloudTrigger{}, server.NewIdleTracker(0, nil))
-		require.NoError(t, monitor.Discover(t.Context()))
-		monitor.CloseAll()
-		if noSync {
-			assert.Len(t, host.Handshakes(), before)
-		} else {
-			assert.Greater(t, afterFetch, before)
-			assert.Greater(t, len(host.Handshakes()), afterFetch)
-			path, err := syncer.Store.MirrorPath(key, "fixture")
+		t.Run(map[bool]string{false: "acquires", true: "no sync"}[noSync], func(t *testing.T) {
+			host := codexcloudtest.NewHost(t)
+			threads := codexcloudtest.NewThreads()
+			host.ServeThreads(threads)
+			now := time.Now().Unix()
+			threads.Set(codexcloudtest.Thread{ID: "fixture", Name: "fixture", CreatedAt: now - 3600, UpdatedAt: now - 60,
+				Turns: []codexcloudtest.Turn{{ID: "turn", Status: "completed", StartedAt: now - 3600, CompletedAt: now - 120, Items: []codexcloudtest.Item{{ID: "item", Type: "agentMessage", Text: "synthetic reply"}}}}})
+			_, dir := isolateServeTestHome(t)
+			home := filepath.Join(t.TempDir(), "codex")
+			require.NoError(t, os.MkdirAll(home, 0700))
+			t.Setenv("CODEX_HOME", home)
+			payload := base64.RawURLEncoding.EncodeToString([]byte(`{"https://api.openai.com/auth":{"chatgpt_user_id":"fixture-user"}}`))
+			auth := `{"tokens":{"access_token":"fixture-token","id_token":"e30.` + payload + `.sig"}}`
+			require.NoError(t, os.WriteFile(filepath.Join(home, "auth.json"), []byte(auth), 0600))
+			require.NoError(t, os.MkdirAll(dir, 0700))
+			settings := fmt.Sprintf("[raw_sync]\nhosted = true\n[agents.codex-cloud]\nenabled = true\nlive_tokens = true\nendpoint = %q\nusage_endpoint = %q\n", host.URL().String(), "http://127.0.0.1:1/")
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte(settings), 0600))
+			cfg, err := config.Load(nil)
 			require.NoError(t, err)
-			_, err = os.Stat(path)
-			require.NoError(t, err)
-			captureCfg := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentCodexCloud: {filepath.Join(cfg.DataDir, "sources", "codex-cloud")}}}
-			providers, _, err := rawSyncProvidersAndRoots(t.Context(), captureCfg)
-			require.NoError(t, err)
-			require.Len(t, providers, 1)
-			discovery, err := parser.DiscoverRawCaptureSources(t.Context(), providers[0])
-			require.NoError(t, err)
-			require.True(t, discovery.Complete)
-			require.Len(t, discovery.Sources, 1)
-			_, supported, err := parser.ResolveRawCapturePlan(t.Context(), providers[0], discovery.Sources[0])
-			require.NoError(t, err)
-			assert.True(t, supported)
-		}
+			cfg.Host, cfg.Port, cfg.NoSync = "127.0.0.1", 0, noSync
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan error, 1)
+			go func() { done <- runServe(ctx, cfg, serveOptions{}, 0) }()
+			t.Cleanup(func() { cancel(); require.NoError(t, <-done) })
+			if noSync {
+				require.Eventually(t, func() bool {
+					rt := FindDaemonRuntime(t.Context(), dir)
+					if rt == nil {
+						return false
+					}
+					lines := codexCloudStatusLines(t.Context(), rt.BrowserURL, "")
+					return strings.Contains(strings.Join(lines, " "), "no-sync")
+				}, 30*time.Second, 100*time.Millisecond)
+				assert.Empty(t, host.Handshakes())
+			} else {
+				require.Eventually(t, func() bool {
+					matches, _ := filepath.Glob(filepath.Join(dir, "sources", "codex-cloud", "*", "*.jsonl.zstd"))
+					return len(matches) > 0
+				}, 30*time.Second, 100*time.Millisecond)
+				require.Eventually(t, func() bool { return len(host.Handshakes()) >= 2 }, 30*time.Second, 100*time.Millisecond, "fetch and live discovery each connect")
+			}
+		})
 	}
 }

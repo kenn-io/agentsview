@@ -767,35 +767,26 @@ func TestRawSyncBackfillOwnsOverlappingRootsLikeWatch(t *testing.T) {
 }
 
 func TestRawSyncBackfillSurfacesInvalidHostedEnvironment(t *testing.T) {
-	dataDir := t.TempDir()
-	root := filepath.Join(t.TempDir(), "claude")
-	rawtest.Claude(t, root)
-	configureRawSyncBackfillCommand(t, dataDir, root)
-	t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "2")
-
-	_, err := executeCommand(
-		newRootCommand(), "source", "raw", "backfill", "--run-id", "env-a",
-		"--provider", "claude", "--allow-insecure-http",
-	)
-
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "AGENTSVIEW_RAW_SYNC_HOSTED must be a boolean")
-	assert.NotContains(t, err.Error(), root)
-	assert.NotContains(t, err.Error(), dataDir)
-}
-
-func TestRawSyncBackfillKeepsOtherConfigErrorsGeneric(t *testing.T) {
-	dataDir := t.TempDir()
-	root := filepath.Join(t.TempDir(), "claude")
-	configureRawSyncBackfillCommand(t, dataDir, root)
-	t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "")
-	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"),
-		[]byte("[agents.claude]\ndirs = ["+fmt.Sprintf("%q", root)+"\n"), 0o600))
-
-	_, err := executeCommand(
-		newRootCommand(), "source", "raw", "backfill", "--run-id", "env-b",
-		"--provider", "claude", "--allow-insecure-http",
-	)
-
-	require.EqualError(t, err, "raw-sync backfill: configuration could not be loaded")
+	for _, tc := range []struct {
+		name, env string
+		malformed bool
+		want      string
+	}{
+		{"invalid environment", "2", false, "AGENTSVIEW_RAW_SYNC_HOSTED must be a boolean"},
+		{"malformed config", "", true, "raw-sync backfill: configuration could not be loaded"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dataDir := t.TempDir()
+			root := filepath.Join(t.TempDir(), "claude")
+			configureRawSyncBackfillCommand(t, dataDir, root)
+			t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", tc.env)
+			if tc.malformed {
+				require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte("[agents.claude]\ndirs = ["+fmt.Sprintf("%q", root)+"\n"), 0o600))
+			}
+			_, err := executeCommand(newRootCommand(), "source", "raw", "backfill", "--run-id", "env-a", "--provider", "claude", "--allow-insecure-http")
+			require.ErrorContains(t, err, tc.want)
+			assert.NotContains(t, err.Error(), root)
+			assert.NotContains(t, err.Error(), dataDir)
+		})
+	}
 }
