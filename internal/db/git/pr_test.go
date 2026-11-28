@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -160,14 +161,46 @@ echo '[]'
 func TestHeadBranchPRsFork(t *testing.T) {
 	dir := writeGhStub(t, `#!/bin/sh
 case "$*" in
- *repos/example/fork/pulls*) echo '[[{"html_url":"https://github.com/example/fork/pull/1","number":1,"created_at":"2026-01-01T00:00:00Z","closed_at":null}]]' ;;
- *repos/upstream/project/pulls*) echo '[[{"html_url":"https://github.com/upstream/project/pull/2","number":2,"created_at":"2026-01-01T00:00:00Z","closed_at":null}]]' ;;
+ *"--hostname github.com"*) ;;
+ *) echo "missing hostname" >&2; exit 1 ;;
+esac
+case "$*" in
+ *"/issues/"*) echo '[[{"event":"closed","created_at":"2026-02-01T00:00:00Z"},{"event":"reopened","created_at":"2026-03-01T00:00:00Z"}]]' ;;
+ *repos/example/fork/pulls*) echo '[[{"html_url":"https://github.com/example/fork/pull/1","number":1,"created_at":"2026-01-01T00:00:00Z","head":{"repo":{"full_name":"example/fork"}}},{"html_url":"https://github.com/example/fork/pull/9","number":9,"created_at":"2026-01-01T00:00:00Z","head":{"repo":{"full_name":"example/other"}}}]]' ;;
+ *repos/upstream/project/pulls*) echo '[[{"html_url":"https://github.com/upstream/project/pull/2","number":2,"created_at":"2026-01-01T00:00:00Z","head":{"repo":{"full_name":"example/fork"}}}]]' ;;
  *) echo '{"parent":{"full_name":"upstream/project"}}' ;;
 esac
 `)
 	prependPath(t, dir)
+	t.Setenv("GH_HOST", "example.org")
 	got, err := HeadBranchPRs(t.Context(), "github.com", "example/fork", "feature", "token")
 	require.NoError(t, err)
 	require.Len(t, got, 2)
 	assert.Equal(t, "upstream/project", got[1].Repository)
+	for _, tt := range []struct {
+		at   string
+		want bool
+	}{{"2026-01-15T00:00:00Z", true}, {"2026-02-15T00:00:00Z", false}, {"2026-03-15T00:00:00Z", true}} {
+		at, err := time.Parse(time.RFC3339, tt.at)
+		require.NoError(t, err)
+		assert.Equal(t, tt.want, got[0].OpenAt(at))
+	}
+}
+
+func TestHeadBranchPRs404Retries(t *testing.T) {
+	for _, stage := range []string{"repo", "pulls", "events"} {
+		t.Run(stage, func(t *testing.T) {
+			dir := writeGhStub(t, `#!/bin/sh
+case "$*" in
+ *"/issues/"*) case "$FAIL_STAGE" in events) echo 'HTTP 404: Not Found' >&2; exit 1 ;; *) echo '[[]]' ;; esac ;;
+ *"/pulls"*) case "$FAIL_STAGE" in pulls) echo 'HTTP 404: Not Found' >&2; exit 1 ;; *) echo '[[{"html_url":"https://github.com/example/project/pull/1","number":1,"created_at":"2026-01-01T00:00:00Z","head":{"repo":{"full_name":"example/project"}}}]]' ;; esac ;;
+ *) case "$FAIL_STAGE" in repo) echo 'HTTP 404: Not Found' >&2; exit 1 ;; *) echo '{}' ;; esac ;;
+esac
+`)
+			prependPath(t, dir)
+			t.Setenv("FAIL_STAGE", stage)
+			_, err := HeadBranchPRs(t.Context(), "github.com", "example/project", "feature", "token")
+			require.ErrorContains(t, err, "HTTP 404")
+		})
+	}
 }

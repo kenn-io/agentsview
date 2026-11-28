@@ -5,13 +5,29 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/config"
 	gitlog "go.kenn.io/agentsview/internal/db/git"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
 var pushCommandRE = regexp.MustCompile(`(?:^|[\s;&|(/])git\s+(?:` + commitGlobalOption + `\s+)*push(?:$|[\s;&|)'"\x60])`)
+
+func invokesRealPush(command string) bool {
+	for _, match := range pushCommandRE.FindAllStringIndex(command, -1) {
+		tail := command[match[1]:]
+		if end := strings.IndexAny(tail, ";&|\n"); end >= 0 {
+			tail = tail[:end]
+		}
+		if !pushDryRunRE.MatchString(tail) {
+			return true
+		}
+	}
+	return false
+}
+
 var pushDryRunRE = regexp.MustCompile(`(?:^|\s)(?:--dry-run|-n)(?:$|[\s;&|])`)
 
 func refreshSessionBranchPushesTx(tx transactionQueries, id string, calls []commitCall) error {
@@ -20,7 +36,7 @@ func refreshSessionBranchPushesTx(tx transactionQueries, id string, calls []comm
 	pending := map[string]commitCall{}
 	for _, call := range calls {
 		command := commitCommandText(call.input)
-		isPush := pushCommandRE.MatchString(command) && !pushDryRunRE.MatchString(command)
+		isPush := invokesRealPush(command)
 		outputs, running := callOutput(call.result)
 		pollIDs := commitPollIDs(call.input, call.toolName)
 		if isPush {
@@ -203,15 +219,8 @@ func (d *DB) resolveBranchPushGroup(ctx context.Context, host, repo, branch stri
 			at, parseErr := time.Parse(time.RFC3339Nano, p.at)
 			if parseErr == nil {
 				for _, pr := range prs {
-					created, e := time.Parse(time.RFC3339Nano, pr.CreatedAt)
-					if e != nil || created.After(at) {
+					if !pr.OpenAt(at) {
 						continue
-					}
-					if pr.ClosedAt != "" {
-						closed, e := time.Parse(time.RFC3339Nano, pr.ClosedAt)
-						if e != nil || closed.Before(at) {
-							continue
-						}
 					}
 					if link, ok := parser.NewPRLink(pr.URL, pr.Repository, pr.Number); ok {
 						links = append(links, link)
@@ -231,6 +240,9 @@ func (d *DB) resolveBranchPushGroup(ctx context.Context, host, repo, branch stri
 }
 
 func (d *DB) backfillBranchPushesLocked(ctx context.Context, w *writerHandle) error {
+	if d.ArchiveContent() != config.ArchiveContentFull {
+		return nil
+	}
 	tx, err := w.BeginTx(ctx, nil)
 	if err != nil {
 		return err

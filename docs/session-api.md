@@ -727,7 +727,8 @@ minutes. Only `github.com` remotes with retained Git push reports are supported;
 quiet and porcelain output cannot be resolved. A fork's PRs are searched in
 the fork and its parent, so PRs in unrelated repositories are missed. Hosted
 raw projection does not perform lookups; replicas receive links from the local
-archive. Archives that discarded tool results cannot recover older pushes.
+archive. Transcript-only and usage-only archives discard tool inputs and results, so
+they cannot derive push links, including when lookup is enabled.
 
 To filter by pull request, use `session list --pr` or the `pr` query parameter.
 Pass `owner/repo` for any pull request in that repository, `owner/repo#123` for

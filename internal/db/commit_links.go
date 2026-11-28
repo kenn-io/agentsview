@@ -473,6 +473,10 @@ func bumpIncrementalTranscriptRevisionTx(ctx context.Context, tx transactionQuer
 }
 
 func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error {
+	return refreshSessionShellLinksTx(tx, sessionID, true)
+}
+
+func refreshSessionShellLinksTx(tx transactionQueries, sessionID string, refreshCommits bool) error {
 	var calls []commitCall
 	var cwd string
 	load := func(filter string, args ...any) error {
@@ -494,9 +498,13 @@ func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error 
 		}
 		return rows.Err()
 	}
+	filter := `input_json LIKE '%push%'`
+	if refreshCommits {
+		filter = `(` + filter + ` OR input_json LIKE '%commit%')`
+	}
 	rows, err := tx.Query(`SELECT id, input_json FROM tool_calls
  WHERE session_id=? AND (category='Bash' OR tool_name='wait')
- AND input_json LIKE '%git%' AND (input_json LIKE '%commit%' OR input_json LIKE '%push%')`, sessionID)
+ AND input_json LIKE '%git%' AND `+filter, sessionID)
 	if err != nil {
 		return err
 	}
@@ -507,7 +515,7 @@ func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error 
 		if err := rows.Scan(&id, &input); err != nil {
 			return err
 		}
-		if invokesGitCommit(commitCommandText(input)) || pushCommandRE.MatchString(commitCommandText(input)) {
+		if (refreshCommits && invokesGitCommit(commitCommandText(input))) || pushCommandRE.MatchString(commitCommandText(input)) {
 			ids = append(ids, id)
 		}
 	}
@@ -523,6 +531,9 @@ func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error 
 		}
 	}
 	if len(calls) == 0 {
+		if !refreshCommits {
+			return refreshSessionBranchPushesTx(tx, sessionID, nil)
+		}
 		var stored bool
 		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM commit_links WHERE session_id=?)`, sessionID).Scan(&stored); err != nil {
 			return err
@@ -589,6 +600,9 @@ func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error 
 	})
 	if err := refreshSessionBranchPushesTx(tx, sessionID, calls); err != nil {
 		return err
+	}
+	if !refreshCommits {
+		return nil
 	}
 	if _, err := tx.Exec(`DELETE FROM commit_links WHERE session_id=?`, sessionID); err != nil {
 		return err

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"go.kenn.io/agentsview/internal/config"
@@ -12,7 +13,7 @@ import (
 )
 
 func branchPushLinksJob(cfg config.Config, database *db.DB, idle *server.IdleTracker) *poller.Job {
-	if !cfg.ResolvePushLinks || cfg.NoSync || database.ReadOnly() {
+	if !cfg.ResolvePushLinks || cfg.NoSync || cfg.ArchiveContent == config.ArchiveContentUsage || cfg.ArchiveContent == config.ArchiveContentTranscripts || database.ReadOnly() {
 		return nil
 	}
 	return &poller.Job{Name: "branch-push-links", Interval: 10 * time.Minute, RunAtStart: true, Run: func(ctx context.Context) error {
@@ -21,9 +22,9 @@ func branchPushLinksJob(cfg config.Config, database *db.DB, idle *server.IdleTra
 			return nil
 		}
 		defer done()
-		token := resolveGitHubToken(ctx)
+		token := resolveGitHubTokenForHost(ctx, "github.com")
 		if token == "" {
-			return nil
+			return errors.New("push link lookup needs a GitHub token; set AGENTSVIEW_GITHUB_TOKEN or run gh auth login")
 		}
 		return database.ResolveBranchPushes(ctx, func(ctx context.Context, host, repo, branch string) ([]gitlog.HeadBranchPR, error) {
 			return gitlog.HeadBranchPRs(ctx, host, repo, branch, token)

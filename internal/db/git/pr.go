@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
+	"time"
 )
 
 // PRResult holds pull-request counts for a window. Opened counts PRs created
@@ -116,7 +118,30 @@ type HeadBranchPR struct {
 	Repository string
 	Number     int
 	CreatedAt  string
-	ClosedAt   string
+	Events     []PRStateEvent
+}
+
+// PRStateEvent records a close or reopen in a PR timeline.
+type PRStateEvent struct {
+	Event     string `json:"event"`
+	CreatedAt string `json:"created_at"`
+}
+
+// OpenAt reports whether the PR was open at the given instant.
+func (pr HeadBranchPR) OpenAt(at time.Time) bool {
+	created, err := time.Parse(time.RFC3339Nano, pr.CreatedAt)
+	if err != nil || created.After(at) {
+		return false
+	}
+	open := true
+	for _, event := range pr.Events {
+		when, err := time.Parse(time.RFC3339Nano, event.CreatedAt)
+		if err != nil || when.After(at) {
+			continue
+		}
+		open = event.Event == "reopened"
+	}
+	return open
 }
 
 // HeadBranchPRs finds PRs in the pushed repository and its parent for a fork.
@@ -125,15 +150,12 @@ func HeadBranchPRs(ctx context.Context, host, repo, branch, token string) ([]Hea
 		return nil, fmt.Errorf("unsupported GitHub host %q", host)
 	}
 	api := func(args ...string) ([]byte, error) {
-		cmd := exec.CommandContext(ctx, "gh", append([]string{"api"}, args...)...)
+		cmd := exec.CommandContext(ctx, "gh", append([]string{"api", "--hostname", host}, args...)...)
 		cmd.Env = ghEnv(token)
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
 		out, err := cmd.Output()
 		if err != nil {
-			if strings.Contains(stderr.String(), "HTTP 404") {
-				return nil, nil
-			}
 			return nil, fmt.Errorf("gh api: %w: %s", err, strings.TrimSpace(stderr.String()))
 		}
 		return out, nil
@@ -165,21 +187,50 @@ func HeadBranchPRs(ctx context.Context, host, repo, branch, token string) ([]Hea
 			continue
 		}
 		var pages [][]struct {
-			URL       string  `json:"html_url"`
-			Number    int     `json:"number"`
-			CreatedAt string  `json:"created_at"`
-			ClosedAt  *string `json:"closed_at"`
+			URL       string `json:"html_url"`
+			Number    int    `json:"number"`
+			CreatedAt string `json:"created_at"`
+			Head      struct {
+				Repo *struct {
+					FullName string `json:"full_name"`
+				} `json:"repo"`
+			} `json:"head"`
 		}
 		if err := json.Unmarshal(out, &pages); err != nil {
 			return nil, err
 		}
 		for _, page := range pages {
 			for _, pr := range page {
-				closed := ""
-				if pr.ClosedAt != nil {
-					closed = *pr.ClosedAt
+				if pr.Head.Repo == nil || !strings.EqualFold(pr.Head.Repo.FullName, repo) {
+					continue
 				}
-				result = append(result, HeadBranchPR{pr.URL, base, pr.Number, pr.CreatedAt, closed})
+				endpoint := fmt.Sprintf("repos/%s/issues/%d/events", base, pr.Number)
+				eventJSON, err := api("--paginate", "--slurp", endpoint, "-f", "per_page=100", "--method", "GET")
+				if err != nil {
+					return nil, err
+				}
+				var eventPages [][]PRStateEvent
+				if err := json.Unmarshal(eventJSON, &eventPages); err != nil {
+					return nil, fmt.Errorf("parse PR events: %w", err)
+				}
+				var events []PRStateEvent
+				for _, page := range eventPages {
+					for _, event := range page {
+						if event.Event != "closed" && event.Event != "reopened" {
+							continue
+						}
+						if _, err := time.Parse(time.RFC3339Nano, event.CreatedAt); err != nil {
+							return nil, fmt.Errorf("parse PR event timestamp: %w", err)
+						}
+						events = append(events, event)
+					}
+				}
+				slices.SortStableFunc(events, func(a, b PRStateEvent) int {
+					ta, _ := time.Parse(time.RFC3339Nano, a.CreatedAt)
+					tb, _ := time.Parse(time.RFC3339Nano, b.CreatedAt)
+					return ta.Compare(tb)
+				})
+				result = append(result, HeadBranchPR{URL: pr.URL, Repository: base, Number: pr.Number, CreatedAt: pr.CreatedAt, Events: events})
 			}
 		}
 	}

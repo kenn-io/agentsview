@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
 	gitlog "go.kenn.io/agentsview/internal/db/git"
 )
 
@@ -55,13 +56,18 @@ func TestBranchPushTimeAndDryRun(t *testing.T) {
 		{"created later", "git push", "2025-01-01T00:00:00Z", "", false},
 		{"closed before", "git push", "2023-01-01T00:00:00Z", "2023-12-31T00:00:00Z", false},
 		{"dry run", "git push --dry-run", "2023-01-01T00:00:00Z", "", false},
+		{"other dry run", "git add -n . && git push", "2023-01-01T00:00:00Z", "", true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			d := testDB(t)
 			insertSession(t, d, "push-session", "project-a")
 			insertMessages(t, d, commitMessages("push-session", `{"command":"`+tt.command+`"}`, "To https://github.com/example/project.git\n abc1234..def5678 HEAD -> feature")...)
 			require.NoError(t, d.ResolveBranchPushes(t.Context(), func(context.Context, string, string, string) ([]gitlog.HeadBranchPR, error) {
-				return []gitlog.HeadBranchPR{{URL: "https://github.com/example/project/pull/42", Repository: "example/project", Number: 42, CreatedAt: tt.created, ClosedAt: tt.closed}}, nil
+				pr := gitlog.HeadBranchPR{URL: "https://github.com/example/project/pull/42", Repository: "example/project", Number: 42, CreatedAt: tt.created}
+				if tt.closed != "" {
+					pr.Events = []gitlog.PRStateEvent{{Event: "closed", CreatedAt: tt.closed}}
+				}
+				return []gitlog.HeadBranchPR{pr}, nil
 			}, 50))
 			links, err := d.SessionBranchPushPRLinks(t.Context(), "push-session")
 			require.NoError(t, err)
@@ -132,4 +138,65 @@ func TestBranchPushLimitAndRetryOrder(t *testing.T) {
 	assert.Equal(t, []string{"a"}, seen)
 	require.NoError(t, d.ResolveBranchPushes(t.Context(), lookup, 1))
 	assert.Equal(t, []string{"a", "b"}, seen)
+}
+
+func TestBranchPushOrphanPreservesResolvedLinks(t *testing.T) {
+	source := testDB(t)
+	insertSession(t, source, "orphan", "project-a")
+	insertMessages(t, source, commitMessages("orphan", `{"command":"git push"}`, "To https://github.com/example/project.git\n abc1234..def5678 HEAD -> feature")...)
+	require.NoError(t, source.ResolveBranchPushes(t.Context(), func(context.Context, string, string, string) ([]gitlog.HeadBranchPR, error) {
+		return []gitlog.HeadBranchPR{{URL: "https://github.com/example/project/pull/42", Repository: "example/project", Number: 42, CreatedAt: "2023-01-01T00:00:00Z"}}, nil
+	}, 50))
+	_, err := source.getWriter().ExecContext(t.Context(), `INSERT INTO commit_links(session_id,sha,branch,subject,repository,message_ordinal,call_index,tool_use_id,committed_at,project) VALUES('orphan','abcdef0','main','Retained','project-a',0,0,'',?,'project-a')`, tsZero)
+	require.NoError(t, err)
+	destination := testDB(t)
+	_, err = destination.CopyOrphanedDataFrom(t.Context(), source.Path())
+	require.NoError(t, err)
+	links, err := destination.SessionBranchPushPRLinks(t.Context(), "orphan")
+	require.NoError(t, err)
+	require.Len(t, links, 1)
+	assert.Equal(t, 42, links[0].Number)
+	var commits int
+	require.NoError(t, destination.getReader().QueryRowContext(t.Context(), `SELECT count(*) FROM commit_links WHERE session_id='orphan' AND sha='abcdef0'`).Scan(&commits))
+	assert.Equal(t, 1, commits)
+	page, err := destination.ListSessions(t.Context(), SessionFilter{PR: PRFilter{Repository: "example/project", Number: 42}})
+	require.NoError(t, err)
+	require.Len(t, page.Sessions, 1)
+	for _, policy := range []config.ArchiveContent{config.ArchiveContentTranscripts, config.ArchiveContentUsage} {
+		t.Run(string(policy), func(t *testing.T) {
+			limited := testDB(t)
+			limited.SetArchiveContent(policy)
+			_, err := limited.CopyOrphanedDataFrom(t.Context(), source.Path())
+			require.NoError(t, err)
+			var count int
+			require.NoError(t, limited.getReader().QueryRowContext(t.Context(), `SELECT count(*) FROM branch_pushes`).Scan(&count))
+			assert.Zero(t, count)
+		})
+	}
+}
+
+func TestBranchPushUsageOnlyDropsEvidence(t *testing.T) {
+	d := testDB(t)
+	d.SetArchiveContent(config.ArchiveContentUsage)
+	insertSession(t, d, "usage", "project-a")
+	insertMessages(t, d, commitMessages("usage", `{"command":"git push"}`, "To https://github.com/example/project.git\n abc1234..def5678 HEAD -> feature")...)
+	calls := 0
+	require.NoError(t, d.ResolveBranchPushes(t.Context(), func(context.Context, string, string, string) ([]gitlog.HeadBranchPR, error) { calls++; return nil, nil }, 50))
+	assert.Zero(t, calls)
+	var count int
+	require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT count(*) FROM branch_pushes`).Scan(&count))
+	assert.Zero(t, count)
+
+	// Switching policy does not rewrite older rows, but must not derive new evidence from them.
+	old := testDB(t)
+	insertSession(t, old, "old", "project-a")
+	insertMessages(t, old, commitMessages("old", `{"command":"git push"}`, "To https://github.com/example/project.git\n abc1234..def5678 HEAD -> feature")...)
+	_, err := old.getWriter().ExecContext(t.Context(), `DELETE FROM branch_pushes`)
+	require.NoError(t, err)
+	_, err = old.getWriter().ExecContext(t.Context(), `DELETE FROM stats WHERE key='branch_pushes_backfill_v1'`)
+	require.NoError(t, err)
+	old.SetArchiveContent(config.ArchiveContentUsage)
+	require.NoError(t, old.backfillBranchPushesLocked(t.Context(), old.getWriter()))
+	require.NoError(t, old.getReader().QueryRowContext(t.Context(), `SELECT count(*) FROM branch_pushes`).Scan(&count))
+	assert.Zero(t, count)
 }
