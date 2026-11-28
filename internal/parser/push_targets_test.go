@@ -34,3 +34,9 @@ func TestPushTargets(t *testing.T) {
 		})
 	}
 }
+
+func TestPushTargetsDryRunWithMultiplePushURLs(t *testing.T) {
+	command := "git push --dry-run --porcelain origin; git push --porcelain missing"
+	output := "To https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678\nDone\nTo https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678\nDone\nfatal: missing remote\n"
+	assert.Empty(t, PushTargets(command, output))
+}
