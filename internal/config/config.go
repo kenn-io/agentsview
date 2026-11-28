@@ -4360,7 +4360,7 @@ func (c *Config) vectorEmbeddingsServerCandidate(
 					embeddings[key] = value
 				}
 			}
-		} else if oldModel != model && model == "gemini-embedding-2" {
+		} else if oldModel != model && strings.HasPrefix(model, "gemini-embedding-2") {
 			embeddings["query_prefix"] = "task: search result | query: "
 			embeddings["document_prefix"] = "title: none | text: "
 		}
