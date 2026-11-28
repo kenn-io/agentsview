@@ -168,7 +168,7 @@ case "$*" in
  *) echo "missing hostname" >&2; exit 1 ;;
 esac
 case "$*" in
- *"/issues/"*) printf '%s\n%s\n' '[{"event":"closed","created_at":"2026-02-01T00:00:00Z"}]' '[{"event":"reopened","created_at":"2026-03-01T00:00:00Z"}]' ;;
+ *"/issues/"*) printf '%s\n%s\n' '[{"event":"reopened","created_at":"2026-03-01T00:00:00Z"}]' '[{"event":"closed","created_at":"2026-02-01T00:00:00Z"}]' ;;
  *repos/example/fork/pulls*) printf '%s\n%s\n' '[{"html_url":"https://github.com/example/fork/pull/1","number":1,"created_at":"2026-01-01T00:00:00Z","head":{"ref":"feature","repo":{"full_name":"example/fork"}}}]' '[{"html_url":"https://github.com/example/fork/pull/9","number":9,"created_at":"2026-01-01T00:00:00Z","head":{"ref":"feature","repo":{"full_name":"example/other"}}}]' ;;
  *repos/upstream/project/pulls*) printf '%s\n%s\n' '[]' '[{"html_url":"https://github.com/upstream/project/pull/2","number":2,"created_at":"2026-01-01T00:00:00Z","head":{"ref":"feature","repo":{"full_name":"example/fork"}}}]' ;;
  *) echo '{"full_name":"example/fork","parent":{"full_name":"upstream/project"}}' ;;
