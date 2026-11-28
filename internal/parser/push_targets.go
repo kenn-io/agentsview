@@ -71,7 +71,7 @@ func PushTargets(command, output string) []PushTarget {
 						}
 						continue
 					}
-					if words[j] == "--dry-run" || strings.HasPrefix(words[j], "-") && !strings.HasPrefix(words[j], "--") && strings.Contains(words[j][1:], "n") {
+					if len(words[j]) > 2 && strings.HasPrefix("--dry-run", words[j]) || strings.HasPrefix(words[j], "-") && !strings.HasPrefix(words[j], "--") && strings.Contains(words[j][1:], "n") {
 						unsafe = true
 					}
 				}
