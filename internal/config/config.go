@@ -4353,8 +4353,11 @@ func (c *Config) vectorEmbeddingsServerCandidate(
 			embeddings = make(map[string]any)
 		}
 		if resetRecipe {
-			for _, key := range []string{"query_prefix", "document_prefix", "input_suffix", "max_input_chars", "model_context_tokens", "request_dimensions"} {
+			for _, key := range []string{"query_prefix", "document_prefix", "input_suffix", "max_input_chars", "request_dimensions"} {
 				delete(embeddings, key)
+			}
+			if _, ok := server["max_batch_tokens"]; !ok {
+				delete(embeddings, "model_context_tokens")
 			}
 		}
 		delete(embeddings, "default_server")

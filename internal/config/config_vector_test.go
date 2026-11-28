@@ -619,7 +619,7 @@ timeout = '1s'
 
 	t.Run("reset same Gemini model and use kit API", func(t *testing.T) {
 		f := newConfigFixture(t)
-		f.WriteConfigText(t, "[vector]\nenabled = true\ninclude_automated = true\n[vector.embeddings]\nmodel = 'gemini-embedding-2'\ndimension = 768\nquery_prefix = 'stale: '\ndocument_prefix = ''\ninput_suffix = 'suffix'\n[vector.embeddings.servers.old]\nendpoint = 'https://embed.example/v1'\ntimeout = '5m'\n")
+		f.WriteConfigText(t, "[vector]\nenabled = true\ninclude_automated = true\n[vector.embeddings]\nmodel = 'gemini-embedding-2'\ndimension = 768\nmodel_context_tokens = 2048\nquery_prefix = 'stale: '\ndocument_prefix = ''\ninput_suffix = 'suffix'\n[vector.embeddings.servers.old]\nendpoint = 'https://embed.example/v1'\ntimeout = '5m'\nmax_batch_tokens = 4096\n")
 		cfg := f.LoadFile(t)
 		candidate, err := cfg.VectorEmbeddingsServerCandidate("https://embed.example", "gemini-embedding-2", 768, "", "kit", true)
 		require.NoError(t, err)
@@ -630,6 +630,8 @@ timeout = '1s'
 			assert.Equal(t, "task: search result | query: ", got.QueryPrefix)
 			assert.Equal(t, "title: none | text: ", got.DocumentPrefix)
 			assert.Empty(t, got.InputSuffix)
+			assert.Equal(t, 2048, got.ModelContextTokens)
+			assert.Equal(t, 4096, got.Servers["default"].MaxBatchTokens)
 			assert.Equal(t, "kit", got.Servers["default"].API)
 			assert.Equal(t, "5m", got.Servers["default"].Timeout)
 		}
