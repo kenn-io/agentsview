@@ -350,19 +350,21 @@ func TestBranchPushPorcelainEvidenceSearch(t *testing.T) {
 	assert.ElementsMatch(t, []string{"quoted-ref", "quoted-dir"}, ids)
 }
 
-func TestBranchPushSuccessfulBeforeDryRun(t *testing.T) {
+// A dry run prints the same porcelain report as a real push, and the stored
+// output has no command boundaries or exit codes, so a report beside a dry-run
+// command cannot be proven to be a successful update.
+func TestBranchPushDryRunInCommandLeavesNoLink(t *testing.T) {
 	d := testDB(t)
 	insertSession(t, d, "push-session", "project-a")
 	input := `{"command":"git push --porcelain origin feature && git push --dry-run --porcelain origin dry"}`
 	output := "To https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678\nDone\nTo https://github.com/example/project.git\n \tHEAD:refs/heads/dry\tabc1234..def5678\nDone\n"
 	insertMessages(t, d, commitMessages("push-session", input, output)...)
-	lookup := func(_ context.Context, _, _, branch string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {
-		assert.Equal(t, "feature", branch)
-		return []gitlog.HeadBranchPR{{URL: "https://github.com/example/project/pull/42", Repository: "example/project", Number: 42, CreatedAt: "2000-01-01T00:00:00Z"}}, nil
+	lookup := func(context.Context, string, string, string, []time.Time) ([]gitlog.HeadBranchPR, error) {
+		t.Error("lookup must not run without proof of a real update")
+		return nil, nil
 	}
 	require.NoError(t, d.ResolveBranchPushes(t.Context(), lookup))
 	page, err := d.ListSessions(t.Context(), SessionFilter{PR: PRFilter{Repository: "example/project", Number: 42}})
 	require.NoError(t, err)
-	require.Len(t, page.Sessions, 1)
-	assert.Equal(t, "push-session", page.Sessions[0].ID)
+	assert.Empty(t, page.Sessions)
 }
