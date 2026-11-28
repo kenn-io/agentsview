@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/kept"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // embeddableMessagePredicate matches messages the search surfaces: not
@@ -620,7 +621,7 @@ func (s *Store) collectContentRegexMatches(
 	if err != nil {
 		return nil, &db.SearchInputError{Msg: fmt.Sprintf("search: invalid regex: %v", err)}
 	}
-	literals := db.RegexRequiredText(re)
+	literals := boundRegexRequiredText(db.RegexRequiredText(re))
 	scopeWhere, scopeArgs := contentScope(f)
 	var all []contentCandidate
 	for _, source := range f.Sources {
@@ -663,6 +664,15 @@ func (s *Store) collectContentRegexMatches(
 		out[i] = candidate.match
 	}
 	return out, nil
+}
+
+// boundRegexRequiredText limits the size of inlined ClickHouse predicates.
+func boundRegexRequiredText(literals []db.RegexText) []db.RegexText {
+	bounded := slices.Clone(literals)
+	for i := range bounded {
+		bounded[i].Text = stringutil.SafeTruncate(bounded[i].Text, 512)
+	}
+	return bounded
 }
 
 func (s *Store) collectContentSource(
