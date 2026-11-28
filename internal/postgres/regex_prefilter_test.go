@@ -30,16 +30,19 @@ func TestRegexPrefilter(t *testing.T) {
 
 func TestPGEncodableRegexText(t *testing.T) {
 	for _, tc := range []struct {
-		encoding string
-		want     []db.RegexText
+		encoding  string
+		cockroach bool
+		want      []db.RegexText
 	}{
-		{"UTF8", []db.RegexText{{Text: "hello"}, {Text: "café"}, {Text: "你好"}}},
-		{"LATIN1", []db.RegexText{{Text: "hello"}, {Text: "café"}}},
-		{"WIN1252", []db.RegexText{{Text: "hello"}}},
+		{"UTF8", false, []db.RegexText{{Text: "hello"}, {Text: "café"}, {Text: "你好"}}},
+		{"", true, []db.RegexText{{Text: "hello"}, {Text: "café"}, {Text: "你好"}}},
+		{"LATIN1", false, []db.RegexText{{Text: "hello"}, {Text: "café"}}},
+		{"WIN1252", false, []db.RegexText{{Text: "hello"}}},
 	} {
 		t.Run(tc.encoding, func(t *testing.T) {
 			literals := []db.RegexText{{Text: "hello"}, {Text: "café"}, {Text: "你好"}}
-			assert.Equal(t, tc.want, pgEncodableRegexText(literals, tc.encoding))
+			store := &Store{serverEncoding: tc.encoding, cockroach: tc.cockroach}
+			assert.Equal(t, tc.want, store.pgEncodableRegexText(literals))
 		})
 	}
 }
