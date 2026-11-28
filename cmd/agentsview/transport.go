@@ -46,7 +46,6 @@ type transportIntent int
 const (
 	transportIntentRead transportIntent = iota
 	transportIntentArchiveWrite
-	transportIntentWritableDaemon
 	// Long-lived clients reconnect but never replace an existing daemon.
 	transportIntentLongLived
 )
@@ -236,9 +235,8 @@ func ensureTransportContext(
 	intent transportIntent,
 	waitTimeout time.Duration,
 ) (transport, error) {
-	needWritable := intent == transportIntentWritableDaemon
 	allowReplacement := intent != transportIntentLongLived
-	if intent == transportIntentLongLived || needWritable {
+	if intent == transportIntentLongLived {
 		intent = transportIntentArchiveWrite
 	}
 	if cfg == nil {
@@ -252,27 +250,12 @@ func ensureTransportContext(
 	}
 	// cfg.NoDaemonAutostart applies the AGENTSVIEW_NO_DAEMON rule to this
 	// invocation only, without touching the process environment.
-	invocationNoAutostart := daemonAutostartDisabled() || cfg.NoDaemonAutostart || cfg.RequireDaemon
-	var saved, savedLoaded bool
-	loadSaved := func() (err error) {
-		saved, err = config.LoadSavedNoDaemonAutostart(cfg.DataDir)
-		savedLoaded = true
-		if err != nil {
-			return fmt.Errorf("loading daemon configuration: %w", err)
-		}
-		return nil
-	}
+	autostartDisabled := daemonAutostartDisabled() || cfg.NoDaemonAutostart || cfg.RequireDaemon
 	if (intent == transportIntentRead || intent == transportIntentArchiveWrite) &&
 		waitTimeout <= 0 {
 		waitTimeout = backgroundAutoStartReadyTimeout
 	}
-	if allowReplacement && (intent == transportIntentRead || needWritable) && !invocationNoAutostart {
-		if err := loadSaved(); err != nil {
-			return transport{}, err
-		}
-	}
-	managedWait := saved
-	if intent == transportIntentArchiveWrite && !managedWait {
+	if intent == transportIntentArchiveWrite {
 		waited, err := waitForBackgroundLaunchBeforeArchiveWrite(
 			ctx, cfg.DataDir, waitTimeout,
 		)
@@ -283,21 +266,13 @@ func ensureTransportContext(
 			adoptBackgroundLaunchConfig(cfg)
 		}
 	}
-	var tr transport
-	var err error
-	if managedWait {
-		waitCtx, cancel := context.WithTimeout(ctx, min(waitTimeout, 2*time.Second))
-		defer cancel()
-		tr, err = waitForManagedDaemon(waitCtx, cfg, waitTimeout, needWritable)
-	} else {
-		tr, err = detectTransportContext(
-			ctx, cfg.DataDir, cfg.AuthToken, waitTimeout,
-		)
-	}
+	tr, err := detectTransportContext(
+		ctx, cfg.DataDir, cfg.AuthToken, waitTimeout,
+	)
 	if err != nil {
 		return transport{}, err
 	}
-	if !managedWait && intent == transportIntentRead && cfg.AuthToken == "" &&
+	if intent == transportIntentRead && cfg.AuthToken == "" &&
 		tr.Mode == transportDirect && tr.DirectReadOnly {
 		adoptBackgroundLaunchConfig(cfg)
 		if cfg.AuthToken != "" {
@@ -312,12 +287,6 @@ func ensureTransportContext(
 	if err := ctx.Err(); err != nil {
 		return transport{}, err
 	}
-	if !invocationNoAutostart && !savedLoaded && (tr.Mode != transportHTTP || (allowReplacement && shouldReplaceDaemonRuntime(tr.Runtime, version))) {
-		if err := loadSaved(); err != nil {
-			return transport{}, err
-		}
-	}
-	autostartDisabled := invocationNoAutostart || saved
 	if tr.Mode == transportHTTP {
 		if allowReplacement && (intent == transportIntentRead ||
 			intent == transportIntentArchiveWrite) &&
@@ -326,7 +295,7 @@ func ensureTransportContext(
 				if intent == transportIntentRead {
 					return transport{}, errors.New(
 						"daemon restart required: running daemon version differs from this client; " +
-							"restart the service managing agentsview, or run `agentsview daemon restart` if no service manager is in use; to replace it automatically, unset AGENTSVIEW_NO_DAEMON and remove no_daemon_autostart from config.toml",
+							"run `agentsview daemon restart` or unset AGENTSVIEW_NO_DAEMON to allow automatic replacement",
 					)
 				}
 				return tr, nil
@@ -370,10 +339,11 @@ func ensureTransportContext(
 	if intent == transportIntentRead {
 		if autostartDisabled {
 			return transport{}, cliUnavailableError(errors.New(
-				"daemon autostart is disabled by AGENTSVIEW_NO_DAEMON or no_daemon_autostart; "+
-					"direct SQLite reads are not supported for this command; restart the service managing agentsview, "+
-					"or run `agentsview daemon start` if no service manager is in use",
-			), "restart the service managing agentsview, or run `agentsview daemon start` if no service manager is in use, then retry; to start a daemon automatically, unset AGENTSVIEW_NO_DAEMON and remove no_daemon_autostart from config.toml")
+				"daemon autostart is disabled; direct SQLite reads are "+
+					"not supported for this command. Start a daemon with "+
+					"`agentsview daemon start` or unset "+
+					"AGENTSVIEW_NO_DAEMON",
+			), "run `agentsview daemon start`, then retry; unset AGENTSVIEW_NO_DAEMON only if this command should start a daemon automatically")
 		}
 		if tr.DirectReadOnly {
 			if tr.DirectReason != "" {
@@ -428,32 +398,6 @@ func ensureTransportContext(
 		return transport{}, err
 	}
 	return transportFromRuntime(rt), nil
-}
-
-func waitForManagedDaemon(ctx context.Context, cfg *config.Config, timeout time.Duration, needWritable bool) (transport, error) {
-	for ctx.Err() == nil {
-		if cfg.AuthToken == "" {
-			reloaded, err := config.LoadReadOnlyAt(cfg.DataDir)
-			if err == nil {
-				cfg.RequireAuth = reloaded.RequireAuth
-				cfg.AuthToken = reloaded.AuthToken
-			}
-		}
-		tr, err := detectTransportContext(ctx, cfg.DataDir, cfg.AuthToken, timeout)
-		if err != nil && !errors.Is(err, errServeStartupInProgress) && ctx.Err() == nil {
-			return transport{}, err
-		}
-		if tr.DirectIncompatible || (tr.Mode == transportHTTP && (!needWritable || !tr.ReadOnly)) {
-			return tr, nil
-		}
-		timer := time.NewTimer(startProbeTick())
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-		case <-timer.C:
-		}
-	}
-	return transport{}, nil
 }
 
 func waitForBackgroundLaunchBeforeArchiveWrite(
@@ -569,9 +513,6 @@ func guardDaemonAutoStartConfig(cfg config.Config) error {
 	effective, err := config.LoadReadOnlyAt(cfg.DataDir)
 	if err != nil {
 		return fmt.Errorf("loading daemon configuration: %w", err)
-	}
-	if effective.SavedNoDaemonAutostart {
-		return errors.New("daemon autostart is disabled by no_daemon_autostart in config.toml; restart the service managing agentsview, or run `agentsview daemon start` if no service manager is in use; to start a daemon automatically, remove the setting")
 	}
 	host := strings.TrimSpace(effective.Host)
 	if host == "" || effective.RequireAuth || isLoopbackHost(host) {

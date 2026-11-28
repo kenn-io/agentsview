@@ -1051,16 +1051,6 @@ func testExportFailureRecovery(t *testing.T, mode string, verify func(*testing.T
 }
 
 func TestExportDaemonStartupCases(t *testing.T) {
-	t.Run("saved policy without daemon", func(t *testing.T) {
-		dir := testDataDir(t)
-		t.Setenv("AGENTSVIEW_NO_DAEMON", "")
-		writeTestConfig(t, dir, "no_daemon_autostart = true\n")
-		forbidStartBackgroundServeForTransport(t, "managed service owns startup")
-		cfg := config.Config{DataDir: dir}
-		_, err := startExportDaemon(t.Context(), &cfg)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "if no service manager is in use")
-	})
 	t.Run("startup error", func(t *testing.T) {
 		dir := testDataDir(t)
 		failure := errors.New("launch failed")

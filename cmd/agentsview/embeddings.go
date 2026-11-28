@@ -171,9 +171,6 @@ func runEmbeddingsSwitch(
 		}
 		directBuildLock = nil
 	}
-	if cfg.SavedNoDaemonAutostart {
-		return errors.New("embedding server saved; no_daemon_autostart skipped the daemon restart. Restart the service managing agentsview, or run `agentsview daemon restart` if no service manager is in use, then run `agentsview index embeddings build`")
-	}
 	if err := restartEmbeddingsDaemon(ctx, out); err != nil {
 		return fmt.Errorf("embedding server saved, but daemon restart failed: %w; fix it, then rerun 'agentsview index embeddings switch' to start the rebuild", err)
 	}

@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-11-16
+last_edited: 2026-11-28
 title: MCP Server
 description: Connect assistant clients to your AgentsView session history with MCP
 ---
@@ -550,7 +550,8 @@ long-running MCP process from holding its own archive handle.
 Native conversation-memory packages can run `agentsview memory session-start`
 on startup, resume, and clear events. It makes sure the writable local daemon
 is available, queues a debounced background reconciliation, and returns within
-two seconds without waiting for the archive pass. Parallel starts coalesce in
+two seconds without waiting for the archive pass. With `--hook`, it skips the
+request when no server is running and still records the launcher link. Parallel starts coalesce in
 the daemon, while the file watcher keeps ingesting changed transcripts
 normally.
 
