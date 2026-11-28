@@ -2283,3 +2283,71 @@ func TestCursorSyncDefersMemberEventsUntilTeamPoll(t *testing.T) {
 		assert.Equal(t, "12", account)
 	})
 }
+
+func TestHostedUsageAutostartKeepsLaunchPolicy(t *testing.T) {
+	for _, noSync := range []bool{false, true} {
+		t.Run(fmt.Sprintf("no-sync-%t", noSync), func(t *testing.T) {
+			dir := newAgentDataDir(t)
+			var started bool
+			stubStartBackgroundServeForTransport(t, func(_ context.Context, cfg *config.Config, _ time.Duration, _ bool) (*DaemonRuntime, error) {
+				started = true
+				assert.Equal(t, noSync, cfg.NoSync)
+				return &DaemonRuntime{Host: "127.0.0.1", Port: 12345}, nil
+			})
+			cfg := config.Config{DataDir: dir, RawSync: config.RawSyncConfig{Hosted: true}}
+			backend, cleanup, err := resolveArchiveQueryBackendWithConfig(t.Context(), cfg, archiveQueryPolicy{AutoStart: true, NoSync: noSync})
+			require.NoError(t, err)
+			defer cleanup()
+			assert.True(t, started)
+			assert.True(t, backend.(daemonArchiveQueryBackend).noSync)
+		})
+	}
+}
+
+func TestHostedReadOnlyUsagePricing(t *testing.T) {
+	for _, stored := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stored-%t", stored), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "sessions.db")
+			w := dbtest.OpenTestDBAt(t, path)
+			at := "2026-07-03T12:00:00Z"
+			require.NoError(t, w.UpsertSession(t.Context(), db.Session{ID: "fixture", Project: "pricing", Machine: "local", Agent: "codex", StartedAt: &at}))
+			ordinal := 1
+			require.NoError(t, w.ReplaceSessionUsageEvents(t.Context(), "fixture", []db.UsageEvent{{MessageOrdinal: &ordinal, Source: "codex", Model: "fixture-alias", InputTokens: 1000000, OccurredAt: at, DedupKey: "fixture"}}))
+			if stored {
+				require.NoError(t, w.UpsertModelPricing([]db.ModelPricing{{ModelPattern: "gpt-5.5", InputPerMTok: money.MustParseDollars("42")}}))
+			}
+			require.NoError(t, w.Close())
+			cfg := config.Config{DBPath: path, DataDir: filepath.Dir(path), RawSync: config.RawSyncConfig{Hosted: true}, CustomModelPricing: map[string]config.CustomModelRate{"fixture-alias": {PriceAs: "gpt-5.5"}}}
+			d, lock, err := openServeDBWith(t.Context(), cfg, nil)
+			require.NoError(t, err)
+			require.Nil(t, lock)
+			filter := db.UsageFilter{From: "2026-07-03", To: "2026-07-03", Timezone: "UTC"}
+			direct, err := d.GetDailyUsage(t.Context(), filter)
+			require.NoError(t, err)
+			if stored {
+				assert.EqualValues(t, 42000000, direct.Totals.TotalCost.Microdollars)
+			} else {
+				assert.Positive(t, direct.Totals.TotalCost.Microdollars)
+			}
+			backend := localArchiveQueryBackend{cfg: cfg, database: d, skipFreshData: true}
+			got, err := backend.DailyUsage(t.Context(), dailyUsageQuery{NoDefaultRange: true, Filter: db.UsageFilter{From: "2026-07-03", To: "2026-07-03", Timezone: "UTC"}})
+			require.NoError(t, err)
+			if stored {
+				assert.EqualValues(t, 42000000, got.Totals.TotalCost.Microdollars)
+			} else {
+				assert.Positive(t, got.Totals.TotalCost.Microdollars)
+			}
+			require.NoError(t, d.Close())
+			inspect, err := sql.Open("sqlite3", path)
+			require.NoError(t, err)
+			defer inspect.Close()
+			var count int
+			require.NoError(t, inspect.QueryRowContext(t.Context(), "SELECT count(*) FROM model_pricing").Scan(&count))
+			if stored {
+				assert.Equal(t, 1, count)
+			} else {
+				assert.Zero(t, count)
+			}
+		})
+	}
+}

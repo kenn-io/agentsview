@@ -1052,7 +1052,7 @@ current results. Hosted local reads skip pricing refresh and use stored,
 custom, or fallback pricing as applicable.
 
 Raw capture does not cover every provider or S3 root. Check `agentsview source
-raw status` or `agentsview doctor` for enabled providers with coverage gaps.
+raw status` for enabled providers with coverage gaps.
 Those inputs stop deriving locally and need separate collection. Supported
 filesystem roots continue to be captured even when another root uses S3. The
 existing opt-in Codex Cloud fetch and live mirror acquisition continue unless

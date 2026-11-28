@@ -972,3 +972,25 @@ func restartTestPing(t *testing.T, client *http.Client, base string) (*http.Resp
 func TestServeHandoffPortArgsWithoutKnownPort(t *testing.T) {
 	assert.Empty(t, serveHandoffPortArgs(0, nil))
 }
+
+func TestHostedDaemonReadinessAndStop(t *testing.T) {
+	_, dataDir := isolateServeTestHome(t)
+	t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "true")
+	process, done := startRestartFixture(t, dataDir, "foreground", "--no-sync")
+	t.Cleanup(func() { _ = process.Kill() })
+	var runtime *DaemonRuntime
+	require.Eventually(t, func() bool {
+		runtime, _ = probeBackgroundServeReady(t.Context(), dataDir, "")
+		return runtime != nil
+	}, 30*time.Second, 100*time.Millisecond)
+	assert.False(t, runtime.ReadOnly)
+	assert.True(t, runtime.NoSync)
+	_, err := stopWritableDaemonsForUpdate(t.Context(), config.Config{DataDir: dataDir})
+	require.NoError(t, err)
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		require.FailNow(t, "hosted server did not stop")
+	}
+	assert.Nil(t, FindWritableDaemonRuntime(t.Context(), dataDir))
+}

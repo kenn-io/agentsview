@@ -64,7 +64,7 @@ func hostedCoverageWarning(cfg config.Config) string {
 	if len(providers) == 0 {
 		return ""
 	}
-	return "WARNING: hosted raw capture cannot cover all configured sources for " + strings.Join(providers, ", ") + ". These inputs stop deriving locally and need separate collection. Check agentsview source raw status or agentsview doctor for coverage."
+	return "WARNING: hosted raw capture cannot cover all configured sources for " + strings.Join(providers, ", ") + ". These inputs stop deriving locally and need separate collection. Check agentsview source raw status for coverage."
 }
 
 func openServeDBWith(ctx context.Context, cfg config.Config, openArchive func(context.Context, config.Config) (*db.DB, error)) (*db.DB, *writeOwnerLock, error) {

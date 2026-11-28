@@ -186,9 +186,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	if err != nil {
 		fatal("reading archive mode: %v", err)
 	}
-	cloudCfg := cfg
-	cloudCfg.NoSync = cfg.NoSync || archiveOnly
-	if archiveOnly || cfg.HostedRawMode() {
+	if archiveOnly {
 		cfg.NoSync = true
 	}
 	start := time.Now()
@@ -226,6 +224,10 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		return nil
 	}
 	defer releaseForegroundServeLaunch()
+	cloudCfg := cfg
+	if cfg.HostedRawMode() {
+		cfg.NoSync = true
+	}
 	rotateLogFile(filepath.Join(cfg.DataDir, "debug.log"), maxLogSize)
 
 	// Acquire the daemon start lock immediately after config setup,
@@ -864,9 +866,10 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	// write fails, keep the start lock as a fallback "server
 	// is active" marker so token-use doesn't start a competing
 	// on-demand sync against our live DB.
+	// The read-only runtime bit identifies a PG replica, not a locally managed hosted server.
 	if _, sfErr := writeDaemonRuntimeWithAuthAndNoSync(
 		&daemonLifetime{Persistent: rt.Cfg.PersistentDaemon, IdleTimeout: effectiveDaemonIdleTimeout(rt.Cfg)},
-		rt.Cfg.DataDir, rt.Cfg.Host, rt.Cfg.Port, version, rt.PublicURL, database.ReadOnly(),
+		rt.Cfg.DataDir, rt.Cfg.Host, rt.Cfg.Port, version, rt.PublicURL, false,
 		rt.Cfg.RequireAuth, cloudCfg.NoSync, restartExplicitPort,
 		rt.Caddy.Pid(),
 	); sfErr != nil {
@@ -2005,6 +2008,9 @@ func openReadOnlyDB(ctx context.Context, cfg config.Config) (*db.DB, error) {
 			errors.New("opening read-only database: archive data needs resync"))
 	}
 	applyCustomPricing(database, cfg)
+	if cfg.HostedRawMode() {
+		applyEmptyCatalogPricing(database, cfg.CustomModelPricing)
+	}
 	if err := applyCursorSecret(database, cfg); err != nil {
 		database.Close()
 		return nil, err

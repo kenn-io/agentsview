@@ -212,9 +212,13 @@ func TestHostedCloudJobsAcquireMirrorsAndRespectNoSync(t *testing.T) {
 			done := make(chan error, 1)
 			go func() { done <- runServe(ctx, cfg, serveOptions{}, 0) }()
 			t.Cleanup(func() { cancel(); require.NoError(t, <-done) })
+			require.Eventually(t, func() bool {
+				rt := FindWritableDaemonRuntime(t.Context(), dir)
+				return rt != nil && rt.NoSync == noSync
+			}, 10*time.Second, 100*time.Millisecond)
 			if noSync {
 				require.Eventually(t, func() bool {
-					rt := FindDaemonRuntime(t.Context(), dir)
+					rt := FindWritableDaemonRuntime(t.Context(), dir)
 					if rt == nil {
 						return false
 					}
