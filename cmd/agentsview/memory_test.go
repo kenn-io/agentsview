@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -95,6 +96,7 @@ func TestMemorySessionStartHookReportsFailureWithoutBlocking(t *testing.T) {
 		return errors.New("remote unavailable")
 	}
 	stubLaunchProcesses(t)
+	stubLocalServerRunning(t, true)
 
 	cmd := newRootCommand()
 	var stderr bytes.Buffer
@@ -104,28 +106,53 @@ func TestMemorySessionStartHookReportsFailureWithoutBlocking(t *testing.T) {
 	assert.Contains(t, stderr.String(), "remote unavailable")
 }
 
-func TestMemoryManagedDaemonRequiresWritable(t *testing.T) {
+func stubLocalServerRunning(t *testing.T, running bool) {
+	t.Helper()
+	original := memoryLocalServerRunning
+	t.Cleanup(func() { memoryLocalServerRunning = original })
+	memoryLocalServerRunning = func(context.Context) (bool, error) { return running, nil }
+}
+
+func TestMemorySessionStartHookSkipsWithoutLocalServer(t *testing.T) {
+	t.Setenv("AGENTSVIEW_DATA_DIR", t.TempDir())
+	t.Setenv("AGENTSVIEW_NO_DAEMON", "")
+	forbidStartBackgroundServeForTransport(t, "hook must not start a server")
+	original := runMemorySessionStart
+	t.Cleanup(func() { runMemorySessionStart = original })
+	runMemorySessionStart = func(context.Context, memorySessionStartRequest) error {
+		require.Fail(t, "hook without a local server must not request a refresh")
+		return nil
+	}
+	database := stubLaunchArchive(t)
+	stubLaunchProcesses(t, fakeProcess{name: "sh"},
+		fakeProcess{name: "claude", env: []string{"CLAUDE_CODE_SESSION_ID=" + claudeLauncherID}},
+		fakeProcess{name: "claude"})
+
+	cmd := newRootCommand()
+	var stderr bytes.Buffer
+	cmd.SetIn(strings.NewReader(sessionStartPayload("startup")))
+	cmd.SetErr(&stderr)
+	cmd.SetArgs([]string{"memory", "session-start", "--hook"})
+	require.NoError(t, cmd.Execute())
+	assert.Empty(t, stderr.String())
+	_, err := database.GetSessionExternalParent(t.Context(), childSessionID)
+	require.ErrorIs(t, err, sql.ErrNoRows)
+}
+
+func TestLocalServerRunningFindsLiveServer(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
-	t.Setenv("AGENTSVIEW_NO_DAEMON", "")
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("no_daemon_autostart = true\n"), 0o600))
-	forbidStartBackgroundServeForTransport(t, "managed service owns startup")
-	setStartProbeTickForTest(t, 10*time.Millisecond)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	var probes atomic.Int32
-	ping := daemon.NewPingHandler(daemon.PingHandlerOptions{Service: daemonService, Version: version})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if probes.Add(1) == 2 {
-			cancel()
-		}
-		ping.ServeHTTP(w, r)
-	}))
+	running, err := localServerRunning(t.Context())
+	require.NoError(t, err)
+	assert.False(t, running)
+
+	server := httptest.NewServer(daemon.NewPingHandler(daemon.PingHandlerOptions{Service: daemonService, Version: version}))
 	t.Cleanup(server.Close)
 	host, port := splitTestServerURL(t, server.URL)
-	writeDaemonRuntimeForTest(t, dir, host, port, version, true)
-	err := requestLocalMemoryRefresh(ctx)
-	require.ErrorIs(t, err, context.Canceled)
+	writeDaemonRuntimeForTest(t, dir, host, port, version, false)
+	running, err = localServerRunning(t.Context())
+	require.NoError(t, err)
+	assert.True(t, running)
 }
 
 func TestMemoryPluginConflictDiagnosticPreservesStandaloneSkill(t *testing.T) {
@@ -217,6 +244,7 @@ func TestMemorySessionStartDisableSwitchSkipsRequest(t *testing.T) {
 
 	database := stubLaunchArchive(t)
 	stubLaunchProcesses(t, fakeProcess{name: "sh"}, fakeProcess{name: "claude", env: []string{"CLAUDE_CODE_SESSION_ID=" + claudeLauncherID}}, fakeProcess{name: "claude"})
+	stubLocalServerRunning(t, true)
 	cmd := newRootCommand()
 	cmd.SetIn(strings.NewReader(sessionStartPayload("startup")))
 	cmd.SetArgs([]string{"memory", "session-start", "--hook"})

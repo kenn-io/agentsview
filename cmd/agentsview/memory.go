@@ -53,6 +53,7 @@ var (
 	probeMemoryHostedReaderHTTP       = probeHostedReaderHTTP
 	probeMemoryHostedReaderPostgreSQL = probeHostedReaderPostgreSQL
 	notifyMemoryReplicaWatch          = notifyReplicaWatchLifecycle
+	memoryLocalServerRunning          = localServerRunning
 )
 
 func newMemoryCommand() *cobra.Command {
@@ -142,8 +143,25 @@ func runMemorySessionStartCommand(
 	if err := req.validate(strings.TrimSpace(serverTokenFile) != ""); err != nil {
 		return err
 	}
-	// A hosted reader has no archive of its own to record the launcher in.
+	ctx, cancel := context.WithTimeout(
+		cmd.Context(), memorySessionStartTimeout,
+	)
+	defer cancel()
+	// A hook only asks a running local server to act, so it never starts one.
+	// A server syncs when it starts, so skipping the refresh loses nothing.
+	localServer := true
 	if hook && req.Mode != memoryModeHostedReader {
+		running, err := memoryLocalServerRunning(ctx)
+		if err != nil {
+			return err
+		}
+		localServer = running
+		if !running && req.Mode == memoryModeLocal {
+			return nil
+		}
+	}
+	// A hosted reader has no archive of its own to record the launcher in.
+	if hook && req.Mode != memoryModeHostedReader && localServer {
 		defer func() {
 			captureCtx, captureCancel := context.WithTimeout(cmd.Context(), 6*time.Second)
 			defer captureCancel()
@@ -165,11 +183,21 @@ func runMemorySessionStartCommand(
 		}
 		req.ServerToken = token
 	}
-	ctx, cancel := context.WithTimeout(
-		cmd.Context(), memorySessionStartTimeout,
-	)
-	defer cancel()
 	return runMemorySessionStart(ctx, req)
+}
+
+// localServerRunning reports whether a local server owns the archive,
+// waiting within ctx for one that is starting up.
+func localServerRunning(ctx context.Context) (bool, error) {
+	cfg, err := config.LoadMinimalFor(config.ScopeLocal)
+	if err != nil {
+		return false, fmt.Errorf("memory session-start: loading config: %w", err)
+	}
+	tr, err := detectClientTransportContext(ctx, &cfg, memorySessionStartTimeout)
+	if err != nil {
+		return false, fmt.Errorf("memory session-start: local daemon: %w", err)
+	}
+	return tr.Mode == transportHTTP || tr.DirectReadOnly, nil
 }
 
 func applyMemorySessionEnv(cmd *cobra.Command) error {
@@ -397,7 +425,7 @@ func requestLocalMemoryRefresh(ctx context.Context) error {
 		return fmt.Errorf("memory session-start: loading config: %w", err)
 	}
 	tr, err := ensureTransportContext(
-		ctx, &cfg, transportIntentWritableDaemon, memorySessionStartTimeout,
+		ctx, &cfg, transportIntentArchiveWrite, memorySessionStartTimeout,
 	)
 	if err != nil {
 		return fmt.Errorf("memory session-start: local daemon: %w", err)

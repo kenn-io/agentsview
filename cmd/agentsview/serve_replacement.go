@@ -44,7 +44,7 @@ func prepareForegroundServeDaemon(ctx context.Context,
 	if cfg == nil {
 		return false, noRelease, errors.New("nil config")
 	}
-	decision := decideServeDaemonReplacement(ctx, *cfg, opts)
+	decision := decideServeDaemonReplacement(*cfg, opts)
 	switch decision.Action {
 	case serveReplacementNone:
 		if release, ok := foregroundServeLaunchLocks.Load(backgroundLaunchLockPath(cfg.DataDir)); ok {
@@ -77,7 +77,7 @@ func prepareForegroundServeDaemon(ctx context.Context,
 			return false, noRelease, err
 		}
 
-		ownsStartLock, acquiredStartLock := markDaemonStarting(ctx, cfg.DataDir)
+		ownsStartLock, acquiredStartLock := markDaemonStarting(cfg.DataDir)
 		if !ownsStartLock {
 			releaseReplacementLock()
 			return false, noRelease, errors.New("agentsview serve startup is already in progress; " +
@@ -171,19 +171,19 @@ func checkForegroundReplacementDataVersion(ctx context.Context,
 }
 
 func decideServeDaemonReplacement(
-	ctx context.Context, cfg config.Config, opts serveReplacementOptions,
+	cfg config.Config, opts serveReplacementOptions,
 ) serveReplacementDecision {
-	if rt := FindDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken); rt != nil &&
+	if rt := FindDaemonRuntime(cfg.DataDir, cfg.AuthToken); rt != nil &&
 		!rt.ReadOnly {
 		return decideCompatibleServeDaemonReplacement(rt, opts)
 	}
 
-	rt, compatErr := findIncompatibleWritableDaemonRuntime(ctx,
+	rt, compatErr := findIncompatibleWritableDaemonRuntime(
 		cfg.DataDir, cfg.AuthToken,
 	)
 	if rt == nil {
 		if opts.Replace {
-			if rt := findConfirmedUnreachableWritableDaemonRuntime(ctx, cfg); rt != nil {
+			if rt := findConfirmedUnreachableWritableDaemonRuntime(cfg); rt != nil {
 				return serveReplacementDecision{
 					Action:  serveReplacementExplicit,
 					Runtime: rt,
@@ -197,9 +197,9 @@ func decideServeDaemonReplacement(
 }
 
 func findConfirmedUnreachableWritableDaemonRuntime(
-	ctx context.Context, cfg config.Config,
+	cfg config.Config,
 ) *DaemonRuntime {
-	for _, rec := range liveDaemonRecords(ctx, cfg.DataDir) {
+	for _, rec := range liveDaemonRecords(cfg.DataDir) {
 		rt := daemonRuntimeFromRecord(rec)
 		if rt.ReadOnly {
 			continue

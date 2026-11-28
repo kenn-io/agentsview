@@ -23,6 +23,10 @@ The latest release is
 
 **Bug fixes**
 
+- The agent session-start hook no longer starts a server when none is running.
+  It used to start one that could lock out a managed AgentsView service while
+  it restarted. A server syncs when it starts, so nothing is missed.
+
 - Muse Personal scheduled jobs and upkeep runs now count as automated, so they
   no longer crowd session lists and counts by default. Turn on **Include
   automated** to see them. Delegated runs and subagent runs count as Subagents,
@@ -35,9 +39,6 @@ The latest release is
   Hosted operators run a parser rollout with a fresh run ID and repeat it until
   the output contains `complete=true`; see [Reparse and
   rollback](/docs/hosted-raw-sync/#reparse-and-rollback).
-
-- Set `no_daemon_autostart = true` in `config.toml` to keep commands and agent
-  hooks from starting a competing server during a managed service restart.
 
 - Reporting schema 7 lets integrations count shared Cursor billing events once
   across overlapping archives while retaining events unique to each archive.
