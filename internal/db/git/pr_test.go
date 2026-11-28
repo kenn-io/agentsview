@@ -182,14 +182,14 @@ esac
 	for _, tt := range []struct {
 		at   string
 		want bool
-	}{{"2026-01-15T00:00:00Z", true}, {"2026-02-15T00:00:00Z", false}, {"2026-03-15T00:00:00Z", true}} {
+	}{{"2025-12-31T23:59:59Z", false}, {"2026-01-15T00:00:00Z", true}, {"2026-02-15T00:00:00Z", false}, {"2026-03-15T00:00:00Z", true}} {
 		at, err := time.Parse(time.RFC3339, tt.at)
 		require.NoError(t, err)
 		assert.Equal(t, tt.want, got[0].OpenAt(at))
 	}
 }
 
-func TestHeadBranchPRs404Retries(t *testing.T) {
+func TestHeadBranchPRsPropagatesAPIErrors(t *testing.T) {
 	for _, stage := range []string{"repo", "pulls", "events"} {
 		t.Run(stage, func(t *testing.T) {
 			dir := writeGhStub(t, `#!/bin/sh

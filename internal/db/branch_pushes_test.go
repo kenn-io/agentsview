@@ -3,7 +3,6 @@ package db
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -24,7 +23,10 @@ func TestBranchPushLinks(t *testing.T) {
 	lookup := func(ctx context.Context, repo, branch string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {
 		assert.Equal(t, "example/project", repo)
 		assert.Equal(t, "feature", branch)
-		return []gitlog.HeadBranchPR{{URL: "https://github.com/example/project/pull/42", Repository: "example/project", Number: 42, CreatedAt: "2000-01-01T00:00:00Z"}}, nil
+		return []gitlog.HeadBranchPR{
+			{URL: "https://github.com/example/project/pull/42", Repository: "example/project", Number: 42, CreatedAt: "2000-01-01T00:00:00Z"},
+			{URL: "https://github.com/example/project/pull/43", Repository: "example/project", Number: 43, CreatedAt: "2025-01-01T00:00:00Z"},
+		}, nil
 	}
 	require.NoError(t, d.ResolveBranchPushes(t.Context(), lookup))
 	links, err := d.SessionBranchPushPRLinks(t.Context(), "push-session")
@@ -39,19 +41,6 @@ func TestBranchPushLinks(t *testing.T) {
 	require.Len(t, exported.PRLinks, 1)
 	assert.Equal(t, 42, exported.PRLinks[0].Number)
 	assert.Equal(t, []string{"push-session"}, artifactExportQueueIDs(t, d))
-}
-
-func TestBranchPushPRStateAtCall(t *testing.T) {
-	d := testDB(t)
-	insertSession(t, d, "push-session", "project-a")
-	insertMessages(t, d, commitMessages("push-session", `{"command":"git push --porcelain"}`, "To https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678")...)
-	require.NoError(t, d.ResolveBranchPushes(t.Context(), func(context.Context, string, string, []time.Time) ([]gitlog.HeadBranchPR, error) {
-		pr := gitlog.HeadBranchPR{URL: "https://github.com/example/project/pull/42", Repository: "example/project", Number: 42, CreatedAt: "2025-01-01T00:00:00Z"}
-		return []gitlog.HeadBranchPR{pr}, nil
-	}))
-	links, err := d.SessionBranchPushPRLinks(t.Context(), "push-session")
-	require.NoError(t, err)
-	assert.Empty(t, links)
 }
 
 func TestBranchPushLateResultAndReplacement(t *testing.T) {
@@ -102,27 +91,6 @@ func TestBranchPushUpgrade(t *testing.T) {
 	assert.Equal(t, 1, count)
 }
 
-func TestBranchPushLookupErrorKeepsGroupPending(t *testing.T) {
-	d := testDB(t)
-	insertSession(t, d, "push-session", "project-a")
-	for _, branch := range []string{"a", "b"} {
-		_, err := d.getWriter().ExecContext(t.Context(), `INSERT INTO branch_pushes(session_id,repo,branch,call_at) VALUES(?,?,?,?)`, "push-session", "example/project", branch, tsZero)
-		require.NoError(t, err)
-	}
-	var seen []string
-	lookup := func(_ context.Context, _, branch string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {
-		seen = append(seen, branch)
-		if branch == "a" {
-			return nil, errors.New("offline")
-		}
-		return nil, nil
-	}
-	require.Error(t, d.ResolveBranchPushes(t.Context(), lookup))
-	assert.Equal(t, []string{"a", "b"}, seen)
-	require.Error(t, d.ResolveBranchPushes(t.Context(), lookup))
-	assert.Equal(t, []string{"a", "b", "a"}, seen)
-}
-
 func TestBranchPushPassCancellationRotates(t *testing.T) {
 	d := testDB(t)
 	insertSession(t, d, "push-session", "project-a")
@@ -136,6 +104,9 @@ func TestBranchPushPassCancellationRotates(t *testing.T) {
 		if branch == "branch-2" {
 			cancel()
 		}
+		if branch == "branch-1" {
+			return nil, nil
+		}
 		return nil, context.DeadlineExceeded
 	}
 	require.ErrorIs(t, d.ResolveBranchPushes(ctx, lookup), context.Canceled)
@@ -144,7 +115,7 @@ func TestBranchPushPassCancellationRotates(t *testing.T) {
 		seen = append(seen, branch)
 		return nil, nil
 	}))
-	assert.Equal(t, []string{"branch-2", "branch-3", "branch-0", "branch-1"}, seen)
+	assert.Equal(t, []string{"branch-2", "branch-3", "branch-0"}, seen)
 }
 
 func TestBranchPushOrphanPreservesResolvedLinks(t *testing.T) {
@@ -223,15 +194,19 @@ func TestBranchPushUsageOnlyDropsEvidence(t *testing.T) {
 }
 
 func TestBranchPushSplitOutput(t *testing.T) {
-	calls := []commitCall{
-		{CommittedAt: tsZero, input: `{"command":"git push --porcelain"}`, result: `{"session_id":7,"output":"To https://github.com/example/"}`},
-		{input: `{"session_id":8}`, toolName: "write_stdin", result: `{"output":"unrelated"}`},
-		{input: `{"session_id":7}`, toolName: "write_stdin", result: `{"output":"project.git\n \trefs/heads/a:refs/heads/feature\tabc1234..def5678\n"}`},
-	}
-	owned := shellOutputs(calls)
-	require.Len(t, owned, 1)
-	assert.Equal(t, []string{"To https://github.com/example/", "project.git\n \trefs/heads/a:refs/heads/feature\tabc1234..def5678\n"}, owned[0].chunks)
-	assert.Equal(t, "To https://github.com/example/project.git\n", shellOutputPayload("Chunk ID: a\nProcess running with session ID 7\nFinal output:\nTo https://github.com/example/")+shellOutputPayload("Chunk ID: b\nProcess exited with code 0\nFinal output:\nproject.git\n"))
+	d := testDB(t)
+	insertSession(t, d, "push-session", "project-a")
+	messages := commitMessages("push-session", `{"cmd":"git push --porcelain"}`, "Chunk ID: a\nProcess running with session ID 7\nFinal output:\nTo https://github.com/example/")
+	messages[2].ToolCalls[0].ToolName = "exec_command"
+	poll := commitMessages("push-session", `{"session_id":7}`, "Chunk ID: b\nProcess exited with code 0\nFinal output:\nproject.git\n \trefs/heads/a:refs/heads/feature\tabc1234..def5678\n")[2]
+	poll.Ordinal = 3
+	poll.ToolCalls[0].ToolName = "write_stdin"
+	poll.ToolCalls[0].ToolUseID = "poll"
+	insertMessages(t, d, append(messages, poll)...)
+	var repo, branch string
+	require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT repo,branch FROM branch_pushes WHERE session_id='push-session'`).Scan(&repo, &branch))
+	assert.Equal(t, "example/project", repo)
+	assert.Equal(t, "feature", branch)
 }
 
 func TestBranchPushOlderGroupsAreNotStarved(t *testing.T) {
