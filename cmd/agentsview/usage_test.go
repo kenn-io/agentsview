@@ -2313,11 +2313,14 @@ func TestHostedReadOnlyUsagePricing(t *testing.T) {
 			require.NoError(t, w.UpsertSession(t.Context(), db.Session{ID: "fixture", Project: "pricing", Machine: "local", Agent: "codex", StartedAt: &at}))
 			ordinal := 1
 			require.NoError(t, w.ReplaceSessionUsageEvents(t.Context(), "fixture", []db.UsageEvent{{MessageOrdinal: &ordinal, Source: "codex", Model: "fixture-alias", InputTokens: 1000000, OccurredAt: at, DedupKey: "fixture"}}))
+			target := "ai21.j2-mid-v1"
 			if stored {
-				require.NoError(t, w.UpsertModelPricing([]db.ModelPricing{{ModelPattern: "gpt-5.5", InputPerMTok: money.MustParseDollars("42")}}))
+				// This bundled model has no competing GenAI rate.
+				target = "openrouter/owl-alpha"
+				require.NoError(t, w.UpsertModelPricing([]db.ModelPricing{{ModelPattern: target, InputPerMTok: money.MustParseDollars("42")}}))
 			}
 			require.NoError(t, w.Close())
-			cfg := config.Config{DBPath: path, DataDir: filepath.Dir(path), RawSync: config.RawSyncConfig{Hosted: true}, CustomModelPricing: map[string]config.CustomModelRate{"fixture-alias": {PriceAs: "gpt-5.5"}}}
+			cfg := config.Config{DBPath: path, DataDir: filepath.Dir(path), RawSync: config.RawSyncConfig{Hosted: true}, CustomModelPricing: map[string]config.CustomModelRate{"fixture-alias": {PriceAs: target}}}
 			d, lock, err := openServeDBWith(t.Context(), cfg, nil)
 			require.NoError(t, err)
 			require.Nil(t, lock)
