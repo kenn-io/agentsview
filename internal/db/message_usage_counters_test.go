@@ -128,8 +128,9 @@ func TestDaemonOpenDefersUsageCounterFill(t *testing.T) {
 	assert.True(t, pending)
 	var version int
 	require.NoError(t, d.Reader().QueryRow(t.Context(), `PRAGMA user_version`).Scan(&version))
-	assert.Equal(t, CurrentDataVersion()|usageCounterFillVersionFlag, version)
-	assert.Greater(t, version, CurrentDataVersion())
+	assert.Equal(t, CurrentDataVersion()+usageCounterFillVersionBase, version)
+	// Older readers subtract the archive-only offset before comparing versions.
+	assert.Greater(t, version-archiveOnlyVersionBase, CurrentDataVersion())
 	decoded, archiveOnly := DecodeUserVersion(version)
 	assert.Equal(t, CurrentDataVersion(), decoded)
 	assert.False(t, archiveOnly)
@@ -138,9 +139,8 @@ func TestDaemonOpenDefersUsageCounterFill(t *testing.T) {
 	assert.True(t, archiveOnly)
 	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error { return writeUserVersion(t.Context(), tx, 168) }))
 	require.NoError(t, d.Reader().QueryRow(t.Context(), `PRAGMA user_version`).Scan(&version))
-	assert.Equal(t, 168|usageCounterFillVersionFlag, version)
+	assert.Equal(t, 168+usageCounterFillVersionBase, version)
 	assert.Equal(t, []storedUsageCounters{{0, 0}, {0, 0}}, readStoredUsageCounters(t, d, "s"))
-	assert.Equal(t, wantRanked, querySnapshotRankedRows(t, d, UsageFilter{}))
 	got, err := d.getDailyUsageUncached(t.Context(), UsageFilter{})
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
@@ -150,12 +150,6 @@ func TestDaemonOpenDefersUsageCounterFill(t *testing.T) {
 	got, err = reader.getDailyUsageUncached(t.Context(), UsageFilter{})
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
-
-	var output, searches int64
-	query := `SELECT ` + messageUsageCounterSQL("usage_output_tokens") + `, ` + messageUsageCounterSQL("usage_web_search_requests") + ` FROM messages m WHERE ordinal=0`
-	require.NoError(t, d.Reader().QueryRow(t.Context(), query).Scan(&output, &searches))
-	assert.EqualValues(t, 7, output)
-	assert.EqualValues(t, 2, searches)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -220,27 +214,13 @@ func TestMessageUsageCounterFillResumesByCursor(t *testing.T) {
 	pending, err := usageCounterFillPending(d.getReader().QueryRowContext(t.Context(), usageCounterFillPendingSQL))
 	require.NoError(t, err)
 	assert.True(t, pending)
-	ranked := querySnapshotRankedRows(t, d, UsageFilter{})
-	require.Len(t, ranked, 1)
-	assert.Equal(t, `{"output_tokens":10}`, ranked[0][2])
 	w = d.getWriter()
-	// Settled and new rows use their stored values; the pending row parses JSON.
+	// Rows already filled and new writes retain their values.
 	_, err = w.Exec(t.Context(), `UPDATE messages SET usage_output_tokens=9 WHERE id=1;
  DELETE FROM messages WHERE id=5002;
  INSERT INTO messages(id, session_id, ordinal, role, content, token_usage, usage_output_tokens) VALUES(5002, 's', 5002, 'assistant', '', '{"output_tokens":6}', 6);
  INSERT INTO messages(id, session_id, ordinal, role, content, token_usage, usage_output_tokens) VALUES(5003, 's', 5003, 'assistant', '', '{"output_tokens":4}', 4);`)
 	require.NoError(t, err)
-	rows, err := d.Reader().Query(t.Context(), `SELECT `+messageUsageCounterSQL("usage_output_tokens")+` FROM messages m WHERE id IN (1, 5001, 5002, 5003) ORDER BY id`)
-	require.NoError(t, err)
-	var values []int
-	for rows.Next() {
-		var value int
-		require.NoError(t, rows.Scan(&value))
-		values = append(values, value)
-	}
-	require.NoError(t, rows.Err())
-	require.NoError(t, rows.Close())
-	assert.Equal(t, []int{9, 10, 6, 4}, values)
 	require.NoError(t, d.Close())
 	var progress []string
 	d, err = OpenWithProgress(t.Context(), path, config.ArchiveContentFull, func(p OpenProgress) {
@@ -251,9 +231,9 @@ func TestMessageUsageCounterFillResumesByCursor(t *testing.T) {
 	pending, err = usageCounterFillPending(d.getReader().QueryRowContext(t.Context(), usageCounterFillPendingSQL))
 	require.NoError(t, err)
 	assert.False(t, pending)
-	rows, err = d.Reader().Query(t.Context(), `SELECT usage_output_tokens FROM messages WHERE id IN (1, 5001, 5002, 5003) ORDER BY id`)
+	rows, err := d.Reader().Query(t.Context(), `SELECT usage_output_tokens FROM messages WHERE id IN (1, 5001, 5002, 5003) ORDER BY id`)
 	require.NoError(t, err)
-	values = nil
+	var values []int
 	for rows.Next() {
 		var value int
 		require.NoError(t, rows.Scan(&value))
@@ -305,7 +285,7 @@ func TestUsageCounterFillAfterArchiveSwap(t *testing.T) {
 			if pending {
 				_, err = next.getWriter().Exec(t.Context(), `UPDATE messages SET usage_output_tokens=0; INSERT INTO stats(key, value) VALUES('usage_counter_fill_cursor', 0)`)
 				require.NoError(t, err)
-				require.NoError(t, next.Update(t.Context(), func(tx *sql.Tx) error { return setUsageCounterFillFlag(t.Context(), tx, true) }))
+				require.NoError(t, next.Update(t.Context(), func(tx *sql.Tx) error { return setUsageCounterFillVersion(t.Context(), tx, true) }))
 			}
 			require.NoError(t, next.Close())
 			require.NoError(t, d.CloseConnections(t.Context()))
@@ -318,7 +298,7 @@ func TestUsageCounterFillAfterArchiveSwap(t *testing.T) {
 			assert.Equal(t, []storedUsageCounters{{7, 0}}, readStoredUsageCounters(t, d, "replacement"))
 			var version int
 			require.NoError(t, d.Reader().QueryRow(t.Context(), `PRAGMA user_version`).Scan(&version))
-			assert.Zero(t, version&usageCounterFillVersionFlag)
+			assert.False(t, isUsageCounterFillVersion(version))
 		})
 	}
 }
@@ -331,7 +311,7 @@ func TestUsageCounterCompactionBarrier(t *testing.T) {
 	insertMessages(t, d, m)
 	_, err := d.getWriter().Exec(t.Context(), `UPDATE messages SET usage_output_tokens=0; INSERT INTO stats(key, value) VALUES('usage_counter_fill_cursor', 0)`)
 	require.NoError(t, err)
-	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error { return setUsageCounterFillFlag(t.Context(), tx, true) }))
+	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error { return setUsageCounterFillVersion(t.Context(), tx, true) }))
 	var fillErr error
 	compactTestHookDuringBuild = func() { _, fillErr = fillMessageUsageCounterBatch(t.Context(), d.getWriter()) }
 	defer func() { compactTestHookDuringBuild = nil }()
@@ -393,4 +373,19 @@ func TestUsageCounterReadsMatchWhilePending(t *testing.T) {
 	assert.Equal(t, report, report2)
 	assert.Equal(t, day, day2)
 	assert.Zero(t, calls)
+}
+
+func TestUsageCounterFillRejectsFutureVersionCollision(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "archive.db")
+	d, err := Open(t.Context(), path)
+	require.NoError(t, err)
+	future := CurrentDataVersion() | (1 << 19)
+	_, err = d.getWriter().Exec(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", future))
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+	reopened, err := Open(t.Context(), path)
+	if reopened != nil {
+		t.Cleanup(func() { _ = reopened.Close() })
+	}
+	require.True(t, IsDataVersionTooNew(err), "future version %d must be rejected: %v", future, err)
 }

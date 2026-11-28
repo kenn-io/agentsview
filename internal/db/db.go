@@ -2568,16 +2568,26 @@ func readUserVersion(ctx context.Context, conn interface {
 	return version, archiveOnly, nil
 }
 
-const usageCounterFillVersionFlag = 1 << 19
+// Reserve two small ranges outside normal parser versions for pending fills.
+const usageCounterFillVersionBase = 1 << 30
+
+func isUsageCounterFillVersion(version int) bool {
+	version -= usageCounterFillVersionBase
+	return (version >= 0 && version <= dataVersion) ||
+		(version >= archiveOnlyVersionBase && version <= archiveOnlyVersionBase+dataVersion)
+}
 
 // DecodeUserVersion returns the parser version and permanent archive-only mode.
 func DecodeUserVersion(version int) (int, bool) {
+	if isUsageCounterFillVersion(version) {
+		version -= usageCounterFillVersionBase
+	}
 	archiveOnly := false
 	if version >= archiveOnlyVersionBase {
 		version -= archiveOnlyVersionBase
 		archiveOnly = true
 	}
-	return version &^ usageCounterFillVersionFlag, archiveOnly
+	return version, archiveOnly
 }
 
 func writeUserVersion(ctx context.Context, tx *sql.Tx, version int) error {
@@ -2585,7 +2595,9 @@ func writeUserVersion(ctx context.Context, tx *sql.Tx, version int) error {
 	if err := tx.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&current); err != nil {
 		return err
 	}
-	version |= current & usageCounterFillVersionFlag
+	if isUsageCounterFillVersion(current) {
+		version += usageCounterFillVersionBase
+	}
 	var metadataExists bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'archive_metadata')`).Scan(&metadataExists); err != nil {
 		return err

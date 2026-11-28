@@ -1354,15 +1354,14 @@ restore the usage generation insert trigger; see
 Usage SQL reads each message's output tokens and billed web searches from
 `messages.usage_output_tokens` and `messages.usage_web_search_requests`. Every
 message write fills them with `usagefacts.ParseTokenUsage`, the parser the Go
-usage code reads with. Do not extract them from `token_usage` in read SQL,
-except when ranking duplicate Claude requests during a pending fill.
+usage code reads with. Do not extract them from `token_usage` in read SQL.
 Copies made in SQL, such as the orphan copy during resync, fill them with the
 `agentsview_usage_output_tokens` and `agentsview_usage_web_search_requests` SQL
 functions, which compute the same values.
 
 An archive written before these columns existed gains them on its next writable
 open. A daemon fills existing rows after listening, using a cursor in `stats`.
-A temporary `1 << 19` flag in `user_version` makes older builds reject the
+A temporary reserved range in `user_version` makes older builds reject the
 archive until the fill ends. Non-daemon opens finish the fill before returning.
 PostgreSQL stores the same counters at push.
 

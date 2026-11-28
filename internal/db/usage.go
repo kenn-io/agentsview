@@ -373,11 +373,6 @@ const usageEventSourceEligibility = `
 
 const usageSessionEligibility = `s.deleted_at IS NULL`
 
-// messageUsageCounterSQL resolves only counters in the unfinished migration range.
-func messageUsageCounterSQL(column string) string {
-	return fmt.Sprintf(`CASE WHEN m.id > (SELECT CAST(value AS INTEGER) FROM stats WHERE key='usage_counter_fill_cursor') THEN agentsview_%s(m.token_usage) ELSE m.%s END AS %s`, column, column, column)
-}
-
 const usageRowsSQLTemplate = `
 SELECT
 	m.session_id,
@@ -1452,7 +1447,7 @@ func usageSnapshotClaudeMessageRowsSQL(b usageBounds) (string, []any) {
 		args = append(args, timestampArgs...)
 		args = append(args, fallbackArgs...)
 	}
-	return fmt.Sprintf(dailyUsageMessageRowsSQLTemplate, messageUsageCounterSQL("usage_output_tokens"), messageUsageCounterSQL("usage_web_search_requests"), "messages", where), args
+	return fmt.Sprintf(dailyUsageMessageRowsSQLTemplate, "m.usage_output_tokens", "m.usage_web_search_requests", "messages", where), args
 }
 
 func scanUsageRow(rows *sql.Rows) (usageScanRow, error) {
