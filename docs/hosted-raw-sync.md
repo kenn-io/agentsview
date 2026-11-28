@@ -1040,7 +1040,11 @@ hosted server reads work, set:
 hosted = true
 ```
 
-`AGENTSVIEW_RAW_SYNC_HOSTED=true` overrides the config file. Restart the
+`AGENTSVIEW_RAW_SYNC_HOSTED=true` overrides the config file. AgentsView
+rejects any other key under `[raw_sync]`, so a typo such as `hostd` cannot
+leave local derivation on unnoticed. A value that is not a boolean in
+`AGENTSVIEW_RAW_SYNC_HOSTED` is also rejected, and `source raw backfill` names
+the variable so you can fix it. Restart the
 services you intend to keep. `source raw watch` and `source raw backfill`
 continue capturing and uploading sources. The local archive is served read-only;
 its stored data remains available, but local semantic search is unavailable

@@ -765,3 +765,37 @@ func TestRawSyncBackfillOwnsOverlappingRootsLikeWatch(t *testing.T) {
 	assert.Positive(t, result.Unchanged)
 	assert.Zero(t, result.Captured, "watch must not upload a transcript backfill already sent")
 }
+
+func TestRawSyncBackfillSurfacesInvalidHostedEnvironment(t *testing.T) {
+	dataDir := t.TempDir()
+	root := filepath.Join(t.TempDir(), "claude")
+	rawtest.Claude(t, root)
+	configureRawSyncBackfillCommand(t, dataDir, root)
+	t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "2")
+
+	_, err := executeCommand(
+		newRootCommand(), "source", "raw", "backfill", "--run-id", "env-a",
+		"--provider", "claude", "--allow-insecure-http",
+	)
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "AGENTSVIEW_RAW_SYNC_HOSTED must be a boolean")
+	assert.NotContains(t, err.Error(), root)
+	assert.NotContains(t, err.Error(), dataDir)
+}
+
+func TestRawSyncBackfillKeepsOtherConfigErrorsGeneric(t *testing.T) {
+	dataDir := t.TempDir()
+	root := filepath.Join(t.TempDir(), "claude")
+	configureRawSyncBackfillCommand(t, dataDir, root)
+	t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "")
+	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"),
+		[]byte("[agents.claude]\ndirs = ["+fmt.Sprintf("%q", root)+"\n"), 0o600))
+
+	_, err := executeCommand(
+		newRootCommand(), "source", "raw", "backfill", "--run-id", "env-b",
+		"--provider", "claude", "--allow-insecure-http",
+	)
+
+	require.EqualError(t, err, "raw-sync backfill: configuration could not be loaded")
+}

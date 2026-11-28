@@ -1943,11 +1943,9 @@ func (c *Config) loadFileReadOnly() error {
 }
 
 func (c *Config) loadFileWithMigration(migrate bool) error {
-	if v := os.Getenv("AGENTSVIEW_RAW_SYNC_HOSTED"); v != "" {
-		hosted, err := strconv.ParseBool(v)
-		if err != nil {
-			return errors.New("AGENTSVIEW_RAW_SYNC_HOSTED must be a boolean")
-		}
+	if hosted, set, err := hostedRawEnv(); err != nil {
+		return err
+	} else if set {
 		c.RawSync.Hosted = hosted
 	}
 	if migrate {
@@ -2120,6 +2118,9 @@ func (c *Config) applyConfigTOML(data string) error {
 		if len(key) > 0 && key[0] == "archive_sources" {
 			return fmt.Errorf("unknown archive source setting %s", key.String())
 		}
+	}
+	if err := rejectUnknownRawSyncKeys(meta); err != nil {
+		return err
 	}
 	c.ArchiveSources = file.ArchiveSources
 	if err := c.ValidateArchiveSources(); err != nil {

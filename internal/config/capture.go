@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strconv"
 
 	"github.com/BurntSushi/toml"
 
@@ -33,10 +32,10 @@ func LoadCapture() (CaptureConfig, error) {
 	if err != nil {
 		return CaptureConfig{}, err
 	}
-	if v := os.Getenv("AGENTSVIEW_RAW_SYNC_HOSTED"); v != "" {
-		if cfg.HostedRawMode, err = strconv.ParseBool(v); err != nil {
-			return CaptureConfig{}, errors.New("AGENTSVIEW_RAW_SYNC_HOSTED must be a boolean")
-		}
+	if hosted, set, err := hostedRawEnv(); err != nil {
+		return CaptureConfig{}, err
+	} else if set {
+		cfg.HostedRawMode = hosted
 	}
 	return cfg, nil
 }
@@ -83,8 +82,12 @@ func decodeCaptureConfig(data string) (CaptureConfig, error) {
 	var file struct {
 		RawSync RawSyncConfig `toml:"raw_sync"`
 	}
-	if _, err := toml.Decode(data, &file); err != nil {
+	meta, err := toml.Decode(data, &file)
+	if err != nil {
 		return CaptureConfig{}, fmt.Errorf("parsing config: %w", err)
+	}
+	if err := rejectUnknownRawSyncKeys(meta); err != nil {
+		return CaptureConfig{}, err
 	}
 	return CaptureConfig{
 		CustomModelPricing: customModelPricing, HostedRawMode: file.RawSync.Hosted,

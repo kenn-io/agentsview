@@ -222,6 +222,9 @@ func runRawSyncBackfill(
 	credential string,
 ) error {
 	appCfg, err := config.LoadReadOnlyFor(config.ScopeLocal)
+	if errors.Is(err, config.ErrRawSyncHostedEnv) {
+		return fmt.Errorf("raw-sync backfill: %w", config.ErrRawSyncHostedEnv)
+	}
 	if err != nil {
 		return errors.New("raw-sync backfill: configuration could not be loaded")
 	}
