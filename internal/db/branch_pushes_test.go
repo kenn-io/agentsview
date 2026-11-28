@@ -349,3 +349,20 @@ func TestBranchPushPorcelainEvidenceSearch(t *testing.T) {
 	ids := []string{page.Sessions[0].ID, page.Sessions[1].ID}
 	assert.ElementsMatch(t, []string{"quoted-ref", "quoted-dir"}, ids)
 }
+
+func TestBranchPushSuccessfulBeforeDryRun(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "push-session", "project-a")
+	input := `{"command":"git push --porcelain origin feature && git push --dry-run --porcelain origin dry"}`
+	output := "To https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678\nDone\nTo https://github.com/example/project.git\n \tHEAD:refs/heads/dry\tabc1234..def5678\nDone\n"
+	insertMessages(t, d, commitMessages("push-session", input, output)...)
+	lookup := func(_ context.Context, _, _, branch string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {
+		assert.Equal(t, "feature", branch)
+		return []gitlog.HeadBranchPR{{URL: "https://github.com/example/project/pull/42", Repository: "example/project", Number: 42, CreatedAt: "2000-01-01T00:00:00Z"}}, nil
+	}
+	require.NoError(t, d.ResolveBranchPushes(t.Context(), lookup))
+	page, err := d.ListSessions(t.Context(), SessionFilter{PR: PRFilter{Repository: "example/project", Number: 42}})
+	require.NoError(t, err)
+	require.Len(t, page.Sessions, 1)
+	assert.Equal(t, "push-session", page.Sessions[0].ID)
+}
