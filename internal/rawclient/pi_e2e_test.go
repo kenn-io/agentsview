@@ -195,6 +195,9 @@ func TestPiRawSyncCaptureUploadDeriveLifecycle(t *testing.T) {
 			write(outside, `{"type":"session","id":"outside"}`+"\n")
 			require.NoError(t, os.Symlink(outside, child))
 			healthy := filepath.Join(root, "healthy.jsonl")
+			if agent == parser.AgentOMP {
+				healthy = filepath.Join(root, "project", "healthy.jsonl")
+			}
 			write(healthy, `{"type":"session","id":"healthy"}`+"\n")
 			unsafeAudit, err := auditor.AuditProviderFull(ctx, provider)
 			require.NoError(t, err)

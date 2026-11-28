@@ -104,6 +104,8 @@ func TestPiRawCapturePhysicalDiscovery(t *testing.T) {
 
 func TestPiRawCaptureSkipsEscapingPrimaryAndKeepsHealthySibling(t *testing.T) {
 	root := t.TempDir()
+	root, err := filepath.EvalSymlinks(root)
+	require.NoError(t, err)
 	healthy := filepath.Join(root, "healthy.jsonl")
 	writePiRawFixture(t, healthy, `{"type":"session","id":"healthy"}`+"\n")
 	outside := filepath.Join(t.TempDir(), "outside.jsonl")
