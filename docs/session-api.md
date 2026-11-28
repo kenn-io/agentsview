@@ -723,8 +723,11 @@ Set `resolve_push_links = true` in `config.toml` to look up pull requests
 for successful pushes to existing GitHub branches. AgentsView sends the
 repository and branch names to GitHub using `gh` and its token, then links PRs
 that were open when the push occurred. Lookups run at startup and every ten
-minutes. Only `github.com` remotes with retained Git push reports are supported;
-quiet and porcelain output cannot be resolved. A fork's PRs are searched in
+minutes. The first run scans retained sessions in batches before looking up pushes.
+Only `github.com` remotes with retained Git push reports are supported. A successful
+update must identify a branch through porcelain output or an explicit branch
+refspec. Ordinary reports with an unqualified destination are ambiguous and
+are skipped; quiet output cannot be resolved. A fork's PRs are searched in
 the fork and its parent, so PRs in unrelated repositories are missed. Hosted
 raw projection does not perform lookups; replicas receive links from the local
 archive. Transcript-only and usage-only archives discard tool inputs and results, so

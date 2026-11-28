@@ -22,6 +22,9 @@ func branchPushLinksJob(cfg config.Config, database *db.DB, idle *server.IdleTra
 			return nil
 		}
 		defer done()
+		if err := database.BackfillBranchPushes(ctx); err != nil {
+			return err
+		}
 		token := resolveGitHubTokenForHost(ctx, "github.com")
 		if token == "" {
 			return errors.New("push link lookup needs a GitHub token; set AGENTSVIEW_GITHUB_TOKEN or run gh auth login")

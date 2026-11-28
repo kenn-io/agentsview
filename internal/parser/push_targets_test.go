@@ -1,23 +1,30 @@
 package parser
 
 import (
-	"github.com/stretchr/testify/assert"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
 )
 
 func TestPushTargets(t *testing.T) {
 	for _, tt := range []struct {
-		name, output string
-		want         []PushTarget
+		name, command, output string
+		want                  []PushTarget
 	}{
-		{"https", "To https://github.com/example/project.git\n   abcd123..def4567  HEAD -> feature/x", []PushTarget{{"github.com", "example/project", "feature/x"}}},
-		{"ssh forced", "To git@github.com:example/project.git\n + abcd123...def4567 HEAD -> refs/heads/feature (forced update)", []PushTarget{{"github.com", "example/project", "feature"}}},
-		{"new", "To git@github.com:example/project.git\n * [new branch] HEAD -> feature", nil},
-		{"rejected", "To git@github.com:example/project.git\n ! [rejected] HEAD -> feature", nil},
-		{"delete", "To git@github.com:example/project.git\n - [deleted] feature", nil},
-		{"tag", "To git@github.com:example/project.git\n abc1234..def5678 HEAD -> refs/tags/v1", nil},
-		{"other host", "To https://example.org/example/project.git\n abc1234..def5678 HEAD -> main", nil},
+		{"ambiguous", "git push", " abc1234..def5678 HEAD -> feature", nil},
+		{"refspec", "git push origin HEAD:refs/heads/feature", " abc1234..def5678 HEAD -> feature", []PushTarget{{"github.com", "example/project", "feature"}}},
+		{"different source", "git push origin main:refs/heads/feature", " abc1234..def5678 HEAD -> feature", nil},
+		{"qualified", "git push", " + abc1234...def5678 HEAD -> refs/heads/feature (forced update)", []PushTarget{{"github.com", "example/project", "feature"}}},
+		{"porcelain", "git push --porcelain", " \trefs/heads/local:refs/heads/feature\tabc1234..def5678", []PushTarget{{"github.com", "example/project", "feature"}}},
+		{"new", "git push", " * [new branch] HEAD -> refs/heads/feature", nil},
+		{"rejected", "git push", " ! [rejected] HEAD -> refs/heads/feature", nil},
+		{"tag", "git push", " abc1234..def5678 HEAD -> refs/tags/feature", nil},
+		{"tracking ref", "git push", " abc1234..def5678 HEAD -> refs/remotes/feature", nil},
+		{"dry", "git push --dry-run", " abc1234..def5678 HEAD -> refs/heads/feature", nil},
+		{"combined dry flag", "git push -nv", " abc1234..def5678 HEAD -> refs/heads/feature", nil},
 	} {
-		t.Run(tt.name, func(t *testing.T) { assert.Equal(t, tt.want, PushTargets(tt.output)) })
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, PushTargets(tt.command, "To https://github.com/example/project.git\n"+tt.output))
+		})
 	}
 }

@@ -264,7 +264,7 @@ func (d *DB) CopyOrphanedDataFromExcluding(
 		}
 		if !d.usageOnlyStorage() {
 			for _, id := range ids {
-				if err := refreshSessionShellLinksTx(tx, id, false); err != nil {
+				if err := refreshSessionShellLinksTx(tx, id, false, true); err != nil {
 					return nil, fmt.Errorf("refreshing orphaned push links: %w", err)
 				}
 				if err := refreshSessionPromptPRLinksTx(ctx, tx, id); err != nil {
@@ -439,7 +439,7 @@ func (d *DB) CopyTrashedDataFrom(ctx context.Context, sourcePath string) ([]stri
 	}
 	if !d.usageOnlyStorage() {
 		for _, id := range ids {
-			if err := refreshSessionShellLinksTx(tx, id, false); err != nil {
+			if err := refreshSessionShellLinksTx(tx, id, false, true); err != nil {
 				return nil, fmt.Errorf("refreshing trashed push links: %w", err)
 			}
 			if err := refreshSessionPromptPRLinksTx(ctx, tx, id); err != nil {

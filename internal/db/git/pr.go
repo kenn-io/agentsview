@@ -161,16 +161,23 @@ func HeadBranchPRs(ctx context.Context, host, repo, branch, token string) ([]Hea
 		return out, nil
 	}
 	out, err := api("repos/" + repo)
-	if err != nil || len(out) == 0 {
+	if err != nil {
 		return nil, err
 	}
+	if len(bytes.TrimSpace(out)) == 0 {
+		return nil, fmt.Errorf("empty repository response")
+	}
 	var metadata struct {
-		Parent *struct {
+		FullName string `json:"full_name"`
+		Parent   *struct {
 			FullName string `json:"full_name"`
 		} `json:"parent"`
 	}
 	if err := json.Unmarshal(out, &metadata); err != nil {
 		return nil, err
+	}
+	if !strings.EqualFold(metadata.FullName, repo) {
+		return nil, fmt.Errorf("invalid repository response")
 	}
 	repos := []string{repo}
 	if metadata.Parent != nil && metadata.Parent.FullName != "" && !strings.EqualFold(metadata.Parent.FullName, repo) {
@@ -183,14 +190,15 @@ func HeadBranchPRs(ctx context.Context, host, repo, branch, token string) ([]Hea
 		if err != nil {
 			return nil, err
 		}
-		if len(out) == 0 {
-			continue
+		if len(bytes.TrimSpace(out)) == 0 {
+			return nil, fmt.Errorf("empty pull request response")
 		}
 		var pages [][]struct {
 			URL       string `json:"html_url"`
 			Number    int    `json:"number"`
 			CreatedAt string `json:"created_at"`
 			Head      struct {
+				Ref  string `json:"ref"`
 				Repo *struct {
 					FullName string `json:"full_name"`
 				} `json:"repo"`
@@ -199,9 +207,18 @@ func HeadBranchPRs(ctx context.Context, host, repo, branch, token string) ([]Hea
 		if err := json.Unmarshal(out, &pages); err != nil {
 			return nil, err
 		}
+		if pages == nil {
+			return nil, fmt.Errorf("invalid pull request response")
+		}
 		for _, page := range pages {
 			for _, pr := range page {
-				if pr.Head.Repo == nil || !strings.EqualFold(pr.Head.Repo.FullName, repo) {
+				if pr.Number <= 0 || pr.URL == "" || pr.Head.Ref == "" {
+					return nil, fmt.Errorf("incomplete pull request response")
+				}
+				if _, err := time.Parse(time.RFC3339Nano, pr.CreatedAt); err != nil {
+					return nil, fmt.Errorf("parse PR creation timestamp: %w", err)
+				}
+				if pr.Head.Repo == nil || !strings.EqualFold(pr.Head.Repo.FullName, repo) || pr.Head.Ref != branch {
 					continue
 				}
 				endpoint := fmt.Sprintf("repos/%s/issues/%d/events", base, pr.Number)
@@ -212,6 +229,9 @@ func HeadBranchPRs(ctx context.Context, host, repo, branch, token string) ([]Hea
 				var eventPages [][]PRStateEvent
 				if err := json.Unmarshal(eventJSON, &eventPages); err != nil {
 					return nil, fmt.Errorf("parse PR events: %w", err)
+				}
+				if eventPages == nil {
+					return nil, fmt.Errorf("invalid PR events response")
 				}
 				var events []PRStateEvent
 				for _, page := range eventPages {

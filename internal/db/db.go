@@ -722,7 +722,8 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (194: link Claude Code forks to the session their derived-from record
 // names and trim the replayed prefix. Re-parse Claude sources in place;
 // source and session identities are unchanged.)
-const dataVersion = 194
+// (195: derive push links from retained tool calls.)
+const dataVersion = 195
 
 const archiveOnlyVersionBase = 1 << 20
 
@@ -2489,14 +2490,18 @@ func probeDatabase(ctx context.Context, path string, includeScoped bool) (schema
 func probeDatabaseConn(ctx context.Context,
 	conn *sql.DB, includeScoped bool,
 ) (schemaRepairNeeded, dataStale, fullRebuild bool, err error) {
+	return probeDatabaseConnVersion(ctx, conn, includeScoped, dataVersion)
+}
+
+func probeDatabaseConnVersion(ctx context.Context, conn *sql.DB, includeScoped bool, binaryVersion int) (schemaRepairNeeded, dataStale, fullRebuild bool, err error) {
 	version, archiveOnly, err := readUserVersion(ctx, conn)
 	if err != nil {
 		return false, false, false, err
 	}
-	if version > dataVersion {
+	if version > binaryVersion {
 		return false, false, false, &DataVersionTooNewError{
 			DatabaseVersion: version,
-			BinaryVersion:   dataVersion,
+			BinaryVersion:   binaryVersion,
 		}
 	}
 
@@ -3693,9 +3698,6 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 		return err
 	}
 	if err := db.backfillCommitLinksLocked(ctx, w); err != nil {
-		return err
-	}
-	if err := db.backfillBranchPushesLocked(ctx, w); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {

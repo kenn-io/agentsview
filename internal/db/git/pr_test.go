@@ -166,9 +166,9 @@ case "$*" in
 esac
 case "$*" in
  *"/issues/"*) echo '[[{"event":"closed","created_at":"2026-02-01T00:00:00Z"},{"event":"reopened","created_at":"2026-03-01T00:00:00Z"}]]' ;;
- *repos/example/fork/pulls*) echo '[[{"html_url":"https://github.com/example/fork/pull/1","number":1,"created_at":"2026-01-01T00:00:00Z","head":{"repo":{"full_name":"example/fork"}}},{"html_url":"https://github.com/example/fork/pull/9","number":9,"created_at":"2026-01-01T00:00:00Z","head":{"repo":{"full_name":"example/other"}}}]]' ;;
- *repos/upstream/project/pulls*) echo '[[{"html_url":"https://github.com/upstream/project/pull/2","number":2,"created_at":"2026-01-01T00:00:00Z","head":{"repo":{"full_name":"example/fork"}}}]]' ;;
- *) echo '{"parent":{"full_name":"upstream/project"}}' ;;
+ *repos/example/fork/pulls*) echo '[[{"html_url":"https://github.com/example/fork/pull/1","number":1,"created_at":"2026-01-01T00:00:00Z","head":{"ref":"feature","repo":{"full_name":"example/fork"}}},{"html_url":"https://github.com/example/fork/pull/9","number":9,"created_at":"2026-01-01T00:00:00Z","head":{"ref":"feature","repo":{"full_name":"example/other"}}}]]' ;;
+ *repos/upstream/project/pulls*) echo '[[{"html_url":"https://github.com/upstream/project/pull/2","number":2,"created_at":"2026-01-01T00:00:00Z","head":{"ref":"feature","repo":{"full_name":"example/fork"}}}]]' ;;
+ *) echo '{"full_name":"example/fork","parent":{"full_name":"upstream/project"}}' ;;
 esac
 `)
 	prependPath(t, dir)
@@ -193,8 +193,8 @@ func TestHeadBranchPRs404Retries(t *testing.T) {
 			dir := writeGhStub(t, `#!/bin/sh
 case "$*" in
  *"/issues/"*) case "$FAIL_STAGE" in events) echo 'HTTP 404: Not Found' >&2; exit 1 ;; *) echo '[[]]' ;; esac ;;
- *"/pulls"*) case "$FAIL_STAGE" in pulls) echo 'HTTP 404: Not Found' >&2; exit 1 ;; *) echo '[[{"html_url":"https://github.com/example/project/pull/1","number":1,"created_at":"2026-01-01T00:00:00Z","head":{"repo":{"full_name":"example/project"}}}]]' ;; esac ;;
- *) case "$FAIL_STAGE" in repo) echo 'HTTP 404: Not Found' >&2; exit 1 ;; *) echo '{}' ;; esac ;;
+ *"/pulls"*) case "$FAIL_STAGE" in pulls) echo 'HTTP 404: Not Found' >&2; exit 1 ;; *) echo '[[{"html_url":"https://github.com/example/project/pull/1","number":1,"created_at":"2026-01-01T00:00:00Z","head":{"ref":"feature","repo":{"full_name":"example/project"}}}]]' ;; esac ;;
+ *) case "$FAIL_STAGE" in repo) echo 'HTTP 404: Not Found' >&2; exit 1 ;; *) echo '{"full_name":"example/project"}' ;; esac ;;
 esac
 `)
 			prependPath(t, dir)
@@ -203,4 +203,11 @@ esac
 			require.ErrorContains(t, err, "HTTP 404")
 		})
 	}
+}
+
+func TestHeadBranchPRsRejectsEmptyResponse(t *testing.T) {
+	dir := writeGhStub(t, "#!/bin/sh\nexit 0\n")
+	prependPath(t, dir)
+	_, err := HeadBranchPRs(t.Context(), "github.com", "example/project", "feature", "token")
+	require.Error(t, err)
 }

@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"regexp"
 	"slices"
@@ -33,54 +34,20 @@ var pushDryRunRE = regexp.MustCompile(`(?:^|\s)(?:--dry-run|-n)(?:$|[\s;&|])`)
 func refreshSessionBranchPushesTx(tx transactionQueries, id string, calls []commitCall) error {
 	type evidence struct{ host, repo, branch, at string }
 	var found []evidence
-	pending := map[string]commitCall{}
-	for _, call := range calls {
+	for _, output := range shellOutputs(calls) {
+		call := output.call
 		command := commitCommandText(call.input)
-		isPush := invokesRealPush(command)
-		outputs, running := callOutput(call.result)
-		pollIDs := commitPollIDs(call.input, call.toolName)
-		if isPush {
-			for _, process := range running {
-				if !slices.Contains(pollIDs, process) {
-					pending[process] = call
-				}
-			}
-		} else if len(pollIDs) == 0 {
+		if !invokesRealPush(command) || call.CommittedAt == "" {
 			continue
 		}
-		singlePoll := !isPush && len(pollIDs) == 1 && (call.toolName != "exec" || len(commitToolCallRE.FindAllStringIndex(call.input, -1)) == 1)
-		var singleOwner commitCall
-		if singlePoll {
-			var ok bool
-			if singleOwner, ok = pending[pollIDs[0]]; !ok {
-				continue
-			}
-			delete(pending, pollIDs[0])
-			for _, process := range running {
-				pending[process] = singleOwner
-			}
+		chunks := make([]string, len(output.chunks))
+		for i, chunk := range output.chunks {
+			chunks[i] = shellOutputPayload(chunk)
 		}
-		for _, output := range outputs {
-			owner := call
-			if singlePoll {
-				owner = singleOwner
-			} else if len(pollIDs) > 0 {
-				if !isPush && !slices.Contains(pollIDs, output.process) {
-					continue
-				}
-				var ok bool
-				if owner, ok = pending[output.process]; !ok {
-					continue
-				}
-			}
-			if owner.CommittedAt == "" {
-				continue
-			}
-			for _, target := range parser.PushTargets(output.text) {
-				e := evidence{target.Host, target.Repository, target.Branch, owner.CommittedAt}
-				if !slices.Contains(found, e) {
-					found = append(found, e)
-				}
+		for _, target := range parser.PushTargets(command, strings.Join(chunks, "")) {
+			e := evidence{target.Host, target.Repository, target.Branch, call.CommittedAt}
+			if !slices.Contains(found, e) {
+				found = append(found, e)
 			}
 		}
 	}
@@ -115,6 +82,15 @@ func refreshSessionBranchPushesTx(tx transactionQueries, id string, calls []comm
 		}
 	}
 	return nil
+}
+
+func shellOutputPayload(text string) string {
+	if strings.HasPrefix(text, "Chunk ID:") || strings.HasPrefix(text, "Process running with session ID ") || strings.HasPrefix(text, "Process exited with code ") {
+		if _, payload, ok := strings.Cut(text, "Final output:\n"); ok {
+			return payload
+		}
+	}
+	return text
 }
 
 func branchPushPRLinksTx(tx transactionQueries, id string) ([]PRLink, error) {
@@ -239,47 +215,53 @@ func (d *DB) resolveBranchPushGroup(ctx context.Context, host, repo, branch stri
 	return tx.Commit()
 }
 
-func (d *DB) backfillBranchPushesLocked(ctx context.Context, w *writerHandle) error {
+// BackfillBranchPushes extracts historical push evidence in short transactions.
+func (d *DB) BackfillBranchPushes(ctx context.Context) error {
 	if d.ArchiveContent() != config.ArchiveContentFull {
 		return nil
 	}
-	tx, err := w.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var done int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM stats WHERE key='branch_pushes_backfill_v1' AND value!=0`).Scan(&done); err != nil {
-		return err
-	}
-	if done != 0 {
-		return nil
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT session_id FROM tool_calls WHERE category='Bash' AND input_json LIKE '%git%' AND input_json LIKE '%push%'`)
-	if err != nil {
-		return err
-	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+	const batchSize = 128
+	last := ""
+	for {
+		var ids []string
+		err := d.Update(ctx, func(tx *sql.Tx) error {
+			var done int
+			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM stats WHERE key='branch_pushes_backfill_v1' AND value!=0`).Scan(&done); err != nil {
+				return err
+			}
+			if done != 0 {
+				return nil
+			}
+			rows, err := tx.QueryContext(ctx, `SELECT DISTINCT session_id FROM tool_calls WHERE session_id>? AND category='Bash' AND input_json LIKE '%git%' AND input_json LIKE '%push%' ORDER BY session_id LIMIT ?`, last, batchSize)
+			if err != nil {
+				return err
+			}
+			for rows.Next() {
+				var id string
+				if err := rows.Scan(&id); err != nil {
+					rows.Close()
+					return err
+				}
+				ids = append(ids, id)
+			}
+			err = rows.Err()
 			rows.Close()
+			if err != nil {
+				return err
+			}
+			for _, id := range ids {
+				if err := refreshSessionShellLinksTx(contextTransaction{ctx: ctx, tx: tx}, id, false, true); err != nil {
+					return err
+				}
+			}
+			if len(ids) < batchSize {
+				_, err = tx.ExecContext(ctx, `INSERT INTO stats(key,value) VALUES('branch_pushes_backfill_v1',1) ON CONFLICT(key) DO UPDATE SET value=1`)
+			}
+			return err
+		})
+		if err != nil || len(ids) < batchSize {
 			return err
 		}
-		ids = append(ids, id)
+		last = ids[len(ids)-1]
 	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return err
-	}
-	for _, id := range ids {
-		if err := refreshSessionCommitLinksTx(tx, id); err != nil {
-			return err
-		}
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO stats(key,value) VALUES('branch_pushes_backfill_v1',1) ON CONFLICT(key) DO UPDATE SET value=1`); err != nil {
-		return err
-	}
-	return tx.Commit()
 }
