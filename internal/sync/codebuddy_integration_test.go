@@ -201,4 +201,71 @@ func TestSyncCodeBuddyCBCSubagentsAndSidecarRefresh(t *testing.T) {
 	require.Len(t, msgs[1].ToolCalls, 1)
 	require.Len(t, msgs[1].ToolCalls[0].ResultEvents, 1)
 	assert.Equal(t, "updated tool output", msgs[1].ToolCalls[0].ResultEvents[0].Content)
+
+	// A later transcript update after the sidecar disappears still imports and
+	// retains the archived tool output.
+	mainLines += `{"id":"a2","parentId":"r1","type":"message","role":"assistant","timestamp":1793000000006,"content":[{"type":"output_text","text":"Build complete."}]}` + "\n"
+	require.NoError(t, os.WriteFile(mainPath, []byte(mainLines), 0o600))
+	engine.SyncAll(t.Context(), nil)
+
+	msgs, err = database.GetMessages(t.Context(), "codebuddy:run-1", 0, 100, true)
+	require.NoError(t, err)
+	require.Len(t, msgs, 3)
+	require.Len(t, msgs[1].ToolCalls, 1)
+	require.Len(t, msgs[1].ToolCalls[0].ResultEvents, 1)
+	assert.Equal(t, "updated tool output", msgs[1].ToolCalls[0].ResultEvents[0].Content)
+	assert.Equal(t, "Build complete.", msgs[2].Content)
+}
+
+func TestSyncCodeBuddyCBCTruncatedFirstLineAndEmptyRewind(t *testing.T) {
+	root := t.TempDir()
+	transcript := filepath.Join(root, "projects", "-workspace-demo", "run-2.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(transcript), 0o755))
+
+	initial := `{"id":"u1","type":"message","role":"user","timestamp":1793000000001,"sessionId":"run-2","cwd":"/workspace/demo","content":"Initial prompt"}` + "\n" +
+		`{"id":"a1","parentId":"u1","type":"message","role":"assistant","timestamp":1793000000002,"content":"Initial reply"}` + "\n"
+	require.NoError(t, os.WriteFile(transcript, []byte(initial), 0o600))
+
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentCodeBuddy: {root}},
+		Machine:   "test",
+	})
+	t.Cleanup(engine.Close)
+
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+	// An unfinished first line does not wipe the archived conversation and
+	// retries once the transcript is complete.
+	require.NoError(t, os.WriteFile(transcript, []byte(`{"id":"u1","type":"message"`), 0o600))
+	engine.SyncAll(t.Context(), nil)
+
+	msgs, err := database.GetMessages(t.Context(), "codebuddy:run-2", 0, 100, true)
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, "Initial prompt", msgs[0].Content)
+
+	// Rewinding before the first prompt replaces the archived conversation with
+	// an empty transcript rather than leaving stale messages behind.
+	rewound := initial + `{"id":"n1","type":"resend-fork-notice","timestamp":1793000000003}` + "\n"
+	require.NoError(t, os.WriteFile(transcript, []byte(rewound), 0o600))
+	engine.SyncAll(t.Context(), nil)
+
+	msgs, err = database.GetMessages(t.Context(), "codebuddy:run-2", 0, 100, true)
+	require.NoError(t, err)
+	assert.Empty(t, msgs)
+	sess, err := database.GetSessionFull(t.Context(), "codebuddy:run-2")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	assert.Zero(t, sess.MessageCount)
+
+	// Sending a new prompt after the empty rewind imports the fresh branch.
+	resumed := rewound + `{"id":"u2","type":"message","role":"user","timestamp":1793000000004,"content":"Fresh prompt"}` + "\n"
+	require.NoError(t, os.WriteFile(transcript, []byte(resumed), 0o600))
+	engine.SyncAll(t.Context(), nil)
+
+	msgs, err = database.GetMessages(t.Context(), "codebuddy:run-2", 0, 100, true)
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	assert.Equal(t, "Fresh prompt", msgs[0].Content)
 }

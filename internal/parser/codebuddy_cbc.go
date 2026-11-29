@@ -135,7 +135,7 @@ func parseCodeBuddyCBCFile(
 		ident.runtimeID = t.sessionID
 	}
 
-	active := codebuddyCBCReplay(t.items)
+	active, trailingEmptyRewind := codebuddyCBCReplay(t.items)
 	var taskIdx int
 	var hasTask bool
 	if ident.subagent {
@@ -145,7 +145,8 @@ func parseCodeBuddyCBCFile(
 	if err != nil {
 		return ParseResult{}, false, err
 	}
-	if len(built.messages) == 0 && !t.truncated {
+	emptyRewind := trailingEmptyRewind && codebuddyCBCHasConversationItem(t.items)
+	if len(built.messages) == 0 && !t.truncated && !emptyRewind {
 		return ParseResult{}, false, nil
 	}
 
@@ -412,8 +413,9 @@ func codebuddyStripImagePaths(text string) string {
 
 // codebuddyCBCReplay returns the indexes of the active conversation path,
 // following CodeBuddy CLI's parentId/logicalParentId replay rules, plus
-// standalone model-usage items attached to that path.
-func codebuddyCBCReplay(items []codebuddyCBCItem) []int {
+// standalone model-usage items attached to that path. It also reports when a
+// trailing resend-fork-notice rewinds the active path to empty.
+func codebuddyCBCReplay(items []codebuddyCBCItem) ([]int, bool) {
 	var hasCompacted, hasParent, hasFilter, hasResend bool
 	for _, it := range items {
 		if it.logicalParentID != "" && it.parentID == "" {
@@ -458,6 +460,7 @@ func codebuddyCBCReplay(items []codebuddyCBCItem) []int {
 		}
 	}
 
+	trailingEmptyRewind := trailingResend && len(path) == 0
 	onPath := make(map[string]bool, len(path))
 	for _, idx := range path {
 		if items[idx].id != "" {
@@ -466,15 +469,25 @@ func codebuddyCBCReplay(items []codebuddyCBCItem) []int {
 	}
 	out := slices.Clone(path)
 	for i, it := range items {
-		if it.itemType == "model-usage" && (it.parentID == "" || onPath[it.parentID]) {
+		if it.itemType == "model-usage" && ((it.parentID == "" && !trailingResend) || onPath[it.parentID]) {
 			out = append(out, i)
 		}
 	}
 	if len(out) == len(path) {
-		return path
+		return path, trailingEmptyRewind
 	}
 	sort.Ints(out)
-	return out
+	return out, trailingEmptyRewind
+}
+
+func codebuddyCBCHasConversationItem(items []codebuddyCBCItem) bool {
+	for _, it := range items {
+		switch it.itemType {
+		case "message", "reasoning", "function_call", "function_call_result":
+			return true
+		}
+	}
+	return false
 }
 
 func codebuddyColdStartTarget(items []codebuddyCBCItem) string {
@@ -654,8 +667,10 @@ func codebuddyGroupKey(it codebuddyCBCItem) string {
 	pd := it.providerData()
 	if id := pd.Get("messageId").Str; id != "" {
 		key := firstNonEmptyJSONLString(pd.Get("conversationRequestId").Str, pd.Get("rootRequestId").Str) + ":" + id
-		if step := pd.Get("stepSeq"); step.Type == gjson.Number {
-			key += ":" + strconv.FormatInt(step.Int(), 10)
+		if pd.Get("agent").Str != "codebuddy-ide-4.x" {
+			if step := pd.Get("stepSeq"); step.Type == gjson.Number {
+				key += ":" + strconv.FormatInt(step.Int(), 10)
+			}
 		}
 		return key
 	}

@@ -21,9 +21,10 @@ import (
 // watching, tool-result sidecar mapping, lookup, and composite fingerprinting.
 
 var (
-	_ Provider            = (*codebuddyProvider)(nil)
-	_ StreamingDiscoverer = (*codebuddyProvider)(nil)
-	_ WatchRootPlanner    = (*codebuddyProvider)(nil)
+	_ Provider                  = (*codebuddyProvider)(nil)
+	_ StreamingDiscoverer       = (*codebuddyProvider)(nil)
+	_ ScopedStreamingDiscoverer = (*codebuddyProvider)(nil)
+	_ WatchRootPlanner          = (*codebuddyProvider)(nil)
 )
 
 type codebuddyProviderFactory struct {
@@ -118,6 +119,18 @@ func (p *codebuddyProvider) DiscoverEach(
 	return errors.Join(cbcErr, p.legacy.DiscoverEach(ctx, yield))
 }
 
+func (p *codebuddyProvider) DiscoverScopesEach(
+	ctx context.Context, scopes []ReconciliationScope, yield func(SourceRef) error,
+) error {
+	cbcErr := p.cbc.DiscoverScopesEach(ctx, scopes, yield)
+	if cbcErr != nil {
+		if _, incomplete := errors.AsType[DiscoveryIncompleteError](cbcErr); !incomplete || ctx.Err() != nil {
+			return cbcErr
+		}
+	}
+	return errors.Join(cbcErr, p.legacy.DiscoverScopesEach(ctx, scopes, yield))
+}
+
 func (p *codebuddyProvider) WatchPlan(ctx context.Context) (WatchPlan, error) {
 	cbcPlan, err := p.cbc.WatchPlan(ctx)
 	if err != nil {
@@ -131,6 +144,9 @@ func (p *codebuddyProvider) WatchPlan(ctx context.Context) (WatchPlan, error) {
 }
 
 func (p *codebuddyProvider) WatchRoots(ctx context.Context) ([]WatchRoot, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	cbcPlan, err := p.cbc.WatchPlan(ctx)
 	if err != nil {
 		return nil, err

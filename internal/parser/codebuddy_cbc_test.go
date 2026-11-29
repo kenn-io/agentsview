@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"context"
 	"database/sql"
 	"os"
 	"path/filepath"
@@ -170,6 +171,35 @@ func TestCodeBuddyCBCReplayRewindAndCompaction(t *testing.T) {
 		assert.Equal(t, "before compact", res.Messages[0].Content)
 		assert.True(t, res.Messages[1].IsCompactBoundary)
 		assert.Equal(t, "after compact", res.Messages[2].Content)
+	})
+
+	t.Run("rewind before first prompt yields empty replacement", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "projects", "p", "s4.jsonl")
+		writeCodeBuddyJSONL(t, path,
+			`{"id":"u1","type":"message","role":"user","timestamp":1793000000001,"content":"first"}`,
+			`{"id":"a1","parentId":"u1","type":"message","role":"assistant","timestamp":1793000000002,"content":"reply"}`,
+			`{"id":"notice","type":"resend-fork-notice","timestamp":1793000000003}`,
+		)
+		res, ok, err := parseCodeBuddyCBCFile(t.Context(), codebuddyCBCParseInput{path: path, project: "p"})
+		require.NoError(t, err)
+		require.True(t, ok)
+		assert.Equal(t, "codebuddy:s4", res.Session.ID)
+		assert.Empty(t, res.Messages)
+		assert.Zero(t, res.Session.MessageCount)
+		assert.Zero(t, res.Session.UserMessageCount)
+	})
+
+	t.Run("metadata-only trailing rewind still skips", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "projects", "p", "s5.jsonl")
+		writeCodeBuddyJSONL(t, path,
+			`{"type":"session-meta","id":"m1","sessionId":"s5","timestamp":1793000000001,"meta":{}}`,
+			`{"id":"notice","type":"resend-fork-notice","timestamp":1793000000002}`,
+		)
+		_, ok, err := parseCodeBuddyCBCFile(t.Context(), codebuddyCBCParseInput{path: path, project: "p"})
+		require.NoError(t, err)
+		assert.False(t, ok)
 	})
 }
 
@@ -343,4 +373,79 @@ func TestCodeBuddyCBCStepSeqGroupingAndCacheOnlyContext(t *testing.T) {
 
 	assert.Equal(t, 0, res.Messages[3].ContextTokens)
 	assert.False(t, res.Messages[3].HasContextTokens)
+}
+
+func TestCodeBuddyProviderWatchRootsAndScopedDiscovery(t *testing.T) {
+	home := t.TempDir()
+	projA := filepath.Join(home, "projects", "proj-a")
+	projB := filepath.Join(home, "projects", "proj-b")
+	cbcA := filepath.Join(projA, "run-a.jsonl")
+	cbcB := filepath.Join(projB, "run-b.jsonl")
+	writeCodeBuddyJSONL(t, cbcA, `{"id":"u1","type":"message","role":"user","timestamp":1793000000001,"content":"a"}`)
+	writeCodeBuddyJSONL(t, cbcB, `{"id":"u1","type":"message","role":"user","timestamp":1793000000002,"content":"b"}`)
+
+	ws1 := filepath.Join(home, "history", "ws_1")
+	ws2 := filepath.Join(home, "history", "ws_2")
+	legacy1 := filepath.Join(ws1, "conv_1", "index.json")
+	legacy2 := filepath.Join(ws2, "conv_2", "index.json")
+	for _, idx := range []string{legacy1, legacy2} {
+		require.NoError(t, os.MkdirAll(filepath.Join(filepath.Dir(idx), "messages"), 0o755))
+		require.NoError(t, os.WriteFile(idx, []byte(`{"messages":[{"id":"m1"}]}`), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(idx), "messages", "m1.json"), []byte(`{"role":"user","message":{"content":[{"type":"text","text":"4x"}]}}`), 0o600))
+	}
+
+	p := newTestCodeBuddyProvider(t, []string{home}, "")
+	require.Implements(t, (*WatchRootPlanner)(nil), p)
+	require.Implements(t, (*ScopedStreamingDiscoverer)(nil), p)
+
+	// ResolveWatchRoots combines 5.x and 4.x root metadata without scanning disk.
+	var watchReads int
+	watchCtx := withStreamingDirectoryReader(t.Context(), func(ctx context.Context, path string, yield func(os.DirEntry) error) error {
+		watchReads++
+		return os.ErrPermission
+	})
+	watchRoots, err := ResolveWatchRoots(watchCtx, p)
+	require.NoError(t, err)
+	assert.Zero(t, watchReads)
+	var watchPaths []string
+	for _, r := range watchRoots {
+		watchPaths = append(watchPaths, r.Path)
+	}
+	assert.ElementsMatch(t, []string{filepath.Join(home, "projects"), home}, watchPaths)
+
+	// Scoped discovery on one 4.x workspace never reads unrelated 4.x or 5.x siblings.
+	legacyPlan, err := p.ResolveReconciliationScopes(t.Context(), ReconciliationScopeRequest{Roots: []string{ws1}})
+	require.NoError(t, err)
+	reads := map[string]int{}
+	scopedCtx := withStreamingDirectoryReader(t.Context(), func(ctx context.Context, path string, yield func(os.DirEntry) error) error {
+		reads[path]++
+		return streamDirectoryEntriesDirect(ctx, path, yield)
+	})
+	var foundLegacy []string
+	err = p.(ScopedStreamingDiscoverer).DiscoverScopesEach(scopedCtx, legacyPlan.Scopes, func(src SourceRef) error {
+		foundLegacy = append(foundLegacy, src.DisplayPath)
+		assert.Equal(t, home, src.Opaque.(JSONLSource).Root)
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{legacy1}, foundLegacy)
+	for dir := range reads {
+		assert.True(t, reconciliationScopeWithinOrSame(dir, ws1), "read outside requested 4.x workspace: %s", dir)
+	}
+
+	// Scoped discovery on one 5.x project never reads unrelated 5.x projects or 4.x history.
+	cbcPlan, err := p.ResolveReconciliationScopes(t.Context(), ReconciliationScopeRequest{Roots: []string{projA}})
+	require.NoError(t, err)
+	reads = map[string]int{}
+	var foundCBC []string
+	err = p.(ScopedStreamingDiscoverer).DiscoverScopesEach(scopedCtx, cbcPlan.Scopes, func(src SourceRef) error {
+		foundCBC = append(foundCBC, src.DisplayPath)
+		assert.Equal(t, filepath.Join(home, "projects"), src.Opaque.(claudeSource).Root)
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{cbcA}, foundCBC)
+	for dir := range reads {
+		assert.True(t, reconciliationScopeWithinOrSame(dir, projA), "read outside requested 5.x project: %s", dir)
+	}
 }
