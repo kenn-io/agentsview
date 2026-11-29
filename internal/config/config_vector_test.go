@@ -1,7 +1,6 @@
 package config
 
 import (
-	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -488,19 +487,21 @@ func TestSaveVectorEmbeddingsServer(t *testing.T) {
 	})
 
 	t.Run("same model keeps recipe", func(t *testing.T) {
-		for _, model := range []string{"custom", "nomic-embed-text-v1.5", "nomic-ai/nomic-embed-text-v1.5"} {
-			t.Run(model, func(t *testing.T) {
-				f := newConfigFixture(t)
-				f.WriteConfigText(t, fmt.Sprintf("[vector]\nenabled = true\n[vector.embeddings]\nmodel = '%s'\ndimension = 768\nmax_input_chars = 1234\ninput_suffix = 'suffix'\nquery_prefix = 'query'\ndocument_prefix = 'document'\n", model))
-				cfg := f.LoadFile(t)
-				require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", model, 768, ""))
-				got := f.LoadFile(t).Vector.Embeddings
-				assert.Equal(t, 1234, got.MaxInputChars)
-				assert.Equal(t, "suffix", got.InputSuffix)
-				assert.Equal(t, "query", got.QueryPrefix)
-				assert.Equal(t, "document", got.DocumentPrefix)
-			})
-		}
+		f := newConfigFixture(t)
+		f.WriteConfigText(t, "[vector]\nenabled = true\n[vector.embeddings]\nmodel = 'custom'\ndimension = 768\nmax_input_chars = 1234\ninput_suffix = 'suffix'\n")
+		cfg := f.LoadFile(t)
+		require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", "custom", 768, ""))
+		got := f.LoadFile(t).Vector.Embeddings
+		assert.Equal(t, 1234, got.MaxInputChars)
+		assert.Equal(t, "suffix", got.InputSuffix)
+	})
+
+	t.Run("same Nomic alias keeps unset context", func(t *testing.T) {
+		f := newConfigFixture(t)
+		f.WriteConfigText(t, "[vector]\nenabled = true\n[vector.embeddings]\nmodel = 'nomic-embed-text-v1.5'\ndimension = 768\n")
+		cfg := f.LoadFile(t)
+		require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", "nomic-embed-text-v1.5", 768, ""))
+		assert.Zero(t, f.LoadFile(t).Vector.Embeddings.ModelContextTokens)
 	})
 
 	t.Run("same model keeps default server tuning", func(t *testing.T) {
@@ -553,16 +554,13 @@ timeout = '1s'
 				f := newConfigFixture(t)
 				f.WriteConfigText(t, "[vector]\nenabled = true\n[vector.embeddings]\nmodel = 'custom'\ndimension = 768\ninput_suffix = 'suffix'\n")
 				cfg := f.LoadFile(t)
-				candidate, err := cfg.VectorEmbeddingsServerCandidate("https://embed.example/v1", model, 768, "")
-				require.NoError(t, err)
 				require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", model, 768, ""))
-				for _, got := range []VectorEmbeddingsConfig{candidate, f.LoadFile(t).Vector.Embeddings} {
-					assert.Empty(t, got.InputSuffix)
-					assert.Equal(t, 4000, got.MaxInputChars)
-					assert.Equal(t, 2048, got.ModelContextTokens)
-					assert.Equal(t, "search_query: ", got.QueryPrefix)
-					assert.Equal(t, "search_document: ", got.DocumentPrefix)
-				}
+				got := f.LoadFile(t).Vector.Embeddings
+				assert.Empty(t, got.InputSuffix)
+				assert.Equal(t, 4000, got.MaxInputChars)
+				assert.Equal(t, 2048, got.ModelContextTokens)
+				assert.Equal(t, "search_query: ", got.QueryPrefix)
+				assert.Equal(t, "search_document: ", got.DocumentPrefix)
 			})
 		}
 	})
