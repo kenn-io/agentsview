@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-11-19
+last_edited: 2026-11-28
 title: Hosted Raw Sync
 description: Upload original session files to an operator-managed server and resume interrupted transfers
 ---
@@ -577,13 +577,16 @@ SQLite coordination files are not uploaded separately. Homes containing only
 legacy transcripts are also supported. Augure Desktop remains separate and does
 not support raw capture.
 
-Each selected home or profile container must exist for a complete backfill. A
-database-only home can omit `sessions/`; AgentsView captures `state.db` and
-keeps the sessions path in its watch plan for transcripts added later. Missing
-selected homes or profile containers keep a backfill incomplete, so remove
-unavailable alternate-platform roots before the initial backfill. A configured
-profiles container stays the owner of its individual profile sources,
-including profiles created later.
+Every selected home or profile container must exist. A default configuration
+selects `~/.hermes/sessions`, `~/AppData/Local/hermes/sessions` and
+`~/.hermes/profiles` on every operating system, and backfill refuses to start
+while a selected root is missing. Set `hermes_sessions_dirs` to the roots that
+exist before the initial backfill. A database-only home can omit `sessions/`;
+AgentsView captures `state.db` and keeps the sessions path in its watch plan for
+transcripts added later. A configured profiles container stays the owner of its
+individual profile sources, including profiles created later. Symlinks and files
+directly inside the container are not profiles, as in local parsing, so they are
+not captured and do not stop the other profiles.
 
 Hosted Hermes refreshes replace session content but preserve archived sessions
 omitted from later snapshots, including removed database rows or transcripts.
@@ -592,6 +595,42 @@ session IDs in different homes stay separate, and adding or removing a home's
 database keeps the same source identity. Offset-free transcript timestamps use
 the parser machine's timezone; exact local/hosted timestamp parity requires the
 same timezone.
+
+#### Hermes home size limits
+
+Each home or profile is one source with one manifest, so the
+[shared limits](#isolation-and-processing-limits) apply to each home separately,
+not summed across profiles:
+
+- **4,096 manifest entries.** `state.db` counts as one entry, and so does each
+  `.jsonl` and `session_*.json` transcript. A session with both a JSONL and a
+  legacy JSON transcript counts twice.
+- **1 MiB canonical manifest.** Entry paths count toward it. A home at 4,096
+  entries with Hermes session-ID file names uses about 860 KB; much longer file
+  names can exceed the bound, and upload validation then rejects the capture.
+- **1 GiB materialized source.** Custody can still retain a larger capture, but
+  the hosted worker fails that generation with a `size_limit` diagnostic.
+
+AgentsView counts a home's entries before backing up `state.db` or hashing any
+file. A home with more than 4,096 entries is skipped: discovery records it as
+incomplete with the home, the count it reached and the limit, then continues
+with sibling profiles and other providers. Watch keeps capturing and uploading
+the other homes, and a full audit reports discovery as incomplete. A backfill
+captures the other homes but stays incomplete, with `discovery_incomplete` in
+its failures, until the home is back within the limit. Sessions already archived
+from a skipped or `size_limit` home stay archived; skipping never deletes them.
+
+Backfill output and watch logs omit local paths, so they report only that
+discovery is incomplete. To find the home, count `state.db` plus the transcripts
+in each home's `sessions/` directory, or in the home itself for a flat
+transcript root.
+
+| Example                                                     | Entries      | Result                                |
+| ----------------------------------------------------------- | ------------ | ------------------------------------- |
+| `~/.hermes` with a 300 MiB `state.db` and 1,200 transcripts | 1,201        | Supported, about 0.5 GiB materialized |
+| Three profiles, each with a database and 4,095 transcripts  | 4,096 each   | Supported; each profile is separate   |
+| A home with `state.db` and 4,096 transcripts                | 4,097        | Skipped; discovery incomplete         |
+| A 900 MiB `state.db` plus 200 MiB of transcripts            | Within limit | Retained; worker reports `size_limit` |
 
 ## Laptop raw watch daemon
 
