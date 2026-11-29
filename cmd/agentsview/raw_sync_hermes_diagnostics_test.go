@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/rawcapture"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
 	"go.kenn.io/agentsview/internal/rawwatch"
@@ -143,20 +144,31 @@ func TestRawSyncHermesSkippedRootWarnsOnStderr(t *testing.T) {
 			require.NoError(t, err)
 			root := tc.root(t, base)
 			cfg := loadHermesRootConfig(t, root)
-			t.Setenv("AGENTSVIEW_RAW_SYNC_URL", "https://sync.example.test")
-			t.Setenv("AGENTSVIEW_RAW_SYNC_DEVICE_ID", "device-a")
-			t.Setenv("AGENTSVIEW_RAW_SYNC_CREDENTIAL", "test-credential")
+			backfill := rawSyncBackfillConfig{
+				RunID: "skipped", DeviceID: "device-a", Server: "https://sync.example.test",
+				Providers: []string{"hermes"}, Format: "json", BatchSize: defaultRawSyncBackfillBatch,
+			}
+			selected, err := selectRawSyncBackfillProviders(cfg, backfill.Providers)
+			require.NoError(t, err)
+			checkpoint, err := rawcheckpoint.Open(t.Context(), filepath.Join(t.TempDir(), "backfill.db"))
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, checkpoint.Close()) })
+			require.NoError(t, checkpoint.SetDevice(t.Context(), backfill.DeviceID))
+			spec, err := rawSyncBackfillSpec(t.Context(), checkpoint, backfill, selected)
+			require.NoError(t, err)
 			want := tc.warning(root)
 
 			logs := captureLog(t)
-			output, err := executeCommand(newRootCommand(), "source", "raw", "backfill", "--run-id", "skipped", "--provider", "hermes", "--format", "json")
+			var output bytes.Buffer
+			err = runRawSyncBackfillAttempt(t.Context(), &output, backfill, checkpoint, spec,
+				[]parser.Provider{selected[0].Provider}, &acceptingRawSyncBackfillTransport{})
 			require.EqualError(t, err, "raw-sync backfill incomplete")
 			var progress rawcheckpoint.BackfillProgress
-			require.NoError(t, json.Unmarshal([]byte(output), &progress))
+			require.NoError(t, json.Unmarshal(output.Bytes(), &progress))
 			assert.False(t, progress.Complete)
 			assert.Equal(t, int64(1), progress.Failures["discovery_incomplete"])
 			assert.Equal(t, tc.captured, progress.Captured)
-			assert.NotContains(t, output, base, "JSON output names no local path")
+			assert.NotContains(t, output.String(), base, "JSON output names no local path")
 			assert.Contains(t, logs.String(), want)
 
 			logs.Reset()

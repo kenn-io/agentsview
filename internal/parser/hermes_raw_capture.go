@@ -68,7 +68,7 @@ func hermesRawHome(root hermesRawRoot, resolved string) (string, error) {
 		return home, nil
 	}
 	if hermesRawHomeHasOwnLayout(resolved) {
-		return "", incompleteDiscoveryError(AgentHermes, "plan Hermes sessions root "+resolved, hermesRawSkipError{fmt.Sprintf(
+		return "", incompleteDiscoveryError(AgentHermes, "plan Hermes sessions root "+resolved, rawCaptureOmittedSourceError{fmt.Sprintf(
 			"it holds its own state.db or sessions directory; configure %s to upload it as a Hermes home",
 			filepath.Join(resolved, "state.db"),
 		)})
@@ -134,12 +134,11 @@ func (p *hermesProvider) DiscoverRawCaptureSourcesEach(ctx context.Context, yiel
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			if skip, ok := errors.AsType[hermesRawSkipError](err); ok {
+			if skip, ok := errors.AsType[rawCaptureOmittedSourceError](err); ok {
 				warnHermesRawSkip(home, skip.reason)
+				return incompleteDiscoveryError(AgentHermes, "plan Hermes home "+home, err)
 			}
-			// One rejected home leaves discovery incomplete without
-			// stopping its siblings or later providers.
-			return incompleteDiscoveryError(AgentHermes, "plan Hermes home "+home, err)
+			return err
 		}
 		if len(plan.Entries) != 0 {
 			if err := yield(p.hermesRawSourceRef(raw)); err != nil {
@@ -151,7 +150,7 @@ func (p *hermesProvider) DiscoverRawCaptureSourcesEach(ctx context.Context, yiel
 			// and warns even when they are configured as their own root.
 			reason := fmt.Sprintf("transcripts in %s are outside the home and are not uploaded; add %s to hermes_sessions_dirs to upload them", target, target)
 			warnHermesRawSkip(filepath.Join(home, "sessions"), reason)
-			return incompleteDiscoveryError(AgentHermes, "plan Hermes home "+home, invalidRawCapturePlan("%s", reason))
+			return incompleteDiscoveryError(AgentHermes, "plan Hermes home "+home, rawCaptureOmittedSourceError{reason})
 		}
 		return nil
 	}
@@ -194,7 +193,7 @@ func (p *hermesProvider) DiscoverRawCaptureSourcesEach(ctx context.Context, yiel
 				var home string
 				if home, err = hermesRawHome(entry, root); err == nil {
 					err = visit(hermesRawSource{ConfiguredRoot: root, Home: home})
-				} else if skip, ok := errors.AsType[hermesRawSkipError](err); ok {
+				} else if skip, ok := errors.AsType[rawCaptureOmittedSourceError](err); ok {
 					warnHermesRawSkip(root, skip.reason)
 				}
 			}
@@ -206,7 +205,11 @@ func (p *hermesProvider) DiscoverRawCaptureSourcesEach(ctx context.Context, yiel
 			if ctx.Err() != nil {
 				return false, ctx.Err()
 			}
-			scanErr = errors.Join(scanErr, err)
+			rootErr, isIncomplete := rawCaptureIncompleteRootError(AgentHermes, configured, err)
+			if !isIncomplete {
+				return false, errors.Join(scanErr, err)
+			}
+			scanErr = errors.Join(scanErr, rootErr)
 		}
 	}
 	return scanErr == nil, scanErr
@@ -232,7 +235,7 @@ func hermesRawCapturePlan(ctx context.Context, raw hermesRawSource) (RawCaptureP
 	plan := RawCapturePlan{ConfiguredRoot: raw.ConfiguredRoot, CaptureRoot: raw.Home, SourceKey: filepath.Join(raw.Home, "state.db")}
 	addEntry := func(entry RawCaptureEntry) error {
 		if len(plan.Entries) == hermesRawCaptureMaxEntries {
-			return hermesRawSkipError{fmt.Sprintf(
+			return rawCaptureOmittedSourceError{fmt.Sprintf(
 				"Hermes home has at least %d manifest entries; the per-home limit is %d",
 				len(plan.Entries)+1, hermesRawCaptureMaxEntries,
 			)}
@@ -243,7 +246,7 @@ func hermesRawCapturePlan(ctx context.Context, raw hermesRawSource) (RawCaptureP
 	database := filepath.Join(raw.Home, "state.db")
 	if info, err := os.Lstat(database); err == nil {
 		if !info.Mode().IsRegular() {
-			return RawCapturePlan{}, hermesRawSkipError{database + " is not a regular file; replace it with the Hermes database file or remove it"}
+			return RawCapturePlan{}, rawCaptureOmittedSourceError{database + " is not a regular file; replace it with the Hermes database file or remove it"}
 		}
 		plan.SnapshotPath = "state.db"
 		if err := addEntry(RawCaptureEntry{Path: "state.db", LocalPath: database}); err != nil {
@@ -263,7 +266,7 @@ func hermesRawCapturePlan(ctx context.Context, raw hermesRawSource) (RawCaptureP
 			}
 			transcripts = target
 		} else if !info.IsDir() {
-			return RawCapturePlan{}, hermesRawSkipError{transcripts + " is not a directory; remove or rename it"}
+			return RawCapturePlan{}, rawCaptureOmittedSourceError{transcripts + " is not a directory; remove or rename it"}
 		}
 	} else if errors.Is(err, os.ErrNotExist) {
 		// Match the legacy parser: a DB home uses sessions/, while a file-only
@@ -320,7 +323,7 @@ func (p *hermesProvider) RawCaptureSourcesForChangedPath(ctx context.Context, re
 		if req.WatchRoot != "" {
 			watch := hermesRawEventPath(req.WatchRoot)
 			// A sessions watch also observes its sibling DB through the home root.
-			if !hermesPathWithinOrSame(raw.ConfiguredRoot, watch) && !hermesPathWithinOrSame(raw.Home, watch) && !hermesPathWithinOrSame(watch, raw.Home) {
+			if !rawCapturePathWithin(watch, raw.ConfiguredRoot) && !rawCapturePathWithin(watch, raw.Home) && !rawCapturePathWithin(raw.Home, watch) {
 				return nil
 			}
 		}
@@ -364,7 +367,7 @@ func (p *hermesProvider) RawCaptureSourcesForChangedPath(ctx context.Context, re
 		}
 		root := hermesRawEventPath(configured)
 		if entry.Container {
-			if !hermesPathWithinOrSame(changed, root) {
+			if !rawCapturePathWithin(root, changed) {
 				continue
 			}
 			if samePath(root, changed) {
@@ -406,21 +409,12 @@ func hermesRawChangeAffectsHome(changed, home, configured string) bool {
 	if samePath(changed, home) || samePath(changed, configured) || samePath(changed, filepath.Join(home, "sessions")) || samePath(changed, sessions) {
 		return true
 	}
-	if !hermesPathWithinOrSame(changed, home) {
+	if !rawCapturePathWithin(home, changed) {
 		return false
 	}
 	state := filepath.Join(home, "state.db")
 	return hermesStatePathAffectsArchive(changed, state) || samePath(changed, state+"-shm") || samePath(changed, state+"-journal") || hermesPathInTranscriptDir(hermesTranscriptRoot(home), changed) || hermesPathInTranscriptDir(sessions, changed)
 }
-
-// hermesRawSkipError reports why discovery skips a home and what to change.
-type hermesRawSkipError struct{ reason string }
-
-func (err hermesRawSkipError) Error() string {
-	return fmt.Sprintf("%v: %s", ErrInvalidRawCapturePlan, err.reason)
-}
-
-func (hermesRawSkipError) Unwrap() error { return ErrInvalidRawCapturePlan }
 
 // hermesRawExternalSessions reports a home's sessions link whose target is
 // outside the home, which the plan does not capture. A missing target still

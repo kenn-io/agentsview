@@ -248,6 +248,27 @@ func TestHermesRawCaptureIncompleteAndInterrupted(t *testing.T) {
 			"discovery must continue through a healthy configured root")
 		assert.Equal(t, filepath.Join(canonicalRawCaptureTestPath(t, healthyRoot), "state.db"), d.Sources[0].Key)
 	})
+	t.Run("fatal transcript discovery after partial root", func(t *testing.T) {
+		base := canonicalRawCaptureTestPath(t, t.TempDir())
+		missing := filepath.Join(base, "missing")
+		broken := filepath.Join(base, "broken")
+		healthy := filepath.Join(base, "healthy")
+		writeHermesRawTranscript(t, broken, "broken.jsonl")
+		writeHermesRawTranscript(t, healthy, "healthy.jsonl")
+		fatal := errors.New("unexpected transcript read failure")
+		ctx := withStreamingDirectoryReader(t.Context(), func(ctx context.Context, dir string, yield func(os.DirEntry) error) error {
+			if dir == filepath.Join(broken, "sessions") {
+				return fatal
+			}
+			return streamDirectoryEntriesDirect(ctx, dir, yield)
+		})
+
+		d, err := DiscoverRawCaptureSources(ctx, hermesRawFixtureProvider(t, missing, broken, healthy))
+		require.ErrorIs(t, err, fatal)
+		assert.False(t, OnlyRawCaptureOmissions(err))
+		assert.False(t, d.Complete)
+		assert.Empty(t, d.Sources, "a fatal planning error stops discovery before later roots")
+	})
 	t.Run("empty existing root", func(t *testing.T) {
 		d, err := DiscoverRawCaptureSources(t.Context(), hermesRawFixtureProvider(t, t.TempDir()))
 		require.NoError(t, err)
