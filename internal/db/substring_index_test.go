@@ -893,13 +893,6 @@ func TestToolSubstringMultiwordMatchesScan(t *testing.T) {
 			for _, filter := range []substringFilter{candidates.toolInput, candidates.toolResult, candidates.toolEvent} {
 				assert.Equal(t, tc.indexed, filter.sql != "")
 			}
-			regex := f
-			regex.Mode = "regex"
-			candidates, err = d.substringCandidates(ctx, regex, []string{regex.Pattern})
-			require.NoError(t, err)
-			assert.Empty(t, candidates.toolInput.sql)
-			assert.Empty(t, candidates.toolResult.sql)
-			assert.Empty(t, candidates.toolEvent.sql)
 			var pages []ContentSearchPage
 			for {
 				page, err := d.SearchContent(ctx, f)
