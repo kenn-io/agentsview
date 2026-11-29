@@ -60,10 +60,6 @@ func wireReplicaVectorSearch(
 	if !ok {
 		return nil
 	}
-	if appCfg.HostedRawMode() {
-		vectorStore.SetSemanticUnavailableReason(config.ErrHostedRawMode.Error())
-		return nil
-	}
 	_, hosted := store.(*postgres.HostedStore)
 	hostedHint := "configure [vector] and [vector.embeddings] for the hosted target, then run 'agentsview replica pg hosted-provision provision' with the owner target"
 	provider, ok := backend.(storage.VectorSearchProvider)
@@ -136,6 +132,18 @@ func wireReplicaVectorSearch(
 	return nil
 }
 
+// blockHostedReplicaRead keeps the hosted switch, which retires workstation
+// derivation, from giving a direct read an encoder. Replica servers own their
+// own encoding and never pass through here.
+func blockHostedReplicaRead(cfg config.Config, store storage.ReplicaStore) bool {
+	vectorStore, ok := store.(storage.VectorSearchStore)
+	if !ok || !cfg.HostedRawMode() {
+		return false
+	}
+	vectorStore.SetSemanticUnavailableReason(config.ErrHostedRawMode.Error())
+	return true
+}
+
 // wireReplicaReadVectorSearchFn is the direct-read service constructors' seam
 // for the vector wiring call, overridable in tests that inject fake stores.
 var wireReplicaReadVectorSearchFn = wireReplicaReadVectorSearch
@@ -153,7 +161,7 @@ func wireReplicaReadVectorSearch(
 	ctx context.Context, cfg config.Config, backend storage.Replica, store db.Store,
 ) {
 	replicaStore, ok := store.(storage.ReplicaStore)
-	if !ok {
+	if !ok || blockHostedReplicaRead(cfg, replicaStore) {
 		return
 	}
 	if err := wireReplicaVectorSearch(

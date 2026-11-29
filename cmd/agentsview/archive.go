@@ -88,12 +88,7 @@ The copy stays archive-only, with sync and publication permanently disabled, and
 			return errors.New("--spec is required")
 		}
 		if seed {
-			cfg, err := config.LoadReadOnlyFor(config.ScopeLocal)
-			if err != nil {
-				return err
-			}
-			report, err := rawarchive.Seed(cmd.Context(), specPath, cfg.DataDir, archiveProgress(cmd))
-			return errors.Join(err, writeArchiveJSON(cmd.OutOrStdout(), report))
+			return seedArchiveImport(cmd, specPath)
 		}
 		spec, err := rawarchive.LoadImportSpec(cmd.Context(), specPath)
 		if err != nil {
@@ -273,6 +268,20 @@ func withRawArchive(cmd *cobra.Command, run func(*rawarchive.Archive) error) (re
 	}
 	defer func() { retErr = errors.Join(retErr, archive.Close()) }()
 	return run(archive)
+}
+
+// seedArchiveImport publishes a new archive at the configured data directory,
+// which the hosted switch forbids, so it refuses before staging anything.
+func seedArchiveImport(cmd *cobra.Command, specPath string) error {
+	cfg, err := config.LoadReadOnlyFor(config.ScopeLocal)
+	if err != nil {
+		return err
+	}
+	if cfg.HostedRawMode() {
+		return config.ErrHostedRawMode
+	}
+	report, err := rawarchive.Seed(cmd.Context(), specPath, cfg.DataDir, archiveProgress(cmd))
+	return errors.Join(err, writeArchiveJSON(cmd.OutOrStdout(), report))
 }
 
 func archiveModeAfterRecovery(ctx context.Context, cfg config.Config) (bool, error) {

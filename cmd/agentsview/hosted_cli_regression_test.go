@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/rawarchive"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -172,21 +173,38 @@ func TestHostedUsageNoDaemonReadsArchive(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(source, "new-session.jsonl"), []byte(testjsonl.NewSessionBuilder().AddClaudeUser("2026-07-03T11:00:00Z", "unparsed fixture").AddClaudeAssistant("2026-07-03T11:00:05Z", "reply").String()), 0o600))
 	t.Setenv("CLAUDE_PROJECTS_DIR", filepath.Dir(source))
 	t.Setenv("AGENTSVIEW_CURSOR_ATTRIBUTION_DB", filepath.Join(dir, "missing-cursor.db"))
-	var stdout, stderr bytes.Buffer
-	processStderr := captureStderr(t, func() {
-		err := executeCLIWithLegacyFlagCompat([]string{"usage", "daily", "--json", "--since", "2026-07-01", "--until", "2026-07-03", "--timezone", "UTC"}, &stdout, &stderr)
-		require.NoError(t, err)
-	})
-	var report db.DailyUsageResult
-	require.NoError(t, json.Unmarshal(stdout.Bytes(), &report))
+	daily := func() (db.DailyUsageResult, string) {
+		var stdout, stderr bytes.Buffer
+		processStderr := captureStderr(t, func() {
+			err := executeCLIWithLegacyFlagCompat([]string{"usage", "daily", "--json", "--since", "2026-07-01", "--until", "2026-07-03", "--timezone", "UTC"}, &stdout, &stderr)
+			require.NoError(t, err)
+		})
+		var report db.DailyUsageResult
+		require.NoError(t, json.Unmarshal(stdout.Bytes(), &report))
+		return report, processStderr + stderr.String()
+	}
+	usageCacheFiles := func() []string {
+		files, globErr := filepath.Glob(filepath.Join(dir, "usage-cache-v*"))
+		require.NoError(t, globErr)
+		return files
+	}
+	report, diagnostics := daily()
 	assert.Equal(t, 2600, report.Totals.InputTokens)
-	assert.Contains(t, processStderr+stderr.String(), hostedLocalHistoryWarning)
+	assert.Empty(t, usageCacheFiles(), "hosted reads keep the usage cache in memory: no cache database or lease beside the archive")
+	assert.Contains(t, diagnostics, hostedLocalHistoryWarning)
 	archive, err := db.OpenReadOnly(t.Context(), sessionsDBPath(dir))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, archive.Close()) })
 	session, err := archive.GetSession(t.Context(), "new-session")
 	require.NoError(t, err)
 	assert.Nil(t, session)
+
+	// Ordinary reads of the same archive keep the persistent side cache.
+	t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "")
+	t.Setenv("CLAUDE_PROJECTS_DIR", t.TempDir())
+	ordinary, _ := daily()
+	assert.Equal(t, report.Totals, ordinary.Totals)
+	assert.NotEmpty(t, usageCacheFiles(), "non-hosted reads create the persistent usage cache")
 }
 
 func TestHostedSessionSyncDoesNotStartDaemon(t *testing.T) {
@@ -227,4 +245,58 @@ func TestHostedSessionSyncRemoteAndPGValidation(t *testing.T) {
 	err = executeCLIWithLegacyFlagCompat([]string{"session", "sync", "--pg", "--server", remote.URL, "fixture"}, &stdout, &stderr)
 	require.ErrorContains(t, err, "--server and --pg are mutually exclusive")
 	assert.Equal(t, 1, calls)
+}
+
+// archive import --seed assembles and publishes a new archive, so the hosted
+// switch must refuse it before staging anything, leaving the capture intact.
+func TestHostedArchiveSeedRefused(t *testing.T) {
+	isolateHostedCLITest(t)
+	source := filepath.Join(t.TempDir(), "source")
+	dbtest.WriteTestFile(t, filepath.Join(source, "telemetry-install-id"), []byte("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))
+	database, err := db.OpenIsolatedContext(t.Context(), filepath.Join(source, "sessions.db"))
+	require.NoError(t, err)
+	require.NoError(t, database.Close())
+	provider := t.TempDir()
+	dbtest.WriteTestFile(t, filepath.Join(provider, "project", "saved.jsonl"), []byte(testjsonl.NewSessionBuilder().AddClaudeUserWithSessionID("2026-01-01T00:00:00Z", "captured", "saved").String()))
+	captured := filepath.Join(t.TempDir(), "capture")
+	_, err = rawarchive.Capture(t.Context(), rawarchive.CaptureOptions{
+		DataDir: source, Destination: captured, Settings: rawarchive.RecoverySettings{LocalMachineName: "source"},
+		Roots: []rawarchive.RootSpec{{Provider: "claude", Path: provider}},
+	})
+	require.NoError(t, err)
+	snapshot := func() map[string]string {
+		files := map[string]string{}
+		require.NoError(t, filepath.WalkDir(captured, func(path string, entry os.DirEntry, walkErr error) error {
+			if walkErr != nil || entry.IsDir() {
+				return walkErr
+			}
+			content, readErr := os.ReadFile(path)
+			files[path] = string(content)
+			return readErr
+		}))
+		return files
+	}
+	before := snapshot()
+	parent := t.TempDir()
+	target := filepath.Join(parent, "seed")
+	t.Setenv("AGENTSVIEW_DATA_DIR", target)
+	seed := func() error {
+		cmd := newRootCommand()
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs([]string{"archive", "import", "--seed", "--spec", filepath.Join(captured, "capture.json")})
+		return cmd.ExecuteContext(t.Context())
+	}
+	t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "true")
+	require.ErrorIs(t, seed(), config.ErrHostedRawMode)
+	assert.NoDirExists(t, target)
+	entries, err := os.ReadDir(parent)
+	require.NoError(t, err)
+	assert.Empty(t, entries, "no staging directory is left beside the destination")
+	assert.Equal(t, before, snapshot(), "the valid capture is untouched")
+
+	t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "")
+	require.NoError(t, seed(), "the same capture and target seed when hosted mode is off")
+	assert.FileExists(t, filepath.Join(target, "sessions.db"))
 }

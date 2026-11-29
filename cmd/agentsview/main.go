@@ -2007,6 +2007,7 @@ func openReadOnlyDB(ctx context.Context, cfg config.Config) (*db.DB, error) {
 	applyCustomPricing(database, cfg)
 	if cfg.HostedRawMode() {
 		applyEmptyCatalogPricing(database, cfg.CustomModelPricing)
+		database.UseMemoryUsageCache()
 	}
 	if err := applyCursorSecret(database, cfg); err != nil {
 		database.Close()

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -206,4 +207,105 @@ func TestWireReplicaReadVectorSearchIgnoresNonReplicaStore(t *testing.T) {
 	require.NotPanics(t, func() {
 		wireReplicaReadVectorSearch(t.Context(), cfg, pgReplica{}, fakeStore)
 	})
+}
+
+// vectorServeStore is a SQLite-backed replica store that records the vector
+// wiring the shared gate installs, so startup can run without a live backend.
+type vectorServeStore struct {
+	*db.DB
+	searcher db.VectorSearcher
+	reason   string
+}
+
+func (s *vectorServeStore) SetVectorSearcher(v db.VectorSearcher) { s.searcher = v }
+func (s *vectorServeStore) SetSemanticUnavailableReason(r string) { s.reason = r }
+
+// vectorServeBackend serves one fake store that already holds the generation
+// matching the local embeddings config, and counts query encoders it is given.
+type vectorServeBackend struct {
+	storage.Replica
+	name     string
+	store    *vectorServeStore
+	gen      storage.VectorGenerationInfo
+	encoders int
+}
+
+func (b *vectorServeBackend) Name() string        { return b.name }
+func (b *vectorServeBackend) DisplayName() string { return b.name }
+func (b *vectorServeBackend) Targets(config.Config) ([]storage.ReplicaTargetRef, error) {
+	return []storage.ReplicaTargetRef{{}}, nil
+}
+
+func (b *vectorServeBackend) ResolveTarget(config.Config, storage.ReplicaTargetRef) (storage.ConfiguredReplica, error) {
+	return storage.ConfiguredReplica{Target: storage.ReplicaTarget{URL: "fake://replica"}}, nil
+}
+
+func (b *vectorServeBackend) OpenServeStore(context.Context, storage.ReplicaTarget) (storage.ReplicaStore, error) {
+	return b.store, nil
+}
+
+func (b *vectorServeBackend) VectorGenerations(context.Context, storage.ReplicaStore) ([]storage.VectorGenerationInfo, error) {
+	return []storage.VectorGenerationInfo{b.gen}, nil
+}
+
+func (b *vectorServeBackend) OpenVectorSearcher(
+	_ context.Context, _ storage.ReplicaStore, gen storage.VectorGenerationInfo, _ int, encode storage.VectorQueryEncoder,
+) (db.VectorSearcher, string, error) {
+	if encode != nil {
+		b.encoders++
+	}
+	if gen.Fingerprint != b.gen.Fingerprint {
+		return nil, "no matching generation", nil
+	}
+	return struct{ db.VectorSearcher }{}, "", nil
+}
+
+func vectorServeFixture(t *testing.T, name string, hosted bool) (config.Config, *vectorServeBackend) {
+	t.Helper()
+	cfg, err := config.Default()
+	require.NoError(t, err)
+	cfg.DataDir = t.TempDir()
+	cfg.Host, cfg.Port, cfg.CursorSecret = "127.0.0.1", 0, "Zml4dHVyZS1jdXJzb3Itc2VjcmV0LTMyLWJ5dGVzISE="
+	cfg.RawSync.Hosted = hosted
+	cfg.Vector.Enabled = true
+	cfg.Vector.Embeddings.Model, cfg.Vector.Embeddings.Dimension = "fixture", 2
+	cfg.Vector.Embeddings.DefaultServer = "fixture"
+	cfg.Vector.Embeddings.Servers = map[string]config.VectorEmbeddingsServerConfig{"fixture": {Endpoint: "http://example.test", Timeout: "30s"}}
+	gen := vectorGeneration(cfg.Vector.Embeddings)
+	store := &vectorServeStore{DB: dbtest.OpenTestDBAt(t, filepath.Join(t.TempDir(), "replica.db"))}
+	return cfg, &vectorServeBackend{
+		name: name, store: store,
+		gen: storage.VectorGenerationInfo{Fingerprint: gen.Fingerprint(), Model: gen.Model, Dimension: gen.Dimensions},
+	}
+}
+
+// The hosted switch retires workstation derivation. A replica server holds its
+// own generation and encoder, so ordinary serve keeps semantic search whether
+// or not the serving process has the switch set.
+func TestReplicaServeKeepsSemanticSearchWithHostedFlag(t *testing.T) {
+	for _, hosted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("hosted=%t", hosted), func(t *testing.T) {
+			cfg, backend := vectorServeFixture(t, "clickhouse", hosted)
+			startup, err := prepareReplicaServeImpl(t.Context(), backend, cfg, "", nil, false)
+			require.NoError(t, err)
+			t.Cleanup(startup.cleanup)
+			assert.NotNil(t, backend.store.searcher, "semantic search reason: %q", backend.store.reason)
+			assert.Empty(t, backend.store.reason)
+			assert.Equal(t, 1, backend.encoders, "serve builds the query encoder")
+		})
+	}
+}
+
+// Workstation direct reads of a PG or ClickHouse replica stay blocked by the
+// hosted switch and never build an encoder, even with a matching generation.
+func TestHostedDirectReplicaReadDoesNotWireEncoder(t *testing.T) {
+	for _, name := range []string{"pg", "clickhouse"} {
+		t.Run(name, func(t *testing.T) {
+			cfg, backend := vectorServeFixture(t, name, true)
+			wireReplicaReadVectorSearch(t.Context(), cfg, backend, backend.store)
+			assert.Nil(t, backend.store.searcher)
+			assert.Zero(t, backend.encoders, "no query encoder is wired")
+			assert.Equal(t, config.ErrHostedRawMode.Error(), backend.store.reason)
+		})
+	}
 }

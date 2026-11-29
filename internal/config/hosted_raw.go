@@ -76,9 +76,8 @@ func hostedRawEnv() (hosted, set bool, err error) {
 func rejectUnknownRawSyncKeys(meta toml.MetaData) error {
 	for _, key := range meta.Undecoded() {
 		if key[0] == "raw_sync" {
-			return rawSyncConfigError(fmt.Sprintf(
-				"%s is an unknown config key. Use raw_sync.hosted",
-				key.String()))
+			return rawSyncConfigError(
+				key.String() + " is an unknown config key. Use raw_sync.hosted")
 		}
 	}
 	return nil
