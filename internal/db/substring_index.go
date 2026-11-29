@@ -100,10 +100,12 @@ var toolSubstringFields = []toolSubstringField{
 // missing or unrecognized state keeps the existing trigger behavior.
 func toolSubstringBuiltSQL(field int, idExpr string) string {
 	return fmt.Sprintf(`NOT EXISTS (SELECT 1 FROM stats WHERE key='%s'
- AND CAST(value AS TEXT) LIKE '1:%%:%%'
- AND (CAST(substr(value, 3, instr(substr(value, 3), ':') - 1) AS INTEGER) < %d
+ AND CASE WHEN CAST(value AS TEXT) = '1:ready' THEN 0
+ WHEN CAST(value AS TEXT) LIKE '1:%%:%%' THEN
+ (CAST(substr(value, 3, instr(substr(value, 3), ':') - 1) AS INTEGER) < %d
  OR (CAST(substr(value, 3, instr(substr(value, 3), ':') - 1) AS INTEGER) = %d
- AND %s > CAST(substr(value, 3 + instr(substr(value, 3), ':')) AS INTEGER))))`, toolSubstringStateKey, field, field, idExpr)
+ AND %s > CAST(substr(value, 3 + instr(substr(value, 3), ':')) AS INTEGER)))
+ ELSE 0 END)`, toolSubstringStateKey, field, field, idExpr)
 }
 
 func toolSubstringDDL(field int, f toolSubstringField) string {
@@ -176,12 +178,18 @@ func prepareToolSubstringIndex(ctx context.Context, w *writerHandle) (bool, erro
 				return false, err
 			}
 		}
-		for field, f := range toolSubstringFields {
-			if _, err = tx.ExecContext(ctx, toolSubstringDDL(field, f)); err != nil {
+		if _, err = tx.ExecContext(ctx, "DELETE FROM stats WHERE key=?", toolSubstringStateKey); err != nil {
+			return false, err
+		}
+	}
+	// A pending build may have been created by a version with ungated triggers.
+	for field, f := range toolSubstringFields {
+		for _, suffix := range []string{"_ai", "_ad", "_au"} {
+			if _, err = tx.ExecContext(ctx, "DROP TRIGGER IF EXISTS "+f.index+suffix); err != nil {
 				return false, err
 			}
 		}
-		if _, err = tx.ExecContext(ctx, "DELETE FROM stats WHERE key=?", toolSubstringStateKey); err != nil {
+		if _, err = tx.ExecContext(ctx, toolSubstringDDL(field, f)); err != nil {
 			return false, err
 		}
 	}

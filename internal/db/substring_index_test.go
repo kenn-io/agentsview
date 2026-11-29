@@ -1033,6 +1033,44 @@ func TestToolSubstringPendingWritesAtCursor(t *testing.T) {
 	assert.Zero(t, count("tool_event_trigram_fts", "cha"))
 }
 
+func TestToolSubstringResumeReplacesUngatedTriggers(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	seedSearchSession(t, d, "s", "proj", [][2]string{{"assistant", "running"}})
+	dropToolSubstringIndexForTest(t, d)
+	pending, err := prepareToolSubstringIndex(ctx, d.getWriter())
+	require.NoError(t, err)
+	require.True(t, pending)
+	for _, f := range toolSubstringFields {
+		for _, suffix := range []string{"_ai", "_ad", "_au"} {
+			_, err = d.getWriter().ExecContext(ctx, "DROP TRIGGER "+f.index+suffix)
+			require.NoError(t, err)
+		}
+		_, err = d.getWriter().ExecContext(ctx, fmt.Sprintf(`CREATE TRIGGER %s_ai AFTER INSERT ON %s BEGIN
+ INSERT INTO %s(rowid, %s) VALUES(new.id, new.%s); END`, f.index, f.source, f.index, f.column, f.column))
+		require.NoError(t, err)
+	}
+	pending, err = prepareToolSubstringIndex(ctx, d.getWriter())
+	require.NoError(t, err)
+	require.True(t, pending)
+	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json,result_content)
+ SELECT id,session_id,'Read','Read','needle input','needle result' FROM messages WHERE session_id='s'`)
+	require.NoError(t, err)
+	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
+ VALUES('s',0,'','stdout','success','needle event',12,0)`)
+	require.NoError(t, err)
+	for _, f := range toolSubstringFields {
+		var n int
+		require.NoError(t, d.getReader().QueryRow(ctx, "SELECT count(*) FROM "+f.index+" WHERE "+f.index+" MATCH 'nee'").Scan(&n))
+		assert.Zero(t, n, f.index)
+	}
+	for done := false; !done; {
+		done, err = buildToolSubstringBatch(ctx, d.getWriter())
+		require.NoError(t, err)
+	}
+	assert.Len(t, substringHits(t, d, ContentSearchFilter{Pattern: "needle", Sources: []string{"tool_input", "tool_result"}, Limit: 10}), 3)
+}
+
 func TestToolSubstringCursorSurvivesAnotherHandleRebuild(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "archive.db")
