@@ -22,13 +22,47 @@ const hermesRawCaptureMaxEntries = 4096
 // The configured owner can instead be its sessions directory or profiles parent.
 type hermesRawSource struct{ ConfiguredRoot, Home string }
 
-func hermesRawHomeForConfiguredRoot(configured, resolved string) string {
-	if filepath.Base(configured) != "sessions" ||
-		filepath.Base(resolved) != "sessions" ||
-		hermesRawHomeHasOwnLayout(resolved) {
-		return resolved
+// hermesRawRoot is one configured Hermes root as raw capture reads it: the
+// directory to open, the spelling configured before shared configuration
+// resolved links, and whether the root named state.db explicitly.
+type hermesRawRoot struct {
+	Dir, Spelling string
+	ExplicitState bool
+}
+
+func (p *hermesProvider) hermesRawRoots() []hermesRawRoot {
+	roots := p.ProviderBase.ConfiguredRoots()
+	out := make([]hermesRawRoot, 0, len(roots))
+	for _, root := range roots {
+		root = absoluteHermesPath(root)
+		entry := hermesRawRoot{Dir: root, Spelling: p.sources.spelling(root)}
+		if filepath.Base(root) == "state.db" {
+			entry.Dir = filepath.Dir(root)
+			entry.ExplicitState = true
+		}
+		out = append(out, entry)
 	}
-	return filepath.Dir(resolved)
+	return out
+}
+
+// hermesRawHome picks the home a root captures from its spelling, never from
+// the directory's current contents, so a source keeps one identity while its
+// database comes and goes. An explicit .../state.db names its directory. A bare
+// .../sessions is its parent home's transcript directory; one holding its own
+// state.db or sessions directory is ambiguous and is refused, pointing at the
+// explicit spelling. Any other root is the home itself.
+func hermesRawHome(root hermesRawRoot, resolved string) (string, error) {
+	if root.ExplicitState || filepath.Base(root.Spelling) != "sessions" ||
+		filepath.Base(resolved) != "sessions" {
+		return resolved, nil
+	}
+	if hermesRawHomeHasOwnLayout(resolved) {
+		return "", incompleteDiscoveryError(AgentHermes, "plan Hermes sessions root "+resolved, invalidRawCapturePlan(
+			"it holds its own state.db or sessions directory; configure %s to capture it as a Hermes home",
+			filepath.Join(resolved, "state.db"),
+		))
+	}
+	return filepath.Dir(resolved), nil
 }
 
 func hermesRawHomeHasOwnLayout(root string) bool {
@@ -51,18 +85,15 @@ func withHermesRawCapture(agent AgentType, caps Capabilities) Capabilities {
 }
 
 func (p *hermesProvider) ConfiguredRoots() []string {
-	roots := p.ProviderBase.ConfiguredRoots()
 	if p.spec.agent != AgentHermes {
-		return roots
+		return p.ProviderBase.ConfiguredRoots()
 	}
-	for i, root := range roots {
-		root = absoluteHermesPath(root)
-		if filepath.Base(root) == "state.db" {
-			root = filepath.Dir(root)
-		}
-		roots[i] = root
+	roots := p.hermesRawRoots()
+	out := make([]string, 0, len(roots))
+	for _, root := range roots {
+		out = append(out, root.Dir)
 	}
-	return roots
+	return out
 }
 
 func (p *hermesProvider) DiscoverRawCaptureSourcesEach(ctx context.Context, yield func(SourceRef) error) (bool, error) {
@@ -105,7 +136,8 @@ func (p *hermesProvider) DiscoverRawCaptureSourcesEach(ctx context.Context, yiel
 		return nil
 	}
 	var scanErr error
-	for _, configured := range p.ConfiguredRoots() {
+	for _, entry := range p.hermesRawRoots() {
+		configured := entry.Dir
 		if err := ctx.Err(); err != nil {
 			return false, err
 		}
@@ -139,8 +171,10 @@ func (p *hermesProvider) DiscoverRawCaptureSourcesEach(ctx context.Context, yiel
 					return nil
 				})
 			} else {
-				home := hermesRawHomeForConfiguredRoot(configured, root)
-				err = visit(hermesRawSource{ConfiguredRoot: root, Home: home})
+				var home string
+				if home, err = hermesRawHome(entry, root); err == nil {
+					err = visit(hermesRawSource{ConfiguredRoot: root, Home: home})
+				}
 			}
 		}
 		if err != nil {
@@ -301,7 +335,8 @@ func (p *hermesProvider) RawCaptureSourcesForChangedPath(ctx context.Context, re
 		}
 		return nil
 	}
-	for _, configured := range p.ConfiguredRoots() {
+	for _, entry := range p.hermesRawRoots() {
+		configured := entry.Dir
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -330,7 +365,10 @@ func (p *hermesProvider) RawCaptureSourcesForChangedPath(ctx context.Context, re
 			}
 			continue
 		}
-		home := hermesRawHomeForConfiguredRoot(configured, root)
+		home, err := hermesRawHome(entry, root)
+		if err != nil {
+			continue // The audit reports the refused root as incomplete.
+		}
 		if hermesRawChangeAffectsHome(changed, home, root) {
 			if err := visit(hermesRawSource{ConfiguredRoot: root, Home: home}); err != nil {
 				return nil, err

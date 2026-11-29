@@ -5059,17 +5059,30 @@ schemas keep their existing ordering behavior.
   directory is a dynamic container, so a configured symlink to that container
   must retain its container role after raw backfill canonicalizes and resumes
   saved roots.
-- **Configured sessions path check (2026-11-04):** When a configured
-  `sessions` path resolves to another `sessions` directory, AgentsView derives
-  the Hermes home from its parent. A resolved root that owns its own
-  `state.db` or nested `sessions/` stays a home even when its basename is
-  `sessions`; a differently named flat transcript target stays the transcript
-  root. A configured root that is itself a directory symlink is watched at its
-  target, so database, WAL and transcript events reach the source selected
-  during discovery. Other roots keep their configured spelling, including
-  below a symlinked ancestor, because local changed-path routing matches watch
-  roots by prefix. Coverage includes
-  `TestHermesRawCaptureConfiguredSessionsHomeWithDatabase`,
+- **Configured sessions path check (2026-11-04, revised 2026-11-28):** Raw
+  capture decides a root's role from the spelling configured before shared
+  configuration resolves links, never from the directory's current contents,
+  so a home keeps one source identity while its database comes and goes. A
+  bare `.../sessions` whose target is also named `sessions` is the parent
+  home's transcript directory; if it holds its own `state.db` or nested
+  `sessions/`, discovery reports it incomplete and names the explicit
+  `.../sessions/state.db` spelling, which selects that directory as the home
+  whether the database is present, missing or back. A differently named flat
+  transcript target, or an alias to another home's `sessions` directory, is its
+  own transcript root and never adopts a sibling database. A linked
+  `.hermes/profiles` keeps its container role. Backfill restores an explicit
+  `state.db` spelling from the run's saved config entries; a retargeted link
+  changes those entries, so resume is refused. A `state.db` linked to a
+  differently named file resolves to that file and fails closed. A configured
+  root that is itself a directory symlink is watched at its target; other
+  roots keep their configured spelling, including below a symlinked ancestor,
+  because local changed-path routing matches watch roots by prefix. Coverage
+  includes `TestHermesRawCaptureBareSessionsRootWithOwnDatabaseIsRefused`,
+  `TestHermesRawCaptureExplicitStateDBKeepsHomeIdentity`,
+  `TestRawSyncHermesSessionsAliasFromConfigKeepsTranscriptRootRole`,
+  `TestRawSyncHermesProfilesSymlinkFromConfigKeepsContainerRole`,
+  `TestRawSyncHermesRetargetedAliasRefusesResume`,
+  `TestRawSyncHermesLinkedStateDBFileFailsClosed`,
   `TestHermesWatchPlanKeepsSpellingUnderSymlinkedAncestor`,
   `TestHermesRawCaptureSessionsSymlinkDiscoveryAndEvents`, and
   `TestHermesRawCaptureSessionsSymlinkToFlatTranscriptRoot`.

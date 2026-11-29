@@ -346,13 +346,19 @@ func rawSyncBackfillSpec(
 			}
 			roots = append(roots, rawcheckpoint.BackfillRoot{
 				ConfiguredRoot: root, ProjectPath: projectPath,
-				HermesProfilesContainer: typ == parser.AgentHermes &&
-					parser.IsHermesProfilesContainer(path),
+				HermesProfilesContainer: hermesProfilesContainerRoot(item.Provider, path),
 			})
 		}
 		spec.Roots = append(spec.Roots, bindRawSyncBackfillProviderRoots(item, roots)...)
 	}
 	return spec, nil
+}
+
+// hermesProfilesContainerRoot asks the provider, which knows the root's
+// configured spelling, whether a Hermes root is a profiles container.
+func hermesProfilesContainerRoot(provider parser.Provider, root string) bool {
+	container, ok := provider.(interface{ IsHermesProfilesContainerRoot(string) bool })
+	return ok && container.IsHermesProfilesContainerRoot(root)
 }
 
 // resumeRawSyncBackfillProvider uses the saved roots and project metadata even
@@ -377,6 +383,8 @@ func bindRawSyncBackfillProviderRoots(item *rawSyncBackfillProvider, roots []raw
 	providerConfig.RawCaptureProjectDirs = make(map[string]string)
 	providerConfig.RawCaptureHermesProfilesContainerRoots = make(map[string]bool)
 	seen := make(map[string]bool, len(roots))
+	explicitState := hermesExplicitStateDirs(item)
+	localRoots := make([]string, 0, len(roots))
 	for _, root := range roots {
 		if seen[root.ID] {
 			continue
@@ -386,7 +394,13 @@ func bindRawSyncBackfillProviderRoots(item *rawSyncBackfillProvider, roots []raw
 			Provider: root.Provider, ConfiguredRootID: root.ID, ProjectPath: root.ProjectPath,
 			HermesProfilesContainer: root.HermesProfilesContainer,
 		})
-		providerConfig.Roots = append(providerConfig.Roots, root.LocalPath)
+		localRoots = append(localRoots, root.LocalPath)
+		providerRoot := root.LocalPath
+		if explicitState[filepath.Clean(root.LocalPath)] {
+			// Keep the explicit spelling that makes this directory the home.
+			providerRoot = filepath.Join(root.LocalPath, "state.db")
+		}
+		providerConfig.Roots = append(providerConfig.Roots, providerRoot)
 		if root.HermesProfilesContainer {
 			providerConfig.RawCaptureHermesProfilesContainerRoots[root.LocalPath] = true
 		}
@@ -396,9 +410,30 @@ func bindRawSyncBackfillProviderRoots(item *rawSyncBackfillProvider, roots []raw
 	}
 	if item.factory != nil {
 		item.Provider = item.factory.NewProvider(providerConfig)
-		item.ConfiguredRoots = providerConfig.Roots
+		item.ConfiguredRoots = localRoots
 	}
 	return selection
+}
+
+// hermesExplicitStateDirs lists the directories of Hermes entries configured
+// as .../state.db. Saved roots hold only the directory, and the run's config
+// entries, which resume must match, keep the explicit spelling.
+func hermesExplicitStateDirs(item *rawSyncBackfillProvider) map[string]bool {
+	dirs := make(map[string]bool)
+	if item.Provider == nil || item.Provider.Definition().Type != parser.AgentHermes {
+		return dirs
+	}
+	for _, entry := range item.ConfigEntries {
+		if filepath.Base(entry) != "state.db" {
+			continue
+		}
+		dir := filepath.Dir(entry)
+		if canonical, err := filepath.EvalSymlinks(dir); err == nil {
+			dir = canonical
+		}
+		dirs[filepath.Clean(dir)] = true
+	}
+	return dirs
 }
 
 func recoverRawSyncBackfillProgress(

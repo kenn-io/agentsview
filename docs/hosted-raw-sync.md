@@ -527,7 +527,26 @@ Every selected home or profile container must exist. A default configuration
 selects `~/.hermes/sessions`, `~/AppData/Local/hermes/sessions` and
 `~/.hermes/profiles` on every operating system, and backfill refuses to start
 while a selected root is missing. Set `hermes_sessions_dirs` to the roots that
-exist before the initial backfill. A database-only home can omit `sessions/`;
+exist before the initial backfill.
+
+How a root is spelled decides what it captures:
+
+- `~/.hermes/sessions`, or any bare `.../sessions`, is the transcript directory
+  of its parent home, so the home is `~/.hermes` and its database is
+  `~/.hermes/state.db`.
+- `.../state.db` makes its directory the home, whether the database exists yet
+  or not. Use it for a home whose own directory is named `sessions`: a bare
+  `.../sessions` that contains its own `state.db` or `sessions/` is skipped as
+  incomplete discovery, with a message naming the `.../sessions/state.db`
+  spelling to configure instead.
+- Any other directory, including a link to another home's `sessions/`, is a home
+  or a flat transcript directory of its own and never picks up a database next
+  to it.
+- `~/.hermes/profiles`, including a link to it, is a profiles container.
+
+Roles follow the spelling you configured, even after AgentsView resolves links
+in it. Changing where a configured link points makes an existing backfill run
+refuse to resume; start a new run ID. A database-only home can omit `sessions/`;
 AgentsView captures `state.db` and keeps the sessions path in its watch plan for
 transcripts added later. A configured profiles container stays the owner of its
 individual profile sources, including profiles created later. Symlinks and files
