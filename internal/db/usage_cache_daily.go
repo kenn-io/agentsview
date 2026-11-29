@@ -29,13 +29,13 @@ type usageDailyFactsSessionCost struct {
 func (db *DB) GetDailyUsage(
 	ctx context.Context, filter UsageFilter,
 ) (DailyUsageResult, error) {
-	defer db.holdUsageRollup()()
 	return db.keptDailyUsage(ctx, filter)
 }
 
 func (db *DB) getDailyUsageUncached(
 	ctx context.Context, filter UsageFilter,
 ) (DailyUsageResult, error) {
+	defer db.holdUsageRollup()()
 	kind := usageQueryKindToken
 	if filter.ActiveSince == "" && filter.Termination == "" {
 		kind = usageQueryKindDayTotals
