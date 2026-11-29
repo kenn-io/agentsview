@@ -217,7 +217,6 @@ func TestCompleteScopedUpgradeWithoutPending(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d := testDBAtPath(t, path, "source")
-	seedSearchSession(t, d, "session", "project", [][2]string{{"user", "saved message"}})
 	dropToolSubstringIndexForTest(t, d)
 	require.NoError(t, d.Close())
 	d, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)

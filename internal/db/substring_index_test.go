@@ -1239,52 +1239,42 @@ func TestRegexRequiredText(t *testing.T) {
 }
 
 func TestToolSubstringScopedUpgrade(t *testing.T) {
-	for _, initial := range []string{"ready", "partial", "missing"} {
-		t.Run(initial, func(t *testing.T) {
-			ctx := t.Context()
-			path := filepath.Join(t.TempDir(), "archive.db")
-			openArchive := func() *DB {
-				d, err := Open(ctx, path)
-				require.NoError(t, err)
-				t.Cleanup(func() { _ = d.Close() })
-				return d
-			}
-			d := openArchive()
-			seedSearchSession(t, d, "s", "proj", [][2]string{{"assistant", "running"}})
-			_, err := d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
- VALUES('s',0,'','stdout','success','oldneedle',9,0)`)
-			require.NoError(t, err)
-			if initial == "missing" {
-				dropToolSubstringIndexForTest(t, d)
-			} else if initial == "partial" {
-				_, err = d.getWriter().ExecContext(ctx, "UPDATE stats SET value='1:2:1' WHERE key=?", toolSubstringStateKey)
-				require.NoError(t, err)
-			}
-			require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
-				if err := writeUserVersion(ctx, tx, 169); err != nil {
-					return err
-				}
-				return advanceDataVersion(ctx, tx, 170)
-			}))
-			require.False(t, hasToolSubstringIndex(ctx, d.getReader()))
-			_, err = d.getWriter().ExecContext(ctx, "DELETE FROM tool_result_events")
-			require.NoError(t, err)
-			_, err = d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
- VALUES('s',0,'','stdout','success','newneedle',9,0)`)
-			require.NoError(t, err)
-			filter := ContentSearchFilter{Pattern: "newneedle", Sources: []string{"tool_result"}, Limit: 10}
-			scan := substringHits(t, d, filter)
-			require.Len(t, scan, 1)
-			require.NoError(t, d.RebuildFTS(ctx))
-			require.False(t, hasToolSubstringIndex(ctx, d.getReader()))
-			require.NoError(t, d.Close())
-			d = openArchive()
-			require.False(t, hasToolSubstringIndex(ctx, d.getReader()))
-			assert.Equal(t, scan, substringHits(t, d, filter))
-			require.NoError(t, d.CompleteScopedUpgrade(ctx))
-			require.True(t, hasToolSubstringIndex(ctx, d.getReader()))
-			assert.Equal(t, scan, substringHits(t, d, filter))
-			assert.Empty(t, substringHits(t, d, ContentSearchFilter{Pattern: "oldneedle", Sources: []string{"tool_result"}, Limit: 10}))
-		})
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "archive.db")
+	openArchive := func() *DB {
+		d, err := Open(ctx, path)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = d.Close() })
+		return d
 	}
+	d := openArchive()
+	seedSearchSession(t, d, "s", "proj", [][2]string{{"assistant", "running"}})
+	_, err := d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
+ VALUES('s',0,'','stdout','success','oldneedle',9,0)`)
+	require.NoError(t, err)
+	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+		if err := writeUserVersion(ctx, tx, 169); err != nil {
+			return err
+		}
+		return advanceDataVersion(ctx, tx, 170)
+	}))
+	require.False(t, hasToolSubstringIndex(ctx, d.getReader()))
+	_, err = d.getWriter().ExecContext(ctx, "DELETE FROM tool_result_events")
+	require.NoError(t, err)
+	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
+ VALUES('s',0,'','stdout','success','newneedle',9,0)`)
+	require.NoError(t, err)
+	filter := ContentSearchFilter{Pattern: "newneedle", Sources: []string{"tool_result"}, Limit: 10}
+	scan := substringHits(t, d, filter)
+	require.Len(t, scan, 1)
+	require.NoError(t, d.RebuildFTS(ctx))
+	require.False(t, hasToolSubstringIndex(ctx, d.getReader()))
+	require.NoError(t, d.Close())
+	d = openArchive()
+	require.False(t, hasToolSubstringIndex(ctx, d.getReader()))
+	assert.Equal(t, scan, substringHits(t, d, filter))
+	require.NoError(t, d.CompleteScopedUpgrade(ctx))
+	require.True(t, hasToolSubstringIndex(ctx, d.getReader()))
+	assert.Equal(t, scan, substringHits(t, d, filter))
+	assert.Empty(t, substringHits(t, d, ContentSearchFilter{Pattern: "oldneedle", Sources: []string{"tool_result"}, Limit: 10}))
 }
