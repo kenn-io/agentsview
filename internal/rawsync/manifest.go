@@ -412,7 +412,7 @@ func NormalizeRootAliases(aliases []string) ([]string, error) {
 	seen := make(map[string]struct{}, len(validated))
 	for _, alias := range validated {
 		if err := rawpath.ValidateRootAlias(alias, maxSourceKeyBytes); err != nil {
-			return nil, fmt.Errorf("%w: %s", ErrInvalid, err)
+			return nil, fmt.Errorf("%w: %s", ErrInvalid, err.Error())
 		}
 		if _, exists := seen[alias]; exists {
 			return nil, fmt.Errorf("%w: duplicate manifest root alias", ErrInvalid)
@@ -425,7 +425,7 @@ func NormalizeRootAliases(aliases []string) ([]string, error) {
 
 func validateSourceKey(value string) error {
 	if err := rawpath.ValidateSourceKey(value, maxSourceKeyBytes); err != nil {
-		return fmt.Errorf("%w: %s", ErrInvalid, err)
+		return fmt.Errorf("%w: %s", ErrInvalid, err.Error())
 	}
 	return nil
 }

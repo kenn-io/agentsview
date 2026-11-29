@@ -473,6 +473,14 @@ becomes eligible. An incomplete attempt prints current aggregate progress and
 exits with status 2. Fix the unavailable root, local spool capacity, device
 authorization, network, or server rejection, then run the same command again.
 
+For Pi, Oh My Pi, OMO, StepCode, and Prime Agent, a transcript symlink that
+points outside its configured root leaves discovery incomplete for that
+provider. Healthy transcripts can still be captured and uploaded, but backfill
+cannot finish and watch defers deletions for that provider. Remove the symlink,
+or make it point inside the root, then run the command again. Status and errors
+do not include paths, so you may need to inspect the configured roots to find
+it.
+
 Two failures end a run for good. Repeating the run cannot finish it, so start a
 new run ID to capture the affected source again:
 
@@ -522,8 +530,8 @@ directory. A parent whose
 session header follows a record over 64 MiB resolves as local parsing does,
 while the capture still holds its bytes. Captured parent bytes count against
 the capture budget, so a child plus its parent can exceed the default 1 GiB
-outbox. The existing outbox-capacity error then applies, and the capture stays
-degraded. Periodic audits refresh parent dependencies.
+outbox. The capture is marked degraded when it exceeds the outbox limit.
+Periodic audits refresh parent dependencies.
 
 Captures without root aliases use manifest v1, including queued captures from
 older clients. A Pi-family capture whose parent needs an alternate root
