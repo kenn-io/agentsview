@@ -14,6 +14,9 @@ import (
 )
 
 func setupImageText(ctx context.Context, cfg config.Config, database *db.DB) (*imagetext.Manager, error) {
+	if cfg.HostedRawMode() {
+		return nil, nil
+	}
 	if !cfg.ImageText.Enabled || cfg.ArchiveContent.OmitsToolContent() || database.ArchiveContent().OmitsToolContent() {
 		if cfg.ImageText.Enabled {
 			log.Print("image_text: disabled because archive_content omits tool results; clearing image text")

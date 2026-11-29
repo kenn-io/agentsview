@@ -118,6 +118,9 @@ func runEmbeddingsSwitch(
 	if err != nil {
 		return fmt.Errorf("loading config: %w", err)
 	}
+	if cfg.HostedRawMode() {
+		return config.ErrHostedRawMode
+	}
 	if cfg.ArchiveContent.UsageOnly() {
 		return requireVectorEnabled(cfg)
 	}
@@ -651,6 +654,9 @@ func runEmbeddingsBuild(
 	cfg, err := loadDaemonClientConfig(config.ScopeVector)
 	if err != nil {
 		return fmt.Errorf("loading config: %w", err)
+	}
+	if cfg.HostedRawMode() {
+		return config.ErrHostedRawMode
 	}
 	if cfg.ArchiveContent.UsageOnly() {
 		return requireVectorEnabled(cfg)
@@ -1234,6 +1240,9 @@ func runEmbeddingsGenerationAction(
 	cfg, err := loadDaemonClientConfig(config.ScopeVector)
 	if err != nil {
 		return fmt.Errorf("loading config: %w", err)
+	}
+	if cfg.HostedRawMode() {
+		return config.ErrHostedRawMode
 	}
 	if _, active := activeEmbeddingsDaemon(ctx, cfg); !active {
 		if err := requireVectorEnabled(cfg); err != nil {

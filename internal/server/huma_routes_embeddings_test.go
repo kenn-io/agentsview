@@ -481,3 +481,16 @@ func TestEmbeddingsStatusPreservesBuildDuringSetup(t *testing.T) {
 	require.NotNil(t, status.Setup)
 	assert.True(t, status.Setup.Busy)
 }
+
+// Guards the embeddings routes against a hosted refusal. A hosted guard added
+// to humaEmbeddingsBuild fails only this test: the cmd hosted and replica tests
+// never reach the server routes, and the other Embeddings tests run unhosted.
+func TestHostedConfigAllowsExplicitEmbeddingsRuntime(t *testing.T) {
+	fake := &fakeEmbeddingsManager{}
+	s := newEmbeddingsTestServer(t, fake)
+	s.cfg.RawSync.Hosted = true
+	w := serveJSON(t, s.mux, http.MethodPost, "/api/v1/embeddings/build", vector.BuildRequest{FullRebuild: true})
+	assertRecorderStatus(t, w, http.StatusAccepted)
+	require.Len(t, fake.startBuildCalls, 1)
+	assert.True(t, fake.startBuildCalls[0].FullRebuild)
+}

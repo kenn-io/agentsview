@@ -380,6 +380,9 @@ func Report(ctx context.Context, opts ReportOptions) (ReportingOutcome, error) {
 	customPricing := opts.CustomPricing
 	if opts.LoadCustomPricing != nil {
 		customPricing, err = opts.LoadCustomPricing()
+		if errors.Is(err, config.ErrHostedRawMode) || errors.Is(err, config.ErrRawSyncHostedEnv) || errors.Is(err, config.ErrRawSyncConfig) {
+			return ReportingOutcome{}, err
+		}
 		if err != nil {
 			return storeReportResult(
 				state, resultPath, stdout,

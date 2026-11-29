@@ -1,10 +1,6 @@
 package main
 
 import (
-	"crypto/sha256"
-	"database/sql"
-	"encoding/hex"
-	"encoding/json/v2"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -31,53 +27,8 @@ func TestArchiveModeRecoversInterruptedCompaction(t *testing.T) {
 			t.Run(entry+"/"+primary, func(t *testing.T) {
 				cfg := testConfigWithClaudeFixture(t)
 				t.Setenv("AGENTSVIEW_DATA_DIR", cfg.DataDir)
-				database, err := db.OpenIsolatedContext(t.Context(), cfg.DBPath)
-				require.NoError(t, err)
-				require.NoError(t, database.EnableArchiveOnly(t.Context()))
-				require.NoError(t, database.Close())
-				inspection, err := sql.Open("sqlite3", cfg.DBPath)
-				require.NoError(t, err)
-				var version int
-				require.NoError(t, inspection.QueryRowContext(t.Context(), "PRAGMA user_version").Scan(&version))
-				rows, err := inspection.QueryContext(t.Context(), `SELECT type, name, COALESCE(sql, '') FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name`)
-				require.NoError(t, err)
-				defer rows.Close()
-				schema := sha256.New()
-				for rows.Next() {
-					var kind, name, statement string
-					require.NoError(t, rows.Scan(&kind, &name, &statement))
-					fmt.Fprintf(schema, "%s\x00%s\x00%s\n", kind, name, statement)
-				}
-				require.NoError(t, rows.Err())
-				counts := map[string]int64{}
-				for _, table := range []string{"sessions", "messages", "tool_calls", "tool_result_events", "recall_entries", "recall_evidence"} {
-					var count int64
-					require.NoError(t, inspection.QueryRowContext(t.Context(), "SELECT count(*) FROM "+table).Scan(&count))
-					counts[table] = count
-				}
-				require.NoError(t, inspection.Close())
-				backup, err := os.ReadFile(cfg.DBPath)
-				require.NoError(t, err)
-				opDir := filepath.Join(cfg.DataDir, "compact-staging", "agentsview-compact-interrupted")
-				require.NoError(t, os.MkdirAll(opDir, 0o700))
-				backupPath := filepath.Join(opDir, "sessions.original.db")
-				require.NoError(t, os.WriteFile(backupPath, backup, 0o600))
-				digest := sha256.Sum256(backup)
-				manifest, err := json.Marshal(map[string]any{
-					"version": 1, "phase": "prepared", "database_path": cfg.DBPath,
-					"original_backup_path": backupPath, "compacted_path": filepath.Join(opDir, "sessions.compacted.db"),
-					"installing_path": cfg.DBPath + ".installing", "original_sha256": hex.EncodeToString(digest[:]),
-					"original_bytes": len(backup), "compacted_sha256": hex.EncodeToString(digest[:]),
-					"expected_compacted_bytes": len(backup), "expected_user_version": version,
-					"expected_schema_hash": hex.EncodeToString(schema.Sum(nil)), "expected_counts": counts,
-				})
-				require.NoError(t, err)
-				require.NoError(t, os.WriteFile(filepath.Join(cfg.DataDir, "compact-recovery.json"), manifest, 0o600))
-				if primary == "missing" {
-					require.NoError(t, os.Remove(cfg.DBPath))
-				} else {
-					require.NoError(t, os.WriteFile(cfg.DBPath, []byte("interrupted install"), 0o600))
-				}
+				interruptedCompactionFixture(t, cfg, true, primary)
+				var err error
 				switch entry {
 				case "serve":
 					enabled, err := archiveModeAfterRecovery(t.Context(), cfg)

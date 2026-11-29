@@ -120,6 +120,9 @@ func resolveService(
 		}
 		return newPGReadService(cmd.Context(), cfg, pgCfg)
 	}
+	if cfg.HostedRawMode() {
+		fmt.Fprintln(cmd.ErrOrStderr(), hostedLocalHistoryWarning)
+	}
 	tr, err := ensureTransportContext(cmd.Context(), &cfg, transportIntentRead, 0)
 	if err != nil {
 		return nil, nil, err
@@ -189,6 +192,9 @@ func resolveWritableServiceWithIntent(
 	cfg, err := config.LoadPFlagsFor(cmd.Flags(), config.ScopeLocal)
 	if err != nil {
 		return nil, nil, fmt.Errorf("loading config: %w", err)
+	}
+	if cfg.HostedRawMode() {
+		return nil, nil, config.ErrHostedRawMode
 	}
 	var tr transport
 	if fresh {

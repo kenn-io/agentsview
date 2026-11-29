@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/kit/atomicfile"
 )
 
@@ -81,9 +83,9 @@ func TestDaemonPersistenceDuringArchiveRebuild(t *testing.T) {
 
 func TestDaemonRestart(t *testing.T) {
 	f := newSyncRouteFixture(t, withStaleDB())
-	settings := func() bool {
+	settingsFor := func(handler http.Handler) bool {
 		t.Helper()
-		res := serveJSON(t, f.handler, http.MethodGet, "/api/v1/settings", nil)
+		res := serveJSON(t, handler, http.MethodGet, "/api/v1/settings", nil)
 		require.Equal(t, http.StatusOK, res.Code, res.Body.String())
 		var body struct {
 			RestartSupported bool `json:"restart_supported"`
@@ -91,6 +93,7 @@ func TestDaemonRestart(t *testing.T) {
 		require.NoError(t, json.Unmarshal(res.Body.Bytes(), &body))
 		return body.RestartSupported
 	}
+	settings := func() bool { t.Helper(); return settingsFor(f.handler) }
 	assert.False(t, settings())
 	res := serveJSON(t, f.handler, http.MethodPost, "/api/v1/daemon/restart", nil)
 	require.Equal(t, http.StatusNotImplemented, res.Code, res.Body.String())
@@ -116,6 +119,43 @@ func TestDaemonRestart(t *testing.T) {
 	f.srv.restartDaemon = func(context.Context, config.Config) error { return errors.New("launch failed") }
 	res = serveJSON(t, f.handler, http.MethodPost, "/api/v1/daemon/restart", nil)
 	assert.Equal(t, http.StatusInternalServerError, res.Code, res.Body.String())
+
+	// Restart support follows the installed callback, not the archive mode: a
+	// read-only archive (a hosted workstation) restarts when one is installed
+	// and, as a replica server with none, stays unsupported. Both cases stay.
+	// "with callback" alone fails a !ReadOnly() gate, and "without callback" is
+	// the only one that fails a `|| ReadOnly()` support condition, since the
+	// earlier no-callback checks run on a writable archive.
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	writable, err := db.OpenIsolated(t.Context(), path)
+	require.NoError(t, err)
+	require.NoError(t, writable.Close())
+	readonly, err := db.OpenReadOnly(t.Context(), path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, readonly.Close()) })
+	require.True(t, readonly.ReadOnly())
+	for _, installed := range []bool{false, true} {
+		name := map[bool]string{false: "without callback", true: "with callback"}[installed]
+		restarted := false
+		var opts []Option
+		if installed {
+			opts = append(opts, WithDaemonRestart(func(_ context.Context, cfg config.Config) error {
+				restarted = true
+				assert.Equal(t, "127.0.0.1", cfg.Host)
+				return nil
+			}))
+		}
+		handler := New(config.Config{Host: "127.0.0.1"}, readonly, nil, opts...).Handler()
+		assert.Equal(t, installed, settingsFor(handler), name)
+		res = serveJSON(t, handler, http.MethodPost, "/api/v1/daemon/restart", nil)
+		if installed {
+			assert.Equal(t, http.StatusOK, res.Code, "%s: %s", name, res.Body.String())
+			assert.Contains(t, res.Body.String(), `"restarting":true`, name)
+		} else {
+			assert.Equal(t, http.StatusNotImplemented, res.Code, "%s: %s", name, res.Body.String())
+		}
+		assert.Equal(t, installed, restarted, name)
+	}
 }
 
 func TestDaemonPersistencePublishedWriteFailureKeepsDaemonRunning(t *testing.T) {

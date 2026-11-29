@@ -2238,3 +2238,57 @@ func TestCursorSyncDefersMemberEventsUntilTeamPoll(t *testing.T) {
 		assert.Equal(t, "12", account)
 	})
 }
+
+// Hosted read-only usage prices from the archive and the bundled fallback
+// without refreshing the catalog. The catalog transport serves a synthetic
+// catalog and counts attempts, so the check does not depend on the live
+// network, and an unchanged rate proves nothing replaced the stored pricing.
+func TestHostedReadOnlyUsagePricing(t *testing.T) {
+	// A stored row must win over a bundled model with no competing GenAI rate.
+	// If a catalog snapshot update drops a fixture model, fail here by name.
+	fallback := db.FallbackRateMap()
+	for _, model := range []string{"ai21.j2-mid-v1", "openrouter/owl-alpha"} {
+		require.Contains(t, fallback, model, "bundled pricing fixture model is gone")
+	}
+	require.NotEqualValues(t, 42000000, fallback["openrouter/owl-alpha"].InputPerMTok.Microdollars)
+	for _, stored := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stored-%t", stored), func(t *testing.T) {
+			refreshes := make(chan *http.Request, 16)
+			withPricingCatalogTransport(t, pricingCatalogTransport{requests: refreshes})
+			path := filepath.Join(t.TempDir(), "sessions.db")
+			w := dbtest.OpenTestDBAt(t, path)
+			at := "2026-07-03T12:00:00Z"
+			require.NoError(t, w.UpsertSession(t.Context(), db.Session{ID: "fixture", Project: "pricing", Machine: "local", Agent: "codex", StartedAt: &at}))
+			ordinal := 1
+			require.NoError(t, w.ReplaceSessionUsageEvents(t.Context(), "fixture", []db.UsageEvent{{MessageOrdinal: &ordinal, Source: "codex", Model: "fixture-alias", InputTokens: 1000000, OccurredAt: at, DedupKey: "fixture"}}))
+			target := "ai21.j2-mid-v1"
+			if stored {
+				target = "openrouter/owl-alpha"
+				require.NoError(t, w.UpsertModelPricing([]db.ModelPricing{{ModelPattern: target, InputPerMTok: money.MustParseDollars("42")}}))
+			}
+			require.NoError(t, w.Close())
+			cfg := config.Config{DBPath: path, DataDir: filepath.Dir(path), RawSync: config.RawSyncConfig{Hosted: true}, CustomModelPricing: map[string]config.CustomModelRate{"fixture-alias": {PriceAs: target}}}
+			d, lock, err := openServeDBWith(t.Context(), cfg, nil)
+			require.NoError(t, err)
+			require.Nil(t, lock)
+			filter := db.UsageFilter{From: "2026-07-03", To: "2026-07-03", Timezone: "UTC"}
+			direct, err := d.GetDailyUsage(t.Context(), filter)
+			require.NoError(t, err)
+			if stored {
+				assert.EqualValues(t, 42000000, direct.Totals.TotalCost.Microdollars)
+			} else {
+				assert.Positive(t, direct.Totals.TotalCost.Microdollars)
+			}
+			backend := localArchiveQueryBackend{cfg: cfg, database: d, skipFreshData: true}
+			var viaBackend dailyUsageReport
+			stderr := captureStderr(t, func() {
+				viaBackend, err = backend.DailyUsage(t.Context(), dailyUsageQuery{NoDefaultRange: true, Filter: filter})
+			})
+			require.NoError(t, err)
+			assert.Empty(t, refreshes, "hosted usage must not refresh the pricing catalog")
+			assert.NotContains(t, stderr, "pricing refresh failed")
+			assert.Equal(t, direct.Totals.TotalCost, viaBackend.Totals.TotalCost, "the effective rate is unchanged")
+			require.NoError(t, d.Close())
+		})
+	}
+}

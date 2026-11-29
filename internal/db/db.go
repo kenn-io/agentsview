@@ -1600,7 +1600,11 @@ func OpenFreshIsolatedContext(ctx context.Context, path string) (*DB, error) {
 	if !info.Mode().IsRegular() || info.Size() != 0 {
 		return nil, errors.New("fresh database file must be an empty regular file")
 	}
-	d, err := openAndInit(ctx, path, false, false, false, nil)
+	return openFreshIsolated(ctx, path, "")
+}
+
+func openFreshIsolated(ctx context.Context, path, memoryDSN string) (*DB, error) {
+	d, err := openAndInitDSN(ctx, path, false, false, false, nil, memoryDSN)
 	if err != nil {
 		return nil, err
 	}
@@ -1663,6 +1667,37 @@ func OpenFreshIsolatedContext(ctx context.Context, path string) (*DB, error) {
 	}
 	return d, nil
 }
+
+// OpenEmptyReadOnly creates an ephemeral empty archive without touching disk.
+func OpenEmptyReadOnly(ctx context.Context) (*DB, error) {
+	path := fmt.Sprintf("hosted-empty-%d", emptyArchiveSequence.Add(1))
+	d, err := openFreshIsolated(ctx, path, "file:"+path+"?mode=memory&cache=shared&_foreign_keys=on")
+	if err != nil {
+		return nil, err
+	}
+	if err = d.RebuildBulkImportIndexes(ctx); err != nil {
+		_ = d.Close()
+		return nil, err
+	}
+	if _, err = d.getWriter().ExecContext(ctx, "PRAGMA query_only=ON"); err != nil {
+		_ = d.Close()
+		return nil, err
+	}
+	d.readOnly = true
+	d.UseMemoryUsageCache()
+	return d, nil
+}
+
+// UseMemoryUsageCache keeps this archive's derived usage cache in memory so
+// reads leave no cache database or lease beside the archive. Call it before
+// the first usage query; generations already opened keep their storage.
+func (d *DB) UseMemoryUsageCache() {
+	d.usageCache.mu.Lock()
+	defer d.usageCache.mu.Unlock()
+	d.usageCache.memoryOnly = true
+}
+
+var emptyArchiveSequence atomic.Uint64
 
 type openOptions struct {
 	backgroundMaintenance        bool
@@ -5456,10 +5491,18 @@ func openAndInit(
 	schemaRepairNeeded, backgroundMaintenance, deferMessageFTSRepair bool,
 	progress OpenProgressFunc,
 ) (*DB, error) {
+	return openAndInitDSN(ctx, path, schemaRepairNeeded, backgroundMaintenance, deferMessageFTSRepair, progress, "")
+}
+
+func openAndInitDSN(ctx context.Context, path string, schemaRepairNeeded, backgroundMaintenance, deferMessageFTSRepair bool, progress OpenProgressFunc, memoryDSN string) (*DB, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	writer, err := sql.Open(sqliteArchiveDriverName, makeDSN(path, false))
+	dsn := makeDSN(path, false)
+	if memoryDSN != "" {
+		dsn = memoryDSN
+	}
+	writer, err := sql.Open(sqliteArchiveDriverName, dsn)
 	if err != nil {
 		return nil, fmt.Errorf("opening writer: %w", err)
 	}
@@ -5476,6 +5519,11 @@ func openAndInit(
 		sessionStatsFacts: newSessionStatsFactsMemo(),
 	}
 	reader := db.openReader(path)
+	if memoryDSN != "" {
+		reader.Close()
+		reader = sql.OpenDB(&archiveReaderConnector{dsn: memoryDSN, reads: &db.reads})
+		configureReaderPool(reader)
+	}
 	db.usageCache.attachArchive(db)
 	db.writer.Store(writer)
 	db.reader.Store(reader)

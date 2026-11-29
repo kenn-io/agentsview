@@ -466,8 +466,12 @@ func rawSyncProviderConfig(cfg config.Config, agent parser.AgentType) (parser.Pr
 
 func rawSyncFilesystemRoots(roots []string) []string {
 	return slices.DeleteFunc(append([]string(nil), roots...), func(root string) bool {
-		return root == "" || strings.HasPrefix(strings.ToLower(root), "s3://")
+		return root == "" || rawSyncS3Root(root)
 	})
+}
+
+func rawSyncS3Root(root string) bool {
+	return strings.HasPrefix(strings.ToLower(root), "s3://")
 }
 
 func rawSyncConfiguredRootForPath(configuredRoots []string, watchPath string) string {
@@ -495,9 +499,13 @@ func runRawSyncStatus(ctx context.Context, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	report := struct {
+		rawcheckpoint.ClientStatus
+		UnsupportedEnabledProviders []string `json:"unsupported_enabled_providers,omitempty"`
+	}{UnsupportedEnabledProviders: unsupportedRawSyncProviders(cfg)}
 	path := rawSyncCheckpointPath(cfg.DataDir)
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-		return writeRawSyncStatus(out, rawcheckpoint.ClientStatus{})
+		return writeRawSyncStatus(out, report)
 	} else if err != nil {
 		return err
 	}
@@ -510,7 +518,8 @@ func runRawSyncStatus(ctx context.Context, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return writeRawSyncStatus(out, status)
+	report.ClientStatus = status
+	return writeRawSyncStatus(out, report)
 }
 
 func writeRawSyncStatus(out io.Writer, status any) error {
