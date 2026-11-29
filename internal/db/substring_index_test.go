@@ -1030,10 +1030,23 @@ func TestToolSubstringScopedUpgrade(t *testing.T) {
 		t.Run(initial, func(t *testing.T) {
 			ctx := t.Context()
 			path := filepath.Join(t.TempDir(), "archive.db")
-			d, err := Open(ctx, path)
-			require.NoError(t, err)
+			openArchive := func() (*DB, func() error) {
+				d, err := Open(ctx, path)
+				require.NoError(t, err)
+				closed := false
+				closeArchive := func() error {
+					if closed {
+						return nil
+					}
+					closed = true
+					return d.Close()
+				}
+				t.Cleanup(func() { require.NoError(t, closeArchive()) })
+				return d, closeArchive
+			}
+			d, closeArchive := openArchive()
 			seedSearchSession(t, d, "s", "proj", [][2]string{{"assistant", "running"}})
-			_, err = d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
+			_, err := d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
  VALUES('s',0,'','stdout','success','oldneedle',9,0)`)
 			require.NoError(t, err)
 			switch initial {
@@ -1052,9 +1065,8 @@ func TestToolSubstringScopedUpgrade(t *testing.T) {
 				require.NoError(t, err)
 			}
 			require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error { return writeUserVersion(ctx, tx, dataVersion-1) }))
-			require.NoError(t, d.Close())
-			d, err = Open(ctx, path)
-			require.NoError(t, err)
+			require.NoError(t, closeArchive())
+			d, closeArchive = openArchive()
 			var state string
 			require.NoError(t, d.getReader().QueryRow(ctx, "SELECT CAST(value AS TEXT) FROM stats WHERE key=?", toolSubstringStateKey).Scan(&state))
 			require.Equal(t, "1:0:0", state)
@@ -1071,10 +1083,8 @@ func TestToolSubstringScopedUpgrade(t *testing.T) {
 			require.Len(t, scan, 1)
 			require.ErrorIs(t, d.RepairMessageFTS(ctx), errToolIndexReparsePending)
 			require.True(t, d.SearchRepairPending())
-			require.NoError(t, d.Close())
-			d, err = Open(ctx, path)
-			require.NoError(t, err)
-			defer d.Close()
+			require.NoError(t, closeArchive())
+			d, _ = openArchive()
 			require.ErrorIs(t, d.RepairMessageFTS(ctx), errToolIndexReparsePending)
 			require.NoError(t, d.CompleteScopedUpgrade(ctx))
 			require.NoError(t, d.RepairMessageFTS(ctx))
