@@ -65,8 +65,13 @@ func hermesWatchProvider(t *testing.T, cfg config.Config) parser.Provider {
 
 func hermesBackfillSpec(t *testing.T, cfg config.Config, store *rawcheckpoint.Store) (rawcheckpoint.BackfillRunSpec, parser.Provider) {
 	t.Helper()
+	return hermesBackfillSpecForRun(t, cfg, store, "run-hermes-roots")
+}
+
+func hermesBackfillSpecForRun(t *testing.T, cfg config.Config, store *rawcheckpoint.Store, runID string) (rawcheckpoint.BackfillRunSpec, parser.Provider) {
+	t.Helper()
 	backfill := rawSyncBackfillConfig{
-		RunID: "run-hermes-roots", DeviceID: "device-a", Server: "https://sync.example.test",
+		RunID: runID, DeviceID: "device-a", Server: "https://sync.example.test",
 		Providers: []string{"hermes"}, Format: "json", BatchSize: 8,
 	}
 	selected, err := selectRawSyncBackfillProviders(cfg, backfill.Providers)
@@ -239,4 +244,104 @@ func TestRawSyncHermesLinkedStateDBFileFailsClosed(t *testing.T) {
 		assert.NotEqual(t, filepath.Join(base, "state.db"), source.Key, "the decoy parent database is never captured")
 		assert.NotEqual(t, filepath.Join(store, "state.db"), source.Key)
 	}
+}
+
+// hermesRawPlanLocals discovers the single source and returns its anchor and
+// the local files its validated plan would upload.
+func hermesRawPlanLocals(t *testing.T, provider parser.Provider) (string, []string) {
+	t.Helper()
+	discovery, err := parser.DiscoverRawCaptureSources(t.Context(), provider)
+	require.NoError(t, err)
+	require.True(t, discovery.Complete)
+	require.Len(t, discovery.Sources, 1)
+	plan, ok, err := parser.ResolveRawCapturePlan(t.Context(), provider, discovery.Sources[0])
+	require.NoError(t, err)
+	require.True(t, ok)
+	locals := make([]string, 0, len(plan.Entries))
+	for _, entry := range plan.Entries {
+		locals = append(locals, entry.LocalPath)
+	}
+	return discovery.Sources[0].Key, locals
+}
+
+// An explicit .../sessions/state.db keeps that directory as the home through
+// the real configuration, a watch restart, a fresh backfill and a resumed
+// backfill while the database is absent, and when it returns. The parent's
+// database is never captured.
+func TestRawSyncHermesExplicitStateDBFromConfigKeepsHome(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	parent := filepath.Join(base, "agents")
+	home := filepath.Join(parent, "sessions")
+	writeHermesProfileState(t, parent, "decoy-session")
+	writeHermesProfileState(t, home, "home-session")
+	transcript := filepath.Join(home, "sessions", "one.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(transcript), 0o700))
+	require.NoError(t, os.WriteFile(transcript, []byte(`{"role":"user","content":"hello"}`+"\n"), 0o600))
+	anchor := filepath.Join(home, "state.db")
+	withDB := []string{transcript, anchor}
+	withoutDB := []string{transcript}
+	assertHome := func(t *testing.T, provider parser.Provider, want []string) {
+		t.Helper()
+		key, locals := hermesRawPlanLocals(t, provider)
+		assert.Equal(t, anchor, key)
+		assert.ElementsMatch(t, want, locals)
+		assert.NotContains(t, locals, filepath.Join(parent, "state.db"))
+	}
+	checkpoint, err := rawcheckpoint.Open(t.Context(), filepath.Join(t.TempDir(), "checkpoint.db"))
+	require.NoError(t, err)
+	defer checkpoint.Close()
+	require.NoError(t, checkpoint.SetDevice(t.Context(), "device-a"))
+
+	cfg := loadHermesRootConfig(t, anchor)
+	assertHome(t, hermesWatchProvider(t, cfg), withDB)
+	started, provider := hermesBackfillSpecForRun(t, cfg, checkpoint, "run-present")
+	assertHome(t, provider, withDB)
+	_, err = checkpoint.BeginBackfill(t.Context(), started)
+	require.NoError(t, err)
+
+	require.NoError(t, os.Remove(anchor))
+	t.Run("absent", func(t *testing.T) {
+		cfg := loadHermesRootConfig(t, anchor)
+		assertHome(t, hermesWatchProvider(t, cfg), withoutDB) // watch restart
+		fresh, provider := hermesBackfillSpecForRun(t, cfg, checkpoint, "run-absent")
+		assertHome(t, provider, withoutDB)
+		_, err := checkpoint.BeginBackfill(t.Context(), fresh)
+		require.NoError(t, err)
+		resumed, provider := hermesBackfillSpecForRun(t, cfg, checkpoint, "run-present")
+		assert.Equal(t, started, resumed)
+		assertHome(t, provider, withoutDB)
+		_, err = checkpoint.BeginBackfill(t.Context(), resumed)
+		require.NoError(t, err)
+	})
+
+	writeHermesProfileState(t, home, "home-session")
+	t.Run("returning", func(t *testing.T) {
+		cfg := loadHermesRootConfig(t, anchor)
+		assertHome(t, hermesWatchProvider(t, cfg), withDB)
+		resumed, provider := hermesBackfillSpecForRun(t, cfg, checkpoint, "run-absent")
+		assertHome(t, provider, withDB)
+		_, err := checkpoint.BeginBackfill(t.Context(), resumed)
+		require.NoError(t, err)
+	})
+}
+
+// A bare .../sessions that links to a differently named directory inside the
+// same home is still that home's transcript directory.
+func TestRawSyncHermesSessionsLinkWithinHomeUsesParentHome(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	home := filepath.Join(base, "home")
+	writeHermesProfileState(t, home, "home-session")
+	transcripts := filepath.Join(home, "transcripts")
+	require.NoError(t, os.MkdirAll(transcripts, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(transcripts, "one.jsonl"), []byte(`{"role":"user","content":"hello"}`+"\n"), 0o600))
+	link := filepath.Join(home, "sessions")
+	requireSymlinkOrSkip(t, transcripts, link)
+
+	cfg := loadHermesRootConfig(t, link)
+	key, locals := hermesRawPlanLocals(t, hermesWatchProvider(t, cfg))
+
+	assert.Equal(t, filepath.Join(home, "state.db"), key)
+	assert.ElementsMatch(t, []string{filepath.Join(transcripts, "one.jsonl"), filepath.Join(home, "state.db")}, locals)
 }
