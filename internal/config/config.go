@@ -249,7 +249,7 @@ type VectorEmbeddingsConfig struct {
 	// `embeddings build` without --using). Optional when exactly one
 	// server is defined.
 	DefaultServer string `toml:"default_server" json:"default_server,omitempty"`
-	// Servers is the set of named endpoints that serve
+	// Servers is the set of named OpenAI-compatible endpoints that serve
 	// Model, keyed by the name `embeddings build --using <name>` selects.
 	// Nil means the table was omitted; an empty map means it was explicit.
 	Servers map[string]VectorEmbeddingsServerConfig `toml:"servers" json:"servers"`
@@ -260,7 +260,6 @@ type VectorEmbeddingsConfig struct {
 // VectorEmbeddingsConfig.
 type VectorEmbeddingsServerConfig struct {
 	Endpoint string `toml:"endpoint" json:"endpoint"`
-	API      string `toml:"api" json:"api,omitempty"`
 	Local    bool   `toml:"local" json:"local,omitempty"`
 	// OllamaCPUFallback retries invalid Metal vectors once through Ollama's
 	// native CPU embedding path. It is transport-only and defaults to false.
@@ -306,8 +305,6 @@ const (
 	nomicModelContextTokens = 2048
 	nomicQueryPrefix        = "search_query: "
 	nomicDocumentPrefix     = "search_document: "
-	geminiQueryPrefix       = "task: search result | query: "
-	geminiDocumentPrefix    = "title: none | text: "
 )
 
 func isNomicModel(model string) bool {
@@ -597,7 +594,7 @@ func (c VectorEmbeddingsConfig) EmbedRoles() embedconfig.Roles {
 // agentsview has always accepted plaintext endpoints on the local network, so
 // private addresses and host names are trusted.
 func (c VectorEmbeddingsServerConfig) EmbedDeployment() embedconfig.Deployment {
-	return embedconfig.Deployment{API: embedconfig.API(c.API), BaseURL: c.Endpoint, TrustPrivateNetwork: true}
+	return embedconfig.Deployment{BaseURL: c.Endpoint, TrustPrivateNetwork: true}
 }
 
 // EmbedTransport maps the server timeout onto kit's transport contract.
@@ -670,9 +667,6 @@ func (c VectorEmbeddingsConfig) validateServers() error {
 // validate checks one named server's transport settings.
 func (c VectorEmbeddingsServerConfig) validate(name string, modelContextTokens int) error {
 	section := fmt.Sprintf("[vector.embeddings.servers.%s]", name)
-	if c.API != "" && c.API != "openai" && c.API != "kit" {
-		return fmt.Errorf("%s api must be openai or kit", section)
-	}
 	if c.Local && c.Endpoint != "" {
 		return fmt.Errorf("%s local cannot be combined with endpoint", section)
 	}
@@ -4293,15 +4287,15 @@ func (c *Config) VectorSetupEmbeddings() (VectorEmbeddingsConfig, error) {
 }
 
 // SaveVectorEmbeddingsServer replaces the configured servers with one named
-// server after validating the complete config.
+// OpenAI-compatible server after validating the complete config.
 func (c *Config) SaveVectorEmbeddingsServer(
-	endpoint, model string, dimension int, apiKeyFile, api string, resetRecipe bool,
+	endpoint, model string, dimension int, apiKeyFile string,
 ) error {
 	if err := c.migrateJSONToTOML(); err != nil {
 		return err
 	}
 	return c.withConfigLock(func() error {
-		existing, _, err := c.vectorEmbeddingsServerCandidate(endpoint, model, dimension, apiKeyFile, api, resetRecipe)
+		existing, _, err := c.vectorEmbeddingsServerCandidate(endpoint, model, dimension, apiKeyFile)
 		if err != nil {
 			return err
 		}
@@ -4312,11 +4306,11 @@ func (c *Config) SaveVectorEmbeddingsServer(
 // VectorEmbeddingsServerCandidate returns the validated in-memory config that
 // SaveVectorEmbeddingsServer would write, without changing the saved config.
 func (c *Config) VectorEmbeddingsServerCandidate(
-	endpoint, model string, dimension int, apiKeyFile, api string, resetRecipe bool,
+	endpoint, model string, dimension int, apiKeyFile string,
 ) (VectorEmbeddingsConfig, error) {
 	var embeddings VectorEmbeddingsConfig
 	err := c.withConfigLock(func() error {
-		_, candidate, err := c.vectorEmbeddingsServerCandidate(endpoint, model, dimension, apiKeyFile, api, resetRecipe)
+		_, candidate, err := c.vectorEmbeddingsServerCandidate(endpoint, model, dimension, apiKeyFile)
 		if err != nil {
 			return err
 		}
@@ -4327,12 +4321,9 @@ func (c *Config) VectorEmbeddingsServerCandidate(
 }
 
 func (c *Config) vectorEmbeddingsServerCandidate(
-	endpoint, model string, dimension int, apiKeyFile, api string, resetRecipe bool,
+	endpoint, model string, dimension int, apiKeyFile string,
 ) (map[string]any, Config, error) {
 	server := map[string]any{"endpoint": endpoint}
-	if api != "" {
-		server["api"] = api
-	}
 	if apiKeyFile != "" {
 		server["api_key_file"] = apiKeyFile
 	}
@@ -4349,11 +4340,6 @@ func (c *Config) vectorEmbeddingsServerCandidate(
 				}
 			}
 			previous, _ := servers[name].(map[string]any)
-			if api == "" {
-				if value, ok := previous["api"]; ok {
-					server["api"] = value
-				}
-			}
 			for _, key := range []string{"timeout", "batch_size", "max_batch_tokens", "concurrency", "max_retries"} {
 				if value, ok := previous[key]; ok {
 					server[key] = value
@@ -4363,19 +4349,11 @@ func (c *Config) vectorEmbeddingsServerCandidate(
 		if embeddings == nil || (oldModel != model && !preserveDefaultModelConfig) {
 			embeddings = make(map[string]any)
 		}
-		if resetRecipe {
-			for _, key := range []string{"query_prefix", "document_prefix", "input_suffix", "max_input_chars"} {
-				delete(embeddings, key)
-			}
-			if maxBatchTokens, ok := server["max_batch_tokens"].(int64); !ok || (hasNomicDefaults(model) && maxBatchTokens >= nomicModelContextTokens) {
-				delete(embeddings, "model_context_tokens")
-			}
-		}
 		delete(embeddings, "default_server")
 		embeddings["model"] = model
 		embeddings["dimension"] = dimension
 		embeddings["servers"] = map[string]any{"default": server}
-		if (oldModel != model || resetRecipe) && hasNomicDefaults(model) {
+		if hasNomicDefaults(model) && oldModel != model {
 			for key, value := range map[string]any{
 				"max_input_chars":      nomicMaxInputChars,
 				"model_context_tokens": nomicModelContextTokens,
@@ -4386,9 +4364,6 @@ func (c *Config) vectorEmbeddingsServerCandidate(
 					embeddings[key] = value
 				}
 			}
-		} else if (oldModel != model || resetRecipe) && (model == "gemini-embedding-2" || model == "gemini-embedding-2-preview") {
-			embeddings["query_prefix"] = geminiQueryPrefix
-			embeddings["document_prefix"] = geminiDocumentPrefix
 		}
 		section["embeddings"] = embeddings
 	})

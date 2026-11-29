@@ -131,17 +131,6 @@ recipe and the default server's explicit timeout, batch, concurrency, and retry
 settings; a new model starts from its defaults. The new server uses the key
 supplied to the command. Recall is rebuilt when its embedding index is enabled.
 
-Use `--api kit` for a server that accepts the Kit embedding API. The default is
-`openai` for a new model; switching the same model keeps its existing API unless
-you set `--api`. Use `--reset-recipe` to restore model defaults when switching to the
-same model.
-
-When the model changes, `nomic-embed-text`, `nomic-embed-text:latest`, `nomic-embed-text:v1.5`,
-`nomic-embed-text-v1.5`, and `nomic-ai/nomic-embed-text-v1.5` start from the Nomic defaults:
-`search_query: ` before queries, `search_document: ` before documents, and the Nomic input limits.
-Changing to `gemini-embedding-2` or `gemini-embedding-2-preview` sets `task: search result | query: ` before queries and
-`title: none | text: ` before documents.
-
 To use Kit's local server while Ollama stays running, keep your explicit Nomic
 recipe and add a named server:
 
@@ -184,7 +173,7 @@ Model identity is global: `model`, `dimension`, `request_dimensions`,
 across every entry in `servers`. Every server must serve that same model and
 input recipe so the vectors they produce are interchangeable and land in the
 same generation. Transport and capacity settings vary per server: `endpoint`,
-`local`, `api`, `api_key_env` or `api_key_file`, `timeout`, `max_retries`,
+`local`, `api_key_env` or `api_key_file`, `timeout`, `max_retries`,
 `batch_size`, `max_batch_tokens`, `concurrency`, and `ollama_cpu_fallback`.
 
 When both `model_context_tokens` and a server's `max_batch_tokens` are set,

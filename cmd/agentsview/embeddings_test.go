@@ -1605,34 +1605,6 @@ recall = %t
 	}
 }
 
-func TestEmbeddingsSwitchKitResetRecipe(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	dataDir := testDataDir(t)
-	writeTestConfig(t, dataDir, "[vector]\nenabled = true\n[vector.embeddings]\nmodel = 'gemini-embedding-2'\ndimension = 3\nquery_prefix = 'stale: '\ninput_suffix = 'suffix'\n[vector.embeddings.servers.old]\nendpoint = 'http://127.0.0.1:1/v1'\n")
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "/embed", r.URL.Path)
-		var request struct {
-			Inputs []embedclient.Input `json:"inputs"`
-		}
-		if !assert.NoError(t, json.UnmarshalRead(r.Body, &request)) {
-			return
-		}
-		writeEmbeddingsResponse(t, w, len(request.Inputs), 3)
-	}))
-	t.Cleanup(server.Close)
-	oldRestart := restartEmbeddingsDaemon
-	t.Cleanup(func() { restartEmbeddingsDaemon = oldRestart })
-	restartEmbeddingsDaemon = func(context.Context, io.Writer) error { return errors.New("stop after save") }
-	cmd := newRootCommand()
-	cmd.SetContext(t.Context())
-	cmd.SetArgs([]string{"index", "embeddings", "switch", server.URL, "--model", "gemini-embedding-2", "--dimension", "3", "--api", "kit", "--reset-recipe"})
-	require.ErrorContains(t, cmd.Execute(), "stop after save")
-	cfg, err := config.LoadReadOnly()
-	require.NoError(t, err)
-	assert.Equal(t, "task: search result | query: ", cfg.Vector.Embeddings.QueryPrefix)
-	assert.Empty(t, cfg.Vector.Embeddings.InputSuffix)
-}
-
 func TestEmbeddingsSwitchRestartFailurePreservesConfig(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	dataDir := testDataDir(t)
@@ -1642,7 +1614,7 @@ func TestEmbeddingsSwitchRestartFailurePreservesConfig(t *testing.T) {
 	t.Cleanup(func() { restartEmbeddingsDaemon = oldRestart })
 	restartErr := errors.New("restart unavailable")
 	restartEmbeddingsDaemon = func(context.Context, io.Writer) error { return restartErr }
-	err := runEmbeddingsSwitch(t.Context(), io.Discard, endpoint, "new-model", 3, "", "", false)
+	err := runEmbeddingsSwitch(t.Context(), io.Discard, endpoint, "new-model", 3, "")
 	require.ErrorIs(t, err, restartErr)
 	require.ErrorContains(t, err, "embedding server saved")
 	require.ErrorContains(t, err, "rerun 'agentsview index embeddings switch'")
@@ -1682,7 +1654,7 @@ func TestEmbeddingsSwitchMigratesLegacyConfigBeforeSaving(t *testing.T) {
 	restartErr := errors.New("restart unavailable")
 	restartEmbeddingsDaemon = func(context.Context, io.Writer) error { return restartErr }
 
-	err := runEmbeddingsSwitch(t.Context(), io.Discard, endpoint, "new-model", 3, "", "", false)
+	err := runEmbeddingsSwitch(t.Context(), io.Discard, endpoint, "new-model", 3, "")
 	require.ErrorIs(t, err, restartErr)
 	require.FileExists(t, filepath.Join(dataDir, "config.toml"))
 	require.FileExists(t, jsonPath+".bak")
@@ -1726,7 +1698,7 @@ func TestEmbeddingsSwitchLegacyRequestedDimensions(t *testing.T) {
 			t.Cleanup(func() { restartEmbeddingsDaemon = oldRestart })
 			restartErr := errors.New("restart unavailable")
 			restartEmbeddingsDaemon = func(context.Context, io.Writer) error { return restartErr }
-			err := runEmbeddingsSwitch(t.Context(), io.Discard, server.URL+"/v1", "test-model", 3, "", "", false)
+			err := runEmbeddingsSwitch(t.Context(), io.Discard, server.URL+"/v1", "test-model", 3, "")
 			assert.Equal(t, 3, dimensions)
 			if reject {
 				require.ErrorContains(t, err, "testing embedding server")
@@ -1764,7 +1736,7 @@ func TestEmbeddingsSwitchFindsDaemonWhileWaitingForLock(t *testing.T) {
 	waiting := make(chan struct{})
 	result := make(chan error, 1)
 	go func() {
-		result <- runEmbeddingsSwitch(ctx, &embeddingsSwitchSignalWriter{firstWrite: waiting}, endpoint, "new-model", 3, "", "", false)
+		result <- runEmbeddingsSwitch(ctx, &embeddingsSwitchSignalWriter{firstWrite: waiting}, endpoint, "new-model", 3, "")
 	}()
 	select {
 	case <-waiting:
@@ -1846,7 +1818,7 @@ func TestEmbeddingsSwitchWaitsForDirectBuildBeforeSaving(t *testing.T) {
 	out := &embeddingsSwitchSignalWriter{firstWrite: waiting}
 	result := make(chan error, 1)
 	go func() {
-		result <- runEmbeddingsSwitch(t.Context(), out, endpoint, "new-model", 3, "", "", false)
+		result <- runEmbeddingsSwitch(t.Context(), out, endpoint, "new-model", 3, "")
 	}()
 	select {
 	case <-waiting:
@@ -1952,7 +1924,7 @@ func TestEmbeddingsSwitchFailureBeforeSavePreservesConfig(t *testing.T) {
 				return nil
 			}
 			t.Cleanup(func() { restartEmbeddingsDaemon = oldRestart })
-			err = runEmbeddingsSwitch(ctx, io.Discard, endpoint, "test-model", 3, "", "", false)
+			err = runEmbeddingsSwitch(ctx, io.Discard, endpoint, "test-model", 3, "")
 			require.Error(t, err)
 			if tc.cancel {
 				require.ErrorIs(t, err, context.Canceled)
@@ -1992,7 +1964,7 @@ func TestEmbeddingsSwitchStartsStoppedDaemon(t *testing.T) {
 		return nil
 	}
 	t.Cleanup(func() { restartEmbeddingsDaemon = oldRestart })
-	require.NoError(t, runEmbeddingsSwitch(t.Context(), io.Discard, endpoint, "new-model", 3, "", "", false))
+	require.NoError(t, runEmbeddingsSwitch(t.Context(), io.Discard, endpoint, "new-model", 3, ""))
 	assert.Equal(t, []string{"messages", "recall"}, stores)
 }
 
@@ -2033,7 +2005,7 @@ func TestEmbeddingsSwitchRelativeKey(t *testing.T) {
 	oldRestart := restartEmbeddingsDaemon
 	restartEmbeddingsDaemon = func(context.Context, io.Writer) error { return nil }
 	t.Cleanup(func() { restartEmbeddingsDaemon = oldRestart })
-	require.NoError(t, runEmbeddingsSwitch(t.Context(), io.Discard, endpoint, "new-model", 3, "key", "", false))
+	require.NoError(t, runEmbeddingsSwitch(t.Context(), io.Discard, endpoint, "new-model", 3, "key"))
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
 	assert.Equal(t, key, cfg.Vector.Embeddings.Servers["default"].APIKeyFile)
@@ -2043,7 +2015,7 @@ func TestEmbeddingsSwitchRelativeKey(t *testing.T) {
 	_, err = file.WriteString("test-key")
 	require.NoError(t, err)
 	require.NoError(t, file.Close())
-	require.NoError(t, runEmbeddingsSwitch(t.Context(), io.Discard, endpoint, "new-model", 3, "~/key", "", false))
+	require.NoError(t, runEmbeddingsSwitch(t.Context(), io.Discard, endpoint, "new-model", 3, "~/key"))
 	cfg, err = config.LoadReadOnly()
 	require.NoError(t, err)
 	assert.Equal(t, "~/key", cfg.Vector.Embeddings.Servers["default"].APIKeyFile)

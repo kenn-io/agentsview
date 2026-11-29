@@ -24,6 +24,14 @@ var agentHelpCoreCommands = []string{
 	"recall", "insight", "friction", "memory", "skills", "secrets", "export", "doctor",
 }
 
+func TestEmbeddingsSwitchHelpNomicDefaults(t *testing.T) {
+	help, err := executeCommand(newRootCommand(), "index", "embeddings", "switch", "--help")
+	require.NoError(t, err)
+	for _, text := range []string{"nomic-embed-text", "nomic-embed-text:latest", "nomic-embed-text:v1.5", "nomic-embed-text-v1.5", "nomic-ai/nomic-embed-text-v1.5", "search_query: ", "search_document: "} {
+		assert.Contains(t, help, text)
+	}
+}
+
 func TestAgentAdvertisedCommandsParse(t *testing.T) {
 	root := newRootCommand()
 	help, err := executeCommand(root, "--help")
@@ -71,20 +79,6 @@ func TestAgentAdvertisedCommandsParse(t *testing.T) {
 		for _, line := range commands {
 			require.NoError(t, validateAdvertisedCommand(line), "%s: %s", name, line)
 		}
-	}
-}
-
-func TestEmbeddingsSwitchHelp(t *testing.T) {
-	help, err := executeCommand(newRootCommand(), "index", "embeddings", "switch", "--help")
-	require.NoError(t, err)
-	for _, text := range []string{
-		"The same model keeps its recipe", "When the model changes",
-		"nomic-embed-text,", "nomic-embed-text:latest", "nomic-embed-text:v1.5",
-		" nomic-embed-text-v1.5,", "nomic-ai/nomic-embed-text-v1.5",
-		"search_query: ", "search_document: ",
-		"gemini-embedding-2 and", "gemini-embedding-2-preview", "task: search result | query: ", "title: none | text: ",
-	} {
-		assert.Contains(t, help, text)
 	}
 }
 
