@@ -21,15 +21,17 @@ type hermesDiagnosticCase struct {
 	name string
 	root func(t *testing.T, base string) string
 	// warning returns the guidance the user must see for root.
-	warning func(root string) string
-	// captured is how many homes still upload despite the warning.
-	captured int64
+	warning     func(root string) string
+	refusesHome bool
 }
 
+// hermesDiagnosticCases own the user-facing warning text for each skipped
+// root. The roots tests own the root rewrite, the plans and resume.
 func hermesDiagnosticCases() []hermesDiagnosticCase {
 	return []hermesDiagnosticCase{
 		{
-			name: "bare sessions root with its own database",
+			name:        "bare sessions root with its own database",
+			refusesHome: true,
 			root: func(t *testing.T, base string) string {
 				t.Helper()
 				home := filepath.Join(base, "agents", "sessions")
@@ -38,6 +40,25 @@ func hermesDiagnosticCases() []hermesDiagnosticCase {
 			},
 			warning: func(root string) string {
 				return "hermes: raw capture skipped " + root + ": it holds its own state.db or sessions directory; configure " + filepath.Join(root, "state.db") + " to upload it as a Hermes home"
+			},
+		},
+		{
+			// The warning names the link's resolved directory, which is where
+			// the explicit state.db belongs.
+			name:        "sessions link inside the home to a directory with its own database",
+			refusesHome: true,
+			root: func(t *testing.T, base string) string {
+				t.Helper()
+				home := filepath.Join(base, "home")
+				writeHermesProfileState(t, home, "home-session")
+				store := filepath.Join(home, "store")
+				writeHermesProfileState(t, store, "store-session")
+				requireSymlinkOrSkip(t, store, filepath.Join(home, "sessions"))
+				return filepath.Join(home, "sessions")
+			},
+			warning: func(root string) string {
+				store := filepath.Join(filepath.Dir(root), "store")
+				return "hermes: raw capture skipped " + store + ": it holds its own state.db or sessions directory; configure " + filepath.Join(store, "state.db") + " to upload it as a Hermes home"
 			},
 		},
 		{
@@ -56,7 +77,6 @@ func hermesDiagnosticCases() []hermesDiagnosticCase {
 				outside := filepath.Join(filepath.Dir(filepath.Dir(root)), "outside", "sessions")
 				return "hermes: raw capture skipped " + root + ": transcripts in " + outside + " are outside the home and are not uploaded; add " + outside + " to hermes_sessions_dirs to upload them"
 			},
-			captured: 1,
 		},
 		{
 			name: "sessions link outside the home whose target is missing",
@@ -74,7 +94,6 @@ func hermesDiagnosticCases() []hermesDiagnosticCase {
 				outside := filepath.Join(filepath.Dir(filepath.Dir(root)), "outside", "sessions")
 				return "hermes: raw capture skipped " + root + ": transcripts in " + outside + " are outside the home and are not uploaded; add " + outside + " to hermes_sessions_dirs to upload them"
 			},
-			captured: 1,
 		},
 		{
 			name: "linked database",
@@ -148,8 +167,9 @@ func TestRawSyncHermesSkippedRootWarnsOnStderr(t *testing.T) {
 			var progress rawcheckpoint.BackfillProgress
 			require.NoError(t, json.Unmarshal(output.Bytes(), &progress))
 			assert.False(t, progress.Complete)
-			assert.Equal(t, int64(1), progress.Failures["discovery_incomplete"])
-			assert.Equal(t, tc.captured, progress.Captured)
+			if tc.refusesHome {
+				assert.Zero(t, progress.Captured)
+			}
 			assert.NotContains(t, output.String(), base, "JSON output names no local path")
 			assert.Contains(t, logs.String(), want)
 
@@ -173,6 +193,11 @@ func TestRawSyncHermesSkippedRootWarnsOnStderr(t *testing.T) {
 			}
 			assert.Contains(t, logs.String(), want)
 			assert.Equal(t, 1, bytes.Count(logs.Bytes(), []byte(want)), "one warning per completed discovery pass")
+			if tc.refusesHome {
+				usage, err := store.OutboxUsage(t.Context())
+				require.NoError(t, err)
+				assert.Zero(t, usage.UsedBytes, "watch queues no capture for the refused home")
+			}
 		})
 	}
 }
