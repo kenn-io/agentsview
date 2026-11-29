@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"math"
@@ -100,12 +101,10 @@ var toolSubstringFields = []toolSubstringField{
 // missing or unrecognized state keeps the existing trigger behavior.
 func toolSubstringBuiltSQL(field int, idExpr string) string {
 	return fmt.Sprintf(`NOT EXISTS (SELECT 1 FROM stats WHERE key='%s'
- AND CASE WHEN CAST(value AS TEXT) = '1:ready' THEN 0
- WHEN CAST(value AS TEXT) LIKE '1:%%:%%' THEN
+ AND CAST(value AS TEXT) LIKE '1:%%:%%' AND
  (CAST(substr(value, 3, instr(substr(value, 3), ':') - 1) AS INTEGER) < %d
  OR (CAST(substr(value, 3, instr(substr(value, 3), ':') - 1) AS INTEGER) = %d
- AND %s > CAST(substr(value, 3 + instr(substr(value, 3), ':')) AS INTEGER)))
- ELSE 0 END)`, toolSubstringStateKey, field, field, idExpr)
+ AND %s > CAST(substr(value, 3 + instr(substr(value, 3), ':')) AS INTEGER))))`, toolSubstringStateKey, field, field, idExpr)
 }
 
 func toolSubstringDDL(field int, f toolSubstringField) string {
@@ -169,10 +168,14 @@ func prepareToolSubstringIndex(ctx context.Context, w *writerHandle) (bool, erro
 	if state.Valid && !strings.HasPrefix(state.String, toolSubstringVersion+":") {
 		return false, tx.Commit()
 	}
-	if count == len(toolSubstringFields) && state.Valid && state.String == toolSubstringReady {
+	reparsePending, err := scopedUpgradePending(ctx, tx)
+	if err != nil {
+		return false, err
+	}
+	if !reparsePending && count == len(toolSubstringFields) && state.Valid && state.String == toolSubstringReady {
 		return false, tx.Commit()
 	}
-	if count != len(toolSubstringFields) {
+	if count != len(toolSubstringFields) || (reparsePending && state.Valid && state.String != toolSubstringVersion+":0:0") {
 		for _, stmt := range dropToolSubstringSQL() {
 			if _, err = tx.ExecContext(ctx, stmt); err != nil {
 				return false, err
@@ -204,6 +207,8 @@ type toolSubstringCursor struct {
 	id    int64
 }
 
+var errToolIndexReparsePending = errors.New("tool search index waits for scoped upgrade")
+
 // buildToolSubstringBatch bounds each transaction by bytes and source rows.
 // Triggers leave rows above the cursor for the builder to index.
 func buildToolSubstringBatch(ctx context.Context, w *writerHandle) (bool, error) {
@@ -226,6 +231,13 @@ func buildToolSubstringBatch(ctx context.Context, w *writerHandle) (bool, error)
 	}
 	if state.String == toolSubstringReady {
 		return true, tx.Commit()
+	}
+	pending, err := scopedUpgradePending(ctx, tx)
+	if err != nil {
+		return false, err
+	}
+	if pending {
+		return false, errToolIndexReparsePending
 	}
 	var next toolSubstringCursor
 	if _, err := fmt.Sscanf(state.String, toolSubstringVersion+":%d:%d", &next.field, &next.id); err != nil {

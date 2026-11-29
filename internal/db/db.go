@@ -1826,10 +1826,41 @@ func open(
 		}
 	}
 
+	if err := d.prepareToolIndexLocked(ctx, progress, options.deferMessageFTSRepair); err != nil {
+		return closeOnError(fmt.Errorf("preparing tool search index: %w", err))
+	}
 	if err := ctx.Err(); err != nil {
 		return closeOnError(err)
 	}
 	return d, nil
+}
+
+func (db *DB) prepareToolIndexLocked(ctx context.Context, progress OpenProgressFunc, deferBuild bool) error {
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	w := db.getWriter()
+	pending, err := prepareToolSubstringIndex(ctx, w)
+	if err != nil || !pending {
+		return err
+	}
+	if !deferBuild {
+		progress.report("Building tool search index")
+		log.Print("building SQLite tool search index; scanning tool text")
+		for {
+			done, err := buildToolSubstringBatch(ctx, w)
+			if errors.Is(err, errToolIndexReparsePending) {
+				break
+			}
+			if err != nil {
+				return err
+			}
+			if done {
+				return nil
+			}
+		}
+	}
+	db.toolSubstringRepairPending.Store(true)
+	return nil
 }
 
 const projectIdentityRevisionSchemaSQL = `
@@ -3746,27 +3777,6 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 	}
 	if deferred {
 		db.searchIndexRepairPending.Store(true)
-	}
-	toolPending, err := prepareToolSubstringIndex(ctx, w)
-	if err != nil {
-		return err
-	}
-	if toolPending {
-		if deferMessageFTSRepair {
-			db.toolSubstringRepairPending.Store(true)
-		} else {
-			progress.report("Building tool search index")
-			log.Print("building SQLite tool search index; scanning tool text")
-			for {
-				done, err := buildToolSubstringBatch(ctx, w)
-				if err != nil {
-					return err
-				}
-				if done {
-					break
-				}
-			}
-		}
 	}
 	if err := ctx.Err(); err != nil {
 		return err
