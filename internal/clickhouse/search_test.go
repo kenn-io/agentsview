@@ -36,17 +36,23 @@ func TestBoundRegexRequiredText(t *testing.T) {
 }
 
 func TestBoundRegexFilterArguments(t *testing.T) {
-	pattern := `\b` + strings.Repeat("a", 70000) + `\b` + regexp.QuoteMeta(strings.Repeat(`%_\`, 500))
-	literals := boundRegexRequiredText(db.RegexRequiredText(regexp.MustCompile(pattern)))
-	require.Len(t, literals, 2)
-	bytes := 0
-	for range 4 {
-		b := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)
-		b.RegexLiteralFilter("body", literals)
-		for _, arg := range b.Args() {
-			bytes += len(arg.(string))
-		}
+	for _, tc := range []struct{ name, pattern string }{
+		{"long", `\b` + strings.Repeat("a", 70000)},
+		{"escaped", `\b` + regexp.QuoteMeta(strings.Repeat(`%_\`, 500))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			literals := boundRegexRequiredText(db.RegexRequiredText(regexp.MustCompile(tc.pattern)))
+			require.Len(t, literals, 1)
+			bytes := 0
+			for range 4 {
+				b := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)
+				b.RegexLiteralFilter("body", literals)
+				for _, arg := range b.Args() {
+					bytes += len(arg.(string))
+				}
+			}
+			// The ClickHouse driver may double the bytes again when inlining arguments.
+			assert.Less(t, bytes*2, 64*1024)
+		})
 	}
-	// The ClickHouse driver may double the bytes again when inlining arguments.
-	assert.Less(t, bytes*2, 64*1024)
 }

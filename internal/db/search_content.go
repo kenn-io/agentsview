@@ -1267,7 +1267,10 @@ func RegexRequiredText(re *regexp.Regexp) []RegexText {
 	if prefix, _ := re.LiteralPrefix(); !strings.ContainsRune(prefix, 0) {
 		literals = regexBodyLiterals(re, literals)
 	}
-	return capRegexLiterals(literals)
+	if len(literals) > 1 {
+		return literals[:1]
+	}
+	return literals
 }
 
 // errFTSUnavailable is returned by the "fts" and "hybrid" content-search
