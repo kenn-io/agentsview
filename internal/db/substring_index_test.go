@@ -866,32 +866,66 @@ func TestToolSubstringIndexMatchesScanAndTracksWrites(t *testing.T) {
 }
 
 func TestToolSubstringMultiwordMatchesScan(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	seedSearchSession(t, d, "tools", "proj", [][2]string{{"assistant", "rare needle words"}})
-	_, err := d.getWriter().ExecContext(ctx, `WITH n(i) AS (VALUES(1),(2),(3),(4))
-	 INSERT INTO tool_calls(message_id, session_id, tool_name, category, input_json, result_content)
-	 SELECT m.id, m.session_id, 'Read', 'Read', CASE WHEN i=1 THEN 'Rare needle input' ELSE 'other' END,
-	 CASE WHEN i=1 THEN 'Rare needle result' ELSE 'other' END FROM messages m,n WHERE m.session_id='tools'`)
-	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `WITH n(i) AS (VALUES(0),(1),(2),(3))
-	 INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
-	 SELECT 'tools',0,'','stdout','success',CASE WHEN i=0 THEN 'Rare needle event' ELSE 'other' END,17,i FROM n`)
-	require.NoError(t, err)
-	f := ContentSearchFilter{Pattern: "rare needle", Limit: 50, Sources: []string{"messages", "tool_input", "tool_result"}}
-	candidates, err := d.substringCandidates(ctx, f, []string{f.Pattern})
-	require.NoError(t, err)
-	assert.NotEmpty(t, candidates.toolInput.sql)
-	assert.NotEmpty(t, candidates.toolResult.sql)
-	assert.NotEmpty(t, candidates.toolEvent.sql)
-	indexed, err := d.SearchContent(ctx, f)
-	require.NoError(t, err)
-	require.Len(t, indexed.Matches, 4)
-	_, err = d.getWriter().ExecContext(ctx, "DELETE FROM stats WHERE key=?", toolSubstringStateKey)
-	require.NoError(t, err)
-	scanned, err := d.SearchContent(ctx, f)
-	require.NoError(t, err)
-	assert.Equal(t, scanned, indexed)
+	for _, tc := range []struct {
+		name, pattern string
+		indexed       bool
+		matches       int
+	}{
+		{"selective mixed case", "rArE NeEdLe", true, 4},
+		{"common phrase", "common phrase", false, 12},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			seedSearchSession(t, d, "tools", "proj", [][2]string{{"assistant", "rare needle words"}})
+			_, err := d.getWriter().ExecContext(ctx, `WITH n(i) AS (VALUES(1),(2),(3),(4))
+			 INSERT INTO tool_calls(message_id, session_id, tool_name, category, input_json, result_content)
+			 SELECT m.id, m.session_id, 'Read', 'Read', 'common phrase ' || CASE WHEN i=1 THEN 'Rare needle input' ELSE 'other' END,
+			 'common phrase ' || CASE WHEN i=1 THEN 'Rare needle result' ELSE 'other' END FROM messages m,n WHERE m.session_id='tools'`)
+			require.NoError(t, err)
+			_, err = d.getWriter().ExecContext(ctx, `WITH n(i) AS (VALUES(0),(1),(2),(3))
+			 INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
+			 SELECT 'tools',0,'','stdout','success','common phrase ' || CASE WHEN i=0 THEN 'Rare needle event' ELSE 'other' END,31,i FROM n`)
+			require.NoError(t, err)
+			f := ContentSearchFilter{Pattern: tc.pattern, Limit: 2, Sources: []string{"messages", "tool_input", "tool_result"}}
+			candidates, err := d.substringCandidates(ctx, f, []string{f.Pattern})
+			require.NoError(t, err)
+			for _, filter := range []substringFilter{candidates.toolInput, candidates.toolResult, candidates.toolEvent} {
+				assert.Equal(t, tc.indexed, filter.sql != "")
+			}
+			regex := f
+			regex.Mode = "regex"
+			candidates, err = d.substringCandidates(ctx, regex, []string{regex.Pattern})
+			require.NoError(t, err)
+			assert.Empty(t, candidates.toolInput.sql)
+			assert.Empty(t, candidates.toolResult.sql)
+			assert.Empty(t, candidates.toolEvent.sql)
+			var pages []ContentSearchPage
+			for {
+				page, err := d.SearchContent(ctx, f)
+				require.NoError(t, err)
+				pages = append(pages, page)
+				if page.NextCursor == 0 {
+					break
+				}
+				f.Cursor = page.NextCursor
+			}
+			count := 0
+			for _, page := range pages {
+				count += len(page.Matches)
+			}
+			assert.Equal(t, tc.matches, count)
+			_, err = d.getWriter().ExecContext(ctx, "DELETE FROM stats WHERE key=?", toolSubstringStateKey)
+			require.NoError(t, err)
+			f.Cursor = 0
+			for _, want := range pages {
+				page, err := d.SearchContent(ctx, f)
+				require.NoError(t, err)
+				assert.Equal(t, want, page)
+				f.Cursor = page.NextCursor
+			}
+		})
+	}
 }
 
 func TestToolSubstringBuildScansUntilReady(t *testing.T) {
