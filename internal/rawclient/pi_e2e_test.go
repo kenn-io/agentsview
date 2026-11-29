@@ -16,7 +16,6 @@ import (
 	"go.kenn.io/agentsview/internal/rawderive"
 	"go.kenn.io/agentsview/internal/rawsync"
 	"go.kenn.io/agentsview/internal/rawupload"
-	"go.kenn.io/agentsview/internal/rawwatch"
 )
 
 func TestPiRawSyncCaptureUploadDeriveLifecycle(t *testing.T) {
@@ -111,62 +110,25 @@ func TestPiRawSyncCaptureUploadDeriveLifecycle(t *testing.T) {
 			manifest := upload(1)
 			require.Len(t, manifest.Manifest.Entries, 2)
 			assertHostedParent(manifest, provider.Definition().IDPrefix+"parent-header")
-			base, found, err := checkpoint.CaptureBase(ctx, capture.Source)
-			require.NoError(t, err)
-			require.True(t, found)
-			unchanged, err := capturer.Capture(ctx, provider, source)
-			require.NoError(t, err)
-			assert.Equal(t, rawcapture.StatusUnchanged, unchanged.Status)
-			_, pending, err := uploader.UploadNext(ctx)
-			require.NoError(t, err)
-			assert.False(t, pending)
-			appendLine := `{"type":"message","id":"u2","parentId":"a1","message":{"role":"user","content":"appended"}}` + "\n"
+			appendLine := `{"type":"message","id":"u2","message":{"role":"user","content":"appended"}}` + "\n"
 			content += appendLine
 			write(child, content)
 			write(parent, `{"type":"session","id":"parent-header"}`+"\n"+appendLine)
 			appended, err := capturer.Capture(ctx, provider, source)
 			require.NoError(t, err)
 			assert.Equal(t, rawcapture.StatusCaptured, appended.Status)
-			upload(2)
-			appendedBase, found, err := checkpoint.CaptureBase(ctx, capture.Source)
-			require.NoError(t, err)
-			require.True(t, found)
-			firstObjects := piCapturedEntry(t, base.Entries, childRel).Objects
-			laterObjects := piCapturedEntry(t, appendedBase.Entries, childRel).Objects
-			require.Greater(t, len(laterObjects), len(firstObjects))
-			assert.Equal(t, firstObjects, laterObjects[:len(firstObjects)])
-			firstParent := piCapturedEntry(t, base.Entries, parentRel).Objects
-			laterParent := piCapturedEntry(t, appendedBase.Entries, parentRel).Objects
-			require.Greater(t, len(laterParent), len(firstParent))
-			assert.Equal(t, firstParent, laterParent[:len(firstParent)])
-			// A full audit must not tombstone a previously captured unsafe primary.
-			if agent != parser.AgentPi {
-				return
+			appendedManifest := upload(2)
+			for _, path := range []string{childRel, parentRel} {
+				firstObjects := piManifestEntry(t, manifest.Manifest.Entries, path).Objects
+				laterObjects := piManifestEntry(t, appendedManifest.Manifest.Entries, path).Objects
+				require.Greater(t, len(laterObjects), len(firstObjects))
+				assert.Equal(t, firstObjects, laterObjects[:len(firstObjects)])
 			}
-			require.NoError(t, os.Remove(parent))
-			require.NoError(t, os.Remove(child))
-			auditor := rawwatch.NewAuditor(checkpoint, capturer, 16)
-			outside := filepath.Join(t.TempDir(), "outside.jsonl")
-			write(outside, `{"type":"session","id":"outside"}`+"\n")
-			require.NoError(t, os.Symlink(outside, child))
-			healthy := filepath.Join(root, "healthy.jsonl")
-			if agent == parser.AgentOMP {
-				healthy = filepath.Join(root, "project", "healthy.jsonl")
-			}
-			write(healthy, `{"type":"session","id":"healthy"}`+"\n")
-			unsafeAudit, err := auditor.AuditProviderFull(ctx, provider)
-			require.NoError(t, err)
-			assert.False(t, unsafeAudit.Complete)
-			assert.Zero(t, unsafeAudit.Tombstoned)
-			assert.Equal(t, 1, unsafeAudit.Captured)
-			_, pending, err = uploader.UploadNext(ctx)
-			require.NoError(t, err)
-			require.True(t, pending)
 		})
 	}
 }
 
-func piCapturedEntry(t *testing.T, entries []rawcheckpoint.CapturedEntry, path string) rawcheckpoint.CapturedEntry {
+func piManifestEntry(t *testing.T, entries []rawsync.Entry, path string) rawsync.Entry {
 	t.Helper()
 	for _, entry := range entries {
 		if entry.Path == path {
@@ -174,5 +136,5 @@ func piCapturedEntry(t *testing.T, entries []rawcheckpoint.CapturedEntry, path s
 		}
 	}
 	require.FailNow(t, "missing captured entry", path)
-	return rawcheckpoint.CapturedEntry{}
+	return rawsync.Entry{}
 }

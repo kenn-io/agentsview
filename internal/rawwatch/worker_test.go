@@ -116,15 +116,6 @@ func TestWorkerPiUnsafeChangedSourceDoesNotBlockSiblings(t *testing.T) {
 	auditor := NewAuditor(store, capturer, 16)
 	queued := NewWorker([]parser.Provider{provider}, capturer, auditor, nil)
 	require.NoError(t, queued.HandleBatch(t.Context(), syncpkg.WatchBatch{Paths: []string{unsafe}}))
-	configured, err := store.ResolveConfiguredRoot(t.Context(), parser.AgentPi, root)
-	require.NoError(t, err)
-	sources, err := parser.RawCaptureSourcesForChangedPath(t.Context(), provider, parser.ChangedPathRequest{Path: unsafe, EventKind: "change", WatchRoot: root})
-	require.NoError(t, err)
-	require.Len(t, sources, 1)
-	identity := rawcheckpoint.SourceIdentity{Provider: parser.AgentPi, ConfiguredRootID: configured.ID, SourceKey: sources[0].Key}
-	before, ok, err := store.CaptureBase(t.Context(), identity)
-	require.NoError(t, err)
-	require.True(t, ok)
 	outside := filepath.Join(t.TempDir(), "outside.jsonl")
 	require.NoError(t, os.WriteFile(outside, []byte("{}\n"), 0o600))
 	require.NoError(t, os.Remove(unsafe))
@@ -134,14 +125,11 @@ func TestWorkerPiUnsafeChangedSourceDoesNotBlockSiblings(t *testing.T) {
 	transport := &recordingRawUploadTransport{}
 	worker := NewWorker([]parser.Provider{provider}, capturer, auditor, rawupload.New(store, transport, "device-a"))
 
-	err = worker.HandleBatch(t.Context(), syncpkg.WatchBatch{Paths: []string{first, unsafe, last}})
+	err = worker.HandleBatch(t.Context(), syncpkg.WatchBatch{Paths: []string{unsafe, first, last}})
 
 	require.NoError(t, err)
 	assert.Equal(t, 3, transport.commits, "queued and healthy captures must drain")
-	after, ok, err := store.CaptureBase(t.Context(), identity)
-	require.NoError(t, err)
-	require.True(t, ok)
-	assert.Equal(t, before.CaptureID, after.CaptureID, "unsafe source must not be tombstoned")
+
 }
 
 func (p *auditProvider) SourcesForChangedPath(

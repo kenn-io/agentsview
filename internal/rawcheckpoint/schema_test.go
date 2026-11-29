@@ -308,6 +308,10 @@ func TestVersionNineUpgradePreservesTransportState(t *testing.T) {
 	assert.Equal(t, receipt.Receipt, head.Receipt)
 	assert.Equal(t, receipt.Generation, head.Generation)
 	assert.FileExists(t, store.ObjectPath(pending))
+	legacy, found, err := store.FinalizeNextManifest(t.Context(), "device-a")
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, 1, legacy.SchemaVersion)
 	next := rawsync.CommitResult{
 		ManifestID: validCheckpointDigest(5), Receipt: validCheckpointDigest(6),
 		Generation: 1, Created: true,
