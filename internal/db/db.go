@@ -5515,7 +5515,7 @@ func openAndInitDSN(ctx context.Context, path string, schemaRepairNeeded, backgr
 	reader := db.openReader(path)
 	if memoryDSN != "" {
 		reader.Close()
-		reader = sql.OpenDB(&archiveReaderConnector{dsn: memoryDSN + "&_query_only=1", reads: &db.reads})
+		reader = sql.OpenDB(&archiveReaderConnector{dsn: memoryDSN, reads: &db.reads})
 		configureReaderPool(reader)
 	}
 	db.usageCache.attachArchive(db)

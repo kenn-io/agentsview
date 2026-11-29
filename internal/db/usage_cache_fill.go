@@ -1037,7 +1037,7 @@ func (c *usageFillCoordinator) installSpoolBatch(
 	}
 	defer conn.Close()
 	if _, err := conn.ExecContext(ctx,
-		`ATTACH DATABASE ? AS usage_fill_spool`, spool.path,
+		`ATTACH DATABASE ? AS usage_fill_spool`, c.cache.spoolAttachName(spool.path),
 	); err != nil {
 		return nil, nil, fmt.Errorf("attaching usage fact spool: %w", err)
 	}
