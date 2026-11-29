@@ -691,14 +691,14 @@ func (m *stablePathMap) resolve(stable string) (string, bool) {
 			return local, true
 		}
 	}
-	if m.windowsReverse != nil {
-		if key, windowsPath := windowsStablePathKey(stable); windowsPath {
-			local, ok = m.windowsReverse[key]
-			if ok {
-				return local, true
-			}
-		}
+	if m.windowsReverse == nil {
+		return "", false
 	}
+	key, windowsPath := windowsStablePathKey(stable)
+	if !windowsPath {
+		return "", false
+	}
+	local, ok = m.windowsReverse[key]
 	return local, ok
 }
 

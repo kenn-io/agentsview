@@ -384,22 +384,16 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 		duplicate := -1
 		if !seen[logical] {
 			for i, captured := range capturedFiles {
-				if rawpath.PlatformKey(captured.path) != rawpath.PlatformKey(logical) {
-					continue
+				if rawpath.PlatformKey(captured.path) == rawpath.PlatformKey(logical) &&
+					os.SameFile(captured.info, info) && sameCaseInsensitivePathAlias(root, captured.path, logical) {
+					duplicate = i
+					break
 				}
-				if !os.SameFile(captured.info, info) || !sameCaseInsensitivePathAlias(root, captured.path, logical) {
-					// The server rejects entries that differ only by letter
-					// case, so a distinct entry under the same platform key is
-					// omitted like any other unmappable dependency.
-					return "", false
-				}
-				duplicate = i
-				break
 			}
 		}
-		// A dependency whose path cannot be represented beside the entries
-		// already claimed (a file that is also a parent directory of another
-		// entry under platform comparison) is omitted like any other
+		// A dependency that cannot be represented beside the entries already
+		// claimed (a distinct file under the same platform key, or a file that
+		// is also a parent directory of another entry) is omitted like any other
 		// unmappable dependency. This must precede alias registration.
 		if !seen[logical] && duplicate < 0 && rawpath.ClaimEntry(logical, filePaths, directoryPaths) != nil {
 			return "", false
