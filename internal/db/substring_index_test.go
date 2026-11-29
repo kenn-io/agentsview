@@ -646,23 +646,23 @@ func TestDaemonOpenBuildsIndexesForEmptyArchive(t *testing.T) {
 func TestRequiredLiterals(t *testing.T) {
 	for _, tc := range []struct {
 		pattern string
-		want    []regexLiteral
+		want    []RegexText
 	}{
-		{`\bdeploy-window`, []regexLiteral{{text: "deploy-window"}}},
-		{`unique-rare.*common fixed portion`, []regexLiteral{{text: "unique-rare"}, {text: "common fixed portion"}}},
-		{`foo(?:alpha|zebra)bar`, []regexLiteral{{text: "foo"}, {text: "bar"}}},
-		{`fo(o)`, []regexLiteral{{text: "fo"}, {text: "o"}}},
-		{`abc*`, []regexLiteral{{text: "ab"}}},
-		{`(?:abc){2,3}`, []regexLiteral{{text: "abc"}}},
-		{`(?i)KELVIN`, []regexLiteral{{text: "elvin", fold: true}}},
+		{`\bdeploy-window`, []RegexText{{Text: "deploy-window"}}},
+		{`unique-rare.*common fixed portion`, []RegexText{{Text: "unique-rare"}, {Text: "common fixed portion"}}},
+		{`foo(?:alpha|zebra)bar`, []RegexText{{Text: "foo"}, {Text: "bar"}}},
+		{`fo(o)`, []RegexText{{Text: "fo"}, {Text: "o"}}},
+		{`abc*`, []RegexText{{Text: "ab"}}},
+		{`(?:abc){2,3}`, []RegexText{{Text: "abc"}}},
+		{`(?i)KELVIN`, []RegexText{{Text: "elvin", Fold: true}}},
 		{`(?i)sk`, nil},
-		{`ab\x00cdef`, []regexLiteral{{text: "ab"}, {text: "cdef"}}},
-		{`abc\x{FFFD}def`, []regexLiteral{{text: "abc"}, {text: "def"}}},
+		{`ab\x00cdef`, []RegexText{{Text: "ab"}, {Text: "cdef"}}},
+		{`abc\x{FFFD}def`, []RegexText{{Text: "abc"}, {Text: "def"}}},
 	} {
 		t.Run(tc.pattern, func(t *testing.T) { assert.Equal(t, tc.want, requiredLiterals(tc.pattern)) })
 	}
 	re := regexp.MustCompile(`fo(o)`)
-	assert.Equal(t, []regexLiteral{{text: "foo"}}, regexBodyLiterals(re, requiredLiterals(re.String())))
+	assert.Equal(t, []RegexText{{Text: "foo"}}, regexBodyLiterals(re, requiredLiterals(re.String())))
 }
 
 func TestRegexSearchCapsSQLLiterals(t *testing.T) {
@@ -768,7 +768,7 @@ func TestRegexRequiredLiteralPrefiltersToolSources(t *testing.T) {
 	require.NoError(t, err)
 	defer snapshot.Close()
 	scope, scopeArgs := sessionScopeSubquery(f)
-	count := func(source string, literal []regexLiteral) int {
+	count := func(source string, literal []RegexText) int {
 		filter := f
 		filter.Sources = []string{source}
 		rows, err := regexCandidateRows(ctx, snapshot.tx, filter, literal, scope, scopeArgs, substringCandidateFilters{})
@@ -1206,4 +1206,34 @@ func TestToolSubstringBuildBatchBounds(t *testing.T) {
 		require.NoError(t, d.getReader().QueryRow(ctx, "SELECT CAST(value AS TEXT) FROM stats WHERE key=?", toolSubstringStateKey).Scan(&cursor))
 		assert.Equal(t, fmt.Sprintf("1:0:%d", toolSubstringBatchRows+1), cursor)
 	})
+}
+
+func TestRegexRequiredText(t *testing.T) {
+	for _, tc := range []struct {
+		pattern string
+		want    []RegexText
+	}{
+		{`\bdeadline`, []RegexText{{Text: "deadline"}}},
+		{`(?i)invoice`, []RegexText{{Text: "invoice", Fold: true}}},
+		{`\d+`, nil},
+		{`\bresult.*\bdeadline`, nil},
+		{`fo(o).*deadline`, []RegexText{{Text: "foo"}}},
+		{`fo(o)`, []RegexText{{Text: "foo"}}},
+		{`(?i)KELVINs中文ABC`, nil},
+		{`ab\x00cdef`, nil},
+		{`\x00abc`, []RegexText{{Text: "abc"}}},
+	} {
+		t.Run(tc.pattern, func(t *testing.T) {
+			assert.Equal(t, tc.want, RegexRequiredText(regexp.MustCompile(tc.pattern)))
+		})
+	}
+	var pattern strings.Builder
+	for i := range 1100 {
+		fmt.Fprintf(&pattern, `\bword%04d `, i)
+	}
+	re := regexp.MustCompile(pattern.String())
+	assert.Empty(t, RegexRequiredText(re))
+	sqliteLiterals := regexBodyLiterals(re, requiredLiterals(re.String()))
+	assert.Greater(t, len(sqliteLiterals), 8)
+	assert.Len(t, capRegexLiterals(sqliteLiterals), 8)
 }
