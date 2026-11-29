@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // SearchContent implements content search for the PostgreSQL read-only store.
@@ -575,7 +576,8 @@ func pgPrefilterClause(col string, lit []db.RegexText, pb *paramBuilder) string 
 	clauses := make([]string, 0, len(lit))
 	for _, text := range lit {
 		if text.Fold {
-			clauses = append(clauses, col+" ~ "+pb.add(pgFoldedPattern(text.Text)))
+			t := stringutil.SafeTruncate(text.Text, pgFoldedMaxBytes)
+			clauses = append(clauses, col+" ~ "+pb.add(pgFoldedPattern(t)))
 		} else {
 			p := pb.add(escapeLike(text.Text))
 			clauses = append(clauses, fmt.Sprintf("%s ILIKE '%%'||%s||'%%' ESCAPE E'\\\\'", col, p))
@@ -583,6 +585,8 @@ func pgPrefilterClause(col string, lit []db.RegexText, pb *paramBuilder) string 
 	}
 	return strings.Join(clauses, " AND ")
 }
+
+const pgFoldedMaxBytes = 64
 
 // pgFoldedPattern matches ASCII case without relying on the database locale.
 func pgFoldedPattern(text string) string {

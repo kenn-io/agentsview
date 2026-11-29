@@ -1398,3 +1398,18 @@ func TestSearch_DateRange(t *testing.T) {
 		})
 	}
 }
+
+func TestPGSearchContentLongFoldedRegex(t *testing.T) {
+	store := setupContentSearch(t)
+	for _, project := range []string{"project-a", "project-b"} {
+		insertCSSession(t, store, project, project, "claude", "2026-05-01T10:00:00Z", "2026-05-01T10:30:00Z")
+		insertCSMessage(t, store, project, 0, "user", "short message", "2026-05-01T10:00:00Z", false)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	page, err := store.SearchContent(ctx, db.ContentSearchFilter{
+		Pattern: `(?i)` + strings.Repeat("a", 70000), Mode: "regex", Project: "project-a", Sources: []string{"messages"}, Limit: 10,
+	})
+	require.NoError(t, err)
+	assert.Empty(t, page.Matches)
+}

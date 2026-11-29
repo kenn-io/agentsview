@@ -2,7 +2,9 @@ package postgres
 
 import (
 	"regexp"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 
@@ -26,6 +28,16 @@ func TestRegexPrefilter(t *testing.T) {
 		})
 	}
 	assert.Equal(t, `[aA]\.\\\[\]\^\$ 19`, pgFoldedPattern(`a.\[]^$ 19`))
+	pb := &paramBuilder{}
+	long := regexp.MustCompile(`(?i)` + strings.Repeat("a", 70000))
+	assert.Equal(t, "body ~ $1", pgPrefilterClause("body", db.RegexRequiredText(long), pb))
+	assert.Equal(t, []any{strings.Repeat("[aA]", 64)}, pb.args)
+	pb = &paramBuilder{}
+	pgPrefilterClause("body", []db.RegexText{{Text: strings.Repeat("a", 63) + "é", Fold: true}}, pb)
+	pattern := pb.args[0].(string)
+	assert.True(t, utf8.ValidString(pattern))
+	assert.Equal(t, strings.Repeat("[aA]", 63), pattern)
+
 }
 
 func TestPGEncodableRegexText(t *testing.T) {
