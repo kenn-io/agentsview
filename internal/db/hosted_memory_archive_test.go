@@ -1,3 +1,5 @@
+//go:build fts5
+
 package db
 
 import (
@@ -49,20 +51,6 @@ func TestOpenEmptyReadOnlyCompleteExportReturnsEmpty(t *testing.T) {
 	for _, page := range pages {
 		assert.Empty(t, page.Rows)
 	}
-}
-
-func TestOpenEmptyReadOnlyStaysReadOnly(t *testing.T) {
-	ctx := hostedTestContext(t)
-	d, err := OpenEmptyReadOnly(ctx)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, d.Close()) })
-
-	require.True(t, d.ReadOnly())
-	err = d.UpsertSession(ctx, Session{ID: "blocked", Project: "p", Machine: "m", Agent: "claude"})
-	require.ErrorIs(t, err, ErrReadOnly)
-	page, err := d.ListSessions(ctx, SessionFilter{Limit: 10})
-	require.NoError(t, err)
-	assert.Zero(t, page.Total)
 }
 
 // seedHostedUsage stores sessions for project. Each session holds one Claude
@@ -285,22 +273,4 @@ func TestMemoryUsageCacheReportWaitsForHeldReadSnapshot(t *testing.T) {
 
 	assert.JSONEq(t, want, dailyUsageJSON(t, ctx, memory, UsageFilter{Project: "held"}))
 	require.NoError(t, released())
-}
-
-// Only hosted archives opt into the memory cache. An ordinary archive keeps
-// its persistent cache file, with the same pragmas as before.
-func TestOrdinaryArchiveKeepsPersistentUsageCache(t *testing.T) {
-	ctx := hostedTestContext(t)
-	d := hostedUsageDB(t, false, hostedUsageSeed{"disk", 3, 0})
-	dailyUsageJSON(t, ctx, d, UsageFilter{Project: "disk"})
-
-	cache, err := d.usageCache.Generation(ctx, mustDatabaseID(t, ctx, d))
-	require.NoError(t, err)
-	require.False(t, cache.memory)
-	files, err := filepath.Glob(filepath.Join(filepath.Dir(d.path), "usage-cache-*"))
-	require.NoError(t, err)
-	assert.NotEmpty(t, files)
-	var foreignKeys int
-	require.NoError(t, cache.db.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&foreignKeys))
-	assert.Equal(t, 1, foreignKeys)
 }

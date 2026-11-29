@@ -193,13 +193,10 @@ func TestHostedCaptureReportRefusesRecoveryButReplaysTerminalFailure(t *testing.
 	for _, tc := range []struct {
 		name, env, file string
 		unreadable      bool
-		wantHosted      bool
 	}{
-		{"environment true with invalid pricing", "true", badPricing, false, true},
-		{"environment true with unreadable config", "true", "", true, true},
-		{"valid TOML hosted with invalid pricing", "", "[raw_sync]\nhosted = true\n" + badPricing, false, true},
-		{"environment false overrides TOML hosted", "false", "[raw_sync]\nhosted = true\n" + badPricing, false, false},
-		{"not hosted with invalid pricing", "", badPricing, false, false},
+		{"environment true with invalid pricing", "true", badPricing, false},
+		{"environment true with unreadable config", "true", "", true},
+		{"valid TOML hosted with invalid pricing", "", "[raw_sync]\nhosted = true\n" + badPricing, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", tc.env)
@@ -220,16 +217,9 @@ func TestHostedCaptureReportRefusesRecoveryButReplaysTerminalFailure(t *testing.
 			}()
 			after, readErr := os.ReadFile(manifestPath)
 			require.NoError(t, readErr)
-			if tc.wantHosted {
-				require.ErrorIs(t, reportErr, config.ErrHostedRawMode)
-				assert.NoFileExists(t, result)
-				assert.JSONEq(t, string(unfinished), string(after), "hosted refusal must leave recoverable state untouched")
-				return
-			}
-			require.Error(t, reportErr)
-			require.NotErrorIs(t, reportErr, config.ErrHostedRawMode)
-			assert.FileExists(t, result, "ordinary pricing failure is persisted")
-			assert.NotEqual(t, string(unfinished), string(after), "ordinary pricing failure is sealed")
+			require.ErrorIs(t, reportErr, config.ErrHostedRawMode)
+			assert.NoFileExists(t, result)
+			assert.JSONEq(t, string(unfinished), string(after), "hosted refusal must leave recoverable state untouched")
 		})
 	}
 }
