@@ -546,7 +546,9 @@ func (c *usageFillCoordinator) extractSessions(
 	}
 
 	// Pin one cache snapshot for cached sessions and append checks. This connection
-	// writes only the disposable spool; WAL lets cache writers keep progressing.
+	// writes only the disposable spool. On a disk cache, WAL lets cache writers
+	// keep progressing past this read snapshot. A memory cache has no WAL, so a
+	// conflicting writer waits on the bounded busy timeout instead.
 	comparisonDSN := makeDSN(c.cache.path, true)
 	if c.cache.memory {
 		comparisonDSN = c.cache.path

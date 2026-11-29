@@ -160,26 +160,77 @@ func TestHostedCaptureReportRefusesRecoveryButReplaysTerminalFailure(t *testing.
 	require.NoError(t, readErr)
 	assert.Equal(t, string(first), string(replay), "the recorded failure result is replayed unchanged")
 
-	captureDir = filepath.Join(dir, "unfinished")
-	require.NoError(t, os.Mkdir(captureDir, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(captureDir, "capture.lock"), nil, 0o600))
-	manifestPath := filepath.Join(captureDir, "manifest.json")
-	started := time.Date(2026, 7, 3, 12, 0, 0, 0, time.UTC)
-	unfinished, err := json.Marshal(map[string]any{
-		"version": 2, "occurrence_id": "fixture", "provider": "claude",
-		"provider_session_id": "11111111-1111-4111-8111-111111111111",
-		"provider_root":       root, "work_dir": root, "started_at": started,
-		"execution": map[string]any{"started_at": started}, "invocation": "claude -p",
-		"limits": capture.DefaultLimits(),
-	})
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(manifestPath, unfinished, 0o600))
+	newUnfinished := func(name string) (string, string, []byte) {
+		unfinishedDir := filepath.Join(dir, name)
+		require.NoError(t, os.Mkdir(unfinishedDir, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(unfinishedDir, "capture.lock"), nil, 0o600))
+		started := time.Date(2026, 7, 3, 12, 0, 0, 0, time.UTC)
+		unfinished, marshalErr := json.Marshal(map[string]any{
+			"version": 2, "occurrence_id": "fixture", "provider": "claude",
+			"provider_session_id": "11111111-1111-4111-8111-111111111111",
+			"provider_root":       root, "work_dir": root, "started_at": started,
+			"execution": map[string]any{"started_at": started}, "invocation": "claude -p",
+			"limits": capture.DefaultLimits(),
+		})
+		require.NoError(t, marshalErr)
+		manifestPath := filepath.Join(unfinishedDir, "manifest.json")
+		require.NoError(t, os.WriteFile(manifestPath, unfinished, 0o600))
+		return unfinishedDir, manifestPath, unfinished
+	}
+	captureDir, manifestPath, unfinished := newUnfinished("unfinished")
 	err = report(filepath.Join(dir, "recovered.json"))
 	require.ErrorIs(t, err, config.ErrHostedRawMode)
 	assert.NoFileExists(t, filepath.Join(dir, "recovered.json"))
 	after, readErr := os.ReadFile(manifestPath)
 	require.NoError(t, readErr)
 	assert.JSONEq(t, string(unfinished), string(after), "refusal must leave recoverable state untouched")
+
+	// An unrelated invalid pricing entry must not hide an effective hosted
+	// setting, or recovery would seal a failure result over unfinished work.
+	const badPricing = "[custom_model_pricing.fixture]\ninput_microdollars_per_mtok = -1\n"
+	configPath := filepath.Join(dir, "config.toml")
+	for _, tc := range []struct {
+		name, env, file string
+		unreadable      bool
+		wantHosted      bool
+	}{
+		{"environment true with invalid pricing", "true", badPricing, false, true},
+		{"environment true with unreadable config", "true", "", true, true},
+		{"valid TOML hosted with invalid pricing", "", "[raw_sync]\nhosted = true\n" + badPricing, false, true},
+		{"environment false overrides TOML hosted", "false", "[raw_sync]\nhosted = true\n" + badPricing, false, false},
+		{"not hosted with invalid pricing", "", badPricing, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", tc.env)
+			require.NoError(t, os.RemoveAll(configPath))
+			if tc.unreadable {
+				require.NoError(t, os.Mkdir(configPath, 0o700))
+			} else {
+				require.NoError(t, os.WriteFile(configPath, []byte(tc.file), 0o600))
+			}
+			captureDir, manifestPath, unfinished := newUnfinished(
+				"unfinished-" + fmt.Sprint(time.Now().UnixNano()))
+			result := filepath.Join(dir, "pricing-"+filepath.Base(captureDir)+".json")
+			reportErr := func() error {
+				cmd := newCaptureReportCommand()
+				cmd.SetArgs([]string{"--capture-dir", captureDir, "--result", result})
+				_, execErr := cmd.ExecuteC()
+				return execErr
+			}()
+			after, readErr := os.ReadFile(manifestPath)
+			require.NoError(t, readErr)
+			if tc.wantHosted {
+				require.ErrorIs(t, reportErr, config.ErrHostedRawMode)
+				assert.NoFileExists(t, result)
+				assert.JSONEq(t, string(unfinished), string(after), "hosted refusal must leave recoverable state untouched")
+				return
+			}
+			require.Error(t, reportErr)
+			require.NotErrorIs(t, reportErr, config.ErrHostedRawMode)
+			assert.FileExists(t, result, "ordinary pricing failure is persisted")
+			assert.NotEqual(t, string(unfinished), string(after), "ordinary pricing failure is sealed")
+		})
+	}
 }
 
 func TestHostedUsageNoDaemonReadsArchive(t *testing.T) {

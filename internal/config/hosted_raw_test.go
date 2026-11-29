@@ -81,3 +81,43 @@ func TestHostedRawEnvironmentErrorIsSentinel(t *testing.T) {
 	_, err = LoadCapture()
 	require.ErrorIs(t, err, ErrRawSyncHostedEnv)
 }
+
+// An unrelated pricing or file error must not hide an effective hosted setting
+// that is determinable, while raw_sync diagnostics keep their own sentinel.
+func TestLoadCaptureReportsHostedSettingBesidePricingError(t *testing.T) {
+	const badPricing = "[custom_model_pricing.fixture]\ninput_microdollars_per_mtok = -1\n"
+	for _, tc := range []struct {
+		name, file, env string
+		unreadable      bool
+		wantHosted      bool
+		wantSentinel    error
+	}{
+		{"env true, bad pricing", badPricing, "true", false, true, nil},
+		{"env true, unreadable file", "", "true", true, true, nil},
+		{"valid TOML hosted, bad pricing", "[raw_sync]\nhosted = true\n" + badPricing, "", false, true, nil},
+		{"env false overrides TOML hosted", "[raw_sync]\nhosted = true\n" + badPricing, "false", false, false, nil},
+		{"not hosted, bad pricing", badPricing, "", false, false, nil},
+		{"invalid env with bad pricing", badPricing, "invalid", false, false, ErrRawSyncHostedEnv},
+		{"invalid env and invalid raw_sync keep raw_sync diagnostic", "[raw_sync]\nhostd = true\n", "invalid", false, false, ErrRawSyncConfig},
+		{"env true keeps raw_sync diagnostic", "[raw_sync]\nhostd = true\n" + badPricing, "true", false, false, ErrRawSyncConfig},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("AGENTSVIEW_DATA_DIR", dir)
+			t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", tc.env)
+			path := filepath.Join(dir, "config.toml")
+			if tc.unreadable {
+				require.NoError(t, os.Mkdir(path, 0o700))
+			} else {
+				require.NoError(t, os.WriteFile(path, []byte(tc.file), 0o600))
+			}
+			cfg, err := LoadCapture()
+			require.Error(t, err)
+			if tc.wantSentinel != nil {
+				require.ErrorIs(t, err, tc.wantSentinel)
+			}
+			require.Equal(t, tc.wantHosted, cfg.HostedRawMode)
+			require.Empty(t, cfg.CustomModelPricing)
+		})
+	}
+}

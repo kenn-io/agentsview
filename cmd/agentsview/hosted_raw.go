@@ -13,7 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-const hostedLocalHistoryWarning = "warning: hosted local history is read-only and may be out of date. Choose your configured server for current results, for example with --server URL on CLI commands"
+const hostedLocalHistoryWarning = "warning: hosted local history is read-only and may be out of date. Use your configured server for current results, such as session commands with --server URL"
 
 func unsupportedRawSyncProviders(cfg config.Config) []string {
 	var providers []string

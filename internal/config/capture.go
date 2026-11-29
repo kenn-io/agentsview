@@ -27,17 +27,26 @@ type CaptureConfig struct {
 // LoadCapture reads only custom pricing and the hosted raw setting from the
 // normal read-only config location. It does not construct a Config or resolve
 // any archive backend.
+//
+// Unrelated pricing or file errors do not hide the hosted setting: when it is
+// determinable (an explicit environment value, or a valid TOML file), the
+// returned config reports it alongside the error so callers can refuse before
+// treating the failure as ordinary. Invalid hosted settings return a zero
+// config and their own sentinel error; an invalid raw_sync section is reported
+// ahead of an invalid environment value.
 func LoadCapture() (CaptureConfig, error) {
 	cfg, err := loadCaptureFile()
-	if err != nil {
+	if errors.Is(err, ErrRawSyncConfig) {
 		return CaptureConfig{}, err
 	}
-	if hosted, set, err := hostedRawEnv(); err != nil {
-		return CaptureConfig{}, err
-	} else if set {
-		cfg.HostedRawMode = hosted
+	envHosted, envSet, envErr := hostedRawEnv()
+	if envErr != nil {
+		return CaptureConfig{}, envErr
 	}
-	return cfg, nil
+	if envSet {
+		cfg.HostedRawMode = envHosted
+	}
+	return cfg, err
 }
 
 func loadCaptureFile() (CaptureConfig, error) {
@@ -74,11 +83,10 @@ func loadCaptureFile() (CaptureConfig, error) {
 	return decodeCaptureConfig(string(data))
 }
 
+// decodeCaptureConfig reads the hosted setting before pricing so a pricing
+// error still reports a valid hosted=true. A pricing error returns the config
+// with no pricing map.
 func decodeCaptureConfig(data string) (CaptureConfig, error) {
-	customModelPricing, err := decodeCustomModelPricing(data)
-	if err != nil {
-		return CaptureConfig{}, err
-	}
 	var file struct {
 		RawSync rawSyncFileConfig `toml:"raw_sync"`
 	}
@@ -89,9 +97,9 @@ func decodeCaptureConfig(data string) (CaptureConfig, error) {
 	if err := rejectUnknownRawSyncKeys(meta); err != nil {
 		return CaptureConfig{}, err
 	}
-	return CaptureConfig{
-		CustomModelPricing: customModelPricing, HostedRawMode: bool(file.RawSync.Hosted),
-	}, nil
+	cfg := CaptureConfig{HostedRawMode: bool(file.RawSync.Hosted)}
+	cfg.CustomModelPricing, err = decodeCustomModelPricing(data)
+	return cfg, err
 }
 
 func readCaptureConfig(path string) ([]byte, bool, error) {

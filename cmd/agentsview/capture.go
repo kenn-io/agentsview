@@ -46,11 +46,13 @@ func newCaptureCommand() *cobra.Command {
 // history locally, which that mode retires.
 func loadCaptureConfig() (config.CaptureConfig, error) {
 	cfg, err := config.LoadCapture()
-	if err != nil {
-		return cfg, fmt.Errorf("loading capture pricing configuration: %w", err)
-	}
+	// Hosted mode wins over an unrelated pricing or file error, which would
+	// otherwise be persisted as a failure result over recoverable work.
 	if cfg.HostedRawMode {
 		return cfg, config.ErrHostedRawMode
+	}
+	if err != nil {
+		return cfg, fmt.Errorf("loading capture pricing configuration: %w", err)
 	}
 	return cfg, nil
 }
