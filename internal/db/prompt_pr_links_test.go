@@ -334,6 +334,8 @@ func TestToolPRLinksArchiveUpgrade(t *testing.T) {
 	}{
 		{"tool upgrade", "Bash", "command", "review https://github.com/example/repo/pull/41", "gh pr view 42 -R github.com/example/repo", []string{"https://github.com/example/repo/pull/41", "https://github.com/example/repo/pull/42"}},
 		{"task pull", "Task", "prompt", "", "https://github.com/example/repo/pull/44", []string{"https://github.com/example/repo/pull/44"}},
+		{"escaped task pull", "Task", "prompt", "", `https:\/\/github.com\/example\/repo\/pull\/45`, []string{"https://github.com/example/repo/pull/45"}},
+		{"escaped command continuations", "Bash", "command", "", `g\\\nh p\\\nr view 46 -R example/repo`, []string{"https://github.com/example/repo/pull/46"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "archive.db")
