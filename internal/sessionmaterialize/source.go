@@ -1,6 +1,7 @@
 package sessionmaterialize
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -28,11 +30,11 @@ var (
 	errSourceUnavailable = errors.New("native transcript is unavailable from configured sources")
 )
 
-func sourceReadError(context string, err error) error {
+func sourceReadError(err error) error {
 	if errors.Is(err, errSourceUnavailable) {
-		return fmt.Errorf("%s: native resume requires the original transcript: %w", context, err)
+		return fmt.Errorf("reading native transcript: native resume requires the original transcript: %w", err)
 	}
-	return fmt.Errorf("%s: %w", context, err)
+	return fmt.Errorf("reading native transcript: %w", err)
 }
 
 type sourceFile struct {
@@ -41,13 +43,11 @@ type sourceFile struct {
 }
 
 type Result struct {
-	Source          string   `json:"source"`
-	Paths           []string `json:"paths"`
-	Cwd             string   `json:"cwd"`
-	Command         string   `json:"command"`
-	Status          string   `json:"status"`
-	ConfigDir       string   `json:"-"`
-	ProjectOverride string   `json:"-"`
+	Source  string   `json:"source"`
+	Paths   []string `json:"paths"`
+	Cwd     string   `json:"cwd"`
+	Command string   `json:"command"`
+	Status  string   `json:"status"`
 }
 
 // Materialize installs a Claude transcript and its own native dependencies.
@@ -80,35 +80,16 @@ func Materialize(ctx context.Context, cfg config.Config, session *db.Session, cw
 		if !slices.ContainsFunc(cfg.RemoteHosts, func(remote config.RemoteHost) bool { return remote.Host == host }) {
 			return Result{}, errors.New("session host is not configured")
 		}
-		root := remotesync.MirrorDir(cfg.DataDir, host)
 		remotePath, ok := strings.CutPrefix(source, host+":")
 		if !ok || remotePath == "" {
 			return Result{}, errors.New("mirror source host does not match session identity")
 		}
-		name, err := remotesync.SafeRemappedRemotePath(root, remotePath)
-		if err != nil {
-			return Result{}, fmt.Errorf("reading native transcript: %w", err)
-		}
-		lock, err := remotesync.AcquireMirrorLock(ctx, root)
-		if err != nil {
-			return Result{}, err
-		}
-		if _, statErr := os.Stat(name); errors.Is(statErr, os.ErrNotExist) {
-			err = errSourceUnavailable
-		} else {
-			files, err = readLocalSource(ctx, root, name, id, maxSourceBytes)
-		}
-		if err != nil {
-			return Result{}, sourceReadError("reading native transcript", errors.Join(err, lock.Close()))
-		}
-		if err := lock.Close(); err != nil {
-			return Result{}, fmt.Errorf("reading native transcript: %w", err)
-		}
+		files, err = readMirrorSource(ctx, remotesync.MirrorDir(cfg.DataDir, host), remotePath, id)
 	} else {
 		files, source, err = readConfiguredLocal(ctx, cfg, session, source, id)
 	}
 	if err != nil {
-		return Result{}, sourceReadError("reading native transcript", err)
+		return Result{}, sourceReadError(err)
 	}
 	parent := session.SourceSessionID
 	if parent != "" {
@@ -128,15 +109,15 @@ func Materialize(ctx context.Context, cfg config.Config, session *db.Session, cw
 		return Result{}, err
 	}
 	installed := make([]installFile, 0, len(files))
-	paths := make([]string, 0, len(files))
 	base := strings.TrimSuffix(dest, ".jsonl")
 	for _, f := range files[1:] {
-		p := filepath.Join(base, filepath.FromSlash(f.rel))
-		installed = append(installed, installFile{p, f.data})
-		paths = append(paths, p)
+		installed = append(installed, installFile{filepath.Join(base, filepath.FromSlash(f.rel)), f.data})
 	}
 	installed = append(installed, installFile{dest, files[0].data})
-	paths = append(paths, dest)
+	paths := make([]string, len(installed))
+	for i, f := range installed {
+		paths[i] = f.path
+	}
 	changed, err := publishFiles(ctx, installed)
 	if err != nil {
 		return Result{}, err
@@ -145,7 +126,39 @@ func Materialize(ctx context.Context, cfg config.Config, session *db.Session, cw
 	if changed {
 		status = "installed"
 	}
-	return Result{Source: source, Paths: paths, Cwd: cwd, Status: status, ConfigDir: home, ProjectOverride: projectOverride}, nil
+	return Result{
+		Source:  source,
+		Paths:   paths,
+		Cwd:     cwd,
+		Command: claudeResumeCommand(cwd, id, home, projectOverride, runtime.GOOS == "windows"),
+		Status:  status,
+	}, nil
+}
+
+// readMirrorSource holds the mirror lock while reading so a concurrent remote
+// sync cannot replace files between the containment checks and the read.
+func readMirrorSource(ctx context.Context, root, remotePath, id string) (files []sourceFile, err error) {
+	name, err := remotesync.SafeRemappedRemotePath(root, remotePath)
+	if err != nil {
+		return nil, err
+	}
+	lock, err := remotesync.AcquireMirrorLock(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, lock.Close()) }()
+	if _, err := os.Stat(name); errors.Is(err, os.ErrNotExist) {
+		return nil, errSourceUnavailable
+	}
+	return readLocalSource(ctx, root, name, id, maxSourceBytes)
+}
+
+// rootMachine returns the machine that owns a configured Claude root.
+func rootMachine(cfg config.Config, root string) string {
+	if machine := cfg.SourceMachines[parser.AgentClaude][root]; machine != "" {
+		return machine
+	}
+	return cfg.InstallationID
 }
 
 // storedSource returns the archived source path. Only an unqualified local
@@ -157,7 +170,7 @@ func storedSource(session *db.Session, host string) (string, error) {
 	if host == "" {
 		return "", nil
 	}
-	return "", sourceReadError("reading native transcript", errSourceUnavailable)
+	return "", sourceReadError(errSourceUnavailable)
 }
 
 func readConfiguredLocal(ctx context.Context, cfg config.Config, session *db.Session, stored, id string) ([]sourceFile, string, error) {
@@ -166,11 +179,7 @@ func readConfiguredLocal(ctx context.Context, cfg config.Config, session *db.Ses
 		if strings.HasPrefix(root, "s3://") {
 			continue
 		}
-		machine := cfg.SourceMachines[parser.AgentClaude][root]
-		if machine == "" {
-			machine = cfg.InstallationID
-		}
-		if machine == session.Machine || (session.Machine == cfg.LocalMachineName && machine == cfg.InstallationID) {
+		if machine := rootMachine(cfg, root); machine == session.Machine || (session.Machine == cfg.LocalMachineName && machine == cfg.InstallationID) {
 			roots = append(roots, root)
 		}
 	}
@@ -316,22 +325,26 @@ func readFile(ctx context.Context, name string, limit int64) ([]byte, os.FileInf
 	if before.Size() > limit {
 		return nil, nil, errSourceSize
 	}
-	data, err := readBounded(ctxio.Reader{Context: ctx, Reader: f}, limit)
+	data, err := readBounded(ctxio.Reader{Context: ctx, Reader: f}, limit, before.Size())
 	if err != nil {
 		return nil, nil, err
 	}
 	return data, before, nil
 }
 
-func readBounded(r io.Reader, limit int64) ([]byte, error) {
-	data, err := io.ReadAll(io.LimitReader(r, limit+1))
-	if err != nil {
+// readBounded reads at most limit bytes. sizeHint presizes the buffer so a
+// known-size read needs no regrowth; the spare MinRead bytes also absorb the
+// worktree-clear record without copying the transcript again.
+func readBounded(r io.Reader, limit, sizeHint int64) ([]byte, error) {
+	var buf bytes.Buffer
+	buf.Grow(int(min(sizeHint, limit)) + bytes.MinRead)
+	if _, err := buf.ReadFrom(io.LimitReader(r, limit+1)); err != nil {
 		return nil, err
 	}
-	if int64(len(data)) > limit {
+	if int64(buf.Len()) > limit {
 		return nil, errSourceSize
 	}
-	return data, nil
+	return buf.Bytes(), nil
 }
 
 func readS3Source(ctx context.Context, cfg config.Config, machine, uri, id string, limit int64) ([]sourceFile, error) {
@@ -339,24 +352,21 @@ func readS3Source(ctx context.Context, cfg config.Config, machine, uri, id strin
 	if !ok || p.S3SessionID(uri) != id {
 		return nil, errors.New("S3 source identity mismatch")
 	}
-	allowed := false
-	for _, root := range cfg.ResolveDirs(parser.AgentClaude) {
-		if strings.HasPrefix(root, "s3://") && strings.HasPrefix(uri, strings.TrimSuffix(root, "/")+"/") {
-			m := parser.S3MachineFromRoot(root, parser.AgentClaude)
-			if m == "" {
-				m = cfg.SourceMachines[parser.AgentClaude][root]
-				if m == "" {
-					m = cfg.InstallationID
-				}
-			}
-			rel := strings.TrimPrefix(uri, strings.TrimSuffix(root, "/")+"/")
-			scan := p.S3Scanner()
-			if m == machine && path.Clean(rel) == rel && scan.Keep(rel, strings.Split(rel, "/")) {
-				allowed = true
-				break
-			}
+	scan := p.S3Scanner()
+	allowed := slices.ContainsFunc(cfg.ResolveDirs(parser.AgentClaude), func(root string) bool {
+		if !strings.HasPrefix(root, "s3://") {
+			return false
 		}
-	}
+		rel, ok := strings.CutPrefix(uri, strings.TrimSuffix(root, "/")+"/")
+		if !ok {
+			return false
+		}
+		m := parser.S3MachineFromRoot(root, parser.AgentClaude)
+		if m == "" {
+			m = rootMachine(cfg, root)
+		}
+		return m == machine && path.Clean(rel) == rel && scan.Keep(rel, strings.Split(rel, "/"))
+	})
 	if !allowed {
 		return nil, errors.New("S3 source is outside configured roots")
 	}
@@ -367,7 +377,7 @@ func readS3Source(ctx context.Context, cfg config.Config, machine, uri, id strin
 			return nil, err
 		}
 		defer r.Close()
-		data, err := readBounded(ctxio.Reader{Context: ctx, Reader: r}, limit-total)
+		data, err := readBounded(ctxio.Reader{Context: ctx, Reader: r}, limit-total, 0)
 		total += int64(len(data))
 		return data, err
 	}

@@ -5,9 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
+	"go.kenn.io/agentsview/internal/ctxio"
 	"go.kenn.io/kit/atomicfile"
 )
 
@@ -87,18 +89,40 @@ func identicalDestination(ctx context.Context, file installFile) (bool, error) {
 	if !info.Mode().IsRegular() {
 		return false, fmt.Errorf("destination is not a regular file: %s", file.path)
 	}
-	if info.Size() != int64(len(file.data)) {
-		return false, fmt.Errorf("destination differs: %s", file.path)
+	same := info.Size() == int64(len(file.data))
+	if same {
+		if same, err = sameContent(ctx, file); err != nil {
+			return false, err
+		}
 	}
-	old, _, err := readFile(ctx, file.path, int64(len(file.data)))
-	if errors.Is(err, errSourceSize) {
-		return false, fmt.Errorf("destination differs: %s", file.path)
-	}
-	if err != nil {
-		return false, err
-	}
-	if !bytes.Equal(old, file.data) {
+	if !same {
 		return false, fmt.Errorf("destination differs: %s", file.path)
 	}
 	return true, nil
+}
+
+// sameContent compares the destination in chunks so a re-run does not hold a
+// second full copy of each file in memory.
+func sameContent(ctx context.Context, file installFile) (bool, error) {
+	f, err := os.Open(file.path)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	r := io.LimitReader(ctxio.Reader{Context: ctx, Reader: f}, int64(len(file.data))+1)
+	buf := make([]byte, 64<<10)
+	want := file.data
+	for {
+		n, err := r.Read(buf)
+		if n > len(want) || !bytes.Equal(buf[:n], want[:n]) {
+			return false, nil
+		}
+		want = want[n:]
+		if errors.Is(err, io.EOF) {
+			return len(want) == 0, nil
+		}
+		if err != nil {
+			return false, err
+		}
+	}
 }

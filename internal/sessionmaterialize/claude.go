@@ -11,6 +11,7 @@ import (
 	"regexp"
 
 	"go.kenn.io/agentsview/internal/capture"
+	"go.kenn.io/agentsview/internal/shellquote"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -20,10 +21,9 @@ var (
 )
 
 func claudeDestination(cwd, sessionID string) (string, string, string, error) {
-	home := os.Getenv("CLAUDE_CONFIG_DIR")
-	explicitHome := home != ""
-	rawHome := home
-	if explicitHome && !filepath.IsAbs(home) {
+	rawHome := os.Getenv("CLAUDE_CONFIG_DIR")
+	home := rawHome
+	if rawHome != "" && !filepath.IsAbs(rawHome) {
 		return "", "", "", errors.New("CLAUDE_CONFIG_DIR must be absolute for materialize; use the absolute path when starting Claude")
 	}
 	if home == "" {
@@ -39,11 +39,32 @@ func claudeDestination(cwd, sessionID string) (string, string, string, error) {
 	}
 	project := capture.ClaudeProjectDir(cwd)
 	var selectedOverride string
-	if override := os.Getenv("CLAUDE_CODE_PROJECT_DIR_NAME"); explicitHome && claudeProjectOverride.MatchString(override) && !reservedProjectOverride.MatchString(override) {
+	if override := os.Getenv("CLAUDE_CODE_PROJECT_DIR_NAME"); rawHome != "" && claudeProjectOverride.MatchString(override) && !reservedProjectOverride.MatchString(override) {
 		project = override
 		selectedOverride = override
 	}
 	return filepath.Join(home, "projects", project, sessionID+".jsonl"), rawHome, selectedOverride, nil
+}
+
+// claudeResumeCommand prints the shell line that resumes the session. An
+// explicit config dir is repeated with its original spelling so Claude uses
+// the same credentials; the project override travels with it.
+func claudeResumeCommand(cwd, id, home, project string, windows bool) string {
+	if home == "" {
+		if windows {
+			return "Set-Location -LiteralPath " + shellquote.PowerShell(cwd) + "; if ($?) { claude --resume " + shellquote.PowerShell(id) + " }"
+		}
+		return "cd " + shellquote.POSIX(cwd) + " && claude --resume " + shellquote.POSIX(id)
+	}
+	if windows {
+		return "Set-Location -LiteralPath " + shellquote.PowerShell(cwd) + "; if ($?) { & { $oldHome = $env:CLAUDE_CONFIG_DIR; $oldProject = $env:CLAUDE_CODE_PROJECT_DIR_NAME; try { $env:CLAUDE_CONFIG_DIR = " + shellquote.PowerShell(home) + "; $env:CLAUDE_CODE_PROJECT_DIR_NAME = " + shellquote.PowerShell(project) + "; claude --resume " + shellquote.PowerShell(id) + " } finally { $env:CLAUDE_CONFIG_DIR = $oldHome; $env:CLAUDE_CODE_PROJECT_DIR_NAME = $oldProject } } }"
+	}
+	return "cd " + shellquote.POSIX(cwd) + " && CLAUDE_CONFIG_DIR=" + shellquote.POSIX(home) + " CLAUDE_CODE_PROJECT_DIR_NAME=" + shellquote.POSIX(project) + " claude --resume " + shellquote.POSIX(id)
+}
+
+// isJSONNull reports whether a present JSON value is the literal null.
+func isJSONNull(value jsontext.Value) bool {
+	return bytes.Equal(bytes.TrimSpace(value), []byte("null"))
 }
 
 // clearClaudeWorktree preserves the transcript while preventing Claude from
@@ -55,33 +76,41 @@ func clearClaudeWorktree(data []byte, sessionID, sourceSessionID string) ([]byte
 		if len(bytes.TrimSpace(line)) == 0 {
 			continue
 		}
-		var entry map[string]jsontext.Value
+		// Only these fields are read; decoding into a struct skips the rest of
+		// each record, such as large tool results, without copying them.
+		var entry struct {
+			Type            jsontext.Value `json:"type"`
+			SessionID       jsontext.Value `json:"sessionId"`
+			Message         jsontext.Value `json:"message"`
+			WorktreeSession jsontext.Value `json:"worktreeSession"`
+		}
 		if err := json.Unmarshal(line, &entry); err != nil {
 			return nil, fmt.Errorf("invalid transcript record: %w", err)
 		}
 		var kind string
-		if err := json.Unmarshal(entry["type"], &kind); err != nil {
-			continue
-		}
-		if kind == "user" || kind == "assistant" {
-			var id string
-			var message map[string]jsontext.Value
-			messageErr := json.Unmarshal(entry["message"], &message)
-			content, ok := message["content"]
-			if json.Unmarshal(entry["sessionId"], &id) == nil && (id == sessionID || (sourceSessionID != "" && id == sourceSessionID)) && messageErr == nil && ok && !bytes.Equal(bytes.TrimSpace(content), []byte("null")) {
-				found = true
-			}
-		}
-		if kind != "worktree-state" {
+		if err := json.Unmarshal(entry.Type, &kind); err != nil {
 			continue
 		}
 		var id string
-		if err := json.Unmarshal(entry["sessionId"], &id); err != nil || !capture.ValidUUID(id) {
-			return nil, errors.New("invalid worktree session ID")
-		}
-		if id == sessionID {
-			value, ok := entry["worktreeSession"]
-			bound = ok && !bytes.Equal(bytes.TrimSpace(value), []byte("null"))
+		idErr := json.Unmarshal(entry.SessionID, &id)
+		switch kind {
+		case "user", "assistant":
+			if found || idErr != nil || (id != sessionID && (sourceSessionID == "" || id != sourceSessionID)) {
+				continue
+			}
+			var message map[string]jsontext.Value
+			if json.Unmarshal(entry.Message, &message) != nil {
+				continue
+			}
+			content, ok := message["content"]
+			found = ok && !isJSONNull(content)
+		case "worktree-state":
+			if idErr != nil || !capture.ValidUUID(id) {
+				return nil, errors.New("invalid worktree session ID")
+			}
+			if id == sessionID {
+				bound = entry.WorktreeSession != nil && !isJSONNull(entry.WorktreeSession)
+			}
 		}
 	}
 	if !found {
@@ -94,6 +123,6 @@ func clearClaudeWorktree(data []byte, sessionID, sourceSessionID string) ([]byte
 	if len(out) > 0 && out[len(out)-1] != '\n' {
 		out = append(out, '\n')
 	}
-	out = append(out, []byte(fmt.Sprintf("{\"type\":\"worktree-state\",\"worktreeSession\":null,\"sessionId\":%q}\n", sessionID))...)
+	out = fmt.Appendf(out, "{\"type\":\"worktree-state\",\"worktreeSession\":null,\"sessionId\":%q}\n", sessionID)
 	return out, nil
 }

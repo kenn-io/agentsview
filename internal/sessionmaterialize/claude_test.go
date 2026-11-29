@@ -87,3 +87,19 @@ func TestClaudeDestination(t *testing.T) {
 	assert.Equal(t, decomposed, raw)
 	assert.Equal(t, filepath.Join(home, "é", "projects", project, id+".jsonl"), got)
 }
+
+func TestClaudeResumeCommandOverrides(t *testing.T) {
+	defaultCommand := claudeResumeCommand("/checkout", "id", "", "", false)
+	assert.NotContains(t, defaultCommand, "CLAUDE_CONFIG_DIR")
+	assert.NotContains(t, defaultCommand, "CLAUDE_CODE_PROJECT_DIR_NAME")
+	posix := claudeResumeCommand("/checkout path", "id", "/config path/", "project", false)
+	assert.Contains(t, posix, "CLAUDE_CONFIG_DIR='/config path/'")
+	assert.Contains(t, posix, "CLAUDE_CODE_PROJECT_DIR_NAME=project")
+	assert.Contains(t, claudeResumeCommand("/checkout", "id", "/config", "", false), "CLAUDE_CODE_PROJECT_DIR_NAME=''")
+	windows := claudeResumeCommand(`C:\checkout path`, "id", `C:\config path`, "project", true)
+	assert.Contains(t, windows, `Set-Location -LiteralPath 'C:\checkout path'`)
+	assert.Contains(t, windows, `$env:CLAUDE_CONFIG_DIR = 'C:\config path'`)
+	assert.Contains(t, windows, `$env:CLAUDE_CODE_PROJECT_DIR_NAME = 'project'`)
+	assert.Contains(t, windows, "finally")
+	assert.NotContains(t, claudeResumeCommand(`C:\checkout`, "id", "", "", true), "CLAUDE_CONFIG_DIR")
+}

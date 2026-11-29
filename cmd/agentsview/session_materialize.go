@@ -2,17 +2,13 @@ package main
 
 import (
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"runtime"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sessionmaterialize"
-	"go.kenn.io/agentsview/internal/shellquote"
 )
 
 func newSessionMaterializeCommand() *cobra.Command {
@@ -60,14 +56,8 @@ func newSessionMaterializeCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, nativeID := parser.StripHostPrefix(id)
-			result.Command = claudeResumeCommand(result.Cwd, nativeID, result.ConfigDir, result.ProjectOverride, runtime.GOOS == "windows")
 			if outputFormat(cmd) == "json" {
-				if err := json.MarshalWrite(cmd.OutOrStdout(), result); err != nil {
-					return err
-				}
-				_, err := fmt.Fprintln(cmd.OutOrStdout())
-				return err
+				return writeArchiveJSON(cmd.OutOrStdout(), result)
 			}
 			_, err = fmt.Fprintln(cmd.OutOrStdout(), result.Command)
 			return err
@@ -83,17 +73,4 @@ func loadMaterializeSession(ctx context.Context, database *db.DB, id, requested 
 		return nil, fmt.Errorf("session not in local archive: %s", requested)
 	}
 	return session, err
-}
-
-func claudeResumeCommand(cwd, id, home, project string, windows bool) string {
-	if home == "" {
-		if windows {
-			return "Set-Location -LiteralPath " + shellquote.PowerShell(cwd) + "; if ($?) { claude --resume " + shellquote.PowerShell(id) + " }"
-		}
-		return "cd " + shellquote.POSIX(cwd) + " && claude --resume " + shellquote.POSIX(id)
-	}
-	if windows {
-		return "Set-Location -LiteralPath " + shellquote.PowerShell(cwd) + "; if ($?) { & { $oldHome = $env:CLAUDE_CONFIG_DIR; $oldProject = $env:CLAUDE_CODE_PROJECT_DIR_NAME; try { $env:CLAUDE_CONFIG_DIR = " + shellquote.PowerShell(home) + "; $env:CLAUDE_CODE_PROJECT_DIR_NAME = " + shellquote.PowerShell(project) + "; claude --resume " + shellquote.PowerShell(id) + " } finally { $env:CLAUDE_CONFIG_DIR = $oldHome; $env:CLAUDE_CODE_PROJECT_DIR_NAME = $oldProject } } }"
-	}
-	return "cd " + shellquote.POSIX(cwd) + " && CLAUDE_CONFIG_DIR=" + shellquote.POSIX(home) + " CLAUDE_CODE_PROJECT_DIR_NAME=" + shellquote.POSIX(project) + " claude --resume " + shellquote.POSIX(id)
 }
