@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/rawpath"
 )
 
 func TestNewAuthIdentityValidatesOpaqueIDs(t *testing.T) {
@@ -461,6 +462,49 @@ func TestValidateAndCanonicalizeRejectsConflictingEntryPathsInAnyOrder(t *testin
 			})
 		}
 	}
+}
+
+// The planner reuses the claim after a rejection, so a rejected claim must not
+// leave partial state behind, and the public diagnostics must keep their text.
+func TestClaimEntryRejectionLeavesClaimsUnchangedAndKeepsDiagnostics(t *testing.T) {
+	t.Parallel()
+	identity, err := NewAuthIdentity("tenant-a", "device-a")
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name  string
+		paths []string
+		want  string
+	}{
+		{"duplicate", []string{"a.jsonl", "a.jsonl"}, `invalid raw sync value: duplicate manifest path "a.jsonl"`},
+		{"case only", []string{"Session.jsonl", "session.jsonl"}, `invalid raw sync value: manifest path "session.jsonl" differs from "Session.jsonl" only by letter case`},
+		{"file is parent directory", []string{"a/b/c.jsonl", "a/b"}, `invalid raw sync value: manifest file path "a/b" is also a parent directory of "a/b/c.jsonl"`},
+		{"nested under file", []string{"Logs", "logs/x/session.jsonl"}, `invalid raw sync value: manifest file path "Logs" is also a parent directory of "logs/x/session.jsonl"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := ValidateAndCanonicalize(identity, manifestWithEntryPaths(tc.paths...), DefaultManifestLimits())
+			require.ErrorIs(t, err, ErrInvalid)
+			assert.EqualError(t, err, tc.want)
+		})
+	}
+
+	files, dirs := map[string]string{}, map[string]string{}
+	require.NoError(t, rawpath.ClaimEntry("Logs", files, dirs))
+	wantFiles, wantDirs := map[string]string{"logs": "Logs"}, map[string]string{}
+	require.Equal(t, wantFiles, files)
+	require.Equal(t, wantDirs, dirs)
+	// A rejected claim under an existing file must not record its own key or
+	// any directory between it and the conflicting ancestor.
+	require.Error(t, rawpath.ClaimEntry("LOGS/deep/er/session.jsonl", files, dirs))
+	assert.Equal(t, wantFiles, files)
+	assert.Equal(t, wantDirs, dirs)
+	// Case-only spellings of one location share one key.
+	require.NoError(t, rawpath.ClaimEntry("Dir/Sub/File.jsonl", files, dirs))
+	require.Error(t, rawpath.ClaimEntry("dir/sub/file.JSONL", files, dirs))
+	require.Error(t, rawpath.ClaimEntry("DIR/SUB", files, dirs))
+	assert.Equal(t, map[string]string{"logs": "Logs", "dir/sub/file.jsonl": "Dir/Sub/File.jsonl"}, files)
+	assert.Equal(t, map[string]string{"dir": "Dir/Sub/File.jsonl", "dir/sub": "Dir/Sub/File.jsonl"}, dirs)
 }
 
 func TestValidateAndCanonicalizeAcceptsDistinctSiblingAndNestedEntryPaths(t *testing.T) {

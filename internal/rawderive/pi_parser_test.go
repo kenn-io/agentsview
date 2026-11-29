@@ -402,6 +402,33 @@ func TestProviderParserHostedOMPStoredParentReference(t *testing.T) {
 	}
 }
 
+// A Windows client's stored reference can differ from the structural spelling
+// only by case while the structural parent is not a readable session. Replay
+// resolves the reference onto the structural spelling, but the sibling probe
+// must still use the basename the client stored, exactly as local parsing does.
+// With no readable structural parent the child is not a subagent.
+func TestProviderParserHostedOMPStoredSiblingKeepsOriginalBasename(t *testing.T) {
+	const windowsKey = `C:\sessions\project\parent\worker.jsonl`
+	for _, tc := range []struct{ name, structural string }{
+		{"non-session structural header", "not a session header"},
+		{"non-session first record", `{"type":"message"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			manifest, objects := hostedCaseManifest(t, parser.AgentOMP, windowsKey, map[string]string{
+				"project/parent/worker.jsonl": `{"type":"session","id":"child","parentSession":` +
+					strconv.Quote(`C:\sessions\project\Parent.jsonl`) + "}\n",
+				"project/parent.jsonl":        tc.structural + "\n",
+				"project/parent/Parent.jsonl": `{"type":"session","id":"sibling-id"}` + "\n",
+			})
+			hosted := derivePiManifest(t, manifest, objects)
+			require.Len(t, hosted.Outcome.Results, 1)
+			got := hosted.Outcome.Results[0].Result.Session
+			assert.Equal(t, "omp:sibling-id", got.ParentSessionID)
+			assert.Empty(t, got.RelationshipType)
+		})
+	}
+}
+
 func TestProviderParserHostedPiCaseDistinctParentDoesNotImplySubagent(t *testing.T) {
 	for _, missingParent := range []bool{false, true} {
 		t.Run(map[bool]string{false: "case-distinct parent", true: "missing parent"}[missingParent], func(t *testing.T) {
@@ -678,6 +705,53 @@ func TestProviderParserHostedPiCaseOnlyRootSpellingResolution(t *testing.T) {
 			hosted := derivePiManifest(t, manifest, objects)
 			require.Len(t, hosted.Outcome.Results, 1)
 			assert.Equal(t, tc.parent, hosted.Outcome.Results[0].Result.Session.ParentSessionID)
+		})
+	}
+}
+
+// A dependency that cannot be represented beside the primary without ambiguity
+// is omitted from the capture plan while the primary still uploads. A file that
+// doubles as a parent directory of another entry under platform comparison is
+// such a dependency; the server rejects the whole manifest for it.
+func TestPiRawCaptureOmitsDependencyThatCollidesWithPrimaryDirectory(t *testing.T) {
+	probe := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(probe, "a"), nil, 0o600))
+	if _, err := os.Stat(filepath.Join(probe, "A")); err == nil {
+		t.Skip("requires a case-sensitive filesystem")
+	}
+	for _, tc := range []struct {
+		name, primary, parent string
+	}{
+		{"parent file names the primary directory by case", "project/sub/worker.jsonl", "project/Sub"},
+		{"primary file is a case-different parent directory", "project/x.jsonl", "project/X.jsonl/y"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			require.NoError(t, err)
+			parent := filepath.Join(root, filepath.FromSlash(tc.parent))
+			primary := filepath.Join(root, filepath.FromSlash(tc.primary))
+			writePiDeriveFixture(t, parent, `{"type":"session","id":"parent"}`+"\n")
+			writePiDeriveFixture(t, primary,
+				`{"type":"session","id":"child","parentSession":`+strconv.Quote(parent)+"}\n")
+			provider, ok := parser.NewProvider(parser.AgentOMP, parser.ProviderConfig{Roots: []string{root}})
+			require.True(t, ok)
+			sources, err := parser.RawCaptureSourcesForChangedPath(t.Context(), provider, parser.ChangedPathRequest{Path: primary})
+			require.NoError(t, err)
+			require.Len(t, sources, 1)
+
+			plan, supported, err := parser.ResolveRawCapturePlan(t.Context(), provider, sources[0])
+			require.NoError(t, err)
+			require.True(t, supported)
+			require.Len(t, plan.Entries, 1)
+			assert.Equal(t, tc.primary, plan.Entries[0].Path)
+			assert.Empty(t, plan.RootAliases)
+
+			// manifestFromCapturePlan validates the manifest as the server does.
+			manifest, objects := manifestFromCapturePlan(t, parser.AgentOMP, provider, sources[0])
+			require.NoError(t, os.RemoveAll(root))
+			hosted := derivePiManifest(t, manifest, objects)
+			require.Len(t, hosted.Outcome.Results, 1)
+			assert.Empty(t, hosted.Outcome.Results[0].Result.Session.ParentSessionID)
 		})
 	}
 }

@@ -863,7 +863,7 @@ func piTimestamp(line string) time.Time {
 // ompParentID preserves raw parent IDs and resolves path references
 // through transcript headers. A stale path can use a matching local structural
 // parent or sibling, but must not borrow an unrelated directory parent.
-func (read piHeaderLookup) ompParentID(childPath, parentReference, childID, structuralParentID string) string {
+func (read piHeaderLookup) ompParentID(childPath, parentReference, originalReference, childID, structuralParentID string) string {
 	if !strings.ContainsAny(parentReference, `/\`) &&
 		!strings.HasSuffix(parentReference, ".jsonl") {
 		return parentReference
@@ -888,7 +888,8 @@ func (read piHeaderLookup) ompParentID(childPath, parentReference, childID, stru
 	if structuralParentID != "" && structuralParentID != childID && base == filepath.Base(structuralParentPath) {
 		return structuralParentID
 	}
-	localSibling := filepath.Join(filepath.Dir(childPath), base)
+	// The sibling is named by the reference as stored, not by a resolved spelling.
+	localSibling := filepath.Join(filepath.Dir(childPath), piPersistedPathBase(originalReference))
 	if filepath.Clean(localSibling) != parentPath && filepath.Clean(localSibling) != structuralParentPath {
 		if parentID := read.transcriptID(localSibling, true); parentID != "" && parentID != childID {
 			return parentID
@@ -908,7 +909,7 @@ func (read piHeaderLookup) hostedOMPParentID(
 	childPath, parentSession, originalParentSession, childID, structuralParentID string,
 	hosted, resolvedAlias bool,
 ) string {
-	parentID := read.ompParentID(childPath, parentSession, childID, structuralParentID)
+	parentID := read.ompParentID(childPath, parentSession, originalParentSession, childID, structuralParentID)
 	structuralPath := filepath.Dir(childPath) + ".jsonl"
 	if !hosted || structuralParentID == "" || !resolvedAlias ||
 		filepath.Clean(parentSession) != filepath.Clean(structuralPath) ||

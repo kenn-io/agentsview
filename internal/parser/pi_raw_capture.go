@@ -282,6 +282,7 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 	defer directory.Close()
 	plan := RawCapturePlan{ConfiguredRoot: src.Root, CaptureRoot: src.Root, SourceKey: source.Key}
 	seen := map[string]bool{}
+	filePaths, directoryPaths := map[string]string{}, map[string]string{}
 	structuralParentPath := ""
 	switch p.Def.Type {
 	case AgentOMP:
@@ -395,6 +396,13 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 				duplicate = i
 				break
 			}
+		}
+		// A dependency whose path cannot be represented beside the entries
+		// already claimed (a file that is also a parent directory of another
+		// entry under platform comparison) is omitted like any other
+		// unmappable dependency. This must precede alias registration.
+		if !seen[logical] && duplicate < 0 && rawpath.ClaimEntry(logical, filePaths, directoryPaths) != nil {
+			return "", false
 		}
 		// Only a captured dependency can require alternate replay roots. A
 		// file already captured under another spelling is redundant: hosted
