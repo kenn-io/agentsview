@@ -77,6 +77,7 @@ func TestHostedRefusesPendingCompaction(t *testing.T) {
 	require.NoError(t, inspection.QueryRowContext(t.Context(), "PRAGMA user_version").Scan(&version))
 	rows, err := inspection.QueryContext(t.Context(), `SELECT type, name, COALESCE(sql, '') FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name`)
 	require.NoError(t, err)
+	defer rows.Close()
 	schema := sha256.New()
 	for rows.Next() {
 		var kind, name, statement string
@@ -84,7 +85,6 @@ func TestHostedRefusesPendingCompaction(t *testing.T) {
 		fmt.Fprintf(schema, "%s\x00%s\x00%s\n", kind, name, statement)
 	}
 	require.NoError(t, rows.Err())
-	require.NoError(t, rows.Close())
 	counts := map[string]int64{}
 	for _, table := range []string{"sessions", "messages", "tool_calls", "tool_result_events", "recall_entries", "recall_evidence"} {
 		var count int64

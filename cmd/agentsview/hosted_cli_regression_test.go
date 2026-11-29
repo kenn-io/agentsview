@@ -120,7 +120,6 @@ func TestHostedCaptureReportRefusesRecoveryButReplaysSealed(t *testing.T) {
 	run.SetArgs([]string{"--provider", "claude", "--occurrence", "fixture", "--capture-dir", captureDir, "--result", filepath.Join(dir, "first.json"), "--provider-root", root, "--", filepath.Join(root, "claude"), "-p", "prompt"})
 	_, err := run.ExecuteC()
 	require.Error(t, err)
-	manifestPath := filepath.Join(captureDir, "manifest.json")
 	t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "true")
 	report := func(result string) error {
 		cmd := newCaptureReportCommand()
@@ -135,7 +134,7 @@ func TestHostedCaptureReportRefusesRecoveryButReplaysSealed(t *testing.T) {
 	captureDir = filepath.Join(dir, "unfinished")
 	require.NoError(t, os.Mkdir(captureDir, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(captureDir, "capture.lock"), nil, 0o600))
-	manifestPath = filepath.Join(captureDir, "manifest.json")
+	manifestPath := filepath.Join(captureDir, "manifest.json")
 	started := time.Date(2026, 7, 3, 12, 0, 0, 0, time.UTC)
 	unfinished, err := json.Marshal(map[string]any{
 		"version": 2, "occurrence_id": "fixture", "provider": "claude",
