@@ -393,10 +393,16 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 		}
 		// A dependency that cannot be represented beside the entries already
 		// claimed (a distinct file under the same platform key, or a file that
-		// is also a parent directory of another entry) is omitted like any other
-		// unmappable dependency. This must precede alias registration.
-		if !seen[logical] && duplicate < 0 && rawpath.ClaimEntry(logical, filePaths, directoryPaths) != nil {
-			return "", false
+		// is also a parent directory of another entry, or a path the raw manifest
+		// contract rejects) is omitted like any other unmappable dependency. This
+		// must precede alias registration. The primary is validated downstream.
+		if !seen[logical] && duplicate < 0 {
+			if len(plan.Entries) > 0 && rawpath.Validate(logical, rawpath.DefaultMaxBytes) != nil {
+				return "", false
+			}
+			if rawpath.ClaimEntry(logical, filePaths, directoryPaths) != nil {
+				return "", false
+			}
 		}
 		// Only a captured dependency can require alternate replay roots. A
 		// file already captured under another spelling is redundant: hosted

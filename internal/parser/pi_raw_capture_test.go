@@ -800,3 +800,27 @@ func TestPiRawCaptureCarriesParentProbedAfterOversizedSibling(t *testing.T) {
 	}
 	assert.ElementsMatch(t, []string{"project/child.jsonl", "project/parent.jsonl", "other/parent.jsonl"}, paths)
 }
+
+// A dependency whose logical path cannot be represented in a raw manifest is
+// omitted so the primary still captures. Reserved Windows names are valid POSIX
+// file and directory names, so a local parent can name one.
+func TestPiRawCaptureOmitsParentWithUnrepresentablePath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("reserved Windows names cannot be created")
+	}
+	for _, tc := range []struct{ name, parent string }{
+		{"reserved-basename", "project/CON"},
+		{"reserved-directory", "project/aux/parent.jsonl"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			parent := filepath.Join(root, filepath.FromSlash(tc.parent))
+			child := filepath.Join(root, "project", "child.jsonl")
+			writePiRawFixture(t, parent, `{"type":"session","id":"parent"}`+"\n")
+			writePiRawFixture(t, child, `{"type":"session","id":"child","parentSession":`+strconv.Quote(parent)+"}\n")
+			plan, paths := planPiRawCapture(t, AgentPi, []string{root}, child)
+			assert.Equal(t, []string{"project/child.jsonl"}, paths)
+			assert.Empty(t, plan.RootAliases)
+		})
+	}
+}
