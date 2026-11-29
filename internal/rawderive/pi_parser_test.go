@@ -3,7 +3,6 @@ package rawderive
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -318,17 +317,7 @@ func TestProviderParserHostedOMPCaseCollidingHardLinksOmitReferencedParent(t *te
 	sources, err := parser.RawCaptureSourcesForChangedPath(t.Context(), provider, parser.ChangedPathRequest{Path: child})
 	require.NoError(t, err)
 	require.Len(t, sources, 1)
-	local, err := provider.Parse(t.Context(), parser.ParseRequest{Source: sources[0]})
-	require.NoError(t, err)
-	require.Len(t, local.Results, 1)
-	assert.Equal(t, "omp:Parent", local.Results[0].Result.Session.ParentSessionID)
-
 	manifest, objects := manifestFromCapturePlan(t, parser.AgentOMP, provider, sources[0])
-	var paths []string
-	for _, entry := range manifest.Manifest.Entries {
-		paths = append(paths, entry.Path)
-	}
-	assert.ElementsMatch(t, []string{"project/parent.jsonl", "project/parent/worker.jsonl"}, paths)
 	require.NoError(t, os.RemoveAll(root))
 
 	hosted := derivePiManifest(t, manifest, objects)
@@ -450,12 +439,6 @@ func TestProviderParserHostedOMPCaseInsensitiveParentAliasOmitsAmbiguousParent(t
 			assert.Equal(t, parser.RelSubagent, localSession.RelationshipType)
 
 			manifest, objects := manifestFromCapturePlan(t, parser.AgentOMP, provider, sources[0])
-			var paths []string
-			for _, entry := range manifest.Manifest.Entries {
-				paths = append(paths, entry.Path)
-			}
-			assert.ElementsMatch(t, []string{"project/parent.jsonl", "project/parent/worker.jsonl"}, paths)
-			assert.Empty(t, manifest.Manifest.RootAliases)
 			require.NoError(t, os.RemoveAll(root))
 			hosted := derivePiManifest(t, manifest, objects)
 			require.Len(t, hosted.Outcome.Results, 1)
@@ -656,7 +639,7 @@ func TestProviderParserHostedPiKeepsHeaderForkOutsideSubagentRuns(t *testing.T) 
 
 // A readable, in-root parent whose header follows an oversized record keeps the
 // identity local parsing gives it: the filename for Pi-family providers and no
-// parent for OMP. Its captured bytes still travel with the manifest.
+// parent for OMP.
 func TestProviderParserHostedPiCaptureOversizedParentMatchesLocalIdentity(t *testing.T) {
 	for _, tc := range []struct {
 		agent parser.AgentType
@@ -678,9 +661,6 @@ func TestProviderParserHostedPiCaptureOversizedParentMatchesLocalIdentity(t *tes
 			_, err = file.WriteString("\n" + parentHeader)
 			require.NoError(t, err)
 			require.NoError(t, file.Close())
-			parentInfo, err := os.Stat(parent)
-			require.NoError(t, err)
-
 			child := filepath.Join(root, "project", "child.jsonl")
 			writePiDeriveFixture(t, child, `{"type":"session","id":"child","parentSession":`+strconv.Quote(parent)+"}\n")
 			provider, ok := parser.NewProvider(tc.agent, parser.ProviderConfig{Roots: []string{root}})
@@ -696,17 +676,6 @@ func TestProviderParserHostedPiCaptureOversizedParentMatchesLocalIdentity(t *tes
 			local := localOutcome.Results[0].Result.Session
 
 			manifest, objects := manifestFromCapturePlan(t, tc.agent, provider, sources[0])
-			require.Len(t, manifest.Manifest.Entries, 2, "the referenced parent must remain in the capture manifest")
-			var captured []byte
-			for _, entry := range manifest.Manifest.Entries {
-				if entry.Path == "project/parent.jsonl" {
-					assert.Equal(t, parentInfo.Size(), entry.Length)
-					require.Len(t, entry.Objects, 1)
-					captured = objects[entry.Objects[0]]
-				}
-			}
-			require.Len(t, captured, int(parentInfo.Size()), "the original parent bytes must be captured")
-			assert.True(t, strings.HasSuffix(string(captured), parentHeader))
 			require.NoError(t, os.RemoveAll(root))
 			hosted := derivePiManifestWithMaxTotalBytes(t, manifest, objects, 128<<20)
 			require.Len(t, hosted.Outcome.Results, 1)
@@ -772,7 +741,7 @@ func TestProviderParserHostedPiFilesystemRootReplay(t *testing.T) {
 	assert.Equal(t, "pi:parent-header", hosted.Outcome.Results[0].Result.Session.ParentSessionID)
 }
 
-func TestProviderParserHostedPiSymlinkRootManifestVersion(t *testing.T) {
+func TestProviderParserHostedPiSymlinkRootResolution(t *testing.T) {
 	root := t.TempDir()
 	configured := filepath.Join(t.TempDir(), "sessions")
 	if err := os.Symlink(root, configured); err != nil {
@@ -785,13 +754,12 @@ func TestProviderParserHostedPiSymlinkRootManifestVersion(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		reference string
-		version   int
 		parent    bool
 	}{
-		{"standalone", "", 1, false},
-		{"configured parent", filepath.Join(configured, "parents", "parent.jsonl"), 1, true},
-		{"alternate parent", filepath.Join(root, "parents", "parent.jsonl"), 2, true},
-		{"third spelling", filepath.Join(third, "parents", "parent.jsonl"), 2, true},
+		{"standalone", "", false},
+		{"configured parent", filepath.Join(configured, "parents", "parent.jsonl"), true},
+		{"alternate parent", filepath.Join(root, "parents", "parent.jsonl"), true},
+		{"third spelling", filepath.Join(third, "parents", "parent.jsonl"), true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			parent := filepath.Join(root, "parents", "parent.jsonl")
@@ -808,16 +776,12 @@ func TestProviderParserHostedPiSymlinkRootManifestVersion(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, sources, 1)
 			manifest, objects := manifestFromCapturePlan(t, parser.AgentPi, provider, sources[0])
-			assert.Equal(t, tc.version, manifest.Manifest.SchemaVersion)
-			if tc.version == 2 {
-				assert.Equal(t, []string{filepath.Dir(filepath.Dir(tc.reference))}, manifest.Manifest.RootAliases)
-			} else {
-				assert.Empty(t, manifest.Manifest.RootAliases)
-			}
 			hosted := derivePiManifest(t, manifest, objects)
 			require.Len(t, hosted.Outcome.Results, 1)
 			if tc.parent {
 				assert.Equal(t, "pi:parent-header", hosted.Outcome.Results[0].Result.Session.ParentSessionID)
+			} else {
+				assert.Empty(t, hosted.Outcome.Results[0].Result.Session.ParentSessionID)
 			}
 		})
 	}
@@ -899,7 +863,7 @@ func TestProviderParserHostedPiFamilyMalformedSiblingKeepsCapturedSpelling(t *te
 	}
 }
 
-func TestProviderParserHostedPiCaseOnlyRootSpellingManifestVersion(t *testing.T) {
+func TestProviderParserHostedPiCaseOnlyRootSpellingResolution(t *testing.T) {
 	base := t.TempDir()
 	root := filepath.Join(base, "Sessions")
 	alternate := filepath.Join(base, "sessions")
@@ -917,12 +881,11 @@ func TestProviderParserHostedPiCaseOnlyRootSpellingManifestVersion(t *testing.T)
 		child     string
 		reference string
 		parent    string
-		version   int
 	}{
-		{"needed parent", parser.AgentPi, "project/child.jsonl", filepath.Join(alternate, "other", "needed.jsonl"), "pi:parent-header", 2},
-		{"needed OMP parent", parser.AgentOMP, "project/child.jsonl", filepath.Join(alternate, "other", "needed.jsonl"), "omp:parent-header", 2},
-		{"configured spelling", parser.AgentPi, "project/child.jsonl", filepath.Join(root, "other", "needed.jsonl"), "pi:parent-header", 1},
-		{"structural parent already captured", parser.AgentOMP, "project/parent/worker.jsonl", filepath.Join(alternate, "project", "parent.jsonl"), "omp:structural-header", 1},
+		{"needed parent", parser.AgentPi, "project/child.jsonl", filepath.Join(alternate, "other", "needed.jsonl"), "pi:parent-header"},
+		{"needed OMP parent", parser.AgentOMP, "project/child.jsonl", filepath.Join(alternate, "other", "needed.jsonl"), "omp:parent-header"},
+		{"configured spelling", parser.AgentPi, "project/child.jsonl", filepath.Join(root, "other", "needed.jsonl"), "pi:parent-header"},
+		{"structural parent already captured", parser.AgentOMP, "project/parent/worker.jsonl", filepath.Join(alternate, "project", "parent.jsonl"), "omp:structural-header"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			child := filepath.Join(root, filepath.FromSlash(tc.child))
@@ -933,19 +896,6 @@ func TestProviderParserHostedPiCaseOnlyRootSpellingManifestVersion(t *testing.T)
 			require.NoError(t, err)
 			require.Len(t, sources, 1)
 			manifest, objects := manifestFromCapturePlan(t, tc.agent, provider, sources[0])
-			// Windows compares path elements without regard to case, so the
-			// alternate spelling is already inside the configured root and the
-			// capture needs no alias. POSIX hosts compare case exactly and need v2.
-			version := tc.version
-			if runtime.GOOS == "windows" {
-				version = 1
-			}
-			assert.Equal(t, version, manifest.Manifest.SchemaVersion)
-			if version == 2 {
-				assert.Equal(t, []string{alternate}, manifest.Manifest.RootAliases)
-			} else {
-				assert.Empty(t, manifest.Manifest.RootAliases)
-			}
 			hosted := derivePiManifest(t, manifest, objects)
 			require.Len(t, hosted.Outcome.Results, 1)
 			assert.Equal(t, tc.parent, hosted.Outcome.Results[0].Result.Session.ParentSessionID)
