@@ -442,7 +442,7 @@ func (s *Store) ResumeGeneration(
 		now := s.now().UTC().Format(time.RFC3339Nano)
 		if _, err := conn.ExecContext(ctx, `UPDATE raw_sources SET
 			head_capture_id = '', head_manifest_id = ?, head_receipt = ?,
-			head_generation = ?, head_root_aliases_json = '[]', updated_at = ?
+			head_generation = ?, updated_at = ?
 			WHERE provider = ? AND configured_root_id = ? AND source_key = ?`,
 			reconciled.ManifestID, reconciled.Receipt, reconciled.Generation, now,
 			string(source.Provider), source.ConfiguredRootID, source.SourceKey); err != nil {

@@ -245,22 +245,11 @@ func piRawCaptureRootRelativePath(configuredRoot, canonicalRoot, candidate strin
 }
 
 // piRawCaptureCaseRootRelative returns candidate's path below root when an
-// ancestor of candidate spells root with different letter case. Besides the
-// directory identity, the file reached through root must be the same file, so
-// the returned path is verified to lie beneath the canonical directory.
+// ancestor of candidate spells root with different letter case.
 func piRawCaptureCaseRootRelative(root, candidate string) (string, bool) {
 	for ancestor := filepath.Dir(candidate); ; {
 		if ancestor != root && sameRootDirectory(ancestor, root) {
-			rel, ok := relUnder(ancestor, candidate)
-			if !ok {
-				return "", false
-			}
-			candidateInfo, err := os.Stat(candidate)
-			if err != nil {
-				return "", false
-			}
-			canonicalInfo, err := os.Stat(filepath.Join(root, rel))
-			return rel, err == nil && os.SameFile(candidateInfo, canonicalInfo)
+			return relUnder(ancestor, candidate)
 		}
 		parent := filepath.Dir(ancestor)
 		if parent == ancestor {

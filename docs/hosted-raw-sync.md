@@ -516,8 +516,9 @@ omits a parent that is a different file from an already captured one and whose
 path differs from it only by letter case, because the server rejects such
 manifests. That omission may also leave a dangling link, and multi-root capture
 does not change it. An ambiguous parent filename that differs only by letter
-case may likewise have no hosted parent link. Hosted parsing uses the captured files and derives project
-and skill names without reading the client working directory. A parent whose
+case may likewise have no hosted parent link. Hosted parsing uses the captured
+files and derives project and skill names without reading the client working
+directory. A parent whose
 session header follows a record over 64 MiB resolves as local parsing does,
 while the capture still holds its bytes. Periodic audits refresh parent
 dependencies.

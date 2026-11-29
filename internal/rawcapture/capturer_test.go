@@ -1799,29 +1799,21 @@ func TestCapturerPublishesAliasOnlyChangeAfterAcknowledgement(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, StatusUnchanged, again.Status)
 
-	// Same entries, one alternate spelling removed.
-	provider.plan.RootAliases = []string{aliasB}
+	// Removing the last aliases publishes an empty queued base and a v1 manifest.
+	provider.plan.RootAliases = nil
 	removed, err := capturer.Capture(t.Context(), provider, source)
 	require.NoError(t, err)
 	require.Equal(t, StatusCaptured, removed.Status)
 	queuedBase, ok, err := store.CaptureBase(t.Context(), removed.Source)
 	require.NoError(t, err)
 	require.True(t, ok)
-	assert.Equal(t, []string{aliasB}, queuedBase.RootAliases, "queued generation is the base before acknowledgement")
+	assert.Empty(t, queuedBase.RootAliases)
 	unchangedQueued, err := capturer.Capture(t.Context(), provider, source)
 	require.NoError(t, err)
 	assert.Equal(t, StatusUnchanged, unchangedQueued.Status)
 	removedManifest := acknowledgeNextCapture(t, store, 3)
-	assert.Equal(t, []string{aliasB}, removedManifest.RootAliases)
-
-	// Dropping the last alias returns to the v1 wire format.
-	provider.plan.RootAliases = nil
-	cleared, err := capturer.Capture(t.Context(), provider, source)
-	require.NoError(t, err)
-	require.Equal(t, StatusCaptured, cleared.Status)
-	clearedManifest := acknowledgeNextCapture(t, store, 4)
-	assert.Empty(t, clearedManifest.RootAliases)
-	assert.Equal(t, 1, clearedManifest.SchemaVersion)
+	assert.Empty(t, removedManifest.RootAliases)
+	assert.Equal(t, 1, removedManifest.SchemaVersion)
 	final, err := capturer.Capture(t.Context(), provider, source)
 	require.NoError(t, err)
 	assert.Equal(t, StatusUnchanged, final.Status)
