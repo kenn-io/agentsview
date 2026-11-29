@@ -90,7 +90,6 @@ func resolveArchiveQueryBackendWithConfig(
 	hosted := cfg.HostedRawMode()
 	if hosted {
 		fmt.Fprintln(os.Stderr, hostedLocalHistoryWarning)
-		policy.ReadOnlyDaemon = archiveQueryUseReadOnlyDaemon
 	}
 	if !policy.Offline {
 		tr, err := resolveArchiveQueryTransport(ctx, &cfg, policy)

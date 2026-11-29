@@ -177,13 +177,11 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	if writer := setupDebugLogWriter(cfg.DataDir); writer != nil {
 		defer func() { log.SetOutput(previousLog); _ = writer.Close() }()
 	}
-	if cfg.HostedRawMode() {
-		if err := requireNoPendingCompaction(cfg.DBPath); err != nil {
-			return err
-		}
-	}
 	archiveOnly, err := archiveModeAfterRecovery(ctx, cfg)
 	if err != nil {
+		if cfg.HostedRawMode() {
+			return err
+		}
 		fatal("reading archive mode: %v", err)
 	}
 	if archiveOnly {
