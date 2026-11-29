@@ -310,7 +310,9 @@ func rawSyncBackfillSpec(
 		typ := item.Provider.Definition().Type
 		spec.Providers = append(spec.Providers, typ)
 		for _, entry := range item.ConfigEntries {
-			spec.Entries = append(spec.Entries, rawcheckpoint.BackfillEntry{Provider: typ, Path: entry})
+			spec.Entries = append(spec.Entries, rawcheckpoint.BackfillEntry{
+				Provider: typ, Path: entry, Target: hermesEntryTarget(item.Provider, entry),
+			})
 		}
 	}
 	// An existing run selects its saved roots; BeginBackfill rejects it if the
@@ -381,7 +383,7 @@ func resumeRawSyncBackfillProvider(
 		// A different spelling can change a directory's role while resolving
 		// to the same saved path. Explicit-only selectors never fan out,
 		// including when an older run saved a true container flag.
-		_, selectedDirs := hermesExplicitStateDirs(item)
+		selectedDirs := hermesPlainEntryDirs(item.ConfigEntries)
 		for _, root := range stored {
 			if selectedDirs[filepath.Clean(root.LocalPath)] &&
 				root.HermesProfilesContainer != hermesProfilesContainerRoot(item.Provider, root.LocalPath) {
@@ -392,35 +394,31 @@ func resumeRawSyncBackfillProvider(
 	return bindRawSyncBackfillProviderRoots(item, stored), nil
 }
 
+// bindRawSyncBackfillProviderRoots rebuilds the provider from the selected
+// roots. A Hermes provider keeps each configured selector verbatim, since a
+// selector's string carries its role; the selection pins each plain or bare
+// selector to its directory, so an unchanged selection cannot move to another
+// selected root. Selectors of one physical root share its saved root, and a
+// container selector keeps the root's container flag.
 func bindRawSyncBackfillProviderRoots(item *rawSyncBackfillProvider, roots []rawcheckpoint.BackfillRoot) []rawcheckpoint.BackfillSelection {
 	selection := make([]rawcheckpoint.BackfillSelection, 0, len(roots))
 	providerConfig := item.config.Clone()
-	providerConfig.Roots = make([]string, 0, len(roots))
 	providerConfig.RawCaptureProjectDirs = make(map[string]string)
 	providerConfig.RawCaptureHermesProfilesContainerRoots = make(map[string]bool)
-	seen := make(map[string]bool, len(roots))
-	explicitState, selectedDirs := hermesExplicitStateDirs(item)
+	index := make(map[string]int, len(roots))
+	unique := make([]rawcheckpoint.BackfillRoot, 0, len(roots))
 	localRoots := make([]string, 0, len(roots))
 	for _, root := range roots {
-		if seen[root.ID] {
-			continue
-		}
-		seen[root.ID] = true
-		selection = append(selection, rawcheckpoint.BackfillSelection{
-			Provider: root.Provider, ConfiguredRootID: root.ID, ProjectPath: root.ProjectPath,
-			HermesProfilesContainer: root.HermesProfilesContainer,
-		})
-		localRoots = append(localRoots, root.LocalPath)
-		dir := filepath.Clean(root.LocalPath)
-		if explicitState[dir] {
-			// Keep the explicit spelling that makes this directory the home.
-			providerConfig.Roots = append(providerConfig.Roots, filepath.Join(root.LocalPath, "state.db"))
-		}
-		// The same directory selected on its own, such as a profiles container
-		// beside its database, shares this root and keeps its own role. A saved
-		// flag alone does not widen an explicit run.
-		if !explicitState[dir] || selectedDirs[dir] {
-			providerConfig.Roots = append(providerConfig.Roots, root.LocalPath)
+		if at, seen := index[root.ID]; seen {
+			selection[at].HermesProfilesContainer = selection[at].HermesProfilesContainer || root.HermesProfilesContainer
+		} else {
+			index[root.ID] = len(selection)
+			selection = append(selection, rawcheckpoint.BackfillSelection{
+				Provider: root.Provider, ConfiguredRootID: root.ID, ProjectPath: root.ProjectPath,
+				HermesProfilesContainer: root.HermesProfilesContainer,
+			})
+			unique = append(unique, root)
+			localRoots = append(localRoots, root.LocalPath)
 		}
 		if root.HermesProfilesContainer {
 			providerConfig.RawCaptureHermesProfilesContainerRoots[root.LocalPath] = true
@@ -429,6 +427,10 @@ func bindRawSyncBackfillProviderRoots(item *rawSyncBackfillProvider, roots []raw
 			providerConfig.RawCaptureProjectDirs[root.LocalPath] = root.ProjectPath
 		}
 	}
+	providerConfig.Roots = slices.Clone(localRoots)
+	if item.Provider != nil && item.Provider.Definition().Type == parser.AgentHermes {
+		providerConfig.Roots = hermesBoundEntries(item.ConfigEntries, unique)
+	}
 	if item.factory != nil {
 		item.Provider = item.factory.NewProvider(providerConfig)
 		item.ConfiguredRoots = localRoots
@@ -436,26 +438,82 @@ func bindRawSyncBackfillProviderRoots(item *rawSyncBackfillProvider, roots []raw
 	return selection
 }
 
-// hermesExplicitStateDirs lists the directories of Hermes entries configured
-// as .../state.db, and the directories selected on their own. Saved roots
-// hold only the directory, and the run's config entries, which resume must
-// match, keep each spelling.
-func hermesExplicitStateDirs(item *rawSyncBackfillProvider) (explicit, selected map[string]bool) {
-	explicit, selected = make(map[string]bool), make(map[string]bool)
-	if item.Provider == nil || item.Provider.Definition().Type != parser.AgentHermes {
-		return explicit, selected
+// hermesBoundEntries keeps the configured selectors whose directory is a
+// selected root. A saved root no selector names, such as one whose link was
+// retargeted since the run began, stays selected as itself, so the provider
+// never reaches the new target; the changed entries refuse the run.
+func hermesBoundEntries(entries []string, roots []rawcheckpoint.BackfillRoot) []string {
+	saved := make(map[string]bool, len(roots))
+	for _, root := range roots {
+		saved[filepath.Clean(root.LocalPath)] = true
 	}
-	for _, entry := range item.ConfigEntries {
-		dir, set := entry, selected
-		if filepath.Base(entry) == "state.db" {
-			dir, set = filepath.Dir(entry), explicit
+	claimed := make(map[string]bool, len(roots))
+	bound := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if dir := hermesEntryDir(entry); saved[dir] {
+			claimed[dir] = true
+			bound = append(bound, entry)
 		}
-		if canonical, err := filepath.EvalSymlinks(dir); err == nil {
-			dir = canonical
-		}
-		set[filepath.Clean(dir)] = true
 	}
-	return explicit, selected
+	for _, root := range roots {
+		if !claimed[filepath.Clean(root.LocalPath)] {
+			bound = append(bound, root.LocalPath)
+		}
+	}
+	return bound
+}
+
+// hermesEntryDir is the physical directory a Hermes entry selects: the parent
+// of a .../state.db, otherwise the entry itself, with links resolved.
+func hermesEntryDir(entry string) string {
+	dir := entry
+	if filepath.Base(entry) == "state.db" {
+		dir = filepath.Dir(entry)
+	}
+	if canonical, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = canonical
+	}
+	return filepath.Clean(dir)
+}
+
+// hermesPlainEntryDirs lists the directories selected by entries other than an
+// explicit .../state.db. Saved roots hold only the directory, and the run's
+// config entries, which resume must match, keep each spelling.
+func hermesPlainEntryDirs(entries []string) map[string]bool {
+	dirs := make(map[string]bool, len(entries))
+	for _, entry := range entries {
+		if filepath.Base(entry) != "state.db" {
+			dirs[hermesEntryDir(entry)] = true
+		}
+	}
+	return dirs
+}
+
+// hermesEntryTarget pins a Hermes entry that selects a plain or bare home to
+// the directory it resolves to. The entry string alone cannot say which of
+// several roles a saved value held, or where a link led. An explicit
+// .../state.db and a profiles container already spelled as its canonical
+// directory stay unpinned: their entry and saved flag already prove their role,
+// so runs saved before the pin resume only for them, and every other earlier
+// Hermes selection needs a new run ID. A container selected by a link is pinned
+// like any other link.
+func hermesEntryTarget(provider parser.Provider, entry string) string {
+	if provider == nil || provider.Definition().Type != parser.AgentHermes ||
+		filepath.Base(entry) == "state.db" {
+		return ""
+	}
+	dir := hermesEntryDir(entry)
+	if hermesProfilesContainerSelector(provider, entry) && dir == filepath.Clean(entry) {
+		return ""
+	}
+	return dir
+}
+
+// hermesProfilesContainerSelector asks the provider whether this one selector,
+// not another selector of the same directory, is a profiles container.
+func hermesProfilesContainerSelector(provider parser.Provider, selector string) bool {
+	container, ok := provider.(interface{ IsHermesProfilesContainerSelector(string) bool })
+	return ok && container.IsHermesProfilesContainerSelector(selector)
 }
 
 func recoverRawSyncBackfillProgress(

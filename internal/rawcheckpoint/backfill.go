@@ -51,6 +51,11 @@ type backfillSelectionSnapshot struct {
 type BackfillEntry struct {
 	Provider parser.AgentType
 	Path     string
+	// Target pins a Hermes plain or bare selector to the directory it resolved
+	// to when the run began, since the path alone cannot prove its role or
+	// where a link led. Omitted for every other entry, so selections saved
+	// without it resume only where the path already proves the role.
+	Target string `json:"target,omitzero"`
 }
 
 type BackfillRunSpec struct {

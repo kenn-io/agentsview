@@ -469,12 +469,19 @@ func rawSyncProviderConfig(cfg config.Config, agent parser.AgentType) (parser.Pr
 	}, nil
 }
 
-// hermesRawSyncRoots restores the selectors configuration resolved away: a
-// configured .../state.db stays its spelled directory's state.db (only the
-// parent resolves, and an unresolvable parent keeps the spelling), and a bare
-// .../sessions linking outside its home selects that home's state.db. Other
-// roots, including an in-home sessions target, are unchanged. Each recorded
-// spelling keeps its own scope; local parsing keeps the configured roots.
+// hermesRawSyncRoots restores the selectors configuration resolved away, one
+// per spelling, so a selector's role is its own string and no two roles share
+// one. A configured .../state.db stays its spelled directory's state.db (only
+// the parent resolves, and an unresolvable parent keeps the spelling). A bare
+// .../sessions linking outside its home selects that home's state.db, and one
+// inside its home stays <home>/sessions, link leaf included, so it keeps the
+// home as its owner. An ordinary spelling keeps the resolved root, except when
+// that string would read as another role: a root named sessions or state.db, a
+// root named .hermes/profiles, or a root a container is also spelled as. Such a
+// spelling selects <root>/state.db, the explicit home, which never fans out.
+// A container and a real bare sessions directory that share one root keep both
+// scopes: the container is selected by its own lexical spelling. Each recorded spelling keeps its own scope; local parsing keeps the
+// configured roots.
 func hermesRawSyncRoots(roots []string, spellings map[string][]string) []string {
 	out := make([]string, 0, len(roots))
 	add := func(root string) {
@@ -488,6 +495,8 @@ func hermesRawSyncRoots(roots []string, spellings map[string][]string) []string 
 			add(root)
 			continue
 		}
+		containerSpelled := slices.ContainsFunc(names, parser.IsHermesProfilesContainerPath)
+		collides := parser.HermesRawContainerCollides(root, names)
 		for _, spelling := range names {
 			name := filepath.Base(spelling)
 			home, err := pathutil.ResolveAbsolute(filepath.Dir(spelling))
@@ -498,8 +507,18 @@ func hermesRawSyncRoots(roots []string, spellings map[string][]string) []string 
 				name == "sessions" && err == nil && !parser.RawCapturePathWithin(home, root):
 				// The selector keeps this directory as the home, named sessions or not.
 				add(filepath.Join(home, "state.db"))
+			case name == "sessions" && err == nil:
+				add(parser.HermesRawSelector(spelling)) // Bare: the parent is the home.
+			case collides && parser.IsHermesProfilesContainerPath(spelling):
+				// A real bare sessions directory already selects this string.
+				add(parser.HermesRawSelector(spelling))
+			case name == "sessions" || parser.IsHermesProfilesContainerPath(spelling):
+				add(root)
+			case containerSpelled || parser.IsHermesProfilesContainerPath(root) ||
+				filepath.Base(root) == "sessions" || filepath.Base(root) == "state.db":
+				add(filepath.Join(root, "state.db"))
 			default:
-				add(root) // A sessions directory inside its home keeps its root.
+				add(root)
 			}
 		}
 	}
