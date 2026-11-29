@@ -8,11 +8,16 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
-const claudeSubagentMetaMaxBytes = 64 << 10
+const (
+	claudeSubagentMetaMaxBytes      = 64 << 10
+	claudeSubagentMetaMaxTitleRunes = 200
+)
 
 // ClaudeSubagentMetaPath returns the sibling .meta.json path for a Claude
 // subagent transcript (<project>/<parent>/subagents/.../agent-*.jsonl).
@@ -23,7 +28,52 @@ func ClaudeSubagentMetaPath(path string) (string, bool) {
 	return strings.TrimSuffix(path, ".jsonl") + ".meta.json", true
 }
 
-// ReadClaudeSubagentMetaDescription returns the trimmed description recorded
+// ClaudeSubagentMetaStatHash returns a per-file stat digest for a Claude
+// subagent transcript's sibling .meta.json sidecar (including a deterministic
+// non-zero digest when the sidecar is absent), or 0 when path is not a
+// subagent transcript or reliable stat metadata is unavailable.
+func ClaudeSubagentMetaStatHash(path string) uint64 {
+	metaPath, ok := ClaudeSubagentMetaPath(path)
+	if !ok {
+		return 0
+	}
+	info, err := os.Stat(metaPath)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			return 0
+		}
+		return fileStatTupleDigest(0xC2, metaPath)
+	}
+	if !info.Mode().IsRegular() {
+		return 0
+	}
+	return fileStatTupleDigest(0xC2, metaPath)
+}
+
+func normalizeClaudeSubagentMetaDescription(raw string) string {
+	var b strings.Builder
+	b.Grow(len(raw))
+	inSpace := false
+	for _, r := range raw {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			if b.Len() > 0 {
+				inSpace = true
+			}
+			continue
+		}
+		if inSpace {
+			b.WriteByte(' ')
+			inSpace = false
+		}
+		b.WriteRune(r)
+	}
+	if b.Len() == 0 {
+		return ""
+	}
+	return stringutil.TruncateRunes(b.String(), claudeSubagentMetaMaxTitleRunes, "...")
+}
+
+// ReadClaudeSubagentMetaDescription returns the normalized description recorded
 // in a Claude subagent transcript's sibling .meta.json sidecar, or "" when
 // the sidecar is absent, unreadable, oversized, or has no string description.
 func ReadClaudeSubagentMetaDescription(path string) string {
@@ -48,7 +98,7 @@ func ReadClaudeSubagentMetaDescription(path string) string {
 	if res.Type != gjson.String {
 		return ""
 	}
-	return strings.TrimSpace(res.Str)
+	return normalizeClaudeSubagentMetaDescription(res.Str)
 }
 
 // A Claude sub-agent transcript lives under a parent session's subagents tree:
@@ -252,6 +302,7 @@ func (p *claudeProvider) joinClaudeSubagentContinuations(
 	joined.Session.SessionName = ""
 	joined.Session.PRLinks = nil
 	joined.Session.claudeRenameSeen = false
+	joined.Session.claudeMetaTitleOnly = false
 	// A continued session's stored transcript ends in a companion, so no
 	// resume point inside the parsed file describes the end of its messages.
 	joined.Checkpoint = nil
@@ -287,8 +338,15 @@ func (p *claudeProvider) joinClaudeSubagentContinuations(
 		if meta.claudeRenameSeen {
 			joined.Session.SessionName = meta.SessionName
 			joined.Session.claudeRenameSeen = true
+			joined.Session.claudeMetaTitleOnly = false
 		} else if !joined.Session.claudeRenameSeen && meta.SessionName != "" {
-			joined.Session.SessionName = meta.SessionName
+			if !meta.claudeMetaTitleOnly {
+				joined.Session.SessionName = meta.SessionName
+				joined.Session.claudeMetaTitleOnly = false
+			} else if joined.Session.SessionName == "" || joined.Session.claudeMetaTitleOnly {
+				joined.Session.SessionName = meta.SessionName
+				joined.Session.claudeMetaTitleOnly = true
+			}
 		}
 		base := 0
 		if len(joined.Messages) > 0 {

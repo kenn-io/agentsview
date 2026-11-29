@@ -203,12 +203,20 @@ func (e *Engine) verifiedProviderSourceState(
 	mtime := info.ModTime().UnixNano()
 	sidecar := verifiedSourceSignature{}
 	latestIndexMtime := int64(0)
-	if provider.Definition().Type == parser.AgentCodex {
+	switch provider.Definition().Type {
+	case parser.AgentCodex:
 		var ok bool
 		sidecar, latestIndexMtime, ok = codexSidecarSignature(path, e.codexMetadata())
 		if !ok {
 			return verifiedSourceCapture{}, 0, false, false
 		}
+	case parser.AgentClaude:
+		var ok bool
+		sidecar, ok = claudeSubagentMetaSidecarSignature(path)
+		if !ok {
+			return verifiedSourceCapture{}, 0, false, false
+		}
+	default:
 	}
 	agent := provider.Definition().Type
 	capture, fresh := e.captureVerifiedSource(agent, path, verifiedSourceSignature{
@@ -359,4 +367,38 @@ func codexSidecarSignature(path string, metadata parser.CodexMetadata) (verified
 		sig.sidecarAliases = aliasDigest.Sum64()
 	}
 	return sig, latest, true
+}
+
+// claudeSubagentMetaSidecarSignature stats a Claude subagent transcript's
+// sibling agent-*.meta.json sidecar so a late-arriving, edited, or deleted
+// sidecar invalidates in-memory verified-source trust without changing the
+// transcript's own mtime or content hash. A missing sidecar produces an
+// all-zero signature; a present regular file sets sidecarAliases to 1 alongside
+// its stat tuple so even zero-byte files differ from absence. Non-regular files
+// or unreliable change times fail closed.
+func claudeSubagentMetaSidecarSignature(path string) (verifiedSourceSignature, bool) {
+	metaPath, ok := parser.ClaudeSubagentMetaPath(path)
+	if !ok {
+		return verifiedSourceSignature{}, true
+	}
+	info, err := os.Stat(metaPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return verifiedSourceSignature{}, true
+	}
+	if err != nil || !info.Mode().IsRegular() {
+		return verifiedSourceSignature{}, false
+	}
+	changeTime, reliable := fileChangeTime(metaPath, info)
+	if !reliable {
+		return verifiedSourceSignature{}, false
+	}
+	inode, device := getFileIdentity(metaPath, info)
+	return verifiedSourceSignature{
+		sidecarSize:       info.Size(),
+		sidecarMtime:      info.ModTime().UnixNano(),
+		sidecarInode:      inode,
+		sidecarDevice:     device,
+		sidecarChangeTime: changeTime,
+		sidecarAliases:    1,
+	}, true
 }

@@ -2295,10 +2295,21 @@ func TestClaudeSubagentMetaTitleLateArrivalAndScopedUpgrade(t *testing.T) {
 	require.NotNil(t, before)
 	assert.Nil(t, before.DisplayName)
 
-	// Late-arriving .meta.json without changing the .jsonl transcript must
-	// trigger a refresh and populate session_name.
-	dbtest.WriteTestFile(t, metaPath, []byte(`{"agentType":"general-purpose","description":"Audit auth handler: token checks","finished":true}`))
+	// Run an unchanged SyncAll first so the subagent is promoted into the
+	// in-memory verified-source gate before the companion file appears.
 	stats = engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	assert.Zero(t, stats.Synced)
+
+	// Backdate the transcript mtime well before the incremental cutoff, then
+	// write a late-arriving .meta.json and run SyncAllSince so both the
+	// cutoff filter and the verified-source gate must notice the sidecar.
+	oldTime := time.Now().Add(-2 * time.Hour)
+	require.NoError(t, os.Chtimes(subPath, oldTime, oldTime))
+	cutoff := time.Now().Add(-1 * time.Hour)
+	dbtest.WriteTestFile(t, metaPath, []byte(`{"agentType":"general-purpose","description":"Audit auth handler: token checks","finished":true}`))
+
+	stats = engine.SyncAllSince(ctx, cutoff, nil)
 	require.Zero(t, stats.Failed)
 	require.Equal(t, 1, stats.Synced)
 
@@ -2313,9 +2324,102 @@ func TestClaudeSubagentMetaTitleLateArrivalAndScopedUpgrade(t *testing.T) {
 	require.Zero(t, stats.Failed)
 	assert.Zero(t, stats.Synced)
 
+	// Editing the sidecar description must refresh the applied title once.
+	dbtest.WriteTestFile(t, metaPath, []byte(`{"agentType":"general-purpose","description":"Audit auth handler: updated title","finished":true}`))
+	stats = engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	require.Equal(t, 1, stats.Synced)
+	afterEdit, err := database.GetSession(ctx, "agent-a1")
+	require.NoError(t, err)
+	require.NotNil(t, afterEdit.DisplayName)
+	assert.Equal(t, "Audit auth handler: updated title", *afterEdit.DisplayName)
+
+	// Appending an ai-title record must supersede the sidecar-derived title.
+	subWithAI := subBody + "\n" + `{"type":"ai-title","aiTitle":"Generated subagent title"}` + "\n"
+	dbtest.WriteTestFile(t, subPath, []byte(subWithAI))
+	stats = engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	require.Equal(t, 1, stats.Synced)
+	afterAI, err := database.GetSession(ctx, "agent-a1")
+	require.NoError(t, err)
+	require.NotNil(t, afterAI.DisplayName)
+	assert.Equal(t, "Generated subagent title", *afterAI.DisplayName)
+
+	// Deleting the sidecar on a sidecar-named subagent must clear the title.
+	subPlainPath := filepath.Join(projectDir, "parent-1", "subagents", "agent-a2.jsonl")
+	metaPlainPath := filepath.Join(projectDir, "parent-1", "subagents", "agent-a2.meta.json")
+	subPlainBody := testjsonl.JoinJSONL(
+		`{"parentUuid":null,"isSidechain":true,"agentId":"a2","type":"user","timestamp":"2026-11-29T10:02:00Z","uuid":"s2u1","sessionId":"parent-1","cwd":"/workspace/demo","message":{"role":"user","content":"check logs"}}`,
+		`{"parentUuid":"s2u1","isSidechain":true,"agentId":"a2","type":"assistant","timestamp":"2026-11-29T10:02:05Z","uuid":"s2a1","sessionId":"parent-1","cwd":"/workspace/demo","message":{"id":"s2m1","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
+	)
+	dbtest.WriteTestFile(t, subPlainPath, []byte(subPlainBody))
+	dbtest.WriteTestFile(t, metaPlainPath, []byte(`{"description":"Temporary sidecar title"}`))
+	stats = engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	require.Equal(t, 1, stats.Synced)
+	plainBeforeRemove, err := database.GetSession(ctx, "agent-a2")
+	require.NoError(t, err)
+	require.NotNil(t, plainBeforeRemove.DisplayName)
+	assert.Equal(t, "Temporary sidecar title", *plainBeforeRemove.DisplayName)
+
+	require.NoError(t, os.Remove(metaPlainPath))
+	stats = engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	require.Equal(t, 1, stats.Synced)
+	plainAfterRemove, err := database.GetSession(ctx, "agent-a2")
+	require.NoError(t, err)
+	assert.Nil(t, plainAfterRemove.DisplayName)
+
+	// Clearing a subagent title via /rename while a sidecar exists must keep
+	// the title cleared and stay on the incremental path for later appends.
+	subClearPath := filepath.Join(projectDir, "parent-1", "subagents", "agent-a3.jsonl")
+	metaClearPath := filepath.Join(projectDir, "parent-1", "subagents", "agent-a3.meta.json")
+	subClearInitial := testjsonl.JoinJSONL(
+		`{"parentUuid":null,"isSidechain":true,"agentId":"a3","type":"user","timestamp":"2026-11-29T10:03:00Z","uuid":"s3u1","sessionId":"parent-1","cwd":"/workspace/demo","message":{"role":"user","content":"start"}}`,
+		`{"parentUuid":"s3u1","isSidechain":true,"agentId":"a3","type":"assistant","timestamp":"2026-11-29T10:03:05Z","uuid":"s3a1","sessionId":"parent-1","cwd":"/workspace/demo","message":{"id":"s3m1","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
+		`{"type":"system","subtype":"local_command","timestamp":"2026-11-29T10:03:06Z","uuid":"s3r1","sessionId":"parent-1","content":"<command-name>/rename</command-name><command-args></command-args>"}`,
+	)
+	dbtest.WriteTestFile(t, subClearPath, []byte(subClearInitial))
+	dbtest.WriteTestFile(t, metaClearPath, []byte(`{"description":"Sidecar title ignored after clear"}`))
+	stats = engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	require.Equal(t, 1, stats.Synced)
+	clearedBefore, err := database.GetSession(ctx, "agent-a3")
+	require.NoError(t, err)
+	assert.Nil(t, clearedBefore.DisplayName)
+
+	// Append a new user/assistant turn without touching meta.json; the append
+	// must stay incremental (preserving ordinal 0's rowid) and keep DisplayName nil.
+	var rowidBefore int64
+	require.NoError(t, database.Reader().QueryRow(ctx,
+		`SELECT rowid FROM messages WHERE session_id = ? AND ordinal = 0`, "agent-a3",
+	).Scan(&rowidBefore))
+	subClearAppended := subClearInitial + "\n" + testjsonl.JoinJSONL(
+		`{"parentUuid":"s3a1","isSidechain":true,"agentId":"a3","type":"user","timestamp":"2026-11-29T10:03:10Z","uuid":"s3u2","sessionId":"parent-1","cwd":"/workspace/demo","message":{"role":"user","content":"follow up"}}`,
+		`{"parentUuid":"s3u2","isSidechain":true,"agentId":"a3","type":"assistant","timestamp":"2026-11-29T10:03:15Z","uuid":"s3a2","sessionId":"parent-1","cwd":"/workspace/demo","message":{"id":"s3m2","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"done"}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
+	)
+	dbtest.WriteTestFile(t, subClearPath, []byte(subClearAppended))
+	stats = engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	require.Equal(t, 1, stats.Synced)
+	var rowidAfter int64
+	require.NoError(t, database.Reader().QueryRow(ctx,
+		`SELECT rowid FROM messages WHERE session_id = ? AND ordinal = 0`, "agent-a3",
+	).Scan(&rowidAfter))
+	assert.Equal(t, rowidBefore, rowidAfter, "appending after /rename clear must stay incremental")
+	clearedAfter, err := database.GetSession(ctx, "agent-a3")
+	require.NoError(t, err)
+	assert.Nil(t, clearedAfter.DisplayName)
+	assert.Equal(t, 4, clearedAfter.MessageCount)
+
 	// Simulate an archive upgrading from data version 195 with a pre-fix
 	// unnamed subagent row; reopening at 196 must schedule a scoped Claude
 	// reparse that keeps session identity and fills session_name.
+	dbtest.WriteTestFile(t, subPath, []byte(subBody))
+	dbtest.WriteTestFile(t, metaPath, []byte(`{"agentType":"general-purpose","description":"Audit auth handler: token checks","finished":true}`))
+	stats = engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+
 	engine.Close()
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET session_name = NULL, data_version = 195`); err != nil {
@@ -2340,7 +2444,7 @@ func TestClaudeSubagentMetaTitleLateArrivalAndScopedUpgrade(t *testing.T) {
 
 	stats = engine.SyncAll(ctx, nil)
 	require.Zero(t, stats.Failed)
-	require.Equal(t, 2, stats.Synced)
+	require.Equal(t, 4, stats.Synced)
 
 	upgraded, err := reopened.GetSessionFull(ctx, "agent-a1")
 	require.NoError(t, err)

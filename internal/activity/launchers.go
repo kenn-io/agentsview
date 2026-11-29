@@ -10,6 +10,7 @@ import (
 type Launcher struct {
 	ID              string
 	ExplicitTitle   string
+	IsDeleted       bool
 	IsAutomated     bool
 	IsSubagent      bool
 	IsLaunched      bool
@@ -39,46 +40,39 @@ func ResolveLaunchers(ctx context.Context, runs []SessionMeta, selected map[stri
 		if run.IsLaunched && run.ParentSessionID != "" {
 			launcherPending = append(launcherPending, run.ParentSessionID)
 		}
-		if run.NeedsParentTitle && run.ExplicitTitle == "" && run.ParentSessionID != "" {
+		if run.NeedsParentTitle {
 			titlePending = append(titlePending, run.ParentSessionID)
 		}
 	}
 	launcherExamined := make(map[string]struct{})
 	titleExamined := make(map[string]struct{})
-	examined := make(map[string]struct{})
+	drain := func(pending *[]string, seen map[string]struct{}) []string {
+		var ids []string
+		for _, id := range *pending {
+			if id == "" {
+				continue
+			}
+			if _, ok := seen[id]; ok {
+				continue
+			}
+			seen[id] = struct{}{}
+			ids = append(ids, id)
+		}
+		*pending = nil
+		return ids
+	}
+	shouldWalkTitle := func(row Launcher) bool {
+		return (row.IsDeleted || row.ExplicitTitle == "") && row.IsSubagent && row.ParentSessionID != ""
+	}
 	for len(launcherPending) > 0 || len(titlePending) > 0 {
-		var launcherIDs []string
-		for _, id := range launcherPending {
-			if id == "" {
-				continue
-			}
-			if _, ok := launcherExamined[id]; ok {
-				continue
-			}
-			launcherExamined[id] = struct{}{}
-			examined[id] = struct{}{}
-			launcherIDs = append(launcherIDs, id)
-		}
-		launcherPending = nil
-		var titleIDs []string
-		for _, id := range titlePending {
-			if id == "" {
-				continue
-			}
-			if _, ok := titleExamined[id]; ok {
-				continue
-			}
-			titleExamined[id] = struct{}{}
-			examined[id] = struct{}{}
-			titleIDs = append(titleIDs, id)
-		}
-		titlePending = nil
+		launcherIDs := drain(&launcherPending, launcherExamined)
+		titleIDs := drain(&titlePending, titleExamined)
 
 		var missing []string
 		missingSet := make(map[string]struct{})
 		for _, id := range launcherIDs {
 			if row, ok := rows[id]; ok {
-				if row.IsLaunched && row.ParentSessionID != "" {
+				if !row.IsDeleted && row.IsLaunched && row.ParentSessionID != "" {
 					launcherPending = append(launcherPending, row.ParentSessionID)
 				}
 			} else if _, dup := missingSet[id]; !dup {
@@ -88,7 +82,7 @@ func ResolveLaunchers(ctx context.Context, runs []SessionMeta, selected map[stri
 		}
 		for _, id := range titleIDs {
 			if row, ok := rows[id]; ok {
-				if row.ExplicitTitle == "" && row.IsSubagent && row.ParentSessionID != "" {
+				if shouldWalkTitle(row) {
 					titlePending = append(titlePending, row.ParentSessionID)
 				}
 			} else if _, dup := missingSet[id]; !dup {
@@ -105,14 +99,17 @@ func ResolveLaunchers(ctx context.Context, runs []SessionMeta, selected map[stri
 		}
 		for _, row := range loaded {
 			rows[row.ID] = row
-			if _, ok := launcherExamined[row.ID]; ok && row.IsLaunched && row.ParentSessionID != "" {
+			if _, ok := launcherExamined[row.ID]; ok && !row.IsDeleted && row.IsLaunched && row.ParentSessionID != "" {
 				launcherPending = append(launcherPending, row.ParentSessionID)
 			}
-			if _, ok := titleExamined[row.ID]; ok && row.ExplicitTitle == "" && row.IsSubagent && row.ParentSessionID != "" {
+			if _, ok := titleExamined[row.ID]; ok && shouldWalkTitle(row) {
 				titlePending = append(titlePending, row.ParentSessionID)
 			}
 		}
 	}
+	examined := make(map[string]struct{}, len(launcherExamined)+len(titleExamined))
+	maps.Copy(examined, launcherExamined)
+	maps.Copy(examined, titleExamined)
 	result := Launchers{
 		Waiting:      make(map[string]string),
 		ParentTitles: make(map[string]string),
@@ -130,7 +127,7 @@ func ResolveLaunchers(ctx context.Context, runs []SessionMeta, selected map[stri
 				}
 				seen[id] = true
 				current, ok := rows[id]
-				if !ok {
+				if !ok || current.IsDeleted {
 					continue
 				}
 				if id != run.SessionID && current.MatchesFilter && !current.IsSubagent && !current.IsAutomated {
@@ -141,7 +138,7 @@ func ResolveLaunchers(ctx context.Context, runs []SessionMeta, selected map[stri
 				}
 			}
 		}
-		if run.NeedsParentTitle && run.ExplicitTitle == "" && run.ParentSessionID != "" {
+		if run.NeedsParentTitle {
 			seen := map[string]bool{run.SessionID: true}
 			for cur := run.ParentSessionID; cur != "" && !seen[cur]; {
 				seen[cur] = true
@@ -149,7 +146,7 @@ func ResolveLaunchers(ctx context.Context, runs []SessionMeta, selected map[stri
 				if !ok {
 					break
 				}
-				if parent.ExplicitTitle != "" {
+				if !parent.IsDeleted && parent.ExplicitTitle != "" {
 					result.ParentTitles[run.SessionID] = parent.ExplicitTitle
 					break
 				}

@@ -72,7 +72,7 @@ func (b activityReportBackend) ActivityReportLaunchers(ctx context.Context, sess
 		pb := &paramBuilder{}
 		where := buildAnalyticsWhereWithDate(b.filter, "", pb, false, "s.id", b.sessionDialect())
 		idParam := pb.add(ids)
-		rows, err := b.pg.QueryContext(ctx, `SELECT s.id, COALESCE(NULLIF(s.display_name, ''), NULLIF(s.session_name, ''), ''), s.is_automated, s.relationship_type = 'subagent', (`+b.activityLaunchedSQL()+`), CASE WHEN s.relationship_type = 'subagent' THEN COALESCE(s.parent_session_id, '') ELSE '' END, (`+where+`) FROM sessions s WHERE s.id = ANY(`+idParam+`) AND s.deleted_at IS NULL`, pb.args...)
+		rows, err := b.pg.QueryContext(ctx, `SELECT s.id, COALESCE(NULLIF(s.display_name, ''), NULLIF(s.session_name, ''), ''), s.deleted_at IS NOT NULL, s.is_automated, s.relationship_type = 'subagent', (`+b.activityLaunchedSQL()+`), CASE WHEN s.relationship_type = 'subagent' THEN COALESCE(s.parent_session_id, '') ELSE '' END, (s.deleted_at IS NULL AND (`+where+`)) FROM sessions s WHERE s.id = ANY(`+idParam+`)`, pb.args...)
 		if err != nil {
 			return nil, err
 		}
@@ -80,7 +80,7 @@ func (b activityReportBackend) ActivityReportLaunchers(ctx context.Context, sess
 		var result []activity.Launcher
 		for rows.Next() {
 			var row activity.Launcher
-			if err := rows.Scan(&row.ID, &row.ExplicitTitle, &row.IsAutomated, &row.IsSubagent, &row.IsLaunched, &row.ParentSessionID, &row.MatchesFilter); err != nil {
+			if err := rows.Scan(&row.ID, &row.ExplicitTitle, &row.IsDeleted, &row.IsAutomated, &row.IsSubagent, &row.IsLaunched, &row.ParentSessionID, &row.MatchesFilter); err != nil {
 				return nil, err
 			}
 			result = append(result, row)

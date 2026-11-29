@@ -2037,6 +2037,35 @@ func TestGetActivityReport_SubagentFallsBackToParentTitle(t *testing.T) {
 			},
 			wantTitle: "child-proj",
 		},
+		{
+			name: "soft-deleted intermediate subagent is skipped to inherit named grandparent",
+			seed: func(t *testing.T, d *DB) {
+				t.Helper()
+				insertSession(t, d, "root", "root-proj", func(s *Session) {
+					s.Agent = "claude"
+					s.SessionName = Ptr("Root plan")
+					s.StartedAt = Ptr("2026-06-14T09:00:00Z")
+					s.EndedAt = Ptr("2026-06-14T10:00:00Z")
+				})
+				insertSession(t, d, "mid", "mid-proj", func(s *Session) {
+					s.Agent = "claude"
+					s.RelationshipType = "subagent"
+					s.ParentSessionID = Ptr("root")
+					s.SessionName = Ptr("Deleted middle title")
+					s.StartedAt = Ptr("2026-06-15T09:00:00Z")
+					s.EndedAt = Ptr("2026-06-15T10:00:00Z")
+				})
+				require.NoError(t, d.SoftDeleteSession(ctx, "mid"))
+				insertSession(t, d, "child", "child-proj", func(s *Session) {
+					s.Agent = "claude"
+					s.RelationshipType = "subagent"
+					s.ParentSessionID = Ptr("mid")
+					s.StartedAt = Ptr("2026-06-16T10:00:00Z")
+					s.EndedAt = Ptr("2026-06-16T10:05:00Z")
+				})
+			},
+			wantTitle: "Root plan",
+		},
 	}
 
 	for _, tc := range tests {

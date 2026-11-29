@@ -494,8 +494,10 @@ func claudeParseFile(
 	} else if opts.aiTitleFallback && !renameSeen {
 		displayName = compatibleAI
 	}
+	metaTitleOnly := false
 	if displayName == "" && !renameSeen && opts.subagentMetaTitle {
 		displayName = ReadClaudeSubagentMetaDescription(path)
+		metaTitleOnly = displayName != ""
 	}
 
 	meta := claudeSessionMeta{
@@ -601,6 +603,7 @@ func claudeParseFile(
 			lastLineFailed,
 		)
 		results[i].Session.claudeRenameSeen = renameSeen
+		results[i].Session.claudeMetaTitleOnly = metaTitleOnly
 		// The last cost-state record totals the process that wrote this
 		// file, so it belongs to the file's own session, not its forks.
 		if results[i].Session.ID == sessionID && costState != nil {
@@ -905,6 +908,9 @@ type claudeIncrementalScan struct {
 	// only when it differs from that name, so repeated title records stay on
 	// the incremental path. nil keeps the append incremental.
 	storedSessionName *string
+	// subagentMetaTitle enables checking whether an appended ai-title
+	// supersedes a title previously derived from a sibling .meta.json file.
+	subagentMetaTitle bool
 	// storedPRLinks contains the normalized pull request URLs already persisted.
 	storedPRLinks map[string]struct{}
 }
@@ -928,7 +934,7 @@ func claudeParseSessionFrom(
 		// messages are found.
 		latestTS               time.Time
 		sawRename              bool
-		sawAITitle             bool
+		appendedAITitle        string
 		sawSessionIdentityEdit bool
 		appendedCustomTitle    string
 		sawNewPRLink           bool
@@ -959,9 +965,12 @@ func claudeParseSessionFrom(
 					sawCostState = true
 				}
 			}
-			if entryType == "ai-title" &&
-				strings.TrimSpace(gjson.Get(line, "aiTitle").Str) != "" {
-				sawAITitle = true
+			if entryType == "ai-title" {
+				if value := strings.TrimSpace(
+					gjson.Get(line, "aiTitle").Str,
+				); value != "" {
+					appendedAITitle = value
+				}
 			}
 			if entryType == "custom-title" {
 				if value := strings.TrimSpace(
@@ -1086,9 +1095,14 @@ func claudeParseSessionFrom(
 	// 15.96 per transcript, maximum 454 for one distinct value), so a
 	// session that already carries its title must not force a replacing
 	// full parse on every later window.
-	if sawAITitle && scan.storedSessionName != nil &&
-		*scan.storedSessionName == "" {
-		return nil, nil, time.Time{}, 0, ErrClaudeIncrementalNeedsFullParse
+	if appendedAITitle != "" && scan.storedSessionName != nil {
+		if *scan.storedSessionName == "" {
+			return nil, nil, time.Time{}, 0, ErrClaudeIncrementalNeedsFullParse
+		}
+		if scan.subagentMetaTitle && *scan.storedSessionName != appendedAITitle &&
+			*scan.storedSessionName == ReadClaudeSubagentMetaDescription(path) {
+			return nil, nil, time.Time{}, 0, ErrClaudeIncrementalNeedsFullParse
+		}
 	}
 	// Claude Code repeats the custom-title record after later turns, so
 	// escalate only when the appended name differs from the stored one.

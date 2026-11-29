@@ -16,36 +16,45 @@ import (
 	"go.kenn.io/kit/atomicfile"
 )
 
-func hydrateS3ClaudeSubagentMeta(sessionPath, sessionURI string) error {
-	metaURI, ok := parser.ClaudeS3SubagentMetaURI(sessionURI)
-	if !ok {
-		return nil
-	}
-	rc, err := fetchS3Object(metaURI)
+func downloadOptionalS3Object(uri, localPath string) (bool, error) {
+	rc, err := fetchS3Object(uri)
 	if err != nil {
 		if isMissingS3Object(err) {
-			return nil
+			return false, nil
 		}
-		return err
+		return false, err
 	}
 	defer rc.Close()
-	localPath := strings.TrimSuffix(sessionPath, ".jsonl") + ".meta.json"
 	if err := os.MkdirAll(filepath.Dir(localPath), 0o755); err != nil {
-		return err
+		return false, err
 	}
 	f, err := os.Create(localPath)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if _, err := io.Copy(f, rc); err != nil {
 		_ = f.Close()
 		_ = os.Remove(localPath)
 		if isMissingS3Object(err) {
-			return nil
+			return false, nil
 		}
-		return err
+		return false, err
 	}
-	return f.Close()
+	if err := f.Close(); err != nil {
+		_ = os.Remove(localPath)
+		return false, err
+	}
+	return true, nil
+}
+
+func hydrateS3ClaudeSubagentMeta(sessionPath, sessionURI string) error {
+	metaURI, ok := parser.ClaudeS3SubagentMetaURI(sessionURI)
+	if !ok {
+		return nil
+	}
+	localPath := strings.TrimSuffix(sessionPath, ".jsonl") + ".meta.json"
+	_, err := downloadOptionalS3Object(metaURI, localPath)
+	return err
 }
 
 func hydrateS3ClaudeToolResults(
@@ -276,30 +285,8 @@ func localS3ClaudeToolResultPath(
 	}
 	uri := s3ClaudeToolResultURI(sessionURI, ref)
 	local := s3ClaudeToolResultLocalPath(sessionPath, ref)
-	rc, err := fetchS3Object(uri)
-	if err != nil {
-		if isMissingS3Object(err) {
-			return "", false, nil
-		}
-		return "", false, err
-	}
-	defer rc.Close()
-	if err := os.MkdirAll(filepath.Dir(local), 0o755); err != nil {
-		return "", false, err
-	}
-	f, err := os.Create(local)
-	if err != nil {
-		return "", false, err
-	}
-	if _, err := io.Copy(f, rc); err != nil {
-		f.Close()
-		_ = os.Remove(local)
-		if isMissingS3Object(err) {
-			return "", false, nil
-		}
-		return "", false, err
-	}
-	if err := f.Close(); err != nil {
+	found, err := downloadOptionalS3Object(uri, local)
+	if err != nil || !found {
 		return "", false, err
 	}
 	downloaded[key] = local

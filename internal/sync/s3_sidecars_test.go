@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -107,8 +106,6 @@ func TestProcessS3ClaudeFetchesPersistedToolResultSidecar(t *testing.T) {
 			return io.NopCloser(strings.NewReader(content)), nil
 		case sidecarPath:
 			return io.NopCloser(strings.NewReader(fullOutput)), nil
-		case strings.TrimSuffix(path, ".jsonl") + ".meta.json":
-			return nil, missingS3ObjectError()
 		default:
 			return nil, errors.New("unexpected s3 fetch: " + got)
 		}
@@ -165,8 +162,6 @@ func TestProcessS3IcodemateFetchesPersistedToolResultSidecar(t *testing.T) {
 			return io.NopCloser(strings.NewReader(content)), nil
 		case sidecarPath:
 			return io.NopCloser(strings.NewReader(fullOutput)), nil
-		case strings.TrimSuffix(path, ".jsonl") + ".meta.json":
-			return nil, missingS3ObjectError()
 		default:
 			return nil, errors.New("unexpected s3 fetch: " + got)
 		}
@@ -600,8 +595,6 @@ func TestProcessS3ClaudeFetchesSidecarFromCustomProjectsRoot(t *testing.T) {
 			return io.NopCloser(strings.NewReader(content)), nil
 		case sidecarPath:
 			return io.NopCloser(strings.NewReader(fullOutput)), nil
-		case strings.TrimSuffix(path, ".jsonl") + ".meta.json":
-			return nil, missingS3ObjectError()
 		default:
 			return nil, errors.New("unexpected s3 fetch: " + got)
 		}
@@ -661,8 +654,6 @@ func TestProcessS3ClaudeFetchesCustomRootSidecarWithSubagentsInS3Prefix(
 			return io.NopCloser(strings.NewReader(content)), nil
 		case sidecarPath:
 			return io.NopCloser(strings.NewReader(fullOutput)), nil
-		case strings.TrimSuffix(path, ".jsonl") + ".meta.json":
-			return nil, missingS3ObjectError()
 		default:
 			return nil, errors.New("unexpected s3 fetch: " + got)
 		}
@@ -946,41 +937,6 @@ func TestS3ClaudeToolResultRelParsesWindowsPaths(t *testing.T) {
 func TestHydrateS3ClaudeSubagentMeta(t *testing.T) {
 	oldFetch := fetchS3Object
 	t.Cleanup(func() { fetchS3Object = oldFetch })
-
-	t.Run("downloads sibling meta.json for subagent transcript", func(t *testing.T) {
-		dir := t.TempDir()
-		sessionPath := filepath.Join(dir, "proj", "parent-1", "subagents", "agent-a1.jsonl")
-		require.NoError(t, os.MkdirAll(filepath.Dir(sessionPath), 0o755))
-		require.NoError(t, os.WriteFile(sessionPath, []byte("{}\n"), 0o600))
-		sessionURI := "s3://bucket/box/raw/claude/proj/parent-1/subagents/agent-a1.jsonl"
-		wantMetaURI := "s3://bucket/box/raw/claude/proj/parent-1/subagents/agent-a1.meta.json"
-		wantPayload := `{"description":"Audit auth handler: token checks"}`
-
-		var requested []string
-		fetchS3Object = func(uri string) (io.ReadCloser, error) {
-			requested = append(requested, uri)
-			require.Equal(t, wantMetaURI, uri)
-			return io.NopCloser(strings.NewReader(wantPayload)), nil
-		}
-
-		require.NoError(t, hydrateS3ClaudeSubagentMeta(sessionPath, sessionURI))
-		assert.Equal(t, []string{wantMetaURI}, requested)
-		got, err := os.ReadFile(strings.TrimSuffix(sessionPath, ".jsonl") + ".meta.json")
-		require.NoError(t, err)
-		assert.Equal(t, wantPayload, string(got))
-	})
-
-	t.Run("ignores missing meta.json", func(t *testing.T) {
-		dir := t.TempDir()
-		sessionPath := filepath.Join(dir, "proj", "parent-1", "subagents", "agent-a2.jsonl")
-		sessionURI := "s3://bucket/box/raw/claude/proj/parent-1/subagents/agent-a2.jsonl"
-		fetchS3Object = func(string) (io.ReadCloser, error) {
-			return nil, &types.NoSuchKey{}
-		}
-		require.NoError(t, hydrateS3ClaudeSubagentMeta(sessionPath, sessionURI))
-		_, err := os.Stat(strings.TrimSuffix(sessionPath, ".jsonl") + ".meta.json")
-		assert.True(t, os.IsNotExist(err))
-	})
 
 	t.Run("skips non-subagent transcript without fetching", func(t *testing.T) {
 		fetchS3Object = func(uri string) (io.ReadCloser, error) {

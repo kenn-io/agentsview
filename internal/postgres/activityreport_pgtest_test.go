@@ -882,19 +882,23 @@ func TestPGGetActivityReportSubagentFallsBackToParentTitle(t *testing.T) {
 	_, err := store.DB().ExecContext(ctx, `
 		INSERT INTO sessions (
 			id, machine, project, agent, session_name, first_message,
-			relationship_type, parent_session_id,
+			relationship_type, parent_session_id, deleted_at,
 			started_at, ended_at, message_count, user_message_count
 		) VALUES
 			('parent-named', 'test-machine', 'parent-proj', 'claude', 'auth-refactor', 'parent prompt',
-			 '', NULL, '2026-06-14T09:00:00Z'::timestamptz, '2026-06-14T10:00:00Z'::timestamptz, 2, 1),
+			 '', NULL, NULL, '2026-06-14T09:00:00Z'::timestamptz, '2026-06-14T10:00:00Z'::timestamptz, 2, 1),
+			('mid-deleted', 'test-machine', 'mid-proj', 'claude', 'deleted-mid-title', 'mid prompt',
+			 'subagent', 'parent-named', '2026-06-15T12:00:00Z'::timestamptz, '2026-06-15T09:00:00Z'::timestamptz, '2026-06-15T10:00:00Z'::timestamptz, 2, 1),
 			('child-unnamed', 'test-machine', 'child-proj', 'claude', NULL, 'private child prompt',
-			 'subagent', 'parent-named', '2026-06-16T10:00:00Z'::timestamptz, '2026-06-16T10:05:00Z'::timestamptz, 2, 1),
+			 'subagent', 'parent-named', NULL, '2026-06-16T10:00:00Z'::timestamptz, '2026-06-16T10:05:00Z'::timestamptz, 2, 1),
+			('child-through-deleted', 'test-machine', 'child-proj', 'claude', NULL, 'private leaf prompt',
+			 'subagent', 'mid-deleted', NULL, '2026-06-16T10:06:00Z'::timestamptz, '2026-06-16T10:09:00Z'::timestamptz, 2, 1),
 			('child-named', 'test-machine', 'child-proj', 'claude', 'Audit auth handler: token checks', 'private child prompt',
-			 'subagent', 'parent-named', '2026-06-16T10:10:00Z'::timestamptz, '2026-06-16T10:15:00Z'::timestamptz, 2, 1),
+			 'subagent', 'parent-named', NULL, '2026-06-16T10:10:00Z'::timestamptz, '2026-06-16T10:15:00Z'::timestamptz, 2, 1),
 			('parent-unnamed', 'test-machine', 'other-proj', 'claude', NULL, 'private parent prompt',
-			 '', NULL, '2026-06-14T09:00:00Z'::timestamptz, '2026-06-14T10:00:00Z'::timestamptz, 2, 1),
+			 '', NULL, NULL, '2026-06-14T09:00:00Z'::timestamptz, '2026-06-14T10:00:00Z'::timestamptz, 2, 1),
 			('child-orphan-title', 'test-machine', 'child-proj', 'claude', NULL, 'private child prompt',
-			 'subagent', 'parent-unnamed', '2026-06-16T10:20:00Z'::timestamptz, '2026-06-16T10:25:00Z'::timestamptz, 2, 1)`)
+			 'subagent', 'parent-unnamed', NULL, '2026-06-16T10:20:00Z'::timestamptz, '2026-06-16T10:25:00Z'::timestamptz, 2, 1)`)
 	require.NoError(t, err)
 	_, err = store.DB().ExecContext(ctx, `
 		INSERT INTO messages (
@@ -902,6 +906,8 @@ func TestPGGetActivityReportSubagentFallsBackToParentTitle(t *testing.T) {
 		) VALUES
 			('child-unnamed', 1, 'user', 'go', '2026-06-16T10:00:00Z'::timestamptz, 2, ''),
 			('child-unnamed', 2, 'assistant', 'ok', '2026-06-16T10:05:00Z'::timestamptz, 2, 'opus'),
+			('child-through-deleted', 1, 'user', 'go', '2026-06-16T10:06:00Z'::timestamptz, 2, ''),
+			('child-through-deleted', 2, 'assistant', 'ok', '2026-06-16T10:09:00Z'::timestamptz, 2, 'opus'),
 			('child-named', 1, 'user', 'go', '2026-06-16T10:10:00Z'::timestamptz, 2, ''),
 			('child-named', 2, 'assistant', 'ok', '2026-06-16T10:15:00Z'::timestamptz, 2, 'opus'),
 			('child-orphan-title', 1, 'user', 'go', '2026-06-16T10:20:00Z'::timestamptz, 2, ''),
@@ -917,6 +923,7 @@ func TestPGGetActivityReportSubagentFallsBackToParentTitle(t *testing.T) {
 		titles[row.SessionID] = row.Title
 	}
 	assert.Equal(t, "auth-refactor", titles["child-unnamed"])
+	assert.Equal(t, "auth-refactor", titles["child-through-deleted"])
 	assert.Equal(t, "Audit auth handler: token checks", titles["child-named"])
 	assert.Equal(t, "child-proj", titles["child-orphan-title"])
 }

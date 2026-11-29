@@ -91,7 +91,7 @@ func (s *Store) activityReportLaunchers(ctx context.Context, filter db.Analytics
 			}
 		}
 		ctx = chdriver.Context(ctx, chdriver.WithExternalTable(table))
-		rows, err := s.queryContext(ctx, `SELECT s.id, COALESCE(NULLIF(s.display_name, ''), NULLIF(s.session_name, ''), ''), s.is_automated, s.relationship_type = 'subagent', ifNull(s.is_launched, false), if(s.relationship_type = 'subagent', ifNull(s.parent_session_id, ''), ''), (`+where+`), s.push_version FROM sessions s WHERE s.id IN (SELECT id FROM activity_launcher_ids) AND s.deleted_at IS NULL`, args...)
+		rows, err := s.queryContext(ctx, `SELECT s.id, COALESCE(NULLIF(s.display_name, ''), NULLIF(s.session_name, ''), ''), s.deleted_at IS NOT NULL, s.is_automated, s.relationship_type = 'subagent', ifNull(s.is_launched, false), if(s.relationship_type = 'subagent', ifNull(s.parent_session_id, ''), ''), (s.deleted_at IS NULL AND (`+where+`)), s.push_version FROM sessions s WHERE s.id IN (SELECT id FROM activity_launcher_ids)`, args...)
 		if err != nil {
 			return nil, err
 		}
@@ -100,7 +100,7 @@ func (s *Store) activityReportLaunchers(ctx context.Context, filter db.Analytics
 		for rows.Next() {
 			var row activity.Launcher
 			var version uint64
-			if err := rows.Scan(&row.ID, &row.ExplicitTitle, &row.IsAutomated, &row.IsSubagent, &row.IsLaunched, &row.ParentSessionID, &row.MatchesFilter, &version); err != nil {
+			if err := rows.Scan(&row.ID, &row.ExplicitTitle, &row.IsDeleted, &row.IsAutomated, &row.IsSubagent, &row.IsLaunched, &row.ParentSessionID, &row.MatchesFilter, &version); err != nil {
 				return nil, err
 			}
 			versions[row.ID] = version

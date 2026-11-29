@@ -1355,6 +1355,20 @@ func TestClaudeSubagentMetaTitle(t *testing.T) {
 			wantTitle: "Audit auth handler: token checks",
 		},
 		{
+			name:      "multiline and control characters in meta.json description normalize to one line",
+			relPath:   filepath.Join("proj", "parent-1", "subagents", "agent-norm.jsonl"),
+			jsonl:     claudeProviderFixture("work"),
+			metaJSON:  `{"description":"  Audit\n\tauth\u0000  handler\r\nchecks  "}`,
+			wantTitle: "Audit auth handler checks",
+		},
+		{
+			name:      "long meta.json description truncates at rune limit",
+			relPath:   filepath.Join("proj", "parent-1", "subagents", "agent-long.jsonl"),
+			jsonl:     claudeProviderFixture("work"),
+			metaJSON:  `{"description":"` + strings.Repeat("a", 240) + `"}`,
+			wantTitle: strings.Repeat("a", 200) + "...",
+		},
+		{
 			name:      "nested workflow subagent reads sibling meta.json",
 			relPath:   filepath.Join("proj", "parent-1", "subagents", "workflows", "wf-1", "agent-w1.jsonl"),
 			jsonl:     claudeProviderFixture("workflow step"),
@@ -1494,6 +1508,99 @@ func TestClaudeSubagentMetaChangedPathCaptureAndStatHash(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, IncrementalNeedsFullParse, status)
 	assert.True(t, incOutcome.ForceReplace)
+
+	// When the engine already verified the sidecar stat digest is unchanged
+	// (e.g. after /rename cleared the title), ParseIncremental stays on the
+	// incremental path.
+	incOutcome, status, err = provider.ParseIncremental(t.Context(), IncrementalRequest{
+		Source:                       changed[0],
+		Fingerprint:                  SourceFingerprint{Key: subPath, Size: int64(len(claudeProviderFixture("subagent")))},
+		SessionID:                    "agent-a1",
+		Offset:                       int64(len(claudeProviderFixture("subagent"))),
+		StoredSessionName:            &emptyName,
+		SubagentMetaTrackedUnchanged: true,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, IncrementalNoNewData, status)
+	assert.False(t, incOutcome.ForceReplace)
+}
+
+func TestClaudeSubagentContinuationKeepsTranscriptAITitleOverLaterMeta(t *testing.T) {
+	root := t.TempDir()
+	firstPath := filepath.Join(root, "-Users-dev-proj", "parent-1", "subagents", "agent-c1.jsonl")
+	secondPath := filepath.Join(root, "-Users-dev-proj", "parent-2", "subagents", "agent-c1.jsonl")
+
+	firstBody := testjsonl.JoinJSONL(
+		testjsonl.ClaudeUserJSON("first step", "2026-06-16T10:00:00Z"),
+		testjsonl.ClaudeAssistantJSON("done 1", "2026-06-16T10:00:05Z"),
+		`{"type":"ai-title","aiTitle":"Transcript AI title"}`,
+	)
+	secondBody := testjsonl.JoinJSONL(
+		testjsonl.ClaudeUserJSON("second step", "2026-06-16T10:05:00Z"),
+		testjsonl.ClaudeAssistantJSON("done 2", "2026-06-16T10:05:05Z"),
+	)
+	writeSourceFile(t, firstPath, firstBody)
+	writeSourceFile(t, secondPath, secondBody)
+	writeSourceFile(t, strings.TrimSuffix(secondPath, ".jsonl")+".meta.json", `{"description":"Later continuation meta"}`)
+
+	provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
+	require.True(t, ok)
+	sources, err := provider.Discover(t.Context())
+	require.NoError(t, err)
+	require.NotEmpty(t, sources)
+
+	outcome, err := provider.Parse(t.Context(), ParseRequest{Source: sources[0], Machine: "devbox"})
+	require.NoError(t, err)
+	require.Len(t, outcome.Results, 1)
+	assert.Equal(t, "Transcript AI title", outcome.Results[0].Result.Session.SessionName)
+}
+
+func TestClaudeSubagentIncrementalAITitleSupersedesMetaTitle(t *testing.T) {
+	root := t.TempDir()
+	subPath := filepath.Join(root, "-Users-dev-proj", "parent-1", "subagents", "agent-ai1.jsonl")
+	metaPath := strings.TrimSuffix(subPath, ".jsonl") + ".meta.json"
+	initial := claudeProviderFixture("initial prompt")
+	writeSourceFile(t, subPath, initial)
+	writeSourceFile(t, metaPath, `{"description":"Sidecar title"}`)
+
+	provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
+	require.True(t, ok)
+	sources, err := provider.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+
+	// Append an ai-title record after initial ingestion.
+	appended := initial + "\n" + `{"type":"ai-title","aiTitle":"Generated AI title"}` + "\n"
+	writeSourceFile(t, subPath, appended)
+
+	storedMeta := "Sidecar title"
+	outcome, status, err := provider.ParseIncremental(t.Context(), IncrementalRequest{
+		Source:                       sources[0],
+		Fingerprint:                  SourceFingerprint{Key: subPath, Size: int64(len(appended))},
+		SessionID:                    "agent-ai1",
+		Offset:                       int64(len(initial)),
+		StartOrdinal:                 2,
+		StoredSessionName:            &storedMeta,
+		SubagentMetaTrackedUnchanged: true,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, IncrementalNeedsFullParse, status)
+	assert.True(t, outcome.ForceReplace)
+
+	// Once the generated title is stored, repeating the same ai-title stays incremental.
+	storedAI := "Generated AI title"
+	outcome, status, err = provider.ParseIncremental(t.Context(), IncrementalRequest{
+		Source:                       sources[0],
+		Fingerprint:                  SourceFingerprint{Key: subPath, Size: int64(len(appended))},
+		SessionID:                    "agent-ai1",
+		Offset:                       int64(len(initial)),
+		StartOrdinal:                 2,
+		StoredSessionName:            &storedAI,
+		SubagentMetaTrackedUnchanged: true,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, IncrementalApplied, status)
+	assert.False(t, outcome.ForceReplace)
 }
 
 func claudeProviderFixture(firstMessage string) string {

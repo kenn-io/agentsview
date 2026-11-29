@@ -405,7 +405,8 @@ func (p *claudeProvider) ParseIncremental(
 		return IncrementalOutcome{ForceReplace: true},
 			IncrementalNeedsFullParse, nil
 	}
-	if req.StoredSessionName != nil && *req.StoredSessionName == "" &&
+	if !req.SubagentMetaTrackedUnchanged &&
+		req.StoredSessionName != nil && *req.StoredSessionName == "" &&
 		ReadClaudeSubagentMetaDescription(path) != "" {
 		return IncrementalOutcome{ForceReplace: true},
 			IncrementalNeedsFullParse, nil
@@ -443,6 +444,7 @@ func (p *claudeProvider) ParseIncremental(
 			storedTailClaudeMessageID: req.StoredLastClaudeMessageID,
 			storedTailTimestamp:       req.StoredTailTimestamp,
 			storedSessionName:         req.StoredSessionName,
+			subagentMetaTitle:         true,
 			storedPRLinks:             req.StoredPRLinks,
 		},
 	)

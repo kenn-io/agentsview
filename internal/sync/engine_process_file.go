@@ -795,12 +795,12 @@ func (e *Engine) processProviderFile(
 			if e.pathRewriter != nil {
 				targetKey = e.pathRewriter(physicalPath)
 			}
-			preParseStatHash = &pendingProviderStatHash{
-				agent:        file.Agent,
-				physicalPath: physicalPath,
-				targetKey:    targetKey,
-				digest:       hasher.ComputeMultiFileStatHash(physicalPath),
-			}
+			preParseStatHash = e.newPendingProviderStatHash(
+				file.Agent,
+				physicalPath,
+				targetKey,
+				hasher.ComputeMultiFileStatHash(physicalPath),
+			)
 		}
 	}
 
