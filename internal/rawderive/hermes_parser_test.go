@@ -13,6 +13,7 @@ import (
 func TestProviderParserHermesCronKeepsClientPlatformGrouping(t *testing.T) {
 	for _, tc := range []struct{ name, key, group string }{
 		{"unix", "/fixture/hermes/state.db", "job-a:02383368"},
+		{"unix literal backslash", `/fixture/a\b/hermes/state.db`, "job-a:80071ef7"},
 		{"windows drive", `C:\Users\fixture\hermes\state.db`, "job-a:476c55f1"},
 		{"windows share", `\\server\share\hermes\state.db`, "job-a:f29e3e98"},
 	} {
