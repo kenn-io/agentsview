@@ -3641,7 +3641,12 @@ schemas keep their existing ordering behavior.
   identity, including that fallback, outranks structural recovery in hosted
   replay, which probes the sibling by the original reference's file name.
   A parent present only under the reference's own spelling resolves by that
-  exact link. Raw plans preserve physical
+  exact link. For Pi and OMO, only the structural parent's own file may claim
+  the structural parent's name: a reference that spells that name through a
+  symlink and `..` but resolves to another file is omitted together with the
+  structural dependency, so hosted replay keeps filename identity and the
+  fork relationship instead of inventing or misbinding the delegation. Raw
+  plans preserve physical
   JSONL bytes, including malformed files, and include existing parent
   transcripts whose headers the parser consults.
   Dependencies must remain within the primary configured root. Hosted
@@ -3670,6 +3675,7 @@ schemas keep their existing ordering behavior.
   `TestProviderParserHostedPiSymlinkRootResolution`,
   `TestProviderParserHostedPiCaseOnlyRootSpellingResolution`,
   `TestProviderParserHostedPiFamilyReadableSiblingLineage`,
+  `TestProviderParserHostedPiStructuralNameCollisionOmitsConflict`,
   and `TestPiRawSyncCaptureUploadDeriveLifecycle`.
 - **Dialogue projection:** Reverified 2026-10-17 against Pi block-order and
   ingest fixtures. Text blocks retain quoted markers, thinking blocks populate

@@ -304,6 +304,7 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 	}
 	var capturedFiles []capturedFile
 	var readErr error
+	structuralConflict := false
 	// Every file read here is captured before its header is scanned, so custody
 	// never depends on the scan. The primary keeps the shared parser's tolerance
 	// of oversized records. A parent lookup scans like local and hosted
@@ -369,6 +370,27 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 			return "", false
 		}
 		logical := filepath.ToSlash(rel)
+		// Hosted replay derives a delegated run from an entry at the structural
+		// parent's name, so only the structural parent's own file may claim it.
+		// Lineage reads an explicit reference first. When that reference names
+		// the structural parent lexically but resolves to another file (through
+		// a symlink and ".."), capturing it would invent or misbind the
+		// relationship, and capturing the real parent beside it would let replay
+		// rebind the reference to it. Omit both; hosted falls back to filename
+		// identity. A read spelled exactly as the structural path is that file
+		// already; a cleaned comparison would collapse "link/.." and miss the
+		// collision.
+		if structuralParentLogical != "" && logical == structuralParentLogical && p.Def.Type != AgentOMP {
+			if structuralConflict {
+				return "", false
+			}
+			if path != structuralParentPath {
+				if parentInfo, err := os.Stat(structuralParentPath); err != nil || !os.SameFile(info, parentInfo) {
+					structuralConflict = true
+					return "", false
+				}
+			}
+		}
 		key := strings.ReplaceAll(source.Key, `\`, "/")
 		if len(plan.Entries) > 0 && len(logical) > len(plan.Entries[0].Path) && strings.HasSuffix(key, "/"+logical) {
 			return "", false

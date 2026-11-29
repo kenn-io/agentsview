@@ -789,3 +789,115 @@ func TestProviderParserHostedSymlinkDotDotParentMatchesLocal(t *testing.T) {
 		}
 	}
 }
+
+// A "link/.." parent reference can lexically name the structural parent of a
+// delegated Pi/OMO run while the filesystem resolves it to another file.
+// Replay derives the delegated relationship from an entry at the structural
+// name, so capture must not claim that name for any other file. When it would,
+// the reference and the conflicting structural dependency are both omitted and
+// hosted falls back to filename identity instead of inventing or misbinding the
+// relationship. A same-file spelling and a nonstructural reference still match
+// local exactly.
+func TestProviderParserHostedPiStructuralNameCollisionOmitsConflict(t *testing.T) {
+	// Win32 path APIs may clean ".." before traversing a link, so the physical
+	// resolution this test pins is POSIX behavior.
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows may clean .. lexically before following a symlink")
+	}
+	const (
+		run        = "proj/parent/runA/run-0/session.jsonl"
+		structural = "proj/parent.jsonl"
+		other      = "proj/other.jsonl"
+	)
+	for _, agent := range []parser.AgentType{parser.AgentPi, parser.AgentOMO} {
+		for _, tc := range []struct {
+			name string
+			// reference is the file name spelled after "link/.."; the link
+			// resolves it to proj/sub/<reference>, holding the "explicit" session.
+			reference string
+			// structuralBody is the structural parent's file ("" when missing).
+			structuralBody string
+			// sameFile makes proj/sub/<reference> a symlink to the structural file
+			// instead of a distinct file.
+			sameFile    bool
+			wantEntries []string
+			wantParent  string
+			wantRel     parser.RelationshipType
+		}{
+			{
+				name: "missing structural parent", reference: "parent.jsonl",
+				wantEntries: []string{run},
+				wantParent:  "parent", wantRel: parser.RelFork,
+			},
+			{
+				name: "structural parent without a session header", reference: "parent.jsonl",
+				structuralBody: "not a session\n",
+				wantEntries:    []string{run},
+				wantParent:     "parent", wantRel: parser.RelFork,
+			},
+			{
+				// Neither file may take the other's identity or name.
+				name: "distinct readable structural parent", reference: "parent.jsonl",
+				structuralBody: `{"type":"session","id":"structural"}` + "\n",
+				wantEntries:    []string{run},
+				wantParent:     "parent", wantRel: parser.RelFork,
+			},
+			{
+				name: "same file as the structural parent", reference: "parent.jsonl",
+				structuralBody: `{"type":"session","id":"same"}` + "\n", sameFile: true,
+				wantEntries: []string{structural, run},
+				wantParent:  "same", wantRel: parser.RelSubagent,
+			},
+			{
+				name: "nonstructural reference", reference: "other.jsonl",
+				structuralBody: `{"type":"session","id":"structural"}` + "\n",
+				wantEntries:    []string{other, structural, run},
+				wantParent:     "explicit", wantRel: parser.RelSubagent,
+			},
+		} {
+			t.Run(string(agent)+"/"+tc.name, func(t *testing.T) {
+				root, err := filepath.EvalSymlinks(t.TempDir())
+				require.NoError(t, err)
+				dir := filepath.Join(root, "proj")
+				require.NoError(t, os.MkdirAll(filepath.Join(dir, "sub", "deeper"), 0o700))
+				if err := os.Symlink(filepath.Join(dir, "sub", "deeper"), filepath.Join(dir, "link")); err != nil {
+					t.Skipf("symlink not supported: %v", err)
+				}
+				structuralPath := filepath.Join(root, filepath.FromSlash(structural))
+				physical := filepath.Join(dir, "sub", tc.reference)
+				if tc.structuralBody != "" {
+					writePiDeriveFixture(t, structuralPath, tc.structuralBody)
+				}
+				if tc.sameFile {
+					require.NoError(t, os.Symlink(structuralPath, physical))
+				} else {
+					writePiDeriveFixture(t, physical, `{"type":"session","id":"explicit"}`+"\n")
+				}
+				// The reference is built by hand because filepath.Join would clean it.
+				reference := dir + "/link/../" + tc.reference
+				child := filepath.Join(root, filepath.FromSlash(run))
+				writePiDeriveFixture(t, child,
+					`{"type":"session","id":"child","parentSession":`+strconv.Quote(reference)+"}\n")
+				provider, ok := parser.NewProvider(agent, parser.ProviderConfig{Roots: []string{root}, Machine: "collector"})
+				require.True(t, ok)
+				sources, err := provider.SourcesForChangedPath(t.Context(), parser.ChangedPathRequest{Path: child})
+				require.NoError(t, err)
+				require.Len(t, sources, 1)
+
+				manifest, objects := manifestFromCapturePlan(t, agent, provider, sources[0])
+				var captured []string
+				for _, entry := range manifest.Manifest.Entries {
+					captured = append(captured, entry.Path)
+				}
+				assert.ElementsMatch(t, tc.wantEntries, captured)
+				require.NoError(t, os.RemoveAll(root))
+				hosted := derivePiManifest(t, manifest, objects)
+				require.Len(t, hosted.Outcome.Results, 1)
+				got := hosted.Outcome.Results[0].Result.Session
+				prefix := provider.Definition().IDPrefix
+				assert.Equal(t, prefix+tc.wantParent, got.ParentSessionID)
+				assert.Equal(t, tc.wantRel, got.RelationshipType)
+			})
+		}
+	}
+}
