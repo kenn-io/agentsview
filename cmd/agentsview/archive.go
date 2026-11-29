@@ -277,6 +277,9 @@ func withRawArchive(cmd *cobra.Command, run func(*rawarchive.Archive) error) (re
 
 func archiveModeAfterRecovery(ctx context.Context, cfg config.Config) (bool, error) {
 	if cfg.HostedRawMode() {
+		if err := requireNoPendingCompaction(cfg.DBPath); err != nil {
+			return false, err
+		}
 		return db.ArchiveOnlyAt(ctx, cfg.DBPath)
 	}
 	pending, err := db.CompactRecoveryPending(cfg.DBPath)

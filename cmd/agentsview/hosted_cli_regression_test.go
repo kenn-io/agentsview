@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -194,7 +195,7 @@ func TestHostedSessionSyncDoesNotStartDaemon(t *testing.T) {
 	starts := 0
 	stubStartBackgroundServeForTransport(t, func(context.Context, *config.Config, time.Duration, bool) (*DaemonRuntime, error) {
 		starts++
-		return nil, fmt.Errorf("unexpected daemon start")
+		return nil, errors.New("unexpected daemon start")
 	})
 	var stdout, stderr bytes.Buffer
 	err := executeCLIWithLegacyFlagCompat([]string{"session", "sync", "fixture"}, &stdout, &stderr)

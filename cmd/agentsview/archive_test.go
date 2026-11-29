@@ -510,7 +510,7 @@ func TestArchiveCopyHostedCompactionRecovery(t *testing.T) {
 			var manifestPath, backupPath string
 			var manifest, backup []byte
 			if tc.pending {
-				cfg, manifestPath, manifest, backupPath, backup = interruptedCompactionFixture(t, dir)
+				cfg, manifestPath, manifest, backupPath, backup = interruptedCompactionFixture(t, config.Config{DataDir: dir, DBPath: filepath.Join(dir, "sessions.db")}, false, "missing")
 			} else {
 				cfg = config.Config{DBPath: filepath.Join(dir, "sessions.db")}
 				database, err := db.OpenIsolated(t.Context(), cfg.DBPath)

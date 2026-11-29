@@ -66,11 +66,14 @@ func TestHostedArchiveReadOnlyAndMissing(t *testing.T) {
 	}
 }
 
-func interruptedCompactionFixture(t *testing.T, dir string) (config.Config, string, []byte, string, []byte) {
+func interruptedCompactionFixture(t *testing.T, cfg config.Config, archiveOnly bool, primary string) (config.Config, string, []byte, string, []byte) {
 	t.Helper()
-	cfg := config.Config{DataDir: dir, DBPath: filepath.Join(dir, "sessions.db"), RawSync: config.RawSyncConfig{Hosted: true}}
+	dir := cfg.DataDir
 	database, err := db.OpenIsolated(t.Context(), cfg.DBPath)
 	require.NoError(t, err)
+	if archiveOnly {
+		require.NoError(t, database.EnableArchiveOnly(t.Context()))
+	}
 	require.NoError(t, database.Close())
 	inspection, err := sql.Open("sqlite3", cfg.DBPath)
 	require.NoError(t, err)
@@ -100,6 +103,9 @@ func interruptedCompactionFixture(t *testing.T, dir string) (config.Config, stri
 	require.NoError(t, os.MkdirAll(opDir, 0o700))
 	backupPath := filepath.Join(opDir, "sessions.original.db")
 	require.NoError(t, os.Rename(cfg.DBPath, backupPath))
+	if primary == "unreadable" {
+		require.NoError(t, os.WriteFile(cfg.DBPath, []byte("interrupted install"), 0o600))
+	}
 	digest := sha256.Sum256(backup)
 	manifest, err := json.Marshal(map[string]any{
 		"version": 1, "phase": "prepared", "database_path": cfg.DBPath,
@@ -116,11 +122,13 @@ func interruptedCompactionFixture(t *testing.T, dir string) (config.Config, stri
 }
 
 func TestHostedRefusesPendingCompaction(t *testing.T) {
-	cfg, manifestPath, manifest, backupPath, backup := interruptedCompactionFixture(t, t.TempDir())
+	dir := t.TempDir()
+	cfg := config.Config{DataDir: dir, DBPath: filepath.Join(dir, "sessions.db"), RawSync: config.RawSyncConfig{Hosted: true}}
+	cfg, manifestPath, manifest, backupPath, backup := interruptedCompactionFixture(t, cfg, false, "missing")
 	_, err := openReadOnlyDB(t.Context(), cfg)
 	require.ErrorContains(t, err, "interrupted archive compaction requires recovery")
 	_, err = archiveModeAfterRecovery(t.Context(), cfg)
-	require.NoError(t, err)
+	require.ErrorContains(t, err, "interrupted archive compaction requires recovery")
 	afterManifest, err := os.ReadFile(manifestPath)
 	require.NoError(t, err)
 	assert.Equal(t, manifest, afterManifest)
@@ -128,6 +136,25 @@ func TestHostedRefusesPendingCompaction(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, backup, afterBackup)
 	require.NoFileExists(t, cfg.DBPath)
+}
+
+func TestHostedRawCaptureRefusesPendingArchiveOnlyCompaction(t *testing.T) {
+	for _, command := range []string{"watch", "backfill"} {
+		t.Run(command, func(t *testing.T) {
+			cfg := testConfigWithClaudeFixture(t)
+			_, manifestPath, manifest, backupPath, backup := interruptedCompactionFixture(t, cfg, true, "missing")
+			t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "true")
+			err := runRawSyncWithoutHostWork(t, cfg, command)
+			require.ErrorContains(t, err, "interrupted archive compaction requires recovery")
+			afterManifest, err := os.ReadFile(manifestPath)
+			require.NoError(t, err)
+			assert.Equal(t, manifest, afterManifest)
+			afterBackup, err := os.ReadFile(backupPath)
+			require.NoError(t, err)
+			assert.Equal(t, backup, afterBackup)
+			require.NoFileExists(t, cfg.DBPath)
+		})
+	}
 }
 
 func TestDaemonArchiveQueryRetainsNoSyncPolicy(t *testing.T) {
