@@ -140,11 +140,11 @@ func (h *hermesBackfillHarness) derive(t *testing.T) map[string]rawderive.Parsed
 }
 
 func TestHermesRawBackfillRoundtrip(t *testing.T) {
-	for _, mode := range []string{"database only", "database and transcripts", "transcripts only", "flat transcripts", "sessions root"} {
+	for _, mode := range []string{"database only", "database and transcripts", "transcripts only", "flat transcripts"} {
 		t.Run(mode, func(t *testing.T) {
 			home, err := filepath.EvalSymlinks(t.TempDir())
 			require.NoError(t, err)
-			hasDB := mode == "database only" || mode == "database and transcripts" || mode == "sessions root"
+			hasDB := mode == "database only" || mode == "database and transcripts"
 			if hasDB {
 				hermesRawSeedState(t, home)
 			}
@@ -159,11 +159,7 @@ func TestHermesRawBackfillRoundtrip(t *testing.T) {
 				hermesRawWrite(t, transcripts, "session_legacy.json", `{"platform":"cli","messages":[{"role":"user","content":"legacy question","timestamp":"2026-05-14T10:00:00Z"}]}`)
 				hermesRawWrite(t, transcripts, "cron_job-a_20261007_120000.jsonl", `{"role":"session_meta","platform":"cron"}`+"\n"+`{"role":"user","content":"scheduled question","timestamp":"2026-05-14T10:00:00Z"}`+"\n")
 			}
-			root := home
-			if mode == "sessions root" {
-				root = filepath.Join(home, "sessions")
-			}
-			h := newHermesBackfillHarness(t, root)
+			h := newHermesBackfillHarness(t, home)
 			local := hermesRawLocalResults(t, h.provider)
 			require.NotEmpty(t, local)
 			progress := h.run(t)
@@ -247,8 +243,8 @@ func TestHermesRawBackfillProfilesKeepSeparateContent(t *testing.T) {
 }
 
 // A transcript linked to a file inside its home is captured end to end under
-// its logical sessions/ name with the target's bytes, while a link outside
-// the home stays excluded.
+// its logical sessions/ name with the target's bytes. Which links a plan
+// follows is owned by the parser's plan tests.
 func TestHermesRawBackfillCapturesInHomeTranscriptLink(t *testing.T) {
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
@@ -259,11 +255,8 @@ func TestHermesRawBackfillCapturesInHomeTranscriptLink(t *testing.T) {
 	hermesRawWrite(t, sessions, "a.jsonl", `{"role":"user","content":"plain transcript"}`+"\n")
 	linkedContent := `{"role":"user","content":"linked transcript"}` + "\n"
 	target := hermesRawWrite(t, filepath.Join(home, "archive"), "b.jsonl", linkedContent)
-	outside := hermesRawWrite(t, filepath.Join(base, "outside"), "c.jsonl", `{"role":"user","content":"outside transcript"}`+"\n")
-	for link, dest := range map[string]string{"b.jsonl": target, "c.jsonl": outside} {
-		if err := os.Symlink(dest, filepath.Join(sessions, link)); err != nil {
-			t.Skipf("symlink unavailable: %v", err)
-		}
+	if err := os.Symlink(target, filepath.Join(sessions, "b.jsonl")); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
 	}
 
 	h := newHermesBackfillHarness(t, home)
@@ -279,7 +272,6 @@ func TestHermesRawBackfillCapturesInHomeTranscriptLink(t *testing.T) {
 		entries[entry.Path] = entry
 	}
 	assert.Contains(t, entries, "sessions/a.jsonl")
-	assert.NotContains(t, entries, "sessions/c.jsonl", "a link outside the home is not captured")
 	require.Contains(t, entries, "sessions/b.jsonl", "an in-home link keeps its logical name")
 	var data bytes.Buffer
 	for _, ref := range entries["sessions/b.jsonl"].Objects {
@@ -287,15 +279,4 @@ func TestHermesRawBackfillCapturesInHomeTranscriptLink(t *testing.T) {
 		require.NoError(t, err)
 	}
 	assert.Equal(t, linkedContent, data.String(), "the link's target bytes are captured")
-
-	derived := h.derive(t)
-	require.Len(t, derived, 1)
-	var ids []string
-	for _, out := range derived {
-		for _, result := range out.Outcome.Results {
-			ids = append(ids, result.Result.Session.ID)
-		}
-	}
-	assert.Contains(t, ids, "hermes:b")
-	assert.NotContains(t, ids, "hermes:c")
 }

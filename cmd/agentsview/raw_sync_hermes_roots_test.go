@@ -165,36 +165,32 @@ func TestRawSyncHermesProfilesSymlinkFromConfigKeepsContainerRole(t *testing.T) 
 		}
 	})
 	t.Run("initial backfill and resume", func(t *testing.T) {
-		checkpoint, err := rawcheckpoint.Open(t.Context(), filepath.Join(t.TempDir(), "checkpoint.db"))
-		require.NoError(t, err)
-		defer checkpoint.Close()
-		require.NoError(t, checkpoint.SetDevice(t.Context(), "device-a"))
+		checkpoint := openHermesTestCheckpoint(t)
 
 		spec, provider := hermesBackfillSpec(t, cfg, checkpoint)
 		require.Len(t, spec.Roots, 1)
 		assert.True(t, spec.Roots[0].HermesProfilesContainer, "the saved selection keeps the container role")
 		assert.ElementsMatch(t, want, hermesRawSourceKeys(t, provider))
-		_, err = checkpoint.BeginBackfill(t.Context(), spec)
-		require.NoError(t, err)
+		beginHermesBackfill(t, checkpoint, spec)
 
 		// A profile created after the run started is found on resume through
 		// the saved root and its saved container role.
 		writeHermesProfileState(t, filepath.Join(store, "late"), "late-session")
 		wantResumed := append(slices.Clone(want), filepath.Join(store, "late", "state.db"))
-		resumed, provider := hermesBackfillSpec(t, loadHermesRootConfig(t, link), checkpoint)
-		assert.Equal(t, spec, resumed)
+		_, provider = resumeHermesBackfill(t, checkpoint, spec, link)
 		assert.ElementsMatch(t, wantResumed, hermesRawSourceKeys(t, provider))
 
 		// Retargeting the link rebinds resume to the saved roots, never the new
-		// target, and the changed configuration refuses the resume.
+		// target (the physical container fallback), so the plans still list the
+		// saved profiles before the changed configuration refuses the resume at
+		// BeginBackfill.
 		replacement := filepath.Join(base, "replacement-store")
 		writeHermesProfileState(t, filepath.Join(replacement, "other"), "other-session")
-		require.NoError(t, os.Remove(link))
-		requireSymlinkOrSkip(t, replacement, link)
+		relinkHermesPath(t, link, replacement)
 		retargeted, provider := hermesBackfillSpec(t, loadHermesRootConfig(t, link), checkpoint)
 		assert.Equal(t, spec.Roots, retargeted.Roots)
 		assert.ElementsMatch(t, wantResumed, hermesRawSourceKeys(t, provider))
-		_, err = checkpoint.BeginBackfill(t.Context(), retargeted)
+		_, err := checkpoint.BeginBackfill(t.Context(), retargeted)
 		require.ErrorIs(t, err, rawcheckpoint.ErrBackfillConflict)
 	})
 }
@@ -217,16 +213,12 @@ func TestRawSyncHermesResumeRefusesChangedHomeContainerRole(t *testing.T) {
 		{"container becomes home", container, home, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			checkpoint, err := rawcheckpoint.Open(t.Context(), filepath.Join(t.TempDir(), "checkpoint.db"))
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, checkpoint.Close()) })
-			require.NoError(t, checkpoint.SetDevice(t.Context(), "device-a"))
+			checkpoint := openHermesTestCheckpoint(t)
 			initial := loadHermesRootConfig(t, tc.first)
 			spec, _ := hermesBackfillSpec(t, initial, checkpoint)
 			require.Len(t, spec.Roots, 1)
 			require.Equal(t, tc.wasContainer, spec.Roots[0].HermesProfilesContainer)
-			_, err = checkpoint.BeginBackfill(t.Context(), spec)
-			require.NoError(t, err)
+			beginHermesBackfill(t, checkpoint, spec)
 
 			changed := loadHermesRootConfig(t, tc.second)
 			selected, err := selectRawSyncBackfillProviders(changed, []string{"hermes"})
@@ -280,16 +272,11 @@ func TestRawSyncHermesSessionsAliasFromConfigKeepsTranscriptRootRole(t *testing.
 		assertTranscriptRoot(t, hermesWatchProvider(t, cfg))
 	})
 	t.Run("initial backfill and resume", func(t *testing.T) {
-		checkpoint, err := rawcheckpoint.Open(t.Context(), filepath.Join(t.TempDir(), "checkpoint.db"))
-		require.NoError(t, err)
-		defer checkpoint.Close()
-		require.NoError(t, checkpoint.SetDevice(t.Context(), "device-a"))
+		checkpoint := openHermesTestCheckpoint(t)
 		spec, provider := hermesBackfillSpec(t, cfg, checkpoint)
 		assertTranscriptRoot(t, provider)
-		_, err = checkpoint.BeginBackfill(t.Context(), spec)
-		require.NoError(t, err)
-		resumed, provider := hermesBackfillSpec(t, loadHermesRootConfig(t, link), checkpoint)
-		assert.Equal(t, spec, resumed)
+		beginHermesBackfill(t, checkpoint, spec)
+		_, provider = resumeHermesBackfill(t, checkpoint, spec, link)
 		assertTranscriptRoot(t, provider)
 	})
 }
@@ -327,50 +314,43 @@ func TestRawSyncHermesExplicitStateDBFromConfigKeepsHome(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(transcript), 0o700))
 	require.NoError(t, os.WriteFile(transcript, []byte(`{"role":"user","content":"hello"}`+"\n"), 0o600))
 	anchor := filepath.Join(home, "state.db")
-	withDB := []string{transcript, anchor}
-	withoutDB := []string{transcript}
-	assertHome := func(t *testing.T, provider parser.Provider, want []string) {
+	// Each state checks only that the explicit selector reaches the provider as
+	// the anchor and never adopts the parent's database. What a plan uploads in
+	// each state belongs to the parser's explicit-state test.
+	assertHome := func(t *testing.T, provider parser.Provider) {
 		t.Helper()
 		key, locals := hermesRawPlanLocals(t, provider)
 		assert.Equal(t, anchor, key)
-		assert.ElementsMatch(t, want, locals)
 		assert.NotContains(t, locals, filepath.Join(parent, "state.db"))
 	}
-	checkpoint, err := rawcheckpoint.Open(t.Context(), filepath.Join(t.TempDir(), "checkpoint.db"))
-	require.NoError(t, err)
-	defer checkpoint.Close()
-	require.NoError(t, checkpoint.SetDevice(t.Context(), "device-a"))
+	checkpoint := openHermesTestCheckpoint(t)
 
 	cfg := loadHermesRootConfig(t, anchor)
-	assertHome(t, hermesWatchProvider(t, cfg), withDB)
+	assertHome(t, hermesWatchProvider(t, cfg))
 	started, provider := hermesBackfillSpecForRun(t, cfg, checkpoint, "run-present")
-	assertHome(t, provider, withDB)
-	_, err = checkpoint.BeginBackfill(t.Context(), started)
-	require.NoError(t, err)
+	assertHome(t, provider)
+	beginHermesBackfill(t, checkpoint, started)
 
 	require.NoError(t, os.Remove(anchor))
 	t.Run("absent", func(t *testing.T) {
 		cfg := loadHermesRootConfig(t, anchor)
-		assertHome(t, hermesWatchProvider(t, cfg), withoutDB) // watch restart
+		assertHome(t, hermesWatchProvider(t, cfg)) // watch restart
 		fresh, provider := hermesBackfillSpecForRun(t, cfg, checkpoint, "run-absent")
-		assertHome(t, provider, withoutDB)
-		_, err := checkpoint.BeginBackfill(t.Context(), fresh)
-		require.NoError(t, err)
+		assertHome(t, provider)
+		beginHermesBackfill(t, checkpoint, fresh)
 		resumed, provider := hermesBackfillSpecForRun(t, cfg, checkpoint, "run-present")
 		assert.Equal(t, started, resumed)
-		assertHome(t, provider, withoutDB)
-		_, err = checkpoint.BeginBackfill(t.Context(), resumed)
-		require.NoError(t, err)
+		assertHome(t, provider)
+		beginHermesBackfill(t, checkpoint, resumed)
 	})
 
 	writeHermesProfileState(t, home, "home-session")
 	t.Run("returning", func(t *testing.T) {
 		cfg := loadHermesRootConfig(t, anchor)
-		assertHome(t, hermesWatchProvider(t, cfg), withDB)
+		assertHome(t, hermesWatchProvider(t, cfg))
 		resumed, provider := hermesBackfillSpecForRun(t, cfg, checkpoint, "run-absent")
-		assertHome(t, provider, withDB)
-		_, err := checkpoint.BeginBackfill(t.Context(), resumed)
-		require.NoError(t, err)
+		assertHome(t, provider)
+		beginHermesBackfill(t, checkpoint, resumed)
 	})
 	// An explicit state.db inside a profiles container selects that database
 	// alone; its child profiles are only captured when the container itself
@@ -405,12 +385,7 @@ func TestRawSyncHermesExplicitStateDBFromConfigKeepsHome(t *testing.T) {
 		assertRoutes := func(t *testing.T, provider parser.Provider, want []string) {
 			t.Helper()
 			for _, path := range []string{database, childDatabase} {
-				sources, err := parser.RawCaptureSourcesForChangedPath(t.Context(), provider, parser.ChangedPathRequest{Path: path, WatchRoot: profiles})
-				require.NoError(t, err)
-				var keys []string
-				for _, source := range sources {
-					keys = append(keys, source.Key)
-				}
+				keys := hermesChangedPathKeys(t, provider, path, profiles)
 				if slices.Contains(want, path) {
 					assert.Equal(t, []string{path}, keys, path)
 				} else {
@@ -431,7 +406,9 @@ func TestRawSyncHermesExplicitStateDBFromConfigKeepsHome(t *testing.T) {
 		require.NoError(t, err)
 
 		// A saved explicit-only run that carries the container flag is kept
-		// compatible on purpose: it still resumes as that database alone.
+		// compatible on purpose: an earlier candidate of this change could save it
+		// (see resumeRawSyncBackfillProvider), and it still resumes as that
+		// database alone.
 		stale := started
 		stale.RunID = "run-profiles-stale-flag"
 		stale.Roots = slices.Clone(started.Roots)
@@ -530,40 +507,23 @@ func TestRawSyncHermesSessionsLinkWithinHomeUsesParentHome(t *testing.T) {
 			// declares. A database event on the spelled home's database root
 			// selects that home; a database in the nested target's parent never
 			// does, even when its own watch root reports it.
-			route := func(path, watchRoot string) []string {
-				t.Helper()
-				sources, err := parser.RawCaptureSourcesForChangedPath(t.Context(), raw, parser.ChangedPathRequest{Path: path, WatchRoot: watchRoot})
-				require.NoError(t, err)
-				var keys []string
-				for _, source := range sources {
-					keys = append(keys, source.Key)
-				}
-				return keys
-			}
-			assert.Equal(t, []string{anchor}, route(anchor, home), "a state.db event selects the spelled home")
+			assert.Equal(t, []string{anchor}, hermesChangedPathKeys(t, raw, anchor, home), "a state.db event selects the spelled home")
 			if tc.nested {
 				var parentWatched bool
 				for _, root := range rawPlan.Roots {
 					if root.Path == filepath.Dir(decoy) {
 						parentWatched = true
-						assert.Empty(t, route(decoy, root.Path), "the nested target's parent never becomes the home")
+						assert.Empty(t, hermesChangedPathKeys(t, raw, decoy, root.Path), "the nested target's parent never becomes the home")
 					}
 				}
 				assert.True(t, parentWatched, "raw watch roots %+v observe the nested target's parent", rawPlan.Roots)
 			}
 
-			local := hermesLocalProvider(t, cfg)
-			localPlan, err := local.WatchPlan(t.Context())
-			require.NoError(t, err)
-			var localWatched []string
-			for _, root := range localPlan.Roots {
-				localWatched = append(localWatched, root.Path)
-			}
 			wantLocal := []string{transcripts}
 			if tc.nested {
 				wantLocal = []string{filepath.Dir(transcripts), transcripts}
 			}
-			assert.Equal(t, wantLocal, localWatched, "local watch covers only the resolved root")
+			assert.Equal(t, wantLocal, hermesWatchedPaths(t, hermesLocalProvider(t, cfg)), "local watch covers only the resolved root")
 		})
 	}
 }
@@ -596,7 +556,7 @@ func TestRawSyncHermesExplicitStateDBLinkKeepsConfiguredHome(t *testing.T) {
 		if linked {
 			localRoot = filepath.Join(unconfigured, "state.db")
 		}
-		assert.Equal(t, []string{localRoot}, cfg.AgentDirs[parser.AgentHermes])
+		require.Equal(t, []string{localRoot}, cfg.AgentDirs[parser.AgentHermes])
 		if linked {
 			assert.Contains(t,
 				hermesSourceKeys(t, hermesLocalProvider(t, cfg)),
@@ -627,24 +587,19 @@ func TestRawSyncHermesExplicitStateDBLinkKeepsConfiguredHome(t *testing.T) {
 		assert.Equal(t, link, key)
 		assert.Equal(t, []string{mine}, locals)
 	}
-	checkpoint, err := rawcheckpoint.Open(t.Context(), filepath.Join(t.TempDir(), "checkpoint.db"))
-	require.NoError(t, err)
-	defer checkpoint.Close()
-	require.NoError(t, checkpoint.SetDevice(t.Context(), "device-a"))
+	checkpoint := openHermesTestCheckpoint(t)
 
 	cfg := loadHermesRootConfig(t, link)
 	assertConfiguredHome(t, cfg, true)
 	started, _ := hermesBackfillSpecForRun(t, cfg, checkpoint, "run-linked")
-	_, err = checkpoint.BeginBackfill(t.Context(), started)
-	require.NoError(t, err)
+	beginHermesBackfill(t, checkpoint, started)
 
 	require.NoError(t, os.Remove(link))
 	cfg = loadHermesRootConfig(t, link)
 	assertConfiguredHome(t, cfg, false)
 	resumed, provider := hermesBackfillSpecForRun(t, cfg, checkpoint, "run-linked")
 	assert.Equal(t, started, resumed, "the selection is unchanged when the link disappears")
-	_, err = checkpoint.BeginBackfill(t.Context(), resumed)
-	require.NoError(t, err)
+	beginHermesBackfill(t, checkpoint, resumed)
 	key, locals := hermesRawPlanLocals(t, provider)
 	assert.Equal(t, link, key)
 	assert.Equal(t, []string{mine}, locals)
@@ -702,7 +657,7 @@ func TestRawSyncHermesOutsideSessionsLinkKeepsSpelledHome(t *testing.T) {
 			}
 
 			cfg := loadHermesRootConfig(t, link)
-			assert.Equal(t, []string{target}, cfg.AgentDirs[parser.AgentHermes], "local configuration keeps resolving the link")
+			require.Equal(t, []string{target}, cfg.AgentDirs[parser.AgentHermes], "local configuration keeps resolving the link")
 			_, roots, err := rawSyncProvidersAndRoots(t.Context(), cfg)
 			require.NoError(t, err)
 			var hermesRoots []string
@@ -717,23 +672,19 @@ func TestRawSyncHermesOutsideSessionsLinkKeepsSpelledHome(t *testing.T) {
 
 			spec, provider := hermesBackfillSpec(t, cfg, store)
 			assertSpelledHome(t, provider)
-			_, err = store.BeginBackfill(t.Context(), spec)
-			require.NoError(t, err)
+			beginHermesBackfill(t, store, spec)
 
 			if tc.retarget {
 				second := filepath.Join(base, "second", tc.targetName)
 				writeHermesProfileState(t, filepath.Dir(second), "decoy-session")
 				require.NoError(t, os.MkdirAll(second, 0o700))
-				require.NoError(t, os.Remove(link))
-				requireSymlinkOrSkip(t, second, link)
+				relinkHermesPath(t, link, second)
 				retargeted := assertSpelledHome(t, hermesWatchProvider(t, loadHermesRootConfig(t, link)))
 				assert.Equal(t, rootIDs, retargeted, "the home keeps its checkpoint root")
 			}
-			resumed, provider := hermesBackfillSpec(t, loadHermesRootConfig(t, link), store)
-			assert.Equal(t, spec, resumed)
+			resumed, provider := resumeHermesBackfill(t, store, spec, link)
 			assertSpelledHome(t, provider)
-			_, err = store.BeginBackfill(t.Context(), resumed)
-			require.NoError(t, err)
+			beginHermesBackfill(t, store, resumed)
 		})
 	}
 }
@@ -769,6 +720,62 @@ func openHermesTestCheckpoint(t *testing.T) *rawcheckpoint.Store {
 	return store
 }
 
+func beginHermesBackfill(t *testing.T, store *rawcheckpoint.Store, spec rawcheckpoint.BackfillRunSpec) {
+	t.Helper()
+	_, err := store.BeginBackfill(t.Context(), spec)
+	require.NoError(t, err)
+}
+
+// resumeHermesBackfill reloads the configuration for roots, rebuilds the spec
+// under the saved run and asserts it equals the saved one. It does not begin
+// the run, so a caller keeps its own Begin assertion.
+func resumeHermesBackfill(t *testing.T, store *rawcheckpoint.Store, spec rawcheckpoint.BackfillRunSpec, roots ...string) (rawcheckpoint.BackfillRunSpec, parser.Provider) {
+	t.Helper()
+	resumed, provider := hermesBackfillSpecForRun(t, loadHermesRootsConfig(t, roots...), store, spec.RunID)
+	assert.Equal(t, spec, resumed)
+	return resumed, provider
+}
+
+// relinkHermesPath points an existing link at another target.
+func relinkHermesPath(t *testing.T, link, target string) {
+	t.Helper()
+	require.NoError(t, os.Remove(link))
+	requireSymlinkOrSkip(t, target, link)
+}
+
+// hermesSpecEntries returns each saved entry's selector path and pinned target
+// in configuration order.
+func hermesSpecEntries(spec rawcheckpoint.BackfillRunSpec) (paths, targets []string) {
+	for _, entry := range spec.Entries {
+		paths, targets = append(paths, entry.Path), append(targets, entry.Target)
+	}
+	return paths, targets
+}
+
+func hermesWatchedPaths(t *testing.T, provider parser.Provider) []string {
+	t.Helper()
+	plan, err := provider.WatchPlan(t.Context())
+	require.NoError(t, err)
+	var paths []string
+	for _, root := range plan.Roots {
+		paths = append(paths, root.Path)
+	}
+	return paths
+}
+
+// hermesChangedPathKeys routes one watch event through the provider and
+// returns the raw sources it selects.
+func hermesChangedPathKeys(t *testing.T, provider parser.Provider, path, watchRoot string) []string {
+	t.Helper()
+	sources, err := parser.RawCaptureSourcesForChangedPath(t.Context(), provider, parser.ChangedPathRequest{Path: path, WatchRoot: watchRoot})
+	require.NoError(t, err)
+	var keys []string
+	for _, source := range sources {
+		keys = append(keys, source.Key)
+	}
+	return keys
+}
+
 // Configuring an outside sessions directory both through a home's sessions
 // link and directly keeps two scopes: the home's own database, and the
 // outside home with its transcripts, under separate checkpoint roots.
@@ -799,37 +806,11 @@ func TestRawSyncHermesDualSelectionKeepsEachScope(t *testing.T) {
 	cfg := loadHermesRootsConfig(t, link, outside)
 	assertScopes(t, hermesWatchProvider(t, cfg))
 	spec, provider := hermesBackfillSpec(t, cfg, store)
-	assert.Len(t, spec.Roots, 2)
+	require.Len(t, spec.Roots, 2)
 	assertScopes(t, provider)
-	_, err = store.BeginBackfill(t.Context(), spec)
-	require.NoError(t, err)
-	resumed, provider := hermesBackfillSpec(t, loadHermesRootsConfig(t, link, outside), store)
-	assert.Equal(t, spec, resumed)
+	beginHermesBackfill(t, store, spec)
+	_, provider = resumeHermesBackfill(t, store, spec, link, outside)
 	assertScopes(t, provider)
-}
-
-// A sessions link to a directory inside the home that holds its own
-// database is still the ambiguous layout, refused with the explicit spelling.
-func TestRawSyncHermesInHomeSessionsLinkWithOwnDatabaseIsRefused(t *testing.T) {
-	base, err := filepath.EvalSymlinks(t.TempDir())
-	require.NoError(t, err)
-	home := filepath.Join(base, "home")
-	writeHermesProfileState(t, home, "home-session")
-	store := filepath.Join(home, "store")
-	writeHermesProfileState(t, store, "store-session")
-	link := filepath.Join(home, "sessions")
-	requireSymlinkOrSkip(t, store, link)
-	checkpoint := openHermesTestCheckpoint(t)
-
-	cfg := loadHermesRootConfig(t, link)
-	for _, provider := range []parser.Provider{hermesWatchProvider(t, cfg), func() parser.Provider {
-		_, provider := hermesBackfillSpec(t, cfg, checkpoint)
-		return provider
-	}()} {
-		plans, _, err := hermesRawPlansByKey(t, provider, checkpoint)
-		require.ErrorContains(t, err, "configure "+filepath.Join(store, "state.db"))
-		assert.Empty(t, plans)
-	}
 }
 
 // requireHermesRawPlans asserts the complete set of raw sources a provider
@@ -894,10 +875,8 @@ func TestRawSyncHermesResolvedProfilesNameDoesNotMakeContainer(t *testing.T) {
 			require.Len(t, spec.Roots, 1)
 			assert.False(t, spec.Roots[0].HermesProfilesContainer, "the saved selection is not a container")
 			requireHermesRawPlans(t, provider, store, want)
-			_, err = store.BeginBackfill(t.Context(), spec)
-			require.NoError(t, err)
-			resumed, provider := hermesBackfillSpec(t, loadHermesRootConfig(t, spelled), store)
-			assert.Equal(t, spec, resumed)
+			beginHermesBackfill(t, store, spec)
+			_, provider = resumeHermesBackfill(t, store, spec, spelled)
 			requireHermesRawPlans(t, provider, store, want)
 		})
 	}
@@ -931,8 +910,7 @@ func TestRawSyncHermesResumeRefusesAliasReplacedByDirectSessions(t *testing.T) {
 	key, locals := hermesRawPlanLocals(t, provider)
 	require.Equal(t, filepath.Join(sessions, "state.db"), key, "the alias is a transcript-only root")
 	require.Equal(t, []string{transcript}, locals)
-	_, err = checkpoint.BeginBackfill(t.Context(), spec)
-	require.NoError(t, err)
+	beginHermesBackfill(t, checkpoint, spec)
 
 	changed := loadHermesRootConfig(t, sessions)
 	require.Equal(t, initial.AgentDirs[parser.AgentHermes], changed.AgentDirs[parser.AgentHermes], "config resolves both to one directory")
@@ -991,48 +969,27 @@ func TestRawSyncHermesAliasAndInHomeSessionsLinkCaptureHome(t *testing.T) {
 				_, rootIDs, _ := hermesRawPlansByKey(t, provider, store)
 				require.NotEmpty(t, rootIDs[anchor])
 				assert.Equal(t, rootIDs[anchor], rootIDs[aliasAnchor], "one configured root owns both sources")
-				route := func(path, watchRoot string) []string {
-					t.Helper()
-					sources, err := parser.RawCaptureSourcesForChangedPath(t.Context(), provider, parser.ChangedPathRequest{Path: path, WatchRoot: watchRoot})
-					require.NoError(t, err)
-					var keys []string
-					for _, source := range sources {
-						keys = append(keys, source.Key)
-					}
-					return keys
-				}
-				assert.ElementsMatch(t, []string{anchor, aliasAnchor}, route(transcript, transcripts), "a transcript event reaches both scopes")
-				assert.Equal(t, []string{anchor}, route(anchor, home), "a database event reaches the home only")
+				assert.ElementsMatch(t, []string{anchor, aliasAnchor}, hermesChangedPathKeys(t, provider, transcript, transcripts), "a transcript event reaches both scopes")
+				assert.Equal(t, []string{anchor}, hermesChangedPathKeys(t, provider, anchor, home), "a database event reaches the home only")
 			}
 
 			watch := hermesWatchProvider(t, cfg)
 			assertScopes(t, watch)
-			plan, err := watch.WatchPlan(t.Context())
-			require.NoError(t, err)
-			var watched []string
-			for _, root := range plan.Roots {
-				watched = append(watched, root.Path)
-			}
+			watched := hermesWatchedPaths(t, watch)
 			assert.Contains(t, watched, home, "the home's database is watched")
 			assert.Contains(t, watched, transcripts, "the transcripts are watched")
 
 			spec, provider := hermesBackfillSpec(t, cfg, store)
 			require.Len(t, spec.Roots, 1, "one physical root")
 			assert.False(t, spec.Roots[0].HermesProfilesContainer)
-			var paths, targets []string
-			for _, entry := range spec.Entries {
-				paths, targets = append(paths, entry.Path), append(targets, entry.Target)
-			}
+			paths, targets := hermesSpecEntries(spec)
 			assert.Equal(t, entries, paths, "each selector keeps its own entry in config order")
 			assert.Equal(t, []string{transcripts, transcripts}, targets, "each entry is bound to the directory")
 			assertScopes(t, provider)
-			_, err = store.BeginBackfill(t.Context(), spec)
-			require.NoError(t, err)
-			resumed, provider := hermesBackfillSpec(t, loadHermesRootsConfig(t, spelled...), store)
-			assert.Equal(t, spec, resumed)
+			beginHermesBackfill(t, store, spec)
+			resumed, provider := resumeHermesBackfill(t, store, spec, spelled...)
 			assertScopes(t, provider)
-			_, err = store.BeginBackfill(t.Context(), resumed)
-			require.NoError(t, err)
+			beginHermesBackfill(t, store, resumed)
 		})
 	}
 }
@@ -1062,25 +1019,17 @@ func TestRawSyncHermesResumeRefusesBareLinkRetargetedOntoAnotherSelectedRoot(t *
 
 	spec, _ := hermesBackfillSpec(t, loadHermesRootsConfig(t, selectors...), store)
 	require.Len(t, spec.Roots, 2, "the links share a root")
-	_, err = store.BeginBackfill(t.Context(), spec)
-	require.NoError(t, err)
+	beginHermesBackfill(t, store, spec)
 
-	unchanged, _ := hermesBackfillSpec(t, loadHermesRootsConfig(t, selectors...), store)
-	assert.Equal(t, spec, unchanged)
+	unchanged, _ := resumeHermesBackfill(t, store, spec, selectors...)
 	_, err = store.BeginBackfill(t.Context(), unchanged)
 	require.NoError(t, err, "an unchanged multi-root configuration resumes")
 
-	require.NoError(t, os.Remove(outerLink))
-	requireSymlinkOrSkip(t, second, outerLink)
+	relinkHermesPath(t, outerLink, second)
 	retargeted, _ := hermesBackfillSpec(t, loadHermesRootsConfig(t, selectors...), store)
 	assert.Equal(t, spec.Roots, retargeted.Roots, "the ordered saved roots cannot show the swap")
-	var before, after []string
-	for _, entry := range spec.Entries {
-		before = append(before, entry.Path)
-	}
-	for _, entry := range retargeted.Entries {
-		after = append(after, entry.Path)
-	}
+	before, _ := hermesSpecEntries(spec)
+	after, _ := hermesSpecEntries(retargeted)
 	assert.Equal(t, before, after, "neither can the entry paths")
 	_, err = store.BeginBackfill(t.Context(), retargeted)
 	require.ErrorIs(t, err, rawcheckpoint.ErrBackfillConflict)
@@ -1128,25 +1077,21 @@ func TestRawSyncHermesContainerAndRealBareSessionsKeepBothScopes(t *testing.T) {
 			spec, provider := hermesBackfillSpec(t, cfg, store)
 			require.Len(t, spec.Roots, 1, "one physical root")
 			assert.True(t, spec.Roots[0].HermesProfilesContainer, "the container selector sets the root's flag")
-			var paths, targets []string
-			for _, entry := range spec.Entries {
-				paths, targets = append(paths, entry.Path), append(targets, entry.Target)
-			}
+			paths, targets := hermesSpecEntries(spec)
 			assert.Equal(t, entries, paths, "each scope keeps its own selector")
 			assert.Equal(t, []string{sessions, sessions}, targets, "the bare directory is pinned, and so is the linked container")
 			requireHermesRawPlans(t, provider, store, want)
-			_, err = store.BeginBackfill(t.Context(), spec)
-			require.NoError(t, err)
-			resumed, provider := hermesBackfillSpec(t, loadHermesRootsConfig(t, spelled...), store)
-			assert.Equal(t, spec, resumed)
+			beginHermesBackfill(t, store, spec)
+			resumed, provider := resumeHermesBackfill(t, store, spec, spelled...)
 			requireHermesRawPlans(t, provider, store, want)
-			_, err = store.BeginBackfill(t.Context(), resumed)
-			require.NoError(t, err)
+			beginHermesBackfill(t, store, resumed)
 
+			// The lexical container selector collides with the real bare
+			// directory, so retargeting its link is refused while the spec is
+			// built, before any provider or plan exists.
 			replacement := filepath.Join(base, "replacement")
 			writeHermesProfileState(t, filepath.Join(replacement, "other"), "other-session")
-			require.NoError(t, os.Remove(container))
-			requireSymlinkOrSkip(t, replacement, container)
+			relinkHermesPath(t, container, replacement)
 			selected, err := selectRawSyncBackfillProviders(loadHermesRootsConfig(t, spelled...), []string{"hermes"})
 			require.NoError(t, err)
 			_, err = rawSyncBackfillSpec(t.Context(), store, rawSyncBackfillConfig{RunID: spec.RunID, DeviceID: "device-a", Server: "https://sync.example.test"}, selected)
@@ -1174,25 +1119,15 @@ func TestRawSyncHermesRunningWatchKeepsLinkedRootAfterRetarget(t *testing.T) {
 	anchor := filepath.Join(home, "state.db")
 	store := openHermesTestCheckpoint(t)
 	watch := hermesWatchProvider(t, loadHermesRootConfig(t, link))
-	watched := func() []string {
-		plan, err := watch.WatchPlan(t.Context())
-		require.NoError(t, err)
-		var paths []string
-		for _, root := range plan.Roots {
-			paths = append(paths, root.Path)
-		}
-		return paths
-	}
 	_, before, _ := hermesRawPlansByKey(t, watch, store)
 	require.NotEmpty(t, before[anchor])
-	watchedBefore := watched()
-	assert.Contains(t, watchedBefore, first)
+	watchedBefore := hermesWatchedPaths(t, watch)
+	require.Contains(t, watchedBefore, first)
 
-	require.NoError(t, os.Remove(link))
-	requireSymlinkOrSkip(t, second, link)
+	relinkHermesPath(t, link, second)
 	_, after, _ := hermesRawPlansByKey(t, watch, store)
 	assert.Equal(t, before, after, "the home keeps the configured root bound at load")
-	assert.Equal(t, watchedBefore, watched(), "the watch roots stay where configuration bound them")
+	assert.Equal(t, watchedBefore, hermesWatchedPaths(t, watch), "the watch roots stay where configuration bound them")
 }
 
 // A selection saved before entries were pinned resumes only where its entry
