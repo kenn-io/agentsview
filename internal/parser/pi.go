@@ -876,10 +876,12 @@ func (read piHeaderLookup) ompParentID(childPath, parentReference, originalRefer
 	if !filepath.IsAbs(parentPath) {
 		parentPath = filepath.Join(filepath.Dir(childPath), parentPath)
 	}
-	parentPath = filepath.Clean(parentPath)
+	// Reads keep the stored spelling so the filesystem resolves "link/.."
+	// through a symlink as local parsing always has. Only comparisons clean.
+	cleanParentPath := filepath.Clean(parentPath)
 	structuralParentPath := filepath.Dir(childPath) + ".jsonl"
 	structuralParentPath = filepath.Clean(structuralParentPath)
-	if parentPath != structuralParentPath {
+	if cleanParentPath != structuralParentPath {
 		if parentID := read.transcriptID(parentPath, true); parentID != "" && parentID != childID {
 			return parentID
 		}
@@ -890,7 +892,7 @@ func (read piHeaderLookup) ompParentID(childPath, parentReference, originalRefer
 	}
 	// The sibling is named by the reference as stored, not by a resolved spelling.
 	localSibling := filepath.Join(filepath.Dir(childPath), piPersistedPathBase(originalReference))
-	if filepath.Clean(localSibling) != parentPath && filepath.Clean(localSibling) != structuralParentPath {
+	if filepath.Clean(localSibling) != cleanParentPath && filepath.Clean(localSibling) != structuralParentPath {
 		if parentID := read.transcriptID(localSibling, true); parentID != "" && parentID != childID {
 			return parentID
 		}

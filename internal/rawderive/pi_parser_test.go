@@ -3,6 +3,7 @@ package rawderive
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -745,5 +746,68 @@ func TestProviderParserHostedOMPOmitsParentThatCollidesWithPrimaryDirectory(t *t
 			require.Len(t, hosted.Outcome.Results, 1)
 			assert.Empty(t, hosted.Outcome.Results[0].Result.Session.ParentSessionID)
 		})
+	}
+}
+
+// An absolute parent reference can pass through an in-root directory symlink
+// and then "..". The filesystem resolves that spelling through the link, so
+// local parsing reads one file, while a lexical clean names another. Capture
+// must carry the file local parsing read under the lexical name replay
+// resolves, with or without an unrelated file at the lexical name.
+func TestProviderParserHostedSymlinkDotDotParentMatchesLocal(t *testing.T) {
+	// Win32 path APIs may clean ".." before traversing a link, so the physical
+	// resolution this test pins is POSIX behavior.
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows may clean .. lexically before following a symlink")
+	}
+	for _, agent := range []parser.AgentType{parser.AgentPi, parser.AgentOMP} {
+		for _, decoy := range []bool{false, true} {
+			name := string(agent) + "/without lexical decoy"
+			if decoy {
+				name = string(agent) + "/with lexical decoy"
+			}
+			t.Run(name, func(t *testing.T) {
+				root, err := filepath.EvalSymlinks(t.TempDir())
+				require.NoError(t, err)
+				writePiDeriveFixture(t, filepath.Join(root, "sub", "x.jsonl"), `{"type":"session","id":"linked-parent"}`+"\n")
+				require.NoError(t, os.MkdirAll(filepath.Join(root, "sub", "deeper"), 0o700))
+				if err := os.Symlink(filepath.Join(root, "sub", "deeper"), filepath.Join(root, "link")); err != nil {
+					t.Skipf("symlink not supported: %v", err)
+				}
+				if decoy {
+					writePiDeriveFixture(t, filepath.Join(root, "x.jsonl"), `{"type":"session","id":"lexical-decoy"}`+"\n")
+				}
+				// The reference is built by hand because filepath.Join would clean it.
+				reference := root + "/link/../x.jsonl"
+				// Prove this host resolves the raw spelling through the link before
+				// asserting what local parsing and capture do with it.
+				rawInfo, err := os.Stat(reference)
+				require.NoError(t, err)
+				linkedInfo, err := os.Stat(filepath.Join(root, "sub", "x.jsonl"))
+				require.NoError(t, err)
+				if !os.SameFile(rawInfo, linkedInfo) {
+					t.Skip("host does not resolve .. through the symlink")
+				}
+				child := filepath.Join(root, "project", "child.jsonl")
+				writePiDeriveFixture(t, child,
+					`{"type":"session","id":"child","parentSession":`+strconv.Quote(reference)+"}\n")
+				provider, ok := parser.NewProvider(agent, parser.ProviderConfig{Roots: []string{root}, Machine: "collector"})
+				require.True(t, ok)
+				sources, err := provider.SourcesForChangedPath(t.Context(), parser.ChangedPathRequest{Path: child})
+				require.NoError(t, err)
+				require.Len(t, sources, 1)
+				local, err := provider.Parse(parser.WithoutFilesystemProjectDiscovery(t.Context()), parser.ParseRequest{Source: sources[0]})
+				require.NoError(t, err)
+				require.Len(t, local.Results, 1)
+				want := provider.Definition().IDPrefix + "linked-parent"
+				assert.Equal(t, want, local.Results[0].Result.Session.ParentSessionID)
+
+				manifest, objects := manifestFromCapturePlan(t, agent, provider, sources[0])
+				require.NoError(t, os.RemoveAll(root))
+				hosted := derivePiManifest(t, manifest, objects)
+				require.Len(t, hosted.Outcome.Results, 1)
+				assert.Equal(t, want, hosted.Outcome.Results[0].Result.Session.ParentSessionID)
+			})
+		}
 	}
 }

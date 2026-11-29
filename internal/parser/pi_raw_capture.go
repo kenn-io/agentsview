@@ -346,11 +346,9 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 		}
 		// A spelling of the root that differs only by letter case resolves
 		// beneath the canonical root only when the filesystem agrees.
-		localPath := path
 		if _, ok := piRootRelative(root, resolved); !ok {
 			if caseRel, ok := piRawCaptureCaseRootRelative(root, resolved); ok {
 				resolved = filepath.Join(root, caseRel)
-				localPath = resolved
 			}
 		}
 		rel, inConfiguredRoot := piRootRelative(src.Root, path)
@@ -423,7 +421,10 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 				}
 			} else {
 				seen[logical] = true
-				plan.Entries = append(plan.Entries, RawCaptureEntry{Path: logical, LocalPath: localPath, Appendable: true})
+				// The manifest name is the lexical path replay resolves a stored
+				// reference to. The bytes are the confined file the lineage lookup
+				// read, so a "link/.." reference captures the file the OS resolved.
+				plan.Entries = append(plan.Entries, RawCaptureEntry{Path: logical, LocalPath: resolved, Appendable: true})
 				capturedFiles = append(capturedFiles, capturedFile{path: logical, info: info})
 			}
 		}
