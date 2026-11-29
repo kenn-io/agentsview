@@ -2276,6 +2276,10 @@ func TestClaudeSubagentMetaTitleLateArrivalAndScopedUpgrade(t *testing.T) {
 	)
 	dbtest.WriteTestFile(t, parentPath, []byte(parentBody))
 	dbtest.WriteTestFile(t, subPath, []byte(subBody))
+	// Backdate the transcript before the initial and unchanged syncs so it
+	// stays untouched through companion-file creation and the cutoff sync.
+	oldTime := time.Now().Add(-2 * time.Hour)
+	require.NoError(t, os.Chtimes(subPath, oldTime, oldTime))
 
 	database := dbtest.OpenTestDB(t)
 	cfg := sync.EngineConfig{
@@ -2301,11 +2305,9 @@ func TestClaudeSubagentMetaTitleLateArrivalAndScopedUpgrade(t *testing.T) {
 	require.Zero(t, stats.Failed)
 	assert.Zero(t, stats.Synced)
 
-	// Backdate the transcript mtime well before the incremental cutoff, then
-	// write a late-arriving .meta.json and run SyncAllSince so both the
-	// cutoff filter and the verified-source gate must notice the sidecar.
-	oldTime := time.Now().Add(-2 * time.Hour)
-	require.NoError(t, os.Chtimes(subPath, oldTime, oldTime))
+	// Write a late-arriving .meta.json while leaving the backdated transcript
+	// untouched so both the cutoff filter and verified-source gate must notice
+	// the new sidecar.
 	cutoff := time.Now().Add(-1 * time.Hour)
 	dbtest.WriteTestFile(t, metaPath, []byte(`{"agentType":"general-purpose","description":"Audit auth handler: token checks","finished":true}`))
 
@@ -2389,11 +2391,7 @@ func TestClaudeSubagentMetaTitleLateArrivalAndScopedUpgrade(t *testing.T) {
 	assert.Nil(t, clearedBefore.DisplayName)
 
 	// Append a new user/assistant turn without touching meta.json; the append
-	// must stay incremental (preserving ordinal 0's rowid) and keep DisplayName nil.
-	var rowidBefore int64
-	require.NoError(t, database.Reader().QueryRow(ctx,
-		`SELECT rowid FROM messages WHERE session_id = ? AND ordinal = 0`, "agent-a3",
-	).Scan(&rowidBefore))
+	// must take the incremental write path and keep DisplayName nil.
 	subClearAppended := subClearInitial + "\n" + testjsonl.JoinJSONL(
 		`{"parentUuid":"s3a1","isSidechain":true,"agentId":"a3","type":"user","timestamp":"2026-11-29T10:03:10Z","uuid":"s3u2","sessionId":"parent-1","cwd":"/workspace/demo","message":{"role":"user","content":"follow up"}}`,
 		`{"parentUuid":"s3u2","isSidechain":true,"agentId":"a3","type":"assistant","timestamp":"2026-11-29T10:03:15Z","uuid":"s3a2","sessionId":"parent-1","cwd":"/workspace/demo","message":{"id":"s3m2","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"done"}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
@@ -2402,13 +2400,10 @@ func TestClaudeSubagentMetaTitleLateArrivalAndScopedUpgrade(t *testing.T) {
 	stats = engine.SyncAll(ctx, nil)
 	require.Zero(t, stats.Failed)
 	require.Equal(t, 1, stats.Synced)
-	var rowidAfter int64
-	require.NoError(t, database.Reader().QueryRow(ctx,
-		`SELECT rowid FROM messages WHERE session_id = ? AND ordinal = 0`, "agent-a3",
-	).Scan(&rowidAfter))
-	assert.Equal(t, rowidBefore, rowidAfter, "appending after /rename clear must stay incremental")
-	clearedAfter, err := database.GetSession(ctx, "agent-a3")
+	clearedAfter, err := database.GetSessionFull(ctx, "agent-a3")
 	require.NoError(t, err)
+	require.NotNil(t, clearedAfter)
+	assert.True(t, clearedAfter.LastWriteIncremental, "appending after /rename clear must take the incremental write path")
 	assert.Nil(t, clearedAfter.DisplayName)
 	assert.Equal(t, 4, clearedAfter.MessageCount)
 
@@ -2453,4 +2448,160 @@ func TestClaudeSubagentMetaTitleLateArrivalAndScopedUpgrade(t *testing.T) {
 	assert.Equal(t, "Audit auth handler: token checks", *upgraded.DisplayName)
 	require.NotNil(t, upgraded.FilePath)
 	assert.Equal(t, subPath, *upgraded.FilePath)
+}
+
+func TestClaudeSubagentMetaRemoteImportEditAndRemoval(t *testing.T) {
+	ctx := t.Context()
+	database := dbtest.OpenTestDB(t)
+	subBody := testjsonl.JoinJSONL(
+		`{"parentUuid":null,"isSidechain":true,"agentId":"r1","type":"user","timestamp":"2026-11-29T10:00:00Z","uuid":"ru1","sessionId":"parent-1","cwd":"/srv/demo","message":{"role":"user","content":"audit service"}}`,
+		`{"parentUuid":"ru1","isSidechain":true,"agentId":"r1","type":"assistant","timestamp":"2026-11-29T10:00:05Z","uuid":"ra1","sessionId":"parent-1","cwd":"/srv/demo","message":{"id":"rm1","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"done"}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
+	)
+	fixedMtime := time.Date(2026, 11, 29, 10, 0, 5, 0, time.UTC)
+
+	runMirror := func(metaContent *string) sync.SyncStats {
+		t.Helper()
+		mirrorRoot := t.TempDir()
+		subPath := filepath.Join(mirrorRoot, "-srv-demo", "parent-1", "subagents", "agent-r1.jsonl")
+		metaPath := filepath.Join(mirrorRoot, "-srv-demo", "parent-1", "subagents", "agent-r1.meta.json")
+		dbtest.WriteTestFile(t, subPath, []byte(subBody))
+		require.NoError(t, os.Chtimes(subPath, fixedMtime, fixedMtime))
+		if metaContent != nil {
+			dbtest.WriteTestFile(t, metaPath, []byte(*metaContent))
+		}
+		rewrite := func(p string) string {
+			rel, err := filepath.Rel(mirrorRoot, p)
+			if err != nil {
+				return "remote-box:" + p
+			}
+			return "remote-box:/remote/.claude/projects/" + filepath.ToSlash(rel)
+		}
+		engine := sync.NewEngine(ctx, database, sync.EngineConfig{
+			Machine:                           "remote-box",
+			IDPrefix:                          "remote-box~",
+			AgentDirs:                         map[parser.AgentType][]string{parser.AgentClaude: {mirrorRoot}},
+			PathRewriter:                      rewrite,
+			Ephemeral:                         true,
+			DisableFilesystemProjectDiscovery: true,
+		})
+		defer engine.Close()
+		stats := engine.SyncAll(ctx, nil)
+		require.Zero(t, stats.Failed)
+		return stats
+	}
+
+	// Initial remote import populates session_name and leaves temp-file
+	// transcript stat tracking disabled.
+	initial := `{"description":"Remote initial title"}`
+	stats := runMirror(&initial)
+	require.Equal(t, 1, stats.Synced)
+	got, err := database.GetSession(ctx, "remote-box~agent-r1")
+	require.NoError(t, err)
+	require.NotNil(t, got.DisplayName)
+	assert.Equal(t, "Remote initial title", *got.DisplayName)
+
+	_, hasTranscriptStat, err := database.GetProviderStatHash(
+		ctx, parser.AgentClaude, "remote-box:/remote/.claude/projects/-srv-demo/parent-1/subagents/agent-r1.jsonl",
+	)
+	require.NoError(t, err)
+	assert.False(t, hasTranscriptStat, "remote import must keep temp-file transcript stat tracking disabled")
+
+	// Re-importing into a fresh temp directory with identical transcript and
+	// companion content must skip without reparsing.
+	stats = runMirror(&initial)
+	assert.Zero(t, stats.Synced)
+
+	// Editing only the companion file on an unchanged transcript refreshes the
+	// stored title once.
+	updated := `{"description":"Remote updated title"}`
+	stats = runMirror(&updated)
+	require.Equal(t, 1, stats.Synced)
+	got, err = database.GetSession(ctx, "remote-box~agent-r1")
+	require.NoError(t, err)
+	require.NotNil(t, got.DisplayName)
+	assert.Equal(t, "Remote updated title", *got.DisplayName)
+
+	// Removing the companion file on an unchanged transcript clears the title.
+	stats = runMirror(nil)
+	require.Equal(t, 1, stats.Synced)
+	got, err = database.GetSession(ctx, "remote-box~agent-r1")
+	require.NoError(t, err)
+	assert.Nil(t, got.DisplayName)
+
+	// Repeating the import with the companion still absent must skip.
+	stats = runMirror(nil)
+	assert.Zero(t, stats.Synced)
+}
+
+func TestClaudeSubagentContinuationSiblingMetaRefresh(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	projectDir := filepath.Join(root, "-workspace-cont")
+	firstPath := filepath.Join(projectDir, "parent-1", "subagents", "agent-c1.jsonl")
+	secondPath := filepath.Join(projectDir, "parent-2", "subagents", "agent-c1.jsonl")
+	secondMetaPath := filepath.Join(projectDir, "parent-2", "subagents", "agent-c1.meta.json")
+
+	// Make parent-1 larger so discovery selects parent-1 as the primary file
+	// while parent-2 is joined as its continuation.
+	firstBody := testjsonl.JoinJSONL(
+		`{"parentUuid":null,"isSidechain":true,"agentId":"c1","type":"user","timestamp":"2026-11-29T09:00:00Z","uuid":"cu1","sessionId":"parent-1","cwd":"/workspace/cont","message":{"role":"user","content":"first continuation step with enough detail to be larger than the second file"}}`,
+		`{"parentUuid":"cu1","isSidechain":true,"agentId":"c1","type":"assistant","timestamp":"2026-11-29T09:00:05Z","uuid":"ca1","sessionId":"parent-1","cwd":"/workspace/cont","message":{"id":"cm1","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"completed first part with detailed output"}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
+	)
+	secondBody := testjsonl.JoinJSONL(
+		`{"parentUuid":null,"isSidechain":true,"agentId":"c1","type":"user","timestamp":"2026-11-29T09:05:00Z","uuid":"cu2","sessionId":"parent-2","cwd":"/workspace/cont","message":{"role":"user","content":"part 2"}}`,
+		`{"parentUuid":"cu2","isSidechain":true,"agentId":"c1","type":"assistant","timestamp":"2026-11-29T09:05:05Z","uuid":"ca2","sessionId":"parent-2","cwd":"/workspace/cont","message":{"id":"cm2","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"done"}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
+	)
+	dbtest.WriteTestFile(t, firstPath, []byte(firstBody))
+	dbtest.WriteTestFile(t, secondPath, []byte(secondBody))
+	oldTime := time.Now().Add(-2 * time.Hour)
+	require.NoError(t, os.Chtimes(firstPath, oldTime, oldTime))
+	require.NoError(t, os.Chtimes(secondPath, oldTime, oldTime))
+
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(ctx, database, sync.EngineConfig{
+		Machine:                           "local",
+		AgentDirs:                         map[parser.AgentType][]string{parser.AgentClaude: {root}},
+		DisableFilesystemProjectDiscovery: true,
+	})
+	t.Cleanup(engine.Close)
+
+	stats := engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	require.Equal(t, 1, stats.Synced)
+
+	// Promote the joined session into the in-memory verified-source gate.
+	stats = engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	assert.Zero(t, stats.Synced)
+
+	// Writing a sidecar only next to the non-selected continuation transcript
+	// must pass SyncAllSince and invalidate verified-source trust.
+	cutoff := time.Now().Add(-1 * time.Hour)
+	dbtest.WriteTestFile(t, secondMetaPath, []byte(`{"description":"Continuation sibling title"}`))
+	stats = engine.SyncAllSince(ctx, cutoff, nil)
+	require.Zero(t, stats.Failed)
+	require.Equal(t, 1, stats.Synced)
+	got, err := database.GetSession(ctx, "agent-c1")
+	require.NoError(t, err)
+	require.NotNil(t, got.DisplayName)
+	assert.Equal(t, "Continuation sibling title", *got.DisplayName)
+
+	// Editing the continuation sibling's sidecar refreshes the joined title.
+	dbtest.WriteTestFile(t, secondMetaPath, []byte(`{"description":"Continuation updated title"}`))
+	stats = engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	require.Equal(t, 1, stats.Synced)
+	got, err = database.GetSession(ctx, "agent-c1")
+	require.NoError(t, err)
+	require.NotNil(t, got.DisplayName)
+	assert.Equal(t, "Continuation updated title", *got.DisplayName)
+
+	// Deleting the continuation sibling's sidecar clears the joined title.
+	require.NoError(t, os.Remove(secondMetaPath))
+	stats = engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	require.Equal(t, 1, stats.Synced)
+	got, err = database.GetSession(ctx, "agent-c1")
+	require.NoError(t, err)
+	assert.Nil(t, got.DisplayName)
 }

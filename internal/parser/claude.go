@@ -908,9 +908,6 @@ type claudeIncrementalScan struct {
 	// only when it differs from that name, so repeated title records stay on
 	// the incremental path. nil keeps the append incremental.
 	storedSessionName *string
-	// subagentMetaTitle enables checking whether an appended ai-title
-	// supersedes a title previously derived from a sibling .meta.json file.
-	subagentMetaTitle bool
 	// storedPRLinks contains the normalized pull request URLs already persisted.
 	storedPRLinks map[string]struct{}
 }
@@ -1099,7 +1096,7 @@ func claudeParseSessionFrom(
 		if *scan.storedSessionName == "" {
 			return nil, nil, time.Time{}, 0, ErrClaudeIncrementalNeedsFullParse
 		}
-		if scan.subagentMetaTitle && *scan.storedSessionName != appendedAITitle &&
+		if *scan.storedSessionName != appendedAITitle &&
 			*scan.storedSessionName == ReadClaudeSubagentMetaDescription(path) {
 			return nil, nil, time.Time{}, 0, ErrClaudeIncrementalNeedsFullParse
 		}

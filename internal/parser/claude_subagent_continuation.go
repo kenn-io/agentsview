@@ -2,7 +2,9 @@ package parser
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
+	"hash/fnv"
 	"io"
 	"os"
 	"path/filepath"
@@ -28,49 +30,88 @@ func ClaudeSubagentMetaPath(path string) (string, bool) {
 	return strings.TrimSuffix(path, ".jsonl") + ".meta.json", true
 }
 
-// ClaudeSubagentMetaStatHash returns a per-file stat digest for a Claude
-// subagent transcript's sibling .meta.json sidecar (including a deterministic
-// non-zero digest when the sidecar is absent), or 0 when path is not a
-// subagent transcript or reliable stat metadata is unavailable.
-func ClaudeSubagentMetaStatHash(path string) uint64 {
+// ClaudeSubagentMetaPaths returns path's sibling .meta.json path followed by
+// the sibling .meta.json paths for any continuation transcripts of the same
+// subagent in the same project, in sorted order. Returns nil when path is not
+// a Claude subagent transcript.
+func ClaudeSubagentMetaPaths(path string) []string {
 	metaPath, ok := ClaudeSubagentMetaPath(path)
 	if !ok {
+		return nil
+	}
+	siblings, err := claudeSubagentSiblingTranscripts(path)
+	if err != nil || len(siblings) == 0 {
+		return []string{metaPath}
+	}
+	out := make([]string, 0, 1+len(siblings))
+	out = append(out, metaPath)
+	for _, sibling := range siblings {
+		if siblingMeta, ok := ClaudeSubagentMetaPath(sibling); ok {
+			out = append(out, siblingMeta)
+		}
+	}
+	return out
+}
+
+// ClaudeSubagentMetaStatHash returns a per-file stat digest covering path's
+// sibling .meta.json sidecar and any continuation siblings' sidecars
+// (including deterministic non-zero digests when absent), or 0 when path is
+// not a subagent transcript or reliable stat metadata is unavailable.
+func ClaudeSubagentMetaStatHash(path string) uint64 {
+	metaPaths := ClaudeSubagentMetaPaths(path)
+	if len(metaPaths) == 0 {
 		return 0
 	}
-	info, err := os.Stat(metaPath)
-	if err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
+	for _, metaPath := range metaPaths {
+		if info, err := os.Stat(metaPath); (err != nil && !errors.Is(err, os.ErrNotExist)) ||
+			(err == nil && !info.Mode().IsRegular()) {
 			return 0
 		}
-		return fileStatTupleDigest(0xC2, metaPath)
 	}
-	if !info.Mode().IsRegular() {
+	return fileStatTupleDigest(0xC2, metaPaths...)
+}
+
+// ClaudeSubagentMetaContentHash hashes the presence and normalized description
+// of path's sibling .meta.json sidecar and any continuation siblings' sidecars.
+// Because it reads content instead of local filesystem stats, whole-archive
+// remote imports detect companion arrivals, edits, and deletions without
+// re-parsing when temporary download stats change. Returns 0 when path is not
+// a Claude subagent transcript.
+func ClaudeSubagentMetaContentHash(path string) uint64 {
+	metaPaths := ClaudeSubagentMetaPaths(path)
+	if len(metaPaths) == 0 {
 		return 0
 	}
-	return fileStatTupleDigest(0xC2, metaPath)
+	h := fnv.New64a()
+	_, _ = h.Write([]byte{0xC3})
+	var lenBuf [8]byte
+	for _, metaPath := range metaPaths {
+		transcriptPath := strings.TrimSuffix(metaPath, ".meta.json") + ".jsonl"
+		desc := ReadClaudeSubagentMetaDescription(transcriptPath)
+		var present byte
+		if info, err := os.Stat(metaPath); err == nil && info.Mode().IsRegular() {
+			present = 1
+		}
+		_, _ = h.Write([]byte{present})
+		binary.LittleEndian.PutUint64(lenBuf[:], uint64(len(desc)))
+		_, _ = h.Write(lenBuf[:])
+		_, _ = h.Write([]byte(desc))
+	}
+	sum := h.Sum64()
+	if sum == 0 {
+		return 1
+	}
+	return sum
 }
 
 func normalizeClaudeSubagentMetaDescription(raw string) string {
-	var b strings.Builder
-	b.Grow(len(raw))
-	inSpace := false
-	for _, r := range raw {
-		if unicode.IsSpace(r) || unicode.IsControl(r) {
-			if b.Len() > 0 {
-				inSpace = true
-			}
-			continue
-		}
-		if inSpace {
-			b.WriteByte(' ')
-			inSpace = false
-		}
-		b.WriteRune(r)
-	}
-	if b.Len() == 0 {
+	fields := strings.FieldsFunc(raw, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	})
+	if len(fields) == 0 {
 		return ""
 	}
-	return stringutil.TruncateRunes(b.String(), claudeSubagentMetaMaxTitleRunes, "...")
+	return stringutil.TruncateRunes(strings.Join(fields, " "), claudeSubagentMetaMaxTitleRunes, "...")
 }
 
 // ReadClaudeSubagentMetaDescription returns the normalized description recorded

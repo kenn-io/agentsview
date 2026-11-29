@@ -173,13 +173,8 @@ func (e *Engine) tryProviderIncrementalAppend(
 				e.codexIndexSessionNameChanged(ctx, path))) {
 		return processResult{forceReplace: true}, false
 	}
-	claudeMetaTrackedUnchanged := false
-	if providerAgent == parser.AgentClaude {
-		tracked, changed := e.claudeSubagentMetaTrackedState(ctx, path)
-		if changed {
-			return processResult{forceReplace: true}, false
-		}
-		claudeMetaTrackedUnchanged = tracked
+	if providerAgent == parser.AgentClaude && e.claudeSubagentMetaTitleChanged(ctx, path) {
+		return processResult{forceReplace: true}, false
 	}
 	info, err := os.Stat(path)
 	if err != nil {
@@ -232,25 +227,24 @@ func (e *Engine) tryProviderIncrementalAppend(
 		outcome, status, perr := provider.ParseIncremental(
 			ctx,
 			parser.IncrementalRequest{
-				Source:                       source,
-				Fingerprint:                  fingerprint,
-				SessionID:                    inc.ID,
-				Offset:                       inc.FileSize,
-				StartOrdinal:                 inc.NextOrdinal,
-				Machine:                      inc.Machine,
-				Seed:                         seed,
-				LastEntryUUID:                inc.LastEntryUUID,
-				StoredAgentLabel:             inc.AgentLabel,
-				StoredEntrypoint:             inc.Entrypoint,
-				StoredSessionKind:            inc.SessionKind,
-				StoredUserMessageCount:       inc.UserMsgCount,
-				StoredClaudeLinearParse:      inc.ClaudeLinearParse,
-				StoredLastClaudeMessageID:    storedLastClaudeMessageID,
-				StoredTailTimestamp:          storedTailTimestamp,
-				StoredSessionName:            storedSessionName,
-				SubagentMetaTrackedUnchanged: claudeMetaTrackedUnchanged,
-				StoredPRLinks:                storedPRLinks,
-				StoredPendingUsageOrdinal:    inc.PendingUsageOrdinal,
+				Source:                    source,
+				Fingerprint:               fingerprint,
+				SessionID:                 inc.ID,
+				Offset:                    inc.FileSize,
+				StartOrdinal:              inc.NextOrdinal,
+				Machine:                   inc.Machine,
+				Seed:                      seed,
+				LastEntryUUID:             inc.LastEntryUUID,
+				StoredAgentLabel:          inc.AgentLabel,
+				StoredEntrypoint:          inc.Entrypoint,
+				StoredSessionKind:         inc.SessionKind,
+				StoredUserMessageCount:    inc.UserMsgCount,
+				StoredClaudeLinearParse:   inc.ClaudeLinearParse,
+				StoredLastClaudeMessageID: storedLastClaudeMessageID,
+				StoredTailTimestamp:       storedTailTimestamp,
+				StoredSessionName:         storedSessionName,
+				StoredPRLinks:             storedPRLinks,
+				StoredPendingUsageOrdinal: inc.PendingUsageOrdinal,
 			},
 		)
 		if perr != nil {

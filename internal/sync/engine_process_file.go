@@ -787,22 +787,9 @@ func (e *Engine) processProviderFile(
 	// content-authority providers under a pathRewriter: materialized
 	// remote stats cannot prove a re-download unchanged, so their remote
 	// freshness stays content-hash arbitrated.
-	var preParseStatHash *pendingProviderStatHash
-	if hasher, ok := e.sources().providerStatHashers[file.Agent]; ok &&
-		e.providerStatDigestEligible(file.Agent) {
-		if physicalPath := providerDiscoveredPath(source); physicalPath != "" {
-			targetKey := physicalPath
-			if e.pathRewriter != nil {
-				targetKey = e.pathRewriter(physicalPath)
-			}
-			preParseStatHash = e.newPendingProviderStatHash(
-				file.Agent,
-				physicalPath,
-				targetKey,
-				hasher.ComputeMultiFileStatHash(physicalPath),
-			)
-		}
-	}
+	preParseStatHash := e.capturePendingProviderStatHash(
+		file.Agent, providerDiscoveredPath(source),
+	)
 
 	// Persisted stat-digest skip. This runs before the single-session
 	// content guard below on purpose: a matching digest (size, mtime,

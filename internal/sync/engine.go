@@ -1146,28 +1146,64 @@ func (e *Engine) newPendingProviderStatHash(
 	}
 	if agent == parser.AgentClaude {
 		if metaPath, ok := parser.ClaudeSubagentMetaPath(physicalPath); ok {
-			metaTargetKey := metaPath
 			if e.pathRewriter != nil {
-				metaTargetKey = e.pathRewriter(metaPath)
+				h.metaTargetKey = e.pathRewriter(metaPath)
+				h.metaDigest = parser.ClaudeSubagentMetaContentHash(physicalPath)
+			} else {
+				h.metaTargetKey = metaPath
+				h.metaDigest = parser.ClaudeSubagentMetaStatHash(physicalPath)
 			}
-			h.metaTargetKey = metaTargetKey
-			h.metaDigest = parser.ClaudeSubagentMetaStatHash(physicalPath)
 		}
 	}
 	return h
+}
+
+func (e *Engine) capturePendingProviderStatHash(
+	agent parser.AgentType, physicalPath string,
+) *pendingProviderStatHash {
+	if physicalPath == "" {
+		return nil
+	}
+	hasher, ok := e.sources().providerStatHashers[agent]
+	if !ok {
+		return nil
+	}
+	targetKey := physicalPath
+	if e.pathRewriter != nil {
+		targetKey = e.pathRewriter(physicalPath)
+	}
+	if targetKey == "" {
+		return nil
+	}
+	if e.providerStatDigestEligible(agent) {
+		return e.newPendingProviderStatHash(
+			agent, physicalPath, targetKey, hasher.ComputeMultiFileStatHash(physicalPath),
+		)
+	}
+	// Whole-archive remote imports keep temp-file stat digests disabled for
+	// transcripts, but Claude subagent companion titles still track a
+	// content-based digest under the stable rewritten key.
+	if agent == parser.AgentClaude {
+		if h := e.newPendingProviderStatHash(agent, physicalPath, targetKey, 0); h.metaDigest != 0 {
+			return h
+		}
+	}
+	return nil
 }
 
 func (e *Engine) upsertProviderStatHashPair(
 	ctx context.Context,
 	hash pendingProviderStatHash,
 ) {
-	if err := e.db.UpsertProviderStatHash(
-		ctx, hash.agent, hash.targetKey, hash.digest,
-	); err != nil {
-		log.Printf(
-			"provider_freshness write for %s/%s: %v",
-			hash.agent, hash.targetKey, err,
-		)
+	if hash.digest != 0 {
+		if err := e.db.UpsertProviderStatHash(
+			ctx, hash.agent, hash.targetKey, hash.digest,
+		); err != nil {
+			log.Printf(
+				"provider_freshness write for %s/%s: %v",
+				hash.agent, hash.targetKey, err,
+			)
+		}
 	}
 	if hash.metaTargetKey != "" && hash.metaDigest != 0 {
 		if err := e.db.UpsertProviderStatHash(
@@ -1197,7 +1233,7 @@ func (e *Engine) recordProviderStatHash(
 	ctx context.Context,
 	hash pendingProviderStatHash,
 ) {
-	if hash.digest == 0 {
+	if hash.digest == 0 && hash.metaDigest == 0 {
 		return
 	}
 	if _, ok := e.sources().providerStatHashers[hash.agent]; !ok {
@@ -7298,19 +7334,22 @@ func (e *Engine) discoveredFileEffectiveMtime(
 	// Provider-authoritative sources resolve freshness through the provider
 	// Fingerprint so composite provider-owned source state participates in
 	// incremental-sync cutoff checks.
+	var (
+		mtime int64
+		ok    bool
+		err   error
+	)
 	if file.ProviderSource != nil && file.ProviderProcess {
-		if mtime, ok, err := e.providerSourceMtime(ctx, file); err != nil {
+		mtime, ok, err = e.providerSourceMtime(ctx, file)
+		if err != nil {
 			return 0, err
-		} else if ok {
-			if file.Agent == parser.AgentClaude {
-				mtime = claudeSubagentMetaEffectiveMtime(file.Path, mtime)
-			}
-			return mtime, nil
 		}
 	}
-	mtime, err := discoveredFileMtime(ctx, file)
-	if err != nil {
-		return 0, err
+	if !ok {
+		mtime, err = discoveredFileMtime(ctx, file)
+		if err != nil {
+			return 0, err
+		}
 	}
 	if file.Agent == parser.AgentClaude {
 		mtime = claudeSubagentMetaEffectiveMtime(file.Path, mtime)
@@ -7319,21 +7358,20 @@ func (e *Engine) discoveredFileEffectiveMtime(
 }
 
 // claudeSubagentMetaEffectiveMtime folds a Claude subagent transcript's sibling
-// .meta.json timestamp (or its enclosing subagents directory timestamp when the
-// sidecar is absent, exposing deletions) into the incremental-sync cutoff check
-// without altering persisted file_mtime or transcript-only hashes.
+// .meta.json timestamps (and any continuation siblings' sidecars, or their
+// enclosing subagents directory timestamp when absent to expose deletions)
+// into the incremental-sync cutoff check without altering persisted file_mtime
+// or transcript-only hashes.
 func claudeSubagentMetaEffectiveMtime(path string, mtime int64) int64 {
-	metaPath, ok := parser.ClaudeSubagentMetaPath(path)
-	if !ok {
-		return mtime
-	}
-	if info, err := os.Stat(metaPath); err == nil {
-		changeTime, _ := fileChangeTime(metaPath, info)
-		return max(mtime, info.ModTime().UnixNano(), changeTime)
-	} else if errors.Is(err, os.ErrNotExist) {
-		if dirInfo, dirErr := os.Stat(filepath.Dir(metaPath)); dirErr == nil {
-			changeTime, _ := fileChangeTime(filepath.Dir(metaPath), dirInfo)
-			return max(mtime, dirInfo.ModTime().UnixNano(), changeTime)
+	for _, metaPath := range parser.ClaudeSubagentMetaPaths(path) {
+		if info, err := os.Stat(metaPath); err == nil {
+			changeTime, _ := fileChangeTime(metaPath, info)
+			mtime = max(mtime, info.ModTime().UnixNano(), changeTime)
+		} else if errors.Is(err, os.ErrNotExist) {
+			if dirInfo, dirErr := os.Stat(filepath.Dir(metaPath)); dirErr == nil {
+				changeTime, _ := fileChangeTime(filepath.Dir(metaPath), dirInfo)
+				mtime = max(mtime, dirInfo.ModTime().UnixNano(), changeTime)
+			}
 		}
 	}
 	return mtime
@@ -9556,29 +9594,15 @@ func (e *Engine) stageProviderStatHash(
 		// same digest-eligibility rule so a path-rewritten import of a
 		// content-authority provider never re-stages what the pre-parse
 		// site deliberately withheld.
-		if res.providerStatHash == nil &&
-			e.providerStatDigestEligible(agent) {
-			if hasher, ok := e.sources().providerStatHashers[agent]; ok {
-				targetKey := filePath
-				if e.pathRewriter != nil {
-					targetKey = e.pathRewriter(filePath)
-				}
-				if targetKey != "" {
-					res.providerStatHash = e.newPendingProviderStatHash(
-						agent,
-						filePath,
-						targetKey,
-						hasher.ComputeMultiFileStatHash(filePath),
-					)
-				}
-			}
+		if res.providerStatHash == nil {
+			res.providerStatHash = e.capturePendingProviderStatHash(agent, filePath)
 		}
 		// Test observability: this counter lets tests distinguish a
 		// regression that drops just the staging block from one that
 		// drops the entire freshness gate. See stagedProviderStatHashes
 		// on Engine and the per-row suppress test in
 		// codebuff_integration_test.go.
-		if res.providerStatHash != nil {
+		if res.providerStatHash != nil && res.providerStatHash.digest != 0 {
 			e.stagedProviderStatHashes.Add(1)
 		}
 	}
@@ -9793,64 +9817,63 @@ func (e *Engine) providerSourceUnchangedInDB(
 	return fresh
 }
 
-// claudeSubagentMetaTrackedState compares a Claude subagent transcript's
-// sibling .meta.json stat digest against the digest recorded in
-// provider_freshness by the last parse or confirmed sync. When tracked is true,
-// changed reports whether the sidecar arrived, changed, or disappeared since
-// that parse, so cleared /rename titles do not loop on appends while sidecar
-// edits and removals trigger one full reparse. When tracked is false (such as
-// rows that predate sidecar tracking or ineligible paths), changed falls back
-// to checking whether a non-empty sidecar description exists for an unnamed
-// stored session.
-func (e *Engine) claudeSubagentMetaTrackedState(
+// claudeSubagentMetaTitleChanged reports whether a Claude subagent transcript's
+// sibling .meta.json sidecar (or any continuation sibling's sidecar) requires
+// a full reparse. Local sources compare per-file stat digests stored in
+// provider_freshness; path-rewritten remote imports compare content-based
+// digests under the stable rewritten key so fresh temp-file stats never cause
+// redundant reparses while edits and deletions refresh stored titles. When no
+// digest is stored yet, it falls back to checking whether any companion
+// description exists for an unnamed stored session.
+func (e *Engine) claudeSubagentMetaTitleChanged(
 	ctx context.Context, path string,
-) (tracked, changed bool) {
-	metaPath, ok := parser.ClaudeSubagentMetaPath(path)
-	if !ok {
-		return false, false
+) bool {
+	metaPaths := parser.ClaudeSubagentMetaPaths(path)
+	if len(metaPaths) == 0 {
+		return false
 	}
 	if e.db.ArchiveContent().UsageOnly() {
-		return false, false
+		return false
 	}
-	if e.providerStatDigestEligible(parser.AgentClaude) {
-		currentDigest := parser.ClaudeSubagentMetaStatHash(path)
-		if currentDigest != 0 {
-			lookupMetaPath := metaPath
-			if e.pathRewriter != nil {
-				lookupMetaPath = e.pathRewriter(metaPath)
-			}
-			storedDigest, hasStored := sourceFreshnessSnapshotFrom(ctx).StatHash(
-				string(parser.AgentClaude), lookupMetaPath,
+	lookupMetaPath := metaPaths[0]
+	var currentDigest uint64
+	if e.pathRewriter != nil {
+		lookupMetaPath = e.pathRewriter(metaPaths[0])
+		currentDigest = parser.ClaudeSubagentMetaContentHash(path)
+	} else if e.providerStatDigestEligible(parser.AgentClaude) {
+		currentDigest = parser.ClaudeSubagentMetaStatHash(path)
+	}
+	if currentDigest != 0 && lookupMetaPath != "" {
+		storedDigest, hasStored := sourceFreshnessSnapshotFrom(ctx).StatHash(
+			string(parser.AgentClaude), lookupMetaPath,
+		)
+		var hashErr error
+		if !hasStored {
+			storedDigest, hasStored, hashErr = e.db.GetProviderStatHash(
+				ctx, parser.AgentClaude, lookupMetaPath,
 			)
-			var hashErr error
-			if !hasStored {
-				storedDigest, hasStored, hashErr = e.db.GetProviderStatHash(
-					ctx, parser.AgentClaude, lookupMetaPath,
-				)
-			}
-			if hashErr == nil && hasStored {
-				return true, storedDigest != currentDigest
-			}
+		}
+		if hashErr == nil && hasStored {
+			return storedDigest != currentDigest
 		}
 	}
-	if parser.ReadClaudeSubagentMetaDescription(path) == "" {
-		return false, false
+	hasDesc := false
+	for _, mp := range metaPaths {
+		transcriptPath := strings.TrimSuffix(mp, ".meta.json") + ".jsonl"
+		if parser.ReadClaudeSubagentMetaDescription(transcriptPath) != "" {
+			hasDesc = true
+			break
+		}
+	}
+	if !hasDesc {
+		return false
 	}
 	id := e.idPrefix + strings.TrimSuffix(filepath.Base(path), ".jsonl")
 	storedName, found, err := e.db.GetSessionName(ctx, id)
 	if err != nil || !found {
-		return false, true
+		return true
 	}
-	return false, storedName == ""
-}
-
-// claudeSubagentMetaTitleChanged reports whether a Claude subagent transcript's
-// sibling .meta.json sidecar requires a full reparse.
-func (e *Engine) claudeSubagentMetaTitleChanged(
-	ctx context.Context, path string,
-) bool {
-	_, changed := e.claudeSubagentMetaTrackedState(ctx, path)
-	return changed
+	return storedName == ""
 }
 
 func providerSourceMetadataFresh(stored db.VirtualContainerMemberFreshness) bool {
@@ -9883,7 +9906,7 @@ func (e *Engine) stampProviderStatHashForConfirmedSource(
 	ctx context.Context,
 	statHash *pendingProviderStatHash,
 ) {
-	if statHash == nil || statHash.digest == 0 {
+	if statHash == nil || (statHash.digest == 0 && statHash.metaDigest == 0) {
 		return
 	}
 	if !e.providerStatHashMetadataVerified(*statHash) {

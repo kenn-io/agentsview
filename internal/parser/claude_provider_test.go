@@ -1496,33 +1496,6 @@ func TestClaudeSubagentMetaChangedPathCaptureAndStatHash(t *testing.T) {
 	}
 	assert.Contains(t, capturedPaths, subPath)
 	assert.Contains(t, capturedPaths, metaPath)
-
-	emptyName := ""
-	incOutcome, status, err := provider.ParseIncremental(t.Context(), IncrementalRequest{
-		Source:            changed[0],
-		Fingerprint:       SourceFingerprint{Key: subPath, Size: int64(len(claudeProviderFixture("subagent")))},
-		SessionID:         "agent-a1",
-		Offset:            int64(len(claudeProviderFixture("subagent"))),
-		StoredSessionName: &emptyName,
-	})
-	require.NoError(t, err)
-	assert.Equal(t, IncrementalNeedsFullParse, status)
-	assert.True(t, incOutcome.ForceReplace)
-
-	// When the engine already verified the sidecar stat digest is unchanged
-	// (e.g. after /rename cleared the title), ParseIncremental stays on the
-	// incremental path.
-	incOutcome, status, err = provider.ParseIncremental(t.Context(), IncrementalRequest{
-		Source:                       changed[0],
-		Fingerprint:                  SourceFingerprint{Key: subPath, Size: int64(len(claudeProviderFixture("subagent")))},
-		SessionID:                    "agent-a1",
-		Offset:                       int64(len(claudeProviderFixture("subagent"))),
-		StoredSessionName:            &emptyName,
-		SubagentMetaTrackedUnchanged: true,
-	})
-	require.NoError(t, err)
-	assert.Equal(t, IncrementalNoNewData, status)
-	assert.False(t, incOutcome.ForceReplace)
 }
 
 func TestClaudeSubagentContinuationKeepsTranscriptAITitleOverLaterMeta(t *testing.T) {
@@ -1575,13 +1548,12 @@ func TestClaudeSubagentIncrementalAITitleSupersedesMetaTitle(t *testing.T) {
 
 	storedMeta := "Sidecar title"
 	outcome, status, err := provider.ParseIncremental(t.Context(), IncrementalRequest{
-		Source:                       sources[0],
-		Fingerprint:                  SourceFingerprint{Key: subPath, Size: int64(len(appended))},
-		SessionID:                    "agent-ai1",
-		Offset:                       int64(len(initial)),
-		StartOrdinal:                 2,
-		StoredSessionName:            &storedMeta,
-		SubagentMetaTrackedUnchanged: true,
+		Source:            sources[0],
+		Fingerprint:       SourceFingerprint{Key: subPath, Size: int64(len(appended))},
+		SessionID:         "agent-ai1",
+		Offset:            int64(len(initial)),
+		StartOrdinal:      2,
+		StoredSessionName: &storedMeta,
 	})
 	require.NoError(t, err)
 	assert.Equal(t, IncrementalNeedsFullParse, status)
@@ -1590,13 +1562,12 @@ func TestClaudeSubagentIncrementalAITitleSupersedesMetaTitle(t *testing.T) {
 	// Once the generated title is stored, repeating the same ai-title stays incremental.
 	storedAI := "Generated AI title"
 	outcome, status, err = provider.ParseIncremental(t.Context(), IncrementalRequest{
-		Source:                       sources[0],
-		Fingerprint:                  SourceFingerprint{Key: subPath, Size: int64(len(appended))},
-		SessionID:                    "agent-ai1",
-		Offset:                       int64(len(initial)),
-		StartOrdinal:                 2,
-		StoredSessionName:            &storedAI,
-		SubagentMetaTrackedUnchanged: true,
+		Source:            sources[0],
+		Fingerprint:       SourceFingerprint{Key: subPath, Size: int64(len(appended))},
+		SessionID:         "agent-ai1",
+		Offset:            int64(len(initial)),
+		StartOrdinal:      2,
+		StoredSessionName: &storedAI,
 	})
 	require.NoError(t, err)
 	assert.Equal(t, IncrementalApplied, status)

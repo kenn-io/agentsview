@@ -260,8 +260,11 @@ func (p *claudeProvider) PlanRawCapture(
 // every unchanged transcript. The ctime term in the tuple preserves the
 // in-place-rewrite detection the content hash provided.
 func (p *claudeProvider) ComputeMultiFileStatHash(chatPath string) uint64 {
-	if metaPath, ok := ClaudeSubagentMetaPath(chatPath); ok {
-		return fileStatTupleDigest(0xC1, chatPath, metaPath)
+	if metaPaths := ClaudeSubagentMetaPaths(chatPath); len(metaPaths) > 0 {
+		paths := make([]string, 0, 1+len(metaPaths))
+		paths = append(paths, chatPath)
+		paths = append(paths, metaPaths...)
+		return fileStatTupleDigest(0xC1, paths...)
 	}
 	return fileStatTupleDigest(0xC1, chatPath)
 }
@@ -405,12 +408,6 @@ func (p *claudeProvider) ParseIncremental(
 		return IncrementalOutcome{ForceReplace: true},
 			IncrementalNeedsFullParse, nil
 	}
-	if !req.SubagentMetaTrackedUnchanged &&
-		req.StoredSessionName != nil && *req.StoredSessionName == "" &&
-		ReadClaudeSubagentMetaDescription(path) != "" {
-		return IncrementalOutcome{ForceReplace: true},
-			IncrementalNeedsFullParse, nil
-	}
 	if req.Fingerprint.Size == req.Offset {
 		return IncrementalOutcome{}, IncrementalNoNewData, nil
 	}
@@ -444,7 +441,6 @@ func (p *claudeProvider) ParseIncremental(
 			storedTailClaudeMessageID: req.StoredLastClaudeMessageID,
 			storedTailTimestamp:       req.StoredTailTimestamp,
 			storedSessionName:         req.StoredSessionName,
-			subagentMetaTitle:         true,
 			storedPRLinks:             req.StoredPRLinks,
 		},
 	)

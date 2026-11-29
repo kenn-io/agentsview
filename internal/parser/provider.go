@@ -1155,12 +1155,6 @@ type IncrementalRequest struct {
 	// still-empty stored name, and on an appended custom-title only when it
 	// differs from the stored name. nil keeps the append incremental.
 	StoredSessionName *string
-	// SubagentMetaTrackedUnchanged reports that the sync engine already
-	// verified the sibling subagent .meta.json stat digest matches what the
-	// last parse recorded in provider_freshness. When true, an empty
-	// StoredSessionName (such as after /rename cleared the title) stays on
-	// the incremental path during transcript appends.
-	SubagentMetaTrackedUnchanged bool
 	// StoredPRLinks lets repeated PR URLs stay incremental; nil reparses any appended valid pr-link.
 	StoredPRLinks map[string]struct{}
 	// StoredPendingUsageOrdinal is the last assistant message without token

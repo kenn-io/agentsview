@@ -79,13 +79,20 @@ func (e *Engine) captureVerifiedSource(
 	if e.verifiedSourceActivePass != 0 {
 		record.lastSeenPass = e.verifiedSourceActivePass
 	}
+	matched := record.trusted && record.signature == signature
+	if record.trusted && !matched {
+		// Drop stale trust for the previous signature so a later revert (such
+		// as creating and then deleting a companion file) cannot false-match
+		// the pre-change signature after the DB moved on.
+		record.trusted = false
+	}
 	e.verifiedSources[key] = record
 	return verifiedSourceCapture{
 		key:          key,
 		signature:    signature,
 		epoch:        e.verifiedSourceEpoch,
 		invalidation: record.invalidationGen,
-	}, record.trusted && record.signature == signature
+	}, matched
 }
 
 // promoteVerifiedSource trusts a capture only when no path invalidation,
@@ -370,35 +377,66 @@ func codexSidecarSignature(path string, metadata parser.CodexMetadata) (verified
 }
 
 // claudeSubagentMetaSidecarSignature stats a Claude subagent transcript's
-// sibling agent-*.meta.json sidecar so a late-arriving, edited, or deleted
-// sidecar invalidates in-memory verified-source trust without changing the
-// transcript's own mtime or content hash. A missing sidecar produces an
-// all-zero signature; a present regular file sets sidecarAliases to 1 alongside
-// its stat tuple so even zero-byte files differ from absence. Non-regular files
-// or unreliable change times fail closed.
+// sibling agent-*.meta.json sidecar and any continuation siblings' sidecars so
+// a late-arriving, edited, or deleted sidecar invalidates in-memory
+// verified-source trust without changing the transcript's own mtime or content
+// hash. A single subagent with a missing sidecar produces an all-zero
+// signature; a present primary file sets sidecarAliases to 1 alongside its
+// stat tuple; continuation siblings fold their path, presence, and stat tuple
+// into sidecarAliases (>= 2). Non-regular files or unreliable change times
+// fail closed.
 func claudeSubagentMetaSidecarSignature(path string) (verifiedSourceSignature, bool) {
-	metaPath, ok := parser.ClaudeSubagentMetaPath(path)
-	if !ok {
+	metaPaths := parser.ClaudeSubagentMetaPaths(path)
+	if len(metaPaths) == 0 {
 		return verifiedSourceSignature{}, true
 	}
-	info, err := os.Stat(metaPath)
-	if errors.Is(err, os.ErrNotExist) {
-		return verifiedSourceSignature{}, true
+	sig := verifiedSourceSignature{}
+	aliasDigest := fnv.New64a()
+	aliasSeen := false
+	for i, metaPath := range metaPaths {
+		info, err := os.Stat(metaPath)
+		if errors.Is(err, os.ErrNotExist) {
+			if i > 0 {
+				aliasSeen = true
+				_, _ = aliasDigest.Write([]byte(metaPath))
+				_, _ = aliasDigest.Write([]byte{0})
+			}
+			continue
+		}
+		if err != nil || !info.Mode().IsRegular() {
+			return verifiedSourceSignature{}, false
+		}
+		changeTime, reliable := fileChangeTime(metaPath, info)
+		if !reliable {
+			return verifiedSourceSignature{}, false
+		}
+		inode, device := getFileIdentity(metaPath, info)
+		if i == 0 {
+			sig.sidecarSize = info.Size()
+			sig.sidecarMtime = info.ModTime().UnixNano()
+			sig.sidecarInode = inode
+			sig.sidecarDevice = device
+			sig.sidecarChangeTime = changeTime
+			sig.sidecarAliases = 1
+			continue
+		}
+		aliasSeen = true
+		var buf [8 * 5]byte
+		for j, v := range []int64{
+			info.Size(), info.ModTime().UnixNano(), inode, device, changeTime,
+		} {
+			binary.LittleEndian.PutUint64(buf[j*8:], uint64(v))
+		}
+		_, _ = aliasDigest.Write([]byte(metaPath))
+		_, _ = aliasDigest.Write([]byte{1})
+		_, _ = aliasDigest.Write(buf[:])
 	}
-	if err != nil || !info.Mode().IsRegular() {
-		return verifiedSourceSignature{}, false
+	if aliasSeen {
+		_, _ = aliasDigest.Write([]byte{byte(sig.sidecarAliases)})
+		sig.sidecarAliases = aliasDigest.Sum64()
+		if sig.sidecarAliases <= 1 {
+			sig.sidecarAliases += 2
+		}
 	}
-	changeTime, reliable := fileChangeTime(metaPath, info)
-	if !reliable {
-		return verifiedSourceSignature{}, false
-	}
-	inode, device := getFileIdentity(metaPath, info)
-	return verifiedSourceSignature{
-		sidecarSize:       info.Size(),
-		sidecarMtime:      info.ModTime().UnixNano(),
-		sidecarInode:      inode,
-		sidecarDevice:     device,
-		sidecarChangeTime: changeTime,
-		sidecarAliases:    1,
-	}, true
+	return sig, true
 }
