@@ -126,8 +126,7 @@ func PushTargets(command, output string) []PushTarget {
 	return targets
 }
 
-// pushScriptUnknown reports a shell -c script that mentions push but whose
-// text cannot be read, so its flags are unknown.
+// pushScriptUnknown reports a shell -c script whose text cannot be read.
 func pushScriptUnknown(args []*syntax.Word) bool {
 	words, literal := shellWords(args)
 	if len(words) < 3 || !literal[0] || !slices.Contains([]string{"sh", "bash", "zsh"}, path.Base(words[0])) {
@@ -135,13 +134,7 @@ func pushScriptUnknown(args []*syntax.Word) bool {
 	}
 	for i := 1; i+1 < len(words); i++ {
 		if literal[i] && strings.HasPrefix(words[i], "-") && !strings.HasPrefix(words[i], "--") && strings.Contains(words[i][1:], "c") {
-			mentions := false
-			syntax.Walk(args[i+1], func(node syntax.Node) bool {
-				lit, ok := node.(*syntax.Lit)
-				mentions = mentions || ok && strings.Contains(lit.Value, "push")
-				return true
-			})
-			return !literal[i+1] && mentions
+			return !literal[i+1]
 		}
 	}
 	return false
