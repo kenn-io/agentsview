@@ -327,7 +327,11 @@ func TestProviderParserHostedOMPExplicitOnlyCaseReferenceRoundTrip(t *testing.T)
 // parent from an ordinary open on a case-insensitive host either, and an exact
 // readable sibling or distinct parent keeps its precedence. Windows client keys
 // fold case, so their reference reaches the structural entry, and the
-// reference's own spelling still names a headerless parent.
+// reference's own spelling still names a headerless parent. Parent references
+// are literal paths, so a '#' in one is part of the filename and never selects
+// a source inside a shared container: a missing "parent.jsonl#old.jsonl" must
+// not fall back to the captured "parent.jsonl", while a captured file really
+// named with the '#' still resolves exactly.
 func TestProviderParserHostedOMPStoredParentReference(t *testing.T) {
 	const posixKey = "/captures/project/parent/worker.jsonl"
 	const windowsKey = `C:\sessions\project\parent\worker.jsonl`
@@ -347,6 +351,10 @@ func TestProviderParserHostedOMPStoredParentReference(t *testing.T) {
 		{"distinct parent wins", posixKey, "child", "/captures/elsewhere/Parent.jsonl", structural, "omp:distinct-id", map[string]string{
 			"elsewhere/Parent.jsonl": `{"type":"session","id":"distinct-id"}`,
 		}},
+		{"hash-suffixed reference is literal", posixKey, "child", "/captures/project/parent.jsonl#old.jsonl", structural, "", nil},
+		{"captured file named with the hash", posixKey, "child", "/captures/project/parent.jsonl#old.jsonl", structural, "omp:hash-named-parent", map[string]string{
+			"project/parent.jsonl#old.jsonl": `{"type":"session","id":"hash-named-parent"}`,
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bodies := map[string]string{
@@ -362,44 +370,6 @@ func TestProviderParserHostedOMPStoredParentReference(t *testing.T) {
 			got := hosted.Outcome.Results[0].Result.Session
 			assert.Equal(t, tc.want, got.ParentSessionID)
 			assert.Equal(t, parser.RelSubagent, got.RelationshipType)
-		})
-	}
-}
-
-// Oh My Pi parent references are literal paths, so a '#' in one is part of the
-// filename and never selects a source inside a shared container. Replay must
-// not fall back from a missing "parent.jsonl#old.jsonl" to the captured
-// "parent.jsonl" and adopt that file's header ID; local parsing leaves the
-// parent unresolved. A captured file that really is named with the '#' still
-// resolves exactly.
-func TestProviderParserHostedOMPHashSuffixedParentIsLiteral(t *testing.T) {
-	const childKey = "/captures/project/parent/worker.jsonl"
-	const reference = "/captures/project/parent.jsonl#old.jsonl"
-	for _, tc := range []struct {
-		name  string
-		extra map[string]string
-		want  string
-	}{
-		{"missing hash-suffixed parent", nil, ""},
-		{"captured file named with the hash", map[string]string{
-			"project/parent.jsonl#old.jsonl": `{"type":"session","id":"hash-named-parent"}`,
-		}, "omp:hash-named-parent"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			bodies := map[string]string{
-				// Structure: project/parent.jsonl owns the subagent directory
-				// project/parent/ that holds the child.
-				"project/parent/worker.jsonl": `{"type":"session","id":"child","parentSession":` + strconv.Quote(reference) + "}\n",
-				"project/parent.jsonl":        `{"type":"session","id":"container-parent"}` + "\n",
-			}
-			for name, body := range tc.extra {
-				bodies[name] = body + "\n"
-			}
-			manifest, objects := hostedCaseManifest(t, parser.AgentOMP, childKey, bodies)
-			hosted := derivePiManifest(t, manifest, objects)
-			require.Len(t, hosted.Outcome.Results, 1)
-			got := hosted.Outcome.Results[0].Result.Session
-			assert.Equal(t, tc.want, got.ParentSessionID)
 		})
 	}
 }

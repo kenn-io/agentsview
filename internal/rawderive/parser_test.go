@@ -392,6 +392,10 @@ func TestStablePathMapResolvesOriginalClientPathAliases(t *testing.T) {
 // A source key directly under the filesystem root and declared root aliases
 // are Pi-family replay inputs. Every other provider keeps the prior lexical
 // derivation: no client root for "/project/...", and no declared aliases.
+// The project's Claude planner never emits root aliases, but rawsync manifest
+// validation accepts a valid externally supplied v2 manifest for any provider
+// that carries them, so the Claude "declared root alias" row pins that the
+// replay ignores such an alias rather than resolving through it.
 func TestStablePathMapScopesFilesystemRootAndRootAliasesToPiFamily(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -408,12 +412,20 @@ func TestStablePathMapScopesFilesystemRootAndRootAliasesToPiFamily(t *testing.T)
 		// Pi-family providers resolve it.
 		embedded string
 		piOnly   bool
+		// skipClaude drops a Claude row that another test already owns.
+		skipClaude bool
 	}{
-		{"filesystem-root source key", "/project/session-a.jsonl", nil, "/project/session-a/tool-results/r1.txt", true},
-		{"declared root alias", "/srv/project/session-a.jsonl", []string{"/alias"}, "/alias/project/session-a/tool-results/r1.txt", true},
-		{"derived client root", "/srv/project/session-a.jsonl", []string{"/alias"}, "/srv/project/session-a/tool-results/r1.txt", false},
+		{"filesystem-root source key", "/project/session-a.jsonl", nil, "/project/session-a/tool-results/r1.txt", true, false},
+		{"declared root alias", "/srv/project/session-a.jsonl", []string{"/alias"}, "/alias/project/session-a/tool-results/r1.txt", true, false},
+		// The derived client root resolving for Claude is owned by
+		// TestStablePathMapResolvesOriginalClientPathAliases; the Pi and OMP
+		// rows show declaring aliases does not displace it.
+		{"derived client root", "/srv/project/session-a.jsonl", []string{"/alias"}, "/srv/project/session-a/tool-results/r1.txt", false, true},
 	} {
 		for _, provider := range []parser.AgentType{parser.AgentClaude, parser.AgentPi, parser.AgentOMP} {
+			if tc.skipClaude && provider == parser.AgentClaude {
+				continue
+			}
 			t.Run(tc.name+"/"+string(provider), func(t *testing.T) {
 				t.Parallel()
 				manifest := parserTestManifest(t, provider, tc.sourceKey, []rawsync.Entry{

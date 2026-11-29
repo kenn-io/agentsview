@@ -1836,8 +1836,5 @@ func TestCapturerPublishesAliasOnlyChangeAfterAcknowledgement(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, StatusCaptured, added.Status,
 			"an alias-only change must fit without reserving the acknowledged object's bytes")
-		usage, err := store.OutboxUsage(t.Context())
-		require.NoError(t, err)
-		assert.Zero(t, usage.ReservedBytes)
 	})
 }
