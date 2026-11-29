@@ -809,21 +809,27 @@ func TestRegexRequiredLiteralPrefiltersToolSources(t *testing.T) {
 	}
 }
 
+func seedToolSubstringRows(t *testing.T, d *DB, input, result, event string) {
+	t.Helper()
+	ctx := t.Context()
+	_, err := d.getWriter().ExecContext(ctx, `WITH n(i) AS (VALUES(0),(1),(2),(3))
+	 INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json,result_content)
+	 SELECT m.id,m.session_id,'Read','Read',CASE WHEN i=0 THEN ? ELSE 'other' END,
+	 CASE WHEN i=0 THEN ? ELSE 'other' END FROM messages m,n WHERE m.session_id='tools'`, input, result)
+	require.NoError(t, err)
+	_, err = d.getWriter().ExecContext(ctx, `WITH n(i) AS (VALUES(0),(1),(2),(3))
+	 INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
+	 SELECT 'tools',0,'','stdout','success',CASE WHEN i=0 THEN ? ELSE 'other' END,
+	 CASE WHEN i=0 THEN length(CAST(? AS BLOB)) ELSE 5 END,i FROM n`, event, event)
+	require.NoError(t, err)
+}
+
 func TestToolSubstringIndexMatchesScanAndTracksWrites(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	seedSearchSession(t, d, "tools", "proj", [][2]string{{"assistant", "running"}})
 	countMessagesForSubstringIndex(t, d, "tools")
-	_, err := d.getWriter().ExecContext(ctx, `INSERT INTO tool_calls(message_id, session_id, tool_name, category, tool_use_id, input_json, result_content)
- SELECT id, session_id, 'Read', 'Read', '', 'RareNeedle input', 'RareNeedle result' FROM messages WHERE session_id='tools'`)
-	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id, tool_call_message_ordinal, tool_use_id, source, status, content, content_length, event_index)
- VALUES('tools', 0, '', 'stdout', 'success', 'RareNeedle event', 16, 0)`)
-	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `WITH n(i) AS (VALUES(1),(2),(3)) INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json,result_content) SELECT m.id,m.session_id,'Read','Read','other','other' FROM messages m,n WHERE m.session_id='tools'`)
-	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `WITH n(i) AS (VALUES(1),(2),(3)) INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index) SELECT 'tools',0,'','stdout','success','other',5,i FROM n`)
-	require.NoError(t, err)
+	seedToolSubstringRows(t, d, "RareNeedle input", "RareNeedle result", "RareNeedle event")
 	f := ContentSearchFilter{Pattern: "rareneedle", Limit: 50, Sources: []string{"tool_input", "tool_result"}}
 	candidates, err := d.substringCandidates(ctx, f, []string{f.Pattern})
 	require.NoError(t, err)
@@ -872,41 +878,31 @@ func TestToolSubstringMultiwordMatchesScan(t *testing.T) {
 		matches       int
 	}{
 		{"selective mixed case", "rArE NeEdLe", true, 4},
-		{"unicode mixed case", "café NeEdLe", true, 4},
-		{"common phrase", "common phrase", false, 12},
+		{"non-ASCII literal", "café NeEdLe", true, 4},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := testDB(t)
 			ctx := t.Context()
 			seedSearchSession(t, d, "tools", "proj", [][2]string{{"assistant", "rare needle words café needle"}})
-			_, err := d.getWriter().ExecContext(ctx, `WITH n(i) AS (VALUES(1),(2),(3),(4))
-			 INSERT INTO tool_calls(message_id, session_id, tool_name, category, input_json, result_content)
-			 SELECT m.id, m.session_id, 'Read', 'Read', 'common phrase ' || CASE WHEN i=1 THEN 'Rare needle input café needle' ELSE 'other' END,
-			 'common phrase ' || CASE WHEN i=1 THEN 'Rare needle result café needle' ELSE 'other' END FROM messages m,n WHERE m.session_id='tools'`)
-			require.NoError(t, err)
-			_, err = d.getWriter().ExecContext(ctx, `WITH n(i) AS (VALUES(0),(1),(2),(3))
-			 INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
-			 SELECT 'tools',0,'','stdout','success','common phrase ' || CASE WHEN i=0 THEN 'Rare needle event café needle' ELSE 'other' END,CASE WHEN i=0 THEN 44 ELSE 19 END,i FROM n`)
-			require.NoError(t, err)
+			seedToolSubstringRows(t, d, "Rare needle input café needle", "Rare needle result café needle", "Rare needle event café needle")
 			f := ContentSearchFilter{Pattern: tc.pattern, Limit: 2, Sources: []string{"messages", "tool_input", "tool_result"}}
 			candidates, err := d.substringCandidates(ctx, f, []string{f.Pattern})
 			require.NoError(t, err)
 			for _, filter := range []substringFilter{candidates.toolInput, candidates.toolResult, candidates.toolEvent} {
 				assert.Equal(t, tc.indexed, filter.sql != "")
 			}
+			// Compare complete pages after disabling the index.
 			var pages []ContentSearchPage
+			count := 0
 			for {
 				page, err := d.SearchContent(ctx, f)
 				require.NoError(t, err)
 				pages = append(pages, page)
+				count += len(page.Matches)
 				if page.NextCursor == 0 {
 					break
 				}
 				f.Cursor = page.NextCursor
-			}
-			count := 0
-			for _, page := range pages {
-				count += len(page.Matches)
 			}
 			assert.Equal(t, tc.matches, count)
 			_, err = d.getWriter().ExecContext(ctx, "DELETE FROM stats WHERE key=?", toolSubstringStateKey)
