@@ -29,13 +29,13 @@ func hermesRawPlanForHome(t *testing.T, home string) (RawCapturePlan, error) {
 func TestHermesRawCapturePlanStopsAtPerHomeEntryLimit(t *testing.T) {
 	home := canonicalRawCaptureTestPath(t, t.TempDir())
 	createHermesStateDB(t, home)
-	writeHermesRawTranscripts(t, home, 0, hermesRawCaptureMaxEntries-1)
+	writeHermesRawTranscripts(t, home, 0, RawCaptureMaxEntries-1)
 
 	plan, err := hermesRawPlanForHome(t, home)
 	require.NoError(t, err, "state.db plus 4,095 transcripts is exactly the limit")
-	assert.Len(t, plan.Entries, hermesRawCaptureMaxEntries)
+	assert.Len(t, plan.Entries, RawCaptureMaxEntries)
 
-	writeHermesRawTranscripts(t, home, hermesRawCaptureMaxEntries-1, 1)
+	writeHermesRawTranscripts(t, home, RawCaptureMaxEntries-1, 1)
 	_, err = hermesRawPlanForHome(t, home)
 	require.ErrorIs(t, err, ErrInvalidRawCapturePlan)
 	require.ErrorContains(t, err, "at least 4097 manifest entries; the per-home limit is 4096")
@@ -43,7 +43,7 @@ func TestHermesRawCapturePlanStopsAtPerHomeEntryLimit(t *testing.T) {
 	require.NoError(t, os.Remove(filepath.Join(home, "state.db")))
 	plan, err = hermesRawPlanForHome(t, home)
 	require.NoError(t, err, "4,096 transcripts without a database is exactly the limit")
-	assert.Len(t, plan.Entries, hermesRawCaptureMaxEntries)
+	assert.Len(t, plan.Entries, RawCaptureMaxEntries)
 	assert.Empty(t, plan.SnapshotPath)
 }
 
@@ -53,7 +53,7 @@ func TestHermesRawProfilesIsolateOverLimitAndSymlinkedProfiles(t *testing.T) {
 	beta := filepath.Join(container, "beta")
 	require.NoError(t, os.MkdirAll(alpha, 0o700))
 	createHermesStateDB(t, alpha)
-	writeHermesRawTranscripts(t, alpha, 0, hermesRawCaptureMaxEntries)
+	writeHermesRawTranscripts(t, alpha, 0, RawCaptureMaxEntries)
 	betaFile := writeHermesRawTranscript(t, beta, "one.jsonl")
 	// A symlinked child is not a profile for local parsing, so raw capture
 	// neither follows it nor lets it stop the container scan.

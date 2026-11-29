@@ -859,6 +859,7 @@ func TestRawSyncHermesResolvedProfilesNameDoesNotMakeContainer(t *testing.T) {
 		setup func(t *testing.T, base string) (spelled, resolved string, want map[string][]string)
 	}{
 		{"ordinary alias to a database-only home", func(t *testing.T, base string) (string, string, map[string][]string) {
+			t.Helper()
 			profiles := filepath.Join(base, ".hermes", "profiles")
 			writeHermesProfileState(t, profiles, "profiles-session")
 			alias := filepath.Join(base, "alias")
@@ -867,6 +868,7 @@ func TestRawSyncHermesResolvedProfilesNameDoesNotMakeContainer(t *testing.T) {
 			return alias, profiles, map[string][]string{anchor: {anchor}}
 		}},
 		{"in-home sessions link", func(t *testing.T, base string) (string, string, map[string][]string) {
+			t.Helper()
 			home := filepath.Join(base, "home")
 			writeHermesProfileState(t, home, "home-session")
 			target := filepath.Join(home, ".hermes", "profiles")
@@ -1207,11 +1209,13 @@ func TestRawSyncHermesOldSelectionsResumeOnlyWhenRoleIsProven(t *testing.T) {
 		proven bool
 	}{
 		{"explicit state.db", func(t *testing.T, base string) string {
+			t.Helper()
 			home := filepath.Join(base, "home")
 			writeHermesProfileState(t, home, "home-session")
 			return filepath.Join(home, "state.db")
 		}, true},
 		{"linked profiles container", func(t *testing.T, base string) string {
+			t.Helper()
 			store := filepath.Join(base, "store")
 			writeHermesProfileState(t, filepath.Join(store, "alpha"), "alpha-session")
 			link := filepath.Join(base, ".hermes", "profiles")
@@ -1220,11 +1224,13 @@ func TestRawSyncHermesOldSelectionsResumeOnlyWhenRoleIsProven(t *testing.T) {
 			return link
 		}, true},
 		{"ordinary home", func(t *testing.T, base string) string {
+			t.Helper()
 			home := filepath.Join(base, "home")
 			writeHermesProfileState(t, home, "home-session")
 			return home
 		}, false},
 		{"real bare sessions directory", func(t *testing.T, base string) string {
+			t.Helper()
 			home := filepath.Join(base, "home")
 			writeHermesProfileState(t, home, "home-session")
 			sessions := filepath.Join(home, "sessions")
@@ -1232,6 +1238,7 @@ func TestRawSyncHermesOldSelectionsResumeOnlyWhenRoleIsProven(t *testing.T) {
 			return sessions
 		}, false},
 		{"bare sessions link", func(t *testing.T, base string) string {
+			t.Helper()
 			home := filepath.Join(base, "home")
 			writeHermesProfileState(t, home, "home-session")
 			target := filepath.Join(home, "transcripts")

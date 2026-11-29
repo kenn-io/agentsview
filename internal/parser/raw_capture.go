@@ -16,6 +16,12 @@ const ProviderFeatureRawCapture = "raw capture"
 
 const ProviderFeatureRawSnapshotSessions = "raw snapshot sessions"
 
+// RawCaptureMaxEntries is the default manifest entry limit. rawsync initializes
+// DefaultManifestLimits().MaxEntries from it; custody may be given explicit
+// ManifestLimits, and providers that treat a source as one atomic manifest stop
+// planning past this default.
+const RawCaptureMaxEntries = 4096
+
 var ErrInvalidRawCapturePlan = errors.New("invalid raw capture plan")
 
 // RawCaptureShape describes the physical shape a provider exposes for raw
