@@ -621,6 +621,10 @@ captures the other homes but stays incomplete, with `discovery_incomplete` in
 its failures, until the home is back within the limit. Sessions already archived
 from a skipped or `size_limit` home stay archived; skipping never deletes them.
 
+Watch limits how much discovery it does per audit. If an oversized home comes
+first, watch can take several hours to reach a later sibling without filesystem
+events. The discovery cursor resumes where it stopped at each audit interval.
+
 Backfill output, including `--format json`, and the checkpoint omit local
 paths, so they report only that discovery is incomplete. Each discovery pass of
 backfill or watch also writes a warning to standard error that names the
