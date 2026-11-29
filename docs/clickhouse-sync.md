@@ -21,11 +21,11 @@ path.
 
 In substring and regex modes, content search matches dialogue when you pass
 `--in messages` and reasoning when you pass `--in thinking`. Both modes include
-reasoning by default; pass `--in messages` to skip it. Regex search loads only
-bodies containing text that every match requires. When a pattern requires no
-such text, it loads every in-scope body from the selected sources into memory
-before matching and paginating. Hybrid keyword search matches dialogue, and
-semantic search uses rendered messages.
+reasoning by default; pass `--in messages` to skip it. When agentsview can
+extract text that every regex match requires, it uses that text to filter
+candidates. When it cannot extract usable required text, it reads every
+in-scope body. Hybrid keyword search matches dialogue, and semantic search uses
+rendered messages.
 
 The first push from each archive after upgrading to a binary that stores
 dialogue is a full push. It re-sends every session in your configured mirror
