@@ -621,8 +621,22 @@ func TestPRLinksBackfillUnknownState(t *testing.T) {
 				defer db.Close()
 			}
 			require.ErrorContains(t, err, "PR link backfill state")
+			assert.NotContains(t, err.Error(), "cursor")
 		})
 	}
+}
+
+func TestPRLinksBackfillBatchUnknownState(t *testing.T) {
+	d := testDB(t)
+	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `INSERT INTO stats(key, value) VALUES (?, ?)`, prLinksBackfillStateKey, "2:all:cursor")
+		return err
+	}))
+	d.prLinksBackfillPending.Store(true)
+	err := d.BackfillPRLinks(t.Context())
+	require.ErrorContains(t, err, "PR link backfill state")
+	assert.NotContains(t, err.Error(), "cursor")
+	assert.True(t, d.prLinksBackfillPending.Load())
 }
 
 func TestPRLinksBackfillFreshArchive(t *testing.T) {

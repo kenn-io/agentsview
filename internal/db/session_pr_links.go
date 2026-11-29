@@ -397,7 +397,7 @@ func (db *DB) preparePRLinksBackfill(ctx context.Context, progress OpenProgressF
 		return fmt.Errorf("reading PR link backfill state: %w", err)
 	}
 	if _, _, known := parsePRLinksBackfillState(raw); !known {
-		return fmt.Errorf("unknown PR link backfill state: %q", raw)
+		return errors.New("unknown PR link backfill state")
 	}
 	db.prLinksBackfillPending.Store(true)
 	if deferBackfill {
@@ -453,7 +453,7 @@ func (db *DB) backfillPRLinksBatch(ctx context.Context) (bool, error) {
 		}
 		scope, cursor, known := parsePRLinksBackfillState(raw)
 		if !known {
-			return false, fmt.Errorf("unknown PR link backfill state: %q", raw)
+			return false, errors.New("unknown PR link backfill state")
 		}
 		candidate := "EXISTS(SELECT 1 FROM tool_calls t WHERE t.session_id=sessions.id AND t.category IN ('Bash','Task') AND t.input_json IS NOT NULL)"
 		if scope == prLinksBackfillScopeAll {
@@ -501,9 +501,9 @@ func callPRLinks(ctx context.Context, category, input string) ([]PRLink, error) 
 		return nil, ctx.Err()
 	}
 	if !strings.Contains(input, `\u`) &&
-		!strings.Contains(input, `\\\n`) &&
-		!strings.Contains(input, `\\\r\n`) &&
-		!parser.MayContainPRCommand(input) && !(strings.Contains(input, `\`) && commitToolCallRE.MatchString(input)) {
+		!(strings.Contains(input, `\\\n`) || strings.Contains(input, `\\\r\n`)) &&
+		!(strings.Contains(input, `\`) && commitToolCallRE.MatchString(input)) &&
+		!parser.MayContainPRCommand(input) {
 		return nil, ctx.Err()
 	}
 	commands, ok := shellInputCommands(input)
