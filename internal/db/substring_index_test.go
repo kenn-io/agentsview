@@ -1161,11 +1161,13 @@ func TestRegexRequiredText(t *testing.T) {
 		want    []RegexText
 	}{
 		{`\bdeadline`, []RegexText{{Text: "deadline"}}},
-		{`\bresult.*\bdeadline`, []RegexText{{Text: "deadline"}}},
+		{`(?i)invoice`, []RegexText{{Text: "invoice", Fold: true}}},
+		{`\d+`, nil},
+		{`\bresult.*\bdeadline`, nil},
 		{`fo(o).*deadline`, []RegexText{{Text: "foo"}}},
 		{`fo(o)`, []RegexText{{Text: "foo"}}},
-		{`(?i)KELVINs中文ABC`, []RegexText{{Text: "elvin", Fold: true}}},
-		{`ab\x00cdef`, []RegexText{{Text: "cdef"}}},
+		{`(?i)KELVINs中文ABC`, nil},
+		{`ab\x00cdef`, nil},
 		{`\x00abc`, []RegexText{{Text: "abc"}}},
 	} {
 		t.Run(tc.pattern, func(t *testing.T) {
@@ -1177,7 +1179,7 @@ func TestRegexRequiredText(t *testing.T) {
 		fmt.Fprintf(&pattern, `\bword%04d `, i)
 	}
 	re := regexp.MustCompile(pattern.String())
-	assert.Equal(t, []RegexText{{Text: "word0000 "}}, RegexRequiredText(re))
+	assert.Empty(t, RegexRequiredText(re))
 	sqliteLiterals := regexBodyLiterals(re, requiredLiterals(re.String()))
 	assert.Greater(t, len(sqliteLiterals), 8)
 	assert.Len(t, capRegexLiterals(sqliteLiterals), 8)
