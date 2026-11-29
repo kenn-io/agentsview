@@ -18,9 +18,13 @@ var (
 )
 
 type BackfillSelection struct {
-	Provider                parser.AgentType
-	ConfiguredRootID        string
-	ProjectPath             string
+	Provider         parser.AgentType
+	ConfiguredRootID string
+	ProjectPath      string
+	// BeginBackfill resumes a run only when its selection re-encodes
+	// byte-for-byte. Omitting false keeps selections saved before this field
+	// resumable, and the snake_case key, unlike the untagged siblings, is kept
+	// because selections saved with it must resume too.
 	HermesProfilesContainer bool `json:"hermes_profiles_container,omitzero"`
 }
 
@@ -465,8 +469,10 @@ func (s *Store) BackfillRoots(ctx context.Context, runID string, provider parser
 	profilesContainers := make(map[string]bool)
 	if err == nil {
 		var snapshot backfillSelectionSnapshot
-		if err := json.Unmarshal([]byte(storedSelection), &snapshot); err != nil {
-			return nil, err
+		// A member this build does not know may change root meaning, so a
+		// selection from a newer build is refused instead of partly applied.
+		if err := json.Unmarshal([]byte(storedSelection), &snapshot, json.RejectUnknownMembers(true)); err != nil {
+			return nil, ErrBackfillConflict
 		}
 		for _, root := range snapshot.Roots {
 			if root.Provider == provider && root.HermesProfilesContainer {
