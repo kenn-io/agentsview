@@ -3643,8 +3643,9 @@ schemas keep their existing ordering behavior.
   A parent present only under the reference's own spelling resolves by that
   exact link. For Pi and OMO, only the structural parent's own file may claim
   the structural parent's name: a reference that spells that name through a
-  symlink and `..` but resolves to another file is omitted together with the
-  structural dependency, so hosted replay keeps filename identity and the
+  symlink and `..` but resolves to another file or to no file is omitted
+  together with the structural dependency, so hosted replay keeps filename
+  identity and the
   fork relationship instead of inventing or misbinding the delegation. Raw
   plans preserve physical
   JSONL bytes, including malformed files, and include existing parent

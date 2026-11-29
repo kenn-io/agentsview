@@ -473,13 +473,13 @@ becomes eligible. An incomplete attempt prints current aggregate progress and
 exits with status 2. Fix the unavailable root, local spool capacity, device
 authorization, network, or server rejection, then run the same command again.
 
-For Pi, Oh My Pi, OMO, StepCode, and Prime Agent, a transcript symlink that
-points outside its configured root leaves discovery incomplete for that
-provider. Healthy transcripts can still be captured and uploaded, but backfill
-cannot finish and watch defers deletions for that provider. Remove the symlink,
-or make it point inside the root, then run the command again. Status and errors
-do not include paths, so you may need to inspect the configured roots to find
-it.
+For Pi, Oh My Pi, OMO, StepCode, and Prime Agent, a transcript symlink or a
+directory symlink that points outside its configured root leaves discovery
+incomplete for that provider. Healthy transcripts can still be captured and
+uploaded, but backfill cannot finish and watch defers deletions for that
+provider. Remove the symlink, or make it point inside the root, then run the
+command again. Status and errors do not include paths, so you may need to
+inspect the configured roots to find it.
 
 Two failures end a run for good. Repeating the run cannot finish it, so start a
 new run ID to capture the affected source again:

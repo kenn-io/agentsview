@@ -819,10 +819,14 @@ func TestProviderParserHostedPiStructuralNameCollisionOmitsConflict(t *testing.T
 			structuralBody string
 			// sameFile makes proj/sub/<reference> a symlink to the structural file
 			// instead of a distinct file.
-			sameFile    bool
-			wantEntries []string
-			wantParent  string
-			wantRel     parser.RelationshipType
+			sameFile bool
+			// missingExplicit leaves proj/sub/<reference> unwritten, so the
+			// reference names nothing on disk while its cleaned spelling is the
+			// structural parent.
+			missingExplicit bool
+			wantEntries     []string
+			wantParent      string
+			wantRel         parser.RelationshipType
 		}{
 			{
 				name: "missing structural parent", reference: "parent.jsonl",
@@ -849,6 +853,16 @@ func TestProviderParserHostedPiStructuralNameCollisionOmitsConflict(t *testing.T
 				wantParent:  "same", wantRel: parser.RelSubagent,
 			},
 			{
+				// Local keeps the structural subagent relation on the filename
+				// identity. Capturing the structural file would let replay bind the
+				// missing reference to its header id.
+				name: "missing explicit physical target", reference: "parent.jsonl",
+				structuralBody:  `{"type":"session","id":"structural"}` + "\n",
+				missingExplicit: true,
+				wantEntries:     []string{run},
+				wantParent:      "parent", wantRel: parser.RelFork,
+			},
+			{
 				name: "nonstructural reference", reference: "other.jsonl",
 				structuralBody: `{"type":"session","id":"structural"}` + "\n",
 				wantEntries:    []string{other, structural, run},
@@ -870,7 +884,7 @@ func TestProviderParserHostedPiStructuralNameCollisionOmitsConflict(t *testing.T
 				}
 				if tc.sameFile {
 					require.NoError(t, os.Symlink(structuralPath, physical))
-				} else {
+				} else if !tc.missingExplicit {
 					writePiDeriveFixture(t, physical, `{"type":"session","id":"explicit"}`+"\n")
 				}
 				// The reference is built by hand because filepath.Join would clean it.
@@ -883,6 +897,15 @@ func TestProviderParserHostedPiStructuralNameCollisionOmitsConflict(t *testing.T
 				sources, err := provider.SourcesForChangedPath(t.Context(), parser.ChangedPathRequest{Path: child})
 				require.NoError(t, err)
 				require.Len(t, sources, 1)
+				if tc.missingExplicit {
+					// Local parsing falls back to the reference's filename identity
+					// and still recognizes the structural delegation.
+					local, err := provider.Parse(parser.WithoutFilesystemProjectDiscovery(t.Context()), parser.ParseRequest{Source: sources[0]})
+					require.NoError(t, err)
+					require.Len(t, local.Results, 1)
+					assert.Equal(t, provider.Definition().IDPrefix+"parent", local.Results[0].Result.Session.ParentSessionID)
+					assert.Equal(t, parser.RelSubagent, local.Results[0].Result.Session.RelationshipType)
+				}
 
 				manifest, objects := manifestFromCapturePlan(t, agent, provider, sources[0])
 				var captured []string

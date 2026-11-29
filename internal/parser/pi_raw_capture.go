@@ -305,6 +305,8 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 	var capturedFiles []capturedFile
 	var readErr error
 	structuralConflict := false
+	// OMP reads its structural parent first and never reaches this conflict.
+	guardsStructuralName := structuralParentLogical != "" && p.Def.Type != AgentOMP
 	// Every file read here is captured before its header is scanned, so custody
 	// never depends on the scan. The primary keeps the shared parser's tolerance
 	// of oversized records. A parent lookup scans like local and hosted
@@ -330,6 +332,17 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 		}
 		info, err := os.Stat(path)
 		if os.IsNotExist(err) {
+			// A missing reference whose lexical spelling is the structural parent
+			// (it reaches a different directory through a symlink and "..") would
+			// let hosted replay bind it to the captured structural entry, so the
+			// structural dependency is omitted as for any other conflicting file.
+			// Only the configured spelling counts: a missing file cannot register
+			// a root alias, so replay cannot bind another spelling to the entry.
+			if guardsStructuralName && path != structuralParentPath {
+				if rel, ok := relUnder(src.Root, filepath.Clean(path)); ok && filepath.ToSlash(rel) == structuralParentLogical {
+					structuralConflict = true
+				}
+			}
 			return "", false
 		}
 		if err != nil {
@@ -380,7 +393,7 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 		// identity. A read spelled exactly as the structural path is that file
 		// already; a cleaned comparison would collapse "link/.." and miss the
 		// collision.
-		if structuralParentLogical != "" && logical == structuralParentLogical && p.Def.Type != AgentOMP {
+		if guardsStructuralName && logical == structuralParentLogical {
 			if structuralConflict {
 				return "", false
 			}
