@@ -1360,8 +1360,10 @@ Copies made in SQL, such as the orphan copy during resync, fill them with the
 functions, which compute the same values.
 
 An archive written before these columns existed gains them on its next writable
-open, which fills them for every message in the same transaction. PostgreSQL
-stores the same counters at push.
+open. A daemon fills existing rows after listening, using a cursor in `stats`.
+A temporary reserved range in `user_version` makes older builds reject the
+archive until the fill ends. Non-daemon opens finish the fill before returning.
+PostgreSQL stores the same counters at push.
 
 ### Sidebar tree index
 

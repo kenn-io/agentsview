@@ -989,6 +989,9 @@ type DB struct {
 	usageFlights         kept.Flights[DailyUsageResult]
 	sessionStatsFacts    *sessionStatsFactsMemo
 	frustrationMemo      FrustrationMarkerMemo
+	usageRollupMu        sync.Mutex
+	usageRollupReaders   int
+	usageRollupIdle      chan struct{}
 	usageBackfillMu      sync.Mutex
 	usageBackfillCancel  context.CancelFunc
 	usageBackfillDone    chan struct{}
@@ -1463,6 +1466,41 @@ func configureReaderPool(reader *sql.DB) {
 	// the full schema.
 	reader.SetMaxIdleConns(readerMaxOpenConns)
 	reader.SetConnMaxIdleTime(readerConnMaxIdleTime)
+}
+
+// holdUsageRollup lets the counter fill yield between batches while reads run.
+func (db *DB) holdUsageRollup() func() {
+	db.usageRollupMu.Lock()
+	if db.usageRollupReaders == 0 {
+		db.usageRollupIdle = make(chan struct{})
+	}
+	db.usageRollupReaders++
+	db.usageRollupMu.Unlock()
+	return func() {
+		db.usageRollupMu.Lock()
+		db.usageRollupReaders--
+		if db.usageRollupReaders == 0 {
+			close(db.usageRollupIdle)
+		}
+		db.usageRollupMu.Unlock()
+	}
+}
+
+func (db *DB) waitForUsageRollups(ctx context.Context) error {
+	for {
+		db.usageRollupMu.Lock()
+		if db.usageRollupReaders == 0 {
+			db.usageRollupMu.Unlock()
+			return nil
+		}
+		idle := db.usageRollupIdle
+		db.usageRollupMu.Unlock()
+		select {
+		case <-idle:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 }
 
 func (db *DB) tryAcquireBulkRead() (func(), bool) {
@@ -2574,8 +2612,20 @@ func readUserVersion(ctx context.Context, conn interface {
 	return version, archiveOnly, nil
 }
 
+// Reserve two small ranges outside normal parser versions for pending fills.
+const usageCounterFillVersionBase = 1 << 30
+
+func isUsageCounterFillVersion(version int) bool {
+	version -= usageCounterFillVersionBase
+	return (version >= 0 && version <= dataVersion) ||
+		(version >= archiveOnlyVersionBase && version <= archiveOnlyVersionBase+dataVersion)
+}
+
 // DecodeUserVersion returns the parser version and permanent archive-only mode.
 func DecodeUserVersion(version int) (int, bool) {
+	if isUsageCounterFillVersion(version) {
+		version -= usageCounterFillVersionBase
+	}
 	if version >= archiveOnlyVersionBase {
 		return version - archiveOnlyVersionBase, true
 	}
@@ -2583,6 +2633,13 @@ func DecodeUserVersion(version int) (int, bool) {
 }
 
 func writeUserVersion(ctx context.Context, tx *sql.Tx, version int) error {
+	var current int
+	if err := tx.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&current); err != nil {
+		return err
+	}
+	if isUsageCounterFillVersion(current) {
+		version += usageCounterFillVersionBase
+	}
 	var metadataExists bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'archive_metadata')`).Scan(&metadataExists); err != nil {
 		return err
@@ -3636,6 +3693,16 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 	}
 	if err := addMessageUsageCounters(ctx, w, progress); err != nil {
 		return err
+	}
+	pending, err := usageCounterFillPending(w.QueryRowContext(ctx, usageCounterFillPendingSQL))
+	if err != nil {
+		return err
+	}
+	if !deferMessageFTSRepair && pending {
+		progress.report("Filling message usage counters")
+		if err := fillMessageUsageCounters(ctx, w); err != nil {
+			return fmt.Errorf("filling message usage counters: %w", err)
+		}
 	}
 	if _, err := w.ExecContext(ctx, artifactSessionQueueTriggerCreatesSQL); err != nil {
 		return fmt.Errorf("installing artifact session queue triggers: %w", err)
