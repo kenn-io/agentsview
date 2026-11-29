@@ -539,13 +539,13 @@ How a root is spelled decides what it captures:
 - `~/.hermes/sessions`, or any bare `.../sessions`, is the transcript directory
   of its parent home, so the home is `~/.hermes` and its database is
   `~/.hermes/state.db`. When that `sessions` is a link to a directory outside
-  the home, raw capture still uploads the home's own database, never one next
-  to the link's target. The outside transcripts are not uploaded with the
-  home, so discovery for that home stays incomplete and warns. Adding that
-  directory to `hermes_sessions_dirs` uploads it as a separate source under its
-  own root; the home's warning and incomplete status remain. A link to another
-  directory inside the home keeps that directory's transcripts, and raw watch
-  also watches the home's database and its WAL.
+  the home, even a missing one, raw capture still uploads the home's own
+  database, never one next to the link's target. The outside transcripts are
+  not uploaded with the home, so discovery for that home stays incomplete and
+  warns. Adding that directory to `hermes_sessions_dirs` uploads it as a
+  separate source under its own root; the home's warning and incomplete status
+  remain. A link to another directory inside the home keeps that directory's
+  transcripts, and raw watch also watches the home's database and its WAL.
 - `.../state.db` makes its directory the home, whether the database exists yet
   or not, including `~/.hermes/profiles/state.db`, which selects that database
   alone unless `~/.hermes/profiles` is also configured as a container. Use it
@@ -565,13 +565,12 @@ in it. Two spellings of one directory, such as a link `~/.hermes/sessions` and
 an alias to the same transcripts, each keep their own role in either order and
 upload as two sources that carry the same transcript files. This includes a
 profiles container and a bare `.../sessions` directory that resolve to the same
-directory. Start a new run ID
-if you retarget a configured link or change a directory between an ordinary
-home and a profiles container, even if its resolved path stays the same. A
-backfill run saved before this behavior resumes only for `.../state.db` roots
-and profiles containers. An ordinary home, a bare `.../sessions` or an alias
-could each have been saved as the same value, so those runs need a new run ID
-once. A database-only home can omit `sessions/`;
+directory. Start a new run ID if you retarget a configured link or change a
+directory between an ordinary home and a profiles container, even if its
+resolved path stays the same. A backfill run saved before this behavior resumes
+only for `.../state.db` roots and profiles containers. An ordinary home, a bare
+`.../sessions` or an alias could each have been saved as the same value, so
+those runs need a new run ID once. A database-only home can omit `sessions/`;
 AgentsView captures `state.db` and keeps the sessions path in its watch plan for
 transcripts added later. A configured profiles container stays the owner of its
 individual profile sources, including profiles created later. Symlinks and files
@@ -582,10 +581,9 @@ Raw capture follows a linked `sessions/` directory or transcript only when the
 link resolves inside the same home, so one profile never captures another's
 files. A link to anywhere else, a dangling link and a directory with a
 transcript-shaped name are skipped without failing the home, while the rest of
-the home still uploads. A `sessions/` link outside the home, including one
-whose target is missing, also keeps that home's discovery incomplete with a
-warning. To upload transcripts kept outside a home, add that directory to
-`hermes_sessions_dirs` as its own root; it uploads as a separate source.
+the home still uploads. A `sessions/` directory outside the home, including a
+missing outside target, leaves that home incomplete and warns even when the rest
+uploads. Add it as its own root, as described above, to upload it.
 
 Hosted Hermes refreshes replace session content but preserve archived sessions
 omitted from later snapshots, including removed database rows or transcripts.
