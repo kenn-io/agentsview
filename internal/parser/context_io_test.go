@@ -204,11 +204,13 @@ func TestPiRawCaptureHeaderScanStopsAfterContextCancellation(t *testing.T) {
 		write  func(t *testing.T, root string) string
 	}{
 		{"tolerant primary", 4, func(t *testing.T, root string) string {
+			t.Helper()
 			child := filepath.Join(root, "child.jsonl")
 			writePiRawFixture(t, child, headerAfterBlanks("child"))
 			return child
 		}},
 		{"strict parent", 6, func(t *testing.T, root string) string {
+			t.Helper()
 			parent := filepath.Join(root, "other", "parent.jsonl")
 			writePiRawFixture(t, parent, headerAfterBlanks("parent"))
 			child := filepath.Join(root, "child.jsonl")
