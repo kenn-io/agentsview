@@ -89,6 +89,7 @@ type auditDiscoveryScan struct {
 	checkedBefore int
 	checkedAfter  int
 	failed        bool
+	rejected      bool
 	events        <-chan auditDiscoveryEvent
 	cancel        context.CancelFunc
 	resume        chan struct{}
@@ -230,18 +231,29 @@ func (a *Auditor) auditProviderBounded(
 			a.stopDiscoveryScan(providerType)
 			return result, err
 		}
-		switch capture.Status {
-		case rawcapture.StatusCaptured:
-			result.Captured++
-		case rawcapture.StatusUnchanged:
-			result.Unchanged++
-		case rawcapture.StatusDegraded:
-			scan.failed = true
-			result.Degraded++
-		}
+		result.countCapture(capture.Status, scan)
 		if remaining == 0 {
 			return result, nil
 		}
+	}
+}
+
+// countCapture records one capture outcome. A degraded or rejected source
+// leaves the scan incomplete; only degraded also ends a backfill attempt, and
+// a rejected one makes a bounded watch pass report incomplete without changing
+// which absent sources reconcile.
+func (r *AuditResult) countCapture(status rawcapture.Status, scan *auditDiscoveryScan) {
+	switch status {
+	case rawcapture.StatusCaptured:
+		r.Captured++
+	case rawcapture.StatusUnchanged:
+		r.Unchanged++
+	case rawcapture.StatusDegraded:
+		scan.failed = true
+		r.Degraded++
+	case rawcapture.StatusRejected:
+		scan.failed = true
+		scan.rejected = true
 	}
 }
 
@@ -393,8 +405,8 @@ func (a *Auditor) finishDiscoveryScan(
 		}
 	}
 	result.PassFinished = true
-	result.Complete = discoveryComplete
-	if result.Complete {
+	result.Complete = discoveryComplete && !scan.rejected
+	if discoveryComplete {
 		for _, checkpoint := range scan.known {
 			if remaining == 0 {
 				break
@@ -614,7 +626,7 @@ func (a *Auditor) auditProviderFull(
 			result.Captured++
 		case rawcapture.StatusUnchanged:
 			result.Unchanged++
-		case rawcapture.StatusDegraded:
+		case rawcapture.StatusDegraded, rawcapture.StatusRejected:
 			result.Degraded++
 			degradedRootIDs[item.rootID] = struct{}{}
 		}
