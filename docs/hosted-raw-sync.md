@@ -510,10 +510,14 @@ sessions or write to the normal local SQLite archive, and S3 roots are excluded.
 Pi, Oh My Pi, OMO, StepCode, and Prime Agent support native raw capture and
 hosted parsing on `main`. The client captures the original JSONL and parent
 files inside the configured root. It omits a parent outside that root or one
-whose path would make the primary transcript ambiguous; the resulting parent
-link may dangle until multi-root capture is supported. Hosted parsing uses the
-captured files and derives project and skill names without reading the client
-working directory. Periodic audits refresh parent dependencies.
+whose path would make the primary transcript ambiguous; a parent outside that
+root may leave a dangling link until multi-root capture is supported. It also
+omits a parent that is a different file from an already captured one and whose
+path differs from it only by letter case, because the server rejects such
+manifests. That omission may also leave a dangling link, and multi-root capture
+does not change it. Hosted parsing uses the captured files and derives project
+and skill names without reading the client working directory. Periodic audits
+refresh parent dependencies.
 
 Captures without root aliases use manifest v1, including queued captures from
 older clients. A Pi-family capture whose parent needs an alternate root spelling

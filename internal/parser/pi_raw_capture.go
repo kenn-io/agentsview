@@ -314,19 +314,30 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 			}
 			return "", false
 		}
-		// Only a captured dependency can require alternate replay roots.
-		if len(plan.Entries) > 0 && alias != "" && alias != filepath.Clean(src.Root) && !slices.Contains(plan.RootAliases, alias) {
+		duplicate := -1
+		if !seen[logical] {
+			for i, captured := range capturedFiles {
+				if rawpath.PlatformKey(captured.path) != rawpath.PlatformKey(logical) {
+					continue
+				}
+				if !os.SameFile(captured.info, info) || !sameCaseInsensitivePathAlias(root, captured.path, logical) {
+					// The server rejects entries that differ only by letter
+					// case, so a distinct entry under the same platform key is
+					// omitted like any other unmappable dependency.
+					return "", false
+				}
+				duplicate = i
+				break
+			}
+		}
+		// Only a captured dependency can require alternate replay roots. An OMP
+		// alias of the structural parent is redundant: hosted replay recovers
+		// that parent without the alternate root.
+		redundantOMPAlias := duplicate >= 0 && p.Def.Type == AgentOMP
+		if len(plan.Entries) > 0 && alias != "" && alias != filepath.Clean(src.Root) && !redundantOMPAlias && !slices.Contains(plan.RootAliases, alias) {
 			plan.RootAliases = append(plan.RootAliases, alias)
 		}
 		if !seen[logical] {
-			duplicate := -1
-			for i, captured := range capturedFiles {
-				if strings.EqualFold(captured.path, logical) && os.SameFile(captured.info, info) &&
-					sameCaseInsensitivePathAlias(root, captured.path, logical) {
-					duplicate = i
-					break
-				}
-			}
 			if duplicate >= 0 {
 				// Keep one manifest entry for the physical file. Prefer the
 				// structural spelling so hosted replay can resolve it without

@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/rawpath"
 )
 
 func writePiRawFixture(t *testing.T, path, body string) {
@@ -370,7 +371,7 @@ func TestPiRawCaptureDeduplicatesEquivalentParentReads(t *testing.T) {
 	}
 }
 
-func TestPiRawCaptureKeepsCaseDistinctHardLinks(t *testing.T) {
+func TestPiRawCaptureOmitsCaseCollidingHardLinks(t *testing.T) {
 	root := t.TempDir()
 	parent := filepath.Join(root, "project", "Parent.jsonl")
 	structuralParent := filepath.Join(root, "project", "parent.jsonl")
@@ -391,11 +392,17 @@ func TestPiRawCaptureKeepsCaseDistinctHardLinks(t *testing.T) {
 	for _, entry := range plan.Entries {
 		paths = append(paths, entry.Path)
 	}
-	assert.ElementsMatch(t, []string{
-		"project/Parent.jsonl",
-		"project/parent.jsonl",
-		"project/parent/task/run-0/session.jsonl",
-	}, paths)
+	// The server rejects two entries that differ only by letter case, so a
+	// distinct physical entry colliding under the platform key is omitted
+	// instead of making the whole plan impossible to upload.
+	require.Len(t, paths, 2, "one case-colliding spelling must be omitted")
+	assert.Contains(t, paths, "project/parent/task/run-0/session.jsonl")
+	keys := map[string]string{}
+	for _, entryPath := range paths {
+		key := rawpath.PlatformKey(entryPath)
+		assert.NotContains(t, keys, key, "%q and %q collide under the platform key", entryPath, keys[key])
+		keys[key] = entryPath
+	}
 }
 
 func TestOMPRawCaptureDeduplicatesCaseAliasAcrossConfiguredRootSymlink(t *testing.T) {
@@ -427,7 +434,9 @@ func TestOMPRawCaptureDeduplicatesCaseAliasAcrossConfiguredRootSymlink(t *testin
 	plan, supported, err := ResolveRawCapturePlan(t.Context(), provider, sources[0])
 	require.NoError(t, err)
 	require.True(t, supported)
-	assert.Contains(t, plan.RootAliases, canonicalRoot)
+	// The structural parent is already captured under the configured spelling,
+	// so the redundant alternate-root reference needs no alias and stays v1.
+	assert.Empty(t, plan.RootAliases)
 	var paths []string
 	for _, entry := range plan.Entries {
 		paths = append(paths, entry.Path)
