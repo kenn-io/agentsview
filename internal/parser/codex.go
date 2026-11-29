@@ -1011,10 +1011,9 @@ func (b *codexSessionBuilder) handleFunctionCallOutput(ctx context.Context,
 	defer b.forgetToolCall(callID)
 
 	output, raw := parseCodexFunctionOutput(payload, b.agent)
-	if !output.Exists() {
-		if strings.TrimSpace(raw) == "" {
-			return
-		}
+	field := payload.Get("output")
+	if field.Type == gjson.Null {
+		return
 	}
 
 	switch b.toolCallNameForOutput(callID) {
@@ -1051,7 +1050,7 @@ func (b *codexSessionBuilder) handleFunctionCallOutput(ctx context.Context,
 			return true
 		})
 	default:
-		if text := strings.TrimSpace(raw); text != "" {
+		if text := strings.TrimSpace(raw); text != "" || field.Type == gjson.String {
 			source := "function_call_output"
 			status := ""
 			if payload.Get("type").Str == "custom_tool_call_output" {

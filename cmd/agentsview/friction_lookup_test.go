@@ -35,6 +35,7 @@ func TestFrictionLookupCLI(t *testing.T) {
 	}{
 		{"argument", []string{"--json", "--tool", "Bash", "TS2322"}, "", true, ""},
 		{"multiline stdin over HTTP", []string{"--format=json", "--limit=1"}, "src.ts:8:1: error TS2322: different\nmore detail\n", true, ""},
+		{"truecolor only", nil, "\x1b[38:2::1:2:3m", false, "text must be nonblank"},
 		{"blank stdin", nil, " \n", false, "text must be nonblank"},
 		{"oversize stdin", nil, strings.Repeat("x", db.MaxFrictionLookupText+1), false, "at most"},
 		{"invalid limit", []string{"--limit=101", "TS2322"}, "", false, "limit must be between"},

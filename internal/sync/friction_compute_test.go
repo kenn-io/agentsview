@@ -697,6 +697,8 @@ func TestFrictionRepairEvidence(t *testing.T) {
 		{"output without arguments", "codex-cloud", "{}", "ok", &terminal, false},
 		{"damaged input", "crush", "{", "ok", &terminal, false},
 		{"no event", "claude", input, "stale summary", nil, false},
+		{"child completed", "codex", input, "", &db.ToolResultEvent{Source: "wait_output", Status: "completed"}, false},
+		{"child notification", "codex", input, "", &db.ToolResultEvent{Source: "subagent_notification", Status: "completed"}, false},
 		{"only progress", "claude", input, "partial", &db.ToolResultEvent{Source: "progress", Content: "partial"}, false},
 		{"pending", "claude", input, "", &db.ToolResultEvent{Source: "tool_execution", Status: "pending"}, false},
 		{"running", "claude", input, "partial", &db.ToolResultEvent{Source: "tool_execution", Status: "running"}, false},

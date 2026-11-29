@@ -19,6 +19,8 @@ func TestErrorKey(t *testing.T) {
 		{"quoted absolute paths", `could not read "C:\Program Files\test\main.c"`, `could not read "/tmp/spaced folder/main.c"`, `could not write "/tmp/spaced folder/main.c"`},
 		{"color", "\x1b[31merror[E0277]\x1b[0m: bad type", "E0277", "E0599"},
 		{"go subtest", "--- FAIL: TestFoo (0.2s)\n    --- FAIL: TestFoo/Add (0.1s)\n    --- FAIL: TestFoo/Sub (0.1s)", "--- FAIL: TestFoo/Add", "--- FAIL: TestFoo/Sub"},
+		{"adjacent URL and location", "https://svc/p),/a/src.go:12", "https://svc/p),/b/src.go:54", "https://svc/q),/b/src.go:54"},
+		{"URL query punctuation", "https://svc?q=(x),/first", "https://svc?q=(x),/first", "https://svc?q=(x),/second"},
 		{"URL port", "dial https://svc:443/api", "dial https://svc:443/api", "dial https://svc:8443/api"},
 		{"URL query", "GET https://svc?q=/first", "GET https://svc?q=/first", "GET https://svc?q=/second"},
 		{"system error code", "error 0x80070005", "error 0x80070005", "error 0x80004005"},

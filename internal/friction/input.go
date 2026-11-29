@@ -3,11 +3,13 @@ package friction
 import (
 	"cmp"
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/signals"
 )
 
@@ -62,39 +64,77 @@ const (
 	repairPassed
 )
 
-func (c RawToolCall) repairOutcome(failed bool) repairOutcome {
-	if failed || c.EventStatus == "failed" {
+func (c RawToolCall) repairOutcome(agent string, failed bool) repairOutcome {
+	switch c.EventStatus {
+	case "failed", "error", "errored", "denied", "cancelled":
 		return repairFailed
 	}
 	if c.EventStatus != "" && !signals.IsCompletedToolStatus(c.EventStatus) {
 		return repairUnknown
 	}
 	switch c.EventSource {
+	case "wait_output", "subagent_notification", "progress":
+		// These describe a child or an update, not the call's completion.
+		return repairUnknown
 	case "tool_result", "function_call_output", "custom_tool_call_output", "tool_execution":
-	case "":
-		// Some providers retain a terminal status without a source label.
-		// EventStatus is populated only from a paired event.
+	default:
 		if !signals.IsCompletedToolStatus(c.EventStatus) {
 			return repairUnknown
 		}
-	default:
-		return repairUnknown
 	}
-	// Empty retained content with a recorded payload is a stripped result.
 	if c.LastEventContent == "" && c.EventContentLength != 0 {
-		return repairUnknown
+		return repairUnknown // stripped by storage policy
 	}
-	if negativeResult.MatchString(c.LastEventContent) ||
-		(c.ResultContent != c.LastEventContent && negativeResult.MatchString(c.ResultContent)) {
+	if c.Category == "Bash" || (c.Category == "" && parser.NormalizeToolCategory(c.ToolName) == "Bash") {
+		if agent == "codex" && c.EventSource == "function_call_output" {
+			if code, ok := codexExitCode(c.LastEventContent); ok {
+				if code != 0 {
+					return repairFailed
+				}
+				return repairPassed
+			}
+		}
+		if negativeResult.MatchString(c.LastEventContent) ||
+			(c.ResultContent != c.LastEventContent && negativeResult.MatchString(c.ResultContent)) {
+			return repairFailed
+		}
+	}
+	if failed {
 		return repairFailed
 	}
 	return repairPassed
 }
 
+// A command can print JSON too. Only interpret the execution envelope,
+// never a nested field or a substring of stdout.
+func codexExitCode(text string) (int, bool) {
+	if !strings.HasPrefix(text, "{") {
+		return 0, false
+	}
+	var envelope struct {
+		Output   *string `json:"output"`
+		Metadata struct {
+			ExitCode *int `json:"exit_code"`
+		} `json:"metadata"`
+	}
+	if json.Unmarshal([]byte(text), &envelope) != nil || envelope.Output == nil || envelope.Metadata.ExitCode == nil {
+		return 0, false
+	}
+	return *envelope.Metadata.ExitCode, true
+}
+
 func (c RawToolCall) repairInput(agent string) string {
+	// Cloud commandExecution used to flatten argv into the "command" field.
+	// Only new projections carry argv (null for a shell string).
+	if agent == "codex-cloud" && c.ToolName == "shell_command" {
+		var input struct {
+			Argv jsontext.Value `json:"argv"`
+		}
+		if json.Unmarshal([]byte(c.InputJSON), &input) != nil || len(input.Argv) == 0 {
+			return ""
+		}
+	}
 	// Only trust {} when the provider retains the original argument field.
-	// Several parsers (including Crush and Codex Cloud) also use these exact
-	// bytes for missing or damaged input. Existing archives cannot tell which.
 	if c.InputJSON == "{}" {
 		switch agent {
 		case "claude", "copilot", "fx", "opencode":
@@ -197,7 +237,7 @@ func BuildSessionInput(subjectID string, dims Dims, isSubAgent bool, msgs []RawM
 		failed := signals.IsFailure(c.row())
 		in.Messages = append(in.Messages, Message{
 			Ordinal: c.MessageOrdinal, Role: "tool", Text: text,
-			Failed: failed, Passed: c.repairOutcome(failed) == repairPassed, InputJSON: c.repairInput(dims.Agent),
+			Failed: failed, Passed: c.repairOutcome(dims.Agent, failed) == repairPassed, InputJSON: c.repairInput(dims.Agent),
 			ToolName: c.ToolName, NoiseName: NoiseToolName(c.ToolName, c.Category),
 			CallIndex: c.CallIndex, Timestamp: callTime(c),
 		})

@@ -46,6 +46,7 @@ func TestLookupFrictionErrorTool(t *testing.T) {
 		{"found", map[string]any{"text": "TS2322", "tool": "Bash", "limit": 1}, 1, false},
 		{"no match", map[string]any{"text": "TS2322", "tool": "Edit"}, 0, false},
 		{"missing text", map[string]any{}, 0, true},
+		{"truecolor only", map[string]any{"text": "\x1b[38:2::1:2:3m"}, 0, true},
 		{"blank text", map[string]any{"text": "  "}, 0, true},
 		{"large limit", map[string]any{"text": "TS2322", "limit": 101}, 0, true},
 	} {

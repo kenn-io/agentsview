@@ -23,6 +23,7 @@ func TestFrictionLookupRoute(t *testing.T) {
 		{"multiline", `{"text":"main.ts:8:9: error TS2322: another message\nmore details","tool":"Bash","limit":1}`, true, http.StatusOK},
 		{"no match", `{"text":"TS2322","tool":"Edit"}`, false, http.StatusOK},
 		{"missing text", `{}`, false, http.StatusBadRequest},
+		{"truecolor only", `{"text":"\u001b[38:2::1:2:3m"}`, false, http.StatusBadRequest},
 		{"color only", `{"text":"\u001b[31m\u001b[0m"}`, false, http.StatusBadRequest},
 		{"blank", `{"text":" \n "}`, false, http.StatusBadRequest},
 		{"large limit", `{"text":"TS2322","limit":101}`, false, http.StatusBadRequest},

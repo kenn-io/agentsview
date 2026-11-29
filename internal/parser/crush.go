@@ -631,6 +631,7 @@ func crushParseToolResult(part gjson.Result) (ParsedToolResult, bool) {
 	}
 	return ParsedToolResult{
 		ToolUseID:     "crush:" + toolUseID,
+		Source:        "tool_result",
 		ContentLength: len(content.Str),
 		ContentRaw:    string(quoted),
 	}, true

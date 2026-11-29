@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-var errorColor = regexp.MustCompile(`\x1b\[[0-9;]*m`)
+var errorColor = regexp.MustCompile(`\x1b\[[0-9:;]*m`)
 
 var errorCodes = []struct {
 	family string
@@ -87,8 +87,28 @@ func ErrorKeyPrefix(text string) string {
 	last := 0
 	for _, span := range stableErrorSpan.FindAllStringIndex(text, -1) {
 		normalized.WriteString(maskNoise(text[last:span[0]]))
-		normalized.WriteString(text[span[0]:span[1]])
-		last = span[1]
+		stable := text[span[0]:span[1]]
+		// An unmatched closer belongs to surrounding prose, not the URL.
+		// Keep balanced punctuation (including query parameters and IPv6).
+		var parens, brackets int
+		for i, ch := range stable {
+			switch ch {
+			case '(':
+				parens++
+			case ')':
+				parens--
+			case '[':
+				brackets++
+			case ']':
+				brackets--
+			}
+			if parens < 0 || brackets < 0 {
+				stable = stable[:i]
+				break
+			}
+		}
+		normalized.WriteString(stable)
+		last = span[0] + len(stable)
 	}
 	normalized.WriteString(maskNoise(text[last:]))
 	return hashErrorText("text:" + strings.Join(strings.Fields(normalized.String()), " "))

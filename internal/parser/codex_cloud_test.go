@@ -186,7 +186,7 @@ func TestCodexCloudToolCallMessagesCarryToolMarkers(t *testing.T) {
 	}, texts)
 
 	calls := toolCallsByID(msgs)
-	assert.JSONEq(t, `{"command":"/bin/bash -lc \"printf 'a\\nb'\"","cwd":"/workspace/project-a"}`, calls["c1"][0].InputJSON)
+	assert.JSONEq(t, `{"argv":null,"command":"/bin/bash -lc \"printf 'a\\nb'\"","cwd":"/workspace/project-a"}`, calls["c1"][0].InputJSON)
 	assert.JSONEq(t, `{"path":"/workspace/project-a/a.go","kind":{"type":"update","move_path":null},"diff":"@@ -1 +1 @@\n-old\n+new\n"}`,
 		calls["f1#1"][0].InputJSON)
 	assert.JSONEq(t, `{"path":"/workspace/project-a/b.go","kind":{"type":"add"},"diff":"package b\n"}`, calls["f1#2"][0].InputJSON)

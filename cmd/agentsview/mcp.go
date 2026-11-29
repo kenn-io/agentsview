@@ -311,17 +311,25 @@ func (s *mcpDaemonService) SupportsRecallQueries() bool {
 // ClickHouse replica without friction tables. A writable archive daemon, or
 // the one started on demand, serves the friction reads.
 func (s *mcpDaemonService) SupportsFriction() bool {
+	return s.supportsFrictionVersion(0)
+}
+
+func (s *mcpDaemonService) SupportsFrictionLookup() bool {
+	return s.supportsFrictionVersion(service.FrictionLookupAPIVersion)
+}
+
+func (s *mcpDaemonService) supportsFrictionVersion(minVersion int) bool {
 	s.mu.Lock()
 	cfg := s.cfg
 	s.mu.Unlock()
 	runtime := FindDaemonRuntime(context.Background(), cfg.DataDir, cfg.AuthToken)
-	if runtime == nil || !runtime.ReadOnly {
+	if runtime == nil || (!runtime.ReadOnly && minVersion == 0) {
 		return true
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	capabilities, err := servicehttp.ProbeHTTPServerCapabilities(ctx, urlFromDaemonRuntime(runtime), cfg.AuthToken)
-	return err == nil && capabilities.FrictionReadable
+	return err == nil && (!runtime.ReadOnly || capabilities.FrictionReadable) && capabilities.APIVersion >= minVersion
 }
 
 func (s *mcpDaemonService) FrictionDigest(

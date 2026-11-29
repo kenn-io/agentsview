@@ -7,6 +7,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestExecutionEnvelopeScope(t *testing.T) {
+	cmd := RawToolCall{Category: "Bash", EventSource: "function_call_output", LastEventContent: `{"output":"","metadata":{"exit_code":1}}`}
+	assert.Equal(t, repairPassed, cmd.repairOutcome("claude", false))
+	assert.Equal(t, repairFailed, cmd.repairOutcome("codex", false))
+	cmd.Category = "Read"
+	assert.Equal(t, repairPassed, cmd.repairOutcome("codex", false))
+	cmd.Category = "Bash"
+	cmd.LastEventContent = `{"response":{"output":"diagnostic data","metadata":{"exit_code":1}}}`
+	assert.Equal(t, repairPassed, cmd.repairOutcome("codex", false))
+}
+
+func TestLegacyCloudCommandIdentity(t *testing.T) {
+	call := RawToolCall{ToolName: "shell_command", InputJSON: `{"command":"run x y","cwd":"/src"}`}
+	assert.Empty(t, call.repairInput("codex-cloud"))
+}
+
 func TestErrorRepair(t *testing.T) {
 	call := func(ord, index int, tool, input, status string) RawToolCall {
 		return RawToolCall{

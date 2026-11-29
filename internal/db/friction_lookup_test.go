@@ -89,6 +89,8 @@ func TestLookupFrictionErrors(t *testing.T) {
 		FailingOrdinal: 2, RepairOrdinal: 7, OccurredAt: latest.OccurredAt,
 	}, got.Repairs[0])
 
+	_, err = d.LookupFrictionErrors(ctx, FrictionLookupQuery{Text: "\x1b[38:2::1:2:3m"})
+	require.ErrorIs(t, err, ErrInvalidFrictionLookup)
 	_, err = d.LookupFrictionErrors(ctx, FrictionLookupQuery{Text: "\x1b[31m\x1b[0m"})
 	require.ErrorIs(t, err, ErrInvalidFrictionLookup)
 	_, err = d.LookupFrictionErrors(ctx, FrictionLookupQuery{Text: "E0277", Tool: strings.Repeat("é", 129)})

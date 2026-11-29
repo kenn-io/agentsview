@@ -48,6 +48,27 @@ func prepareCodexCloud(t *testing.T, items ...string) ingest.PreparedSession {
 	return prepared
 }
 
+func TestCodexCloudRepairRequiresIdenticalArgv(t *testing.T) {
+	for _, tc := range []struct {
+		command, retry string
+		linked         bool
+	}{
+		{`["run","x y"]`, `["run","x y"]`, true},
+		{`["run","x y"]`, `["run","x","y"]`, false},
+		{`["run","x y"]`, `"run x y"`, false},
+		{`"run x y"`, `"run x y"`, true},
+	} {
+		t.Run(tc.command+" -> "+tc.retry, func(t *testing.T) {
+			p := prepareCodexCloud(t,
+				`{"type":"commandExecution","id":"a","cwd":"/src","command":`+tc.command+`,"status":"failed","aggregatedOutput":"command not found"}`,
+				`{"type":"commandExecution","id":"b","cwd":"/src","command":`+tc.retry+`,"status":"completed","aggregatedOutput":"ok"}`)
+			require.NoError(t, ingest.RefreshFriction(&p, ingest.ContentOptions{}))
+			require.Len(t, p.Friction.Findings, 1)
+			assert.Equal(t, tc.linked, p.Friction.Findings[0].RepairOrdinal != nil)
+		})
+	}
+}
+
 func TestCodexCloudOutputOnlyDoesNotIdentifyRetry(t *testing.T) {
 	prepared := prepareCodexCloud(t,
 		`{"type":"functionCallOutput","id":"f","name":"check","output":"bad","status":"failed"}`,

@@ -83,6 +83,7 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	192:                         {parser.AgentCodex},
 	193:                         {parser.AgentMusePersonal},
 	194:                         {parser.AgentClaude},
+	195:                         {parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate, parser.AgentAmp, parser.AgentCursor, parser.AgentOpenClaude, parser.AgentFactory, parser.AgentIflow, parser.AgentOpenClaw, parser.AgentQClaw, parser.AgentDevin, parser.AgentOpenHands, parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter, parser.AgentCodexCloud, parser.AgentCrush},
 }
 
 // firstScopedDataVersion is the oldest version that may be declared. Released

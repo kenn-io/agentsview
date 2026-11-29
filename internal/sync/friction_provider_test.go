@@ -1,0 +1,108 @@
+package sync
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/friction"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/testjsonl"
+)
+
+func checkProviderRepair(t *testing.T, e *Engine, d *db.DB, id string, fail int, repair *int) {
+	t.Helper()
+	ctx := t.Context()
+	require.Equal(t, 1, e.SyncAll(ctx, nil).Synced)
+	require.NoError(t, d.UpdateSessionSignals(ctx, id, db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{RulesVersion: "friction-v3"}}))
+	_, err := e.BackfillFriction(ctx)
+	require.NoError(t, err)
+	session, err := d.GetSessionFull(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, friction.RulesVersion, session.FrictionRulesVersion)
+	findings, err := d.SessionFrictionFindings(ctx, id)
+	require.NoError(t, err)
+	for _, f := range findings {
+		if f.Kind == "error" && f.MessageOrdinal != nil && *f.MessageOrdinal == fail {
+			require.Equal(t, repair, f.RepairOrdinal)
+			return
+		}
+	}
+	require.FailNowf(t, "missing error finding", "ordinal %d", fail)
+}
+
+func TestClaudeRepairPayload(t *testing.T) {
+	for _, tc := range []struct {
+		name, tool, content string
+		want                *int
+	}{
+		{"file contents", "Read", `,"content":"error: this is a line of the requested file"`, new(6)},
+		{"missing result", "Bash", "", nil},
+		{"empty blocks", "Bash", `,"content":[]`, new(6)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newFrictionFixture(t)
+			args := map[string]string{"command": "build"}
+			if tc.tool == "Read" {
+				args = map[string]string{"file_path": "errors.txt"}
+			}
+			call := func(id, ts string) string {
+				return testjsonl.ClaudeAssistantJSON([]map[string]any{{"type": "tool_use", "name": tc.tool, "id": id, "input": args}}, ts)
+			}
+			writeFrictionClaudeSession(t, fx.claudeDir, "retry", call("a", "2026-09-16T01:00:04Z"),
+				`{"type":"user","timestamp":"2026-09-16T01:00:05Z","message":{"content":[{"type":"tool_result","tool_use_id":"a","is_error":true,"content":"missing file"}]}}`,
+				call("b", "2026-09-16T01:00:06Z"), `{"type":"user","timestamp":"2026-09-16T01:00:07Z","message":{"content":[{"type":"tool_result","tool_use_id":"b"`+tc.content+`}]}}`)
+			checkProviderRepair(t, fx.engine, fx.db, "retry", 4, tc.want)
+		})
+	}
+}
+
+func TestCodexExecRepair(t *testing.T) {
+	for _, tc := range []struct{ name, middle, last string }{
+		{"exit metadata", `{"output":"","metadata":{"exit_code":1,"duration_seconds":0.2}}`, "success"},
+		{"successful envelope", "exit status 1", `{"output":"command not found in sample log","metadata":{"exit_code":0}}`},
+		{"empty output", "exit status 1", ""},
+		{"missing output", "missing field", ""},
+		{"cancelled", "cancelled call", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const id = "019eb791-cf7d-75c1-8439-9ed74c122b10"
+			const ts = "2024-01-01T10:00:03Z"
+			lines := []string{testjsonl.CodexSessionMetaJSON(id, "/workspace", "codex_cli_rs", ts), testjsonl.CodexMsgJSON("user", "run test", ts)}
+			for i, s := range []string{"command not found", tc.middle, tc.last} {
+				callID := fmt.Sprint("c", i)
+				output := testjsonl.CodexFunctionCallOutputJSON(callID, s, ts)
+				switch s {
+				case "missing field":
+					output = fmt.Sprintf(`{"type":"response_item","timestamp":%q,"payload":{"type":"function_call_output","call_id":%q}}`, ts, callID)
+				case "cancelled call":
+					output = fmt.Sprintf(`{"type":"response_item","timestamp":%q,"payload":{"type":"custom_tool_call_output","call_id":%q,"status":"cancelled","output":""}}`, ts, callID)
+				}
+				lines = append(lines, testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", callID, map[string]string{"cmd": "test"}, ts), output)
+			}
+			root := writeCodexTranscriptRoot(t, id, testjsonl.JoinJSONL(lines...))
+			d := openTestDB(t)
+			e := NewEngine(t.Context(), d, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", FrictionEnabled: true})
+			t.Cleanup(e.Close)
+			checkProviderRepair(t, e, d, "codex:"+id, 1, new(3))
+		})
+	}
+}
+
+func TestMuseRuntimeRepair(t *testing.T) {
+	items := []string{`{"type":"message","role":"user","text":"check"}`}
+	for i := range 2 {
+		items = append(items, fmt.Sprintf(`{"type":"function_call","call_id":"c%d","name":"check","arguments":"{\"target\":1}"}`, i), fmt.Sprintf(`{"type":"function_call_output","call_id":"c%d","success":%t,"output":"checked"}`, i, i == 1))
+	}
+	var body strings.Builder
+	for i, v := range items {
+		body.WriteString(strings.ReplaceAll(musePersonalSyncItem(i, v), "scheduler.cron", "runtime"))
+	}
+	root, _ := musePersonalSyncFile(t, body.String())
+	d := openTestDB(t)
+	e := NewEngine(t.Context(), d, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentMusePersonal: {root}}, Machine: "local", FrictionEnabled: true})
+	t.Cleanup(e.Close)
+	checkProviderRepair(t, e, d, "muse-personal:"+musePersonalSyncID, 1, new(2))
+}
