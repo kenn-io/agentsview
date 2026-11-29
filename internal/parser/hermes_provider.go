@@ -871,7 +871,7 @@ func (s hermesSourceSet) WatchPlan(context.Context) (WatchPlan, error) {
 			continue
 		}
 		if s.agent == AgentHermes {
-			root = hermesRawEventPath(root)
+			root = hermesWatchRootPath(root)
 		}
 		roots = append(roots, hermesWatchRoots(s.agent, root)...)
 	}
@@ -1865,6 +1865,20 @@ func hermesWatchRootMatches(root, watchRoot string) bool {
 	default:
 		return sameHermesEventPath(watchRoot, filepath.Join(root, "sessions"))
 	}
+}
+
+// A configured directory symlink, such as sessions pointing into another
+// home, changes which parent owns state.db, so watch its target. Other roots
+// keep their configured spelling, which local changed-path routing matches by
+// prefix; symlinked ancestors do not move the home.
+func hermesWatchRootPath(root string) string {
+	if info, err := os.Lstat(root); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		return root
+	}
+	if info, err := os.Stat(root); err != nil || !info.IsDir() {
+		return root
+	}
+	return hermesRawEventPath(root)
 }
 
 func sameHermesEventPath(first, second string) bool {

@@ -5097,9 +5097,13 @@ schemas keep their existing ordering behavior.
   the Hermes home from its parent. A resolved root that owns its own
   `state.db` or nested `sessions/` stays a home even when its basename is
   `sessions`; a differently named flat transcript target stays the transcript
-  root. Watch plans use resolved paths so database, WAL and transcript events
-  reach the same source selected during discovery. Coverage includes
+  root. A configured root that is itself a directory symlink is watched at its
+  target, so database, WAL and transcript events reach the source selected
+  during discovery. Other roots keep their configured spelling, including
+  below a symlinked ancestor, because local changed-path routing matches watch
+  roots by prefix. Coverage includes
   `TestHermesRawCaptureConfiguredSessionsHomeWithDatabase`,
+  `TestHermesWatchPlanKeepsSpellingUnderSymlinkedAncestor`,
   `TestHermesRawCaptureSessionsSymlinkDiscoveryAndEvents`, and
   `TestHermesRawCaptureSessionsSymlinkToFlatTranscriptRoot`.
 - **Model usage check (2026-10-22):**

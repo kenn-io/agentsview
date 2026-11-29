@@ -186,8 +186,9 @@ func TestHermesRawCaptureConfiguredSessionsHomeWithDatabase(t *testing.T) {
 	watchPlan, err := watchProvider.WatchPlan(t.Context())
 	require.NoError(t, err)
 	require.Len(t, watchPlan.Roots, 2)
-	assert.Equal(t, canonical, watchPlan.Roots[0].Path)
-	assert.Equal(t, filepath.Join(canonical, "sessions"), watchPlan.Roots[1].Path)
+	// A plain directory keeps its configured spelling for local routing.
+	assert.Equal(t, home, watchPlan.Roots[0].Path)
+	assert.Equal(t, filepath.Join(home, "sessions"), watchPlan.Roots[1].Path)
 
 	changed, err := RawCaptureSourcesForChangedPath(t.Context(), p, ChangedPathRequest{
 		Path: filepath.Join(home, "state.db-wal"), WatchRoot: home,
@@ -461,4 +462,36 @@ func TestHermesRawChangedPathWorkDoesNotGrowWithOtherProfiles(t *testing.T) {
 		steps = append(steps, calls)
 	}
 	assert.Equal(t, []int{1, 1}, steps)
+}
+
+// Local changed-path routing matches watch roots by prefix, so a home reached
+// through a symlinked ancestor (such as macOS /var) keeps its spelling.
+func TestHermesWatchPlanKeepsSpellingUnderSymlinkedAncestor(t *testing.T) {
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(t.TempDir(), alias); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	home := filepath.Join(alias, "home")
+	sessions := filepath.Join(home, "sessions")
+	require.NoError(t, os.MkdirAll(sessions, 0o700))
+	createHermesStateDB(t, home)
+	p := hermesRawFixtureProvider(t, sessions)
+
+	watchProvider, ok := p.(interface {
+		WatchPlan(context.Context) (WatchPlan, error)
+	})
+	require.True(t, ok)
+	watchPlan, err := watchProvider.WatchPlan(t.Context())
+	require.NoError(t, err)
+	paths := make([]string, 0, len(watchPlan.Roots))
+	for _, root := range watchPlan.Roots {
+		paths = append(paths, root.Path)
+	}
+	assert.Equal(t, []string{home, sessions}, paths)
+
+	changed, err := p.SourcesForChangedPath(t.Context(), ChangedPathRequest{
+		Path: filepath.Join(home, "state.db"), EventKind: "write", WatchRoot: home,
+	})
+	require.NoError(t, err)
+	assert.Len(t, changed, 1)
 }
