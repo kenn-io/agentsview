@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 func TestExecutionEnvelopeScope(t *testing.T) {
@@ -16,6 +17,30 @@ func TestExecutionEnvelopeScope(t *testing.T) {
 	cmd.Category = "Bash"
 	cmd.LastEventContent = `{"response":{"output":"diagnostic data","metadata":{"exit_code":1}}}`
 	assert.Equal(t, repairPassed, cmd.repairOutcome("codex", false))
+}
+
+func TestRolloutExecutionEnvelope(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		failed     bool
+		want       repairOutcome
+	}{
+		{"nonzero", `{"output":"","metadata":{"exit_code":1}}`, false, repairFailed},
+		{"successful sample", `{"output":"command not found","metadata":{"exit_code":0}}`, true, repairPassed},
+		{"nonzero null", `{"output":null,"metadata":{"exit_code":1}}`, false, repairFailed},
+		{"nonzero missing", `{"metadata":{"exit_code":1}}`, false, repairFailed},
+		{"zero null", `{"output":null,"metadata":{"exit_code":0}}`, false, repairUnknown},
+		{"zero missing", `{"metadata":{"exit_code":0}}`, false, repairUnknown},
+		{"missing fields", `{"metadata":{}}`, false, repairUnknown},
+		{"business field", `{"output":"","metadata":{"exit_code":1},"status":"ok"}`, false, repairPassed},
+	} {
+		for _, agent := range parser.CodexFormatAgents() {
+			t.Run(string(agent)+"/"+tc.name, func(t *testing.T) {
+				call := RawToolCall{Category: "Bash", EventSource: "function_call_output", LastEventContent: tc.body}
+				assert.Equal(t, tc.want, call.repairOutcome(string(agent), tc.failed))
+			})
+		}
+	}
 }
 
 func TestLegacyCloudCommandIdentity(t *testing.T) {

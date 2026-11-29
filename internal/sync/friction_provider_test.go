@@ -62,6 +62,8 @@ func TestClaudeRepairPayload(t *testing.T) {
 func TestCodexExecRepair(t *testing.T) {
 	for _, tc := range []struct{ name, middle, last string }{
 		{"exit metadata", `{"output":"","metadata":{"exit_code":1,"duration_seconds":0.2}}`, "success"},
+		{"null envelope output", `{"output":null,"metadata":{"exit_code":1}}`, "ok"},
+		{"missing envelope output", `{"metadata":{"exit_code":1}}`, "ok"},
 		{"successful envelope", "exit status 1", `{"output":"command not found in sample log","metadata":{"exit_code":0}}`},
 		{"empty output", "exit status 1", ""},
 		{"missing output", "missing field", ""},
@@ -83,10 +85,14 @@ func TestCodexExecRepair(t *testing.T) {
 				lines = append(lines, testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", callID, map[string]string{"cmd": "test"}, ts), output)
 			}
 			root := writeCodexTranscriptRoot(t, id, testjsonl.JoinJSONL(lines...))
-			d := openTestDB(t)
-			e := NewEngine(t.Context(), d, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", FrictionEnabled: true})
-			t.Cleanup(e.Close)
-			checkProviderRepair(t, e, d, "codex:"+id, 1, new(3))
+			for _, agent := range parser.CodexFormatAgents() {
+				t.Run(string(agent), func(t *testing.T) {
+					d := openTestDB(t)
+					e := NewEngine(t.Context(), d, EngineConfig{AgentDirs: map[parser.AgentType][]string{agent: {root}}, Machine: "local", FrictionEnabled: true})
+					t.Cleanup(e.Close)
+					checkProviderRepair(t, e, d, string(agent)+":"+id, 1, new(3))
+				})
+			}
 		})
 	}
 }

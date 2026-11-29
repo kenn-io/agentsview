@@ -38,6 +38,12 @@ func TestErrorKey(t *testing.T) {
 	assert.Empty(t, ErrorKey("Bash", " \n\t "))
 }
 
+func TestErrorKeyAdjacentLinks(t *testing.T) {
+	const prefix = "[primary](https://svc/p),[secondary](https://api"
+	assert.NotEqual(t, ErrorKeyPrefix(prefix+":443/x)"), ErrorKeyPrefix(prefix+":8443/x)"))
+	assert.NotEqual(t, ErrorKeyPrefix(prefix+"?q=/first)"), ErrorKeyPrefix(prefix+"?q=/second)"))
+}
+
 func TestErrorFingerprintUnchanged(t *testing.T) {
 	sig := DetectErrors([]Message{failedTool("Bash", "error[E0277]: bad type")}, "session")[0]
 	assert.Equal(t, "[friction/error] Bash: error[E0277]: bad type", sig.Title())

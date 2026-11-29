@@ -86,12 +86,9 @@ func (c RawToolCall) repairOutcome(agent string, failed bool) repairOutcome {
 		return repairUnknown // stripped by storage policy
 	}
 	if c.Category == "Bash" || (c.Category == "" && parser.NormalizeToolCategory(c.ToolName) == "Bash") {
-		if agent == "codex" && c.EventSource == "function_call_output" {
-			if code, ok := codexExitCode(c.LastEventContent); ok {
-				if code != 0 {
-					return repairFailed
-				}
-				return repairPassed
+		if c.EventSource == "function_call_output" && parser.IsCodexFormatAgent(parser.AgentType(agent)) {
+			if outcome, ok := codexExecOutcome(c.LastEventContent); ok {
+				return outcome
 			}
 		}
 		if negativeResult.MatchString(c.LastEventContent) ||
@@ -107,20 +104,31 @@ func (c RawToolCall) repairOutcome(agent string, failed bool) repairOutcome {
 
 // A command can print JSON too. Only interpret the execution envelope,
 // never a nested field or a substring of stdout.
-func codexExitCode(text string) (int, bool) {
+func codexExecOutcome(text string) (repairOutcome, bool) {
+	text = strings.TrimSpace(text)
 	if !strings.HasPrefix(text, "{") {
-		return 0, false
+		return repairUnknown, false
 	}
 	var envelope struct {
-		Output   *string `json:"output"`
-		Metadata struct {
-			ExitCode *int `json:"exit_code"`
-		} `json:"metadata"`
+		Output   jsontext.Value `json:"output"`
+		Metadata jsontext.Value `json:"metadata"`
 	}
-	if json.Unmarshal([]byte(text), &envelope) != nil || envelope.Output == nil || envelope.Metadata.ExitCode == nil {
-		return 0, false
+	if json.Unmarshal([]byte(text), &envelope, json.RejectUnknownMembers(true)) != nil || envelope.Metadata.Kind() != '{' {
+		return repairUnknown, false
 	}
-	return *envelope.Metadata.ExitCode, true
+	var metadata struct {
+		ExitCode *int `json:"exit_code"`
+	}
+	if json.Unmarshal(envelope.Metadata, &metadata) != nil || metadata.ExitCode == nil {
+		return repairUnknown, true
+	}
+	if *metadata.ExitCode != 0 {
+		return repairFailed, true
+	}
+	if envelope.Output.Kind() != '"' {
+		return repairUnknown, true
+	}
+	return repairPassed, true
 }
 
 func (c RawToolCall) repairInput(agent string) string {

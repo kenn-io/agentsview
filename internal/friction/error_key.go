@@ -84,9 +84,12 @@ func ErrorKeyPrefix(text string) string {
 		}
 	}
 	var normalized strings.Builder
-	last := 0
-	for _, span := range stableErrorSpan.FindAllStringIndex(text, -1) {
-		normalized.WriteString(maskNoise(text[last:span[0]]))
+	for {
+		span := stableErrorSpan.FindStringIndex(text)
+		if span == nil {
+			break
+		}
+		normalized.WriteString(maskNoise(text[:span[0]]))
 		stable := text[span[0]:span[1]]
 		// An unmatched closer belongs to surrounding prose, not the URL.
 		// Keep balanced punctuation (including query parameters and IPv6).
@@ -108,9 +111,9 @@ func ErrorKeyPrefix(text string) string {
 			}
 		}
 		normalized.WriteString(stable)
-		last = span[0] + len(stable)
+		text = text[span[0]+len(stable):]
 	}
-	normalized.WriteString(maskNoise(text[last:]))
+	normalized.WriteString(maskNoise(text))
 	return hashErrorText("text:" + strings.Join(strings.Fields(normalized.String()), " "))
 }
 
