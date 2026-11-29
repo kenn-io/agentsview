@@ -768,18 +768,24 @@ func TestRawSyncBackfillOwnsOverlappingRootsLikeWatch(t *testing.T) {
 
 func TestRawSyncBackfillSurfacesConfigurationErrors(t *testing.T) {
 	for _, tc := range []struct {
-		name, env string
-		malformed bool
-		want      string
+		name, env, file string
+		malformed       bool
+		want            string
 	}{
-		{"invalid environment", "2", false, "AGENTSVIEW_RAW_SYNC_HOSTED must be a boolean"},
-		{"malformed config", "", true, "raw-sync backfill: configuration could not be loaded"},
+		{"invalid environment", "2", "", false, "AGENTSVIEW_RAW_SYNC_HOSTED must be a boolean"},
+		{"malformed config", "", "", true, "raw-sync backfill: configuration could not be loaded"},
+		{"unrelated invalid type", "", "port = \"secret-value\"\n", false, "raw-sync backfill: configuration could not be loaded"},
+		{"unknown raw key", "", "[raw_sync]\nhostd = true\n", false, "raw_sync.hostd"},
+		{"invalid hosted type", "", "[raw_sync]\nhosted = \"secret-value\"\n", false, "raw_sync.hosted must be a boolean"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dataDir := t.TempDir()
 			root := filepath.Join(t.TempDir(), "claude")
 			configureRawSyncBackfillCommand(t, dataDir, root)
 			t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", tc.env)
+			if tc.file != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte(tc.file), 0o600))
+			}
 			if tc.malformed {
 				require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte("[agents.claude]\ndirs = ["+fmt.Sprintf("%q", root)+"\n"), 0o600))
 			}
@@ -787,6 +793,7 @@ func TestRawSyncBackfillSurfacesConfigurationErrors(t *testing.T) {
 			require.ErrorContains(t, err, tc.want)
 			assert.NotContains(t, err.Error(), root)
 			assert.NotContains(t, err.Error(), dataDir)
+			assert.NotContains(t, err.Error(), "secret-value")
 		})
 	}
 }

@@ -161,6 +161,50 @@ func TestRunInvalidatesExistingResultBeforeStartingProducer(t *testing.T) {
 	assert.Equal(t, "current-occurrence", result.OccurrenceID)
 }
 
+func TestReportInvalidHostedConfigLeavesUnfinishedCaptureUntouched(t *testing.T) {
+	for _, tc := range []struct {
+		name, env, file string
+		want            error
+	}{
+		{"environment", "invalid", "", config.ErrRawSyncHostedEnv},
+		{"unknown key", "", "[raw_sync]\nhostd = true\n", config.ErrRawSyncConfig},
+		{"invalid type", "", "[raw_sync]\nhosted = \"secret-value\"\n", config.ErrRawSyncConfig},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dataDir := t.TempDir()
+			t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
+			t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", tc.env)
+			if tc.file != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte(tc.file), 0o600))
+			}
+			captureDir := filepath.Join(t.TempDir(), "capture")
+			resultPath := filepath.Join(t.TempDir(), "result.json")
+			started := time.Now().UTC()
+			state, err := createState(captureDir, manifest{
+				OccurrenceID: "hosted-config", Provider: string(ProviderClaude),
+				ProviderSessionID: "11111111-1111-4111-8111-111111111111",
+				ProviderRoot:      t.TempDir(), ProviderWorkDir: t.TempDir(),
+				StartedAt: started, Execution: ExecutionOutcome{StartedAt: started},
+				Invocation: invocationName(ProviderClaude), Limits: testLimits(),
+			})
+			require.NoError(t, err)
+			state.close()
+			before, err := os.ReadFile(filepath.Join(captureDir, manifestFileName))
+			require.NoError(t, err)
+			_, err = Report(t.Context(), ReportOptions{CaptureDir: captureDir, ResultPath: resultPath, LoadCustomPricing: func() (map[string]config.CustomModelRate, error) {
+				cfg, err := config.LoadCapture()
+				return cfg.CustomModelPricing, err
+			}})
+			require.ErrorIs(t, err, tc.want)
+			_, err = os.Stat(resultPath)
+			require.True(t, os.IsNotExist(err))
+			after, err := os.ReadFile(filepath.Join(captureDir, manifestFileName))
+			require.NoError(t, err)
+			assert.Equal(t, before, after)
+		})
+	}
+}
+
 func TestReportPricingFailureWritesOrReplaysFailureResult(t *testing.T) {
 	tests := []struct {
 		name        string

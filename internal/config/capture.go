@@ -80,17 +80,17 @@ func decodeCaptureConfig(data string) (CaptureConfig, error) {
 		return CaptureConfig{}, err
 	}
 	var file struct {
-		RawSync RawSyncConfig `toml:"raw_sync"`
+		RawSync rawSyncFileConfig `toml:"raw_sync"`
 	}
 	meta, err := toml.Decode(data, &file)
 	if err != nil {
-		return CaptureConfig{}, fmt.Errorf("parsing config: %w", err)
+		return CaptureConfig{}, classifyRawSyncDecodeError(err)
 	}
 	if err := rejectUnknownRawSyncKeys(meta); err != nil {
 		return CaptureConfig{}, err
 	}
 	return CaptureConfig{
-		CustomModelPricing: customModelPricing, HostedRawMode: file.RawSync.Hosted,
+		CustomModelPricing: customModelPricing, HostedRawMode: bool(file.RawSync.Hosted),
 	}, nil
 }
 

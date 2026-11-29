@@ -2059,7 +2059,7 @@ func (c *Config) applyConfigTOML(data string) error {
 		return err
 	}
 	var file struct {
-		RawSync                        RawSyncConfig          `toml:"raw_sync"`
+		RawSync                        rawSyncFileConfig      `toml:"raw_sync"`
 		LocalMachineName               *string                `toml:"local_machine_name"`
 		GithubToken                    string                 `toml:"github_token"`
 		CursorSecret                   string                 `toml:"cursor_secret"`
@@ -2112,7 +2112,7 @@ func (c *Config) applyConfigTOML(data string) error {
 	}
 	meta, err := toml.Decode(data, &file)
 	if err != nil {
-		return fmt.Errorf("parsing config: %w", err)
+		return classifyRawSyncDecodeError(err)
 	}
 	for _, key := range meta.Undecoded() {
 		if len(key) > 0 && key[0] == "archive_sources" {
@@ -2154,7 +2154,7 @@ func (c *Config) applyConfigTOML(data string) error {
 		return fmt.Errorf("parsing config raw: %w", err)
 	}
 	if os.Getenv("AGENTSVIEW_RAW_SYNC_HOSTED") == "" {
-		c.RawSync = file.RawSync
+		c.RawSync.Hosted = bool(file.RawSync.Hosted)
 	}
 	if file.GithubToken != "" {
 		c.GithubToken = file.GithubToken

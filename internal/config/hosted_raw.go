@@ -14,12 +14,44 @@ type RawSyncConfig struct {
 	Hosted bool `toml:"hosted" json:"hosted"`
 }
 
+// rawSyncFileConfig makes type errors attributable to the hosted field.
+type rawSyncFileConfig struct {
+	Hosted hostedBool `toml:"hosted"`
+}
+
+type hostedBool bool
+
+func (h *hostedBool) UnmarshalTOML(value any) error {
+	v, ok := value.(bool)
+	if !ok {
+		return errors.New("expected boolean")
+	}
+	*h = hostedBool(v)
+	return nil
+}
+
 // ErrHostedRawMode identifies local work refused by the hosted raw setting.
 var ErrHostedRawMode = errors.New("local archive writes and derivation are disabled by [raw_sync] hosted. Use source raw watch or source raw backfill to keep uploading. Disable hosted mode to resume local writes")
 
 // ErrRawSyncHostedEnv reports an AGENTSVIEW_RAW_SYNC_HOSTED value that is not
 // a boolean.
 var ErrRawSyncHostedEnv = errors.New("AGENTSVIEW_RAW_SYNC_HOSTED must be a boolean")
+
+// ErrRawSyncConfig identifies invalid settings in the recognized raw_sync section.
+var ErrRawSyncConfig = errors.New("invalid raw_sync configuration")
+
+type rawSyncConfigError string
+
+func (e rawSyncConfigError) Error() string        { return string(e) }
+func (e rawSyncConfigError) Is(target error) bool { return target == ErrRawSyncConfig }
+
+// classifyRawSyncDecodeError does not expose the TOML decoder's input or values.
+func classifyRawSyncDecodeError(err error) error {
+	if parseErr, ok := errors.AsType[toml.ParseError](err); ok && parseErr.LastKey == "raw_sync.hosted" {
+		return rawSyncConfigError("raw_sync.hosted must be a boolean")
+	}
+	return fmt.Errorf("parsing config: %w", err)
+}
 
 // HostedRawMode disables local derivation without changing archive custody.
 func (c Config) HostedRawMode() bool { return c.RawSync.Hosted }
@@ -44,9 +76,9 @@ func hostedRawEnv() (hosted, set bool, err error) {
 func rejectUnknownRawSyncKeys(meta toml.MetaData) error {
 	for _, key := range meta.Undecoded() {
 		if key[0] == "raw_sync" {
-			return fmt.Errorf(
+			return rawSyncConfigError(fmt.Sprintf(
 				"%s is an unknown config key. Use raw_sync.hosted",
-				key.String())
+				key.String()))
 		}
 	}
 	return nil
