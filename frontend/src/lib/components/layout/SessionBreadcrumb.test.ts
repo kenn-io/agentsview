@@ -2196,7 +2196,7 @@ describe("SessionBreadcrumb", () => {
         expect(document.querySelector(".cost-badge")).toBeTruthy();
       });
 
-      const groups = Array.from(document.querySelectorAll(".breadcrumb-meta > .meta-group"));
+      const groups = Array.from(document.querySelectorAll(".breadcrumb-meta .meta-group"));
       const contents = groups.map((group) =>
         Array.from(group.children).map((el) => el.classList[0]),
       );
@@ -2254,7 +2254,7 @@ describe("SessionBreadcrumb", () => {
       });
       await tick();
 
-      const groups = Array.from(document.querySelectorAll(".breadcrumb-meta > .meta-group"));
+      const groups = Array.from(document.querySelectorAll(".breadcrumb-meta .meta-group"));
       expect(groups.map((group) => group.classList[1])).toEqual([
         "meta-identity",
         "meta-time",

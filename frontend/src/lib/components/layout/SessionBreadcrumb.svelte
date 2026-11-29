@@ -412,99 +412,104 @@
          separates groups; items inside a group are spaced only. Groups with
          nothing to show are left out, so no placeholder renders. -->
     <span class="breadcrumb-meta">
-      <span class="meta-group meta-identity">
-        <span
-          class="agent-badge"
-          style:--agent-ink={agentInk(session.agent)}
-          title={agentTitle}
-        >{agentLabel(session.agent, session.agent_label)}</span>
-        {#if mainModelInfo.model}
+      <!-- The groups share one wrapper so the phone strip can scroll them
+           sideways while the open menu and actions after it stay put and
+           their menus are not clipped by the scroller. -->
+      <span class="meta-groups">
+        <span class="meta-group meta-identity">
           <span
-            class="model-badge"
-            class:model-badge--with-effort={mainModelInfo.reasoningEffort}
-            title={mainModel}
-          ><span class="model-badge__model">{mainModelInfo.model}</span>{#if mainModelInfo.reasoningEffort}{" "}<span class="model-badge__effort">{mainModelInfo.reasoningEffort}</span>{/if}</span>
-        {/if}
-        {#if session.agent === "antigravity-cli" && session.transcript_fidelity === "summary"}
-          <a
-            class="summary-badge"
-            href="https://github.com/kenn-io/agentsview#antigravity-cli-high-resolution-transcripts"
-            target="_blank"
-            rel="noopener noreferrer"
-            title={m.session_breadcrumb_summary_mode_tooltip()}
-          >{m.session_breadcrumb_summary_mode()}</a>
-        {/if}
-        {#if session.parser_malformed_lines}
-          <span
-            class="malformed-badge"
-            title={m.session_breadcrumb_malformed_lines_tooltip({
+            class="agent-badge"
+            style:--agent-ink={agentInk(session.agent)}
+            title={agentTitle}
+          >{agentLabel(session.agent, session.agent_label)}</span>
+          {#if mainModelInfo.model}
+            <span
+              class="model-badge"
+              class:model-badge--with-effort={mainModelInfo.reasoningEffort}
+              title={mainModel}
+            ><span class="model-badge__model">{mainModelInfo.model}</span>{#if mainModelInfo.reasoningEffort}{" "}<span class="model-badge__effort">{mainModelInfo.reasoningEffort}</span>{/if}</span>
+          {/if}
+          {#if session.agent === "antigravity-cli" && session.transcript_fidelity === "summary"}
+            <a
+              class="summary-badge"
+              href="https://github.com/kenn-io/agentsview#antigravity-cli-high-resolution-transcripts"
+              target="_blank"
+              rel="noopener noreferrer"
+              title={m.session_breadcrumb_summary_mode_tooltip()}
+            >{m.session_breadcrumb_summary_mode()}</a>
+          {/if}
+          {#if session.parser_malformed_lines}
+            <span
+              class="malformed-badge"
+              title={m.session_breadcrumb_malformed_lines_tooltip({
+                count: session.parser_malformed_lines,
+                countLabel: formatCount(session.parser_malformed_lines),
+              })}
+            >{m.session_breadcrumb_malformed_lines({
               count: session.parser_malformed_lines,
               countLabel: formatCount(session.parser_malformed_lines),
-            })}
-          >{m.session_breadcrumb_malformed_lines({
-            count: session.parser_malformed_lines,
-            countLabel: formatCount(session.parser_malformed_lines),
-          })}</span>
+            })}</span>
+          {/if}
+          {#if (session.agent === "antigravity" || session.agent === "antigravity-cli") && session.decode_confidence === "low"}
+            <span
+              class="decode-badge"
+              title={m.session_breadcrumb_antigravity_decode_confidence_low_tooltip()}
+            >{m.session_breadcrumb_antigravity_decode_confidence_low()}</span>
+          {/if}
+        </span>
+        {#if session.started_at}
+          <span class="meta-group meta-time">
+            <span class="session-time">
+              {new Date(session.started_at).toLocaleDateString(
+                undefined,
+                {
+                  year: ui.alwaysShowYear ? "numeric" : undefined,
+                  month: "short",
+                  day: "numeric",
+                },
+              )}
+              {new Date(session.started_at).toLocaleTimeString(
+                undefined,
+                { hour: "2-digit", minute: "2-digit" },
+              )}
+            </span>
+          </span>
         {/if}
-        {#if (session.agent === "antigravity" || session.agent === "antigravity-cli") && session.decode_confidence === "low"}
-          <span
-            class="decode-badge"
-            title={m.session_breadcrumb_antigravity_decode_confidence_low_tooltip()}
-          >{m.session_breadcrumb_antigravity_decode_confidence_low()}</span>
+        {#if usageStats.hasStats}
+          <span class="meta-group meta-stats">
+            <SessionUsageStats usage={usageStats} />
+          </span>
+        {/if}
+        {#if session.health_grade || session.id}
+          <span class="meta-group meta-ref">
+            {#if session.health_grade}
+              <button
+                class="grade-badge"
+                bind:this={gradeBtnEl}
+                style:--grade-ink={gradeStyle.text}
+                onclick={() => ui.toggleSignalPanel()}
+                title={m.session_breadcrumb_session_health_and_tool_sequences()}
+                aria-expanded={ui.signalPanelOpen}
+              >
+                {getGradeLabel(session.health_grade)}
+              </button>
+            {/if}
+            {#if session.id}
+              {@const rawId = sessionDisplayId(session.id)}
+              <button
+                class="session-id"
+                title={m.session_breadcrumb_copy_session_id_value({ id: rawId })}
+                onclick={() => copySessionId(rawId, session.id)}
+                aria-label={m.session_breadcrumb_copy_session_id()}
+              >
+                {copiedSessionId === session.id
+                  ? m.session_breadcrumb_copied()
+                  : rawId.slice(0, 8)}
+              </button>
+            {/if}
+          </span>
         {/if}
       </span>
-      {#if session.started_at}
-        <span class="meta-group meta-time">
-          <span class="session-time">
-            {new Date(session.started_at).toLocaleDateString(
-              undefined,
-              {
-                year: ui.alwaysShowYear ? "numeric" : undefined,
-                month: "short",
-                day: "numeric",
-              },
-            )}
-            {new Date(session.started_at).toLocaleTimeString(
-              undefined,
-              { hour: "2-digit", minute: "2-digit" },
-            )}
-          </span>
-        </span>
-      {/if}
-      {#if usageStats.hasStats}
-        <span class="meta-group meta-stats">
-          <SessionUsageStats usage={usageStats} />
-        </span>
-      {/if}
-      {#if session.health_grade || session.id}
-        <span class="meta-group meta-ref">
-          {#if session.health_grade}
-            <button
-              class="grade-badge"
-              bind:this={gradeBtnEl}
-              style:--grade-ink={gradeStyle.text}
-              onclick={() => ui.toggleSignalPanel()}
-              title={m.session_breadcrumb_session_health_and_tool_sequences()}
-              aria-expanded={ui.signalPanelOpen}
-            >
-              {getGradeLabel(session.health_grade)}
-            </button>
-          {/if}
-          {#if session.id}
-            {@const rawId = sessionDisplayId(session.id)}
-            <button
-              class="session-id"
-              title={m.session_breadcrumb_copy_session_id_value({ id: rawId })}
-              onclick={() => copySessionId(rawId, session.id)}
-              aria-label={m.session_breadcrumb_copy_session_id()}
-            >
-              {copiedSessionId === session.id
-                ? m.session_breadcrumb_copied()
-                : rawId.slice(0, 8)}
-            </button>
-          {/if}
-        </span>
-      {/if}
       {#if !twoRowHeader}
         <SessionOpenMenu {openers} />
       {/if}
@@ -594,6 +599,12 @@
     margin-left: auto;
     min-width: 0;
     flex-shrink: 1;
+  }
+
+  /* Above phone width the wrapper does not take part in layout, so the
+     groups lay out and wrap as direct items of the metadata row. */
+  .meta-groups {
+    display: contents;
   }
 
   /* The agent name is set in its agent color, the same mix the sidebar
@@ -1026,8 +1037,24 @@
       padding: 0 6px;
     }
 
+    /* The title keeps a readable minimum. The metadata groups take the
+       rest and scroll sideways; the open menu and actions after them stay
+       in view, outside the scroller, so their menus are not clipped. */
+    .breadcrumb-current {
+      flex: 1 0 6em;
+    }
+
     .breadcrumb-meta {
       gap: 1px;
+    }
+
+    .meta-groups {
+      display: flex;
+      align-items: center;
+      gap: 1px;
+      min-width: 0;
+      overflow-x: auto;
+      overscroll-behavior-x: contain;
     }
 
     .meta-identity > .agent-badge {
@@ -1035,9 +1062,11 @@
     }
 
     /* The phone header is one fixed-height strip that scrolls sideways,
-       so its groups stay on one line. */
+       so its groups stay on one line at full width. A group that shrank
+       would let its badges paint over the next group. */
     .meta-group {
       flex-wrap: nowrap;
+      flex-shrink: 0;
       max-width: none;
     }
 
