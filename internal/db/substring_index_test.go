@@ -1161,9 +1161,11 @@ func TestRegexRequiredText(t *testing.T) {
 		want    []RegexText
 	}{
 		{`\bdeadline`, []RegexText{{Text: "deadline"}}},
+		{`\bresult.*\bdeadline`, []RegexText{{Text: "deadline"}}},
+		{`fo(o).*deadline`, []RegexText{{Text: "foo"}}},
 		{`fo(o)`, []RegexText{{Text: "foo"}}},
 		{`(?i)KELVINs中文ABC`, []RegexText{{Text: "elvin", Fold: true}}},
-		{`ab\x00cdef`, []RegexText{{Text: "ab"}}},
+		{`ab\x00cdef`, []RegexText{{Text: "cdef"}}},
 		{`\x00abc`, []RegexText{{Text: "abc"}}},
 	} {
 		t.Run(tc.pattern, func(t *testing.T) {

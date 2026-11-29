@@ -1261,16 +1261,27 @@ func requiredLiterals(pattern string) []RegexText {
 	return literals
 }
 
-// RegexRequiredText returns safe required text for replica candidate filters.
+// RegexRequiredText returns the compiled prefix, or the longest safe required
+// text when there is no usable prefix, for replica candidate filters.
 func RegexRequiredText(re *regexp.Regexp) []RegexText {
 	literals := requiredLiterals(re.String())
-	if prefix, _ := re.LiteralPrefix(); !strings.ContainsRune(prefix, 0) {
+	prefix, _ := re.LiteralPrefix()
+	if !strings.ContainsRune(prefix, 0) {
 		literals = regexBodyLiterals(re, literals)
 	}
-	if len(literals) > 1 {
+	if len(literals) <= 1 {
+		return literals
+	}
+	if prefix != "" && !strings.ContainsRune(prefix, 0) && !strings.ContainsRune(prefix, utf8.RuneError) {
 		return literals[:1]
 	}
-	return literals
+	longest := 0
+	for i := 1; i < len(literals); i++ {
+		if len(literals[i].Text) > len(literals[longest].Text) {
+			longest = i
+		}
+	}
+	return literals[longest : longest+1]
 }
 
 // errFTSUnavailable is returned by the "fts" and "hybrid" content-search
