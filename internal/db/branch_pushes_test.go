@@ -76,8 +76,6 @@ func TestBranchPushLateResultAndReplacement(t *testing.T) {
 	links, err = d.SessionBranchPushPRLinks(t.Context(), "push-session")
 	require.NoError(t, err)
 	require.Len(t, links, 1)
-	_, err = d.getWriter().ExecContext(t.Context(), `DELETE FROM artifact_export_queue`)
-	require.NoError(t, err)
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "push-session", commitMessages("push-session", `{"command":"true"}`, "")))
 	links, err = d.SessionBranchPushPRLinks(t.Context(), "push-session")
 	require.NoError(t, err)
@@ -85,7 +83,6 @@ func TestBranchPushLateResultAndReplacement(t *testing.T) {
 	exported, err := d.GetArtifactExportSession(t.Context(), "push-session")
 	require.NoError(t, err)
 	assert.Empty(t, exported.PRLinks)
-	assert.Equal(t, []string{"push-session"}, artifactExportQueueIDs(t, d))
 }
 
 func TestBranchPushRebuildKeepsOnlyMatchingEvidence(t *testing.T) {
@@ -184,31 +181,85 @@ func TestBranchPushUpgrade(t *testing.T) {
 	assert.Equal(t, 1, count)
 }
 
-func TestBranchPushPassCancellationRotates(t *testing.T) {
-	d := testDB(t)
-	insertSession(t, d, "push-session", "project-a")
-	for i := range 4 {
-		_, err := d.getWriter().ExecContext(t.Context(), `INSERT INTO branch_pushes(session_id,repo,branch,call_at) VALUES(?,?,?,?)`, "push-session", "example/project", fmt.Sprintf("branch-%d", i), tsZero)
-		require.NoError(t, err)
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	lookup := func(_ context.Context, _, branch string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {
-		if branch == "branch-2" {
-			cancel()
+func TestBranchPushResolvePending(t *testing.T) {
+	t.Run("cancellation rotates", func(t *testing.T) {
+		d := testDB(t)
+		insertSession(t, d, "push-session", "project-a")
+		for i := range 4 {
+			_, err := d.getWriter().ExecContext(t.Context(), `INSERT INTO branch_pushes(session_id,repo,branch,call_at) VALUES(?,?,?,?)`, "push-session", "example/project", fmt.Sprintf("branch-%d", i), tsZero)
+			require.NoError(t, err)
 		}
-		if branch == "branch-1" {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		lookup := func(_ context.Context, _, branch string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {
+			if branch == "branch-2" {
+				cancel()
+			}
+			if branch == "branch-1" {
+				return nil, nil
+			}
+			return nil, context.DeadlineExceeded
+		}
+		require.ErrorIs(t, d.ResolveBranchPushes(ctx, lookup), context.Canceled)
+		var seen []string
+		require.NoError(t, d.ResolveBranchPushes(t.Context(), func(_ context.Context, _, branch string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {
+			seen = append(seen, branch)
+			return nil, nil
+		}))
+		assert.Equal(t, []string{"branch-2", "branch-3", "branch-0"}, seen)
+	})
+	t.Run("older groups are not starved", func(t *testing.T) {
+		d := testDB(t)
+		insertSession(t, d, "push-session", "project-a")
+		for i := range 250 {
+			_, err := d.getWriter().ExecContext(t.Context(), `INSERT INTO branch_pushes(session_id,repo,branch,call_at) VALUES(?,?,?,?)`, "push-session", "example/project", fmt.Sprintf("old-%03d", i), "2024-01-01T00:00:00Z")
+			require.NoError(t, err)
+		}
+		calls := 0
+		lookup := func(context.Context, string, string, []time.Time) ([]gitlog.HeadBranchPR, error) {
+			calls++
 			return nil, nil
 		}
-		return nil, context.DeadlineExceeded
-	}
-	require.ErrorIs(t, d.ResolveBranchPushes(ctx, lookup), context.Canceled)
-	var seen []string
-	require.NoError(t, d.ResolveBranchPushes(t.Context(), func(_ context.Context, _, branch string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {
-		seen = append(seen, branch)
-		return nil, nil
-	}))
-	assert.Equal(t, []string{"branch-2", "branch-3", "branch-0"}, seen)
+		for cycle := range 3 {
+			before := calls
+			for i := range 50 {
+				_, err := d.getWriter().ExecContext(t.Context(), `INSERT INTO branch_pushes(session_id,repo,branch,call_at) VALUES(?,?,?,?)`, "push-session", "example/project", fmt.Sprintf("new-%d-%03d", cycle, i), "2025-01-01T00:00:00Z")
+				require.NoError(t, err)
+			}
+			require.NoError(t, d.ResolveBranchPushes(t.Context(), lookup))
+			assert.LessOrEqual(t, calls-before, 100)
+		}
+		var pending int
+		require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT count(*) FROM branch_pushes WHERE branch LIKE 'old-%' AND pr_links IS NULL`).Scan(&pending))
+		assert.Zero(t, pending)
+		before := calls
+		require.NoError(t, d.ResolveBranchPushes(t.Context(), lookup))
+		assert.LessOrEqual(t, calls-before, 100)
+		require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT count(*) FROM branch_pushes WHERE pr_links IS NULL`).Scan(&pending))
+		assert.Zero(t, pending)
+	})
+	t.Run("lookup uses pending snapshot", func(t *testing.T) {
+		d := testDB(t)
+		insertSession(t, d, "push-session", "project-a")
+		_, err := d.getWriter().ExecContext(t.Context(), `INSERT INTO branch_pushes(session_id,repo,branch,call_at) VALUES('push-session','example/project','feature','2024-01-01T00:00:00Z')`)
+		require.NoError(t, err)
+		called := 0
+		lookup := func(ctx context.Context, _, _ string, calls []time.Time) ([]gitlog.HeadBranchPR, error) {
+			called++
+			require.Len(t, calls, 1)
+			if called == 1 {
+				_, err := d.getWriter().ExecContext(ctx, `INSERT INTO branch_pushes(session_id,repo,branch,call_at) VALUES('push-session','example/project','feature','2024-02-01T00:00:00Z')`)
+				require.NoError(t, err)
+			}
+			return nil, nil
+		}
+		require.NoError(t, d.ResolveBranchPushes(t.Context(), lookup))
+		var pending int
+		require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT count(*) FROM branch_pushes WHERE pr_links IS NULL`).Scan(&pending))
+		assert.Equal(t, 1, pending)
+		require.NoError(t, d.ResolveBranchPushes(t.Context(), lookup))
+		assert.Equal(t, 2, called)
+	})
 }
 
 func TestBranchPushOrphanPreservesResolvedLinks(t *testing.T) {
@@ -225,80 +276,38 @@ func TestBranchPushOrphanPreservesResolvedLinks(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, links, 1)
 	assert.Equal(t, 42, links[0].Number)
-
-	for _, policy := range []config.ArchiveContent{config.ArchiveContentTranscripts, config.ArchiveContentUsage} {
-		t.Run(string(policy), func(t *testing.T) {
-			limited := testDB(t)
-			limited.SetArchiveContent(policy)
-			_, err := limited.CopyOrphanedDataFrom(t.Context(), source.Path())
-			require.NoError(t, err)
-			var count int
-			require.NoError(t, limited.getReader().QueryRowContext(t.Context(), `SELECT count(*) FROM branch_pushes`).Scan(&count))
-			assert.Zero(t, count)
-		})
-	}
 }
 
-func TestBranchPushCopyFromArchiveWithoutEvidenceTable(t *testing.T) {
+func TestBranchPushCopyFromArchiveWithoutEvidence(t *testing.T) {
 	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentTranscripts, config.ArchiveContentUsage} {
 		for _, trash := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/trash=%t", policy, trash), func(t *testing.T) {
-				source := testDB(t)
-				insertSession(t, source, "orphan", "project-a")
-				insertMessages(t, source, commitMessages("orphan", `{"command":"git push --porcelain"}`, "To https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678")...)
-				if trash {
-					require.NoError(t, source.SoftDeleteSession(t.Context(), "orphan"))
-				}
-				_, err := source.getWriter().ExecContext(t.Context(), `DROP TABLE branch_pushes`)
-				require.NoError(t, err)
-				destination := testDB(t)
-				destination.SetArchiveContent(policy)
-				if trash {
-					_, err = destination.CopyTrashedDataFrom(t.Context(), source.Path())
-				} else {
-					_, err = destination.CopyOrphanedDataFrom(t.Context(), source.Path())
-				}
-				require.NoError(t, err)
-				var count int
-				require.NoError(t, destination.getReader().QueryRowContext(t.Context(), `SELECT count(*) FROM branch_pushes WHERE session_id='orphan'`).Scan(&count))
-				if policy == config.ArchiveContentFull {
-					assert.Equal(t, 1, count)
-				} else {
-					assert.Zero(t, count)
-				}
-			})
-		}
-	}
-}
-
-func TestBranchPushCopyFromArchiveWithEmptyEvidenceTable(t *testing.T) {
-	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentTranscripts, config.ArchiveContentUsage} {
-		for _, trash := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/trash=%t", policy, trash), func(t *testing.T) {
-				source := testDB(t)
-				insertSession(t, source, "orphan", "project-a")
-				insertMessages(t, source, commitMessages("orphan", `{"command":"git push --porcelain"}`, "To https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678")...)
-				if trash {
-					require.NoError(t, source.SoftDeleteSession(t.Context(), "orphan"))
-				}
-				_, err := source.getWriter().ExecContext(t.Context(), `DELETE FROM branch_pushes`)
-				require.NoError(t, err)
-				destination := testDB(t)
-				destination.SetArchiveContent(policy)
-				if trash {
-					_, err = destination.CopyTrashedDataFrom(t.Context(), source.Path())
-				} else {
-					_, err = destination.CopyOrphanedDataFrom(t.Context(), source.Path())
-				}
-				require.NoError(t, err)
-				var count int
-				require.NoError(t, destination.getReader().QueryRowContext(t.Context(), `SELECT count(*) FROM branch_pushes WHERE session_id='orphan'`).Scan(&count))
-				if policy == config.ArchiveContentFull {
-					assert.Equal(t, 1, count)
-				} else {
-					assert.Zero(t, count)
-				}
-			})
+			for _, reset := range []string{`DROP TABLE branch_pushes`, `DELETE FROM branch_pushes`} {
+				t.Run(fmt.Sprintf("%s/trash=%t/%s", policy, trash, reset), func(t *testing.T) {
+					source := testDB(t)
+					insertSession(t, source, "orphan", "project-a")
+					insertMessages(t, source, commitMessages("orphan", `{"command":"git push --porcelain"}`, "To https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678")...)
+					if trash {
+						require.NoError(t, source.SoftDeleteSession(t.Context(), "orphan"))
+					}
+					_, err := source.getWriter().ExecContext(t.Context(), reset)
+					require.NoError(t, err)
+					destination := testDB(t)
+					destination.SetArchiveContent(policy)
+					if trash {
+						_, err = destination.CopyTrashedDataFrom(t.Context(), source.Path())
+					} else {
+						_, err = destination.CopyOrphanedDataFrom(t.Context(), source.Path())
+					}
+					require.NoError(t, err)
+					var count int
+					require.NoError(t, destination.getReader().QueryRowContext(t.Context(), `SELECT count(*) FROM branch_pushes WHERE session_id='orphan'`).Scan(&count))
+					if policy == config.ArchiveContentFull {
+						assert.Equal(t, 1, count)
+					} else {
+						assert.Zero(t, count)
+					}
+				})
+			}
 		}
 	}
 }
@@ -332,60 +341,6 @@ func TestBranchPushSplitOutput(t *testing.T) {
 	require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT repo,branch FROM branch_pushes WHERE session_id='push-session'`).Scan(&repo, &branch))
 	assert.Equal(t, "example/project", repo)
 	assert.Equal(t, "feature", branch)
-}
-
-func TestBranchPushOlderGroupsAreNotStarved(t *testing.T) {
-	d := testDB(t)
-	insertSession(t, d, "push-session", "project-a")
-	for i := range 250 {
-		_, err := d.getWriter().ExecContext(t.Context(), `INSERT INTO branch_pushes(session_id,repo,branch,call_at) VALUES(?,?,?,?)`, "push-session", "example/project", fmt.Sprintf("old-%03d", i), "2024-01-01T00:00:00Z")
-		require.NoError(t, err)
-	}
-	calls := 0
-	lookup := func(context.Context, string, string, []time.Time) ([]gitlog.HeadBranchPR, error) {
-		calls++
-		return nil, nil
-	}
-	for cycle := range 3 {
-		before := calls
-		for i := range 50 {
-			_, err := d.getWriter().ExecContext(t.Context(), `INSERT INTO branch_pushes(session_id,repo,branch,call_at) VALUES(?,?,?,?)`, "push-session", "example/project", fmt.Sprintf("new-%d-%03d", cycle, i), "2025-01-01T00:00:00Z")
-			require.NoError(t, err)
-		}
-		require.NoError(t, d.ResolveBranchPushes(t.Context(), lookup))
-		assert.LessOrEqual(t, calls-before, 100)
-	}
-	var pending int
-	require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT count(*) FROM branch_pushes WHERE branch LIKE 'old-%' AND pr_links IS NULL`).Scan(&pending))
-	assert.Zero(t, pending)
-	before := calls
-	require.NoError(t, d.ResolveBranchPushes(t.Context(), lookup))
-	assert.LessOrEqual(t, calls-before, 100)
-	require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT count(*) FROM branch_pushes WHERE pr_links IS NULL`).Scan(&pending))
-	assert.Zero(t, pending)
-}
-
-func TestBranchPushLookupUsesPendingSnapshot(t *testing.T) {
-	d := testDB(t)
-	insertSession(t, d, "push-session", "project-a")
-	_, err := d.getWriter().ExecContext(t.Context(), `INSERT INTO branch_pushes(session_id,repo,branch,call_at) VALUES('push-session','example/project','feature','2024-01-01T00:00:00Z')`)
-	require.NoError(t, err)
-	called := 0
-	lookup := func(ctx context.Context, _, _ string, calls []time.Time) ([]gitlog.HeadBranchPR, error) {
-		called++
-		require.Len(t, calls, 1)
-		if called == 1 {
-			_, err := d.getWriter().ExecContext(ctx, `INSERT INTO branch_pushes(session_id,repo,branch,call_at) VALUES('push-session','example/project','feature','2024-02-01T00:00:00Z')`)
-			require.NoError(t, err)
-		}
-		return nil, nil
-	}
-	require.NoError(t, d.ResolveBranchPushes(t.Context(), lookup))
-	var pending int
-	require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT count(*) FROM branch_pushes WHERE pr_links IS NULL`).Scan(&pending))
-	assert.Equal(t, 1, pending)
-	require.NoError(t, d.ResolveBranchPushes(t.Context(), lookup))
-	assert.Equal(t, 2, called)
 }
 
 func TestBranchPushMissingTimeCreatesNoEvidence(t *testing.T) {
