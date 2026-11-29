@@ -3,7 +3,6 @@ package db
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"log"
 	"math"
@@ -97,25 +96,15 @@ var toolSubstringFields = []toolSubstringField{
 	{"tool_event_trigram_fts", "tool_result_events", "content"},
 }
 
-// toolSubstringBuiltSQL identifies rows the builder has already passed. A
-// missing or unrecognized state keeps the existing trigger behavior.
-func toolSubstringBuiltSQL(field int, idExpr string) string {
-	return fmt.Sprintf(`NOT EXISTS (SELECT 1 FROM stats WHERE key='%s'
- AND CAST(value AS TEXT) LIKE '1:%%:%%' AND
- (CAST(substr(value, 3, instr(substr(value, 3), ':') - 1) AS INTEGER) < %d
- OR (CAST(substr(value, 3, instr(substr(value, 3), ':') - 1) AS INTEGER) = %d
- AND %s > CAST(substr(value, 3 + instr(substr(value, 3), ':')) AS INTEGER))))`, toolSubstringStateKey, field, field, idExpr)
-}
-
-func toolSubstringDDL(field int, f toolSubstringField) string {
+func toolSubstringDDL(f toolSubstringField) string {
 	return fmt.Sprintf(`CREATE VIRTUAL TABLE IF NOT EXISTS %[1]s USING fts5(%[3]s, content='', contentless_delete=1, tokenize='trigram', detail='none');
-CREATE TRIGGER IF NOT EXISTS %[1]s_ai AFTER INSERT ON %[2]s WHEN %[4]s BEGIN
+CREATE TRIGGER IF NOT EXISTS %[1]s_ai AFTER INSERT ON %[2]s BEGIN
  INSERT INTO %[1]s(rowid, %[3]s) VALUES(new.id, new.%[3]s); END;
-CREATE TRIGGER IF NOT EXISTS %[1]s_ad AFTER DELETE ON %[2]s WHEN %[5]s BEGIN
+CREATE TRIGGER IF NOT EXISTS %[1]s_ad AFTER DELETE ON %[2]s BEGIN
  DELETE FROM %[1]s WHERE rowid=old.id; END;
-CREATE TRIGGER IF NOT EXISTS %[1]s_au AFTER UPDATE OF %[3]s ON %[2]s WHEN old.%[3]s IS NOT new.%[3]s AND %[5]s BEGIN
+CREATE TRIGGER IF NOT EXISTS %[1]s_au AFTER UPDATE OF %[3]s ON %[2]s WHEN old.%[3]s IS NOT new.%[3]s BEGIN
  DELETE FROM %[1]s WHERE rowid=old.id;
- INSERT INTO %[1]s(rowid, %[3]s) VALUES(new.id, new.%[3]s); END;`, f.index, f.source, f.column, toolSubstringBuiltSQL(field, "new.id"), toolSubstringBuiltSQL(field, "old.id"))
+ INSERT INTO %[1]s(rowid, %[3]s) VALUES(new.id, new.%[3]s); END;`, f.index, f.source, f.column)
 }
 
 func dropToolSubstringSQL() []string {
@@ -160,6 +149,13 @@ func prepareToolSubstringIndex(ctx context.Context, w *writerHandle) (bool, erro
 	if _, err = tx.ExecContext(ctx, "UPDATE stats SET value=value WHERE key=?", toolSubstringStateKey); err != nil {
 		return false, err
 	}
+	pending, err := scopedUpgradePending(ctx, tx)
+	if err != nil {
+		return false, err
+	}
+	if pending {
+		return false, tx.Commit()
+	}
 	var count int
 	var state sql.NullString
 	if err = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('tool_input_trigram_fts','tool_result_trigram_fts','tool_event_trigram_fts')), (SELECT CAST(value AS TEXT) FROM stats WHERE key=?)`, toolSubstringStateKey).Scan(&count, &state); err != nil {
@@ -168,31 +164,21 @@ func prepareToolSubstringIndex(ctx context.Context, w *writerHandle) (bool, erro
 	if state.Valid && !strings.HasPrefix(state.String, toolSubstringVersion+":") {
 		return false, tx.Commit()
 	}
-	reparsePending, err := scopedUpgradePending(ctx, tx)
-	if err != nil {
-		return false, err
-	}
-	if !reparsePending && count == len(toolSubstringFields) && state.Valid && state.String == toolSubstringReady {
+	if count == len(toolSubstringFields) && state.Valid && state.String == toolSubstringReady {
 		return false, tx.Commit()
 	}
-	if count != len(toolSubstringFields) || (reparsePending && state.Valid && state.String != toolSubstringVersion+":0:0") {
+	if count != len(toolSubstringFields) {
 		for _, stmt := range dropToolSubstringSQL() {
 			if _, err = tx.ExecContext(ctx, stmt); err != nil {
 				return false, err
 			}
 		}
-		if _, err = tx.ExecContext(ctx, "DELETE FROM stats WHERE key=?", toolSubstringStateKey); err != nil {
-			return false, err
-		}
-	}
-	// A pending build may have been created by a version with ungated triggers.
-	for field, f := range toolSubstringFields {
-		for _, suffix := range []string{"_ai", "_ad", "_au"} {
-			if _, err = tx.ExecContext(ctx, "DROP TRIGGER IF EXISTS "+f.index+suffix); err != nil {
+		for _, f := range toolSubstringFields {
+			if _, err = tx.ExecContext(ctx, toolSubstringDDL(f)); err != nil {
 				return false, err
 			}
 		}
-		if _, err = tx.ExecContext(ctx, toolSubstringDDL(field, f)); err != nil {
+		if _, err = tx.ExecContext(ctx, "DELETE FROM stats WHERE key=?", toolSubstringStateKey); err != nil {
 			return false, err
 		}
 	}
@@ -207,10 +193,7 @@ type toolSubstringCursor struct {
 	id    int64
 }
 
-var errToolIndexReparsePending = errors.New("tool search index waits for scoped upgrade")
-
 // buildToolSubstringBatch bounds each transaction by bytes and source rows.
-// Triggers leave rows above the cursor for the builder to index.
 func buildToolSubstringBatch(ctx context.Context, w *writerHandle) (bool, error) {
 	tx, err := w.BeginTx(ctx, nil)
 	if err != nil {
@@ -231,13 +214,6 @@ func buildToolSubstringBatch(ctx context.Context, w *writerHandle) (bool, error)
 	}
 	if state.String == toolSubstringReady {
 		return true, tx.Commit()
-	}
-	pending, err := scopedUpgradePending(ctx, tx)
-	if err != nil {
-		return false, err
-	}
-	if pending {
-		return false, errToolIndexReparsePending
 	}
 	var next toolSubstringCursor
 	if _, err := fmt.Sscanf(state.String, toolSubstringVersion+":%d:%d", &next.field, &next.id); err != nil {
@@ -278,11 +254,6 @@ func buildToolSubstringBatch(ctx context.Context, w *writerHandle) (bool, error)
 			return false, err
 		}
 		if last == 0 {
-			// Older triggers may have indexed rows beyond the cursor that were
-			// deleted before this build resumed.
-			if _, err = tx.ExecContext(ctx, "DELETE FROM "+f.index+" WHERE rowid > ?", next.id); err != nil {
-				return false, err
-			}
 			next.field++
 			next.id = 0
 			continue

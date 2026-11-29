@@ -2070,3 +2070,31 @@ func TestImportClaudeAIReplace(t *testing.T) {
 		assert.Empty(t, replacedCopies(t, d, ""))
 	})
 }
+
+func TestImportDuringScopedUpgrade(t *testing.T) {
+	for _, format := range []string{"claude", "chatgpt", "gemini"} {
+		t.Run(format, func(t *testing.T) {
+			ctx := t.Context()
+			d := testDB(t)
+			require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, "INSERT INTO stats(key,value) VALUES('scoped_upgrade_pending', 170)")
+				return err
+			}))
+			dir := t.TempDir()
+			var stats ImportStats
+			var err error
+			switch format {
+			case "claude":
+				stats, err = ImportClaudeAI(ctx, d, strings.NewReader(testConversationsJSON), nil)
+			case "chatgpt":
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "conversations-000.json"), []byte(testChatGPTConv), 0o644))
+				stats, err = ImportChatGPT(ctx, d, dir, filepath.Join(t.TempDir(), "assets"), nil)
+			case "gemini":
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "activity.html"), []byte(sanitizedGeminiAppsImportHTML), 0o644))
+				stats, err = ImportGeminiApps(ctx, d, dir, nil)
+			}
+			require.NoError(t, err)
+			assert.Positive(t, stats.Imported)
+		})
+	}
+}

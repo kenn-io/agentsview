@@ -1848,9 +1848,6 @@ func (db *DB) prepareToolIndexLocked(ctx context.Context, progress OpenProgressF
 		log.Print("building SQLite tool search index; scanning tool text")
 		for {
 			done, err := buildToolSubstringBatch(ctx, w)
-			if errors.Is(err, errToolIndexReparsePending) {
-				break
-			}
 			if err != nil {
 				return err
 			}

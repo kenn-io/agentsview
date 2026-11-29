@@ -955,229 +955,6 @@ func TestToolSubstringBuildScansUntilReady(t *testing.T) {
 	assert.Len(t, substringHits(t, d, ContentSearchFilter{Pattern: "updatedneedle", Sources: []string{"tool_input"}, Limit: 10}), 1)
 }
 
-func toolSubstringMatchCount(t *testing.T, d *DB, index, term string) int {
-	t.Helper()
-	var n int
-	require.NoError(t, d.getReader().QueryRow(t.Context(), "SELECT count(*) FROM "+index+" WHERE "+index+" MATCH ?", term).Scan(&n))
-	return n
-}
-
-func TestToolSubstringPendingWritesFollowCursor(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	seedSearchSession(t, d, "s", "proj", [][2]string{{"assistant", "running"}})
-	dropToolSubstringIndexForTest(t, d)
-	pending, err := prepareToolSubstringIndex(ctx, d.getWriter())
-	require.NoError(t, err)
-	require.True(t, pending)
-	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json,result_content)
- SELECT id,session_id,'Read','Read','needle input','needle result' FROM messages WHERE session_id='s'`)
-	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
- VALUES('s',0,'','stdout','success','needle event',12,0)`)
-	require.NoError(t, err)
-	for _, field := range toolSubstringFields {
-		assert.Zero(t, toolSubstringMatchCount(t, d, field.index, "nee"))
-	}
-	filter := ContentSearchFilter{Pattern: "needle", Sources: []string{"tool_input", "tool_result"}, Limit: 10}
-	scan := substringHits(t, d, filter)
-	require.Len(t, scan, 3)
-	for done := false; !done; {
-		done, err = buildToolSubstringBatch(ctx, d.getWriter())
-		require.NoError(t, err)
-	}
-	assert.Equal(t, scan, substringHits(t, d, filter))
-	for _, field := range toolSubstringFields {
-		assert.Equal(t, 1, toolSubstringMatchCount(t, d, field.index, "nee"))
-	}
-}
-
-func TestToolSubstringReparseDuringBuild(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	seedSearchSession(t, d, "s", "proj", [][2]string{{"assistant", "running"}})
-	_, err := d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1025)
- INSERT INTO tool_result_events(id,session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
- SELECT i,'s',0,'','stdout','success','oldneedle',9,i FROM n`)
-	require.NoError(t, err)
-	dropToolSubstringIndexForTest(t, d)
-	pending, err := prepareToolSubstringIndex(ctx, d.getWriter())
-	require.NoError(t, err)
-	require.True(t, pending)
-	done, err := buildToolSubstringBatch(ctx, d.getWriter())
-	require.NoError(t, err)
-	require.False(t, done)
-
-	_, err = d.getWriter().ExecContext(ctx, `DELETE FROM tool_result_events WHERE session_id='s'`)
-	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(id,session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
- VALUES(1,'s',0,'','stdout','success','newneedle',9,1), (1025,'s',0,'','stdout','success','newneedle',9,1025)`)
-	require.NoError(t, err)
-	count := func(term string) int { return toolSubstringMatchCount(t, d, "tool_event_trigram_fts", term) }
-	assert.Zero(t, count("old"))
-	assert.Equal(t, 1, count("new"))
-	for !done {
-		done, err = buildToolSubstringBatch(ctx, d.getWriter())
-		require.NoError(t, err)
-	}
-	assert.Zero(t, count("old"))
-	assert.Equal(t, 2, count("new"))
-	assert.Len(t, substringHits(t, d, ContentSearchFilter{Pattern: "newneedle", Sources: []string{"tool_result"}, Limit: 10}), 2)
-}
-
-func TestToolSubstringScopedUpgrade(t *testing.T) {
-	for _, initial := range []string{"ready", "partial", "missing", "legacy"} {
-		t.Run(initial, func(t *testing.T) {
-			ctx := t.Context()
-			path := filepath.Join(t.TempDir(), "archive.db")
-			openArchive := func() (*DB, func() error) {
-				d, err := Open(ctx, path)
-				require.NoError(t, err)
-				closed := false
-				closeArchive := func() error {
-					if closed {
-						return nil
-					}
-					closed = true
-					return d.Close()
-				}
-				t.Cleanup(func() { require.NoError(t, closeArchive()) })
-				return d, closeArchive
-			}
-			d, closeArchive := openArchive()
-			seedSearchSession(t, d, "s", "proj", [][2]string{{"assistant", "running"}})
-			_, err := d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
- VALUES('s',0,'','stdout','success','oldneedle',9,0)`)
-			require.NoError(t, err)
-			switch initial {
-			case "missing":
-				dropToolSubstringIndexForTest(t, d)
-			case "partial", "legacy":
-				state := "1:2:1"
-				if initial == "legacy" {
-					state = "1:0:0"
-					_, err = d.getWriter().ExecContext(ctx, "DROP TRIGGER tool_event_trigram_fts_ai")
-					require.NoError(t, err)
-					_, err = d.getWriter().ExecContext(ctx, `CREATE TRIGGER tool_event_trigram_fts_ai AFTER INSERT ON tool_result_events BEGIN INSERT INTO tool_event_trigram_fts(rowid,content) VALUES(new.id,new.content); END`)
-					require.NoError(t, err)
-				}
-				_, err = d.getWriter().ExecContext(ctx, "UPDATE stats SET value=? WHERE key=?", state, toolSubstringStateKey)
-				require.NoError(t, err)
-			}
-			require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error { return writeUserVersion(ctx, tx, dataVersion-1) }))
-			require.NoError(t, closeArchive())
-			d, closeArchive = openArchive()
-			var state string
-			require.NoError(t, d.getReader().QueryRow(ctx, "SELECT CAST(value AS TEXT) FROM stats WHERE key=?", toolSubstringStateKey).Scan(&state))
-			require.Equal(t, "1:0:0", state)
-			_, err = d.getWriter().ExecContext(ctx, "DELETE FROM tool_result_events")
-			require.NoError(t, err)
-			_, err = d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
- VALUES('s',0,'','stdout','success','newneedle',9,0)`)
-			require.NoError(t, err)
-			for _, f := range toolSubstringFields {
-				assert.Zero(t, toolSubstringMatchCount(t, d, f.index, "new"))
-			}
-			filter := ContentSearchFilter{Pattern: "newneedle", Sources: []string{"tool_result"}, Limit: 10}
-			scan := substringHits(t, d, filter)
-			require.Len(t, scan, 1)
-			require.ErrorIs(t, d.RepairMessageFTS(ctx), errToolIndexReparsePending)
-			require.True(t, d.SearchRepairPending())
-			require.NoError(t, closeArchive())
-			d, _ = openArchive()
-			require.ErrorIs(t, d.RepairMessageFTS(ctx), errToolIndexReparsePending)
-			require.NoError(t, d.CompleteScopedUpgrade(ctx))
-			require.NoError(t, d.RepairMessageFTS(ctx))
-			require.True(t, hasToolSubstringIndex(ctx, d.getReader()))
-			assert.Equal(t, scan, substringHits(t, d, filter))
-			assert.Empty(t, substringHits(t, d, ContentSearchFilter{Pattern: "oldneedle", Sources: []string{"tool_result"}, Limit: 10}))
-		})
-	}
-}
-
-func TestToolSubstringPendingWritesAtCursor(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	seedSearchSession(t, d, "s", "proj", [][2]string{{"assistant", "running"}})
-	dropToolSubstringIndexForTest(t, d)
-	pending, err := prepareToolSubstringIndex(ctx, d.getWriter())
-	require.NoError(t, err)
-	require.True(t, pending)
-	_, err = d.getWriter().ExecContext(ctx, "UPDATE stats SET value='1:2:0' WHERE key=?", toolSubstringStateKey)
-	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json,result_content)
- SELECT id,session_id,'Read','Read','needle input','needle result' FROM messages WHERE session_id='s'`)
-	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
- VALUES('s',0,'','stdout','success','needle event',12,0)`)
-	require.NoError(t, err)
-	count := func(index, term string) int { return toolSubstringMatchCount(t, d, index, term) }
-	assert.Equal(t, 1, count("tool_input_trigram_fts", "nee"))
-	assert.Equal(t, 1, count("tool_result_trigram_fts", "nee"))
-	assert.Zero(t, count("tool_event_trigram_fts", "nee"))
-	_, err = d.getWriter().ExecContext(ctx, "UPDATE tool_calls SET input_json='changed', result_content='changed'")
-	require.NoError(t, err)
-	assert.Zero(t, count("tool_input_trigram_fts", "nee"))
-	assert.Equal(t, 1, count("tool_result_trigram_fts", "cha"))
-	_, err = d.getWriter().ExecContext(ctx, "DELETE FROM tool_calls")
-	require.NoError(t, err)
-	assert.Zero(t, count("tool_result_trigram_fts", "cha"))
-	done, err := buildToolSubstringBatch(ctx, d.getWriter())
-	require.NoError(t, err)
-	require.False(t, done)
-	_, err = d.getWriter().ExecContext(ctx, "UPDATE tool_result_events SET content='changed'")
-	require.NoError(t, err)
-	assert.Zero(t, count("tool_event_trigram_fts", "nee"))
-	assert.Equal(t, 1, count("tool_event_trigram_fts", "cha"))
-	_, err = d.getWriter().ExecContext(ctx, "DELETE FROM tool_result_events")
-	require.NoError(t, err)
-	assert.Zero(t, count("tool_event_trigram_fts", "cha"))
-}
-
-func TestToolSubstringResumeReplacesUngatedTriggers(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	seedSearchSession(t, d, "s", "proj", [][2]string{{"assistant", "running"}})
-	dropToolSubstringIndexForTest(t, d)
-	pending, err := prepareToolSubstringIndex(ctx, d.getWriter())
-	require.NoError(t, err)
-	require.True(t, pending)
-	for _, f := range toolSubstringFields {
-		for _, suffix := range []string{"_ai", "_ad", "_au"} {
-			_, err = d.getWriter().ExecContext(ctx, "DROP TRIGGER "+f.index+suffix)
-			require.NoError(t, err)
-		}
-		_, err = d.getWriter().ExecContext(ctx, fmt.Sprintf(`CREATE TRIGGER %s_ai AFTER INSERT ON %s BEGIN
- INSERT INTO %s(rowid, %s) VALUES(new.id, new.%s); END`, f.index, f.source, f.index, f.column, f.column))
-		require.NoError(t, err)
-	}
-	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(id,session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
- VALUES(1,'s',0,'','stdout','success','oldtail',7,1), (100,'s',0,'','stdout','success','oldtail',7,2)`)
-	require.NoError(t, err)
-	pending, err = prepareToolSubstringIndex(ctx, d.getWriter())
-	require.NoError(t, err)
-	require.True(t, pending)
-	_, err = d.getWriter().ExecContext(ctx, "DELETE FROM tool_result_events WHERE id=100")
-	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json,result_content)
- SELECT id,session_id,'Read','Read','needle input','needle result' FROM messages WHERE session_id='s'`)
-	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(id,session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
- VALUES(2,'s',0,'','stdout','success','needle event',12,0)`)
-	require.NoError(t, err)
-	for _, f := range toolSubstringFields {
-		var n int
-		require.NoError(t, d.getReader().QueryRow(ctx, "SELECT count(*) FROM "+f.index+" WHERE "+f.index+" MATCH 'nee'").Scan(&n))
-		assert.Zero(t, n, f.index)
-	}
-	for done := false; !done; {
-		done, err = buildToolSubstringBatch(ctx, d.getWriter())
-		require.NoError(t, err)
-	}
-	assert.Equal(t, 1, toolSubstringMatchCount(t, d, "tool_event_trigram_fts", "old"))
-	assert.Len(t, substringHits(t, d, ContentSearchFilter{Pattern: "needle", Sources: []string{"tool_input", "tool_result"}, Limit: 10}), 3)
-}
-
 func TestToolSubstringCursorSurvivesAnotherHandleRebuild(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "archive.db")
@@ -1459,4 +1236,55 @@ func TestRegexRequiredText(t *testing.T) {
 	sqliteLiterals := regexBodyLiterals(re, requiredLiterals(re.String()))
 	assert.Greater(t, len(sqliteLiterals), 8)
 	assert.Len(t, capRegexLiterals(sqliteLiterals), 8)
+}
+
+func TestToolSubstringScopedUpgrade(t *testing.T) {
+	for _, initial := range []string{"ready", "partial", "missing"} {
+		t.Run(initial, func(t *testing.T) {
+			ctx := t.Context()
+			path := filepath.Join(t.TempDir(), "archive.db")
+			openArchive := func() *DB {
+				d, err := Open(ctx, path)
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = d.Close() })
+				return d
+			}
+			d := openArchive()
+			seedSearchSession(t, d, "s", "proj", [][2]string{{"assistant", "running"}})
+			_, err := d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
+ VALUES('s',0,'','stdout','success','oldneedle',9,0)`)
+			require.NoError(t, err)
+			if initial == "missing" {
+				dropToolSubstringIndexForTest(t, d)
+			} else if initial == "partial" {
+				_, err = d.getWriter().ExecContext(ctx, "UPDATE stats SET value='1:2:1' WHERE key=?", toolSubstringStateKey)
+				require.NoError(t, err)
+			}
+			require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+				if err := writeUserVersion(ctx, tx, 169); err != nil {
+					return err
+				}
+				return advanceDataVersion(ctx, tx, 170)
+			}))
+			require.False(t, hasToolSubstringIndex(ctx, d.getReader()))
+			_, err = d.getWriter().ExecContext(ctx, "DELETE FROM tool_result_events")
+			require.NoError(t, err)
+			_, err = d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
+ VALUES('s',0,'','stdout','success','newneedle',9,0)`)
+			require.NoError(t, err)
+			filter := ContentSearchFilter{Pattern: "newneedle", Sources: []string{"tool_result"}, Limit: 10}
+			scan := substringHits(t, d, filter)
+			require.Len(t, scan, 1)
+			require.NoError(t, d.RebuildFTS(ctx))
+			require.False(t, hasToolSubstringIndex(ctx, d.getReader()))
+			require.NoError(t, d.Close())
+			d = openArchive()
+			require.False(t, hasToolSubstringIndex(ctx, d.getReader()))
+			assert.Equal(t, scan, substringHits(t, d, filter))
+			require.NoError(t, d.CompleteScopedUpgrade(ctx))
+			require.True(t, hasToolSubstringIndex(ctx, d.getReader()))
+			assert.Equal(t, scan, substringHits(t, d, filter))
+			assert.Empty(t, substringHits(t, d, ContentSearchFilter{Pattern: "oldneedle", Sources: []string{"tool_result"}, Limit: 10}))
+		})
+	}
 }

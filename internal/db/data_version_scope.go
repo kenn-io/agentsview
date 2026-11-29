@@ -191,13 +191,25 @@ func validateDataVersionScopes(scopes map[int][]parser.AgentType) error {
 // CompleteScopedUpgrade records that a full sync pass reparsed the sources of
 // every scoped upgrade up to the running parser version.
 func (db *DB) CompleteScopedUpgrade(ctx context.Context) error {
-	return db.Update(ctx, func(tx *sql.Tx) error {
+	if err := db.Update(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx,
 			"DELETE FROM stats WHERE key = ? AND value <= ?",
 			scopedUpgradePendingKey, dataVersion,
 		)
 		return err
-	})
+	}); err != nil {
+		return err
+	}
+	db.mu.Lock()
+	pending, err := prepareToolSubstringIndex(ctx, db.getWriter())
+	if pending {
+		db.toolSubstringRepairPending.Store(true)
+	}
+	db.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return db.RepairMessageFTS(ctx)
 }
 
 func advanceDataVersion(ctx context.Context, tx *sql.Tx, target int) error {
@@ -220,6 +232,14 @@ func advanceDataVersion(ctx context.Context, tx *sql.Tx, target int) error {
 			scopedUpgradePendingKey, target,
 		); err != nil {
 			return fmt.Errorf("recording pending scoped upgrade: %w", err)
+		}
+		for _, stmt := range dropToolSubstringSQL() {
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM stats WHERE key=?", toolSubstringStateKey); err != nil {
+			return err
 		}
 	}
 	if providers != nil {
