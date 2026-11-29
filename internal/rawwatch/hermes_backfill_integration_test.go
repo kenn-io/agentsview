@@ -1,6 +1,7 @@
 package rawwatch
 
 import (
+	"bytes"
 	"database/sql"
 	"fmt"
 	"os"
@@ -243,4 +244,58 @@ func TestHermesRawBackfillProfilesKeepSeparateContent(t *testing.T) {
 	}
 	h.run(t)
 	assert.Len(t, h.transport.metadata.manifests, 2)
+}
+
+// A transcript linked to a file inside its home is captured end to end under
+// its logical sessions/ name with the target's bytes, while a link outside
+// the home stays excluded.
+func TestHermesRawBackfillCapturesInHomeTranscriptLink(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	home := filepath.Join(base, "home")
+	require.NoError(t, os.MkdirAll(home, 0o700))
+	require.NoError(t, hermesRawSeedState(t, home).Close())
+	sessions := filepath.Join(home, "sessions")
+	hermesRawWrite(t, sessions, "a.jsonl", `{"role":"user","content":"plain transcript"}`+"\n")
+	linkedContent := `{"role":"user","content":"linked transcript"}` + "\n"
+	target := hermesRawWrite(t, filepath.Join(home, "archive"), "b.jsonl", linkedContent)
+	outside := hermesRawWrite(t, filepath.Join(base, "outside"), "c.jsonl", `{"role":"user","content":"outside transcript"}`+"\n")
+	for link, dest := range map[string]string{"b.jsonl": target, "c.jsonl": outside} {
+		if err := os.Symlink(dest, filepath.Join(sessions, link)); err != nil {
+			t.Skipf("symlink unavailable: %v", err)
+		}
+	}
+
+	h := newHermesBackfillHarness(t, home)
+	h.run(t)
+
+	require.Len(t, h.transport.metadata.manifests, 1)
+	var manifest rawsync.CanonicalManifest
+	for _, m := range h.transport.metadata.manifests {
+		manifest = m
+	}
+	entries := make(map[string]rawsync.Entry)
+	for _, entry := range manifest.Manifest.Entries {
+		entries[entry.Path] = entry
+	}
+	assert.Contains(t, entries, "sessions/a.jsonl")
+	assert.NotContains(t, entries, "sessions/c.jsonl", "a link outside the home is not captured")
+	require.Contains(t, entries, "sessions/b.jsonl", "an in-home link keeps its logical name")
+	var data bytes.Buffer
+	for _, ref := range entries["sessions/b.jsonl"].Objects {
+		_, err := h.transport.objects.CopyObject(t.Context(), backfillIdentity.TenantID, ref, &data)
+		require.NoError(t, err)
+	}
+	assert.Equal(t, linkedContent, data.String(), "the link's target bytes are captured")
+
+	derived := h.derive(t)
+	require.Len(t, derived, 1)
+	var ids []string
+	for _, out := range derived {
+		for _, result := range out.Outcome.Results {
+			ids = append(ids, result.Result.Session.ID)
+		}
+	}
+	assert.Contains(t, ids, "hermes:b")
+	assert.NotContains(t, ids, "hermes:c")
 }

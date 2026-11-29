@@ -477,7 +477,10 @@ var (
 )
 
 // Resolve the existing ancestor too, so remove/WAL events keep matching after
-// the leaf disappears, including through a configured symlink spelling.
+// the leaf disappears, including through a configured symlink spelling. Unlike
+// pathutil.ResolveAbsolute, a dangling link keeps its own spelled path rather
+// than its destination, and resolution errors keep the spelled path, so event
+// routing never fails or moves to a link's target.
 func hermesRawEventPath(path string) string {
 	path = absoluteHermesPath(path)
 	current := path

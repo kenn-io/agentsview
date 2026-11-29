@@ -440,6 +440,12 @@ func validateRawCaptureRoot(kind, root string) (string, error) {
 	return filepath.Clean(resolved), nil
 }
 
+// RawCapturePathWithin reports whether candidate is root or lies below it,
+// comparing cleaned paths with filepath.Rel's platform rules.
+func RawCapturePathWithin(root, candidate string) bool {
+	return rawCapturePathWithin(root, candidate)
+}
+
 func rawCapturePathWithin(root, candidate string) bool {
 	rel, err := filepath.Rel(filepath.Clean(root), filepath.Clean(candidate))
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))

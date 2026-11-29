@@ -497,7 +497,7 @@ func hermesRawSyncRoots(roots []string, spellings map[string][]string) []string 
 				continue
 			}
 			home, err := pathutil.ResolveAbsolute(filepath.Dir(spelling))
-			if err != nil || rawSyncPathWithin(home, root) {
+			if err != nil || parser.RawCapturePathWithin(home, root) {
 				add(root) // A sessions directory inside its home keeps its root.
 				continue
 			}
@@ -507,11 +507,6 @@ func hermesRawSyncRoots(roots []string, spellings map[string][]string) []string 
 		}
 	}
 	return out
-}
-
-func rawSyncPathWithin(root, path string) bool {
-	rel, err := filepath.Rel(root, path)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func rawSyncFilesystemRoots(roots []string) []string {
