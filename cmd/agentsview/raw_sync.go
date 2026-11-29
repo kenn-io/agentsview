@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/rawcapture"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
 	"go.kenn.io/agentsview/internal/rawclient"
@@ -448,20 +449,78 @@ func rawSyncProvidersAndRoots(
 // with. Watch and backfill share it so both see roots in the same order, which
 // decides the owning root of a file under overlapping roots.
 func rawSyncProviderConfig(cfg config.Config, agent parser.AgentType) (parser.ProviderConfig, error) {
-	roots := rawSyncFilesystemRoots(cfg.ResolveDirs(agent))
-	for index, root := range roots {
-		absoluteRoot, err := filepath.Abs(root)
-		if err != nil {
-			return parser.ProviderConfig{}, fmt.Errorf(
-				"raw-sync resolve configured root for %s: %w", agent, err,
-			)
-		}
-		roots[index] = absoluteRoot
+	roots, err := rawSyncConfiguredRoots(cfg, agent)
+	if err != nil {
+		return parser.ProviderConfig{}, err
+	}
+	if agent == parser.AgentHermes {
+		roots = hermesRawSyncRoots(roots, cfg.ProviderMetadata[agent])
 	}
 	return parser.ProviderConfig{
 		Roots: roots, Machine: cfg.InstallationID,
 		SourceMachines: cfg.SourceMachines[agent],
 	}, nil
+}
+
+// rawSyncConfiguredRoots returns the agent's configured filesystem roots as
+// configuration resolved them.
+func rawSyncConfiguredRoots(cfg config.Config, agent parser.AgentType) ([]string, error) {
+	roots := rawSyncFilesystemRoots(cfg.ResolveDirs(agent))
+	for index, root := range roots {
+		absoluteRoot, err := filepath.Abs(root)
+		if err != nil {
+			return nil, fmt.Errorf(
+				"raw-sync resolve configured root for %s: %w", agent, err,
+			)
+		}
+		roots[index] = absoluteRoot
+	}
+	return roots, nil
+}
+
+// hermesRawSyncRoots selects, as an explicit .../state.db, the spelled home
+// of each configured bare .../sessions that links outside that home.
+// Configuration resolves the link before providers see it, so the configured
+// root names the link's target, whose parent may be another home; raw capture
+// keeps the spelled home and its database instead, and the plan skips
+// transcripts outside it. A target inside the home keeps its root, so the
+// provider's ambiguous-layout check still applies. Each recorded spelling of a
+// deduplicated root keeps its own scope. Local parsing keeps the configured
+// roots.
+func hermesRawSyncRoots(roots []string, spellings map[string][]string) []string {
+	out := make([]string, 0, len(roots))
+	add := func(root string) {
+		if !slices.Contains(out, root) {
+			out = append(out, root)
+		}
+	}
+	for _, root := range roots {
+		names := spellings[root]
+		if len(names) == 0 {
+			add(root)
+			continue
+		}
+		for _, spelling := range names {
+			if filepath.Base(spelling) != "sessions" {
+				add(root)
+				continue
+			}
+			home, err := pathutil.ResolveAbsolute(filepath.Dir(spelling))
+			if err != nil || rawSyncPathWithin(home, root) {
+				add(root) // A sessions directory inside its home keeps its root.
+				continue
+			}
+			// The explicit selector keeps this directory as the home even when
+			// it is itself named sessions or its database is absent.
+			add(filepath.Join(home, "state.db"))
+		}
+	}
+	return out
+}
+
+func rawSyncPathWithin(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func rawSyncFilesystemRoots(roots []string) []string {

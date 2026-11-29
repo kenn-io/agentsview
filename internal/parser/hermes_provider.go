@@ -487,7 +487,13 @@ func newHermesSourceSetWithConfig(agent AgentType, cfg ProviderConfig) hermesSou
 			if sources.spellings == nil {
 				sources.spellings = make(map[string]string)
 			}
-			sources.spellings[filepath.Clean(root)] = spellings[0]
+			// A root configured under its own spelling and as an alias keeps
+			// its own spelling; raw sync gives the alias its own root.
+			spelling := spellings[0]
+			if slices.Contains(spellings, filepath.Clean(root)) {
+				spelling = filepath.Clean(root)
+			}
+			sources.spellings[filepath.Clean(root)] = spelling
 			if slices.ContainsFunc(spellings, isHermesProfilesContainer) {
 				markContainer(root)
 			}

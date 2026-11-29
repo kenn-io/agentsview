@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -19,10 +20,19 @@ import (
 // root and loads it through the same loader the raw-sync commands use.
 func loadHermesRootConfig(t *testing.T, root string) config.Config {
 	t.Helper()
+	return loadHermesRootsConfig(t, root)
+}
+
+func loadHermesRootsConfig(t *testing.T, roots ...string) config.Config {
+	t.Helper()
 	dataDir := testDataDir(t)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("HERMES_SESSIONS_DIR", "")
-	body := "hermes_sessions_dirs = [" + strconv.Quote(root) + "]\n"
+	quoted := make([]string, 0, len(roots))
+	for _, root := range roots {
+		quoted = append(quoted, strconv.Quote(root))
+	}
+	body := "hermes_sessions_dirs = [" + strings.Join(quoted, ", ") + "]\n"
 	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte(body), 0o600))
 	cfg, err := config.LoadReadOnlyFor(config.ScopeLocal)
 	require.NoError(t, err)
@@ -384,7 +394,7 @@ func TestRawSyncHermesExplicitStateDBLinkKeepsConfiguredHome(t *testing.T) {
 		discovery, err := parser.DiscoverRawCaptureSources(t.Context(), watch)
 		if linked {
 			assert.False(t, discovery.Complete)
-			assert.ErrorContains(t, err, "Hermes database is not a regular file")
+			assert.ErrorContains(t, err, filepath.Join(selected, "state.db")+" is not a regular file")
 			assert.Empty(t, discovery.Sources)
 			return
 		}
@@ -413,4 +423,237 @@ func TestRawSyncHermesExplicitStateDBLinkKeepsConfiguredHome(t *testing.T) {
 	key, locals := hermesRawPlanLocals(t, provider)
 	assert.Equal(t, link, key)
 	assert.Equal(t, []string{mine}, locals)
+}
+
+// A bare .../sessions that links outside its home stays that home's
+// transcript directory: the spelled home's database is captured, the
+// external transcripts are not uploaded until they are configured as their
+// own root, and the other directory's database is never adopted. Nothing
+// outside the home is watched as a Hermes home.
+func TestRawSyncHermesBareSessionsLinkOutsideHomeKeepsSpelledHome(t *testing.T) {
+	for _, targetName := range []string{"sessions", "transcripts"} {
+		t.Run(targetName, func(t *testing.T) {
+			base, err := filepath.EvalSymlinks(t.TempDir())
+			require.NoError(t, err)
+			home := filepath.Join(base, "home")
+			writeHermesProfileState(t, home, "home-session")
+			other := filepath.Join(base, "other")
+			writeHermesProfileState(t, other, "other-session")
+			target := filepath.Join(other, targetName)
+			require.NoError(t, os.MkdirAll(target, 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(target, "outside.jsonl"), []byte(`{"role":"user","content":"outside"}`+"\n"), 0o600))
+			link := filepath.Join(home, "sessions")
+			requireSymlinkOrSkip(t, target, link)
+			anchor := filepath.Join(home, "state.db")
+			assertSpelledHome := func(t *testing.T, provider parser.Provider) {
+				t.Helper()
+				discovery, err := parser.DiscoverRawCaptureSources(t.Context(), provider)
+				assert.False(t, discovery.Complete, "external transcripts keep the pass incomplete")
+				assert.ErrorContains(t, err, "add "+target+" to hermes_sessions_dirs")
+				require.Len(t, discovery.Sources, 1)
+				assert.Equal(t, anchor, discovery.Sources[0].Key)
+				plan, ok, err := parser.ResolveRawCapturePlan(t.Context(), provider, discovery.Sources[0])
+				require.NoError(t, err)
+				require.True(t, ok)
+				require.Len(t, plan.Entries, 1)
+				assert.Equal(t, anchor, plan.Entries[0].LocalPath, "only the spelled home's database is planned")
+			}
+
+			cfg := loadHermesRootConfig(t, link)
+			assert.Equal(t, []string{target}, cfg.AgentDirs[parser.AgentHermes], "local configuration keeps resolving the link")
+			_, roots, err := rawSyncProvidersAndRoots(t.Context(), cfg)
+			require.NoError(t, err)
+			var hermesRoots []string
+			for _, root := range roots {
+				assert.False(t, root.Path == other || strings.HasPrefix(root.Path, other+string(filepath.Separator)), "watch root %s is outside the home", root.Path)
+				if root.Path == home || root.Path == link {
+					hermesRoots = append(hermesRoots, root.Path)
+				}
+			}
+			assert.ElementsMatch(t, []string{home, link}, hermesRoots)
+			assertSpelledHome(t, hermesWatchProvider(t, cfg))
+
+			checkpoint, err := rawcheckpoint.Open(t.Context(), filepath.Join(t.TempDir(), "checkpoint.db"))
+			require.NoError(t, err)
+			defer checkpoint.Close()
+			require.NoError(t, checkpoint.SetDevice(t.Context(), "device-a"))
+			spec, provider := hermesBackfillSpec(t, cfg, checkpoint)
+			assertSpelledHome(t, provider)
+			_, err = checkpoint.BeginBackfill(t.Context(), spec)
+			require.NoError(t, err)
+			resumed, provider := hermesBackfillSpec(t, loadHermesRootConfig(t, link), checkpoint)
+			assert.Equal(t, spec, resumed)
+			assertSpelledHome(t, provider)
+		})
+	}
+}
+
+// hermesRawPlansByKey discovers raw sources and returns each one's planned
+// local files, the configured root ID it checkpoints under, and the
+// discovery error.
+func hermesRawPlansByKey(t *testing.T, provider parser.Provider, store *rawcheckpoint.Store) (map[string][]string, map[string]string, error) {
+	t.Helper()
+	discovery, discoveryErr := parser.DiscoverRawCaptureSources(t.Context(), provider)
+	plans := make(map[string][]string)
+	rootIDs := make(map[string]string)
+	for _, source := range discovery.Sources {
+		plan, ok, err := parser.ResolveRawCapturePlan(t.Context(), provider, source)
+		require.NoError(t, err)
+		require.True(t, ok)
+		for _, entry := range plan.Entries {
+			plans[source.Key] = append(plans[source.Key], entry.LocalPath)
+		}
+		root, err := store.ResolveConfiguredRoot(t.Context(), parser.AgentHermes, plan.ConfiguredRoot)
+		require.NoError(t, err)
+		rootIDs[source.Key] = root.ID
+	}
+	return plans, rootIDs, discoveryErr
+}
+
+func openHermesTestCheckpoint(t *testing.T) *rawcheckpoint.Store {
+	t.Helper()
+	store, err := rawcheckpoint.Open(t.Context(), filepath.Join(t.TempDir(), "checkpoint.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	require.NoError(t, store.SetDevice(t.Context(), "device-a"))
+	return store
+}
+
+// A spelled home that is itself named sessions keeps its own database when
+// its sessions link points outside it, instead of re-entering the sessions
+// role or selecting its parent.
+func TestRawSyncHermesOutsideLinkFromHomeNamedSessions(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	home := filepath.Join(base, "root", "sessions")
+	writeHermesProfileState(t, home, "home-session")
+	writeHermesProfileState(t, filepath.Join(base, "root"), "grandparent-session")
+	other := filepath.Join(base, "other")
+	writeHermesProfileState(t, other, "other-session")
+	target := filepath.Join(other, "transcripts")
+	require.NoError(t, os.MkdirAll(target, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(target, "outside.jsonl"), []byte("{}\n"), 0o600))
+	link := filepath.Join(home, "sessions")
+	requireSymlinkOrSkip(t, target, link)
+	anchor := filepath.Join(home, "state.db")
+	store := openHermesTestCheckpoint(t)
+
+	cfg := loadHermesRootConfig(t, link)
+	_, roots, err := rawSyncProvidersAndRoots(t.Context(), cfg)
+	require.NoError(t, err)
+	for _, root := range roots {
+		assert.False(t, strings.HasPrefix(root.Path, other), "watch root %s is outside the home", root.Path)
+	}
+	plans, _, err := hermesRawPlansByKey(t, hermesWatchProvider(t, cfg), store)
+	assert.ErrorContains(t, err, "add "+target+" to hermes_sessions_dirs")
+	assert.Equal(t, map[string][]string{anchor: {anchor}}, plans)
+
+	spec, provider := hermesBackfillSpec(t, cfg, store)
+	plans, _, _ = hermesRawPlansByKey(t, provider, store)
+	assert.Equal(t, map[string][]string{anchor: {anchor}}, plans)
+	_, err = store.BeginBackfill(t.Context(), spec)
+	require.NoError(t, err)
+}
+
+// Configuring an outside sessions directory both through a home's sessions
+// link and directly keeps two scopes: the home's own database, and the
+// outside home with its transcripts, under separate checkpoint roots.
+func TestRawSyncHermesDualSelectionKeepsEachScope(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	home := filepath.Join(base, "home")
+	writeHermesProfileState(t, home, "home-session")
+	other := filepath.Join(base, "other")
+	writeHermesProfileState(t, other, "other-session")
+	outside := filepath.Join(other, "sessions")
+	require.NoError(t, os.MkdirAll(outside, 0o700))
+	transcript := filepath.Join(outside, "outside.jsonl")
+	require.NoError(t, os.WriteFile(transcript, []byte("{}\n"), 0o600))
+	link := filepath.Join(home, "sessions")
+	requireSymlinkOrSkip(t, outside, link)
+	homeAnchor := filepath.Join(home, "state.db")
+	otherAnchor := filepath.Join(other, "state.db")
+	want := map[string][]string{homeAnchor: {homeAnchor}, otherAnchor: {transcript, otherAnchor}}
+	store := openHermesTestCheckpoint(t)
+	assertScopes := func(t *testing.T, provider parser.Provider) {
+		t.Helper()
+		plans, rootIDs, _ := hermesRawPlansByKey(t, provider, store)
+		assert.Equal(t, want, plans)
+		assert.NotEqual(t, rootIDs[homeAnchor], rootIDs[otherAnchor], "each selection checkpoints under its own root")
+	}
+
+	cfg := loadHermesRootsConfig(t, link, outside)
+	assertScopes(t, hermesWatchProvider(t, cfg))
+	spec, provider := hermesBackfillSpec(t, cfg, store)
+	assert.Len(t, spec.Roots, 2)
+	assertScopes(t, provider)
+	_, err = store.BeginBackfill(t.Context(), spec)
+	require.NoError(t, err)
+	resumed, provider := hermesBackfillSpec(t, loadHermesRootsConfig(t, link, outside), store)
+	assert.Equal(t, spec, resumed)
+	assertScopes(t, provider)
+}
+
+// Retargeting a home's outside sessions link to another outside directory
+// keeps the same authorized home, so watch keeps its checkpoint root and a
+// started backfill resumes with the same selection.
+func TestRawSyncHermesOutsideLinkRetargetKeepsHome(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	home := filepath.Join(base, "home")
+	writeHermesProfileState(t, home, "home-session")
+	first := filepath.Join(base, "first", "sessions")
+	second := filepath.Join(base, "second", "sessions")
+	for _, dir := range []string{first, second} {
+		writeHermesProfileState(t, filepath.Dir(dir), "decoy-session")
+		require.NoError(t, os.MkdirAll(dir, 0o700))
+	}
+	link := filepath.Join(home, "sessions")
+	requireSymlinkOrSkip(t, first, link)
+	anchor := filepath.Join(home, "state.db")
+	store := openHermesTestCheckpoint(t)
+
+	cfg := loadHermesRootConfig(t, link)
+	plans, rootIDs, _ := hermesRawPlansByKey(t, hermesWatchProvider(t, cfg), store)
+	assert.Equal(t, map[string][]string{anchor: {anchor}}, plans)
+	spec, _ := hermesBackfillSpec(t, cfg, store)
+	_, err = store.BeginBackfill(t.Context(), spec)
+	require.NoError(t, err)
+
+	require.NoError(t, os.Remove(link))
+	requireSymlinkOrSkip(t, second, link)
+	cfg = loadHermesRootConfig(t, link)
+	retargeted, retargetedIDs, _ := hermesRawPlansByKey(t, hermesWatchProvider(t, cfg), store)
+	assert.Equal(t, plans, retargeted)
+	assert.Equal(t, rootIDs, retargetedIDs, "the home keeps its checkpoint root")
+	resumed, provider := hermesBackfillSpec(t, cfg, store)
+	assert.Equal(t, spec, resumed)
+	_, err = store.BeginBackfill(t.Context(), resumed)
+	require.NoError(t, err)
+	retargeted, _, _ = hermesRawPlansByKey(t, provider, store)
+	assert.Equal(t, plans, retargeted)
+}
+
+// A sessions link to a directory inside the home that holds its own
+// database is still the ambiguous layout, refused with the explicit spelling.
+func TestRawSyncHermesInHomeSessionsLinkWithOwnDatabaseIsRefused(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	home := filepath.Join(base, "home")
+	writeHermesProfileState(t, home, "home-session")
+	store := filepath.Join(home, "store")
+	writeHermesProfileState(t, store, "store-session")
+	link := filepath.Join(home, "sessions")
+	requireSymlinkOrSkip(t, store, link)
+	checkpoint := openHermesTestCheckpoint(t)
+
+	cfg := loadHermesRootConfig(t, link)
+	for _, provider := range []parser.Provider{hermesWatchProvider(t, cfg), func() parser.Provider {
+		_, provider := hermesBackfillSpec(t, cfg, checkpoint)
+		return provider
+	}()} {
+		plans, _, err := hermesRawPlansByKey(t, provider, checkpoint)
+		assert.ErrorContains(t, err, "configure "+filepath.Join(store, "state.db"))
+		assert.Empty(t, plans)
+	}
 }
