@@ -5105,9 +5105,11 @@ schemas keep their existing ordering behavior.
   own transcript root and never adopts a sibling database. A bare
   `.../sessions` linked outside its home stays with the spelled home: raw sync
   selects that home as `.../state.db`, captures only its database, and reports
-  the outside transcripts as incomplete until they are configured as their own
-  root, which keeps its own scope and checkpoint root. Local parsing keeps the
-  resolved root. A linked `.hermes/profiles` keeps its container role. Backfill restores an explicit
+  the outside transcripts as incomplete discovery with a warning. Configuring
+  the outside directory as its own root uploads it as a separate source with
+  its own scope and checkpoint root; the home's warning and incomplete status
+  remain. Local parsing keeps the resolved root. A linked `.hermes/profiles`
+  keeps its container role. Backfill restores an explicit
   `state.db` spelling from the run's saved config entries; a retargeted link
   changes those entries, so resume is refused. Configuration resolves only
   the directory of an explicit `state.db`, keeping the leaf as a selector, so a
