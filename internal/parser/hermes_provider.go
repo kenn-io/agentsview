@@ -451,6 +451,9 @@ type hermesSourceSet struct {
 	agent              AgentType
 	roots              []string
 	profilesContainers map[string]struct{}
+	// spellings maps a root to the spelling configured before shared
+	// configuration resolved its links.
+	spellings map[string]string
 }
 
 func newHermesSourceSet(agent AgentType, roots []string) hermesSourceSet {
@@ -462,16 +465,53 @@ func newHermesSourceSet(agent AgentType, roots []string) hermesSourceSet {
 
 func newHermesSourceSetWithConfig(agent AgentType, cfg ProviderConfig) hermesSourceSet {
 	sources := newHermesSourceSet(agent, cfg.Roots)
-	for root, enabled := range cfg.RawCaptureHermesProfilesContainerRoots {
-		if !enabled {
-			continue
-		}
+	markContainer := func(root string) {
 		if sources.profilesContainers == nil {
 			sources.profilesContainers = make(map[string]struct{})
 		}
 		sources.profilesContainers[filepath.Clean(root)] = struct{}{}
 	}
+	for root, enabled := range cfg.RawCaptureHermesProfilesContainerRoots {
+		if enabled {
+			markContainer(root)
+		}
+	}
+	if agent == AgentHermes {
+		// Configuration records each root's spelling before resolving it.
+		for root, spellings := range cfg.MetadataDirs {
+			if len(spellings) == 0 {
+				continue
+			}
+			if sources.spellings == nil {
+				sources.spellings = make(map[string]string)
+			}
+			sources.spellings[filepath.Clean(root)] = spellings[0]
+			if slices.ContainsFunc(spellings, isHermesProfilesContainer) {
+				markContainer(root)
+			}
+		}
+	}
 	return sources
+}
+
+// spelling returns the configured spelling of root, or root itself when the
+// provider was built from already resolved roots.
+func (s hermesSourceSet) spelling(root string) string {
+	if spelling, ok := s.spellings[filepath.Clean(root)]; ok {
+		return spelling
+	}
+	return root
+}
+
+// ResolveMetadataDir records a Hermes root's configured spelling.
+// Configuration resolves symlinks before providers see a root, while a root's
+// role (profiles container, sessions directory or home) comes from that
+// spelling, so an alias or a linked container would otherwise change role.
+func (f hermesProviderFactory) ResolveMetadataDir(path string) (string, error) {
+	if f.spec.agent != AgentHermes {
+		return "", nil
+	}
+	return absoluteHermesPath(path), nil
 }
 
 func (s hermesSourceSet) isProfilesContainer(root string) bool {
@@ -491,10 +531,11 @@ func isHermesProfilesContainer(root string) bool {
 		filepath.Base(filepath.Dir(root)) == ".hermes"
 }
 
-// IsHermesProfilesContainer reports whether root is the dynamic Hermes profile
-// container rather than one profile home.
-func IsHermesProfilesContainer(root string) bool {
-	return isHermesProfilesContainer(root)
+// IsHermesProfilesContainerRoot reports whether a configured root is a
+// dynamic profiles container rather than one profile home, including a
+// container whose configured spelling was resolved by configuration.
+func (p *hermesProvider) IsHermesProfilesContainerRoot(root string) bool {
+	return p.spec.agent == AgentHermes && p.sources.isProfilesContainer(root)
 }
 
 // hermesProfileArchiveRoots expands a profiles container into its current

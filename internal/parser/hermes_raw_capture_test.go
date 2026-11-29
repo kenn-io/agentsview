@@ -154,30 +154,73 @@ func TestHermesRawCaptureFlatTranscriptRoot(t *testing.T) {
 	assert.Equal(t, canonicalRawCaptureTestPath(t, file), plan.Entries[0].LocalPath)
 }
 
-func TestHermesRawCaptureConfiguredSessionsHomeWithDatabase(t *testing.T) {
-	home := filepath.Join(t.TempDir(), "sessions")
+// A bare .../sessions root is its parent home's transcript directory. When it
+// holds its own database the spelling is ambiguous, so it is refused instead
+// of guessing an identity from contents that can change.
+func TestHermesRawCaptureBareSessionsRootWithOwnDatabaseIsRefused(t *testing.T) {
+	parent := canonicalRawCaptureTestPath(t, t.TempDir())
+	home := filepath.Join(parent, "sessions")
 	writeHermesRawTranscript(t, home, "one.jsonl")
 	createHermesStateDB(t, home)
+	createHermesStateDB(t, parent)
 	p := hermesRawFixtureProvider(t, home)
 
 	d, err := DiscoverRawCaptureSources(t.Context(), p)
-	require.NoError(t, err)
-	require.True(t, d.Complete)
-	require.Len(t, d.Sources, 1)
-	canonical := canonicalRawCaptureTestPath(t, home)
-	assert.Equal(t, filepath.Join(canonical, "state.db"), d.Sources[0].Key)
+	assert.False(t, d.Complete)
+	var incomplete DiscoveryIncompleteError
+	require.ErrorAs(t, err, &incomplete)
+	assert.Contains(t, incomplete.Reason, "configure "+filepath.Join(home, "state.db"))
+	assert.Empty(t, d.Sources, "neither the sessions directory nor its parent is captured")
 
-	plan, ok, err := ResolveRawCapturePlan(t.Context(), p, d.Sources[0])
+	changed, err := RawCaptureSourcesForChangedPath(t.Context(), p, ChangedPathRequest{
+		Path: filepath.Join(home, "state.db-wal"), WatchRoot: home,
+	})
 	require.NoError(t, err)
-	require.True(t, ok)
-	assert.Equal(t, canonical, plan.CaptureRoot)
-	assert.Equal(t, "state.db", plan.SnapshotPath)
-	require.Len(t, plan.Entries, 2)
-	assert.ElementsMatch(
-		t,
-		[]string{"state.db", "sessions/one.jsonl"},
-		[]string{plan.Entries[0].Path, plan.Entries[1].Path},
-	)
+	assert.Empty(t, changed)
+}
+
+// An explicit .../state.db names its directory as the home whether the
+// database is present, missing or back, and never adopts a parent database.
+func TestHermesRawCaptureExplicitStateDBKeepsHomeIdentity(t *testing.T) {
+	parent := canonicalRawCaptureTestPath(t, t.TempDir())
+	home := filepath.Join(parent, "sessions")
+	require.NoError(t, os.MkdirAll(home, 0o700))
+	createHermesStateDB(t, parent) // decoy
+	anchor := filepath.Join(home, "state.db")
+	p := hermesRawFixtureProvider(t, anchor)
+
+	assertHome := func(t *testing.T, wantEntries []string) {
+		t.Helper()
+		d, err := DiscoverRawCaptureSources(t.Context(), p)
+		require.NoError(t, err)
+		require.True(t, d.Complete)
+		require.Len(t, d.Sources, 1)
+		assert.Equal(t, anchor, d.Sources[0].Key)
+		plan, ok, err := ResolveRawCapturePlan(t.Context(), p, d.Sources[0])
+		require.NoError(t, err)
+		require.True(t, ok)
+		assert.Equal(t, home, plan.CaptureRoot)
+		var paths []string
+		for _, entry := range plan.Entries {
+			paths = append(paths, entry.Path)
+			assert.NotEqual(t, filepath.Join(parent, "state.db"), entry.LocalPath)
+		}
+		assert.Equal(t, wantEntries, paths)
+		changed, err := RawCaptureSourcesForChangedPath(t.Context(), p, ChangedPathRequest{
+			Path: filepath.Join(home, "sessions", "one.jsonl"), WatchRoot: filepath.Join(home, "sessions"),
+		})
+		require.NoError(t, err)
+		require.Len(t, changed, 1)
+		assert.Equal(t, anchor, changed[0].Key)
+	}
+
+	writeHermesRawTranscript(t, home, "one.jsonl")
+	createHermesStateDB(t, home)
+	t.Run("present", func(t *testing.T) { assertHome(t, []string{"sessions/one.jsonl", "state.db"}) })
+	require.NoError(t, os.Remove(anchor))
+	t.Run("missing", func(t *testing.T) { assertHome(t, []string{"sessions/one.jsonl"}) })
+	createHermesStateDB(t, home)
+	t.Run("returning", func(t *testing.T) { assertHome(t, []string{"sessions/one.jsonl", "state.db"}) })
 
 	watchProvider, ok := p.(interface {
 		WatchPlan(context.Context) (WatchPlan, error)
@@ -186,16 +229,8 @@ func TestHermesRawCaptureConfiguredSessionsHomeWithDatabase(t *testing.T) {
 	watchPlan, err := watchProvider.WatchPlan(t.Context())
 	require.NoError(t, err)
 	require.Len(t, watchPlan.Roots, 2)
-	// A plain directory keeps its configured spelling for local routing.
 	assert.Equal(t, home, watchPlan.Roots[0].Path)
 	assert.Equal(t, filepath.Join(home, "sessions"), watchPlan.Roots[1].Path)
-
-	changed, err := RawCaptureSourcesForChangedPath(t.Context(), p, ChangedPathRequest{
-		Path: filepath.Join(home, "state.db-wal"), WatchRoot: home,
-	})
-	require.NoError(t, err)
-	require.Len(t, changed, 1)
-	assert.Equal(t, d.Sources[0].Key, changed[0].Key)
 }
 
 func TestHermesRawCaptureIncompleteAndInterrupted(t *testing.T) {
