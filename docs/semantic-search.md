@@ -131,6 +131,22 @@ recipe and the default server's explicit timeout, batch, concurrency, and retry
 settings; a new model starts from its defaults. The new server uses the key
 supplied to the command. Recall is rebuilt when its embedding index is enabled.
 
+Pass `--api kit` for a Kit embedding server; the default is `--api openai`.
+Pass `--reset-recipe` to clear the saved `query_prefix`, `document_prefix`, and
+`input_suffix` before the model's defaults apply, even when the model stays the
+same. It keeps `max_input_chars`, `model_context_tokens`, and
+`request_dimensions`. A default fills only a setting that is not set:
+
+| Model                                | `query_prefix`                      | `document_prefix`          | Limits on a model change                                |
+| ------------------------------------ | ----------------------------------- | -------------------------- | ------------------------------------------------------- |
+| `nomic-embed-text`                   | `"search_query: "`                  | `"search_document: "`      | `max_input_chars = 4000`, `model_context_tokens = 2048` |
+| `nomic-embed-text:latest`            | `"search_query: "`                  | `"search_document: "`      | `max_input_chars = 4000`, `model_context_tokens = 2048` |
+| `nomic-embed-text:v1.5`              | `"search_query: "`                  | `"search_document: "`      | `max_input_chars = 4000`, `model_context_tokens = 2048` |
+| `nomic-embed-text-v1.5`              | `"search_query: "`                  | `"search_document: "`      | `max_input_chars = 4000`, `model_context_tokens = 2048` |
+| `nomic-ai/nomic-embed-text-v1.5`     | `"search_query: "`                  | `"search_document: "`      | `max_input_chars = 4000`, `model_context_tokens = 2048` |
+| `gemini-embedding-2`                 | `"task: search result \| query: "`  | `"title: none \| text: "`  | None                                                    |
+| `gemini-embedding-2-preview`         | `"task: search result \| query: "`  | `"title: none \| text: "`  | None                                                    |
+
 To use Kit's local server while Ollama stays running, keep your explicit Nomic
 recipe and add a named server:
 
