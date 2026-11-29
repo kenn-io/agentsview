@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/postgres"
+	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/vector"
 )
 
@@ -311,4 +312,22 @@ func TestHostedCompactDryRunRemainsAvailable(t *testing.T) {
 	err := executeCLIWithLegacyFlagCompat([]string{"db", "compact", "--dry-run"}, &stdout, &stderr)
 	require.NoError(t, err, stderr.String())
 	assert.Contains(t, stdout.String(), "Archive compaction estimate")
+}
+
+func TestHostedLocalEmbeddingsRuntimeUnavailable(t *testing.T) {
+	dir := t.TempDir()
+	cfg := config.Config{Host: "127.0.0.1", Port: 12345, DataDir: dir, DBPath: filepath.Join(dir, "sessions.db"), RawSync: config.RawSyncConfig{Hosted: true}}
+	database, err := db.OpenIsolated(t.Context(), cfg.DBPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	runtime := &liveVectorServing{cfg: cfg}
+	srv := server.New(cfg, database, nil, runtime.ServerOptions()...)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://127.0.0.1:12345/api/v1/embeddings/build", strings.NewReader(`{}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", "http://127.0.0.1:12345")
+	req.RemoteAddr = "127.0.0.1:1234"
+	response := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(response, req)
+	assert.Equal(t, http.StatusNotImplemented, response.Code, response.Body.String())
+	assert.Contains(t, response.Body.String(), config.ErrHostedRawMode.Error())
 }

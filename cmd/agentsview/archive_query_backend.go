@@ -154,7 +154,7 @@ func resolveArchiveQueryTransport(
 	cfg *config.Config,
 	policy archiveQueryPolicy,
 ) (transport, error) {
-	if policy.AutoStart && !policy.NoSync && !cfg.HostedRawMode() {
+	if policy.AutoStart && !policy.NoSync {
 		// Queries that skip startup ingestion can read committed data
 		// while the daemon syncs after readiness.
 		cfg.SkipInitialSync = policy.SkipInitialSync

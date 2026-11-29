@@ -193,6 +193,9 @@ func resolveWritableServiceWithIntent(
 	if err != nil {
 		return nil, nil, fmt.Errorf("loading config: %w", err)
 	}
+	if cfg.HostedRawMode() {
+		return nil, nil, config.ErrHostedRawMode
+	}
 	var tr transport
 	if fresh {
 		tr, err = ensureTransportContext(ctx, &cfg, transportIntentArchiveWrite, 0)

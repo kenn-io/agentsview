@@ -2,8 +2,11 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -13,7 +16,10 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/capture"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 func isolateHostedCLITest(t *testing.T) string {
@@ -151,4 +157,73 @@ func TestHostedCaptureReportRefusesRecoveryButReplaysSealed(t *testing.T) {
 	after, readErr := os.ReadFile(manifestPath)
 	require.NoError(t, readErr)
 	assert.JSONEq(t, string(unfinished), string(after), "refusal must leave recoverable state untouched")
+}
+
+func TestHostedUsageNoDaemonReadsArchive(t *testing.T) {
+	dir := isolateHostedCLITest(t)
+	database := dbtest.OpenTestDBAt(t, sessionsDBPath(dir))
+	seedExportGoldenArchive(t, database)
+	require.NoError(t, database.Close())
+	t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "true")
+	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
+	source := filepath.Join(dir, "source", "project")
+	require.NoError(t, os.MkdirAll(source, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(source, "new-session.jsonl"), []byte(testjsonl.NewSessionBuilder().AddClaudeUser("2026-07-03T11:00:00Z", "unparsed fixture").AddClaudeAssistant("2026-07-03T11:00:05Z", "reply").String()), 0o600))
+	t.Setenv("CLAUDE_PROJECTS_DIR", filepath.Dir(source))
+	t.Setenv("AGENTSVIEW_CURSOR_ATTRIBUTION_DB", filepath.Join(dir, "missing-cursor.db"))
+	var stdout, stderr bytes.Buffer
+	processStderr := captureStderr(t, func() {
+		err := executeCLIWithLegacyFlagCompat([]string{"usage", "daily", "--json", "--since", "2026-07-01", "--until", "2026-07-03", "--timezone", "UTC"}, &stdout, &stderr)
+		require.NoError(t, err)
+	})
+	var report db.DailyUsageResult
+	require.NoError(t, json.Unmarshal(stdout.Bytes(), &report))
+	assert.Equal(t, 2600, report.Totals.InputTokens)
+	assert.Contains(t, processStderr+stderr.String(), hostedLocalHistoryWarning)
+	archive, err := db.OpenReadOnly(t.Context(), sessionsDBPath(dir))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, archive.Close()) })
+	session, err := archive.GetSession(t.Context(), "new-session")
+	require.NoError(t, err)
+	assert.Nil(t, session)
+}
+
+func TestHostedSessionSyncDoesNotStartDaemon(t *testing.T) {
+	isolateHostedCLITest(t)
+	t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "true")
+	starts := 0
+	stubStartBackgroundServeForTransport(t, func(context.Context, *config.Config, time.Duration, bool) (*DaemonRuntime, error) {
+		starts++
+		return nil, fmt.Errorf("unexpected daemon start")
+	})
+	var stdout, stderr bytes.Buffer
+	err := executeCLIWithLegacyFlagCompat([]string{"session", "sync", "fixture"}, &stdout, &stderr)
+	require.ErrorIs(t, err, config.ErrHostedRawMode)
+	assert.Zero(t, starts)
+}
+
+func TestHostedSessionSyncRemoteAndPGValidation(t *testing.T) {
+	isolateHostedCLITest(t)
+	t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "true")
+	calls := 0
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		assert.Equal(t, http.MethodPost, r.Method)
+		assert.Equal(t, "/api/v1/sessions/sync", r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"remote-fixture","agent":"claude","project":"fixture"}`))
+	}))
+	t.Cleanup(remote.Close)
+	var stdout, stderr bytes.Buffer
+	err := executeCLIWithLegacyFlagCompat([]string{"session", "sync", "--server", remote.URL, "fixture", "--json"}, &stdout, &stderr)
+	require.NoError(t, err)
+	assert.Contains(t, stdout.String(), "remote-fixture")
+	assert.Equal(t, 1, calls)
+	stdout.Reset()
+	stderr.Reset()
+	err = executeCLIWithLegacyFlagCompat([]string{"session", "sync", "--pg", "fixture"}, &stdout, &stderr)
+	require.ErrorContains(t, err, "--pg is read-only")
+	err = executeCLIWithLegacyFlagCompat([]string{"session", "sync", "--pg", "--server", remote.URL, "fixture"}, &stdout, &stderr)
+	require.ErrorContains(t, err, "--server and --pg are mutually exclusive")
+	assert.Equal(t, 1, calls)
 }

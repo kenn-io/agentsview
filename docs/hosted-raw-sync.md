@@ -1048,8 +1048,9 @@ the variable so you can fix it. Restart the services you intend to keep.
 `source raw watch` and `source raw backfill` continue capturing and uploading
 sources. The local archive is served read-only. Local semantic search is
 unavailable because query encoding stops. Choose your configured server for
-current results. Hosted local reads skip pricing refresh and use stored,
-custom, or fallback pricing as applicable.
+current results, for example with `--server URL` on CLI commands. Hosted local
+reads skip pricing refresh and use stored, custom, or fallback pricing as
+applicable.
 
 Raw capture does not cover every provider or S3 root. Check `agentsview source
 raw status` for enabled providers with coverage gaps.

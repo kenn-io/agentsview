@@ -481,3 +481,13 @@ func TestEmbeddingsStatusPreservesBuildDuringSetup(t *testing.T) {
 	require.NotNil(t, status.Setup)
 	assert.True(t, status.Setup.Busy)
 }
+
+func TestHostedConfigAllowsExplicitEmbeddingsRuntime(t *testing.T) {
+	fake := &fakeEmbeddingsManager{}
+	s := newEmbeddingsTestServer(t, fake)
+	s.cfg.RawSync.Hosted = true
+	w := serveJSON(t, s.mux, http.MethodPost, "/api/v1/embeddings/build", vector.BuildRequest{FullRebuild: true})
+	assertRecorderStatus(t, w, http.StatusAccepted)
+	require.Len(t, fake.startBuildCalls, 1)
+	assert.True(t, fake.startBuildCalls[0].FullRebuild)
+}
