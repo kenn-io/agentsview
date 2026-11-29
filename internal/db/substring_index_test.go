@@ -990,6 +990,43 @@ func TestToolSubstringPendingWritesFollowCursor(t *testing.T) {
 	}
 }
 
+func TestToolSubstringReparseDuringBuild(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	seedSearchSession(t, d, "s", "proj", [][2]string{{"assistant", "running"}})
+	_, err := d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1025)
+ INSERT INTO tool_result_events(id,session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
+ SELECT i,'s',0,'','stdout','success','oldneedle',9,i FROM n`)
+	require.NoError(t, err)
+	dropToolSubstringIndexForTest(t, d)
+	pending, err := prepareToolSubstringIndex(ctx, d.getWriter())
+	require.NoError(t, err)
+	require.True(t, pending)
+	done, err := buildToolSubstringBatch(ctx, d.getWriter())
+	require.NoError(t, err)
+	require.False(t, done)
+
+	_, err = d.getWriter().ExecContext(ctx, `DELETE FROM tool_result_events WHERE session_id='s'`)
+	require.NoError(t, err)
+	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(id,session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
+ VALUES(1,'s',0,'','stdout','success','newneedle',9,1), (1025,'s',0,'','stdout','success','newneedle',9,1025)`)
+	require.NoError(t, err)
+	count := func(term string) int {
+		var n int
+		require.NoError(t, d.getReader().QueryRow(ctx, "SELECT count(*) FROM tool_event_trigram_fts WHERE tool_event_trigram_fts MATCH ?", term).Scan(&n))
+		return n
+	}
+	assert.Zero(t, count("old"))
+	assert.Equal(t, 1, count("new"))
+	for !done {
+		done, err = buildToolSubstringBatch(ctx, d.getWriter())
+		require.NoError(t, err)
+	}
+	assert.Zero(t, count("old"))
+	assert.Equal(t, 2, count("new"))
+	assert.Len(t, substringHits(t, d, ContentSearchFilter{Pattern: "newneedle", Sources: []string{"tool_result"}, Limit: 10}), 2)
+}
+
 func TestToolSubstringPendingWritesAtCursor(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
