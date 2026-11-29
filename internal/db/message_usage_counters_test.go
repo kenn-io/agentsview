@@ -184,6 +184,7 @@ func TestMessageUsageCounterFillResumesByCursor(t *testing.T) {
 	assert.False(t, pending)
 	rows, err := d.Reader().Query(t.Context(), `SELECT usage_output_tokens FROM messages WHERE id IN (1, 5001, 5002, 5003) ORDER BY id`)
 	require.NoError(t, err)
+	defer rows.Close()
 	var values []int
 	for rows.Next() {
 		var value int
@@ -341,7 +342,7 @@ func TestUsageCounterFillYieldsToUsage(t *testing.T) {
 		case <-started:
 		case <-time.After(5 * time.Second):
 			close(release)
-			t.Fatal("usage did not start")
+			require.FailNow(t, "usage did not start")
 		}
 		repairDone := make(chan error, 1)
 		go func() { repairDone <- d.RepairMessageFTS(t.Context()) }()
@@ -359,13 +360,13 @@ func TestUsageCounterFillYieldsToUsage(t *testing.T) {
 		case err := <-usageDone:
 			require.NoError(t, err)
 		case <-time.After(5 * time.Second):
-			t.Fatal("usage did not finish")
+			require.FailNow(t, "usage did not finish")
 		}
 		if !finished {
 			select {
 			case repairErr = <-repairDone:
 			case <-time.After(5 * time.Second):
-				t.Fatal("counter fill did not resume")
+				require.FailNow(t, "counter fill did not resume")
 			}
 		}
 		require.NoError(t, repairErr)
@@ -413,7 +414,7 @@ func TestUsageCounterFillYieldsToDailyUsageAssembly(t *testing.T) {
 	select {
 	case <-started:
 	case <-time.After(10 * time.Second):
-		t.Fatal("usage did not reach result assembly")
+		require.FailNow(t, "usage did not reach result assembly")
 	}
 	repairDone := make(chan error, 1)
 	go func() { repairDone <- d.RepairMessageFTS(t.Context()) }()
@@ -422,7 +423,7 @@ func TestUsageCounterFillYieldsToDailyUsageAssembly(t *testing.T) {
 	select {
 	case repairErr = <-repairDone:
 		finished = true
-	case <-time.After(250 * time.Millisecond):
+	case <-time.After(250 * time.Millisecond): //nolint:kennlint // deadlinetest: absence check; the held usage read keeps the fill waiting
 	}
 	assert.False(t, finished, "counter fill ran during daily usage assembly")
 	unblock()
@@ -430,13 +431,13 @@ func TestUsageCounterFillYieldsToDailyUsageAssembly(t *testing.T) {
 	case err := <-usageDone:
 		require.NoError(t, err)
 	case <-time.After(10 * time.Second):
-		t.Fatal("usage did not finish")
+		require.FailNow(t, "usage did not finish")
 	}
 	if !finished {
 		select {
 		case repairErr = <-repairDone:
 		case <-time.After(10 * time.Second):
-			t.Fatal("counter fill did not resume")
+			require.FailNow(t, "counter fill did not resume")
 		}
 	}
 	require.NoError(t, repairErr)
