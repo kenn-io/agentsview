@@ -332,7 +332,11 @@ func TestProviderParserHostedStoredParentReference(t *testing.T) {
 // so replay keeps resolving the exact reference without a structural parent.
 // Only the rows marked replay run hosted derivation: the manifest-level replay
 // tests own the other rows' stored-reference inputs, so those rows check only
-// what a real filesystem makes local parsing resolve.
+// what a real filesystem makes local parsing resolve. The OMP header-less alias
+// row and the Pi and OMO missing-reference rows have no parser-layer owner,
+// because their outcome depends on how the host filesystem spells the
+// reference. The OMP missing-reference outcome is owned by the lineage table in
+// TestPiProviderOMPStructuralLineageHonorsExplicitParents.
 func TestProviderParserHostedCaseReferenceClientRoundTrip(t *testing.T) {
 	const withHeader = `{"type":"session","id":"parent-header"}`
 	const headerless = `{"type":"session"}`
@@ -355,7 +359,6 @@ func TestProviderParserHostedCaseReferenceClientRoundTrip(t *testing.T) {
 		{"OMP case-insensitive alias with header ID", parser.AgentOMP, withHeader, structuralOnly, true, "omp:parent-header", "", parser.RelSubagent, true},
 		{"OMP case-insensitive alias without header ID", parser.AgentOMP, headerless, structuralOnly, true, "omp:Parent", "", parser.RelSubagent, false},
 		{"OMP case-colliding hard links", parser.AgentOMP, headerless, hardLink, false, "omp:Parent", "", parser.RelSubagent, true},
-		{"OMP missing reference", parser.AgentOMP, withHeader, structuralOnly, false, "", "", parser.RelSubagent, false},
 		{"Pi missing reference", parser.AgentPi, withHeader, structuralOnly, false, "pi:Parent", "", parser.RelSubagent, false},
 		{"OMO missing reference", parser.AgentOMO, withHeader, structuralOnly, false, "omo:Parent", "", parser.RelSubagent, false},
 		{"OMP explicit parent only", parser.AgentOMP, headerless, explicitOnly, false, "omp:Parent", "omp:Parent", "", true},

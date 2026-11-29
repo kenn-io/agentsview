@@ -184,6 +184,27 @@ func TestBackfillPublicationOutsideSelectionRollsBack(t *testing.T) {
 	require.Equal(t, int64(1793), usage.ReservedBytes)
 }
 
+// downgradeToVersionEight strips every schema change after version 8 from an
+// open store, so reopening it exercises the migration to the current schema.
+func downgradeToVersionEight(t *testing.T, store *Store) {
+	t.Helper()
+	for _, statement := range []string{
+		`DROP INDEX raw_source_base_objects_object_idx`,
+		`DROP TRIGGER backfill_generation_deleted`,
+		`DROP TABLE backfill_members`,
+		`DROP TABLE backfill_roots`,
+		`DROP TABLE backfill_providers`,
+		`DROP TABLE backfill_runs`,
+		`ALTER TABLE outbox_config DROP COLUMN destination`,
+		`ALTER TABLE outbox_generations DROP COLUMN root_aliases_json`,
+		`ALTER TABLE raw_sources DROP COLUMN head_root_aliases_json`,
+		`PRAGMA user_version=8`,
+	} {
+		_, err := store.db.ExecContext(t.Context(), statement)
+		require.NoError(t, err)
+	}
+}
+
 func TestBackfillVersionEightMigrationPreservesQueueAndReceipt(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "checkpoint.db")
 	store, err := Open(t.Context(), path)
@@ -208,21 +229,7 @@ func TestBackfillVersionEightMigrationPreservesQueueAndReceipt(t *testing.T) {
 	queued, found, err := store.QueueTombstone(t.Context(), gen.Source)
 	require.NoError(t, err)
 	require.True(t, found)
-	for _, statement := range []string{
-		`DROP INDEX raw_source_base_objects_object_idx`,
-		`DROP TRIGGER backfill_generation_deleted`,
-		`DROP TABLE backfill_members`,
-		`DROP TABLE backfill_roots`,
-		`DROP TABLE backfill_providers`,
-		`DROP TABLE backfill_runs`,
-		`ALTER TABLE outbox_config DROP COLUMN destination`,
-		`ALTER TABLE outbox_generations DROP COLUMN root_aliases_json`,
-		`ALTER TABLE raw_sources DROP COLUMN head_root_aliases_json`,
-		`PRAGMA user_version=8`,
-	} {
-		_, err = store.db.ExecContext(t.Context(), statement)
-		require.NoError(t, err)
-	}
+	downgradeToVersionEight(t, store)
 	require.NoError(t, store.Close())
 	store, err = Open(t.Context(), path)
 	require.NoError(t, err)
@@ -275,21 +282,7 @@ func TestFreshSchemaMatchesVersionEightMigration(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "migrated.db")
 	store, err := Open(t.Context(), path)
 	require.NoError(t, err)
-	for _, statement := range []string{
-		`DROP INDEX raw_source_base_objects_object_idx`,
-		`DROP TRIGGER backfill_generation_deleted`,
-		`DROP TABLE backfill_members`,
-		`DROP TABLE backfill_roots`,
-		`DROP TABLE backfill_providers`,
-		`DROP TABLE backfill_runs`,
-		`ALTER TABLE outbox_config DROP COLUMN destination`,
-		`ALTER TABLE outbox_generations DROP COLUMN root_aliases_json`,
-		`ALTER TABLE raw_sources DROP COLUMN head_root_aliases_json`,
-		`PRAGMA user_version=8`,
-	} {
-		_, err = store.db.ExecContext(t.Context(), statement)
-		require.NoError(t, err)
-	}
+	downgradeToVersionEight(t, store)
 	require.NoError(t, store.Close())
 	migrated, err := Open(t.Context(), path)
 	require.NoError(t, err)

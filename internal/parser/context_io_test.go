@@ -189,10 +189,17 @@ func TestTokenCoverageStopsAfterContextCancellation(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 }
 
-// The primary's tolerant header scan and a parent's strict scan share one
-// read, so a canceled capture must stop between that scan's underlying reads
-// rather than finish scanning an unbounded run of blank lines. Each check
-// count lets the scan's first read through and cancels at its second.
+// A canceled capture must stop between a header scan's underlying reads rather
+// than finish scanning an unbounded run of blank lines. Both scans read through
+// one wrapper in readWith, but each returns its own scanner's error, so the
+// rows fail on different mistakes: swallowing the tolerant reader's error fails
+// only "tolerant primary", and swallowing the strict scanner's error fails only
+// "strict parent". The check counts place the cancellation inside each scan.
+// The primary cancels at its scan's second read (plan start, readWith, first
+// read, second read). The parent's scan comes after the sibling and stored-path
+// probes, so its count is 6 (plan start, primary readWith, primary read,
+// sibling probe, stored-path probe, parent's first read), which cancels it at
+// its first read.
 func TestPiRawCaptureHeaderScanStopsAfterContextCancellation(t *testing.T) {
 	headerAfterBlanks := func(id string) string {
 		return strings.Repeat("\n", 256*1024) +

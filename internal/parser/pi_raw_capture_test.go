@@ -202,32 +202,100 @@ func TestPiRawCapturePhysicalDiscovery(t *testing.T) {
 	assert.False(t, complete)
 }
 
-func TestPiRawCaptureSkipsEscapingPrimaryAndKeepsHealthySibling(t *testing.T) {
-	root := t.TempDir()
-	root, err := filepath.EvalSymlinks(root)
-	require.NoError(t, err)
-	healthy := filepath.Join(root, "healthy.jsonl")
-	writePiRawFixture(t, healthy, `{"type":"session","id":"healthy"}`+"\n")
-	outside := filepath.Join(t.TempDir(), "outside.jsonl")
-	writePiRawFixture(t, outside, `{"type":"session","id":"outside"}`+"\n")
-	unsafe := filepath.Join(root, "unsafe.jsonl")
-	require.NoError(t, os.Symlink(outside, unsafe))
-	provider, ok := NewProvider(AgentPi, ProviderConfig{Roots: []string{root}})
-	require.True(t, ok)
-	sources, err := RawCaptureSourcesForChangedPath(t.Context(), provider, ChangedPathRequest{Path: unsafe})
-	require.NoError(t, err)
-	assert.Empty(t, sources)
-	discovery, err := DiscoverRawCaptureSources(t.Context(), provider)
-	var incomplete DiscoveryIncompleteError
-	require.ErrorAs(t, err, &incomplete)
-	assert.False(t, discovery.Complete)
-	require.Len(t, discovery.Sources, 1)
-	assert.Equal(t, healthy, discovery.Sources[0].DisplayPath)
-	plan, supported, err := ResolveRawCapturePlan(t.Context(), provider, discovery.Sources[0])
-	require.NoError(t, err)
-	require.True(t, supported)
-	require.Len(t, plan.Entries, 1)
-	assert.Equal(t, healthy, plan.Entries[0].LocalPath)
+// A symlink that leaves the root, or loops back into it, never makes discovery
+// follow it: discovery reports itself incomplete and still yields the healthy
+// transcript beside it. A linked file is also refused as a changed path and
+// leaves the healthy source's plan untouched. A linked directory must not drive
+// the traversal itself, so its rows cap the visited entries and require the
+// failure to be the confinement's, not the cap's.
+func TestPiRawCaptureConfinesSymlinks(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// canonicalRoot resolves the root's own symlinks before it is configured.
+		canonicalRoot bool
+		// link creates the symlink below root and returns the changed path that
+		// names it, or "" when the row has no single changed path to refuse.
+		link func(t *testing.T, root string) string
+		// guardTraversal fails the walk once it visits more than a few entries.
+		guardTraversal bool
+	}{
+		{
+			name: "file link", canonicalRoot: true,
+			link: func(t *testing.T, root string) string {
+				t.Helper()
+				outside := filepath.Join(t.TempDir(), "outside.jsonl")
+				writePiRawFixture(t, outside, `{"type":"session","id":"outside"}`+"\n")
+				unsafe := filepath.Join(root, "unsafe.jsonl")
+				require.NoError(t, os.Symlink(outside, unsafe))
+				return unsafe
+			},
+		},
+		{
+			name: "directory link", guardTraversal: true,
+			link: func(t *testing.T, root string) string {
+				t.Helper()
+				target := t.TempDir()
+				writePiRawFixture(t, filepath.Join(target, "outside.jsonl"), `{"type":"session","id":"outside"}`+"\n")
+				require.NoError(t, os.Symlink(target, filepath.Join(root, "linked")))
+				return ""
+			},
+		},
+		{
+			name: "directory cycle", guardTraversal: true,
+			link: func(t *testing.T, root string) string {
+				t.Helper()
+				require.NoError(t, os.Symlink(root, filepath.Join(root, "linked")))
+				return ""
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			if tc.canonicalRoot {
+				var err error
+				root, err = filepath.EvalSymlinks(root)
+				require.NoError(t, err)
+			}
+			healthy := filepath.Join(root, "healthy.jsonl")
+			writePiRawFixture(t, healthy, `{"type":"session","id":"healthy"}`+"\n")
+			changedPath := tc.link(t, root)
+			provider, ok := NewProvider(AgentPi, ProviderConfig{Roots: []string{root}})
+			require.True(t, ok)
+			if changedPath != "" {
+				sources, err := RawCaptureSourcesForChangedPath(t.Context(), provider, ChangedPathRequest{Path: changedPath})
+				require.NoError(t, err)
+				assert.Empty(t, sources)
+			}
+
+			ctx := t.Context()
+			sentinel := errors.New("test traversal guard")
+			if tc.guardTraversal {
+				visited := 0
+				ctx = WithRawCaptureDiscoveryProgress(ctx, func() error {
+					visited++
+					if visited > 50 {
+						return sentinel
+					}
+					return nil
+				})
+			}
+			discovery, err := DiscoverRawCaptureSources(ctx, provider)
+			var incomplete DiscoveryIncompleteError
+			require.ErrorAs(t, err, &incomplete)
+			require.NotErrorIs(t, err, sentinel)
+			assert.False(t, discovery.Complete)
+			require.Len(t, discovery.Sources, 1)
+			assert.Equal(t, healthy, discovery.Sources[0].DisplayPath)
+			if changedPath == "" {
+				return
+			}
+			plan, supported, err := ResolveRawCapturePlan(t.Context(), provider, discovery.Sources[0])
+			require.NoError(t, err)
+			require.True(t, supported)
+			require.Len(t, plan.Entries, 1)
+			assert.Equal(t, healthy, plan.Entries[0].LocalPath)
+		})
+	}
 }
 
 // Discovery reports an unavailable root as incomplete and still yields the
@@ -294,56 +362,47 @@ func TestPiRawCaptureContinuesAfterUnavailableRoot(t *testing.T) {
 	}
 }
 
-func TestPiRawCaptureRetainsMalformedFallbackRead(t *testing.T) {
-	root := t.TempDir()
-	parent := filepath.Join(root, "other/parent.jsonl")
-	writePiRawFixture(t, parent, `{"type":"session","id":"authoritative"}`+"\n")
-	sibling := filepath.Join(root, "project/parent.jsonl")
-	writePiRawFixture(t, sibling, "invalid parent header\n")
-	child := filepath.Join(root, "project/child.jsonl")
-	writePiRawFixture(t, child, `{"type":"session","id":"child","parentSession":`+strconv.Quote(parent)+"}\n")
-	provider, _ := NewProvider(AgentPi, ProviderConfig{Roots: []string{root}})
-	sources, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{Path: child})
-	require.NoError(t, err)
-	require.Len(t, sources, 1)
-	plan, supported, err := ResolveRawCapturePlan(t.Context(), provider, sources[0])
-	require.NoError(t, err)
-	require.True(t, supported)
-	paths := []string{}
-	for _, e := range plan.Entries {
-		paths = append(paths, e.Path)
-	}
-	assert.ElementsMatch(t, []string{"project/child.jsonl", "other/parent.jsonl", "project/parent.jsonl"}, paths)
-}
-
-func TestPiRawCaptureConfinesTraversal(t *testing.T) {
-	for _, cycle := range []bool{false, true} {
-		t.Run(map[bool]string{false: "escape", true: "cycle"}[cycle], func(t *testing.T) {
+// Capture follows the lookups that identity resolution makes. A sibling
+// transcript that cannot supply a header leaves local parsing to go on to the
+// stored absolute parent, so capture must carry that parent as well as the
+// sibling it read. The rows fail on different mistakes: a malformed header is a
+// scan that is not valid and reports no error, while an oversized record ahead
+// of the header ends the scan with bufio.ErrTooLong, which must not become a
+// capture failure.
+func TestPiRawCaptureCarriesStoredParentAfterUnusableSibling(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// writeSibling creates the unusable transcript beside the child.
+		writeSibling func(t *testing.T, path string)
+	}{
+		{"malformed header", func(t *testing.T, path string) {
+			t.Helper()
+			writePiRawFixture(t, path, "invalid parent header\n")
+		}},
+		{"header after an oversized record", func(t *testing.T, path string) {
+			t.Helper()
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+			file, err := os.Create(path)
+			require.NoError(t, err)
+			require.NoError(t, file.Truncate((64<<20)+1))
+			_, err = file.Seek(0, io.SeekEnd)
+			require.NoError(t, err)
+			_, err = file.WriteString("\n" + `{"type":"session","id":"sibling-header"}` + "\n")
+			require.NoError(t, err)
+			require.NoError(t, file.Close())
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
-			target := t.TempDir()
-			healthy := filepath.Join(root, "healthy.jsonl")
-			writePiRawFixture(t, healthy, `{"type":"session","id":"healthy"}`+"\n")
-			writePiRawFixture(t, filepath.Join(target, "outside.jsonl"), `{"type":"session","id":"outside"}`+"\n")
-			if cycle {
-				target = root
-			}
-			require.NoError(t, os.Symlink(target, filepath.Join(root, "linked")))
-			provider, _ := NewProvider(AgentPi, ProviderConfig{Roots: []string{root}})
-			visited := 0
-			sentinel := errors.New("test traversal guard")
-			ctx := WithRawCaptureDiscoveryProgress(t.Context(), func() error {
-				visited++
-				if visited > 50 {
-					return sentinel
-				}
-				return nil
-			})
-			discovery, err := DiscoverRawCaptureSources(ctx, provider)
-			require.Error(t, err)
-			require.NotErrorIs(t, err, sentinel)
-			assert.False(t, discovery.Complete)
-			require.Len(t, discovery.Sources, 1)
-			assert.Equal(t, healthy, discovery.Sources[0].DisplayPath)
+			stored := filepath.Join(root, "other", "parent.jsonl")
+			writePiRawFixture(t, stored, `{"type":"session","id":"authoritative"}`+"\n")
+			tc.writeSibling(t, filepath.Join(root, "project", "parent.jsonl"))
+			child := filepath.Join(root, "project", "child.jsonl")
+			writePiRawFixture(t, child, `{"type":"session","id":"child","parentSession":`+strconv.Quote(stored)+"}\n")
+
+			_, paths := planPiRawCapture(t, AgentPi, []string{root}, child)
+
+			assert.ElementsMatch(t, []string{"project/child.jsonl", "other/parent.jsonl", "project/parent.jsonl"}, paths)
 		})
 	}
 }
@@ -630,7 +689,10 @@ func TestPiRawCaptureCaseOnlyRootSpelling(t *testing.T) {
 }
 
 // A directory whose name differs only by case is not the root unless the
-// filesystem says it is the same directory. Windows folds case when it compares
+// filesystem says it is the same directory. The case-sensitive volume subtest is
+// the only one that fails when sameRootDirectory stops asking the filesystem
+// (the lexical check in relUnder already rejects the other-case root, but the
+// case-root fallback in planning does not), so it stays beside the Windows rows. Windows folds case when it compares
 // path elements, even in a directory marked case-sensitive, so there the
 // distinct root must be rejected by its identity.
 func TestPiRawCaptureCaseDistinctRootIsOutside(t *testing.T) {
@@ -685,12 +747,15 @@ func assertCaseDistinctRootIsOutside(t *testing.T, base string, counterpart bool
 	assert.Empty(t, plan.RootAliases)
 }
 
-// Pins the lexical contract piRootRelative inherits from relUnder: the root
+// Pins the lexical contract piRootRelative inherits from relUnder. The root
 // itself and its parent are not below it, which no capture test observes
-// because the regular-file guard omits a directory anyway. Siblings outside the
-// root are covered by the boundary and traversal tests. The directory identity
-// check after the lexical fast path is reachable only where path comparison
-// ignores case (Windows), so TestPiRawCaptureCaseDistinctRootIsOutside owns it.
+// because the regular-file guard omits a directory anyway. An unclean spelling
+// is cleaned to the entry name below the root; no capture test fails when that
+// cleaning is dropped. Siblings outside the root are covered by the boundary
+// and traversal tests, and an exact spelling by every capture test. The
+// directory identity check after the lexical fast path is reachable only where
+// path comparison ignores case (Windows), so TestPiRawCaptureCaseDistinctRootIsOutside
+// owns it.
 func TestPiRootRelative(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "Sessions")
 	for _, tc := range []struct {
@@ -699,7 +764,6 @@ func TestPiRootRelative(t *testing.T) {
 		rel       string
 		ok        bool
 	}{
-		{"exact spelling", filepath.Join(root, "a", "b.jsonl"), filepath.Join("a", "b.jsonl"), true},
 		{"unclean spelling", root + string(filepath.Separator) + "a" + string(filepath.Separator) + ".." + string(filepath.Separator) + "b.jsonl", "b.jsonl", true},
 		{"root itself", root, "", false},
 		{"parent directory", filepath.Dir(root), "", false},
@@ -724,41 +788,6 @@ func TestPiRawCaptureProjectedAliasWalksToFilesystemRoot(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, apex, alias)
 	assert.Equal(t, file[len(apex):], rel)
-}
-
-// Capture follows the lookups that identity resolution makes. A sibling whose
-// header follows an oversized record is not a readable parent, so local parsing
-// goes on to read the stored absolute parent, and capture must carry it too.
-func TestPiRawCaptureCarriesParentProbedAfterOversizedSibling(t *testing.T) {
-	root := t.TempDir()
-	sibling := filepath.Join(root, "project", "parent.jsonl")
-	require.NoError(t, os.MkdirAll(filepath.Dir(sibling), 0o700))
-	file, err := os.Create(sibling)
-	require.NoError(t, err)
-	require.NoError(t, file.Truncate((64<<20)+1))
-	_, err = file.Seek(0, io.SeekEnd)
-	require.NoError(t, err)
-	_, err = file.WriteString("\n" + `{"type":"session","id":"sibling-header"}` + "\n")
-	require.NoError(t, err)
-	require.NoError(t, file.Close())
-	stored := filepath.Join(root, "other", "parent.jsonl")
-	writePiRawFixture(t, stored, `{"type":"session","id":"stored-header"}`+"\n")
-	child := filepath.Join(root, "project", "child.jsonl")
-	writePiRawFixture(t, child, `{"type":"session","id":"child","parentSession":`+strconv.Quote(stored)+"}\n")
-
-	provider, ok := NewProvider(AgentPi, ProviderConfig{Roots: []string{root}})
-	require.True(t, ok)
-	sources, err := RawCaptureSourcesForChangedPath(t.Context(), provider, ChangedPathRequest{Path: child})
-	require.NoError(t, err)
-	require.Len(t, sources, 1)
-	plan, supported, err := ResolveRawCapturePlan(t.Context(), provider, sources[0])
-	require.NoError(t, err)
-	require.True(t, supported)
-	var paths []string
-	for _, entry := range plan.Entries {
-		paths = append(paths, entry.Path)
-	}
-	assert.ElementsMatch(t, []string{"project/child.jsonl", "project/parent.jsonl", "other/parent.jsonl"}, paths)
 }
 
 // A dependency whose logical path cannot be represented in a raw manifest is
