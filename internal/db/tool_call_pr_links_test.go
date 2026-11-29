@@ -41,6 +41,8 @@ func TestToolCallPRLinks(t *testing.T) {
 		{"CommandLine", []db.ToolCall{bash("run_command", `{"CommandLine":"gh pr view 42 -R example/repo"}`)}, []int{42}},
 		{"plain text", []db.ToolCall{bash("shell", `gh pr view 42 -R example/repo`)}, []int{42}},
 		{"code mode exec", []db.ToolCall{bash("exec", `text(await tools.exec_command({cmd:"gh pr view 42 -R example/repo"}))`)}, []int{42}},
+		{"code mode escaped command", []db.ToolCall{bash("exec", `text(await tools.exec_command({cmd:"g\x68 pr view 42 -R example/repo"}))`)}, []int{42}},
+		{"code mode escaped dynamic selector", []db.ToolCall{bash("exec", `text(await tools.exec_command({cmd:"g\x68 pr view $PR -R example/repo"}))`)}, nil},
 		{"code mode batch", []db.ToolCall{bash("exec", `await tools.exec_command({cmd:"gh pr view 42 -R example/repo"}); await tools.exec_command({cmd:'gh pr view 43 -R example/repo'})`)}, []int{42, 43}},
 		{"code mode concatenation", []db.ToolCall{bash("exec", `await tools.exec_command({cmd:"gh pr view 42 -R example/repo" + "-fork"})`)}, nil},
 		{"code mode dynamic selector", []db.ToolCall{bash("exec", `text(await tools.exec_command({cmd:"gh pr view $PR -R example/repo"}))`)}, nil},

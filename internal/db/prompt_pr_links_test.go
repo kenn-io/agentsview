@@ -598,6 +598,33 @@ func TestPRLinksDeferredBackfillResumesAcrossBatches(t *testing.T) {
 	assert.Equal(t, []string{fmt.Sprintf("https://github.com/example/repo/pull/%d", total)}, prLinkURLs(gotLast.PRLinks))
 }
 
+func TestPRLinksBackfillUnknownState(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "archive.db")
+	d, err := OpenIsolated(t.Context(), path)
+	require.NoError(t, err)
+	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `INSERT INTO stats(key, value) VALUES (?, ?)`, prLinksBackfillStateKey, "2:all:cursor")
+		return err
+	}))
+	require.NoError(t, d.Close())
+
+	for _, open := range []struct {
+		name string
+		fn   func() (*DB, error)
+	}{
+		{"daemon", func() (*DB, error) { return OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil) }},
+		{"isolated", func() (*DB, error) { return OpenIsolated(t.Context(), path) }},
+	} {
+		t.Run(open.name, func(t *testing.T) {
+			db, err := open.fn()
+			if db != nil {
+				defer db.Close()
+			}
+			require.ErrorContains(t, err, "PR link backfill state")
+		})
+	}
+}
+
 func TestPRLinksBackfillFreshArchive(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "fresh.db")
 	d, err := OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil)
