@@ -19,6 +19,7 @@ CREATE TABLE raw_sources (
 		latest_capture_id TEXT NOT NULL DEFAULT '',
 		head_capture_id TEXT NOT NULL DEFAULT '',
 		observation_revision INTEGER NOT NULL DEFAULT 0,
+		head_root_aliases_json TEXT NOT NULL DEFAULT '[]',
 		PRIMARY KEY (provider, configured_root_id, source_key)
 	);
 

@@ -108,6 +108,9 @@ type CaptureBaseState struct {
 	Kind                rawsync.ManifestKind
 	Head                SourceHead
 	Entries             []CapturedEntry
+	// RootAliases are the canonical aliases of the queued generation, or of the
+	// acknowledged head when the base is acknowledged.
+	RootAliases         []string
 	PermanentlyRejected bool
 }
 
@@ -1062,13 +1065,14 @@ func captureBaseSnapshot(
 	var headCaptureID string
 	var head SourceHead
 	var observationRevision int64
-	var updatedAt string
+	var updatedAt, headRootAliasesJSON string
 	err := queryer.QueryRowContext(ctx, `SELECT latest_capture_id, head_capture_id, head_manifest_id,
-		head_receipt, head_generation, observation_revision, updated_at FROM raw_sources
+		head_receipt, head_generation, observation_revision, updated_at,
+		head_root_aliases_json FROM raw_sources
 		WHERE provider = ? AND configured_root_id = ? AND source_key = ?`,
 		string(source.Provider), source.ConfiguredRootID, source.SourceKey,
 	).Scan(&captureID, &headCaptureID, &head.ManifestID, &head.Receipt,
-		&head.Generation, &observationRevision, &updatedAt)
+		&head.Generation, &observationRevision, &updatedAt, &headRootAliasesJSON)
 	if errors.Is(err, sql.ErrNoRows) || captureID == "" {
 		return CaptureBaseState{}, false, nil
 	}
@@ -1089,6 +1093,7 @@ func captureBaseSnapshot(
 			CaptureID: captureID, ObservationRevision: observationRevision,
 			Kind: generation.Kind,
 			Head: head, Entries: generation.Entries,
+			RootAliases:         generation.RootAliases,
 			PermanentlyRejected: permanentRoot != "",
 		}, true, nil
 	}
@@ -1100,9 +1105,13 @@ func captureBaseSnapshot(
 	if len(entries) == 0 {
 		kind = rawsync.ManifestTombstone
 	}
+	var rootAliases []string
+	if err := json.Unmarshal([]byte(headRootAliasesJSON), &rootAliases); err != nil {
+		return CaptureBaseState{}, false, fmt.Errorf("rawcheckpoint: decode acknowledged root aliases: %w", err)
+	}
 	return CaptureBaseState{
 		CaptureID: captureID, ObservationRevision: observationRevision,
-		Kind: kind, Head: head, Entries: entries,
+		Kind: kind, Head: head, Entries: entries, RootAliases: rootAliases,
 	}, true, nil
 }
 

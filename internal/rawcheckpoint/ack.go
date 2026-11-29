@@ -442,7 +442,7 @@ func (s *Store) ResumeGeneration(
 		now := s.now().UTC().Format(time.RFC3339Nano)
 		if _, err := conn.ExecContext(ctx, `UPDATE raw_sources SET
 			head_capture_id = '', head_manifest_id = ?, head_receipt = ?,
-			head_generation = ?, updated_at = ?
+			head_generation = ?, head_root_aliases_json = '[]', updated_at = ?
 			WHERE provider = ? AND configured_root_id = ? AND source_key = ?`,
 			reconciled.ManifestID, reconciled.Receipt, reconciled.Generation, now,
 			string(source.Provider), source.ConfiguredRootID, source.SourceKey); err != nil {
@@ -516,13 +516,14 @@ func (s *Store) AcknowledgeGeneration(
 			return err
 		}
 		var source SourceIdentity
-		var state, expectedParent, storedManifestID, storedReceipt string
+		var state, expectedParent, storedManifestID, storedReceipt, rootAliasesJSON string
 		var storedGeneration int64
 		var current SourceHead
 		err := conn.QueryRowContext(ctx, `SELECT generation.provider,
 			generation.configured_root_id, generation.source_key, generation.state,
 			generation.expected_parent_receipt, generation.manifest_id,
 			generation.ack_receipt, generation.ack_generation,
+			generation.root_aliases_json,
 			source.head_manifest_id, source.head_receipt, source.head_generation
 			FROM outbox_generations AS generation
 			JOIN raw_sources AS source
@@ -532,7 +533,7 @@ func (s *Store) AcknowledgeGeneration(
 			WHERE generation.capture_id = ?`, captureID,
 		).Scan(&source.Provider, &source.ConfiguredRootID, &source.SourceKey,
 			&state, &expectedParent, &storedManifestID, &storedReceipt, &storedGeneration,
-			&current.ManifestID, &current.Receipt, &current.Generation)
+			&rootAliasesJSON, &current.ManifestID, &current.Receipt, &current.Generation)
 		if errors.Is(err, sql.ErrNoRows) {
 			var replay SourceHead
 			err = conn.QueryRowContext(ctx, `SELECT head_manifest_id, head_receipt,
@@ -584,9 +585,10 @@ func (s *Store) AcknowledgeGeneration(
 		}
 		if _, err := conn.ExecContext(ctx, `UPDATE raw_sources SET
 			head_capture_id = ?, head_manifest_id = ?, head_receipt = ?,
-			head_generation = ?, updated_at = ?
+			head_generation = ?, head_root_aliases_json = ?, updated_at = ?
 			WHERE provider = ? AND configured_root_id = ? AND source_key = ?`,
-			captureID, commit.ManifestID, commit.Receipt, commit.Generation, now,
+			captureID, commit.ManifestID, commit.Receipt, commit.Generation,
+			rootAliasesJSON, now,
 			string(source.Provider), source.ConfiguredRootID, source.SourceKey); err != nil {
 			return fmt.Errorf("rawcheckpoint: acknowledge generation: advance head: %w", err)
 		}

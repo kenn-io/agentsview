@@ -217,6 +217,7 @@ func TestBackfillVersionEightMigrationPreservesQueueAndReceipt(t *testing.T) {
 		`DROP TABLE backfill_runs`,
 		`ALTER TABLE outbox_config DROP COLUMN destination`,
 		`ALTER TABLE outbox_generations DROP COLUMN root_aliases_json`,
+		`ALTER TABLE raw_sources DROP COLUMN head_root_aliases_json`,
 		`PRAGMA user_version=8`,
 	} {
 		_, err = store.db.ExecContext(t.Context(), statement)
@@ -283,6 +284,7 @@ func TestFreshSchemaMatchesVersionEightMigration(t *testing.T) {
 		`DROP TABLE backfill_runs`,
 		`ALTER TABLE outbox_config DROP COLUMN destination`,
 		`ALTER TABLE outbox_generations DROP COLUMN root_aliases_json`,
+		`ALTER TABLE raw_sources DROP COLUMN head_root_aliases_json`,
 		`PRAGMA user_version=8`,
 	} {
 		_, err = store.db.ExecContext(t.Context(), statement)

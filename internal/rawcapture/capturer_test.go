@@ -1503,7 +1503,7 @@ func TestAssessCaptureSanitizesOpenFileErrors(t *testing.T) {
 		PrefixSHA256: strings.Repeat("a", 64), Appendable: true,
 	}}}
 
-	_, err = (&Capturer{}).assessCapture(t.Context(), observed, info.Size(), base, true)
+	_, err = (&Capturer{}).assessCapture(t.Context(), observed, info.Size(), base, true, nil)
 
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), path)
@@ -1728,4 +1728,101 @@ func TestCapturerRejectsEscapeBetweenRootedStatAndOpen(t *testing.T) {
 	_, found, err := store.NextGeneration(t.Context())
 	require.NoError(t, err)
 	assert.False(t, found)
+}
+
+// acknowledgeNextCapture finalizes and acknowledges the oldest queued
+// generation the way the upload client does after a hosted commit.
+func acknowledgeNextCapture(t *testing.T, store *rawcheckpoint.Store, generation int64) rawsync.Manifest {
+	t.Helper()
+	manifest, ok, err := store.FinalizeNextManifest(t.Context(), "device-a")
+	require.NoError(t, err)
+	require.True(t, ok)
+	commit := rawsync.CommitResult{
+		ManifestID: strings.Repeat("a", 63) + string(rune('0'+generation)),
+		Receipt:    strings.Repeat("b", 63) + string(rune('0'+generation)),
+		Generation: generation,
+		Created:    true,
+	}
+	require.NoError(t, store.BindFinalizedCommit(t.Context(), "device-a", manifest.CaptureID, commit))
+	_, err = store.AcknowledgeGeneration(t.Context(), "device-a", manifest.CaptureID, commit)
+	require.NoError(t, err)
+	return manifest
+}
+
+// A root alias that appears or disappears without any byte or file change
+// still changes what hosted replay can resolve, so it must publish a new
+// generation that reuses the acknowledged objects.
+func TestCapturerPublishesAliasOnlyChangeAfterAcknowledgement(t *testing.T) {
+	store, _ := openCapturerTestStore(t, 1<<20)
+	require.NoError(t, store.SetDevice(t.Context(), "device-a"))
+	provider, source, _ := captureFileProvider(t, "one\n")
+	aliasA := filepath.Join(t.TempDir(), "a")
+	aliasB := filepath.Join(t.TempDir(), "b")
+	for _, alias := range []string{aliasA, aliasB} {
+		if err := os.Symlink(provider.plan.CaptureRoot, alias); err != nil {
+			t.Skipf("symlink not supported: %v", err)
+		}
+	}
+	capturer := New(store)
+	first, err := capturer.Capture(t.Context(), provider, source)
+	require.NoError(t, err)
+	require.Equal(t, StatusCaptured, first.Status)
+	firstManifest := acknowledgeNextCapture(t, store, 1)
+	assert.Empty(t, firstManifest.RootAliases)
+	assert.Equal(t, 1, firstManifest.SchemaVersion)
+	baseBefore, ok, err := store.CaptureBase(t.Context(), first.Source)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Empty(t, baseBefore.RootAliases)
+
+	// Same entries and bytes, one alternate spelling added.
+	provider.plan.RootAliases = []string{aliasB, aliasA}
+	added, err := capturer.Capture(t.Context(), provider, source)
+	require.NoError(t, err)
+	require.Equal(t, StatusCaptured, added.Status, "alias-only change must not be reported unchanged")
+	queued, ok, err := store.NextGeneration(t.Context())
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, []string{aliasA, aliasB}, queued.RootAliases)
+	assert.Equal(t, baseBefore.Entries[0].Objects, queued.Entries[0].Objects, "no object bytes are restaged")
+	addedManifest := acknowledgeNextCapture(t, store, 2)
+	assert.Equal(t, []string{aliasA, aliasB}, addedManifest.RootAliases)
+	assert.Equal(t, 2, addedManifest.SchemaVersion)
+
+	// The acknowledged head now carries the aliases; plan ordering is not a change.
+	acked, ok, err := store.CaptureBase(t.Context(), added.Source)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, []string{aliasA, aliasB}, acked.RootAliases)
+	provider.plan.RootAliases = []string{aliasB, aliasA}
+	again, err := capturer.Capture(t.Context(), provider, source)
+	require.NoError(t, err)
+	assert.Equal(t, StatusUnchanged, again.Status)
+
+	// Same entries, one alternate spelling removed.
+	provider.plan.RootAliases = []string{aliasB}
+	removed, err := capturer.Capture(t.Context(), provider, source)
+	require.NoError(t, err)
+	require.Equal(t, StatusCaptured, removed.Status)
+	queuedBase, ok, err := store.CaptureBase(t.Context(), removed.Source)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, []string{aliasB}, queuedBase.RootAliases, "queued generation is the base before acknowledgement")
+	unchangedQueued, err := capturer.Capture(t.Context(), provider, source)
+	require.NoError(t, err)
+	assert.Equal(t, StatusUnchanged, unchangedQueued.Status)
+	removedManifest := acknowledgeNextCapture(t, store, 3)
+	assert.Equal(t, []string{aliasB}, removedManifest.RootAliases)
+
+	// Dropping the last alias returns to the v1 wire format.
+	provider.plan.RootAliases = nil
+	cleared, err := capturer.Capture(t.Context(), provider, source)
+	require.NoError(t, err)
+	require.Equal(t, StatusCaptured, cleared.Status)
+	clearedManifest := acknowledgeNextCapture(t, store, 4)
+	assert.Empty(t, clearedManifest.RootAliases)
+	assert.Equal(t, 1, clearedManifest.SchemaVersion)
+	final, err := capturer.Capture(t.Context(), provider, source)
+	require.NoError(t, err)
+	assert.Equal(t, StatusUnchanged, final.Status)
 }

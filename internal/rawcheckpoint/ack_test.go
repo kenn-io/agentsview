@@ -123,6 +123,9 @@ func TestVersionTenGenerationKeepsLegacyManifestVersion(t *testing.T) {
 	_, err = store.db.ExecContext(t.Context(), `ALTER TABLE outbox_generations
 		DROP COLUMN root_aliases_json`)
 	require.NoError(t, err)
+	_, err = store.db.ExecContext(t.Context(), `ALTER TABLE raw_sources
+		DROP COLUMN head_root_aliases_json`)
+	require.NoError(t, err)
 	_, err = store.db.ExecContext(t.Context(), `PRAGMA user_version = 10`)
 	require.NoError(t, err)
 	require.NoError(t, store.Close())
@@ -835,4 +838,59 @@ func TestRepeatedAcknowledgementsReuseBoundedOutboxCapacity(t *testing.T) {
 		assert.Zero(t, usage.UsedBytes)
 		predecessor = generation.CaptureID
 	}
+}
+
+func TestAcknowledgementKeepsRootAliasesUntilTombstone(t *testing.T) {
+	store, root := openOutboxTestStore(t, 1<<20)
+	require.NoError(t, store.SetDevice(t.Context(), "device-a"))
+	ref := rawsync.ObjectRef{SHA256: validCheckpointDigest(10), Length: 1}
+	installOutboxTestObject(t, store, ref, []byte{1})
+	aliases := []string{"/alias/a", "/alias/b"}
+	reservation, err := store.ReserveCapture(t.Context(), root.ID, 1<<12)
+	require.NoError(t, err)
+	snapshot := testCapturedGeneration(1, root, "", ref)
+	snapshot.RootAliases = aliases
+	require.NoError(t, store.CommitCapture(t.Context(), reservation.ID, snapshot))
+	queued, found, err := store.CaptureBase(t.Context(), snapshot.Source)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, aliases, queued.RootAliases)
+
+	_, ok, err := store.FinalizeNextManifest(t.Context(), "device-a")
+	require.NoError(t, err)
+	require.True(t, ok)
+	commit := rawsync.CommitResult{
+		ManifestID: validCheckpointDigest(1), Receipt: validCheckpointDigest(2),
+		Generation: 1, Created: true,
+	}
+	require.NoError(t, store.BindFinalizedCommit(t.Context(), "device-a", snapshot.CaptureID, commit))
+	_, err = store.AcknowledgeGeneration(t.Context(), "device-a", snapshot.CaptureID, commit)
+	require.NoError(t, err)
+	acked, found, err := store.CaptureBase(t.Context(), snapshot.Source)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, aliases, acked.RootAliases, "compaction must not drop acknowledged aliases")
+
+	// A tombstone publishes no aliases, so its acknowledgement clears them.
+	_, queuedTombstone, err := store.QueueTombstone(t.Context(), snapshot.Source)
+	require.NoError(t, err)
+	require.True(t, queuedTombstone)
+	tombstoneBase, found, err := store.CaptureBase(t.Context(), snapshot.Source)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Empty(t, tombstoneBase.RootAliases)
+	manifest, ok, err := store.FinalizeNextManifest(t.Context(), "device-a")
+	require.NoError(t, err)
+	require.True(t, ok)
+	tombstoneCommit := rawsync.CommitResult{
+		ManifestID: validCheckpointDigest(3), Receipt: validCheckpointDigest(4),
+		Generation: 2, Created: true,
+	}
+	require.NoError(t, store.BindFinalizedCommit(t.Context(), "device-a", manifest.CaptureID, tombstoneCommit))
+	_, err = store.AcknowledgeGeneration(t.Context(), "device-a", manifest.CaptureID, tombstoneCommit)
+	require.NoError(t, err)
+	cleared, found, err := store.CaptureBase(t.Context(), snapshot.Source)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Empty(t, cleared.RootAliases)
 }
