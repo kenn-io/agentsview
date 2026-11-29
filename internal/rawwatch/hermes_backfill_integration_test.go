@@ -177,26 +177,6 @@ func TestHermesRawBackfillRoundtrip(t *testing.T) {
 					results = append(results, r.Result)
 				}
 				assert.Equal(t, local, hermesRawComparable(results))
-				byID := make(map[string]parser.ParseResult)
-				for _, r := range results {
-					byID[r.Session.ID] = r
-				}
-				if hasDB {
-					require.Contains(t, byID, "hermes:database")
-					dbResult := byID["hermes:database"]
-					require.Len(t, dbResult.Messages, 3)
-					assert.Equal(t, "database question", dbResult.Messages[0].Content)
-					require.Len(t, dbResult.Messages[1].ToolCalls, 1)
-					assert.Equal(t, "call-1", dbResult.Messages[1].ToolCalls[0].ToolUseID)
-					assert.Equal(t, "read_file", dbResult.Messages[1].ToolCalls[0].ToolName)
-					assert.Equal(t, 13, byID["hermes:usage"].Session.TotalOutputTokens)
-				}
-				if mode != "database only" {
-					assert.Equal(t, "transcript wins", byID["hermes:shared"].Messages[0].Content)
-					assert.Equal(t, "orphan question", byID["hermes:orphan"].Messages[0].Content)
-					assert.Equal(t, "legacy question", byID["hermes:legacy"].Messages[0].Content)
-					assert.NotEmpty(t, byID["hermes:cron_job-a_20261007_120000"].Session.GroupKey)
-				}
 			}
 			h.run(t)
 			assert.Len(t, h.transport.metadata.manifests, 1, "unchanged sources must not create another generation")

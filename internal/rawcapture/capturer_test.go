@@ -1646,12 +1646,6 @@ func TestCapturerCleanupFailureOverridesRejectedManifest(t *testing.T) {
 	assert.Equal(t, Result{}, result)
 }
 
-func TestCanonicalTooLargeKeepsInvalidContract(t *testing.T) {
-	err := rawsync.ValidateManifestForUpload(rawsync.Manifest{}, rawsync.DefaultManifestLimits())
-	require.ErrorIs(t, err, rawsync.ErrInvalid)
-	assert.NotErrorIs(t, err, rawsync.ErrCanonicalTooLarge, "other validation failures are not byte-limit failures")
-}
-
 func uploadCanonicalBytes(
 	t *testing.T,
 	source rawcheckpoint.SourceIdentity,

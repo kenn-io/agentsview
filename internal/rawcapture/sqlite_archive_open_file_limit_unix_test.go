@@ -13,7 +13,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func TestCapturerSQLiteArchiveWith600TranscriptsFits1024Descriptors(t *testing.T) {
+// More entries than the descriptor limit fit only when capture releases each
+// observed file instead of holding one descriptor per entry. The count stays
+// below the shared entry and canonical-manifest limits. This lowers the
+// process-wide limit, so the package must keep its tests serial.
+func TestCapturerSQLiteArchiveWith1100TranscriptsFits1024Descriptors(t *testing.T) {
 	const descriptorLimit = 1024
 	limit := unix.Rlimit{}
 	require.NoError(t, unix.Getrlimit(unix.RLIMIT_NOFILE, &limit))
@@ -30,8 +34,8 @@ func TestCapturerSQLiteArchiveWith600TranscriptsFits1024Descriptors(t *testing.T
 	entries := []parser.RawCaptureEntry{{Path: "state.db", LocalPath: filepath.Join(root, "state.db")}}
 	sessions := filepath.Join(root, "sessions")
 	require.NoError(t, os.Mkdir(sessions, 0o700))
-	for i := range 600 {
-		name := fmt.Sprintf("%03d.jsonl", i)
+	for i := range 1100 {
+		name := fmt.Sprintf("%04d.jsonl", i)
 		local := filepath.Join(sessions, name)
 		require.NoError(t, os.WriteFile(local, []byte("transcript\n"), 0o600))
 		entries = append(entries, parser.RawCaptureEntry{Path: "sessions/" + name, LocalPath: local})
@@ -46,5 +50,5 @@ func TestCapturerSQLiteArchiveWith600TranscriptsFits1024Descriptors(t *testing.T
 	base, found, err := store.CaptureBase(t.Context(), result.Source)
 	require.NoError(t, err)
 	require.True(t, found)
-	require.Len(t, base.Entries, 601)
+	require.Len(t, base.Entries, 1101)
 }
