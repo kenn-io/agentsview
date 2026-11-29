@@ -29,6 +29,7 @@ type usageDailyFactsSessionCost struct {
 func (db *DB) GetDailyUsage(
 	ctx context.Context, filter UsageFilter,
 ) (DailyUsageResult, error) {
+	defer db.holdUsageRollup()()
 	return db.keptDailyUsage(ctx, filter)
 }
 
