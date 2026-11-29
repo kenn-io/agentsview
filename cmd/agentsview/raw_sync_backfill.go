@@ -372,9 +372,22 @@ func resumeRawSyncBackfillProvider(
 	runID string,
 	item *rawSyncBackfillProvider,
 ) ([]rawcheckpoint.BackfillSelection, error) {
-	stored, err := store.BackfillRoots(ctx, runID, item.Provider.Definition().Type)
+	providerType := item.Provider.Definition().Type
+	stored, err := store.BackfillRoots(ctx, runID, providerType)
 	if err != nil {
 		return nil, rawcheckpoint.ErrBackfillConflict
+	}
+	if providerType == parser.AgentHermes {
+		// A different spelling can change a directory's role while resolving
+		// to the same saved path. Explicit-only selectors never fan out,
+		// including when an older run saved a true container flag.
+		_, selectedDirs := hermesExplicitStateDirs(item)
+		for _, root := range stored {
+			if selectedDirs[filepath.Clean(root.LocalPath)] &&
+				root.HermesProfilesContainer != hermesProfilesContainerRoot(item.Provider, root.LocalPath) {
+				return nil, rawcheckpoint.ErrBackfillConflict
+			}
+		}
 	}
 	return bindRawSyncBackfillProviderRoots(item, stored), nil
 }
