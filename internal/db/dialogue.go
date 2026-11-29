@@ -111,6 +111,12 @@ func (db *DB) RepairMessageFTS(ctx context.Context) error {
 		}
 	}
 	for {
+		searchPending := db.SearchRepairPending()
+		if !searchPending {
+			if err := db.waitForUsageRollups(ctx); err != nil {
+				return err
+			}
+		}
 		done, err := RetryAcrossHandoff(ctx, db, func() (bool, error) {
 			if err := db.lockWriterCtx(ctx); err != nil {
 				return false, err
@@ -155,6 +161,9 @@ func (db *DB) RepairMessageFTS(ctx context.Context) error {
 			pending, err := usageCounterFillPending(w.QueryRowContext(ctx, usageCounterFillPendingSQL))
 			if err != nil {
 				return false, err
+			}
+			if searchPending && pending {
+				return false, nil
 			}
 			if pending {
 				done, err := fillMessageUsageCounterBatch(ctx, w)

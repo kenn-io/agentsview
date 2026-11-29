@@ -397,3 +397,59 @@ func TestUsageCounterFillRejectsFutureVersionCollision(t *testing.T) {
 	}
 	require.True(t, IsDataVersionTooNew(err), "future version %d must be rejected: %v", future, err)
 }
+
+func TestUsageCounterFillYieldsToUsage(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "s", "proj")
+	m := asstMsg("s", 0, "reply")
+	m.Model = "claude-sonnet-4-20250514"
+	m.TokenUsage = jsontext.Value(`{"output_tokens":7}`)
+	insertMessages(t, d, m)
+	_, err := d.getWriter().Exec(t.Context(), `UPDATE messages SET usage_output_tokens=0; INSERT INTO stats(key, value) VALUES('usage_counter_fill_cursor', 0)`)
+	require.NoError(t, err)
+	started, release := make(chan struct{}, 1), make(chan struct{})
+	d.SetUsageWindowPrepareForTest(func(ctx context.Context) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+	})
+	usageDone := make(chan error, 1)
+	go func() { _, err := d.getDailyUsageUncached(t.Context(), UsageFilter{}); usageDone <- err }()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("usage did not start")
+	}
+	repairDone := make(chan error, 1)
+	go func() { repairDone <- d.RepairMessageFTS(t.Context()) }()
+	var repairErr error
+	finished := false
+	select {
+	case repairErr = <-repairDone:
+		finished = true
+	case <-time.After(250 * time.Millisecond):
+	}
+	assert.False(t, finished, "counter fill ran during a Usage rollup")
+	close(release)
+	select {
+	case err := <-usageDone:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("usage did not finish")
+	}
+	if !finished {
+		select {
+		case repairErr = <-repairDone:
+		case <-time.After(5 * time.Second):
+			t.Fatal("counter fill did not resume")
+		}
+	}
+	require.NoError(t, repairErr)
+	assert.Equal(t, []storedUsageCounters{{7, 0}}, readStoredUsageCounters(t, d, "s"))
+}
