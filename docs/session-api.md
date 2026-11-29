@@ -726,8 +726,13 @@ timestamp on the message containing the shell call. Calls without a timestamp
 are skipped. If a PR opens later while the command is still running, that push
 stays unlinked.
 
-Only a `git push --porcelain` report can prove a branch update. Ordinary push
-output and commands with dynamic option arguments are skipped. Only `github.com` remotes are supported.
+Only a `git push --porcelain` report can prove a branch update. A shell call
+is skipped when it runs a literal push alongside an `sh -c`, `bash -c`, or
+`zsh -c` script whose text cannot be read. Stored output is not split by
+command, so output from other opaque commands in the same call, such as
+`eval`, sourced scripts, or other executables, may still be read as a push
+report. Ordinary push output and commands with dynamic option arguments are
+skipped. Only `github.com` remotes are supported.
 For forks, lookup searches the fork and its parent. Failed lookups remain
 eligible for the next pass. Lookups run at startup and every ten minutes,
 processing up to 100 branches per pass, least recently attempted first.
