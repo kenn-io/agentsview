@@ -105,12 +105,14 @@ func TestDaemonOpenDefersUsageCounterFill(t *testing.T) {
 	first.Model = "claude-sonnet-4-20250514"
 	first.ClaudeMessageID, first.ClaudeRequestID = "message", "request"
 	second := asstMsg("s", 1, "second")
-	second.TokenUsage = jsontext.Value(`{"output_tokens":7}`)
+	second.TokenUsage = jsontext.Value(`{"output_tokens":7,"server_tool_use":{"web_search_requests":3}}`)
 	second.Timestamp = "2026-06-16T10:01:00Z"
 	second.Model = first.Model
 	second.ClaudeMessageID, second.ClaudeRequestID = first.ClaudeMessageID, first.ClaudeRequestID
 	insertMessages(t, d, first, second)
 	want, err := d.getDailyUsageUncached(t.Context(), UsageFilter{})
+	require.NoError(t, err)
+	wantLegacy, err := d.getDailyUsageLegacy(t.Context(), UsageFilter{})
 	require.NoError(t, err)
 	_, err = d.getWriter().Exec(t.Context(), `DROP INDEX idx_messages_usage_session_covering;
  ALTER TABLE messages DROP COLUMN usage_output_tokens;
@@ -144,6 +146,10 @@ func TestDaemonOpenDefersUsageCounterFill(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 12, got.Totals.OutputTokens)
 	assert.Equal(t, want, got)
+	legacy, err := d.getDailyUsageLegacy(t.Context(), UsageFilter{})
+	require.NoError(t, err)
+	assert.Equal(t, 12, legacy.Totals.OutputTokens)
+	assert.Equal(t, wantLegacy.Totals.TotalCost, legacy.Totals.TotalCost)
 	reader, err := OpenReadOnly(t.Context(), path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reader.Close()) })
@@ -165,7 +171,7 @@ func TestDaemonOpenDefersUsageCounterFill(t *testing.T) {
 	ranked := querySnapshotRankedRows(t, d, UsageFilter{})
 	require.Len(t, ranked, 1)
 	assert.Equal(t, string(first.TokenUsage), ranked[0][2])
-	assert.Equal(t, []storedUsageCounters{{12, 2}, {7, 0}}, readStoredUsageCounters(t, d, "s"))
+	assert.Equal(t, []storedUsageCounters{{12, 2}, {7, 3}}, readStoredUsageCounters(t, d, "s"))
 	got, err = d.getDailyUsageUncached(t.Context(), UsageFilter{})
 	require.NoError(t, err)
 	assert.Equal(t, want, got)

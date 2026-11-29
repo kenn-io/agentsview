@@ -1447,7 +1447,9 @@ func usageSnapshotClaudeMessageRowsSQL(b usageBounds) (string, []any) {
 		args = append(args, timestampArgs...)
 		args = append(args, fallbackArgs...)
 	}
-	return fmt.Sprintf(dailyUsageMessageRowsSQLTemplate, "m.usage_output_tokens", "m.usage_web_search_requests", "messages", where), args
+	return fmt.Sprintf(dailyUsageMessageRowsSQLTemplate,
+		"agentsview_usage_output_tokens(m.token_usage) AS usage_output_tokens",
+		"agentsview_usage_web_search_requests(m.token_usage) AS usage_web_search_requests", "messages", where), args
 }
 
 func scanUsageRow(rows *sql.Rows) (usageScanRow, error) {
