@@ -112,7 +112,9 @@ describe("HourOfWeekHeatmap", () => {
     expect(document.querySelector(".tooltip")?.textContent).toMatch(/Sun.*00.*9/);
 
     // Arrow navigation moves focus and roving tabindex across hours and days.
-    sundayMidnight.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    sundayMidnight.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
+    );
     await tick();
     expect(document.activeElement).toBe(cells[1]);
     expect(cells[1]!.getAttribute("tabindex")).toBe("0");
@@ -148,8 +150,13 @@ describe("HourOfWeekHeatmap", () => {
     stubFetches();
 
     const triggers = () =>
-      Array.from(document.querySelectorAll<HTMLButtonElement>(".how-controls .kit-typeahead__trigger"));
-    expect(triggers().map((button) => button.textContent?.trim())).toEqual(["All days", "All hours"]);
+      Array.from(
+        document.querySelectorAll<HTMLButtonElement>(".how-controls .kit-typeahead__trigger"),
+      );
+    expect(triggers().map((button) => button.textContent?.trim())).toEqual([
+      "All days",
+      "All hours",
+    ]);
 
     async function pickOption(triggerIndex: number, label: string) {
       triggers()[triggerIndex]!.click();
