@@ -172,7 +172,7 @@ func (p *hermesProvider) DiscoverRawCaptureSourcesEach(ctx context.Context, yiel
 				scanErr = errors.Join(scanErr, rootErr)
 				continue
 			}
-			return false, errors.Join(scanErr, err)
+			return false, err
 		}
 		root, err := validateRawCaptureRoot("configured", configured)
 		if err == nil {
@@ -207,7 +207,7 @@ func (p *hermesProvider) DiscoverRawCaptureSourcesEach(ctx context.Context, yiel
 			}
 			rootErr, isIncomplete := rawCaptureIncompleteRootError(AgentHermes, configured, err)
 			if !isIncomplete {
-				return false, errors.Join(scanErr, err)
+				return false, err
 			}
 			scanErr = errors.Join(scanErr, rootErr)
 		}

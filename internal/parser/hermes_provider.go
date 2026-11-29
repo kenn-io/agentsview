@@ -19,8 +19,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"go.kenn.io/agentsview/internal/pathutil"
 )
 
 var _ Provider = (*hermesProvider)(nil)
@@ -456,8 +454,10 @@ type hermesSourceSet struct {
 	// spellings maps a root to the spelling configured before shared
 	// configuration resolved its links.
 	spellings map[string]string
-	// watchSpelledHomes adds raw capture's spelled-home database watch.
-	watchSpelledHomes bool
+	// useSpellings is set for raw capture only: roles and the spelled-home
+	// database watch come from configured spellings. Local sync keeps the
+	// resolved roots.
+	useSpellings bool
 }
 
 func newHermesSourceSet(agent AgentType, roots []string) hermesSourceSet {
@@ -469,7 +469,7 @@ func newHermesSourceSet(agent AgentType, roots []string) hermesSourceSet {
 
 func newHermesSourceSetWithConfig(agent AgentType, cfg ProviderConfig) hermesSourceSet {
 	sources := newHermesSourceSet(agent, cfg.Roots)
-	sources.watchSpelledHomes = agent == AgentHermes && cfg.RawCaptureWatchSpelledHomes
+	sources.useSpellings = agent == AgentHermes && cfg.RawCaptureHermesSpellings
 	markContainer := func(root string) {
 		if sources.profilesContainers == nil {
 			sources.profilesContainers = make(map[string]bool)
@@ -481,7 +481,7 @@ func newHermesSourceSetWithConfig(agent AgentType, cfg ProviderConfig) hermesSou
 			markContainer(root)
 		}
 	}
-	if agent == AgentHermes {
+	if sources.useSpellings {
 		// Configuration records each root's spelling before resolving it.
 		for root, spellings := range cfg.MetadataDirs {
 			if len(spellings) == 0 {
@@ -514,26 +514,11 @@ func (s hermesSourceSet) spelling(root string) string {
 	return root
 }
 
-// ResolveRoot resolves links in a configured Hermes root. An explicit
-// .../state.db selects its directory as the home, so only that directory is
-// resolved and the state.db leaf stays a selector: a linked database is then
-// rejected by the regular-file check instead of moving the home to the
-// link's target.
-func (f hermesProviderFactory) ResolveRoot(path string) (string, error) {
-	if f.spec.agent != AgentHermes || filepath.Base(path) != "state.db" {
-		return pathutil.ResolveAbsolute(path)
-	}
-	dir, err := pathutil.ResolveAbsolute(filepath.Dir(path))
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, "state.db"), nil
-}
-
 // ResolveMetadataDir records a Hermes root's configured spelling.
-// Configuration resolves symlinks before providers see a root, while a root's
-// role (profiles container, sessions directory or home) comes from that
-// spelling, so an alias or a linked container would otherwise change role.
+// Configuration resolves symlinks before providers see a root, while raw
+// capture takes a root's role (profiles container, sessions directory or home)
+// from that spelling, so an alias or a linked container would otherwise change
+// role. Local sync ignores the spelling and keeps the resolved root.
 func (f hermesProviderFactory) ResolveMetadataDir(path string) (string, error) {
 	if f.spec.agent != AgentHermes {
 		return "", nil
@@ -981,7 +966,7 @@ func (s hermesSourceSet) WatchPlan(context.Context) (WatchPlan, error) {
 // sessions directory already watches its home, and a target outside the home
 // is selected by raw sync as that home's explicit state.db.
 func (s hermesSourceSet) spelledSessionsHome(root string) (string, bool) {
-	if !s.watchSpelledHomes {
+	if !s.useSpellings {
 		return "", false
 	}
 	spelling := s.spelling(root)
