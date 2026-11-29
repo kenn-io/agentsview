@@ -16,7 +16,7 @@ import (
 // More entries than the descriptor limit fit only when capture releases each
 // observed file instead of holding one descriptor per entry. The count stays
 // below the shared entry and canonical-manifest limits. This lowers the
-// process-wide limit, so the package must keep its tests serial.
+// process-wide limit, so this test must stay serial (no t.Parallel).
 func TestCapturerSQLiteArchiveWith1100TranscriptsFits1024Descriptors(t *testing.T) {
 	const descriptorLimit = 1024
 	limit := unix.Rlimit{}
