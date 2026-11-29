@@ -5072,8 +5072,10 @@ schemas keep their existing ordering behavior.
   own transcript root and never adopts a sibling database. A linked
   `.hermes/profiles` keeps its container role. Backfill restores an explicit
   `state.db` spelling from the run's saved config entries; a retargeted link
-  changes those entries, so resume is refused. A `state.db` linked to a
-  differently named file resolves to that file and fails closed. A configured
+  changes those entries, so resume is refused. Configuration resolves only
+  the directory of an explicit `state.db`, keeping the leaf as a selector, so a
+  linked database, whatever its target is named, fails the regular-file check
+  and never moves the home or its watch roots to the link's target. A configured
   root that is itself a directory symlink is watched at its target; other
   roots keep their configured spelling, including below a symlinked ancestor,
   because local changed-path routing matches watch roots by prefix. Coverage
@@ -5083,6 +5085,7 @@ schemas keep their existing ordering behavior.
   `TestRawSyncHermesProfilesSymlinkFromConfigKeepsContainerRole`,
   `TestRawSyncHermesRetargetedAliasRefusesResume`,
   `TestRawSyncHermesLinkedStateDBFileFailsClosed`,
+  `TestRawSyncHermesExplicitStateDBLinkKeepsConfiguredHome`,
   `TestHermesWatchPlanKeepsSpellingUnderSymlinkedAncestor`,
   `TestHermesRawCaptureSessionsSymlinkDiscoveryAndEvents`, and
   `TestHermesRawCaptureSessionsSymlinkToFlatTranscriptRoot`.
