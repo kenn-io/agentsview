@@ -820,9 +820,6 @@ func countEmbeddingStoreUnits(
 func runEmbeddingsBuildDirect(
 	ctx context.Context, out io.Writer, cfg config.Config, req vector.BuildRequest,
 ) error {
-	if cfg.HostedRawMode() {
-		return config.ErrHostedRawMode
-	}
 	lock, err := tryAcquireNamedLock(cfg.DataDir, vectorsWriteLockFile)
 	if err != nil {
 		return err

@@ -256,6 +256,7 @@ func TestHostedMutationCommandsRefuseBeforeWork(t *testing.T) {
 	t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "true")
 	for _, args := range [][]string{
 		{"index", "classifier", "rebuild"},
+		{"index", "embeddings", "build"},
 		{"index", "embeddings", "activate", "1"},
 		{"db", "compact"},
 	} {

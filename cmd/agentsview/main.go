@@ -409,7 +409,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 
 	var ingestion *daemonIngestion
 	var frictionReviews *frictionReviewer
-	if cfg.Friction.Enabled && !cfg.HostedRawMode() {
+	if cfg.Friction.Enabled {
 		frictionReviews = newFrictionReviewer()
 		emitter = notifyTeeEmitter{primary: emitter, notify: frictionReviews.Notify}
 	}
@@ -892,9 +892,6 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	repairDone := make(chan struct{})
 	go func() {
 		defer close(repairDone)
-		if cfg.HostedRawMode() {
-			return
-		}
 		repairMessageFTS(ctx, idleTracker, database.RepairMessageFTS)
 	}()
 	defer func() { requestRestart(nil); <-repairDone }()
