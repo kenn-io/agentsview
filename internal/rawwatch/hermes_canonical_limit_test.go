@@ -173,7 +173,9 @@ func TestHermesRawWatchCanonicalByteLimitKeepsSiblingUploads(t *testing.T) {
 		// scan after the rejected home. Planning alpha reports traversal
 		// progress per entry, so a budget of 1 would spend thousands of
 		// passes on traversal before any capture.
-		return NewWorker([]parser.Provider{hermes, codex}, capturer, NewAuditor(store, capturer, 16), rawupload.New(store, transport, "device-a")), transport
+		auditor := NewAuditor(store, capturer, 16)
+		t.Cleanup(auditor.Close)
+		return NewWorker([]parser.Provider{hermes, codex}, capturer, auditor, rawupload.New(store, transport, "device-a")), transport
 	}
 	assertUploads := func(t *testing.T, transport *backfillCustodyTransport) {
 		t.Helper()
@@ -213,6 +215,19 @@ func TestHermesRawWatchCanonicalByteLimitKeepsSiblingUploads(t *testing.T) {
 			require.NoError(t, worker.AuditAll(t.Context()), "audit pass %d", pass)
 		}
 		assertUploads(t, transport)
+
+		// AuditAll discards the per-provider result, so finish the Hermes
+		// scan on the worker's own auditor to see what the watch reports.
+		hermes := worker.providers[0]
+		require.Equal(t, parser.AgentHermes, hermes.Definition().Type)
+		var result AuditResult
+		for pass := 0; pass < 1000 && !result.PassFinished; pass++ {
+			var err error
+			result, err = worker.auditor.AuditProvider(t.Context(), hermes)
+			require.NoError(t, err, "scan pass %d", pass)
+		}
+		require.True(t, result.PassFinished, "the bounded scan finishes")
+		assert.False(t, result.Complete, "the terminal watch result reports the rejected source")
 	})
 
 	t.Run("full sync", func(t *testing.T) {
@@ -221,34 +236,4 @@ func TestHermesRawWatchCanonicalByteLimitKeepsSiblingUploads(t *testing.T) {
 		require.ErrorIs(t, err, ErrFullSyncIncomplete, "a full audit reports the byte-rejected home as incomplete")
 		assertUploads(t, transport)
 	})
-}
-
-func TestHermesRawWatchCanonicalByteLimitReportsIncompletePass(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping integration test")
-	}
-	roots, _, siblingKeys := overByteLimitHermesHomes(t)
-	base := t.TempDir()
-	store, err := rawcheckpoint.OpenWithOptions(t.Context(), filepath.Join(base, "checkpoint.db"), rawcheckpoint.Options{
-		SpoolDir: filepath.Join(base, "spool"), MaxOutboxBytes: 8 << 20,
-	})
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	require.NoError(t, store.SetDevice(t.Context(), "device-a"))
-	hermes, ok := parser.NewProvider(parser.AgentHermes, parser.ProviderConfig{Roots: roots})
-	require.True(t, ok)
-	auditor := NewAuditor(store, rawcapture.New(store), 16)
-	t.Cleanup(auditor.Close)
-
-	var result AuditResult
-	captured := 0
-	for pass := 0; pass < 1000 && !result.PassFinished; pass++ {
-		result, err = auditor.AuditProvider(t.Context(), hermes)
-		require.NoError(t, err, "audit pass %d", pass)
-		captured += result.Captured
-	}
-
-	require.True(t, result.PassFinished)
-	assert.False(t, result.Complete, "the terminal watch result reports the rejected source")
-	assert.Equal(t, len(siblingKeys), captured, "valid siblings are captured")
 }

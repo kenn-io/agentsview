@@ -1609,8 +1609,9 @@ func TestCapturerRejectsOversizedCanonicalManifestWithoutFailing(t *testing.T) {
 	capturer.manifestLimits = rawsync.DefaultManifestLimits()
 	capturer.manifestLimits.MaxCanonicalBytes = 64
 	var logged strings.Builder
+	previous := log.Writer()
 	log.SetOutput(&logged)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	t.Cleanup(func() { log.SetOutput(previous) })
 
 	result, err := capturer.Capture(t.Context(), provider, source)
 

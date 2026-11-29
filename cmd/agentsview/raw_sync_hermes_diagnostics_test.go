@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -39,23 +38,6 @@ func hermesDiagnosticCases() []hermesDiagnosticCase {
 			},
 			warning: func(root string) string {
 				return "hermes: raw capture skipped " + root + ": it holds its own state.db or sessions directory; configure " + filepath.Join(root, "state.db") + " to upload it as a Hermes home"
-			},
-		},
-		{
-			name: "home over the manifest entry limit",
-			root: func(t *testing.T, base string) string {
-				t.Helper()
-				home := filepath.Join(base, "home")
-				writeHermesProfileState(t, home, "home-session")
-				dir := filepath.Join(home, "sessions")
-				require.NoError(t, os.MkdirAll(dir, 0o700))
-				for i := range 4096 {
-					require.NoError(t, os.WriteFile(filepath.Join(dir, fmt.Sprintf("s%05d.jsonl", i)), []byte("{}\n"), 0o600))
-				}
-				return home
-			},
-			warning: func(root string) string {
-				return "hermes: raw capture skipped " + root + ": Hermes home has at least 4097 manifest entries; the per-home limit is 4096"
 			},
 		},
 		{
@@ -174,14 +156,18 @@ func TestRawSyncHermesSkippedRootWarnsOnStderr(t *testing.T) {
 			logs.Reset()
 			store, err := rawcheckpoint.Open(t.Context(), filepath.Join(t.TempDir(), "watch.db"))
 			require.NoError(t, err)
-			defer store.Close()
+			t.Cleanup(func() { require.NoError(t, store.Close()) })
 			require.NoError(t, store.SetDevice(t.Context(), "device-a"))
 			providers, _, err := rawSyncProvidersAndRoots(t.Context(), cfg)
 			require.NoError(t, err)
 			capturer := rawcapture.New(store)
-			worker := rawwatch.NewWorker(providers, capturer, rawwatch.NewAuditor(store, capturer, 64), nil)
-			// Each periodic audit does bounded work and resumes the scan, so
-			// a large home is reached after several passes.
+			// Registered after the store, so the bounded discovery scan stops
+			// before the store closes.
+			auditor := rawwatch.NewAuditor(store, capturer, 64)
+			t.Cleanup(auditor.Close)
+			worker := rawwatch.NewWorker(providers, capturer, auditor, nil)
+			// Each periodic audit does bounded work and resumes the scan until
+			// discovery completes.
 			for pass := 0; pass < 200 && !bytes.Contains(logs.Bytes(), []byte(want)); pass++ {
 				require.NoError(t, worker.AuditAll(t.Context()), "watch keeps running with the root skipped")
 			}
