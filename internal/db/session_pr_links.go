@@ -723,7 +723,9 @@ const maxPRCommandInputBytes = 256 * 1024
 
 func callPRLinks(ctx context.Context, category, input string) ([]PRLink, error) {
 	if category == "Task" {
-		if !strings.Contains(input, "://") && !strings.Contains(input, `\/`) && !strings.Contains(input, `\u`) {
+		if !strings.Contains(input, "://") &&
+			!strings.Contains(input, `\/`) &&
+			!strings.Contains(input, `\u`) {
 			return nil, ctx.Err()
 		}
 		return taskPRLinks(ctx, input)
