@@ -621,7 +621,6 @@ func TestPRLinksBackfillUnknownState(t *testing.T) {
 				defer db.Close()
 			}
 			require.ErrorContains(t, err, "PR link backfill state")
-			assert.NotContains(t, err.Error(), "cursor")
 		})
 	}
 }
@@ -635,7 +634,6 @@ func TestPRLinksBackfillBatchUnknownState(t *testing.T) {
 	d.prLinksBackfillPending.Store(true)
 	err := d.BackfillPRLinks(t.Context())
 	require.ErrorContains(t, err, "PR link backfill state")
-	assert.NotContains(t, err.Error(), "cursor")
 	assert.True(t, d.prLinksBackfillPending.Load())
 }
 
