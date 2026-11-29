@@ -163,6 +163,45 @@ func TestRawSyncHermesProfilesSymlinkFromConfigKeepsContainerRole(t *testing.T) 
 	})
 }
 
+func TestRawSyncHermesResumeRefusesChangedHomeContainerRole(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	home := filepath.Join(base, "profile-store")
+	writeHermesProfileState(t, home, "home-session")
+	writeHermesProfileState(t, filepath.Join(home, "child"), "child-session")
+	container := filepath.Join(base, ".hermes", "profiles")
+	require.NoError(t, os.MkdirAll(filepath.Dir(container), 0o700))
+	requireSymlinkOrSkip(t, home, container)
+
+	for _, tc := range []struct {
+		name, first, second string
+		wasContainer        bool
+	}{
+		{"home becomes container", home, container, false},
+		{"container becomes home", container, home, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkpoint, err := rawcheckpoint.Open(t.Context(), filepath.Join(t.TempDir(), "checkpoint.db"))
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, checkpoint.Close()) })
+			require.NoError(t, checkpoint.SetDevice(t.Context(), "device-a"))
+			initial := loadHermesRootConfig(t, tc.first)
+			spec, _ := hermesBackfillSpec(t, initial, checkpoint)
+			require.Len(t, spec.Roots, 1)
+			require.Equal(t, tc.wasContainer, spec.Roots[0].HermesProfilesContainer)
+			_, err = checkpoint.BeginBackfill(t.Context(), spec)
+			require.NoError(t, err)
+
+			changed := loadHermesRootConfig(t, tc.second)
+			selected, err := selectRawSyncBackfillProviders(changed, []string{"hermes"})
+			require.NoError(t, err)
+			require.Equal(t, []string{home}, selected[0].ConfigEntries, "the normalized entry did not move")
+			_, err = rawSyncBackfillSpec(t.Context(), checkpoint, rawSyncBackfillConfig{RunID: spec.RunID}, selected)
+			require.ErrorIs(t, err, rawcheckpoint.ErrBackfillConflict)
+		})
+	}
+}
+
 // A configured alias whose name is not "sessions" is a transcript root of its
 // own, even when its target is another home's sessions directory. The shared
 // configuration resolves the alias before providers see it, which must not

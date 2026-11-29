@@ -559,8 +559,9 @@ How a root is spelled decides what it captures:
 - `~/.hermes/profiles`, including a link to it, is a profiles container.
 
 Roles follow the spelling you configured, even after AgentsView resolves links
-in it. Changing where a configured link points makes an existing backfill run
-refuse to resume; start a new run ID. A database-only home can omit `sessions/`;
+in it. Start a new run ID if you retarget a configured link or change a directory
+between an ordinary home and a profiles container, even if its resolved path
+stays the same. A database-only home can omit `sessions/`;
 AgentsView captures `state.db` and keeps the sessions path in its watch plan for
 transcripts added later. A configured profiles container stays the owner of its
 individual profile sources, including profiles created later. Symlinks and files
