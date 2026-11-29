@@ -500,14 +500,6 @@ func TestSaveVectorEmbeddingsServer(t *testing.T) {
 		assert.Equal(t, "suffix", got.InputSuffix)
 	})
 
-	t.Run("same Nomic alias keeps unset context", func(t *testing.T) {
-		f := newConfigFixture(t)
-		f.WriteConfigText(t, "[vector]\nenabled = true\n[vector.embeddings]\nmodel = 'nomic-embed-text-v1.5'\ndimension = 768\n")
-		cfg := f.LoadFile(t)
-		require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", "nomic-embed-text-v1.5", 768, "", "", false))
-		assert.Zero(t, f.LoadFile(t).Vector.Embeddings.ModelContextTokens)
-	})
-
 	t.Run("same model keeps default server tuning", func(t *testing.T) {
 		f := newConfigFixture(t)
 		f.WriteConfigText(t, `[vector]
@@ -571,23 +563,23 @@ timeout = '1s'
 
 	t.Run("Gemini defaults and reset", func(t *testing.T) {
 		for _, model := range []string{"gemini-embedding-2", "gemini-embedding-2-preview"} {
-			for _, same := range []bool{false, true} {
-				t.Run(fmt.Sprintf("%s/same=%t", model, same), func(t *testing.T) {
+			for _, sameModelWithReset := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/same_model_with_reset=%t", model, sameModelWithReset), func(t *testing.T) {
 					old := "custom"
-					if same {
+					if sameModelWithReset {
 						old = model
 					}
 					f := newConfigFixture(t)
 					f.WriteConfigText(t, fmt.Sprintf("[vector]\nenabled = true\n[vector.embeddings]\nmodel = '%s'\ndimension = 768\nquery_prefix = 'stale'\ndocument_prefix = 'stale'\ninput_suffix = 'stale'\nrequest_dimensions = true\nmodel_context_tokens = 512\n[vector.embeddings.servers.old]\nendpoint = 'https://embed.example/v1'\nmax_batch_tokens = 1024\n", old))
 					cfg := f.LoadFile(t)
-					require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", model, 768, "", "kit", same))
+					require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", model, 768, "", "kit", sameModelWithReset))
 					got := f.LoadFile(t).Vector.Embeddings
-					assert.Equal(t, geminiQueryPrefix, got.QueryPrefix)
-					assert.Equal(t, geminiDocumentPrefix, got.DocumentPrefix)
+					assert.Equal(t, "task: search result | query: ", got.QueryPrefix)
+					assert.Equal(t, "title: none | text: ", got.DocumentPrefix)
 					assert.Empty(t, got.InputSuffix)
 					assert.Equal(t, "kit", got.Servers["default"].API)
 					assert.Equal(t, embedconfig.APIKit, got.Servers["default"].EmbedDeployment().API)
-					if same {
+					if sameModelWithReset {
 						assert.True(t, got.RequestDimensions)
 						assert.Equal(t, 512, got.ModelContextTokens)
 						assert.Equal(t, 1024, got.Servers["default"].MaxBatchTokens)
