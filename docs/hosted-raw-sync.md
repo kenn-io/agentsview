@@ -592,10 +592,15 @@ captures the other homes but stays incomplete, with `discovery_incomplete` in
 its failures, until the home is back within the limit. Sessions already archived
 from a skipped or `size_limit` home stay archived; skipping never deletes them.
 
-Backfill output and watch logs omit local paths, so they report only that
-discovery is incomplete. To find the home, count `state.db` plus the transcripts
-in each home's `sessions/` directory, or in the home itself for a flat
-transcript root.
+Backfill output, including `--format json`, and the checkpoint omit local
+paths, so they report only that discovery is incomplete. Each discovery pass of
+backfill or watch also writes a warning to standard error that names the
+skipped home or root and what to change, for example:
+
+```text
+hermes: raw capture skipped /data/hermes: Hermes home has at least 4097 manifest entries; the per-home limit is 4096
+hermes: raw capture skipped /data/agents/sessions: it holds its own state.db or sessions directory; configure /data/agents/sessions/state.db to upload it as a Hermes home
+```
 
 | Example                                                     | Entries      | Result                                |
 | ----------------------------------------------------------- | ------------ | ------------------------------------- |

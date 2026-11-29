@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"os"
 	"path"
 	"path/filepath"
@@ -131,6 +132,9 @@ func (p *hermesProvider) DiscoverRawCaptureSourcesEach(ctx context.Context, yiel
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
+			if limit, ok := errors.AsType[hermesRawEntryLimitError](err); ok {
+				warnHermesRawSkip(home, limit.detail()+"; it is not uploaded until it is within the limit")
+			}
 			// One rejected home leaves discovery incomplete without
 			// stopping its siblings or later providers.
 			return incompleteDiscoveryError(AgentHermes, "plan Hermes home "+home, err)
@@ -182,6 +186,11 @@ func (p *hermesProvider) DiscoverRawCaptureSourcesEach(ctx context.Context, yiel
 				var home string
 				if home, err = hermesRawHome(entry, root); err == nil {
 					err = visit(hermesRawSource{ConfiguredRoot: root, Home: home})
+				} else {
+					warnHermesRawSkip(root, fmt.Sprintf(
+						"it holds its own state.db or sessions directory; configure %s to upload it as a Hermes home",
+						filepath.Join(root, "state.db"),
+					))
 				}
 			}
 		}
@@ -218,10 +227,7 @@ func hermesRawCapturePlan(ctx context.Context, raw hermesRawSource) (RawCaptureP
 	plan := RawCapturePlan{ConfiguredRoot: raw.ConfiguredRoot, CaptureRoot: raw.Home, SourceKey: filepath.Join(raw.Home, "state.db")}
 	addEntry := func(entry RawCaptureEntry) error {
 		if len(plan.Entries) == hermesRawCaptureMaxEntries {
-			return invalidRawCapturePlan(
-				"Hermes home has at least %d manifest entries; the per-home limit is %d",
-				len(plan.Entries)+1, hermesRawCaptureMaxEntries,
-			)
+			return hermesRawEntryLimitError{count: len(plan.Entries) + 1}
 		}
 		plan.Entries = append(plan.Entries, entry)
 		return nil
@@ -397,6 +403,27 @@ func hermesRawChangeAffectsHome(changed, home, configured string) bool {
 	}
 	state := filepath.Join(home, "state.db")
 	return hermesStatePathAffectsArchive(changed, state) || samePath(changed, state+"-shm") || samePath(changed, state+"-journal") || hermesPathInTranscriptDir(hermesTranscriptRoot(home), changed) || hermesPathInTranscriptDir(sessions, changed)
+}
+
+// hermesRawEntryLimitError reports a home planned past one manifest's entries.
+type hermesRawEntryLimitError struct{ count int }
+
+func (err hermesRawEntryLimitError) Error() string {
+	return fmt.Sprintf("%v: %s", ErrInvalidRawCapturePlan, err.detail())
+}
+
+func (err hermesRawEntryLimitError) detail() string {
+	return fmt.Sprintf("Hermes home has at least %d manifest entries; the per-home limit is %d", err.count, hermesRawCaptureMaxEntries)
+}
+
+func (hermesRawEntryLimitError) Unwrap() error { return ErrInvalidRawCapturePlan }
+
+// warnHermesRawSkip tells the user why discovery skipped a home. Backfill and
+// watch report only that discovery is incomplete, without local paths, so
+// this stderr warning, like local Hermes discovery's, is where the home and
+// the fix appear. Changed-path routing and capture do not warn.
+func warnHermesRawSkip(path, reason string) {
+	log.Printf("hermes: raw capture skipped %s: %s", path, reason)
 }
 
 type hermesRawResolvedLink struct {
