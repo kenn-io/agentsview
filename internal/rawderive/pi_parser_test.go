@@ -197,50 +197,82 @@ func TestProviderParserHostedStoredParentReference(t *testing.T) {
 		want string
 		rel  parser.RelationshipType
 	}{
-		{name: "structural header ID is not borrowed", agents: piFamily, reference: "project/Parent.jsonl",
-			structural: `{"type":"session","id":"parent-header"}`, want: "Parent", rel: parser.RelSubagent},
-		{name: "headerless structural parent", agents: piFamily, reference: "project/Parent.jsonl",
-			structural: headerless, want: "Parent", rel: parser.RelSubagent},
-		{name: "V1 explicit parent outranks structural", agents: piFamily, reference: "other/parent.jsonl",
+		{
+			name: "structural header ID is not borrowed", agents: piFamily, reference: "project/Parent.jsonl",
+			structural: `{"type":"session","id":"parent-header"}`, want: "Parent", rel: parser.RelSubagent,
+		},
+		{
+			name: "headerless structural parent", agents: piFamily, reference: "project/Parent.jsonl",
+			structural: headerless, want: "Parent", rel: parser.RelSubagent,
+		},
+		{
+			name: "V1 explicit parent outranks structural", agents: piFamily, reference: "other/parent.jsonl",
 			structural: `{"type":"session","id":"structural-id"}`, extra: map[string]string{"other/parent.jsonl": headerless},
-			want: "parent", rel: parser.RelSubagent},
-		{name: "missing reference", agents: omp, reference: "project/Parent.jsonl",
-			structural: structural, rel: parser.RelSubagent},
-		{name: "headerless structural parent", agents: omp, reference: "project/Parent.jsonl",
-			structural: headerless, rel: parser.RelSubagent},
-		{name: "Windows headerless parent", agents: omp, windows: true, reference: "project/Parent.jsonl",
-			structural: headerless, want: "Parent", rel: parser.RelSubagent},
-		{name: "Windows fallback is the child's own ID", agents: omp, windows: true, childID: "Parent",
-			reference: "project/Parent.jsonl", structural: headerless, want: "parent", rel: parser.RelSubagent},
-		{name: "distinct parent wins", agents: omp, reference: "elsewhere/Parent.jsonl", structural: structural,
+			want: "parent", rel: parser.RelSubagent,
+		},
+		{
+			name: "missing reference", agents: omp, reference: "project/Parent.jsonl",
+			structural: structural, rel: parser.RelSubagent,
+		},
+		{
+			name: "headerless structural parent", agents: omp, reference: "project/Parent.jsonl",
+			structural: headerless, rel: parser.RelSubagent,
+		},
+		{
+			name: "Windows headerless parent", agents: omp, windows: true, reference: "project/Parent.jsonl",
+			structural: headerless, want: "Parent", rel: parser.RelSubagent,
+		},
+		{
+			name: "Windows fallback is the child's own ID", agents: omp, windows: true, childID: "Parent",
+			reference: "project/Parent.jsonl", structural: headerless, want: "parent", rel: parser.RelSubagent,
+		},
+		{
+			name: "distinct parent wins", agents: omp, reference: "elsewhere/Parent.jsonl", structural: structural,
 			extra: map[string]string{"elsewhere/Parent.jsonl": `{"type":"session","id":"distinct-id"}`},
-			want:  "distinct-id", rel: parser.RelSubagent},
-		{name: "hash-suffixed reference is literal", agents: omp, reference: "project/parent.jsonl#old.jsonl",
-			structural: structural, rel: parser.RelSubagent},
-		{name: "captured file named with the hash", agents: omp, reference: "project/parent.jsonl#old.jsonl",
+			want:  "distinct-id", rel: parser.RelSubagent,
+		},
+		{
+			name: "hash-suffixed reference is literal", agents: omp, reference: "project/parent.jsonl#old.jsonl",
+			structural: structural, rel: parser.RelSubagent,
+		},
+		{
+			name: "captured file named with the hash", agents: omp, reference: "project/parent.jsonl#old.jsonl",
 			structural: structural, extra: map[string]string{"project/parent.jsonl#old.jsonl": `{"type":"session","id":"hash-named-parent"}`},
-			want: "hash-named-parent", rel: parser.RelSubagent},
+			want: "hash-named-parent", rel: parser.RelSubagent,
+		},
 		// A Windows reference can differ from the structural spelling only by
 		// case while the structural parent is not a readable session. Replay
 		// resolves the reference onto the structural spelling, but the sibling
 		// probe must still use the basename the client stored, exactly as local
 		// parsing does. With no readable structural parent the child is not a
 		// subagent.
-		{name: "non-session structural header", agents: omp, windows: true, reference: "project/Parent.jsonl",
-			structural: notSession, sibling: `{"type":"session","id":"sibling-id"}`, want: "sibling-id"},
-		{name: "non-session first record", agents: omp, windows: true, reference: "project/Parent.jsonl",
-			structural: `{"type":"message"}`, sibling: `{"type":"session","id":"sibling-id"}`, want: "sibling-id"},
+		{
+			name: "non-session structural header", agents: omp, windows: true, reference: "project/Parent.jsonl",
+			structural: notSession, sibling: `{"type":"session","id":"sibling-id"}`, want: "sibling-id",
+		},
+		{
+			name: "non-session first record", agents: omp, windows: true, reference: "project/Parent.jsonl",
+			structural: `{"type":"message"}`, sibling: `{"type":"session","id":"sibling-id"}`, want: "sibling-id",
+		},
 		// The stale or foreign reference resolves to no manifest entry unless a
 		// row says otherwise, so a readable sibling is the only lookup that can
 		// name the parent.
-		{name: "V1 sibling header without an ID", agents: piFamily, windows: true, foreign: `C:\old\Parent.jsonl`,
-			structural: otherStructural, sibling: `{"type":"session","version":1}`, want: "Parent", rel: parser.RelSubagent},
-		{name: "sibling header ID matching its filename", agents: piFamily, windows: true, foreign: `C:\old\Parent.jsonl`,
-			structural: otherStructural, sibling: `{"type":"session","id":"Parent"}`, want: "Parent", rel: parser.RelSubagent},
-		{name: "sibling with a distinct header ID", agents: piFamily, windows: true, foreign: `C:\old\Parent.jsonl`,
-			structural: otherStructural, sibling: `{"type":"session","id":"sibling-id"}`, want: "sibling-id", rel: parser.RelSubagent},
-		{name: "malformed sibling keeps captured spelling", agents: piFamily, windows: true, reference: "project/Parent.jsonl",
-			structural: `{"type":"session","id":"parent-header"}`, sibling: notSession, want: "parent-header", rel: parser.RelSubagent},
+		{
+			name: "V1 sibling header without an ID", agents: piFamily, windows: true, foreign: `C:\old\Parent.jsonl`,
+			structural: otherStructural, sibling: `{"type":"session","version":1}`, want: "Parent", rel: parser.RelSubagent,
+		},
+		{
+			name: "sibling header ID matching its filename", agents: piFamily, windows: true, foreign: `C:\old\Parent.jsonl`,
+			structural: otherStructural, sibling: `{"type":"session","id":"Parent"}`, want: "Parent", rel: parser.RelSubagent,
+		},
+		{
+			name: "sibling with a distinct header ID", agents: piFamily, windows: true, foreign: `C:\old\Parent.jsonl`,
+			structural: otherStructural, sibling: `{"type":"session","id":"sibling-id"}`, want: "sibling-id", rel: parser.RelSubagent,
+		},
+		{
+			name: "malformed sibling keeps captured spelling", agents: piFamily, windows: true, reference: "project/Parent.jsonl",
+			structural: `{"type":"session","id":"parent-header"}`, sibling: notSession, want: "parent-header", rel: parser.RelSubagent,
+		},
 	} {
 		for _, agent := range tc.agents {
 			t.Run(string(agent)+"/"+tc.name, func(t *testing.T) {
