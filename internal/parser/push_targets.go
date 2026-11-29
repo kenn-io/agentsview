@@ -2,6 +2,7 @@ package parser
 
 import (
 	"path"
+	"slices"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/export"
@@ -15,8 +16,7 @@ type PushTarget struct {
 
 // PushTargets accepts only reports that prove the destination is a branch.
 func PushTargets(command, output string) []PushTarget {
-	pushes := 0
-	unsafe := false
+	pushes, unsafe := 0, false
 	var scan func(string, int)
 	scan = func(text string, depth int) {
 		if depth > 8 {
@@ -47,6 +47,7 @@ func PushTargets(command, output string) []PushTarget {
 				}
 			}
 			if git < 0 {
+				unsafe = unsafe || pushScriptUnknown(unwrapPRCommand(call.Args, nil))
 				return true
 			}
 			for i := git + 1; i < len(words); i++ {
@@ -123,4 +124,25 @@ func PushTargets(command, output string) []PushTarget {
 		}
 	}
 	return targets
+}
+
+// pushScriptUnknown reports a shell -c script that mentions push but whose
+// text cannot be read, so its flags are unknown.
+func pushScriptUnknown(args []*syntax.Word) bool {
+	words, literal := shellWords(args)
+	if len(words) < 3 || !literal[0] || !slices.Contains([]string{"sh", "bash", "zsh"}, path.Base(words[0])) {
+		return false
+	}
+	for i := 1; i+1 < len(words); i++ {
+		if literal[i] && strings.HasPrefix(words[i], "-") && !strings.HasPrefix(words[i], "--") && strings.Contains(words[i][1:], "c") {
+			mentions := false
+			syntax.Walk(args[i+1], func(node syntax.Node) bool {
+				lit, ok := node.(*syntax.Lit)
+				mentions = mentions || ok && strings.Contains(lit.Value, "push")
+				return true
+			})
+			return !literal[i+1] && mentions
+		}
+	}
+	return false
 }

@@ -17,6 +17,7 @@ func TestPushTargets(t *testing.T) {
 		{"env prefix", "env GIT_TERMINAL_PROMPT=0 git push --porcelain", porcelain, good},
 		{"path git", "/usr/bin/git push --porcelain origin feature", porcelain, good},
 		{"real then path dry", "git push --porcelain origin feature && /usr/bin/git push --dry-run --porcelain origin dry", porcelain + "\nDone\nTo https://github.com/example/project.git\n \tHEAD:refs/heads/dry\tabc1234..def5678\nDone", nil},
+		{"real then dynamic shell dry", `git push --porcelain origin feature && bash -c "git push --dry-run --porcelain origin $BRANCH"`, "=\tHEAD:refs/heads/feature\t[up to date]\nTo https://github.com/example/project.git\n \tHEAD:refs/heads/dry\tabc1234..def5678", nil},
 		{"quoted refspec", `git push --porcelain origin "HEAD:refs/heads/$BRANCH"`, porcelain, good},
 		{"quoted cwd", `git -C "$DIR" push --porcelain`, porcelain, good},
 		{"dynamic non-push", `git add $FILES && git push --porcelain origin feature`, porcelain, good},
