@@ -606,26 +606,51 @@ func TestPiProviderStepCodeParentedSessionIsFork(t *testing.T) {
 		"StepCode parented session is classified as a fork")
 }
 
+// An oversized record ends a parent-header scan. Local parsing then identifies
+// such a parent by its filename (Pi) or not at all (OMP), and a sibling in that
+// state is not a readable parent, so parsing goes on to the stored absolute one.
 func TestPiLocalParentHeaderStopsAtOversizedLine(t *testing.T) {
-	root := t.TempDir()
-	parentPath := filepath.Join(root, "2026-07-03T06-00-00-000Z_parent-file.jsonl")
-	childPath := filepath.Join(root, "2026-07-03T06-30-00-000Z_child-file.jsonl")
-	f, err := os.Create(parentPath)
-	require.NoError(t, err)
-	require.NoError(t, f.Truncate(64*1024*1024))
-	_, err = f.Seek(0, io.SeekEnd)
-	require.NoError(t, err)
-	_, err = f.WriteString("\n" + `{"type":"session","id":"different-header-id"}` + "\n")
-	require.NoError(t, err)
-	require.NoError(t, f.Close())
-	parentJSON, err := json.Marshal(parentPath)
-	require.NoError(t, err)
-	child := `{"type":"session","id":"child","parentSession":` + string(parentJSON) + `}` + "\n"
-	require.NoError(t, os.WriteFile(childPath, []byte(child), 0o644))
+	for _, tc := range []struct {
+		name         string
+		agent        AgentType
+		storedParent bool
+		want         string
+	}{
+		{"Pi parent keeps its filename identity", AgentPi, false, "pi:parent"},
+		{"OMP parent has no identity", AgentOMP, false, ""},
+		{"oversized sibling and stored parent elsewhere", AgentPi, true, "pi:stored-header"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			sibling := filepath.Join(root, "project", "parent.jsonl")
+			require.NoError(t, os.MkdirAll(filepath.Dir(sibling), 0o700))
+			f, err := os.Create(sibling)
+			require.NoError(t, err)
+			require.NoError(t, f.Truncate(64*1024*1024))
+			_, err = f.Seek(0, io.SeekEnd)
+			require.NoError(t, err)
+			_, err = f.WriteString("\n" + `{"type":"session","id":"different-header-id"}` + "\n")
+			require.NoError(t, err)
+			require.NoError(t, f.Close())
+			reference := sibling
+			if tc.storedParent {
+				reference = filepath.Join(root, "other", "parent.jsonl")
+				writePiRawFixture(t, reference, `{"type":"session","id":"stored-header"}`+"\n")
+			}
+			childPath := filepath.Join(root, "project", "child.jsonl")
+			writePiRawFixture(t, childPath, `{"type":"session","id":"child","parentSession":`+strconv.Quote(reference)+"}\n")
 
-	session, _, err := parsePiTestSession(t, childPath, "project", "local")
-	require.NoError(t, err)
-	assert.Equal(t, "pi:2026-07-03T06-00-00-000Z_parent-file", session.ParentSessionID)
+			provider, ok := NewProvider(tc.agent, ProviderConfig{Roots: []string{root}})
+			require.True(t, ok)
+			sources, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{Path: childPath})
+			require.NoError(t, err)
+			require.Len(t, sources, 1)
+			outcome, err := provider.Parse(t.Context(), ParseRequest{Source: sources[0], Fingerprint: SourceFingerprint{Key: childPath}})
+			require.NoError(t, err)
+			require.Len(t, outcome.Results, 1)
+			assert.Equal(t, tc.want, outcome.Results[0].Result.Session.ParentSessionID)
+		})
+	}
 }
 
 // The exact child-directory sibling is probed first even when the persisted

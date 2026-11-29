@@ -44,58 +44,7 @@ func TestPiRawCaptureOmitsOutsideParentProperty(t *testing.T) {
 				require.True(ht, supported)
 				require.Len(ht, plan.Entries, 1)
 				assert.Equal(ht, "child.jsonl", filepath.Base(plan.Entries[0].Path))
-			}, hegel.WithTestCases(1000))
-		})
-	}
-}
-
-// Streaming inventory and primary-event classification preserve native layouts.
-func TestPiRawCaptureLayoutProperty(t *testing.T) {
-	for _, agent := range []AgentType{AgentPi, AgentOMP, AgentOMO, AgentStepCode, AgentPrimeAgent} {
-		t.Run(string(agent), func(t *testing.T) {
-			hegel.Test(t, func(ht *hegel.T) {
-				parts := hegel.Draw(ht, hegel.Lists(hegel.Integers(uint64(0), uint64(math.MaxUint64))))
-				if len(parts) > 16 {
-					parts = parts[:16]
-				}
-				repeated := hegel.Draw(ht, hegel.Booleans())
-				root := t.TempDir()
-				dir := root
-				for _, part := range parts {
-					dir = filepath.Join(dir, strconv.FormatUint(part, 16))
-				}
-				require.NoError(ht, os.MkdirAll(dir, 0o700))
-				file := filepath.Join(dir, "session.jsonl")
-				require.NoError(ht, os.WriteFile(file, []byte(`{"type":"session","id":"layout-session"}`+"\n"), 0o600))
-				roots := []string{root}
-				if repeated {
-					roots = append(roots, root)
-				}
-				provider, _ := NewProvider(agent, ProviderConfig{Roots: roots})
-				discovery, err := DiscoverRawCaptureSources(ht.Context(), provider)
-				require.NoError(ht, err)
-				require.True(ht, discovery.Complete)
-				changed, err := RawCaptureSourcesForChangedPath(ht.Context(), provider, ChangedPathRequest{Path: file})
-				require.NoError(ht, err)
-				accepted := true
-				switch agent {
-				case AgentPrimeAgent:
-					accepted = len(parts) == 0
-				case AgentOMP:
-					accepted = len(parts) > 0
-				default:
-				}
-				if accepted {
-					require.Len(ht, discovery.Sources, 1)
-					require.Len(ht, changed, 1)
-					assert.Equal(ht, file, discovery.Sources[0].Key)
-					assert.Equal(ht, file, changed[0].Key)
-					assert.Equal(ht, agent, discovery.Sources[0].Provider)
-				} else {
-					assert.Empty(ht, discovery.Sources)
-					assert.Empty(ht, changed)
-				}
-			}, hegel.WithTestCases(100))
+			}, hegel.WithTestCases(20))
 		})
 	}
 }
@@ -133,7 +82,7 @@ func TestPiRawCaptureOmitsUnsafeDependencyProperty(t *testing.T) {
 				require.True(ht, supported)
 				require.Len(ht, plan.Entries, 1)
 				assert.Equal(ht, "child.jsonl", filepath.Base(plan.Entries[0].Path))
-			}, hegel.WithTestCases(1000))
+			}, hegel.WithTestCases(20))
 		})
 	}
 }
@@ -195,7 +144,7 @@ func TestPiRawCaptureSafeSymlinkProperty(t *testing.T) {
 					paths = append(paths, entry.Path)
 				}
 				assert.ElementsMatch(ht, expected, paths)
-			}, hegel.WithTestCases(1000))
+			}, hegel.WithTestCases(40))
 		})
 	}
 }

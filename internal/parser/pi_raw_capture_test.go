@@ -14,7 +14,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/rawpath"
 )
 
 func writePiRawFixture(t *testing.T, path, body string) {
@@ -23,14 +22,40 @@ func writePiRawFixture(t *testing.T, path, body string) {
 	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
 }
 
+// piFamilyLayout returns the directory a Pi-family agent keeps transcripts in
+// below root, and the logical entry prefix of that directory. Prime Agent keeps
+// them flat; the others use a project directory.
+func piFamilyLayout(agent AgentType, root string) (dir, prefix string) {
+	if agent == AgentPrimeAgent {
+		return root, ""
+	}
+	return filepath.Join(root, "project"), "project/"
+}
+
+// planPiRawCapture resolves the capture plan of the one source that changed
+// belongs to, and returns it with its entry paths.
+func planPiRawCapture(t *testing.T, agent AgentType, roots []string, changed string) (RawCapturePlan, []string) {
+	t.Helper()
+	provider, ok := NewProvider(agent, ProviderConfig{Roots: roots})
+	require.True(t, ok)
+	sources, err := RawCaptureSourcesForChangedPath(t.Context(), provider, ChangedPathRequest{Path: changed})
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	plan, supported, err := ResolveRawCapturePlan(t.Context(), provider, sources[0])
+	require.NoError(t, err)
+	require.True(t, supported)
+	var paths []string
+	for _, entry := range plan.Entries {
+		paths = append(paths, entry.Path)
+	}
+	return plan, paths
+}
+
 func TestPiRawCaptureFamily(t *testing.T) {
 	for _, agent := range []AgentType{AgentPi, AgentOMP, AgentOMO, AgentStepCode, AgentPrimeAgent} {
 		t.Run(string(agent), func(t *testing.T) {
 			root := t.TempDir()
-			dir := root
-			if agent != AgentPrimeAgent {
-				dir = filepath.Join(root, "project")
-			}
+			dir, prefix := piFamilyLayout(agent, root)
 			parent := filepath.Join(dir, "parent-file.jsonl")
 			child := filepath.Join(dir, "child.jsonl")
 			writePiRawFixture(t, parent, `{"type":"session","id":"parent-header"}`+"\n")
@@ -62,11 +87,34 @@ func TestPiRawCaptureFamily(t *testing.T) {
 				paths = append(paths, entry.Path)
 				assert.True(t, entry.Appendable)
 			}
-			prefix := ""
-			if agent != AgentPrimeAgent {
-				prefix = "project/"
-			}
 			assert.ElementsMatch(t, []string{prefix + "parent-file.jsonl", prefix + "child.jsonl"}, paths)
+		})
+	}
+}
+
+// Raw discovery keeps the provider's layouts: Prime Agent sessions are flat and
+// an OMP session sits below at least one directory.
+func TestPiRawCaptureRejectsUnsupportedLayouts(t *testing.T) {
+	for _, tc := range []struct {
+		agent AgentType
+		rel   string
+	}{
+		{AgentPrimeAgent, "project/session.jsonl"},
+		{AgentOMP, "session.jsonl"},
+	} {
+		t.Run(string(tc.agent), func(t *testing.T) {
+			root := t.TempDir()
+			file := filepath.Join(root, filepath.FromSlash(tc.rel))
+			writePiRawFixture(t, file, `{"type":"session","id":"layout-session"}`+"\n")
+			provider, ok := NewProvider(tc.agent, ProviderConfig{Roots: []string{root}})
+			require.True(t, ok)
+			discovery, err := DiscoverRawCaptureSources(t.Context(), provider)
+			require.NoError(t, err)
+			require.True(t, discovery.Complete)
+			assert.Empty(t, discovery.Sources)
+			changed, err := RawCaptureSourcesForChangedPath(t.Context(), provider, ChangedPathRequest{Path: file})
+			require.NoError(t, err)
+			assert.Empty(t, changed)
 		})
 	}
 }
@@ -165,59 +213,53 @@ func TestPiRawCaptureUsesNestedRootWhenEarlierRootCannotBeListed(t *testing.T) {
 	assert.Equal(t, nested, source.Root)
 }
 
+// A parent is followed only to a regular file the filesystem places inside the
+// root. An absolute parent outside it and a symlink escaping it are omitted,
+// even when another configured root holds the target; an absolute symlink to a
+// file inside it is captured under its own name. The Hegel properties cover the
+// same boundary only where the hegel build tag applies.
 func TestPiRawCaptureParentBoundary(t *testing.T) {
-	for _, symlink := range []bool{false, true} {
-		t.Run(map[bool]string{false: "absolute", true: "symlink"}[symlink], func(t *testing.T) {
-			root := t.TempDir()
+	for _, tc := range []struct {
+		name  string
+		build func(t *testing.T, root string) (child string, roots []string)
+		want  []string
+	}{
+		{"absolute parent outside the root", func(t *testing.T, root string) (string, []string) {
 			outside := filepath.Join(t.TempDir(), "parent.jsonl")
 			writePiRawFixture(t, outside, `{"type":"session","id":"outside"}`+"\n")
-			ref := outside
-			if symlink {
-				ref = filepath.Join(root, "parent.jsonl")
-				require.NoError(t, os.Symlink(outside, ref))
-			}
 			child := filepath.Join(root, "child.jsonl")
-			body := `{"type":"session","id":"child","parentSession":` + strconv.Quote(ref) + "}\n"
-			writePiRawFixture(t, child, body)
-			provider, _ := NewProvider(AgentPi, ProviderConfig{Roots: []string{root, filepath.Dir(outside)}})
-			sources, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{Path: child})
-			require.NoError(t, err)
-			require.Len(t, sources, 1)
-			plan, supported, err := ResolveRawCapturePlan(t.Context(), provider, sources[0])
-			require.NoError(t, err)
-			require.True(t, supported)
-			require.Len(t, plan.Entries, 1)
-			assert.Equal(t, "child.jsonl", plan.Entries[0].Path)
-		})
-	}
-}
-
-func TestPiRawCaptureStructuralParents(t *testing.T) {
-	for _, tc := range []struct {
-		agent AgentType
-		child string
-	}{
-		{AgentPi, "project/parent/task/run-0/session.jsonl"},
-		{AgentOMO, "project/parent/task/run-2/session.jsonl"},
-		{AgentOMP, "project/parent/agent.jsonl"},
+			writePiRawFixture(t, child, `{"type":"session","id":"child","parentSession":`+strconv.Quote(outside)+"}\n")
+			return child, []string{root, filepath.Dir(outside)}
+		}, []string{"child.jsonl"}},
+		{"symlink escaping the root", func(t *testing.T, root string) (string, []string) {
+			outside := filepath.Join(t.TempDir(), "parent.jsonl")
+			writePiRawFixture(t, outside, `{"type":"session","id":"outside"}`+"\n")
+			link := filepath.Join(root, "parent.jsonl")
+			require.NoError(t, os.Symlink(outside, link))
+			child := filepath.Join(root, "child.jsonl")
+			writePiRawFixture(t, child, `{"type":"session","id":"child","parentSession":`+strconv.Quote(link)+"}\n")
+			return child, []string{root, filepath.Dir(outside)}
+		}, []string{"child.jsonl"}},
+		{"absolute symlink to a parent inside the root", func(t *testing.T, root string) (string, []string) {
+			target := filepath.Join(root, "data/target.jsonl")
+			writePiRawFixture(t, target, `{"type":"session","id":"parent-header"}`+"\n")
+			require.NoError(t, os.Symlink(target, filepath.Join(root, "parent.jsonl")))
+			child := filepath.Join(root, "child.jsonl")
+			writePiRawFixture(t, child, `{"type":"session","id":"child","parentSession":"parent.jsonl"}`+"\n")
+			return child, []string{root}
+		}, []string{"child.jsonl", "parent.jsonl"}},
+		{"absolute symlink primary inside the root", func(t *testing.T, root string) (string, []string) {
+			target := filepath.Join(root, "data/target.jsonl")
+			writePiRawFixture(t, target, `{"type":"session","id":"child"}`+"\n")
+			child := filepath.Join(root, "child.jsonl")
+			require.NoError(t, os.Symlink(target, child))
+			return child, []string{root}
+		}, []string{"child.jsonl"}},
 	} {
-		t.Run(string(tc.agent), func(t *testing.T) {
-			root := t.TempDir()
-			writePiRawFixture(t, filepath.Join(root, "project/parent.jsonl"), `{"type":"title","title":"rewritable"}`+"\n"+`{"type":"session","id":"structural-header"}`+"\n")
-			child := filepath.Join(root, filepath.FromSlash(tc.child))
-			writePiRawFixture(t, child, `{"type":"session","id":"child"}`+"\n")
-			provider, _ := NewProvider(tc.agent, ProviderConfig{Roots: []string{root}})
-			sources, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{Path: child})
-			require.NoError(t, err)
-			require.Len(t, sources, 1)
-			plan, supported, err := ResolveRawCapturePlan(t.Context(), provider, sources[0])
-			require.NoError(t, err)
-			require.True(t, supported)
-			var paths []string
-			for _, entry := range plan.Entries {
-				paths = append(paths, entry.Path)
-			}
-			assert.ElementsMatch(t, []string{"project/parent.jsonl", tc.child}, paths)
+		t.Run(tc.name, func(t *testing.T) {
+			child, roots := tc.build(t, t.TempDir())
+			_, paths := planPiRawCapture(t, AgentPi, roots, child)
+			assert.ElementsMatch(t, tc.want, paths)
 		})
 	}
 }
@@ -298,10 +340,7 @@ func TestPiRawCaptureOmitsAmbiguousPrimarySuffix(t *testing.T) {
 	for _, agent := range []AgentType{AgentPi, AgentOMP, AgentOMO, AgentStepCode, AgentPrimeAgent} {
 		t.Run(string(agent), func(t *testing.T) {
 			root := t.TempDir()
-			dir := root
-			if agent != AgentPrimeAgent {
-				dir = filepath.Join(root, "project")
-			}
+			dir, _ := piFamilyLayout(agent, root)
 			child := filepath.Join(dir, "child.jsonl")
 			suffix := strings.TrimLeft(strings.TrimPrefix(child, filepath.VolumeName(child)), string(filepath.Separator))
 			parent := filepath.Join(root, suffix)
@@ -320,199 +359,173 @@ func TestPiRawCaptureOmitsAmbiguousPrimarySuffix(t *testing.T) {
 	}
 }
 
-func TestPiRawCaptureAllowsAbsoluteInRootSymlink(t *testing.T) {
-	for _, primaryLink := range []bool{false, true} {
-		t.Run(map[bool]string{false: "parent", true: "primary"}[primaryLink], func(t *testing.T) {
-			root := t.TempDir()
-			target := filepath.Join(root, "data/target.jsonl")
-			child := filepath.Join(root, "child.jsonl")
-			if primaryLink {
-				writePiRawFixture(t, target, `{"type":"session","id":"child"}`+"\n")
-				require.NoError(t, os.Symlink(target, child))
-			} else {
-				writePiRawFixture(t, target, `{"type":"session","id":"parent-header"}`+"\n")
-				require.NoError(t, os.Symlink(target, filepath.Join(root, "parent.jsonl")))
-				writePiRawFixture(t, child, `{"type":"session","id":"child","parentSession":"parent.jsonl"}`+"\n")
-			}
-			provider, _ := NewProvider(AgentPi, ProviderConfig{Roots: []string{root}})
-			sources, err := RawCaptureSourcesForChangedPath(t.Context(), provider, ChangedPathRequest{Path: child})
-			require.NoError(t, err)
-			require.Len(t, sources, 1)
-			plan, supported, err := ResolveRawCapturePlan(t.Context(), provider, sources[0])
-			require.NoError(t, err)
-			require.True(t, supported)
-			expected := []string{"child.jsonl"}
-			if !primaryLink {
-				expected = append(expected, "parent.jsonl")
-			}
-			var paths []string
-			for _, entry := range plan.Entries {
-				paths = append(paths, entry.Path)
-			}
-			assert.ElementsMatch(t, expected, paths)
-		})
-	}
-}
+// The structural parent of a nested child is captured with it, once, under the
+// spelling the filesystem verifies. A reference whose spelling differs from the
+// structural parent only by letter case ships the structural entry whether the
+// filesystem verifies one directory entry or the reference names nothing, so
+// replay never has to guess between them; a parent present only under the
+// reference's spelling stays as is. Every row keeps the filesystem precondition
+// it needs and skips without it, so each polarity runs on the platforms that
+// have it.
+func TestPiRawCaptureStructuralParent(t *testing.T) {
+	t.Run("implicit structural parent", func(t *testing.T) {
+		for _, tc := range []struct {
+			agent AgentType
+			child string
+		}{
+			{AgentPi, "project/parent/task/run-0/session.jsonl"},
+			{AgentOMO, "project/parent/task/run-2/session.jsonl"},
+			{AgentOMP, "project/parent/agent.jsonl"},
+		} {
+			t.Run(string(tc.agent), func(t *testing.T) {
+				root := t.TempDir()
+				writePiRawFixture(t, filepath.Join(root, "project/parent.jsonl"), `{"type":"title","title":"rewritable"}`+"\n"+`{"type":"session","id":"structural-header"}`+"\n")
+				child := filepath.Join(root, filepath.FromSlash(tc.child))
+				writePiRawFixture(t, child, `{"type":"session","id":"child"}`+"\n")
+				_, paths := planPiRawCapture(t, tc.agent, []string{root}, child)
+				assert.ElementsMatch(t, []string{"project/parent.jsonl", tc.child}, paths)
+			})
+		}
+	})
 
-func TestPiRawCaptureDeduplicatesEquivalentParentReads(t *testing.T) {
-	for _, agent := range []AgentType{AgentPi, AgentOMO} {
-		t.Run(string(agent), func(t *testing.T) {
-			root := t.TempDir()
-			parent := filepath.Join(root, "project/parent.jsonl")
-			child := filepath.Join(root, "project/parent/task/run-0/session.jsonl")
-			writePiRawFixture(t, parent, `{"type":"session","id":"parent-header"}`+"\n")
-			reference := root + string(filepath.Separator) + "project" + string(filepath.Separator) + "." + string(filepath.Separator) + "parent.jsonl"
-			writePiRawFixture(t, child, `{"type":"session","id":"child","parentSession":`+strconv.Quote(reference)+"}\n")
-			provider, _ := NewProvider(agent, ProviderConfig{Roots: []string{root}})
-			sources, err := RawCaptureSourcesForChangedPath(t.Context(), provider, ChangedPathRequest{Path: child})
-			require.NoError(t, err)
-			require.Len(t, sources, 1)
-			plan, supported, err := ResolveRawCapturePlan(t.Context(), provider, sources[0])
-			require.NoError(t, err)
-			require.True(t, supported)
-			var paths []string
-			for _, entry := range plan.Entries {
-				paths = append(paths, entry.Path)
-			}
-			assert.ElementsMatch(t, []string{"project/parent.jsonl", "project/parent/task/run-0/session.jsonl"}, paths)
-		})
-	}
-}
+	t.Run("unclean spelling of the structural parent is one entry", func(t *testing.T) {
+		for _, agent := range []AgentType{AgentPi, AgentOMO} {
+			t.Run(string(agent), func(t *testing.T) {
+				root := t.TempDir()
+				parent := filepath.Join(root, "project/parent.jsonl")
+				child := filepath.Join(root, "project/parent/task/run-0/session.jsonl")
+				writePiRawFixture(t, parent, `{"type":"session","id":"parent-header"}`+"\n")
+				reference := root + string(filepath.Separator) + "project" + string(filepath.Separator) + "." + string(filepath.Separator) + "parent.jsonl"
+				writePiRawFixture(t, child, `{"type":"session","id":"child","parentSession":`+strconv.Quote(reference)+"}\n")
+				_, paths := planPiRawCapture(t, agent, []string{root}, child)
+				assert.ElementsMatch(t, []string{"project/parent.jsonl", "project/parent/task/run-0/session.jsonl"}, paths)
+			})
+		}
+	})
 
-func TestPiRawCaptureOmitsCaseCollidingHardLinks(t *testing.T) {
-	root := t.TempDir()
-	parent := filepath.Join(root, "project", "Parent.jsonl")
-	structuralParent := filepath.Join(root, "project", "parent.jsonl")
-	writePiRawFixture(t, parent, `{"type":"session","id":"parent-header"}`+"\n")
-	if err := os.Link(parent, structuralParent); err != nil {
-		t.Skip("requires case-sensitive paths and hard-link support")
-	}
-	child := filepath.Join(root, "project", "parent", "task", "run-0", "session.jsonl")
-	writePiRawFixture(t, child, `{"type":"session","id":"child","parentSession":`+strconv.Quote(parent)+"}\n")
-	provider, _ := NewProvider(AgentPi, ProviderConfig{Roots: []string{root}})
-	sources, err := RawCaptureSourcesForChangedPath(t.Context(), provider, ChangedPathRequest{Path: child})
-	require.NoError(t, err)
-	require.Len(t, sources, 1)
-	plan, supported, err := ResolveRawCapturePlan(t.Context(), provider, sources[0])
-	require.NoError(t, err)
-	require.True(t, supported)
-	var paths []string
-	for _, entry := range plan.Entries {
-		paths = append(paths, entry.Path)
-	}
-	// The server rejects two entries that differ only by letter case, so a
-	// distinct physical entry colliding under the platform key is omitted
-	// instead of making the whole plan impossible to upload.
-	require.Len(t, paths, 2, "one case-colliding spelling must be omitted")
-	assert.Contains(t, paths, "project/parent/task/run-0/session.jsonl")
-	keys := map[string]string{}
-	for _, entryPath := range paths {
-		key := rawpath.PlatformKey(entryPath)
-		assert.NotContains(t, keys, key, "%q and %q collide under the platform key", entryPath, keys[key])
-		keys[key] = entryPath
-	}
-}
-
-func TestPiRawCaptureRedundantRootAliases(t *testing.T) {
-	for _, spelling := range []string{"symlink", "case-only"} {
-		t.Run(spelling, func(t *testing.T) {
-			var root, configuredRoot, reference string
-			if spelling == "symlink" {
-				root = t.TempDir()
-				configuredRoot = filepath.Join(t.TempDir(), "sessions")
-				if err := os.Symlink(root, configuredRoot); err != nil {
-					t.Skipf("symlink not supported: %v", err)
+	t.Run("case spelling of the structural parent", func(t *testing.T) {
+		for _, agent := range []AgentType{AgentOMP, AgentPi, AgentOMO} {
+			t.Run(string(agent), func(t *testing.T) {
+				for _, tc := range []struct {
+					name          string
+					parentFile    string
+					caseSensitive bool
+					want          string
+				}{
+					{"verified case-insensitive alias", "parent.jsonl", false, "project/parent.jsonl"},
+					{"missing reference on a case-sensitive filesystem", "parent.jsonl", true, "project/parent.jsonl"},
+					{"explicit parent only on a case-sensitive filesystem", "Parent.jsonl", true, "project/Parent.jsonl"},
+				} {
+					t.Run(tc.name, func(t *testing.T) {
+						root := t.TempDir()
+						parent := filepath.Join(root, "project", tc.parentFile)
+						structural := filepath.Join(root, "project", "parent.jsonl")
+						reference := filepath.Join(root, "project", "Parent.jsonl")
+						childRel := "project/parent/worker.jsonl"
+						if agent != AgentOMP {
+							childRel = "project/parent/task/run-0/session.jsonl"
+						}
+						child := filepath.Join(root, filepath.FromSlash(childRel))
+						writePiRawFixture(t, parent, `{"type":"session","id":"parent-header"}`+"\n")
+						writePiRawFixture(t, child, `{"type":"session","id":"child","parentSession":`+strconv.Quote(reference)+"}\n")
+						structuralInfo, structuralErr := os.Stat(structural)
+						referenceInfo, referenceErr := os.Stat(reference)
+						caseInsensitive := structuralErr == nil && referenceErr == nil && os.SameFile(structuralInfo, referenceInfo)
+						if caseInsensitive == tc.caseSensitive {
+							t.Skipf("requires a case-sensitive=%v filesystem", tc.caseSensitive)
+						}
+						plan, paths := planPiRawCapture(t, agent, []string{root}, child)
+						assert.Empty(t, plan.RootAliases)
+						assert.ElementsMatch(t, []string{tc.want, childRel}, paths)
+					})
 				}
-				reference = filepath.Join(root, "project", "Parent.jsonl")
-			} else {
-				var alternate string
-				root, alternate = caseOnlyRootFixture(t)
-				configuredRoot = root
-				reference = filepath.Join(alternate, "project", "parent.jsonl")
-			}
-			parent := filepath.Join(root, "project", "parent.jsonl")
-			child := filepath.Join(root, "project", "parent", "worker.jsonl")
-			writePiRawFixture(t, parent, `{"type":"session","id":"parent-header"}`+"\n")
-			writePiRawFixture(t, child, `{"type":"session","id":"child","parentSession":`+strconv.Quote(reference)+"}\n")
-			if spelling == "symlink" {
-				parentInfo, err := os.Stat(parent)
+			})
+		}
+	})
+
+	t.Run("case-colliding hard links keep the explicit spelling", func(t *testing.T) {
+		root := t.TempDir()
+		parent := filepath.Join(root, "project", "Parent.jsonl")
+		structuralParent := filepath.Join(root, "project", "parent.jsonl")
+		writePiRawFixture(t, parent, `{"type":"session","id":"parent-header"}`+"\n")
+		if err := os.Link(parent, structuralParent); err != nil {
+			t.Skip("requires case-sensitive paths and hard-link support")
+		}
+		child := filepath.Join(root, "project", "parent", "task", "run-0", "session.jsonl")
+		writePiRawFixture(t, child, `{"type":"session","id":"child","parentSession":`+strconv.Quote(parent)+"}\n")
+		_, paths := planPiRawCapture(t, AgentPi, []string{root}, child)
+		// The server rejects two entries that differ only by letter case, so a
+		// distinct physical entry colliding under the platform key is omitted
+		// instead of making the whole plan impossible to upload. The explicit
+		// reference is read first and keeps its spelling.
+		assert.ElementsMatch(t, []string{"project/Parent.jsonl", "project/parent/task/run-0/session.jsonl"}, paths)
+	})
+
+	t.Run("redundant root aliases", func(t *testing.T) {
+		for _, spelling := range []string{"symlink", "case-only"} {
+			t.Run(spelling, func(t *testing.T) {
+				var root, configuredRoot, reference string
+				if spelling == "symlink" {
+					root = t.TempDir()
+					configuredRoot = filepath.Join(t.TempDir(), "sessions")
+					if err := os.Symlink(root, configuredRoot); err != nil {
+						t.Skipf("symlink not supported: %v", err)
+					}
+					reference = filepath.Join(root, "project", "Parent.jsonl")
+				} else {
+					var alternate string
+					root, alternate = caseOnlyRootFixture(t)
+					configuredRoot = root
+					reference = filepath.Join(alternate, "project", "parent.jsonl")
+				}
+				parent := filepath.Join(root, "project", "parent.jsonl")
+				child := filepath.Join(root, "project", "parent", "worker.jsonl")
+				writePiRawFixture(t, parent, `{"type":"session","id":"parent-header"}`+"\n")
+				writePiRawFixture(t, child, `{"type":"session","id":"child","parentSession":`+strconv.Quote(reference)+"}\n")
+				if spelling == "symlink" {
+					parentInfo, err := os.Stat(parent)
+					require.NoError(t, err)
+					aliasInfo, err := os.Stat(reference)
+					if err != nil || !os.SameFile(parentInfo, aliasInfo) {
+						t.Skip("requires a case-insensitive filesystem")
+					}
+				}
+				plan, paths := planPiRawCapture(t, AgentOMP, []string{configuredRoot}, filepath.Join(configuredRoot, "project", "parent", "worker.jsonl"))
+				assert.ElementsMatch(t, []string{"project/parent.jsonl", "project/parent/worker.jsonl"}, paths)
+				assert.Empty(t, plan.RootAliases)
+			})
+		}
+	})
+
+	// A dependency that cannot be represented beside the primary without
+	// ambiguity is omitted while the primary still uploads. A file that doubles
+	// as a parent directory of another entry under platform comparison is such a
+	// dependency; the server rejects the whole manifest for it.
+	t.Run("dependency colliding with the primary's directory is omitted", func(t *testing.T) {
+		probe := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(probe, "a"), nil, 0o600))
+		if _, err := os.Stat(filepath.Join(probe, "A")); err == nil {
+			t.Skip("requires a case-sensitive filesystem")
+		}
+		for _, tc := range []struct {
+			name, primary, parent string
+		}{
+			{"parent file names the primary directory by case", "project/sub/worker.jsonl", "project/Sub"},
+			{"primary file is a case-different parent directory", "project/x.jsonl", "project/X.jsonl/y"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				root, err := filepath.EvalSymlinks(t.TempDir())
 				require.NoError(t, err)
-				aliasInfo, err := os.Stat(reference)
-				if err != nil || !os.SameFile(parentInfo, aliasInfo) {
-					t.Skip("requires a case-insensitive filesystem")
-				}
-			}
-			provider, ok := NewProvider(AgentOMP, ProviderConfig{Roots: []string{configuredRoot}})
-			require.True(t, ok)
-			sources, err := RawCaptureSourcesForChangedPath(t.Context(), provider, ChangedPathRequest{Path: filepath.Join(configuredRoot, "project", "parent", "worker.jsonl")})
-			require.NoError(t, err)
-			require.Len(t, sources, 1)
-			plan, supported, err := ResolveRawCapturePlan(t.Context(), provider, sources[0])
-			require.NoError(t, err)
-			require.True(t, supported)
-			var paths []string
-			for _, entry := range plan.Entries {
-				paths = append(paths, entry.Path)
-			}
-			assert.ElementsMatch(t, []string{"project/parent.jsonl", "project/parent/worker.jsonl"}, paths)
-			assert.Empty(t, plan.RootAliases)
-		})
-	}
-}
-
-// An OMP reference whose spelling differs from the structural parent only by
-// letter case ships the structural entry whether the filesystem verifies one
-// directory entry or the reference names nothing, so replay never has to guess
-// between them. A parent present only under the reference's spelling stays as is.
-func TestOMPRawCaptureCaseSpellingOfStructuralParent(t *testing.T) {
-	for _, agent := range []AgentType{AgentOMP, AgentPi, AgentOMO} {
-		t.Run(string(agent), func(t *testing.T) {
-			for _, tc := range []struct {
-				name          string
-				parentFile    string
-				caseSensitive bool
-				want          string
-			}{
-				{"verified case-insensitive alias", "parent.jsonl", false, "project/parent.jsonl"},
-				{"missing reference on a case-sensitive filesystem", "parent.jsonl", true, "project/parent.jsonl"},
-				{"explicit parent only on a case-sensitive filesystem", "Parent.jsonl", true, "project/Parent.jsonl"},
-			} {
-				t.Run(tc.name, func(t *testing.T) {
-					root := t.TempDir()
-					parent := filepath.Join(root, "project", tc.parentFile)
-					structural := filepath.Join(root, "project", "parent.jsonl")
-					reference := filepath.Join(root, "project", "Parent.jsonl")
-					childRel := "project/parent/worker.jsonl"
-					if agent != AgentOMP {
-						childRel = "project/parent/task/run-0/session.jsonl"
-					}
-					child := filepath.Join(root, filepath.FromSlash(childRel))
-					writePiRawFixture(t, parent, `{"type":"session","id":"parent-header"}`+"\n")
-					writePiRawFixture(t, child, `{"type":"session","id":"child","parentSession":`+strconv.Quote(reference)+"}\n")
-					structuralInfo, structuralErr := os.Stat(structural)
-					referenceInfo, referenceErr := os.Stat(reference)
-					caseInsensitive := structuralErr == nil && referenceErr == nil && os.SameFile(structuralInfo, referenceInfo)
-					if caseInsensitive == tc.caseSensitive {
-						t.Skipf("requires a case-sensitive=%v filesystem", tc.caseSensitive)
-					}
-					provider, ok := NewProvider(agent, ProviderConfig{Roots: []string{root}})
-					require.True(t, ok)
-					sources, err := RawCaptureSourcesForChangedPath(t.Context(), provider, ChangedPathRequest{Path: child})
-					require.NoError(t, err)
-					require.Len(t, sources, 1)
-					plan, supported, err := ResolveRawCapturePlan(t.Context(), provider, sources[0])
-					require.NoError(t, err)
-					require.True(t, supported)
-					assert.Empty(t, plan.RootAliases)
-					var paths []string
-					for _, entry := range plan.Entries {
-						paths = append(paths, entry.Path)
-					}
-					assert.ElementsMatch(t, []string{tc.want, childRel}, paths)
-				})
-			}
-		})
-	}
+				parent := filepath.Join(root, filepath.FromSlash(tc.parent))
+				primary := filepath.Join(root, filepath.FromSlash(tc.primary))
+				writePiRawFixture(t, parent, `{"type":"session","id":"parent"}`+"\n")
+				writePiRawFixture(t, primary, `{"type":"session","id":"child","parentSession":`+strconv.Quote(parent)+"}\n")
+				plan, paths := planPiRawCapture(t, AgentOMP, []string{root}, primary)
+				assert.Equal(t, []string{tc.primary}, paths)
+				assert.Empty(t, plan.RootAliases)
+			})
+		}
+	})
 }
 
 func TestPiRawCaptureOmitsUnmappableParentSymlink(t *testing.T) {
@@ -563,10 +576,7 @@ func TestPiRawCapturePlanKeepsMalformedFilesWithoutFollowingParentHints(t *testi
 	for _, agent := range []AgentType{AgentPi, AgentOMP, AgentOMO, AgentStepCode, AgentPrimeAgent} {
 		t.Run(string(agent), func(t *testing.T) {
 			root := t.TempDir()
-			dir := root
-			if agent != AgentPrimeAgent {
-				dir = filepath.Join(root, "project")
-			}
+			dir, _ := piFamilyLayout(agent, root)
 			writePiRawFixture(t, filepath.Join(dir, "parent.jsonl"), `{"type":"session","id":"parent"}`+"\n")
 			provider, _ := NewProvider(agent, ProviderConfig{Roots: []string{root}})
 			for _, tc := range []struct{ name, contents string }{
@@ -603,10 +613,7 @@ func TestPiRawCaptureBranchPrecedenceSkipsReadableParent(t *testing.T) {
 	for _, agent := range []AgentType{AgentPi, AgentOMP, AgentOMO, AgentStepCode, AgentPrimeAgent} {
 		t.Run(string(agent), func(t *testing.T) {
 			root := t.TempDir()
-			dir := root
-			if agent != AgentPrimeAgent {
-				dir = filepath.Join(root, "project")
-			}
+			dir, _ := piFamilyLayout(agent, root)
 			writePiRawFixture(t, filepath.Join(dir, "parent.jsonl"), `{"type":"session","id":"parent"}`+"\n")
 			child := filepath.Join(dir, "child.jsonl")
 			writePiRawFixture(t, child, `{"type":"session","id":"child","branchedFrom":"branch.jsonl","parentSession":"parent.jsonl"}`+"\n")
@@ -645,10 +652,8 @@ func TestPiRawCaptureCaseOnlyRootSpelling(t *testing.T) {
 	for _, agent := range []AgentType{AgentPi, AgentOMP, AgentOMO, AgentStepCode, AgentPrimeAgent} {
 		t.Run(string(agent), func(t *testing.T) {
 			root, alternate := caseOnlyRootFixture(t)
-			dir, childPath := root, "child.jsonl"
-			if agent != AgentPrimeAgent {
-				dir, childPath = filepath.Join(root, "project"), "project/child.jsonl"
-			}
+			dir, prefix := piFamilyLayout(agent, root)
+			childPath := prefix + "child.jsonl"
 			writePiRawFixture(t, filepath.Join(root, "other", "parent.jsonl"), `{"type":"session","id":"parent-header"}`+"\n")
 			child := filepath.Join(dir, "child.jsonl")
 			reference := filepath.Join(alternate, "other", "parent.jsonl")
@@ -680,26 +685,27 @@ func TestPiRawCaptureCaseOnlyRootSpelling(t *testing.T) {
 }
 
 // A directory whose name differs only by case is not the root unless the
-// filesystem says it is the same directory.
+// filesystem says it is the same directory. Windows folds case when it compares
+// path elements, even in a directory marked case-sensitive, so there the
+// distinct root must be rejected by its identity.
 func TestPiRawCaptureCaseDistinctRootIsOutside(t *testing.T) {
-	assertCaseDistinctRootIsOutside(t, t.TempDir(), false)
-}
-
-// Windows folds case when it compares path elements, even in a directory marked
-// case-sensitive, so the distinct root must be rejected by its identity.
-func TestPiRawCaptureCaseDistinctRootIsOutsideOnCaseSensitiveWindowsDirectory(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("requires a case-sensitive Windows directory")
-	}
-	for _, counterpart := range []bool{false, true} {
-		t.Run(map[bool]string{false: "no in-root counterpart", true: "in-root counterpart"}[counterpart], func(t *testing.T) {
-			base := t.TempDir()
-			if out, err := exec.CommandContext(t.Context(), "fsutil.exe", "file", "setCaseSensitiveInfo", base, "enable").CombinedOutput(); err != nil {
-				t.Skipf("cannot mark the directory case-sensitive: %v: %s", err, out)
-			}
-			assertCaseDistinctRootIsOutside(t, base, counterpart)
-		})
-	}
+	t.Run("case-sensitive volume", func(t *testing.T) {
+		assertCaseDistinctRootIsOutside(t, t.TempDir(), false)
+	})
+	t.Run("case-sensitive Windows directory", func(t *testing.T) {
+		if runtime.GOOS != "windows" {
+			t.Skip("requires a case-sensitive Windows directory")
+		}
+		for _, counterpart := range []bool{false, true} {
+			t.Run(map[bool]string{false: "no in-root counterpart", true: "in-root counterpart"}[counterpart], func(t *testing.T) {
+				base := t.TempDir()
+				if out, err := exec.CommandContext(t.Context(), "fsutil.exe", "file", "setCaseSensitiveInfo", base, "enable").CombinedOutput(); err != nil {
+					t.Skipf("cannot mark the directory case-sensitive: %v: %s", err, out)
+				}
+				assertCaseDistinctRootIsOutside(t, base, counterpart)
+			})
+		}
+	})
 }
 
 func assertCaseDistinctRootIsOutside(t *testing.T, base string, counterpart bool) {
@@ -789,9 +795,4 @@ func TestPiRawCaptureCarriesParentProbedAfterOversizedSibling(t *testing.T) {
 		paths = append(paths, entry.Path)
 	}
 	assert.ElementsMatch(t, []string{"project/child.jsonl", "project/parent.jsonl", "other/parent.jsonl"}, paths)
-
-	outcome, err := provider.Parse(t.Context(), ParseRequest{Source: sources[0], Fingerprint: SourceFingerprint{Key: child}})
-	require.NoError(t, err)
-	require.Len(t, outcome.Results, 1)
-	assert.Equal(t, "pi:stored-header", outcome.Results[0].Result.Session.ParentSessionID)
 }
