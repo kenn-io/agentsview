@@ -699,6 +699,37 @@ func TestPiParentExactSiblingBeatsCaseFoldedPersistedPath(t *testing.T) {
 	}
 }
 
+// A hosted OMP reference that resolves onto its structural parent reads that
+// header once. The stored spelling still names a header-less parent, and a
+// parent matching the child's own ID is not a parent.
+func TestPiHostedOMPStructuralParentHeaderReadOnce(t *testing.T) {
+	base := t.TempDir()
+	child := filepath.Join(base, "Parent", "c.jsonl")
+	structural := filepath.Join(base, "Parent.jsonl")
+	header := `{"type":"session","id":"child","parentSession":` +
+		strconv.Quote(filepath.Join(base, "parent.jsonl")) + `}`
+	for _, tc := range []struct{ name, parent, want string }{
+		{"header ID", `{"type":"session","id":"actual"}`, "omp:actual"},
+		{"header-less keeps stored spelling", `{"type":"session"}`, "omp:parent"},
+		{"header ID is the child's own", `{"type":"session","id":"child"}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var reads int
+			read := piHeaderLookup(func(path string) (string, bool) {
+				if path != structural {
+					return "", false
+				}
+				reads++
+				return tc.parent, true
+			})
+			got, _, _ := resolvePiLineage(child, header, AgentOMP, "omp:", read,
+				func(string) (string, bool) { return structural, true })
+			assert.Equal(t, tc.want, got)
+			assert.Equal(t, 1, reads)
+		})
+	}
+}
+
 // TestPiProviderNativeParentSessionUsesHeaderIdentity verifies that native
 // Pi parentSession paths resolve to the parent's persisted header ID when the
 // filename stem and header ID differ.

@@ -2,6 +2,7 @@ package parser
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -906,9 +907,10 @@ func (read piHeaderLookup) ompParentID(childPath, parentReference, originalRefer
 // unresolved reference never stands in for the structural parent, because a
 // case-sensitive client may simply lack that file. The structural spelling
 // never outranks an exact readable parent or sibling, and a header-less parent
-// keeps its original filename identity.
+// keeps its original filename identity. structuralHeaderID is the structural
+// parent's own header ID, read once by the caller before any filename fallback.
 func (read piHeaderLookup) hostedOMPParentID(
-	childPath, parentSession, originalParentSession, childID, structuralParentID string,
+	childPath, parentSession, originalParentSession, childID, structuralParentID, structuralHeaderID string,
 	hosted, resolvedAlias bool,
 ) string {
 	parentID := read.ompParentID(childPath, parentSession, originalParentSession, childID, structuralParentID)
@@ -918,24 +920,14 @@ func (read piHeaderLookup) hostedOMPParentID(
 		!strings.EqualFold(piPersistedPathBase(originalParentSession), filepath.Base(structuralPath)) {
 		return parentID
 	}
-	if id := read.ompStructuralParentID(childPath, childID, piPersistedPathSessionID(originalParentSession)); id != "" {
-		return id
-	}
-	return parentID
-}
-
-// ompStructuralParentID returns the structural parent's header ID, or its
-// original filename identity when the header has none. A session is never its
-// own parent, so a result matching the child's ID yields "".
-func (read piHeaderLookup) ompStructuralParentID(childPath, childID, filenameID string) string {
 	if childID == "" {
 		childID = strings.TrimSuffix(filepath.Base(childPath), ".jsonl")
 	}
-	id := read.transcriptIDWithFallback(filepath.Dir(childPath)+".jsonl", true, filenameID)
-	if id == childID {
-		return ""
+	// A session is never its own parent.
+	if id := cmp.Or(structuralHeaderID, piPersistedPathSessionID(originalParentSession), structuralParentID); id != childID {
+		return id
 	}
-	return id
+	return parentID
 }
 
 // subagentParentID returns the parent Pi session's stored raw ID for a
@@ -1051,9 +1043,13 @@ func resolvePiLineage(path, headerLine string, agent AgentType, idPrefix string,
 	sessionID := gjson.Get(headerLine, "id").Str
 	// OMP's directory layout identifies subagents independently of whether
 	// their headers also carry lineage.
-	var ompParentID string
+	var ompParentID, ompHeaderID string
 	if agent == AgentOMP {
-		ompParentID = read.transcriptID(filepath.Dir(path)+".jsonl", true)
+		structuralPath := filepath.Dir(path) + ".jsonl"
+		if header, ok := read(structuralPath); ok && gjson.Valid(header) {
+			ompHeaderID = gjson.Get(header, "id").Str
+			ompParentID = cmp.Or(ompHeaderID, strings.TrimSuffix(filepath.Base(structuralPath), ".jsonl"))
+		}
 	}
 	isOMPSubagent := ompParentID != ""
 
@@ -1077,7 +1073,7 @@ func resolvePiLineage(path, headerLine string, agent AgentType, idPrefix string,
 		}
 		if agent == AgentOMP {
 			if parentID := read.hostedOMPParentID(
-				path, parentSession, originalParentSession, sessionID, ompParentID, resolve != nil, resolvedAlias,
+				path, parentSession, originalParentSession, sessionID, ompParentID, ompHeaderID, resolve != nil, resolvedAlias,
 			); parentID != "" {
 				parentSessionID = idPrefix + parentID
 			}
@@ -1119,19 +1115,12 @@ func (read piHeaderLookup) id(path string) (string, bool) {
 }
 
 func (read piHeaderLookup) transcriptID(path string, strict bool) string {
-	return read.transcriptIDWithFallback(path, strict, "")
-}
-
-func (read piHeaderLookup) transcriptIDWithFallback(path string, strict bool, filenameFallback string) string {
 	header, ok := read(path)
 	if !ok || strict && !gjson.Valid(header) {
 		return ""
 	}
 	if id := gjson.Get(header, "id").Str; id != "" {
 		return id
-	}
-	if filenameFallback != "" {
-		return filenameFallback
 	}
 	return strings.TrimSuffix(filepath.Base(path), ".jsonl")
 }
