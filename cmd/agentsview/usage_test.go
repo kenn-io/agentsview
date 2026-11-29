@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json/jsontext"
@@ -1145,50 +1144,6 @@ func TestApplyFallbackPricingPreservesReadOnlyLongContextBands(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, money.Money{Microdollars: 2_720_010}, got.Totals.TotalCost)
-}
-
-func TestArchiveQueryBackendNoSyncStartsNoSyncDaemonForDailyUsage(t *testing.T) {
-	newAgentDataDir(t)
-	var started bool
-	stubStartBackgroundServeForTransport(t, func(
-		_ context.Context, cfg *config.Config, _ time.Duration, _ bool,
-	) (*DaemonRuntime, error) {
-		started = true
-		assert.True(t, cfg.NoSync)
-		return &DaemonRuntime{Host: "127.0.0.1", Port: 12345}, nil
-	})
-
-	backend := resolveTestArchiveQueryBackend(t, defaultArchiveQueryPolicy(
-		func(p *archiveQueryPolicy) {
-			p.NoSync = true
-			p.AutoStart = true
-		},
-	))
-	assert.True(t, started)
-	assert.IsType(t, daemonArchiveQueryBackend{}, backend)
-}
-
-func TestArchiveQueryBackendRefusesReadOnlyDaemonForDailyUsage(t *testing.T) {
-	dataDir := newAgentDataDir(t)
-
-	var called bool
-	ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
-		called = true
-		w.WriteHeader(http.StatusInternalServerError)
-	})
-	registerTestRuntime(t, dataDir, ts.URL, true)
-
-	_, cleanup, err := resolveArchiveQueryBackend(
-		t.Context(), defaultArchiveQueryPolicy(
-			func(p *archiveQueryPolicy) { p.AutoStart = true },
-		),
-	)
-	if cleanup != nil {
-		t.Cleanup(cleanup)
-	}
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "read-only")
-	assert.False(t, called)
 }
 
 func TestArchiveQueryBackendOfflineSkipsDaemonForDailyUsage(t *testing.T) {

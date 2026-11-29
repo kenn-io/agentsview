@@ -2494,23 +2494,13 @@ describe("SessionsStore", () => {
       expect(sessions.hasActiveFilters).toBe(false);
     });
 
-    it("should be true when machine filter is set", () => {
-      sessions.filters.machine = "host-a";
-      expect(sessions.hasActiveFilters).toBe(true);
-    });
-
-    it("should be true when agent filter is set", () => {
-      sessions.filters.agent = "claude";
-      expect(sessions.hasActiveFilters).toBe(true);
-    });
-
-    it("should be true when recentlyActive filter is set", () => {
-      sessions.filters.recentlyActive = true;
-      expect(sessions.hasActiveFilters).toBe(true);
-    });
-
-    it("should be true when minUserMessages filter is set", () => {
-      sessions.filters.minUserMessages = 3;
+    it.each([
+      ["machine", () => (sessions.filters.machine = "host-a")],
+      ["agent", () => (sessions.filters.agent = "claude")],
+      ["recentlyActive", () => (sessions.filters.recentlyActive = true)],
+      ["minUserMessages", () => (sessions.filters.minUserMessages = 3)],
+    ])("should be true when %s filter is set", (_name, apply) => {
+      apply();
       expect(sessions.hasActiveFilters).toBe(true);
     });
 
@@ -2894,17 +2884,10 @@ describe("SessionsStore", () => {
       expect(sessions.activeSessionId).toBeNull();
     });
 
-    it("should be a no-op when no session is selected (delta > 0)", () => {
+    it.each([1, -1])("should be a no-op when no session is selected (delta=%i)", (delta) => {
       seedSessions(sessions);
       sessions.activeSessionId = null;
-      sessions.navigateSession(1);
-      expect(sessions.activeSessionId).toBeNull();
-    });
-
-    it("should be a no-op when no session is selected (delta < 0)", () => {
-      seedSessions(sessions);
-      sessions.activeSessionId = null;
-      sessions.navigateSession(-1);
+      sessions.navigateSession(delta);
       expect(sessions.activeSessionId).toBeNull();
     });
 
