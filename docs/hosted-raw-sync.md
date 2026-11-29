@@ -520,8 +520,10 @@ case may likewise have no hosted parent link. Hosted parsing uses the captured
 files and derives project and skill names without reading the client working
 directory. A parent whose
 session header follows a record over 64 MiB resolves as local parsing does,
-while the capture still holds its bytes. Periodic audits refresh parent
-dependencies.
+while the capture still holds its bytes. Captured parent bytes count against
+the capture budget, so a child plus its parent can exceed the default 1 GiB
+outbox. The existing outbox-capacity error then applies, and the capture stays
+degraded. Periodic audits refresh parent dependencies.
 
 Captures without root aliases use manifest v1, including queued captures from
 older clients. A Pi-family capture whose parent needs an alternate root
