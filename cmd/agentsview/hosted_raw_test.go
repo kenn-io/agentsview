@@ -163,15 +163,23 @@ func TestHostedRefusesPendingCompaction(t *testing.T) {
 		run         func(*testing.T, config.Config) error
 	}{
 		{"open", false, func(t *testing.T, cfg config.Config) error {
+			t.Helper()
 			_, err := openReadOnlyDB(t.Context(), cfg)
 			return err
 		}},
 		{"startup", false, func(t *testing.T, cfg config.Config) error {
+			t.Helper()
 			_, err := archiveModeAfterRecovery(t.Context(), cfg)
 			return err
 		}},
-		{"watch", true, func(t *testing.T, cfg config.Config) error { return runRawSyncWithoutHostWork(t, cfg, "watch") }},
-		{"backfill", true, func(t *testing.T, cfg config.Config) error { return runRawSyncWithoutHostWork(t, cfg, "backfill") }},
+		{"watch", true, func(t *testing.T, cfg config.Config) error {
+			t.Helper()
+			return runRawSyncWithoutHostWork(t, cfg, "watch")
+		}},
+		{"backfill", true, func(t *testing.T, cfg config.Config) error {
+			t.Helper()
+			return runRawSyncWithoutHostWork(t, cfg, "backfill")
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := testConfigWithClaudeFixture(t)
