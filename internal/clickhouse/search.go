@@ -666,13 +666,13 @@ func (s *Store) collectContentRegexMatches(
 	return out, nil
 }
 
-// boundRegexRequiredText limits the size of inlined ClickHouse predicates.
+// boundRegexRequiredText limits inlined ClickHouse query text, which repeats
+// each escaped literal across result branches.
 func boundRegexRequiredText(literals []db.RegexText) []db.RegexText {
-	bounded := slices.Clone(literals)
-	for i := range bounded {
-		bounded[i].Text = stringutil.SafeTruncate(bounded[i].Text, 512)
+	for i := range literals {
+		literals[i].Text = stringutil.SafeTruncate(literals[i].Text, 512)
 	}
-	return bounded
+	return literals
 }
 
 func (s *Store) collectContentSource(

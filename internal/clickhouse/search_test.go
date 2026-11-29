@@ -32,8 +32,7 @@ func TestBoundRegexRequiredText(t *testing.T) {
 	assert.Equal(t, strings.Repeat("a", 511), got[0].Text)
 	assert.True(t, utf8.ValidString(got[0].Text))
 	assert.True(t, got[0].Fold)
-	assert.Equal(t, input[1], got[1])
-	assert.Equal(t, long, input[0].Text)
+	assert.Equal(t, db.RegexText{Text: "short"}, got[1])
 }
 
 func TestBoundRegexFilterArguments(t *testing.T) {

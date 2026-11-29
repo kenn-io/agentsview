@@ -586,6 +586,7 @@ func pgPrefilterClause(col string, lit []db.RegexText, pb *paramBuilder) string 
 	return strings.Join(clauses, " AND ")
 }
 
+// Folded letters expand to character classes in PostgreSQL regex predicates.
 const pgFoldedMaxBytes = 64
 
 // pgFoldedPattern matches ASCII case without relying on the database locale.

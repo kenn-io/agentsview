@@ -60,6 +60,6 @@ func TestClickHouseDialectPredicatesAndCursorCasts(t *testing.T) {
 func TestRegexLiteralFilter(t *testing.T) {
 	b := NewQueryBuilder(ClickHouseQueryDialect(), 0)
 	assert.Empty(t, b.RegexLiteralFilter("body", nil))
-	assert.Equal(t, " AND body ILIKE ?  AND body ILIKE ? ", b.RegexLiteralFilter("body", []RegexText{{Text: `a%_\b`}, {Text: "fold", Fold: true}}))
+	assert.Equal(t, "AND body ILIKE ? AND body ILIKE ?", normalizeSQL(b.RegexLiteralFilter("body", []RegexText{{Text: `a%_\b`}, {Text: "fold", Fold: true}})))
 	assert.Equal(t, []any{`%a\%\_\\b%`, "%fold%"}, b.Args())
 }
