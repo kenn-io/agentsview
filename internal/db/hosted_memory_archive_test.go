@@ -215,9 +215,7 @@ func TestMemoryUsageCacheConcurrentReports(t *testing.T) {
 	var wg sync.WaitGroup
 	start := make(chan struct{})
 	for i, project := range projects {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			<-start
 			// Alternate windows so overlapping reports build distinct rollups.
 			from, to := "2026-08-01", "2026-08-31"
@@ -240,7 +238,7 @@ func TestMemoryUsageCacheConcurrentReports(t *testing.T) {
 				return
 			}
 			got[i] = string(encoded)
-		}()
+		})
 	}
 	close(start)
 	wg.Wait()

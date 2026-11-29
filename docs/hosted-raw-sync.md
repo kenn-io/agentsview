@@ -1044,13 +1044,15 @@ hosted = true
 rejects any other key under `[raw_sync]`, so a typo such as `hostd` cannot
 leave local derivation on unnoticed. A value that is not a boolean in
 `AGENTSVIEW_RAW_SYNC_HOSTED` is also rejected, and `source raw backfill` names
-the variable so you can fix it. Restart the services you intend to keep.
+the variable so you can fix it. Stop or restart any existing local daemon or
+other local process you intend to keep so it picks up the setting.
 `source raw watch` and `source raw backfill` continue capturing and uploading
 sources. The local archive is served read-only. Local semantic search is
-unavailable because query encoding stops. Choose your configured server for
-current results, for example with `--server URL` on CLI commands. Hosted local
-reads skip pricing refresh and use stored, custom, or fallback pricing as
-applicable.
+unavailable because query encoding stops. Before enabling hosted mode, add
+`--server URL` to CLI commands such as `report usage statusline` and
+`token-use`, including any hooks or status bars that run them, so they choose
+your configured server for current results. Hosted local reads skip pricing
+refresh and use stored, custom, or fallback pricing as applicable.
 
 Raw capture does not cover every provider or S3 root. Check `agentsview source
 raw status` for enabled providers with coverage gaps.

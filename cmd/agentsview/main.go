@@ -1987,8 +1987,11 @@ func openReadOnlyDB(ctx context.Context, cfg config.Config) (*db.DB, error) {
 		}
 	}
 	database, err := db.OpenReadOnly(ctx, cfg.DBPath)
+	// OpenEmptyReadOnly already keeps its usage cache in memory.
+	emptyArchive := false
 	if cfg.HostedRawMode() && errors.Is(err, os.ErrNotExist) {
 		database, err = db.OpenEmptyReadOnly(ctx)
+		emptyArchive = true
 	}
 	if err != nil {
 		if cfg.HostedRawMode() && db.IsSchemaUpgradeRequired(err) {
@@ -2005,7 +2008,9 @@ func openReadOnlyDB(ctx context.Context, cfg config.Config) (*db.DB, error) {
 	applyCustomPricing(database, cfg)
 	if cfg.HostedRawMode() {
 		applyEmptyCatalogPricing(database, cfg.CustomModelPricing)
-		database.UseMemoryUsageCache()
+		if !emptyArchive {
+			database.UseMemoryUsageCache()
+		}
 	}
 	if err := applyCursorSecret(database, cfg); err != nil {
 		database.Close()
