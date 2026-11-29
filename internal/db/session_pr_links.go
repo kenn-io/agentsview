@@ -501,8 +501,8 @@ func callPRLinks(ctx context.Context, category, input string) ([]PRLink, error) 
 		return nil, ctx.Err()
 	}
 	if !strings.Contains(input, `\u`) &&
-		!(strings.Contains(input, `\`) && (commitToolCallRE.MatchString(input) ||
-			strings.Contains(input, `\\\n`) || strings.Contains(input, `\\\r\n`))) &&
+		(!strings.Contains(input, `\`) || (!commitToolCallRE.MatchString(input) &&
+			!strings.Contains(input, `\\\n`) && !strings.Contains(input, `\\\r\n`))) &&
 		!parser.MayContainPRCommand(input) {
 		return nil, ctx.Err()
 	}
