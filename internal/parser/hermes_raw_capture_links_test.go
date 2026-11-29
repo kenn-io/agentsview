@@ -74,6 +74,13 @@ func TestHermesRawCapturePlanFollowsLinksOnlyWithinHome(t *testing.T) {
 	assert.Equal(t, map[string][]string{
 		filepath.Join(home, "state.db"): {"sessions/kept.jsonl", "sessions/linked-inside.jsonl", "state.db"},
 	}, plans, "only links resolving inside the home are captured")
+
+	// A home whose only transcript links outside it has nothing to capture
+	// and still completes discovery.
+	linkOnly := filepath.Join(base, "link-only")
+	require.NoError(t, os.MkdirAll(filepath.Join(linkOnly, "sessions"), 0o700))
+	requireHermesSymlink(t, outside, filepath.Join(linkOnly, "sessions", "one.jsonl"))
+	assert.Empty(t, hermesRawResolvedPlanPaths(t, linkOnly))
 }
 
 func TestHermesRawCapturePlanKeepsProfilesIsolatedFromLinks(t *testing.T) {
@@ -115,26 +122,49 @@ func TestHermesRawCapturePlanLinkedSessionsDirectory(t *testing.T) {
 			assert.Equal(t, key, sources[0].Key)
 		}
 	})
-	t.Run("outside the home", func(t *testing.T) {
-		base := canonicalRawCaptureTestPath(t, t.TempDir())
-		home := filepath.Join(base, "home")
-		require.NoError(t, os.MkdirAll(home, 0o700))
-		createHermesStateDB(t, home)
-		external := filepath.Join(base, "external-sessions")
-		require.NoError(t, os.MkdirAll(external, 0o700))
-		require.NoError(t, os.WriteFile(filepath.Join(external, "one.jsonl"), []byte("{}\n"), 0o600))
-		requireHermesSymlink(t, external, filepath.Join(home, "sessions"))
+	// Raw sync gives a home whose sessions link points outside it as the home
+	// itself, so only the home's database is captured and nothing outside is
+	// adopted or routed, whatever the target is named.
+	for _, targetName := range []string{"sessions", "transcript-store"} {
+		t.Run("outside the home/"+targetName, func(t *testing.T) {
+			base := canonicalRawCaptureTestPath(t, t.TempDir())
+			home := filepath.Join(base, "home")
+			require.NoError(t, os.MkdirAll(home, 0o700))
+			createHermesStateDB(t, home)
+			other := filepath.Join(base, "other")
+			require.NoError(t, os.MkdirAll(other, 0o700))
+			createHermesStateDB(t, other)
+			target := filepath.Join(other, targetName)
+			require.NoError(t, os.MkdirAll(target, 0o700))
+			outside := filepath.Join(target, "one.jsonl")
+			require.NoError(t, os.WriteFile(outside, []byte("{}\n"), 0o600))
+			sessions := filepath.Join(home, "sessions")
+			requireHermesSymlink(t, target, sessions)
+			anchor := filepath.Join(home, "state.db")
 
-		p := hermesRawFixtureProvider(t, home)
-		d, err := DiscoverRawCaptureSources(t.Context(), p)
-		assert.False(t, d.Complete, "an external sessions target needs its own configured root")
-		var incomplete DiscoveryIncompleteError
-		require.ErrorAs(t, err, &incomplete)
-		require.Len(t, d.Sources, 1, "the home still captures")
-		plan, ok, err := ResolveRawCapturePlan(t.Context(), p, d.Sources[0])
-		require.NoError(t, err)
-		require.True(t, ok)
-		require.Len(t, plan.Entries, 1)
-		assert.Equal(t, "state.db", plan.Entries[0].Path)
-	})
+			p := hermesRawFixtureProvider(t, home)
+			d, err := DiscoverRawCaptureSources(t.Context(), p)
+			assert.False(t, d.Complete, "an external sessions target needs its own configured root")
+			var incomplete DiscoveryIncompleteError
+			require.ErrorAs(t, err, &incomplete)
+			assert.Contains(t, incomplete.Reason, "add "+target+" to hermes_sessions_dirs")
+			require.Len(t, d.Sources, 1, "the home still captures")
+			assert.Equal(t, anchor, d.Sources[0].Key)
+			plan, ok, err := ResolveRawCapturePlan(t.Context(), p, d.Sources[0])
+			require.NoError(t, err)
+			require.True(t, ok)
+			require.Len(t, plan.Entries, 1)
+			assert.Equal(t, "state.db", plan.Entries[0].Path)
+
+			changed, err := RawCaptureSourcesForChangedPath(t.Context(), p, ChangedPathRequest{Path: anchor, WatchRoot: home})
+			require.NoError(t, err)
+			require.Len(t, changed, 1)
+			assert.Equal(t, anchor, changed[0].Key)
+			for _, path := range []string{outside, filepath.Join(other, "state.db")} {
+				changed, err := RawCaptureSourcesForChangedPath(t.Context(), p, ChangedPathRequest{Path: path, WatchRoot: sessions})
+				require.NoError(t, err)
+				assert.Empty(t, changed, "%s is outside the home", path)
+			}
+		})
+	}
 }

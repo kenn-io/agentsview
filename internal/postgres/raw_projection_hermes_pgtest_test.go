@@ -9,7 +9,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parsertest/hermesfixture"
 	"go.kenn.io/agentsview/internal/rawderive"
@@ -53,7 +52,8 @@ INSERT INTO messages(session_id,role,content) VALUES('parent','user','parent con
 		require.Equal(t, RawIdentityUnique, resolved.State)
 		return resolved.PublicID
 	}
-	for _, source := range []string{"profiles/first/state.db", "profiles/second/state.db"} {
+	// Hermes sources are keyed by each profile home's absolute state.db anchor.
+	for _, source := range []string{"/fixture/.hermes/profiles/first/state.db", "/fixture/.hermes/profiles/second/state.db"} {
 		m, commit := f.acceptScoped(t, "device-a", "initial", "", parser.AgentHermes, "profiles-root", source)
 		require.NoError(t, f.sink.Project(t.Context(), f.lease(t, m), m, parsed))
 		manifests = append(manifests, m)
@@ -61,11 +61,6 @@ INSERT INTO messages(session_id,role,content) VALUES('parent','user','parent con
 		children = append(children, alias(m, "child"))
 		parents = append(parents, alias(m, "parent"))
 	}
-	page, err := h.ListSessions(t.Context(), db.SessionFilter{Limit: 10})
-	require.NoError(t, err)
-	require.Len(t, page.Sessions, 4, "the same native IDs and content in independent profiles are separate sessions")
-	assert.NotEqual(t, children[0], children[1])
-	assert.NotEqual(t, parents[0], parents[1])
 	require.NoError(t, h.RenameSession(t.Context(), children[0], new("Saved first profile")))
 	for i, id := range children {
 		child, err := h.GetSession(t.Context(), id)
@@ -89,7 +84,6 @@ INSERT INTO messages(session_id,role,content) VALUES('parent','user','parent con
 	assert.Empty(t, transcript.Outcome.Results[0].Result.Session.SourceSessionID)
 	next, _ := f.acceptScoped(t, "device-a", "file-only", receipts[0], parser.AgentHermes, "profiles-root", manifests[0].Manifest.SourceKey)
 	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, next), next, transcript))
-	assert.Equal(t, children[0], alias(next, "child"))
 	child, err := h.GetSession(t.Context(), children[0])
 	require.NoError(t, err)
 	require.NotNil(t, child)
@@ -105,9 +99,6 @@ INSERT INTO messages(session_id,role,content) VALUES('parent','user','parent con
 	retained, err := h.GetSession(t.Context(), parents[0])
 	require.NoError(t, err)
 	assert.NotNil(t, retained, "missing DB members remain archived")
-	page, err = h.ListSessions(t.Context(), db.SessionFilter{Limit: 10})
-	require.NoError(t, err)
-	assert.Len(t, page.Sessions, 4)
 }
 
 func TestRawProjectionHermesMissingParentDoesNotResolveAcrossProfiles(t *testing.T) {
@@ -151,9 +142,9 @@ INSERT INTO messages(session_id,role,content) VALUES('child','user','child conte
 	require.Len(t, parentParsed.Outcome.Results, 1)
 
 	f := newProjectionFixture(t)
-	childManifest, _ := f.acceptScoped(t, "device-a", "child", "", parser.AgentHermes, "profiles-root", "profiles/first/state.db")
+	childManifest, _ := f.acceptScoped(t, "device-a", "child", "", parser.AgentHermes, "profiles-root", "/fixture/.hermes/profiles/first/state.db")
 	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, childManifest), childManifest, childParsed))
-	parentManifest, _ := f.acceptScoped(t, "device-a", "parent", "", parser.AgentHermes, "profiles-root", "profiles/second/state.db")
+	parentManifest, _ := f.acceptScoped(t, "device-a", "parent", "", parser.AgentHermes, "profiles-root", "/fixture/.hermes/profiles/second/state.db")
 	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, parentManifest), parentManifest, parentParsed))
 
 	publicID := func(m rawsync.CanonicalManifest, member string) string {

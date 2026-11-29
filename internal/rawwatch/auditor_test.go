@@ -402,60 +402,39 @@ func TestAuditorFullReconciliationPreservesIncompleteRootCoverageFailure(t *test
 	assert.Equal(t, rawcheckpoint.CoverageDegraded, coverage.State)
 }
 
-func TestAuditorFullHermesAuditAcceptsMissingOptionalSessionsRoot(t *testing.T) {
-	home := t.TempDir()
-	state := hermesfixture.OpenState(t, home)
-	require.NoError(t, state.Close())
+// A database-only Hermes home has no sessions directory yet. Its optional
+// watch root must not keep either audit incomplete, and the database is still
+// captured. The full and bounded audits check optional roots separately.
+func TestAuditorHermesAuditAcceptsMissingOptionalSessionsRoot(t *testing.T) {
+	for name, audit := range map[string]func(*Auditor, context.Context, parser.Provider) (AuditResult, error){
+		"full":    (*Auditor).AuditProviderFull,
+		"bounded": (*Auditor).AuditProvider,
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			state := hermesfixture.OpenState(t, home)
+			require.NoError(t, state.Close())
 
-	provider, ok := parser.NewProvider(parser.AgentHermes, parser.ProviderConfig{
-		Roots: []string{home},
-	})
-	require.True(t, ok)
-	_, err := os.Stat(filepath.Join(home, "sessions"))
-	require.ErrorIs(t, err, os.ErrNotExist)
+			provider, ok := parser.NewProvider(parser.AgentHermes, parser.ProviderConfig{
+				Roots: []string{home},
+			})
+			require.True(t, ok)
+			_, err := os.Stat(filepath.Join(home, "sessions"))
+			require.ErrorIs(t, err, os.ErrNotExist)
 
-	base := t.TempDir()
-	store, err := rawcheckpoint.OpenWithOptions(t.Context(), filepath.Join(base, "checkpoint.db"), rawcheckpoint.Options{
-		SpoolDir: filepath.Join(base, "spool"), MaxOutboxBytes: 1 << 20,
-	})
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, store.Close()) })
+			base := t.TempDir()
+			store, err := rawcheckpoint.OpenWithOptions(t.Context(), filepath.Join(base, "checkpoint.db"), rawcheckpoint.Options{
+				SpoolDir: filepath.Join(base, "spool"), MaxOutboxBytes: 1 << 20,
+			})
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, store.Close()) })
 
-	result, err := NewAuditor(store, rawcapture.New(store), 32).
-		AuditProviderFull(t.Context(), provider)
-	require.NoError(t, err)
-	require.True(t, result.Complete,
-		"a missing optional sessions directory must not keep a full Hermes audit incomplete")
-	assert.Equal(t, 1, result.Captured,
-		"the existing Hermes database must still be captured during the complete audit")
-}
-
-func TestAuditorHermesFreshAuditAcceptsMissingOptionalSessionsRoot(t *testing.T) {
-	home := t.TempDir()
-	state := hermesfixture.OpenState(t, home)
-	require.NoError(t, state.Close())
-
-	provider, ok := parser.NewProvider(parser.AgentHermes, parser.ProviderConfig{
-		Roots: []string{home},
-	})
-	require.True(t, ok)
-	_, err := os.Stat(filepath.Join(home, "sessions"))
-	require.ErrorIs(t, err, os.ErrNotExist)
-
-	base := t.TempDir()
-	store, err := rawcheckpoint.OpenWithOptions(t.Context(), filepath.Join(base, "checkpoint.db"), rawcheckpoint.Options{
-		SpoolDir: filepath.Join(base, "spool"), MaxOutboxBytes: 1 << 20,
-	})
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, store.Close()) })
-
-	result, err := NewAuditor(store, rawcapture.New(store), 32).
-		AuditProvider(t.Context(), provider)
-
-	require.NoError(t, err)
-	assert.True(t, result.Complete)
-	assert.Equal(t, 1, result.Captured,
-		"the Hermes database must still be captured during the fresh audit")
+			result, err := audit(NewAuditor(store, rawcapture.New(store), 32), t.Context(), provider)
+			require.NoError(t, err)
+			assert.True(t, result.Complete, "a missing optional sessions directory keeps the audit complete")
+			assert.Equal(t, 1, result.Captured, "the existing Hermes database is captured")
+		})
+	}
 }
 
 func TestAuditorFullReconciliationPreservesDegradedRootCoverageFailure(t *testing.T) {

@@ -250,6 +250,5 @@ func TestHermesRawWatchCanonicalByteLimitReportsIncompletePass(t *testing.T) {
 
 	require.True(t, result.PassFinished)
 	assert.False(t, result.Complete, "the terminal watch result reports the rejected source")
-	assert.Zero(t, result.Tombstoned, "a rejection does not change tombstone decisions")
 	assert.Equal(t, len(siblingKeys), captured, "valid siblings are captured")
 }

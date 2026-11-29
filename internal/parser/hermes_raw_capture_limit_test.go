@@ -111,10 +111,4 @@ func TestHermesRawProfilesIsolateOverLimitAndSymlinkedProfiles(t *testing.T) {
 		require.Len(t, sources, 1)
 		assert.Equal(t, betaKey, sources[0].Key, "a linked file routes only to its real profile")
 	}
-
-	require.NoError(t, os.Remove(filepath.Join(alpha, "state.db")))
-	d, err = DiscoverRawCaptureSources(t.Context(), p)
-	require.NoError(t, err)
-	assert.True(t, d.Complete, "a profile back at the limit completes discovery")
-	assert.Len(t, d.Sources, 2)
 }

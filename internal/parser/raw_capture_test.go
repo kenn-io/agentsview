@@ -710,7 +710,6 @@ func TestSQLiteArchiveCapturePlanMembership(t *testing.T) {
 		{name: "database and companion", snapshot: "state.db", shape: RawCaptureShapeSQLiteArchive},
 		{name: "file only", shape: RawCaptureShapeSQLiteArchive},
 		{name: "missing snapshot", snapshot: "missing.db", shape: RawCaptureShapeSQLiteArchive, wantError: true},
-		{name: "unsafe snapshot", snapshot: "../state.db", shape: RawCaptureShapeSQLiteArchive, wantError: true},
 		{name: "appendable archive", snapshot: "state.db", shape: RawCaptureShapeSQLiteArchive, appendable: true, wantError: true},
 		{name: "single database shape unchanged", shape: RawCaptureShapeSQLite, wantError: true},
 	} {

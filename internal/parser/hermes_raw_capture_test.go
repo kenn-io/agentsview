@@ -288,22 +288,6 @@ func TestHermesRawCaptureIncompleteAndInterrupted(t *testing.T) {
 		require.ErrorIs(t, err, context.Canceled)
 		assert.False(t, d.Complete)
 	})
-	t.Run("unsafe companion", func(t *testing.T) {
-		root := t.TempDir()
-		file := writeHermesRawTranscript(t, root, "one.jsonl")
-		external := filepath.Join(t.TempDir(), "external.jsonl")
-		require.NoError(t, os.WriteFile(external, []byte("{}"), 0o600))
-		require.NoError(t, os.Remove(file))
-		if err := os.Symlink(external, file); err != nil {
-			t.Skipf("symlink unavailable: %v", err)
-		}
-		// A companion linked outside the home is not captured and does not
-		// fail the home; external transcripts need their own configured root.
-		d, err := DiscoverRawCaptureSources(t.Context(), hermesRawFixtureProvider(t, root))
-		require.NoError(t, err)
-		assert.True(t, d.Complete)
-		assert.Empty(t, d.Sources)
-	})
 }
 
 func TestHermesRawSnapshotFanoutMatchesLocalDiscovery(t *testing.T) {
@@ -359,59 +343,6 @@ func TestHermesRawProfilesAliasKeepsContainerSemantics(t *testing.T) {
 	require.Len(t, d.Sources, 2)
 	for _, source := range d.Sources {
 		assert.Equal(t, hermesRawEventPath(target), source.ConfiguredRoot)
-	}
-}
-
-// A configured sessions link to a directory outside its home stays that
-// home's transcript directory. The spelled home's database is captured, the
-// external transcripts are not, and nothing outside the home is adopted,
-// whatever the target is named.
-func TestHermesRawCaptureSessionsLinkOutsideHomeKeepsSpelledHome(t *testing.T) {
-	for _, targetName := range []string{"sessions", "transcript-store"} {
-		t.Run(targetName, func(t *testing.T) {
-			base := canonicalRawCaptureTestPath(t, t.TempDir())
-			configuredHome := filepath.Join(base, "configured")
-			require.NoError(t, os.MkdirAll(configuredHome, 0o700))
-			createHermesStateDB(t, configuredHome)
-			otherHome := filepath.Join(base, "other")
-			require.NoError(t, os.MkdirAll(otherHome, 0o700))
-			createHermesStateDB(t, otherHome)
-			target := filepath.Join(otherHome, targetName)
-			require.NoError(t, os.MkdirAll(target, 0o700))
-			outside := filepath.Join(target, "one.jsonl")
-			require.NoError(t, os.WriteFile(outside, []byte(`{"role":"user","content":"Hello"}`+"\n"), 0o600))
-			configuredSessions := filepath.Join(configuredHome, "sessions")
-			requireHermesSymlink(t, target, configuredSessions)
-			p := hermesRawFixtureProvider(t, configuredSessions)
-			anchor := filepath.Join(configuredHome, "state.db")
-
-			d, err := DiscoverRawCaptureSources(t.Context(), p)
-			assert.False(t, d.Complete, "external transcripts keep the pass incomplete")
-			var incomplete DiscoveryIncompleteError
-			require.ErrorAs(t, err, &incomplete)
-			assert.Contains(t, incomplete.Reason, "add "+target+" to hermes_sessions_dirs")
-			require.Len(t, d.Sources, 1)
-			assert.Equal(t, anchor, d.Sources[0].Key)
-			plan, ok, err := ResolveRawCapturePlan(t.Context(), p, d.Sources[0])
-			require.NoError(t, err)
-			require.True(t, ok)
-			require.Len(t, plan.Entries, 1)
-			assert.Equal(t, "state.db", plan.Entries[0].Path, "only the home database is captured")
-
-			changed, err := RawCaptureSourcesForChangedPath(t.Context(), p, ChangedPathRequest{
-				Path: anchor, WatchRoot: configuredHome,
-			})
-			require.NoError(t, err)
-			require.Len(t, changed, 1)
-			assert.Equal(t, anchor, changed[0].Key)
-			for _, path := range []string{outside, filepath.Join(otherHome, "state.db")} {
-				changed, err := RawCaptureSourcesForChangedPath(t.Context(), p, ChangedPathRequest{
-					Path: path, WatchRoot: configuredSessions,
-				})
-				require.NoError(t, err)
-				assert.Empty(t, changed, "%s is outside the configured home", path)
-			}
-		})
 	}
 }
 
