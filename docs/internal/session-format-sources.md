@@ -5092,46 +5092,11 @@ schemas keep their existing ordering behavior.
   directory is a dynamic container, so a configured symlink to that container
   must retain its container role after raw backfill canonicalizes and resumes
   saved roots.
-- **Configured sessions path check (2026-11-04, revised 2026-11-28):** Raw
-  capture decides a root's role from the spelling configured before shared
-  configuration resolves links, never from the directory's current contents,
-  so a home keeps one source identity while its database comes and goes. A
-  bare `.../sessions` whose target is also named `sessions` is the parent
-  home's transcript directory; if it holds its own `state.db` or nested
-  `sessions/`, discovery reports it incomplete and names the explicit
-  `.../sessions/state.db` spelling, which selects that directory as the home
-  whether the database is present, missing or back. A differently named flat
-  transcript target, or an alias to another home's `sessions` directory, is its
-  own transcript root and never adopts a sibling database. A bare
-  `.../sessions` linked outside its home stays with the spelled home: raw sync
-  selects that home as `.../state.db`, captures only its database, and reports
-  the outside transcripts as incomplete discovery with a warning. Configuring
-  the outside directory as its own root uploads it as a separate source with
-  its own scope and checkpoint root; the home's warning and incomplete status
-  remain. Local parsing keeps the resolved root. A linked `.hermes/profiles`
-  keeps its container role. Backfill restores an explicit
-  `state.db` spelling from the run's saved config entries; a retargeted link
-  changes those entries, so resume is refused. Configuration resolves only
-  the directory of an explicit `state.db`, keeping the leaf as a selector, so a
-  linked database, whatever its target is named, fails the regular-file check
-  and never moves the home or its watch roots to the link's target. A configured
-  root that is itself a directory symlink is watched at its target; other
-  roots keep their configured spelling, including below a symlinked ancestor,
-  because local changed-path routing matches watch roots by prefix. Coverage
-  includes `TestHermesRawCaptureBareSessionsRootWithOwnDatabaseIsRefused`,
-  `TestHermesRawCaptureExplicitStateDBKeepsHomeIdentity`,
-  `TestRawSyncHermesSessionsAliasFromConfigKeepsTranscriptRootRole`,
-  `TestRawSyncHermesProfilesSymlinkFromConfigKeepsContainerRole`,
-  `TestRawSyncHermesRetargetedAliasRefusesResume`,
-  `TestRawSyncHermesLinkedStateDBFileFailsClosed`,
-  `TestRawSyncHermesExplicitStateDBLinkKeepsConfiguredHome`,
-  `TestRawSyncHermesBareSessionsLinkOutsideHomeKeepsSpelledHome`,
-  `TestRawSyncHermesOutsideLinkFromHomeNamedSessions`,
-  `TestRawSyncHermesDualSelectionKeepsEachScope`,
-  `TestRawSyncHermesOutsideLinkRetargetKeepsHome`,
-  `TestRawSyncHermesInHomeSessionsLinkWithOwnDatabaseIsRefused`,
-  `TestHermesWatchPlanKeepsSpellingUnderSymlinkedAncestor`,
-  and `TestHermesRawCaptureSessionsLinkOutsideHomeKeepsSpelledHome`.
+- **Configured sessions path check (2026-11-04, revised 2026-11-28):** A
+  Hermes home keeps `state.db` beside its `sessions/` directory, so raw capture
+  takes a root's role from its configured spelling rather than from link
+  targets or current contents. See
+  [Hermes homes and profiles](../hosted-raw-sync.md#hermes-homes-and-profiles).
 - **Raw capture limit check (2026-11-28):** Reverified the
   [profiles guide](https://github.com/NousResearch/hermes-agent/blob/aca4f1df/website/docs/user-guide/profiles.md),
   [session-storage guide](https://github.com/NousResearch/hermes-agent/blob/aca4f1df/website/docs/developer-guide/session-storage.md)
@@ -5148,12 +5113,7 @@ schemas keep their existing ordering behavior.
   files directly inside the container, as local parsing does, and counts
   `state.db` plus each transcript against the 4,096-entry manifest limit per
   home. Upstream recognizes a profile only when it has identity files;
-  AgentsView still treats every child directory as a profile. Coverage includes
-  `TestHermesRawCapturePlanStopsAtPerHomeEntryLimit`,
-  `TestHermesRawProfilesIsolateOverLimitAndSymlinkedProfiles`,
-  `TestHermesRawBackfillUploadsHomeAtExactEntryLimit`,
-  `TestHermesRawBackfillOverLimitProfileKeepsSiblingProgress` and
-  `TestHermesRawWatchOverLimitProfileKeepsSiblingUploads`. See
+  AgentsView still treats every child directory as a profile. See
   [Hermes home size limits](../hosted-raw-sync.md#hermes-home-size-limits).
 - **Model usage check (2026-10-22):**
   [hermes_state_usage.py](https://github.com/NousResearch/hermes-agent/blob/3ba2b0787ed3a73ec3b08085ed0137f235209cf4/hermes_state_usage.py)

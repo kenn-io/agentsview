@@ -449,9 +449,15 @@ func rawSyncProvidersAndRoots(
 // with. Watch and backfill share it so both see roots in the same order, which
 // decides the owning root of a file under overlapping roots.
 func rawSyncProviderConfig(cfg config.Config, agent parser.AgentType) (parser.ProviderConfig, error) {
-	roots, err := rawSyncConfiguredRoots(cfg, agent)
-	if err != nil {
-		return parser.ProviderConfig{}, err
+	roots := rawSyncFilesystemRoots(cfg.ResolveDirs(agent))
+	for index, root := range roots {
+		absoluteRoot, err := filepath.Abs(root)
+		if err != nil {
+			return parser.ProviderConfig{}, fmt.Errorf(
+				"raw-sync resolve configured root for %s: %w", agent, err,
+			)
+		}
+		roots[index] = absoluteRoot
 	}
 	if agent == parser.AgentHermes {
 		roots = hermesRawSyncRoots(roots, cfg.ProviderMetadata[agent])
@@ -460,22 +466,6 @@ func rawSyncProviderConfig(cfg config.Config, agent parser.AgentType) (parser.Pr
 		Roots: roots, Machine: cfg.LocalSessionMachine(),
 		SourceMachines: cfg.SourceMachines[agent],
 	}, nil
-}
-
-// rawSyncConfiguredRoots returns the agent's configured filesystem roots as
-// configuration resolved them.
-func rawSyncConfiguredRoots(cfg config.Config, agent parser.AgentType) ([]string, error) {
-	roots := rawSyncFilesystemRoots(cfg.ResolveDirs(agent))
-	for index, root := range roots {
-		absoluteRoot, err := filepath.Abs(root)
-		if err != nil {
-			return nil, fmt.Errorf(
-				"raw-sync resolve configured root for %s: %w", agent, err,
-			)
-		}
-		roots[index] = absoluteRoot
-	}
-	return roots, nil
 }
 
 // hermesRawSyncRoots selects, as an explicit .../state.db, the spelled home

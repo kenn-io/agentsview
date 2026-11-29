@@ -27,15 +27,8 @@ var (
 
 	// ErrCanonicalTooLarge is the ErrInvalid failure for a canonical manifest
 	// over ManifestLimits.MaxCanonicalBytes, and no other.
-	ErrCanonicalTooLarge error = canonicalTooLargeError{}
+	ErrCanonicalTooLarge = fmt.Errorf("%w", ErrInvalid)
 )
-
-// canonicalTooLargeError keeps the ErrInvalid text and identity while naming
-// the byte-limit failure.
-type canonicalTooLargeError struct{}
-
-func (canonicalTooLargeError) Error() string { return ErrInvalid.Error() }
-func (canonicalTooLargeError) Unwrap() error { return ErrInvalid }
 
 const (
 	ManifestSchemaVersion = 1
