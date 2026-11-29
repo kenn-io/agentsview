@@ -521,12 +521,18 @@ func hermesProfileArchiveRoots(profilesRoot string) ([]string, error) {
 	}
 	roots := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		if !entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
+		if !isHermesProfileEntry(entry) {
 			continue
 		}
 		roots = append(roots, filepath.Join(profilesRoot, entry.Name()))
 	}
 	return roots, nil
+}
+
+// isHermesProfileEntry reports whether a profiles-container child is a
+// profile home. Symlinks and files are not followed or treated as profiles.
+func isHermesProfileEntry(entry os.DirEntry) bool {
+	return entry.IsDir() && entry.Type()&os.ModeSymlink == 0
 }
 
 // expandedRoots returns every discoverable archive root, expanding profiles
