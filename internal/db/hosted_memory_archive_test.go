@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -231,10 +232,10 @@ func TestMemoryUsageCacheConcurrentReports(t *testing.T) {
 	}
 }
 
-// A cache reader that outlives a cold report's first writes must make the
-// writer wait, not fail. Shared-cache mode reports such a conflict as
-// SQLITE_LOCKED, which the busy timeout does not wait on.
-func TestMemoryUsageCacheReportWaitsForHeldReadSnapshot(t *testing.T) {
+// A held cache snapshot must cause a retryable SQLITE_BUSY on the report's
+// timezone write. Shared-cache mode returns SQLITE_LOCKED instead, bypassing
+// the busy timeout configured for normal reports.
+func TestMemoryUsageCacheHeldReadSnapshotUsesBusyTimeout(t *testing.T) {
 	ctx := hostedTestContext(t)
 	seeds := []hostedUsageSeed{{"held", 2*usageFillInstallBatchSize + 5, 0}}
 	memory := hostedUsageDB(t, true, seeds...)
@@ -252,9 +253,31 @@ func TestMemoryUsageCacheReportWaitsForHeldReadSnapshot(t *testing.T) {
 		var count int
 		require.NoError(t, snapshot.QueryRowContext(ctx, "SELECT count(*) FROM "+table).Scan(&count))
 	}
-	// Release promptly, well inside the cache's busy timeout.
-	time.AfterFunc(300*time.Millisecond, func() { _ = released() })
+	// Use the report's real timezone mutation on a separate writer. Disabling
+	// its wait exposes the lock classification without racing snapshot release.
+	func() {
+		writer, err := cache.db.Conn(ctx)
+		require.NoError(t, err)
+		defer func() { assert.NoError(t, writer.Close()) }()
+		var busyTimeout int
+		require.NoError(t, writer.QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&busyTimeout))
+		require.Equal(t, 5000, busyTimeout)
+		defer func() {
+			// Restore this pooled connection even after an assertion or cancellation.
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), hostedTestDeadline)
+			defer cancel()
+			_, err := writer.ExecContext(cleanupCtx, fmt.Sprintf("PRAGMA busy_timeout = %d", busyTimeout))
+			assert.NoError(t, err)
+		}()
+		_, err = writer.ExecContext(ctx, "PRAGMA busy_timeout = 0")
+		require.NoError(t, err)
+		err = insertUsageTimezone(ctx, writer, usageTimezoneIdentityFor(time.UTC, nil), time.Now())
+		var sqliteErr sqlite3.Error
+		require.ErrorAs(t, err, &sqliteErr)
+		assert.Equal(t, sqlite3.ErrBusy, sqliteErr.Code,
+			"held snapshots must use the busy handler, not fail with SQLITE_LOCKED")
+	}()
 
-	assert.JSONEq(t, want, dailyUsageJSON(t, ctx, memory, UsageFilter{Project: "held"}))
 	require.NoError(t, released())
+	assert.JSONEq(t, want, dailyUsageJSON(t, ctx, memory, UsageFilter{Project: "held"}))
 }
