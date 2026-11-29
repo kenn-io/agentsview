@@ -129,7 +129,6 @@ func TestWorkerPiUnsafeChangedSourceDoesNotBlockSiblings(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, 3, transport.commits, "queued and healthy captures must drain")
-
 }
 
 func (p *auditProvider) SourcesForChangedPath(
