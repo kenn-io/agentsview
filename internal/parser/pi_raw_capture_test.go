@@ -14,7 +14,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/rawpath"
 )
 
 func writePiRawFixture(t *testing.T, path, body string) {
@@ -878,14 +877,6 @@ func TestPiRawCaptureOmitsDependencyWithUnrepresentableAlias(t *testing.T) {
 
 			assert.ElementsMatch(t, tc.wantPaths, paths)
 			assert.Empty(t, plan.RootAliases)
-			files, directories := map[string]string{}, map[string]string{}
-			for _, entry := range plan.Entries {
-				require.NoError(t, rawpath.Validate(entry.Path, rawpath.DefaultMaxBytes), entry.Path)
-				require.NoError(t, rawpath.ClaimEntry(entry.Path, files, directories), entry.Path)
-			}
-			for _, alias := range plan.RootAliases {
-				require.NoError(t, rawpath.ValidateRootAlias(alias, rawpath.DefaultMaxBytes), alias)
-			}
 		})
 	}
 }

@@ -406,7 +406,7 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 			if len(plan.Entries) > 0 && rawpath.Validate(logical, rawpath.DefaultMaxBytes) != nil {
 				return "", false
 			}
-			if needsAlias && rawpath.ValidateRootAlias(alias, rawpath.DefaultMaxBytes) != nil {
+			if needsAlias && rawpath.ValidateRootAlias(alias) != nil {
 				return "", false
 			}
 			if rawpath.ClaimEntry(logical, filePaths, directoryPaths) != nil {

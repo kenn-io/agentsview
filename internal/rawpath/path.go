@@ -12,6 +12,10 @@ import (
 
 const DefaultMaxBytes = 4096
 
+// maxSourceKeyBytes is the fixed wire limit for source keys and root aliases.
+// It is independent of the configurable relative entry path limit.
+const maxSourceKeyBytes = 4096
+
 var ErrInvalid = errors.New("invalid raw logical path")
 
 // PlatformKey maps a validated logical path to its cross-platform
@@ -89,12 +93,12 @@ func Validate(value string, maxBytes int) error {
 }
 
 // ValidateSourceKey enforces the source key contract shared by manifests and
-// their root aliases: non-empty, at most maxBytes, valid UTF-8, and free of
+// their root aliases: non-empty, at most 4096 bytes, valid UTF-8, and free of
 // control characters. Source keys are client-side spellings, so unlike
 // Validate they may be absolute or use any separator. The returned errors carry
 // no package prefix; callers add their own sentinel.
-func ValidateSourceKey(value string, maxBytes int) error {
-	if value == "" || len(value) > maxBytes || !utf8.ValidString(value) {
+func ValidateSourceKey(value string) error {
+	if value == "" || len(value) > maxSourceKeyBytes || !utf8.ValidString(value) {
 		return errors.New("source key is missing, oversized, or invalid UTF-8")
 	}
 	for _, r := range value {
@@ -110,8 +114,8 @@ func ValidateSourceKey(value string, maxBytes int) error {
 // separator and an optional drive letter. Collection rules such as duplicates,
 // ordering, and the alias count limit belong to the caller. The returned
 // errors carry no package prefix; callers add their own sentinel.
-func ValidateRootAlias(alias string, maxBytes int) error {
-	if err := ValidateSourceKey(alias, maxBytes); err != nil {
+func ValidateRootAlias(alias string) error {
+	if err := ValidateSourceKey(alias); err != nil {
 		return errors.New("invalid manifest root alias")
 	}
 	normalized := strings.ReplaceAll(alias, `\`, "/")

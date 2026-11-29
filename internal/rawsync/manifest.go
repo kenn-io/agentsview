@@ -31,7 +31,6 @@ const (
 	aliasesManifestSchemaVersion = 2
 	maxRootAliases               = 32
 	maxOpaqueIDBytes             = 128
-	maxSourceKeyBytes            = 4096
 )
 
 // ManifestVersionForAliases selects the oldest wire format that carries the aliases.
@@ -411,7 +410,7 @@ func NormalizeRootAliases(aliases []string) ([]string, error) {
 	validated := slices.Clone(aliases)
 	seen := make(map[string]struct{}, len(validated))
 	for _, alias := range validated {
-		if err := rawpath.ValidateRootAlias(alias, maxSourceKeyBytes); err != nil {
+		if err := rawpath.ValidateRootAlias(alias); err != nil {
 			return nil, fmt.Errorf("%w: %s", ErrInvalid, err.Error())
 		}
 		if _, exists := seen[alias]; exists {
@@ -424,7 +423,7 @@ func NormalizeRootAliases(aliases []string) ([]string, error) {
 }
 
 func validateSourceKey(value string) error {
-	if err := rawpath.ValidateSourceKey(value, maxSourceKeyBytes); err != nil {
+	if err := rawpath.ValidateSourceKey(value); err != nil {
 		return fmt.Errorf("%w: %s", ErrInvalid, err.Error())
 	}
 	return nil

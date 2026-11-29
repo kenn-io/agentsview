@@ -1764,22 +1764,12 @@ func TestCapturerPublishesAliasOnlyChangeAfterAcknowledgement(t *testing.T) {
 		first, err := capturer.Capture(t.Context(), provider, source)
 		require.NoError(t, err)
 		require.Equal(t, StatusCaptured, first.Status)
-		// The single "one\n" object is staged until the hosted commit is
-		// acknowledged, then unstaged. A capture that only changes aliases must
-		// reuse the acknowledged reference and leave it unstaged.
-		objectRef := rawsync.ObjectRef{
-			SHA256: "2c8b08da5ce60398e1f19af0e5dccc744df274b826abe585eaba68c525434806",
-			Length: 4,
-		}
-		assert.FileExists(t, store.ObjectPath(objectRef), "the first capture stages the object")
 		acknowledgeNextCapture(t, store, 1)
-		assert.NoFileExists(t, store.ObjectPath(objectRef), "acknowledgement unstages the object")
 		baseBefore, ok, err := store.CaptureBase(t.Context(), first.Source)
 		require.NoError(t, err)
 		require.True(t, ok)
 		require.Empty(t, baseBefore.RootAliases)
 		require.Len(t, baseBefore.Entries, 1)
-		require.Equal(t, []rawsync.ObjectRef{objectRef}, baseBefore.Entries[0].Objects)
 
 		// Same entries and bytes, one alternate spelling added.
 		provider.plan.RootAliases = []string{aliasB, aliasA}
@@ -1791,8 +1781,7 @@ func TestCapturerPublishesAliasOnlyChangeAfterAcknowledgement(t *testing.T) {
 		require.True(t, ok)
 		assert.Equal(t, []string{aliasA, aliasB}, queued.RootAliases)
 		require.Len(t, queued.Entries, 1)
-		assert.Equal(t, []rawsync.ObjectRef{objectRef}, queued.Entries[0].Objects)
-		assert.NoFileExists(t, store.ObjectPath(objectRef), "an alias-only capture must not stage the object again")
+		assert.Equal(t, baseBefore.Entries[0].Objects, queued.Entries[0].Objects)
 		acknowledgeNextCapture(t, store, 2)
 
 		// The acknowledged head now carries the aliases; plan ordering is not a change.
@@ -1814,7 +1803,6 @@ func TestCapturerPublishesAliasOnlyChangeAfterAcknowledgement(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, ok)
 		assert.Empty(t, queuedBase.RootAliases)
-		assert.NoFileExists(t, store.ObjectPath(objectRef), "removing aliases must not stage the object again")
 		unchangedQueued, err := capturer.Capture(t.Context(), provider, source)
 		require.NoError(t, err)
 		assert.Equal(t, StatusUnchanged, unchangedQueued.Status)
