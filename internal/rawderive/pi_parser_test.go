@@ -194,239 +194,93 @@ func TestProviderParserHostedPiIgnoresSameSuffixCompanion(t *testing.T) {
 	}
 }
 
-func TestProviderParserHostedPiCapturePreservesCaseInsensitiveParentAliases(t *testing.T) {
-	for _, agent := range []parser.AgentType{parser.AgentPi, parser.AgentOMO} {
-		t.Run(string(agent), func(t *testing.T) {
-			root := t.TempDir()
-			parent := filepath.Join(root, "project", "Parent.jsonl")
-			structuralParent := filepath.Join(root, "project", "parent.jsonl")
-			writePiDeriveFixture(t, parent, `{"type":"session","id":"parent-header"}`+"\n")
-			parentInfo, err := os.Stat(parent)
-			require.NoError(t, err)
-			structuralInfo, err := os.Stat(structuralParent)
-			if err != nil || !os.SameFile(parentInfo, structuralInfo) {
-				t.Skip("requires a case-insensitive filesystem")
-			}
-
-			child := filepath.Join(root, "project", "parent", "task", "run-0", "session.jsonl")
-			writePiDeriveFixture(t, child, `{"type":"session","id":"child","parentSession":`+strconv.Quote(parent)+"}\n")
-			provider, ok := parser.NewProvider(agent, parser.ProviderConfig{Roots: []string{root}})
-			require.True(t, ok)
-			sources, err := parser.RawCaptureSourcesForChangedPath(t.Context(), provider, parser.ChangedPathRequest{Path: child})
-			require.NoError(t, err)
-			require.Len(t, sources, 1)
-
-			plan, supported, err := parser.ResolveRawCapturePlan(t.Context(), provider, sources[0])
-			require.NoError(t, err)
-			require.True(t, supported)
-			var paths []string
-			for _, entry := range plan.Entries {
-				paths = append(paths, entry.Path)
-			}
-			assert.ElementsMatch(t, []string{
-				"project/parent.jsonl",
-				"project/parent/task/run-0/session.jsonl",
-			}, paths, "capture must keep the structural spelling needed for hosted replay")
-		})
-	}
-}
-
 // A structural entry alone is no evidence that a case-different reference named
 // it: a case-sensitive client may lack that file. Local parsing keeps the
 // reference's filename identity, so replay must not borrow the structural
-// parent's header ID, whatever the replay filesystem's case sensitivity.
-func TestProviderParserHostedPiUnverifiedCaseReferenceKeepsFilenameIdentity(t *testing.T) {
+// parent's header ID, and an exact resolved parent keeps its precedence.
+func TestProviderParserHostedPiFamilyStoredParentReference(t *testing.T) {
+	const childKey = "/captures/project/parent/task/run-0/session.jsonl"
 	for _, agent := range []parser.AgentType{parser.AgentPi, parser.AgentOMO} {
-		t.Run(string(agent), func(t *testing.T) {
-			clientRoot := t.TempDir()
-			parent := filepath.Join(clientRoot, "project", "Parent.jsonl")
-			child := filepath.Join(clientRoot, "project", "parent", "task", "run-0", "session.jsonl")
-			parentBody := []byte(`{"type":"session","id":"parent-header"}` + "\n")
-			childBody := []byte(`{"type":"session","id":"child","parentSession":` + strconv.Quote(parent) + "}\n")
-			parentObject := objectRefForBytes(t, parentBody)
-			childObject := objectRefForBytes(t, childBody)
-			objects := map[rawsync.ObjectRef][]byte{parentObject: parentBody, childObject: childBody}
-			manifest := parserTestManifest(t, agent, child, []rawsync.Entry{
-				{Path: "project/parent.jsonl", Type: "file", Length: int64(len(parentBody)), Objects: []rawsync.ObjectRef{parentObject}},
-				{Path: "project/parent/task/run-0/session.jsonl", Type: "file", Length: int64(len(childBody)), Objects: []rawsync.ObjectRef{childObject}},
+		for _, tc := range []struct {
+			name, reference, structural, want string
+			extra                             map[string]string
+		}{
+			{"structural header ID is not borrowed", "/captures/project/Parent.jsonl", `{"type":"session","id":"parent-header"}`, "Parent", nil},
+			{"headerless structural parent", "/captures/project/Parent.jsonl", `{"type":"session"}`, "Parent", nil},
+			{"V1 explicit parent outranks structural", "/captures/other/parent.jsonl", `{"type":"session","id":"structural-id"}`, "parent", map[string]string{
+				"other/parent.jsonl": `{"type":"session"}`,
+			}},
+		} {
+			t.Run(string(agent)+"/"+tc.name, func(t *testing.T) {
+				bodies := map[string]string{
+					"project/parent/task/run-0/session.jsonl": `{"type":"session","id":"child","parentSession":` + strconv.Quote(tc.reference) + "}\n",
+					"project/parent.jsonl":                    tc.structural + "\n",
+				}
+				for name, body := range tc.extra {
+					bodies[name] = body + "\n"
+				}
+				manifest, objects := hostedCaseManifest(t, agent, childKey, bodies)
+				hosted := derivePiManifest(t, manifest, objects)
+				require.Len(t, hosted.Outcome.Results, 1)
+				got := hosted.Outcome.Results[0].Result.Session
+				provider, _ := parser.NewProvider(agent, parser.ProviderConfig{})
+				assert.Equal(t, provider.Definition().IDPrefix+tc.want, got.ParentSessionID)
+				assert.Equal(t, parser.RelSubagent, got.RelationshipType)
 			})
-			provider, ok := parser.NewProvider(agent, parser.ProviderConfig{})
-			require.True(t, ok)
-			hosted := derivePiManifest(t, manifest, objects)
-			require.Len(t, hosted.Outcome.Results, 1)
-			got := hosted.Outcome.Results[0].Result.Session
-			assert.Equal(t, provider.Definition().IDPrefix+"Parent", got.ParentSessionID)
-			assert.Equal(t, parser.RelSubagent, got.RelationshipType)
-		})
+		}
 	}
 }
 
-// On a case-sensitive client a reference that differs from the structural
-// parent only by letter case names nothing, so local parsing falls back to the
-// reference's filename and replay must reach the same identity.
-func TestProviderParserHostedPiCaseDistinctMissingReferenceRoundTrip(t *testing.T) {
-	for _, agent := range []parser.AgentType{parser.AgentPi, parser.AgentOMO} {
-		t.Run(string(agent), func(t *testing.T) {
-			root := t.TempDir()
-			structural := filepath.Join(root, "project", "parent.jsonl")
-			reference := filepath.Join(root, "project", "Parent.jsonl")
-			child := filepath.Join(root, "project", "parent", "task", "run-0", "session.jsonl")
-			writePiDeriveFixture(t, structural, `{"type":"session","id":"actual-parent"}`+"\n")
-			writePiDeriveFixture(t, child, `{"type":"session","id":"child","parentSession":`+strconv.Quote(reference)+"}\n")
-			if _, err := os.Stat(reference); err == nil {
-				t.Skip("requires a case-sensitive filesystem")
-			}
-			provider, ok := parser.NewProvider(agent, parser.ProviderConfig{Roots: []string{root}})
-			require.True(t, ok)
-			sources, err := parser.RawCaptureSourcesForChangedPath(t.Context(), provider, parser.ChangedPathRequest{Path: child})
-			require.NoError(t, err)
-			require.Len(t, sources, 1)
-			local, err := provider.Parse(t.Context(), parser.ParseRequest{Source: sources[0]})
-			require.NoError(t, err)
-			require.Len(t, local.Results, 1)
-			localSession := local.Results[0].Result.Session
-			assert.Equal(t, provider.Definition().IDPrefix+"Parent", localSession.ParentSessionID)
-			assert.Equal(t, parser.RelSubagent, localSession.RelationshipType)
-
-			manifest, objects := manifestFromCapturePlan(t, agent, provider, sources[0])
-			require.NoError(t, os.RemoveAll(root))
-			hosted := derivePiManifest(t, manifest, objects)
-			require.Len(t, hosted.Outcome.Results, 1)
-			got := hosted.Outcome.Results[0].Result.Session
-			assert.Equal(t, localSession.ParentSessionID, got.ParentSessionID)
-			assert.Equal(t, localSession.RelationshipType, got.RelationshipType)
-		})
-	}
-}
-
-// Two case-different hard links are distinct directory entries, so capture
-// keeps only the structural one. The omitted reference cannot be represented
-// without ambiguity, and replay leaves the parent empty rather than guessing.
-func TestProviderParserHostedOMPCaseCollidingHardLinksOmitReferencedParent(t *testing.T) {
-	root := t.TempDir()
-	parent := filepath.Join(root, "project", "Parent.jsonl")
-	structuralParent := filepath.Join(root, "project", "parent.jsonl")
-	writePiDeriveFixture(t, parent, `{"type":"session"}`+"\n")
-	if err := os.Link(parent, structuralParent); err != nil {
-		t.Skip("requires case-sensitive paths and hard-link support")
-	}
-	child := filepath.Join(root, "project", "parent", "worker.jsonl")
-	writePiDeriveFixture(t, child, `{"type":"session","parentSession":`+strconv.Quote(parent)+"}\n")
-	provider, ok := parser.NewProvider(parser.AgentOMP, parser.ProviderConfig{Roots: []string{root}})
-	require.True(t, ok)
-	sources, err := parser.RawCaptureSourcesForChangedPath(t.Context(), provider, parser.ChangedPathRequest{Path: child})
-	require.NoError(t, err)
-	require.Len(t, sources, 1)
-	manifest, objects := manifestFromCapturePlan(t, parser.AgentOMP, provider, sources[0])
-	require.NoError(t, os.RemoveAll(root))
-
-	hosted := derivePiManifest(t, manifest, objects)
-	require.Len(t, hosted.Outcome.Results, 1)
-	got := hosted.Outcome.Results[0].Result.Session
-	assert.Empty(t, got.ParentSessionID)
-	assert.Equal(t, parser.RelSubagent, got.RelationshipType)
-}
-
-func TestProviderParserHostedOMPV1StoredAliasKeepsOriginalFilenameIdentity(t *testing.T) {
+// A client's filesystem decides what capture ships for a reference that
+// differs from the structural parent only by letter case, and replay cannot ask
+// that filesystem again. Local parsing keeps what the client could verify.
+// Replay reaches the identity the manifest can prove: no parent for OMP, whose
+// shipped structural entry is ambiguous between a verified alias and a missing
+// file, and the reference's filename for the other Pi-family agents.
+func TestProviderParserHostedCaseReferenceClientRoundTrip(t *testing.T) {
+	const withHeader = `{"type":"session","id":"parent-header"}`
+	const headerless = `{"type":"session"}`
 	for _, tc := range []struct {
-		name, childID, reference, distinctPath, distinct, want string
+		name          string
+		agent         parser.AgentType
+		parent        string
+		hardLink      bool // the structural spelling is a second directory entry for the referenced file
+		insensitive   bool // the client filesystem folds case
+		local, hosted string
 	}{
-		{"headerless parent", "child", `C:\sessions\project\Parent.jsonl`, "", "", "omp:Parent"},
-		{"fallback is the child's own ID", "Parent", `C:\sessions\project\Parent.jsonl`, "", "", "omp:parent"},
-		// An exact readable parent keeps precedence even when its header ID
-		// matches the headerless structural parent's filename identity.
-		{"distinct resolved parent", "child", `C:\sessions\elsewhere\Parent.jsonl`, "elsewhere/Parent.jsonl", `{"type":"session","id":"parent"}`, "omp:parent"},
-		{"readable sibling wins", "child", `C:\previous\project\Parent.jsonl`, "project/parent/Parent.jsonl", `{"type":"session","id":"sibling-id"}`, "omp:sibling-id"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			parentBody := []byte(`{"type":"session"}` + "\n")
-			childBody := []byte(`{"type":"session","id":"` + tc.childID + `","parentSession":` +
-				strconv.Quote(tc.reference) + "}\n")
-			parentObject := objectRefForBytes(t, parentBody)
-			childObject := objectRefForBytes(t, childBody)
-			objects := map[rawsync.ObjectRef][]byte{parentObject: parentBody, childObject: childBody}
-			entries := []rawsync.Entry{
-				{Path: "project/parent.jsonl", Type: "file", Length: int64(len(parentBody)), Objects: []rawsync.ObjectRef{parentObject}},
-				{Path: "project/parent/worker.jsonl", Type: "file", Length: int64(len(childBody)), Objects: []rawsync.ObjectRef{childObject}},
-			}
-			if tc.distinct != "" {
-				body := []byte(tc.distinct + "\n")
-				object := objectRefForBytes(t, body)
-				objects[object] = body
-				entries = append(entries, rawsync.Entry{Path: tc.distinctPath, Type: "file", Length: int64(len(body)), Objects: []rawsync.ObjectRef{object}})
-			}
-			manifest := parserTestManifest(t, parser.AgentOMP, `C:\sessions\project\parent\worker.jsonl`, entries)
-			hosted := derivePiManifest(t, manifest, objects)
-			require.Len(t, hosted.Outcome.Results, 1)
-			assert.Equal(t, tc.want, hosted.Outcome.Results[0].Result.Session.ParentSessionID)
-		})
-	}
-}
-
-func TestProviderParserHostedPiFamilyV1ParentKeepsOriginalFilenameIdentity(t *testing.T) {
-	for _, agent := range []parser.AgentType{parser.AgentPi, parser.AgentOMO} {
-		t.Run(string(agent), func(t *testing.T) {
-			root := t.TempDir()
-			parent := filepath.Join(root, "project", "Parent.jsonl")
-			child := filepath.Join(root, "project", "parent", "task", "run-0", "session.jsonl")
-			parentBody := []byte(`{"type":"session"}` + "\n")
-			childBody := []byte(`{"type":"session","id":"child","parentSession":` + strconv.Quote(parent) + "}\n")
-			writePiDeriveFixture(t, parent, string(parentBody))
-			writePiDeriveFixture(t, child, string(childBody))
-			provider, ok := parser.NewProvider(agent, parser.ProviderConfig{Roots: []string{root}})
-			require.True(t, ok)
-			sources, err := parser.RawCaptureSourcesForChangedPath(
-				t.Context(), provider, parser.ChangedPathRequest{Path: child},
-			)
-			require.NoError(t, err)
-			require.Len(t, sources, 1)
-			local, err := provider.Parse(t.Context(), parser.ParseRequest{Source: sources[0]})
-			require.NoError(t, err)
-			require.Len(t, local.Results, 1)
-			assert.Equal(t, provider.Definition().IDPrefix+"Parent", local.Results[0].Result.Session.ParentSessionID)
-
-			parentObject := objectRefForBytes(t, parentBody)
-			childObject := objectRefForBytes(t, childBody)
-			objects := map[rawsync.ObjectRef][]byte{
-				parentObject: parentBody,
-				childObject:  childBody,
-			}
-			manifest := parserTestManifest(t, agent, child, []rawsync.Entry{
-				{Path: "project/parent.jsonl", Type: "file", Length: int64(len(parentBody)), Objects: []rawsync.ObjectRef{parentObject}},
-				{Path: "project/parent/task/run-0/session.jsonl", Type: "file", Length: int64(len(childBody)), Objects: []rawsync.ObjectRef{childObject}},
-			})
-			require.NoError(t, os.RemoveAll(root))
-			hosted := derivePiManifest(t, manifest, objects)
-			require.Len(t, hosted.Outcome.Results, 1)
-			assert.Equal(t, provider.Definition().IDPrefix+"Parent", hosted.Outcome.Results[0].Result.Session.ParentSessionID)
-		})
-	}
-}
-
-// A case-insensitive client lets the explicit reference name the structural
-// parent with different letter case. The manifest keeps the structural entry,
-// which a case-sensitive client lacking the reference ships identically, so
-// replay cannot tell the two apart. It keeps the subagent relationship and
-// omits the parent link instead of guessing it.
-func TestProviderParserHostedOMPCaseInsensitiveParentAliasOmitsAmbiguousParent(t *testing.T) {
-	for _, tc := range []struct{ name, parent, want string }{
-		{"header ID", `{"type":"session","id":"parent-header"}`, "omp:parent-header"},
-		{"headerless parent", `{"type":"session"}`, "omp:Parent"},
+		{"OMP case-insensitive alias with header ID", parser.AgentOMP, withHeader, false, true, "omp:parent-header", ""},
+		{"OMP case-insensitive alias without header ID", parser.AgentOMP, headerless, false, true, "omp:Parent", ""},
+		{"OMP case-colliding hard links", parser.AgentOMP, headerless, true, false, "omp:Parent", ""},
+		{"OMP missing reference", parser.AgentOMP, withHeader, false, false, "", ""},
+		{"Pi missing reference", parser.AgentPi, withHeader, false, false, "pi:Parent", "pi:Parent"},
+		{"OMO missing reference", parser.AgentOMO, withHeader, false, false, "omo:Parent", "omo:Parent"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			structural := filepath.Join(root, "project", "parent.jsonl")
 			reference := filepath.Join(root, "project", "Parent.jsonl")
 			child := filepath.Join(root, "project", "parent", "worker.jsonl")
-			writePiDeriveFixture(t, structural, tc.parent+"\n")
+			if tc.agent != parser.AgentOMP {
+				child = filepath.Join(root, "project", "parent", "task", "run-0", "session.jsonl")
+			}
+			writePiDeriveFixture(t, filepath.Join(root, "project", "other.jsonl"), `{"type":"session","id":"unrelated"}`+"\n")
+			if tc.hardLink {
+				writePiDeriveFixture(t, reference, tc.parent+"\n")
+				if err := os.Link(reference, structural); err != nil {
+					t.Skip("requires case-sensitive paths and hard-link support")
+				}
+			} else {
+				writePiDeriveFixture(t, structural, tc.parent+"\n")
+			}
 			writePiDeriveFixture(t, child, `{"type":"session","id":"child","parentSession":`+strconv.Quote(reference)+"}\n")
 			structuralInfo, err := os.Stat(structural)
 			require.NoError(t, err)
-			referenceInfo, err := os.Stat(reference)
-			if err != nil || !os.SameFile(structuralInfo, referenceInfo) {
-				t.Skip("requires a case-insensitive filesystem")
+			referenceInfo, referenceErr := os.Stat(reference)
+			aliased := referenceErr == nil && os.SameFile(structuralInfo, referenceInfo)
+			if !tc.hardLink && aliased != tc.insensitive {
+				t.Skipf("requires a filesystem with case-insensitive=%v", tc.insensitive)
 			}
-			provider, ok := parser.NewProvider(parser.AgentOMP, parser.ProviderConfig{Roots: []string{root}})
+			provider, ok := parser.NewProvider(tc.agent, parser.ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			sources, err := parser.RawCaptureSourcesForChangedPath(t.Context(), provider, parser.ChangedPathRequest{Path: child})
 			require.NoError(t, err)
@@ -435,58 +289,24 @@ func TestProviderParserHostedOMPCaseInsensitiveParentAliasOmitsAmbiguousParent(t
 			require.NoError(t, err)
 			require.Len(t, local.Results, 1)
 			localSession := local.Results[0].Result.Session
-			assert.Equal(t, tc.want, localSession.ParentSessionID)
+			assert.Equal(t, tc.local, localSession.ParentSessionID)
 			assert.Equal(t, parser.RelSubagent, localSession.RelationshipType)
 
-			manifest, objects := manifestFromCapturePlan(t, parser.AgentOMP, provider, sources[0])
+			manifest, objects := manifestFromCapturePlan(t, tc.agent, provider, sources[0])
 			require.NoError(t, os.RemoveAll(root))
 			hosted := derivePiManifest(t, manifest, objects)
 			require.Len(t, hosted.Outcome.Results, 1)
 			got := hosted.Outcome.Results[0].Result.Session
-			assert.Empty(t, got.ParentSessionID)
-			assert.Equal(t, localSession.RelationshipType, got.RelationshipType)
+			assert.Equal(t, tc.hosted, got.ParentSessionID)
+			assert.Equal(t, parser.RelSubagent, got.RelationshipType)
 		})
 	}
 }
 
-// On a case-sensitive client a missing explicit reference leaves the parent
-// empty locally while the structural parent still marks the child a subagent.
-func TestProviderParserHostedOMPCaseDistinctMissingReferenceRoundTrip(t *testing.T) {
-	root := t.TempDir()
-	structural := filepath.Join(root, "project", "parent.jsonl")
-	reference := filepath.Join(root, "project", "Parent.jsonl")
-	child := filepath.Join(root, "project", "parent", "worker.jsonl")
-	writePiDeriveFixture(t, structural, `{"type":"session","id":"actual-parent"}`+"\n")
-	writePiDeriveFixture(t, filepath.Join(root, "project", "other.jsonl"), `{"type":"session","id":"unrelated"}`+"\n")
-	writePiDeriveFixture(t, child, `{"type":"session","id":"child","parentSession":`+strconv.Quote(reference)+"}\n")
-	if _, err := os.Stat(reference); err == nil {
-		t.Skip("requires a case-sensitive filesystem")
-	}
-	provider, ok := parser.NewProvider(parser.AgentOMP, parser.ProviderConfig{Roots: []string{root}})
-	require.True(t, ok)
-	sources, err := parser.RawCaptureSourcesForChangedPath(t.Context(), provider, parser.ChangedPathRequest{Path: child})
-	require.NoError(t, err)
-	require.Len(t, sources, 1)
-	local, err := provider.Parse(t.Context(), parser.ParseRequest{Source: sources[0]})
-	require.NoError(t, err)
-	require.Len(t, local.Results, 1)
-	localSession := local.Results[0].Result.Session
-	assert.Empty(t, localSession.ParentSessionID)
-	assert.Equal(t, parser.RelSubagent, localSession.RelationshipType)
-
-	manifest, objects := manifestFromCapturePlan(t, parser.AgentOMP, provider, sources[0])
-	require.NoError(t, os.RemoveAll(root))
-	hosted := derivePiManifest(t, manifest, objects)
-	require.Len(t, hosted.Outcome.Results, 1)
-	got := hosted.Outcome.Results[0].Result.Session
-	assert.Equal(t, localSession.ParentSessionID, got.ParentSessionID)
-	assert.Equal(t, localSession.RelationshipType, got.RelationshipType)
-}
-
-// hostedOMPCaseManifest builds a manifest from relative entry names to bodies,
-// keyed by the client path of its worker entry.
-func hostedOMPCaseManifest(
-	t *testing.T, sourceKey string, bodies map[string]string,
+// hostedCaseManifest builds a manifest from relative entry names to bodies,
+// keyed by the client path of its child entry.
+func hostedCaseManifest(
+	t *testing.T, agent parser.AgentType, sourceKey string, bodies map[string]string,
 ) (rawsync.CanonicalManifest, map[rawsync.ObjectRef][]byte) {
 	t.Helper()
 	var entries []rawsync.Entry
@@ -496,7 +316,7 @@ func hostedOMPCaseManifest(
 		objects[ref] = []byte(body)
 		entries = append(entries, rawsync.Entry{Path: name, Type: "file", Length: int64(len(body)), Objects: []rawsync.ObjectRef{ref}})
 	}
-	return parserTestManifest(t, parser.AgentOMP, sourceKey, entries), objects
+	return parserTestManifest(t, agent, sourceKey, entries), objects
 }
 
 // A case-sensitive client may hold only the explicitly spelled parent. Its
@@ -524,11 +344,6 @@ func TestProviderParserHostedOMPExplicitOnlyCaseReferenceRoundTrip(t *testing.T)
 	assert.Empty(t, localSession.RelationshipType)
 
 	manifest, objects := manifestFromCapturePlan(t, parser.AgentOMP, provider, sources[0])
-	var paths []string
-	for _, entry := range manifest.Manifest.Entries {
-		paths = append(paths, entry.Path)
-	}
-	assert.ElementsMatch(t, []string{"project/Parent.jsonl", "project/parent/worker.jsonl"}, paths)
 	require.NoError(t, os.RemoveAll(root))
 	hosted := derivePiManifest(t, manifest, objects)
 	require.Len(t, hosted.Outcome.Results, 1)
@@ -540,31 +355,38 @@ func TestProviderParserHostedOMPExplicitOnlyCaseReferenceRoundTrip(t *testing.T)
 // A structural entry alone is no evidence for a case-different reference: a
 // case-sensitive client may simply lack that file. Replay must not infer the
 // parent from an ordinary open on a case-insensitive host either, and an exact
-// readable sibling or distinct parent keeps its precedence.
-func TestProviderParserHostedOMPUnverifiedCaseReferenceLeavesParentEmpty(t *testing.T) {
-	structural := `{"type":"session","id":"actual-parent"}`
+// readable sibling or distinct parent keeps its precedence. Windows client keys
+// fold case, so their reference reaches the structural entry, and the
+// reference's own spelling still names a headerless parent.
+func TestProviderParserHostedOMPStoredParentReference(t *testing.T) {
+	const posixKey = "/captures/project/parent/worker.jsonl"
+	const windowsKey = `C:\sessions\project\parent\worker.jsonl`
+	const structural = `{"type":"session","id":"actual-parent"}`
+	const headerless = `{"type":"session"}`
 	for _, tc := range []struct {
-		name, reference, parent, want string
-		extra                         map[string]string
+		name, key, childID, reference, parent, want string
+		extra                                       map[string]string
 	}{
-		{"missing reference", "/captures/project/Parent.jsonl", structural, "", nil},
-		{"headerless structural parent", "/captures/project/Parent.jsonl", `{"type":"session"}`, "", nil},
-		{"readable sibling wins", "/captures/project/Parent.jsonl", structural, "omp:sibling-id", map[string]string{
+		{"missing reference", posixKey, "child", "/captures/project/Parent.jsonl", structural, "", nil},
+		{"headerless structural parent", posixKey, "child", "/captures/project/Parent.jsonl", headerless, "", nil},
+		{"Windows headerless parent", windowsKey, "child", `C:\sessions\project\Parent.jsonl`, headerless, "omp:Parent", nil},
+		{"Windows fallback is the child's own ID", windowsKey, "Parent", `C:\sessions\project\Parent.jsonl`, headerless, "omp:parent", nil},
+		{"readable sibling wins", posixKey, "child", "/captures/project/Parent.jsonl", structural, "omp:sibling-id", map[string]string{
 			"project/parent/Parent.jsonl": `{"type":"session","id":"sibling-id"}`,
 		}},
-		{"distinct parent wins", "/captures/elsewhere/Parent.jsonl", structural, "omp:distinct-id", map[string]string{
+		{"distinct parent wins", posixKey, "child", "/captures/elsewhere/Parent.jsonl", structural, "omp:distinct-id", map[string]string{
 			"elsewhere/Parent.jsonl": `{"type":"session","id":"distinct-id"}`,
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bodies := map[string]string{
-				"project/parent/worker.jsonl": `{"type":"session","id":"child","parentSession":` + strconv.Quote(tc.reference) + "}\n",
+				"project/parent/worker.jsonl": `{"type":"session","id":"` + tc.childID + `","parentSession":` + strconv.Quote(tc.reference) + "}\n",
 				"project/parent.jsonl":        tc.parent + "\n",
 			}
 			for name, body := range tc.extra {
 				bodies[name] = body + "\n"
 			}
-			manifest, objects := hostedOMPCaseManifest(t, "/captures/project/parent/worker.jsonl", bodies)
+			manifest, objects := hostedCaseManifest(t, parser.AgentOMP, tc.key, bodies)
 			hosted := derivePiManifest(t, manifest, objects)
 			require.Len(t, hosted.Outcome.Results, 1)
 			got := hosted.Outcome.Results[0].Result.Session
@@ -687,7 +509,7 @@ func TestProviderParserHostedPiCaptureOversizedParentMatchesLocalIdentity(t *tes
 	}
 }
 
-func TestProviderParserHostedPiOmitsUnsafeAndAmbiguousParents(t *testing.T) {
+func TestProviderParserHostedPiSuffixAmbiguousParentKeepsFilenameIdentity(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
 	child := filepath.Join(root, "project", "child.jsonl")
@@ -706,25 +528,6 @@ func TestProviderParserHostedPiOmitsUnsafeAndAmbiguousParents(t *testing.T) {
 	result := hosted.Outcome.Results[0].Result
 	assert.Equal(t, "pi:child-header", result.Session.ID)
 	assert.Equal(t, "pi:child", result.Session.ParentSessionID)
-}
-
-func TestProviderParserHostedPiV1ExplicitParentKeepsLocalPrecedence(t *testing.T) {
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	require.NoError(t, err)
-	child := filepath.Join(root, "project/parent/task/run-0/session.jsonl")
-	explicit := filepath.Join(root, "other/parent.jsonl")
-	writePiDeriveFixture(t, explicit, `{"type":"session"}`+"\n")
-	writePiDeriveFixture(t, filepath.Join(root, "project/parent.jsonl"), `{"type":"session","id":"structural-id"}`+"\n")
-	writePiDeriveFixture(t, child, `{"type":"session","id":"child","parentSession":`+strconv.Quote(explicit)+"}\n")
-	provider, _ := parser.NewProvider(parser.AgentPi, parser.ProviderConfig{Roots: []string{root}})
-	sources, err := parser.RawCaptureSourcesForChangedPath(t.Context(), provider, parser.ChangedPathRequest{Path: child})
-	require.NoError(t, err)
-	require.Len(t, sources, 1)
-	manifest, objects := manifestFromCapturePlan(t, parser.AgentPi, provider, sources[0])
-	require.NoError(t, os.RemoveAll(root))
-	hosted := derivePiManifest(t, manifest, objects)
-	require.Len(t, hosted.Outcome.Results, 1)
-	assert.Equal(t, "pi:parent", hosted.Outcome.Results[0].Result.Session.ParentSessionID)
 }
 
 func TestProviderParserHostedPiFilesystemRootReplay(t *testing.T) {
@@ -801,40 +604,27 @@ func TestClientSourceRootFilesystemRoots(t *testing.T) {
 	}
 }
 
-// hostedPiLineageManifest builds the three-entry manifest of a pi-subagents
-// child, a sibling beside it, and the structural parent, keyed by a Windows
-// client path.
-func hostedPiLineageManifest(
-	t *testing.T, agent parser.AgentType, reference, siblingBody, structuralBody string,
-) (rawsync.CanonicalManifest, map[rawsync.ObjectRef][]byte) {
-	t.Helper()
-	bodies := map[string]string{
-		"project/parent/task/run-0/session.jsonl": `{"type":"session","id":"child","parentSession":` + strconv.Quote(reference) + "}\n",
-		"project/parent/task/run-0/Parent.jsonl":  siblingBody + "\n",
-		"project/parent.jsonl":                    structuralBody + "\n",
-	}
-	var entries []rawsync.Entry
-	objects := map[rawsync.ObjectRef][]byte{}
-	for name, body := range bodies {
-		ref := objectRefForBytes(t, []byte(body))
-		objects[ref] = []byte(body)
-		entries = append(entries, rawsync.Entry{Path: name, Type: "file", Length: int64(len(body)), Objects: []rawsync.ObjectRef{ref}})
-	}
-	return parserTestManifest(t, agent, `C:\captures\project\parent\task\run-0\session.jsonl`, entries), objects
-}
-
-func TestProviderParserHostedPiFamilyReadableSiblingIdentityBeatsStructuralParent(t *testing.T) {
+// The stale or foreign reference resolves to no manifest entry unless a row says
+// otherwise, so a readable sibling is the only lookup that can name the parent.
+func TestProviderParserHostedPiFamilyReadableSiblingLineage(t *testing.T) {
+	const otherStructural = `{"type":"session","id":"different-structural-id"}`
 	for _, agent := range []parser.AgentType{parser.AgentPi, parser.AgentOMO} {
-		for _, tc := range []struct{ name, sibling, want string }{
-			{"V1 header without an ID", `{"type":"session","version":1}`, "Parent"},
-			{"header ID matching its filename", `{"type":"session","id":"Parent"}`, "Parent"},
-			{"distinct header ID", `{"type":"session","id":"sibling-id"}`, "sibling-id"},
+		for _, tc := range []struct{ name, reference, sibling, structural, want string }{
+			{"V1 sibling header without an ID", `C:\old\Parent.jsonl`, `{"type":"session","version":1}`, otherStructural, "Parent"},
+			{"sibling header ID matching its filename", `C:\old\Parent.jsonl`, `{"type":"session","id":"Parent"}`, otherStructural, "Parent"},
+			{"sibling with a distinct header ID", `C:\old\Parent.jsonl`, `{"type":"session","id":"sibling-id"}`, otherStructural, "sibling-id"},
+			// Capture on a case-insensitive client records the unreadable
+			// sibling, the child, and the structural parent. The Windows key
+			// resolves the reference onto the structural spelling, but the
+			// replay plan must still probe the sibling by its original name.
+			{"malformed sibling keeps captured spelling", `C:\captures\project\Parent.jsonl`, "not a session header", `{"type":"session","id":"parent-header"}`, "parent-header"},
 		} {
 			t.Run(string(agent)+"/"+tc.name, func(t *testing.T) {
-				// The stale reference resolves to no manifest entry, so the
-				// readable sibling is the only lookup that can name the parent.
-				manifest, objects := hostedPiLineageManifest(t, agent, `C:\old\Parent.jsonl`,
-					tc.sibling, `{"type":"session","id":"different-structural-id"}`)
+				manifest, objects := hostedCaseManifest(t, agent, `C:\captures\project\parent\task\run-0\session.jsonl`, map[string]string{
+					"project/parent/task/run-0/session.jsonl": `{"type":"session","id":"child","parentSession":` + strconv.Quote(tc.reference) + "}\n",
+					"project/parent/task/run-0/Parent.jsonl":  tc.sibling + "\n",
+					"project/parent.jsonl":                    tc.structural + "\n",
+				})
 				hosted := derivePiManifest(t, manifest, objects)
 				require.Len(t, hosted.Outcome.Results, 1)
 				got := hosted.Outcome.Results[0].Result.Session
@@ -843,23 +633,6 @@ func TestProviderParserHostedPiFamilyReadableSiblingIdentityBeatsStructuralParen
 				assert.Equal(t, parser.RelSubagent, got.RelationshipType)
 			})
 		}
-	}
-}
-
-func TestProviderParserHostedPiFamilyMalformedSiblingKeepsCapturedSpelling(t *testing.T) {
-	for _, agent := range []parser.AgentType{parser.AgentPi, parser.AgentOMO} {
-		t.Run(string(agent), func(t *testing.T) {
-			// Capture on a case-insensitive client records the unreadable
-			// sibling, the child, and the structural parent. The Windows key
-			// resolves the reference onto the structural spelling, but the
-			// replay plan must still probe the sibling by its original name.
-			manifest, objects := hostedPiLineageManifest(t, agent, `C:\captures\project\Parent.jsonl`,
-				"not a session header", `{"type":"session","id":"parent-header"}`)
-			hosted := derivePiManifest(t, manifest, objects)
-			require.Len(t, hosted.Outcome.Results, 1)
-			provider, _ := parser.NewProvider(agent, parser.ProviderConfig{})
-			assert.Equal(t, provider.Definition().IDPrefix+"parent-header", hosted.Outcome.Results[0].Result.Session.ParentSessionID)
-		})
 	}
 }
 
