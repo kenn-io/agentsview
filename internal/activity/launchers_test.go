@@ -31,3 +31,46 @@ func TestResolveLaunchersUsesKnownRunsAndCountsInteractiveAncestors(t *testing.T
 		})
 	}
 }
+
+func TestResolveLaunchersParentTitles(t *testing.T) {
+	t.Run("resolves direct, loaded, and nested parent titles with cycle guard", func(t *testing.T) {
+		runs := []SessionMeta{
+			{SessionID: "in-range-parent", ExplicitTitle: "In-range parent"},
+			{SessionID: "direct-child", IsSubagent: true, NeedsParentTitle: true, ParentSessionID: "in-range-parent"},
+			{SessionID: "external-child", IsSubagent: true, NeedsParentTitle: true, ParentSessionID: "external-parent"},
+			{SessionID: "nested-leaf", IsSubagent: true, NeedsParentTitle: true, ParentSessionID: "unnamed-mid"},
+			{SessionID: "named-child", ExplicitTitle: "Own title", IsSubagent: true, ParentSessionID: "in-range-parent"},
+			{SessionID: "orphan-child", IsSubagent: true, NeedsParentTitle: true, ParentSessionID: "deleted-parent"},
+			{SessionID: "cycle-a", IsSubagent: true, NeedsParentTitle: true, ParentSessionID: "cycle-b"},
+			{SessionID: "cycle-b", IsSubagent: true, NeedsParentTitle: true, ParentSessionID: "cycle-a"},
+		}
+		store := map[string]Launcher{
+			"external-parent": {ID: "external-parent", ExplicitTitle: "External parent"},
+			"unnamed-mid":     {ID: "unnamed-mid", IsSubagent: true, ParentSessionID: "root-named"},
+			"root-named":      {ID: "root-named", ExplicitTitle: "Root ancestor"},
+		}
+		var loadedBatches [][]string
+		got, err := ResolveLaunchers(t.Context(), runs, map[string]bool{}, func(_ context.Context, ids []string) ([]Launcher, error) {
+			loadedBatches = append(loadedBatches, append([]string(nil), ids...))
+			var out []Launcher
+			for _, id := range ids {
+				if row, ok := store[id]; ok {
+					out = append(out, row)
+				}
+			}
+			return out, nil
+		})
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{
+			"direct-child":   "In-range parent",
+			"external-child": "External parent",
+			"nested-leaf":    "Root ancestor",
+		}, got.ParentTitles)
+		assert.Contains(t, got.Examined, "in-range-parent")
+		assert.Contains(t, got.Examined, "external-parent")
+		assert.Contains(t, got.Examined, "unnamed-mid")
+		assert.Contains(t, got.Examined, "root-named")
+		assert.Contains(t, got.Examined, "deleted-parent")
+		assert.Len(t, loadedBatches, 2)
+	})
+}

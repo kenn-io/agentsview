@@ -2257,3 +2257,96 @@ func TestZCodeToolResultImageUpgradeReparsesAndIndexes(t *testing.T) {
 	).Scan(&occCount))
 	assert.Positive(t, occCount)
 }
+
+func TestClaudeSubagentMetaTitleLateArrivalAndScopedUpgrade(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	projectDir := filepath.Join(root, "-workspace-demo")
+	parentPath := filepath.Join(projectDir, "parent-1.jsonl")
+	subPath := filepath.Join(projectDir, "parent-1", "subagents", "agent-a1.jsonl")
+	metaPath := filepath.Join(projectDir, "parent-1", "subagents", "agent-a1.meta.json")
+
+	parentBody := testjsonl.JoinJSONL(
+		`{"type":"user","timestamp":"2026-11-29T10:00:00Z","uuid":"u1","sessionId":"parent-1","cwd":"/workspace/demo","message":{"role":"user","content":"start"}}`,
+		`{"type":"assistant","timestamp":"2026-11-29T10:00:05Z","uuid":"a1","parentUuid":"u1","sessionId":"parent-1","cwd":"/workspace/demo","message":{"id":"m1","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
+	)
+	subBody := testjsonl.JoinJSONL(
+		`{"parentUuid":null,"isSidechain":true,"agentId":"a1","type":"user","timestamp":"2026-11-29T10:01:00Z","uuid":"su1","sessionId":"parent-1","cwd":"/workspace/demo","message":{"role":"user","content":"implement task 4"}}`,
+		`{"parentUuid":"su1","isSidechain":true,"agentId":"a1","type":"assistant","timestamp":"2026-11-29T10:01:05Z","uuid":"sa1","sessionId":"parent-1","cwd":"/workspace/demo","message":{"id":"sm1","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"done"}],"usage":{"input_tokens":10,"output_tokens":5}}}`,
+	)
+	dbtest.WriteTestFile(t, parentPath, []byte(parentBody))
+	dbtest.WriteTestFile(t, subPath, []byte(subBody))
+
+	database := dbtest.OpenTestDB(t)
+	cfg := sync.EngineConfig{
+		Machine:                           "local",
+		AgentDirs:                         map[parser.AgentType][]string{parser.AgentClaude: {root}},
+		DisableFilesystemProjectDiscovery: true,
+	}
+	engine := sync.NewEngine(ctx, database, cfg)
+	t.Cleanup(engine.Close)
+
+	stats := engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	require.Equal(t, 2, stats.Synced)
+
+	before, err := database.GetSession(ctx, "agent-a1")
+	require.NoError(t, err)
+	require.NotNil(t, before)
+	assert.Nil(t, before.DisplayName)
+
+	// Late-arriving .meta.json without changing the .jsonl transcript must
+	// trigger a refresh and populate session_name.
+	dbtest.WriteTestFile(t, metaPath, []byte(`{"agentType":"general-purpose","description":"Audit auth handler: token checks","finished":true}`))
+	stats = engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	require.Equal(t, 1, stats.Synced)
+
+	afterLate, err := database.GetSession(ctx, "agent-a1")
+	require.NoError(t, err)
+	require.NotNil(t, afterLate)
+	require.NotNil(t, afterLate.DisplayName)
+	assert.Equal(t, "Audit auth handler: token checks", *afterLate.DisplayName)
+
+	// Repeat sync with no further changes must not reparse.
+	stats = engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	assert.Zero(t, stats.Synced)
+
+	// Simulate an archive upgrading from data version 195 with a pre-fix
+	// unnamed subagent row; reopening at 196 must schedule a scoped Claude
+	// reparse that keeps session identity and fills session_name.
+	engine.Close()
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET session_name = NULL, data_version = 195`); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `PRAGMA user_version = 195`)
+		return err
+	}))
+	dbPath := database.Path()
+	require.NoError(t, database.Close())
+
+	needsSync, fullRebuild, _, err := db.ArchiveResyncState(ctx, dbPath)
+	require.NoError(t, err)
+	assert.True(t, needsSync)
+	assert.False(t, fullRebuild)
+
+	reopened, err := db.OpenIsolated(ctx, dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+	engine = sync.NewEngine(ctx, reopened, cfg)
+	t.Cleanup(engine.Close)
+
+	stats = engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	require.Equal(t, 2, stats.Synced)
+
+	upgraded, err := reopened.GetSessionFull(ctx, "agent-a1")
+	require.NoError(t, err)
+	require.NotNil(t, upgraded)
+	require.NotNil(t, upgraded.DisplayName)
+	assert.Equal(t, "Audit auth handler: token checks", *upgraded.DisplayName)
+	require.NotNil(t, upgraded.FilePath)
+	assert.Equal(t, subPath, *upgraded.FilePath)
+}

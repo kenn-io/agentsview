@@ -9710,10 +9710,38 @@ func (e *Engine) providerSourceUnchangedInDB(
 		DataVersion: e.db.GetDataVersionByAgentPath(ctx, lookupPath, string(agent)),
 	}
 	fresh := providerSourceMetadataFresh(stored)
+	if fresh && agent == parser.AgentClaude && e.claudeSubagentMetaTitleChanged(ctx, providerDiscoveredPath(source)) {
+		fresh = false
+	}
 	if fresh {
 		e.stampProviderStatHashForConfirmedSource(ctx, preParseStatHash)
 	}
 	return fresh
+}
+
+// claudeSubagentMetaTitleChanged reports whether a Claude subagent transcript
+// has a non-empty sibling .meta.json description while its stored session_name
+// is still absent or empty. Checking this keeps transcript-only fingerprints
+// intact for hash checkpoints while letting a late-arriving sidecar trigger a
+// full parse once.
+func (e *Engine) claudeSubagentMetaTitleChanged(
+	ctx context.Context, path string,
+) bool {
+	if _, ok := parser.ClaudeSubagentMetaPath(path); !ok {
+		return false
+	}
+	if e.db.ArchiveContent().UsageOnly() {
+		return false
+	}
+	if parser.ReadClaudeSubagentMetaDescription(path) == "" {
+		return false
+	}
+	id := e.idPrefix + strings.TrimSuffix(filepath.Base(path), ".jsonl")
+	storedName, found, err := e.db.GetSessionName(ctx, id)
+	if err != nil || !found {
+		return true
+	}
+	return storedName == ""
 }
 
 func providerSourceMetadataFresh(stored db.VirtualContainerMemberFreshness) bool {
@@ -9878,6 +9906,9 @@ func (e *Engine) providerSingleSessionFresh(
 	sessionID := claudeSessionIDFromPath(path)
 	if sessionID == "" {
 		return 0, false, false, false
+	}
+	if e.claudeSubagentMetaTitleChanged(ctx, path) {
+		return 0, false, true, false
 	}
 	lookupPath := path
 	if e.pathRewriter != nil {

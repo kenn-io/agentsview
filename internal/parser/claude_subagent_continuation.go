@@ -3,11 +3,53 @@ package parser
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/tidwall/gjson"
 )
+
+const claudeSubagentMetaMaxBytes = 64 << 10
+
+// ClaudeSubagentMetaPath returns the sibling .meta.json path for a Claude
+// subagent transcript (<project>/<parent>/subagents/.../agent-*.jsonl).
+func ClaudeSubagentMetaPath(path string) (string, bool) {
+	if _, _, ok := claudeSubagentTranscriptRel(path); !ok {
+		return "", false
+	}
+	return strings.TrimSuffix(path, ".jsonl") + ".meta.json", true
+}
+
+// ReadClaudeSubagentMetaDescription returns the trimmed description recorded
+// in a Claude subagent transcript's sibling .meta.json sidecar, or "" when
+// the sidecar is absent, unreadable, oversized, or has no string description.
+func ReadClaudeSubagentMetaDescription(path string) string {
+	metaPath, ok := ClaudeSubagentMetaPath(path)
+	if !ok {
+		return ""
+	}
+	f, err := os.Open(metaPath)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > claudeSubagentMetaMaxBytes {
+		return ""
+	}
+	data, err := io.ReadAll(io.LimitReader(f, claudeSubagentMetaMaxBytes+1))
+	if err != nil || len(data) > claudeSubagentMetaMaxBytes {
+		return ""
+	}
+	res := gjson.GetBytes(data, "description")
+	if res.Type != gjson.String {
+		return ""
+	}
+	return strings.TrimSpace(res.Str)
+}
 
 // A Claude sub-agent transcript lives under a parent session's subagents tree:
 // <project>/<parent-session>/subagents/<agent-id>.jsonl, or deeper for tools

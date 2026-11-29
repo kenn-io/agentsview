@@ -158,7 +158,7 @@ func TestClaudeProviderSourceMethods(t *testing.T) {
 	require.Len(t, plan.Roots, 1)
 	assert.Equal(t, root, plan.Roots[0].Path)
 	assert.True(t, plan.Roots[0].Recursive)
-	assert.Equal(t, []string{"*.jsonl"}, plan.Roots[0].IncludeGlobs)
+	assert.Equal(t, []string{"*.jsonl", "agent-*.meta.json"}, plan.Roots[0].IncludeGlobs)
 
 	discovered, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -1337,6 +1337,163 @@ func TestClaudeProviderParseIncrementalEmptyTruncationNeedsFullParse(t *testing.
 	require.NoError(t, err)
 	assert.Equal(t, IncrementalNeedsFullParse, status)
 	assert.True(t, outcome.ForceReplace)
+}
+
+func TestClaudeSubagentMetaTitle(t *testing.T) {
+	tests := []struct {
+		name      string
+		relPath   string
+		jsonl     string
+		metaJSON  string
+		wantTitle string
+	}{
+		{
+			name:      "subagent reads description from sibling meta.json",
+			relPath:   filepath.Join("proj", "parent-1", "subagents", "agent-a1.jsonl"),
+			jsonl:     claudeProviderFixture("audit auth handler"),
+			metaJSON:  `{"agentType":"general-purpose","description":"  Audit auth handler: token checks  ","finished":true}`,
+			wantTitle: "Audit auth handler: token checks",
+		},
+		{
+			name:      "nested workflow subagent reads sibling meta.json",
+			relPath:   filepath.Join("proj", "parent-1", "subagents", "workflows", "wf-1", "agent-w1.jsonl"),
+			jsonl:     claudeProviderFixture("workflow step"),
+			metaJSON:  `{"description":"Workflow review step"}`,
+			wantTitle: "Workflow review step",
+		},
+		{
+			name:    "transcript custom-title takes precedence over meta.json",
+			relPath: filepath.Join("proj", "parent-1", "subagents", "agent-a2.jsonl"),
+			jsonl: testjsonl.JoinJSONL(
+				testjsonl.ClaudeUserJSON("work", tsEarly),
+				testjsonl.ClaudeAssistantJSON("done", tsEarlyS1),
+				`{"type":"custom-title","customTitle":"Renamed subagent"}`,
+			),
+			metaJSON:  `{"description":"Meta fallback"}`,
+			wantTitle: "Renamed subagent",
+		},
+		{
+			name:    "transcript ai-title takes precedence over meta.json",
+			relPath: filepath.Join("proj", "parent-1", "subagents", "agent-a3.jsonl"),
+			jsonl: testjsonl.JoinJSONL(
+				testjsonl.ClaudeUserJSON("work", tsEarly),
+				testjsonl.ClaudeAssistantJSON("done", tsEarlyS1),
+				`{"type":"ai-title","aiTitle":"Generated title"}`,
+			),
+			metaJSON:  `{"description":"Meta fallback"}`,
+			wantTitle: "Generated title",
+		},
+		{
+			name:      "malformed meta.json leaves SessionName empty without error",
+			relPath:   filepath.Join("proj", "parent-1", "subagents", "agent-a4.jsonl"),
+			jsonl:     claudeProviderFixture("work"),
+			metaJSON:  `{not valid json`,
+			wantTitle: "",
+		},
+		{
+			name:      "non-string description leaves SessionName empty",
+			relPath:   filepath.Join("proj", "parent-1", "subagents", "agent-a5.jsonl"),
+			jsonl:     claudeProviderFixture("work"),
+			metaJSON:  `{"description":123}`,
+			wantTitle: "",
+		},
+		{
+			name:      "top-level session ignores sibling meta.json",
+			relPath:   filepath.Join("proj", "session-root.jsonl"),
+			jsonl:     claudeProviderFixture("root prompt"),
+			metaJSON:  `{"description":"Should be ignored"}`,
+			wantTitle: "",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			jsonlPath := filepath.Join(root, tc.relPath)
+			writeSourceFile(t, jsonlPath, tc.jsonl)
+			if tc.metaJSON != "" {
+				metaPath := strings.TrimSuffix(jsonlPath, ".jsonl") + ".meta.json"
+				writeSourceFile(t, metaPath, tc.metaJSON)
+			}
+			provider, ok := NewProvider(AgentClaude, ProviderConfig{
+				Roots:   []string{root},
+				Machine: "devbox",
+			})
+			require.True(t, ok)
+			sources, err := provider.Discover(t.Context())
+			require.NoError(t, err)
+			require.Len(t, sources, 1)
+
+			outcome, err := provider.Parse(t.Context(), ParseRequest{Source: sources[0], Machine: "devbox"})
+			require.NoError(t, err)
+			require.Len(t, outcome.Results, 1)
+			assert.Equal(t, tc.wantTitle, outcome.Results[0].Result.Session.SessionName)
+		})
+	}
+}
+
+func TestClaudeSubagentMetaChangedPathCaptureAndStatHash(t *testing.T) {
+	root := t.TempDir()
+	subPath := filepath.Join(root, "-Users-dev-proj", "parent-1", "subagents", "agent-a1.jsonl")
+	metaPath := strings.TrimSuffix(subPath, ".jsonl") + ".meta.json"
+	topPath := filepath.Join(root, "-Users-dev-proj", "parent-1.jsonl")
+	writeSourceFile(t, topPath, claudeProviderFixture("root"))
+	writeSourceFile(t, subPath, claudeProviderFixture("subagent"))
+
+	provider, ok := NewProvider(AgentClaude, ProviderConfig{
+		Roots:   []string{root},
+		Machine: "devbox",
+	})
+	require.True(t, ok)
+	hasher, ok := provider.(MultiFileStatHasher)
+	require.True(t, ok)
+
+	topDigestBefore := hasher.ComputeMultiFileStatHash(topPath)
+	subDigestBefore := hasher.ComputeMultiFileStatHash(subPath)
+	require.NotZero(t, subDigestBefore)
+
+	writeSourceFile(t, metaPath, `{"description":"Review query plan"}`)
+
+	subDigestAfter := hasher.ComputeMultiFileStatHash(subPath)
+	assert.NotEqual(t, subDigestBefore, subDigestAfter, "writing sibling .meta.json must change subagent stat digest")
+	assert.Equal(t, topDigestBefore, hasher.ComputeMultiFileStatHash(topPath), "top-level stat digest must stay unchanged")
+
+	changed, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{
+		Path: metaPath, EventKind: "write", WatchRoot: root,
+	})
+	require.NoError(t, err)
+	require.Len(t, changed, 1)
+	assert.Equal(t, subPath, changed[0].DisplayPath)
+
+	rawChanged, err := RawCaptureSourcesForChangedPath(t.Context(), provider, ChangedPathRequest{
+		Path: metaPath, EventKind: "write", WatchRoot: root,
+	})
+	require.NoError(t, err)
+	require.Len(t, rawChanged, 1)
+	assert.Equal(t, subPath, rawChanged[0].DisplayPath)
+
+	captureProvider, ok := provider.(RawCaptureProvider)
+	require.True(t, ok)
+	plan, err := captureProvider.PlanRawCapture(t.Context(), changed[0])
+	require.NoError(t, err)
+	var capturedPaths []string
+	for _, entry := range plan.Entries {
+		capturedPaths = append(capturedPaths, entry.LocalPath)
+	}
+	assert.Contains(t, capturedPaths, subPath)
+	assert.Contains(t, capturedPaths, metaPath)
+
+	emptyName := ""
+	incOutcome, status, err := provider.ParseIncremental(t.Context(), IncrementalRequest{
+		Source:            changed[0],
+		Fingerprint:       SourceFingerprint{Key: subPath, Size: int64(len(claudeProviderFixture("subagent")))},
+		SessionID:         "agent-a1",
+		Offset:            int64(len(claudeProviderFixture("subagent"))),
+		StoredSessionName: &emptyName,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, IncrementalNeedsFullParse, status)
+	assert.True(t, incOutcome.ForceReplace)
 }
 
 func claudeProviderFixture(firstMessage string) string {

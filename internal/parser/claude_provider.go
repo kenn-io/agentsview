@@ -225,6 +225,11 @@ func (p *claudeProvider) PlanRawCapture(
 			"read Claude tool results: %s", rawCaptureFilesystemError(err),
 		)
 	}
+	if metaPath, ok := ClaudeSubagentMetaPath(src.Path); ok && IsRegularFile(metaPath) {
+		sidecars = append(sidecars, metaPath)
+		slices.Sort(sidecars)
+		sidecars = slices.Compact(sidecars)
+	}
 	for _, path := range sidecars {
 		rel, err := filepath.Rel(src.Root, path)
 		if err != nil {
@@ -247,12 +252,17 @@ func (p *claudeProvider) PlanRawCapture(
 // ComputeMultiFileStatHash implements parser.MultiFileStatHasher for the
 // Claude transcript. Tool-result companions are immutable and do not affect
 // the transcript freshness gate; raw capture enumerates them separately.
+// Subagent transcripts fold their sibling .meta.json so a sidecar written
+// after the initial parse invalidates stat-verified freshness.
 // digest exists so stat-verified freshness persists in provider_freshness
 // across process restarts, sparing a fresh engine (daemon restart or a
 // one-shot CLI sync) the full-content hash that Fingerprint performs for
 // every unchanged transcript. The ctime term in the tuple preserves the
 // in-place-rewrite detection the content hash provided.
 func (p *claudeProvider) ComputeMultiFileStatHash(chatPath string) uint64 {
+	if metaPath, ok := ClaudeSubagentMetaPath(chatPath); ok {
+		return fileStatTupleDigest(0xC1, chatPath, metaPath)
+	}
 	return fileStatTupleDigest(0xC1, chatPath)
 }
 
@@ -309,6 +319,7 @@ func (p *claudeProvider) Parse(
 		siblingLineage:              claudeSourceIsProjectLevel(req.Source, path),
 		persistedOutputPathResolver: persistedOutputPathResolver,
 		aiTitleFallback:             true,
+		subagentMetaTitle:           true,
 	}
 	results, excludedIDs, err := claudeParseFile(ctx, path, project, machine, opts)
 	if err != nil {
@@ -391,6 +402,11 @@ func (p *claudeProvider) ParseIncremental(
 			errors.New("claude source path unavailable")
 	}
 	if req.Offset > 0 && req.Fingerprint.Size < req.Offset {
+		return IncrementalOutcome{ForceReplace: true},
+			IncrementalNeedsFullParse, nil
+	}
+	if req.StoredSessionName != nil && *req.StoredSessionName == "" &&
+		ReadClaudeSubagentMetaDescription(path) != "" {
 		return IncrementalOutcome{ForceReplace: true},
 			IncrementalNeedsFullParse, nil
 	}
@@ -538,7 +554,7 @@ func claudeLayoutSpecClaude() claudeLayoutSpec {
 		agent:         AgentClaude,
 		dirLabel:      "Claude project directory",
 		debounceScope: "projects",
-		watchGlobs:    []string{"*.jsonl"},
+		watchGlobs:    []string{"*.jsonl", "agent-*.meta.json"},
 		listFiles:     ClaudeProjectSessionFiles,
 	}
 }
@@ -755,6 +771,9 @@ func (s claudeSourceSet) sourcesForChangedPath(
 		); err != nil || len(sources) > 0 {
 			return sources, err
 		}
+		if source, ok := s.sourceForSubagentMetaPath(root, req.Path); ok {
+			return []SourceRef{source}, nil
+		}
 		source, ok := s.sourceForChangedPath(root, req.Path, allowMissing)
 		if !ok {
 			return nil, nil
@@ -767,12 +786,28 @@ func (s claudeSourceSet) sourcesForChangedPath(
 		); err != nil || len(sources) > 0 {
 			return sources, err
 		}
+		if source, ok := s.sourceForSubagentMetaPath(root, req.Path); ok {
+			return []SourceRef{source}, nil
+		}
 		source, ok := s.sourceForChangedPath(root, req.Path, allowMissing)
 		if ok {
 			return []SourceRef{source}, nil
 		}
 	}
 	return nil, nil
+}
+
+func (s claudeSourceSet) sourceForSubagentMetaPath(
+	root, changedPath string,
+) (SourceRef, bool) {
+	if s.spec.agent != AgentClaude || !strings.HasSuffix(changedPath, ".meta.json") {
+		return SourceRef{}, false
+	}
+	jsonlPath := strings.TrimSuffix(changedPath, ".meta.json") + ".jsonl"
+	if _, _, ok := claudeSubagentTranscriptRel(jsonlPath); !ok {
+		return SourceRef{}, false
+	}
+	return s.sourceRef(root, jsonlPath)
 }
 
 func (s claudeSourceSet) FindSource(

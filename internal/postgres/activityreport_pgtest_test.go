@@ -873,3 +873,50 @@ func TestPGGetActivityReportAutomationFilterAndSessionSplit(t *testing.T) {
 		})
 	}
 }
+
+func TestPGGetActivityReportSubagentFallsBackToParentTitle(t *testing.T) {
+	t.Parallel()
+	_, store := prepareUsageSchema(t, usageTestSchema)
+	ctx := t.Context()
+
+	_, err := store.DB().ExecContext(ctx, `
+		INSERT INTO sessions (
+			id, machine, project, agent, session_name, first_message,
+			relationship_type, parent_session_id,
+			started_at, ended_at, message_count, user_message_count
+		) VALUES
+			('parent-named', 'test-machine', 'parent-proj', 'claude', 'auth-refactor', 'parent prompt',
+			 '', NULL, '2026-06-14T09:00:00Z'::timestamptz, '2026-06-14T10:00:00Z'::timestamptz, 2, 1),
+			('child-unnamed', 'test-machine', 'child-proj', 'claude', NULL, 'private child prompt',
+			 'subagent', 'parent-named', '2026-06-16T10:00:00Z'::timestamptz, '2026-06-16T10:05:00Z'::timestamptz, 2, 1),
+			('child-named', 'test-machine', 'child-proj', 'claude', 'Audit auth handler: token checks', 'private child prompt',
+			 'subagent', 'parent-named', '2026-06-16T10:10:00Z'::timestamptz, '2026-06-16T10:15:00Z'::timestamptz, 2, 1),
+			('parent-unnamed', 'test-machine', 'other-proj', 'claude', NULL, 'private parent prompt',
+			 '', NULL, '2026-06-14T09:00:00Z'::timestamptz, '2026-06-14T10:00:00Z'::timestamptz, 2, 1),
+			('child-orphan-title', 'test-machine', 'child-proj', 'claude', NULL, 'private child prompt',
+			 'subagent', 'parent-unnamed', '2026-06-16T10:20:00Z'::timestamptz, '2026-06-16T10:25:00Z'::timestamptz, 2, 1)`)
+	require.NoError(t, err)
+	_, err = store.DB().ExecContext(ctx, `
+		INSERT INTO messages (
+			session_id, ordinal, role, content, timestamp, content_length, model
+		) VALUES
+			('child-unnamed', 1, 'user', 'go', '2026-06-16T10:00:00Z'::timestamptz, 2, ''),
+			('child-unnamed', 2, 'assistant', 'ok', '2026-06-16T10:05:00Z'::timestamptz, 2, 'opus'),
+			('child-named', 1, 'user', 'go', '2026-06-16T10:10:00Z'::timestamptz, 2, ''),
+			('child-named', 2, 'assistant', 'ok', '2026-06-16T10:15:00Z'::timestamptz, 2, 'opus'),
+			('child-orphan-title', 1, 'user', 'go', '2026-06-16T10:20:00Z'::timestamptz, 2, ''),
+			('child-orphan-title', 2, 'assistant', 'ok', '2026-06-16T10:25:00Z'::timestamptz, 2, 'opus')`)
+	require.NoError(t, err)
+
+	r, err := store.GetActivityReport(ctx, db.AnalyticsFilter{Timezone: "UTC"},
+		pgDayQuery(t, "2026-06-16", "UTC"))
+	require.NoError(t, err)
+
+	titles := make(map[string]string, len(r.BySession))
+	for _, row := range r.BySession {
+		titles[row.SessionID] = row.Title
+	}
+	assert.Equal(t, "auth-refactor", titles["child-unnamed"])
+	assert.Equal(t, "Audit auth handler: token checks", titles["child-named"])
+	assert.Equal(t, "child-proj", titles["child-orphan-title"])
+}

@@ -1048,8 +1048,12 @@ func (e *Engine) processProviderFile(
 				providerSemantics,
 			)
 			indexChanged, indexVerified := false, true
-			if file.Agent == parser.AgentCodex {
+			switch file.Agent {
+			case parser.AgentCodex:
 				indexChanged, indexVerified = e.codexCachedIndexSessionNameState(ctx, file.Path)
+			case parser.AgentClaude:
+				indexChanged = e.claudeSubagentMetaTitleChanged(ctx, file.Path)
+			default:
 			}
 			if !cacheFresh {
 				e.clearSkip(ctx, cacheKey)

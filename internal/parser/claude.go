@@ -494,6 +494,9 @@ func claudeParseFile(
 	} else if opts.aiTitleFallback && !renameSeen {
 		displayName = compatibleAI
 	}
+	if displayName == "" && !renameSeen && opts.subagentMetaTitle {
+		displayName = ReadClaudeSubagentMetaDescription(path)
+	}
 
 	meta := claudeSessionMeta{
 		sourceSessionID: sourceSessionID,

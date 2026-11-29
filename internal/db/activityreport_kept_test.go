@@ -725,3 +725,50 @@ func TestActivityOngoingUsageLateTerminal(t *testing.T) {
 	clearKeptActivity(d)
 	require.Equal(t, got, keptActivityBuild(t, d, f, q, true))
 }
+
+func TestActivityKeptInvalidatesOnExternalParentRenameAndRestore(t *testing.T) {
+	ctx := t.Context()
+	d := testDB(t)
+	insertSession(t, d, "parent", "project-a", func(s *Session) {
+		s.Agent = "claude"
+		s.SessionName = new("Initial parent")
+		s.StartedAt = new("2026-06-12T09:00:00Z")
+		s.EndedAt = new("2026-06-12T10:00:00Z")
+	})
+	insertSession(t, d, "child", "project-a", func(s *Session) {
+		s.Agent = "claude"
+		s.RelationshipType = "subagent"
+		s.ParentSessionID = new("parent")
+		s.StartedAt = new("2026-06-14T10:00:00Z")
+		s.EndedAt = new("2026-06-14T10:05:00Z")
+	})
+	seedMessage(t, d, "child", 1, "user", "2026-06-14T10:00:00Z", "")
+	seedMessage(t, d, "child", 2, "assistant", "2026-06-14T10:05:00Z", "opus")
+
+	q := dayQuery(t, "2026-06-14", "UTC")
+	f := AnalyticsFilter{Timezone: "UTC", IncludeSubagents: true, IncludeForks: true}
+
+	first := keptActivityBuild(t, d, f, q, true)
+	require.Len(t, first.Sessions, 1)
+	assert.Equal(t, "Initial parent", first.Sessions[0].Title)
+	keptActivityBuild(t, d, f, q, false)
+
+	require.NoError(t, d.RenameSession(ctx, "parent", new("Updated parent")))
+	renamed := keptActivityBuild(t, d, f, q, true)
+	require.Len(t, renamed.Sessions, 1)
+	assert.Equal(t, "Updated parent", renamed.Sessions[0].Title)
+	keptActivityBuild(t, d, f, q, false)
+
+	require.NoError(t, d.SoftDeleteSession(ctx, "parent"))
+	deleted := keptActivityBuild(t, d, f, q, true)
+	require.Len(t, deleted.Sessions, 1)
+	assert.Equal(t, "project-a", deleted.Sessions[0].Title)
+	keptActivityBuild(t, d, f, q, false)
+
+	_, err := d.RestoreSession(ctx, "parent")
+	require.NoError(t, err)
+	restored := keptActivityBuild(t, d, f, q, true)
+	require.Len(t, restored.Sessions, 1)
+	assert.Equal(t, "Updated parent", restored.Sessions[0].Title)
+	keptActivityBuild(t, d, f, q, false)
+}

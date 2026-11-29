@@ -91,7 +91,7 @@ func (s *Store) activityReportLaunchers(ctx context.Context, filter db.Analytics
 			}
 		}
 		ctx = chdriver.Context(ctx, chdriver.WithExternalTable(table))
-		rows, err := s.queryContext(ctx, `SELECT s.id, s.is_automated, s.relationship_type = 'subagent', ifNull(s.is_launched, false), if(s.relationship_type = 'subagent', ifNull(s.parent_session_id, ''), ''), (`+where+`), s.push_version FROM sessions s WHERE s.id IN (SELECT id FROM activity_launcher_ids) AND s.deleted_at IS NULL`, args...)
+		rows, err := s.queryContext(ctx, `SELECT s.id, COALESCE(NULLIF(s.display_name, ''), NULLIF(s.session_name, ''), ''), s.is_automated, s.relationship_type = 'subagent', ifNull(s.is_launched, false), if(s.relationship_type = 'subagent', ifNull(s.parent_session_id, ''), ''), (`+where+`), s.push_version FROM sessions s WHERE s.id IN (SELECT id FROM activity_launcher_ids) AND s.deleted_at IS NULL`, args...)
 		if err != nil {
 			return nil, err
 		}
@@ -100,7 +100,7 @@ func (s *Store) activityReportLaunchers(ctx context.Context, filter db.Analytics
 		for rows.Next() {
 			var row activity.Launcher
 			var version uint64
-			if err := rows.Scan(&row.ID, &row.IsAutomated, &row.IsSubagent, &row.IsLaunched, &row.ParentSessionID, &row.MatchesFilter, &version); err != nil {
+			if err := rows.Scan(&row.ID, &row.ExplicitTitle, &row.IsAutomated, &row.IsSubagent, &row.IsLaunched, &row.ParentSessionID, &row.MatchesFilter, &version); err != nil {
 				return nil, err
 			}
 			versions[row.ID] = version
@@ -304,11 +304,14 @@ func (s *Store) endedActivityReportKey(
 	// hash sums and the count identify the set without listing it. The read
 	// depends on nothing below, so it runs while they do.
 	var candidates activityCandidateDigest
-	var parents []string
+	var launcherParents []string
+	var titleParents []string
 	candidatesRead := make(chan error, 1)
 	go func() {
-		err := s.queryRowContext(ctx, `SELECT `+chActivityCandidateDigestSQL+`, groupUniqArrayIf(ifNull(s.parent_session_id, ''), ifNull(s.is_launched, false) AND ifNull(s.parent_session_id, '') != '')
-			FROM sessions s WHERE `+candidateWhere, candidateArgs...).Scan(&candidates.hash, &candidates.count, &parents)
+		err := s.queryRowContext(ctx, `SELECT `+chActivityCandidateDigestSQL+`,
+			groupUniqArrayIf(ifNull(s.parent_session_id, ''), ifNull(s.is_launched, false) AND ifNull(s.parent_session_id, '') != ''),
+			groupUniqArrayIf(ifNull(s.parent_session_id, ''), s.relationship_type = 'subagent' AND COALESCE(NULLIF(s.display_name, ''), NULLIF(s.session_name, ''), '') = '' AND ifNull(s.parent_session_id, '') != '')
+			FROM sessions s WHERE `+candidateWhere, candidateArgs...).Scan(&candidates.hash, &candidates.count, &launcherParents, &titleParents)
 		if err != nil {
 			err = fmt.Errorf("reading activity candidate sessions: %w", err)
 		}
@@ -318,9 +321,12 @@ func (s *Store) endedActivityReportKey(
 	if err := errors.Join(err, <-candidatesRead); err != nil || key == "" {
 		return "", err
 	}
-	runs := make([]activity.SessionMeta, 0, len(parents))
-	for _, id := range parents {
-		runs = append(runs, activity.SessionMeta{SessionID: "\x00" + id, IsSubagent: true, IsLaunched: true, ParentSessionID: id})
+	runs := make([]activity.SessionMeta, 0, len(launcherParents)+len(titleParents))
+	for _, id := range launcherParents {
+		runs = append(runs, activity.SessionMeta{SessionID: "\x00l:" + id, IsSubagent: true, IsLaunched: true, ParentSessionID: id})
+	}
+	for _, id := range titleParents {
+		runs = append(runs, activity.SessionMeta{SessionID: "\x00t:" + id, IsSubagent: true, NeedsParentTitle: true, ParentSessionID: id})
 	}
 	launchers, versions, err := s.activityReportLaunchers(ctx, filter, runs, nil)
 	if err != nil {
@@ -463,7 +469,7 @@ func (s *Store) activityReportSessions(
 	s.activitySessionQueries.Add(1)
 	query := `SELECT
 		s.id,
-		COALESCE(NULLIF(s.display_name, ''), NULLIF(s.session_name, ''), NULLIF(s.project, ''), s.id) AS display_name,
+		COALESCE(NULLIF(s.display_name, ''), NULLIF(s.session_name, ''), '') AS explicit_title,
 		s.project,
 		s.agent,
 		s.machine,
@@ -489,15 +495,17 @@ func (s *Store) activityReportSessions(
 	versions := map[string]uint64{}
 	for rows.Next() {
 		var m activity.SessionMeta
+		var explicitTitle string
 		var startedAt, endedAt any
 		var version uint64
 		if err := rows.Scan(
-			&m.SessionID, &m.Title, &m.Project, &m.Agent,
+			&m.SessionID, &explicitTitle, &m.Project, &m.Agent,
 			&m.Machine, &startedAt, &endedAt, &m.IsAutomated, &m.IsSubagent, &m.IsLaunched, &m.ParentSessionID, &version,
 		); err != nil {
 			return nil, nil, nil, fmt.Errorf(
 				"scanning clickhouse activity report session: %w", err)
 		}
+		m = m.WithExplicitTitle(explicitTitle)
 		m.StartedAt = formatDBTime(startedAt)
 		m.EndedAt = formatDBTime(endedAt)
 		sessions = append(sessions, m)

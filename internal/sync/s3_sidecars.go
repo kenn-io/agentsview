@@ -12,8 +12,41 @@ import (
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/kit/atomicfile"
 )
+
+func hydrateS3ClaudeSubagentMeta(sessionPath, sessionURI string) error {
+	metaURI, ok := parser.ClaudeS3SubagentMetaURI(sessionURI)
+	if !ok {
+		return nil
+	}
+	rc, err := fetchS3Object(metaURI)
+	if err != nil {
+		if isMissingS3Object(err) {
+			return nil
+		}
+		return err
+	}
+	defer rc.Close()
+	localPath := strings.TrimSuffix(sessionPath, ".jsonl") + ".meta.json"
+	if err := os.MkdirAll(filepath.Dir(localPath), 0o755); err != nil {
+		return err
+	}
+	f, err := os.Create(localPath)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(f, rc); err != nil {
+		_ = f.Close()
+		_ = os.Remove(localPath)
+		if isMissingS3Object(err) {
+			return nil
+		}
+		return err
+	}
+	return f.Close()
+}
 
 func hydrateS3ClaudeToolResults(
 	sessionPath, sessionURI string,

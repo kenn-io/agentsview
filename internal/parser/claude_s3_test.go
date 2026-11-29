@@ -162,3 +162,58 @@ func TestClaudeSubagentTranscriptPathsS3(t *testing.T) {
 		})
 	}
 }
+
+func TestDiscoverAndStatClaudeS3FoldsSubagentMeta(t *testing.T) {
+	oldList := listS3Objects
+	oldStat := statS3Object
+	t.Cleanup(func() {
+		listS3Objects = oldList
+		statS3Object = oldStat
+	})
+
+	sessionMtime := time.Unix(100, 0)
+	metaMtime := time.Unix(250, 0)
+	subURI := "s3://bucket/laptop/raw/claude/proj/parent-1/subagents/agent-a1.jsonl"
+	metaURI := "s3://bucket/laptop/raw/claude/proj/parent-1/subagents/agent-a1.meta.json"
+	topURI := "s3://bucket/laptop/raw/claude/proj/parent-1.jsonl"
+	topMetaURI := "s3://bucket/laptop/raw/claude/proj/parent-1.meta.json"
+
+	listS3Objects = func(root string) ([]S3Object, error) {
+		if root == "s3://bucket/laptop/raw/claude" {
+			return []S3Object{
+				{URI: topURI, Size: 10, LastModified: sessionMtime, Fingerprint: "s3-meta:top"},
+				{URI: topMetaURI, Size: 99, LastModified: metaMtime, Fingerprint: "s3-meta:topmeta"},
+				{URI: subURI, Size: 20, LastModified: sessionMtime, Fingerprint: "s3-meta:sub"},
+				{URI: metaURI, Size: 30, LastModified: metaMtime, Fingerprint: "s3-meta:submeta"},
+			}, nil
+		}
+		return nil, nil
+	}
+	statS3Object = func(uri string) (S3Object, error) {
+		switch uri {
+		case subURI:
+			return S3Object{URI: subURI, Size: 20, LastModified: sessionMtime, Fingerprint: "s3-meta:sub"}, nil
+		case metaURI:
+			return S3Object{URI: metaURI, Size: 30, LastModified: metaMtime, Fingerprint: "s3-meta:submeta"}, nil
+		default:
+			return S3Object{}, errors.New("not found")
+		}
+	}
+
+	got := ClaudeProjectSessionFiles("s3://bucket/laptop/raw/claude")
+	require.Len(t, got, 2)
+	byPath := map[string]DiscoveredFile{}
+	for _, f := range got {
+		byPath[f.Path] = f
+	}
+	assert.Equal(t, int64(10), byPath[topURI].SourceSize, "top-level session must ignore sibling .meta.json")
+	assert.Equal(t, int64(50), byPath[subURI].SourceSize)
+	assert.Equal(t, metaMtime.UnixNano(), byPath[subURI].SourceMtime)
+	assert.Contains(t, byPath[subURI].SourceFingerprint, "submeta")
+
+	statted, err := StatClaudeS3Session(subURI)
+	require.NoError(t, err)
+	assert.Equal(t, int64(50), statted.Size)
+	assert.Equal(t, metaMtime, statted.LastModified)
+	assert.Contains(t, statted.Fingerprint, "submeta")
+}

@@ -33,20 +33,40 @@ func (p *claudeProvider) S3PostFetchHydrate(
 	return nil
 }
 
+// ClaudeS3SubagentMetaURI returns the sibling .meta.json object URI for a
+// Claude subagent transcript under .../subagents/.../agent-*.jsonl.
+func ClaudeS3SubagentMetaURI(uri string) (string, bool) {
+	sessionPath, ok := strings.CutSuffix(uri, ".jsonl")
+	if !ok || !strings.HasPrefix(pathBase(sessionPath), "agent-") {
+		return "", false
+	}
+	if !strings.Contains(sessionPath, "/subagents/") {
+		return "", false
+	}
+	return sessionPath + ".meta.json", true
+}
+
 // StatClaudeS3Session returns metadata for a Claude transcript plus matching
-// tool-result sidecars that can change parsed content without changing JSONL.
+// tool-result and subagent .meta.json sidecars that can change parsed content
+// without changing JSONL.
 func StatClaudeS3Session(uri string) (S3Object, error) {
 	obj, err := statS3Object(uri)
 	if err != nil {
 		return S3Object{}, err
 	}
-	return foldClaudeS3SidecarMetadata(obj, func(root string) []S3Object {
+	obj = foldClaudeS3SidecarMetadata(obj, func(root string) []S3Object {
 		objects, err := listS3Objects(root)
 		if err != nil {
 			return nil
 		}
 		return objects
-	}), nil
+	})
+	if metaURI, ok := ClaudeS3SubagentMetaURI(obj.URI); ok {
+		if metaObj, metaErr := statS3Object(metaURI); metaErr == nil {
+			obj = foldS3ObjectMetadata(obj, metaObj)
+		}
+	}
+	return obj, nil
 }
 
 func foldClaudeS3SidecarMetadata(
@@ -157,6 +177,14 @@ func claudeS3SidecarObjects(uri string, all []S3Object) []S3Object {
 		for _, candidate := range all {
 			if strings.HasPrefix(candidate.URI, prefix) {
 				matched = append(matched, candidate)
+			}
+		}
+	}
+	if metaURI, ok := ClaudeS3SubagentMetaURI(uri); ok {
+		for _, candidate := range all {
+			if candidate.URI == metaURI {
+				matched = append(matched, candidate)
+				break
 			}
 		}
 	}
