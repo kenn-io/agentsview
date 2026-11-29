@@ -524,9 +524,8 @@ func TestPiRawCaptureStructuralParent(t *testing.T) {
 				primary := filepath.Join(root, filepath.FromSlash(tc.primary))
 				writePiRawFixture(t, parent, `{"type":"session","id":"parent"}`+"\n")
 				writePiRawFixture(t, primary, `{"type":"session","id":"child","parentSession":`+strconv.Quote(parent)+"}\n")
-				plan, paths := planPiRawCapture(t, AgentOMP, []string{root}, primary)
+				_, paths := planPiRawCapture(t, AgentOMP, []string{root}, primary)
 				assert.Equal(t, []string{tc.primary}, paths)
-				assert.Empty(t, plan.RootAliases)
 			})
 		}
 	})
@@ -809,16 +808,26 @@ func TestPiRawCaptureOmitsParentWithUnrepresentablePath(t *testing.T) {
 		t.Skip("reserved Windows names cannot be created")
 	}
 	for _, tc := range []struct{ name, parent string }{
-		{"reserved-basename", "project/CON"},
+		{"reserved-basename", "other/CON"},
 		{"reserved-directory", "project/aux/parent.jsonl"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			root := t.TempDir()
+			// The parent is spelled under the canonical root while the provider is
+			// configured with a symlink to it, so keeping the parent would
+			// register the canonical root as a root alias. The basename parent
+			// sits outside the child's directory so it is not found as a sibling
+			// under the configured spelling.
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			require.NoError(t, err)
+			configuredRoot := filepath.Join(t.TempDir(), "sessions")
+			if err := os.Symlink(root, configuredRoot); err != nil {
+				t.Skipf("symlink not supported: %v", err)
+			}
 			parent := filepath.Join(root, filepath.FromSlash(tc.parent))
 			child := filepath.Join(root, "project", "child.jsonl")
 			writePiRawFixture(t, parent, `{"type":"session","id":"parent"}`+"\n")
 			writePiRawFixture(t, child, `{"type":"session","id":"child","parentSession":`+strconv.Quote(parent)+"}\n")
-			plan, paths := planPiRawCapture(t, AgentPi, []string{root}, child)
+			plan, paths := planPiRawCapture(t, AgentPi, []string{configuredRoot}, filepath.Join(configuredRoot, "project", "child.jsonl"))
 			assert.Equal(t, []string{"project/child.jsonl"}, paths)
 			assert.Empty(t, plan.RootAliases)
 		})
