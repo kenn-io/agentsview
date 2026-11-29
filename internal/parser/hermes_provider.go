@@ -451,13 +451,15 @@ type hermesSourceSet struct {
 	agent              AgentType
 	roots              []string
 	profilesContainers map[string]bool
-	// spellings maps a root to the spelling configured before shared
-	// configuration resolved its links.
-	spellings map[string]string
-	// useSpellings is set for raw capture only: roles and the spelled-home
-	// database watch come from configured spellings. Local sync keeps the
-	// resolved roots.
+	// useSpellings is set for raw capture only: raw sync hands each root as a
+	// role-bearing selector, so a root's role and the spelled-home database
+	// watch come from the root string itself. Local sync keeps the resolved
+	// roots.
 	useSpellings bool
+	// linked maps a bare .../sessions selector that is a link to the directory
+	// configuration bound it to, so a link retargeted after load never moves a
+	// running provider's configured root. Raw capture only.
+	linked map[string]string
 }
 
 func newHermesSourceSet(agent AgentType, roots []string) hermesSourceSet {
@@ -476,54 +478,89 @@ func newHermesSourceSetWithConfig(agent AgentType, cfg ProviderConfig) hermesSou
 		}
 		sources.profilesContainers[filepath.Clean(root)] = true
 	}
+	// A root spelled as both the container and a real bare sessions directory
+	// has two selectors; the container's own lexical selector carries its role,
+	// so neither the saved flag nor the metadata may make the bare root one.
+	colliding := make(map[string]bool)
+	if sources.useSpellings {
+		for root, spellings := range cfg.MetadataDirs {
+			colliding[filepath.Clean(root)] = HermesRawContainerCollides(root, spellings)
+		}
+	}
 	for root, enabled := range cfg.RawCaptureHermesProfilesContainerRoots {
-		if enabled {
+		if enabled && !colliding[filepath.Clean(root)] {
 			markContainer(root)
 		}
 	}
 	if sources.useSpellings {
-		// Configuration records each root's spelling before resolving it.
+		// A linked profiles container resolves to a plain root, so its role
+		// comes from the spelling configuration recorded before resolving it.
 		for root, spellings := range cfg.MetadataDirs {
-			if len(spellings) == 0 {
-				continue
-			}
-			if sources.spellings == nil {
-				sources.spellings = make(map[string]string)
-			}
-			// A root configured under its own spelling and as an alias keeps
-			// its own spelling; raw sync gives the alias its own root.
-			spelling := spellings[0]
-			if slices.Contains(spellings, filepath.Clean(root)) {
-				spelling = filepath.Clean(root)
-			}
-			sources.spellings[filepath.Clean(root)] = spelling
-			if slices.ContainsFunc(spellings, isHermesProfilesContainer) {
+			collides := colliding[filepath.Clean(root)]
+			if !collides && slices.ContainsFunc(spellings, isHermesProfilesContainer) {
 				markContainer(root)
+			}
+			for _, spelling := range spellings {
+				// Raw sync selects a contained bare link as <home>/sessions, and
+				// a colliding container as its own lexical selector.
+				if filepath.Base(spelling) != "sessions" && !(collides && isHermesProfilesContainer(spelling)) {
+					continue
+				}
+				selector := HermesRawSelector(spelling)
+				if samePath(selector, root) {
+					continue
+				}
+				if sources.linked == nil {
+					sources.linked = make(map[string]string)
+				}
+				sources.linked[selector] = filepath.Clean(root)
 			}
 		}
 	}
 	return sources
 }
 
-// spelling returns the configured spelling of root, or root itself when the
-// provider was built from already resolved roots.
-func (s hermesSourceSet) spelling(root string) string {
-	if spelling, ok := s.spellings[filepath.Clean(root)]; ok {
-		return spelling
+// HermesRawSelector is the selector raw sync uses for a spelling whose leaf may
+// be a link: the spelled leaf under its resolved parent.
+func HermesRawSelector(spelling string) string {
+	return filepath.Join(hermesRawEventPath(filepath.Dir(spelling)), filepath.Base(spelling))
+}
+
+// HermesRawContainerCollides reports whether root is spelled both as the
+// profiles container and as a real bare sessions directory, which would
+// otherwise share one selector string.
+func HermesRawContainerCollides(root string, spellings []string) bool {
+	return slices.ContainsFunc(spellings, isHermesProfilesContainer) &&
+		slices.ContainsFunc(spellings, func(spelling string) bool {
+			return filepath.Base(spelling) == "sessions" && samePath(HermesRawSelector(spelling), root)
+		})
+}
+
+// physical returns the directory a raw selector was bound to at configuration
+// load: a bare sessions link's target, otherwise the selector itself.
+func (s hermesSourceSet) physical(root string) string {
+	if target, ok := s.linked[filepath.Clean(root)]; ok {
+		return target
 	}
 	return root
 }
 
 // ResolveMetadataDir records a Hermes root's configured spelling.
-// Configuration resolves symlinks before providers see a root, while raw
-// capture takes a root's role (profiles container, sessions directory or home)
-// from that spelling, so an alias or a linked container would otherwise change
-// role. Local sync ignores the spelling and keeps the resolved root.
+// Configuration resolves symlinks before providers see a root, so raw sync
+// marks a linked profiles container from its recorded spelling and gives every
+// other role its own selector string. Local sync ignores the spelling and keeps
+// the resolved root.
 func (f hermesProviderFactory) ResolveMetadataDir(path string) (string, error) {
 	if f.spec.agent != AgentHermes {
 		return "", nil
 	}
 	return absoluteHermesPath(path), nil
+}
+
+// IsHermesProfilesContainerPath reports whether path is spelled as the default
+// Hermes profiles container, which raw sync keeps as a container selector.
+func IsHermesProfilesContainerPath(path string) bool {
+	return isHermesProfilesContainer(path)
 }
 
 func (s hermesSourceSet) isProfilesContainer(root string) bool {
@@ -549,7 +586,22 @@ func (p *hermesProvider) IsHermesProfilesContainerRoot(root string) bool {
 	// Only a selected container counts; an explicit state.db sharing the
 	// directory selects that home alone.
 	for _, entry := range p.hermesRawRoots() {
-		if entry.Container && samePath(entry.Dir, root) {
+		if entry.Container && (samePath(entry.Dir, root) || samePath(entry.Target, root)) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsHermesProfilesContainerSelector reports whether one configured selector
+// string is a profiles container, unlike the root form above, which answers
+// for every selector that shares the directory.
+func (p *hermesProvider) IsHermesProfilesContainerSelector(selector string) bool {
+	if p.spec.agent != AgentHermes {
+		return false
+	}
+	for _, entry := range p.hermesRawRoots() {
+		if entry.Container && samePath(entry.Dir, selector) {
 			return true
 		}
 	}
@@ -935,11 +987,12 @@ func (s hermesSourceSet) WatchPlan(context.Context) (WatchPlan, error) {
 	roots := make([]WatchRoot, 0, len(s.roots))
 	for _, root := range s.roots {
 		if s.isProfilesContainer(root) {
+			physical := s.physical(root)
 			roots = append(roots, WatchRoot{
-				Path:         root,
+				Path:         physical,
 				Recursive:    true,
 				IncludeGlobs: []string{"state.db", "state.db-wal", "*.jsonl", "session_*.json"},
-				DebounceKey:  string(s.agent) + ":profiles:" + root,
+				DebounceKey:  string(s.agent) + ":profiles:" + physical,
 			})
 			continue
 		}
@@ -953,7 +1006,7 @@ func (s hermesSourceSet) WatchPlan(context.Context) (WatchPlan, error) {
 			})
 		}
 		if s.agent == AgentHermes {
-			root = hermesWatchRootPath(root)
+			root = hermesWatchRootPath(s.physical(root))
 		}
 		roots = append(roots, hermesWatchRoots(s.agent, root)...)
 	}
@@ -969,12 +1022,11 @@ func (s hermesSourceSet) spelledSessionsHome(root string) (string, bool) {
 	if !s.useSpellings {
 		return "", false
 	}
-	spelling := s.spelling(root)
-	if filepath.Base(spelling) != "sessions" {
+	if filepath.Base(root) != "sessions" {
 		return "", false
 	}
-	home := hermesRawEventPath(filepath.Dir(spelling))
-	resolved := hermesRawEventPath(root)
+	home := hermesRawEventPath(filepath.Dir(root))
+	resolved := hermesRawEventPath(s.physical(root))
 	if !rawCapturePathWithin(home, resolved) || samePath(resolved, filepath.Join(home, "sessions")) {
 		return "", false
 	}

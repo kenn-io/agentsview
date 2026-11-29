@@ -555,13 +555,23 @@ How a root is spelled decides what it captures:
   spelling to configure instead.
 - Any other directory, including a link to another home's `sessions/`, is a home
   or a flat transcript directory of its own and never picks up a database next
-  to it.
+  to it. An alias to a directory named `sessions`, `state.db` or
+  `.hermes/profiles` is uploaded as that directory's own home, never as a
+  container and never as its parent home.
 - `~/.hermes/profiles`, including a link to it, is a profiles container.
 
 Roles follow the spelling you configured, even after AgentsView resolves links
-in it. Start a new run ID if you retarget a configured link or change a directory
-between an ordinary home and a profiles container, even if its resolved path
-stays the same. A database-only home can omit `sessions/`;
+in it. Two spellings of one directory, such as a link `~/.hermes/sessions` and
+an alias to the same transcripts, each keep their own role in either order and
+upload as two sources that carry the same transcript files. This includes a
+profiles container and a bare `.../sessions` directory that resolve to the same
+directory. Start a new run ID
+if you retarget a configured link or change a directory between an ordinary
+home and a profiles container, even if its resolved path stays the same. A
+backfill run saved before this behavior resumes only for `.../state.db` roots
+and profiles containers. An ordinary home, a bare `.../sessions` or an alias
+could each have been saved as the same value, so those runs need a new run ID
+once. A database-only home can omit `sessions/`;
 AgentsView captures `state.db` and keeps the sessions path in its watch plan for
 transcripts added later. A configured profiles container stays the owner of its
 individual profile sources, including profiles created later. Symlinks and files

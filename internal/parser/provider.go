@@ -63,10 +63,11 @@ type ProviderConfig struct {
 	// semantics when a backfill rebuilds a provider from canonical roots.
 	RawCaptureHermesProfilesContainerRoots map[string]bool
 	// RawCaptureHermesSpellings makes Hermes take each root's role from the
-	// spelling in MetadataDirs, which configuration resolved away: a profiles
-	// container, and the spelled home of a bare sessions root that resolved to
-	// another directory inside that home, whose database is also watched. Raw
-	// sync sets it at runtime; local sync keeps its resolved roots.
+	// root string itself (explicit state.db, bare sessions or plain home) and a
+	// linked profiles container's role from the spelling in MetadataDirs, which
+	// configuration resolved away. A bare sessions root that links to another
+	// directory inside its home also watches that home's database. Raw sync
+	// sets it at runtime; local sync keeps its resolved roots.
 	RawCaptureHermesSpellings bool
 	Roots                     []string
 	Machine                   string

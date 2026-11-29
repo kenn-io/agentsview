@@ -25,13 +25,15 @@ const hermesRawCaptureMaxEntries = 4096
 // The configured owner can instead be its sessions directory or profiles parent.
 type hermesRawSource struct{ ConfiguredRoot, Home string }
 
-// hermesRawRoot is one configured Hermes root as raw capture reads it: the
-// directory to open, the spelling configured before shared configuration
-// resolved links, whether the root named state.db explicitly, and whether it
-// is a profiles container. An explicit state.db is never a container, even in
-// a directory named .hermes/profiles.
+// hermesRawRoot is one selector raw sync handed the provider: the directory to
+// open (for a bare sessions link, the link itself, never its target), whether
+// the selector named state.db explicitly, and whether it is a profiles
+// container. An explicit state.db is never a container, even in a directory
+// named .hermes/profiles.
 type hermesRawRoot struct {
-	Dir, Spelling            string
+	// Target is the directory capture opens: Dir, or for a linked bare
+	// sessions selector the directory configuration bound it to.
+	Dir, Target              string
 	ExplicitState, Container bool
 }
 
@@ -40,9 +42,10 @@ func (p *hermesProvider) hermesRawRoots() []hermesRawRoot {
 	out := make([]hermesRawRoot, 0, len(roots))
 	for _, root := range roots {
 		root = absoluteHermesPath(root)
-		entry := hermesRawRoot{Dir: root, Spelling: p.sources.spelling(root)}
+		entry := hermesRawRoot{Dir: root, Target: p.sources.physical(root)}
 		if filepath.Base(root) == "state.db" {
 			entry.Dir = filepath.Dir(root)
+			entry.Target = entry.Dir
 			entry.ExplicitState = true
 		}
 		entry.Container = !entry.ExplicitState && p.sources.isProfilesContainer(entry.Dir)
@@ -51,19 +54,20 @@ func (p *hermesProvider) hermesRawRoots() []hermesRawRoot {
 	return out
 }
 
-// hermesRawHome picks the home a root captures from its spelling, never from
-// the directory's current contents, so a source keeps one identity while its
-// database comes and goes. An explicit .../state.db names its directory. A bare
-// .../sessions is its parent home's transcript directory; one holding its own
-// state.db or sessions directory is ambiguous and is refused, pointing at the
-// explicit spelling. Any other root is the home itself.
+// hermesRawHome picks the home a selector captures from the selector string,
+// never from the directory's current contents, so a source keeps one identity
+// while its database comes and goes. An explicit .../state.db names its
+// directory. A bare .../sessions, real or linked, is its parent home's
+// transcript directory; one holding its own state.db or sessions directory is
+// ambiguous and is refused, pointing at the explicit spelling. Any other root
+// is the home itself.
 func hermesRawHome(root hermesRawRoot, resolved string) (string, error) {
-	if root.ExplicitState || filepath.Base(root.Spelling) != "sessions" {
+	if root.ExplicitState || filepath.Base(root.Dir) != "sessions" {
 		return resolved, nil
 	}
 	// The home is the spelled parent, never a link target's parent. A target
 	// outside the home is not captured; the plan skips it.
-	home := hermesRawEventPath(filepath.Dir(root.Spelling))
+	home := hermesRawEventPath(filepath.Dir(root.Dir))
 	if !rawCapturePathWithin(home, resolved) {
 		return home, nil
 	}
@@ -102,7 +106,7 @@ func (p *hermesProvider) ConfiguredRoots() []string {
 	roots := p.hermesRawRoots()
 	out := make([]string, 0, len(roots))
 	for _, root := range roots {
-		out = append(out, root.Dir)
+		out = append(out, root.Target)
 	}
 	return out
 }
@@ -156,7 +160,7 @@ func (p *hermesProvider) DiscoverRawCaptureSourcesEach(ctx context.Context, yiel
 	}
 	var scanErr error
 	for _, entry := range p.hermesRawRoots() {
-		configured := entry.Dir
+		configured := entry.Target
 		if err := ctx.Err(); err != nil {
 			return false, err
 		}
@@ -361,7 +365,7 @@ func (p *hermesProvider) RawCaptureSourcesForChangedPath(ctx context.Context, re
 		return nil
 	}
 	for _, entry := range p.hermesRawRoots() {
-		configured := entry.Dir
+		configured := entry.Target
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
