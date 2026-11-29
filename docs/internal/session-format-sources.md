@@ -3623,17 +3623,25 @@ schemas keep their existing ordering behavior.
   sibling outranks a case-folded persisted path unless the hosted stored path
   resolved onto that spelling.
   Capture collapses case variants only when filesystem identity confirms they
-  refer to the same file, retaining the structural path for case-sensitive
-  hosted replay while keeping OMP V1 filename identities from the original
-  reference. Configured-root symlinks retain in-root parent dependencies under
-  stable root-relative paths, with canonical target confinement. A root
+  refer to the same file, retaining the structural path. The manifest cannot
+  tell a verified case-insensitive alias from a case-sensitive client whose
+  case-different reference names nothing, so hosted replay never treats an
+  unresolved case-only reference as the structural parent: an OMP parent stays
+  empty and Pi and OMO keep the reference's filename identity, as local
+  parsing does on a case-sensitive client. A verified alias therefore replays
+  without its OMP parent link, or on the filename identity for Pi and OMO,
+  while the subagent relationship stays. Exact stored
+  links and stored Windows keys that resolve onto the structural entry still
+  keep the reference's filename identity. Configured-root symlinks retain
+  in-root parent dependencies under stable root-relative paths, with canonical target confinement. A root
   spelling that differs only by letter case counts as the configured root
   only when filesystem identity confirms it, and records a root alias only for
   a parent not already captured under the configured spelling. Readable V1
   parents without header IDs use filename fallback, and a readable sibling's
   identity, including that fallback, outranks structural recovery in hosted
   replay, which probes the sibling by the original reference's file name.
-  Missing case-distinct parents remain forks. Raw plans preserve physical
+  A parent present only under the reference's own spelling resolves by that
+  exact link. Raw plans preserve physical
   JSONL bytes, including malformed files, and include existing parent
   transcripts whose headers the parser consults.
   Dependencies must remain within the primary configured root. Hosted
@@ -3644,13 +3652,19 @@ schemas keep their existing ordering behavior.
   `TestPiRawCaptureOmitsAmbiguousPrimarySuffix`,
   `TestPiRawCaptureKeepsCaseDistinctHardLinks`,
   `TestProviderParserHostedPiFamilyParents`,
-  `TestProviderParserHostedOMPV1KeepsOriginalFilenameIdentity`,
+  `TestProviderParserHostedOMPCaseCollidingHardLinksOmitReferencedParent`,
+  `TestProviderParserHostedOMPV1StoredAliasKeepsOriginalFilenameIdentity`,
   `TestProviderParserHostedPiCaptureResolvesParentThroughConfiguredRootSymlink`,
   `TestPiProviderKeepsReadableV1ParentAheadOfStructuralRecovery`,
   `TestProviderParserHostedPiCapturePreservesCaseInsensitiveParentAliases`,
-  `TestProviderParserHostedPiCaseSensitiveReplayUsesCaseDistinctParentPaths`,
+  `TestProviderParserHostedPiUnverifiedCaseReferenceKeepsFilenameIdentity`,
+  `TestProviderParserHostedPiCaseDistinctMissingReferenceRoundTrip`,
   `TestProviderParserHostedPiCaseDistinctParentDoesNotImplySubagent`,
-  `TestProviderParserHostedOMPCaptureResolvesCaseInsensitiveParentAlias`,
+  `TestProviderParserHostedOMPCaseInsensitiveParentAliasOmitsAmbiguousParent`,
+  `TestProviderParserHostedOMPCaseDistinctMissingReferenceRoundTrip`,
+  `TestProviderParserHostedOMPExplicitOnlyCaseReferenceRoundTrip`,
+  `TestProviderParserHostedOMPUnverifiedCaseReferenceLeavesParentEmpty`,
+  `TestOMPRawCaptureCaseSpellingOfStructuralParent`,
   `TestProviderParserHostedPiCaptureResolvesCaseInsensitiveParentAliases`,
   `TestProviderParserHostedPiCaptureOversizedParentMatchesLocalIdentity`,
   `TestPiRawCaptureCarriesParentProbedAfterOversizedSibling`,

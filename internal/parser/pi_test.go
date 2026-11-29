@@ -656,7 +656,8 @@ func TestPiParentExactSiblingBeatsCaseFoldedPersistedPath(t *testing.T) {
 			"resolved stored path reads the resolved spelling once",
 			map[string]string{persisted: both[persisted]},
 			func(string) (string, bool) { return persisted, true },
-			"pi:persisted-case-variant", []string{persisted},
+			"pi:persisted-case-variant",
+			[]string{persisted},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

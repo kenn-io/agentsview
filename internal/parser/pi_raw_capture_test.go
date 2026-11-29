@@ -450,6 +450,53 @@ func TestOMPRawCaptureDeduplicatesCaseAliasAcrossConfiguredRootSymlink(t *testin
 	}, paths, "one case-insensitive directory entry must produce one manifest entry")
 }
 
+// An OMP reference whose spelling differs from the structural parent only by
+// letter case ships the structural entry whether the filesystem verifies one
+// directory entry or the reference names nothing, so replay never has to guess
+// between them. A parent present only under the reference's spelling stays as is.
+func TestOMPRawCaptureCaseSpellingOfStructuralParent(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		parentFile    string
+		caseSensitive bool
+		want          string
+	}{
+		{"verified case-insensitive alias", "parent.jsonl", false, "project/parent.jsonl"},
+		{"missing reference on a case-sensitive filesystem", "parent.jsonl", true, "project/parent.jsonl"},
+		{"explicit parent only on a case-sensitive filesystem", "Parent.jsonl", true, "project/Parent.jsonl"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			parent := filepath.Join(root, "project", tc.parentFile)
+			structural := filepath.Join(root, "project", "parent.jsonl")
+			reference := filepath.Join(root, "project", "Parent.jsonl")
+			child := filepath.Join(root, "project", "parent", "worker.jsonl")
+			writePiRawFixture(t, parent, `{"type":"session","id":"parent-header"}`+"\n")
+			writePiRawFixture(t, child, `{"type":"session","id":"child","parentSession":`+strconv.Quote(reference)+"}\n")
+			structuralInfo, structuralErr := os.Stat(structural)
+			referenceInfo, referenceErr := os.Stat(reference)
+			caseInsensitive := structuralErr == nil && referenceErr == nil && os.SameFile(structuralInfo, referenceInfo)
+			if caseInsensitive == tc.caseSensitive {
+				t.Skipf("requires a case-sensitive=%v filesystem", tc.caseSensitive)
+			}
+			provider, ok := NewProvider(AgentOMP, ProviderConfig{Roots: []string{root}})
+			require.True(t, ok)
+			sources, err := RawCaptureSourcesForChangedPath(t.Context(), provider, ChangedPathRequest{Path: child})
+			require.NoError(t, err)
+			require.Len(t, sources, 1)
+			plan, supported, err := ResolveRawCapturePlan(t.Context(), provider, sources[0])
+			require.NoError(t, err)
+			require.True(t, supported)
+			assert.Empty(t, plan.RootAliases)
+			var paths []string
+			for _, entry := range plan.Entries {
+				paths = append(paths, entry.Path)
+			}
+			assert.ElementsMatch(t, []string{tc.want, "project/parent/worker.jsonl"}, paths)
+		})
+	}
+}
+
 func TestPiRawCaptureOmitsUnmappableParentSymlink(t *testing.T) {
 	root := t.TempDir()
 	parent := filepath.Join(root, "parents", "parent.jsonl")

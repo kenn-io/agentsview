@@ -373,15 +373,13 @@ func piPersistedPathBase(value string) string {
 // primeParentID resolves a Pi-family parentSession reference. The sibling is
 // named by the original reference's basename, so a stored alias that resolved
 // onto a differently spelled file does not change which sibling is probed;
-// only the absolute fallback uses the resolved path. The boolean reports
-// whether a readable session header identified the parent. A header without an
-// ID still identifies its parent by filename, but a later explicit header ID
-// keeps precedence, as before. resolvedAlias reports that the materializer
-// resolved the stored path; only then may a differently cased spelling of the
-// sibling stand in for it.
+// only the absolute fallback uses the resolved path. A parent without a header
+// ID keeps the filename identity of the original reference. resolvedAlias
+// reports that the materializer resolved the stored path; only then may a
+// differently cased spelling of the sibling stand in for it.
 func (read piHeaderLookup) primeParentID(
 	childPath, originalPersistedPath, persistedPath string, resolvedAlias bool,
-) (string, bool) {
+) string {
 	base := piPersistedPathBase(originalPersistedPath)
 	localSibling := filepath.Join(filepath.Dir(childPath), base)
 	// A stored alias can resolve onto the sibling itself with different letter
@@ -393,25 +391,20 @@ func (read piHeaderLookup) primeParentID(
 		strings.EqualFold(filepath.Clean(localSibling), filepath.Clean(persistedPath)) {
 		localSibling = persistedPath
 	}
-	readable := false
 	// pi-subagents names every child session.jsonl, so a nested child's parent
 	// basename can match the child's own file. A session is never its own parent.
 	if filepath.Clean(localSibling) != filepath.Clean(childPath) {
-		headerID, ok := read.id(localSibling)
-		if headerID != "" {
-			return headerID, true
+		if headerID, _ := read.id(localSibling); headerID != "" {
+			return headerID
 		}
-		readable = ok
 	}
 	if filepath.IsAbs(persistedPath) &&
 		filepath.Clean(persistedPath) != filepath.Clean(localSibling) {
-		headerID, ok := read.id(persistedPath)
-		if headerID != "" {
-			return headerID, true
+		if headerID, _ := read.id(persistedPath); headerID != "" {
+			return headerID
 		}
-		readable = readable || ok
 	}
-	return strings.TrimSuffix(base, filepath.Ext(base)), readable
+	return strings.TrimSuffix(base, filepath.Ext(base))
 }
 
 // piSkillExpansionRE matches the user message Pi builds when it expands
@@ -906,21 +899,20 @@ func (read piHeaderLookup) ompParentID(childPath, parentReference, childID, stru
 
 // hostedOMPParentID resolves an OMP parentSession reference in local lookup
 // order. Hosted replay can only see a case-different spelling of the structural
-// parent, whether the stored path was left unresolved or resolved onto it. That
-// spelling never outranks an exact readable parent or sibling, and a header-less
-// parent keeps its original filename identity.
+// parent when a stored path resolved onto the structural spelling itself. An
+// unresolved reference never stands in for the structural parent, because a
+// case-sensitive client may simply lack that file. The structural spelling
+// never outranks an exact readable parent or sibling, and a header-less parent
+// keeps its original filename identity.
 func (read piHeaderLookup) hostedOMPParentID(
 	childPath, parentSession, originalParentSession, childID, structuralParentID string,
 	hosted, resolvedAlias bool,
 ) string {
 	parentID := read.ompParentID(childPath, parentSession, childID, structuralParentID)
 	structuralPath := filepath.Dir(childPath) + ".jsonl"
-	if !hosted || structuralParentID == "" ||
+	if !hosted || structuralParentID == "" || !resolvedAlias ||
+		filepath.Clean(parentSession) != filepath.Clean(structuralPath) ||
 		!strings.EqualFold(piPersistedPathBase(originalParentSession), filepath.Base(structuralPath)) {
-		return parentID
-	}
-	if resolvedAlias && filepath.Clean(parentSession) != filepath.Clean(structuralPath) ||
-		!resolvedAlias && parentID != "" {
 		return parentID
 	}
 	if id := read.ompStructuralParentID(childPath, childID, piPersistedPathSessionID(originalParentSession)); id != "" {
@@ -948,13 +940,11 @@ func (read piHeaderLookup) ompStructuralParentID(childPath, childID, filenameID 
 // childPath does not have that shape or no Pi transcript sits at
 // <parent>.jsonl. A delegated child's own children resolve to that child,
 // because the extension nests them below its session.jsonl stem.
-func (read piHeaderLookup) subagentParentID(childPath, filenameFallback string) string {
+func (read piHeaderLookup) subagentParentID(childPath string) string {
 	if !isPiSubagentPath(childPath) {
 		return ""
 	}
-	return read.transcriptIDWithFallback(
-		piSubagentParentPath(childPath), false, filenameFallback,
-	)
+	return read.transcriptID(piSubagentParentPath(childPath), false)
 }
 
 func isPiSubagentPath(childPath string) bool {
@@ -1069,9 +1059,6 @@ func resolvePiLineage(path, headerLine string, agent AgentType, idPrefix string,
 	// other Pi-family providers retain their existing path resolution.
 	var parentSessionID string
 	var resolvedAlias bool
-	// parentFromFilename marks a Pi-family parent that no header identified, so
-	// only the original reference's filename named it.
-	var parentFromFilename bool
 	if branchedFrom := gjson.Get(headerLine, "branchedFrom").Str; branchedFrom != "" {
 		parentSessionID = idPrefix + piPersistedPathSessionID(branchedFrom)
 	} else if parentSession := gjson.Get(headerLine, "parentSession").Str; parentSession != "" &&
@@ -1092,11 +1079,9 @@ func resolvePiLineage(path, headerLine string, agent AgentType, idPrefix string,
 				parentSessionID = idPrefix + parentID
 			}
 		} else {
-			parentID, readable := read.primeParentID(
+			parentSessionID = idPrefix + read.primeParentID(
 				path, originalParentSession, parentSession, resolvedAlias,
 			)
-			parentSessionID = idPrefix + parentID
-			parentFromFilename = !readable
 		}
 	} else if ompParentID != "" {
 		// Older OMP children omit parentSession entirely.
@@ -1111,14 +1096,9 @@ func resolvePiLineage(path, headerLine string, agent AgentType, idPrefix string,
 	// subagent. The header's parent wins when both are present.
 	var isPiSubagent bool
 	if agent == AgentPi || agent == AgentOMO {
-		fallback := ""
-		parentRef := gjson.Get(headerLine, "parentSession").Str
-		if resolve != nil && strings.EqualFold(piPersistedPathBase(parentRef), filepath.Base(piSubagentParentPath(path))) {
-			fallback = piPersistedPathSessionID(parentRef)
-		}
-		if parentID := read.subagentParentID(path, fallback); parentID != "" {
+		if parentID := read.subagentParentID(path); parentID != "" {
 			isPiSubagent = true
-			if parentSessionID == "" || (fallback != "" && !resolvedAlias && parentFromFilename) {
+			if parentSessionID == "" {
 				parentSessionID = idPrefix + parentID
 			}
 		}

@@ -216,7 +216,7 @@ func piRootRelative(root, candidate string) (string, bool) {
 	if prefix == filepath.Join(root, rel) {
 		return rel, true
 	}
-	for range strings.Split(rel, string(filepath.Separator)) {
+	for range strings.SplitSeq(rel, string(filepath.Separator)) {
 		prefix = filepath.Dir(prefix)
 	}
 	if !sameRootDirectory(prefix, filepath.Clean(root)) {

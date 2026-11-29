@@ -483,10 +483,6 @@ func matchProviderSource(
 	return matches[0].source, matches[0].members, nil
 }
 
-// rawCaptureSourceIdentityMatches validates the provider-owned logical source
-// identity independently of its physical capture entries. Logical keys must
-// survive capture exactly. A source keyed by its display path instead uses the
-// primary manifest-relative entry as its portable identity.
 func isPiFamily(agent parser.AgentType) bool {
 	switch agent {
 	case parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentPrimeAgent, parser.AgentStepCode:
@@ -496,6 +492,10 @@ func isPiFamily(agent parser.AgentType) bool {
 	}
 }
 
+// rawCaptureSourceIdentityMatches validates the provider-owned logical source
+// identity independently of its physical capture entries. Logical keys must
+// survive capture exactly. A source keyed by its display path instead uses the
+// primary manifest-relative entry as its portable identity.
 func rawCaptureSourceIdentityMatches(
 	source parser.SourceRef,
 	planKey string,
