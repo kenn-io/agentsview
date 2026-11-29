@@ -52,9 +52,17 @@ func (p *hermesProvider) hermesRawRoots() []hermesRawRoot {
 // state.db or sessions directory is ambiguous and is refused, pointing at the
 // explicit spelling. Any other root is the home itself.
 func hermesRawHome(root hermesRawRoot, resolved string) (string, error) {
-	if root.ExplicitState || filepath.Base(root.Spelling) != "sessions" ||
-		filepath.Base(resolved) != "sessions" {
+	if root.ExplicitState || filepath.Base(root.Spelling) != "sessions" {
 		return resolved, nil
+	}
+	home := filepath.Dir(resolved)
+	if filepath.Base(resolved) != "sessions" {
+		// A sessions link to another name inside its own home still belongs
+		// to that home; a target elsewhere is a flat transcript root.
+		home = hermesRawEventPath(filepath.Dir(root.Spelling))
+		if !rawCapturePathWithin(home, resolved) {
+			return resolved, nil
+		}
 	}
 	if hermesRawHomeHasOwnLayout(resolved) {
 		return "", incompleteDiscoveryError(AgentHermes, "plan Hermes sessions root "+resolved, invalidRawCapturePlan(
@@ -62,7 +70,7 @@ func hermesRawHome(root hermesRawRoot, resolved string) (string, error) {
 			filepath.Join(resolved, "state.db"),
 		))
 	}
-	return filepath.Dir(resolved), nil
+	return home, nil
 }
 
 func hermesRawHomeHasOwnLayout(root string) bool {
