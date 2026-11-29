@@ -955,6 +955,84 @@ func TestToolSubstringBuildScansUntilReady(t *testing.T) {
 	assert.Len(t, substringHits(t, d, ContentSearchFilter{Pattern: "updatedneedle", Sources: []string{"tool_input"}, Limit: 10}), 1)
 }
 
+func TestToolSubstringPendingWritesFollowCursor(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	seedSearchSession(t, d, "s", "proj", [][2]string{{"assistant", "running"}})
+	dropToolSubstringIndexForTest(t, d)
+	pending, err := prepareToolSubstringIndex(ctx, d.getWriter())
+	require.NoError(t, err)
+	require.True(t, pending)
+	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json,result_content)
+ SELECT id,session_id,'Read','Read','needle input','needle result' FROM messages WHERE session_id='s'`)
+	require.NoError(t, err)
+	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
+ VALUES('s',0,'','stdout','success','needle event',12,0)`)
+	require.NoError(t, err)
+	count := func(index string) int {
+		var n int
+		require.NoError(t, d.getReader().QueryRow(ctx, "SELECT count(*) FROM "+index+" WHERE "+index+" MATCH 'nee'").Scan(&n))
+		return n
+	}
+	for _, field := range toolSubstringFields {
+		assert.Zero(t, count(field.index))
+	}
+	filter := ContentSearchFilter{Pattern: "needle", Sources: []string{"tool_input", "tool_result"}, Limit: 10}
+	scan := substringHits(t, d, filter)
+	require.Len(t, scan, 3)
+	for done := false; !done; {
+		done, err = buildToolSubstringBatch(ctx, d.getWriter())
+		require.NoError(t, err)
+	}
+	assert.Equal(t, scan, substringHits(t, d, filter))
+	for _, field := range toolSubstringFields {
+		assert.Equal(t, 1, count(field.index))
+	}
+}
+
+func TestToolSubstringPendingWritesAtCursor(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	seedSearchSession(t, d, "s", "proj", [][2]string{{"assistant", "running"}})
+	dropToolSubstringIndexForTest(t, d)
+	pending, err := prepareToolSubstringIndex(ctx, d.getWriter())
+	require.NoError(t, err)
+	require.True(t, pending)
+	_, err = d.getWriter().ExecContext(ctx, "UPDATE stats SET value='1:2:0' WHERE key=?", toolSubstringStateKey)
+	require.NoError(t, err)
+	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json,result_content)
+ SELECT id,session_id,'Read','Read','needle input','needle result' FROM messages WHERE session_id='s'`)
+	require.NoError(t, err)
+	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
+ VALUES('s',0,'','stdout','success','needle event',12,0)`)
+	require.NoError(t, err)
+	count := func(index, term string) int {
+		var n int
+		require.NoError(t, d.getReader().QueryRow(ctx, "SELECT count(*) FROM "+index+" WHERE "+index+" MATCH ?", term).Scan(&n))
+		return n
+	}
+	assert.Equal(t, 1, count("tool_input_trigram_fts", "nee"))
+	assert.Equal(t, 1, count("tool_result_trigram_fts", "nee"))
+	assert.Zero(t, count("tool_event_trigram_fts", "nee"))
+	_, err = d.getWriter().ExecContext(ctx, "UPDATE tool_calls SET input_json='changed', result_content='changed'")
+	require.NoError(t, err)
+	assert.Zero(t, count("tool_input_trigram_fts", "nee"))
+	assert.Equal(t, 1, count("tool_result_trigram_fts", "cha"))
+	_, err = d.getWriter().ExecContext(ctx, "DELETE FROM tool_calls")
+	require.NoError(t, err)
+	assert.Zero(t, count("tool_result_trigram_fts", "cha"))
+	done, err := buildToolSubstringBatch(ctx, d.getWriter())
+	require.NoError(t, err)
+	require.False(t, done)
+	_, err = d.getWriter().ExecContext(ctx, "UPDATE tool_result_events SET content='changed'")
+	require.NoError(t, err)
+	assert.Zero(t, count("tool_event_trigram_fts", "nee"))
+	assert.Equal(t, 1, count("tool_event_trigram_fts", "cha"))
+	_, err = d.getWriter().ExecContext(ctx, "DELETE FROM tool_result_events")
+	require.NoError(t, err)
+	assert.Zero(t, count("tool_event_trigram_fts", "cha"))
+}
+
 func TestToolSubstringCursorSurvivesAnotherHandleRebuild(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "archive.db")

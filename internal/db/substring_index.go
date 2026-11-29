@@ -96,15 +96,25 @@ var toolSubstringFields = []toolSubstringField{
 	{"tool_event_trigram_fts", "tool_result_events", "content"},
 }
 
-func toolSubstringDDL(f toolSubstringField) string {
+// toolSubstringBuiltSQL identifies rows the builder has already passed. A
+// missing or unrecognized state keeps the existing trigger behavior.
+func toolSubstringBuiltSQL(field int, idExpr string) string {
+	return fmt.Sprintf(`NOT EXISTS (SELECT 1 FROM stats WHERE key='%s'
+ AND CAST(value AS TEXT) LIKE '1:%%:%%'
+ AND (CAST(substr(value, 3, instr(substr(value, 3), ':') - 1) AS INTEGER) < %d
+ OR (CAST(substr(value, 3, instr(substr(value, 3), ':') - 1) AS INTEGER) = %d
+ AND %s > CAST(substr(value, 3 + instr(substr(value, 3), ':')) AS INTEGER))))`, toolSubstringStateKey, field, field, idExpr)
+}
+
+func toolSubstringDDL(field int, f toolSubstringField) string {
 	return fmt.Sprintf(`CREATE VIRTUAL TABLE IF NOT EXISTS %[1]s USING fts5(%[3]s, content='', contentless_delete=1, tokenize='trigram', detail='none');
-CREATE TRIGGER IF NOT EXISTS %[1]s_ai AFTER INSERT ON %[2]s BEGIN
+CREATE TRIGGER IF NOT EXISTS %[1]s_ai AFTER INSERT ON %[2]s WHEN %[4]s BEGIN
  INSERT INTO %[1]s(rowid, %[3]s) VALUES(new.id, new.%[3]s); END;
-CREATE TRIGGER IF NOT EXISTS %[1]s_ad AFTER DELETE ON %[2]s BEGIN
+CREATE TRIGGER IF NOT EXISTS %[1]s_ad AFTER DELETE ON %[2]s WHEN %[5]s BEGIN
  DELETE FROM %[1]s WHERE rowid=old.id; END;
-CREATE TRIGGER IF NOT EXISTS %[1]s_au AFTER UPDATE OF %[3]s ON %[2]s WHEN old.%[3]s IS NOT new.%[3]s BEGIN
+CREATE TRIGGER IF NOT EXISTS %[1]s_au AFTER UPDATE OF %[3]s ON %[2]s WHEN old.%[3]s IS NOT new.%[3]s AND %[5]s BEGIN
  DELETE FROM %[1]s WHERE rowid=old.id;
- INSERT INTO %[1]s(rowid, %[3]s) VALUES(new.id, new.%[3]s); END;`, f.index, f.source, f.column)
+ INSERT INTO %[1]s(rowid, %[3]s) VALUES(new.id, new.%[3]s); END;`, f.index, f.source, f.column, toolSubstringBuiltSQL(field, "new.id"), toolSubstringBuiltSQL(field, "old.id"))
 }
 
 func dropToolSubstringSQL() []string {
@@ -166,8 +176,8 @@ func prepareToolSubstringIndex(ctx context.Context, w *writerHandle) (bool, erro
 				return false, err
 			}
 		}
-		for _, f := range toolSubstringFields {
-			if _, err = tx.ExecContext(ctx, toolSubstringDDL(f)); err != nil {
+		for field, f := range toolSubstringFields {
+			if _, err = tx.ExecContext(ctx, toolSubstringDDL(field, f)); err != nil {
 				return false, err
 			}
 		}
@@ -187,6 +197,7 @@ type toolSubstringCursor struct {
 }
 
 // buildToolSubstringBatch bounds each transaction by bytes and source rows.
+// Triggers leave rows above the cursor for the builder to index.
 func buildToolSubstringBatch(ctx context.Context, w *writerHandle) (bool, error) {
 	tx, err := w.BeginTx(ctx, nil)
 	if err != nil {
