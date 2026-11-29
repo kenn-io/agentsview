@@ -266,6 +266,11 @@ func buildToolSubstringBatch(ctx context.Context, w *writerHandle) (bool, error)
 			return false, err
 		}
 		if last == 0 {
+			// Older triggers may have indexed rows beyond the cursor that were
+			// deleted before this build resumed.
+			if _, err = tx.ExecContext(ctx, "DELETE FROM "+f.index+" WHERE rowid > ?", next.id); err != nil {
+				return false, err
+			}
 			next.field++
 			next.id = 0
 			continue
