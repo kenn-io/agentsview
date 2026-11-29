@@ -406,21 +406,17 @@ func bindRawSyncBackfillProviderRoots(item *rawSyncBackfillProvider, roots []raw
 	providerConfig.RawCaptureProjectDirs = make(map[string]string)
 	providerConfig.RawCaptureHermesProfilesContainerRoots = make(map[string]bool)
 	index := make(map[string]int, len(roots))
-	unique := make([]rawcheckpoint.BackfillRoot, 0, len(roots))
 	localRoots := make([]string, 0, len(roots))
 	for _, root := range roots {
-		if at, seen := index[root.ID]; seen {
-			selection[at].HermesProfilesContainer = selection[at].HermesProfilesContainer || root.HermesProfilesContainer
-		} else {
+		if _, seen := index[root.ID]; !seen {
 			index[root.ID] = len(selection)
 			selection = append(selection, rawcheckpoint.BackfillSelection{
 				Provider: root.Provider, ConfiguredRootID: root.ID, ProjectPath: root.ProjectPath,
-				HermesProfilesContainer: root.HermesProfilesContainer,
 			})
-			unique = append(unique, root)
 			localRoots = append(localRoots, root.LocalPath)
 		}
 		if root.HermesProfilesContainer {
+			selection[index[root.ID]].HermesProfilesContainer = true
 			providerConfig.RawCaptureHermesProfilesContainerRoots[root.LocalPath] = true
 		}
 		if root.ProjectPath != "" {
@@ -428,8 +424,8 @@ func bindRawSyncBackfillProviderRoots(item *rawSyncBackfillProvider, roots []raw
 		}
 	}
 	providerConfig.Roots = slices.Clone(localRoots)
-	if item.Provider != nil && item.Provider.Definition().Type == parser.AgentHermes {
-		providerConfig.Roots = hermesBoundEntries(item.ConfigEntries, unique)
+	if item.Provider.Definition().Type == parser.AgentHermes {
+		providerConfig.Roots = hermesBoundEntries(item.ConfigEntries, localRoots)
 	}
 	if item.factory != nil {
 		item.Provider = item.factory.NewProvider(providerConfig)
@@ -442,10 +438,10 @@ func bindRawSyncBackfillProviderRoots(item *rawSyncBackfillProvider, roots []raw
 // selected root. A saved root no selector names, such as one whose link was
 // retargeted since the run began, stays selected as itself, so the provider
 // never reaches the new target; the changed entries refuse the run.
-func hermesBoundEntries(entries []string, roots []rawcheckpoint.BackfillRoot) []string {
+func hermesBoundEntries(entries, roots []string) []string {
 	saved := make(map[string]bool, len(roots))
 	for _, root := range roots {
-		saved[filepath.Clean(root.LocalPath)] = true
+		saved[filepath.Clean(root)] = true
 	}
 	claimed := make(map[string]bool, len(roots))
 	bound := make([]string, 0, len(entries))
@@ -456,8 +452,8 @@ func hermesBoundEntries(entries []string, roots []rawcheckpoint.BackfillRoot) []
 		}
 	}
 	for _, root := range roots {
-		if !claimed[filepath.Clean(root.LocalPath)] {
-			bound = append(bound, root.LocalPath)
+		if !claimed[filepath.Clean(root)] {
+			bound = append(bound, root)
 		}
 	}
 	return bound
@@ -498,7 +494,7 @@ func hermesPlainEntryDirs(entries []string) map[string]bool {
 // Hermes selection needs a new run ID. A container selected by a link is pinned
 // like any other link.
 func hermesEntryTarget(provider parser.Provider, entry string) string {
-	if provider == nil || provider.Definition().Type != parser.AgentHermes ||
+	if provider.Definition().Type != parser.AgentHermes ||
 		filepath.Base(entry) == "state.db" {
 		return ""
 	}
