@@ -130,3 +130,64 @@ func TestSyncCodeBuddyEmptyReplacement(t *testing.T) {
 		})
 	}
 }
+
+func TestSyncCodeBuddyCBCSubagentsAndSidecarRefresh(t *testing.T) {
+	root := t.TempDir()
+	projects := filepath.Join(root, "projects")
+	mainPath := filepath.Join(projects, "-workspace-demo", "run-1.jsonl")
+	subPath := filepath.Join(projects, "-workspace-demo", "run-1", "subagents", "agent-review.jsonl")
+	sidecar := filepath.Join(projects, "-workspace-demo", "run-1", "tool-results", "call-1.txt")
+
+	require.NoError(t, os.MkdirAll(filepath.Dir(subPath), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Dir(sidecar), 0o755))
+	require.NoError(t, os.WriteFile(sidecar, []byte("initial tool output"), 0o600))
+
+	mainLines := `{"id":"u1","type":"message","role":"user","timestamp":1793000000001,"sessionId":"run-1","cwd":"/workspace/demo","content":"Check build"}` + "\n" +
+		`{"id":"c1","parentId":"u1","type":"function_call","name":"Bash","callId":"call-1","arguments":"{\"command\":\"make\"}","timestamp":1793000000002,"providerData":{"agent":"cli","conversationRequestId":"req-1","messageId":"m1","stepSeq":1,"model":"glm-5.1","rawUsage":{"prompt_tokens":100,"completion_tokens":20}}}` + "\n" +
+		`{"id":"r1","parentId":"c1","type":"function_call_result","name":"Bash","callId":"call-1","output":"<persisted-output>\nFull output saved to: ` + filepath.ToSlash(sidecar) + `\n</persisted-output>","timestamp":1793000000003,"providerData":{"toolResult":{"subAgent":{"sessionId":"agent-review"}}}}` + "\n"
+	subLines := `{"id":"su1","type":"message","role":"user","timestamp":1793000000004,"cwd":"/workspace/demo","content":"Review logs"}` + "\n" +
+		`{"id":"sa1","parentId":"su1","type":"message","role":"assistant","timestamp":1793000000005,"content":"Clean."}` + "\n"
+
+	require.NoError(t, os.WriteFile(mainPath, []byte(mainLines), 0o600))
+	require.NoError(t, os.WriteFile(subPath, []byte(subLines), 0o600))
+
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentCodeBuddy: {root}},
+		Machine:   "test",
+	})
+	t.Cleanup(engine.Close)
+
+	require.Equal(t, 2, engine.SyncAll(t.Context(), nil).Synced)
+
+	mainSess, err := database.GetSessionFull(t.Context(), "codebuddy:run-1")
+	require.NoError(t, err)
+	require.NotNil(t, mainSess)
+	assert.Equal(t, "demo", mainSess.Project)
+
+	subSess, err := database.GetSessionFull(t.Context(), "codebuddy:run-1:subagent:agent-review")
+	require.NoError(t, err)
+	require.NotNil(t, subSess)
+	require.NotNil(t, subSess.ParentSessionID)
+	assert.Equal(t, "codebuddy:run-1", *subSess.ParentSessionID)
+	assert.Equal(t, "subagent", subSess.RelationshipType)
+
+	msgs, err := database.GetMessages(t.Context(), "codebuddy:run-1", 0, 100, true)
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	require.Len(t, msgs[1].ToolCalls, 1)
+	assert.Equal(t, "codebuddy:run-1:subagent:agent-review", msgs[1].ToolCalls[0].SubagentSessionID)
+	require.Len(t, msgs[1].ToolCalls[0].ResultEvents, 1)
+	assert.Equal(t, "initial tool output", msgs[1].ToolCalls[0].ResultEvents[0].Content)
+
+	// Updating only the persisted tool-results sidecar refreshes the session.
+	require.NoError(t, os.WriteFile(sidecar, []byte("updated tool output"), 0o600))
+	engine.SyncAll(t.Context(), nil)
+
+	msgs, err = database.GetMessages(t.Context(), "codebuddy:run-1", 0, 100, true)
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	require.Len(t, msgs[1].ToolCalls, 1)
+	require.Len(t, msgs[1].ToolCalls[0].ResultEvents, 1)
+	assert.Equal(t, "updated tool output", msgs[1].ToolCalls[0].ResultEvents[0].Content)
+}
