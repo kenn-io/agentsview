@@ -452,7 +452,7 @@ type hermesSourceSet struct {
 	// with a Hermes one.
 	agent              AgentType
 	roots              []string
-	profilesContainers map[string]struct{}
+	profilesContainers map[string]bool
 	// spellings maps a root to the spelling configured before shared
 	// configuration resolved its links.
 	spellings map[string]string
@@ -469,9 +469,9 @@ func newHermesSourceSetWithConfig(agent AgentType, cfg ProviderConfig) hermesSou
 	sources := newHermesSourceSet(agent, cfg.Roots)
 	markContainer := func(root string) {
 		if sources.profilesContainers == nil {
-			sources.profilesContainers = make(map[string]struct{})
+			sources.profilesContainers = make(map[string]bool)
 		}
-		sources.profilesContainers[filepath.Clean(root)] = struct{}{}
+		sources.profilesContainers[filepath.Clean(root)] = true
 	}
 	for root, enabled := range cfg.RawCaptureHermesProfilesContainerRoots {
 		if enabled {
@@ -539,11 +539,7 @@ func (f hermesProviderFactory) ResolveMetadataDir(path string) (string, error) {
 }
 
 func (s hermesSourceSet) isProfilesContainer(root string) bool {
-	if isHermesProfilesContainer(root) {
-		return true
-	}
-	_, ok := s.profilesContainers[filepath.Clean(root)]
-	return ok
+	return isHermesProfilesContainer(root) || s.profilesContainers[filepath.Clean(root)]
 }
 
 // The default Hermes roots include the stable profiles container rather than

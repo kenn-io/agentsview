@@ -309,6 +309,11 @@ that limit before another claim fails the job with error class `lease`.
 Exhausted jobs stay failed until a new source or processing-version selection
 provides new work, or an operator runs `replica pg raw-reparse --repair`.
 
+A capture whose canonical manifest exceeds 1 MiB is never uploaded. The laptop
+names the source in a `raw capture rejected` warning on standard error, reports
+the backfill or watch pass incomplete, continues with other sources, and keeps
+the generations already uploaded for that source.
+
 Equivalent content from several devices coalesces when it shares a stable
 provider session identity. Piebald's numeric database IDs and Hermes session IDs
 stay scoped to their physical source, so unrelated chats, profiles, or devices
@@ -562,8 +567,10 @@ Raw capture follows a linked `sessions/` directory or transcript only when the
 link resolves inside the same home, so one profile never captures another's
 files. A link to anywhere else, a dangling link and a directory with a
 transcript-shaped name are skipped without failing the home, while the rest of
-the home still uploads. To upload transcripts kept outside a home, add that
-directory to `hermes_sessions_dirs` as its own root.
+the home still uploads. A `sessions/` link outside the home, including one
+whose target is missing, also keeps that home's discovery incomplete with a
+warning. To upload transcripts kept outside a home, add that directory to
+`hermes_sessions_dirs` as its own root; it uploads as a separate source.
 
 Hosted Hermes refreshes replace session content but preserve archived sessions
 omitted from later snapshots, including removed database rows or transcripts.
@@ -584,7 +591,9 @@ not summed across profiles:
   legacy JSON transcript counts twice.
 - **1 MiB canonical manifest.** Entry paths count toward it. A home at 4,096
   entries with Hermes session-ID file names uses about 860 KB; much longer file
-  names can exceed the bound, and upload validation then rejects the capture.
+  names can exceed the bound. Raw capture then skips that home without
+  uploading it, names it in a `raw capture rejected` warning on standard error,
+  and reports the pass incomplete while other homes continue.
 - **1 GiB materialized source.** Custody can still retain a larger capture, but
   the hosted worker fails that generation with a `size_limit` diagnostic.
 

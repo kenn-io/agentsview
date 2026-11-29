@@ -73,6 +73,23 @@ func hermesDiagnosticCases() []hermesDiagnosticCase {
 			captured: 1,
 		},
 		{
+			name: "sessions link outside the home whose target is missing",
+			root: func(t *testing.T, base string) string {
+				home := filepath.Join(base, "home")
+				writeHermesProfileState(t, home, "home-session")
+				outside := filepath.Join(base, "outside", "sessions")
+				require.NoError(t, os.MkdirAll(outside, 0o700))
+				requireSymlinkOrSkip(t, outside, filepath.Join(home, "sessions"))
+				require.NoError(t, os.RemoveAll(filepath.Dir(outside)))
+				return filepath.Join(home, "sessions")
+			},
+			warning: func(root string) string {
+				outside := filepath.Join(filepath.Dir(filepath.Dir(root)), "outside", "sessions")
+				return "hermes: raw capture skipped " + root + ": transcripts in " + outside + " are outside the home and are not uploaded; add " + outside + " to hermes_sessions_dirs to upload them"
+			},
+			captured: 1,
+		},
+		{
 			name: "linked database",
 			root: func(t *testing.T, base string) string {
 				home := filepath.Join(base, "home")
