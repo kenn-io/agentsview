@@ -534,6 +534,13 @@ individual profile sources, including profiles created later. Symlinks and files
 directly inside the container are not profiles, as in local parsing, so they are
 not captured and do not stop the other profiles.
 
+Raw capture follows a linked `sessions/` directory or transcript only when the
+link resolves inside the same home, so one profile never captures another's
+files. A link to anywhere else, a dangling link and a directory with a
+transcript-shaped name are skipped without failing the home, while the rest of
+the home still uploads. To upload transcripts kept outside a home, add that
+directory to `hermes_sessions_dirs` as its own root.
+
 Hosted Hermes refreshes replace session content but preserve archived sessions
 omitted from later snapshots, including removed database rows or transcripts.
 Delete or exclude archived sessions explicitly in AgentsView. Identical native

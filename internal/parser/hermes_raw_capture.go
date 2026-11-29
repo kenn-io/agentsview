@@ -198,7 +198,15 @@ func hermesRawCapturePlan(ctx context.Context, raw hermesRawSource) (RawCaptureP
 	}
 	transcripts := filepath.Join(raw.Home, "sessions")
 	if info, err := os.Lstat(transcripts); err == nil {
-		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		if info.Mode()&os.ModeSymlink != 0 {
+			// Follow a linked sessions directory only within this home; any
+			// other target needs its own configured root.
+			resolved, ok := hermesRawLinkTarget(raw.Home, transcripts)
+			if !ok || !resolved.info.IsDir() {
+				return plan, nil
+			}
+			transcripts = resolved.path
+		} else if !info.IsDir() {
 			return RawCapturePlan{}, invalidRawCapturePlan("Hermes sessions is not a directory")
 		}
 	} else if errors.Is(err, os.ErrNotExist) {
@@ -223,8 +231,15 @@ func hermesRawCapturePlan(ctx context.Context, raw hermesRawSource) (RawCaptureP
 		if err != nil {
 			return err
 		}
-		if !info.Mode().IsRegular() {
-			return invalidRawCapturePlan("Hermes transcript is not a regular file")
+		if info.Mode()&os.ModeSymlink != 0 {
+			resolved, ok := hermesRawLinkTarget(raw.Home, local)
+			if !ok || !resolved.info.Mode().IsRegular() {
+				return nil
+			}
+		} else if !info.Mode().IsRegular() {
+			// A directory or special file with a transcript-shaped name is
+			// not a transcript; local discovery ignores it too.
+			return nil
 		}
 		return addEntry(RawCaptureEntry{Path: "sessions/" + entry.Name(), LocalPath: local})
 	})
@@ -326,14 +341,36 @@ func (p *hermesProvider) RawCaptureSourcesForChangedPath(ctx context.Context, re
 }
 
 func hermesRawChangeAffectsHome(changed, home, configured string) bool {
-	if samePath(changed, home) || samePath(changed, configured) || samePath(changed, filepath.Join(home, "sessions")) {
+	// Events arrive resolved, so compare with a linked sessions directory's target.
+	sessions := hermesRawEventPath(filepath.Join(home, "sessions"))
+	if samePath(changed, home) || samePath(changed, configured) || samePath(changed, filepath.Join(home, "sessions")) || samePath(changed, sessions) {
 		return true
 	}
 	if !hermesPathWithinOrSame(changed, home) {
 		return false
 	}
 	state := filepath.Join(home, "state.db")
-	return hermesStatePathAffectsArchive(changed, state) || samePath(changed, state+"-shm") || samePath(changed, state+"-journal") || hermesPathInTranscriptDir(hermesTranscriptRoot(home), changed)
+	return hermesStatePathAffectsArchive(changed, state) || samePath(changed, state+"-shm") || samePath(changed, state+"-journal") || hermesPathInTranscriptDir(hermesTranscriptRoot(home), changed) || hermesPathInTranscriptDir(sessions, changed)
+}
+
+type hermesRawResolvedLink struct {
+	path string
+	info os.FileInfo
+}
+
+// hermesRawLinkTarget resolves a link inside a home and reports whether its
+// target stays within that home. Targets in another home, including a sibling
+// profile, or a dangling link are not captured, which keeps homes isolated.
+func hermesRawLinkTarget(home, link string) (hermesRawResolvedLink, bool) {
+	resolved, err := filepath.EvalSymlinks(link)
+	if err != nil || !rawCapturePathWithin(home, resolved) {
+		return hermesRawResolvedLink{}, false
+	}
+	info, err := os.Stat(resolved)
+	if err != nil {
+		return hermesRawResolvedLink{}, false
+	}
+	return hermesRawResolvedLink{path: resolved, info: info}, true
 }
 
 func (p *hermesProvider) RawSnapshotSessions(ctx context.Context, source SourceRef) ([]SourceRef, error) {

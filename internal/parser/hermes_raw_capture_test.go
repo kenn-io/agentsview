@@ -262,9 +262,12 @@ func TestHermesRawCaptureIncompleteAndInterrupted(t *testing.T) {
 		if err := os.Symlink(external, file); err != nil {
 			t.Skipf("symlink unavailable: %v", err)
 		}
+		// A companion linked outside the home is not captured and does not
+		// fail the home; external transcripts need their own configured root.
 		d, err := DiscoverRawCaptureSources(t.Context(), hermesRawFixtureProvider(t, root))
-		assert.False(t, d.Complete)
-		require.Error(t, err)
+		require.NoError(t, err)
+		assert.True(t, d.Complete)
+		assert.Empty(t, d.Sources)
 	})
 }
 
