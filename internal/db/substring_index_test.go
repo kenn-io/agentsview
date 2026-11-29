@@ -1092,8 +1092,8 @@ func TestToolSubstringResumeReplacesUngatedTriggers(t *testing.T) {
 	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json,result_content)
  SELECT id,session_id,'Read','Read','needle input','needle result' FROM messages WHERE session_id='s'`)
 	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
- VALUES('s',0,'','stdout','success','needle event',12,0)`)
+	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(id,session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
+ VALUES(2,'s',0,'','stdout','success','needle event',12,0)`)
 	require.NoError(t, err)
 	for _, f := range toolSubstringFields {
 		var n int
