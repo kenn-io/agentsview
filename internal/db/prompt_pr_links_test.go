@@ -451,6 +451,8 @@ func TestPRLinksDeferredDaemonBackfill(t *testing.T) {
 					if _, err := tx.ExecContext(t.Context(), `UPDATE sessions SET structured_pr_links='', pr_links=? WHERE id=?`, EncodePRLinks([]PRLink{structuredLink}), promptSession.ID); err != nil {
 						return err
 					}
+				} else if _, err := tx.ExecContext(t.Context(), `UPDATE sessions SET pr_links=? WHERE id=?`, EncodePRLinks([]PRLink{structuredLink}), promptSession.ID); err != nil {
+					return err
 				}
 				if _, err := tx.ExecContext(t.Context(), `UPDATE sessions SET pr_links='' WHERE id IN (?,?,?)`, bashSession.ID, taskSession.ID, plainSession.ID); err != nil {
 					return err
@@ -483,6 +485,19 @@ func TestPRLinksDeferredDaemonBackfill(t *testing.T) {
 
 			require.NoError(t, d.BackfillPRLinks(t.Context()))
 			assert.False(t, d.prLinksBackfillPending.Load())
+			gotBash, err = d.GetSession(t.Context(), bashSession.ID)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"https://github.com/example/repo/pull/3"}, prLinkURLs(gotBash.PRLinks))
+			gotTask, err := d.GetSession(t.Context(), taskSession.ID)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"https://github.com/example/repo/pull/4"}, prLinkURLs(gotTask.PRLinks))
+			gotPrompt, err := d.GetSession(t.Context(), promptSession.ID)
+			require.NoError(t, err)
+			wantPrompt := []string{structuredLink.URL}
+			if tc.fromVersion < promptPRLinksDataVersion {
+				wantPrompt = append(wantPrompt, "https://github.com/example/repo/pull/2")
+			}
+			assert.Equal(t, wantPrompt, prLinkURLs(gotPrompt.PRLinks))
 
 			gotPlain, err := d.GetSession(t.Context(), plainSession.ID)
 			require.NoError(t, err)
@@ -646,37 +661,35 @@ func TestPRLinksBackfillFreshArchive(t *testing.T) {
 }
 
 func TestPRLinksBackfillUsageOnly(t *testing.T) {
-	t.Run("usage-only archive skips deferred backfill", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "usage.db")
-		d, err := OpenIsolated(t.Context(), path)
-		require.NoError(t, err)
-		s := Session{ID: "usage-s", Project: "project", Machine: "local", Agent: "claude"}
-		require.NoError(t, d.UpsertSession(t.Context(), s))
-		require.NoError(t, d.ReplaceSessionMessages(t.Context(), s.ID, []Message{
-			{SessionID: s.ID, Ordinal: 0, Role: "user", Content: "review https://github.com/example/repo/pull/50"},
-		}))
-		require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
-			if _, err := tx.ExecContext(t.Context(), `UPDATE sessions SET pr_links=''`); err != nil {
-				return err
-			}
-			return writeUserVersion(t.Context(), tx, promptPRLinksDataVersion-1)
-		}))
-		require.NoError(t, d.Close())
+	path := filepath.Join(t.TempDir(), "usage.db")
+	d, err := OpenIsolated(t.Context(), path)
+	require.NoError(t, err)
+	s := Session{ID: "usage-s", Project: "project", Machine: "local", Agent: "claude"}
+	require.NoError(t, d.UpsertSession(t.Context(), s))
+	require.NoError(t, d.ReplaceSessionMessages(t.Context(), s.ID, []Message{
+		{SessionID: s.ID, Ordinal: 0, Role: "user", Content: "review https://github.com/example/repo/pull/50"},
+	}))
+	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(t.Context(), `UPDATE sessions SET pr_links=''`); err != nil {
+			return err
+		}
+		return writeUserVersion(t.Context(), tx, promptPRLinksDataVersion-1)
+	}))
+	require.NoError(t, d.Close())
 
-		// Queue via full daemon open, then reopen under usage-only policy.
-		d, err = OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil)
-		require.NoError(t, err)
-		require.True(t, d.prLinksBackfillPending.Load())
-		require.NoError(t, d.Close())
+	// Queue via full daemon open, then reopen under usage-only policy.
+	d, err = OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	require.True(t, d.prLinksBackfillPending.Load())
+	require.NoError(t, d.Close())
 
-		d, err = OpenIsolatedWithArchiveContent(t.Context(), path, config.ArchiveContentUsage)
-		require.NoError(t, err)
-		t.Cleanup(func() { require.NoError(t, d.Close()) })
-		assert.False(t, d.prLinksBackfillPending.Load())
-		got, err := d.GetSession(t.Context(), s.ID)
-		require.NoError(t, err)
-		assert.Empty(t, got.PRLinks)
-	})
+	d, err = OpenIsolatedWithArchiveContent(t.Context(), path, config.ArchiveContentUsage)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, d.Close()) })
+	assert.False(t, d.prLinksBackfillPending.Load())
+	got, err := d.GetSession(t.Context(), s.ID)
+	require.NoError(t, err)
+	assert.Empty(t, got.PRLinks)
 }
 
 func prLinkURLs(links []PRLink) []string {

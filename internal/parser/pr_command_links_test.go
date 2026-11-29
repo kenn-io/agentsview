@@ -79,6 +79,7 @@ func TestCommandPRLinks(t *testing.T) {
 				assert.Empty(t, links)
 				return
 			}
+			assert.True(t, MayContainPRCommand(tc.command))
 			require.Len(t, links, 1)
 			assert.Equal(t, tc.want, links[0].URL)
 		})
