@@ -245,6 +245,36 @@ func piRawCaptureRootRelativePath(configuredRoot, canonicalRoot, candidate strin
 	return relUnder(canonicalRoot, candidate)
 }
 
+// piRawCaptureProjectedAlias maps an absolute reference through an alternate
+// spelling of root when the reference reaches its file through an internal
+// symlink. Hosted replay resolves a stored reference by cleaning it, then
+// looking up the part below a registered root alias. The entry therefore takes
+// the lexical name below a verified alias, and only when that cleaned spelling
+// identifies the file the raw reference does: a "link/.." reference may clean
+// to another file, which must never claim the name.
+func piRawCaptureProjectedAlias(root, path string, info os.FileInfo) (string, string, bool) {
+	if !filepath.IsAbs(path) {
+		return "", "", false
+	}
+	clean := filepath.Clean(path)
+	if clean != path {
+		projected, err := os.Stat(clean)
+		if err != nil || !os.SameFile(projected, info) {
+			return "", "", false
+		}
+	}
+	// The filesystem or drive root is an ancestor too: a root alias may be it.
+	for ancestor := filepath.Dir(clean); ; ancestor = filepath.Dir(ancestor) {
+		if target, err := filepath.EvalSymlinks(ancestor); err == nil && sameRootDirectory(target, root) {
+			rel, ok := relUnder(ancestor, clean)
+			return ancestor, rel, ok
+		}
+		if ancestor == filepath.Dir(ancestor) {
+			return "", "", false
+		}
+	}
+}
+
 // piRawCaptureCaseRootRelative returns candidate's path below root when an
 // ancestor of candidate spells root with different letter case.
 func piRawCaptureCaseRootRelative(root, candidate string) (string, bool) {
@@ -388,6 +418,11 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 				}
 				aliasTarget, aliasErr := filepath.EvalSymlinks(alias)
 				inConfiguredRoot = aliasErr == nil && sameRootDirectory(aliasTarget, root) && filepath.Clean(filepath.Join(alias, rel)) == filepath.Clean(path)
+			}
+			// An internal symlink makes the resolved name differ from the
+			// spelling replay resolves, so name the entry by that spelling.
+			if !inConfiguredRoot {
+				alias, rel, inConfiguredRoot = piRawCaptureProjectedAlias(root, path, info)
 			}
 		}
 		if !inConfiguredRoot {

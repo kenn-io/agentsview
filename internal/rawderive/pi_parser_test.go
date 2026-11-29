@@ -514,8 +514,9 @@ func TestProviderParserHostedPiCaptureOversizedParentMatchesLocalIdentity(t *tes
 
 // hostedParentThroughRootAlias captures and replays a child whose parentSession
 // is spelled through an alternate spelling of the configured root, and returns
-// the hosted parent ID. An empty reference writes a standalone child.
-func hostedParentThroughRootAlias(t *testing.T, agent parser.AgentType, root, child, reference string) string {
+// the hosted parent ID and the capture plan. An empty reference writes a
+// standalone child.
+func hostedParentThroughRootAlias(t *testing.T, agent parser.AgentType, root, child, reference string) (string, parser.RawCapturePlan) {
 	t.Helper()
 	body := `{"type":"session","id":"child"`
 	if reference != "" {
@@ -527,10 +528,13 @@ func hostedParentThroughRootAlias(t *testing.T, agent parser.AgentType, root, ch
 	sources, err := parser.RawCaptureSourcesForChangedPath(t.Context(), provider, parser.ChangedPathRequest{Path: child})
 	require.NoError(t, err)
 	require.Len(t, sources, 1)
-	manifest, objects := manifestFromCapturePlan(t, agent, provider, sources[0])
+	plan, supported, err := parser.ResolveRawCapturePlan(t.Context(), provider, sources[0])
+	require.NoError(t, err)
+	require.True(t, supported)
+	manifest, objects := manifestFromPlan(t, agent, plan)
 	hosted := derivePiManifest(t, manifest, objects)
 	require.Len(t, hosted.Outcome.Results, 1)
-	return hosted.Outcome.Results[0].Result.Session.ParentSessionID
+	return hosted.Outcome.Results[0].Result.Session.ParentSessionID, plan
 }
 
 // A parent reference can spell the configured root through a symlink or, on a
@@ -547,24 +551,50 @@ func TestProviderParserHostedPiRootAliasResolution(t *testing.T) {
 		if err := os.Symlink(root, third); err != nil {
 			t.Skipf("symlink not supported: %v", err)
 		}
+		// An internal symlink makes the file's physical path differ from the
+		// spelling the reference uses, in name and in depth. Replay resolves
+		// the spelling, so the entry takes that name and holds the physical
+		// bytes.
+		writePiDeriveFixture(t, filepath.Join(root, "realdir", "dir.jsonl"), "{\"type\":\"session\",\"id\":\"dir-header\"}\n")
+		writePiDeriveFixture(t, filepath.Join(root, "real", "deep", "file.jsonl"), "{\"type\":\"session\",\"id\":\"file-header\"}\n")
+		if err := os.Symlink(filepath.Join(root, "realdir"), filepath.Join(root, "linkdir")); err != nil {
+			t.Skipf("symlink not supported: %v", err)
+		}
+		if err := os.Symlink(filepath.Join(root, "real", "deep", "file.jsonl"), filepath.Join(root, "alias.jsonl")); err != nil {
+			t.Skipf("symlink not supported: %v", err)
+		}
 		for _, tc := range []struct {
 			name      string
 			reference string
-			parent    bool
+			parent    string
+			// entry and local name the captured parent entry and its bytes.
+			entry, local string
 		}{
-			{"standalone", "", false},
-			{"configured parent", filepath.Join(configured, "parents", "parent.jsonl"), true},
-			{"alternate parent", filepath.Join(root, "parents", "parent.jsonl"), true},
-			{"third spelling", filepath.Join(third, "parents", "parent.jsonl"), true},
+			{"standalone", "", "", "", ""},
+			{"configured parent", filepath.Join(configured, "parents", "parent.jsonl"), "pi:parent-header", "", ""},
+			{"alternate parent", filepath.Join(root, "parents", "parent.jsonl"), "pi:parent-header", "", ""},
+			{"third spelling", filepath.Join(third, "parents", "parent.jsonl"), "pi:parent-header", "", ""},
+			{"internal directory link", filepath.Join(root, "linkdir", "dir.jsonl"), "pi:dir-header", "linkdir/dir.jsonl", "realdir/dir.jsonl"},
+			{"internal file link", filepath.Join(root, "alias.jsonl"), "pi:file-header", "alias.jsonl", "real/deep/file.jsonl"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				writePiDeriveFixture(t, filepath.Join(root, "parents", "parent.jsonl"), "{\"type\":\"session\",\"id\":\"parent-header\"}\n")
-				got := hostedParentThroughRootAlias(t, parser.AgentPi, configured, filepath.Join(configured, "project", "child.jsonl"), tc.reference)
-				if tc.parent {
-					assert.Equal(t, "pi:parent-header", got)
-				} else {
-					assert.Empty(t, got)
+				got, plan := hostedParentThroughRootAlias(t, parser.AgentPi, configured, filepath.Join(configured, "project", "child.jsonl"), tc.reference)
+				assert.Equal(t, tc.parent, got)
+				if tc.entry == "" {
+					return
 				}
+				// Only the alternate spelling that replay needs is carried.
+				assert.Equal(t, []string{filepath.Clean(root)}, plan.RootAliases)
+				var local string
+				for _, entry := range plan.Entries {
+					if entry.Path == tc.entry {
+						local = entry.LocalPath
+					}
+				}
+				want, err := filepath.EvalSymlinks(filepath.Join(root, filepath.FromSlash(tc.local)))
+				require.NoError(t, err)
+				assert.Equal(t, want, local)
 			})
 		}
 	})
@@ -581,6 +611,9 @@ func TestProviderParserHostedPiRootAliasResolution(t *testing.T) {
 		if err != nil || !os.SameFile(rootInfo, alternateInfo) {
 			t.Skip("requires a case-insensitive filesystem")
 		}
+		if err := os.Symlink(filepath.Join(root, "other"), filepath.Join(root, "linked")); err != nil {
+			t.Skipf("symlink not supported: %v", err)
+		}
 		for _, tc := range []struct {
 			name      string
 			agent     parser.AgentType
@@ -591,10 +624,11 @@ func TestProviderParserHostedPiRootAliasResolution(t *testing.T) {
 			{"needed parent", parser.AgentPi, "project/child.jsonl", filepath.Join(alternate, "other", "needed.jsonl"), "pi:parent-header"},
 			{"needed OMP parent", parser.AgentOMP, "project/child.jsonl", filepath.Join(alternate, "other", "needed.jsonl"), "omp:parent-header"},
 			{"configured spelling", parser.AgentPi, "project/child.jsonl", filepath.Join(root, "other", "needed.jsonl"), "pi:parent-header"},
+			{"internal link", parser.AgentPi, "project/child.jsonl", filepath.Join(alternate, "linked", "needed.jsonl"), "pi:parent-header"},
 			{"structural parent already captured", parser.AgentOMP, "project/parent/worker.jsonl", filepath.Join(alternate, "project", "parent.jsonl"), "omp:structural-header"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				got := hostedParentThroughRootAlias(t, tc.agent, root, filepath.Join(root, filepath.FromSlash(tc.child)), tc.reference)
+				got, _ := hostedParentThroughRootAlias(t, tc.agent, root, filepath.Join(root, filepath.FromSlash(tc.child)), tc.reference)
 				assert.Equal(t, tc.parent, got)
 			})
 		}
@@ -668,6 +702,12 @@ func TestProviderParserHostedSymlinkDotDotParent(t *testing.T) {
 		missingExplicit bool
 		// decoy writes an unrelated file at the lexical spelling proj/<reference>.
 		decoy bool
+		// aliasRoot configures the root through a symlink while the reference
+		// spells the real root, so a captured reference needs a root alias.
+		aliasRoot bool
+		// wantAlias is whether that alias is carried: only a parent that replay
+		// needs through it may register one.
+		wantAlias bool
 		// wantEntries names the captured manifest entries: "run", "structural"
 		// and "reference" stand for the child, proj/parent.jsonl and
 		// proj/<reference>.
@@ -716,6 +756,32 @@ func TestProviderParserHostedSymlinkDotDotParent(t *testing.T) {
 			wantEntries:     []string{"run"},
 			wantParent:      "parent", wantRel: parser.RelFork,
 			wantLocal: "parent", wantLocalRel: parser.RelSubagent,
+		},
+		{
+			// The spelling's physical path differs from its lexical one, yet it
+			// is the structural parent's own file, so replay may use it.
+			name: "alternate root same file as the structural parent", agents: delegated, reference: "parent.jsonl",
+			structuralBody: structuralBody("same"), sameFile: true, aliasRoot: true, wantAlias: true,
+			wantEntries: []string{"structural", "run"},
+			wantParent:  "same", wantRel: parser.RelSubagent,
+		},
+		{
+			// An alternate-root spelling is not covered by the configured-root
+			// conflict guard. Only the same-file check keeps the decoy from
+			// claiming the structural name, so the structural entry keeps its
+			// own file and no alias is registered for the decoy.
+			name: "alternate root distinct readable structural parent", agents: delegated, reference: "parent.jsonl",
+			structuralBody: structuralBody("structural"), aliasRoot: true,
+			wantEntries: []string{"structural", "run"},
+			wantParent:  "parent", wantRel: parser.RelSubagent,
+		},
+		{
+			// OMP reads its structural parent first, so the same decoy stays off
+			// the wire on that path too.
+			name: "alternate root decoy", agents: []parser.AgentType{parser.AgentOMP}, reference: "parent.jsonl",
+			structuralBody: structuralBody("structural"), aliasRoot: true,
+			wantEntries: []string{"structural", "run"},
+			wantParent:  "structural", wantRel: parser.RelSubagent,
 		},
 		{
 			name: "nonstructural reference", agents: []parser.AgentType{parser.AgentPi, parser.AgentOMO, parser.AgentOMP}, reference: "other.jsonl",
@@ -773,7 +839,15 @@ func TestProviderParserHostedSymlinkDotDotParent(t *testing.T) {
 				child := filepath.Join(root, filepath.FromSlash(run))
 				writePiDeriveFixture(t, child,
 					`{"type":"session","id":"child","parentSession":`+strconv.Quote(reference)+"}\n")
-				provider, ok := parser.NewProvider(agent, parser.ProviderConfig{Roots: []string{root}, Machine: "collector"})
+				configured := root
+				if tc.aliasRoot {
+					configured = filepath.Join(t.TempDir(), "sessions")
+					if err := os.Symlink(root, configured); err != nil {
+						t.Skipf("symlink not supported: %v", err)
+					}
+					child = filepath.Join(configured, filepath.FromSlash(run))
+				}
+				provider, ok := parser.NewProvider(agent, parser.ProviderConfig{Roots: []string{configured}, Machine: "collector"})
 				require.True(t, ok)
 				sources, err := provider.SourcesForChangedPath(t.Context(), parser.ChangedPathRequest{Path: child})
 				require.NoError(t, err)
@@ -789,7 +863,15 @@ func TestProviderParserHostedSymlinkDotDotParent(t *testing.T) {
 					}
 				}
 
-				manifest, objects := manifestFromCapturePlan(t, agent, provider, sources[0])
+				plan, supported, err := parser.ResolveRawCapturePlan(t.Context(), provider, sources[0])
+				require.NoError(t, err)
+				require.True(t, supported)
+				var wantAliases []string
+				if tc.wantAlias {
+					wantAliases = []string{root}
+				}
+				assert.ElementsMatch(t, wantAliases, plan.RootAliases)
+				manifest, objects := manifestFromPlan(t, agent, plan)
 				var captured, wantEntries []string
 				for _, entry := range manifest.Manifest.Entries {
 					captured = append(captured, entry.Path)

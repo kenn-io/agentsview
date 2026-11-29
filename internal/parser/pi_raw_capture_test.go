@@ -712,6 +712,20 @@ func TestPiRootRelative(t *testing.T) {
 	}
 }
 
+// A root alias may be the filesystem or drive root, which ValidateRootAlias
+// accepts, so the ancestor walk tests it before stopping.
+func TestPiRawCaptureProjectedAliasWalksToFilesystemRoot(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "session.jsonl")
+	require.NoError(t, os.WriteFile(file, []byte("{}\n"), 0o600))
+	info, err := os.Stat(file)
+	require.NoError(t, err)
+	apex := filepath.VolumeName(file) + string(filepath.Separator)
+	alias, rel, ok := piRawCaptureProjectedAlias(apex, file, info)
+	require.True(t, ok)
+	assert.Equal(t, apex, alias)
+	assert.Equal(t, file[len(apex):], rel)
+}
+
 // Capture follows the lookups that identity resolution makes. A sibling whose
 // header follows an oversized record is not a readable parent, so local parsing
 // goes on to read the stored absolute parent, and capture must carry it too.
