@@ -14,7 +14,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -2284,28 +2286,58 @@ func TestCursorSyncDefersMemberEventsUntilTeamPoll(t *testing.T) {
 	})
 }
 
+// Hosted mode launches the daemon with the caller's NoSync policy but never
+// waits on its startup sync: the daemon owns no local ingestion. The counter
+// sees any push, so removing the hosted guard fails the no-sync-false case
+// directly, and no-sync-true keeps the launch policy covered.
 func TestHostedUsageAutostartKeepsLaunchPolicy(t *testing.T) {
 	for _, noSync := range []bool{false, true} {
 		t.Run(fmt.Sprintf("no-sync-%t", noSync), func(t *testing.T) {
 			dir := newAgentDataDir(t)
+			var pushes atomic.Int32
+			daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPost && r.URL.Path == "/api/v1/sync" {
+					pushes.Add(1)
+				}
+				writeJSONResponse(w, `{}`)
+			}))
+			t.Cleanup(daemon.Close)
+			daemonURL, err := url.Parse(daemon.URL)
+			require.NoError(t, err)
+			port, err := strconv.Atoi(daemonURL.Port())
+			require.NoError(t, err)
 			var started bool
 			stubStartBackgroundServeForTransport(t, func(_ context.Context, cfg *config.Config, _ time.Duration, _ bool) (*DaemonRuntime, error) {
 				started = true
 				assert.Equal(t, noSync, cfg.NoSync)
-				return &DaemonRuntime{Host: "127.0.0.1", Port: 12345}, nil
+				return &DaemonRuntime{Host: daemonURL.Hostname(), Port: port}, nil
 			})
 			cfg := config.Config{DataDir: dir, RawSync: config.RawSyncConfig{Hosted: true}}
 			_, cleanup, err := resolveArchiveQueryBackendWithConfig(t.Context(), cfg, archiveQueryPolicy{AutoStart: true, NoSync: noSync})
 			require.NoError(t, err)
 			defer cleanup()
 			assert.True(t, started)
+			assert.Zero(t, pushes.Load(), "hosted autostart must not wait on a startup sync")
 		})
 	}
 }
 
+// Hosted read-only usage prices from the archive and the bundled fallback
+// without refreshing the catalog. The catalog transport serves a synthetic
+// catalog and counts attempts, so the check does not depend on the live
+// network, and an unchanged rate proves nothing replaced the stored pricing.
 func TestHostedReadOnlyUsagePricing(t *testing.T) {
+	// A stored row must win over a bundled model with no competing GenAI rate.
+	// If a catalog snapshot update drops a fixture model, fail here by name.
+	fallback := db.FallbackRateMap()
+	for _, model := range []string{"ai21.j2-mid-v1", "openrouter/owl-alpha"} {
+		require.Contains(t, fallback, model, "bundled pricing fixture model is gone")
+	}
+	require.NotEqualValues(t, 42000000, fallback["openrouter/owl-alpha"].InputPerMTok.Microdollars)
 	for _, stored := range []bool{false, true} {
 		t.Run(fmt.Sprintf("stored-%t", stored), func(t *testing.T) {
+			refreshes := make(chan *http.Request, 16)
+			withPricingCatalogTransport(t, pricingCatalogTransport{requests: refreshes})
 			path := filepath.Join(t.TempDir(), "sessions.db")
 			w := dbtest.OpenTestDBAt(t, path)
 			at := "2026-07-03T12:00:00Z"
@@ -2314,7 +2346,6 @@ func TestHostedReadOnlyUsagePricing(t *testing.T) {
 			require.NoError(t, w.ReplaceSessionUsageEvents(t.Context(), "fixture", []db.UsageEvent{{MessageOrdinal: &ordinal, Source: "codex", Model: "fixture-alias", InputTokens: 1000000, OccurredAt: at, DedupKey: "fixture"}}))
 			target := "ai21.j2-mid-v1"
 			if stored {
-				// This bundled model has no competing GenAI rate.
 				target = "openrouter/owl-alpha"
 				require.NoError(t, w.UpsertModelPricing([]db.ModelPricing{{ModelPattern: target, InputPerMTok: money.MustParseDollars("42")}}))
 			}
@@ -2332,11 +2363,14 @@ func TestHostedReadOnlyUsagePricing(t *testing.T) {
 				assert.Positive(t, direct.Totals.TotalCost.Microdollars)
 			}
 			backend := localArchiveQueryBackend{cfg: cfg, database: d, skipFreshData: true}
+			var viaBackend dailyUsageReport
 			stderr := captureStderr(t, func() {
-				_, err = backend.DailyUsage(t.Context(), dailyUsageQuery{NoDefaultRange: true, Filter: filter})
+				viaBackend, err = backend.DailyUsage(t.Context(), dailyUsageQuery{NoDefaultRange: true, Filter: filter})
 			})
 			require.NoError(t, err)
+			assert.Empty(t, refreshes, "hosted usage must not refresh the pricing catalog")
 			assert.NotContains(t, stderr, "pricing refresh failed")
+			assert.Equal(t, direct.Totals.TotalCost, viaBackend.Totals.TotalCost, "the effective rate is unchanged")
 			require.NoError(t, d.Close())
 		})
 	}

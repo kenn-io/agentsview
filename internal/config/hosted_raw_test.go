@@ -33,6 +33,10 @@ func TestHostedRawConfigPrecedence(t *testing.T) {
 	}
 }
 
+// TestHostedRawConfigRejectsUnknownRawSyncKeys also owns the invalid-value
+// diagnostics of the recognized raw_sync section: the error is the
+// ErrRawSyncConfig sentinel that callers forward, and it never echoes the
+// rejected value.
 func TestHostedRawConfigRejectsUnknownRawSyncKeys(t *testing.T) {
 	loaders := map[string]func() error{
 		"normal":  func() error { _, err := LoadReadOnlyFor(ScopeLocal); return err },
@@ -40,10 +44,11 @@ func TestHostedRawConfigRejectsUnknownRawSyncKeys(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name, file string
-		reject     bool
+		want       []string
 	}{
-		{"raw sync key", "[raw_sync]\nhostd = true\n", true},
-		{"other keys", "unknown_top = 1\n[unknown_table]\nkey = 1\n[raw_sync]\nhosted = true\n", false},
+		{"raw sync key", "[raw_sync]\nhostd = true\n", []string{"raw_sync.hostd", "unknown"}},
+		{"invalid hosted type", "[raw_sync]\nhosted = \"secret-value\"\n", []string{"raw_sync.hosted must be a boolean"}},
+		{"other keys", "unknown_top = 1\n[unknown_table]\nkey = 1\n[raw_sync]\nhosted = true\n", nil},
 	} {
 		for _, env := range []string{"", "false"} {
 			for name, load := range loaders {
@@ -53,12 +58,15 @@ func TestHostedRawConfigRejectsUnknownRawSyncKeys(t *testing.T) {
 					t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", env)
 					require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte(tc.file), 0o600))
 					err := load()
-					if tc.reject {
-						require.ErrorContains(t, err, "raw_sync.hostd")
-						require.ErrorContains(t, err, "unknown")
-					} else {
+					if tc.want == nil {
 						require.NoError(t, err)
+						return
 					}
+					require.ErrorIs(t, err, ErrRawSyncConfig)
+					for _, want := range tc.want {
+						require.ErrorContains(t, err, want)
+					}
+					require.NotContains(t, err.Error(), "secret-value")
 				})
 			}
 		}

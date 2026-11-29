@@ -66,7 +66,33 @@ func TestHostedArchiveReadOnlyAndMissing(t *testing.T) {
 	}
 }
 
-func interruptedCompactionFixture(t *testing.T, cfg config.Config, archiveOnly bool, primary string) (config.Config, string, []byte, string, []byte) {
+// interruptedCompaction is a pending compaction manifest and its original
+// backup. The primary database is missing or an unreadable partial install.
+type interruptedCompaction struct {
+	dbPath, primary, manifestPath, backupPath string
+	manifest, backup                          []byte
+}
+
+// requireUntouched proves nothing recovered the interrupted compaction: the
+// manifest and backup are byte-identical, recovery is still pending, and a
+// missing primary database was not restored from the backup.
+func (c interruptedCompaction) requireUntouched(t *testing.T) {
+	t.Helper()
+	afterManifest, err := os.ReadFile(c.manifestPath)
+	require.NoError(t, err)
+	assert.Equal(t, c.manifest, afterManifest)
+	afterBackup, err := os.ReadFile(c.backupPath)
+	require.NoError(t, err)
+	assert.Equal(t, c.backup, afterBackup)
+	pending, err := db.CompactRecoveryPending(c.dbPath)
+	require.NoError(t, err)
+	assert.True(t, pending)
+	if c.primary == "missing" {
+		require.NoFileExists(t, c.dbPath)
+	}
+}
+
+func interruptedCompactionFixture(t *testing.T, cfg config.Config, archiveOnly bool, primary string) interruptedCompaction {
 	t.Helper()
 	dir := cfg.DataDir
 	database, err := db.OpenIsolated(t.Context(), cfg.DBPath)
@@ -118,41 +144,42 @@ func interruptedCompactionFixture(t *testing.T, cfg config.Config, archiveOnly b
 	require.NoError(t, err)
 	manifestPath := filepath.Join(dir, "compact-recovery.json")
 	require.NoError(t, os.WriteFile(manifestPath, manifest, 0o600))
-	return cfg, manifestPath, manifest, backupPath, backup
+	return interruptedCompaction{
+		dbPath: cfg.DBPath, primary: primary, manifestPath: manifestPath, backupPath: backupPath,
+		manifest: manifest, backup: backup,
+	}
 }
 
+// Every hosted entry point must refuse an interrupted compaction without
+// recovering it. Open and startup run on an ordinary archive. Watch and
+// backfill run on an archive-only one, where the ordinary publish path would
+// otherwise mask a missing refusal. Both must also fail before any request or
+// checkpoint, which runRawSyncWithoutHostWork asserts.
 func TestHostedRefusesPendingCompaction(t *testing.T) {
-	dir := t.TempDir()
-	cfg := config.Config{DataDir: dir, DBPath: filepath.Join(dir, "sessions.db"), RawSync: config.RawSyncConfig{Hosted: true}}
-	cfg, manifestPath, manifest, backupPath, backup := interruptedCompactionFixture(t, cfg, false, "missing")
-	_, err := openReadOnlyDB(t.Context(), cfg)
-	require.ErrorContains(t, err, "interrupted archive compaction requires recovery")
-	_, err = archiveModeAfterRecovery(t.Context(), cfg)
-	require.ErrorContains(t, err, "interrupted archive compaction requires recovery")
-	afterManifest, err := os.ReadFile(manifestPath)
-	require.NoError(t, err)
-	assert.Equal(t, manifest, afterManifest)
-	afterBackup, err := os.ReadFile(backupPath)
-	require.NoError(t, err)
-	assert.Equal(t, backup, afterBackup)
-	require.NoFileExists(t, cfg.DBPath)
-}
-
-func TestHostedRawCaptureRefusesPendingArchiveOnlyCompaction(t *testing.T) {
-	for _, command := range []string{"watch", "backfill"} {
-		t.Run(command, func(t *testing.T) {
+	const want = "interrupted archive compaction requires recovery"
+	for _, tc := range []struct {
+		name        string
+		archiveOnly bool
+		run         func(*testing.T, config.Config) error
+	}{
+		{"open", false, func(t *testing.T, cfg config.Config) error {
+			_, err := openReadOnlyDB(t.Context(), cfg)
+			return err
+		}},
+		{"startup", false, func(t *testing.T, cfg config.Config) error {
+			_, err := archiveModeAfterRecovery(t.Context(), cfg)
+			return err
+		}},
+		{"watch", true, func(t *testing.T, cfg config.Config) error { return runRawSyncWithoutHostWork(t, cfg, "watch") }},
+		{"backfill", true, func(t *testing.T, cfg config.Config) error { return runRawSyncWithoutHostWork(t, cfg, "backfill") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			cfg := testConfigWithClaudeFixture(t)
-			_, manifestPath, manifest, backupPath, backup := interruptedCompactionFixture(t, cfg, true, "missing")
+			cfg.RawSync.Hosted = true
 			t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "true")
-			err := runRawSyncWithoutHostWork(t, cfg, command)
-			require.ErrorContains(t, err, "interrupted archive compaction requires recovery")
-			afterManifest, err := os.ReadFile(manifestPath)
-			require.NoError(t, err)
-			assert.Equal(t, manifest, afterManifest)
-			afterBackup, err := os.ReadFile(backupPath)
-			require.NoError(t, err)
-			assert.Equal(t, backup, afterBackup)
-			require.NoFileExists(t, cfg.DBPath)
+			pending := interruptedCompactionFixture(t, cfg, tc.archiveOnly, "missing")
+			require.ErrorContains(t, tc.run(t, cfg), want)
+			pending.requireUntouched(t)
 		})
 	}
 }
@@ -287,11 +314,7 @@ func TestHostedPGReadEntrypointsDisableLocalEncoding(t *testing.T) {
 }
 
 func TestHostedMutationCommandsRefuseBeforeWork(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("AGENTSVIEW_DATA_DIR", t.TempDir())
-	t.Setenv("CODEX_HOME", "")
-	t.Setenv("CLAUDE_CONFIG_DIR", "")
-	t.Setenv("PI_CODING_AGENT_DIR", "")
+	isolateHostedCLITest(t)
 	t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "true")
 	for _, args := range [][]string{
 		{"index", "classifier", "rebuild"},

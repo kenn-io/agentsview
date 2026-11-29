@@ -161,14 +161,24 @@ func TestRunInvalidatesExistingResultBeforeStartingProducer(t *testing.T) {
 	assert.Equal(t, "current-occurrence", result.OccurrenceID)
 }
 
+// An unfinished capture is only recoverable under a valid, non-hosted
+// configuration. Each distinct config sentinel reaches the caller before the
+// capture is touched. The config package owns which invalid values produce
+// ErrRawSyncConfig, and LoadCapture never returns ErrHostedRawMode, so that
+// refusal comes from the caller's loader.
 func TestReportInvalidHostedConfigLeavesUnfinishedCaptureUntouched(t *testing.T) {
+	loadCaptureConfig := func() (map[string]config.CustomModelRate, error) {
+		cfg, err := config.LoadCapture()
+		return cfg.CustomModelPricing, err
+	}
 	for _, tc := range []struct {
 		name, env, file string
+		load            func() (map[string]config.CustomModelRate, error)
 		want            error
 	}{
-		{"environment", "invalid", "", config.ErrRawSyncHostedEnv},
-		{"unknown key", "", "[raw_sync]\nhostd = true\n", config.ErrRawSyncConfig},
-		{"invalid type", "", "[raw_sync]\nhosted = \"secret-value\"\n", config.ErrRawSyncConfig},
+		{"environment", "invalid", "", loadCaptureConfig, config.ErrRawSyncHostedEnv},
+		{"invalid configuration", "", "[raw_sync]\nhostd = true\n", loadCaptureConfig, config.ErrRawSyncConfig},
+		{"hosted refusal", "", "", func() (map[string]config.CustomModelRate, error) { return nil, config.ErrHostedRawMode }, config.ErrHostedRawMode},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dataDir := t.TempDir()
@@ -191,10 +201,7 @@ func TestReportInvalidHostedConfigLeavesUnfinishedCaptureUntouched(t *testing.T)
 			state.close()
 			before, err := os.ReadFile(filepath.Join(captureDir, manifestFileName))
 			require.NoError(t, err)
-			_, err = Report(t.Context(), ReportOptions{CaptureDir: captureDir, ResultPath: resultPath, LoadCustomPricing: func() (map[string]config.CustomModelRate, error) {
-				cfg, err := config.LoadCapture()
-				return cfg.CustomModelPricing, err
-			}})
+			_, err = Report(t.Context(), ReportOptions{CaptureDir: captureDir, ResultPath: resultPath, LoadCustomPricing: tc.load})
 			require.ErrorIs(t, err, tc.want)
 			_, err = os.Stat(resultPath)
 			require.True(t, os.IsNotExist(err))

@@ -496,6 +496,9 @@ func TestArchiveCopyPreservesCustomPricing(t *testing.T) {
 	assert.EqualValues(t, 2000000, cfg.CustomModelPricing["model"].InputMicrodollarsPerMTok)
 }
 
+// Copy has its own recovery call site. Hosted mode must refuse a pending
+// compaction without recovering the source, a local copy still recovers it,
+// and a hosted copy of a clean archive is not refused.
 func TestArchiveCopyHostedCompactionRecovery(t *testing.T) {
 	for _, tc := range []struct {
 		name            string
@@ -506,13 +509,11 @@ func TestArchiveCopyHostedCompactionRecovery(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := testDataDir(t)
 			t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", strconv.FormatBool(tc.hosted))
-			var cfg config.Config
-			var manifestPath, backupPath string
-			var manifest, backup []byte
+			cfg := config.Config{DataDir: dir, DBPath: filepath.Join(dir, "sessions.db")}
+			var pending interruptedCompaction
 			if tc.pending {
-				cfg, manifestPath, manifest, backupPath, backup = interruptedCompactionFixture(t, config.Config{DataDir: dir, DBPath: filepath.Join(dir, "sessions.db")}, false, "missing")
+				pending = interruptedCompactionFixture(t, cfg, false, "missing")
 			} else {
-				cfg = config.Config{DBPath: filepath.Join(dir, "sessions.db")}
 				database, err := db.OpenIsolated(t.Context(), cfg.DBPath)
 				require.NoError(t, err)
 				require.NoError(t, database.Close())
@@ -522,29 +523,20 @@ func TestArchiveCopyHostedCompactionRecovery(t *testing.T) {
 			if tc.hosted && tc.pending {
 				require.ErrorContains(t, err, "interrupted archive compaction requires recovery")
 				require.ErrorContains(t, err, "Disable raw_sync.hosted")
-				afterManifest, err := os.ReadFile(manifestPath)
-				require.NoError(t, err)
-				assert.Equal(t, manifest, afterManifest)
-				afterBackup, err := os.ReadFile(backupPath)
-				require.NoError(t, err)
-				assert.Equal(t, backup, afterBackup)
-				pending, err := db.CompactRecoveryPending(cfg.DBPath)
-				require.NoError(t, err)
-				assert.True(t, pending)
-				require.NoFileExists(t, cfg.DBPath)
+				pending.requireUntouched(t)
 				require.NoDirExists(t, destination)
-			} else {
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, destination+"\n", output)
+			assert.FileExists(t, filepath.Join(destination, "sessions.db"))
+			if tc.pending {
+				stillPending, err := db.CompactRecoveryPending(cfg.DBPath)
 				require.NoError(t, err)
-				assert.Equal(t, destination+"\n", output)
-				assert.FileExists(t, filepath.Join(destination, "sessions.db"))
-				if tc.pending {
-					pending, err := db.CompactRecoveryPending(cfg.DBPath)
-					require.NoError(t, err)
-					assert.False(t, pending)
-					restored, err := os.ReadFile(cfg.DBPath)
-					require.NoError(t, err)
-					assert.Equal(t, backup, restored)
-				}
+				assert.False(t, stillPending)
+				restored, err := os.ReadFile(cfg.DBPath)
+				require.NoError(t, err)
+				assert.Equal(t, pending.backup, restored)
 			}
 		})
 	}

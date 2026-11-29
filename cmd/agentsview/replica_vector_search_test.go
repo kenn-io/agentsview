@@ -281,7 +281,11 @@ func vectorServeFixture(t *testing.T, name string, hosted bool) (config.Config, 
 
 // The hosted switch retires workstation derivation. A replica server holds its
 // own generation and encoder, so ordinary serve keeps semantic search whether
-// or not the serving process has the switch set.
+// or not the serving process has the switch set. Hosted=true fails if the
+// hosting gate moves into the shared wireReplicaVectorSearch instead of the
+// direct-read wrapper, which TestHostedDirectReplicaReadDoesNotWireEncoder
+// cannot catch. Hosted=false is the only non-PG run of ordinary replica serve
+// startup, so it fails if a gate is added backwards.
 func TestReplicaServeKeepsSemanticSearchWithHostedFlag(t *testing.T) {
 	for _, hosted := range []bool{false, true} {
 		t.Run(fmt.Sprintf("hosted=%t", hosted), func(t *testing.T) {
@@ -298,14 +302,12 @@ func TestReplicaServeKeepsSemanticSearchWithHostedFlag(t *testing.T) {
 
 // Workstation direct reads of a PG or ClickHouse replica stay blocked by the
 // hosted switch and never build an encoder, even with a matching generation.
+// blockHostedReplicaRead never reads the backend name, so one backend stands
+// for both.
 func TestHostedDirectReplicaReadDoesNotWireEncoder(t *testing.T) {
-	for _, name := range []string{"pg", "clickhouse"} {
-		t.Run(name, func(t *testing.T) {
-			cfg, backend := vectorServeFixture(t, name, true)
-			wireReplicaReadVectorSearch(t.Context(), cfg, backend, backend.store)
-			assert.Nil(t, backend.store.searcher)
-			assert.Zero(t, backend.encoders, "no query encoder is wired")
-			assert.Equal(t, config.ErrHostedRawMode.Error(), backend.store.reason)
-		})
-	}
+	cfg, backend := vectorServeFixture(t, "pg", true)
+	wireReplicaReadVectorSearch(t.Context(), cfg, backend, backend.store)
+	assert.Nil(t, backend.store.searcher)
+	assert.Zero(t, backend.encoders, "no query encoder is wired")
+	assert.Equal(t, config.ErrHostedRawMode.Error(), backend.store.reason)
 }

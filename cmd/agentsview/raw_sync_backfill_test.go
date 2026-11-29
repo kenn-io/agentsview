@@ -766,6 +766,9 @@ func TestRawSyncBackfillOwnsOverlappingRootsLikeWatch(t *testing.T) {
 	assert.Zero(t, result.Captured, "watch must not upload a transcript backfill already sent")
 }
 
+// One case per recognized sentinel reaches the caller. The two generic cases
+// guard against forwarding every load error, and the redaction of invalid
+// raw_sync values is owned by internal/config.
 func TestRawSyncBackfillSurfacesConfigurationErrors(t *testing.T) {
 	for _, tc := range []struct {
 		name, env, file string
@@ -776,7 +779,6 @@ func TestRawSyncBackfillSurfacesConfigurationErrors(t *testing.T) {
 		{"malformed config", "", "", true, "raw-sync backfill: configuration could not be loaded"},
 		{"unrelated invalid type", "", "port = \"secret-value\"\n", false, "raw-sync backfill: configuration could not be loaded"},
 		{"unknown raw key", "", "[raw_sync]\nhostd = true\n", false, "raw_sync.hostd"},
-		{"invalid hosted type", "", "[raw_sync]\nhosted = \"secret-value\"\n", false, "raw_sync.hosted must be a boolean"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dataDir := t.TempDir()

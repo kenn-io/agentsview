@@ -120,14 +120,31 @@ func TestHostedSessionListWarnsForLocalArchive(t *testing.T) {
 	}
 }
 
-func TestHostedCaptureReportRefusesRecoveryButReplaysSealed(t *testing.T) {
+// A producer that fails to launch leaves a recorded terminal error, not a
+// sealed result, and its replay never reaches the configuration loader, so the
+// hosted switch cannot refuse it. Replay of a sealed result is covered in
+// internal/capture. An unfinished capture is recoverable work the hosted
+// switch refuses without touching it.
+func TestHostedCaptureReportRefusesRecoveryButReplaysTerminalFailure(t *testing.T) {
 	dir := isolateHostedCLITest(t)
 	root := t.TempDir()
 	captureDir := filepath.Join(dir, "capture")
 	run := newCaptureRunCommand()
-	run.SetArgs([]string{"--provider", "claude", "--occurrence", "fixture", "--capture-dir", captureDir, "--result", filepath.Join(dir, "first.json"), "--provider-root", root, "--", filepath.Join(root, "claude"), "-p", "prompt"})
+	firstResult := filepath.Join(dir, "first.json")
+	run.SetArgs([]string{"--provider", "claude", "--occurrence", "fixture", "--capture-dir", captureDir, "--result", firstResult, "--provider-root", root, "--", filepath.Join(root, "claude"), "-p", "prompt"})
 	_, err := run.ExecuteC()
-	require.Error(t, err)
+	require.ErrorContains(t, err, "starting producer")
+	var recorded struct {
+		TerminalError string `json:"terminal_error"`
+		SealedDigest  string `json:"sealed_digest"`
+	}
+	recordedManifest, err := os.ReadFile(filepath.Join(captureDir, "manifest.json"))
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(recordedManifest, &recorded))
+	require.Equal(t, "child_start_failed", recorded.TerminalError)
+	require.Empty(t, recorded.SealedDigest, "a launch failure is recorded, not sealed")
+	first, err := os.ReadFile(firstResult)
+	require.NoError(t, err)
 	t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "true")
 	report := func(result string) error {
 		cmd := newCaptureReportCommand()
@@ -135,9 +152,13 @@ func TestHostedCaptureReportRefusesRecoveryButReplaysSealed(t *testing.T) {
 		_, execErr := cmd.ExecuteC()
 		return execErr
 	}
-	err = report(filepath.Join(dir, "replay.json"))
-	require.Error(t, err, "the recorded launch failure is replayed")
-	require.NotErrorIs(t, err, config.ErrHostedRawMode, "sealed replay is not refused")
+	replayResult := filepath.Join(dir, "replay.json")
+	err = report(replayResult)
+	require.EqualError(t, err, "producer failed before execution started and cannot be recovered")
+	require.NotErrorIs(t, err, config.ErrHostedRawMode, "recorded failure replay is not refused")
+	replay, readErr := os.ReadFile(replayResult)
+	require.NoError(t, readErr)
+	assert.Equal(t, string(first), string(replay), "the recorded failure result is replayed unchanged")
 
 	captureDir = filepath.Join(dir, "unfinished")
 	require.NoError(t, os.Mkdir(captureDir, 0o700))

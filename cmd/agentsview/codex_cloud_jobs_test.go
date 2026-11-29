@@ -225,7 +225,9 @@ func TestHostedCloudJobsAcquireMirrorsAndRespectNoSync(t *testing.T) {
 					lines := codexCloudStatusLines(t.Context(), rt.BrowserURL, "")
 					return strings.Contains(strings.Join(lines, " "), "no-sync")
 				}, 30*time.Second, 100*time.Millisecond)
-				assert.Empty(t, host.Handshakes())
+				// Hosted already forces NoSync, so this guards cloud jobs ignoring the
+				// launch policy. The acquires case needs cloudCfg to keep it off.
+				assert.Never(t, func() bool { return len(host.Handshakes()) > 0 }, time.Second, 50*time.Millisecond, "no-sync cloud jobs never connect")
 			} else {
 				require.Eventually(t, func() bool {
 					matches, _ := filepath.Glob(filepath.Join(dir, "sources", "codex-cloud", "*", "*.jsonl.zstd"))

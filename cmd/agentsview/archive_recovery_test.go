@@ -27,7 +27,7 @@ func TestArchiveModeRecoversInterruptedCompaction(t *testing.T) {
 			t.Run(entry+"/"+primary, func(t *testing.T) {
 				cfg := testConfigWithClaudeFixture(t)
 				t.Setenv("AGENTSVIEW_DATA_DIR", cfg.DataDir)
-				_, _, _, _, _ = interruptedCompactionFixture(t, cfg, true, primary)
+				interruptedCompactionFixture(t, cfg, true, primary)
 				var err error
 				switch entry {
 				case "serve":
