@@ -7,21 +7,12 @@ import (
 // ResolveProviderRoot runs during configuration loading. Providers own the
 // layout of files outside their transcript roots.
 func ResolveProviderRoot(agent AgentType, path string) (string, string, error) {
-	var factory ProviderFactory
-	if def, ok := AgentByType(agent); ok {
-		factory = providerFactoryForDef(def)
-	}
-	resolve := pathutil.ResolveAbsolute
-	// A provider whose root names a selector file, rather than a directory,
-	// resolves that root itself.
-	if resolver, ok := factory.(interface{ ResolveRoot(string) (string, error) }); ok {
-		resolve = resolver.ResolveRoot
-	}
-	root, err := resolve(path)
+	root, err := pathutil.ResolveAbsolute(path)
 	if err != nil {
 		return "", "", err
 	}
-	if factory != nil {
+	if def, ok := AgentByType(agent); ok {
+		factory := providerFactoryForDef(def)
 		if resolver, ok := factory.(interface{ ResolveMetadataDir(string) (string, error) }); ok {
 			dir, err := resolver.ResolveMetadataDir(path)
 			return root, dir, err

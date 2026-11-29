@@ -266,6 +266,10 @@ func TestHermesRawCaptureIncompleteAndInterrupted(t *testing.T) {
 		d, err := DiscoverRawCaptureSources(ctx, hermesRawFixtureProvider(t, missing, broken, healthy))
 		require.ErrorIs(t, err, fatal)
 		assert.False(t, OnlyRawCaptureOmissions(err))
+		// Watch retries any error that carries DiscoveryIncompleteError, so
+		// the missing root before the failure must not make it recoverable.
+		_, incomplete := errors.AsType[DiscoveryIncompleteError](err)
+		assert.False(t, incomplete, "an earlier incomplete root must not hide the fatal failure from watch")
 		assert.False(t, d.Complete)
 		assert.Empty(t, d.Sources, "a fatal planning error stops discovery before later roots")
 	})

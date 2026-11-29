@@ -464,20 +464,23 @@ func rawSyncProviderConfig(cfg config.Config, agent parser.AgentType) (parser.Pr
 	}
 	return parser.ProviderConfig{
 		Roots: roots, Machine: cfg.LocalSessionMachine(),
-		SourceMachines:              cfg.SourceMachines[agent],
-		RawCaptureWatchSpelledHomes: agent == parser.AgentHermes,
+		SourceMachines:            cfg.SourceMachines[agent],
+		RawCaptureHermesSpellings: agent == parser.AgentHermes,
 	}, nil
 }
 
 // hermesRawSyncRoots selects, as an explicit .../state.db, the spelled home
-// of each configured bare .../sessions that links outside that home.
-// Configuration resolves the link before providers see it, so the configured
+// of each configured bare .../sessions that links outside that home, and
+// restores each configured .../state.db to its spelled directory.
+// Configuration resolves links before providers see them, so the configured
 // root names the link's target, whose parent may be another home; raw capture
 // keeps the spelled home and its database instead, and the plan skips
-// transcripts outside it. A target inside the home keeps its root, so the
-// provider's ambiguous-layout check still applies. Each recorded spelling of a
-// deduplicated root keeps its own scope. Local parsing keeps the configured
-// roots.
+// transcripts outside it. An explicit database resolves its parent only, so a
+// linked state.db leaf stays the selector, and an unresolvable parent keeps
+// the spelling rather than the target. A sessions target inside the home keeps
+// its root, so the provider's ambiguous-layout check still applies. Each
+// recorded spelling of a deduplicated root keeps its own scope. Local parsing
+// keeps the configured roots.
 func hermesRawSyncRoots(roots []string, spellings map[string][]string) []string {
 	out := make([]string, 0, len(roots))
 	add := func(root string) {
@@ -492,18 +495,18 @@ func hermesRawSyncRoots(roots []string, spellings map[string][]string) []string 
 			continue
 		}
 		for _, spelling := range names {
-			if filepath.Base(spelling) != "sessions" {
-				add(root)
-				continue
-			}
+			name := filepath.Base(spelling)
 			home, err := pathutil.ResolveAbsolute(filepath.Dir(spelling))
-			if err != nil || parser.RawCapturePathWithin(home, root) {
+			switch {
+			case name == "state.db" && err != nil:
+				add(spelling)
+			case name == "state.db",
+				name == "sessions" && err == nil && !parser.RawCapturePathWithin(home, root):
+				// The selector keeps this directory as the home, named sessions or not.
+				add(filepath.Join(home, "state.db"))
+			default:
 				add(root) // A sessions directory inside its home keeps its root.
-				continue
 			}
-			// The explicit selector keeps this directory as the home even when
-			// it is itself named sessions or its database is absent.
-			add(filepath.Join(home, "state.db"))
 		}
 	}
 	return out

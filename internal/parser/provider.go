@@ -62,13 +62,14 @@ type ProviderConfig struct {
 	// RawCaptureHermesProfilesContainerRoots preserves Hermes profile-container
 	// semantics when a backfill rebuilds a provider from canonical roots.
 	RawCaptureHermesProfilesContainerRoots map[string]bool
-	// RawCaptureWatchSpelledHomes asks Hermes to also watch the database of
-	// the spelled home of a bare sessions root that configuration resolved to
-	// another directory inside that home. Raw sync sets it at runtime; local
-	// sync keeps its watch plan.
-	RawCaptureWatchSpelledHomes bool
-	Roots                       []string
-	Machine                     string
+	// RawCaptureHermesSpellings makes Hermes take each root's role from the
+	// spelling in MetadataDirs, which configuration resolved away: a profiles
+	// container, and the spelled home of a bare sessions root that resolved to
+	// another directory inside that home, whose database is also watched. Raw
+	// sync sets it at runtime; local sync keeps its resolved roots.
+	RawCaptureHermesSpellings bool
+	Roots                     []string
+	Machine                   string
 	// StableSourceSnapshots reports that source files cannot change during
 	// parsing. Bounded capture enables it after copying quiescent transcripts
 	// so providers can classify an invalid end-of-file record as durable.

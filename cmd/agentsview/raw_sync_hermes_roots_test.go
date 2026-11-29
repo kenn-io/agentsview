@@ -64,6 +64,32 @@ func hermesRawSourceKeys(t *testing.T, provider parser.Provider) []string {
 	return keys
 }
 
+// hermesLocalProvider builds the Hermes provider local sync runs from the
+// loaded configuration: its resolved roots and its provider metadata.
+func hermesLocalProvider(t *testing.T, cfg config.Config) parser.Provider {
+	t.Helper()
+	for _, factory := range cfg.LocalProviderFactories() {
+		if factory.Definition().Type == parser.AgentHermes {
+			return factory.NewProvider(parser.ProviderConfig{Roots: cfg.AgentDirs[parser.AgentHermes]})
+		}
+	}
+	require.FailNow(t, "local sync has no Hermes provider")
+	return nil
+}
+
+// hermesSourceKeys returns the keys of every source a provider's local
+// discovery finds.
+func hermesSourceKeys(t *testing.T, provider parser.Provider) []string {
+	t.Helper()
+	sources, err := provider.Discover(t.Context())
+	require.NoError(t, err)
+	keys := make([]string, 0, len(sources))
+	for _, source := range sources {
+		keys = append(keys, source.Key)
+	}
+	return keys
+}
+
 func hermesWatchProvider(t *testing.T, cfg config.Config) parser.Provider {
 	t.Helper()
 	providers, _, err := rawSyncProvidersAndRoots(t.Context(), cfg)
@@ -103,6 +129,9 @@ func TestRawSyncHermesProfilesSymlinkFromConfigKeepsContainerRole(t *testing.T) 
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
 	store := filepath.Join(base, "profile-store")
+	// A database directly in the store marks it a home for local sync; raw
+	// sync still takes only the profiles.
+	writeHermesProfileState(t, store, "decoy-session")
 	writeHermesProfileState(t, filepath.Join(store, "alpha"), "alpha-session")
 	writeHermesProfileState(t, filepath.Join(store, "beta"), "beta-session")
 	link := filepath.Join(base, ".hermes", "profiles")
@@ -117,16 +146,26 @@ func TestRawSyncHermesProfilesSymlinkFromConfigKeepsContainerRole(t *testing.T) 
 		assert.ElementsMatch(t, want, hermesRawSourceKeys(t, hermesWatchProvider(t, cfg)))
 	})
 	t.Run("local parsing", func(t *testing.T) {
-		var factory parser.ProviderFactory
-		for _, candidate := range cfg.LocalProviderFactories() {
-			if candidate.Definition().Type == parser.AgentHermes {
-				factory = candidate
+		// Local sync never took a root's role from its spelling: the resolved
+		// store holds its own state.db, so it is one home and the profiles
+		// beside it are not expanded. Raw sync, above and below, expands only
+		// the children of the same store.
+		local := hermesLocalProvider(t, cfg)
+		assert.Equal(t,
+			[]string{parser.VirtualSourcePath(filepath.Join(store, "state.db"), "decoy-session")},
+			hermesSourceKeys(t, local))
+		plan, err := local.WatchPlan(t.Context())
+		require.NoError(t, err)
+		var storeRoots []parser.WatchRoot
+		for _, root := range plan.Roots {
+			if root.Path == store {
+				storeRoots = append(storeRoots, root)
 			}
 		}
-		require.NotNil(t, factory)
-		sources, err := factory.NewProvider(parser.ProviderConfig{Roots: cfg.AgentDirs[parser.AgentHermes]}).Discover(t.Context())
-		require.NoError(t, err)
-		assert.Len(t, sources, 2, "both profiles' sessions are discovered")
+		require.NotEmpty(t, storeRoots, "local watch covers the home's database directory")
+		for _, root := range storeRoots {
+			assert.False(t, root.Recursive, "a home's database directory is not watched as a container")
+		}
 	})
 	t.Run("initial backfill and resume", func(t *testing.T) {
 		checkpoint, err := rawcheckpoint.Open(t.Context(), filepath.Join(t.TempDir(), "checkpoint.db"))
@@ -566,10 +605,11 @@ func TestRawSyncHermesSessionsLinkWithinHomeUsesParentHome(t *testing.T) {
 }
 
 // An explicit .../state.db that links to another home's state.db stays a
-// selector for its own directory: configuration resolves only that directory,
-// so watch, backfill and resume keep the configured home whether or not the
-// link exists, the linked database fails the regular-file check, and nothing
-// in the other home is watched or uploaded.
+// selector for its own directory in raw sync, so watch, backfill and resume
+// keep the configured home whether or not the link exists, the linked database
+// fails the regular-file check, and nothing in the other home is watched or
+// uploaded. Local sync keeps its contract: configuration resolves the link
+// like any other path, so local discovery reads the link's target.
 func TestRawSyncHermesExplicitStateDBLinkKeepsConfiguredHome(t *testing.T) {
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
@@ -586,7 +626,19 @@ func TestRawSyncHermesExplicitStateDBLinkKeepsConfiguredHome(t *testing.T) {
 
 	assertConfiguredHome := func(t *testing.T, cfg config.Config, linked bool) {
 		t.Helper()
-		require.Equal(t, []string{link}, cfg.AgentDirs[parser.AgentHermes])
+		// A present link resolves to its target and an absent one stays where
+		// it was spelled, as configuration has always resolved paths.
+		localRoot := link
+		if linked {
+			localRoot = filepath.Join(unconfigured, "state.db")
+		}
+		assert.Equal(t, []string{localRoot}, cfg.AgentDirs[parser.AgentHermes])
+		if linked {
+			assert.Contains(t,
+				hermesSourceKeys(t, hermesLocalProvider(t, cfg)),
+				parser.VirtualSourcePath(localRoot, "unconfigured-session"),
+				"local discovery reads the link's target database")
+		}
 		providers, roots, err := rawSyncProvidersAndRoots(t.Context(), cfg)
 		require.NoError(t, err)
 		for _, root := range roots {
