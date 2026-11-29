@@ -766,7 +766,7 @@ func TestRawSyncBackfillOwnsOverlappingRootsLikeWatch(t *testing.T) {
 	assert.Zero(t, result.Captured, "watch must not upload a transcript backfill already sent")
 }
 
-func TestRawSyncBackfillSurfacesInvalidHostedEnvironment(t *testing.T) {
+func TestRawSyncBackfillSurfacesConfigurationErrors(t *testing.T) {
 	for _, tc := range []struct {
 		name, env string
 		malformed bool

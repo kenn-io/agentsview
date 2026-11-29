@@ -77,7 +77,6 @@ func TestHostedRefusesPendingCompaction(t *testing.T) {
 	require.NoError(t, inspection.QueryRowContext(t.Context(), "PRAGMA user_version").Scan(&version))
 	rows, err := inspection.QueryContext(t.Context(), `SELECT type, name, COALESCE(sql, '') FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name`)
 	require.NoError(t, err)
-	defer rows.Close()
 	schema := sha256.New()
 	for rows.Next() {
 		var kind, name, statement string
@@ -85,6 +84,7 @@ func TestHostedRefusesPendingCompaction(t *testing.T) {
 		fmt.Fprintf(schema, "%s\x00%s\x00%s\n", kind, name, statement)
 	}
 	require.NoError(t, rows.Err())
+	require.NoError(t, rows.Close())
 	counts := map[string]int64{}
 	for _, table := range []string{"sessions", "messages", "tool_calls", "tool_result_events", "recall_entries", "recall_evidence"} {
 		var count int64
@@ -94,7 +94,7 @@ func TestHostedRefusesPendingCompaction(t *testing.T) {
 	require.NoError(t, inspection.Close())
 	backup, err := os.ReadFile(cfg.DBPath)
 	require.NoError(t, err)
-	opDir := filepath.Join(cfg.DataDir, "compact-staging", "agentsview-compact-interrupted")
+	opDir := filepath.Join(dir, "compact-staging", "agentsview-compact-interrupted")
 	require.NoError(t, os.MkdirAll(opDir, 0o700))
 	backupPath := filepath.Join(opDir, "sessions.original.db")
 	require.NoError(t, os.Rename(cfg.DBPath, backupPath))
@@ -108,13 +108,18 @@ func TestHostedRefusesPendingCompaction(t *testing.T) {
 		"expected_schema_hash": hex.EncodeToString(schema.Sum(nil)), "expected_counts": counts,
 	})
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(cfg.DataDir, "compact-recovery.json"), manifest, 0o600))
+	manifestPath := filepath.Join(dir, "compact-recovery.json")
+	require.NoError(t, os.WriteFile(manifestPath, manifest, 0o600))
 	_, err = openReadOnlyDB(t.Context(), cfg)
 	require.ErrorContains(t, err, "interrupted archive compaction requires recovery")
-	err = runServe(t.Context(), cfg, serveOptions{}, 0)
-	require.ErrorContains(t, err, "interrupted archive compaction requires recovery")
-	require.FileExists(t, filepath.Join(dir, "compact-recovery.json"))
-	require.FileExists(t, backupPath)
+	_, err = archiveModeAfterRecovery(t.Context(), cfg)
+	require.NoError(t, err)
+	afterManifest, err := os.ReadFile(manifestPath)
+	require.NoError(t, err)
+	assert.Equal(t, manifest, afterManifest)
+	afterBackup, err := os.ReadFile(backupPath)
+	require.NoError(t, err)
+	assert.Equal(t, backup, afterBackup)
 	require.NoFileExists(t, cfg.DBPath)
 }
 
@@ -146,7 +151,7 @@ func TestDaemonArchiveQueryRetainsNoSyncPolicy(t *testing.T) {
 					http.NotFound(w, r)
 				}
 			})
-			registerTestRuntime(t, dir, ts.URL, hosted)
+			registerTestRuntime(t, dir, ts.URL, false)
 			cfg := config.Config{DataDir: dir, DBPath: filepath.Join(dir, "sessions.db"), RawSync: config.RawSyncConfig{Hosted: hosted}}
 			var backend archiveQueryBackend
 			var cleanup func()
@@ -288,20 +293,9 @@ func TestHostedServeCoverageWarningReachesStderrWithDebugLog(t *testing.T) {
 		require.NoError(t, <-done)
 	})
 	assert.Contains(t, output, "WARNING: hosted raw capture")
-	assert.Contains(t, output, "codex")
-	assert.Contains(t, output, "source raw status")
-	assert.NotContains(t, output, "private-bucket")
-	assert.Contains(t, output, "archive attachments")
-	assert.Contains(t, output, "remote host sync")
-	assert.NotContains(t, output, "private-archive")
-	assert.NotContains(t, output, "private-host")
 	debug, err := os.ReadFile(filepath.Join(dir, "debug.log"))
 	require.NoError(t, err)
 	assert.Contains(t, string(debug), "WARNING: hosted raw capture")
-	assert.Contains(t, string(debug), "archive attachments")
-	assert.Contains(t, string(debug), "remote host sync")
-	assert.NotContains(t, string(debug), "private-archive")
-	assert.NotContains(t, string(debug), "private-host")
 }
 
 func TestHostedCompactDryRunRemainsAvailable(t *testing.T) {

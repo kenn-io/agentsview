@@ -7,9 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/capture"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -60,9 +62,18 @@ func TestHostedCoverageOnlyReportsPresentOrExplicitSources(t *testing.T) {
 	assert.Contains(t, gaps, "gemini")
 	assert.Contains(t, gaps, "codex")
 	assert.NotContains(t, gaps, "aider")
+	cfg.ArchiveSources = []config.ArchiveSource{{Name: "private-archive", Directory: "/private-archive-path"}}
+	cfg.RemoteHosts = []config.RemoteHost{{Host: "private-host"}}
+	warning := hostedCoverageWarning(cfg)
+	for _, want := range []string{"gemini", "codex", "source raw status", "archive attachments", "remote host sync"} {
+		assert.Contains(t, warning, want)
+	}
+	for _, secret := range []string{"fixture/sessions", "private-archive", "private-host", dir} {
+		assert.NotContains(t, warning, secret)
+	}
 }
 
-func TestHostedCaptureRunHonorsConfigPrecedenceBeforeProducer(t *testing.T) {
+func TestHostedCaptureRunRefusesHostedConfigBeforeProducer(t *testing.T) {
 	dir := isolateHostedCLITest(t)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[raw_sync]\nhosted = true\n"), 0o600))
 	captureDir := filepath.Join(dir, "capture")
@@ -110,8 +121,6 @@ func TestHostedCaptureReportRefusesRecoveryButReplaysSealed(t *testing.T) {
 	_, err := run.ExecuteC()
 	require.Error(t, err)
 	manifestPath := filepath.Join(captureDir, "manifest.json")
-	sealedManifest, err := os.ReadFile(manifestPath)
-	require.NoError(t, err)
 	t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "true")
 	report := func(result string) error {
 		cmd := newCaptureReportCommand()
@@ -123,11 +132,18 @@ func TestHostedCaptureReportRefusesRecoveryButReplaysSealed(t *testing.T) {
 	require.Error(t, err, "the recorded launch failure is replayed")
 	require.NotErrorIs(t, err, config.ErrHostedRawMode, "sealed replay is not refused")
 
-	var fields map[string]any
-	require.NoError(t, json.Unmarshal(sealedManifest, &fields))
-	delete(fields, "sealed_digest")
-	delete(fields, "terminal_error")
-	unfinished, err := json.Marshal(fields)
+	captureDir = filepath.Join(dir, "unfinished")
+	require.NoError(t, os.Mkdir(captureDir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(captureDir, "capture.lock"), nil, 0o600))
+	manifestPath = filepath.Join(captureDir, "manifest.json")
+	started := time.Date(2026, 7, 3, 12, 0, 0, 0, time.UTC)
+	unfinished, err := json.Marshal(map[string]any{
+		"version": 2, "occurrence_id": "fixture", "provider": "claude",
+		"provider_session_id": "11111111-1111-4111-8111-111111111111",
+		"provider_root":       root, "work_dir": root, "started_at": started,
+		"execution": map[string]any{"started_at": started}, "invocation": "claude -p",
+		"limits": capture.DefaultLimits(),
+	})
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(manifestPath, unfinished, 0o600))
 	err = report(filepath.Join(dir, "recovered.json"))
