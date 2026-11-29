@@ -65,14 +65,15 @@ func TestHostedArchiveReadOnlyAndMissing(t *testing.T) {
 	}
 }
 
-func TestHostedRefusesPendingCompaction(t *testing.T) {
-	dir := t.TempDir()
+func interruptedCompactionFixture(t *testing.T, dir string) (config.Config, string, []byte, string, []byte) {
+	t.Helper()
 	cfg := config.Config{DataDir: dir, DBPath: filepath.Join(dir, "sessions.db"), RawSync: config.RawSyncConfig{Hosted: true}}
 	database, err := db.OpenIsolated(t.Context(), cfg.DBPath)
 	require.NoError(t, err)
 	require.NoError(t, database.Close())
 	inspection, err := sql.Open("sqlite3", cfg.DBPath)
 	require.NoError(t, err)
+	defer inspection.Close()
 	var version int
 	require.NoError(t, inspection.QueryRowContext(t.Context(), "PRAGMA user_version").Scan(&version))
 	rows, err := inspection.QueryContext(t.Context(), `SELECT type, name, COALESCE(sql, '') FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name`)
@@ -110,7 +111,12 @@ func TestHostedRefusesPendingCompaction(t *testing.T) {
 	require.NoError(t, err)
 	manifestPath := filepath.Join(dir, "compact-recovery.json")
 	require.NoError(t, os.WriteFile(manifestPath, manifest, 0o600))
-	_, err = openReadOnlyDB(t.Context(), cfg)
+	return cfg, manifestPath, manifest, backupPath, backup
+}
+
+func TestHostedRefusesPendingCompaction(t *testing.T) {
+	cfg, manifestPath, manifest, backupPath, backup := interruptedCompactionFixture(t, t.TempDir())
+	_, err := openReadOnlyDB(t.Context(), cfg)
 	require.ErrorContains(t, err, "interrupted archive compaction requires recovery")
 	_, err = archiveModeAfterRecovery(t.Context(), cfg)
 	require.NoError(t, err)

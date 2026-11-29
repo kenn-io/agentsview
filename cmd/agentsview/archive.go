@@ -32,7 +32,11 @@ func newArchiveCommand() *cobra.Command {
 			return err
 		}
 		defer lock.Close()
-		if err := db.RecoverCompactManifest(cfg.DBPath); err != nil {
+		if cfg.HostedRawMode() {
+			if err := requireNoPendingCompaction(cfg.DBPath); err != nil {
+				return err
+			}
+		} else if err := db.RecoverCompactManifest(cfg.DBPath); err != nil {
 			return err
 		}
 		err = rawarchive.Copy(cmd.Context(), rawarchive.CopyOptions{
