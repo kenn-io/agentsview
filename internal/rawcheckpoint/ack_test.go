@@ -132,7 +132,6 @@ func TestVersionTenGenerationKeepsLegacyManifestVersion(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, found)
 	assert.Equal(t, 1, legacy.SchemaVersion)
-
 }
 
 func TestFinalizeNextManifestOrdersExactSecondBeforeLaterFraction(t *testing.T) {

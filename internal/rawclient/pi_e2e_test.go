@@ -162,7 +162,6 @@ func TestPiRawSyncCaptureUploadDeriveLifecycle(t *testing.T) {
 			_, pending, err = uploader.UploadNext(ctx)
 			require.NoError(t, err)
 			require.True(t, pending)
-
 		})
 	}
 }

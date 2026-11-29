@@ -43,7 +43,7 @@ func TestDirectAPIDoesNotAdvertiseRawCapture(t *testing.T) {
 			return
 		}
 	}
-	t.Fatal("Direct API provider not registered")
+	require.Fail(t, "Direct API provider not registered")
 }
 
 func TestProviderCapabilitiesAppOwnedStorePaths(t *testing.T) {

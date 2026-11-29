@@ -293,7 +293,7 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 			rel, ok = relUnder(root, resolved)
 			if ok && filepath.IsAbs(path) {
 				alias = filepath.Clean(path)
-				for range strings.Split(filepath.ToSlash(rel), "/") {
+				for range strings.SplitSeq(filepath.ToSlash(rel), "/") {
 					alias = filepath.Dir(alias)
 				}
 				aliasTarget, aliasErr := filepath.EvalSymlinks(alias)

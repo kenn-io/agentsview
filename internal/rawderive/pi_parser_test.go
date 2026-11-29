@@ -227,7 +227,6 @@ func TestProviderParserHostedPiCapturePreservesCaseInsensitiveParentAliases(t *t
 				"project/parent.jsonl",
 				"project/parent/task/run-0/session.jsonl",
 			}, paths, "capture must keep the structural spelling needed for hosted replay")
-
 		})
 	}
 }
@@ -309,7 +308,7 @@ func TestProviderParserHostedOMPV1StoredAliasKeepsOriginalFilenameIdentity(t *te
 		{"fallback is the child's own ID", "Parent", `C:\sessions\project\Parent.jsonl`, "", "", "omp:parent"},
 		// An exact readable parent keeps precedence even when its header ID
 		// matches the headerless structural parent's filename identity.
-		{"distinct resolved parent", "child", `C:\sessions\other\Parent.jsonl`, "other/Parent.jsonl", `{"type":"session","id":"parent"}`, "omp:parent"},
+		{"distinct resolved parent", "child", `C:\sessions\elsewhere\Parent.jsonl`, "elsewhere/Parent.jsonl", `{"type":"session","id":"parent"}`, "omp:parent"},
 		{"readable sibling wins", "child", `C:\previous\project\Parent.jsonl`, "project/parent/Parent.jsonl", `{"type":"session","id":"sibling-id"}`, "omp:sibling-id"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -579,7 +578,7 @@ func TestProviderParserHostedPiSymlinkRootManifestVersion(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, sources, 1)
 			manifest, objects := manifestFromCapturePlan(t, parser.AgentPi, provider, sources[0])
-			assert.Equal(t, tc.version, int(manifest.Manifest.SchemaVersion))
+			assert.Equal(t, tc.version, manifest.Manifest.SchemaVersion)
 			if tc.version == 2 {
 				assert.Equal(t, []string{filepath.Dir(filepath.Dir(tc.reference))}, manifest.Manifest.RootAliases)
 			} else {
