@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -504,7 +505,7 @@ func TestArchiveCopyHostedCompactionRecovery(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := testDataDir(t)
-			t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", fmt.Sprint(tc.hosted))
+			t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", strconv.FormatBool(tc.hosted))
 			var cfg config.Config
 			var manifestPath, backupPath string
 			var manifest, backup []byte
@@ -520,7 +521,7 @@ func TestArchiveCopyHostedCompactionRecovery(t *testing.T) {
 			output, err := executeCommand(newRootCommand(), "archive", "copy", destination)
 			if tc.hosted && tc.pending {
 				require.ErrorContains(t, err, "interrupted archive compaction requires recovery")
-				assert.ErrorContains(t, err, "Disable raw_sync.hosted")
+				require.ErrorContains(t, err, "Disable raw_sync.hosted")
 				afterManifest, err := os.ReadFile(manifestPath)
 				require.NoError(t, err)
 				assert.Equal(t, manifest, afterManifest)
