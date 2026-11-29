@@ -19,6 +19,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"go.kenn.io/agentsview/internal/pathutil"
 )
 
 var _ Provider = (*hermesProvider)(nil)
@@ -501,6 +503,22 @@ func (s hermesSourceSet) spelling(root string) string {
 		return spelling
 	}
 	return root
+}
+
+// ResolveRoot resolves links in a configured Hermes root. An explicit
+// .../state.db selects its directory as the home, so only that directory is
+// resolved and the state.db leaf stays a selector: a linked database is then
+// rejected by the regular-file check instead of moving the home to the
+// link's target.
+func (f hermesProviderFactory) ResolveRoot(path string) (string, error) {
+	if f.spec.agent != AgentHermes || filepath.Base(path) != "state.db" {
+		return pathutil.ResolveAbsolute(path)
+	}
+	dir, err := pathutil.ResolveAbsolute(filepath.Dir(path))
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "state.db"), nil
 }
 
 // ResolveMetadataDir records a Hermes root's configured spelling.
