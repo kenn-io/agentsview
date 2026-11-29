@@ -2290,6 +2290,13 @@ func TestCursorSyncDefersMemberEventsUntilTeamPoll(t *testing.T) {
 // waits on its startup sync: the daemon owns no local ingestion. The counter
 // sees any push, so removing the hosted guard fails the no-sync-false case
 // directly, and no-sync-true keeps the launch policy covered.
+// Both rows stay. no-sync-false is the only row where dropping the !hosted
+// guard on the startup push makes pushes nonzero. no-sync-true is the only row
+// where ignoring the explicit NoSync launch option on hosted configs (for
+// example `policy.NoSync && !hosted` in resolveArchiveQueryTransport) leaves
+// cfg.NoSync false at the launch, because this config sets Hosted directly and
+// never passes through the serve path that forces NoSync. The non-hosted
+// launch tests in transport_test.go cannot see a hosted-only condition.
 func TestHostedUsageAutostartKeepsLaunchPolicy(t *testing.T) {
 	for _, noSync := range []bool{false, true} {
 		t.Run(fmt.Sprintf("no-sync-%t", noSync), func(t *testing.T) {

@@ -122,7 +122,10 @@ func TestDaemonRestart(t *testing.T) {
 
 	// Restart support follows the installed callback, not the archive mode: a
 	// read-only archive (a hosted workstation) restarts when one is installed
-	// and, as a replica server with none, stays unsupported.
+	// and, as a replica server with none, stays unsupported. Both cases stay.
+	// "with callback" alone fails a !ReadOnly() gate, and "without callback" is
+	// the only one that fails a `|| ReadOnly()` support condition, since the
+	// earlier no-callback checks run on a writable archive.
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	writable, err := db.OpenIsolated(t.Context(), path)
 	require.NoError(t, err)

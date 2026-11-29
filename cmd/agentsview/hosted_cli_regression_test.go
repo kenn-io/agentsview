@@ -10,7 +10,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strconv"
 	"testing"
 	"time"
 
@@ -188,40 +187,19 @@ func TestHostedCaptureReportRefusesRecoveryButReplaysTerminalFailure(t *testing.
 
 	// An unrelated invalid pricing entry must not hide an effective hosted
 	// setting, or recovery would seal a failure result over unfinished work.
-	const badPricing = "[custom_model_pricing.fixture]\ninput_microdollars_per_mtok = -1\n"
-	configPath := filepath.Join(dir, "config.toml")
-	for _, tc := range []struct {
-		name, env, file string
-		unreadable      bool
-	}{
-		{"environment true with invalid pricing", "true", badPricing, false},
-		{"environment true with unreadable config", "true", "", true},
-		{"valid TOML hosted with invalid pricing", "", "[raw_sync]\nhosted = true\n" + badPricing, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", tc.env)
-			require.NoError(t, os.RemoveAll(configPath))
-			if tc.unreadable {
-				require.NoError(t, os.Mkdir(configPath, 0o700))
-			} else {
-				require.NoError(t, os.WriteFile(configPath, []byte(tc.file), 0o600))
-			}
-			captureDir, manifestPath, unfinished := newUnfinished(
-				"unfinished-" + strconv.FormatInt(time.Now().UnixNano(), 10))
-			result := filepath.Join(dir, "pricing-"+filepath.Base(captureDir)+".json")
-			reportErr := func() error {
-				cmd := newCaptureReportCommand()
-				cmd.SetArgs([]string{"--capture-dir", captureDir, "--result", result})
-				_, execErr := cmd.ExecuteC()
-				return execErr
-			}()
-			after, readErr := os.ReadFile(manifestPath)
-			require.NoError(t, readErr)
-			require.ErrorIs(t, reportErr, config.ErrHostedRawMode)
-			assert.NoFileExists(t, result)
-			assert.JSONEq(t, string(unfinished), string(after), "hosted refusal must leave recoverable state untouched")
-		})
-	}
+	// One row proves the cmd loader returns ErrHostedRawMode ahead of the load
+	// error. Which config shapes yield it is owned by internal/config's
+	// TestLoadCaptureReportsHostedSettingBesidePricingError.
+	t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "true")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[custom_model_pricing.fixture]\ninput_microdollars_per_mtok = -1\n"), 0o600))
+	captureDir, manifestPath, unfinished = newUnfinished("unfinished-invalid-pricing")
+	pricingResult := filepath.Join(dir, "pricing.json")
+	err = report(pricingResult)
+	require.ErrorIs(t, err, config.ErrHostedRawMode)
+	assert.NoFileExists(t, pricingResult)
+	after, readErr = os.ReadFile(manifestPath)
+	require.NoError(t, readErr)
+	assert.JSONEq(t, string(unfinished), string(after), "hosted refusal must leave recoverable state untouched")
 }
 
 func TestHostedUsageNoDaemonReadsArchive(t *testing.T) {
@@ -270,24 +248,18 @@ func TestHostedUsageNoDaemonReadsArchive(t *testing.T) {
 	assert.NotEmpty(t, usageCacheFiles(), "non-hosted reads create the persistent usage cache")
 }
 
+// Hosted `session sync` never starts a daemon: it refuses local ingestion, still reaches a remote
+// daemon, and validates --pg ahead of the hosted refusal. Each case fails on a
+// different mistake: the refusal (or a daemon start), the --server carve-out,
+// and the order of --pg validation.
 func TestHostedSessionSyncDoesNotStartDaemon(t *testing.T) {
 	isolateHostedCLITest(t)
 	t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "true")
-	starts := 0
+	starts, calls := 0, 0
 	stubStartBackgroundServeForTransport(t, func(context.Context, *config.Config, time.Duration, bool) (*DaemonRuntime, error) {
 		starts++
 		return nil, errors.New("unexpected daemon start")
 	})
-	var stdout, stderr bytes.Buffer
-	err := executeCLIWithLegacyFlagCompat([]string{"session", "sync", "fixture"}, &stdout, &stderr)
-	require.ErrorIs(t, err, config.ErrHostedRawMode)
-	assert.Zero(t, starts)
-}
-
-func TestHostedSessionSyncRemoteAndPGValidation(t *testing.T) {
-	isolateHostedCLITest(t)
-	t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "true")
-	calls := 0
 	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		assert.Equal(t, http.MethodPost, r.Method)
@@ -296,18 +268,32 @@ func TestHostedSessionSyncRemoteAndPGValidation(t *testing.T) {
 		_, _ = w.Write([]byte(`{"id":"remote-fixture","agent":"claude","project":"fixture"}`))
 	}))
 	t.Cleanup(remote.Close)
-	var stdout, stderr bytes.Buffer
-	err := executeCLIWithLegacyFlagCompat([]string{"session", "sync", "--server", remote.URL, "fixture", "--json"}, &stdout, &stderr)
-	require.NoError(t, err)
-	assert.Contains(t, stdout.String(), "remote-fixture")
-	assert.Equal(t, 1, calls)
-	stdout.Reset()
-	stderr.Reset()
-	err = executeCLIWithLegacyFlagCompat([]string{"session", "sync", "--pg", "fixture"}, &stdout, &stderr)
-	require.ErrorContains(t, err, "--pg is read-only")
-	err = executeCLIWithLegacyFlagCompat([]string{"session", "sync", "--pg", "--server", remote.URL, "fixture"}, &stdout, &stderr)
-	require.ErrorContains(t, err, "--server and --pg are mutually exclusive")
-	assert.Equal(t, 1, calls)
+	run := func(args ...string) (string, error) {
+		var stdout, stderr bytes.Buffer
+		err := executeCLIWithLegacyFlagCompat(append([]string{"session", "sync"}, args...), &stdout, &stderr)
+		return stdout.String(), err
+	}
+	t.Run("local", func(t *testing.T) {
+		_, err := run("fixture")
+		require.ErrorIs(t, err, config.ErrHostedRawMode)
+		assert.Zero(t, starts)
+		assert.Zero(t, calls)
+	})
+	t.Run("server", func(t *testing.T) {
+		stdout, err := run("--server", remote.URL, "fixture", "--json")
+		require.NoError(t, err)
+		assert.Contains(t, stdout, "remote-fixture")
+		assert.Equal(t, 1, calls)
+	})
+	t.Run("pg", func(t *testing.T) {
+		before := calls
+		_, err := run("--pg", "fixture")
+		require.ErrorContains(t, err, "--pg is read-only")
+		_, err = run("--pg", "--server", remote.URL, "fixture")
+		require.ErrorContains(t, err, "--server and --pg are mutually exclusive")
+		assert.Equal(t, before, calls)
+		assert.Zero(t, starts)
+	})
 }
 
 // archive import --seed assembles and publishes a new archive, so the hosted

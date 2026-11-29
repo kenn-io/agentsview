@@ -482,6 +482,9 @@ func TestEmbeddingsStatusPreservesBuildDuringSetup(t *testing.T) {
 	assert.True(t, status.Setup.Busy)
 }
 
+// Guards the embeddings routes against a hosted refusal. A hosted guard added
+// to humaEmbeddingsBuild fails only this test: the cmd hosted and replica tests
+// never reach the server routes, and the other Embeddings tests run unhosted.
 func TestHostedConfigAllowsExplicitEmbeddingsRuntime(t *testing.T) {
 	fake := &fakeEmbeddingsManager{}
 	s := newEmbeddingsTestServer(t, fake)

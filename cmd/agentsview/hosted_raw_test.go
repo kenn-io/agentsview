@@ -151,10 +151,10 @@ func interruptedCompactionFixture(t *testing.T, cfg config.Config, archiveOnly b
 }
 
 // Every hosted entry point must refuse an interrupted compaction without
-// recovering it. Open and startup run on an ordinary archive. Watch and
-// backfill run on an archive-only one, where the ordinary publish path would
-// otherwise mask a missing refusal. Both must also fail before any request or
-// checkpoint, which runRawSyncWithoutHostWork asserts.
+// recovering it. Open and startup (the runServe entry point) run on an ordinary
+// archive. Watch and backfill run on an archive-only one, where the ordinary
+// publish path would otherwise mask a missing refusal. Both must also fail
+// before any request or checkpoint, which runRawSyncWithoutHostWork asserts.
 func TestHostedRefusesPendingCompaction(t *testing.T) {
 	const want = "interrupted archive compaction requires recovery"
 	for _, tc := range []struct {
@@ -169,7 +169,15 @@ func TestHostedRefusesPendingCompaction(t *testing.T) {
 		}},
 		{"startup", false, func(t *testing.T, cfg config.Config) error {
 			t.Helper()
-			_, err := archiveModeAfterRecovery(t.Context(), cfg)
+			// Real runServe on explicit fixture paths. It must return the
+			// refusal before it serves, recovers or publishes a daemon. The
+			// bound turns a missing refusal into a failure instead of a hang.
+			isolateServeTestHome(t)
+			cfg.Host, cfg.Port = "127.0.0.1", 0
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			err := runServe(ctx, cfg, serveOptions{}, 0)
+			assert.Nil(t, FindDaemonRuntime(t.Context(), cfg.DataDir), "a refused startup publishes no daemon")
 			return err
 		}},
 		{"watch", true, func(t *testing.T, cfg config.Config) error {
@@ -192,66 +200,57 @@ func TestHostedRefusesPendingCompaction(t *testing.T) {
 	}
 }
 
+// An explicit --no-sync reaches the daemon backend, so a saved-session query
+// never refreshes from sources. The hosted forcing of the same policy is owned
+// by TestHostedDaemonSessionUsageWaitDoesNotWaitForLocalRebuild.
 func TestDaemonArchiveQueryRetainsNoSyncPolicy(t *testing.T) {
-	for _, hosted := range []bool{false, true} {
-		name := "explicit_no_sync"
-		if hosted {
-			name = "hosted_forced_no_sync"
+	dir := t.TempDir()
+	var syncRequests, statusRequests int
+	ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/sessions/codex:stored":
+			writeJSONResponse(w, `{"id":"codex:stored","agent":"codex","project":"fixture"}`)
+		case "/api/v1/sessions/codex:stored/usage":
+			writeJSONResponse(w, `{"session_id":"codex:stored","agent":"codex","total_output_tokens":42,"has_token_data":true}`)
+		case "/api/v1/sessions/codex:missing":
+			http.NotFound(w, r)
+		case "/api/v1/sessions/sync":
+			syncRequests++
+			w.WriteHeader(http.StatusForbidden)
+		case "/api/v1/sync/status":
+			statusRequests++
+			writeJSONResponse(w, `{"startup_pending":true,"archive_stale":true}`)
+		default:
+			assert.Failf(t, "unexpected request", "%s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
 		}
-		t.Run(name, func(t *testing.T) {
-			dir := t.TempDir()
-			var syncRequests, statusRequests int
-			ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case "/api/v1/sessions/codex:stored":
-					writeJSONResponse(w, `{"id":"codex:stored","agent":"codex","project":"fixture"}`)
-				case "/api/v1/sessions/codex:stored/usage":
-					writeJSONResponse(w, `{"session_id":"codex:stored","agent":"codex","total_output_tokens":42,"has_token_data":true}`)
-				case "/api/v1/sessions/codex:missing":
-					http.NotFound(w, r)
-				case "/api/v1/sessions/sync":
-					syncRequests++
-					w.WriteHeader(http.StatusForbidden)
-				case "/api/v1/sync/status":
-					statusRequests++
-					writeJSONResponse(w, `{"startup_pending":true,"archive_stale":true}`)
-				default:
-					assert.Failf(t, "unexpected request", "%s %s", r.Method, r.URL.Path)
-					http.NotFound(w, r)
-				}
-			})
-			registerTestRuntime(t, dir, ts.URL, false)
-			cfg := config.Config{DataDir: dir, DBPath: filepath.Join(dir, "sessions.db"), RawSync: config.RawSyncConfig{Hosted: hosted}}
-			var backend archiveQueryBackend
-			var cleanup func()
-			var err error
-			warning := captureStderr(t, func() {
-				backend, cleanup, err = resolveArchiveQueryBackendWithConfig(t.Context(), cfg, archiveQueryPolicy{NoSync: !hosted, ReadOnlyDaemon: archiveQueryRejectReadOnlyDaemon})
-			})
-			require.NoError(t, err)
-			if hosted {
-				assert.Equal(t, hostedLocalHistoryWarning+"\n", warning)
-			} else {
-				assert.Empty(t, warning)
-			}
-			t.Cleanup(cleanup)
-			stderr := captureStderr(t, func() {
-				out, code, err := backend.SessionUsage(t.Context(), sessionUsageQuery{SessionID: "codex:stored"})
-				require.NoError(t, err)
-				require.NotNil(t, out)
-				assert.Equal(t, tokenUseExitOK, code)
-				assert.Equal(t, 42, out.TotalOutputTokens)
-				assert.False(t, out.RefreshIncomplete)
-				out, code, err = backend.SessionUsage(t.Context(), sessionUsageQuery{SessionID: "codex:missing"})
-				require.NoError(t, err)
-				assert.Nil(t, out)
-				assert.Equal(t, tokenUseExitNotFound, code)
-			})
-			assert.Empty(t, stderr)
-			assert.Zero(t, syncRequests)
-			assert.Zero(t, statusRequests)
-		})
-	}
+	})
+	registerTestRuntime(t, dir, ts.URL, false)
+	cfg := config.Config{DataDir: dir, DBPath: filepath.Join(dir, "sessions.db")}
+	var backend archiveQueryBackend
+	var cleanup func()
+	var err error
+	warning := captureStderr(t, func() {
+		backend, cleanup, err = resolveArchiveQueryBackendWithConfig(t.Context(), cfg, archiveQueryPolicy{NoSync: true, ReadOnlyDaemon: archiveQueryRejectReadOnlyDaemon})
+	})
+	require.NoError(t, err)
+	assert.Empty(t, warning)
+	t.Cleanup(cleanup)
+	stderr := captureStderr(t, func() {
+		out, code, err := backend.SessionUsage(t.Context(), sessionUsageQuery{SessionID: "codex:stored"})
+		require.NoError(t, err)
+		require.NotNil(t, out)
+		assert.Equal(t, tokenUseExitOK, code)
+		assert.Equal(t, 42, out.TotalOutputTokens)
+		assert.False(t, out.RefreshIncomplete)
+		out, code, err = backend.SessionUsage(t.Context(), sessionUsageQuery{SessionID: "codex:missing"})
+		require.NoError(t, err)
+		assert.Nil(t, out)
+		assert.Equal(t, tokenUseExitNotFound, code)
+	})
+	assert.Empty(t, stderr)
+	assert.Zero(t, syncRequests)
+	assert.Zero(t, statusRequests)
 }
 
 func TestHostedSemanticSearchDoesNotEncode(t *testing.T) {

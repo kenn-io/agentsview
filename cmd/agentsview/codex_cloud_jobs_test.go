@@ -225,8 +225,12 @@ func TestHostedCloudJobsAcquireMirrorsAndRespectNoSync(t *testing.T) {
 					lines := codexCloudStatusLines(t.Context(), rt.BrowserURL, "")
 					return strings.Contains(strings.Join(lines, " "), "no-sync")
 				}, 30*time.Second, 100*time.Millisecond)
-				// Hosted already forces NoSync, so this guards cloud jobs ignoring the
-				// launch policy. The acquires case needs cloudCfg to keep it off.
+				// Hosted forces cfg.NoSync, so this row cannot see cloudCfg being
+				// swapped for cfg. It stays for the one mutation that only it
+				// detects: newCodexCloudSyncer dropping `NoSync: cfg.NoSync`. The
+				// runtime record and the acquires row stay green then, and no
+				// other cmd test wires launch NoSync into the cloud syncer. The
+				// acquires row owns cloudCfg staying NoSync-free.
 				assert.Never(t, func() bool { return len(host.Handshakes()) > 0 }, time.Second, 50*time.Millisecond, "no-sync cloud jobs never connect")
 			} else {
 				require.Eventually(t, func() bool {

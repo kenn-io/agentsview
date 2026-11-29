@@ -162,32 +162,21 @@ func TestRunInvalidatesExistingResultBeforeStartingProducer(t *testing.T) {
 }
 
 // An unfinished capture is only recoverable under a valid, non-hosted
-// configuration. Each distinct config sentinel reaches the caller before the
-// capture is touched. The config package owns which invalid values produce
-// ErrRawSyncConfig, and LoadCapture never returns ErrHostedRawMode, so that
-// refusal comes from the caller's loader.
+// configuration. Report forwards each configuration sentinel before it touches
+// the capture. The config package owns which files and environment values
+// produce each sentinel, so a stub loader returns them directly. A plain load
+// error still seals a failure result, which
+// TestReportPricingFailureWritesOrReplaysFailureResult owns.
 func TestReportInvalidHostedConfigLeavesUnfinishedCaptureUntouched(t *testing.T) {
-	loadCaptureConfig := func() (map[string]config.CustomModelRate, error) {
-		cfg, err := config.LoadCapture()
-		return cfg.CustomModelPricing, err
-	}
 	for _, tc := range []struct {
-		name, env, file string
-		load            func() (map[string]config.CustomModelRate, error)
-		want            error
+		name string
+		want error
 	}{
-		{"environment", "invalid", "", loadCaptureConfig, config.ErrRawSyncHostedEnv},
-		{"invalid configuration", "", "[raw_sync]\nhostd = true\n", loadCaptureConfig, config.ErrRawSyncConfig},
-		{"invalid section type", "", "raw_sync = true\n", loadCaptureConfig, config.ErrRawSyncConfig},
-		{"hosted refusal", "", "", func() (map[string]config.CustomModelRate, error) { return nil, config.ErrHostedRawMode }, config.ErrHostedRawMode},
+		{"environment", config.ErrRawSyncHostedEnv},
+		{"invalid configuration", config.ErrRawSyncConfig},
+		{"hosted refusal", config.ErrHostedRawMode},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dataDir := t.TempDir()
-			t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
-			t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", tc.env)
-			if tc.file != "" {
-				require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte(tc.file), 0o600))
-			}
 			captureDir := filepath.Join(t.TempDir(), "capture")
 			resultPath := filepath.Join(t.TempDir(), "result.json")
 			started := time.Now().UTC()
@@ -202,7 +191,8 @@ func TestReportInvalidHostedConfigLeavesUnfinishedCaptureUntouched(t *testing.T)
 			state.close()
 			before, err := os.ReadFile(filepath.Join(captureDir, manifestFileName))
 			require.NoError(t, err)
-			_, err = Report(t.Context(), ReportOptions{CaptureDir: captureDir, ResultPath: resultPath, LoadCustomPricing: tc.load})
+			load := func() (map[string]config.CustomModelRate, error) { return nil, tc.want }
+			_, err = Report(t.Context(), ReportOptions{CaptureDir: captureDir, ResultPath: resultPath, LoadCustomPricing: load})
 			require.ErrorIs(t, err, tc.want)
 			_, err = os.Stat(resultPath)
 			require.True(t, os.IsNotExist(err))

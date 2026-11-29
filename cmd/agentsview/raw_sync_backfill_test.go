@@ -766,20 +766,18 @@ func TestRawSyncBackfillOwnsOverlappingRootsLikeWatch(t *testing.T) {
 	assert.Zero(t, result.Captured, "watch must not upload a transcript backfill already sent")
 }
 
-// One case per recognized sentinel reaches the caller. The two generic cases
-// guard against forwarding every load error, and the redaction of invalid
-// raw_sync values is owned by internal/config.
+// One case per recognized sentinel reaches the caller, and one generic case
+// guards against forwarding every load error. Which raw_sync values produce
+// ErrRawSyncConfig, and their redaction, are owned by internal/config. The
+// unrelated invalid type also checks that its value is not echoed.
 func TestRawSyncBackfillSurfacesConfigurationErrors(t *testing.T) {
 	for _, tc := range []struct {
 		name, env, file string
-		malformed       bool
 		want            string
 	}{
-		{"invalid environment", "2", "", false, "AGENTSVIEW_RAW_SYNC_HOSTED must be a boolean"},
-		{"malformed config", "", "", true, "raw-sync backfill: configuration could not be loaded"},
-		{"unrelated invalid type", "", "port = \"secret-value\"\n", false, "raw-sync backfill: configuration could not be loaded"},
-		{"unknown raw key", "", "[raw_sync]\nhostd = true\n", false, "raw_sync.hostd"},
-		{"invalid raw section type", "", "raw_sync = \"secret-value\"\n", false, "raw_sync must be a table"},
+		{"invalid environment", "2", "", "AGENTSVIEW_RAW_SYNC_HOSTED must be a boolean"},
+		{"unknown raw key", "", "[raw_sync]\nhostd = true\n", "raw_sync.hostd"},
+		{"unrelated invalid type", "", "port = \"secret-value\"\n", "raw-sync backfill: configuration could not be loaded"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dataDir := t.TempDir()
@@ -788,9 +786,6 @@ func TestRawSyncBackfillSurfacesConfigurationErrors(t *testing.T) {
 			t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", tc.env)
 			if tc.file != "" {
 				require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte(tc.file), 0o600))
-			}
-			if tc.malformed {
-				require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte("[agents.claude]\ndirs = ["+fmt.Sprintf("%q", root)+"\n"), 0o600))
 			}
 			_, err := executeCommand(newRootCommand(), "source", "raw", "backfill", "--run-id", "env-a", "--provider", "claude", "--allow-insecure-http")
 			require.ErrorContains(t, err, tc.want)

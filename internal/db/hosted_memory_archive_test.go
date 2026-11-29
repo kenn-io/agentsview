@@ -28,29 +28,27 @@ func hostedTestContext(t *testing.T) context.Context {
 	return ctx
 }
 
+// An empty read-only archive answers a multiword search and a complete export
+// with empty results.
 func TestOpenEmptyReadOnlyMultiwordSearchReturnsEmpty(t *testing.T) {
 	ctx := hostedTestContext(t)
 	d, err := OpenEmptyReadOnly(ctx)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
-	requireFTS(t, d)
 
-	page, err := d.SearchContent(ctx, ContentSearchFilter{Pattern: "alpha beta", Limit: 50})
-	require.NoError(t, err)
-	assert.Empty(t, page.Matches)
-}
-
-func TestOpenEmptyReadOnlyCompleteExportReturnsEmpty(t *testing.T) {
-	ctx := hostedTestContext(t)
-	d, err := OpenEmptyReadOnly(ctx)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, d.Close()) })
-
-	pages, err := d.ExportAllSessionSummaries(ctx, SessionExportOptions{})
-	require.NoError(t, err)
-	for _, page := range pages {
-		assert.Empty(t, page.Rows)
-	}
+	t.Run("multiword search", func(t *testing.T) {
+		requireFTS(t, d)
+		page, err := d.SearchContent(ctx, ContentSearchFilter{Pattern: "alpha beta", Limit: 50})
+		require.NoError(t, err)
+		assert.Empty(t, page.Matches)
+	})
+	t.Run("complete export", func(t *testing.T) {
+		pages, err := d.ExportAllSessionSummaries(ctx, SessionExportOptions{})
+		require.NoError(t, err)
+		require.Len(t, pages, 1, "an empty archive exports one empty page")
+		assert.Empty(t, pages[0].Rows)
+		assert.Empty(t, pages[0].NextCursor)
+	})
 }
 
 // seedHostedUsage stores sessions for project. Each session holds one Claude
@@ -116,20 +114,14 @@ func dailyUsageJSON(t *testing.T, ctx context.Context, d *DB, filter UsageFilter
 	return string(encoded)
 }
 
+// Every pooled memory-cache connection needs the pragmas the disk cache gets,
+// foreign_keys and busy_timeout. It asserts the pragmas, not cascade behavior.
+// The memory-versus-disk report comparison is owned by the tests below.
 func TestMemoryUsageCacheEnforcesForeignKeys(t *testing.T) {
 	ctx := hostedTestContext(t)
-	seeds := []hostedUsageSeed{{"alpha", 6, 4}, {"beta", 6, 4}}
-	memory := hostedUsageDB(t, true, seeds...)
-	disk := hostedUsageDB(t, false, seeds...)
+	memory := hostedUsageDB(t, true, hostedUsageSeed{"alpha", 6, 4})
+	require.NotEmpty(t, dailyUsageJSON(t, ctx, memory, UsageFilter{Project: "alpha"}))
 
-	for _, project := range []string{"alpha", "beta", "alpha", ""} {
-		filter := UsageFilter{Project: project}
-		assert.JSONEq(t,
-			dailyUsageJSON(t, ctx, disk, filter),
-			dailyUsageJSON(t, ctx, memory, filter), "project %q", project)
-	}
-
-	// Every pooled connection needs the pragmas the disk cache gets.
 	cache, err := memory.usageCache.Generation(ctx, mustDatabaseID(t, ctx, memory))
 	require.NoError(t, err)
 	require.True(t, cache.memory)
@@ -155,25 +147,6 @@ func mustDatabaseID(t *testing.T, ctx context.Context, d *DB) string {
 	id, err := d.GetOrCreateDatabaseID(ctx)
 	require.NoError(t, err)
 	return id
-}
-
-func TestMemoryUsageCacheLargeWindowBuildsAcrossBatches(t *testing.T) {
-	ctx := hostedTestContext(t)
-	const sessions = 6*usageFillInstallBatchSize + 17
-	seeds := []hostedUsageSeed{{"large", sessions, 0}}
-	memory := hostedUsageDB(t, true, seeds...)
-	disk := hostedUsageDB(t, false, seeds...)
-
-	assert.JSONEq(t,
-		dailyUsageJSON(t, ctx, disk, UsageFilter{Project: "large"}),
-		dailyUsageJSON(t, ctx, memory, UsageFilter{Project: "large"}))
-
-	// The report went through the memory cache and built several batches.
-	cache, err := memory.usageCache.Generation(ctx, mustDatabaseID(t, ctx, memory))
-	require.NoError(t, err)
-	require.True(t, cache.memory)
-	assert.Equal(t, sessions, usageCacheCount(t, cache, "usage_cached_sessions"))
-	assert.GreaterOrEqual(t, usageCacheCount(t, cache, "usage_rollup_installs"), sessions/usageFillInstallBatchSize)
 }
 
 func TestMemoryUsageCacheConcurrentReports(t *testing.T) {
@@ -237,6 +210,17 @@ func TestMemoryUsageCacheConcurrentReports(t *testing.T) {
 	for i, project := range projects {
 		assert.JSONEq(t, want[project], got[i], "project %q", project)
 	}
+
+	// The reports went through the memory cache and built several batches.
+	cache, err := memory.usageCache.Generation(ctx, mustDatabaseID(t, ctx, memory))
+	require.NoError(t, err)
+	require.True(t, cache.memory)
+	total := 0
+	for _, seed := range seeds {
+		total += seed.sessions
+	}
+	assert.Equal(t, total, usageCacheCount(t, cache, "usage_cached_sessions"))
+	assert.GreaterOrEqual(t, usageCacheCount(t, cache, "usage_rollup_installs"), total/usageFillInstallBatchSize)
 
 	for _, dir := range []string{dataDir, tempDir} {
 		entries, err := os.ReadDir(dir)
