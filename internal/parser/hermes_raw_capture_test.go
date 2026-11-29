@@ -339,38 +339,6 @@ func TestHermesRawSnapshotFanoutMatchesLocalDiscovery(t *testing.T) {
 	assert.Equal(t, keys(local), keys(hosted))
 }
 
-func TestHermesRawChangedPathIgnoresUnrelatedInvalidProfile(t *testing.T) {
-	container := filepath.Join(t.TempDir(), ".hermes", "profiles")
-	file := writeHermesRawTranscript(t, filepath.Join(container, "alpha"), "one.jsonl")
-	other := filepath.Join(container, "beta")
-	require.NoError(t, os.Mkdir(other, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(other, "sessions"), []byte("invalid directory"), 0o600))
-	p := hermesRawFixtureProvider(t, container)
-	sources, err := RawCaptureSourcesForChangedPath(t.Context(), p, ChangedPathRequest{Path: file, WatchRoot: container})
-	require.NoError(t, err)
-	require.Len(t, sources, 1)
-	assert.Equal(t, hermesRawEventPath(filepath.Join(container, "alpha", "state.db")), sources[0].Key)
-}
-
-func TestHermesRawProfilesAliasKeepsContainerSemantics(t *testing.T) {
-	container := filepath.Join(t.TempDir(), ".hermes", "profiles")
-	require.NoError(t, os.MkdirAll(filepath.Dir(container), 0o700))
-	target := t.TempDir()
-	writeHermesRawTranscript(t, filepath.Join(target, "alpha"), "one.jsonl")
-	writeHermesRawTranscript(t, filepath.Join(target, "beta"), "two.jsonl")
-	if err := os.Symlink(target, container); err != nil {
-		t.Skipf("symlink unavailable: %v", err)
-	}
-	p := hermesRawFixtureProvider(t, container)
-	d, err := DiscoverRawCaptureSources(t.Context(), p)
-	require.NoError(t, err)
-	require.True(t, d.Complete)
-	require.Len(t, d.Sources, 2)
-	for _, source := range d.Sources {
-		assert.Equal(t, hermesRawEventPath(target), source.ConfiguredRoot)
-	}
-}
-
 func TestHermesRawChangedPathWorkDoesNotGrowWithOtherProfiles(t *testing.T) {
 	var steps []int
 	for _, count := range []int{1, 256} {

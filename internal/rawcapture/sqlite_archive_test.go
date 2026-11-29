@@ -69,8 +69,10 @@ func TestCapturerSQLiteArchiveRejectsMembershipChange(t *testing.T) {
 				_, err := capturer.Capture(t.Context(), provider, source)
 				require.NoError(t, err)
 			}
+			// The second plan call of the capture under test drops a member.
+			initialPlanCalls := provider.planCalls.Load()
 			provider.planHook = func(call int32) {
-				if call%2 == 0 {
+				if call == initialPlanCalls+2 {
 					provider.plan.Entries = provider.plan.Entries[1:]
 				}
 			}

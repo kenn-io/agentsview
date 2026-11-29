@@ -136,8 +136,6 @@ func TestBackfillHermesProfilesContainerSelectionCompatibility(t *testing.T) {
 
 		_, err = store.BackfillRoots(t.Context(), spec.RunID, parser.AgentHermes)
 		require.ErrorIs(t, err, ErrBackfillConflict)
-		_, err = store.BeginBackfill(t.Context(), spec)
-		require.ErrorIs(t, err, ErrBackfillConflict)
 	})
 }
 

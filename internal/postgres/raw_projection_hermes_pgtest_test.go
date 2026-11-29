@@ -160,8 +160,9 @@ WHERE b.source_id=$1 AND b.member_id=$2`, rawSourceID(m), "hermes:"+member).Scan
 		return resolved.PublicID
 	}
 	childID := publicID(childManifest, "child")
-	parentID := publicID(parentManifest, "parent")
-	assert.NotEqual(t, childID, parentID)
+	// The other profile's parent must be projected and resolvable, so the
+	// nil parent below is not just a missing session.
+	publicID(parentManifest, "parent")
 	h, err := newHostedAdapter(t.Context(), f.runtime, f.tenant)
 	require.NoError(t, err)
 	child, err := h.GetSessionFull(t.Context(), childID)

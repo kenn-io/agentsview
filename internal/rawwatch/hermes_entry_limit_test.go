@@ -59,7 +59,6 @@ func TestHermesRawBackfillUploadsHomeAtExactEntryLimit(t *testing.T) {
 	require.Contains(t, manifests, filepath.Join(home, "state.db"))
 	m := manifests[filepath.Join(home, "state.db")]
 	assert.Len(t, m.Manifest.Entries, hermesManifestMaxEntries)
-	t.Logf("canonical manifest bytes at the entry limit: %d of %d", len(m.CanonicalJSON), rawsync.DefaultManifestLimits().MaxCanonicalBytes)
 }
 
 // overLimitHermesProfiles builds alpha one entry past the limit and a valid
