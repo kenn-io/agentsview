@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/rawpath"
 )
 
 func writePiRawFixture(t *testing.T, path, body string) {
@@ -830,6 +831,61 @@ func TestPiRawCaptureOmitsParentWithUnrepresentablePath(t *testing.T) {
 			plan, paths := planPiRawCapture(t, AgentPi, []string{configuredRoot}, filepath.Join(configuredRoot, "project", "child.jsonl"))
 			assert.Equal(t, []string{"project/child.jsonl"}, paths)
 			assert.Empty(t, plan.RootAliases)
+		})
+	}
+}
+
+// A parent reached through an alternate spelling of the root whose directory
+// name holds a control character needs a root alias that no manifest can carry.
+// Only that dependency is omitted: the primary is still captured, nothing is
+// reserved for the omitted path, and the plan stays acceptable to the raw path
+// and root alias contracts that capture enforces downstream.
+func TestPiRawCaptureOmitsDependencyWithUnrepresentableAlias(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		child     string
+		parent    string
+		wantPaths []string
+	}{
+		{
+			name:      "parent only reachable through the alias",
+			child:     "project/child.jsonl",
+			parent:    "other/parent.jsonl",
+			wantPaths: []string{"project/child.jsonl"},
+		},
+		{
+			// The structural parent is probed after the explicit reference, so it
+			// is captured only if the omitted spelling claimed nothing.
+			name:      "structural parent is still captured without the alias",
+			child:     "project/parent/task/run-0/session.jsonl",
+			parent:    "project/parent.jsonl",
+			wantPaths: []string{"project/parent/task/run-0/session.jsonl", "project/parent.jsonl"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			require.NoError(t, err)
+			odd := filepath.Join(t.TempDir(), "odd\nlink")
+			if err := os.Symlink(root, odd); err != nil {
+				t.Skipf("symlink with a control character is not supported: %v", err)
+			}
+			writePiRawFixture(t, filepath.Join(root, filepath.FromSlash(tc.parent)), `{"type":"session","id":"parent-header"}`+"\n")
+			child := filepath.Join(root, filepath.FromSlash(tc.child))
+			reference := filepath.Join(odd, filepath.FromSlash(tc.parent))
+			writePiRawFixture(t, child, `{"type":"session","id":"child","parentSession":`+strconv.Quote(reference)+"}\n")
+
+			plan, paths := planPiRawCapture(t, AgentPi, []string{root}, child)
+
+			assert.ElementsMatch(t, tc.wantPaths, paths)
+			assert.Empty(t, plan.RootAliases)
+			files, directories := map[string]string{}, map[string]string{}
+			for _, entry := range plan.Entries {
+				require.NoError(t, rawpath.Validate(entry.Path, rawpath.DefaultMaxBytes), entry.Path)
+				require.NoError(t, rawpath.ClaimEntry(entry.Path, files, directories), entry.Path)
+			}
+			for _, alias := range plan.RootAliases {
+				require.NoError(t, rawpath.ValidateRootAlias(alias, rawpath.DefaultMaxBytes), alias)
+			}
 		})
 	}
 }

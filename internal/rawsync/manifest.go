@@ -411,20 +411,8 @@ func NormalizeRootAliases(aliases []string) ([]string, error) {
 	validated := slices.Clone(aliases)
 	seen := make(map[string]struct{}, len(validated))
 	for _, alias := range validated {
-		if err := validateSourceKey(alias); err != nil {
-			return nil, fmt.Errorf("%w: invalid manifest root alias", ErrInvalid)
-		}
-		normalized := strings.ReplaceAll(alias, `\`, "/")
-		absolute := strings.HasPrefix(normalized, "/") ||
-			len(normalized) >= 3 && ((normalized[0] >= 'A' && normalized[0] <= 'Z') ||
-				(normalized[0] >= 'a' && normalized[0] <= 'z')) && normalized[1] == ':' && normalized[2] == '/'
-		if !absolute {
-			return nil, fmt.Errorf("%w: manifest root alias must be absolute", ErrInvalid)
-		}
-		for part := range strings.SplitSeq(normalized, "/") {
-			if part == "." || part == ".." {
-				return nil, fmt.Errorf("%w: manifest root alias is not normalized", ErrInvalid)
-			}
+		if err := rawpath.ValidateRootAlias(alias, maxSourceKeyBytes); err != nil {
+			return nil, fmt.Errorf("%w: %s", ErrInvalid, err)
 		}
 		if _, exists := seen[alias]; exists {
 			return nil, fmt.Errorf("%w: duplicate manifest root alias", ErrInvalid)
@@ -436,13 +424,8 @@ func NormalizeRootAliases(aliases []string) ([]string, error) {
 }
 
 func validateSourceKey(value string) error {
-	if value == "" || len(value) > maxSourceKeyBytes || !utf8.ValidString(value) {
-		return fmt.Errorf("%w: source key is missing, oversized, or invalid UTF-8", ErrInvalid)
-	}
-	for _, r := range value {
-		if unicode.IsControl(r) {
-			return fmt.Errorf("%w: source key contains a control character", ErrInvalid)
-		}
+	if err := rawpath.ValidateSourceKey(value, maxSourceKeyBytes); err != nil {
+		return fmt.Errorf("%w: %s", ErrInvalid, err)
 	}
 	return nil
 }

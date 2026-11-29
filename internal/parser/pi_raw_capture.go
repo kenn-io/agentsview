@@ -389,24 +389,31 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 				}
 			}
 		}
+		// Only a captured dependency can require alternate replay roots. A
+		// file already captured under another spelling is redundant: hosted
+		// replay recovers it from that entry without the alternate root.
+		redundantAlias := seen[logical] || duplicate >= 0
+		needsAlias := len(plan.Entries) > 0 && alias != "" && alias != filepath.Clean(src.Root) &&
+			!redundantAlias && !slices.Contains(plan.RootAliases, alias)
 		// A dependency that cannot be represented beside the entries already
 		// claimed (a distinct file under the same platform key, or a file that
 		// is also a parent directory of another entry, or a path the raw manifest
-		// contract rejects) is omitted like any other unmappable dependency. This
-		// must precede alias registration. The primary is validated downstream.
+		// contract rejects, or an alternate root spelling the manifest cannot
+		// carry) is omitted like any other unmappable dependency. This must
+		// precede alias registration and claim nothing. The primary is validated
+		// downstream.
 		if !seen[logical] && duplicate < 0 {
 			if len(plan.Entries) > 0 && rawpath.Validate(logical, rawpath.DefaultMaxBytes) != nil {
+				return "", false
+			}
+			if needsAlias && rawpath.ValidateRootAlias(alias, rawpath.DefaultMaxBytes) != nil {
 				return "", false
 			}
 			if rawpath.ClaimEntry(logical, filePaths, directoryPaths) != nil {
 				return "", false
 			}
 		}
-		// Only a captured dependency can require alternate replay roots. A
-		// file already captured under another spelling is redundant: hosted
-		// replay recovers it from that entry without the alternate root.
-		redundantAlias := seen[logical] || duplicate >= 0
-		if len(plan.Entries) > 0 && alias != "" && alias != filepath.Clean(src.Root) && !redundantAlias && !slices.Contains(plan.RootAliases, alias) {
+		if needsAlias {
 			plan.RootAliases = append(plan.RootAliases, alias)
 		}
 		if !seen[logical] {

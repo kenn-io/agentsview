@@ -23,3 +23,21 @@ func TestClaimEntryRejectionLeavesClaimsUnchanged(t *testing.T) {
 	assert.Equal(t, wantFiles, files)
 	assert.Equal(t, wantDirs, dirs)
 }
+
+// ValidateRootAlias carries the error text NormalizeRootAliases puts on the
+// wire, so each rejection keeps its own message.
+func TestValidateRootAlias(t *testing.T) {
+	t.Parallel()
+
+	for _, alias := range []string{"/sessions", `C:\sessions`, "c:/sessions"} {
+		assert.NoError(t, ValidateRootAlias(alias, DefaultMaxBytes), alias)
+	}
+	for _, tc := range []struct{ alias, want string }{
+		{"/odd\nlink", "invalid manifest root alias"},
+		{"", "invalid manifest root alias"},
+		{"sessions", "manifest root alias must be absolute"},
+		{`C:\sessions\..\other`, "manifest root alias is not normalized"},
+	} {
+		assert.EqualError(t, ValidateRootAlias(tc.alias, DefaultMaxBytes), tc.want, tc.alias)
+	}
+}

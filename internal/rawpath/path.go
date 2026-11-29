@@ -88,6 +88,47 @@ func Validate(value string, maxBytes int) error {
 	return nil
 }
 
+// ValidateSourceKey enforces the source key contract shared by manifests and
+// their root aliases: non-empty, at most maxBytes, valid UTF-8, and free of
+// control characters. Source keys are client-side spellings, so unlike
+// Validate they may be absolute or use any separator. The returned errors carry
+// no package prefix; callers add their own sentinel.
+func ValidateSourceKey(value string, maxBytes int) error {
+	if value == "" || len(value) > maxBytes || !utf8.ValidString(value) {
+		return errors.New("source key is missing, oversized, or invalid UTF-8")
+	}
+	for _, r := range value {
+		if unicode.IsControl(r) {
+			return errors.New("source key contains a control character")
+		}
+	}
+	return nil
+}
+
+// ValidateRootAlias checks one client-side root alias in isolation: a valid
+// source key that is absolute and free of "." and ".." elements, with either
+// separator and an optional drive letter. Collection rules such as duplicates,
+// ordering, and the alias count limit belong to the caller. The returned
+// errors carry no package prefix; callers add their own sentinel.
+func ValidateRootAlias(alias string, maxBytes int) error {
+	if err := ValidateSourceKey(alias, maxBytes); err != nil {
+		return errors.New("invalid manifest root alias")
+	}
+	normalized := strings.ReplaceAll(alias, `\`, "/")
+	absolute := strings.HasPrefix(normalized, "/") ||
+		len(normalized) >= 3 && ((normalized[0] >= 'A' && normalized[0] <= 'Z') ||
+			(normalized[0] >= 'a' && normalized[0] <= 'z')) && normalized[1] == ':' && normalized[2] == '/'
+	if !absolute {
+		return errors.New("manifest root alias must be absolute")
+	}
+	for part := range strings.SplitSeq(normalized, "/") {
+		if part == "." || part == ".." {
+			return errors.New("manifest root alias is not normalized")
+		}
+	}
+	return nil
+}
+
 func platformUnsafe(value string) bool {
 	if strings.ContainsRune(value, ':') {
 		return true
