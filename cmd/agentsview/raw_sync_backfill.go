@@ -408,16 +408,15 @@ func bindRawSyncBackfillProviderRoots(item *rawSyncBackfillProvider, roots []raw
 			HermesProfilesContainer: root.HermesProfilesContainer,
 		})
 		localRoots = append(localRoots, root.LocalPath)
-		if explicitState[filepath.Clean(root.LocalPath)] {
+		dir := filepath.Clean(root.LocalPath)
+		if explicitState[dir] {
 			// Keep the explicit spelling that makes this directory the home.
 			providerConfig.Roots = append(providerConfig.Roots, filepath.Join(root.LocalPath, "state.db"))
-			// The same directory selected on its own, such as a profiles
-			// container beside its database, shares this root and keeps its
-			// own role. A saved flag alone does not widen an explicit run.
-			if selectedDirs[filepath.Clean(root.LocalPath)] {
-				providerConfig.Roots = append(providerConfig.Roots, root.LocalPath)
-			}
-		} else {
+		}
+		// The same directory selected on its own, such as a profiles container
+		// beside its database, shares this root and keeps its own role. A saved
+		// flag alone does not widen an explicit run.
+		if !explicitState[dir] || selectedDirs[dir] {
 			providerConfig.Roots = append(providerConfig.Roots, root.LocalPath)
 		}
 		if root.HermesProfilesContainer {

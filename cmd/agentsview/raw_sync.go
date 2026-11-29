@@ -469,18 +469,12 @@ func rawSyncProviderConfig(cfg config.Config, agent parser.AgentType) (parser.Pr
 	}, nil
 }
 
-// hermesRawSyncRoots selects, as an explicit .../state.db, the spelled home
-// of each configured bare .../sessions that links outside that home, and
-// restores each configured .../state.db to its spelled directory.
-// Configuration resolves links before providers see them, so the configured
-// root names the link's target, whose parent may be another home; raw capture
-// keeps the spelled home and its database instead, and the plan skips
-// transcripts outside it. An explicit database resolves its parent only, so a
-// linked state.db leaf stays the selector, and an unresolvable parent keeps
-// the spelling rather than the target. A sessions target inside the home keeps
-// its root, so the provider's ambiguous-layout check still applies. Each
-// recorded spelling of a deduplicated root keeps its own scope. Local parsing
-// keeps the configured roots.
+// hermesRawSyncRoots restores the selectors configuration resolved away: a
+// configured .../state.db stays its spelled directory's state.db (only the
+// parent resolves, and an unresolvable parent keeps the spelling), and a bare
+// .../sessions linking outside its home selects that home's state.db. Other
+// roots, including an in-home sessions target, are unchanged. Each recorded
+// spelling keeps its own scope; local parsing keeps the configured roots.
 func hermesRawSyncRoots(roots []string, spellings map[string][]string) []string {
 	out := make([]string, 0, len(roots))
 	add := func(root string) {

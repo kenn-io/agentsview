@@ -545,7 +545,7 @@ How a root is spelled decides what it captures:
   directory to `hermes_sessions_dirs` uploads it as a separate source under its
   own root; the home's warning and incomplete status remain. A link to another
   directory inside the home keeps that directory's transcripts, and raw watch
-  also watches the home's database and log.
+  also watches the home's database and its WAL.
 - `.../state.db` makes its directory the home, whether the database exists yet
   or not, including `~/.hermes/profiles/state.db`, which selects that database
   alone unless `~/.hermes/profiles` is also configured as a container. Use it
@@ -594,11 +594,11 @@ not summed across profiles:
 - **4,096 manifest entries.** `state.db` counts as one entry, and so does each
   `.jsonl` and `session_*.json` transcript. A session with both a JSONL and a
   legacy JSON transcript counts twice.
-- **1 MiB canonical manifest.** Entry paths count toward it. A home at 4,096
-  entries with Hermes session-ID file names uses about 860 KB; much longer file
-  names can exceed the bound. Raw capture then skips that home without
-  uploading it, names it in a `raw capture rejected` warning on standard error,
-  and reports the pass incomplete while other homes continue.
+- **1 MiB canonical manifest.** Entry paths count toward it, so a home within
+  the entry limit can still exceed the bound when its file names are long. Raw
+  capture then skips that home without uploading it, names it in a
+  `raw capture rejected` warning on standard error, and reports the pass
+  incomplete while other homes continue.
 - **1 GiB materialized source.** Custody can still retain a larger capture, but
   the hosted worker fails that generation with a `size_limit` diagnostic.
 
