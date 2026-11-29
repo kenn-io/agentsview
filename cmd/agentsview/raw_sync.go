@@ -464,7 +464,8 @@ func rawSyncProviderConfig(cfg config.Config, agent parser.AgentType) (parser.Pr
 	}
 	return parser.ProviderConfig{
 		Roots: roots, Machine: cfg.LocalSessionMachine(),
-		SourceMachines: cfg.SourceMachines[agent],
+		SourceMachines:              cfg.SourceMachines[agent],
+		RawCaptureWatchSpelledHomes: agent == parser.AgentHermes,
 	}, nil
 }
 
