@@ -293,12 +293,7 @@ func (p *hermesProvider) Parse(
 		if p.Config.StableSourceSnapshots && p.Config.PathRewriter != nil {
 			home = hermesRawClientHome(sourcePath)
 		} else {
-			sourcePath = strings.ReplaceAll(sourcePath, `\`, "/")
-			home = filepath.Dir(sourcePath)
-			if filepath.Base(sourcePath) != "state.db" && filepath.Base(home) == "sessions" {
-				home = filepath.Dir(home)
-			}
-			home = filepath.Clean(home)
+			home = hermesLocalHome(sourcePath)
 		}
 		// Legacy job IDs can repeat across homes on the same machine.
 		hash := sha256.Sum256([]byte(home))
@@ -582,6 +577,19 @@ func hermesProfileRootForPath(profilesRoot, changedPath string) (string, bool) {
 		return "", false
 	}
 	return filepath.Join(profilesRoot, name), true
+}
+
+// hermesLocalHome derives the home that scopes legacy cron group keys from a
+// local source path. Stored local group keys depend on this spelling, so
+// hosted parsing uses hermesRawClientHome, which reproduces the client's
+// result on any worker OS; the two agree on native paths.
+func hermesLocalHome(sourcePath string) string {
+	sourcePath = strings.ReplaceAll(sourcePath, `\`, "/")
+	home := filepath.Dir(sourcePath)
+	if filepath.Base(sourcePath) != "state.db" && filepath.Base(home) == "sessions" {
+		home = filepath.Dir(home)
+	}
+	return filepath.Clean(home)
 }
 
 func (s hermesSourceSet) Discover(ctx context.Context) ([]SourceRef, error) {
