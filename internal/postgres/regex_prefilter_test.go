@@ -37,7 +37,6 @@ func TestRegexPrefilter(t *testing.T) {
 	pattern := pb.args[0].(string)
 	assert.True(t, utf8.ValidString(pattern))
 	assert.Equal(t, strings.Repeat("[aA]", 63), pattern)
-
 }
 
 func TestPGEncodableRegexText(t *testing.T) {

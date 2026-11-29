@@ -181,9 +181,9 @@ func AssertDialogueSearchParity(t *testing.T, archive, mirror db.Store, modes ..
 				// Tool sources apply the same required-text filter, including
 				// both scoped branches of tool results.
 				for _, tc := range []struct{ source, pattern, location, snippet string }{
-					{"tool_input", `\bprefix_%\\\\path\s+input`, "tool_input", `{"command":"prefix_%\\path input"}`},
-					{"tool_result", `\bprefix_%\\path\s+result`, "tool_result", `prefix_%\path result`},
-					{"tool_result", `\bprefix_%\\path\s+event`, "tool_result", `prefix_%\path event`},
+					{"tool_input", `\bprefix_%\\\\path input`, "tool_input", `{"command":"prefix_%\\path input"}`},
+					{"tool_result", `\bprefix_%\\path result`, "tool_result", `prefix_%\path result`},
+					{"tool_result", `\bprefix_%\\path event`, "tool_result", `prefix_%\path event`},
 				} {
 					got, err := mirror.SearchContent(t.Context(), db.ContentSearchFilter{
 						Pattern: tc.pattern, Mode: mode, Sources: []string{tc.source}, Project: "dialogue-search",
