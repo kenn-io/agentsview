@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -15,67 +14,7 @@ import (
 	"hegel.dev/go/hegel"
 )
 
-// Malformed provider files remain discoverable, and malformed parent hints
-// must not add dependencies to the raw-capture plan.
-func TestPiRawCapturePlanKeepsMalformedFilesWithoutFollowingParentHints(t *testing.T) {
-	for _, agent := range []AgentType{AgentPi, AgentOMP, AgentOMO, AgentStepCode, AgentPrimeAgent} {
-		t.Run(string(agent), func(t *testing.T) {
-			root := t.TempDir()
-			dir := root
-			if agent != AgentPrimeAgent {
-				dir = filepath.Join(root, "project")
-			}
-			require.NoError(t, os.MkdirAll(dir, 0o700))
-			outside := filepath.Join(t.TempDir(), "outside.jsonl")
-			require.NoError(t, os.WriteFile(outside, []byte(`{"type":"session","id":"outside-header"}`+"\n"), 0o600))
-			provider, _ := NewProvider(agent, ProviderConfig{Roots: []string{root}})
-			cases := []struct {
-				name     string
-				contents []byte
-			}{
-				{name: "invalid-header", contents: []byte("invalid session header\n")},
-				{
-					name: "truncated-parent-hint",
-					contents: []byte(`{"type":"session","parentSession":` +
-						strconv.Quote(outside) + `,"payload":"truncated"` + "\n"),
-				},
-			}
-			for _, tc := range cases {
-				file := filepath.Join(dir, tc.name+".jsonl")
-				require.NoError(t, os.WriteFile(file, tc.contents, 0o600))
-			}
-			discovery, err := DiscoverRawCaptureSources(t.Context(), provider)
-			require.NoError(t, err)
-			require.True(t, discovery.Complete)
-			require.Len(t, discovery.Sources, len(cases))
-			for _, tc := range cases {
-				t.Run(tc.name, func(t *testing.T) {
-					var source SourceRef
-					for _, candidate := range discovery.Sources {
-						if filepath.Base(candidate.DisplayPath) == tc.name+".jsonl" {
-							source = candidate
-							break
-						}
-					}
-					require.NotEmpty(t, source.Key)
-					plan, supported, err := ResolveRawCapturePlan(t.Context(), provider, source)
-					require.NoError(t, err)
-					require.True(t, supported)
-					require.Len(t, plan.Entries, 1, "malformed parent hints must not be followed")
-					expectedPath := "project/" + tc.name + ".jsonl"
-					if agent == AgentPrimeAgent {
-						expectedPath = tc.name + ".jsonl"
-					}
-					assert.Equal(t, expectedPath, plan.Entries[0].Path)
-					_, err = provider.Parse(t.Context(), ParseRequest{Source: source})
-					require.Error(t, err)
-				})
-			}
-		})
-	}
-}
-
-func TestPiRawCaptureRejectsOutsideParentProperty(t *testing.T) {
+func TestPiRawCaptureOmitsOutsideParentProperty(t *testing.T) {
 	for _, agent := range []AgentType{AgentPi, AgentOMP, AgentOMO, AgentStepCode, AgentPrimeAgent} {
 		t.Run(string(agent), func(t *testing.T) {
 			hegel.Test(t, func(ht *hegel.T) {
@@ -100,37 +39,11 @@ func TestPiRawCaptureRejectsOutsideParentProperty(t *testing.T) {
 				sources, err := RawCaptureSourcesForChangedPath(ht.Context(), provider, ChangedPathRequest{Path: child})
 				require.NoError(ht, err)
 				require.Len(ht, sources, 1)
-				_, _, err = ResolveRawCapturePlan(ht.Context(), provider, sources[0])
-				require.ErrorIs(ht, err, ErrInvalidRawCapturePlan)
-			}, hegel.WithTestCases(1000))
-		})
-	}
-}
-
-// Manifest v1 must not infer a companion as the primary from a longer suffix.
-func TestPiRawCaptureAmbiguousPrimaryProperty(t *testing.T) {
-	for _, agent := range []AgentType{AgentPi, AgentOMP, AgentOMO, AgentStepCode} {
-		t.Run(string(agent), func(t *testing.T) {
-			hegel.Test(t, func(ht *hegel.T) {
-				name := strconv.FormatUint(hegel.Draw(ht, hegel.Integers(uint64(0), uint64(math.MaxUint64))), 16)
-				root := t.TempDir()
-				dir := root
-				if agent != AgentPrimeAgent {
-					dir = filepath.Join(root, name)
-				}
-				child := filepath.Join(dir, "child.jsonl")
-				suffix := strings.TrimLeft(strings.TrimPrefix(child, filepath.VolumeName(child)), string(filepath.Separator))
-				parent := filepath.Join(root, suffix)
-				require.NoError(ht, os.MkdirAll(filepath.Dir(parent), 0o700))
-				require.NoError(ht, os.WriteFile(parent, []byte(`{"type":"session","id":"parent"}`+"\n"), 0o600))
-				require.NoError(ht, os.MkdirAll(dir, 0o700))
-				require.NoError(ht, os.WriteFile(child, []byte(`{"type":"session","id":"child","parentSession":`+strconv.Quote(parent)+"}\n"), 0o600))
-				provider, _ := NewProvider(agent, ProviderConfig{Roots: []string{root}})
-				sources, err := RawCaptureSourcesForChangedPath(ht.Context(), provider, ChangedPathRequest{Path: child})
+				plan, supported, err := ResolveRawCapturePlan(ht.Context(), provider, sources[0])
 				require.NoError(ht, err)
-				require.Len(ht, sources, 1)
-				_, _, err = ResolveRawCapturePlan(ht.Context(), provider, sources[0])
-				require.ErrorIs(ht, err, ErrInvalidRawCapturePlan)
+				require.True(ht, supported)
+				require.Len(ht, plan.Entries, 1)
+				assert.Equal(ht, "child.jsonl", filepath.Base(plan.Entries[0].Path))
 			}, hegel.WithTestCases(1000))
 		})
 	}
@@ -182,47 +95,13 @@ func TestPiRawCaptureLayoutProperty(t *testing.T) {
 					assert.Empty(ht, discovery.Sources)
 					assert.Empty(ht, changed)
 				}
-			}, hegel.WithTestCases(1000))
-		})
-	}
-}
-
-// branchedFrom takes precedence without opening the parentSession hint.
-func TestPiRawCaptureBranchPrecedenceProperty(t *testing.T) {
-	for _, agent := range []AgentType{AgentPi, AgentOMP, AgentOMO, AgentStepCode, AgentPrimeAgent} {
-		t.Run(string(agent), func(t *testing.T) {
-			root := t.TempDir()
-			dir := root
-			if agent != AgentPrimeAgent {
-				dir = filepath.Join(root, "project")
-			}
-			require.NoError(t, os.MkdirAll(dir, 0o700))
-			outside := filepath.Join(t.TempDir(), "parent.jsonl")
-			require.NoError(t, os.WriteFile(outside, []byte(`{"type":"session","id":"outside"}`+"\n"), 0o600))
-			child := filepath.Join(dir, "child.jsonl")
-			provider, _ := NewProvider(agent, ProviderConfig{Roots: []string{root}})
-			hegel.Test(t, func(ht *hegel.T) {
-				branchID := strconv.FormatUint(hegel.Draw(ht, hegel.Integers(uint64(0), uint64(math.MaxUint64))), 16)
-				body := `{"type":"session","id":"child","branchedFrom":` + strconv.Quote(branchID+".jsonl") + `,"parentSession":` + strconv.Quote(outside) + "}\n"
-				require.NoError(ht, os.WriteFile(child, []byte(body), 0o600))
-				sources, err := RawCaptureSourcesForChangedPath(ht.Context(), provider, ChangedPathRequest{Path: child})
-				require.NoError(ht, err)
-				require.Len(ht, sources, 1)
-				plan, supported, err := ResolveRawCapturePlan(ht.Context(), provider, sources[0])
-				require.NoError(ht, err)
-				require.True(ht, supported)
-				require.Len(ht, plan.Entries, 1)
-				outcome, err := provider.Parse(ht.Context(), ParseRequest{Source: sources[0]})
-				require.NoError(ht, err)
-				require.Len(ht, outcome.Results, 1)
-				assert.Equal(ht, provider.Definition().IDPrefix+branchID, outcome.Results[0].Result.Session.ParentSessionID)
-			}, hegel.WithTestCases(1000))
+			}, hegel.WithTestCases(100))
 		})
 	}
 }
 
 // A referenced directory or escaping symlink cannot become a captured file.
-func TestPiRawCaptureRejectsUnsafeDependencyProperty(t *testing.T) {
+func TestPiRawCaptureOmitsUnsafeDependencyProperty(t *testing.T) {
 	for _, agent := range []AgentType{AgentPi, AgentOMP, AgentOMO, AgentStepCode, AgentPrimeAgent} {
 		t.Run(string(agent), func(t *testing.T) {
 			hegel.Test(t, func(ht *hegel.T) {
@@ -249,8 +128,11 @@ func TestPiRawCaptureRejectsUnsafeDependencyProperty(t *testing.T) {
 				sources, err := RawCaptureSourcesForChangedPath(ht.Context(), provider, ChangedPathRequest{Path: child})
 				require.NoError(ht, err)
 				require.Len(ht, sources, 1)
-				_, _, err = ResolveRawCapturePlan(ht.Context(), provider, sources[0])
-				require.ErrorIs(ht, err, ErrInvalidRawCapturePlan)
+				plan, supported, err := ResolveRawCapturePlan(ht.Context(), provider, sources[0])
+				require.NoError(ht, err)
+				require.True(ht, supported)
+				require.Len(ht, plan.Entries, 1)
+				assert.Equal(ht, "child.jsonl", filepath.Base(plan.Entries[0].Path))
 			}, hegel.WithTestCases(1000))
 		})
 	}

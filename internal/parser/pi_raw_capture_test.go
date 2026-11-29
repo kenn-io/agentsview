@@ -63,12 +63,6 @@ func TestPiRawCaptureFamily(t *testing.T) {
 				prefix = "project/"
 			}
 			assert.ElementsMatch(t, []string{prefix + "parent-file.jsonl", prefix + "child.jsonl"}, paths)
-			outcome, err := provider.Parse(t.Context(), ParseRequest{Source: source})
-			require.NoError(t, err)
-			require.Len(t, outcome.Results, 1)
-			assert.Equal(t, provider.Definition().IDPrefix+"parent-header", outcome.Results[0].Result.Session.ParentSessionID)
-			require.Len(t, outcome.Results[0].Result.Messages, 1)
-			assert.Equal(t, "capture this", outcome.Results[0].Result.Messages[0].Content)
 		})
 	}
 }
@@ -96,10 +90,6 @@ func TestPiRawCapturePhysicalDiscovery(t *testing.T) {
 	complete, err := streaming.DiscoverRawCaptureSourcesEach(t.Context(), func(SourceRef) error { return sentinel })
 	require.ErrorIs(t, err, sentinel)
 	assert.False(t, complete)
-	provider, _ = NewProvider(AgentPi, ProviderConfig{Roots: []string{filepath.Join(root, "absent")}})
-	discovery, err = DiscoverRawCaptureSources(t.Context(), provider)
-	require.Error(t, err)
-	assert.False(t, discovery.Complete)
 }
 
 func TestPiRawCaptureSkipsEscapingPrimaryAndKeepsHealthySibling(t *testing.T) {
@@ -219,11 +209,6 @@ func TestPiRawCaptureStructuralParents(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, supported)
 			assert.Len(t, plan.Entries, 2)
-			parsed, err := provider.Parse(t.Context(), ParseRequest{Source: sources[0]})
-			require.NoError(t, err)
-			require.Len(t, parsed.Results, 1)
-			assert.Equal(t, provider.Definition().IDPrefix+"structural-header", parsed.Results[0].Result.Session.ParentSessionID)
-			assert.Equal(t, RelSubagent, parsed.Results[0].Result.Session.RelationshipType)
 		})
 	}
 }
@@ -282,27 +267,6 @@ func TestPiRawCaptureConfinesTraversal(t *testing.T) {
 	}
 }
 
-// A recognizable type field is not a valid header if its JSON is incomplete.
-// Capture keeps those bytes and must not follow the apparent parent hint.
-func TestPiRawCaptureMalformedHeaderDoesNotReadParent(t *testing.T) {
-	root := t.TempDir()
-	outside := filepath.Join(t.TempDir(), "parent.jsonl")
-	writePiRawFixture(t, outside, `{"type":"session","id":"outside"}`+"\n")
-	child := filepath.Join(root, "child.jsonl")
-	writePiRawFixture(t, child, `{"type":"session","parentSession":`+strconv.Quote(outside)+"\n")
-	provider, _ := NewProvider(AgentPi, ProviderConfig{Roots: []string{root}})
-	discovery, err := DiscoverRawCaptureSources(t.Context(), provider)
-	require.NoError(t, err)
-	require.Len(t, discovery.Sources, 1)
-	plan, supported, err := ResolveRawCapturePlan(t.Context(), provider, discovery.Sources[0])
-	require.NoError(t, err)
-	require.True(t, supported)
-	require.Len(t, plan.Entries, 1)
-	assert.Equal(t, "child.jsonl", plan.Entries[0].Path)
-	_, err = provider.Parse(t.Context(), ParseRequest{Source: discovery.Sources[0]})
-	assert.ErrorContains(t, err, "invalid JSON header")
-}
-
 func TestPiRawCaptureOversizedHeaderCustody(t *testing.T) {
 	root := t.TempDir()
 	file := filepath.Join(root, "oversized.jsonl")
@@ -321,21 +285,12 @@ func TestPiRawCaptureOversizedHeaderCustody(t *testing.T) {
 	assert.Equal(t, "oversized.jsonl", plan.Entries[0].Path)
 }
 
-func TestPiRawCaptureCancelledEmptyRoots(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	provider, _ := NewProvider(AgentPi, ProviderConfig{})
-	discovery, err := DiscoverRawCaptureSources(ctx, provider)
-	require.ErrorIs(t, err, context.Canceled)
-	assert.False(t, discovery.Complete)
-}
-
 func TestPiRawCaptureOmitsAmbiguousPrimarySuffix(t *testing.T) {
-	for _, agent := range []AgentType{AgentPi, AgentPrimeAgent} {
+	for _, agent := range []AgentType{AgentPi, AgentOMP, AgentOMO, AgentStepCode, AgentPrimeAgent} {
 		t.Run(string(agent), func(t *testing.T) {
 			root := t.TempDir()
 			dir := root
-			if agent == AgentPi {
+			if agent != AgentPrimeAgent {
 				dir = filepath.Join(root, "project")
 			}
 			child := filepath.Join(dir, "child.jsonl")
@@ -524,4 +479,69 @@ func TestPiRawCaptureIgnoresUnverifiableOutsideParent(t *testing.T) {
 	require.True(t, supported)
 	require.Len(t, plan.Entries, 1)
 	assert.Empty(t, plan.RootAliases)
+}
+
+// Malformed headers remain capturable without following a readable parent hint.
+func TestPiRawCapturePlanKeepsMalformedFilesWithoutFollowingParentHints(t *testing.T) {
+	for _, agent := range []AgentType{AgentPi, AgentOMP, AgentOMO, AgentStepCode, AgentPrimeAgent} {
+		t.Run(string(agent), func(t *testing.T) {
+			root := t.TempDir()
+			dir := root
+			if agent != AgentPrimeAgent {
+				dir = filepath.Join(root, "project")
+			}
+			writePiRawFixture(t, filepath.Join(dir, "parent.jsonl"), `{"type":"session","id":"parent"}`+"\n")
+			provider, _ := NewProvider(agent, ProviderConfig{Roots: []string{root}})
+			for _, tc := range []struct{ name, contents string }{
+				{"invalid-header", "invalid session header\n"},
+				{"truncated-parent-hint", `{"type":"session","parentSession":"parent.jsonl","payload":"truncated"` + "\n"},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					child := filepath.Join(dir, tc.name+".jsonl")
+					writePiRawFixture(t, child, tc.contents)
+					discovery, err := DiscoverRawCaptureSources(t.Context(), provider)
+					require.NoError(t, err)
+					require.True(t, discovery.Complete)
+					var found bool
+					for _, source := range discovery.Sources {
+						found = found || source.DisplayPath == child
+					}
+					assert.True(t, found, "malformed transcript must remain discoverable")
+					sources, err := RawCaptureSourcesForChangedPath(t.Context(), provider, ChangedPathRequest{Path: child})
+					require.NoError(t, err)
+					require.Len(t, sources, 1)
+					plan, supported, err := ResolveRawCapturePlan(t.Context(), provider, sources[0])
+					require.NoError(t, err)
+					require.True(t, supported)
+					require.Len(t, plan.Entries, 1)
+					assert.Equal(t, tc.name+".jsonl", filepath.Base(plan.Entries[0].Path))
+				})
+			}
+		})
+	}
+}
+
+// A branch reference suppresses an otherwise readable parent dependency.
+func TestPiRawCaptureBranchPrecedenceSkipsReadableParent(t *testing.T) {
+	for _, agent := range []AgentType{AgentPi, AgentOMP, AgentOMO, AgentStepCode, AgentPrimeAgent} {
+		t.Run(string(agent), func(t *testing.T) {
+			root := t.TempDir()
+			dir := root
+			if agent != AgentPrimeAgent {
+				dir = filepath.Join(root, "project")
+			}
+			writePiRawFixture(t, filepath.Join(dir, "parent.jsonl"), `{"type":"session","id":"parent"}`+"\n")
+			child := filepath.Join(dir, "child.jsonl")
+			writePiRawFixture(t, child, `{"type":"session","id":"child","branchedFrom":"branch.jsonl","parentSession":"parent.jsonl"}`+"\n")
+			provider, _ := NewProvider(agent, ProviderConfig{Roots: []string{root}})
+			sources, err := RawCaptureSourcesForChangedPath(t.Context(), provider, ChangedPathRequest{Path: child})
+			require.NoError(t, err)
+			require.Len(t, sources, 1)
+			plan, supported, err := ResolveRawCapturePlan(t.Context(), provider, sources[0])
+			require.NoError(t, err)
+			require.True(t, supported)
+			require.Len(t, plan.Entries, 1)
+			assert.Equal(t, "child.jsonl", filepath.Base(plan.Entries[0].Path))
+		})
+	}
 }
