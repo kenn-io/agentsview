@@ -587,7 +587,11 @@ How a root is spelled decides what it captures:
 
 - `~/.hermes/sessions`, or any bare `.../sessions`, is the transcript directory
   of its parent home, so the home is `~/.hermes` and its database is
-  `~/.hermes/state.db`.
+  `~/.hermes/state.db`. When that `sessions` is a link to a directory outside
+  the home, raw capture still uploads the home's own database, never one next
+  to the link's target. The outside transcripts are not uploaded; discovery
+  stays incomplete and warns until you add that directory to
+  `hermes_sessions_dirs` as its own root.
 - `.../state.db` makes its directory the home, whether the database exists yet
   or not. Use it for a home whose own directory is named `sessions`: a bare
   `.../sessions` that contains its own `state.db` or `sessions/` is skipped as

@@ -22,6 +22,8 @@ type hermesDiagnosticCase struct {
 	root func(t *testing.T, base string) string
 	// warning returns the guidance the user must see for root.
 	warning func(root string) string
+	// captured is how many homes still upload despite the warning.
+	captured int64
 }
 
 func hermesDiagnosticCases() []hermesDiagnosticCase {
@@ -51,6 +53,49 @@ func hermesDiagnosticCases() []hermesDiagnosticCase {
 			},
 			warning: func(root string) string {
 				return "hermes: raw capture skipped " + root + ": Hermes home has at least 4097 manifest entries; the per-home limit is 4096"
+			},
+		},
+		{
+			name: "sessions link outside the home",
+			root: func(t *testing.T, base string) string {
+				home := filepath.Join(base, "home")
+				writeHermesProfileState(t, home, "home-session")
+				outside := filepath.Join(base, "outside", "sessions")
+				require.NoError(t, os.MkdirAll(outside, 0o700))
+				require.NoError(t, os.WriteFile(filepath.Join(outside, "one.jsonl"), []byte("{}\n"), 0o600))
+				requireSymlinkOrSkip(t, outside, filepath.Join(home, "sessions"))
+				return filepath.Join(home, "sessions")
+			},
+			warning: func(root string) string {
+				outside := filepath.Join(filepath.Dir(filepath.Dir(root)), "outside", "sessions")
+				return "hermes: raw capture skipped " + root + ": transcripts in " + outside + " are outside the home and are not uploaded; add " + outside + " to hermes_sessions_dirs to upload them"
+			},
+			captured: 1,
+		},
+		{
+			name: "linked database",
+			root: func(t *testing.T, base string) string {
+				home := filepath.Join(base, "home")
+				require.NoError(t, os.MkdirAll(filepath.Join(home, "sessions"), 0o700))
+				store := filepath.Join(base, "store")
+				writeHermesProfileState(t, store, "store-session")
+				requireSymlinkOrSkip(t, filepath.Join(store, "state.db"), filepath.Join(home, "state.db"))
+				return home
+			},
+			warning: func(root string) string {
+				return "hermes: raw capture skipped " + root + ": " + filepath.Join(root, "state.db") + " is not a regular file; replace it with the Hermes database file or remove it"
+			},
+		},
+		{
+			name: "sessions is a file",
+			root: func(t *testing.T, base string) string {
+				home := filepath.Join(base, "home")
+				writeHermesProfileState(t, home, "home-session")
+				require.NoError(t, os.WriteFile(filepath.Join(home, "sessions"), []byte("not a directory"), 0o600))
+				return home
+			},
+			warning: func(root string) string {
+				return "hermes: raw capture skipped " + root + ": " + filepath.Join(root, "sessions") + " is not a directory; remove or rename it"
 			},
 		},
 	}
@@ -87,6 +132,7 @@ func TestRawSyncHermesSkippedRootWarnsOnStderr(t *testing.T) {
 			require.NoError(t, json.Unmarshal([]byte(output), &progress))
 			assert.False(t, progress.Complete)
 			assert.Equal(t, int64(1), progress.Failures["discovery_incomplete"])
+			assert.Equal(t, tc.captured, progress.Captured)
 			assert.NotContains(t, output, base, "JSON output names no local path")
 			assert.Contains(t, logs.String(), want)
 

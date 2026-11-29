@@ -5102,8 +5102,12 @@ schemas keep their existing ordering behavior.
   `.../sessions/state.db` spelling, which selects that directory as the home
   whether the database is present, missing or back. A differently named flat
   transcript target, or an alias to another home's `sessions` directory, is its
-  own transcript root and never adopts a sibling database. A linked
-  `.hermes/profiles` keeps its container role. Backfill restores an explicit
+  own transcript root and never adopts a sibling database. A bare
+  `.../sessions` linked outside its home stays with the spelled home: raw sync
+  selects that home as `.../state.db`, captures only its database, and reports
+  the outside transcripts as incomplete until they are configured as their own
+  root, which keeps its own scope and checkpoint root. Local parsing keeps the
+  resolved root. A linked `.hermes/profiles` keeps its container role. Backfill restores an explicit
   `state.db` spelling from the run's saved config entries; a retargeted link
   changes those entries, so resume is refused. Configuration resolves only
   the directory of an explicit `state.db`, keeping the leaf as a selector, so a
@@ -5119,9 +5123,13 @@ schemas keep their existing ordering behavior.
   `TestRawSyncHermesRetargetedAliasRefusesResume`,
   `TestRawSyncHermesLinkedStateDBFileFailsClosed`,
   `TestRawSyncHermesExplicitStateDBLinkKeepsConfiguredHome`,
+  `TestRawSyncHermesBareSessionsLinkOutsideHomeKeepsSpelledHome`,
+  `TestRawSyncHermesOutsideLinkFromHomeNamedSessions`,
+  `TestRawSyncHermesDualSelectionKeepsEachScope`,
+  `TestRawSyncHermesOutsideLinkRetargetKeepsHome`,
+  `TestRawSyncHermesInHomeSessionsLinkWithOwnDatabaseIsRefused`,
   `TestHermesWatchPlanKeepsSpellingUnderSymlinkedAncestor`,
-  `TestHermesRawCaptureSessionsSymlinkDiscoveryAndEvents`, and
-  `TestHermesRawCaptureSessionsSymlinkToFlatTranscriptRoot`.
+  and `TestHermesRawCaptureSessionsLinkOutsideHomeKeepsSpelledHome`.
 - **Raw capture limit check (2026-11-28):** Reverified the
   [profiles guide](https://github.com/NousResearch/hermes-agent/blob/aca4f1df/website/docs/user-guide/profiles.md),
   [session-storage guide](https://github.com/NousResearch/hermes-agent/blob/aca4f1df/website/docs/developer-guide/session-storage.md)

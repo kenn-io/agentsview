@@ -125,10 +125,16 @@ func TestHermesRawCapturePlanLinkedSessionsDirectory(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(external, "one.jsonl"), []byte("{}\n"), 0o600))
 		requireHermesSymlink(t, external, filepath.Join(home, "sessions"))
 
-		plans := hermesRawResolvedPlanPaths(t, home)
-
-		assert.Equal(t, map[string][]string{
-			filepath.Join(home, "state.db"): {"state.db"},
-		}, plans, "an external sessions target needs its own configured root; the home still captures")
+		p := hermesRawFixtureProvider(t, home)
+		d, err := DiscoverRawCaptureSources(t.Context(), p)
+		assert.False(t, d.Complete, "an external sessions target needs its own configured root")
+		var incomplete DiscoveryIncompleteError
+		require.ErrorAs(t, err, &incomplete)
+		require.Len(t, d.Sources, 1, "the home still captures")
+		plan, ok, err := ResolveRawCapturePlan(t.Context(), p, d.Sources[0])
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Len(t, plan.Entries, 1)
+		assert.Equal(t, "state.db", plan.Entries[0].Path)
 	})
 }
