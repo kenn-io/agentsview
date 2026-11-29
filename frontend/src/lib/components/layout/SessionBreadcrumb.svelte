@@ -1041,7 +1041,8 @@
        rest and scroll sideways; the open menu and actions after them stay
        in view, outside the scroller, so their menus are not clipped. */
     .breadcrumb-current {
-      flex: 1 0 6em;
+      flex: 1 1 6em;
+      min-width: 2em;
     }
 
     .breadcrumb-meta {
@@ -1078,6 +1079,13 @@
 
     .actions-wrapper {
       gap: 0;
+    }
+
+    /* The analysis panel this toggles only renders beside the transcript at
+       desktop widths, so the button does nothing here. Dropping it leaves
+       room for the title and the other actions on 320px phones. */
+    .minimap-btn {
+      display: none;
     }
   }
 </style>

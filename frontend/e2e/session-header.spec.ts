@@ -272,46 +272,56 @@ for (const width of [600, 760]) {
   });
 }
 
-test("phone-width header metadata scrolls instead of overlapping the title or itself", async ({
-  page,
-}) => {
-  // A long model name with an effort badge gives the metadata strip more
-  // content than a phone header can show at once.
-  await page.route("**/api/v1/sessions/*/messages*", async (route) => {
-    const response = await route.fetch();
-    const body = await response.json();
-    for (const message of body.messages ?? []) {
-      if (message.role !== "assistant") continue;
-      message.model = "claude-opus-4-6-20260101-extended-context";
-      message.reasoning_effort = "high";
-    }
-    await route.fulfill({ response, json: body });
-  });
-  await page.setViewportSize({ width: 400, height: 800 });
-  await page.goto("/sessions/test-session-duration-showcase");
-  await expect(page.locator(".model-badge")).toBeVisible();
-
-  // The header rewraps as late session data arrives, so read every box from
-  // one layout and retry until it settles.
-  await expect(async () => {
-    const layout = await page.evaluate(() => {
-      const title = document.querySelector(".breadcrumb-current")!.getBoundingClientRect();
-      const groups = [...document.querySelectorAll<HTMLElement>(".breadcrumb-meta .meta-group")]
-        .map((group) => group.getBoundingClientRect())
-        .filter((r) => r.width > 0);
-      const overlaps = groups.slice(1).filter((r, i) => r.left < groups[i]!.right - 0.5).length;
-      const actions = document.querySelector(".actions-wrapper")!.getBoundingClientRect();
-      return {
-        titleWidth: title.width,
-        overlaps,
-        actionsRight: actions.right,
-        pageOverflow: document.documentElement.scrollWidth - window.innerWidth,
-      };
+for (const width of [320, 360, 400]) {
+  test(`phone-width header metadata scrolls instead of overlapping at ${width}px`, async ({
+    page,
+  }) => {
+    // A long model name with an effort badge gives the metadata strip more
+    // content than a phone header can show at once.
+    await page.route("**/api/v1/sessions/*/messages*", async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      for (const message of body.messages ?? []) {
+        if (message.role !== "assistant") continue;
+        message.model = "claude-opus-4-6-20260101-extended-context";
+        message.reasoning_effort = "high";
+      }
+      await route.fulfill({ response, json: body });
     });
-    expect(layout.titleWidth).toBeGreaterThan(40);
-    expect(layout.overlaps).toBe(0);
-    // The actions sit outside the scrolling metadata, so they stay on screen.
-    expect(layout.actionsRight).toBeLessThanOrEqual(400);
-    expect(layout.pageOverflow).toBeLessThanOrEqual(0);
-  }).toPass({ timeout: 5_000 });
-});
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto("/sessions/test-session-duration-showcase");
+    await expect(page.locator(".model-badge")).toBeVisible();
+    // A resumable session shows the Resume menu, the widest fixed control.
+    await expect(page.locator(".session-breadcrumb .open-group")).toBeVisible();
+
+    // The header rewraps as late session data arrives, so read every box
+    // from one layout and retry until it settles.
+    await expect(async () => {
+      const layout = await page.evaluate(() => {
+        const visible = (el: Element) => el.getBoundingClientRect().width > 0;
+        const title = document.querySelector(".breadcrumb-current")!.getBoundingClientRect();
+        // Compare rendered items, not group boxes: a badge can overflow a
+        // group that shrank, while the boxes still sit side by side.
+        const badge = document.querySelector(".model-badge")!.getBoundingClientRect();
+        const next = [...document.querySelectorAll(".meta-group:not(.meta-identity) > *")].find(
+          visible,
+        );
+        const actions = document.querySelector(".actions-wrapper")!.getBoundingClientRect();
+        return {
+          titleWidth: title.width,
+          badgeOverlap: next ? badge.right - next.getBoundingClientRect().left : null,
+          actionsRight: actions.right,
+          pageOverflow: document.documentElement.scrollWidth - window.innerWidth,
+        };
+      });
+      expect(layout.titleWidth).toBeGreaterThan(16);
+      expect(layout.badgeOverlap).not.toBeNull();
+      expect(layout.badgeOverlap!).toBeLessThanOrEqual(0.5);
+      // The actions sit outside the scrolling metadata, so they stay on
+      // screen.
+      expect(layout.actionsRight).toBeLessThanOrEqual(width);
+      expect(layout.pageOverflow).toBeLessThanOrEqual(0);
+    }).toPass({ timeout: 5_000 });
+    await page.unrouteAll({ behavior: "wait" });
+  });
+}
