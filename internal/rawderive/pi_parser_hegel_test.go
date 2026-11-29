@@ -21,6 +21,12 @@ import (
 	"go.kenn.io/agentsview/internal/stringutil"
 )
 
+// The generated shapes are four booleans and three parent spellings, which make
+// 28 distinct filesystem layouts, plus free transcript text. Each case writes,
+// captures and materializes real files for one of five agents, so 100 cases
+// sample every layout with varied text without repeating it hundreds of times.
+const piRoundTripCases = 100
+
 // The capture contract preserves transcript-derived identity and content across
 // local and hosted parsing, including arbitrary JSON string values and parents
 // whose filename differs from their authoritative header identity.
@@ -159,7 +165,7 @@ func TestPiRawCaptureHostedRoundTripProperty(t *testing.T) {
 				require.Len(ht, got.Messages[2].ToolResults, 1)
 				assert.Equal(ht, payload, parser.DecodeContent(got.Messages[2].ToolResults[0].ContentRaw))
 				assert.Equal(ht, local.Results[0].Result.Messages, got.Messages)
-			}, hegel.WithTestCases(1000))
+			}, hegel.WithTestCases(piRoundTripCases))
 		})
 	}
 }

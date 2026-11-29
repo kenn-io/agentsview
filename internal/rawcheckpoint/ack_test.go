@@ -99,7 +99,9 @@ func TestFinalizeNextManifestCarriesEntryModTime(t *testing.T) {
 	reservation, err := store.ReserveCapture(t.Context(), root.ID, 1795)
 	require.NoError(t, err)
 	require.NoError(t, store.CommitCapture(t.Context(), reservation.ID, generation))
+
 	manifest, found, err := store.FinalizeNextManifest(t.Context(), "device-a")
+
 	require.NoError(t, err)
 	require.True(t, found)
 	require.Len(t, manifest.Entries, 1)

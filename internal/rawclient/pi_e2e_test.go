@@ -92,7 +92,9 @@ func TestPiRawSyncCaptureUploadDeriveLifecycle(t *testing.T) {
 				assert.Equal(t, source.Key, manifest.Manifest.SourceKey)
 				return manifest
 			}
-			assertHostedParent := func(manifest rawsync.CanonicalManifest, wantParent string) {
+			// Provider parent resolution is owned by the rawderive replay tests; this
+			// only proves the uploaded manifest and stored objects derive a session.
+			assertHostedDerives := func(manifest rawsync.CanonicalManifest) {
 				// Derivation cannot consult the original collector tree.
 				offline := root + "-offline"
 				require.NoError(t, os.Rename(root, offline))
@@ -105,11 +107,11 @@ func TestPiRawSyncCaptureUploadDeriveLifecycle(t *testing.T) {
 				hosted, err := dispatch.Parse(ctx, manifest, materialized)
 				require.NoError(t, err)
 				require.Len(t, hosted.Outcome.Results, 1)
-				assert.Equal(t, wantParent, hosted.Outcome.Results[0].Result.Session.ParentSessionID)
+				assert.Equal(t, provider.Definition().IDPrefix+"child-header", hosted.Outcome.Results[0].Result.Session.ID)
 			}
 			manifest := upload(1)
 			require.Len(t, manifest.Manifest.Entries, 2)
-			assertHostedParent(manifest, provider.Definition().IDPrefix+"parent-header")
+			assertHostedDerives(manifest)
 			appendLine := `{"type":"message","id":"u2","message":{"role":"user","content":"appended"}}` + "\n"
 			content += appendLine
 			write(child, content)

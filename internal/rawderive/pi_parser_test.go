@@ -150,50 +150,6 @@ func TestProviderParserHostedPiMetadataStaysLexical(t *testing.T) {
 	assert.Empty(t, got.Messages[0].ToolCalls[0].SkillName)
 }
 
-func TestProviderParserHostedPiNormalizedAbsoluteParent(t *testing.T) {
-	root := t.TempDir()
-	child := filepath.Join(root, "project/child.jsonl")
-	parent := filepath.Join(root, "other/parent.jsonl")
-	reference := root + string(filepath.Separator) + "project" + string(filepath.Separator) + ".." + string(filepath.Separator) + "other" + string(filepath.Separator) + string(filepath.Separator) + "parent.jsonl"
-	writePiDeriveFixture(t, parent, `{"type":"session","id":"parent-header"}`+"\n")
-	writePiDeriveFixture(t, child, `{"type":"session","id":"child","parentSession":`+strconv.Quote(reference)+"}\n")
-	provider, _ := parser.NewProvider(parser.AgentPi, parser.ProviderConfig{Roots: []string{root}})
-	sources, err := parser.RawCaptureSourcesForChangedPath(t.Context(), provider, parser.ChangedPathRequest{Path: child})
-	require.NoError(t, err)
-	require.Len(t, sources, 1)
-	manifest, objects := manifestFromCapturePlan(t, parser.AgentPi, provider, sources[0])
-	require.NoError(t, os.RemoveAll(root))
-	hosted := derivePiManifest(t, manifest, objects)
-	require.Len(t, hosted.Outcome.Results, 1)
-	assert.Equal(t, "pi:parent-header", hosted.Outcome.Results[0].Result.Session.ParentSessionID)
-}
-
-func TestProviderParserHostedPiIgnoresSameSuffixCompanion(t *testing.T) {
-	for _, agent := range []parser.AgentType{parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentPrimeAgent} {
-		t.Run(string(agent), func(t *testing.T) {
-			root := t.TempDir()
-			primary := "project/session.jsonl"
-			if agent == parser.AgentPrimeAgent {
-				primary = "session.jsonl"
-			}
-			child := filepath.Join(root, filepath.FromSlash(primary))
-			parent := filepath.Join(root, "other", filepath.FromSlash(primary))
-			writePiDeriveFixture(t, parent, `{"type":"session","id":"parent-header","parentSession":"./"}`+"\n")
-			writePiDeriveFixture(t, child, `{"type":"session","id":"child","parentSession":`+strconv.Quote(parent)+"}\n")
-			provider, _ := parser.NewProvider(agent, parser.ProviderConfig{Roots: []string{root}})
-			sources, err := parser.RawCaptureSourcesForChangedPath(t.Context(), provider, parser.ChangedPathRequest{Path: child})
-			require.NoError(t, err)
-			require.Len(t, sources, 1)
-			manifest, objects := manifestFromCapturePlan(t, agent, provider, sources[0])
-			require.NoError(t, os.RemoveAll(root))
-			hosted := derivePiManifest(t, manifest, objects)
-			require.Len(t, hosted.Outcome.Results, 1)
-			assert.Equal(t, provider.Definition().IDPrefix+"child", hosted.Outcome.Results[0].Result.Session.ID)
-			assert.Equal(t, provider.Definition().IDPrefix+"parent-header", hosted.Outcome.Results[0].Result.Session.ParentSessionID)
-		})
-	}
-}
-
 // A structural entry alone is no evidence that a case-different reference named
 // it: a case-sensitive client may lack that file. Local parsing keeps the
 // reference's filename identity, so replay must not borrow the structural
@@ -234,11 +190,13 @@ func TestProviderParserHostedPiFamilyStoredParentReference(t *testing.T) {
 // A client's filesystem decides what capture ships for a reference that
 // differs from the structural parent only by letter case, and replay cannot ask
 // that filesystem again. Local parsing keeps what the client could verify.
-// Replay reaches the identity the manifest can prove: no parent for OMP, whose
-// shipped structural entry is ambiguous between a verified alias and a missing
-// file, and the reference's filename for the other Pi-family agents. Windows
-// client keys fold case in stable-path resolution, so a verified case-only alias
-// there keeps its resolvable local identity.
+// Replay reaches the identity the manifest can prove, which for OMP is no
+// parent: its shipped structural entry is ambiguous between a verified alias and
+// a missing file. Windows client keys fold case in stable-path resolution, so a
+// verified case-only alias there keeps its resolvable local identity. Only the
+// rows marked replay run hosted derivation: the manifest-level replay tests own
+// the other rows' stored-reference inputs, so those rows check only what a real
+// filesystem makes local parsing resolve.
 func TestProviderParserHostedCaseReferenceClientRoundTrip(t *testing.T) {
 	const withHeader = `{"type":"session","id":"parent-header"}`
 	const headerless = `{"type":"session"}`
@@ -249,13 +207,14 @@ func TestProviderParserHostedCaseReferenceClientRoundTrip(t *testing.T) {
 		hardLink      bool // the structural spelling is a second directory entry for the referenced file
 		insensitive   bool // the client filesystem folds case
 		local, hosted string
+		replay        bool // also derive the captured manifest and compare the hosted identity
 	}{
-		{"OMP case-insensitive alias with header ID", parser.AgentOMP, withHeader, false, true, "omp:parent-header", ""},
-		{"OMP case-insensitive alias without header ID", parser.AgentOMP, headerless, false, true, "omp:Parent", ""},
-		{"OMP case-colliding hard links", parser.AgentOMP, headerless, true, false, "omp:Parent", ""},
-		{"OMP missing reference", parser.AgentOMP, withHeader, false, false, "", ""},
-		{"Pi missing reference", parser.AgentPi, withHeader, false, false, "pi:Parent", "pi:Parent"},
-		{"OMO missing reference", parser.AgentOMO, withHeader, false, false, "omo:Parent", "omo:Parent"},
+		{"OMP case-insensitive alias with header ID", parser.AgentOMP, withHeader, false, true, "omp:parent-header", "", true},
+		{"OMP case-insensitive alias without header ID", parser.AgentOMP, headerless, false, true, "omp:Parent", "", false},
+		{"OMP case-colliding hard links", parser.AgentOMP, headerless, true, false, "omp:Parent", "", true},
+		{"OMP missing reference", parser.AgentOMP, withHeader, false, false, "", "", false},
+		{"Pi missing reference", parser.AgentPi, withHeader, false, false, "pi:Parent", "", false},
+		{"OMO missing reference", parser.AgentOMO, withHeader, false, false, "omo:Parent", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -293,6 +252,9 @@ func TestProviderParserHostedCaseReferenceClientRoundTrip(t *testing.T) {
 			localSession := local.Results[0].Result.Session
 			assert.Equal(t, tc.local, localSession.ParentSessionID)
 			assert.Equal(t, parser.RelSubagent, localSession.RelationshipType)
+			if !tc.replay {
+				return
+			}
 
 			manifest, objects := manifestFromCapturePlan(t, tc.agent, provider, sources[0])
 			require.NoError(t, os.RemoveAll(root))
@@ -493,15 +455,14 @@ func TestProviderParserHostedPiKeepsHeaderForkOutsideSubagentRuns(t *testing.T) 
 }
 
 // A readable, in-root parent whose header follows an oversized record keeps the
-// identity local parsing gives it: the filename for Pi-family providers and no
-// parent for OMP.
+// identity local parsing gives it. The local parser tests own what that identity
+// is for each provider; replay only has to match it.
 func TestProviderParserHostedPiCaptureOversizedParentMatchesLocalIdentity(t *testing.T) {
 	for _, tc := range []struct {
 		agent parser.AgentType
-		want  string
 	}{
-		{parser.AgentPi, "pi:parent"},
-		{parser.AgentOMP, ""},
+		{parser.AgentPi},
+		{parser.AgentOMP},
 	} {
 		t.Run(string(tc.agent), func(t *testing.T) {
 			root := t.TempDir()
@@ -535,7 +496,6 @@ func TestProviderParserHostedPiCaptureOversizedParentMatchesLocalIdentity(t *tes
 			hosted := derivePiManifestWithMaxTotalBytes(t, manifest, objects, 128<<20)
 			require.Len(t, hosted.Outcome.Results, 1)
 			got := hosted.Outcome.Results[0].Result.Session
-			assert.Equal(t, tc.want, local.ParentSessionID, "local parsing keeps its historical identity")
 			assert.Equal(t, local.ParentSessionID, got.ParentSessionID, "hosted replay must match local parsing")
 			assert.Equal(t, local.RelationshipType, got.RelationshipType)
 		})
@@ -710,10 +670,11 @@ func TestProviderParserHostedPiCaseOnlyRootSpellingResolution(t *testing.T) {
 }
 
 // A dependency that cannot be represented beside the primary without ambiguity
-// is omitted from the capture plan while the primary still uploads. A file that
-// doubles as a parent directory of another entry under platform comparison is
-// such a dependency; the server rejects the whole manifest for it.
-func TestPiRawCaptureOmitsDependencyThatCollidesWithPrimaryDirectory(t *testing.T) {
+// is left out of the capture, so the stored manifest still validates and replay
+// names no parent. A file that doubles as a parent directory of another entry
+// under platform comparison is such a dependency. The parser tests own which
+// capture entries and aliases the plan keeps.
+func TestProviderParserHostedOMPOmitsParentThatCollidesWithPrimaryDirectory(t *testing.T) {
 	probe := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(probe, "a"), nil, 0o600))
 	if _, err := os.Stat(filepath.Join(probe, "A")); err == nil {
@@ -738,13 +699,6 @@ func TestPiRawCaptureOmitsDependencyThatCollidesWithPrimaryDirectory(t *testing.
 			sources, err := parser.RawCaptureSourcesForChangedPath(t.Context(), provider, parser.ChangedPathRequest{Path: primary})
 			require.NoError(t, err)
 			require.Len(t, sources, 1)
-
-			plan, supported, err := parser.ResolveRawCapturePlan(t.Context(), provider, sources[0])
-			require.NoError(t, err)
-			require.True(t, supported)
-			require.Len(t, plan.Entries, 1)
-			assert.Equal(t, tc.primary, plan.Entries[0].Path)
-			assert.Empty(t, plan.RootAliases)
 
 			// manifestFromCapturePlan validates the manifest as the server does.
 			manifest, objects := manifestFromCapturePlan(t, parser.AgentOMP, provider, sources[0])

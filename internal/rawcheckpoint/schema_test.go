@@ -317,6 +317,22 @@ func TestVersionNineUpgradePreservesTransportState(t *testing.T) {
 		Generation: 1, Created: true,
 	}
 	assert.Equal(t, queued.CaptureID, acknowledgeNextTestGeneration(t, store, next))
+
+	// The upgraded checkpoint stores root aliases for a new generation and
+	// finalizes it as a version 2 manifest that carries them.
+	aliasedObject := rawsync.ObjectRef{SHA256: validCheckpointDigest(7), Length: 1}
+	installOutboxTestObject(t, store, aliasedObject, []byte("r"))
+	aliased := testCapturedGeneration(3, root, "", aliasedObject)
+	aliased.Source.SourceKey = "source-aliased"
+	aliased.RootAliases = []string{"/configured/alias"}
+	reservation, err := store.ReserveSourceCapture(t.Context(), aliased.Source, 2048)
+	require.NoError(t, err)
+	require.NoError(t, store.CommitCapture(t.Context(), reservation.ID, aliased))
+	withAliases, found, err := store.FinalizeNextManifest(t.Context(), "device-a")
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, []string{"/configured/alias"}, withAliases.RootAliases)
+	assert.Equal(t, 2, withAliases.SchemaVersion)
 }
 
 func TestFreshAndUpgradedCheckpointsDefineTheSameIndexesAndTriggers(t *testing.T) {
