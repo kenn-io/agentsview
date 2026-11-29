@@ -370,28 +370,45 @@ func piPersistedPathBase(value string) string {
 	return filepath.Base(strings.ReplaceAll(value, `\`, "/"))
 }
 
+// primeParentID resolves a Pi-family parentSession reference. The sibling is
+// named by the original reference's basename, so a stored alias that resolved
+// onto a differently spelled file does not change which sibling is probed;
+// only the absolute fallback uses the resolved path. The boolean reports
+// whether a readable session header identified the parent. A header without an
+// ID still identifies its parent by filename, but a later explicit header ID
+// keeps precedence, as before.
 func (read piHeaderLookup) primeParentID(
-	childPath, persistedPath, filenameFallback string,
-) string {
-	base := piPersistedPathBase(persistedPath)
-	if filenameFallback == "" {
-		filenameFallback = strings.TrimSuffix(base, filepath.Ext(base))
-	}
+	childPath, originalPersistedPath, persistedPath string,
+) (string, bool) {
+	base := piPersistedPathBase(originalPersistedPath)
 	localSibling := filepath.Join(filepath.Dir(childPath), base)
+	// A stored alias can resolve onto the sibling itself with different letter
+	// case. The resolved spelling is the one that exists, so read it once
+	// instead of probing a second spelling that only a case-insensitive host
+	// would find.
+	if filepath.IsAbs(persistedPath) &&
+		strings.EqualFold(filepath.Clean(localSibling), filepath.Clean(persistedPath)) {
+		localSibling = persistedPath
+	}
+	readable := false
 	// pi-subagents names every child session.jsonl, so a nested child's parent
 	// basename can match the child's own file. A session is never its own parent.
 	if filepath.Clean(localSibling) != filepath.Clean(childPath) {
-		if headerID, _ := read.id(localSibling); headerID != "" {
-			return headerID
+		headerID, ok := read.id(localSibling)
+		if headerID != "" {
+			return headerID, true
 		}
+		readable = ok
 	}
 	if filepath.IsAbs(persistedPath) &&
 		filepath.Clean(persistedPath) != filepath.Clean(localSibling) {
-		if headerID, _ := read.id(persistedPath); headerID != "" {
-			return headerID
+		headerID, ok := read.id(persistedPath)
+		if headerID != "" {
+			return headerID, true
 		}
+		readable = readable || ok
 	}
-	return filenameFallback
+	return strings.TrimSuffix(base, filepath.Ext(base)), readable
 }
 
 // piSkillExpansionRE matches the user message Pi builds when it expands
@@ -1046,13 +1063,15 @@ func resolvePiLineage(path, headerLine string, agent AgentType, idPrefix string,
 	// other Pi-family providers retain their existing path resolution.
 	var parentSessionID string
 	var resolvedAlias bool
+	// parentFromFilename marks a Pi-family parent that no header identified, so
+	// only the original reference's filename named it.
+	var parentFromFilename bool
 	if branchedFrom := gjson.Get(headerLine, "branchedFrom").Str; branchedFrom != "" {
 		parentSessionID = idPrefix + piPersistedPathSessionID(branchedFrom)
 	} else if parentSession := gjson.Get(headerLine, "parentSession").Str; parentSession != "" &&
 		(agent == AgentPi || agent == AgentOMP || agent == AgentPrimeAgent ||
 			agent == AgentOMO || agent == AgentStepCode) {
 		originalParentSession := parentSession
-		parentFilenameID := piPersistedPathSessionID(originalParentSession)
 		// Client aliases must resolve before host-specific absolute-path checks.
 		if resolve != nil {
 			if local, ok := resolvePiStoredPath(resolve, parentSession); ok {
@@ -1067,10 +1086,11 @@ func resolvePiLineage(path, headerLine string, agent AgentType, idPrefix string,
 				parentSessionID = idPrefix + parentID
 			}
 		} else {
-			parentID := read.primeParentID(
-				path, parentSession, parentFilenameID,
+			parentID, readable := read.primeParentID(
+				path, originalParentSession, parentSession,
 			)
 			parentSessionID = idPrefix + parentID
+			parentFromFilename = !readable
 		}
 	} else if ompParentID != "" {
 		// Older OMP children omit parentSession entirely.
@@ -1092,7 +1112,7 @@ func resolvePiLineage(path, headerLine string, agent AgentType, idPrefix string,
 		}
 		if parentID := read.subagentParentID(path, fallback); parentID != "" {
 			isPiSubagent = true
-			if parentSessionID == "" || (fallback != "" && !resolvedAlias && parentSessionID == idPrefix+fallback) {
+			if parentSessionID == "" || (fallback != "" && !resolvedAlias && parentFromFilename) {
 				parentSessionID = idPrefix + parentID
 			}
 		}

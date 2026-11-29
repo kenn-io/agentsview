@@ -521,8 +521,15 @@ refresh parent dependencies.
 
 Captures without root aliases use manifest v1, including queued captures from
 older clients. A Pi-family capture whose parent needs an alternate root spelling
-uses manifest v2, so upgrade the server first. An older server permanently
-rejects that capture; after the upgrade, a later capture or audit replaces it.
+uses manifest v2, so upgrade the server first. The client records a spelling
+only after the filesystem confirms that it names the configured root: a
+symlink to it, or a spelling that differs only by letter case on a
+case-insensitive filesystem. A parent that the capture already holds under the
+configured spelling needs no alias and keeps the capture on v1. On a
+case-sensitive filesystem, a directory whose name differs only by letter case
+is a different directory, so a parent in it is outside the root. An older
+server permanently rejects a v2 capture; after the upgrade, a later capture or
+audit replaces it.
 For appends, the client can reuse existing objects and upload only new bytes.
 It still reads and hashes the existing prefix of each appendable file, and it
 may upload the full capture if incremental validation falls back.

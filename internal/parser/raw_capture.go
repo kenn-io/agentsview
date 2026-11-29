@@ -415,6 +415,25 @@ func validateRawCapturePlan(
 	}, nil
 }
 
+// sameRootDirectory reports whether candidate names root's directory. An exact
+// match qualifies. A spelling that differs only by letter case qualifies only
+// when the filesystem identifies both as one directory, so a case-distinct
+// directory on a case-sensitive volume is never treated as the root.
+func sameRootDirectory(candidate, root string) bool {
+	if candidate == root {
+		return true
+	}
+	if !strings.EqualFold(candidate, root) {
+		return false
+	}
+	candidateInfo, err := os.Stat(candidate)
+	if err != nil {
+		return false
+	}
+	rootInfo, err := os.Stat(root)
+	return err == nil && os.SameFile(candidateInfo, rootInfo)
+}
+
 func validateRawCaptureRootAlias(alias, captureRoot string) (string, error) {
 	alias = filepath.Clean(alias)
 	if !filepath.IsAbs(alias) {
@@ -426,7 +445,7 @@ func validateRawCaptureRootAlias(alias, captureRoot string) (string, error) {
 			"resolve root alias: %s", rawCaptureFilesystemError(err),
 		)
 	}
-	if filepath.Clean(resolved) != captureRoot {
+	if !sameRootDirectory(filepath.Clean(resolved), captureRoot) {
 		return "", invalidRawCapturePlan("root alias does not resolve to capture root")
 	}
 	return alias, nil

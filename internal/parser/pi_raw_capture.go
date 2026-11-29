@@ -206,6 +206,32 @@ func piRawCaptureRootRelativePath(configuredRoot, canonicalRoot, candidate strin
 	return relUnder(canonicalRoot, candidate)
 }
 
+// piRawCaptureCaseRootRelative returns candidate's path below root when an
+// ancestor of candidate spells root with different letter case. Besides the
+// directory identity, the file reached through root must be the same file, so
+// the returned path is verified to lie beneath the canonical directory.
+func piRawCaptureCaseRootRelative(root, candidate string) (string, bool) {
+	for ancestor := filepath.Dir(candidate); ; {
+		if ancestor != root && sameRootDirectory(ancestor, root) {
+			rel, ok := relUnder(ancestor, candidate)
+			if !ok {
+				return "", false
+			}
+			candidateInfo, err := os.Stat(candidate)
+			if err != nil {
+				return "", false
+			}
+			canonicalInfo, err := os.Stat(filepath.Join(root, rel))
+			return rel, err == nil && os.SameFile(candidateInfo, canonicalInfo)
+		}
+		parent := filepath.Dir(ancestor)
+		if parent == ancestor {
+			return "", false
+		}
+		ancestor = parent
+	}
+}
+
 func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawCapturePlan, error) {
 	if err := ctx.Err(); err != nil {
 		return RawCapturePlan{}, err
@@ -286,6 +312,15 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 			}
 			return "", false
 		}
+		// A spelling of the root that differs only by letter case resolves
+		// beneath the canonical root only when the filesystem agrees.
+		localPath := path
+		if !pathUnderRoot(root, resolved) {
+			if caseRel, ok := piRawCaptureCaseRootRelative(root, resolved); ok {
+				resolved = filepath.Join(root, caseRel)
+				localPath = resolved
+			}
+		}
 		rel, inConfiguredRoot := relUnder(src.Root, path)
 		alias := ""
 		if !inConfiguredRoot && pathUnderRoot(root, resolved) {
@@ -297,7 +332,7 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 					alias = filepath.Dir(alias)
 				}
 				aliasTarget, aliasErr := filepath.EvalSymlinks(alias)
-				inConfiguredRoot = aliasErr == nil && aliasTarget == root && filepath.Clean(filepath.Join(alias, rel)) == filepath.Clean(path)
+				inConfiguredRoot = aliasErr == nil && sameRootDirectory(aliasTarget, root) && filepath.Clean(filepath.Join(alias, rel)) == filepath.Clean(path)
 			}
 		}
 		if !inConfiguredRoot {
@@ -330,11 +365,11 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 				break
 			}
 		}
-		// Only a captured dependency can require alternate replay roots. An OMP
-		// alias of the structural parent is redundant: hosted replay recovers
-		// that parent without the alternate root.
-		redundantOMPAlias := duplicate >= 0 && p.Def.Type == AgentOMP
-		if len(plan.Entries) > 0 && alias != "" && alias != filepath.Clean(src.Root) && !redundantOMPAlias && !slices.Contains(plan.RootAliases, alias) {
+		// Only a captured dependency can require alternate replay roots. A
+		// file already captured under another spelling is redundant: hosted
+		// replay recovers it from that entry without the alternate root.
+		redundantAlias := seen[logical] || duplicate >= 0
+		if len(plan.Entries) > 0 && alias != "" && alias != filepath.Clean(src.Root) && !redundantAlias && !slices.Contains(plan.RootAliases, alias) {
 			plan.RootAliases = append(plan.RootAliases, alias)
 		}
 		if !seen[logical] {
@@ -349,7 +384,7 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 				}
 			} else {
 				seen[logical] = true
-				plan.Entries = append(plan.Entries, RawCaptureEntry{Path: logical, LocalPath: path, Appendable: true})
+				plan.Entries = append(plan.Entries, RawCaptureEntry{Path: logical, LocalPath: localPath, Appendable: true})
 				capturedFiles = append(capturedFiles, capturedFile{path: logical, info: info})
 			}
 		}
