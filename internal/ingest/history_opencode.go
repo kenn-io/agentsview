@@ -95,6 +95,19 @@ func IsClaudeFormatTranscript(agent parser.AgentType, path string) bool {
 	return name != ".jsonl" && strings.HasSuffix(name, ".jsonl")
 }
 
+// RestoresPersistedToolResults reports transcripts whose parser flags
+// unresolved persisted-output tool results for archive restoration.
+func RestoresPersistedToolResults(agent parser.AgentType, path string) bool {
+	if IsClaudeFormatTranscript(agent, path) {
+		return true
+	}
+	if agent != parser.AgentCodeBuddy {
+		return false
+	}
+	name := filepath.Base(path)
+	return name != ".jsonl" && strings.HasSuffix(name, ".jsonl")
+}
+
 // IsClaudeFormatAgent reports agents that use the shared Claude DAG parser.
 func IsClaudeFormatAgent(agent parser.AgentType) bool {
 	return agent == parser.AgentClaude || agent == parser.AgentIcodemate

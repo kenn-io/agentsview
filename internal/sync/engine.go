@@ -12078,7 +12078,7 @@ func (e *Engine) reconcileProviderHistoryContext(
 			prior = &ingest.PriorSession{Session: *stored}
 		}
 	}
-	if ingest.IsClaudeFormatTranscript(
+	if ingest.RestoresPersistedToolResults(
 		agent, candidate.Parsed.Session.File.Path,
 	) {
 		if (prior == nil || len(prior.Messages) == 0) &&

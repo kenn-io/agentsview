@@ -23,6 +23,7 @@ import (
 var (
 	_ Provider            = (*codebuddyProvider)(nil)
 	_ StreamingDiscoverer = (*codebuddyProvider)(nil)
+	_ WatchRootPlanner    = (*codebuddyProvider)(nil)
 )
 
 type codebuddyProviderFactory struct {
@@ -84,7 +85,7 @@ func splitCodeBuddyRoots(roots []string) (legacy, cbc []string) {
 
 func isDirPath(path string) bool {
 	info, err := os.Stat(path)
-	return err == nil && info.IsDir()
+	return err == nil && info != nil && info.IsDir()
 }
 
 type codebuddyProvider struct {
@@ -127,6 +128,18 @@ func (p *codebuddyProvider) WatchPlan(ctx context.Context) (WatchPlan, error) {
 		return WatchPlan{}, err
 	}
 	return WatchPlan{Roots: append(cbcPlan.Roots, legacyPlan.Roots...)}, nil
+}
+
+func (p *codebuddyProvider) WatchRoots(ctx context.Context) ([]WatchRoot, error) {
+	cbcPlan, err := p.cbc.WatchPlan(ctx)
+	if err != nil {
+		return nil, err
+	}
+	legacyRoots, err := p.legacy.WatchRoots(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return append(watchRootMetadata(cbcPlan.Roots), legacyRoots...), nil
 }
 
 func (p *codebuddyProvider) SourcesForChangedPath(
@@ -210,7 +223,7 @@ func (p *codebuddyProvider) legacySuperseded(ctx context.Context, source SourceR
 		return false
 	}
 	info, err := os.Stat(cbcPath)
-	return err == nil && info.Mode().IsRegular() && info.Size() > 0
+	return err == nil && info != nil && info.Mode().IsRegular() && info.Size() > 0
 }
 
 func (p *codebuddyProvider) ResolveReconciliationScopes(
@@ -325,6 +338,11 @@ func (s codebuddyCBCSourceSet) Parse(
 	}
 	if !ok {
 		return ParseOutcome{ResultSetComplete: true, SkipReason: SkipNoSession}, nil
+	}
+	// Do not replace an archived conversation with an empty parse when only an
+	// unfinished first line has been flushed to disk.
+	if result.Session.IsTruncated && len(result.Messages) == 0 {
+		return ParseOutcome{ResultSetComplete: false}, nil
 	}
 	if req.Fingerprint.Hash != "" {
 		result.Session.File.Hash = req.Fingerprint.Hash
@@ -517,6 +535,7 @@ func codeBuddyCompanionTranscript(companionPath string) (string, bool) {
 func codeBuddyProviderCapabilities() Capabilities {
 	src := jsonlFileProviderSourceCapabilities()
 	src.StreamingDiscovery = CapabilitySupported
+	src.WatchRoots = CapabilitySupported
 	src.ForceReplaceOnParse = CapabilitySupported
 	return Capabilities{
 		Source: src,

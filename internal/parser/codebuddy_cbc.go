@@ -653,7 +653,11 @@ func (b *codebuddyCBCBuilder) add(ctx context.Context, it codebuddyCBCItem) erro
 func codebuddyGroupKey(it codebuddyCBCItem) string {
 	pd := it.providerData()
 	if id := pd.Get("messageId").Str; id != "" {
-		return firstNonEmptyJSONLString(pd.Get("conversationRequestId").Str, pd.Get("rootRequestId").Str) + ":" + id
+		key := firstNonEmptyJSONLString(pd.Get("conversationRequestId").Str, pd.Get("rootRequestId").Str) + ":" + id
+		if step := pd.Get("stepSeq"); step.Type == gjson.Number {
+			key += ":" + strconv.FormatInt(step.Int(), 10)
+		}
+		return key
 	}
 	base, _, _ := strings.Cut(it.id, ":")
 	return "item:" + base
@@ -1155,6 +1159,7 @@ func codebuddyAskUserAnswers(output string) []string {
 
 type codebuddyCBCUsage struct {
 	model      string
+	prompt     int
 	input      int
 	output     int
 	cacheRead  int
@@ -1208,10 +1213,10 @@ func codebuddyCBCUsageFrom(pd gjson.Result) (codebuddyCBCUsage, bool) {
 	u.hasInput = inputField.Exists()
 	u.hasOutput = outputField.Exists()
 	u.hasRead, u.hasWrite, u.hasReason = hasRead, hasWrite, hasReason
-	prompt := max(int(inputField.Int()), 0)
+	u.prompt = max(int(inputField.Int()), 0)
 	u.cacheRead = read
 	u.cacheWrite = write
-	u.input = max(prompt-read-write, 0)
+	u.input = max(u.prompt-read-write, 0)
 	u.output = max(int(outputField.Int()), 0)
 	u.reasoning = min(reason, u.output)
 	if last := pd.Get("lastStepInputTokens"); last.Type == gjson.Number && last.Int() >= 0 {
@@ -1299,8 +1304,8 @@ func (u codebuddyCBCUsage) apply(msg *ParsedMessage) {
 	}
 	msg.OutputTokens = u.output
 	msg.HasOutputTokens = u.hasOutput
-	msg.ContextTokens = u.input + u.cacheRead + u.cacheWrite
-	msg.HasContextTokens = u.hasInput || u.hasRead || u.hasWrite
+	msg.ContextTokens = u.prompt
+	msg.HasContextTokens = u.hasInput
 	if u.hasContext {
 		msg.ContextTokens = u.context
 		msg.HasContextTokens = true

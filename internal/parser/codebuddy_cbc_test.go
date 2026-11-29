@@ -51,7 +51,7 @@ func TestCodeBuddyCBCParseTranscriptAndUsage(t *testing.T) {
 	writeCodeBuddyJSONL(t, transcript,
 		`{"type":"session-meta","id":"meta-1","sessionId":"run-0001","timestamp":1793000000000,"meta":{}}`,
 		`{"id":"u1","type":"message","role":"user","timestamp":1793000000001,"sessionId":"run-0001","cwd":"/workspace/demo","content":[{"type":"input_text","text":"<system-reminder data-role=\"user-context\">Rules apply.</system-reminder>"},{"type":"input_text","text":"Check the build"},{"type":"image_blob_ref","blob_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","mime":"image/png","original_filename":"screen.png"}],"providerData":{"agent":"cli","conversationRequestId":"req-1"}}`,
-		`{"id":"t1","type":"ai-title","aiTitle":"Check the build","timestamp":1793000000002}`,
+		`{"id":"t1","type":"ai-title","aiTitle":"Verify Makefile build","timestamp":1793000000002}`,
 		`{"id":"r1","parentId":"u1","type":"reasoning","timestamp":1793000000003,"content":[{"type":"text","text":"Inspect Makefile first."}],"providerData":{"agent":"cli","conversationRequestId":"req-1","messageId":"m1","stepSeq":1,"model":"glm-5.1","rawUsage":{"prompt_tokens":1000,"completion_tokens":120,"cache_read_input_tokens":600,"cache_creation_input_tokens":100,"completion_thinking_tokens":40}}}`,
 		`{"id":"a1","parentId":"r1","type":"message","role":"assistant","timestamp":1793000000004,"content":[{"type":"output_text","text":"Running tests now."}],"providerData":{"agent":"cli","conversationRequestId":"req-1","messageId":"m1","stepSeq":1,"model":"glm-5.1","rawUsage":{"prompt_tokens":1000,"completion_tokens":120,"cache_read_input_tokens":600,"cache_creation_input_tokens":100,"completion_thinking_tokens":40}}}`,
 		`{"id":"c1","parentId":"a1","type":"function_call","name":"Bash","callId":"call-1","arguments":"{\"command\":\"make test\"}","timestamp":1793000000005,"providerData":{"agent":"cli","conversationRequestId":"req-1","messageId":"m1","stepSeq":1,"model":"glm-5.1"}}`,
@@ -79,7 +79,7 @@ func TestCodeBuddyCBCParseTranscriptAndUsage(t *testing.T) {
 	assert.Equal(t, "codebuddy:run-0001", res.Session.ID)
 	assert.Equal(t, "run-0001", res.Session.SourceSessionID)
 	assert.Equal(t, "cli", res.Session.Entrypoint)
-	assert.Equal(t, "Check the build", res.Session.SessionName)
+	assert.Equal(t, "Verify Makefile build", res.Session.SessionName)
 	assert.Equal(t, "/workspace/demo", res.Session.Cwd)
 	assert.Equal(t, "demo", res.Session.Project)
 	assert.Equal(t, 2, res.Session.UserMessageCount)
@@ -181,9 +181,9 @@ func TestCodeBuddyCBCSubagentAndCatalog(t *testing.T) {
 
 	writeCodeBuddyCatalogDB(t, home,
 		`CREATE TABLE conversations (id TEXT PRIMARY KEY, workspace_authority TEXT, title TEXT, custom_title TEXT, runtime_session_id TEXT, fork_source_id TEXT, deleted_at INTEGER)`,
+		`INSERT INTO conversations VALUES ('conv-remote', 'ssh-remote+box', 'Remote', 'Should Ignore', 'run-child', NULL, NULL)`,
 		`INSERT INTO conversations VALUES ('conv-parent', NULL, 'Parent', NULL, 'run-parent', NULL, NULL)`,
 		`INSERT INTO conversations VALUES ('conv-child', NULL, 'Generated', 'My Custom Title', 'run-child', 'conv-parent', NULL)`,
-		`INSERT INTO conversations VALUES ('conv-remote', 'ssh-remote+box', 'Remote', 'Should Ignore', 'run-child', NULL, NULL)`,
 	)
 
 	writeCodeBuddyJSONL(t, mainPath,
@@ -302,4 +302,45 @@ func TestCodeBuddyCBCTruncatedTailAndMalformedLines(t *testing.T) {
 	assert.True(t, res.Session.IsTruncated)
 	assert.Equal(t, 1, res.Session.MalformedLines)
 	assert.Equal(t, TerminationTruncated, res.Session.TerminationStatus)
+
+	// An unfinished first line alone returns an incomplete outcome so sync does
+	// not replace an archived conversation with an empty session.
+	firstLinePath := filepath.Join(dir, "projects", "p", "first-line.jsonl")
+	require.NoError(t, os.WriteFile(firstLinePath, []byte(`{"id":"u1","type":"message"`), 0o600))
+	p := newTestCodeBuddyProvider(t, []string{filepath.Join(dir, "projects")}, "")
+	src, found, err := p.FindSource(t.Context(), FindSourceRequest{RawSessionID: "first-line"})
+	require.NoError(t, err)
+	require.True(t, found)
+	out, err := p.Parse(t.Context(), ParseRequest{Source: src})
+	require.NoError(t, err)
+	assert.False(t, out.ResultSetComplete)
+	assert.Empty(t, out.Results)
+}
+
+func TestCodeBuddyCBCStepSeqGroupingAndCacheOnlyContext(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "projects", "p", "steps.jsonl")
+	writeCodeBuddyJSONL(t, path,
+		`{"id":"u1","type":"message","role":"user","timestamp":1793000000001,"content":"run"}`,
+		`{"id":"a1","parentId":"u1","type":"message","role":"assistant","timestamp":1793000000002,"content":"step 1","providerData":{"agent":"cli","conversationRequestId":"req-1","messageId":"m1","stepSeq":1,"model":"glm-5.1","rawUsage":{"prompt_tokens":200,"completion_tokens":30}}}`,
+		`{"id":"a2","parentId":"a1","type":"message","role":"assistant","timestamp":1793000000003,"content":"step 2","providerData":{"agent":"cli","conversationRequestId":"req-1","messageId":"m1","stepSeq":2,"model":"glm-5.1","rawUsage":{"prompt_tokens":0,"completion_tokens":15,"cache_read_input_tokens":80}}}`,
+		`{"id":"a3","parentId":"a2","type":"message","role":"assistant","timestamp":1793000000004,"content":"cache only","providerData":{"agent":"cli","conversationRequestId":"req-2","messageId":"m2","stepSeq":1,"model":"glm-5.1","rawUsage":{"cache_read_input_tokens":80}}}`,
+	)
+
+	res, ok, err := parseCodeBuddyCBCFile(t.Context(), codebuddyCBCParseInput{path: path, project: "p"})
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Len(t, res.Messages, 4)
+
+	assert.Equal(t, "cb:req-1:m1:1", res.Messages[1].SourceUUID)
+	assert.Equal(t, 200, res.Messages[1].ContextTokens)
+	assert.True(t, res.Messages[1].HasContextTokens)
+
+	assert.Equal(t, "cb:req-1:m1:2", res.Messages[2].SourceUUID)
+	assert.Equal(t, 0, res.Messages[2].ContextTokens)
+	assert.True(t, res.Messages[2].HasContextTokens)
+	assert.Equal(t, 45, res.Session.TotalOutputTokens)
+
+	assert.Equal(t, 0, res.Messages[3].ContextTokens)
+	assert.False(t, res.Messages[3].HasContextTokens)
 }

@@ -190,4 +190,15 @@ func TestSyncCodeBuddyCBCSubagentsAndSidecarRefresh(t *testing.T) {
 	require.Len(t, msgs[1].ToolCalls, 1)
 	require.Len(t, msgs[1].ToolCalls[0].ResultEvents, 1)
 	assert.Equal(t, "updated tool output", msgs[1].ToolCalls[0].ResultEvents[0].Content)
+
+	// Deleting the persisted tool-output file keeps the archived text on resync.
+	require.NoError(t, os.Remove(sidecar))
+	engine.SyncAll(t.Context(), nil)
+
+	msgs, err = database.GetMessages(t.Context(), "codebuddy:run-1", 0, 100, true)
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	require.Len(t, msgs[1].ToolCalls, 1)
+	require.Len(t, msgs[1].ToolCalls[0].ResultEvents, 1)
+	assert.Equal(t, "updated tool output", msgs[1].ToolCalls[0].ResultEvents[0].Content)
 }
