@@ -503,7 +503,7 @@ func newHermesSourceSetWithConfig(agent AgentType, cfg ProviderConfig) hermesSou
 			for _, spelling := range spellings {
 				// Raw sync selects a contained bare link as <home>/sessions, and
 				// a colliding container as its own lexical selector.
-				if filepath.Base(spelling) != "sessions" && !(collides && isHermesProfilesContainer(spelling)) {
+				if filepath.Base(spelling) != "sessions" && (!collides || !isHermesProfilesContainer(spelling)) {
 					continue
 				}
 				selector := HermesRawSelector(spelling)

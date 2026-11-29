@@ -14,13 +14,6 @@ import (
 	"go.kenn.io/agentsview/internal/pathutil"
 )
 
-// hermesRawCaptureMaxEntries mirrors rawsync.DefaultManifestLimits().MaxEntries,
-// which this package cannot import; rawwatch boundary tests derive the
-// accepted and rejected counts from that limit. A home is
-// one atomic source, so planning stops before backup or hashing once it has
-// more entries than one manifest can hold.
-const hermesRawCaptureMaxEntries = 4096
-
 // A raw source is one home, independent of the database's current presence.
 // The configured owner can instead be its sessions directory or profiles parent.
 type hermesRawSource struct{ ConfiguredRoot, Home string }
@@ -238,10 +231,12 @@ func hermesRawCapturePlan(ctx context.Context, raw hermesRawSource) (RawCaptureP
 	}
 	plan := RawCapturePlan{ConfiguredRoot: raw.ConfiguredRoot, CaptureRoot: raw.Home, SourceKey: filepath.Join(raw.Home, "state.db")}
 	addEntry := func(entry RawCaptureEntry) error {
-		if len(plan.Entries) == hermesRawCaptureMaxEntries {
+		// A home is one atomic source, so refuse it before backup or hashing
+		// once it has more entries than one default manifest can hold.
+		if len(plan.Entries) == RawCaptureMaxEntries {
 			return rawCaptureOmittedSourceError{fmt.Sprintf(
 				"Hermes home has at least %d manifest entries; the per-home limit is %d",
-				len(plan.Entries)+1, hermesRawCaptureMaxEntries,
+				len(plan.Entries)+1, RawCaptureMaxEntries,
 			)}
 		}
 		plan.Entries = append(plan.Entries, entry)

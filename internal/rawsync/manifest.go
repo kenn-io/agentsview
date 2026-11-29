@@ -115,7 +115,7 @@ type ManifestLimits struct {
 func DefaultManifestLimits() ManifestLimits {
 	return ManifestLimits{
 		MaxCanonicalBytes: 1 << 20,
-		MaxEntries:        4096,
+		MaxEntries:        parser.RawCaptureMaxEntries,
 		MaxObjects:        16384,
 		MaxPathBytes:      4096,
 		MaxFileBytes:      16 << 30,
