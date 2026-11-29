@@ -142,7 +142,7 @@ func RunBackfill(ctx context.Context, store *rawcheckpoint.Store, capturer *rawc
 				}
 				if !pass.Complete || pass.Changed+pass.Unsupported+pass.Degraded > 0 {
 					failure = "discovery_incomplete"
-					if !finishedPartialDiscovery(batch, pass, err) {
+					if !batch.omittedSources || pass.Changed+pass.Unsupported+pass.Degraded > 0 {
 						return progress, rawcheckpoint.ErrBackfillIncomplete
 					}
 					partial = true
@@ -219,15 +219,6 @@ func terminalBackfillFailure(ctx context.Context, store *rawcheckpoint.Store, ru
 		return "capture_lost"
 	}
 	return ""
-}
-
-// finishedPartialDiscovery reports a provider pass that finished with some
-// sources left out only because discovery was incomplete or a source was
-// rejected, so its other captures and later providers may continue. Changed,
-// unsupported or degraded sources and any other error still stop the run.
-func finishedPartialDiscovery(batch AuditResult, pass rawcheckpoint.BackfillPassResult, err error) bool {
-	return batch.PassFinished && pass.Changed+pass.Unsupported+pass.Degraded == 0 &&
-		(err == nil || parser.OnlyDiscoveryIncomplete(err))
 }
 
 func backfillCaptureFailure(err error) string {

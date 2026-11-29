@@ -228,6 +228,40 @@ func collectRawCaptureDiscovery(
 	return RawCaptureDiscovery{Sources: sources, Complete: err == nil}, err
 }
 
+// rawCaptureOmittedSourceError reports why discovery skips a home and what to change.
+type rawCaptureOmittedSourceError struct{ reason string }
+
+func (err rawCaptureOmittedSourceError) Error() string {
+	return fmt.Sprintf("%v: %s", ErrInvalidRawCapturePlan, err.reason)
+}
+
+func (rawCaptureOmittedSourceError) Unwrap() error { return ErrInvalidRawCapturePlan }
+
+// OnlyRawCaptureOmissions reports whether err describes only sources
+// intentionally omitted by their planner. An unavailable root or a fatal
+// sibling in a joined error must still stop backfill.
+func OnlyRawCaptureOmissions(err error) bool {
+	//nolint:errorlint // Match each error node separately so a fatal joined sibling is never hidden.
+	switch current := err.(type) {
+	case nil:
+		return false
+	case rawCaptureOmittedSourceError:
+		return true
+	case discoveryIncompleteError:
+		return OnlyRawCaptureOmissions(current.cause)
+	case interface{ Unwrap() []error }:
+		members := current.Unwrap()
+		for _, member := range members {
+			if !OnlyRawCaptureOmissions(member) {
+				return false
+			}
+		}
+		return len(members) != 0
+	default:
+		return OnlyRawCaptureOmissions(errors.Unwrap(err))
+	}
+}
+
 func rawCaptureIncompleteRootError(
 	provider AgentType,
 	root string,

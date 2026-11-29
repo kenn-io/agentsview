@@ -41,29 +41,6 @@ func (err discoveryIncompleteError) Unwrap() []error {
 	return []error{err.incomplete, err.cause}
 }
 
-// OnlyDiscoveryIncomplete reports whether err consists solely of incomplete
-// discovery: a DiscoveryIncompleteError, or wrappings and joins whose every
-// member is one. A joined sibling of any other kind makes it false, so a
-// caller cannot mistake a fatal failure for a partial scan.
-func OnlyDiscoveryIncomplete(err error) bool {
-	switch err.(type) {
-	case nil:
-		return false
-	case DiscoveryIncompleteError, discoveryIncompleteError:
-		return true
-	}
-	if joined, ok := err.(interface{ Unwrap() []error }); ok {
-		members := joined.Unwrap()
-		for _, member := range members {
-			if !OnlyDiscoveryIncomplete(member) {
-				return false
-			}
-		}
-		return len(members) != 0
-	}
-	return OnlyDiscoveryIncomplete(errors.Unwrap(err))
-}
-
 type discoveryYieldError struct{ cause error }
 
 func (err discoveryYieldError) Error() string { return err.cause.Error() }
