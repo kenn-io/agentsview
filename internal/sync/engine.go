@@ -1734,6 +1734,7 @@ func (e *Engine) syncChangedPathsLocked(
 		Phase:  PhaseDiscovering,
 		Detail: "Preparing changed session paths",
 	})
+	ctx = parser.WithClaudeSubagentIndex(ctx, parser.NewLazyClaudeSubagentIndex())
 	ctx = parser.WithProjectRootMemo(ctx)
 	ctx = parser.WithCodexParentInventoryBatch(ctx)
 	ctx = withSettleUnresolvedCodexForks(ctx)
@@ -1958,7 +1959,6 @@ func (e *Engine) syncPathsWithLockContext(ctx context.Context, paths []string, f
 		return nil
 	}
 	ctx = e.parsePolicyContext(ctx)
-	ctx = parser.WithClaudeSubagentIndex(ctx, parser.NewLazyClaudeSubagentIndex())
 	stats, tombstoned, err := func() (SyncStats, int, error) {
 		if err := e.lockSync(try); err != nil {
 			return SyncStats{}, 0, err
@@ -4685,7 +4685,6 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		return SyncStats{Aborted: true}, metrics, 0, eligibility, nil, err
 	}
 	ctx = e.parsePolicyContext(ctx)
-	ctx = parser.WithClaudeSubagentIndex(ctx, parser.NewLazyClaudeSubagentIndex())
 	if force {
 		preparation, _ := ctx.Value(recoveryCachePreparationKey{}).(*recoveryCachePreparation)
 		if preparation == nil || !preparation.prepared {
@@ -4710,6 +4709,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		stats.Aborted = true
 		return stats, metrics, 0, eligibility, nil, err
 	}
+	ctx = parser.WithClaudeSubagentIndex(ctx, parser.NewLazyClaudeSubagentIndex())
 	ctx = parser.WithProjectRootMemo(ctx)
 	ctx = parser.WithCodexParentInventoryBatch(ctx)
 	ctx = withSettleUnresolvedCodexForks(ctx)

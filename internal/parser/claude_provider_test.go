@@ -1608,6 +1608,43 @@ func TestClaudeSubagentIndexResolvesContinuationSiblings(t *testing.T) {
 			strings.TrimSuffix(p2, ".jsonl") + ".meta.json",
 		}, got)
 	})
+
+	t.Run("lazy index ignores unreadable subtree under current parent but reports other parents", func(t *testing.T) {
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("chmod 0000 permission error requires non-root unix")
+		}
+		root := t.TempDir()
+		p1 := filepath.Join(root, "proj", "parent-1", "subagents", "agent-a1.jsonl")
+		p2 := filepath.Join(root, "proj", "parent-2", "subagents", "agent-a1.jsonl")
+		writeSourceFile(t, p1, claudeProviderFixture("first"))
+		writeSourceFile(t, p2, claudeProviderFixture("second"))
+		unreadable := filepath.Join(root, "proj", "parent-1", "subagents", "aaa-unreadable")
+		require.NoError(t, os.MkdirAll(unreadable, 0o700))
+		require.NoError(t, os.Chmod(unreadable, 0o000))
+		t.Cleanup(func() { _ = os.Chmod(unreadable, 0o700) })
+
+		idx := NewLazyClaudeSubagentIndex()
+		siblingsForP1, err := idx.siblingTranscripts(p1)
+		require.NoError(t, err)
+		assert.Equal(t, []string{p2}, siblingsForP1)
+
+		_, err = idx.siblingTranscripts(p2)
+		require.Error(t, err)
+
+		ctx := WithClaudeSubagentIndex(t.Context(), idx)
+		assert.Equal(t, []string{
+			strings.TrimSuffix(p1, ".jsonl") + ".meta.json",
+			strings.TrimSuffix(p2, ".jsonl") + ".meta.json",
+		}, ClaudeSubagentMetaPaths(ctx, p1))
+
+		// Nil-index fallback delegates to the same per-parent error isolation.
+		fallbackSiblings, err := claudeSubagentSiblingTranscripts(p1)
+		require.NoError(t, err)
+		assert.Equal(t, []string{p2}, fallbackSiblings)
+
+		_, err = claudeSubagentSiblingTranscripts(p2)
+		require.Error(t, err)
+	})
 }
 
 func claudeProviderFixture(firstMessage string) string {

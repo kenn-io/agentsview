@@ -28,6 +28,16 @@ type claudeSubagentIndexKey struct {
 
 type claudeSubagentIndexContextKey struct{}
 
+type claudeSubagentParentErr struct {
+	parentDir string
+	err       error
+}
+
+type claudeSubagentProjectScan struct {
+	readErr    error
+	parentErrs []claudeSubagentParentErr
+}
+
 // ClaudeSubagentIndex caches continuation transcript paths grouped by
 // (projectDir, baseName) for one sync pass so freshness, cutoff, and
 // verified-source checks resolve continuation siblings in O(1) instead of
@@ -36,7 +46,7 @@ type ClaudeSubagentIndex struct {
 	mu         sync.Mutex
 	complete   bool
 	byKey      map[claudeSubagentIndexKey][]string
-	scannedDir map[string]struct{}
+	scannedDir map[string]claudeSubagentProjectScan
 }
 
 // NewClaudeSubagentIndexFromPaths builds an immutable continuation index from
@@ -50,7 +60,7 @@ func NewClaudeSubagentIndexFromPaths(paths []string) *ClaudeSubagentIndex {
 			continue
 		}
 		clean := filepath.Clean(raw)
-		projectDir := filepath.Clean(filepath.Dir(filepath.Dir(subagentsDir)))
+		projectDir := filepath.Dir(filepath.Dir(subagentsDir))
 		key := claudeSubagentIndexKey{
 			projectDir: projectDir,
 			baseName:   filepath.Base(clean),
@@ -74,41 +84,39 @@ func NewClaudeSubagentIndexFromPaths(paths []string) *ClaudeSubagentIndex {
 func NewLazyClaudeSubagentIndex() *ClaudeSubagentIndex {
 	return &ClaudeSubagentIndex{
 		byKey:      make(map[claudeSubagentIndexKey][]string),
-		scannedDir: make(map[string]struct{}),
+		scannedDir: make(map[string]claudeSubagentProjectScan),
 	}
 }
 
 // WithClaudeSubagentIndex attaches a pass-scoped continuation index to ctx.
 func WithClaudeSubagentIndex(ctx context.Context, idx *ClaudeSubagentIndex) context.Context {
-	if idx == nil {
-		return ctx
-	}
 	return context.WithValue(ctx, claudeSubagentIndexContextKey{}, idx)
 }
 
 func claudeSubagentIndexFrom(ctx context.Context) *ClaudeSubagentIndex {
-	if ctx == nil {
-		return nil
-	}
 	idx, _ := ctx.Value(claudeSubagentIndexContextKey{}).(*ClaudeSubagentIndex)
 	return idx
 }
 
-func (idx *ClaudeSubagentIndex) scanProjectLocked(projectDir string) error {
-	if _, ok := idx.scannedDir[projectDir]; ok {
-		return nil
+func (idx *ClaudeSubagentIndex) scanProjectLocked(projectDir string) claudeSubagentProjectScan {
+	if scan, ok := idx.scannedDir[projectDir]; ok {
+		return scan
 	}
 	entries, err := os.ReadDir(projectDir)
 	if err != nil {
-		return err
+		scan := claudeSubagentProjectScan{readErr: err}
+		idx.scannedDir[projectDir] = scan
+		return scan
 	}
+	var scan claudeSubagentProjectScan
 	touched := make(map[claudeSubagentIndexKey]struct{})
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
 		}
-		root := filepath.Join(projectDir, entry.Name(), "subagents")
-		err := filepath.WalkDir(root, func(candidate string, entry os.DirEntry, err error) error {
+		parentDir := filepath.Join(projectDir, entry.Name())
+		root := filepath.Join(parentDir, "subagents")
+		walkErr := filepath.WalkDir(root, func(candidate string, entry os.DirEntry, err error) error {
 			if errors.Is(err, os.ErrNotExist) {
 				return nil
 			}
@@ -122,14 +130,16 @@ func (idx *ClaudeSubagentIndex) scanProjectLocked(projectDir string) error {
 			if !strings.HasPrefix(name, "agent-") || !strings.HasSuffix(name, ".jsonl") {
 				return nil
 			}
-			clean := filepath.Clean(candidate)
 			key := claudeSubagentIndexKey{projectDir: projectDir, baseName: name}
-			idx.byKey[key] = append(idx.byKey[key], clean)
+			idx.byKey[key] = append(idx.byKey[key], candidate)
 			touched[key] = struct{}{}
 			return nil
 		})
-		if err != nil {
-			return err
+		if walkErr != nil {
+			scan.parentErrs = append(scan.parentErrs, claudeSubagentParentErr{
+				parentDir: parentDir,
+				err:       walkErr,
+			})
 		}
 	}
 	for key := range touched {
@@ -139,8 +149,8 @@ func (idx *ClaudeSubagentIndex) scanProjectLocked(projectDir string) error {
 			idx.byKey[key] = slices.Compact(group)
 		}
 	}
-	idx.scannedDir[projectDir] = struct{}{}
-	return nil
+	idx.scannedDir[projectDir] = scan
+	return scan
 }
 
 func (idx *ClaudeSubagentIndex) siblingTranscripts(path string) ([]string, error) {
@@ -148,8 +158,8 @@ func (idx *ClaudeSubagentIndex) siblingTranscripts(path string) ([]string, error
 	if !ok {
 		return nil, nil
 	}
-	parentDir := filepath.Clean(filepath.Dir(subagentsDir))
-	projectDir := filepath.Clean(filepath.Dir(parentDir))
+	parentDir := filepath.Dir(subagentsDir)
+	projectDir := filepath.Dir(parentDir)
 	key := claudeSubagentIndexKey{
 		projectDir: projectDir,
 		baseName:   filepath.Base(path),
@@ -159,22 +169,27 @@ func (idx *ClaudeSubagentIndex) siblingTranscripts(path string) ([]string, error
 		group = idx.byKey[key]
 	} else {
 		idx.mu.Lock()
-		err := idx.scanProjectLocked(projectDir)
-		if err == nil {
+		scan := idx.scanProjectLocked(projectDir)
+		if scan.readErr == nil {
 			group = idx.byKey[key]
 		}
 		idx.mu.Unlock()
-		if err != nil {
-			return nil, err
+		if scan.readErr != nil {
+			return nil, scan.readErr
+		}
+		for _, pe := range scan.parentErrs {
+			if pe.parentDir != parentDir {
+				return nil, pe.err
+			}
 		}
 	}
-	if len(group) <= 1 {
+	if len(group) == 0 {
 		return nil, nil
 	}
 	var siblings []string
 	for _, candidate := range group {
 		candSubagentsDir := claudeEnclosingSubagentsDir(candidate)
-		if filepath.Clean(filepath.Dir(candSubagentsDir)) == parentDir {
+		if filepath.Dir(candSubagentsDir) == parentDir {
 			continue
 		}
 		siblings = append(siblings, candidate)
@@ -183,10 +198,10 @@ func (idx *ClaudeSubagentIndex) siblingTranscripts(path string) ([]string, error
 }
 
 func claudeSubagentSiblingTranscriptsWithIndex(idx *ClaudeSubagentIndex, path string) ([]string, error) {
-	if idx != nil {
-		return idx.siblingTranscripts(path)
+	if idx == nil {
+		idx = NewLazyClaudeSubagentIndex()
 	}
-	return claudeSubagentSiblingTranscripts(path)
+	return idx.siblingTranscripts(path)
 }
 
 func claudeSubagentSiblingTranscriptsContext(ctx context.Context, path string) ([]string, error) {
@@ -373,41 +388,7 @@ func claudeSubagentTranscriptRel(
 // anywhere in each parent's subagents tree — so which file the sync parses cannot
 // change which entries the session ends up with.
 func claudeSubagentSiblingTranscripts(path string) ([]string, error) {
-	subagentsDir, _, ok := claudeSubagentTranscriptRel(path)
-	if !ok {
-		return nil, nil
-	}
-	parentDir := filepath.Dir(subagentsDir)
-	projectDir := filepath.Dir(parentDir)
-	entries, err := os.ReadDir(projectDir)
-	if err != nil {
-		return nil, err
-	}
-	parentName := filepath.Base(parentDir)
-	var siblings []string
-	for _, entry := range entries {
-		if !entry.IsDir() || entry.Name() == parentName {
-			continue
-		}
-		root := filepath.Join(projectDir, entry.Name(), "subagents")
-		err := filepath.WalkDir(root, func(candidate string, entry os.DirEntry, err error) error {
-			if errors.Is(err, os.ErrNotExist) {
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			if entry.Name() == filepath.Base(path) && entry.Type().IsRegular() {
-				siblings = append(siblings, candidate)
-			}
-			return nil
-		})
-		if err != nil {
-			return nil, err
-		}
-	}
-	slices.Sort(siblings)
-	return siblings, nil
+	return NewLazyClaudeSubagentIndex().siblingTranscripts(path)
 }
 
 // claudeSubagentChainMember is one transcript of a sub-agent session, parsed.
