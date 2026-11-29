@@ -297,26 +297,58 @@ func TestStablePathMapResolvesOriginalClientPathAliases(t *testing.T) {
 	sidecarObject := objectRefForBytes(t, []byte("sidecar"))
 
 	for _, tc := range []struct {
-		name          string
-		sourceKey     string
-		embeddedPath  string
-		caseSensitive bool
+		name         string
+		provider     parser.AgentType
+		sourceKey    string
+		embeddedPath string
+		// caseMismatch is a case-only respelling of embeddedPath.
+		caseMismatch string
+		// foldsCase reports whether the case-only respelling resolves: only
+		// Pi-family providers fold Windows aliases; every other provider
+		// keeps exact lookup.
+		foldsCase bool
 	}{
 		{
-			name:          "posix client path",
-			caseSensitive: true,
-			sourceKey:     "/srv/agent/projects/project/session-a.jsonl",
-			embeddedPath:  "/srv/agent/projects/project/session-a/tool-results/r1.txt",
+			name:         "posix client path",
+			provider:     parser.AgentClaude,
+			sourceKey:    "/srv/agent/projects/project/session-a.jsonl",
+			embeddedPath: "/srv/agent/projects/project/session-a/tool-results/r1.txt",
+			caseMismatch: "/srv/Agent/projects/project/session-a/tool-results/r1.txt",
 		},
 		{
 			name:         "windows client path parsed on another host",
+			provider:     parser.AgentClaude,
 			sourceKey:    `C:\ProgramData\agent\projects\project\session-a.jsonl`,
 			embeddedPath: `C:\ProgramData\agent\projects\project\session-a\tool-results\r1.txt`,
+			caseMismatch: `c:\programdata\AGENT\projects\project\session-a\tool-results\r1.txt`,
+		},
+		{
+			name:         "windows client path keeps exact lookup for iCodeMate",
+			provider:     parser.AgentIcodemate,
+			sourceKey:    `C:\ProgramData\agent\projects\project\session-a.jsonl`,
+			embeddedPath: `C:\ProgramData\agent\projects\project\session-a\tool-results\r1.txt`,
+			caseMismatch: `C:\PROGRAMDATA\agent\projects\project\session-a\tool-results\r1.txt`,
+		},
+		{
+			name:         "windows client path folds case for Pi",
+			provider:     parser.AgentPi,
+			sourceKey:    `C:\ProgramData\agent\projects\project\session-a.jsonl`,
+			embeddedPath: `C:\ProgramData\agent\projects\project\session-a\tool-results\r1.txt`,
+			caseMismatch: `c:\programdata\AGENT\projects\project\session-a\tool-results\r1.txt`,
+			foldsCase:    true,
+		},
+		{
+			name:         "windows client path folds case for OMP",
+			provider:     parser.AgentOMP,
+			sourceKey:    `C:\ProgramData\agent\projects\project\session-a.jsonl`,
+			embeddedPath: `C:\ProgramData\agent\projects\project\session-a\tool-results\r1.txt`,
+			caseMismatch: `C:\PROGRAMDATA\agent\projects\project\session-a\tool-results\r1.txt`,
+			foldsCase:    true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			manifest := parserTestManifest(t, parser.AgentClaude, tc.sourceKey, []rawsync.Entry{
+			manifest := parserTestManifest(t, tc.provider, tc.sourceKey, []rawsync.Entry{
 				{
 					Path: "project/session-a.jsonl", Type: "file", Length: transcriptObject.Length,
 					Objects: []rawsync.ObjectRef{transcriptObject},
@@ -341,9 +373,12 @@ func TestStablePathMapResolvesOriginalClientPathAliases(t *testing.T) {
 			resolved, ok = paths.resolve(tc.sourceKey)
 			require.True(t, ok)
 			assert.Equal(t, transcript, resolved)
-			if tc.caseSensitive {
-				_, ok = paths.resolve(strings.Replace(tc.embeddedPath, "/agent/", "/Agent/", 1))
-				assert.False(t, ok, "POSIX client path aliases retain case sensitivity")
+			resolved, ok = paths.resolve(tc.caseMismatch)
+			if tc.foldsCase {
+				require.True(t, ok, "Pi-family Windows aliases resolve case-insensitively")
+				assert.Equal(t, sidecar, resolved)
+			} else {
+				assert.False(t, ok, "non-Pi providers keep exact client path lookup")
 			}
 
 			// Aliases are lookup keys only: they must never become rewrite

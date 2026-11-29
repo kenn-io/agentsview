@@ -511,9 +511,13 @@ func rawCaptureSourceIdentityMatches(
 }
 
 type stablePathMap struct {
-	root           string
-	forward        map[string]string
-	reverse        map[string]string
+	root    string
+	forward map[string]string
+	reverse map[string]string
+	// foldWindows enables the case/separator-folded Windows lookup index. It
+	// is limited to Pi-family providers; every other provider keeps exact
+	// stable-path lookup, and windowsReverse stays nil.
+	foldWindows    bool
 	windowsReverse map[string]string
 	prefix         string
 }
@@ -523,10 +527,11 @@ func newStablePathMap(
 	materialized *Materialization,
 ) *stablePathMap {
 	paths := &stablePathMap{
-		root:    filepath.Clean(materialized.Root()),
-		forward: make(map[string]string, len(manifest.Manifest.Entries)),
-		reverse: make(map[string]string, len(manifest.Manifest.Entries)),
-		prefix:  "raw-manifest:" + manifest.ManifestID + ":",
+		root:        filepath.Clean(materialized.Root()),
+		forward:     make(map[string]string, len(manifest.Manifest.Entries)),
+		reverse:     make(map[string]string, len(manifest.Manifest.Entries)),
+		prefix:      "raw-manifest:" + manifest.ManifestID + ":",
+		foldWindows: isPiFamily(manifest.Manifest.Provider),
 	}
 	sourceEntry := manifestPrimaryEntry(manifest)
 	for _, entry := range manifest.Manifest.Entries {
@@ -686,16 +691,21 @@ func (m *stablePathMap) resolve(stable string) (string, bool) {
 			return local, true
 		}
 	}
-	if key, windowsPath := windowsStablePathKey(stable); windowsPath {
-		local, ok = m.windowsReverse[key]
-		if ok {
-			return local, true
+	if m.windowsReverse != nil {
+		if key, windowsPath := windowsStablePathKey(stable); windowsPath {
+			local, ok = m.windowsReverse[key]
+			if ok {
+				return local, true
+			}
 		}
 	}
 	return local, ok
 }
 
 func (m *stablePathMap) indexWindowsPaths() {
+	if !m.foldWindows {
+		return
+	}
 	m.windowsReverse = make(map[string]string)
 	ambiguousWindowsReverse := make(map[string]struct{})
 	for stable, local := range m.reverse {
