@@ -474,7 +474,7 @@ func (db *DB) substringCandidates(
 			args: []any{query},
 		}
 	}
-	if f.Mode != "regex" && len(strings.Fields(f.Pattern)) == 1 && hasToolSubstringIndex(ctx, db.getReader()) {
+	if f.Mode != "regex" && hasToolSubstringIndex(ctx, db.getReader()) {
 		for _, branch := range []struct {
 			field         toolSubstringField
 			source, alias string
