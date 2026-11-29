@@ -31,6 +31,7 @@ func hermesDiagnosticCases() []hermesDiagnosticCase {
 		{
 			name: "bare sessions root with its own database",
 			root: func(t *testing.T, base string) string {
+				t.Helper()
 				home := filepath.Join(base, "agents", "sessions")
 				writeHermesProfileState(t, home, "home-session")
 				return home
@@ -42,6 +43,7 @@ func hermesDiagnosticCases() []hermesDiagnosticCase {
 		{
 			name: "home over the manifest entry limit",
 			root: func(t *testing.T, base string) string {
+				t.Helper()
 				home := filepath.Join(base, "home")
 				writeHermesProfileState(t, home, "home-session")
 				dir := filepath.Join(home, "sessions")
@@ -58,6 +60,7 @@ func hermesDiagnosticCases() []hermesDiagnosticCase {
 		{
 			name: "sessions link outside the home",
 			root: func(t *testing.T, base string) string {
+				t.Helper()
 				home := filepath.Join(base, "home")
 				writeHermesProfileState(t, home, "home-session")
 				outside := filepath.Join(base, "outside", "sessions")
@@ -75,6 +78,7 @@ func hermesDiagnosticCases() []hermesDiagnosticCase {
 		{
 			name: "sessions link outside the home whose target is missing",
 			root: func(t *testing.T, base string) string {
+				t.Helper()
 				home := filepath.Join(base, "home")
 				writeHermesProfileState(t, home, "home-session")
 				outside := filepath.Join(base, "outside", "sessions")
@@ -92,6 +96,7 @@ func hermesDiagnosticCases() []hermesDiagnosticCase {
 		{
 			name: "linked database",
 			root: func(t *testing.T, base string) string {
+				t.Helper()
 				home := filepath.Join(base, "home")
 				require.NoError(t, os.MkdirAll(filepath.Join(home, "sessions"), 0o700))
 				store := filepath.Join(base, "store")
@@ -106,6 +111,7 @@ func hermesDiagnosticCases() []hermesDiagnosticCase {
 		{
 			name: "sessions is a file",
 			root: func(t *testing.T, base string) string {
+				t.Helper()
 				home := filepath.Join(base, "home")
 				writeHermesProfileState(t, home, "home-session")
 				require.NoError(t, os.WriteFile(filepath.Join(home, "sessions"), []byte("not a directory"), 0o600))

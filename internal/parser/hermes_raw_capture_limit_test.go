@@ -38,7 +38,7 @@ func TestHermesRawCapturePlanStopsAtPerHomeEntryLimit(t *testing.T) {
 	writeHermesRawTranscripts(t, home, hermesRawCaptureMaxEntries-1, 1)
 	_, err = hermesRawPlanForHome(t, home)
 	require.ErrorIs(t, err, ErrInvalidRawCapturePlan)
-	assert.ErrorContains(t, err, "at least 4097 manifest entries; the per-home limit is 4096")
+	require.ErrorContains(t, err, "at least 4097 manifest entries; the per-home limit is 4096")
 
 	require.NoError(t, os.Remove(filepath.Join(home, "state.db")))
 	plan, err = hermesRawPlanForHome(t, home)

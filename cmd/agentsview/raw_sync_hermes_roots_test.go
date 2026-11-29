@@ -383,7 +383,7 @@ func TestRawSyncHermesExplicitStateDBLinkKeepsConfiguredHome(t *testing.T) {
 		discovery, err := parser.DiscoverRawCaptureSources(t.Context(), watch)
 		if linked {
 			assert.False(t, discovery.Complete)
-			assert.ErrorContains(t, err, filepath.Join(selected, "state.db")+" is not a regular file")
+			require.ErrorContains(t, err, filepath.Join(selected, "state.db")+" is not a regular file")
 			assert.Empty(t, discovery.Sources)
 			return
 		}
@@ -534,7 +534,7 @@ func TestRawSyncHermesOutsideLinkFromHomeNamedSessions(t *testing.T) {
 		assert.False(t, strings.HasPrefix(root.Path, other), "watch root %s is outside the home", root.Path)
 	}
 	plans, _, err := hermesRawPlansByKey(t, hermesWatchProvider(t, cfg), store)
-	assert.ErrorContains(t, err, "add "+target+" to hermes_sessions_dirs")
+	require.ErrorContains(t, err, "add "+target+" to hermes_sessions_dirs")
 	assert.Equal(t, map[string][]string{anchor: {anchor}}, plans)
 
 	spec, provider := hermesBackfillSpec(t, cfg, store)
@@ -642,7 +642,7 @@ func TestRawSyncHermesInHomeSessionsLinkWithOwnDatabaseIsRefused(t *testing.T) {
 		return provider
 	}()} {
 		plans, _, err := hermesRawPlansByKey(t, provider, checkpoint)
-		assert.ErrorContains(t, err, "configure "+filepath.Join(store, "state.db"))
+		require.ErrorContains(t, err, "configure "+filepath.Join(store, "state.db"))
 		assert.Empty(t, plans)
 	}
 }
