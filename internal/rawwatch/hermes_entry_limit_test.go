@@ -118,7 +118,14 @@ func TestHermesRawWatchOverLimitProfileKeepsSiblingUploads(t *testing.T) {
 	require.True(t, ok)
 	transport := newBackfillCustody(t)
 	capturer := rawcapture.New(store)
-	worker := NewWorker([]parser.Provider{provider}, capturer, NewAuditor(store, capturer, 16), rawupload.New(store, transport, "device-a"))
+	// One bounded audit pass must traverse both profiles whatever order the
+	// filesystem lists them in: alpha alone streams more entries than one
+	// manifest allows before it is rejected, so the budget covers two homes'
+	// worth of entries and the event's fallback audit reaches beta.
+	auditor := NewAuditor(store, capturer, 2*hermesManifestMaxEntries)
+	// Close stops any paused discovery scan before the store closes.
+	t.Cleanup(auditor.Close)
+	worker := NewWorker([]parser.Provider{provider}, capturer, auditor, rawupload.New(store, transport, "device-a"))
 
 	// An event inside the over-limit profile falls back to an audit that
 	// captures and uploads the sibling instead of failing the batch.
