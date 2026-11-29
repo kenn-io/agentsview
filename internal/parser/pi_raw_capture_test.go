@@ -225,6 +225,7 @@ func TestPiRawCaptureParentBoundary(t *testing.T) {
 		want  []string
 	}{
 		{"absolute parent outside the root", func(t *testing.T, root string) (string, []string) {
+			t.Helper()
 			outside := filepath.Join(t.TempDir(), "parent.jsonl")
 			writePiRawFixture(t, outside, `{"type":"session","id":"outside"}`+"\n")
 			child := filepath.Join(root, "child.jsonl")
@@ -232,6 +233,7 @@ func TestPiRawCaptureParentBoundary(t *testing.T) {
 			return child, []string{root, filepath.Dir(outside)}
 		}, []string{"child.jsonl"}},
 		{"symlink escaping the root", func(t *testing.T, root string) (string, []string) {
+			t.Helper()
 			outside := filepath.Join(t.TempDir(), "parent.jsonl")
 			writePiRawFixture(t, outside, `{"type":"session","id":"outside"}`+"\n")
 			link := filepath.Join(root, "parent.jsonl")
@@ -241,6 +243,7 @@ func TestPiRawCaptureParentBoundary(t *testing.T) {
 			return child, []string{root, filepath.Dir(outside)}
 		}, []string{"child.jsonl"}},
 		{"absolute symlink to a parent inside the root", func(t *testing.T, root string) (string, []string) {
+			t.Helper()
 			target := filepath.Join(root, "data/target.jsonl")
 			writePiRawFixture(t, target, `{"type":"session","id":"parent-header"}`+"\n")
 			require.NoError(t, os.Symlink(target, filepath.Join(root, "parent.jsonl")))
@@ -249,6 +252,7 @@ func TestPiRawCaptureParentBoundary(t *testing.T) {
 			return child, []string{root}
 		}, []string{"child.jsonl", "parent.jsonl"}},
 		{"absolute symlink primary inside the root", func(t *testing.T, root string) (string, []string) {
+			t.Helper()
 			target := filepath.Join(root, "data/target.jsonl")
 			writePiRawFixture(t, target, `{"type":"session","id":"child"}`+"\n")
 			child := filepath.Join(root, "child.jsonl")
