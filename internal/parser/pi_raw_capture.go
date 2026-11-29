@@ -331,18 +331,28 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 			return "", false
 		}
 		info, err := os.Stat(path)
-		if os.IsNotExist(err) {
-			// A missing reference whose lexical spelling is the structural parent
-			// (it reaches a different directory through a symlink and "..") would
-			// let hosted replay bind it to the captured structural entry, so the
-			// structural dependency is omitted as for any other conflicting file.
-			// Only the configured spelling counts: a missing file cannot register
-			// a root alias, so replay cannot bind another spelling to the entry.
-			if guardsStructuralName && path != structuralParentPath {
-				if rel, ok := relUnder(src.Root, filepath.Clean(path)); ok && filepath.ToSlash(rel) == structuralParentLogical {
-					structuralConflict = true
-				}
+		// Hosted replay derives a delegated run from an entry at the structural
+		// parent's name, so only the structural parent's own file may claim it.
+		// Lineage reads an explicit reference first. A reference that spells that
+		// name lexically (through a symlink and "..") but is missing or another
+		// file would let replay invent or misbind the relationship, and capturing
+		// the real parent beside it would let replay rebind the reference to it.
+		// Omit both; hosted falls back to filename identity. Compare the raw
+		// spelling: a read spelled exactly as the structural path is that file,
+		// and a cleaned comparison would collapse "link/.." and miss the collision.
+		// Only the configured spelling counts: a missing file cannot register a
+		// root alias, and an existing one must lie under the configured root.
+		if guardsStructuralName && !structuralConflict && path != structuralParentPath {
+			underRoot := relUnder
+			if err == nil {
+				underRoot = piRootRelative
 			}
+			if rel, ok := underRoot(src.Root, path); ok && filepath.ToSlash(rel) == structuralParentLogical {
+				parentInfo, parentErr := os.Stat(structuralParentPath)
+				structuralConflict = err != nil || parentErr != nil || !os.SameFile(info, parentInfo)
+			}
+		}
+		if os.IsNotExist(err) {
 			return "", false
 		}
 		if err != nil {
@@ -383,28 +393,12 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 			return "", false
 		}
 		logical := filepath.ToSlash(rel)
-		// Hosted replay derives a delegated run from an entry at the structural
-		// parent's name, so only the structural parent's own file may claim it.
-		// Lineage reads an explicit reference first. When that reference names
-		// the structural parent lexically but resolves to another file (through
-		// a symlink and ".."), capturing it would invent or misbind the
-		// relationship, and capturing the real parent beside it would let replay
-		// rebind the reference to it. Omit both; hosted falls back to filename
-		// identity. A read spelled exactly as the structural path is that file
-		// already; a cleaned comparison would collapse "link/.." and miss the
-		// collision.
-		if guardsStructuralName && logical == structuralParentLogical {
-			if structuralConflict {
-				return "", false
-			}
-			if path != structuralParentPath {
-				if parentInfo, err := os.Stat(structuralParentPath); err != nil || !os.SameFile(info, parentInfo) {
-					structuralConflict = true
-					return "", false
-				}
-			}
+		if structuralConflict && logical == structuralParentLogical {
+			return "", false
 		}
 		key := strings.ReplaceAll(source.Key, `\`, "/")
+		// The primary is the longest suffix of its source key under the root, so a
+		// longer matching dependency path means the first entry is not that primary.
 		if len(plan.Entries) > 0 && len(logical) > len(plan.Entries[0].Path) && strings.HasSuffix(key, "/"+logical) {
 			return "", false
 		}
