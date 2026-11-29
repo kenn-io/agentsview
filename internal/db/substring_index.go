@@ -146,16 +146,16 @@ func prepareToolSubstringIndex(ctx context.Context, w *writerHandle) (bool, erro
 }
 
 func prepareToolSubstringIndexTx(ctx context.Context, tx *sql.Tx) (bool, error) {
+	// Lock before reading state so concurrent builders cannot stale the snapshot.
+	if _, err := tx.ExecContext(ctx, "UPDATE stats SET value=value WHERE key=?", toolSubstringStateKey); err != nil {
+		return false, err
+	}
 	var available bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pragma_module_list WHERE name='fts5')`).Scan(&available); err != nil {
 		return false, err
 	}
 	if !available {
 		return false, nil
-	}
-	// Lock before reading state so concurrent builders cannot stale the snapshot.
-	if _, err := tx.ExecContext(ctx, "UPDATE stats SET value=value WHERE key=?", toolSubstringStateKey); err != nil {
-		return false, err
 	}
 	pending, err := scopedUpgradePending(ctx, tx)
 	if err != nil {
