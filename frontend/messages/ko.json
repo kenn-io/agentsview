@@ -479,6 +479,7 @@
   "sidebar_row_open_in_new_tab": "새 탭에서 열기",
   "sidebar_row_delete": "삭제",
   "sidebar_row_change_project": "프로젝트 변경…",
+  "sidebar_row_actions": "세션 작업",
   "shared_all_projects": "모든 프로젝트",
   "shared_project_filter_placeholder": "프로젝트 필터링...",
   "shared_select_project": "프로젝트 선택",
@@ -691,6 +692,12 @@
   "analytics_activity_empty": "활동 데이터 없음",
   "analytics_activity_title": "활동",
   "analytics_heatmap_showing_recent_year": "최근 1년 표시 중",
+  "analytics_hour_of_week_day_label": "요일",
+  "analytics_hour_of_week_all_days": "모든 요일",
+  "analytics_hour_of_week_hour_label": "시간대",
+  "analytics_hour_of_week_all_hours": "모든 시간",
+  "analytics_hour_of_week_no_matching_days": "일치하는 요일 없음",
+  "analytics_hour_of_week_no_matching_hours": "일치하는 시간 없음",
   "analytics_hour_of_week_tooltip": [
     {
       "declarations": [

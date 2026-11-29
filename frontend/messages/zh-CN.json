@@ -479,6 +479,7 @@
   "sidebar_row_open_in_new_tab": "在新标签页打开",
   "sidebar_row_delete": "删除",
   "sidebar_row_change_project": "更改项目…",
+  "sidebar_row_actions": "会话操作",
   "shared_all_projects": "所有项目",
   "shared_project_filter_placeholder": "筛选项目...",
   "shared_select_project": "选择项目",
@@ -691,6 +692,12 @@
   "analytics_activity_empty": "无活动数据",
   "analytics_activity_title": "活动",
   "analytics_heatmap_showing_recent_year": "显示最近一年",
+  "analytics_hour_of_week_day_label": "星期",
+  "analytics_hour_of_week_all_days": "所有星期",
+  "analytics_hour_of_week_hour_label": "小时",
+  "analytics_hour_of_week_all_hours": "所有小时",
+  "analytics_hour_of_week_no_matching_days": "无匹配的星期",
+  "analytics_hour_of_week_no_matching_hours": "无匹配的小时",
   "analytics_hour_of_week_tooltip": [
     {
       "declarations": [

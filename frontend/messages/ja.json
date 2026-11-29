@@ -492,6 +492,7 @@
   "sidebar_row_open_in_new_tab": "新しいタブで開く",
   "sidebar_row_delete": "消去",
   "sidebar_row_change_project": "プロジェクトを変更…",
+  "sidebar_row_actions": "セッション操作",
   "shared_all_projects": "すべてのプロジェクト",
   "shared_project_filter_placeholder": "プロジェクトをフィルタリング...",
   "shared_select_project": "プロジェクトの選択",
@@ -709,6 +710,12 @@
   "analytics_activity_empty": "活動データがありません",
   "analytics_activity_title": "活動",
   "analytics_heatmap_showing_recent_year": "最新の年を表示しています",
+  "analytics_hour_of_week_day_label": "曜日",
+  "analytics_hour_of_week_all_days": "すべての曜日",
+  "analytics_hour_of_week_hour_label": "時間帯",
+  "analytics_hour_of_week_all_hours": "すべての時間帯",
+  "analytics_hour_of_week_no_matching_days": "一致する曜日がありません",
+  "analytics_hour_of_week_no_matching_hours": "一致する時間帯がありません",
   "analytics_hour_of_week_tooltip": [
     {
       "declarations": [

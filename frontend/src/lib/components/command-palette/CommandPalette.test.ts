@@ -811,30 +811,6 @@ describe("CommandPalette", () => {
     unmount(component);
   });
 
-  it("offers an explicit retry for a generic search error", async () => {
-    mockSearchStore.mode = "hybrid";
-    mockSearchStore.error = {
-      detail: "temporarily unavailable",
-      kind: "generic",
-    };
-    const component = mount(CommandPalette, { target: document.body });
-    await enterSearchQuery();
-
-    const error = document.querySelector(".palette-error")!;
-    const retry = Array.from(error.querySelectorAll<HTMLButtonElement>("button")).find(
-      (button) => button.textContent?.trim() === "Retry",
-    );
-    expect(retry).toBeDefined();
-    retry?.click();
-    await tick();
-
-    expect(mockSearchStore.retry).toHaveBeenCalledOnce();
-    expect(mockSearchStore.setMode).not.toHaveBeenCalled();
-    expect(mockRouter.navigateToSession).not.toHaveBeenCalled();
-
-    unmount(component);
-  });
-
   it("shows sort only for full-text query results and activates it through the rendered button", async () => {
     mockSearchStore.results = [makeSearchResult()];
     const fullText = mount(CommandPalette, { target: document.body });
@@ -938,7 +914,34 @@ describe("CommandPalette", () => {
     retry!.click();
     expect(document.activeElement).toBe(document.querySelector(".palette-input"));
     expect(mockSearchStore.retry).toHaveBeenCalledOnce();
+    expect(mockSearchStore.setMode).not.toHaveBeenCalled();
     expect(mockRouter.navigateToSession).not.toHaveBeenCalled();
+
+    unmount(component);
+  });
+
+  it("returns active cell to the result column when switching search mode", async () => {
+    mockSearchStore.results = [makeSearchResult()];
+    const component = mount(CommandPalette, { target: document.body });
+    await enterSearchQuery("match");
+
+    const input = document.querySelector<HTMLInputElement>(".palette-input")!;
+    input.setSelectionRange(5, 5);
+    pressOnInput("ArrowRight");
+    await tick();
+    expect(activeCell()?.classList.contains("item-id")).toBe(true);
+
+    const radios = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('.palette-controls [role="radio"]'),
+    );
+    radios[1]!.click();
+    await tick();
+
+    expect(activeCell()?.classList.contains("palette-item")).toBe(true);
+    pressOnInput("Enter");
+    await tick();
+    expect(mockRouter.navigateToSession).toHaveBeenCalledWith("codex:search123");
+    expect(mockCopyToClipboard).not.toHaveBeenCalled();
 
     unmount(component);
   });

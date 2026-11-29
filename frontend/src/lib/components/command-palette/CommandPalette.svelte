@@ -182,6 +182,7 @@
     inputValue = "";
     project = sessions.filters.project;
     selectedIndex = 0;
+    selectedColumn = 0;
     searchStore.clear();
     searchStore.resetSort();
     searchStore.resetRange();
@@ -387,6 +388,7 @@
         onchange={(value) => {
           searchStore.setMode(value as SearchMode);
           selectedIndex = 0;
+          selectedColumn = 0;
         }}
         ariaLabel={m.command_palette_search_mode_label()}
       />
@@ -398,6 +400,7 @@
             project = value;
             searchStore.search(inputValue, project);
             selectedIndex = 0;
+            selectedColumn = 0;
           }}
         />
         <RangePicker
@@ -405,6 +408,7 @@
           onSelect={(selection) => {
             searchStore.setRange(selection);
             selectedIndex = 0;
+            selectedColumn = 0;
           }}
           align="right"
         />
@@ -412,16 +416,20 @@
       {#if showSearchResults && searchStore.mode === "fulltext"}
         <div class="palette-sort">
           <button
+            type="button"
             class="sort-btn"
             class:active={searchStore.sort === "relevance"}
+            aria-pressed={searchStore.sort === "relevance"}
             onmousedown={(e: MouseEvent) => e.preventDefault()}
-            onclick={() => { searchStore.setSort("relevance"); selectedIndex = 0; }}
+            onclick={() => { searchStore.setSort("relevance"); selectedIndex = 0; selectedColumn = 0; }}
           >{m.command_palette_relevance()}</button>
           <button
+            type="button"
             class="sort-btn"
             class:active={searchStore.sort === "recency"}
+            aria-pressed={searchStore.sort === "recency"}
             onmousedown={(e: MouseEvent) => e.preventDefault()}
-            onclick={() => { searchStore.setSort("recency"); selectedIndex = 0; }}
+            onclick={() => { searchStore.setSort("recency"); selectedIndex = 0; selectedColumn = 0; }}
           >{m.command_palette_recency()}</button>
         </div>
       {/if}
@@ -480,6 +488,7 @@
                 onclick={() => {
                   inputRef?.focus();
                   selectedIndex = 0;
+                  selectedColumn = 0;
                   searchStore.retry();
                 }}
               />
@@ -924,6 +933,7 @@
   }
 
   .sort-btn {
+    min-height: 24px;
     padding: 3px 10px;
     font-size: 12px;
     border: none;

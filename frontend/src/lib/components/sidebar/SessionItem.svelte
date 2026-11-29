@@ -189,6 +189,7 @@
   }
 
   // Context menu state
+  let sessionLinkRef: HTMLAnchorElement | undefined = $state(undefined);
   let contextMenu: { x: number; y: number } | null = $state(null);
   let projectEditor: { x: number; y: number } | null = $state(null);
   let targetProject = $state("");
@@ -241,11 +242,47 @@
 
   function handleContextMenu(e: MouseEvent) {
     e.preventDefault();
-    contextMenu = { x: e.clientX, y: e.clientY };
+    const hasPointer =
+      Number.isFinite(e.clientX) &&
+      Number.isFinite(e.clientY) &&
+      (e.clientX !== 0 || e.clientY !== 0);
+    if (!hasPointer && e.currentTarget instanceof HTMLElement) {
+      const rect = e.currentTarget.getBoundingClientRect();
+      contextMenu = { x: rect.left + 12, y: rect.bottom };
+    } else {
+      contextMenu = { x: e.clientX || 0, y: e.clientY || 0 };
+    }
   }
 
-  function closeContextMenu() {
+  function closeContextMenu(restoreFocus = false) {
     contextMenu = null;
+    if (restoreFocus) sessionLinkRef?.focus();
+  }
+
+  /** Moves keyboard focus into the opened menu so Shift+F10 and screen-reader
+   * users can navigate its actions immediately. */
+  function focusContextMenu(node: HTMLElement) {
+    node.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
+  }
+
+  function handleMenuKeydown(e: KeyboardEvent) {
+    const menu = e.currentTarget as HTMLElement;
+    const items = Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));
+    if (items.length === 0) return;
+    const current = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      items[(current + 1 + items.length) % items.length]?.focus();
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      items[(current - 1 + items.length) % items.length]?.focus();
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      items[0]?.focus();
+    } else if (e.key === "End") {
+      e.preventDefault();
+      items[items.length - 1]?.focus();
+    }
   }
 
   function startProjectEditor(e: MouseEvent) {
@@ -397,8 +434,10 @@
     if (!contextMenu && !projectEditor) return;
     function handler(e: KeyboardEvent) {
       if (e.key === "Escape") {
+        const restore = !!contextMenu;
         contextMenu = null;
         projectEditor = null;
+        if (restore) sessionLinkRef?.focus();
       }
     }
     document.addEventListener("keydown", handler);
@@ -486,6 +525,7 @@
            over the whole row, so a click anywhere opens the session. The
            toggle, checkbox, and star sit above it. -->
       <a
+        bind:this={sessionLinkRef}
         class="session-info-link"
         href={sessionHref}
         aria-current={isActive ? "page" : undefined}
@@ -590,49 +630,60 @@
 {#if contextMenu}
   <div
     class="context-menu"
+    role="menu"
+    aria-label={m.sidebar_row_actions()}
+    tabindex="-1"
+    onkeydown={handleMenuKeydown}
     use:mountOverlay
     use:keepInViewport={contextMenu}
+    use:focusContextMenu
   >
     <!-- Full-size equivalents of the small star and expand buttons in the
          row's gutter, which cannot both reach 24px in a 42px row. -->
     <button
+      type="button"
+      role="menuitem"
       class="context-menu-item"
       onclick={() => {
         starred.toggle(session.id);
-        closeContextMenu();
+        closeContextMenu(true);
       }}
     >
       {isStarred ? m.sidebar_row_unstar_session() : m.sidebar_row_star_session()}
     </button>
     {#if hasChildren}
       <button
+        type="button"
+        role="menuitem"
         class="context-menu-item"
         onclick={() => {
           onToggleExpand?.();
-          closeContextMenu();
+          closeContextMenu(true);
         }}
       >
         {expanded ? m.sidebar_row_collapse() : m.sidebar_row_expand()}
       </button>
     {/if}
-    <button class="context-menu-item" onclick={startRename}>
+    <button type="button" role="menuitem" class="context-menu-item" onclick={startRename}>
       {m.sidebar_row_rename()}
     </button>
     {#if !sync.readOnly}
-      <button class="context-menu-item" onclick={startProjectEditor}>
+      <button type="button" role="menuitem" class="context-menu-item" onclick={startProjectEditor}>
         {m.sidebar_row_change_project()}
       </button>
     {/if}
     <button
+      type="button"
+      role="menuitem"
       class="context-menu-item"
       onclick={() => {
         window.open(sessionHref, "_blank", "noopener");
-        closeContextMenu();
+        closeContextMenu(true);
       }}
     >
       {m.sidebar_row_open_in_new_tab()}
     </button>
-    <button class="context-menu-item danger" onclick={handleDelete}>
+    <button type="button" role="menuitem" class="context-menu-item danger" onclick={handleDelete}>
       {m.sidebar_row_delete()}
     </button>
   </div>
@@ -1199,6 +1250,12 @@
 
   :global(.context-menu .context-menu-item:hover) {
     background: var(--bg-surface-hover);
+  }
+
+  :global(.context-menu .context-menu-item:focus-visible) {
+    background: var(--bg-surface-hover);
+    outline: var(--focus-ring);
+    outline-offset: -2px;
   }
 
   :global(.context-menu .context-menu-item.danger) {

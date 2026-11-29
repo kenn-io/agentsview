@@ -496,6 +496,7 @@
   "sidebar_row_open_in_new_tab": "Open in new tab",
   "sidebar_row_delete": "Delete",
   "sidebar_row_change_project": "Change project…",
+  "sidebar_row_actions": "Session actions",
   "shared_all_projects": "All Projects",
   "shared_project_filter_placeholder": "Filter projects...",
   "shared_select_project": "Select project",
@@ -713,6 +714,12 @@
   "analytics_activity_empty": "No activity data",
   "analytics_activity_title": "Activity",
   "analytics_heatmap_showing_recent_year": "Showing most recent year",
+  "analytics_hour_of_week_day_label": "Day of week",
+  "analytics_hour_of_week_all_days": "All days",
+  "analytics_hour_of_week_hour_label": "Hour of day",
+  "analytics_hour_of_week_all_hours": "All hours",
+  "analytics_hour_of_week_no_matching_days": "No matching days",
+  "analytics_hour_of_week_no_matching_hours": "No matching hours",
   "analytics_hour_of_week_tooltip": [
     {
       "declarations": [

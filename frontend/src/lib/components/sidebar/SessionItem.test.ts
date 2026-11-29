@@ -238,6 +238,38 @@ describe("SessionItem identity", () => {
     vi.restoreAllMocks();
   });
 
+  it("lets keyboard users open, navigate, and dismiss the context menu", () => {
+    mountSession({ id: "menu-kb" }, { continuationCount: 2, onToggleExpand: vi.fn() });
+    const link = document.querySelector<HTMLAnchorElement>(".session-info-link")!;
+    link.focus();
+
+    // Keyboard-triggered contextmenu fires with (0, 0) coordinates.
+    link.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 0, clientY: 0 }),
+    );
+    flushSync();
+
+    const menu = document.querySelector<HTMLElement>('.context-menu[role="menu"]')!;
+    expect(menu).not.toBeNull();
+    const items = Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));
+    expect(items.length).toBeGreaterThanOrEqual(4);
+    expect(document.activeElement).toBe(items[0]);
+
+    menu.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    expect(document.activeElement).toBe(items[1]);
+
+    menu.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+    expect(document.activeElement).toBe(items[items.length - 1]);
+
+    menu.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    expect(document.activeElement).toBe(items[0]);
+
+    menu.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    flushSync();
+    expect(document.querySelector(".context-menu")).toBeNull();
+    expect(document.activeElement).toBe(link);
+  });
+
   it("lets keyboard users expand a continuation chain and reports its state", () => {
     const onToggleExpand = vi.fn();
     mountSession({}, { continuationCount: 3, onToggleExpand, expanded: false });

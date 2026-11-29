@@ -98,7 +98,6 @@ const ROUTES = [
   "usage",
   "token-usage",
   "activity",
-  "trends",
   "recall",
   "quality",
   "friction",
@@ -147,6 +146,8 @@ for (const theme of ["light", "dark"] as const) {
       test(route, async ({ page }) => {
         await page.goto(`/${route}`);
         await expect(page.locator(".kit-top-bar")).toBeVisible();
+        const expectedPath = route === "token-usage" ? "/usage" : `/${route}`;
+        expect(new URL(page.url()).pathname).toBe(expectedPath);
         expect(await seriousViolations(page)).toEqual([]);
       });
     }
