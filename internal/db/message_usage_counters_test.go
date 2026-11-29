@@ -100,17 +100,16 @@ func TestDaemonOpenDefersUsageCounterFill(t *testing.T) {
 	d := testDBAtPath(t, path, "source")
 	insertSession(t, d, "s", "proj")
 	first := asstMsg("s", 0, "first")
-	first.TokenUsage = jsontext.Value(`{"output_tokens":7,"server_tool_use":{"web_search_requests":2}}`)
+	first.TokenUsage = jsontext.Value(`{"output_tokens":12,"server_tool_use":{"web_search_requests":2}}`)
+	first.Timestamp = "2026-06-16T10:00:00Z"
 	first.Model = "claude-sonnet-4-20250514"
 	first.ClaudeMessageID, first.ClaudeRequestID = "message", "request"
 	second := asstMsg("s", 1, "second")
-	second.TokenUsage = jsontext.Value(`{"output_tokens":12}`)
+	second.TokenUsage = jsontext.Value(`{"output_tokens":7}`)
+	second.Timestamp = "2026-06-16T10:01:00Z"
 	second.Model = first.Model
 	second.ClaudeMessageID, second.ClaudeRequestID = first.ClaudeMessageID, first.ClaudeRequestID
 	insertMessages(t, d, first, second)
-	wantRanked := querySnapshotRankedRows(t, d, UsageFilter{})
-	require.Len(t, wantRanked, 1)
-	assert.Equal(t, string(second.TokenUsage), wantRanked[0][2])
 	want, err := d.getDailyUsageUncached(t.Context(), UsageFilter{})
 	require.NoError(t, err)
 	_, err = d.getWriter().Exec(t.Context(), `DROP INDEX idx_messages_usage_session_covering;
@@ -143,6 +142,7 @@ func TestDaemonOpenDefersUsageCounterFill(t *testing.T) {
 	assert.Equal(t, []storedUsageCounters{{0, 0}, {0, 0}}, readStoredUsageCounters(t, d, "s"))
 	got, err := d.getDailyUsageUncached(t.Context(), UsageFilter{})
 	require.NoError(t, err)
+	assert.Equal(t, 12, got.Totals.OutputTokens)
 	assert.Equal(t, want, got)
 	reader, err := OpenReadOnly(t.Context(), path)
 	require.NoError(t, err)
@@ -162,8 +162,10 @@ func TestDaemonOpenDefersUsageCounterFill(t *testing.T) {
 	assert.False(t, pending)
 	require.NoError(t, d.Reader().QueryRow(t.Context(), `PRAGMA user_version`).Scan(&version))
 	assert.Equal(t, 168, version)
-	assert.Equal(t, wantRanked, querySnapshotRankedRows(t, d, UsageFilter{}))
-	assert.Equal(t, []storedUsageCounters{{7, 2}, {12, 0}}, readStoredUsageCounters(t, d, "s"))
+	ranked := querySnapshotRankedRows(t, d, UsageFilter{})
+	require.Len(t, ranked, 1)
+	assert.Equal(t, string(first.TokenUsage), ranked[0][2])
+	assert.Equal(t, []storedUsageCounters{{12, 2}, {7, 0}}, readStoredUsageCounters(t, d, "s"))
 	got, err = d.getDailyUsageUncached(t.Context(), UsageFilter{})
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
