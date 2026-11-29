@@ -1249,7 +1249,9 @@ func TestToolSubstringScopedUpgrade(t *testing.T) {
 	}
 	d := openArchive()
 	seedSearchSession(t, d, "s", "proj", [][2]string{{"assistant", "running"}})
-	_, err := d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
+	_, err := d.getWriter().ExecContext(ctx, "UPDATE sessions SET agent='codex', data_version=169 WHERE id='s'")
+	require.NoError(t, err)
+	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
  VALUES('s',0,'','stdout','success','oldneedle',9,0)`)
 	require.NoError(t, err)
 	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
@@ -1258,7 +1260,7 @@ func TestToolSubstringScopedUpgrade(t *testing.T) {
 		}
 		return advanceDataVersion(ctx, tx, 170)
 	}))
-	require.False(t, hasToolSubstringIndex(ctx, d.getReader()))
+	requireToolSubstringAbsent(t, d)
 	_, err = d.getWriter().ExecContext(ctx, "DELETE FROM tool_result_events")
 	require.NoError(t, err)
 	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
@@ -1268,13 +1270,82 @@ func TestToolSubstringScopedUpgrade(t *testing.T) {
 	scan := substringHits(t, d, filter)
 	require.Len(t, scan, 1)
 	require.NoError(t, d.RebuildFTS(ctx))
-	require.False(t, hasToolSubstringIndex(ctx, d.getReader()))
+	requireToolSubstringAbsent(t, d)
 	require.NoError(t, d.Close())
 	d = openArchive()
-	require.False(t, hasToolSubstringIndex(ctx, d.getReader()))
+	requireToolSubstringAbsent(t, d)
 	assert.Equal(t, scan, substringHits(t, d, filter))
 	require.NoError(t, d.CompleteScopedUpgrade(ctx))
 	require.True(t, hasToolSubstringIndex(ctx, d.getReader()))
 	assert.Equal(t, scan, substringHits(t, d, filter))
 	assert.Empty(t, substringHits(t, d, ContentSearchFilter{Pattern: "oldneedle", Sources: []string{"tool_result"}, Limit: 10}))
+}
+
+func requireToolSubstringAbsent(t *testing.T, d *DB) {
+	t.Helper()
+	var count int
+	err := d.getReader().QueryRow(t.Context(), `SELECT count(*) FROM sqlite_master WHERE (type='table' AND name IN ('tool_input_trigram_fts','tool_result_trigram_fts','tool_event_trigram_fts')) OR (type='trigger' AND name IN ('tool_input_trigram_fts_ai','tool_input_trigram_fts_ad','tool_input_trigram_fts_au','tool_result_trigram_fts_ai','tool_result_trigram_fts_ad','tool_result_trigram_fts_au','tool_event_trigram_fts_ai','tool_event_trigram_fts_ad','tool_event_trigram_fts_au'))`).Scan(&count)
+	require.NoError(t, err)
+	assert.Zero(t, count)
+}
+
+func TestToolSubstringPendingUpgradeRestart(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "archive.db")
+	d := testDBAtPath(t, path, "source")
+	seedSearchSession(t, d, "s", "proj", [][2]string{{"assistant", "running"}})
+	require.NoError(t, d.SetSessionDataVersion(ctx, "s", 193))
+	_, err := d.getWriter().ExecContext(ctx, "INSERT INTO stats(key,value) VALUES(?,?)", scopedUpgradePendingKey, dataVersion)
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+	d, err = Open(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = d.Close() })
+	requireToolSubstringAbsent(t, d)
+	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index) VALUES('s',0,'','stdout','success','newneedle',9,0)`)
+	require.NoError(t, err)
+	assert.Len(t, substringHits(t, d, ContentSearchFilter{Pattern: "newneedle", Sources: []string{"tool_result"}, Limit: 10}), 1)
+}
+
+func TestToolSubstringUpgradePreparationRetry(t *testing.T) {
+	ctx := t.Context()
+	d := testDB(t)
+	seedSearchSession(t, d, "s", "proj", [][2]string{{"assistant", "running"}})
+	require.NoError(t, d.SetSessionDataVersion(ctx, "s", 193))
+	_, err := d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index) VALUES('s',0,'','stdout','success','needle',6,0)`)
+	require.NoError(t, err)
+	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+		if err := writeUserVersion(ctx, tx, 193); err != nil {
+			return err
+		}
+		return advanceDataVersion(ctx, tx, 194)
+	}))
+	_, err = d.getWriter().ExecContext(ctx, `CREATE TRIGGER fail_tool_state BEFORE INSERT ON stats WHEN new.key='tool_substring_index_ready' BEGIN SELECT RAISE(FAIL,'injected'); END`)
+	require.NoError(t, err)
+	require.ErrorContains(t, d.CompleteScopedUpgrade(ctx), "injected")
+	pending, err := d.ScopedUpgradePending(ctx)
+	require.NoError(t, err)
+	assert.True(t, pending)
+	_, err = d.getWriter().ExecContext(ctx, "DROP TRIGGER fail_tool_state")
+	require.NoError(t, err)
+	require.NoError(t, d.CompleteScopedUpgrade(ctx))
+	assert.True(t, hasToolSubstringIndex(ctx, d.getReader()))
+	assert.Len(t, substringHits(t, d, ContentSearchFilter{Pattern: "needle", Sources: []string{"tool_result"}, Limit: 10}), 1)
+}
+
+func TestToolSubstringUpgradeUnaffectedSessions(t *testing.T) {
+	ctx := t.Context()
+	d := testDB(t)
+	insertSession(t, d, "s", "proj", func(s *Session) { s.Agent = "codex" })
+	require.NoError(t, d.SetSessionDataVersion(ctx, "s", 193))
+	require.True(t, hasToolSubstringIndex(ctx, d.getReader()))
+	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+		if err := writeUserVersion(ctx, tx, 193); err != nil {
+			return err
+		}
+		return advanceDataVersion(ctx, tx, 194)
+	}))
+	assert.True(t, hasToolSubstringIndex(ctx, d.getReader()))
+	require.NoError(t, d.CompleteScopedUpgrade(ctx))
+	assert.True(t, hasToolSubstringIndex(ctx, d.getReader()))
 }
