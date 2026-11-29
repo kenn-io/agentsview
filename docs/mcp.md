@@ -134,9 +134,12 @@ truth.
 
 Use `lookup_friction_error` with the error `text` and an optional exact `tool`
 name. It returns matching patterns and recent repair windows with the session ID
-and failing and passing ordinals. Read that range with `get_messages` to
-see what changed. This tool requires API version 35 or later when connected to a
-remote AgentsView daemon.
+and failing and passing ordinals. The two lists have independent limits; a
+repair can come from a group outside the returned patterns. Read the range with
+`get_messages`; check the last ordinal and page forward if needed. Lookup
+searches SQLite and ordinary PostgreSQL mirrors, not hosted raw archives. Its
+literal fallback is case-sensitive and searches only the stored error excerpt.
+Remote lookup requires daemon API version 35 or later.
 
 With `list_sessions`, you can filter by `labels` (every listed label must
 match) and `pr` (`owner/repo`, `owner/repo#123`, or

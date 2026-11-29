@@ -23,6 +23,10 @@ var errorCodes = []struct {
 	{"jest", regexp.MustCompile(`(?m)^\s*FAIL[\t ]+(\S+).*\n\s*●[\t ]+(.+)$`)},
 }
 
+// Preserve the spans whose punctuation otherwise looks like a path, source
+// position or memory address.
+var stableErrorSpan = regexp.MustCompile(`(?i)https?://[^\s<>"']+|\b(?:error(?: code)?|code|status|HRESULT)[:=]?\s*0x[0-9a-f]+\b`)
+
 var errorNoise = []struct {
 	match *regexp.Regexp
 	repl  string
@@ -51,12 +55,21 @@ func ErrorKey(toolName, text string) string {
 // ErrorKeyPrefix is the text portion shared by different tools. The separator
 // and tool digest follow it in a stored key.
 func ErrorKeyPrefix(text string) string {
-	text = strings.TrimSpace(errorColor.ReplaceAllString(text, ""))
+	text = CleanErrorText(text)
 	if text == "" {
 		return ""
 	}
 	for _, code := range errorCodes {
 		if m := code.match.FindStringSubmatch(text); m != nil {
+			if code.family == "go-test" {
+				// Prefer a leaf; at equal depth use the first reported.
+				depth := strings.Count(m[1], "/")
+				for _, sub := range code.match.FindAllStringSubmatch(text, -1) {
+					if d := strings.Count(sub[1], "/"); d > depth {
+						m, depth = sub, d
+					}
+				}
+			}
 			if len(m) == 3 {
 				// Keep relative suite paths. When a runner prints an absolute
 				// path, only its filename survives a different checkout root.
@@ -70,10 +83,27 @@ func ErrorKeyPrefix(text string) string {
 			return hashErrorText(code.family + ":" + id)
 		}
 	}
+	var normalized strings.Builder
+	last := 0
+	for _, span := range stableErrorSpan.FindAllStringIndex(text, -1) {
+		normalized.WriteString(maskNoise(text[last:span[0]]))
+		normalized.WriteString(text[span[0]:span[1]])
+		last = span[1]
+	}
+	normalized.WriteString(maskNoise(text[last:]))
+	return hashErrorText("text:" + strings.Join(strings.Fields(normalized.String()), " "))
+}
+
+// CleanErrorText removes terminal coloring and surrounding whitespace.
+func CleanErrorText(text string) string {
+	return strings.TrimSpace(errorColor.ReplaceAllString(text, ""))
+}
+
+func maskNoise(text string) string {
 	for _, rule := range errorNoise {
 		text = rule.match.ReplaceAllString(text, rule.repl)
 	}
-	return hashErrorText("text:" + strings.Join(strings.Fields(text), " "))
+	return text
 }
 
 func hashErrorText(text string) string {

@@ -18,6 +18,10 @@ func TestErrorKey(t *testing.T) {
 		{"noise", "2026-11-28T12:34:56.123Z failed at /tmp/one/main.go:123:45\n address 0xFF line 123 after 12.3ms", `2025-02-03 01:02:03,123 failed at C:\Temp\two\main.go:345:1 address 0xBEEF line 5 after 1m20s`, "2025-02-03 01:02:03,123 failed at /tmp/new.go:3:2 address 0xAA line 6 after 4.5s: permission denied"},
 		{"quoted absolute paths", `could not read "C:\Program Files\test\main.c"`, `could not read "/tmp/spaced folder/main.c"`, `could not write "/tmp/spaced folder/main.c"`},
 		{"color", "\x1b[31merror[E0277]\x1b[0m: bad type", "E0277", "E0599"},
+		{"go subtest", "--- FAIL: TestFoo (0.2s)\n    --- FAIL: TestFoo/Add (0.1s)\n    --- FAIL: TestFoo/Sub (0.1s)", "--- FAIL: TestFoo/Add", "--- FAIL: TestFoo/Sub"},
+		{"URL port", "dial https://svc:443/api", "dial https://svc:443/api", "dial https://svc:8443/api"},
+		{"URL query", "GET https://svc?q=/first", "GET https://svc?q=/first", "GET https://svc?q=/second"},
+		{"system error code", "error 0x80070005", "error 0x80070005", "error 0x80004005"},
 		{"keep URLs", "could not reach https://first.example/api", "could not reach https://first.example/api", "could not reach https://second.example/api"},
 		{"keep relative paths", "could not read src/main.go", "could not read src/main.go", "could not read lib/main.go"},
 	} {

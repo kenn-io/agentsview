@@ -70,37 +70,6 @@ func compactRow(ord int, summary string) db.Message {
 	return m
 }
 
-// rawFromDB is the row mapping PR 3's friction_compute performs.
-func rawFromDB(t *testing.T, msgs []db.Message) ([]friction.RawMessage, []friction.RawToolCall) {
-	t.Helper()
-	var rm []friction.RawMessage
-	var rc []friction.RawToolCall
-	for _, m := range msgs {
-		at, err := time.Parse(time.RFC3339Nano, m.Timestamp)
-		require.NoError(t, err)
-		rm = append(rm, friction.RawMessage{
-			Ordinal: m.Ordinal, Role: m.Role, Content: m.Content,
-			ThinkingText: m.ThinkingText, IsSystem: m.IsSystem,
-			IsCompactBoundary: m.IsCompactBoundary, SourceSubtype: m.SourceSubtype,
-			Timestamp: at, ContextTokens: m.ContextTokens, HasContextTokens: m.HasContextTokens,
-		})
-		for i, tc := range m.ToolCalls {
-			c := friction.RawToolCall{
-				MessageOrdinal: m.Ordinal, CallIndex: i,
-				ToolName: tc.ToolName, Category: tc.Category,
-				InputJSON: tc.InputJSON, ResultContent: tc.ResultContent,
-				Timestamp: at, FilePath: tc.FilePath,
-			}
-			if n := len(tc.ResultEvents); n > 0 {
-				c.LastEventContent = tc.ResultEvents[n-1].Content
-				c.EventStatus = tc.ResultEvents[n-1].Status
-			}
-			rc = append(rc, c)
-		}
-	}
-	return rm, rc
-}
-
 func reviewArchived(t *testing.T, rows ...db.Message) []friction.Signal {
 	t.Helper()
 	d := dbtest.OpenTestDB(t)
@@ -108,7 +77,7 @@ func reviewArchived(t *testing.T, rows ...db.Message) []friction.Signal {
 	dbtest.SeedMessages(t, d, rows...)
 	stored, err := d.GetAllMessages(t.Context(), sid)
 	require.NoError(t, err)
-	msgs, calls := rawFromDB(t, stored)
+	msgs, calls := ingest.FrictionRawInput(stored)
 	in := friction.BuildSessionInput(sid, friction.Dims{Agent: "claude"}, false,
 		msgs, calls, friction.BuildOptions{})
 	return friction.Review(in)
@@ -311,7 +280,7 @@ func TestArchivedOpenHandsActionSummary(t *testing.T) {
 			dbtest.SeedMessages(t, d, row)
 			stored, err := d.GetAllMessages(t.Context(), sid)
 			require.NoError(t, err)
-			msgs, calls := rawFromDB(t, stored)
+			msgs, calls := ingest.FrictionRawInput(stored)
 			in := friction.BuildSessionInput(sid, friction.Dims{Agent: "openhands"}, false, msgs, calls, friction.BuildOptions{})
 			require.NotEmpty(t, in.Messages)
 			assert.Equal(t, tt.thought, in.Messages[0].Text)
@@ -338,7 +307,7 @@ func TestArchivedPatchEditChurn(t *testing.T) {
 	}
 	stored, err := d.GetAllMessages(t.Context(), sid)
 	require.NoError(t, err)
-	msgs, calls := rawFromDB(t, stored)
+	msgs, calls := ingest.FrictionRawInput(stored)
 	in := friction.BuildSessionInput(sid, friction.Dims{Agent: "codex"}, false, msgs, calls, friction.BuildOptions{})
 	got := friction.Review(in)
 	require.Len(t, got, 1)

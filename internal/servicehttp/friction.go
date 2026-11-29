@@ -19,6 +19,10 @@ import (
 	"go.kenn.io/agentsview/internal/service"
 )
 
+func (b *httpBackend) SupportsFrictionLookup() bool {
+	return b.friction && (b.apiVersion == 0 || b.apiVersion >= service.FrictionLookupAPIVersion)
+}
+
 func (b *httpBackend) SupportsFriction() bool { return b.friction }
 
 // browserPath returns path on the daemon's browser address, or "" when that
@@ -216,8 +220,8 @@ func (b *httpBackend) LookupFrictionErrors(ctx context.Context, q db.FrictionLoo
 	if err := q.Validate(); err != nil {
 		return nil, err
 	}
-	if b.apiVersion > 0 && b.apiVersion < service.FrictionLookupAPIVersion {
-		return nil, errors.New("friction lookup requires a newer daemon")
+	if err := b.requireAPIVersion(ctx, service.FrictionLookupAPIVersion, "friction error lookup"); err != nil {
+		return nil, err
 	}
 	api, err := b.apiClient(b.client)
 	if err != nil {

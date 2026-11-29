@@ -148,6 +148,8 @@ func FrictionRawInput(
 			if n := len(tc.ResultEvents); n > 0 {
 				last := tc.ResultEvents[n-1]
 				c.LastEventContent = last.Content
+				c.EventSource = last.Source
+				c.EventContentLength = last.ContentLength
 				c.EventStatus = last.Status
 			}
 			calls = append(calls, c)

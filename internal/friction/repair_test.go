@@ -11,11 +11,13 @@ func TestErrorRepair(t *testing.T) {
 	call := func(ord, index int, tool, input, status string) RawToolCall {
 		return RawToolCall{
 			MessageOrdinal: ord, CallIndex: index, ToolName: tool,
-			InputJSON: input, EventStatus: status, ResultContent: "build failed",
+			InputJSON: input, EventSource: "tool_result", EventStatus: status, ResultContent: "build output",
 		}
 	}
 	const args = `{"command":"build"}`
 	fail := call(1, 0, "exec", args, "errored")
+	nonzero := call(2, 0, "exec", args, "")
+	nonzero.ResultContent = "exit status 1"
 	pass := call(3, 0, "exec", args, "completed")
 	for _, tc := range []struct {
 		name  string
@@ -23,6 +25,7 @@ func TestErrorRepair(t *testing.T) {
 		want  []*int
 	}{
 		{"first later pass", []RawToolCall{fail, call(2, 0, "exec", args, "error"), pass, call(4, 0, "exec", args, "error"), call(6, 0, "exec", args, "queued")}, []*int{new(3), new(3), nil}},
+		{"nonzero retry leaves failure pending", []RawToolCall{fail, nonzero, pass}, []*int{new(3)}},
 		{"same message", []RawToolCall{fail, call(1, 1, "exec", args, "success"), call(1, 2, "exec", args, "error")}, []*int{new(1), nil}},
 		{"same call coordinate", []RawToolCall{fail, call(1, 0, "exec", args, "success")}, []*int{nil}},
 		{"different tool or inputs", []RawToolCall{fail, call(2, 0, "Bash", args, "completed"), call(3, 0, "exec", "{}", "completed")}, []*int{nil}},

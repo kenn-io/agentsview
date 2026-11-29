@@ -2,6 +2,10 @@ package mcp
 
 import (
 	"encoding/json/v2"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -10,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/service"
+	"go.kenn.io/agentsview/internal/servicehttp"
 )
 
 func TestLookupFrictionErrorTool(t *testing.T) {
@@ -61,6 +66,36 @@ func TestLookupFrictionErrorTool(t *testing.T) {
 				assert.Equal(t, "claude:repair", out.Repairs[0].SessionID)
 				assert.Equal(t, out.Patterns[0].ErrorKey, out.Repairs[0].ErrorKey)
 				assert.Equal(t, 3, out.Repairs[0].RepairOrdinal)
+			}
+		})
+	}
+}
+
+func TestRemoteFrictionLookupCatalog(t *testing.T) {
+	for _, version := range []int{34, 35} {
+		t.Run(strconv.Itoa(version), func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, "/api/v1/friction/lookup", r.URL.Path)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = fmt.Fprint(w, `{"patterns":[],"repairs":[]}`)
+			}))
+			t.Cleanup(ts.Close)
+			svc := servicehttp.NewHTTPBackendForServer(ts.URL, "", servicehttp.HTTPServerCapabilities{APIVersion: version, FrictionReadable: true})
+			st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: svc}))
+			t.Cleanup(func() { require.NoError(t, ct.Close()); require.NoError(t, st.Wait()) })
+			list, err := ct.ListTools(t.Context(), nil)
+			require.NoError(t, err)
+			names := map[string]bool{}
+			for _, tool := range list.Tools {
+				names[tool.Name] = true
+			}
+			assert.True(t, names[ToolGetFrictionDigest])
+			assert.True(t, names[ToolListFrictionPatterns])
+			assert.Equal(t, version >= 35, names[ToolLookupFrictionError])
+			if version >= 35 {
+				result, err := ct.CallTool(t.Context(), callParams(ToolLookupFrictionError, map[string]any{"text": "TS2322"}))
+				require.NoError(t, err)
+				assert.False(t, result.IsError)
 			}
 		})
 	}

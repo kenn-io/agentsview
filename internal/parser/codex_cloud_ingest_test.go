@@ -48,6 +48,16 @@ func prepareCodexCloud(t *testing.T, items ...string) ingest.PreparedSession {
 	return prepared
 }
 
+func TestCodexCloudOutputOnlyDoesNotIdentifyRetry(t *testing.T) {
+	prepared := prepareCodexCloud(t,
+		`{"type":"functionCallOutput","id":"f","name":"check","output":"bad","status":"failed"}`,
+		`{"type":"dynamicToolCall","id":"r","tool":"check","arguments":{},"result":"ok","status":"completed"}`)
+	require.NoError(t, ingest.RefreshFriction(&prepared, ingest.ContentOptions{}))
+	require.Len(t, prepared.Friction.Findings, 1)
+	assert.Equal(t, "error", prepared.Friction.Findings[0].Kind)
+	assert.Nil(t, prepared.Friction.Findings[0].RepairOrdinal)
+}
+
 func TestCodexCloudStoredCountsExcludeResultCarriers(t *testing.T) {
 	prepared := prepareCodexCloud(t,
 		`{"type":"userMessage","id":"u1","content":[{"type":"text","text":"Run the tests"}]}`,

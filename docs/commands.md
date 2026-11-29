@@ -2689,15 +2689,23 @@ agentsview friction lookup --tool Bash --json < build-error.txt
 agentsview session messages SESSION_ID --around FAILING_ORDINAL --before 0 --after ORDINAL_DISTANCE
 ```
 
-Set `ORDINAL_DISTANCE` to `repair_ordinal - failing_ordinal` to read through the
-passing call. The lookup returns error groups and recent repair windows;
-`--limit` bounds each list separately (default 20, max 100). Compiler codes,
-known test IDs, and normalized text match across changes in output. You can also
-pass an exact `fl1:` fingerprint. If no stable key matches, lookup searches for
-the literal text in stored errors. Calls with missing inputs or no later pass
-have no repair window. Findings from older versions gain keys and repair windows
-as review catches up. The same lookup is available via `POST /api/v1/friction/lookup`
-with JSON fields `text`, `tool` (optional), and `limit` (optional).
+Set `ORDINAL_DISTANCE` to `repair_ordinal - failing_ordinal` as the initial
+message count. If the last returned ordinal falls short, page forward or open the
+passing ordinal directly.
+
+Lookup ranks matching error groups and repair windows separately. With
+`--limit 1`, you get the most recent group and the most recent repair, even if
+they come from different tools. The default limit is 20; the maximum is 100.
+Compiler codes, known test IDs, and normalized text match across changes in
+output. You can also pass an exact `fl1:` fingerprint. If no stable key matches,
+lookup searches the stored error excerpt for a case-sensitive literal substring.
+Calls with missing inputs or no later pass have no repair window. Older
+findings gain keys and repair windows as review catches up.
+
+The same lookup is available via `POST /api/v1/friction/lookup`
+with JSON fields `text` (up to 65,536 bytes), `tool` (optional, up to 256 bytes),
+and `limit` (optional). SQLite archives and ordinary PostgreSQL mirrors support
+lookup. Hosted raw archives derive findings but do not expose this read.
 
 Read commands use the running daemon, starting one when needed, or an explicit
 `--server <url>` or `--pg` for the configured PostgreSQL hub. Supply a

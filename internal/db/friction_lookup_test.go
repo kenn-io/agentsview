@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -87,6 +88,21 @@ func TestLookupFrictionErrors(t *testing.T) {
 		Fingerprint: latest.Fingerprint, ErrorKey: latest.ErrorKey, SessionID: "b",
 		FailingOrdinal: 2, RepairOrdinal: 7, OccurredAt: latest.OccurredAt,
 	}, got.Repairs[0])
+
+	_, err = d.LookupFrictionErrors(ctx, FrictionLookupQuery{Text: "\x1b[31m\x1b[0m"})
+	require.ErrorIs(t, err, ErrInvalidFrictionLookup)
+	_, err = d.LookupFrictionErrors(ctx, FrictionLookupQuery{Text: "E0277", Tool: strings.Repeat("é", 129)})
+	require.ErrorIs(t, err, ErrInvalidFrictionLookup)
+
+	// The newest group need not contain the newest repair.
+	insertSession(t, d, "new", "proj")
+	newest := lookupFinding("new-tool", "E0277", 1, nil, base.Add(time.Hour))
+	require.NoError(t, d.replaceSessionFriction(ctx, "new", []FrictionFinding{newest}, friction.RulesVersion, "hash"))
+	bounded, err := d.LookupFrictionErrors(ctx, FrictionLookupQuery{Text: "E0277", Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, bounded.Patterns, 1)
+	assert.Equal(t, newest.Fingerprint, bounded.Patterns[0].Fingerprint)
+	assert.Equal(t, got.Repairs, bounded.Repairs)
 
 	// An edited transcript invalidates its repair coordinates until review.
 	require.NoError(t, d.ReplaceSessionMessages(ctx, "b", []Message{{SessionID: "b", Ordinal: 0, Role: "user", Content: "new text"}}))

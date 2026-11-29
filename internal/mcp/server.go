@@ -383,6 +383,8 @@ func newServer(opts ServeOptions) *mcp.Server {
 				"Filter by kind or since (YYYY-MM-DD).",
 			Annotations: readOnly,
 		}, t.listFrictionPatterns)
+	}
+	if !memoryOnly && service.SupportsFrictionLookup(opts.Service) {
 		mcp.AddTool(s, &mcp.Tool{
 			Name: ToolLookupFrictionError,
 			Description: "Look up an archived tool error by text. Returns matching patterns and the most recent " +

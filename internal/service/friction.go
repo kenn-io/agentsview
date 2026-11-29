@@ -42,6 +42,15 @@ func SupportsFriction(svc SessionService) bool {
 	return ok
 }
 
+// SupportsFrictionLookup checks the separate version gate on remote readers.
+func SupportsFrictionLookup(svc SessionService) bool {
+	if !SupportsFriction(svc) {
+		return false
+	}
+	c, ok := svc.(interface{ SupportsFrictionLookup() bool })
+	return !ok || c.SupportsFrictionLookup()
+}
+
 // FrictionDigestView is one stored digest. Summary holds the stored summary
 // JSON bytes (friction.RenderSummaryJSON form). Date "" in a request means
 // latest.

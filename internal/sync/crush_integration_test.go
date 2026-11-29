@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -165,4 +166,24 @@ func insertSyncCrushMessage(
 		) WHERE id = 'sess-001'
 	`)
 	require.NoError(t, err)
+}
+
+func TestCrushUnknownInputsDoNotLink(t *testing.T) {
+	_, path, source := writeSyncCrushDB(t)
+	const start int64 = 1789093630
+	insertSyncCrushMessage(t, source, "call-1", "assistant", `[{"type":"tool_call","data":{"id":"a","name":"bash","input":"{broken"}}]`, start, "")
+	insertSyncCrushMessage(t, source, "result-1", "tool", `[{"type":"tool_result","data":{"tool_call_id":"a","content":"command not found"}}]`, start+1, "")
+	insertSyncCrushMessage(t, source, "call-2", "assistant", `[{"type":"tool_call","data":{"id":"b","name":"bash","input":"{different"}}]`, start+2, "")
+	insertSyncCrushMessage(t, source, "result-2", "tool", `[{"type":"tool_result","data":{"tool_call_id":"b","content":"ok"}}]`, start+3, "")
+	archive := openTestDB(t)
+	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCrush: {path}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	engine.frictionEnabled = true
+	runSyncAndAssert(t, engine, SyncStats{TotalSessions: 1, Synced: 1})
+	_, err := engine.BackfillFriction(t.Context())
+	require.NoError(t, err)
+	result, err := archive.LookupFrictionErrors(t.Context(), db.FrictionLookupQuery{Text: "command not found"})
+	require.NoError(t, err)
+	require.Len(t, result.Patterns, 1)
+	assert.Empty(t, result.Repairs)
 }

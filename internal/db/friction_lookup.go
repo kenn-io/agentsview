@@ -33,14 +33,14 @@ type FrictionLookupQuery struct {
 }
 
 func (q FrictionLookupQuery) Validate() error {
-	if strings.TrimSpace(q.Text) == "" || len(q.Text) > MaxFrictionLookupText || strings.ContainsRune(q.Text, 0) {
+	if len(q.Text) > MaxFrictionLookupText || friction.CleanErrorText(q.Text) == "" || strings.ContainsRune(q.Text, 0) {
 		return fmt.Errorf("%w: text must be nonblank, at most %d bytes, and contain no NUL", ErrInvalidFrictionLookup, MaxFrictionLookupText)
 	}
-	if strings.ContainsRune(q.Tool, 0) {
-		return fmt.Errorf("%w: tool must contain no NUL", ErrInvalidFrictionLookup)
+	if len(q.Tool) > 256 || strings.ContainsRune(q.Tool, 0) {
+		return fmt.Errorf("%w: tool must be at most 256 bytes and contain no NUL", ErrInvalidFrictionLookup)
 	}
 	if q.Limit < 0 || q.Limit > MaxFrictionLookupLimit {
-		return fmt.Errorf("%w: limit must be between 1 and %d", ErrInvalidFrictionLookup, MaxFrictionLookupLimit)
+		return fmt.Errorf("%w: limit must be between 0 and %d", ErrInvalidFrictionLookup, MaxFrictionLookupLimit)
 	}
 	return nil
 }
@@ -133,7 +133,11 @@ func queryFrictionErrors(ctx context.Context, query func(context.Context, string
 	case lookupFingerprint:
 		match = "ff.fingerprint = " + b.Add(strings.ToLower(q.Text))
 	case lookupErrorKey:
-		match = frictionErrorKeyPrefixSQL + " = " + b.Add(friction.ErrorKeyPrefix(q.Text))
+		prefix := friction.ErrorKeyPrefix(q.Text)
+		if prefix == "" {
+			return nil, fmt.Errorf("%w: empty error signature", ErrInvalidFrictionLookup)
+		}
+		match = frictionErrorKeyPrefixSQL + " = " + b.Add(prefix)
 	case lookupText:
 		match = dialect.Position("ff.text", b.Add(q.Text)) + " > 0"
 	}
@@ -166,7 +170,7 @@ func queryFrictionErrors(ctx context.Context, query func(context.Context, string
 			SELECT *, ROW_NUMBER() OVER (PARTITION BY tool_name, error_key, legacy_key
 				ORDER BY sort_at DESC NULLS LAST, session_id, id DESC) AS rank
 			FROM matches
-		), patterns AS (
+		), grouped AS (
 			SELECT tool_name, error_key, legacy_key,
 			       MAX(CASE WHEN rank = 1 THEN fingerprint END) AS fingerprint,
 			       MAX(CASE WHEN rank = 1 THEN title END) AS title,
@@ -174,12 +178,14 @@ func queryFrictionErrors(ctx context.Context, query func(context.Context, string
 			       MAX(sort_at) AS latest, COUNT(*) AS occurrences,
 			       COUNT(DISTINCT session_id) AS sessions, COUNT(repair_ordinal) AS repaired
 			FROM ranked GROUP BY tool_name, error_key, legacy_key
+		), patterns AS (
+			SELECT * FROM grouped
 			ORDER BY latest DESC NULLS LAST, tool_name, error_key, legacy_key
 			LIMIT `+patternLimit+`
 		), repairs AS (
 			SELECT m.session_id, m.message_ordinal, m.repair_ordinal, m.occurred_at, p.error_key, p.fingerprint,
 			       ROW_NUMBER() OVER (ORDER BY m.sort_at DESC NULLS LAST, m.session_id, m.id DESC) AS position
-			FROM matches m JOIN patterns p USING (tool_name, error_key, legacy_key)
+			FROM matches m JOIN grouped p USING (tool_name, error_key, legacy_key)
 			WHERE m.repair_ordinal IS NOT NULL AND m.message_ordinal IS NOT NULL
 			ORDER BY position LIMIT `+repairLimit+`
 		), results AS (

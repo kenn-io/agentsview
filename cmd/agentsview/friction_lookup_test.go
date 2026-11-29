@@ -3,8 +3,13 @@ package main
 import (
 	"bytes"
 	"encoding/json/v2"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -65,6 +70,29 @@ func TestFrictionLookupCLI(t *testing.T) {
 			if tc.remote {
 				assert.Equal(t, ts.URL+"/sessions/claude/repair?msg=1", result.Repairs[0].WebURL)
 			}
+		})
+	}
+}
+
+func TestFrictionLookupCLIOldServer(t *testing.T) {
+	for _, version := range []int{0, 34} {
+		t.Run(strconv.Itoa(version), func(t *testing.T) {
+			var posts atomic.Int32
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPost {
+					posts.Add(1)
+					http.NotFound(w, r)
+					return
+				}
+				assert.Equal(t, "/api/v1/version", r.URL.Path)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = fmt.Fprintf(w, `{"api_version":%d,"data_version":1}`, version)
+			}))
+			t.Cleanup(ts.Close)
+			root := newRootCommand()
+			root.SetArgs([]string{"friction", "lookup", "--server", ts.URL, "TS2322"})
+			require.ErrorContains(t, root.ExecuteContext(t.Context()), "upgrade the server")
+			assert.Zero(t, posts.Load())
 		})
 	}
 }

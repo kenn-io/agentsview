@@ -2,6 +2,8 @@ package friction
 
 import (
 	"cmp"
+	"encoding/json/jsontext"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -40,10 +42,76 @@ type RawToolCall struct {
 	FilePath            string
 	ResultContent       string
 	LastEventContent    string
+	EventSource         string
+	EventContentLength  int
 	EventStatus         string
 	ContentFailure      bool
 	ContentFailureKnown bool
 	Timestamp           time.Time
+}
+
+// Summaries that contradict a successful exit veto repair links only. The
+// historical failure detector intentionally uses a narrower set of signals.
+var negativeResult = regexp.MustCompile(`(?im)\bexit(?:ed with)? (?:status|code)[:=]?\s*-?[1-9][0-9]*\b|^\s*(?:--- FAIL:|FAIL(?:ED)?(?:\s|$)|build failed\b|(?:fatal|error):\s)|\b[1-9][0-9]* (?:tests? )?failed\b|^Process running with session ID\b`)
+
+type repairOutcome int
+
+const (
+	repairUnknown repairOutcome = iota
+	repairFailed
+	repairPassed
+)
+
+func (c RawToolCall) repairOutcome(failed bool) repairOutcome {
+	if failed || c.EventStatus == "failed" {
+		return repairFailed
+	}
+	if c.EventStatus != "" && !signals.IsCompletedToolStatus(c.EventStatus) {
+		return repairUnknown
+	}
+	switch c.EventSource {
+	case "tool_result", "function_call_output", "custom_tool_call_output", "tool_execution":
+	case "":
+		// Some providers retain a terminal status without a source label.
+		// EventStatus is populated only from a paired event.
+		if !signals.IsCompletedToolStatus(c.EventStatus) {
+			return repairUnknown
+		}
+	default:
+		return repairUnknown
+	}
+	// Empty retained content with a recorded payload is a stripped result.
+	if c.LastEventContent == "" && c.EventContentLength != 0 {
+		return repairUnknown
+	}
+	if negativeResult.MatchString(c.LastEventContent) ||
+		(c.ResultContent != c.LastEventContent && negativeResult.MatchString(c.ResultContent)) {
+		return repairFailed
+	}
+	return repairPassed
+}
+
+func (c RawToolCall) repairInput(agent string) string {
+	// Only trust {} when the provider retains the original argument field.
+	// Several parsers (including Crush and Codex Cloud) also use these exact
+	// bytes for missing or damaged input. Existing archives cannot tell which.
+	if c.InputJSON == "{}" {
+		switch agent {
+		case "claude", "copilot", "fx", "opencode":
+			return c.InputJSON
+		default:
+			return ""
+		}
+	}
+	// Codex custom apply_patch calls retain the patch itself, not JSON.
+	if c.ToolName == "apply_patch" && strings.HasPrefix(c.InputJSON, "*** Begin Patch\n") &&
+		strings.HasSuffix(strings.TrimSpace(c.InputJSON), "*** End Patch") {
+		return c.InputJSON
+	}
+	if strings.TrimSpace(c.InputJSON) == "null" || !jsontext.Value(c.InputJSON).IsValid() {
+		return ""
+	}
+	return c.InputJSON
 }
 
 // BuildOptions tunes BuildSessionInput.
@@ -127,11 +195,9 @@ func BuildSessionInput(subjectID string, dims Dims, isSubAgent bool, msgs []RawM
 			text = c.LastEventContent
 		}
 		failed := signals.IsFailure(c.row())
-		passed := !failed && (signals.IsCompletedToolStatus(c.EventStatus) ||
-			(c.EventStatus == "" && text != ""))
 		in.Messages = append(in.Messages, Message{
 			Ordinal: c.MessageOrdinal, Role: "tool", Text: text,
-			Failed: failed, Passed: passed, InputJSON: c.InputJSON,
+			Failed: failed, Passed: c.repairOutcome(failed) == repairPassed, InputJSON: c.repairInput(dims.Agent),
 			ToolName: c.ToolName, NoiseName: NoiseToolName(c.ToolName, c.Category),
 			CallIndex: c.CallIndex, Timestamp: callTime(c),
 		})
