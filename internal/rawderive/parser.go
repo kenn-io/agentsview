@@ -587,11 +587,14 @@ func (m *stablePathMap) bindClientAliases(
 	if sourceEntry == "" {
 		return
 	}
-	root, separator := clientSourceRoot(manifest.Manifest.SourceKey, sourceEntry)
+	root, separator := clientSourceRoot(manifest.Manifest.SourceKey, sourceEntry, m.piFamily)
 	if root == "" {
 		return
 	}
-	clientRoots := append([]string{root}, manifest.Manifest.RootAliases...)
+	clientRoots := []string{root}
+	if m.piFamily {
+		clientRoots = append(clientRoots, manifest.Manifest.RootAliases...)
+	}
 	for _, entry := range manifest.Manifest.Entries {
 		local, err := materialized.EntryPath(entry.Path)
 		if err != nil {
@@ -625,8 +628,10 @@ func (m *stablePathMap) bindClientAliases(
 // clientSourceRoot removes the primary relative entry from the manifest
 // source key and returns the remaining client root together with the
 // separator style the capturing host used. The root is empty when no safe
-// lexical derivation exists.
-func clientSourceRoot(sourceKey, sourceEntry string) (string, string) {
+// lexical derivation exists. A source key directly under the filesystem root
+// ("/entry") yields the root "/" only when filesystemRoot is set, which is the
+// Pi-family replay contract; every other provider has no derivable root there.
+func clientSourceRoot(sourceKey, sourceEntry string, filesystemRoot bool) (string, string) {
 	normalized := strings.ReplaceAll(sourceKey, "\\", "/")
 	if normalized == sourceEntry {
 		// A relative source key carries no client root to strip.
@@ -637,7 +642,7 @@ func clientSourceRoot(sourceKey, sourceEntry string) (string, string) {
 		return "", ""
 	}
 	root := strings.TrimRight(sourceKey[:len(sourceKey)-len(suffix)], "/\\")
-	if root == "" && strings.HasPrefix(sourceKey, "/") {
+	if root == "" && filesystemRoot && strings.HasPrefix(sourceKey, "/") {
 		root = "/"
 	}
 	if root == "" {

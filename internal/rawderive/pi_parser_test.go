@@ -1,6 +1,7 @@
 package rawderive
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -623,13 +624,20 @@ func TestProviderParserHostedPiSymlinkRootResolution(t *testing.T) {
 }
 
 func TestClientSourceRootFilesystemRoots(t *testing.T) {
-	for _, tc := range []struct{ source, root, separator string }{
-		{"/project/child.jsonl", "/", "/"},
-		{`C:\project\child.jsonl`, `C:`, `\`},
-		{"C:/project/child.jsonl", "C:", "/"},
+	for _, tc := range []struct {
+		source         string
+		filesystemRoot bool
+		root           string
+		separator      string
+	}{
+		{"/project/child.jsonl", true, "/", "/"},
+		{"/project/child.jsonl", false, "", ""},
+		{`C:\project\child.jsonl`, true, `C:`, `\`},
+		{`C:\project\child.jsonl`, false, `C:`, `\`},
+		{"C:/project/child.jsonl", false, "C:", "/"},
 	} {
-		t.Run(tc.source, func(t *testing.T) {
-			root, separator := clientSourceRoot(tc.source, "project/child.jsonl")
+		t.Run(fmt.Sprintf("%s/filesystemRoot=%t", tc.source, tc.filesystemRoot), func(t *testing.T) {
+			root, separator := clientSourceRoot(tc.source, "project/child.jsonl", tc.filesystemRoot)
 			assert.Equal(t, tc.root, root)
 			assert.Equal(t, tc.separator, separator)
 		})

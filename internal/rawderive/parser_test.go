@@ -389,6 +389,65 @@ func TestStablePathMapResolvesOriginalClientPathAliases(t *testing.T) {
 	}
 }
 
+// A source key directly under the filesystem root and declared root aliases
+// are Pi-family replay inputs. Every other provider keeps the prior lexical
+// derivation: no client root for "/project/...", and no declared aliases.
+func TestStablePathMapScopesFilesystemRootAndRootAliasesToPiFamily(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	transcript := filepath.Join(root, "project", "session-a.jsonl")
+	sidecar := filepath.Join(root, "project", "session-a", "tool-results", "r1.txt")
+	transcriptObject := objectRefForBytes(t, []byte("transcript"))
+	sidecarObject := objectRefForBytes(t, []byte("sidecar"))
+
+	for _, tc := range []struct {
+		name        string
+		sourceKey   string
+		rootAliases []string
+		// embedded is a client path to a companion; piOnly reports that only
+		// Pi-family providers resolve it.
+		embedded string
+		piOnly   bool
+	}{
+		{"filesystem-root source key", "/project/session-a.jsonl", nil, "/project/session-a/tool-results/r1.txt", true},
+		{"declared root alias", "/srv/project/session-a.jsonl", []string{"/alias"}, "/alias/project/session-a/tool-results/r1.txt", true},
+		{"derived client root", "/srv/project/session-a.jsonl", []string{"/alias"}, "/srv/project/session-a/tool-results/r1.txt", false},
+	} {
+		for _, provider := range []parser.AgentType{parser.AgentClaude, parser.AgentPi, parser.AgentOMP} {
+			t.Run(tc.name+"/"+string(provider), func(t *testing.T) {
+				t.Parallel()
+				manifest := parserTestManifest(t, provider, tc.sourceKey, []rawsync.Entry{
+					{
+						Path: "project/session-a.jsonl", Type: "file", Length: transcriptObject.Length,
+						Objects: []rawsync.ObjectRef{transcriptObject},
+					},
+					{
+						Path: "project/session-a/tool-results/r1.txt", Type: "file", Length: sidecarObject.Length,
+						Objects: []rawsync.ObjectRef{sidecarObject},
+					},
+				}, tc.rootAliases)
+				paths := newStablePathMap(manifest, &Materialization{
+					root: root,
+					entries: map[string]string{
+						"project/session-a.jsonl":               transcript,
+						"project/session-a/tool-results/r1.txt": sidecar,
+					},
+				})
+
+				resolved, ok := paths.resolve(tc.sourceKey)
+				require.True(t, ok, "the manifest source key always resolves")
+				assert.Equal(t, transcript, resolved)
+				resolved, ok = paths.resolve(tc.embedded)
+				wantOK := !tc.piOnly || provider != parser.AgentClaude
+				assert.Equal(t, wantOK, ok, tc.embedded)
+				if wantOK {
+					assert.Equal(t, sidecar, resolved)
+				}
+			})
+		}
+	}
+}
+
 func TestStablePathMapSkipsClientAliasesWithoutEntrySuffix(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
