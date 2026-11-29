@@ -236,7 +236,9 @@ func TestProviderParserHostedPiFamilyStoredParentReference(t *testing.T) {
 // that filesystem again. Local parsing keeps what the client could verify.
 // Replay reaches the identity the manifest can prove: no parent for OMP, whose
 // shipped structural entry is ambiguous between a verified alias and a missing
-// file, and the reference's filename for the other Pi-family agents.
+// file, and the reference's filename for the other Pi-family agents. Windows
+// client keys fold case in stable-path resolution, so a verified case-only alias
+// there keeps its resolvable local identity.
 func TestProviderParserHostedCaseReferenceClientRoundTrip(t *testing.T) {
 	const withHeader = `{"type":"session","id":"parent-header"}`
 	const headerless = `{"type":"session"}`
@@ -297,7 +299,11 @@ func TestProviderParserHostedCaseReferenceClientRoundTrip(t *testing.T) {
 			hosted := derivePiManifest(t, manifest, objects)
 			require.Len(t, hosted.Outcome.Results, 1)
 			got := hosted.Outcome.Results[0].Result.Session
-			assert.Equal(t, tc.hosted, got.ParentSessionID)
+			wantHosted := tc.hosted
+			if _, windowsKey := windowsStablePathKey(child); windowsKey && tc.insensitive {
+				wantHosted = tc.local
+			}
+			assert.Equal(t, wantHosted, got.ParentSessionID)
 			assert.Equal(t, parser.RelSubagent, got.RelationshipType)
 		})
 	}
