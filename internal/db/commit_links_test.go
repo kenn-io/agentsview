@@ -807,6 +807,17 @@ func TestCommitLinksNativePollOwnership(t *testing.T) {
 	}
 	cases := []ownershipCase{
 		{
+			name: "interleaved commit completion order",
+			messages: []Message{
+				call("exec_command", "first", `{"cmd":"git commit -m first"}`, `{"session_id":7,"output":""}`),
+				call("exec_command", "second", `{"cmd":"git commit -m second || git log -1 --format='[main %h] %s'"}`, "[main abc1234] First\n"),
+				call("write_stdin", "poll", `{"session_id":7}`, "[main abc1234] First\n"),
+			},
+			want: []ownedCommit{
+				{"abc1234", "second", "", "Record the parser fix", tsZero, 3},
+			},
+		},
+		{
 			name: "single code mode execution",
 			messages: []Message{
 				call("exec", "commit-call", `text(await tools.exec_command({cmd:"git commit -m fix"}))`, `{"session_id":7,"output":"[main abc1234] Fix parser\n"}`),

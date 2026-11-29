@@ -148,3 +148,20 @@ func TestSessionExclusionCounts(t *testing.T) {
 		require.NoError(t, rows.Err())
 	})
 }
+
+func TestPGPushResolvedBranchPRLink(t *testing.T) {
+	syncer, local, _, ctx := newSessionProvenancePushSync(t, "agentsview")
+	dbtest.SeedPushPRSession(t, local)
+	_, err := syncer.Push(ctx, true, nil)
+	require.NoError(t, err)
+	dbtest.ResolvePushPRSession(t, local)
+	_, err = syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	store, err := NewStore(ctx, testPGURL(t), syncer.schema, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	page, err := store.ListSessions(ctx, db.SessionFilter{PR: db.PRFilter{Repository: "example/project", Number: 42}})
+	require.NoError(t, err)
+	require.Len(t, page.Sessions, 1)
+	assert.Equal(t, "push-pr-session", page.Sessions[0].ID)
+}

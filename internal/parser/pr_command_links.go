@@ -114,11 +114,11 @@ func prCommandFlag(command, flag string) (takesValue, ok bool) {
 }
 
 // unwrapPRCommand removes execution wrappers whose arguments have fixed roles.
-func unwrapPRCommand(ctx context.Context, args []*syntax.Word) ([]*syntax.Word, error) {
+func unwrapPRCommand(args []*syntax.Word, canceled func() bool) []*syntax.Word {
 	words, literal := shellWords(args)
-	for at := 0; ctx.Err() == nil && at < len(args); {
+	for at := 0; at < len(args) && (canceled == nil || !canceled()); {
 		if !literal[at] {
-			return nil, nil
+			return nil
 		}
 		switch words[at] {
 		case "command", "env":
@@ -136,20 +136,20 @@ func unwrapPRCommand(ctx context.Context, args []*syntax.Word) ([]*syntax.Word, 
 				case "--foreground", "--preserve-status", "-v", "--verbose":
 				default:
 					if !strings.HasPrefix(flag, "--kill-after=") && !strings.HasPrefix(flag, "--signal=") {
-						return nil, nil
+						return nil
 					}
 				}
 			}
 		duration:
 			if i >= len(words) || !literal[i] || words[i] == "" {
-				return nil, nil
+				return nil
 			}
 			at = i + 1
 		default:
-			return args[at:], nil
+			return args[at:]
 		}
 	}
-	return nil, ctx.Err()
+	return nil
 }
 
 func wrappedCommandStart(words []string, literal []bool) int {
@@ -276,8 +276,8 @@ func analyzePRCommand(ctx context.Context, command string, hostUnknown bool, dep
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		args, err := unwrapPRCommand(ctx, call.Args)
-		if err != nil {
+		args := unwrapPRCommand(call.Args, func() bool { return ctx.Err() != nil })
+		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		if inner, ok := shellCommand(args); ok && depth < 8 {

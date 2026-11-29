@@ -1891,3 +1891,14 @@ CREATE TRIGGER IF NOT EXISTS image_text_session_delete BEFORE DELETE ON sessions
     DELETE FROM image_text_cache WHERE image_hash IN (SELECT image_hash FROM image_text_occurrences WHERE session_id=old.id)
     AND NOT EXISTS (SELECT 1 FROM image_text_occurrences o WHERE o.image_hash=image_text_cache.image_hash AND o.session_id<>old.id);
 END;
+
+CREATE TABLE IF NOT EXISTS branch_pushes (
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    repo TEXT NOT NULL,
+    branch TEXT NOT NULL,
+    call_at TEXT NOT NULL,
+    pr_links TEXT,
+    attempted_at TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (session_id, repo, branch, call_at)
+);
+CREATE INDEX IF NOT EXISTS idx_branch_pushes_pending ON branch_pushes(repo, branch) WHERE pr_links IS NULL;

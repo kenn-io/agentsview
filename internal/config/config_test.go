@@ -3287,3 +3287,9 @@ func TestMusePersonalRootResolution(t *testing.T) {
 		})
 	}
 }
+
+func TestResolvePushLinksConfig(t *testing.T) {
+	var cfg Config
+	require.NoError(t, cfg.applyConfigTOML("resolve_push_links = true"))
+	assert.True(t, cfg.ResolvePushLinks)
+}

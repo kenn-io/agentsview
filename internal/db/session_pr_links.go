@@ -273,7 +273,11 @@ func refreshSessionPromptPRLinksTx(ctx context.Context, tx transactionQueries, i
 	if err != nil {
 		return err
 	}
-	links := parser.CombinePRLinks(DecodePRLinks(structured), PromptPRLinks(messages), tools)
+	pushes, err := branchPushPRLinksTx(tx, id)
+	if err != nil {
+		return err
+	}
+	links := parser.CombinePRLinks(DecodePRLinks(structured), PromptPRLinks(messages), tools, pushes)
 	return writeSessionPromptPRLinksTx(tx, id, stored, links)
 }
 
@@ -345,8 +349,22 @@ func parsePRLinksBackfillState(raw string) (scope, cursor string, known bool) {
 // opens).
 func (db *DB) upgradePRLinksTx(ctx context.Context, tx *sql.Tx) error {
 	version, _, err := readUserVersion(ctx, tx)
-	if err != nil || version >= toolPRLinksDataVersion {
+	if err != nil {
 		return err
+	}
+	if version < 195 && !db.ArchiveContent().OmitsToolContent() {
+		ids, err := sessionIDsTx(ctx, tx, `id IN (SELECT session_id FROM tool_calls WHERE category='Bash' AND input_json LIKE '%git%' AND input_json LIKE '%push%')`)
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if err := refreshSessionCommitLinksTx(contextTransaction{ctx: ctx, tx: tx}, id); err != nil {
+				return fmt.Errorf("backfilling push links: %w", err)
+			}
+		}
+	}
+	if version >= toolPRLinksDataVersion {
+		return nil
 	}
 	if version < promptPRLinksDataVersion {
 		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET structured_pr_links=pr_links WHERE structured_pr_links IS NOT pr_links`); err != nil {
