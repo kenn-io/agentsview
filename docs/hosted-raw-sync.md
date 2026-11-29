@@ -515,7 +515,8 @@ root may leave a dangling link until multi-root capture is supported. It also
 omits a parent that is a different file from an already captured one and whose
 path differs from it only by letter case, because the server rejects such
 manifests. That omission may also leave a dangling link, and multi-root capture
-does not change it. Hosted parsing uses the captured files and derives project
+does not change it. An ambiguous parent filename that differs only by letter
+case may likewise have no hosted parent link. Hosted parsing uses the captured files and derives project
 and skill names without reading the client working directory. A parent whose
 session header follows a record over 64 MiB resolves as local parsing does,
 while the capture still holds its bytes. Periodic audits refresh parent
@@ -529,6 +530,8 @@ a symlink to it, or a spelling that differs only by letter case on a
 case-insensitive POSIX filesystem. Windows compares paths without regard to
 case, so it needs no alias for that spelling. A parent that the capture already
 holds under the configured spelling needs no alias and keeps the capture on v1.
+When only the verified aliases change, the client publishes a new generation
+that reuses the existing objects instead of uploading their bytes again.
 On a case-sensitive filesystem, a directory whose name differs only by letter
 case is a different directory, so a parent in it is outside the root. An older
 server rejects the entire v2 capture, including the primary transcript. After
