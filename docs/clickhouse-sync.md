@@ -21,8 +21,9 @@ path.
 
 In substring and regex modes, content search matches dialogue when you pass
 `--in messages` and reasoning when you pass `--in thinking`. Both modes include
-reasoning by default; pass `--in messages` to skip it. If a regex has no literal
-prefix, search loads every in-scope body from the selected sources into memory
+reasoning by default; pass `--in messages` to skip it. Regex search loads only
+bodies containing text that every match requires. When a pattern requires no
+such text, it loads every in-scope body from the selected sources into memory
 before matching and paginating. Hybrid keyword search matches dialogue, and
 semantic search uses rendered messages.
 
