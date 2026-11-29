@@ -364,6 +364,44 @@ func TestProviderParserHostedOMPStoredParentReference(t *testing.T) {
 	}
 }
 
+// Oh My Pi parent references are literal paths, so a '#' in one is part of the
+// filename and never selects a source inside a shared container. Replay must
+// not fall back from a missing "parent.jsonl#old.jsonl" to the captured
+// "parent.jsonl" and adopt that file's header ID; local parsing leaves the
+// parent unresolved. A captured file that really is named with the '#' still
+// resolves exactly.
+func TestProviderParserHostedOMPHashSuffixedParentIsLiteral(t *testing.T) {
+	const childKey = "/captures/project/parent/worker.jsonl"
+	const reference = "/captures/project/parent.jsonl#old.jsonl"
+	for _, tc := range []struct {
+		name  string
+		extra map[string]string
+		want  string
+	}{
+		{"missing hash-suffixed parent", nil, ""},
+		{"captured file named with the hash", map[string]string{
+			"project/parent.jsonl#old.jsonl": `{"type":"session","id":"hash-named-parent"}`,
+		}, "omp:hash-named-parent"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bodies := map[string]string{
+				// Structure: project/parent.jsonl owns the subagent directory
+				// project/parent/ that holds the child.
+				"project/parent/worker.jsonl": `{"type":"session","id":"child","parentSession":` + strconv.Quote(reference) + "}\n",
+				"project/parent.jsonl":        `{"type":"session","id":"container-parent"}` + "\n",
+			}
+			for name, body := range tc.extra {
+				bodies[name] = body + "\n"
+			}
+			manifest, objects := hostedCaseManifest(t, parser.AgentOMP, childKey, bodies)
+			hosted := derivePiManifest(t, manifest, objects)
+			require.Len(t, hosted.Outcome.Results, 1)
+			got := hosted.Outcome.Results[0].Result.Session
+			assert.Equal(t, tc.want, got.ParentSessionID)
+		})
+	}
+}
+
 // A Windows client's stored reference can differ from the structural spelling
 // only by case while the structural parent is not a readable session. Replay
 // resolves the reference onto the structural spelling, but the sibling probe

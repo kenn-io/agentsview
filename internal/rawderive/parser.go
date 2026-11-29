@@ -514,10 +514,13 @@ type stablePathMap struct {
 	root    string
 	forward map[string]string
 	reverse map[string]string
-	// foldWindows enables the case/separator-folded Windows lookup index. It
-	// is limited to Pi-family providers; every other provider keeps exact
-	// stable-path lookup, and windowsReverse stays nil.
-	foldWindows    bool
+	// piFamily marks Pi-family providers, whose stored parent paths are
+	// literal: a '#' is part of the filename, so resolve never falls back from
+	// "file#id" to a shared container. These providers also get the
+	// case/separator-folded Windows lookup index. Every other provider keeps
+	// exact stable-path lookup plus the virtual-source container fallback, and
+	// windowsReverse stays nil.
+	piFamily       bool
 	windowsReverse map[string]string
 	prefix         string
 }
@@ -527,11 +530,11 @@ func newStablePathMap(
 	materialized *Materialization,
 ) *stablePathMap {
 	paths := &stablePathMap{
-		root:        filepath.Clean(materialized.Root()),
-		forward:     make(map[string]string, len(manifest.Manifest.Entries)),
-		reverse:     make(map[string]string, len(manifest.Manifest.Entries)),
-		prefix:      "raw-manifest:" + manifest.ManifestID + ":",
-		foldWindows: isPiFamily(manifest.Manifest.Provider),
+		root:     filepath.Clean(materialized.Root()),
+		forward:  make(map[string]string, len(manifest.Manifest.Entries)),
+		reverse:  make(map[string]string, len(manifest.Manifest.Entries)),
+		prefix:   "raw-manifest:" + manifest.ManifestID + ":",
+		piFamily: isPiFamily(manifest.Manifest.Provider),
 	}
 	sourceEntry := manifestPrimaryEntry(manifest)
 	for _, entry := range manifest.Manifest.Entries {
@@ -685,10 +688,12 @@ func (m *stablePathMap) resolve(stable string) (string, bool) {
 	if ok {
 		return local, true
 	}
-	if base, _, hasSuffix := parser.ParseVirtualSourcePath(stable); hasSuffix {
-		local, ok = m.reverse[base]
-		if ok {
-			return local, true
+	if !m.piFamily {
+		if base, _, hasSuffix := parser.ParseVirtualSourcePath(stable); hasSuffix {
+			local, ok = m.reverse[base]
+			if ok {
+				return local, true
+			}
 		}
 	}
 	if m.windowsReverse == nil {
@@ -703,7 +708,7 @@ func (m *stablePathMap) resolve(stable string) (string, bool) {
 }
 
 func (m *stablePathMap) indexWindowsPaths() {
-	if !m.foldWindows {
+	if !m.piFamily {
 		return
 	}
 	m.windowsReverse = make(map[string]string)
