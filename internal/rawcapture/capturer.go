@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"os"
 	"slices"
@@ -33,6 +34,9 @@ const (
 	StatusCaptured  Status = "captured"
 	StatusUnchanged Status = "unchanged"
 	StatusDegraded  Status = "degraded"
+	// StatusRejected means the shared validator refused the source for
+	// exceeding the canonical manifest byte limit. Nothing was uploaded.
+	StatusRejected Status = "rejected"
 )
 
 type captureMode uint8
@@ -391,11 +395,11 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 	capturedAt := c.storeNow()
 	if err := c.validateForUpload(identity, captureID, capturedAt, assessment.entries); err != nil {
 		if assessment.mode != captureAppend {
-			return Result{}, err
+			return rejectOversizedManifest(identity, err)
 		}
 		assessment = c.fullAssessment(observed, sourceBytes)
 		if err := c.validateForUpload(identity, captureID, capturedAt, assessment.entries); err != nil {
-			return Result{}, err
+			return rejectOversizedManifest(identity, err)
 		}
 	}
 	requiredBytes := captureReservationBytes(assessment)
@@ -468,7 +472,7 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 		return Result{}, err
 	}
 	if err := c.validateForUpload(identity, captureID, capturedAt, entries); err != nil {
-		return Result{}, err
+		return rejectOversizedManifest(identity, err)
 	}
 	predecessor := ""
 	if hasBase {
@@ -817,6 +821,25 @@ func (c *Capturer) validateForUpload(
 		Kind:             rawsync.ManifestSnapshot,
 		Entries:          manifestEntries,
 	}, c.manifestLimits)
+}
+
+// rejectOversizedManifest turns the shared validator's canonical manifest
+// byte-limit failure into a rejected result so one source cannot stop its
+// siblings. The deferred cleanup in capture still runs, and a cleanup failure
+// replaces the result with its error. Every other error stays fatal.
+func rejectOversizedManifest(
+	identity rawcheckpoint.SourceIdentity,
+	err error,
+) (Result, error) {
+	if !errors.Is(err, rawsync.ErrCanonicalTooLarge) {
+		return Result{}, err
+	}
+	log.Printf(
+		"raw capture rejected %s source %q: %v; it is not uploaded until it fits, "+
+			"so remove or shorten files in it, or split it into smaller sources",
+		identity.Provider, identity.SourceKey, err,
+	)
+	return Result{Status: StatusRejected, Source: identity}, nil
 }
 
 func (c *Capturer) storeNow() time.Time {
