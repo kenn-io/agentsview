@@ -48,23 +48,11 @@ func parsePiLikeSessionContext(ctx context.Context, path, project, machine strin
 	// v16.3+ prefixes the header with a fixed-width rewritable
 	// {"type":"title",...} slot line holding the current session title;
 	// skip it too (matching IsPiSessionFile) and keep its title.
-	var headerLine, slotTitle string
-	for {
-		line, ok := lr.next()
-		if !ok {
-			return nil, nil, fmt.Errorf(
-				"not a pi session: missing session header in %s", path,
-			)
-		}
-		if strings.TrimSpace(line) == "" {
-			continue
-		}
-		if gjson.Get(line, "type").Str == "title" {
-			slotTitle = gjson.Get(line, "title").Str
-			continue
-		}
-		headerLine = line
-		break
+	headerLine, slotTitle, ok := piHeaderCandidate(lr.next)
+	if !ok {
+		return nil, nil, fmt.Errorf(
+			"not a pi session: missing session header in %s", path,
+		)
 	}
 
 	if !gjson.Valid(headerLine) {
@@ -1015,27 +1003,33 @@ func scanPiSessionHeaderStrict(reader io.Reader) (string, bool, error) {
 	return header, ok, s.Err()
 }
 
-// selectPiSessionHeader returns the first session record, skipping blank lines
-// and OMP title slots, from whichever line source the caller supplies.
-func selectPiSessionHeader(next func() (string, bool)) (string, bool) {
+// piHeaderCandidate returns the first line that is neither blank nor an OMP
+// title slot, and the last slot's title. Callers classify the line.
+func piHeaderCandidate(next func() (string, bool)) (string, string, bool) {
+	title := ""
 	for {
 		line, ok := next()
 		if !ok {
-			return "", false
+			return "", title, false
 		}
-		line = strings.TrimSpace(line)
-		if line == "" {
+		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		switch gjson.Get(line, "type").Str {
-		case "title":
-			continue
-		case "session":
-			return line, true
-		default:
-			return "", false
+		if gjson.Get(line, "type").Str != "title" {
+			return line, title, true
 		}
+		title = gjson.Get(line, "title").Str
 	}
+}
+
+// selectPiSessionHeader returns the first session record, skipping blank lines
+// and OMP title slots, from whichever line source the caller supplies.
+func selectPiSessionHeader(next func() (string, bool)) (string, bool) {
+	line, _, ok := piHeaderCandidate(next)
+	if !ok || gjson.Get(line, "type").Str != "session" {
+		return "", false
+	}
+	return strings.TrimSpace(line), true
 }
 
 // resolvePiLineage shares the exact parent lookup order between parsing and capture.

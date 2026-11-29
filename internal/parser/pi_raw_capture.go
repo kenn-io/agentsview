@@ -246,12 +246,12 @@ func piRawCaptureRootRelativePath(configuredRoot, canonicalRoot, candidate strin
 }
 
 // piRawCaptureProjectedAlias maps an absolute reference through an alternate
-// spelling of root when the reference reaches its file through an internal
-// symlink. Hosted replay resolves a stored reference by cleaning it, then
-// looking up the part below a registered root alias. The entry therefore takes
-// the lexical name below a verified alias, and only when that cleaned spelling
-// identifies the file the raw reference does: a "link/.." reference may clean
-// to another file, which must never claim the name.
+// spelling of root, the one alias proof for every alternate-root reference.
+// Hosted replay resolves a stored reference by cleaning it, then looking up the
+// part below a registered root alias. The entry therefore takes the lexical
+// name below a verified alias, and only when that cleaned spelling identifies
+// the file the raw reference does: a "link/.." reference may clean to another
+// file, which must never claim the name.
 func piRawCaptureProjectedAlias(root, path string, info os.FileInfo) (string, string, bool) {
 	if !filepath.IsAbs(path) {
 		return "", "", false
@@ -407,23 +407,10 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 			}
 		}
 		rel, inConfiguredRoot := piRootRelative(src.Root, path)
-		underRel, resolvedUnder := piRootRelative(root, resolved)
+		_, resolvedUnder := piRootRelative(root, resolved)
 		alias := ""
 		if !inConfiguredRoot && resolvedUnder {
-			rel = underRel
-			if filepath.IsAbs(path) {
-				alias = filepath.Clean(path)
-				for range strings.SplitSeq(filepath.ToSlash(rel), "/") {
-					alias = filepath.Dir(alias)
-				}
-				aliasTarget, aliasErr := filepath.EvalSymlinks(alias)
-				inConfiguredRoot = aliasErr == nil && sameRootDirectory(aliasTarget, root) && filepath.Clean(filepath.Join(alias, rel)) == filepath.Clean(path)
-			}
-			// An internal symlink makes the resolved name differ from the
-			// spelling replay resolves, so name the entry by that spelling.
-			if !inConfiguredRoot {
-				alias, rel, inConfiguredRoot = piRawCaptureProjectedAlias(root, path, info)
-			}
+			alias, rel, inConfiguredRoot = piRawCaptureProjectedAlias(root, path, info)
 		}
 		if !inConfiguredRoot {
 			return "", false
