@@ -1470,10 +1470,7 @@ func validateCapturedGeneration(ctx context.Context,
 	validated.Entries = make([]CapturedEntry, len(generation.Entries))
 	uniqueObjects := make(map[string]rawsync.ObjectRef)
 	byDigest := make(map[string]rawsync.ObjectRef)
-	metadataBytes := generationMetadataBytes + int64(len(generation.Entries))*entryMetadataBytes
-	for _, alias := range validated.RootAliases {
-		metadataBytes += int64(len(alias)) + rootAliasMetadataBytes
-	}
+	objectReferences := 0
 	seenPaths := make(map[string]struct{}, len(generation.Entries))
 	for i, entry := range generation.Entries {
 		if err := rawpath.Validate(entry.Path, rawpath.DefaultMaxBytes); err != nil {
@@ -1501,7 +1498,7 @@ func validateCapturedGeneration(ctx context.Context,
 			}
 			byDigest[ref.SHA256] = ref
 			uniqueObjects[key] = ref
-			metadataBytes += objectReferenceMetadataBytes
+			objectReferences++
 		}
 		if total != entry.Length {
 			return CapturedGeneration{}, 0, nil, errors.New("rawcheckpoint: captured object lengths do not match entry")
@@ -1536,6 +1533,9 @@ func validateCapturedGeneration(ctx context.Context,
 		}
 		return CapturedGeneration{}, 0, nil, errors.New("rawcheckpoint: captured object is not durably installed")
 	}
+	metadataBytes := CaptureMetadataCharge(
+		len(validated.Entries), objectReferences, validated.RootAliases...,
+	)
 	return validated, metadataBytes, uniqueObjects, nil
 }
 
