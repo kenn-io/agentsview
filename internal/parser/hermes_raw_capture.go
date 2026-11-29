@@ -27,10 +27,12 @@ type hermesRawSource struct{ ConfiguredRoot, Home string }
 
 // hermesRawRoot is one configured Hermes root as raw capture reads it: the
 // directory to open, the spelling configured before shared configuration
-// resolved links, and whether the root named state.db explicitly.
+// resolved links, whether the root named state.db explicitly, and whether it
+// is a profiles container. An explicit state.db is never a container, even in
+// a directory named .hermes/profiles.
 type hermesRawRoot struct {
-	Dir, Spelling string
-	ExplicitState bool
+	Dir, Spelling            string
+	ExplicitState, Container bool
 }
 
 func (p *hermesProvider) hermesRawRoots() []hermesRawRoot {
@@ -43,6 +45,7 @@ func (p *hermesProvider) hermesRawRoots() []hermesRawRoot {
 			entry.Dir = filepath.Dir(root)
 			entry.ExplicitState = true
 		}
+		entry.Container = !entry.ExplicitState && p.sources.isProfilesContainer(entry.Dir)
 		out = append(out, entry)
 	}
 	return out
@@ -161,7 +164,7 @@ func (p *hermesProvider) DiscoverRawCaptureSourcesEach(ctx context.Context, yiel
 		if err := ReportRawCaptureDiscoveryProgress(ctx); err != nil {
 			return false, err
 		}
-		profiles := p.sources.isProfilesContainer(configured)
+		profiles := entry.Container
 		if _, err := os.Stat(configured); err != nil {
 			if ctx.Err() != nil {
 				return false, ctx.Err()
@@ -360,7 +363,7 @@ func (p *hermesProvider) RawCaptureSourcesForChangedPath(ctx context.Context, re
 			return nil, err
 		}
 		root := hermesRawEventPath(configured)
-		if p.sources.isProfilesContainer(configured) {
+		if entry.Container {
 			if !hermesPathWithinOrSame(changed, root) {
 				continue
 			}

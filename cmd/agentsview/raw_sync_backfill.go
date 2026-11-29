@@ -383,7 +383,7 @@ func bindRawSyncBackfillProviderRoots(item *rawSyncBackfillProvider, roots []raw
 	providerConfig.RawCaptureProjectDirs = make(map[string]string)
 	providerConfig.RawCaptureHermesProfilesContainerRoots = make(map[string]bool)
 	seen := make(map[string]bool, len(roots))
-	explicitState := hermesExplicitStateDirs(item)
+	explicitState, selectedDirs := hermesExplicitStateDirs(item)
 	localRoots := make([]string, 0, len(roots))
 	for _, root := range roots {
 		if seen[root.ID] {
@@ -395,12 +395,18 @@ func bindRawSyncBackfillProviderRoots(item *rawSyncBackfillProvider, roots []raw
 			HermesProfilesContainer: root.HermesProfilesContainer,
 		})
 		localRoots = append(localRoots, root.LocalPath)
-		providerRoot := root.LocalPath
 		if explicitState[filepath.Clean(root.LocalPath)] {
 			// Keep the explicit spelling that makes this directory the home.
-			providerRoot = filepath.Join(root.LocalPath, "state.db")
+			providerConfig.Roots = append(providerConfig.Roots, filepath.Join(root.LocalPath, "state.db"))
+			// The same directory selected on its own, such as a profiles
+			// container beside its database, shares this root and keeps its
+			// own role. A saved flag alone does not widen an explicit run.
+			if selectedDirs[filepath.Clean(root.LocalPath)] {
+				providerConfig.Roots = append(providerConfig.Roots, root.LocalPath)
+			}
+		} else {
+			providerConfig.Roots = append(providerConfig.Roots, root.LocalPath)
 		}
-		providerConfig.Roots = append(providerConfig.Roots, providerRoot)
 		if root.HermesProfilesContainer {
 			providerConfig.RawCaptureHermesProfilesContainerRoots[root.LocalPath] = true
 		}
@@ -416,24 +422,25 @@ func bindRawSyncBackfillProviderRoots(item *rawSyncBackfillProvider, roots []raw
 }
 
 // hermesExplicitStateDirs lists the directories of Hermes entries configured
-// as .../state.db. Saved roots hold only the directory, and the run's config
-// entries, which resume must match, keep the explicit spelling.
-func hermesExplicitStateDirs(item *rawSyncBackfillProvider) map[string]bool {
-	dirs := make(map[string]bool)
+// as .../state.db, and the directories selected on their own. Saved roots
+// hold only the directory, and the run's config entries, which resume must
+// match, keep each spelling.
+func hermesExplicitStateDirs(item *rawSyncBackfillProvider) (explicit, selected map[string]bool) {
+	explicit, selected = make(map[string]bool), make(map[string]bool)
 	if item.Provider == nil || item.Provider.Definition().Type != parser.AgentHermes {
-		return dirs
+		return explicit, selected
 	}
 	for _, entry := range item.ConfigEntries {
-		if filepath.Base(entry) != "state.db" {
-			continue
+		dir, set := entry, selected
+		if filepath.Base(entry) == "state.db" {
+			dir, set = filepath.Dir(entry), explicit
 		}
-		dir := filepath.Dir(entry)
 		if canonical, err := filepath.EvalSymlinks(dir); err == nil {
 			dir = canonical
 		}
-		dirs[filepath.Clean(dir)] = true
+		set[filepath.Clean(dir)] = true
 	}
-	return dirs
+	return explicit, selected
 }
 
 func recoverRawSyncBackfillProgress(

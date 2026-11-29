@@ -543,9 +543,13 @@ How a root is spelled decides what it captures:
   to the link's target. The outside transcripts are not uploaded with the
   home, so discovery for that home stays incomplete and warns. Adding that
   directory to `hermes_sessions_dirs` uploads it as a separate source under its
-  own root; the home's warning and incomplete status remain.
+  own root; the home's warning and incomplete status remain. A link to another
+  directory inside the home keeps that directory's transcripts, and raw watch
+  also watches the home's database and log.
 - `.../state.db` makes its directory the home, whether the database exists yet
-  or not. Use it for a home whose own directory is named `sessions`: a bare
+  or not, including `~/.hermes/profiles/state.db`, which selects that database
+  alone unless `~/.hermes/profiles` is also configured as a container. Use it
+  for a home whose own directory is named `sessions`: a bare
   `.../sessions` that contains its own `state.db` or `sessions/` is skipped as
   incomplete discovery, with a message naming the `.../sessions/state.db`
   spelling to configure instead.

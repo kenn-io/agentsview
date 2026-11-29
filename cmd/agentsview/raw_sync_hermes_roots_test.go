@@ -14,7 +14,10 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parsertest/hermesfixture"
+	"go.kenn.io/agentsview/internal/rawcapture"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
+	"go.kenn.io/agentsview/internal/rawwatch"
+	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
 
 // loadHermesRootConfig writes a config.toml naming root as the only Hermes
@@ -324,26 +327,203 @@ func TestRawSyncHermesExplicitStateDBFromConfigKeepsHome(t *testing.T) {
 		_, err := checkpoint.BeginBackfill(t.Context(), resumed)
 		require.NoError(t, err)
 	})
+	// An explicit state.db inside a profiles container selects that database
+	// alone; its child profiles are only captured when the container itself
+	// is selected, and then both selections keep their own role.
+	t.Run("profiles directory", func(t *testing.T) {
+		base, err := filepath.EvalSymlinks(t.TempDir())
+		require.NoError(t, err)
+		profiles := filepath.Join(base, ".hermes", "profiles")
+		database := filepath.Join(profiles, "state.db")
+		writeHermesProfileState(t, profiles, "profiles-session")
+		child := filepath.Join(profiles, "child")
+		writeHermesProfileState(t, child, "child-session")
+		childTranscript := filepath.Join(child, "sessions", "c.jsonl")
+		require.NoError(t, os.MkdirAll(filepath.Dir(childTranscript), 0o700))
+		require.NoError(t, os.WriteFile(childTranscript, []byte("{}\n"), 0o600))
+		childDatabase := filepath.Join(child, "state.db")
+		explicitOnly := map[string][]string{database: {database}}
+		store := openHermesTestCheckpoint(t)
+		assertPlans := func(t *testing.T, provider parser.Provider, want map[string][]string) {
+			t.Helper()
+			plans, _, err := hermesRawPlansByKey(t, provider, store)
+			require.NoError(t, err)
+			if len(want) == 0 {
+				assert.Empty(t, plans)
+				return
+			}
+			for key, locals := range want {
+				assert.ElementsMatch(t, locals, plans[key], key)
+			}
+			assert.Len(t, plans, len(want))
+		}
+		assertRoutes := func(t *testing.T, provider parser.Provider, want []string) {
+			t.Helper()
+			for _, path := range []string{database, childDatabase} {
+				sources, err := parser.RawCaptureSourcesForChangedPath(t.Context(), provider, parser.ChangedPathRequest{Path: path, WatchRoot: profiles})
+				require.NoError(t, err)
+				var keys []string
+				for _, source := range sources {
+					keys = append(keys, source.Key)
+				}
+				if slices.Contains(want, path) {
+					assert.Equal(t, []string{path}, keys, path)
+				} else {
+					assert.Empty(t, keys, path)
+				}
+			}
+		}
+
+		cfg := loadHermesRootConfig(t, database)
+		watch := hermesWatchProvider(t, cfg)
+		assertPlans(t, watch, explicitOnly)
+		assertRoutes(t, watch, []string{database})
+		started, provider := hermesBackfillSpecForRun(t, cfg, store, "run-profiles-present")
+		require.Len(t, started.Roots, 1)
+		assert.False(t, started.Roots[0].HermesProfilesContainer, "an explicit database is not a profiles container")
+		assertPlans(t, provider, explicitOnly)
+		_, err = store.BeginBackfill(t.Context(), started)
+		require.NoError(t, err)
+
+		// A run saved with the container flag set on its explicit-only root,
+		// as an earlier build wrote it, still resumes as that database alone.
+		stale := started
+		stale.RunID = "run-profiles-stale-flag"
+		stale.Roots = slices.Clone(started.Roots)
+		stale.Roots[0].HermesProfilesContainer = true
+		_, err = store.BeginBackfill(t.Context(), stale)
+		require.NoError(t, err)
+		_, provider = hermesBackfillSpecForRun(t, cfg, store, stale.RunID)
+		assertPlans(t, provider, explicitOnly)
+
+		require.NoError(t, os.Remove(database))
+		cfg = loadHermesRootConfig(t, database)
+		assertPlans(t, hermesWatchProvider(t, cfg), nil)
+		fresh, provider := hermesBackfillSpecForRun(t, cfg, store, "run-profiles-absent")
+		assertPlans(t, provider, nil)
+		_, err = store.BeginBackfill(t.Context(), fresh)
+		require.NoError(t, err)
+		resumed, provider := hermesBackfillSpecForRun(t, cfg, store, "run-profiles-present")
+		assert.Equal(t, started, resumed)
+		assertPlans(t, provider, nil)
+
+		writeHermesProfileState(t, profiles, "profiles-session")
+		cfg = loadHermesRootConfig(t, database)
+		assertPlans(t, hermesWatchProvider(t, cfg), explicitOnly)
+		resumed, provider = hermesBackfillSpecForRun(t, cfg, store, "run-profiles-absent")
+		assert.Equal(t, fresh, resumed)
+		assertPlans(t, provider, explicitOnly)
+
+		joint := map[string][]string{database: {database}, childDatabase: {childDatabase, childTranscript}}
+		cfg = loadHermesRootsConfig(t, profiles, database)
+		watch = hermesWatchProvider(t, cfg)
+		assertPlans(t, watch, joint)
+		assertRoutes(t, watch, []string{database, childDatabase})
+		spec, provider := hermesBackfillSpecForRun(t, cfg, store, "run-profiles-joint")
+		assertPlans(t, provider, joint)
+		_, err = store.BeginBackfill(t.Context(), spec)
+		require.NoError(t, err)
+		resumed, provider = hermesBackfillSpecForRun(t, loadHermesRootsConfig(t, profiles, database), store, "run-profiles-joint")
+		assert.Equal(t, spec, resumed)
+		assertPlans(t, provider, joint)
+	})
 }
 
-// A bare .../sessions that links to a differently named directory inside the
-// same home is still that home's transcript directory.
+// A bare .../sessions that links to another directory inside the same home is
+// still that home's transcript directory. Raw watch covers the spelled home's
+// database and log beside the physical transcripts, so a database change is
+// captured without waiting for the periodic audit, and a nested target that is
+// itself named sessions never makes its own parent the home. Local parsing
+// keeps watching only the resolved root.
 func TestRawSyncHermesSessionsLinkWithinHomeUsesParentHome(t *testing.T) {
-	base, err := filepath.EvalSymlinks(t.TempDir())
-	require.NoError(t, err)
-	home := filepath.Join(base, "home")
-	writeHermesProfileState(t, home, "home-session")
-	transcripts := filepath.Join(home, "transcripts")
-	require.NoError(t, os.MkdirAll(transcripts, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(transcripts, "one.jsonl"), []byte(`{"role":"user","content":"hello"}`+"\n"), 0o600))
-	link := filepath.Join(home, "sessions")
-	requireSymlinkOrSkip(t, transcripts, link)
+	for _, tc := range []struct {
+		name, target string
+		// nested targets are named sessions and have their own parent database.
+		nested bool
+	}{
+		{"differently named", "transcripts", false},
+		{"nested sessions", filepath.Join("x", "sessions"), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base, err := filepath.EvalSymlinks(t.TempDir())
+			require.NoError(t, err)
+			home := filepath.Join(base, "home")
+			writeHermesProfileState(t, home, "home-session")
+			transcripts := filepath.Join(home, tc.target)
+			require.NoError(t, os.MkdirAll(transcripts, 0o700))
+			transcript := filepath.Join(transcripts, "one.jsonl")
+			require.NoError(t, os.WriteFile(transcript, []byte(`{"role":"user","content":"hello"}`+"\n"), 0o600))
+			decoy := filepath.Join(filepath.Dir(transcripts), "state.db")
+			if tc.nested {
+				writeHermesProfileState(t, filepath.Dir(transcripts), "decoy-session")
+			}
+			link := filepath.Join(home, "sessions")
+			requireSymlinkOrSkip(t, transcripts, link)
+			anchor := filepath.Join(home, "state.db")
 
-	cfg := loadHermesRootConfig(t, link)
-	key, locals := hermesRawPlanLocals(t, hermesWatchProvider(t, cfg))
+			cfg := loadHermesRootConfig(t, link)
+			raw := hermesWatchProvider(t, cfg)
+			key, locals := hermesRawPlanLocals(t, raw)
+			assert.Equal(t, anchor, key)
+			assert.ElementsMatch(t, []string{transcript, anchor}, locals)
 
-	assert.Equal(t, filepath.Join(home, "state.db"), key)
-	assert.ElementsMatch(t, []string{filepath.Join(transcripts, "one.jsonl"), filepath.Join(home, "state.db")}, locals)
+			rawPlan, err := raw.WatchPlan(t.Context())
+			require.NoError(t, err)
+			var databaseWatched, transcriptsWatched bool
+			for _, root := range rawPlan.Roots {
+				if root.Path == home && !root.Recursive && slices.Contains(root.IncludeGlobs, "state.db") && slices.Contains(root.IncludeGlobs, "state.db-wal") {
+					databaseWatched = true
+				}
+				if root.Recursive && root.Path == transcripts {
+					transcriptsWatched = true
+				}
+			}
+			assert.True(t, databaseWatched, "raw watch roots %+v cover %s", rawPlan.Roots, anchor)
+			assert.True(t, transcriptsWatched, "raw watch roots %+v cover the transcripts", rawPlan.Roots)
+
+			store := openHermesTestCheckpoint(t)
+			_, rootIDs, _ := hermesRawPlansByKey(t, raw, store)
+			capturer := rawcapture.New(store)
+			auditor := rawwatch.NewAuditor(store, capturer, 64)
+			t.Cleanup(auditor.Close)
+			worker := rawwatch.NewWorker([]parser.Provider{raw}, capturer, auditor, nil)
+			captured := func(sourceKey string) bool {
+				t.Helper()
+				_, found, err := store.CaptureBase(t.Context(), rawcheckpoint.SourceIdentity{
+					Provider: parser.AgentHermes, ConfiguredRootID: rootIDs[anchor], SourceKey: sourceKey,
+				})
+				require.NoError(t, err)
+				return found
+			}
+			// The anchor event runs first so no audit fallback can capture it.
+			require.NoError(t, worker.HandleBatch(t.Context(), syncpkg.WatchBatch{Paths: []string{anchor}}))
+			assert.True(t, captured(anchor), "a state.db event captures the selected home")
+			if tc.nested {
+				require.NoError(t, worker.HandleBatch(t.Context(), syncpkg.WatchBatch{Paths: []string{decoy}}))
+				assert.False(t, captured(decoy), "the nested target's parent never becomes the home")
+			}
+
+			hermesFactories := 0
+			for _, factory := range cfg.LocalProviderFactories() {
+				if factory.Definition().Type != parser.AgentHermes {
+					continue
+				}
+				hermesFactories++
+				plan, err := factory.NewProvider(parser.ProviderConfig{Roots: cfg.AgentDirs[parser.AgentHermes]}).WatchPlan(t.Context())
+				require.NoError(t, err)
+				var watched []string
+				for _, root := range plan.Roots {
+					watched = append(watched, root.Path)
+				}
+				want := []string{transcripts}
+				if tc.nested {
+					want = []string{filepath.Dir(transcripts), transcripts}
+				}
+				assert.Equal(t, want, watched)
+			}
+			require.Equal(t, 1, hermesFactories)
+		})
+	}
 }
 
 // An explicit .../state.db that links to another home's state.db stays a

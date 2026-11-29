@@ -456,6 +456,8 @@ type hermesSourceSet struct {
 	// spellings maps a root to the spelling configured before shared
 	// configuration resolved its links.
 	spellings map[string]string
+	// watchSpelledHomes adds raw capture's spelled-home database watch.
+	watchSpelledHomes bool
 }
 
 func newHermesSourceSet(agent AgentType, roots []string) hermesSourceSet {
@@ -467,6 +469,7 @@ func newHermesSourceSet(agent AgentType, roots []string) hermesSourceSet {
 
 func newHermesSourceSetWithConfig(agent AgentType, cfg ProviderConfig) hermesSourceSet {
 	sources := newHermesSourceSet(agent, cfg.Roots)
+	sources.watchSpelledHomes = agent == AgentHermes && cfg.RawCaptureWatchSpelledHomes
 	markContainer := func(root string) {
 		if sources.profilesContainers == nil {
 			sources.profilesContainers = make(map[string]bool)
@@ -555,7 +558,17 @@ func isHermesProfilesContainer(root string) bool {
 // dynamic profiles container rather than one profile home, including a
 // container whose configured spelling was resolved by configuration.
 func (p *hermesProvider) IsHermesProfilesContainerRoot(root string) bool {
-	return p.spec.agent == AgentHermes && p.sources.isProfilesContainer(root)
+	if p.spec.agent != AgentHermes {
+		return false
+	}
+	// Only a selected container counts; an explicit state.db sharing the
+	// directory selects that home alone.
+	for _, entry := range p.hermesRawRoots() {
+		if entry.Container && samePath(entry.Dir, root) {
+			return true
+		}
+	}
+	return false
 }
 
 // hermesProfileArchiveRoots expands a profiles container into its current
@@ -945,12 +958,42 @@ func (s hermesSourceSet) WatchPlan(context.Context) (WatchPlan, error) {
 			})
 			continue
 		}
+		if home, ok := s.spelledSessionsHome(root); ok {
+			// Raw capture takes this home's database; watch it beside the
+			// resolved transcripts.
+			roots = append(roots, WatchRoot{
+				Path:         home,
+				IncludeGlobs: []string{"state.db", "state.db-wal"},
+				DebounceKey:  string(s.agent) + ":archive:" + root,
+			})
+		}
 		if s.agent == AgentHermes {
 			root = hermesWatchRootPath(root)
 		}
 		roots = append(roots, hermesWatchRoots(s.agent, root)...)
 	}
 	return WatchPlan{Roots: roots}, nil
+}
+
+// spelledSessionsHome returns, for raw watch only, the spelled home of a bare
+// .../sessions root that configuration resolved to another directory inside
+// that home, such as a link to home/transcripts or home/x/sessions. A plain
+// sessions directory already watches its home, and a target outside the home
+// is selected by raw sync as that home's explicit state.db.
+func (s hermesSourceSet) spelledSessionsHome(root string) (string, bool) {
+	if !s.watchSpelledHomes {
+		return "", false
+	}
+	spelling := s.spelling(root)
+	if filepath.Base(spelling) != "sessions" {
+		return "", false
+	}
+	home := hermesRawEventPath(filepath.Dir(spelling))
+	resolved := hermesRawEventPath(root)
+	if !rawCapturePathWithin(home, resolved) || samePath(resolved, filepath.Join(home, "sessions")) {
+		return "", false
+	}
+	return home, true
 }
 
 // hermesReconciliationUnit is one atomic Hermes archive: the smallest scope a
