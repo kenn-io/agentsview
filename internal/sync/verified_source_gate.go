@@ -184,6 +184,7 @@ func (e *Engine) finishVerifiedSourcePass(pass uint64, complete bool) {
 // path-rewritten, non-regular, and unreliable-change-time sources bypass the
 // gate and retain their existing verification path.
 func (e *Engine) verifiedProviderSourceState(
+	ctx context.Context,
 	provider parser.Provider,
 	source parser.SourceRef,
 	file parser.DiscoveredFile,
@@ -219,7 +220,7 @@ func (e *Engine) verifiedProviderSourceState(
 		}
 	case parser.AgentClaude:
 		var ok bool
-		sidecar, ok = claudeSubagentMetaSidecarSignature(path)
+		sidecar, ok = claudeSubagentMetaSidecarSignature(ctx, path)
 		if !ok {
 			return verifiedSourceCapture{}, 0, false, false
 		}
@@ -377,66 +378,46 @@ func codexSidecarSignature(path string, metadata parser.CodexMetadata) (verified
 }
 
 // claudeSubagentMetaSidecarSignature stats a Claude subagent transcript's
-// sibling agent-*.meta.json sidecar and any continuation siblings' sidecars so
+// sibling agent-*.meta.json sidecar and, when continuation siblings exist,
+// folds the combined parser.ClaudeSubagentMetaStatHash into sidecarAliases so
 // a late-arriving, edited, or deleted sidecar invalidates in-memory
 // verified-source trust without changing the transcript's own mtime or content
-// hash. A single subagent with a missing sidecar produces an all-zero
-// signature; a present primary file sets sidecarAliases to 1 alongside its
-// stat tuple; continuation siblings fold their path, presence, and stat tuple
-// into sidecarAliases (>= 2). Non-regular files or unreliable change times
-// fail closed.
-func claudeSubagentMetaSidecarSignature(path string) (verifiedSourceSignature, bool) {
-	metaPaths := parser.ClaudeSubagentMetaPaths(path)
+// hash. Non-regular files or unreliable change times fail closed.
+func claudeSubagentMetaSidecarSignature(ctx context.Context, path string) (verifiedSourceSignature, bool) {
+	metaPaths := parser.ClaudeSubagentMetaPaths(ctx, path)
 	if len(metaPaths) == 0 {
 		return verifiedSourceSignature{}, true
 	}
 	sig := verifiedSourceSignature{}
-	aliasDigest := fnv.New64a()
-	aliasSeen := false
-	for i, metaPath := range metaPaths {
-		info, err := os.Stat(metaPath)
-		if errors.Is(err, os.ErrNotExist) {
-			if i > 0 {
-				aliasSeen = true
-				_, _ = aliasDigest.Write([]byte(metaPath))
-				_, _ = aliasDigest.Write([]byte{0})
-			}
-			continue
-		}
-		if err != nil || !info.Mode().IsRegular() {
+	if info, err := os.Stat(metaPaths[0]); err == nil {
+		if !info.Mode().IsRegular() {
 			return verifiedSourceSignature{}, false
 		}
-		changeTime, reliable := fileChangeTime(metaPath, info)
+		changeTime, reliable := fileChangeTime(metaPaths[0], info)
 		if !reliable {
 			return verifiedSourceSignature{}, false
 		}
-		inode, device := getFileIdentity(metaPath, info)
-		if i == 0 {
-			sig.sidecarSize = info.Size()
-			sig.sidecarMtime = info.ModTime().UnixNano()
-			sig.sidecarInode = inode
-			sig.sidecarDevice = device
-			sig.sidecarChangeTime = changeTime
-			sig.sidecarAliases = 1
-			continue
+		inode, device := getFileIdentity(metaPaths[0], info)
+		sig = verifiedSourceSignature{
+			sidecarSize:       info.Size(),
+			sidecarMtime:      info.ModTime().UnixNano(),
+			sidecarInode:      inode,
+			sidecarDevice:     device,
+			sidecarChangeTime: changeTime,
+			sidecarAliases:    1,
 		}
-		aliasSeen = true
-		var buf [8 * 5]byte
-		for j, v := range []int64{
-			info.Size(), info.ModTime().UnixNano(), inode, device, changeTime,
-		} {
-			binary.LittleEndian.PutUint64(buf[j*8:], uint64(v))
-		}
-		_, _ = aliasDigest.Write([]byte(metaPath))
-		_, _ = aliasDigest.Write([]byte{1})
-		_, _ = aliasDigest.Write(buf[:])
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return verifiedSourceSignature{}, false
 	}
-	if aliasSeen {
-		_, _ = aliasDigest.Write([]byte{byte(sig.sidecarAliases)})
-		sig.sidecarAliases = aliasDigest.Sum64()
-		if sig.sidecarAliases <= 1 {
-			sig.sidecarAliases += 2
+	if len(metaPaths) > 1 {
+		digest := parser.ClaudeSubagentMetaStatHash(ctx, path)
+		if digest == 0 {
+			return verifiedSourceSignature{}, false
 		}
+		if digest <= 1 {
+			digest += 2
+		}
+		sig.sidecarAliases = digest
 	}
 	return sig, true
 }

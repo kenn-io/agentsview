@@ -739,7 +739,7 @@ func (e *Engine) processProviderFile(
 		isCodexFormatAgent(file.Agent)
 	var codexUnchangedMtime int64
 	unresolvedForkEpoch := e.unresolvedCodexForks.currentEpoch()
-	verifiedCapture, verifiedMtime, verifiedFresh, verifiedStateOK := e.verifiedProviderSourceState(provider, source, file)
+	verifiedCapture, verifiedMtime, verifiedFresh, verifiedStateOK := e.verifiedProviderSourceState(ctx, provider, source, file)
 	if isCodexFormatAgent(file.Agent) && !explicitForce && !forceSourceCwdParse &&
 		!codexAuditDeepVerify && verifiedStateOK {
 		if skipRes, ok := e.unresolvedCodexForkSkip(
@@ -788,7 +788,7 @@ func (e *Engine) processProviderFile(
 	// remote stats cannot prove a re-download unchanged, so their remote
 	// freshness stays content-hash arbitrated.
 	preParseStatHash := e.capturePendingProviderStatHash(
-		file.Agent, providerDiscoveredPath(source),
+		ctx, file.Agent, providerDiscoveredPath(source),
 	)
 
 	// Persisted stat-digest skip. This runs before the single-session

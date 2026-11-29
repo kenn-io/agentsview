@@ -260,13 +260,14 @@ func (p *claudeProvider) PlanRawCapture(
 // every unchanged transcript. The ctime term in the tuple preserves the
 // in-place-rewrite detection the content hash provided.
 func (p *claudeProvider) ComputeMultiFileStatHash(chatPath string) uint64 {
-	if metaPaths := ClaudeSubagentMetaPaths(chatPath); len(metaPaths) > 0 {
-		paths := make([]string, 0, 1+len(metaPaths))
-		paths = append(paths, chatPath)
-		paths = append(paths, metaPaths...)
-		return fileStatTupleDigest(0xC1, paths...)
-	}
-	return fileStatTupleDigest(0xC1, chatPath)
+	return fileStatTupleDigest(0xC1, append([]string{chatPath}, claudeSubagentMetaPaths(nil, chatPath)...)...)
+}
+
+// ClaudeMultiFileStatHash computes the same multi-file stat digest as
+// claudeProvider.ComputeMultiFileStatHash while reusing any pass-scoped
+// ClaudeSubagentIndex attached to ctx.
+func ClaudeMultiFileStatHash(ctx context.Context, chatPath string) uint64 {
+	return fileStatTupleDigest(0xC1, append([]string{chatPath}, ClaudeSubagentMetaPaths(ctx, chatPath)...)...)
 }
 
 func (p *claudeProvider) ParseSourceSize(ctx context.Context, source SourceRef) (int64, error) {
@@ -274,7 +275,7 @@ func (p *claudeProvider) ParseSourceSize(ctx context.Context, source SourceRef) 
 	if !ok {
 		return 0, errors.New("claude source path unavailable")
 	}
-	paths, err := claudeSubagentSiblingTranscripts(path)
+	paths, err := claudeSubagentSiblingTranscriptsContext(ctx, path)
 	if err != nil {
 		return 0, err
 	}
@@ -411,7 +412,7 @@ func (p *claudeProvider) ParseIncremental(
 	if req.Fingerprint.Size == req.Offset {
 		return IncrementalOutcome{}, IncrementalNoNewData, nil
 	}
-	siblings, err := claudeSubagentSiblingTranscripts(path)
+	siblings, err := claudeSubagentSiblingTranscriptsContext(ctx, path)
 	if err != nil {
 		return IncrementalOutcome{}, IncrementalNeedsFullParse, err
 	}

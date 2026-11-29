@@ -1134,6 +1134,7 @@ type pendingProviderStatHash struct {
 }
 
 func (e *Engine) newPendingProviderStatHash(
+	ctx context.Context,
 	agent parser.AgentType,
 	physicalPath, targetKey string,
 	digest uint64,
@@ -1148,10 +1149,10 @@ func (e *Engine) newPendingProviderStatHash(
 		if metaPath, ok := parser.ClaudeSubagentMetaPath(physicalPath); ok {
 			if e.pathRewriter != nil {
 				h.metaTargetKey = e.pathRewriter(metaPath)
-				h.metaDigest = parser.ClaudeSubagentMetaContentHash(physicalPath)
+				h.metaDigest = parser.ClaudeSubagentMetaContentHash(ctx, physicalPath)
 			} else {
 				h.metaTargetKey = metaPath
-				h.metaDigest = parser.ClaudeSubagentMetaStatHash(physicalPath)
+				h.metaDigest = parser.ClaudeSubagentMetaStatHash(ctx, physicalPath)
 			}
 		}
 	}
@@ -1159,6 +1160,7 @@ func (e *Engine) newPendingProviderStatHash(
 }
 
 func (e *Engine) capturePendingProviderStatHash(
+	ctx context.Context,
 	agent parser.AgentType, physicalPath string,
 ) *pendingProviderStatHash {
 	if physicalPath == "" {
@@ -1176,15 +1178,21 @@ func (e *Engine) capturePendingProviderStatHash(
 		return nil
 	}
 	if e.providerStatDigestEligible(agent) {
+		var digest uint64
+		if agent == parser.AgentClaude {
+			digest = parser.ClaudeMultiFileStatHash(ctx, physicalPath)
+		} else {
+			digest = hasher.ComputeMultiFileStatHash(physicalPath)
+		}
 		return e.newPendingProviderStatHash(
-			agent, physicalPath, targetKey, hasher.ComputeMultiFileStatHash(physicalPath),
+			ctx, agent, physicalPath, targetKey, digest,
 		)
 	}
 	// Whole-archive remote imports keep temp-file stat digests disabled for
 	// transcripts, but Claude subagent companion titles still track a
 	// content-based digest under the stable rewritten key.
 	if agent == parser.AgentClaude {
-		if h := e.newPendingProviderStatHash(agent, physicalPath, targetKey, 0); h.metaDigest != 0 {
+		if h := e.newPendingProviderStatHash(ctx, agent, physicalPath, targetKey, 0); h.metaDigest != 0 {
 			return h
 		}
 	}
@@ -1950,6 +1958,7 @@ func (e *Engine) syncPathsWithLockContext(ctx context.Context, paths []string, f
 		return nil
 	}
 	ctx = e.parsePolicyContext(ctx)
+	ctx = parser.WithClaudeSubagentIndex(ctx, parser.NewLazyClaudeSubagentIndex())
 	stats, tombstoned, err := func() (SyncStats, int, error) {
 		if err := e.lockSync(try); err != nil {
 			return SyncStats{}, 0, err
@@ -4676,6 +4685,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		return SyncStats{Aborted: true}, metrics, 0, eligibility, nil, err
 	}
 	ctx = e.parsePolicyContext(ctx)
+	ctx = parser.WithClaudeSubagentIndex(ctx, parser.NewLazyClaudeSubagentIndex())
 	if force {
 		preparation, _ := ctx.Value(recoveryCachePreparationKey{}).(*recoveryCachePreparation)
 		if preparation == nil || !preparation.prepared {
@@ -6504,6 +6514,7 @@ func (e *Engine) syncAllLocked(
 		}
 	}()
 	ctx = e.parsePolicyContext(ctx)
+	ctx = parser.WithClaudeSubagentIndex(ctx, parser.NewLazyClaudeSubagentIndex())
 	ctx = parser.WithProjectRootMemo(ctx)
 	ctx = parser.WithCodexParentInventoryBatch(ctx)
 
@@ -6567,6 +6578,23 @@ func (e *Engine) syncAllLocked(
 				e.finishVerifiedSourcePass(verifiedPass, false)
 			}
 		}()
+	}
+
+	// Upgrade the pass-scoped continuation index to an immutable complete index
+	// built from full discovery when scope == nil so freshness and cutoff checks
+	// perform zero extra directory scans. Scoped passes keep the lazy index.
+	if scope == nil {
+		var claudePaths []string
+		for _, f := range all {
+			if f.Agent == parser.AgentClaude {
+				claudePaths = append(claudePaths, f.Path)
+			}
+		}
+		if len(claudePaths) > 0 {
+			ctx = parser.WithClaudeSubagentIndex(
+				ctx, parser.NewClaudeSubagentIndexFromPaths(claudePaths),
+			)
+		}
 	}
 
 	wave := firstImportFromContext(ctx)
@@ -7352,7 +7380,7 @@ func (e *Engine) discoveredFileEffectiveMtime(
 		}
 	}
 	if file.Agent == parser.AgentClaude {
-		mtime = claudeSubagentMetaEffectiveMtime(file.Path, mtime)
+		mtime = claudeSubagentMetaEffectiveMtime(ctx, file.Path, mtime)
 	}
 	return mtime, nil
 }
@@ -7362,8 +7390,8 @@ func (e *Engine) discoveredFileEffectiveMtime(
 // enclosing subagents directory timestamp when absent to expose deletions)
 // into the incremental-sync cutoff check without altering persisted file_mtime
 // or transcript-only hashes.
-func claudeSubagentMetaEffectiveMtime(path string, mtime int64) int64 {
-	for _, metaPath := range parser.ClaudeSubagentMetaPaths(path) {
+func claudeSubagentMetaEffectiveMtime(ctx context.Context, path string, mtime int64) int64 {
+	for _, metaPath := range parser.ClaudeSubagentMetaPaths(ctx, path) {
 		if info, err := os.Stat(metaPath); err == nil {
 			changeTime, _ := fileChangeTime(metaPath, info)
 			mtime = max(mtime, info.ModTime().UnixNano(), changeTime)
@@ -9390,7 +9418,7 @@ func (e *Engine) applyProviderFilePathPolicies(
 	if provider.Capabilities().Source.MultiSessionSource == parser.CapabilitySupported {
 		if agent == parser.AgentCodebuff {
 			e.applyCodebuffClassificationPolicies(ctx, filePath, res)
-			e.stageProviderStatHash(agent, filePath, res)
+			e.stageProviderStatHash(ctx, agent, filePath, res)
 		}
 		return
 	}
@@ -9561,13 +9589,13 @@ func (e *Engine) applyProviderFilePathPolicies(
 		kept = append(kept, result)
 	}
 	res.results = kept
-	e.stageProviderStatHash(agent, filePath, res)
+	e.stageProviderStatHash(ctx, agent, filePath, res)
 }
 
 // stageProviderStatHash stages the per-component provider_freshness digest for
 // a source whose parse kept at least one result.
 func (e *Engine) stageProviderStatHash(
-	agent parser.AgentType, filePath string, res *processResult,
+	ctx context.Context, agent parser.AgentType, filePath string, res *processResult,
 ) {
 	if len(res.results) > 0 && filePath != "" {
 		// Per-event work gates the digest stage by what actually got kept
@@ -9595,7 +9623,7 @@ func (e *Engine) stageProviderStatHash(
 		// content-authority provider never re-stages what the pre-parse
 		// site deliberately withheld.
 		if res.providerStatHash == nil {
-			res.providerStatHash = e.capturePendingProviderStatHash(agent, filePath)
+			res.providerStatHash = e.capturePendingProviderStatHash(ctx, agent, filePath)
 		}
 		// Test observability: this counter lets tests distinguish a
 		// regression that drops just the staging block from one that
@@ -9828,20 +9856,20 @@ func (e *Engine) providerSourceUnchangedInDB(
 func (e *Engine) claudeSubagentMetaTitleChanged(
 	ctx context.Context, path string,
 ) bool {
-	metaPaths := parser.ClaudeSubagentMetaPaths(path)
-	if len(metaPaths) == 0 {
+	metaPath, ok := parser.ClaudeSubagentMetaPath(path)
+	if !ok {
 		return false
 	}
 	if e.db.ArchiveContent().UsageOnly() {
 		return false
 	}
-	lookupMetaPath := metaPaths[0]
+	lookupMetaPath := metaPath
 	var currentDigest uint64
 	if e.pathRewriter != nil {
-		lookupMetaPath = e.pathRewriter(metaPaths[0])
-		currentDigest = parser.ClaudeSubagentMetaContentHash(path)
+		lookupMetaPath = e.pathRewriter(metaPath)
+		currentDigest = parser.ClaudeSubagentMetaContentHash(ctx, path)
 	} else if e.providerStatDigestEligible(parser.AgentClaude) {
-		currentDigest = parser.ClaudeSubagentMetaStatHash(path)
+		currentDigest = parser.ClaudeSubagentMetaStatHash(ctx, path)
 	}
 	if currentDigest != 0 && lookupMetaPath != "" {
 		storedDigest, hasStored := sourceFreshnessSnapshotFrom(ctx).StatHash(
@@ -9856,16 +9884,15 @@ func (e *Engine) claudeSubagentMetaTitleChanged(
 		if hashErr == nil && hasStored {
 			return storedDigest != currentDigest
 		}
-	}
-	hasDesc := false
-	for _, mp := range metaPaths {
-		transcriptPath := strings.TrimSuffix(mp, ".meta.json") + ".jsonl"
-		if parser.ReadClaudeSubagentMetaDescription(transcriptPath) != "" {
-			hasDesc = true
-			break
+		// Pre-existing remote Claude subagents imported before companion
+		// tracking have no stored companion digest; force one authoritative
+		// parse so edits or removals before upgrade are not stamped over.
+		if e.pathRewriter != nil {
+			return true
 		}
 	}
-	if !hasDesc {
+	descs := parser.ClaudeSubagentMetaDescriptions(ctx, path)
+	if !slices.ContainsFunc(descs, func(d string) bool { return d != "" }) {
 		return false
 	}
 	id := e.idPrefix + strings.TrimSuffix(filepath.Base(path), ".jsonl")
@@ -13335,6 +13362,7 @@ func (e *Engine) syncSingleSessionContext(ctx context.Context, sessionID string,
 		)
 	}
 	ctx = e.parsePolicyContext(ctx)
+	ctx = parser.WithClaudeSubagentIndex(ctx, parser.NewLazyClaudeSubagentIndex())
 	if err := e.lockSync(try); err != nil {
 		return fmt.Errorf("%w: %w", ErrSessionRefreshNotStarted, err)
 	}

@@ -2531,6 +2531,31 @@ func TestClaudeSubagentMetaRemoteImportEditAndRemoval(t *testing.T) {
 	// Repeating the import with the companion still absent must skip.
 	stats = runMirror(nil)
 	assert.Zero(t, stats.Synced)
+
+	// Pre-existing remote sessions imported before companion tracking have no
+	// stored companion digest in provider_freshness; editing or deleting their
+	// companion on an unchanged transcript must still trigger one authoritative
+	// parse and persist the new digest.
+	seed := `{"description":"Pre-upgrade remote title"}`
+	require.Equal(t, 1, runMirror(&seed).Synced)
+	const metaFreshnessKey = "remote-box:/remote/.claude/projects/-srv-demo/parent-1/subagents/agent-r1.meta.json"
+	require.NoError(t, database.DeleteProviderStatHash(ctx, parser.AgentClaude, metaFreshnessKey))
+	postUpgradeEdit := `{"description":"Post-upgrade remote title"}`
+	stats = runMirror(&postUpgradeEdit)
+	require.Equal(t, 1, stats.Synced)
+	got, err = database.GetSession(ctx, "remote-box~agent-r1")
+	require.NoError(t, err)
+	require.NotNil(t, got.DisplayName)
+	assert.Equal(t, "Post-upgrade remote title", *got.DisplayName)
+	assert.Zero(t, runMirror(&postUpgradeEdit).Synced)
+
+	require.NoError(t, database.DeleteProviderStatHash(ctx, parser.AgentClaude, metaFreshnessKey))
+	stats = runMirror(nil)
+	require.Equal(t, 1, stats.Synced)
+	got, err = database.GetSession(ctx, "remote-box~agent-r1")
+	require.NoError(t, err)
+	assert.Nil(t, got.DisplayName)
+	assert.Zero(t, runMirror(nil).Synced)
 }
 
 func TestClaudeSubagentContinuationSiblingMetaRefresh(t *testing.T) {

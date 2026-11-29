@@ -1574,6 +1574,42 @@ func TestClaudeSubagentIncrementalAITitleSupersedesMetaTitle(t *testing.T) {
 	assert.False(t, outcome.ForceReplace)
 }
 
+func TestClaudeSubagentIndexResolvesContinuationSiblings(t *testing.T) {
+	t.Run("complete index resolves siblings without touching the filesystem", func(t *testing.T) {
+		p1 := filepath.Join("/nonexistent-root", "proj", "parent-1", "subagents", "agent-a1.jsonl")
+		p2 := filepath.Join("/nonexistent-root", "proj", "parent-2", "subagents", "workflows", "wf", "agent-a1.jsonl")
+		sameParent := filepath.Join("/nonexistent-root", "proj", "parent-1", "subagents", "workflows", "wf", "agent-a1.jsonl")
+		otherAgent := filepath.Join("/nonexistent-root", "proj", "parent-2", "subagents", "agent-other.jsonl")
+
+		idx := NewClaudeSubagentIndexFromPaths([]string{p1, p2, sameParent, otherAgent})
+		ctx := WithClaudeSubagentIndex(t.Context(), idx)
+
+		got := ClaudeSubagentMetaPaths(ctx, p1)
+		assert.Equal(t, []string{
+			strings.TrimSuffix(p1, ".jsonl") + ".meta.json",
+			strings.TrimSuffix(p2, ".jsonl") + ".meta.json",
+		}, got)
+		assert.Equal(t, []string{
+			strings.TrimSuffix(otherAgent, ".jsonl") + ".meta.json",
+		}, ClaudeSubagentMetaPaths(ctx, otherAgent))
+	})
+
+	t.Run("lazy index scans on demand and resolves on-disk siblings", func(t *testing.T) {
+		root := t.TempDir()
+		p1 := filepath.Join(root, "proj", "parent-1", "subagents", "agent-a1.jsonl")
+		p2 := filepath.Join(root, "proj", "parent-2", "subagents", "agent-a1.jsonl")
+		writeSourceFile(t, p1, claudeProviderFixture("first"))
+		writeSourceFile(t, p2, claudeProviderFixture("second"))
+
+		ctx := WithClaudeSubagentIndex(t.Context(), NewLazyClaudeSubagentIndex())
+		got := ClaudeSubagentMetaPaths(ctx, p1)
+		assert.Equal(t, []string{
+			strings.TrimSuffix(p1, ".jsonl") + ".meta.json",
+			strings.TrimSuffix(p2, ".jsonl") + ".meta.json",
+		}, got)
+	})
+}
+
 func claudeProviderFixture(firstMessage string) string {
 	return testjsonl.JoinJSONL(
 		testjsonl.ClaudeUserJSON(firstMessage, tsEarly),
