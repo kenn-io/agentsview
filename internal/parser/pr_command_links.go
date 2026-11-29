@@ -250,12 +250,6 @@ func containsQuotedPair(s string, a, b byte) bool {
 
 // AnalyzePRCommand finds PR links in a single shell invocation.
 func AnalyzePRCommand(ctx context.Context, command string) ([]PRLink, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if !MayContainPRCommand(command) {
-		return nil, nil
-	}
 	return analyzePRCommand(ctx, command, strings.Contains(command, "GH_HOST"), 0)
 }
 

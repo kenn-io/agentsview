@@ -1497,10 +1497,10 @@ never overwrite derived links. Prompt and tool-call PR-link derivation queues a
 durable cursor in `stats` (`pr_links_backfill_state`) and runs in 256-session
 batches. Daemon opens (`OpenDaemonWithProgress`) defer the derivation until the
 HTTP server listens; non-daemon writable opens complete any pending backfill
-synchronously. Each batch scans and parses on the bulk-read lane without holding
-the write lock, acquires the writer only to refresh changed sessions and advance
-or delete the cursor, and skips unchanged rows. A restart resumes from the last
-committed cursor. Usage-only archives skip derived PR-link backfill.
+synchronously. Each batch refreshes the next candidate sessions under one
+writer hold, writes only changed rows, and advances or deletes the cursor in the
+same transaction. A restart resumes from the last committed cursor. Usage-only
+archives skip derived PR-link backfill.
 
 ### Transcript usage identity
 
