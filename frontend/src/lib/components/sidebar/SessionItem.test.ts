@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { flushSync, mount, unmount } from "svelte";
+import { afterEach, describe, expect, it, vi, onTestFinished } from "vite-plus/test";
+import { flushSync, mount, unmount, tick } from "svelte";
 import { createClassComponent } from "svelte/legacy";
 import SessionItem from "./SessionItem.svelte";
 import { sessions } from "../../stores/sessions.svelte.js";
@@ -250,6 +250,34 @@ describe("SessionItem identity", () => {
     expect(onToggleExpand).toHaveBeenCalledOnce();
   });
 
+  it("keeps a rejected rename for retry", async () => {
+    const rename = vi
+      .spyOn(sessions, "renameSession")
+      .mockRejectedValueOnce(new Error("retry shortly"))
+      .mockResolvedValueOnce(undefined);
+    onTestFinished(() => rename.mockRestore());
+    mountSession();
+    document
+      .querySelector<HTMLElement>(".session-name")!
+      .dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    await tick();
+    const input = document.querySelector<HTMLInputElement>(".rename-input")!;
+    input.value = "My new name";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await tick();
+    await tick();
+    expect(document.querySelector<HTMLInputElement>(".rename-input")?.value).toBe("My new name");
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("retry shortly");
+    expect(rename).toHaveBeenCalledTimes(1);
+    document
+      .querySelector<HTMLInputElement>(".rename-input")!
+      .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await tick();
+    await tick();
+    expect(rename).toHaveBeenLastCalledWith("session", "My new name");
+    expect(document.querySelector(".rename-input")).toBeNull();
+  });
   it("uses the singular for one message", () => {
     mountSession({ id: "count-one", user_message_count: 1 });
     expect(document.querySelector<HTMLElement>(".session-count")?.title).toBe("1 user message");

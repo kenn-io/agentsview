@@ -4,6 +4,7 @@
     Button,
     IconButton,
     KbdBadge,
+    overlayScrollbars,
     SegmentedControl,
     trapFocus,
     type SegmentedControlOption,
@@ -35,6 +36,7 @@
     SearchMode,
   } from "../../stores/search.svelte.js";
 
+  let paletteEl = $state<HTMLDivElement>();
   let hintStatus = $state<VectorBuildStatus | null>(null);
   $effect(() => {
     if (searchStore.mode !== "fulltext") return;
@@ -339,6 +341,7 @@
   <!-- trapFocus keeps Tab inside the modal and restores focus on close. -->
   <div
     class="palette"
+    bind:this={paletteEl}
     role="dialog"
     aria-modal="true"
     aria-label={m.command_palette_dialog_label()}
@@ -433,7 +436,11 @@
       {showSearchResults && searchStore.isSearching ? m.command_palette_searching() : ""}
     </div>
 
-    <div class="palette-results" aria-busy={showSearchResults && searchStore.isSearching}>
+    <div
+      class="palette-results"
+      aria-busy={showSearchResults && searchStore.isSearching}
+      {@attach overlayScrollbars({ axis: "y", host: paletteEl })}
+    >
       {#if showSearchResults}
         {#if searchStore.isSearching}
           <!-- Placeholder rows shaped like results keep the palette at a

@@ -311,7 +311,7 @@ func publishDaemonRuntimeWhenVisible(
 		return err
 	}
 	if assert.Eventually(t, func() bool {
-		rt := FindDaemonRuntime(dataDir)
+		rt := FindDaemonRuntime(t.Context(), dataDir)
 		return rt != nil && !rt.ReadOnly && rt.Port == port
 	}, 2*time.Second, 10*time.Millisecond) {
 		return nil
@@ -447,7 +447,7 @@ func TestRunServeBackgroundReplaceKeepsUnresponsiveTargetAfterStartupAbort(
 	_, err := WriteDaemonRuntime(dir, "127.0.0.1", oldPort, "1.0.0", false)
 	require.NoError(t, err)
 	t.Cleanup(func() { RemoveDaemonRuntime(dir) })
-	require.Nil(t, FindDaemonRuntime(dir),
+	require.Nil(t, FindDaemonRuntime(t.Context(), dir),
 		"precondition: runtime record must be live but unprobeable")
 	setTestVersion(t, "1.0.0")
 	unlockStart := holdExternalDaemonStartLock(t, dir)
@@ -627,7 +627,7 @@ func TestStartServeBackgroundValidatesConfigBeforeReplacementStop(t *testing.T) 
 	assert.Zero(t, stopCalls, "invalid config must preserve the incumbent")
 	assert.Zero(t, startCalls, "invalid config must not launch a child")
 	assert.False(t, result.Started)
-	require.NotNil(t, FindDaemonRuntime(dir),
+	require.NotNil(t, FindDaemonRuntime(t.Context(), dir),
 		"incumbent runtime must remain discoverable")
 }
 
@@ -859,23 +859,27 @@ func TestExternalServeStartupWaitReportsContinuingWork(t *testing.T) {
 	setStartProbeTickForTest(t, 10*time.Millisecond)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
-	writer := newStartupStateWriter(dir, time.Now)
+	// Each snapshot gets a strictly later UpdatedAt regardless of the
+	// platform's wall-clock resolution.
+	base := time.Now()
+	var ticks time.Duration
+	writer := newStartupStateWriter(dir, func() time.Time {
+		ticks += time.Millisecond
+		return base.Add(ticks)
+	})
 	writer.SetPhase("initial sync")
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		ticker := time.NewTicker(50 * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case now := <-ticker.C:
-				writer.SetPhase("initial sync " + now.String())
-			}
-		}
-	}()
-	defer func() { cancel(); <-done }()
+	// The starting daemon publishes progress before every probe. Writing from
+	// the probe hook keeps the writer and the wait in lockstep: a goroutine
+	// writing on its own ticker shares this process's scheduler, so a stall
+	// longer than the inactivity limit would freeze both and end the wait
+	// even though progress never stopped.
+	var probes int
+	old := backgroundServeProbeHook
+	backgroundServeProbeHook = func() {
+		probes++
+		writer.SetPhase("initial sync " + strconv.Itoa(probes))
+	}
+	t.Cleanup(func() { backgroundServeProbeHook = old })
 	output := captureStderr(t, func() {
 		_, waited, err := waitForExternalServeStartup(ctx, dir, "", 500*time.Millisecond) //nolint:kennlint // deadlinetest: absence check; continuing startup progress must keep the inactivity deadline from ending the wait
 		assert.True(t, waited)
@@ -961,7 +965,7 @@ func TestEnsureBackgroundServeChecksTooNewDatabaseBeforeReplacingCompatibleDaemo
 	assert.True(t, db.IsDataVersionTooNew(err))
 	assert.Nil(t, rt)
 	assert.False(t, stopped)
-	assert.NotNil(t, FindDaemonRuntime(dir))
+	assert.NotNil(t, FindDaemonRuntime(t.Context(), dir))
 }
 
 func TestEnsureBackgroundServeChecksTooNewDatabaseBeforeReplacingIncompatibleDaemon(
@@ -1000,7 +1004,7 @@ func TestEnsureBackgroundServeChecksTooNewDatabaseBeforeReplacingIncompatibleDae
 	assert.True(t, db.IsDataVersionTooNew(err))
 	assert.Nil(t, rt)
 	assert.False(t, stopped)
-	found, compatErr := FindIncompatibleDaemonRuntime(dir)
+	found, compatErr := FindIncompatibleDaemonRuntime(t.Context(), dir)
 	require.NotNil(t, found)
 	require.Error(t, compatErr)
 }
@@ -1168,7 +1172,7 @@ func TestWaitForBackgroundServeReadyAttachedObservesProgressWithoutTimeout(
 	})
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(startupStatePath(dir), data, 0o600))
-	MarkDaemonStarting(dir)
+	MarkDaemonStarting(t.Context(), dir)
 	t.Cleanup(func() { UnmarkDaemonStarting(dir) })
 
 	observed := make(chan *startupState, 1)
@@ -1211,6 +1215,7 @@ func TestWaitForBackgroundServeReadyAttachedObservesProgressWithoutTimeout(
 	_, err = WriteDaemonRuntime(dir, host, port, version, false)
 	require.NoError(t, err)
 	t.Cleanup(func() { RemoveDaemonRuntime(dir) })
+	UnmarkDaemonStarting(dir)
 
 	select {
 	case err := <-errCh:
@@ -1242,7 +1247,7 @@ func TestWaitForBackgroundServeReadyRenewsTimeoutOnStartupProgress(t *testing.T)
 			require.NoError(t, os.WriteFile(startupStatePath(dir), data, 0o600))
 		}
 		writeState("1/2 sessions")
-		MarkDaemonStarting(dir)
+		MarkDaemonStarting(t.Context(), dir)
 		t.Cleanup(func() { UnmarkDaemonStarting(dir) })
 
 		rt, err := waitForBackgroundServeReadyWithPolicy(
@@ -1260,6 +1265,7 @@ func TestWaitForBackgroundServeReadyRenewsTimeoutOnStartupProgress(t *testing.T)
 						_, err := WriteDaemonRuntime(dir, host, port, version, false)
 						require.NoError(t, err)
 						t.Cleanup(func() { RemoveDaemonRuntime(dir) })
+						UnmarkDaemonStarting(dir)
 					}
 				},
 			},
@@ -1285,7 +1291,7 @@ func TestWaitForBackgroundServeReadyTimesOutWithoutNewStartupProgress(t *testing
 		})
 		require.NoError(t, err)
 		require.NoError(t, os.WriteFile(startupStatePath(dir), data, 0o600))
-		MarkDaemonStarting(dir)
+		MarkDaemonStarting(t.Context(), dir)
 		t.Cleanup(func() { UnmarkDaemonStarting(dir) })
 
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
@@ -1317,6 +1323,90 @@ func TestWaitForBackgroundServeReadyReprobesRuntimeAtTimeout(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, rt)
 	assert.Equal(t, port, rt.Port)
+}
+
+func TestWaitForBackgroundServeReadyWaitsForStartLockRelease(t *testing.T) {
+	for _, attached := range []bool{false, true} {
+		t.Run(fmt.Sprintf("attached-%t", attached), func(t *testing.T) {
+			setStartProbeTickForTest(t, 10*time.Millisecond)
+			dir := runtimeTestDir(t)
+			host, port := testPingServer(t)
+			MarkDaemonStarting(t.Context(), dir)
+			t.Cleanup(func() { UnmarkDaemonStarting(dir) })
+			_, err := WriteDaemonRuntime(dir, host, port, version, false)
+			require.NoError(t, err)
+			t.Cleanup(func() { RemoveDaemonRuntime(dir) })
+
+			type waitResult struct {
+				rt  *DaemonRuntime
+				err error
+			}
+			polled := make(chan struct{}, 1)
+			done := make(chan waitResult, 1)
+			go func() {
+				rt, waitErr := waitForBackgroundServeReadyWithPolicy(
+					t.Context(), dir, "", make(chan error), 5*time.Second,
+					backgroundServeReadyWaitPolicy{
+						Attached: attached,
+						Observe: func(*startupState, time.Duration) {
+							select {
+							case polled <- struct{}{}:
+							default:
+							}
+						},
+					},
+				)
+				done <- waitResult{rt: rt, err: waitErr}
+			}()
+
+			select {
+			case res := <-done:
+				require.FailNowf(
+					t,
+					"readiness wait returned while start lock was still held",
+					"rt=%v err=%v", res.rt, res.err,
+				)
+			case <-polled:
+			case <-time.After(5 * time.Second):
+				require.FailNow(t, "readiness wait did not poll while start lock was held")
+			}
+
+			UnmarkDaemonStarting(dir)
+
+			select {
+			case res := <-done:
+				require.NoError(t, res.err)
+				require.NotNil(t, res.rt)
+				assert.Equal(t, port, res.rt.Port)
+				assert.False(t, IsDaemonStarting(t.Context(), dir))
+			case <-time.After(5 * time.Second):
+				require.FailNow(t, "readiness wait did not return after start lock released")
+			}
+		})
+	}
+
+	t.Run("timeout reprobe respects held start lock", func(t *testing.T) {
+		host, port := testPingServer(t)
+		synctest.Test(t, func(t *testing.T) {
+			setStartProbeTickForTest(t, time.Second)
+			dir := runtimeTestDir(t)
+			MarkDaemonStarting(t.Context(), dir)
+			t.Cleanup(func() { UnmarkDaemonStarting(dir) })
+
+			rt, err := waitForBackgroundServeReadyWithPolicy(
+				t.Context(), dir, "", make(chan error), 20*time.Millisecond,
+				backgroundServeReadyWaitPolicy{
+					Observe: func(*startupState, time.Duration) {
+						_, writeErr := WriteDaemonRuntime(dir, host, port, version, false)
+						require.NoError(t, writeErr)
+					},
+				},
+			)
+			t.Cleanup(func() { RemoveDaemonRuntime(dir) })
+			require.NoError(t, err)
+			assert.Nil(t, rt)
+		})
+	})
 }
 
 func TestWaitForBackgroundServeReadyAttachedChildExitAndCancellation(t *testing.T) {
@@ -1575,7 +1665,7 @@ func TestEnsureBackgroundServeLaunchLoserWaitsThroughReplacementGap(
 	published := make(chan error, 1)
 	go func() {
 		if !assert.Eventually(t, func() bool {
-			return FindDaemonRuntime(dir) == nil
+			return FindDaemonRuntime(t.Context(), dir) == nil
 		}, 2*time.Second, 10*time.Millisecond) {
 			published <- errors.New("replacement gap was not observed")
 			return
@@ -1762,7 +1852,7 @@ func TestEnsureBackgroundServeChecksTooNewDatabaseAfterStartupWait(
 	)
 	assert.Nil(t, rt)
 	assert.False(t, stopped)
-	found, compatErr := FindIncompatibleDaemonRuntime(dir)
+	found, compatErr := FindIncompatibleDaemonRuntime(t.Context(), dir)
 	require.NotNil(t, found)
 	require.Error(t, compatErr)
 }
@@ -1774,7 +1864,7 @@ func TestEnsureBackgroundServeLaunchLoserIgnoresReadOnlyRuntimeDuringReplacement
 
 	dir := runtimeTestDir(t)
 	releaseLaunchLock := holdExternalBackgroundLaunchLock(t, dir)
-	MarkDaemonStarting(dir)
+	MarkDaemonStarting(t.Context(), dir)
 	t.Cleanup(func() { UnmarkDaemonStarting(dir) })
 	oldStartProcess := startServeBackgroundProcessForEnsure
 	startServeBackgroundProcessForEnsure = func(context.Context,
@@ -1965,7 +2055,7 @@ func TestEnsureBackgroundServeValidatesConfigBeforeReplacementStop(t *testing.T)
 	assert.Zero(t, stopCalls, "invalid config must preserve the incumbent")
 	assert.Zero(t, startCalls, "invalid config must not launch a child")
 	assert.Nil(t, rt)
-	require.NotNil(t, FindDaemonRuntime(dir),
+	require.NotNil(t, FindDaemonRuntime(t.Context(), dir),
 		"incumbent runtime must remain discoverable")
 }
 
@@ -2398,7 +2488,7 @@ func TestRunServeBackgroundConfigOnlyReadOnlyRuntimeStartsWritableChild(
 	assert.Equal(t, writableEndpoint.Port, result.Runtime.Port)
 	assert.Equal(t, []string{"serve"}, gotArgs)
 
-	records := liveDaemonRecords(dir)
+	records := liveDaemonRecords(t.Context(), dir)
 	require.Len(t, records, 2)
 	readOnlyModes := make([]bool, 0, len(records))
 	pids := make([]int, 0, len(records))
@@ -2696,12 +2786,12 @@ func TestRefreshServeDaemonReplacementDecisionKeepsStopConfirmedOriginal(
 		),
 	)
 	writeRuntimeRecordFixture(t, dir, rec)
-	require.Nil(t, FindDaemonRuntime(dir),
+	require.Nil(t, FindDaemonRuntime(t.Context(), dir),
 		"precondition: runtime record must be live but unprobeable")
 	original := daemonRuntimeFromRecord(rec)
 	require.True(t, stopTargetConfirmed(original.Record, ""))
 
-	got := refreshServeDaemonReplacementDecision(
+	got := refreshServeDaemonReplacementDecision(t.Context(),
 		config.Config{DataDir: dir},
 		serveReplacementOptions{},
 		serveReplacementDecision{
@@ -2734,7 +2824,7 @@ func TestRefreshServeDaemonReplacementDecisionKeepsStartupPublishedRuntime(
 	)
 	writeRuntimeRecordFixture(t, dir, rec)
 
-	got := refreshServeDaemonReplacementDecision(
+	got := refreshServeDaemonReplacementDecision(t.Context(),
 		config.Config{DataDir: dir},
 		serveReplacementOptions{Replace: true},
 		serveReplacementDecision{
@@ -2766,7 +2856,7 @@ func TestEnsureBackgroundServeConcurrentLaunchConvergesOnDaemon(t *testing.T) {
 	host, port := testPingServer(t)
 	errCh := make(chan error, 1)
 	runAfterBackgroundProbe(t, func() {
-		MarkDaemonStarting(dir)
+		MarkDaemonStarting(t.Context(), dir)
 		_, err := WriteDaemonRuntime(dir, host, port, "test", false)
 		if err == nil {
 			UnmarkDaemonStarting(dir)
@@ -2898,8 +2988,15 @@ func TestBackgroundServeFailureIncludesCurrentLaunchOutput(t *testing.T) {
 					"-test.run=^TestBackgroundServeFailureIncludesCurrentLaunchOutput$")
 				child.Env = append(os.Environ(), childEnv+"=1")
 				child.Stderr = logFile
-				err = child.Start()
-				return child, logPath, err
+				stdout, err := child.StdoutPipe()
+				require.NoError(t, err)
+				require.NoError(t, child.Start())
+				// EOF means the helper has exited and written its error. Wait here
+				// so process startup cannot race the caller's readiness timeout.
+				// The caller still owns child.Wait and collects the exit error.
+				_, err = io.Copy(io.Discard, stdout)
+				require.NoError(t, err)
+				return child, logPath, nil
 			}
 			oldEnsure, oldRun := startServeBackgroundProcessForEnsure, startServeBackgroundProcessForRun
 			startServeBackgroundProcessForEnsure, startServeBackgroundProcessForRun = start, start

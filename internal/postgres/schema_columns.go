@@ -61,10 +61,22 @@ func schemaColumnMigrations() []columnMigration {
 			`deletion_cause TEXT`,
 			"adding sessions.deletion_cause",
 		},
+		{"sessions", "external_parent_session_id", `external_parent_session_id TEXT`, "adding sessions.external_parent_session_id"},
 		{
 			"sessions", "parser_parent_session_id",
 			`parser_parent_session_id TEXT`,
 			"adding sessions.parser_parent_session_id",
+		},
+		{"sessions", "parser_relationship_type", `parser_relationship_type TEXT`, "adding sessions.parser_relationship_type"},
+		{
+			"sessions", "relationship_inferred",
+			`relationship_inferred BOOLEAN NOT NULL DEFAULT FALSE`,
+			"adding sessions.relationship_inferred",
+		},
+		{
+			"sessions", "spawn_linked",
+			`spawn_linked BOOLEAN NOT NULL DEFAULT FALSE`,
+			"adding sessions.spawn_linked",
 		},
 		{
 			"sessions", "total_output_tokens",

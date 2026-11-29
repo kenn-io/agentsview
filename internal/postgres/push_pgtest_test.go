@@ -5,9 +5,12 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 
@@ -22,9 +25,9 @@ import (
 	"go.kenn.io/agentsview/internal/testutil"
 )
 
-// pgPushTestSchema is the schema push tests write to. Each top-level test has
-// its own database, so tests share this name and start from one template copy
-// in which EnsureSchema already created it.
+// pgPushTestSchema is the schema push tests write to. Each test that asks for
+// a database gets its own or an ancestor's, so tests share this name and start
+// from one template copy in which EnsureSchema already created it.
 const pgPushTestSchema = "agentsview_push_test"
 
 func TestPushPreservesLegacyOffsetTimestamps(t *testing.T) {
@@ -2365,6 +2368,68 @@ func TestPushMessagesSanitizesNULBytes(t *testing.T) {
 		"fast path should skip rewriting a NUL-field session")
 }
 
+// TestPushBoundaryStateKeepsOnlyWindowFingerprints verifies an incremental
+// push carries forward only fingerprints for sessions in its window, so the
+// boundary state stays bounded instead of growing with the whole archive.
+func TestPushBoundaryStateKeepsOnlyWindowFingerprints(t *testing.T) {
+	t.Parallel()
+	const schema = pgPushTestSchema
+	pg, err := Open(t.Context(), testPGSchemaURL(t, schema), schema, true)
+	require.NoError(t, err, "Open")
+	defer pg.Close()
+	ctx := t.Context()
+	require.NoError(t, EnsureSchema(ctx, pg, schema), "EnsureSchema")
+
+	localDB, err := db.Open(ctx, filepath.Join(t.TempDir(), "local.db"))
+	require.NoError(t, err, "db.Open")
+	defer localDB.Close()
+
+	sync := &Sync{
+		pg: pg, local: localDB, machine: "test-machine",
+		schema: schema, schemaDone: true,
+	}
+	session := func(id string) db.Session {
+		return db.Session{
+			ID: id, Project: "proj", Machine: "local", Agent: "claude",
+			MessageCount: 1, CreatedAt: "2026-01-01T00:00:00Z",
+		}
+	}
+	for _, id := range []string{"window-old", "window-changed"} {
+		require.NoError(t, localDB.UpsertSession(ctx, session(id)))
+		require.NoError(t, localDB.InsertMessages(ctx, []db.Message{{
+			SessionID: id, Role: "user", Content: "hi", ContentLength: 2,
+		}}))
+	}
+	boundaryIDs := func(t *testing.T) []string {
+		t.Helper()
+		raw, err := sync.effectiveSyncState().GetSyncState(
+			ctx, lastPushBoundaryStateKey,
+		)
+		require.NoError(t, err)
+		var state pushBoundaryState
+		require.NoError(t, json.Unmarshal([]byte(raw), &state))
+		return slices.Sorted(maps.Keys(state.Fingerprints))
+	}
+
+	res, err := sync.Push(ctx, false, nil)
+	require.NoError(t, err, "first Push")
+	require.Equal(t, 2, res.SessionsPushed)
+	require.Equal(t, []string{"window-changed", "window-old"}, boundaryIDs(t))
+
+	// Only window-changed moves past the first push's cutoff, so the
+	// boundary state must drop window-old's fingerprint instead of
+	// carrying it forward.
+	changed := session("window-changed")
+	changed.MessageCount = 2
+	mtime := time.Now().UnixNano()
+	changed.FileMtime = &mtime
+	require.NoError(t, localDB.UpsertSession(ctx, changed))
+	res, err = sync.Push(ctx, false, nil)
+	require.NoError(t, err, "second Push")
+	assert.Equal(t, 1, res.SessionsPushed)
+	assert.Equal(t, []string{"window-changed"}, boundaryIDs(t))
+}
+
 // TestPushIncrementalWithOnlyForeignMachineSessions verifies reset detection
 // does not misfire when every local session carries a machine value other than
 // s.machine (e.g. orphan-copied sessions kept from a previous machine name).
@@ -3684,4 +3749,31 @@ func TestFilteredPushReconcilesProjectMoveCommittedDuringPush(t *testing.T) {
 		`SELECT COUNT(*) FROM sessions WHERE id = $1`, sessionID,
 	).Scan(&count))
 	assert.Zero(t, count, "a session moved out of scope during the push must leave the remote")
+}
+
+func TestPushKeepsExternalParentFromPreparation(t *testing.T) {
+	t.Parallel()
+	local, syncer, _ := newUsageJournalFixture(t)
+	ctx := t.Context()
+	pgKeptSession(t, local, "launcher", "project-a", "2026-06-14")
+	pgKeptSession(t, local, "run", "project-a", "2026-06-14")
+	_, err := local.SetSessionExternalParent(ctx, "run", "launcher")
+	require.NoError(t, err)
+	changed := false
+	_, err = syncer.Push(ctx, true, func(progress storage.PushProgress) {
+		if !changed && progress.Phase == "preparing" && progress.SessionsTotal > 0 && progress.SessionsDone == progress.SessionsTotal {
+			changed = true
+			_, err := local.ClearSessionExternalParent(ctx, "run")
+			require.NoError(t, err)
+		}
+	})
+	require.NoError(t, err)
+	require.True(t, changed)
+	var parent string
+	require.NoError(t, syncer.pg.QueryRowContext(ctx, `SELECT COALESCE(external_parent_session_id, '') FROM sessions WHERE id='run'`).Scan(&parent))
+	assert.Equal(t, "launcher", parent)
+	_, err = syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.NoError(t, syncer.pg.QueryRowContext(ctx, `SELECT COALESCE(external_parent_session_id, '') FROM sessions WHERE id='run'`).Scan(&parent))
+	assert.Empty(t, parent)
 }

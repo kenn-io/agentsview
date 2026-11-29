@@ -24,11 +24,6 @@ func TestScopedDataVersionProviders(t *testing.T) {
 	)
 }
 
-func TestAntigravityCLIPromptEnvelopeUpgradeScopes(t *testing.T) {
-	assert.Equal(t, []parser.AgentType{parser.AgentAntigravityCLI},
-		ScopedDataVersionProviders(158, 160))
-}
-
 func TestCommitLinkUpgradeScope(t *testing.T) {
 	d := testDB(t)
 	for _, agent := range []string{"codex", "claude"} {
@@ -68,17 +63,12 @@ func TestImageTextCompatibilityVersion(t *testing.T) {
 	assert.Equal(t, 171, d.GetSessionDataVersion(t.Context(), "retry"))
 }
 
-// Version 134 reshapes Codex session IDs, so it must rebuild every provider.
-func TestCodexLegacyPageVersionRebuildsEveryProvider(t *testing.T) {
-	assert.Nil(t, ScopedDataVersionProviders(133, 134))
-}
-
 func TestDialogueUpgradeReparsesClassifiedProviders(t *testing.T) {
 	// The version before preserving classification, even after later upgrades.
 	const completedVersion = 145
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d := testDBAtPath(t, path, "completed Codex upgrade")
-	for _, agent := range []string{"codex", "pi", "hermes"} {
+	for _, agent := range []string{"codex", "pi", "vibe"} {
 		insertSession(t, d, agent, "project", func(s *Session) { s.Agent = agent })
 		require.NoError(t, d.SetSessionDataVersion(t.Context(), agent, completedVersion))
 	}
@@ -91,7 +81,7 @@ func TestDialogueUpgradeReparsesClassifiedProviders(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 	assert.False(t, reopened.NeedsResync())
-	assert.Equal(t, CurrentDataVersion(), reopened.GetSessionDataVersion(t.Context(), "hermes"))
+	assert.Equal(t, CurrentDataVersion(), reopened.GetSessionDataVersion(t.Context(), "vibe"))
 	assert.Equal(t, completedVersion, reopened.GetSessionDataVersion(t.Context(), "codex"))
 	assert.Equal(t, completedVersion, reopened.GetSessionDataVersion(t.Context(), "pi"))
 }
@@ -190,4 +180,34 @@ func TestAdvanceScopedDataVersion(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestScopedUpgradePending(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+
+	pending, err := d.ScopedUpgradePending(ctx)
+	require.NoError(t, err)
+	assert.False(t, pending)
+
+	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx,
+			"INSERT INTO stats(key, value) VALUES (?, ?)",
+			scopedUpgradePendingKey, dataVersion,
+		)
+		return err
+	}))
+	pending, err = d.ScopedUpgradePending(ctx)
+	require.NoError(t, err)
+	assert.True(t, pending)
+
+	require.NoError(t, d.CompleteScopedUpgrade(ctx))
+	pending, err = d.ScopedUpgradePending(ctx)
+	require.NoError(t, err)
+	assert.False(t, pending)
+
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	_, err = d.ScopedUpgradePending(canceled)
+	assert.ErrorIs(t, err, context.Canceled)
 }

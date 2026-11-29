@@ -456,8 +456,11 @@ test.describe('Dashboard', () => {
       { state: 'visible', timeout: 5_000 }
     );
 
+    // Totals count subagent sessions but the other panels show root
+    // sessions only, so a model that only subagents use leaves them empty.
+    // claude-opus-4-6 runs root sessions throughout the corpus window.
     const rows = modelDropdown.locator('.kit-filter-dropdown__item');
-    await rows.filter({ hasText: /claude/i }).first().click();
+    await rows.filter({ hasText: 'claude-opus-4-6' }).click();
     await page.waitForTimeout(1500);
     await snap(page, 'analytics-model-filter');
 
@@ -2319,28 +2322,6 @@ test.describe('Session Vital Signs', () => {
     const aside = page.locator('aside.vitals');
     await expect(aside).toBeVisible({ timeout: 5_000 });
     await snapEl(aside, 'vital-signs-panel');
-  });
-});
-
-// ── Trends ──────────────────────────────────────────────
-
-test.describe('Trends', () => {
-  test.beforeEach(async ({ page }) => {
-    await page.setViewportSize(FULL);
-    await waitForApp(page);
-  });
-
-  test('trends page', async ({ page }) => {
-    await page.goto('/trends');
-    await page.waitForSelector('.trends-page', { timeout: 10_000 });
-    // The default-terms request resolves async; wait for both the
-    // chart svg lines and the term-table rows so the page is fully
-    // populated before we snap.
-    await page.waitForSelector('.term-table-wrap tbody tr', {
-      timeout: 15_000,
-    });
-    await page.waitForTimeout(1500);
-    await snap(page, 'trends');
   });
 });
 

@@ -1,4 +1,6 @@
 import { SvelteMap } from "svelte/reactivity";
+import { showFlash } from "@kenn-io/kit-ui";
+import { m } from "../i18n/index.js";
 import { failureMessage } from "../utils/failure.js";
 import type { DataChangedEvent } from "../api/client.js";
 import {
@@ -863,7 +865,7 @@ class SessionsStore {
               this.activeSessionId === id &&
               this.navigateRead.isCurrent(signal)
             ) {
-              if (router.sessionId === id) router.replaceSession(result.id);
+              if (router.sessionId === id) router.sessionId = result.id;
               await this.navigateToSession(result.id);
               return;
             }
@@ -943,7 +945,7 @@ class SessionsStore {
 
   async refreshActiveSession() {
     const id = this.activeSessionId;
-    if (!id) return;
+    if (!id) return false;
     const version = ++this.refreshVersion;
     const signal = this.refreshRead.begin();
     try {
@@ -953,18 +955,20 @@ class SessionsStore {
         this.activeSessionId !== id ||
         !this.refreshRead.isCurrent(signal)
       ) {
-        return;
+        return false;
       }
       if (this.byId.has(id)) {
         this.details.set(id, { ...this.details.get(id), ...session });
         this.updateActiveIndex(session);
       }
       this.markActiveSessionFound(id);
+      return this.byId.has(id);
     } catch (err) {
       // Session may have been deleted
       if (this.refreshVersion === version && this.refreshRead.isCurrent(signal)) {
         this.markActiveSessionMissing(id, err);
       }
+      return false;
     } finally {
       this.refreshRead.finish(signal);
     }
@@ -983,18 +987,20 @@ class SessionsStore {
         this.activeSessionId !== parentId ||
         !this.childSessionsRead.isCurrent(signal)
       ) {
-        return;
+        return false;
       }
       const map = new Map<string, Session>();
       for (const child of children) {
         map.set(child.id, child);
       }
       this.childSessions = map;
+      return true;
     } catch {
       if (this.childSessionsVersion !== version || this.activeSessionId !== parentId) {
-        return;
+        return false;
       }
       this.childSessions = new Map();
+      return false;
     } finally {
       this.childSessionsRead.finish(signal);
     }
@@ -1350,7 +1356,12 @@ class SessionsStore {
   }
 
   async deleteSession(id: string) {
-    await SessionsService.deleteApiV1SessionsById({ id });
+    try {
+      await SessionsService.deleteApiV1SessionsById({ id });
+    } catch (err) {
+      showFlash(m.session_delete_failed({ reason: failureMessage(err) }), { tone: "danger" });
+      throw err;
+    }
     if (this.activeSessionId === id) {
       this.setActiveSession(null);
     }
@@ -1361,7 +1372,12 @@ class SessionsStore {
 
   async batchDeleteSessions(ids: string[]) {
     if (ids.length === 0) return;
-    await SessionsService.postApiV1SessionsBatchDelete({ session_ids: ids });
+    try {
+      await SessionsService.postApiV1SessionsBatchDelete({ session_ids: ids });
+    } catch (err) {
+      showFlash(m.session_delete_failed({ reason: failureMessage(err) }), { tone: "danger" });
+      throw err;
+    }
     const idSet = new Set(ids);
     if (this.activeSessionId && idSet.has(this.activeSessionId)) {
       this.setActiveSession(null);
@@ -1406,6 +1422,11 @@ class SessionsStore {
   }
 
   invalidateFilterCaches() {
+    this.refreshFilterOptions();
+    void sync.loadStats(this.metadataParams);
+  }
+
+  refreshFilterOptions() {
     this.invalidateProjectCache();
     this.agentsVersion++;
     this.agentsLoaded = false;
@@ -1413,7 +1434,6 @@ class SessionsStore {
     this.resetMachineCatalog();
     void this.loadAgents();
     void this.loadMachines();
-    void sync.loadStats(this.metadataParams);
   }
 
   // Newer metadata can make a previously resolved display name ambiguous.

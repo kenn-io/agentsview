@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/kept"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // embeddableMessagePredicate matches messages the search surfaces: not
@@ -86,11 +88,26 @@ func (s *Store) Search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 	if f.Limit <= 0 || f.Limit > db.MaxSearchLimit {
 		f.Limit = db.DefaultSearchLimit
 	}
-	version, err := s.tablePartsFingerprint(ctx, []string{"sessions", "messages", "image_text"})
+	snapshotCtx, err := s.withPartsSnapshot(ctx)
 	if err != nil {
 		return s.search(ctx, f)
 	}
-	return s.searchReads.Do(ctx, f.Slot(), version, func(ctx context.Context) (db.SearchPage, error) { return s.search(ctx, f) })
+	snapshot := snapshotCtx.Value(partsSnapshotKey{}).(partsSnapshot)
+	version, ok, err := s.usageRowsVersion(snapshotCtx, []string{"sessions", "messages", "image_text"}, "")
+	if err != nil || !ok {
+		return s.search(ctx, f)
+	}
+	return s.searchReads.DoChecked(ctx, f.Slot(), version, func(ctx context.Context) (db.SearchPage, bool, error) {
+		ctx = context.WithValue(ctx, partsSnapshotKey{}, snapshot)
+		return kept.LoadJSON(&s.usageDisk, "search|"+f.Slot(), version, func() bool {
+			return s.usageCaptureStable(ctx, "sessions", "messages", "image_text")
+		}, func() (db.SearchPage, error) {
+			if s.beforeSearch != nil {
+				s.beforeSearch()
+			}
+			return s.search(ctx, f)
+		})
+	})
 }
 
 func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, error) {
@@ -604,11 +621,11 @@ func (s *Store) collectContentRegexMatches(
 	if err != nil {
 		return nil, &db.SearchInputError{Msg: fmt.Sprintf("search: invalid regex: %v", err)}
 	}
-	prefix, _ := re.LiteralPrefix()
+	literals := boundRegexRequiredText(db.RegexRequiredText(re))
 	scopeWhere, scopeArgs := contentScope(f)
 	var all []contentCandidate
 	for _, source := range f.Sources {
-		candidates, err := s.collectContentSource(ctx, source, scopeWhere, scopeArgs, prefix, f)
+		candidates, err := s.collectContentSource(ctx, source, scopeWhere, scopeArgs, literals, f)
 		if err != nil {
 			return nil, err
 		}
@@ -649,18 +666,27 @@ func (s *Store) collectContentRegexMatches(
 	return out, nil
 }
 
+// boundRegexRequiredText limits inlined ClickHouse query text, which repeats
+// each escaped literal across result branches.
+func boundRegexRequiredText(literals []db.RegexText) []db.RegexText {
+	for i := range literals {
+		literals[i].Text = stringutil.SafeTruncate(literals[i].Text, 512)
+	}
+	return literals
+}
+
 func (s *Store) collectContentSource(
-	ctx context.Context, source, scopeWhere string, scopeArgs []any, prefix string, f db.ContentSearchFilter,
+	ctx context.Context, source, scopeWhere string, scopeArgs []any, literals []db.RegexText, f db.ContentSearchFilter,
 ) ([]contentCandidate, error) {
 	eventAnchorJoin := db.LexicalEventAnchorJoinSQL(f.Scope)
 
 	var query string
 	args := append([]any{}, scopeArgs...)
-	// Call prefixFilter in SQL text order: its argument follows the
+	// Call prefixFilter in SQL text order: its arguments follow the
 	// placeholders already in args.
 	prefixFilter := func(col string) string {
 		b := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)
-		filter := b.RegexPrefixFilter(col, prefix)
+		filter := b.RegexLiteralFilter(col, literals)
 		args = append(args, b.Args()...)
 		return filter
 	}

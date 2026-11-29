@@ -809,12 +809,13 @@ func chPreparedUsageNormSource() chUsageNormSource {
 	}
 }
 
-// chUsageCTEFromRawSource renders the usage CTEs over rawSQL. sessionID names
-// the one session rawSQL is restricted to, or is empty for a read of many
-// sessions.
+// chUsageCTEFromRawSource renders the usage CTEs over rawSQL. localize adds
+// usage_localized after usage_normalized; without it the CTEs end at
+// usage_normalized. sessionID names the one session rawSQL is restricted to,
+// or is empty for a read of many sessions.
 func chUsageCTEFromRawSource(
 	f db.UsageFilter, rawSQL string, args []any,
-	preferCompleteClaudeSnapshots bool, norms chUsageNormSource, sessionID string,
+	localize bool, norms chUsageNormSource, sessionID string,
 ) (string, []any) {
 	localDateSQL, localDateArg := chUsageLocalDateSQL(f)
 	priceModelSQL := norms.priceModel
@@ -828,7 +829,11 @@ func chUsageCTEFromRawSource(
 		datePred += " AND local_date <= ?"
 		dateArgs = append(dateArgs, f.To)
 	}
-	dedupCTE, dedupArgs := chUsageSnapshotDedupCTE(f, preferCompleteClaudeSnapshots, sessionID)
+	var dedupCTE string
+	var dedupArgs []any
+	if localize {
+		dedupCTE, dedupArgs = chUsageSnapshotDedupCTE(f, sessionID)
+	}
 	maxTok := db.MaxPlausibleTokens
 	query := fmt.Sprintf(`
 		WITH usage_raw AS (
@@ -859,7 +864,7 @@ func chUsageCTEFromRawSource(
 				%[13]s AS price_key
 			FROM usage_raw
 			WHERE %[3]s
-		),%[6]s`, rawSQL, localDateSQL, datePred, maxTok,
+		)%[6]s`, rawSQL, localDateSQL, datePred, maxTok,
 		priceModelSQL, dedupCTE,
 		norms.input, norms.output, norms.cacheCreate, norms.cacheCreate1h,
 		norms.cacheRead, norms.reasoning,
@@ -887,12 +892,10 @@ func chUsageSessionFilterSQL(f db.UsageFilter, sessionColumn, modelColumn string
 
 // chUsageSnapshotDedupCTE renders usage_localized: the usage_normalized rows
 // that survive Claude snapshot ranking, the session and model filters, and
-// deduplication, with their session columns.
+// deduplication, with their session columns. The text starts with the comma
+// that separates it from usage_normalized.
 //
-// Without snapshot preference, rows deduplicate by dedup_group alone and keep
-// the session columns usage_raw gave them.
-//
-// With it, each Claude request keeps the row with the most output, credited
+// Each Claude request keeps the row with the most output, credited
 // to the session that saw the request first; every other row keeps the first
 // row of its dedup_group. Both rankings run as one window pass over the
 // columns they read, partitioned by the Claude request for Claude rows and by
@@ -902,32 +905,7 @@ func chUsageSessionFilterSQL(f db.UsageFilter, sessionColumn, modelColumn string
 // columns from one read of sessions. Filters apply where the old per-stage
 // form applied them: before deduplication for other rows, and to the
 // credited session after ranking for Claude rows.
-func chUsageSnapshotDedupCTE(
-	f db.UsageFilter, preferCompleteClaudeSnapshots bool, sessionID string,
-) (string, []any) {
-	if !preferCompleteClaudeSnapshots {
-		evidenceSelect := ""
-		if f.PairwiseSides {
-			evidenceSelect = `,
-				arrayFilter(value -> value != model, groupUniqArray(model) OVER (
-					PARTITION BY dedup_group ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
-				)) AS inexact_models,
-				arrayFilter(value -> value != project, groupUniqArray(project) OVER (
-					PARTITION BY dedup_group ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
-				)) AS inexact_projects`
-		}
-		return `
-		usage_localized AS (
-			SELECT *,
-				row_number() OVER (
-					PARTITION BY dedup_group
-					ORDER BY ts ASC, session_id ASC,
-						COALESCE(message_ordinal, -1) ASC
-				) AS dedup_rank` + evidenceSelect + `
-			FROM usage_normalized
-			QUALIFY dedup_rank = 1
-		)`, nil
-	}
+func chUsageSnapshotDedupCTE(f db.UsageFilter, sessionID string) (string, []any) {
 	var args []any
 	rowFilter, rowFilterArgs := chUsageSessionFilterSQL(f, "session_id", "model")
 	inputWhere := ""
@@ -976,7 +954,7 @@ func chUsageSnapshotDedupCTE(
 	// Claude rows rank by most output, then latest; other rows by earliest.
 	// One ORDER BY serves both: each row's sort keys for the other kind are
 	// constant within its partition.
-	return `
+	return `,
 		usage_rank_input AS (
 			SELECT session_id, ts, message_ordinal, model,
 				output_tokens_norm, web_search_requests_norm,
@@ -2708,7 +2686,9 @@ func carryRawUsage[T any](ctx context.Context, s *Store, memo *kept.Memo[T], sta
 }
 
 func (s *Store) usageCarryPublished(ctx context.Context) bool {
-	// Rows from a different content version identify an interrupted publication.
+	// Rows older than the session's content_version or newer than its
+	// rows_version identify an interrupted publication. An append keeps older
+	// rows between the two.
 	// Unequal usable-row counts reject a replacement interrupted after deleting old rows.
 	// A newer snapshot can contain metadata the session has not published yet.
 	// Count all rows raw Usage reads, including older content versions.
@@ -2719,7 +2699,7 @@ func (s *Store) usageCarryPublished(ctx context.Context) bool {
 		(SELECT count() FROM (SELECT session_id, min(push_version) AS oldest, max(push_version) AS newest FROM (
 			SELECT session_id, push_version FROM usage_messages UNION ALL
 			SELECT session_id, push_version FROM usage_events) GROUP BY session_id) r
-			INNER JOIN sessions AS s ON s.id = r.session_id WHERE r.oldest < s.content_version OR r.newest > s.content_version)
+			INNER JOIN sessions AS s ON s.id = r.session_id WHERE r.oldest < s.content_version OR r.newest > s.rows_version)
 		+ (SELECT count() FROM usage_session_snapshots AS s
 			LEFT JOIN (SELECT session_id, count() AS n FROM (` + raw + `) GROUP BY session_id) r ON r.session_id = s.id
 			WHERE if(s.prepares_usage, arrayCount((present, model) -> ` + chStoredMessageUsable("present", "model") + `,
@@ -2952,6 +2932,8 @@ func (s *Store) readUsageRowIdentities(
 		switch table {
 		case "messages":
 			columns = "session_id, ordinal, push_version"
+		case "image_text":
+			columns = "session_id, source_kind, message_ordinal, call_index, event_index, image_index, processor, push_version"
 		case "usage_session_snapshots":
 			// Revision identifies the usage arrays without hashing them; push_version identifies publication.
 			columns = "id, revision, push_version"
@@ -3035,9 +3017,12 @@ func tableValuesFingerprint(tables []string, value func(string) string) string {
 type partsSnapshot map[string]tableParts
 
 // tableParts lists one table's active parts and a digest of their names and
-// files.
+// files. uuid names the table itself: a table swapped in under the same name
+// starts its block numbers over, so its parts can look like a merge of the
+// parts the old table had.
 type tableParts struct {
 	digest string
+	uuid   string
 	parts  []partInfo
 }
 
@@ -3045,9 +3030,11 @@ type partsSnapshotKey struct{}
 
 // readPartsSnapshot reads the active parts of every table in one query.
 func (s *Store) readPartsSnapshot(ctx context.Context) (partsSnapshot, error) {
-	rows, err := s.queryContext(ctx, `SELECT table, name, partition_id, min_block_number, max_block_number,
-		data_version, rows, hash_of_all_files
-		FROM system.parts WHERE database = currentDatabase() AND active ORDER BY table, name`)
+	rows, err := s.queryContext(ctx, `SELECT p.table, p.name, p.partition_id, p.min_block_number, p.max_block_number,
+		p.data_version, p.rows, p.hash_of_all_files, toString(t.uuid)
+		FROM system.parts AS p
+		LEFT JOIN (SELECT name, uuid FROM system.tables WHERE database = currentDatabase()) AS t ON t.name = p.table
+		WHERE p.database = currentDatabase() AND p.active ORDER BY p.table, p.name`)
 	if err != nil {
 		return nil, fmt.Errorf("reading clickhouse parts: %w", err)
 	}
@@ -3058,7 +3045,9 @@ func (s *Store) readPartsSnapshot(ctx context.Context) (partsSnapshot, error) {
 		var table string
 		var p partInfo
 		var dataVersion uint64
-		if err := rows.Scan(&table, &p.name, &p.partition, &p.minBlock, &p.maxBlock, &dataVersion, &p.rows, &p.files); err != nil {
+		var uuid string
+		if err := rows.Scan(&table, &p.name, &p.partition, &p.minBlock, &p.maxBlock, &dataVersion, &p.rows, &p.files,
+			&uuid); err != nil {
 			return nil, fmt.Errorf("scanning clickhouse parts: %w", err)
 		}
 		// A part's data version is its first block until a mutation
@@ -3067,6 +3056,7 @@ func (s *Store) readPartsSnapshot(ctx context.Context) (partsSnapshot, error) {
 			p.mutation = int64(dataVersion)
 		}
 		tp := snapshot[table]
+		tp.uuid = uuid
 		tp.parts = append(tp.parts, p)
 		snapshot[table] = tp
 		sum, ok := digests[table]

@@ -1,11 +1,14 @@
 package git
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -155,4 +158,81 @@ echo '[]'
 	got, err := os.ReadFile(sideChannel)
 	require.NoError(t, err, "read side channel")
 	assert.Equal(t, "injected-token-123", string(got), "GH_TOKEN in env")
+}
+
+func TestHeadBranchPRsFork(t *testing.T) {
+	dir := writeGhStub(t, `#!/bin/sh
+case "$*" in
+ *"--hostname github.com"*) ;;
+ *) echo "missing hostname" >&2; exit 1 ;;
+esac
+case "$*" in
+ *"/issues/"*) echo '[[{"event":"reopened","created_at":"2026-03-01T00:00:00Z"}],[{"event":"closed","created_at":"2026-02-01T00:00:00Z"}]]' ;;
+ *repos/example/fork/pulls*) echo '[[{"html_url":"https://github.com/example/fork/pull/1","number":1,"created_at":"2026-01-01T00:00:00Z","state":"open","closed_at":null,"head":{"ref":"feature","repo":{"full_name":"example/fork"}}}],[{"html_url":"https://github.com/example/fork/pull/9","number":9,"created_at":"2026-01-01T00:00:00Z","state":"open","closed_at":null,"head":{"ref":"feature","repo":{"full_name":"example/other"}}}]]' ;;
+ *repos/upstream/project/pulls*) echo '[[],[{"html_url":"https://github.com/upstream/project/pull/2","number":2,"created_at":"2026-01-01T00:00:00Z","state":"open","closed_at":null,"head":{"ref":"feature","repo":{"full_name":"example/fork"}}}]]' ;;
+ *) echo '{"full_name":"example/fork","parent":{"full_name":"upstream/project"}}' ;;
+esac
+`)
+	prependPath(t, dir)
+	t.Setenv("GH_HOST", "example.org")
+	got, err := HeadBranchPRs(t.Context(), "example/fork", "feature", "token", []time.Time{time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC)})
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	assert.Equal(t, "upstream/project", got[1].Repository)
+	for _, tt := range []struct {
+		at   string
+		want bool
+	}{{"2025-12-31T23:59:59Z", false}, {"2026-01-15T00:00:00Z", true}, {"2026-02-15T00:00:00Z", false}, {"2026-03-15T00:00:00Z", true}} {
+		at, err := time.Parse(time.RFC3339, tt.at)
+		require.NoError(t, err)
+		assert.Equal(t, tt.want, got[0].OpenAt(at))
+	}
+}
+
+func TestHeadBranchPRsPropagatesAPIErrors(t *testing.T) {
+	for _, stage := range []string{"repo", "pulls", "events"} {
+		t.Run(stage, func(t *testing.T) {
+			dir := writeGhStub(t, `#!/bin/sh
+case "$*" in
+ *"/issues/"*) case "$FAIL_STAGE" in events) echo 'HTTP 404: Not Found' >&2; exit 1 ;; *) echo '[[]]' ;; esac ;;
+ *"/pulls"*) case "$FAIL_STAGE" in pulls) echo 'HTTP 404: Not Found' >&2; exit 1 ;; *) echo '[[{"html_url":"https://github.com/example/project/pull/1","number":1,"created_at":"2026-01-01T00:00:00Z","state":"open","closed_at":null,"head":{"ref":"feature","repo":{"full_name":"example/project"}}}]]' ;; esac ;;
+ *) case "$FAIL_STAGE" in repo) echo 'HTTP 404: Not Found' >&2; exit 1 ;; *) echo '{"full_name":"example/project"}' ;; esac ;;
+esac
+`)
+			prependPath(t, dir)
+			t.Setenv("FAIL_STAGE", stage)
+			_, err := HeadBranchPRs(t.Context(), "example/project", "feature", "token", []time.Time{time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC)})
+			require.ErrorContains(t, err, "HTTP 404")
+		})
+	}
+}
+
+func TestHeadBranchPRsSkipsUnrelatedTimelines(t *testing.T) {
+	var prs []string
+	for i := 1; i <= 100; i++ {
+		prs = append(prs, fmt.Sprintf(`{"html_url":"https://github.com/example/project/pull/%d","number":%d,"created_at":"2025-01-01T00:00:00Z","state":"closed","closed_at":"2025-06-01T00:00:00Z","head":{"ref":"feature","repo":{"full_name":"example/project"}}}`, i, i))
+	}
+	prs = append(prs, `{"html_url":"https://github.com/example/project/pull/101","number":101,"created_at":"2025-01-01T00:00:00Z","state":"open","closed_at":null,"head":{"ref":"feature","repo":{"full_name":"example/project"}}}`)
+	pulls := filepath.Join(t.TempDir(), "pulls.json")
+	log := filepath.Join(t.TempDir(), "events")
+	require.NoError(t, os.WriteFile(pulls, []byte("[["+strings.Join(prs[:100], ",")+"],["+prs[100]+"]]"), 0o600))
+	dir := writeGhStub(t, `#!/bin/sh
+case "$*" in
+ *"/issues/"*) printf x >> "$EVENT_LOG"; echo '[[{"event":"closed","created_at":"2026-02-01T00:00:00Z"},{"event":"reopened","created_at":"2026-03-01T00:00:00Z"}]]' ;;
+ *"/pulls"*) cat "$PULLS_FILE" ;;
+ *) echo '{"full_name":"example/project"}' ;;
+esac
+`)
+	prependPath(t, dir)
+	t.Setenv("EVENT_LOG", log)
+	t.Setenv("PULLS_FILE", pulls)
+	calls := []time.Time{time.Date(2026, 1, 15, 0, 0, 0, 0, time.UTC)}
+	got, err := HeadBranchPRs(t.Context(), "example/project", "feature", "token", calls)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, 101, got[0].Number)
+	assert.True(t, got[0].OpenAt(calls[0]))
+	data, err := os.ReadFile(log)
+	require.NoError(t, err)
+	assert.Equal(t, "x", string(data))
 }

@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/requestsign"
 	"go.kenn.io/agentsview/internal/service"
+	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
 
 // errHTTPNotFound is returned by the generated client adapter for 404 responses so callers
@@ -53,6 +54,13 @@ type httpStatusError struct {
 	path       string
 	statusCode int
 	body       []byte
+}
+
+type sessionRefreshNotStartedError struct{ error }
+
+func (e *sessionRefreshNotStartedError) Unwrap() error { return e.error }
+func (e *sessionRefreshNotStartedError) Is(target error) bool {
+	return target == syncpkg.ErrSessionRefreshNotStarted
 }
 
 func (e *httpStatusError) Error() string {
@@ -279,6 +287,9 @@ func (b *httpBackend) FindSessionIDsByPartial(
 func (b *httpBackend) FindSessionIDsByRawSuffix(
 	ctx context.Context, raw string, limit int,
 ) ([]string, error) {
+	if err := b.requireRawLookup(ctx); err != nil {
+		return nil, err
+	}
 	q := &apiclient.GetAPIV1SessionIdsResolveQuery{Partial: raw, RawSuffix: new(true)}
 	if limit > 0 {
 		q.Limit = new(int64(limit))
@@ -295,9 +306,7 @@ func (b *httpBackend) FindSessionIDsByRawSuffix(
 		return nil, err
 	}
 	if response.JSON200.RawSuffix == nil || !*response.JSON200.RawSuffix {
-		return nil, errors.New(
-			"server does not acknowledge raw session ID lookup",
-		)
+		return nil, service.ErrRawLookupUnsupported
 	}
 	return response.JSON200.Ids, nil
 }
@@ -325,12 +334,27 @@ func (b *httpBackend) requireAPIVersion(ctx context.Context, minVersion int, fea
 		version = capabilities.APIVersion
 	}
 	if version < minVersion {
-		return fmt.Errorf(
-			"server API version %d does not support %s; restart or upgrade the server",
-			version, feature,
-		)
+		return &apiVersionError{version: version, feature: feature}
 	}
 	return nil
+}
+
+type apiVersionError struct {
+	version int
+	feature string
+}
+
+func (e *apiVersionError) Error() string {
+	return fmt.Sprintf("server API version %d does not support %s; restart or upgrade the server", e.version, e.feature)
+}
+
+// Only a confirmed old version means raw lookup is unsupported; a failed probe stays an ordinary error.
+func (b *httpBackend) requireRawLookup(ctx context.Context) error {
+	err := b.requireAPIVersion(ctx, service.RawSessionLookupAPIVersion, "raw session ID lookup")
+	if _, ok := errors.AsType[*apiVersionError](err); ok {
+		return fmt.Errorf("%w: %w", service.ErrRawLookupUnsupported, err)
+	}
+	return err
 }
 
 func (b *httpBackend) List(
@@ -674,6 +698,14 @@ func (b *httpBackend) Sync(
 		return nil, fmt.Errorf("sync: daemon at %s: %w", b.baseURL, db.ErrReadOnly)
 	}
 	if err := serviceResponseError(response.HTTPResponse, response.Body, err); err != nil {
+		if response.StatusCode == http.StatusConflict {
+			var body struct {
+				Code string `json:"code"`
+			}
+			if json.Unmarshal(response.Body, &body) == nil && body.Code == service.SessionRefreshNotStartedCode {
+				return nil, &sessionRefreshNotStartedError{err}
+			}
+		}
 		return nil, err
 	}
 
@@ -962,6 +994,11 @@ func (b *httpBackend) SearchContent(
 	response, err := api.GetAPIV1SearchContentWithResponse(ctx, &apiclient.GetAPIV1SearchContentRequestOptions{Query: q}, editors...)
 	if response == nil {
 		return nil, err
+	}
+	if response.HTTPResponse != nil {
+		if deadline, parseErr := time.Parse(time.RFC3339Nano, response.HTTPResponse.Header.Get(db.ContentScanDeadlineHeader)); parseErr == nil {
+			db.SetContentScanDeadline(ctx, deadline)
+		}
 	}
 	out := response.JSON200
 	err = serviceResponseError(response.HTTPResponse, response.Body, err)

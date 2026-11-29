@@ -210,24 +210,40 @@ func commitCommandText(input string) string {
 		return signals.CommandText(input)
 	}
 	// A batch's output and process IDs do not identify which new call owns them.
-	matches := commitCommandRE.FindAllStringSubmatch(input, -1)
-	if len(commitToolCallRE.FindAllStringIndex(input, -1)) != 1 || len(matches) != 1 {
+	if len(commitToolCallRE.FindAllStringIndex(input, -1)) != 1 || len(commitCommandRE.FindAllStringIndex(input, -1)) != 1 {
 		return ""
 	}
-	literal := matches[0][1]
-	if strings.Contains(literal, "${") {
+	commands := literalCommands(input)
+	if len(commands) != 1 {
 		return ""
 	}
-	var decoded strings.Builder
-	for rest := literal[1 : len(literal)-1]; rest != ""; {
-		r, _, tail, err := strconv.UnquoteChar(rest, literal[0])
-		if err != nil {
-			return ""
+	return commands[0]
+}
+
+func literalCommands(input string) []string {
+	var commands []string
+	for _, match := range commitCommandRE.FindAllStringSubmatchIndex(input, -1) {
+		after := strings.TrimLeft(input[match[1]:], " \t\r\n")
+		literal := input[match[2]:match[3]]
+		if len(after) == 0 || (after[0] != ',' && after[0] != '}') || strings.Contains(literal, "${") {
+			continue
 		}
-		decoded.WriteRune(r)
-		rest = tail
+		var decoded strings.Builder
+		valid := true
+		for rest := literal[1 : len(literal)-1]; rest != ""; {
+			r, _, tail, err := strconv.UnquoteChar(rest, literal[0])
+			if err != nil {
+				valid = false
+				break
+			}
+			decoded.WriteRune(r)
+			rest = tail
+		}
+		if valid {
+			commands = append(commands, decoded.String())
+		}
 	}
-	return decoded.String()
+	return commands
 }
 
 type commitCall struct {
@@ -327,61 +343,90 @@ func invokesGitCommit(command string) bool {
 	return commitInvocationRE.MatchString(command)
 }
 
-func commitLinks(calls []commitCall, cwd string) []CommitLink {
-	var links []CommitLink
-	pending := map[string]commitCall{}
-	seen := map[string]bool{}
+type shellOutput struct {
+	call   commitCall
+	chunks []string
+	orders []int
+}
+
+// shellOutputs attributes process output to the command that started it.
+func shellOutputs(calls []commitCall) []shellOutput {
+	var owned []shellOutput
+	pending := map[string]int{}
+	order := 0
 	for _, call := range calls {
 		outputs, running := callOutput(call.result)
 		command := commitCommandText(call.input)
-		isCommit := invokesGitCommit(command)
+		isCommand := invokesGitCommit(command) || pushCommandRE.MatchString(command)
 		pollIDs := commitPollIDs(call.input, call.toolName)
-		if isCommit {
+		owner := -1
+		if isCommand {
+			owner = len(owned)
+			owned = append(owned, shellOutput{call: call})
 			for _, process := range running {
 				if !slices.Contains(pollIDs, process) {
-					pending[process] = call
+					pending[process] = owner
 				}
 			}
-		} else if len(pollIDs) == 0 {
-			continue
-		}
-		// A call that only polls one execution owns its output even after it finishes.
-		singleOwner, singlePoll := commitCall{}, !isCommit && len(pollIDs) == 1 && (call.toolName != "exec" || len(commitToolCallRE.FindAllStringIndex(call.input, -1)) == 1)
-		if singlePoll {
+		} else if len(pollIDs) == 1 && (call.toolName != "exec" || len(commitToolCallRE.FindAllStringIndex(call.input, -1)) == 1) {
 			var ok bool
-			if singleOwner, ok = pending[pollIDs[0]]; !ok {
+			owner, ok = pending[pollIDs[0]]
+			if !ok {
 				continue
 			}
 			delete(pending, pollIDs[0])
 			for _, process := range running {
-				pending[process] = singleOwner
+				pending[process] = owner
 			}
+		} else if len(pollIDs) == 0 {
+			continue
 		}
 		for _, output := range outputs {
-			owner := call
-			if singlePoll {
-				owner = singleOwner
-			} else if len(pollIDs) > 0 {
-				// Mixed calls need a process ID to distinguish polled and new output.
-				pollID := output.process
-				if !isCommit && !slices.Contains(pollIDs, pollID) {
-					continue
-				}
+			index := owner
+			if len(pollIDs) > 0 && (isCommand || owner < 0) {
 				var ok bool
-				if owner, ok = pending[pollID]; !ok {
+				index, ok = pending[output.process]
+				if !ok || !slices.Contains(pollIDs, output.process) {
 					continue
 				}
 			}
-			for _, match := range commitSummaryRE.FindAllStringSubmatch(output.text, -1) {
-				if seen[match[2]] {
-					continue
-				}
-				seen[match[2]] = true
-				link := owner.CommitLink
-				link.SHA, link.Branch, link.Subject = match[2], match[1], match[3]
-				link.Repository = commitRepository(owner.input, cwd)
-				links = append(links, link)
+			if index >= 0 && index < len(owned) {
+				owned[index].chunks = append(owned[index].chunks, output.text)
+				owned[index].orders = append(owned[index].orders, order)
+				order++
 			}
+		}
+	}
+	return owned
+}
+
+func commitLinks(calls []commitCall, cwd string) []CommitLink {
+	var links []CommitLink
+	seen := map[string]bool{}
+	type commitChunk struct {
+		call  commitCall
+		text  string
+		order int
+	}
+	var chunks []commitChunk
+	for _, output := range shellOutputs(calls) {
+		if invokesGitCommit(commitCommandText(output.call.input)) {
+			for i, chunk := range output.chunks {
+				chunks = append(chunks, commitChunk{output.call, chunk, output.orders[i]})
+			}
+		}
+	}
+	slices.SortStableFunc(chunks, func(a, b commitChunk) int { return cmp.Compare(a.order, b.order) })
+	for _, chunk := range chunks {
+		for _, match := range commitSummaryRE.FindAllStringSubmatch(chunk.text, -1) {
+			if seen[match[2]] {
+				continue
+			}
+			seen[match[2]] = true
+			link := chunk.call.CommitLink
+			link.SHA, link.Branch, link.Subject = match[2], match[1], match[3]
+			link.Repository = commitRepository(chunk.call.input, cwd)
+			links = append(links, link)
 		}
 	}
 	return links
@@ -389,10 +434,10 @@ func commitLinks(calls []commitCall, cwd string) []CommitLink {
 
 func commitLinkCandidate(input, tool, category string) bool {
 	return (category == "Bash" || tool == "wait") &&
-		(invokesGitCommit(commitCommandText(input)) || len(commitPollIDs(input, tool)) > 0)
+		(invokesGitCommit(commitCommandText(input)) || pushCommandRE.MatchString(commitCommandText(input)) || len(commitPollIDs(input, tool)) > 0)
 }
 
-func bumpIncrementalTranscriptRevisionTx(tx transactionQueries, sessionID string, msgs []Message, update IncrementalSessionUpdate) error {
+func bumpIncrementalTranscriptRevisionTx(ctx context.Context, tx transactionQueries, sessionID string, msgs []Message, update IncrementalSessionUpdate, usageOnly bool) error {
 	// Replacements can remove evidence. Appends only affect links through
 	// commit commands and polls, including late results for existing calls.
 	refresh := update.ReplaceFromOrdinal != nil
@@ -444,6 +489,15 @@ func bumpIncrementalTranscriptRevisionTx(tx transactionQueries, sessionID string
 			return err
 		}
 	}
+	if !usageOnly {
+		if update.ReplaceFromOrdinal != nil {
+			if err := refreshSessionPromptPRLinksTx(ctx, tx, sessionID); err != nil {
+				return err
+			}
+		} else if err := appendSessionPromptPRLinksTx(ctx, tx, sessionID, msgs); err != nil {
+			return err
+		}
+	}
 	return refreshIncrementalImageTextOccurrencesTx(tx, sessionID, msgs, ids)
 }
 
@@ -471,7 +525,7 @@ func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error 
 	}
 	rows, err := tx.Query(`SELECT id, input_json FROM tool_calls
  WHERE session_id=? AND (category='Bash' OR tool_name='wait')
- AND input_json LIKE '%git%' AND input_json LIKE '%commit%'`, sessionID)
+ AND input_json LIKE '%git%' AND (input_json LIKE '%push%' OR input_json LIKE '%commit%')`, sessionID)
 	if err != nil {
 		return err
 	}
@@ -482,7 +536,7 @@ func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error 
 		if err := rows.Scan(&id, &input); err != nil {
 			return err
 		}
-		if invokesGitCommit(commitCommandText(input)) {
+		if invokesGitCommit(commitCommandText(input)) || pushCommandRE.MatchString(commitCommandText(input)) {
 			ids = append(ids, id)
 		}
 	}
@@ -498,6 +552,9 @@ func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error 
 		}
 	}
 	if len(calls) == 0 {
+		if err := refreshSessionBranchPushesTx(tx, sessionID, nil); err != nil {
+			return err
+		}
 		var stored bool
 		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM commit_links WHERE session_id=?)`, sessionID).Scan(&stored); err != nil {
 			return err
@@ -562,6 +619,9 @@ func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error 
 		}
 		return cmp.Compare(a.CallIndex, b.CallIndex)
 	})
+	if err := refreshSessionBranchPushesTx(tx, sessionID, calls); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(`DELETE FROM commit_links WHERE session_id=?`, sessionID); err != nil {
 		return err
 	}

@@ -20,7 +20,7 @@
   import { scoreToGrade } from "../../utils/grade.js";
   import { agentLabel } from "../../utils/agents.js";
   import type { AutomatedScope } from "../../api/types.js";
-  import { Card, EmptyState, Typeahead } from "@kenn-io/kit-ui";
+  import { Card, EmptyState, overlayScrollbars, Typeahead } from "@kenn-io/kit-ui";
   import LoadError from "../shared/LoadError.svelte";
   import StatCard from "../analytics/StatCard.svelte";
   import ProjectTypeahead from "../layout/ProjectTypeahead.svelte";
@@ -310,15 +310,17 @@
     return selected;
   }
 
+  function refreshAfterEvent() {
+    sessions.refreshFilterOptions();
+    fetchQualitySignals();
+  }
+
   onMount(() => {
     seedQualityYoke();
-    sessions.loadProjects();
-    sessions.loadAgents();
+    sessions.refreshFilterOptions();
     initialFetchPending = sessions.machineFilterPending;
     if (!initialFetchPending) fetchQualitySignals();
-    unsubEvents = events.subscribeDebounced(() => {
-      fetchQualitySignals();
-    });
+    unsubEvents = events.subscribeDebounced(refreshAfterEvent);
   });
 
   $effect(() => {
@@ -444,7 +446,12 @@
     />
   </header>
 
-  <main class="content" class:querying aria-busy={querying}>
+  <main
+    class="content"
+    class:querying
+    aria-busy={querying}
+    {@attach overlayScrollbars({ axis: "y" })}
+  >
     {#if querying}
       <div class="query-progress" aria-hidden="true"></div>
     {/if}
@@ -522,7 +529,9 @@
         </p>
       </div>
 
-      {#if loading && !signals}
+      {#if error && !signals}
+        <LoadError message={error} onRetry={fetchQualitySignals} telemetry="analytics" />
+      {:else if loading && !signals}
         <div class="summary-grid" aria-live="polite">
           {#each Array(4) as _}
             <div class="skeleton-card"></div>
@@ -533,8 +542,6 @@
             <Card level="default" padding="none" class="skeleton-pattern"></Card>
           {/each}
         </div>
-      {:else if error && !signals}
-        <LoadError message={error} onRetry={fetchQualitySignals} telemetry="analytics" />
       {:else if !hasData && error}
         <!-- The last good read was empty; say the refresh failed rather
              than repeat that empty result. -->

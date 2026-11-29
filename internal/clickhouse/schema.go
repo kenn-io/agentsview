@@ -20,8 +20,8 @@ import (
 // with few distinct values to LowCardinality (see convertToLowCardinality).
 // Version 12 moves pricing metadata out of model_pricing (see
 // movePricingMeta) and stores pricing times as timestamps (see
-// typePricingTimes).
-const SchemaVersion = 12
+// typePricingTimes). Version 13 records launcher-link provenance.
+const SchemaVersion = 13
 
 // Metadata keys shared by every archive that pushes into the mirror.
 const (
@@ -44,6 +44,7 @@ const (
 	commitLinksReadyKeyBase     = "agentsview_commit_links_ready_v2"
 	messageDialogueReadyKeyBase = "agentsview_message_dialogue_ready"
 	storedCountRepairKeyBase    = "agentsview_stored_message_count_repair"
+	launcherRowsReadyKeyBase    = "agentsview_launcher_rows_ready"
 	databaseIDKeyBase           = "agentsview_source_database_id"
 	fullPushRunKeyBase          = "agentsview_full_push_run"
 )
@@ -226,6 +227,7 @@ var mirrorTables = []tableSpec{
 			colDefault("transcript_revision", tString, "'0'"),
 			col("parent_session_id", tNullString),
 			col("relationship_type", tLowString),
+			col("is_launched", "Nullable(Bool)"),
 			col("total_output_tokens", tInt),
 			col("peak_context_tokens", tInt),
 			col("has_total_output_tokens", tBool),
@@ -299,12 +301,32 @@ var mirrorTables = []tableSpec{
 			// the session outside the session row (see contentFingerprint).
 			// Rows written before the column existed hold ''.
 			col("agentsview_content_fingerprint", tString),
-			// content_version is the push version of the session's dependent
-			// rows. A push that finds them unchanged rewrites only the
-			// session row and keeps this value, so reads that pair dependent
-			// rows with their session compare against it. Rows written
-			// before the column existed read it from push_version.
+			// content_version is the oldest push version among the session's
+			// current dependent rows. A push that finds them unchanged
+			// rewrites only the session row and keeps this value, and a push
+			// that appends messages keeps it too, so reads that pair
+			// dependent rows with their session accept rows at or above it.
+			// Rows written before the column existed read it from
+			// push_version.
 			colDefault("content_version", tVersion, pushVersionCol),
+			// agentsview_message_rows_fingerprint hashes the message, tool
+			// call, result event, and image text rows stored for the
+			// session (see messageRowsFingerprints), so a later push can
+			// tell that those rows are a prefix of the local session and
+			// append only the rest. Rows written before the column existed
+			// hold '' and get a full rewrite when their content changes.
+			col("agentsview_message_rows_fingerprint", tString),
+			// agentsview_leading_message_rows_fingerprint hashes the same
+			// rows without the last stored message's, so a push can keep the
+			// rest when only that message changed, as when its tool call got
+			// its result. Rows written before the column existed hold ''.
+			col("agentsview_leading_message_rows_fingerprint", tString),
+			// rows_version is the newest push version among the session's
+			// current dependent rows. A push that rewrites only the session
+			// row keeps it, so rows another push wrote after it stay
+			// recognizable as unpublished; see keptRowsPublished. Rows
+			// written before the column existed read it from push_version.
+			colDefault("rows_version", tVersion, pushVersionCol),
 		},
 		indexes: []indexSpec{sessionIDTailIndex},
 		orderBy: []string{"id"},

@@ -271,8 +271,7 @@
   }
 
   onMount(() => {
-    void sessions.loadProjects();
-    void sessions.loadAgents();
+    sessions.refreshFilterOptions();
     void insights.load();
   });
 
@@ -286,6 +285,7 @@
     if (id === null || insights.selectedId === id) return;
     if (insights.items.some((item) => item.id === id)) insights.select(id);
   });
+
 </script>
 
 <section class="generated-insights-panel" aria-labelledby="generated-title">

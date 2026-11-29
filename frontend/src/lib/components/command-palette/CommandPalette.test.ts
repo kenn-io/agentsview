@@ -708,7 +708,7 @@ describe("CommandPalette", () => {
     unmount(component);
   });
 
-  it("filters recent sessions locally for a single CJK character", async () => {
+  it("filters CJK queries", async () => {
     mockSessions.sessions = [
       { ...makeSession("s1", "codex"), first_message: "消融实验的结果" },
       { ...makeSession("s2", "codex"), first_message: "unrelated" },

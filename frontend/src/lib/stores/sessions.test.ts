@@ -18,6 +18,7 @@ import { router } from "./router.svelte.js";
 import { events } from "./events.svelte.js";
 import { ApiError } from "../api/runtime.js";
 import { rollingRange } from "../utils/dates.js";
+import { dismissFlash, getFlashMessage } from "@kenn-io/kit-ui";
 
 const api = vi.hoisted(() => ({
   listSessions: vi.fn(),
@@ -215,6 +216,24 @@ beforeEach(() => {
 
 describe("SessionsStore", () => {
   let sessions: ReturnType<typeof createSessionsStore>;
+
+  it.each(["single", "batch"])("shows a failed %s delete and keeps the selection", async (kind) => {
+    const store = createSessionsStore();
+    store.selectedIds = new Set(["saved"]);
+    const error = new ApiError(503, "archive is read-only; retry after maintenance");
+    if (kind === "single") api.deleteSession.mockRejectedValueOnce(error);
+    else api.batchDeleteSessions.mockRejectedValueOnce(error);
+    try {
+      await expect(
+        kind === "single" ? store.deleteSession("saved") : store.batchDeleteSessions(["saved"]),
+      ).rejects.toBe(error);
+      expect(getFlashMessage()).toContain("archive is read-only; retry after maintenance");
+      expect(store.selectedIds.has("saved")).toBe(true);
+      expect(store.recentlyDeleted).toHaveLength(0);
+    } finally {
+      dismissFlash();
+    }
+  });
 
   beforeEach(() => {
     vi.restoreAllMocks();
@@ -2475,23 +2494,13 @@ describe("SessionsStore", () => {
       expect(sessions.hasActiveFilters).toBe(false);
     });
 
-    it("should be true when machine filter is set", () => {
-      sessions.filters.machine = "host-a";
-      expect(sessions.hasActiveFilters).toBe(true);
-    });
-
-    it("should be true when agent filter is set", () => {
-      sessions.filters.agent = "claude";
-      expect(sessions.hasActiveFilters).toBe(true);
-    });
-
-    it("should be true when recentlyActive filter is set", () => {
-      sessions.filters.recentlyActive = true;
-      expect(sessions.hasActiveFilters).toBe(true);
-    });
-
-    it("should be true when minUserMessages filter is set", () => {
-      sessions.filters.minUserMessages = 3;
+    it.each([
+      ["machine", () => (sessions.filters.machine = "host-a")],
+      ["agent", () => (sessions.filters.agent = "claude")],
+      ["recentlyActive", () => (sessions.filters.recentlyActive = true)],
+      ["minUserMessages", () => (sessions.filters.minUserMessages = 3)],
+    ])("should be true when %s filter is set", (_name, apply) => {
+      apply();
       expect(sessions.hasActiveFilters).toBe(true);
     });
 
@@ -2875,17 +2884,10 @@ describe("SessionsStore", () => {
       expect(sessions.activeSessionId).toBeNull();
     });
 
-    it("should be a no-op when no session is selected (delta > 0)", () => {
+    it.each([1, -1])("should be a no-op when no session is selected (delta=%i)", (delta) => {
       seedSessions(sessions);
       sessions.activeSessionId = null;
-      sessions.navigateSession(1);
-      expect(sessions.activeSessionId).toBeNull();
-    });
-
-    it("should be a no-op when no session is selected (delta < 0)", () => {
-      seedSessions(sessions);
-      sessions.activeSessionId = null;
-      sessions.navigateSession(-1);
+      sessions.navigateSession(delta);
       expect(sessions.activeSessionId).toBeNull();
     });
 
@@ -3538,17 +3540,14 @@ describe("SessionsStore", () => {
   describe("bare UUID navigation", () => {
     const uuid = "123e4567-e89b-12d3-a456-426614174000";
     const canonical = `pi:${uuid}`;
-    let replace: ReturnType<typeof vi.spyOn>;
     beforeEach(() => {
       router.navigateToSession(uuid);
-      replace = vi.spyOn(router, "replaceSession");
       vi.mocked(api.getSession)
         .mockRejectedValueOnce(new ApiError(404, "missing"))
         .mockResolvedValue(makeSession({ id: canonical }));
       vi.mocked(SessionsService.getApiV1SessionIdsResolve).mockResolvedValue({ ids: [canonical] });
     });
     afterEach(() => {
-      replace.mockRestore();
       router.replace("sessions");
     });
     async function pendingLookup() {
@@ -3559,12 +3558,13 @@ describe("SessionsStore", () => {
         expect(SessionsService.getApiV1SessionIdsResolve).toHaveBeenCalledOnce(),
       );
       return async () => {
+        const currentSessionId = router.sessionId;
         resolve({ ids: [canonical] });
         await navigation;
-        expect(replace).not.toHaveBeenCalled();
+        expect(router.sessionId).toBe(currentSessionId);
       };
     }
-    it("resolves a missing bare UUID and replaces its URL", async () => {
+    it("resolves a missing bare UUID and hands the canonical ID to the router", async () => {
       await sessions.navigateToSession(uuid);
       expect(SessionsService.getApiV1SessionIdsResolve).toHaveBeenCalledExactlyOnceWith(
         { partial: uuid, raw_suffix: true, limit: 2 },
@@ -3573,10 +3573,11 @@ describe("SessionsStore", () => {
       expect(sessions.activeSessionId).toBe(canonical);
       expect(sessions.activeSession?.id).toBe(canonical);
       expect(sessions.activeSessionNotFound).toBe(false);
-      expect(replace).toHaveBeenCalledExactlyOnceWith(canonical);
+      expect(router.sessionId).toBe(canonical);
     });
     it.each([
       { name: "ambiguous", ids: [canonical, `box~${canonical}`] },
+      { name: "hosted-branch ambiguous", ids: [`pi:${uuid}~${"a".repeat(64)}`, `omp:${uuid}`] },
       { name: "failed", ids: null },
     ])("keeps a $name lookup missing", async ({ ids }) => {
       const lookup = vi.mocked(SessionsService.getApiV1SessionIdsResolve);
@@ -3585,16 +3586,7 @@ describe("SessionsStore", () => {
       await sessions.navigateToSession(uuid);
       expect(sessions.activeSessionId).toBe(uuid);
       expect(sessions.activeSessionNotFound).toBe(true);
-      expect(replace).not.toHaveBeenCalled();
-    });
-    it("refuses ambiguity between a hosted branch and an ordinary canonical ID", async () => {
-      vi.mocked(SessionsService.getApiV1SessionIdsResolve).mockResolvedValue({
-        ids: [`pi:${uuid}~${"a".repeat(64)}`, `omp:${uuid}`],
-      });
-      await sessions.navigateToSession(uuid);
-      expect(sessions.activeSessionId).toBe(uuid);
-      expect(sessions.activeSessionNotFound).toBe(true);
-      expect(replace).not.toHaveBeenCalled();
+      expect(router.sessionId).toBe(uuid);
     });
     it("does not resolve an exact Claude UUID hit", async () => {
       vi.mocked(api.getSession)
@@ -3615,8 +3607,7 @@ describe("SessionsStore", () => {
       const finish = await pendingLookup();
       router.navigate("usage");
       await finish();
-      expect(router.route).toBe("usage");
-      expect(window.location.pathname).toBe("/usage");
+      expect(router.sessionId).toBeNull();
     });
     it("an aborted metadata 404 cannot poison a revisit", async () => {
       const { promise, reject } = Promise.withResolvers<Session>();

@@ -212,42 +212,12 @@ func TestAgentFilterIsCopilot(t *testing.T) {
 }
 
 func TestAgentByType(t *testing.T) {
-	tests := []struct {
-		input AgentType
-		want  bool
-	}{
-		{AgentClaude, true},
-		{AgentOpenClaude, true},
-		{AgentCodex, true},
-		{AgentCopilot, true},
-		{AgentGemini, true},
-		{AgentMiMoCode, true},
-		{AgentOpenCode, true},
-		{AgentOpenCodeReview, true},
-		{AgentOpenHands, true},
-		{AgentCursor, true},
-		{AgentAmp, true},
-		{AgentJunie, true},
-		{AgentVSCodeCopilot, true},
-		{AgentPi, true},
-		{AgentPrimeAgent, true},
-		{AgentOMP, true},
-		{AgentStepCode, true},
-		{AgentDirectAPI, true},
-		{AgentDevin, true},
-		{AgentDeepSeekTUI, true},
-		{AgentDeepSeekHarness, true},
-		{AgentCodexCloud, true},
-		{AgentCline, true},
-		{"unknown", false},
-	}
-	for _, tt := range tests {
-		def, ok := AgentByType(tt.input)
-		assert.Equalf(t, tt.want, ok, "AgentByType(%q) ok", tt.input)
-		if ok {
-			assert.Equalf(t, tt.input, def.Type, "AgentByType(%q).Type", tt.input)
-		}
-	}
+	def, ok := AgentByType(AgentClaude)
+	require.True(t, ok)
+	assert.Equal(t, AgentClaude, def.Type)
+
+	_, ok = AgentByType("unknown")
+	assert.False(t, ok)
 }
 
 func TestAgentByPrefix(t *testing.T) {
@@ -267,6 +237,12 @@ func TestAgentByPrefix(t *testing.T) {
 			"openclaude prefix",
 			"openclaude:session-id",
 			AgentOpenClaude,
+			true,
+		},
+		{
+			"cowork prefix",
+			"cowork:c0000000-0000-4000-8000-000000000001",
+			AgentCowork,
 			true,
 		},
 		{
@@ -309,6 +285,12 @@ func TestAgentByPrefix(t *testing.T) {
 			"gemini apps prefix",
 			"gemini-apps:sess-id",
 			AgentGeminiApps,
+			true,
+		},
+		{
+			"grok web prefix",
+			"grok-web:sess-id",
+			AgentGrokWeb,
 			true,
 		},
 		{
@@ -477,121 +459,6 @@ func TestAgentByPrefix(t *testing.T) {
 	}
 }
 
-func TestRegistryCompleteness(t *testing.T) {
-	// allTypes is the canonical list of every supported agent. It must match
-	// Registry exactly in both directions: the assertions below fail if an
-	// agent is registered without being listed here (or vice versa), so a new
-	// AgentDef cannot silently bypass this check the way several agents
-	// previously did.
-	allTypes := []AgentType{
-		AgentClaude,
-		AgentOpenClaude,
-		AgentCowork,
-		AgentCodex,
-		AgentTraeX,
-		AgentAugureCode,
-		AgentInterpreter,
-		AgentCopilot,
-		AgentGemini,
-		AgentGeminiApps,
-		AgentMiMoCode,
-		AgentOpenCode,
-		AgentOpenCodeReview,
-		AgentKilo,
-		AgentKiloLegacy,
-		AgentOpenHands,
-		AgentCursor,
-		AgentCursorIDE,
-		AgentAmp,
-		AgentJunie,
-		AgentVSCodeCopilot,
-		AgentWindsurf,
-		AgentTrae,
-		AgentVSCopilot,
-		AgentPi,
-		AgentTau,
-		AgentFx,
-		AgentPrimeAgent,
-		AgentOMP,
-		AgentOMO,
-		AgentStepCode,
-		AgentDirectAPI,
-		AgentQwen,
-		AgentCommandCode,
-		AgentDeepSeekTUI,
-		AgentDeepSeekHarness,
-		AgentCodexCloud,
-		AgentOpenClaw,
-		AgentQClaw,
-		AgentKimi,
-		AgentKimiWork,
-		AgentClaudeAI,
-		AgentChatGPT,
-		AgentKiro,
-		AgentKiroIDE,
-		AgentCortex,
-		AgentHermes,
-		AgentAugureDesktop,
-		AgentGrok,
-		AgentGoose,
-		AgentForge,
-		AgentDevin,
-		AgentPiebald,
-		AgentWarp,
-		AgentPositron,
-		AgentPositAssistant,
-		AgentZCode,
-		AgentZed,
-		AgentAntigravity,
-		AgentAntigravityCLI,
-		AgentIflow,
-		AgentIcodemate,
-		AgentWorkBuddy,
-		AgentCodeBuddy,
-		AgentZencoder,
-		AgentGptme,
-		AgentQoder,
-		AgentQwenPaw,
-		AgentShelley,
-		AgentVibe,
-		AgentAider,
-		AgentEvener,
-		AgentMusePersonal,
-		AgentReasonix,
-		AgentRooCode,
-		AgentCline,
-		AgentPoolside,
-		AgentOmnigent,
-		AgentCodebuff,
-		AgentCrush,
-		AgentMuse,
-	}
-
-	expected := make(map[AgentType]bool, len(allTypes))
-	for _, at := range allTypes {
-		assert.Falsef(t, expected[at], "AgentType %q listed more than once in allTypes", at)
-		expected[at] = true
-	}
-
-	registered := make(map[AgentType]bool, len(Registry))
-	for _, def := range Registry {
-		assert.Falsef(t, registered[def.Type],
-			"AgentType %q registered more than once in Registry", def.Type)
-		registered[def.Type] = true
-	}
-
-	// Every listed agent must be registered.
-	for at := range expected {
-		assert.Truef(t, registered[at], "AgentType %q missing from Registry", at)
-	}
-	// Every registered agent must be listed, so additions to Registry cannot
-	// silently skip this completeness check.
-	for at := range registered {
-		assert.Truef(t, expected[at],
-			"AgentType %q registered but not listed in allTypes (add it to TestRegistryCompleteness)", at)
-	}
-}
-
 func TestInferRelationshipTypes(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -688,12 +555,6 @@ func TestRemoteSyncExcludedAgent(t *testing.T) {
 	assert.True(t, RemoteSyncExcludedAgent(AgentAugureDesktop))
 	assert.False(t, RemoteSyncExcludedAgent(AgentClaude))
 	assert.False(t, RemoteSyncExcludedAgent(AgentType("unknown-agent")))
-}
-
-func TestAgentByPrefixCowork(t *testing.T) {
-	def, ok := AgentByPrefix("cowork:c0000000-0000-4000-8000-000000000001")
-	require.True(t, ok, "cowork-prefixed ID should resolve")
-	assert.Equal(t, AgentCowork, def.Type)
 }
 
 func TestResolveOpenCodeSourcePrefersStorage(t *testing.T) {

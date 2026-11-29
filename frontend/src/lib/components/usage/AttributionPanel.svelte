@@ -3,11 +3,11 @@
   import { usage } from "../../stores/usage.svelte.js";
   import type { AttributionView, GroupBy } from "../../stores/usagePreferences.js";
   import { tick } from "svelte";
-  import { Button } from "@kenn-io/kit-ui";
+  import { Button, overlayScrollbars } from "@kenn-io/kit-ui";
   import { seriesSwatchBackground, type SeriesStyle } from "@kenn-io/kit-ui/utils/palette";
   import { shortenId } from "../../utils/shortId.js";
   import Treemap from "./Treemap.svelte";
-  import { TREEMAP_LABEL_SCALES, type TreemapLabelScale } from "./treemapLabelSize.js";
+  import { TREEMAP_SCALES, type TreemapScale } from "./treemapScale.js";
   import { m } from "../../i18n/index.js";
   import { formatMoney, moneyFromMicrodollars } from "../../money.js";
   import { formatCount } from "../../utils/format.js";
@@ -35,7 +35,7 @@
   const groupBy = $derived(usage.toggles.attribution.groupBy);
   const hasSelection = $derived(usage.hasSelection(groupBy));
   const view = $derived(usage.toggles.attribution.view);
-  const labelScale = $derived(usage.toggles.attribution.labelScale);
+  const tileScale = $derived(usage.toggles.attribution.tileScale);
   const isTokenMode = $derived(usage.mode === "token");
 
   interface Row {
@@ -233,10 +233,10 @@
     usage.setAttributionView(v);
   }
 
-  const labelScaleNames: Record<TreemapLabelScale, () => string> = {
-    linear: m.usage_label_scale_linear,
-    sqrt: m.usage_label_scale_sqrt,
-    log: m.usage_label_scale_log,
+  const tileScaleNames: Record<TreemapScale, () => string> = {
+    linear: m.usage_tile_scale_linear,
+    sqrt: m.usage_tile_scale_sqrt,
+    log: m.usage_tile_scale_log,
   };
 </script>
 
@@ -343,15 +343,15 @@
         </button>
       </div>
       {#if view === "treemap"}
-        <div class="segment-toggle" role="group" aria-label={m.usage_label_scale_title()} title={m.usage_label_scale_title()}>
-          {#each TREEMAP_LABEL_SCALES as scale (scale)}
+        <div class="segment-toggle" role="group" aria-label={m.usage_tile_scale_title()} title={m.usage_tile_scale_title()}>
+          {#each TREEMAP_SCALES as scale (scale)}
             <button
               class="toggle-btn"
-              class:active={labelScale === scale}
-              aria-pressed={labelScale === scale}
-              onclick={() => usage.setAttributionLabelScale(scale)}
+              class:active={tileScale === scale}
+              aria-pressed={tileScale === scale}
+              onclick={() => usage.setAttributionTileScale(scale)}
             >
-              {labelScaleNames[scale]()}
+              {tileScaleNames[scale]()}
             </button>
           {/each}
         </div>
@@ -381,10 +381,10 @@
             onSelect={zoomedProject ? undefined : handleSelect}
             onOpen={!zoomedProject && groupBy === "project" ? handleOpen : undefined}
             formatValue={isTokenMode ? formatCount : undefined}
-            {labelScale}
+            scale={tileScale}
           />
         </div>
-        <div class="side-rail">
+        <div class="side-rail" {@attach overlayScrollbars({ axis: "y" })}>
           {#each rows as row, i (row.id)}
             {#if zoomedProject}
               <div

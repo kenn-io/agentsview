@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -15,7 +17,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/agenthook"
+	"go.kenn.io/kit/daemon"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/skills"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -91,6 +96,7 @@ func TestMemorySessionStartHookReportsFailureWithoutBlocking(t *testing.T) {
 	) error {
 		return errors.New("remote unavailable")
 	}
+	stubLaunchProcesses(t)
 
 	cmd := newRootCommand()
 	var stderr bytes.Buffer
@@ -98,6 +104,98 @@ func TestMemorySessionStartHookReportsFailureWithoutBlocking(t *testing.T) {
 	cmd.SetArgs([]string{"memory", "session-start", "--hook"})
 	require.NoError(t, cmd.Execute())
 	assert.Contains(t, stderr.String(), "remote unavailable")
+}
+
+func TestMemorySessionStartHookRecordsLauncherWithoutServer(t *testing.T) {
+	t.Setenv("AGENTSVIEW_DATA_DIR", t.TempDir())
+	t.Setenv("AGENTSVIEW_NO_DAEMON", "")
+	forbidStartBackgroundServeForTransport(t, "hook must not start a server")
+	original := requestMemoryLocalRefresh
+	t.Cleanup(func() { requestMemoryLocalRefresh = original })
+	var gotHook bool
+	requestMemoryLocalRefresh = func(_ context.Context, hook bool) error {
+		gotHook = hook
+		return nil
+	}
+	stubLaunchProcesses(t, fakeProcess{name: "sh"},
+		fakeProcess{name: "claude", env: []string{"CLAUDE_CODE_SESSION_ID=" + claudeLauncherID}},
+		fakeProcess{name: "claude"})
+
+	cmd := newRootCommand()
+	var stderr bytes.Buffer
+	cmd.SetIn(strings.NewReader(sessionStartPayload("startup")))
+	cmd.SetErr(&stderr)
+	cmd.SetArgs([]string{"memory", "session-start", "--hook"})
+	require.NoError(t, cmd.Execute())
+	assert.Empty(t, stderr.String())
+	assert.True(t, gotHook)
+
+	cfg, err := config.LoadMinimalFor(config.ScopeLocal)
+	require.NoError(t, err)
+	database, err := openReadOnlyDB(t.Context(), cfg)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = database.Close() })
+	link, err := database.GetSessionExternalParent(t.Context(), childSessionID)
+	require.NoError(t, err)
+	assert.Equal(t, claudeLauncherID, link.ParentSessionID)
+}
+
+func TestMemoryHookRefreshUsesRunningServer(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
+	forbidStartBackgroundServeForTransport(t, "hook must not start a server")
+	var refreshed atomic.Bool
+	ping := daemon.NewPingHandler(daemon.PingHandlerOptions{Service: daemonService, Version: version})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/memory/refresh" {
+			refreshed.Store(true)
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		ping.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	host, port := splitTestServerURL(t, server.URL)
+	writeDaemonRuntimeForTest(t, dir, host, port, version, false)
+
+	require.NoError(t, requestLocalMemoryRefresh(t.Context(), true))
+	assert.True(t, refreshed.Load())
+}
+
+func TestMemoryHookRefreshSkipsServerThatIsNotAnswering(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T, dir string)
+	}{
+		{"no runtime", func(*testing.T, string) {}},
+		{"starting", func(t *testing.T, dir string) {
+			t.Helper()
+			MarkDaemonStarting(t.Context(), dir)
+			t.Cleanup(func() { UnmarkDaemonStarting(dir) })
+		}},
+		{"unreachable", func(t *testing.T, dir string) {
+			t.Helper()
+			writeUnreachableDaemonRuntime(t, dir, false)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("AGENTSVIEW_DATA_DIR", dir)
+			forbidStartBackgroundServeForTransport(t, "hook must not start a server")
+			tc.setup(t, dir)
+			require.NoError(t, requestLocalMemoryRefresh(t.Context(), true))
+		})
+	}
+}
+
+func TestMemoryHookRefreshReportsIncompatibleServer(t *testing.T) {
+	dir := runtimeTestDir(t)
+	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
+	forbidStartBackgroundServeForTransport(t, "hook must not replace a server")
+	writeLiveRuntime(t, dir, false, withRuntimeVersion("old"), withRuntimeAPIVersion(daemonAPIVersion-1))
+	_, want := findIncompatibleWritableDaemonRuntime(t.Context(), dir)
+	require.Error(t, want)
+	require.EqualError(t, requestLocalMemoryRefresh(t.Context(), true), want.Error())
 }
 
 func TestMemoryPluginConflictDiagnosticPreservesStandaloneSkill(t *testing.T) {
@@ -117,7 +215,7 @@ func TestMemoryPluginConflictDiagnosticPreservesStandaloneSkill(t *testing.T) {
 	require.NoError(t, os.WriteFile(pluginSkill, []byte(pkg[0].Content), 0o644))
 
 	var diagnostics bytes.Buffer
-	reportMemoryPluginConflicts(&diagnostics, pluginRoot)
+	reportMemoryPluginConflicts(t.Context(), &diagnostics, pluginRoot)
 	assert.Contains(t, diagnostics.String(), "duplicates managed standalone skill")
 	body, err := os.ReadFile(path)
 	require.NoError(t, err)
@@ -126,11 +224,30 @@ func TestMemoryPluginConflictDiagnosticPreservesStandaloneSkill(t *testing.T) {
 	modified := pkg[0].Content + "\nlocal edit\n"
 	require.NoError(t, os.WriteFile(path, []byte(modified), 0o644))
 	diagnostics.Reset()
-	reportMemoryPluginConflicts(&diagnostics, pluginRoot)
+	reportMemoryPluginConflicts(t.Context(), &diagnostics, pluginRoot)
 	assert.Contains(t, diagnostics.String(), "conflicts with user-managed skill")
 	body, err = os.ReadFile(path)
 	require.NoError(t, err)
 	assert.Equal(t, modified, string(body))
+}
+
+func TestMemoryPluginWarnsAboutStandaloneHook(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, "claude"))
+	pluginRoot := t.TempDir()
+	pluginSkill := filepath.Join(pluginRoot, "skills", "agentsview-finding-history", "SKILL.md")
+	require.NoError(t, os.MkdirAll(filepath.Dir(pluginSkill), 0o755))
+	require.NoError(t, os.WriteFile(pluginSkill, []byte("skill"), 0o644))
+	var diagnostics bytes.Buffer
+	reportMemoryPluginConflicts(t.Context(), &diagnostics, pluginRoot)
+	assert.NotContains(t, diagnostics.String(), "standalone SessionStart hook found")
+	_, err := agenthook.Install(agenthook.AgentClaude, sessionStartHookOptions())
+	require.NoError(t, err)
+	diagnostics.Reset()
+	reportMemoryPluginConflicts(t.Context(), &diagnostics, pluginRoot)
+	assert.Contains(t, diagnostics.String(), "standalone SessionStart hook found")
 }
 
 func TestMemorySessionStartUsesBoundedContext(t *testing.T) {
@@ -168,8 +285,18 @@ func TestMemorySessionStartDisableSwitchSkipsRequest(t *testing.T) {
 		return nil
 	}
 
-	_, err := executeCommand(newRootCommand(), "memory", "session-start")
+	database := stubLaunchArchive(t)
+	stubLaunchProcesses(t, fakeProcess{name: "sh"}, fakeProcess{name: "claude", env: []string{"CLAUDE_CODE_SESSION_ID=" + claudeLauncherID}}, fakeProcess{name: "claude"})
+	cmd := newRootCommand()
+	cmd.SetIn(strings.NewReader(sessionStartPayload("startup")))
+	cmd.SetArgs([]string{"memory", "session-start", "--hook"})
+	require.NoError(t, cmd.Execute())
+	link, err := database.GetSessionExternalParent(t.Context(), childSessionID)
 	require.NoError(t, err)
+	assert.Equal(t, claudeLauncherID, link.ParentSessionID)
+
+	_, err = executeCommand(newRootCommand(), "memory", "session-start", "--mode", "invalid")
+	require.ErrorContains(t, err, "unknown --mode")
 }
 
 func TestMemorySessionStartDispatchesHostedModes(t *testing.T) {
@@ -246,8 +373,8 @@ func TestRunMemorySessionStartUsesRoleOwner(t *testing.T) {
 	})
 
 	var calls []string
-	requestMemoryLocalRefresh = func(context.Context) error {
-		calls = append(calls, "local")
+	requestMemoryLocalRefresh = func(_ context.Context, hook bool) error {
+		calls = append(calls, fmt.Sprintf("local:%t", hook))
 		return nil
 	}
 	requestMemoryContributorRefresh = func(_ context.Context, target string) error {
@@ -262,7 +389,7 @@ func TestRunMemorySessionStartUsesRoleOwner(t *testing.T) {
 	}
 
 	require.NoError(t, executeMemorySessionStart(t.Context(),
-		memorySessionStartRequest{Mode: memoryModeLocal}))
+		memorySessionStartRequest{Mode: memoryModeLocal, Hook: true}))
 	require.NoError(t, executeMemorySessionStart(t.Context(),
 		memorySessionStartRequest{
 			Mode: memoryModeHostedContributor, Target: "team",
@@ -273,7 +400,7 @@ func TestRunMemorySessionStartUsesRoleOwner(t *testing.T) {
 		}))
 
 	assert.Equal(t, []string{
-		"local", "contributor:team", "reader:https://memory.example",
+		"local:true", "contributor:team", "reader:https://memory.example",
 	}, calls)
 }
 

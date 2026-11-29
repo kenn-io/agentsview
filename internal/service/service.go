@@ -76,6 +76,7 @@ type SessionService interface {
 	FindSessionIDsByPartial(ctx context.Context, partial string, limit int) ([]string, error)
 	// FindSessionIDsByRawSuffix matches an exact stored ID or a literal
 	// colon/tilde-delimited suffix before applying limit.
+	// An exact ID that names a trashed session matches nothing.
 	FindSessionIDsByRawSuffix(ctx context.Context, raw string, limit int) ([]string, error)
 	List(ctx context.Context, f ListFilter) (*SessionList, error)
 	Messages(ctx context.Context, id string, f MessageFilter) (*MessageList, error)
@@ -106,6 +107,8 @@ type SessionService interface {
 	ToolAnalytics(ctx context.Context, req AnalyticsRequest) (*db.ToolsAnalyticsResponse, error)
 	SignalAnalytics(ctx context.Context, req AnalyticsRequest) (*db.SignalsAnalyticsResponse, error)
 	SignalSessions(ctx context.Context, req SignalSessionsRequest) (*db.SignalSessionsResponse, error)
+	// TermTrends returns legacy term-frequency counts over time.
+	TermTrends(ctx context.Context, req TermTrendsRequest) (*db.TrendsTermsResponse, error)
 	ListRecallEntries(ctx context.Context, f RecallFilter) (*RecallList, error)
 	GetRecallEntry(ctx context.Context, id string) (*db.RecallEntry, error)
 	QueryRecallEntries(ctx context.Context, req RecallQuery) (*RecallQueryResult, error)
@@ -440,6 +443,10 @@ const SessionAnnotationsAPIVersion = 11
 // lists by updated_since and created_since; older daemons ignore them.
 const RecallTimeBoundsAPIVersion = 21
 
+// RawSessionLookupAPIVersion is the first daemon API that protects trashed
+// exact IDs during raw-suffix lookup.
+const RawSessionLookupAPIVersion = 29
+
 // ListFilter mirrors the HTTP query parameters in handleListSessions.
 // Field names map to HTTP query param names via json tags.
 type ListFilter struct {
@@ -586,6 +593,9 @@ type SyncInput struct {
 	Subagents    bool   `json:"subagents,omitempty"`
 	UsageRefresh bool   `json:"usage_refresh,omitempty"`
 }
+
+// SessionRefreshNotStartedCode identifies a refresh refused before it acquired the parent lock.
+const SessionRefreshNotStartedCode = "session_refresh_not_started"
 
 // ErrInvalidUsageRefresh reports a usage refresh without both ID and Subagents.
 var ErrInvalidUsageRefresh = errors.New("sync: usage_refresh requires id and subagents")
