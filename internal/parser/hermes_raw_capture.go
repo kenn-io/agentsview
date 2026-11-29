@@ -4,11 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
 )
+
+// hermesRawCaptureMaxEntries mirrors rawsync.DefaultManifestLimits().MaxEntries,
+// which this package cannot import; rawwatch boundary tests derive the
+// accepted and rejected counts from that limit. A home is
+// one atomic source, so planning stops before backup or hashing once it has
+// more entries than one manifest can hold.
+const hermesRawCaptureMaxEntries = 4096
 
 // A raw source is one home, independent of the database's current presence.
 // The configured owner can instead be its sessions directory or profiles parent.
@@ -81,7 +89,12 @@ func (p *hermesProvider) DiscoverRawCaptureSourcesEach(ctx context.Context, yiel
 		seen[home] = true
 		plan, err := hermesRawCapturePlan(ctx, raw)
 		if err != nil {
-			return err
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			// One rejected home leaves discovery incomplete without
+			// stopping its siblings or later providers.
+			return incompleteDiscoveryError(AgentHermes, "plan Hermes home "+home, err)
 		}
 		if len(plan.Entries) == 0 {
 			return nil
@@ -114,13 +127,16 @@ func (p *hermesProvider) DiscoverRawCaptureSourcesEach(ctx context.Context, yiel
 		if err == nil {
 			if profiles {
 				err = streamDirectoryEntries(ctx, root, func(entry os.DirEntry) error {
-					if entry.Type()&os.ModeSymlink != 0 {
-						return invalidRawCapturePlan("Hermes profile is a symlink")
-					}
-					if !entry.IsDir() {
+					if !isHermesProfileEntry(entry) {
 						return nil
 					}
-					return visit(hermesRawSource{ConfiguredRoot: root, Home: filepath.Join(root, entry.Name())})
+					if err := visit(hermesRawSource{ConfiguredRoot: root, Home: filepath.Join(root, entry.Name())}); err != nil {
+						if _, incomplete := errors.AsType[DiscoveryIncompleteError](err); !incomplete {
+							return err
+						}
+						scanErr = errors.Join(scanErr, err)
+					}
+					return nil
 				})
 			} else {
 				home := hermesRawHomeForConfiguredRoot(configured, root)
@@ -158,13 +174,25 @@ func hermesRawCapturePlan(ctx context.Context, raw hermesRawSource) (RawCaptureP
 		return RawCapturePlan{}, err
 	}
 	plan := RawCapturePlan{ConfiguredRoot: raw.ConfiguredRoot, CaptureRoot: raw.Home, SourceKey: filepath.Join(raw.Home, "state.db")}
+	addEntry := func(entry RawCaptureEntry) error {
+		if len(plan.Entries) == hermesRawCaptureMaxEntries {
+			return invalidRawCapturePlan(
+				"Hermes home has at least %d manifest entries; the per-home limit is %d",
+				len(plan.Entries)+1, hermesRawCaptureMaxEntries,
+			)
+		}
+		plan.Entries = append(plan.Entries, entry)
+		return nil
+	}
 	database := filepath.Join(raw.Home, "state.db")
 	if info, err := os.Lstat(database); err == nil {
 		if !info.Mode().IsRegular() {
 			return RawCapturePlan{}, invalidRawCapturePlan("Hermes database is not a regular file")
 		}
 		plan.SnapshotPath = "state.db"
-		plan.Entries = append(plan.Entries, RawCaptureEntry{Path: "state.db", LocalPath: database})
+		if err := addEntry(RawCaptureEntry{Path: "state.db", LocalPath: database}); err != nil {
+			return RawCapturePlan{}, err
+		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return RawCapturePlan{}, err
 	}
@@ -198,10 +226,12 @@ func hermesRawCapturePlan(ctx context.Context, raw hermesRawSource) (RawCaptureP
 		if !info.Mode().IsRegular() {
 			return invalidRawCapturePlan("Hermes transcript is not a regular file")
 		}
-		plan.Entries = append(plan.Entries, RawCaptureEntry{Path: "sessions/" + entry.Name(), LocalPath: local})
-		return nil
+		return addEntry(RawCaptureEntry{Path: "sessions/" + entry.Name(), LocalPath: local})
 	})
-	return plan, err
+	if err != nil {
+		return RawCapturePlan{}, err
+	}
+	return plan, nil
 }
 
 func (p *hermesProvider) RawCaptureSourcesForChangedPath(ctx context.Context, req ChangedPathRequest) ([]SourceRef, error) {
@@ -230,11 +260,8 @@ func (p *hermesProvider) RawCaptureSourcesForChangedPath(ctx context.Context, re
 		if err != nil {
 			return err
 		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return invalidRawCapturePlan("Hermes profile is a symlink")
-		}
-		if !info.IsDir() {
-			return nil
+		if !isHermesProfileEntry(fs.FileInfoToDirEntry(info)) {
+			return nil // Not a home, matching discovery and local parsing.
 		}
 		home, err := validateRawCaptureRoot("Hermes home", raw.Home)
 		if err != nil {
@@ -246,6 +273,11 @@ func (p *hermesProvider) RawCaptureSourcesForChangedPath(ctx context.Context, re
 		}
 		seen[home] = true
 		plan, err := hermesRawCapturePlan(ctx, raw)
+		if errors.Is(err, ErrInvalidRawCapturePlan) {
+			// No source sends the event to the audit, which reports the
+			// rejected home as incomplete discovery.
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -265,7 +297,7 @@ func (p *hermesProvider) RawCaptureSourcesForChangedPath(ctx context.Context, re
 			}
 			if samePath(root, changed) {
 				err := streamDirectoryEntries(ctx, root, func(entry os.DirEntry) error {
-					if !entry.IsDir() && entry.Type()&os.ModeSymlink == 0 {
+					if !isHermesProfileEntry(entry) {
 						return nil
 					}
 					return visit(hermesRawSource{ConfiguredRoot: root, Home: filepath.Join(root, entry.Name())})
@@ -275,12 +307,8 @@ func (p *hermesProvider) RawCaptureSourcesForChangedPath(ctx context.Context, re
 				}
 				continue
 			}
-			relative, err := filepath.Rel(root, changed)
-			if err != nil {
-				return nil, err
-			}
-			home := filepath.Join(root, strings.Split(relative, string(filepath.Separator))[0])
-			if hermesRawChangeAffectsHome(changed, home, root) {
+			home, ok := hermesProfileRootForPath(root, changed)
+			if ok && hermesRawChangeAffectsHome(changed, home, root) {
 				if err := visit(hermesRawSource{ConfiguredRoot: root, Home: home}); err != nil {
 					return nil, err
 				}
