@@ -206,11 +206,18 @@ func (db *DB) CompleteScopedUpgrade(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
-	if !pending {
+	if pending {
+		db.toolSubstringRepairPending.Store(true)
+		db.scopedRepairOwed.Store(true)
+	}
+	if !db.scopedRepairOwed.Load() {
 		return nil
 	}
-	db.toolSubstringRepairPending.Store(true)
-	return db.RepairMessageFTS(ctx)
+	if err := db.RepairMessageFTS(ctx); err != nil {
+		return err
+	}
+	db.scopedRepairOwed.Store(false)
+	return nil
 }
 
 func advanceDataVersion(ctx context.Context, tx *sql.Tx, target int) error {
@@ -309,12 +316,12 @@ func dropPendingToolSubstringIndex(ctx context.Context, tx *sql.Tx) error {
 	if err != nil {
 		return err
 	}
+	defer rows.Close()
 	var affected bool
 	for rows.Next() {
 		var agent string
 		var version int
 		if err := rows.Scan(&agent, &version); err != nil {
-			rows.Close()
 			return err
 		}
 		for v := max(version+1, firstScopedDataVersion); v <= target && !affected; v++ {
