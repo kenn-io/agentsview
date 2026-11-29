@@ -346,7 +346,9 @@ func (c *Capturer) capture(ctx context.Context, provider parser.Provider, source
 		return Result{}, err
 	}
 	if assessment.unchanged && !base.PermanentlyRejected {
-		if snapshotPath == "" {
+		// A file-only SQLite archive checks its membership once, after its
+		// files are verified below.
+		if snapshotPath == "" && capabilities.Shape != parser.RawCaptureShapeSQLiteArchive {
 			if err := validateCapturePlanStillCurrent(ctx, provider, source, originalPlan, scope); err != nil {
 				return Result{}, err
 			}

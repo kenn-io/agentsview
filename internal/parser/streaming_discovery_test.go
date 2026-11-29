@@ -190,3 +190,28 @@ func TestStreamDirectoryEntriesRejectsReplacementWhilePaused(t *testing.T) {
 
 	assert.ErrorIs(t, <-errCh, errStreamingDirectoryChanged)
 }
+
+// Backfill continues past a provider only when its discovery error is purely
+// incomplete; a fatal error joined beside an incomplete one must stay fatal.
+func TestOnlyDiscoveryIncomplete(t *testing.T) {
+	incomplete := incompleteDiscoveryError(AgentHermes, "plan Hermes home", invalidRawCapturePlan("over the limit"))
+	fatal := errors.New("cleanup failed")
+	for name, tc := range map[string]struct {
+		err  error
+		want bool
+	}{
+		"nil":                       {nil, false},
+		"plain":                     {fatal, false},
+		"invalid plan alone":        {invalidRawCapturePlan("bad"), false},
+		"incomplete":                {incomplete, true},
+		"public incomplete":         {DiscoveryIncompleteError{Provider: AgentHermes, Reason: "partial"}, true},
+		"wrapped incomplete":        {fmt.Errorf("audit: %w", incomplete), true},
+		"joined incompletes":        {errors.Join(incomplete, DiscoveryIncompleteError{Reason: "partial"}), true},
+		"incomplete joined w/fatal": {errors.Join(incomplete, fatal), false},
+		"wrapped mixed join":        {fmt.Errorf("audit: %w", errors.Join(fatal, incomplete)), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.want, OnlyDiscoveryIncomplete(tc.err))
+		})
+	}
+}

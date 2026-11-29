@@ -79,6 +79,9 @@ func RunBackfill(ctx context.Context, store *rawcheckpoint.Store, capturer *rawc
 		}
 		return false, nil
 	}
+	// A provider whose discovery finished with only partial results leaves
+	// the run incomplete, but its captures and later providers still proceed.
+	partial := false
 	for _, typ := range types {
 		done, err := store.BackfillProviderComplete(ctx, runID, typ)
 		if err != nil {
@@ -139,14 +142,21 @@ func RunBackfill(ctx context.Context, store *rawcheckpoint.Store, capturer *rawc
 				}
 				if !pass.Complete || pass.Changed+pass.Unsupported+pass.Degraded > 0 {
 					failure = "discovery_incomplete"
-					return progress, rawcheckpoint.ErrBackfillIncomplete
+					if !finishedPartialDiscovery(batch, pass, err) {
+						return progress, rawcheckpoint.ErrBackfillIncomplete
+					}
+					partial = true
 				}
 				break
 			}
 		}
 	}
-	if _, err := store.SealBackfill(ctx, runID); err != nil {
-		return progress, rawcheckpoint.ErrBackfillIncomplete
+	// A partial run is never sealed or completed, but still uploads what it
+	// accepted; deferred finalization reports its progress.
+	if !partial {
+		if _, err := store.SealBackfill(ctx, runID); err != nil {
+			return progress, rawcheckpoint.ErrBackfillIncomplete
+		}
 	}
 	for {
 		empty, err := drain()
@@ -155,6 +165,9 @@ func RunBackfill(ctx context.Context, store *rawcheckpoint.Store, capturer *rawc
 		}
 		if !empty {
 			continue
+		}
+		if partial {
+			return progress, rawcheckpoint.ErrBackfillIncomplete
 		}
 		progress, err = store.CompleteBackfill(ctx, runID)
 		if err != nil {
@@ -206,6 +219,15 @@ func terminalBackfillFailure(ctx context.Context, store *rawcheckpoint.Store, ru
 		return "capture_lost"
 	}
 	return ""
+}
+
+// finishedPartialDiscovery reports a provider pass that finished with some
+// sources left out only because discovery was incomplete or a source was
+// rejected, so its other captures and later providers may continue. Changed,
+// unsupported or degraded sources and any other error still stop the run.
+func finishedPartialDiscovery(batch AuditResult, pass rawcheckpoint.BackfillPassResult, err error) bool {
+	return batch.PassFinished && pass.Changed+pass.Unsupported+pass.Degraded == 0 &&
+		(err == nil || parser.OnlyDiscoveryIncomplete(err))
 }
 
 func backfillCaptureFailure(err error) string {
