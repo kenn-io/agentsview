@@ -731,7 +731,7 @@ func callPRLinks(ctx context.Context, category, input string) ([]PRLink, error) 
 	if category != "Bash" || len(input) > maxPRCommandInputBytes {
 		return nil, ctx.Err()
 	}
-	if !strings.Contains(input, `\u`) && !strings.Contains(input, `\n`) && !parser.MayContainPRCommand(input) {
+	if !strings.Contains(input, `\u`) && !strings.Contains(input, `\\\n`) && !strings.Contains(input, `\\\r\n`) && !parser.MayContainPRCommand(input) {
 		return nil, ctx.Err()
 	}
 	commands, ok := shellInputCommands(input)
