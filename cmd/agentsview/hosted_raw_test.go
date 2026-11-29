@@ -389,3 +389,72 @@ func TestHostedLocalEmbeddingsRuntimeUnavailable(t *testing.T) {
 	assert.Equal(t, http.StatusNotImplemented, response.Code, response.Body.String())
 	assert.Contains(t, response.Body.String(), config.ErrHostedRawMode.Error())
 }
+
+// A hosted local daemon cannot ingest or rebuild, so --wait returns the saved
+// archive promptly like a direct hosted read instead of polling a status that
+// can never clear.
+func TestHostedDaemonSessionUsageWaitDoesNotWaitForLocalRebuild(t *testing.T) {
+	shortenSessionUsagePoll(t)
+	previous := sessionUsageWaitTimeout
+	sessionUsageWaitTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { sessionUsageWaitTimeout = previous })
+	dir := t.TempDir()
+	var statusRequests, syncRequests atomic.Int32
+	ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/sessions/codex:stored":
+			writeJSONResponse(w, `{"id":"codex:stored","agent":"codex","project":"fixture"}`)
+		case "/api/v1/sessions/codex:stored/usage":
+			writeJSONResponse(w, `{"session_id":"codex:stored","agent":"codex","total_output_tokens":42,"has_token_data":true}`)
+		case "/api/v1/sessions/codex:missing":
+			http.NotFound(w, r)
+		case "/api/v1/sessions/sync":
+			syncRequests.Add(1)
+			w.WriteHeader(http.StatusForbidden)
+		case "/api/v1/sync/status":
+			statusRequests.Add(1)
+			writeJSONResponse(w, `{"archive_stale":true,"upgrade_pending":true}`)
+		default:
+			assert.Failf(t, "unexpected request", "%s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	})
+	registerTestRuntime(t, dir, ts.URL, false)
+	cfg := config.Config{DataDir: dir, DBPath: filepath.Join(dir, "sessions.db"), RawSync: config.RawSyncConfig{Hosted: true}}
+	var backend archiveQueryBackend
+	var cleanup func()
+	var err error
+	warning := captureStderr(t, func() {
+		backend, cleanup, err = resolveArchiveQueryBackendWithConfig(t.Context(), cfg, archiveQueryPolicy{ReadOnlyDaemon: archiveQueryRejectReadOnlyDaemon})
+	})
+	require.NoError(t, err)
+	assert.Equal(t, hostedLocalHistoryWarning+"\n", warning)
+	t.Cleanup(cleanup)
+	for _, tc := range []struct {
+		name     string
+		id       string
+		wantCode int
+	}{
+		{"saved session", "codex:stored", tokenUseExitOK},
+		{"missing session", "codex:missing", tokenUseExitNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stderr := captureStderr(t, func() {
+				out, code, err := backend.SessionUsage(t.Context(), sessionUsageQuery{SessionID: tc.id, Wait: true})
+				require.NoError(t, err)
+				assert.Equal(t, tc.wantCode, code)
+				if tc.wantCode == tokenUseExitOK {
+					require.NotNil(t, out)
+					assert.Equal(t, 42, out.TotalOutputTokens)
+					assert.False(t, out.WaitIncomplete)
+					assert.False(t, out.RefreshIncomplete)
+				} else {
+					assert.Nil(t, out)
+				}
+			})
+			assert.Empty(t, stderr)
+			assert.Zero(t, statusRequests.Load())
+			assert.Zero(t, syncRequests.Load())
+		})
+	}
+}

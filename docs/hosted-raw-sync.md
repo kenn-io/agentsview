@@ -1055,8 +1055,15 @@ usage ID --server URL --json`, including any hooks that run it, and read
 current aggregate totals from the server's usage report. Hosted local reads skip
 pricing refresh and use stored, custom, or fallback pricing as applicable.
 
-Raw capture does not cover every provider or S3 root. Check `agentsview source
-raw status` for enabled providers with coverage gaps.
+A build without this setting does not recognize `[raw_sync]` or
+`AGENTSVIEW_RAW_SYNC_HOSTED`. It ignores them like any other unknown setting and
+continues local derivation, so the setting does not stop a daemon or command
+from such a build that shares the same data directory.
+
+Raw capture does not cover every provider or S3 root. `agentsview source raw
+status` lists enabled providers with coverage gaps in the JSON key
+`unsupported_enabled_providers`. The key holds provider names only, not roots,
+and is absent when no enabled provider has a gap.
 Those inputs, configured archive attachments, and remote host sync stop deriving
 locally and need separate collection. Supported filesystem roots continue to be
 captured even when another root uses S3. The existing opt-in Codex Cloud fetch and live mirror acquisition continue unless

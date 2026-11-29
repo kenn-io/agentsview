@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -209,7 +210,7 @@ func TestHostedCaptureReportRefusesRecoveryButReplaysTerminalFailure(t *testing.
 				require.NoError(t, os.WriteFile(configPath, []byte(tc.file), 0o600))
 			}
 			captureDir, manifestPath, unfinished := newUnfinished(
-				"unfinished-" + fmt.Sprint(time.Now().UnixNano()))
+				"unfinished-" + strconv.FormatInt(time.Now().UnixNano(), 10))
 			result := filepath.Join(dir, "pricing-"+filepath.Base(captureDir)+".json")
 			reportErr := func() error {
 				cmd := newCaptureReportCommand()

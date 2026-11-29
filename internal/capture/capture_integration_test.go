@@ -178,6 +178,7 @@ func TestReportInvalidHostedConfigLeavesUnfinishedCaptureUntouched(t *testing.T)
 	}{
 		{"environment", "invalid", "", loadCaptureConfig, config.ErrRawSyncHostedEnv},
 		{"invalid configuration", "", "[raw_sync]\nhostd = true\n", loadCaptureConfig, config.ErrRawSyncConfig},
+		{"invalid section type", "", "raw_sync = true\n", loadCaptureConfig, config.ErrRawSyncConfig},
 		{"hosted refusal", "", "", func() (map[string]config.CustomModelRate, error) { return nil, config.ErrHostedRawMode }, config.ErrHostedRawMode},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

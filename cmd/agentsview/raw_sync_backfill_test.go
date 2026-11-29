@@ -779,6 +779,7 @@ func TestRawSyncBackfillSurfacesConfigurationErrors(t *testing.T) {
 		{"malformed config", "", "", true, "raw-sync backfill: configuration could not be loaded"},
 		{"unrelated invalid type", "", "port = \"secret-value\"\n", false, "raw-sync backfill: configuration could not be loaded"},
 		{"unknown raw key", "", "[raw_sync]\nhostd = true\n", false, "raw_sync.hostd"},
+		{"invalid raw section type", "", "raw_sync = \"secret-value\"\n", false, "raw_sync must be a table"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dataDir := t.TempDir()

@@ -48,6 +48,8 @@ func TestHostedRawConfigRejectsUnknownRawSyncKeys(t *testing.T) {
 	}{
 		{"raw sync key", "[raw_sync]\nhostd = true\n", []string{"raw_sync.hostd", "unknown"}},
 		{"invalid hosted type", "[raw_sync]\nhosted = \"secret-value\"\n", []string{"raw_sync.hosted must be a boolean"}},
+		{"invalid section type", "raw_sync = \"secret-value\"\n", []string{"raw_sync must be a table"}},
+		{"invalid section array", "[[raw_sync]]\nhosted = true\n", []string{"raw_sync must be a table"}},
 		{"other keys", "unknown_top = 1\n[unknown_table]\nkey = 1\n[raw_sync]\nhosted = true\n", nil},
 	} {
 		for _, env := range []string{"", "false"} {

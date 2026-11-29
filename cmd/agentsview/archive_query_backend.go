@@ -109,7 +109,7 @@ func resolveArchiveQueryBackendWithConfig(
 						return nil, nil, fmt.Errorf("waiting for startup sync: %w", err)
 					}
 				}
-				return daemonArchiveQueryBackend{tr: tr, authToken: cfg.AuthToken, noSync: policy.NoSync || hosted},
+				return daemonArchiveQueryBackend{tr: tr, authToken: cfg.AuthToken, noSync: policy.NoSync || hosted, hosted: hosted},
 					func() {}, nil
 			case policy.ReadOnlyDaemon == archiveQueryRejectReadOnlyDaemon:
 				return nil, nil, readOnlySessionUsageDaemonError(tr.URL)
@@ -213,6 +213,7 @@ type daemonArchiveQueryBackend struct {
 	tr        transport
 	authToken string
 	noSync    bool
+	hosted    bool
 }
 
 func (b daemonArchiveQueryBackend) ActivityReport(
@@ -240,6 +241,9 @@ func (b daemonArchiveQueryBackend) SessionUsage(
 	query sessionUsageQuery,
 ) (*sessionUsageOutput, int, error) {
 	query.NoSync = query.NoSync || b.noSync
+	// A hosted daemon cannot ingest or rebuild locally, so waiting for it
+	// would only run to the deadline.
+	query.Wait = query.Wait && !b.hosted
 	return httpSessionUsageData(ctx, b.tr.URL, b.authToken, query)
 }
 

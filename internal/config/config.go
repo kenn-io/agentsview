@@ -2112,7 +2112,7 @@ func (c *Config) applyConfigTOML(data string) error {
 	}
 	meta, err := toml.Decode(data, &file)
 	if err != nil {
-		return classifyRawSyncDecodeError(err)
+		return classifyRawSyncDecodeError(data, err)
 	}
 	for _, key := range meta.Undecoded() {
 		if len(key) > 0 && key[0] == "archive_sources" {

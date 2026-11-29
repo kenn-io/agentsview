@@ -46,11 +46,26 @@ func (e rawSyncConfigError) Error() string        { return string(e) }
 func (e rawSyncConfigError) Is(target error) bool { return target == ErrRawSyncConfig }
 
 // classifyRawSyncDecodeError does not expose the TOML decoder's input or values.
-func classifyRawSyncDecodeError(err error) error {
+func classifyRawSyncDecodeError(data string, err error) error {
 	if parseErr, ok := errors.AsType[toml.ParseError](err); ok && parseErr.LastKey == "raw_sync.hosted" {
 		return rawSyncConfigError("raw_sync.hosted must be a boolean")
 	}
+	if rawSyncSectionNotTable(data) {
+		return rawSyncConfigError("raw_sync must be a table")
+	}
 	return fmt.Errorf("parsing config: %w", err)
+}
+
+// rawSyncSectionNotTable reports a raw_sync key that is any value but a table.
+func rawSyncSectionNotTable(data string) bool {
+	var probe struct {
+		RawSync any `toml:"raw_sync"`
+	}
+	if _, err := toml.Decode(data, &probe); err != nil || probe.RawSync == nil {
+		return false
+	}
+	_, isTable := probe.RawSync.(map[string]any)
+	return !isTable
 }
 
 // HostedRawMode disables local derivation without changing archive custody.

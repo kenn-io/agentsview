@@ -92,7 +92,7 @@ func decodeCaptureConfig(data string) (CaptureConfig, error) {
 	}
 	meta, err := toml.Decode(data, &file)
 	if err != nil {
-		return CaptureConfig{}, classifyRawSyncDecodeError(err)
+		return CaptureConfig{}, classifyRawSyncDecodeError(data, err)
 	}
 	if err := rejectUnknownRawSyncKeys(meta); err != nil {
 		return CaptureConfig{}, err
