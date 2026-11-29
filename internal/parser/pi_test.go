@@ -628,6 +628,51 @@ func TestPiLocalParentHeaderStopsAtOversizedLine(t *testing.T) {
 	assert.Equal(t, "pi:2026-07-03T06-00-00-000Z_parent-file", session.ParentSessionID)
 }
 
+// The exact child-directory sibling is probed first even when the persisted
+// absolute path differs from it only by letter case and names another file.
+// Only a successfully resolved hosted stored path may stand in for the sibling.
+func TestPiParentExactSiblingBeatsCaseFoldedPersistedPath(t *testing.T) {
+	base := t.TempDir()
+	child := filepath.Join(base, "A", "c.jsonl")
+	sibling := filepath.Join(base, "A", "p.jsonl")
+	persisted := filepath.Join(base, "a", "p.jsonl")
+	persistedJSON, err := json.Marshal(persisted)
+	require.NoError(t, err)
+	header := `{"type":"session","id":"child","parentSession":` + string(persistedJSON) + `}`
+	both := map[string]string{
+		sibling:   `{"type":"session","id":"local-sibling"}`,
+		persisted: `{"type":"session","id":"persisted-case-variant"}`,
+	}
+	for _, tc := range []struct {
+		name    string
+		headers map[string]string
+		resolve func(string) (string, bool)
+		want    string
+		probed  []string
+	}{
+		{"local parse", both, nil, "pi:local-sibling", []string{sibling}},
+		{"unresolved stored path", both, func(string) (string, bool) { return "", false }, "pi:local-sibling", []string{sibling}},
+		{
+			"resolved stored path reads the resolved spelling once",
+			map[string]string{persisted: both[persisted]},
+			func(string) (string, bool) { return persisted, true },
+			"pi:persisted-case-variant", []string{persisted},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var probed []string
+			read := piHeaderLookup(func(path string) (string, bool) {
+				probed = append(probed, path)
+				header, ok := tc.headers[path]
+				return header, ok
+			})
+			got, _, _ := resolvePiLineage(child, header, AgentPi, "pi:", read, tc.resolve)
+			assert.Equal(t, tc.want, got)
+			assert.Equal(t, tc.probed, probed)
+		})
+	}
+}
+
 // TestPiProviderNativeParentSessionUsesHeaderIdentity verifies that native
 // Pi parentSession paths resolve to the parent's persisted header ID when the
 // filename stem and header ID differ.

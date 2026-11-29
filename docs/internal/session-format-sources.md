@@ -3617,6 +3617,11 @@ schemas keep their existing ordering behavior.
   sources below and synthetic capture/upload/hosted replay fixtures for
   direct and recursive sessions, including pi-subagents directory parents,
   case-insensitive path aliases, and parents preceded by oversized lines.
+  Hosted replay and capture look up a parent's header like local parsing: an
+  oversized record before the header leaves the parent on its filename
+  identity while its bytes stay captured, and the exact child-directory
+  sibling outranks a case-folded persisted path unless the hosted stored path
+  resolved onto that spelling.
   Capture collapses case variants only when filesystem identity confirms they
   refer to the same file, retaining the structural path for case-sensitive
   hosted replay while keeping OMP V1 filename identities from the original
@@ -3647,9 +3652,13 @@ schemas keep their existing ordering behavior.
   `TestProviderParserHostedPiCaseDistinctParentDoesNotImplySubagent`,
   `TestProviderParserHostedOMPCaptureResolvesCaseInsensitiveParentAlias`,
   `TestProviderParserHostedPiCaptureResolvesCaseInsensitiveParentAliases`,
-  `TestProviderParserHostedPiCaptureResolvesParentAfterOversizedLeadingLine`,
+  `TestProviderParserHostedPiCaptureOversizedParentMatchesLocalIdentity`,
+  `TestPiRawCaptureCarriesParentProbedAfterOversizedSibling`,
+  `TestPiParentExactSiblingBeatsCaseFoldedPersistedPath`,
   `TestPiRawCaptureCaseOnlyRootSpelling`,
   `TestPiRawCaptureCaseDistinctRootIsOutside`,
+  `TestPiRawCaptureCaseDistinctRootIsOutsideOnCaseSensitiveWindowsDirectory`,
+  `TestPiRootRelative`,
   `TestProviderParserHostedPiCaseOnlyRootSpellingManifestVersion`,
   `TestProviderParserHostedPiFamilyReadableSiblingIdentityBeatsStructuralParent`,
   `TestProviderParserHostedPiFamilyMalformedSiblingKeepsCapturedSpelling`,

@@ -376,17 +376,20 @@ func piPersistedPathBase(value string) string {
 // only the absolute fallback uses the resolved path. The boolean reports
 // whether a readable session header identified the parent. A header without an
 // ID still identifies its parent by filename, but a later explicit header ID
-// keeps precedence, as before.
+// keeps precedence, as before. resolvedAlias reports that the materializer
+// resolved the stored path; only then may a differently cased spelling of the
+// sibling stand in for it.
 func (read piHeaderLookup) primeParentID(
-	childPath, originalPersistedPath, persistedPath string,
+	childPath, originalPersistedPath, persistedPath string, resolvedAlias bool,
 ) (string, bool) {
 	base := piPersistedPathBase(originalPersistedPath)
 	localSibling := filepath.Join(filepath.Dir(childPath), base)
 	// A stored alias can resolve onto the sibling itself with different letter
 	// case. The resolved spelling is the one that exists, so read it once
 	// instead of probing a second spelling that only a case-insensitive host
-	// would find.
-	if filepath.IsAbs(persistedPath) &&
+	// would find. Without a resolved alias the exact child-directory sibling
+	// keeps precedence, even where a distinct file has the other spelling.
+	if resolvedAlias && filepath.IsAbs(persistedPath) &&
 		strings.EqualFold(filepath.Clean(localSibling), filepath.Clean(persistedPath)) {
 		localSibling = persistedPath
 	}
@@ -1001,8 +1004,9 @@ func readPiSessionHeader(path string) (string, bool, error) {
 	return scanPiSessionHeaderStrict(f)
 }
 
-// scanPiSessionHeader skips oversized records, so hosted capture and
-// materialized parent reads still find a valid header after one.
+// scanPiSessionHeader skips oversized records, so hosted capture of a primary
+// still finds the valid header after one, as the shared session parser does.
+// Parent identity lookups use scanPiSessionHeaderStrict instead.
 func scanPiSessionHeader(reader io.Reader) (string, bool, error) {
 	lr := newLineReader(reader, maxLineSize)
 	defer releaseLineReader(lr)
@@ -1012,6 +1016,8 @@ func scanPiSessionHeader(reader io.Reader) (string, bool, error) {
 
 // scanPiSessionHeaderStrict keeps the local parser's historical behavior: an
 // oversized record ends the scan, so the parent falls back to its filename.
+// Local, hosted replay and capture parent lookups all use it, so they resolve
+// one parent identity.
 func scanPiSessionHeaderStrict(reader io.Reader) (string, bool, error) {
 	s := bufio.NewScanner(reader)
 	s.Buffer(make([]byte, 0, initialScanBufSize), maxLineSize)
@@ -1087,7 +1093,7 @@ func resolvePiLineage(path, headerLine string, agent AgentType, idPrefix string,
 			}
 		} else {
 			parentID, readable := read.primeParentID(
-				path, originalParentSession, parentSession,
+				path, originalParentSession, parentSession, resolvedAlias,
 			)
 			parentSessionID = idPrefix + parentID
 			parentFromFilename = !readable

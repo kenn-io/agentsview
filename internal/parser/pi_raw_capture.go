@@ -1,8 +1,10 @@
 package parser
 
 import (
+	"bufio"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -79,7 +81,7 @@ func (p *piProvider) DiscoverRawCaptureSourcesEach(ctx context.Context, yield fu
 			if err != nil {
 				return err
 			}
-			if resolved != canonicalRoot && !pathUnderRoot(canonicalRoot, resolved) {
+			if resolved != canonicalRoot && !piPathUnderRoot(canonicalRoot, resolved) {
 				return invalidRawCapturePlan("pi raw discovery directory escapes its configured root")
 			}
 			if active[resolved] {
@@ -95,7 +97,7 @@ func (p *piProvider) DiscoverRawCaptureSourcesEach(ctx context.Context, yield fu
 				return invalidRawCapturePlan("pi raw source has no physical path")
 			}
 			resolved, err := filepath.EvalSymlinks(src.Path)
-			if err != nil || !pathUnderRoot(canonicalRoot, resolved) {
+			if err != nil || !piPathUnderRoot(canonicalRoot, resolved) {
 				if err == nil {
 					err = invalidRawCapturePlan("pi raw source escapes its configured root")
 				}
@@ -146,7 +148,7 @@ func (p *piProvider) RawCaptureSourcesForChangedPath(ctx context.Context, req Ch
 		}
 		root, rootErr := filepath.EvalSymlinks(src.Root)
 		resolved, pathErr := filepath.EvalSymlinks(src.Path)
-		if rootErr == nil && pathErr == nil && pathUnderRoot(root, resolved) {
+		if rootErr == nil && pathErr == nil && piPathUnderRoot(root, resolved) {
 			confined = append(confined, source)
 		}
 	}
@@ -197,6 +199,42 @@ func sameCaseInsensitivePathAlias(root, firstRel, secondRel string) bool {
 		current = filepath.Join(current, matchedName)
 	}
 	return true
+}
+
+// piRootRelative is relUnder for a path that must lie below root. Windows
+// compares path elements without regard to case, so a directory on a
+// case-sensitive volume that differs from root only by case would otherwise
+// count as the root. An exact lexical prefix needs no further check. When the
+// spelling of the root prefix differs, the filesystem must identify both
+// spellings as one directory.
+func piRootRelative(root, candidate string) (string, bool) {
+	rel, ok := relUnder(root, candidate)
+	if !ok {
+		return "", false
+	}
+	prefix := filepath.Clean(candidate)
+	if prefix == filepath.Join(root, rel) {
+		return rel, true
+	}
+	for range strings.Split(rel, string(filepath.Separator)) {
+		prefix = filepath.Dir(prefix)
+	}
+	if !sameRootDirectory(prefix, filepath.Clean(root)) {
+		return "", false
+	}
+	return rel, true
+}
+
+// piPathUnderRoot reports whether candidate is root itself or lies below it by
+// the spelling check piRootRelative applies. Discovery and changed-path
+// confinement use it so a source that planning would reject never reaches a
+// queued capture.
+func piPathUnderRoot(root, candidate string) bool {
+	if filepath.Clean(candidate) == filepath.Clean(root) {
+		return true
+	}
+	_, ok := piRootRelative(root, candidate)
+	return ok
 }
 
 func piRawCaptureRootRelativePath(configuredRoot, canonicalRoot, candidate string) (string, bool) {
@@ -276,7 +314,11 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 	}
 	var capturedFiles []capturedFile
 	var readErr error
-	read := piHeaderLookup(func(path string) (string, bool) {
+	// Every file read here is captured before its header is scanned, so custody
+	// never depends on the scan. The primary keeps the shared parser's tolerance
+	// of oversized records. A parent lookup scans like local and hosted
+	// identity lookups, so capture follows the files that replay will probe.
+	readWith := func(path string, scan func(io.Reader) (string, bool, error)) (string, bool) {
 		if readErr != nil {
 			return "", false
 		}
@@ -315,18 +357,18 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 		// A spelling of the root that differs only by letter case resolves
 		// beneath the canonical root only when the filesystem agrees.
 		localPath := path
-		if !pathUnderRoot(root, resolved) {
+		if _, ok := piRootRelative(root, resolved); !ok {
 			if caseRel, ok := piRawCaptureCaseRootRelative(root, resolved); ok {
 				resolved = filepath.Join(root, caseRel)
 				localPath = resolved
 			}
 		}
-		rel, inConfiguredRoot := relUnder(src.Root, path)
+		rel, inConfiguredRoot := piRootRelative(src.Root, path)
+		underRel, resolvedUnder := piRootRelative(root, resolved)
 		alias := ""
-		if !inConfiguredRoot && pathUnderRoot(root, resolved) {
-			var ok bool
-			rel, ok = relUnder(root, resolved)
-			if ok && filepath.IsAbs(path) {
+		if !inConfiguredRoot && resolvedUnder {
+			rel = underRel
+			if filepath.IsAbs(path) {
 				alias = filepath.Clean(path)
 				for range strings.SplitSeq(filepath.ToSlash(rel), "/") {
 					alias = filepath.Dir(alias)
@@ -343,7 +385,7 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 		if len(plan.Entries) > 0 && len(logical) > len(plan.Entries[0].Path) && strings.HasSuffix(key, "/"+logical) {
 			return "", false
 		}
-		if !info.Mode().IsRegular() || !pathUnderRoot(root, resolved) {
+		if !info.Mode().IsRegular() || !resolvedUnder {
 			if len(plan.Entries) == 0 {
 				readErr = invalidRawCapturePlan("pi primary is outside its configured root or is not a regular file")
 			}
@@ -401,13 +443,17 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 			return "", false
 		}
 		defer file.Close()
-		header, valid, err := scanPiSessionHeader(file)
-		if err != nil {
+		header, valid, err := scan(file)
+		// An oversized record ends a strict scan. It is not a capture failure.
+		if err != nil && !errors.Is(err, bufio.ErrTooLong) {
 			readErr = err
 		}
 		return header, valid
+	}
+	read := piHeaderLookup(func(path string) (string, bool) {
+		return readWith(path, scanPiSessionHeaderStrict)
 	})
-	header, valid := read(src.Path)
+	header, valid := readWith(src.Path, scanPiSessionHeader)
 	if valid && gjson.Valid(header) {
 		resolvePiLineage(src.Path, header, p.Def.Type, p.Def.IDPrefix, read, p.Config.StoredPathResolver)
 	}
@@ -451,7 +497,9 @@ func (p *piProvider) parentHeaderLookup(resolve func(string) (string, bool)) piH
 			if err != nil || !info.Mode().IsRegular() {
 				return "", false
 			}
-			header, ok, _ := scanPiSessionHeader(file)
+			// Identity matches local: an oversized record ends the scan and the
+			// parent keeps its filename, though its captured bytes stay available.
+			header, ok, _ := scanPiSessionHeaderStrict(file)
 			return header, ok
 		}
 		return "", false

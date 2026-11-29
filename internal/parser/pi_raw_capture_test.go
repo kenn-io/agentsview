@@ -3,8 +3,11 @@ package parser
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -599,8 +602,14 @@ func TestPiRawCaptureCaseOnlyRootSpelling(t *testing.T) {
 			}
 			assert.ElementsMatch(t, []string{childPath, "other/parent.jsonl"}, paths,
 				"a readable parent below a case-different spelling of the root is still inside the root")
-			assert.Equal(t, []string{alternate}, plan.RootAliases,
-				"replay needs the verified spelling to resolve the stored reference")
+			if runtime.GOOS == "windows" {
+				// Windows compares path elements without regard to case, so the
+				// alternate spelling is already inside the configured root.
+				assert.Empty(t, plan.RootAliases)
+			} else {
+				assert.Equal(t, []string{alternate}, plan.RootAliases,
+					"replay needs the verified spelling to resolve the stored reference")
+			}
 		})
 	}
 }
@@ -630,10 +639,32 @@ func TestPiRawCaptureCaseOnlyRootSpellingOfCapturedParentNeedsNoAlias(t *testing
 // A directory whose name differs only by case is not the root unless the
 // filesystem says it is the same directory.
 func TestPiRawCaptureCaseDistinctRootIsOutside(t *testing.T) {
-	base := t.TempDir()
+	assertCaseDistinctRootIsOutside(t, t.TempDir(), false)
+}
+
+// Windows folds case when it compares path elements, even in a directory marked
+// case-sensitive, so the distinct root must be rejected by its identity.
+func TestPiRawCaptureCaseDistinctRootIsOutsideOnCaseSensitiveWindowsDirectory(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("requires a case-sensitive Windows directory")
+	}
+	for _, counterpart := range []bool{false, true} {
+		t.Run(map[bool]string{false: "no in-root counterpart", true: "in-root counterpart"}[counterpart], func(t *testing.T) {
+			base := t.TempDir()
+			if out, err := exec.CommandContext(t.Context(), "fsutil.exe", "file", "setCaseSensitiveInfo", base, "enable").CombinedOutput(); err != nil {
+				t.Skipf("cannot mark the directory case-sensitive: %v: %s", err, out)
+			}
+			assertCaseDistinctRootIsOutside(t, base, counterpart)
+		})
+	}
+}
+
+func assertCaseDistinctRootIsOutside(t *testing.T, base string, counterpart bool) {
+	t.Helper()
 	root := filepath.Join(base, "Sessions")
 	outside := filepath.Join(base, "sessions")
-	writePiRawFixture(t, filepath.Join(root, "project", "child.jsonl"), `{"type":"session","id":"child","parentSession":`+
+	child := filepath.Join(root, "project", "child.jsonl")
+	writePiRawFixture(t, child, `{"type":"session","id":"child","parentSession":`+
 		strconv.Quote(filepath.Join(outside, "other", "parent.jsonl"))+"}\n")
 	writePiRawFixture(t, filepath.Join(outside, "other", "parent.jsonl"), `{"type":"session","id":"parent-header"}`+"\n")
 	rootInfo, err := os.Stat(root)
@@ -643,9 +674,12 @@ func TestPiRawCaptureCaseDistinctRootIsOutside(t *testing.T) {
 	if os.SameFile(rootInfo, outsideInfo) {
 		t.Skip("requires a case-sensitive filesystem")
 	}
+	if counterpart {
+		writePiRawFixture(t, filepath.Join(root, "other", "parent.jsonl"), `{"type":"session","id":"in-root-parent"}`+"\n")
+	}
 	provider, ok := NewProvider(AgentPi, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
-	sources, err := RawCaptureSourcesForChangedPath(t.Context(), provider, ChangedPathRequest{Path: filepath.Join(root, "project", "child.jsonl")})
+	sources, err := RawCaptureSourcesForChangedPath(t.Context(), provider, ChangedPathRequest{Path: child})
 	require.NoError(t, err)
 	require.Len(t, sources, 1)
 	plan, supported, err := ResolveRawCapturePlan(t.Context(), provider, sources[0])
@@ -653,5 +687,68 @@ func TestPiRawCaptureCaseDistinctRootIsOutside(t *testing.T) {
 	require.True(t, supported)
 	require.Len(t, plan.Entries, 1)
 	assert.Equal(t, "project/child.jsonl", plan.Entries[0].Path)
+	assert.Equal(t, child, plan.Entries[0].LocalPath)
 	assert.Empty(t, plan.RootAliases)
+}
+
+func TestPiRootRelative(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "Sessions")
+	for _, tc := range []struct {
+		name      string
+		candidate string
+		rel       string
+		ok        bool
+	}{
+		{"exact spelling", filepath.Join(root, "a", "b.jsonl"), filepath.Join("a", "b.jsonl"), true},
+		{"unclean spelling", root + string(filepath.Separator) + "a" + string(filepath.Separator) + ".." + string(filepath.Separator) + "b.jsonl", "b.jsonl", true},
+		{"root itself", root, "", false},
+		{"sibling directory", filepath.Join(filepath.Dir(root), "other", "b.jsonl"), "", false},
+		{"parent directory", filepath.Dir(root), "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rel, ok := piRootRelative(root, tc.candidate)
+			assert.Equal(t, tc.ok, ok)
+			assert.Equal(t, tc.rel, rel)
+		})
+	}
+}
+
+// Capture follows the lookups that identity resolution makes. A sibling whose
+// header follows an oversized record is not a readable parent, so local parsing
+// goes on to read the stored absolute parent, and capture must carry it too.
+func TestPiRawCaptureCarriesParentProbedAfterOversizedSibling(t *testing.T) {
+	root := t.TempDir()
+	sibling := filepath.Join(root, "project", "parent.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(sibling), 0o700))
+	file, err := os.Create(sibling)
+	require.NoError(t, err)
+	require.NoError(t, file.Truncate((64<<20)+1))
+	_, err = file.Seek(0, io.SeekEnd)
+	require.NoError(t, err)
+	_, err = file.WriteString("\n" + `{"type":"session","id":"sibling-header"}` + "\n")
+	require.NoError(t, err)
+	require.NoError(t, file.Close())
+	stored := filepath.Join(root, "other", "parent.jsonl")
+	writePiRawFixture(t, stored, `{"type":"session","id":"stored-header"}`+"\n")
+	child := filepath.Join(root, "project", "child.jsonl")
+	writePiRawFixture(t, child, `{"type":"session","id":"child","parentSession":`+strconv.Quote(stored)+"}\n")
+
+	provider, ok := NewProvider(AgentPi, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	sources, err := RawCaptureSourcesForChangedPath(t.Context(), provider, ChangedPathRequest{Path: child})
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	plan, supported, err := ResolveRawCapturePlan(t.Context(), provider, sources[0])
+	require.NoError(t, err)
+	require.True(t, supported)
+	var paths []string
+	for _, entry := range plan.Entries {
+		paths = append(paths, entry.Path)
+	}
+	assert.ElementsMatch(t, []string{"project/child.jsonl", "project/parent.jsonl", "other/parent.jsonl"}, paths)
+
+	outcome, err := provider.Parse(t.Context(), ParseRequest{Source: sources[0], Fingerprint: SourceFingerprint{Key: child}})
+	require.NoError(t, err)
+	require.Len(t, outcome.Results, 1)
+	assert.Equal(t, "pi:stored-header", outcome.Results[0].Result.Session.ParentSessionID)
 }
