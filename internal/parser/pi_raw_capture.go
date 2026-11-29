@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/ctxio"
 	"go.kenn.io/agentsview/internal/rawpath"
 )
 
@@ -477,7 +478,7 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source SourceRef) (RawC
 			return "", false
 		}
 		defer file.Close()
-		header, valid, err := scan(file)
+		header, valid, err := scan(ctxio.Reader{Context: ctx, Reader: file})
 		// An oversized record ends a strict scan. It is not a capture failure.
 		if err != nil && !errors.Is(err, bufio.ErrTooLong) {
 			readErr = err
