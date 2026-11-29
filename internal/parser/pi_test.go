@@ -958,7 +958,10 @@ func TestPiProviderOMPStructuralLineageHonorsExplicitParents(t *testing.T) {
 		name            string
 		parentReference string
 		branchedFrom    string
-		wantParent      string
+		// sibling names a readable transcript written beside the child, in the
+		// structural parent's directory.
+		sibling    string
+		wantParent string
 	}{
 		{
 			name:       "legacy child without header lineage",
@@ -1009,12 +1012,28 @@ func TestPiProviderOMPStructuralLineageHonorsExplicitParents(t *testing.T) {
 			branchedFrom:    "/previous/project/branch-source.jsonl",
 			wantParent:      "omp:branch-source",
 		},
+		{
+			name:            "readable sibling wins over a structural parent spelled with another case",
+			parentReference: "/previous/project/Structural-Parent.jsonl",
+			sibling:         "Structural-Parent.jsonl",
+			wantParent:      "omp:sibling-id",
+		},
+		{
+			name:            "exact structural reference precedes a sibling of the same name",
+			parentReference: "../structural-parent.jsonl",
+			sibling:         "structural-parent.jsonl",
+			wantParent:      "omp:structural-id",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
 			projectDir := filepath.Join(root, "project")
 			childPath := filepath.Join(projectDir, "structural-parent", "Worker.jsonl")
+			if tt.sibling != "" {
+				writeSourceFile(t, filepath.Join(filepath.Dir(childPath), tt.sibling),
+					`{"type":"session","version":3,"id":"sibling-id","cwd":"/repos/example"}`+"\n")
+			}
 			writeSourceFile(t, filepath.Join(projectDir, "structural-parent.jsonl"),
 				`{"type":"session","version":3,"id":"structural-id","cwd":"/repos/example"}`+"\n")
 			writeSourceFile(t, filepath.Join(projectDir, "alternate.jsonl"), strings.Join([]string{
@@ -1054,49 +1073,6 @@ func TestPiProviderOMPStructuralLineageHonorsExplicitParents(t *testing.T) {
 			assert.Equal(t, "child prompt", messages[0].Content)
 		})
 	}
-}
-
-func TestPiProviderOMPPrefersReadableSiblingToCaseInsensitiveStructuralFallback(t *testing.T) {
-	root := t.TempDir()
-	projectDir := filepath.Join(root, "project")
-	childPath := filepath.Join(projectDir, "parent", "worker.jsonl")
-	writeSourceFile(t, filepath.Join(projectDir, "parent.jsonl"),
-		`{"type":"session","version":3,"id":"structural-id","cwd":"/repos/example"}`+"\n")
-	writeSourceFile(t, filepath.Join(projectDir, "parent", "Parent.jsonl"),
-		`{"type":"session","version":3,"id":"sibling-id","cwd":"/repos/example"}`+"\n")
-	parentReference, err := json.Marshal("/previous/project/Parent.jsonl")
-	require.NoError(t, err)
-	writeSourceFile(t, childPath, strings.Join([]string{
-		`{"type":"session","version":3,"id":"child-id","cwd":"/repos/example","parentSession":` + string(parentReference) + `}`,
-		`{"type":"message","id":"child-message","message":{"role":"user","content":"child prompt"}}`,
-		"",
-	}, "\n"))
-
-	child, messages, err := parsePiLikeSession(t.Context(), childPath, "example", "local", AgentOMP, "omp:")
-	require.NoError(t, err)
-	require.NotNil(t, child)
-	assert.Equal(t, "omp:sibling-id", child.ParentSessionID)
-	assert.Equal(t, RelSubagent, child.RelationshipType)
-	require.Len(t, messages, 1)
-	assert.Equal(t, "child prompt", messages[0].Content)
-}
-
-func TestPiProviderOMPExactStructuralReferencePrecedesSibling(t *testing.T) {
-	root := t.TempDir()
-	projectDir := filepath.Join(root, "project")
-	childPath := filepath.Join(projectDir, "parent", "worker.jsonl")
-	writeSourceFile(t, filepath.Join(projectDir, "parent.jsonl"),
-		`{"type":"session","version":3,"id":"structural-id","cwd":"/repos/example"}`+"\n")
-	writeSourceFile(t, filepath.Join(projectDir, "parent", "parent.jsonl"),
-		`{"type":"session","version":3,"id":"sibling-id","cwd":"/repos/example"}`+"\n")
-	parentReference, err := json.Marshal("../parent.jsonl")
-	require.NoError(t, err)
-	writeSourceFile(t, childPath, `{"type":"session","version":3,"id":"child-id","cwd":"/repos/example","parentSession":`+string(parentReference)+"}\n")
-
-	child, _, err := parsePiLikeSession(t.Context(), childPath, "example", "local", AgentOMP, "omp:")
-	require.NoError(t, err)
-	require.NotNil(t, child)
-	assert.Equal(t, "omp:structural-id", child.ParentSessionID)
 }
 
 func TestPiProviderOMPInvalidParentTargetsKeepChildAvailable(t *testing.T) {
