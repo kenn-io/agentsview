@@ -5073,6 +5073,29 @@ schemas keep their existing ordering behavior.
   `TestHermesWatchPlanKeepsSpellingUnderSymlinkedAncestor`,
   `TestHermesRawCaptureSessionsSymlinkDiscoveryAndEvents`, and
   `TestHermesRawCaptureSessionsSymlinkToFlatTranscriptRoot`.
+- **Raw capture limit check (2026-11-28):** Reverified the
+  [profiles guide](https://github.com/NousResearch/hermes-agent/blob/aca4f1df/website/docs/user-guide/profiles.md),
+  [session-storage guide](https://github.com/NousResearch/hermes-agent/blob/aca4f1df/website/docs/developer-guide/session-storage.md)
+  and
+  [hermes_state.py](https://github.com/NousResearch/hermes-agent/blob/aca4f1df/hermes_state.py)
+  at Hermes `aca4f1df`. `state.db` holds message history and replaces the
+  earlier per-session JSONL files. `divert_session_transcript_jsonl` still
+  appends `HERMES_HOME/sessions/<id>.jsonl`, but only when `state.db` was
+  replaced under a live process, and nothing at this revision writes
+  `session_*.json`. Transcript files in a home therefore come mostly from older
+  releases. Named profiles are directories under `~/.hermes/profiles/`; clones
+  are staged beside that container and published with one rename, and the guide
+  describes no symlinked profile directories. Raw capture skips symlinks and
+  files directly inside the container, as local parsing does, and counts
+  `state.db` plus each transcript against the 4,096-entry manifest limit per
+  home. Upstream recognizes a profile only when it has identity files;
+  AgentsView still treats every child directory as a profile. Coverage includes
+  `TestHermesRawCapturePlanStopsAtPerHomeEntryLimit`,
+  `TestHermesRawProfilesIsolateOverLimitAndSymlinkedProfiles`,
+  `TestHermesRawBackfillUploadsHomeAtExactEntryLimit`,
+  `TestHermesRawBackfillOverLimitProfileKeepsSiblingProgress` and
+  `TestHermesRawWatchOverLimitProfileKeepsSiblingUploads`. See
+  [Hermes home size limits](../hosted-raw-sync.md#hermes-home-size-limits).
 - **Model usage check (2026-10-22):**
   [hermes_state_usage.py](https://github.com/NousResearch/hermes-agent/blob/3ba2b0787ed3a73ec3b08085ed0137f235209cf4/hermes_state_usage.py)
   records per-model and billing-route deltas in `session_model_usage`.

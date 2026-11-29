@@ -23,6 +23,15 @@ The latest release is
   Content search results from MCP and the HTTP API mark a match on such a
   message with `is_system: true`.
 
+- Hermes sessions can now reach hosted archives through native raw sync. Run
+  `agentsview source raw backfill --provider hermes`, then
+  `agentsview source raw watch`. Each Hermes home or profile uploads as one
+  source: a consistent backup of its database plus its transcripts. Sessions
+  stay archived after Hermes prunes them. A home with more than 4,096 files,
+  counting its database, is skipped and keeps the backfill incomplete while the
+  other homes still upload; see
+  [Hermes homes and profiles](hosted-raw-sync.md#hermes-homes-and-profiles).
+
 - Conversation exports can list repositories each session worked in, in
   first-touch order.
 
