@@ -297,14 +297,16 @@ func TestStablePathMapResolvesOriginalClientPathAliases(t *testing.T) {
 	sidecarObject := objectRefForBytes(t, []byte("sidecar"))
 
 	for _, tc := range []struct {
-		name         string
-		sourceKey    string
-		embeddedPath string
+		name          string
+		sourceKey     string
+		embeddedPath  string
+		caseSensitive bool
 	}{
 		{
-			name:         "posix client path",
-			sourceKey:    "/srv/agent/projects/project/session-a.jsonl",
-			embeddedPath: "/srv/agent/projects/project/session-a/tool-results/r1.txt",
+			name:          "posix client path",
+			caseSensitive: true,
+			sourceKey:     "/srv/agent/projects/project/session-a.jsonl",
+			embeddedPath:  "/srv/agent/projects/project/session-a/tool-results/r1.txt",
 		},
 		{
 			name:         "windows client path parsed on another host",
@@ -339,7 +341,7 @@ func TestStablePathMapResolvesOriginalClientPathAliases(t *testing.T) {
 			resolved, ok = paths.resolve(tc.sourceKey)
 			require.True(t, ok)
 			assert.Equal(t, transcript, resolved)
-			if tc.name == "posix client path" {
+			if tc.caseSensitive {
 				_, ok = paths.resolve(strings.Replace(tc.embeddedPath, "/agent/", "/Agent/", 1))
 				assert.False(t, ok, "POSIX client path aliases retain case sensitivity")
 			}
