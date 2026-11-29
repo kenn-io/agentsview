@@ -872,20 +872,21 @@ func TestToolSubstringMultiwordMatchesScan(t *testing.T) {
 		matches       int
 	}{
 		{"selective mixed case", "rArE NeEdLe", true, 4},
+		{"unicode mixed case", "café NeEdLe", true, 4},
 		{"common phrase", "common phrase", false, 12},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := testDB(t)
 			ctx := t.Context()
-			seedSearchSession(t, d, "tools", "proj", [][2]string{{"assistant", "rare needle words"}})
+			seedSearchSession(t, d, "tools", "proj", [][2]string{{"assistant", "rare needle words café needle"}})
 			_, err := d.getWriter().ExecContext(ctx, `WITH n(i) AS (VALUES(1),(2),(3),(4))
 			 INSERT INTO tool_calls(message_id, session_id, tool_name, category, input_json, result_content)
-			 SELECT m.id, m.session_id, 'Read', 'Read', 'common phrase ' || CASE WHEN i=1 THEN 'Rare needle input' ELSE 'other' END,
-			 'common phrase ' || CASE WHEN i=1 THEN 'Rare needle result' ELSE 'other' END FROM messages m,n WHERE m.session_id='tools'`)
+			 SELECT m.id, m.session_id, 'Read', 'Read', 'common phrase ' || CASE WHEN i=1 THEN 'Rare needle input café needle' ELSE 'other' END,
+			 'common phrase ' || CASE WHEN i=1 THEN 'Rare needle result café needle' ELSE 'other' END FROM messages m,n WHERE m.session_id='tools'`)
 			require.NoError(t, err)
 			_, err = d.getWriter().ExecContext(ctx, `WITH n(i) AS (VALUES(0),(1),(2),(3))
 			 INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
-			 SELECT 'tools',0,'','stdout','success','common phrase ' || CASE WHEN i=0 THEN 'Rare needle event' ELSE 'other' END,31,i FROM n`)
+			 SELECT 'tools',0,'','stdout','success','common phrase ' || CASE WHEN i=0 THEN 'Rare needle event café needle' ELSE 'other' END,CASE WHEN i=0 THEN 44 ELSE 19 END,i FROM n`)
 			require.NoError(t, err)
 			f := ContentSearchFilter{Pattern: tc.pattern, Limit: 2, Sources: []string{"messages", "tool_input", "tool_result"}}
 			candidates, err := d.substringCandidates(ctx, f, []string{f.Pattern})
