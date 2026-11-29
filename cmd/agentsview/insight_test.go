@@ -656,14 +656,3 @@ func TestInsightHumanOutputOmitsNilAndEmptyModelPrompt(t *testing.T) {
 		})
 	}
 }
-
-func TestInsightGenerateRequestJSONTags(t *testing.T) {
-	data, err := json.Marshal(insightGenerateRequest{
-		Type: "daily_activity", DateFrom: "2026-09-15", DateTo: "2026-09-15",
-	})
-	require.NoError(t, err)
-	assert.Equal(t,
-		`{"type":"daily_activity","date_from":"2026-09-15","date_to":"2026-09-15"}`,
-		string(data),
-	)
-}

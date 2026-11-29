@@ -9,7 +9,7 @@ const YEAR_CHILD_ITEM_HEIGHT = 50;
 const TEAM_HEADER_HEIGHT = 28;
 export const HEADER_HEIGHT = 28;
 export const OVERSCAN = 10;
-export const STORAGE_KEY = "agentsview-group-by-agent";
+const STORAGE_KEY = "agentsview-group-by-agent";
 export const STORAGE_KEY_GROUP = "agentsview-group-mode";
 
 export type GroupMode = "none" | "agent" | "project";
