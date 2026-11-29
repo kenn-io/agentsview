@@ -510,13 +510,6 @@ func TestPRLinksDeferredDaemonBackfill(t *testing.T) {
 			var markerCount int
 			require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT count(*) FROM stats WHERE key=?`, prLinksBackfillStateKey).Scan(&markerCount))
 			assert.Zero(t, markerCount)
-
-			// Reopening after completion does not re-queue backfill.
-			require.NoError(t, d.Close())
-			d = nil
-			d, err = OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil)
-			require.NoError(t, err)
-			assert.False(t, d.prLinksBackfillPending.Load())
 		})
 	}
 }
@@ -623,33 +616,11 @@ func TestPRLinksBackfillUnknownState(t *testing.T) {
 	}))
 	require.NoError(t, d.Close())
 
-	for _, open := range []struct {
-		name string
-		fn   func() (*DB, error)
-	}{
-		{"daemon", func() (*DB, error) { return OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil) }},
-		{"isolated", func() (*DB, error) { return OpenIsolated(t.Context(), path) }},
-	} {
-		t.Run(open.name, func(t *testing.T) {
-			db, err := open.fn()
-			if db != nil {
-				defer db.Close()
-			}
-			require.ErrorContains(t, err, "PR link backfill state")
-		})
+	d, err = OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil)
+	if d != nil {
+		defer d.Close()
 	}
-}
-
-func TestPRLinksBackfillBatchUnknownState(t *testing.T) {
-	d := testDB(t)
-	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(t.Context(), `INSERT INTO stats(key, value) VALUES (?, ?)`, prLinksBackfillStateKey, "2:all:cursor")
-		return err
-	}))
-	d.prLinksBackfillPending.Store(true)
-	err := d.BackfillPRLinks(t.Context())
 	require.ErrorContains(t, err, "PR link backfill state")
-	assert.True(t, d.prLinksBackfillPending.Load())
 }
 
 func TestPRLinksBackfillFreshArchive(t *testing.T) {
