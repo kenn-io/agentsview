@@ -10,8 +10,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -454,6 +456,49 @@ func TestHostedDaemonSessionUsageWaitDoesNotWaitForLocalRebuild(t *testing.T) {
 			assert.Empty(t, stderr)
 			assert.Zero(t, statusRequests.Load())
 			assert.Zero(t, syncRequests.Load())
+		})
+	}
+}
+
+// Hosted mode launches the daemon with the caller's NoSync policy but never
+// waits on its startup sync: the daemon owns no local ingestion. The counter
+// sees any push, so removing the hosted guard fails the no-sync-false case
+// directly, and no-sync-true keeps the launch policy covered.
+// Both rows stay. no-sync-false is the only row where dropping the !hosted
+// guard on the startup push makes pushes nonzero. no-sync-true is the only row
+// where ignoring the explicit NoSync launch option on hosted configs (for
+// example `policy.NoSync && !hosted` in resolveArchiveQueryTransport) leaves
+// cfg.NoSync false at the launch, because this config sets Hosted directly and
+// never passes through the serve path that forces NoSync. The non-hosted
+// launch tests in transport_test.go cannot see a hosted-only condition.
+func TestHostedUsageAutostartKeepsLaunchPolicy(t *testing.T) {
+	for _, noSync := range []bool{false, true} {
+		t.Run(fmt.Sprintf("no-sync-%t", noSync), func(t *testing.T) {
+			dir := newAgentDataDir(t)
+			var pushes atomic.Int32
+			daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPost && r.URL.Path == "/api/v1/sync" {
+					pushes.Add(1)
+				}
+				writeJSONResponse(w, `{}`)
+			}))
+			t.Cleanup(daemon.Close)
+			daemonURL, err := url.Parse(daemon.URL)
+			require.NoError(t, err)
+			port, err := strconv.Atoi(daemonURL.Port())
+			require.NoError(t, err)
+			var started bool
+			stubStartBackgroundServeForTransport(t, func(_ context.Context, cfg *config.Config, _ time.Duration, _ bool) (*DaemonRuntime, error) {
+				started = true
+				assert.Equal(t, noSync, cfg.NoSync)
+				return &DaemonRuntime{Host: daemonURL.Hostname(), Port: port}, nil
+			})
+			cfg := config.Config{DataDir: dir, RawSync: config.RawSyncConfig{Hosted: true}}
+			_, cleanup, err := resolveArchiveQueryBackendWithConfig(t.Context(), cfg, archiveQueryPolicy{AutoStart: true, NoSync: noSync})
+			require.NoError(t, err)
+			defer cleanup()
+			assert.True(t, started)
+			assert.Zero(t, pushes.Load(), "hosted autostart must not wait on a startup sync")
 		})
 	}
 }
