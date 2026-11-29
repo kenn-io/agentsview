@@ -558,10 +558,6 @@ FROM %s m
 JOIN sessions s ON m.session_id = s.id
 WHERE %s`
 
-func dailyUsageMessageRowsSQL(source, where string) string {
-	return fmt.Sprintf(dailyUsageMessageRowsSQLTemplate, "m.usage_output_tokens", "NULL AS usage_web_search_requests", source, where)
-}
-
 const dailyUsageEventRowsSQLTemplate = `
 SELECT
 	ue.session_id,
@@ -648,7 +644,7 @@ message_timestamp_rows AS MATERIALIZED (
 		m.provider_id,
 		m.token_usage,
 		m.usage_output_tokens,
-		NULL AS usage_web_search_requests,
+		m.usage_web_search_requests,
 		m.claude_message_id,
 		m.claude_request_id,
 		m.source_uuid

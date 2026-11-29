@@ -2620,12 +2620,10 @@ func DecodeUserVersion(version int) (int, bool) {
 	if isUsageCounterFillVersion(version) {
 		version -= usageCounterFillVersionBase
 	}
-	archiveOnly := false
 	if version >= archiveOnlyVersionBase {
-		version -= archiveOnlyVersionBase
-		archiveOnly = true
+		return version - archiveOnlyVersionBase, true
 	}
-	return version, archiveOnly
+	return version, false
 }
 
 func writeUserVersion(ctx context.Context, tx *sql.Tx, version int) error {

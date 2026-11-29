@@ -101,14 +101,12 @@ func (db *DB) SearchRepairPending() bool {
 
 // RepairMessageFTS rebuilds deferred search indexes. Writers wait while it holds db.mu.
 func (db *DB) RepairMessageFTS(ctx context.Context) error {
-	if !db.SearchRepairPending() {
-		pending, err := usageCounterFillPending(db.getReader().QueryRowContext(ctx, usageCounterFillPendingSQL))
-		if err != nil {
-			return err
-		}
-		if !pending {
-			return nil
-		}
+	pending, err := usageCounterFillPending(db.getReader().QueryRowContext(ctx, usageCounterFillPendingSQL))
+	if err != nil {
+		return err
+	}
+	if !db.SearchRepairPending() && !pending {
+		return nil
 	}
 	for {
 		searchPending := db.SearchRepairPending()
@@ -154,25 +152,19 @@ func (db *DB) RepairMessageFTS(ctx context.Context) error {
 				if err != nil {
 					return false, err
 				}
-				if done {
-					db.toolSubstringRepairPending.Store(false)
+				if !done {
+					return false, nil
 				}
+				db.toolSubstringRepairPending.Store(false)
 			}
-			pending, err := usageCounterFillPending(w.QueryRowContext(ctx, usageCounterFillPendingSQL))
-			if err != nil {
-				return false, err
-			}
-			if searchPending && pending {
+			if searchPending {
 				return false, nil
 			}
-			if pending {
-				done, err := fillMessageUsageCounterBatch(ctx, w)
-				if err != nil {
-					return false, fmt.Errorf("filling message usage counters: %w", err)
-				}
-				pending = !done
+			done, err := fillMessageUsageCounterBatch(ctx, w)
+			if err != nil {
+				return false, fmt.Errorf("filling message usage counters: %w", err)
 			}
-			return !db.toolSubstringRepairPending.Load() && !pending, nil
+			return done, nil
 		})
 		if err != nil {
 			return err

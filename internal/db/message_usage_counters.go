@@ -12,7 +12,8 @@ import (
 // storedMessageUsageCounters returns the two counters usage reads take from a
 // message's token JSON: its clamped output tokens and the web searches it
 // billed. Writes store them in messages.usage_output_tokens and
-// messages.usage_web_search_requests. The SQL functions agentsview_usage_output_tokens and
+// messages.usage_web_search_requests.
+// The SQL functions agentsview_usage_output_tokens and
 // agentsview_usage_web_search_requests compute the same values for copies
 // made in SQL.
 func storedMessageUsageCounters(tokenUsage string) (outputTokens, webSearchRequests int64) {
@@ -23,8 +24,9 @@ func storedMessageUsageCounters(tokenUsage string) (outputTokens, webSearchReque
 // addMessageUsageCounters adds the counters and records the range needing a fill.
 func addMessageUsageCounters(ctx context.Context, w *writerHandle, progress OpenProgressFunc) error {
 	var present bool
-	if err := w.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name = 'usage_web_search_requests')`).Scan(&present); err != nil {
-		return fmt.Errorf("probing message usage counters: %w", err)
+	if err := w.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages')
+		WHERE name = 'usage_web_search_requests')`).Scan(&present); err != nil {
+		return fmt.Errorf("probing messages.usage_web_search_requests: %w", err)
 	}
 	if present {
 		return nil
@@ -36,8 +38,8 @@ func addMessageUsageCounters(ctx context.Context, w *writerHandle, progress Open
 	}
 	defer func() { _ = tx.Rollback() }()
 	for _, statement := range []string{
-		`ALTER TABLE messages ADD COLUMN usage_output_tokens INTEGER NOT NULL DEFAULT 0`,
-		`ALTER TABLE messages ADD COLUMN usage_web_search_requests INTEGER NOT NULL DEFAULT 0`,
+		"ALTER TABLE messages ADD COLUMN usage_output_tokens INTEGER NOT NULL DEFAULT 0",
+		"ALTER TABLE messages ADD COLUMN usage_web_search_requests INTEGER NOT NULL DEFAULT 0",
 		`INSERT INTO stats(key, value) SELECT 'usage_counter_fill_cursor', 0 WHERE EXISTS(SELECT 1 FROM messages)`,
 	} {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {

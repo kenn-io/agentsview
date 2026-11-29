@@ -1251,7 +1251,10 @@ func (db *DB) loadActivityReportUsageCandidatesFrom(
 		peerWhere := usageMessageEligibility + `
 			AND m.session_id NOT IN ` + candidateSessions + `
 			AND ` + activityReportClaudePeerPredicate(candidateSessions)
-		rowsSQL += "\nUNION ALL\n" + dailyUsageMessageRowsSQL("messages", peerWhere)
+		rowsSQL += "\nUNION ALL\n" + fmt.Sprintf(
+			dailyUsageMessageRowsSQLTemplate,
+			"m.usage_output_tokens", "NULL AS usage_web_search_requests", "messages", peerWhere,
+		)
 		args = append(args, string(encodedIDs), string(encodedIDs), lowerBound, upperBound)
 	}
 	args = append(args, lowerBound, upperBound)
