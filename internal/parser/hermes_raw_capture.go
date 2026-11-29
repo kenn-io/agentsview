@@ -494,8 +494,11 @@ func hermesRawEventPath(path string) string {
 }
 
 // Reproduce the client's ordinary home spelling without worker OS semantics.
+// A leading slash marks a POSIX client, where a backslash is an ordinary name
+// character that the client's home derivation rewrites to a slash; drive and
+// UNC paths never begin with one.
 func hermesRawClientHome(sourcePath string) string {
-	windows := strings.Contains(sourcePath, `\`)
+	windows := strings.Contains(sourcePath, `\`) && !strings.HasPrefix(sourcePath, "/")
 	sourcePath = strings.ReplaceAll(sourcePath, `\`, "/")
 	home := path.Dir(sourcePath)
 	if path.Base(sourcePath) != "state.db" && path.Base(home) == "sessions" {
