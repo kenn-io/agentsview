@@ -625,26 +625,7 @@ func reportingHoursFromMachineSource(
 				return nil, err
 			}
 			if schemaVersion == export.ReportingTouchSchemaVersion {
-				for id, sessionReplies := range replies {
-					session, known := sessionByID[id]
-					if !known || machine != "" && source.sessionOrigin(session, schemaVersion) != machine {
-						continue
-					}
-					for _, reply := range sessionReplies {
-						for _, touch := range reply.touches {
-							if len(projectKeys) > 0 && !slices.Contains(projectKeys, touch.project) {
-								continue
-							}
-							at, e := parseTimestamp(touch.timestamp)
-							if e != nil || at.Before(hourStart) || !at.Before(hourEnd) {
-								continue
-							}
-							entry := projects[touch.project]
-							entry.ProjectKey = ""
-							hour.Joint.Projects[touch.project] = entry
-						}
-					}
-				}
+				addReportingTouchCatalog(&hour, hourStart, hourEnd, gapCap, replies, sessionByID, projects, selectedProjects, candidates, usage, source, machine)
 			}
 			restoreReportingProjectLabels(&hour, projects, groupLabels)
 		}

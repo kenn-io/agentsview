@@ -111,6 +111,14 @@ func (e *Engine) mayDiscoverLocalProject(machine, path string) bool {
 		e.isLocalMachineAttribution(machine) && e.mayProbeLocalPath(path)
 }
 
+// clearResyncDiscoveryCaches forces a rebuild to observe current checkout identity.
+func (e *Engine) clearResyncDiscoveryCaches() {
+	e.clearVerifiedSources()
+	e.projectIdentityMu.Lock()
+	clear(e.projectIdentityCache)
+	e.projectIdentityMu.Unlock()
+}
+
 func (e *Engine) cachedProjectIdentity(machine, rootPath string) projectIdentityCacheEntry {
 	e.projectIdentityMu.Lock()
 	defer e.projectIdentityMu.Unlock()

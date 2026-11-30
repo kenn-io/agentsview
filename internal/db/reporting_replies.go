@@ -354,6 +354,66 @@ func reportingReplyReference(id, project string, sessions map[string]activity.Se
 	return export.ProjectReference{ProjectKey: project, Resolution: export.ProjectResolutionUnknown}
 }
 
+// addReportingTouchCatalog includes touches made in the hour and touches from
+// every reply contributing activity or usage to it.
+func addReportingTouchCatalog(hour *export.ReportingHour, start, end time.Time, gap time.Duration, replies reportingReplies, sessions map[string]activity.SessionMeta, projects map[string]export.ProjectMapEntry, selected map[string]bool, candidates []activity.IntervalCandidate, usage []activity.UsageRow, source reportingDaySource, machine string) {
+	contributing := make(map[string]map[int]bool)
+	mark := func(id string, ordinal int) {
+		items := replies[id]
+		if items == nil {
+			return
+		}
+		n := sort.Search(len(items), func(n int) bool { return items[n].start > ordinal }) - 1
+		if n < 0 {
+			return
+		}
+		if contributing[id] == nil {
+			contributing[id] = make(map[int]bool)
+		}
+		contributing[id][n] = true
+	}
+	ends := map[string]time.Time{}
+	for _, candidate := range candidates {
+		first, last, ok := activity.EffectiveIntervalBounds(candidate.Start.Truncate(time.Microsecond), candidate.End.Truncate(time.Microsecond), start, end, gap)
+		if !ok {
+			continue
+		}
+		if ends[candidate.SessionID].After(first) {
+			first = ends[candidate.SessionID]
+		}
+		if !last.After(first) {
+			continue
+		}
+		ends[candidate.SessionID] = last
+		mark(candidate.SessionID, candidate.StartOrdinal)
+	}
+	for _, row := range usage {
+		if at, err := parseTimestamp(row.Timestamp); err == nil && !at.Before(start) && at.Before(end) {
+			mark(row.SourceSessionID, int(row.MessageOrdinal))
+		}
+	}
+	for id, items := range replies {
+		session, known := sessions[id]
+		if !known || machine != "" && source.sessionOrigin(session, export.ReportingTouchSchemaVersion) != machine {
+			continue
+		}
+		for index, reply := range items {
+			for _, touch := range reply.touches {
+				if len(selected) > 0 && !selected[touch.project] {
+					continue
+				}
+				at, err := parseTimestamp(touch.timestamp)
+				if !contributing[id][index] && (err != nil || at.Before(start) || !at.Before(end)) {
+					continue
+				}
+				entry := projects[touch.project]
+				entry.ProjectKey = ""
+				hour.Joint.Projects[touch.project] = entry
+			}
+		}
+	}
+}
+
 // scopedReplyFirstSeen counts each real session once, at its first selected
 // contribution, even when several selected projects share the session.
 func scopedReplyFirstSeen(start, end time.Time, sessions map[string]activity.SessionMeta, virtual map[string]activity.SessionMeta, candidates []activity.IntervalCandidate, usage []activity.UsageRow, labels map[string]string) map[int]reportingFirstSeenCounts {

@@ -2366,7 +2366,6 @@ func TestRepositoryTouchUpgradeUnavailablePaths(t *testing.T) {
 	require.NoError(t, os.Remove(fixtures[2].source))
 	require.NoError(t, os.Remove(filepath.Join(fixtures[1].checkout, ".git", "config")))
 	require.NoError(t, os.Remove(filepath.Join(fixtures[1].checkout, ".git")))
-	require.NoError(t, os.Remove(fixtures[1].checkout))
 	path := database.Path()
 	require.NoError(t, database.Close())
 	database, err = db.OpenIsolated(ctx, path)

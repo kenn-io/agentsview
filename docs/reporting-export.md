@@ -46,8 +46,8 @@ the session's starting project.
   identified.
 - The upgrade reparses Claude and Codex sessions in place. Sessions whose
   source or checkout is gone stay under the starting repository.
-- The project catalog includes repositories touched in the hour, even when
-  they have no charged cell.
+- Each hour's project catalog includes repositories touched in that hour or by
+  replies contributing to it, even when they have no charged cell.
 - Repositories without a configured remote, or with an ambiguous one, appear as
   "Local repository" with distinct project keys.
 - Sync probes paths only on its own machine, with that machine's path rules. A

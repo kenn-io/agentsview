@@ -302,3 +302,80 @@ func TestReplyFallbackUsesStartingRepositoryEvidence(t *testing.T) {
 		assert.Equal(t, "example.com/app", entry.Identity.NormalizedRemote)
 	}
 }
+
+func TestReportingReplyCatalogIncludesTouchesAcrossHours(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+	insertSession(t, d, "s", "notes", func(s *Session) {
+		s.Agent, s.Machine = "codex", "local"
+		s.StartedAt, s.EndedAt = new("2026-07-28T12:59:00Z"), new("2026-07-28T13:01:00Z")
+	})
+	app := export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/app", GitRemote: "https://example.com/app.git"}
+	lib := export.ProjectIdentityObservation{Project: "lib", Machine: "local", RootPath: "/workspace/lib", GitRemote: "https://example.com/lib.git"}
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{
+		{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:59:00Z"},
+		{SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:59:30Z", ToolCalls: []ToolCall{{ToolUseID: "a", ToolName: "Read", RepositoryTouches: repositoryTouchRefs(t, d, app)}}},
+		{SessionID: "s", Ordinal: 2, Role: "assistant", Timestamp: "2026-07-28T13:00:30Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []ToolCall{{ToolUseID: "b", ToolName: "Read", RepositoryTouches: repositoryTouchRefs(t, d, lib)}}},
+	}))
+	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
+	opts := ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true}
+	day, err := d.ExportReportingDay(ctx, opts)
+	require.NoError(t, err)
+	var appKey, libKey string
+	for key, entry := range day.Hours[12].Joint.Projects {
+		if entry.DisplayLabel == "app" {
+			appKey = key
+		}
+	}
+	for key, entry := range day.Hours[13].Joint.Projects {
+		if entry.DisplayLabel == "lib" {
+			libKey = key
+		}
+	}
+	require.NotEmpty(t, appKey)
+	require.NotEmpty(t, libKey)
+	assert.Contains(t, day.Hours[13].Joint.Projects, appKey, "the earlier touch belongs in every contributing hour")
+	for _, cell := range day.Hours[13].Joint.Cells {
+		assert.NotEqual(t, appKey, cell.ProjectKey, "an earlier touch need not have a charged cell")
+	}
+	opts.ProjectKeys = []string{appKey}
+	scoped, err := d.ExportReportingDay(ctx, opts)
+	require.NoError(t, err)
+	assert.Contains(t, scoped.Hours[12].Joint.Projects, appKey)
+	assert.Contains(t, scoped.Hours[13].Joint.Projects, appKey)
+	assert.NotContains(t, scoped.Hours[13].Joint.Projects, libKey)
+}
+
+func TestReportingReplyCatalogIncludesUsageOnlyHour(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+	insertSession(t, d, "s", "notes", func(s *Session) {
+		s.Agent, s.Machine = "codex", "local"
+		s.StartedAt, s.EndedAt = new("2026-07-28T12:49:00Z"), new("2026-07-28T13:30:00Z")
+	})
+	app := export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/app", GitRemote: "https://example.com/app.git"}
+	lib := export.ProjectIdentityObservation{Project: "lib", Machine: "local", RootPath: "/workspace/lib", GitRemote: "https://example.com/lib.git"}
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{
+		{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:49:00Z"},
+		{SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:50:00Z", ToolCalls: []ToolCall{{ToolUseID: "a", ToolName: "Read", RepositoryTouches: repositoryTouchRefs(t, d, app)}, {ToolUseID: "b", ToolName: "Read", RepositoryTouches: repositoryTouchRefs(t, d, lib)}}},
+		{SessionID: "s", Ordinal: 2, Role: "assistant", Timestamp: "2026-07-28T13:30:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`)},
+	}))
+	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
+	day, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
+	require.NoError(t, err)
+	assert.Zero(t, day.Hours[13].Activity.Totals.AgentMinutes)
+	assert.Equal(t, int64(10), day.Hours[13].Usage.Totals.OutputTokens)
+	var appKey string
+	for key, entry := range day.Hours[12].Joint.Projects {
+		if entry.DisplayLabel == "app" {
+			appKey = key
+		}
+	}
+	require.NotEmpty(t, appKey)
+	assert.Contains(t, day.Hours[13].Joint.Projects, appKey)
+	for _, cell := range day.Hours[13].Joint.Cells {
+		assert.NotEqual(t, appKey, cell.ProjectKey)
+	}
+}
