@@ -8,8 +8,8 @@
 {"type":"response_item","timestamp":"2026-11-16T09:00:01Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<local-command-stdout>Set model to gpt-5.5</local-command-stdout>"}]}}
 {"type":"event_msg","timestamp":"2026-11-16T09:00:02Z","payload":{"type":"task_complete","turn_id":"external-import-turn-2","last_agent_message":null,"completed_at":null,"duration_ms":null,"time_to_first_token_ms":null}}
 {"type":"event_msg","timestamp":"2026-11-16T09:00:02Z","payload":{"type":"task_started","turn_id":"external-import-turn-3","started_at":1794819602,"model_context_window":null,"collaboration_mode_kind":"default"}}
-{"type":"event_msg","timestamp":"2026-11-16T09:00:02Z","payload":{"type":"user_message","message":"<system-reminder>context</system-reminder>\nfix the failing build","images":null,"local_images":null,"text_elements":[]}}
-{"type":"response_item","timestamp":"2026-11-16T09:00:02Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<system-reminder>context</system-reminder>\nfix the failing build"}]}}
+{"type":"event_msg","timestamp":"2026-11-16T09:00:02Z","payload":{"type":"user_message","message":"<system-reminder>outer <system-reminder>inner</system-reminder> outer</system-reminder>\nfix the failing build","images":null,"local_images":null,"text_elements":[]}}
+{"type":"response_item","timestamp":"2026-11-16T09:00:02Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<system-reminder>outer <system-reminder>inner</system-reminder> outer</system-reminder>\nfix the failing build"}]}}
 {"type":"event_msg","timestamp":"2026-11-16T09:00:03Z","payload":{"type":"agent_message","message":"The build passes now.","phase":null,"memory_citation":null}}
 {"type":"response_item","timestamp":"2026-11-16T09:00:03Z","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"The build passes now."}]}}
 {"type":"event_msg","timestamp":"2026-11-16T09:00:03Z","payload":{"type":"agent_message","message":"<EXTERNAL SESSION IMPORTED>","phase":null,"memory_citation":null}}

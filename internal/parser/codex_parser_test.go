@@ -4434,6 +4434,14 @@ func TestParseCodexSession_SlashCommandEnvelopes(t *testing.T) {
 			wantFirst: "This session is being continued", wantContents: []string{"This session is being continued"}, wantUserCount: 1,
 		},
 		{
+			name: "nested reminder with prompt", userTexts: []string{"<system-reminder>outer <system-reminder>inner</system-reminder> outer</system-reminder> repair"},
+			wantFirst: "repair", wantContents: []string{"<system-reminder>outer <system-reminder>inner</system-reminder> outer</system-reminder> repair"}, wantUserCount: 1,
+		},
+		{
+			name: "mismatched wrapper remains a prompt", userTexts: []string{"<system-reminder>outer <ide_selection>inner</system-reminder> repair", prompt},
+			wantFirst: "<system-reminder>outer <ide_selection>inner</system-reminder> repair", wantContents: []string{"<system-reminder>outer <ide_selection>inner</system-reminder> repair", prompt}, wantUserCount: 2,
+		},
+		{
 			name: "incomplete wrapper remains a prompt", userTexts: []string{"<system-reminder>unclosed", prompt},
 			wantFirst: "<system-reminder>unclosed", wantContents: []string{"<system-reminder>unclosed", prompt}, wantUserCount: 2,
 		},
@@ -4486,6 +4494,11 @@ func TestCodexPreviewText(t *testing.T) {
 		})
 	}
 	assert.Equal(t, "repair", CodexPreviewText("<command-name>x</command-name><system-reminder>y</system-reminder> repair"))
+	assert.Equal(t, "repair", CodexPreviewText("<system-reminder>outer <system-reminder>inner</system-reminder> outer</system-reminder> repair"))
+	assert.Equal(t, "repair", CodexPreviewText("<system-reminder>outer <ide_selection>inner</ide_selection> outer</system-reminder> repair"))
+	assert.Equal(t, "repair", CodexPreviewText("<system-reminder>1 < 2</system-reminder> repair"))
+	assert.Equal(t, "<system-reminder>outer <ide_selection>inner</system-reminder> repair", CodexPreviewText("<system-reminder>outer <ide_selection>inner</system-reminder> repair"))
+	assert.Equal(t, "<system-reminder>outer <system-reminder>inner</system-reminder> repair", CodexPreviewText("<system-reminder>outer <system-reminder>inner</system-reminder> repair"))
 	assert.Equal(t, "<command-name>unclosed", CodexPreviewText("<command-name>unclosed"))
 	assert.Equal(t, "<system-reminder>unclosed", CodexPreviewText("<command-name>x</command-name> <system-reminder>unclosed"))
 	assert.Equal(t, "Explain <command-name>x</command-name>", CodexPreviewText("Explain <command-name>x</command-name>"))
