@@ -85,6 +85,11 @@ func TestCodexExecRepair(t *testing.T) {
 		{"business nonzero", `{"output":"request failed","metadata":{"exit_code":1,"code":"account_disabled"}}`, ""},
 		{"running JSON block", block(`{"output":"building","session_id":17}`), ""},
 		{"running text block", block("Process running with session ID 17"), ""},
+		{"truncated running object", `{"output":"building","session_id":17`, ""},
+		{"truncated block array type first", `[{"type":"input_text","text":"Process running with session ID 17"}`, ""},
+		{"truncated block array text first", `[{"text":"Process running with session ID 17","type":"input_text"}`, ""},
+		{"duplicate session_id", `{"output":"building","session_id":17,"session_id":18}`, ""},
+		{"business duration object", `{"output":"building","metadata":{"exit_code":0,"duration_seconds":{"code":"quota_exhausted"}}}`, ""},
 		{"missing output", "missing field", ""},
 		{"cancelled", "cancelled call", ""},
 	} {

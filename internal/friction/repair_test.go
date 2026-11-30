@@ -67,6 +67,8 @@ func TestCodexExecOutcome(t *testing.T) {
 		{`{"output":"building","metadata":{"exit_code":0,"chunk_id":{"code":"quota_exhausted"}}}`, repairUnknown, true},
 		{`{"output":"building","session_id":17`, repairUnknown, true},
 		{`[{"type":"input_text","text":"{\"output\":\"building\",\"session_id\":17`, repairUnknown, true},
+		{`[{"text":"Process running with session ID 17","type":"input_text"}`, repairUnknown, true},
+		{`{"other":"x","session_id":17`, repairUnknown, true},
 		{`{"output":"building","session_id":17,"session_id":18}`, repairUnknown, true},
 	} {
 		got, ok := codexExecOutcome(tc.body)

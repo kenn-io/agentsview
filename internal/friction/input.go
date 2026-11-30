@@ -146,9 +146,9 @@ func hasSessionID(id jsontext.Value) bool {
 }
 
 var (
-	codexRunningHeader     = regexp.MustCompile(`^(?:Chunk ID: [^\r\n]+\r?\n)?(?:Wall time: [^\r\n]+\r?\n)?Process running with session ID\b`)
-	codexTruncatedArray    = regexp.MustCompile(`^\[\s*\{\s*"type"\s*:\s*"(?:text|input_text|output_text|input_image|agentsview_image)"`)
-	codexEnvelopeKeyPrefix = regexp.MustCompile(`^\{\s*"(?:output|metadata|session_id|chunk_id)"\s*:`)
+	codexRunningHeader  = regexp.MustCompile(`^(?:Chunk ID: [^\r\n]+\r?\n)?(?:Wall time: [^\r\n]+\r?\n)?Process running with session ID\b`)
+	codexTruncatedArray = regexp.MustCompile(`^\[\s*\{\s*"`)
+	codexEnvelopeKey    = regexp.MustCompile(`"(?:output|metadata|session_id|chunk_id)"\s*:`)
 )
 
 // A function_call_output may carry typed content blocks instead of a string.
@@ -262,7 +262,7 @@ func codexTextOutcome(text string) (repairOutcome, bool) {
 				return repairUnknown, fields["output"] != nil || fields["metadata"] != nil ||
 					fields["session_id"] != nil || fields["chunk_id"] != nil
 			}
-			if codexEnvelopeKeyPrefix.MatchString(text) {
+			if codexEnvelopeKey.MatchString(text) {
 				return repairUnknown, true
 			}
 		}
