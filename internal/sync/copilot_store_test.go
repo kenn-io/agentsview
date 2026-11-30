@@ -18,6 +18,7 @@ import (
 )
 
 func TestCopilotStoreChangesPassIncrementalCutoff(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, sessionPath, journal, change string
 		wantOutput                         int
@@ -28,6 +29,7 @@ func TestCopilotStoreChangesPassIncrementalCutoff(t *testing.T) {
 		{"older replacement", "session-state/usage/events.jsonl", "DELETE", "replace", 11},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			path := filepath.Join(root, tc.sessionPath)
 			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
@@ -92,8 +94,10 @@ INSERT INTO assistant_usage_events VALUES(1,'usage','gpt-5.4',100,7,0,0,0,'2026-
 }
 
 func TestCopilotStoreStatErrorsSurviveIncrementalCutoff(t *testing.T) {
+	t.Parallel()
 	for _, suffix := range []string{"", "-wal"} {
 		t.Run("session-store.db"+suffix, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			path := filepath.Join(root, "session-state", "stat-error.jsonl")
 			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
@@ -314,9 +318,11 @@ VALUES ('session-0000','gpt-5.4',100,7,'2026-09-04T17:00:03Z')`)
 }
 
 func TestCopilotStoreWithoutUsageSchemaSkipsUnchangedSessions(t *testing.T) {
+	t.Parallel()
 	for _, incomplete := range []bool{false, true} {
 		for _, count := range []int{8, 80} {
 			t.Run(fmt.Sprintf("incomplete=%t/sessions=%d", incomplete, count), func(t *testing.T) {
+				t.Parallel()
 				root := t.TempDir()
 				storePath := filepath.Join(root, "session-store.db")
 				store, err := sql.Open("sqlite3", storePath)

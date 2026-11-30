@@ -12,6 +12,7 @@ import (
 )
 
 func TestSanitizeMessage(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		in          db.Message
@@ -170,6 +171,7 @@ func TestSanitizeMessage(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			m := tc.in
 			stats := sanitizeMessage(&m)
 			assert.Equal(t, tc.wantRole, m.Role, "role")
@@ -220,7 +222,9 @@ func TestSanitizeMessageRecomputesContentLength(t *testing.T) {
 // and reduced by exactly the removed-byte count (not overwritten to
 // len(Content)) when control runes are stripped.
 func TestSanitizeMessageContentLengthDelta(t *testing.T) {
+	t.Parallel()
 	t.Run("semantic length preserved when nothing stripped", func(t *testing.T) {
+		t.Parallel()
 		content := "clean visible content"
 		// Model a thinking/reasoning-inclusive length that intentionally
 		// exceeds len(Content) by 100 bytes.
@@ -240,6 +244,7 @@ func TestSanitizeMessageContentLengthDelta(t *testing.T) {
 	})
 
 	t.Run("tool-only empty content with nonzero length preserved", func(t *testing.T) {
+		t.Parallel()
 		// Tool-only message: empty display Content but a nonzero work
 		// length set by the parser.
 		m := db.Message{
@@ -257,6 +262,7 @@ func TestSanitizeMessageContentLengthDelta(t *testing.T) {
 	})
 
 	t.Run("reduced by exactly the removed-byte delta", func(t *testing.T) {
+		t.Parallel()
 		raw := "before\x1b]0;title\x07after"
 		sanitized := "before]0;titleafter"
 		removed := len(raw) - len(sanitized)
@@ -280,6 +286,7 @@ func TestSanitizeMessageContentLengthDelta(t *testing.T) {
 	})
 
 	t.Run("thinking-inclusive length reduced by thinking delta", func(t *testing.T) {
+		t.Parallel()
 		content := "visible answer"
 		rawThinking := "think\x1b]0;title\x07more"
 		sanitizedThinking := "think]0;titlemore"

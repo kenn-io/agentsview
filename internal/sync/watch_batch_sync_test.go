@@ -163,6 +163,7 @@ func TestApplyWatchBatchComposesDeferredPathAndRootFailure(t *testing.T) {
 }
 
 func TestValidateWatchBatchRejectsMalformedScope(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "sessions")
 	child := filepath.Join(root, "nested")
 	tests := []struct {
@@ -190,6 +191,7 @@ func TestValidateWatchBatchRejectsMalformedScope(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			assert.Error(t, ValidateWatchBatch(tt.batch, tt.recovery))
 		})
 	}
@@ -660,6 +662,7 @@ func TestApplyWatchBatchReportsProgressBeforeUnknownRenameStatReturns(
 }
 
 func TestValidateWatchBatchAcceptsBoundedAndAuthoritativeScopes(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	other := t.TempDir()
 	tests := []struct {
@@ -676,6 +679,7 @@ func TestValidateWatchBatchAcceptsBoundedAndAuthoritativeScopes(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			assert.NoError(t, ValidateWatchBatch(tt.batch, tt.recovery))
 		})
 	}

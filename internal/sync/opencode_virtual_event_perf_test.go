@@ -145,6 +145,7 @@ func TestOpenCodeMissingSidecarWorkStaysBounded(t *testing.T) {
 }
 
 func TestOpenCodeFamilySidecarDeletionReconciliation(t *testing.T) {
+	t.Parallel()
 	for _, provider := range []struct {
 		agent    parser.AgentType
 		filename string
@@ -155,6 +156,7 @@ func TestOpenCodeFamilySidecarDeletionReconciliation(t *testing.T) {
 		{parser.AgentIcodemate, "icodemate.db"},
 	} {
 		t.Run(string(provider.agent), func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			archive := dbtest.OpenTestDB(t)
 			engine := syncengine.NewEngine(t.Context(), archive, syncengine.EngineConfig{

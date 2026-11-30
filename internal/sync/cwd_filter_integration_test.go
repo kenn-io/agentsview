@@ -677,12 +677,14 @@ func TestSyncAllCwdFilterChangeRevokesSkippedSourceDeletionProof(t *testing.T) {
 func TestCwdFilterBaselinesOnlyAdmittedStaleClaudeForkAfterZeroResultParse(
 	t *testing.T,
 ) {
+	t.Parallel()
 	for _, reconcile := range []bool{false, true} {
 		name := "full sync"
 		if reconcile {
 			name = "watch reconciliation"
 		}
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			env := setupClaudeEnvWithCwdPrefixes(
 				t, []string{"/workspace/work"},
 			)

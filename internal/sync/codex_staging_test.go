@@ -516,6 +516,7 @@ func TestCodexEngineStagedSyncParity(t *testing.T) {
 // Staged imports must preserve the archive's single-event summary dedup rule,
 // while message readers still return the full display text.
 func TestCodexStagedToolResultSummaryStorage(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		outputs     []string
@@ -529,6 +530,7 @@ func TestCodexStagedToolResultSummaryStorage(t *testing.T) {
 		{"sanitized single event", []string{"before\x00after"}, "", "beforeafter", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			const uuid = "019eb791-cf7d-75c1-8439-9ed74c122d01"
 			lines := []string{
 				testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project-a", "codex_cli_rs", "2026-07-10T07:00:00Z"),
@@ -1061,6 +1063,7 @@ func TestCodexStagedBlockedCategorySignalParity(t *testing.T) {
 }
 
 func TestCodexFrictionRespectsArchivePolicyAfterAppend(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		policy     config.ArchiveContent
@@ -1071,6 +1074,7 @@ func TestCodexFrictionRespectsArchivePolicyAfterAppend(t *testing.T) {
 	} {
 		for _, stagedMin := range []int64{0, 1} {
 			t.Run(fmt.Sprintf("%s/staged=%t", tc.name, stagedMin == 1), func(t *testing.T) {
+				t.Parallel()
 				const uuid = "019eb791-cf7d-75c1-8439-9ed74c122b10"
 				const sessionID = "codex:" + uuid
 				const failureText = "command not found"
@@ -1153,8 +1157,10 @@ func sortFindings(findings []db.SecretFinding) {
 }
 
 func TestCodexStagedStableSnapshotCountsMalformedTail(t *testing.T) {
+	t.Parallel()
 	for _, threshold := range []int64{1, 1 << 30} {
 		t.Run(strconv.FormatInt(threshold, 10), func(t *testing.T) {
+			t.Parallel()
 			const uuid = "019eb791-cf7d-75c1-8439-9ed74c122d02"
 			root := writeCodexTranscriptRoot(t, uuid, testjsonl.JoinJSONL(
 				testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project-a", "codex_cli_rs", "2026-07-10T07:00:00Z"),

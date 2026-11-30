@@ -845,9 +845,11 @@ func TestWatchDiscoveryFailurePreservesSessionsWithRelativeRoot(t *testing.T) {
 }
 
 func TestWatchDiscoveryFailureRetryDoesNotTraverseHealthySiblings(t *testing.T) {
+	t.Parallel()
 	for _, healthySources := range []int{1, 64} {
 		for _, previouslyImported := range []bool{false, true} {
 			t.Run(fmt.Sprintf("healthy=%d/imported=%t", healthySources, previouslyImported), func(t *testing.T) {
+				t.Parallel()
 				root := t.TempDir()
 				target := filepath.Join(t.TempDir(), "target")
 				require.NoError(t, os.Mkdir(target, 0o755))
@@ -909,6 +911,7 @@ func TestWatchDiscoveryFailureRetryDoesNotTraverseHealthySiblings(t *testing.T) 
 }
 
 func TestWatchDiscoveryRetryPreservesCompletedFreshness(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		preserve bool
@@ -920,6 +923,7 @@ func TestWatchDiscoveryRetryPreservesCompletedFreshness(t *testing.T) {
 		{"replacement engine", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			if err := os.Symlink(filepath.Join(t.TempDir(), "missing"), filepath.Join(root, "broken")); err != nil {
 				t.Skipf("symlink not supported: %v", err)

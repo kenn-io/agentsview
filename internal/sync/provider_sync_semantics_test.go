@@ -660,6 +660,7 @@ func TestOmnigentDependentSourceExpansionPreservesEngineIDPrefixing(
 // instead of leaving the skip cache claiming freshness for state that never
 // committed.
 func TestBaselineFailureDoesNotPromoteSkipCache(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name          string
 		seedUnchanged bool
@@ -672,6 +673,7 @@ func TestBaselineFailureDoesNotPromoteSkipCache(t *testing.T) {
 		{name: "container", writtenResult: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			if tc.nonStreamed {
 				testNonStreamedBaselineFailureRejectsCache(t)
 				return

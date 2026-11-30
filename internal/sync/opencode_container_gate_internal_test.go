@@ -334,8 +334,10 @@ func seedCoveredVirtualMember(
 }
 
 func TestStoredMemberFreshnessPagerEmitsOnlyVouchableRows(t *testing.T) {
+	t.Parallel()
 	for _, allStale := range []bool{false, true} {
 		t.Run(strconv.FormatBool(allStale), func(t *testing.T) {
+			t.Parallel()
 			database := openTestDB(t)
 			const container = "/data/opencode.db"
 			for _, id := range []string{"a", "b", "c"} {
@@ -1279,7 +1281,9 @@ func TestSQLiteContainerGateUsesCarriedSourcePath(t *testing.T) {
 // only a subset of roots, so absence there proves nothing and the entry
 // must survive.
 func TestSQLiteContainerFullPassDropsUndiscoveredTrust(t *testing.T) {
+	t.Parallel()
 	t.Run("newer record stays untouched", func(t *testing.T) {
+		t.Parallel()
 		archive := openTestDB(t)
 		path, _ := newContainerTestDB(t)
 		state, ok := parser.StatSQLiteContainerState(path)
@@ -1836,8 +1840,10 @@ func (p openCodeMemberFailureProvider) SourcesForChangedPath(ctx context.Context
 }
 
 func TestOpenCodePartialVerificationRejectsRollbackAcrossRestart(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"partial", "cutoff", "single session"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			path, conn := seededCompositeContainerTestDB(t)
 			_, err := conn.ExecContext(t.Context(), `INSERT INTO session SELECT 'ses-2', project_id, parent_id, title, time_created, time_updated FROM session;
 				INSERT INTO message SELECT 'msg-2', 'ses-2', data, time_created, time_updated FROM message WHERE id='msg-user';

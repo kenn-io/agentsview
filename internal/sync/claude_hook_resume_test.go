@@ -30,6 +30,7 @@ const (
 )
 
 func TestClaudeHookResumeKeepsOrdinaryDAGCheckpoint(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		initialHook bool
@@ -40,6 +41,7 @@ func TestClaudeHookResumeKeepsOrdinaryDAGCheckpoint(t *testing.T) {
 		{name: "hook-only append", hook: claudeHookResumeNative, id: "h1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			counter := &claudeFullParseCounter{inner: claudeSplitFactory(t)}
 			env, dir := newClaudeSplitTestEnv(t, counter, config.ArchiveContentFull)
 			path := filepath.Join(dir, "proj", "hook-resume.jsonl")
@@ -88,6 +90,7 @@ func TestClaudeHookResumeKeepsOrdinaryDAGCheckpoint(t *testing.T) {
 }
 
 func TestClaudeHookResumeFullIncrementalAgreement(t *testing.T) {
+	t.Parallel()
 	for _, archive := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
 		for _, tc := range []struct {
 			name    string
@@ -133,6 +136,7 @@ func TestClaudeHookResumeFullIncrementalAgreement(t *testing.T) {
 			}, split: 3, pinHook: true},
 		} {
 			t.Run(string(archive)+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
 				incrementalEnv, path := testClaudeSplitMatchesFullParse(t, archive, tc.lines, tc.split, func(env *testEnv) {
 					if tc.pinHook && archive == config.ArchiveContentFull {
 						before := fetchMessages(t, env.db, "split")

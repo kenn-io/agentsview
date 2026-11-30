@@ -49,6 +49,7 @@ func TestClaudeContinuationWriteFailureContinuesBatch(t *testing.T) {
 }
 
 func TestClaudeContinuationMissingSourcePreservesArchive(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name                     string
 		rebuild, symlink, single bool
@@ -59,6 +60,7 @@ func TestClaudeContinuationMissingSourcePreservesArchive(t *testing.T) {
 		{name: "single-session import", single: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			if tc.symlink && runtime.GOOS == "windows" {
 				t.Skip("symlink creation requires privileges on Windows")
 			}

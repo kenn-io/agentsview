@@ -330,8 +330,10 @@ func TestEngineImagePolicyDeduplicatesLateProjectedResult(t *testing.T) {
 }
 
 func TestReadOnlyResyncReplacementCarriesImagePolicy(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []config.ToolResultImages{config.ToolResultImagesDrop, config.ToolResultImagesOffload} {
 		t.Run(string(mode), func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			archivePath := filepath.Join(t.TempDir(), "archive.db")
 			sourcePath := filepath.Join(root, "project", "keep0.jsonl")
@@ -699,9 +701,11 @@ func TestToolResultImagesRejectedSessionDoesNotPublishAsset(t *testing.T) {
 }
 
 func TestToolResultImagesStagedRoute(t *testing.T) {
+	t.Parallel()
 	for _, omitted := range []bool{false, true} {
 		for _, blocked := range []bool{false, true} {
 			t.Run(fmt.Sprintf("omitted=%t/blocked=%t", omitted, blocked), func(t *testing.T) {
+				t.Parallel()
 				database := dbtest.OpenTestDB(t)
 				database.SetAssetsDir(t.TempDir())
 				if omitted {

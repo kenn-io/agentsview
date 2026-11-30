@@ -222,6 +222,7 @@ func TestUsageOnlyStoragePreservesUsageWithoutTranscriptContent(t *testing.T) {
 }
 
 func TestUsageOnlyStorageClaudeContextFirstWorker(t *testing.T) {
+	t.Parallel()
 	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
 		for _, tc := range []struct {
 			name, origin, relationship string
@@ -230,6 +231,7 @@ func TestUsageOnlyStorageClaudeContextFirstWorker(t *testing.T) {
 			{"human", "human", ""},
 		} {
 			t.Run(string(policy)+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
 				root := t.TempDir()
 				path := filepath.Join(root, "project", "context-first.jsonl")
 				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
@@ -688,10 +690,12 @@ func TestTranscriptsArchiveContentSyncKeepsTranscriptWithoutToolPayloads(
 // is gone, so the rebuild restores it through the orphan copy path rather than
 // the parser, and that path must apply the same projection.
 func TestResyncProjectsArchivedSessionsOntoArchiveContent(t *testing.T) {
+	t.Parallel()
 	for _, policy := range []config.ArchiveContent{
 		config.ArchiveContentTranscripts, config.ArchiveContentUsage,
 	} {
 		t.Run(string(policy), func(t *testing.T) {
+			t.Parallel()
 			claudeRoot := t.TempDir()
 			sessionID := "archived-" + string(policy)
 			sourcePath := writeTranscriptsFixture(t, claudeRoot, sessionID)
@@ -764,6 +768,7 @@ func TestResyncProjectsArchivedSessionsOntoArchiveContent(t *testing.T) {
 // recall entries, which resync copies from the old archive rather than
 // rebuilding from source files. Both carry transcript-derived text.
 func TestResyncCopiesDerivedTextOnlyOutsideUsagePolicy(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		policy config.ArchiveContent
 		kept   bool
@@ -772,6 +777,7 @@ func TestResyncCopiesDerivedTextOnlyOutsideUsagePolicy(t *testing.T) {
 		{policy: config.ArchiveContentUsage, kept: false},
 	} {
 		t.Run(string(tc.policy), func(t *testing.T) {
+			t.Parallel()
 			claudeRoot := t.TempDir()
 			sessionID := "derived-" + string(tc.policy)
 			writeTranscriptsFixture(t, claudeRoot, sessionID)

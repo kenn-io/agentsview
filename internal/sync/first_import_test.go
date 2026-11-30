@@ -56,6 +56,7 @@ func TestFirstImportStagedFailureLeavesNoSession(t *testing.T) {
 }
 
 func TestFirstImportRefreshesWhileOlderSessionsAreWritten(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name           string
 		count, pauseAt int
@@ -65,6 +66,7 @@ func TestFirstImportRefreshesWhileOlderSessionsAreWritten(t *testing.T) {
 		{"cancel", 450, 400, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			project := filepath.Join(root, "project")
 			require.NoError(t, os.MkdirAll(project, 0o755))

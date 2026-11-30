@@ -20,6 +20,7 @@ func createTempFile(t *testing.T, content []byte) string {
 }
 
 func TestComputeHash(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		input string
@@ -39,6 +40,7 @@ func TestComputeHash(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			got, err := ComputeHash(strings.NewReader(tt.input))
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got)
@@ -47,6 +49,7 @@ func TestComputeHash(t *testing.T) {
 }
 
 func TestComputeFileHash(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		setup   func(t *testing.T) string
@@ -84,6 +87,7 @@ func TestComputeFileHash(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			path := tt.setup(t)
 
 			got, err := ComputeFileHash(path)

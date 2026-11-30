@@ -15,6 +15,7 @@ import (
 )
 
 func TestGrokNativeSubagentsSurviveParentLoss(t *testing.T) {
+	t.Parallel()
 	// A headless child whose summary marks it a subagent keeps that role
 	// after its parent's metadata is gone, even though it is automated.
 	for _, tc := range []struct {
@@ -25,6 +26,7 @@ func TestGrokNativeSubagentsSurviveParentLoss(t *testing.T) {
 		{"headless", parser.SessionKindNonInteractive, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			testGrokNativeSubagentsSurviveParentLoss(t, tc.headless, tc.kind)
 		})
 	}

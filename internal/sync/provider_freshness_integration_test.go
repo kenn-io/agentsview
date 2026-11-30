@@ -167,8 +167,10 @@ func TestCursorUnreadableStoreDoesNotCountAsFresh(t *testing.T) {
 }
 
 func TestCursorStoreEnrichmentFailureStillArchivesTranscriptUpdates(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []string{"chats is a file", "unsupported metadata"} {
 		t.Run(failure, func(t *testing.T) {
+			t.Parallel()
 			cursorDir := filepath.Join(t.TempDir(), ".cursor")
 			root := filepath.Join(cursorDir, "projects")
 			const sessionID = "11111111-2222-4333-8444-555555555555"

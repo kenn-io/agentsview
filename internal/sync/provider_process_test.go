@@ -695,8 +695,10 @@ func TestProcessFileProviderPiebaldForcePathsBypassFailureMemo(t *testing.T) {
 }
 
 func TestPiebaldFailureInvalidationRetriesUnchangedSource(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"reset", "bare-path", "process-key"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			dbPath, fingerprint := writeProcessProviderSource(t, root, "app.db")
 			path := dbPath + "#42"
@@ -1190,6 +1192,7 @@ func TestSyncSingleSessionKeepsRetryStatePerResult(t *testing.T) {
 }
 
 func TestSyncSingleSessionPartialFullWritesQueueNewChild(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name         string
 		includeLater bool
@@ -1221,6 +1224,7 @@ func TestSyncSingleSessionPartialFullWritesQueueNewChild(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			sourcePath, fingerprint := writeProcessProviderSource(
 				t, root, "partial-write.jsonl",
@@ -1638,8 +1642,10 @@ func TestProcessFileClaudeCachedSourceWithoutStoredSessionSkipsParse(t *testing.
 }
 
 func TestProcessFileRowlessCachedSourceChangedHashReparses(t *testing.T) {
+	t.Parallel()
 	for _, agent := range []parser.AgentType{parser.AgentClaude, parser.AgentCodex} {
 		t.Run(string(agent), func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			sourcePath, fingerprint := writeProcessProviderSource(
 				t, root, "became-interactive.jsonl",
@@ -1914,6 +1920,7 @@ func TestProcessFileProviderDevinReparsesTranscriptOnlyChange(t *testing.T) {
 }
 
 func TestProcessFileProviderDevinSameSizeSameMtimeTranscriptRewriteReparses(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		seedCache bool
@@ -1925,6 +1932,7 @@ func TestProcessFileProviderDevinSameSizeSameMtimeTranscriptRewriteReparses(t *t
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			dbPath, transcriptPath := writeProcessProviderDevinFixture(
 				t,

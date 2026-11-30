@@ -1457,6 +1457,7 @@ func TestSyncS3MachineFromRootUsesRawAgentLayout(t *testing.T) {
 }
 
 func TestS3DiscoveredSessionIDUsesProvider(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		file parser.DiscoveredFile
@@ -1493,6 +1494,7 @@ func TestS3DiscoveredSessionIDUsesProvider(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			assert.Equal(t, tt.want, s3DiscoveredSessionID(tt.file))
 		})
 	}

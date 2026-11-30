@@ -78,6 +78,7 @@ func assertCollisionPair(t *testing.T, database *db.DB, basePath string, baseCou
 // keeps the id whatever its length; the other becomes a linked session on the
 // same pass it appears.
 func TestSyncKeepsBothFilesWhenSessionIDsCollide(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name          string
 		first, second int
@@ -87,6 +88,7 @@ func TestSyncKeepsBothFilesWhenSessionIDsCollide(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			env, first, second := collisionEnv(t, tt.first, tt.second)
 			assertCollisionPair(t, env.db, first, tt.first, second, tt.second)
 
@@ -123,8 +125,10 @@ func TestSyncKeepsBothCollidingFilesInOnePass(t *testing.T) {
 // A shorter file cannot take over a missing owner's archived transcript,
 // before or after the row is marked source-missing.
 func TestMissingOwnerKeepsSessionID(t *testing.T) {
+	t.Parallel()
 	for _, tombstoned := range []bool{false, true} {
 		t.Run(map[bool]string{false: "not yet marked", true: "marked missing"}[tombstoned], func(t *testing.T) {
+			t.Parallel()
 			env := setupTestEnv(t)
 			dir := filepath.Join("tmp", "collisionhash", "chats")
 			owner := env.writeGeminiSession(t, filepath.Join(dir, "session-2026-01-01T09-00-owner.json"),
@@ -154,10 +158,12 @@ func TestMissingOwnerKeepsSessionID(t *testing.T) {
 // when the new transcript is at least as long as the archive. A shorter source
 // stays separate, including when a rebuild reads ownership from the old DB.
 func TestMovedSourceRootKeepsSessionID(t *testing.T) {
+	t.Parallel()
 	for _, agent := range []parser.AgentType{parser.AgentGemini, parser.AgentCursor} {
 		for _, mode := range []string{"sync", "resync", "watcher"} {
 			for _, length := range []string{"equal", "longer", "shorter", "copy"} {
 				t.Run(string(agent)+"/"+mode+"/"+length, func(t *testing.T) {
+					t.Parallel()
 					root := t.TempDir()
 					oldRoot, newRoot := filepath.Join(root, "old"), filepath.Join(root, "new")
 					count := 2
@@ -276,8 +282,10 @@ func TestResyncKeepsCollisionOwner(t *testing.T) {
 // A collision first seen during a rebuild keeps the stored file on the base
 // id, with its curation, even when the rebuild discovers the new file first.
 func TestResyncMeetingNewFileKeepsStoredOwner(t *testing.T) {
+	t.Parallel()
 	for _, deleted := range []bool{false, true} {
 		t.Run(map[bool]string{false: "stored", true: "deleted"}[deleted], func(t *testing.T) {
+			t.Parallel()
 			env := setupTestEnv(t)
 			dir := filepath.Join("tmp", "collisionhash", "chats")
 			owner := env.writeGeminiSession(t, filepath.Join(dir, "session-2026-01-01T10-05-owner.json"),
@@ -318,7 +326,9 @@ func TestResyncMeetingNewFileKeepsStoredOwner(t *testing.T) {
 // Each file's row follows its own file: deleting one marks only that row
 // source-missing, and the survivor keeps its id.
 func TestCollidingFileDeletionMarksOnlyItsRow(t *testing.T) {
+	t.Parallel()
 	t.Run("derived file deleted", func(t *testing.T) {
+		t.Parallel()
 		env, first, second := collisionEnv(t, 5, 1)
 		require.NoError(t, os.Remove(second))
 		require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{second}))
@@ -330,6 +340,7 @@ func TestCollidingFileDeletionMarksOnlyItsRow(t *testing.T) {
 		assert.Equal(t, first, *base.FilePath)
 	})
 	t.Run("base file deleted", func(t *testing.T) {
+		t.Parallel()
 		env, first, second := collisionEnv(t, 3, 5)
 		require.NoError(t, os.Remove(first))
 		require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{first}))
@@ -347,6 +358,7 @@ func TestCollidingFileDeletionMarksOnlyItsRow(t *testing.T) {
 // the base from it. Trashing the base hides the linked session from the sidebar;
 // permanent deletion promotes it to a top-level entry.
 func TestUserDeletedBaseKeepsCollidingFileSeparate(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		remove func(*db.DB) error
@@ -356,6 +368,7 @@ func TestUserDeletedBaseKeepsCollidingFileSeparate(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			env, _, second := collisionEnv(t, 5, 1)
 			require.NoError(t, tt.remove(env.db))
 			altID := parser.AltSessionID(collisionBaseID, second)
@@ -423,9 +436,11 @@ func TestSyncAcceptsSameSourceShrinking(t *testing.T) {
 // row under the same id, replaces corrected content, and stays deleted if the
 // original was deleted.
 func TestDerivedSessionFollowsProviderMove(t *testing.T) {
+	t.Parallel()
 	const baseID = "cursor:shared"
 	for _, deleted := range []bool{false, true} {
 		t.Run(map[bool]string{false: "kept", true: "deleted"}[deleted], func(t *testing.T) {
+			t.Parallel()
 			cursorDir := t.TempDir()
 			env := setupTestEnv(t, WithCursorDirs([]string{cursorDir}))
 			txt := "user:\nHello\nassistant:\nHi\n"

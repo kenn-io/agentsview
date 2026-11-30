@@ -296,6 +296,7 @@ func kiroSessionText(t *testing.T, database *db.DB, sessionID string) string {
 // alone: its session and the other subagents keep syncing, and it syncs once
 // it can be read.
 func TestKiroUnreadableSubagentFailsOnlyItsOwnSource(t *testing.T) {
+	t.Parallel()
 	breaks := []struct {
 		name       string
 		breakChild func(t *testing.T, path string) (restore func())
@@ -331,6 +332,7 @@ func TestKiroUnreadableSubagentFailsOnlyItsOwnSource(t *testing.T) {
 	}
 	for _, br := range breaks {
 		t.Run(br.name, func(t *testing.T) {
+			t.Parallel()
 			env := setupSingleAgentTestEnv(t, parser.AgentKiro)
 			sessDir := writeKiroSessionWithSubagent(t, env.kiroDir)
 			laterChild := spawnKiroLaterSubagent(t, sessDir)

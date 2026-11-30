@@ -14,6 +14,7 @@ import (
 )
 
 func TestClaudeChannelUpgradeKeepsRetryCuration(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name, fixture, seedSQL string
 		pinIndex, messageCount int
@@ -32,6 +33,7 @@ func TestClaudeChannelUpgradeKeepsRetryCuration(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			ctx := t.Context()
 			root := t.TempDir()
 			projectDir := filepath.Join(root, "project-a")

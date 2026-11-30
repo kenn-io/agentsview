@@ -329,12 +329,14 @@ func snapshotSplitSession(t *testing.T, database *db.DB, sessionID string) split
 // file stores, for cumulative and additive run shapes. Usage-only
 // archives drop most user rows, so they must match too.
 func TestClaudeIncrementalSplitMatchesFullParse(t *testing.T) {
+	t.Parallel()
 	archives := []config.ArchiveContent{
 		config.ArchiveContentFull, config.ArchiveContentUsage,
 	}
 	for _, archive := range archives {
 		for name, shape := range claudeSplitShapes {
 			t.Run(string(archive)+"/"+name, func(t *testing.T) {
+				t.Parallel()
 				testClaudeSplitMatchesFullParse(t, archive, shape.lines, shape.splitAfter)
 			})
 		}

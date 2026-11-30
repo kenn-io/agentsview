@@ -224,8 +224,10 @@ func TestPlanChangedPathsProviderErrorFallsBackWithoutDroppingExactWork(t *testi
 }
 
 func TestPlanChangedPathsCancellationAbortsInsteadOfFallingBack(t *testing.T) {
+	t.Parallel()
 	for _, sentinel := range []error{context.Canceled, context.DeadlineExceeded} {
 		t.Run(sentinel.Error(), func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			factory := changedPathPlanFactory{
 				agent: "plan-cancel", caps: changedPathPlanCapabilities(),
@@ -248,6 +250,7 @@ func TestPlanChangedPathsCancellationAbortsInsteadOfFallingBack(t *testing.T) {
 }
 
 func TestPlanChangedPathsUnprovenPathsUseOwningProviderFallback(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		relevance parser.ChangedPathRelevance
@@ -256,6 +259,7 @@ func TestPlanChangedPathsUnprovenPathsUseOwningProviderFallback(t *testing.T) {
 		{name: "data-bearing without source", relevance: parser.ChangedPathDataBearing},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			caps := changedPathPlanCapabilities()
 			factory := changedPathPlanFactory{agent: "plan-fallback", caps: caps}
@@ -277,6 +281,7 @@ func TestPlanChangedPathsUnprovenPathsUseOwningProviderFallback(t *testing.T) {
 }
 
 func TestPlanChangedPathsPiArtifactBoundary(t *testing.T) {
+	t.Parallel()
 	for _, agent := range []parser.AgentType{parser.AgentPi, parser.AgentOMO, parser.AgentStepCode} {
 		for _, tc := range []struct {
 			name       string
@@ -293,6 +298,7 @@ func TestPlanChangedPathsPiArtifactBoundary(t *testing.T) {
 			{name: "explicit root first", path: "project/subagent-artifacts/session.jsonl", rootOrder: "explicit", wantSource: true},
 		} {
 			t.Run(string(agent)+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
 				root := t.TempDir()
 				artifactRoot := filepath.Join(root, "project", "subagent-artifacts")
 				roots := []string{root}

@@ -31,6 +31,7 @@ type issue1476WatchProvider struct {
 }
 
 func TestSyncStatsProcessingCompleteTruthTable(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name          string
 		stats         SyncStats
@@ -45,6 +46,7 @@ func TestSyncStatsProcessingCompleteTruthTable(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			assert.Equal(t, tt.wantOK, tt.stats.ProcessingComplete())
 			assert.Equal(t, tt.wantDiscovery, tt.stats.AuthoritativeDiscoveryComplete())
 		})
@@ -389,6 +391,7 @@ func TestIssue1476DeferredRetryPathsRemainBounded(t *testing.T) {
 }
 
 func TestIssue1476OverflowRetryBatchReachesWatcherBackoff(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		sourceCount int
@@ -401,6 +404,7 @@ func TestIssue1476OverflowRetryBatchReachesWatcherBackoff(t *testing.T) {
 		{name: "bytes", sourceCount: 1, pathLength: reconciliationRetryPathByteLimit + 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			database := openTestDB(t)
 			root := t.TempDir()
 			const agent parser.AgentType = parser.AgentCodex

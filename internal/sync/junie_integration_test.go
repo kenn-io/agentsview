@@ -13,6 +13,7 @@ import (
 )
 
 func TestReconcileJunieRefreshesMetadataWithoutChangedPathEvent(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name              string
 		force, descendant bool
@@ -23,6 +24,7 @@ func TestReconcileJunieRefreshesMetadataWithoutChangedPathEvent(t *testing.T) {
 		{name: "lost session", force: true, descendant: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			sessionDir := filepath.Join(root, "session-one")
 			for _, id := range []string{"session-one", "session-two"} {
@@ -268,8 +270,10 @@ func TestSyncJuniePartialAndTitleOnlyRewrites(t *testing.T) {
 }
 
 func TestJunieIndexChangedPathWorkIsArchiveBounded(t *testing.T) {
+	t.Parallel()
 	for _, sessionCount := range []int{2, 128} {
 		t.Run(fmt.Sprintf("sessions-%d", sessionCount), func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			indexPath := filepath.Join(root, "index.jsonl")
 			writeIndex := func(targetTitle string, omitTarget bool) {
@@ -389,12 +393,14 @@ func TestJunieIndexChangedPathWorkIsArchiveBounded(t *testing.T) {
 }
 
 func TestJunieDirectSyncPreservesWatcherBaseline(t *testing.T) {
+	t.Parallel()
 	for _, coldStart := range []bool{false, true} {
 		name := "warm"
 		if coldStart {
 			name = "cold"
 		}
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			for _, id := range []string{"session-one", "session-two"} {
 				path := filepath.Join(root, id, "events.jsonl")
@@ -488,6 +494,7 @@ func TestJunieDirectSyncClearsMissingIndexMetadata(t *testing.T) {
 }
 
 func TestJunieBadIndexDoesNotBlockHealthyRoot(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, record string }{
 		{"invalid JSON", "{"},
 		{"missing session ID", `{"taskName":"Bad row"}`},
@@ -495,6 +502,7 @@ func TestJunieBadIndexDoesNotBlockHealthyRoot(t *testing.T) {
 	} {
 		for _, restart := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/restart=%t", tc.name, restart), func(t *testing.T) {
+				t.Parallel()
 				badRoot, healthyRoot := t.TempDir(), t.TempDir()
 				events := filepath.Join(badRoot, "session-one", "events.jsonl")
 				require.NoError(t, os.MkdirAll(filepath.Dir(events), 0o755))

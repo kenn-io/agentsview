@@ -1393,12 +1393,14 @@ func TestResyncUsageIndexRebuildFailureAbortsSwap(t *testing.T) {
 }
 
 func TestResyncOrphanRelinkCountsAndAbortsOnFailure(t *testing.T) {
+	t.Parallel()
 	for _, injectFailure := range []bool{false, true} {
 		name := "success_count"
 		if injectFailure {
 			name = "failed_link_swap"
 		}
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			engine, database, _ := newResyncSplitEngine(t)
 			require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 				ID: "archived-parent", Agent: "claude", Project: "project", Machine: "local", MessageCount: 1,

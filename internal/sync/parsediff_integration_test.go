@@ -685,7 +685,9 @@ func TestParseDiffBypassesSkipLayers(t *testing.T) {
 // buckets: skipped (source missing), new on disk, pending resync,
 // and parse error.
 func TestParseDiffBuckets(t *testing.T) {
+	t.Parallel()
 	t.Run("source missing", func(t *testing.T) {
+		t.Parallel()
 		env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 		path := env.writeClaudeSession(
 			t, "test-proj", "pd-gone.jsonl",
@@ -709,6 +711,7 @@ func TestParseDiffBuckets(t *testing.T) {
 	})
 
 	t.Run("new on disk", func(t *testing.T) {
+		t.Parallel()
 		env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 		env.writeClaudeSession(t, "test-proj", "pd-base.jsonl",
 			parseDiffClaudeContent("base prompt", "base reply"))
@@ -731,6 +734,7 @@ func TestParseDiffBuckets(t *testing.T) {
 	})
 
 	t.Run("pending resync", func(t *testing.T) {
+		t.Parallel()
 		env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 		env.writeClaudeSession(t, "test-proj", "pd-stale.jsonl",
 			parseDiffClaudeContent("stale prompt", "stale reply"))
@@ -767,6 +771,7 @@ func TestParseDiffBuckets(t *testing.T) {
 	})
 
 	t.Run("parse error", func(t *testing.T) {
+		t.Parallel()
 		env := setupFocusedTestEnv(t, parser.AgentClaude, parser.AgentGemini)
 		env.writeClaudeSession(t, "test-proj", "pd-ok.jsonl",
 			parseDiffClaudeContent("ok prompt", "ok reply"))
@@ -2384,7 +2389,9 @@ func TestParseDiffEngineRefusesWrites(t *testing.T) {
 }
 
 func TestParseDiffClaudeMissingRowsRequireLegacyForkEvidence(t *testing.T) {
+	t.Parallel()
 	t.Run("current-version fork is presence drift", func(t *testing.T) {
+		t.Parallel()
 		env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 		path := env.writeClaudeSession(t, "test-proj", "pd-real.jsonl",
 			parseDiffClaudeContent("real prompt", "real reply"))
@@ -2420,6 +2427,7 @@ func TestParseDiffClaudeMissingRowsRequireLegacyForkEvidence(t *testing.T) {
 	})
 
 	t.Run("stale non-fork is pending resync", func(t *testing.T) {
+		t.Parallel()
 		env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 		path := env.writeClaudeSession(t, "test-proj", "pd-real.jsonl",
 			parseDiffClaudeContent("real prompt", "real reply"))
@@ -2451,6 +2459,7 @@ func TestParseDiffClaudeMissingRowsRequireLegacyForkEvidence(t *testing.T) {
 	})
 
 	t.Run("stale fork is marked source-missing", func(t *testing.T) {
+		t.Parallel()
 		env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 		path := env.writeClaudeSession(t, "test-proj", "pd-real.jsonl",
 			parseDiffClaudeContent("real prompt", "real reply"))
@@ -2481,6 +2490,7 @@ func TestParseDiffClaudeMissingRowsRequireLegacyForkEvidence(t *testing.T) {
 	})
 
 	t.Run("stale fork outside CWD filter is policy-preserved", func(t *testing.T) {
+		t.Parallel()
 		env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 		content := testjsonl.NewSessionBuilder().
 			AddClaudeUser(

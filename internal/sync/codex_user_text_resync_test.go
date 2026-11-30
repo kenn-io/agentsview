@@ -16,8 +16,10 @@ import (
 )
 
 func TestCodexUserTextUpgradeReparsesUnchangedSource(t *testing.T) {
+	t.Parallel()
 	for _, version := range []int{111, 112} {
 		t.Run(strconv.Itoa(version), func(t *testing.T) {
+			t.Parallel()
 			const id = "019eb791-cf7d-75c1-8439-9ed74c122b05"
 			const sessionID = "codex:" + id
 			root := t.TempDir()

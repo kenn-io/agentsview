@@ -214,8 +214,10 @@ func writeVibeUnifiedJournal(t *testing.T, dir string, n int, mtime time.Time, d
 
 // A running turn reaches the archive through journal appends alone.
 func TestSyncVibeUnifiedJournalAppends(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"watcher plan", "incremental restart"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			database := dbtest.OpenTestDB(t)
 			config := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentVibe: {root}}, Machine: "local"}

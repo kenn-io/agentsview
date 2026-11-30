@@ -266,6 +266,7 @@ func TestRestartedDigestGateIgnoresStaleTrashedClaudeMembers(t *testing.T) {
 }
 
 func TestSyncClaudeDAGIntentionalSkipCompletesActiveMembers(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		trashed    bool
@@ -277,6 +278,7 @@ func TestSyncClaudeDAGIntentionalSkipCompletesActiveMembers(t *testing.T) {
 		{name: "sync_single/trashed", trashed: true, syncSingle: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			database := openTestDB(t)
 			root := t.TempDir()
 			projectDir := filepath.Join(root, "project-a")

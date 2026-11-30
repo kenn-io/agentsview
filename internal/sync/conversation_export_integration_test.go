@@ -149,8 +149,10 @@ func TestConversationExportColdArchiveStaysColdThroughResync(t *testing.T) {
 }
 
 func TestConversationExportCodexAppendAfterRestart(t *testing.T) {
+	t.Parallel()
 	for _, staged := range []bool{false, true} {
 		t.Run(fmt.Sprintf("staged=%t", staged), func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			const sessionID = "019eb791-cf7d-75c1-8439-9ed74c122c80"
 			path := filepath.Join(root, "2026", "08", "01", "rollout-2026-08-01T10-00-00-"+sessionID+".jsonl")
