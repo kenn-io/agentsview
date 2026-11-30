@@ -323,9 +323,10 @@ func TestFreebuffDesktopBasicParse(t *testing.T) {
 	assert.Equal(t,
 		time.UnixMilli(freebuffDesktopTestTS).UTC(), session.StartedAt,
 	)
-	// EndedAt takes the greatest of finished-turn, updated_at, and last ts.
+	// EndedAt is the last message, not the newer row stamps: the app
+	// rewrites those without a new turn.
 	assert.Equal(t,
-		time.UnixMilli(freebuffDesktopTestTS+5_000).UTC(), session.EndedAt,
+		time.UnixMilli(freebuffDesktopTestTS+4_000).UTC(), session.EndedAt,
 	)
 	assert.Equal(t, TerminationClean, session.TerminationStatus)
 
@@ -343,6 +344,42 @@ func TestFreebuffDesktopBasicParse(t *testing.T) {
 		utf8.RuneCountInString(session.SessionName),
 	)
 	assert.True(t, utf8.ValidString(session.SessionName))
+}
+
+// TestFreebuffDesktopEndedAtIgnoresThreadRowStamps pins the session's activity
+// time to its own conversation. The desktop app rewrites a thread row without a
+// new turn, so an idle thread's row stamps can all point at one app launch days
+// after its last message; ranking by them marks every idle thread as new.
+func TestFreebuffDesktopEndedAtIgnoresThreadRowStamps(t *testing.T) {
+	root := newFreebuffDesktopTestRoot(t)
+	store := newFreebuffDesktopTestStore(t, root, "demo")
+	const appLaunch = freebuffDesktopTestTS + 30*24*60*60*1000
+	store.write(t,
+		freebuffDesktopTestThread{
+			ID: "thread-idle", Title: "Idle", CreatedAt: freebuffDesktopTestTS,
+			UpdatedAt: appLaunch, LastTurnFinished: appLaunch - 1_000,
+			Messages: []freebuffDesktopTestMessage{{
+				Role:  "user",
+				Parts: freebuffDesktopTestParts(`{"kind":"text","text":"old prompt"}`),
+				TS:    freebuffDesktopTestTS + 1_000,
+			}},
+		},
+		freebuffDesktopTestThread{
+			ID: "thread-empty", Title: "Empty",
+			CreatedAt: freebuffDesktopTestTS + 2_000,
+			UpdatedAt: appLaunch, LastTurnFinished: appLaunch,
+		},
+	)
+
+	idle, _ := store.parse(t, "thread-idle")
+	assert.Equal(t,
+		time.UnixMilli(freebuffDesktopTestTS+1_000).UTC(), idle.EndedAt,
+		"a rewritten thread row must not move an idle thread to the top")
+
+	empty, _ := store.parse(t, "thread-empty")
+	assert.Equal(t,
+		time.UnixMilli(freebuffDesktopTestTS+2_000).UTC(), empty.EndedAt,
+		"a thread with no messages dates itself from its creation stamp")
 }
 
 func TestFreebuffDesktopRoleAttributionComesFromTheRoleColumn(t *testing.T) {

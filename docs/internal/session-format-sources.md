@@ -6231,7 +6231,11 @@ schemas keep their existing ordering behavior.
   and `messages(seq, thread_id, role, parts_json, attachments_json,
   metrics_json, ts)` with `seq` as an autoincrement key. `ts` and the thread
   timestamps are epoch milliseconds. A thread is a session; a message is a
-  turn. `parts_json` is a tagged array whose observed kinds are `text`,
+  turn. The thread's `updated_at` is row bookkeeping, not activity: the app
+  rewrites it without a new turn when it opens or migrates a project store. An
+  observed store had several idle threads whose row stamps landed within
+  seconds of one another while their last messages were weeks apart.
+  `parts_json` is a tagged array whose observed kinds are `text`,
   `reasoning`, `tool`, `changes`, `compaction`, `ad` (a sponsored placement),
   and `notice` (an app-injected diagnostic such as `turn-resumed`). A
   `queue_items` row records delivery, not conversation content, and is not
@@ -6296,7 +6300,9 @@ schemas keep their existing ordering behavior.
   `messages.ts`), not the container's physical mtime; the sync engine's
   DB-backed change detection compares a stored session's mtime against the
   provider's fingerprint for the same thread, so the two must be one number.
-  Attachments become marker lines, never their paths. Model resolution
+  A session's activity time, which orders it in the session list, is its newest
+  `messages.ts` rather than any thread-row stamp, so an idle thread stays where
+  its last turn put it. Attachments become marker lines, never their paths. Model resolution
   prefers a readable name from any step — the thread's `model` column,
   a BYOK inference model, or the run state's agent-template catalog —
   because a gateway-selected thread can carry an opaque column while its

@@ -2120,3 +2120,115 @@ func TestZCodeToolResultImageUpgradeReparsesAndIndexes(t *testing.T) {
 	).Scan(&occCount))
 	assert.Positive(t, occCount)
 }
+
+// TestFreebuffDesktopActivityUpgradeReparsesInPlace pins data version 192: a
+// thread row the desktop app restamped without a new turn must reparse to the
+// ended time of its own last message, and the reparse must keep the stored
+// session identity and file path.
+func TestFreebuffDesktopActivityUpgradeReparsesInPlace(t *testing.T) {
+	scope := db.ScopedDataVersionProviders(191, 192)
+	require.Equal(t, []parser.AgentType{parser.AgentFreebuffDesktop}, scope)
+	version := db.CurrentDataVersion()
+	require.Equal(t, 192, version)
+	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+
+	ctx := t.Context()
+	database := dbtest.OpenTestDB(t)
+	projectsRoot := t.TempDir()
+	projectDir := filepath.Join(projectsRoot, "demo-0000")
+	require.NoError(t, os.MkdirAll(projectDir, 0o755))
+	dbtest.WriteTestFile(t, filepath.Join(projectDir, parser.FreebuffDesktopProjectFileName),
+		[]byte(`{"version":1,"projectId":"project-1","projectPath":"/workspace/demo","database":"desktop-v2.db"}`))
+
+	const startedAt = int64(1_789_093_626_487)
+	const lastMessageAt = startedAt + 1_000
+	const appLaunch = startedAt + 30*24*60*60*1000
+	store, err := sql.Open("sqlite3", filepath.Join(projectDir, parser.FreebuffDesktopDBName))
+	require.NoError(t, err)
+	_, err = store.ExecContext(ctx, `
+		CREATE TABLE projects (
+			id TEXT PRIMARY KEY, root_path TEXT NOT NULL,
+			default_branch TEXT NOT NULL DEFAULT 'main', created_at INTEGER NOT NULL
+		);
+		CREATE TABLE threads (
+			id TEXT PRIMARY KEY, project_id TEXT NOT NULL, title TEXT NOT NULL DEFAULT '',
+			status TEXT NOT NULL DEFAULT 'open', model TEXT, branch TEXT,
+			last_turn_finished_at INTEGER, last_turn_outcome TEXT,
+			created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, harness_state TEXT
+		);
+		CREATE TABLE messages (
+			seq INTEGER PRIMARY KEY AUTOINCREMENT, thread_id TEXT NOT NULL,
+			role TEXT NOT NULL, parts_json TEXT NOT NULL DEFAULT '[]',
+			attachments_json TEXT NOT NULL DEFAULT '[]',
+			metrics_json TEXT NOT NULL DEFAULT '{}', ts INTEGER NOT NULL
+		);
+		INSERT INTO threads (id, project_id, title, status, created_at, updated_at,
+			last_turn_finished_at, last_turn_outcome)
+		VALUES ('thread-upgrade', 'project-1', 'Idle thread', 'closed', ?, ?, ?, 'completed');
+	`, startedAt, appLaunch, appLaunch)
+	require.NoError(t, err)
+	_, err = store.ExecContext(ctx, `
+		INSERT INTO messages (thread_id, role, parts_json, ts) VALUES
+			('thread-upgrade', 'user', '[{"kind":"text","text":"hello"}]', ?),
+			('thread-upgrade', 'assistant', '[{"kind":"text","text":"done"}]', ?);
+	`, startedAt, lastMessageAt)
+	require.NoError(t, err)
+	require.NoError(t, store.Close())
+
+	cfg := sync.EngineConfig{
+		Machine:                           "local",
+		AgentDirs:                         map[parser.AgentType][]string{parser.AgentFreebuffDesktop: {projectsRoot}},
+		DisableFilesystemProjectDiscovery: true,
+	}
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+
+	var id string
+	require.NoError(t, database.Reader().QueryRow(ctx,
+		"SELECT id FROM sessions WHERE agent='freebuff-desktop'").Scan(&id))
+	assert.Equal(t, "freebuff-desktop:thread-upgrade", id)
+	sourcePath := database.GetSessionFilePath(ctx, id)
+	require.NotEmpty(t, sourcePath)
+
+	endedAt := func() int64 {
+		var stamp string
+		require.NoError(t, database.Reader().QueryRow(ctx,
+			"SELECT ended_at FROM sessions WHERE id = ?", id).Scan(&stamp))
+		parsed, err := time.Parse(time.RFC3339Nano, stamp)
+		require.NoError(t, err)
+		return parsed.UnixMilli()
+	}
+	assert.Equal(t, lastMessageAt, endedAt(),
+		"the session must end at its own last message, not the restamped thread row")
+
+	// Simulate the pre-fix archive: the row's swept stamp was the ended time.
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, fmt.Sprintf(
+			"UPDATE sessions SET ended_at=?, data_version=%d; PRAGMA user_version=%d",
+			version-1, version-1,
+		), time.UnixMilli(appLaunch).UTC().Format(time.RFC3339Nano))
+		return err
+	}))
+
+	path := database.Path()
+	require.NoError(t, database.Close())
+	database, err = db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+
+	needsSync, fullRebuild, _, err := db.ArchiveResyncState(ctx, path)
+	require.NoError(t, err)
+	assert.True(t, needsSync, "the scoped upgrade must reparse Freebuff Desktop")
+	assert.False(t, fullRebuild, "the upgrade must not require a full rebuild")
+
+	engine = sync.NewEngine(ctx, database, cfg)
+	t.Cleanup(engine.Close)
+	require.Zero(t, engine.SyncAll(ctx, nil).Failed)
+	assert.Equal(t, lastMessageAt, endedAt())
+	assert.Equal(t, sourcePath, database.GetSessionFilePath(ctx, id))
+	var count int
+	require.NoError(t, database.Reader().QueryRow(ctx,
+		"SELECT count(*) FROM sessions").Scan(&count))
+	assert.Equal(t, 1, count)
+}

@@ -1089,10 +1089,10 @@ func freebuffDesktopCost(raw jsontext.Value) *money.Money {
 	return &money.Money{Microdollars: microdollars}
 }
 
-// freebuffDesktopSession builds the session header. EndedAt takes the greatest
-// of the finished-turn time, the row's own update time, and the last message
-// timestamp, so a turn that finished after the row was stamped still ends at
-// the right moment.
+// freebuffDesktopSession builds the session header. StartedAt is the thread's
+// creation stamp and EndedAt is its last conversation activity, which is the
+// newest message it owns rather than a thread-row stamp (see
+// freebuffDesktopActivityEnd).
 func freebuffDesktopSession(
 	thread *freebuffDesktopThread, machine string,
 ) ParsedSession {
@@ -1101,9 +1101,7 @@ func freebuffDesktopSession(
 	firstMessage, userMessages := freebuffDesktopCounts(thread.messages)
 
 	startedAt := freebuffDesktopTimestamp(row.createdAt)
-	endedAt := freebuffDesktopTimestamp(max(
-		row.lastTurnFinishedAt, row.updatedAt, thread.lastMsgTS,
-	))
+	endedAt := freebuffDesktopActivityEnd(thread)
 	if startedAt.IsZero() && !endedAt.IsZero() {
 		startedAt = endedAt
 	}
@@ -1134,6 +1132,23 @@ func freebuffDesktopSession(
 			Mtime: freebuffDesktopThreadMtimeNS(row, thread.lastMsgTS),
 		},
 	}
+}
+
+// freebuffDesktopActivityEnd reports when a thread last had activity: the
+// newest message it owns. Thread-row stamps are excluded on purpose. The
+// desktop app rewrites a thread row without a new turn, such as when it opens a
+// project store or migrates one, so an idle thread's updated_at can point at
+// one app launch days after its last message; an observed store had several
+// idle threads whose row stamps all landed within seconds of each other while
+// their last messages were weeks apart. Ranking sessions by those stamps would
+// move every idle desktop thread to the top of the list as if it were new. A
+// thread with no messages has no conversation to date, so its creation stamp is
+// the only honest value.
+func freebuffDesktopActivityEnd(thread *freebuffDesktopThread) time.Time {
+	if thread.lastMsgTS > 0 {
+		return freebuffDesktopTimestamp(thread.lastMsgTS)
+	}
+	return freebuffDesktopTimestamp(thread.row.createdAt)
 }
 
 // freebuffDesktopThreadMtimeNS is the thread's own logical modification time:
