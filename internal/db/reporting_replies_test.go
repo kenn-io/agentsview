@@ -144,6 +144,122 @@ func TestUsageReplyTimeIsAttributedToEachTouchedRepository(t *testing.T) {
 	}
 }
 
+func TestReportingLeadingReplyKeepsRepositoryTouch(t *testing.T) {
+	for _, laterUser := range []bool{false, true} {
+		t.Run(fmt.Sprintf("later_user=%t", laterUser), func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+			insertSession(t, d, "s", "notes", func(s *Session) {
+				s.Agent, s.Machine = "codex", "local"
+				s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:02:00Z")
+			})
+			app := export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/app", GitRemote: "https://example.com/app.git"}
+			messages := []Message{{SessionID: "s", Ordinal: 0, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":5}`), ToolCalls: []ToolCall{{ToolName: "Read", RepositoryTouches: repositoryTouchRefs(t, d, app)}}}}
+			if laterUser {
+				messages = append(messages, Message{SessionID: "s", Ordinal: 1, Role: "user", Timestamp: "2026-07-28T12:02:00Z"})
+			}
+			require.NoError(t, d.ReplaceSessionMessages(ctx, "s", messages))
+			date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
+			day, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
+			require.NoError(t, err)
+			require.Len(t, day.Hours[12].Usage.ByProject, 1)
+			assert.Equal(t, "app", day.Hours[12].Usage.ByProject[0].Project)
+			assert.Equal(t, int64(5), day.Hours[12].Usage.ByProject[0].OutputTokens)
+		})
+	}
+}
+
+func TestReportingHourlyCatalogUsesTouchedCheckout(t *testing.T) {
+	for _, separateReply := range []bool{false, true} {
+		t.Run(fmt.Sprintf("separate_reply=%t", separateReply), func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+			insertSession(t, d, "s", "notes", func(s *Session) {
+				s.Agent, s.Machine = "codex", "local"
+				s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T13:01:00Z")
+			})
+			main := export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/main", RepositoryPath: "/workspace/main", WorktreeRootPath: "/workspace/main", WorktreeRelationship: export.WorktreeMain}
+			linked := export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/linked", RepositoryPath: "/workspace/main", WorktreeRootPath: "/workspace/linked", WorktreeRelationship: export.WorktreeLinked}
+			first, second := repositoryTouchRefs(t, d, main)[0], repositoryTouchRefs(t, d, linked)[0]
+			require.Equal(t, first.Identity.Key, second.Identity.Key)
+			require.NotEqual(t, first.Identity.RootKey, second.Identity.RootKey)
+			messages := []Message{
+				{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
+				{SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":5}`), ToolCalls: []ToolCall{{ToolName: "Read", RepositoryTouches: []export.ProjectReference{first}}}},
+				{SessionID: "s", Ordinal: 2, Role: "user", Timestamp: "2026-07-28T13:00:00Z"},
+				{SessionID: "s", Ordinal: 3, Role: "assistant", Timestamp: "2026-07-28T13:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":5}`), ToolCalls: []ToolCall{{ToolName: "Read", RepositoryTouches: []export.ProjectReference{second}}}},
+			}
+			if !separateReply {
+				messages = append(messages[:2], messages[3:]...)
+			}
+			require.NoError(t, d.ReplaceSessionMessages(ctx, "s", messages))
+			date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
+			day, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
+			require.NoError(t, err)
+			for _, tc := range []struct {
+				hour int
+				root string
+			}{{12, first.Identity.RootKey}, {13, second.Identity.RootKey}} {
+				var found bool
+				for _, entry := range day.Hours[tc.hour].Joint.Projects {
+					if entry.Identity != nil && entry.Identity.Key == first.Identity.Key {
+						found = true
+						assert.Equal(t, tc.root, entry.Identity.RootKey)
+					}
+				}
+				assert.True(t, found)
+			}
+		})
+	}
+}
+
+func TestReportingHourlyCatalogClearsDisagreeingSessionRoots(t *testing.T) {
+	for _, fallback := range []bool{false, true} {
+		t.Run(fmt.Sprintf("fallback=%t", fallback), func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+			main := export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/main", RepositoryPath: "/workspace/main", WorktreeRootPath: "/workspace/main", WorktreeRelationship: export.WorktreeMain}
+			linked := export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/linked", RepositoryPath: "/workspace/main", WorktreeRootPath: "/workspace/linked", WorktreeRelationship: export.WorktreeLinked}
+			refs := repositoryTouchRefs(t, d, main, linked)
+			require.Equal(t, refs[0].Identity.Key, refs[1].Identity.Key)
+			for i, id := range []string{"first", "second"} {
+				project := "notes"
+				if fallback && i == 1 {
+					project = "app"
+				}
+				insertSession(t, d, id, project, func(s *Session) {
+					s.Agent, s.Machine = "codex", "local"
+					s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:01:00Z")
+				})
+				messages := []Message{
+					{SessionID: id, Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
+					{SessionID: id, Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":5}`), ToolCalls: []ToolCall{{ToolName: "Read", RepositoryTouches: []export.ProjectReference{refs[i]}}}},
+				}
+				if fallback && i == 1 {
+					messages[1].ToolCalls = nil
+					linked.SessionID = id
+					require.NoError(t, d.UpsertProjectIdentityObservation(ctx, linked))
+				}
+				require.NoError(t, d.ReplaceSessionMessages(ctx, id, messages))
+			}
+			date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
+			day, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
+			require.NoError(t, err)
+			var found bool
+			for _, entry := range day.Hours[12].Joint.Projects {
+				if entry.Identity != nil && entry.Identity.Key == refs[0].Identity.Key {
+					found = true
+					assert.Empty(t, entry.Identity.RootKey)
+				}
+			}
+			assert.True(t, found)
+		})
+	}
+}
+
 func TestReportingReplyRepositoryAttribution(t *testing.T) {
 	d := testDB(t)
 	require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), testLocalInstallation))

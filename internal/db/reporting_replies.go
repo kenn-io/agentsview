@@ -33,10 +33,7 @@ type reportingReplies map[string][]reportingReply
 // boundary keeps all of its touches.
 func loadReportingReplies(ctx context.Context, tx *sql.Tx, sessions []activity.SessionMeta) (reportingReplies, error) {
 	result := make(reportingReplies)
-	ids := make([]string, 0, len(sessions))
-	for _, session := range sessions {
-		ids = append(ids, session.SessionID)
-	}
+	ids := seedReportingReplies(sessions, result)
 	err := queryChunked(ids, func(chunk []string) error {
 		encoded, err := json.Marshal(chunk)
 		if err != nil {
@@ -54,11 +51,7 @@ func loadReportingReplies(ctx context.Context, tx *sql.Tx, sessions []activity.S
 				rows.Close()
 				return err
 			}
-			replies := result[id]
-			if len(replies) > 0 {
-				replies[len(replies)-1].end = ordinal
-			}
-			result[id] = append(replies, reportingReply{start: ordinal, end: int(^uint(0) >> 1)})
+			result[id] = appendReportingReply(result[id], ordinal)
 		}
 		if err := rows.Err(); err != nil {
 			rows.Close()
@@ -101,6 +94,26 @@ func loadReportingReplies(ctx context.Context, tx *sql.Tx, sessions []activity.S
 		return rows.Close()
 	})
 	return result, err
+}
+
+func seedReportingReplies(sessions []activity.SessionMeta, result reportingReplies) []string {
+	ids := make([]string, 0, len(sessions))
+	for _, session := range sessions {
+		ids = append(ids, session.SessionID)
+		result[session.SessionID] = []reportingReply{{start: 0, end: int(^uint(0) >> 1)}}
+	}
+	return ids
+}
+
+func appendReportingReply(replies []reportingReply, ordinal int) []reportingReply {
+	if len(replies) > 0 {
+		last := &replies[len(replies)-1]
+		if last.start == ordinal {
+			return replies
+		}
+		last.end = ordinal
+	}
+	return append(replies, reportingReply{start: ordinal, end: int(^uint(0) >> 1)})
 }
 
 func (r reportingReplies) project(sessionID string, ordinal int, fallback string) string {
@@ -416,17 +429,78 @@ func addReportingTouchCatalog(hour *export.ReportingHour, start, end time.Time, 
 		}
 	}
 
-	add := func(id string, touch reportingTouch) {
-		_, known := sessions[id]
-		if !known || len(selected) > 0 && !selected[touch.project] {
-			return
+	collector := newHourlyTouchCatalog(start, end, sessions, projects, selected)
+	addReportingContributingTouches(contributing, replies, collector.add)
+	addReportingTimedTouches(timed, sessions, source, machine, collector.add)
+	collector.addFallbacks(contributing, replies, source.references)
+	collector.write(hour)
+}
+
+func (c *hourlyTouchCatalog) addFallbacks(contributing map[string]map[int]bool, replies reportingReplies, references map[string]export.ProjectReference) {
+	for id, indices := range contributing {
+		session, ok := c.sessions[id]
+		if !ok {
+			continue
 		}
-		entry := projects[touch.project]
-		entry.ProjectKey = ""
-		hour.Joint.Projects[touch.project] = entry
+		for index := range indices {
+			if index < 0 || index >= len(replies[id]) || len(replies[id][index].touches) != 0 {
+				continue
+			}
+			c.add(id, reportingTouch{ordinal: replies[id][index].start, timestamp: c.start.Format(time.RFC3339Nano), project: session.Project, reference: references[id]})
+		}
 	}
-	addReportingContributingTouches(contributing, replies, add)
-	addReportingTimedTouches(timed, sessions, source, machine, add)
+}
+
+type hourlyTouchChoice struct {
+	entry   export.ProjectMapEntry
+	ordinal int
+	inHour  bool
+}
+
+type hourlyTouchCatalog struct {
+	start, end time.Time
+	sessions   map[string]activity.SessionMeta
+	projects   map[string]export.ProjectMapEntry
+	selected   map[string]bool
+	bySession  map[string]map[string]hourlyTouchChoice
+}
+
+func newHourlyTouchCatalog(start, end time.Time, sessions map[string]activity.SessionMeta, projects map[string]export.ProjectMapEntry, selected map[string]bool) *hourlyTouchCatalog {
+	return &hourlyTouchCatalog{start: start, end: end, sessions: sessions, projects: projects, selected: selected, bySession: map[string]map[string]hourlyTouchChoice{}}
+}
+
+func (c *hourlyTouchCatalog) add(id string, touch reportingTouch) {
+	if _, known := c.sessions[id]; !known || len(c.selected) > 0 && !c.selected[touch.project] {
+		return
+	}
+	if c.bySession[id] == nil {
+		c.bySession[id] = map[string]hourlyTouchChoice{}
+	}
+	at, err := parseTimestamp(touch.timestamp)
+	inHour := err == nil && !at.Before(c.start) && at.Before(c.end)
+	old, exists := c.bySession[id][touch.project]
+	if exists && (old.inHour && !inHour || old.inHour == inHour && old.ordinal > touch.ordinal) {
+		return
+	}
+	entry := c.projects[touch.project]
+	entry.Identity = export.ProjectCatalogIdentity(touch.reference.Identity)
+	if touch.reference.Resolution == export.ProjectResolutionAmbiguous {
+		entry.Identity = nil
+	}
+	c.bySession[id][touch.project] = hourlyTouchChoice{entry: entry, ordinal: touch.ordinal, inHour: inHour}
+}
+
+func (c *hourlyTouchCatalog) write(hour *export.ReportingHour) {
+	merged := map[string]export.ProjectMapEntry{}
+	for _, id := range SortedKeys(c.bySession) {
+		for project, choice := range c.bySession[id] {
+			merged[project] = mergeTouchEntry(merged[project], choice.entry)
+		}
+	}
+	for project, entry := range merged {
+		entry.ProjectKey = ""
+		hour.Joint.Projects[project] = entry
+	}
 }
 
 func reportingContributionReferences(virtual map[string]activity.SessionMeta, usage []activity.UsageRow, sessions map[string]activity.SessionMeta, references map[string]export.ProjectReference, replies reportingReplies) map[string]export.ProjectReference {

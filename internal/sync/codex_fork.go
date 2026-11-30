@@ -43,6 +43,15 @@ func (e *Engine) codexForkRetainedMessage(ctx context.Context, reader *db.DB, st
 	return messages, err
 }
 
+func (e *Engine) codexForkComparisonKey(message db.Message) ([32]byte, error) {
+	if e.db.ArchiveContent().UsageOnly() {
+		message.ToolCalls = slices.DeleteFunc(slices.Clone(message.ToolCalls), func(call db.ToolCall) bool {
+			return call.ToolName == "" && call.Category == ""
+		})
+	}
+	return db.CodexForkMessageKey(message)
+}
+
 // reconcileCodexFork keeps available content while the replay parent is absent.
 // Source origins and replay evidence commit with the resulting transcript. A
 // restart therefore never mistakes a fallback for previously resolved history.
@@ -190,7 +199,7 @@ func (e *Engine) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 			continue
 		}
 		db.SanitizeMessage(&projected[0])
-		key, err := db.CodexForkMessageKey(projected[0])
+		key, err := e.codexForkComparisonKey(projected[0])
 		if err != nil {
 			return c, nil, nil, err
 		}
@@ -230,7 +239,7 @@ func (e *Engine) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 		}
 		_, projected := e.db.ProjectSessionForStorage(c.Session, []db.Message{m})
 		if len(projected) > 0 {
-			key, err = db.CodexForkMessageKey(projected[0])
+			key, err = e.codexForkComparisonKey(projected[0])
 			if err != nil {
 				return c, nil, nil, err
 			}
