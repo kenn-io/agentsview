@@ -46,7 +46,20 @@ concurrency:
 # Timeout p99 measurements: https://github.com/kenn-io/agentsview/pull/2547
 jobs:
   test-macos-fsevents:
-    name: Go Test (macOS FSEvents)
+    name: Go Test (macOS FSEvents, ${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Go's timeout covers a whole package. Split the growing suite so
+          # completed tests cannot consume the budget of tests still to run.
+          # Complementary filters keep every test in exactly one job.
+          - name: A-R
+            suite: macos-fsevents-a-r
+            run: '^Test[A-R]'
+          - name: remaining
+            suite: macos-fsevents-rest
+            skip: '^Test[A-R]'
     runs-on: macos-latest
     timeout-minutes: 32
     steps:
@@ -120,20 +133,11 @@ jobs:
 
       # Step timeouts end a hung test binary as a step failure, so the JSON
       # events reach the summary and upload steps below before the job limit.
-      - name: Run focused macOS FSEvents tests
-        if: github.event_name == 'push'
+      # Run the same shards on pull requests and main so both paths exercise
+      # the complete macOS suite with the same per-package timeout.
+      - name: Run macOS tests
         timeout-minutes: 24
-        run: CGO_ENABLED=1 go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/macos-fsevents.json --rerun-fails=2 --rerun-fails-report gotestsum/macos-fsevents-reruns.txt --packages "./internal/fsevents ./internal/sync ./internal/db ./cmd/agentsview" -- -tags "fts5" -count=1 -timeout=20m
-
-      # Pull requests run only the watcher tests that scripts/macos-watcher-tests.sh
-      # selects. The Linux Sync job runs the whole internal/sync package, and
-      # pushes to main run it here on macOS.
-      - name: Run focused macOS FSEvents tests for pull requests
-        if: github.event_name == 'pull_request'
-        timeout-minutes: 10
-        run: |
-          pattern=$(GOFLAGS="$GOFLAGS -tags=fts5" scripts/macos-watcher-tests.sh ./internal/fsevents ./internal/sync)
-          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/macos-fsevents.json --rerun-fails=2 --rerun-fails-report gotestsum/macos-fsevents-reruns.txt --packages "./internal/fsevents ./internal/sync" -- -tags "fts5" -run "$pattern" -count=1 -timeout=5m
+        run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/macos-fsevents.json --rerun-fails=2 --rerun-fails-report gotestsum/macos-fsevents-reruns.txt --packages "./internal/fsevents ./internal/sync ./internal/db ./cmd/agentsview" -- -tags "fts5" -run '${{ matrix.run || '.' }}' -skip '${{ matrix.skip || '^$' }}' -count=1 -timeout=20m
         env:
           CGO_ENABLED: "1"
 
@@ -149,12 +153,11 @@ jobs:
           jq -rj 'select(.Action == "output") | .Output' gotestsum/macos-fsevents.json |
             awk '/^panic: test timed out/ { dump = 1 } dump'
 
-      # The push and pull request steps are exclusive, so they share one suite.
       - name: Upload gotestsum macos-fsevents results
         if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/macos-fsevents-reruns.txt') != ''
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: gotestsum-macos-fsevents-attempt-${{ github.run_attempt }}
+          name: gotestsum-${{ matrix.suite }}-attempt-${{ github.run_attempt }}
           path: gotestsum/macos-fsevents.json
           retention-days: 14
           if-no-files-found: ignore
