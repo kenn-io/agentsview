@@ -482,6 +482,16 @@ jobs:
         env:
           CGO_ENABLED: "1"
 
+      # This shard owns the shared Linux cache, and its tests compile every cgo
+      # package with SQLITE_NO_SYNC. e2e restores the cache and builds with the
+      # default flags, so build those objects too, or the save prunes them and
+      # e2e recompiles SQLite and the packages above it.
+      - name: Warm default-flag builds for jobs that share the cache
+        if: runner.os == 'Linux' && matrix.testSet == 'other' && github.event_name == 'push' && github.ref == 'refs/heads/main' && env.GO_CACHE_HIT != 'true'
+        run: go build -tags "fts5" ./...
+        env:
+          CGO_ENABLED: "1"
+
       - name: Run Go tests (Windows)
         if: runner.os == 'Windows' && matrix.testSet != 'lint'
         shell: pwsh

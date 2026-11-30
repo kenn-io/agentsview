@@ -92,6 +92,10 @@ ancestor permissions satisfy their checks.
   step builds a binary someone runs, such as the x86-64-v2 startup check. It
   does not speed up macOS, where `fsync` returns without flushing the disk
   cache.
+- The flag changes the cache key of every cgo package and the packages that
+  import them. A cache owner whose tests use the flag must also build with the
+  default flags before saving, as the Other packages shard does, or jobs that
+  restore its cache rebuild SQLite.
 - `DISTRIBUTION` identifies who ships the binary.
   Official direct downloads use `kenn` and keep self-updating, like builds
   with no value. Any other value names a package manager: those builds refuse
