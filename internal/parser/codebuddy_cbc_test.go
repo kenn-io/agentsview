@@ -201,6 +201,43 @@ func TestCodeBuddyCBCReplayRewindAndCompaction(t *testing.T) {
 		require.NoError(t, err)
 		assert.False(t, ok)
 	})
+
+	t.Run("unlinked rewind before response keeps only replacement", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "projects", "p", "s6.jsonl")
+		writeCodeBuddyJSONL(t, path,
+			`{"id":"u1","type":"message","role":"user","timestamp":1793000000001,"content":"discarded prompt"}`,
+			`{"id":"mu-old","type":"model-usage","timestamp":1793000000002,"providerData":{"agent":"cli","conversationRequestId":"req-old","messageId":"m-old","stepSeq":1,"model":"glm-5.1","rawUsage":{"prompt_tokens":900,"completion_tokens":99}}}`,
+			`{"id":"notice","type":"resend-fork-notice","timestamp":1793000000003}`,
+			`{"id":"u2","type":"message","role":"user","timestamp":1793000000004,"content":"replacement prompt"}`,
+		)
+		res, ok, err := parseCodeBuddyCBCFile(t.Context(), codebuddyCBCParseInput{path: path, project: "p"})
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Len(t, res.Messages, 1)
+		assert.Equal(t, "replacement prompt", res.Messages[0].Content)
+		assert.Equal(t, "replacement prompt", res.Session.FirstMessage)
+		assert.Equal(t, 1, res.Session.UserMessageCount)
+		assert.Zero(t, res.Session.TotalOutputTokens)
+	})
+
+	t.Run("unlinked rewind with unlinked continuation keeps full replacement", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "projects", "p", "s7.jsonl")
+		writeCodeBuddyJSONL(t, path,
+			`{"id":"u1","type":"message","role":"user","timestamp":1793000000001,"content":"discarded"}`,
+			`{"id":"notice","type":"resend-fork-notice","timestamp":1793000000002}`,
+			`{"id":"u2","type":"message","role":"user","timestamp":1793000000003,"content":"fresh prompt"}`,
+			`{"id":"a2","type":"message","role":"assistant","timestamp":1793000000004,"content":"fresh reply"}`,
+		)
+		res, ok, err := parseCodeBuddyCBCFile(t.Context(), codebuddyCBCParseInput{path: path, project: "p"})
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Len(t, res.Messages, 2)
+		assert.Equal(t, "fresh prompt", res.Messages[0].Content)
+		assert.Equal(t, "fresh reply", res.Messages[1].Content)
+		assert.Equal(t, 1, res.Session.UserMessageCount)
+	})
 }
 
 func TestCodeBuddyCBCSubagentAndCatalog(t *testing.T) {
@@ -394,6 +431,33 @@ func TestCodeBuddyCBCStepSeqGroupingAndCacheOnlyContext(t *testing.T) {
 	assert.Equal(t, 0, res.Messages[5].ContextTokens)
 	assert.False(t, res.Messages[5].HasContextTokens)
 	assert.JSONEq(t, `{"cache_creation_input_tokens":50}`, string(res.Messages[5].TokenUsage))
+}
+
+func TestCodeBuddyCBCPartialThenCompleteUsage(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "projects", "p", "partial-usage.jsonl")
+	writeCodeBuddyJSONL(t, path,
+		`{"id":"u1","type":"message","role":"user","timestamp":1793000000001,"content":"check"}`,
+		`{"id":"r1","parentId":"u1","type":"reasoning","timestamp":1793000000002,"content":[{"type":"text","text":"thinking"}],"providerData":{"agent":"cli","conversationRequestId":"req-1","messageId":"m1","stepSeq":1,"model":"glm-5.1","rawUsage":{"prompt_tokens":1000}}}`,
+		`{"id":"a1","parentId":"r1","type":"message","role":"assistant","timestamp":1793000000003,"content":[{"type":"output_text","text":"running tool"}],"providerData":{"agent":"cli","conversationRequestId":"req-1","messageId":"m1","stepSeq":1,"model":"glm-5.1","rawUsage":{"prompt_tokens":1000,"completion_tokens":120,"cache_read_input_tokens":600,"completion_thinking_tokens":40}}}`,
+		`{"id":"c1","parentId":"a1","type":"function_call","name":"Bash","callId":"call-1","arguments":"{\"command\":\"ls\"}","timestamp":1793000000004,"providerData":{"agent":"cli","conversationRequestId":"req-1","messageId":"m1","stepSeq":1,"model":"glm-5.1","rawUsage":{"prompt_tokens":1000,"completion_tokens":120,"cache_read_input_tokens":600,"completion_thinking_tokens":40}}}`,
+		`{"id":"res1","parentId":"c1","type":"function_call_result","name":"Bash","callId":"call-1","output":"ok","timestamp":1793000000005}`,
+		`{"id":"mu1","parentId":"c1","type":"model-usage","timestamp":1793000000006,"providerData":{"agent":"cli","conversationRequestId":"req-1","messageId":"m1","stepSeq":1,"model":"glm-5.1","rawUsage":{"prompt_tokens":1000,"completion_tokens":120,"cache_read_input_tokens":600,"cache_creation_input_tokens":100,"completion_thinking_tokens":40}}}`,
+	)
+
+	res, ok, err := parseCodeBuddyCBCFile(t.Context(), codebuddyCBCParseInput{path: path, project: "p"})
+	require.NoError(t, err)
+	require.True(t, ok)
+	// user, grouped assistant, tool_result (no duplicate standalone model-usage row).
+	require.Len(t, res.Messages, 3)
+
+	asst := res.Messages[1]
+	assert.Equal(t, "cb:req-1:m1:1", asst.SourceUUID)
+	assert.Equal(t, 120, asst.OutputTokens)
+	assert.Equal(t, 1000, asst.ContextTokens)
+	assert.JSONEq(t, `{"input_tokens":300,"output_tokens":120,"cache_read_input_tokens":600,"cache_creation_input_tokens":100,"reasoning_tokens":40}`, string(asst.TokenUsage))
+	assert.Equal(t, 120, res.Session.TotalOutputTokens)
+	assert.Equal(t, 1000, res.Session.PeakContextTokens)
 }
 
 func TestCodeBuddyProviderWatchRootsAndScopedDiscovery(t *testing.T) {

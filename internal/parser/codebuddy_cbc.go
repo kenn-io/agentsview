@@ -447,15 +447,23 @@ func codebuddyCBCReplay(items []codebuddyCBCItem) ([]int, bool) {
 			break
 		}
 	}
+	lastResend := codebuddyLastResendIndex(items)
 	if !trailingResend {
-		if !hasParent || (!hasFilter && !hasResend) {
+		switch {
+		case !hasParent && hasResend:
+			for i := lastResend + 1; i < len(items); i++ {
+				if !items[i].custom() {
+					path = append(path, i)
+				}
+			}
+		case !hasParent || (!hasFilter && !hasResend):
 			path = make([]int, 0, len(items))
 			for i, it := range items {
 				if !it.custom() {
 					path = append(path, i)
 				}
 			}
-		} else {
+		default:
 			path = codebuddyActiveHistory(items, codebuddyColdStartTarget(items), hasCompacted)
 		}
 	}
@@ -469,7 +477,7 @@ func codebuddyCBCReplay(items []codebuddyCBCItem) ([]int, bool) {
 	}
 	out := slices.Clone(path)
 	for i, it := range items {
-		if it.itemType == "model-usage" && ((it.parentID == "" && !trailingResend) || onPath[it.parentID]) {
+		if it.itemType == "model-usage" && ((it.parentID == "" && !trailingResend && i > lastResend) || onPath[it.parentID]) {
 			out = append(out, i)
 		}
 	}
@@ -478,6 +486,15 @@ func codebuddyCBCReplay(items []codebuddyCBCItem) ([]int, bool) {
 	}
 	sort.Ints(out)
 	return out, trailingEmptyRewind
+}
+
+func codebuddyLastResendIndex(items []codebuddyCBCItem) int {
+	for i, it := range slices.Backward(items) {
+		if it.itemType == "resend-fork-notice" {
+			return i
+		}
+	}
+	return -1
 }
 
 func codebuddyCBCHasConversationItem(items []codebuddyCBCItem) bool {
@@ -559,16 +576,24 @@ type codebuddyCBCBuilt struct {
 	subagentCalls map[string]string
 }
 
+type codebuddyClaimedUsage struct {
+	msgIdx int
+	usage  codebuddyCBCUsage
+}
+
 type codebuddyCBCBuilder struct {
-	persisted      codebuddyPersistedOutputs
-	taskAssignment int
-	hasTask        bool
-	built          codebuddyCBCBuilt
-	current        *ParsedMessage
-	groupKey       string
-	texts          []string
-	thoughts       []string
-	usageSeen      map[string]bool
+	persisted       codebuddyPersistedOutputs
+	taskAssignment  int
+	hasTask         bool
+	built           codebuddyCBCBuilt
+	current         *ParsedMessage
+	groupKey        string
+	texts           []string
+	thoughts        []string
+	currentUsage    codebuddyCBCUsage
+	hasCurrentUsage bool
+	currentUsageKey string
+	usageByKey      map[string]codebuddyClaimedUsage
 }
 
 func buildCodeBuddyCBCMessages(
@@ -584,7 +609,7 @@ func buildCodeBuddyCBCMessages(
 		taskAssignment: taskAssignment,
 		hasTask:        hasTask,
 		built:          codebuddyCBCBuilt{subagentCalls: map[string]string{}},
-		usageSeen:      map[string]bool{},
+		usageByKey:     map[string]codebuddyClaimedUsage{},
 	}
 	for n, idx := range indexes {
 		if err := contextErrEvery(ctx, n); err != nil {
@@ -647,17 +672,8 @@ func (b *codebuddyCBCBuilder) add(ctx context.Context, it codebuddyCBCItem) erro
 			return nil
 		}
 		b.flush()
-		msg := ParsedMessage{
-			Role:       RoleAssistant,
-			Timestamp:  it.timestamp,
-			Model:      codebuddyCBCModel(pd),
-			SourceUUID: codebuddyUsageIdentity(pd),
-		}
-		if u, ok := codebuddyCBCUsageFrom(pd); ok && b.claimUsage(pd) {
-			u.apply(&msg)
-			if row, ok := codebuddyUsageOnlyMessage(msg); ok {
-				b.built.messages = append(b.built.messages, row)
-			}
+		if u, ok := codebuddyCBCUsageFrom(pd); ok {
+			b.addStandaloneUsage(it, pd, u)
 		}
 	}
 	return nil
@@ -811,26 +827,121 @@ func (b *codebuddyCBCBuilder) addResult(ctx context.Context, it codebuddyCBCItem
 	return nil
 }
 
-func (b *codebuddyCBCBuilder) claimUsage(pd gjson.Result) bool {
-	key := codebuddyUsageIdentity(pd)
-	if key == "" {
-		return true
-	}
-	if b.usageSeen[key] {
-		return false
-	}
-	b.usageSeen[key] = true
-	return true
-}
-
 func (b *codebuddyCBCBuilder) addUsage(it codebuddyCBCItem) {
 	pd := it.providerData()
 	u, ok := codebuddyCBCUsageFrom(pd)
-	if !ok || b.current == nil || len(b.current.TokenUsage) > 0 || !b.claimUsage(pd) {
+	if !ok || b.current == nil {
 		return
 	}
+	key := codebuddyUsageIdentity(pd)
+	if key != "" {
+		if claimed, exists := b.usageByKey[key]; exists {
+			merged := mergeCodeBuddyCBCUsage(claimed.usage, u)
+			claimed.usage = merged
+			b.usageByKey[key] = claimed
+			if claimed.msgIdx >= 0 {
+				merged.apply(&b.built.messages[claimed.msgIdx])
+			} else {
+				b.currentUsage = merged
+				b.hasCurrentUsage = true
+				merged.apply(b.current)
+			}
+			return
+		}
+		if b.hasCurrentUsage {
+			return
+		}
+		b.usageByKey[key] = codebuddyClaimedUsage{msgIdx: -1, usage: u}
+		b.currentUsage = u
+		b.hasCurrentUsage = true
+		b.currentUsageKey = key
+		u.apply(b.current)
+		b.current.SourceUUID = key
+		return
+	}
+	if b.hasCurrentUsage {
+		if b.currentUsageKey != "" {
+			return
+		}
+		u = mergeCodeBuddyCBCUsage(b.currentUsage, u)
+	}
+	b.currentUsage = u
+	b.hasCurrentUsage = true
 	u.apply(b.current)
-	b.current.SourceUUID = codebuddyUsageIdentity(pd)
+}
+
+func (b *codebuddyCBCBuilder) addStandaloneUsage(it codebuddyCBCItem, pd gjson.Result, u codebuddyCBCUsage) {
+	key := codebuddyUsageIdentity(pd)
+	if key != "" {
+		if claimed, exists := b.usageByKey[key]; exists {
+			merged := mergeCodeBuddyCBCUsage(claimed.usage, u)
+			claimed.usage = merged
+			b.usageByKey[key] = claimed
+			if claimed.msgIdx >= 0 {
+				merged.apply(&b.built.messages[claimed.msgIdx])
+			}
+			return
+		}
+	}
+	msg := ParsedMessage{
+		Role:       RoleAssistant,
+		Timestamp:  it.timestamp,
+		Model:      codebuddyCBCModel(pd),
+		SourceUUID: key,
+	}
+	u.apply(&msg)
+	if row, ok := codebuddyUsageOnlyMessage(msg); ok {
+		if key != "" {
+			b.usageByKey[key] = codebuddyClaimedUsage{msgIdx: len(b.built.messages), usage: u}
+		}
+		b.built.messages = append(b.built.messages, row)
+	}
+}
+
+func mergeCodeBuddyCBCUsage(prev, next codebuddyCBCUsage) codebuddyCBCUsage {
+	merged := prev
+	merged.model = firstNonEmptyJSONLString(prev.model, next.model)
+	if next.hasInput {
+		if !merged.hasInput || next.prompt > merged.prompt {
+			merged.prompt = next.prompt
+		}
+		merged.hasInput = true
+	}
+	if next.hasOutput {
+		if !merged.hasOutput || next.output > merged.output {
+			merged.output = next.output
+		}
+		merged.hasOutput = true
+	}
+	if next.hasRead {
+		if !merged.hasRead || next.cacheRead > merged.cacheRead {
+			merged.cacheRead = next.cacheRead
+		}
+		merged.hasRead = true
+	}
+	if next.hasWrite {
+		if !merged.hasWrite || next.cacheWrite > merged.cacheWrite {
+			merged.cacheWrite = next.cacheWrite
+		}
+		merged.hasWrite = true
+	}
+	if next.hasReason {
+		if !merged.hasReason || next.reasoning > merged.reasoning {
+			merged.reasoning = next.reasoning
+		}
+		merged.hasReason = true
+	}
+	if next.hasContext {
+		if !merged.hasContext || next.context > merged.context {
+			merged.context = next.context
+		}
+		merged.hasContext = true
+	}
+	merged.input = max(merged.prompt-merged.cacheRead-merged.cacheWrite, 0)
+	if merged.hasOutput {
+		merged.reasoning = min(merged.reasoning, merged.output)
+	}
+	return merged
 }
 
 func (b *codebuddyCBCBuilder) flush() {
@@ -839,6 +950,10 @@ func (b *codebuddyCBCBuilder) flush() {
 	}
 	msg := *b.current
 	b.current = nil
+	usageKey := b.currentUsageKey
+	b.currentUsage = codebuddyCBCUsage{}
+	b.hasCurrentUsage = false
+	b.currentUsageKey = ""
 	thinking := strings.TrimSpace(strings.Join(b.thoughts, "\n\n"))
 	dialogue := strings.TrimSpace(strings.Join(b.texts, "\n\n"))
 	b.texts, b.thoughts = nil, nil
@@ -861,12 +976,21 @@ func (b *codebuddyCBCBuilder) flush() {
 	if msg.Content == "" {
 		row, ok := codebuddyUsageOnlyMessage(msg)
 		if !ok {
+			if usageKey != "" {
+				delete(b.usageByKey, usageKey)
+			}
 			return
 		}
 		msg = row
 	}
 	if msg.StopReason == "" && len(msg.ToolCalls) == 0 && dialogue != "" {
 		msg.StopReason = "end_turn"
+	}
+	if usageKey != "" {
+		if claimed, exists := b.usageByKey[usageKey]; exists {
+			claimed.msgIdx = len(b.built.messages)
+			b.usageByKey[usageKey] = claimed
+		}
 	}
 	b.built.messages = append(b.built.messages, msg)
 }
