@@ -146,7 +146,6 @@ func hasSessionID(id jsontext.Value) bool {
 }
 
 var (
-	codexRunningHeader  = regexp.MustCompile(`^(?:Chunk ID: [^\r\n]+\r?\n)?(?:Wall time:? [^\r\n]+\r?\n)?(?:Process running with session ID|Script running with cell ID)\b`)
 	codexTruncatedArray = regexp.MustCompile(`^\[\s*\{\s*"`)
 	codexEnvelopeKey    = regexp.MustCompile(`"(?:output|metadata|session_id|chunk_id)"\s*:`)
 )
@@ -211,52 +210,15 @@ func codexTextRuns(text string) [][]string {
 			return nil
 		}
 		// An image ends the contiguous text run; its caption is never output.
-		texts = appendCodexTextRun(texts, run)
+		if len(run) > 0 {
+			texts = append(texts, run)
+		}
 		run = nil
 	}
-	return appendCodexTextRun(texts, run)
-}
-
-// Plain text retains its original boundaries. An object occupies its own run,
-// so neither its nested fields nor text across it becomes a status header.
-func appendCodexTextRun(dst [][]string, run []string) [][]string {
-	joined := strings.Join(run, "")
-	for len(run) > 0 {
-		i := slices.IndexFunc(run, func(s string) bool { return strings.HasPrefix(strings.TrimSpace(s), "{") })
-		if i < 0 {
-			return append(dst, run)
-		}
-		if i > 0 {
-			dst = append(dst, run[:i])
-			for _, block := range run[:i] {
-				joined = joined[len(block):]
-			}
-			run = run[i:]
-		}
-		end := codexObjectSpan(joined, run[0])
-		dst = append(dst, []string{joined[:end]})
-		joined = joined[end:]
-		for len(run) > 0 && len(run[0]) <= end {
-			end -= len(run[0])
-			run = run[1:]
-		}
-		if end > 0 {
-			run[0] = run[0][end:] // trailing text in the object's last block
-		}
+	if len(run) > 0 {
+		texts = append(texts, run)
 	}
-	return dst
-}
-
-func codexObjectSpan(joined, first string) int {
-	// The envelope decoder still rejects duplicate keys.
-	dec := jsontext.NewDecoder(strings.NewReader(joined), jsontext.AllowDuplicateNames(true))
-	if dec.SkipValue() == nil {
-		return int(dec.InputOffset())
-	}
-	if codexEnvelopeKey.MatchString(joined) {
-		return len(joined) // a truncated envelope; its key can span blocks
-	}
-	return len(first)
+	return texts
 }
 
 // The bool reports whether the caller should use this outcome, including
@@ -266,30 +228,18 @@ func codexExecOutcome(text string, failed bool) (repairOutcome, bool) {
 	runs := codexTextRuns(text)
 	if runs == nil {
 		// An unsupported or truncated content-block array has no trustworthy completion evidence.
-		if strings.HasPrefix(text, "[") && (jsontext.Value(text).IsValid() || codexTruncatedArray.MatchString(text)) {
+		if strings.HasPrefix(text, "[") && (jsontext.Value(text).IsValid(jsontext.AllowDuplicateNames(true)) || codexTruncatedArray.MatchString(text)) {
 			return repairUnknown, true
 		}
 		return codexTextOutcome(text)
 	}
-	// A session handle in any block leaves the call pending. Otherwise a
-	// failure takes precedence over a successful exit in another block.
 	outcome, recognized := repairPassed, false
 	for _, run := range runs {
-		suffix := strings.Join(run, "")
-		for i, block := range run {
-			if o, ok := codexTextOutcome(strings.TrimSpace(block)); ok {
-				outcome, recognized = min(outcome, o), true
+		if o, ok := codexRunOutcome(run); ok {
+			if o == repairUnknown {
+				return o, true
 			}
-			// Join only contiguous plain text: object runs are singletons.
-			if i+1 < len(run) {
-				if o, ok := codexHeaderOutcome(strings.TrimSpace(suffix)); ok {
-					outcome, recognized = min(outcome, o), true
-				}
-			}
-			if outcome == repairUnknown {
-				return outcome, true
-			}
-			suffix = suffix[len(block):]
+			outcome, recognized = min(outcome, o), true
 		}
 	}
 	if recognized {
@@ -301,18 +251,51 @@ func codexExecOutcome(text string, failed bool) (repairOutcome, bool) {
 		return repairFailed, true
 	}
 	for _, run := range runs {
-		if slices.ContainsFunc(run, negativeResult.MatchString) ||
-			(len(run) > 1 && negativeResult.MatchString(strings.Join(run, ""))) {
-			return repairFailed, true
+		suffix := strings.Join(run, "")
+		for _, block := range run {
+			if negativeResult.MatchString(block) || negativeResult.MatchString(suffix) {
+				return repairFailed, true
+			}
+			suffix = suffix[len(block):]
 		}
 	}
 	return repairPassed, true
 }
 
+// A leading exit header owns the entire run, including stdout in later blocks.
+func codexRunOutcome(run []string) (repairOutcome, bool) {
+	if o, ok := codexExitOutcome(strings.TrimSpace(strings.Join(run, ""))); ok {
+		return o, true
+	}
+	outcome, recognized := repairPassed, false
+	for _, seg := range parser.CodexTextSegments(run, codexEnvelopeKey) {
+		suffix := strings.Join(seg, "")
+		for i, block := range seg {
+			if o, ok := codexTextOutcome(strings.TrimSpace(block)); ok {
+				outcome, recognized = min(outcome, o), true
+			}
+			if i+1 < len(seg) {
+				if o, ok := codexHeaderOutcome(strings.TrimSpace(suffix)); ok {
+					outcome, recognized = min(outcome, o), true
+				}
+			}
+			if outcome == repairUnknown {
+				return outcome, true
+			}
+			suffix = suffix[len(block):]
+		}
+	}
+	return outcome, recognized
+}
+
 func codexHeaderOutcome(text string) (repairOutcome, bool) {
-	if codexRunningHeader.MatchString(text) {
+	if parser.CodexRunningHeader(text) {
 		return repairUnknown, true
 	}
+	return codexExitOutcome(text)
+}
+
+func codexExitOutcome(text string) (repairOutcome, bool) {
 	if end, success := parser.CodexExitHeader(text); end != 0 {
 		if success {
 			return repairPassed, true

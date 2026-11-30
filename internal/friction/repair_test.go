@@ -68,6 +68,7 @@ func TestCodexExecOutcome(t *testing.T) {
 		{`[{"type":"input_text","text":"Script running with cell ID g1"}]`, repairUnknown, true},
 		{`[{"type":"input_text","text":"Process running with session ID 17"},{"code":17}]`, repairUnknown, true},
 		{`[{"type":"text","text":"Process running with session ID 17","code":17}]`, repairUnknown, true},
+		{`[null,{"type":"text","text":"ok","text":"ok"}]`, repairUnknown, true},
 		{`{"output":"building","metadata":{"exit_code":0,"duration_seconds":{"code":"quota_exhausted"}}}`, repairUnknown, true},
 		{`{"output":"building","metadata":{"exit_code":0,"chunk_id":{"code":"quota_exhausted"}}}`, repairUnknown, true},
 		{`{"output":"building","session_id":17`, repairUnknown, true},
@@ -94,7 +95,10 @@ func TestCodexSplitExecBlocks(t *testing.T) {
 		{"split zero exit", []string{"Exit code: 0\n", "Wall time: 1 second\nOutput:\nFAIL sample"}, repairPassed},
 		{"split process header", []string{"log", "Process run", "ning with session ID 1"}, repairUnknown},
 		{"split script header", []string{"log", "Script run", "ning with cell ID g1"}, repairUnknown},
-		{"running after exit header", []string{"Exit code: 0\nWall time: 1 second\nOutput:\nok", "Process running with session ID 1"}, repairUnknown},
+		{"running after exit header", []string{"Exit code: 0\nWall time: 1 second\nOutput:\nok", "Process running with session ID 1"}, repairPassed},
+		{"stdout session", []string{"Exit code: 0\nWall time: 1 second\nOutput:\n", `{"session_id":1}`}, repairPassed},
+		{"stdout exit", []string{"Exit code: 0\nWall time: 1 second\nOutput:\n", `{"metadata":{"exit_code":1}}`}, repairPassed},
+		{"split failure suffix", []string{"log", "build fail", "ed"}, repairFailed},
 		{"split failure summary", []string{"FA", "IL example/build"}, repairFailed},
 		{"chunk between logs", []string{"log", `{"ch`, `unk_id":"c1"}`, "tail"}, repairUnknown},
 		{"nonzero", []string{"log", `{"metadata":{`, `"exit_code":1}}`}, repairFailed},
@@ -140,6 +144,17 @@ func TestCodexProjectedImageOutcome(t *testing.T) {
 		{`{"type":"text","text":"plain","version":1}`, repairUnknown},
 	} {
 		got, handled := codexExecOutcome(start+tc.block+"]", false)
+		require.True(t, handled)
+		assert.Equal(t, tc.want, got)
+	}
+	for _, tc := range []struct {
+		wire string
+		want repairOutcome
+	}{
+		{`[{"type":"text","text":"build fail"},` + image + `},{"type":"text","text":"ed"}]`, repairPassed},
+		{start + image + `},{"type":"text","text":"Process running with session ID 1"}]`, repairUnknown},
+	} {
+		got, handled := codexExecOutcome(tc.wire, false)
 		require.True(t, handled)
 		assert.Equal(t, tc.want, got)
 	}

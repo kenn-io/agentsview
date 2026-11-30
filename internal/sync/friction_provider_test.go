@@ -120,22 +120,33 @@ func TestTraeXFrictionRetryBlocks(t *testing.T) {
 		}
 		return out
 	}
-	check := func(t *testing.T, repair *int, outputs ...any) string {
+	check := func(t *testing.T, agent parser.AgentType, repair *int, outputs ...any) string {
 		t.Helper()
 		id, root := writeCodexOutputs(t, outputs...)
 		d := openTestDB(t)
-		e := NewEngine(t.Context(), d, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentTraeX: {root}}, Machine: "local", FrictionEnabled: true})
+		e := NewEngine(t.Context(), d, EngineConfig{AgentDirs: map[parser.AgentType][]string{agent: {root}}, Machine: "local", FrictionEnabled: true})
 		t.Cleanup(e.Close)
-		return checkProviderRepair(t, e, d, "traex:"+id, 1, repair)
+		return checkProviderRepair(t, e, d, string(agent)+":"+id, 1, repair)
 	}
-	t.Run("failure after newline", func(t *testing.T) {
-		key := check(t, new(2), blocks("command not found\n", "--- FAIL: TestExample"), "ok")
-		require.Equal(t, friction.ErrorKey("exec_command", "--- FAIL: TestExample"), key)
-	})
+	for _, tc := range []struct {
+		name  string
+		parts []string
+	}{
+		{"failure after newline", []string{"command not found\n", "--- FAIL: TestExample"}},
+		{"failure leading newline", []string{"command not found", "\n--- FAIL: TestExample"}},
+		{"failure after spaces", []string{"command not found", "  \n--- FAIL: TestExample"}},
+		{"failure with diagnostic", []string{"command not found\n--- FAIL: TestExample\n", `{"diagnostic":"build"}`}},
+		{"failure with business output", []string{"command not found\n--- FAIL: TestExample\n", `{"output":"custom","status":"ok"}`}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			key := check(t, parser.AgentTraeX, new(2), blocks(tc.parts...), "ok")
+			require.Equal(t, friction.ErrorKey("exec_command", "--- FAIL: TestExample"), key)
+		})
+	}
 	t.Run("custom output", func(t *testing.T) {
-		check(t, nil, customRetryOutput{"errored", "tool unavailable"},
+		check(t, parser.AgentTraeX, nil, customRetryOutput{"errored", "tool unavailable"},
 			customRetryOutput{"", blocks("log", `{"session_id":1}`)})
-		check(t, new(2), customRetryOutput{"errored", "tool unavailable"}, customRetryOutput{"", "ok"})
+		check(t, parser.AgentTraeX, new(2), customRetryOutput{"errored", "tool unavailable"}, customRetryOutput{"", "ok"})
 	})
 	for _, tc := range []struct {
 		name  string
@@ -147,20 +158,29 @@ func TestTraeXFrictionRetryBlocks(t *testing.T) {
 		{"null output", nil, nil},
 		{"running envelope", blocks("log", `{"session_id":"s1","output":"running"}`), nil},
 		{"split zero exit", blocks("Exit code: 0\n", "Wall time: 1 second\nOutput:\nFAIL sample"), new(2)},
+		{"stdout session", blocks("Exit code: 0\nWall time: 1 second\nOutput:\n", `{"session_id":1}`), new(2)},
+		{"stdout exit", blocks("Exit code: 0\nWall time: 1 second\nOutput:\n", `{"metadata":{"exit_code":1}}`), new(2)},
+		{"nested business JSON", blocks("log", `{"sample":`, `{"session_id":"s1"}`, "}"), new(2)},
+		{"split failure", blocks("log\n", "build fail", "ed"), nil},
 		{"split object with tail", blocks(`{"sess`, `ion_id":1}`+"\ntail"), nil},
 		{"split truncated object", blocks(`{"sess`, `ion_id":1`), nil},
 		{"split process header", blocks("log", "Process run", "ning with session ID 1"), nil},
 		{"split script header", blocks("log", "Script run", "ning with cell ID g1"), nil},
 		{"split running envelope", blocks("log", `{"sess`, `ion_id":"s1"}`), nil},
 		{"running header", blocks("log", "Script running with cell ID g1"), nil},
-		{"nonzero exit", blocks("log", "Exit code: 1"), nil},
-		{"failed summary", blocks("ok", "FAIL example/build"), nil},
+		{"nonzero exit", blocks("log\n", "Exit code: 1"), nil},
+		{"failed summary", blocks("ok\n", "FAIL example/build"), nil},
 		{"business JSON", blocks("log", `{"foo":"bar"}`), new(2)},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			check(t, tc.want, "command not found", tc.retry)
-		})
+		for _, agent := range []parser.AgentType{parser.AgentCodex, parser.AgentTraeX} {
+			t.Run(string(agent)+"/"+tc.name, func(t *testing.T) {
+				check(t, agent, tc.want, "command not found", tc.retry)
+			})
+		}
 	}
+	t.Run("codex failure suffix", func(t *testing.T) {
+		check(t, parser.AgentCodex, nil, "command not found", blocks("log", "build fail", "ed"))
+	})
 }
 
 func writeCodexRetry(t *testing.T, retries ...any) (id, root string) {

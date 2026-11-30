@@ -2,6 +2,7 @@ package parser
 
 import (
 	"context"
+	"encoding/json/v2"
 	"os"
 	"path/filepath"
 	"testing"
@@ -673,30 +674,49 @@ func TestTraeXProviderHistoryMutationIncremental(t *testing.T) {
 
 func TestTraeXProviderHistoryMutationToolOutputs(t *testing.T) {
 	const mixedImage = `[{"type":"text","text":"Done"},{"type":"image","url":"https://example.com/image.png"}]`
-	const splitRunning = `[{"type":"text","text":"log"},{"type":"text","text":"Process run"},{"type":"text","text":"ning with session ID 1"}]`
-	const trailingText = `[{"type":"text","text":"{\"sess"},{"type":"text","text":"ion_id\":1}\ntail"}]`
-	const logAndStatus = `[{"type":"text","text":"log"},{"type":"output_text","text":"{\"session_id\":\"s1\",\"output\":\"running\"}"}]`
+	blocks := func(parts ...string) string {
+		var out []map[string]string
+		for _, part := range parts {
+			out = append(out, map[string]string{"type": "text", "text": part})
+		}
+		wire, err := json.Marshal(out)
+		require.NoError(t, err)
+		return string(wire)
+	}
+	const exit = "Exit code: 0\nWall time: 1 second\nOutput:\n"
 	tests := []struct {
 		name         string
 		tool         string
 		output       string
 		want         *string // nil means no result event
 		wantSubagent string
+		wantStatus   string
 	}{
-		{"split text JSON", "spawn_agent", `[{"type":"text","text":"{\"agent_id\":\"ch"},{"type":"output_text","text":"ild\"}"}]`, nil, "traex:child"},
-		{"split exec JSON", "shell", `[{"type":"text","text":"{\"output\":\"ok\",\"metadata\":{"},{"type":"output_text","text":"\"exit_code\":0}}"}]`, new(`{"output":"ok","metadata":{"exit_code":0}}`), ""},
-		{"split text", "shell", `[{"type":"input_text","text":"Do"},{"type":"text","text":"ne\n"},{"type":"output_text","text":"now"}]`, new("Done\nnow"), ""},
-		{"split zero exit", "shell", `[{"type":"text","text":"Exit code: 0\n"},{"type":"text","text":"Wall time: 1 second\nOutput:\nFAIL sample"}]`, new("Exit code: 0\nWall time: 1 second\nOutput:\nFAIL sample"), ""},
-		{"failure after newline", "shell", `[{"type":"text","text":"command not found\n"},{"type":"text","text":"--- FAIL: TestExample"}]`, new("command not found\n--- FAIL: TestExample"), ""},
-		{"split running header", "shell", splitRunning, new(splitRunning), ""},
-		{"split object with tail", "shell", trailingText, new(trailingText), ""},
-		{"split diagnostic", "shell", `[{"type":"text","text":"error: missing "},{"type":"text","text":"file"}]`, new("error: missing file"), ""},
-		{"mixed image", "shell", mixedImage, new(mixedImage), ""},
-		{"log and status", "shell", logAndStatus, new(logAndStatus), ""},
-		{"empty text", "shell", `[{"type":"input_text","text":""}]`, new(""), ""},
-		{"whitespace blocks", "shell", `[{"type":"text","text":""},{"type":"output_text","text":"  \n "}]`, new(""), ""},
-		{"missing output", "shell", "", nil, ""},
-		{"null output", "shell", "null", nil, ""},
+		{"split text JSON", "spawn_agent", `[{"type":"text","text":"{\"agent_id\":\"ch"},{"type":"output_text","text":"ild\"}"}]`, nil, "traex:child", ""},
+		{"split exec JSON", "shell", `[{"type":"text","text":"{\"output\":\"ok\",\"metadata\":{"},{"type":"output_text","text":"\"exit_code\":0}}"}]`, new(`{"output":"ok","metadata":{"exit_code":0}}`), "", ""},
+		{"split text", "shell", `[{"type":"input_text","text":"Do"},{"type":"text","text":"ne\n"},{"type":"output_text","text":"now"}]`, new("Done\nnow"), "", ""},
+		{"split zero exit", "shell", `[{"type":"text","text":"Exit code: 0\n"},{"type":"text","text":"Wall time: 1 second\nOutput:\nFAIL sample"}]`, new("Exit code: 0\nWall time: 1 second\nOutput:\nFAIL sample"), "", ""},
+		{"failure after newline", "shell", `[{"type":"text","text":"command not found\n"},{"type":"text","text":"--- FAIL: TestExample"}]`, new("command not found\n--- FAIL: TestExample"), "", ""},
+		{"split running header", "shell", blocks("log", "Process run", "ning with session ID 1"), new("logProcess running with session ID 1"), "", "running"},
+		{"split object with tail", "shell", blocks(`{"sess`, `ion_id":1}`+"\ntail"), new("{\"session_id\":1}\ntail"), "", "running"},
+		{"split diagnostic", "shell", `[{"type":"text","text":"error: missing "},{"type":"text","text":"file"}]`, new("error: missing file"), "", ""},
+		{"mixed image", "shell", mixedImage, new(mixedImage), "", ""},
+		{"log and status", "shell", blocks("log", `{"session_id":"s1","output":"running"}`), new(`log{"session_id":"s1","output":"running"}`), "", "running"},
+		{"empty text", "shell", `[{"type":"input_text","text":""}]`, new(""), "", ""},
+		{"whitespace blocks", "shell", `[{"type":"text","text":""},{"type":"output_text","text":"  \n "}]`, new(""), "", ""},
+		{"missing output", "shell", "", nil, "", ""},
+		{"null output", "shell", "null", nil, "", ""},
+		{"zero exit with stdout json", "shell", blocks(exit, `{"session_id":1}`), new(exit + `{"session_id":1}`), "", ""},
+		{"failure leading newline", "shell", blocks("command not found", "\n--- FAIL: TestExample"), new("command not found\n--- FAIL: TestExample"), "", ""},
+		{"failure with business json", "shell", blocks("command not found\n--- FAIL: TestExample\n", `{"diagnostic":"build"}`), new("command not found\n--- FAIL: TestExample\n" + `{"diagnostic":"build"}`), "", ""},
+		{"log and business json", "shell", blocks("log", `{"foo":"bar"}`), new(`log{"foo":"bar"}`), "", ""},
+		{"nested session_id business json", "shell", blocks("log", `{"sample":`, `{"session_id":"s1"}`, "}"), new(`log{"sample":{"session_id":"s1"}}`), "", ""},
+		{"non-bash tool with session_id", "read_file", blocks("log", `{"session_id":"s1"}`), new(`log{"session_id":"s1"}`), "", ""},
+		{"duplicate handle", "shell", blocks("log", `{"session_id":null,"session_id":1}`), new(`log{"session_id":null,"session_id":1}`), "", "running"},
+		{"indented business object", "shell", blocks("log", "\u00a0"+`{"sample":`, `{"session_id":1}}`), new("log\u00a0" + `{"sample":{"session_id":1}}`), "", ""},
+		{"metadata handle", "shell", blocks("log", `{"metadata":{"chunk_id":1}}`), new(`log{"metadata":{"chunk_id":1}}`), "", "running"},
+		{"null handle", "shell", blocks("log", `{"output":"","metadata":{"exit_code":0,"session_id":null}}`), new(`log{"output":"","metadata":{"exit_code":0,"session_id":null}}`), "", ""},
+		{"running after object", "shell", blocks(`{"sample":`, `{"session_id":1}}`+"\nProcess run", "ning with session ID 1"), new(`{"sample":{"session_id":1}}` + "\nProcess running with session ID 1"), "", "running"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -729,6 +749,7 @@ func TestTraeXProviderHistoryMutationToolOutputs(t *testing.T) {
 			}
 			require.Len(t, events, 1)
 			assert.Equal(t, *tt.want, events[0].Content)
+			assert.Equal(t, tt.wantStatus, events[0].Status)
 		})
 	}
 }

@@ -53,11 +53,13 @@ func errorKeyBody(text string) string {
 	var blocks []string
 	unwrapped := false
 	for _, run := range codexTextRuns(text) {
-		for _, block := range run {
-			block = strings.TrimSpace(block)
-			body := codexErrorBody(block)
-			blocks = append(blocks, body)
-			unwrapped = unwrapped || body != block
+		for _, seg := range parser.CodexTextSegments(run, codexEnvelopeKey) {
+			for _, block := range seg {
+				block = strings.TrimSpace(block)
+				body := codexErrorBody(block)
+				blocks = append(blocks, body)
+				unwrapped = unwrapped || body != block
+			}
 		}
 	}
 	if unwrapped {

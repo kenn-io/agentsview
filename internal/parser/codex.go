@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1010,12 +1011,13 @@ func (b *codexSessionBuilder) handleFunctionCallOutput(ctx context.Context,
 	}
 	defer b.forgetToolCall(callID)
 
-	output, text, explicitText := parseCodexFunctionOutput(payload, b.agent)
+	output, text, blocks, explicitText := parseCodexFunctionOutput(payload, b.agent)
 	if text == "" && !explicitText {
 		return
 	}
 
-	switch b.toolCallNameForOutput(callID) {
+	toolName := b.toolCallNameForOutput(callID)
+	switch toolName {
 	case "spawn_agent":
 		agentID := strings.TrimSpace(output.Get("agent_id").Str)
 		if agentID == "" {
@@ -1054,9 +1056,12 @@ func (b *codexSessionBuilder) handleFunctionCallOutput(ctx context.Context,
 		if payload.Get("type").Str == "custom_tool_call_output" {
 			source = "custom_tool_call_output"
 			status = payload.Get("status").Str
-			if status == "" {
-				status = "completed"
-			}
+		}
+		if status == "" && b.agent == AgentTraeX && len(blocks) > 1 &&
+			!output.Exists() && NormalizeToolCategory(toolName) == "Bash" && CodexBlocksHaveRunningHandle(blocks) {
+			status = "running"
+		} else if source == "custom_tool_call_output" && status == "" {
+			status = "completed"
 		}
 		b.appendToolResultEvent(ctx, callID, ParsedToolResultEvent{
 			ToolUseID: callID,
@@ -1630,23 +1635,109 @@ func CodexExitHeader(text string) (end int, success bool) {
 	return match[1], strings.TrimLeft(text[start:stop], "-0") == ""
 }
 
-// TraeX splits both display strings and JSON documents across text blocks.
-// When a result isn't one JSON document, keep block boundaries around objects
-// and status lines: a preceding log fragment must not hide a command's outcome.
 var (
-	traexExecBlockStart = regexp.MustCompile(`(?i)^(?:Chunk ID:|Wall time\b|Process (?:running with session ID|exited with code)\b|Script running with cell ID\b|Exit(?:ed with)? (?:status|code)\b)`)
-	traexFailureLine    = regexp.MustCompile(`(?i)^(?:--- FAIL:|FAIL(?:ED)?(?:\s|$)|build failed\b|(?:fatal|error):\s|[1-9]\d* (?:tests? )?failed\b)`)
+	codexRunningHeader = regexp.MustCompile(`^(?:Chunk ID: [^\r\n]+\r?\n)?(?:Wall time:? [^\r\n]+\r?\n)?(?:Process running with session ID|Script running with cell ID)\b`)
+	codexHandleKey     = regexp.MustCompile(`"(?:session_id|chunk_id)"\s*:`)
 )
+
+// CodexRunningHeader recognizes the wire header of a pending command or cell.
+func CodexRunningHeader(text string) bool { return codexRunningHeader.MatchString(text) }
+
+// CodexBlocksHaveRunningHandle detects pending execution without changing display text.
+func CodexBlocksHaveRunningHandle(blocks []string) bool {
+	if end, _ := CodexExitHeader(strings.TrimSpace(strings.Join(blocks, ""))); end != 0 {
+		return false // everything after the exit header is stdout
+	}
+	for _, seg := range CodexTextSegments(blocks, codexHandleKey) {
+		suffix := strings.Join(seg, "")
+		for _, block := range seg {
+			text := strings.TrimSpace(suffix)
+			if strings.HasPrefix(text, "{") {
+				if jsontext.Value(text).IsValid(jsontext.AllowDuplicateNames(true)) {
+					if codexObjectHasHandle(gjson.Parse(text), true) {
+						return true
+					}
+				} else if codexHandleKey.MatchString(text) {
+					return true
+				}
+			} else if CodexRunningHeader(text) {
+				return true
+			}
+			suffix = suffix[len(block):]
+		}
+	}
+	return false
+}
+
+func codexObjectHasHandle(obj gjson.Result, allowMetadata bool) bool {
+	for key, value := range obj.ForEach {
+		switch key.Str {
+		case "session_id", "chunk_id":
+			if value.Type != gjson.Null {
+				return true
+			}
+		case "metadata":
+			if allowMetadata && value.IsObject() && codexObjectHasHandle(value, false) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// CodexTextSegments isolates JSON objects (including truncated objects matching truncatedKey)
+// from plain text, preserving block boundaries outside the objects.
+func CodexTextSegments(run []string, truncatedKey *regexp.Regexp) [][]string {
+	var dst [][]string
+	run = slices.Clone(run) // splitting a trailing block must not modify the wire run
+	joined := strings.Join(run, "")
+	for len(run) > 0 {
+		i := slices.IndexFunc(run, func(s string) bool { return strings.HasPrefix(strings.TrimSpace(s), "{") })
+		if i < 0 {
+			return append(dst, run)
+		}
+		if i > 0 {
+			dst = append(dst, run[:i])
+			for _, block := range run[:i] {
+				joined = joined[len(block):]
+			}
+			run = run[i:]
+		}
+		end := codexObjectSpan(joined, run[0], truncatedKey)
+		dst = append(dst, []string{joined[:end]})
+		joined = joined[end:]
+		for len(run) > 0 && len(run[0]) <= end {
+			end -= len(run[0])
+			run = run[1:]
+		}
+		if end > 0 {
+			run[0] = run[0][end:] // trailing text in the object's last block
+		}
+	}
+	return dst
+}
+
+func codexObjectSpan(joined, first string, truncatedKey *regexp.Regexp) int {
+	// The block starts with an object after trimming display whitespace.
+	start := strings.IndexByte(first, '{')
+	dec := jsontext.NewDecoder(strings.NewReader(joined[start:]), jsontext.AllowDuplicateNames(true))
+	if dec.SkipValue() == nil {
+		return start + int(dec.InputOffset())
+	}
+	if truncatedKey.MatchString(joined) {
+		return len(joined) // a truncated envelope; its key can span blocks
+	}
+	return len(first)
+}
 
 func parseCodexFunctionOutput(
 	payload gjson.Result, agent AgentType,
-) (value gjson.Result, raw string, explicitText bool) {
+) (value gjson.Result, raw string, blocks []string, explicitText bool) {
 	out := payload.Get("output")
 	raw = out.Raw
-	var blocks []string
 	switch {
 	case out.Type == gjson.Null: // missing or null
-		return gjson.Result{}, "", false
+		return gjson.Result{}, "", nil, false
 	case out.Type == gjson.String:
 		raw, explicitText = out.Str, true
 	case agent == AgentTraeX && out.IsArray():
@@ -1655,32 +1746,11 @@ func parseCodexFunctionOutput(
 			raw, explicitText = strings.Join(blocks, ""), true
 		}
 	}
-	joined := raw
 	raw = strings.TrimSpace(raw)
 	if gjson.Valid(raw) {
-		return gjson.Parse(raw), raw, explicitText
+		value = gjson.Parse(raw)
 	}
-	if len(blocks) > 1 {
-		headerEnd, _ := CodexExitHeader(raw)
-		for i, block := range blocks {
-			suffix := strings.TrimSpace(joined)
-			joined = joined[len(block):]
-			if strings.HasPrefix(suffix, "{") {
-				return out, out.Raw, true
-			}
-			// Inside the leading exit header, Wall time and Process exited
-			// are continuation lines, not independent statuses.
-			if i == 0 || len(suffix) > len(raw)-headerEnd {
-				continue
-			}
-			prev := blocks[i-1]
-			if traexExecBlockStart.MatchString(suffix) || (!strings.HasSuffix(prev, "\n") &&
-				!strings.HasSuffix(prev, "\r") && traexFailureLine.MatchString(suffix)) {
-				return out, out.Raw, true
-			}
-		}
-	}
-	return gjson.Result{}, raw, explicitText
+	return value, raw, blocks, explicitText
 }
 
 func traexOutputTextBlocks(out gjson.Result) []string {
@@ -3280,7 +3350,7 @@ func (b *codexSessionBuilder) codexResponseItemNeedsFullParse(payload gjson.Resu
 		args, _ := parseCodexFunctionArgs(payload)
 		return !isCodexExecCellWait(name, args)
 	case "function_call_output", "custom_tool_call_output":
-		output, raw, explicitText := parseCodexFunctionOutput(payload, b.agent)
+		output, raw, _, explicitText := parseCodexFunctionOutput(payload, b.agent)
 		if isCodexSubagentFunctionOutput(output) {
 			return true
 		}
