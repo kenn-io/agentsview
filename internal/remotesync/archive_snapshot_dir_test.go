@@ -78,7 +78,12 @@ func TestSQLiteSnapshotDestinations(t *testing.T) {
 				require.NoError(t, os.MkdirAll(filepath.Dir(cacheRoot), 0o700))
 				require.NoError(t, os.WriteFile(cacheRoot, nil, 0o600))
 			}
-			roots := []string{cacheRoot, os.TempDir()} //nolint:usetesting // Check the platform-selected destination.
+			tempRoot := os.TempDir() //nolint:usetesting // Check the platform-selected destination.
+			if tempRoot == "" {
+				// MkdirTemp joins an empty TempDir to the path separator.
+				tempRoot = string(os.PathSeparator)
+			}
+			roots := []string{cacheRoot, tempRoot}
 			errs := []error{errors.New("first snapshot failed"), errors.New("second snapshot failed")}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
