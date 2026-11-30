@@ -7,6 +7,7 @@ import { sessions } from "../../stores/sessions.svelte.js";
 import { starred } from "../../stores/starred.svelte.js";
 import { ui } from "../../stores/ui.svelte.js";
 import { formatTimestamp } from "../../utils/format.js";
+import { registerShortcuts } from "../../utils/keyboard.js";
 
 let component: ReturnType<typeof mount> | undefined;
 
@@ -238,7 +239,20 @@ describe("SessionItem identity", () => {
     vi.restoreAllMocks();
   });
 
-  it("lets keyboard users open, navigate, and dismiss the context menu", () => {
+  it("lets keyboard users open, navigate, and dismiss the context menu without closing the transcript", () => {
+    const prevActive = sessions.activeSessionId;
+    sessions.activeSessionId = "menu-kb";
+    const deselect = vi.spyOn(sessions, "deselectSession").mockImplementation(() => {});
+    const unregister = registerShortcuts({
+      navigateMessage: () => {},
+      navigateUserPrompt: () => {},
+    });
+    onTestFinished(() => {
+      unregister();
+      deselect.mockRestore();
+      sessions.activeSessionId = prevActive;
+    });
+
     mountSession({ id: "menu-kb" }, { continuationCount: 2, onToggleExpand: vi.fn() });
     const link = document.querySelector<HTMLAnchorElement>(".session-info-link")!;
     link.focus();
@@ -264,10 +278,17 @@ describe("SessionItem identity", () => {
     menu.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
     expect(document.activeElement).toBe(items[0]);
 
-    menu.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    const escape = new KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      cancelable: true,
+    });
+    menu.dispatchEvent(escape);
     flushSync();
+    expect(escape.defaultPrevented).toBe(true);
     expect(document.querySelector(".context-menu")).toBeNull();
     expect(document.activeElement).toBe(link);
+    expect(deselect).not.toHaveBeenCalled();
   });
 
   it("lets keyboard users expand a continuation chain and reports its state", () => {

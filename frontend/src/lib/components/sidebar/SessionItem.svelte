@@ -433,7 +433,10 @@
   $effect(() => {
     if (!contextMenu && !projectEditor) return;
     function handler(e: KeyboardEvent) {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !e.defaultPrevented) {
+        // Claim Escape so the window-level shortcut handler does not also
+        // deselect the open session transcript.
+        e.preventDefault();
         const restore = !!contextMenu;
         contextMenu = null;
         projectEditor = null;

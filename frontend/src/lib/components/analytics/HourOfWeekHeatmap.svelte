@@ -382,13 +382,15 @@
     font-weight: 600;
   }
 
+  /* Dim only the cell fill so keyboard focus and hover strokes stay at full
+     opacity on dimmed cells. */
   .how-container :global(.how-cell) {
     cursor: pointer;
-    transition: opacity 0.15s;
+    transition: fill-opacity 0.15s;
   }
 
   .how-container :global(.how-cell:hover) {
-    opacity: 0.8;
+    fill-opacity: 0.8;
     stroke: var(--text-muted);
     stroke-width: 1;
   }
@@ -400,7 +402,7 @@
   }
 
   .how-container :global(.how-cell.dimmed) {
-    opacity: 0.2;
+    fill-opacity: 0.2;
   }
 
   .tooltip {
