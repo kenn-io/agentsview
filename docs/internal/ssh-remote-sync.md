@@ -83,7 +83,7 @@ context is cancelled, which fails a stalled write with `os.ErrClosed`. The
 request read runs in a goroutine so a collector that stalls mid-request does
 not block process exit either. `SIGKILL` cannot be handled and can leave
 `agentsview-sqlite-snapshot-*` directories behind; this is an accepted limit,
-not a correctness issue, since the local SQLite archive never depends on it.
+not a correctness issue, since the local SQLite archive never depends on them.
 
 Archive generation and the SQLite snapshot observe the same context: tar
 writes go through a context-checking writer, and the snapshot's online backup
