@@ -146,24 +146,52 @@ func codexTextBlocks(text string) []string {
 	if !strings.HasPrefix(text, "[") {
 		return nil
 	}
-	var blocks []struct {
-		Type     string  `json:"type"`
-		Text     *string `json:"text"`
-		ImageURL *string `json:"image_url"`
-	}
-	if json.Unmarshal([]byte(text), &blocks, json.RejectUnknownMembers(true)) != nil {
+	var blocks []jsontext.Value
+	if json.Unmarshal([]byte(text), &blocks) != nil {
 		return nil
 	}
-	var texts []string
-	for _, b := range blocks {
-		switch b.Type {
+	// A valid array may contain no text (including an explicit empty result).
+	// Keep nil for arrays whose shape we couldn't validate.
+	texts := make([]string, 0, len(blocks))
+	for _, raw := range blocks {
+		var tag struct {
+			Type string `json:"type"`
+		}
+		if json.Unmarshal(raw, &tag) != nil {
+			return nil
+		}
+		switch tag.Type {
 		case "text", "input_text", "output_text":
-			if b.Text == nil || b.ImageURL != nil {
+			var b struct {
+				Type string  `json:"type"`
+				Text *string `json:"text"`
+			}
+			if json.Unmarshal(raw, &b, json.RejectUnknownMembers(true)) != nil || b.Text == nil {
 				return nil
 			}
 			texts = append(texts, strings.TrimSpace(*b.Text))
 		case "input_image":
-			if b.ImageURL == nil || b.Text != nil {
+			var b struct {
+				Type     string  `json:"type"`
+				ImageURL *string `json:"image_url"`
+			}
+			if json.Unmarshal(raw, &b, json.RejectUnknownMembers(true)) != nil || b.ImageURL == nil {
+				return nil
+			}
+		case "agentsview_image":
+			// drop/offload replace input_image with a v1 archive placeholder.
+			// Its text is a display caption, not command output.
+			var b struct {
+				Type      string  `json:"type"`
+				Text      *string `json:"text"`
+				Version   int     `json:"version"`
+				MediaType string  `json:"media_type"`
+				ByteSize  *int64  `json:"byte_size"`
+				SHA256    string  `json:"sha256"`
+				ImageRef  string  `json:"image_ref"`
+			}
+			if json.Unmarshal(raw, &b, json.RejectUnknownMembers(true)) != nil ||
+				b.Text == nil || b.Version != 1 || b.MediaType == "" || b.ByteSize == nil || *b.ByteSize < 0 {
 				return nil
 			}
 		default:
@@ -173,10 +201,16 @@ func codexTextBlocks(text string) []string {
 	return texts
 }
 
+// The bool reports whether the caller should use this outcome, including
+// repairUnknown when a structured result lacks reliable completion evidence.
 func codexExecOutcome(text string) (repairOutcome, bool) {
 	text = strings.TrimSpace(text)
 	blocks := codexTextBlocks(text)
-	if len(blocks) == 0 {
+	if blocks == nil {
+		// An unsupported array has no trustworthy completion evidence.
+		if strings.HasPrefix(text, "[") && jsontext.Value(text).IsValid() {
+			return repairUnknown, true
+		}
 		return codexTextOutcome(text)
 	}
 	// A session handle in any block leaves the call pending. Otherwise a
@@ -208,6 +242,13 @@ func codexTextOutcome(text string) (repairOutcome, bool) {
 	}
 	e, ok := parseCodexExecEnvelope(text)
 	if !ok {
+		// An object can resemble an exec result but contain business metadata.
+		// Do not trust its exit code or fall through to the plain-text success path.
+		var fields map[string]jsontext.Value
+		if strings.HasPrefix(text, "{") && json.Unmarshal([]byte(text), &fields) == nil {
+			return repairUnknown, fields["output"] != nil || fields["metadata"] != nil ||
+				fields["session_id"] != nil || fields["chunk_id"] != nil
+		}
 		return repairUnknown, false
 	}
 	code, ok := e.exitCode()

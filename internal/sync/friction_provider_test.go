@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/parser"
@@ -78,27 +79,17 @@ func TestCodexExecRepair(t *testing.T) {
 		{"missing envelope output", `{"metadata":{"exit_code":1}}`, "ok"},
 		{"successful envelope", "exit status 1", `{"output":"command not found in sample log","metadata":{"exit_code":0}}`},
 		{"empty output", "exit status 1", ""},
+		{"null metadata", `{"metadata":null}`, ""},
+		{"business metadata", `{"output":"request failed","metadata":{"code":"quota_exhausted"}}`, ""},
+		{"business zero", `{"output":"request failed","metadata":{"exit_code":0,"code":"quota_exhausted"}}`, ""},
+		{"business nonzero", `{"output":"request failed","metadata":{"exit_code":1,"code":"account_disabled"}}`, ""},
 		{"running JSON block", block(`{"output":"building","session_id":17}`), ""},
 		{"running text block", block("Process running with session ID 17"), ""},
 		{"missing output", "missing field", ""},
 		{"cancelled", "cancelled call", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			const id = "019eb791-cf7d-75c1-8439-9ed74c122b10"
-			const ts = "2024-01-01T10:00:03Z"
-			lines := []string{testjsonl.CodexSessionMetaJSON(id, "/workspace", "codex_cli_rs", ts), testjsonl.CodexMsgJSON("user", "run test", ts)}
-			for i, s := range []any{"command not found", tc.middle, tc.last} {
-				callID := fmt.Sprint("c", i)
-				output := testjsonl.CodexFunctionCallOutputJSON(callID, s, ts)
-				switch s {
-				case "missing field":
-					output = fmt.Sprintf(`{"type":"response_item","timestamp":%q,"payload":{"type":"function_call_output","call_id":%q}}`, ts, callID)
-				case "cancelled call":
-					output = fmt.Sprintf(`{"type":"response_item","timestamp":%q,"payload":{"type":"custom_tool_call_output","call_id":%q,"status":"cancelled","output":""}}`, ts, callID)
-				}
-				lines = append(lines, testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", callID, map[string]string{"cmd": "test"}, ts), output)
-			}
-			root := writeCodexTranscriptRoot(t, id, testjsonl.JoinJSONL(lines...))
+			id, root := writeCodexRetry(t, tc.middle, tc.last)
 			for _, agent := range parser.CodexFormatAgents() {
 				t.Run(string(agent), func(t *testing.T) {
 					d := openTestDB(t)
@@ -108,6 +99,46 @@ func TestCodexExecRepair(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+func writeCodexRetry(t *testing.T, middle any, last string) (id, root string) {
+	t.Helper()
+	id = "019eb791-cf7d-75c1-8439-9ed74c122b10"
+	const ts = "2024-01-01T10:00:03Z"
+	lines := []string{testjsonl.CodexSessionMetaJSON(id, "/workspace", "codex_cli_rs", ts), testjsonl.CodexMsgJSON("user", "run test", ts)}
+	for i, s := range []any{"command not found", middle, last} {
+		callID := fmt.Sprint("c", i)
+		output := testjsonl.CodexFunctionCallOutputJSON(callID, s, ts)
+		switch s {
+		case "missing field":
+			output = fmt.Sprintf(`{"type":"response_item","timestamp":%q,"payload":{"type":"function_call_output","call_id":%q}}`, ts, callID)
+		case "cancelled call":
+			output = fmt.Sprintf(`{"type":"response_item","timestamp":%q,"payload":{"type":"custom_tool_call_output","call_id":%q,"status":"cancelled","output":""}}`, ts, callID)
+		}
+		lines = append(lines, testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", callID, map[string]string{"cmd": "test"}, ts), output)
+	}
+	return id, writeCodexTranscriptRoot(t, id, testjsonl.JoinJSONL(lines...))
+}
+
+func TestCodexImageRetry(t *testing.T) {
+	for _, policy := range []config.ToolResultImages{config.ToolResultImagesKeep, config.ToolResultImagesDrop, config.ToolResultImagesOffload} {
+		for _, tc := range []struct{ name, running string }{
+			{"json", `{"session_id":17,"chunk_id":"c"}`},
+			{"text", "Process running with session ID 17"},
+		} {
+			t.Run(string(policy)+"/"+tc.name, func(t *testing.T) {
+				id, root := writeCodexRetry(t, []map[string]string{
+					{"type": "input_text", "text": "log"},
+					{"type": "input_image", "image_url": "data:image/png;base64,AAEC"},
+					{"type": "output_text", "text": tc.running},
+				}, "")
+				d := openTestDB(t)
+				e := NewEngine(t.Context(), d, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", FrictionEnabled: true, ToolResultImages: policy, AssetsDir: t.TempDir()})
+				t.Cleanup(e.Close)
+				checkProviderRepair(t, e, d, "codex:"+id, 1, new(3))
+			})
+		}
 	}
 }
 

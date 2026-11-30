@@ -36,8 +36,10 @@ func TestRolloutExecutionEnvelope(t *testing.T) {
 		{"running in metadata", `{"output":"","metadata":{"exit_code":0,"session_id":17}}`, false, repairUnknown},
 		{"completed", `{"output":"","metadata":{"exit_code":0,"session_id":null}}`, false, repairPassed},
 		{"running text", "Chunk ID: a\nWall time: 1 seconds\nProcess running with session ID 17\nOutput:\nbuilding", false, repairUnknown},
+		{"business output without metadata", `{"output":"request failed","code":"account_disabled"}`, false, repairUnknown},
+		{"empty content array", `[]`, false, repairPassed},
 		{"missing fields", `{"metadata":{}}`, false, repairUnknown},
-		{"business field", `{"output":"","metadata":{"exit_code":1},"status":"ok"}`, false, repairPassed},
+		{"business field", `{"output":"","metadata":{"exit_code":1},"status":"ok"}`, false, repairUnknown},
 	} {
 		for _, agent := range parser.CodexFormatAgents() {
 			t.Run(string(agent)+"/"+tc.name, func(t *testing.T) {
@@ -50,21 +52,38 @@ func TestRolloutExecutionEnvelope(t *testing.T) {
 
 func TestCodexExecOutcome(t *testing.T) {
 	for _, tc := range []struct {
-		body       string
-		want       repairOutcome
-		recognized bool
+		body    string
+		want    repairOutcome
+		handled bool
 	}{
-		{`{"output":"request failed","metadata":{"exit_code":0,"code":"quota_exhausted"}}`, repairUnknown, false},
+		{`{"output":"request failed","metadata":{"exit_code":0,"code":"quota_exhausted"}}`, repairUnknown, true},
 		{`{"chunk_id":"c1","output":"building","session_id":17}`, repairUnknown, true},
 		{`[{"type":"input_text","text":"{\"output\":\"building\",\"session_id\":17}"}]`, repairUnknown, true},
 		{`[{"type":"input_text","text":"log"},{"type":"input_text","text":"Process running with session ID 17"}]`, repairUnknown, true},
 		{`[{"type":"output_text","text":"Chunk ID: ab\nWall time: 1 seconds\nProcess exited with code 1\nFinal output:\nfailed"}]`, repairFailed, true},
-		{`[{"type":"input_text","text":"Process running with session ID 17"},{"code":17}]`, repairUnknown, false},
-		{`[{"type":"text","text":"Process running with session ID 17","code":17}]`, repairUnknown, false},
+		{`[{"type":"input_text","text":"Process running with session ID 17"},{"code":17}]`, repairUnknown, true},
+		{`[{"type":"text","text":"Process running with session ID 17","code":17}]`, repairUnknown, true},
 	} {
 		got, ok := codexExecOutcome(tc.body)
-		assert.Equal(t, tc.recognized, ok, tc.body)
+		assert.Equal(t, tc.handled, ok, tc.body)
 		assert.Equal(t, tc.want, got, tc.body)
+	}
+}
+
+func TestCodexProjectedImageOutcome(t *testing.T) {
+	const start = `[{"type":"text","text":"Exit code: 0\nWall time: 1 second\nOutput:\nok"},`
+	const image = `{"type":"agentsview_image","version":1,"text":"Process running with session ID 17","media_type":"image/png","byte_size":3`
+	for _, tc := range []struct {
+		block string
+		want  repairOutcome
+	}{
+		{image + `}`, repairPassed}, // ignore the caption, not the text sibling
+		{image + `,"vendor":"business data"}`, repairUnknown},
+		{`{"type":"text","text":"plain","version":1}`, repairUnknown},
+	} {
+		got, handled := codexExecOutcome(start + tc.block + "]")
+		require.True(t, handled)
+		assert.Equal(t, tc.want, got)
 	}
 }
 

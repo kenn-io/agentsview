@@ -52,11 +52,15 @@ var codexOutputHeader = regexp.MustCompile(`^(?:Exit code: (-?[0-9]+)\r?\n` + co
 // fingerprints continue to use the original result.
 func errorKeyBody(text string) string {
 	if blocks := codexTextBlocks(text); len(blocks) != 0 {
+		// A typed text array alone can be ordinary business data. Only
+		// unwrap it when a block actually contains an execution envelope.
+		unwrapped := false
 		for i, block := range blocks {
 			blocks[i] = codexErrorBody(block)
+			unwrapped = unwrapped || blocks[i] != block
 		}
-		if body := strings.Join(blocks, "\n"); CleanErrorText(body) != "" {
-			return body
+		if unwrapped {
+			return strings.Join(blocks, "\n")
 		}
 	}
 	return codexErrorBody(text)

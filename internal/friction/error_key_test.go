@@ -36,6 +36,14 @@ func TestErrorKeyKeepsBusinessMetadata(t *testing.T) {
 	}
 }
 
+func TestErrorKeyKeepsPlainTextBlocks(t *testing.T) {
+	// A tool can return an array of business records rather than an exec result.
+	const two = `[{"type":"text","text":"first"},{"type":"text","text":"second"}]`
+	const one = `[{"type":"text","text":"first second"}]`
+	assert.NotEqual(t, ErrorKey("Bash", one), ErrorKey("Bash", two))
+	assert.NotEqual(t, ErrorKeyPrefix(one), ErrorKeyPrefix("first second"))
+}
+
 func TestErrorKey(t *testing.T) {
 	for _, tc := range []struct{ name, a, b, different string }{
 		{"rust", "error[E0277]: bad type\n --> /tmp/src.rs:10:1", "E0277", "E0599"},
