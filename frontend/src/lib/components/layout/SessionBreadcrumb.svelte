@@ -1108,6 +1108,9 @@
 
     .breadcrumb-meta {
       gap: 1px;
+      /* Reserve room for the fixed actions before the title takes space. */
+      flex: 1 1 auto;
+      min-width: min-content;
     }
 
     /* Keep 48 screen pixels of metadata at any interface zoom. Reserve the
