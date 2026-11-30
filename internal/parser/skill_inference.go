@@ -9,7 +9,6 @@ import (
 	pathpkg "path"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"sync"
 	"unicode"
@@ -154,27 +153,36 @@ func consumePureAssignStmt(stmt *syntax.Stmt, vars map[string]string) (map[strin
 	}
 	next := cloneShellVars(vars)
 	for _, assign := range call.Assigns {
-		if assign.Name == nil || assign.Append || assign.Naked || assign.Index != nil || assign.Array != nil {
+		if assign.Name == nil || assign.Append || assign.Naked || assign.Index != nil || assign.Array != nil || isBashReadonlyVar(assign.Name.Value) {
 			return nil, false
 		}
 		if assign.Value == nil {
 			next[assign.Name.Value] = ""
 			continue
 		}
-		if wordHasSideEffect(assign.Value) {
+		if !wordIsPure(assign.Value) {
 			return nil, false
 		}
 		val, resolved := evalShellWord(assign.Value, next)
 		if !resolved || skillPathHasShellExpansion(val) {
-			// A side-effect-free scalar assignment whose value cannot be
-			// resolved (e.g. x=$HOME) still exits 0 and only leaves its
-			// own target unknown without discarding unrelated bindings.
+			// A pure scalar assignment whose value cannot be resolved
+			// (e.g. x=$HOME) still exits 0 and only leaves its own target
+			// unknown without discarding unrelated bindings.
 			delete(next, assign.Name.Value)
 			continue
 		}
 		next[assign.Name.Value] = val
 	}
 	return next, true
+}
+
+func isBashReadonlyVar(name string) bool {
+	switch name {
+	case "BASHOPTS", "BASH_VERSINFO", "BASH_VERSION", "EUID", "PPID", "SHELLOPTS", "UID":
+		return true
+	default:
+		return false
+	}
 }
 
 // extractLeadingAndChain handles a top-level `&&` chain while the pure
@@ -245,8 +253,13 @@ func extractSimpleReadStmt(stmt *syntax.Stmt, vars map[string]string) ([]string,
 	}
 	switch cmd := stmt.Cmd.(type) {
 	case *syntax.CallExpr:
-		if len(cmd.Args) == 0 || len(cmd.Assigns) > 0 || slices.ContainsFunc(cmd.Args, wordHasSideEffect) {
+		if len(cmd.Args) == 0 || len(cmd.Assigns) > 0 {
 			return nil, false
+		}
+		for _, arg := range cmd.Args {
+			if !wordIsPure(arg) {
+				return nil, false
+			}
 		}
 		return extractCallReadPaths(cmd, stmt.Redirs, vars), true
 	case *syntax.BinaryCmd:
@@ -272,7 +285,7 @@ func redirsHaveSideEffect(redirs []*syntax.Redirect) bool {
 		if r.N != nil && isShellVarName(r.N.Value) {
 			return true
 		}
-		if r.Word != nil && wordHasSideEffect(r.Word) {
+		if r.Word != nil && !wordIsPure(r.Word) {
 			return true
 		}
 	}
@@ -336,25 +349,38 @@ func extractCallReadPaths(cmd *syntax.CallExpr, redirs []*syntax.Redirect, vars 
 	return out
 }
 
-func wordHasSideEffect(w *syntax.Word) bool {
-	has := false
-	syntax.Walk(w, func(n syntax.Node) bool {
-		if has || n == nil {
-			return false
-		}
-		switch v := n.(type) {
-		case *syntax.CmdSubst, *syntax.ProcSubst, *syntax.ArithmExp:
-			has = true
-			return false
-		case *syntax.ParamExp:
-			if v.Exp != nil {
-				has = true
+// wordIsPure reports whether w consists solely of literals, ordinary
+// single/double quotes, and simple $NAME/${NAME} parameter expansions,
+// with no command/process/arithmetic substitutions, slices, indices,
+// indirect expansions, or assignment operators.
+func wordIsPure(w *syntax.Word) bool {
+	if w == nil {
+		return true
+	}
+	return wordPartsArePure(w.Parts)
+}
+
+func wordPartsArePure(parts []syntax.WordPart) bool {
+	for _, part := range parts {
+		switch v := part.(type) {
+		case *syntax.Lit:
+		case *syntax.SglQuoted:
+			if v.Dollar {
 				return false
 			}
+		case *syntax.DblQuoted:
+			if v.Dollar || !wordPartsArePure(v.Parts) {
+				return false
+			}
+		case *syntax.ParamExp:
+			if !isSimpleParamExp(v) {
+				return false
+			}
+		default:
+			return false
 		}
-		return true
-	})
-	return has
+	}
+	return true
 }
 
 func evalShellWord(w *syntax.Word, vars map[string]string) (string, bool) {
@@ -649,16 +675,48 @@ func isAuthoritativeSkillPath(key, raw string) bool {
 	if !strings.ContainsAny(trimmed, " \t\n\r") {
 		return true
 	}
-	// Prose fields with whitespace may contain surrounding text before an
-	// independent SKILL.md path (e.g. "Read $ROOT notes, then skills/foo/SKILL.md").
-	// Standalone JSON strings (key == "") and path-bearing fields are validated
-	// as a single complete path so rejected values are never rescanned for suffixes.
+	// Standalone JSON strings (key == "") and path-bearing fields are always
+	// validated as a single complete path so rejected values are never rescanned
+	// for suffixes. Prose fields with whitespace are authoritative only when the
+	// whole value looks like a single path rather than surrounding sentences.
 	switch strings.ToLower(key) {
 	case "text", "content", "message", "prompt", "body", "description", "note", "notes", "comment", "summary", "query":
-		return false
+		if strings.ContainsAny(trimmed, ";,\n\r") || hasEmbeddedPathToken(trimmed) {
+			return false
+		}
+		first := trimmed
+		if idx := strings.IndexAny(trimmed, " \t"); idx >= 0 {
+			first = trimmed[:idx]
+		}
+		return strings.ContainsAny(first, `/\`) || isWindowsDriveRoot(first)
 	default:
 		return true
 	}
+}
+
+func hasEmbeddedPathToken(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] != ' ' && s[i] != '\t' && s[i] != '\n' && s[i] != '\r' {
+			continue
+		}
+		j := i + 1
+		for j < len(s) && (s[j] == ' ' || s[j] == '\t' || s[j] == '\n' || s[j] == '\r') {
+			j++
+		}
+		if j >= len(s) {
+			break
+		}
+		rest := s[j:]
+		if strings.HasPrefix(rest, "/") ||
+			strings.HasPrefix(rest, "~/") ||
+			strings.HasPrefix(rest, "./") ||
+			strings.HasPrefix(rest, "../") ||
+			isWindowsAbsPath(rest) {
+			return true
+		}
+		i = j - 1
+	}
+	return false
 }
 
 func isCursorSkillReadTool(toolName string) bool {

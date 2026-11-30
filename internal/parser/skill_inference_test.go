@@ -1164,6 +1164,21 @@ func TestInferSkillNameShellCommandsAndNixStore(t *testing.T) {
 			want: "",
 		},
 		{
+			name: "parameter slice arithmetic mutation clears tracked bindings",
+			cmd:  `s=abc; d=/skills/old; x=${s: d=1}; cat "$d/SKILL.md"`,
+			want: "",
+		},
+		{
+			name: "parameter index arithmetic mutation clears tracked bindings",
+			cmd:  `d=/skills/foo; x=${BASH_VERSINFO[d=0]}; cat "$d/SKILL.md"`,
+			want: "",
+		},
+		{
+			name: "readonly bash variable assignment does not guarantee AND success",
+			cmd:  `BASHOPTS=$HOME && d=/skills/foo; cat "$d/SKILL.md"`,
+			want: "",
+		},
+		{
 			name: "chained unconditional AND assignments persist",
 			cmd:  `base=/a/b && d=$base/foo && cat "$d/SKILL.md"`,
 			want: "foo",
@@ -1404,11 +1419,13 @@ func TestInferSkillNameValidationAcrossParsers(t *testing.T) {
 			assert.Equal(t, "foo", inferSkillNameFromJSONPaths(ctx, `{"text":"Read $ROOT notes, then /skills/foo/SKILL.md"}`))
 			assert.Equal(t, "foo", inferSkillNameFromJSONPaths(ctx, `{"text":"/tmp/notes mentions $ROOT; read /skills/foo/SKILL.md"}`))
 
-			// Standalone JSON strings and path arrays with spaces or unresolved expansions are not rescanned for suffixes.
+			// Standalone JSON strings, path arrays, and complete paths in prose fields are not rescanned for suffixes.
 			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, `"has space/SKILL.md"`))
 			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, `{"paths":["has space/SKILL.md"]}`))
 			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, `"$ROOT/has space /foo/SKILL.md"`))
 			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, `"/skills/$(printf /tmp)/review/SKILL.md"`))
+			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, `{"text":"/skills/has space/SKILL.md"}`))
+			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, `{"text":"$ROOT/has space/foo/SKILL.md"}`))
 
 			// Windows drive-root paths against a Unix session cwd stay unnamed, while named Windows dirs resolve.
 			assert.Empty(t, inferPiSkillName(ctx, "read", `{"path":"C:/SKILL.md"}`, "/worktrees/demo"))
