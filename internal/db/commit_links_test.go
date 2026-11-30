@@ -1455,6 +1455,46 @@ func TestCommitLinksResolvedPreservedAcrossRewrite(t *testing.T) {
 	for _, c := range afterRewrite.Commits {
 		assert.Equal(t, "github.com/org/repo", c.Origin)
 	}
+
+	// Shifting the commit call to a later message ordinal during transcript
+	// replacement preserves both resolved links via the unique tool_use_id and
+	// updates their stored message_ordinal.
+	shifted := make([]Message, 0, len(msgs)+2)
+	shifted = append(shifted,
+		Message{SessionID: "s1", Ordinal: 0, Role: "user", Content: "Preamble 1"},
+		Message{SessionID: "s1", Ordinal: 1, Role: "assistant", Content: "Preamble 2"},
+	)
+	for _, m := range msgs {
+		m.Ordinal += 2
+		shifted = append(shifted, m)
+	}
+	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "s1", shifted))
+	afterShift, err := d.SessionCommitLinks(t.Context(), "s1")
+	require.NoError(t, err)
+	require.Len(t, afterShift.Commits, 2)
+	assert.Equal(t, []string{testFullSHA1, testFullSHA2}, []string{afterShift.Commits[0].SHA, afterShift.Commits[1].SHA})
+	for _, c := range afterShift.Commits {
+		assert.Equal(t, 4, c.MessageOrdinal)
+		assert.Equal(t, "github.com/org/repo", c.Origin)
+	}
+}
+
+func TestCommitRepoContextTildeAndGitDir(t *testing.T) {
+	for _, tc := range []struct {
+		name, cwd, input, wantRepo, wantGitDir string
+	}{
+		{"unquoted cd tilde", "/work", `{"command":"cd ~/src/repo && git commit -m fix"}`, "~/src/repo", ""},
+		{"quoted cd tilde stays literal", "/work", `{"command":"cd '~/src/repo' && git commit -m fix"}`, "/work/~/src/repo", ""},
+		{"git-dir before -C resolves against final cwd", "/outside", `{"command":"git --git-dir=../../repo/.git -C sub --work-tree=/wt commit -m fix"}`, "/outside/sub", "/repo/.git"},
+		{"git-dir with unquoted tilde", "/outside", `{"command":"git --git-dir=~/repo/.git --work-tree=/wt commit -m fix"}`, "/outside", "~/repo/.git"},
+		{"argv git-dir tilde stays literal", "/outside", `{"command":["git","--git-dir=~/repo/.git","commit","-m","fix"]}`, "/outside", "/outside/~/repo/.git"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo, gitDir := commitRepoContext(tc.input, tc.cwd)
+			assert.Equal(t, tc.wantRepo, repo)
+			assert.Equal(t, tc.wantGitDir, gitDir)
+		})
+	}
 }
 
 func TestCopyCommitTrailersFromUpgradedColumnOrder(t *testing.T) {

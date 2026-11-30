@@ -8,7 +8,9 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strings"
 	"time"
 
 	"go.kenn.io/agentsview/internal/config"
@@ -27,6 +29,110 @@ type commitPrefixResolver func(
 	string,
 	[]gitlog.CommitPrefixCandidate,
 ) (map[gitlog.CommitPrefixCandidate]string, error)
+
+func (e *Engine) resolvePendingCommitLinks(ctx context.Context) int {
+	e.syncMu.Lock()
+	resolved := e.resolvePendingCommitLinksLocked(ctx)
+	e.syncMu.Unlock()
+	if resolved > 0 {
+		e.mu.Lock()
+		e.lastSync = time.Now()
+		e.lastSyncStats = SyncStats{LinksUpdated: resolved}
+		e.mu.Unlock()
+	}
+	return resolved
+}
+
+func (e *Engine) expandCommitLocalPath(machine, raw string) string {
+	if raw != "~" && !strings.HasPrefix(raw, "~/") && !strings.HasPrefix(raw, `~\`) {
+		return raw
+	}
+	if !e.isLocalMachineAttribution(machine) {
+		return raw
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return raw
+	}
+	if raw == "~" {
+		return home
+	}
+	return filepath.Join(home, filepath.FromSlash(raw[2:]))
+}
+
+func (e *Engine) discoverExplicitGitDir(machine, rawGitDir string) (gitDir, commonDir, origin string) {
+	if !safeLocalAbsolutePath(rawGitDir) ||
+		export.IsAutomountNamespacePath(runtime.GOOS, filepath.Clean(rawGitDir)) ||
+		!e.mayDiscoverLocalProject(machine, rawGitDir) {
+		return "", "", ""
+	}
+	resolved, err := filepath.EvalSymlinks(filepath.Clean(rawGitDir))
+	if err != nil || !e.mayDiscoverLocalProject(machine, resolved) {
+		return "", "", ""
+	}
+	info, err := os.Stat(resolved)
+	if err != nil {
+		return "", "", ""
+	}
+	if !info.IsDir() {
+		data, err := os.ReadFile(resolved)
+		if err != nil {
+			return "", "", ""
+		}
+		line := strings.TrimSpace(string(data))
+		line, ok := strings.CutPrefix(line, "gitdir:")
+		if !ok {
+			return "", "", ""
+		}
+		line = strings.TrimSpace(line)
+		if line == "" {
+			return "", "", ""
+		}
+		if !filepath.IsAbs(line) {
+			line = filepath.Join(filepath.Dir(resolved), line)
+		}
+		if !e.mayDiscoverLocalProject(machine, line) {
+			return "", "", ""
+		}
+		resolved, err = filepath.EvalSymlinks(filepath.Clean(line))
+		if err != nil || !e.mayDiscoverLocalProject(machine, resolved) {
+			return "", "", ""
+		}
+	}
+	headPath := filepath.Join(resolved, "HEAD")
+	if !e.mayProbeLocalPath(headPath) {
+		return "", "", ""
+	}
+	if headInfo, err := os.Stat(headPath); err != nil || headInfo.IsDir() {
+		return "", "", ""
+	}
+	commonDir = resolved
+	commondirPath := filepath.Join(resolved, "commondir")
+	if !e.mayProbeLocalPath(commondirPath) {
+		return "", "", ""
+	}
+	if data, err := os.ReadFile(commondirPath); err == nil {
+		common := strings.TrimSpace(string(data))
+		if common != "" {
+			if !filepath.IsAbs(common) {
+				common = filepath.Join(resolved, common)
+			}
+			common = filepath.Clean(common)
+			if !e.mayProbeLocalPath(common) {
+				return "", "", ""
+			}
+			commonDir = common
+		}
+	}
+	configPath := filepath.Join(commonDir, "config")
+	if !e.mayProbeLocalPath(configPath) {
+		return "", "", ""
+	}
+	if selection := export.ResolveRemoteSelection(readGitRemotes(configPath)); selection.Resolution == export.ProjectResolutionResolved {
+		origin, _ = export.NormalizeGitRemote(selection.Raw)
+	}
+	return resolved, commonDir, origin
+}
 
 // resolvePendingCommitLinksLocked drains commit_link_resolve_queue in bounded
 // work proportional to queued sessions. Each repository gets a fair slice of
@@ -52,6 +158,8 @@ func (e *Engine) resolvePendingCommitLinksLocked(ctx context.Context) int {
 	}
 
 	type repoBatch struct {
+		gitDir     string
+		commonDir  string
 		origin     string
 		candidates []db.CommitLinkCandidate
 	}
@@ -60,14 +168,36 @@ func (e *Engine) resolvePendingCommitLinksLocked(ctx context.Context) int {
 	var toRemove []db.CommitLinkRef
 
 	for _, c := range candidates {
-		if c.Repository == "" || !e.cwdFilter.allows(c.Repository) {
-			continue
+		var repoRoot, gitDir, commonDir, origin string
+		if c.GitDir != "" {
+			expandedGitDir := e.expandCommitLocalPath(c.Machine, c.GitDir)
+			if !e.cwdFilter.allows(expandedGitDir) {
+				continue
+			}
+			gitDir, commonDir, origin = e.discoverExplicitGitDir(c.Machine, expandedGitDir)
+			if gitDir == "" {
+				continue
+			}
+			repoRoot = gitDir
+		} else {
+			if c.Repository == "" {
+				continue
+			}
+			expandedRepo := e.expandCommitLocalPath(c.Machine, c.Repository)
+			if !e.cwdFilter.allows(expandedRepo) {
+				continue
+			}
+			identity := e.cachedProjectIdentity(c.Machine, e.survivingTrailerCwd(c.Machine, expandedRepo))
+			if identity.gitDir == "" {
+				continue
+			}
+			repoRoot = identity.rootPath
+			gitDir, commonDir, _ = gitDirectoryContext(repoRoot, e.mayProbeLocalPath)
+			if gitDir == "" {
+				continue
+			}
+			origin, _ = export.NormalizeGitRemote(identity.gitRemote)
 		}
-		identity := e.cachedProjectIdentity(c.Machine, e.survivingTrailerCwd(c.Machine, c.Repository))
-		if identity.gitDir == "" {
-			continue
-		}
-		origin, _ := export.NormalizeGitRemote(identity.gitRemote)
 		if len(c.SHA) == 64 && db.IsFullCommitSHA(c.SHA) {
 			if origin != "" {
 				toStore = append(toStore, db.CommitLink{
@@ -85,10 +215,10 @@ func (e *Engine) resolvePendingCommitLinksLocked(ctx context.Context) int {
 			}
 			continue
 		}
-		batch := byRepo[identity.rootPath]
+		batch := byRepo[repoRoot]
 		if batch == nil {
-			batch = &repoBatch{origin: origin}
-			byRepo[identity.rootPath] = batch
+			batch = &repoBatch{gitDir: gitDir, commonDir: commonDir, origin: origin}
+			byRepo[repoRoot] = batch
 		}
 		batch.candidates = append(batch.candidates, c)
 	}
@@ -128,13 +258,12 @@ func (e *Engine) resolvePendingCommitLinksLocked(ctx context.Context) int {
 			continue
 		}
 		e.commitLinkRepoCursor = repoRoot
-		gitDir, commonDir, _ := gitDirectoryContext(repoRoot, e.mayProbeLocalPath)
-		if !e.mayProbeLocalPath(filepath.Join(gitDir, "HEAD")) ||
-			!e.mayProbeLocalPath(filepath.Join(gitDir, "commondir")) ||
-			!e.mayProbeLocalPath(filepath.Join(commonDir, "config")) {
+		if !e.mayProbeLocalPath(filepath.Join(batch.gitDir, "HEAD")) ||
+			!e.mayProbeLocalPath(filepath.Join(batch.gitDir, "commondir")) ||
+			!e.mayProbeLocalPath(filepath.Join(batch.commonDir, "config")) {
 			continue
 		}
-		if _, err := os.Stat(filepath.Join(gitDir, "HEAD")); errors.Is(err, fs.ErrNotExist) {
+		if _, err := os.Stat(filepath.Join(batch.gitDir, "HEAD")); errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 

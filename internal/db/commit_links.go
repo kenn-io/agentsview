@@ -89,6 +89,7 @@ type CommitLinkCandidate struct {
 	Branch         string
 	Subject        string
 	Repository     string
+	GitDir         string
 	MessageOrdinal int
 	CallIndex      int
 	ToolUseID      string
@@ -106,17 +107,11 @@ type CommitSessionList struct {
 	Commits []CommitSessionMatch `json:"commits"`
 }
 
-// commitRepository records the directory of the first git commit invocation.
-func commitRepository(input, cwd string) string {
-	resolve := func(base, dir string) string {
-		if strings.HasPrefix(dir, "'") {
-			if words, err := shlex.Split(dir); err == nil && len(words) == 1 {
-				dir = words[0]
-			}
-		} else if len(dir) >= 2 && strings.HasPrefix(dir, `"`) && strings.HasSuffix(dir, `"`) {
-			dir = dir[1 : len(dir)-1]
-		}
-		if path.IsAbs(dir) || strings.HasPrefix(dir, "~") || commitWindowsDriveRE.MatchString(dir) || strings.HasPrefix(dir, `\\`) {
+// commitRepoContext resolves the working directory and any explicit --git-dir
+// path for the first git commit invocation in input.
+func commitRepoContext(input, cwd string) (repo, gitDir string) {
+	resolvePath := func(base, dir string, allowTilde bool) string {
+		if path.IsAbs(dir) || (allowTilde && strings.HasPrefix(dir, "~")) || commitWindowsDriveRE.MatchString(dir) || strings.HasPrefix(dir, `\\`) {
 			return dir
 		}
 		if path.IsAbs(base) && !strings.HasPrefix(base, "//") || !strings.ContainsAny(base+dir, `\`) && !commitWindowsDriveRE.MatchString(base) {
@@ -147,6 +142,19 @@ func commitRepository(input, cwd string) string {
 		}
 		return joined
 	}
+	resolve := func(base, dir string) string {
+		quoted := false
+		if strings.HasPrefix(dir, "'") {
+			quoted = true
+			if words, err := shlex.Split(dir); err == nil && len(words) == 1 {
+				dir = words[0]
+			}
+		} else if len(dir) >= 2 && strings.HasPrefix(dir, `"`) && strings.HasSuffix(dir, `"`) {
+			quoted = true
+			dir = dir[1 : len(dir)-1]
+		}
+		return resolvePath(base, dir, !quoted)
+	}
 	var fields struct {
 		Workdir string `json:"workdir"`
 		Cwd     string `json:"cwd"`
@@ -175,16 +183,53 @@ func commitRepository(input, cwd string) string {
 	}
 	command := commitCommandText(input)
 	if invocation := commitInvocationRE.FindStringIndex(command); invocation != nil {
-		if matches := commitCDRE.FindAllStringSubmatch(command[:invocation[0]], -1); len(matches) > 0 {
-			cwd = resolve(cwd, matches[len(matches)-1][1])
+		for _, match := range commitCDRE.FindAllStringSubmatch(command[:invocation[0]], -1) {
+			cwd = resolve(cwd, match[1])
 		}
 	}
+	var rawGitDir string
+	var gitDirQuoted bool
 	for _, option := range commitGlobalOptionRE.FindAllString(commitInvocationRE.FindString(command), -1) {
 		if strings.HasPrefix(option, "-C") {
 			cwd = resolve(cwd, shellWord(strings.TrimSpace(option[2:])))
+			continue
+		}
+		if val, quoted, ok := parseGitDirOption(option); ok {
+			rawGitDir, gitDirQuoted = val, quoted
 		}
 	}
-	return cwd
+	if rawGitDir != "" {
+		// Git applies -C options before opening relative --git-dir paths.
+		if gitDirQuoted {
+			gitDir = resolvePath(cwd, rawGitDir, false)
+		} else {
+			gitDir = resolve(cwd, shellWord(rawGitDir))
+		}
+	}
+	return cwd, gitDir
+}
+
+func parseGitDirOption(option string) (val string, quoted bool, ok bool) {
+	if strings.HasPrefix(option, "'--git-dir=") {
+		words, err := shlex.Split(option)
+		if err != nil || len(words) != 1 {
+			return "", false, false
+		}
+		val, found := strings.CutPrefix(words[0], "--git-dir=")
+		return val, true, found && val != ""
+	}
+	rest, found := strings.CutPrefix(option, "--git-dir")
+	if !found {
+		return "", false, false
+	}
+	if after, hasEq := strings.CutPrefix(rest, "="); hasEq {
+		return after, false, after != ""
+	}
+	if len(rest) > 0 && (rest[0] == ' ' || rest[0] == '\t') {
+		val = strings.TrimSpace(rest)
+		return val, false, val != ""
+	}
+	return "", false, false
 }
 
 // commitArgv returns an argv command's shell text. A git argv that does not
@@ -212,6 +257,8 @@ func commitArgv(input string) (string, bool) {
 	for i, arg := range args {
 		if strings.HasPrefix(arg, "~") {
 			arg = "./" + arg
+		} else if after, ok := strings.CutPrefix(arg, "--git-dir=~"); ok {
+			arg = "--git-dir=./~" + after
 		}
 		args[i] = shellquote.POSIX(arg)
 	}
@@ -420,8 +467,13 @@ func shellOutputs(calls []commitCall) []shellOutput {
 	return owned
 }
 
-func commitLinks(calls []commitCall, cwd string) []CommitLink {
-	var links []CommitLink
+type extractedCommitLink struct {
+	CommitLink
+	gitDir string
+}
+
+func commitLinks(calls []commitCall, cwd string) []extractedCommitLink {
+	var links []extractedCommitLink
 	seen := map[string]bool{}
 	type commitChunk struct {
 		call  commitCall
@@ -438,6 +490,7 @@ func commitLinks(calls []commitCall, cwd string) []CommitLink {
 	}
 	slices.SortStableFunc(chunks, func(a, b commitChunk) int { return cmp.Compare(a.order, b.order) })
 	for _, chunk := range chunks {
+		repo, gitDir := commitRepoContext(chunk.call.input, cwd)
 		for _, match := range commitSummaryRE.FindAllStringSubmatch(chunk.text, -1) {
 			if seen[match[2]] {
 				continue
@@ -445,8 +498,8 @@ func commitLinks(calls []commitCall, cwd string) []CommitLink {
 			seen[match[2]] = true
 			link := chunk.call.CommitLink
 			link.SHA, link.Branch, link.Subject = match[2], match[1], match[3]
-			link.Repository = commitRepository(chunk.call.input, cwd)
-			links = append(links, link)
+			link.Repository = repo
+			links = append(links, extractedCommitLink{CommitLink: link, gitDir: gitDir})
 		}
 	}
 	return links
@@ -792,40 +845,63 @@ type commitCallKey struct {
 	toolUseID string
 }
 
+type commitCallPos struct {
+	ordinal   int
+	callIndex int
+}
+
 type storedCommitLink struct {
-	sha    string
-	origin string
+	sha     string
+	origin  string
+	branch  string
+	subject string
 }
 
 type storedCommitLinks struct {
-	byCall      map[commitCallKey][]storedCommitLink
-	originBySHA map[string]string
-	sha256Repos map[string]bool
+	byCall           map[commitCallKey][]storedCommitLink
+	byToolUseID      map[string][]storedCommitLink
+	ambiguousToolIDs map[string]bool
+	originBySHA      map[string]string
+	sha256Repos      map[string]bool
 }
 
 func loadStoredFullCommitLinksTx(tx transactionQueries, sessionID string) (storedCommitLinks, error) {
-	rows, err := tx.Query(`SELECT sha, origin, repository, message_ordinal, call_index, tool_use_id
+	rows, err := tx.Query(`SELECT sha, origin, repository, branch, subject, message_ordinal, call_index, tool_use_id
  FROM commit_links WHERE session_id=? AND length(sha) IN (40,64)`, sessionID)
 	if err != nil {
 		return storedCommitLinks{}, err
 	}
 	defer rows.Close()
 	stored := storedCommitLinks{
-		byCall:      make(map[commitCallKey][]storedCommitLink),
-		originBySHA: make(map[string]string),
-		sha256Repos: make(map[string]bool),
+		byCall:           make(map[commitCallKey][]storedCommitLink),
+		byToolUseID:      make(map[string][]storedCommitLink),
+		ambiguousToolIDs: make(map[string]bool),
+		originBySHA:      make(map[string]string),
+		sha256Repos:      make(map[string]bool),
 	}
+	toolPos := make(map[string]commitCallPos)
 	for rows.Next() {
-		var sha, origin, repo, toolUseID string
+		var sha, origin, repo, branch, subject, toolUseID string
 		var ordinal, callIndex int
-		if err := rows.Scan(&sha, &origin, &repo, &ordinal, &callIndex, &toolUseID); err != nil {
+		if err := rows.Scan(&sha, &origin, &repo, &branch, &subject, &ordinal, &callIndex, &toolUseID); err != nil {
 			return storedCommitLinks{}, err
 		}
 		if !IsFullCommitSHA(sha) {
 			continue
 		}
+		entry := storedCommitLink{sha: sha, origin: origin, branch: branch, subject: subject}
 		key := commitCallKey{ordinal: ordinal, callIndex: callIndex, toolUseID: toolUseID}
-		stored.byCall[key] = append(stored.byCall[key], storedCommitLink{sha: sha, origin: origin})
+		stored.byCall[key] = append(stored.byCall[key], entry)
+		if toolUseID != "" && !stored.ambiguousToolIDs[toolUseID] {
+			pos := commitCallPos{ordinal: ordinal, callIndex: callIndex}
+			if prev, exists := toolPos[toolUseID]; exists && prev != pos {
+				stored.ambiguousToolIDs[toolUseID] = true
+				delete(stored.byToolUseID, toolUseID)
+			} else {
+				toolPos[toolUseID] = pos
+				stored.byToolUseID[toolUseID] = append(stored.byToolUseID[toolUseID], entry)
+			}
+		}
 		if origin != "" {
 			stored.originBySHA[sha] = origin
 		}
@@ -836,18 +912,66 @@ func loadStoredFullCommitLinksTx(tx transactionQueries, sessionID string) (store
 	return stored, rows.Err()
 }
 
-func matchStoredCommitLink(links []storedCommitLink, prefix string) (storedCommitLink, bool) {
-	var matched storedCommitLink
-	count := 0
-	for _, s := range links {
-		if strings.HasPrefix(s.sha, prefix) {
+func uniqueExtractedToolUseIDs(extracted []extractedCommitLink) map[string]bool {
+	posByID := make(map[string]commitCallPos)
+	ambiguous := make(map[string]bool)
+	for _, l := range extracted {
+		if l.ToolUseID == "" || ambiguous[l.ToolUseID] {
+			continue
+		}
+		pos := commitCallPos{ordinal: l.MessageOrdinal, callIndex: l.CallIndex}
+		if prev, exists := posByID[l.ToolUseID]; exists && prev != pos {
+			ambiguous[l.ToolUseID] = true
+			delete(posByID, l.ToolUseID)
+			continue
+		}
+		posByID[l.ToolUseID] = pos
+	}
+	unique := make(map[string]bool, len(posByID))
+	for id := range posByID {
+		unique[id] = true
+	}
+	return unique
+}
+
+func (s storedCommitLinks) match(l extractedCommitLink, uniqueToolIDs map[string]bool) (storedCommitLink, bool) {
+	key := commitCallKey{ordinal: l.MessageOrdinal, callIndex: l.CallIndex, toolUseID: l.ToolUseID}
+	if matched, ok := matchStoredCommitLink(s.byCall[key], l.SHA, l.Branch, l.Subject, false); ok {
+		return matched, true
+	}
+	if l.ToolUseID != "" && uniqueToolIDs[l.ToolUseID] && !s.ambiguousToolIDs[l.ToolUseID] {
+		return matchStoredCommitLink(s.byToolUseID[l.ToolUseID], l.SHA, l.Branch, l.Subject, true)
+	}
+	return storedCommitLink{}, false
+}
+
+func matchStoredCommitLink(links []storedCommitLink, prefix, branch, subject string, requireEvidence bool) (storedCommitLink, bool) {
+	selectUnique := func(matchEvidence bool) (storedCommitLink, int) {
+		var matched storedCommitLink
+		count := 0
+		for _, s := range links {
+			if !strings.HasPrefix(s.sha, prefix) {
+				continue
+			}
+			if matchEvidence && (s.branch != branch || !gitlog.CommitSubjectMatches(s.subject, subject)) {
+				continue
+			}
 			if count == 0 || s.sha != matched.sha {
 				matched = s
 				count++
 			}
 		}
+		return matched, count
 	}
-	return matched, count == 1
+	matched, count := selectUnique(requireEvidence)
+	if count == 1 {
+		return matched, true
+	}
+	if !requireEvidence && count > 1 {
+		matched, count = selectUnique(true)
+		return matched, count == 1
+	}
+	return storedCommitLink{}, false
 }
 
 func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error {
@@ -875,11 +999,13 @@ func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error 
 	}
 	extracted := commitLinks(calls, cwd)
 	var stored storedCommitLinks
+	var uniqueToolIDs map[string]bool
 	if len(extracted) > 0 {
 		stored, err = loadStoredFullCommitLinksTx(tx, sessionID)
 		if err != nil {
 			return err
 		}
+		uniqueToolIDs = uniqueExtractedToolUseIDs(extracted)
 	}
 	if _, err := tx.Exec(`DELETE FROM commit_links WHERE session_id=?`, sessionID); err != nil {
 		return err
@@ -887,20 +1013,20 @@ func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error 
 	needsResolve := false
 	for _, l := range extracted {
 		l.SHA = strings.ToLower(l.SHA)
-		key := commitCallKey{ordinal: l.MessageOrdinal, callIndex: l.CallIndex, toolUseID: l.ToolUseID}
-		if prev, ok := matchStoredCommitLink(stored.byCall[key], l.SHA); ok {
+		hasTarget := l.Repository != "" || l.gitDir != ""
+		if prev, ok := stored.match(l, uniqueToolIDs); ok {
 			l.SHA = prev.sha
 			l.Origin = prev.origin
-			if l.Origin == "" && l.Repository != "" {
+			if l.Origin == "" && hasTarget {
 				needsResolve = true
 			}
 		} else if IsFullCommitSHA(l.SHA) && (len(l.SHA) == 64 || !stored.sha256Repos[l.Repository]) {
 			l.Origin = stored.originBySHA[l.SHA]
-			if l.Origin == "" && l.Repository != "" {
+			if l.Origin == "" && hasTarget {
 				needsResolve = true
 			}
 		} else {
-			if l.Repository != "" {
+			if hasTarget {
 				needsResolve = true
 			}
 			continue
@@ -971,22 +1097,23 @@ func (d *DB) TranscriptCommitLinkCandidates(ctx context.Context, sessionIDs []st
 		if err != nil {
 			return nil, err
 		}
+		uniqueToolIDs := uniqueExtractedToolUseIDs(extracted)
 		for _, l := range extracted {
 			l.SHA = strings.ToLower(l.SHA)
-			key := commitCallKey{ordinal: l.MessageOrdinal, callIndex: l.CallIndex, toolUseID: l.ToolUseID}
-			if prev, ok := matchStoredCommitLink(stored.byCall[key], l.SHA); ok {
-				if prev.origin != "" || l.Repository == "" {
+			hasTarget := l.Repository != "" || l.gitDir != ""
+			if prev, ok := stored.match(l, uniqueToolIDs); ok {
+				if prev.origin != "" || !hasTarget {
 					continue
 				}
 				l.SHA = prev.sha
 			} else if IsFullCommitSHA(l.SHA) && (len(l.SHA) == 64 || !stored.sha256Repos[l.Repository]) {
-				if l.Repository == "" || stored.originBySHA[l.SHA] != "" {
+				if !hasTarget || stored.originBySHA[l.SHA] != "" {
 					continue
 				}
 			}
 			out = append(out, CommitLinkCandidate{
 				SessionID: id, Machine: machine, SHA: l.SHA, Branch: l.Branch,
-				Subject: l.Subject, Repository: l.Repository,
+				Subject: l.Subject, Repository: l.Repository, GitDir: l.gitDir,
 				MessageOrdinal: l.MessageOrdinal, CallIndex: l.CallIndex,
 				ToolUseID: l.ToolUseID, CommittedAt: l.CommittedAt,
 			})

@@ -466,3 +466,126 @@ func TestResolvePendingCommitLinksFairBudgetAndRotation(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, queued)
 }
+
+func TestPollProviderRootsGroupedRetriesFailedCommitLinkResolution(t *testing.T) {
+	testutil.IsolateGit(t)
+	database := openTestDB(t)
+	root, repo := t.TempDir(), t.TempDir()
+	runGit(t, repo, "init", "-q", "-b", "main")
+	runGit(t, repo, "remote", "add", "origin", "https://github.com/example/poll-retry.git")
+	runGit(t, repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "Poll commit")
+	fullSHA := runGit(t, repo, "rev-parse", "HEAD")
+
+	sessionPath := filepath.Join(root, "p", "poll-1.jsonl")
+	appendClaudeCommitTurn(t, sessionPath, "poll-1", repo, "Commit", "c1", "git commit -m 'Poll commit'", fmt.Sprintf("[main %s] Poll commit", fullSHA[:7]), "2026-10-30T10:00:00Z")
+
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		Machine:   "local",
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},
+	})
+	t.Cleanup(engine.Close)
+
+	failOnce := true
+	engine.resolveCommitPrefixesHook = func(ctx context.Context, r string, candidates []gitlog.CommitPrefixCandidate) (map[gitlog.CommitPrefixCandidate]string, error) {
+		if failOnce {
+			failOnce = false
+			return nil, context.DeadlineExceeded
+		}
+		return gitlog.ResolveCommitPrefixes(ctx, r, candidates)
+	}
+
+	groups := []ProviderRootsGroup{{Agent: parser.AgentClaude, Roots: []string{root}}}
+	require.NoError(t, engine.PollProviderRootsGrouped(t.Context(), groups, false))
+
+	before, err := database.SessionCommitLinks(t.Context(), "poll-1")
+	require.NoError(t, err)
+	assert.Empty(t, before.Commits)
+	queued, err := database.PendingCommitLinkSessions(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"poll-1"}, queued)
+
+	// Next poll sees no changed files, yet retries and resolves queued commit links.
+	require.NoError(t, engine.PollProviderRootsGrouped(t.Context(), groups, false))
+
+	after, err := database.SessionCommitLinks(t.Context(), "poll-1")
+	require.NoError(t, err)
+	require.Len(t, after.Commits, 1)
+	assert.Equal(t, fullSHA, after.Commits[0].SHA)
+	assert.Equal(t, "github.com/example/poll-retry", after.Commits[0].Origin)
+	queued, err = database.PendingCommitLinkSessions(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, queued)
+}
+
+func TestSyncResolvesHomeRelativeAndExplicitGitDirCommitLinks(t *testing.T) {
+	testutil.IsolateGit(t)
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+
+	fakeHome := filepath.Join(base, "home")
+	homeRepo := filepath.Join(fakeHome, "src", "home-repo")
+	require.NoError(t, os.MkdirAll(homeRepo, 0o700))
+	t.Setenv("HOME", fakeHome)
+	t.Setenv("USERPROFILE", fakeHome)
+
+	runGit(t, homeRepo, "init", "-q", "-b", "main")
+	runGit(t, homeRepo, "remote", "add", "origin", "https://github.com/example/home-repo.git")
+	runGit(t, homeRepo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "Home commit")
+	homeSHA := runGit(t, homeRepo, "rev-parse", "HEAD")
+
+	explicitRepo := filepath.Join(base, "explicit-repo")
+	outside := filepath.Join(base, "outside")
+	outsideSub := filepath.Join(outside, "sub")
+	workTree := filepath.Join(base, "wt")
+	for _, dir := range []string{explicitRepo, outsideSub, workTree} {
+		require.NoError(t, os.MkdirAll(dir, 0o700))
+	}
+	runGit(t, explicitRepo, "init", "-q", "-b", "main")
+	runGit(t, explicitRepo, "remote", "add", "origin", "https://github.com/example/explicit-gitdir.git")
+	runGit(t, explicitRepo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "Outside commit")
+	explicitSHA := runGit(t, explicitRepo, "rev-parse", "HEAD")
+
+	root := t.TempDir()
+	appendClaudeCommitTurn(t, filepath.Join(root, "p", "home-ok.jsonl"), "home-ok", outside, "Commit in home", "c1", "cd ~/src/home-repo && git commit -m 'Home commit'", fmt.Sprintf("[main %s] Home commit", homeSHA[:7]), "2026-10-30T10:00:00Z")
+	appendClaudeCommitTurn(t, filepath.Join(root, "p", "home-quoted.jsonl"), "home-quoted", outside, "Quoted tilde", "c1", "cd '~/src/home-repo' && git commit -m 'Home commit'", fmt.Sprintf("[main %s] Home commit", homeSHA[:7]), "2026-10-30T10:01:00Z")
+	appendClaudeCommitTurn(t, filepath.Join(root, "p", "gitdir-ok.jsonl"), "gitdir-ok", outside, "Outside commit", "c1", fmt.Sprintf("git --git-dir=../../explicit-repo/.git -C sub --work-tree=%s commit -m 'Outside commit'", workTree), fmt.Sprintf("[main %s] Outside commit", explicitSHA[:7]), "2026-10-30T10:02:00Z")
+
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		Machine:   "local",
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},
+	})
+	t.Cleanup(engine.Close)
+	require.Equal(t, 3, engine.SyncAll(t.Context(), nil).Synced)
+
+	homeList, err := database.SessionCommitLinks(t.Context(), "home-ok")
+	require.NoError(t, err)
+	require.Len(t, homeList.Commits, 1)
+	assert.Equal(t, homeSHA, homeList.Commits[0].SHA)
+	assert.Equal(t, "github.com/example/home-repo", homeList.Commits[0].Origin)
+
+	quotedList, err := database.SessionCommitLinks(t.Context(), "home-quoted")
+	require.NoError(t, err)
+	assert.Empty(t, quotedList.Commits, "quoted tilde must not expand to HOME")
+
+	gitdirList, err := database.SessionCommitLinks(t.Context(), "gitdir-ok")
+	require.NoError(t, err)
+	require.Len(t, gitdirList.Commits, 1)
+	assert.Equal(t, explicitSHA, gitdirList.Commits[0].SHA)
+	assert.Equal(t, "github.com/example/explicit-gitdir", gitdirList.Commits[0].Origin)
+
+	// Confirm cwd allowlist still blocks expanded ~ and explicit --git-dir targets.
+	filteredDB := openTestDB(t)
+	filteredEngine := NewEngine(t.Context(), filteredDB, EngineConfig{
+		Machine:            "local",
+		AgentDirs:          map[parser.AgentType][]string{parser.AgentClaude: {root}},
+		IncludeCwdPrefixes: []string{outside},
+	})
+	t.Cleanup(filteredEngine.Close)
+	filteredEngine.SyncAll(t.Context(), nil)
+	for _, id := range []string{"home-ok", "gitdir-ok"} {
+		blocked, err := filteredDB.SessionCommitLinks(t.Context(), id)
+		require.NoError(t, err)
+		assert.Empty(t, blocked.Commits, "include_cwd_prefixes must still block %s", id)
+	}
+}

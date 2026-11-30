@@ -228,6 +228,9 @@ func (e *Engine) PollProviderRootsGrouped(
 			}
 		}
 	}
+	if len(changed) == 0 && len(reconcile) == 0 && ctx.Err() == nil {
+		e.resolvePendingCommitLinks(ctx)
+	}
 	return errors.Join(errs...)
 }
 
