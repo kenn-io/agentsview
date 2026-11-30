@@ -576,7 +576,7 @@ func projectConversationMessagesTx(tx transactionQueries, sessionID string, msgs
 	for _, msg := range msgs {
 		msg.SessionID = sessionID
 		row, ok := conversationRowFromMessage(msg)
-		if !ok {
+		if !ok || usageOnly && isUsageReplyBoundary(msg) {
 			continue
 		}
 		incoming = append(incoming, row)

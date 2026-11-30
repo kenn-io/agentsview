@@ -31,7 +31,8 @@ func TestClaudePersistedToolResultUTF8(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(resultPath), 0o755))
 	prefix := strings.Repeat("a", maxPersistedToolResultSize-1)
 	require.NoError(t, os.WriteFile(resultPath, []byte(prefix+"\u65e5"), 0o644))
-	got, ok := readClaudePersistedToolResult(filepath.Join(dir, "session.jsonl"), resultPath)
+	got, ok, err := readClaudePersistedToolResultContext(t.Context(), filepath.Join(dir, "session.jsonl"), resultPath)
+	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, prefix+"\n\n[agentsview: persisted tool result truncated at 16 MiB]", got)
 }

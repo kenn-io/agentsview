@@ -20,6 +20,15 @@ import (
 func ExtractTextContent(
 	ctx context.Context, content gjson.Result,
 ) (string, string, string, bool, bool, []ParsedToolCall, []ParsedToolResult) {
+	return extractTextContent(ctx, content, parseToolResult)
+}
+
+// extractTextContent is ExtractTextContent with the caller's reader for
+// tool_result blocks.
+func extractTextContent(
+	ctx context.Context, content gjson.Result,
+	toolResult func(gjson.Result) (ParsedToolResult, bool),
+) (string, string, string, bool, bool, []ParsedToolCall, []ParsedToolResult) {
 	if content.Type == gjson.String {
 		s := strings.Clone(content.Str)
 		return s, "", s, false, false, nil, nil
@@ -68,7 +77,7 @@ func ExtractTextContent(
 			}
 			parts = append(parts, rendering)
 		case "tool_result":
-			if tr, ok := parseToolResult(block); ok {
+			if tr, ok := toolResult(block); ok {
 				toolResults = append(toolResults, tr)
 			}
 		}

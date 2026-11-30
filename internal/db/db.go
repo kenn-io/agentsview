@@ -726,7 +726,8 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (196: read Claude Code subagent titles from sibling agent-*.meta.json
 // description fields when the transcript has no title of its own. Re-parse
 // Claude sources in place; source and session identities are unchanged.)
-const dataVersion = 196
+// (197: capture repository touches for Claude and Codex sessions.)
+const dataVersion = 197
 
 const archiveOnlyVersionBase = 1 << 20
 
@@ -1849,8 +1850,9 @@ func (db *DB) prepareToolIndexLocked(ctx context.Context, progress OpenProgressF
 	if !deferBuild {
 		progress.report("Building tool search index")
 		log.Print("building SQLite tool search index; scanning tool text")
+		builder := newToolSubstringBuilder()
 		for {
-			done, err := buildToolSubstringBatch(ctx, w)
+			done, err := buildToolSubstringBatch(ctx, w, builder)
 			if err != nil {
 				return err
 			}
@@ -3257,6 +3259,10 @@ func schemaColumnMigrations() []schemaColumnMigration {
 		{
 			"tool_calls", "call_index",
 			"ALTER TABLE tool_calls ADD COLUMN call_index INTEGER",
+		},
+		{
+			"tool_calls", "repository_touches",
+			"ALTER TABLE tool_calls ADD COLUMN repository_touches TEXT",
 		},
 		{
 			"worktree_project_mappings", "layout",

@@ -61,7 +61,7 @@ func (e *Engine) resyncBuildLocked(
 	// fresh database.
 	e.clearTrustedSQLiteContainers()
 	e.clearTrustedOpenCodeStorageSessions()
-	e.clearVerifiedSources()
+	e.clearResyncDiscoveryCaches()
 
 	origDB := e.db
 	origPath := origDB.Path()

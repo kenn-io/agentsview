@@ -19,9 +19,11 @@ type reportingSourceLoadStats struct {
 	ActivityHistoryRows int
 	UsageSessions       int
 	PaddedUsageRows     int
+	ReplySessions       int
 }
 
 type reportingExportSource struct {
+	replies             reportingReplies
 	localMachineID      string
 	reportingMachineID  string
 	machineAliases      map[string]string
@@ -40,6 +42,7 @@ type reportingExportSource struct {
 	projectObservations []export.ProjectIdentityObservation
 	archiveScope        export.IdentityScope
 	references          map[string]export.ProjectReference
+	localProjectKeys    map[string]string
 
 	loadStats reportingSourceLoadStats
 }
@@ -52,6 +55,8 @@ type reportingSourceSession struct {
 }
 
 type reportingDaySource struct {
+	replies            reportingReplies
+	archiveScope       export.IdentityScope
 	localMachineID     string
 	reportingMachineID string
 	machineAliases     map[string]string
@@ -69,6 +74,7 @@ type reportingDaySource struct {
 	createdAt          map[string]time.Time
 	projects           map[string]export.ProjectMapEntry
 	references         map[string]export.ProjectReference
+	localProjectKeys   map[string]string
 
 	// codexCloudAccounts maps each Codex cloud session ID to the account
 	// key it was fetched for, in schemas that report those sessions by
@@ -92,6 +98,7 @@ func (db *DB) loadReportingExportSource(
 	tx *sql.Tx,
 	start, end time.Time,
 	schemaVersion int,
+	projectKeys []string,
 ) (reportingExportSource, error) {
 	source := reportingExportSource{
 		activityEvents:  []activity.ActivityEvent{},
@@ -132,6 +139,9 @@ func (db *DB) loadReportingExportSource(
 	events, err := db.activityReportActivityFrom(ctx, tx, activityIDs)
 	if err != nil {
 		return source, err
+	}
+	if schemaVersion != export.ReportingTouchSchemaVersion {
+		events = slices.DeleteFunc(events, func(event activity.ActivityEvent) bool { return event.UsageBoundary })
 	}
 	createdAtRaw, createdAt, err := reportingCreatedAtFrom(ctx, tx, activityIDs)
 	if err != nil {
@@ -193,7 +203,7 @@ func (db *DB) loadReportingExportSource(
 	}
 
 	allSessions := mergeReportingSessions(sessions, usageSessions)
-	if schemaVersion == export.ReportingCursorSchemaVersion {
+	if export.IsCursorReportingSchema(schemaVersion) {
 		source.codexCloudAccounts, source.codexCloudRepeats, err = reportingCodexCloudAccountsFrom(ctx, tx, allSessions)
 		if err != nil {
 			return source, err
@@ -211,7 +221,13 @@ func (db *DB) loadReportingExportSource(
 			ArchiveID:   archiveID,
 			ArchiveSalt: archiveSalt,
 		}
-		if len(labels) > 0 {
+		if schemaVersion == export.ReportingTouchSchemaVersion {
+			observations, err = db.listProjectIdentityObservationsFrom(ctx, tx, nil)
+			if err != nil {
+				return source, err
+			}
+			source.localProjectKeys = reportingLocalProjectKeys(observations, archiveScope)
+		} else if len(labels) > 0 {
 			observations, err = db.listProjectIdentityObservationsFrom(
 				ctx, tx, labels,
 			)
@@ -223,6 +239,16 @@ func (db *DB) loadReportingExportSource(
 	var references map[string]export.ProjectReference
 	if export.IsJointReportingSchema(schemaVersion) {
 		references, err = db.reportingSessionReferences(ctx, tx, allSessions)
+		if err != nil {
+			return source, err
+		}
+	}
+	if schemaVersion == export.ReportingTouchSchemaVersion {
+		candidates, err := reportingReplyCandidates(ctx, tx, allSessions, references, observations, archiveScope, source.localProjectKeys, projectKeys, usageCandidates)
+		if err != nil {
+			return source, err
+		}
+		source.replies, err = loadReportingReplies(ctx, tx, candidates)
 		if err != nil {
 			return source, err
 		}
@@ -243,6 +269,7 @@ func (db *DB) loadReportingExportSource(
 		ActivityHistoryRows: len(events),
 		UsageSessions:       len(usageSessions),
 		PaddedUsageRows:     len(usageCandidates) + len(standaloneUsage),
+		ReplySessions:       len(source.replies),
 	}
 	return source, nil
 }
@@ -320,6 +347,8 @@ func (src reportingExportSource) forDate(
 		}
 	}
 	return reportingDaySource{
+		replies:            src.replies.forSessions(allSessions),
+		archiveScope:       src.archiveScope,
 		localMachineID:     src.localMachineID,
 		reportingMachineID: src.reportingMachineID,
 		machineAliases:     src.machineAliases,
@@ -337,6 +366,7 @@ func (src reportingExportSource) forDate(
 		createdAt:          createdAt,
 		projects:           projects,
 		references:         references,
+		localProjectKeys:   src.localProjectKeys,
 
 		codexCloudAccounts: src.codexCloudAccounts,
 		codexCloudRepeats:  src.codexCloudRepeats,

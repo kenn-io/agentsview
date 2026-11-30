@@ -276,3 +276,39 @@ func TestFinalizeTranscriptsDoesNotCountDistinctCallsAsRetries(t *testing.T) {
 	require.NotNil(t, transcripts.HealthScore)
 	assert.Equal(t, *full.HealthScore, *transcripts.HealthScore)
 }
+
+// A result the parser read as text is stored as that text. Decoding it as
+// JSON would turn this output into "savedoutput".
+func TestPrepareCandidateStoresToolResultReadAsText(t *testing.T) {
+	const output = `[{"type":"text","text":"saved"},{"type":"text","text":"output"}]`
+	parsed := parser.ParseResult{
+		Session: parser.ParsedSession{ID: "session-1", Agent: parser.AgentClaude},
+		Messages: []parser.ParsedMessage{
+			{
+				Ordinal: 2, Role: parser.RoleAssistant, Content: "checking",
+				ToolCalls: []parser.ParsedToolCall{{
+					ToolUseID: "call-1", ToolName: "Bash", Category: "Bash",
+				}},
+			},
+			{
+				Ordinal: 3, Role: parser.RoleUser,
+				ToolResults: []parser.ParsedToolResult{{
+					ToolUseID: "call-1", Source: "tool_result",
+					ContentLength: len(output), ContentText: output,
+				}},
+			},
+		},
+	}
+
+	candidate, err := ingest.PrepareCandidate(
+		t.Context(), parsed, ingest.ContentOptions{},
+	)
+	require.NoError(t, err)
+	require.Len(t, candidate.Messages, 1)
+	require.Len(t, candidate.Messages[0].ToolCalls, 1)
+	call := candidate.Messages[0].ToolCalls[0]
+	assert.Equal(t, output, call.ResultContent)
+	assert.Equal(t, len(output), call.ResultContentLength)
+	require.Len(t, call.ResultEvents, 1)
+	assert.Equal(t, output, call.ResultEvents[0].Content)
+}

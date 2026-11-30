@@ -174,7 +174,7 @@ func parseResultPayloadBytes(pr parser.ParseResult) int64 {
 			}
 		}
 		for j := range m.ToolResults {
-			total += int64(len(m.ToolResults[j].ContentRaw))
+			total += int64(len(m.ToolResults[j].ContentRaw) + len(m.ToolResults[j].ContentText))
 		}
 	}
 	return total

@@ -5,17 +5,18 @@ package parser
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"encoding/xml"
 	"errors"
 	"fmt"
 	"log"
-	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -46,6 +47,11 @@ var (
 // since it sits beside "content" on the block, not inside it.
 const persistedOutputUnresolvedKey = "_persistedOutputUnresolved"
 
+// persistedOutputIndexKeyPrefix starts the key that marks a tool_result block,
+// within the line resolveClaudePersistedToolResultsContext rewrites, whose
+// saved output was read. claudeSavedOutputs completes the key.
+const persistedOutputIndexKeyPrefix = "_persistedOutputIndex_"
+
 const (
 	initialScanBufSize         = 64 * 1024        // 64KB
 	maxLineSize                = 64 * 1024 * 1024 // 64MB
@@ -62,6 +68,8 @@ type dagEntry struct {
 	lineIndex  int
 	line       string
 	timestamp  time.Time
+	// outputs holds the saved tool outputs that blocks of line name by index.
+	outputs *claudeSavedOutputs
 }
 
 // claudeAttachment carries one Claude Code attachment that the parser
@@ -143,6 +151,7 @@ func claudeParseFile(
 	attachmentParents := make(map[string]string)
 	var (
 		entries          = make([]dagEntry, 0)
+		savedOutputs     = newClaudeSavedOutputs()
 		attachments      []claudeAttachment
 		hasAnyUUID       bool
 		allHaveUUID      bool
@@ -393,7 +402,7 @@ func claudeParseFile(
 		}
 		line, err := resolveClaudePersistedToolResultsContext(
 			ctx, path, compactClaudeEntry(lineBytes),
-			opts.persistedOutputPathResolver,
+			opts.persistedOutputPathResolver, savedOutputs,
 		)
 		if err != nil {
 			return nil, nil, err
@@ -401,7 +410,7 @@ func claudeParseFile(
 
 		// Collect subagent links and cwd/gitBranch from user entries.
 		if entryType == "user" {
-			collectToolResultAgentID(line, subagentMap)
+			collectToolResultAgentID(line, savedOutputs, subagentMap)
 			if cwd == "" {
 				cwd = strings.Clone(gjson.GetBytes(lineBytes, "cwd").Str)
 			}
@@ -449,6 +458,7 @@ func claudeParseFile(
 			lineIndex:  lineIndex,
 			line:       line,
 			timestamp:  ts,
+			outputs:    savedOutputs,
 		})
 		lineIndex++
 	}
@@ -928,6 +938,9 @@ type ClaudeSubagentLink struct {
 	ToolUseID         string
 	SubagentSessionID string
 	ResultContentRaw  string
+	// ResultContentText takes the place of ResultContentRaw when the parser
+	// read the result as text; see ParsedToolResult.ContentText.
+	ResultContentText string
 	ResultContentLen  int
 	ResultStatus      string
 	ResultTimestamp   time.Time
@@ -990,10 +1003,11 @@ func claudeParseSessionFrom(
 	startOrdinal := scan.startOrdinal
 	stored := scan.stored
 	var (
-		entries     []dagEntry
-		attachments []claudeAttachment
-		subagentMap = make(map[string]string)
-		lineIndex   = startOrdinal
+		entries      []dagEntry
+		savedOutputs = newClaudeSavedOutputs()
+		attachments  []claudeAttachment
+		subagentMap  = make(map[string]string)
+		lineIndex    = startOrdinal
 		// Track latest timestamp from all lines, including
 		// non-message events (progress, queue-operation) so
 		// callers can update ended_at even when no new
@@ -1012,7 +1026,7 @@ func claudeParseSessionFrom(
 			// Its only error is cancellation, which the later
 			// context-aware passes report.
 			if resolved, err := resolveClaudePersistedToolResultsContext(
-				ctx, path, line, nil,
+				ctx, path, line, nil, savedOutputs,
 			); err == nil {
 				line = resolved
 			}
@@ -1121,6 +1135,7 @@ func claudeParseSessionFrom(
 				lineIndex:  lineIndex,
 				line:       line,
 				timestamp:  ts,
+				outputs:    savedOutputs,
 			})
 			lineIndex++
 		},
@@ -1384,7 +1399,7 @@ func collectClaudeUnmatchedToolResults(
 			if part.Get("type").Str != "tool_result" {
 				return true
 			}
-			result, ok := parseToolResult(part)
+			result, ok := e.outputs.toolResult(part)
 			if !ok {
 				return true
 			}
@@ -1395,12 +1410,13 @@ func collectClaudeUnmatchedToolResults(
 				return true
 			}
 			out = append(out, ClaudeSubagentLink{
-				ToolUseID:        result.ToolUseID,
-				ResultContentRaw: result.ContentRaw,
-				ResultContentLen: result.ContentLength,
-				ResultStatus:     result.Status,
-				ResultTimestamp:  parseTimestamp(gjson.Get(e.line, "timestamp").Str),
-				HasResult:        true,
+				ToolUseID:         result.ToolUseID,
+				ResultContentRaw:  result.ContentRaw,
+				ResultContentText: result.ContentText,
+				ResultContentLen:  result.ContentLength,
+				ResultStatus:      result.Status,
+				ResultTimestamp:   parseTimestamp(gjson.Get(e.line, "timestamp").Str),
+				HasResult:         true,
 			})
 			return true
 		})
@@ -1414,12 +1430,13 @@ func collectClaudeSubagentLinks(entries []dagEntry) []ClaudeSubagentLink {
 		if entry.entryType != "user" {
 			continue
 		}
-		link, ok := extractToolResultAgentIDLink(entry.line)
+		link, ok := extractToolResultAgentIDLink(entry.line, entry.outputs)
 		if !ok {
 			continue
 		}
 		if gjson.Get(entry.line, "isMeta").Bool() {
 			link.ResultContentRaw = ""
+			link.ResultContentText = ""
 			link.ResultContentLen = 0
 			link.ResultStatus = ""
 			link.ResultTimestamp = time.Time{}
@@ -1561,7 +1578,7 @@ func extractMessagesFrom(
 		}
 
 		content := gjson.Get(e.line, "message.content")
-		text, thinkingText, dialogueText, hasThinking, hasToolUse, tcs, trs := ExtractTextContent(ctx, content)
+		text, thinkingText, dialogueText, hasThinking, hasToolUse, tcs, trs := extractTextContent(ctx, content, e.outputs.toolResult)
 		originalContent := text
 
 		// Convert command/skill invocation XML into readable
@@ -2006,8 +2023,10 @@ func parseDAG(
 	return results, owners, nil
 }
 
-func collectToolResultAgentID(line string, subagentMap map[string]string) {
-	link, ok := extractToolResultAgentIDLink(line)
+func collectToolResultAgentID(
+	line string, outputs *claudeSavedOutputs, subagentMap map[string]string,
+) {
+	link, ok := extractToolResultAgentIDLink(line, outputs)
 	if !ok {
 		return
 	}
@@ -2016,7 +2035,9 @@ func collectToolResultAgentID(line string, subagentMap map[string]string) {
 	}
 }
 
-func extractToolResultAgentIDLink(line string) (ClaudeSubagentLink, bool) {
+func extractToolResultAgentIDLink(
+	line string, outputs *claudeSavedOutputs,
+) (ClaudeSubagentLink, bool) {
 	agentID := gjson.Get(line, "toolUseResult.agentId").Str
 	if agentID == "" {
 		return ClaudeSubagentLink{}, false
@@ -2037,7 +2058,7 @@ func extractToolResultAgentIDLink(line string) (ClaudeSubagentLink, bool) {
 		if block.Get("type").Str != "tool_result" {
 			return true
 		}
-		result, ok := parseToolResult(block)
+		result, ok := outputs.toolResult(block)
 		if !ok {
 			return true
 		}
@@ -2055,6 +2076,7 @@ func extractToolResultAgentIDLink(line string) (ClaudeSubagentLink, bool) {
 		ToolUseID:         toolResult.ToolUseID,
 		SubagentSessionID: sessionID,
 		ResultContentRaw:  toolResult.ContentRaw,
+		ResultContentText: toolResult.ContentText,
 		ResultContentLen:  toolResult.ContentLength,
 		ResultStatus:      toolResult.Status,
 		ResultTimestamp:   parseTimestamp(gjson.Get(line, "timestamp").Str),
@@ -2590,16 +2612,9 @@ func splitCleanPath(path string) []string {
 	return parts
 }
 
-func resolveClaudePersistedToolResults(sessionPath, line string) string {
-	resolved, _ := resolveClaudePersistedToolResultsContext(
-		context.Background(), sessionPath, line, nil,
-	)
-	return resolved
-}
-
 func resolveClaudePersistedToolResultsContext(
 	ctx context.Context, sessionPath, line string,
-	pathResolver func(string) (string, bool),
+	pathResolver func(string) (string, bool), outputs *claudeSavedOutputs,
 ) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -2630,7 +2645,14 @@ func resolveClaudePersistedToolResultsContext(
 	}
 	toolResultCount := countClaudeToolResultBlocks(blocks)
 
-	replaced := make(map[int]resolvedToolResultBlock)
+	// A line that cannot be rewritten stays as it was, without the outputs
+	// read for it.
+	kept := len(outputs.texts)
+	unchanged := func() (string, error) {
+		outputs.truncate(kept)
+		return line, nil
+	}
+	changed := false
 	for i, rawBlock := range blocks {
 		var block map[string]jsontext.Value
 		if err := json.Unmarshal(rawBlock, &block); err != nil || block == nil {
@@ -2662,172 +2684,108 @@ func resolveClaudePersistedToolResultsContext(
 			ctx, sessionPath, path,
 		)
 		if err != nil {
+			outputs.truncate(kept)
 			return "", err
 		}
-		if !ok {
+		switch {
+		case !ok:
 			block[persistedOutputUnresolvedKey] = jsontext.Value("true")
+		case !utf8.ValidString(output):
+			// The output used to be written into the line as a JSON string,
+			// which fails for text that is not UTF-8.
+			return unchanged()
+		default:
+			block[outputs.key] = jsontext.Value(strconv.Itoa(outputs.add(output)))
 		}
-		replaced[i] = resolvedToolResultBlock{
-			fields: block, output: output, hasOutput: ok,
+		rewritten, err := json.Marshal(block, json.Deterministic(true))
+		if err != nil {
+			return unchanged()
 		}
+		blocks[i] = rewritten
+		changed = true
 	}
-	if len(replaced) == 0 {
+	if !changed {
 		return line, nil
 	}
 
-	write := func(w *resolvedLineWriter) error {
-		return w.object(top, "message", func() error {
-			return w.object(msg, "content", func() error {
-				return w.toolResultBlocks(blocks, replaced)
-			})
-		})
-	}
-	// The first pass only counts, so the second can write the line into one
-	// allocation of its final size.
-	var w resolvedLineWriter
-	if err := write(&w); err != nil {
-		return line, nil //nolint:nilerr // Optional persisted-output enrichment preserves the original transcript on failure.
-	}
-	w.out = new(strings.Builder)
-	w.out.Grow(w.size)
-	if err := write(&w); err != nil {
-		return line, nil //nolint:nilerr // Optional persisted-output enrichment preserves the original transcript on failure.
-	}
-	return w.out.String(), nil
-}
-
-// resolvedToolResultBlock is a tool_result block whose persisted output was
-// looked up. hasOutput is false when the file could not be read.
-type resolvedToolResultBlock struct {
-	fields    map[string]jsontext.Value
-	output    []byte
-	hasOutput bool
-}
-
-// resolvedLineWriter writes a transcript line with persisted tool results
-// spliced in, producing the bytes json.Marshal with json.Deterministic gives
-// for the same line: sorted object keys and minimal JSON for every value.
-//
-// json.Marshal builds each value in an encoder buffer that grows to the
-// value's size and is then copied out, so a multi-megabyte result nested four
-// levels deep was allocated many times over. This writer escapes the result
-// in small chunks straight into the output.
-//
-// With out unset it only adds up size.
-type resolvedLineWriter struct {
-	out     *strings.Builder
-	size    int
-	scratch []byte
-}
-
-// persistedOutputQuoteChunk bounds the scratch buffer used to escape a
-// persisted result.
-const persistedOutputQuoteChunk = 32 << 10
-
-func (w *resolvedLineWriter) write(p []byte) {
-	if w.out != nil {
-		w.out.Write(p)
-		return
-	}
-	w.size += len(p)
-}
-
-func (w *resolvedLineWriter) writeByte(c byte) {
-	if w.out != nil {
-		w.out.WriteByte(c)
-		return
-	}
-	w.size++
-}
-
-// object writes fields with sorted keys. The value of the replace key is
-// written by with.
-func (w *resolvedLineWriter) object(
-	fields map[string]jsontext.Value, replace string, with func() error,
-) error {
-	w.writeByte('{')
-	for i, key := range slices.Sorted(maps.Keys(fields)) {
-		if i > 0 {
-			w.writeByte(',')
-		}
-		quoted, err := jsontext.AppendQuote(w.scratch[:0], key)
-		if err != nil {
-			return err
-		}
-		w.scratch = quoted
-		w.write(quoted)
-		w.writeByte(':')
-		if with != nil && key == replace {
-			err = with()
-		} else {
-			err = w.value(fields[key])
-		}
-		if err != nil {
-			return err
-		}
-	}
-	w.writeByte('}')
-	return nil
-}
-
-func (w *resolvedLineWriter) value(raw jsontext.Value) error {
-	formatted, err := jsontext.AppendFormat(w.scratch[:0], raw)
+	contentData, err := json.Marshal(blocks)
 	if err != nil {
-		return err
+		return unchanged()
 	}
-	w.scratch = formatted
-	w.write(formatted)
-	return nil
+	msg["content"] = contentData
+	messageData, err := json.Marshal(msg, json.Deterministic(true))
+	if err != nil {
+		return unchanged()
+	}
+	top["message"] = messageData
+	encoded, err := json.Marshal(top, json.Deterministic(true))
+	if err != nil {
+		return unchanged()
+	}
+	return string(encoded), nil
 }
 
-func (w *resolvedLineWriter) toolResultBlocks(
-	blocks []jsontext.Value, replaced map[int]resolvedToolResultBlock,
-) error {
-	w.writeByte('[')
-	for i, raw := range blocks {
-		if i > 0 {
-			w.writeByte(',')
-		}
-		block, ok := replaced[i]
-		var err error
-		switch {
-		case !ok:
-			err = w.value(raw)
-		case !block.hasOutput:
-			err = w.object(block.fields, "", nil)
-		default:
-			err = w.object(block.fields, "content", func() error {
-				return w.quoted(block.output)
-			})
-		}
-		if err != nil {
-			return err
-		}
-	}
-	w.writeByte(']')
-	return nil
+// claudeSavedOutputs holds the tool outputs one parse read from side files.
+// A resolved tool_result block names its output by index under key, and the
+// output reaches the parsed result as the string it was read into. Writing a
+// multi-megabyte output into its line as a JSON string, and decoding it back
+// out for storage, allocated it twice more.
+type claudeSavedOutputs struct {
+	// key ends in a random token drawn for this parse, so no block in the
+	// transcript can carry it and claim an output.
+	key   string
+	texts []string
+	// index finds an output's place in texts without comparing it with every
+	// earlier output.
+	index map[string]int
 }
 
-// quoted writes src as a JSON string. It fails on invalid UTF-8, as
-// json.Marshal does.
-func (w *resolvedLineWriter) quoted(src []byte) error {
-	w.writeByte('"')
-	for len(src) > 0 {
-		n := min(len(src), persistedOutputQuoteChunk)
-		// A chunk must not end inside a UTF-8 sequence.
-		for n < len(src) && !utf8.RuneStart(src[n]) {
-			n++
-		}
-		quoted, err := jsontext.AppendQuote(w.scratch[:0], src[:n])
-		if err != nil {
-			return err
-		}
-		w.scratch = quoted
-		w.write(quoted[1 : len(quoted)-1])
-		src = src[n:]
+func newClaudeSavedOutputs() *claudeSavedOutputs {
+	return &claudeSavedOutputs{key: persistedOutputIndexKeyPrefix + rand.Text()}
+}
+
+// add returns the index of text. Equal outputs share one index, so two blocks
+// that differ only in which file held the same output stay byte-identical, as
+// they were when the output was written into the block.
+func (o *claudeSavedOutputs) add(text string) int {
+	if i, ok := o.index[text]; ok {
+		return i
 	}
-	w.writeByte('"')
-	return nil
+	if o.index == nil {
+		o.index = make(map[string]int)
+	}
+	o.index[text] = len(o.texts)
+	o.texts = append(o.texts, text)
+	return len(o.texts) - 1
+}
+
+func (o *claudeSavedOutputs) truncate(n int) {
+	for _, text := range o.texts[n:] {
+		delete(o.index, text)
+	}
+	clear(o.texts[n:])
+	o.texts = o.texts[:n]
+}
+
+// toolResult is parseToolResult for a block of a line that
+// resolveClaudePersistedToolResultsContext may have rewritten.
+func (o *claudeSavedOutputs) toolResult(block gjson.Result) (ParsedToolResult, bool) {
+	result, ok := parseToolResult(block)
+	if !ok || o == nil {
+		return result, ok
+	}
+	index := block.Get(o.key)
+	if !index.Exists() {
+		return result, true
+	}
+	text := o.texts[index.Int()]
+	if text == "" {
+		result.ContentRaw = `""`
+	} else {
+		result.ContentRaw, result.ContentText = "", text
+	}
+	result.ContentLength = len(text)
+	return result, true
 }
 
 func countClaudeToolResultBlocks(blocks []jsontext.Value) int {
@@ -2855,48 +2813,39 @@ func persistedOutputPathFromContent(content string) string {
 	return strings.TrimSpace(match[1])
 }
 
-func readClaudePersistedToolResult(
-	sessionPath, resultPath string,
-) (string, bool) {
-	output, ok, _ := readClaudePersistedToolResultContext(
-		context.Background(), sessionPath, resultPath,
-	)
-	return string(output), ok
-}
-
 func readClaudePersistedToolResultContext(
 	ctx context.Context, sessionPath, resultPath string,
-) ([]byte, bool, error) {
+) (string, bool, error) {
 	if resultPath == "" {
-		return nil, false, nil
+		return "", false, nil
 	}
 	if !filepath.IsAbs(resultPath) {
-		return nil, false, nil
+		return "", false, nil
 	}
 	cleanResult := filepath.Clean(resultPath)
 	for _, dir := range claudeToolResultDirs(sessionPath) {
 		if err := ctx.Err(); err != nil {
-			return nil, false, err
+			return "", false, err
 		}
 		if !pathWithinDir(cleanResult, dir) {
 			continue
 		}
 		f, err := os.Open(cleanResult)
 		if err != nil {
-			return nil, false, nil //nolint:nilerr // Optional persisted-output enrichment preserves the original transcript on failure.
+			return "", false, nil //nolint:nilerr // Optional persisted-output enrichment preserves the original transcript on failure.
 		}
-		b, readErr := readPersistedToolResultFileContext(ctx, f)
+		text, readErr := readPersistedToolResultText(ctx, f)
 		closeErr := f.Close()
 		if errors.Is(readErr, context.Canceled) ||
 			errors.Is(readErr, context.DeadlineExceeded) {
-			return nil, false, readErr
+			return "", false, readErr
 		}
 		if readErr != nil || closeErr != nil {
-			return nil, false, nil //nolint:nilerr // Optional persisted-output enrichment preserves the original transcript on failure.
+			return "", false, nil //nolint:nilerr // Optional persisted-output enrichment preserves the original transcript on failure.
 		}
-		return persistedToolResultBytes(b), true, nil
+		return text, true, nil
 	}
-	return nil, false, nil
+	return "", false, nil
 }
 
 func claudeToolResultDirs(sessionPath string) []string {
@@ -3048,7 +2997,7 @@ func extractMessagesContext(
 		}
 
 		content := gjson.Get(e.line, "message.content")
-		text, thinkingText, dialogueText, hasThinking, hasToolUse, tcs, trs := ExtractTextContent(ctx, content)
+		text, thinkingText, dialogueText, hasThinking, hasToolUse, tcs, trs := extractTextContent(ctx, content, e.outputs.toolResult)
 		originalContent := text
 
 		// Convert command/skill invocation XML into readable

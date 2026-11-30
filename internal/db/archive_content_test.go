@@ -167,7 +167,7 @@ func TestUsageOnlyStoragePolicyOwnsDirectAndBatchWrites(t *testing.T) {
 		"private-rules",
 	))
 
-	assertUsageOnlyStoredSession(t, database, session.ID, []int{2, 3})
+	assertUsageOnlyStoredSession(t, database, session.ID, []int{0, 2, 3})
 	replacementTitle := "title added after the initial import · Aug 31 10:00"
 	require.NoError(t, database.RefreshSessionName(t.Context(), session.ID, &replacementTitle))
 	require.NoError(t, database.RenameSession(t.Context(), session.ID, &replacementTitle))
@@ -192,7 +192,7 @@ func TestUsageOnlyStoragePolicyOwnsDirectAndBatchWrites(t *testing.T) {
 	}})
 	require.NoError(t, err)
 	require.Equal(t, 1, result.WrittenSessions)
-	assertUsageOnlyStoredSession(t, database, batchSession.ID, []int{1})
+	assertUsageOnlyStoredSession(t, database, batchSession.ID, []int{0, 1})
 
 	incrementalSession := session
 	incrementalSession.ID = "incremental"
@@ -210,7 +210,7 @@ func TestUsageOnlyStoragePolicyOwnsDirectAndBatchWrites(t *testing.T) {
 		IncrementalSessionUpdate{MsgCount: 1, UserMsgCount: 1},
 	)
 	require.NoError(t, err)
-	assertUsageOnlyStoredSession(t, database, incrementalSession.ID, []int{})
+	assertUsageOnlyStoredSession(t, database, incrementalSession.ID, []int{0})
 	incrementalStored, err := database.GetSessionFull(
 		t.Context(), incrementalSession.ID,
 	)
@@ -858,7 +858,7 @@ func TestCopyOrphanedDataProjectsArchiveContent(t *testing.T) {
 				ToolCalls: []ToolCall{{
 					ToolName: "Bash", Category: "Bash", ToolUseID: "tool-use-1",
 					InputJSON: `{"command":"ls /private"}`, ResultContent: "README.md",
-					ResultContentLength: 9,
+					ResultContentLength: 9, RepositoryTouches: testTouch("app"),
 					ResultEvents: []ToolResultEvent{{
 						Source: "tool_result", Status: "ok",
 						Content: "README.md", ContentLength: 9,
@@ -1006,6 +1006,8 @@ func TestCopyOrphanedDataProjectsArchiveContent(t *testing.T) {
 		require.Len(t, messages[2].ToolCalls, 1)
 		assert.Equal(t, "child", messages[2].ToolCalls[0].SubagentSessionID)
 		assert.Empty(t, messages[2].ToolCalls[0].InputJSON)
+		assert.Equal(t, map[int]string{1: "app"}, savedTouchLabels(t, destination, "archived"),
+			"repository evidence stays bound after the copy clears tool input")
 
 		contentsOf := func(id string) []string {
 			rows, err := destination.GetAllMessages(t.Context(), id)
@@ -1061,20 +1063,31 @@ func TestCopyOrphanedDataProjectsArchiveContent(t *testing.T) {
 
 		messages, err := destination.GetAllMessages(t.Context(), "archived")
 		require.NoError(t, err)
-		require.Len(t, messages, 2)
-		assert.Equal(t, []int{1, 2}, []int{messages[0].Ordinal, messages[1].Ordinal})
-		assert.Empty(t, messages[0].Content)
-		assert.Empty(t, messages[1].Content)
+		require.Len(t, messages, 3)
+		assert.Equal(t, []int{0, 1, 2}, []int{messages[0].Ordinal, messages[1].Ordinal, messages[2].Ordinal})
+		for _, message := range messages {
+			assert.Empty(t, message.Content)
+		}
 		pins, err := destination.ListPinnedMessages(t.Context(), "archived", "")
 		require.NoError(t, err)
 		require.Len(t, pins, 1)
 		assert.Nil(t, pins[0].Note, "copied pins lose their notes on a usage archive")
 		assert.JSONEq(t, `{"input_tokens":10,"output_tokens":2}`,
-			string(messages[0].TokenUsage))
-		assert.False(t, messages[0].HasToolUse)
+			string(messages[1].TokenUsage))
 		assert.True(t, messages[1].HasToolUse)
 		require.Len(t, messages[1].ToolCalls, 1)
-		call := messages[1].ToolCalls[0]
+		assert.Equal(t, map[int]string{1: "app"}, savedTouchLabels(t, destination, "archived"))
+		usageCopy := testDB(t)
+		usageCopy.SetArchiveContent(config.ArchiveContentUsage)
+		_, err = usageCopy.CopyOrphanedDataFrom(t.Context(), destination.Path())
+		require.NoError(t, err)
+		assert.Equal(t, map[int]string{1: "app"}, savedTouchLabels(t, usageCopy, "archived"))
+		assert.NotEqual(t, "tool-use-1", messages[1].ToolCalls[0].ToolUseID)
+		assert.Empty(t, messages[1].ToolCalls[0].InputJSON)
+		assert.Empty(t, messages[1].ToolCalls[0].FilePath)
+		assert.True(t, messages[2].HasToolUse)
+		require.Len(t, messages[2].ToolCalls, 1)
+		call := messages[2].ToolCalls[0]
 		assert.Equal(t, "subagent", call.ToolName)
 		assert.Equal(t, "Task", call.Category)
 		assert.Equal(t, "tool-use-2", call.ToolUseID)
@@ -1485,5 +1498,19 @@ func assertUsageOnlyGroup(t *testing.T, database *DB, project string, keys ...st
 		require.Contains(t, byKey, key)
 		assert.Empty(t, byKey[key].GroupLabel)
 		assert.Equal(t, key, byKey[key].DisplayName)
+	}
+}
+
+func TestUsageOnlyReplyBoundariesOnlySupportedAgents(t *testing.T) {
+	for _, tc := range []struct {
+		agent string
+		want  bool
+	}{{"claude", true}, {"codex", true}, {"gemini", false}} {
+		t.Run(tc.agent, func(t *testing.T) {
+			session := Session{ID: "s", Agent: tc.agent}
+			messages := []Message{{SessionID: "s", Role: "user", Content: "private prompt"}}
+			_, projected := ProjectSessionForStoragePolicy(session, messages, config.ArchiveContentUsage)
+			require.Equal(t, tc.want, len(projected) > 0)
+		})
 	}
 }

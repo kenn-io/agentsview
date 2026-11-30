@@ -57,6 +57,8 @@ func partitionReportingProjects(sessions map[string]activity.SessionMeta, projec
 		key := labelKey + "/" + string(reference.Resolution)
 		if reference.Resolution == export.ProjectResolutionResolved {
 			key += "/" + reference.Identity.Key
+		} else if reference.Resolution == export.ProjectResolutionAmbiguous && reference.Identity != nil {
+			key += "/" + reference.Identity.Key
 		}
 		groups[key] = export.ProjectMapEntry{ProjectKey: key, DisplayLabel: export.SafeProjectDisplayLabel(session.Project)}
 		groupLabels[key] = session.Project

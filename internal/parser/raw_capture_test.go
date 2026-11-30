@@ -399,7 +399,7 @@ func TestClaudeProviderPlansAndParsesNestedToolResults(t *testing.T) {
 	messages := parsed.Results[0].Result.Messages
 	require.Len(t, messages, 3)
 	require.Len(t, messages[2].ToolResults, 1)
-	assert.Equal(t, fullOutput, DecodeContent(messages[2].ToolResults[0].ContentRaw))
+	assert.Equal(t, fullOutput, messages[2].ToolResults[0].DecodedContent())
 }
 
 func TestCodexProviderPlansTranscriptWithOptionalIndex(t *testing.T) {

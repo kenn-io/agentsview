@@ -204,7 +204,7 @@ func TestParseIcodemateCLIResolvesPersistedToolResult(t *testing.T) {
 	require.Len(t, results[0].Messages[2].ToolResults, 1)
 	assert.Equal(t,
 		fullOutput,
-		DecodeContent(results[0].Messages[2].ToolResults[0].ContentRaw),
+		results[0].Messages[2].ToolResults[0].DecodedContent(),
 	)
 }
 
@@ -566,7 +566,7 @@ func TestIcodemateCLISidecarChangeInvalidatesAndMapsOwningSource(t *testing.T) {
 	require.Len(t, messages, 3)
 	require.Len(t, messages[2].ToolResults, 1)
 	assert.Equal(t, "later persisted output\n",
-		DecodeContent(messages[2].ToolResults[0].ContentRaw))
+		messages[2].ToolResults[0].DecodedContent())
 }
 
 func TestIcodemateCLICompositeFingerprintStableAcrossRoots(t *testing.T) {
