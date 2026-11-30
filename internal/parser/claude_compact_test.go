@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestCompactClaudeEntry(t *testing.T) {
@@ -70,6 +71,16 @@ func TestCompactClaudeEntry(t *testing.T) {
 				`"persistedOutputPath":"/p"}}`,
 		},
 		{
+			name: "escaped key is read by gjson",
+			line: `{"uu\u0069d":"u5","message":{"id":"m5","extra":1}}`,
+			want: `{"uuid":"u5","message":{"id":"m5"}}`,
+		},
+		{
+			name: "missing comma is read by gjson",
+			line: `{"uuid":"u6" "parentUuid":"p6","message":{"id":"m6" "model":"x"}}`,
+			want: `{"uuid":"u6","parentUuid":"p6","message":{"id":"m6","model":"x"}}`,
+		},
+		{
 			name: "requestId and compact summary flags",
 			line: `{"requestId":"req_1","isCompactSummary":true,` +
 				`"isSidechain":true}`,
@@ -81,6 +92,70 @@ func TestCompactClaudeEntry(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.Equal(t, tt.want, compactClaudeEntry([]byte(tt.line)))
 		})
+	}
+}
+
+// compactClaudeEntry reads a line with its own scanner and falls back to
+// gjson for lines the scanner rejects. Where the scanner accepts a line, both
+// must keep the same fields.
+func assertCompactScansAgree(t *testing.T, line string) {
+	t.Helper()
+	strict := newClaudeCompactEntry()
+	if !strict.scan([]byte(line)) {
+		return
+	}
+	lenient := newClaudeCompactEntry()
+	lenient.scanLenient([]byte(line))
+	require.Equal(t, lenient.String(), strict.String(), "line %q", line)
+}
+
+var compactClaudeEntrySeeds = []string{
+	`{"turnOrigin":"sdk","origin":{"kind":"human","body":"discard"}}`,
+	`{"uuid":"first","uuid":"second","message":{"id":"m-first"},"message":{"id":"m-second"}}`,
+	`{"uuid":"u3","message":"oops"}`,
+	`{"uuid":"u4","snapshot":{"timestamp":"t1","extra":1},"toolUseResult":{"agentId":"a1","stdout":"noise"}}`,
+	`{"message":{"content":[{"type":"tool_result","content":"a\"}\\"}],"usage":{"input_tokens":1}},"uuid":null}`,
+	`{"uuid":"u1"}"parentUuid":"p1"`,
+	`{"message":{"id":"m1"}"model":"x"}`,
+	`{"message":{"id":.},"uuid":"u"}`,
+	`{"uuid":,"parentUuid":"p"}`,
+}
+
+func TestCompactClaudeEntryScansAgree(t *testing.T) {
+	for _, line := range compactClaudeEntrySeeds {
+		assertCompactScansAgree(t, line)
+	}
+	for _, line := range jsonObjectSeeds {
+		assertCompactScansAgree(t, line)
+	}
+}
+
+func FuzzCompactClaudeEntryScan(f *testing.F) {
+	for _, line := range compactClaudeEntrySeeds {
+		f.Add(line)
+	}
+	f.Fuzz(func(t *testing.T, line string) {
+		assertCompactScansAgree(t, line)
+	})
+}
+
+// A builder sized too small grows by copying everything written so far, which
+// for a multi-megabyte line is a second copy of it.
+func TestCompactClaudeEntryAllocatesOnlyTheResult(t *testing.T) {
+	if raceEnabled {
+		t.Skip("allocation counts are unreliable under the race detector")
+	}
+	for _, line := range []string{
+		`{"message":{"content":"only a nested field"}}`,
+		`{"uuid":"u1","parentUuid":"p1","timestamp":"t","requestId":"r",` +
+			`"snapshot":{"timestamp":"t"},"message":{"content":[],"id":"m","model":"x"},` +
+			`"toolUseResult":{"agentId":"a","searchCount":1},"origin":{"kind":"human"}}`,
+	} {
+		entry := []byte(line)
+		allocs := testing.AllocsPerRun(100, func() {
+			_ = compactClaudeEntry(entry)
+		})
+		assert.InDelta(t, 1, allocs, 0, "line %q", line)
 	}
 }
 

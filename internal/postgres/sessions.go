@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/kept"
 	"go.kenn.io/agentsview/internal/readbase"
+	"golang.org/x/sync/semaphore"
 )
 
 // Store wraps a PostgreSQL connection for read-only session
@@ -43,12 +44,14 @@ type Store struct {
 // storeRuntime is shared by the owning store and its borrowed read views.
 // Views never copy locks or start detached work with their transaction.
 type storeRuntime struct {
-	searchKept         kept.Memo[pgSearchEntry]
-	activityKept       kept.Memo[pgActivityKept]
-	activityInputs     kept.Memo[pgActivityInputs]
-	frustrationMarkers db.FrustrationMarkerMemo
-	frustrationFill    frustrationFillState
-	frustrationSaves   frustrationSaveQueue
+	searchKept           kept.Memo[pgSearchEntry]
+	activityKept         kept.Memo[pgActivityKept]
+	activityInputs       kept.Memo[pgActivityInputs]
+	frustrationMarkers   db.FrustrationMarkerMemo
+	frustrationFill      frustrationFillState
+	frustrationSaves     frustrationSaveQueue
+	frustrationScansOnce sync.Once
+	frustrationScans     *semaphore.Weighted
 
 	cursorMu     sync.RWMutex
 	cursorSecret []byte

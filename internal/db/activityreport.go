@@ -92,7 +92,7 @@ func (b activityReportBackend) ActivityReportLaunchers(ctx context.Context, sess
 			return nil, err
 		}
 		queryArgs := append(slices.Clone(args), string(encoded))
-		rows, err := b.getReader().QueryContext(ctx, `SELECT s.id, s.is_automated, s.relationship_type = 'subagent', `+activityLaunchedSQL()+`, CASE WHEN s.relationship_type = 'subagent' THEN COALESCE(s.parent_session_id, '') ELSE '' END, CASE WHEN (`+where+`) THEN 1 ELSE 0 END FROM sessions s WHERE s.id IN (SELECT value FROM json_each(?)) AND s.deleted_at IS NULL`, queryArgs...)
+		rows, err := b.getReader().QueryContext(ctx, `SELECT s.id, COALESCE(NULLIF(s.display_name, ''), NULLIF(s.session_name, ''), ''), s.deleted_at IS NOT NULL, s.is_automated, s.relationship_type = 'subagent', `+activityLaunchedSQL()+`, CASE WHEN s.relationship_type = 'subagent' THEN COALESCE(s.parent_session_id, '') ELSE '' END, CASE WHEN s.deleted_at IS NULL AND (`+where+`) THEN 1 ELSE 0 END FROM sessions s WHERE s.id IN (SELECT value FROM json_each(?))`, queryArgs...)
 		if err != nil {
 			return nil, err
 		}
@@ -100,7 +100,7 @@ func (b activityReportBackend) ActivityReportLaunchers(ctx context.Context, sess
 		var result []activity.Launcher
 		for rows.Next() {
 			var row activity.Launcher
-			if err := rows.Scan(&row.ID, &row.IsAutomated, &row.IsSubagent, &row.IsLaunched, &row.ParentSessionID, &row.MatchesFilter); err != nil {
+			if err := rows.Scan(&row.ID, &row.ExplicitTitle, &row.IsDeleted, &row.IsAutomated, &row.IsSubagent, &row.IsLaunched, &row.ParentSessionID, &row.MatchesFilter); err != nil {
 				return nil, err
 			}
 			result = append(result, row)
@@ -634,8 +634,7 @@ func (db *DB) activityReportSessionsFromWhere(ctx context.Context, q sessionExpo
 	// session_name.
 	query := `SELECT
 		s.id,
-		COALESCE(NULLIF(s.display_name, ''), NULLIF(s.session_name, ''),
-			NULLIF(s.project, ''), s.id),
+		COALESCE(NULLIF(s.display_name, ''), NULLIF(s.session_name, ''), ''),
 		s.project,
 		s.agent,
 		s.machine,
@@ -659,13 +658,15 @@ func (db *DB) activityReportSessionsFromWhere(ctx context.Context, q sessionExpo
 	var ids []string
 	for rows.Next() {
 		var s activity.SessionMeta
+		var explicitTitle string
 		if err := rows.Scan(
-			&s.SessionID, &s.Title, &s.Project, &s.Agent,
+			&s.SessionID, &explicitTitle, &s.Project, &s.Agent,
 			&s.Machine, &s.StartedAt, &s.EndedAt, &s.IsAutomated, &s.IsSubagent, &s.IsLaunched, &s.ParentSessionID,
 		); err != nil {
 			return nil, nil, fmt.Errorf(
 				"scanning activity report session: %w", err)
 		}
+		s = s.WithExplicitTitle(explicitTitle)
 		sessions = append(sessions, s)
 		ids = append(ids, s.SessionID)
 	}
@@ -1252,7 +1253,8 @@ func (db *DB) loadActivityReportUsageCandidatesFrom(
 			AND m.session_id NOT IN ` + candidateSessions + `
 			AND ` + activityReportClaudePeerPredicate(candidateSessions)
 		rowsSQL += "\nUNION ALL\n" + fmt.Sprintf(
-			dailyUsageMessageRowsSQLTemplate, "messages", peerWhere,
+			dailyUsageMessageRowsSQLTemplate,
+			"m.usage_output_tokens", "NULL AS usage_web_search_requests", "messages", peerWhere,
 		)
 		args = append(args, string(encodedIDs), string(encodedIDs), lowerBound, upperBound)
 	}

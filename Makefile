@@ -363,11 +363,19 @@ test: pricing-snapshot ensure-embed-dir
 	go test $(GO_TEST_P_FLAG) -tags "fts5" ./... -skip '^TestActiveAppendGrowth$$' -v
 	go test -tags "fts5" ./cmd/perfsim -run '^TestActiveAppendGrowth$$' -v
 
+.PHONY: test-message-usage-counters
+test-message-usage-counters: pricing-snapshot ensure-embed-dir
+	go test $(GO_TEST_P_FLAG) -tags "fts5" ./internal/db -run 'UsageCounter|^TestOpenLegacySchemasPreservesArchiveAndRequestsResync$$' -count=1
+
 # Keep this focused target separate: `make test` also runs perfsim's
 # unrelated TestActiveAppendGrowth case.
 .PHONY: test-scoped-upgrade-startup
 test-scoped-upgrade-startup: pricing-snapshot ensure-embed-dir
 	go test $(GO_TEST_P_FLAG) -tags "fts5" ./internal/db ./internal/server ./cmd/agentsview -run '^(TestArchiveResyncState|TestScopedUpgradePending|TestScopedUpgradeWaitsForAuthoritativeFullPass|TestScopedUpgradePendingAllowsReadCatchup|TestScopedUpgradeDiagnosticRejectsWriterHandoff|TestScopedUpgradeSessionSyncRejectsWriterHandoff|TestScopedUpgradeFreshnessStatusAndHeader|TestScopedUpgradeQueryErrorKeepsFreshnessWarning|TestLocalDailyUsageWarnsForScopedUpgrade|TestLocalSessionUsageRefreshesSubagentTranscripts|TestLocalSessionUsageStaleArchiveReturnsStoredUsage|TestServeLegacyImageTextAfterRestart|TestServeRestartServesSessionsBeforeStartupSync|TestServeSkipInitialSyncStillReparsesStaleArchive|TestSessionUsageResolvesMissingIDsBySyncStatus|TestSessionUsageWaitPendingFallback)$$' -count=1
+
+.PHONY: test-tool-substring-upgrade
+test-tool-substring-upgrade: pricing-snapshot ensure-embed-dir
+	go test $(GO_TEST_P_FLAG) -tags "fts5" ./internal/db -run '^(TestToolSubstringScopedUpgrade|TestToolSubstringPendingUpgradeRestart|TestToolSubstringUpgradePreparationRetry|TestToolSubstringUpgradeRepairRetriesAfterInterruptedSync|TestToolSubstringUpgradeUnaffectedSessions|TestCompleteScopedUpgradeWithoutPending)$$' -count=1
 
 .PHONY: test-scoped-upgrade-frontend
 test-scoped-upgrade-frontend:

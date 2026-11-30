@@ -92,7 +92,8 @@ func (inc *incrementalUpdate) hasCompactBoundary() bool {
 // rescan the affected call instead of stamping it current.
 func (inc *incrementalUpdate) hasResultSubagentLink() bool {
 	for _, link := range inc.links {
-		if link.HasResult && strings.TrimSpace(link.ResultContentRaw) != "" {
+		if link.HasResult && (link.ResultContentText != "" ||
+			strings.TrimSpace(link.ResultContentRaw) != "") {
 			return true
 		}
 	}
@@ -171,6 +172,9 @@ func (e *Engine) tryProviderIncrementalAppend(
 			e.pathNeedsProjectReparse(ctx, providerAgent, path) ||
 			(providerAgent == parser.AgentCodex &&
 				e.codexIndexSessionNameChanged(ctx, path))) {
+		return processResult{forceReplace: true}, false
+	}
+	if providerAgent == parser.AgentClaude && e.claudeSubagentMetaTitleChanged(ctx, path) {
 		return processResult{forceReplace: true}, false
 	}
 	info, err := os.Stat(path)

@@ -283,11 +283,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 			// aborted result forward so the bounded gap reconciliation and
 			// RecordStartupReconciled still open watcher dispatch with the
 			// incomplete stats.
-			log.Printf(
-				"ERROR: startup sync worker ran but did not complete: %v "+
-					"(surfacing incomplete pass; not re-syncing in process)",
-				syncErr,
-			)
+			log.Print(formatStartupWorkerIncompleteMessage(syncErr, startupRebuild))
 		}
 	}
 
@@ -496,9 +492,12 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 							return
 						}
 						workerStartupResult, _ = startupWorkerOutcome(result, err)
-						if err != nil && emitter != nil {
-							// A failed worker may have committed before losing its result.
-							emitter.Emit("sync")
+						if err != nil {
+							log.Print(formatStartupWorkerIncompleteMessage(err, database.NeedsResync()))
+							if emitter != nil {
+								// A failed worker may have committed before losing its result.
+								emitter.Emit("sync")
+							}
 						}
 					}
 					completeWorkerStartupReconciliation(
@@ -620,6 +619,9 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	codexCloudTrigger := &codexCloudTrigger{}
 	codexCloudMonitor := newCodexCloudMonitor(codexCloudSync, codexCloudTrigger, idleTracker)
 	jobs := []poller.Job{pricingRefreshJob(database, engine), codexCloudSyncJob(codexCloudSync, idleTracker), codexCloudLiveJob(codexCloudMonitor, idleTracker)}
+	if job := branchPushLinksJob(cfg, database, idleTracker); job != nil {
+		jobs = append(jobs, *job)
+	}
 	if imageTextManager != nil {
 		jobs = append(jobs, imageTextJob(imageTextManager, idleTracker))
 	}
@@ -1147,6 +1149,27 @@ func runStartupSyncViaWorker(
 		fmt.Println()
 	}
 	return result, err
+}
+
+// formatStartupWorkerIncompleteMessage explains both that the daemon will not
+// re-run the archive-scale pass in process and what happens to partial work on
+// the next restart or sync.
+func formatStartupWorkerIncompleteMessage(syncErr error, fullRebuild bool) string {
+	if fullRebuild {
+		return fmt.Sprintf(
+			"ERROR: startup sync worker ran but did not complete: %v "+
+				"(not re-syncing in process; full archive rebuilds write to a "+
+				"temporary database and restart from scratch on the next retry or restart)",
+			syncErr,
+		)
+	}
+	return fmt.Sprintf(
+		"ERROR: startup sync worker ran but did not complete: %v "+
+			"(not re-syncing in process; already committed batches stay saved and "+
+			"are skipped on the next sync or restart, while remaining stale or "+
+			"changed sources are processed then)",
+		syncErr,
+	)
 }
 
 // startupWorkerOutcome decides how runServe proceeds after the startup worker.

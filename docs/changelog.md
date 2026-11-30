@@ -11,6 +11,15 @@ The latest release is
 
 **Improvements**
 
+- An archive restored on another computer can report that computer's own
+  sessions as its local machine. Set `reporting_machine_id` to the machine
+  identity of the new host's session sources; `export --by-machine` then names
+  it as `local_machine_id` and keeps the restored history under the original
+  installation. See [reporting export](reporting-export.md).
+
+- MCP clients can list and read the bundled conversation history guide in both
+  server profiles, with guidance for searching and reading evidence.
+
 - `agentsview archive copy` creates a self-contained copy of a stopped archive
   for a throwaway preview instance, retaining history and usage caches while
   clearing host paths and connections. Recovery vaults are omitted.

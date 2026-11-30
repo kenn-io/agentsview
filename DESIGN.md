@@ -97,31 +97,29 @@ App-level glue that remains local:
   their date formatting follows the app language setting instead of the
   browser locale; the shared wrappers above do this.
 - A page or panel with nothing to show uses kit-ui `EmptyState`: nothing saved
-  yet, no rows for these filters, or a feature this server does not offer. Pass
-  `title` and an optional `description` as props, the icon as an `icon`
+  yet, no rows for these filters, or a feature this server does not offer.
+  Pass `title` and an optional `description` as props, the icon as an `icon`
   snippet, and controls such as Retry as children. Use `align="top"` for a
   whole page or a panel under its header, so the state sits the same fixed
   step below the header on every page. Keep `StateNotice` for framed notes
   that sit above content that still renders (read-only mode, date-filter
   scope).
-- Every page and panel that loads data uses one state order, built from
-  shared pieces in `frontend/src/lib/components/shared/`:
-  1. Failed with nothing loaded: `LoadError`, a kit-ui error `Notice` with
-     the failure detail and Retry. It replaces
-     the content.
-  1. Loading with nothing loaded: `LoadingState`, a kit-ui `EmptyState`
-     with a `Spinner`. Pages with a skeleton in the loaded layout (Activity,
-     Quality) keep the skeleton.
-  1. Loaded with no rows: kit-ui `EmptyState`.
-  1. Loaded: the content. When a refresh or next page fails, keep the
-     content and put `LoadError` above it, or where the next page would go,
-     until a load succeeds. Never fall through to the empty state on a
-     failure.
-- Stores keep the failure as a string (`error`, `loadError`, `errors.*`)
-  and use `utils/failure.ts` for the message. Dashboard panels get the same
-  order through `analytics/PanelStatus.svelte`. A failed action (restore,
-  delete) goes to the error flash banner (`showFlash` with `tone:
-  "danger"`), not `LoadError`.
+- Every page and panel that loads data uses one state order, built from shared
+  pieces in `frontend/src/lib/components/shared/`:
+    1. Failed with nothing loaded: `LoadError`, a kit-ui error `Notice` with the
+       failure detail and Retry. It replaces the content.
+    1. Loading with nothing loaded: `LoadingState`, a kit-ui `EmptyState` with a
+       `Spinner`. Pages with a skeleton in the loaded layout (Activity, Quality)
+       keep the skeleton.
+    1. Loaded with no rows: kit-ui `EmptyState`.
+    1. Loaded: the content. When a refresh or next page fails, keep the content
+       and put `LoadError` above it, or where the next page would go, until a
+       load succeeds. Never fall through to the empty state on a failure.
+- Stores keep the failure as a string (`error`, `loadError`, `errors.*`) and use
+  `utils/failure.ts` for the message. Dashboard panels get the same order
+  through `analytics/PanelStatus.svelte`. A failed action (restore, delete)
+  goes to the error flash banner (`showFlash` with `tone: "danger"`), not
+  `LoadError`.
 - `frontend/src/lib/components/content/SessionFindBar.svelte` wires kit-ui
   `FindBar` to the in-session search store.
 - kit-ui `SettingsLayout` owns grouped settings navigation and scroll behavior;
@@ -145,8 +143,8 @@ App-level glue that remains local:
   `recentedits/columnWidths.ts` under stable column keys (`project`, `edits`,
   `time`). kit-ui names a column by its translated label, so the page maps the
   position kit-ui reports to that key. Columns nobody resized follow the
-  window, and Recent edits' File column takes the spare width (`fill`).
-  Pass a translated `resizeLabel` on every resizable header.
+  window, and Recent edits' File column takes the spare width (`fill`). Pass a
+  translated `resizeLabel` on every resizable header.
 
 Relative date ranges follow kit-ui semantics: "Last N days" spans N calendar
 days inclusive of today. `presetRange()` (dateRangeSelector.ts) and
@@ -155,8 +153,8 @@ kit-ui's `RangePicker`, which seeds its Custom tab from the same math.
 
 ### Known kit-ui gaps (tracked upstream)
 
-No app override waits on a kit-ui pull request at the current pin. One
-override and one accepted behavior remain:
+No app override waits on a kit-ui pull request at the current pin. One override,
+one axe exception, and one accepted behavior remain:
 
 - In light theme, an unclean `StatusDot` mixes the app's `--accent-orange`
   toward primary ink (`frontend/src/app.css`). kit-ui paints the dot in plain
@@ -164,6 +162,10 @@ override and one accepted behavior remain:
   about 2.6:1 on white, below the 3:1 a status mark needs. Drop the rule only
   if kit-ui darkens the light dot itself; `e2e/text-contrast.spec.ts` checks
   it.
+- `StatusDot` draws its dot as a `<span>` with `aria-label` but no role, which
+  axe reports as `aria-prohibited-attr`, so screen readers may skip the
+  status. `e2e/axe-routes.spec.ts` ignores that one rule on `.kit-status-dot`
+  only. Remove the exception once kit-ui gives the dot `role="img"`.
 - With no current tab and the tabs collapsed, `TopBar`'s menu trigger reads
   "Primary navigation: —", and the open menu shows a disabled, checked "—"
   row. That is kit-ui's behavior, accepted as is; a kit-ui follow-up could
@@ -176,17 +178,17 @@ Resolved upstream (adopted at the current pin):
   `weekOfLabel` substitutes a `{date}` placeholder, its presets sit under the
   mode control as a lower tier, and both components take a `locale` prop. The
   shared wrappers inject all of these.
-- `TopBar` takes `compact`, and an `active` value that names no tab means no
-  tab is current (Settings, and Friction while its tab is hidden).
+- `TopBar` takes `compact`, and an `active` value that names no tab means no tab
+  is current (Settings, and Friction while its tab is hidden).
 - `EmptyState` takes `align="top"`.
 - `VirtualTable` keeps measured row heights by row key, refits columns nobody
   resized when the table width changes, and reports person-set widths through
   `oncolumnresize`. `TableHeaderCell` takes `resizeLabel` and `fill`.
 - `Modal` takes `closeLabel`, and `CodeBlock` takes `copiedLabel`.
-- `formatCount` takes a locale; the app's `formatCount` passes the app
-  language.
+- `formatCount` takes a locale; the app's `formatCount` passes the app language.
 - kit-ui's theme owns the selected-state pill, popover surface and edge, card
-  edge, overlay backdrop and shadow, light text inks, and one icon line weight.
+  edge, overlay backdrop and shadow, light text inks, and one icon line
+  weight.
 - kit-ui draws a disabled primary button with a faint accent fill and edge at
   full opacity, a disabled menu item in muted ink at full opacity, the current
   Settings panel in primary ink, and an unclean `StatusDot` in orange. Its

@@ -327,6 +327,7 @@ syncing while idle, set `sync_idle_after` to `"0"` and restart the server.
 | `cursor_admin_api_key_file`         | File holding the Cursor Admin API key, as an alternative to `cursor_admin_api_key`; see [Read secrets from files](#read-secrets-from-files) |
 | `cursor_admin_email`                | Optional default Cursor Admin usage filter by member email                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `cursor_admin_user_id`              | Optional default Cursor Admin usage filter by member user ID                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `resolve_push_links` | Look up GitHub pull requests for pushed branches in full-content archives (default `false`); sends repository and branch names to GitHub using GitHub CLI 2.48 or later. See [pull request links](/docs/session-api/#pull-request-links). |
 | `github_token`                      | Optional saved GitHub token for Gist publishing                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `result_content_blocked_categories` | Tool categories whose result content is not stored (default: `["Read", "Glob"]`). Changes apply to new ingestion and full rebuilds; see [storage maintenance](/docs/data/#storage-maintenance) for existing source-backed sessions.                                                                                                                                                                                                                                              |
 | `tool_result_images`                | Retain supported inline tool-result image blocks with `"keep"` (default), or store readable `agentsview_image` placeholders with `"drop"`, or move supported images to the local asset store with `"offload"`. The setting affects future ingestion and full resyncs; use `db migrate --images` to move existing images or `db strip --images` to remove them from stored results; also configurable under **Settings > Tool-result images**, and changes require a daemon restart. |
@@ -2225,13 +2226,18 @@ The status bar names the parser upgrade when some session results may be out of
 date, and archive-data API responses carry `X-Agentsview-Archive-Stale: true`
 until a successful authoritative pass clears the marker. Writes receive HTTP 503
 with `Retry-After: 5` only while a maintenance worker holds the writer. After an
-incomplete pass, writes resume while the stale warning remains.
+incomplete pass, writes resume while the stale warning remains. Already
+committed batches stay saved in `sessions.db` at the new parser version, so the
+next restart or full `agentsview sync` skips unchanged committed sessions and
+reparses only the remaining stale or changed sources.
 Other stale data versions trigger a full resync into a fresh temporary database,
 which copies preserved and orphaned session data from the previous database
 before swapping atomically. If a full resync
-aborts, AgentsView falls back to an incremental sync and leaves the data-version
-marker stale. The running daemon retries the rebuild after an hour, backing off
-to daily, and a restart also retries.
+aborts or is killed before swapping, the existing archive stays intact, the
+temporary database is removed, and the rebuild starts over on the next retry or
+restart. AgentsView falls back to an incremental sync and leaves the
+data-version marker stale. The running daemon retries the rebuild after an hour,
+backing off to daily, and a restart also retries.
 
 ## History from a saved archive
 

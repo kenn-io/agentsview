@@ -2397,7 +2397,7 @@ configuration and search details, see
 
 ```bash
 agentsview index embeddings build           # build or refresh the index
-agentsview index embeddings switch <endpoint> --model <model> --dimension <n> [--api-key-file <path>]
+agentsview index embeddings switch <endpoint> --model <model> --dimension <n> [--api-key-file <path>] [--api openai|kit] [--reset-recipe]
 agentsview index embeddings list            # list embedding generations
 agentsview index embeddings activate <id>   # activate a generation
 agentsview index embeddings retire <id>     # retire a generation
@@ -2726,7 +2726,7 @@ archive directly. See [daemon-backed reads](/docs/mcp/#daemon-backed-reads)
 for when it rediscovers the daemon.
 
 Pass `--profile memory` when you want the client to see only the
-`get_memory_status`, `search_content`, `get_messages`, and
+`agentsview.skills`, `get_memory_status`, `search_content`, `get_messages`, and
 `get_compaction_summaries` conversation-memory tools. `get_memory_status`
 reports archive, lexical, semantic, vector coverage, and source-telemetry
 readiness without running a search probe. The default `full` profile keeps the

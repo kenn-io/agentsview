@@ -133,52 +133,67 @@ func hasToolSubstringIndex(ctx context.Context, q interface {
 
 // prepareToolSubstringIndex creates missing tables and resumes incomplete builds.
 func prepareToolSubstringIndex(ctx context.Context, w *writerHandle) (bool, error) {
-	var available bool
-	if err := w.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pragma_module_list WHERE name='fts5')`).Scan(&available); err != nil {
-		return false, err
-	}
-	if !available {
-		return false, nil
-	}
 	tx, err := w.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	// Lock before reading state so concurrent builders cannot stale the snapshot.
-	if _, err = tx.ExecContext(ctx, "UPDATE stats SET value=value WHERE key=?", toolSubstringStateKey); err != nil {
+	pending, err := prepareToolSubstringIndexTx(ctx, tx)
+	if err != nil {
 		return false, err
+	}
+	return pending, tx.Commit()
+}
+
+func prepareToolSubstringIndexTx(ctx context.Context, tx *sql.Tx) (bool, error) {
+	// Lock before reading state so concurrent builders cannot stale the snapshot.
+	if _, err := tx.ExecContext(ctx, "UPDATE stats SET value=value WHERE key=?", toolSubstringStateKey); err != nil {
+		return false, err
+	}
+	var available bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pragma_module_list WHERE name='fts5')`).Scan(&available); err != nil {
+		return false, err
+	}
+	if !available {
+		return false, nil
+	}
+	pending, err := scopedUpgradePending(ctx, tx)
+	if err != nil {
+		return false, err
+	}
+	if pending {
+		return false, dropPendingToolSubstringIndex(ctx, tx)
 	}
 	var count int
 	var state sql.NullString
-	if err = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('tool_input_trigram_fts','tool_result_trigram_fts','tool_event_trigram_fts')), (SELECT CAST(value AS TEXT) FROM stats WHERE key=?)`, toolSubstringStateKey).Scan(&count, &state); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('tool_input_trigram_fts','tool_result_trigram_fts','tool_event_trigram_fts')), (SELECT CAST(value AS TEXT) FROM stats WHERE key=?)`, toolSubstringStateKey).Scan(&count, &state); err != nil {
 		return false, err
 	}
 	if state.Valid && !strings.HasPrefix(state.String, toolSubstringVersion+":") {
-		return false, tx.Commit()
+		return false, nil
 	}
 	if count == len(toolSubstringFields) && state.Valid && state.String == toolSubstringReady {
-		return false, tx.Commit()
+		return false, nil
 	}
 	if count != len(toolSubstringFields) {
 		for _, stmt := range dropToolSubstringSQL() {
-			if _, err = tx.ExecContext(ctx, stmt); err != nil {
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
 				return false, err
 			}
 		}
 		for _, f := range toolSubstringFields {
-			if _, err = tx.ExecContext(ctx, toolSubstringDDL(f)); err != nil {
+			if _, err := tx.ExecContext(ctx, toolSubstringDDL(f)); err != nil {
 				return false, err
 			}
 		}
-		if _, err = tx.ExecContext(ctx, "DELETE FROM stats WHERE key=?", toolSubstringStateKey); err != nil {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM stats WHERE key=?", toolSubstringStateKey); err != nil {
 			return false, err
 		}
 	}
-	if _, err = tx.ExecContext(ctx, "INSERT OR IGNORE INTO stats(key,value) VALUES(?, ?)", toolSubstringStateKey, toolSubstringVersion+":0:0"); err != nil {
+	if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO stats(key,value) VALUES(?, ?)", toolSubstringStateKey, toolSubstringVersion+":0:0"); err != nil {
 		return false, err
 	}
-	return true, tx.Commit()
+	return true, nil
 }
 
 type toolSubstringCursor struct {
@@ -474,7 +489,7 @@ func (db *DB) substringCandidates(
 			args: []any{query},
 		}
 	}
-	if f.Mode != "regex" && len(strings.Fields(f.Pattern)) == 1 && hasToolSubstringIndex(ctx, db.getReader()) {
+	if f.Mode != "regex" && hasToolSubstringIndex(ctx, db.getReader()) {
 		for _, branch := range []struct {
 			field         toolSubstringField
 			source, alias string

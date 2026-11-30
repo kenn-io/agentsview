@@ -88,6 +88,7 @@ func TestProcessS3CodexNamespacesIDsBySourceMachine(t *testing.T) {
 		SourceSize:  int64(len(content)),
 		SourceMtime: time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC).UnixNano(),
 	})
+	t.Cleanup(res.releaseStaged)
 	require.NoError(t, res.err)
 	require.Len(t, res.results, 1)
 
@@ -304,6 +305,7 @@ func TestProcessS3CodexForkRetriesUntilParentAvailable(t *testing.T) {
 		SourceSize: int64(len(child)), SourceMtime: mtime,
 	}
 	first := e.processFile(t.Context(), file)
+	t.Cleanup(first.releaseStaged)
 	require.NoError(t, first.err)
 	require.Len(t, first.results, 1)
 	assert.Equal(t, 1, first.deferredCount,
@@ -323,6 +325,7 @@ func TestProcessS3CodexForkRetriesUntilParentAvailable(t *testing.T) {
 	parentAvailable = true
 	fetched = nil
 	second := e.processFile(t.Context(), file)
+	t.Cleanup(second.releaseStaged)
 	require.NoError(t, second.err)
 	require.Len(t, second.results, 1)
 	assert.Zero(t, second.deferredCount)
@@ -413,6 +416,7 @@ func TestProcessS3CodexForkOfRevertedThreadSkipsReplayedPageTurns(t *testing.T) 
 				Agent: parser.AgentCodex, Path: childPath, Machine: "laptop",
 				SourceSize: int64(len(objects[childPath])), SourceMtime: 1,
 			})
+			t.Cleanup(res.releaseStaged)
 			require.NoError(t, res.err)
 			require.Len(t, res.results, 1)
 			assert.Equal(t, tt.wantDeferred, res.deferredCount,
@@ -464,6 +468,7 @@ func TestProcessS3CodexUsesSessionIndex(t *testing.T) {
 		SourceSize:  int64(len(content) + len(index)),
 		SourceMtime: time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC).UnixNano(),
 	})
+	t.Cleanup(res.releaseStaged)
 
 	require.NoError(t, res.err)
 	require.Len(t, res.results, 1)
@@ -537,6 +542,7 @@ func TestProcessS3CodexChangedSessionIndexTitleBypassesStoredSkip(t *testing.T) 
 		SourceMtime:       mtime,
 		SourceFingerprint: "s3:fingerprint:rollout",
 	})
+	t.Cleanup(res.releaseStaged)
 
 	require.NoError(t, res.err)
 	require.False(t, res.skip)
@@ -711,6 +717,7 @@ func TestProcessS3CodexClearedSessionIndexTitleBypassesStoredSkip(t *testing.T) 
 		SourceMtime:       mtime,
 		SourceFingerprint: "s3:fingerprint:rollout",
 	})
+	t.Cleanup(res.releaseStaged)
 
 	require.NoError(t, res.err)
 	require.False(t, res.skip)
@@ -805,7 +812,11 @@ func TestProcessS3ClaudeSubagentPreservesParentLayout(t *testing.T) {
 
 	oldFetch := fetchS3Object
 	t.Cleanup(func() { fetchS3Object = oldFetch })
+	metaPath := strings.TrimSuffix(path, ".jsonl") + ".meta.json"
 	fetchS3Object = func(got string) (io.ReadCloser, error) {
+		if got == metaPath {
+			return nil, missingS3ObjectError()
+		}
 		require.Equal(t, path, got)
 		return io.NopCloser(strings.NewReader(content)), nil
 	}
@@ -1011,7 +1022,11 @@ func TestSyncClaudeS3SubagentTranscriptsEmitsSessionsForForkTombstone(
 		fetchS3Object = oldFetch
 		statClaudeS3Session = oldStat
 	})
+	childMetaPath := strings.TrimSuffix(childPath, ".jsonl") + ".meta.json"
 	fetchS3Object = func(got string) (io.ReadCloser, error) {
+		if got == childMetaPath {
+			return nil, missingS3ObjectError()
+		}
 		require.Equal(t, childPath, got)
 		return io.NopCloser(strings.NewReader(content)), nil
 	}
@@ -1090,7 +1105,11 @@ func TestSyncClaudeS3SubagentTranscriptsContextUsesPrefixedChildProject(
 		fetchS3Object = oldFetch
 		statClaudeS3Session = oldStat
 	})
+	childMetaPath := strings.TrimSuffix(childPath, ".jsonl") + ".meta.json"
 	fetchS3Object = func(got string) (io.ReadCloser, error) {
+		if got == childMetaPath {
+			return nil, missingS3ObjectError()
+		}
 		require.Equal(t, childPath, got)
 		return io.NopCloser(strings.NewReader(content)), nil
 	}
@@ -1169,6 +1188,7 @@ func TestProcessS3CodexRevertPageIsItsOwnSession(t *testing.T) {
 			Agent: parser.AgentCodex, Path: uri, Machine: "laptop",
 			SourceSize: int64(len(objects[uri])), SourceMtime: time.Now().UnixNano(),
 		})
+		t.Cleanup(res.releaseStaged)
 		require.NoError(t, res.err)
 		require.Len(t, res.results, 1)
 		written, _, failed, _ := e.writeBatch([]pendingWrite{{
@@ -1257,6 +1277,7 @@ func TestProcessS3CodexRevertPageUsesThreadIndexTitle(t *testing.T) {
 		SourceMtime:       mtime,
 		SourceFingerprint: "s3:fingerprint:page",
 	})
+	t.Cleanup(res.releaseStaged)
 
 	require.NoError(t, res.err)
 	require.False(t, res.skip, "the thread's renamed title bypasses the stored skip")

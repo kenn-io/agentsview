@@ -568,7 +568,16 @@ fixtures retain this field; missing identities remain source-local.
   `relationship_type = 'subagent'`, and attributes it to the parent at
   presentation time only — `session usage` and `?subagents=true` combine them,
   while daily and activity aggregates keep counting the child sessions
-  directly. Fork branches created inside a subagent subtree remain delegated
+  directly. Verified 2026-11-29 against 1,661 local Claude Code subagent
+  sidecars (Claude Code 2.1.332): subagent `.jsonl` files omit `custom-title`
+  and `ai-title` records, while each sibling `agent-<id>.meta.json` carries a
+  short `description` string (the parent `Agent` tool call's `description`
+  argument, up to 59 bytes observed). When a Claude subagent transcript has no
+  title of its own, AgentsView reads `description` from the sibling `.meta.json`
+  into `session_name`, includes the sidecar in raw capture, watch/changed-path
+  classification, stat-hash freshness, and S3 sidecar hydration, and reparses
+  Claude sources in place at data version 196. Fork branches created inside a
+  subagent subtree remain delegated
   usage and are included in that presentation-time total; root-level forks are
   still traversed only to discover nested subagents. Verified 2026-07-30
   against wire-captured billing for three local Claude Code sessions: parents
@@ -5105,6 +5114,10 @@ schemas keep their existing ordering behavior.
   the nanosecond-representable epoch-second range instead of converting them,
   so a future unit change surfaces as missing timestamps rather than as a
   silently overflowed far-future mtime that would wedge resync.
+- **Empty sessions:** Devin Desktop can create a session row before it writes
+  any message nodes or a transcript (see [issue #3419](https://github.com/kenn-io/agentsview/issues/3419)).
+  Verified with synthetic SQLite fixtures: AgentsView skips such rows until
+  a node yields a message or a transcript is exported.
 - **Evidence:** `no-public-source`.
 - **Upstream:** Cognition's first-party
   [Devin documentation](https://docs.devin.ai/) and public repositories were

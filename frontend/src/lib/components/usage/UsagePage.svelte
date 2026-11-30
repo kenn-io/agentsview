@@ -639,12 +639,26 @@
 
     <div class="bottom-grid">
       <Card level="default" padding="none" class="chart-panel bounded">
-        <div class="bounded-scroll" {@attach overlayScrollbars({ axis: "both" })}>
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex (scrollable region needs keyboard access) -->
+        <div
+          class="bounded-scroll"
+          role="region"
+          tabindex="0"
+          aria-label={m.analytics_top_sessions_title()}
+          {@attach overlayScrollbars({ axis: "both" })}
+        >
           <TopSessionsTable />
         </div>
       </Card>
       <Card level="default" padding="none" class="chart-panel bounded">
-        <div class="bounded-scroll" {@attach overlayScrollbars({ axis: "both" })}>
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex (scrollable region needs keyboard access) -->
+        <div
+          class="bounded-scroll"
+          role="region"
+          tabindex="0"
+          aria-label={m.usage_cache_efficiency_title()}
+          {@attach overlayScrollbars({ axis: "both" })}
+        >
           <CacheEfficiencyPanel />
         </div>
       </Card>
@@ -784,6 +798,7 @@
     min-height: 0;
     padding: 12px;
     overflow: auto;
+    border-radius: inherit;
   }
 
   @media (max-width: 760px) {

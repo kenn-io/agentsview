@@ -1,9 +1,12 @@
 package sync
 
 import (
+	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -1557,4 +1560,281 @@ func TestParseRetentionBudgetAdmissionWeights(t *testing.T) {
 			assert.Equal(t, tc.wantRetained, tc.budget.retainedBytes(tc.sourceBytes))
 		})
 	}
+}
+
+func TestCollectAndBatchFlushesUnderestimatedParsedPayload(t *testing.T) {
+	prevPending := bulkPendingRetentionBytes
+	bulkPendingRetentionBytes = 4 << 20
+	t.Cleanup(func() { bulkPendingRetentionBytes = prevPending })
+
+	engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+	budget := newBulkParseRetentionBudget(8 << 20)
+	engine.bulkRetentionBudget = budget
+	engine.activeRetention.Store(budget)
+
+	var batchSizes []int
+	engine.writeBatchOverride = func(pending []pendingWrite, _ syncWriteMode, _ bool) (int, int, int, int) {
+		batchSizes = append(batchSizes, len(pending))
+		return len(pending), 0, 0, 0
+	}
+
+	const jobCount = 5
+	bigRaw := `"` + strings.Repeat("x", 1500<<10) + `"`
+	results := make(chan syncJob, jobCount)
+	for i := range jobCount {
+		lease, err := budget.acquire(t.Context(), 1024) // severely underestimated source size
+		require.NoError(t, err)
+		results <- syncJob{
+			agent:          parser.AgentClaude,
+			path:           fmt.Sprintf("/sessions/s-%d.jsonl", i),
+			sourceBytes:    1024,
+			retentionLease: lease,
+			results: []parser.ParseResult{{
+				Session: parser.ParsedSession{ID: fmt.Sprintf("s-%d", i), Agent: parser.AgentClaude},
+				Messages: []parser.ParsedMessage{{
+					Role:        parser.RoleUser,
+					ToolResults: []parser.ParsedToolResult{{ToolUseID: "t1", ContentRaw: bigRaw}},
+				}},
+			}},
+		}
+	}
+	close(results)
+
+	stats := engine.collectAndBatchWithOptions(
+		t.Context(), results, jobCount, jobCount, nil, syncWriteBulk, collectAndBatchOptions{},
+	)
+	assert.Equal(t, jobCount, stats.Synced)
+	assert.GreaterOrEqual(t, len(batchSizes), 3,
+		"underestimated sources with large parsed payloads must flush before accumulating in pending: %v", batchSizes)
+	for _, n := range batchSizes {
+		assert.LessOrEqual(t, n, 2, "each flushed batch must stay within pending payload budget")
+	}
+}
+
+func TestWriteBatchBulkBoundsRestoredPersistedToolResults(t *testing.T) {
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+
+	prevPending := bulkPendingRetentionBytes
+	bulkPendingRetentionBytes = 2 << 20 // writeBatchBytesLimit = 1 MiB
+	t.Cleanup(func() { bulkPendingRetentionBytes = prevPending })
+	budget := newBulkParseRetentionBudget(4 << 20)
+	engine.bulkRetentionBudget = budget
+	engine.activeRetention.Store(budget)
+
+	const sessionCount = 4
+	restoredText := strings.Repeat("archived tool output line\n", 22000) // ~572 KiB per session
+	ts := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+
+	batch := make([]pendingWrite, 0, sessionCount)
+	for i := range sessionCount {
+		sid := fmt.Sprintf("restored-%d", i)
+		path := filepath.Join(t.TempDir(), sid+".jsonl")
+		require.NoError(t, database.UpsertSession(t.Context(), db.Session{
+			ID: sid, Project: "proj", Machine: "local", Agent: string(parser.AgentClaude),
+			FilePath: new(path), MessageCount: 2,
+		}))
+		require.NoError(t, database.InsertMessages(t.Context(), []db.Message{
+			{
+				SessionID: sid, Ordinal: 0, Role: "assistant", Content: "[Bash]", HasToolUse: true,
+				Timestamp: ts.Format(time.RFC3339Nano),
+				ToolCalls: []db.ToolCall{{
+					ToolUseID:           "toolu_1",
+					ToolName:            "Bash",
+					Category:            "Bash",
+					ResultContent:       restoredText,
+					ResultContentLength: len(restoredText),
+					ResultEvents: []db.ToolResultEvent{{
+						ToolUseID:           "toolu_1",
+						Source:              "tool_result",
+						Content:             restoredText,
+						ContentLength:       len(restoredText),
+						EventIndex:          0,
+						Timestamp:           ts.Add(time.Second).Format(time.RFC3339Nano),
+						SummaryParticipates: new(true),
+					}},
+				}},
+			},
+			{
+				SessionID: sid, Ordinal: 1, Role: "user", Content: "",
+				Timestamp: ts.Add(time.Second).Format(time.RFC3339Nano),
+			},
+		}))
+		batch = append(batch, pendingWrite{
+			sess: parser.ParsedSession{
+				ID: sid, Project: "proj", Machine: "local", Agent: parser.AgentClaude,
+				File: parser.FileInfo{Path: path, Size: 512, Mtime: ts.UnixNano()},
+			},
+			msgs: []parser.ParsedMessage{
+				{
+					Ordinal: 0, Role: parser.RoleAssistant, Content: "[Bash]", HasToolUse: true, Timestamp: ts,
+					ToolCalls: []parser.ParsedToolCall{{ToolUseID: "toolu_1", ToolName: "Bash", Category: "Bash"}},
+				},
+				{
+					Ordinal: 1, Role: parser.RoleUser, Timestamp: ts.Add(time.Second),
+					ToolResults: []parser.ParsedToolResult{{
+						ToolUseID:                 "toolu_1",
+						Source:                    "tool_result",
+						ContentRaw:                `"<persisted-output>placeholder</persisted-output>"`,
+						ContentLength:             len("<persisted-output>placeholder</persisted-output>"),
+						PersistedOutputUnresolved: true,
+					}},
+				},
+			},
+			forceReplace: true,
+		})
+	}
+
+	outcome := engine.writeBatchBulkWithOutcomeContext(t.Context(), batch, true)
+	require.NoError(t, outcome.err)
+	assert.Equal(t, sessionCount, outcome.writtenSessions)
+	assert.Zero(t, outcome.failedSessions)
+	assert.GreaterOrEqual(t, engine.phaseStats.Batches.Load(), int64(2),
+		"restored persisted tool results must flush in bounded chunks instead of one huge batch")
+
+	for i := range sessionCount {
+		msgs, err := database.GetAllMessages(t.Context(), fmt.Sprintf("restored-%d", i))
+		require.NoError(t, err)
+		require.Len(t, msgs, 1)
+		require.Len(t, msgs[0].ToolCalls, 1)
+		assert.Equal(t, restoredText, msgs[0].ToolCalls[0].ResultContent)
+	}
+}
+
+func TestBulkSyncLogsPeriodicProgress(t *testing.T) {
+	prevInterval := syncProgressLogInterval
+	prevNow := syncProgressNow
+	prevOut := log.Writer()
+	t.Cleanup(func() {
+		syncProgressLogInterval = prevInterval
+		syncProgressNow = prevNow
+		log.SetOutput(prevOut)
+	})
+
+	var logBuf bytes.Buffer
+	log.SetOutput(&logBuf)
+	now := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	syncProgressLogInterval = 10 * time.Second
+	syncProgressNow = func() time.Time { return now }
+
+	engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+
+	// Full/startup sync runs with syncWriteDefault under the bulk retention pass.
+	finishBulk := engine.beginBulkRetentionPass()
+	results := make(chan syncJob, 3)
+	for i := range 3 {
+		results <- syncJob{
+			agent: parser.AgentClaude,
+			path:  fmt.Sprintf("/sessions/skip-%d.jsonl", i),
+			skip:  true,
+		}
+	}
+	close(results)
+
+	stats := engine.collectAndBatchWithOptions(
+		t.Context(), results, 3, 3, nil, syncWriteDefault,
+		collectAndBatchOptions{observeResult: func(syncJob) {
+			now = now.Add(15 * time.Second)
+		}},
+	)
+	finishBulk()
+	assert.Equal(t, 3, stats.Skipped)
+	assert.Contains(t, logBuf.String(), "sync progress: 1/3 files (0 synced, 1 skipped, 0 failed)")
+	assert.Contains(t, logBuf.String(), "sync progress: 2/3 files (0 synced, 2 skipped, 0 failed)")
+
+	// Non-bulk watcher syncs must not emit periodic bulk progress lines.
+	logBuf.Reset()
+	single := make(chan syncJob, 1)
+	single <- syncJob{agent: parser.AgentClaude, path: "/sessions/watch.jsonl", skip: true}
+	close(single)
+	engine.collectAndBatchWithOptions(
+		t.Context(), single, 1, 1, nil, syncWriteDefault,
+		collectAndBatchOptions{observeResult: func(syncJob) {
+			now = now.Add(60 * time.Second)
+		}},
+	)
+	assert.NotContains(t, logBuf.String(), "sync progress:")
+}
+
+func TestIncompleteStartupSyncPreservesCommittedBatchesOnRestart(t *testing.T) {
+	root := t.TempDir()
+	proj := filepath.Join(root, "proj")
+	require.NoError(t, os.MkdirAll(proj, 0o755))
+	// The pass is canceled when its first session commits. By then the
+	// workers and their result queue can hold at most maxWorkers*3 more
+	// sessions, so a larger archive always leaves some unparsed.
+	const sessions = maxWorkers * 6
+	for i := range sessions {
+		path := filepath.Join(proj, fmt.Sprintf("sess-%d.jsonl", i))
+		content := testjsonl.NewSessionBuilder().
+			AddClaudeUser(fmt.Sprintf("2026-11-01T00:%02d:00Z", i), fmt.Sprintf("prompt %d", i)).
+			AddClaudeAssistant(fmt.Sprintf("2026-11-01T00:%02d:01Z", i), strings.Repeat("answer ", 4000)).
+			String()
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+	}
+
+	database := openTestDB(t)
+	// Mark a pending scoped upgrade.
+	err := database.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(
+			t.Context(),
+			`INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', ?)`,
+			db.CurrentDataVersion(),
+		)
+		return err
+	})
+	require.NoError(t, err)
+
+	// Run a first pass that commits one session per batch and cancels after the
+	// first committed batch, simulating an interrupted startup pass.
+	prevPending := bulkPendingRetentionBytes
+	bulkPendingRetentionBytes = 1024 // force flush after each session
+	t.Cleanup(func() { bulkPendingRetentionBytes = prevPending })
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	firstEngine := NewEngine(t.Context(), database, EngineConfig{
+		Machine:   "local",
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},
+	})
+	t.Cleanup(firstEngine.Close)
+
+	abortedStats := firstEngine.SyncAll(ctx, func(p Progress) {
+		if p.Phase == PhaseSyncing && p.SessionsDone >= 1 {
+			cancel()
+		}
+	})
+	assert.True(t, abortedStats.Aborted)
+	assert.GreaterOrEqual(t, abortedStats.Synced, 1, "at least one batch must commit before cancellation")
+	assert.Less(t, abortedStats.Synced, sessions, "cancellation must interrupt the pass before all sessions finish")
+
+	pending, err := database.ScopedUpgradePending(t.Context())
+	require.NoError(t, err)
+	assert.True(t, pending, "aborted pass must keep scoped_upgrade_pending set")
+
+	committedBeforeRestart := abortedStats.Synced
+
+	// A fresh engine (simulating daemon restart) must skip the already-committed
+	// sessions and sync only the remaining ones, then clear scoped_upgrade_pending.
+	bulkPendingRetentionBytes = prevPending
+	restartedEngine := NewEngine(t.Context(), database, EngineConfig{
+		Machine:   "local",
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},
+	})
+	t.Cleanup(restartedEngine.Close)
+
+	resumed := restartedEngine.SyncAll(t.Context(), nil)
+	assert.False(t, resumed.Aborted)
+	assert.Zero(t, resumed.Failed)
+	assert.Equal(t, committedBeforeRestart, resumed.Skipped,
+		"restarted pass must skip sessions committed before the interruption")
+	assert.Equal(t, sessions-committedBeforeRestart, resumed.Synced,
+		"restarted pass must sync only the remaining sessions")
+
+	pending, err = database.ScopedUpgradePending(t.Context())
+	require.NoError(t, err)
+	assert.False(t, pending, "completed pass must clear scoped_upgrade_pending")
 }

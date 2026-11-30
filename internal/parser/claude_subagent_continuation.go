@@ -3,11 +3,343 @@ package parser
 import (
 	"context"
 	"errors"
+	"hash/fnv"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"unicode"
+
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
+
+const (
+	claudeSubagentMetaMaxBytes      = 64 << 10
+	claudeSubagentMetaMaxTitleRunes = 200
+)
+
+type claudeSubagentIndexKey struct {
+	projectDir string
+	baseName   string
+}
+
+type claudeSubagentIndexContextKey struct{}
+
+type claudeSubagentParentErr struct {
+	parentDir string
+	err       error
+}
+
+type claudeSubagentProjectScan struct {
+	readErr    error
+	parentErrs []claudeSubagentParentErr
+}
+
+// ClaudeSubagentIndex caches continuation transcript paths and directory scan
+// errors grouped by project for one sync pass so freshness, cutoff,
+// verified-source, and join checks resolve continuation siblings in O(1)
+// instead of scanning every parent's subagents tree per file.
+type ClaudeSubagentIndex struct {
+	mu         sync.Mutex
+	byKey      map[claudeSubagentIndexKey][]string
+	scannedDir map[string]claudeSubagentProjectScan
+}
+
+// NewLazyClaudeSubagentIndex returns a pass-scoped continuation index that
+// reuses project scans recorded during discovery and scans any remaining
+// touched project directory at most once on demand.
+func NewLazyClaudeSubagentIndex() *ClaudeSubagentIndex {
+	return &ClaudeSubagentIndex{
+		byKey:      make(map[claudeSubagentIndexKey][]string),
+		scannedDir: make(map[string]claudeSubagentProjectScan),
+	}
+}
+
+// WithClaudeSubagentIndex attaches a pass-scoped continuation index to ctx.
+func WithClaudeSubagentIndex(ctx context.Context, idx *ClaudeSubagentIndex) context.Context {
+	return context.WithValue(ctx, claudeSubagentIndexContextKey{}, idx)
+}
+
+func claudeSubagentIndexFrom(ctx context.Context) *ClaudeSubagentIndex {
+	idx, _ := ctx.Value(claudeSubagentIndexContextKey{}).(*ClaudeSubagentIndex)
+	return idx
+}
+
+func (idx *ClaudeSubagentIndex) recordProjectScan(
+	projectDir string,
+	scan claudeSubagentProjectScan,
+	found []string,
+) {
+	projectDir = filepath.Clean(projectDir)
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	if _, ok := idx.scannedDir[projectDir]; ok {
+		return
+	}
+	if scan.readErr == nil && len(found) > 0 {
+		touched := make(map[claudeSubagentIndexKey]struct{})
+		for _, candidate := range found {
+			clean := filepath.Clean(candidate)
+			key := claudeSubagentIndexKey{
+				projectDir: projectDir,
+				baseName:   filepath.Base(clean),
+			}
+			idx.byKey[key] = append(idx.byKey[key], clean)
+			touched[key] = struct{}{}
+		}
+		for key := range touched {
+			group := idx.byKey[key]
+			if len(group) > 1 {
+				slices.Sort(group)
+				idx.byKey[key] = slices.Compact(group)
+			}
+		}
+	}
+	idx.scannedDir[projectDir] = scan
+}
+
+func (idx *ClaudeSubagentIndex) scanProjectLocked(projectDir string) claudeSubagentProjectScan {
+	if scan, ok := idx.scannedDir[projectDir]; ok {
+		return scan
+	}
+	entries, err := os.ReadDir(projectDir)
+	if err != nil {
+		scan := claudeSubagentProjectScan{readErr: err}
+		idx.scannedDir[projectDir] = scan
+		return scan
+	}
+	var scan claudeSubagentProjectScan
+	touched := make(map[claudeSubagentIndexKey]struct{})
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		parentDir := filepath.Join(projectDir, entry.Name())
+		root := filepath.Join(parentDir, "subagents")
+		walkErr := filepath.WalkDir(root, func(candidate string, entry os.DirEntry, err error) error {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if !entry.Type().IsRegular() {
+				return nil
+			}
+			name := entry.Name()
+			if !strings.HasPrefix(name, "agent-") || !strings.HasSuffix(name, ".jsonl") {
+				return nil
+			}
+			key := claudeSubagentIndexKey{projectDir: projectDir, baseName: name}
+			idx.byKey[key] = append(idx.byKey[key], candidate)
+			touched[key] = struct{}{}
+			return nil
+		})
+		if walkErr != nil {
+			scan.parentErrs = append(scan.parentErrs, claudeSubagentParentErr{
+				parentDir: parentDir,
+				err:       walkErr,
+			})
+		}
+	}
+	for key := range touched {
+		group := idx.byKey[key]
+		if len(group) > 1 {
+			slices.Sort(group)
+			idx.byKey[key] = slices.Compact(group)
+		}
+	}
+	idx.scannedDir[projectDir] = scan
+	return scan
+}
+
+// siblingTranscripts returns the transcripts of the same sub-agent dispatch
+// under the other parent sessions of the same project. Membership is the same
+// set seen from either file — same project directory, same filename anywhere
+// in each parent's subagents tree — so which file the sync parses cannot
+// change which entries the session ends up with.
+func (idx *ClaudeSubagentIndex) siblingTranscripts(path string) ([]string, error) {
+	subagentsDir, _, ok := claudeSubagentTranscriptRel(path)
+	if !ok {
+		return nil, nil
+	}
+	parentDir := filepath.Dir(subagentsDir)
+	projectDir := filepath.Dir(parentDir)
+	key := claudeSubagentIndexKey{
+		projectDir: projectDir,
+		baseName:   filepath.Base(path),
+	}
+	idx.mu.Lock()
+	scan := idx.scanProjectLocked(projectDir)
+	group := idx.byKey[key]
+	idx.mu.Unlock()
+	if scan.readErr != nil {
+		return nil, scan.readErr
+	}
+	for _, pe := range scan.parentErrs {
+		if pe.parentDir != parentDir {
+			return nil, pe.err
+		}
+	}
+	var siblings []string
+	for _, candidate := range group {
+		candSubagentsDir := claudeEnclosingSubagentsDir(candidate)
+		if filepath.Dir(candSubagentsDir) == parentDir {
+			continue
+		}
+		siblings = append(siblings, candidate)
+	}
+	return siblings, nil
+}
+
+func claudeSubagentSiblingTranscriptsWithIndex(idx *ClaudeSubagentIndex, path string) ([]string, error) {
+	if idx == nil {
+		idx = NewLazyClaudeSubagentIndex()
+	}
+	return idx.siblingTranscripts(path)
+}
+
+func claudeSubagentSiblingTranscriptsContext(ctx context.Context, path string) ([]string, error) {
+	return claudeSubagentSiblingTranscriptsWithIndex(claudeSubagentIndexFrom(ctx), path)
+}
+
+// ClaudeSubagentMetaPath returns the sibling .meta.json path for a Claude
+// subagent transcript (<project>/<parent>/subagents/.../agent-*.jsonl).
+func ClaudeSubagentMetaPath(path string) (string, bool) {
+	if _, _, ok := claudeSubagentTranscriptRel(path); !ok {
+		return "", false
+	}
+	return strings.TrimSuffix(path, ".jsonl") + ".meta.json", true
+}
+
+func claudeSubagentMetaPaths(idx *ClaudeSubagentIndex, path string) ([]string, error) {
+	metaPath, ok := ClaudeSubagentMetaPath(path)
+	if !ok {
+		return nil, nil
+	}
+	siblings, err := claudeSubagentSiblingTranscriptsWithIndex(idx, path)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 1, 1+len(siblings))
+	out[0] = metaPath
+	for _, sibling := range siblings {
+		out = append(out, strings.TrimSuffix(sibling, ".jsonl")+".meta.json")
+	}
+	return out, nil
+}
+
+// ClaudeSubagentMetaPaths returns path's sibling .meta.json path followed by
+// the sibling .meta.json paths for any continuation transcripts of the same
+// subagent in the same project, in sorted order. It reuses any pass-scoped
+// ClaudeSubagentIndex attached to ctx and returns (nil, nil) when path is not
+// a Claude subagent transcript.
+func ClaudeSubagentMetaPaths(ctx context.Context, path string) ([]string, error) {
+	return claudeSubagentMetaPaths(claudeSubagentIndexFrom(ctx), path)
+}
+
+// ClaudeSubagentMetaStatHash returns a per-file stat digest covering path's
+// sibling .meta.json sidecar and any continuation siblings' sidecars
+// (including deterministic non-zero digests when absent), or 0 when path is
+// not a subagent transcript or reliable stat metadata is unavailable.
+func ClaudeSubagentMetaStatHash(ctx context.Context, path string) uint64 {
+	metaPaths, err := ClaudeSubagentMetaPaths(ctx, path)
+	if err != nil || len(metaPaths) == 0 {
+		return 0
+	}
+	for _, metaPath := range metaPaths {
+		if info, err := os.Stat(metaPath); (err != nil && !errors.Is(err, os.ErrNotExist)) ||
+			(err == nil && !info.Mode().IsRegular()) {
+			return 0
+		}
+	}
+	return fileStatTupleDigest(0xC2, metaPaths...)
+}
+
+// ClaudeSubagentMetaDescriptions returns the normalized descriptions recorded
+// in path's sibling .meta.json sidecar and any continuation siblings' sidecars.
+// Returns nil when path is not a Claude subagent transcript or sibling
+// discovery fails.
+func ClaudeSubagentMetaDescriptions(ctx context.Context, path string) []string {
+	metaPaths, err := ClaudeSubagentMetaPaths(ctx, path)
+	if err != nil || len(metaPaths) == 0 {
+		return nil
+	}
+	descs := make([]string, len(metaPaths))
+	for i, metaPath := range metaPaths {
+		descs[i] = readClaudeSubagentMetaDescriptionFile(metaPath)
+	}
+	return descs
+}
+
+// ClaudeSubagentMetaContentHash hashes the normalized descriptions of path's
+// sibling .meta.json sidecar and any continuation siblings' sidecars. Because
+// it reads content instead of local filesystem stats, whole-archive remote
+// imports detect companion arrivals, edits, and deletions without re-parsing
+// when temporary download stats change. Returns 0 when path is not a Claude
+// subagent transcript.
+func ClaudeSubagentMetaContentHash(ctx context.Context, path string) uint64 {
+	descs := ClaudeSubagentMetaDescriptions(ctx, path)
+	if len(descs) == 0 {
+		return 0
+	}
+	h := fnv.New64a()
+	_, _ = h.Write([]byte{0xC3})
+	for _, desc := range descs {
+		_, _ = h.Write([]byte(desc))
+		_, _ = h.Write([]byte{0})
+	}
+	sum := h.Sum64()
+	if sum == 0 {
+		return 1
+	}
+	return sum
+}
+
+func normalizeClaudeSubagentMetaDescription(raw string) string {
+	fields := strings.FieldsFunc(raw, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	})
+	if len(fields) == 0 {
+		return ""
+	}
+	return stringutil.TruncateRunes(strings.Join(fields, " "), claudeSubagentMetaMaxTitleRunes, "...")
+}
+
+func readClaudeSubagentMetaDescriptionFile(metaPath string) string {
+	f, err := os.Open(metaPath)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > claudeSubagentMetaMaxBytes {
+		return ""
+	}
+	data, err := io.ReadAll(io.LimitReader(f, claudeSubagentMetaMaxBytes+1))
+	if err != nil || len(data) > claudeSubagentMetaMaxBytes {
+		return ""
+	}
+	res := gjson.GetBytes(data, "description")
+	if res.Type != gjson.String {
+		return ""
+	}
+	return normalizeClaudeSubagentMetaDescription(res.Str)
+}
+
+// ReadClaudeSubagentMetaDescription returns the normalized description recorded
+// in a Claude subagent transcript's sibling .meta.json sidecar, or "" when
+// the sidecar is absent, unreadable, oversized, or has no string description.
+func ReadClaudeSubagentMetaDescription(path string) string {
+	metaPath, ok := ClaudeSubagentMetaPath(path)
+	if !ok {
+		return ""
+	}
+	return readClaudeSubagentMetaDescriptionFile(metaPath)
+}
 
 // A Claude sub-agent transcript lives under a parent session's subagents tree:
 // <project>/<parent-session>/subagents/<agent-id>.jsonl, or deeper for tools
@@ -52,49 +384,6 @@ func claudeSubagentTranscriptRel(
 	return subagentsDir, rel, true
 }
 
-// claudeSubagentSiblingTranscripts returns the transcripts of the same sub-agent
-// dispatch under the other parent sessions of the same project. Membership is
-// the same set seen from either file — same project directory, same filename
-// anywhere in each parent's subagents tree — so which file the sync parses cannot
-// change which entries the session ends up with.
-func claudeSubagentSiblingTranscripts(path string) ([]string, error) {
-	subagentsDir, _, ok := claudeSubagentTranscriptRel(path)
-	if !ok {
-		return nil, nil
-	}
-	parentDir := filepath.Dir(subagentsDir)
-	projectDir := filepath.Dir(parentDir)
-	entries, err := os.ReadDir(projectDir)
-	if err != nil {
-		return nil, err
-	}
-	parentName := filepath.Base(parentDir)
-	var siblings []string
-	for _, entry := range entries {
-		if !entry.IsDir() || entry.Name() == parentName {
-			continue
-		}
-		root := filepath.Join(projectDir, entry.Name(), "subagents")
-		err := filepath.WalkDir(root, func(candidate string, entry os.DirEntry, err error) error {
-			if errors.Is(err, os.ErrNotExist) {
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			if entry.Name() == filepath.Base(path) && entry.Type().IsRegular() {
-				siblings = append(siblings, candidate)
-			}
-			return nil
-		})
-		if err != nil {
-			return nil, err
-		}
-	}
-	slices.Sort(siblings)
-	return siblings, nil
-}
-
 // claudeSubagentChainMember is one transcript of a sub-agent session, parsed.
 type claudeSubagentChainMember struct {
 	path   string
@@ -119,7 +408,7 @@ func (p *claudeProvider) joinClaudeSubagentContinuations(
 	if _, _, ok := claudeSubagentTranscriptRel(path); !ok {
 		return results, false, nil
 	}
-	siblings, err := claudeSubagentSiblingTranscripts(path)
+	siblings, err := claudeSubagentSiblingTranscriptsContext(ctx, path)
 	if err != nil {
 		return nil, false, err
 	}
@@ -210,6 +499,7 @@ func (p *claudeProvider) joinClaudeSubagentContinuations(
 	joined.Session.SessionName = ""
 	joined.Session.PRLinks = nil
 	joined.Session.claudeRenameSeen = false
+	joined.Session.claudeMetaTitleOnly = false
 	// A continued session's stored transcript ends in a companion, so no
 	// resume point inside the parsed file describes the end of its messages.
 	joined.Checkpoint = nil
@@ -245,8 +535,15 @@ func (p *claudeProvider) joinClaudeSubagentContinuations(
 		if meta.claudeRenameSeen {
 			joined.Session.SessionName = meta.SessionName
 			joined.Session.claudeRenameSeen = true
+			joined.Session.claudeMetaTitleOnly = false
 		} else if !joined.Session.claudeRenameSeen && meta.SessionName != "" {
-			joined.Session.SessionName = meta.SessionName
+			if !meta.claudeMetaTitleOnly {
+				joined.Session.SessionName = meta.SessionName
+				joined.Session.claudeMetaTitleOnly = false
+			} else if joined.Session.SessionName == "" || joined.Session.claudeMetaTitleOnly {
+				joined.Session.SessionName = meta.SessionName
+				joined.Session.claudeMetaTitleOnly = true
+			}
 		}
 		base := 0
 		if len(joined.Messages) > 0 {

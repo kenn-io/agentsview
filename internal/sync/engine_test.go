@@ -7755,6 +7755,7 @@ func TestProcessFileSkipCacheReparsesStaleCodexProject(t *testing.T) {
 		Path:    path,
 		Machine: "host",
 	})
+	t.Cleanup(res.releaseStaged)
 	require.NoError(t, res.err)
 	require.False(t, res.skip,
 		"remote skip cache must not hide stale generated roborev CI projects")
@@ -8225,6 +8226,7 @@ func TestProcessCodexAppendedStaleProjectDoesFullReparse(t *testing.T) {
 		Agent: parser.AgentCodex,
 		Path:  path,
 	})
+	t.Cleanup(res.releaseStaged)
 	require.NoError(t, res.err)
 	require.Nil(t, res.incremental,
 		"stale project metadata must force full parse even when file appended")
@@ -8321,6 +8323,7 @@ func TestProcessCodexAppendedStaleProjectCarriesForceReplace(t *testing.T) {
 		Agent: parser.AgentCodex,
 		Path:  path,
 	})
+	t.Cleanup(res.releaseStaged)
 	require.NoError(t, res.err)
 	require.Nil(t, res.incremental,
 		"stale project metadata must force full parse even when file appended")

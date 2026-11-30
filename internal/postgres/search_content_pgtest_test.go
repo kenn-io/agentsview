@@ -106,6 +106,16 @@ func TestPGSearchContentWordBoundariesCLocale(t *testing.T) {
 				insertCSSession(t, store, row.id, "project", "claude", "2024-06-15T10:00:00Z", "2024-06-15T11:00:00Z")
 				insertCSMessage(t, store, row.id, 0, "user", row.body, "2024-06-15T10:00:00Z", false)
 			}
+			t.Run("regex-unrepresentable", func(t *testing.T) {
+				insertCSToolCall(t, store, "match", 0, 0, "Bash", "tool", "hello input", "hello result")
+				for _, source := range []string{"messages", "thinking", "tool_input", "tool_result"} {
+					for _, pattern := range []string{`\b你好`, `\bhello.*你好`} {
+						page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: pattern, Mode: "regex", Project: "project", Sources: []string{source}, Limit: 10})
+						require.NoError(t, err, "%s: %s", source, pattern)
+						assert.Empty(t, page.Matches)
+					}
+				}
+			})
 			for _, mode := range []string{"substring", "fts"} {
 				t.Run(mode, func(t *testing.T) {
 					page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{
@@ -1387,4 +1397,19 @@ func TestSearch_DateRange(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPGSearchContentLongFoldedRegex(t *testing.T) {
+	store := setupContentSearch(t)
+	for _, project := range []string{"project-a", "project-b"} {
+		insertCSSession(t, store, project, project, "claude", "2026-05-01T10:00:00Z", "2026-05-01T10:30:00Z")
+		insertCSMessage(t, store, project, 0, "user", "short message", "2026-05-01T10:00:00Z", false)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	page, err := store.SearchContent(ctx, db.ContentSearchFilter{
+		Pattern: `(?i)` + strings.Repeat("a", 70000), Mode: "regex", Project: "project-a", Sources: []string{"messages"}, Limit: 10,
+	})
+	require.NoError(t, err)
+	assert.Empty(t, page.Matches)
 }
