@@ -2,6 +2,7 @@ package sync
 
 import (
 	"database/sql"
+	"encoding/json"
 	"encoding/json/jsontext"
 	"fmt"
 	"os"
@@ -15,6 +16,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -118,6 +120,26 @@ func TestObserveRepositoryTouches(t *testing.T) {
 			msgs := []db.Message{{ToolCalls: []db.ToolCall{{FilePath: path}}}}
 			require.NoError(t, e.observeRepositoryTouches(t.Context(), db.Session{Agent: "codex", Machine: "local", Cwd: filepath.Join(root, "app")}, msgs))
 			assert.Empty(t, msgs[0].ToolCalls[0].RepositoryTouches)
+		}
+	}
+}
+
+func TestRepositoryTouchWorkingDirectoryPrecedence(t *testing.T) {
+	for _, tc := range []struct {
+		input string
+		want  string
+	}{
+		{`{"workdir":"dir a","cwd":"dir b","file_path":"file"}`, "dir a"},
+		{`{"workdir":" ","cwd":"dir b","file_path":"file"}`, "dir b"},
+		{`{"working_directory":"dir c","file_path":"file"}`, ""},
+		{`{"workdir":" dir ","file_path":"file"}`, " dir "},
+		{`{"workdir":"dir a","workdir":"dir b","file_path":"file"}`, "dir a"},
+	} {
+		locations := repositoryTouchLocations("root", db.ToolCall{InputJSON: tc.input})
+		if tc.want == "" {
+			assert.Equal(t, []string{filepath.Join("root", "file")}, locations)
+		} else {
+			assert.Equal(t, []string{filepath.Join("root", tc.want), filepath.Join("root", tc.want, "file")}, locations)
 		}
 	}
 }
@@ -254,6 +276,122 @@ func TestRepositoryTouchesAcquireRemote(t *testing.T) {
 	require.Len(t, touches, 2)
 	assert.Contains(t, touches[1], "example.com/team/app")
 	assert.Contains(t, touches[3], "example.com/team/app")
+}
+
+func TestRepositoryTouchDiscoversNestedCheckout(t *testing.T) {
+	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
+		t.Run(string(policy), func(t *testing.T) {
+			database := openTestDB(t)
+			database.SetArchiveContent(policy)
+			require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
+			root := t.TempDir()
+			nested := filepath.Join(root, "lib")
+			require.NoError(t, os.MkdirAll(filepath.Join(root, ".git"), 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(root, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/app.git\n"), 0o644))
+			require.NoError(t, os.Mkdir(nested, 0o755))
+			engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local", ArchiveContent: policy})
+			t.Cleanup(engine.Close)
+			write := pendingWrite{sess: parser.ParsedSession{ID: "s", Agent: parser.AgentClaude, Machine: "local", Project: "app", Cwd: root}, msgs: []parser.ParsedMessage{{Ordinal: 0, Role: parser.RoleAssistant, ToolCalls: []parser.ParsedToolCall{{ToolUseID: "call", ToolName: "Read", InputJSON: fmt.Sprintf(`{"file_path":%q}`, filepath.Join(nested, "file"))}}}}}
+			outcome := engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
+			require.Zero(t, outcome.failedSessions)
+			require.Contains(t, storedRepositoryTouches(t, database, "s")[0], "example.com/app")
+			require.NoError(t, os.Mkdir(filepath.Join(nested, ".git"), 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(nested, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/lib.git\n"), 0o644))
+			engine.projectIdentityCache = nil
+			write.msgs[0].Content = "reparsed"
+			outcome = engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
+			require.Zero(t, outcome.failedSessions)
+			assert.Contains(t, storedRepositoryTouches(t, database, "s")[0], "example.com/lib")
+			require.NoError(t, os.WriteFile(filepath.Join(nested, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/new-lib.git\n"), 0o644))
+			engine.projectIdentityCache = nil
+			write.msgs[0].Content = "remote changed"
+			outcome = engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
+			require.Zero(t, outcome.failedSessions)
+			assert.Contains(t, storedRepositoryTouches(t, database, "s")[0], "example.com/new-lib")
+			require.NoError(t, os.Remove(filepath.Join(nested, ".git", "config")))
+			require.NoError(t, os.Remove(filepath.Join(nested, ".git")))
+			require.NoError(t, os.Remove(nested))
+			engine.projectIdentityCache = nil
+			write.msgs[0].Content = "reparsed again"
+			outcome = engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
+			require.Zero(t, outcome.failedSessions)
+			assert.Contains(t, storedRepositoryTouches(t, database, "s")[0], "example.com/new-lib")
+		})
+	}
+}
+
+func TestRepositoryTouchesSyncAndExport(t *testing.T) {
+	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
+		for _, rebuild := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/rebuild=%t", policy, rebuild), func(t *testing.T) {
+				root := t.TempDir()
+				app, docs := filepath.Join(root, "app"), filepath.Join(root, "docs")
+				lib := filepath.Join(app, "lib")
+				for _, name := range []string{app, docs} {
+					require.NoError(t, os.MkdirAll(filepath.Join(name, ".git"), 0o755))
+					require.NoError(t, os.WriteFile(filepath.Join(name, ".git", "config"), []byte(fmt.Sprintf("[remote \"origin\"]\nurl = https://example.com/%s.git\n", filepath.Base(name))), 0o644))
+				}
+				require.NoError(t, os.Mkdir(lib, 0o755))
+				sources := filepath.Join(root, "sources", "project")
+				require.NoError(t, os.MkdirAll(sources, 0o755))
+				source := filepath.Join(sources, "session.jsonl")
+				builder := testjsonl.NewSessionBuilder()
+				builder.AddRaw(testjsonl.ClaudeUserJSON("first", "2026-07-28T12:00:00Z", app))
+				builder.AddRaw(testjsonl.ClaudeAssistantJSON([]map[string]any{
+					{"type": "tool_use", "id": "app", "name": "Read", "input": map[string]any{"file_path": filepath.Join(app, "file")}},
+					{"type": "tool_use", "id": "lib", "name": "Read", "input": map[string]any{"workdir": app, "file_path": filepath.Join(lib, "file")}},
+				}, "2026-07-28T12:01:00Z"))
+				builder.AddClaudeAssistantUsage("2026-07-28T12:01:01Z", "first answer", testjsonl.ClaudeAssistantUsage{MessageID: "m1", RequestID: "r1", Model: "model-a", OutputTokens: 5})
+				builder.AddRaw(testjsonl.ClaudeUserJSON("second", "2026-07-28T13:02:00Z", app))
+				builder.AddRaw(testjsonl.ClaudeAssistantJSON([]map[string]any{{"type": "tool_use", "id": "docs", "name": "Read", "input": map[string]any{"file_path": filepath.Join(docs, "file")}}}, "2026-07-28T13:03:00Z"))
+				builder.AddClaudeAssistantUsage("2026-07-28T13:03:01Z", "second answer", testjsonl.ClaudeAssistantUsage{MessageID: "m2", RequestID: "r2", Model: "model-a", OutputTokens: 7})
+				builder.AddRaw(testjsonl.ClaudeUserJSON("third", "2026-07-28T14:04:00Z", app))
+				builder.AddClaudeAssistantUsage("2026-07-28T14:05:00Z", "third answer", testjsonl.ClaudeAssistantUsage{MessageID: "m3", RequestID: "r3", Model: "model-a", OutputTokens: 3})
+				body := builder.String()
+				require.NoError(t, os.WriteFile(source, []byte(body), 0o644))
+				database := openTestDB(t)
+				require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
+				engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local", ArchiveContent: policy, AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {filepath.Join(root, "sources")}}})
+				t.Cleanup(engine.Close)
+				require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+				require.NoError(t, os.Mkdir(filepath.Join(lib, ".git"), 0o755))
+				require.NoError(t, os.WriteFile(filepath.Join(lib, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/lib.git\n"), 0o644))
+				require.NoError(t, os.Remove(filepath.Join(docs, ".git", "config")))
+				require.NoError(t, os.Remove(filepath.Join(docs, ".git")))
+				require.NoError(t, os.Remove(docs))
+				engine.projectIdentityCache = nil
+				if rebuild {
+					stats := engine.ResyncAll(t.Context(), nil)
+					require.True(t, stats.ArchiveRebuilt)
+				} else {
+					require.NoError(t, engine.ReparsePathsContext(t.Context(), []string{source}))
+				}
+				var touches string
+				require.NoError(t, database.Reader().QueryRowContext(t.Context(), `SELECT repository_touches FROM tool_calls WHERE session_id='session' AND call_index=1`).Scan(&touches))
+				assert.Contains(t, touches, "example.com/app")
+				assert.Contains(t, touches, "example.com/lib")
+				date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
+				day, err := database.ExportReportingDay(t.Context(), db.ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
+				require.NoError(t, err)
+				for hour, want := range map[int]map[string]int64{12: {"lib": 5}, 13: {"docs": 7}, 14: {"app": 3}} {
+					usage := map[string]int64{}
+					for _, row := range day.Hours[hour].Usage.ByProject {
+						usage[row.Project] += row.OutputTokens
+					}
+					assert.Equal(t, want, usage)
+				}
+				catalog := map[string]bool{}
+				for _, entry := range day.Hours[12].Joint.Projects {
+					catalog[entry.DisplayLabel] = true
+				}
+				assert.True(t, catalog["app"])
+				assert.True(t, catalog["lib"])
+				encoded, err := json.Marshal(day)
+				require.NoError(t, err)
+				assert.NotContains(t, string(encoded), "local_ancestor_root_keys")
+			})
+		}
+	}
 }
 
 func TestRepositoryTouchLocalChildDoesNotBecomeParent(t *testing.T) {

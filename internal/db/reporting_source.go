@@ -19,6 +19,7 @@ type reportingSourceLoadStats struct {
 	ActivityHistoryRows int
 	UsageSessions       int
 	PaddedUsageRows     int
+	ReplySessions       int
 }
 
 type reportingExportSource struct {
@@ -97,6 +98,7 @@ func (db *DB) loadReportingExportSource(
 	tx *sql.Tx,
 	start, end time.Time,
 	schemaVersion int,
+	projectKeys []string,
 ) (reportingExportSource, error) {
 	source := reportingExportSource{
 		activityEvents:  []activity.ActivityEvent{},
@@ -198,12 +200,6 @@ func (db *DB) loadReportingExportSource(
 	}
 
 	allSessions := mergeReportingSessions(sessions, usageSessions)
-	if schemaVersion == export.ReportingTouchSchemaVersion {
-		source.replies, err = loadReportingReplies(ctx, tx, allSessions)
-		if err != nil {
-			return source, err
-		}
-	}
 	if export.IsCursorReportingSchema(schemaVersion) {
 		source.codexCloudAccounts, source.codexCloudRepeats, err = reportingCodexCloudAccountsFrom(ctx, tx, allSessions)
 		if err != nil {
@@ -244,6 +240,16 @@ func (db *DB) loadReportingExportSource(
 			return source, err
 		}
 	}
+	if schemaVersion == export.ReportingTouchSchemaVersion {
+		candidates, err := reportingReplyCandidates(ctx, tx, allSessions, references, observations, archiveScope, source.localProjectKeys, projectKeys)
+		if err != nil {
+			return source, err
+		}
+		source.replies, err = loadReportingReplies(ctx, tx, candidates)
+		if err != nil {
+			return source, err
+		}
+	}
 
 	source.activitySessions = activitySessions
 	source.activityEvents = events
@@ -260,6 +266,7 @@ func (db *DB) loadReportingExportSource(
 		ActivityHistoryRows: len(events),
 		UsageSessions:       len(usageSessions),
 		PaddedUsageRows:     len(usageCandidates) + len(standaloneUsage),
+		ReplySessions:       len(source.replies),
 	}
 	return source, nil
 }

@@ -427,8 +427,12 @@ func segmentMessageFromDB(msg db.Message) segmentMessage {
 	if len(msg.ToolCalls) > 0 {
 		record.ToolCalls = make([]segmentToolCall, len(msg.ToolCalls))
 		for i, call := range msg.ToolCalls {
+			touches := slices.Clone(call.RepositoryTouches)
+			for j := range touches {
+				touches[j].LocalAncestorRootKeys = nil
+			}
 			record.ToolCalls[i] = segmentToolCall{
-				RepositoryTouches:   call.RepositoryTouches,
+				RepositoryTouches:   touches,
 				CallIndex:           max(i, call.CallIndex),
 				ToolName:            call.ToolName,
 				Category:            call.Category,

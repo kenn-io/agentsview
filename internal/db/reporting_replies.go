@@ -29,6 +29,68 @@ type reportingReply struct {
 
 type reportingReplies map[string][]reportingReply
 
+// reportingReplyCandidates keeps whole sessions when any touch or fallback
+// project may match the requested keys, preserving last-touch attribution.
+func reportingReplyCandidates(ctx context.Context, tx *sql.Tx, sessions []activity.SessionMeta, references map[string]export.ProjectReference, observations []export.ProjectIdentityObservation, scope export.IdentityScope, localKeys map[string]string, selected []string) ([]activity.SessionMeta, error) {
+	if len(selected) == 0 {
+		return sessions, nil
+	}
+	identities := make([]string, 0, len(selected))
+	selectedSet := make(map[string]bool, len(selected))
+	for _, key := range selected {
+		selectedSet[key] = true
+		_, identity, ok := strings.Cut(key, "/resolved/")
+		if !ok {
+			_, identity, ok = strings.Cut(key, "/ambiguous/")
+		}
+		if !ok || !strings.HasPrefix(identity, "p1:sha256:") {
+			return sessions, nil
+		}
+		identities = append(identities, identity)
+	}
+	byID := make(map[string]activity.SessionMeta, len(sessions))
+	for _, session := range sessions {
+		byID[session.SessionID] = session
+	}
+	projects := export.BuildProjectsMapWithScope(activity.ProjectLabels(sessions), observations, scope)
+	partitionTouchReportingProjects(byID, projects, references, nil, scope, localKeys)
+	include := make(map[string]bool)
+	ids := make([]string, 0, len(sessions))
+	for _, session := range sessions {
+		ids = append(ids, session.SessionID)
+		if selectedSet[byID[session.SessionID].Project] {
+			include[session.SessionID] = true
+		}
+	}
+	wanted, err := json.Marshal(identities)
+	if err != nil {
+		return nil, err
+	}
+	err = queryChunked(ids, func(chunk []string) error {
+		encoded, err := json.Marshal(chunk)
+		if err != nil {
+			return err
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT DISTINCT t.session_id FROM tool_calls t, json_each(t.repository_touches) touch WHERE t.session_id IN (SELECT value FROM json_each(?)) AND t.repository_touches IS NOT NULL AND json_extract(touch.value,'$.identity.key') IN (SELECT value FROM json_each(?))`, string(encoded), string(wanted))
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			include[id] = true
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(slices.Clone(sessions), func(session activity.SessionMeta) bool { return !include[session.SessionID] }), nil
+}
+
 // loadReportingReplies reads complete sessions so a reply spanning the report
 // boundary keeps all of its touches.
 func loadReportingReplies(ctx context.Context, tx *sql.Tx, sessions []activity.SessionMeta) (reportingReplies, error) {

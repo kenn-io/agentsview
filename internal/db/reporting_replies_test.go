@@ -64,6 +64,33 @@ func TestReportingDistinctAmbiguousTouches(t *testing.T) {
 	assert.Equal(t, int64(10), scoped.Hours[12].Usage.Totals.OutputTokens)
 }
 
+func TestReportingScopeLoadsOnlyCandidateReplies(t *testing.T) {
+	d, opts := ambiguousTouchReportingFixture(t)
+	insertSession(t, d, "other", "other", func(s *Session) {
+		s.Agent, s.Machine = "codex", "local"
+		s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:01:00Z")
+	})
+	other := export.ProjectIdentityObservation{Project: "other", Machine: "local", RootPath: "/workspace/other", GitRemote: "https://example.com/other.git"}
+	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "other", []Message{
+		{SessionID: "other", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
+		{SessionID: "other", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":5}`), ToolCalls: []ToolCall{{ToolName: "Read", RepositoryTouches: repositoryTouchRefs(t, d, other)}}},
+	}))
+	day, err := d.ExportReportingDay(t.Context(), opts)
+	require.NoError(t, err)
+	for key, entry := range day.Hours[12].Joint.Projects {
+		if entry.Resolution == export.ProjectResolutionAmbiguous {
+			opts.ProjectKeys = []string{key}
+			break
+		}
+	}
+	require.Len(t, opts.ProjectKeys, 1)
+	var stats reportingSourceLoadStats
+	opts.afterSourceLoad = func(s reportingSourceLoadStats) { stats = s }
+	_, err = d.ExportReportingDay(t.Context(), opts)
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.ReplySessions)
+}
+
 func TestReportingSessionSharesTouchKey(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()

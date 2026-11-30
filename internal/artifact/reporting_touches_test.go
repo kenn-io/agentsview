@@ -104,9 +104,14 @@ func TestArtifactRepositoryReferenceHidesLocalPath(t *testing.T) {
 	ctx := t.Context()
 	source := testDB(t)
 	observation := &export.ProjectIdentityObservation{SessionID: "s", Project: "private-folder", Machine: "local", RootPath: "/workspace/private-folder", RepositoryPath: "/workspace/private-folder", WorktreeRootPath: "/workspace/private-folder", WorktreeRelationship: export.WorktreeMain}
-	_, err := source.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{
+	localRefs := artifactTouchRefs(t, source, *observation)
+	localRefs[0].LocalAncestorRootKeys = []string{"local-ancestor"}
+	direct, err := encodeSegment([]db.Message{{ToolCalls: []db.ToolCall{{RepositoryTouches: localRefs}}}})
+	require.NoError(t, err)
+	assert.NotContains(t, string(direct), "local-ancestor")
+	_, err = source.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{
 		Session: db.Session{ID: "s", Agent: "codex", Machine: "local", Project: "notes"}, ReplaceMessages: true,
-		Messages: []db.Message{{SessionID: "s", Ordinal: 0, Role: "assistant", ToolCalls: []db.ToolCall{{ToolUseID: "call", ToolName: "Read", FilePath: "file", RepositoryTouches: artifactTouchRefs(t, source, *observation)}}}},
+		Messages: []db.Message{{SessionID: "s", Ordinal: 0, Role: "assistant", ToolCalls: []db.ToolCall{{ToolUseID: "call", ToolName: "Read", FilePath: "file", RepositoryTouches: localRefs}}}},
 	}})
 	require.NoError(t, err)
 	data, err := source.LoadArtifactExportData(ctx, "s", artifactExportLoadLimits(productionArtifactLimits()))
@@ -116,6 +121,7 @@ func TestArtifactRepositoryReferenceHidesLocalPath(t *testing.T) {
 	refs := data.Messages[0].ToolCalls[0].RepositoryTouches
 	require.Len(t, refs, 1)
 	assert.Equal(t, "Local repository", refs[0].DisplayLabel)
+	assert.Empty(t, refs[0].LocalAncestorRootKeys)
 	encoded, err := encodeSegment(data.Messages)
 	require.NoError(t, err)
 	decoded, err := decodeSegment(encoded)

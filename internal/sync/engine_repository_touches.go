@@ -64,9 +64,8 @@ func (o repositoryTouchObserver) observe(session db.Session, msgs []db.Message) 
 }
 
 func (o repositoryTouchObserver) observeCall(session db.Session, call *db.ToolCall) {
-	if len(call.RepositoryTouches) > 0 {
-		return
-	}
+	saved := call.RepositoryTouches
+	call.RepositoryTouches = nil
 	locations := repositoryTouchLocations(session.Cwd, *call)
 	if len(locations) > 0 && o.e.db.ArchiveContent().UsageOnly() {
 		o.prepareUsageTouch(call, session.ID)
@@ -80,6 +79,9 @@ func (o repositoryTouchObserver) observeCall(session db.Session, call *db.ToolCa
 			continue
 		}
 		call.RepositoryTouches = append(call.RepositoryTouches, ref)
+	}
+	if len(saved) > 0 {
+		call.RepositoryTouches = db.MergeRepositoryTouchEvidence(saved, call.RepositoryTouches)
 	}
 }
 
@@ -166,7 +168,20 @@ func (o repositoryTouchObserver) reference(session db.Session, path string) (exp
 	if !ok {
 		return export.ProjectReference{}, false
 	}
-	return repositoryTouchReferenceWithRoot(obs, o.scope)
+	ref, ok := repositoryTouchReferenceWithRoot(obs, o.scope)
+	if ok {
+		for parent := filepath.Dir(identity.rootPath); parent != identity.rootPath; parent = filepath.Dir(parent) {
+			ancestor := obs
+			ancestor.RootPath = parent
+			if resolved := export.ResolveProjectReferenceFromObservation(ancestor, o.scope); resolved.Identity != nil && resolved.Identity.RootKey != "" {
+				ref.LocalAncestorRootKeys = append(ref.LocalAncestorRootKeys, resolved.Identity.RootKey)
+			}
+			if filepath.Dir(parent) == parent {
+				break
+			}
+		}
+	}
+	return ref, ok
 }
 
 // repositoryTouchReferenceWithRoot retains an opaque checkout key locally so

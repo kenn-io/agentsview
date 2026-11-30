@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/export"
@@ -39,6 +40,7 @@ func decodeArtifactRepositoryTouches(raw string) ([]export.ProjectReference, err
 	refs, err := decodeRepositoryTouches(raw)
 	for i := range refs {
 		refs[i].Identity = export.ProjectCatalogIdentity(refs[i].Identity)
+		refs[i].LocalAncestorRootKeys = nil
 	}
 	return refs, err
 }
@@ -274,19 +276,42 @@ func saveObservedRepositoryTouches(tx transactionQueries, sessionID string, msgs
 	return nil
 }
 
-// MergeRepositoryTouchEvidence only upgrades a local checkout when fresh
-// evidence names a remote for that same opaque checkout root.
+// MergeRepositoryTouchEvidence keeps saved checkouts unless fresh evidence
+// identifies the same checkout or a more specific nested checkout.
 func MergeRepositoryTouchEvidence(saved, observed []export.ProjectReference) []export.ProjectReference {
 	result := append([]export.ProjectReference(nil), saved...)
+	matched := make([]bool, len(observed))
 	for i, old := range result {
-		if old.Resolution != export.ProjectResolutionResolved || old.Identity == nil || old.Identity.Kind != export.ProjectKindMachineRoot || old.Identity.RootKey == "" {
+		if old.Identity == nil || old.Identity.RootKey == "" {
 			continue
 		}
-		for _, fresh := range observed {
-			if fresh.Resolution == export.ProjectResolutionResolved && fresh.Identity != nil && fresh.Identity.Kind == export.ProjectKindGitRemote && fresh.Identity.RootKey == old.Identity.RootKey {
-				result[i] = fresh
+		replaced := false
+		for _, exact := range []bool{true, false} {
+			for j, fresh := range observed {
+				if matched[j] || fresh.Resolution != export.ProjectResolutionResolved || fresh.Identity == nil {
+					continue
+				}
+				same := fresh.Identity.RootKey == old.Identity.RootKey
+				if exact && same || !exact && slices.Contains(fresh.LocalAncestorRootKeys, old.Identity.RootKey) {
+					result[i], matched[j] = fresh, true
+					replaced = true
+					break
+				}
+			}
+			if replaced {
 				break
 			}
+		}
+	}
+	for i, fresh := range observed {
+		if matched[i] || fresh.Resolution != export.ProjectResolutionResolved || fresh.Identity == nil || fresh.Identity.RootKey == "" {
+			continue
+		}
+		parentOfSaved := slices.ContainsFunc(saved, func(old export.ProjectReference) bool {
+			return slices.Contains(old.LocalAncestorRootKeys, fresh.Identity.RootKey)
+		})
+		if !parentOfSaved {
+			result = append(result, fresh)
 		}
 	}
 	return result
@@ -635,7 +660,12 @@ func promoteIncrementalRepositoryTouches(tx transactionQueries, sessionID string
 		if err != nil {
 			return err
 		}
-		merged := MergeRepositoryTouchEvidence(saved, observed)
+		matching := slices.DeleteFunc(slices.Clone(observed), func(fresh export.ProjectReference) bool {
+			return !slices.ContainsFunc(saved, func(old export.ProjectReference) bool {
+				return old.Identity != nil && fresh.Identity.RootKey == old.Identity.RootKey
+			})
+		})
+		merged := MergeRepositoryTouchEvidence(saved, matching)
 		if reflect.DeepEqual(saved, merged) {
 			continue
 		}

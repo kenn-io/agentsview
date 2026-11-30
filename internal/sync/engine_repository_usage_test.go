@@ -31,6 +31,7 @@ func TestIncrementalRepositoryTouchRemotePromotion(t *testing.T) {
 	outcome := engine.writeBatchWithOutcome([]pendingWrite{{sess: parser.ParsedSession{ID: "s", Agent: parser.AgentCodex, Machine: "local", Project: "notes", Cwd: root, StartedAt: start, EndedAt: start.Add(time.Minute)}, msgs: first}}, syncWriteDefault, true)
 	require.Zero(t, outcome.failedSessions)
 	require.NoError(t, os.WriteFile(filepath.Join(root, "app", ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/team/app.git\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "lib", ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/team/lib.git\n"), 0o644))
 	engine.Close()
 	engine = NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
 	t.Cleanup(engine.Close)
@@ -44,8 +45,9 @@ func TestIncrementalRepositoryTouchRemotePromotion(t *testing.T) {
 	touches := storedRepositoryTouches(t, database, "s")
 	require.Len(t, touches, 3)
 	require.Contains(t, touches[1], "example.com/team/app")
+	require.NotContains(t, touches[1], "example.com/team/lib")
 	require.Contains(t, touches[3], "example.com/team/app")
-	require.Contains(t, touches[5], "Local repository")
+	require.Contains(t, touches[5], "example.com/team/lib")
 }
 
 func TestUsageOnlyFullRebuildKeepsSavedRepository(t *testing.T) {

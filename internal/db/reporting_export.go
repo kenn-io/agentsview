@@ -103,7 +103,7 @@ func (db *DB) ExportReportingDay(
 	}
 
 	source, err := db.loadReportingExportSource(
-		ctx, tx, date, date.Add(time.Duration(hourCount)*time.Hour), schemaVersion,
+		ctx, tx, date, date.Add(time.Duration(hourCount)*time.Hour), schemaVersion, opts.ProjectKeys,
 	)
 	if err != nil {
 		return export.ReportingDay{}, err
@@ -227,7 +227,7 @@ func (db *DB) ExportReportingDigest(
 		opts.afterSnapshot()
 	}
 	source, err := db.loadReportingExportSource(
-		ctx, tx, from, unionEnd, schemaVersion,
+		ctx, tx, from, unionEnd, schemaVersion, opts.ProjectKeys,
 	)
 	if err != nil {
 		return nil, err
