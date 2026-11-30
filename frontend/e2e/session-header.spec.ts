@@ -374,7 +374,7 @@ async function phoneHeaderLayout(page: Page) {
       })
       .map((el) => el.getAttribute("aria-label") ?? el.className);
     return {
-      metaWidth: meta.clientWidth,
+      metaWidth: meta.getBoundingClientRect().width,
       metaOverflow: meta.scrollWidth - meta.clientWidth,
       // A classic scrollbar takes height from the strip's content box.
       nativeScrollbar: meta.offsetHeight - meta.clientHeight,
@@ -479,6 +479,52 @@ for (const locale of PHONE_LOCALES) {
     }
   });
 }
+
+test("the phone header stays reachable at 125% zoom", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("agentsview-zoom-level", "125"));
+  await page.route("**/api/v1/sessions/*/usage**", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    await route.fulfill({ response, json: { ...body, plan_usage: { outcome_kind: "settled_no_row" } } });
+  });
+  await openPhoneHeader(page, "en");
+  await expectPhoneHeaderFits(page, "125% zoom");
+  expect((await page.locator(".breadcrumb-current").boundingBox())!.width).toBeGreaterThan(16);
+  const meta = page.locator(".session-breadcrumb .meta-groups");
+  expect((await phoneHeaderLayout(page)).metaOverflow).toBeGreaterThan(0);
+  const trigger = page.locator(".session-breadcrumb .plan-usage-trigger");
+  await expect(trigger).toBeAttached();
+  await meta.evaluate((el) => {
+    const trigger = el.querySelector(".plan-usage-trigger")!.getBoundingClientRect();
+    el.scrollLeft += (trigger.left - el.getBoundingClientRect().left) / 1.25;
+  });
+  expect(await meta.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+  const point = await trigger.evaluate((el) => {
+    const rect = el.getBoundingClientRect();
+    const viewport = el.closest(".meta-groups")!.getBoundingClientRect();
+    return {
+      x: (Math.max(rect.left, viewport.left) + Math.min(rect.right, viewport.right)) / 2,
+      y: rect.bottom - 1,
+    };
+  });
+  await page.mouse.click(point.x, point.y);
+  await expect(page.locator(".plan-usage-headline")).toBeVisible();
+  await page.locator(".session-breadcrumb .actions-btn").click();
+  const menu = page.locator(".session-breadcrumb .actions-menu");
+  await expect(menu).toBeVisible();
+  const bounds = (await menu.boundingBox())!;
+  expect(bounds.x).toBeGreaterThanOrEqual(0);
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(320);
+});
+
+test("the analysis toggle matches the panel breakpoint", async ({ page }) => {
+  await openPhoneHeader(page, "en");
+  const toggle = page.locator(".session-breadcrumb .minimap-btn");
+  await page.setViewportSize({ width: 760, height: 800 });
+  await expect(toggle).toBeHidden();
+  await page.setViewportSize({ width: 761, height: 800 });
+  await expect(toggle).toBeVisible();
+});
 
 test("the 320px Resume menu opens from the header's right edge inside the screen", async ({
   page,

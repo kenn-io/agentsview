@@ -1038,6 +1038,12 @@
     }
   }
 
+  @media (max-width: 760px) {
+    .minimap-btn {
+      display: none;
+    }
+  }
+
   @media (max-width: 640px) {
     /* Positioned so the Resume menu and its feedback panel can align to
        the header's right edge. */
@@ -1073,14 +1079,14 @@
       display: none;
     }
 
-    /* The title, or the rename input in its place, keeps a readable
-       minimum. The metadata groups take the rest and scroll sideways; the
+    /* The title, or the rename input in its place, shares the remaining
+       space with the metadata groups, which scroll sideways; the
        open menu and actions after them stay in view, outside the
        scroller, so their menus are not clipped. */
     .breadcrumb-current,
     .rename-input {
       flex: 1 1 6em;
-      min-width: 6em;
+      min-width: 0;
     }
 
     /* Keep the full error readable without taking space from the header. */
@@ -1104,16 +1110,15 @@
       gap: 1px;
     }
 
-    /* 48px keeps a few characters in view, enough to show the strip
-       scrolls. kit-ui's overlay scrollbar replaces the classic one, which
-       would cover the badges in the 32px header. */
+    /* Keep 48 screen pixels of metadata at any interface zoom. Reserve the
+       track height below the badges so it cannot intercept their clicks. */
     .meta-groups {
       display: flex;
       align-items: center;
       gap: 1px;
-      min-width: 48px;
-      padding-bottom: 8px;
-      margin-bottom: -8px;
+      min-width: calc(48px * var(--agentsview-zoom-compensation, 1));
+      padding-bottom: var(--scrollbar-track-size);
+      margin-bottom: calc(-1 * var(--scrollbar-track-size));
       overflow-x: auto;
     }
 
@@ -1138,13 +1143,6 @@
 
     .actions-wrapper {
       gap: 0;
-    }
-
-    /* The analysis panel this toggles only renders beside the transcript at
-       desktop widths, so the button does nothing here. Dropping it leaves
-       room for the title and the other actions on 320px phones. */
-    .minimap-btn {
-      display: none;
     }
   }
 </style>
