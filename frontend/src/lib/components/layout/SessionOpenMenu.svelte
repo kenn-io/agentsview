@@ -65,7 +65,7 @@
          a short-lived panel below the header, since their trigger is only
          an icon; wider screens show the same text in the trigger. -->
     <span
-      class="open-feedback"
+      class="open-feedback kit-sr-only"
       class:open-feedback--shown={openers.feedback !== ""}
       class:open-feedback--error={openers.feedbackKind === "error"}
       role="status"
@@ -217,17 +217,6 @@
 
   .resume-icon {
     display: none;
-  }
-
-  /* Wider screens show the feedback in the trigger, so the status region
-     is only read out. */
-  .open-feedback {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
   }
 
   /* On phones the trigger is an icon, so the header fits its title,

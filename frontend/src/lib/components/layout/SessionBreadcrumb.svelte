@@ -371,6 +371,7 @@
     class="breadcrumb-link"
     onclick={onBack}
     title={m.session_breadcrumb_back_to_sessions()}
+    aria-label={m.session_breadcrumb_sessions()}
   >
     <ChevronLeftIcon class="breadcrumb-back-icon" size="14" aria-hidden="true" />
     <span class="breadcrumb-link-label">{m.session_breadcrumb_sessions()}</span>
@@ -1084,12 +1085,7 @@
     }
 
     .breadcrumb-link-label {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
-      clip-path: inset(50%);
-      white-space: nowrap;
+      display: none;
     }
 
     .breadcrumb-sep {
