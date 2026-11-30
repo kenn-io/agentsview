@@ -466,13 +466,14 @@ func (b *QueryBuilder) ContainsPredicate(col, pattern string) string {
 		b.dialect.caseInsensitiveLikeEsc
 }
 
-// RegexPrefixFilter adds a substring prefilter for a required regex prefix.
-// An empty prefix leaves the query and bind parameters unchanged.
-func (b *QueryBuilder) RegexPrefixFilter(col, prefix string) string {
-	if prefix == "" {
-		return ""
+// RegexLiteralFilter adds substring prefilters for required regex text.
+func (b *QueryBuilder) RegexLiteralFilter(col string, texts []RegexText) string {
+	var filter strings.Builder
+	for _, text := range texts {
+		filter.WriteString(" AND ")
+		filter.WriteString(b.ContainsPredicate(col, text.Text))
 	}
-	return " AND " + b.ContainsPredicate(col, prefix)
+	return filter.String()
 }
 
 // RegexPredicate renders a parameterized regex predicate in the dialect's

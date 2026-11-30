@@ -62,7 +62,11 @@ func (e *Engine) compareStoredSession(
 	if err != nil {
 		return nil, err
 	}
-	prepared.PRLinks = parser.CombinePRLinks(prepared.PRLinks, toolLinks, db.PromptPRLinks(msgs))
+	pushLinks, err := e.db.SessionBranchPushPRLinks(ctx, stored.ID)
+	if err != nil {
+		return nil, err
+	}
+	prepared.PRLinks = parser.CombinePRLinks(prepared.PRLinks, toolLinks, db.PromptPRLinks(msgs), pushLinks)
 	diffs := compareSessionFields(stored, prepared)
 
 	// Tier 1: three exact ordered fingerprints over the stored

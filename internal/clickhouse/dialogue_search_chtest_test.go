@@ -215,3 +215,12 @@ func TestDialogueClickHouseStoresContentCopyOnce(t *testing.T) {
 	require.Len(t, got.Matches, 1)
 	assert.Equal(t, "alpha first", got.Matches[0].Snippet)
 }
+
+func TestClickHouseLongRequiredTextToolResults(t *testing.T) {
+	store, _, _ := newPushedStore(t)
+	page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{
+		Pattern: `\b` + strings.Repeat("a", 70000), Mode: "regex", Sources: []string{"tool_result"}, Limit: 10,
+	})
+	require.NoError(t, err)
+	assert.Empty(t, page.Matches)
+}

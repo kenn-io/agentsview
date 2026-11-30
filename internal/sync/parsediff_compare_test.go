@@ -2604,22 +2604,33 @@ func TestStripVirtualSourceSuffixVisualStudioCopilot(t *testing.T) {
 
 func TestCompareStoredSessionPromptAndCommandLinks(t *testing.T) {
 	for _, tc := range []struct {
-		name            string
-		command, prompt string
+		name, command, prompt string
+		push                  bool
 	}{
-		{"full", "gh pr view 42 -R user-a/project-a", "Review https://github.com/user-a/project-a/pull/43"},
+		{"full", "gh pr view 42 -R user-a/project-a", "Review https://github.com/user-a/project-a/pull/43", false},
+		{"push", "git push --porcelain", "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := openTestDB(t)
 			e := NewEngine(t.Context(), d, EngineConfig{Machine: "test-machine"})
 			pw := pdToolSession("pd-pr-links")
 			pw.msgs[1].ToolCalls[1].InputJSON = `{"command":"` + tc.command + `"}`
-			pw.msgs[2].IsSystem = false
-			pw.msgs[2].Content = tc.prompt
-			pw.msgs[2].ContentLength = len(tc.prompt)
+			if tc.push {
+				pw.msgs[2].ToolResults = append(pw.msgs[2].ToolResults, parser.ParsedToolResult{ToolUseID: "tu2", ContentRaw: `"To https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678"`})
+			} else {
+				pw.msgs[2].IsSystem = false
+				pw.msgs[2].Content = tc.prompt
+				pw.msgs[2].ContentLength = len(tc.prompt)
+			}
 			written, _, failed, _ := e.writeBatch([]pendingWrite{pw}, syncWriteBulk, false)
 			require.Equal(t, 1, written)
 			require.Zero(t, failed)
+			if tc.push {
+				dbtest.ResolvePushPRSession(t, d)
+				links, err := d.SessionBranchPushPRLinks(t.Context(), pw.sess.ID)
+				require.NoError(t, err)
+				require.Len(t, links, 1)
+			}
 			prepared, msgs, verdict := e.prepareSessionWrite(pw, nil)
 			require.Equal(t, sessionWriteOK, verdict)
 			stored := pdFetchStored(t, d, prepared.ID)

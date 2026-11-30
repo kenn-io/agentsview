@@ -162,6 +162,7 @@ func AssertDialogueSearchParity(t *testing.T, archive, mirror db.Store, modes ..
 						snippet string
 					}{
 						{word + `.*needle`, 1, word + "needle"},
+						{`\b` + word + `needle`, 1, word + "needle"},
 						{`(?i)` + upper + `NEEDLE`, 1, word + "needle"},
 						{mixed + `needle`, -1, ""},
 						{`prefix_%\\path\s+tail`, 5, `prefix_%\path tail`},
@@ -177,12 +178,12 @@ func AssertDialogueSearchParity(t *testing.T, archive, mirror db.Store, modes ..
 						assert.Equal(t, want, project(got.Matches), "%s: %s", source, tc.pattern)
 					}
 				}
-				// Tool sources apply the same literal-prefix filter, including
+				// Tool sources apply the same required-text filter, including
 				// both scoped branches of tool results.
 				for _, tc := range []struct{ source, pattern, location, snippet string }{
-					{"tool_input", `prefix_%\\\\path\s+input`, "tool_input", `{"command":"prefix_%\\path input"}`},
-					{"tool_result", `prefix_%\\path\s+result`, "tool_result", `prefix_%\path result`},
-					{"tool_result", `prefix_%\\path\s+event`, "tool_result", `prefix_%\path event`},
+					{"tool_input", `\bprefix_%\\\\path input`, "tool_input", `{"command":"prefix_%\\path input"}`},
+					{"tool_result", `\bprefix_%\\path result`, "tool_result", `prefix_%\path result`},
+					{"tool_result", `\bprefix_%\\path event`, "tool_result", `prefix_%\path event`},
 				} {
 					got, err := mirror.SearchContent(t.Context(), db.ContentSearchFilter{
 						Pattern: tc.pattern, Mode: mode, Sources: []string{tc.source}, Project: "dialogue-search",

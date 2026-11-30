@@ -3,7 +3,7 @@
   import { errorTelemetry } from "../../utils/error-telemetry.js";
   import { onDestroy, tick, untrack } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
-  import { Button, EmptyState } from "@kenn-io/kit-ui";
+  import { Button, EmptyState, overlayScrollbars } from "@kenn-io/kit-ui";
   // kit-ui-check-ignore: MessageList uses the local TanStack wrapper for pinned-message scroll reconciliation and per-session measurement cache resets; kit-ui VirtualList does not expose those controls yet.
   import type { Virtualizer } from "@tanstack/virtual-core";
   import { messages } from "../../stores/messages.svelte.js";
@@ -25,7 +25,7 @@
     isSystemMessage,
   } from "../../utils/messages.js";
   import { resolveMessageLayout } from "../../utils/message-layout.js";
-  import { inSessionSearch } from "../../stores/inSessionSearch.svelte.js";
+  import { inSessionSearch, linkedOrdinal } from "../../stores/inSessionSearch.svelte.js";
   import { sessionActivity } from "../../stores/sessionActivity.svelte.js";
   import SessionFindView from "./SessionFindView.svelte";
   import LoadError from "../shared/LoadError.svelte";
@@ -53,29 +53,7 @@
   onDestroy(() => fileReferences.reset());
 
   let containerRef: HTMLDivElement | undefined = $state(undefined);
-
-  // Classic scrollbars take width from the transcript, which moves its
-  // centered reading column left by half their width. Publish that width
-  // on the content column so the session header above can center its
-  // title and stats on the same column.
-  $effect(() => {
-    const scroller = containerRef;
-    // SessionFindView wraps the scroller; its parent holds the header too.
-    const column = scroller?.closest(".find-viewport")?.parentElement;
-    if (!scroller || !column) return;
-    const publish = () => {
-      const width = scroller.offsetWidth - scroller.clientWidth;
-      column.style.setProperty("--transcript-scrollbar", `${width}px`);
-    };
-    publish();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(publish);
-    observer.observe(scroller);
-    return () => {
-      observer.disconnect();
-      column.style.removeProperty("--transcript-scrollbar");
-    };
-  });
+  let findViewportRef: HTMLDivElement | undefined = $state(undefined);
   let containerScrollTop = $state(0);
   let scrollRaf: number | null = null;
   let lastScrollRequest = 0;
@@ -95,6 +73,8 @@
     messages.messages.filter((m) => !isSystemMessage(m)),
   );
 
+  let revealOrdinal = $derived(linkedOrdinal(messages.sessionId));
+
   // Share transcript row visibility and searchable block filters with the index.
   let sessionScope = $derived(
     projectSessionScope({
@@ -106,6 +86,7 @@
         settings.sessionProviders,
         sessions.activeSession?.agent,
       ),
+      revealOrdinal,
     }),
   );
 
@@ -507,6 +488,42 @@
     };
   }
 
+  // The overlay scrollbar mounts in the outer `.find-viewport` host beside
+  // `.message-list-scroll`, and its thumb/track pointerdown handlers call
+  // `stopPropagation()`. Capture scrollbar interactions on the host before
+  // kit-ui handles them so dragging or clicking the scrollbar cancels Follow
+  // latest just like scrolling directly inside `.message-list-scroll`.
+  $effect(() => {
+    const host = findViewportRef;
+    if (!host) return;
+    const isScrollbarTarget = (target: EventTarget | null): boolean =>
+      target instanceof Element && target.closest("[data-kit-scrollbar]") !== null;
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.button === 0 && isScrollbarTarget(event.target)) {
+        handleManualScrollIntent();
+      }
+    };
+    const onScrollbarScrollInput = (event: Event) => {
+      if (isScrollbarTarget(event.target)) {
+        handleManualScrollIntent();
+      }
+    };
+    host.addEventListener("pointerdown", onPointerDown, true);
+    host.addEventListener("wheel", onScrollbarScrollInput, {
+      capture: true,
+      passive: true,
+    });
+    host.addEventListener("touchmove", onScrollbarScrollInput, {
+      capture: true,
+      passive: true,
+    });
+    return () => {
+      host.removeEventListener("pointerdown", onPointerDown, true);
+      host.removeEventListener("wheel", onScrollbarScrollInput, true);
+      host.removeEventListener("touchmove", onScrollbarScrollInput, true);
+    };
+  });
+
   onDestroy(() => {
     destroyed = true;
     endScrollOwnership();
@@ -605,9 +622,9 @@
 
   // Distance from the top of a display row to the card of `ordinal` inside an
   // open empty row, so a jump lands on that card instead of the row's top.
-  function emptyMemberOffset(index: number, ordinal: number): number {
+  function getMemberOffset(index: number, ordinal: number): number {
     const item = itemAt(index);
-    if (!containerRef || item?.kind !== "empty-group") return 0;
+    if (!containerRef || (item?.kind !== "empty-group" && item?.kind !== "tool-group")) return 0;
     const row = containerRef.querySelector<HTMLElement>(`.virtual-row[data-index="${index}"]`);
     const card = row?.querySelector<HTMLElement>(`[data-message-ordinal="${ordinal}"]`);
     if (!row || !card) return 0;
@@ -675,7 +692,7 @@
     instance.getTotalSize();
     const rowOffset = instance.getOffsetForIndex(index, "start")?.[0];
     if (rowOffset === undefined) return;
-    const memberOffset = emptyMemberOffset(index, jump.ordinal);
+    const memberOffset = getMemberOffset(index, jump.ordinal);
     const offset = rowOffset + memberOffset;
     const previousOffset = untrack(() => jump.offset);
     jump.offset = offset;
@@ -1033,6 +1050,7 @@
     />
   {/if}
   <SessionFindView
+    bind:viewport={findViewportRef}
     items={displayItemsAsc}
     totalSize={virtualizer.instance?.getTotalSize() ?? 0}
     newestFirst={ui.sortNewestFirst}
@@ -1046,6 +1064,7 @@
     data-loaded={!messages.loading}
     onscroll={handleScroll}
     use:manualScrollIntent
+    {@attach overlayScrollbars({ axis: "y", host: findViewportRef })}
   >
     <div
       style="height: {virtualizer.instance?.getTotalSize() ?? 0}px; width: 100%; position: relative;"
@@ -1102,6 +1121,7 @@
                 message={item.message}
                 skillMessage={item.skill}
                 searchOrdinal={item.message.ordinal}
+                revealed={item.message.ordinal === sessionScope.revealedOrdinal}
               />
             {/if}
           </div>
@@ -1283,7 +1303,19 @@
     background: transparent !important;
   }
 
-  .layout-stream :global(.message-header) {
+  .layout-stream :global(.message-header),
+  .layout-skim :global(.message-header) {
+    display: flex;
+    float: right;
+    gap: 0;
+    min-height: 0;
+    margin: 0 0 0 8px;
+  }
+
+  .layout-stream :global(.message-header > :not(.pin-btn):not(.message-link-btn)),
+  .layout-skim :global(.message-header > :not(.pin-btn):not(.message-link-btn)),
+  .layout-stream :global(.message-header > .fork-btn),
+  .layout-skim :global(.message-header > .fork-btn) {
     display: none;
   }
 
@@ -1303,10 +1335,6 @@
 
   .layout-skim .virtual-row {
     padding: 0;
-  }
-
-  .layout-skim :global(.message-header) {
-    display: none;
   }
 
   /* Skim rows touch, so rounded corners would leave notches between

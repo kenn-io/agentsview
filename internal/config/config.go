@@ -260,6 +260,7 @@ type VectorEmbeddingsConfig struct {
 // VectorEmbeddingsConfig.
 type VectorEmbeddingsServerConfig struct {
 	Endpoint string `toml:"endpoint" json:"endpoint"`
+	API      string `toml:"api" json:"api,omitempty"`
 	Local    bool   `toml:"local" json:"local,omitempty"`
 	// OllamaCPUFallback retries invalid Metal vectors once through Ollama's
 	// native CPU embedding path. It is transport-only and defaults to false.
@@ -305,10 +306,16 @@ const (
 	nomicModelContextTokens = 2048
 	nomicQueryPrefix        = "search_query: "
 	nomicDocumentPrefix     = "search_document: "
+	geminiQueryPrefix       = "task: search result | query: "
+	geminiDocumentPrefix    = "title: none | text: "
 )
 
 func isNomicModel(model string) bool {
 	return model == defaultNomicModel || model == "nomic-embed-text:latest" || model == "nomic-embed-text:v1.5"
+}
+
+func hasNomicDefaults(model string) bool {
+	return isNomicModel(model) || model == "nomic-embed-text-v1.5" || model == "nomic-ai/nomic-embed-text-v1.5"
 }
 
 // ServerNames returns the available server names, including automatic
@@ -590,7 +597,7 @@ func (c VectorEmbeddingsConfig) EmbedRoles() embedconfig.Roles {
 // agentsview has always accepted plaintext endpoints on the local network, so
 // private addresses and host names are trusted.
 func (c VectorEmbeddingsServerConfig) EmbedDeployment() embedconfig.Deployment {
-	return embedconfig.Deployment{BaseURL: c.Endpoint, TrustPrivateNetwork: true}
+	return embedconfig.Deployment{API: embedconfig.API(c.API), BaseURL: c.Endpoint, TrustPrivateNetwork: true}
 }
 
 // EmbedTransport maps the server timeout onto kit's transport contract.
@@ -663,6 +670,9 @@ func (c VectorEmbeddingsConfig) validateServers() error {
 // validate checks one named server's transport settings.
 func (c VectorEmbeddingsServerConfig) validate(name string, modelContextTokens int) error {
 	section := fmt.Sprintf("[vector.embeddings.servers.%s]", name)
+	if c.API != "" && c.API != "openai" && c.API != "kit" {
+		return fmt.Errorf("%s api must be openai or kit", section)
+	}
 	if c.Local && c.Endpoint != "" {
 		return fmt.Errorf("%s local cannot be combined with endpoint", section)
 	}
@@ -1177,6 +1187,7 @@ type Config struct {
 	CursorAdminAPIKey    string                      `json:"cursor_admin_api_key,omitempty" toml:"cursor_admin_api_key"`
 	CursorAdminEmail     string                      `json:"cursor_admin_email,omitempty" toml:"cursor_admin_email"`
 	CursorAdminUserID    string                      `json:"cursor_admin_user_id,omitempty" toml:"cursor_admin_user_id"`
+	ResolvePushLinks     bool                        `json:"resolve_push_links" toml:"resolve_push_links"`
 	GithubToken          string                      `json:"github_token,omitempty" toml:"github_token"`
 	Terminal             TerminalConfig              `json:"terminal,omitempty" toml:"terminal"`
 	AuthToken            string                      `json:"auth_token,omitempty" toml:"auth_token"`
@@ -1210,6 +1221,9 @@ type Config struct {
 	InstallationCreatedAt time.Time `json:"-" toml:"-"`
 	// LocalMachineName is the display label, defaulting to the system hostname.
 	LocalMachineName string `json:"-" toml:"local_machine_name"`
+	// ReportingMachineID is the machine identity that per-machine reporting
+	// exports name as this host, when it differs from InstallationID.
+	ReportingMachineID string `json:"-" toml:"reporting_machine_id"`
 	// CursorAdminAPIKeyFile names a private file holding the Cursor admin API
 	// key, read by ResolveCursorAdminAPIKey.
 	CursorAdminAPIKeyFile string `json:"-" toml:"cursor_admin_api_key_file"`
@@ -2042,7 +2056,9 @@ func (c *Config) applyConfigTOML(data string) error {
 	}
 	var file struct {
 		LocalMachineName               *string                `toml:"local_machine_name"`
+		ReportingMachineID             string                 `toml:"reporting_machine_id"`
 		GithubToken                    string                 `toml:"github_token"`
+		ResolvePushLinks               bool                   `toml:"resolve_push_links"`
 		CursorSecret                   string                 `toml:"cursor_secret"`
 		CursorAdminAPIKey              string                 `toml:"cursor_admin_api_key"`
 		CursorAdminAPIKeyFile          string                 `toml:"cursor_admin_api_key_file"`
@@ -2143,6 +2159,12 @@ func (c *Config) applyConfigTOML(data string) error {
 		}
 		c.LocalMachineName = name
 	}
+	if file.ReportingMachineID != "" {
+		if err := ValidateInstallationID(file.ReportingMachineID); err != nil {
+			return fmt.Errorf("reporting_machine_id: %w", err)
+		}
+		c.ReportingMachineID = file.ReportingMachineID
+	}
 	if err := oneSecretSource("", "cursor_admin_api_key", file.CursorAdminAPIKey,
 		"cursor_admin_api_key_file", file.CursorAdminAPIKeyFile); err != nil {
 		return err
@@ -2222,6 +2244,7 @@ func (c *Config) applyConfigTOML(data string) error {
 	}
 	c.RequireAuth = file.RequireAuth || file.RemoteAccess
 	c.DisableUpdateCheck = file.DisableUpdateCheck
+	c.ResolvePushLinks = file.ResolvePushLinks
 	if meta.IsDefined("archive_content") {
 		policy, err := ParseArchiveContent(file.ArchiveContent)
 		if err != nil {
@@ -4283,15 +4306,15 @@ func (c *Config) VectorSetupEmbeddings() (VectorEmbeddingsConfig, error) {
 }
 
 // SaveVectorEmbeddingsServer replaces the configured servers with one named
-// OpenAI-compatible server after validating the complete config.
+// server after validating the complete config.
 func (c *Config) SaveVectorEmbeddingsServer(
-	endpoint, model string, dimension int, apiKeyFile string,
+	endpoint, model string, dimension int, apiKeyFile, api string, resetRecipe bool,
 ) error {
 	if err := c.migrateJSONToTOML(); err != nil {
 		return err
 	}
 	return c.withConfigLock(func() error {
-		existing, _, err := c.vectorEmbeddingsServerCandidate(endpoint, model, dimension, apiKeyFile)
+		existing, _, err := c.vectorEmbeddingsServerCandidate(endpoint, model, dimension, apiKeyFile, api, resetRecipe)
 		if err != nil {
 			return err
 		}
@@ -4302,11 +4325,11 @@ func (c *Config) SaveVectorEmbeddingsServer(
 // VectorEmbeddingsServerCandidate returns the validated in-memory config that
 // SaveVectorEmbeddingsServer would write, without changing the saved config.
 func (c *Config) VectorEmbeddingsServerCandidate(
-	endpoint, model string, dimension int, apiKeyFile string,
+	endpoint, model string, dimension int, apiKeyFile, api string, resetRecipe bool,
 ) (VectorEmbeddingsConfig, error) {
 	var embeddings VectorEmbeddingsConfig
 	err := c.withConfigLock(func() error {
-		_, candidate, err := c.vectorEmbeddingsServerCandidate(endpoint, model, dimension, apiKeyFile)
+		_, candidate, err := c.vectorEmbeddingsServerCandidate(endpoint, model, dimension, apiKeyFile, api, resetRecipe)
 		if err != nil {
 			return err
 		}
@@ -4317,9 +4340,12 @@ func (c *Config) VectorEmbeddingsServerCandidate(
 }
 
 func (c *Config) vectorEmbeddingsServerCandidate(
-	endpoint, model string, dimension int, apiKeyFile string,
+	endpoint, model string, dimension int, apiKeyFile, api string, resetRecipe bool,
 ) (map[string]any, Config, error) {
 	server := map[string]any{"endpoint": endpoint}
+	if api != "" {
+		server["api"] = api
+	}
 	if apiKeyFile != "" {
 		server["api_key_file"] = apiKeyFile
 	}
@@ -4345,17 +4371,29 @@ func (c *Config) vectorEmbeddingsServerCandidate(
 		if embeddings == nil || (oldModel != model && !preserveDefaultModelConfig) {
 			embeddings = make(map[string]any)
 		}
+		if resetRecipe {
+			for _, key := range []string{"query_prefix", "document_prefix", "input_suffix"} {
+				delete(embeddings, key)
+			}
+		}
 		delete(embeddings, "default_server")
 		embeddings["model"] = model
 		embeddings["dimension"] = dimension
 		embeddings["servers"] = map[string]any{"default": server}
-		if isNomicModel(model) && oldModel != model {
-			for key, value := range map[string]any{
-				"max_input_chars":      nomicMaxInputChars,
-				"model_context_tokens": nomicModelContextTokens,
-				"query_prefix":         nomicQueryPrefix,
-				"document_prefix":      nomicDocumentPrefix,
-			} {
+		if oldModel != model || resetRecipe {
+			defaults := map[string]any{}
+			if hasNomicDefaults(model) {
+				defaults["query_prefix"] = nomicQueryPrefix
+				defaults["document_prefix"] = nomicDocumentPrefix
+				if oldModel != model {
+					defaults["max_input_chars"] = nomicMaxInputChars
+					defaults["model_context_tokens"] = nomicModelContextTokens
+				}
+			} else if model == "gemini-embedding-2" || model == "gemini-embedding-2-preview" {
+				defaults["query_prefix"] = geminiQueryPrefix
+				defaults["document_prefix"] = geminiDocumentPrefix
+			}
+			for key, value := range defaults {
 				if _, ok := embeddings[key]; !ok {
 					embeddings[key] = value
 				}

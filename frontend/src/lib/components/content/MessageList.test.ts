@@ -209,6 +209,7 @@ describe("MessageList follow cancellation", () => {
     messages.clear();
     sessions.activeSessionId = null;
     ui.followLatest = false;
+    ui.linkedMessage = null;
     readProgress.reset();
     document.body.innerHTML = "";
   });
@@ -300,14 +301,21 @@ describe("MessageList follow cancellation", () => {
     expect(ui.selectedOrdinal).toBe(12);
   });
 
-  it("lands a jump on the target card of an open empty row", async () => {
+  it.each(["empty-group", "tool-group"])("lands a jump on a member of a %s", async (kind) => {
     ui.followLatest = false;
-    const empty = (ordinal: number) => ({
+    const member = (ordinal: number) => ({
       ...makeMessage(ordinal),
       content: "",
       content_length: 0,
+      ...(kind === "tool-group"
+        ? {
+            role: "assistant",
+            has_tool_use: true,
+            tool_calls: [{ call_index: 0, category: "", tool_name: "Read" }],
+          }
+        : {}),
     });
-    messages.messages = [makeMessage(10), empty(11), empty(12)];
+    messages.messages = [makeMessage(10), member(11), member(12)];
     setVirtualRows(2);
     virtualizerMock.getOffsetForIndex.mockReturnValue([100, "start"]);
     vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (
@@ -322,12 +330,8 @@ describe("MessageList follow cancellation", () => {
     });
     component = mount(MessageList, { target: document.body });
     await flushScrollUpdates();
-
     component.scrollToOrdinal(12);
-
-    await vi.waitFor(() => {
-      expect(virtualizerMock.scrollToOffset).toHaveBeenCalledWith(320);
-    });
+    await vi.waitFor(() => expect(virtualizerMock.scrollToOffset).toHaveBeenCalledWith(320));
   });
 
   it("refreshes Docbank when the same transcript is remounted", async () => {
@@ -1288,6 +1292,58 @@ describe("MessageList follow cancellation", () => {
     expect(document.querySelector(".code-content")).toBeNull();
   });
 
+  it("opens a ?msg link on a message the saved filters hide without changing them", async () => {
+    ui.setBlockVisible("assistant", false);
+    ui.followLatest = false;
+    ui.linkedMessage = { sessionId: "s1", ordinal: 1 };
+    const linked = { ...makeMessage(1), content: "linked answer", content_length: 13 };
+    messages.messages = [makeMessage(0), linked, makeMessage(2), makeMessage(3)];
+    messages.messageCount = 4;
+    const { element } = realJumpScroll();
+    component = mount(MessageList, { target: document.body });
+    await flushScrollUpdates();
+
+    component.scrollToOrdinal(1);
+    await flushScrollUpdates();
+
+    const rows = [...document.querySelectorAll(".virtual-row .text-content")].map((el) =>
+      el.textContent?.trim(),
+    );
+    expect(rows).toEqual(["msg 0", "linked answer", "msg 2"]);
+    expect(element.scrollTop).toBe(100);
+  });
+
+  it("renders only the linked system message", async () => {
+    ui.linkedMessage = { sessionId: "s1", ordinal: 1 };
+    messages.messages = [
+      makeMessage(0),
+      { ...makeMessage(1), role: "user", is_system: true, content: "linked system message" },
+      { ...makeMessage(2), role: "user", is_system: true, content: "other system message" },
+      makeMessage(3),
+    ];
+    messages.messageCount = 4;
+    setVirtualRows(3);
+    component = mount(MessageList, { target: document.body });
+    await flushScrollUpdates();
+    expect(document.body.textContent).toContain("linked system message");
+    expect(document.body.textContent).not.toContain("other system message");
+  });
+
+  it("selects the neighboring message when leaving a revealed target", async () => {
+    ui.setBlockVisible("assistant", false);
+    ui.linkedMessage = { sessionId: "s1", ordinal: 1 };
+    messages.messages = [makeMessage(0), makeMessage(1), makeMessage(2)];
+    messages.messageCount = 3;
+    setVirtualRows(3);
+    component = mount(MessageList, { target: document.body });
+    await flushScrollUpdates();
+    expect(document.body.textContent).toContain("msg 1");
+    document.querySelector<HTMLElement>('.virtual-row[data-index="2"] .role-label')!.click();
+    await flushScrollUpdates();
+    expect(ui.selectedOrdinal).toBe(2);
+    expect(document.body.textContent).not.toContain("msg 1");
+  });
+
   it("acknowledges traversal when a block filter hides the raw boundary", async () => {
     messages.messages = [
       { ...makeMessage(0), role: "assistant" },
@@ -1518,6 +1574,192 @@ describe("MessageList follow cancellation", () => {
     await new Promise((resolve) => window.setTimeout(resolve, 20));
 
     expect(readProgress.get("s1")?.token).toBe("current");
+  });
+
+  it("cancels follow latest and keeps the chosen position when dragging the overlay scrollbar thumb", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    messages.messages = Array.from({ length: 20 }, (_, index) => makeMessage(index));
+    messages.messageCount = 20;
+    messages.hasOlder = false;
+    ui.followLatest = true;
+    ui.followLatestRequest = 1;
+
+    component = mount(MessageList, { target: document.body });
+    await tick();
+
+    const scroller = document.querySelector<HTMLElement>(".message-list-scroll")!;
+    const host = document.querySelector<HTMLElement>(".find-viewport")!;
+    const track = host.querySelector<HTMLElement>('[data-kit-scrollbar="y"]')!;
+    const thumb = host.querySelector<HTMLElement>('[data-kit-scrollbar-thumb="y"]')!;
+    expect(track).not.toBeNull();
+    expect(thumb).not.toBeNull();
+
+    // Give the scroller real overflowing geometry so overlayScrollbars computes
+    // thumb metrics and maps pointer drags to scrollTop offsets.
+    scroller.style.overflowY = "auto";
+    Object.defineProperty(scroller, "clientWidth", { configurable: true, value: 800 });
+    Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 200 });
+    Object.defineProperty(scroller, "scrollWidth", { configurable: true, value: 800 });
+    Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 2000 });
+    vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue({
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      right: 800,
+      bottom: 200,
+      width: 800,
+      height: 200,
+      toJSON: () => ({}),
+    });
+    vi.spyOn(host, "getBoundingClientRect").mockReturnValue({
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      right: 800,
+      bottom: 200,
+      width: 800,
+      height: 200,
+      toJSON: () => ({}),
+    });
+
+    // Let the follow-latest settle loop snap to the bottom and keep following
+    // through programmatic scroll updates.
+    vi.advanceTimersByTime(150);
+    await tick();
+    expect(ui.followLatest).toBe(true);
+    expect(scroller.scrollTop).toBe(2000);
+    // Clamp scrollTop to real maxScroll (1800) as a browser would, then trigger
+    // overlayScrollbars measurement so the thumb reflects the bottom offset.
+    scroller.scrollTop = 1800;
+    scroller.dispatchEvent(new Event("scroll"));
+    vi.advanceTimersByTime(20);
+
+    // Drag the overlay thumb upward by 100px from the bottom.
+    const PointerEventCtor = typeof PointerEvent === "function" ? PointerEvent : MouseEvent;
+    thumb.dispatchEvent(
+      new PointerEventCtor("pointerdown", {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        clientY: 180,
+      }),
+    );
+    window.dispatchEvent(
+      new PointerEventCtor("pointermove", {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        clientY: 80,
+      }),
+    );
+    window.dispatchEvent(
+      new PointerEventCtor("pointerup", {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        clientY: 80,
+      }),
+    );
+
+    const draggedScrollTop = scroller.scrollTop;
+    expect(draggedScrollTop).toBeLessThan(1800);
+
+    // Advance past several 100ms follow-settle ticks; the dragged position must hold.
+    vi.advanceTimersByTime(350);
+    await tick();
+    expect(ui.followLatest).toBe(false);
+    expect(scroller.scrollTop).toBe(draggedScrollTop);
+  });
+
+  it("cancels follow latest when clicking the overlay scrollbar track", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    messages.messages = Array.from({ length: 20 }, (_, index) => makeMessage(index));
+    messages.messageCount = 20;
+    messages.hasOlder = false;
+    ui.followLatest = true;
+    ui.followLatestRequest = 1;
+
+    component = mount(MessageList, { target: document.body });
+    await tick();
+
+    const scroller = document.querySelector<HTMLElement>(".message-list-scroll")!;
+    const host = document.querySelector<HTMLElement>(".find-viewport")!;
+    const track = host.querySelector<HTMLElement>('[data-kit-scrollbar="y"]')!;
+    expect(track).not.toBeNull();
+
+    scroller.style.overflowY = "auto";
+    Object.defineProperty(scroller, "clientWidth", { configurable: true, value: 800 });
+    Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 200 });
+    Object.defineProperty(scroller, "scrollWidth", { configurable: true, value: 800 });
+    Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 2000 });
+    vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue({
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      right: 800,
+      bottom: 200,
+      width: 800,
+      height: 200,
+      toJSON: () => ({}),
+    });
+    vi.spyOn(host, "getBoundingClientRect").mockReturnValue({
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      right: 800,
+      bottom: 200,
+      width: 800,
+      height: 200,
+      toJSON: () => ({}),
+    });
+    vi.spyOn(track, "getBoundingClientRect").mockReturnValue({
+      x: 790,
+      y: 2,
+      top: 2,
+      left: 790,
+      right: 800,
+      bottom: 198,
+      width: 10,
+      height: 196,
+      toJSON: () => ({}),
+    });
+
+    vi.advanceTimersByTime(150);
+    await tick();
+    expect(ui.followLatest).toBe(true);
+    scroller.scrollTop = 1800;
+    scroller.dispatchEvent(new Event("scroll"));
+    vi.advanceTimersByTime(20);
+
+    const PointerEventCtor = typeof PointerEvent === "function" ? PointerEvent : MouseEvent;
+    track.dispatchEvent(
+      new PointerEventCtor("pointerdown", {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        clientY: 20,
+      }),
+    );
+    window.dispatchEvent(
+      new PointerEventCtor("pointerup", {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        clientY: 20,
+      }),
+    );
+
+    const jumpedScrollTop = scroller.scrollTop;
+    expect(jumpedScrollTop).toBeLessThan(1800);
+
+    vi.advanceTimersByTime(350);
+    await tick();
+    expect(ui.followLatest).toBe(false);
+    expect(scroller.scrollTop).toBe(jumpedScrollTop);
   });
 });
 

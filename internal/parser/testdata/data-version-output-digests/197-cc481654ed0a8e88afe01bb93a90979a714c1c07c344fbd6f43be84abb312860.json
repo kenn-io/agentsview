@@ -1,7 +1,7 @@
 {
-  "version": 193,
+  "version": 197,
   "bump": true,
-  "digest": "d1cb8386d1b05326c4cca9ea6239042a60d78b9b7b48cd7f7cf3796cfd974d6b",
+  "digest": "cc481654ed0a8e88afe01bb93a90979a714c1c07c344fbd6f43be84abb312860",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "bd3361561a4547452dddf33ac27898f2b60e8c305f2ef07ed13ec520f1f51244"
@@ -35,11 +35,14 @@
       "project/peer_nonmeta_rewind.jsonl": "30dbb5e4c1fba21e275328038d5d5eba5ba2b1527cbd18cd7d009f914bf608a3",
       "project/queued_peer_messages.jsonl": "06b2ae413dc739670f30723aae9fb7624458906216f2b7fd344f17ad13b44550",
       "project/queued_system_messages.jsonl": "277812cd4e5b279e35287a9987dce0b70ce9f20cef53a6bc1166fa7edc13c47e",
+      "project/recorded_fork.jsonl": "6fcc7898675bef76256dc1128e92d6bce9636ae04f554eb3969bd6aac98fd2c2",
+      "project/recorded_fork_parent.jsonl": "0f66cd887dabd9e95f84adeab02e4122a5611d4115f8215a91c899cae2836a0e",
       "project/system_messages.jsonl": "cf7bc00193638a357dba7f39947969c6aa7f27d2bc9222cdf10d6148992eae1c",
       "project/tool_call_pending.jsonl": "2faf0fc118506a0ea27ee0185443b4d1ef109e26e21635e5e83f8208816be84c",
       "project/usage_peer_conversation.jsonl": "042c5bd106d57edd53544bee56fde9c7edc6d4c4cec905a8595a04c5f84be80f",
       "project/usage_probe.jsonl": "579cfd986159667a5a6cec957bf0fd8339598b47cfbff08a6ee1542986c4b78e",
       "project/valid_session.jsonl": "69aa290420349073d1c64e57d869d450defc712d272aa58970daedc2ed4d2572",
+      "project/valid_session/subagents/agent-meta.jsonl": "77d7779f3c8575962e34c32264c80cbc3c6765080deb22f1d6cf0a078c5ed9a4",
       "project/websearch.jsonl": "4f2745ec0dafb8d261ad910a24f5af87f79518b1512c2d555ed324494cbc19ee"
     },
     "cline": {
@@ -169,7 +172,10 @@
     },
     "muse-personal": {
       "agent-11111111-2222-4333-8444-555555555555/sessions/11111111-2222-4333-8444-555555555555.jsonl": "c2e1244c85f737a49400822cb83a1ed9bbe15a14bff05cc9e417f10d094dd920",
-      "agent-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee/sessions/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee.jsonl": "876e119f415d15505206f245cc6b6c666c96817967d6dec88947c5fc7afdd01f"
+      "agent-22222222-3333-4444-8555-666666666666/sessions/22222222-3333-4444-8555-666666666666.jsonl": "74030f4e716a19df128ab69d66d60091e6f79c18393e833ea0e7f0eb8af3dc2f",
+      "agent-44444444-5555-4666-8777-888888888888/sessions/44444444-5555-4666-8777-888888888888.jsonl": "77b00d57e655f90c6694c0b73e00cca37b58601380a32e3698a504fe6c1112fd",
+      "agent-55555555-6666-4777-8888-999999999999/sessions/55555555-6666-4777-8888-999999999999.jsonl": "37c457e9a98b293f172c5f05efb33a7c0bc1d3301610eca7190d939ddb191664",
+      "agent-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee/sessions/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee.jsonl": "e76f5de2681d135acf6f07cac11b4e0fe058abb1fa0ee4f606fd1b50a63cd1bc"
     },
     "omnigent": {
       "chat.db": "b5110744a479363141c649715ca0b5132f107048a0a56f4407ca31518f13508d"

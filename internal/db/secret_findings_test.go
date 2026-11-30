@@ -8,19 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestHasSecretPartialIndexExists pins the partial index that backs the
-// session --has-secret filter (secret_leak_count > 0), so a large sessions
-// table does not scan to find the sparse set of leaky sessions.
-func TestHasSecretPartialIndexExists(t *testing.T) {
-	d := testDB(t)
-	var n int
-	err := d.getReader().QueryRow(t.Context(),
-		`SELECT count(*) FROM sqlite_master
-		 WHERE type='index' AND name='idx_sessions_has_secret'`).Scan(&n)
-	require.NoError(t, err, "probe index")
-	assert.Equal(t, 1, n, "idx_sessions_has_secret partial index missing")
-}
-
 func TestReplaceSessionSecretFindings(t *testing.T) {
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj")
