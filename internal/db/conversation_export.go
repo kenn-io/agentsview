@@ -713,8 +713,9 @@ func projectConversationMessagesTx(tx transactionQueries, sessionID string, msgs
 				row.MessageID = id
 			} else if count > 0 || counts[row.sourceID]+kept > 1 {
 				// A native ID can restore its sole tombstone, but a reused source
-				// ID cannot identify which occurrence survived a replacement.
-				if !replace {
+				// ID cannot identify which occurrence survived a replacement. A kept
+				// occurrence below the range is just as ambiguous.
+				if !replace || kept > 0 {
 					if _, err := tx.Exec(`UPDATE conversation_messages SET gap='identity_ambiguous' WHERE session_id=? AND source_id=? AND removed=0`, sessionID, row.sourceID); err != nil {
 						return err
 					}

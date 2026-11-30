@@ -1554,6 +1554,42 @@ func TestConversationExportReplaceDroppingIdenticalMessage(t *testing.T) {
 	}
 }
 
+// A native source ID reused by a new message marks the unchanged earlier
+// occurrence ambiguous too.
+func TestConversationExportReplaceReusingSourceID(t *testing.T) {
+	for name, write := range replacingConversationWrites(t) {
+		t.Run(name, func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
+			msgs := []Message{{SessionID: "chat", Ordinal: 0, Role: "user", Content: "Question", SourceUUID: "u1"}}
+			require.NoError(t, d.InsertMessages(ctx, msgs))
+			_, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
+			require.NoError(t, err)
+
+			msgs = append(msgs, Message{SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "Answer", SourceUUID: "u1"})
+			require.NoError(t, write(ctx, d, msgs))
+			var gaps []string
+			require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+				r, err := tx.QueryContext(ctx, `SELECT gap FROM conversation_messages WHERE session_id = 'chat' AND removed = 0 ORDER BY ordinal`)
+				if err != nil {
+					return err
+				}
+				defer r.Close()
+				for r.Next() {
+					var gap string
+					if err := r.Scan(&gap); err != nil {
+						return err
+					}
+					gaps = append(gaps, gap)
+				}
+				return r.Err()
+			}))
+			assert.Equal(t, []string{"identity_ambiguous", "identity_ambiguous"}, gaps)
+		})
+	}
+}
+
 // Recovering from usage-only storage reconciles the whole session even when the
 // message write is a diff: the policy-gap rows below the diff can project
 // messages the table no longer holds.
