@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/agenthook"
 	"go.kenn.io/kit/agentsetup"
 
 	"go.kenn.io/agentsview/internal/skills"
@@ -516,7 +518,41 @@ func TestAgentSetupInstallsSessionStartHook(t *testing.T) {
 			}
 			require.Contains(t, commands, "user-hook")
 			require.Len(t, commands, 2, string(data))
-			require.Contains(t, strings.Join(commands, "\n"), "agentsview memory session-start --hook")
+			// PATH finds a different agentsview, so the hook names the
+			// binary that ran setup.
+			self, err := os.Executable()
+			require.NoError(t, err)
+			hookArguments := []string{"memory", "session-start", "--hook"}
+			// Kit quotes the path in whichever form the agent runs on this OS;
+			// Claude Code's Windows exec form stores it apart from the
+			// arguments, joined above.
+			forms, err := agenthook.BuildCommand(self, hookArguments...)
+			require.NoError(t, err)
+			want := []string{forms.Native, forms.POSIX, forms.Windows, forms.PowerShell, self + " " + strings.Join(hookArguments, " ")}
+			require.Condition(t, func() bool {
+				return slices.ContainsFunc(commands, func(command string) bool { return slices.Contains(want, command) })
+			}, "no hook runs %q: %q", self, commands)
 		})
 	}
+}
+
+func TestHookExecutableNamesThisBinaryWhenPathFindsAnother(t *testing.T) {
+	dir := t.TempDir()
+	self := filepath.Join(dir, "apps", "agentsview")
+	other := filepath.Join(dir, "elsewhere", "agentsview")
+	for _, path := range []string{self, other} {
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(path), 0o755))
+	}
+	running := func() (string, error) { return self, nil }
+
+	// Kenn installs apps outside PATH on Windows: nothing on PATH.
+	notFound := func(string) (string, error) { return "", exec.ErrNotFound }
+	require.Equal(t, self, hookExecutable(running, notFound), "with nothing on PATH")
+	// PATH finds a different agentsview, which the hook must not run.
+	found := func(string) (string, error) { return other, nil }
+	require.Equal(t, self, hookExecutable(running, found), "with another agentsview on PATH")
+	// PATH finds this binary, so the bare name keeps working across updates.
+	same := func(string) (string, error) { return self, nil }
+	require.Equal(t, "agentsview", hookExecutable(running, same), "with this binary on PATH")
 }
