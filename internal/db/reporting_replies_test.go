@@ -379,3 +379,48 @@ func TestReportingReplyCatalogIncludesUsageOnlyHour(t *testing.T) {
 		assert.NotEqual(t, appKey, cell.ProjectKey)
 	}
 }
+
+func TestReportingCrossMachineDedupKeepsSourceRepository(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+	for _, item := range []struct{ id, machine string }{{"parent", "machine-a"}, {"child", "machine-b"}} {
+		insertSession(t, d, item.id, "notes", func(s *Session) {
+			s.Agent = "claude"
+			s.Machine = item.machine
+			s.StartedAt = Ptr("2026-07-28T12:00:00Z")
+			s.EndedAt = Ptr("2026-07-28T12:06:00Z")
+		})
+	}
+	app := export.ProjectIdentityObservation{Project: "app", Machine: "machine-b", RootPath: "/workspace/app", GitRemote: "https://example.com/app.git"}
+	lib := export.ProjectIdentityObservation{Project: "lib", Machine: "machine-b", RootPath: "/workspace/lib", GitRemote: "https://example.com/lib.git"}
+	insertMessages(t, d,
+		Message{SessionID: "parent", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
+		Message{SessionID: "parent", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:05:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":5}`), ClaudeMessageID: "shared", ClaudeRequestID: "request"},
+		Message{SessionID: "child", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
+		Message{SessionID: "child", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:06:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ClaudeMessageID: "shared", ClaudeRequestID: "request", ToolCalls: []ToolCall{{ToolUseID: "a", ToolName: "Read", RepositoryTouches: repositoryTouchRefs(t, d, lib)}, {ToolUseID: "b", ToolName: "Read", RepositoryTouches: repositoryTouchRefs(t, d, app)}}},
+	)
+	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
+	day, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
+	require.NoError(t, err)
+	var found bool
+	for _, part := range day.Hours[12].Machines {
+		if part.Usage.Totals.OutputTokens == 0 {
+			continue
+		}
+		found = true
+		require.Equal(t, int64(10), part.Usage.Totals.OutputTokens)
+		var appFound, libFound bool
+		for _, entry := range part.Joint.Projects {
+			if entry.Identity != nil && entry.Identity.NormalizedRemote == "example.com/app" {
+				appFound = true
+			}
+			if entry.Identity != nil && entry.Identity.NormalizedRemote == "example.com/lib" {
+				libFound = true
+			}
+		}
+		assert.True(t, appFound, "charged repository missing from receiving machine")
+		assert.True(t, libFound, "earlier repository missing from receiving machine")
+	}
+	require.True(t, found)
+}

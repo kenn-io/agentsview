@@ -78,6 +78,7 @@ const (
 // the tool_calls table.
 type ToolCall struct {
 	usageTouchCandidate bool
+	usageRebuildTouch   bool
 	ObservedOutcome     *string           `json:"-"`
 	ObservedRepeat      *string           `json:"-"`
 	SequenceEnding      *string           `json:"-"`
@@ -1457,7 +1458,7 @@ func insertRetainedToolCallsChunkTx(tx transactionQueries, calls []ToolCall) err
 
 func retainedUsageToolCalls(calls []ToolCall) []ToolCall {
 	discard := func(call ToolCall) bool {
-		return call.usageTouchCandidate && len(call.RepositoryTouches) == 0
+		return call.usageTouchCandidate && !call.usageRebuildTouch && len(call.RepositoryTouches) == 0
 	}
 	if !slices.ContainsFunc(calls, discard) {
 		return calls
@@ -1466,7 +1467,7 @@ func retainedUsageToolCalls(calls []ToolCall) []ToolCall {
 }
 
 func repositoryTouchCallIndex(index int, call ToolCall) int {
-	if call.usageTouchCandidate {
+	if call.usageTouchCandidate || call.CallIndex > 0 {
 		return call.CallIndex
 	}
 	return index
@@ -1646,25 +1647,9 @@ func (db *DB) insertMessages(ctx context.Context,
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if len(msgs) > 0 {
-		for _, sessionID := range messageSessionIDs(msgs) {
-			if err := reconcileConversationMessagesTx(tx, sessionID, messagesForSession(msgs, sessionID), false, db.usageOnlyStorage()); err != nil {
-				return err
-			}
-		}
-		ids, err := insertMessagesTx(tx, msgs)
-		if err != nil {
-			return err
-		}
-
-		toolCalls := resolveToolCalls(msgs, ids)
-		if err := insertToolCallsTx(tx, toolCalls); err != nil {
-			return err
-		}
-		events := resolveToolResultEvents(msgs)
-		if err := insertToolResultEventsTx(tx, events); err != nil {
-			return err
-		}
+	msgs, err = insertProjectedMessagesTx(ctx, tx, msgs, db.usageOnlyStorage())
+	if err != nil {
+		return err
 	}
 	storedSessionIDs := messageSessionIDs(msgs)
 	for _, sessionID := range storedSessionIDs {
@@ -1707,6 +1692,41 @@ func (db *DB) insertMessages(ctx context.Context,
 	}
 	db.notifyUsageSessions(sessionIDs)
 	return nil
+}
+
+func insertProjectedMessagesTx(ctx context.Context, tx *sql.Tx, msgs []Message, usageOnly bool) ([]Message, error) {
+	if usageOnly {
+		var kept []Message
+		for _, msg := range msgs {
+			if isUsageReplyBoundary(msg) {
+				var exists bool
+				if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM messages WHERE session_id=? AND ordinal=?)`, msg.SessionID, msg.Ordinal).Scan(&exists); err != nil {
+					return nil, err
+				}
+				if exists {
+					continue
+				}
+			}
+			kept = append(kept, msg)
+		}
+		msgs = kept
+	}
+	if len(msgs) == 0 {
+		return msgs, nil
+	}
+	for _, sessionID := range messageSessionIDs(msgs) {
+		if err := reconcileConversationMessagesTx(tx, sessionID, messagesForSession(msgs, sessionID), false, usageOnly); err != nil {
+			return nil, err
+		}
+	}
+	ids, err := insertMessagesTx(tx, msgs)
+	if err != nil {
+		return nil, err
+	}
+	if err := insertToolCallsTx(tx, resolveToolCalls(msgs, ids)); err != nil {
+		return nil, err
+	}
+	return msgs, insertToolResultEventsTx(tx, resolveToolResultEvents(msgs))
 }
 
 // invalidateSessionSignalsTx zeroes quality_signal_version so the
@@ -4460,7 +4480,7 @@ func resolveToolCalls(
 				FilePath:          tc.FilePath,
 				CallIndex:         repositoryTouchCallIndex(callIdx, tc),
 				ObservedOutcome:   tc.ObservedOutcome, ObservedRepeat: tc.ObservedRepeat, SequenceEnding: tc.SequenceEnding,
-				RepositoryTouches: tc.RepositoryTouches, usageTouchCandidate: tc.usageTouchCandidate,
+				RepositoryTouches: tc.RepositoryTouches, usageTouchCandidate: tc.usageTouchCandidate, usageRebuildTouch: tc.usageRebuildTouch,
 			})
 		}
 	}

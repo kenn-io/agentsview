@@ -28,6 +28,11 @@ func PrepareUsageRepositoryTouchKey(call *ToolCall, sessionID, salt string) {
 	call.usageTouchCandidate = true
 }
 
+// KeepUsageRebuildTouch keeps an opaque call until rebuild evidence is copied.
+func KeepUsageRebuildTouch(call *ToolCall) {
+	call.usageRebuildTouch = true
+}
+
 func usageRepositoryTouchKey(id, sessionID, salt string) string {
 	if id == "" {
 		return ""
@@ -396,6 +401,10 @@ func usageOnlyMessage(message Message, keepBoundaries bool) (Message, bool) {
 	return message, true
 }
 
+func isUsageReplyBoundary(message Message) bool {
+	return message.Role == "user" && message.Timestamp == "" && message.Content == "" && message.SourceUUID == "" && message.Model == ""
+}
+
 func usageOnlyMessageRequired(message Message) bool {
 	tokenEligible := len(message.TokenUsage) > 0 && message.Model != "" &&
 		message.Model != "<synthetic>"
@@ -435,7 +444,7 @@ func usageOnlyToolCall(call ToolCall) (ToolCall, bool) {
 	if !subagent && len(call.RepositoryTouches) == 0 && !opaque {
 		return ToolCall{}, false
 	}
-	item := ToolCall{CallIndex: call.CallIndex, RepositoryTouches: call.RepositoryTouches, usageTouchCandidate: opaque}
+	item := ToolCall{CallIndex: call.CallIndex, RepositoryTouches: call.RepositoryTouches, usageTouchCandidate: opaque, usageRebuildTouch: call.usageRebuildTouch}
 	if opaque || subagent {
 		item.ToolUseID = call.ToolUseID
 	}
@@ -747,11 +756,47 @@ func dropCopiedToolContentTx(
 	return nil
 }
 
+func prepareCopiedUsageTouches(ctx context.Context, tx *sql.Tx, inCopied string) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE conversation_messages SET body=NULL,digest='',text_bytes=0,gap='archive_content_excluded' WHERE session_id`+inCopied); err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id,session_id,COALESCE(tool_use_id,'') FROM tool_calls WHERE session_id`+inCopied+` AND repository_touches IS NOT NULL AND tool_name<>'' AND COALESCE(subagent_session_id,'')='' AND category<>'Task' AND tool_name NOT LIKE '%subagent%'`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	type copiedCall struct {
+		id                int64
+		sessionID, callID string
+	}
+	var calls []copiedCall
+	for rows.Next() {
+		var call copiedCall
+		if err := rows.Scan(&call.id, &call.sessionID, &call.callID); err != nil {
+			return err
+		}
+		calls = append(calls, call)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil || len(calls) == 0 {
+		return err
+	}
+	_, salt, err := reportingArchiveScope(ctx, tx)
+	if err != nil {
+		return err
+	}
+	for _, call := range calls {
+		if _, err := tx.ExecContext(ctx, `UPDATE tool_calls SET tool_use_id=? WHERE id=?`, nilIfEmpty(usageRepositoryTouchKey(call.callID, call.sessionID, salt)), call.id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func compactCopiedSessionsForUsageTx(
 	ctx context.Context, tx *sql.Tx, tempIDsTable string,
 ) error {
 	inCopied := ` IN (SELECT id FROM ` + tempIDsTable + `)`
-	if _, err := tx.ExecContext(ctx, `UPDATE conversation_messages SET body=NULL,digest='',text_bytes=0,gap='archive_content_excluded' WHERE session_id`+inCopied); err != nil {
+	if err := prepareCopiedUsageTouches(ctx, tx, inCopied); err != nil {
 		return err
 	}
 	statements := []struct {
@@ -766,10 +811,12 @@ func compactCopiedSessionsForUsageTx(
 			WHERE session_id` + inCopied + `
 			  AND NOT (COALESCE(subagent_session_id, '') != ''
 			       OR category = 'Task'
-			       OR tool_name LIKE '%subagent%')`},
+				       OR tool_name LIKE '%subagent%' OR repository_touches IS NOT NULL)`},
 		{"delegation tool calls", `
 			UPDATE tool_calls
-			SET observed_outcome = NULL, observed_repeat = NULL, sequence_ending = NULL, tool_name = 'subagent', category = 'Task',
+			SET observed_outcome = NULL, observed_repeat = NULL, sequence_ending = NULL,
+			    tool_name = CASE WHEN COALESCE(subagent_session_id, '') != '' OR category = 'Task' OR tool_name LIKE '%subagent%' THEN 'subagent' ELSE '' END,
+			    category = CASE WHEN COALESCE(subagent_session_id, '') != '' OR category = 'Task' OR tool_name LIKE '%subagent%' THEN 'Task' ELSE '' END,
 			    input_json = NULL, skill_name = NULL,
 			    result_content_length = NULL, result_content = NULL,
 			    file_path = NULL
@@ -781,6 +828,7 @@ func compactCopiedSessionsForUsageTx(
 			    (length(token_usage) > 0 AND model != ''
 			       AND model != '<synthetic>')
 			    OR (role = 'assistant' AND model != '<synthetic>')
+			    OR (role = 'user' AND is_system=0 AND source_subtype!='tool_result' AND session_id IN (SELECT id FROM sessions WHERE agent IN ('claude','codex')))
 			    OR EXISTS (SELECT 1 FROM tool_calls tc
 			               WHERE tc.message_id = messages.id))`},
 		{"message payloads", `
@@ -789,6 +837,8 @@ func compactCopiedSessionsForUsageTx(
 			    has_tool_use = EXISTS (SELECT 1 FROM tool_calls tc
 			                           WHERE tc.message_id = messages.id),
 			    content_length = 0, is_system = 0,
+			    timestamp = CASE WHEN role='user' THEN '' ELSE timestamp END,
+			    source_uuid = CASE WHEN role='user' THEN '' ELSE source_uuid END,
 			    source_type = '', source_subtype = '', prompt_source = '',
 			    source_parent_uuid = '', is_sidechain = 0,
 			    is_compact_boundary = 0

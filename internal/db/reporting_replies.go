@@ -417,23 +417,59 @@ func addReportingTouchCatalog(hour *export.ReportingHour, start, end time.Time, 
 	}
 
 	add := func(id string, touch reportingTouch) {
-		session, known := sessions[id]
-		if !known || machine != "" && source.sessionOrigin(session, export.ReportingTouchSchemaVersion) != machine || len(selected) > 0 && !selected[touch.project] {
+		_, known := sessions[id]
+		if !known || len(selected) > 0 && !selected[touch.project] {
 			return
 		}
 		entry := projects[touch.project]
 		entry.ProjectKey = ""
 		hour.Joint.Projects[touch.project] = entry
 	}
+	addReportingContributingTouches(contributing, replies, add)
+	addReportingTimedTouches(timed, sessions, source, machine, add)
+}
+
+func reportingContributionReferences(virtual map[string]activity.SessionMeta, usage []activity.UsageRow, sessions map[string]activity.SessionMeta, references map[string]export.ProjectReference, replies reportingReplies) map[string]export.ProjectReference {
+	result := make(map[string]export.ProjectReference, len(virtual))
+	for id, session := range virtual {
+		original, _, _ := strings.Cut(id, "\x00")
+		result[id] = reportingReplyReference(original, session.Project, sessions, references, replies)
+	}
+	for _, row := range usage {
+		if row.SourceSessionID == "" {
+			continue
+		}
+		ref := reportingReplyReference(row.SourceSessionID, row.Project, sessions, references, replies)
+		if ref.Resolution != export.ProjectResolutionUnknown {
+			result[row.SessionID] = ref
+		}
+	}
+	return result
+}
+
+func addReportingTimedTouches(timed []reportingTimedTouch, sessions map[string]activity.SessionMeta, source reportingDaySource, machine string, add func(string, reportingTouch)) {
+	for _, item := range timed {
+		session, ok := sessions[item.sessionID]
+		if ok && (machine == "" || source.sessionOrigin(session, export.ReportingTouchSchemaVersion) == machine) {
+			add(item.sessionID, item.touch)
+		}
+	}
+}
+
+func addReportingContributingTouches(contributing map[string]map[int]bool, replies reportingReplies, add func(string, reportingTouch)) {
 	for id, indices := range contributing {
+		items, ok := replies[id]
+		if !ok {
+			continue
+		}
 		for index := range indices {
-			for _, touch := range replies[id][index].touches {
+			if index < 0 || index >= len(items) {
+				continue
+			}
+			for _, touch := range items[index].touches {
 				add(id, touch)
 			}
 		}
-	}
-	for _, item := range timed {
-		add(item.sessionID, item.touch)
 	}
 }
 

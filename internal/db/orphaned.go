@@ -2222,7 +2222,7 @@ func (d *DB) CopySessionMetadataFrom(
 	if err := restoreBranchPushLinksTx(ctx, tx); err != nil {
 		return err
 	}
-	if err := copyRepositoryTouchEvidence(ctx, tx); err != nil {
+	if err := copyRepositoryTouchEvidence(ctx, tx, d.usageOnlyStorage()); err != nil {
 		return fmt.Errorf("copying repository touches: %w", err)
 	}
 	return tx.Commit()

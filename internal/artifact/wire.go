@@ -429,7 +429,7 @@ func segmentMessageFromDB(msg db.Message) segmentMessage {
 		for i, call := range msg.ToolCalls {
 			record.ToolCalls[i] = segmentToolCall{
 				RepositoryTouches:   call.RepositoryTouches,
-				CallIndex:           i,
+				CallIndex:           max(i, call.CallIndex),
 				ToolName:            call.ToolName,
 				Category:            call.Category,
 				ToolUseID:           call.ToolUseID,

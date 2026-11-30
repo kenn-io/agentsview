@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 )
@@ -72,12 +73,26 @@ func TestArtifactSyncPreservesReportingRepositoryTouch(t *testing.T) {
 			assert.True(t, found)
 		}
 		parts := []string{fmt.Sprintf("projects=%d", len(hour.Joint.Projects))}
+		localRepositories := make(map[string]bool)
+		for _, entry := range hour.Joint.Projects {
+			if entry.Identity != nil && entry.Identity.Kind == export.ProjectKindMachineRoot {
+				require.NotEmpty(t, entry.Identity.RepositoryKey)
+				localRepositories[entry.Identity.RepositoryKey] = true
+				parts = append(parts, "local:"+entry.Identity.RepositoryKey)
+			}
+		}
 		for _, row := range hour.Usage.ByProject {
 			parts = append(parts, fmt.Sprintf("usage:%s:%d:%v", row.Project, row.OutputTokens, row.Cost))
 		}
 		for _, row := range hour.Activity.ByProject {
-			parts = append(parts, fmt.Sprintf("activity:%s:%.3f", row.Project, row.AgentMinutes))
+			entry := hour.Joint.Projects[row.ProjectKey]
+			identity := ""
+			if entry.Identity != nil {
+				identity = entry.Identity.RepositoryKey
+			}
+			parts = append(parts, fmt.Sprintf("activity:%s:%s:%.3f", row.Project, identity, row.AgentMinutes))
 		}
+		require.GreaterOrEqual(t, len(localRepositories), 2)
 		slices.Sort(parts)
 		summary := strings.Join(parts, " ")
 		summaries = append(summaries, summary)
@@ -120,4 +135,66 @@ func artifactTouchRefs(t *testing.T, d *db.DB, observations ...export.ProjectIde
 		refs = append(refs, ref)
 	}
 	return refs
+}
+
+func TestArtifactRepositoryCallPositionsSurviveSegment(t *testing.T) {
+	messages := []db.Message{{SessionID: "s", Ordinal: 1, Role: "assistant", ToolCalls: []db.ToolCall{
+		{ToolUseID: "first", CallIndex: 0},
+		{ToolUseID: "second", CallIndex: 1},
+	}}}
+	encoded, err := encodeSegment(messages)
+	require.NoError(t, err)
+	decoded, err := decodeSegment(encoded)
+	require.NoError(t, err)
+	require.Len(t, decoded, 1)
+	require.Len(t, decoded[0].ToolCalls, 2)
+	assert.Equal(t, 0, decoded[0].ToolCalls[0].CallIndex)
+	assert.Equal(t, 1, decoded[0].ToolCalls[1].CallIndex)
+}
+
+func TestArtifactSyncPromotesOriginRepositoryRemote(t *testing.T) {
+	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
+		t.Run(string(policy), func(t *testing.T) {
+			ctx := t.Context()
+			source, destination := testDB(t), testDB(t)
+			destination.SetArchiveContent(policy)
+			require.NoError(t, source.ConfigureArtifactLocalMachine(ctx, "0123456789abcdef0123456789abcdef"))
+			require.NoError(t, destination.ConfigureArtifactLocalMachine(ctx, "fedcba9876543210fedcba9876543210"))
+			obs := export.ProjectIdentityObservation{SessionID: "s", Project: "app", Machine: "local", RootPath: "/workspace/app", RepositoryPath: "/workspace/app", WorktreeRootPath: "/workspace/app", WorktreeRelationship: export.WorktreeMain}
+			msgs := []db.Message{{SessionID: "s", Ordinal: 0, Role: "user", Content: "work", Timestamp: "2026-07-28T12:00:00Z"}, {SessionID: "s", Ordinal: 1, Role: "assistant", Content: "done", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []db.ToolCall{{ToolUseID: "first", ToolName: "Read", RepositoryTouches: artifactTouchRefs(t, source, export.ProjectIdentityObservation{Project: "first", Machine: "local", RootPath: "/workspace/first", GitRemote: "https://example.com/first.git"})}, {ToolUseID: "call", CallIndex: 1, ToolName: "Read", FilePath: "/workspace/app/file", RepositoryTouches: artifactTouchRefs(t, source, obs)}}}}
+			_, err := source.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{Session: db.Session{ID: "s", Agent: "codex", Machine: "local", Project: "notes", StartedAt: new("2026-07-28T12:00:00Z"), EndedAt: new("2026-07-28T12:01:00Z"), MessageCount: 2, UserMessageCount: 1}, Messages: msgs, ReplaceMessages: true}})
+			require.NoError(t, err)
+			repoA, err := OpenRepository(ctx, t.TempDir())
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = repoA.Close() })
+			repoB, err := OpenRepository(ctx, t.TempDir())
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = repoB.Close() })
+			target := t.TempDir()
+			syncBoth := func() {
+				_, syncErr := SyncWithRepository(ctx, source, repoA, SyncOptions{Target: target, Origin: "source"})
+				err = syncErr
+				require.NoError(t, err)
+				_, syncErr = SyncWithRepository(ctx, destination, repoB, SyncOptions{Target: target, Origin: "destination"})
+				err = syncErr
+				require.NoError(t, err)
+			}
+			syncBoth()
+			obs.GitRemote = "https://example.com/app.git"
+			scope, err := source.RepositoryTouchScope(ctx)
+			require.NoError(t, err)
+			remote, ok := export.RepositoryTouchReference(obs, scope)
+			require.True(t, ok)
+			remote.Identity.RootKey = export.ResolveProjectReferenceFromObservation(obs, scope).Identity.RootKey
+			msgs[1].ToolCalls[1].RepositoryTouches = []export.ProjectReference{remote}
+			require.NoError(t, source.ReplaceSessionMessages(ctx, "s", msgs))
+			syncBoth()
+			data, err := destination.LoadArtifactExportData(ctx, "source~s", artifactExportLoadLimits(productionArtifactLimits()))
+			require.NoError(t, err)
+			require.Len(t, data.Messages, 2)
+			require.Len(t, data.Messages[1].ToolCalls, 2)
+			require.Len(t, data.Messages[1].ToolCalls[1].RepositoryTouches, 1)
+			require.Equal(t, "example.com/app", data.Messages[1].ToolCalls[1].RepositoryTouches[0].Identity.NormalizedRemote)
+		})
+	}
 }

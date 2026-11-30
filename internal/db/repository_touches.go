@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"reflect"
 
@@ -44,6 +45,13 @@ func decodeArtifactRepositoryTouches(raw string) ([]export.ProjectReference, err
 func (db *DB) RepositoryTouchScope(ctx context.Context) (export.IdentityScope, error) {
 	id, salt, err := reportingArchiveScope(ctx, db.getReader())
 	return export.IdentityScope{ArchiveID: id, ArchiveSalt: salt}, err
+}
+
+func carryRepositoryTouchesForWrite(tx transactionQueries, write SessionBatchWrite, msgs []Message) error {
+	if write.artifactImport {
+		return saveObservedRepositoryTouches(tx, write.Session.ID, msgs)
+	}
+	return carryRepositoryTouches(tx, write.Session.ID, msgs)
 }
 
 // carryRepositoryTouches keeps observations captured while a checkout existed.
@@ -171,11 +179,114 @@ func mergeRepositoryTouchEvidence(saved, observed []export.ProjectReference) []e
 
 // copyRepositoryTouchEvidence preserves saved identities during a rebuild,
 // upgrading a local identity only when the same checkout now has a remote.
-func copyRepositoryTouchEvidence(ctx context.Context, tx *sql.Tx) error {
+func copyRepositoryTouchEvidence(ctx context.Context, tx *sql.Tx, usageOnly bool) error {
 	if !oldDBHasColumn(ctx, tx, "tool_calls", "repository_touches") {
-		return nil
+		return cleanupUsageRebuildTouches(ctx, tx, usageOnly)
+	}
+	return copyRepositoryTouchesForPolicy(ctx, tx, usageOnly)
+}
+
+func cleanupUsageRebuildTouches(ctx context.Context, tx *sql.Tx, usageOnly bool) error {
+	if usageOnly {
+		return removeUsageRebuildTouches(ctx, tx)
+	}
+	return nil
+}
+
+func copyRepositoryTouchesForPolicy(ctx context.Context, tx *sql.Tx, usageOnly bool) error {
+	if usageOnly {
+		return copyUsageRepositoryTouchRows(ctx, tx)
 	}
 	return copyRepositoryTouchRows(ctx, tx)
+}
+
+type usageTouchCopy struct {
+	oldID, toolName, category, subagent, sessionID, newID, oldRaw, newRaw string
+	rowID                                                                 int64
+	index, oldCount                                                       int
+	sameOrdinal                                                           bool
+}
+
+func copyUsageRepositoryTouchRows(ctx context.Context, tx *sql.Tx) error {
+	rows, err := tx.QueryContext(ctx, `SELECT COALESCE(old.tool_use_id,''),old.tool_name,old.category,COALESCE(old.subagent_session_id,''),newmsg.session_id,COALESCE(new.tool_use_id,''),old.repository_touches,COALESCE(new.repository_touches,''),new.id,COALESCE(old.call_index,0),oldmsg.ordinal=newmsg.ordinal,
+ (SELECT count(*) FROM old_db.tool_calls o WHERE o.session_id=old.session_id AND o.tool_use_id=old.tool_use_id AND COALESCE(o.call_index,0)=COALESCE(old.call_index,0))
+ FROM old_db.tool_calls old JOIN old_db.messages oldmsg ON oldmsg.id=old.message_id
+ LEFT JOIN _codex_session_ids map ON map.source_id=old.session_id
+ JOIN messages newmsg ON newmsg.session_id=COALESCE(map.target_id,old.session_id) AND newmsg.role=oldmsg.role AND (newmsg.ordinal=oldmsg.ordinal OR (COALESCE(old.tool_use_id,'')<>'' AND EXISTS(SELECT 1 FROM tool_calls candidate WHERE candidate.message_id=newmsg.id AND COALESCE(candidate.call_index,0)=COALESCE(old.call_index,0))))
+ JOIN tool_calls new ON new.message_id=newmsg.id AND COALESCE(new.call_index,0)=COALESCE(old.call_index,0)
+ WHERE old.repository_touches IS NOT NULL`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var calls []usageTouchCopy
+	for rows.Next() {
+		var call usageTouchCopy
+		if err := rows.Scan(&call.oldID, &call.toolName, &call.category, &call.subagent, &call.sessionID, &call.newID, &call.oldRaw, &call.newRaw, &call.rowID, &call.index, &call.sameOrdinal, &call.oldCount); err != nil {
+			return err
+		}
+		calls = append(calls, call)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	if len(calls) == 0 {
+		return removeUsageRebuildTouches(ctx, tx)
+	}
+	_, salt, err := reportingArchiveScope(ctx, tx)
+	if err != nil {
+		return err
+	}
+	for _, call := range calls {
+		if err := restoreUsageRepositoryTouch(ctx, tx, salt, call); err != nil {
+			return err
+		}
+	}
+	return removeUsageRebuildTouches(ctx, tx)
+}
+
+func removeUsageRebuildTouches(ctx context.Context, tx *sql.Tx) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM tool_calls WHERE tool_name='' AND repository_touches IS NULL`); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE messages SET has_tool_use=0 WHERE has_tool_use<>0 AND NOT EXISTS(SELECT 1 FROM tool_calls WHERE message_id=messages.id)`)
+	return err
+}
+
+func restoreUsageRepositoryTouch(ctx context.Context, tx *sql.Tx, salt string, call usageTouchCopy) error {
+	oldID := call.oldID
+	if call.toolName != "" && !usageOnlySubagentCallRequired(ToolCall{ToolName: call.toolName, Category: call.category, SubagentSessionID: call.subagent}) {
+		oldID = usageRepositoryTouchKey(oldID, call.sessionID, salt)
+	}
+	if call.newID != "" && oldID != "" && call.newID != oldID {
+		return nil
+	}
+	if !call.sameOrdinal {
+		var count int
+		if oldID == "" || call.oldCount != 1 || call.newID != oldID {
+			return nil
+		}
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM tool_calls WHERE session_id=? AND COALESCE(tool_use_id,'')=? AND COALESCE(call_index,0)=?`, call.sessionID, oldID, call.index).Scan(&count); err != nil {
+			return err
+		}
+		if count != 1 {
+			return nil
+		}
+	}
+	saved, err := decodeRepositoryTouches(call.oldRaw)
+	if err != nil {
+		return err
+	}
+	observed, err := decodeRepositoryTouches(call.newRaw)
+	if err != nil {
+		return err
+	}
+	value, err := encodeRepositoryTouches(ToolCall{RepositoryTouches: mergeRepositoryTouchEvidence(saved, observed)})
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE tool_calls SET repository_touches=? WHERE id=?`, value, call.rowID)
+	return err
 }
 
 func copyRepositoryTouchRows(ctx context.Context, tx *sql.Tx) error {

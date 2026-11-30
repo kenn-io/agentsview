@@ -1063,20 +1063,26 @@ func TestCopyOrphanedDataProjectsArchiveContent(t *testing.T) {
 
 		messages, err := destination.GetAllMessages(t.Context(), "archived")
 		require.NoError(t, err)
-		require.Len(t, messages, 2)
-		assert.Equal(t, []int{1, 2}, []int{messages[0].Ordinal, messages[1].Ordinal})
-		assert.Empty(t, messages[0].Content)
-		assert.Empty(t, messages[1].Content)
+		require.Len(t, messages, 3)
+		assert.Equal(t, []int{0, 1, 2}, []int{messages[0].Ordinal, messages[1].Ordinal, messages[2].Ordinal})
+		for _, message := range messages {
+			assert.Empty(t, message.Content)
+		}
 		pins, err := destination.ListPinnedMessages(t.Context(), "archived", "")
 		require.NoError(t, err)
 		require.Len(t, pins, 1)
 		assert.Nil(t, pins[0].Note, "copied pins lose their notes on a usage archive")
 		assert.JSONEq(t, `{"input_tokens":10,"output_tokens":2}`,
-			string(messages[0].TokenUsage))
-		assert.False(t, messages[0].HasToolUse)
+			string(messages[1].TokenUsage))
 		assert.True(t, messages[1].HasToolUse)
 		require.Len(t, messages[1].ToolCalls, 1)
-		call := messages[1].ToolCalls[0]
+		assert.Equal(t, map[int]string{1: "app"}, savedTouchLabels(t, destination, "archived"))
+		assert.NotEqual(t, "tool-use-1", messages[1].ToolCalls[0].ToolUseID)
+		assert.Empty(t, messages[1].ToolCalls[0].InputJSON)
+		assert.Empty(t, messages[1].ToolCalls[0].FilePath)
+		assert.True(t, messages[2].HasToolUse)
+		require.Len(t, messages[2].ToolCalls, 1)
+		call := messages[2].ToolCalls[0]
 		assert.Equal(t, "subagent", call.ToolName)
 		assert.Equal(t, "Task", call.Category)
 		assert.Equal(t, "tool-use-2", call.ToolUseID)

@@ -69,7 +69,7 @@ func (o repositoryTouchObserver) observeCall(session db.Session, call *db.ToolCa
 	}
 	locations := repositoryTouchLocations(session.Cwd, *call)
 	if len(locations) > 0 && o.e.db.ArchiveContent().UsageOnly() {
-		db.PrepareUsageRepositoryTouchKey(call, session.ID, o.scope.ArchiveSalt)
+		o.prepareUsageTouch(call, session.ID)
 	}
 	for _, path := range locations {
 		ref, ok := o.reference(session, path)
@@ -80,6 +80,13 @@ func (o repositoryTouchObserver) observeCall(session db.Session, call *db.ToolCa
 			continue
 		}
 		call.RepositoryTouches = append(call.RepositoryTouches, ref)
+	}
+}
+
+func (o repositoryTouchObserver) prepareUsageTouch(call *db.ToolCall, sessionID string) {
+	db.PrepareUsageRepositoryTouchKey(call, sessionID, o.scope.ArchiveSalt)
+	if o.e.archiveRebuildIndex != nil {
+		db.KeepUsageRebuildTouch(call)
 	}
 }
 

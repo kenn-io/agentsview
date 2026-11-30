@@ -3,6 +3,7 @@ package db
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -235,4 +236,100 @@ func TestCopyRepositoryTouchesMatchesRepeatedAndMissingIDs(t *testing.T) {
 	require.NoError(t, dest.ReplaceSessionMessages(ctx, "s", calls))
 	require.NoError(t, dest.CopySessionMetadataFrom(ctx, sourcePath))
 	require.Equal(t, map[int]string{1: "app", 3: "lib", 5: "third"}, savedTouchLabels(t, dest, "s"))
+}
+
+func TestUsageOnlyOrphanCopyKeepsRepositoryTouches(t *testing.T) {
+	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
+		t.Run(string(policy), func(t *testing.T) {
+			ctx := t.Context()
+			sourcePath := filepath.Join(t.TempDir(), "source.db")
+			source := testDBAtPath(t, sourcePath, "source")
+			source.SetArchiveContent(policy)
+			require.NoError(t, source.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local"}))
+			messages := []Message{
+				{SessionID: "s", Ordinal: 0, Role: "user", Content: "private prompt"},
+				{SessionID: "s", Ordinal: 1, Role: "assistant", Content: "private answer", Model: "model", TokenUsage: []byte(`{"output_tokens":10}`), ToolCalls: []ToolCall{{ToolUseID: "call", ToolName: "Read", InputJSON: `{"path":"private"}`, RepositoryTouches: testTouch("app")}}},
+			}
+			require.NoError(t, source.ReplaceSessionMessages(ctx, "s", messages))
+			require.NoError(t, source.Close())
+			dest := testDB(t)
+			dest.SetArchiveContent(config.ArchiveContentUsage)
+			_, err := dest.CopyOrphanedDataFrom(ctx, sourcePath)
+			require.NoError(t, err)
+			copied, err := dest.GetAllMessages(ctx, "s")
+			require.NoError(t, err)
+			require.Len(t, copied, 2)
+			assert.Equal(t, "user", copied[0].Role)
+			assert.Equal(t, map[int]string{1: "app"}, savedTouchLabels(t, dest, "s"))
+			for _, msg := range copied {
+				assert.Empty(t, msg.Content)
+				for _, call := range msg.ToolCalls {
+					assert.Empty(t, call.InputJSON)
+					assert.Empty(t, call.FilePath)
+				}
+			}
+		})
+	}
+}
+
+func TestUsageOnlyRebuildKeepsSavedTouchFromFullArchive(t *testing.T) {
+	for _, tc := range []struct{ fresh, moved bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
+		t.Run(fmt.Sprintf("fresh=%t/moved=%t", tc.fresh, tc.moved), func(t *testing.T) {
+			ctx := t.Context()
+			sourcePath := filepath.Join(t.TempDir(), "source.db")
+			source := testDBAtPath(t, sourcePath, "source")
+			require.NoError(t, source.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+			require.NoError(t, source.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local"}))
+			messages := []Message{{SessionID: "s", Ordinal: 0, Role: "user", Content: "private"}, {SessionID: "s", Ordinal: 1, Role: "assistant", Model: "model", TokenUsage: []byte(`{"output_tokens":10}`), ToolCalls: []ToolCall{{ToolUseID: "call", ToolName: "Read", RepositoryTouches: testTouch("app")}}}}
+			require.NoError(t, source.ReplaceSessionMessages(ctx, "s", messages))
+			require.NoError(t, source.Close())
+			dest := testDB(t)
+			dest.SetArchiveContent(config.ArchiveContentUsage)
+			require.NoError(t, dest.CopyArchiveIdentityFrom(ctx, sourcePath))
+			require.NoError(t, dest.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local"}))
+			scope, err := dest.RepositoryTouchScope(ctx)
+			require.NoError(t, err)
+			messages[1].ToolCalls[0].RepositoryTouches = nil
+			if tc.fresh {
+				messages[1].ToolCalls[0].RepositoryTouches = testTouch("changed")
+			}
+			if tc.moved {
+				messages[1].Ordinal = 3
+			}
+			PrepareUsageRepositoryTouchKey(&messages[1].ToolCalls[0], "s", scope.ArchiveSalt)
+			KeepUsageRebuildTouch(&messages[1].ToolCalls[0])
+			require.NoError(t, dest.ReplaceSessionMessages(ctx, "s", messages))
+			require.NoError(t, dest.CopySessionMetadataFrom(ctx, sourcePath))
+			assert.Equal(t, map[int]string{messages[1].Ordinal: "app"}, savedTouchLabels(t, dest, "s"))
+		})
+	}
+}
+
+func TestUsageOnlyRebuildMatchesMovedCallsByOpaqueID(t *testing.T) {
+	ctx := t.Context()
+	sourcePath := filepath.Join(t.TempDir(), "source.db")
+	source := testDBAtPath(t, sourcePath, "source")
+	require.NoError(t, source.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+	require.NoError(t, source.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local"}))
+	messages := []Message{
+		{SessionID: "s", Ordinal: 1, Role: "assistant", ToolCalls: []ToolCall{{ToolUseID: "first", ToolName: "Read", RepositoryTouches: testTouch("first")}}},
+		{SessionID: "s", Ordinal: 2, Role: "assistant", ToolCalls: []ToolCall{{ToolUseID: "second", ToolName: "Read", RepositoryTouches: testTouch("second")}}},
+	}
+	require.NoError(t, source.ReplaceSessionMessages(ctx, "s", messages))
+	require.NoError(t, source.Close())
+	dest := testDB(t)
+	dest.SetArchiveContent(config.ArchiveContentUsage)
+	require.NoError(t, dest.CopyArchiveIdentityFrom(ctx, sourcePath))
+	require.NoError(t, dest.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local"}))
+	scope, err := dest.RepositoryTouchScope(ctx)
+	require.NoError(t, err)
+	for i := range messages {
+		messages[i].Ordinal = 4 - i
+		messages[i].ToolCalls[0].RepositoryTouches = nil
+		PrepareUsageRepositoryTouchKey(&messages[i].ToolCalls[0], "s", scope.ArchiveSalt)
+		KeepUsageRebuildTouch(&messages[i].ToolCalls[0])
+	}
+	require.NoError(t, dest.ReplaceSessionMessages(ctx, "s", messages))
+	require.NoError(t, dest.CopySessionMetadataFrom(ctx, sourcePath))
+	assert.Equal(t, map[int]string{4: "first", 3: "second"}, savedTouchLabels(t, dest, "s"))
 }

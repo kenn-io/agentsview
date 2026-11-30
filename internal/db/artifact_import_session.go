@@ -15,6 +15,12 @@ type ArtifactImportedSessionResult struct {
 	Suppressed      bool
 }
 
+func sanitizeArtifactSessionBatchWrite(ctx context.Context, write SessionBatchWrite) (SessionBatchWrite, error) {
+	write, err := sanitizeSessionBatchWriteContext(ctx, write)
+	write.artifactImport = true
+	return write, err
+}
+
 // ApplyArtifactImportedSession atomically checks ownership, writes one
 // imported session when safe, and records its exact manifest provenance.
 func (db *DB) ApplyArtifactImportedSession(
@@ -72,7 +78,7 @@ func (db *DB) applyArtifactImportedSession(
 			"artifact imported session write does not match provenance",
 		)
 	}
-	write, err := sanitizeSessionBatchWriteContext(ctx, write)
+	write, err := sanitizeArtifactSessionBatchWrite(ctx, write)
 	if err != nil {
 		return result, err
 	}

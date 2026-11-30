@@ -567,11 +567,7 @@ func reportingHoursFromMachineSource(
 				return !ok
 			})
 			hourActivityUsage = reportingActivityUsage(hourUsage, active)
-			hourReferences = make(map[string]export.ProjectReference, len(hourByID))
-			for id, session := range hourByID {
-				original, _, _ := strings.Cut(id, "\x00")
-				hourReferences[id] = reportingReplyReference(original, session.Project, sessionByID, references, replies)
-			}
+			hourReferences = reportingContributionReferences(hourByID, hourUsage, sessionByID, references, replies)
 		}
 		aggregate := activity.AggregateCandidates
 		if export.IsJointReportingSchema(schemaVersion) {
