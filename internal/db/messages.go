@@ -1412,10 +1412,7 @@ func multiRowPlaceholders(rows, cols int) string {
 func insertToolCallsChunkTx(
 	tx transactionQueries, calls []ToolCall,
 ) error {
-	return insertRetainedToolCallsChunkTx(tx, retainedUsageToolCalls(calls))
-}
-
-func insertRetainedToolCallsChunkTx(tx transactionQueries, calls []ToolCall) error {
+	calls = retainedUsageToolCalls(calls)
 	if len(calls) == 0 {
 		return nil
 	}

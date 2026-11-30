@@ -111,20 +111,15 @@ func carryRepositoryTouchesForWrite(tx transactionQueries, write SessionBatchWri
 
 // carryRepositoryTouches keeps observations captured while a checkout existed.
 func carryRepositoryTouches(tx transactionQueries, sessionID string, msgs []Message) error {
-	saved, err := loadNormalizedTouchCalls(tx, sessionID, msgs)
+	saved, err := loadRepositoryTouchCalls(tx, sessionID)
+	if err == nil {
+		saved, err = normalizeSavedTouchKeys(tx, sessionID, saved, msgs)
+	}
 	if err != nil {
 		return err
 	}
 	attachRepositoryTouchCalls(saved, msgs)
 	return saveObservedRepositoryTouches(tx, sessionID, msgs)
-}
-
-func loadNormalizedTouchCalls(tx transactionQueries, sessionID string, msgs []Message) ([]repositoryTouchCall, error) {
-	saved, err := loadRepositoryTouchCalls(tx, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	return normalizeSavedTouchKeys(tx, sessionID, saved, msgs)
 }
 
 type repositoryTouchCallKey struct {
