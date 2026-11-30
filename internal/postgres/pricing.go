@@ -651,7 +651,7 @@ func reconcileModelPricing(
 }
 
 // readPGPricingMeta reads a pricing_meta value. Returns "" if not found.
-func readPGPricingMeta(ctx context.Context, tx pgRowQueryer, key string) (string, error) {
+func readPGPricingMeta(ctx context.Context, tx pgGenAIPricingQuerier, key string) (string, error) {
 	var value string
 	err := tx.QueryRowContext(ctx,
 		`SELECT value FROM pricing_meta WHERE key = $1`, key,
@@ -663,10 +663,6 @@ func readPGPricingMeta(ctx context.Context, tx pgRowQueryer, key string) (string
 		return "", fmt.Errorf("reading pg pricing meta %q: %w", key, err)
 	}
 	return value, nil
-}
-
-type pgRowQueryer interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
 func upsertPGPricingMeta(ctx context.Context, tx *sql.Tx, key, value string) error {

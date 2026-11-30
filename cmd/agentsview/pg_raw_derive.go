@@ -259,7 +259,6 @@ func prepareHostedPGServe(ctx context.Context, app config.Config, pg config.PGCo
 			embeddingRuntime.Start()
 		}
 	}
-
 	return startup, nil
 }
 

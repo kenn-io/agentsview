@@ -62,7 +62,6 @@ type Store interface {
 	SetPricingMetaContext(context.Context, string, string) error
 	ListModelPricing(context.Context) ([]db.ModelPricing, error)
 	ReconcileModelPricingContext(context.Context, []db.ModelPricing, []string, db.PricingMeta) error
-	DeleteModelPricingContext(context.Context, []string) error
 	UpsertGenAIPricing(context.Context, db.GenAIPricingDocument) error
 	InsertMissingGenAIPricing(context.Context, db.GenAIPricingDocument) error
 	InsertMissingModelPricing(context.Context, []db.ModelPricing) error
@@ -70,10 +69,6 @@ type Store interface {
 
 // RefreshStore runs the startup and scheduled refresh against a pricing store.
 func RefreshStore(ctx context.Context, store Store, fetch func(context.Context) (pricing.Catalog, error)) error {
-	return refreshHosted(ctx, store, fetch)
-}
-
-func refreshHosted(ctx context.Context, store Store, fetch func(context.Context) (pricing.Catalog, error)) error {
 	_, err := refreshAtWithWriteLock(ctx, store, fetch, time.Now(), func(ctx context.Context) error {
 		return seedHostedFallback(ctx, store)
 	}, runUnlocked)
@@ -127,7 +122,7 @@ func SeedFallback(database *db.DB) error {
 
 // SeedFallbackContext is SeedFallback with cancellation checks between each
 // catalog operation. It is intended for bounded, short-lived workflows.
-func SeedFallbackContext(ctx context.Context, database Store) error {
+func SeedFallbackContext(ctx context.Context, database *db.DB) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -495,7 +490,7 @@ func seedEmbeddedGenAI(ctx context.Context, database Store) error {
 // never leaves an OpenRouter row beside or under an embedded one while
 // the ownership list still claims it. Databases that never stored the
 // list keep none.
-func storeFallbackContext(ctx context.Context, database Store) error {
+func storeFallbackContext(ctx context.Context, database *db.DB) error {
 	value, err := database.GetPricingMetaContext(
 		ctx, pricing.OpenRouterModelsMetaKey,
 	)

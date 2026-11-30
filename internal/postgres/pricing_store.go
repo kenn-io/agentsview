@@ -80,12 +80,6 @@ func (s *PricingStore) ReconcileModelPricingContext(
 	})
 }
 
-func (s *PricingStore) DeleteModelPricingContext(ctx context.Context, patterns []string) error {
-	return s.write(ctx, func(tx *sql.Tx) error {
-		return deletePGModelPricing(ctx, tx, patterns)
-	})
-}
-
 // InsertMissingGenAIPricing writes the embedded GenAI document when none is
 // stored, or replaces an older embedded one, never a fetched one.
 func (s *PricingStore) InsertMissingGenAIPricing(

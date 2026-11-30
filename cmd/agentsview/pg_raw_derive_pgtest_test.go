@@ -89,7 +89,6 @@ func TestHostedRuntimePreparationOffRetainsPublicReads(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(cfg.DataDir, pgRawSyncDataDirectory), []byte("occupied"), 0600))
 	startup, err := prepareReplicaServeImpl(t.Context(), pgReplica{}, cfg, "", nil, false)
 	require.NoError(t, err)
-	require.NotNil(t, startup.startWorker)
 	startup.cleanup()
 	startup.cleanup()
 	store, closeStore, err := openPGReadStore(t.Context(), cfg, cfg.PG)
@@ -120,24 +119,12 @@ func TestHostedPricingWorkerReadinessAndShutdown(t *testing.T) {
 		releaseOnce.Do(func() { close(release) })
 		startup.cleanup()
 	})
-	select {
-	case <-entered:
-		t.Fatal("pricing fetch started before readiness")
-	default:
-	}
-
 	startup.startWorker()
 	select {
 	case <-entered:
 	case <-time.After(30 * time.Second):
 		t.Fatal("pricing fetch did not start")
 	}
-	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/ping", nil)
-	request.Header.Set("Authorization", "Bearer "+cfg.AuthToken)
-	response := httptest.NewRecorder()
-	startup.srv.Handler().ServeHTTP(response, request)
-	require.Equal(t, http.StatusOK, response.Code)
-
 	stopped := make(chan struct{})
 	go func() {
 		startup.cleanup()

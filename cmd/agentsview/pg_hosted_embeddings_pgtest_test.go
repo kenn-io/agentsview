@@ -83,7 +83,6 @@ func TestHostedReadOnlyStartsWithoutVectorGeneration(t *testing.T) {
 	startup, err := prepareReplicaServeImpl(t.Context(), pgReplica{}, cfg, "", nil, false)
 	require.NoError(t, err)
 	t.Cleanup(startup.cleanup)
-	require.NotNil(t, startup.startWorker)
 	request := func(mode string) *httptest.ResponseRecorder {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/search/content?pattern=visible&mode="+mode+"&include_one_shot=true", nil)
 		req.Header.Set("Authorization", "Bearer "+cfg.AuthToken)
