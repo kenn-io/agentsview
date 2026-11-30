@@ -321,3 +321,83 @@ func TestSyncRepositoryTouchSurvivesDeletedCheckout(t *testing.T) {
 		})
 	}
 }
+
+// reportingBackfillFixture holds one undiscovered checkout and one saved touch.
+func reportingBackfillFixture(t *testing.T) (*db.DB, db.ReportingExportOptions) {
+	t.Helper()
+	ctx := t.Context()
+	database := openTestDB(t)
+	require.NoError(t, database.ConfigureArtifactLocalMachine(ctx, "0123456789abcdef0123456789abcdef"))
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "app", ".git"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "app", ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/app.git\n"), 0o644))
+	require.NoError(t, database.UpsertSession(ctx, db.Session{ID: "s", Agent: "codex", Machine: "local", Project: "notes", Cwd: root, StartedAt: new("2026-07-28T12:00:00Z"), EndedAt: new("2026-07-28T12:01:00Z")}))
+	scope, err := database.RepositoryTouchScope(ctx)
+	require.NoError(t, err)
+	ref, ok := export.RepositoryTouchReference(export.ProjectIdentityObservation{Project: "lib", Machine: "local", RootPath: filepath.Join(root, "lib"), GitRemote: "https://example.com/lib.git"}, scope)
+	require.True(t, ok)
+	require.NoError(t, database.ReplaceSessionMessages(ctx, "s", []db.Message{
+		{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
+		{SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", ToolCalls: []db.ToolCall{
+			{ToolUseID: "a", ToolName: "Read", InputJSON: `{"path":"app/file"}`},
+			{ToolUseID: "b", ToolName: "Read", InputJSON: `{"path":"lib/file"}`, RepositoryTouches: []export.ProjectReference{ref}},
+		}},
+	}))
+	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
+	return database, db.ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true}
+}
+
+func TestArchiveOnlyStartupCompletesReportingPreparation(t *testing.T) {
+	ctx := t.Context()
+	database, opts := reportingBackfillFixture(t)
+	require.NoError(t, database.EnableArchiveOnly(ctx))
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `DELETE FROM stats WHERE key='repository_touches_backfill_v1'`)
+		return err
+	}))
+	engine := NewEngine(ctx, database, EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+	require.NoError(t, engine.RunStartupProjectIdentityBackfill(ctx))
+	_, err := database.ExportReportingDay(ctx, opts)
+	require.NoError(t, err)
+	rows, err := database.Reader().Query(ctx, `SELECT repository_touches FROM tool_calls WHERE session_id='s' ORDER BY call_index`)
+	require.NoError(t, err)
+	defer rows.Close()
+	require.True(t, rows.Next())
+	var missing sql.NullString
+	require.NoError(t, rows.Scan(&missing))
+	assert.False(t, missing.Valid, "archive-only preparation must not probe the receiving host")
+	require.True(t, rows.Next())
+	var saved sql.NullString
+	require.NoError(t, rows.Scan(&saved))
+	assert.True(t, saved.Valid, "previously saved evidence must survive")
+	assert.Contains(t, saved.String, "example.com/lib")
+	require.NoError(t, rows.Err())
+}
+
+func TestReportingPreparationAfterRebuild(t *testing.T) {
+	for _, archiveOnly := range []bool{false, true} {
+		t.Run(fmt.Sprint("archive-only=", archiveOnly), func(t *testing.T) {
+			ctx := t.Context()
+			database, opts := reportingBackfillFixture(t)
+			if archiveOnly {
+				require.NoError(t, database.EnableArchiveOnly(ctx))
+			}
+			engine := NewEngine(ctx, database, EngineConfig{Machine: "local"})
+			t.Cleanup(engine.Close)
+			_, err := database.ExportReportingDay(ctx, opts)
+			require.NoError(t, err)
+			stats, err := engine.ResyncAllWithOptions(ctx, nil, RebuildOptions{})
+			require.NoError(t, err)
+			require.True(t, stats.ArchiveRebuilt)
+			_, err = database.ExportReportingDay(ctx, opts)
+			require.NoError(t, err)
+			var app, lib sql.NullString
+			require.NoError(t, database.Reader().QueryRow(ctx, `SELECT repository_touches FROM tool_calls WHERE session_id='s' AND tool_use_id='a'`).Scan(&app))
+			require.NoError(t, database.Reader().QueryRow(ctx, `SELECT repository_touches FROM tool_calls WHERE session_id='s' AND tool_use_id='b'`).Scan(&lib))
+			assert.True(t, lib.Valid, "saved evidence must survive rebuilding")
+			assert.Contains(t, lib.String, "example.com/lib")
+			assert.Equal(t, !archiveOnly, app.Valid, "only a local archive may discover this checkout")
+		})
+	}
+}

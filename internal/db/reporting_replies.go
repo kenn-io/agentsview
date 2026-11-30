@@ -112,6 +112,7 @@ func (r reportingReplies) project(sessionID string, ordinal int, fallback string
 // partitionTouches gives observations the same group keys as session projects.
 func (r reportingReplies) partitionTouches(scope export.IdentityScope, projects map[string]export.ProjectMapEntry, labels map[string]string) reportingReplies {
 	result := make(reportingReplies, len(r))
+	cache := map[partitionTouchKey]touchPartition{}
 	for id, replies := range r {
 		result[id] = make([]reportingReply, len(replies))
 		for i, reply := range replies {
@@ -119,28 +120,90 @@ func (r reportingReplies) partitionTouches(scope export.IdentityScope, projects 
 			result[id][i].touches = append([]reportingTouch(nil), reply.touches...)
 			for j := range result[id][i].touches {
 				touch := &result[id][i].touches[j]
-				ref := touch.reference
-				label := ref.DisplayLabel
-				base := export.BuildProjectsMapWithScope([]string{label}, nil, scope)
-				ref.ProjectKey = base[label].ProjectKey
-				sessions := map[string]activity.SessionMeta{"touch": {SessionID: "touch", Project: label}}
-				groups, _, groupLabels := partitionReportingProjects(sessions, base, map[string]export.ProjectReference{"touch": ref})
-				touch.project = sessions["touch"].Project
-				for key, value := range groups {
-					entry := base[label]
-					entry.Resolution, entry.Identity = ref.Resolution, export.ProjectCatalogIdentity(ref.Identity)
-					if ref.Resolution == export.ProjectResolutionAmbiguous {
-						entry.Identity = nil
-					}
-					entry.ProjectKey = key
-					entry.DisplayLabel = value.DisplayLabel
-					projects[key] = entry
-					labels[key] = groupLabels[key]
-					if ref.Identity != nil && ref.Identity.Kind == export.ProjectKindMachineRoot {
-						labels[key] = ref.Identity.Key
-					}
+				key := newPartitionTouchKey(touch.reference)
+				part, ok := cache[key]
+				if !ok {
+					part = partitionTouch(scope, touch.reference)
+					cache[key] = part
 				}
+				// Re-register on every touch so the last touch's entry wins.
+				part.register(projects, labels)
+				touch.project = part.project
 			}
+		}
+	}
+	return result
+}
+
+// partitionTouchKey holds every reference field that decides a touch's group,
+// so touches that share it share one partition.
+type partitionTouchKey struct {
+	label       string
+	resolution  export.ProjectResolution
+	identity    export.ProjectIdentity
+	hasIdentity bool
+}
+
+func newPartitionTouchKey(ref export.ProjectReference) partitionTouchKey {
+	key := partitionTouchKey{label: ref.DisplayLabel, resolution: ref.Resolution}
+	if ref.Identity != nil {
+		key.identity, key.hasIdentity = *ref.Identity, true
+	}
+	return key
+}
+
+// touchPartition is the computed partition of one touch reference: the project
+// key its touches charge and the group entries it registers.
+type touchPartition struct {
+	project string
+	groups  []touchPartitionGroup
+}
+
+type touchPartitionGroup struct {
+	key   string
+	entry export.ProjectMapEntry
+	label string
+}
+
+// register publishes the groups, overwriting any entry from an earlier touch.
+func (p touchPartition) register(projects map[string]export.ProjectMapEntry, labels map[string]string) {
+	for _, group := range p.groups {
+		projects[group.key] = group.entry
+		labels[group.key] = group.label
+	}
+}
+
+// partitionTouch computes the groups for one touch reference.
+func partitionTouch(scope export.IdentityScope, ref export.ProjectReference) touchPartition {
+	label := ref.DisplayLabel
+	base := export.BuildProjectsMapWithScope([]string{label}, nil, scope)
+	ref.ProjectKey = base[label].ProjectKey
+	sessions := map[string]activity.SessionMeta{"touch": {SessionID: "touch", Project: label}}
+	groups, _, groupLabels := partitionReportingProjects(sessions, base, map[string]export.ProjectReference{"touch": ref})
+	part := touchPartition{project: sessions["touch"].Project}
+	for key, value := range groups {
+		entry := base[label]
+		entry.Resolution, entry.Identity = ref.Resolution, export.ProjectCatalogIdentity(ref.Identity)
+		if ref.Resolution == export.ProjectResolutionAmbiguous {
+			entry.Identity = nil
+		}
+		entry.ProjectKey = key
+		entry.DisplayLabel = value.DisplayLabel
+		groupLabel := groupLabels[key]
+		if ref.Identity != nil && ref.Identity.Kind == export.ProjectKindMachineRoot {
+			groupLabel = ref.Identity.Key
+		}
+		part.groups = append(part.groups, touchPartitionGroup{key: key, entry: entry, label: groupLabel})
+	}
+	return part
+}
+
+// forSessions keeps only the replies of the given sessions.
+func (r reportingReplies) forSessions(sessions []activity.SessionMeta) reportingReplies {
+	result := make(reportingReplies, len(sessions))
+	for _, session := range sessions {
+		if replies, ok := r[session.SessionID]; ok {
+			result[session.SessionID] = replies
 		}
 	}
 	return result

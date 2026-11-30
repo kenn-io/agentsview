@@ -585,24 +585,22 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	}
 
 	var identityBackfillFailure atomic.Pointer[string]
-	if !archiveOnly {
-		identityBackfillEngine := engine
-		if identityBackfillEngine == nil {
-			identityBackfillEngine = sync.NewEngine(ctx, database, sync.EngineConfig{
-				Machine:            cfg.InstallationID,
-				ScanProtectedPaths: cfg.ScanProtectedPaths,
-				ArchiveContent:     cfg.ArchiveContent,
-			})
-		}
-		go idleTracker.Do(func() {
-			err := identityBackfillEngine.RunStartupProjectIdentityBackfill(ctx)
-			if err != nil && ctx.Err() == nil {
-				message := err.Error()
-				identityBackfillFailure.Store(&message)
-				log.Printf("project identity backfill: %v", err)
-			}
+	identityBackfillEngine := engine
+	if identityBackfillEngine == nil {
+		identityBackfillEngine = sync.NewEngine(ctx, database, sync.EngineConfig{
+			Machine:            cfg.InstallationID,
+			ScanProtectedPaths: cfg.ScanProtectedPaths,
+			ArchiveContent:     cfg.ArchiveContent,
 		})
 	}
+	go idleTracker.Do(func() {
+		err := identityBackfillEngine.RunStartupProjectIdentityBackfill(ctx)
+		if err != nil && ctx.Err() == nil {
+			message := err.Error()
+			identityBackfillFailure.Store(&message)
+			log.Printf("project identity backfill: %v", err)
+		}
+	})
 
 	// Seed model_pricing so a fresh database (first run, or a
 	// resync whose pricing copy failed) is populated before

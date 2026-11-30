@@ -298,3 +298,18 @@ func repositoryTouchRefs(t *testing.T, d *DB, observations ...export.ProjectIden
 	}
 	return refs
 }
+
+func TestReportingTouchPartitionPreservesLastRoot(t *testing.T) {
+	scope := export.IdentityScope{ArchiveID: "archive", ArchiveSalt: "salt"}
+	main, ok := export.RepositoryTouchReference(export.ProjectIdentityObservation{Project: "private", Machine: "local", RootPath: "/workspace/main", RepositoryPath: "/workspace/main", WorktreeRootPath: "/workspace/main", WorktreeRelationship: export.WorktreeMain}, scope)
+	require.True(t, ok)
+	linked, ok := export.RepositoryTouchReference(export.ProjectIdentityObservation{Project: "private", Machine: "local", RootPath: "/workspace/linked", RepositoryPath: "/workspace/main", WorktreeRootPath: "/workspace/linked", WorktreeRelationship: export.WorktreeLinked}, scope)
+	require.True(t, ok)
+	require.Equal(t, main.Identity.Key, linked.Identity.Key)
+	require.NotEqual(t, main.Identity.RootKey, linked.Identity.RootKey)
+	replies := reportingReplies{"s": {{touches: []reportingTouch{{reference: main}, {reference: linked}, {reference: main}}}}}
+	projects := map[string]export.ProjectMapEntry{}
+	partitioned := replies.partitionTouches(scope, projects, map[string]string{})
+	key := partitioned["s"][0].touches[2].project
+	require.Equal(t, main.Identity.RootKey, projects[key].Identity.RootKey)
+}

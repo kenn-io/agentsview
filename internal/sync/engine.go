@@ -10593,8 +10593,17 @@ func (e *Engine) BackfillProjectIdentitySnapshots(ctx context.Context) (resultEr
 // repository touch batch.
 func (e *Engine) RunStartupProjectIdentityBackfill(ctx context.Context) error {
 	return e.RunStartupMaintenance(ctx, func() error {
-		return e.backfillProjectIdentitySnapshots(ctx, e.yieldRepositoryBackfill)
+		return e.prepareStartupRepositoryTouches(ctx)
 	})
+}
+
+func (e *Engine) prepareStartupRepositoryTouches(ctx context.Context) error {
+	if errors.Is(e.sourceSyncErr, db.ErrArchiveOnly) {
+		// Imported archives retain saved references, but the receiving host
+		// cannot discover repositories on their source machines.
+		return e.db.ApplyRepositoryBackfill(ctx, nil)
+	}
+	return e.backfillProjectIdentitySnapshots(ctx, e.yieldRepositoryBackfill)
 }
 
 func (e *Engine) backfillProjectIdentitySnapshots(ctx context.Context, yield func()) (resultErr error) {

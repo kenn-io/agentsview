@@ -27,6 +27,24 @@ func (e *Engine) repositoryTouchObserver(ctx context.Context) (repositoryTouchOb
 	return repositoryTouchObserver{e: e, resolve: e.loadWorktreeProjectResolverContext(ctx), scope: scope}, err
 }
 
+// Finish discovery in the replacement archive before it becomes visible.
+func (e *Engine) copyMetadataAndPrepareRepositoryTouches(ctx context.Context, target *db.DB, sourcePath string) error {
+	if err := target.CopySessionMetadataFrom(ctx, sourcePath); err != nil {
+		return err
+	}
+	archiveOnly, err := target.IsArchiveOnly(ctx)
+	if err != nil {
+		return err
+	}
+	if archiveOnly {
+		return target.ApplyRepositoryBackfill(ctx, nil)
+	}
+	original := e.db
+	e.db = target
+	defer func() { e.db = original }()
+	return e.backfillRepositoryTouches(ctx, nil)
+}
+
 func (e *Engine) backfillRepositoryTouches(ctx context.Context, yield func()) error {
 	for {
 		if err := ctx.Err(); err != nil {

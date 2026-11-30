@@ -864,7 +864,7 @@ func (e *Engine) resyncBuildLocked(
 		"Copying user-managed session metadata",
 		"",
 	)
-	if err := newDB.CopySessionMetadataFrom(ctx, origPath); err != nil {
+	if err := e.copyMetadataAndPrepareRepositoryTouches(ctx, newDB, origPath); err != nil {
 		log.Printf("resync: copy session metadata: %v", err)
 		stats.Aborted = true
 		stats.Warnings = append(stats.Warnings,

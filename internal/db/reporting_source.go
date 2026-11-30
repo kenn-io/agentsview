@@ -334,7 +334,7 @@ func (src reportingExportSource) forDate(
 		}
 	}
 	return reportingDaySource{
-		replies:            src.replies,
+		replies:            src.replies.forSessions(allSessions),
 		archiveScope:       src.archiveScope,
 		localMachineID:     src.localMachineID,
 		reportingMachineID: src.reportingMachineID,

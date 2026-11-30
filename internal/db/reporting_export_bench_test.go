@@ -1,12 +1,15 @@
 package db
 
 import (
+	"encoding/json/jsontext"
 	"fmt"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/money"
 )
 
 // BenchmarkExportReportingDayLongSessions measures a day export where 32
@@ -43,6 +46,61 @@ func BenchmarkExportReportingDayLongSessions(b *testing.B) {
 		require.Len(b, day.Hours, 24)
 		require.InDelta(b, 1920, day.Hours[0].Activity.Totals.AgentMinutes, 0.0001)
 	}
+}
+
+// BenchmarkReportingDigestWithTouches compares 31-day exports over 600
+// sessions with 60,000 calls touching six repositories.
+func BenchmarkReportingDigestWithTouches(b *testing.B) {
+	d := testDB(b)
+	ctx := b.Context()
+	require.NoError(b, d.ConfigureArtifactLocalMachine(ctx, "0123456789abcdef0123456789abcdef"))
+	require.NoError(b, d.UpsertModelPricing([]ModelPricing{{ModelPattern: "model-a", OutputPerMTok: money.MustParseDollars("1")}}))
+	scope, err := d.RepositoryTouchScope(ctx)
+	require.NoError(b, err)
+	var refs []export.ProjectReference
+	for i := range 6 {
+		name := fmt.Sprintf("repo%d", i)
+		ref, ok := export.RepositoryTouchReference(export.ProjectIdentityObservation{Project: name, Machine: "local", RootPath: "/workspace/" + name, GitRemote: "https://example.com/" + name + ".git"}, scope)
+		require.True(b, ok)
+		refs = append(refs, ref)
+	}
+	base := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
+	for day := range 30 {
+		for session := range 20 {
+			id := fmt.Sprintf("s-%d-%d", day, session)
+			start := base.Add(time.Duration(day)*24*time.Hour + time.Duration(8+session%8)*time.Hour)
+			require.NoError(b, d.UpsertSession(ctx, Session{ID: id, Agent: "codex", Machine: "local", Project: "notes", StartedAt: new(start.Format(time.RFC3339)), EndedAt: new(start.Add(59 * time.Minute).Format(time.RFC3339)), MessageCount: 40, UserMessageCount: 20}))
+			var messages []Message
+			for reply := range 20 {
+				at := start.Add(time.Duration(reply*3) * time.Minute)
+				messages = append(messages, Message{SessionID: id, Ordinal: reply * 2, Role: "user", Timestamp: at.Format(time.RFC3339)})
+				var calls []ToolCall
+				for call := range 5 {
+					calls = append(calls, ToolCall{ToolUseID: fmt.Sprintf("c%d-%d", reply, call), ToolName: "Read", InputJSON: fmt.Sprintf(`{"path":"f%d"}`, call), RepositoryTouches: []export.ProjectReference{refs[(reply+call+session)%len(refs)]}})
+				}
+				messages = append(messages, Message{SessionID: id, Ordinal: reply*2 + 1, Role: "assistant", Timestamp: at.Add(time.Minute).Format(time.RFC3339), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: calls})
+			}
+			require.NoError(b, d.ReplaceSessionMessages(ctx, id, messages))
+		}
+	}
+	opts := ReportingDigestExportOptions{From: base, To: base.Add(30 * 24 * time.Hour), Now: base.Add(40 * 24 * time.Hour), ByMachine: true}
+	var schema7, schema8 time.Duration
+	for b.Loop() {
+		opts.SchemaVersion = 7
+		start := time.Now()
+		days, err := d.ExportReportingDigest(ctx, opts)
+		schema7 += time.Since(start)
+		require.NoError(b, err)
+		require.Len(b, days, 31)
+		opts.SchemaVersion = export.ReportingTouchSchemaVersion
+		start = time.Now()
+		days, err = d.ExportReportingDigest(ctx, opts)
+		schema8 += time.Since(start)
+		require.NoError(b, err)
+		require.Len(b, days, 31)
+	}
+	b.ReportMetric(float64(schema7.Nanoseconds())/float64(b.N), "schema7-ns/op")
+	b.ReportMetric(float64(schema8.Nanoseconds())/float64(b.N), "schema8-ns/op")
 }
 
 // BenchmarkExportReportingDayLargeArchive exports one day from an archive

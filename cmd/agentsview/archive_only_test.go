@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
@@ -143,6 +144,12 @@ func TestArchiveOnlyConfigOnlyBackgroundStart(t *testing.T) {
 	cfg.Host, cfg.NoBrowser, cfg.NoSync = "127.0.0.1", true, true
 	database, err := db.Open(t.Context(), cfg.DBPath)
 	require.NoError(t, err)
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "archive-touch", Agent: "codex", Machine: "local"}))
+	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{SessionID: "archive-touch", Ordinal: 0, Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Read", InputJSON: `{"path":"file"}`}}}}))
+	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `DELETE FROM stats WHERE key='repository_touches_backfill_v1'`)
+		return err
+	}))
 	require.NoError(t, database.EnableArchiveOnly(t.Context()))
 	require.NoError(t, database.Close())
 	previousStart := startServeBackgroundProcessForRun
@@ -173,6 +180,13 @@ func TestArchiveOnlyConfigOnlyBackgroundStart(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, response.Body.Close())
 	assert.Equal(t, http.StatusOK, response.StatusCode)
+	reader, err := db.OpenReadOnly(t.Context(), cfg.DBPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = reader.Close() })
+	require.Eventually(t, func() bool {
+		var state string
+		return reader.Reader().QueryRow(t.Context(), `SELECT value FROM stats WHERE key='repository_touches_backfill_v1'`).Scan(&state) == nil && state == "done"
+	}, 10*time.Second, 10*time.Millisecond, "archive-only daemon must prepare reporting")
 	require.NoError(t, stopDaemonProcess(result.Runtime.Record, 5*time.Second))
 }
 
