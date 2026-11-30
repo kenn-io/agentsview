@@ -1472,15 +1472,17 @@ func TestPGToolSearchScopedInputWork(t *testing.T) {
 			var nodes func(json.RawMessage) float64
 			nodes = func(data json.RawMessage) float64 {
 				var node struct {
-					Relation string            `json:"Relation Name"`
-					Rows     float64           `json:"Actual Rows"`
-					Loops    float64           `json:"Actual Loops"`
-					Plans    []json.RawMessage `json:"Plans"`
+					Relation       string            `json:"Relation Name"`
+					Rows           float64           `json:"Actual Rows"`
+					Filtered       float64           `json:"Rows Removed by Filter"`
+					RecheckRemoved float64           `json:"Rows Removed by Index Recheck"`
+					Loops          float64           `json:"Actual Loops"`
+					Plans          []json.RawMessage `json:"Plans"`
 				}
 				require.NoError(t, json.Unmarshal(data, &node))
 				total := 0.0
 				if node.Relation == "tool_calls" {
-					total += node.Rows * node.Loops
+					total += (node.Rows + node.Filtered + node.RecheckRemoved) * node.Loops
 				}
 				for _, child := range node.Plans {
 					total += nodes(child)

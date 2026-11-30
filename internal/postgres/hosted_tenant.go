@@ -192,7 +192,7 @@ func createHostedContentSearchIndexes(ctx context.Context, tx *sql.Tx) error {
 		err = relocateTrigramToPublic(ctx, tx)
 	}
 	if err == nil {
-		err = createContentSearchIndexesPG(ctx, tx)
+		err = createContentSearchIndexesPG(ctx, tx, true)
 	}
 	if err != nil {
 		if _, rollbackErr := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT content_search_indexes`); rollbackErr != nil {

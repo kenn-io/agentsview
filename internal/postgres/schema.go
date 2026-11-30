@@ -1134,6 +1134,10 @@ func EnsureSchema(
 	ctx context.Context, db *sql.DB, schema string,
 ) error {
 	_, err := ensureSchemaPG(ctx, db, schema)
+	if err != nil {
+		return err
+	}
+	_, err = ensureToolSearchIndexesPG(ctx, db)
 	return err
 }
 
@@ -1290,7 +1294,7 @@ func ensureSchemaPG(
 		time.Since(step).Round(time.Millisecond),
 	)
 	step = time.Now()
-	if err := createContentSearchIndexesPG(ctx, db); err != nil {
+	if err := createContentSearchIndexesPG(ctx, db, false); err != nil {
 		optional = false
 		log.Printf("pg schema: content search indexes unavailable, search will scan: %v", err)
 	}
@@ -1473,7 +1477,7 @@ func pgTrgmSchema(ctx context.Context, pg hostedQuerier) (string, error) {
 func createContentSearchIndexesPG(ctx context.Context, pg interface {
 	pgSessionExecer
 	hostedQuerier
-},
+}, includeToolIndexes bool,
 ) error {
 	if _, err := pg.ExecContext(ctx, `CREATE EXTENSION IF NOT EXISTS pg_trgm`); err != nil {
 		return err
@@ -1483,11 +1487,14 @@ func createContentSearchIndexesPG(ctx context.Context, pg interface {
 		return err
 	}
 	// Disable the pending list so continuous ingest cannot grow it unbounded.
-	indexes := append([]struct{ name, table, expression string }{
+	indexes := []struct{ name, table, expression string }{
 		{"idx_messages_content_trgm", "messages", "content"},
 		{"idx_messages_dialogue_trgm", "messages", "(COALESCE(dialogue_text, content))"},
 		{"idx_messages_thinking_trgm", "messages", "thinking_text"},
-	}, toolSearchIndexesPG...)
+	}
+	if includeToolIndexes {
+		indexes = append(indexes, toolSearchIndexesPG...)
+	}
 	for _, index := range indexes {
 		if _, err := pg.ExecContext(ctx, fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s USING gin (%s %s.gin_trgm_ops) WITH (fastupdate = off)`, index.name, index.table, index.expression, quotedExt)); err != nil {
 			return err
@@ -1496,6 +1503,18 @@ func createContentSearchIndexesPG(ctx context.Context, pg interface {
 	// Existing content indexes may still have fastupdate enabled.
 	_, err = pg.ExecContext(ctx, `ALTER INDEX idx_messages_content_trgm SET (fastupdate = off)`)
 	return err
+}
+
+func ensureToolSearchIndexesPG(ctx context.Context, pg *sql.DB) (bool, error) {
+	complete, err := createMissingToolSearchIndexesPG(ctx, pg)
+	if err != nil {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		log.Printf("pg schema: tool search indexes unavailable, search will scan: %v", err)
+		return false, nil
+	}
+	return complete, nil
 }
 
 func createMissingToolSearchIndexesPG(ctx context.Context, pg *sql.DB) (complete bool, err error) {

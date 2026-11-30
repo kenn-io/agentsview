@@ -6,9 +6,12 @@ import (
 	"context"
 	"fmt"
 	"math/rand/v2"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/storage"
@@ -192,7 +195,12 @@ func TestPGToolSearchIndexInterruptedBuild(t *testing.T) {
 		return err == nil && waiting
 	}, 20*time.Second, 10*time.Millisecond)
 	cancel()
-	require.Error(t, <-result)
+	require.ErrorIs(t, <-result, context.Canceled)
+	require.Eventually(t, func() bool {
+		var building bool
+		err := pg.QueryRowContext(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name='tool-index-interrupted' AND state='active' AND query LIKE 'CREATE INDEX%')`).Scan(&building)
+		return err == nil && !building
+	}, 20*time.Second, 10*time.Millisecond)
 	require.NoError(t, blocker.Commit())
 	var valid bool
 	require.NoError(t, pg.QueryRowContext(t.Context(), `SELECT i.indisvalid FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relname='idx_tool_calls_input_trgm'`).Scan(&valid))
@@ -287,4 +295,101 @@ func TestPGToolSearchOwnerInstallsMissingExtension(t *testing.T) {
 	for _, index := range toolSearchIndexesPG {
 		require.True(t, pgIndexValid(t.Context(), pg, index.name), index.name)
 	}
+}
+
+func TestPGToolSearchIndexTimeoutDoesNotStopPush(t *testing.T) {
+	const schema = "agentsview_tool_index_timeout_push"
+	pgURL, store := prepareUsageSchema(t, schema)
+	pg := store.DB()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	_, err := pg.ExecContext(ctx, `DROP INDEX idx_tool_calls_input_trgm`)
+	require.NoError(t, err)
+	blocker, err := pg.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer func() { _ = blocker.Rollback() }()
+	_, err = blocker.ExecContext(ctx, `LOCK TABLE tool_calls IN ROW EXCLUSIVE MODE`)
+	require.NoError(t, err)
+	local := testDB(t)
+	started := "2026-05-01T10:00:00Z"
+	require.NoError(t, local.UpsertSession(ctx, db.Session{ID: "timeout-push", Project: "project", Machine: "local", Agent: "claude", StartedAt: &started, MessageCount: 1}))
+	require.NoError(t, local.InsertMessages(ctx, []db.Message{{SessionID: "timeout-push", Ordinal: 0, Role: "assistant", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "Read", Category: "Read", ToolUseID: "call", InputJSON: "needle"}}}}))
+	dsn, err := appendConnParams(pgURL, map[string]string{"statement_timeout": "500ms"})
+	require.NoError(t, err)
+	publisher, err := New(ctx, dsn, schema, local, "publisher", true, storage.PusherOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = publisher.Close() })
+	result, err := publisher.Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, result.SessionsPushed)
+	var input string
+	require.NoError(t, pg.QueryRowContext(ctx, `SELECT input_json FROM tool_calls WHERE session_id='timeout-push'`).Scan(&input))
+	require.Equal(t, "needle", input)
+	_, recorded := ensuredSchemas.Load(publisher.targetFingerprint)
+	require.False(t, recorded)
+	require.NoError(t, blocker.Commit())
+	_, err = publisher.Push(ctx, false, nil)
+	require.NoError(t, err)
+	for _, index := range toolSearchIndexesPG {
+		require.True(t, pgIndexValid(ctx, pg, index.name), index.name)
+	}
+}
+
+type toolIndexGate struct{ ready, proceed chan struct{} }
+
+func (g *toolIndexGate) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if strings.HasPrefix(data.SQL, "CREATE INDEX") && strings.Contains(data.SQL, "idx_tool_calls_input_trgm") {
+		close(g.ready)
+		select {
+		case <-g.proceed:
+		case <-ctx.Done():
+		}
+	}
+	return ctx
+}
+
+func (*toolIndexGate) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func TestPGToolSearchIndexMigrationKeepsToolWritesOpen(t *testing.T) {
+	const schema = "agentsview_tool_index_migration"
+	pgURL, store := prepareUsageSchema(t, schema)
+	pg := store.DB()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	_, err := pg.ExecContext(ctx, `INSERT INTO sessions(id,machine,project,agent) VALUES('existing','machine','project','claude'); INSERT INTO messages(session_id,ordinal,role,content) VALUES('existing',0,'assistant','hello'); DROP INDEX idx_cursor_usage_events_dedup; DROP INDEX idx_tool_calls_input_trgm`)
+	require.NoError(t, err)
+	require.False(t, pushSchemaCurrent(ctx, pg))
+	cfg, err := pgx.ParseConfig(pgURL)
+	require.NoError(t, err)
+	cfg.RuntimeParams["search_path"] = schema
+	cfg.RuntimeParams["application_name"] = "tool-index-migration"
+	gate := &toolIndexGate{ready: make(chan struct{}), proceed: make(chan struct{})}
+	cfg.Tracer = gate
+	installer := stdlib.OpenDB(*cfg)
+	t.Cleanup(func() { _ = installer.Close() })
+	result := make(chan error, 1)
+	go func() { result <- (&Sync{pg: installer, schema: schema}).EnsureSchema(ctx) }()
+	select {
+	case <-gate.ready:
+	case <-ctx.Done():
+		t.Fatal("migration did not reach the tool index")
+	}
+	blocker, err := pg.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer func() { _ = blocker.Rollback() }()
+	_, err = blocker.ExecContext(ctx, `LOCK TABLE tool_calls IN ROW EXCLUSIVE MODE`)
+	require.NoError(t, err)
+	close(gate.proceed)
+	require.Eventually(t, func() bool {
+		var waiting bool
+		err := pg.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name='tool-index-migration' AND wait_event_type='Lock' AND query LIKE 'CREATE INDEX%tool_calls%')`).Scan(&waiting)
+		return err == nil && waiting
+	}, 20*time.Second, 10*time.Millisecond)
+	insertCtx, insertCancel := context.WithTimeout(ctx, 2*time.Second)
+	defer insertCancel()
+	_, err = pg.ExecContext(insertCtx, `INSERT INTO tool_calls(session_id,message_ordinal,tool_name,category,input_json) VALUES('existing',0,'Read','Read','needle')`)
+	require.NoError(t, err)
+	require.NoError(t, blocker.Commit())
+	require.NoError(t, <-result)
+	require.True(t, pgIndexValid(ctx, pg, "idx_tool_calls_input_trgm"))
 }
