@@ -329,6 +329,74 @@ for (const width of [320, 360, 400]) {
 const PHONE_SESSION = "test-session-duration-showcase";
 const PHONE_LOCALES = ["en", "zh-CN", "zh-TW", "ko", "fr", "ja", "az", "es"];
 
+test("usage figures stay clear of the health grade on a phone", async ({ page }) => {
+  await page.route(`**/api/v1/sessions/${PHONE_SESSION}`, async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    await route.fulfill({
+      response,
+      json: {
+        ...body,
+        health_grade: "A",
+        total_output_tokens: 1234567,
+        has_total_output_tokens: true,
+        peak_context_tokens: 765432,
+        has_peak_context_tokens: true,
+      },
+    });
+  });
+  await page.route("**/api/v1/sessions/*/usage**", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    await route.fulfill({
+      response,
+      json: { ...body, plan_usage: { outcome_kind: "settled_no_row" } },
+    });
+  });
+  await openPhoneHeader(page, "en");
+  const meta = page.locator(".meta-groups");
+  for (const selector of [
+    ".token-badge--mobile",
+    ".cost-badge",
+    ".plan-usage-trigger",
+    ".grade-badge",
+  ]) {
+    await expect(meta.locator(selector)).toBeVisible();
+  }
+  for (const fraction of [0, 0.5, 1]) {
+    const layout = await meta.evaluate((el, fraction) => {
+      el.scrollLeft = (el.scrollWidth - el.clientWidth) * fraction;
+      const viewport = el.getBoundingClientRect();
+      const items = [
+        ...el.querySelectorAll(".token-badge--mobile, .cost-badge, .plan-usage, .grade-badge"),
+      ].map((item) => {
+        const rect = item.getBoundingClientRect();
+        return {
+          left: Math.max(rect.left, viewport.left),
+          right: Math.min(rect.right, viewport.right),
+          top: rect.top,
+          bottom: rect.bottom,
+        };
+      });
+      return {
+        items,
+        costWidth: el.querySelector(".cost-badge")!.getBoundingClientRect().width,
+        viewportWidth: viewport.width,
+      };
+    }, fraction);
+    expect(layout.costWidth).toBeLessThanOrEqual(layout.viewportWidth + 0.5);
+    for (let i = 0; i < layout.items.length; i++) {
+      for (let j = i + 1; j < layout.items.length; j++) {
+        const a = layout.items[i]!;
+        const b = layout.items[j]!;
+        const width = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+        const height = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+        expect(width <= 0.5 || height <= 0.5, `items ${i} and ${j} at ${fraction}`).toBe(true);
+      }
+    }
+  }
+});
+
 // Opens a resumable session at 320px with a long model name, a terminal
 // opener, and the given interface language.
 async function openPhoneHeader(page: Page, locale: string) {
@@ -445,7 +513,10 @@ for (const locale of PHONE_LOCALES) {
       await page.route(`**/api/v1/sessions/${PHONE_SESSION}`, async (route) => {
         const response = await route.fetch();
         const detail = await response.json();
-        await route.fulfill({ response, json: savedName ? { ...detail, display_name: savedName } : detail });
+        await route.fulfill({
+          response,
+          json: savedName ? { ...detail, display_name: savedName } : detail,
+        });
       });
       await page.route("**/api/v1/sessions/*/rename", async (route) => {
         const detail = await (await page.request.get(`/api/v1/sessions/${PHONE_SESSION}`)).json();
@@ -523,7 +594,10 @@ test("the phone header stays reachable at 125% zoom", async ({ page }) => {
   await page.route("**/api/v1/sessions/*/usage**", async (route) => {
     const response = await route.fetch();
     const body = await response.json();
-    await route.fulfill({ response, json: { ...body, plan_usage: { outcome_kind: "settled_no_row" } } });
+    await route.fulfill({
+      response,
+      json: { ...body, plan_usage: { outcome_kind: "settled_no_row" } },
+    });
   });
   await openPhoneHeader(page, "en");
   await expectPhoneHeaderFits(page, "125% zoom");
@@ -593,7 +667,11 @@ test("phone Resume feedback names what happened in a visible status panel", asyn
   await openPhoneHeader(page, "en");
   await page.route("**/api/v1/sessions/*/resume", (route) =>
     route.fulfill({
-      json: { launched: false, command: "claude --resume synthetic-session", cwd: "/tmp/synthetic" },
+      json: {
+        launched: false,
+        command: "claude --resume synthetic-session",
+        cwd: "/tmp/synthetic",
+      },
     }),
   );
   const trigger = page.locator(".session-breadcrumb .resume-btn");

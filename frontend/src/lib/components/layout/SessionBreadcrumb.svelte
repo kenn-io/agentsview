@@ -1120,6 +1120,8 @@
       align-items: center;
       gap: 1px;
       min-width: calc(48px * var(--agentsview-zoom-compensation, 1));
+      flex: 1 1 0;
+      container-type: inline-size;
       padding-bottom: var(--scrollbar-track-size);
       margin-bottom: calc(-1 * var(--scrollbar-track-size));
       overflow-x: auto;
@@ -1138,12 +1140,8 @@
       max-width: none;
     }
 
-    .meta-stats {
-      max-width: 100%;
-    }
-
     .meta-stats :global(.cost-badge) {
-      max-width: 100%;
+      max-width: 100cqi;
       white-space: normal;
       overflow-wrap: anywhere;
       line-height: 12px;
