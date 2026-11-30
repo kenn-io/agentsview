@@ -474,16 +474,8 @@ func (db *DB) replaceSessionContentStaged(
 	}
 	var stored []Message
 	if hadStoredContent {
-		rows, err := tx.QueryContext(ctx, `SELECT `+selectMessageCols+` FROM messages WHERE session_id = ? ORDER BY ordinal`, sessionID)
-		if err != nil {
-			return fmt.Errorf("loading stored messages: %w", err)
-		}
-		stored, err = scanMessages(rows)
-		if closeErr := rows.Close(); err == nil {
-			err = closeErr
-		}
-		if err != nil {
-			return fmt.Errorf("loading stored messages: %w", err)
+		if stored, err = sessionMessagesTx(ctx, tx, sessionID); err != nil {
+			return err
 		}
 	}
 	if err := reconcileRewrittenConversationTx(tx, sessionID, stored, msgs, false); err != nil {
