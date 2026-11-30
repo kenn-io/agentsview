@@ -1481,8 +1481,10 @@ it reruns once and scans.
 
 The first writable open builds missing message indexes for an existing archive.
 Daemon startup defers the tool index build and scans tool text until its
-separate ready marker is written. The build yields the writer between batches
-of at most 1,024 rows and about one MiB; writes maintain each table through
+separate ready marker is written. A pending scoped reparse also defers the
+build; searches scan until the reparse finishes and the index is built. The
+build yields the writer between batches of at most 1,024 rows and about one
+MiB; writes maintain each table through
 triggers. A restart resumes an incomplete tool index from its last committed
 batch. Tokenizing costs about 2.7 times the porter FTS index, near 30 MB of
 message text per second. Read-only opens use the index when present and scan
