@@ -1083,23 +1083,21 @@
       min-width: 6em;
     }
 
-    /* A rename error shares the row with the input. It is capped and
-       ellipsized, and the input gives up part of its minimum while the
-       error shows, so the pair needs little more room than the title did
-       and the actions stay on screen. The full text stays in the DOM for
-       assistive technology and in the tooltip. */
-    .rename-input:has(+ .rename-error) {
-      flex-basis: 3em;
-      min-width: 3em;
-    }
-
+    /* Keep the full error readable without taking space from the header. */
     .rename-error {
-      flex: 0 1 auto;
-      min-width: 0;
-      max-width: 2em;
-      overflow: hidden;
-      white-space: nowrap;
-      text-overflow: ellipsis;
+      position: absolute;
+      top: 100%;
+      left: 6px;
+      max-width: calc(100% - 12px);
+      margin-top: 4px;
+      padding: 4px 8px;
+      overflow-wrap: anywhere;
+      background: var(--bg-popover);
+      border: 1px solid var(--border-popover);
+      border-radius: var(--radius-md);
+      box-shadow: var(--shadow-lg);
+      z-index: var(--z-popover);
+      pointer-events: none;
     }
 
     .breadcrumb-meta {

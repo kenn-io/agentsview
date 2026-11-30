@@ -534,7 +534,7 @@ test("phone Resume feedback names what happened in a visible status panel", asyn
   await page.unrouteAll({ behavior: "wait" });
 });
 
-test("a failed rename at 320px ellipsizes its error and keeps every action on screen", async ({
+test("a failed rename at 320px shows its error and keeps every action on screen", async ({
   page,
 }) => {
   await openPhoneHeader(page, "en");
@@ -551,24 +551,25 @@ test("a failed rename at 320px ellipsizes its error and keeps every action on sc
   await input.press("Enter");
 
   const error = page.locator(".session-breadcrumb .rename-error");
-  // The full text stays available to assistive technology.
   await expect(error).toHaveText(message);
   await expect(error).toHaveAttribute("title", message);
   await expect(error).toBeVisible();
   await expectPhoneHeaderFits(page, "rename error");
   const layout = await error.evaluate((el) => {
     const r = el.getBoundingClientRect();
-    const meta = document.querySelector(".session-breadcrumb .breadcrumb-meta")!;
+    const header = document.querySelector(".session-breadcrumb")!.getBoundingClientRect();
     return {
-      width: r.width,
+      left: r.left,
       right: r.right,
-      metaLeft: meta.getBoundingClientRect().left,
-      clipped: el.scrollWidth > el.clientWidth,
+      top: r.top,
+      headerBottom: header.bottom,
+      clipped: el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight,
     };
   });
-  expect(layout.width).toBeGreaterThan(8);
-  expect(layout.clipped).toBe(true);
-  expect(layout.right).toBeLessThanOrEqual(layout.metaLeft + 0.5);
+  expect(layout.left).toBeGreaterThanOrEqual(0);
+  expect(layout.right).toBeLessThanOrEqual(320);
+  expect(layout.top).toBeGreaterThanOrEqual(layout.headerBottom);
+  expect(layout.clipped).toBe(false);
   await page.unrouteAll({ behavior: "wait" });
 });
 
