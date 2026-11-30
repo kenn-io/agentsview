@@ -2,6 +2,7 @@ package friction
 
 import (
 	"crypto/sha256"
+	"encoding/json/v2"
 	"fmt"
 	"path"
 	"regexp"
@@ -42,6 +43,26 @@ var errorNoise = []struct {
 	{regexp.MustCompile(`(^|[^\w./\\])(?:[a-zA-Z]:[/\\]|\\\\|/[^/\s:"'<>|,;()\[\]])[^\s:"'<>|,;()\[\]]*`), `${1}<path>`},
 }
 
+const codexWallTimeLine = `Wall time: [0-9]+(?:\.[0-9]+)? seconds?\r?\n`
+
+var codexOutputHeader = regexp.MustCompile(`^(?:Exit code: -?[0-9]+\r?\n` + codexWallTimeLine + `Output:|` +
+	`Chunk ID: [^\r\n]+\r?\n` + codexWallTimeLine + `Process exited with code -?[0-9]+\r?\n(?:Original token count: [0-9]+\r?\n)?(?:Final output|Output):)\r?\n`)
+
+// Strip execution metadata only for lookup keys. Display text and filing
+// fingerprints continue to use the original result.
+func errorKeyBody(text string) string {
+	if e, ok := parseCodexExecEnvelope(text); ok && e.Metadata.Kind() == '{' && e.Output.Kind() == '"' {
+		var output string
+		if json.Unmarshal(e.Output, &output) == nil && CleanErrorText(output) != "" {
+			return output
+		}
+	}
+	if header := codexOutputHeader.FindStringIndex(text); header != nil && CleanErrorText(text[header[1]:]) != "" {
+		return text[header[1]:]
+	}
+	return text
+}
+
 // ErrorKey identifies an error within a tool without changing its title or
 // filing fingerprint. A blank result has no key to look up.
 func ErrorKey(toolName, text string) string {
@@ -55,7 +76,7 @@ func ErrorKey(toolName, text string) string {
 // ErrorKeyPrefix is the text portion shared by different tools. The separator
 // and tool digest follow it in a stored key.
 func ErrorKeyPrefix(text string) string {
-	text = CleanErrorText(text)
+	text = CleanErrorText(errorKeyBody(strings.TrimSpace(text)))
 	if text == "" {
 		return ""
 	}

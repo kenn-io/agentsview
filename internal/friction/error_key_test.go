@@ -6,6 +6,17 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+func TestCodexTextErrorKey(t *testing.T) {
+	const body = "permission denied"
+	key := ErrorKey("exec_command", body)
+	for _, duration := range []string{"0.42", "1.23"} {
+		assert.Equal(t, key, ErrorKey("exec_command", "Exit code: 1\nWall time: "+duration+" seconds\nOutput:\n"+body))
+		assert.Equal(t, key, ErrorKey("exec_command", "Chunk ID: a\nWall time: "+duration+" seconds\nProcess exited with code 1\nFinal output:\n"+body))
+	}
+	assert.NotEqual(t, key, ErrorKey("exec_command", `{"output":"permission denied","metadata":{},"status":"ok"}`))
+	assert.NotEmpty(t, ErrorKey("exec_command", `{"output":" ","metadata":{"exit_code":1}}`))
+}
+
 func TestErrorKey(t *testing.T) {
 	for _, tc := range []struct{ name, a, b, different string }{
 		{"rust", "error[E0277]: bad type\n --> /tmp/src.rs:10:1", "E0277", "E0599"},

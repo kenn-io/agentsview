@@ -102,30 +102,48 @@ func (c RawToolCall) repairOutcome(agent string, failed bool) repairOutcome {
 	return repairPassed
 }
 
+type codexExecEnvelope struct {
+	Output    jsontext.Value `json:"output"`
+	Metadata  jsontext.Value `json:"metadata"`
+	SessionID jsontext.Value `json:"session_id"`
+}
+
 // A command can print JSON too. Only interpret the execution envelope,
 // never a nested field or a substring of stdout.
+func parseCodexExecEnvelope(text string) (codexExecEnvelope, bool) {
+	var e codexExecEnvelope
+	if !strings.HasPrefix(text, "{") || json.Unmarshal([]byte(text), &e, json.RejectUnknownMembers(true)) != nil {
+		return e, false
+	}
+	return e, e.Metadata.Kind() == '{' || hasSessionID(e.SessionID)
+}
+
+func hasSessionID(id jsontext.Value) bool {
+	return len(id) > 0 && id.Kind() != 'n'
+}
+
+var codexRunningHeader = regexp.MustCompile(`^(?:Chunk ID: [^\r\n]+\r?\n)?(?:Wall time: [^\r\n]+\r?\n)?Process running with session ID\b`)
+
 func codexExecOutcome(text string) (repairOutcome, bool) {
 	text = strings.TrimSpace(text)
-	if !strings.HasPrefix(text, "{") {
-		return repairUnknown, false
+	if codexRunningHeader.MatchString(text) {
+		return repairUnknown, true
 	}
-	var envelope struct {
-		Output   jsontext.Value `json:"output"`
-		Metadata jsontext.Value `json:"metadata"`
-	}
-	if json.Unmarshal([]byte(text), &envelope, json.RejectUnknownMembers(true)) != nil || envelope.Metadata.Kind() != '{' {
+	e, ok := parseCodexExecEnvelope(text)
+	if !ok {
 		return repairUnknown, false
 	}
 	var metadata struct {
-		ExitCode *int `json:"exit_code"`
+		ExitCode  *int           `json:"exit_code"`
+		SessionID jsontext.Value `json:"session_id"`
 	}
-	if json.Unmarshal(envelope.Metadata, &metadata) != nil || metadata.ExitCode == nil {
+	if hasSessionID(e.SessionID) || json.Unmarshal(e.Metadata, &metadata) != nil || hasSessionID(metadata.SessionID) || metadata.ExitCode == nil {
 		return repairUnknown, true
 	}
 	if *metadata.ExitCode != 0 {
 		return repairFailed, true
 	}
-	if envelope.Output.Kind() != '"' {
+	if e.Output.Kind() != '"' {
 		return repairUnknown, true
 	}
 	return repairPassed, true

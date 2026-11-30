@@ -97,6 +97,54 @@ func TestCodexExecRepair(t *testing.T) {
 	}
 }
 
+func TestCodexTimedErrorLookup(t *testing.T) {
+	const id = "019eb791-cf7d-75c1-8439-9ed74c122b10"
+	const ts = "2024-01-01T10:00:03Z"
+	const plain = "build report\n--- FAIL: TestExample (0.01s)\ncommand not found"
+	lines := []string{testjsonl.CodexSessionMetaJSON(id, "/workspace", "codex_cli_rs", ts), testjsonl.CodexMsgJSON("user", "run test", ts)}
+	var wrappers []string
+	for _, duration := range []string{"0.42", "1.23"} {
+		wrappers = append(wrappers, fmt.Sprintf(`{"output":%q,"metadata":{"exit_code":1,"duration_seconds":%s}}`, plain, duration))
+	}
+	for i, output := range append(wrappers, "") {
+		callID := fmt.Sprint("c", i)
+		lines = append(lines, testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", callID, map[string]string{"cmd": "test"}, ts),
+			testjsonl.CodexFunctionCallOutputJSON(callID, output, ts))
+	}
+	root := writeCodexTranscriptRoot(t, id, testjsonl.JoinJSONL(lines...))
+	ctx := t.Context()
+	d := openTestDB(t)
+	e := NewEngine(ctx, d, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", FrictionEnabled: true})
+	t.Cleanup(e.Close)
+	require.Equal(t, 1, e.SyncAll(ctx, nil).Synced)
+	// A checkout of the previous PR head may already have stamped v5.
+	require.NoError(t, d.UpdateSessionSignals(ctx, "codex:"+id, db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{RulesVersion: "friction-v5"}}))
+	processed, err := e.BackfillFriction(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, processed)
+	fs, err := d.SessionFrictionFindings(ctx, "codex:"+id)
+	require.NoError(t, err)
+	var texts []string
+	for _, f := range fs {
+		if f.Kind == "error" {
+			texts = append(texts, f.Text)
+			raw := friction.Signal{Kind: friction.KindError, ToolName: "exec_command", Text: f.Text}
+			require.Equal(t, raw.Fingerprint(), f.Fingerprint)
+		}
+	}
+	require.ElementsMatch(t, wrappers, texts)
+	for _, query := range []string{plain, wrappers[0], "--- FAIL: TestExample"} {
+		got, err := d.LookupFrictionErrors(ctx, db.FrictionLookupQuery{Text: query})
+		require.NoError(t, err)
+		require.Len(t, got.Patterns, 1)
+		require.Equal(t, 2, got.Patterns[0].OccurrenceCount)
+		require.Len(t, got.Repairs, 2)
+		for _, repair := range got.Repairs {
+			require.Equal(t, 3, repair.RepairOrdinal)
+		}
+	}
+}
+
 func TestMuseRuntimeRepair(t *testing.T) {
 	items := []string{`{"type":"message","role":"user","text":"check"}`}
 	for i := range 2 {

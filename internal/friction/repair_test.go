@@ -31,6 +31,11 @@ func TestRolloutExecutionEnvelope(t *testing.T) {
 		{"nonzero missing", `{"metadata":{"exit_code":1}}`, false, repairFailed},
 		{"zero null", `{"output":null,"metadata":{"exit_code":0}}`, false, repairUnknown},
 		{"zero missing", `{"metadata":{"exit_code":0}}`, false, repairUnknown},
+		{"running", `{"output":"building","session_id":17}`, false, repairUnknown},
+		{"running with exit metadata", `{"output":"","metadata":{"exit_code":0},"session_id":"17"}`, false, repairUnknown},
+		{"running in metadata", `{"output":"","metadata":{"exit_code":0,"session_id":17}}`, false, repairUnknown},
+		{"completed", `{"output":"","metadata":{"exit_code":0,"session_id":null}}`, false, repairPassed},
+		{"running text", "Chunk ID: a\nWall time: 1 seconds\nProcess running with session ID 17\nOutput:\nbuilding", false, repairUnknown},
 		{"missing fields", `{"metadata":{}}`, false, repairUnknown},
 		{"business field", `{"output":"","metadata":{"exit_code":1},"status":"ok"}`, false, repairPassed},
 	} {
@@ -40,6 +45,31 @@ func TestRolloutExecutionEnvelope(t *testing.T) {
 				assert.Equal(t, tc.want, call.repairOutcome(string(agent), tc.failed))
 			})
 		}
+	}
+}
+
+func TestCodexRunningRetry(t *testing.T) {
+	const args = `{"cmd":"build"}`
+	call := func(ord int, tool, input, output string) RawToolCall {
+		return RawToolCall{
+			MessageOrdinal: ord, ToolName: tool, Category: "Bash", InputJSON: input,
+			EventSource: "function_call_output", ResultContent: output, LastEventContent: output,
+		}
+	}
+	calls := []RawToolCall{
+		call(1, "exec_command", args, "command not found"),
+		call(2, "exec_command", args, `{"output":"starting","session_id":17}`),
+		call(3, "write_stdin", `{"session_id":17}`, "exit status 1"),
+		call(4, "exec_command", args, `{"output":"","metadata":{"exit_code":0}}`),
+	}
+	for _, tc := range []struct {
+		count  int
+		repair *int
+	}{{3, nil}, {4, new(4)}} {
+		in := BuildSessionInput("retry", Dims{Agent: "codex"}, false, nil, calls[:tc.count], BuildOptions{})
+		got := DetectErrors(in.Messages, in.SubjectID)
+		require.NotEmpty(t, got)
+		assert.Equal(t, tc.repair, got[0].RepairOrdinal)
 	}
 }
 
