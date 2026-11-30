@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/export"
@@ -85,8 +86,16 @@ func ValidateRepositoryReference(ref *export.ProjectReference) error {
 		if ref.Resolution != export.ProjectResolutionResolved {
 			return fmt.Errorf("invalid repository remote resolution")
 		}
-		https, httpsOK := export.NormalizeGitRemote("https://" + ref.Identity.NormalizedRemote)
-		ssh, sshOK := export.NormalizeGitRemote("ssh://" + ref.Identity.NormalizedRemote)
+		host, repoPath, ok := strings.Cut(ref.Identity.NormalizedRemote, "/")
+		if !ok {
+			return fmt.Errorf("invalid repository remote")
+		}
+		// Normalization removes one .git suffix, including when the original
+		// repository name itself ends with .git.
+		remote := url.URL{Scheme: "https", Host: host, Path: "/" + repoPath + ".git"}
+		https, httpsOK := export.NormalizeGitRemote(remote.String())
+		remote.Scheme = "ssh"
+		ssh, sshOK := export.NormalizeGitRemote(remote.String())
 		if ((!httpsOK || https != ref.Identity.NormalizedRemote) && (!sshOK || ssh != ref.Identity.NormalizedRemote)) || ref.Identity.RootKey != "" {
 			return fmt.Errorf("invalid repository remote")
 		}

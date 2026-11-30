@@ -51,6 +51,44 @@ func TestReportingTouchEvidencePrivacyAndVersion(t *testing.T) {
 	require.ErrorContains(t, err, "unsupported repository touches version 2")
 }
 
+func TestReportingEscapedRemoteSurvivesReparse(t *testing.T) {
+	for _, tc := range []struct{ raw, normalized string }{
+		{"https://example.com/team/repo%23one.git", "example.com/team/repo#one"},
+		{"https://example.com/team/repo%3Fone.git", "example.com/team/repo?one"},
+		{"ssh://git@example.com:443/team/repo%25one.git", "example.com:443/team/repo%one"},
+		{"https://example.com/team/repo.git.git", "example.com/team/repo.git"},
+	} {
+		t.Run(tc.normalized, func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+			insertSession(t, d, "s", "notes", func(s *Session) {
+				s.Agent, s.Machine = "codex", "local"
+				s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:01:00Z")
+			})
+			obs := export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/app", GitRemote: tc.raw}
+			refs := repositoryTouchRefs(t, d, obs)
+			require.Equal(t, tc.normalized, refs[0].Identity.NormalizedRemote)
+			msgs := []Message{
+				{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
+				{SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []ToolCall{{ToolUseID: "call", ToolName: "Read", FilePath: "file", RepositoryTouches: refs}}},
+			}
+			require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
+			opts := ReportingExportOptions{Date: time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC), Now: time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true}
+			for range 2 {
+				day, err := d.ExportReportingDay(ctx, opts)
+				require.NoError(t, err)
+				require.Len(t, day.Hours[12].Usage.ByProject, 1)
+				row := day.Hours[12].Usage.ByProject[0]
+				assert.Equal(t, "app", row.Project)
+				assert.Equal(t, tc.normalized, day.Hours[12].Joint.Projects[row.ProjectKey].Identity.NormalizedRemote)
+				msgs[1].ToolCalls[0].RepositoryTouches = nil
+				require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
+			}
+		})
+	}
+}
+
 func TestReportingDistinctAmbiguousTouches(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
