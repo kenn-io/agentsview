@@ -1015,14 +1015,149 @@ func TestInferSkillNameShellCommandsAndNixStore(t *testing.T) {
 			want: "new",
 		},
 		{
-			name: "pipeline assignment does not persist",
+			name: "pipeline assignment does not leak into parent shell",
 			cmd:  `d=/skills/old; d=/skills/new | cat; cat "$d/SKILL.md"`,
+			want: "old",
+		},
+		{
+			name: "pipeline assignment on unset variable does not persist",
+			cmd:  `d=/skills/new | cat; cat "$d/SKILL.md"`,
 			want: "",
 		},
 		{
-			name: "background assignment does not persist",
+			name: "background assignment does not leak into parent shell",
 			cmd:  `d=/skills/old; d=/skills/new & cat "$d/SKILL.md"`,
+			want: "old",
+		},
+		{
+			name: "background AND list assignment does not leak into parent shell",
+			cmd:  `d=/skills/old; d=/skills/new && : & cat "$d/SKILL.md"`,
+			want: "old",
+		},
+		{
+			name: "background assignment on unset variable does not persist",
+			cmd:  `d=/skills/new & cat "$d/SKILL.md"`,
 			want: "",
+		},
+		{
+			name: "subshell assignment does not leak into parent shell",
+			cmd:  `d=/skills/old; (true; d=/skills/new; true); cat "$d/SKILL.md"`,
+			want: "old",
+		},
+		{
+			name: "conditional brace group invalidates parent binding",
+			cmd:  `d=/skills/old; false && { true; d=/skills/new; }; cat "$d/SKILL.md"`,
+			want: "",
+		},
+		{
+			name: "newline after AND preserves conditional scope",
+			cmd:  "d=/skills/old; false &&\nd=/skills/new; cat \"$d/SKILL.md\"",
+			want: "",
+		},
+		{
+			name: "indexed array assignment invalidates prior scalar binding",
+			cmd:  `d=/skills/old; d[0]=/skills/new; cat "$d/SKILL.md"`,
+			want: "",
+		},
+		{
+			name: "multi-element array assignment invalidates prior scalar binding",
+			cmd:  `d=/skills/old; d=(/skills/new /skills/other); cat "$d/SKILL.md"`,
+			want: "",
+		},
+		{
+			name: "assignment in if condition updates parent binding",
+			cmd:  `d=/skills/old; if d=/skills/new; then :; fi; cat "$d/SKILL.md"`,
+			want: "new",
+		},
+		{
+			name: "unset in conditional if body invalidates parent binding",
+			cmd:  `d=/skills/old; if true; then unset d; fi; cat "$d/SKILL.md"`,
+			want: "",
+		},
+		{
+			name: "nested if inside then preserves conditional scope",
+			cmd:  `d=/skills/old; if false; then if true; then :; fi; d=/skills/new; fi; cat "$d/SKILL.md"`,
+			want: "",
+		},
+		{
+			name: "command substitution assignment does not guarantee AND success",
+			cmd:  `d=/skills/old; x=$(false) && d=/skills/new; cat "$d/SKILL.md"`,
+			want: "",
+		},
+		{
+			name: "failing self command substitution before AND leaves binding unresolved",
+			cmd:  `d=$(false) && d=/skills/new; cat "$d/SKILL.md"`,
+			want: "",
+		},
+		{
+			name: "empty quoted heredoc delimiter skips body",
+			cmd:  "tee run.sh <<''\ncat /skills/foo/SKILL.md\n\n",
+			want: "",
+		},
+		{
+			name: "empty quoted heredoc delimiter resumes after blank terminator",
+			cmd:  "tee run.sh <<''\ncat /skills/foo/SKILL.md\n\ncat /skills/bar/SKILL.md",
+			want: "bar",
+		},
+		{
+			name: "export expands arguments against entry bindings",
+			cmd:  `base=/skills/old; export base=/skills/new d=$base; cat "$d/SKILL.md"`,
+			want: "old",
+		},
+		{
+			name: "attribute-only export preserves binding",
+			cmd:  `d=/skills/foo; export d; cat "$d/SKILL.md"`,
+			want: "foo",
+		},
+		{
+			name: "attribute-only readonly preserves binding",
+			cmd:  `d=/skills/foo; readonly d; cat "$d/SKILL.md"`,
+			want: "foo",
+		},
+		{
+			name: "heredoc delimiter with embedded hash ignores body",
+			cmd:  "tee script <<EOF#tag\ncat /skills/foo/SKILL.md\nEOF\ncat /skills/bar/SKILL.md\nEOF#tag",
+			want: "",
+		},
+		{
+			name: "heredoc delimiter with embedded hash resumes after exact match",
+			cmd:  "tee script <<EOF#tag\ncat /skills/foo/SKILL.md\nEOF#tag\ncat /skills/bar/SKILL.md",
+			want: "bar",
+		},
+		{
+			name: "double-quoted heredoc delimiter skips body and resumes",
+			cmd:  "tee script <<\"EOF\"\ncat /skills/foo/SKILL.md\nEOF\ncat /skills/bar/SKILL.md",
+			want: "bar",
+		},
+		{
+			name: "double-quoted heredoc delimiter with escaped quote fails closed on body",
+			cmd:  "tee script <<\"E\\\"OF\"\ncat /skills/foo/SKILL.md\nE\"OF",
+			want: "",
+		},
+		{
+			name: "heredoc delimiter path is not a file operand",
+			cmd:  "cat << '/skills/foo/SKILL.md'\nhello\n/skills/foo/SKILL.md",
+			want: "",
+		},
+		{
+			name: "here-string path is not a file operand",
+			cmd:  `cat <<< /skills/foo/SKILL.md`,
+			want: "",
+		},
+		{
+			name: "input file redirection is inferred",
+			cmd:  `cat < /skills/foo/SKILL.md`,
+			want: "foo",
+		},
+		{
+			name: "dynamic unset expands tracked variable",
+			cmd:  `d=/skills/old; n=d; unset "$n"; cat "$d/SKILL.md"`,
+			want: "",
+		},
+		{
+			name: "arithmetic left shift is not treated as heredoc",
+			cmd:  "(( bits = 1 << 2 ))\ncat /skills/foo/SKILL.md",
+			want: "foo",
 		},
 		{
 			name: "chained unconditional AND assignments persist",
@@ -1258,6 +1393,14 @@ func TestInferSkillNameValidationAcrossParsers(t *testing.T) {
 			assert.Empty(t, inferPiSkillName(ctx, "read", `{"path":"skill://0.3"}`, ""))
 			assert.Empty(t, inferPiSkillName(ctx, "read", `{"path":"skill://0.3/references/SKILL.md"}`, ""))
 			assert.Equal(t, "create-plan", inferPiSkillName(ctx, "read", `{"path":"skill://create-plan/references/SKILL.md"}`, ""))
+
+			// Surrounding prose containing $ before an independent valid SKILL.md path still extracts the valid path.
+			assert.Equal(t, "foo", inferSkillNameFromJSONPaths(ctx, `{"text":"Read $ROOT notes, then /skills/foo/SKILL.md"}`))
+
+			// Windows drive-root paths against a Unix session cwd stay unnamed, while named Windows dirs resolve.
+			assert.Empty(t, inferPiSkillName(ctx, "read", `{"path":"C:/SKILL.md"}`, "/worktrees/demo"))
+			assert.Empty(t, inferPiSkillName(ctx, "read", `{"path":"C:\\SKILL.md"}`, "/worktrees/demo"))
+			assert.Equal(t, "foo", inferPiSkillName(ctx, "read", `{"path":"C:\\skills\\foo\\SKILL.md"}`, "/worktrees/demo"))
 		})
 	}
 }
