@@ -81,19 +81,26 @@ func TestFlushPreservesOperatorNames(t *testing.T) {
 func TestFlushRefusesUnreadableFile(t *testing.T) {
 	dir := t.TempDir()
 	path := AliasesPath(dir)
-	require.NoError(t, os.Mkdir(path, 0o700),
-		"a directory stands in for a file that exists but cannot be read")
+	raw := `{"version":1,"models":{"m-operator":"operator-name"}}`
+	require.NoError(t, os.WriteFile(path, []byte(raw), 0o600))
+	require.NoError(t, os.Chmod(path, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
+	if _, err := os.ReadFile(path); err == nil {
+		// Windows ignores the mode bits, and root bypasses them; without a
+		// real read failure this case cannot distinguish the guard.
+		t.Skip("the test user can still read a mode-000 file")
+	}
 
 	table := Load(dir)
 	table.Record("m-new")
-	err := table.Flush(dir)
-
-	require.Error(t, err,
+	require.Error(t, table.Flush(dir),
 		"a read failure must not be treated as a missing file")
-	info, statErr := os.Stat(path)
-	require.NoError(t, statErr)
-	assert.True(t, info.IsDir(),
-		"the path that could not be read is left as it was")
+
+	require.NoError(t, os.Chmod(path, 0o600))
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, raw, string(data),
+		"the file that could not be read is left exactly as it was")
 }
 
 func TestFlushTrimsKeysAlreadyInTheFile(t *testing.T) {
