@@ -725,3 +725,103 @@ func TestActivityOngoingUsageLateTerminal(t *testing.T) {
 	clearKeptActivity(d)
 	require.Equal(t, got, keptActivityBuild(t, d, f, q, true))
 }
+
+func TestActivityKeptInvalidatesOnExternalParentRenameAndRestore(t *testing.T) {
+	ctx := t.Context()
+	d := testDB(t)
+	insertSession(t, d, "parent", "project-a", func(s *Session) {
+		s.Agent = "claude"
+		s.SessionName = new("Initial parent")
+		s.StartedAt = new("2026-06-12T09:00:00Z")
+		s.EndedAt = new("2026-06-12T10:00:00Z")
+	})
+	insertSession(t, d, "child", "project-a", func(s *Session) {
+		s.Agent = "claude"
+		s.RelationshipType = "subagent"
+		s.ParentSessionID = new("parent")
+		s.StartedAt = new("2026-06-14T10:00:00Z")
+		s.EndedAt = new("2026-06-14T10:05:00Z")
+	})
+	seedMessage(t, d, "child", 1, "user", "2026-06-14T10:00:00Z", "")
+	seedMessage(t, d, "child", 2, "assistant", "2026-06-14T10:05:00Z", "opus")
+
+	q := dayQuery(t, "2026-06-14", "UTC")
+	f := AnalyticsFilter{Timezone: "UTC", IncludeSubagents: true, IncludeForks: true}
+
+	first := keptActivityBuild(t, d, f, q, true)
+	require.Len(t, first.Sessions, 1)
+	assert.Equal(t, "Initial parent", first.Sessions[0].Title)
+	keptActivityBuild(t, d, f, q, false)
+
+	require.NoError(t, d.RenameSession(ctx, "parent", new("Updated parent")))
+	renamed := keptActivityBuild(t, d, f, q, true)
+	require.Len(t, renamed.Sessions, 1)
+	assert.Equal(t, "Updated parent", renamed.Sessions[0].Title)
+	keptActivityBuild(t, d, f, q, false)
+
+	require.NoError(t, d.SoftDeleteSession(ctx, "parent"))
+	deleted := keptActivityBuild(t, d, f, q, true)
+	require.Len(t, deleted.Sessions, 1)
+	assert.Equal(t, "project-a", deleted.Sessions[0].Title)
+	keptActivityBuild(t, d, f, q, false)
+
+	_, err := d.RestoreSession(ctx, "parent")
+	require.NoError(t, err)
+	restored := keptActivityBuild(t, d, f, q, true)
+	require.Len(t, restored.Sessions, 1)
+	assert.Equal(t, "Updated parent", restored.Sessions[0].Title)
+	keptActivityBuild(t, d, f, q, false)
+}
+
+func TestActivityKeptInvalidatesThroughSoftDeletedIntermediateSubagent(t *testing.T) {
+	ctx := t.Context()
+	d := testDB(t)
+	insertSession(t, d, "root", "project-a", func(s *Session) {
+		s.Agent = "claude"
+		s.SessionName = new("Root title")
+		s.StartedAt = new("2026-06-11T09:00:00Z")
+		s.EndedAt = new("2026-06-11T10:00:00Z")
+	})
+	insertSession(t, d, "mid", "project-a", func(s *Session) {
+		s.Agent = "claude"
+		s.RelationshipType = "subagent"
+		s.ParentSessionID = new("root")
+		s.SessionName = new("Mid title")
+		s.StartedAt = new("2026-06-12T09:00:00Z")
+		s.EndedAt = new("2026-06-12T10:00:00Z")
+	})
+	require.NoError(t, d.SoftDeleteSession(ctx, "mid"))
+	insertSession(t, d, "leaf", "project-a", func(s *Session) {
+		s.Agent = "claude"
+		s.RelationshipType = "subagent"
+		s.ParentSessionID = new("mid")
+		s.StartedAt = new("2026-06-14T10:00:00Z")
+		s.EndedAt = new("2026-06-14T10:05:00Z")
+	})
+	seedMessage(t, d, "leaf", 1, "user", "2026-06-14T10:00:00Z", "")
+	seedMessage(t, d, "leaf", 2, "assistant", "2026-06-14T10:05:00Z", "opus")
+
+	q := dayQuery(t, "2026-06-14", "UTC")
+	f := AnalyticsFilter{Timezone: "UTC", IncludeSubagents: true, IncludeForks: true}
+
+	first := keptActivityBuild(t, d, f, q, true)
+	require.Len(t, first.Sessions, 1)
+	assert.Equal(t, "Root title", first.Sessions[0].Title)
+	keptActivityBuild(t, d, f, q, false)
+
+	// Renaming the grandparent must invalidate the kept report.
+	require.NoError(t, d.RenameSession(ctx, "root", new("Root renamed")))
+	renamed := keptActivityBuild(t, d, f, q, true)
+	require.Len(t, renamed.Sessions, 1)
+	assert.Equal(t, "Root renamed", renamed.Sessions[0].Title)
+	keptActivityBuild(t, d, f, q, false)
+
+	// Restoring the soft-deleted intermediate must invalidate the kept report
+	// and switch the leaf's inherited title to the restored intermediate.
+	_, err := d.RestoreSession(ctx, "mid")
+	require.NoError(t, err)
+	restored := keptActivityBuild(t, d, f, q, true)
+	require.Len(t, restored.Sessions, 1)
+	assert.Equal(t, "Mid title", restored.Sessions[0].Title)
+	keptActivityBuild(t, d, f, q, false)
+}

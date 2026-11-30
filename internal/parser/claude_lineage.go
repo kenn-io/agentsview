@@ -111,6 +111,10 @@ type claudeParseOptions struct {
 	// (/rename command or custom-title) keeps priority; sessionName remains a
 	// compatible-only field.
 	aiTitleFallback bool
+	// subagentMetaTitle falls back to the description in a Claude subagent's
+	// sibling agent-<id>.meta.json sidecar when the transcript carries no
+	// title of its own.
+	subagentMetaTitle bool
 }
 
 // claudeLineagePlan describes an established fork lineage: the leading

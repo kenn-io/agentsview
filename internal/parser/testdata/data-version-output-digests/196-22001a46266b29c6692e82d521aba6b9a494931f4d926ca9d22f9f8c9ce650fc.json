@@ -1,7 +1,7 @@
 {
   "version": 196,
   "bump": true,
-  "digest": "b60cddbcd95d16c6b9c9a4ec59cacd1e168c73605d944299eb50f07c9962a2cd",
+  "digest": "22001a46266b29c6692e82d521aba6b9a494931f4d926ca9d22f9f8c9ce650fc",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "bd3361561a4547452dddf33ac27898f2b60e8c305f2ef07ed13ec520f1f51244"
@@ -32,7 +32,6 @@
       "project/channel_messages.jsonl": "df525196022382249e02ff15cee899b5a0fbffc2064b16a01003c3fbe0129508",
       "project/channel_rewind.jsonl": "2d0cc9167f18e9b7bc329181d77faf23e848eafff6eff4b42df116bd8385b9c6",
       "project/cost_state.jsonl": "561b77fdfab7ee222467fcd25519fd37b2b1b1cb6ff7abb4668100b77a519f4e",
-      "project/incomplete_tool_result.jsonl": "84712e0ffa196cf86cdb90de67899e0515d74901547be450f1f8795b32b84f6c",
       "project/peer_nonmeta_rewind.jsonl": "30dbb5e4c1fba21e275328038d5d5eba5ba2b1527cbd18cd7d009f914bf608a3",
       "project/queued_peer_messages.jsonl": "06b2ae413dc739670f30723aae9fb7624458906216f2b7fd344f17ad13b44550",
       "project/queued_system_messages.jsonl": "277812cd4e5b279e35287a9987dce0b70ce9f20cef53a6bc1166fa7edc13c47e",
@@ -43,6 +42,7 @@
       "project/usage_peer_conversation.jsonl": "042c5bd106d57edd53544bee56fde9c7edc6d4c4cec905a8595a04c5f84be80f",
       "project/usage_probe.jsonl": "579cfd986159667a5a6cec957bf0fd8339598b47cfbff08a6ee1542986c4b78e",
       "project/valid_session.jsonl": "69aa290420349073d1c64e57d869d450defc712d272aa58970daedc2ed4d2572",
+      "project/valid_session/subagents/agent-meta.jsonl": "77d7779f3c8575962e34c32264c80cbc3c6765080deb22f1d6cf0a078c5ed9a4",
       "project/websearch.jsonl": "4f2745ec0dafb8d261ad910a24f5af87f79518b1512c2d555ed324494cbc19ee"
     },
     "cline": {
@@ -56,14 +56,13 @@
     },
     "codex": {
       "2025/01/01/rollout-2025-01-01T00-00-00-22222222-2222-4222-8222-222222222222.jsonl": "4b43f5c1b4d66b6a61fbd163aaf10df5fffd1ebcad4b551f7b301d84621cc739",
-      "2026/01/01/rollout-2026-01-01T00-00-00-33333333-3333-4333-8333-333333333333.jsonl": "fa35e5c158c16a425951edfe0a49266e4ff04dc41ef460d26f136e6128143f28",
       "2026/06/11/rollout-2026-06-11T12-44-06-3f2b1c9a-7d51-4e0a-9b2f-1c8a4d5e6f70.jsonl": "f9c874220bbb76a99e1e77496e1b92e5432dea39d8bdc1111f2dc6f3a95304dd",
       "2026/09/01/rollout-2026-09-01T10-00-00-11111111-1111-4111-8111-111111111111.jsonl": "f79a239f7a288c6ec0a684eb411aeee8a2588ca6c122f5cefd8d8e8b33691d20",
       "2026/09/01/rollout-2026-09-01T10-00-00-44444444-4444-4444-8444-444444444444.jsonl": "738230dce2a01d71d94c690c5d75c5ee7d7969ed415ed4ed1764cfc3eb4deab7",
       "old/case/.codex-run-v1-corpus/sessions/2026/09/01/rollout-2026-09-01T10-00-00-55555555-5555-4555-8555-555555555555.jsonl": "b6833c7089202e79ec1d749f8b1aa4209db6dcaf5da53207dcd81b3d97b2fcf8"
     },
     "codex-cloud": {
-      "account-key/thread-a.jsonl.zstd": "5403d8eb52556b3fe8b7162261473336cc3686aad6e15bdd430ada4b0b4c908e"
+      "account-key/thread-a.jsonl.zstd": "bc30e01f8b0ef1ab56ff24950bb945351828e74b0feafdf0c76d8b48b8918fae"
     },
     "commandcode": {
       "project/sess_123.jsonl": "80f11b7e4e44c6ba35058f42a4228e181a9f52030c26f9ce88fd1d88326c9278"
@@ -79,7 +78,7 @@
       "org/ws/local_50000000-0000-4000-8000-000000000001/.claude/projects/-sessions-demo/c0000000-0000-4000-8000-000000000001/subagents/agent-0000000000000001.jsonl": "1a88ca2a8b2d7a5e2f04ad820d975f221bb076d63c826c84bc60d9d08aaddc00"
     },
     "crush": {
-      "crush.db#session": "7fca4185a11cd049dc3dc20767fa80348c429aad286096d4512b8ff9a6d3e42e"
+      "crush.db#session": "0a479e86a335c3db9d60252b071cc822d8707689d0718a2a2116b33561349f1f"
     },
     "cursor": {
       "project/agent-transcripts/session.jsonl": "ace98a3dd8e56a7fb5e5f67753349fed05b94db02b937389643b331417e3a500"

@@ -6681,8 +6681,16 @@ func (db *DB) RestoreSession(ctx context.Context, id string) (int64, error) {
 			`DELETE FROM provider_freshness
 			 WHERE file_path = (
 				SELECT file_path FROM sessions WHERE id = ?
+			 )
+			 OR file_path = (
+				SELECT CASE
+					WHEN file_path LIKE '%.jsonl'
+					THEN substr(file_path, 1, length(file_path) - 6) || '.meta.json'
+					ELSE ''
+				END
+				FROM sessions WHERE id = ?
 			 )`,
-			id,
+			id, id,
 		); err != nil {
 			return 0, err
 		}

@@ -805,7 +805,11 @@ func TestProcessS3ClaudeSubagentPreservesParentLayout(t *testing.T) {
 
 	oldFetch := fetchS3Object
 	t.Cleanup(func() { fetchS3Object = oldFetch })
+	metaPath := strings.TrimSuffix(path, ".jsonl") + ".meta.json"
 	fetchS3Object = func(got string) (io.ReadCloser, error) {
+		if got == metaPath {
+			return nil, missingS3ObjectError()
+		}
 		require.Equal(t, path, got)
 		return io.NopCloser(strings.NewReader(content)), nil
 	}
@@ -1011,7 +1015,11 @@ func TestSyncClaudeS3SubagentTranscriptsEmitsSessionsForForkTombstone(
 		fetchS3Object = oldFetch
 		statClaudeS3Session = oldStat
 	})
+	childMetaPath := strings.TrimSuffix(childPath, ".jsonl") + ".meta.json"
 	fetchS3Object = func(got string) (io.ReadCloser, error) {
+		if got == childMetaPath {
+			return nil, missingS3ObjectError()
+		}
 		require.Equal(t, childPath, got)
 		return io.NopCloser(strings.NewReader(content)), nil
 	}
@@ -1090,7 +1098,11 @@ func TestSyncClaudeS3SubagentTranscriptsContextUsesPrefixedChildProject(
 		fetchS3Object = oldFetch
 		statClaudeS3Session = oldStat
 	})
+	childMetaPath := strings.TrimSuffix(childPath, ".jsonl") + ".meta.json"
 	fetchS3Object = func(got string) (io.ReadCloser, error) {
+		if got == childMetaPath {
+			return nil, missingS3ObjectError()
+		}
 		require.Equal(t, childPath, got)
 		return io.NopCloser(strings.NewReader(content)), nil
 	}

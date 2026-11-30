@@ -116,7 +116,7 @@ func (db *DB) ExportReportingDay(
 		opts.afterSourceLoad(source.observerStats())
 	}
 	if opts.ByMachine {
-		if err := loadReportingMachineIdentity(ctx, tx, schemaVersion, &source); err != nil {
+		if err := loadReportingMachineIdentity(ctx, tx, schemaVersion, db.reportingMachine, &source); err != nil {
 			return export.ReportingDay{}, err
 		}
 	}
@@ -240,7 +240,7 @@ func (db *DB) ExportReportingDigest(
 		opts.afterSourceLoad(source.observerStats())
 	}
 	if opts.ByMachine {
-		if err := loadReportingMachineIdentity(ctx, tx, schemaVersion, &source); err != nil {
+		if err := loadReportingMachineIdentity(ctx, tx, schemaVersion, db.reportingMachine, &source); err != nil {
 			return nil, err
 		}
 	}
@@ -319,6 +319,9 @@ func reportingHoursFromSource(
 		return hours, err
 	}
 	localMachineID := source.machineID("local", schemaVersion)
+	if source.reportingMachineID != "" {
+		localMachineID = source.reportingMachineID
+	}
 	machines := map[string]bool{localMachineID: true}
 	for _, session := range mergeReportingSessions(source.activitySessions, source.usageSessions) {
 		for _, origin := range []string{source.sessionOrigin(session, schemaVersion), source.usageOrigin(session, schemaVersion)} {

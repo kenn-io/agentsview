@@ -349,6 +349,11 @@ func (e *Engine) processS3Session(
 		}
 		hydratedToolResults = rewrote
 		sawPersistedToolResults = sawPersisted
+		if file.Agent == parser.AgentClaude {
+			if err := hydrateS3ClaudeSubagentMeta(tmp, file.Path); err != nil {
+				return processResult{err: err, noCacheSkip: true, retentionLease: lease}
+			}
+		}
 	case file.Agent == parser.AgentCodex:
 		configuredRoot := ""
 		if file.ProviderSource != nil {
