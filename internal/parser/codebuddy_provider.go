@@ -340,7 +340,8 @@ func (s codebuddyCBCSourceSet) Parse(
 				}
 			}
 		}
-		return readClaudePersistedToolResultContext(ctx, path, p)
+		raw, ok, err := readClaudePersistedToolResultContext(ctx, path, p)
+		return string(raw), ok, err
 	}
 	result, ok, err := parseCodeBuddyCBCFile(ctx, codebuddyCBCParseInput{
 		root:      root,
