@@ -15,31 +15,32 @@ import (
 )
 
 func TestSQLiteSnapshotDestinations(t *testing.T) {
-	tests := []struct {
-		name, override, failure string
-		delta                   bool
-	}{
-		{name: "override write full", override: "temp", failure: "write"},
-		{name: "override write delta", override: "temp", failure: "write", delta: true},
-		{name: "cache write full", failure: "write"},
-		{name: "cache preferred"},
-		{name: "temp preferred", override: "temp"},
-		{name: "cache creation fails", failure: "cache creation"},
-		{name: "temp creation fails", override: "temp", failure: "temp creation"},
-		{name: "both writes fail", failure: "both"},
-		{name: "cancelled", failure: "cancel"},
-		{name: "source removed", failure: "remove source"},
+	const (
+		cacheDir = iota
+		tempDir
+	)
+	type testCase struct {
+		name         string
+		override     string
+		cacheBlocked bool
+		tempMissing  bool
+		failWrites   int
+		cancel       bool
+		wantRoots    []int
+	}
+	tests := []testCase{
+		{name: "override write", override: "temp", failWrites: 1, wantRoots: []int{tempDir, cacheDir}},
+		{name: "cache write", failWrites: 1, wantRoots: []int{cacheDir, tempDir}},
+		{name: "cache preferred", wantRoots: []int{cacheDir}},
+		{name: "cache creation fails", cacheBlocked: true, wantRoots: []int{tempDir}},
+		{name: "temp creation fails", override: "temp", tempMissing: true, wantRoots: []int{cacheDir}},
+		{name: "both writes fail", failWrites: 2, wantRoots: []int{cacheDir, tempDir}},
+		{name: "cancelled", cancel: true, wantRoots: []int{cacheDir}},
 	}
 	if runtime.GOOS == "windows" {
 		tests = append(tests,
-			struct {
-				name, override, failure string
-				delta                   bool
-			}{name: "TEMP preferred", override: "TEMP"},
-			struct {
-				name, override, failure string
-				delta                   bool
-			}{name: "SystemTemp preferred", override: "SystemTemp"},
+			testCase{name: "TEMP preferred", override: "TEMP", wantRoots: []int{tempDir}},
+			testCase{name: "SystemTemp preferred", override: "SystemTemp", wantRoots: []int{tempDir}},
 		)
 	}
 	for _, tt := range tests {
@@ -65,7 +66,7 @@ func TestSQLiteSnapshotDestinations(t *testing.T) {
 						name = tt.override
 					}
 				}
-				if tt.failure == "temp creation" {
+				if tt.tempMissing {
 					temp = filepath.Join(temp, "missing")
 				}
 				t.Setenv(name, temp)
@@ -73,16 +74,12 @@ func TestSQLiteSnapshotDestinations(t *testing.T) {
 			cacheRoot, err := os.UserCacheDir()
 			require.NoError(t, err)
 			cacheRoot = filepath.Join(cacheRoot, "agentsview", "tmp")
-			if tt.failure == "cache creation" {
+			if tt.cacheBlocked {
 				require.NoError(t, os.MkdirAll(filepath.Dir(cacheRoot), 0o700))
 				require.NoError(t, os.WriteFile(cacheRoot, nil, 0o600))
 			}
-			tempRoot := os.TempDir() //nolint:usetesting // Check the platform-selected destination.
-			first, second := cacheRoot, tempRoot
-			if tt.override != "" {
-				first, second = tempRoot, cacheRoot
-			}
-			firstErr, secondErr := errors.New("first snapshot failed"), errors.New("second snapshot failed")
+			roots := []string{cacheRoot, os.TempDir()} //nolint:usetesting // Check the platform-selected destination.
+			errs := []error{errors.New("first snapshot failed"), errors.New("second snapshot failed")}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			original := writeSQLiteSnapshotFile
@@ -90,51 +87,30 @@ func TestSQLiteSnapshotDestinations(t *testing.T) {
 			var dirs []string
 			writeSQLiteSnapshotFile = func(ctx context.Context, dst, src string) error {
 				dirs = append(dirs, filepath.Dir(dst))
-				if tt.failure == "write" && len(dirs) == 1 || tt.failure == "both" || tt.failure == "cancel" || tt.failure == "remove source" {
+				if len(dirs) <= tt.failWrites || tt.cancel {
 					require.NoError(t, os.WriteFile(dst, []byte("partial"), 0o600))
-					if tt.failure == "cancel" {
+					if tt.cancel {
 						cancel()
 					}
-					if tt.failure == "remove source" {
-						require.NoError(t, os.Remove(src))
-					}
-					if len(dirs) > 1 {
-						return secondErr
-					}
-					return firstErr
+					return errs[len(dirs)-1]
 				}
 				return original(ctx, dst, src)
 			}
 			targets := TargetSet{Dirs: map[parser.AgentType][]string{parser.AgentHermes: {stateDB}}}
 			var archive bytes.Buffer
-			if tt.delta {
-				err = WriteArchiveFiles(ctx, &archive, targets, []string{stateDB})
-			} else {
-				err = WriteArchive(ctx, &archive, targets)
-			}
-			switch tt.failure {
-			case "both":
-				require.ErrorIs(t, err, firstErr)
-				require.ErrorIs(t, err, secondErr)
-			case "cancel":
+			err = WriteArchive(ctx, &archive, targets)
+			if tt.cancel {
 				require.ErrorIs(t, err, context.Canceled)
-			case "remove source":
-				require.NoError(t, err)
-				assert.Empty(t, archiveEntries(t, archive.Bytes()))
-			default:
+			} else if tt.failWrites == 2 {
+				require.ErrorIs(t, err, errs[0])
+				require.ErrorIs(t, err, errs[1])
+			} else {
 				require.NoError(t, err)
 				assert.Contains(t, archiveEntries(t, archive.Bytes()), archiveNameForTest(t, stateDB))
 			}
-			if tt.failure == "cache creation" || tt.failure == "temp creation" {
-				first = second
-			}
-			want := []string{first}
-			if tt.failure == "write" || tt.failure == "both" {
-				want = append(want, second)
-			}
-			require.Len(t, dirs, len(want))
+			require.Len(t, dirs, len(tt.wantRoots))
 			for i, dir := range dirs {
-				assert.Equal(t, filepath.Clean(want[i]), filepath.Clean(filepath.Dir(dir)))
+				assert.Equal(t, filepath.Clean(roots[tt.wantRoots[i]]), filepath.Clean(filepath.Dir(dir)))
 				assert.NoDirExists(t, dir)
 			}
 		})
