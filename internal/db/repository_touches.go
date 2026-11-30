@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json/v2"
 	"fmt"
 
@@ -28,6 +29,15 @@ func decodeRepositoryTouches(raw string) ([]export.ProjectReference, error) {
 		return nil, fmt.Errorf("decoding repository touches: %w", err)
 	}
 	return refs, nil
+}
+
+// decodeArtifactRepositoryTouches removes local root keys from remote references.
+func decodeArtifactRepositoryTouches(raw string) ([]export.ProjectReference, error) {
+	refs, err := decodeRepositoryTouches(raw)
+	for i := range refs {
+		refs[i].Identity = export.ProjectCatalogIdentity(refs[i].Identity)
+	}
+	return refs, err
 }
 
 func (db *DB) RepositoryTouchScope(ctx context.Context) (export.IdentityScope, error) {
@@ -72,7 +82,7 @@ func carryRepositoryTouches(tx transactionQueries, sessionID string, msgs []Mess
 				continue
 			}
 			if refs := saved[key{call.ToolUseID, call.CallIndex}]; refs != nil {
-				call.RepositoryTouches = refs
+				call.RepositoryTouches = mergeRepositoryTouchEvidence(refs, call.RepositoryTouches)
 			}
 		}
 	}
@@ -91,7 +101,7 @@ func saveObservedRepositoryTouches(tx transactionQueries, sessionID string, msgs
 			if err != nil {
 				return err
 			}
-			result, err := tx.Exec(`UPDATE tool_calls SET repository_touches=? WHERE session_id=? AND message_id IN (SELECT id FROM messages WHERE session_id=? AND ordinal=?) AND COALESCE(tool_use_id,'')=? AND COALESCE(call_index,0)=? AND repository_touches IS NULL`, value, sessionID, sessionID, msg.Ordinal, call.ToolUseID, call.CallIndex)
+			result, err := tx.Exec(`UPDATE tool_calls SET repository_touches=? WHERE session_id=? AND message_id IN (SELECT id FROM messages WHERE session_id=? AND ordinal=?) AND COALESCE(tool_use_id,'')=? AND COALESCE(call_index,0)=? AND (repository_touches IS NULL OR (COALESCE(tool_use_id,'')<>'' AND repository_touches<>?))`, value, sessionID, sessionID, msg.Ordinal, call.ToolUseID, call.CallIndex, value)
 			if err != nil {
 				return err
 			}
@@ -106,4 +116,41 @@ func saveObservedRepositoryTouches(tx transactionQueries, sessionID string, msgs
 		return enqueueArtifactExportTx(tx, sessionID)
 	}
 	return nil
+}
+
+// mergeRepositoryTouchEvidence only upgrades a local checkout when fresh
+// evidence names a remote for that same opaque checkout root.
+func mergeRepositoryTouchEvidence(saved, observed []export.ProjectReference) []export.ProjectReference {
+	result := append([]export.ProjectReference(nil), saved...)
+	for i, old := range result {
+		if old.Resolution != export.ProjectResolutionResolved || old.Identity == nil || old.Identity.Kind != export.ProjectKindMachineRoot || old.Identity.RootKey == "" {
+			continue
+		}
+		for _, fresh := range observed {
+			if fresh.Resolution == export.ProjectResolutionResolved && fresh.Identity != nil && fresh.Identity.Kind == export.ProjectKindGitRemote && fresh.Identity.RootKey == old.Identity.RootKey {
+				result[i] = fresh
+				break
+			}
+		}
+	}
+	return result
+}
+
+// copyRepositoryTouchEvidence preserves saved identities during a rebuild,
+// upgrading a local identity only when the same checkout now has a remote.
+func copyRepositoryTouchEvidence(ctx context.Context, tx *sql.Tx) error {
+	if !oldDBHasColumn(ctx, tx, "tool_calls", "repository_touches") {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE tool_calls AS new SET repository_touches=(
+  SELECT json_group_array(json(COALESCE((SELECT observed.value FROM json_each(new.repository_touches) observed
+   WHERE json_extract(saved.value,'$.resolution')='resolved' AND json_extract(saved.value,'$.identity.kind')='machine_root'
+   AND json_extract(observed.value,'$.resolution')='resolved' AND json_extract(observed.value,'$.identity.kind')='git_remote'
+   AND json_extract(saved.value,'$.identity.root_key')<>'' AND json_extract(saved.value,'$.identity.root_key')=json_extract(observed.value,'$.identity.root_key') LIMIT 1),saved.value)))
+  FROM json_each(old.repository_touches) saved)
+  FROM old_db.tool_calls AS old LEFT JOIN _codex_session_ids map ON map.source_id=old.session_id
+  WHERE new.session_id=COALESCE(map.target_id,old.session_id) AND new.tool_use_id=old.tool_use_id
+  AND new.tool_use_id IS NOT NULL AND new.tool_use_id<>'' AND COALESCE(new.call_index,0)=COALESCE(old.call_index,0)
+  AND old.repository_touches IS NOT NULL`)
+	return err
 }

@@ -2222,14 +2222,8 @@ func (d *DB) CopySessionMetadataFrom(
 	if err := restoreBranchPushLinksTx(ctx, tx); err != nil {
 		return err
 	}
-	if oldDBHasColumn(ctx, tx, "tool_calls", "repository_touches") {
-		if _, err := tx.ExecContext(ctx, `UPDATE tool_calls AS new SET repository_touches=old.repository_touches
-			FROM old_db.tool_calls AS old LEFT JOIN _codex_session_ids map ON map.source_id=old.session_id
-			WHERE new.session_id=COALESCE(map.target_id,old.session_id) AND new.tool_use_id=old.tool_use_id
-			AND new.tool_use_id IS NOT NULL AND new.tool_use_id<>'' AND COALESCE(new.call_index,0)=COALESCE(old.call_index,0)
-			AND old.repository_touches IS NOT NULL`); err != nil {
-			return fmt.Errorf("copying repository touches: %w", err)
-		}
+	if err := copyRepositoryTouchEvidence(ctx, tx); err != nil {
+		return fmt.Errorf("copying repository touches: %w", err)
 	}
 	return tx.Commit()
 }

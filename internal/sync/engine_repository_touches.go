@@ -152,5 +152,18 @@ func (o repositoryTouchObserver) reference(session db.Session, path string) (exp
 	if !ok {
 		return export.ProjectReference{}, false
 	}
-	return export.RepositoryTouchReference(obs, o.scope)
+	return repositoryTouchReferenceWithRoot(obs, o.scope)
+}
+
+// repositoryTouchReferenceWithRoot retains an opaque checkout key locally so
+// later observations can recognize the same checkout after it gains a remote.
+func repositoryTouchReferenceWithRoot(obs export.ProjectIdentityObservation, scope export.IdentityScope) (export.ProjectReference, bool) {
+	ref, ok := export.RepositoryTouchReference(obs, scope)
+	if ok && ref.Identity != nil && ref.Identity.Kind == export.ProjectKindGitRemote {
+		original := export.ResolveProjectReferenceFromObservation(obs, scope)
+		if original.Identity != nil {
+			ref.Identity.RootKey = original.Identity.RootKey
+		}
+	}
+	return ref, ok
 }

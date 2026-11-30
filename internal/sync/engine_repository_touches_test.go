@@ -222,3 +222,73 @@ func TestRepositoryTouchesTranscriptPolicyWorkdir(t *testing.T) {
 	require.True(t, raw.Valid)
 	assert.Contains(t, raw.String, "example.com/app")
 }
+
+func TestRepositoryTouchesAcquireRemoteWithoutChangingSavedRemote(t *testing.T) {
+	database := openTestDB(t)
+	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
+	root := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(root, ".git"), 0o755))
+	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+	start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
+	write := pendingWrite{sess: parser.ParsedSession{ID: "s", Agent: parser.AgentCodex, Machine: "local", Project: "notes", Cwd: root, StartedAt: start, EndedAt: start.Add(3 * time.Minute)}, msgs: []parser.ParsedMessage{
+		{Ordinal: 0, Role: parser.RoleUser, Content: "first", Timestamp: start},
+		{Ordinal: 1, Role: parser.RoleAssistant, Content: "done", Timestamp: start.Add(time.Minute), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []parser.ParsedToolCall{{ToolUseID: "a", ToolName: "Read", InputJSON: fmt.Sprintf(`{"file_path":%q}`, filepath.Join(root, "file"))}}},
+	}}
+	outcome := engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
+	require.Zero(t, outcome.failedSessions)
+	require.Equal(t, 1, outcome.writtenSessions)
+	configPath := filepath.Join(root, ".git", "config")
+	require.NoError(t, os.WriteFile(configPath, []byte("[remote \"origin\"]\nurl = https://example.com/team/app.git\n"), 0o644))
+	engine.projectIdentityCache = nil
+	write.msgs = append(write.msgs,
+		parser.ParsedMessage{Ordinal: 2, Role: parser.RoleUser, Content: "second", Timestamp: start.Add(2 * time.Minute)},
+		parser.ParsedMessage{Ordinal: 3, Role: parser.RoleAssistant, Content: "done", Timestamp: start.Add(3 * time.Minute), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":20}`), ToolCalls: []parser.ParsedToolCall{{ToolUseID: "b", ToolName: "Read", InputJSON: fmt.Sprintf(`{"file_path":%q}`, filepath.Join(root, "other"))}}},
+	)
+	outcome = engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
+	require.Zero(t, outcome.failedSessions)
+	opts := db.ReportingExportOptions{Date: start.Truncate(24 * time.Hour), Now: start.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true}
+	day, err := database.ExportReportingDay(t.Context(), opts)
+	require.NoError(t, err)
+	require.Len(t, day.Hours[12].Usage.ByProject, 1)
+	assert.Equal(t, int64(30), day.Hours[12].Usage.ByProject[0].OutputTokens)
+	assert.Equal(t, "example.com/team/app", day.Hours[12].Joint.Projects[day.Hours[12].Usage.ByProject[0].ProjectKey].Identity.NormalizedRemote)
+	require.NoError(t, os.WriteFile(configPath, []byte("[remote \"origin\"]\nurl = https://example.com/team/other.git\n"), 0o644))
+	engine.projectIdentityCache = nil
+	write.msgs[1].Content = "rewritten again"
+	outcome = engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
+	require.Zero(t, outcome.failedSessions)
+	day, err = database.ExportReportingDay(t.Context(), opts)
+	require.NoError(t, err)
+	require.Len(t, day.Hours[12].Usage.ByProject, 1)
+	assert.Equal(t, int64(30), day.Hours[12].Usage.ByProject[0].OutputTokens)
+	assert.Equal(t, "example.com/team/app", day.Hours[12].Joint.Projects[day.Hours[12].Usage.ByProject[0].ProjectKey].Identity.NormalizedRemote)
+}
+
+func TestRepositoryTouchLocalChildDoesNotBecomeParent(t *testing.T) {
+	database := openTestDB(t)
+	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
+	root := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(root, ".git"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/team/parent.git\n"), 0o644))
+	child := filepath.Join(root, "child")
+	require.NoError(t, os.MkdirAll(filepath.Join(child, ".git"), 0o755))
+	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+	start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
+	write := pendingWrite{sess: parser.ParsedSession{ID: "s", Agent: parser.AgentCodex, Machine: "local", Project: "notes", Cwd: root, StartedAt: start, EndedAt: start.Add(time.Minute)}, msgs: []parser.ParsedMessage{
+		{Ordinal: 0, Role: parser.RoleUser, Content: "work", Timestamp: start},
+		{Ordinal: 1, Role: parser.RoleAssistant, Content: "done", Timestamp: start.Add(time.Minute), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []parser.ParsedToolCall{{ToolUseID: "a", ToolName: "Read", InputJSON: fmt.Sprintf(`{"file_path":%q}`, filepath.Join(child, "file"))}}},
+	}}
+	outcome := engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
+	require.Zero(t, outcome.failedSessions)
+	require.NoError(t, os.Remove(filepath.Join(child, ".git")))
+	engine.projectIdentityCache = nil
+	write.msgs[1].Content = "rewritten"
+	outcome = engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
+	require.Zero(t, outcome.failedSessions)
+	day, err := database.ExportReportingDay(t.Context(), db.ReportingExportOptions{Date: start.Truncate(24 * time.Hour), Now: start.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
+	require.NoError(t, err)
+	require.Len(t, day.Hours[12].Usage.ByProject, 1)
+	assert.Equal(t, "Local repository", day.Hours[12].Usage.ByProject[0].Project)
+}
