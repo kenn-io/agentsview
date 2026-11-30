@@ -355,12 +355,16 @@ func TestCodeBuddyCBCStepSeqGroupingAndCacheOnlyContext(t *testing.T) {
 		`{"id":"a1","parentId":"u1","type":"message","role":"assistant","timestamp":1793000000002,"content":"step 1","providerData":{"agent":"cli","conversationRequestId":"req-1","messageId":"m1","stepSeq":1,"model":"glm-5.1","rawUsage":{"prompt_tokens":200,"completion_tokens":30}}}`,
 		`{"id":"a2","parentId":"a1","type":"message","role":"assistant","timestamp":1793000000003,"content":"step 2","providerData":{"agent":"cli","conversationRequestId":"req-1","messageId":"m1","stepSeq":2,"model":"glm-5.1","rawUsage":{"prompt_tokens":0,"completion_tokens":15,"cache_read_input_tokens":80}}}`,
 		`{"id":"a3","parentId":"a2","type":"message","role":"assistant","timestamp":1793000000004,"content":"cache only","providerData":{"agent":"cli","conversationRequestId":"req-2","messageId":"m2","stepSeq":1,"model":"glm-5.1","rawUsage":{"cache_read_input_tokens":80}}}`,
+		`{"id":"mu1","parentId":"a3","type":"model-usage","timestamp":1793000000005,"providerData":{"agent":"cli","conversationRequestId":"req-3","messageId":"m3","stepSeq":1,"model":"glm-5.1","rawUsage":{"cache_read_input_tokens":120}}}`,
+		`{"id":"mu1-dup","parentId":"a3","type":"model-usage","timestamp":1793000000006,"providerData":{"agent":"cli","conversationRequestId":"req-3","messageId":"m3","stepSeq":1,"model":"glm-5.1","rawUsage":{"cache_read_input_tokens":120}}}`,
+		`{"id":"a4-empty","parentId":"a3","type":"message","role":"assistant","timestamp":1793000000007,"content":[],"providerData":{"agent":"cli","conversationRequestId":"req-4","messageId":"m4","stepSeq":1,"model":"glm-5.1","rawUsage":{"cache_creation_input_tokens":50}}}`,
+		`{"id":"mu-zero","parentId":"a4-empty","type":"model-usage","timestamp":1793000000008,"providerData":{"agent":"cli","conversationRequestId":"req-5","messageId":"m5","stepSeq":1,"model":"glm-5.1","rawUsage":{"prompt_tokens":0,"completion_tokens":0,"cache_read_input_tokens":0}}}`,
 	)
 
 	res, ok, err := parseCodeBuddyCBCFile(t.Context(), codebuddyCBCParseInput{path: path, project: "p"})
 	require.NoError(t, err)
 	require.True(t, ok)
-	require.Len(t, res.Messages, 4)
+	require.Len(t, res.Messages, 6)
 
 	assert.Equal(t, "cb:req-1:m1:1", res.Messages[1].SourceUUID)
 	assert.Equal(t, 200, res.Messages[1].ContextTokens)
@@ -370,9 +374,26 @@ func TestCodeBuddyCBCStepSeqGroupingAndCacheOnlyContext(t *testing.T) {
 	assert.Equal(t, 0, res.Messages[2].ContextTokens)
 	assert.True(t, res.Messages[2].HasContextTokens)
 	assert.Equal(t, 45, res.Session.TotalOutputTokens)
+	assert.Equal(t, 200, res.Session.PeakContextTokens)
 
 	assert.Equal(t, 0, res.Messages[3].ContextTokens)
 	assert.False(t, res.Messages[3].HasContextTokens)
+
+	// Standalone cache-read model-usage kept once as a hidden usage row without inferring context.
+	assert.True(t, res.Messages[4].IsSystem)
+	assert.Empty(t, res.Messages[4].Content)
+	assert.Equal(t, "cb:req-3:m3:1", res.Messages[4].SourceUUID)
+	assert.Equal(t, 0, res.Messages[4].ContextTokens)
+	assert.False(t, res.Messages[4].HasContextTokens)
+	assert.JSONEq(t, `{"cache_read_input_tokens":120}`, string(res.Messages[4].TokenUsage))
+
+	// Empty assistant group with cache-write usage kept on flush without inferring context.
+	assert.True(t, res.Messages[5].IsSystem)
+	assert.Empty(t, res.Messages[5].Content)
+	assert.Equal(t, "cb:req-4:m4:1", res.Messages[5].SourceUUID)
+	assert.Equal(t, 0, res.Messages[5].ContextTokens)
+	assert.False(t, res.Messages[5].HasContextTokens)
+	assert.JSONEq(t, `{"cache_creation_input_tokens":50}`, string(res.Messages[5].TokenUsage))
 }
 
 func TestCodeBuddyProviderWatchRootsAndScopedDiscovery(t *testing.T) {

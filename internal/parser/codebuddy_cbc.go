@@ -655,7 +655,7 @@ func (b *codebuddyCBCBuilder) add(ctx context.Context, it codebuddyCBCItem) erro
 		}
 		if u, ok := codebuddyCBCUsageFrom(pd); ok && b.claimUsage(pd) {
 			u.apply(&msg)
-			if row, ok := usageOnlyMessage(msg); ok {
+			if row, ok := codebuddyUsageOnlyMessage(msg); ok {
 				b.built.messages = append(b.built.messages, row)
 			}
 		}
@@ -859,7 +859,7 @@ func (b *codebuddyCBCBuilder) flush() {
 	msg.DialogueText = new(dialogue)
 	msg.ContentLength = len(msg.Content)
 	if msg.Content == "" {
-		row, ok := usageOnlyMessage(msg)
+		row, ok := codebuddyUsageOnlyMessage(msg)
 		if !ok {
 			return
 		}
@@ -869,6 +869,31 @@ func (b *codebuddyCBCBuilder) flush() {
 		msg.StopReason = "end_turn"
 	}
 	b.built.messages = append(b.built.messages, msg)
+}
+
+func codebuddyUsageOnlyMessage(msg ParsedMessage) (ParsedMessage, bool) {
+	if row, ok := usageOnlyMessage(msg); ok {
+		return row, true
+	}
+	if len(msg.TokenUsage) == 0 {
+		return ParsedMessage{}, false
+	}
+	raw := gjson.ParseBytes(msg.TokenUsage)
+	if raw.Get("cache_read_input_tokens").Int() <= 0 &&
+		raw.Get("cache_creation_input_tokens").Int() <= 0 {
+		return ParsedMessage{}, false
+	}
+	msg.Role = RoleAssistant
+	msg.IsSystem = true
+	msg.Content = ""
+	msg.DialogueText = nil
+	msg.ContentLength = 0
+	msg.ThinkingText = ""
+	msg.HasThinking = false
+	msg.HasToolUse = false
+	msg.ToolCalls = nil
+	msg.ToolResults = nil
+	return msg, true
 }
 
 func (b *codebuddyCBCBuilder) addUser(it codebuddyCBCItem) {
