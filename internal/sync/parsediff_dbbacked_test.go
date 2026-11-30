@@ -158,6 +158,7 @@ func traeParseDiffSession(id, reply string) map[string]any {
 // Examined:1/Identical:1 means the stored conversation was matched and vetted,
 // not bucketed as skipped/"database-backed agent".
 func TestParseDiffCoversForge(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentForge)
 	forge := createForgeDB(t, env.forgeDir)
 	forge.addConversation(
@@ -181,6 +182,7 @@ func TestParseDiffCoversForge(t *testing.T) {
 // TestParseDiffCoversPiebald proves Piebald's shared app.db is re-parsed and
 // compared per chat.
 func TestParseDiffCoversPiebald(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentPiebald)
 	piebald := createPiebaldDB(t, env.piebaldDir)
 	piebald.addChat(t, 7, "Piebald Clean",
@@ -200,6 +202,7 @@ func TestParseDiffCoversPiebald(t *testing.T) {
 // TestParseDiffCoversWarp proves Warp's shared warp.sqlite is re-parsed and
 // compared per conversation.
 func TestParseDiffCoversWarp(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentWarp)
 	warp := createWarpDB(t, env.warpDir)
 	warp.addConversation(t, "warp-clean-1", "2026-04-07 10:00:00",
@@ -222,6 +225,7 @@ func TestParseDiffCoversWarp(t *testing.T) {
 // the change (the virtual DB source is held out of the guard, so it keeps its
 // real changed verdict).
 func TestParseDiffForgeDetectsStoredDrift(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentForge)
 	forge := createForgeDB(t, env.forgeDir)
 	forge.addConversation(
@@ -263,6 +267,7 @@ func TestParseDiffForgeDetectsStoredDrift(t *testing.T) {
 // "database-backed agent" (which the pre-relaxation sweep would produce for a
 // FileBased=false agent). Totals.Changed must stay 0.
 func TestParseDiffDBBackedLimitScopesPerSession(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentForge)
 	forge := createForgeDB(t, env.forgeDir)
 	forge.addConversation(
@@ -317,6 +322,7 @@ func TestParseDiffDBBackedLimitScopesPerSession(t *testing.T) {
 // and the newer forge-b is dropped -- so this asserted skip would be
 // "forge:forge-b" and the test would fail.
 func TestParseDiffDBBackedLimitOrdersByPerSessionMtime(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentForge)
 	forge := createForgeDB(t, env.forgeDir)
 	// forge-a: sorts first by path, older updated_at.
@@ -362,6 +368,7 @@ func TestParseDiffDBBackedLimitOrdersByPerSessionMtime(t *testing.T) {
 }
 
 func TestParseDiffOpenClawSQLiteLimitNewestFirst(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := createOpenClawSyncSQLiteFixture(t, root, "a-older")
 	addOpenClawSyncSQLiteSession(t, dbPath, "z-newer")
@@ -417,6 +424,7 @@ func setOpenClawSyncSQLiteSessionCreatedAt(
 }
 
 func TestParseDiffWindsurfLimitScopesPerSession(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentWindsurf)
 	createWindsurfWorkspaceDB(t, env.windsurfDir, `{
 		"tabs": [
@@ -466,6 +474,7 @@ func TestParseDiffWindsurfLimitScopesPerSession(t *testing.T) {
 }
 
 func TestParseDiffTraePartialRemovalUsesContainerPresenceSweep(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentTrae)
 	dbPath := createTraeStateDB(t, env.traeDir, []any{
 		traeParseDiffSession("trae-a", "Answer A."),

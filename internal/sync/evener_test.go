@@ -55,6 +55,7 @@ func TestEvenerRespectsBlockedResultCategories(t *testing.T) {
 }
 
 func TestEvenerArchiveLifecycle(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	sessions := filepath.Join(root, "projects", "project-demo", "sessions")
@@ -174,6 +175,7 @@ func TestEvenerArchiveLifecycle(t *testing.T) {
 }
 
 func TestEvenerRelationshipsAndParentArrival(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	sessions := filepath.Join(root, "sessions")
@@ -241,6 +243,7 @@ func TestEvenerRelationshipsAndParentArrival(t *testing.T) {
 }
 
 func TestEvenerRemoteImportDoesNotStampStatDigest(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	path := filepath.Join(root, "sessions", "demo.transcript.jsonl")

@@ -21,6 +21,7 @@ import (
 )
 
 func TestFrictionRawInput(t *testing.T) {
+	t.Parallel()
 	msgs := []db.Message{
 		{
 			Ordinal: 0, Role: "user", Content: "please fix it",
@@ -81,6 +82,7 @@ func TestFrictionRawInput(t *testing.T) {
 }
 
 func TestComputeSessionFrictionEditChurnUsesTranscriptFilePath(t *testing.T) {
+	t.Parallel()
 	const sessionID = "friction-transcript-edit-churn"
 	messages := make([]db.Message, 3)
 	toolNames := []string{"Edit", "apply_patch", "write_file"}
@@ -166,6 +168,7 @@ func frictionTestMessages(sessionID string) []db.Message {
 }
 
 func TestComputeSessionFriction(t *testing.T) {
+	t.Parallel()
 	s := db.Session{ID: "s1", Agent: "claude", Machine: "local"}
 	u, err := ingest.ComputeSessionFriction(s, frictionTestMessages("s1"), nil, ingest.FrictionOptions{})
 	require.NoError(t, err)
@@ -196,6 +199,7 @@ func TestComputeSessionFriction(t *testing.T) {
 }
 
 func TestComputeSessionFrictionRecoversPanic(t *testing.T) {
+	t.Parallel()
 	s := db.Session{ID: "s1"}
 	_, err := ingest.ComputeSessionFriction(s, frictionTestMessages("s1"), nil,
 		ingest.FrictionOptions{Review: func(friction.SessionInput) []friction.Signal {
@@ -251,6 +255,7 @@ func frictionKinds(t *testing.T, d *db.DB, id string) []string {
 }
 
 func TestSyncPersistsFrictionFindings(t *testing.T) {
+	t.Parallel()
 	fx := newFrictionFixture(t)
 	path := writeFrictionClaudeSession(t, fx.claudeDir, "friction-a",
 		testjsonl.ClaudeAssistantJSON([]map[string]any{{
@@ -283,6 +288,7 @@ func TestSyncPersistsFrictionFindings(t *testing.T) {
 }
 
 func TestFrictionRefreshesAfterIncrementalAppend(t *testing.T) {
+	t.Parallel()
 	fx := newFrictionFixture(t)
 	path := writeFrictionClaudeSession(t, fx.claudeDir, "friction-grow")
 	syncAndReview(t, fx)
@@ -368,6 +374,7 @@ func TestLinkSubagentSessionsRefreshesHierarchyDependentFriction(t *testing.T) {
 }
 
 func TestQueuedSubagentParentRepairRefreshesFriction(t *testing.T) {
+	t.Parallel()
 	fx := newFrictionFixture(t)
 	ctx := t.Context()
 	oldParent := "old-parent"
@@ -424,6 +431,7 @@ func TestQueuedSubagentParentRepairRefreshesFriction(t *testing.T) {
 }
 
 func TestSyncPersistsInterruptionFinding(t *testing.T) {
+	t.Parallel()
 	fx := newFrictionFixture(t)
 	path := writeFrictionClaudeSession(t, fx.claudeDir, "friction-interrupt",
 		testjsonl.ClaudeUserJSON("[Request interrupted by user]", "2026-09-16T01:00:06Z"),
@@ -449,6 +457,7 @@ func TestSyncPersistsInterruptionFinding(t *testing.T) {
 }
 
 func TestFrictionSameOnSyncResyncAndBackfill(t *testing.T) {
+	t.Parallel()
 	fx := newFrictionFixture(t)
 	path := writeFrictionClaudeSession(t, fx.claudeDir, "friction-stable")
 	require.Equal(t, 1, syncAndReview(t, fx).Synced)
@@ -533,6 +542,7 @@ func TestBackfillFrictionWithSignalRecomputationDisabled(t *testing.T) {
 }
 
 func TestBackfillFrictionDuringResync(t *testing.T) {
+	t.Parallel()
 	fx := newFrictionFixture(t)
 	t.Cleanup(fx.engine.Close)
 	path := writeFrictionClaudeSession(t, fx.claudeDir, "friction-concurrent-resync")
@@ -576,6 +586,7 @@ func TestBackfillFrictionDuringResync(t *testing.T) {
 }
 
 func TestBackfillFrictionSkipsDetectorFailureWithoutBlockingOthers(t *testing.T) {
+	t.Parallel()
 	fx := newFrictionFixture(t)
 	bad := writeFrictionClaudeSession(t, fx.claudeDir, "friction-backfill-bad")
 	good := writeFrictionClaudeSession(t, fx.claudeDir, "friction-backfill-good")
@@ -603,6 +614,7 @@ func TestBackfillFrictionSkipsDetectorFailureWithoutBlockingOthers(t *testing.T)
 }
 
 func TestFrictionRecomputeSkipsOversizedHistory(t *testing.T) {
+	t.Parallel()
 	fx := newFrictionFixture(t)
 	const id = "large-friction"
 	require.NoError(t, fx.db.UpsertSession(t.Context(), db.Session{ID: id, Agent: "codex", Project: "test", Machine: "local"}))
@@ -619,6 +631,7 @@ func TestFrictionRecomputeSkipsOversizedHistory(t *testing.T) {
 }
 
 func TestFrictionBackfillDrainsPagesInOneTick(t *testing.T) {
+	t.Parallel()
 	fx := newFrictionFixture(t)
 	for i := range 25 {
 		require.NoError(t, fx.db.UpsertSession(t.Context(), db.Session{ID: fmt.Sprintf("bounded-%02d", i), Agent: "codex", Project: "test", Machine: "local"}))
@@ -642,6 +655,7 @@ func seedStaleFriction(ctx context.Context, store *db.DB, ids ...string) error {
 }
 
 func TestDrainStaleFrictionLockedInsidePushWork(t *testing.T) {
+	t.Parallel()
 	fx := newFrictionFixture(t)
 	for i := range 25 {
 		require.NoError(t, fx.db.UpsertSession(t.Context(), db.Session{ID: fmt.Sprintf("push-%02d", i), Agent: "codex", Project: "test", Machine: "local"}))

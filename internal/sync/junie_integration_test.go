@@ -77,6 +77,7 @@ func TestReconcileJunieRefreshesMetadataWithoutChangedPathEvent(t *testing.T) {
 }
 
 func TestSyncJunieMetadataFreshnessAndSourceDeletion(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionDir := filepath.Join(root, "session-one")
 	require.NoError(t, os.MkdirAll(sessionDir, 0o755))
@@ -201,6 +202,7 @@ func TestSyncJunieMetadataFreshnessAndSourceDeletion(t *testing.T) {
 }
 
 func TestSyncJuniePartialAndTitleOnlyRewrites(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionDir := filepath.Join(root, "session-title-only")
 	require.NoError(t, os.MkdirAll(sessionDir, 0o755))
@@ -448,6 +450,7 @@ func TestJunieDirectSyncPreservesWatcherBaseline(t *testing.T) {
 }
 
 func TestJunieDirectSyncClearsMissingIndexMetadata(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "session-one", "events.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))

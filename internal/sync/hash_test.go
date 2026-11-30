@@ -99,6 +99,7 @@ func TestComputeFileHash(t *testing.T) {
 }
 
 func TestComputeHash_ReaderError(t *testing.T) {
+	t.Parallel()
 	errInjected := errors.New("injected error")
 	reader := &failingReader{err: errInjected}
 	_, err := ComputeHash(reader)
@@ -107,6 +108,7 @@ func TestComputeHash_ReaderError(t *testing.T) {
 }
 
 func TestComputeFileHash_ReadError(t *testing.T) {
+	t.Parallel()
 	// Use a directory to simulate a read error after open
 	dir := t.TempDir()
 	_, err := ComputeFileHash(dir)

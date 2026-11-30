@@ -62,6 +62,7 @@ func (p *reconciliationSourceStateTestProvider) ApplyReconciliationSourceState(
 }
 
 func TestReconciliationCandidateCarriesStateAcrossSpool(t *testing.T) {
+	t.Parallel()
 	container, _ := newContainerTestDB(t)
 	root := filepath.Dir(container)
 	archive := openTestDB(t)
@@ -115,6 +116,7 @@ func TestReconciliationCandidateCarriesStateAcrossSpool(t *testing.T) {
 }
 
 func TestReconciliationMalformedStateFallsBackToAuthoritativeSource(t *testing.T) {
+	t.Parallel()
 	source := parser.SourceRef{
 		Provider:       parser.AgentOpenCode,
 		DisplayPath:    "/data/opencode.db#ses_a",
@@ -209,6 +211,7 @@ func TestReconciliationStateFallsBackAfterContainerChanges(t *testing.T) {
 // change mid-pass must not reject its state application into the
 // path-matching fallback, which cannot match the promoted path.
 func TestReconciliationShadowPromotionSurvivesContainerChange(t *testing.T) {
+	t.Parallel()
 	container, conn := newContainerTestDB(t)
 	shadowPath := filepath.Join(t.TempDir(), "ses_a.json")
 	require.NoError(t, os.WriteFile(shadowPath, []byte("{}"), 0o600))
@@ -446,6 +449,7 @@ func TestClassifyChangedPathWatermarkMergeRelistsOnStaleCapture(t *testing.T) {
 // update. Without a live capture the effective mtime must resolve the live
 // composite instead.
 func TestDiscoveredFileWatermarkCutoffRequiresLiveCapture(t *testing.T) {
+	t.Parallel()
 	dbPath, conn := newCompositeContainerTestDB(t)
 	const sessionRow = int64(1779012000000)
 	const childWrite = int64(1779012500000)
@@ -1151,6 +1155,7 @@ func TestSQLiteContainerTrustLifecycle(t *testing.T) {
 // pass discovered, and only those may gate-skip; a newly exposed row was
 // never verified against the archive and must parse.
 func TestSQLiteContainerGateParsesNewlyUnshadowedSession(t *testing.T) {
+	t.Parallel()
 	archive := openTestDB(t)
 	e := &Engine{db: archive}
 	dbPath, _ := newContainerTestDB(t)
@@ -1195,6 +1200,7 @@ func TestSQLiteContainerGateParsesNewlyUnshadowedSession(t *testing.T) {
 }
 
 func TestSQLiteContainerGateUsesCarriedSourcePath(t *testing.T) {
+	t.Parallel()
 	archive := openTestDB(t)
 	e := &Engine{
 		db: archive,
@@ -1325,6 +1331,7 @@ func TestOpenCodeEphemeralVerificationIsLocal(t *testing.T) {
 }
 
 func TestOpenCodeContainerDiscoveryReplacementMovesAdmission(t *testing.T) {
+	t.Parallel()
 	const (
 		oldDB = "/data/opencode.db"
 		newDB = "/data/opencode-legacy.db"

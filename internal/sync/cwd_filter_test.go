@@ -150,6 +150,7 @@ func TestCollectAndBatchGatesParserExclusionsByCwdFilter(t *testing.T) {
 }
 
 func TestCollectAndBatchKeepsAllowedSourceSiblingCurrent(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	engine := NewEngine(t.Context(), database, EngineConfig{
 		Machine:            "local",
@@ -193,6 +194,7 @@ func TestCollectAndBatchKeepsAllowedSourceSiblingCurrent(t *testing.T) {
 func TestCollectAndBatchBaselinesAllowedMissingMemberForMixedCwdSource(
 	t *testing.T,
 ) {
+	t.Parallel()
 	ctx := t.Context()
 	database := openTestDB(t)
 	path := "/src/mixed.jsonl"
@@ -256,6 +258,7 @@ func TestCollectAndBatchBaselinesAllowedMissingMemberForMixedCwdSource(
 func TestCollectAndBatchCancellationRevokesRejectedMissingMemberBaseline(
 	t *testing.T,
 ) {
+	t.Parallel()
 	database := openTestDB(t)
 	path := "/src/cancelled-mixed.jsonl"
 	parentID := "cancelled-mixed"
@@ -321,6 +324,7 @@ func TestCollectAndBatchCancellationRevokesRejectedMissingMemberBaseline(
 func TestCollectAndBatchFailureRevokesOnlyRejectedMissingMemberBaseline(
 	t *testing.T,
 ) {
+	t.Parallel()
 	database := openTestDB(t)
 	path := "/src/failed-mixed.jsonl"
 	parentID := "failed-mixed"
@@ -425,6 +429,7 @@ func seedPartialSourceMissingFailure(
 }
 
 func TestSyncAllCountsAndEmitsPartialSourceMissingTombstones(t *testing.T) {
+	t.Parallel()
 	fx := newEngineFixture(t)
 	emitter := &fakeEmitter{}
 	fx.engineWithEmitter(t.Context(), emitter)
@@ -454,6 +459,7 @@ func TestSyncAllCountsAndEmitsPartialSourceMissingTombstones(t *testing.T) {
 }
 
 func TestSyncThenRunEmitsPartialSourceMissingTombstones(t *testing.T) {
+	t.Parallel()
 	fx := newEngineFixture(t)
 	emitter := &fakeEmitter{}
 	fx.engineWithEmitter(t.Context(), emitter)
@@ -486,6 +492,7 @@ func TestSyncThenRunEmitsPartialSourceMissingTombstones(t *testing.T) {
 }
 
 func TestSyncSingleSessionEmitsPartialSourceMissingTombstones(t *testing.T) {
+	t.Parallel()
 	fx := newEngineFixture(t)
 	emitter := &fakeEmitter{}
 	fx.engineWithEmitter(t.Context(), emitter)
@@ -515,6 +522,7 @@ func TestSyncSingleSessionEmitsPartialSourceMissingTombstones(t *testing.T) {
 func TestSyncSingleSessionRevokesRejectedBaselineOnLaterMemberFailure(
 	t *testing.T,
 ) {
+	t.Parallel()
 	fx := newEngineFixture(t)
 	path := fx.writeClaudeSession(t, "project", "partial-filtered.jsonl", "first")
 	require.Equal(t, 1, fx.engine.SyncAll(t.Context(), nil).Synced)
@@ -572,6 +580,7 @@ func TestSyncSingleSessionRevokesRejectedBaselineOnLaterMemberFailure(
 func TestReconcileWatchRootsRevokesRejectedBaselineOnPageFailure(
 	t *testing.T,
 ) {
+	t.Parallel()
 	fx := newEngineFixture(t)
 	path := fx.writeClaudeSession(t, "project", "reconcile-filtered.jsonl", "first")
 	filteredPath := fx.writeClaudeSession(
@@ -668,6 +677,7 @@ func TestReconcileWatchRootsRevokesRejectedBaselineOnPageFailure(
 func TestReconcileWatchRootsRevokesSourceWideRejectedBaselineOnFinalizationFailure(
 	t *testing.T,
 ) {
+	t.Parallel()
 	fx := newEngineFixture(t)
 	path := fx.writeClaudeSession(t, "project", "finalize-filtered.jsonl", "first")
 	require.Equal(t, 1, fx.engine.SyncAll(t.Context(), nil).Synced)

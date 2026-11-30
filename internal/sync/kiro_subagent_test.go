@@ -104,6 +104,7 @@ func kiroSpawnLinks(t *testing.T, database *db.DB, sessionID string) map[string]
 }
 
 func TestKiroSubagentTranscriptSyncsFromChangedPath(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentKiro)
 	sessDir := writeKiroSessionWithSubagent(t, env.kiroDir)
 	stats := env.engine.SyncAll(t.Context(), nil)
@@ -232,6 +233,7 @@ func measureKiroSubagentEventWork(t *testing.T, decoys int) kiroSubagentEventWor
 // sessions with subagents must not change how much work the event does,
 // for new transcripts or for deleted ones.
 func TestKiroSubagentChangedPathWorkIsCardinalityBounded(t *testing.T) {
+	t.Parallel()
 	small := measureKiroSubagentEventWork(t, 3)
 	assert.Zero(t, small.idleSynced, "an unchanged full sync should not rewrite sessions or subagents")
 	assert.True(t, small.laterCaptured, "a watcher event for a new subagent transcript should sync it")
@@ -244,6 +246,7 @@ func TestKiroSubagentChangedPathWorkIsCardinalityBounded(t *testing.T) {
 }
 
 func TestKiroSubagentTranscriptsSyncAsChildSessions(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentKiro)
 	writeKiroSessionWithSubagent(t, env.kiroDir)
 
@@ -371,6 +374,7 @@ func TestKiroUnreadableSubagentFailsOnlyItsOwnSource(t *testing.T) {
 // session. The subagent linker then moves a nested subagent onto the
 // subagent whose Task call spawned it.
 func TestKiroNestedSubagentLinksToItsSpawner(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentKiro)
 	sessDir := writeKiroSessionWithSubagent(t, env.kiroDir)
 	appendKiroLine(t, filepath.Join(sessDir, "sub-executions", kiroSubagentChildRawID+".jsonl"),
@@ -399,6 +403,7 @@ func TestKiroNestedSubagentLinksToItsSpawner(t *testing.T) {
 // A delegation's completion status reaches tool health: a failed spawn counts
 // as a tool failure of the spawning session and a successful one does not.
 func TestKiroSubagentDelegationStatusFeedsToolHealth(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentKiro)
 	sessDir := writeKiroSessionWithSubagent(t, env.kiroDir)
 	spawnKiroLaterSubagent(t, sessDir)
@@ -432,6 +437,7 @@ func TestKiroSubagentDelegationStatusFeedsToolHealth(t *testing.T) {
 // Data version 151 reparses Kiro sources in place, so a session archived
 // before spawns were parsed gains its Task calls without changing identity.
 func TestKiroSubagentUpgradeRecordsSpawnsInPlace(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	root := t.TempDir()
 	writeKiroSessionWithSubagent(t, root)

@@ -17,6 +17,7 @@ import (
 )
 
 func TestSyncSingleSessionZedUsesVirtualSourcePath(t *testing.T) {
+	t.Parallel()
 	zedDir := t.TempDir()
 	dbPath := filepath.Join(zedDir, "threads", "threads.db")
 	createZedThreadsDB(t, dbPath, []zedThreadFixture{
@@ -61,6 +62,7 @@ func TestSyncSingleSessionZedUsesVirtualSourcePath(t *testing.T) {
 }
 
 func TestSyncAllZedLegacySchemaPreservesOtherProviders(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	zedDir := filepath.Join(root, "zed")
 	dbPath := filepath.Join(zedDir, "threads", "threads.db")
@@ -109,6 +111,7 @@ func TestSyncAllZedLegacySchemaPreservesOtherProviders(t *testing.T) {
 }
 
 func TestSyncSingleSessionZedForceRewritesUnchangedSession(t *testing.T) {
+	t.Parallel()
 	zedDir := t.TempDir()
 	dbPath := filepath.Join(zedDir, "threads", "threads.db")
 	createZedThreadsDB(t, dbPath, []zedThreadFixture{{
@@ -145,6 +148,7 @@ func TestSyncSingleSessionZedForceRewritesUnchangedSession(t *testing.T) {
 }
 
 func TestSyncPathsZedDeletedPhysicalDBPreservesSessions(t *testing.T) {
+	t.Parallel()
 	zedDir := t.TempDir()
 	dbPath := filepath.Join(zedDir, "threads", "threads.db")
 	createZedThreadsDB(t, dbPath, []zedThreadFixture{{
@@ -177,6 +181,7 @@ func TestSyncPathsZedDeletedPhysicalDBPreservesSessions(t *testing.T) {
 }
 
 func TestReconcileWatchRootsZedDeletedPhysicalDBPreservesSessions(t *testing.T) {
+	t.Parallel()
 	zedDir := t.TempDir()
 	dbPath := filepath.Join(zedDir, "threads", "threads.db")
 	createZedThreadsDB(t, dbPath, []zedThreadFixture{{
@@ -207,6 +212,7 @@ func TestReconcileWatchRootsZedDeletedPhysicalDBPreservesSessions(t *testing.T) 
 }
 
 func TestReconcileWatchRootsZedDeletedMemberTombstonesSession(t *testing.T) {
+	t.Parallel()
 	zedDir := t.TempDir()
 	dbPath := filepath.Join(zedDir, "threads", "threads.db")
 	createZedThreadsDB(t, dbPath, []zedThreadFixture{
@@ -256,6 +262,7 @@ func TestReconcileWatchRootsZedDeletedMemberTombstonesSession(t *testing.T) {
 }
 
 func TestSyncSingleSessionZedMissingThreadReturnsNotFound(t *testing.T) {
+	t.Parallel()
 	zedDir := t.TempDir()
 	createZedThreadsDB(t, filepath.Join(zedDir, "threads", "threads.db"), []zedThreadFixture{{
 		id:        "exists",

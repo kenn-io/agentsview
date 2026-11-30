@@ -63,6 +63,7 @@ func TestWatcherLinkWorkDoesNotScaleWithArchive(t *testing.T) {
 }
 
 func TestPollingRetriesFailedLinkWithoutNewSourceChanges(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	writeGroupedClaudeFixture(t, root, "polled-link-retry")
@@ -169,6 +170,7 @@ func TestPendingLinkRetryEmitsSessionsWithoutSourceChanges(t *testing.T) {
 }
 
 func TestSyncThenRunEmitsForLinkOnlyRepair(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	writeGroupedClaudeFixture(t, root, "unchanged")
@@ -255,6 +257,7 @@ func TestQueuedParentRepairsNotifyOnUnchangedPoll(t *testing.T) {
 }
 
 func TestCanceledSyncThenRunNotifiesCommittedParentRepair(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	writeGroupedClaudeFixture(t, root, "unchanged")
@@ -487,6 +490,7 @@ func TestScopedParentRepairsReachSyncResults(t *testing.T) {
 }
 
 func TestPollingRetriesFailedLinkDespiteCachedSourceFailure(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	writeGroupedClaudeFixture(t, root, "polled-link-retry")
@@ -523,6 +527,7 @@ func TestPollingRetriesFailedLinkDespiteCachedSourceFailure(t *testing.T) {
 }
 
 func TestUnchangedPollingSkipsGlobalLinking(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	writeGroupedClaudeFixture(t, root, "polled")

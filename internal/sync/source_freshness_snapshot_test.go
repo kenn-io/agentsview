@@ -128,6 +128,7 @@ func TestSourceFreshnessSnapshotPassParity(t *testing.T) {
 }
 
 func TestSourceFreshnessSnapshotProviderSelection(t *testing.T) {
+	t.Parallel()
 	fx := newEngineFixture(t)
 	t.Cleanup(fx.engine.Close)
 	ctx := t.Context()

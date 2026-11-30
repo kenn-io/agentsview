@@ -29,6 +29,7 @@ func copyMuseFixture(t *testing.T) (root, parentLog string) {
 }
 
 func TestMuseSyncStoresSessionsSubagentsAndUsage(t *testing.T) {
+	t.Parallel()
 	root, parentLog := copyMuseFixture(t)
 	database := openTestDB(t)
 	// Both rows share a canonical name, so a bare muse-spark-1.3 prices
@@ -123,6 +124,7 @@ const museFixturePartialTail = `{"schema_version":1,"id":"rec-partial","stream":
 // in that order. The first sync prices the usage as a standalone event; the
 // next moves it onto the reply without changing the cost.
 func TestMuseSyncMovesEarlyUsageOntoLaterToolCalls(t *testing.T) {
+	t.Parallel()
 	const sessionID = "0199a1b2-6c3d-7e4f-8a5b-000000000003"
 	root := t.TempDir()
 	logPath := filepath.Join(root, "2026", "09", "11", sessionID, "session.jsonl")

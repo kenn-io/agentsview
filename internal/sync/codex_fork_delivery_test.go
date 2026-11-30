@@ -154,6 +154,7 @@ func TestCodexForkStagedRetryKeepsPayloadsInScratch(t *testing.T) {
 }
 
 func TestCodexForkStagedRetainedResultsApplyImagePolicy(t *testing.T) {
+	t.Parallel()
 	e, d, cp, _, meta := forkReviewEngine(t, 1, parser.AgentCodex)
 	e.toolResultImages = config.ToolResultImagesKeep
 	prefix := meta + testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime), testjsonl.CodexFunctionCallJSON("exec_command", "", forkReviewTime))

@@ -19,6 +19,7 @@ import (
 )
 
 func TestSyncChangedPathPlanDoesNotTombstonePendingDeletion(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	deletedPath := filepath.Join(t.TempDir(), "deleted.jsonl")
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
@@ -41,6 +42,7 @@ func TestSyncChangedPathPlanDoesNotTombstonePendingDeletion(t *testing.T) {
 }
 
 func TestSyncChangedPathPlanReportsOnlyMtimeCacheSuppression(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	path := filepath.Join(root, "cached.jsonl")
@@ -198,6 +200,7 @@ func TestSyncChangedPathPlanFullParseScopeUsesDurableAttemptCache(t *testing.T) 
 }
 
 func TestSyncChangedPathPlanFallbackDiscoveryStaysProviderBounded(t *testing.T) {
+	t.Parallel()
 	rootA := t.TempDir()
 	rootB := t.TempDir()
 	var callsA, callsB int
@@ -233,6 +236,7 @@ func TestSyncChangedPathPlanFallbackDiscoveryStaysProviderBounded(t *testing.T) 
 }
 
 func TestSyncChangedPathPlanRemoteForceReplacePreservesMissingOwnedMember(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	path, fingerprint := writeProcessProviderSource(t, root, "container.jsonl")
@@ -274,6 +278,7 @@ func TestSyncChangedPathPlanRemoteForceReplacePreservesMissingOwnedMember(t *tes
 }
 
 func TestRemoteChangedPathWorkBoundedByPlannedSources(t *testing.T) {
+	t.Parallel()
 	run := func(t *testing.T, unrelatedRoots int) (
 		providerCalls, unrelatedDiscoveries, globalLinkPasses int,
 	) {

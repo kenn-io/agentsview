@@ -180,6 +180,7 @@ func TestIncrementalMaintainerDeclinesStaleVersions(t *testing.T) {
 // with a current transcript revision, current quality version, and current
 // secrets rules version, the maintainer must produce a delta.
 func TestIncrementalMaintainerProceedsCurrentVersions(t *testing.T) {
+	t.Parallel()
 	m := newTestMaintainer("rev", secrets.DefiniteRulesVersion(), nil)
 	q := &fakeSignalQuery{
 		sess: &db.Session{
@@ -280,6 +281,7 @@ func TestIncrementalMaintainerScansOnlyInsertedResultEvents(t *testing.T) {
 }
 
 func TestIncrementalMaintainerTargetsDuplicateCallIDOccurrence(t *testing.T) {
+	t.Parallel()
 	first := db.ToolCallPosition{MessageOrdinal: 0, CallIndex: 0}
 	second := db.ToolCallPosition{MessageOrdinal: 1, CallIndex: 0}
 	state := signals.SeedIncrementalState(
@@ -484,6 +486,7 @@ func TestIncrementalMaintainerDeclinesOutOfOrderLateUsage(t *testing.T) {
 // recorded last measurement folds normally and advances both the token
 // value and its ordinal in the persisted compact state.
 func TestIncrementalMaintainerAppliesInOrderLateUsage(t *testing.T) {
+	t.Parallel()
 	state := signals.SeedIncrementalState(
 		nil, nil, "", "", nil, nil, 0, 1000, 3,
 	)
@@ -525,6 +528,7 @@ func TestIncrementalMaintainerAppliesInOrderLateUsage(t *testing.T) {
 // maxima: both paths must feed sess.PeakContextTokens into
 // ComputeContextPressure and land the same ContextPressureMax.
 func TestIncrementalMaintainerContextPressureSessionPeakParity(t *testing.T) {
+	t.Parallel()
 	const model = "claude-sonnet-4-5"
 	sess := db.Session{
 		PeakContextTokens:    200_000,
@@ -807,6 +811,7 @@ func TestIncrementalSignalMaintainerParityWithFullResync(t *testing.T) {
 // committed before the checkpoint, so maintenance must fold its token-derived
 // state without loading the historical transcript.
 func TestIncrementalSignalMaintainerHandlesCommittedUsageUpdate(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	day := filepath.Join(root, "2024", "01", "01")
 	require.NoError(t, os.MkdirAll(day, 0o755))
@@ -919,6 +924,7 @@ func TestIncrementalSignalMaintainerHandlesCommittedUsageUpdate(t *testing.T) {
 // debounced full recompute runs (loading history) and keeps signals
 // current.
 func TestIncrementalSignalMaintainerDeclinesForUserMessage(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	day := filepath.Join(root, "2024", "01", "01")
 	require.NoError(t, os.MkdirAll(day, 0o755))
@@ -967,6 +973,7 @@ func TestIncrementalSignalMaintainerDeclinesForUserMessage(t *testing.T) {
 }
 
 func TestFullSignalRecomputeRetriesWhenTranscriptRevisionChanges(t *testing.T) {
+	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122d77"
 	root := t.TempDir()
 	day := filepath.Join(root, "2024", "01", "01")
@@ -1038,6 +1045,7 @@ func TestFullSignalRecomputeRetriesWhenTranscriptRevisionChanges(t *testing.T) {
 }
 
 func TestFullSignalRecomputeRetriesWhenMetadataChanges(t *testing.T) {
+	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122d88"
 	root := t.TempDir()
 	day := filepath.Join(root, "2024", "01", "01")
@@ -1123,6 +1131,7 @@ func TestFullSignalRecomputeRetriesWhenMetadataChanges(t *testing.T) {
 }
 
 func TestCloneCountsNilReturnsWritableMap(t *testing.T) {
+	t.Parallel()
 	counts := cloneCounts(nil)
 	require.NotNil(t, counts)
 	counts["gpt-test"] = 1
@@ -1130,6 +1139,7 @@ func TestCloneCountsNilReturnsWritableMap(t *testing.T) {
 }
 
 func TestIncrementalMaintainerIgnoresToolResultFinalRole(t *testing.T) {
+	t.Parallel()
 	m := newTestMaintainer("rev", secrets.DefiniteRulesVersion(), []db.Message{
 		{SessionID: "s1", Ordinal: 0, Role: "assistant", Content: "Done."},
 		{SessionID: "s1", Ordinal: 1, Role: "user", SourceSubtype: string(parser.SourceSubtypeToolResult)},

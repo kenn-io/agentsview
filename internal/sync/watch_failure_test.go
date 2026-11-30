@@ -263,6 +263,7 @@ func (p *fingerprintCountingProvider) Fingerprint(
 func TestSyncPathsContextPropagatesChangedPathClassificationFailure(
 	t *testing.T,
 ) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	changedPath := filepath.Join(root, "replacement.jsonl")
@@ -297,6 +298,7 @@ func TestSyncPathsContextPropagatesChangedPathClassificationFailure(
 }
 
 func TestSyncPathsContextPropagatesChangedPathWatchRootFailure(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	changedPath := filepath.Join(root, "session.jsonl")
@@ -316,6 +318,7 @@ func TestSyncPathsContextPropagatesChangedPathWatchRootFailure(t *testing.T) {
 }
 
 func TestSyncPathsContextPropagatesStoredHintCancellation(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	changedPath := filepath.Join(root, "container.db")
@@ -339,6 +342,7 @@ func TestSyncPathsContextPropagatesStoredHintCancellation(t *testing.T) {
 }
 
 func TestSyncPathsContextDoesNotTombstoneAfterIncompleteReplacement(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	changedPath := filepath.Join(root, "replacement.jsonl")
@@ -385,6 +389,7 @@ func TestSyncPathsContextDoesNotTombstoneAfterIncompleteReplacement(t *testing.T
 }
 
 func TestReconcileWatchRootsCommitsHealthyProvidersAndScopesFailedRetry(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	healthyRoot := t.TempDir()
 	failedRoot := t.TempDir()
@@ -499,6 +504,7 @@ func TestReconcileWatchRootsCommitsHealthyProvidersAndScopesFailedRetry(t *testi
 // tombstoned, so they must join the retry roots instead of staying stale
 // indefinitely behind a retry that only re-runs the failed provider.
 func TestReconcileWatchRootsLinkingFailureExpandsRetryToCompletedScopes(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	healthyRoot := t.TempDir()
 	failedRoot := t.TempDir()
@@ -603,6 +609,7 @@ func TestReconcileWatchRootsLinkingFailureExpandsRetryToCompletedScopes(t *testi
 }
 
 func TestReconcileWatchRootsRetainsPartialFailedProviderWithoutDeletionProof(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	failedRoot := t.TempDir()
 	healthyRoot := t.TempDir()
@@ -722,6 +729,7 @@ func TestReconcileWatchRootsRetainsPartialFailedProviderWithoutDeletionProof(t *
 }
 
 func TestWatchDiscoveryFailurePreservesSessionsAndNarrowsRetry(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "sessions#branch")
 	require.NoError(t, os.Mkdir(root, 0o755))
 	target := filepath.Join(t.TempDir(), "target")
@@ -960,6 +968,7 @@ func TestWatchDiscoveryRetryPreservesCompletedFreshness(t *testing.T) {
 }
 
 func TestReconcileWatchRootsJoinsProviderAndLaterProcessingFailures(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	failedRoot := t.TempDir()
 	healthyRoot := t.TempDir()
@@ -1023,6 +1032,7 @@ func TestReconcileWatchRootsJoinsProviderAndLaterProcessingFailures(t *testing.T
 }
 
 func TestReconciliationCandidateDoesNotHashStableClaudeSource(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	path := filepath.Join(root, "stable-session.jsonl")

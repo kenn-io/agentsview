@@ -30,6 +30,7 @@ func writeFirstImportClaudeSession(t *testing.T, project string, i int, mtime ti
 }
 
 func TestFirstImportStagedFailureLeavesNoSession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	const id = "019eb791-cf7d-75c1-8439-9ed74c122c80"
 	path := filepath.Join(root, "2026", "08", "01", "rollout-2026-08-01T10-00-00-"+id+".jsonl")
@@ -206,6 +207,7 @@ func (f firstImportFailingFactory) NewProvider(parser.ProviderConfig) parser.Pro
 }
 
 func TestFirstImportNewestWaveSurvivesListingFailure(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "project", "healthy.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
@@ -241,6 +243,7 @@ func TestFirstImportNewestWaveSurvivesListingFailure(t *testing.T) {
 }
 
 func TestFirstImportPublishesBatchesBeforeReconciliation(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	project := filepath.Join(root, "project")
 	require.NoError(t, os.MkdirAll(project, 0o755))
@@ -321,6 +324,7 @@ func (f firstImportBrokenFactory) NewProvider(c parser.ProviderConfig) parser.Pr
 }
 
 func TestFirstImportClearsMarkerAfterSourceFailure(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	project := filepath.Join(root, "project")
 	require.NoError(t, os.MkdirAll(project, 0o755))

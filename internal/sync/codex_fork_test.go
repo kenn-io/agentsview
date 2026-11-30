@@ -133,6 +133,7 @@ func TestMissingParentForkPreservesShortenedHistoryAcrossReopen(t *testing.T) {
 }
 
 func TestMissingParentForkPreservesLegacySourceHistory(t *testing.T) {
+	t.Parallel()
 	const parent = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	const child = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 	root := t.TempDir()
@@ -157,6 +158,7 @@ func TestMissingParentForkPreservesLegacySourceHistory(t *testing.T) {
 }
 
 func TestMissingParentForkWithholdsUnverifiableArchivedUsage(t *testing.T) {
+	t.Parallel()
 	const parent = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	const child = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 	const id = "codex:" + child

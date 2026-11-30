@@ -59,6 +59,7 @@ func TestAntigravityBrainReadFailurePreservesArchive(t *testing.T) {
 }
 
 func TestAntigravityBrainDatabaseTransitionsKeepOneSession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	const id = dbtest.AntigravityTitleID
 	const sessionID = "antigravity:" + id

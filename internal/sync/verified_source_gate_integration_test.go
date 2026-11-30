@@ -324,6 +324,7 @@ func TestVerifiedSourceGateWarmTrustDoesNotMaskDatabaseRepair(t *testing.T) {
 }
 
 func TestVerifiedSourceGateDoesNotBorrowRepairState(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(
 		root,
@@ -427,6 +428,7 @@ func TestVerifiedSourceGateDoesNotBorrowRepairState(t *testing.T) {
 }
 
 func TestVerifiedSourceGateRechecksAfterStatAndWatcherInvalidation(t *testing.T) {
+	t.Parallel()
 	engine, provider, files := newVerifiedSourceArchive(t, 1)
 	file := files[0]
 	runVerifiedSourcePass(t, engine, files)
@@ -477,6 +479,7 @@ func TestVerifiedSourceGateRechecksAfterStatAndWatcherInvalidation(t *testing.T)
 }
 
 func TestVerifiedSourceGateBypassesPathRewrittenSources(t *testing.T) {
+	t.Parallel()
 	rewriter := func(path string) string { return "remote:" + path }
 	engine, provider, files := newVerifiedSourceArchiveWithRewriter(
 		t, 1, rewriter,
@@ -490,6 +493,7 @@ func TestVerifiedSourceGateBypassesPathRewrittenSources(t *testing.T) {
 }
 
 func TestVerifiedSourceGateLegacyClaudeRowMustEstablishFingerprint(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "legacy-session.jsonl")
 	require.NoError(t, os.WriteFile(path, []byte("session\n"), 0o600))

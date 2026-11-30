@@ -32,6 +32,7 @@ type parseRetentionFinalizerMarker struct {
 }
 
 func TestClaudeContinuationRetentionIncludesCompanion(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	paths := make([]string, 2)
 	var total int64
@@ -106,6 +107,7 @@ func newWarmBenchEngine(t *testing.T) (*Engine, context.Context) {
 }
 
 func TestWarmNoopSyncAcquiresNoRetentionLeases(t *testing.T) {
+	t.Parallel()
 	e, ctx := newWarmBenchEngine(t)
 	e.SyncAll(ctx, nil) // cold pass parses, acquires leases
 	require.NotNil(t, e.bulkRetentionBudget,
@@ -209,6 +211,7 @@ func TestBulkCollectorReleasesFlushedParsedBatch(t *testing.T) {
 }
 
 func TestFullSyncPassUsesBoundedRetentionAndScavengesOnce(t *testing.T) {
+	t.Parallel()
 	e, ctx := newWarmBenchEngine(t)
 	var scavenges int
 	e.bulkRetentionBudget = newBulkParseRetentionBudget(
@@ -239,6 +242,7 @@ func TestFullSyncPassUsesBoundedRetentionAndScavengesOnce(t *testing.T) {
 }
 
 func TestScopedSyncKeepsBoundedRetentionBudget(t *testing.T) {
+	t.Parallel()
 	e, ctx := newWarmBenchEngine(t)
 	cutoff := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
 	stats := e.SyncAllSince(ctx, cutoff, nil) // cutoff-scoped daemon churn
@@ -252,6 +256,7 @@ func TestScopedSyncKeepsBoundedRetentionBudget(t *testing.T) {
 }
 
 func TestBulkParseRetentionBudgetBoundsConcurrentSourceWeight(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		budget := newBulkParseRetentionBudget(defaultBulkParseRetentionBytes)
 		first, err := budget.acquire(t.Context(), defaultParseRetentionBytes)
@@ -291,6 +296,7 @@ func TestBulkParseRetentionBudgetBoundsConcurrentSourceWeight(t *testing.T) {
 }
 
 func TestBulkParseRetentionBudgetAdmitsWorkerPoolForMediumSources(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		budget := newBulkParseRetentionBudget(defaultBulkParseRetentionBytes)
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
@@ -306,6 +312,7 @@ func TestBulkParseRetentionBudgetAdmitsWorkerPoolForMediumSources(t *testing.T) 
 }
 
 func TestBulkParseRetentionBudgetScavengesOncePerParseBearingPass(t *testing.T) {
+	t.Parallel()
 	budget := newBulkParseRetentionBudget(defaultBulkParseRetentionBytes)
 	var scavenges int
 	budget.scavenge = func() { scavenges++ }
@@ -325,6 +332,7 @@ func TestBulkParseRetentionBudgetScavengesOncePerParseBearingPass(t *testing.T) 
 }
 
 func TestBulkParseRetentionBudgetChargesUnknownSourceConservatively(t *testing.T) {
+	t.Parallel()
 	budget := newBulkParseRetentionBudget(defaultBulkParseRetentionBytes)
 	lease, err := budget.acquire(t.Context(), 0)
 	require.NoError(t, err)
@@ -337,6 +345,7 @@ func TestBulkParseRetentionBudgetChargesUnknownSourceConservatively(t *testing.T
 }
 
 func TestCollectAndBatchFlushesOnByteCap(t *testing.T) {
+	t.Parallel()
 	engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{Machine: "local"})
 	t.Cleanup(engine.Close)
 	var batchLengths []int
@@ -371,6 +380,7 @@ func TestCollectAndBatchFlushesOnByteCap(t *testing.T) {
 }
 
 func TestParseRetentionBudgetBoundsConcurrentSourceWeight(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		budget := newParseRetentionBudget(defaultParseRetentionBytes)
 		first, err := budget.acquire(t.Context(), 7<<20)
@@ -408,6 +418,7 @@ func TestParseRetentionBudgetBoundsConcurrentSourceWeight(t *testing.T) {
 }
 
 func TestParseRetentionBudgetRunsOversizedSourceExclusively(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		budget := newParseRetentionBudget(defaultParseRetentionBytes)
 		oversized, err := budget.acquire(t.Context(), defaultParseRetentionBytes)
@@ -438,6 +449,7 @@ func TestParseRetentionBudgetRunsOversizedSourceExclusively(t *testing.T) {
 }
 
 func TestParseRetentionBudgetScavengesOnceAfterKnownLargeSource(t *testing.T) {
+	t.Parallel()
 	budget := newParseRetentionBudget(defaultParseRetentionBytes)
 	var scavenges int
 	budget.scavenge = func() { scavenges++ }
@@ -457,6 +469,7 @@ func TestParseRetentionBudgetScavengesOnceAfterKnownLargeSource(t *testing.T) {
 }
 
 func TestCollectAndBatchRetainsParseLeaseThroughWrite(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{Machine: "local"})
 		t.Cleanup(engine.Close)
@@ -629,6 +642,7 @@ func TestArchiveCollectorReleasesParseLeaseBeforeWrite(t *testing.T) {
 }
 
 func TestBulkCollectorBoundsPendingParsedBytesBetweenWrites(t *testing.T) {
+	t.Parallel()
 	engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{Machine: "local"})
 	t.Cleanup(engine.Close)
 	engine.bulkRetentionBudget = newBulkParseRetentionBudget(128 << 20)
@@ -670,6 +684,7 @@ func TestBulkCollectorBoundsPendingParsedBytesBetweenWrites(t *testing.T) {
 }
 
 func TestCollectAndBatchReportsSubagentRepairProgress(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
 	t.Cleanup(engine.Close)
@@ -781,6 +796,7 @@ func TestCollectAndBatchReportsFinalizingOnlyBeforeBulkTerminalFlush(t *testing.
 }
 
 func TestCollectAndBatchReportsOrderedBulkFinalization(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{Machine: "local"})
 		t.Cleanup(engine.Close)
@@ -862,6 +878,7 @@ func TestCollectAndBatchReportsOrderedBulkFinalization(t *testing.T) {
 }
 
 func TestCollectAndBatchDiscardsPendingResultAfterCancellation(t *testing.T) {
+	t.Parallel()
 	engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{
 		Machine:                      "local",
 		DiscardPendingWritesOnCancel: true,
@@ -914,6 +931,7 @@ func TestCollectAndBatchDiscardsPendingResultAfterCancellation(t *testing.T) {
 }
 
 func TestDrainResultsReleasesParseLeases(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		budget := newParseRetentionBudget(defaultParseRetentionBytes)
 		lease, err := budget.acquire(t.Context(), defaultParseRetentionBytes)
@@ -933,6 +951,7 @@ func TestDrainResultsReleasesParseLeases(t *testing.T) {
 }
 
 func TestCollectAndBatchPromotesClaudeSourceAfterShutdownCancellation(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	for _, id := range []string{"root", "fork"} {
 		require.NoError(t, database.UpsertSession(t.Context(), db.Session{
@@ -969,6 +988,7 @@ func TestCollectAndBatchPromotesClaudeSourceAfterShutdownCancellation(t *testing
 }
 
 func TestCollectAndBatchKeepsFanoutUnderOneLeaseUntilOneWrite(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{Machine: "local"})
 		t.Cleanup(engine.Close)
@@ -1093,6 +1113,7 @@ func TestStartWorkersKeepsBulkBatchingIndependentOfParseAdmission(t *testing.T) 
 }
 
 func TestStartWorkersCancellationReleasesAdmissionWaiters(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		const agent parser.AgentType = "retention-cancel-test"
 		provider := &directStreamingProvider{
@@ -1187,6 +1208,7 @@ func newSQLiteContainerMemberFixture(
 }
 
 func TestBulkAdmissionAdmitsWorkerPoolForSQLiteContainerMembers(t *testing.T) {
+	t.Parallel()
 	engine, files, _ := newSQLiteContainerMemberFixture(t, 64<<20, 64)
 	synctest.Test(t, func(t *testing.T) {
 		budget := newBulkParseRetentionBudget(defaultBulkParseRetentionBytes)
@@ -1210,6 +1232,7 @@ func TestBulkAdmissionAdmitsWorkerPoolForSQLiteContainerMembers(t *testing.T) {
 }
 
 func TestParseRetentionChargesContainerMemberItsShare(t *testing.T) {
+	t.Parallel()
 	engine, files, _ := newSQLiteContainerMemberFixture(t, 64<<20, 64)
 
 	assert.Equal(t, int64(1048576), engine.parseRetentionSourceBytes(files[0]),
@@ -1224,6 +1247,7 @@ func TestParseRetentionChargesContainerMemberItsShare(t *testing.T) {
 }
 
 func TestParseRetentionFloorsContainerMemberShareAboveZero(t *testing.T) {
+	t.Parallel()
 	// A container smaller than its membership divides to zero, which
 	// retainedBytes reads as an unknown source and charges the whole budget:
 	// the exact fault per-member sizing removes. The floor is what prevents it,
@@ -1250,6 +1274,7 @@ func TestParseRetentionFloorsContainerMemberShareAboveZero(t *testing.T) {
 }
 
 func TestParseRetentionKeepsDaemonScavengeForLargeNonMembers(t *testing.T) {
+	t.Parallel()
 	// Preservation invariant: correcting the estimate narrows which sources
 	// clear the daemon scavenge threshold. A member's share may now fall below
 	// it, which is coherent with the smaller parse, but a genuinely large
@@ -1277,6 +1302,7 @@ func TestParseRetentionKeepsDaemonScavengeForLargeNonMembers(t *testing.T) {
 }
 
 func TestParseRetentionKeepsWholeFileSourceExclusive(t *testing.T) {
+	t.Parallel()
 	engine, _, dbPath := newSQLiteContainerMemberFixture(t, 64<<20, 64)
 	plainPath := filepath.Join(filepath.Dir(dbPath), "whole.jsonl")
 	handle, err := os.Create(plainPath)
@@ -1306,6 +1332,7 @@ func TestParseRetentionKeepsWholeFileSourceExclusive(t *testing.T) {
 }
 
 func TestParseRetentionIgnoresNonFamilyVirtualPath(t *testing.T) {
+	t.Parallel()
 	engine, _, dbPath := newSQLiteContainerMemberFixture(t, 64<<20, 64)
 	otherPath := filepath.Join(filepath.Dir(dbPath), "other.db")
 	handle, err := os.Create(otherPath)
@@ -1322,6 +1349,7 @@ func TestParseRetentionIgnoresNonFamilyVirtualPath(t *testing.T) {
 }
 
 func TestParseRetentionKeepsCodexSourceBytesForStagingThreshold(t *testing.T) {
+	t.Parallel()
 	engine, _, dbPath := newSQLiteContainerMemberFixture(t, 64<<20, 64)
 	codexPath := filepath.Join(filepath.Dir(dbPath), "rollout.jsonl")
 	handle, err := os.Create(codexPath)
@@ -1335,6 +1363,7 @@ func TestParseRetentionKeepsCodexSourceBytesForStagingThreshold(t *testing.T) {
 }
 
 func TestParseRetentionChargesPromotedStorageShadowWholeSize(t *testing.T) {
+	t.Parallel()
 	engine, files, _ := newSQLiteContainerMemberFixture(t, 64<<20, 64)
 	storagePath := filepath.Join(t.TempDir(), "ses-000.json")
 	require.NoError(t, os.WriteFile(storagePath, make([]byte, 4096), 0o644))
@@ -1484,6 +1513,7 @@ func TestProcessProviderFileUsesResolvedSourceAfterStaleMetadataDiscard(t *testi
 }
 
 func TestRehydrateStorageShadowRemovesSQLiteMembership(t *testing.T) {
+	t.Parallel()
 	engine, files, dbPath := newSQLiteContainerMemberFixture(t, 64<<20, 64)
 	shadowPath := filepath.Join(filepath.Dir(dbPath), "storage", "session.json")
 	require.NoError(t, os.MkdirAll(filepath.Dir(shadowPath), 0o755))
@@ -1518,6 +1548,7 @@ func TestRehydrateStorageShadowRemovesSQLiteMembership(t *testing.T) {
 }
 
 func TestParseRetentionFallsBackToContainerSizeWithoutPass(t *testing.T) {
+	t.Parallel()
 	dbPath := filepath.Join(t.TempDir(), "mimocode.db")
 	handle, err := os.Create(dbPath)
 	require.NoError(t, err)

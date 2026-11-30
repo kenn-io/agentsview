@@ -117,6 +117,7 @@ func TestGrokWatcherMissingSummaryDoesNotRepeatFingerprint(t *testing.T) {
 }
 
 func TestGrokWatcherCompanionChangesStillRefreshSession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dir := filepath.Join(root, "project", grokRetryID)
 	require.NoError(t, os.MkdirAll(dir, 0o755))

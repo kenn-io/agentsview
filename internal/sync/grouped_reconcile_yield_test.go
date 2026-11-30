@@ -17,6 +17,7 @@ import (
 // while the first group runs must complete before the second group starts,
 // not after the whole batch and its epilogue.
 func TestReconcileProviderRootsGroupedYieldsToWaitingSyncBetweenGroups(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	rootA := filepath.Join(t.TempDir(), "claude-a")
 	rootB := filepath.Join(t.TempDir(), "claude-b")

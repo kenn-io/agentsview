@@ -95,6 +95,7 @@ func TestHermesWatcherDiscoversOrphanTranscripts(t *testing.T) {
 }
 
 func TestHermesFullSyncPrefersCurrentTranscript(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeHermesSyncStateDB(t, root)
 	dir := filepath.Join(root, "sessions")

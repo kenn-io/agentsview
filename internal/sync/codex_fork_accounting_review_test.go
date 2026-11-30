@@ -158,6 +158,7 @@ func TestCodexForkAccountingReviewFractionalActivity(t *testing.T) {
 // that Codex events are accepted archive rows, without claiming that today's
 // native Codex rollout parser originates them.
 func TestCodexForkAccountingReviewImportedEventIngress(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cp := filepath.Join(root, "rollout-2026-09-01T11-00-00-"+forkReviewChild+".jsonl")
 	pp := filepath.Join(root, "rollout-2026-09-01T10-00-00-"+forkReviewParent+".jsonl")

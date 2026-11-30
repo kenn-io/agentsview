@@ -154,6 +154,7 @@ func TestAbortedResyncKeepsSourceFailures(t *testing.T) {
 }
 
 func TestCanceledResyncDoesNotRecordSourceFailure(t *testing.T) {
+	t.Parallel()
 	engine, _, provider, _, path := newResyncFailureEngine(t)
 	provider.parseErr = errors.New("malformed source")
 	ctx, cancel := context.WithCancel(t.Context())
@@ -178,6 +179,7 @@ func TestCanceledResyncDoesNotRecordSourceFailure(t *testing.T) {
 // an orphan session whose source file was deleted, clean up the temp file, and
 // hand off warm skip state so an immediate sync is a no-op.
 func TestResyncBuildThenSwapMatchesResyncAll(t *testing.T) {
+	t.Parallel()
 	e, database, root := newResyncSplitEngine(t)
 	// Orphaned and trashed sessions are copied, not reparsed, so their stored
 	// tool observations must survive both rebuild paths.
@@ -298,6 +300,7 @@ func TestResyncRecomputesStaleSourceMissingSignals(t *testing.T) {
 // A copied session keeps its termination status, so the resync recompute still
 // treats a trailing failed sequence in a finished session as abandoned.
 func TestResyncKeepsArchivedTerminationForSequenceEndings(t *testing.T) {
+	t.Parallel()
 	e, database, root := newResyncSplitEngine(t)
 	for _, id := range []string{"orphan", "keep1"} {
 		session, err := database.GetSessionFull(t.Context(), id)
@@ -329,6 +332,7 @@ func TestResyncKeepsArchivedTerminationForSequenceEndings(t *testing.T) {
 }
 
 func TestResyncSignalRecomputeFailureKeepsOriginalArchive(t *testing.T) {
+	t.Parallel()
 	e, database, root := newResyncSplitEngine(t)
 	require.NoError(t, os.Remove(filepath.Join(root, "project", "orphan.jsonl")))
 	require.NoError(t, database.UpdateSessionSignals(t.Context(), "orphan", db.SessionSignalUpdate{}))
@@ -352,6 +356,7 @@ func TestResyncSignalRecomputeFailureKeepsOriginalArchive(t *testing.T) {
 }
 
 func TestResyncQueuedHierarchyRepairMarksFrictionStale(t *testing.T) {
+	t.Parallel()
 	e, database, _ := newResyncSplitEngine(t)
 	ctx := t.Context()
 	missingParent := "deleted-parent"
@@ -387,6 +392,7 @@ func TestResyncQueuedHierarchyRepairMarksFrictionStale(t *testing.T) {
 
 // TestSwapWindowRejectsDirectWrites proves the write barrier rejects a direct write during the swap.
 func TestSwapWindowRejectsDirectWrites(t *testing.T) {
+	t.Parallel()
 	e, database, _ := newResyncSplitEngine(t)
 
 	require.NoError(t, database.CloseWriter())
@@ -702,6 +708,7 @@ func requireGhostSyncsAfterFailedSwap(
 // return to its pre-build state. Keeping the replacement build's entries would
 // suppress sources whose data never reached the original.
 func TestResyncSwapRenameFailureRestoresSkipCache(t *testing.T) {
+	t.Parallel()
 	e, database, kimiRoot := newResyncSwapFailureEngine(t)
 	wirePath, sessionID, mtime := writeKimiGhost(t, kimiRoot)
 
@@ -779,6 +786,7 @@ func TestResyncSwapCloseFailureRestoresSkipCache(t *testing.T) {
 // ErrWriterClosed. The progress hook blocks the resync until the write returns,
 // so the write is guaranteed to land inside that window.
 func TestInProcessResyncRejectsConcurrentDirectWrite(t *testing.T) {
+	t.Parallel()
 	e, database, _ := newResyncSplitEngine(t)
 
 	var starErr error
@@ -1010,6 +1018,7 @@ func TestResyncCanceledDuringFinalizationAborts(t *testing.T) {
 }
 
 func TestSwapResyncDatabaseConcurrentReadsDoNotFail(t *testing.T) {
+	t.Parallel()
 	e, database, _ := newResyncSplitEngine(t)
 	tempPath, stats, err := e.ResyncBuild(t.Context(), nil)
 	require.NoError(t, err)

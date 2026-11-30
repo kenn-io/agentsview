@@ -13,6 +13,7 @@ import (
 )
 
 func TestGptmeModelUpgradeReparsesUnchangedSource(t *testing.T) {
+	t.Parallel()
 	const (
 		sessionID       = "gptme:2026-10-19-routed-model"
 		routedModel     = "openrouter/z-ai/glm-5.3-flash@z-ai"

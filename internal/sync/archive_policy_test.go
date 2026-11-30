@@ -94,6 +94,7 @@ func TestArchiveProvenanceCodexPublication(t *testing.T) {
 }
 
 func TestAttachedSourceCleanupFailureStaysPending(t *testing.T) {
+	t.Parallel()
 	const id = "019eb791-cf7d-75c1-8439-9ed74c122b13"
 	const device = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	root := writeCodexParityRoot(t, id)
@@ -140,6 +141,7 @@ func TestAttachedSourceCleanupFailureStaysPending(t *testing.T) {
 }
 
 func TestAttachedSourceRestoreDuringParseStaysPending(t *testing.T) {
+	t.Parallel()
 	const id = "019eb791-cf7d-75c1-8439-9ed74c122b13"
 	const device = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	root := writeCodexParityRoot(t, id)

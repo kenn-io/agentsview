@@ -15,6 +15,7 @@ import (
 )
 
 func TestClaudeContinuationWriteFailureContinuesBatch(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
 	t.Cleanup(engine.Close)
@@ -151,6 +152,7 @@ func TestClaudeContinuationMissingSourcePreservesArchive(t *testing.T) {
 }
 
 func TestClaudeS3WritesDoNotRetainTemporaryContributors(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
 	t.Cleanup(engine.Close)
@@ -175,6 +177,7 @@ func TestClaudeS3WritesDoNotRetainTemporaryContributors(t *testing.T) {
 }
 
 func TestClaudeContinuationUnlistableSiblingSubagentsPreservesArchive(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("chmod 0111 permission error requires non-root unix")
 	}

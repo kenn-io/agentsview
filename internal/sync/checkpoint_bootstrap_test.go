@@ -139,6 +139,7 @@ func TestCodexCheckpointAdoptionIsLazyForUpgradedArchive(t *testing.T) {
 }
 
 func TestCodexCheckpointMissingHonorsMatchingSkipEntry(t *testing.T) {
+	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122c07"
 	root := writeCodexParityRoot(t, uuid)
 	sessionID := "codex:" + uuid
@@ -254,6 +255,7 @@ func TestCodexCheckpointDeviceChangeVerifiesContentBeforeReparsing(t *testing.T)
 }
 
 func TestCodexCheckpointInvalidIsDiscardedOnNextSourceChange(t *testing.T) {
+	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122c08"
 	root := writeCodexParityRoot(t, uuid)
 	sessionID := "codex:" + uuid
@@ -306,6 +308,7 @@ func TestCodexCheckpointInvalidIsDiscardedOnNextSourceChange(t *testing.T) {
 }
 
 func TestCodexCheckpointAuditDeepVerifiesDespiteWarmGates(t *testing.T) {
+	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122c09"
 	root := writeCodexParityRoot(t, uuid)
 
@@ -331,6 +334,7 @@ func TestCodexCheckpointAuditDeepVerifiesDespiteWarmGates(t *testing.T) {
 }
 
 func TestCodexCheckpointAuditRepairsPrefixRewriteBeforeAppend(t *testing.T) {
+	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122c10"
 	root := t.TempDir()
 	day := filepath.Join(root, "2024", "01", "01")

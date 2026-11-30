@@ -86,6 +86,7 @@ func TestProcessFileS3ProviderDiscoveredRoutesToS3Path(t *testing.T) {
 }
 
 func TestDiscoverProviderSourcesThreadsS3TranscriptMetadata(t *testing.T) {
+	t.Parallel()
 	const root = "s3://bucket/remote-box/raw/claude"
 	const uri = root + "/proj/session.jsonl"
 	e := NewEngine(t.Context(), openTestDB(t), EngineConfig{

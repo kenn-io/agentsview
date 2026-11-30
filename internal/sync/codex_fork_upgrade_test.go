@@ -13,6 +13,7 @@ import (
 )
 
 func TestCodexForkRebuildBeforeProvenanceSchema(t *testing.T) {
+	t.Parallel()
 	e, database, cp, pp, meta := forkReviewEngine(t, 1<<30, parser.AgentCodex)
 	require.NoError(t, os.WriteFile(cp, []byte(meta+testjsonl.JoinJSONL(
 		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime),

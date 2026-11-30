@@ -562,6 +562,7 @@ func TestCompareSessionFields(t *testing.T) {
 }
 
 func TestCompareSessionFieldsTruncatesLongValues(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("x", 200)
 	stored := pdBaseSession()
 	prepared := pdBaseSession()
@@ -578,6 +579,7 @@ func TestCompareSessionFieldsTruncatesLongValues(t *testing.T) {
 }
 
 func TestCompareSessionFieldsInformationalTerminationDetail(t *testing.T) {
+	t.Parallel()
 	stored := pdBaseSession()
 	stored.TerminationStatus = nil
 	prepared := pdBaseSession()
@@ -1077,6 +1079,7 @@ func TestCompareUsageEvents(t *testing.T) {
 // real bulk sync pipeline. Twin drift silently breaks the tier-1 fast
 // path, so this parity is the design's top risk.
 func TestFingerprintTwinMatchesDB(t *testing.T) {
+	t.Parallel()
 	d := openTestDB(t)
 	e := NewEngine(t.Context(), d, EngineConfig{Machine: "test-machine"})
 
@@ -1182,6 +1185,7 @@ func TestFingerprintTwinMatchesDB(t *testing.T) {
 // through the real pipeline compares as identical against itself,
 // covering the session row, message metadata, and usage events.
 func TestCompareStoredSessionRoundTrip(t *testing.T) {
+	t.Parallel()
 	d := openTestDB(t)
 	e := NewEngine(t.Context(), d, EngineConfig{Machine: "test-machine"})
 
@@ -1263,6 +1267,7 @@ func TestCompareStoredSessionRoundTrip(t *testing.T) {
 // TestCompareStoredSessionDetectsDrift mutates one stored column and
 // expects the comparator to attribute it through the database path.
 func TestCompareStoredSessionDetectsDrift(t *testing.T) {
+	t.Parallel()
 	d := openTestDB(t)
 	e := NewEngine(t.Context(), d, EngineConfig{Machine: "test-machine"})
 
@@ -1349,6 +1354,7 @@ func pdWriteSingleMessageSession(
 // catches a message-body change the token fingerprint cannot see: only
 // the content length moves, model and tokens are unchanged.
 func TestCompareStoredSessionDetectsContentDrift(t *testing.T) {
+	t.Parallel()
 	ts := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
 	e, d, pw := pdWriteSingleMessageSession(t, "pd-content", parser.ParsedMessage{
 		Ordinal: 0, Role: parser.RoleAssistant,
@@ -1376,6 +1382,7 @@ func TestCompareStoredSessionDetectsContentDrift(t *testing.T) {
 // mismatch confined to a non-model/token field (is_sidechain) is
 // surfaced as message_metadata rather than silently reported identical.
 func TestCompareStoredSessionDetectsMetadataDrift(t *testing.T) {
+	t.Parallel()
 	ts := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
 	e, d, pw := pdWriteSingleMessageSession(t, "pd-meta", parser.ParsedMessage{
 		Ordinal: 0, Role: parser.RoleAssistant,
@@ -1471,6 +1478,7 @@ func pdWriteToolSession(
 // twins against their DB queries through the real write pipeline, the
 // way TestFingerprintTwinMatchesDB does for the message fingerprints.
 func TestToolCallAndFlagsFingerprintTwinsMatchDB(t *testing.T) {
+	t.Parallel()
 	e, d, pw := pdWriteToolSession(t, "pd-tool-twin")
 	prepared, msgs, verdict := e.prepareSessionWrite(pw, nil)
 	require.Equal(t, sessionWriteOK, verdict)
@@ -1489,6 +1497,7 @@ func TestToolCallAndFlagsFingerprintTwinsMatchDB(t *testing.T) {
 }
 
 func TestToolCallDiffDetectsFilePath(t *testing.T) {
+	t.Parallel()
 	base := db.ToolCall{
 		ToolName: "Edit", Category: "Edit", ToolUseID: "t1",
 		InputJSON: `{"x":1}`, FilePath: "a.go",
@@ -1505,6 +1514,7 @@ func TestToolCallDiffDetectsFilePath(t *testing.T) {
 // for the new fields: a session with tool calls, a thinking block, and a
 // system message must compare identical against itself.
 func TestCompareStoredSessionRoundTripToolCalls(t *testing.T) {
+	t.Parallel()
 	e, d, pw := pdWriteToolSession(t, "pd-tool-rt")
 	prepared, msgs, verdict := e.prepareSessionWrite(pw, nil)
 	require.Equal(t, sessionWriteOK, verdict)
@@ -1523,6 +1533,7 @@ func TestCompareStoredSessionRoundTripToolCalls(t *testing.T) {
 // token/role/content/flags fingerprints move, so it surfaces only if the
 // tool-call fingerprint triggers the tier-2 comparison.
 func TestCompareStoredSessionDetectsToolCallDrift(t *testing.T) {
+	t.Parallel()
 	e, d, pw := pdWriteToolSession(t, "pd-tool-drift")
 	pw.msgs[1].ToolCalls[0].ToolName = "Grep"
 	prepared, msgs, verdict := e.prepareSessionWrite(pw, nil)
@@ -1542,6 +1553,7 @@ func TestCompareStoredSessionDetectsToolCallDrift(t *testing.T) {
 // per-message flag (has_thinking) is caught only via the flags
 // fingerprint triggering the tier-2 comparison.
 func TestCompareStoredSessionDetectsFlagDrift(t *testing.T) {
+	t.Parallel()
 	e, d, pw := pdWriteToolSession(t, "pd-flag-drift")
 	pw.msgs[1].HasThinking = false
 	prepared, msgs, verdict := e.prepareSessionWrite(pw, nil)
@@ -1817,6 +1829,7 @@ func TestParseDiffSourceRaced(t *testing.T) {
 // shared by every Codex session, so an unrelated title/index write is not a
 // per-session signal that transcript-derived diffs raced with live content.
 func TestParseDiffLiveMtimeIgnoresCodexIndex(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionsDir := filepath.Join(root, "sessions", "2024", "01", "01")
 	require.NoError(t, os.MkdirAll(sessionsDir, 0o755))
@@ -1850,6 +1863,7 @@ func TestParseDiffLiveMtimeIgnoresCodexIndex(t *testing.T) {
 }
 
 func TestParseDiffCodexTranscriptChangedRecomputesConsumedSize(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "rollout-x.jsonl")
 	initial := "{}\n"
 	require.NoError(t, os.WriteFile(path, []byte(initial), 0o644))
@@ -1963,6 +1977,7 @@ func TestParseDiffSourceReliableForRaced(t *testing.T) {
 }
 
 func TestParseDiffPresenceSweepKeepsMixedProviderRetryCoverage(t *testing.T) {
+	t.Parallel()
 	sourcePath := "/tmp/provider-source.jsonl"
 	filePath := sourcePath
 	current := &db.Session{
@@ -2060,6 +2075,7 @@ func TestParseDiffPresenceSweepKeepsMixedProviderRetryCoverage(t *testing.T) {
 }
 
 func TestParseDiffPresenceSweepSkipsIncompleteProviderResults(t *testing.T) {
+	t.Parallel()
 	sourcePath := "/tmp/incomplete-provider-source.jsonl"
 	filePath := sourcePath
 	missing := &db.Session{
@@ -2106,6 +2122,7 @@ func TestParseDiffPresenceSweepSkipsIncompleteProviderResults(t *testing.T) {
 }
 
 func TestParseDiffProviderVirtualSQLiteErrorUsesExactSource(t *testing.T) {
+	t.Parallel()
 	dbPath := "/tmp/opencode.db"
 	firstPath := parser.OpenCodeSQLiteVirtualPath(dbPath, "ses_one")
 	secondPath := parser.OpenCodeSQLiteVirtualPath(dbPath, "ses_two")
@@ -2166,6 +2183,7 @@ func TestParseDiffProviderVirtualSQLiteErrorUsesExactSource(t *testing.T) {
 func TestParseDiffProviderVirtualSQLiteErrorUsesExactSourceOpenClaw(
 	t *testing.T,
 ) {
+	t.Parallel()
 	dbPath := "/tmp/openclaw-agent.sqlite"
 	firstPath := parser.VirtualSourcePath(dbPath, "main:ses_one")
 	secondPath := parser.VirtualSourcePath(dbPath, "main:ses_two")
@@ -2224,6 +2242,7 @@ func TestParseDiffProviderVirtualSQLiteErrorUsesExactSourceOpenClaw(
 }
 
 func TestParseDiffProviderVirtualSQLitePresenceUsesExactSource(t *testing.T) {
+	t.Parallel()
 	dbPath := "/tmp/opencode.db"
 	firstPath := parser.OpenCodeSQLiteVirtualPath(dbPath, "ses_one")
 	secondPath := parser.OpenCodeSQLiteVirtualPath(dbPath, "ses_two")
@@ -2284,6 +2303,7 @@ func TestParseDiffProviderVirtualSQLitePresenceUsesExactSource(t *testing.T) {
 }
 
 func TestParseDiffProviderVirtualSQLiteLimitUsesExactSource(t *testing.T) {
+	t.Parallel()
 	dbPath := "/tmp/opencode.db"
 	firstPath := parser.OpenCodeSQLiteVirtualPath(dbPath, "ses_one")
 	secondPath := parser.OpenCodeSQLiteVirtualPath(dbPath, "ses_two")
@@ -2306,6 +2326,7 @@ func TestParseDiffProviderVirtualSQLiteLimitUsesExactSource(t *testing.T) {
 }
 
 func TestParseDiffSourceKeyStateVSCDBIsAgentAware(t *testing.T) {
+	t.Parallel()
 	dbPath := "/tmp/state.vscdb"
 	virtualPath := dbPath + "#session-1"
 
@@ -2316,6 +2337,7 @@ func TestParseDiffSourceKeyStateVSCDBIsAgentAware(t *testing.T) {
 }
 
 func TestParseDiffDevinVirtualSQLiteLimitUsesExactSource(t *testing.T) {
+	t.Parallel()
 	dbPath := filepath.Join("/tmp", "devin", "cli", "sessions.db")
 	firstPath := parser.VirtualSourcePath(dbPath, "ses_one")
 	secondPath := parser.VirtualSourcePath(dbPath, "ses_two")
@@ -2344,6 +2366,7 @@ func TestParseDiffDevinVirtualSQLiteLimitUsesExactSource(t *testing.T) {
 // session; the sorter must instead honor SourceRef.DiscoveryMTimeNS and keep the
 // newer one.
 func TestParseDiffDBBackedLimitOrdersByDiscoveryMtime(t *testing.T) {
+	t.Parallel()
 	dbPath := "/tmp/.forge.db"
 	// "a-older" sorts before "z-newer" as a path but carries the older mtime.
 	olderPath := dbPath + "#a-older"
@@ -2376,6 +2399,7 @@ func TestParseDiffDBBackedLimitOrdersByDiscoveryMtime(t *testing.T) {
 // pre-fix discoveredFileMtime (which only stat'd chat-messages.json) —
 // kept the older session instead of the companion-bumped one.
 func TestParseDiffCodebuffCompanionOnlyChangeAdvancesOrderingMtime(t *testing.T) {
+	t.Parallel()
 	// Two Codebuff sessions with identical chat-messages.json mtimes.
 	// Session A (older): chat-messages.json and run-state.json share
 	// the same base mtime. Session B (newer): chat-messages.json has
@@ -2453,6 +2477,7 @@ func TestParseDiffCodebuffCompanionOnlyChangeAdvancesOrderingMtime(t *testing.T)
 }
 
 func TestParseDiffFreebuffCompanionOnlyChangeAdvancesOrderingMtime(t *testing.T) {
+	t.Parallel()
 	// Freebuff variant of the Codebuff companion-only test. Freebuff
 	// shares the Codebuff provider and routes through codebuffCompositeMtime,
 	// so companion-only changes must advance the ordering mtime the same way.
@@ -2594,6 +2619,7 @@ func TestParseDiffReportHasFailures(t *testing.T) {
 // trace, so parse-diff limit accounting and source classification key on the
 // on-disk file rather than the conversation-scoped virtual path.
 func TestStripVirtualSourceSuffixVisualStudioCopilot(t *testing.T) {
+	t.Parallel()
 	tracePath := "/logs/20260612T194439_257709a3_VSGitHubCopilot_traces.jsonl"
 	virtual := parser.VisualStudioCopilotVirtualPath(
 		tracePath, "4a8f63f6-7626-4416-a874-fc7bd2c3f005",

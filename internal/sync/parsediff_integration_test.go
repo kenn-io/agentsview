@@ -182,6 +182,7 @@ func parseDiffGeminiContent(sessionID, hash string) string {
 // back identical on every session, with no field counts and no
 // listed sessions.
 func TestParseDiffCleanArchiveIsIdentical(t *testing.T) {
+	t.Parallel()
 	env := setupFocusedTestEnv(t, parser.AgentClaude, parser.AgentCodex)
 
 	// pd-alpha carries thinking, a tool_use/tool_result pair, and a
@@ -217,6 +218,7 @@ func TestParseDiffCleanArchiveIsIdentical(t *testing.T) {
 }
 
 func TestParseDiffUsageOnlyArchiveIsIdentical(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 	checkout := t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(checkout, ".git"), 0o755))
@@ -256,6 +258,7 @@ func TestParseDiffUsageOnlyArchiveIsIdentical(t *testing.T) {
 }
 
 func TestParseDiffOffloadDoesNotWriteAssets(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 	const raw = `[{"type":"input_image","image_url":"data:image/png;base64,AAEC"}]`
 	content := testjsonl.NewSessionBuilder().
@@ -440,6 +443,7 @@ func TestParseDiffDetectsStoredDrift(t *testing.T) {
 // producing a report. The run must complete and surface the now-empty
 // stored timestamp as ordinary message_metadata drift.
 func TestParseDiffToleratesNullStoredTimestamp(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	env.writeClaudeSession(t, "test-proj", "pd-nullts.jsonl",
@@ -579,6 +583,7 @@ func TestParseDiffDetectsExtendedFieldDrift(t *testing.T) {
 // stored drift is detected but not repaired, and nothing is persisted
 // (no skip cache entries, no row rewrites).
 func TestParseDiffWritesNothing(t *testing.T) {
+	t.Parallel()
 	env := setupFocusedTestEnv(t, parser.AgentClaude, parser.AgentGemini)
 
 	env.writeClaudeSession(t, "test-proj", "pd-keep.jsonl",
@@ -628,6 +633,7 @@ func TestParseDiffWritesNothing(t *testing.T) {
 // file even when the sync engine's size/mtime/skip-cache layers
 // would skip it, by appending to a source file without re-syncing.
 func TestParseDiffBypassesSkipLayers(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	path := env.writeClaudeSession(t, "test-proj", "pd-skip.jsonl",
@@ -803,6 +809,7 @@ func TestParseDiffBuckets(t *testing.T) {
 // TestParseDiffLimitNewestFirst verifies Limit samples files newest
 // mtime first and reports the unexamined sessions as skipped.
 func TestParseDiffLimitNewestFirst(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	base := time.Now()
@@ -853,6 +860,7 @@ func TestParseDiffLimitNewestFirst(t *testing.T) {
 // requested agents and that agents without an on-disk source to
 // re-parse are rejected.
 func TestParseDiffAgentScope(t *testing.T) {
+	t.Parallel()
 	env := setupFocusedTestEnv(t, parser.AgentClaude, parser.AgentCodex)
 
 	env.writeClaudeSession(t, "test-proj", "pd-claude.jsonl",
@@ -901,6 +909,7 @@ func TestParseDiffAgentScope(t *testing.T) {
 }
 
 func TestParseDiffCoversProviderAuthoritativePiFamily(t *testing.T) {
+	t.Parallel()
 	env := setupFocusedTestEnv(t, parser.AgentPi, parser.AgentOMP)
 	env.writeSession(
 		t,
@@ -935,6 +944,7 @@ func TestParseDiffCoversProviderAuthoritativePiFamily(t *testing.T) {
 // surface here as the session being skipped/"not discovered" with
 // Examined 0 rather than compared.
 func TestParseDiffCoversKiroSQLite(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentKiro)
 	ks := createKiroSQLiteDB(t, env.kiroDir)
 	ks.addSession(
@@ -968,6 +978,7 @@ func TestParseDiffCoversKiroSQLite(t *testing.T) {
 // discovery would leave the legacy session "not discovered" and let
 // --fail-on-change pass without vetting it.
 func TestParseDiffCoversMixedOpenCodeRoot(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 
 	// File-backed storage session: this makes ResolveOpenCodeSource
@@ -1031,6 +1042,7 @@ func TestParseDiffCoversMixedOpenCodeRoot(t *testing.T) {
 // root that still carries DB-only sessions in kilo.db must have BOTH
 // sources re-parsed.
 func TestParseDiffCoversMixedKiloRoot(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentKilo)
 
 	// File-backed storage session: this makes ResolveKiloSource pick storage
@@ -1092,6 +1104,7 @@ func TestParseDiffCoversMixedKiloRoot(t *testing.T) {
 // Examined:1/Identical:1 means the stored conversation was matched and
 // vetted, not bucketed as skipped/"not discovered".
 func TestParseDiffCoversShelley(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentShelley)
 	dbPath := createShelleyDB(t, env.shelleyDir)
 	seedShelleyConvo(t, dbPath, "cMAIN1", "main", "/home/u/dev/app",
@@ -1119,6 +1132,7 @@ func TestParseDiffCoversShelley(t *testing.T) {
 // stripVirtualSourceSuffix mapping shelley.db#id back to shelley.db so
 // the parse error keyed by the real DB path matches the stored rows.
 func TestParseDiffShelleyDBErrorAttributed(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentShelley)
 	dbPath := createShelleyDB(t, env.shelleyDir)
 	seedShelleyConvo(t, dbPath, "cMAIN1", "main", "/home/u/dev/app",
@@ -1156,6 +1170,7 @@ func TestParseDiffShelleyDBErrorAttributed(t *testing.T) {
 // being silently dropped (unstored) or misclassified as presence
 // drift (stored), so --fail-on-change stays trustworthy.
 func TestParseDiffKiroSQLitePerSessionError(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentKiro)
 	ks := createKiroSQLiteDB(t, env.kiroDir)
 	standard := readKiroSQLiteFixture(t, "standard_payload.json")
@@ -1212,6 +1227,7 @@ func TestParseDiffKiroSQLitePerSessionError(t *testing.T) {
 // being silently dropped, so --fail-on-change stays trustworthy even
 // for a session that was never stored.
 func TestParseDiffKiloSQLitePerSessionError(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentKilo)
 	ks := createKiloDB(t, env.kiloDir)
 	ks.addProject(t, "proj-1", "/home/user/code/kilo-app")
@@ -1265,6 +1281,7 @@ func TestParseDiffKiloSQLitePerSessionError(t *testing.T) {
 // not touched stays a real DiffChanged so a genuine regression is never
 // masked.
 func TestParseDiffRacedSourceSkew(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	racedPath := env.writeClaudeSession(t, "test-proj", "pd-raced.jsonl",
@@ -1331,6 +1348,7 @@ func TestParseDiffRacedSourceSkew(t *testing.T) {
 // must NOT trip --fail-on-change, so a concurrent daemon write can never
 // turn a vet run red on its own.
 func TestParseDiffRacedAloneDoesNotFail(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	racedPath := env.writeClaudeSession(t, "test-proj", "pd-solo.jsonl",
@@ -1362,6 +1380,7 @@ func TestParseDiffRacedAloneDoesNotFail(t *testing.T) {
 // leaves it identical, not raced (the raced reclass only applies when
 // there is a real change to mask).
 func TestParseDiffRacedDoesNotMaskCleanRun(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	path := env.writeClaudeSession(t, "test-proj", "pd-clean.jsonl",
@@ -1418,6 +1437,7 @@ func appendClaudeLineAndSyncIncremental(
 // still classifies as a genuine change, so the marker never masks drift
 // on a session that was not actually written incrementally.
 func TestParseDiffIncrementalAppendSkewNotCountedAsChange(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	skewPath := env.writeClaudeSession(t, "test-proj", "pd-skew.jsonl",
@@ -1489,6 +1509,7 @@ func TestParseDiffIncrementalAppendSkewNotCountedAsChange(t *testing.T) {
 // contract: a run whose only drift is on an incrementally written session
 // classifies incremental_skew and must NOT trip --fail-on-change.
 func TestParseDiffIncrementalAppendSkewAloneDoesNotFail(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	path := env.writeClaudeSession(t, "test-proj", "pd-solo-skew.jsonl",
@@ -1523,6 +1544,7 @@ func TestParseDiffIncrementalAppendSkewAloneDoesNotFail(t *testing.T) {
 // --fail-on-change. The marker is session-level; a regression is
 // field-level, so the marker alone must not suppress it.
 func TestParseDiffIncrementalMarkerDoesNotMaskNonArtifactDrift(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	path := env.writeClaudeSession(t, "test-proj", "pd-nomask.jsonl",
@@ -1564,6 +1586,7 @@ func TestParseDiffIncrementalMarkerDoesNotMaskNonArtifactDrift(t *testing.T) {
 // but after a full resync rewrites it through normalization (clearing the
 // marker) the same seeded drift classifies as a genuine DiffChanged again.
 func TestParseDiffFullResyncClearsIncrementalSkew(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	path := env.writeClaudeSession(t, "test-proj", "pd-heal.jsonl",
@@ -1614,6 +1637,7 @@ func TestParseDiffFullResyncClearsIncrementalSkew(t *testing.T) {
 // (Kiro) always writes through the full path, so its rows never carry the
 // incremental marker and seeded drift stays a genuine DiffChanged.
 func TestParseDiffIncrementalSkewNeverSetForDBBackedProviders(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentKiro)
 	ks := createKiroSQLiteDB(t, env.kiroDir)
 	payload := readKiroSQLiteFixture(t, "standard_payload.json")
@@ -1655,6 +1679,7 @@ func TestParseDiffIncrementalSkewNeverSetForDBBackedProviders(t *testing.T) {
 // written incrementally (skew), raced wins because the advanced mtime is
 // the stronger, directly provable diagnosis.
 func TestParseDiffRacedWinsOverIncrementalSkew(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	path := env.writeClaudeSession(t, "test-proj", "pd-both.jsonl",
@@ -1700,6 +1725,7 @@ func TestParseDiffRacedWinsOverIncrementalSkew(t *testing.T) {
 // real parser regressions on DB-backed agents are never hidden from
 // --fail-on-change.
 func TestParseDiffDBBackedSourceNotMaskedAsRaced(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentKiro)
 	ks := createKiroSQLiteDB(t, env.kiroDir)
 	const (
@@ -1783,6 +1809,7 @@ func TestParseDiffDBBackedSourceNotMaskedAsRaced(t *testing.T) {
 // so --fail-on-change cannot pass because some unrelated title/index write
 // advanced the global index.
 func TestParseDiffCodexIndexSkewDoesNotMaskTranscriptDrift(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1855,6 +1882,7 @@ func TestParseDiffCodexIndexSkewDoesNotMaskTranscriptDrift(t *testing.T) {
 // be newer than both transcript mtimes; it must not prevent a later transcript
 // write from being classified DiffRaced.
 func TestParseDiffCodexTranscriptSkewUsesTranscriptStoredMtime(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1932,6 +1960,7 @@ func TestParseDiffCodexTranscriptSkewUsesTranscriptStoredMtime(t *testing.T) {
 // unchanged transcript must remain DiffChanged rather than being hidden as a
 // stale-fingerprint race.
 func TestParseDiffCodexIncrementalAppendDoesNotLookRaced(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1983,6 +2012,7 @@ func TestParseDiffCodexIncrementalAppendDoesNotLookRaced(t *testing.T) {
 }
 
 func TestParseDiffCodexLegacyStaleIncrementalHashDoesNotLookRaced(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -2047,6 +2077,7 @@ func TestParseDiffCodexLegacyStaleIncrementalHashDoesNotLookRaced(t *testing.T) 
 }
 
 func TestParseDiffCodexFullParsePartialTailDoesNotLookRaced(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -2099,6 +2130,7 @@ func TestParseDiffCodexFullParsePartialTailDoesNotLookRaced(t *testing.T) {
 }
 
 func TestParseDiffCodexIncrementalPartialTailDoesNotLookRaced(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -2201,6 +2233,7 @@ func writeHermesFanoutStateDB(t *testing.T, root string) {
 // every sibling. Both sessions must therefore stay DiffChanged (fail closed),
 // not DiffRaced, even though the shared source mtime advanced past the snapshot.
 func TestParseDiffHermesSharedStateDBNotMaskedAsRaced(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -2264,6 +2297,7 @@ func TestParseDiffHermesSharedStateDBNotMaskedAsRaced(t *testing.T) {
 // driven into rewriting the archive. The refusal is a no-op (zero stats,
 // nil error) and persists nothing.
 func TestParseDiffEngineRefusesWrites(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 
 	path := env.writeClaudeSession(t, "test-proj", "pd-guard.jsonl",

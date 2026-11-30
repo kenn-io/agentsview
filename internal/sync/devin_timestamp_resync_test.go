@@ -173,6 +173,7 @@ func requireOnlyStoredSession(t *testing.T, database *db.DB) db.Session {
 // unchanged sources, this session would keep its wrong timestamps forever and
 // this test fails.
 func TestDevinMessageNodeSessionResyncsDespiteUnchangedFingerprint(t *testing.T) {
+	t.Parallel()
 	const (
 		sessionID = "node-only-session"
 		// 2023-11-14T22:13:20Z as epoch seconds. Read as milliseconds this is

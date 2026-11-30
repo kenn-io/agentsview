@@ -20,6 +20,7 @@ import (
 //     source-missing, NOT hard-deleted into trash (deleted_at is nil).
 //  3. Restore the file and resync -> teammate revives and clears source_missing_at.
 func TestClineReconciliation_DeletedTeammateLifecycle(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessDir := filepath.Join(root, "data", "sessions", "sess-lifecycle")
 	require.NoError(t, os.MkdirAll(sessDir, 0o755))
@@ -88,6 +89,7 @@ func TestClineReconciliation_DeletedTeammateLifecycle(t *testing.T) {
 // owning metadata file still reaches source-missing reconciliation for the
 // parent and every teammate result in its session directory.
 func TestClineReconciliation_DeletedMetadataLifecycle(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessDir := filepath.Join(root, "data", "sessions", "sess-metadata")
 	require.NoError(t, os.MkdirAll(sessDir, 0o755))
@@ -149,6 +151,7 @@ func TestClineReconciliation_DeletedMetadataLifecycle(t *testing.T) {
 }
 
 func TestClineRemoteIdentityStableAcrossResyncs(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessDir := filepath.Join(root, "data", "sessions", "sess-remote")
 	require.NoError(t, os.MkdirAll(sessDir, 0o755))

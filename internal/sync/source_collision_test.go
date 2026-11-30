@@ -101,6 +101,7 @@ func TestSyncKeepsBothFilesWhenSessionIDsCollide(t *testing.T) {
 
 // A fresh archive that discovers both files in one pass keeps both.
 func TestSyncKeepsBothCollidingFilesInOnePass(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	paths := make([]string, 0, 2)
 	for i, name := range []string{"session-2026-01-01T10-00-a.json", "session-2026-01-01T10-05-b.json"} {
@@ -235,6 +236,7 @@ func TestMovedSourceRootKeepsSessionID(t *testing.T) {
 // A stored file that now holds a different session still owns the id it was
 // stored under; another file with that id is not treated as its move.
 func TestReusedOwnerPathKeepsSessionID(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	dir := filepath.Join("tmp", "collisionhash", "chats")
 	owner := env.writeGeminiSession(t, filepath.Join(dir, "session-2026-01-01T09-00-owner.json"),
@@ -252,6 +254,7 @@ func TestReusedOwnerPathKeepsSessionID(t *testing.T) {
 // A rebuild keeps the previous owner on the base id even when it discovers
 // the other file first, so curation on the base stays with its transcript.
 func TestResyncKeepsCollisionOwner(t *testing.T) {
+	t.Parallel()
 	env, first, second := collisionEnv(t, 1, 5)
 	starred, err := env.db.StarSession(t.Context(), collisionBaseID)
 	require.NoError(t, err)
@@ -386,6 +389,7 @@ func TestUserDeletedBaseKeepsCollidingFileSeparate(t *testing.T) {
 // Deleting the derived session excludes only that file; it does not take
 // the base id once the base file is gone.
 func TestUserDeletedDerivedSessionStaysExcluded(t *testing.T) {
+	t.Parallel()
 	env, first, second := collisionEnv(t, 5, 1)
 	altID := parser.AltSessionID(collisionBaseID, second)
 	require.NoError(t, env.db.DeleteSession(t.Context(), altID))
@@ -402,6 +406,7 @@ func TestUserDeletedDerivedSessionStaysExcluded(t *testing.T) {
 
 // A file that shrinks in place still replaces its own transcript.
 func TestSyncAcceptsSameSourceShrinking(t *testing.T) {
+	t.Parallel()
 	rel := filepath.Join("tmp", "collisionhash", "chats", "session-2026-01-01T10-00-same.json")
 	env := setupTestEnv(t)
 	env.writeGeminiSession(t, rel, geminiCollisionSession("shrinking-session", 5))
@@ -461,6 +466,7 @@ func TestDerivedSessionFollowsProviderMove(t *testing.T) {
 // A rebuild resolves a derived session's move the same way an ordinary sync
 // does, even after its old file was marked missing.
 func TestResyncFollowsMoveOfMissingDerivedSession(t *testing.T) {
+	t.Parallel()
 	const baseID = "cursor:shared"
 	cursorDir := t.TempDir()
 	env := setupTestEnv(t, WithCursorDirs([]string{cursorDir}))
@@ -498,6 +504,7 @@ func TestResyncFollowsMoveOfMissingDerivedSession(t *testing.T) {
 // A file that reuses a permanently deleted session's id shows up under its
 // own id once the deleted session's file is gone; the deleted one stays hidden.
 func TestNewFileReusingDeletedSessionIDStaysVisible(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	dir := filepath.Join("tmp", "collisionhash", "chats")
 	owner := env.writeGeminiSession(t, filepath.Join(dir, "session-2026-01-01T09-00-owner.json"),
@@ -523,6 +530,7 @@ func TestNewFileReusingDeletedSessionIDStaysVisible(t *testing.T) {
 // A deletion recorded before deletions kept their file covers every file
 // with that id, so nothing deleted before upgrading comes back.
 func TestDeletionWithoutRecordedFileHidesEveryFile(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	dir := filepath.Join("tmp", "collisionhash", "chats")
 	env.writeGeminiSession(t, filepath.Join(dir, "session-2026-01-01T09-00-owner.json"),
@@ -553,6 +561,7 @@ func TestDeletionWithoutRecordedFileHidesEveryFile(t *testing.T) {
 // A stored session with no recorded file still owns its id; a file that
 // arrives with the same id gets its own id.
 func TestPathlessOwnerKeepsSessionID(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	require.NoError(t, env.db.UpsertSession(t.Context(), db.Session{
 		ID: collisionBaseID, Project: "p", Machine: "local", Agent: string(parser.AgentGemini), MessageCount: 7,
@@ -571,6 +580,7 @@ func TestPathlessOwnerKeepsSessionID(t *testing.T) {
 // allowed file with the same id gets the base id, with no dangling parent, on
 // every pass.
 func TestCwdFilteredFileDoesNotClaimSessionID(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	workspaces := cursorWorkspaceTempDir(t)
 	keep, drop := filepath.Join(workspaces, "keep"), filepath.Join(workspaces, "drop")
@@ -608,6 +618,7 @@ func TestCwdFilteredFileDoesNotClaimSessionID(t *testing.T) {
 // A derived Cursor session whose workspace leaves the cwd allow-list keeps its
 // derived id, so cwd reconciliation updates its own row.
 func TestCwdFilteredDerivedSessionKeepsItsID(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	workspaces := cursorWorkspaceTempDir(t)
 	keep, drop := filepath.Join(workspaces, "keep"), filepath.Join(workspaces, "drop")

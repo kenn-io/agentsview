@@ -33,6 +33,7 @@ func seedOpenCodeContainerSessions(
 func TestReconcileProviderRootsOpenCodeContainerSyncsAndTombstonesMembers(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	oc := createOpenCodeDB(t, env.opencodeDir)
 	base := int64(1704067200000)
@@ -82,6 +83,7 @@ func TestReconcileProviderRootsOpenCodeContainerSyncsAndTombstonesMembers(
 func TestReconcileProviderRootsOpenCodeMemberPassCannotTrustPartialMembership(
 	t *testing.T,
 ) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	oc := createOpenCodeDB(t, env.opencodeDir)
 	base := int64(1704067200000)

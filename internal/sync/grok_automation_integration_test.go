@@ -88,6 +88,7 @@ func testGrokNativeSubagentsSurviveParentLoss(t *testing.T, headless bool, wantK
 }
 
 func TestGrokPromptContextSubagentMatchesParseDiff(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionDir := filepath.Join(root, "cwd-key", "sess-1")
 	require.NoError(t, os.MkdirAll(sessionDir, 0o755))
@@ -145,6 +146,7 @@ func TestGrokPromptContextSubagentMatchesParseDiff(t *testing.T) {
 }
 
 func TestGrokCompactedSessionKeepsHistoryAndToolOutput(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	require.NoError(t, os.CopyFS(root, os.DirFS(filepath.Join("..", "parser", "testdata", "grok-build", "compacted"))))
 	database := dbtest.OpenTestDB(t)
@@ -181,6 +183,7 @@ func TestGrokCompactedSessionKeepsHistoryAndToolOutput(t *testing.T) {
 }
 
 func TestGrokInterruptedCallKeepsChatHistoryResult(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionDir := filepath.Join(root, "%2Fworkspace%2Ffetchkit", "019f6000-0000-7000-8000-000000000023")
 	require.NoError(t, os.MkdirAll(sessionDir, 0o755))
@@ -213,6 +216,7 @@ func TestGrokInterruptedCallKeepsChatHistoryResult(t *testing.T) {
 }
 
 func TestGrokSyncMidTurnThenFinishedFillsToolOutput(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionDir := filepath.Join(root, "%2Fworkspace%2Ffetchkit", "019f6000-0000-7000-8000-000000000025")
 	require.NoError(t, os.MkdirAll(sessionDir, 0o755))
@@ -263,6 +267,7 @@ func TestGrokSyncMidTurnThenFinishedFillsToolOutput(t *testing.T) {
 }
 
 func TestGrokMissingCheckpointKeepsArchivedSummary(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	require.NoError(t, os.CopyFS(root, os.DirFS(filepath.Join("..", "parser", "testdata", "grok-build", "compacted"))))
 	sessionDir := filepath.Join(root, "%2Fworkspace%2Ffetchkit", "019f6000-0000-7000-8000-000000000020")

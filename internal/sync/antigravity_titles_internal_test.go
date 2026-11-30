@@ -30,6 +30,7 @@ func (s *antigravityTitleQuerySpy) ListSessionWriteIdentitiesByID(ctx context.Co
 }
 
 func TestAntigravityUnrelatedChangedPathSkipsUnchangedStoreQueries(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	transcript := dbtest.WriteAntigravityTitleTranscript(t, root, "hello")
 	store := dbtest.SetAntigravityTitle(t, root, "First")
@@ -52,6 +53,7 @@ func TestAntigravityUnrelatedChangedPathSkipsUnchangedStoreQueries(t *testing.T)
 }
 
 func TestAntigravityFramelessWALEventsDoNotRereadStore(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	transcript := dbtest.WriteAntigravityTitleTranscript(t, root, "hello")
 	store := dbtest.SetAntigravityTitle(t, root, "First")
@@ -76,6 +78,7 @@ func TestAntigravityFramelessWALEventsDoNotRereadStore(t *testing.T) {
 }
 
 func TestAntigravityCLIFramelessWALEventsDoNotRereadStore(t *testing.T) {
+	t.Parallel()
 	container := filepath.Join(t.TempDir(), ".t3", "userdata", "providers", "antigravity")
 	sessionRoot := filepath.Join(container, "inst-a", "antigravity-acp")
 	convDir := filepath.Join(sessionRoot, "conversations")

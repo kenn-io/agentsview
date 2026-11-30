@@ -17,6 +17,7 @@ import (
 )
 
 func TestCodexRecordedRepositorySurvivesMissingCheckout(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	id := "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
@@ -215,6 +216,7 @@ func TestCodexIncrementalAppendKeepsRecordedRepository(t *testing.T) {
 }
 
 func TestCodexLabeledRunResyncAndExplicitWorktreeMappingWins(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	const id = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
@@ -318,6 +320,7 @@ func TestCodexLabeledCopyWinsSync(t *testing.T) {
 }
 
 func TestCodexRefreshPrefersDirectRunRoot(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	ordinary := filepath.Join(root, "ordinary")
@@ -346,6 +349,7 @@ func TestCodexRefreshPrefersDirectRunRoot(t *testing.T) {
 }
 
 func TestCodexLabeledRunIndexRename(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	const id = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
@@ -366,6 +370,7 @@ func TestCodexLabeledRunIndexRename(t *testing.T) {
 }
 
 func TestCodexLabelIsNotRepositoryAlias(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	checkout := filepath.Join(t.TempDir(), "checkout")
@@ -390,6 +395,7 @@ func TestCodexLabelIsNotRepositoryAlias(t *testing.T) {
 }
 
 func TestCodexRecordedProjectCorrectsSnapshot(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	cwd := filepath.Join(root, "missing-checkout")

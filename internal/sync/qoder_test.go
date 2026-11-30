@@ -13,6 +13,7 @@ import (
 )
 
 func TestEngineClassifyQoderPaths(t *testing.T) {
+	t.Parallel()
 	db := openTestDB(t)
 	root := t.TempDir()
 	engine := NewEngine(t.Context(), db, EngineConfig{
@@ -61,6 +62,7 @@ func TestEngineClassifyQoderPaths(t *testing.T) {
 }
 
 func TestEngineClassifyQoderProjectNamedSubagentsAsMainSession(t *testing.T) {
+	t.Parallel()
 	db := openTestDB(t)
 	root := t.TempDir()
 	engine := NewEngine(t.Context(), db, EngineConfig{
@@ -83,6 +85,7 @@ func TestEngineClassifyQoderProjectNamedSubagentsAsMainSession(t *testing.T) {
 }
 
 func TestEngineSyncQoderSameMessageIDAppendForceReplaces(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	engine := NewEngine(t.Context(), database, EngineConfig{
@@ -203,6 +206,7 @@ func TestProcessFileQoderSameSizeSameMtimeSidecarRewriteReparses(t *testing.T) {
 }
 
 func TestSourceMtimeQoderIncludesSidecarMtime(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	engine := NewEngine(t.Context(), database, EngineConfig{
