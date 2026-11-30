@@ -254,7 +254,7 @@ func TestExportReportingTouchSchemaWaitsForBackfill(t *testing.T) {
 	now := time.Date(2026, 7, 29, 14, 37, 0, 0, time.UTC)
 	out, _, err := executeExportSessionsCommand(newExportReportingTestRoot(now), "export", "hour", "2026-07-28-10", "--schema-version", "8", "--by-machine")
 	require.ErrorIs(t, err, db.ErrRepositoryTouchesPending)
-	assert.ErrorContains(t, err, "start the writable AgentsView daemon and retry")
+	require.ErrorContains(t, err, "start the writable AgentsView daemon and retry")
 	assert.Empty(t, out)
 }
 

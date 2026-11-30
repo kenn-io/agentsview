@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 
 	"go.kenn.io/agentsview/internal/export"
 )
@@ -107,6 +108,7 @@ func carryRepositoryTouchesTx(tx transactionQueries, sessionID string, msgs []Me
 	if err != nil {
 		return err
 	}
+	defer rows.Close()
 	var saved []savedRepositoryCall
 	counts := make(map[repositoryCallKey]int)
 	for rows.Next() {
@@ -170,6 +172,7 @@ func copyRepositoryTouchesTx(ctx context.Context, tx *sql.Tx) error {
 	if err != nil {
 		return err
 	}
+	defer rows.Close()
 	for rows.Next() {
 		var session, raw string
 		var call ToolCall
@@ -196,43 +199,57 @@ func copyRepositoryTouchesTx(ctx context.Context, tx *sql.Tx) error {
 		if len(unique) == 0 {
 			continue
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT id,COALESCE(tool_use_id,''),tool_name,COALESCE(input_json,''),COALESCE(file_path,'') FROM tool_calls WHERE session_id=?`, session)
-		if err != nil {
+		if err := copySessionRepositoryTouchesTx(ctx, tx, session, unique); err != nil {
 			return err
 		}
-		var current []ToolCall
-		var ids []int64
-		counts := make(map[repositoryCallKey]int)
-		for rows.Next() {
-			var id int64
-			var call ToolCall
-			if err := rows.Scan(&id, &call.ToolUseID, &call.ToolName, &call.InputJSON, &call.FilePath); err != nil {
-				rows.Close()
-				return err
-			}
-			current, ids = append(current, call), append(ids, id)
-			counts[repositoryCallKeyFor(call)]++
-		}
-		if err := rows.Err(); err != nil {
+	}
+	return nil
+}
+
+func copySessionRepositoryTouchesTx(ctx context.Context, tx *sql.Tx, session string, unique map[repositoryCallKey][]export.ProjectReference) error {
+	rows, err := tx.QueryContext(ctx, `SELECT id,COALESCE(tool_use_id,''),tool_name,COALESCE(input_json,''),COALESCE(file_path,'') FROM tool_calls WHERE session_id=?`, session)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var current []struct {
+		call ToolCall
+		id   int64
+	}
+	counts := make(map[repositoryCallKey]int)
+	for rows.Next() {
+		var id int64
+		var call ToolCall
+		if err := rows.Scan(&id, &call.ToolUseID, &call.ToolName, &call.InputJSON, &call.FilePath); err != nil {
 			rows.Close()
 			return err
 		}
-		if err := rows.Close(); err != nil {
+		current = append(current, struct {
+			call ToolCall
+			id   int64
+		}{call, id})
+		counts[repositoryCallKeyFor(call)]++
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for _, item := range current {
+		call := item.call
+		key := repositoryCallKeyFor(call)
+		if unique[key] == nil || counts[key] != 1 {
+			continue
+		}
+		call.RepositoryTouches = unique[key]
+		value, err := encodeRepositoryTouches(call)
+		if err != nil {
 			return err
 		}
-		for i, call := range current {
-			key := repositoryCallKeyFor(call)
-			if unique[key] == nil || counts[key] != 1 {
-				continue
-			}
-			call.RepositoryTouches = unique[key]
-			value, err := encodeRepositoryTouches(call)
-			if err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE tool_calls SET repository_touches=? WHERE id=?`, value, ids[i]); err != nil {
-				return err
-			}
+		if _, err := tx.ExecContext(ctx, `UPDATE tool_calls SET repository_touches=? WHERE id=?`, value, item.id); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -299,7 +316,7 @@ func (db *DB) ApplyRepositoryBackfill(ctx context.Context, calls []RepositoryBac
 	cursor := "done"
 	changedSessions := make(map[string]bool)
 	for _, c := range calls {
-		cursor = fmt.Sprint(c.ID)
+		cursor = strconv.FormatInt(c.ID, 10)
 		value, err := encodeRepositoryTouches(c.Call)
 		if err != nil || value == nil {
 			if err != nil {
@@ -336,6 +353,7 @@ func rebindStrippedRepositoryTouchesTx(ctx context.Context, tx *sql.Tx, where st
 	if err != nil {
 		return err
 	}
+	defer rows.Close()
 	updates := map[int64]any{}
 	for rows.Next() {
 		var id int64

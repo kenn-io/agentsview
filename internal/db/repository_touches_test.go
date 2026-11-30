@@ -182,7 +182,7 @@ func TestRepositoryTouchBackfillResumesAtNextBatch(t *testing.T) {
 	ctx := t.Context()
 	require.NoError(t, d.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local"}))
 	message := Message{SessionID: "s", Ordinal: 1, Role: "assistant"}
-	for i := 0; i < 101; i++ {
+	for range 101 {
 		message.ToolCalls = append(message.ToolCalls, ToolCall{ToolName: "Read"})
 	}
 	require.NoError(t, d.InsertMessages(ctx, []Message{message}))

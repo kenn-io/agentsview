@@ -44,6 +44,7 @@ func loadReportingReplies(ctx context.Context, tx *sql.Tx, sessions []activity.S
 		if err != nil {
 			return err
 		}
+		defer rows.Close()
 		for rows.Next() {
 			var id string
 			var ordinal int
@@ -68,6 +69,7 @@ func loadReportingReplies(ctx context.Context, tx *sql.Tx, sessions []activity.S
 		if err != nil {
 			return err
 		}
+		defer rows.Close()
 		for rows.Next() {
 			var id, raw string
 			var call ToolCall
@@ -102,6 +104,9 @@ func loadReportingReplies(ctx context.Context, tx *sql.Tx, sessions []activity.S
 
 func (r reportingReplies) project(sessionID string, ordinal int, fallback string) string {
 	replies := r[sessionID]
+	if replies == nil {
+		return fallback
+	}
 	i := sort.Search(len(replies), func(i int) bool { return replies[i].start > ordinal }) - 1
 	if i < 0 || ordinal >= replies[i].end || len(replies[i].touches) == 0 {
 		return fallback

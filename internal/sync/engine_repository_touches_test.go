@@ -28,11 +28,11 @@ func BenchmarkRepositoryTouchBackfill(b *testing.B) {
 	database, err := db.Open(b.Context(), filepath.Join(root, "archive.db"))
 	require.NoError(b, err)
 	b.Cleanup(func() { _ = database.Close() })
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		id := fmt.Sprintf("session-%03d", i)
 		require.NoError(b, database.UpsertSession(b.Context(), db.Session{ID: id, Agent: "codex", Machine: "local", Cwd: root}))
 		msg := db.Message{SessionID: id, Ordinal: 0, Role: "assistant"}
-		for j := 0; j < 100; j++ {
+		for range 100 {
 			msg.ToolCalls = append(msg.ToolCalls, db.ToolCall{ToolName: "Read", InputJSON: `{"path":"app/file"}`})
 		}
 		require.NoError(b, database.InsertMessages(b.Context(), []db.Message{msg}))
