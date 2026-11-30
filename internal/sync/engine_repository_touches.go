@@ -24,10 +24,7 @@ type repositoryTouchObserver struct {
 
 func (e *Engine) repositoryTouchObserver(ctx context.Context) (repositoryTouchObserver, error) {
 	scope, err := e.db.RepositoryTouchScope(ctx)
-	if err != nil {
-		return repositoryTouchObserver{}, err
-	}
-	return repositoryTouchObserver{e: e, resolve: e.loadWorktreeProjectResolverContext(ctx), scope: scope}, nil
+	return repositoryTouchObserver{e: e, resolve: e.loadWorktreeProjectResolverContext(ctx), scope: scope}, err
 }
 
 func (e *Engine) backfillRepositoryTouches(ctx context.Context, yield func()) error {
@@ -48,14 +45,8 @@ func (e *Engine) backfillRepositoryTouches(ctx context.Context, yield func()) er
 			observer.observe(calls[i].Session, []db.Message{msg})
 			calls[i].Call = msg.ToolCalls[0]
 		}
-		if err := e.db.ApplyRepositoryBackfill(ctx, calls); err != nil {
+		if err := e.db.ApplyRepositoryBackfill(ctx, calls); err != nil || len(calls) == 0 {
 			return err
-		}
-		if len(calls) == 0 {
-			return nil
-		}
-		if e.repositoryBackfillBatchHook != nil {
-			e.repositoryBackfillBatchHook()
 		}
 		if yield != nil {
 			yield()
@@ -63,17 +54,28 @@ func (e *Engine) backfillRepositoryTouches(ctx context.Context, yield func()) er
 	}
 }
 
+// yieldRepositoryBackfill lets live syncs run after a committed backfill batch.
+func (e *Engine) yieldRepositoryBackfill() {
+	if e.repositoryBackfillBatchHook != nil {
+		e.repositoryBackfillBatchHook()
+	}
+	e.syncMu.yield(nil)
+}
+
 // observeRepositoryTouches captures evidence while the local checkout exists.
 func (e *Engine) observeRepositoryTouches(ctx context.Context, session db.Session, msgs []db.Message) error {
 	if session.Agent != string(parser.AgentClaude) && session.Agent != string(parser.AgentCodex) {
 		return nil
 	}
+	return e.observeRepositoryTouchesInScope(ctx, session, msgs)
+}
+
+func (e *Engine) observeRepositoryTouchesInScope(ctx context.Context, session db.Session, msgs []db.Message) error {
 	observer, err := e.repositoryTouchObserver(ctx)
-	if err != nil {
-		return err
+	if err == nil {
+		observer.observe(session, msgs)
 	}
-	observer.observe(session, msgs)
-	return nil
+	return err
 }
 
 func (o repositoryTouchObserver) observe(session db.Session, msgs []db.Message) {
@@ -132,10 +134,7 @@ func repositoryTouchLocations(sessionCwd string, call db.ToolCall) []string {
 }
 
 func joinTouchPath(base, path string) string {
-	if runtime.GOOS != "windows" && isWindowsTouchPath(path) {
-		return path
-	}
-	if !filepath.IsAbs(path) {
+	if !filepath.IsAbs(path) && (runtime.GOOS == "windows" || !isWindowsTouchPath(path)) {
 		path = filepath.Join(base, path)
 	}
 	return filepath.Clean(path)

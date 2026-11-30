@@ -10589,10 +10589,11 @@ func (e *Engine) BackfillProjectIdentitySnapshots(ctx context.Context) (resultEr
 	return e.backfillProjectIdentitySnapshots(ctx, nil)
 }
 
-// RunStartupProjectIdentityBackfill yields to live syncs after each committed batch.
+// RunStartupProjectIdentityBackfill yields to live syncs after each committed
+// repository touch batch.
 func (e *Engine) RunStartupProjectIdentityBackfill(ctx context.Context) error {
 	return e.RunStartupMaintenance(ctx, func() error {
-		return e.backfillProjectIdentitySnapshots(ctx, func() { e.syncMu.yield(nil) })
+		return e.backfillProjectIdentitySnapshots(ctx, e.yieldRepositoryBackfill)
 	})
 }
 
@@ -10660,9 +10661,6 @@ func (e *Engine) backfillProjectIdentitySnapshots(ctx context.Context, yield fun
 			return err
 		}
 		afterID = candidates[len(candidates)-1].ID
-		if yield != nil {
-			yield()
-		}
 	}
 }
 
@@ -11388,8 +11386,8 @@ func (e *Engine) writeBatchWithOutcomeContext(
 			}
 			continue
 		}
-		prepared, verdict, prepErr := e.prepareSessionNormalizedContext(
-			ctx, pw, resolveWorktreeProject, true,
+		prepared, verdict, prepErr := e.prepareSessionObservedContext(
+			ctx, pw, resolveWorktreeProject,
 		)
 		if prepErr != nil {
 			outcome.err = prepErr
@@ -11403,13 +11401,6 @@ func (e *Engine) writeBatchWithOutcomeContext(
 			continue
 		}
 		s, msgs := prepared.Session, prepared.Messages
-		if !pw.sourceIdentityUnverified {
-			if err := e.observeRepositoryTouches(ctx, s, msgs); err != nil {
-				outcome.err = err
-				outcome.failedSessions++
-				return outcome
-			}
-		}
 		// Detect stale parser version BEFORE UpsertSession
 		// overwrites it. Existing message rows from an
 		// older parser lack new metadata columns, and newly
@@ -11667,6 +11658,22 @@ func (e *Engine) prepareSessionWriteContext(
 		ctx, pw, resolveWorktreeProject, false,
 	)
 	return prepared.Session, prepared.Messages, verdict, err
+}
+
+// prepareSessionObservedContext prepares a session for writing and records
+// the repositories its tool calls touched while their checkouts exist.
+func (e *Engine) prepareSessionObservedContext(
+	ctx context.Context,
+	pw pendingWrite,
+	resolveWorktreeProject worktreeProjectResolver,
+) (preparedSessionWrite, sessionWriteVerdict, error) {
+	prepared, verdict, err := e.prepareSessionNormalizedContext(
+		ctx, pw, resolveWorktreeProject, true,
+	)
+	if err == nil && verdict == sessionWriteOK && !pw.sourceIdentityUnverified {
+		err = e.observeRepositoryTouches(ctx, prepared.Session, prepared.Messages)
+	}
+	return prepared, verdict, err
 }
 
 func (e *Engine) prepareSessionNormalizedContext(
@@ -12177,8 +12184,8 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 			return outcome
 		}
 		tPrep := time.Now()
-		prepared, verdict, prepErr := e.prepareSessionNormalizedContext(
-			ctx, pw, resolveWorktreeProject, true,
+		prepared, verdict, prepErr := e.prepareSessionObservedContext(
+			ctx, pw, resolveWorktreeProject,
 		)
 		if prepErr != nil {
 			outcome.err = prepErr
@@ -12193,13 +12200,6 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 			continue
 		}
 		s, msgs := prepared.Session, prepared.Messages
-		if !pw.sourceIdentityUnverified {
-			if err := e.observeRepositoryTouches(ctx, s, msgs); err != nil {
-				outcome.err = err
-				outcome.failedSessions++
-				return outcome
-			}
-		}
 		provenance, err := e.sessionArchiveProvenance(&s, pw.sess.ID)
 		if err != nil {
 			outcome.err = err
@@ -12462,8 +12462,8 @@ func (e *Engine) writeSessionFullWithResolver(
 		e.recordUnresolvedCodexForksAfterWrite([]pendingWrite{pw}, outcome.written)
 		return nil
 	}
-	prepared, verdict, err := e.prepareSessionNormalizedContext(
-		ctx, pw, resolveWorktreeProject, true,
+	prepared, verdict, err := e.prepareSessionObservedContext(
+		ctx, pw, resolveWorktreeProject,
 	)
 	if err != nil {
 		return err
@@ -12472,11 +12472,6 @@ func (e *Engine) writeSessionFullWithResolver(
 		return errSessionPreserved
 	}
 	s, msgs := prepared.Session, prepared.Messages
-	if !pw.sourceIdentityUnverified {
-		if err := e.observeRepositoryTouches(ctx, s, msgs); err != nil {
-			return err
-		}
-	}
 	_, err = e.upsertSessionPendingContentForWrite(ctx, pw, s)
 	if err != nil {
 		if isIntentionalSessionSkip(err) {

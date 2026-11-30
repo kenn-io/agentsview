@@ -11,6 +11,26 @@ import (
 	"go.kenn.io/agentsview/internal/timeutil"
 )
 
+// incrementalDBMessages converts the appended messages and records the
+// repositories their tool calls touched.
+func (e *Engine) incrementalDBMessages(
+	ctx context.Context, inc *incrementalUpdate,
+) ([]db.Message, error) {
+	dbMsgs, err := toDBMessagesContext(
+		ctx,
+		pendingWrite{
+			sess: parser.ParsedSession{ID: inc.sessionID, Agent: inc.agent},
+			msgs: inc.msgs,
+		},
+		e.blockedResultCategories,
+	)
+	if err != nil {
+		return nil, err
+	}
+	session := db.Session{ID: inc.sessionID, Agent: string(inc.agent), Machine: inc.machine, Cwd: inc.cwd}
+	return dbMsgs, e.observeRepositoryTouches(ctx, session, dbMsgs)
+}
+
 // writeIncremental appends new messages and partially updates
 // session metadata without overwriting columns that are not
 // recomputed during incremental parsing (e.g. parent_session_id,
@@ -42,18 +62,8 @@ func (e *Engine) writeIncremental(ctx context.Context,
 		return nil
 	}
 
-	dbMsgs, err := toDBMessagesContext(
-		ctx,
-		pendingWrite{
-			sess: parser.ParsedSession{ID: inc.sessionID, Agent: inc.agent},
-			msgs: inc.msgs,
-		},
-		e.blockedResultCategories,
-	)
+	dbMsgs, err := e.incrementalDBMessages(ctx, inc)
 	if err != nil {
-		return err
-	}
-	if err := e.observeRepositoryTouches(ctx, db.Session{ID: inc.sessionID, Agent: string(inc.agent), Machine: inc.machine, Cwd: inc.cwd}, dbMsgs); err != nil {
 		return err
 	}
 	dbMsgs, _ = e.db.ProjectToolResultImagesWithPolicy(dbMsgs, e.toolResultImages)
