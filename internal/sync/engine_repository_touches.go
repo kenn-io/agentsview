@@ -24,10 +24,13 @@ type repositoryTouchObserver struct {
 
 func (e *Engine) repositoryTouchObserver(ctx context.Context) (repositoryTouchObserver, error) {
 	scope, err := e.db.RepositoryTouchScope(ctx)
-	return repositoryTouchObserver{e: e, resolve: e.loadWorktreeProjectResolverContext(ctx), scope: scope}, err
+	if err != nil {
+		return repositoryTouchObserver{}, err
+	}
+	return repositoryTouchObserver{e: e, resolve: e.loadWorktreeProjectResolverContext(ctx), scope: scope}, nil
 }
 
-func (e *Engine) backfillRepositoryTouches(ctx context.Context) error {
+func (e *Engine) backfillRepositoryTouches(ctx context.Context, yield func()) error {
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -51,19 +54,26 @@ func (e *Engine) backfillRepositoryTouches(ctx context.Context) error {
 		if len(calls) == 0 {
 			return nil
 		}
+		if e.repositoryBackfillBatchHook != nil {
+			e.repositoryBackfillBatchHook()
+		}
+		if yield != nil {
+			yield()
+		}
 	}
 }
 
 // observeRepositoryTouches captures evidence while the local checkout exists.
-// Without an archive scope the calls stay unobserved and keep the session's
-// project.
-func (e *Engine) observeRepositoryTouches(ctx context.Context, session db.Session, msgs []db.Message) {
+func (e *Engine) observeRepositoryTouches(ctx context.Context, session db.Session, msgs []db.Message) error {
 	if session.Agent != string(parser.AgentClaude) && session.Agent != string(parser.AgentCodex) {
-		return
+		return nil
 	}
-	if observer, err := e.repositoryTouchObserver(ctx); err == nil {
-		observer.observe(session, msgs)
+	observer, err := e.repositoryTouchObserver(ctx)
+	if err != nil {
+		return err
 	}
+	observer.observe(session, msgs)
+	return nil
 }
 
 func (o repositoryTouchObserver) observe(session db.Session, msgs []db.Message) {
@@ -122,14 +132,21 @@ func repositoryTouchLocations(sessionCwd string, call db.ToolCall) []string {
 }
 
 func joinTouchPath(base, path string) string {
+	if runtime.GOOS != "windows" && isWindowsTouchPath(path) {
+		return path
+	}
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(base, path)
 	}
 	return filepath.Clean(path)
 }
 
+func isWindowsTouchPath(path string) bool {
+	return len(path) >= 3 && path[1] == ':' && (path[2] == '\\' || path[2] == '/')
+}
+
 func (o repositoryTouchObserver) reference(session db.Session, path string) (export.ProjectReference, bool) {
-	if runtime.GOOS != "windows" && len(path) >= 3 && path[1] == ':' && (path[2] == '\\' || path[2] == '/') {
+	if runtime.GOOS != "windows" && isWindowsTouchPath(path) {
 		return export.ProjectReference{}, false
 	}
 	// The nearest existing ancestor locates the checkout of a file created or

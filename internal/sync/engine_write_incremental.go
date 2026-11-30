@@ -53,7 +53,9 @@ func (e *Engine) writeIncremental(ctx context.Context,
 	if err != nil {
 		return err
 	}
-	e.observeRepositoryTouches(ctx, db.Session{ID: inc.sessionID, Agent: string(inc.agent), Machine: inc.machine, Cwd: inc.cwd}, dbMsgs)
+	if err := e.observeRepositoryTouches(ctx, db.Session{ID: inc.sessionID, Agent: string(inc.agent), Machine: inc.machine, Cwd: inc.cwd}, dbMsgs); err != nil {
+		return err
+	}
 	dbMsgs, _ = e.db.ProjectToolResultImagesWithPolicy(dbMsgs, e.toolResultImages)
 	// The incremental append path bypasses prepareSessionWrite, so run
 	// the central validation/sanitization pass on the new message rows

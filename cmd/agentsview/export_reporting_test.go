@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -236,6 +237,23 @@ func TestExportReportingTouchSchema(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, stderr)
 	assert.Contains(t, out, `"schema_version":8`)
+}
+
+func TestExportReportingTouchSchemaWaitsForBackfill(t *testing.T) {
+	dir := testDataDir(t)
+	path := filepath.Join(dir, "sessions.db")
+	database := dbtest.OpenTestDBAt(t, path)
+	require.NoError(t, database.Close())
+	raw, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	defer raw.Close()
+	_, err = raw.ExecContext(t.Context(), `DELETE FROM stats WHERE key='repository_touches_backfill_v1'`)
+	require.NoError(t, err)
+	now := time.Date(2026, 7, 29, 14, 37, 0, 0, time.UTC)
+	out, _, err := executeExportSessionsCommand(newExportReportingTestRoot(now), "export", "hour", "2026-07-28-10", "--schema-version", "8", "--by-machine")
+	require.ErrorIs(t, err, db.ErrRepositoryTouchesPending)
+	assert.ErrorContains(t, err, "start the writable AgentsView daemon and retry")
+	assert.Empty(t, out)
 }
 
 func TestExportReportingSchemaVersionRejectsBeforeOpen(t *testing.T) {

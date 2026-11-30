@@ -505,6 +505,8 @@ type Engine struct {
 	// groupedReconcileGroupHook is a test seam called with syncMu held at the
 	// start of each ReconcileProviderRootsGrouped group; nil in production.
 	groupedReconcileGroupHook func(index int)
+	// repositoryBackfillBatchHook runs after a committed touch batch in tests.
+	repositoryBackfillBatchHook func()
 	// pollScans holds the metadata snapshots polling compares between passes.
 	pollScans            pollScanState
 	unresolvedCodexForks unresolvedCodexForkTracker
@@ -10584,6 +10586,17 @@ func (e *Engine) BackfillSignalComputer() func(context.Context, string) error {
 // stored session metadata. Candidate selection and progress are durable, while
 // filesystem and Git discovery happen here so database startup remains cheap.
 func (e *Engine) BackfillProjectIdentitySnapshots(ctx context.Context) (resultErr error) {
+	return e.backfillProjectIdentitySnapshots(ctx, nil)
+}
+
+// RunStartupProjectIdentityBackfill yields to live syncs after each committed batch.
+func (e *Engine) RunStartupProjectIdentityBackfill(ctx context.Context) error {
+	return e.RunStartupMaintenance(ctx, func() error {
+		return e.backfillProjectIdentitySnapshots(ctx, func() { e.syncMu.yield(nil) })
+	})
+}
+
+func (e *Engine) backfillProjectIdentitySnapshots(ctx context.Context, yield func()) (resultErr error) {
 	identityPending := true
 	if errors.Is(e.sourceSyncErr, db.ErrArchiveOnly) {
 		return e.sourceSyncErr
@@ -10610,7 +10623,7 @@ func (e *Engine) BackfillProjectIdentitySnapshots(ctx context.Context) (resultEr
 	}
 	if status.State == "not_needed" || status.State == "completed" {
 		identityPending = false
-		return e.backfillRepositoryTouches(ctx)
+		return e.backfillRepositoryTouches(ctx, yield)
 	}
 	if err := e.db.StartProjectIdentityBackfill(ctx); err != nil {
 		return err
@@ -10633,7 +10646,7 @@ func (e *Engine) BackfillProjectIdentitySnapshots(ctx context.Context) (resultEr
 			log.Printf("project identity backfill: completed %d sessions",
 				status.TotalItems)
 			identityPending = false
-			return e.backfillRepositoryTouches(ctx)
+			return e.backfillRepositoryTouches(ctx, yield)
 		}
 		observations := make([]export.ProjectIdentityObservation, 0, len(candidates))
 		for _, session := range candidates {
@@ -10647,6 +10660,9 @@ func (e *Engine) BackfillProjectIdentitySnapshots(ctx context.Context) (resultEr
 			return err
 		}
 		afterID = candidates[len(candidates)-1].ID
+		if yield != nil {
+			yield()
+		}
 	}
 }
 
@@ -11388,7 +11404,11 @@ func (e *Engine) writeBatchWithOutcomeContext(
 		}
 		s, msgs := prepared.Session, prepared.Messages
 		if !pw.sourceIdentityUnverified {
-			e.observeRepositoryTouches(ctx, s, msgs)
+			if err := e.observeRepositoryTouches(ctx, s, msgs); err != nil {
+				outcome.err = err
+				outcome.failedSessions++
+				return outcome
+			}
 		}
 		// Detect stale parser version BEFORE UpsertSession
 		// overwrites it. Existing message rows from an
@@ -12174,7 +12194,11 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 		}
 		s, msgs := prepared.Session, prepared.Messages
 		if !pw.sourceIdentityUnverified {
-			e.observeRepositoryTouches(ctx, s, msgs)
+			if err := e.observeRepositoryTouches(ctx, s, msgs); err != nil {
+				outcome.err = err
+				outcome.failedSessions++
+				return outcome
+			}
 		}
 		provenance, err := e.sessionArchiveProvenance(&s, pw.sess.ID)
 		if err != nil {
@@ -12449,7 +12473,9 @@ func (e *Engine) writeSessionFullWithResolver(
 	}
 	s, msgs := prepared.Session, prepared.Messages
 	if !pw.sourceIdentityUnverified {
-		e.observeRepositoryTouches(ctx, s, msgs)
+		if err := e.observeRepositoryTouches(ctx, s, msgs); err != nil {
+			return err
+		}
 	}
 	_, err = e.upsertSessionPendingContentForWrite(ctx, pw, s)
 	if err != nil {

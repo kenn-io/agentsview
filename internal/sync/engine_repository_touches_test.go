@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	gosync "sync"
 	"testing"
 	"time"
 
@@ -45,7 +47,7 @@ func BenchmarkRepositoryTouchBackfill(b *testing.B) {
 		_, err := raw.ExecContext(b.Context(), `UPDATE tool_calls SET repository_touches=NULL; DELETE FROM stats WHERE key='repository_touches_backfill_v1'`)
 		require.NoError(b, err)
 		b.StartTimer()
-		require.NoError(b, engine.backfillRepositoryTouches(b.Context()))
+		require.NoError(b, engine.backfillRepositoryTouches(b.Context(), nil))
 	}
 }
 
@@ -156,6 +158,55 @@ func TestRepositoryTouchEngineBackfill(t *testing.T) {
 	assert.Equal(t, 1, count)
 }
 
+func TestStartupRepositoryBackfillYieldsToLiveSync(t *testing.T) {
+	database := openTestDB(t)
+	ctx := t.Context()
+	require.NoError(t, database.UpsertSession(ctx, db.Session{ID: "historical", Agent: "codex", Machine: "local"}))
+	msg := db.Message{SessionID: "historical", Ordinal: 0, Role: "assistant"}
+	for range 101 {
+		msg.ToolCalls = append(msg.ToolCalls, db.ToolCall{ToolName: "Bash"})
+	}
+	require.NoError(t, database.InsertMessages(ctx, []db.Message{msg}))
+	raw, err := sql.Open("sqlite3", database.Path())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = raw.Close() })
+	_, err = raw.ExecContext(ctx, `DELETE FROM stats WHERE key='repository_touches_backfill_v1'`)
+	require.NoError(t, err)
+	root := filepath.Join(t.TempDir(), "claude")
+	writeGroupedClaudeFixture(t, root, "live-session")
+	engine := NewEngine(ctx, database, EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}})
+	t.Cleanup(engine.Close)
+	firstBatch := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	release := gosync.OnceFunc(func() { close(releaseFirst) })
+	t.Cleanup(release)
+	liveBeforeSecond := make(chan bool, 1)
+	batch := 0
+	engine.repositoryBackfillBatchHook = func() {
+		batch++
+		if batch == 1 {
+			close(firstBatch)
+			<-releaseFirst
+		}
+		if batch == 2 {
+			session, err := database.GetSession(ctx, "live-session")
+			liveBeforeSecond <- err == nil && session != nil
+		}
+	}
+	backfill := make(chan error, 1)
+	go func() { backfill <- engine.RunStartupProjectIdentityBackfill(ctx) }()
+	requireReceiveWithin(t, firstBatch, 10*time.Second)
+	live := make(chan error, 1)
+	go func() {
+		live <- engine.SyncPathsContext(ctx, []string{filepath.Join(root, "project", "live-session.jsonl")})
+	}()
+	require.Eventually(t, func() bool { return engine.syncMu.waiting() > 0 }, 10*time.Second, time.Millisecond)
+	release()
+	assert.True(t, requireReceiveWithin(t, liveBeforeSecond, 10*time.Second))
+	require.NoError(t, requireReceiveWithin(t, live, 10*time.Second))
+	require.NoError(t, requireReceiveWithin(t, backfill, 10*time.Second))
+}
+
 func TestReviewExportBeforeRepositoryBackfill(t *testing.T) {
 	database := openTestDB(t)
 	ctx := t.Context()
@@ -218,15 +269,55 @@ func TestObserveRepositoryTouches(t *testing.T) {
 	defer e.Close()
 	for _, agent := range []string{"claude", "codex"} {
 		msgs := []db.Message{{ToolCalls: []db.ToolCall{{ToolName: "read", InputJSON: `{"path":"app/missing/file"}`}, {ToolName: "run", InputJSON: `{"workdir":"lib"}`}, {ToolName: "run", InputJSON: `{"command":"cd app"}`}, {ToolName: "read", InputJSON: `{"cwd":"lib","path":"../app/file"}`}}}}
-		e.observeRepositoryTouches(t.Context(), db.Session{ID: "s", Agent: agent, Machine: "local", Cwd: root}, msgs)
+		require.NoError(t, e.observeRepositoryTouches(t.Context(), db.Session{ID: "s", Agent: agent, Machine: "local", Cwd: root}, msgs))
 		assert.Equal(t, []string{"app"}, touchLabels(msgs[0].ToolCalls[0]))
 		assert.Equal(t, []string{"lib"}, touchLabels(msgs[0].ToolCalls[1]))
 		assert.Empty(t, msgs[0].ToolCalls[2].RepositoryTouches)
 		assert.Equal(t, []string{"lib", "app"}, touchLabels(msgs[0].ToolCalls[3]))
 	}
 	foreign := []db.Message{{ToolCalls: []db.ToolCall{{InputJSON: `{"path":"app"}`}}}}
-	e.observeRepositoryTouches(t.Context(), db.Session{Agent: "codex", Machine: "foreign", Cwd: root}, foreign)
+	require.NoError(t, e.observeRepositoryTouches(t.Context(), db.Session{Agent: "codex", Machine: "foreign", Cwd: root}, foreign))
 	assert.Empty(t, foreign[0].ToolCalls[0].RepositoryTouches)
+	if runtime.GOOS != "windows" {
+		for _, path := range []string{`C:\workspace\file`, "C:/workspace/file"} {
+			msgs := []db.Message{{ToolCalls: []db.ToolCall{{FilePath: path}}}}
+			require.NoError(t, e.observeRepositoryTouches(t.Context(), db.Session{Agent: "codex", Machine: "local", Cwd: filepath.Join(root, "app")}, msgs))
+			assert.Empty(t, msgs[0].ToolCalls[0].RepositoryTouches)
+		}
+	}
+}
+
+func TestRepositoryTouchScopeFailureRetriesSessionWrite(t *testing.T) {
+	for _, bulk := range []bool{false, true} {
+		t.Run(fmt.Sprint("bulk=", bulk), func(t *testing.T) {
+			ctx := t.Context()
+			database := openTestDB(t)
+			raw, err := sql.Open("sqlite3", database.Path())
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = raw.Close() })
+			var salt string
+			require.NoError(t, raw.QueryRowContext(ctx, `SELECT value FROM archive_metadata WHERE key='archive_salt'`).Scan(&salt))
+			_, err = raw.ExecContext(ctx, `DELETE FROM archive_metadata WHERE key='archive_salt'`)
+			require.NoError(t, err)
+			engine := NewEngine(ctx, database, EngineConfig{Machine: "local"})
+			t.Cleanup(engine.Close)
+			write := pendingWrite{sess: parser.ParsedSession{ID: "s", Agent: parser.AgentCodex, Machine: "local", Project: "app"}, msgs: []parser.ParsedMessage{{Ordinal: 0, Role: parser.RoleUser, Content: "work"}}}
+			run := func() writeBatchOutcome {
+				if bulk {
+					return engine.writeBatchBulkWithOutcomeContext(ctx, []pendingWrite{write}, false)
+				}
+				return engine.writeBatchWithOutcomeContext(ctx, []pendingWrite{write}, syncWriteDefault, true)
+			}
+			result := run()
+			require.ErrorIs(t, result.err, db.ErrArchiveSaltMissing)
+			require.Equal(t, 1, result.failedSessions)
+			_, err = raw.ExecContext(ctx, `INSERT INTO archive_metadata(key,value) VALUES('archive_salt',?)`, salt)
+			require.NoError(t, err)
+			result = run()
+			require.NoError(t, result.err)
+			assert.Equal(t, 1, result.writtenSessions)
+		})
+	}
 }
 
 func touchLabels(call db.ToolCall) []string {
