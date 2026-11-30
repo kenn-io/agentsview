@@ -35,18 +35,13 @@ func isHexPrefix(s string, minLen int) bool {
 func CommitSubjectMatches(gitSubject, transcriptSubject string) bool {
 	gs := strings.TrimSpace(gitSubject)
 	ts := strings.TrimSpace(transcriptSubject)
-	if gs == ts {
-		return true
-	}
-	// PTY-captured shell output can wrap long commit summary lines, leaving
-	// only the leading line in the transcript summary.
-	return ts != "" && len(ts) >= 20 && strings.HasPrefix(gs, ts)
+	return gs == ts || (len(ts) >= 20 && strings.HasPrefix(gs, ts))
 }
 
-// ResolveCommitPrefixes resolves abbreviated commit hashes in repo to full
-// 40-character SHA-1 or 64-character SHA-256 commit IDs, verifying each match
-// against its recorded commit subject. Ambiguous or mismatched candidates are
-// omitted rather than guessed.
+// ResolveCommitPrefixes resolves unambiguous abbreviated commit hashes in repo
+// to full 40-character SHA-1 or 64-character SHA-256 commit IDs, verifying each
+// match against its recorded commit subject. Missing, ambiguous, non-commit, or
+// subject-mismatched candidates are omitted.
 func ResolveCommitPrefixes(
 	ctx context.Context,
 	repo string,
@@ -61,18 +56,17 @@ func resolveCommitPrefixes(
 	candidates []CommitPrefixCandidate,
 	minPrefixLen int,
 ) (map[CommitPrefixCandidate]string, error) {
-	seenPrefix := make(map[string]struct{}, len(candidates))
+	seen := make(map[string]struct{}, len(candidates))
 	var prefixes []string
 	for _, c := range candidates {
 		prefix := strings.ToLower(strings.TrimSpace(c.ShortSHA))
 		if !isHexPrefix(prefix, minPrefixLen) {
 			continue
 		}
-		if _, ok := seenPrefix[prefix]; ok {
-			continue
+		if _, ok := seen[prefix]; !ok {
+			seen[prefix] = struct{}{}
+			prefixes = append(prefixes, prefix)
 		}
-		seenPrefix[prefix] = struct{}{}
-		prefixes = append(prefixes, prefix)
 	}
 	if len(prefixes) == 0 {
 		return nil, nil
@@ -82,101 +76,46 @@ func resolveCommitPrefixes(
 	runner := gitcmd.New()
 	runner.StdoutLimit = 32 << 20
 
-	prefixOIDs := make(map[string][]string, len(prefixes))
-	allCommitOIDs := make(map[string]struct{}, len(prefixes))
-	var ambiguous []string
-
-	out, stderr, err := runCatFileBatchCheck(ctx, runner, repo, prefixes)
+	var checkIn bytes.Buffer
+	for _, p := range prefixes {
+		checkIn.WriteString(p)
+		checkIn.WriteByte('\n')
+	}
+	out, stderr, err := runner.Run(ctx, repo, &checkIn, "cat-file", "--batch-check=%(objectname) %(objecttype)")
 	if err != nil {
 		return nil, fmt.Errorf("git cat-file batch-check: %w: %s", err, stderr)
 	}
-	lines := splitLines(string(out))
+	lines := strings.Split(strings.TrimRight(string(out), "\r\n"), "\n")
 	if len(lines) != len(prefixes) {
 		return nil, fmt.Errorf("git cat-file batch-check returned %d lines for %d prefixes", len(lines), len(prefixes))
 	}
+
+	prefixOID := make(map[string]string, len(prefixes))
+	oidSet := make(map[string]struct{}, len(prefixes))
 	for i, line := range lines {
-		prefix := prefixes[i]
-		oid, kind, ok := strings.Cut(line, " ")
-		if !ok {
-			continue
-		}
-		switch kind {
-		case "commit":
-			if isSHALine(oid) {
-				prefixOIDs[prefix] = []string{oid}
-				allCommitOIDs[oid] = struct{}{}
-			}
-		case "ambiguous":
-			ambiguous = append(ambiguous, prefix)
+		oid, kind, ok := strings.Cut(strings.TrimSuffix(line, "\r"), " ")
+		if ok && kind == "commit" && isSHALine(oid) {
+			prefixOID[prefixes[i]] = oid
+			oidSet[oid] = struct{}{}
 		}
 	}
-
-	if len(ambiguous) > 0 {
-		disambigByPrefix := make(map[string][]string, len(ambiguous))
-		seenDisambig := make(map[string]struct{})
-		var disambigOIDs []string
-		for _, prefix := range ambiguous {
-			dOut, dErr, err := runner.Run(ctx, repo, nil, "rev-parse", "--disambiguate="+prefix)
-			if err != nil {
-				return nil, fmt.Errorf("git rev-parse --disambiguate: %w: %s", err, dErr)
-			}
-			for _, line := range splitLines(string(dOut)) {
-				oid := strings.TrimSpace(line)
-				if !isSHALine(oid) {
-					continue
-				}
-				disambigByPrefix[prefix] = append(disambigByPrefix[prefix], oid)
-				if _, ok := seenDisambig[oid]; !ok {
-					seenDisambig[oid] = struct{}{}
-					disambigOIDs = append(disambigOIDs, oid)
-				}
-			}
-		}
-		if len(disambigOIDs) > 0 {
-			slices.Sort(disambigOIDs)
-			checkOut, checkErr, err := runCatFileBatchCheck(ctx, runner, repo, disambigOIDs)
-			if err != nil {
-				return nil, fmt.Errorf("git cat-file disambiguate check: %w: %s", err, checkErr)
-			}
-			checkLines := splitLines(string(checkOut))
-			if len(checkLines) != len(disambigOIDs) {
-				return nil, fmt.Errorf("git cat-file disambiguate check returned %d lines for %d objects", len(checkLines), len(disambigOIDs))
-			}
-			isCommit := make(map[string]bool, len(disambigOIDs))
-			for _, line := range checkLines {
-				oid, kind, ok := strings.Cut(line, " ")
-				if ok && kind == "commit" && isSHALine(oid) {
-					isCommit[oid] = true
-				}
-			}
-			for prefix, oids := range disambigByPrefix {
-				for _, oid := range oids {
-					if isCommit[oid] {
-						prefixOIDs[prefix] = append(prefixOIDs[prefix], oid)
-						allCommitOIDs[oid] = struct{}{}
-					}
-				}
-			}
-		}
-	}
-
-	if len(allCommitOIDs) == 0 {
+	if len(oidSet) == 0 {
 		return nil, nil
 	}
 
-	oidList := make([]string, 0, len(allCommitOIDs))
-	for oid := range allCommitOIDs {
-		oidList = append(oidList, oid)
+	oids := make([]string, 0, len(oidSet))
+	for oid := range oidSet {
+		oids = append(oids, oid)
 	}
-	slices.Sort(oidList)
+	slices.Sort(oids)
 
-	var stdin bytes.Buffer
-	for _, oid := range oidList {
-		stdin.WriteString(oid)
-		stdin.WriteByte('\n')
+	var logIn bytes.Buffer
+	for _, oid := range oids {
+		logIn.WriteString(oid)
+		logIn.WriteByte('\n')
 	}
 	logOut, logErr, err := runner.Run(
-		ctx, repo, &stdin,
+		ctx, repo, &logIn,
 		"log", "--no-walk=unsorted", "--encoding=UTF-8", "--no-show-signature",
 		"--stdin", "--format=%H%x00%s%x00",
 	)
@@ -184,66 +123,26 @@ func resolveCommitPrefixes(
 		return nil, fmt.Errorf("git log resolve subjects: %w: %s", err, logErr)
 	}
 
-	subjectByOID := make(map[string]string, len(oidList))
+	subjectByOID := make(map[string]string, len(oids))
 	fields := strings.Split(string(logOut), "\x00")
 	for len(fields) >= 2 {
 		oid := strings.TrimSpace(fields[0])
-		subject := fields[1]
-		fields = fields[2:]
 		if isSHALine(oid) {
-			subjectByOID[oid] = subject
+			subjectByOID[oid] = fields[1]
 		}
+		fields = fields[2:]
 	}
 
 	resolved := make(map[CommitPrefixCandidate]string)
 	for _, c := range candidates {
 		prefix := strings.ToLower(strings.TrimSpace(c.ShortSHA))
-		oids := prefixOIDs[prefix]
-		if len(oids) == 0 {
+		oid, ok := prefixOID[prefix]
+		if !ok || !strings.HasPrefix(oid, prefix) {
 			continue
 		}
-		var matched string
-		matchCount := 0
-		for _, oid := range oids {
-			subject, ok := subjectByOID[oid]
-			if !ok || !strings.HasPrefix(oid, prefix) {
-				continue
-			}
-			if !CommitSubjectMatches(subject, c.Subject) {
-				continue
-			}
-			matched = oid
-			matchCount++
-		}
-		if matchCount == 1 {
-			resolved[c] = matched
+		if subject, ok := subjectByOID[oid]; ok && CommitSubjectMatches(subject, c.Subject) {
+			resolved[c] = oid
 		}
 	}
 	return resolved, nil
-}
-
-func runCatFileBatchCheck(
-	ctx context.Context,
-	runner gitcmd.Runner,
-	repo string,
-	inputs []string,
-) ([]byte, []byte, error) {
-	var stdin bytes.Buffer
-	for _, item := range inputs {
-		stdin.WriteString(item)
-		stdin.WriteByte('\n')
-	}
-	return runner.Run(ctx, repo, &stdin, "cat-file", "--batch-check=%(objectname) %(objecttype)")
-}
-
-func splitLines(s string) []string {
-	s = strings.TrimRight(s, "\r\n")
-	if s == "" {
-		return nil
-	}
-	lines := strings.Split(s, "\n")
-	for i := range lines {
-		lines[i] = strings.TrimSuffix(lines[i], "\r")
-	}
-	return lines
 }

@@ -22,7 +22,6 @@ func (e *Engine) ReconcileCommitTrailers(ctx context.Context) {
 	e.syncMu.Lock()
 	defer e.syncMu.Unlock()
 	updated := e.reconcileCommitTrailersLocked(ctx)
-	updated += e.resolvePendingTranscriptCommitLinksLocked(ctx)
 	if updated > 0 {
 		e.emit("sessions")
 	}

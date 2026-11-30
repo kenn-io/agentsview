@@ -2240,9 +2240,6 @@ func (d *DB) CopySessionMetadataFrom(
 	if err := restoreBranchPushLinksTx(ctx, tx); err != nil {
 		return err
 	}
-	if err := restoreResolvedCommitLinksTx(ctx, tx, d.ArchiveContent() == config.ArchiveContentFull); err != nil {
-		return err
-	}
 	return tx.Commit()
 }
 

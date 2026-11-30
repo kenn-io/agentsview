@@ -326,24 +326,7 @@ func TestWhyRecordedPrompts(t *testing.T) {
 }
 
 func TestWhyOriginScoping(t *testing.T) {
-	testutil.IsolateGit(t)
-	_, err := exec.LookPath("git")
-	require.NoError(t, err)
-	repo := initGitRepoOnBranch(t, "main")
-	runGit(t, repo, "config", "user.name", "Test User")
-	runGit(t, repo, "config", "user.email", "test@example.com")
-	runGit(t, repo, "config", "commit.gpgsign", "false")
-	runGit(t, repo, "remote", "add", "origin", "https://github.com/example/repo-a.git")
-	path := filepath.Join(repo, "file.go")
-	require.NoError(t, os.WriteFile(path, []byte("hello\n"), 0o600))
-	runGit(t, repo, "add", "file.go")
-	runGit(t, repo, "commit", "-qm", "Add file")
-	cmd := exec.CommandContext(t.Context(), "git", "rev-parse", "HEAD")
-	cmd.Dir = repo
-	out, err := cmd.Output()
-	require.NoError(t, err)
-	sha := strings.TrimSpace(string(out))
-
+	const sha = "cecb2d36b4af8f708cf5e67437bb182b4fb66f50"
 	dataDir := newAgentDataDir(t)
 	seedSession(t, dataDir, "sess-a", "repo-a")
 	seedSession(t, dataDir, "sess-b", "repo-b")
@@ -351,39 +334,20 @@ func TestWhyOriginScoping(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = d.Close() })
 	_, err = d.StoreResolvedCommitLinks(t.Context(), []db.CommitLink{
-		{SessionID: "sess-a", SHA: sha, Branch: "main", Subject: "Add file", Repository: repo, Origin: "github.com/example/repo-a", MessageOrdinal: 1, CallIndex: 0, ToolUseID: "t1", CommittedAt: "2026-01-02T03:04:05Z"},
-		{SessionID: "sess-b", SHA: sha, Branch: "main", Subject: "Add file", Repository: "/other/repo-b", Origin: "github.com/example/repo-b", MessageOrdinal: 1, CallIndex: 0, ToolUseID: "t2", CommittedAt: "2026-01-02T03:04:05Z"},
+		{SessionID: "sess-a", SHA: sha, Branch: "main", Subject: "Add file", Repository: "/work/repo-a", Origin: "github.com/example/repo-a", MessageOrdinal: 1, CallIndex: 0, ToolUseID: "t1", CommittedAt: "2026-01-02T03:04:05Z"},
+		{SessionID: "sess-b", SHA: sha, Branch: "main", Subject: "Add file", Repository: "/work/repo-b", Origin: "github.com/example/repo-b", MessageOrdinal: 1, CallIndex: 0, ToolUseID: "t2", CommittedAt: "2026-01-02T03:04:05Z"},
 	})
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
 
-	t.Chdir(repo)
-	t.Run("file blame auto-detects repo origin", func(t *testing.T) {
-		outText, err := executeCommand(newRootCommand(), "why", "file.go:1", "--json")
-		require.NoError(t, err)
-		got := decodeCLIJSON[whyResult](t, outText)
-		require.Len(t, got.Commits, 1)
-		require.Len(t, got.Commits[0].Links, 1)
-		assert.Equal(t, "sess-a", got.Commits[0].Links[0].SessionID)
-		assert.Equal(t, "github.com/example/repo-a", got.Commits[0].Links[0].Origin)
-	})
-	t.Run("explicit empty origin overrides auto-detection", func(t *testing.T) {
-		outText, err := executeCommand(newRootCommand(), "why", "file.go:1", "--origin", "", "--json")
-		require.NoError(t, err)
-		got := decodeCLIJSON[whyResult](t, outText)
-		require.Len(t, got.Commits, 1)
-		require.Len(t, got.Commits[0].Links, 2)
-	})
-	t.Run("commit flag with explicit origin filters links", func(t *testing.T) {
-		outText, err := executeCommand(newRootCommand(), "why", "--commit", sha, "--origin", "git@github.com:example/repo-b.git", "--json")
-		require.NoError(t, err)
-		got := decodeCLIJSON[whyResult](t, outText)
-		require.Len(t, got.Commits, 1)
-		require.Len(t, got.Commits[0].Links, 1)
-		assert.Equal(t, "sess-b", got.Commits[0].Links[0].SessionID)
-	})
-	t.Run("invalid origin rejected", func(t *testing.T) {
-		_, err := executeCommand(newRootCommand(), "why", "--commit", sha, "--origin", "/local/path")
-		require.ErrorContains(t, err, db.ErrInvalidCommitOrigin.Error())
-	})
+	outText, err := executeCommand(newRootCommand(), "why", "--commit", sha, "--origin", "git@github.com:example/repo-b.git", "--json")
+	require.NoError(t, err)
+	got := decodeCLIJSON[whyResult](t, outText)
+	require.Len(t, got.Commits, 1)
+	require.Len(t, got.Commits[0].Links, 1)
+	assert.Equal(t, "sess-b", got.Commits[0].Links[0].SessionID)
+	assert.Equal(t, "github.com/example/repo-b", got.Commits[0].Links[0].Origin)
+
+	_, err = executeCommand(newRootCommand(), "why", "--commit", sha, "--origin", "/local/path")
+	require.ErrorContains(t, err, db.ErrInvalidCommitOrigin.Error())
 }

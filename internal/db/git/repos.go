@@ -18,10 +18,8 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/ctxio"
-	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/pathutil"
 
-	gitcmd "go.kenn.io/kit/git/cmd"
 	gitenv "go.kenn.io/kit/git/env"
 	gitrepo "go.kenn.io/kit/git/repo"
 	"go.kenn.io/kit/pathresolve"
@@ -96,44 +94,6 @@ func originURL(ctx context.Context, root string) string {
 		return ""
 	}
 	return strings.TrimSpace(string(out))
-}
-
-// RepoOrigin returns the normalized network remote identity (preferring origin,
-// matching project identity selection) for the Git repository enclosing dir, or
-// "" when dir is not in a repository or has no unambiguous network remote.
-func RepoOrigin(ctx context.Context, dir string) string {
-	root := findRepoRoot(ctx, dir)
-	if root == "" {
-		return ""
-	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	runner := gitcmd.New()
-	out, err := runner.Output(ctx, root, "config", "--get-regexp", `^remote\..+\.url$`)
-	if err != nil {
-		return ""
-	}
-	remotes := make(map[string]string)
-	for _, line := range splitLines(string(out)) {
-		key, val, ok := strings.Cut(line, " ")
-		if !ok {
-			continue
-		}
-		name, ok := strings.CutPrefix(key, "remote.")
-		if !ok {
-			continue
-		}
-		name, ok = strings.CutSuffix(name, ".url")
-		if !ok || name == "" {
-			continue
-		}
-		remotes[name] = strings.TrimSpace(val)
-	}
-	selection := export.ResolveRemoteSelection(remotes)
-	if selection.Resolution != export.ProjectResolutionResolved {
-		return ""
-	}
-	return selection.Normalized
 }
 
 // normalizeRemoteURL reduces the spellings of one remote to a single key:

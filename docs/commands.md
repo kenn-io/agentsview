@@ -553,12 +553,10 @@ agentsview why main.go --format json
 
 Pass `path:N` for a single line, `path:N-M` for an inclusive range, or `path`
 for the whole file. Line numbers start at 1. AgentsView blames the file in its
-own Git repository, even when you run the command from another directory, and
-scopes the lookup to that repository's normalized remote origin when it has
-one. Pass `--origin ""` to disable automatic origin scoping and search across
-all repositories. Whitespace changes count, and uncommitted lines show up as a
-separate count. A file name ending in `:digits` is treated as a line range and
-can't be blamed by that name.
+own Git repository, even when you run the command from another directory.
+Whitespace changes count, and uncommitted lines show up as a separate count. A
+file name ending in `:digits` is treated as a line range and can't be blamed by
+that name.
 
 `--commit` accepts a full SHA or prefix and works outside a checkout; ambiguous
 prefixes return every recorded candidate. Pass `--origin` with any Git remote
@@ -2292,9 +2290,9 @@ deleted sessions include `missing: true` and omit the turn. For retention and
 lookup limits, see
 [commit lookups](https://agentsview.io/docs/session-api/#commit-lookups).
 Transcript links require stored Git summaries with SHAs of 7 to 64 characters
-that resolve to a full 40- or 64-character commit SHA in the local repository
-(or match a trailer for the same session); quiet commits and unresolvable short
-prefixes get no transcript link. Links also include Codex poll results
+that resolve to a full 40- or 64-character commit SHA in the local repository;
+quiet commits and unresolvable short prefixes get no transcript link. Links
+also include Codex poll results
 paired with the original call. Calls that span repositories use the first
 directory, adjusted by the last `cd` before the first commit invocation.
 Archives that retain only transcripts keep trailer links, while usage-only

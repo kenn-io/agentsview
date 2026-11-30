@@ -1758,10 +1758,8 @@ shorter SHAs create no link. Because Git normally prints an abbreviated SHA,
 sync resolves each short prefix against the local Git repository, verifies that
 the commit's subject matches the transcript summary, and fails closed if the
 prefix is ambiguous or the checkout is unreachable. Short prefixes that cannot
-be resolved to a full 40- or 64-character SHA (from either the local repository
-or an unambiguous matching trailer for the same session) are not stored. Once
-resolved, full-SHA transcript links are preserved across subsequent session
-appends, reparses, and archive rebuilds even after the checkout is removed.
+be resolved to a full 40- or 64-character SHA are not stored. Once resolved,
+full-SHA transcript links are preserved across subsequent session appends.
 Older Codex commands stored as argument arrays support direct Git calls as well
 as scripts passed to `sh`, `bash`, or `zsh` with `-c` or `-lc`. Codex output
 received in a later `write_stdin` poll links back to the original commit call
@@ -1831,8 +1829,4 @@ went quiet therefore has no suggested turn. Rebased commits use their preserved
 author time. This time rule adapts
 [Pando's fallback](https://github.com/backnotprop/pando/blob/80c8f91f3c445b080d49a95d7600ca6a348e9828/worker/src/understand/lookups.ts).
 A transcript link for the same session takes precedence when it has the same
-full SHA as the trailer. When a trailer arrives for a session whose transcript
-recorded an abbreviated prefix of that commit (with a matching subject and no
-conflicting trailer for that prefix), AgentsView promotes the transcript call
-to the trailer's full SHA and keeps the transcript metadata and non-heuristic
-turn. Other sessions' trailer links stay visible.
+full SHA as the trailer. Other sessions' trailer links stay visible.

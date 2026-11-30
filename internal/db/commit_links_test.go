@@ -528,7 +528,7 @@ func TestCommitLinksBackfill(t *testing.T) {
 		// Simulate a pre-v3 archive row storing an abbreviated SHA.
 		_, err = d.getWriter().Exec(t.Context(), `INSERT INTO commit_links(session_id,sha,branch,subject,repository,origin,message_ordinal,call_index,tool_use_id,committed_at,project) VALUES('short-legacy','abc1234','main','Fix parser','/work','',2,0,'commit-call',?,'project-a')`, tsZero)
 		require.NoError(t, err)
-		_, err = d.getWriter().Exec(t.Context(), `DELETE FROM stats WHERE key IN (?,?)`, commitLinksBackfillKey, commitLinksFullSHAResolvePending)
+		_, err = d.getWriter().Exec(t.Context(), `DELETE FROM stats WHERE key=?`, commitLinksBackfillKey)
 		require.NoError(t, err)
 		_, err = d.getWriter().Exec(t.Context(), `UPDATE sessions SET local_modified_at='2000-01-01T00:00:00.000Z'`)
 		require.NoError(t, err)
@@ -545,9 +545,6 @@ func TestCommitLinksBackfill(t *testing.T) {
 		var shortCount int
 		require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT count(*) FROM commit_links WHERE session_id='short-legacy'`).Scan(&shortCount))
 		assert.Zero(t, shortCount)
-		pending, err := d.CommitLinksFullSHAResolvePending(t.Context())
-		require.NoError(t, err)
-		assert.True(t, pending)
 		var marker int
 		require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT count(*) FROM stats WHERE key=? AND value=1`, commitLinksBackfillKey).Scan(&marker))
 		assert.Equal(t, 1, marker)
@@ -1102,7 +1099,7 @@ func TestTrailerCommitTurnRecency(t *testing.T) {
 	}
 }
 
-func TestTrailerCommitTranscriptPrefix(t *testing.T) {
+func TestTrailerCommitTranscriptDeduplication(t *testing.T) {
 	const firstSHA = "abc1234000000000000000000000000000000000"
 	const secondSHA = "abc1234111111111111111111111111111111111"
 	for _, tt := range []struct {
@@ -1113,15 +1110,15 @@ func TestTrailerCommitTranscriptPrefix(t *testing.T) {
 		wantAmbiguous   bool
 	}{
 		{
-			name:          "prefix promoted to full trailer SHA",
+			name:          "short transcript prefix does not suppress full trailer SHA",
 			transcriptSHA: "abc1234",
 			trailers: []gitlog.TrailerCommit{
 				{SHA: firstSHA, Subject: "Fix parser", Sessions: []string{"claude:editor"}, CommittedAt: tsZero},
 			},
-			wantSourcesByID: map[string]string{firstSHA: "transcript"},
+			wantSourcesByID: map[string]string{firstSHA: "trailer"},
 		},
 		{
-			name:          "exact full SHA",
+			name:          "exact full SHA deduplicates in favor of transcript",
 			transcriptSHA: firstSHA,
 			trailers: []gitlog.TrailerCommit{
 				{SHA: firstSHA, Subject: "Fix parser", Sessions: []string{"claude:editor"}, CommittedAt: tsZero},
@@ -1129,21 +1126,11 @@ func TestTrailerCommitTranscriptPrefix(t *testing.T) {
 			wantSourcesByID: map[string]string{firstSHA: "transcript"},
 		},
 		{
-			name:          "prefix collision disambiguated by subject keeps both full SHAs",
+			name:          "shared prefix keeps both distinct full trailer SHAs",
 			transcriptSHA: "abc1234",
 			trailers: []gitlog.TrailerCommit{
 				{SHA: firstSHA, Subject: "Fix parser", Sessions: []string{"claude:editor"}, CommittedAt: tsZero},
 				{SHA: secondSHA, Subject: "Other commit", Sessions: []string{"claude:editor"}, CommittedAt: tsZero},
-			},
-			wantSourcesByID: map[string]string{firstSHA: "transcript", secondSHA: "trailer"},
-			wantAmbiguous:   true,
-		},
-		{
-			name:          "ambiguous prefix collision with same subject keeps both full trailer SHAs",
-			transcriptSHA: "abc1234",
-			trailers: []gitlog.TrailerCommit{
-				{SHA: firstSHA, Subject: "Fix parser", Sessions: []string{"claude:editor"}, CommittedAt: tsZero},
-				{SHA: secondSHA, Subject: "Fix parser", Sessions: []string{"claude:editor"}, CommittedAt: tsZero},
 			},
 			wantSourcesByID: map[string]string{firstSHA: "trailer", secondSHA: "trailer"},
 			wantAmbiguous:   true,
@@ -1373,7 +1360,7 @@ func TestCommitLinksOriginNormalizationAndFiltering(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalidCommitOrigin)
 }
 
-func TestCommitLinksResolvedPreservedAcrossRewriteAndRebuild(t *testing.T) {
+func TestCommitLinksResolvedPreservedAcrossRewrite(t *testing.T) {
 	d := testDB(t)
 	insertSession(t, d, "s1", "project-a", func(s *Session) { s.Cwd = "/work/repo" })
 	msgs := commitMessages("s1", `{"command":"git commit -m fix"}`, "[main abc1234] Fix parser")
@@ -1391,14 +1378,12 @@ func TestCommitLinksResolvedPreservedAcrossRewriteAndRebuild(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, storedShort)
 
-	// Store the resolved full SHA + origin.
 	stored, err := d.StoreResolvedCommitLinks(t.Context(), []CommitLink{{
 		SessionID: "s1", SHA: testFullSHA1, Branch: "main", Subject: "Fix parser", Repository: "/work/repo", Origin: "https://github.com/org/repo.git", MessageOrdinal: 2, CallIndex: 0, ToolUseID: "commit-call", CommittedAt: tsZero,
 	}})
 	require.NoError(t, err)
 	assert.Equal(t, 1, stored)
 
-	// Appending or rewriting the session with the same short-SHA transcript preserves the resolved full SHA + origin.
 	appended := append(append([]Message(nil), msgs...), Message{SessionID: "s1", Ordinal: 3, Role: "user", Content: "Follow up"})
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "s1", appended))
 	afterRewrite, err := d.SessionCommitLinks(t.Context(), "s1")
@@ -1406,18 +1391,4 @@ func TestCommitLinksResolvedPreservedAcrossRewriteAndRebuild(t *testing.T) {
 	require.Len(t, afterRewrite.Commits, 1)
 	assert.Equal(t, testFullSHA1, afterRewrite.Commits[0].SHA)
 	assert.Equal(t, "github.com/org/repo", afterRewrite.Commits[0].Origin)
-
-	// Full rebuild (reparsed session + CopySessionMetadataFrom) preserves the resolved full SHA even without the checkout.
-	rebuilt := testDB(t)
-	insertSession(t, rebuilt, "s1", "project-a", func(s *Session) { s.Cwd = "/work/repo" })
-	insertMessages(t, rebuilt, appended...)
-	preRestore, err := rebuilt.SessionCommitLinks(t.Context(), "s1")
-	require.NoError(t, err)
-	assert.Empty(t, preRestore.Commits)
-	require.NoError(t, rebuilt.CopySessionMetadataFrom(t.Context(), d.Path()))
-	postRestore, err := rebuilt.SessionCommitLinks(t.Context(), "s1")
-	require.NoError(t, err)
-	require.Len(t, postRestore.Commits, 1)
-	assert.Equal(t, testFullSHA1, postRestore.Commits[0].SHA)
-	assert.Equal(t, "github.com/org/repo", postRestore.Commits[0].Origin)
 }

@@ -6914,9 +6914,6 @@ func (e *Engine) syncAllLocked(
 			slices.Sort(sessionIDs)
 			stats.RecordLinksUpdated(e.resolveTranscriptCommitLinksForSessions(ctx, sessionIDs))
 		}
-		if since.IsZero() && scope == nil {
-			stats.RecordLinksUpdated(e.resolvePendingTranscriptCommitLinksLocked(ctx))
-		}
 	}
 	// Store the anomaly-folded stats so LastSyncStats (UI) matches the
 	// value returned to the CLI summary. The deferred applyTo only reads

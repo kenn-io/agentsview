@@ -31,27 +31,6 @@ func (e *Engine) resolveAllTranscriptCommitLinksLocked(ctx context.Context) int 
 	return e.resolveTranscriptCommitLinks(ctx, nil)
 }
 
-func (e *Engine) resolvePendingTranscriptCommitLinksLocked(ctx context.Context) int {
-	if e.ephemeral || e.forceParse || e.db.ArchiveContent() != config.ArchiveContentFull {
-		return 0
-	}
-	pending, err := e.db.CommitLinksFullSHAResolvePending(ctx)
-	if err != nil {
-		log.Printf("commit link resolve pending check: %v", err)
-		return 0
-	}
-	if !pending {
-		return 0
-	}
-	stored := e.resolveTranscriptCommitLinks(ctx, nil)
-	if ctx.Err() == nil {
-		if err := e.db.ClearCommitLinksFullSHAResolvePending(ctx); err != nil {
-			log.Printf("clear commit link resolve pending: %v", err)
-		}
-	}
-	return stored
-}
-
 func (e *Engine) resolveTranscriptCommitLinks(ctx context.Context, sessionIDs []string) int {
 	candidates, err := e.db.TranscriptCommitLinkCandidates(ctx, sessionIDs)
 	if err != nil {

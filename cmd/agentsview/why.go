@@ -63,7 +63,6 @@ func newWhyCommand() *cobra.Command {
 			}
 			result := whyResult{}
 			shas := []string{commit}
-			lookupOrigin := origin
 			if len(args) == 1 {
 				path, start, end, err := splitWhyPath(args[0])
 				if err != nil {
@@ -73,13 +72,6 @@ func newWhyCommand() *cobra.Command {
 				blame, err := gitdb.BlameCommits(cmd.Context(), dir, file, start, end)
 				if err != nil {
 					return err
-				}
-				if !cmd.Flags().Changed("origin") {
-					originDir := dir
-					if originDir == "" {
-						originDir = "."
-					}
-					lookupOrigin = gitdb.RepoOrigin(cmd.Context(), originDir)
 				}
 				result.Uncommitted = new(blame.Uncommitted)
 				shas = nil
@@ -94,7 +86,7 @@ func newWhyCommand() *cobra.Command {
 			}
 			defer cleanup()
 			for offset := 0; offset < len(shas); offset += db.MaxCommitSHAs {
-				matches, err := svc.CommitSessions(cmd.Context(), shas[offset:min(offset+db.MaxCommitSHAs, len(shas))], lookupOrigin)
+				matches, err := svc.CommitSessions(cmd.Context(), shas[offset:min(offset+db.MaxCommitSHAs, len(shas))], origin)
 				if err != nil {
 					return err
 				}
