@@ -2333,13 +2333,14 @@ func TestRepositoryTouchUpgradeReparsesInPlace(t *testing.T) {
 			}
 			var raw sql.NullString
 			require.NoError(t, database.Reader().QueryRowContext(ctx, `SELECT repository_touches FROM tool_calls WHERE session_id=? AND tool_use_id='call'`, session).Scan(&raw))
-			if tc.unavailable == "" {
+			switch tc.unavailable {
+			case "":
 				require.True(t, raw.Valid)
 				assert.Contains(t, raw.String, "example.com/app")
 				stale, _, _, err := db.ArchiveResyncState(ctx, path)
 				require.NoError(t, err)
 				assert.False(t, stale)
-			} else if tc.unavailable == "checkout" {
+			case "checkout":
 				assert.False(t, raw.Valid)
 			}
 			assert.Equal(t, 197, database.GetSessionDataVersion(ctx, "unaffected"))
