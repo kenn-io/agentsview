@@ -201,7 +201,7 @@
           id,
           async () => {
             const reads = [messages.reload(), sessions.refreshActiveSession(), sessions.loadChildSessions(id)];
-            if (ui.vitalsShown) {
+            if (ui.vitalsOpen) {
               reads.push(sessionActivity.reload(id));
             } else {
               sessionActivity.invalidate();

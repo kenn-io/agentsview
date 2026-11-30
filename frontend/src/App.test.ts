@@ -476,35 +476,6 @@ describe("App session URL date state", () => {
     ui.vitalsOpen = false;
   });
 
-  it("skips the hidden activity reload on phones but keeps the saved analysis preference", async () => {
-    stubAppDependencies();
-    vi.spyOn(sessions, "load").mockResolvedValue();
-    vi.spyOn(messages, "reload").mockResolvedValue(true);
-    vi.spyOn(sessions, "refreshActiveSession").mockResolvedValue(true);
-    const activityReload = vi.spyOn(sessionActivity, "reload").mockResolvedValue(true);
-    const invalidate = vi.spyOn(sessionActivity, "invalidate");
-    router.route = "sessions";
-    router.isRootPath = false;
-    router.sessionId = "session-1";
-    sessions.activeSessionId = "session-1";
-    const sidebarOpen = ui.sidebarOpen;
-    ui.vitalsOpen = true;
-    ui.isMobileViewport = true;
-    try {
-      component = mount(App, { target: document.body });
-      await flushEffects();
-      const refresh = vi.mocked(sync.watchSession).mock.calls[0]![1];
-      expect(await refresh()).toBe(true);
-      expect(activityReload).not.toHaveBeenCalled();
-      expect(invalidate).toHaveBeenCalled();
-      expect(ui.vitalsOpen).toBe(true);
-    } finally {
-      ui.isMobileViewport = false;
-      ui.vitalsOpen = false;
-      ui.sidebarOpen = sidebarOpen;
-    }
-  });
-
   it.each(["selection change", "selection cleared", "route exit", "unmount"])(
     "ignores an old watch's children fallback after %s",
     async (change) => {

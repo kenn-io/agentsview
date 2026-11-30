@@ -12,7 +12,6 @@ import { inSessionSearch } from "../../stores/inSessionSearch.svelte.js";
 import { messages } from "../../stores/messages.svelte.js";
 import { readProgress } from "../../stores/read-progress.svelte.js";
 import { sessions } from "../../stores/sessions.svelte.js";
-import { sessionActivity } from "../../stores/sessionActivity.svelte.js";
 import { ui, type ScrollCall } from "../../stores/ui.svelte.js";
 import { toolCallFingerprint } from "../../utils/tool-call-fingerprint.js";
 import { setLocale } from "../../i18n/index.js";
@@ -214,29 +213,6 @@ describe("MessageList follow cancellation", () => {
     readProgress.reset();
     document.body.innerHTML = "";
   });
-
-  it.each([
-    { mobile: false, published: new Date(10_000).toISOString() },
-    { mobile: true, published: null },
-  ])(
-    "publishes the visible timestamp only while analysis is on screen (mobile: $mobile)",
-    async ({ mobile, published }) => {
-      ui.followLatest = false;
-      sessionActivity.firstVisibleTimestamp = null;
-      ui.vitalsOpen = true;
-      ui.isMobileViewport = mobile;
-      try {
-        component = mount(MessageList, { target: document.body });
-        await flushScrollUpdates();
-        expect(sessionActivity.firstVisibleTimestamp).toBe(published);
-        expect(ui.vitalsOpen).toBe(true);
-      } finally {
-        ui.vitalsOpen = false;
-        ui.isMobileViewport = false;
-        sessionActivity.firstVisibleTimestamp = null;
-      }
-    },
-  );
 
   it("keeps row positions matched to message heights when sort order changes", async () => {
     ui.followLatest = false;

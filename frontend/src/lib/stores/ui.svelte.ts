@@ -739,15 +739,6 @@ class UIStore {
     this.sidebarOpen = false;
   }
 
-  /**
-   * Whether the analysis panel is on screen. The panel only renders at
-   * desktop widths, so mobile work treats it as closed while vitalsOpen
-   * keeps the stored preference for when desktop returns.
-   */
-  get vitalsShown(): boolean {
-    return this.vitalsOpen && !this.isMobileViewport;
-  }
-
   toggleVitals() {
     this.vitalsOpen = !this.vitalsOpen;
   }
