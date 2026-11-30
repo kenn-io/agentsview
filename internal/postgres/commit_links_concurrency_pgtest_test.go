@@ -74,7 +74,7 @@ func TestPGRetainedCommitLinkPublicationRace(t *testing.T) {
 			for range 2 {
 				links, err := store.SessionCommitLinks(ctx, "commit-live")
 				require.NoError(t, err)
-				matches, err := store.CommitSessionLinks(ctx, []string{"abc1234567890123456789012345678901234567"})
+				matches, err := store.CommitSessionLinks(ctx, []string{"abc1234567890123456789012345678901234567"}, "")
 				require.NoError(t, err)
 				got := links.Commits
 				for _, link := range matches.Commits[0].Links {

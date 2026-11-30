@@ -14,6 +14,13 @@ import (
 	gitlog "go.kenn.io/agentsview/internal/db/git"
 )
 
+const (
+	testFullSHA1 = "abc1234567890123456789012345678901234567"
+	testFullSHA2 = "def5678901234567890123456789012345678901"
+	testFullSHA3 = "123abcd567890123456789012345678901234567"
+	testFullSHA4 = "abc1234ff7890123456789012345678901234567"
+)
+
 func commitMessages(id, input, result string) []Message {
 	var events []ToolResultEvent
 	if result != "" {
@@ -45,7 +52,7 @@ func TestCommitLinksArgvCommands(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			d := testDB(t)
 			insertSession(t, d, "s1", "project-a", func(s *Session) { s.Cwd = "/work" })
-			messages := commitMessages("s1", tt.input, "[main abc1234] Fix parser")
+			messages := commitMessages("s1", tt.input, "[main "+testFullSHA1+"] Fix parser")
 			insertMessages(t, d, messages...)
 			got, err := d.SessionCommitLinks(t.Context(), "s1")
 			require.NoError(t, err)
@@ -54,7 +61,7 @@ func TestCommitLinksArgvCommands(t *testing.T) {
 				return
 			}
 			require.Len(t, got.Commits, 1)
-			assert.Equal(t, "abc1234", got.Commits[0].SHA)
+			assert.Equal(t, testFullSHA1, got.Commits[0].SHA)
 			assert.Equal(t, tt.repository, got.Commits[0].Repository)
 		})
 	}
@@ -97,7 +104,7 @@ func TestCommitLinksAppendWithoutCandidatesSkipsInputScan(t *testing.T) {
 		t.Run(input, func(t *testing.T) {
 			d := testDB(t)
 			insertSession(t, d, "candidate", "project-a")
-			insertMessages(t, d, commitMessages("candidate", `{"command":"git commit -m fix"}`, "[main abc1234] Fix parser")...)
+			insertMessages(t, d, commitMessages("candidate", `{"command":"git commit -m fix"}`, "[main "+testFullSHA1+"] Fix parser")...)
 			conn, err := d.getWriter().Conn(t.Context())
 			require.NoError(t, err)
 			var sqlite *sqlite3.SQLiteConn
@@ -131,7 +138,7 @@ func TestCommitLinksAppendWithoutCandidatesSkipsInputScan(t *testing.T) {
 			links, err := d.SessionCommitLinks(t.Context(), "candidate")
 			require.NoError(t, err)
 			require.Len(t, links.Commits, 1)
-			assert.Equal(t, "abc1234", links.Commits[0].SHA)
+			assert.Equal(t, testFullSHA1, links.Commits[0].SHA)
 		})
 	}
 }
@@ -148,7 +155,7 @@ func TestCommitLinksIncrementalCandidates(t *testing.T) {
 		{name: "late commit", tool: "Bash", input: `{"command":"git commit -m fix"}`, late: true},
 		{name: "late subagent result", tool: "Bash", input: `{"command":"git commit -m fix"}`, late: true, subagent: true},
 		{name: "late poll", tool: "write_stdin", input: `{"session_id":7}`, late: true},
-		{name: "replacement", tool: "Bash", input: `{"command":"true"}`, initial: "[main abc1234] Fix parser", replace: true},
+		{name: "replacement", tool: "Bash", input: `{"command":"true"}`, initial: "[main " + testFullSHA1 + "] Fix parser", replace: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			d := testDB(t)
@@ -160,7 +167,7 @@ func TestCommitLinksIncrementalCandidates(t *testing.T) {
 			if !tt.subagent {
 				insertMessages(t, d, commitMessages("candidate", `{"command":"git commit -m fix"}`, initial)...)
 			}
-			message := commitMessages("candidate", tt.input, "[main def5678] Next fix")[2]
+			message := commitMessages("candidate", tt.input, "[main "+testFullSHA2+"] Next fix")[2]
 			message.Ordinal = 3
 			message.ToolCalls[0].ToolName = tt.tool
 			message.ToolCalls[0].ToolUseID = "next-call"
@@ -187,9 +194,9 @@ func TestCommitLinksIncrementalCandidates(t *testing.T) {
 				require.NoError(t, err)
 				assert.Empty(t, before.Commits)
 				if tt.subagent {
-					update.SubagentLinks = []ToolCallSubagentLink{{ToolUseID: "commit-call", HasResult: true, ResultContent: "[main def5678] Next fix", ResultContentLen: len("[main def5678] Next fix")}}
+					update.SubagentLinks = []ToolCallSubagentLink{{ToolUseID: "commit-call", HasResult: true, ResultContent: "[main " + testFullSHA2 + "] Next fix", ResultContentLen: len("[main " + testFullSHA2 + "] Next fix")}}
 				} else {
-					update.ToolCallResultUpdates = []ToolCallResultUpdate{{ToolUseID: "next-call", Position: ToolCallPosition{MessageOrdinal: 3}, Events: []ToolResultEvent{{Source: "tool_result", Content: "[main def5678] Next fix"}}}}
+					update.ToolCallResultUpdates = []ToolCallResultUpdate{{ToolUseID: "next-call", Position: ToolCallPosition{MessageOrdinal: 3}, Events: []ToolResultEvent{{Source: "tool_result", Content: "[main " + testFullSHA2 + "] Next fix"}}}}
 				}
 			}
 			if tt.replace {
@@ -205,7 +212,7 @@ func TestCommitLinksIncrementalCandidates(t *testing.T) {
 			} else {
 				require.Len(t, links.Commits, 1)
 				link := links.Commits[0]
-				assert.Equal(t, "def5678", link.SHA)
+				assert.Equal(t, testFullSHA2, link.SHA)
 				assert.Equal(t, "candidate", link.SessionID)
 				if tt.subagent {
 					assert.Equal(t, 2, link.MessageOrdinal)
@@ -219,27 +226,29 @@ func TestCommitLinksIncrementalCandidates(t *testing.T) {
 }
 
 func TestCommitLinksParsing(t *testing.T) {
+	summary := "[main " + testFullSHA1 + "] Fix parser"
 	for _, tt := range []struct {
 		name              string
 		results, commands []string
 		count             int
 	}{
-		{"commit message forms", []string{"[main abc1234] Fix parser"}, []string{"git commit -m fix", "git commit -m \"$(cat <<'EOF'\nFix parser\nEOF\n)\""}, 1},
-		{"absolute git", []string{"[main abc1234] Fix parser"}, []string{"/usr/bin/git commit -m fix"}, 1},
-		{"shell wrapper", []string{"[main abc1234] Fix parser"}, []string{"bash -lc 'git commit -m fix'"}, 1},
+		{"commit message forms", []string{summary}, []string{"git commit -m fix", "git commit -m \"$(cat <<'EOF'\nFix parser\nEOF\n)\""}, 1},
+		{"absolute git", []string{summary}, []string{"/usr/bin/git commit -m fix"}, 1},
+		{"shell wrapper", []string{summary}, []string{"bash -lc 'git commit -m fix'"}, 1},
+		{"short prefix omitted without resolution", []string{"[main abc1234] Fix parser"}, []string{"git commit -m fix"}, 0},
 		{"failed", []string{"nothing to commit"}, []string{"git commit -m fix"}, 0},
-		{"printed", []string{"[main abc1234] Fix parser"}, []string{"cat out.txt"}, 0},
-		{"printed commit documentation", []string{"[main abc1234] Fix parser"}, []string{"cat docs/git-commit.md"}, 0},
-		{"searched commit documentation", []string{"[main 463dc4f] Example commit"}, []string{"grep -n 'git commit' docs/x.md; sed -n 20,24p docs/x.md"}, 0},
-		{"shown commit documentation", []string{"[main abc1234] Fix parser"}, []string{"git show HEAD:docs/commit.md"}, 0},
-		{"log grep", []string{"[main abc1234] Fix parser"}, []string{"git log --grep=commit"}, 0},
-		{"commit filename", []string{"[main abc1234] Fix parser"}, []string{"git commit.md"}, 0},
-		{"whitespace prefix", []string{"[main abc1234] Fix parser"}, []string{"git add .\ngit commit -m fix", "cat <<'EOF'\nIt's fixed\nEOF\ngit commit -m fix", "GIT_X=1 git commit -m fix"}, 1},
-		{"cherry-pick", []string{"[main abc1234] Fix parser"}, []string{"git cherry-pick abc1234"}, 0},
-		{"multiple", []string{"[main (root-commit) abc1234] First\n[main def5678] Second"}, []string{"git commit -m one; git commit -m two"}, 2},
-		{"global option", []string{"[main abc1234] Fix parser"}, []string{`git -c user.name=Example --no-pager commit -m fix`, `git -c 'user.name=Example User' commit -m fix`}, 1},
-		{"flag-only global options", []string{"[main abc1234] Fix parser"}, []string{"git --no-advice commit -m fix", "git -p commit -m fix", "git -P commit -m fix"}, 1},
-		{"output delta", []string{`{"session_id":null,"state":"completed","exit_code":0,"output_delta":"[main abc1234] Fix parser\n"}`, `{"session_id":"shell-7","state":"completed","exit_code":0,"output_delta":"[main abc1234] Fix parser\n"}`, `{"session_id":7,"state":"completed","exit_code":0,"output_delta":"[main abc1234] Fix parser\n"}`}, []string{"git commit -m fix"}, 1},
+		{"printed", []string{summary}, []string{"cat out.txt"}, 0},
+		{"printed commit documentation", []string{summary}, []string{"cat docs/git-commit.md"}, 0},
+		{"searched commit documentation", []string{"[main " + testFullSHA2 + "] Example commit"}, []string{"grep -n 'git commit' docs/x.md; sed -n 20,24p docs/x.md"}, 0},
+		{"shown commit documentation", []string{summary}, []string{"git show HEAD:docs/commit.md"}, 0},
+		{"log grep", []string{summary}, []string{"git log --grep=commit"}, 0},
+		{"commit filename", []string{summary}, []string{"git commit.md"}, 0},
+		{"whitespace prefix", []string{summary}, []string{"git add .\ngit commit -m fix", "cat <<'EOF'\nIt's fixed\nEOF\ngit commit -m fix", "GIT_X=1 git commit -m fix"}, 1},
+		{"cherry-pick", []string{summary}, []string{"git cherry-pick abc1234"}, 0},
+		{"multiple", []string{"[main (root-commit) " + testFullSHA1 + "] First\n[main " + testFullSHA2 + "] Second"}, []string{"git commit -m one; git commit -m two"}, 2},
+		{"global option", []string{summary}, []string{`git -c user.name=Example --no-pager commit -m fix`, `git -c 'user.name=Example User' commit -m fix`}, 1},
+		{"flag-only global options", []string{summary}, []string{"git --no-advice commit -m fix", "git -p commit -m fix", "git -P commit -m fix"}, 1},
+		{"output delta", []string{`{"session_id":null,"state":"completed","exit_code":0,"output_delta":"` + summary + `\n"}`, `{"session_id":"shell-7","state":"completed","exit_code":0,"output_delta":"` + summary + `\n"}`, `{"session_id":7,"state":"completed","exit_code":0,"output_delta":"` + summary + `\n"}`}, []string{"git commit -m fix"}, 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			for _, result := range tt.results {
@@ -253,7 +262,7 @@ func TestCommitLinksParsing(t *testing.T) {
 					require.NoError(t, err)
 					require.Len(t, got.Commits, tt.count)
 					if tt.count == 1 {
-						assert.Equal(t, "abc1234", got.Commits[0].SHA)
+						assert.Equal(t, testFullSHA1, got.Commits[0].SHA)
 						assert.Equal(t, "main", got.Commits[0].Branch)
 						assert.Equal(t, "Fix parser", got.Commits[0].Subject)
 					}
@@ -277,14 +286,14 @@ func TestCommitLinksCodeModeFixedCommand(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			d := testDB(t)
 			insertSession(t, d, "s1", "project-a", func(s *Session) { s.Cwd = "/work" })
-			messages := commitMessages("s1", tt.input, `[{"type":"input_text","text":"{\"output\":\"[main abc1234] Fix parser\\n\"}"}]`)
+			messages := commitMessages("s1", tt.input, `[{"type":"input_text","text":"{\"output\":\"[main `+testFullSHA1+`] Fix parser\\n\"}"}]`)
 			messages[2].ToolCalls[0].ToolName = "exec"
 			insertMessages(t, d, messages...)
 			got, err := d.SessionCommitLinks(t.Context(), "s1")
 			require.NoError(t, err)
 			require.Len(t, got.Commits, tt.count)
 			if tt.count == 1 {
-				assert.Equal(t, "abc1234", got.Commits[0].SHA)
+				assert.Equal(t, testFullSHA1, got.Commits[0].SHA)
 				assert.Equal(t, "/repo", got.Commits[0].Repository)
 			}
 		})
@@ -329,7 +338,7 @@ func TestCommitLinksRepositoryPathStyle(t *testing.T) {
 			insertSession(t, d, "s1", "project-a", func(s *Session) { s.Cwd = tt.cwd })
 			input, err := json.Marshal(map[string]string{"command": tt.command})
 			require.NoError(t, err)
-			insertMessages(t, d, commitMessages("s1", string(input), "[main abc1234] Fix parser")...)
+			insertMessages(t, d, commitMessages("s1", string(input), "[main "+testFullSHA1+"] Fix parser")...)
 			got, err := d.SessionCommitLinks(t.Context(), "s1")
 			require.NoError(t, err)
 			require.Len(t, got.Commits, 1)
@@ -339,8 +348,8 @@ func TestCommitLinksRepositoryPathStyle(t *testing.T) {
 	for _, tt := range []struct {
 		name, repository, input, result string
 	}{
-		{"JSON workdir", "/repo", `{"cmd":"git commit -m fix","workdir":"/repo"}`, "[main abc1234] Fix parser"},
-		{"JSON cwd", "/work/sub", `{"cmd":"git commit -m fix","cwd":"sub"}`, "[main abc1234] Fix parser"},
+		{"JSON workdir", "/repo", `{"cmd":"git commit -m fix","workdir":"/repo"}`, "[main " + testFullSHA1 + "] Fix parser"},
+		{"JSON cwd", "/work/sub", `{"cmd":"git commit -m fix","cwd":"sub"}`, "[main " + testFullSHA1 + "] Fix parser"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			d := testDB(t)
@@ -368,7 +377,7 @@ func TestCommitLinksPurgeExcludedPages(t *testing.T) {
 			const page = thread + "_bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
 			for _, id := range []string{thread, page, "retained"} {
 				insertSession(t, d, id, "project-a", func(s *Session) { s.Agent = "codex" })
-				insertMessages(t, d, commitMessages(id, `{"command":"git commit -m fix"}`, "[main abc1234] Fix parser")...)
+				insertMessages(t, d, commitMessages(id, `{"command":"git commit -m fix"}`, "[main "+testFullSHA1+"] Fix parser")...)
 			}
 			if permanent {
 				require.NoError(t, d.SoftDeleteSession(t.Context(), thread))
@@ -376,7 +385,7 @@ func TestCommitLinksPurgeExcludedPages(t *testing.T) {
 				require.NoError(t, err)
 				require.NoError(t, d.DeleteSession(t.Context(), thread))
 
-				got, err := d.CommitSessionLinks(t.Context(), []string{"abc1234"})
+				got, err := d.CommitSessionLinks(t.Context(), []string{"abc1234"}, "")
 				require.NoError(t, err)
 				require.Len(t, got.Commits[0].Links, 3)
 				for _, link := range got.Commits[0].Links[:2] {
@@ -403,64 +412,51 @@ func TestCommitLinksAmbiguity(t *testing.T) {
 	d := testDB(t)
 	for _, id := range []string{"s1", "s2"} {
 		insertSession(t, d, id, "project-a")
-		insertMessages(t, d, commitMessages(id, `{"command":"git commit -m fix"}`, "[main abc123456] Fix parser")...)
+		insertMessages(t, d, commitMessages(id, `{"command":"git commit -m fix"}`, "[main "+testFullSHA1+"] Fix parser")...)
 	}
 	oversized := make([]string, 201)
 	for i := range oversized {
 		oversized[i] = "abc1234"
 	}
 	for _, shas := range [][]string{{"short"}, {"abc123z"}, {"6f84"}, oversized} {
-		_, err := d.CommitSessionLinks(t.Context(), shas)
+		_, err := d.CommitSessionLinks(t.Context(), shas, "")
 		require.ErrorIs(t, err, ErrInvalidCommitSHA)
 	}
-	shared, err := d.CommitSessionLinks(t.Context(), []string{"abc1234", "deadbee"})
+	shared, err := d.CommitSessionLinks(t.Context(), []string{"abc1234", "deadbee"}, "")
 	require.NoError(t, err)
 	require.Len(t, shared.Commits, 2)
 	require.Len(t, shared.Commits[0].Links, 2)
 	assert.False(t, shared.Commits[0].Links[0].Ambiguous)
 	assert.Empty(t, shared.Commits[1].Links)
 	insertSession(t, d, "s3", "project-a")
-	insertMessages(t, d, commitMessages("s3", `{"command":"git commit -m other"}`, "[main abc1234ff] Other fix")...)
-	clash, err := d.CommitSessionLinks(t.Context(), []string{"abc1234"})
+	insertMessages(t, d, commitMessages("s3", `{"command":"git commit -m other"}`, "[main "+testFullSHA4+"] Other fix")...)
+	clash, err := d.CommitSessionLinks(t.Context(), []string{"abc1234"}, "")
 	require.NoError(t, err)
 	require.Len(t, clash.Commits, 1)
 	require.Len(t, clash.Commits[0].Links, 3)
 	for _, l := range clash.Commits[0].Links {
 		assert.True(t, l.Ambiguous)
 	}
-	assert.ElementsMatch(t, []string{"abc123456", "abc123456", "abc1234ff"}, []string{clash.Commits[0].Links[0].SHA, clash.Commits[0].Links[1].SHA, clash.Commits[0].Links[2].SHA})
+	assert.ElementsMatch(t, []string{testFullSHA1, testFullSHA1, testFullSHA4}, []string{clash.Commits[0].Links[0].SHA, clash.Commits[0].Links[1].SHA, clash.Commits[0].Links[2].SHA})
 
-	t.Run("compatible SHA prefixes", func(t *testing.T) {
+	exact, err := d.CommitSessionLinks(t.Context(), []string{strings.ToUpper(testFullSHA1)}, "")
+	require.NoError(t, err)
+	require.Len(t, exact.Commits, 1)
+	require.Len(t, exact.Commits[0].Links, 2)
+	for _, l := range exact.Commits[0].Links {
+		assert.Equal(t, testFullSHA1, l.SHA)
+		assert.False(t, l.Ambiguous)
+	}
+
+	t.Run("unresolved short prefix never stored or matched", func(t *testing.T) {
 		d := testDB(t)
 		insertSession(t, d, "s1", "project-a")
 		insertMessages(t, d, commitMessages("s1", `{"command":"git commit -m fix"}`, "[main abc1234] Fix parser")...)
-		found, err := d.CommitSessionLinks(t.Context(), []string{"ABC1234000000000000000000000000000000000", "abc1234"})
+		found, err := d.CommitSessionLinks(t.Context(), []string{testFullSHA1, "abc1234"}, "")
 		require.NoError(t, err)
 		require.Len(t, found.Commits, 2)
-		for _, match := range found.Commits {
-			require.Len(t, match.Links, 1)
-			link := match.Links[0]
-			assert.Equal(t, "abc1234", link.SHA)
-			assert.Equal(t, "transcript", link.Source)
-			assert.False(t, link.Ambiguous)
-		}
-		for _, sha := range []string{"abc1234ff7", "abc1234012345678901234567890123456789012"} {
-			d := testDB(t)
-			insertSession(t, d, "s1", "project-a")
-			insertMessages(t, d, commitMessages("s1", `{"command":"git commit -m fix"}`, "[main abc1234] Fix parser")...)
-			insertSession(t, d, "s2", "project-b")
-			insertMessages(t, d, commitMessages("s2", `{"command":"git commit -m other"}`, "[main "+sha+"] Other fix")...)
-
-			found, err := d.CommitSessionLinks(t.Context(), []string{sha})
-			require.NoError(t, err)
-			require.Len(t, found.Commits, 1)
-			require.Len(t, found.Commits[0].Links, 2)
-			assert.Equal(t, "abc1234", found.Commits[0].Links[0].SHA)
-			assert.Equal(t, sha, found.Commits[0].Links[1].SHA)
-			for _, link := range found.Commits[0].Links {
-				assert.False(t, link.Ambiguous, "stored SHA %s", link.SHA)
-			}
-		}
+		assert.Empty(t, found.Commits[0].Links)
+		assert.Empty(t, found.Commits[1].Links)
 	})
 }
 
@@ -468,7 +464,7 @@ func TestCommitLinksLookupAndLifecycle(t *testing.T) {
 	d := testDB(t)
 	for _, id := range []string{"s1", "s2"} {
 		insertSession(t, d, id, "project-a")
-		insertMessages(t, d, commitMessages(id, `{"command":"git commit -m fix"}`, "[main abc123456] Fix parser")...)
+		insertMessages(t, d, commitMessages(id, `{"command":"git commit -m fix"}`, "[main "+testFullSHA1+"] Fix parser")...)
 	}
 	require.NoError(t, d.SoftDeleteSession(t.Context(), "s1"))
 	trash, err := d.SessionCommitLinks(t.Context(), "s1")
@@ -483,11 +479,11 @@ func TestCommitLinksLookupAndLifecycle(t *testing.T) {
 	assert.False(t, restored.Commits[0].Missing)
 	assert.NotNil(t, restored.Commits[0].Turn)
 	require.NoError(t, d.DeleteSession(t.Context(), "s1"))
-	deleted, err := d.CommitSessionLinks(t.Context(), []string{"abc123456"})
+	deleted, err := d.CommitSessionLinks(t.Context(), []string{"abc123456"}, "")
 	require.NoError(t, err)
 	require.Len(t, deleted.Commits[0].Links, 2)
 	assert.Equal(t, "s1", deleted.Commits[0].Links[0].SessionID)
-	assert.Equal(t, "abc123456", deleted.Commits[0].Links[0].SHA)
+	assert.Equal(t, testFullSHA1, deleted.Commits[0].Links[0].SHA)
 	assert.True(t, deleted.Commits[0].Links[0].Missing)
 	assert.Nil(t, deleted.Commits[0].Links[0].Turn)
 	assert.Equal(t, "s2", deleted.Commits[0].Links[1].SessionID)
@@ -502,7 +498,7 @@ func TestCommitLinksLookupAndLifecycle(t *testing.T) {
 func TestCommitLinksDeleteParserExcludedSessions(t *testing.T) {
 	d := testDB(t)
 	insertSession(t, d, "s3", "project-a")
-	insertMessages(t, d, commitMessages("s3", `{"command":"git commit -m other"}`, "[main abc1234ff] Other fix")...)
+	insertMessages(t, d, commitMessages("s3", `{"command":"git commit -m other"}`, "[main "+testFullSHA4+"] Other fix")...)
 	_, err := d.DeleteParserExcludedSessions(t.Context(), []string{"s3"})
 	require.NoError(t, err)
 	var count int
@@ -515,17 +511,24 @@ func TestCommitLinksBackfill(t *testing.T) {
 		archive := filepath.Join(t.TempDir(), "archive.db")
 		d, err := Open(t.Context(), archive)
 		require.NoError(t, err)
-		for _, id := range []string{"repaired", "unchanged"} {
+		for _, id := range []string{"repaired", "unchanged", "short-legacy"} {
 			insertSession(t, d, id, "project-a", func(s *Session) { s.Cwd = "/work" })
 			input := `{"command":"git commit -m fix"}`
-			if id == "repaired" {
+			sha := testFullSHA1
+			switch id {
+			case "repaired":
 				input = `{"command":["bash","-lc","git commit -m fix"]}`
+			case "short-legacy":
+				sha = "abc1234"
 			}
-			insertMessages(t, d, commitMessages(id, input, "[main abc1234] Fix parser")...)
+			insertMessages(t, d, commitMessages(id, input, "[main "+sha+"] Fix parser")...)
 		}
 		_, err = d.getWriter().Exec(t.Context(), `DELETE FROM commit_links WHERE session_id='repaired'`)
 		require.NoError(t, err)
-		_, err = d.getWriter().Exec(t.Context(), `DELETE FROM stats WHERE key=?`, commitLinksBackfillKey)
+		// Simulate a pre-v3 archive row storing an abbreviated SHA.
+		_, err = d.getWriter().Exec(t.Context(), `INSERT INTO commit_links(session_id,sha,branch,subject,repository,origin,message_ordinal,call_index,tool_use_id,committed_at,project) VALUES('short-legacy','abc1234','main','Fix parser','/work','',2,0,'commit-call',?,'project-a')`, tsZero)
+		require.NoError(t, err)
+		_, err = d.getWriter().Exec(t.Context(), `DELETE FROM stats WHERE key IN (?,?)`, commitLinksBackfillKey, commitLinksFullSHAResolvePending)
 		require.NoError(t, err)
 		_, err = d.getWriter().Exec(t.Context(), `UPDATE sessions SET local_modified_at='2000-01-01T00:00:00.000Z'`)
 		require.NoError(t, err)
@@ -535,13 +538,25 @@ func TestCommitLinksBackfill(t *testing.T) {
 		got, err := d.SessionCommitLinks(t.Context(), "repaired")
 		require.NoError(t, err)
 		require.Len(t, got.Commits, 1)
-		assert.Equal(t, "abc1234", got.Commits[0].SHA)
+		assert.Equal(t, testFullSHA1, got.Commits[0].SHA)
+		shortGot, err := d.SessionCommitLinks(t.Context(), "short-legacy")
+		require.NoError(t, err)
+		assert.Empty(t, shortGot.Commits, "legacy short SHA rows must be removed during backfill")
+		var shortCount int
+		require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT count(*) FROM commit_links WHERE session_id='short-legacy'`).Scan(&shortCount))
+		assert.Zero(t, shortCount)
+		pending, err := d.CommitLinksFullSHAResolvePending(t.Context())
+		require.NoError(t, err)
+		assert.True(t, pending)
 		var marker int
 		require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT count(*) FROM stats WHERE key=? AND value=1`, commitLinksBackfillKey).Scan(&marker))
 		assert.Equal(t, 1, marker)
 		var repaired string
 		require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT local_modified_at FROM sessions WHERE id='repaired'`).Scan(&repaired))
 		assert.Greater(t, repaired, "2000-01-01T00:00:00.000Z")
+		var shortModified string
+		require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT local_modified_at FROM sessions WHERE id='short-legacy'`).Scan(&shortModified))
+		assert.Greater(t, shortModified, "2000-01-01T00:00:00.000Z")
 		var unchanged string
 		require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT local_modified_at FROM sessions WHERE id='unchanged'`).Scan(&unchanged))
 		assert.Equal(t, "2000-01-01T00:00:00.000Z", unchanged)
@@ -550,9 +565,9 @@ func TestCommitLinksBackfill(t *testing.T) {
 	t.Run("rollback and retry", func(t *testing.T) {
 		d := testDB(t)
 		insertSession(t, d, "s1", "project-a")
-		insertMessages(t, d, commitMessages("s1", `{"command":["bash","-lc","git commit"]}`, "[main abc1234] Fix")...)
-		_, err := d.getWriter().Exec(t.Context(), `DELETE FROM commit_links; DELETE FROM stats WHERE key='commit_links_backfill_v2'; PRAGMA user_version=169;
-		CREATE TRIGGER fail_commit_link BEFORE INSERT ON commit_links BEGIN SELECT RAISE(ABORT, 'failure'); END`)
+		insertMessages(t, d, commitMessages("s1", `{"command":["bash","-lc","git commit"]}`, "[main "+testFullSHA1+"] Fix")...)
+		_, err := d.getWriter().Exec(t.Context(), `DELETE FROM commit_links; DELETE FROM stats WHERE key=?; PRAGMA user_version=169;
+		CREATE TRIGGER fail_commit_link BEFORE INSERT ON commit_links BEGIN SELECT RAISE(ABORT, 'failure'); END`, commitLinksBackfillKey)
 		require.NoError(t, err)
 		require.Error(t, d.backfillCommitLinksLocked(t.Context(), d.getWriter()))
 		var marker, version int
@@ -576,9 +591,9 @@ func TestCommitLinksBackfillArchiveOnlyVersion(t *testing.T) {
 		t.Run(strconv.Itoa(oldVersion), func(t *testing.T) {
 			d := testDB(t)
 			insertSession(t, d, "s1", "project-a")
-			insertMessages(t, d, commitMessages("s1", `{"command":["bash","-lc","git commit"]}`, "[main abc1234] Fix")...)
+			insertMessages(t, d, commitMessages("s1", `{"command":["bash","-lc","git commit"]}`, "[main "+testFullSHA1+"] Fix")...)
 			require.NoError(t, d.EnableArchiveOnly(t.Context()))
-			_, err := d.getWriter().Exec(t.Context(), `DELETE FROM commit_links; DELETE FROM stats WHERE key='commit_links_backfill_v2'; PRAGMA user_version=`+strconv.Itoa((1<<20)+oldVersion))
+			_, err := d.getWriter().Exec(t.Context(), `DELETE FROM commit_links; DELETE FROM stats WHERE key=?; PRAGMA user_version=`+strconv.Itoa((1<<20)+oldVersion), commitLinksBackfillKey)
 			require.NoError(t, err)
 			path := d.Path()
 			require.NoError(t, d.Close())
@@ -608,9 +623,9 @@ func TestCommitLinksResyncAndPolicy(t *testing.T) {
 	insertSession(t, old, "written", "project-a")
 	for _, id := range []string{"orphan", "trash", "deleted"} {
 		insertSession(t, old, id, "project-a")
-		insertMessages(t, old, commitMessages(id, `{"command":"git commit -m fix"}`, "[main abc1234] Fix parser")...)
+		insertMessages(t, old, commitMessages(id, `{"command":"git commit -m fix"}`, "[main "+testFullSHA1+"] Fix parser")...)
 	}
-	_, err := old.StoreTrailerCommitLinks(t.Context(), "gone", []gitlog.TrailerCommit{{SHA: strings.Repeat("a", 40), Sessions: []string{"claude:orphan"}, CommittedAt: tsZero}})
+	_, err := old.StoreTrailerCommitLinks(t.Context(), "gone", "", []gitlog.TrailerCommit{{SHA: strings.Repeat("a", 40), Sessions: []string{"claude:orphan"}, CommittedAt: tsZero}})
 	require.NoError(t, err)
 	require.NoError(t, old.SoftDeleteSession(t.Context(), "trash"))
 	require.NoError(t, old.DeleteSession(t.Context(), "deleted"))
@@ -618,14 +633,14 @@ func TestCommitLinksResyncAndPolicy(t *testing.T) {
 		t.Run(string(policy), func(t *testing.T) {
 			d := testDB(t)
 			insertSession(t, d, "s1", "project-a")
-			messages := commitMessages("s1", `{"command":"git commit -m fix"}`, "[main abc1234] Fix parser")
+			messages := commitMessages("s1", `{"command":"git commit -m fix"}`, "[main "+testFullSHA1+"] Fix parser")
 			insertMessages(t, d, messages...)
 			before, err := d.SessionCommitLinks(t.Context(), "s1")
 			require.NoError(t, err)
 			require.Len(t, before.Commits, 1)
 			d.SetArchiveContent(policy)
 			insertSession(t, d, "s2", "project-a")
-			insertMessages(t, d, commitMessages("s2", `{"command":"git commit -m fix"}`, "[main abc1234] Fix parser")...)
+			insertMessages(t, d, commitMessages("s2", `{"command":"git commit -m fix"}`, "[main "+testFullSHA1+"] Fix parser")...)
 			initial, err := d.SessionCommitLinks(t.Context(), "s2")
 			require.NoError(t, err)
 			if policy == config.ArchiveContentFull {
@@ -633,9 +648,9 @@ func TestCommitLinksResyncAndPolicy(t *testing.T) {
 			} else {
 				assert.Empty(t, initial.Commits)
 			}
-			_, err = d.StoreTrailerCommitLinks(t.Context(), "repo", []gitlog.TrailerCommit{{SHA: strings.Repeat("b", 40), Sessions: []string{"claude:s2"}, CommittedAt: tsZero}})
+			_, err = d.StoreTrailerCommitLinks(t.Context(), "repo", "", []gitlog.TrailerCommit{{SHA: strings.Repeat("b", 40), Sessions: []string{"claude:s2"}, CommittedAt: tsZero}})
 			require.NoError(t, err)
-			trailers, err := d.CommitSessionLinks(t.Context(), []string{strings.Repeat("b", 40)})
+			trailers, err := d.CommitSessionLinks(t.Context(), []string{strings.Repeat("b", 40)}, "")
 			require.NoError(t, err)
 			require.Len(t, trailers.Commits, 1)
 			if policy.UsageOnly() {
@@ -656,7 +671,7 @@ func TestCommitLinksResyncAndPolicy(t *testing.T) {
 			fresh := testDB(t)
 			if policy.UsageOnly() {
 				// Downgrade an archive that already holds evidence for a session being copied.
-				_, err := fresh.StoreTrailerCommitLinks(t.Context(), "repo", []gitlog.TrailerCommit{{SHA: strings.Repeat("b", 40), Sessions: []string{"claude:written"}, CommittedAt: tsZero}})
+				_, err := fresh.StoreTrailerCommitLinks(t.Context(), "repo", "", []gitlog.TrailerCommit{{SHA: strings.Repeat("b", 40), Sessions: []string{"claude:written"}, CommittedAt: tsZero}})
 				require.NoError(t, err)
 				var rows int
 				require.NoError(t, fresh.getReader().QueryRowContext(t.Context(), "SELECT count(*) FROM commit_trailers").Scan(&rows))
@@ -677,7 +692,7 @@ func TestCommitLinksResyncAndPolicy(t *testing.T) {
 				require.NoError(t, fresh.getReader().QueryRowContext(t.Context(), "SELECT count(*) FROM commit_trailers").Scan(&rows))
 				assert.Zero(t, rows)
 			}
-			trailers, err = fresh.CommitSessionLinks(t.Context(), []string{strings.Repeat("a", 40)})
+			trailers, err = fresh.CommitSessionLinks(t.Context(), []string{strings.Repeat("a", 40)}, "")
 			require.NoError(t, err)
 			if !policy.UsageOnly() {
 				require.Len(t, trailers.Commits[0].Links, 1)
@@ -686,7 +701,7 @@ func TestCommitLinksResyncAndPolicy(t *testing.T) {
 			} else {
 				assert.Empty(t, trailers.Commits[0].Links)
 			}
-			copied, err := fresh.CommitSessionLinks(t.Context(), []string{"abc1234"})
+			copied, err := fresh.CommitSessionLinks(t.Context(), []string{"abc1234"}, "")
 			require.NoError(t, err)
 			if policy == config.ArchiveContentFull {
 				require.Len(t, copied.Commits[0].Links, 3)
@@ -711,7 +726,7 @@ func TestCommitLinksTurn(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			d := testDB(t)
 			insertSession(t, d, "s1", "project-a")
-			messages := commitMessages("s1", `{"command":"git commit -m fix"}`, "[main abc1234] Fix parser")
+			messages := commitMessages("s1", `{"command":"git commit -m fix"}`, "[main "+testFullSHA1+"] Fix parser")
 			messages[0].Content = tt.prompt
 			messages[1].Content = tt.context
 			messages[1].IsSystem = tt.isSystem
@@ -729,8 +744,8 @@ func TestCommitLinksTurn(t *testing.T) {
 func TestCommitLinksDedupAndRepeats(t *testing.T) {
 	d := testDB(t)
 	insertSession(t, d, "s1", "project-a")
-	messages := commitMessages("s1", `{"command":"git commit -m fix"}`, "[main abc1234] Fix parser\r\n[main def5678] Other fix\r\n[main def5678] Other fix\r\n")
-	repeat := commitMessages("s1", `{"command":"git commit -m repeat"}`, "[main abc1234] Fix parser")[2]
+	messages := commitMessages("s1", `{"command":"git commit -m fix"}`, "[main "+testFullSHA1+"] Fix parser\r\n[main "+testFullSHA2+"] Other fix\r\n[main "+testFullSHA2+"] Other fix\r\n")
+	repeat := commitMessages("s1", `{"command":"git commit -m repeat"}`, "[main "+testFullSHA1+"] Fix parser")[2]
 	repeat.Ordinal = 3
 	repeat.ToolCalls[0].ToolUseID = "repeat"
 	messages = append(messages, repeat)
@@ -763,7 +778,7 @@ func TestCommitLinksSummaryRef(t *testing.T) {
 		t.Run(tt.ref, func(t *testing.T) {
 			d := testDB(t)
 			insertSession(t, d, "s1", "project-a")
-			insertMessages(t, d, commitMessages("s1", `{"command":"git commit -m fix; git log --format=custom -1"}`, "["+tt.ref+" abc1234] Fix parser\n")...)
+			insertMessages(t, d, commitMessages("s1", `{"command":"git commit -m fix; git log --format=custom -1"}`, "["+tt.ref+" "+testFullSHA1+"] Fix parser\n")...)
 			got, err := d.SessionCommitLinks(t.Context(), "s1")
 			require.NoError(t, err)
 			if tt.want {
@@ -810,57 +825,57 @@ func TestCommitLinksNativePollOwnership(t *testing.T) {
 			name: "interleaved commit completion order",
 			messages: []Message{
 				call("exec_command", "first", `{"cmd":"git commit -m first"}`, `{"session_id":7,"output":""}`),
-				call("exec_command", "second", `{"cmd":"git commit -m second || git log -1 --format='[main %h] %s'"}`, "[main abc1234] First\n"),
-				call("write_stdin", "poll", `{"session_id":7}`, "[main abc1234] First\n"),
+				call("exec_command", "second", `{"cmd":"git commit -m second || git log -1 --format='[main %h] %s'"}`, "[main "+testFullSHA1+"] First\n"),
+				call("write_stdin", "poll", `{"session_id":7}`, "[main "+testFullSHA1+"] First\n"),
 			},
 			want: []ownedCommit{
-				{"abc1234", "second", "", "Record the parser fix", tsZero, 3},
+				{testFullSHA1, "second", "", "Record the parser fix", tsZero, 3},
 			},
 		},
 		{
 			name: "single code mode execution",
 			messages: []Message{
-				call("exec", "commit-call", `text(await tools.exec_command({cmd:"git commit -m fix"}))`, `{"session_id":7,"output":"[main abc1234] Fix parser\n"}`),
-				call("write_stdin", "poll", `{"session_id":7}`, "[main def5678] Second\n"),
+				call("exec", "commit-call", `text(await tools.exec_command({cmd:"git commit -m fix"}))`, `{"session_id":7,"output":"[main `+testFullSHA1+`] Fix parser\n"}`),
+				call("write_stdin", "poll", `{"session_id":7}`, "[main "+testFullSHA2+"] Second\n"),
 			},
 			want: []ownedCommit{
-				{"abc1234", "commit-call", "", "Record the parser fix", tsZero, 2},
-				{"def5678", "commit-call", "", "Record the parser fix", tsZero, 2},
+				{testFullSHA1, "commit-call", "", "Record the parser fix", tsZero, 2},
+				{testFullSHA2, "commit-call", "", "Record the parser fix", tsZero, 2},
 			},
 		},
 		{
 			name: "single code mode poll without output ID",
 			messages: []Message{
 				call("exec_command", "commit-call", `{"cmd":"git commit -m fix"}`, `{"session_id":7,"output":""}`),
-				call("exec", "poll", `text(await tools.write_stdin({session_id:7}))`, `{"output":"[main abc1234] Fix parser\n"}`),
+				call("exec", "poll", `text(await tools.write_stdin({session_id:7}))`, `{"output":"[main `+testFullSHA1+`] Fix parser\n"}`),
 			},
-			want: []ownedCommit{{"abc1234", "commit-call", "", "Record the parser fix", tsZero, 2}},
+			want: []ownedCommit{{testFullSHA1, "commit-call", "", "Record the parser fix", tsZero, 2}},
 		},
 		{
 			name:     "failed commit with unrelated printed summary",
-			messages: []Message{call("exec", "commit-call", `const readCommand = "cat example.txt"; text(await tools.exec_command({cmd:"git commit -m fix",workdir:"/repo"})); text(await tools.exec_command({cmd:readCommand,workdir:"/other"}))`, `[{"type":"input_text","text":"{\"output\":\"nothing to commit\\n\"}"},{"type":"input_text","text":"{\"output\":\"[main abc1234] Example\\n\"}"}]`)},
+			messages: []Message{call("exec", "commit-call", `const readCommand = "cat example.txt"; text(await tools.exec_command({cmd:"git commit -m fix",workdir:"/repo"})); text(await tools.exec_command({cmd:readCommand,workdir:"/other"}))`, `[{"type":"input_text","text":"{\"output\":\"nothing to commit\\n\"}"},{"type":"input_text","text":"{\"output\":\"[main `+testFullSHA1+`] Example\\n\"}"}]`)},
 		},
 		{
 			name: "single poll mixed with unrelated command",
 			messages: []Message{
 				call("exec_command", "commit-call", `{"cmd":"git commit -m first","workdir":"/first"}`, `{"session_id":7,"output":""}`),
-				call("exec", "mixed-call", `text(await tools.write_stdin({session_id:7})); text(await tools.exec_command({cmd:"cat example.txt"}))`, `[{"type":"input_text","text":"{\"session_id\":7,\"output\":\"[main abc1234] First\\n\"}"},{"type":"input_text","text":"{\"output\":\"[main def5678] Example\\n\"}"}]`),
+				call("exec", "mixed-call", `text(await tools.write_stdin({session_id:7})); text(await tools.exec_command({cmd:"cat example.txt"}))`, `[{"type":"input_text","text":"{\"session_id\":7,\"output\":\"[main `+testFullSHA1+`] First\\n\"}"},{"type":"input_text","text":"{\"output\":\"[main `+testFullSHA2+`] Example\\n\"}"}]`),
 			},
-			want: []ownedCommit{{"abc1234", "commit-call", "/first", "Record the parser fix", tsZero, 2}},
+			want: []ownedCommit{{testFullSHA1, "commit-call", "/first", "Record the parser fix", tsZero, 2}},
 		},
 		{
 			name: "single poll mixed with unidentified output",
 			messages: []Message{
 				call("exec_command", "commit-call", `{"cmd":"git commit -m first","workdir":"/first"}`, `{"session_id":7,"output":""}`),
-				call("exec", "mixed-call", `text(await tools.write_stdin({session_id:7})); text(await tools.exec_command({cmd:"cat example.txt"}))`, `[{"type":"input_text","text":"{\"output\":\"[main abc1234] First\\n\"}"},{"type":"input_text","text":"{\"output\":\"[main def5678] Example\\n\"}"}]`),
+				call("exec", "mixed-call", `text(await tools.write_stdin({session_id:7})); text(await tools.exec_command({cmd:"cat example.txt"}))`, `[{"type":"input_text","text":"{\"output\":\"[main `+testFullSHA1+`] First\\n\"}"},{"type":"input_text","text":"{\"output\":\"[main `+testFullSHA2+`] Example\\n\"}"}]`),
 			},
 		},
 		{
 			name: "running batch with native polls",
 			messages: []Message{
 				call("exec", "commit-call", `const secondCommand = "git commit -m second"; text(await tools.exec_command({cmd:"git commit -m first"})); text(await tools.exec_command({cmd:secondCommand}))`, `[{"type":"input_text","text":"{\"session_id\":7,\"output\":\"\"}"},{"type":"input_text","text":"{\"session_id\":8,\"output\":\"\"}"}]`),
-				call("write_stdin", "poll-first", `{"session_id":7}`, "[main abc1234] First\n"),
-				call("write_stdin", "poll-second", `{"session_id":8}`, "[main def5678] Second\n"),
+				call("write_stdin", "poll-first", `{"session_id":7}`, "[main "+testFullSHA1+"] First\n"),
+				call("write_stdin", "poll-second", `{"session_id":8}`, "[main "+testFullSHA2+"] Second\n"),
 			},
 		},
 	}
@@ -868,14 +883,14 @@ func TestCommitLinksNativePollOwnership(t *testing.T) {
 		name: "reused process ID",
 		messages: []Message{
 			call("exec_command", "first", `{"cmd":"git commit -m first","workdir":"/first"}`, `{"session_id":7,"output":""}`),
-			call("exec", "batch-poll", `text(await tools.write_stdin({session_id:7})); text(await tools.write_stdin({session_id:8}))`, `{"session_id":7,"output":"[main abc1234] First\n"}`),
+			call("exec", "batch-poll", `text(await tools.write_stdin({session_id:7})); text(await tools.write_stdin({session_id:8}))`, `{"session_id":7,"output":"[main `+testFullSHA1+`] First\n"}`),
 			userMsg("s1", 4, "Record the second fix"),
 			call("exec_command", "second", `{"cmd":"git commit -m second","workdir":"/second"}`, `{"session_id":7,"output":""}`),
-			call("write_stdin", "final-poll", `{"session_id":7}`, "[main def5678] Second\n"),
+			call("write_stdin", "final-poll", `{"session_id":7}`, "[main "+testFullSHA2+"] Second\n"),
 		},
 		want: []ownedCommit{
-			{"abc1234", "first", "/first", "Record the parser fix", tsZero, 2},
-			{"def5678", "second", "/second", "Record the second fix", tsZero, 5},
+			{testFullSHA1, "first", "/first", "Record the parser fix", tsZero, 2},
+			{testFullSHA2, "second", "/second", "Record the second fix", tsZero, 5},
 		},
 	})
 
@@ -884,11 +899,11 @@ func TestCommitLinksNativePollOwnership(t *testing.T) {
 		codeMode                           bool
 		count                              int
 	}{
-		{"code mode process", `{"session_id":7,"output":""}`, `{"session_id":7,"output":"still running"}`, `{"session_id":7,"output":"[main abc1234] Fix parser\n"}`, true, 1},
-		{"text process", "Chunk ID: abc\nWall time: 1 seconds\nProcess running with session ID 7\nFinal output:\n", "Chunk ID: def\nWall time: 1 seconds\nProcess running with session ID 7\nFinal output:\nstill running", "Chunk ID: end\nWall time: 1 seconds\nProcess exited with code 0\nFinal output:\n[main abc1234] Second commit\n", false, 1},
-		{"wrapped text process", `[{"type":"input_text","text":"Process running with session ID 7\nFinal output:\n"}]`, `[{"type":"input_text","text":"Process running with session ID 7\nFinal output:\nstill running"}]`, "Chunk ID: end\nWall time: 1 seconds\nProcess exited with code 0\nFinal output:\n[main abc1234] Second commit\n", false, 1},
-		{"partial summary", "Process running with session ID 7\nFinal output:\n[main 123abcd] First commit\n", "Process running with session ID 7\nFinal output:\nstill running", "Process exited with code 0\nFinal output:\n[main abc1234] Second commit\n", false, 2},
-		{"code mode partial summary", `{"session_id":7,"output":"[main 123abcd] First commit\n"}`, `{"session_id":7,"output":"still running"}`, `{"session_id":7,"output":"[main abc1234] Second commit\n"}`, true, 2},
+		{"code mode process", `{"session_id":7,"output":""}`, `{"session_id":7,"output":"still running"}`, `{"session_id":7,"output":"[main ` + testFullSHA1 + `] Fix parser\n"}`, true, 1},
+		{"text process", "Chunk ID: abc\nWall time: 1 seconds\nProcess running with session ID 7\nFinal output:\n", "Chunk ID: def\nWall time: 1 seconds\nProcess running with session ID 7\nFinal output:\nstill running", "Chunk ID: end\nWall time: 1 seconds\nProcess exited with code 0\nFinal output:\n[main " + testFullSHA1 + "] Second commit\n", false, 1},
+		{"wrapped text process", `[{"type":"input_text","text":"Process running with session ID 7\nFinal output:\n"}]`, `[{"type":"input_text","text":"Process running with session ID 7\nFinal output:\nstill running"}]`, "Chunk ID: end\nWall time: 1 seconds\nProcess exited with code 0\nFinal output:\n[main " + testFullSHA1 + "] Second commit\n", false, 1},
+		{"partial summary", "Process running with session ID 7\nFinal output:\n[main " + testFullSHA3 + "] First commit\n", "Process running with session ID 7\nFinal output:\nstill running", "Process exited with code 0\nFinal output:\n[main " + testFullSHA1 + "] Second commit\n", false, 2},
+		{"code mode partial summary", `{"session_id":7,"output":"[main ` + testFullSHA3 + `] First commit\n"}`, `{"session_id":7,"output":"still running"}`, `{"session_id":7,"output":"[main ` + testFullSHA1 + `] Second commit\n"}`, true, 2},
 	} {
 		tool, input := "exec_command", `{"cmd":"git commit -m first && git commit -m second","workdir":"/repo"}`
 		messages := []Message{call(tool, "commit-call", input, tt.initial)}
@@ -896,7 +911,7 @@ func TestCommitLinksNativePollOwnership(t *testing.T) {
 		for i, result := range []struct{ input, output string }{
 			{`{"session_id":7,"chars":""}`, tt.intermediate},
 			{`{"session_id":8,"chars":""}`, ""},
-			{`{"session_id":9,"chars":""}`, "[main def5678] Unrelated commit\n"},
+			{`{"session_id":9,"chars":""}`, "[main " + testFullSHA2 + "] Unrelated commit\n"},
 			{`{"session_id":7,"chars":""}`, tt.final},
 		} {
 			tool := "write_stdin"
@@ -916,17 +931,17 @@ func TestCommitLinksNativePollOwnership(t *testing.T) {
 		}
 		want := []ownedCommit{}
 		if tt.count == 2 {
-			want = append(want, ownedCommit{"123abcd", "commit-call", "/repo", "Record the parser fix", tsZero, 2})
+			want = append(want, ownedCommit{testFullSHA3, "commit-call", "/repo", "Record the parser fix", tsZero, 2})
 		}
-		want = append(want, ownedCommit{"abc1234", "commit-call", "/repo", "Record the parser fix", tsZero, 2})
+		want = append(want, ownedCommit{testFullSHA1, "commit-call", "/repo", "Record the parser fix", tsZero, 2})
 		cases = append(cases, ownershipCase{name: tt.name, cwd: "/work", messages: messages, want: want, splitAt: 5, emptyBefore: tt.count == 1})
 	}
 	for _, output := range []struct {
 		name, result string
 		want         []ownedCommit
 	}{
-		{"identified poll batch", `[{"type":"input_text","text":"{\"session_id\":8,\"output\":\"[main def5678] Second\\n\"}"},{"type":"input_text","text":"{\"session_id\":7,\"output\":\"[main abc1234] First\\n\"}"}]`, []ownedCommit{{"abc1234", "commit-call", "/first", "Record the parser fix", tsZero, 2}, {"def5678", "second-call", "/second", "Record the second fix", tsZero, 4}}},
-		{"unidentified poll batch", `[{"type":"input_text","text":"{\"output\":\"[main def5678] Second\\n\"}"},{"type":"input_text","text":"{\"output\":\"[main abc1234] First\\n\"}"}]`, nil},
+		{"identified poll batch", `[{"type":"input_text","text":"{\"session_id\":8,\"output\":\"[main ` + testFullSHA2 + `] Second\\n\"}"},{"type":"input_text","text":"{\"session_id\":7,\"output\":\"[main ` + testFullSHA1 + `] First\\n\"}"}]`, []ownedCommit{{testFullSHA1, "commit-call", "/first", "Record the parser fix", tsZero, 2}, {testFullSHA2, "second-call", "/second", "Record the second fix", tsZero, 4}}},
+		{"unidentified poll batch", `[{"type":"input_text","text":"{\"output\":\"[main ` + testFullSHA2 + `] Second\\n\"}"},{"type":"input_text","text":"{\"output\":\"[main ` + testFullSHA1 + `] First\\n\"}"}]`, nil},
 	} {
 		cases = append(cases, ownershipCase{
 			name: output.name,
@@ -940,14 +955,14 @@ func TestCommitLinksNativePollOwnership(t *testing.T) {
 		})
 	}
 	for _, summary := range []struct{ name, output string }{
-		{"summary in mixed call", "[main abc1234] First\n"},
+		{"summary in mixed call", "[main " + testFullSHA1 + "] First\n"},
 		{"summary in later poll", "still running"},
 	} {
 		firstOutput, err := json.Marshal(map[string]any{"session_id": 7, "output": summary.output})
 		require.NoError(t, err)
 		result, err := json.Marshal([]map[string]string{
 			{"type": "input_text", "text": string(firstOutput)},
-			{"type": "input_text", "text": `{"session_id":8,"output":"[main def5678] Second\n"}`},
+			{"type": "input_text", "text": `{"session_id":8,"output":"[main ` + testFullSHA2 + `] Second\n"}`},
 		})
 		require.NoError(t, err)
 		mixed := call("exec", "second-call", `text(await tools.write_stdin({session_id:7})); text(await tools.exec_command({cmd:"git commit -m second",workdir:"/second"}))`, string(result))
@@ -958,10 +973,10 @@ func TestCommitLinksNativePollOwnership(t *testing.T) {
 				call("exec_command", "commit-call", `{"cmd":"git commit -m first","workdir":"/first"}`, `{"session_id":7,"output":""}`),
 				userMsg("s1", 3, "Record the second fix"),
 				mixed,
-				call("write_stdin", "poll-first", `{"session_id":7}`, "[main abc1234] First\n"),
+				call("write_stdin", "poll-first", `{"session_id":7}`, "[main "+testFullSHA1+"] First\n"),
 			},
 			want: []ownedCommit{
-				{"abc1234", "commit-call", "/first", "Record the parser fix", tsZero, 2},
+				{testFullSHA1, "commit-call", "/first", "Record the parser fix", tsZero, 2},
 			},
 		})
 	}
@@ -1006,7 +1021,7 @@ func TestCommitLinksNativePollOwnership(t *testing.T) {
 func TestCommitLinkMirrorRows(t *testing.T) {
 	d := testDB(t)
 	insertSession(t, d, "s1", "project-a")
-	insertMessages(t, d, commitMessages("s1", `{"command":"git commit -m fix"}`, "[main abc1234] Fix parser")...)
+	insertMessages(t, d, commitMessages("s1", `{"command":"git commit -m fix"}`, "[main "+testFullSHA1+"] Fix parser")...)
 	require.NoError(t, d.SoftDeleteSession(t.Context(), "s1"))
 	rows, err := d.SessionCommitLinkRows(t.Context(), "s1")
 	require.NoError(t, err)
@@ -1025,13 +1040,13 @@ func TestCommitLinkMirrorRows(t *testing.T) {
 	retained, err = d.RetainedCommitLinkRows(t.Context())
 	require.NoError(t, err)
 	require.Len(t, retained, 1)
-	assert.Equal(t, "abc1234", retained[0].SHA)
+	assert.Equal(t, testFullSHA1, retained[0].SHA)
 	assert.Nil(t, retained[0].TurnOrdinal)
 	assert.Empty(t, retained[0].TurnText)
 
 	old := testDB(t)
 	insertSession(t, old, "s1", "project-a")
-	insertMessages(t, old, commitMessages("s1", `{"command":"git commit -m fix"}`, "[main abc1234] Fix parser")...)
+	insertMessages(t, old, commitMessages("s1", `{"command":"git commit -m fix"}`, "[main "+testFullSHA1+"] Fix parser")...)
 	session, err := old.GetSession(t.Context(), "s1")
 	require.NoError(t, err)
 	session.Project = "project-b"
@@ -1044,7 +1059,7 @@ func TestCommitLinkMirrorRows(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, retained, 1)
 	assert.Equal(t, "project-b", retained[0].Project)
-	assert.Equal(t, "abc1234", retained[0].SHA)
+	assert.Equal(t, testFullSHA1, retained[0].SHA)
 }
 
 func TestTrailerCommitTurnRecency(t *testing.T) {
@@ -1069,12 +1084,12 @@ func TestTrailerCommitTurnRecency(t *testing.T) {
 				Message{SessionID: "editor", Ordinal: 3, Role: "assistant", Content: "Opened the pull request", Timestamp: tt.activityTime},
 			)
 			sha := strings.Repeat("a", 40)
-			_, err := d.StoreTrailerCommitLinks(t.Context(), "repo", []gitlog.TrailerCommit{{SHA: sha, Sessions: []string{"claude:editor"}, CommittedAt: tt.authorTime}})
+			_, err := d.StoreTrailerCommitLinks(t.Context(), "repo", "", []gitlog.TrailerCommit{{SHA: sha, Sessions: []string{"claude:editor"}, CommittedAt: tt.authorTime}})
 			require.NoError(t, err)
 			session, err := d.SessionCommitLinks(t.Context(), "editor")
 			require.NoError(t, err)
 			require.Len(t, session.Commits, 1)
-			commits, err := d.CommitSessionLinks(t.Context(), []string{sha})
+			commits, err := d.CommitSessionLinks(t.Context(), []string{sha}, "")
 			require.NoError(t, err)
 			require.Len(t, commits.Commits, 1)
 			require.Len(t, commits.Commits[0].Links, 1)
@@ -1091,61 +1106,92 @@ func TestTrailerCommitTranscriptPrefix(t *testing.T) {
 	const firstSHA = "abc1234000000000000000000000000000000000"
 	const secondSHA = "abc1234111111111111111111111111111111111"
 	for _, tt := range []struct {
-		name          string
-		transcriptSHA string
-		collision     bool
-		wantSHAs      []string
+		name            string
+		transcriptSHA   string
+		trailers        []gitlog.TrailerCommit
+		wantSourcesByID map[string]string
+		wantAmbiguous   bool
 	}{
-		{"prefix", "abc1234", false, []string{"abc1234"}},
-		{"exact", firstSHA, false, []string{firstSHA}},
-		{"later prefix collision", "abc1234", true, []string{"abc1234"}},
+		{
+			name:          "prefix promoted to full trailer SHA",
+			transcriptSHA: "abc1234",
+			trailers: []gitlog.TrailerCommit{
+				{SHA: firstSHA, Subject: "Fix parser", Sessions: []string{"claude:editor"}, CommittedAt: tsZero},
+			},
+			wantSourcesByID: map[string]string{firstSHA: "transcript"},
+		},
+		{
+			name:          "exact full SHA",
+			transcriptSHA: firstSHA,
+			trailers: []gitlog.TrailerCommit{
+				{SHA: firstSHA, Subject: "Fix parser", Sessions: []string{"claude:editor"}, CommittedAt: tsZero},
+			},
+			wantSourcesByID: map[string]string{firstSHA: "transcript"},
+		},
+		{
+			name:          "prefix collision disambiguated by subject keeps both full SHAs",
+			transcriptSHA: "abc1234",
+			trailers: []gitlog.TrailerCommit{
+				{SHA: firstSHA, Subject: "Fix parser", Sessions: []string{"claude:editor"}, CommittedAt: tsZero},
+				{SHA: secondSHA, Subject: "Other commit", Sessions: []string{"claude:editor"}, CommittedAt: tsZero},
+			},
+			wantSourcesByID: map[string]string{firstSHA: "transcript", secondSHA: "trailer"},
+			wantAmbiguous:   true,
+		},
+		{
+			name:          "ambiguous prefix collision with same subject keeps both full trailer SHAs",
+			transcriptSHA: "abc1234",
+			trailers: []gitlog.TrailerCommit{
+				{SHA: firstSHA, Subject: "Fix parser", Sessions: []string{"claude:editor"}, CommittedAt: tsZero},
+				{SHA: secondSHA, Subject: "Fix parser", Sessions: []string{"claude:editor"}, CommittedAt: tsZero},
+			},
+			wantSourcesByID: map[string]string{firstSHA: "trailer", secondSHA: "trailer"},
+			wantAmbiguous:   true,
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			d := testDB(t)
 			insertSession(t, d, "editor", "project-a")
 			insertMessages(t, d, commitMessages("editor", `{"command":"git commit -m fix"}`, "[main "+tt.transcriptSHA+"] Fix parser")...)
-			commits := []gitlog.TrailerCommit{
-				{SHA: firstSHA, Sessions: []string{"claude:editor"}, CommittedAt: tsZero},
-			}
-			if tt.collision {
-				commits = append(commits, gitlog.TrailerCommit{SHA: secondSHA, Sessions: []string{"claude:editor"}, CommittedAt: tsZero})
-			}
-			_, err := d.StoreTrailerCommitLinks(t.Context(), "repo", commits)
+			_, err := d.StoreTrailerCommitLinks(t.Context(), "repo", "https://github.com/example/app.git", tt.trailers)
 			require.NoError(t, err)
 
 			session, err := d.SessionCommitLinks(t.Context(), "editor")
 			require.NoError(t, err)
-			var shas []string
+			gotSources := map[string]string{}
 			for _, link := range session.Commits {
-				shas = append(shas, link.SHA)
+				assert.True(t, IsFullCommitSHA(link.SHA), "must only return full SHA, got %q", link.SHA)
+				assert.Equal(t, "github.com/example/app", link.Origin)
+				gotSources[link.SHA] = link.Source
 			}
-			assert.ElementsMatch(t, tt.wantSHAs, shas)
-			for _, link := range session.Commits {
-				if link.SHA == tt.transcriptSHA {
-					assert.Equal(t, "transcript", link.Source)
-				}
-			}
-			found, err := d.CommitSessionLinks(t.Context(), []string{"abc1234"})
+			assert.Equal(t, tt.wantSourcesByID, gotSources)
+
+			found, err := d.CommitSessionLinks(t.Context(), []string{"abc1234"}, "")
 			require.NoError(t, err)
 			require.Len(t, found.Commits, 1)
-			require.Len(t, found.Commits[0].Links, 1)
-			shas = nil
+			require.Len(t, found.Commits[0].Links, len(tt.wantSourcesByID))
 			for _, link := range found.Commits[0].Links {
-				assert.False(t, link.Ambiguous)
+				assert.Equal(t, tt.wantAmbiguous, link.Ambiguous)
 				assert.Equal(t, "editor", link.SessionID)
-				shas = append(shas, link.SHA)
-				assert.Equal(t, "transcript", link.Source)
+				assert.Equal(t, tt.wantSourcesByID[link.SHA], link.Source)
 			}
-			assert.ElementsMatch(t, tt.wantSHAs, shas)
+
+			// Exact full-SHA lookup is always unambiguous and returns the full SHA.
+			exact, err := d.CommitSessionLinks(t.Context(), []string{firstSHA}, "git@github.com:example/app.git")
+			require.NoError(t, err)
+			require.Len(t, exact.Commits[0].Links, 1)
+			assert.Equal(t, firstSHA, exact.Commits[0].Links[0].SHA)
+			assert.False(t, exact.Commits[0].Links[0].Ambiguous)
+
 			// Replacing the transcript preserves its independent trailer evidence.
 			require.NoError(t, d.ReplaceSessionMessages(t.Context(), "editor", []Message{{SessionID: "editor", Ordinal: 0, Role: "user", Content: "Rewritten", Timestamp: tsZero}}))
 			session, err = d.SessionCommitLinks(t.Context(), "editor")
 			require.NoError(t, err)
-			wantTrailers := []string{firstSHA}
-			if tt.collision {
-				wantTrailers = append(wantTrailers, secondSHA)
+			wantTrailers := make([]string, 0, len(tt.trailers))
+			for _, tr := range tt.trailers {
+				wantTrailers = append(wantTrailers, tr.SHA)
 			}
-			shas = nil
+			var shas []string
 			for _, link := range session.Commits {
 				shas = append(shas, link.SHA)
 				assert.Equal(t, "trailer", link.Source)
@@ -1175,7 +1221,7 @@ func TestTrailerCommitUpsert(t *testing.T) {
 				_, err := d.getWriter().ExecContext(t.Context(), `UPDATE sessions SET local_modified_at=? WHERE id='editor'`, tsZero)
 				require.NoError(t, err)
 				c.Branch = tt.branches[i]
-				stored, err := d.StoreTrailerCommitLinks(t.Context(), repo, []gitlog.TrailerCommit{c})
+				stored, err := d.StoreTrailerCommitLinks(t.Context(), repo, "", []gitlog.TrailerCommit{c})
 				require.NoError(t, err)
 				if i >= tt.unchangedAfter {
 					assert.Zero(t, stored)
@@ -1191,7 +1237,7 @@ func TestTrailerCommitUpsert(t *testing.T) {
 					assert.Equal(t, 1, stored)
 				}
 			}
-			stored, err := d.StoreTrailerCommitLinks(t.Context(), tt.wantRepository, nil)
+			stored, err := d.StoreTrailerCommitLinks(t.Context(), tt.wantRepository, "", nil)
 			require.NoError(t, err)
 			assert.Zero(t, stored)
 			links, err := d.SessionCommitLinks(t.Context(), "editor")
@@ -1221,13 +1267,13 @@ func TestTrailerCommitProjectSurvivesPurge(t *testing.T) {
 			} else {
 				insertMessages(t, d, userMsg(id, 0, "Save the edit"))
 			}
-			_, err := d.StoreTrailerCommitLinks(t.Context(), "repo", []gitlog.TrailerCommit{{SHA: strings.Repeat("a", 40), Sessions: []string{"claude:editor"}, CommittedAt: tsZero}})
+			_, err := d.StoreTrailerCommitLinks(t.Context(), "repo", "", []gitlog.TrailerCommit{{SHA: strings.Repeat("a", 40), Sessions: []string{"claude:editor"}, CommittedAt: tsZero}})
 			require.NoError(t, err)
 			if tt.storeAfter {
 				links, err := d.SessionCommitLinks(t.Context(), id)
 				require.NoError(t, err)
 				assert.Empty(t, links.Commits)
-				matches, err := d.CommitSessionLinks(t.Context(), []string{strings.Repeat("a", 40)})
+				matches, err := d.CommitSessionLinks(t.Context(), []string{strings.Repeat("a", 40)}, "")
 				require.NoError(t, err)
 				require.Len(t, matches.Commits, 1)
 				assert.Empty(t, matches.Commits[0].Links)
@@ -1263,4 +1309,115 @@ func TestTrailerCommitProjectSurvivesPurge(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCommitLinksOriginNormalizationAndFiltering(t *testing.T) {
+	for _, tc := range []struct {
+		raw     string
+		want    string
+		wantErr bool
+	}{
+		{raw: "", want: ""},
+		{raw: "   ", want: ""},
+		{raw: "https://github.com/Example/Repo.git", want: "github.com/Example/Repo"},
+		{raw: "git@github.com:Example/Repo.git", want: "github.com/Example/Repo"},
+		{raw: "ssh://git@github.com:22/Example/Repo", want: "github.com/Example/Repo"},
+		{raw: "https://user:token@github.com/Example/Repo.git", want: "github.com/Example/Repo"},
+		{raw: "github.com/Example/Repo", want: "github.com/Example/Repo"},
+		{raw: "localhost/team/app", want: "localhost/team/app"},
+		{raw: "/tmp/local-repo", wantErr: true},
+		{raw: "file:///tmp/local-repo", wantErr: true},
+		{raw: "not-a-remote", wantErr: true},
+		{raw: "relative/path", wantErr: true},
+	} {
+		t.Run(tc.raw, func(t *testing.T) {
+			got, err := NormalizeCommitOrigin(tc.raw)
+			if tc.wantErr {
+				require.ErrorIs(t, err, ErrInvalidCommitOrigin)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+
+	d := testDB(t)
+	insertSession(t, d, "repo-a", "project-a")
+	insertSession(t, d, "repo-b", "project-b")
+	insertSession(t, d, "no-origin", "project-c")
+	for _, id := range []string{"repo-a", "repo-b", "no-origin"} {
+		insertMessages(t, d, commitMessages(id, `{"command":"git commit -m fix"}`, "[main "+testFullSHA1+"] Fix parser")...)
+	}
+	_, err := d.StoreResolvedCommitLinks(t.Context(), []CommitLink{
+		{SessionID: "repo-a", SHA: testFullSHA1, Branch: "main", Subject: "Fix parser", Origin: "https://github.com/org/repo-a.git", MessageOrdinal: 2, CallIndex: 0, ToolUseID: "commit-call", CommittedAt: tsZero},
+		{SessionID: "repo-b", SHA: testFullSHA1, Branch: "main", Subject: "Fix parser", Origin: "git@github.com:org/repo-b.git", MessageOrdinal: 2, CallIndex: 0, ToolUseID: "commit-call", CommittedAt: tsZero},
+	})
+	require.NoError(t, err)
+
+	all, err := d.CommitSessionLinks(t.Context(), []string{testFullSHA1}, "")
+	require.NoError(t, err)
+	require.Len(t, all.Commits[0].Links, 3)
+
+	onlyA, err := d.CommitSessionLinks(t.Context(), []string{testFullSHA1}, "git@github.com:org/repo-a.git")
+	require.NoError(t, err)
+	require.Len(t, onlyA.Commits[0].Links, 1)
+	assert.Equal(t, "repo-a", onlyA.Commits[0].Links[0].SessionID)
+	assert.Equal(t, "github.com/org/repo-a", onlyA.Commits[0].Links[0].Origin)
+
+	onlyB, err := d.CommitSessionLinks(t.Context(), []string{testFullSHA1}, "github.com/org/repo-b")
+	require.NoError(t, err)
+	require.Len(t, onlyB.Commits[0].Links, 1)
+	assert.Equal(t, "repo-b", onlyB.Commits[0].Links[0].SessionID)
+
+	_, err = d.CommitSessionLinks(t.Context(), []string{testFullSHA1}, "/local/only")
+	require.ErrorIs(t, err, ErrInvalidCommitOrigin)
+}
+
+func TestCommitLinksResolvedPreservedAcrossRewriteAndRebuild(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "s1", "project-a", func(s *Session) { s.Cwd = "/work/repo" })
+	msgs := commitMessages("s1", `{"command":"git commit -m fix"}`, "[main abc1234] Fix parser")
+	insertMessages(t, d, msgs...)
+
+	// Unresolved short prefix must not be stored.
+	before, err := d.SessionCommitLinks(t.Context(), "s1")
+	require.NoError(t, err)
+	assert.Empty(t, before.Commits)
+
+	// Storing a short SHA via StoreResolvedCommitLinks must be ignored.
+	storedShort, err := d.StoreResolvedCommitLinks(t.Context(), []CommitLink{{
+		SessionID: "s1", SHA: "abc1234", Branch: "main", Subject: "Fix parser", Repository: "/work/repo", MessageOrdinal: 2, CallIndex: 0, ToolUseID: "commit-call", CommittedAt: tsZero,
+	}})
+	require.NoError(t, err)
+	assert.Zero(t, storedShort)
+
+	// Store the resolved full SHA + origin.
+	stored, err := d.StoreResolvedCommitLinks(t.Context(), []CommitLink{{
+		SessionID: "s1", SHA: testFullSHA1, Branch: "main", Subject: "Fix parser", Repository: "/work/repo", Origin: "https://github.com/org/repo.git", MessageOrdinal: 2, CallIndex: 0, ToolUseID: "commit-call", CommittedAt: tsZero,
+	}})
+	require.NoError(t, err)
+	assert.Equal(t, 1, stored)
+
+	// Appending or rewriting the session with the same short-SHA transcript preserves the resolved full SHA + origin.
+	appended := append(append([]Message(nil), msgs...), Message{SessionID: "s1", Ordinal: 3, Role: "user", Content: "Follow up"})
+	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "s1", appended))
+	afterRewrite, err := d.SessionCommitLinks(t.Context(), "s1")
+	require.NoError(t, err)
+	require.Len(t, afterRewrite.Commits, 1)
+	assert.Equal(t, testFullSHA1, afterRewrite.Commits[0].SHA)
+	assert.Equal(t, "github.com/org/repo", afterRewrite.Commits[0].Origin)
+
+	// Full rebuild (reparsed session + CopySessionMetadataFrom) preserves the resolved full SHA even without the checkout.
+	rebuilt := testDB(t)
+	insertSession(t, rebuilt, "s1", "project-a", func(s *Session) { s.Cwd = "/work/repo" })
+	insertMessages(t, rebuilt, appended...)
+	preRestore, err := rebuilt.SessionCommitLinks(t.Context(), "s1")
+	require.NoError(t, err)
+	assert.Empty(t, preRestore.Commits)
+	require.NoError(t, rebuilt.CopySessionMetadataFrom(t.Context(), d.Path()))
+	postRestore, err := rebuilt.SessionCommitLinks(t.Context(), "s1")
+	require.NoError(t, err)
+	require.Len(t, postRestore.Commits, 1)
+	assert.Equal(t, testFullSHA1, postRestore.Commits[0].SHA)
+	assert.Equal(t, "github.com/org/repo", postRestore.Commits[0].Origin)
 }

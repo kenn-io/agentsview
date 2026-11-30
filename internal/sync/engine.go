@@ -6711,7 +6711,12 @@ func (e *Engine) syncAllLocked(
 	if e.soleArchiveWriter.Load() {
 		ctx = e.withSourceFreshnessSnapshot(ctx, all)
 	}
-	options := collectAndBatchOptions{}
+	affectedSessionIDs := make(changedSessionLinks)
+	options := collectAndBatchOptions{
+		observeResult: func(job syncJob) {
+			affectedSessionIDs.observe(job, e.idPrefix)
+		},
+	}
 	if wave != nil {
 		sortDiscoveredFilesByMtime(ctx, all)
 		options.afterWrite = wave.onWrite
@@ -6897,8 +6902,21 @@ func (e *Engine) syncAllLocked(
 		MessagesIndexed: stats.messagesIndexed,
 	})
 
-	if since.IsZero() && scope == nil && e.archiveRebuildIndex == nil {
-		stats.RecordLinksUpdated(e.reconcileCommitTrailersLocked(ctx))
+	if e.archiveRebuildIndex == nil {
+		if since.IsZero() && scope == nil {
+			stats.RecordLinksUpdated(e.reconcileCommitTrailersLocked(ctx))
+		}
+		if len(affectedSessionIDs) > 0 {
+			sessionIDs := make([]string, 0, len(affectedSessionIDs))
+			for id := range affectedSessionIDs {
+				sessionIDs = append(sessionIDs, id)
+			}
+			slices.Sort(sessionIDs)
+			stats.RecordLinksUpdated(e.resolveTranscriptCommitLinksForSessions(ctx, sessionIDs))
+		}
+		if since.IsZero() && scope == nil {
+			stats.RecordLinksUpdated(e.resolvePendingTranscriptCommitLinksLocked(ctx))
+		}
 	}
 	// Store the anomaly-folded stats so LastSyncStats (UI) matches the
 	// value returned to the CLI summary. The deferred applyTo only reads
@@ -13903,6 +13921,9 @@ func (e *Engine) processAndWriteSessionFile(
 				"link incremental subagent sessions: %w", err)
 		}
 		sessionsChanged = sessionsChanged || linked > 0
+		if e.resolveTranscriptCommitLinksForSessions(ctx, []string{res.incremental.sessionID}) > 0 {
+			sessionsChanged = true
+		}
 		return false, sessionsChanged, nil
 	}
 
@@ -14024,6 +14045,9 @@ func (e *Engine) processAndWriteSessionFile(
 		)
 	}
 	sessionsChanged = sessionsChanged || linked > 0
+	if e.resolveTranscriptCommitLinksForSessions(ctx, writtenIDs) > 0 {
+		sessionsChanged = true
+	}
 	if sourceComplete && atomicDAG {
 		if err := e.db.SetSessionDataVersionsContext(ctx,
 			writtenIDs, db.CurrentDataVersion(),

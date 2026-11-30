@@ -28,7 +28,7 @@ func TestClickHouseCommitLinksBeforeUpgradePush(t *testing.T) {
 		require.ErrorIs(t, err, db.ErrCommitLinksUnavailable)
 	})
 	t.Run("commit", func(t *testing.T) {
-		_, err := store.CommitSessionLinks(t.Context(), []string{"abc1234"})
+		_, err := store.CommitSessionLinks(t.Context(), []string{"abc1234"}, "")
 		require.ErrorIs(t, err, db.ErrCommitLinksUnavailable)
 	})
 }
@@ -49,9 +49,9 @@ func TestClickHouseCommitLinkParity(t *testing.T) {
 	})
 	_, err = store.DB().ExecContext(t.Context(), `ALTER TABLE commit_links UPDATE turn_text='damaged' WHERE session_id='commit-live' SETTINGS mutations_sync=2`)
 	require.NoError(t, err)
-	_, err = store.DB().ExecContext(t.Context(), `DELETE FROM sync_metadata WHERE key=? SETTINGS mutations_sync=2`, syncer.archiveKey("agentsview_commit_links_ready_v2"))
+	_, err = store.DB().ExecContext(t.Context(), `DELETE FROM sync_metadata WHERE key=? SETTINGS mutations_sync=2`, syncer.archiveKey("agentsview_commit_links_ready_v3"))
 	require.NoError(t, err)
-	require.NoError(t, writeMetadata(t.Context(), syncer.conn, map[string]string{syncer.archiveKey("agentsview_commit_links_ready"): "1"}))
+	require.NoError(t, writeMetadata(t.Context(), syncer.conn, map[string]string{syncer.archiveKey("agentsview_commit_links_ready_v2"): "1"}))
 	result, err := syncer.Push(t.Context(), false, nil)
 	require.NoError(t, err)
 	assert.True(t, result.Full)
@@ -66,9 +66,9 @@ func TestClickHouseCommitLinkParity(t *testing.T) {
 	gotDeleted, err := store.SessionCommitLinks(t.Context(), "commit-delete")
 	require.NoError(t, err)
 	assert.Equal(t, wantDeleted, gotDeleted)
-	wantLookup, err := local.CommitSessionLinks(t.Context(), []string{"abc1234567890123456789012345678901234567"})
+	wantLookup, err := local.CommitSessionLinks(t.Context(), []string{"abc1234567890123456789012345678901234567"}, "")
 	require.NoError(t, err)
-	gotLookup, err := store.CommitSessionLinks(t.Context(), []string{"abc1234567890123456789012345678901234567"})
+	gotLookup, err := store.CommitSessionLinks(t.Context(), []string{"abc1234567890123456789012345678901234567"}, "")
 	require.NoError(t, err)
 	assert.Equal(t, wantLookup, gotLookup)
 	syncer.projects = []string{"other"}

@@ -68,7 +68,7 @@ func TestResyncAbortsOnCommitTrailerCopyFailure(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, stats.Aborted)
 	assert.NoFileExists(t, engine.ResyncTempPath())
-	found, err := database.CommitSessionLinks(t.Context(), []string{first})
+	found, err := database.CommitSessionLinks(t.Context(), []string{first}, "")
 	require.NoError(t, err)
 	require.Len(t, found.Commits[0].Links, 1)
 	assert.Equal(t, first, found.Commits[0].Links[0].SHA)
@@ -227,7 +227,7 @@ func TestReconcileCommitTrailersProtectedGitConfig(t *testing.T) {
 			engine.goos = "darwin"
 			engine.homeDir = home
 			engine.ReconcileCommitTrailers(t.Context())
-			found, err := database.CommitSessionLinks(t.Context(), []string{sha})
+			found, err := database.CommitSessionLinks(t.Context(), []string{sha}, "")
 			require.NoError(t, err)
 			require.Len(t, found.Commits, 1)
 			if tt.wantLink {
@@ -290,7 +290,7 @@ func TestReconcileCommitTrailersNewCommit(t *testing.T) {
 				assert.Equal(t, 1, engine.LastSyncStats().LinksUpdated)
 			}
 			assert.Equal(t, []string{"sessions"}, emitter.got())
-			found, err := database.CommitSessionLinks(t.Context(), []string{second[:7]})
+			found, err := database.CommitSessionLinks(t.Context(), []string{second[:7]}, "")
 			require.NoError(t, err)
 			require.Len(t, found.Commits[0].Links, 1)
 			assert.Equal(t, second, found.Commits[0].Links[0].SHA)

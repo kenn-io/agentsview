@@ -13,17 +13,17 @@ type CommitLinkQuerier interface {
 }
 
 func readCommitLinks(ctx context.Context, q CommitLinkQuerier, retained bool, where string, args ...any) ([]db.CommitLink, error) {
-	source := `SELECT session_id,sha,branch,subject,repository,message_ordinal,call_index,tool_use_id,committed_at,turn_ordinal,turn_text,project,retained, '' AS source_archive_id, CASE WHEN retained THEN 2 ELSE 0 END AS priority FROM commit_links`
+	source := `SELECT session_id,sha,branch,subject,repository,origin,message_ordinal,call_index,tool_use_id,committed_at,turn_ordinal,turn_text,project,retained, '' AS source_archive_id, CASE WHEN retained THEN 2 ELSE 0 END AS priority FROM commit_links`
 	if retained {
 		// NULLIF supplies a typed null for both PostgreSQL and ClickHouse.
-		source += ` UNION ALL SELECT *, 1 AS priority FROM (SELECT session_id,sha,branch,subject,repository,message_ordinal,call_index,tool_use_id,committed_at,NULLIF(0,0) AS turn_ordinal,'' AS turn_text,'' AS project,TRUE AS retained,source_archive_id FROM retained_commit_links) owned`
+		source += ` UNION ALL SELECT *, 1 AS priority FROM (SELECT session_id,sha,branch,subject,repository,origin,message_ordinal,call_index,tool_use_id,committed_at,NULLIF(0,0) AS turn_ordinal,'' AS turn_text,'' AS project,TRUE AS retained,source_archive_id FROM retained_commit_links) owned`
 	}
-	rows, err := q.QueryContext(ctx, `SELECT session_id,sha,branch,subject,repository,message_ordinal,call_index,tool_use_id,committed_at,missing,turn_ordinal,turn_text FROM (
- SELECT l.session_id,l.sha,l.branch,l.subject,l.repository,l.message_ordinal,l.call_index,l.tool_use_id,l.committed_at,
+	rows, err := q.QueryContext(ctx, `SELECT session_id,sha,branch,subject,repository,origin,message_ordinal,call_index,tool_use_id,committed_at,missing,turn_ordinal,turn_text FROM (
+ SELECT l.session_id,l.sha,l.branch,l.subject,l.repository,l.origin,l.message_ordinal,l.call_index,l.tool_use_id,l.committed_at,
  (COALESCE(s.id,'')='' OR s.deleted_at IS NOT NULL) AS missing,l.turn_ordinal,l.turn_text,
  ROW_NUMBER() OVER (PARTITION BY l.session_id,l.sha ORDER BY l.priority,l.source_archive_id) AS rank
  FROM (`+source+`) l LEFT JOIN sessions s ON s.id=l.session_id
- WHERE (l.retained OR COALESCE(s.id,'')<>'') AND (NOT l.retained OR COALESCE(s.id,'')='') AND (`+where+`)
+ WHERE (l.retained OR COALESCE(s.id,'')<>'') AND (NOT l.retained OR COALESCE(s.id,'')='') AND length(l.sha) IN (40,64) AND (`+where+`)
  ) ranked WHERE rank=1 ORDER BY session_id,message_ordinal,committed_at,call_index,sha`, args...)
 	if err != nil {
 		return nil, err
@@ -34,7 +34,7 @@ func readCommitLinks(ctx context.Context, q CommitLinkQuerier, retained bool, wh
 		var l db.CommitLink
 		var ordinal sql.NullInt64
 		var text string
-		if err := rows.Scan(&l.SessionID, &l.SHA, &l.Branch, &l.Subject, &l.Repository, &l.MessageOrdinal, &l.CallIndex, &l.ToolUseID, &l.CommittedAt, &l.Missing, &ordinal, &text); err != nil {
+		if err := rows.Scan(&l.SessionID, &l.SHA, &l.Branch, &l.Subject, &l.Repository, &l.Origin, &l.MessageOrdinal, &l.CallIndex, &l.ToolUseID, &l.CommittedAt, &l.Missing, &ordinal, &text); err != nil {
 			return nil, err
 		}
 		l.Source = "transcript"
@@ -59,8 +59,12 @@ func SessionCommitLinks(ctx context.Context, q CommitLinkQuerier, dialect db.Que
 	return &db.SessionCommitList{Commits: links}, nil
 }
 
-func CommitSessionLinks(ctx context.Context, q CommitLinkQuerier, dialect db.QueryDialect, retained bool, shas []string) (*db.CommitSessionList, error) {
+func CommitSessionLinks(ctx context.Context, q CommitLinkQuerier, dialect db.QueryDialect, retained bool, shas []string, origin string) (*db.CommitSessionList, error) {
 	queries, err := db.NormalizeCommitSHAs(shas)
+	if err != nil {
+		return nil, err
+	}
+	normOrigin, err := db.NormalizeCommitOrigin(origin)
 	if err != nil {
 		return nil, err
 	}
@@ -68,16 +72,25 @@ func CommitSessionLinks(ctx context.Context, q CommitLinkQuerier, dialect db.Que
 	b := db.NewQueryBuilder(dialect, 0)
 	var predicates []string
 	for _, sha := range queries {
-		predicates = append(predicates, "l.sha LIKE "+b.Add(sha+"%")+" OR "+b.Add(sha)+" LIKE l.sha || '%'")
+		if db.IsFullCommitSHA(sha) {
+			predicates = append(predicates, "l.sha="+b.Add(sha))
+		} else {
+			predicates = append(predicates, "l.sha LIKE "+b.Add(sha+"%"))
+		}
 	}
-	links, err := readCommitLinks(ctx, q, retained, strings.Join(predicates, " OR "), b.Args()...)
+	where := "(" + strings.Join(predicates, " OR ") + ")"
+	if normOrigin != "" {
+		where += " AND l.origin=" + b.Add(normOrigin)
+	}
+	links, err := readCommitLinks(ctx, q, retained, where, b.Args()...)
 	if err != nil {
 		return nil, err
 	}
 	for _, sha := range queries {
 		matches := []db.CommitLink{}
+		full := db.IsFullCommitSHA(sha)
 		for _, l := range links {
-			if strings.HasPrefix(l.SHA, sha) || strings.HasPrefix(sha, l.SHA) {
+			if (full && l.SHA == sha) || (!full && strings.HasPrefix(l.SHA, sha)) {
 				matches = append(matches, l)
 			}
 		}

@@ -41,7 +41,7 @@ const (
 	curationFingerprintKeyBase  = "agentsview_curation_fingerprint"
 	cursorUsageMaxIDKeyBase     = "agentsview_cursor_usage_max_id"
 	usageSnapshotReadyKeyBase   = "agentsview_usage_snapshot_ready"
-	commitLinksReadyKeyBase     = "agentsview_commit_links_ready_v2"
+	commitLinksReadyKeyBase     = "agentsview_commit_links_ready_v3"
 	messageDialogueReadyKeyBase = "agentsview_message_dialogue_ready"
 	storedCountRepairKeyBase    = "agentsview_stored_message_count_repair"
 	launcherRowsReadyKeyBase    = "agentsview_launcher_rows_ready"
@@ -612,7 +612,7 @@ var mirrorTables = []tableSpec{
 		name: "commit_links",
 		columns: []columnSpec{
 			col("session_id", tString), col("sha", tString),
-			col("branch", tString), col("subject", tString), col("repository", tString),
+			col("branch", tString), col("subject", tString), col("repository", tString), col("origin", tString),
 			col("message_ordinal", tInt), col("call_index", tInt), col("tool_use_id", tString),
 			col("committed_at", tString), col("turn_ordinal", tNullInt), col("turn_text", tString),
 			col("project", tString), col("retained", tBool),
@@ -637,7 +637,7 @@ var mirrorTables = []tableSpec{
 		name: "retained_commit_links",
 		columns: []columnSpec{
 			col("source_archive_id", tString), col("session_id", tString), col("sha", tString),
-			col("branch", tString), col("subject", tString), col("repository", tString),
+			col("branch", tString), col("subject", tString), col("repository", tString), col("origin", tString),
 			col("message_ordinal", tInt), col("call_index", tInt), col("tool_use_id", tString),
 			col("committed_at", tString),
 		},

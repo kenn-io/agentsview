@@ -12,6 +12,7 @@ import (
 )
 
 func TestSessionCommits(t *testing.T) {
+	const fullSHA = "abc1234567890123456789012345678901234567"
 	dataDir := newAgentDataDir(t)
 	seedSession(t, dataDir, "s-commit", "project-a")
 	d, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
@@ -20,10 +21,10 @@ func TestSessionCommits(t *testing.T) {
 	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
 		{SessionID: "s-commit", Ordinal: 0, Role: "user", Content: "Fix\x1b parser\n" + strings.Repeat("x", 200) + "END", Timestamp: "2026-10-30T10:09:00Z"},
 		{SessionID: "s-commit", Ordinal: 1, Role: "assistant", HasToolUse: true, ToolCalls: []db.ToolCall{
-			{SessionID: "s-commit", ToolName: "Bash", Category: "Bash", ToolUseID: "exact-call", InputJSON: `{"command":"git commit -m fix"}`, ResultContent: "[main abc1234] Fix parser", ResultEvents: []db.ToolResultEvent{{Source: "tool_result", Content: "[main abc1234] Fix parser"}}},
+			{SessionID: "s-commit", ToolName: "Bash", Category: "Bash", ToolUseID: "exact-call", InputJSON: `{"command":"git commit -m fix"}`, ResultContent: "[main " + fullSHA + "] Fix parser", ResultEvents: []db.ToolResultEvent{{Source: "tool_result", Content: "[main " + fullSHA + "] Fix parser"}}},
 		}},
 	}))
-	_, err = d.StoreTrailerCommitLinks(t.Context(), "repo", []gitlog.TrailerCommit{{SHA: strings.Repeat("e", 40), Subject: "Editor commit", CommittedAt: "2026-10-30T10:10:00Z", Sessions: []string{"claude:s-commit"}}})
+	_, err = d.StoreTrailerCommitLinks(t.Context(), "repo", "", []gitlog.TrailerCommit{{SHA: strings.Repeat("e", 40), Subject: "Editor commit", CommittedAt: "2026-10-30T10:10:00Z", Sessions: []string{"claude:s-commit"}}})
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
 	t.Run("json", func(t *testing.T) {
@@ -43,7 +44,7 @@ func TestSessionCommits(t *testing.T) {
 		assert.Contains(t, out, "commit message")
 		assert.Contains(t, out, "Editor commit")
 		assert.Regexp(t, `SESSION\s+ORDINAL\s+TIME\s+SOURCE\s+SHA\s+BRANCH\s+SUBJECT\s+USER TURN`, out)
-		assert.Regexp(t, `s-commit\s+1\s+transcript\s+abc1234\s+main\s+Fix parser`, out)
+		assert.Regexp(t, `s-commit\s+1\s+transcript\s+`+fullSHA+`\s+main\s+Fix parser`, out)
 		assert.Contains(t, out, "0: Fix parser ")
 		assert.Contains(t, out, "(estimated)")
 		assert.Contains(t, out, "…")

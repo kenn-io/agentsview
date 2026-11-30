@@ -1181,8 +1181,18 @@ func (d *DB) CopyCommitTrailersFrom(ctx context.Context, sourcePath string) erro
 		return err
 	}
 	if hasTrailers {
-		if _, err := conn.ExecContext(ctx, `INSERT OR IGNORE INTO commit_trailers SELECT * FROM old_db.commit_trailers`); err != nil {
-			return fmt.Errorf("copying commit trailers: %w", err)
+		var hasOrigin bool
+		if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM old_db.pragma_table_info('commit_trailers') WHERE name='origin')`).Scan(&hasOrigin); err != nil {
+			return err
+		}
+		if hasOrigin {
+			if _, err := conn.ExecContext(ctx, `INSERT OR IGNORE INTO commit_trailers SELECT * FROM old_db.commit_trailers`); err != nil {
+				return fmt.Errorf("copying commit trailers: %w", err)
+			}
+		} else {
+			if _, err := conn.ExecContext(ctx, `INSERT OR IGNORE INTO commit_trailers (session_id,sha,branch,subject,repository,committed_at,project) SELECT * FROM old_db.commit_trailers`); err != nil {
+				return fmt.Errorf("copying commit trailers: %w", err)
+			}
 		}
 	}
 	return nil
@@ -1309,10 +1319,18 @@ func (d *DB) CopyExcludedSessionsFrom(
 			return err
 		}
 		if hasLinks {
+			var hasOrigin bool
+			if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM old_db.pragma_table_info('commit_links') WHERE name='origin')`).Scan(&hasOrigin); err != nil {
+				return err
+			}
+			originExpr := "''"
+			if hasOrigin {
+				originExpr = "l.origin"
+			}
 			if _, err := conn.ExecContext(ctx, `INSERT OR IGNORE INTO commit_links
-    (session_id,sha,branch,subject,repository,message_ordinal,call_index,tool_use_id,committed_at,project)
-    SELECT l.session_id,l.sha,l.branch,l.subject,l.repository,l.message_ordinal,l.call_index,l.tool_use_id,l.committed_at,l.project
-    FROM old_db.commit_links l WHERE NOT EXISTS (SELECT 1 FROM old_db.sessions s WHERE s.id=l.session_id)`); err != nil {
+    (session_id,sha,branch,subject,repository,origin,message_ordinal,call_index,tool_use_id,committed_at,project)
+    SELECT l.session_id,l.sha,l.branch,l.subject,l.repository,`+originExpr+`,l.message_ordinal,l.call_index,l.tool_use_id,l.committed_at,l.project
+    FROM old_db.commit_links l WHERE length(l.sha) IN (40,64) AND l.sha NOT GLOB '*[^0-9a-f]*' AND NOT EXISTS (SELECT 1 FROM old_db.sessions s WHERE s.id=l.session_id)`); err != nil {
 				return fmt.Errorf("copying excluded commit links: %w", err)
 			}
 		}
@@ -2222,6 +2240,9 @@ func (d *DB) CopySessionMetadataFrom(
 	if err := restoreBranchPushLinksTx(ctx, tx); err != nil {
 		return err
 	}
+	if err := restoreResolvedCommitLinksTx(ctx, tx, d.ArchiveContent() == config.ArchiveContentFull); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -2792,10 +2813,14 @@ FROM old_db.branch_pushes p JOIN `+tempIDsTable+` copied ON copied.source_id=p.s
 	}
 
 	if oldDBHasTable(ctx, tx, "commit_links") {
+		originExpr := "''"
+		if oldDBHasColumn(ctx, tx, "commit_links", "origin") {
+			originExpr = "origin"
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO commit_links
-   (session_id,sha,branch,subject,repository,message_ordinal,call_index,tool_use_id,committed_at,project)
-   SELECT `+sessionID+`,sha,branch,subject,repository,message_ordinal,call_index,tool_use_id,committed_at,project
-   FROM old_db.commit_links WHERE session_id IN (SELECT source_id FROM `+tempIDsTable+`)`); err != nil {
+   (session_id,sha,branch,subject,repository,origin,message_ordinal,call_index,tool_use_id,committed_at,project)
+   SELECT `+sessionID+`,sha,branch,subject,repository,`+originExpr+`,message_ordinal,call_index,tool_use_id,committed_at,project
+   FROM old_db.commit_links WHERE length(sha) IN (40,64) AND sha NOT GLOB '*[^0-9a-f]*' AND session_id IN (SELECT source_id FROM `+tempIDsTable+`)`); err != nil {
 			return fmt.Errorf("copying commit links: %w", err)
 		}
 	}

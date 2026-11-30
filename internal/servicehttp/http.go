@@ -1870,12 +1870,21 @@ func (b *httpBackend) SessionCommits(ctx context.Context, id string) (*db.Sessio
 	return response.JSON200, nil
 }
 
-func (b *httpBackend) CommitSessions(ctx context.Context, shas []string) (*db.CommitSessionList, error) {
+func (b *httpBackend) CommitSessions(ctx context.Context, shas []string, origin string) (*db.CommitSessionList, error) {
+	if strings.TrimSpace(origin) != "" {
+		if err := b.requireAPIVersion(ctx, service.CommitOriginAPIVersion, "commit origin filtering"); err != nil {
+			return nil, err
+		}
+	}
 	api, err := b.apiClient(b.client)
 	if err != nil {
 		return nil, err
 	}
-	response, err := api.PostAPIV1CommitsSessionsWithResponse(ctx, &apiclient.PostAPIV1CommitsSessionsRequestOptions{Body: &apiclient.PostAPIV1CommitsSessionsBody{Shas: shas}})
+	body := &apiclient.PostAPIV1CommitsSessionsBody{Shas: shas}
+	if origin != "" {
+		body.Origin = &origin
+	}
+	response, err := api.PostAPIV1CommitsSessionsWithResponse(ctx, &apiclient.PostAPIV1CommitsSessionsRequestOptions{Body: body})
 	if response == nil {
 		return nil, err
 	}

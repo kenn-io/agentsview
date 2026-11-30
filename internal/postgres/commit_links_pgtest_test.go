@@ -74,7 +74,7 @@ func TestPGPurgeKeepsMissingCommitLinks(t *testing.T) {
 				assert.Equal(t, "abc1234567890123456789012345678901234567", links.Commits[0].SHA)
 				assert.True(t, links.Commits[0].Missing)
 				assert.Nil(t, links.Commits[0].Turn)
-				matches, err := store.CommitSessionLinks(ctx, []string{"abc1234567890123456789012345678901234567"})
+				matches, err := store.CommitSessionLinks(ctx, []string{"abc1234567890123456789012345678901234567"}, "")
 				require.NoError(t, err)
 				assert.Contains(t, matches.Commits[0].Links, links.Commits[0])
 				var ordinal sql.NullInt64
@@ -117,8 +117,8 @@ func TestPGCommitLinkParity(t *testing.T) {
 	// The rollout marker must republish sessions whose cursor already exists.
 	_, err = pg.ExecContext(ctx, `UPDATE commit_links SET turn_text='damaged' WHERE session_id='commit-live'`)
 	require.NoError(t, err)
-	require.NoError(t, local.SetSyncState(ctx, "pg_commit_links_backfill_v2", ""))
-	require.NoError(t, local.SetSyncState(ctx, "pg_commit_links_backfill_v1", "1"))
+	require.NoError(t, local.SetSyncState(ctx, "pg_commit_links_backfill_v3", ""))
+	require.NoError(t, local.SetSyncState(ctx, "pg_commit_links_backfill_v2", "1"))
 	result, err := syncer.Push(ctx, false, nil)
 	require.NoError(t, err)
 	assert.Zero(t, result.Errors)
@@ -132,9 +132,9 @@ func TestPGCommitLinkParity(t *testing.T) {
 	gotDeleted, err := store.SessionCommitLinks(ctx, "commit-delete")
 	require.NoError(t, err)
 	assert.Equal(t, wantDeleted, gotDeleted)
-	wantLookup, err := local.CommitSessionLinks(ctx, []string{"abc1234567890123456789012345678901234567"})
+	wantLookup, err := local.CommitSessionLinks(ctx, []string{"abc1234567890123456789012345678901234567"}, "")
 	require.NoError(t, err)
-	gotLookup, err := store.CommitSessionLinks(ctx, []string{"abc1234567890123456789012345678901234567"})
+	gotLookup, err := store.CommitSessionLinks(ctx, []string{"abc1234567890123456789012345678901234567"}, "")
 	require.NoError(t, err)
 	assert.Equal(t, wantLookup, gotLookup)
 	// Refresh retained metadata, including an already retained row.
@@ -182,7 +182,7 @@ func TestPGCommitLinksBeforeUpgradePush(t *testing.T) {
 	require.NoError(t, err)
 	_, err = store.SessionCommitLinks(ctx, "commit-live")
 	require.ErrorIs(t, err, db.ErrCommitLinksUnavailable)
-	_, err = store.CommitSessionLinks(ctx, []string{"abc1234"})
+	_, err = store.CommitSessionLinks(ctx, []string{"abc1234"}, "")
 	require.ErrorIs(t, err, db.ErrCommitLinksUnavailable)
 }
 

@@ -51,6 +51,7 @@ func splitWhyPath(arg string) (path string, start, end int, err error) {
 
 func newWhyCommand() *cobra.Command {
 	var commit string
+	var origin string
 	cmd := &cobra.Command{
 		Use:     "why <path>[:<start>[-<end>]]",
 		Short:   "Find recorded sessions and prompts behind file lines or a commit",
@@ -62,6 +63,7 @@ func newWhyCommand() *cobra.Command {
 			}
 			result := whyResult{}
 			shas := []string{commit}
+			lookupOrigin := origin
 			if len(args) == 1 {
 				path, start, end, err := splitWhyPath(args[0])
 				if err != nil {
@@ -71,6 +73,13 @@ func newWhyCommand() *cobra.Command {
 				blame, err := gitdb.BlameCommits(cmd.Context(), dir, file, start, end)
 				if err != nil {
 					return err
+				}
+				if !cmd.Flags().Changed("origin") {
+					originDir := dir
+					if originDir == "" {
+						originDir = "."
+					}
+					lookupOrigin = gitdb.RepoOrigin(cmd.Context(), originDir)
 				}
 				result.Uncommitted = new(blame.Uncommitted)
 				shas = nil
@@ -85,7 +94,7 @@ func newWhyCommand() *cobra.Command {
 			}
 			defer cleanup()
 			for offset := 0; offset < len(shas); offset += db.MaxCommitSHAs {
-				matches, err := svc.CommitSessions(cmd.Context(), shas[offset:min(offset+db.MaxCommitSHAs, len(shas))])
+				matches, err := svc.CommitSessions(cmd.Context(), shas[offset:min(offset+db.MaxCommitSHAs, len(shas))], lookupOrigin)
 				if err != nil {
 					return err
 				}
@@ -156,6 +165,7 @@ func newWhyCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&commit, "commit", "", "Commit SHA or prefix")
+	cmd.Flags().StringVar(&origin, "origin", "", "Filter matches to a Git remote URL or normalized origin")
 	cmd.Flags().String("server", "", "Remote daemon URL")
 	cmd.Flags().String("server-token-file", "", "File containing bearer token for explicit --server requests")
 	cmd.Flags().Bool("pg", false, "Read session data from configured PostgreSQL")

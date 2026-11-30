@@ -16,7 +16,9 @@ import (
 	"strings"
 
 	"github.com/google/shlex"
+	"go.kenn.io/agentsview/internal/config"
 	gitlog "go.kenn.io/agentsview/internal/db/git"
+	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/shellquote"
 	"go.kenn.io/agentsview/internal/signals"
@@ -24,14 +26,16 @@ import (
 )
 
 const (
-	MaxCommitSHAs          = 200
-	commitLinksBackfillKey = "commit_links_backfill_v2"
-	commitCommandToken     = `(?:"(?:\\[\s\S]|[^"\\])*"|'(?:[^']|'\\'')*'|[^\s;&|"']+)`
-	commitGlobalOption     = `(?:-[cC]\s+` + commitCommandToken + `|--(?:git-dir|work-tree|namespace|config-env)(?:=|\s+)` + commitCommandToken + `|'--(?:git-dir|work-tree|namespace|config-env)=(?:[^']|'\\'')*'|-[pP]|--(?:no-pager|paginate|bare|no-replace-objects|literal-pathspecs|glob-pathspecs|noglob-pathspecs|icase-pathspecs|no-optional-locks|no-lazy-fetch|no-advice))`
+	MaxCommitSHAs                    = 200
+	commitLinksBackfillKey           = "commit_links_backfill_v3"
+	commitLinksFullSHAResolvePending = "commit_links_full_sha_resolve_pending"
+	commitCommandToken               = `(?:"(?:\\[\s\S]|[^"\\])*"|'(?:[^']|'\\'')*'|[^\s;&|"']+)`
+	commitGlobalOption               = `(?:-[cC]\s+` + commitCommandToken + `|--(?:git-dir|work-tree|namespace|config-env)(?:=|\s+)` + commitCommandToken + `|'--(?:git-dir|work-tree|namespace|config-env)=(?:[^']|'\\'')*'|-[pP]|--(?:no-pager|paginate|bare|no-replace-objects|literal-pathspecs|glob-pathspecs|noglob-pathspecs|icase-pathspecs|no-optional-locks|no-lazy-fetch|no-advice))`
 )
 
 var (
 	ErrInvalidCommitSHA       = errors.New("commit SHA must contain 7 to 64 hexadecimal characters")
+	ErrInvalidCommitOrigin    = errors.New("commit origin must be a valid Git remote URL or host/path")
 	ErrCommitLinksUnavailable = errors.New("commit links are unavailable from this backend")
 	commitSHARE               = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
 	commitSummaryRE           = regexp.MustCompile(`(?m)^\[(detached HEAD|[^\s\[\]~^:?*\\]+) (?:\(root-commit\) )?([0-9a-f]{7,64})\] ([^\r\n]*)\r?$`)
@@ -50,7 +54,7 @@ var (
 // CommitLinkReader is the optional archive capability used by HTTP and CLI reads.
 type CommitLinkReader interface {
 	SessionCommitLinks(context.Context, string) (*SessionCommitList, error)
-	CommitSessionLinks(context.Context, []string) (*CommitSessionList, error)
+	CommitSessionLinks(context.Context, []string, string) (*CommitSessionList, error)
 }
 
 type CommitTurn struct {
@@ -65,6 +69,7 @@ type CommitLink struct {
 	Branch         string      `json:"branch"`
 	Subject        string      `json:"subject"`
 	Repository     string      `json:"repository"`
+	Origin         string      `json:"origin,omitempty"`
 	MessageOrdinal int         `json:"message_ordinal"`
 	CallIndex      int         `json:"call_index"`
 	ToolUseID      string      `json:"tool_use_id"`
@@ -73,6 +78,21 @@ type CommitLink struct {
 	Missing        bool        `json:"missing"`
 	Ambiguous      bool        `json:"ambiguous"`
 	Turn           *CommitTurn `json:"turn,omitempty"`
+}
+
+// CommitLinkCandidate describes a transcript commit call whose full SHA or
+// repository origin still needs local Git resolution.
+type CommitLinkCandidate struct {
+	SessionID      string
+	Machine        string
+	SHA            string
+	Branch         string
+	Subject        string
+	Repository     string
+	MessageOrdinal int
+	CallIndex      int
+	ToolUseID      string
+	CommittedAt    string
 }
 
 type SessionCommitList struct {
@@ -501,12 +521,66 @@ func bumpIncrementalTranscriptRevisionTx(ctx context.Context, tx transactionQuer
 	return refreshIncrementalImageTextOccurrencesTx(tx, sessionID, msgs, ids)
 }
 
-func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error {
-	var calls []commitCall
-	var cwd string
+// IsFullCommitSHA reports whether sha is a full lowercase hexadecimal
+// Git commit object ID (40 chars for SHA-1 or 64 chars for SHA-256).
+func IsFullCommitSHA(sha string) bool {
+	if len(sha) != 40 && len(sha) != 64 {
+		return false
+	}
+	for i := range len(sha) {
+		c := sha[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// NormalizeCommitOrigin validates and normalizes a repository origin filter or
+// stored remote URL into the canonical host/path identity used across archives.
+// An empty string returns "", nil.
+func NormalizeCommitOrigin(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", nil
+	}
+	if normalized, ok := export.NormalizeGitRemote(raw); ok {
+		return normalized, nil
+	}
+	// Accept an already-normalized host/path identity such as
+	// "github.com/owner/repo" without requiring a URL scheme.
+	if !strings.Contains(raw, "://") && !strings.Contains(raw, ":") &&
+		!strings.HasPrefix(raw, "/") && !strings.HasPrefix(raw, `\`) {
+		host, repoPath, ok := strings.Cut(raw, "/")
+		if ok && repoPath != "" && (strings.Contains(host, ".") || strings.EqualFold(host, "localhost")) {
+			if normalized, ok := export.NormalizeGitRemote("https://" + raw); ok {
+				return normalized, nil
+			}
+		}
+	}
+	return "", ErrInvalidCommitOrigin
+}
+
+type existingCommitLink struct {
+	sha            string
+	subject        string
+	repository     string
+	origin         string
+	messageOrdinal int
+	callIndex      int
+	toolUseID      string
+}
+
+type sessionTrailerRow struct {
+	sha     string
+	subject string
+	origin  string
+}
+
+func loadSessionCommitCallsTx(tx transactionQueries, sessionID string) (calls []commitCall, cwd, machine string, err error) {
 	load := func(filter string, args ...any) error {
 		rows, err := tx.Query(`SELECT m.ordinal, COALESCE(t.call_index,0), COALESCE(t.tool_use_id,''),
- COALESCE(m.timestamp,''), t.input_json, `+ToolCallResultContentSQL("t", "m.ordinal")+`, s.cwd, t.tool_name
+ COALESCE(m.timestamp,''), t.input_json, `+ToolCallResultContentSQL("t", "m.ordinal")+`, s.cwd, s.machine, t.tool_name
  FROM tool_calls t JOIN messages m ON m.id=t.message_id JOIN sessions s ON s.id=t.session_id
  WHERE t.session_id=? AND (t.category='Bash' OR t.tool_name='wait') AND t.input_json IS NOT NULL AND (`+filter+`)
  ORDER BY m.ordinal,t.call_index`, append([]any{sessionID}, args...)...)
@@ -516,7 +590,7 @@ func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error 
 		defer rows.Close()
 		for rows.Next() {
 			var call commitCall
-			if err := rows.Scan(&call.MessageOrdinal, &call.CallIndex, &call.ToolUseID, &call.CommittedAt, &call.input, &call.result, &cwd, &call.toolName); err != nil {
+			if err := rows.Scan(&call.MessageOrdinal, &call.CallIndex, &call.ToolUseID, &call.CommittedAt, &call.input, &call.result, &cwd, &machine, &call.toolName); err != nil {
 				return err
 			}
 			calls = append(calls, call)
@@ -527,14 +601,14 @@ func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error 
  WHERE session_id=? AND (category='Bash' OR tool_name='wait')
  AND input_json LIKE '%git%' AND (input_json LIKE '%push%' OR input_json LIKE '%commit%')`, sessionID)
 	if err != nil {
-		return err
+		return nil, "", "", err
 	}
 	defer rows.Close()
 	var ids []string
 	for rows.Next() {
 		var id, input string
 		if err := rows.Scan(&id, &input); err != nil {
-			return err
+			return nil, "", "", err
 		}
 		if invokesGitCommit(commitCommandText(input)) || pushCommandRE.MatchString(commitCommandText(input)) {
 			ids = append(ids, id)
@@ -543,25 +617,16 @@ func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error 
 	err = rows.Err()
 	rows.Close()
 	if err != nil {
-		return err
+		return nil, "", "", err
 	}
 	for chunk := range slices.Chunk(ids, maxSQLVars-1) {
 		placeholders, args := InPlaceholders(chunk)
 		if err := load(`t.id IN `+placeholders, args...); err != nil {
-			return err
+			return nil, "", "", err
 		}
 	}
 	if len(calls) == 0 {
-		if err := refreshSessionBranchPushesTx(tx, sessionID, nil); err != nil {
-			return err
-		}
-		var stored bool
-		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM commit_links WHERE session_id=?)`, sessionID).Scan(&stored); err != nil {
-			return err
-		}
-		if !stored {
-			return nil
-		}
+		return nil, "", "", nil
 	}
 	for loaded := 0; loaded < len(calls); {
 		running := map[string]bool{}
@@ -581,14 +646,14 @@ func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error 
  AND ((category='Bash' AND (tool_name='write_stdin' OR (tool_name='exec' AND input_json LIKE '%write_stdin%')))
  OR (tool_name='wait' AND input_json LIKE '%cell_id%'))`, sessionID)
 		if err != nil {
-			return err
+			return nil, "", "", err
 		}
 		defer rows.Close()
 		var pollIDs []string
 		for rows.Next() {
 			var id, input, tool string
 			if err := rows.Scan(&id, &input, &tool); err != nil {
-				return err
+				return nil, "", "", err
 			}
 			if slices.Contains(ids, id) {
 				continue
@@ -604,12 +669,12 @@ func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error 
 		err = rows.Err()
 		rows.Close()
 		if err != nil {
-			return err
+			return nil, "", "", err
 		}
 		for chunk := range slices.Chunk(pollIDs, maxSQLVars-1) {
 			placeholders, args := InPlaceholders(chunk)
 			if err := load(`t.id IN `+placeholders, args...); err != nil {
-				return err
+				return nil, "", "", err
 			}
 		}
 	}
@@ -619,15 +684,485 @@ func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error 
 		}
 		return cmp.Compare(a.CallIndex, b.CallIndex)
 	})
+	return calls, cwd, machine, nil
+}
+
+func loadExistingFullCommitLinksTx(tx transactionQueries, sessionID string) ([]existingCommitLink, error) {
+	rows, err := tx.Query(`SELECT sha, subject, repository, origin, message_ordinal, call_index, tool_use_id
+ FROM commit_links WHERE session_id=? AND length(sha) IN (40,64)`, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []existingCommitLink
+	for rows.Next() {
+		var e existingCommitLink
+		if err := rows.Scan(&e.sha, &e.subject, &e.repository, &e.origin, &e.messageOrdinal, &e.callIndex, &e.toolUseID); err != nil {
+			return nil, err
+		}
+		if IsFullCommitSHA(e.sha) {
+			out = append(out, e)
+		}
+	}
+	return out, rows.Err()
+}
+
+func loadSessionTrailersTx(tx transactionQueries, sessionID string) ([]sessionTrailerRow, error) {
+	identities, err := json.Marshal(sessionTrailerIdentities(sessionID))
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(`SELECT sha, subject, origin FROM commit_trailers
+ WHERE session_id IN (SELECT value FROM json_each(?)) AND length(sha) IN (40,64)`, string(identities))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []sessionTrailerRow
+	for rows.Next() {
+		var r sessionTrailerRow
+		if err := rows.Scan(&r.sha, &r.subject, &r.origin); err != nil {
+			return nil, err
+		}
+		if IsFullCommitSHA(r.sha) {
+			out = append(out, r)
+		}
+	}
+	return out, rows.Err()
+}
+
+func matchExistingFullCommit(l CommitLink, existing []existingCommitLink) (existingCommitLink, bool) {
+	for _, e := range existing {
+		if strings.HasPrefix(e.sha, l.SHA) &&
+			e.messageOrdinal == l.MessageOrdinal &&
+			e.callIndex == l.CallIndex &&
+			e.toolUseID == l.ToolUseID &&
+			gitlog.CommitSubjectMatches(e.subject, l.Subject) {
+			return e, true
+		}
+	}
+	// If ordinals shifted on reparse, reuse an unambiguous prefix+subject match.
+	var matched existingCommitLink
+	count := 0
+	for _, e := range existing {
+		if strings.HasPrefix(e.sha, l.SHA) && gitlog.CommitSubjectMatches(e.subject, l.Subject) {
+			if count == 0 || e.sha != matched.sha {
+				matched = e
+				count++
+			}
+		}
+	}
+	return matched, count == 1
+}
+
+func matchTrailerFullCommit(l CommitLink, trailers []sessionTrailerRow) (sessionTrailerRow, bool) {
+	bySHA := make(map[string]sessionTrailerRow)
+	for _, t := range trailers {
+		if !strings.HasPrefix(t.sha, l.SHA) {
+			continue
+		}
+		if t.subject != "" && l.Subject != "" && !gitlog.CommitSubjectMatches(t.subject, l.Subject) {
+			continue
+		}
+		prev, exists := bySHA[t.sha]
+		if !exists || (prev.origin == "" && t.origin != "") {
+			bySHA[t.sha] = t
+		}
+	}
+	if len(bySHA) != 1 {
+		return sessionTrailerRow{}, false
+	}
+	for _, t := range bySHA {
+		return t, true
+	}
+	return sessionTrailerRow{}, false
+}
+
+func resolveExtractedCommitLinks(extracted []CommitLink, existing []existingCommitLink, trailers []sessionTrailerRow) []CommitLink {
+	if len(extracted) == 0 {
+		return nil
+	}
+	resolved := make([]CommitLink, 0, len(extracted))
+	seen := make(map[string]bool, len(extracted))
+	for _, l := range extracted {
+		l.SHA = strings.ToLower(l.SHA)
+		if IsFullCommitSHA(l.SHA) {
+			for _, e := range existing {
+				if e.sha == l.SHA && e.origin != "" {
+					l.Origin = e.origin
+					break
+				}
+			}
+			if l.Origin == "" {
+				for _, t := range trailers {
+					if t.sha == l.SHA && t.origin != "" {
+						l.Origin = t.origin
+						break
+					}
+				}
+			}
+		} else if e, ok := matchExistingFullCommit(l, existing); ok {
+			l.SHA = e.sha
+			l.Origin = e.origin
+			if l.Origin == "" {
+				for _, t := range trailers {
+					if t.sha == l.SHA && t.origin != "" {
+						l.Origin = t.origin
+						break
+					}
+				}
+			}
+		} else if t, ok := matchTrailerFullCommit(l, trailers); ok {
+			l.SHA = t.sha
+			l.Origin = t.origin
+		}
+		if !IsFullCommitSHA(l.SHA) || seen[l.SHA] {
+			continue
+		}
+		seen[l.SHA] = true
+		resolved = append(resolved, l)
+	}
+	return resolved
+}
+
+func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error {
+	calls, cwd, _, err := loadSessionCommitCallsTx(tx, sessionID)
+	if err != nil {
+		return err
+	}
+	if len(calls) == 0 {
+		if err := refreshSessionBranchPushesTx(tx, sessionID, nil); err != nil {
+			return err
+		}
+		var stored bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM commit_links WHERE session_id=?)`, sessionID).Scan(&stored); err != nil {
+			return err
+		}
+		if !stored {
+			return nil
+		}
+	}
 	if err := refreshSessionBranchPushesTx(tx, sessionID, calls); err != nil {
 		return err
 	}
+	extracted := commitLinks(calls, cwd)
+	var existing []existingCommitLink
+	var trailers []sessionTrailerRow
+	if len(extracted) > 0 {
+		existing, err = loadExistingFullCommitLinksTx(tx, sessionID)
+		if err != nil {
+			return err
+		}
+		trailers, err = loadSessionTrailersTx(tx, sessionID)
+		if err != nil {
+			return err
+		}
+	}
+	resolved := resolveExtractedCommitLinks(extracted, existing, trailers)
 	if _, err := tx.Exec(`DELETE FROM commit_links WHERE session_id=?`, sessionID); err != nil {
 		return err
 	}
-	for _, l := range commitLinks(calls, cwd) {
-		if _, err := tx.Exec(`INSERT OR IGNORE INTO commit_links (session_id,sha,branch,subject,repository,message_ordinal,call_index,tool_use_id,committed_at,project) SELECT ?,?,?,?,?,?,?,?,?,project FROM sessions WHERE id=?`, sessionID, l.SHA, l.Branch, l.Subject, l.Repository, l.MessageOrdinal, l.CallIndex, l.ToolUseID, l.CommittedAt, sessionID); err != nil {
+	for _, l := range resolved {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO commit_links (session_id,sha,branch,subject,repository,origin,message_ordinal,call_index,tool_use_id,committed_at,project) SELECT ?,?,?,?,?,?,?,?,?,?,project FROM sessions WHERE id=?`, sessionID, l.SHA, l.Branch, l.Subject, l.Repository, l.Origin, l.MessageOrdinal, l.CallIndex, l.ToolUseID, l.CommittedAt, sessionID); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// TranscriptCommitLinkCandidates returns transcript commit calls that either
+// still need short-prefix resolution to a full commit ID or lack a repository
+// origin. A nil sessionIDs scans every session with commit tool calls.
+func (d *DB) TranscriptCommitLinkCandidates(ctx context.Context, sessionIDs []string) ([]CommitLinkCandidate, error) {
+	if d.ArchiveContent() != config.ArchiveContentFull {
+		return nil, nil
+	}
+	tx, err := d.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := contextTransaction{ctx: ctx, tx: tx}
+
+	var candidateIDs []string
+	if sessionIDs == nil {
+		rows, err := tx.QueryContext(ctx, `SELECT DISTINCT t.session_id FROM tool_calls t JOIN sessions s ON s.id=t.session_id WHERE t.category='Bash' AND t.input_json LIKE '%commit%'`)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return nil, err
+			}
+			candidateIDs = append(candidateIDs, id)
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		rows.Close()
+	} else {
+		seen := make(map[string]struct{}, len(sessionIDs))
+		for chunk := range slices.Chunk(sessionIDs, maxSQLVars) {
+			placeholders, args := InPlaceholders(chunk)
+			if err := func() error {
+				rows, err := tx.QueryContext(ctx, `SELECT DISTINCT t.session_id FROM tool_calls t JOIN sessions s ON s.id=t.session_id WHERE t.session_id IN `+placeholders+` AND t.category='Bash' AND t.input_json LIKE '%commit%'`, args...)
+				if err != nil {
+					return err
+				}
+				defer rows.Close()
+				for rows.Next() {
+					var id string
+					if err := rows.Scan(&id); err != nil {
+						return err
+					}
+					if _, ok := seen[id]; !ok {
+						seen[id] = struct{}{}
+						candidateIDs = append(candidateIDs, id)
+					}
+				}
+				return rows.Err()
+			}(); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	var out []CommitLinkCandidate
+	for _, id := range candidateIDs {
+		calls, cwd, machine, err := loadSessionCommitCallsTx(q, id)
+		if err != nil {
+			return nil, err
+		}
+		extracted := commitLinks(calls, cwd)
+		if len(extracted) == 0 {
+			continue
+		}
+		existing, err := loadExistingFullCommitLinksTx(q, id)
+		if err != nil {
+			return nil, err
+		}
+		for _, l := range extracted {
+			l.SHA = strings.ToLower(l.SHA)
+			if IsFullCommitSHA(l.SHA) {
+				if l.Repository == "" {
+					continue
+				}
+				hasOrigin := false
+				for _, e := range existing {
+					if e.sha == l.SHA && e.origin != "" {
+						hasOrigin = true
+						break
+					}
+				}
+				if hasOrigin {
+					continue
+				}
+				out = append(out, CommitLinkCandidate{
+					SessionID:      id,
+					Machine:        machine,
+					SHA:            l.SHA,
+					Branch:         l.Branch,
+					Subject:        l.Subject,
+					Repository:     l.Repository,
+					MessageOrdinal: l.MessageOrdinal,
+					CallIndex:      l.CallIndex,
+					ToolUseID:      l.ToolUseID,
+					CommittedAt:    l.CommittedAt,
+				})
+				continue
+			}
+			if e, ok := matchExistingFullCommit(l, existing); ok {
+				if e.origin != "" || l.Repository == "" {
+					continue
+				}
+				out = append(out, CommitLinkCandidate{
+					SessionID:      id,
+					Machine:        machine,
+					SHA:            e.sha,
+					Branch:         l.Branch,
+					Subject:        l.Subject,
+					Repository:     l.Repository,
+					MessageOrdinal: l.MessageOrdinal,
+					CallIndex:      l.CallIndex,
+					ToolUseID:      l.ToolUseID,
+					CommittedAt:    l.CommittedAt,
+				})
+				continue
+			}
+			out = append(out, CommitLinkCandidate{
+				SessionID:      id,
+				Machine:        machine,
+				SHA:            l.SHA,
+				Branch:         l.Branch,
+				Subject:        l.Subject,
+				Repository:     l.Repository,
+				MessageOrdinal: l.MessageOrdinal,
+				CallIndex:      l.CallIndex,
+				ToolUseID:      l.ToolUseID,
+				CommittedAt:    l.CommittedAt,
+			})
+		}
+	}
+	return out, tx.Commit()
+}
+
+// StoreResolvedCommitLinks inserts or updates transcript commit links that have
+// been resolved to full 40- or 64-character commit IDs. Non-full SHAs are ignored.
+func (d *DB) StoreResolvedCommitLinks(ctx context.Context, links []CommitLink) (int, error) {
+	if d.ArchiveContent() != config.ArchiveContentFull || len(links) == 0 {
+		return 0, nil
+	}
+	var stored int
+	err := d.Update(ctx, func(tx *sql.Tx) error {
+		changedSessions := make(map[string]struct{})
+		for _, l := range links {
+			sha := strings.ToLower(strings.TrimSpace(l.SHA))
+			if !IsFullCommitSHA(sha) || l.SessionID == "" {
+				continue
+			}
+			origin := ""
+			if norm, err := NormalizeCommitOrigin(l.Origin); err == nil {
+				origin = norm
+			}
+			result, err := tx.ExecContext(ctx, `INSERT INTO commit_links
+ (session_id,sha,branch,subject,repository,origin,message_ordinal,call_index,tool_use_id,committed_at,project)
+ SELECT ?,?,?,?,?,?,?,?,?,?,project FROM sessions WHERE id=?
+ ON CONFLICT(session_id,sha) DO UPDATE SET
+  origin=COALESCE(NULLIF(commit_links.origin,''),excluded.origin),
+  branch=COALESCE(NULLIF(commit_links.branch,''),excluded.branch),
+  repository=COALESCE(NULLIF(commit_links.repository,''),excluded.repository)
+ WHERE (commit_links.origin='' AND excluded.origin<>'')
+  OR (commit_links.branch='' AND excluded.branch<>'')
+  OR (commit_links.repository='' AND excluded.repository<>'')`,
+				l.SessionID, sha, l.Branch, l.Subject, l.Repository, origin,
+				l.MessageOrdinal, l.CallIndex, l.ToolUseID, l.CommittedAt, l.SessionID,
+			)
+			if err != nil {
+				return err
+			}
+			n, err := result.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if n > 0 {
+				stored += int(n)
+				changedSessions[l.SessionID] = struct{}{}
+			}
+		}
+		if len(changedSessions) == 0 {
+			return nil
+		}
+		ids := make([]string, 0, len(changedSessions))
+		for id := range changedSessions {
+			ids = append(ids, id)
+		}
+		encoded, err := json.Marshal(ids)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE sessions SET local_modified_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id IN (SELECT value FROM json_each(?))`, string(encoded))
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+	return stored, nil
+}
+
+// CommitLinksFullSHAResolvePending reports whether a one-time full-SHA
+// transcript resolution backfill is waiting for sync to run against local repos.
+func (d *DB) CommitLinksFullSHAResolvePending(ctx context.Context) (bool, error) {
+	var pending int
+	err := d.getReader().QueryRowContext(ctx, `SELECT count(*) FROM stats WHERE key=? AND value!=0`, commitLinksFullSHAResolvePending).Scan(&pending)
+	if err != nil {
+		return false, err
+	}
+	return pending != 0, nil
+}
+
+// ClearCommitLinksFullSHAResolvePending clears the pending full-SHA transcript
+// resolution backfill marker.
+func (d *DB) ClearCommitLinksFullSHAResolvePending(ctx context.Context) error {
+	return d.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `DELETE FROM stats WHERE key=?`, commitLinksFullSHAResolvePending)
+		return err
+	})
+}
+
+// restoreResolvedCommitLinksTx preserves full-SHA transcript commit links from
+// old_db across full archive rebuilds when the reparsed transcript still holds
+// the matching commit call (so resolved links survive checkout removal).
+func restoreResolvedCommitLinksTx(ctx context.Context, tx *sql.Tx, fullContent bool) error {
+	if !fullContent || !oldDBHasTable(ctx, tx, "commit_links") {
+		return nil
+	}
+	originExpr := "''"
+	if oldDBHasColumn(ctx, tx, "commit_links", "origin") {
+		originExpr = "o.origin"
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT COALESCE(mapped.target_id,o.session_id) AS target_id,
+ o.sha,o.subject,o.repository,`+originExpr+`,o.message_ordinal,o.call_index,o.tool_use_id
+ FROM old_db.commit_links o
+ LEFT JOIN _codex_page_metadata mapped ON mapped.source_id=o.session_id
+  AND NOT EXISTS (SELECT 1 FROM main.sessions WHERE id=o.session_id)
+ WHERE length(o.sha) IN (40,64)
+  AND EXISTS (SELECT 1 FROM main.sessions s WHERE s.id=COALESCE(mapped.target_id,o.session_id))
+  AND NOT EXISTS (SELECT 1 FROM main.commit_links c WHERE c.session_id=COALESCE(mapped.target_id,o.session_id) AND c.sha=o.sha)`)
+	if err != nil {
+		return fmt.Errorf("reading old resolved commit links: %w", err)
+	}
+	defer rows.Close()
+	bySession := make(map[string][]existingCommitLink)
+	for rows.Next() {
+		var targetID string
+		var e existingCommitLink
+		if err := rows.Scan(&targetID, &e.sha, &e.subject, &e.repository, &e.origin, &e.messageOrdinal, &e.callIndex, &e.toolUseID); err != nil {
+			return err
+		}
+		if IsFullCommitSHA(e.sha) {
+			bySession[targetID] = append(bySession[targetID], e)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if len(bySession) == 0 {
+		return nil
+	}
+	q := contextTransaction{ctx: ctx, tx: tx}
+	for sessionID, oldLinks := range bySession {
+		calls, cwd, _, err := loadSessionCommitCallsTx(q, sessionID)
+		if err != nil {
+			return err
+		}
+		extracted := commitLinks(calls, cwd)
+		if len(extracted) == 0 {
+			continue
+		}
+		existing, err := loadExistingFullCommitLinksTx(q, sessionID)
+		if err != nil {
+			return err
+		}
+		trailers, err := loadSessionTrailersTx(q, sessionID)
+		if err != nil {
+			return err
+		}
+		existing = append(existing, oldLinks...)
+		resolved := resolveExtractedCommitLinks(extracted, existing, trailers)
+		for _, l := range resolved {
+			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO main.commit_links
+ (session_id,sha,branch,subject,repository,origin,message_ordinal,call_index,tool_use_id,committed_at,project)
+ SELECT ?,?,?,?,?,?,?,?,?,?,project FROM main.sessions WHERE id=?`,
+				sessionID, l.SHA, l.Branch, l.Subject, l.Repository, l.Origin,
+				l.MessageOrdinal, l.CallIndex, l.ToolUseID, l.CommittedAt, sessionID,
+			); err != nil {
+				return fmt.Errorf("restoring resolved commit link: %w", err)
+			}
 		}
 	}
 	return nil
@@ -664,6 +1199,23 @@ func (d *DB) backfillCommitLinksLocked(ctx context.Context, w *writerHandle) err
 	if err != nil {
 		return err
 	}
+	hadShortSHA := make(map[string]bool)
+	shortBefore, err := tx.QueryContext(ctx, `SELECT DISTINCT session_id FROM commit_links WHERE length(sha) NOT IN (40,64) OR sha GLOB '*[^0-9a-f]*'`)
+	if err != nil {
+		return err
+	}
+	defer shortBefore.Close()
+	for shortBefore.Next() {
+		var id string
+		if err := shortBefore.Scan(&id); err != nil {
+			return err
+		}
+		hadShortSHA[id] = true
+	}
+	if err := shortBefore.Err(); err != nil {
+		return err
+	}
+	shortBefore.Close()
 	for _, id := range ids {
 		before, err := sessionCommitLinkRows(ctx, tx, "{}", "l.session_id=?", id)
 		if err != nil {
@@ -676,10 +1228,46 @@ func (d *DB) backfillCommitLinksLocked(ctx context.Context, w *writerHandle) err
 		if err != nil {
 			return err
 		}
-		if !reflect.DeepEqual(before, after) {
+		if !reflect.DeepEqual(before, after) || hadShortSHA[id] {
 			if _, err := tx.ExecContext(ctx, `UPDATE sessions SET local_modified_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?`, id); err != nil {
 				return err
 			}
+		}
+	}
+	// Remove any remaining short-prefix rows (e.g. from deleted sessions or
+	// earlier archives) that could not be resolved to a full commit ID.
+	shortRows, err := tx.QueryContext(ctx, `SELECT DISTINCT session_id FROM commit_links WHERE length(sha) NOT IN (40,64) OR sha GLOB '*[^0-9a-f]*'`)
+	if err != nil {
+		return err
+	}
+	defer shortRows.Close()
+	var shortSessions []string
+	for shortRows.Next() {
+		var id string
+		if err := shortRows.Scan(&id); err != nil {
+			return err
+		}
+		shortSessions = append(shortSessions, id)
+	}
+	if err := shortRows.Err(); err != nil {
+		return err
+	}
+	shortRows.Close()
+	if len(shortSessions) > 0 {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM commit_links WHERE length(sha) NOT IN (40,64) OR sha GLOB '*[^0-9a-f]*'`); err != nil {
+			return err
+		}
+		encoded, err := json.Marshal(shortSessions)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET local_modified_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id IN (SELECT value FROM json_each(?))`, string(encoded)); err != nil {
+			return err
+		}
+	}
+	if len(ids) > 0 {
+		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO stats(key,value) VALUES (?,1)`, commitLinksFullSHAResolvePending); err != nil {
+			return err
 		}
 	}
 	if err := markCommitLinksBackfilled(ctx, tx); err != nil {
@@ -709,18 +1297,21 @@ var commitLinkSelect = `WITH trailer_owners AS (SELECT key AS trailer_id,value A
  SELECT t.*,o.session_id AS owner_id,
  ROW_NUMBER() OVER (PARTITION BY o.session_id,t.sha ORDER BY t.session_id) AS owner_rank
  FROM commit_trailers t JOIN trailer_owners o ON o.trailer_id=t.session_id)
- SELECT l.session_id,l.sha,l.branch,l.subject,l.repository,l.message_ordinal,l.call_index,l.tool_use_id,l.committed_at,l.source,
+ SELECT l.session_id,l.sha,l.branch,l.subject,l.repository,l.origin,l.message_ordinal,l.call_index,l.tool_use_id,l.committed_at,l.source,
  (s.id IS NULL OR s.deleted_at IS NOT NULL),COALESCE(s.project,l.project),
  turn.ordinal, turn.content
  FROM (
- SELECT session_id,sha,branch,subject,repository,message_ordinal,call_index,tool_use_id,committed_at,project,'transcript' AS source FROM commit_links
+ SELECT c.session_id,c.sha,c.branch,c.subject,c.repository,
+ COALESCE(NULLIF(c.origin,''),(SELECT MAX(t.origin) FROM resolved_trailers t WHERE t.owner_id=c.session_id AND t.sha=c.sha),'') AS origin,
+ c.message_ordinal,c.call_index,c.tool_use_id,c.committed_at,c.project,'transcript' AS source
+ FROM commit_links c WHERE length(c.sha) IN (40,64)
  UNION ALL
- SELECT t.owner_id,t.sha,t.branch,t.subject,t.repository,
+ SELECT t.owner_id,t.sha,t.branch,t.subject,t.repository,t.origin,
  COALESCE((SELECT m.ordinal FROM messages m WHERE m.session_id=t.owner_id
  AND julianday(m.timestamp)<=julianday(t.committed_at)
  AND julianday(m.timestamp)>=julianday(t.committed_at,'-5 minutes') ORDER BY m.ordinal DESC LIMIT 1),-1),
  -1,'',t.committed_at,t.project,'trailer' FROM resolved_trailers t
- WHERE t.owner_rank=1 AND NOT EXISTS(SELECT 1 FROM commit_links c WHERE c.session_id=t.owner_id AND substr(t.sha,1,length(c.sha))=c.sha)
+ WHERE t.owner_rank=1 AND length(t.sha) IN (40,64) AND NOT EXISTS(SELECT 1 FROM commit_links c WHERE c.session_id=t.owner_id AND c.sha=t.sha)
  ) l LEFT JOIN sessions s ON s.id=l.session_id
  LEFT JOIN messages turn ON turn.session_id=s.id AND turn.ordinal=(
  SELECT m.ordinal FROM messages m WHERE m.session_id=s.id AND m.ordinal<=l.message_ordinal
@@ -735,7 +1326,11 @@ var commitLinkSelect = `WITH trailer_owners AS (SELECT key AS trailer_id,value A
 // Existing evidence is retained; an empty result leaves it unchanged.
 // The stored session_id is the trailer's agent:ID, independent of archive owners.
 // It returns the number of inserted or changed trailer rows.
-func (d *DB) StoreTrailerCommitLinks(ctx context.Context, repo string, commits []gitlog.TrailerCommit) (int, error) {
+func (d *DB) StoreTrailerCommitLinks(ctx context.Context, repo, origin string, commits []gitlog.TrailerCommit) (int, error) {
+	normOrigin := ""
+	if normalized, err := NormalizeCommitOrigin(origin); err == nil {
+		normOrigin = normalized
+	}
 	var stored int
 	err := d.Update(ctx, func(tx *sql.Tx) error {
 		changed := map[string]bool{}
@@ -743,15 +1338,19 @@ func (d *DB) StoreTrailerCommitLinks(ctx context.Context, repo string, commits [
 			commits = nil
 		}
 		for _, c := range commits {
+			sha := strings.ToLower(strings.TrimSpace(c.SHA))
+			if !IsFullCommitSHA(sha) {
+				continue
+			}
 			for _, value := range c.Sessions {
 				agent, _, ok := strings.Cut(value, ":")
 				_, known := parser.AgentByPrefix(strings.TrimPrefix(agent+":", "claude:"))
 				if !ok || !known {
 					continue
 				}
-				result, err := tx.ExecContext(ctx, `INSERT INTO commit_trailers(session_id,sha,branch,subject,repository,committed_at) VALUES(?,?,?,?,?,?)
- ON CONFLICT(session_id,sha) DO UPDATE SET branch=COALESCE(NULLIF(commit_trailers.branch,''),excluded.branch),subject=excluded.subject,repository=COALESCE(NULLIF(commit_trailers.repository,''),excluded.repository),committed_at=excluded.committed_at
- WHERE (commit_trailers.branch='' AND excluded.branch<>'') OR commit_trailers.subject<>excluded.subject OR (commit_trailers.repository='' AND excluded.repository<>'') OR commit_trailers.committed_at<>excluded.committed_at`, value, c.SHA, c.Branch, c.Subject, repo, c.CommittedAt)
+				result, err := tx.ExecContext(ctx, `INSERT INTO commit_trailers(session_id,sha,branch,subject,repository,origin,committed_at) VALUES(?,?,?,?,?,?,?)
+ ON CONFLICT(session_id,sha) DO UPDATE SET branch=COALESCE(NULLIF(commit_trailers.branch,''),excluded.branch),subject=excluded.subject,repository=COALESCE(NULLIF(commit_trailers.repository,''),excluded.repository),origin=COALESCE(NULLIF(commit_trailers.origin,''),excluded.origin),committed_at=excluded.committed_at
+ WHERE (commit_trailers.branch='' AND excluded.branch<>'') OR commit_trailers.subject<>excluded.subject OR (commit_trailers.repository='' AND excluded.repository<>'') OR (commit_trailers.origin='' AND excluded.origin<>'') OR commit_trailers.committed_at<>excluded.committed_at`, value, sha, c.Branch, c.Subject, repo, normOrigin, c.CommittedAt)
 				if err != nil {
 					return err
 				}
@@ -775,6 +1374,35 @@ func (d *DB) StoreTrailerCommitLinks(ctx context.Context, repo string, commits [
 		owners, err := trailerIdentityOwners(identities)
 		if err != nil {
 			return err
+		}
+		// Promote any transcript commit calls for the affected sessions that
+		// match the new full-SHA trailer rows, and backfill missing origins.
+		if d.ArchiveContent() == config.ArchiveContentFull {
+			ownerRows, err := tx.QueryContext(ctx, `SELECT DISTINCT s.id FROM sessions s
+ WHERE s.id IN (SELECT value FROM json_each(?))
+ AND EXISTS (SELECT 1 FROM tool_calls t WHERE t.session_id=s.id AND t.category='Bash' AND t.input_json LIKE '%commit%')`, owners)
+			if err != nil {
+				return err
+			}
+			defer ownerRows.Close()
+			var ownerIDs []string
+			for ownerRows.Next() {
+				var id string
+				if err := ownerRows.Scan(&id); err != nil {
+					return err
+				}
+				ownerIDs = append(ownerIDs, id)
+			}
+			if err := ownerRows.Err(); err != nil {
+				return err
+			}
+			ownerRows.Close()
+			q := contextTransaction{ctx: ctx, tx: tx}
+			for _, id := range ownerIDs {
+				if err := refreshSessionCommitLinksTx(q, id); err != nil {
+					return err
+				}
+			}
 		}
 		// Trailer changes can arrive without a transcript write. Advance the same
 		// session cursor that makes transcript changes eligible for mirror pushes.
@@ -911,8 +1539,12 @@ func (d *DB) SessionCommitLinks(ctx context.Context, id string) (*SessionCommitL
 	return &SessionCommitList{Commits: links}, tx.Commit()
 }
 
-func (d *DB) CommitSessionLinks(ctx context.Context, shas []string) (*CommitSessionList, error) {
+func (d *DB) CommitSessionLinks(ctx context.Context, shas []string, origin string) (*CommitSessionList, error) {
 	queries, err := NormalizeCommitSHAs(shas)
+	if err != nil {
+		return nil, err
+	}
+	normOrigin, err := NormalizeCommitOrigin(origin)
 	if err != nil {
 		return nil, err
 	}
@@ -923,18 +1555,26 @@ func (d *DB) CommitSessionLinks(ctx context.Context, shas []string) (*CommitSess
 	defer func() { _ = tx.Rollback() }()
 	out := &CommitSessionList{Commits: make([]CommitSessionMatch, 0, len(shas))}
 	for _, q := range queries {
-		args := []any{q, q + "g"}
-		placeholders := []string{}
-		for i := 7; i <= len(q); i++ {
-			placeholders = append(placeholders, "?")
-			args = append(args, q[:i])
+		var shaFilter string
+		var args []any
+		if IsFullCommitSHA(q) {
+			shaFilter = `sha=?`
+			args = []any{q}
+		} else {
+			shaFilter = `(sha>=? AND sha<? AND length(sha) IN (40,64))`
+			args = []any{q, q + "g"}
 		}
-		shaFilter := `(sha>=? AND sha<? OR sha IN (` + strings.Join(placeholders, ",") + `))`
 		owners, err := resolveTrailerOwners(ctx, tx, shaFilter, args...)
 		if err != nil {
 			return nil, err
 		}
-		links, err := readCommitLinks(ctx, tx, owners, strings.ReplaceAll(shaFilter, "sha", "l.sha"), args...)
+		where := strings.ReplaceAll(shaFilter, "sha", "l.sha")
+		queryArgs := append([]any(nil), args...)
+		if normOrigin != "" {
+			where += ` AND l.origin=?`
+			queryArgs = append(queryArgs, normOrigin)
+		}
+		links, err := readCommitLinks(ctx, tx, owners, where, queryArgs...)
 		if err != nil {
 			return nil, err
 		}
@@ -961,16 +1601,15 @@ func NormalizeCommitSHAs(shas []string) ([]string, error) {
 
 // MarkCommitAmbiguity marks matches that cannot describe a single commit.
 func MarkCommitAmbiguity(links []CommitLink) {
-	longest := ""
-	for _, link := range links {
-		if len(link.SHA) > len(longest) {
-			longest = link.SHA
-		}
+	if len(links) <= 1 {
+		return
 	}
+	first := links[0].SHA
 	ambiguous := false
-	for _, link := range links {
-		if !strings.HasPrefix(longest, link.SHA) {
+	for _, link := range links[1:] {
+		if link.SHA != first {
 			ambiguous = true
+			break
 		}
 	}
 	for i := range links {
@@ -1055,7 +1694,7 @@ func sessionCommitLinkRows(ctx context.Context, q messageRowsQuerier, owners, wh
 		var r CommitLinkRow
 		var ordinal sql.NullInt64
 		var text sql.NullString
-		if err := rows.Scan(&r.SessionID, &r.SHA, &r.Branch, &r.Subject, &r.Repository, &r.MessageOrdinal, &r.CallIndex, &r.ToolUseID, &r.CommittedAt, &r.Source, &r.Missing, &r.Project, &ordinal, &text); err != nil {
+		if err := rows.Scan(&r.SessionID, &r.SHA, &r.Branch, &r.Subject, &r.Repository, &r.Origin, &r.MessageOrdinal, &r.CallIndex, &r.ToolUseID, &r.CommittedAt, &r.Source, &r.Missing, &r.Project, &ordinal, &text); err != nil {
 			return nil, err
 		}
 		if ordinal.Valid {

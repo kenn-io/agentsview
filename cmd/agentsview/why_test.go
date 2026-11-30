@@ -25,22 +25,31 @@ func TestWhyRemoteArchive(t *testing.T) {
 	dataDir := newAgentDataDir(t)
 	tokenFile := filepath.Join(t.TempDir(), "token")
 	require.NoError(t, os.WriteFile(tokenFile, []byte("remote-token\n"), 0o600))
+	const fullSHA = "abc1234567890123456789012345678901234567"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "Bearer remote-token", r.Header.Get("Authorization"))
+		if r.URL.Path == "/api/v1/version" {
+			writeJSONResponse(w, `{"version":"test","api_version":35}`)
+			return
+		}
 		var body struct {
-			SHAs []string `json:"shas"`
+			SHAs   []string `json:"shas"`
+			Origin string   `json:"origin"`
 		}
 		assert.NoError(t, json.UnmarshalRead(r.Body, &body))
 		assert.Equal(t, []string{"abc1234"}, body.SHAs)
-		writeJSONResponse(w, `{"commits":[{"sha":"abc1234","links":[{"session_id":"remote-session","sha":"abc1234","branch":"main","subject":"Remote change","repository":"/work/example","message_ordinal":1,"call_index":0,"tool_use_id":"remote-commit","committed_at":"2026-01-02T03:04:05Z","source":"transcript","missing":false,"ambiguous":false,"turn":{"ordinal":0,"text":"Make the remote change"}}]}]}`)
+		assert.Equal(t, "https://github.com/example/app.git", body.Origin)
+		writeJSONResponse(w, `{"commits":[{"sha":"abc1234","links":[{"session_id":"remote-session","sha":"`+fullSHA+`","branch":"main","subject":"Remote change","repository":"/work/example","origin":"github.com/example/app","message_ordinal":1,"call_index":0,"tool_use_id":"remote-commit","committed_at":"2026-01-02T03:04:05Z","source":"transcript","missing":false,"ambiguous":false,"turn":{"ordinal":0,"text":"Make the remote change"}}]}]}`)
 	}))
 	t.Cleanup(server.Close)
-	out, err := executeCommand(newRootCommand(), "why", "--commit", "abc1234", "--server", server.URL, "--server-token-file", tokenFile, "--json")
+	out, err := executeCommand(newRootCommand(), "why", "--commit", "abc1234", "--origin", "https://github.com/example/app.git", "--server", server.URL, "--server-token-file", tokenFile, "--json")
 	require.NoError(t, err)
 	got := decodeCLIJSON[whyResult](t, out)
 	require.Len(t, got.Commits, 1)
 	require.Len(t, got.Commits[0].Links, 1)
 	assert.Equal(t, "remote-session", got.Commits[0].Links[0].SessionID)
+	assert.Equal(t, fullSHA, got.Commits[0].Links[0].SHA)
+	assert.Equal(t, "github.com/example/app", got.Commits[0].Links[0].Origin)
 	assert.True(t, strings.HasSuffix(out, "\n"), "JSON output must end with a newline")
 	assertNoLocalSessionsDB(t, dataDir)
 }
@@ -87,7 +96,7 @@ func TestWhyHumanCommitEvidence(t *testing.T) {
 				{SessionID: "s-commit", Ordinal: 0, Role: "user", Content: "Fix the parser"},
 				{SessionID: "s-commit", Ordinal: 1, Role: "assistant", Timestamp: "2026-01-02T03:04:05Z", ToolCalls: []db.ToolCall{
 					{SessionID: "s-commit", ToolName: "Bash", Category: "Bash", InputJSON: `{"command":"true"}`},
-					{SessionID: "s-commit", CallIndex: 1, ToolName: "Bash", Category: "Bash", ToolUseID: "commit-call-two", InputJSON: `{"command":"git commit -m fix","workdir":"/work/example"}`, ResultContent: "[feature/parser abc1234] Fix parser"},
+					{SessionID: "s-commit", CallIndex: 1, ToolName: "Bash", Category: "Bash", ToolUseID: "commit-call-two", InputJSON: `{"command":"git commit -m fix","workdir":"/work/example"}`, ResultContent: "[feature/parser abc1234567890123456789012345678901234567] Fix parser"},
 				}},
 			}))
 			switch state {
@@ -122,7 +131,7 @@ func TestWhyHumanCommitMessageEvidence(t *testing.T) {
 	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
 		{SessionID: "s-commit", Ordinal: 0, Role: "user", Content: "Fix the parser", Timestamp: "2026-10-30T10:09:00Z"},
 	}))
-	_, err = d.StoreTrailerCommitLinks(t.Context(), "repo", []gitlog.TrailerCommit{
+	_, err = d.StoreTrailerCommitLinks(t.Context(), "repo", "", []gitlog.TrailerCommit{
 		{SHA: strings.Repeat("e", 40), Subject: "Editor commit", CommittedAt: "2026-10-30T10:10:00Z", Sessions: []string{"claude:s-commit"}},
 		{SHA: strings.Repeat("f", 40), Subject: "Idle commit", CommittedAt: "2026-10-30T12:00:00Z", Sessions: []string{"claude:s-commit"}},
 	})
@@ -208,7 +217,7 @@ func TestWhyRecordedPrompts(t *testing.T) {
 	for i, entry := range []struct{ sha, prompt string }{{firstSHA, "Change the second line"}, {secondSHA, "Indent the third line"}} {
 		messages = append(messages,
 			db.Message{SessionID: "claude:recorded", Ordinal: 2 * i, Role: "user", Content: entry.prompt},
-			db.Message{SessionID: "claude:recorded", Ordinal: 2*i + 1, Role: "assistant", HasToolUse: true, ToolCalls: []db.ToolCall{{SessionID: "claude:recorded", ToolName: "Bash", Category: "Bash", ToolUseID: fmt.Sprintf("commit-%d", i), InputJSON: `{"command":"git commit -am change","workdir":"/work/example"}`, ResultContent: fmt.Sprintf("[main %s] Accept recorded prompt %d", entry.sha[:7], i)}}},
+			db.Message{SessionID: "claude:recorded", Ordinal: 2*i + 1, Role: "assistant", HasToolUse: true, ToolCalls: []db.ToolCall{{SessionID: "claude:recorded", ToolName: "Bash", Category: "Bash", ToolUseID: fmt.Sprintf("commit-%d", i), InputJSON: `{"command":"git commit -am change","workdir":"/work/example"}`, ResultContent: fmt.Sprintf("[main %s] Accept recorded prompt %d", entry.sha, i)}}},
 		)
 	}
 	require.NoError(t, d.InsertMessages(t.Context(), messages))
@@ -313,5 +322,68 @@ func TestWhyRecordedPrompts(t *testing.T) {
 			_, err := executeCommand(newRootCommand(), args...)
 			require.ErrorContains(t, err, "exactly one")
 		}
+	})
+}
+
+func TestWhyOriginScoping(t *testing.T) {
+	testutil.IsolateGit(t)
+	_, err := exec.LookPath("git")
+	require.NoError(t, err)
+	repo := initGitRepoOnBranch(t, "main")
+	runGit(t, repo, "config", "user.name", "Test User")
+	runGit(t, repo, "config", "user.email", "test@example.com")
+	runGit(t, repo, "config", "commit.gpgsign", "false")
+	runGit(t, repo, "remote", "add", "origin", "https://github.com/example/repo-a.git")
+	path := filepath.Join(repo, "file.go")
+	require.NoError(t, os.WriteFile(path, []byte("hello\n"), 0o600))
+	runGit(t, repo, "add", "file.go")
+	runGit(t, repo, "commit", "-qm", "Add file")
+	cmd := exec.CommandContext(t.Context(), "git", "rev-parse", "HEAD")
+	cmd.Dir = repo
+	out, err := cmd.Output()
+	require.NoError(t, err)
+	sha := strings.TrimSpace(string(out))
+
+	dataDir := newAgentDataDir(t)
+	seedSession(t, dataDir, "sess-a", "repo-a")
+	seedSession(t, dataDir, "sess-b", "repo-b")
+	d, err := db.Open(t.Context(), sessionsDBPath(dataDir))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = d.Close() })
+	_, err = d.StoreResolvedCommitLinks(t.Context(), []db.CommitLink{
+		{SessionID: "sess-a", SHA: sha, Branch: "main", Subject: "Add file", Repository: repo, Origin: "github.com/example/repo-a", MessageOrdinal: 1, CallIndex: 0, ToolUseID: "t1", CommittedAt: "2026-01-02T03:04:05Z"},
+		{SessionID: "sess-b", SHA: sha, Branch: "main", Subject: "Add file", Repository: "/other/repo-b", Origin: "github.com/example/repo-b", MessageOrdinal: 1, CallIndex: 0, ToolUseID: "t2", CommittedAt: "2026-01-02T03:04:05Z"},
+	})
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+
+	t.Chdir(repo)
+	t.Run("file blame auto-detects repo origin", func(t *testing.T) {
+		outText, err := executeCommand(newRootCommand(), "why", "file.go:1", "--json")
+		require.NoError(t, err)
+		got := decodeCLIJSON[whyResult](t, outText)
+		require.Len(t, got.Commits, 1)
+		require.Len(t, got.Commits[0].Links, 1)
+		assert.Equal(t, "sess-a", got.Commits[0].Links[0].SessionID)
+		assert.Equal(t, "github.com/example/repo-a", got.Commits[0].Links[0].Origin)
+	})
+	t.Run("explicit empty origin overrides auto-detection", func(t *testing.T) {
+		outText, err := executeCommand(newRootCommand(), "why", "file.go:1", "--origin", "", "--json")
+		require.NoError(t, err)
+		got := decodeCLIJSON[whyResult](t, outText)
+		require.Len(t, got.Commits, 1)
+		require.Len(t, got.Commits[0].Links, 2)
+	})
+	t.Run("commit flag with explicit origin filters links", func(t *testing.T) {
+		outText, err := executeCommand(newRootCommand(), "why", "--commit", sha, "--origin", "git@github.com:example/repo-b.git", "--json")
+		require.NoError(t, err)
+		got := decodeCLIJSON[whyResult](t, outText)
+		require.Len(t, got.Commits, 1)
+		require.Len(t, got.Commits[0].Links, 1)
+		assert.Equal(t, "sess-b", got.Commits[0].Links[0].SessionID)
+	})
+	t.Run("invalid origin rejected", func(t *testing.T) {
+		_, err := executeCommand(newRootCommand(), "why", "--commit", sha, "--origin", "/local/path")
+		require.ErrorContains(t, err, db.ErrInvalidCommitOrigin.Error())
 	})
 }

@@ -24,11 +24,11 @@ func TestTrailerCommitLinksSessionResolution(t *testing.T) {
 			d := testDB(t)
 			insertSession(t, d, tt.owner, "project-a", func(s *Session) { s.Agent = tt.agent })
 			sha := strings.Repeat("a", 40)
-			_, err := d.StoreTrailerCommitLinks(t.Context(), "repo", []gitlog.TrailerCommit{{
+			_, err := d.StoreTrailerCommitLinks(t.Context(), "repo", "", []gitlog.TrailerCommit{{
 				SHA: sha, Sessions: tt.trailers, CommittedAt: tsZero,
 			}})
 			require.NoError(t, err)
-			found, err := d.CommitSessionLinks(t.Context(), []string{sha})
+			found, err := d.CommitSessionLinks(t.Context(), []string{sha}, "")
 			require.NoError(t, err)
 			require.Len(t, found.Commits, 1)
 			require.Len(t, found.Commits[0].Links, 1)
@@ -48,11 +48,11 @@ func TestTrailerCommitLinksMissingOwner(t *testing.T) {
 	owner := "codex:session"
 	insertSession(t, d, owner, "project-a", func(s *Session) { s.Agent = "codex" })
 	sha := strings.Repeat("a", 40)
-	_, err := d.StoreTrailerCommitLinks(t.Context(), "repo", []gitlog.TrailerCommit{{SHA: sha, Sessions: []string{"codex:session"}, CommittedAt: tsZero}})
+	_, err := d.StoreTrailerCommitLinks(t.Context(), "repo", "", []gitlog.TrailerCommit{{SHA: sha, Sessions: []string{"codex:session"}, CommittedAt: tsZero}})
 	require.NoError(t, err)
 	check := func(missing bool) {
 		t.Helper()
-		found, err := d.CommitSessionLinks(t.Context(), []string{sha})
+		found, err := d.CommitSessionLinks(t.Context(), []string{sha}, "")
 		require.NoError(t, err)
 		require.Len(t, found.Commits[0].Links, 1)
 		assert.Equal(t, owner, found.Commits[0].Links[0].SessionID)
@@ -88,7 +88,7 @@ func TestTrailerCommitLinksPrompt(t *testing.T) {
 		Message{SessionID: "session-a", Ordinal: 5, Role: "user", Content: "Next task", Timestamp: "2026-10-30T10:12:00Z"},
 	)
 	sha := strings.Repeat("a", 40)
-	_, err := d.StoreTrailerCommitLinks(t.Context(), "repo", []gitlog.TrailerCommit{{SHA: sha, CommittedAt: "2026-10-30T10:10:00Z", Sessions: []string{"claude:session-a"}}})
+	_, err := d.StoreTrailerCommitLinks(t.Context(), "repo", "", []gitlog.TrailerCommit{{SHA: sha, CommittedAt: "2026-10-30T10:10:00Z", Sessions: []string{"claude:session-a"}}})
 	require.NoError(t, err)
 	list, err := d.SessionCommitLinks(t.Context(), "session-a")
 	require.NoError(t, err)
@@ -103,12 +103,13 @@ func TestTrailerCommitLinksOrdering(t *testing.T) {
 	insertSession(t, d, "session-a", "project-a")
 	prompt := userMsg("session-a", 0, "Save the edit")
 	prompt.Timestamp = "2026-10-30T10:00:00Z"
-	commit := commitMessages("session-a", `{"command":"git commit -m fix"}`, "[main abc1234] Exact")[2]
+	const transcriptSHA = "abc1234567890123456789012345678901234567"
+	commit := commitMessages("session-a", `{"command":"git commit -m fix"}`, "[main "+transcriptSHA+"] Exact")[2]
 	commit.Ordinal = 1
 	commit.Timestamp = "2026-10-30T10:30:00Z"
 	insertMessages(t, d, prompt, commit)
 	sha := strings.Repeat("b", 40)
-	_, err := d.StoreTrailerCommitLinks(t.Context(), "repo", []gitlog.TrailerCommit{{
+	_, err := d.StoreTrailerCommitLinks(t.Context(), "repo", "", []gitlog.TrailerCommit{{
 		SHA: sha, CommittedAt: "2026-10-30T10:34:00Z", Sessions: []string{"claude:session-a"},
 	}})
 	require.NoError(t, err)
@@ -116,7 +117,7 @@ func TestTrailerCommitLinksOrdering(t *testing.T) {
 	list, err := d.SessionCommitLinks(t.Context(), "session-a")
 	require.NoError(t, err)
 	require.Len(t, list.Commits, 2)
-	assert.Equal(t, "abc1234", list.Commits[0].SHA)
+	assert.Equal(t, transcriptSHA, list.Commits[0].SHA)
 	assert.Equal(t, sha, list.Commits[1].SHA)
 	assert.Equal(t, "trailer", list.Commits[1].Source)
 	assert.Equal(t, 1, list.Commits[1].MessageOrdinal)

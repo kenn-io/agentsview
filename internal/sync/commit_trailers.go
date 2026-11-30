@@ -13,6 +13,7 @@ import (
 	"time"
 
 	gitlog "go.kenn.io/agentsview/internal/db/git"
+	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -20,7 +21,9 @@ import (
 func (e *Engine) ReconcileCommitTrailers(ctx context.Context) {
 	e.syncMu.Lock()
 	defer e.syncMu.Unlock()
-	if e.reconcileCommitTrailersLocked(ctx) > 0 {
+	updated := e.reconcileCommitTrailersLocked(ctx)
+	updated += e.resolvePendingTranscriptCommitLinksLocked(ctx)
+	if updated > 0 {
 		e.emit("sessions")
 	}
 }
@@ -39,7 +42,11 @@ func (e *Engine) reconcileCommitTrailersWithBudget(ctx context.Context, budget t
 		log.Printf("trailer repositories: %v", err)
 		return
 	}
-	paths := map[string]string{}
+	type trailerRepoTarget struct {
+		rootPath string
+		origin   string
+	}
+	paths := map[string]trailerRepoTarget{}
 	for _, r := range repositories {
 		if !e.cwdFilter.allows(r.Cwd) {
 			continue
@@ -52,7 +59,8 @@ func (e *Engine) reconcileCommitTrailersWithBudget(ctx context.Context, budget t
 		if key == "" {
 			key = identity.rootPath
 		}
-		paths[key] = identity.rootPath
+		origin, _ := export.NormalizeGitRemote(identity.gitRemote)
+		paths[key] = trailerRepoTarget{rootPath: identity.rootPath, origin: origin}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
@@ -70,7 +78,8 @@ func (e *Engine) reconcileCommitTrailersWithBudget(ctx context.Context, budget t
 		}
 		// Failed scans also yield their place to repositories still waiting.
 		e.trailerScanAttempts[repo] = time.Now()
-		n, err := e.reconcileRepositoryTrailers(ctx, repo, paths[repo])
+		target := paths[repo]
+		n, err := e.reconcileRepositoryTrailers(ctx, repo, target.rootPath, target.origin)
 		if err != nil {
 			log.Printf("commit trailers in %s: %v", repo, err)
 		}
@@ -102,7 +111,7 @@ func (e *Engine) survivingTrailerCwd(machine, cwd string) string {
 	return cwd
 }
 
-func (e *Engine) reconcileRepositoryTrailers(ctx context.Context, repo, path string) (int, error) {
+func (e *Engine) reconcileRepositoryTrailers(ctx context.Context, repo, path, origin string) (int, error) {
 	gitDir, commonDir, _ := gitDirectoryContext(path, e.mayProbeLocalPath)
 	if !e.mayProbeLocalPath(filepath.Join(gitDir, "HEAD")) ||
 		!e.mayProbeLocalPath(filepath.Join(gitDir, "commondir")) ||
@@ -139,5 +148,5 @@ func (e *Engine) reconcileRepositoryTrailers(ctx context.Context, repo, path str
 			commits[i].Sessions = allowed
 		}
 	}
-	return e.db.StoreTrailerCommitLinks(ctx, repo, commits)
+	return e.db.StoreTrailerCommitLinks(ctx, repo, origin, commits)
 }
