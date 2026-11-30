@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
+	"math/rand/v2"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -1185,6 +1186,38 @@ func TestToolSubstringBuildBatchBounds(t *testing.T) {
 		require.False(t, done)
 		require.NoError(t, d.getReader().QueryRow(ctx, "SELECT CAST(value AS TEXT) FROM stats WHERE key=?", toolSubstringStateKey).Scan(&cursor))
 		assert.Equal(t, "1:0:2", cursor)
+	})
+	t.Run("large rows packed byte bound", func(t *testing.T) {
+		d := testDB(t)
+		ctx := t.Context()
+		seedSearchSession(t, d, "s", "proj", [][2]string{{"assistant", "running"}})
+		// Random text over 64 symbols has almost no repeated trigrams, so
+		// packing keeps each 8 KiB row as is. 128 rows reach the 1 MiB packed
+		// budget; the 64 MiB raw bound alone would take all 160.
+		const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-_"
+		rng := rand.New(rand.NewPCG(1, 2))
+		body := make([]byte, 8192)
+		for range 160 {
+			for i := range body {
+				body[i] = alphabet[rng.IntN(len(alphabet))]
+			}
+			_, err := d.getWriter().ExecContext(ctx, `INSERT INTO tool_calls(message_id, session_id, tool_name, category, input_json)
+	 SELECT id, session_id, 'Read', 'Read', ? FROM messages WHERE session_id='s'`, string(body))
+			require.NoError(t, err)
+		}
+		dropToolSubstringIndexForTest(t, d)
+		pending, err := prepareToolSubstringIndex(ctx, d.getWriter())
+		require.NoError(t, err)
+		require.True(t, pending)
+		builder := newToolSubstringBuilder()
+		var cursor string
+		for _, want := range []string{"1:0:128", "1:0:160"} {
+			done, err := buildToolSubstringBatch(ctx, d.getWriter(), builder)
+			require.NoError(t, err)
+			require.False(t, done)
+			require.NoError(t, d.getReader().QueryRow(ctx, "SELECT CAST(value AS TEXT) FROM stats WHERE key=?", toolSubstringStateKey).Scan(&cursor))
+			assert.Equal(t, want, cursor)
+		}
 	})
 	t.Run("small rows byte bound", func(t *testing.T) {
 		d := testDB(t)

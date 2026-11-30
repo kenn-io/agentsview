@@ -1479,21 +1479,29 @@ it reruns once and scans.
 The first writable open builds missing message indexes for an existing archive.
 Daemon startup defers the tool index build and scans tool text until its
 separate ready marker is written. A pending scoped reparse also defers the
-build; searches scan until the reparse finishes and the index is built. The
-build yields the writer between batches of at most 1,024 rows, 1 MiB of small
-rows (under 8 KiB, inserted directly in SQL), or 64 MiB of large rows (8 KiB and
-above, deduplicated into unique trigrams in parallel in Go before insertion so
-SQLite does not repeatedly tokenize duplicate trigrams). Rows shorter than three
-characters produce no trigrams and are skipped. When a packed row is at least 64
-KiB, the build temporarily raises that FTS5 table's `hashsize` to 12 MiB and
-`automerge` to 8 to avoid mid-row segment flushes, then restores the defaults
-(`1 MiB`, `4`) before marking the index ready. Writes maintain each table
-through triggers. A restart resumes an incomplete tool index from its last
-committed batch. Tokenizing costs about 2.7 times the porter FTS index, near 30
-MB of message text per second. Read-only opens use the index when present and
-scan otherwise. Hand-built legacy schemas in tests must drop
-`message_trigram_source` and the index before rebuilding or narrowing
-`messages`, because the view and triggers name its columns.
+build; searches scan until the reparse finishes and the index is built.
+
+The build yields the writer between batches. A batch holds at most 1,024 rows, 1
+MiB of rows under 8 KiB, and 64 MiB of rows of 8 KiB and larger. SQLite indexes
+small rows directly. For large rows, Go first packs each row into a short string
+that holds each distinct trigram once, so SQLite tokenizes each trigram only
+once. A batch ends once its packed text reaches 1 MiB, so rows that barely
+shrink keep each writer hold short. Packing works only because the index uses
+`detail='none'` and serves as a candidate filter that search checks against the
+real text. Packed rows add trigrams that contain U+0001, so a query that
+contains that character can return extra candidates, which the content check
+removes. Rows shorter than three characters produce no trigrams and are skipped.
+
+When a packed row is at least 64 KiB, the build raises that FTS5 table's
+`hashsize` to 12 MiB and `automerge` to 8, so FTS5 does not flush segments in
+the middle of a row. Before it marks the index ready, it restores the defaults:
+a 1 MiB `hashsize` and an `automerge` of 4. Writes maintain each table through
+triggers. A restart resumes an incomplete tool index from its last committed
+batch. Tokenizing costs about 2.7 times the porter FTS index, near 30 MB of
+message text per second. Read-only opens use the index when present and scan
+otherwise. Hand-built legacy schemas in tests must drop `message_trigram_source`
+and the index before rebuilding or narrowing `messages`, because the view and
+triggers name its columns.
 
 ### Pull request link backfill
 

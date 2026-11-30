@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"slices"
 	"strings"
 )
 
@@ -87,6 +88,7 @@ const (
 	toolSubstringReady            = toolSubstringVersion + ":ready"
 	toolSubstringBatchRows        = 1024
 	toolSubstringSmallBatchBytes  = 1 << 20
+	toolSubstringPackedBatchBytes = 1 << 20
 	toolSubstringPackMinBytes     = 8 << 10
 	toolSubstringLargeHashTrigger = 64 << 10
 	toolSubstringBuildHashSize    = 12 << 20
@@ -95,8 +97,11 @@ const (
 	toolSubstringDefaultAutomerge = 4
 )
 
-// toolSubstringLargeBatchBytes bounds raw bytes of large (>= 8 KiB) rows read
-// and packed per batch transaction. Tests shrink it.
+// toolSubstringLargeBatchBytes bounds raw bytes of large (>= 8 KiB) rows a
+// batch selects. Packing then ends the batch once it has queued
+// toolSubstringPackedBatchBytes for SQLite, so rows that barely shrink keep
+// each writer hold near the 1 MiB of text a small-row batch indexes. Tests
+// shrink it.
 var toolSubstringLargeBatchBytes int64 = 64 << 20
 
 type toolSubstringField struct{ index, source, column string }
@@ -251,6 +256,12 @@ func buildToolSubstringBatch(ctx context.Context, w *writerHandle, builder *tool
 			next.id = 0
 			continue
 		}
+		var large []packedToolRow
+		if hasLarge {
+			if large, last, err = packLargeToolSubstringRowsTx(ctx, tx, f, next.id, last, builder); err != nil {
+				return false, err
+			}
+		}
 		if _, err = tx.ExecContext(ctx, "DELETE FROM "+f.index+" WHERE rowid > ? AND rowid <= ?", next.id, last); err != nil {
 			return false, err
 		}
@@ -262,10 +273,8 @@ func buildToolSubstringBatch(ctx context.Context, w *writerHandle, builder *tool
 				return false, err
 			}
 		}
-		if hasLarge {
-			if err := insertPackedToolSubstringRowsTx(ctx, tx, next.field, f, next.id, last, builder); err != nil {
-				return false, err
-			}
+		if err := insertPackedToolSubstringRowsTx(ctx, tx, next.field, f, large, builder); err != nil {
+			return false, err
 		}
 		next.id = last
 		if _, err := tx.ExecContext(ctx, "UPDATE stats SET value=? WHERE key=?", fmt.Sprintf("%s:%d:%d", toolSubstringVersion, next.field, next.id), toolSubstringStateKey); err != nil {
@@ -333,72 +342,97 @@ func selectToolSubstringBatchTx(
 	return last, hasSmall, hasLarge, rows.Close()
 }
 
-func loadLargeToolSubstringRowsTx(
+// packedToolRow is one large row's packed text, ready to insert.
+type packedToolRow struct {
+	id   int64
+	text string
+}
+
+// packLargeToolSubstringRowsTx reads the large rows in (afterID, lastID] in
+// id order and packs them in parallel groups. It keeps rows until their packed
+// text reaches toolSubstringPackedBatchBytes and returns the id of the last
+// row it kept as the batch's new end; otherwise it returns lastID. A group
+// packed past that row is read and packed again by the next batch.
+func packLargeToolSubstringRowsTx(
 	ctx context.Context, tx *sql.Tx, f toolSubstringField, afterID, lastID int64,
-) ([]toolSubstringRow, error) {
+	builder *toolSubstringBuilder,
+) (kept []packedToolRow, end int64, err error) {
 	rows, err := tx.QueryContext(ctx,
 		"SELECT id, "+f.column+" FROM "+f.source+" WHERE id > ? AND id <= ? AND octet_length("+f.column+") >= ? ORDER BY id",
 		afterID, lastID, toolSubstringPackMinBytes,
 	)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
-	var batch []toolSubstringRow
-	for rows.Next() {
+	packedBytes := 0
+	full := false
+	// keep appends packed rows in order until the budget is spent, always
+	// keeping a batch's first row so one oversized row still makes progress.
+	keep := func(group []toolSubstringRow) {
+		for i, text := range builder.packRows(group) {
+			if len(kept) > 0 && packedBytes >= toolSubstringPackedBatchBytes {
+				full = true
+				return
+			}
+			kept = append(kept, packedToolRow{id: group[i].id, text: text})
+			packedBytes += len(text)
+			end = group[i].id
+		}
+		full = packedBytes >= toolSubstringPackedBatchBytes
+	}
+	group := make([]toolSubstringRow, 0, trigramPackMaxWorkers)
+	for !full && rows.Next() {
 		var r toolSubstringRow
 		if err = rows.Scan(&r.id, &r.content); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
-		batch = append(batch, r)
+		if group = append(group, r); len(group) == trigramPackMaxWorkers {
+			keep(group)
+			group = group[:0]
+		}
 	}
 	if err = rows.Err(); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return batch, rows.Close()
+	if !full && len(group) > 0 {
+		keep(group)
+	}
+	if !full {
+		end = lastID
+	}
+	return kept, end, rows.Close()
 }
 
 func insertPackedToolSubstringRowsTx(
 	ctx context.Context, tx *sql.Tx, fieldIdx int, f toolSubstringField,
-	afterID, lastID int64, builder *toolSubstringBuilder,
+	kept []packedToolRow, builder *toolSubstringBuilder,
 ) error {
-	batch, err := loadLargeToolSubstringRowsTx(ctx, tx, f, afterID, lastID)
-	if err != nil || len(batch) == 0 {
-		return err
+	if len(kept) == 0 {
+		return nil
 	}
-	packed := builder.packRows(batch)
 	// Raise FTS5 hashsize and automerge only when a packed document is large
 	// enough to overflow FTS5's 1 MiB default hash table mid-row. Small-row
 	// batches keep the 1 MiB default because SQLite's fts5HashKey2 saturates
 	// ~15 bits for 3-byte ASCII trigrams.
-	if !builder.raisedConfig[fieldIdx] {
-		for _, s := range packed {
-			if len(s) >= toolSubstringLargeHashTrigger {
-				if _, err := tx.ExecContext(ctx,
-					fmt.Sprintf("INSERT INTO %[1]s(%[1]s, rank) VALUES('hashsize', %d)", f.index, toolSubstringBuildHashSize),
-				); err != nil {
-					return err
-				}
-				if _, err := tx.ExecContext(ctx,
-					fmt.Sprintf("INSERT INTO %[1]s(%[1]s, rank) VALUES('automerge', %d)", f.index, toolSubstringBuildAutomerge),
-				); err != nil {
-					return err
-				}
-				builder.raisedConfig[fieldIdx] = true
-				break
-			}
+	if !builder.raisedConfig[fieldIdx] && slices.ContainsFunc(kept, func(r packedToolRow) bool {
+		return len(r.text) >= toolSubstringLargeHashTrigger
+	}) {
+		if err := setToolSubstringFTSConfigTx(ctx, tx, f.index, toolSubstringBuildHashSize, toolSubstringBuildAutomerge); err != nil {
+			return err
 		}
+		builder.raisedConfig[fieldIdx] = true
 	}
 	stmt, err := tx.PrepareContext(ctx, "INSERT INTO "+f.index+"(rowid, "+f.column+") VALUES(?, ?)")
 	if err != nil {
 		return err
 	}
 	defer stmt.Close()
-	for i, r := range batch {
-		if len(packed[i]) < 3 {
+	for _, r := range kept {
+		if len(r.text) < 3 {
 			continue
 		}
-		if _, err := stmt.ExecContext(ctx, r.id, packed[i]); err != nil {
+		if _, err := stmt.ExecContext(ctx, r.id, r.text); err != nil {
 			return err
 		}
 	}
@@ -407,18 +441,23 @@ func insertPackedToolSubstringRowsTx(
 
 func restoreToolSubstringFTSConfigTx(ctx context.Context, tx *sql.Tx) error {
 	for _, f := range toolSubstringFields {
-		if _, err := tx.ExecContext(ctx,
-			fmt.Sprintf("INSERT INTO %[1]s(%[1]s, rank) VALUES('hashsize', %d)", f.index, toolSubstringDefaultHashSize),
-		); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx,
-			fmt.Sprintf("INSERT INTO %[1]s(%[1]s, rank) VALUES('automerge', %d)", f.index, toolSubstringDefaultAutomerge),
-		); err != nil {
+		if err := setToolSubstringFTSConfigTx(ctx, tx, f.index, toolSubstringDefaultHashSize, toolSubstringDefaultAutomerge); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func setToolSubstringFTSConfigTx(ctx context.Context, tx *sql.Tx, index string, hashsize, automerge int) error {
+	if _, err := tx.ExecContext(ctx,
+		fmt.Sprintf("INSERT INTO %[1]s(%[1]s, rank) VALUES('hashsize', %d)", index, hashsize),
+	); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx,
+		fmt.Sprintf("INSERT INTO %[1]s(%[1]s, rank) VALUES('automerge', %d)", index, automerge),
+	)
+	return err
 }
 
 // ensureSubstringIndex builds the substring index once for an archive that

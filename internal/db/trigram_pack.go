@@ -41,14 +41,6 @@ func newToolSubstringBuilder() *toolSubstringBuilder {
 	return &toolSubstringBuilder{}
 }
 
-func (b *toolSubstringBuilder) workerCount(n int) int {
-	limit := min(runtime.GOMAXPROCS(0), trigramPackMaxWorkers, n)
-	if limit < 1 {
-		return 1
-	}
-	return limit
-}
-
 func (b *toolSubstringBuilder) ensurePackers(n int) {
 	for len(b.packers) < n {
 		b.packers = append(b.packers, newTrigramPacker())
@@ -66,7 +58,7 @@ func (b *toolSubstringBuilder) packRows(rows []toolSubstringRow) []string {
 		out[0] = b.packers[0].pack(rows[0].content)
 		return out
 	}
-	workers := b.workerCount(len(rows))
+	workers := min(runtime.GOMAXPROCS(0), trigramPackMaxWorkers, len(rows))
 	b.ensurePackers(workers)
 	jobs := make(chan int, len(rows))
 	for i := range rows {

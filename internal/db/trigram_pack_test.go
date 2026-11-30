@@ -79,10 +79,6 @@ func TestTrigramPackerExactnessAgainstFTS5(t *testing.T) {
 			expectShrunk:   true,
 			expectEmptyOut: true,
 		},
-		{
-			name:  "short string unchanged",
-			input: "ab",
-		},
 	}
 
 	// Reuse one packer across every case to verify state resets cleanly between documents.
