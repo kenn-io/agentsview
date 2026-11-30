@@ -167,7 +167,7 @@ func TestUsageOnlyStoragePolicyOwnsDirectAndBatchWrites(t *testing.T) {
 		"private-rules",
 	))
 
-	assertUsageOnlyStoredSession(t, database, session.ID, []int{2, 3})
+	assertUsageOnlyStoredSession(t, database, session.ID, []int{0, 2, 3})
 	replacementTitle := "title added after the initial import · Aug 31 10:00"
 	require.NoError(t, database.RefreshSessionName(t.Context(), session.ID, &replacementTitle))
 	require.NoError(t, database.RenameSession(t.Context(), session.ID, &replacementTitle))
@@ -192,7 +192,7 @@ func TestUsageOnlyStoragePolicyOwnsDirectAndBatchWrites(t *testing.T) {
 	}})
 	require.NoError(t, err)
 	require.Equal(t, 1, result.WrittenSessions)
-	assertUsageOnlyStoredSession(t, database, batchSession.ID, []int{1})
+	assertUsageOnlyStoredSession(t, database, batchSession.ID, []int{0, 1})
 
 	incrementalSession := session
 	incrementalSession.ID = "incremental"
@@ -210,7 +210,7 @@ func TestUsageOnlyStoragePolicyOwnsDirectAndBatchWrites(t *testing.T) {
 		IncrementalSessionUpdate{MsgCount: 1, UserMsgCount: 1},
 	)
 	require.NoError(t, err)
-	assertUsageOnlyStoredSession(t, database, incrementalSession.ID, []int{})
+	assertUsageOnlyStoredSession(t, database, incrementalSession.ID, []int{0})
 	incrementalStored, err := database.GetSessionFull(
 		t.Context(), incrementalSession.ID,
 	)

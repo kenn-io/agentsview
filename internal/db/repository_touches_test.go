@@ -101,6 +101,16 @@ func TestRepositoryTouchesFollowUniqueCalls(t *testing.T) {
 	})
 }
 
+func TestRepositoryTouchKeyDoesNotFilterOrdinaryCall(t *testing.T) {
+	d := testDB(t)
+	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "s", Agent: "codex", Machine: "local"}))
+	msgs := []Message{{SessionID: "s", Ordinal: 0, Role: "assistant", ToolCalls: []ToolCall{{ToolUseID: "touch:ordinary"}}}}
+	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "s", msgs))
+	var count int
+	require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM tool_calls WHERE session_id='s' AND tool_use_id='touch:ordinary'`).Scan(&count))
+	require.Equal(t, 1, count)
+}
+
 func TestCopyRepositoryTouchesAfterReparse(t *testing.T) {
 	ctx := t.Context()
 	dir := t.TempDir()
@@ -112,6 +122,7 @@ func TestCopyRepositoryTouchesAfterReparse(t *testing.T) {
 	require.NoError(t, source.Close())
 	dest := testDBAtPath(t, filepath.Join(dir, "dest.db"), "destination")
 	t.Cleanup(func() { _ = dest.Close() })
+	dest.SetArchiveContent(config.ArchiveContentTranscripts)
 	require.NoError(t, dest.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local"}))
 	call.RepositoryTouches = testTouch("other")
 	require.NoError(t, dest.ReplaceSessionMessages(ctx, "s", []Message{{SessionID: "s", Ordinal: 3, Role: "assistant", ToolCalls: []ToolCall{call}}}))

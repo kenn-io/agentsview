@@ -77,6 +77,7 @@ const (
 // ToolCall represents a single tool invocation stored in
 // the tool_calls table.
 type ToolCall struct {
+	usageTouchCandidate bool
 	ObservedOutcome     *string           `json:"-"`
 	ObservedRepeat      *string           `json:"-"`
 	SequenceEnding      *string           `json:"-"`
@@ -1410,6 +1411,13 @@ func multiRowPlaceholders(rows, cols int) string {
 func insertToolCallsChunkTx(
 	tx transactionQueries, calls []ToolCall,
 ) error {
+	return insertRetainedToolCallsChunkTx(tx, retainedUsageToolCalls(calls))
+}
+
+func insertRetainedToolCallsChunkTx(tx transactionQueries, calls []ToolCall) error {
+	if len(calls) == 0 {
+		return nil
+	}
 	args := make([]any, 0, len(calls)*16)
 	for _, tc := range calls {
 		touches, err := encodeRepositoryTouches(tc)
@@ -1445,6 +1453,23 @@ func insertToolCallsChunkTx(
 		)
 	}
 	return nil
+}
+
+func retainedUsageToolCalls(calls []ToolCall) []ToolCall {
+	discard := func(call ToolCall) bool {
+		return call.usageTouchCandidate && len(call.RepositoryTouches) == 0
+	}
+	if !slices.ContainsFunc(calls, discard) {
+		return calls
+	}
+	return slices.DeleteFunc(slices.Clone(calls), discard)
+}
+
+func repositoryTouchCallIndex(index int, call ToolCall) int {
+	if call.usageTouchCandidate {
+		return call.CallIndex
+	}
+	return index
 }
 
 func insertToolResultEventsChunkTx(
@@ -1873,7 +1898,7 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		return false, fmt.Errorf("beginning incremental write tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := db.checkArchiveSessionProvenanceTx(ctx, tx, SessionBatchWrite{Session: Session{ID: sessionID}}); err != nil {
+	if err := db.prepareIncrementalRepositoryTouchesTx(ctx, tx, sessionID, rawMessages); err != nil {
 		return false, err
 	}
 
@@ -4433,9 +4458,9 @@ func resolveToolCalls(
 				),
 				SubagentSessionID: tc.SubagentSessionID,
 				FilePath:          tc.FilePath,
-				CallIndex:         callIdx,
+				CallIndex:         repositoryTouchCallIndex(callIdx, tc),
 				ObservedOutcome:   tc.ObservedOutcome, ObservedRepeat: tc.ObservedRepeat, SequenceEnding: tc.SequenceEnding,
-				RepositoryTouches: tc.RepositoryTouches,
+				RepositoryTouches: tc.RepositoryTouches, usageTouchCandidate: tc.usageTouchCandidate,
 			})
 		}
 	}

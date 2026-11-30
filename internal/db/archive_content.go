@@ -3,6 +3,8 @@ package db
 import (
 	"cmp"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -13,6 +15,20 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
 )
+
+const repositoryTouchKeyPrefix = "touch:"
+
+// PrepareUsageRepositoryTouchKey replaces the source call ID with an opaque,
+// archive-scoped key before the usage-only storage projection.
+func PrepareUsageRepositoryTouchKey(call *ToolCall, sessionID, salt string) {
+	if call.ToolUseID == "" || usageOnlySubagentCallRequired(*call) {
+		return
+	}
+	hash := hmac.New(sha256.New, []byte(salt))
+	hash.Write([]byte("repository-touch\x00" + sessionID + "\x00" + call.ToolUseID))
+	call.ToolUseID = fmt.Sprintf("%s%x", repositoryTouchKeyPrefix, hash.Sum(nil))
+	call.usageTouchCandidate = true
+}
 
 // archiveContentRanks orders policies from least to most restrictive. The
 // atomic on DB stores an index into this slice.
@@ -325,27 +341,37 @@ func usageOnlyMessages(messages []Message) []Message {
 	}
 	stored := make([]Message, 0, len(messages))
 	for _, message := range messages {
-		if !usageOnlyMessageRequired(message) {
-			continue
+		if projected, ok := usageOnlyMessage(message); ok {
+			stored = append(stored, projected)
 		}
-		message.Content = ""
-		message.ThinkingText = ""
-		message.DialogueText = nil
-		message.ToolCalls = usageOnlyToolCalls(message.ToolCalls)
-		message.ToolResults = nil
-		message.HasThinking = false
-		message.HasToolUse = len(message.ToolCalls) > 0
-		message.ContentLength = 0
-		message.IsSystem = false
-		message.SourceType = ""
-		message.SourceSubtype = ""
-		message.PromptSource = ""
-		message.SourceParentUUID = ""
-		message.IsSidechain = false
-		message.IsCompactBoundary = false
-		stored = append(stored, message)
 	}
 	return stored
+}
+
+// usageOnlyMessage retains only content-free reply boundaries and usage facts.
+func usageOnlyMessage(message Message) (Message, bool) {
+	if message.Role == "user" && !message.IsSystem && message.SourceSubtype != "tool_result" {
+		return Message{SessionID: message.SessionID, Ordinal: message.Ordinal, Role: "user"}, true
+	}
+	if !usageOnlyMessageRequired(message) {
+		return Message{}, false
+	}
+	message.Content = ""
+	message.ThinkingText = ""
+	message.DialogueText = nil
+	message.ToolCalls = usageOnlyToolCalls(message.ToolCalls)
+	message.ToolResults = nil
+	message.HasThinking = false
+	message.HasToolUse = len(message.ToolCalls) > 0
+	message.ContentLength = 0
+	message.IsSystem = false
+	message.SourceType = ""
+	message.SourceSubtype = ""
+	message.PromptSource = ""
+	message.SourceParentUUID = ""
+	message.IsSidechain = false
+	message.IsCompactBoundary = false
+	return message, true
 }
 
 func usageOnlyMessageRequired(message Message) bool {
@@ -354,7 +380,7 @@ func usageOnlyMessageRequired(message Message) bool {
 	activityEligible := message.Role == "assistant" &&
 		message.Model != "<synthetic>"
 	return tokenEligible || activityEligible ||
-		usageOnlyMessageHasSubagentCall(message)
+		usageOnlyMessageHasSubagentCall(message) || slices.ContainsFunc(message.ToolCalls, func(call ToolCall) bool { return len(call.RepositoryTouches) > 0 || call.usageTouchCandidate })
 }
 
 func usageOnlyMessageHasSubagentCall(message Message) bool {
@@ -374,17 +400,27 @@ func usageOnlySubagentCallRequired(call ToolCall) bool {
 func usageOnlyToolCalls(calls []ToolCall) []ToolCall {
 	var stored []ToolCall
 	for _, call := range calls {
-		if !usageOnlySubagentCallRequired(call) {
-			continue
+		if item, ok := usageOnlyToolCall(call); ok {
+			stored = append(stored, item)
 		}
-		stored = append(stored, ToolCall{
-			ToolName:          "subagent",
-			Category:          "Task",
-			ToolUseID:         call.ToolUseID,
-			SubagentSessionID: call.SubagentSessionID,
-		})
 	}
 	return stored
+}
+
+func usageOnlyToolCall(call ToolCall) (ToolCall, bool) {
+	subagent := usageOnlySubagentCallRequired(call)
+	opaque := call.usageTouchCandidate
+	if !subagent && len(call.RepositoryTouches) == 0 && !opaque {
+		return ToolCall{}, false
+	}
+	item := ToolCall{CallIndex: call.CallIndex, RepositoryTouches: call.RepositoryTouches, usageTouchCandidate: opaque}
+	if opaque || subagent {
+		item.ToolUseID = call.ToolUseID
+	}
+	if subagent {
+		item.ToolName, item.Category, item.SubagentSessionID = "subagent", "Task", call.SubagentSessionID
+	}
+	return item, true
 }
 
 func usageOnlySubagentLinks(

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json/v2"
 	"fmt"
+	"reflect"
 
 	"go.kenn.io/agentsview/internal/export"
 )
@@ -153,4 +154,79 @@ func copyRepositoryTouchEvidence(ctx context.Context, tx *sql.Tx) error {
   AND new.tool_use_id IS NOT NULL AND new.tool_use_id<>'' AND COALESCE(new.call_index,0)=COALESCE(old.call_index,0)
   AND old.repository_touches IS NOT NULL`)
 	return err
+}
+
+// prepareIncrementalRepositoryTouchesTx validates the write and promotes
+// saved local touches when newly appended calls observe the same checkout.
+func (db *DB) prepareIncrementalRepositoryTouchesTx(ctx context.Context, tx *sql.Tx, sessionID string, msgs []Message) error {
+	if err := db.checkArchiveSessionProvenanceTx(ctx, tx, SessionBatchWrite{Session: Session{ID: sessionID}}); err != nil {
+		return err
+	}
+	return promoteIncrementalRepositoryTouches(contextTransaction{ctx, tx}, sessionID, msgs)
+}
+
+func promoteIncrementalRepositoryTouches(tx transactionQueries, sessionID string, msgs []Message) error {
+	var observed []export.ProjectReference
+	var roots []string
+	for _, msg := range msgs {
+		for _, call := range msg.ToolCalls {
+			for _, ref := range call.RepositoryTouches {
+				if ref.Identity != nil && ref.Identity.Kind == export.ProjectKindGitRemote && ref.Identity.RootKey != "" {
+					observed = append(observed, ref)
+					roots = append(roots, ref.Identity.RootKey)
+				}
+			}
+		}
+	}
+	if len(observed) == 0 {
+		return nil
+	}
+	rootJSON, err := json.Marshal(roots)
+	if err != nil {
+		return err
+	}
+	rows, err := tx.Query(`SELECT id,repository_touches FROM tool_calls WHERE session_id=? AND repository_touches IS NOT NULL AND EXISTS (
+		SELECT 1 FROM json_each(repository_touches) touch JOIN json_each(?) root ON root.value=json_extract(touch.value,'$.identity.root_key')
+		WHERE json_extract(touch.value,'$.resolution')='resolved' AND json_extract(touch.value,'$.identity.kind')='machine_root'
+	)`, sessionID, string(rootJSON))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	changes := map[int64]any{}
+	for rows.Next() {
+		var id int64
+		var raw string
+		if err := rows.Scan(&id, &raw); err != nil {
+			return err
+		}
+		saved, err := decodeRepositoryTouches(raw)
+		if err != nil {
+			return err
+		}
+		merged := mergeRepositoryTouchEvidence(saved, observed)
+		if reflect.DeepEqual(saved, merged) {
+			continue
+		}
+		value, err := encodeRepositoryTouches(ToolCall{RepositoryTouches: merged})
+		if err != nil {
+			return err
+		}
+		changes[id] = value
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for id, value := range changes {
+		if _, err := tx.Exec(`UPDATE tool_calls SET repository_touches=? WHERE id=?`, value, id); err != nil {
+			return err
+		}
+	}
+	if len(changes) > 0 {
+		return enqueueArtifactExportTx(tx, sessionID)
+	}
+	return nil
 }

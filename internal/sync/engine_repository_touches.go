@@ -58,21 +58,28 @@ func (o repositoryTouchObserver) observe(session db.Session, msgs []db.Message) 
 	}
 	for i := range msgs {
 		for j := range msgs[i].ToolCalls {
-			call := &msgs[i].ToolCalls[j]
-			if len(call.RepositoryTouches) > 0 {
-				continue
-			}
-			for _, path := range repositoryTouchLocations(session.Cwd, *call) {
-				ref, ok := o.reference(session, path)
-				if !ok {
-					continue
-				}
-				if n := len(call.RepositoryTouches); n > 0 && call.RepositoryTouches[n-1].Identity.Key == ref.Identity.Key {
-					continue
-				}
-				call.RepositoryTouches = append(call.RepositoryTouches, ref)
-			}
+			o.observeCall(session, &msgs[i].ToolCalls[j])
 		}
+	}
+}
+
+func (o repositoryTouchObserver) observeCall(session db.Session, call *db.ToolCall) {
+	if len(call.RepositoryTouches) > 0 {
+		return
+	}
+	locations := repositoryTouchLocations(session.Cwd, *call)
+	if len(locations) > 0 && o.e.db.ArchiveContent().UsageOnly() {
+		db.PrepareUsageRepositoryTouchKey(call, session.ID, o.scope.ArchiveSalt)
+	}
+	for _, path := range locations {
+		ref, ok := o.reference(session, path)
+		if !ok {
+			continue
+		}
+		if n := len(call.RepositoryTouches); n > 0 && call.RepositoryTouches[n-1].Identity.Key == ref.Identity.Key {
+			continue
+		}
+		call.RepositoryTouches = append(call.RepositoryTouches, ref)
 	}
 }
 

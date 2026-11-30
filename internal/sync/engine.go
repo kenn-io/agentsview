@@ -10584,11 +10584,6 @@ func (e *Engine) BackfillSignalComputer() func(context.Context, string) error {
 // stored session metadata. Candidate selection and progress are durable, while
 // filesystem and Git discovery happen here so database startup remains cheap.
 func (e *Engine) BackfillProjectIdentitySnapshots(ctx context.Context) (resultErr error) {
-	return e.backfillProjectIdentitySnapshots(ctx)
-}
-
-func (e *Engine) backfillProjectIdentitySnapshots(ctx context.Context) (resultErr error) {
-	identityPending := true
 	if errors.Is(e.sourceSyncErr, db.ErrArchiveOnly) {
 		return e.sourceSyncErr
 	}
@@ -10598,7 +10593,7 @@ func (e *Engine) backfillProjectIdentitySnapshots(ctx context.Context) (resultEr
 		)
 	}
 	defer func() {
-		if identityPending && resultErr != nil && ctx.Err() == nil {
+		if resultErr != nil && ctx.Err() == nil {
 			resultErr = e.failProjectIdentityBackfill(ctx, resultErr)
 		}
 	}()
@@ -10613,7 +10608,6 @@ func (e *Engine) backfillProjectIdentitySnapshots(ctx context.Context) (resultEr
 		return err
 	}
 	if status.State == "not_needed" || status.State == "completed" {
-		identityPending = false
 		return nil
 	}
 	if err := e.db.StartProjectIdentityBackfill(ctx); err != nil {
@@ -10636,7 +10630,6 @@ func (e *Engine) backfillProjectIdentitySnapshots(ctx context.Context) (resultEr
 			}
 			log.Printf("project identity backfill: completed %d sessions",
 				status.TotalItems)
-			identityPending = false
 			return nil
 		}
 		observations := make([]export.ProjectIdentityObservation, 0, len(candidates))
