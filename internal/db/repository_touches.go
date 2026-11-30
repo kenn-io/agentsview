@@ -8,8 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
-	"strings"
 
 	"go.kenn.io/agentsview/internal/export"
 )
@@ -68,53 +66,7 @@ func decodeRepositoryTouches(raw string, call ToolCall) ([]export.ProjectReferen
 	if (repositoryCallKey{stored.ToolUseID, stored.ToolName, stored.Digest}) != repositoryCallKeyFor(call) {
 		return nil, nil
 	}
-	for i := range stored.References {
-		if err := ValidateRepositoryReference(&stored.References[i]); err != nil {
-			return nil, err
-		}
-	}
 	return stored.References, nil
-}
-
-// ValidateRepositoryReference checks the privacy-safe identity carried by an artifact.
-func ValidateRepositoryReference(ref *export.ProjectReference) error {
-	if ref == nil || ref.Identity == nil || (ref.Resolution != export.ProjectResolutionResolved && ref.Resolution != export.ProjectResolutionAmbiguous) || ref.ProjectKey != "" || ref.Worktree != (export.WorktreeReference{}) || ref.Checkout != (export.CheckoutReference{}) || !validRepositoryReferenceKey(ref.Identity.Key, "p1:sha256:") || !validRepositoryReferenceKey(ref.Identity.RepositoryKey, "repo1:sha256:") || ref.DisplayLabel == "" || export.SafeProjectDisplayLabel(ref.DisplayLabel) != ref.DisplayLabel {
-		return fmt.Errorf("invalid repository reference")
-	}
-	switch ref.Identity.Kind {
-	case export.ProjectKindGitRemote:
-		if ref.Resolution != export.ProjectResolutionResolved {
-			return fmt.Errorf("invalid repository remote resolution")
-		}
-		host, repoPath, ok := strings.Cut(ref.Identity.NormalizedRemote, "/")
-		if !ok {
-			return fmt.Errorf("invalid repository remote")
-		}
-		// Normalization removes one .git suffix, including when the original
-		// repository name itself ends with .git.
-		remote := url.URL{Scheme: "https", Host: host, Path: "/" + repoPath + ".git"}
-		https, httpsOK := export.NormalizeGitRemote(remote.String())
-		remote.Scheme = "ssh"
-		ssh, sshOK := export.NormalizeGitRemote(remote.String())
-		if ((!httpsOK || https != ref.Identity.NormalizedRemote) && (!sshOK || ssh != ref.Identity.NormalizedRemote)) || ref.Identity.RootKey != "" {
-			return fmt.Errorf("invalid repository remote")
-		}
-	case export.ProjectKindMachineRoot:
-		if ref.DisplayLabel != export.LocalRepositoryLabel || ref.Identity.NormalizedRemote != "" || !validRepositoryReferenceKey(ref.Identity.RootKey, "r1:sha256:") {
-			return fmt.Errorf("invalid local repository reference")
-		}
-	default:
-		return fmt.Errorf("invalid repository identity kind")
-	}
-	return nil
-}
-
-func validRepositoryReferenceKey(key, prefix string) bool {
-	if !strings.HasPrefix(key, prefix) || len(key) != len(prefix)+sha256.Size*2 {
-		return false
-	}
-	_, err := hex.DecodeString(strings.TrimPrefix(key, prefix))
-	return err == nil
 }
 
 // RepositoryTouchScope returns the archive scope that sync uses to resolve

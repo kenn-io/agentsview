@@ -206,11 +206,6 @@ func decodePreflightedSegment(preflight segmentPreflight) ([]db.Message, error) 
 			if len(call.RepositoryTouches) > 0 && record.Version < messageSegmentFormatVersion {
 				return nil, errors.New("repository touches require message segment version 6")
 			}
-			for i := range call.RepositoryTouches {
-				if err := db.ValidateRepositoryReference(&call.RepositoryTouches[i]); err != nil {
-					return nil, err
-				}
-			}
 		}
 		msgs = append(msgs, record.dbMessage())
 	}

@@ -67,10 +67,6 @@ func (e *Engine) observeRepositoryTouches(ctx context.Context, session db.Sessio
 	if session.Agent != string(parser.AgentClaude) && session.Agent != string(parser.AgentCodex) {
 		return nil
 	}
-	return e.observeRepositoryTouchesInScope(ctx, session, msgs)
-}
-
-func (e *Engine) observeRepositoryTouchesInScope(ctx context.Context, session db.Session, msgs []db.Message) error {
 	observer, err := e.repositoryTouchObserver(ctx)
 	if err == nil {
 		observer.observe(session, msgs)
@@ -78,10 +74,9 @@ func (e *Engine) observeRepositoryTouchesInScope(ctx context.Context, session db
 	return err
 }
 
+// observe records touches for Claude Code and Codex calls; callers select
+// those agents.
 func (o repositoryTouchObserver) observe(session db.Session, msgs []db.Message) {
-	if session.Agent != string(parser.AgentClaude) && session.Agent != string(parser.AgentCodex) {
-		return
-	}
 	if session.Machine == "" {
 		session.Machine = "local"
 	}
