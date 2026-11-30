@@ -141,6 +141,7 @@ func TestReconciliationSpoolFallsBackForOversizedSourceState(t *testing.T) {
 }
 
 func TestSQLiteScratchDSNEscapesPortablePaths(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		path string
@@ -165,6 +166,7 @@ func TestSQLiteScratchDSNEscapesPortablePaths(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			assert.Equal(t, tc.want, sqliteScratchDSN(tc.path))
 		})
 	}
@@ -291,6 +293,7 @@ func TestReconciliationSpoolProtectsOnlyBlockedDescendants(t *testing.T) {
 }
 
 func TestReconciliationSpoolRelativeSubtreeExclusions(t *testing.T) {
+	t.Parallel()
 	cwd, err := os.Getwd()
 	require.NoError(t, err)
 	windows := runtime.GOOS == "windows"
@@ -306,6 +309,7 @@ func TestReconciliationSpoolRelativeSubtreeExclusions(t *testing.T) {
 		{"literal backslash component", `sessions\blocked`, filepath.Join(`sessions\blocked`, "session.jsonl"), true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			spool, err := newReconciliationSpool(t.Context(), filepath.Join(t.TempDir(), "sessions.db"))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, spool.CloseAndRemove(t.Context())) })

@@ -37,6 +37,7 @@ func pdBaseSession() db.Session {
 }
 
 func TestCompareSessionFields(t *testing.T) {
+	t.Parallel()
 	type want struct {
 		field         string
 		stored        string
@@ -539,6 +540,7 @@ func TestCompareSessionFields(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			stored := pdBaseSession()
 			prepared := pdBaseSession()
 			if tt.stored != nil {
@@ -913,11 +915,14 @@ func pdEvent(
 }
 
 func TestCompareUsageEvents(t *testing.T) {
+	t.Parallel()
 	t.Run("both empty produces no diffs", func(t *testing.T) {
+		t.Parallel()
 		assert.Empty(t, compareUsageEvents(nil, nil))
 	})
 
 	t.Run("shuffled order produces no diffs", func(t *testing.T) {
+		t.Parallel()
 		a := pdEvent("api", "m1", 10, 2, "2026-01-01T00:00:00Z", "", new(0))
 		b := pdEvent("api", "m2", 20, 4, "2026-01-01T00:01:00Z", "", new(1))
 		c := pdEvent("api", "m1", 10, 2, "2026-01-01T00:02:00Z", "k1", nil)
@@ -927,6 +932,7 @@ func TestCompareUsageEvents(t *testing.T) {
 	})
 
 	t.Run("removed event reports count and totals", func(t *testing.T) {
+		t.Parallel()
 		a := pdEvent("api", "m1", 10, 2, "2026-01-01T00:00:00Z", "", nil)
 		b := pdEvent("api", "m2", 20, 4, "2026-01-01T00:01:00Z", "", nil)
 		diffs := compareUsageEvents(
@@ -941,6 +947,7 @@ func TestCompareUsageEvents(t *testing.T) {
 	})
 
 	t.Run("total drift with equal count reports totals only", func(t *testing.T) {
+		t.Parallel()
 		stored := []db.UsageEvent{
 			pdEvent("api", "m1", 10, 2, "2026-01-01T00:00:00Z", "", nil),
 		}
@@ -956,6 +963,7 @@ func TestCompareUsageEvents(t *testing.T) {
 	})
 
 	t.Run("matching dedup keys override tuple drift", func(t *testing.T) {
+		t.Parallel()
 		// Same dedup key with a different occurred_at: the key is
 		// authoritative, totals match, so no diff.
 		stored := []db.UsageEvent{
@@ -968,6 +976,7 @@ func TestCompareUsageEvents(t *testing.T) {
 	})
 
 	t.Run("dedup key drift with equal totals reports composition", func(t *testing.T) {
+		t.Parallel()
 		stored := []db.UsageEvent{
 			pdEvent("api", "m1", 10, 2, "2026-01-01T00:00:00Z", "k1", nil),
 		}
@@ -982,6 +991,7 @@ func TestCompareUsageEvents(t *testing.T) {
 	})
 
 	t.Run("model drift under stable dedup key surfaces", func(t *testing.T) {
+		t.Parallel()
 		// Same dedup key and equal token totals, but the event is
 		// re-attributed to a different model: must not pass silently.
 		stored := []db.UsageEvent{
@@ -997,6 +1007,7 @@ func TestCompareUsageEvents(t *testing.T) {
 	})
 
 	t.Run("dedup keyed token redistribution surfaces", func(t *testing.T) {
+		t.Parallel()
 		// Equal event count, equal aggregate totals, and stable
 		// dedup keys, but the per-event token payload changed.
 		// --fail-on-change must not pass over that data drift.
@@ -1032,6 +1043,7 @@ func TestCompareUsageEvents(t *testing.T) {
 	})
 
 	t.Run("tuple fallback detects occurred_at drift", func(t *testing.T) {
+		t.Parallel()
 		stored := []db.UsageEvent{
 			pdEvent("api", "m1", 10, 2, "2026-01-01T00:00:00Z", "", nil),
 		}
@@ -1045,6 +1057,7 @@ func TestCompareUsageEvents(t *testing.T) {
 	})
 
 	t.Run("dedup key drift in totals still reports totals", func(t *testing.T) {
+		t.Parallel()
 		// Same dedup key but token drift: the multiset is equal by
 		// key, yet the per-class sums must still be compared.
 		stored := []db.UsageEvent{
@@ -1060,6 +1073,7 @@ func TestCompareUsageEvents(t *testing.T) {
 	})
 
 	t.Run("cost columns are ignored", func(t *testing.T) {
+		t.Parallel()
 		cost := money.MustParseDollars("0.42")
 		stored := []db.UsageEvent{
 			pdEvent("api", "m1", 10, 2, "2026-01-01T00:00:00Z", "", nil),
@@ -1585,6 +1599,7 @@ func pdFetchStored(t *testing.T, d *db.DB, id string) *db.Session {
 }
 
 func TestParseDiffClassifyPrecedence(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name            string
 		needsRetry      bool
@@ -1687,6 +1702,7 @@ func TestParseDiffClassifyPrecedence(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			class, reason := classifyParseDiffSession(
 				tt.needsRetry, tt.prepared, tt.hasStored,
 				tt.storedTrashed, tt.pendingResync, tt.realDiffs,
@@ -1699,6 +1715,7 @@ func TestParseDiffClassifyPrecedence(t *testing.T) {
 }
 
 func TestDiffsConfinedToIncrementalArtifacts(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		fields []FieldDiff
@@ -1764,6 +1781,7 @@ func TestDiffsConfinedToIncrementalArtifacts(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			assert.Equal(t, tt.want,
 				diffsConfinedToIncrementalArtifacts(tt.fields))
 		})
@@ -1775,6 +1793,7 @@ func TestDiffsConfinedToIncrementalArtifacts(t *testing.T) {
 // resolved) is raced; one that is demonstrably at or before the snapshot
 // is not, so a genuine change there is never masked.
 func TestParseDiffSourceRaced(t *testing.T) {
+	t.Parallel()
 	mtime := func(v int64) *int64 { return &v }
 	tests := []struct {
 		name        string
@@ -1816,6 +1835,7 @@ func TestParseDiffSourceRaced(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			got := parseDiffSourceRaced(
 				tt.storedMtime, tt.liveMtime, tt.liveOK,
 			)
@@ -2552,6 +2572,7 @@ func TestParseDiffFreebuffCompanionOnlyChangeAdvancesOrderingMtime(t *testing.T)
 }
 
 func TestParseDiffReportHasFailures(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		totals ParseDiffTotals
@@ -2608,6 +2629,7 @@ func TestParseDiffReportHasFailures(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			r := &ParseDiffReport{Totals: tt.totals}
 			assert.Equal(t, tt.want, r.HasFailures())
 		})
@@ -2629,6 +2651,7 @@ func TestStripVirtualSourceSuffixVisualStudioCopilot(t *testing.T) {
 }
 
 func TestCompareStoredSessionPromptAndCommandLinks(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, command, prompt string
 		push                  bool
@@ -2637,6 +2660,7 @@ func TestCompareStoredSessionPromptAndCommandLinks(t *testing.T) {
 		{"push", "git push --porcelain", "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			d := openTestDB(t)
 			e := NewEngine(t.Context(), d, EngineConfig{Machine: "test-machine"})
 			pw := pdToolSession("pd-pr-links")

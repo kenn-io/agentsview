@@ -47,6 +47,7 @@ func TestCodexForkRebuildBeforeProvenanceSchema(t *testing.T) {
 }
 
 func TestCodexForkUpgradeDoesNotRestoreReparsedParentIdentity(t *testing.T) {
+	t.Parallel()
 	const (
 		parent    = "11111111-1111-4111-8111-111111111111"
 		fork      = "22222222-2222-4222-8222-222222222222"
@@ -57,6 +58,7 @@ func TestCodexForkUpgradeDoesNotRestoreReparsedParentIdentity(t *testing.T) {
 		"rollout-manually-restored.jsonl",
 	} {
 		t.Run(filename, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			forkPath := writeCodexRollout(t, root, "01", filename, testjsonl.JoinJSONL(
 				testjsonl.CodexForkedSessionMetaJSON(fork, parent, "/work/project", "user", timestamp),

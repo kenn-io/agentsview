@@ -9,6 +9,7 @@ import (
 )
 
 func TestAnomalyStats_RecordMalformedLines(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		records []struct {
@@ -51,6 +52,7 @@ func TestAnomalyStats_RecordMalformedLines(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			var a AnomalyStats
 			for _, r := range tt.records {
 				a.RecordMalformedLines(r.agent, r.n)
@@ -62,6 +64,7 @@ func TestAnomalyStats_RecordMalformedLines(t *testing.T) {
 }
 
 func TestAnomalyStats_RecordUnknownSchemaSessions(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		records []struct {
@@ -104,6 +107,7 @@ func TestAnomalyStats_RecordUnknownSchemaSessions(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			var a AnomalyStats
 			for _, r := range tt.records {
 				a.RecordUnknownSchemaSessions(r.agent, r.n)
@@ -142,6 +146,7 @@ func TestAnomalyAccumulator_RecordUnknownSchemaSession(t *testing.T) {
 }
 
 func TestAnomalyStats_RecordGenMetadataWithoutUsage(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		records []struct {
@@ -184,6 +189,7 @@ func TestAnomalyStats_RecordGenMetadataWithoutUsage(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			var a AnomalyStats
 			for _, r := range tt.records {
 				a.RecordGenMetadataWithoutUsage(r.agent, r.n)
@@ -296,6 +302,7 @@ func TestAnomalyAccumulator_ResetClears(t *testing.T) {
 }
 
 func TestAnomalyStats_IsZero(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		a    AnomalyStats
@@ -330,6 +337,7 @@ func TestAnomalyStats_IsZero(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			assert.Equal(t, tt.want, tt.a.IsZero())
 		})
 	}
@@ -358,6 +366,7 @@ func TestAnomalyAccumulator_DedupesUnsupportedSource(t *testing.T) {
 }
 
 func TestProgress_Percent(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		p    Progress
@@ -386,6 +395,7 @@ func TestProgress_Percent(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			got := tt.p.Percent()
 			assert.InDelta(t, tt.want, got, 1e-4)
 		})
@@ -436,11 +446,13 @@ func TestSyncStatsCwdUpdatedSurvivesWorkerJSONRoundTrip(t *testing.T) {
 }
 
 func TestMergeSyncStatsCarriesMetadataChanges(t *testing.T) {
+	t.Parallel()
 	for name, merge := range map[string]func(*SyncStats, SyncStats){
 		"reconciliation": mergeReconciliationSyncStats,
 		"rebuild":        mergeSyncStats,
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			dst := SyncStats{CwdUpdated: 1, LinksUpdated: 2}
 			merge(&dst, SyncStats{CwdUpdated: 3, LinksUpdated: 4})
 			assert.Equal(t, 4, dst.CwdUpdated)

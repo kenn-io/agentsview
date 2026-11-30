@@ -120,6 +120,7 @@ func TestComputeSessionFrictionEditChurnUsesTranscriptFilePath(t *testing.T) {
 }
 
 func TestFrictionIsSubAgent(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		s    db.Session
@@ -132,6 +133,7 @@ func TestFrictionIsSubAgent(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			assert.Equal(t, tt.want, ingest.FrictionIsSubAgent(tt.s))
 		})
 	}
@@ -316,8 +318,10 @@ func TestFrictionRefreshesAfterIncrementalAppend(t *testing.T) {
 }
 
 func TestLinkSubagentSessionsRefreshesHierarchyDependentFriction(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"global", "changed_batch"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			fx := newFrictionFixture(t)
 			ctx := t.Context()
 			for _, session := range []db.Session{
@@ -498,6 +502,7 @@ func TestFrictionSameOnSyncResyncAndBackfill(t *testing.T) {
 }
 
 func TestBackfillFrictionWithSignalRecomputationDisabled(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name          string
 		cfg           EngineConfig
@@ -509,6 +514,7 @@ func TestBackfillFrictionWithSignalRecomputationDisabled(t *testing.T) {
 		{"friction disabled", EngineConfig{}, 0, "older-rules"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			store := openTestDB(t)
 			const id = "archived-session"
 			require.NoError(t, store.UpsertSession(t.Context(), db.Session{

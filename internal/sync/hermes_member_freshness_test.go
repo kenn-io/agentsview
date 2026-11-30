@@ -65,8 +65,10 @@ func TestHermesWatcherSelectsOnlyChangedMember(t *testing.T) {
 }
 
 func TestHermesWatcherDiscoversOrphanTranscripts(t *testing.T) {
+	t.Parallel()
 	for _, agent := range []parser.AgentType{parser.AgentHermes, parser.AgentAugureDesktop} {
 		t.Run(string(agent), func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			conn, path := hermesFreshnessWriter(t, root)
 			_, err := conn.ExecContext(t.Context(), `INSERT INTO sessions(id,source,started_at) VALUES ('sibling','cli',1778767200); INSERT INTO messages(session_id,role,content,timestamp) VALUES ('sibling','user','untouched',1778767210)`)

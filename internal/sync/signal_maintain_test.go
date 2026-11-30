@@ -447,8 +447,10 @@ func TestIncrementalMaintainerCompactionExplicitBoundaryParity(t *testing.T) {
 // measurement as newer and corrupt compaction detection. The maintainer
 // must decline (nil, nil) so the caller falls back to a full recompute.
 func TestIncrementalMaintainerDeclinesOutOfOrderLateUsage(t *testing.T) {
+	t.Parallel()
 	for _, tokens := range []int{0, 1000} {
 		t.Run(strconv.Itoa(tokens), func(t *testing.T) {
+			t.Parallel()
 			state := signals.SeedIncrementalState(
 				nil, nil, "", "", nil, nil, 0, tokens, 5,
 			)
@@ -1156,8 +1158,10 @@ func TestIncrementalMaintainerIgnoresToolResultFinalRole(t *testing.T) {
 }
 
 func TestIncrementalMaintainerSequenceMetadataAndUnknown(t *testing.T) {
+	t.Parallel()
 	for _, tool := range []string{"Read", "Grep", "Glob"} {
 		t.Run(tool, func(t *testing.T) {
+			t.Parallel()
 			calls := []signals.ToolCallRow{{MessageOrdinal: 0, ToolName: "Grep", Category: "Grep", ResultContent: "No matches found"}, {MessageOrdinal: 1, ToolName: tool, Category: tool, ResultContent: "[image]", ResultContentUnknown: true}}
 			state := signals.SeedIncrementalState(calls, nil, "", "", nil, nil, 0, 0, 0)
 			blob, err := state.MarshalBinary()

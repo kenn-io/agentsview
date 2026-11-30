@@ -189,6 +189,7 @@ func TestCodexCheckpointMissingHonorsMatchingSkipEntry(t *testing.T) {
 }
 
 func TestCodexCheckpointDeviceChangeVerifiesContentBeforeReparsing(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name        string
 		changed     bool
@@ -199,6 +200,7 @@ func TestCodexCheckpointDeviceChangeVerifiesContentBeforeReparsing(t *testing.T)
 		{name: "changed without stored hash", changed: true, missingHash: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			const uuid = "019eb791-cf7d-75c1-8439-9ed74c122c11"
 			root := writeCodexParityRoot(t, uuid)
 			path := filepath.Join(root, "2024", "01", "01",

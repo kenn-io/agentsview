@@ -267,6 +267,7 @@ func atomicMaxInt64(value *atomic.Int64, candidate int64) {
 }
 
 func TestReconcileWatchRootsWindsurfDiskIndexFailuresStayIncomplete(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		inject func(context.Context, error) context.Context
@@ -275,6 +276,7 @@ func TestReconcileWatchRootsWindsurfDiskIndexFailuresStayIncomplete(t *testing.T
 		{name: "cleanup", inject: parser.WithDiscoveryDiskMapCleanupError},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root := filepath.Join(t.TempDir(), "Windsurf", "User")
 			workspaceDir := filepath.Join(root, "workspaceStorage", "workspace-hash")
 			require.NoError(t, os.MkdirAll(workspaceDir, 0o755))
@@ -341,6 +343,7 @@ func TestSourceMtimeWindsurfUsesProviderFingerprint(t *testing.T) {
 }
 
 func TestProcessFileWindsurfSameMtimeHashChangeReparses(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name      string
 		seedCache bool
@@ -350,6 +353,7 @@ func TestProcessFileWindsurfSameMtimeHashChangeReparses(t *testing.T) {
 		{name: "db freshness", freshSync: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			root := filepath.Join(t.TempDir(), "Windsurf", "User")
 			workspaceDir := filepath.Join(root, "workspaceStorage", "workspace-hash")
 			manifestPath := filepath.Join(workspaceDir, "workspace.json")

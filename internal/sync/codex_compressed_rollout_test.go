@@ -356,6 +356,7 @@ func TestCodexReconciliationPrefersRestoredPlain(t *testing.T) {
 }
 
 func TestCodexDuplicatePreferenceAcrossRoots(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name           string
 		plainFlat      bool
@@ -367,6 +368,7 @@ func TestCodexDuplicatePreferenceAcrossRoots(t *testing.T) {
 		{name: "dated compressed before flat plain", plainFlat: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			base := t.TempDir()
 			compressedRoot := filepath.Join(base, "a-compressed")
 			plainRoot := filepath.Join(base, "z-plain")

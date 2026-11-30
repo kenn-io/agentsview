@@ -126,6 +126,7 @@ func TestEngineSyncQoderSameMessageIDAppendForceReplaces(t *testing.T) {
 }
 
 func TestProcessFileQoderSameSizeSameMtimeSidecarRewriteReparses(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		seedCache bool
@@ -137,6 +138,7 @@ func TestProcessFileQoderSameSizeSameMtimeSidecarRewriteReparses(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			database := openTestDB(t)
 			root := t.TempDir()
 			engine := NewEngine(t.Context(), database, EngineConfig{

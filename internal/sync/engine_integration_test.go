@@ -2182,8 +2182,10 @@ func TestReconcileWatchRootsTombstonesSessionsBelowDeletedRoot(t *testing.T) {
 }
 
 func TestReconcileWatchRootsFullNilTombstonesEveryConfiguredLocalRoot(t *testing.T) {
+	t.Parallel()
 	for _, total := range []int{3, 300} {
 		t.Run(fmt.Sprintf("sessions-%d", total), func(t *testing.T) {
+			t.Parallel()
 			env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 			paths := make([]string, 0, total)
 			for i := range total {
@@ -2348,6 +2350,7 @@ func TestReconcileWatchRootsPreservesPersistentClaudeDuplicatePreference(t *test
 }
 
 func TestReconcileWatchRootsClaudeStoredPreferenceRequiresExactCurrentContent(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		invalidate func(*testing.T, *testEnv, string, time.Time)
@@ -2375,6 +2378,7 @@ func TestReconcileWatchRootsClaudeStoredPreferenceRequiresExactCurrentContent(t 
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			liveDir := t.TempDir()
 			archiveDir := t.TempDir()
 			env := setupTestEnv(t, WithClaudeDirs([]string{liveDir, archiveDir}))
@@ -3241,6 +3245,7 @@ func TestReconcileWatchRootsScopesDiscoveryToRequestedRoot(t *testing.T) {
 }
 
 func TestReconcileWatchRootsBoundsDiscoveryPagesAcrossArchiveCardinality(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		count              int
 		wantMaxPage        int
@@ -3250,6 +3255,7 @@ func TestReconcileWatchRootsBoundsDiscoveryPagesAcrossArchiveCardinality(t *test
 		{count: 300, wantMaxPage: 256, wantProviderBuffer: 64},
 	} {
 		t.Run(fmt.Sprintf("sessions-%d", tc.count), func(t *testing.T) {
+			t.Parallel()
 			env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 			content := testjsonl.NewSessionBuilder().
 				AddClaudeUser(tsEarly, "bounded reconciliation").
@@ -6846,6 +6852,7 @@ func TestSyncAllSkipsUnchangedTitledCodexSessionAfterIndexRemoval(t *testing.T) 
 }
 
 func TestCodexRequiredReparseWithoutIndexPreservesStoredTitle(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		wantReparse bool
@@ -6897,6 +6904,7 @@ func TestCodexRequiredReparseWithoutIndexPreservesStoredTitle(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			codexDir := filepath.Join(root, "sessions")
 			require.NoError(t, os.MkdirAll(codexDir, 0o755))
@@ -7398,6 +7406,7 @@ func TestReconcileWatchRootsCodexPreservesLiveDuplicateOfRemovedArchivedCopy(
 func TestReconcileWatchRootsCodexReplacementIndexBuildsOncePerPass(
 	t *testing.T,
 ) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		extraLive int
@@ -7406,6 +7415,7 @@ func TestReconcileWatchRootsCodexReplacementIndexBuildsOncePerPass(
 		{"large archive", 40},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			codexDir := filepath.Join(root, "sessions")
 			archivedDir := filepath.Join(root, "archived_sessions")
@@ -17092,8 +17102,10 @@ func TestSyncSingleSessionIncrementalAppendLinksSpawnedChild(t *testing.T) {
 }
 
 func TestSyncChangedPathPlanIncrementalAppendLinksSpawnedChild(t *testing.T) {
+	t.Parallel()
 	for _, watcher := range []bool{false, true} {
 		t.Run(fmt.Sprintf("watcher=%t", watcher), func(t *testing.T) {
+			t.Parallel()
 			syncChangedPathPlanIncrementalAppendLinksSpawnedChild(t, watcher)
 		})
 	}
@@ -17172,8 +17184,10 @@ func syncChangedPathPlanIncrementalAppendLinksSpawnedChild(t *testing.T, watcher
 }
 
 func TestSyncChangedPathPlanLinkFailureQueuesDurableRepair(t *testing.T) {
+	t.Parallel()
 	for _, watcher := range []bool{false, true} {
 		t.Run(fmt.Sprintf("watcher=%t", watcher), func(t *testing.T) {
+			t.Parallel()
 			syncChangedPathPlanLinkFailureQueuesDurableRepair(t, watcher)
 		})
 	}
@@ -17274,8 +17288,10 @@ func syncChangedPathPlanLinkFailureQueuesDurableRepair(t *testing.T, watcher boo
 // The retried sources are unchanged, so the next poll finds no session
 // changes; it must still run the global link pass the failed batch owes.
 func TestChangedPathLinkAndQueueFailureRetriesOnUnchangedPoll(t *testing.T) {
+	t.Parallel()
 	for _, watcher := range []bool{false, true} {
 		t.Run(fmt.Sprintf("watcher=%t", watcher), func(t *testing.T) {
+			t.Parallel()
 			env := setupTestEnv(t)
 			orchestratorPath := writeChangedPathLinkRetryFixture(t, env)
 
@@ -18311,6 +18327,7 @@ func TestSyncAllTombstonesStaleClaudeForkAfterZeroResultParse(t *testing.T) {
 }
 
 func TestSyncEntryPointsEmitForZeroResultClaudeForkTombstone(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		run  func(*testing.T, *testEnv, context.Context) sync.SyncStats
@@ -18351,6 +18368,7 @@ func TestSyncEntryPointsEmitForZeroResultClaudeForkTombstone(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			emitter := &fakeEmitter{}
 			env := setupTestEnv(t, WithEmitter(emitter))
 			original := strings.Join([]string{
@@ -18402,6 +18420,7 @@ func TestSyncEntryPointsEmitForZeroResultClaudeForkTombstone(t *testing.T) {
 }
 
 func TestSyncAllPreservesUnprovenClaudeMissingRows(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name             string
 		relationshipType string
@@ -18420,6 +18439,7 @@ func TestSyncAllPreservesUnprovenClaudeMissingRows(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			env := setupTestEnv(t)
 			content := testjsonl.NewSessionBuilder().
 				AddClaudeUser(tsEarly, "hello there", "/workspace/api").
@@ -18536,8 +18556,10 @@ func TestResyncAllUsageOnlyDropsFrictionDigestText(t *testing.T) {
 }
 
 func TestImageTextSurvivesFullResync(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"full", "transcripts"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 			ctx := t.Context()
 			env.writeClaudeSession(t, "test-proj", "present.jsonl", testjsonl.NewSessionBuilder().AddClaudeUser(tsEarly, "hello").AddClaudeAssistant(tsEarlyS5, "answer").String())

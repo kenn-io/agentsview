@@ -14,8 +14,10 @@ import (
 )
 
 func TestEvenerRespectsBlockedResultCategories(t *testing.T) {
+	t.Parallel()
 	for _, category := range []string{"Read", "Glob", "Bash"} {
 		t.Run(category, func(t *testing.T) {
+			t.Parallel()
 			database := openTestDB(t)
 			root := t.TempDir()
 			sessions := filepath.Join(root, "sessions")

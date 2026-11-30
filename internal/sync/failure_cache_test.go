@@ -374,6 +374,7 @@ func TestFailureCacheBypassesStaleDataVersion(t *testing.T) {
 }
 
 func TestSourceParseFailureCacheableClassifiesTransientErrors(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name string
 		err  error
@@ -385,6 +386,7 @@ func TestSourceParseFailureCacheableClassifiesTransientErrors(t *testing.T) {
 		{name: "locked", err: errors.New("database is locked"), want: false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			assert.Equal(t, test.want, sourceParseFailureCacheable(test.err))
 		})
 	}
@@ -541,6 +543,7 @@ func TestClaudeRowlessFreshnessRequiresMarkerForEpochMtime(t *testing.T) {
 }
 
 func TestFailureCacheRealProviders(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		agent                parser.AgentType
 		path, first, changed string
@@ -549,6 +552,7 @@ func TestFailureCacheRealProviders(t *testing.T) {
 		{parser.AgentCline, "data/sessions/session-1/session-1.json", `[]`, `42`},
 	} {
 		t.Run(string(tc.agent), func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			path := filepath.Join(root, tc.path)
 			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
@@ -615,11 +619,13 @@ func TestChangedPathTombstoneForgetsCachedFailure(t *testing.T) {
 }
 
 func TestFailureCacheClearAcceptsPathAndProcessKey(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct{ name, suffix string }{
 		{"bare", ""},
 		{"hashed", "?agent=clear-failure?source_hash=abc"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			_, engine, provider, _, path := newChangedPathOutcomeEngine(t, "clear-failure",
 				func(string) parser.ParseOutcome { return parser.ParseOutcome{} })
 			info, err := os.Stat(path)
@@ -665,6 +671,7 @@ func TestFailureCacheKeepsPreParseIdentity(t *testing.T) {
 }
 
 func TestFailureClassifierIgnoresSourcePath(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		path, message string
 		want          bool
@@ -674,6 +681,7 @@ func TestFailureClassifierIgnoresSourcePath(t *testing.T) {
 		{"/code/parse/session.json", "permission denied", false},
 	} {
 		t.Run(test.path, func(t *testing.T) {
+			t.Parallel()
 			assert.Equal(t, test.want, sourceParseFailureCacheable(fmt.Errorf("%s: %s", test.path, test.message), test.path))
 		})
 	}
@@ -681,8 +689,10 @@ func TestFailureClassifierIgnoresSourcePath(t *testing.T) {
 
 // Schema repair must invalidate a cached failure even without a chat timestamp change.
 func TestFailureCachePiebaldSchemaRepair(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"changed-path", "full-sync"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			path := filepath.Join(root, "app.db")
 			sourceDB, err := sql.Open("sqlite3", path)

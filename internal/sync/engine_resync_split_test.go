@@ -105,8 +105,10 @@ func newResyncFailureEngine(t *testing.T) (
 }
 
 func TestAbortedResyncKeepsSourceFailures(t *testing.T) {
+	t.Parallel()
 	for _, useBuild := range []bool{false, true} {
 		t.Run(map[bool]string{false: "resync-all", true: "resync-build"}[useBuild], func(t *testing.T) {
+			t.Parallel()
 			engine, database, provider, root, path := newResyncFailureEngine(t)
 			provider.parseErr = errors.New("malformed source")
 
@@ -243,8 +245,10 @@ func TestResyncBuildThenSwapMatchesResyncAll(t *testing.T) {
 }
 
 func TestResyncRecomputesStaleSourceMissingSignals(t *testing.T) {
+	t.Parallel()
 	for _, version := range []int{0, db.CurrentQualitySignalVersion - 1} {
 		t.Run(strconv.Itoa(version), func(t *testing.T) {
+			t.Parallel()
 			e, database, root := newResyncSplitEngine(t)
 			for _, id := range []string{"orphan", "keep1"} {
 				require.NoError(t, database.ReplaceSessionMessages(t.Context(), id, []db.Message{
@@ -476,8 +480,10 @@ func TestResyncBarrierCloseFailureRestoresWriter(t *testing.T) {
 }
 
 func TestResyncMappingFailureKeepsOriginalArchive(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []string{"discovery", "apply"} {
 		t.Run(failure, func(t *testing.T) {
+			t.Parallel()
 			ctx := t.Context()
 			root := t.TempDir()
 			worktreePrefix := filepath.Join(t.TempDir(), "worktrees")
@@ -878,7 +884,9 @@ func isResyncPublicationDetail(detail string) bool {
 // contract: the swap installs only the replacement's main file, so every
 // committed row must be checkpointed into it before the build returns.
 func TestResyncPublishesCompleteReplacementMainFile(t *testing.T) {
+	t.Parallel()
 	t.Run("worker handoff", func(t *testing.T) {
+		t.Parallel()
 		e, database, want := newResyncPublicationEngine(t)
 		tempPath, stats, err := e.ResyncBuild(t.Context(), nil)
 		require.NoError(t, err)
@@ -904,6 +912,7 @@ func TestResyncPublishesCompleteReplacementMainFile(t *testing.T) {
 	})
 
 	t.Run("in-process", func(t *testing.T) {
+		t.Parallel()
 		e, database, want := newResyncPublicationEngine(t)
 		var details []string
 		stats := e.ResyncAll(t.Context(), func(p Progress) {
@@ -985,11 +994,13 @@ func TestResyncAbortsWhenReplacementCheckpointFails(t *testing.T) {
 // checkpoint and before the close. Either way the build must abort without
 // publishing the replacement, through both the worker and in-process paths.
 func TestResyncCanceledDuringFinalizationAborts(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ detail, warning string }{
 		{"Checkpointing rebuilt database", "replacement checkpoint failed"},
 		{"Closing rebuilt database", "resync canceled before swap"},
 	} {
 		t.Run(tc.detail, func(t *testing.T) {
+			t.Parallel()
 			e, database, _ := newResyncSplitEngine(t)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()

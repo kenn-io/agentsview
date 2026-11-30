@@ -18,6 +18,7 @@ import (
 // blocks of one response, which then repeat its usage on rows that the parser
 // cannot coalesce; that usage must still count once.
 func TestClaudeSplitResponseUsageCountsOnce(t *testing.T) {
+	t.Parallel()
 	type record struct {
 		kind, messageID, requestID string
 		output                     int
@@ -46,6 +47,7 @@ func TestClaudeSplitResponseUsageCountsOnce(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			ctx := t.Context()
 			const sessionID = "b2000000-0000-4000-8000-000000000101"
 			var lines []string

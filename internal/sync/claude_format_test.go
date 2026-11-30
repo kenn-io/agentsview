@@ -14,6 +14,7 @@ import (
 )
 
 func TestIsClaudeFormatTranscript(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		agent parser.AgentType
@@ -31,12 +32,14 @@ func TestIsClaudeFormatTranscript(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			require.Equal(t, tt.want, isClaudeFormatTranscript(tt.agent, tt.path))
 		})
 	}
 }
 
 func TestClaudeFormatArchiveSessionID(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		agent parser.AgentType
@@ -49,6 +52,7 @@ func TestClaudeFormatArchiveSessionID(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			require.Equal(t, tt.want, claudeFormatArchiveSessionID(tt.agent, tt.raw))
 		})
 	}
@@ -86,6 +90,7 @@ func writeTranscriptFile(
 // rewritten in place, so recency (mtime) outranks size and a newer shortened
 // rewrite beats a larger stale copy.
 func TestPreferClaudeDiscoveredFile(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	older := time.Now().Add(-time.Hour).Truncate(time.Second)
 	newer := older.Add(30 * time.Minute)
@@ -156,6 +161,7 @@ func TestPreferClaudeDiscoveredFile(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			require.Equal(
 				t, tt.wantPrefer,
 				preferClaudeDiscoveredFile(tt.candidate, tt.current),

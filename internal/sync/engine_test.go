@@ -181,6 +181,7 @@ func TestPreserveUnavailableSourceProjectsRetriesSnapshotLookupFailure(
 func TestPreserveUnavailableSourceProjectsUsesDurableSnapshot(
 	t *testing.T,
 ) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name          string
 		parsedProject string
@@ -214,6 +215,7 @@ func TestPreserveUnavailableSourceProjectsUsesDurableSnapshot(
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			const (
 				sessionID       = "unavailable-source"
 				originalProject = "resolved-project"
@@ -279,8 +281,10 @@ func TestPreserveUnavailableSourceProjectsUsesDurableSnapshot(
 }
 
 func TestPreserveUnavailableSourceProjectsHonorsDiscoveryPolicy(t *testing.T) {
+	t.Parallel()
 	for _, disabled := range []bool{false, true} {
 		t.Run(fmt.Sprintf("disabled=%t", disabled), func(t *testing.T) {
+			t.Parallel()
 			cwd := t.TempDir()
 			engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{
 				Machine: "source-host", IDPrefix: "source-host~",
@@ -1429,6 +1433,7 @@ func TestSyncPathsWriteFailureDoesNotBaselineExistingActiveSource(t *testing.T) 
 }
 
 func TestSyncPathsPartialSkipDoesNotBaselineExistingActiveSource(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		outcome func(string) parser.ParseOutcome
@@ -1457,6 +1462,7 @@ func TestSyncPathsPartialSkipDoesNotBaselineExistingActiveSource(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			const agent parser.AgentType = "baseline-partial-skip"
 			const sessionID = "existing-partial-skip"
 			database, engine, _, root, path := newChangedPathOutcomeEngine(
@@ -1676,8 +1682,10 @@ func (provider *manyStreamingProvider) Parse(
 }
 
 func TestIssue1476MissingParentForkDoesNotStarveLaterPages(t *testing.T) {
+	t.Parallel()
 	for _, agent := range []parser.AgentType{parser.AgentCodex, parser.AgentTraeX} {
 		t.Run(string(agent), func(t *testing.T) {
+			t.Parallel()
 			testIssue1476MissingParentForkDoesNotStarveLaterPages(t, agent)
 		})
 	}
@@ -1943,6 +1951,7 @@ func (factory baselineDBBackedFactory) NewProvider(
 }
 
 func TestSyncProviderDBBackedBaselinesOnlyCompleteSuccessfulSources(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name                 string
 		configure            func(*baselineDBBackedProvider, string)
@@ -2005,6 +2014,7 @@ func TestSyncProviderDBBackedBaselinesOnlyCompleteSuccessfulSources(t *testing.T
 		{name: "write failure", failWrite: true, wantFailedParseCalls: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			const agent parser.AgentType = "baseline-db-backed"
 			database := openTestDB(t)
 			root := t.TempDir()
@@ -2115,8 +2125,10 @@ func TestSyncProviderDBBackedBaselinesOnlyCompleteSuccessfulSources(t *testing.T
 }
 
 func TestSyncProviderDBBackedBatchesWarmSourceAttributionLookup(t *testing.T) {
+	t.Parallel()
 	for _, sourceCount := range []int{1, 100} {
 		t.Run(fmt.Sprintf("sources-%d", sourceCount), func(t *testing.T) {
+			t.Parallel()
 			const agent parser.AgentType = "warm-db-backed"
 			database := openTestDB(t)
 			root := t.TempDir()
@@ -2594,6 +2606,7 @@ func TestReconcileWatchRootsParseFailureCannotAcknowledgeComplete(t *testing.T) 
 }
 
 func TestReconcileWatchRootsPartialProviderOutcomesCannotAcknowledgeComplete(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		outcome parser.ParseOutcome
@@ -2615,6 +2628,7 @@ func TestReconcileWatchRootsPartialProviderOutcomesCannotAcknowledgeComplete(t *
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			database := openTestDB(t)
 			root := t.TempDir()
 			path := filepath.Join(root, "partial.jsonl")
@@ -3098,6 +3112,7 @@ func TestReconcileWatchRootsPartialSecondPageArchiveWriteFailure(t *testing.T) {
 }
 
 func TestCanonicalReconciliationSourceIdentityWindowsCollisions(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		left     string
@@ -3131,6 +3146,7 @@ func TestCanonicalReconciliationSourceIdentityWindowsCollisions(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			assert.Equal(t, tc.wantSame, sameReconciliationSourcePath(tc.left, tc.right))
 		})
 	}
@@ -3178,6 +3194,7 @@ func TestReconcileWatchRootsRemoteOnlyIncrementalScopeIsBoundedNoOp(t *testing.T
 }
 
 func TestReconcileWatchRootsAuthoritativeIOErrorsDoNotFalseTombstone(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		agent parser.AgentType
@@ -3252,6 +3269,7 @@ func TestReconcileWatchRootsAuthoritativeIOErrorsDoNotFalseTombstone(t *testing.
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			database := openTestDB(t)
 			root := t.TempDir()
 			storedPath := tc.setup(t, root)
@@ -3279,6 +3297,7 @@ func TestReconcileWatchRootsAuthoritativeIOErrorsDoNotFalseTombstone(t *testing.
 }
 
 func TestReconcileWatchRootsSpoolErrorsAbortAndCleanScratchFiles(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		failWrite bool
@@ -3287,6 +3306,7 @@ func TestReconcileWatchRootsSpoolErrorsAbortAndCleanScratchFiles(t *testing.T) {
 		{name: "query"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			database := openTestDB(t)
 			root := t.TempDir()
 			require.NoError(t, os.MkdirAll(filepath.Join(root, "project"), 0o755))
@@ -3552,8 +3572,10 @@ func TestTombstoneMissingWatchSourcesPaginatesLargeArchive(t *testing.T) {
 }
 
 func TestTombstoneMissingWatchSourcesDoesNotRediscoverEachOwnership(t *testing.T) {
+	t.Parallel()
 	for _, total := range []int{1, db.WatchReconcileSourcePageSize} {
 		t.Run(fmt.Sprintf("sessions-%d", total), func(t *testing.T) {
+			t.Parallel()
 			database := openTestDB(t)
 			root := t.TempDir()
 			sources := make([]db.SessionSourcePath, 0, total)
@@ -4169,6 +4191,7 @@ func TestSyncThenRunSuppressesWorkWhenProcessingIsIncomplete(t *testing.T) {
 }
 
 func TestStartupReconciledCallbackOwnersRetainFailureForLaterSuccess(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		fail    func(context.Context, *Engine)
@@ -4207,6 +4230,7 @@ func TestStartupReconciledCallbackOwnersRetainFailureForLaterSuccess(t *testing.
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			database := openTestDB(t)
 			reconciled := make(chan struct{}, 1)
 			engine := NewEngine(t.Context(), database, EngineConfig{
@@ -4465,6 +4489,7 @@ func TestKiroReconciliationRootPreferenceUsesSourceAttribution(t *testing.T) {
 }
 
 func TestFilterEmptyMessages(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		msgs []db.Message
@@ -4609,6 +4634,7 @@ func TestFilterEmptyMessages(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			got := pairAndFilter(tt.msgs, nil)
 			diff := cmp.Diff(tt.want, got, cmpopts.IgnoreUnexported(db.ToolCall{}))
 			assert.Empty(t, diff, "pairAndFilter() mismatch (-want +got):\n%s", diff)
@@ -4617,6 +4643,7 @@ func TestFilterEmptyMessages(t *testing.T) {
 }
 
 func TestPostFilterCounts(t *testing.T) {
+	t.Parallel()
 	type counts struct {
 		Total int
 		User  int
@@ -4669,6 +4696,7 @@ func TestPostFilterCounts(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			total, user := postFilterCounts(tt.msgs)
 			got := counts{Total: total, User: user}
 			diff := cmp.Diff(tt.want, got)
@@ -4678,6 +4706,7 @@ func TestPostFilterCounts(t *testing.T) {
 }
 
 func TestPairToolResults(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		msgs []db.Message
@@ -4757,6 +4786,7 @@ func TestPairToolResults(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			pairToolResults(tt.msgs, nil)
 			diff := cmp.Diff(tt.want, tt.msgs, cmpopts.IgnoreUnexported(db.ToolCall{}))
 			assert.Empty(t, diff, "pairToolResults() mismatch (-want +got):\n%s", diff)
@@ -4765,6 +4795,7 @@ func TestPairToolResults(t *testing.T) {
 }
 
 func TestPairToolResultsContent(t *testing.T) {
+	t.Parallel()
 	ampToolResultText := "line 1\nline \"2\" output"
 	ampToolResultRaw := "\"line 1\\nline \\\"2\\\" output\""
 
@@ -4884,6 +4915,7 @@ func TestPairToolResultsContent(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			pairToolResults(tt.msgs, tt.blocked)
 			diff := cmp.Diff(tt.want, tt.msgs, cmpopts.IgnoreUnexported(db.ToolCall{}))
 			assert.Empty(t, diff, "pairToolResults() mismatch (-want +got):\n%s", diff)
@@ -4892,6 +4924,7 @@ func TestPairToolResultsContent(t *testing.T) {
 }
 
 func TestPairToolResultEventSummaries(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		msgs    []db.Message
@@ -5095,6 +5128,7 @@ func TestPairToolResultEventSummaries(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			pairToolResultEventSummaries(tt.msgs, tt.blocked)
 			diff := cmp.Diff(tt.want, tt.msgs, cmpopts.IgnoreUnexported(db.ToolCall{}))
 			require.Empty(t, diff, "pairToolResultEventSummaries() mismatch (-want +got):\n%s", diff)
@@ -5103,6 +5137,7 @@ func TestPairToolResultEventSummaries(t *testing.T) {
 }
 
 func TestApplyRemoteRewrites(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name         string
 		prefix       string
@@ -5195,6 +5230,7 @@ func TestApplyRemoteRewrites(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			e := &Engine{
 				idPrefix:     tt.prefix,
 				pathRewriter: tt.rewriter,
@@ -5234,6 +5270,7 @@ func TestApplyRemoteRewrites(t *testing.T) {
 }
 
 func TestToDBUsageEventsStampsFinalSessionID(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		sessionID string
@@ -5283,6 +5320,7 @@ func TestToDBUsageEventsStampsFinalSessionID(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			got, _ := toDBUsageEvents(tt.sessionID, tt.events)
 			require.Len(t, got, len(tt.wantIDs))
 			for i, ev := range got {
@@ -5382,6 +5420,7 @@ func TestWriteBatchRemoteIDPrefixUsageEvents(t *testing.T) {
 }
 
 func TestDisabledSignalRecomputationSkipsEveryFullWritePath(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		write func(*Engine, pendingWrite) error
@@ -5413,6 +5452,7 @@ func TestDisabledSignalRecomputationSkipsEveryFullWritePath(t *testing.T) {
 		{name: "single session", write: (*Engine).writeSessionFull},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			database := openTestDB(t)
 			engine := NewEngine(t.Context(), database, EngineConfig{
 				Machine: "capture", DisableSignalRecomputation: true,
@@ -5445,6 +5485,7 @@ func TestDisabledSignalRecomputationSkipsEveryFullWritePath(t *testing.T) {
 }
 
 func TestWriteBatchBulkDemotesFailedDeclaredMember(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		idPrefix string
@@ -5453,6 +5494,7 @@ func TestWriteBatchBulkDemotesFailedDeclaredMember(t *testing.T) {
 		{name: "remote prefixed", idPrefix: "m2_"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			database := openTestDB(t)
 			storedID := tc.idPrefix + "omnigent:failed"
 			controlID := tc.idPrefix + "semantic:control"
@@ -5687,6 +5729,7 @@ func TestProjectIdentityFullSessionWriteMappingPreservesParserProjectSnapshot(
 func TestProjectIdentityMappedWriteWithEmptyParserProjectOmitsSnapshot(
 	t *testing.T,
 ) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		mode syncWriteMode
@@ -5696,6 +5739,7 @@ func TestProjectIdentityMappedWriteWithEmptyParserProjectOmitsSnapshot(
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			database := openTestDB(t)
 			root := t.TempDir()
 			cwd := filepath.Join(root, "unclassified")
@@ -5751,6 +5795,7 @@ func TestProjectIdentityMappedWriteWithEmptyParserProjectOmitsSnapshot(
 func TestProjectIdentityEmptySourceReparsePreservesExistingSnapshot(
 	t *testing.T,
 ) {
+	t.Parallel()
 	tests := []struct {
 		name          string
 		writePath     string
@@ -5767,6 +5812,7 @@ func TestProjectIdentityEmptySourceReparsePreservesExistingSnapshot(
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			database := openTestDB(t)
 			root := t.TempDir()
 			cwd := filepath.Join(root, "feature-login")
@@ -6139,6 +6185,7 @@ func TestProjectIdentitySnapshotsDoNotCacheCheckoutHead(t *testing.T) {
 }
 
 func TestProjectIdentityBackfillFailureRecovers(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, trigger string }{
 		{"queue", `CREATE TRIGGER block_backfill BEFORE INSERT ON background_migrations WHEN NEW.state = 'pending' BEGIN SELECT RAISE(FAIL, 'backfill blocked'); END`},
 		{"start", `CREATE TRIGGER block_backfill BEFORE UPDATE ON background_migrations WHEN NEW.state = 'running' BEGIN SELECT RAISE(FAIL, 'backfill blocked'); END`},
@@ -6146,6 +6193,7 @@ func TestProjectIdentityBackfillFailureRecovers(t *testing.T) {
 		{"source", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			path := filepath.Join(t.TempDir(), "sessions.db")
 			database := dbtest.OpenTestDBAt(t, path)
 			require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "legacy", Project: "project", Machine: "local", Agent: "codex"}))
@@ -6584,6 +6632,7 @@ func TestProjectIdentityObservationSkipsProtectedCommonDir(t *testing.T) {
 // holds real git data, so a missing vet is caught by that data leaking into
 // the observation.
 func TestProjectIdentityObservationSkipsSymlinkedMetadataFiles(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("the probe classifier walks POSIX paths and symlinks")
 	}
@@ -6637,6 +6686,7 @@ func TestProjectIdentityObservationSkipsSymlinkedMetadataFiles(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			database := openTestDB(t)
 			home := t.TempDir()
 			repo := filepath.Join(home, "src", "repo")
@@ -6957,6 +7007,7 @@ func TestProjectIdentityIncrementalAppendPersistsObservation(t *testing.T) {
 }
 
 func TestProjectIdentityIncrementalAppendUsesPersistedMappedProject(t *testing.T) {
+	t.Parallel()
 	const (
 		sessionID     = "mapped-incremental"
 		sourceProject = "source_project"
@@ -6972,6 +7023,7 @@ func TestProjectIdentityIncrementalAppendUsesPersistedMappedProject(t *testing.T
 		{name: "weak empty-key snapshot"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			ctx := t.Context()
 			path := filepath.Join(t.TempDir(), "incremental-identity.db")
 			database, err := db.Open(ctx, path)
@@ -7035,6 +7087,7 @@ func TestProjectIdentityIncrementalAppendUsesPersistedMappedProject(t *testing.T
 func TestProjectIdentityIncrementalStatePreservesExplicitSourceProject(
 	t *testing.T,
 ) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name          string
 		sourceProject string
@@ -7043,6 +7096,7 @@ func TestProjectIdentityIncrementalStatePreservesExplicitSourceProject(
 		{name: "explicit empty source"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			ctx := t.Context()
 			database := openTestDB(t)
 			root := t.TempDir()
@@ -9010,6 +9064,7 @@ func TestProcessFileAiderProviderSameMtimeContentChangeIgnoresSkipCache(t *testi
 }
 
 func TestProcessFileAiderProviderSkipCacheDoesNotHidePartialOrStaleRows(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		mutate    func(index int, session *db.Session, dataVersion *int)
@@ -9044,6 +9099,7 @@ func TestProcessFileAiderProviderSkipCacheDoesNotHidePartialOrStaleRows(t *testi
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			database := openTestDB(t)
 			path := writeAiderHistory(t)
 			file := parser.DiscoveredFile{Agent: parser.AgentAider, Path: path}
@@ -9193,6 +9249,7 @@ func (p *lookupSourceProvider) Parse(
 }
 
 func TestBlockedCategorySet(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		input []string
@@ -9208,6 +9265,7 @@ func TestBlockedCategorySet(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			m := blockedCategorySet(tt.input)
 			got := m[tt.check]
 			assert.Equal(t, tt.want, got,
@@ -9301,7 +9359,9 @@ func TestOpenCodeLegacyArchiveLooksIncomplete(t *testing.T) {
 }
 
 func TestOpenCodeUsageOnlyArchiveLooksIncomplete(t *testing.T) {
+	t.Parallel()
 	t.Run("sparse stored ordinals detect a missing usage row", func(t *testing.T) {
+		t.Parallel()
 		stored := []db.Message{
 			{Ordinal: 1, Role: "assistant", Model: "model-a"},
 			{
@@ -9319,6 +9379,7 @@ func TestOpenCodeUsageOnlyArchiveLooksIncomplete(t *testing.T) {
 	})
 
 	t.Run("stored usage counters cannot regress", func(t *testing.T) {
+		t.Parallel()
 		stored := []db.Message{{
 			Ordinal: 3, Role: "assistant", Model: "model-a",
 			TokenUsage: []byte(`{"input_tokens":300,"output_tokens":200}`),
@@ -9333,6 +9394,7 @@ func TestOpenCodeUsageOnlyArchiveLooksIncomplete(t *testing.T) {
 	})
 
 	t.Run("stable source identity survives ordinal shifts", func(t *testing.T) {
+		t.Parallel()
 		stored := []db.Message{{
 			Ordinal: 1, Role: "assistant", SourceUUID: "message-a",
 			Model:      "model-a",
@@ -10126,6 +10188,7 @@ func TestEngine_SyncPathsReportsProgressBeforeChangedPathStatReturns(t *testing.
 }
 
 func TestEngine_CoordinatedSyncClearsProgressBeforePostSyncWork(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		run  func(*Engine, func() error) error
@@ -10156,6 +10219,7 @@ func TestEngine_CoordinatedSyncClearsProgressBeforePostSyncWork(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			fx := newEngineFixture(t)
 			fx.writeClaudeSession(t, "proj", "post-sync.jsonl", "hello")
 			workCalled := false
@@ -10216,6 +10280,7 @@ func TestEngine_TryRunExclusiveRejectsBusySyncWithoutRunningWork(t *testing.T) {
 }
 
 func TestEngine_ZeroSyncedSuccessfulResyncEmits(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		run  func(*testing.T, *Engine) (SyncStats, error)
@@ -10278,6 +10343,7 @@ func TestEngine_ZeroSyncedSuccessfulResyncEmits(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			fx := newEngineFixture(t)
 			em := &fakeEmitter{}
 			fx.engineWithEmitter(t.Context(), em)
@@ -10696,6 +10762,7 @@ func TestEngine_ClassifyPathsOpenCodeRemovedMessageFile(
 func TestEngine_ClassifyPathsOpenCodeFamilyRemovedSessionFile(
 	t *testing.T,
 ) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name          string
 		agent         parser.AgentType
@@ -10706,6 +10773,7 @@ func TestEngine_ClassifyPathsOpenCodeFamilyRemovedSessionFile(
 		{name: "mimocode", agent: parser.AgentMiMoCode, sessionSubdir: "session_diff"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			db := openTestDB(t)
 			root := t.TempDir()
 			engine := NewEngine(t.Context(), db, EngineConfig{
@@ -10742,6 +10810,7 @@ func TestEngine_ClassifyPathsOpenCodeFamilyRemovedSessionFile(
 func TestEngine_ClassifyPathsProviderRemoveKeepsDeletedSQLiteSources(
 	t *testing.T,
 ) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		agent parser.AgentType
@@ -10765,6 +10834,7 @@ func TestEngine_ClassifyPathsProviderRemoveKeepsDeletedSQLiteSources(
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			db := openTestDB(t)
 			root := t.TempDir()
 			engine := NewEngine(t.Context(), db, EngineConfig{
@@ -10788,6 +10858,7 @@ func TestEngine_ClassifyPathsProviderRemoveKeepsDeletedSQLiteSources(
 func TestEngine_ProcessFileProviderDeletedSQLiteSourcesDoNotFail(
 	t *testing.T,
 ) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		agent parser.AgentType
@@ -10811,6 +10882,7 @@ func TestEngine_ProcessFileProviderDeletedSQLiteSourcesDoNotFail(
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			db := openTestDB(t)
 			root := t.TempDir()
 			engine := NewEngine(t.Context(), db, EngineConfig{
@@ -11723,6 +11795,7 @@ func TestEngine_SyncSingleSessionEmitsOnSuccess(t *testing.T) {
 }
 
 func TestToDBSessionTerminationStatus(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		in   parser.TerminationStatus
@@ -11736,6 +11809,7 @@ func TestToDBSessionTerminationStatus(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			pw := pendingWrite{
 				sess: parser.ParsedSession{
 					ID:                "s1",
@@ -11818,6 +11892,7 @@ func TestDiscoveredFileMtimeVisualStudioCopilotResolvesVirtualPath(t *testing.T)
 // full sync of the same file would blank it (an incremental-vs-full
 // parity divergence).
 func TestWriteIncrementalBlanksImplausibleEndedAt(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		endedAt time.Time
@@ -11826,6 +11901,7 @@ func TestWriteIncrementalBlanksImplausibleEndedAt(t *testing.T) {
 		{name: "far future", endedAt: time.Date(2999, 1, 1, 0, 0, 0, 0, time.UTC)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			database := openTestDB(t)
 			// writeIncremental needs the signal scheduler, so build
 			// via NewEngine rather than a bare struct literal.
@@ -12105,7 +12181,9 @@ func TestCodexIndexSessionNameChangedDetectsTitleRenameBelowStoredMtime(t *testi
 // forever — the full parse preserves the stored title, so the check could
 // never converge.
 func TestCodexIndexSessionNameChangedIgnoresAbsentIndexEntry(t *testing.T) {
+	t.Parallel()
 	t.Run("index file removed", func(t *testing.T) {
+		t.Parallel()
 		database := openTestDB(t)
 		f := seedCodexRenameCase(t, database)
 		idxPath := filepath.Join(f.root, parser.CodexSessionIndexFilename)
@@ -12116,6 +12194,7 @@ func TestCodexIndexSessionNameChangedIgnoresAbsentIndexEntry(t *testing.T) {
 	})
 
 	t.Run("index has no entry for this session", func(t *testing.T) {
+		t.Parallel()
 		database := openTestDB(t)
 		f := seedCodexRenameCase(t, database)
 		writeCodexIndexForTest(t, f.root,
@@ -12276,6 +12355,7 @@ func TestProviderChangedPathForceParseGeminiMetadata(t *testing.T) {
 }
 
 func TestProviderChangedPathForceParseHermesStateEvent(t *testing.T) {
+	t.Parallel()
 	home := filepath.Join("root", "profile#one")
 	stateDB := filepath.Join(home, "state.db")
 	tests := []struct {
@@ -12311,6 +12391,7 @@ func TestProviderChangedPathForceParseHermesStateEvent(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			got := providerChangedPathForceParse(
 				parser.AgentHermes, tt.sourcePath, tt.eventPath, tt.eventKind,
 				parser.ProviderMigrationProviderAuthoritative,
@@ -12387,6 +12468,7 @@ func TestReconcileWatchRootsAfterConstructorCancellation(t *testing.T) {
 }
 
 func TestProviderStoredFreshnessDecision(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name                         string
 		agent                        parser.AgentType
@@ -12405,6 +12487,7 @@ func TestProviderStoredFreshnessDecision(t *testing.T) {
 		{name: "project needs reparse", agent: parser.AgentVibe, mtime: 100, project: "_home_user_app"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			archive := openTestDB(t)
 			const path = "/data/source"
 			stored := db.VirtualContainerMemberFreshness{Agent: string(tc.agent), Project: "app", MTimeNS: 100, Hash: "digest", DataVersion: db.CurrentDataVersion()}

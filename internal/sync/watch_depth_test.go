@@ -12,6 +12,7 @@ import (
 )
 
 func TestMergeWatchDepth(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		recursiveA bool
@@ -28,6 +29,7 @@ func TestMergeWatchDepth(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			assert.Equal(t, tt.want, MergeWatchDepth(
 				tt.recursiveA, tt.depthA, tt.recursiveB, tt.depthB,
 			))
@@ -45,6 +47,7 @@ func TestMergeExtraDirectories(t *testing.T) {
 }
 
 func TestWatchDepthShouldDropEventAntigravityCLIContainer(t *testing.T) {
+	t.Parallel()
 	const id = "66666666-7777-8888-9999-aaaaaaaaaaaa"
 
 	layouts := []struct {
@@ -85,6 +88,7 @@ func TestWatchDepthShouldDropEventAntigravityCLIContainer(t *testing.T) {
 
 	for _, tc := range layouts {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			container, instanceDir, sessionRoot := tc.setupRoot(t, t.TempDir())
 			provider, ok := parser.NewProvider(parser.AgentAntigravityCLI, parser.ProviderConfig{
 				Roots: []string{container},

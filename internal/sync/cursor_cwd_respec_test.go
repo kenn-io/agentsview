@@ -261,6 +261,7 @@ func TestFilteredCursorCwdReconciliationKeepsSteadyStateRowsStale(t *testing.T) 
 }
 
 func TestStaleSourceReparseAdmittedPredictsCwdFilterVeto(t *testing.T) {
+	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 	workspaceRoot := t.TempDir()
 	allowed := filepath.Join(workspaceRoot, "allowed")
@@ -324,6 +325,7 @@ func TestStaleSourceReparseAdmittedPredictsCwdFilterVeto(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			assert.Equal(t, tt.admitted, tt.engine.staleSourceReparseAdmitted(
 				tt.participating, tt.decision,
 			))

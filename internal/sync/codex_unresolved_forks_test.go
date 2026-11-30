@@ -190,7 +190,9 @@ func TestSyncAllSkipsRewritingUnchangedUnresolvedCodexFork(t *testing.T) {
 }
 
 func TestWatcherAcknowledgesLifecycleOnDeferOnlyWatchBatch(t *testing.T) {
+	t.Parallel()
 	t.Run("defer-only acknowledges lifecycle immediately", func(t *testing.T) {
+		t.Parallel()
 		backend := newFakeWatchBackend()
 		gate := &recordingLifecycleGate{acknowledged: make(chan uint64, 1)}
 		calls := make(chan WatchBatch, 2)
@@ -235,6 +237,7 @@ func TestWatcherAcknowledgesLifecycleOnDeferOnlyWatchBatch(t *testing.T) {
 	})
 
 	t.Run("composed defer-only plus hard error withholds lifecycle acknowledgement", func(t *testing.T) {
+		t.Parallel()
 		pathErr := watchBatchReconciliationError(
 			&incompleteReconciliationError{
 				deferred:  1,
@@ -376,12 +379,14 @@ func TestPollProviderRootsGroupedKeepsHealthyGroupSnapshotWhenAnotherGroupFails(
 }
 
 func TestUnresolvedCodexForkScalingAndDeletionCleanup(t *testing.T) {
+	t.Parallel()
 	requirePollChangeTimes(t)
 	const parent = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
 	const ts = "2026-07-08T10:00:00Z"
 
 	for _, count := range []int{1, 24} {
 		t.Run(fmt.Sprintf("orphans=%d", count), func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			paths := make([]string, 0, count)
 			for i := range count {

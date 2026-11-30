@@ -71,6 +71,7 @@ func (p *hintRecordingProvider) Parse(context.Context, parser.ParseRequest) (par
 }
 
 func TestClassifyProviderChangedPathSchedulesStoredSourceHintsByCapability(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		caps parser.CapabilitySupport
@@ -80,6 +81,7 @@ func TestClassifyProviderChangedPathSchedulesStoredSourceHintsByCapability(t *te
 		{name: "unsupported", caps: parser.CapabilityUnsupported, want: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			changedPath := filepath.Join(root, "container.db")
 			require.NoError(t, os.WriteFile(changedPath, []byte("fixture"), 0o600))
@@ -175,6 +177,7 @@ func writeWALWithFrames(t *testing.T, dbPath string) {
 }
 
 func TestClassifyProviderChangedPathPreservesHintDependentTombstones(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		agent parser.AgentType
@@ -297,6 +300,7 @@ func TestClassifyProviderChangedPathPreservesHintDependentTombstones(t *testing.
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root, changedPath, deletedPath := tc.setup(t)
 			database := dbtest.OpenTestDB(t)
 			require.NoError(t, database.UpsertSession(t.Context(), db.Session{

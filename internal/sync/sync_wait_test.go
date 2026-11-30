@@ -10,6 +10,7 @@ import (
 )
 
 func TestCoordinatedSyncReportsWaitingWithoutReplacingActiveProgress(t *testing.T) {
+	t.Parallel()
 	for name, run := range map[string]func(*Engine, context.Context, ProgressFunc) error{
 		"sync": func(e *Engine, ctx context.Context, p ProgressFunc) error {
 			_, err := e.SyncThenRun(ctx, false, p, func(bool) error { return nil })
@@ -21,6 +22,7 @@ func TestCoordinatedSyncReportsWaitingWithoutReplacingActiveProgress(t *testing.
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			fx := newEngineFixture(t)
 			active := Progress{Phase: PhaseSyncing, Detail: "Processing local sessions", SessionsDone: 4, SessionsTotal: 10}
 			fx.engine.UpdateProgress(active)

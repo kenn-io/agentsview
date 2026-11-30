@@ -13,6 +13,7 @@ import (
 )
 
 func TestIsCodexFormatAgent(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		agent parser.AgentType
 		want  bool
@@ -27,6 +28,7 @@ func TestIsCodexFormatAgent(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(string(tt.agent), func(t *testing.T) {
+			t.Parallel()
 			assert.Equal(t, tt.want, isCodexFormatAgent(tt.agent))
 		})
 	}

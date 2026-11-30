@@ -23,6 +23,7 @@ type cwdFilterCase struct {
 }
 
 func TestCwdPrefixFilterAllows(t *testing.T) {
+	t.Parallel()
 	tests := []cwdFilterCase{
 		{"empty filter allows anything", nil, "/anywhere", true},
 		{"empty filter allows empty cwd", nil, "", true},
@@ -56,6 +57,7 @@ func TestCwdPrefixFilterAllows(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			f := newCwdPrefixFilter(tt.prefixes)
 			assert.Equal(t, tt.want, f.allows(tt.cwd))
 		})
@@ -749,6 +751,7 @@ func TestReconcileWatchRootsRevokesSourceWideRejectedBaselineOnFinalizationFailu
 func TestReconcileWatchRootsRevokesRejectedBaselineOnSpoolFailure(
 	t *testing.T,
 ) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		failWrite bool
@@ -757,6 +760,7 @@ func TestReconcileWatchRootsRevokesRejectedBaselineOnSpoolFailure(
 		{name: "marker query"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			fx := newEngineFixture(t)
 			path := fx.writeClaudeSession(t, "project", "spool-filtered.jsonl", "first")
 			require.Equal(t, 1, fx.engine.SyncAll(t.Context(), nil).Synced)
@@ -821,6 +825,7 @@ func TestReconcileWatchRootsRevokesRejectedBaselineOnSpoolFailure(
 func TestReconcileWatchRootsRevokesSourceWideRejectedBaselineOnSpoolFailure(
 	t *testing.T,
 ) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		failWrite bool
@@ -829,6 +834,7 @@ func TestReconcileWatchRootsRevokesSourceWideRejectedBaselineOnSpoolFailure(
 		{name: "marker query"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			fx := newEngineFixture(t)
 			path := fx.writeClaudeSession(
 				t, "project", "spool-source-filtered.jsonl", "first",
@@ -917,6 +923,7 @@ func (spool *nonAuthoritativeFailureSpool) HasNonAuthoritativeScopes(
 }
 
 func TestShouldAbortResyncSwap(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name            string
 		stats           SyncStats
@@ -1039,6 +1046,7 @@ func TestShouldAbortResyncSwap(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			got := resyncSwapAbortReason(
 				tt.stats, tt.oldFileSessions, tt.trashedCopied,
 			)

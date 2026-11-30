@@ -12,9 +12,11 @@ import (
 )
 
 func TestCodexForkRestoredOrderKeepsUsage(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []int64{1, 1 << 30} {
 		for _, resolveFirst := range []bool{false, true} {
 			t.Run(strconv.FormatInt(stage, 10)+"/resolved="+strconv.FormatBool(resolveFirst), func(t *testing.T) {
+				t.Parallel()
 				e, d, cp, pp, meta := forkReviewEngine(t, stage, parser.AgentCodex)
 				a := testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-a", forkReviewTime), testjsonl.CodexMsgJSON("assistant", "answer A", forkReviewTime))
 				b := testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-b", forkReviewTime), testjsonl.CodexMsgJSON("assistant", "answer B", forkReviewTime))

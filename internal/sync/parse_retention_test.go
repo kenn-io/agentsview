@@ -538,6 +538,7 @@ func TestCollectAndBatchRetainsParseLeaseThroughWrite(t *testing.T) {
 }
 
 func TestArchiveCollectorReleasesParseLeaseBeforeWrite(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		mode syncWriteMode
@@ -547,6 +548,7 @@ func TestArchiveCollectorReleasesParseLeaseBeforeWrite(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{Machine: "local"})
 				t.Cleanup(engine.Close)
@@ -712,6 +714,7 @@ func TestCollectAndBatchReportsSubagentRepairProgress(t *testing.T) {
 }
 
 func TestCollectAndBatchReportsFinalizingOnlyBeforeBulkTerminalFlush(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		mode       syncWriteMode
@@ -735,6 +738,7 @@ func TestCollectAndBatchReportsFinalizingOnlyBeforeBulkTerminalFlush(t *testing.
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{Machine: "local"})
 				t.Cleanup(engine.Close)
@@ -1032,6 +1036,7 @@ func TestCollectAndBatchKeepsFanoutUnderOneLeaseUntilOneWrite(t *testing.T) {
 }
 
 func TestStartWorkersKeepsBulkBatchingIndependentOfParseAdmission(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		mode       syncWriteMode
@@ -1042,6 +1047,7 @@ func TestStartWorkersKeepsBulkBatchingIndependentOfParseAdmission(t *testing.T) 
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				const agent parser.AgentType = "retention-test"
 				provider := &directStreamingProvider{
@@ -1568,6 +1574,7 @@ func TestParseRetentionFallsBackToContainerSizeWithoutPass(t *testing.T) {
 }
 
 func TestParseRetentionBudgetAdmissionWeights(t *testing.T) {
+	t.Parallel()
 	bulk := newBulkParseRetentionBudget(defaultBulkParseRetentionBytes)
 	daemon := newParseRetentionBudget(defaultParseRetentionBytes)
 	for _, tc := range []struct {
@@ -1587,6 +1594,7 @@ func TestParseRetentionBudgetAdmissionWeights(t *testing.T) {
 		{"daemon_sixty_four_mib", daemon, 67108864, 67108864, 67108864},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			assert.Equal(t, tc.wantWeight, tc.budget.weight(tc.sourceBytes))
 			assert.Equal(t, tc.wantRetained, tc.budget.retainedBytes(tc.sourceBytes))
 		})

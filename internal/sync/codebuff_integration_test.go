@@ -1795,6 +1795,7 @@ func writeCodebuffSubagentTranscript(
 // resync never resurrects a trashed session, and a subagent whose block left
 // the transcript is kept as a source-missing archive row.
 func TestSyncCodebuffSubagentSessionLifecycleIsPerSession(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1839,6 +1840,7 @@ func TestSyncCodebuffSubagentSessionLifecycleIsPerSession(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			root, chatPath := createCodebuffSingleSession(t)
 			writeCodebuffSubagentTranscript(
 				t, chatPath, []string{"agent-a", "agent-b"}, 0,
@@ -1893,6 +1895,7 @@ func TestSyncCodebuffSubagentSessionLifecycleIsPerSession(t *testing.T) {
 // left live beside the new one, and a session the user trashed under the old
 // classification is not brought back under the new one.
 func TestSyncCodebuffReclassificationKeepsOneLiveIdentity(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1925,6 +1928,7 @@ func TestSyncCodebuffReclassificationKeepsOneLiveIdentity(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			root, chatPath := createCodebuffSingleSession(t)
 			writeCodebuffSubagentTranscript(
 				t, chatPath, []string{"agent-a"}, 0,

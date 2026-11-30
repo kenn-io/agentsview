@@ -86,6 +86,7 @@ func TestSyncChangedPathPlanReportsOnlyMtimeCacheSuppression(t *testing.T) {
 }
 
 func TestSyncChangedPathPlanFullParseScopeUsesDurableAttemptCache(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name           string
 		plan           func(parser.DiscoveredFile) ChangedPathPlan
@@ -149,6 +150,7 @@ func TestSyncChangedPathPlanFullParseScopeUsesDurableAttemptCache(t *testing.T) 
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			database := dbtest.OpenTestDB(t)
 			root := t.TempDir()
 			path, fingerprint := writeProcessProviderSource(t, root, "armed.jsonl")

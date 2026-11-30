@@ -331,11 +331,13 @@ func splitSQLStatements(ddl string) []string {
 }
 
 func TestSyncOmnigentChangedPathWorkIsBounded(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
 	for _, archiveSize := range []int{130, 390} {
 		t.Run(fmt.Sprintf("archive_%d", archiveSize), func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			dbPath := writeOmnigentSplitSyncDB(t, root, archiveSize)
 			changedID := fmt.Sprintf("conv_%04d", archiveSize/2)
@@ -614,6 +616,7 @@ func TestSyncAllSinceOmnigentCutoffDefersStaleMemberUntilFullSync(t *testing.T) 
 }
 
 func TestOmnigentStaleMemberSurvivesUnrelatedScopedSync(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -639,6 +642,7 @@ func TestOmnigentStaleMemberSurvivesUnrelatedScopedSync(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			rootA := t.TempDir()
 			rootB := t.TempDir()
 			dbA := writeOmnigentSplitSyncDB(t, rootA, 1)
@@ -732,11 +736,13 @@ func setOmnigentSyncWorkspace(t *testing.T, dbPath string, workspaceID int64) {
 }
 
 func TestSyncOmnigentFullSyncWritesOnlyChangedMembers(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
 	for _, archiveSize := range []int{130, 390} {
 		t.Run(fmt.Sprintf("archive_%d", archiveSize), func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			dbPath := writeOmnigentSplitSyncDB(t, root, archiveSize)
 			archive := dbtest.OpenTestDB(t)
@@ -1641,6 +1647,7 @@ func TestScheduledOmnigentReconciliationIsBoundedByChangedMembers(t *testing.T) 
 }
 
 func TestSyncPathsOmnigentSchemaChangeHonorsLegacyDeletionState(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1676,6 +1683,7 @@ func TestSyncPathsOmnigentSchemaChangeHonorsLegacyDeletionState(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			dbPath := writeOmnigentSplitSyncDB(t, root, 1)
 			archive := dbtest.OpenTestDB(t)

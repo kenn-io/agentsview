@@ -252,6 +252,7 @@ func TestSyncEngineAntigravityCLI_DisabledProjectDiscoveryHonoredBySyncAll(t *te
 }
 
 func TestSyncEngineAntigravityCLI_ParentLinkArrivalOrder(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		firstChild bool
@@ -261,6 +262,7 @@ func TestSyncEngineAntigravityCLI_ParentLinkArrivalOrder(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			env := setupSingleAgentTestEnv(t, parser.AgentAntigravityCLI)
 			const (
 				parentID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"

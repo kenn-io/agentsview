@@ -546,6 +546,7 @@ func TestWatchBatchAccumulatorMergesAndSortsPublicWork(t *testing.T) {
 }
 
 func TestWatchBatchAccumulatorReportsEntryAndBytePromotion(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		add        func(*WatchBatchAccumulator)
@@ -574,6 +575,7 @@ func TestWatchBatchAccumulatorReportsEntryAndBytePromotion(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			var reasons []WatchBatchPromotionReason
 			accumulator := NewWatchBatchAccumulator(func(reason WatchBatchPromotionReason) {
 				reasons = append(reasons, reason)
@@ -868,6 +870,7 @@ func TestWatcherBatchesPathsAndEnforcesDispatchFloor(t *testing.T) {
 }
 
 func TestWatcherSchedulerSustainedEventsProgress(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name                                       string
 		batchDelay, interval, eventEvery, duration time.Duration
@@ -878,6 +881,7 @@ func TestWatcherSchedulerSustainedEventsProgress(t *testing.T) {
 		{"five seconds", 500 * time.Millisecond, 5 * time.Second, time.Second, 3 * time.Minute, 36},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				backend := newFakeWatchBackend()
 				var calls []watcherCall
@@ -1095,6 +1099,7 @@ func TestWatcherDeferredPathRetryPreservesConcurrentReconcileRoot(t *testing.T) 
 }
 
 func TestWatcherOverflowCollapsesPathAndByteLimitsToOneFullSync(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name         string
 		maxEntries   int
@@ -1117,6 +1122,7 @@ func TestWatcherOverflowCollapsesPathAndByteLimitsToOneFullSync(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			firstRelease := make(chan struct{})
 			var releaseOnce sync.Once
 			release := func() { releaseOnce.Do(func() { close(firstRelease) }) }
@@ -1553,7 +1559,9 @@ func TestWatcherRetryFloorStartsWhenFailedCallbackCompletes(t *testing.T) {
 }
 
 func TestWatcherNativeEventsDoNotWaitForFailedRetryBackoff(t *testing.T) {
+	t.Parallel()
 	t.Run("events during callback", func(t *testing.T) {
+		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			root := t.TempDir()
 			retainedPath := filepath.Join(root, "failed.jsonl")
@@ -1625,6 +1633,7 @@ func TestWatcherNativeEventsDoNotWaitForFailedRetryBackoff(t *testing.T) {
 		})
 	})
 	t.Run("new project during capped discovery retry", func(t *testing.T) {
+		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
 			backend := newFakeWatchBackend()
 			root := t.TempDir()
@@ -1720,8 +1729,10 @@ func TestWatcherRecurringFreshFailuresDoNotPostponeOlderRetry(t *testing.T) {
 }
 
 func TestWatcherFailedRetryBackoffIsIndependentOfBatchPathCount(t *testing.T) {
+	t.Parallel()
 	for _, pathCount := range []int{8, 800} {
 		t.Run(fmt.Sprintf("paths-%d", pathCount), func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				root := t.TempDir()
 				paths := make([]string, pathCount)
@@ -1845,6 +1856,7 @@ func TestWatcherImmediateWakeDuringFailedCallbackBypassesBackoff(t *testing.T) {
 }
 
 func TestWatcherSuccessfulCallbackWithConcurrentEventsKeepsBatchDelay(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		err  error
@@ -1853,6 +1865,7 @@ func TestWatcherSuccessfulCallbackWithConcurrentEventsKeepsBatchDelay(t *testing
 		{name: "unretained failure", err: errors.New("ordinary sync error")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				root := t.TempDir()
 				backend := newFakeWatchBackend()
@@ -2105,6 +2118,7 @@ func TestWatcherPreservesLostEventsWhenAmbiguousRenameRetryPromotesToFullSync(t 
 }
 
 func TestWatcherUsesCallbackReconciliationScopeForRetry(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		retry WatchBatch
@@ -2119,6 +2133,7 @@ func TestWatcherUsesCallbackReconciliationScopeForRetry(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			backend := newFakeWatchBackend()
 			calls := make(chan WatchBatch, 2)
 			var attempts atomic.Int32
