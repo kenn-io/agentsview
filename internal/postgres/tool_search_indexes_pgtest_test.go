@@ -14,6 +14,17 @@ import (
 	"go.kenn.io/agentsview/internal/storage"
 )
 
+func pgIndexValid(ctx context.Context, db hostedQuerier, schema, name string) bool {
+	var n int
+	err := db.QueryRowContext(ctx,
+		`SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		 JOIN pg_index i ON i.indexrelid = c.oid
+		 WHERE n.nspname = $1 AND c.relname = $2 AND i.indisvalid`,
+		schema, name,
+	).Scan(&n)
+	return err == nil && n == 1
+}
+
 func prepareToolSearchSchema(t *testing.T, schema string) (string, *Store) {
 	t.Helper()
 	url, store := prepareUsageSchema(t, schema)

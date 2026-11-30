@@ -1564,7 +1564,7 @@ func createMissingToolSearchIndexesPG(ctx context.Context, pg *sql.DB, schema st
 		if unlockErr != nil || !unlocked {
 			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 			if err == nil {
-				err = fmt.Errorf("unlock tool search indexes: unlocked=%t: %v", unlocked, unlockErr)
+				err = fmt.Errorf("unlock tool search indexes: %w", errors.Join(unlockErr, errors.New("advisory unlock failed")))
 				complete = false
 			}
 		}
@@ -2473,17 +2473,6 @@ func pgHasIndex(ctx context.Context, db *sql.DB, name string) bool {
 		`SELECT 1 FROM pg_indexes
 		 WHERE schemaname = current_schema() AND indexname = $1`,
 		name,
-	).Scan(&n)
-	return err == nil && n == 1
-}
-
-func pgIndexValid(ctx context.Context, db hostedQuerier, schema, name string) bool {
-	var n int
-	err := db.QueryRowContext(ctx,
-		`SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-		 JOIN pg_index i ON i.indexrelid = c.oid
-		 WHERE n.nspname = $1 AND c.relname = $2 AND i.indisvalid`,
-		schema, name,
 	).Scan(&n)
 	return err == nil && n == 1
 }
