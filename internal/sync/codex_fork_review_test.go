@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -376,11 +377,20 @@ func TestCodexForkReviewPreviewSkipsSlashCommand(t *testing.T) {
 			require.NoError(t, os.WriteFile(cp, []byte(meta+testjsonl.JoinJSONL(lines...)), 0o600))
 			require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
 			id := "codex:" + forkReviewChild
+			session, err := d.GetSessionFull(t.Context(), id)
+			require.NoError(t, err)
+			require.NotNil(t, session)
+			assert.Equal(t, tc.want, session.FirstMessage)
+			assert.Equal(t, tc.texts, messageContents(t, d, id))
+			require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(t.Context(), "UPDATE sessions SET first_message = ? WHERE id = ?", envelope, id)
+				return err
+			}))
 			if tc.rewrite {
 				require.NoError(t, os.WriteFile(cp, []byte(meta), 0o600))
-				require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), id))
 			}
-			session, err := d.GetSessionFull(t.Context(), id)
+			require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), id))
+			session, err = d.GetSessionFull(t.Context(), id)
 			require.NoError(t, err)
 			require.NotNil(t, session)
 			assert.Equal(t, tc.want, session.FirstMessage)
