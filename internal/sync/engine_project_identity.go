@@ -111,6 +111,13 @@ func (e *Engine) mayDiscoverLocalProject(machine, path string) bool {
 		e.isLocalMachineAttribution(machine) && e.mayProbeLocalPath(path)
 }
 
+func (e *Engine) refreshProjectIdentity(machine, rootPath string) projectIdentityCacheEntry {
+	e.projectIdentityMu.Lock()
+	delete(e.projectIdentityCache, machine+"\x00"+rootPath)
+	e.projectIdentityMu.Unlock()
+	return e.cachedProjectIdentity(machine, rootPath)
+}
+
 func (e *Engine) cachedProjectIdentity(machine, rootPath string) projectIdentityCacheEntry {
 	e.projectIdentityMu.Lock()
 	defer e.projectIdentityMu.Unlock()

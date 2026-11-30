@@ -651,3 +651,35 @@ func TestReconcileCommitTrailersRetriesPendingTranscriptLinksAndEmits(t *testing
 	assert.Empty(t, queued)
 	assert.Equal(t, []string{"sessions", "sessions"}, emitter.got())
 }
+
+func TestSyncResolvesCommitAfterGitInitRefreshesCachedMiss(t *testing.T) {
+	testutil.IsolateGit(t)
+	database := openTestDB(t)
+	root, repo := t.TempDir(), t.TempDir()
+
+	// First sync observes the directory before git init and caches a non-repo miss.
+	path := filepath.Join(root, "p", "late-init.jsonl")
+	appendClaudeCommitTurn(t, path, "late-init", repo, "Inspect dir", "c0", "ls", "empty", "2026-10-30T10:00:00Z")
+
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		Machine:   "local",
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},
+	})
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+	// Initialize the repository and commit within the cache TTL on the same engine.
+	runGit(t, repo, "init", "-q", "-b", "main")
+	runGit(t, repo, "remote", "add", "origin", "https://github.com/example/late-init.git")
+	runGit(t, repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "Initial commit")
+	fullSHA := runGit(t, repo, "rev-parse", "HEAD")
+
+	appendClaudeCommitTurn(t, path, "late-init", repo, "Init and commit", "c1", "git commit -m 'Initial commit'", fmt.Sprintf("[main %s] Initial commit", fullSHA[:7]), "2026-10-30T10:00:10Z")
+	engine.SyncPaths([]string{path})
+
+	list, err := database.SessionCommitLinks(t.Context(), "late-init")
+	require.NoError(t, err)
+	require.Len(t, list.Commits, 1)
+	assert.Equal(t, fullSHA, list.Commits[0].SHA)
+	assert.Equal(t, "github.com/example/late-init", list.Commits[0].Origin)
+}

@@ -474,7 +474,15 @@ type extractedCommitLink struct {
 
 func commitLinks(calls []commitCall, cwd string) []extractedCommitLink {
 	var links []extractedCommitLink
-	seen := map[string]bool{}
+	type seenKey struct {
+		sha       string
+		repo      string
+		gitDir    string
+		ordinal   int
+		callIndex int
+		toolUseID string
+	}
+	seen := map[seenKey]bool{}
 	type commitChunk struct {
 		call  commitCall
 		text  string
@@ -492,10 +500,18 @@ func commitLinks(calls []commitCall, cwd string) []extractedCommitLink {
 	for _, chunk := range chunks {
 		repo, gitDir := commitRepoContext(chunk.call.input, cwd)
 		for _, match := range commitSummaryRE.FindAllStringSubmatch(chunk.text, -1) {
-			if seen[match[2]] {
+			key := seenKey{
+				sha:       strings.ToLower(match[2]),
+				repo:      repo,
+				gitDir:    gitDir,
+				ordinal:   chunk.call.MessageOrdinal,
+				callIndex: chunk.call.CallIndex,
+				toolUseID: chunk.call.ToolUseID,
+			}
+			if seen[key] {
 				continue
 			}
-			seen[match[2]] = true
+			seen[key] = true
 			link := chunk.call.CommitLink
 			link.SHA, link.Branch, link.Subject = match[2], match[1], match[3]
 			link.Repository = repo

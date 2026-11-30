@@ -165,6 +165,7 @@ func (e *Engine) resolvePendingCommitLinksLocked(ctx context.Context) int {
 		candidates []db.CommitLinkCandidate
 	}
 	byRepo := make(map[string]*repoBatch)
+	refreshedIdentity := make(map[string]bool)
 	var toStore []db.CommitLink
 	var toRemove []db.CommitLinkRef
 
@@ -188,7 +189,13 @@ func (e *Engine) resolvePendingCommitLinksLocked(ctx context.Context) int {
 			if !e.cwdFilter.allows(expandedRepo) {
 				continue
 			}
-			identity := e.cachedProjectIdentity(c.Machine, e.survivingTrailerCwd(c.Machine, expandedRepo))
+			surviving := e.survivingTrailerCwd(c.Machine, expandedRepo)
+			identity := e.cachedProjectIdentity(c.Machine, surviving)
+			cacheKey := c.Machine + "\x00" + surviving
+			if (identity.gitDir == "" || identity.gitRemote == "") && !refreshedIdentity[cacheKey] {
+				refreshedIdentity[cacheKey] = true
+				identity = e.refreshProjectIdentity(c.Machine, surviving)
+			}
 			if identity.gitDir == "" {
 				continue
 			}

@@ -1571,6 +1571,49 @@ func TestCommitLinksShortBeforeFullKeepsEarliestEvidence(t *testing.T) {
 	assert.Equal(t, "github.com/org/repo", afterRewrite.Commits[0].Origin)
 }
 
+func TestCommitLinksCrossRepoShortPrefixCollisionPreserved(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "s1", "project-a", func(s *Session) { s.Cwd = "/work" })
+	fullA := "abc1234" + strings.Repeat("1", 33)
+	fullB := "abc1234" + strings.Repeat("2", 33)
+	insertMessages(t, d,
+		Message{SessionID: "s1", Ordinal: 0, Role: "user", Content: "Commit in repo A", Timestamp: "2026-10-30T10:00:00Z"},
+		Message{SessionID: "s1", Ordinal: 1, Role: "assistant", Timestamp: "2026-10-30T10:00:05Z", ToolCalls: []ToolCall{{
+			SessionID: "s1", ToolName: "Bash", Category: "Bash", ToolUseID: "call-a",
+			InputJSON:     `{"command":"git -C /repo-a commit -m 'Commit A'"}`,
+			ResultContent: "[main abc1234] Commit A",
+		}}},
+		Message{SessionID: "s1", Ordinal: 2, Role: "user", Content: "Commit in repo B", Timestamp: "2026-10-30T10:01:00Z"},
+		Message{SessionID: "s1", Ordinal: 3, Role: "assistant", Timestamp: "2026-10-30T10:01:05Z", ToolCalls: []ToolCall{{
+			SessionID: "s1", ToolName: "Bash", Category: "Bash", ToolUseID: "call-b",
+			InputJSON:     `{"command":"git -C /repo-b commit -m 'Commit B'"}`,
+			ResultContent: "[main abc1234] Commit B",
+		}}},
+	)
+
+	candidates, err := d.TranscriptCommitLinkCandidates(t.Context(), []string{"s1"})
+	require.NoError(t, err)
+	require.Len(t, candidates, 2, "matching short prefixes across separate repositories must both remain candidates")
+	assert.Equal(t, []string{"/repo-a", "/repo-b"}, []string{candidates[0].Repository, candidates[1].Repository})
+
+	_, err = d.ApplyResolvedCommitLinks(t.Context(), []CommitLink{
+		{SessionID: "s1", SHA: fullA, Branch: "main", Subject: "Commit A", Repository: "/repo-a", Origin: "github.com/org/repo-a", MessageOrdinal: 1, CallIndex: 0, ToolUseID: "call-a", CommittedAt: "2026-10-30T10:00:05Z"},
+		{SessionID: "s1", SHA: fullB, Branch: "main", Subject: "Commit B", Repository: "/repo-b", Origin: "github.com/org/repo-b", MessageOrdinal: 3, CallIndex: 0, ToolUseID: "call-b", CommittedAt: "2026-10-30T10:01:05Z"},
+	}, nil)
+	require.NoError(t, err)
+
+	list, err := d.SessionCommitLinks(t.Context(), "s1")
+	require.NoError(t, err)
+	require.Len(t, list.Commits, 2)
+	assert.Equal(t, []string{fullA, fullB}, []string{list.Commits[0].SHA, list.Commits[1].SHA})
+
+	byB, err := d.CommitSessionLinks(t.Context(), []string{fullB}, "https://github.com/org/repo-b.git")
+	require.NoError(t, err)
+	require.Len(t, byB.Commits[0].Links, 1)
+	assert.Equal(t, "s1", byB.Commits[0].Links[0].SessionID)
+	assert.Equal(t, "github.com/org/repo-b", byB.Commits[0].Links[0].Origin)
+}
+
 func TestCopyCommitTrailersFromUpgradedColumnOrder(t *testing.T) {
 	// Simulate an archive upgraded from main via ALTER TABLE ADD COLUMN origin,
 	// where origin is appended after project rather than before committed_at.
