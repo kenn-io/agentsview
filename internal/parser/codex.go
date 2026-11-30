@@ -432,6 +432,7 @@ func (b *codexSessionBuilder) processLine(ctx context.Context,
 		if b.suppresses(codexTypeTurnContext, payload) {
 			return false, nil
 		}
+		b.importedTurn = false
 		b.model = strings.Clone(payload.Get("model").Str)
 		b.reasoningEffort = strings.Clone(payload.Get("effort").Str)
 	case codexTypeResponseItem:
@@ -622,6 +623,7 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 
 	msg := ParsedMessage{
 		CodexOrigin:   CodexMessageOrigin{Line: b.sourceLine, TurnID: b.sourceTurnID, InTurn: b.sourceInTurn, TurnContext: len(b.sourceTurnContexts)},
+		CodexImported: b.importedTurn,
 		Role:          msgRole,
 		Content:       content,
 		DialogueText:  new(content),
@@ -652,6 +654,7 @@ func (b *codexSessionBuilder) handleAgentMessage(
 	b.committedUsageBlockedByUser = true
 	b.sink.AppendMessage(ParsedMessage{
 		CodexOrigin:   CodexMessageOrigin{Line: b.sourceLine, TurnID: b.sourceTurnID, InTurn: b.sourceInTurn, TurnContext: len(b.sourceTurnContexts)},
+		CodexImported: b.importedTurn,
 		Role:          RoleUser,
 		Content:       content,
 		DialogueText:  new(content),
@@ -667,12 +670,24 @@ var codexControlWrappers = []string{
 
 // CodexPreviewText removes complete leading control wrappers from titles.
 // Transcript content remains unchanged.
-func CodexPreviewText(content string) string {
+func CodexPreviewText(content string, imported bool) string {
+	if !imported {
+		return content
+	}
 	rest := trimClaudeSystemMessagePrefix(content)
 	for {
 		end, ok := codexControlWrapperEnd(rest)
 		if !ok {
-			return strings.TrimSpace(rest)
+			rest = strings.TrimSpace(rest)
+			for _, tag := range codexControlWrappers {
+				if strings.HasPrefix(rest, "<"+tag+">") {
+					return rest
+				}
+			}
+			if isClaudeSystemMessage(rest) {
+				return ""
+			}
+			return rest
 		}
 		rest = trimClaudeSystemMessagePrefix(rest[end:])
 	}
@@ -733,7 +748,7 @@ func (b *codexSessionBuilder) observeFirstMessage(content string) {
 	if b.firstMessage != "" {
 		return
 	}
-	preview := CodexPreviewText(content)
+	preview := CodexPreviewText(content, b.importedTurn)
 	if preview != "" {
 		b.firstMessage = truncate(strings.ReplaceAll(preview, "\n", " "), 300)
 	}
@@ -792,6 +807,7 @@ func (b *codexSessionBuilder) handleEventMsg(payload gjson.Result) {
 	eventType := payload.Get("type").Str
 	switch eventType {
 	case "task_started", "task_complete", "turn_aborted":
+		b.importedTurn = eventType == "task_started" && strings.HasPrefix(payload.Get("turn_id").Str, "external-import-turn-")
 		b.observeTaskEvent(eventType)
 	case "token_count":
 		b.handleTokenCountEvent(payload)

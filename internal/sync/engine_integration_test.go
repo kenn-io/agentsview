@@ -15357,6 +15357,7 @@ func TestIncrementalSync_CodexPreviewAfterWrappers(t *testing.T) {
 	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
 	initial := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON("preview", "/tmp/proj", "codex_cli_rs", tsEarly),
+		`{"type":"event_msg","payload":{"type":"task_started","turn_id":"external-import-turn-1"}}`,
 		testjsonl.CodexMsgJSON("user", "<command-name>/model</command-name>", tsEarlyS1),
 	)
 	path := env.writeCodexSession(t, filepath.Join("2024", "01", "01"), "rollout-20240101-preview.jsonl", initial)
@@ -19043,4 +19044,74 @@ func syncAppendWhileRetentionIsHeld(
 		require.NoError(t, err, "the append lease must be released after sync")
 		releaseAll()
 	}
+}
+
+func TestIncrementalSync_CodexImportedTurnSurvivesRestart(t *testing.T) {
+	for _, tc := range []struct{ name, turn, prompt, want string }{
+		{"imported continuation", "", "This session is being continued from a previous conversation", ""},
+		{"imported prompt", "", "<system-reminder>context</system-reminder> repair", "repair"},
+		{"native prompt", `{"type":"event_msg","payload":{"type":"task_started","turn_id":"native-turn"}}`, "<system-reminder>context</system-reminder> explain XML", "<system-reminder>context</system-reminder> explain XML"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := setupSingleAgentTestEnv(t, parser.AgentCodex)
+			initial := testjsonl.JoinJSONL(
+				testjsonl.CodexSessionMetaJSON("preview-restart", "/tmp/proj", "codex_cli_rs", tsEarly),
+				`{"type":"event_msg","payload":{"type":"task_started","turn_id":"external-import-turn-1"}}`,
+				testjsonl.CodexMsgJSON("user", "<command-name>/model</command-name>", tsEarlyS1),
+				`{"type":"event_msg","payload":{"type":"task_complete","turn_id":"external-import-turn-1"}}`,
+			)
+			path := env.writeCodexSession(t, filepath.Join("2024", "01", "01"), "rollout-20240101-preview-restart.jsonl", initial)
+			require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+			appendText := func(value string) {
+				f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+				require.NoError(t, err)
+				_, err = f.WriteString(value)
+				require.NoError(t, err)
+				require.NoError(t, f.Close())
+			}
+			appendText(testjsonl.JoinJSONL(`{"type":"event_msg","payload":{"type":"task_started","turn_id":"external-import-turn-2"}}`))
+			env.engine.SyncPaths([]string{path})
+			before, err := env.db.GetSessionFull(t.Context(), "codex:preview-restart")
+			require.NoError(t, err)
+			require.NotNil(t, before)
+			assert.True(t, before.LastWriteIncremental)
+			assert.Nil(t, before.FirstMessage)
+			env.engine.Close()
+			restarted := sync.NewEngine(t.Context(), env.db, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {env.codexDir}}, Machine: "local"})
+			t.Cleanup(restarted.Close)
+			if tc.turn != "" {
+				appendText(testjsonl.JoinJSONL(tc.turn))
+			}
+			appendText(testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", tc.prompt, tsEarlyS5)))
+			restarted.SyncPaths([]string{path})
+			after, err := env.db.GetSessionFull(t.Context(), "codex:preview-restart")
+			require.NoError(t, err)
+			require.NotNil(t, after)
+			if tc.want == "" {
+				assert.Nil(t, after.FirstMessage)
+			} else {
+				assert.Equal(t, new(tc.want), after.FirstMessage)
+			}
+			assert.Equal(t, 2, after.UserMessageCount)
+		})
+	}
+}
+
+func TestIncrementalSync_CodexFirstUserAfterAssistant(t *testing.T) {
+	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
+	initial := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON("first-user", "/tmp/proj", "codex_cli_rs", tsEarly), testjsonl.CodexMsgJSON("assistant", "Ready.", tsEarlyS1))
+	path := env.writeCodexSession(t, filepath.Join("2024", "01", "01"), "rollout-20240101-first-user.jsonl", initial)
+	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	require.NoError(t, err)
+	_, err = f.WriteString(testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "repair the build", tsEarlyS5)))
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	env.engine.SyncPaths([]string{path})
+	session, err := env.db.GetSessionFull(t.Context(), "codex:first-user")
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Equal(t, new("repair the build"), session.FirstMessage)
+	assert.False(t, session.LastWriteIncremental)
+	assert.Equal(t, 1, session.UserMessageCount)
 }

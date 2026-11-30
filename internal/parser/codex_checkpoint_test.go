@@ -18,6 +18,7 @@ func TestCodexCursorStateCheckpointRoundTrip(t *testing.T) {
 		cwd:                        "/workspace/project-a",
 		agentPath:                  "codex/agents/a",
 		firstUserSeen:              true,
+		importedTurn:               true,
 		sawUserTurnAfterFirst:      true,
 		mayReplayFirstUserPrompt:   false,
 		lastTokenUsageSeen:         true,
@@ -51,7 +52,7 @@ func TestCodexCursorStateCheckpointRejectsBadPayloads(t *testing.T) {
 	// Wrong version.
 	blob, err := state.MarshalBinary()
 	require.NoError(t, err)
-	blob[0] = 99
+	blob[0] = 9
 	require.Error(t, state.UnmarshalBinary(blob))
 
 	// Truncated payload.

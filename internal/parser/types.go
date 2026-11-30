@@ -1845,6 +1845,7 @@ type ParsedToolResultEvent struct {
 // with usageOnlyMessage.
 type ParsedMessage struct {
 	CodexOrigin   CodexMessageOrigin `json:"-"`
+	CodexImported bool               `json:"-"`
 	Ordinal       int
 	Role          RoleType
 	Content       string
