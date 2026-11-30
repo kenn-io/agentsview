@@ -377,30 +377,6 @@ func TestPoolsideToolCategory(t *testing.T) {
 	}
 }
 
-func TestPoolsideSessionIDFromFilename(t *testing.T) {
-	tests := []struct {
-		filename string
-		expected string
-	}{
-		{
-			"trajectory-standalone_019e658b-56c3-7cb2-a9d1-8af2ea649438.ndjson",
-			"poolside:standalone_019e658b-56c3-7cb2-a9d1-8af2ea649438",
-		},
-		{
-			"trajectory-session_abc123.ndjson",
-			"poolside:session_abc123",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.filename, func(t *testing.T) {
-			sessionID := poolsideIDPrefix +
-				tt.filename[len("trajectory-"):len(tt.filename)-len(".ndjson")]
-			assert.Equal(t, tt.expected, sessionID)
-		})
-	}
-}
-
 func TestPoolsideTerminationWithEmbeddedResults(t *testing.T) {
 	// Test that tool calls with embedded ResultEvents are considered resolved.
 	messages := []ParsedMessage{

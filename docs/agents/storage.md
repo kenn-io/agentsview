@@ -1360,8 +1360,10 @@ Copies made in SQL, such as the orphan copy during resync, fill them with the
 functions, which compute the same values.
 
 An archive written before these columns existed gains them on its next writable
-open, which fills them for every message in the same transaction. PostgreSQL
-stores the same counters at push.
+open. A daemon fills existing rows after listening, using a cursor in `stats`.
+A temporary reserved range in `user_version` makes older builds reject the
+archive until the fill ends. Non-daemon opens finish the fill before returning.
+PostgreSQL stores the same counters at push.
 
 ### Sidebar tree index
 
@@ -1487,6 +1489,20 @@ message text per second. Read-only opens use the index when present and scan
 otherwise. Hand-built legacy schemas in tests must drop `message_trigram_source`
 and the index before rebuilding or narrowing `messages`, because the view and
 triggers name its columns.
+
+### Pull request link backfill
+
+Upgrading an archive from below data version 184 copies `pr_links` into
+`structured_pr_links` inside the version transaction (touching only rows where
+the columns differ) before `PRAGMA user_version` advances, so older binaries can
+never overwrite derived links. Prompt and tool-call PR-link derivation queues a
+durable cursor in `stats` (`pr_links_backfill_state`) and runs in 256-session
+batches. Daemon opens (`OpenDaemonWithProgress`) defer the derivation until the
+HTTP server listens; non-daemon writable opens complete any pending backfill
+synchronously. Each batch refreshes the next candidate sessions under one
+writer hold, writes only changed rows, and advances or deletes the cursor in the
+same transaction. A restart resumes from the last committed cursor. Usage-only
+archives skip derived PR-link backfill.
 
 ### Transcript usage identity
 

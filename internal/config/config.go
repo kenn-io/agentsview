@@ -260,6 +260,7 @@ type VectorEmbeddingsConfig struct {
 // VectorEmbeddingsConfig.
 type VectorEmbeddingsServerConfig struct {
 	Endpoint string `toml:"endpoint" json:"endpoint"`
+	API      string `toml:"api" json:"api,omitempty"`
 	Local    bool   `toml:"local" json:"local,omitempty"`
 	// OllamaCPUFallback retries invalid Metal vectors once through Ollama's
 	// native CPU embedding path. It is transport-only and defaults to false.
@@ -305,10 +306,16 @@ const (
 	nomicModelContextTokens = 2048
 	nomicQueryPrefix        = "search_query: "
 	nomicDocumentPrefix     = "search_document: "
+	geminiQueryPrefix       = "task: search result | query: "
+	geminiDocumentPrefix    = "title: none | text: "
 )
 
 func isNomicModel(model string) bool {
 	return model == defaultNomicModel || model == "nomic-embed-text:latest" || model == "nomic-embed-text:v1.5"
+}
+
+func hasNomicDefaults(model string) bool {
+	return isNomicModel(model) || model == "nomic-embed-text-v1.5" || model == "nomic-ai/nomic-embed-text-v1.5"
 }
 
 // ServerNames returns the available server names, including automatic
@@ -590,7 +597,7 @@ func (c VectorEmbeddingsConfig) EmbedRoles() embedconfig.Roles {
 // agentsview has always accepted plaintext endpoints on the local network, so
 // private addresses and host names are trusted.
 func (c VectorEmbeddingsServerConfig) EmbedDeployment() embedconfig.Deployment {
-	return embedconfig.Deployment{BaseURL: c.Endpoint, TrustPrivateNetwork: true}
+	return embedconfig.Deployment{API: embedconfig.API(c.API), BaseURL: c.Endpoint, TrustPrivateNetwork: true}
 }
 
 // EmbedTransport maps the server timeout onto kit's transport contract.
@@ -663,6 +670,9 @@ func (c VectorEmbeddingsConfig) validateServers() error {
 // validate checks one named server's transport settings.
 func (c VectorEmbeddingsServerConfig) validate(name string, modelContextTokens int) error {
 	section := fmt.Sprintf("[vector.embeddings.servers.%s]", name)
+	if c.API != "" && c.API != "openai" && c.API != "kit" {
+		return fmt.Errorf("%s api must be openai or kit", section)
+	}
 	if c.Local && c.Endpoint != "" {
 		return fmt.Errorf("%s local cannot be combined with endpoint", section)
 	}
@@ -1177,6 +1187,7 @@ type Config struct {
 	CursorAdminAPIKey    string                      `json:"cursor_admin_api_key,omitempty" toml:"cursor_admin_api_key"`
 	CursorAdminEmail     string                      `json:"cursor_admin_email,omitempty" toml:"cursor_admin_email"`
 	CursorAdminUserID    string                      `json:"cursor_admin_user_id,omitempty" toml:"cursor_admin_user_id"`
+	ResolvePushLinks     bool                        `json:"resolve_push_links" toml:"resolve_push_links"`
 	GithubToken          string                      `json:"github_token,omitempty" toml:"github_token"`
 	Terminal             TerminalConfig              `json:"terminal,omitempty" toml:"terminal"`
 	AuthToken            string                      `json:"auth_token,omitempty" toml:"auth_token"`
@@ -1303,8 +1314,6 @@ type Config struct {
 	// NoDaemonAutostart suppresses daemon autostart for this invocation
 	// only; pg push --embed sets it to keep the archive writer local.
 	NoDaemonAutostart bool `json:"-" toml:"-"`
-	// SavedNoDaemonAutostart is the autostart policy from config.toml.
-	SavedNoDaemonAutostart bool `json:"-" toml:"-"`
 	// RequireDaemon sends archive writes only through a live writable daemon;
 	// never autostart one or open the archive directly.
 	RequireDaemon bool `json:"-" toml:"-"`
@@ -1845,16 +1854,6 @@ func LoadReadOnlyAt(dataDir string) (Config, error) {
 	return loadReadOnlyFor(0, dataDir)
 }
 
-// LoadSavedNoDaemonAutostart reads the saved daemon policy with local-client
-// validation and without changing the data directory.
-func LoadSavedNoDaemonAutostart(dataDir string) (bool, error) {
-	cfg, err := loadReadOnlyFor(ScopeLocal, dataDir)
-	if err != nil {
-		return false, err
-	}
-	return cfg.SavedNoDaemonAutostart, nil
-}
-
 func loadReadOnlyFor(scope ValidationScope, dataDir string) (Config, error) {
 	cfg, err := Default()
 	if err != nil {
@@ -2055,6 +2054,7 @@ func (c *Config) applyConfigTOML(data string) error {
 	var file struct {
 		LocalMachineName               *string                `toml:"local_machine_name"`
 		GithubToken                    string                 `toml:"github_token"`
+		ResolvePushLinks               bool                   `toml:"resolve_push_links"`
 		CursorSecret                   string                 `toml:"cursor_secret"`
 		CursorAdminAPIKey              string                 `toml:"cursor_admin_api_key"`
 		CursorAdminAPIKeyFile          string                 `toml:"cursor_admin_api_key_file"`
@@ -2094,7 +2094,6 @@ func (c *Config) applyConfigTOML(data string) error {
 		Agent                          map[string]AgentConfig `toml:"agent"`
 		EventsCoalesceInterval         time.Duration          `toml:"events_coalesce_interval"`
 		DaemonIdleTimeout              time.Duration          `toml:"daemon_idle_timeout"`
-		NoDaemonAutostart              bool                   `toml:"no_daemon_autostart"`
 		SyncIdleAfter                  time.Duration          `toml:"sync_idle_after"`
 		SyncInterval                   time.Duration          `toml:"sync_interval"`
 		BackgroundSyncInterval         time.Duration          `toml:"background_sync_interval"`
@@ -2235,6 +2234,7 @@ func (c *Config) applyConfigTOML(data string) error {
 	}
 	c.RequireAuth = file.RequireAuth || file.RemoteAccess
 	c.DisableUpdateCheck = file.DisableUpdateCheck
+	c.ResolvePushLinks = file.ResolvePushLinks
 	if meta.IsDefined("archive_content") {
 		policy, err := ParseArchiveContent(file.ArchiveContent)
 		if err != nil {
@@ -2457,9 +2457,6 @@ func (c *Config) applyConfigTOML(data string) error {
 	}
 	if meta.IsDefined("daemon_idle_timeout") {
 		c.DaemonIdleTimeout = file.DaemonIdleTimeout
-	}
-	if meta.IsDefined("no_daemon_autostart") {
-		c.SavedNoDaemonAutostart = file.NoDaemonAutostart
 	}
 	if meta.IsDefined("sync_interval") {
 		c.SyncInterval = file.SyncInterval
@@ -4299,15 +4296,15 @@ func (c *Config) VectorSetupEmbeddings() (VectorEmbeddingsConfig, error) {
 }
 
 // SaveVectorEmbeddingsServer replaces the configured servers with one named
-// OpenAI-compatible server after validating the complete config.
+// server after validating the complete config.
 func (c *Config) SaveVectorEmbeddingsServer(
-	endpoint, model string, dimension int, apiKeyFile string,
+	endpoint, model string, dimension int, apiKeyFile, api string, resetRecipe bool,
 ) error {
 	if err := c.migrateJSONToTOML(); err != nil {
 		return err
 	}
 	return c.withConfigLock(func() error {
-		existing, _, err := c.vectorEmbeddingsServerCandidate(endpoint, model, dimension, apiKeyFile)
+		existing, _, err := c.vectorEmbeddingsServerCandidate(endpoint, model, dimension, apiKeyFile, api, resetRecipe)
 		if err != nil {
 			return err
 		}
@@ -4318,11 +4315,11 @@ func (c *Config) SaveVectorEmbeddingsServer(
 // VectorEmbeddingsServerCandidate returns the validated in-memory config that
 // SaveVectorEmbeddingsServer would write, without changing the saved config.
 func (c *Config) VectorEmbeddingsServerCandidate(
-	endpoint, model string, dimension int, apiKeyFile string,
+	endpoint, model string, dimension int, apiKeyFile, api string, resetRecipe bool,
 ) (VectorEmbeddingsConfig, error) {
 	var embeddings VectorEmbeddingsConfig
 	err := c.withConfigLock(func() error {
-		_, candidate, err := c.vectorEmbeddingsServerCandidate(endpoint, model, dimension, apiKeyFile)
+		_, candidate, err := c.vectorEmbeddingsServerCandidate(endpoint, model, dimension, apiKeyFile, api, resetRecipe)
 		if err != nil {
 			return err
 		}
@@ -4333,9 +4330,12 @@ func (c *Config) VectorEmbeddingsServerCandidate(
 }
 
 func (c *Config) vectorEmbeddingsServerCandidate(
-	endpoint, model string, dimension int, apiKeyFile string,
+	endpoint, model string, dimension int, apiKeyFile, api string, resetRecipe bool,
 ) (map[string]any, Config, error) {
 	server := map[string]any{"endpoint": endpoint}
+	if api != "" {
+		server["api"] = api
+	}
 	if apiKeyFile != "" {
 		server["api_key_file"] = apiKeyFile
 	}
@@ -4361,17 +4361,29 @@ func (c *Config) vectorEmbeddingsServerCandidate(
 		if embeddings == nil || (oldModel != model && !preserveDefaultModelConfig) {
 			embeddings = make(map[string]any)
 		}
+		if resetRecipe {
+			for _, key := range []string{"query_prefix", "document_prefix", "input_suffix"} {
+				delete(embeddings, key)
+			}
+		}
 		delete(embeddings, "default_server")
 		embeddings["model"] = model
 		embeddings["dimension"] = dimension
 		embeddings["servers"] = map[string]any{"default": server}
-		if isNomicModel(model) && oldModel != model {
-			for key, value := range map[string]any{
-				"max_input_chars":      nomicMaxInputChars,
-				"model_context_tokens": nomicModelContextTokens,
-				"query_prefix":         nomicQueryPrefix,
-				"document_prefix":      nomicDocumentPrefix,
-			} {
+		if oldModel != model || resetRecipe {
+			defaults := map[string]any{}
+			if hasNomicDefaults(model) {
+				defaults["query_prefix"] = nomicQueryPrefix
+				defaults["document_prefix"] = nomicDocumentPrefix
+				if oldModel != model {
+					defaults["max_input_chars"] = nomicMaxInputChars
+					defaults["model_context_tokens"] = nomicModelContextTokens
+				}
+			} else if model == "gemini-embedding-2" || model == "gemini-embedding-2-preview" {
+				defaults["query_prefix"] = geminiQueryPrefix
+				defaults["document_prefix"] = geminiDocumentPrefix
+			}
+			for key, value := range defaults {
 				if _, ok := embeddings[key]; !ok {
 					embeddings[key] = value
 				}

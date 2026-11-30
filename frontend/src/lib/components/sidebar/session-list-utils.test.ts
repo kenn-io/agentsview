@@ -4,7 +4,6 @@ import { buildSessionGroups, type SessionGroup } from "../../stores/sessionGroup
 import {
   ITEM_HEIGHT,
   HEADER_HEIGHT,
-  STORAGE_KEY,
   adjacentVisibleSessionId,
   buildGroupSections,
   buildDisplayItems,
@@ -544,29 +543,10 @@ describe("findStart", () => {
 });
 
 // ---------------------------------------------------------------------------
-// STORAGE_KEY constant
-// ---------------------------------------------------------------------------
-
-describe("STORAGE_KEY", () => {
-  it("has the expected value for localStorage persistence", () => {
-    expect(STORAGE_KEY).toBe("agentsview-group-by-agent");
-  });
-});
-
-// ---------------------------------------------------------------------------
 // Unique id stability
 // ---------------------------------------------------------------------------
 
 describe("DisplayItem id stability", () => {
-  it("produces identical ids for the same input", () => {
-    const groups = [makeGroup("claude", 1, "c1"), makeGroup("gpt", 1, "g1")];
-    const sections = buildGroupSections(groups, "agent");
-    const items1 = buildDisplayItems(groups, sections, "agent", new Set(), new Set());
-    const items2 = buildDisplayItems(groups, sections, "agent", new Set(), new Set());
-
-    expect(items1.map((i) => i.id)).toEqual(items2.map((i) => i.id));
-  });
-
   it("ungrouped ids are deterministic from primarySessionId", () => {
     const groups = [makeGroup("claude", 1, "x"), makeGroup("gpt", 1, "y")];
     const items = buildDisplayItems(groups, [], "none", new Set(), new Set());

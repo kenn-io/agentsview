@@ -646,23 +646,23 @@ func TestDaemonOpenBuildsIndexesForEmptyArchive(t *testing.T) {
 func TestRequiredLiterals(t *testing.T) {
 	for _, tc := range []struct {
 		pattern string
-		want    []regexLiteral
+		want    []RegexText
 	}{
-		{`\bdeploy-window`, []regexLiteral{{text: "deploy-window"}}},
-		{`unique-rare.*common fixed portion`, []regexLiteral{{text: "unique-rare"}, {text: "common fixed portion"}}},
-		{`foo(?:alpha|zebra)bar`, []regexLiteral{{text: "foo"}, {text: "bar"}}},
-		{`fo(o)`, []regexLiteral{{text: "fo"}, {text: "o"}}},
-		{`abc*`, []regexLiteral{{text: "ab"}}},
-		{`(?:abc){2,3}`, []regexLiteral{{text: "abc"}}},
-		{`(?i)KELVIN`, []regexLiteral{{text: "elvin", fold: true}}},
+		{`\bdeploy-window`, []RegexText{{Text: "deploy-window"}}},
+		{`unique-rare.*common fixed portion`, []RegexText{{Text: "unique-rare"}, {Text: "common fixed portion"}}},
+		{`foo(?:alpha|zebra)bar`, []RegexText{{Text: "foo"}, {Text: "bar"}}},
+		{`fo(o)`, []RegexText{{Text: "fo"}, {Text: "o"}}},
+		{`abc*`, []RegexText{{Text: "ab"}}},
+		{`(?:abc){2,3}`, []RegexText{{Text: "abc"}}},
+		{`(?i)KELVIN`, []RegexText{{Text: "elvin", Fold: true}}},
 		{`(?i)sk`, nil},
-		{`ab\x00cdef`, []regexLiteral{{text: "ab"}, {text: "cdef"}}},
-		{`abc\x{FFFD}def`, []regexLiteral{{text: "abc"}, {text: "def"}}},
+		{`ab\x00cdef`, []RegexText{{Text: "ab"}, {Text: "cdef"}}},
+		{`abc\x{FFFD}def`, []RegexText{{Text: "abc"}, {Text: "def"}}},
 	} {
 		t.Run(tc.pattern, func(t *testing.T) { assert.Equal(t, tc.want, requiredLiterals(tc.pattern)) })
 	}
 	re := regexp.MustCompile(`fo(o)`)
-	assert.Equal(t, []regexLiteral{{text: "foo"}}, regexBodyLiterals(re, requiredLiterals(re.String())))
+	assert.Equal(t, []RegexText{{Text: "foo"}}, regexBodyLiterals(re, requiredLiterals(re.String())))
 }
 
 func TestRegexSearchCapsSQLLiterals(t *testing.T) {
@@ -768,7 +768,7 @@ func TestRegexRequiredLiteralPrefiltersToolSources(t *testing.T) {
 	require.NoError(t, err)
 	defer snapshot.Close()
 	scope, scopeArgs := sessionScopeSubquery(f)
-	count := func(source string, literal []regexLiteral) int {
+	count := func(source string, literal []RegexText) int {
 		filter := f
 		filter.Sources = []string{source}
 		rows, err := regexCandidateRows(ctx, snapshot.tx, filter, literal, scope, scopeArgs, substringCandidateFilters{})
@@ -809,21 +809,27 @@ func TestRegexRequiredLiteralPrefiltersToolSources(t *testing.T) {
 	}
 }
 
+func seedToolSubstringRows(t *testing.T, d *DB, input, result, event string) {
+	t.Helper()
+	ctx := t.Context()
+	_, err := d.getWriter().ExecContext(ctx, `WITH n(i) AS (VALUES(0),(1),(2),(3))
+	 INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json,result_content)
+	 SELECT m.id,m.session_id,'Read','Read',CASE WHEN i=0 THEN ? ELSE 'other' END,
+	 CASE WHEN i=0 THEN ? ELSE 'other' END FROM messages m,n WHERE m.session_id='tools'`, input, result)
+	require.NoError(t, err)
+	_, err = d.getWriter().ExecContext(ctx, `WITH n(i) AS (VALUES(0),(1),(2),(3))
+	 INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
+	 SELECT 'tools',0,'','stdout','success',CASE WHEN i=0 THEN ? ELSE 'other' END,
+	 CASE WHEN i=0 THEN length(CAST(? AS BLOB)) ELSE 5 END,i FROM n`, event, event)
+	require.NoError(t, err)
+}
+
 func TestToolSubstringIndexMatchesScanAndTracksWrites(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	seedSearchSession(t, d, "tools", "proj", [][2]string{{"assistant", "running"}})
 	countMessagesForSubstringIndex(t, d, "tools")
-	_, err := d.getWriter().ExecContext(ctx, `INSERT INTO tool_calls(message_id, session_id, tool_name, category, tool_use_id, input_json, result_content)
- SELECT id, session_id, 'Read', 'Read', '', 'RareNeedle input', 'RareNeedle result' FROM messages WHERE session_id='tools'`)
-	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id, tool_call_message_ordinal, tool_use_id, source, status, content, content_length, event_index)
- VALUES('tools', 0, '', 'stdout', 'success', 'RareNeedle event', 16, 0)`)
-	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `WITH n(i) AS (VALUES(1),(2),(3)) INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json,result_content) SELECT m.id,m.session_id,'Read','Read','other','other' FROM messages m,n WHERE m.session_id='tools'`)
-	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `WITH n(i) AS (VALUES(1),(2),(3)) INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index) SELECT 'tools',0,'','stdout','success','other',5,i FROM n`)
-	require.NoError(t, err)
+	seedToolSubstringRows(t, d, "RareNeedle input", "RareNeedle result", "RareNeedle event")
 	f := ContentSearchFilter{Pattern: "rareneedle", Limit: 50, Sources: []string{"tool_input", "tool_result"}}
 	candidates, err := d.substringCandidates(ctx, f, []string{f.Pattern})
 	require.NoError(t, err)
@@ -863,6 +869,53 @@ func TestToolSubstringIndexMatchesScanAndTracksWrites(t *testing.T) {
 	_, err = d.getWriter().ExecContext(ctx, `DELETE FROM stats WHERE key=?`, toolSubstringStateKey)
 	require.NoError(t, err)
 	assert.Equal(t, updated, substringHits(t, d, changed))
+}
+
+func TestToolSubstringMultiwordMatchesScan(t *testing.T) {
+	for _, tc := range []struct {
+		name, pattern string
+		indexed       bool
+		matches       int
+	}{
+		{"selective mixed case", "rArE NeEdLe", true, 4},
+		{"non-ASCII literal", "café NeEdLe", true, 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			seedSearchSession(t, d, "tools", "proj", [][2]string{{"assistant", "rare needle words café needle"}})
+			seedToolSubstringRows(t, d, "Rare needle input café needle", "Rare needle result café needle", "Rare needle event café needle")
+			f := ContentSearchFilter{Pattern: tc.pattern, Limit: 2, Sources: []string{"messages", "tool_input", "tool_result"}}
+			candidates, err := d.substringCandidates(ctx, f, []string{f.Pattern})
+			require.NoError(t, err)
+			for _, filter := range []substringFilter{candidates.toolInput, candidates.toolResult, candidates.toolEvent} {
+				assert.Equal(t, tc.indexed, filter.sql != "")
+			}
+			// Compare complete pages after disabling the index.
+			var pages []ContentSearchPage
+			count := 0
+			for {
+				page, err := d.SearchContent(ctx, f)
+				require.NoError(t, err)
+				pages = append(pages, page)
+				count += len(page.Matches)
+				if page.NextCursor == 0 {
+					break
+				}
+				f.Cursor = page.NextCursor
+			}
+			assert.Equal(t, tc.matches, count)
+			_, err = d.getWriter().ExecContext(ctx, "DELETE FROM stats WHERE key=?", toolSubstringStateKey)
+			require.NoError(t, err)
+			f.Cursor = 0
+			for _, want := range pages {
+				page, err := d.SearchContent(ctx, f)
+				require.NoError(t, err)
+				assert.Equal(t, want, page)
+				f.Cursor = page.NextCursor
+			}
+		})
+	}
 }
 
 func TestToolSubstringBuildScansUntilReady(t *testing.T) {
@@ -1153,4 +1206,34 @@ func TestToolSubstringBuildBatchBounds(t *testing.T) {
 		require.NoError(t, d.getReader().QueryRow(ctx, "SELECT CAST(value AS TEXT) FROM stats WHERE key=?", toolSubstringStateKey).Scan(&cursor))
 		assert.Equal(t, fmt.Sprintf("1:0:%d", toolSubstringBatchRows+1), cursor)
 	})
+}
+
+func TestRegexRequiredText(t *testing.T) {
+	for _, tc := range []struct {
+		pattern string
+		want    []RegexText
+	}{
+		{`\bdeadline`, []RegexText{{Text: "deadline"}}},
+		{`(?i)invoice`, []RegexText{{Text: "invoice", Fold: true}}},
+		{`\d+`, nil},
+		{`\bresult.*\bdeadline`, nil},
+		{`fo(o).*deadline`, []RegexText{{Text: "foo"}}},
+		{`fo(o)`, []RegexText{{Text: "foo"}}},
+		{`(?i)KELVINs中文ABC`, nil},
+		{`ab\x00cdef`, nil},
+		{`\x00abc`, []RegexText{{Text: "abc"}}},
+	} {
+		t.Run(tc.pattern, func(t *testing.T) {
+			assert.Equal(t, tc.want, RegexRequiredText(regexp.MustCompile(tc.pattern)))
+		})
+	}
+	var pattern strings.Builder
+	for i := range 1100 {
+		fmt.Fprintf(&pattern, `\bword%04d `, i)
+	}
+	re := regexp.MustCompile(pattern.String())
+	assert.Empty(t, RegexRequiredText(re))
+	sqliteLiterals := regexBodyLiterals(re, requiredLiterals(re.String()))
+	assert.Greater(t, len(sqliteLiterals), 8)
+	assert.Len(t, capRegexLiterals(sqliteLiterals), 8)
 }

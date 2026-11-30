@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-11-16
+last_edited: 2026-11-28
 title: MCP Server
 description: Connect assistant clients to your AgentsView session history with MCP
 ---
@@ -107,6 +107,7 @@ client sees these tools:
 | `get_tool_usage`              | Count tool calls by category, agent, and tool name                                                        |
 | `get_quality_signals`         | Show health grades, outcomes, failures, and example sessions                                              |
 | `get_term_trends`             | Legacy term-frequency counts over time, kept for agent harnesses                                          |
+| `agentsview.skills`           | List and read the bundled conversation-history guide                                                      |
 | `search_docs`                 | Search the AgentsView guides bundled with this version                                                    |
 | `get_friction_digest`         | Read a dated Friction Log digest as Markdown or the summary object                                        |
 | `list_friction_patterns`      | List recurring friction patterns ranked by occurrences                                                    |
@@ -149,8 +150,13 @@ pull request links, and parent session. For details, see
 [pull request links](/docs/session-api/#pull-request-links).
 Connection instructions use the `pr` filter before `search_content` finds references in tool results.
 
-With Docbank and every optional tool enabled, the full tool list is about 98 KB.
-`TestNewServer_CatalogFitsBudget` fails if it grows past 98.7 KB.
+With Docbank and every optional tool enabled, the full catalog lists 25 tools in about 99 KB.
+`TestNewServer_CatalogFitsBudget` fails if it grows past 99.5 KB.
+
+Call `agentsview.skills` with `{}` to list the bundled guides, or with
+`{"name":"agentsview-finding-history"}` to read the conversation-history
+workflow. The tool serves fixed shipped text without reading paths, querying the
+archive, or executing the guide. It is available in both profiles.
 
 ### Focused memory profile
 
@@ -168,7 +174,7 @@ focused profile instead:
 }
 ```
 
-This profile exposes only `get_memory_status`, `search_content`,
+This profile exposes `agentsview.skills`, `get_memory_status`, `search_content`,
 `get_messages`, and `get_compaction_summaries`. `get_memory_status` reports the
 authenticated archive backend, read-only mode, server version, lexical
 availability, semantic generation coverage, and whether per-source freshness
@@ -180,8 +186,8 @@ and backend selection as the full profile over both stdio and StreamableHTTP.
 If you omit `--profile` or pass `--profile full`, you get the complete tool
 list above.
 
-The memory profile's tool list is about 23 KB, and the same test holds it under
-24 KB.
+The memory profile's tool list is about 24 KB, and the same test holds it under
+25 KB.
 
 ### Choose an installation route
 
@@ -560,7 +566,8 @@ long-running MCP process from holding its own archive handle.
 Native conversation-memory packages can run `agentsview memory session-start`
 on startup, resume, and clear events. It makes sure the writable local daemon
 is available, queues a debounced background reconciliation, and returns within
-two seconds without waiting for the archive pass. Parallel starts coalesce in
+two seconds without waiting for the archive pass. With `--hook`, it skips the
+request when no server is running and still records the launcher link. Parallel starts coalesce in
 the daemon, while the file watcher keeps ingesting changed transcripts
 normally.
 

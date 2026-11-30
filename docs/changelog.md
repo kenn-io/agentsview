@@ -11,6 +11,9 @@ The latest release is
 
 **Improvements**
 
+- MCP clients can list and read the bundled conversation history guide in both
+  server profiles, with guidance for searching and reading evidence.
+
 - `agentsview archive copy` creates a self-contained copy of a stopped archive
   for a throwaway preview instance, retaining history and usage caches while
   clearing host paths and connections. Recovery vaults are omitted.
@@ -22,6 +25,10 @@ The latest release is
   sessions a minute. Pushes of sessions already in PostgreSQL work as before.
 
 **Bug fixes**
+
+- The agent session-start hook no longer starts a server when none is running.
+  It used to start one that could lock out a managed AgentsView service while
+  it restarted. A server syncs when it starts, so nothing is missed.
 
 - Muse Personal scheduled jobs and upkeep runs now count as automated, so they
   no longer crowd session lists and counts by default. Turn on **Include
@@ -35,9 +42,6 @@ The latest release is
   Hosted operators run a parser rollout with a fresh run ID and repeat it until
   the output contains `complete=true`; see [Reparse and
   rollback](/docs/hosted-raw-sync/#reparse-and-rollback).
-
-- Set `no_daemon_autostart = true` in `config.toml` to keep commands and agent
-  hooks from starting a competing server during a managed service restart.
 
 - Reporting schema 7 lets integrations count shared Cursor billing events once
   across overlapping archives while retaining events unique to each archive.

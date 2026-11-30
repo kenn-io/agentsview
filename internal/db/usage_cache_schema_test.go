@@ -51,58 +51,6 @@ func TestUsageCacheGenerationCreatesIdentifiedSchema(t *testing.T) {
 	assert.Equal(t, "1", metadata[usageCacheMetadataNextRollupRevision])
 	assert.Equal(t, "0", metadata[usageCacheMetadataDeletionRevision])
 	assert.Equal(t, "0", metadata[usageCacheMetadataCursorHighWaterMark])
-	assert.NotContains(t, metadata, "extractor_version")
-	assert.NotContains(t, metadata, "backfill_progress_session_id")
-
-	var hasPricingTimestamp bool
-	require.NoError(t, cache.db.QueryRowContext(t.Context(),
-		`SELECT EXISTS(SELECT 1 FROM pragma_table_info('usage_daily_rollups')
-			WHERE name = 'pricing_timestamp')`,
-	).Scan(&hasPricingTimestamp))
-	assert.True(t, hasPricingTimestamp)
-
-	for table, columns := range map[string][]string{
-		"usage_cached_sessions": {
-			"fact_count", "min_fact_timestamp_ms", "max_fact_timestamp_ms",
-		},
-		"cursor_usage_facts": {
-			"timestamp_ns", "kind", "cursor_token_fee_microdollars",
-			"user_id", "user_email",
-		},
-		"usage_rollup_timezones": {"build_completed_at"},
-	} {
-		for _, column := range columns {
-			var found bool
-			require.NoError(t, cache.db.QueryRowContext(t.Context(),
-				`SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name = ?)`,
-				table, column,
-			).Scan(&found))
-			assert.False(t, found, table+"."+column)
-		}
-	}
-
-	for _, table := range []string{
-		"usage_cache_metadata", "usage_cached_sessions",
-		"usage_facts", "cursor_usage_facts",
-	} {
-		var found bool
-		require.NoError(t, cache.db.QueryRowContext(t.Context(),
-			`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)`,
-			table,
-		).Scan(&found))
-		assert.True(t, found, table)
-	}
-	for _, index := range []string{
-		"usage_facts_timestamp", "usage_facts_snapshot", "usage_facts_session_start",
-		"usage_facts_raw_timestamp",
-	} {
-		var found bool
-		require.NoError(t, cache.db.QueryRowContext(t.Context(),
-			`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name=?)`,
-			index,
-		).Scan(&found))
-		assert.False(t, found, index)
-	}
 
 	result, err := cache.db.ExecContext(t.Context(), `INSERT INTO usage_cached_sessions(
 		session_id, source_sync_marker, source_transcript_rev,

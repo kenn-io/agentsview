@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -62,4 +63,23 @@ func TestSessionExclusionCounts(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	dbtest.AssertSessionExclusionCounts(t, store)
+}
+
+func TestClickHousePushResolvedBranchPRLink(t *testing.T) {
+	ctx := t.Context()
+	local, target := seedFixture(t)
+	dbtest.SeedPushPRSession(t, local)
+	syncer := newTestSync(t, local, target, storage.PusherOptions{})
+	_, err := syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	dbtest.ResolvePushPRSession(t, local)
+	_, err = syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	store, err := NewStore(ctx, target)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	page, err := store.ListSessions(ctx, db.SessionFilter{PR: db.PRFilter{Repository: "example/project", Number: 42}})
+	require.NoError(t, err)
+	require.Len(t, page.Sessions, 1)
+	assert.Equal(t, "push-pr-session", page.Sessions[0].ID)
 }

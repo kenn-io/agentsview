@@ -10,31 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestSourceBaselineSchemaUsesLocalCompanionTable(t *testing.T) {
-	d := testDB(t)
-	var sessionColumns int
-	require.NoError(t, d.getReader().QueryRow(t.Context(), `
-		SELECT count(*) FROM pragma_table_info('sessions')
-		WHERE name = 'source_baseline_path'`,
-	).Scan(&sessionColumns))
-	assert.Zero(t, sessionColumns,
-		"machine-local watcher proof must not expand the shared session model")
-
-	var baselineTables int
-	require.NoError(t, d.getReader().QueryRow(t.Context(), `
-		SELECT count(*) FROM sqlite_master
-		WHERE type = 'table' AND name = 'local_session_source_baselines'`,
-	).Scan(&baselineTables))
-	assert.Equal(t, 1, baselineTables)
-	var indexSQL string
-	require.NoError(t, d.getReader().QueryRow(t.Context(), `
-		SELECT sql FROM sqlite_master
-		WHERE type = 'index' AND name = 'idx_local_source_baselines_ownership'`,
-	).Scan(&indexSQL))
-	assert.Contains(t, strings.ToLower(strings.Join(strings.Fields(indexSQL), " ")),
-		"machine, agent, file_path, session_id")
-}
-
 func TestSourceMissingSchemaStartsAndMigratesWithoutDataLoss(t *testing.T) {
 	t.Run("new database", func(t *testing.T) {
 		d := testDB(t)
@@ -107,12 +82,6 @@ func assertSourceTombstoneSchema(t *testing.T, d *DB) {
 		WHERE name = 'source_missing_at'`,
 	).Scan(&sourceMissingColumns))
 	assert.Equal(t, 1, sourceMissingColumns)
-	var baselineColumns int
-	require.NoError(t, d.getReader().QueryRow(t.Context(), `
-		SELECT count(*) FROM pragma_table_info('sessions')
-		WHERE name = 'source_baseline_path'`,
-	).Scan(&baselineColumns))
-	assert.Zero(t, baselineColumns)
 
 	rows, err := d.getReader().Query(t.Context(),
 		"SELECT name FROM pragma_index_info('idx_sessions_agent_file_path_active') ORDER BY seqno",

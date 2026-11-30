@@ -449,6 +449,7 @@ func (db *DB) queryUsageRollups(
 	ctx context.Context, filter UsageFilter, kind usageQueryKind,
 	includeCursor bool, topSessionsLimit int,
 ) (usageQuerySnapshot, usageFactsResult, *export.PricingResolver, error) {
+	defer db.holdUsageRollup()()
 	// Retirement and cache-side install invalidation require a fresh capture.
 	var lastErr error
 	memo, _ := ctx.Value(usageWindowMemoKey{}).(*usageWindowMemo)

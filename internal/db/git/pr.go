@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 )
 
 // PRResult holds pull-request counts for a window. Opened counts PRs created
@@ -108,4 +109,131 @@ func ghEnv(ghToken string) []string {
 	}
 	env = append(env, "GH_TOKEN="+ghToken)
 	return env
+}
+
+// HeadBranchPR describes a PR and the time during which it was open.
+type HeadBranchPR struct {
+	URL        string
+	Repository string
+	Number     int
+	CreatedAt  string
+	Events     []PRStateEvent
+}
+
+// PRStateEvent records a close or reopen in a PR timeline.
+type PRStateEvent struct {
+	Event     string `json:"event"`
+	CreatedAt string `json:"created_at"`
+}
+
+// OpenAt reports whether the PR was open at the given instant.
+func (pr HeadBranchPR) OpenAt(at time.Time) bool {
+	created, err := time.Parse(time.RFC3339Nano, pr.CreatedAt)
+	if err != nil || created.After(at) {
+		return false
+	}
+	open, latest := true, created
+	for _, event := range pr.Events {
+		when, err := time.Parse(time.RFC3339Nano, event.CreatedAt)
+		if err != nil || when.After(at) || when.Before(latest) {
+			continue
+		}
+		open, latest = event.Event == "reopened", when
+	}
+	return open
+}
+
+// HeadBranchPRs finds PRs in the pushed repository and its parent for a fork.
+func HeadBranchPRs(ctx context.Context, repo, branch, token string, calls []time.Time) ([]HeadBranchPR, error) {
+	api := func(args ...string) ([]byte, error) {
+		cmd := exec.CommandContext(ctx, "gh", append([]string{"api", "--hostname", "github.com"}, args...)...)
+		cmd.Env = ghEnv(token)
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		if err != nil {
+			return nil, fmt.Errorf("gh api: %w: %s", err, strings.TrimSpace(stderr.String()))
+		}
+		return out, nil
+	}
+	out, err := api("repos/" + repo)
+	if err != nil {
+		return nil, err
+	}
+	var metadata struct {
+		Parent *struct {
+			FullName string `json:"full_name"`
+		} `json:"parent"`
+	}
+	if err := json.Unmarshal(out, &metadata); err != nil {
+		return nil, err
+	}
+	repos := []string{repo}
+	if metadata.Parent != nil && metadata.Parent.FullName != "" {
+		repos = append(repos, metadata.Parent.FullName)
+	}
+	owner, _, _ := strings.Cut(repo, "/")
+	var result []HeadBranchPR
+	for _, base := range repos {
+		out, err := api("--method", "GET", "--paginate", "--slurp", "repos/"+base+"/pulls", "-f", "head="+owner+":"+branch, "-f", "state=all", "-f", "per_page=100")
+		if err != nil {
+			return nil, err
+		}
+		var pages [][]struct {
+			URL       string  `json:"html_url"`
+			Number    int     `json:"number"`
+			CreatedAt string  `json:"created_at"`
+			State     string  `json:"state"`
+			ClosedAt  *string `json:"closed_at"`
+			Head      struct {
+				Repo *struct {
+					FullName string `json:"full_name"`
+				} `json:"repo"`
+			} `json:"head"`
+		}
+		if err := json.Unmarshal(out, &pages); err != nil {
+			return nil, err
+		}
+		for _, page := range pages {
+			for _, pr := range page {
+				if pr.Head.Repo == nil || !strings.EqualFold(pr.Head.Repo.FullName, repo) {
+					continue
+				}
+				created, _ := time.Parse(time.RFC3339Nano, pr.CreatedAt)
+				var closed time.Time
+				if pr.State == "closed" && pr.ClosedAt != nil {
+					closed, _ = time.Parse(time.RFC3339Nano, *pr.ClosedAt)
+				}
+				eligible := false
+				for _, at := range calls {
+					if !created.After(at) && (closed.IsZero() || closed.After(at)) {
+						eligible = true
+						break
+					}
+				}
+				if !eligible {
+					continue
+				}
+				endpoint := fmt.Sprintf("repos/%s/issues/%d/events", base, pr.Number)
+				eventJSON, err := api("--paginate", "--slurp", endpoint, "-f", "per_page=100", "--method", "GET")
+				if err != nil {
+					return nil, err
+				}
+				var eventPages [][]PRStateEvent
+				if err := json.Unmarshal(eventJSON, &eventPages); err != nil {
+					return nil, fmt.Errorf("parse PR events: %w", err)
+				}
+				var events []PRStateEvent
+				for _, page := range eventPages {
+					for _, event := range page {
+						if event.Event == "closed" || event.Event == "reopened" {
+							events = append(events, event)
+						}
+					}
+				}
+				result = append(result, HeadBranchPR{URL: pr.URL, Repository: base, Number: pr.Number, CreatedAt: pr.CreatedAt, Events: events})
+			}
+		}
+	}
+	return result, nil
 }

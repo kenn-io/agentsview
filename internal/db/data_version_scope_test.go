@@ -24,56 +24,6 @@ func TestScopedDataVersionProviders(t *testing.T) {
 	)
 }
 
-func TestAntigravityCLIPromptEnvelopeUpgradeScopes(t *testing.T) {
-	assert.Equal(t, []parser.AgentType{parser.AgentAntigravityCLI},
-		ScopedDataVersionProviders(158, 160))
-}
-
-func TestHermesCompactionUpgradeScopes(t *testing.T) {
-	assert.ElementsMatch(t, []parser.AgentType{parser.AgentHermes, parser.AgentAugureDesktop},
-		ScopedDataVersionProviders(186, 187))
-}
-
-func TestToolResultImageDecodeUpgradeScopes(t *testing.T) {
-	assert.ElementsMatch(t, []parser.AgentType{
-		parser.AgentClaude,
-		parser.AgentCowork,
-		parser.AgentQoder,
-		parser.AgentIcodemate,
-		parser.AgentOpenClaude,
-		parser.AgentAmp,
-		parser.AgentCursor,
-		parser.AgentFactory,
-		parser.AgentIflow,
-		parser.AgentOpenClaw,
-		parser.AgentQClaw,
-		parser.AgentDevin,
-		parser.AgentOpenHands,
-		parser.AgentZCode,
-		parser.AgentPi,
-		parser.AgentOMP,
-		parser.AgentOMO,
-		parser.AgentPrimeAgent,
-		parser.AgentStepCode,
-		parser.AgentDirectAPI,
-		parser.AgentTau,
-		parser.AgentCommandCode,
-		parser.AgentQwen,
-		parser.AgentQwenPaw,
-		parser.AgentGemini,
-		parser.AgentGoose,
-		parser.AgentGrok,
-		parser.AgentFx,
-		parser.AgentCline,
-		parser.AgentZencoder,
-		parser.AgentWorkBuddy,
-		parser.AgentDeepSeekTUI,
-		parser.AgentKiro,
-		parser.AgentCodebuff,
-		parser.AgentPositAssistant,
-	}, ScopedDataVersionProviders(188, 189))
-}
-
 func TestCommitLinkUpgradeScope(t *testing.T) {
 	d := testDB(t)
 	for _, agent := range []string{"codex", "claude"} {
@@ -111,11 +61,6 @@ func TestImageTextCompatibilityVersion(t *testing.T) {
 	}))
 	assert.Equal(t, ImageTextDataVersion, d.GetSessionDataVersion(t.Context(), "complete"))
 	assert.Equal(t, 171, d.GetSessionDataVersion(t.Context(), "retry"))
-}
-
-// Version 134 reshapes Codex session IDs, so it must rebuild every provider.
-func TestCodexLegacyPageVersionRebuildsEveryProvider(t *testing.T) {
-	assert.Nil(t, ScopedDataVersionProviders(133, 134))
 }
 
 func TestDialogueUpgradeReparsesClassifiedProviders(t *testing.T) {

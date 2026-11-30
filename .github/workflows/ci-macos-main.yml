@@ -56,6 +56,7 @@ jobs:
           persist-credentials: false
 
       - uses: actions/setup-go@v7.0.0
+        id: setup_go
         with:
           go-version-file: go.mod
           cache: false
@@ -70,12 +71,52 @@ jobs:
       - name: Restore pricing snapshot
         run: kit-retry 3 5 go run ./internal/pricing/cmd/litellm-snapshot -restore
 
-      - name: Run focused macOS FSEvents deadline linters
+      - name: Resolve linter version
+        id: linter_version
+        shell: bash
         run: |
-          kit-retry 3 5 make lint-tools nilaway-golangci-build
-          ./custom-gcl run --enable-only kennlint,kennnolint,nolintlint ./internal/fsevents ./internal/sync
+          version="$(sed -nE "/^[[:space:]]*GOLANGCI_LINT_VERSION[[:space:]]*[?:]?[[:space:]]*=/ { s/^[^=]*=//; s/#.*//; s/^[[:space:]\"']+//; s/[[:space:]\"']+$//; p; q; }" Makefile)"
+          if [ -z "$version" ]; then
+            echo "Makefile GOLANGCI_LINT_VERSION must be nonempty" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # This job does not save the test cache group, so replacing GO_CACHE_*
+      # for the linter cache does not affect the restored Go caches.
+      - name: Restore macOS linter cache
+        uses: $/.github/actions/go-cache-restore
+        with:
+          group: lint-${{ runner.os }}-${{ runner.arch }}-${{ steps.linter_version.outputs.version }}-${{ hashFiles('.custom-gcl.yml') }}-${{ steps.setup_go.outputs.go-version }}
+          include-go-cache: "false"
+          owner: "true"
+          extra-path: ${{ runner.temp }}/golangci-lint
+
+      - name: Prepare Go linters (macOS)
+        id: prepare_macos_linter
+        run: |
+          export PATH="$GOBIN:$PATH"
+          # The cache key validates the binary without checkout timestamps.
+          if [ ! -x "$GOBIN/custom-gcl" ]; then
+            mkdir -p "$GOBIN"
+            kit-retry 3 5 make lint-tools nilaway-golangci-build
+            mv custom-gcl "$GOBIN/custom-gcl"
+          fi
         env:
           CGO_ENABLED: "1"
+          GOBIN: ${{ runner.temp }}/golangci-lint/bin
+
+      - name: Run focused macOS FSEvents deadline linters
+        run: '"$GOBIN/custom-gcl" run --enable-only kennlint,kennnolint,nolintlint ./internal/fsevents ./internal/sync'
+        env:
+          CGO_ENABLED: "1"
+          GOBIN: ${{ runner.temp }}/golangci-lint/bin
+          GOLANGCI_LINT_CACHE: ${{ runner.temp }}/golangci-lint
+
+      - name: Save macOS linter cache
+        if: ${{ !cancelled() && steps.prepare_macos_linter.outcome == 'success' }}
+        continue-on-error: true
+        uses: $/.github/actions/go-cache-save
 
       # Step timeouts end a hung test binary as a step failure, so the JSON
       # events reach the summary and upload steps below before the job limit.

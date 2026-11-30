@@ -108,12 +108,20 @@ func newStatsCommand() *cobra.Command {
 // argv (visible to other local users via ps/proc/cmdline, and
 // commonly captured by CI logs and crash reporters).
 func resolveGitHubToken(ctx context.Context) string {
+	return resolveGitHubTokenForHost(ctx, "")
+}
+
+func resolveGitHubTokenForHost(ctx context.Context, host string) string {
 	if t := strings.TrimSpace(os.Getenv("AGENTSVIEW_GITHUB_TOKEN")); t != "" {
 		return t
 	}
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(cctx, "gh", "auth", "token")
+	args := []string{"auth", "token"}
+	if host != "" {
+		args = append(args, "--hostname", host)
+	}
+	cmd := exec.CommandContext(cctx, "gh", args...)
 	cmd.Stderr = io.Discard
 	out, err := cmd.Output()
 	if err != nil {

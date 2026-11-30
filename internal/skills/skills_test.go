@@ -121,6 +121,38 @@ func TestRenderRecallWorkflowContract(t *testing.T) {
 	assert.NotContains(t, skill, "mcp__plugin_episodic-memory")
 	assert.NotContains(t, skill, "50-100x")
 
+	for _, tc := range []struct {
+		name string
+		full bool
+	}{{"full MCP", true}, {"memory MCP", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			guide, err := MCPGuide(tc.full)
+			require.NoError(t, err)
+			// Compare sentences independent of their Markdown line wrapping.
+			text := strings.Join(strings.Fields(guide), " ")
+			for _, want := range []string{
+				"hit ordinal as `around`", "`mode: substring`", "`pattern`", "body_cursor",
+				"include the hit role in the get_messages roles array when it is eligible (for example, tool)",
+				"Verify that the returned ordinal contains the match before citing it",
+				"If the matching message cannot be read, disclose the gap",
+			} {
+				assert.Contains(t, text, want)
+			}
+			assert.NotContains(t, guide, "name: agentsview-finding-history")
+			assert.NotContains(t, guide, "## CLI fallback")
+			assert.NotContains(t, guide, "Before delegating")
+			if tc.full {
+				for _, want := range []string{"get_tool_calls with session_id", "result_cursor", "Several calls can share the same message ordinal", "match the saved input or result text", "report the uncertainty", "later transcript", "linkage as unverified"} {
+					assert.Contains(t, text, want)
+				}
+			} else {
+				assert.Contains(t, text, "tool results as unread evidence")
+				assert.NotContains(t, text, "get_tool_calls")
+				assert.NotContains(t, text, "linkage as unverified")
+			}
+		})
+	}
+
 	license := artifactByBase(t, rendered, licenseFileName).Content
 	assert.Contains(t, license, "Copyright (c) 2025 Jesse Vincent")
 	assert.Contains(t, license, "Permission is hereby granted")

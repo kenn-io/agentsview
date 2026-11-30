@@ -71,27 +71,39 @@ func TestResolveArchiveQueryBackendNoSyncStartsNoSyncDaemon(t *testing.T) {
 }
 
 func TestResolveArchiveQueryBackendRefusesReadOnlyDaemonForFreshQueries(t *testing.T) {
-	dataDir := testDataDir(t)
+	for _, tc := range []struct {
+		name      string
+		autoStart bool
+	}{
+		{name: "without autostart", autoStart: false},
+		{name: "with autostart", autoStart: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dataDir := testDataDir(t)
 
-	var called bool
-	ts := sessionUsageRuntimeServer(t, func(
-		w http.ResponseWriter, r *http.Request,
-	) {
-		called = true
-		w.WriteHeader(http.StatusInternalServerError)
-	})
-	registerTestRuntime(t, dataDir, ts.URL, true)
+			var called bool
+			ts := sessionUsageRuntimeServer(t, func(
+				w http.ResponseWriter, r *http.Request,
+			) {
+				called = true
+				w.WriteHeader(http.StatusInternalServerError)
+			})
+			registerTestRuntime(t, dataDir, ts.URL, true)
 
-	_, cleanup, err := resolveArchiveQueryBackend(
-		t.Context(), defaultArchiveQueryPolicy(nil),
-	)
-	if cleanup != nil {
-		t.Cleanup(cleanup)
+			_, cleanup, err := resolveArchiveQueryBackend(
+				t.Context(), defaultArchiveQueryPolicy(func(p *archiveQueryPolicy) {
+					p.AutoStart = tc.autoStart
+				}),
+			)
+			if cleanup != nil {
+				t.Cleanup(cleanup)
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "read-only")
+			assert.NotContains(t, err.Error(), "--pg")
+			assert.False(t, called)
+		})
 	}
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "read-only")
-	assert.NotContains(t, err.Error(), "--pg")
-	assert.False(t, called)
 }
 
 func TestResolveArchiveQueryBackendUsesGeneratedAutostartToken(t *testing.T) {
