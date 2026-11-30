@@ -259,15 +259,59 @@ func TestFreebuffDesktopUnreadableStoreGenerationIsRefused(t *testing.T) {
 	))
 }
 
+// TestFreebuffDesktopDiscoverySkipsForeignStore proves a store with an
+// unreadable schema does not fail the pass for its siblings. The unsupported
+// store yields no members and no watermark, so it can never read as an empty
+// authoritative container that retires the threads archived from it.
+func TestFreebuffDesktopDiscoverySkipsForeignStore(t *testing.T) {
+	root := newFreebuffDesktopTestRoot(t)
+	valid := newFreebuffDesktopTestStore(t, root, "demo-valid")
+	valid.write(t, freebuffDesktopTestThread{
+		ID: "thread-ok", Title: "OK", CreatedAt: freebuffDesktopTestTS,
+	})
+
+	foreignDir := filepath.Join(root, "demo-foreign")
+	require.NoError(t, os.MkdirAll(foreignDir, 0o755))
+	foreignPath := filepath.Join(foreignDir, FreebuffDesktopDBName)
+	foreign, err := sql.Open("sqlite3", foreignPath)
+	require.NoError(t, err)
+	_, err = foreign.ExecContext(t.Context(),
+		`CREATE TABLE unrelated (id TEXT PRIMARY KEY)`)
+	require.NoError(t, err)
+	require.NoError(t, foreign.Close())
+
+	provider := newFreebuffDesktopProviderFactory(AgentDef{
+		Type: AgentFreebuffDesktop,
+	}).NewProvider(ProviderConfig{Roots: []string{root}})
+
+	refs, err := provider.Discover(t.Context())
+	require.NoError(t, err, "an unsupported store must not fail its siblings")
+	require.Len(t, refs, 1)
+	assert.Contains(t, refs[0].Key, "thread-ok")
+
+	_, found, err := freebuffDesktopSessionFingerprint(
+		t.Context(), foreignPath, "anything", false,
+	)
+	require.NoError(t, err, "an unsupported store is not a read failure")
+	assert.False(t, found)
+}
+
 func TestFreebuffDesktopFingerprintSeesAnInPlaceEdit(t *testing.T) {
 	root := newFreebuffDesktopTestRoot(t)
 	store := newFreebuffDesktopTestStore(t, root, "demo")
 	store.write(t, freebuffDesktopTestThread{
 		ID: "thread-fingerprint", Title: "Fingerprint",
 		CreatedAt: freebuffDesktopTestTS, Outcome: "completed",
+		// Start with the run state already present and empty, so the only
+		// later change is the tool-result window it grows.
+		HarnessState: freebuffDesktopTestRunState(
+			"freebuff-desktop-thread-local-v3", "z-ai/glm-5.3-flash", nil,
+		),
 		Messages: []freebuffDesktopTestMessage{{
-			Role:    "assistant",
-			Parts:   freebuffDesktopTestParts(`{"kind":"text","text":"a"}`),
+			Role: "assistant",
+			Parts: freebuffDesktopTestParts(
+				`{"kind":"tool","id":"a","toolName":"read_files","input":{}}`,
+			),
 			Metrics: freebuffDesktopTestMetrics(10, 5, 2, "0", false),
 			TS:      freebuffDesktopTestTS,
 		}},
@@ -293,25 +337,25 @@ func TestFreebuffDesktopFingerprintSeesAnInPlaceEdit(t *testing.T) {
 		"thread-fingerprint",
 	)
 	require.NoError(t, err)
-	assert.NotEqual(t, before, hash())
+	afterMetrics := hash()
+	require.NotEqual(t, before, afterMetrics,
+		"setup: the metrics rewrite must be visible to the hash")
 
-	// A run state that gains a tool result also changes the hash.
-	store.write(t, freebuffDesktopTestThread{
-		ID: "thread-fingerprint", Title: "Fingerprint",
-		CreatedAt: freebuffDesktopTestTS, Outcome: "completed",
-		HarnessState: freebuffDesktopTestRunState(
-			"freebuff-desktop-thread-local-v3", "z-ai/glm-5.3-flash",
-			map[string]string{"a": `["fresh"]`},
-		),
-		Messages: []freebuffDesktopTestMessage{{
-			Role:    "assistant",
-			Parts:   freebuffDesktopTestParts(`{"kind":"text","text":"a"}`),
-			Metrics: freebuffDesktopTestMetrics(9999, 8888, 77, "0.25", false),
-			TS:      freebuffDesktopTestTS,
-		}},
-	})
-	afterRunState := hash()
-	assert.NotEqual(t, afterRunState, before)
+	// A tool result that arrives only in the run state must change the hash:
+	// no message row moves, so without the run-state member a freshly saved
+	// result would look unchanged and never be archived.
+	withResult := freebuffDesktopTestRunState(
+		"freebuff-desktop-thread-local-v3", "z-ai/glm-5.3-flash",
+		map[string]string{"a": `"fresh output"`},
+	)
+	_, err = store.db.ExecContext(t.Context(),
+		`UPDATE threads SET harness_state = ? WHERE id = ?`,
+		withResult, "thread-fingerprint",
+	)
+	require.NoError(t, err)
+	assert.NotEqual(t, afterMetrics, hash(),
+		"a tool result recorded only in the run state must invalidate the "+
+			"fingerprint")
 }
 
 func TestFreebuffDesktopProviderSyncSemanticsRequireTheContentHash(t *testing.T) {
@@ -325,7 +369,12 @@ func TestFreebuffDesktopProviderSyncSemanticsRequireTheContentHash(t *testing.T)
 			"hash for freshness",
 	)
 	assert.Equal(t, CapabilityUnsupported, caps.Source.StoredSourceHints)
-	assert.Equal(t, CapabilitySupported, caps.Source.ExplicitDeletionOnly)
+	assert.Equal(t, CapabilityUnsupported, caps.Source.ExplicitDeletionOnly,
+		"a present store is authoritative for a deleted thread; suppressing "+
+			"deletion would keep it forever")
+	assert.Equal(t, CapabilityUnsupported, caps.RawCapture.Support,
+		"project.json is a parse input and SQLite raw capture carries only "+
+			"the database file")
 }
 
 // TestFreebuffDesktopSessionMtimeMatchesTheProviderFingerprint pins the one

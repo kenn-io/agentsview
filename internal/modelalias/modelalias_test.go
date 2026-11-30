@@ -3,12 +3,26 @@ package modelalias
 import (
 	"encoding/json/v2"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// assertPrivateMode checks the owner-only mode the writer requests.
+// Windows ignores POSIX mode bits and reports 0666, so the check is
+// meaningful only on the platforms that honor them.
+func assertPrivateMode(t *testing.T, path string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		return
+	}
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+}
 
 func TestLoadMissingFileYieldsEmptyTable(t *testing.T) {
 	table := Load(t.TempDir())
@@ -188,8 +202,8 @@ func TestFlushAtomicWriteLeavesNoTempFile(t *testing.T) {
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
 	for _, entry := range entries {
-		assert.Equal(t, AliasesFileName, entry.Name(),
-			"no staging file is left behind")
+		assert.Contains(t, []string{AliasesFileName, AliasesFileName + aliasesLockSuffix},
+			entry.Name(), "no staging file is left behind")
 	}
 	data, err := os.ReadFile(AliasesPath(dir))
 	require.NoError(t, err)
@@ -197,9 +211,7 @@ func TestFlushAtomicWriteLeavesNoTempFile(t *testing.T) {
 	require.NoError(t, json.Unmarshal(data, &shape),
 		"the published file is complete and parseable")
 
-	info, err := os.Stat(AliasesPath(dir))
-	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	assertPrivateMode(t, AliasesPath(dir))
 }
 
 func TestSerializedTableContainsOnlyKeysAndNames(t *testing.T) {
@@ -245,9 +257,7 @@ func TestWriteRoundTripsThroughLoad(t *testing.T) {
 	assert.Equal(t, "z-ai/glm-5.3-flash", reloaded.Resolve("m-7e20df6765"))
 	assert.Equal(t, "upstage/solar-pro4", reloaded.Resolve("m-9a7e098cc1"))
 
-	info, err := os.Stat(AliasesPath(dir))
-	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	assertPrivateMode(t, AliasesPath(dir))
 }
 
 func TestMergeKeepsExistingEntries(t *testing.T) {

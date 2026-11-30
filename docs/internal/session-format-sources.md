@@ -6347,7 +6347,20 @@ schemas keep their existing ordering behavior.
   provider's fingerprint for the same thread, so the two must be one number.
   A session's activity time, which orders it in the session list, is its newest
   `messages.ts` rather than any thread-row stamp, so an idle thread stays where
-  its last turn put it. Attachments become marker lines, never their paths. Model resolution
+  its last turn put it. Attachments become marker lines, never their paths.
+  Tool results live only in the run state's pruned `messageHistory`. A result
+  that leaves that window is restored from the archived session by
+  `ingest.ReconcileProviderHistory`, matched by `toolCallId`; a result the
+  current parse did carry always wins, and a result that was never archived
+  stays unresolved rather than invented. A `notice` part does not reclassify a
+  turn that also carries text, reasoning, tools, changes, or a compaction, so
+  its model and usage survive; a notice-only row stays a system message. A
+  store that is present is authoritative for a thread's absence, so a deleted
+  thread is retired from the active list while its transcript stays archived;
+  a store file that vanishes preserves its threads through
+  `PersistentArchive`. Raw capture is not supported: the parser also reads the
+  sibling `project.json`, which a SQLite capture cannot carry, so a replay
+  would misattribute threads to the container directory. Model resolution
   prefers a readable name from any step — the thread's `model` column,
   a BYOK inference model, or the run state's agent-template catalog —
   because a gateway-selected thread can carry an opaque column while its

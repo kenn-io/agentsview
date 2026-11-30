@@ -126,6 +126,10 @@ func ReconcileProviderHistory(
 			result.PriorContributed = true
 		}
 		return result, ctx.Err()
+	case parser.AgentFreebuffDesktop:
+		return reconcileFreebuffDesktopToolResults(
+			ctx, candidate, *prior, options, result,
+		)
 	case parser.AgentVSCopilot:
 		if err := prior.loadMessages(ctx); err != nil {
 			return HistoryResult{}, err
@@ -163,6 +167,100 @@ func ReconcileProviderHistory(
 	default:
 		return result, ctx.Err()
 	}
+}
+
+// HasToolCallsWithoutResults reports whether any tool call in messages has no
+// result event. Freebuff Desktop's run state retains results for its most
+// recent turns only, so a call that had one in an earlier parse can reappear
+// without it; a caller uses this to decide whether loading the archive can
+// restore anything before paying for the read.
+func HasToolCallsWithoutResults(messages []db.Message) bool {
+	for _, message := range messages {
+		for _, call := range message.ToolCalls {
+			if len(call.ResultEvents) == 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// reconcileFreebuffDesktopToolResults restores archived tool results that the
+// Desktop store's pruned recent window no longer holds. A result the current
+// parse did carry is authoritative and is never replaced. A call is restored
+// only when its tool-use id identifies exactly one current call and exactly
+// one archived event, so a reordered or repeated id cannot pair the wrong
+// output; absence on both sides stays unresolved rather than invented.
+func reconcileFreebuffDesktopToolResults(
+	ctx context.Context, candidate Candidate, prior PriorSession,
+	options ContentOptions, result HistoryResult,
+) (HistoryResult, error) {
+	if !HasToolCallsWithoutResults(candidate.Messages) {
+		return result, ctx.Err()
+	}
+	if err := prior.loadMessages(ctx); err != nil {
+		return HistoryResult{}, err
+	}
+	archived := make(map[string][]db.ToolResultEvent)
+	for _, message := range prior.Messages {
+		for _, call := range message.ToolCalls {
+			for _, event := range call.ResultEvents {
+				archived[event.ToolUseID] = append(
+					archived[event.ToolUseID], event,
+				)
+			}
+		}
+	}
+	if len(archived) == 0 {
+		return result, ctx.Err()
+	}
+	currentCounts := make(map[string]int)
+	for _, message := range candidate.Messages {
+		for _, call := range message.ToolCalls {
+			currentCounts[call.ToolUseID]++
+		}
+	}
+	type callPos struct{ mi, ci int }
+	var touched []callPos
+	for mi := range candidate.Messages {
+		for ci := range candidate.Messages[mi].ToolCalls {
+			call := &candidate.Messages[mi].ToolCalls[ci]
+			if len(call.ResultEvents) > 0 || currentCounts[call.ToolUseID] != 1 {
+				continue
+			}
+			matches := archived[call.ToolUseID]
+			if len(matches) != 1 {
+				continue
+			}
+			call.ResultEvents = append(call.ResultEvents, matches[0])
+			touched = append(touched, callPos{mi, ci})
+		}
+	}
+	if len(touched) == 0 {
+		return result, ctx.Err()
+	}
+	// A restored event can reintroduce image bytes the live policy drops, so
+	// apply the same policy the first pass applied before anything reads it.
+	candidate.Messages = dropToolResultImagesIfPolicy(candidate.Messages, options)
+	for _, pos := range touched {
+		call := &candidate.Messages[pos.mi].ToolCalls[pos.ci]
+		if options.BlockedResultCategories[call.Category] {
+			call.ResultContent = ""
+			for k := range call.ResultEvents {
+				call.ResultEvents[k].Content = ""
+			}
+			continue
+		}
+		if err := pairToolCallResultSummaryContext(
+			ctx, call, options.BlockedResultCategories,
+		); err != nil {
+			return HistoryResult{}, err
+		}
+	}
+	result.Candidate = candidate
+	result.Action = HistoryMerge
+	result.PriorContributed = true
+	return result, ctx.Err()
 }
 
 // toolResultEventIdentity ties a current tool_result event to its archived

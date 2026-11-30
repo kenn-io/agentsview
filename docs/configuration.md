@@ -1139,7 +1139,12 @@ your CLI sessions, or check their session detail), so usage of one model
 on both surfaces lands on a single row. The `scripts/freebuff-models`
 helper (`go run ./scripts/freebuff-models`) fetches the gateway catalog
 with your Freebuff login and fills in the names it can match, keeping
-entries you already curated. An alias is only a fallback: a
+entries you already curated. It reads the login from
+`~/.config/freebuff-desktop/state.json`, or from the file named by
+`FREEBUFF_DESKTOP_STATE_PATH`, and harvests CLI model ids from
+`~/.config/manicode` unless `--config-root` or `FREEBUFF_CONFIG_DIR`
+points elsewhere. When it names models it prints the full-sync command
+to run. An alias is only a fallback: a
 readable name recorded by the store itself always wins over the table.
 AgentsView never writes names into the file, only blank keys, and it
 keeps the names you wrote (the file is rewritten with standard

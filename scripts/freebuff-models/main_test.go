@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -81,40 +83,62 @@ func TestReadAuthToken(t *testing.T) {
 	const appRoot = "https://catalog.example"
 	writeState := func(t *testing.T, body string) string {
 		t.Helper()
-		dir := t.TempDir()
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "state.json"), []byte(body), 0o600))
-		return dir
+		path := filepath.Join(t.TempDir(), "state.json")
+		require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+		return path
 	}
 
 	t.Run("token returned", func(t *testing.T) {
-		dir := writeState(t, `{"authSessions":{"https://catalog.example":{"token":"test-token-abc","user":{"id":"u1"}}}}`)
+		path := writeState(t, `{"authSessions":{"https://catalog.example":{"token":"test-token-abc","user":{"id":"u1"}}}}`)
 
-		token, err := readAuthToken(dir, appRoot)
+		token, err := readAuthToken(path, appRoot)
 
 		require.NoError(t, err)
 		assert.Equal(t, "test-token-abc", token)
 	})
 
 	t.Run("failures", func(t *testing.T) {
-		dir := t.TempDir()
 		tests := []struct {
 			name string
-			root string
+			path string
 		}{
-			{"missing file", filepath.Join(dir, "absent")},
+			{"missing file", filepath.Join(t.TempDir(), "absent", "state.json")},
 			{"malformed", writeState(t, `{not json`)},
 			{"no entry", writeState(t, `{"authSessions":{}}`)},
 			{"blank token", writeState(t, `{"authSessions":{"https://catalog.example":{"token":"  "}}}`)},
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
-				_, err := readAuthToken(tt.root, appRoot)
+				_, err := readAuthToken(tt.path, appRoot)
 
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), "Freebuff login")
 			})
 		}
 	})
+}
+
+// TestResolveDesktopStatePathProvesSessionRootIsNotALoginRoot pins the
+// split the review found: FREEBUFF_DESKTOP_DIR points at session
+// stores, never at the app's state.json. Only the app's own state-file
+// override may move the login, and the default is the fixed desktop
+// config root.
+func TestResolveDesktopStatePathProvesSessionRootIsNotALoginRoot(t *testing.T) {
+	t.Setenv("FREEBUFF_DESKTOP_DIR", filepath.Join(t.TempDir(), "projects", "demo-a"))
+	t.Setenv("FREEBUFF_DESKTOP_STATE_PATH", "")
+
+	home, err := os.UserHomeDir()
+	require.NoError(t, err)
+	path, err := resolveDesktopStatePath()
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(home, ".config", "freebuff-desktop", "state.json"), path,
+		"a session-root override must not redirect the login lookup")
+
+	explicit := filepath.Join(t.TempDir(), "custom-state.json")
+	t.Setenv("FREEBUFF_DESKTOP_STATE_PATH", explicit)
+	path, err = resolveDesktopStatePath()
+	require.NoError(t, err)
+	assert.Equal(t, explicit, path)
 }
 
 func TestHarvestLegacyIDs(t *testing.T) {
@@ -137,17 +161,17 @@ func TestHarvestLegacyIDs(t *testing.T) {
 func TestHarvestSkipsOversizedFiles(t *testing.T) {
 	root := t.TempDir()
 	big := filepath.Join(root, "history.json")
-	fh, err := os.Create(big)
-	require.NoError(t, err)
-	_, err = fh.WriteString(`["z-ai/glm-5.3-flash",`)
-	require.NoError(t, err)
-	require.NoError(t, fh.Truncate(maxHarvestFileBytes+1))
-	require.NoError(t, fh.Close())
+	// The array is complete and holds the id twice, so only the size
+	// guard can keep this file from contributing. Whitespace padding
+	// keeps every byte valid JSON, so removing the guard now fails.
+	payload := `["z-ai/glm-5.3-flash","z-ai/glm-5.3-flash"]`
+	padding := strings.Repeat(" ", maxHarvestFileBytes+1-len(payload))
+	require.NoError(t, os.WriteFile(big, []byte(payload+padding), 0o600))
 
 	ids, err := harvestLegacyIDs(root)
 
 	require.NoError(t, err)
-	assert.Empty(t, ids)
+	assert.Empty(t, ids, "an oversized file is skipped before decoding")
 }
 
 func TestHarvestMissingRootYieldsEmptySet(t *testing.T) {
@@ -237,12 +261,15 @@ func TestRunEndToEnd(t *testing.T) {
 		[]byte(`{"authSessions":{"`+server.URL+`":{"token":"`+token+`"}}}`),
 		0o600,
 	))
-	t.Setenv("FREEBUFF_DESKTOP_DIR", desktopRoot)
+	t.Setenv("FREEBUFF_DESKTOP_STATE_PATH", filepath.Join(desktopRoot, "state.json"))
 
 	summary, err := run(t.Context(), dataDir, configRoot, server.Client(), server.URL)
 
 	require.NoError(t, err)
-	assert.Equal(t, "model aliases: 1 named, 1 kept, 1 still blank", summary)
+	assert.Contains(t, summary, "model aliases: 1 named, 1 kept, 1 still blank")
+	assert.Contains(t, summary, "agentsview source sync --full",
+		"naming models is only half the job; the summary must say how to "+
+			"re-read existing sessions")
 	data, err := os.ReadFile(filepath.Join(dataDir, "model-aliases.json"))
 	require.NoError(t, err)
 	assert.Contains(t, string(data), `"m-7e20df6765": "z-ai/glm-5.3-flash"`)
@@ -253,9 +280,11 @@ func TestRunEndToEnd(t *testing.T) {
 		assert.NotContains(t, summary, secret,
 			"the summary carries counts only")
 	}
-	info, err := os.Stat(filepath.Join(dataDir, "model-aliases.json"))
-	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(filepath.Join(dataDir, "model-aliases.json"))
+		require.NoError(t, err)
+		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	}
 }
 
 func TestRunFailuresLeaveFileUntouched(t *testing.T) {
@@ -282,7 +311,7 @@ func TestRunFailuresLeaveFileUntouched(t *testing.T) {
 
 	t.Run("no token", func(t *testing.T) {
 		dataDir, configRoot, desktopRoot := setup(t)
-		t.Setenv("FREEBUFF_DESKTOP_DIR", desktopRoot)
+		t.Setenv("FREEBUFF_DESKTOP_STATE_PATH", filepath.Join(desktopRoot, "state.json"))
 
 		_, err := run(t.Context(), dataDir, configRoot, nil, "https://catalog.example")
 
@@ -297,7 +326,7 @@ func TestRunFailuresLeaveFileUntouched(t *testing.T) {
 		}))
 		t.Cleanup(server.Close)
 		writeToken(t, desktopRoot, server.URL)
-		t.Setenv("FREEBUFF_DESKTOP_DIR", desktopRoot)
+		t.Setenv("FREEBUFF_DESKTOP_STATE_PATH", filepath.Join(desktopRoot, "state.json"))
 
 		_, err := run(t.Context(), dataDir, configRoot, server.Client(), server.URL)
 
@@ -312,7 +341,7 @@ func TestRunFailuresLeaveFileUntouched(t *testing.T) {
 		}))
 		t.Cleanup(server.Close)
 		writeToken(t, desktopRoot, server.URL)
-		t.Setenv("FREEBUFF_DESKTOP_DIR", desktopRoot)
+		t.Setenv("FREEBUFF_DESKTOP_STATE_PATH", filepath.Join(desktopRoot, "state.json"))
 
 		_, err := run(t.Context(), dataDir, configRoot, server.Client(), server.URL)
 
@@ -356,26 +385,46 @@ func TestResolveRoots(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "/tmp/from-env", dir)
 
+	// The CLI provider discovers sessions under ~/.config/manicode,
+	// so that is the default harvest root, not a Freebuff-only guess.
 	t.Setenv("FREEBUFF_CONFIG_DIR", "")
-	root, err := resolveConfigRoot("")
+	root, _, err := resolveConfigRoot("")
 	require.NoError(t, err)
-	assert.Equal(t, filepath.Join(home, ".config", "freebuff"), root)
+	assert.Equal(t, filepath.Join(home, ".config", "manicode"), root)
 
-	t.Setenv("FREEBUFF_CONFIG_DIR", "/tmp/fb-conf")
-	root, err = resolveConfigRoot("")
+	custom := t.TempDir()
+	t.Setenv("FREEBUFF_CONFIG_DIR", custom)
+	root, _, err = resolveConfigRoot("")
 	require.NoError(t, err)
-	assert.Equal(t, "/tmp/fb-conf", root)
+	assert.Equal(t, custom, root)
+
+	flagRoot := t.TempDir()
+	root, _, err = resolveConfigRoot(flagRoot)
+	require.NoError(t, err)
+	assert.Equal(t, flagRoot, root,
+		"--config-root wins over FREEBUFF_CONFIG_DIR")
+
+	// A missing explicit override must fail rather than harvest
+	// nothing, and the error names the setting, never the path.
+	_, err = requireConfigRoot(filepath.Join(t.TempDir(), "absent"), "FREEBUFF_CONFIG_DIR")
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "absent",
+		"the error names the override, never the resolved path")
 }
 
 func TestErrorsOmitLocalPaths(t *testing.T) {
 	dataDir := t.TempDir()
-	t.Setenv("FREEBUFF_DESKTOP_DIR", filepath.Join(t.TempDir(), "absent"))
+	configRoot := t.TempDir()
+	statePath := filepath.Join(t.TempDir(), "absent", "state.json")
+	t.Setenv("FREEBUFF_DESKTOP_STATE_PATH", statePath)
 
-	_, err := run(t.Context(), dataDir, t.TempDir(), nil, "https://catalog.example")
+	_, err := run(t.Context(), dataDir, configRoot, nil, "https://catalog.example")
 
 	require.Error(t, err)
-	assert.NotContains(t, err.Error(), dataDir,
-		"user-facing errors name the artifact, never its location")
+	for _, secret := range []string{dataDir, configRoot, statePath, filepath.Dir(statePath)} {
+		assert.NotContains(t, err.Error(), secret,
+			"a login error names the default location, never the configured one")
+	}
 	assert.NotContains(t, err.Error(), "test-token",
 		"no credential can reach the output")
 }

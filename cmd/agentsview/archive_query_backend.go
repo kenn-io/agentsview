@@ -347,6 +347,9 @@ func (b localArchiveQueryBackend) SessionUsage(
 			Machine:                 b.cfg.InstallationID,
 			BlockedResultCategories: b.cfg.ResultContentBlockedCategories,
 			ArchiveContent:          b.cfg.ArchiveContent,
+			// A refresh re-parses an aliased model; without the table it
+			// would overwrite the stored name with the raw key.
+			ModelAliasesDir: b.cfg.DataDir,
 		})
 		var syncErr error
 		if query.OwnOnly {

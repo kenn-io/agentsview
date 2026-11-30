@@ -476,6 +476,58 @@ func TestFreebuffDesktopPartMapping(t *testing.T) {
 	assert.Empty(t, second.ToolCalls)
 }
 
+// TestFreebuffDesktopMixedNoticeKeepsAttribution proves a diagnostic the app
+// injects beside real content does not reclassify the turn. Treating the whole
+// row as system content dropped its model and usage, and notice-only rows still
+// read as app state.
+func TestFreebuffDesktopMixedNoticeKeepsAttribution(t *testing.T) {
+	root := newFreebuffDesktopTestRoot(t)
+	store := newFreebuffDesktopTestStore(t, root, "demo")
+	store.write(t, freebuffDesktopTestThread{
+		ID: "thread-notice", Title: "Notice", Model: "z-ai/glm-5.3-flash",
+		CreatedAt: freebuffDesktopTestTS, Outcome: "completed",
+		Messages: []freebuffDesktopTestMessage{
+			{
+				Role: "assistant",
+				Parts: freebuffDesktopTestParts(
+					`{"kind":"text","text":"Continuing the build."}`,
+					`{"kind":"notice","id":"nt-1","notice":"turn-resumed","text":"Resumed after a restart."}`,
+				),
+				Metrics: freebuffDesktopTestMetrics(10, 5, 2, "0", false),
+				TS:      freebuffDesktopTestTS,
+			},
+			{
+				Role: "assistant",
+				Parts: freebuffDesktopTestParts(
+					`{"kind":"notice","id":"nt-2","notice":"turn-resumed","text":"Still waiting."}`,
+				),
+				TS: freebuffDesktopTestTS + 1,
+			},
+		},
+	})
+
+	session, messages := store.parse(t, "thread-notice")
+
+	require.Len(t, messages, 2)
+	mixed := messages[0]
+	assert.Equal(t, RoleAssistant, mixed.Role,
+		"a notice must not reclassify a turn that carries prose")
+	assert.False(t, mixed.IsSystem)
+	assert.Equal(t, "z-ai/glm-5.3-flash", mixed.Model)
+	assert.Contains(t, mixed.Content, "Continuing the build.")
+	assert.Contains(t, mixed.Content, "[Freebuff notice: turn-resumed]")
+	require.Len(t, session.UsageEvents, 1,
+		"a mixed turn still reports its usage")
+	assert.Equal(t, "z-ai/glm-5.3-flash", session.UsageEvents[0].Model)
+
+	noticeOnly := messages[1]
+	assert.Equal(t, RoleSystem, noticeOnly.Role)
+	assert.True(t, noticeOnly.IsSystem,
+		"a row that is only diagnostics stays app state")
+	assert.Contains(t, noticeOnly.Content, "Still waiting.")
+	assert.Empty(t, noticeOnly.Model)
+}
+
 func TestFreebuffDesktopReasoningPartsAccumulate(t *testing.T) {
 	root := newFreebuffDesktopTestRoot(t)
 	store := newFreebuffDesktopTestStore(t, root, "demo")
@@ -1144,11 +1196,12 @@ func TestFreebuffDesktopModelAliasesNameDigestKeys(t *testing.T) {
 		freebuffDesktopTestThread{
 			ID: "thread-readable", Title: "Readable",
 			CreatedAt: freebuffDesktopTestTS,
-			// The template catalog names the model in plain text, so the
-			// alias for the opaque template key must not mask it.
+			// The template catalog names the model in plain text, and that
+			// name differs from the alias written for the thread's opaque
+			// column, so the test can tell which one won.
 			Model: "m-7e20df6765", Outcome: "completed",
 			HarnessState: freebuffDesktopTestRunState(
-				"freebuff-desktop-thread-local-v3", "z-ai/glm-5.3-flash", nil,
+				"freebuff-desktop-thread-local-v3", "upstage/solar-pro4", nil,
 			),
 			Messages: assistant("c"),
 		},
@@ -1177,8 +1230,8 @@ func TestFreebuffDesktopModelAliasesNameDigestKeys(t *testing.T) {
 
 	readable, _ := store.parseCtx(t, ctx, "thread-readable")
 	require.Len(t, readable.UsageEvents, 1)
-	assert.Equal(t, "z-ai/glm-5.3-flash", readable.UsageEvents[0].Model,
-		"a readable template model wins over an alias for its key")
+	assert.Equal(t, "upstage/solar-pro4", readable.UsageEvents[0].Model,
+		"a readable template model wins over an alias for the thread's key")
 
 	// Without the seam the thread reports its own key, exactly as
 	// before the alias feature existed.

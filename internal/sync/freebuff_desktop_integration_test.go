@@ -381,6 +381,159 @@ func TestSyncFreebuffDesktopSkipsABookkeepingRestamp(t *testing.T) {
 	assert.Equal(t, "rewritten", messages[2].Content)
 }
 
+// TestReconcileFreebuffDesktopRetiresDeletedThread proves a thread the user
+// deleted from a store that is still present stops being an active session.
+// The archived transcript stays readable; only presence changes. A store file
+// that vanishes is a different case, covered below by PersistentArchive.
+func TestReconcileFreebuffDesktopRetiresDeletedThread(t *testing.T) {
+	projectsRoot := t.TempDir()
+	dbPath := writeSyncFreebuffDesktopStore(
+		t, projectsRoot, "demo-a",
+		syncFreebuffDesktopFixtureThread("thread-001"),
+		syncFreebuffDesktopFixtureThread("thread-002"),
+	)
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentFreebuffDesktop: {projectsRoot},
+		},
+		Machine: "devbox",
+	})
+	t.Cleanup(engine.Close)
+	runSyncAndAssert(t, engine, SyncStats{TotalSessions: 2, Synced: 2})
+
+	store, err := sql.Open("sqlite3", dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	mustExecProcessProviderSQL(t, store, `
+		DELETE FROM messages WHERE thread_id = 'thread-001';
+		DELETE FROM threads WHERE id = 'thread-001';
+	`)
+
+	require.NoError(t, engine.ReconcileProviderRoots(
+		t.Context(), parser.AgentFreebuffDesktop, []string{projectsRoot},
+	))
+
+	deleted, err := database.GetSessionFull(
+		t.Context(), "freebuff-desktop:thread-001",
+	)
+	require.NoError(t, err)
+	require.NotNil(t, deleted)
+	assert.NotNil(t, deleted.SourceMissingAt,
+		"a thread deleted from a store that is still present is missing, not active")
+	kept, err := database.GetSessionFull(
+		t.Context(), "freebuff-desktop:thread-002",
+	)
+	require.NoError(t, err)
+	require.NotNil(t, kept)
+	assert.Nil(t, kept.SourceMissingAt)
+
+	messages, err := database.GetMessages(
+		t.Context(), "freebuff-desktop:thread-001", 0, 100, true,
+	)
+	require.NoError(t, err)
+	assert.NotEmpty(t, messages,
+		"retiring a session keeps its archived transcript")
+}
+
+// freebuffDesktopToolThread is one thread whose assistant turn calls a tool
+// whose result lives only in the run state's pruned recent history.
+func freebuffDesktopToolThread(id string) syncFreebuffDesktopThread {
+	turn := syncFreebuffDesktopTurn(
+		"Reading the file.", 1_000, 0, 10, false, freebuffDesktopSyncTestTS+1,
+	)
+	turn.parts = `[{"kind":"text","text":"Reading the file."},` +
+		`{"kind":"tool","id":"call-1","toolName":"read_files",` +
+		`"input":{"paths":["a.go"]}}]`
+	return syncFreebuffDesktopThread{
+		id: id, title: "Tool result", status: "closed",
+		model: "z-ai/glm-5.3-flash", outcome: "completed",
+		harnessState: `{"sessionState":{"mainAgentState":` +
+			`{"agentType":"freebuff-desktop-thread-local-v3",` +
+			`"messageHistory":[{"role":"tool","toolName":"read_files",` +
+			`"toolCallId":"call-1","content":[{"type":"json",` +
+			`"value":"the archived output"}]}]},` +
+			`"fileContext":{"agentTemplates":{` +
+			`"freebuff-desktop-thread-local-v3":` +
+			`{"model":"z-ai/glm-5.3-flash"}}}}}`,
+		messages: []syncFreebuffDesktopMessage{
+			{
+				role:  "user",
+				parts: `[{"kind":"text","text":"read it"}]`,
+				ts:    freebuffDesktopSyncTestTS,
+			},
+			turn,
+		},
+	}
+}
+
+func freebuffDesktopToolResultText(
+	t *testing.T, database *db.DB, sessionID string,
+) string {
+	t.Helper()
+	messages, err := database.GetMessages(t.Context(), sessionID, 0, 100, true)
+	require.NoError(t, err)
+	for _, message := range messages {
+		for _, call := range message.ToolCalls {
+			for _, event := range call.ResultEvents {
+				if event.Content != "" {
+					return event.Content
+				}
+			}
+			if call.ResultContent != "" {
+				return call.ResultContent
+			}
+		}
+	}
+	return ""
+}
+
+// TestSyncFreebuffDesktopKeepsArchivedToolResultWhenTheWindowPrunes pins the
+// high finding: the store keeps results only for its most recent turns, so a
+// result that leaves that window must survive a reparse from the archive. The
+// parsed turn has the call but no result, which is exactly the shape the
+// history policy restores.
+func TestSyncFreebuffDesktopKeepsArchivedToolResultWhenTheWindowPrunes(
+	t *testing.T,
+) {
+	projectsRoot := t.TempDir()
+	dbPath := writeSyncFreebuffDesktopStore(
+		t, projectsRoot, "demo-a", freebuffDesktopToolThread("thread-tool"),
+	)
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentFreebuffDesktop: {projectsRoot},
+		},
+		Machine: "devbox",
+	})
+	t.Cleanup(engine.Close)
+	runSyncAndAssert(t, engine, SyncStats{TotalSessions: 1, Synced: 1})
+	assert.Contains(t,
+		freebuffDesktopToolResultText(t, database, "freebuff-desktop:thread-tool"),
+		"the archived output",
+		"the first parse captures the result from the recent history")
+
+	store, err := sql.Open("sqlite3", dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	// The app pruned its recent window: the call stays in the transcript and
+	// the result is gone from the store, with no message row changed.
+	mustExecProcessProviderSQL(t, store, `
+		UPDATE threads SET harness_state = ? WHERE id = ?
+	`, `{"sessionState":{"mainAgentState":`+
+		`{"agentType":"freebuff-desktop-thread-local-v3",`+
+		`"messageHistory":[]},"fileContext":{"agentTemplates":{`+
+		`"freebuff-desktop-thread-local-v3":`+
+		`{"model":"z-ai/glm-5.3-flash"}}}}}`, "thread-tool")
+
+	runSyncAndAssert(t, engine, SyncStats{TotalSessions: 1, Synced: 1})
+	assert.Contains(t,
+		freebuffDesktopToolResultText(t, database, "freebuff-desktop:thread-tool"),
+		"the archived output",
+		"a pruned result is restored from the archive instead of dropped")
+}
+
 // TestProviderSourceSupportsPersistedFreshnessExcludesFreebuffDesktop pins the
 // deliberate omission. Joining that list would let the engine skip a source on
 // a stored size and mtime match alone, and this store's timestamps are
@@ -416,8 +569,8 @@ func TestProviderSourceSupportsPersistedFreshnessExcludesFreebuffDesktop(
 // provider-authoritative path already returned for this agent: no force. Store
 // removal is likewise not a force, because this agent is absent from
 // providerDeletedPhysicalSQLiteSource just as Crush and Warp are; its deleted
-// threads are retired through the provider's ExplicitDeletionOnly capability
-// during a reconcile instead.
+// threads are retired during a reconcile, where a store that is still present
+// is authoritative for a thread's absence.
 func TestProviderChangedPathForceParseMatchesTheDedicatedPassBehavior(
 	t *testing.T,
 ) {

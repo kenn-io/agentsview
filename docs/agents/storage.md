@@ -430,6 +430,30 @@ checks cheaply, over the parsed messages and before any store read, whether
 anything is flagged before loading the archived session. Rebuilds read the old
 archive, and S3 Claude sessions follow the same rule.
 
+### Freebuff Desktop tool results
+
+Freebuff Desktop keeps tool results in the thread's run state, in a recent
+history window only, so a long conversation's older calls reappear on a later
+parse without their results. `ingest.ReconcileProviderHistory`
+(`internal/ingest/history.go`) restores a missing result from the archived
+session when its `tool_use_id` identifies exactly one current call and one
+archived event. A result the current parse carries is authoritative and is
+never replaced; a result that was never archived stays unresolved. The sync
+engine loads the archived rows only when a call actually lacks a result, so an
+ordinary reparse stays read-free. The restore re-applies the configured
+blocked-category and tool-result image policies before the summary is
+recomputed.
+
+A store that is present is authoritative for a thread's absence: a deleted
+thread stops being an active session and keeps its archived transcript. A
+store file that disappears keeps its threads, because this provider also
+declares `PersistentArchive`. A store whose schema the parser does not
+recognize is skipped before any tracking query runs, so it neither fails
+discovery for its sibling projects nor reads as an empty store whose
+archived threads should be retired. Raw capture is unsupported: the parser
+reads the sibling `project.json` as well, and a SQLite capture carries only
+the database.
+
 ### Codex deletion scope
 
 Before data version 131, deleting a Codex-format thread excluded all its rollout

@@ -25,7 +25,27 @@ type dbBackedProviderSpec struct {
 	fingerprintHash func(context.Context, string, string) (string, bool, error)
 	parse           func(context.Context, string, string, string) ([]ParseResult, error)
 	normalizeRaw    func(string) string
-	caps            Capabilities
+	// storeSupported reports whether an existing store is one this
+	// provider reads. A false result skips the root before any
+	// tracking or membership query runs, so a foreign or future
+	// schema cannot fail discovery for its siblings. Nil means every
+	// regular store file is readable.
+	storeSupported func(context.Context, string) (bool, error)
+	// noRawCapture keeps the provider out of raw capture. It is set by
+	// a store whose parse inputs include sibling metadata files that
+	// SQLite capture cannot carry.
+	noRawCapture bool
+	caps         Capabilities
+}
+
+// capabilities returns the provider's declared capabilities, adding
+// the shared SQLite raw-capture contract only for stores whose whole
+// parse input is the database file.
+func (spec dbBackedProviderSpec) capabilities() Capabilities {
+	if spec.noRawCapture {
+		return spec.caps
+	}
+	return withDBBackedRawCapture(spec.caps)
 }
 
 type dbBackedProviderFactory struct {
@@ -40,7 +60,7 @@ func (f dbBackedProviderFactory) Definition() AgentDef {
 }
 
 func (f dbBackedProviderFactory) Capabilities() Capabilities {
-	return withDBBackedRawCapture(f.spec(false).caps)
+	return f.spec(false).capabilities()
 }
 
 func (f dbBackedProviderFactory) NewProvider(cfg ProviderConfig) Provider {
@@ -54,7 +74,7 @@ func (f dbBackedProviderFactory) NewProvider(cfg ProviderConfig) Provider {
 	sources.stableSnapshot = cfg.StableSourceSnapshots
 	return &dbBackedProvider{
 		Def:     cloneAgentDef(f.def),
-		Caps:    withDBBackedRawCapture(spec.caps),
+		Caps:    spec.capabilities(),
 		Config:  cfg,
 		spec:    spec,
 		sources: sources,
@@ -402,6 +422,13 @@ func (s dbBackedSourceSet) DiscoverEach(
 	if s.tracker != nil {
 		for _, root := range s.roots {
 			if dbPath := s.spec.findDB(root); dbPath != "" {
+				supported, err := s.storeSupported(ctx, dbPath)
+				if err != nil {
+					return err
+				}
+				if !supported {
+					continue
+				}
 				state, err := s.tracker.read(ctx, dbPath, s.stableSnapshot)
 				if err != nil {
 					return err
@@ -418,7 +445,18 @@ func (s dbBackedSourceSet) DiscoverEach(
 		if dbPath == "" {
 			continue
 		}
-		err := s.spec.streamMeta(ctx, dbPath, func(meta dbBackedSessionMeta) error {
+		supported, err := s.storeSupported(ctx, dbPath)
+		if err != nil {
+			return err
+		}
+		if !supported {
+			// The store is present but not this provider's shape. It
+			// contributes no members and no watermark: an unreadable
+			// schema must never read as an empty, authoritative store
+			// and retire the sessions archived from it.
+			continue
+		}
+		err = s.spec.streamMeta(ctx, dbPath, func(meta dbBackedSessionMeta) error {
 			ref := s.newSourceRef(root, dbPath, meta.SessionID, meta.VirtualPath)
 			// Carry the per-session mtime captured here so parse-diff's --limit
 			// sampler can order these virtual "<db>#<sessionID>" sources by each
@@ -436,6 +474,16 @@ func (s dbBackedSourceSet) DiscoverEach(
 		s.tracker.storeDiscoveryWatermarks(watermarks)
 	}
 	return nil
+}
+
+// storeSupported applies the provider's optional schema gate. A
+// provider without one accepts every store, which is the behavior
+// every db-backed agent except Freebuff Desktop relies on.
+func (s dbBackedSourceSet) storeSupported(ctx context.Context, dbPath string) (bool, error) {
+	if s.spec.storeSupported == nil {
+		return true, nil
+	}
+	return s.spec.storeSupported(ctx, dbPath)
 }
 
 func (s dbBackedSourceSet) WatchPlan(context.Context) (WatchPlan, error) {
@@ -472,6 +520,13 @@ func (s dbBackedSourceSet) SourcesForChangedPath(
 		var snapshot sqliteTrackedDatabase
 		storedPaths := req.StoredSourcePaths
 		if s.tracker != nil {
+			supported, err := s.storeSupported(ctx, dbPath)
+			if err != nil {
+				return nil, err
+			}
+			if !supported {
+				return nil, nil
+			}
 			if !IsRegularFile(dbPath) {
 				// A vanished database cannot prove that its archived members
 				// were deleted. Keep them without enumerating stored hints.

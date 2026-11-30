@@ -15,11 +15,10 @@ The latest release is
   with their transcript, tool activity, and real per-turn token and cost
   totals, under their own `freebuff-desktop` agent. Set `FREEBUFF_DESKTOP_DIR`
   or `agents.freebuff-desktop.dirs` if you keep the app's data somewhere other
-  than `~/.config/freebuff-desktop/projects/`. Tool output is the one gap: the
-  desktop app only keeps results for the recent window of each conversation, so
-  an older tool call can appear without its result. That is the store's
-  behavior, not a parse gap, and AgentsView does not invent output to fill it
-  in.
+  than `~/.config/freebuff-desktop/projects/`. Tool output is captured when a
+  result is still in the app's recent window; once archived, AgentsView keeps
+  it even after the app prunes it. A call whose result was never saved stays
+  without one rather than showing invented output.
 - Freebuff Desktop usage reports now show the model each session ran on. Many
   model selections were recorded only as an opaque gateway key, which previously
   collapsed sessions into the shared agent template name. Those sessions now
@@ -27,7 +26,22 @@ The latest release is
   you name those keys, so one model stops splitting across two usage rows.
   AgentsView adds each key it meets to the file with a blank name; fill in the
   names and run `agentsview source sync --full` once so existing sessions are
-  re-read under their named models.
+  re-read under their named models. The keys are saved after every sync, not
+  only a full one, and names you add while the server runs are picked up on the
+  next import. The `freebuff-models` helper reads the app's login from
+  `~/.config/freebuff-desktop/state.json` (or `FREEBUFF_DESKTOP_STATE_PATH`)
+  and harvests CLI model ids from `~/.config/manicode` unless `--config-root`
+  or `FREEBUFF_CONFIG_DIR` points elsewhere.
+
+**Fixes**
+
+- Deleting a thread in Freebuff Desktop now removes it from the active session
+  list. Its transcript stays in the archive, as it does for every other agent.
+- A diagnostic notice the app injects into a Freebuff Desktop turn no longer
+  hides that turn's model or token usage.
+- Naming Freebuff Desktop models no longer risks losing names when the helper
+  and a running server write `model-aliases.json` at the same time.
+
 **Improvements**
 
 - An archive restored on another computer can report that computer's own

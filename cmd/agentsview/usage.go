@@ -450,6 +450,7 @@ func ensureFreshData(
 			ScanProtectedPaths: appCfg.ScanProtectedPaths,
 			Machine:            appCfg.InstallationID,
 			ArchiveContent:     appCfg.ArchiveContent,
+			ModelAliasesDir:    appCfg.DataDir,
 		})
 		defer engine.Close()
 		fmt.Fprintln(os.Stderr,
@@ -489,6 +490,7 @@ func ensureFreshData(
 		ScanProtectedPaths: appCfg.ScanProtectedPaths,
 		Machine:            appCfg.InstallationID,
 		ArchiveContent:     appCfg.ArchiveContent,
+		ModelAliasesDir:    appCfg.DataDir,
 	})
 	defer engine.Close()
 

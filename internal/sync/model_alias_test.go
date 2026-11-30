@@ -114,6 +114,42 @@ func TestDiffEngineResolvesModelAliases(t *testing.T) {
 		"an aliased session is not spuriously different from its stored row")
 }
 
+// TestSyncReloadsAliasesWrittenAfterStartup proves a long-lived engine picks
+// up names the operator adds while it runs, as the freebuff-models helper does.
+// Keeping the startup snapshot would replace the new name with the raw key on
+// the next import.
+func TestSyncReloadsAliasesWrittenAfterStartup(t *testing.T) {
+	projectsRoot := t.TempDir()
+	writeSyncFreebuffDesktopStore(
+		t, projectsRoot, "demo-a", opaqueModelThread("thread-001"),
+	)
+	dataDir := t.TempDir()
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentFreebuffDesktop: {projectsRoot},
+		},
+		Machine:         "devbox",
+		ModelAliasesDir: dataDir,
+	})
+	t.Cleanup(engine.Close)
+
+	// The helper names the key after the daemon's engine already started.
+	late := modelalias.Load(dataDir)
+	late.Merge(map[string]string{"m-7e20df6765": "z-ai/glm-5.3-flash"})
+	require.NoError(t, late.Write(modelalias.AliasesPath(dataDir)))
+
+	runSyncAndAssert(t, engine, SyncStats{TotalSessions: 1, Synced: 1})
+
+	events, err := database.GetUsageEvents(
+		t.Context(), "freebuff-desktop:thread-001",
+	)
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	assert.Equal(t, "z-ai/glm-5.3-flash", events[0].Model,
+		"a name written after startup must reach the next import")
+}
+
 // TestSyncWithoutAliasDirWritesNoFile pins the guard: engines
 // built without a data directory (remote, read-only, test paths)
 // never create an alias file.

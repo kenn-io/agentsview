@@ -39,9 +39,11 @@ func freebuffDesktopProviderCapabilities() Capabilities {
 	source.StoredSourceHints = CapabilityUnsupported
 	source.SharedSessionIDs = CapabilitySupported
 	// A present database is authoritative for a thread's absence: the desktop
-	// app deletes threads rather than losing them, so a missing thread should
-	// retire its archived session instead of leaving a permanent orphan.
-	source.ExplicitDeletionOnly = CapabilitySupported
+	// app deletes threads rather than losing them, so a missing thread retires
+	// its archived session instead of leaving a permanent orphan.
+	// ExplicitDeletionOnly stays unsupported for that reason; a database that
+	// is itself gone is covered by PersistentArchive above, which keeps its
+	// archived threads without treating the vanished file as a deletion.
 	return Capabilities{
 		Source: source,
 		Content: ContentCapabilities{
@@ -109,8 +111,41 @@ func freebuffDesktopProviderSpec(stableSnapshot bool) dbBackedProviderSpec {
 				ctx, dbPath, sessionID, stableSnapshot,
 			)
 		},
-		caps: freebuffDesktopProviderCapabilities(),
+		storeSupported: func(ctx context.Context, dbPath string) (bool, error) {
+			return freebuffDesktopStoreSupported(ctx, dbPath, stableSnapshot)
+		},
+		// The parser also reads project.json beside the store for the
+		// project's working directory, and capture copies only the
+		// database. A replay would therefore attribute threads to the
+		// container directory instead of their project until capture can
+		// carry that sidecar, so this store opts out of raw capture.
+		noRawCapture: true,
+		caps:         freebuffDesktopProviderCapabilities(),
 	}
+}
+
+// freebuffDesktopStoreSupported reports whether a present store has the shape
+// this parser reads. It opens the store only to validate the schema; a
+// missing file is not its concern and reports supported so the ordinary
+// missing-container handling stays in charge.
+func freebuffDesktopStoreSupported(
+	ctx context.Context, dbPath string, stableSnapshot bool,
+) (bool, error) {
+	if !IsRegularFile(dbPath) {
+		return true, nil
+	}
+	db, err := openFreebuffDesktopDB(ctx, dbPath, stableSnapshot)
+	if err != nil {
+		return false, err
+	}
+	defer db.Close()
+	if err := validateFreebuffDesktopSchema(ctx, db, dbPath); err != nil {
+		if freebuffDesktopStoreUnsupported(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
 }
 
 // normalizeFreebuffDesktopRoots expands configured roots into the directories
@@ -341,6 +376,14 @@ func freebuffDesktopSessionFingerprint(
 		return "", false, err
 	}
 	defer db.Close()
+	// Validate before querying: a foreign or future store must report an
+	// unknown member, never a read failure that fails the whole pass.
+	if err := validateFreebuffDesktopSchema(ctx, db, dbPath); err != nil {
+		if freebuffDesktopStoreUnsupported(err) {
+			return "", false, nil
+		}
+		return "", false, err
+	}
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return "", false, err

@@ -22,12 +22,19 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/gofrs/flock"
 	"go.kenn.io/kit/atomicfile"
 )
 
 // AliasesFileName is the alias table's file name inside the data
 // directory.
 const AliasesFileName = "model-aliases.json"
+
+// aliasesLockSuffix names the cross-process lock that serializes the
+// read-merge-write sequence. The published file cannot be locked
+// directly: an atomic rename replaces its inode, so a lock held on
+// the old one would not exclude a second writer.
+const aliasesLockSuffix = ".lock"
 
 // AliasesPath returns the alias table's location for a data
 // directory.
@@ -146,13 +153,90 @@ func (t *Table) Flush(dataDir string) error {
 	}
 
 	path := AliasesPath(dataDir)
+	return withAliasesLock(dataDir, func() error {
+		out, err := readModelsFile(path)
+		if err != nil {
+			return err
+		}
+		grew := false
+		for key := range seen {
+			if _, ok := out[key]; !ok {
+				out[key] = ""
+				grew = true
+			}
+		}
+		if !grew {
+			return nil
+		}
+		return t.write(path, out)
+	})
+}
+
+// Update reads the alias file, lets fn produce a replacement, and
+// publishes it when the two differ. The whole read-merge-write
+// sequence runs under the same cross-process lock Flush takes, so a
+// concurrent server flush and an operator tool that names keys cannot
+// overwrite each other's entries. fn must not keep or mutate the map
+// it receives after returning; a fresh map is passed either way.
+func Update(
+	dataDir string, fn func(models map[string]string) (map[string]string, error),
+) error {
+	if fn == nil {
+		return nil
+	}
+	path := AliasesPath(dataDir)
+	return withAliasesLock(dataDir, func() error {
+		current, err := readModelsFile(path)
+		if err != nil {
+			return err
+		}
+		next, err := fn(current)
+		if err != nil || next == nil || maps.Equal(current, next) {
+			return err
+		}
+		return writeModels(path, next)
+	})
+}
+
+// UnflushedKeys returns the keys this process met. A caller replacing its
+// in-memory table with a fresh load uses this to carry those keys across a
+// reload without also resurrecting names the operator deleted from the file.
+func (t *Table) UnflushedKeys() []string {
+	if t == nil {
+		return nil
+	}
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	keys := make([]string, 0, len(t.seen))
+	for key := range t.seen {
+		keys = append(keys, key)
+	}
+	return keys
+}
+
+// withAliasesLock serializes one read-merge-write sequence against
+// every other process using the same data directory.
+func withAliasesLock(dataDir string, fn func() error) error {
+	lock := flock.New(AliasesPath(dataDir) + aliasesLockSuffix)
+	if err := lock.Lock(); err != nil {
+		return fmt.Errorf("model aliases: cannot lock the alias file: %w", err)
+	}
+	defer func() { _ = lock.Unlock() }()
+	return fn()
+}
+
+// readModelsFile parses the alias file, normalizing keys the same way
+// Load does. A missing file is an empty table; a malformed one is
+// errMalformed, and a file that exists but cannot be read is fatal,
+// because replacing it would drop every name it holds.
+func readModelsFile(path string) (map[string]string, error) {
 	out := map[string]string{}
 	data, err := os.ReadFile(path)
 	switch {
 	case err == nil:
 		var raw fileShape
 		if err := json.Unmarshal(data, &raw); err != nil {
-			return errMalformed
+			return nil, errMalformed
 		}
 		for key, name := range raw.Models {
 			key = strings.TrimSpace(key)
@@ -164,21 +248,9 @@ func (t *Table) Flush(dataDir string) error {
 			}
 		}
 	case !os.IsNotExist(err):
-		// A file that exists but cannot be read must never be replaced:
-		// doing so would drop every name it holds.
-		return fmt.Errorf("model aliases: cannot read the alias file: %w", err)
+		return nil, fmt.Errorf("model aliases: cannot read the alias file: %w", err)
 	}
-	grew := false
-	for key := range seen {
-		if _, ok := out[key]; !ok {
-			out[key] = ""
-			grew = true
-		}
-	}
-	if !grew {
-		return nil
-	}
-	return t.write(path, out)
+	return out, nil
 }
 
 // errMalformed is returned when the on-disk file cannot be parsed;
@@ -192,6 +264,11 @@ func (*malformedError) Error() string {
 }
 
 func (t *Table) write(path string, models map[string]string) error {
+	return writeModels(path, models)
+}
+
+// writeModels serializes models to path atomically, sorted by key.
+func writeModels(path string, models map[string]string) error {
 	keys := make([]string, 0, len(models))
 	for k := range models {
 		keys = append(keys, k)

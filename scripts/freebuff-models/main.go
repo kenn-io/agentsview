@@ -46,6 +46,16 @@ const catalogPath = "/api/v1/freebuff/models"
 // catalog fetch budget.
 const fetchTimeout = 10 * time.Second
 
+// desktopStatePathEnv is the desktop app's own override for its state
+// file, the one place its login token lives. FREEBUFF_DESKTOP_DIR is
+// AgentsView's session-root override and says nothing about where the
+// app keeps its login, so it is never consulted here.
+const desktopStatePathEnv = "FREEBUFF_DESKTOP_STATE_PATH"
+
+// desktopStateHint is the default login location in home-relative
+// form: safe to print, specific enough to act on.
+const desktopStateHint = "~/.config/freebuff-desktop/state.json"
+
 // maxHarvestFileBytes bounds how much of one config file the id
 // harvester reads. Config roots can hold large histories; ids are
 // short strings near the top of small files, so anything bigger is
@@ -78,7 +88,9 @@ type catalogDoc struct {
 
 func main() {
 	dataDir := flag.String("data-dir", "", "agentsview data directory holding model-aliases.json")
-	configRoot := flag.String("config-root", "", "Freebuff CLI config root to harvest model ids from")
+	configRoot := flag.String("config-root", "",
+		"Freebuff CLI config root to harvest model ids from "+
+			"(default ~/.config/manicode, or FREEBUFF_CONFIG_DIR)")
 	flag.Parse()
 	summary, err := run(context.Background(), *dataDir, *configRoot, nil, defaultAppRoot)
 	if err != nil {
@@ -97,11 +109,18 @@ func run(ctx context.Context, dataDirFlag, configRootFlag string, client *http.C
 	if err != nil {
 		return "", err
 	}
-	configRoot, err := resolveConfigRoot(configRootFlag)
+	configRoot, configSource, err := resolveConfigRoot(configRootFlag)
 	if err != nil {
 		return "", err
 	}
-	token, err := readAuthToken(resolveDesktopRoot(), appRoot)
+	if configRoot, err = requireConfigRoot(configRoot, configSource); err != nil {
+		return "", err
+	}
+	statePath, err := resolveDesktopStatePath()
+	if err != nil {
+		return "", err
+	}
+	token, err := readAuthToken(statePath, appRoot)
 	if err != nil {
 		return "", err
 	}
@@ -117,26 +136,28 @@ func run(ctx context.Context, dataDirFlag, configRootFlag string, client *http.C
 		return "", err
 	}
 	fetched := matchModels(doc, harvested)
-	current, _, err := readAliasModels(dataDir)
+	var added, kept, unresolved int
+	err = modelalias.Update(dataDir, func(current map[string]string) (map[string]string, error) {
+		merged, named, existing := mergeModels(current, fetched)
+		added, kept = named, existing
+		for _, name := range merged {
+			if strings.TrimSpace(name) == "" {
+				unresolved++
+			}
+		}
+		return merged, nil
+	})
 	if err != nil {
 		return "", err
 	}
-	merged, added, kept := mergeModels(current, fetched)
-	if !modelsEqual(current, merged) {
-		if err := writeMerged(dataDir, merged); err != nil {
-			return "", err
-		}
-	}
-	unresolved := 0
-	for _, name := range merged {
-		if strings.TrimSpace(name) == "" {
-			unresolved++
-		}
-	}
-	return fmt.Sprintf(
+	summary := fmt.Sprintf(
 		"model aliases: %d named, %d kept, %d still blank",
 		added, kept, unresolved,
-	), nil
+	)
+	if added > 0 {
+		summary += "\nRun `agentsview source sync --full` so existing sessions show the new names."
+	}
+	return summary, nil
 }
 
 // resolveDataDir applies the --data-dir flag, falling back to the
@@ -156,44 +177,75 @@ func resolveDataDir(flagValue string) (string, error) {
 }
 
 // resolveConfigRoot applies the --config-root flag, falling back
-// to FREEBUFF_CONFIG_DIR and then the default CLI config root.
-func resolveConfigRoot(flagValue string) (string, error) {
+// to FREEBUFF_CONFIG_DIR and then the CLI's own default config root,
+// ~/.config/manicode -- the directory its provider discovers
+// sessions under. A root that is missing is an error rather than an
+// empty harvest: succeeding without naming any models would look like
+// a healthy catalog fetch.
+func resolveConfigRoot(flagValue string) (root, source string, err error) {
 	if flagValue != "" {
-		return flagValue, nil
+		return flagValue, "--config-root", nil
 	}
 	if v := os.Getenv("FREEBUFF_CONFIG_DIR"); v != "" {
+		return v, "FREEBUFF_CONFIG_DIR", nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", "", errors.New("config root: cannot locate the home directory")
+	}
+	return filepath.Join(home, ".config", "manicode"),
+		"the default ~/.config/manicode", nil
+}
+
+// requireConfigRoot reports a missing root without echoing the path:
+// the caller names where the setting came from instead.
+func requireConfigRoot(root, source string) (string, error) {
+	info, err := os.Stat(root)
+	if err != nil || !info.IsDir() {
+		return "", fmt.Errorf(
+			"harvesting model ids: no Freebuff CLI config at %s — "+
+				"pass --config-root or set FREEBUFF_CONFIG_DIR",
+			source,
+		)
+	}
+	return root, nil
+}
+
+// resolveDesktopStatePath locates the desktop app's state.json. Its
+// own FREEBUFF_DESKTOP_STATE_PATH override wins; otherwise the app
+// keeps it under its fixed config root, beside the projects
+// directory AgentsView discovers.
+func resolveDesktopStatePath() (string, error) {
+	if v := strings.TrimSpace(os.Getenv(desktopStatePathEnv)); v != "" {
 		return v, nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", fmt.Errorf("config root: %w", err)
+		return "", errors.New(
+			"no Freebuff login: cannot locate the desktop app's home directory",
+		)
 	}
-	return filepath.Join(home, ".config", "freebuff"), nil
-}
-
-// resolveDesktopRoot locates the desktop app's config root, which
-// holds the login token. It mirrors the agent's own lookup.
-func resolveDesktopRoot() string {
-	if v := os.Getenv("FREEBUFF_DESKTOP_DIR"); v != "" {
-		return v
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(home, ".config", "freebuff-desktop")
+	return filepath.Join(home, ".config", "freebuff-desktop", "state.json"), nil
 }
 
 // readAuthToken returns the login token the desktop app stored for
 // appRoot. The token never leaves this process except in the
 // catalog request's Authorization header.
-func readAuthToken(desktopRoot, appRoot string) (string, error) {
-	if desktopRoot == "" {
-		return "", errors.New("no Freebuff login: desktop config root is unknown")
-	}
-	data, err := os.ReadFile(filepath.Join(desktopRoot, "state.json"))
+func readAuthToken(statePath, appRoot string) (string, error) {
+	data, err := os.ReadFile(statePath)
 	if err != nil {
-		return "", errors.New("no Freebuff login: cannot read the desktop app's state — sign in to Freebuff first")
+		if os.IsNotExist(err) {
+			return "", fmt.Errorf(
+				"no Freebuff login: no state file at %s — sign in to Freebuff, "+
+					"or set %s if the app keeps it elsewhere",
+				desktopStateHint, desktopStatePathEnv,
+			)
+		}
+		return "", fmt.Errorf(
+			"no Freebuff login: cannot read the desktop app's state at %s — "+
+				"check its permissions; signing in again will not help",
+			desktopStateHint,
+		)
 	}
 	var state struct {
 		AuthSessions map[string]struct {
@@ -357,37 +409,6 @@ func matchModels(doc catalogDoc, harvested map[string]bool) map[string]string {
 	return matched
 }
 
-// readAliasModels parses the current alias file, mirroring
-// modelalias.Load's normalization: keys trimmed, blank keys
-// dropped, names preserved as written. A missing file yields an
-// empty base; a malformed one is an error, because overwriting it
-// would clobber the operator's hand edits.
-func readAliasModels(dataDir string) (map[string]string, bool, error) {
-	models := map[string]string{}
-	data, err := os.ReadFile(modelalias.AliasesPath(dataDir))
-	if err != nil {
-		if os.IsNotExist(err) {
-			return models, false, nil
-		}
-		return nil, false, errors.New("reading model aliases: cannot read the alias file")
-	}
-	var raw struct {
-		Version int               `json:"version"`
-		Models  map[string]string `json:"models"`
-	}
-	if err := json.Unmarshal(data, &raw); err != nil || raw.Models == nil {
-		return nil, true, errors.New("reading model aliases: file is not valid JSON")
-	}
-	for key, name := range raw.Models {
-		key = strings.TrimSpace(key)
-		if key == "" {
-			continue
-		}
-		models[key] = name
-	}
-	return models, true, nil
-}
-
 // mergeModels folds fetched names into the current table. A name
 // already present wins, including an intentionally blank one; a
 // fetched name fills only a blank or missing key. It returns the
@@ -409,39 +430,4 @@ func mergeModels(current, fetched map[string]string) (map[string]string, int, in
 		}
 	}
 	return merged, added, kept
-}
-
-// modelsEqual reports whether two alias tables hold the same
-// keys with the same names.
-func modelsEqual(a, b map[string]string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for k, v := range a {
-		if bv, ok := b[k]; !ok || bv != v {
-			return false
-		}
-	}
-	return true
-}
-
-// writeMerged publishes the merged table through internal/modelalias:
-// atomic rename, owner-only mode, no hand-rolled write. Table has
-// no other constructor, so the merge seeds a fresh table via Merge,
-// which only adds absent keys — exactly the merged set — and Write
-// serializes it.
-func writeMerged(dataDir string, merged map[string]string) error {
-	scratch, err := os.MkdirTemp("", "freebuff-models")
-	if err != nil {
-		return errors.New("writing model aliases: cannot stage the alias file")
-	}
-	defer os.RemoveAll(scratch)
-	table := modelalias.Load(scratch)
-	if n := table.Merge(merged); n != len(merged) {
-		return errors.New("writing model aliases: merge dropped entries")
-	}
-	if err := table.Write(modelalias.AliasesPath(dataDir)); err != nil {
-		return errors.New("writing model aliases: cannot publish the alias file")
-	}
-	return nil
 }

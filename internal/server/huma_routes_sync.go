@@ -310,6 +310,7 @@ func (s *Server) syncEngineForLocal(ctx context.Context, local *db.DB) *syncpkg.
 		Machine:                 cfg.InstallationID,
 		BlockedResultCategories: cfg.ResultContentBlockedCategories,
 		ArchiveContent:          cfg.ArchiveContent,
+		ModelAliasesDir:         cfg.DataDir,
 		FrictionEnabled:         cfg.Friction.Enabled,
 		Emitter:                 emitter,
 	})

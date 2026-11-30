@@ -828,7 +828,7 @@ func buildFreebuffDesktopMessage(
 		metrics = freebuffDesktopMetrics{}
 	}
 
-	var text, thinking strings.Builder
+	var text, thinking, notices strings.Builder
 	toolCalls := 0
 	for _, part := range decodeFreebuffDesktopParts(row.partsJSON) {
 		switch part.Kind {
@@ -864,15 +864,26 @@ func buildFreebuffDesktopMessage(
 			)
 		case "notice":
 			// A notice is a diagnostic the app injected, not speech from
-			// either side.
-			message.Role = RoleSystem
-			message.IsSystem = true
-			freebuffDesktopAppendText(&text, freebuffDesktopNoticeText(part))
+			// either side. It is collected here and placed once the rest of
+			// the row is known: a turn that also carries prose, reasoning,
+			// tools, changes, or a compaction keeps its own role, model, and
+			// usage, while a row that is only diagnostics stays a system
+			// message.
+			freebuffDesktopAppendText(&notices, freebuffDesktopNoticeText(part))
 		case "ad":
 			// Sponsored placement is neither conversation content nor a tool
 			// result, so it is dropped. A message whose parts are only
 			// placements still survives as an assistant turn with no content.
 		}
+	}
+	if notices.Len() > 0 {
+		conversational := text.Len() > 0 || thinking.Len() > 0 ||
+			len(message.ToolCalls) > 0 || message.IsCompactBoundary
+		if !conversational {
+			message.Role = RoleSystem
+			message.IsSystem = true
+		}
+		freebuffDesktopAppendText(&text, notices.String())
 	}
 	for _, line := range freebuffDesktopAttachmentLines(row.attachmentsJSON) {
 		freebuffDesktopAppendText(&text, line)

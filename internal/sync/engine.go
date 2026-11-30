@@ -617,8 +617,10 @@ type Engine struct {
 	// modelAliases names opaque model keys a provider records
 	// instead of a model id. Nil when ModelAliasesDir is empty or
 	// the alias file is absent; parsers consult it through
-	// parsePolicyContext.
-	modelAliases *modelalias.Table
+	// parsePolicyContext. Guarded by modelAliasesMu because reloads
+	// swap it while parse contexts may still hold the old table.
+	modelAliasesMu gosync.RWMutex
+	modelAliases   *modelalias.Table
 	// modelAliasesDir is where the table flushes back to. Empty
 	// when no alias file is configured.
 	modelAliasesDir string
@@ -1057,6 +1059,10 @@ func pathWithinRoot(path, root string) bool {
 // the scheduler. Call once when the engine's owner shuts down;
 // safe to call repeatedly.
 func (e *Engine) Close() {
+	// A worker or audit pass can finish between two full syncs; recording
+	// the keys it met here keeps them from being rediscovered as unknown on
+	// the next start.
+	e.flushModelAliases()
 	e.signalSched.stop()
 }
 
@@ -1960,8 +1966,8 @@ func (e *Engine) applyChangedPathSyncLocked(
 // alias-consuming parser resolves opaque model keys against the operator's
 // table.
 func (e *Engine) parsePolicyContext(ctx context.Context) context.Context {
-	if e.modelAliases != nil {
-		ctx = parser.WithModelAliases(ctx, e.modelAliases)
+	if table := e.modelAliasTable(); table != nil {
+		ctx = parser.WithModelAliases(ctx, table)
 	}
 	if e.disableProjectDiscovery {
 		return parser.WithoutFilesystemProjectDiscovery(ctx)
@@ -1975,12 +1981,61 @@ func (e *Engine) parsePolicyContext(ctx context.Context) context.Context {
 // read-only parse-diff engine). A flush failure is logged, not
 // fatal: the table is an optimization over the operator's file.
 func (e *Engine) flushModelAliases() {
-	if e.modelAliases == nil || e.modelAliasesDir == "" {
+	if e.modelAliasesDir == "" || e.forceParse || e.ephemeral {
+		// A report-only (parse-diff) or throwaway engine never writes,
+		// including the operator's alias file: its parse is a comparison
+		// or a remote import, not a local source ingestion.
 		return
 	}
-	if err := e.modelAliases.Flush(e.modelAliasesDir); err != nil {
+	table := e.modelAliasTable()
+	if table == nil {
+		return
+	}
+	if err := table.Flush(e.modelAliasesDir); err != nil {
 		log.Printf("flushing model aliases: %v", err)
 	}
+}
+
+// modelAliasTable returns the current table under its lock. Parsers keep the
+// pointer they were handed, so a reload can swap the engine's table without
+// disturbing an in-flight parse.
+func (e *Engine) modelAliasTable() *modelalias.Table {
+	e.modelAliasesMu.RLock()
+	defer e.modelAliasesMu.RUnlock()
+	return e.modelAliases
+}
+
+// beginModelAliases reloads the table before a writable pass. The alias file
+// is shared with the freebuff-models helper and with a daemon worker, so a
+// long-lived engine must not keep using its startup snapshot: names the
+// operator added after startup would otherwise be replaced by raw keys on the
+// next import. Keys this engine recorded but has not flushed survive the
+// reload, because the fresh table merges them without claiming their names.
+func (e *Engine) beginModelAliases() {
+	if e.modelAliasesDir == "" {
+		return
+	}
+	fresh := modelalias.Load(e.modelAliasesDir)
+	e.modelAliasesMu.RLock()
+	previous := e.modelAliases
+	e.modelAliasesMu.RUnlock()
+	if previous != nil {
+		for _, key := range previous.UnflushedKeys() {
+			fresh.Record(key)
+		}
+	}
+	e.modelAliasesMu.Lock()
+	e.modelAliases = fresh
+	e.modelAliasesMu.Unlock()
+}
+
+// finishModelAliases persists the keys this pass met and then reloads, so the
+// next pass starts from the merged file rather than a stale in-memory view.
+// A failed flush keeps the table as it is; those keys stay pending rather than
+// being silently dropped by the reload.
+func (e *Engine) finishModelAliases() {
+	e.flushModelAliases()
+	e.beginModelAliases()
 }
 
 // file watcher threads the serve shutdown context through here.
@@ -2005,6 +2060,8 @@ func (e *Engine) syncPathsWithLockContext(ctx context.Context, paths []string, f
 	if e.refuseWriteInForceParse("SyncPaths") {
 		return nil
 	}
+	e.beginModelAliases()
+	defer e.finishModelAliases()
 	ctx = e.parsePolicyContext(ctx)
 	stats, tombstoned, err := func() (SyncStats, int, error) {
 		if err := e.lockSync(try); err != nil {
@@ -2929,6 +2986,8 @@ func (e *Engine) ResyncAll(
 	defer e.clearCurrentProgress()
 	defer func() { e.recordStartupReconciled(ctx, stats, nil) }()
 
+	e.beginModelAliases()
+	defer e.finishModelAliases()
 	stats, _ = e.resyncAllLocked(ctx, onProgress)
 	return stats
 }
@@ -2979,6 +3038,8 @@ func (e *Engine) resyncAllWithOptionsAndOperations(
 	defer e.clearCurrentProgress()
 	defer func() { e.recordStartupReconciled(ctx, stats, err) }()
 	opts.includePhaseDiagnostics = true
+	e.beginModelAliases()
+	defer e.finishModelAliases()
 	return e.resyncAllWithOptionsLocked(
 		ctx, onProgress, opts, ops,
 	)
@@ -3267,6 +3328,10 @@ func (e *Engine) ResyncBuild(
 	e.syncMu.Lock()
 	defer e.syncMu.Unlock()
 	defer e.clearCurrentProgress()
+	// A daemon worker builds the replacement and exits right after; saving
+	// its discovered keys here is the only chance before that handoff.
+	e.beginModelAliases()
+	defer e.finishModelAliases()
 	stats, err := e.resyncBuildLocked(
 		ctx, onProgress, RebuildOptions{}, productionRebuildOperations, false,
 	)
@@ -3297,6 +3362,9 @@ func (e *Engine) SwapResyncDatabase(
 // the next sync, never persisted). The caller invokes it immediately after a
 // successful SwapResyncDatabase.
 func (e *Engine) ResetCachesAfterSwap(ctx context.Context) error {
+	// The worker that built the replacement may have named keys; pick its
+	// file up before the next parent-side pass re-imports aliased models.
+	e.beginModelAliases()
 	e.clearTrustedSQLiteContainers()
 	e.clearTrustedOpenCodeStorageSessions()
 	e.clearVerifiedSources()
@@ -3557,6 +3625,8 @@ func (e *Engine) SyncThenRun(
 	if e.refuseWriteInForceParse("SyncThenRun") {
 		return SyncStats{}, nil
 	}
+	e.beginModelAliases()
+	defer e.finishModelAliases()
 	e.lockSyncWithProgress(onProgress)
 	defer e.notifyStartupReconciled()
 	// Defers run LIFO: Unlock runs before emit.
@@ -3672,6 +3742,8 @@ func (e *Engine) SyncThenRunWithRebuild(
 	if e.refuseWriteInForceParse("SyncThenRunWithRebuild") {
 		return SyncStats{}, nil
 	}
+	e.beginModelAliases()
+	defer e.finishModelAliases()
 	e.lockSyncWithProgress(onProgress)
 	defer e.notifyStartupReconciled()
 	defer func() {
@@ -4289,13 +4361,12 @@ func (e *Engine) syncAll(
 	}()
 	defer e.clearCurrentProgress()
 	defer func() { e.recordStartupReconciled(ctx, stats, ctx.Err()) }()
+	e.beginModelAliases()
+	defer e.finishModelAliases()
 	stats = e.syncAllLocked(
 		ctx, onProgress, time.Time{}, nil, syncWriteDefault, true,
 		forceFullParse && !allowCachedFailures,
 	)
-	if ctx.Err() == nil && !stats.Aborted && stats.ProcessingComplete() {
-		e.flushModelAliases()
-	}
 	return
 }
 
@@ -4337,6 +4408,8 @@ func (e *Engine) ReconcileWatchRootsWithStats(
 func (e *Engine) reconcileWatchRoots(
 	ctx context.Context, roots []string, full, force bool,
 ) error {
+	e.beginModelAliases()
+	defer e.finishModelAliases()
 	_, _, err := e.reconcileScopedWatchRoots(
 		ctx, "", roots, full, force, nil,
 	)
@@ -4354,6 +4427,8 @@ func (e *Engine) ReconcileProviderRoots(
 	if agent == "" {
 		return e.reconcileWatchRoots(ctx, roots, false, false)
 	}
+	e.beginModelAliases()
+	defer e.finishModelAliases()
 	_, _, err := e.reconcileScopedWatchRoots(
 		ctx, agent, roots, false, false, nil,
 	)
@@ -4390,6 +4465,8 @@ type ProviderRootsGroup struct {
 func (e *Engine) ReconcileProviderRootsGrouped(
 	ctx context.Context, groups []ProviderRootsGroup,
 ) error {
+	e.beginModelAliases()
+	defer e.finishModelAliases()
 	_, _, err := e.reconcileProviderRootsGroupedWithOutcomes(ctx, groups)
 	return err
 }
@@ -12181,6 +12258,34 @@ func (e *Engine) reconcileProviderHistoryContext(
 					candidate.Session.ID, reason)
 				return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
 			}
+		case parser.AgentFreebuffDesktop:
+			// The store keeps tool results only for a pruned recent window, so
+			// an unchanged call can come back without the result an earlier
+			// parse archived. Load the prior rows only when a call actually
+			// lacks one; a fully resolved parse stays read-free here.
+			if !ingest.HasToolCallsWithoutResults(candidate.Messages) ||
+				(prior != nil && len(prior.Messages) > 0) {
+				break
+			}
+			store := e.historyStore()
+			stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
+			if err != nil {
+				return ingest.HistoryResult{}, err
+			}
+			if stored == nil {
+				break
+			}
+			messages, messagesErr := store.GetAllMessages(
+				ctx, candidate.Session.ID,
+			)
+			if messagesErr != nil {
+				return ingest.HistoryResult{}, messagesErr
+			}
+			if len(messages) > 0 {
+				prior = &ingest.PriorSession{
+					Session: *stored, Messages: messages,
+				}
+			}
 		case parser.AgentRooCode, parser.AgentKiloLegacy, parser.AgentCline:
 			if len(candidate.Messages) > 0 {
 				break
@@ -13431,6 +13536,8 @@ func (e *Engine) syncSingleSessionContext(ctx context.Context, sessionID string,
 	if e.sourceSyncErr != nil {
 		return e.sourceSyncErr
 	}
+	e.beginModelAliases()
+	defer e.finishModelAliases()
 	if e.refuseWriteInForceParse("SyncSingleSession") {
 		return fmt.Errorf(
 			"cannot sync session %s on a report-only (parse-diff) engine",
