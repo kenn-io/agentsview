@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -158,9 +159,11 @@ func setupItems(agent string, force, withMCP bool) ([]agentsetup.Item, error) {
 // records which session launched a new one.
 func sessionStartHookOptions() agenthook.InstallOptions {
 	return agenthook.InstallOptions{
-		Executable: "agentsview",
+		Executable: sessionStartHookExecutable(),
 		Arguments:  []string{"memory", "session-start", "--hook"},
-		Marker:     "agentsview memory session-start",
+		// The marker leaves out the executable, which may be a path such
+		// as C:\Apps\agentsview.exe that "agentsview memory" does not match.
+		Marker: "memory session-start --hook",
 		Hooks: []agenthook.Hook{{
 			Event:   agenthook.EventSessionStart,
 			Timeout: 10 * time.Second,
@@ -169,6 +172,36 @@ func sessionStartHookOptions() agenthook.InstallOptions {
 }
 
 var setupHooks = agentsetup.Hooks
+
+// runningExecutable is os.Executable; tests replace it because the test
+// binary is not agentsview.
+var runningExecutable = os.Executable
+
+// sessionStartHookExecutable names the agentsview the hook runs. When PATH
+// finds this binary, the hook keeps the bare command, so hooks already
+// installed stay unchanged. Otherwise the hook names this binary's absolute
+// path: an agent cannot run a bare agentsview that is not on its PATH, such
+// as one an app manager installed outside PATH on Windows.
+func sessionStartHookExecutable() string {
+	running, err := runningExecutable()
+	if err != nil {
+		return "agentsview"
+	}
+	found, err := exec.LookPath("agentsview")
+	if err == nil && sameExecutable(found, running) {
+		return "agentsview"
+	}
+	return running
+}
+
+func sameExecutable(a, b string) bool {
+	infoA, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	infoB, err := os.Stat(b)
+	return err == nil && os.SameFile(infoA, infoB)
+}
 
 func setupMCP(agent string) agentsetup.Item {
 	return agentsetup.MCP(agent, "agentsview", memoryMCPServer())

@@ -2525,7 +2525,8 @@ the skill without inspecting or changing the MCP entry.
 The SessionStart hook refreshes memory and links runs to their launching
 session on Linux and Windows. Parent linking on macOS is unverified. Codex
 launchers link to the thread. Codex requires you to trust a new hook in
-`/hooks`.
+`/hooks`. The hook runs `agentsview` when that command on `PATH` is the
+binary that ran setup, and that binary's full path otherwise.
 
 A ClickHouse sidebar hides automated launched runs.
 

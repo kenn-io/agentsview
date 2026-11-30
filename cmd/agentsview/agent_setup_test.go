@@ -457,16 +457,19 @@ func TestAgentSetupWithoutMCPTwoAgentsPartialFailure(t *testing.T) {
 }
 
 func TestAgentSetupInstallsSessionStartHook(t *testing.T) {
+	const existing = `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"user-hook"}]}]}}`
 	for _, tc := range []struct {
-		agent, config, existing string
-		mcp                     bool
+		agent, config string
+		mcp, onPath   bool
 	}{
-		{"claude", ".claude/settings.json", `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"user-hook"}]}]}}`, true},
-		{"claude", ".claude/settings.json", `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"user-hook"}]}]}}`, false},
-		{"codex", ".codex/hooks.json", `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"user-hook"}]}]}}`, true},
-		{"codex", ".codex/hooks.json", `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"user-hook"}]}]}}`, false},
+		{"claude", ".claude/settings.json", true, true},
+		{"claude", ".claude/settings.json", false, true},
+		{"claude", ".claude/settings.json", false, false},
+		{"codex", ".codex/hooks.json", true, true},
+		{"codex", ".codex/hooks.json", false, true},
+		{"codex", ".codex/hooks.json", false, false},
 	} {
-		t.Run(fmt.Sprintf("%s mcp=%t", tc.agent, tc.mcp), func(t *testing.T) {
+		t.Run(fmt.Sprintf("%s mcp=%t on PATH=%t", tc.agent, tc.mcp, tc.onPath), func(t *testing.T) {
 			home := t.TempDir()
 			setDoctorMemoryTestEnvironment(t, home)
 			setupHooks = agentsetup.Hooks
@@ -475,21 +478,32 @@ func TestAgentSetupInstallsSessionStartHook(t *testing.T) {
 			if runtime.GOOS == "windows" {
 				name += ".exe"
 			}
-			require.NoError(t, os.WriteFile(filepath.Join(os.Getenv("PATH"), name), []byte("#!/bin/sh\n"), 0o755))
+			running := filepath.Join(os.Getenv("PATH"), name)
+			if !tc.onPath {
+				// Named as on Windows, where "agentsview memory" is not in the hook.
+				running = filepath.Join(t.TempDir(), "agentsview.exe")
+			}
+			require.NoError(t, os.WriteFile(running, []byte("#!/bin/sh\n"), 0o755))
+			original := runningExecutable
+			t.Cleanup(func() { runningExecutable = original })
+			runningExecutable = func() (string, error) { return running, nil }
 			path := filepath.Join(home, tc.config)
 			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-			require.NoError(t, os.WriteFile(path, []byte(tc.existing), 0o600))
+			require.NoError(t, os.WriteFile(path, []byte(existing), 0o600))
 
 			args := []string{"agent", "setup", "--agent", tc.agent, "--json"}
 			if !tc.mcp {
 				args = append(args, "--mcp=false")
 			}
-			out, err := executeCommand(newRootCommand(), args...)
-			if tc.agent == "codex" {
-				// The fake Codex cannot report whether hooks are enabled.
-				require.ErrorContains(t, err, "agent setup is not ready")
-			} else {
-				require.NoError(t, err, out)
+			// The second run finds the first run's hook rather than adding another.
+			for range 2 {
+				out, err := executeCommand(newRootCommand(), args...)
+				if tc.agent == "codex" {
+					// The fake Codex cannot report whether hooks are enabled.
+					require.ErrorContains(t, err, "agent setup is not ready")
+				} else {
+					require.NoError(t, err, out)
+				}
 			}
 
 			data, err := os.ReadFile(path)
@@ -516,7 +530,14 @@ func TestAgentSetupInstallsSessionStartHook(t *testing.T) {
 			}
 			require.Contains(t, commands, "user-hook")
 			require.Len(t, commands, 2, string(data))
-			require.Contains(t, strings.Join(commands, "\n"), "agentsview memory session-start --hook")
+			hook := commands[slices.IndexFunc(commands, func(command string) bool { return command != "user-hook" })]
+			require.Contains(t, hook, "memory session-start --hook")
+			if tc.onPath {
+				require.True(t, strings.HasPrefix(hook, "agentsview "), hook)
+			} else {
+				// An agent cannot find agentsview on PATH, so the hook names this binary.
+				require.Contains(t, hook, running)
+			}
 		})
 	}
 }
