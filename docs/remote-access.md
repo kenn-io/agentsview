@@ -283,14 +283,15 @@ AgentsView reports that as a failure instead of skipping the host.
   fails with an error that names this cause.
 - The first sync to a remote, and the first after each upgrade, uploads about 50
   MB. A development build uploads itself again after each rebuild.
-- A `serve` process killed with `SIGKILL` can leave one
-  `agentsview-sqlite-snapshot-*` directory on the remote. Snapshots use the user
-  cache at `<user cache>/agentsview/tmp` (`~/.cache/agentsview/tmp` on Linux)
-  first, unless a temporary directory override is set; then they use the temp
+- AgentsView removes each snapshot after adding it to the archive. A `serve`
+  process killed with `SIGKILL` can leave `agentsview-sqlite-snapshot-*`
+  directories on the remote. Later syncs do not clean them; delete them when no
+  sync is active. Snapshots use `<user cache>/agentsview/tmp` first
+  (`~/.cache/agentsview/tmp` on Linux), unless a temporary directory override
+  is set; then they use the temp
   directory first. They try the other location if the first fails. The temp
   directory follows `TMPDIR` on Unix, `TMP` or `TEMP` on Windows, and
-  `SystemTemp` for Windows SYSTEM processes, or the platform default. A leftover
-  directory is safe to delete.
+  `SystemTemp` for Windows SYSTEM processes, or the platform default.
 - Offline detection depends on OpenSSH's English error text. With another ssh
   client or new OpenSSH wording, AgentsView reports an unreachable host as a
   failure instead of skipping it.
