@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"encoding/json/v2"
 	"fmt"
 	"strings"
 	"testing"
@@ -13,7 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
-func checkProviderRepair(t *testing.T, e *Engine, d *db.DB, id string, fail int, repair *int) {
+func checkProviderRepair(t *testing.T, e *Engine, d *db.DB, id string, fail int, repair *int) string {
 	t.Helper()
 	ctx := t.Context()
 	require.Equal(t, 1, e.SyncAll(ctx, nil).Synced)
@@ -33,10 +34,11 @@ func checkProviderRepair(t *testing.T, e *Engine, d *db.DB, id string, fail int,
 				require.NotNil(t, f.RepairOrdinal)
 				require.Equal(t, *repair, *f.RepairOrdinal)
 			}
-			return
+			return f.ErrorKey
 		}
 	}
 	require.FailNowf(t, "missing error finding", "ordinal %d", fail)
+	return ""
 }
 
 func TestClaudeRepairPayload(t *testing.T) {
@@ -118,6 +120,23 @@ func TestTraeXFrictionRetryBlocks(t *testing.T) {
 		}
 		return out
 	}
+	check := func(t *testing.T, repair *int, outputs ...any) string {
+		t.Helper()
+		id, root := writeCodexOutputs(t, outputs...)
+		d := openTestDB(t)
+		e := NewEngine(t.Context(), d, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentTraeX: {root}}, Machine: "local", FrictionEnabled: true})
+		t.Cleanup(e.Close)
+		return checkProviderRepair(t, e, d, "traex:"+id, 1, repair)
+	}
+	t.Run("failure after newline", func(t *testing.T) {
+		key := check(t, new(2), blocks("command not found\n", "--- FAIL: TestExample"), "ok")
+		require.Equal(t, friction.ErrorKey("exec_command", "--- FAIL: TestExample"), key)
+	})
+	t.Run("custom output", func(t *testing.T) {
+		check(t, nil, customRetryOutput{"errored", "tool unavailable"},
+			customRetryOutput{"", blocks("log", `{"session_id":1}`)})
+		check(t, new(2), customRetryOutput{"errored", "tool unavailable"}, customRetryOutput{"", "ok"})
+	})
 	for _, tc := range []struct {
 		name  string
 		retry any
@@ -127,6 +146,11 @@ func TestTraeXFrictionRetryBlocks(t *testing.T) {
 		{"missing output", "missing field", nil},
 		{"null output", nil, nil},
 		{"running envelope", blocks("log", `{"session_id":"s1","output":"running"}`), nil},
+		{"split zero exit", blocks("Exit code: 0\n", "Wall time: 1 second\nOutput:\nFAIL sample"), new(2)},
+		{"split object with tail", blocks(`{"sess`, `ion_id":1}`+"\ntail"), nil},
+		{"split truncated object", blocks(`{"sess`, `ion_id":1`), nil},
+		{"split process header", blocks("log", "Process run", "ning with session ID 1"), nil},
+		{"split script header", blocks("log", "Script run", "ning with cell ID g1"), nil},
 		{"split running envelope", blocks("log", `{"sess`, `ion_id":"s1"}`), nil},
 		{"running header", blocks("log", "Script running with cell ID g1"), nil},
 		{"nonzero exit", blocks("log", "Exit code: 1"), nil},
@@ -134,23 +158,39 @@ func TestTraeXFrictionRetryBlocks(t *testing.T) {
 		{"business JSON", blocks("log", `{"foo":"bar"}`), new(2)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			id, root := writeCodexRetry(t, tc.retry)
-			d := openTestDB(t)
-			e := NewEngine(t.Context(), d, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentTraeX: {root}}, Machine: "local", FrictionEnabled: true})
-			t.Cleanup(e.Close)
-			checkProviderRepair(t, e, d, "traex:"+id, 1, tc.want)
+			check(t, tc.want, "command not found", tc.retry)
 		})
 	}
 }
 
 func writeCodexRetry(t *testing.T, retries ...any) (id, root string) {
 	t.Helper()
+	return writeCodexOutputs(t, append([]any{"command not found"}, retries...)...)
+}
+
+type customRetryOutput struct {
+	Status string `json:"status,omitempty"`
+	Output any    `json:"output"`
+}
+
+func writeCodexOutputs(t *testing.T, outputs ...any) (id, root string) {
+	t.Helper()
 	id = "019eb791-cf7d-75c1-8439-9ed74c122b10"
 	const ts = "2024-01-01T10:00:03Z"
 	lines := []string{testjsonl.CodexSessionMetaJSON(id, "/workspace", "codex_cli_rs", ts), testjsonl.CodexMsgJSON("user", "run test", ts)}
-	for i, s := range append([]any{"command not found"}, retries...) {
+	for i, s := range outputs {
 		callID := fmt.Sprint("c", i)
 		output := testjsonl.CodexFunctionCallOutputJSON(callID, s, ts)
+		if custom, ok := s.(customRetryOutput); ok {
+			payload := struct {
+				customRetryOutput
+				Type   string `json:"type"`
+				CallID string `json:"call_id"`
+			}{custom, "custom_tool_call_output", callID}
+			raw, err := json.Marshal(payload)
+			require.NoError(t, err)
+			output = fmt.Sprintf(`{"type":"response_item","timestamp":%q,"payload":%s}`, ts, raw)
+		}
 		switch s {
 		case "missing field":
 			output = fmt.Sprintf(`{"type":"response_item","timestamp":%q,"payload":{"type":"function_call_output","call_id":%q}}`, ts, callID)

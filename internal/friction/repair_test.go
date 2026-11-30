@@ -89,10 +89,18 @@ func TestCodexSplitExecBlocks(t *testing.T) {
 		want  repairOutcome
 	}{
 		{"running", []string{`{"sess`, `ion_id":"s1","output":"running"}`}, repairUnknown},
+		{"object with trailing output", []string{`{"sess`, `ion_id":1}` + "\ntail"}, repairUnknown},
+		{"truncated object", []string{`{"sess`, `ion_id":1`}, repairUnknown},
+		{"split zero exit", []string{"Exit code: 0\n", "Wall time: 1 second\nOutput:\nFAIL sample"}, repairPassed},
+		{"split process header", []string{"log", "Process run", "ning with session ID 1"}, repairUnknown},
+		{"split script header", []string{"log", "Script run", "ning with cell ID g1"}, repairUnknown},
+		{"running after exit header", []string{"Exit code: 0\nWall time: 1 second\nOutput:\nok", "Process running with session ID 1"}, repairUnknown},
+		{"split failure summary", []string{"FA", "IL example/build"}, repairFailed},
 		{"chunk between logs", []string{"log", `{"ch`, `unk_id":"c1"}`, "tail"}, repairUnknown},
 		{"nonzero", []string{"log", `{"metadata":{`, `"exit_code":1}}`}, repairFailed},
 		{"zero", []string{"log", `{"output":"ok","metadata":{`, `"exit_code":0}}`, "tail"}, repairPassed},
 		{"space inside key", []string{`{"output":"ok","metadata":{"exit_`, ` code":0}}`}, repairUnknown},
+		{"running in remainder", []string{`{"sample":`, `{"session_id":1}}` + "\nProcess run", "ning with session ID 1"}, repairUnknown},
 		{"business payload", []string{"log", `{"sample":`, `{"session_id":"s1"}`, `}`}, repairPassed},
 		{"running after zero", []string{`{"output":"","metadata":{"exit_code":0}}`, `{"sess`, `ion_id":"s1"}`}, repairUnknown},
 	} {
@@ -107,6 +115,16 @@ func TestCodexSplitExecBlocks(t *testing.T) {
 			require.True(t, handled)
 			assert.Equal(t, tc.want, got)
 		})
+	}
+}
+
+func TestCodexCustomBashOutput(t *testing.T) {
+	call := RawToolCall{
+		Category: "Bash", EventSource: "custom_tool_call_output", EventStatus: "completed",
+		LastEventContent: `[{"type":"text","text":"log"},{"type":"text","text":"{\"session_id\":1}"}]`,
+	}
+	for _, agent := range parser.CodexFormatAgents() {
+		assert.Equal(t, repairUnknown, call.repairOutcome(string(agent), false))
 	}
 }
 
@@ -142,6 +160,13 @@ func TestCodexProjectedImageOutcome(t *testing.T) {
 	got, handled := codexExecOutcome(before+image+after, false)
 	require.True(t, handled)
 	assert.Equal(t, repairUnknown, got)
+
+	// A running header split by an image is not a status, even when its
+	// caption would complete the line.
+	const split = `[{"type":"text","text":"Process run"},` + image + `},{"type":"text","text":"ning with session ID 17"}]`
+	got, handled = codexExecOutcome(split, false)
+	require.True(t, handled)
+	assert.Equal(t, repairPassed, got)
 }
 
 func TestCodexRunningRetry(t *testing.T) {

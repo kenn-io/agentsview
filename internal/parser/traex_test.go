@@ -673,6 +673,8 @@ func TestTraeXProviderHistoryMutationIncremental(t *testing.T) {
 
 func TestTraeXProviderHistoryMutationToolOutputs(t *testing.T) {
 	const mixedImage = `[{"type":"text","text":"Done"},{"type":"image","url":"https://example.com/image.png"}]`
+	const splitRunning = `[{"type":"text","text":"log"},{"type":"text","text":"Process run"},{"type":"text","text":"ning with session ID 1"}]`
+	const trailingText = `[{"type":"text","text":"{\"sess"},{"type":"text","text":"ion_id\":1}\ntail"}]`
 	const logAndStatus = `[{"type":"text","text":"log"},{"type":"output_text","text":"{\"session_id\":\"s1\",\"output\":\"running\"}"}]`
 	tests := []struct {
 		name         string
@@ -684,6 +686,10 @@ func TestTraeXProviderHistoryMutationToolOutputs(t *testing.T) {
 		{"split text JSON", "spawn_agent", `[{"type":"text","text":"{\"agent_id\":\"ch"},{"type":"output_text","text":"ild\"}"}]`, nil, "traex:child"},
 		{"split exec JSON", "shell", `[{"type":"text","text":"{\"output\":\"ok\",\"metadata\":{"},{"type":"output_text","text":"\"exit_code\":0}}"}]`, new(`{"output":"ok","metadata":{"exit_code":0}}`), ""},
 		{"split text", "shell", `[{"type":"input_text","text":"Do"},{"type":"text","text":"ne\n"},{"type":"output_text","text":"now"}]`, new("Done\nnow"), ""},
+		{"split zero exit", "shell", `[{"type":"text","text":"Exit code: 0\n"},{"type":"text","text":"Wall time: 1 second\nOutput:\nFAIL sample"}]`, new("Exit code: 0\nWall time: 1 second\nOutput:\nFAIL sample"), ""},
+		{"failure after newline", "shell", `[{"type":"text","text":"command not found\n"},{"type":"text","text":"--- FAIL: TestExample"}]`, new("command not found\n--- FAIL: TestExample"), ""},
+		{"split running header", "shell", splitRunning, new(splitRunning), ""},
+		{"split object with tail", "shell", trailingText, new(trailingText), ""},
 		{"split diagnostic", "shell", `[{"type":"text","text":"error: missing "},{"type":"text","text":"file"}]`, new("error: missing file"), ""},
 		{"mixed image", "shell", mixedImage, new(mixedImage), ""},
 		{"log and status", "shell", logAndStatus, new(logAndStatus), ""},

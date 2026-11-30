@@ -7,6 +7,8 @@ import (
 	"path"
 	"regexp"
 	"strings"
+
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 var errorColor = regexp.MustCompile(`\x1b\[[0-9:;]*m`)
@@ -43,25 +45,23 @@ var errorNoise = []struct {
 	{regexp.MustCompile(`(^|[^\w./\\])(?:[a-zA-Z]:[/\\]|\\\\|/[^/\s:"'<>|,;()\[\]])[^\s:"'<>|,;()\[\]]*`), `${1}<path>`},
 }
 
-const codexWallTimeLine = `Wall time: [0-9]+(?:\.[0-9]+)? seconds?\r?\n`
-
-var codexOutputHeader = regexp.MustCompile(`^(?:Exit code: (-?[0-9]+)\r?\n` + codexWallTimeLine + `Output:|` +
-	`Chunk ID: [^\r\n]+\r?\n` + codexWallTimeLine + `Process exited with code (-?[0-9]+)\r?\n(?:Original token count: [0-9]+\r?\n)?(?:Final output|Output):)(?:\r?\n|$)`)
-
 // Strip execution metadata only for lookup keys. Display text and filing
 // fingerprints continue to use the original result.
 func errorKeyBody(text string) string {
-	if blocks := codexTextBlocks(text); len(blocks) != 0 {
-		// A typed text array alone can be ordinary business data. Only
-		// unwrap it when a block actually contains an execution envelope.
-		unwrapped := false
-		for i, block := range blocks {
-			blocks[i] = codexErrorBody(block)
-			unwrapped = unwrapped || blocks[i] != block
+	// A typed text array alone can be ordinary business data. Only unwrap
+	// it when a block actually contains an execution envelope.
+	var blocks []string
+	unwrapped := false
+	for _, run := range codexTextRuns(text) {
+		for _, block := range run {
+			block = strings.TrimSpace(block)
+			body := codexErrorBody(block)
+			blocks = append(blocks, body)
+			unwrapped = unwrapped || body != block
 		}
-		if unwrapped {
-			return strings.Join(blocks, "\n")
-		}
+	}
+	if unwrapped {
+		return strings.Join(blocks, "\n")
 	}
 	return codexErrorBody(text)
 }
@@ -74,8 +74,8 @@ func codexErrorBody(text string) string {
 			return output
 		}
 	}
-	if header := codexOutputHeader.FindStringIndex(text); header != nil && CleanErrorText(text[header[1]:]) != "" {
-		return text[header[1]:]
+	if end, _ := parser.CodexExitHeader(text); end != 0 && CleanErrorText(text[end:]) != "" {
+		return text[end:]
 	}
 	return text
 }

@@ -1611,11 +1611,30 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
+const codexWallTimeLine = `Wall time: [0-9]+(?:\.[0-9]+)? seconds?\r?\n`
+
+var codexOutputHeader = regexp.MustCompile(`^(?:Exit code: (-?[0-9]+)\r?\n` + codexWallTimeLine + `Output:|` +
+	`Chunk ID: [^\r\n]+\r?\n` + codexWallTimeLine + `Process exited with code (-?[0-9]+)\r?\n(?:Original token count: [0-9]+\r?\n)?(?:Final output|Output):)(?:\r?\n|$)`)
+
+// CodexExitHeader reports the body offset and success of a textual execution
+// result. A zero offset means the output has no complete exit header.
+func CodexExitHeader(text string) (end int, success bool) {
+	match := codexOutputHeader.FindStringSubmatchIndex(text)
+	if match == nil {
+		return 0, false
+	}
+	start, stop := match[2], match[3]
+	if start < 0 {
+		start, stop = match[4], match[5]
+	}
+	return match[1], strings.TrimLeft(text[start:stop], "-0") == ""
+}
+
 // TraeX splits both display strings and JSON documents across text blocks.
 // When a result isn't one JSON document, keep block boundaries around objects
 // and status lines: a preceding log fragment must not hide a command's outcome.
 var (
-	traexExecBlockStart = regexp.MustCompile(`(?i)^(?:\{|Chunk ID:|Wall time\b|Process (?:running with session ID|exited with code)\b|Script running with cell ID\b|Exit(?:ed with)? (?:status|code)\b)`)
+	traexExecBlockStart = regexp.MustCompile(`(?i)^(?:Chunk ID:|Wall time\b|Process (?:running with session ID|exited with code)\b|Script running with cell ID\b|Exit(?:ed with)? (?:status|code)\b)`)
 	traexFailureLine    = regexp.MustCompile(`(?i)^(?:--- FAIL:|FAIL(?:ED)?(?:\s|$)|build failed\b|(?:fatal|error):\s|[1-9]\d* (?:tests? )?failed\b)`)
 )
 
@@ -1636,14 +1655,27 @@ func parseCodexFunctionOutput(
 			raw, explicitText = strings.Join(blocks, ""), true
 		}
 	}
+	joined := raw
 	raw = strings.TrimSpace(raw)
 	if gjson.Valid(raw) {
 		return gjson.Parse(raw), raw, explicitText
 	}
 	if len(blocks) > 1 {
+		headerEnd, _ := CodexExitHeader(raw)
 		for i, block := range blocks {
-			line := strings.TrimSpace(block)
-			if traexExecBlockStart.MatchString(line) || (i > 0 && traexFailureLine.MatchString(line)) {
+			suffix := strings.TrimSpace(joined)
+			joined = joined[len(block):]
+			if strings.HasPrefix(suffix, "{") {
+				return out, out.Raw, true
+			}
+			// Inside the leading exit header, Wall time and Process exited
+			// are continuation lines, not independent statuses.
+			if i == 0 || len(suffix) > len(raw)-headerEnd {
+				continue
+			}
+			prev := blocks[i-1]
+			if traexExecBlockStart.MatchString(suffix) || (!strings.HasSuffix(prev, "\n") &&
+				!strings.HasSuffix(prev, "\r") && traexFailureLine.MatchString(suffix)) {
 				return out, out.Raw, true
 			}
 		}

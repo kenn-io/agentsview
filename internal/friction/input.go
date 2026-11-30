@@ -86,7 +86,7 @@ func (c RawToolCall) repairOutcome(agent string, failed bool) repairOutcome {
 		return repairUnknown // stripped by storage policy
 	}
 	if c.Category == "Bash" || (c.Category == "" && parser.NormalizeToolCategory(c.ToolName) == "Bash") {
-		if c.EventSource == "function_call_output" && parser.IsCodexFormatAgent(parser.AgentType(agent)) {
+		if (c.EventSource == "function_call_output" || c.EventSource == "custom_tool_call_output") && parser.IsCodexFormatAgent(parser.AgentType(agent)) {
 			if outcome, ok := codexExecOutcome(c.LastEventContent, failed); ok {
 				return outcome
 			}
@@ -153,7 +153,7 @@ var (
 
 // A function_call_output may carry typed content blocks instead of a string.
 // Validate the whole array before interpreting any text as execution status.
-func codexTextBlocks(text string) []string {
+func codexTextRuns(text string) [][]string {
 	if !strings.HasPrefix(text, "[") {
 		return nil
 	}
@@ -163,7 +163,7 @@ func codexTextBlocks(text string) []string {
 	}
 	// A valid array may contain no text (including an explicit empty result).
 	// Keep nil for arrays whose shape we couldn't validate.
-	texts := make([]string, 0, len(blocks))
+	texts := make([][]string, 0)
 	var run []string
 	for _, raw := range blocks {
 		var tag struct {
@@ -212,60 +212,59 @@ func codexTextBlocks(text string) []string {
 		}
 		// An image ends the contiguous text run; its caption is never output.
 		texts = appendCodexTextRun(texts, run)
-		run = run[:0]
+		run = nil
 	}
 	return appendCodexTextRun(texts, run)
 }
 
-// Only join blocks that together form one JSON object. Headers and ordinary
-// log lines on either side keep their own boundaries for status and key lookup.
-func appendCodexTextRun(dst, run []string) []string {
-	var joined string
+// Plain text retains its original boundaries. An object occupies its own run,
+// so neither its nested fields nor text across it becomes a status header.
+func appendCodexTextRun(dst [][]string, run []string) [][]string {
+	joined := strings.Join(run, "")
 	for len(run) > 0 {
-		block, count := run[0], 1
-		if len(run) > 1 && strings.HasPrefix(strings.TrimSpace(block), "{") {
-			if joined == "" {
-				joined = strings.Join(run, "")
+		i := slices.IndexFunc(run, func(s string) bool { return strings.HasPrefix(strings.TrimSpace(s), "{") })
+		if i < 0 {
+			return append(dst, run)
+		}
+		if i > 0 {
+			dst = append(dst, run[:i])
+			for _, block := range run[:i] {
+				joined = joined[len(block):]
 			}
-			block, count = codexObjectSpan(joined, run)
+			run = run[i:]
 		}
-		dst = append(dst, strings.TrimSpace(block))
-		if joined != "" {
-			joined = joined[len(block):]
+		end := codexObjectSpan(joined, run[0])
+		dst = append(dst, []string{joined[:end]})
+		joined = joined[end:]
+		for len(run) > 0 && len(run[0]) <= end {
+			end -= len(run[0])
+			run = run[1:]
 		}
-		run = run[count:]
+		if end > 0 {
+			run[0] = run[0][end:] // trailing text in the object's last block
+		}
 	}
 	return dst
 }
 
-func codexObjectSpan(joined string, blocks []string) (string, int) {
-	// Find the end with a JSON decoder, not by trimming fragments or matching
-	// braces inside strings. The envelope decoder still rejects duplicate keys.
+func codexObjectSpan(joined, first string) int {
+	// The envelope decoder still rejects duplicate keys.
 	dec := jsontext.NewDecoder(strings.NewReader(joined), jsontext.AllowDuplicateNames(true))
-	if dec.SkipValue() != nil {
-		return blocks[0], 1
+	if dec.SkipValue() == nil {
+		return int(dec.InputOffset())
 	}
-	end := int(dec.InputOffset())
-	size := 0
-	for i, block := range blocks {
-		size += len(block)
-		if size < end {
-			continue
-		}
-		if strings.TrimSpace(joined[end:size]) == "" {
-			return joined[:size], i + 1
-		}
-		break
+	if codexEnvelopeKey.MatchString(joined) {
+		return len(joined) // a truncated envelope; its key can span blocks
 	}
-	return blocks[0], 1
+	return len(first)
 }
 
 // The bool reports whether the caller should use this outcome, including
 // repairUnknown when a structured result lacks reliable completion evidence.
 func codexExecOutcome(text string, failed bool) (repairOutcome, bool) {
 	text = strings.TrimSpace(text)
-	blocks := codexTextBlocks(text)
-	if blocks == nil {
+	runs := codexTextRuns(text)
+	if runs == nil {
 		// An unsupported or truncated content-block array has no trustworthy completion evidence.
 		if strings.HasPrefix(text, "[") && (jsontext.Value(text).IsValid() || codexTruncatedArray.MatchString(text)) {
 			return repairUnknown, true
@@ -274,38 +273,58 @@ func codexExecOutcome(text string, failed bool) (repairOutcome, bool) {
 	}
 	// A session handle in any block leaves the call pending. Otherwise a
 	// failure takes precedence over a successful exit in another block.
-	outcome, recognized := repairUnknown, false
-	for _, block := range blocks {
-		if o, ok := codexTextOutcome(block); ok {
-			if o == repairUnknown {
-				return o, true
+	outcome, recognized := repairPassed, false
+	for _, run := range runs {
+		suffix := strings.Join(run, "")
+		for i, block := range run {
+			if o, ok := codexTextOutcome(strings.TrimSpace(block)); ok {
+				outcome, recognized = min(outcome, o), true
 			}
-			if !recognized || o == repairFailed {
-				outcome = o
+			// Join only contiguous plain text: object runs are singletons.
+			if i+1 < len(run) {
+				if o, ok := codexHeaderOutcome(strings.TrimSpace(suffix)); ok {
+					outcome, recognized = min(outcome, o), true
+				}
 			}
-			recognized = true
+			if outcome == repairUnknown {
+				return outcome, true
+			}
+			suffix = suffix[len(block):]
 		}
 	}
 	if recognized {
 		return outcome, true
 	}
-	// Without an explicit exit envelope, scan only decoded text blocks so
-	// raw JSON fields such as image captions are never re-scanned by the caller.
-	if failed || slices.ContainsFunc(blocks, negativeResult.MatchString) {
+	// Only when there is no execution status, check both block boundaries
+	// and the uninterrupted text. Neither view includes image captions.
+	if failed {
 		return repairFailed, true
+	}
+	for _, run := range runs {
+		if slices.ContainsFunc(run, negativeResult.MatchString) ||
+			(len(run) > 1 && negativeResult.MatchString(strings.Join(run, ""))) {
+			return repairFailed, true
+		}
 	}
 	return repairPassed, true
 }
 
-func codexTextOutcome(text string) (repairOutcome, bool) {
+func codexHeaderOutcome(text string) (repairOutcome, bool) {
 	if codexRunningHeader.MatchString(text) {
 		return repairUnknown, true
 	}
-	if header := codexOutputHeader.FindStringSubmatch(text); header != nil {
-		if strings.TrimLeft(header[1]+header[2], "-0") != "" {
-			return repairFailed, true
+	if end, success := parser.CodexExitHeader(text); end != 0 {
+		if success {
+			return repairPassed, true
 		}
-		return repairPassed, true
+		return repairFailed, true
+	}
+	return repairUnknown, false
+}
+
+func codexTextOutcome(text string) (repairOutcome, bool) {
+	if outcome, ok := codexHeaderOutcome(text); ok {
+		return outcome, true
 	}
 	e, ok := parseCodexExecEnvelope(text)
 	if !ok {
