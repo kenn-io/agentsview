@@ -44,7 +44,7 @@ func (db *DB) migrateRepositoryProjects(ctx context.Context, progress OpenProgre
 			return err
 		}
 		progress.report("Repairing repository project names")
-		if _, err := db.repairRepositoryProjectsTx(ctx, tx, "", true); err != nil {
+		if _, err := db.repairRepositoryProjectsTx(ctx, tx, "", true, false); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO stats (key, value)
@@ -57,14 +57,20 @@ func (db *DB) migrateRepositoryProjects(ctx context.Context, progress OpenProgre
 // Cache within a transaction, never across writes or archives. A saved choice
 // prevents later imports or pruning from changing an established name.
 type repositoryProjectResolver struct {
-	configured *configuredWorktreeMappings
-	tx         *sql.Tx
-	hasNames   bool
-	names      map[string]repositoryProjectName
-	mappings   map[string][]WorktreeProjectMapping
+	loadMappings func(context.Context, string) ([]WorktreeProjectMapping, error)
+	tx           *sql.Tx
+	hasNames     bool
+	names        map[string]repositoryProjectName
+	mappings     map[string][]WorktreeProjectMapping
 }
 
-func (db *DB) newRepositoryProjectResolver(ctx context.Context, tx *sql.Tx) (*repositoryProjectResolver, error) {
+func (db *DB) newSessionProjectResolver(ctx context.Context, tx *sql.Tx) (*repositoryProjectResolver, error) {
+	return newRepositoryProjectResolver(ctx, tx, func(ctx context.Context, machine string) ([]WorktreeProjectMapping, error) {
+		return db.loadActiveWorktreeMappings(ctx, tx, machine)
+	})
+}
+
+func newRepositoryProjectResolver(ctx context.Context, tx *sql.Tx, loadMappings func(context.Context, string) ([]WorktreeProjectMapping, error)) (*repositoryProjectResolver, error) {
 	var hasNames bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
 		SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'repository_project_names'
@@ -72,7 +78,7 @@ func (db *DB) newRepositoryProjectResolver(ctx context.Context, tx *sql.Tx) (*re
 		return nil, err
 	}
 	return &repositoryProjectResolver{
-		configured: db.configuredWorktrees.Load(), tx: tx, hasNames: hasNames,
+		loadMappings: loadMappings, tx: tx, hasNames: hasNames,
 		names: map[string]repositoryProjectName{}, mappings: map[string][]WorktreeProjectMapping{},
 	}, nil
 }
@@ -210,11 +216,8 @@ func (r *repositoryProjectResolver) resolve(ctx context.Context, c repositoryPro
 	}
 	mappings, ok := r.mappings[c.machine]
 	if !ok {
-		stored, err := storedActiveWorktreeMappings(ctx, r.tx, c.machine)
-		if err != nil {
-			return repositoryProjectName{}, false, err
-		}
-		mappings, err = r.configured.repairMappings(ctx, r.tx, c.machine, stored)
+		var err error
+		mappings, err = r.loadMappings(ctx, c.machine)
 		if err != nil {
 			return repositoryProjectName{}, false, err
 		}
@@ -278,7 +281,7 @@ func (db *DB) attributeRepositoryObservationTx(ctx context.Context, tx *sql.Tx, 
 	if err != nil {
 		return obs, err
 	}
-	r, err := db.newRepositoryProjectResolver(ctx, tx)
+	r, err := db.newSessionProjectResolver(ctx, tx)
 	if err != nil {
 		return obs, err
 	}
@@ -302,7 +305,7 @@ func (db *DB) applyRecordedRepositoryProjectTx(ctx context.Context, tx *sql.Tx, 
 	if err != nil || len(candidates) == 0 {
 		return err
 	}
-	r, err := db.newRepositoryProjectResolver(ctx, tx)
+	r, err := db.newSessionProjectResolver(ctx, tx)
 	if err != nil {
 		return err
 	}
@@ -334,7 +337,7 @@ func (db *DB) PreviewRepositoryProjects(ctx context.Context, project string) (Re
 		return RepositoryProjectRepair{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	return db.repairRepositoryProjectsTx(ctx, tx, project, false)
+	return db.repairRepositoryProjectsTx(ctx, tx, project, false, true)
 }
 
 // RepairRepositoryProjects changes project metadata atomically, keeping
@@ -350,7 +353,7 @@ func (db *DB) RepairRepositoryProjects(ctx context.Context, project string) (Rep
 		return RepositoryProjectRepair{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	report, err := db.repairRepositoryProjectsTx(ctx, tx, project, true)
+	report, err := db.repairRepositoryProjectsTx(ctx, tx, project, true, true)
 	if err != nil {
 		return RepositoryProjectRepair{}, fmt.Errorf("repairing repository projects: %w", err)
 	}
@@ -360,13 +363,26 @@ func (db *DB) RepairRepositoryProjects(ctx context.Context, project string) (Rep
 	return report, nil
 }
 
-func (db *DB) repairRepositoryProjectsTx(ctx context.Context, tx *sql.Tx, project string, apply bool) (RepositoryProjectRepair, error) {
+func (db *DB) repairRepositoryProjectsTx(ctx context.Context, tx *sql.Tx, project string, apply, inferOwnership bool) (RepositoryProjectRepair, error) {
 	report := RepositoryProjectRepair{Changes: []RepositoryProjectChange{}}
 	candidates, err := repositoryProjectCandidates(ctx, tx, "", project)
 	if err != nil {
 		return report, err
 	}
-	r, err := db.newRepositoryProjectResolver(ctx, tx)
+	var r *repositoryProjectResolver
+	if inferOwnership {
+		// Only manual repair interprets legacy machine keys using archive ownership.
+		configured := db.configuredWorktrees.Load()
+		r, err = newRepositoryProjectResolver(ctx, tx, func(ctx context.Context, machine string) ([]WorktreeProjectMapping, error) {
+			stored, err := storedActiveWorktreeMappings(ctx, tx, machine)
+			if err != nil {
+				return nil, err
+			}
+			return configured.repairMappings(ctx, tx, machine, stored)
+		})
+	} else {
+		r, err = db.newSessionProjectResolver(ctx, tx)
+	}
 	if err != nil {
 		return report, err
 	}

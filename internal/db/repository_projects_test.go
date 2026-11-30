@@ -269,6 +269,50 @@ func TestRepositoryProjectAttribution(t *testing.T) {
 	assert.Equal(t, "sample", cleared.Project)
 }
 
+func TestRepositoryProjectAttributionIgnoresUnboundMappings(t *testing.T) {
+	for _, tc := range []struct{ name, owner string }{
+		{"unclaimed", ""},
+		{"claimed", "archive-id"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			d := testDB(t)
+			if tc.owner != "" {
+				require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", tc.owner))
+			}
+			s, obs := repositorySession("session", "branch", "https://example.com/team/repo.git")
+			s.Machine, obs.Machine = "local", "local"
+			d.SetConfiguredWorktreeMappings("", []worktree.Rule{
+				{PathPrefix: "/workspace", Layout: worktree.LayoutExplicit, Project: "branch"},
+			})
+
+			require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, obs, s.Project))
+			got, err := d.GetSessionFull(ctx, s.ID)
+			require.NoError(t, err)
+			require.NotNil(t, got)
+			assert.Equal(t, "repo", got.Project)
+
+			// Start from the parser label so clearing an override must resolve
+			// the recorded remote again, rather than restoring "repo" directly.
+			require.NoError(t, d.UpsertSession(ctx, s))
+			_, err = d.AssignSessionProject(ctx, s.ID, "chosen")
+			require.NoError(t, err)
+			cleared, err := d.ClearSessionProjectAssignment(ctx, s.ID)
+			require.NoError(t, err)
+			assert.Equal(t, "repo", cleared.Project)
+
+			// Full resync snapshot restore also stays outside manual repair.
+			require.NoError(t, d.UpsertSession(ctx, s))
+			_, err = d.RestoreSessionProjectsFromIdentitySnapshots(ctx)
+			require.NoError(t, err)
+			got, err = d.GetSessionFull(ctx, s.ID)
+			require.NoError(t, err)
+			require.NotNil(t, got)
+			assert.Equal(t, "repo", got.Project)
+		})
+	}
+}
+
 func TestRepositoryProjectAttributionPreservesFolderRules(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
