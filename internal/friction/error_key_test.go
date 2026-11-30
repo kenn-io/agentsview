@@ -17,6 +17,14 @@ func TestCodexTextErrorKey(t *testing.T) {
 	assert.NotEmpty(t, ErrorKey("exec_command", `{"output":" ","metadata":{"exit_code":1}}`))
 }
 
+func TestCodexMixedBlockErrorKey(t *testing.T) {
+	const rust = `[{"type":"text","text":"log"},{"type":"output_text","text":"{\"output\":\"error[E0277]: bad type\",\"metadata\":{\"exit_code\":1,\"duration_seconds\":0.5}}"}]`
+	assert.Equal(t, ErrorKeyPrefix("E0277"), ErrorKeyPrefix(rust))
+
+	const split = `[{"type":"text","text":"log"},{"type":"text","text":"{\"output\":\"permission "},{"type":"output_text","text":"denied\",\"metadata\":{\"exit_code\":1}}"}]`
+	assert.Equal(t, ErrorKeyPrefix("log\npermission denied"), ErrorKeyPrefix(split))
+}
+
 func TestErrorKeyKeepsBusinessMetadata(t *testing.T) {
 	const body = "operation failed"
 	const quota = `{"output":"operation failed","metadata":{"error_code":"quota_exhausted"}}`

@@ -1,6 +1,7 @@
 package friction
 
 import (
+	"encoding/json/v2"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -81,6 +82,34 @@ func TestCodexExecOutcome(t *testing.T) {
 	}
 }
 
+func TestCodexSplitExecBlocks(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		parts []string
+		want  repairOutcome
+	}{
+		{"running", []string{`{"sess`, `ion_id":"s1","output":"running"}`}, repairUnknown},
+		{"chunk between logs", []string{"log", `{"ch`, `unk_id":"c1"}`, "tail"}, repairUnknown},
+		{"nonzero", []string{"log", `{"metadata":{`, `"exit_code":1}}`}, repairFailed},
+		{"zero", []string{"log", `{"output":"ok","metadata":{`, `"exit_code":0}}`, "tail"}, repairPassed},
+		{"space inside key", []string{`{"output":"ok","metadata":{"exit_`, ` code":0}}`}, repairUnknown},
+		{"business payload", []string{"log", `{"sample":`, `{"session_id":"s1"}`, `}`}, repairPassed},
+		{"running after zero", []string{`{"output":"","metadata":{"exit_code":0}}`, `{"sess`, `ion_id":"s1"}`}, repairUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var blocks []map[string]string
+			for _, part := range tc.parts {
+				blocks = append(blocks, map[string]string{"type": "text", "text": part})
+			}
+			raw, err := json.Marshal(blocks)
+			require.NoError(t, err)
+			got, handled := codexExecOutcome(string(raw), false)
+			require.True(t, handled)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
 func TestCodexProjectedImageOutcome(t *testing.T) {
 	const start = `[{"type":"text","text":"Exit code: 0\nWall time: 1 second\nOutput:\nok"},`
 	const image = `{"type":"agentsview_image","version":1,"text":"Process running with session ID 17","media_type":"image/png","byte_size":3`
@@ -106,6 +135,13 @@ func TestCodexProjectedImageOutcome(t *testing.T) {
 	}
 	assert.Equal(t, repairPassed, call.repairOutcome("codex", false))
 	assert.Equal(t, repairFailed, call.repairOutcome("codex", true))
+
+	// An image also separates text runs; joining across it would invent a zero exit.
+	const before = `[{"type":"text","text":"{\"output\":\"ok\",\"metadata\":"},`
+	const after = `},{"type":"text","text":"{\"exit_code\":0}}"}]`
+	got, handled := codexExecOutcome(before+image+after, false)
+	require.True(t, handled)
+	assert.Equal(t, repairUnknown, got)
 }
 
 func TestCodexRunningRetry(t *testing.T) {

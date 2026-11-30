@@ -164,6 +164,7 @@ func codexTextBlocks(text string) []string {
 	// A valid array may contain no text (including an explicit empty result).
 	// Keep nil for arrays whose shape we couldn't validate.
 	texts := make([]string, 0, len(blocks))
+	var run []string
 	for _, raw := range blocks {
 		var tag struct {
 			Type string `json:"type"`
@@ -180,7 +181,8 @@ func codexTextBlocks(text string) []string {
 			if json.Unmarshal(raw, &b, json.RejectUnknownMembers(true)) != nil || b.Text == nil {
 				return nil
 			}
-			texts = append(texts, strings.TrimSpace(*b.Text))
+			run = append(run, *b.Text)
+			continue
 		case "input_image":
 			var b struct {
 				Type     string  `json:"type"`
@@ -208,8 +210,54 @@ func codexTextBlocks(text string) []string {
 		default:
 			return nil
 		}
+		// An image ends the contiguous text run; its caption is never output.
+		texts = appendCodexTextRun(texts, run)
+		run = run[:0]
 	}
-	return texts
+	return appendCodexTextRun(texts, run)
+}
+
+// Only join blocks that together form one JSON object. Headers and ordinary
+// log lines on either side keep their own boundaries for status and key lookup.
+func appendCodexTextRun(dst, run []string) []string {
+	var joined string
+	for len(run) > 0 {
+		block, count := run[0], 1
+		if len(run) > 1 && strings.HasPrefix(strings.TrimSpace(block), "{") {
+			if joined == "" {
+				joined = strings.Join(run, "")
+			}
+			block, count = codexObjectSpan(joined, run)
+		}
+		dst = append(dst, strings.TrimSpace(block))
+		if joined != "" {
+			joined = joined[len(block):]
+		}
+		run = run[count:]
+	}
+	return dst
+}
+
+func codexObjectSpan(joined string, blocks []string) (string, int) {
+	// Find the end with a JSON decoder, not by trimming fragments or matching
+	// braces inside strings. The envelope decoder still rejects duplicate keys.
+	dec := jsontext.NewDecoder(strings.NewReader(joined), jsontext.AllowDuplicateNames(true))
+	if dec.SkipValue() != nil {
+		return blocks[0], 1
+	}
+	end := int(dec.InputOffset())
+	size := 0
+	for i, block := range blocks {
+		size += len(block)
+		if size < end {
+			continue
+		}
+		if strings.TrimSpace(joined[end:size]) == "" {
+			return joined[:size], i + 1
+		}
+		break
+	}
+	return blocks[0], 1
 }
 
 // The bool reports whether the caller should use this outcome, including

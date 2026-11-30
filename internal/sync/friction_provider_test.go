@@ -110,12 +110,45 @@ func TestCodexExecRepair(t *testing.T) {
 	}
 }
 
-func writeCodexRetry(t *testing.T, middle any, last string) (id, root string) {
+func TestTraeXFrictionRetryBlocks(t *testing.T) {
+	blocks := func(parts ...string) []map[string]string {
+		var out []map[string]string
+		for _, part := range parts {
+			out = append(out, map[string]string{"type": "output_text", "text": part})
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		name  string
+		retry any
+		want  *int
+	}{
+		{"silent retry", blocks("", " \n "), new(2)},
+		{"missing output", "missing field", nil},
+		{"null output", nil, nil},
+		{"running envelope", blocks("log", `{"session_id":"s1","output":"running"}`), nil},
+		{"split running envelope", blocks("log", `{"sess`, `ion_id":"s1"}`), nil},
+		{"running header", blocks("log", "Script running with cell ID g1"), nil},
+		{"nonzero exit", blocks("log", "Exit code: 1"), nil},
+		{"failed summary", blocks("ok", "FAIL example/build"), nil},
+		{"business JSON", blocks("log", `{"foo":"bar"}`), new(2)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id, root := writeCodexRetry(t, tc.retry)
+			d := openTestDB(t)
+			e := NewEngine(t.Context(), d, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentTraeX: {root}}, Machine: "local", FrictionEnabled: true})
+			t.Cleanup(e.Close)
+			checkProviderRepair(t, e, d, "traex:"+id, 1, tc.want)
+		})
+	}
+}
+
+func writeCodexRetry(t *testing.T, retries ...any) (id, root string) {
 	t.Helper()
 	id = "019eb791-cf7d-75c1-8439-9ed74c122b10"
 	const ts = "2024-01-01T10:00:03Z"
 	lines := []string{testjsonl.CodexSessionMetaJSON(id, "/workspace", "codex_cli_rs", ts), testjsonl.CodexMsgJSON("user", "run test", ts)}
-	for i, s := range []any{"command not found", middle, last} {
+	for i, s := range append([]any{"command not found"}, retries...) {
 		callID := fmt.Sprint("c", i)
 		output := testjsonl.CodexFunctionCallOutputJSON(callID, s, ts)
 		switch s {

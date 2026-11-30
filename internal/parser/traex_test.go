@@ -672,24 +672,37 @@ func TestTraeXProviderHistoryMutationIncremental(t *testing.T) {
 }
 
 func TestTraeXProviderHistoryMutationToolOutputs(t *testing.T) {
+	const mixedImage = `[{"type":"text","text":"Done"},{"type":"image","url":"https://example.com/image.png"}]`
+	const logAndStatus = `[{"type":"text","text":"log"},{"type":"output_text","text":"{\"session_id\":\"s1\",\"output\":\"running\"}"}]`
 	tests := []struct {
 		name         string
 		tool         string
 		output       string
-		want         string
+		want         *string // nil means no result event
 		wantSubagent string
 	}{
-		{"split text JSON", "spawn_agent", `[{"type":"text","text":"{\"agent_id\":\"ch"},{"type":"output_text","text":"ild\"}"}]`, `{"agent_id":"child"}`, "traex:child"},
-		{"split text", "shell", `[{"type":"input_text","text":"Do"},{"type":"text","text":"ne\n"},{"type":"output_text","text":"now"}]`, "Done\nnow", ""},
-		{"mixed image", "shell", `[{"type":"text","text":"Done"},{"type":"image","url":"https://example.com/image.png"}]`, `[{"type":"text","text":"Done"},{"type":"image","url":"https://example.com/image.png"}]`, ""},
+		{"split text JSON", "spawn_agent", `[{"type":"text","text":"{\"agent_id\":\"ch"},{"type":"output_text","text":"ild\"}"}]`, nil, "traex:child"},
+		{"split exec JSON", "shell", `[{"type":"text","text":"{\"output\":\"ok\",\"metadata\":{"},{"type":"output_text","text":"\"exit_code\":0}}"}]`, new(`{"output":"ok","metadata":{"exit_code":0}}`), ""},
+		{"split text", "shell", `[{"type":"input_text","text":"Do"},{"type":"text","text":"ne\n"},{"type":"output_text","text":"now"}]`, new("Done\nnow"), ""},
+		{"split diagnostic", "shell", `[{"type":"text","text":"error: missing "},{"type":"text","text":"file"}]`, new("error: missing file"), ""},
+		{"mixed image", "shell", mixedImage, new(mixedImage), ""},
+		{"log and status", "shell", logAndStatus, new(logAndStatus), ""},
+		{"empty text", "shell", `[{"type":"input_text","text":""}]`, new(""), ""},
+		{"whitespace blocks", "shell", `[{"type":"text","text":""},{"type":"output_text","text":"  \n "}]`, new(""), ""},
+		{"missing output", "shell", "", nil, ""},
+		{"null output", "shell", "null", nil, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			const uuid = "019fcf70-1111-7000-8000-000000000004"
 			root := t.TempDir()
+			var field string
+			if tt.output != "" {
+				field = `,"output":` + tt.output
+			}
 			writeCodexProviderSessionContent(t, root, uuid, testjsonl.JoinJSONL(
 				testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project", "codex-tui", tsEarly),
-				`{"type":"history_mutation","payload":{"operation":"append","items":[{"type":"function_call","name":"`+tt.tool+`","call_id":"call-1","arguments":"{}"},{"type":"function_call_output","call_id":"call-1","output":`+tt.output+`}]}}`,
+				`{"type":"history_mutation","payload":{"operation":"append","items":[{"type":"function_call","name":"`+tt.tool+`","call_id":"call-1","arguments":"{}"},{"type":"function_call_output","call_id":"call-1"`+field+`}]}}`,
 			))
 			provider, ok := NewProvider(AgentTraeX, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
@@ -703,11 +716,13 @@ func TestTraeXProviderHistoryMutationToolOutputs(t *testing.T) {
 			require.Len(t, msgs, 1)
 			require.Len(t, msgs[0].ToolCalls, 1)
 			assert.Equal(t, tt.wantSubagent, msgs[0].ToolCalls[0].SubagentSessionID)
-			if tt.wantSubagent != "" {
+			events := msgs[0].ToolCalls[0].ResultEvents
+			if tt.want == nil {
+				assert.Empty(t, events)
 				return
 			}
-			require.Len(t, msgs[0].ToolCalls[0].ResultEvents, 1)
-			assert.Equal(t, tt.want, msgs[0].ToolCalls[0].ResultEvents[0].Content)
+			require.Len(t, events, 1)
+			assert.Equal(t, *tt.want, events[0].Content)
 		})
 	}
 }

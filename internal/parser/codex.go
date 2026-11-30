@@ -1010,9 +1010,8 @@ func (b *codexSessionBuilder) handleFunctionCallOutput(ctx context.Context,
 	}
 	defer b.forgetToolCall(callID)
 
-	output, raw := parseCodexFunctionOutput(payload, b.agent)
-	field := payload.Get("output")
-	if field.Type == gjson.Null {
+	output, text, explicitText := parseCodexFunctionOutput(payload, b.agent)
+	if text == "" && !explicitText {
 		return
 	}
 
@@ -1050,24 +1049,22 @@ func (b *codexSessionBuilder) handleFunctionCallOutput(ctx context.Context,
 			return true
 		})
 	default:
-		if text := strings.TrimSpace(raw); text != "" || field.Type == gjson.String {
-			source := "function_call_output"
-			status := ""
-			if payload.Get("type").Str == "custom_tool_call_output" {
-				source = "custom_tool_call_output"
-				status = payload.Get("status").Str
-				if status == "" {
-					status = "completed"
-				}
+		source := "function_call_output"
+		status := ""
+		if payload.Get("type").Str == "custom_tool_call_output" {
+			source = "custom_tool_call_output"
+			status = payload.Get("status").Str
+			if status == "" {
+				status = "completed"
 			}
-			b.appendToolResultEvent(ctx, callID, ParsedToolResultEvent{
-				ToolUseID: callID,
-				Source:    source,
-				Status:    status,
-				Content:   text,
-				Timestamp: ts,
-			})
 		}
+		b.appendToolResultEvent(ctx, callID, ParsedToolResultEvent{
+			ToolUseID: callID,
+			Source:    source,
+			Status:    status,
+			Content:   text,
+			Timestamp: ts,
+		})
 	}
 }
 
@@ -1614,53 +1611,61 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
+// TraeX splits both display strings and JSON documents across text blocks.
+// When a result isn't one JSON document, keep block boundaries around objects
+// and status lines: a preceding log fragment must not hide a command's outcome.
+var (
+	traexExecBlockStart = regexp.MustCompile(`(?i)^(?:\{|Chunk ID:|Wall time\b|Process (?:running with session ID|exited with code)\b|Script running with cell ID\b|Exit(?:ed with)? (?:status|code)\b)`)
+	traexFailureLine    = regexp.MustCompile(`(?i)^(?:--- FAIL:|FAIL(?:ED)?(?:\s|$)|build failed\b|(?:fatal|error):\s|[1-9]\d* (?:tests? )?failed\b)`)
+)
+
 func parseCodexFunctionOutput(
 	payload gjson.Result, agent AgentType,
-) (gjson.Result, string) {
+) (value gjson.Result, raw string, explicitText bool) {
 	out := payload.Get("output")
-	if !out.Exists() {
-		return gjson.Result{}, ""
+	raw = out.Raw
+	var blocks []string
+	switch {
+	case out.Type == gjson.Null: // missing or null
+		return gjson.Result{}, "", false
+	case out.Type == gjson.String:
+		raw, explicitText = out.Str, true
+	case agent == AgentTraeX && out.IsArray():
+		blocks = traexOutputTextBlocks(out)
+		if len(blocks) > 0 {
+			raw, explicitText = strings.Join(blocks, ""), true
+		}
 	}
-
-	// Codex keeps raw JSON for array outputs.
-	if agent == AgentTraeX && out.IsArray() && len(out.Array()) > 0 {
-		allText := true
-		var texts []string
-		for _, block := range out.Array() {
-			switch block.Get("type").Str {
-			case "input_text", "output_text", "text":
-				text := block.Get("text")
-				allText = allText && text.Type == gjson.String
-				texts = append(texts, text.Str)
-			default:
-				allText = false
+	raw = strings.TrimSpace(raw)
+	if gjson.Valid(raw) {
+		return gjson.Parse(raw), raw, explicitText
+	}
+	if len(blocks) > 1 {
+		for i, block := range blocks {
+			line := strings.TrimSpace(block)
+			if traexExecBlockStart.MatchString(line) || (i > 0 && traexFailureLine.MatchString(line)) {
+				return out, out.Raw, true
 			}
 		}
-		if allText {
-			out = gjson.Result{Type: gjson.String, Str: strings.Join(texts, "")}
-		}
 	}
+	return gjson.Result{}, raw, explicitText
+}
 
-	switch out.Type {
-	case gjson.String:
-		s := strings.TrimSpace(out.Str)
-		if s == "" {
-			return gjson.Result{}, ""
+func traexOutputTextBlocks(out gjson.Result) []string {
+	var texts []string
+	for _, block := range out.Array() {
+		switch block.Get("type").Str {
+		case "input_text", "output_text", "text":
+			text := block.Get("text")
+			if text.Type != gjson.String {
+				return nil
+			}
+			texts = append(texts, text.Str)
+		default:
+			return nil
 		}
-		if gjson.Valid(s) {
-			return gjson.Parse(s), s
-		}
-		return gjson.Result{}, s
-	default:
-		raw := strings.TrimSpace(out.Raw)
-		if raw == "" {
-			return gjson.Result{}, ""
-		}
-		if gjson.Valid(raw) {
-			return gjson.Parse(raw), raw
-		}
-		return gjson.Result{}, raw
 	}
+	return texts
 }
 
 func codexWaitAgentIDs(args gjson.Result) []string {
@@ -3243,11 +3248,11 @@ func (b *codexSessionBuilder) codexResponseItemNeedsFullParse(payload gjson.Resu
 		args, _ := parseCodexFunctionArgs(payload)
 		return !isCodexExecCellWait(name, args)
 	case "function_call_output", "custom_tool_call_output":
-		output, raw := parseCodexFunctionOutput(payload, b.agent)
+		output, raw, explicitText := parseCodexFunctionOutput(payload, b.agent)
 		if isCodexSubagentFunctionOutput(output) {
 			return true
 		}
-		if strings.TrimSpace(raw) == "" {
+		if raw == "" && !explicitText {
 			return false
 		}
 		name := b.toolCallNameForOutput(payload.Get("call_id").Str)
