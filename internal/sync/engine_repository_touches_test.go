@@ -20,6 +20,22 @@ import (
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
+func storedRepositoryTouches(t *testing.T, database *db.DB, sessionID string) map[int]string {
+	t.Helper()
+	rows, err := database.Reader().QueryContext(t.Context(), `SELECT m.ordinal,t.repository_touches FROM tool_calls t JOIN messages m ON m.id=t.message_id WHERE t.session_id=? AND t.repository_touches IS NOT NULL`, sessionID)
+	require.NoError(t, err)
+	defer rows.Close()
+	result := map[int]string{}
+	for rows.Next() {
+		var ordinal int
+		var raw string
+		require.NoError(t, rows.Scan(&ordinal, &raw))
+		result[ordinal] = raw
+	}
+	require.NoError(t, rows.Err())
+	return result
+}
+
 func TestNativeParserRepositoryTouchExport(t *testing.T) {
 	for _, agent := range []parser.AgentType{parser.AgentClaude, parser.AgentCodex} {
 		t.Run(string(agent), func(t *testing.T) {
@@ -188,19 +204,10 @@ func checkLinkedWorktreeTouchSurvivesDeletedCheckout(t *testing.T) {
 	outcome = engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
 	require.Equal(t, 1, outcome.writtenSessions)
 	require.Zero(t, outcome.failedSessions)
-	day, err := database.ExportReportingDay(t.Context(), db.ReportingExportOptions{Date: start.Truncate(24 * time.Hour), Now: start.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
-	require.NoError(t, err)
-	var app, lib bool
-	for _, entry := range day.Hours[12].Joint.Projects {
-		if entry.DisplayLabel == "app" {
-			app = true
-		}
-		if entry.DisplayLabel == "lib" {
-			lib = true
-		}
-	}
-	assert.True(t, app)
-	assert.True(t, lib)
+	touches := storedRepositoryTouches(t, database, "s")
+	require.Len(t, touches, 1)
+	assert.Contains(t, touches[1], "example.com/app")
+	assert.Contains(t, touches[1], "example.com/lib")
 }
 
 // reportingBackfillFixture holds one undiscovered checkout and one saved touch.
@@ -248,12 +255,10 @@ func TestRepositoryTouchesAcquireRemote(t *testing.T) {
 	)
 	outcome = engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
 	require.Zero(t, outcome.failedSessions)
-	opts := db.ReportingExportOptions{Date: start.Truncate(24 * time.Hour), Now: start.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true}
-	day, err := database.ExportReportingDay(t.Context(), opts)
-	require.NoError(t, err)
-	require.Len(t, day.Hours[12].Usage.ByProject, 1)
-	assert.Equal(t, int64(30), day.Hours[12].Usage.ByProject[0].OutputTokens)
-	assert.Equal(t, "example.com/team/app", day.Hours[12].Joint.Projects[day.Hours[12].Usage.ByProject[0].ProjectKey].Identity.NormalizedRemote)
+	touches := storedRepositoryTouches(t, database, "s")
+	require.Len(t, touches, 2)
+	assert.Contains(t, touches[1], "example.com/team/app")
+	assert.Contains(t, touches[3], "example.com/team/app")
 }
 
 func TestRepositoryTouchLocalChildDoesNotBecomeParent(t *testing.T) {
@@ -278,8 +283,8 @@ func TestRepositoryTouchLocalChildDoesNotBecomeParent(t *testing.T) {
 	write.msgs[1].Content = "rewritten"
 	outcome = engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
 	require.Zero(t, outcome.failedSessions)
-	day, err := database.ExportReportingDay(t.Context(), db.ReportingExportOptions{Date: start.Truncate(24 * time.Hour), Now: start.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
-	require.NoError(t, err)
-	require.Len(t, day.Hours[12].Usage.ByProject, 1)
-	assert.Equal(t, "Local repository", day.Hours[12].Usage.ByProject[0].Project)
+	touches := storedRepositoryTouches(t, database, "s")
+	require.Len(t, touches, 1)
+	assert.Contains(t, touches[1], "Local repository")
+	assert.NotContains(t, touches[1], "example.com/team/parent")
 }

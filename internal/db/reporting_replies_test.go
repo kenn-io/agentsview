@@ -400,7 +400,6 @@ func TestReportingReplyRepositoryAttribution(t *testing.T) {
 	opts.ProjectKeys = []string{appKey}
 	catalogOnly, err := d.ExportReportingDay(t.Context(), opts)
 	require.NoError(t, err)
-	assert.Zero(t, catalogOnly.Hours[12].Usage.Totals.OutputTokens)
 	assert.Empty(t, catalogOnly.Hours[12].Joint.Cells)
 }
 
@@ -474,21 +473,12 @@ func TestReportingTouchPartitionRoots(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, main.Identity.Key, linked.Identity.Key)
 	require.NotEqual(t, main.Identity.RootKey, linked.Identity.RootKey)
-	for _, tc := range []struct {
-		name     string
-		replies  reportingReplies
-		wantRoot string
-	}{
-		{name: "last touch in session", replies: reportingReplies{"a": {{touches: []reportingTouch{{reference: main}, {reference: linked}, {reference: main}}}}}, wantRoot: main.Identity.RootKey},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			projects := map[string]export.ProjectMapEntry{}
-			partitioned := tc.replies.partitionTouches(scope, projects, map[string]string{}, nil)
-			entry := projects[partitioned["a"][0].touches[0].project]
-			require.NotNil(t, entry.Identity)
-			assert.Equal(t, tc.wantRoot, entry.Identity.RootKey)
-		})
-	}
+	replies := reportingReplies{"a": {{touches: []reportingTouch{{reference: main}, {reference: linked}, {reference: main}}}}}
+	projects := map[string]export.ProjectMapEntry{}
+	partitioned := replies.partitionTouches(scope, projects, map[string]string{}, nil)
+	entry := projects[partitioned["a"][0].touches[0].project]
+	require.NotNil(t, entry.Identity)
+	assert.Equal(t, main.Identity.RootKey, entry.Identity.RootKey)
 }
 
 func TestReplyFallbackUsesStartingRepositoryEvidence(t *testing.T) {

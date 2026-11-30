@@ -2259,8 +2259,16 @@ func TestZCodeToolResultImageUpgradeReparsesAndIndexes(t *testing.T) {
 }
 
 func TestRepositoryTouchUpgradeReparsesInPlace(t *testing.T) {
-	for _, agent := range []parser.AgentType{parser.AgentClaude, parser.AgentCodex} {
-		t.Run(string(agent), func(t *testing.T) {
+	for _, tc := range []struct {
+		agent       parser.AgentType
+		unavailable string
+	}{
+		{parser.AgentClaude, ""},
+		{parser.AgentCodex, ""},
+		{parser.AgentCodex, "source"},
+		{parser.AgentCodex, "checkout"},
+	} {
+		t.Run(fmt.Sprintf("%s/%s", tc.agent, tc.unavailable), func(t *testing.T) {
 			ctx := t.Context()
 			database := dbtest.OpenTestDB(t)
 			require.NoError(t, database.ConfigureArtifactLocalMachine(ctx, "0123456789abcdef0123456789abcdef"))
@@ -2273,7 +2281,7 @@ func TestRepositoryTouchUpgradeReparsesInPlace(t *testing.T) {
 			const start = "2026-07-28T12:00:00Z"
 			const end = "2026-07-28T12:01:00Z"
 			var source, body string
-			if agent == parser.AgentClaude {
+			if tc.agent == parser.AgentClaude {
 				source = filepath.Join(sourceRoot, "project", id+".jsonl")
 				body = testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("work", start, root), testjsonl.ClaudeAssistantJSON([]map[string]any{{"type": "tool_use", "id": "call", "name": "Read", "input": map[string]any{"file_path": filepath.Join(checkout, "file")}}}, end))
 			} else {
@@ -2281,20 +2289,30 @@ func TestRepositoryTouchUpgradeReparsesInPlace(t *testing.T) {
 				body = testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(id, root, "codex_cli_rs", start), testjsonl.CodexMsgJSON("user", "work", start), testjsonl.CodexFunctionCallWithCallIDJSON("read_file", "call", fmt.Sprintf(`{"file_path":%q}`, filepath.Join(checkout, "file")), end))
 			}
 			dbtest.WriteTestFile(t, source, []byte(body))
-			cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{agent: {sourceRoot}}}
+			cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{tc.agent: {sourceRoot}}}
 			engine := sync.NewEngine(ctx, database, cfg)
 			require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
 			engine.Close()
 			var session string
-			require.NoError(t, database.Reader().QueryRowContext(ctx, `SELECT id FROM sessions WHERE agent=?`, string(agent)).Scan(&session))
+			require.NoError(t, database.Reader().QueryRowContext(ctx, `SELECT id FROM sessions WHERE agent=?`, string(tc.agent)).Scan(&session))
 			before, err := database.GetAllMessages(ctx, session)
 			require.NoError(t, err)
+			require.NoError(t, database.UpsertSession(ctx, db.Session{ID: "unaffected", Agent: "gemini", Project: "notes"}))
+			require.NoError(t, database.InsertMessages(ctx, []db.Message{{SessionID: "unaffected", Ordinal: 0, Role: "user", Content: "unaffected content"}}))
+			unaffected, err := database.GetAllMessages(ctx, "unaffected")
+			require.NoError(t, err)
+			require.Len(t, unaffected, 1)
 			require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-				if _, err := tx.ExecContext(ctx, `UPDATE tool_calls SET repository_touches=NULL; UPDATE sessions SET data_version=196; PRAGMA user_version=196`); err != nil {
-					return err
-				}
-				return nil
+				_, err := tx.ExecContext(ctx, `UPDATE tool_calls SET repository_touches=NULL; UPDATE sessions SET data_version=196; PRAGMA user_version=196`)
+				return err
 			}))
+			switch tc.unavailable {
+			case "source":
+				require.NoError(t, os.Remove(source))
+			case "checkout":
+				require.NoError(t, os.Remove(filepath.Join(checkout, ".git", "config")))
+				require.NoError(t, os.Remove(filepath.Join(checkout, ".git")))
+			}
 			path := database.Path()
 			require.NoError(t, database.Close())
 			database, err = db.OpenIsolated(ctx, path)
@@ -2302,7 +2320,11 @@ func TestRepositoryTouchUpgradeReparsesInPlace(t *testing.T) {
 			t.Cleanup(func() { require.NoError(t, database.Close()) })
 			engine = sync.NewEngine(ctx, database, cfg)
 			t.Cleanup(engine.Close)
-			require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+			stats := engine.SyncAll(ctx, nil)
+			assert.Zero(t, stats.Failed)
+			if tc.unavailable != "source" {
+				assert.Equal(t, 1, stats.Synced)
+			}
 			after, err := database.GetAllMessages(ctx, session)
 			require.NoError(t, err)
 			require.Len(t, after, len(before))
@@ -2311,74 +2333,26 @@ func TestRepositoryTouchUpgradeReparsesInPlace(t *testing.T) {
 			}
 			var raw sql.NullString
 			require.NoError(t, database.Reader().QueryRowContext(ctx, `SELECT repository_touches FROM tool_calls WHERE session_id=? AND tool_use_id='call'`, session).Scan(&raw))
-			require.True(t, raw.Valid)
-			assert.Contains(t, raw.String, "example.com/app")
-			stale, _, _, err := db.ArchiveResyncState(ctx, path)
+			if tc.unavailable == "" {
+				require.True(t, raw.Valid)
+				assert.Contains(t, raw.String, "example.com/app")
+				stale, _, _, err := db.ArchiveResyncState(ctx, path)
+				require.NoError(t, err)
+				assert.False(t, stale)
+			} else {
+				assert.False(t, raw.Valid)
+			}
+			assert.Equal(t, 197, database.GetSessionDataVersion(ctx, "unaffected"))
+			unaffectedAfter, err := database.GetAllMessages(ctx, "unaffected")
 			require.NoError(t, err)
-			assert.False(t, stale)
+			require.Len(t, unaffectedAfter, 1)
+			assert.Equal(t, unaffected[0].ID, unaffectedAfter[0].ID)
+			assert.Equal(t, "unaffected content", unaffectedAfter[0].Content)
+			pending, err := database.ScopedUpgradePending(ctx)
+			require.NoError(t, err)
+			assert.False(t, pending)
 		})
 	}
-}
-
-func TestRepositoryTouchUpgradeUnavailablePaths(t *testing.T) {
-	ctx := t.Context()
-	database := dbtest.OpenTestDB(t)
-	require.NoError(t, database.ConfigureArtifactLocalMachine(ctx, "0123456789abcdef0123456789abcdef"))
-	root := t.TempDir()
-	sources := filepath.Join(root, "sources")
-	type fixture struct{ id, source, checkout string }
-	fixtures := make([]fixture, 2)
-	for i := range fixtures {
-		id := fmt.Sprintf("019eb791-cf7d-75c1-8439-9ed74c1229e%d", i)
-		checkout := filepath.Join(root, fmt.Sprintf("repo%d", i))
-		require.NoError(t, os.MkdirAll(filepath.Join(checkout, ".git"), 0o755))
-		require.NoError(t, os.WriteFile(filepath.Join(checkout, ".git", "config"), []byte(fmt.Sprintf("[remote \"origin\"]\nurl = https://example.com/repo%d.git\n", i)), 0o644))
-		source := filepath.Join(sources, "2026", "07", "28", "rollout-2026-07-28T12-00-00-"+id+".jsonl")
-		body := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(id, root, "codex_cli_rs", "2026-07-28T12:00:00Z"), testjsonl.CodexMsgJSON("user", "work", "2026-07-28T12:00:00Z"), testjsonl.CodexFunctionCallWithCallIDJSON("read_file", "call", fmt.Sprintf(`{"file_path":%q}`, filepath.Join(checkout, "file")), "2026-07-28T12:01:00Z"))
-		dbtest.WriteTestFile(t, source, []byte(body))
-		fixtures[i] = fixture{id: "codex:" + id, source: source, checkout: checkout}
-	}
-	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {sources}}}
-	engine := sync.NewEngine(ctx, database, cfg)
-	require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
-	engine.Close()
-	require.NoError(t, database.UpsertSession(ctx, db.Session{ID: "unaffected", Agent: "gemini", Project: "notes"}))
-	require.NoError(t, database.InsertMessages(ctx, []db.Message{{SessionID: "unaffected", Ordinal: 0, Role: "user", Content: "unaffected content"}}))
-	unaffectedBefore, err := database.GetAllMessages(ctx, "unaffected")
-	require.NoError(t, err)
-	require.Len(t, unaffectedBefore, 1)
-	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE tool_calls SET repository_touches=NULL; UPDATE sessions SET data_version=196; PRAGMA user_version=196`)
-		return err
-	}))
-	require.NoError(t, os.Remove(fixtures[1].source))
-	require.NoError(t, os.Remove(filepath.Join(fixtures[0].checkout, ".git", "config")))
-	require.NoError(t, os.Remove(filepath.Join(fixtures[0].checkout, ".git")))
-	path := database.Path()
-	require.NoError(t, database.Close())
-	database, err = db.OpenIsolated(ctx, path)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, database.Close()) })
-	engine = sync.NewEngine(ctx, database, cfg)
-	t.Cleanup(engine.Close)
-	stats := engine.SyncAll(ctx, nil)
-	assert.Zero(t, stats.Failed)
-	readTouch := func(id string) sql.NullString {
-		var raw sql.NullString
-		require.NoError(t, database.Reader().QueryRowContext(ctx, `SELECT repository_touches FROM tool_calls WHERE session_id=? AND tool_use_id='call'`, id).Scan(&raw))
-		return raw
-	}
-	assert.False(t, readTouch(fixtures[1].id).Valid)
-	assert.False(t, readTouch(fixtures[0].id).Valid)
-	assert.Equal(t, 197, database.GetSessionDataVersion(ctx, "unaffected"))
-	unaffectedAfter, err := database.GetAllMessages(ctx, "unaffected")
-	require.NoError(t, err)
-	require.Len(t, unaffectedAfter, 1)
-	assert.Equal(t, unaffectedBefore[0].ID, unaffectedAfter[0].ID)
-	assert.Equal(t, "unaffected content", unaffectedAfter[0].Content)
-	pending, err := database.ScopedUpgradePending(ctx)
-	require.NoError(t, err)
-	assert.False(t, pending)
 }
 
 func TestClaudeSubagentMetaTitleLateArrivalAndScopedUpgrade(t *testing.T) {

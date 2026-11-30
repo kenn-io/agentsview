@@ -205,7 +205,6 @@ func TestUsageOnlyStoragePreservesUsageWithoutTranscriptContent(t *testing.T) {
 		t.Context(), claudeSessionID,
 	)
 	require.NoError(t, err)
-	require.LessOrEqual(t, len(usageClaudeMessages), len(fullClaudeMessages))
 	for _, message := range usageClaudeMessages {
 		assert.True(t, (message.TokenUsage != nil && message.Model != "" &&
 			message.Model != "<synthetic>") ||

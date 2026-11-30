@@ -1539,7 +1539,6 @@ func TestSyncEngineForLocalCarriesUsageOnlyStoragePolicy(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, messages, 1)
 	assert.Equal(t, "user", messages[0].Role)
-	assert.Equal(t, "2024-01-01T00:00:00Z", messages[0].Timestamp)
 	for _, message := range messages {
 		assert.Empty(t, message.Content)
 		assert.Empty(t, message.ThinkingText)

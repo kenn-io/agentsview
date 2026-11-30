@@ -143,8 +143,6 @@ func TestArchiveOnlyConfigOnlyBackgroundStart(t *testing.T) {
 	cfg.Host, cfg.NoBrowser, cfg.NoSync = "127.0.0.1", true, true
 	database, err := db.Open(t.Context(), cfg.DBPath)
 	require.NoError(t, err)
-	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "archive-touch", Agent: "codex", Machine: "local"}))
-	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{SessionID: "archive-touch", Ordinal: 0, Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Read", InputJSON: `{"path":"file"}`}}}}))
 	require.NoError(t, database.EnableArchiveOnly(t.Context()))
 	require.NoError(t, database.Close())
 	previousStart := startServeBackgroundProcessForRun

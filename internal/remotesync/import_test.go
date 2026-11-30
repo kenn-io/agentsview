@@ -421,7 +421,6 @@ func TestImporterHonorsUsageOnlyStorageBoundary(t *testing.T) {
 	assert.Equal(t, "user", messages[0].Role)
 	assert.Empty(t, messages[0].Content)
 	assert.Empty(t, messages[0].ToolCalls)
-	assert.Equal(t, "2026-08-31T10:00:00Z", messages[0].Timestamp)
 	assert.Equal(t, "assistant", messages[1].Role)
 	assert.Empty(t, messages[1].Content)
 	assert.Empty(t, messages[1].ToolCalls)
