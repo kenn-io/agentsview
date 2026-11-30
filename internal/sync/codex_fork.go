@@ -52,6 +52,18 @@ func (e *Engine) codexForkComparisonKey(message db.Message) ([32]byte, error) {
 	return db.CodexForkMessageKey(message)
 }
 
+// Usage archives can discard candidate calls after projection. Exclude their
+// opaque identities from both saved provenance and subsequent comparisons.
+func (e *Engine) codexForkProvenanceKey(session db.Session, message db.Message) ([32]byte, error) {
+	if e.db.ArchiveContent().UsageOnly() {
+		_, projected := e.db.ProjectSessionForStorage(session, []db.Message{message})
+		if len(projected) > 0 {
+			return e.codexForkComparisonKey(projected[0])
+		}
+	}
+	return db.CodexForkMessageKey(message)
+}
+
 // reconcileCodexFork keeps available content while the replay parent is absent.
 // Source origins and replay evidence commit with the resulting transcript. A
 // restart therefore never mistakes a fallback for previously resolved history.
@@ -221,7 +233,7 @@ func (e *Engine) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 		if err := ctx.Err(); err != nil {
 			return c, nil, nil, err
 		}
-		key, err := db.CodexForkMessageKey(m)
+		key, err := e.codexForkProvenanceKey(c.Session, m)
 		if err != nil {
 			return c, nil, nil, err
 		}
@@ -505,7 +517,7 @@ func (e *Engine) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 				}
 			}
 		}
-		digest, err := db.CodexForkMessageKey(m)
+		digest, err := e.codexForkProvenanceKey(c.Session, m)
 		if err != nil {
 			return c, nil, nil, err
 		}

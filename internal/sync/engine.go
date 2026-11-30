@@ -11918,7 +11918,7 @@ func (e *Engine) prepareSessionNormalizedContext(
 			prepared.Session.HasPeakContextTokens = prepared.Session.HasPeakContextTokens || contextTokens > 0
 		}
 		for _, m := range prepared.Messages {
-			digest, keyErr := db.CodexForkMessageKey(m)
+			digest, keyErr := e.codexForkProvenanceKey(candidate.Session, m)
 			if keyErr != nil {
 				return preparedSessionWrite{}, sessionWritePreserved, keyErr
 			}

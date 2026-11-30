@@ -121,6 +121,34 @@ func TestUsageCodexForkRecoveryDoesNotDuplicateTouchedReply(t *testing.T) {
 	}
 }
 
+func TestUsageCodexForkKeepsTokensAfterUntrackedCallDisappears(t *testing.T) {
+	for _, stage := range []int64{1, 1 << 30} {
+		for _, callID := range []string{"call", ""} {
+			t.Run(fmt.Sprintf("%d/id=%q", stage, callID), func(t *testing.T) {
+				e, d, cp, pp, meta := forkReviewEngine(t, stage, parser.AgentCodex)
+				d.SetArchiveContent(config.ArchiveContentUsage)
+				root := t.TempDir()
+				turn := testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime)
+				user := testjsonl.CodexMsgJSON("user", "work", forkReviewTime)
+				call := testjsonl.CodexFunctionCallWithCallIDJSON("read_file", callID, fmt.Sprintf(`{"file_path":%q}`, filepath.Join(root, "file")), forkReviewTime)
+				body := meta + testjsonl.JoinJSONL(turn, user, call, testjsonl.CodexTokenCountJSON(forkReviewTime, 20, 5, 0))
+				require.NoError(t, os.WriteFile(cp, []byte(body), 0o600))
+				require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
+				require.NoError(t, os.WriteFile(cp, []byte(meta+testjsonl.JoinJSONL(turn, user)), 0o600))
+				require.NoError(t, os.WriteFile(pp, []byte(testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(forkReviewParent, "/work/project", "user", forkReviewTime))), 0o600))
+				require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+forkReviewChild))
+				messages, err := d.GetAllMessages(t.Context(), "codex:"+forkReviewChild)
+				require.NoError(t, err)
+				require.Len(t, messages, 2)
+				usage, err := d.GetSessionUsage(t.Context(), "codex:"+forkReviewChild, true)
+				require.NoError(t, err)
+				require.NotNil(t, usage)
+				assert.Equal(t, 5, usage.TotalOutputTokens)
+			})
+		}
+	}
+}
+
 func TestCodexForkReviewContentIdentity(t *testing.T) {
 	for _, stage := range []int64{1, 1 << 30} {
 		t.Run(strconv.FormatInt(stage, 10), func(t *testing.T) {
