@@ -74,18 +74,43 @@ func TestHostedPricingRefreshAndUpgrade(t *testing.T) {
 
 func TestHostedPricingFailedRefreshKeepsProviderFallbacks(t *testing.T) {
 	t.Parallel()
-	_, _, store := hostedPricingFixture(t)
+	f := newProjectionFixture(t)
+	h, err := newHostedAdapter(t.Context(), f.runtime, f.tenant)
+	require.NoError(t, err)
+	store := NewPricingStore(h.DB())
 	const saved = "bedrock/us-gov-east-1/anthropic.claude-opus-5-5"
 	const fallback = "bedrock_mantle/anthropic.claude-opus-5-5"
 	savedPrice := money.MustParseDollars("123")
 	require.NoError(t, store.ReconcileModelPricingContext(t.Context(), []db.ModelPricing{{ModelPattern: saved, InputPerMTok: savedPrice}}, nil, db.PricingMeta{}))
 
-	err := pricingrefresh.RefreshStore(t.Context(), store, func(context.Context) (pricing.Catalog, error) {
+	err = pricingrefresh.RefreshStore(t.Context(), store, func(context.Context) (pricing.Catalog, error) {
 		return pricing.Catalog{}, errors.New("catalog unavailable")
 	})
 	require.ErrorContains(t, err, "catalog unavailable")
 	assert.Equal(t, savedPrice, hostedPrice(t, store, saved).InputPerMTok)
 	assert.NotEqual(t, money.Money{}, hostedPrice(t, store, fallback).InputPerMTok)
+
+	for _, tc := range []struct {
+		session string
+		model   string
+		cost    int64
+	}{
+		{session: "saved", model: saved, cost: 123_000_000},
+		{session: "fallback", model: fallback, cost: 4_400_000},
+	} {
+		m, _ := f.acceptScoped(t, "device-a", tc.session, "", parser.AgentCodex, "", tc.session)
+		outcome := projectionOutcome("priced transcript")
+		result := &outcome.Outcome.Results[0].Result
+		result.Session.ID = "codex:" + tc.session
+		result.Session.SourceSessionID = tc.session
+		result.UsageEvents = []parser.ParsedUsageEvent{{Source: "turn", Model: tc.model, InputTokens: 1_000_000}}
+		require.NoError(t, f.sink.Project(t.Context(), f.lease(t, m), m, outcome))
+		usage, err := h.GetSessionUsage(t.Context(), result.Session.ID, true)
+		require.NoError(t, err)
+		require.NotNil(t, usage)
+		assert.True(t, usage.HasCost, tc.model)
+		assert.Equal(t, tc.cost, usage.Cost.Microdollars, tc.model)
+	}
 }
 
 func TestHostedPricingPreservesFetchedGenAI(t *testing.T) {
