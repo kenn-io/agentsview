@@ -86,6 +86,12 @@ ancestor permissions satisfy their checks.
   that needs a newer CPU at startup fails CI. Check a new cgo or prebuilt
   native library against that baseline before adding it.
 - Keep the Makefile's release-only link settings out of test and e2e builds.
+- The Linux test steps in `ci.yml` and the race detector job add
+  `-DSQLITE_NO_SYNC` to `CGO_CFLAGS`, which turns SQLite's fsync calls into
+  no-ops. Add it only where every build is a test build, never where a job or
+  step builds a binary someone runs, such as the x86-64-v2 startup check. It
+  does not speed up macOS, where `fsync` returns without flushing the disk
+  cache.
 - `DISTRIBUTION` identifies who ships the binary.
   Official direct downloads use `kenn` and keep self-updating, like builds
   with no value. Any other value names a package manager: those builds refuse
