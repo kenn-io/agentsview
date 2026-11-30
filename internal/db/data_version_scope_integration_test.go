@@ -2405,7 +2405,6 @@ func TestRepositoryTouchUpgradeUnavailablePaths(t *testing.T) {
 	fallback, err := database.ExportReportingDay(ctx, options)
 	require.NoError(t, err)
 	assert.Equal(t, 2, fallback.Hours[12].Activity.Totals.NewSessions)
-
 }
 
 func TestClaudeSubagentMetaTitleLateArrivalAndScopedUpgrade(t *testing.T) {

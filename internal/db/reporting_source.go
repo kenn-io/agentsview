@@ -132,7 +132,7 @@ func (db *DB) loadReportingExportSource(
 	if err != nil {
 		return source, err
 	}
-	events, err := db.activityReportActivityFrom(ctx, tx, activityIDs)
+	events, err := db.reportingActivityFrom(ctx, tx, activityIDs, schemaVersion)
 	if err != nil {
 		return source, err
 	}
@@ -254,6 +254,14 @@ func (db *DB) loadReportingExportSource(
 		PaddedUsageRows:     len(usageCandidates) + len(standaloneUsage),
 	}
 	return source, nil
+}
+
+func (db *DB) reportingActivityFrom(ctx context.Context, tx *sql.Tx, ids []string, schemaVersion int) ([]activity.ActivityEvent, error) {
+	events, err := db.activityReportActivityFrom(ctx, tx, ids)
+	if err == nil && schemaVersion != export.ReportingTouchSchemaVersion {
+		events = slices.DeleteFunc(events, func(event activity.ActivityEvent) bool { return event.UsageBoundary })
+	}
+	return events, err
 }
 
 func (src reportingExportSource) forDate(

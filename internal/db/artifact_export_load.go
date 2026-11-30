@@ -64,7 +64,8 @@ const artifactToolCallRawBytesSQL = `
 	length(CAST(COALESCE(skill_name, '') AS BLOB)) +
 	length(CAST(COALESCE(result_content, '') AS BLOB)) +
 	length(CAST(COALESCE(subagent_session_id, '') AS BLOB)) +
-	length(CAST(COALESCE(file_path, '') AS BLOB))`
+	length(CAST(COALESCE(file_path, '') AS BLOB)) +
+	length(CAST(COALESCE(repository_touches, '') AS BLOB))`
 
 const artifactResultEventRawBytesSQL = `
 	length(CAST(COALESCE(tool_use_id, '') AS BLOB)) +

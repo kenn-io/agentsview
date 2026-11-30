@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 )
@@ -93,6 +94,53 @@ func TestReportingDistinctAmbiguousTouches(t *testing.T) {
 		day, err := d.ExportReportingDay(t.Context(), opts)
 		require.NoError(t, err)
 		assert.Equal(t, before[version], day.Digest)
+	}
+}
+
+func TestUsageReplyTimeIsAttributedToEachTouchedRepository(t *testing.T) {
+	d := testDB(t)
+	d.SetArchiveContent(config.ArchiveContentUsage)
+	ctx := t.Context()
+	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+	insertSession(t, d, "s", "notes", func(s *Session) {
+		s.Agent, s.Machine = "codex", "local"
+		s.StartedAt, s.EndedAt = new("2026-07-28T12:01:00Z"), new("2026-07-28T12:03:00Z")
+	})
+	app := export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/app", GitRemote: "https://example.com/app.git"}
+	lib := export.ProjectIdentityObservation{Project: "lib", Machine: "local", RootPath: "/workspace/lib", GitRemote: "https://example.com/lib.git"}
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{
+		{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:01:00Z", Content: "first"},
+		{SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []ToolCall{{ToolName: "Read", RepositoryTouches: repositoryTouchRefs(t, d, app)}}},
+		{SessionID: "s", Ordinal: 2, Role: "user", Timestamp: "2026-07-28T12:02:00Z", Content: "second"},
+		{SessionID: "s", Ordinal: 3, Role: "assistant", Timestamp: "2026-07-28T12:03:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":20}`), ToolCalls: []ToolCall{{ToolName: "Read", RepositoryTouches: repositoryTouchRefs(t, d, lib)}}},
+	}))
+	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
+	day, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
+	require.NoError(t, err)
+	minutes := map[string]float64{}
+	for _, row := range day.Hours[12].Activity.ByProject {
+		minutes[row.Project] = row.AgentMinutes
+	}
+	assert.InDelta(t, 1, minutes["app"], 1e-9)
+	assert.InDelta(t, 1, minutes["lib"], 1e-9)
+	projected, err := d.GetAllMessages(ctx, "s")
+	require.NoError(t, err)
+	full := testDB(t)
+	require.NoError(t, full.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+	insertSession(t, full, "s", "notes", func(s *Session) {
+		s.Agent, s.Machine = "codex", "local"
+		s.StartedAt, s.EndedAt = new("2026-07-28T12:01:00Z"), new("2026-07-28T12:03:00Z")
+	})
+	require.NoError(t, full.ReplaceSessionMessages(ctx, "s", projected))
+	for _, archive := range []*DB{d, full} {
+		opts := ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingCursorSchemaVersion, ByMachine: true}
+		before, err := archive.ExportReportingDay(ctx, opts)
+		require.NoError(t, err)
+		_, err = archive.getWriter().ExecContext(ctx, `UPDATE messages SET timestamp='' WHERE session_id='s' AND source_type=?`, usageReplyBoundarySource)
+		require.NoError(t, err)
+		after, err := archive.ExportReportingDay(ctx, opts)
+		require.NoError(t, err)
+		assert.Equal(t, after.Digest, before.Digest)
 	}
 }
 
@@ -184,7 +232,6 @@ func TestReportingReplyRepositoryAttribution(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, catalogOnly.Hours[12].Usage.Totals.OutputTokens)
 	assert.Empty(t, catalogOnly.Hours[12].Joint.Cells)
-
 }
 
 func TestReplyAttributionTrimsOverlapBeforeProjectScope(t *testing.T) {
@@ -391,6 +438,14 @@ func TestReportingCrossMachineDedupKeepsSourceRepository(t *testing.T) {
 		}
 		found = true
 		require.Equal(t, int64(10), part.Usage.Totals.OutputTokens)
+		for _, row := range part.Usage.ByProject {
+			entry := part.Joint.Projects[row.ProjectKey]
+			if entry.Identity != nil && entry.Identity.NormalizedRemote == "example.com/app" {
+				assert.Equal(t, int64(10), row.OutputTokens)
+			} else {
+				assert.Zero(t, row.OutputTokens)
+			}
+		}
 		var appFound, libFound bool
 		for _, entry := range part.Joint.Projects {
 			if entry.Identity != nil && entry.Identity.NormalizedRemote == "example.com/app" {

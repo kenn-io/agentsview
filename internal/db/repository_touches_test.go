@@ -137,6 +137,7 @@ func TestRepositoryTouchesUnchangedTranscriptQueuesArtifact(t *testing.T) {
 		run  func(*testing.T)
 	}{
 		{name: "new touch", run: func(t *testing.T) {
+			t.Helper()
 			d := testDB(t)
 			seedArtifactOrigin(t, d)
 			ctx := t.Context()
@@ -150,6 +151,7 @@ func TestRepositoryTouchesUnchangedTranscriptQueuesArtifact(t *testing.T) {
 			assert.Equal(t, []string{"s"}, artifactExportQueueIDs(t, d))
 		}},
 		{name: "remote promotion", run: func(t *testing.T) {
+			t.Helper()
 			d := testDB(t)
 			seedArtifactOrigin(t, d)
 			ctx := t.Context()
@@ -255,7 +257,7 @@ func TestUsageOnlyOrphanCopyKeepsRepositoryTouches(t *testing.T) {
 			source.SetArchiveContent(policy)
 			require.NoError(t, source.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local"}))
 			messages := []Message{
-				{SessionID: "s", Ordinal: 0, Role: "user", Content: "private prompt"},
+				{SessionID: "s", Ordinal: 0, Role: "user", Content: "private prompt", Timestamp: "2026-07-28T12:00:00Z"},
 				{SessionID: "s", Ordinal: 1, Role: "assistant", Content: "private answer", Model: "model", TokenUsage: []byte(`{"output_tokens":10}`), ToolCalls: []ToolCall{{ToolUseID: "call", ToolName: "Read", InputJSON: `{"path":"private"}`, RepositoryTouches: testTouch("app")}}},
 			}
 			require.NoError(t, source.ReplaceSessionMessages(ctx, "s", messages))
@@ -268,8 +270,9 @@ func TestUsageOnlyOrphanCopyKeepsRepositoryTouches(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, copied, 2)
 			assert.Equal(t, "user", copied[0].Role)
+			assert.Equal(t, "2026-07-28T12:00:00Z", copied[0].Timestamp)
+			assert.Empty(t, copied[0].Content)
 			assert.Equal(t, map[int]string{1: "app"}, savedTouchLabels(t, dest, "s"))
-
 		})
 	}
 }
@@ -304,6 +307,46 @@ func TestUsageOnlyRebuildKeepsSavedTouchFromFullArchive(t *testing.T) {
 			require.NoError(t, dest.CopySessionMetadataFrom(ctx, sourcePath))
 			assert.Equal(t, map[int]string{messages[1].Ordinal: "app"}, savedTouchLabels(t, dest, "s"))
 		})
+	}
+}
+
+func TestFullRebuildKeepsSavedTouchFromUsageArchive(t *testing.T) {
+	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentTranscripts} {
+		for _, tc := range []struct {
+			fresh    bool
+			toolName string
+		}{{false, "Read"}, {true, "Read"}, {false, ""}, {true, ""}} {
+			t.Run(fmt.Sprintf("%s/fresh=%t/name=%q", policy, tc.fresh, tc.toolName), func(t *testing.T) {
+				ctx := t.Context()
+				sourcePath := filepath.Join(t.TempDir(), "source.db")
+				source := testDBAtPath(t, sourcePath, "source")
+				source.SetArchiveContent(config.ArchiveContentUsage)
+				require.NoError(t, source.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+				require.NoError(t, source.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local"}))
+				scope, err := source.RepositoryTouchScope(ctx)
+				require.NoError(t, err)
+				call := ToolCall{ToolUseID: "call", ToolName: "Read", RepositoryTouches: testTouch("app")}
+				PrepareUsageRepositoryTouchKey(&call, "s", scope.ArchiveSalt)
+				require.NoError(t, source.ReplaceSessionMessages(ctx, "s", []Message{{SessionID: "s", Ordinal: 1, Role: "assistant", ToolCalls: []ToolCall{call}}}))
+				require.NoError(t, source.Close())
+				dest := testDB(t)
+				dest.SetArchiveContent(policy)
+				require.NoError(t, dest.CopyArchiveIdentityFrom(ctx, sourcePath))
+				require.NoError(t, dest.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local"}))
+				call = ToolCall{ToolUseID: "call", ToolName: tc.toolName}
+				if tc.fresh {
+					call.RepositoryTouches = testTouch("changed")
+				}
+				require.NoError(t, dest.ReplaceSessionMessages(ctx, "s", []Message{{SessionID: "s", Ordinal: 1, Role: "assistant", ToolCalls: []ToolCall{call}}}))
+				require.NoError(t, dest.CopySessionMetadataFrom(ctx, sourcePath))
+				assert.Equal(t, map[int]string{1: "app"}, savedTouchLabels(t, dest, "s"))
+				messages, err := dest.GetAllMessages(ctx, "s")
+				require.NoError(t, err)
+				require.Len(t, messages, 1)
+				require.Len(t, messages[0].ToolCalls, 1)
+				assert.Equal(t, "call", messages[0].ToolCalls[0].ToolUseID)
+			})
+		}
 	}
 }
 

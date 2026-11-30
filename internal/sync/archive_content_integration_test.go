@@ -210,7 +210,7 @@ func TestUsageOnlyStoragePreservesUsageWithoutTranscriptContent(t *testing.T) {
 		assert.True(t, (message.TokenUsage != nil && message.Model != "" &&
 			message.Model != "<synthetic>") ||
 			(message.Role == "assistant" && message.Model != "<synthetic>") ||
-			(message.Role == "user" && message.Timestamp == ""),
+			(message.Role == "user" && message.SourceType == "usage_reply_boundary" && message.Timestamp != ""),
 			"stored message %d is unrelated to usage accounting", message.Ordinal,
 		)
 		assert.Empty(t, message.Content)
@@ -742,10 +742,14 @@ func TestResyncProjectsArchivedSessionsOntoArchiveContent(t *testing.T) {
 			case config.ArchiveContentUsage:
 				assert.Nil(t, stored.FirstMessage)
 				assert.Empty(t, calls)
+				require.Len(t, messages, 3)
+				assert.Equal(t, "user", messages[0].Role)
+				assert.Equal(t, "2026-08-31T10:00:00Z", messages[0].Timestamp)
+				assert.Equal(t, "assistant", messages[1].Role)
+				assert.Equal(t, "assistant", messages[2].Role)
 				billed := 0
 				for _, message := range messages {
 					assert.Empty(t, message.Content, "ordinal %d", message.Ordinal)
-					assert.Equal(t, "assistant", message.Role, "ordinal %d", message.Ordinal)
 					if len(message.TokenUsage) > 0 {
 						billed++
 					}

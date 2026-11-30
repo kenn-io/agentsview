@@ -725,7 +725,7 @@ func (db *DB) activityReportActivityFrom(
 	err := queryChunked(ids, func(chunk []string) error {
 		ph, args := InPlaceholders(chunk)
 		query := `SELECT session_id, ordinal, role,
-			timestamp, model
+			timestamp, model, source_type = 'usage_reply_boundary'
 		FROM messages
 		WHERE session_id IN ` + ph + `
 			AND timestamp IS NOT NULL
@@ -743,7 +743,7 @@ func (db *DB) activityReportActivityFrom(
 			var e activity.ActivityEvent
 			if err := rows.Scan(
 				&e.SessionID, &e.Ordinal, &e.Role,
-				&e.Timestamp, &e.Model,
+				&e.Timestamp, &e.Model, &e.UsageBoundary,
 			); err != nil {
 				return fmt.Errorf(
 					"scanning activity report activity: %w", err)

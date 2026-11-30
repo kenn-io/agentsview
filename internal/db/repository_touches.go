@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 
 	"go.kenn.io/agentsview/internal/export"
 )
@@ -56,12 +57,20 @@ func carryRepositoryTouchesForWrite(tx transactionQueries, write SessionBatchWri
 
 // carryRepositoryTouches keeps observations captured while a checkout existed.
 func carryRepositoryTouches(tx transactionQueries, sessionID string, msgs []Message) error {
-	saved, err := loadRepositoryTouchCalls(tx, sessionID)
+	saved, err := loadNormalizedTouchCalls(tx, sessionID, msgs)
 	if err != nil {
 		return err
 	}
 	attachRepositoryTouchCalls(saved, msgs)
 	return saveObservedRepositoryTouches(tx, sessionID, msgs)
+}
+
+func loadNormalizedTouchCalls(tx transactionQueries, sessionID string, msgs []Message) ([]repositoryTouchCall, error) {
+	saved, err := loadRepositoryTouchCalls(tx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	return normalizeSavedTouchKeys(tx, sessionID, saved, msgs)
 }
 
 type repositoryTouchCallKey struct {
@@ -73,10 +82,11 @@ type repositoryTouchCall struct {
 	key     repositoryTouchCallKey
 	ordinal int
 	refs    []export.ProjectReference
+	call    ToolCall
 }
 
 func loadRepositoryTouchCalls(tx transactionQueries, sessionID string) ([]repositoryTouchCall, error) {
-	rows, err := tx.Query(`SELECT COALESCE(t.tool_use_id,''), COALESCE(t.call_index,0), m.ordinal, COALESCE(t.repository_touches,'') FROM tool_calls t JOIN messages m ON m.id=t.message_id WHERE t.session_id=?`, sessionID)
+	rows, err := tx.Query(`SELECT COALESCE(t.tool_use_id,''), COALESCE(t.call_index,0), m.ordinal, COALESCE(t.repository_touches,''),t.tool_name,t.category,COALESCE(t.subagent_session_id,'') FROM tool_calls t JOIN messages m ON m.id=t.message_id WHERE t.session_id=?`, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -85,7 +95,7 @@ func loadRepositoryTouchCalls(tx transactionQueries, sessionID string) ([]reposi
 	for rows.Next() {
 		var item repositoryTouchCall
 		var raw string
-		if err := rows.Scan(&item.key.id, &item.key.index, &item.ordinal, &raw); err != nil {
+		if err := rows.Scan(&item.key.id, &item.key.index, &item.ordinal, &raw, &item.call.ToolName, &item.call.Category, &item.call.SubagentSessionID); err != nil {
 			return nil, err
 		}
 		item.refs, err = decodeRepositoryTouches(raw)
@@ -95,6 +105,30 @@ func loadRepositoryTouchCalls(tx transactionQueries, sessionID string) ([]reposi
 		saved = append(saved, item)
 	}
 	return saved, rows.Err()
+}
+
+func normalizeSavedTouchKeys(tx transactionQueries, sessionID string, saved []repositoryTouchCall, msgs []Message) ([]repositoryTouchCall, error) {
+	var projected bool
+	for _, msg := range msgs {
+		for _, call := range msg.ToolCalls {
+			projected = projected || call.usageTouchCandidate
+		}
+	}
+	if !projected {
+		return saved, nil
+	}
+	var salt string
+	if err := tx.QueryRow(`SELECT value FROM archive_metadata WHERE key=?`, archiveMetadataArchiveSaltKey).Scan(&salt); err != nil {
+		return nil, err
+	}
+	result := append([]repositoryTouchCall(nil), saved...)
+	for _, call := range saved {
+		if call.key.id != "" && !usageOnlySubagentCallRequired(call.call) {
+			call.key.id = usageRepositoryTouchKey(call.key.id, sessionID, salt)
+			result = append(result, call)
+		}
+	}
+	return result, nil
 }
 
 func attachRepositoryTouchCalls(saved []repositoryTouchCall, msgs []Message) {
@@ -371,6 +405,108 @@ func copyRepositoryTouchRows(ctx context.Context, tx *sql.Tx) error {
 	}
 	for id, value := range changes {
 		if _, err := tx.ExecContext(ctx, `UPDATE tool_calls SET repository_touches=? WHERE id=?`, value, id); err != nil {
+			return err
+		}
+	}
+	return copyUsageTouchesToFullRows(ctx, tx)
+}
+
+func copyUsageTouchesToFullRows(ctx context.Context, tx *sql.Tx) error {
+	saved, err := loadSavedUsageTouches(ctx, tx)
+	if err != nil {
+		return err
+	}
+	_, salt, err := reportingArchiveScope(ctx, tx)
+	if err != nil {
+		return err
+	}
+	type key struct {
+		session, id, role string
+		index             int
+	}
+	type position struct {
+		key
+		ordinal int
+	}
+	byPosition := map[position]usageTouchCopy{}
+	byID := map[key]usageTouchCopy{}
+	sessions := map[string]bool{}
+	for _, call := range saved {
+		if call.toolName != "" || !strings.HasPrefix(call.oldID, repositoryTouchKeyPrefix) {
+			continue
+		}
+		k := key{call.sessionID, call.oldID, call.role, call.index}
+		byPosition[position{k, call.ordinal}] = call
+		byID[k] = call
+		sessions[call.sessionID] = true
+	}
+	if len(byID) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(sessions))
+	for sessionID := range sessions {
+		ids = append(ids, sessionID)
+	}
+	encoded, err := json.Marshal(ids)
+	if err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT t.id,t.session_id,t.tool_use_id,COALESCE(t.call_index,0),m.ordinal,m.role,t.tool_name,t.category,COALESCE(t.subagent_session_id,''),COALESCE(t.repository_touches,'') FROM tool_calls t JOIN messages m ON m.id=t.message_id WHERE t.session_id IN (SELECT value FROM json_each(?)) AND COALESCE(t.tool_use_id,'')<>''`, string(encoded))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	type candidate struct {
+		key     key
+		id      int64
+		ordinal int
+		raw     string
+	}
+	var candidates []candidate
+	counts := map[key]int{}
+	positionCounts := map[position]int{}
+	for rows.Next() {
+		var item candidate
+		var tool ToolCall
+		if err := rows.Scan(&item.id, &item.key.session, &item.key.id, &item.key.index, &item.ordinal, &item.key.role, &tool.ToolName, &tool.Category, &tool.SubagentSessionID, &item.raw); err != nil {
+			return err
+		}
+		if usageOnlySubagentCallRequired(tool) {
+			continue
+		}
+		item.key.id = usageRepositoryTouchKey(item.key.id, item.key.session, salt)
+		if _, ok := byID[item.key]; ok {
+			candidates = append(candidates, item)
+			counts[item.key]++
+			positionCounts[position{item.key, item.ordinal}]++
+		}
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	for _, item := range candidates {
+		old, ok := byPosition[position{item.key, item.ordinal}]
+		ok = ok && old.oldPositionCount == 1 && positionCounts[position{item.key, item.ordinal}] == 1
+		if !ok {
+			old, ok = byID[item.key]
+			ok = ok && old.oldCount == 1 && counts[item.key] == 1
+		}
+		if !ok {
+			continue
+		}
+		savedRefs, err := decodeRepositoryTouches(old.oldRaw)
+		if err != nil {
+			return err
+		}
+		observed, err := decodeRepositoryTouches(item.raw)
+		if err != nil {
+			return err
+		}
+		value, err := encodeRepositoryTouches(ToolCall{RepositoryTouches: mergeRepositoryTouchEvidence(savedRefs, observed)})
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE tool_calls SET repository_touches=? WHERE id=?`, value, item.id); err != nil {
 			return err
 		}
 	}

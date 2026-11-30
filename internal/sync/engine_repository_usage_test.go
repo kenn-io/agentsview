@@ -58,45 +58,50 @@ func TestIncrementalRepositoryTouchRemotePromotion(t *testing.T) {
 }
 
 func TestUsageOnlyRepositoryTouchSurvivesDeletedCheckout(t *testing.T) {
-	database := openTestDB(t)
-	database.SetArchiveContent(config.ArchiveContentUsage)
-	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
-	root := t.TempDir()
-	checkout := filepath.Join(root, "app")
-	require.NoError(t, os.MkdirAll(filepath.Join(checkout, ".git"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(checkout, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/app.git\n"), 0o644))
-	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local", ArchiveContent: config.ArchiveContentUsage})
-	t.Cleanup(engine.Close)
-	start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
-	messages := []parser.ParsedMessage{
-		{Ordinal: 0, Role: parser.RoleUser, Content: "private prompt", Timestamp: start},
-		{Ordinal: 1, Role: parser.RoleAssistant, Content: "private response", Timestamp: start.Add(time.Minute), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []parser.ParsedToolCall{{ToolUseID: "private-call-id", ToolName: "Read", InputJSON: fmt.Sprintf(`{"file_path":%q}`, filepath.Join(checkout, "private-file"))}}},
+	for _, original := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentTranscripts, config.ArchiveContentUsage} {
+		t.Run(string(original), func(t *testing.T) {
+			database := openTestDB(t)
+			database.SetArchiveContent(original)
+			require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
+			root := t.TempDir()
+			checkout := filepath.Join(root, "app")
+			require.NoError(t, os.MkdirAll(filepath.Join(checkout, ".git"), 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(checkout, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/app.git\n"), 0o644))
+			engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local", ArchiveContent: original})
+			t.Cleanup(engine.Close)
+			start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
+			messages := []parser.ParsedMessage{
+				{Ordinal: 0, Role: parser.RoleUser, Content: "private prompt", Timestamp: start},
+				{Ordinal: 1, Role: parser.RoleAssistant, Content: "private response", Timestamp: start.Add(time.Minute), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []parser.ParsedToolCall{{ToolUseID: "private-call-id", ToolName: "Read", InputJSON: fmt.Sprintf(`{"file_path":%q}`, filepath.Join(checkout, "private-file"))}}},
+			}
+			messages[1].ToolCalls = append([]parser.ParsedToolCall{{ToolName: "Read"}}, messages[1].ToolCalls...)
+			session := parser.ParsedSession{ID: "s", Agent: parser.AgentCodex, Machine: "local", Project: "notes", Cwd: root, StartedAt: start, EndedAt: start.Add(time.Minute)}
+			write := func() {
+				outcome := engine.writeBatchWithOutcome([]pendingWrite{{sess: session, msgs: messages}}, syncWriteDefault, true)
+				require.Zero(t, outcome.failedSessions)
+			}
+			check := func() {
+				day, err := database.ExportReportingDay(t.Context(), db.ReportingExportOptions{Date: start.Truncate(24 * time.Hour), Now: start.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
+				require.NoError(t, err)
+				totals := map[string]int64{}
+				for _, row := range day.Hours[12].Usage.ByProject {
+					totals[row.Project] = row.OutputTokens
+				}
+				require.Equal(t, map[string]int64{"app": 10}, totals)
+			}
+			write()
+			check()
+			require.NoError(t, os.Remove(filepath.Join(checkout, ".git", "config")))
+			require.NoError(t, os.Remove(filepath.Join(checkout, ".git")))
+			require.NoError(t, os.Remove(checkout))
+			database.SetArchiveContent(config.ArchiveContentUsage)
+			engine.projectIdentityCache = nil
+			messages[0].Ordinal = 2
+			messages[1].Ordinal = 3
+			write()
+			check()
+		})
 	}
-	messages[1].ToolCalls = append([]parser.ParsedToolCall{{ToolName: "Read"}}, messages[1].ToolCalls...)
-	session := parser.ParsedSession{ID: "s", Agent: parser.AgentCodex, Machine: "local", Project: "notes", Cwd: root, StartedAt: start, EndedAt: start.Add(time.Minute)}
-	write := func() {
-		outcome := engine.writeBatchWithOutcome([]pendingWrite{{sess: session, msgs: messages}}, syncWriteDefault, true)
-		require.Zero(t, outcome.failedSessions)
-	}
-	check := func() {
-		day, err := database.ExportReportingDay(t.Context(), db.ReportingExportOptions{Date: start.Truncate(24 * time.Hour), Now: start.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
-		require.NoError(t, err)
-		totals := map[string]int64{}
-		for _, row := range day.Hours[12].Usage.ByProject {
-			totals[row.Project] = row.OutputTokens
-		}
-		require.Equal(t, map[string]int64{"app": 10}, totals)
-	}
-	write()
-	check()
-	require.NoError(t, os.Remove(filepath.Join(checkout, ".git", "config")))
-	require.NoError(t, os.Remove(filepath.Join(checkout, ".git")))
-	require.NoError(t, os.Remove(checkout))
-	engine.projectIdentityCache = nil
-	messages[0].Ordinal = 2
-	messages[1].Ordinal = 3
-	write()
-	check()
 }
 
 func TestUsageOnlyFullRebuildKeepsSavedRepository(t *testing.T) {
@@ -126,13 +131,14 @@ func TestUsageOnlyFullRebuildKeepsSavedRepository(t *testing.T) {
 				t.Cleanup(engine.Close)
 				require.Equal(t, expectedSynced, engine.SyncAll(ctx, nil).Synced)
 				database.SetArchiveContent(config.ArchiveContentUsage)
-				if situation == "deleted" {
+				switch situation {
+				case "deleted":
 					require.NoError(t, os.Remove(gitConfig))
 					require.NoError(t, os.Remove(filepath.Join(checkout, ".git")))
 					require.NoError(t, os.Remove(checkout))
-				} else if situation == "orphan" {
+				case "orphan":
 					require.NoError(t, os.Remove(source))
-				} else {
+				default:
 					require.NoError(t, os.WriteFile(gitConfig, []byte("[remote \"origin\"]\nurl = https://example.com/changed.git\n"), 0o644))
 				}
 				engine.projectIdentityCache = nil

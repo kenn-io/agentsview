@@ -375,10 +375,12 @@ func usageOnlyMessages(messages []Message, keepBoundaries bool) []Message {
 	return stored
 }
 
+const usageReplyBoundarySource = "usage_reply_boundary"
+
 // usageOnlyMessage retains only content-free reply boundaries and usage facts.
 func usageOnlyMessage(message Message, keepBoundaries bool) (Message, bool) {
 	if keepBoundaries && message.Role == "user" && !message.IsSystem && message.SourceSubtype != "tool_result" {
-		return Message{SessionID: message.SessionID, Ordinal: message.Ordinal, Role: "user"}, true
+		return Message{SessionID: message.SessionID, Ordinal: message.Ordinal, Role: "user", Timestamp: message.Timestamp, SourceType: usageReplyBoundarySource}, true
 	}
 	if !usageOnlyMessageRequired(message) {
 		return Message{}, false
@@ -402,7 +404,7 @@ func usageOnlyMessage(message Message, keepBoundaries bool) (Message, bool) {
 }
 
 func isUsageReplyBoundary(message Message) bool {
-	return message.Role == "user" && message.Timestamp == "" && message.Content == "" && message.SourceUUID == "" && message.Model == ""
+	return message.Role == "user" && message.Content == "" && message.SourceUUID == "" && message.Model == "" && (message.SourceType == usageReplyBoundarySource || message.Timestamp == "")
 }
 
 func usageOnlyMessageRequired(message Message) bool {
@@ -837,9 +839,8 @@ func compactCopiedSessionsForUsageTx(
 			    has_tool_use = EXISTS (SELECT 1 FROM tool_calls tc
 			                           WHERE tc.message_id = messages.id),
 			    content_length = 0, is_system = 0,
-			    timestamp = CASE WHEN role='user' THEN '' ELSE timestamp END,
 			    source_uuid = CASE WHEN role='user' THEN '' ELSE source_uuid END,
-			    source_type = '', source_subtype = '', prompt_source = '',
+			    source_type = CASE WHEN role='user' AND is_system=0 AND source_subtype!='tool_result' AND session_id IN (SELECT id FROM sessions WHERE agent IN ('claude','codex')) THEN 'usage_reply_boundary' ELSE '' END, source_subtype = '', prompt_source = '',
 			    source_parent_uuid = '', is_sidechain = 0,
 			    is_compact_boundary = 0
 			WHERE session_id` + inCopied},
