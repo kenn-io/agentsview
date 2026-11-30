@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/pricing"
 )
 
 // PricingStore keeps a hosted tenant's pricing tables current without a local
@@ -33,6 +35,33 @@ func (s *PricingStore) SetPricingMetaContext(ctx context.Context, key, value str
 
 func (s *PricingStore) ListModelPricing(ctx context.Context) ([]db.ModelPricing, error) {
 	return listPGModelPricing(ctx, s.pg)
+}
+
+// InsertMissingModelPricing fills gaps without changing saved prices.
+func (s *PricingStore) InsertMissingModelPricing(ctx context.Context, prices []db.ModelPricing) error {
+	return s.write(ctx, func(tx *sql.Tx) error {
+		existing, err := listPGModelPricing(ctx, tx)
+		if err != nil {
+			return err
+		}
+		patterns := make([]string, len(existing))
+		for i, row := range existing {
+			patterns[i] = row.ModelPattern
+		}
+		candidates := make([]string, len(prices))
+		for i, row := range prices {
+			candidates[i] = row.ModelPattern
+		}
+		covered := pricing.CoveredPatterns(patterns, candidates)
+		aliases := pricing.DateAliasedModels()
+		missing := make([]db.ModelPricing, 0, len(prices))
+		for _, row := range prices {
+			if !slices.Contains(covered, row.ModelPattern) && !slices.Contains(aliases, row.ModelPattern) {
+				missing = append(missing, row)
+			}
+		}
+		return reconcileModelPricing(ctx, tx, missing, nil)
+	})
 }
 
 // ReconcileModelPricingContext writes rows, removals, and metadata in one transaction.

@@ -65,12 +65,46 @@ type Store interface {
 	DeleteModelPricingContext(context.Context, []string) error
 	UpsertGenAIPricing(context.Context, db.GenAIPricingDocument) error
 	InsertMissingGenAIPricing(context.Context, db.GenAIPricingDocument) error
+	InsertMissingModelPricing(context.Context, []db.ModelPricing) error
 }
 
 // RefreshStore runs the startup and scheduled refresh against a pricing store.
 func RefreshStore(ctx context.Context, store Store, fetch func(context.Context) (pricing.Catalog, error)) error {
-	_, err := refreshAtWithWriteLock(ctx, store, fetch, time.Now(), true, runUnlocked)
+	return refreshHosted(ctx, store, fetch)
+}
+
+func refreshHosted(ctx context.Context, store Store, fetch func(context.Context) (pricing.Catalog, error)) error {
+	_, err := refreshAtWithWriteLock(ctx, store, fetch, time.Now(), func(ctx context.Context) error {
+		return seedHostedFallback(ctx, store)
+	}, runUnlocked)
 	return err
+}
+
+func seedHostedFallback(ctx context.Context, store Store) error {
+	version, err := store.GetPricingMetaContext(ctx, pricingStorageMetaKey)
+	if err != nil {
+		return err
+	}
+	if version != "" && version != "1" && version != pricingStorageVersion {
+		return fmt.Errorf("unsupported pricing storage version %q", version)
+	}
+	if err := seedEmbeddedGenAI(ctx, store); err != nil {
+		return err
+	}
+	seed, err := store.GetPricingMetaContext(ctx, fallbackVersionMetaKey)
+	if err != nil {
+		return err
+	}
+	if seed == pricing.SeedVersion && version == pricingStorageVersion {
+		return nil
+	}
+	if err := store.InsertMissingModelPricing(ctx, dbModelPricing(pricing.FallbackPricing())); err != nil {
+		return err
+	}
+	if err := store.SetPricingMetaContext(ctx, fallbackVersionMetaKey, pricing.SeedVersion); err != nil {
+		return err
+	}
+	return store.SetPricingMetaContext(ctx, pricingStorageMetaKey, pricingStorageVersion)
 }
 
 // RefreshCooldown is the minimum interval between upstream fetch attempts.
@@ -188,7 +222,7 @@ func refreshAt(
 	fetch func(context.Context) (pricing.Catalog, error),
 	now time.Time,
 ) (bool, error) {
-	return refreshAtWithWriteLock(ctx, database, fetch, now, false, runUnlocked)
+	return refreshAtWithWriteLock(ctx, database, fetch, now, nil, runUnlocked)
 }
 
 func runUnlocked(_ context.Context, work func() error) error {
@@ -200,14 +234,14 @@ func refreshAtWithWriteLock(
 	database Store,
 	fetch func(context.Context) (pricing.Catalog, error),
 	now time.Time,
-	seedFallback bool,
+	seedFallback func(context.Context) error,
 	withWriteLock func(context.Context, func() error) error,
 ) (bool, error) {
 	attempt := now.UTC().Format(time.RFC3339)
 	var previousAttempt string
 	if err := withWriteLock(ctx, func() error {
-		if seedFallback {
-			if err := SeedFallbackContext(ctx, database); err != nil {
+		if seedFallback != nil {
+			if err := seedFallback(ctx); err != nil {
 				return err
 			}
 		}
@@ -256,8 +290,8 @@ func refreshAtWithWriteLock(
 		return false, fetchErr
 	}
 	if err := withWriteLock(ctx, func() error {
-		if seedFallback {
-			if err := SeedFallbackContext(ctx, database); err != nil {
+		if seedFallback != nil {
+			if err := seedFallback(ctx); err != nil {
 				return err
 			}
 		}
@@ -385,7 +419,7 @@ func runCurrent(
 
 	if force {
 		_, err := refreshAtWithWriteLock(
-			ctx, database, fetch, now, true, withWriteLock,
+			ctx, database, fetch, now, func(ctx context.Context) error { return SeedFallbackContext(ctx, database) }, withWriteLock,
 		)
 		return err
 	}

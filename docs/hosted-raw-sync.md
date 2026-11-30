@@ -188,7 +188,8 @@ GRANT USAGE ON SEQUENCE hosted_sessions.raw_ingest_jobs_id_seq,
 
 For an existing deployment, run
 `agentsview replica pg hosted-provision provision` first, then apply the
-`raw_message_dialogue` and `UPDATE (dialogue_text)` grants above as the owner.
+`raw_message_dialogue`, `UPDATE (dialogue_text)`, and pricing grants above as
+the owner.
 `ON ALL TABLES` grants cover only tables that existed when they ran, and the
 runtime fails startup until both provisioning and these grants are complete.
 

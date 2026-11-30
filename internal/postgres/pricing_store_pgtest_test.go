@@ -66,12 +66,12 @@ func TestHostedPricingRefreshAndUpgrade(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, store.SetPricingMetaContext(t.Context(), "_fallback_version", "old"))
 	require.NoError(t, pricingrefresh.RefreshStore(t.Context(), store, hostedPricingCatalog))
-	assert.Equal(t, money.MustParseDollars("3"), hostedPrice(t, store, "k3-agent").InputPerMTok)
+	assert.Equal(t, money.MustParseDollars("999"), hostedPrice(t, store, "k3-agent").InputPerMTok)
 	assert.Equal(t, money.MustParseDollars("999"), hostedPrice(t, store, "gpt-5.5").InputPerMTok)
 
 	require.NoError(t, store.SetPricingMetaContext(t.Context(), "_fallback_version", "old"))
 	require.ErrorContains(t, pricingrefresh.RefreshStore(t.Context(), store, failed), "catalog unavailable")
-	assert.NotEqual(t, money.MustParseDollars("999"), hostedPrice(t, store, "gpt-5.5").InputPerMTok)
+	assert.Equal(t, money.MustParseDollars("999"), hostedPrice(t, store, "gpt-5.5").InputPerMTok)
 }
 
 func TestHostedPricingPreservesFetchedGenAI(t *testing.T) {
@@ -103,4 +103,28 @@ func TestHostedPricingGrantFailureKeepsSavedPrices(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, usage)
 	assert.True(t, usage.HasCost)
+}
+
+func TestHostedPricingRejectsUnsupportedStorageVersion(t *testing.T) {
+	for _, version := range []string{"999", "future"} {
+		t.Run(version, func(t *testing.T) {
+			t.Parallel()
+			_, h, store := hostedPricingFixture(t)
+			require.NoError(t, pricingrefresh.RefreshStore(t.Context(), store, hostedPricingCatalog))
+			require.NoError(t, store.SetPricingMetaContext(t.Context(), "_pricing_storage_version", version))
+			require.NoError(t, store.SetPricingMetaContext(t.Context(), "_fallback_version", "older"))
+			var before, after []byte
+			require.NoError(t, h.DB().QueryRowContext(t.Context(), `SELECT data_json FROM genai_pricing WHERE singleton=1`).Scan(&before))
+			calls := 0
+			err := pricingrefresh.RefreshStore(t.Context(), store, func(context.Context) (pricing.Catalog, error) { calls++; return hostedPricingCatalog(t.Context()) })
+			require.ErrorContains(t, err, "unsupported pricing storage version")
+			assert.Zero(t, calls)
+			assert.Equal(t, money.MustParseDollars("999"), hostedPrice(t, store, "gpt-5.5").InputPerMTok)
+			stored, err := store.GetPricingMetaContext(t.Context(), "_pricing_storage_version")
+			require.NoError(t, err)
+			assert.Equal(t, version, stored)
+			require.NoError(t, h.DB().QueryRowContext(t.Context(), `SELECT data_json FROM genai_pricing WHERE singleton=1`).Scan(&after))
+			assert.Equal(t, before, after)
+		})
+	}
 }
