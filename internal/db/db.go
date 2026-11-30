@@ -755,8 +755,7 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // project discovery disabled for remote roots. Re-parse Antigravity sources
 // in place; source and session identities are unchanged.)
 // (207: preserve Cursor conversation keys when exporting usage.)
-// (208: title a Codex-format session by the first user message that is not a
-// Claude Code slash-command envelope or other text Claude Code injects.
+// (208: remove leading control wrappers from Codex-format session titles.
 // Re-parse Codex, TraeX, Augure Code, and Open Interpreter sources in place;
 // source and session identities are unchanged.)
 const (

@@ -22,7 +22,6 @@ const (
 	// codexCursorCheckpointVersion is the wire version for the persisted
 	// cursor encoding. Bump when the encoding changes; decode failures fall
 	// back to a full parse.
-	// Version 10 records whether a user prompt has set the first-message preview.
 	// Version 9 persists token_usage_record state: the record identity, the
 	// pending record awaiting its token_count mirror, and the previous
 	// token_count's repeat key and cumulative total, kept separate so each
@@ -36,7 +35,7 @@ const (
 	// full parsing; version 2 retained the oldest unresolved occurrence.
 	// The fork replay gate is process-only state: it is re-armed from the
 	// transcript on every parse and is not part of the persisted cursor.
-	codexCursorCheckpointVersion   = 10
+	codexCursorCheckpointVersion   = 9
 	codexCursorCheckpointMaxString = 1 << 20
 
 	// Account for the map bucket, list element, pointers, string headers, and
@@ -70,7 +69,6 @@ type codexCursorState struct {
 	firstUserSeen              bool
 	sawUserTurnAfterFirst      bool
 	mayReplayFirstUserPrompt   bool
-	firstMessageSeen           bool
 	lastTokenUsageDigest       [sha256.Size]byte // previous token_count full-info key
 	lastTokenUsageRecordDigest [sha256.Size]byte // last record's per-call counters
 	pendingUsageRecordDigest   [sha256.Size]byte // per-call counters awaiting mirror
@@ -126,7 +124,7 @@ func (s *codexCursorState) MarshalBinary() ([]byte, error) {
 	if err := write(s.firstUserDigest); err != nil {
 		return nil, err
 	}
-	flags := uint16(0)
+	flags := uint8(0)
 	if s.firstUserSeen {
 		flags |= 1 << 0
 	}
@@ -150,9 +148,6 @@ func (s *codexCursorState) MarshalBinary() ([]byte, error) {
 	}
 	if s.pendingUsageRecordThreadTotalKnown {
 		flags |= 1 << 7
-	}
-	if s.firstMessageSeen {
-		flags |= 1 << 8
 	}
 	if err := write(flags); err != nil {
 		return nil, err
@@ -272,7 +267,7 @@ func (s *codexCursorState) UnmarshalBinary(data []byte) error {
 	if err := read(&s.firstUserDigest); err != nil {
 		return err
 	}
-	var flags uint16
+	var flags uint8
 	if err := read(&flags); err != nil {
 		return err
 	}
@@ -284,7 +279,6 @@ func (s *codexCursorState) UnmarshalBinary(data []byte) error {
 	s.lastTokenCountSeen = flags&(1<<5) != 0
 	s.lastTokenCountTotalKnown = flags&(1<<6) != 0
 	s.pendingUsageRecordThreadTotalKnown = flags&(1<<7) != 0
-	s.firstMessageSeen = flags&(1<<8) != 0
 	if err := read(&s.lastTokenUsageDigest); err != nil {
 		return err
 	}

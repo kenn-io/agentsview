@@ -661,26 +661,25 @@ func (b *codexSessionBuilder) handleAgentMessage(
 	})
 }
 
-// observeFirstMessage keeps the first user prompt as the session preview, so a
-// session that opens with a command such as /model is titled by the prompt
-// that follows it.
-func (b *codexSessionBuilder) observeFirstMessage(content string) {
-	if b.firstMessageSeen || IsSkippableCodexPreview(content) {
-		return
-	}
-	b.firstMessageSeen = true
-	b.firstMessage = truncate(strings.ReplaceAll(content, "\n", " "), 300)
+var codexControlWrappers = []string{
+	"command-message", "command-name", "command-args", "local-command-caveat", "local-command-stderr", "local-command-stdout", "task-notification", "system-reminder", "ide_opened_file", "ide_selection",
 }
 
-// IsSkippableCodexPreview reports whether Codex-format user text is left out
-// of the session preview. Codex copies user records as written when it imports
-// a Claude Code session, so a rollout can open with a slash-command envelope,
-// its local command output, or other text Claude Code injects. The Claude
-// parser's rules decide what is not a prompt. Only the envelope markup counts
-// as a command: a prompt that a user typed with a leading slash, such as
-// "/tmp is full", still titles its session.
-func IsSkippableCodexPreview(content string) bool {
-	return isCommandEnvelope(content) || isClaudeSystemMessage(content)
+// CodexPreviewText removes the control wrappers Codex recognizes when naming
+// imported threads. Transcript content remains unchanged.
+func CodexPreviewText(content string) string {
+	rest, _ := stripLeadingClaudeTagBlocks(content, codexControlWrappers)
+	return strings.TrimSpace(rest)
+}
+
+func (b *codexSessionBuilder) observeFirstMessage(content string) {
+	if b.firstMessage != "" {
+		return
+	}
+	preview := CodexPreviewText(content)
+	if preview != "" {
+		b.firstMessage = truncate(strings.ReplaceAll(preview, "\n", " "), 300)
+	}
 }
 
 // handleReasoning keeps a reasoning item's readable text as a thinking row.

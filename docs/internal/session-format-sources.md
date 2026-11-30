@@ -839,22 +839,13 @@ fixtures retain this field; missing identities remain source-local.
   `<local-command-stdout>` record as ordinary Codex user messages. Claude Code
   has no public producer source; these are the shapes the Claude parser
   already reads. AgentsView keeps these messages in the transcript as written,
-  and they still count as user messages. It takes the session's first message
-  from the first user message that is neither a pure command envelope nor text
-  the Claude parser treats as injected (`IsSkippableCodexPreview`, built on
-  `isCommandEnvelope` and `isClaudeSystemMessage`). A prompt that a user typed
-  with a leading slash still titles its session. A wrapper that precedes a
-  prompt in the same message is not separated from it. Data version 208
-  reparses Codex, TraeX, Augure Code, and Open Interpreter sources in place,
-  and the parser checkpoint moves to version 10, so a stored cursor makes the
-  next append a full parse. The corpus input follows the exporter's row order
-  with synthetic text. Synthetic coverage:
-  `TestParseCodexSession_SlashCommandEnvelopes`,
-  `TestIsSkippableCodexPreview`,
-  `TestCodexProviderIncrementalFirstGenuinePromptNeedsFullParse`,
-  `TestCodexProviderCheckpointSeedKeepsPreviewState`,
-  `TestCodexForkReviewPreviewSkipsSlashCommand`, and
-  `TestCodexSlashCommandUpgradeRetitlesInPlace`.
+  and they still count as user messages. AgentsView removes Codex's ten leading
+  [control wrappers](https://github.com/openai/codex/blob/10a8d4ff/codex-rs/external-agent-migration/src/sessions/title.rs) from the title, including when a prompt follows in the same
+  message. Other user text, including typed slash commands, remains eligible.
+  Data version 208 reparses Codex, TraeX, Augure Code, and Open Interpreter
+  sources in place. The corpus uses synthetic text.
+  `TestCodexPreviewText`, `TestParseCodexSession_SlashCommandEnvelopes`, and
+  `TestCodexForkReviewPreviewSkipsSlashCommand` cover this behavior.
 
 - **Launched runs (rechecked 2026-11-30):** The pinned
   [exec event schema](https://github.com/openai/codex/blob/87b7bdbf2efb9cb6fb15d821ef535061012c0138/codex-rs/exec/src/exec_events.rs)

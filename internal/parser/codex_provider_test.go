@@ -742,7 +742,7 @@ func TestCodexProviderIncrementalRejectsFingerprintIdentityMismatch(t *testing.T
 	assert.Empty(t, outcome.Messages)
 }
 
-func TestCodexProviderIncrementalFirstGenuinePromptNeedsFullParse(t *testing.T) {
+func TestCodexProviderIncrementalFirstGenuinePrompt(t *testing.T) {
 	const childID = "019c9c96-6ee7-77c0-ba4c-380f844289d5"
 	orphanNotification := "<subagent_notification>\n" +
 		`{"agent_id":"` + childID +
@@ -805,8 +805,6 @@ func testCodexIncrementalFirstGenuinePrompt(
 		AgentCodex, ProviderConfig{Roots: []string{root}},
 	)
 	require.True(t, ok)
-	concrete, ok := provider.(*codexProvider)
-	require.True(t, ok)
 	source := requireCodexProviderSource(t, provider, uuid)
 
 	if mode == "warm" {
@@ -835,11 +833,7 @@ func testCodexIncrementalFirstGenuinePrompt(
 		t.Context(), source,
 	)
 	require.NoError(t, err)
-	inode, device := fingerprint.Inode, fingerprint.Device
 	prefixOffset := int64(len(prefix))
-	_, oldBefore := concrete.cursorCache.Get(
-		path, prefixOffset, inode, device,
-	)
 
 	outcome, status, err := provider.ParseIncremental(
 		t.Context(),
@@ -853,20 +847,10 @@ func testCodexIncrementalFirstGenuinePrompt(
 	)
 
 	require.NoError(t, err)
-	assert.Equal(t, IncrementalNeedsFullParse, status)
-	assert.True(t, outcome.ForceReplace)
-	assert.Empty(t, outcome.Messages)
-	_, oldAfter := concrete.cursorCache.Get(
-		path, prefixOffset, inode, device,
-	)
-	_, newAfter := concrete.cursorCache.Get(
-		path, fingerprint.Size, inode, device,
-	)
-	assert.Equal(t, oldBefore, oldAfter)
-	assert.False(t, newAfter)
-	if mode == "cold" {
-		assert.False(t, oldAfter)
-	}
+	assert.Equal(t, IncrementalApplied, status)
+	assert.False(t, outcome.ForceReplace)
+	require.Len(t, outcome.Messages, 1)
+	assert.Equal(t, "first genuine request", outcome.Messages[0].Content)
 
 	full, err := provider.Parse(
 		t.Context(),
