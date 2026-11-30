@@ -26,10 +26,11 @@ import (
 )
 
 const (
-	MaxCommitSHAs          = 200
-	commitLinksBackfillKey = "commit_links_backfill_v3"
-	commitCommandToken     = `(?:"(?:\\[\s\S]|[^"\\])*"|'(?:[^']|'\\'')*'|[^\s;&|"']+)`
-	commitGlobalOption     = `(?:-[cC]\s+` + commitCommandToken + `|--(?:git-dir|work-tree|namespace|config-env)(?:=|\s+)` + commitCommandToken + `|'--(?:git-dir|work-tree|namespace|config-env)=(?:[^']|'\\'')*'|-[pP]|--(?:no-pager|paginate|bare|no-replace-objects|literal-pathspecs|glob-pathspecs|noglob-pathspecs|icase-pathspecs|no-optional-locks|no-lazy-fetch|no-advice))`
+	MaxCommitSHAs             = 200
+	commitLinksBackfillKey    = "commit_links_backfill_v3"
+	commitLinksResolvePending = "commit_links_resolve_pending"
+	commitCommandToken        = `(?:"(?:\\[\s\S]|[^"\\])*"|'(?:[^']|'\\'')*'|[^\s;&|"']+)`
+	commitGlobalOption        = `(?:-[cC]\s+` + commitCommandToken + `|--(?:git-dir|work-tree|namespace|config-env)(?:=|\s+)` + commitCommandToken + `|'--(?:git-dir|work-tree|namespace|config-env)=(?:[^']|'\\'')*'|-[pP]|--(?:no-pager|paginate|bare|no-replace-objects|literal-pathspecs|glob-pathspecs|noglob-pathspecs|icase-pathspecs|no-optional-locks|no-lazy-fetch|no-advice))`
 )
 
 var (
@@ -543,21 +544,50 @@ func NormalizeCommitOrigin(raw string) (string, error) {
 	if raw == "" {
 		return "", nil
 	}
+	// Accept an already-normalized host[:port]/path identity (such as
+	// "github.com/owner/repo" or "git.example.com:8443/team/app") before
+	// SCP-style parsing so a numeric port is not mistaken for a path segment.
+	if scheme, ok := normalizedHostPortPathScheme(raw); ok {
+		if normalized, ok := export.NormalizeGitRemote(scheme + raw); ok {
+			return normalized, nil
+		}
+	}
 	if normalized, ok := export.NormalizeGitRemote(raw); ok {
 		return normalized, nil
 	}
-	// Accept an already-normalized host/path identity such as
-	// "github.com/owner/repo" without requiring a URL scheme.
-	if !strings.Contains(raw, "://") && !strings.Contains(raw, ":") &&
-		!strings.HasPrefix(raw, "/") && !strings.HasPrefix(raw, `\`) {
-		host, repoPath, ok := strings.Cut(raw, "/")
-		if ok && repoPath != "" && (strings.Contains(host, ".") || strings.EqualFold(host, "localhost")) {
-			if normalized, ok := export.NormalizeGitRemote("https://" + raw); ok {
-				return normalized, nil
+	return "", ErrInvalidCommitOrigin
+}
+
+func normalizedHostPortPathScheme(raw string) (string, bool) {
+	if strings.Contains(raw, "://") || strings.Contains(raw, "@") ||
+		strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, `\`) {
+		return "", false
+	}
+	hostPort, repoPath, ok := strings.Cut(raw, "/")
+	if !ok || repoPath == "" {
+		return "", false
+	}
+	host := hostPort
+	scheme := "https://"
+	if h, port, hasColon := strings.Cut(hostPort, ":"); hasColon {
+		if port == "" {
+			return "", false
+		}
+		for i := range len(port) {
+			if port[i] < '0' || port[i] > '9' {
+				return "", false
 			}
 		}
+		host = h
+		// Preserve an explicit :443 carried from a non-default http:// remote.
+		if port == "443" {
+			scheme = "http://"
+		}
 	}
-	return "", ErrInvalidCommitOrigin
+	if strings.Contains(host, ".") || strings.EqualFold(host, "localhost") {
+		return scheme, true
+	}
+	return "", false
 }
 
 func loadSessionCommitCallsTx(tx transactionQueries, sessionID string) (calls []commitCall, cwd, machine string, err error) {
@@ -681,14 +711,14 @@ type storedCommitLink struct {
 	origin string
 }
 
-func loadStoredFullCommitLinksTx(tx transactionQueries, sessionID string) (map[commitCallKey]storedCommitLink, map[string]string, error) {
+func loadStoredFullCommitLinksTx(tx transactionQueries, sessionID string) (map[commitCallKey][]storedCommitLink, map[string]string, error) {
 	rows, err := tx.Query(`SELECT sha, origin, message_ordinal, call_index, tool_use_id
  FROM commit_links WHERE session_id=? AND length(sha) IN (40,64)`, sessionID)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer rows.Close()
-	byCall := make(map[commitCallKey]storedCommitLink)
+	byCall := make(map[commitCallKey][]storedCommitLink)
 	originBySHA := make(map[string]string)
 	for rows.Next() {
 		var sha, origin, toolUseID string
@@ -699,12 +729,27 @@ func loadStoredFullCommitLinksTx(tx transactionQueries, sessionID string) (map[c
 		if !IsFullCommitSHA(sha) {
 			continue
 		}
-		byCall[commitCallKey{ordinal: ordinal, callIndex: callIndex, toolUseID: toolUseID}] = storedCommitLink{sha: sha, origin: origin}
+		key := commitCallKey{ordinal: ordinal, callIndex: callIndex, toolUseID: toolUseID}
+		byCall[key] = append(byCall[key], storedCommitLink{sha: sha, origin: origin})
 		if origin != "" {
 			originBySHA[sha] = origin
 		}
 	}
 	return byCall, originBySHA, rows.Err()
+}
+
+func matchStoredCommitLink(links []storedCommitLink, prefix string) (storedCommitLink, bool) {
+	var matched storedCommitLink
+	count := 0
+	for _, s := range links {
+		if strings.HasPrefix(s.sha, prefix) {
+			if count == 0 || s.sha != matched.sha {
+				matched = s
+				count++
+			}
+		}
+	}
+	return matched, count == 1
 }
 
 func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error {
@@ -728,7 +773,7 @@ func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error 
 		return err
 	}
 	extracted := commitLinks(calls, cwd)
-	var byCall map[commitCallKey]storedCommitLink
+	var byCall map[commitCallKey][]storedCommitLink
 	var originBySHA map[string]string
 	if len(extracted) > 0 {
 		byCall, originBySHA, err = loadStoredFullCommitLinksTx(tx, sessionID)
@@ -743,7 +788,7 @@ func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error 
 		l.SHA = strings.ToLower(l.SHA)
 		if IsFullCommitSHA(l.SHA) {
 			l.Origin = originBySHA[l.SHA]
-		} else if prev, ok := byCall[commitCallKey{ordinal: l.MessageOrdinal, callIndex: l.CallIndex, toolUseID: l.ToolUseID}]; ok && strings.HasPrefix(prev.sha, l.SHA) {
+		} else if prev, ok := matchStoredCommitLink(byCall[commitCallKey{ordinal: l.MessageOrdinal, callIndex: l.CallIndex, toolUseID: l.ToolUseID}], l.SHA); ok {
 			l.SHA = prev.sha
 			l.Origin = prev.origin
 		} else {
@@ -819,7 +864,7 @@ func (d *DB) TranscriptCommitLinkCandidates(ctx context.Context, sessionIDs []st
 				if l.Repository == "" || originBySHA[l.SHA] != "" {
 					continue
 				}
-			} else if prev, ok := byCall[commitCallKey{ordinal: l.MessageOrdinal, callIndex: l.CallIndex, toolUseID: l.ToolUseID}]; ok && strings.HasPrefix(prev.sha, l.SHA) {
+			} else if prev, ok := matchStoredCommitLink(byCall[commitCallKey{ordinal: l.MessageOrdinal, callIndex: l.CallIndex, toolUseID: l.ToolUseID}], l.SHA); ok {
 				if prev.origin != "" || l.Repository == "" {
 					continue
 				}
@@ -887,6 +932,21 @@ func (d *DB) StoreResolvedCommitLinks(ctx context.Context, links []CommitLink) (
 		return err
 	})
 	return stored, err
+}
+
+func (d *DB) CommitLinksResolvePending(ctx context.Context) (bool, error) {
+	var pending int
+	if err := d.getReader().QueryRowContext(ctx, `SELECT count(*) FROM stats WHERE key=? AND value!=0`, commitLinksResolvePending).Scan(&pending); err != nil {
+		return false, err
+	}
+	return pending != 0, nil
+}
+
+func (d *DB) ClearCommitLinksResolvePending(ctx context.Context) error {
+	return d.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `DELETE FROM stats WHERE key=?`, commitLinksResolvePending)
+		return err
+	})
 }
 
 func (d *DB) backfillCommitLinksLocked(ctx context.Context, w *writerHandle) error {
@@ -983,6 +1043,11 @@ func (d *DB) backfillCommitLinksLocked(ctx context.Context, w *writerHandle) err
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET local_modified_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id IN (SELECT value FROM json_each(?))`, string(encoded)); err != nil {
+			return err
+		}
+	}
+	if len(ids) > 0 {
+		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO stats(key,value) VALUES (?,1)`, commitLinksResolvePending); err != nil {
 			return err
 		}
 	}

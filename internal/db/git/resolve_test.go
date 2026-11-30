@@ -1,6 +1,9 @@
 package git
 
 import (
+	"bytes"
+	"crypto/sha1"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"os/exec"
@@ -62,24 +65,49 @@ func TestResolveCommitPrefixesAmbiguousFailsClosed(t *testing.T) {
 	testutil.IsolateGit(t)
 	repo := t.TempDir()
 	runGit(t, repo, "init", "-q", "-b", "main")
-	seen := make(map[string]string)
-	var dupPrefix string
-	for i := range 200 {
-		msg := fmt.Sprintf("Commit %d", i)
-		runGit(t, repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", msg)
-		sha := runGit(t, repo, "rev-parse", "HEAD")
-		p := sha[:2]
-		if _, ok := seen[p]; ok {
-			dupPrefix = p
+	const emptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+	// Mine two distinct commit objects in memory whose 4-hex-char SHA-1 prefix
+	// collides (Git's minimum abbreviated object prefix length is 4).
+	type candidate struct{ body, subject, sha string }
+	byPrefix := make(map[string]candidate)
+	var first, second candidate
+	for i := range 200000 {
+		subject := fmt.Sprintf("Commit %d", i)
+		body := fmt.Sprintf("tree %s\nauthor Test <test@example.com> 1700000000 +0000\ncommitter Test <test@example.com> 1700000000 +0000\n\n%s\n", emptyTree, subject)
+		header := fmt.Sprintf("commit %d\x00", len(body))
+		sum := sha1.Sum([]byte(header + body))
+		sha := hex.EncodeToString(sum[:])
+		p := sha[:4]
+		if prev, ok := byPrefix[p]; ok {
+			first, second = prev, candidate{body: body, subject: subject, sha: sha}
 			break
 		}
-		seen[p] = msg
+		byPrefix[p] = candidate{body: body, subject: subject, sha: sha}
 	}
-	require.NotEmpty(t, dupPrefix)
+	require.NotEmpty(t, second.sha)
+	dupPrefix := first.sha[:4]
+
+	for _, c := range []candidate{first, second} {
+		cmd := exec.CommandContext(t.Context(), "git", "hash-object", "-w", "-t", "commit", "--stdin")
+		cmd.Dir = repo
+		cmd.Stdin = strings.NewReader(c.body)
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, "%s", out)
+		require.Equal(t, c.sha, strings.TrimSpace(string(out)))
+	}
+
+	// Confirm Git itself reports ambiguity for this 4-char prefix on stdout.
+	checkCmd := exec.CommandContext(t.Context(), "git", "cat-file", "--batch-check=%(objectname) %(objecttype)")
+	checkCmd.Dir = repo
+	checkCmd.Stdin = bytes.NewBufferString(dupPrefix + "\n")
+	checkOut, err := checkCmd.Output()
+	require.NoError(t, err)
+	require.Equal(t, dupPrefix+" ambiguous", strings.TrimSpace(string(checkOut)))
 
 	got, err := resolveCommitPrefixes(t.Context(), repo, []CommitPrefixCandidate{
-		{ShortSHA: dupPrefix, Subject: seen[dupPrefix]},
-	}, 2)
+		{ShortSHA: dupPrefix, Subject: first.subject},
+	}, 4)
 	require.NoError(t, err)
 	assert.Empty(t, got, "ambiguous prefix must fail closed")
 }

@@ -1,6 +1,7 @@
 package db
 
 import (
+	"database/sql"
 	"encoding/json/v2"
 	"path/filepath"
 	"strconv"
@@ -1312,6 +1313,9 @@ func TestCommitLinksOriginNormalizationAndFiltering(t *testing.T) {
 		{raw: "https://user:token@github.com/Example/Repo.git", want: "github.com/Example/Repo"},
 		{raw: "github.com/Example/Repo", want: "github.com/Example/Repo"},
 		{raw: "localhost/team/app", want: "localhost/team/app"},
+		{raw: "https://git.example.com:8443/team/app.git", want: "git.example.com:8443/team/app"},
+		{raw: "git.example.com:8443/team/app", want: "git.example.com:8443/team/app"},
+		{raw: "ssh://git@git.example.com:8443/team/app.git", want: "git.example.com:8443/team/app"},
 		{raw: "/tmp/local-repo", wantErr: true},
 		{raw: "file:///tmp/local-repo", wantErr: true},
 		{raw: "not-a-remote", wantErr: true},
@@ -1337,7 +1341,7 @@ func TestCommitLinksOriginNormalizationAndFiltering(t *testing.T) {
 	}
 	_, err := d.StoreResolvedCommitLinks(t.Context(), []CommitLink{
 		{SessionID: "repo-a", SHA: testFullSHA1, Branch: "main", Subject: "Fix parser", Origin: "https://github.com/org/repo-a.git", MessageOrdinal: 2, CallIndex: 0, ToolUseID: "commit-call", CommittedAt: tsZero},
-		{SessionID: "repo-b", SHA: testFullSHA1, Branch: "main", Subject: "Fix parser", Origin: "git@github.com:org/repo-b.git", MessageOrdinal: 2, CallIndex: 0, ToolUseID: "commit-call", CommittedAt: tsZero},
+		{SessionID: "repo-b", SHA: testFullSHA1, Branch: "main", Subject: "Fix parser", Origin: "git.example.com:8443/org/repo-b", MessageOrdinal: 2, CallIndex: 0, ToolUseID: "commit-call", CommittedAt: tsZero},
 	})
 	require.NoError(t, err)
 
@@ -1351,10 +1355,13 @@ func TestCommitLinksOriginNormalizationAndFiltering(t *testing.T) {
 	assert.Equal(t, "repo-a", onlyA.Commits[0].Links[0].SessionID)
 	assert.Equal(t, "github.com/org/repo-a", onlyA.Commits[0].Links[0].Origin)
 
-	onlyB, err := d.CommitSessionLinks(t.Context(), []string{testFullSHA1}, "github.com/org/repo-b")
-	require.NoError(t, err)
-	require.Len(t, onlyB.Commits[0].Links, 1)
-	assert.Equal(t, "repo-b", onlyB.Commits[0].Links[0].SessionID)
+	for _, queryOrigin := range []string{"https://git.example.com:8443/org/repo-b.git", "git.example.com:8443/org/repo-b"} {
+		onlyB, err := d.CommitSessionLinks(t.Context(), []string{testFullSHA1}, queryOrigin)
+		require.NoError(t, err)
+		require.Len(t, onlyB.Commits[0].Links, 1)
+		assert.Equal(t, "repo-b", onlyB.Commits[0].Links[0].SessionID)
+		assert.Equal(t, "git.example.com:8443/org/repo-b", onlyB.Commits[0].Links[0].Origin)
+	}
 
 	_, err = d.CommitSessionLinks(t.Context(), []string{testFullSHA1}, "/local/only")
 	require.ErrorIs(t, err, ErrInvalidCommitOrigin)
@@ -1363,32 +1370,71 @@ func TestCommitLinksOriginNormalizationAndFiltering(t *testing.T) {
 func TestCommitLinksResolvedPreservedAcrossRewrite(t *testing.T) {
 	d := testDB(t)
 	insertSession(t, d, "s1", "project-a", func(s *Session) { s.Cwd = "/work/repo" })
-	msgs := commitMessages("s1", `{"command":"git commit -m fix"}`, "[main abc1234] Fix parser")
+	msgs := commitMessages("s1", `{"command":"git commit -m first && git commit -m second"}`, "[main abc1234] First\n[main def5678] Second")
 	insertMessages(t, d, msgs...)
 
-	// Unresolved short prefix must not be stored.
+	// Unresolved short prefixes must not be stored.
 	before, err := d.SessionCommitLinks(t.Context(), "s1")
 	require.NoError(t, err)
 	assert.Empty(t, before.Commits)
 
 	// Storing a short SHA via StoreResolvedCommitLinks must be ignored.
 	storedShort, err := d.StoreResolvedCommitLinks(t.Context(), []CommitLink{{
-		SessionID: "s1", SHA: "abc1234", Branch: "main", Subject: "Fix parser", Repository: "/work/repo", MessageOrdinal: 2, CallIndex: 0, ToolUseID: "commit-call", CommittedAt: tsZero,
+		SessionID: "s1", SHA: "abc1234", Branch: "main", Subject: "First", Repository: "/work/repo", MessageOrdinal: 2, CallIndex: 0, ToolUseID: "commit-call", CommittedAt: tsZero,
 	}})
 	require.NoError(t, err)
 	assert.Zero(t, storedShort)
 
-	stored, err := d.StoreResolvedCommitLinks(t.Context(), []CommitLink{{
-		SessionID: "s1", SHA: testFullSHA1, Branch: "main", Subject: "Fix parser", Repository: "/work/repo", Origin: "https://github.com/org/repo.git", MessageOrdinal: 2, CallIndex: 0, ToolUseID: "commit-call", CommittedAt: tsZero,
-	}})
+	stored, err := d.StoreResolvedCommitLinks(t.Context(), []CommitLink{
+		{SessionID: "s1", SHA: testFullSHA1, Branch: "main", Subject: "First", Repository: "/work/repo", Origin: "https://github.com/org/repo.git", MessageOrdinal: 2, CallIndex: 0, ToolUseID: "commit-call", CommittedAt: tsZero},
+		{SessionID: "s1", SHA: testFullSHA2, Branch: "main", Subject: "Second", Repository: "/work/repo", Origin: "https://github.com/org/repo.git", MessageOrdinal: 2, CallIndex: 0, ToolUseID: "commit-call", CommittedAt: tsZero},
+	})
 	require.NoError(t, err)
-	assert.Equal(t, 1, stored)
+	assert.Equal(t, 2, stored)
 
 	appended := append(append([]Message(nil), msgs...), Message{SessionID: "s1", Ordinal: 3, Role: "user", Content: "Follow up"})
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "s1", appended))
 	afterRewrite, err := d.SessionCommitLinks(t.Context(), "s1")
 	require.NoError(t, err)
-	require.Len(t, afterRewrite.Commits, 1)
-	assert.Equal(t, testFullSHA1, afterRewrite.Commits[0].SHA)
-	assert.Equal(t, "github.com/org/repo", afterRewrite.Commits[0].Origin)
+	require.Len(t, afterRewrite.Commits, 2)
+	assert.Equal(t, []string{testFullSHA1, testFullSHA2}, []string{afterRewrite.Commits[0].SHA, afterRewrite.Commits[1].SHA})
+	for _, c := range afterRewrite.Commits {
+		assert.Equal(t, "github.com/org/repo", c.Origin)
+	}
+}
+
+func TestCopyCommitTrailersFromUpgradedColumnOrder(t *testing.T) {
+	// Simulate an archive upgraded from main via ALTER TABLE ADD COLUMN origin,
+	// where origin is appended after project rather than before committed_at.
+	srcPath := filepath.Join(t.TempDir(), "upgraded.db")
+	srcConn, err := sql.Open("sqlite3", srcPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = srcConn.Close() })
+	_, err = srcConn.ExecContext(t.Context(), `CREATE TABLE commit_trailers (
+		session_id TEXT NOT NULL,
+		sha TEXT NOT NULL,
+		branch TEXT NOT NULL DEFAULT '',
+		subject TEXT NOT NULL DEFAULT '',
+		repository TEXT NOT NULL DEFAULT '',
+		committed_at TEXT NOT NULL DEFAULT '',
+		project TEXT NOT NULL DEFAULT '',
+		origin TEXT NOT NULL DEFAULT '',
+		PRIMARY KEY (session_id, sha)
+	)`)
+	require.NoError(t, err)
+	_, err = srcConn.ExecContext(t.Context(), `INSERT INTO commit_trailers (session_id,sha,branch,subject,repository,committed_at,project,origin) VALUES (?,?,?,?,?,?,?,?)`,
+		"claude:editor", testFullSHA1, "main", "Editor fix", "/work/repo", tsZero, "project-a", "github.com/org/repo")
+	require.NoError(t, err)
+	require.NoError(t, srcConn.Close())
+
+	dst := testDB(t)
+	insertSession(t, dst, "editor", "project-a")
+	require.NoError(t, dst.CopyCommitTrailersFrom(t.Context(), srcPath))
+
+	got, err := dst.CommitSessionLinks(t.Context(), []string{testFullSHA1}, "github.com/org/repo")
+	require.NoError(t, err)
+	require.Len(t, got.Commits[0].Links, 1)
+	link := got.Commits[0].Links[0]
+	assert.Equal(t, "github.com/org/repo", link.Origin)
+	assert.Equal(t, tsZero, link.CommittedAt)
 }

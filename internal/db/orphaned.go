@@ -1181,18 +1181,35 @@ func (d *DB) CopyCommitTrailersFrom(ctx context.Context, sourcePath string) erro
 		return err
 	}
 	if hasTrailers {
-		var hasOrigin bool
-		if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM old_db.pragma_table_info('commit_trailers') WHERE name='origin')`).Scan(&hasOrigin); err != nil {
-			return err
+		colRows, err := conn.QueryContext(ctx, `SELECT name FROM pragma_table_info('commit_trailers', 'old_db')`)
+		if err != nil {
+			return fmt.Errorf("inspecting commit trailers columns: %w", err)
 		}
+		defer colRows.Close()
+		hasOrigin := false
+		for colRows.Next() {
+			var name string
+			if err := colRows.Scan(&name); err != nil {
+				return fmt.Errorf("scanning commit trailers column: %w", err)
+			}
+			switch name {
+			case "session_id", "sha", "branch", "subject", "repository", "committed_at", "project":
+			case "origin":
+				hasOrigin = true
+			default:
+				return fmt.Errorf("copying commit trailers: unsupported column %q", name)
+			}
+		}
+		if err := colRows.Err(); err != nil {
+			return fmt.Errorf("reading commit trailers columns: %w", err)
+		}
+		colRows.Close()
+		originExpr := "''"
 		if hasOrigin {
-			if _, err := conn.ExecContext(ctx, `INSERT OR IGNORE INTO commit_trailers SELECT * FROM old_db.commit_trailers`); err != nil {
-				return fmt.Errorf("copying commit trailers: %w", err)
-			}
-		} else {
-			if _, err := conn.ExecContext(ctx, `INSERT OR IGNORE INTO commit_trailers (session_id,sha,branch,subject,repository,committed_at,project) SELECT * FROM old_db.commit_trailers`); err != nil {
-				return fmt.Errorf("copying commit trailers: %w", err)
-			}
+			originExpr = "origin"
+		}
+		if _, err := conn.ExecContext(ctx, `INSERT OR IGNORE INTO commit_trailers (session_id,sha,branch,subject,repository,origin,committed_at,project) SELECT session_id,sha,branch,subject,repository,`+originExpr+`,committed_at,project FROM old_db.commit_trailers`); err != nil {
+			return fmt.Errorf("copying commit trailers: %w", err)
 		}
 	}
 	return nil
@@ -1320,7 +1337,7 @@ func (d *DB) CopyExcludedSessionsFrom(
 		}
 		if hasLinks {
 			var hasOrigin bool
-			if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM old_db.pragma_table_info('commit_links') WHERE name='origin')`).Scan(&hasOrigin); err != nil {
+			if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pragma_table_info('commit_links', 'old_db') WHERE name='origin')`).Scan(&hasOrigin); err != nil {
 				return err
 			}
 			originExpr := "''"

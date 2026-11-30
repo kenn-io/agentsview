@@ -21,24 +21,43 @@ func (e *Engine) resolveTranscriptCommitLinksForSessions(ctx context.Context, se
 	if e.ephemeral || e.forceParse || e.db.ArchiveContent() != config.ArchiveContentFull || len(sessionIDs) == 0 {
 		return 0
 	}
-	return e.resolveTranscriptCommitLinks(ctx, sessionIDs)
+	stored, _ := e.resolveTranscriptCommitLinks(ctx, sessionIDs)
+	return stored
 }
 
 func (e *Engine) resolveAllTranscriptCommitLinksLocked(ctx context.Context) int {
 	if e.ephemeral || e.forceParse || e.db.ArchiveContent() != config.ArchiveContentFull {
 		return 0
 	}
-	return e.resolveTranscriptCommitLinks(ctx, nil)
+	stored, _ := e.resolveTranscriptCommitLinks(ctx, nil)
+	return stored
 }
 
-func (e *Engine) resolveTranscriptCommitLinks(ctx context.Context, sessionIDs []string) int {
+func (e *Engine) resolvePendingTranscriptCommitLinksLocked(ctx context.Context) int {
+	if e.ephemeral || e.forceParse || e.db.ArchiveContent() != config.ArchiveContentFull {
+		return 0
+	}
+	pending, err := e.db.CommitLinksResolvePending(ctx)
+	if err != nil || !pending {
+		return 0
+	}
+	stored, complete := e.resolveTranscriptCommitLinks(ctx, nil)
+	if complete && ctx.Err() == nil {
+		if err := e.db.ClearCommitLinksResolvePending(ctx); err != nil {
+			log.Printf("clear commit link resolve pending: %v", err)
+		}
+	}
+	return stored
+}
+
+func (e *Engine) resolveTranscriptCommitLinks(ctx context.Context, sessionIDs []string) (int, bool) {
 	candidates, err := e.db.TranscriptCommitLinkCandidates(ctx, sessionIDs)
 	if err != nil {
 		log.Printf("transcript commit link candidates: %v", err)
-		return 0
+		return 0, false
 	}
 	if len(candidates) == 0 {
-		return 0
+		return 0, true
 	}
 
 	type repoBatch struct {
@@ -85,11 +104,16 @@ func (e *Engine) resolveTranscriptCommitLinks(ctx context.Context, sessionIDs []
 	resolveCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 
+	complete := true
 	for _, repoRoot := range slices.Sorted(maps.Keys(byRepo)) {
 		if resolveCtx.Err() != nil {
+			complete = false
 			break
 		}
 		batch := byRepo[repoRoot]
+		if batch == nil {
+			continue
+		}
 		gitDir, commonDir, _ := gitDirectoryContext(repoRoot, e.mayProbeLocalPath)
 		if !e.mayProbeLocalPath(filepath.Join(gitDir, "HEAD")) ||
 			!e.mayProbeLocalPath(filepath.Join(gitDir, "commondir")) ||
@@ -106,6 +130,7 @@ func (e *Engine) resolveTranscriptCommitLinks(ctx context.Context, sessionIDs []
 		resolved, err := gitlog.ResolveCommitPrefixes(resolveCtx, repoRoot, queries)
 		if err != nil {
 			log.Printf("resolve commit links in %s: %v", repoRoot, err)
+			complete = false
 			continue
 		}
 		for _, c := range batch.candidates {
@@ -129,12 +154,12 @@ func (e *Engine) resolveTranscriptCommitLinks(ctx context.Context, sessionIDs []
 	}
 
 	if len(toStore) == 0 {
-		return 0
+		return 0, complete
 	}
 	stored, err := e.db.StoreResolvedCommitLinks(ctx, toStore)
 	if err != nil {
 		log.Printf("store resolved commit links: %v", err)
-		return 0
+		return 0, false
 	}
-	return stored
+	return stored, complete
 }

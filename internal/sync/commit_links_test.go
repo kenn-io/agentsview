@@ -1,6 +1,8 @@
 package sync
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json/v2"
 	"fmt"
 	"os"
@@ -107,21 +109,68 @@ func TestSyncPathsResolvesIncrementalAndPreservesAcrossCheckoutRemoval(t *testin
 	require.Len(t, list.Commits, 2)
 	assert.Equal(t, []string{first, second}, []string{list.Commits[0].SHA, list.Commits[1].SHA})
 
-	// Removing the checkout does not wipe previously resolved links on later appends,
-	// while a brand-new session in the missing checkout stores nothing.
+	// Removing the checkout does not wipe previously resolved links even when a
+	// later commit call triggers refreshSessionCommitLinksTx, while a brand-new
+	// session in the missing checkout stores nothing.
 	require.NoError(t, os.RemoveAll(repo))
 	missingPath := filepath.Join(root, "project-a", "missing.jsonl")
 	appendClaudeCommitTurn(t, missingPath, "missing", repo, "Missing", "c1", "git commit -m First", fmt.Sprintf("[main %s] First", first[:7]), "2026-10-30T10:06:00Z")
-	appendClaudeCommitTurn(t, path, "inc", repo, "After delete", "c3", "true", "ok", "2026-10-30T10:07:00Z")
+	appendClaudeCommitTurn(t, path, "inc", repo, "After delete", "c3", "git commit -m Unresolvable", "[main 9999999] Unresolvable", "2026-10-30T10:07:00Z")
 	engine.SyncPaths([]string{path, missingPath})
 
 	list, err = database.SessionCommitLinks(t.Context(), "inc")
 	require.NoError(t, err)
 	require.Len(t, list.Commits, 2)
+	assert.Equal(t, []string{first, second}, []string{list.Commits[0].SHA, list.Commits[1].SHA})
 
 	missingList, err := database.SessionCommitLinks(t.Context(), "missing")
 	require.NoError(t, err)
 	assert.Empty(t, missingList.Commits)
+}
+
+func TestSyncAllResolvesPendingUpgradeCommitLinksForUnchangedSessions(t *testing.T) {
+	testutil.IsolateGit(t)
+	database := openTestDB(t)
+	repo := t.TempDir()
+	runGit(t, repo, "init", "-q", "-b", "main")
+	runGit(t, repo, "remote", "add", "origin", "https://github.com/example/upgrade.git")
+	runGit(t, repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "Historical commit")
+	fullSHA := runGit(t, repo, "rev-parse", "HEAD")
+
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "hist", Agent: "claude", Project: "p", Machine: "local", Cwd: repo}))
+	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{
+		{SessionID: "hist", Ordinal: 0, Role: "user", Content: "Commit"},
+		{SessionID: "hist", Ordinal: 1, Role: "assistant", ToolCalls: []db.ToolCall{{SessionID: "hist", ToolName: "Bash", Category: "Bash", ToolUseID: "c1", InputJSON: `{"command":"git commit -m 'Historical commit'"}`, ResultContent: fmt.Sprintf("[main %s] Historical commit", fullSHA[:7])}}},
+	}))
+
+	conn, err := sql.Open("sqlite3", database.Path())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, conn.Close()) })
+	_, err = conn.ExecContext(t.Context(), `INSERT OR REPLACE INTO stats(key,value) VALUES ('commit_links_resolve_pending',1)`)
+	require.NoError(t, err)
+
+	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+
+	// A canceled sync must keep pending work queued.
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	engine.SyncAll(canceled, nil)
+	pending, err := database.CommitLinksResolvePending(t.Context())
+	require.NoError(t, err)
+	assert.True(t, pending)
+
+	// Next full sync resolves unchanged historical sessions and clears the marker.
+	engine.SyncAll(t.Context(), nil)
+	pending, err = database.CommitLinksResolvePending(t.Context())
+	require.NoError(t, err)
+	assert.False(t, pending)
+
+	list, err := database.SessionCommitLinks(t.Context(), "hist")
+	require.NoError(t, err)
+	require.Len(t, list.Commits, 1)
+	assert.Equal(t, fullSHA, list.Commits[0].SHA)
+	assert.Equal(t, "github.com/example/upgrade", list.Commits[0].Origin)
 }
 
 func TestResolveTranscriptCommitLinksCwdFilter(t *testing.T) {
