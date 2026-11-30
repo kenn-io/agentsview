@@ -536,63 +536,6 @@ func reconcileConversationMessagesTx(tx transactionQueries, sessionID string, ms
 	return reconcileConversationRangeTx(tx, sessionID, msgs, replace, usageOnly, math.MinInt)
 }
 
-// reconcileReplacedConversationTx reconciles the conversation index for a
-// whole-session replacement. Leading rows that match the stored projection are
-// the same messages, so when nothing is dropped only the rest of the session is
-// reconciled and those rows keep their IDs. Without that floor, a session that
-// grew fails the unchanged-projection check and every row without a native
-// source ID gets a new ID and a tombstone. Replacements that drop rows reconcile
-// the whole session, as do sessions recovering from usage-only storage: their
-// policy-gap rows can project messages the table no longer holds, and the gap
-// must be cleared by a complete projection.
-func reconcileReplacedConversationTx(tx transactionQueries, sessionID string, msgs []Message, usageOnly bool) error {
-	if usageOnly {
-		return reconcileConversationMessagesTx(tx, sessionID, msgs, true, usageOnly)
-	}
-	old, err := conversationRowsFromTx(tx, sessionID, math.MinInt)
-	if err != nil {
-		return err
-	}
-	var incoming []conversationRow
-	for _, msg := range msgs {
-		msg.SessionID = sessionID
-		if row, ok := conversationRowFromMessage(msg); ok {
-			incoming = append(incoming, row)
-		}
-	}
-	same := 0
-	for same < len(old) && same < len(incoming) && old[same].Gap != "archive_content_excluded" &&
-		conversationRowsEqual(old[same], incoming[same]) && old[same].visibleDigest == incoming[same].visibleDigest &&
-		old[same].visibleGap == incoming[same].visibleGap {
-		same++
-	}
-	if same == 0 || len(incoming) < len(old) {
-		return reconcileConversationMessagesTx(tx, sessionID, msgs, true, usageOnly)
-	}
-	var gap bool
-	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM conversation_session_changes
-	 WHERE session_id=? AND gap='archive_content_excluded')`, sessionID).Scan(&gap); err != nil {
-		return err
-	}
-	if gap {
-		return reconcileConversationMessagesTx(tx, sessionID, msgs, true, usageOnly)
-	}
-	from := old[same-1].Ordinal + 1
-	if same < len(incoming) {
-		from = incoming[same].Ordinal
-		if same < len(old) {
-			from = min(from, old[same].Ordinal)
-		}
-	}
-	tail := make([]Message, 0, len(msgs))
-	for _, m := range msgs {
-		if m.Ordinal >= from {
-			tail = append(tail, m)
-		}
-	}
-	return reconcileConversationRangeTx(tx, sessionID, tail, true, usageOnly, from)
-}
-
 // reconcileConversationRangeTx reconciles the projection for a replacement
 // of only the rows at or after fromOrdinal; rows below it are kept as
 // stored. The whole-session reconciler is the same call with no lower bound.
@@ -629,16 +572,11 @@ func reconcileConversationRangeTx(tx transactionQueries, sessionID string, msgs 
 // at or after fromOrdinal.
 func projectConversationMessagesTx(tx transactionQueries, sessionID string, msgs []Message, replace, usageOnly bool, fromOrdinal int) error {
 	var incoming []conversationRow
-	counts := map[string]int{}
 	for _, msg := range msgs {
 		msg.SessionID = sessionID
 		row, ok := conversationRowFromMessage(msg)
-		if !ok || usageOnly && isUsageReplyBoundary(msg) {
-			continue
-		}
-		incoming = append(incoming, row)
-		if row.sourceID != "" {
-			counts[row.sourceID]++
+		if ok && !(usageOnly && isUsageReplyBoundary(msg)) {
+			incoming = append(incoming, row)
 		}
 	}
 	var old []conversationRow
@@ -647,6 +585,20 @@ func projectConversationMessagesTx(tx transactionQueries, sessionID string, msgs
 		old, err = conversationRowsFromTx(tx, sessionID, fromOrdinal)
 		if err != nil {
 			return err
+		}
+		if fromOrdinal == math.MinInt {
+			if fromOrdinal, err = unchangedConversationFloorTx(tx, sessionID, old, incoming); err != nil {
+				return err
+			}
+			for len(old) > 0 && old[0].Ordinal < fromOrdinal {
+				old, incoming = old[1:], incoming[1:]
+			}
+		}
+	}
+	counts := map[string]int{}
+	for _, row := range incoming {
+		if row.sourceID != "" {
+			counts[row.sourceID]++
 		}
 	}
 	equal := replace && len(old) == len(incoming)
@@ -746,6 +698,48 @@ func projectConversationMessagesTx(tx transactionQueries, sessionID string, msgs
 		}
 	}
 	return putConversationRowsTx(tx, incoming, fresh)
+}
+
+// unchangedConversationFloorTx returns the first ordinal a whole-session
+// replacement must reconcile. Leading rows that match the stored projection are
+// the same messages, so a session that grew or changed later on keeps their IDs.
+// Without that floor, every row without a native source ID would get a new ID
+// and a tombstone. Replacements that drop rows reconcile the whole session, as
+// do sessions recovering from usage-only storage: their policy-gap rows can
+// project messages the table no longer holds, and the gap must be cleared by a
+// complete projection, and so do rewrites that change most stored rows, which
+// the message diff planner also refuses to treat as edits in place.
+func unchangedConversationFloorTx(tx transactionQueries, sessionID string, old, incoming []conversationRow) (int, error) {
+	same := 0
+	for same < len(old) && same < len(incoming) && old[same].Gap != "archive_content_excluded" &&
+		conversationRowsEqual(old[same], incoming[same]) && old[same].visibleDigest == incoming[same].visibleDigest &&
+		old[same].visibleGap == incoming[same].visibleGap {
+		same++
+	}
+	if same == 0 || len(incoming) < len(old) {
+		return math.MinInt, nil
+	}
+	changed := 0
+	for i := same; i < len(old); i++ {
+		if !conversationRowsEqual(old[i], incoming[i]) {
+			changed++
+		}
+	}
+	if 2*changed > len(old) {
+		return math.MinInt, nil
+	}
+	var gap bool
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM conversation_session_changes
+	 WHERE session_id=? AND gap='archive_content_excluded')`, sessionID).Scan(&gap); err != nil || gap {
+		return math.MinInt, err
+	}
+	if same < len(old) {
+		return min(old[same].Ordinal, incoming[same].Ordinal), nil
+	}
+	if same < len(incoming) {
+		return incoming[same].Ordinal, nil
+	}
+	return old[same-1].Ordinal + 1, nil
 }
 
 // conversationRowGainsSourceID reports whether incoming is the stored row

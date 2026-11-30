@@ -1554,6 +1554,41 @@ func TestConversationExportReplaceDroppingIdenticalMessage(t *testing.T) {
 	}
 }
 
+// Rewriting most of a session with repeated text cannot say which occurrence
+// survived, so even the unchanged first row keeps no ID.
+func TestConversationExportReplaceRewritingRepeatedMessages(t *testing.T) {
+	for name, write := range replacingConversationWrites(t) {
+		t.Run(name, func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
+			require.NoError(t, d.InsertMessages(ctx, []Message{
+				{SessionID: "chat", Ordinal: 0, Role: "user", Content: "Retry"},
+				{SessionID: "chat", Ordinal: 1, Role: "user", Content: "Old"},
+				{SessionID: "chat", Ordinal: 2, Role: "user", Content: "Retry"},
+			}))
+			initial, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
+			require.NoError(t, err)
+			require.Len(t, initial.Changes, 3)
+
+			require.NoError(t, write(ctx, d, []Message{
+				{SessionID: "chat", Ordinal: 0, Role: "user", Content: "Retry"},
+				{SessionID: "chat", Ordinal: 1, Role: "user", Content: "Retry"},
+				{SessionID: "chat", Ordinal: 2, Role: "user", Content: "New"},
+			}))
+			next, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Checkpoint: initial.Checkpoint})
+			require.NoError(t, err)
+			for _, change := range next.Changes {
+				if change.Deleted {
+					continue
+				}
+				assert.NotEqual(t, initial.Changes[0].MessageID, change.MessageID, "ordinal %d", change.Ordinal)
+				assert.Equal(t, "identity_ambiguous", change.Gap, "ordinal %d", change.Ordinal)
+			}
+		})
+	}
+}
+
 // A native source ID reused by a new message marks the unchanged earlier
 // occurrence ambiguous too.
 func TestConversationExportReplaceReusingSourceID(t *testing.T) {
