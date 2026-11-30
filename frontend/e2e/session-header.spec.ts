@@ -657,6 +657,22 @@ test("the 320px Resume menu opens from the header's right edge inside the screen
   await expect(menu.locator(".open-menu-item", { hasText: "Windows Terminal" })).toBeVisible();
 });
 
+for (const zoom of [175, 200]) {
+  test(`the 320px Resume menu stays inside the screen at ${zoom}% zoom`, async ({ page }) => {
+    await page.addInitScript(
+      (value) => localStorage.setItem("agentsview-zoom-level", value),
+      String(zoom),
+    );
+    await openPhoneHeader(page, "en");
+    await page.locator(".session-breadcrumb .resume-btn").click();
+    const menu = page.locator(".session-breadcrumb .open-menu");
+    await expect(menu.locator(".open-menu-item", { hasText: "Windows Terminal" })).toBeVisible();
+    const bounds = (await menu.boundingBox())!;
+    expect(bounds.x).toBeGreaterThanOrEqual(0);
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(320);
+  });
+}
+
 test("phone Resume feedback names what happened in a visible status panel", async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "clipboard", {

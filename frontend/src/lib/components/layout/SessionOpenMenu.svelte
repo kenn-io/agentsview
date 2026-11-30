@@ -301,6 +301,7 @@
   @media (max-width: 640px) {
     .open-menu {
       right: 6px;
+      min-width: min(200px, calc(100% - 12px));
       max-width: calc(100% - 12px);
     }
   }
