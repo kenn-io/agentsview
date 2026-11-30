@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -246,6 +248,9 @@ func TestHostedProvisioningSkipsTrigramIndexesItCannotRelocate(t *testing.T) {
 	var indexed bool
 	require.NoError(t, owner.QueryRowContext(t.Context(), `SELECT to_regclass('tenant_a.idx_messages_dialogue_trgm') IS NOT NULL`).Scan(&indexed))
 	assert.False(t, indexed)
+	for _, index := range toolSearchIndexesPG {
+		assert.False(t, pgIndexValid(t.Context(), owner, "tenant_a", index.name), index.name)
+	}
 }
 
 // isolatedPGDatabase returns a DSN for a new database dropped at cleanup, so a
@@ -789,4 +794,91 @@ func TestHostedTenantUpgradeReconcilesAutomatedHeadlessReviews(t *testing.T) {
 	var revAfterNoop int64
 	require.NoError(t, f.admin.QueryRowContext(ctx, `SELECT corpus_revision FROM raw_corpus_state WHERE singleton = 1`).Scan(&revAfterNoop))
 	assert.Equal(t, revAfterUpgrade, revAfterNoop, "idempotent upgrade without changes leaves corpus_revision unchanged")
+}
+
+func TestHostedReprovisionToolIndexKeepsWritesOpen(t *testing.T) {
+	f := newHostedFixture(t, "tenant-index-writes")
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	_, err := f.runtime.ExecContext(ctx, `INSERT INTO sessions(id,project,machine,agent) VALUES('first','p','m','claude'),('second','p','m','claude'); INSERT INTO messages(session_id,ordinal,role,content) VALUES('first',0,'assistant','first'),('second',0,'assistant','second')`)
+	require.NoError(t, err)
+	for _, index := range toolSearchIndexesPG {
+		_, err := f.admin.ExecContext(ctx, `DROP INDEX `+index.name)
+		require.NoError(t, err)
+	}
+	cfg, err := pgx.ParseConfig(testPGURL(t))
+	require.NoError(t, err)
+	cfg.RuntimeParams["search_path"] = "public"
+	cfg.RuntimeParams["application_name"] = "hosted-tool-index-builder"
+	gate := &toolIndexGate{ready: make(chan struct{}), proceed: make(chan struct{})}
+	cfg.Tracer = gate
+	owner := stdlib.OpenDB(*cfg)
+	t.Cleanup(func() { _ = owner.Close() })
+	result := make(chan error, 1)
+	go func() { result <- EnsureHostedTenant(ctx, owner, f.schema, f.tenant) }()
+	select {
+	case <-gate.ready:
+	case <-ctx.Done():
+		t.Fatal("reprovision did not reach the tool index")
+	}
+	blocker, err := f.runtime.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer func() { _ = blocker.Rollback() }()
+	lockCtx, stopLock := context.WithTimeout(ctx, 2*time.Second)
+	defer stopLock()
+	_, err = blocker.ExecContext(lockCtx, `INSERT INTO tool_calls(session_id,message_ordinal,tool_name,category,input_json) VALUES('first',0,'Read','Read','first')`)
+	require.NoError(t, err)
+	close(gate.proceed)
+	require.Eventually(t, func() bool {
+		var waiting bool
+		err := f.admin.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name='hosted-tool-index-builder' AND wait_event_type='Lock' AND query LIKE 'CREATE INDEX%')`).Scan(&waiting)
+		return err == nil && waiting
+	}, 20*time.Second, 10*time.Millisecond)
+	writeCtx, stopWrite := context.WithTimeout(ctx, 2*time.Second)
+	defer stopWrite()
+	_, err = f.runtime.ExecContext(writeCtx, `INSERT INTO tool_calls(session_id,message_ordinal,tool_name,category,input_json) VALUES('second',0,'Read','Read','second')`)
+	require.NoError(t, err)
+	require.NoError(t, blocker.Commit())
+	require.NoError(t, <-result)
+	for _, index := range toolSearchIndexesPG {
+		require.True(t, pgIndexValid(ctx, f.admin, f.schema, index.name), index.name)
+	}
+}
+
+func TestHostedReprovisionIndexTimeoutIsOptional(t *testing.T) {
+	f := newHostedFixture(t, "tenant-index-timeout")
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	_, err := f.runtime.ExecContext(ctx, `INSERT INTO sessions(id,project,machine,agent) VALUES('first','p','m','claude'),('second','p','m','claude'); INSERT INTO messages(session_id,ordinal,role,content) VALUES('first',0,'assistant','first'),('second',0,'assistant','second')`)
+	require.NoError(t, err)
+	_, err = f.admin.ExecContext(ctx, `DROP INDEX idx_tool_calls_input_trgm`)
+	require.NoError(t, err)
+	cfg, err := pgx.ParseConfig(testPGURL(t))
+	require.NoError(t, err)
+	cfg.RuntimeParams["search_path"] = "public"
+	cfg.RuntimeParams["statement_timeout"] = "1s"
+	gate := &toolIndexGate{ready: make(chan struct{}), proceed: make(chan struct{})}
+	cfg.Tracer = gate
+	owner := stdlib.OpenDB(*cfg)
+	t.Cleanup(func() { _ = owner.Close() })
+	result := make(chan error, 1)
+	go func() { result <- EnsureHostedTenant(ctx, owner, f.schema, f.tenant) }()
+	select {
+	case <-gate.ready:
+	case <-ctx.Done():
+		t.Fatal("reprovision did not reach the tool index")
+	}
+	blocker, err := f.runtime.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer func() { _ = blocker.Rollback() }()
+	_, err = blocker.ExecContext(ctx, `INSERT INTO tool_calls(session_id,message_ordinal,tool_name,category,input_json) VALUES('first',0,'Read','Read','first')`)
+	require.NoError(t, err)
+	close(gate.proceed)
+	require.NoError(t, <-result)
+	require.False(t, pgIndexValid(ctx, f.admin, f.schema, "idx_tool_calls_input_trgm"))
+	_, err = f.runtime.ExecContext(ctx, `INSERT INTO tool_calls(session_id,message_ordinal,tool_name,category,input_json) VALUES('second',0,'Read','Read','second')`)
+	require.NoError(t, err)
+	require.NoError(t, blocker.Commit())
+	require.NoError(t, EnsureHostedTenant(ctx, f.admin, f.schema, f.tenant))
+	require.True(t, pgIndexValid(ctx, f.admin, f.schema, "idx_tool_calls_input_trgm"))
 }

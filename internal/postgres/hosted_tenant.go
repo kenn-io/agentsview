@@ -42,6 +42,13 @@ func EnsureHostedTenant(ctx context.Context, database *sql.DB, schema, tenant st
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	finish := func() error {
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		_, err := ensureToolSearchIndexesPG(ctx, database, schema, false)
+		return err
+	}
 	// Transaction-scoped locking uses one pool connection, including concurrent
 	// provisioners and pools bounded to a single connection.
 	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "agentsview-hosted:"+schema); err != nil {
@@ -92,7 +99,7 @@ func EnsureHostedTenant(ctx context.Context, database *sql.DB, schema, tenant st
 		if err = backfillHostedAutomationPG(ctx, tx); err != nil {
 			return err
 		}
-		return tx.Commit()
+		return finish()
 	}
 	if _, err = tx.ExecContext(ctx, dropUsageChangeJournalSQL); err != nil {
 		return err
@@ -176,7 +183,7 @@ func EnsureHostedTenant(ctx context.Context, database *sql.DB, schema, tenant st
 	if err = backfillHostedAutomationPG(ctx, tx); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return finish()
 }
 
 // Keep optional search indexes from aborting tenant provisioning when pg_trgm
@@ -192,7 +199,7 @@ func createHostedContentSearchIndexes(ctx context.Context, tx *sql.Tx) error {
 		err = relocateTrigramToPublic(ctx, tx)
 	}
 	if err == nil {
-		err = createContentSearchIndexesPG(ctx, tx, true)
+		err = createContentSearchIndexesPG(ctx, tx)
 	}
 	if err != nil {
 		if _, rollbackErr := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT content_search_indexes`); rollbackErr != nil {

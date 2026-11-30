@@ -81,7 +81,7 @@ func TestPGToolSearchIndexConcurrentInstallers(t *testing.T) {
 					err := syncer.EnsureSchema(ctx)
 					valid := true
 					for _, index := range toolSearchIndexesPG {
-						valid = pgIndexValid(ctx, conn, index.name) && valid
+						valid = pgIndexValid(ctx, conn, schema, index.name) && valid
 					}
 					_, recorded := ensuredSchemas.Load(fingerprint)
 					results <- result{err, valid, recorded}
@@ -129,7 +129,7 @@ func TestPGToolSearchIndexUpgrade(t *testing.T) {
 	require.True(t, pushSchemaCurrent(t.Context(), pg))
 	require.NoError(t, (&Sync{pg: pg, schema: schema}).EnsureSchema(t.Context()))
 	for _, index := range toolSearchIndexesPG {
-		require.True(t, pgIndexValid(t.Context(), pg, index.name), index.name)
+		require.True(t, pgIndexValid(t.Context(), pg, schema, index.name), index.name)
 	}
 }
 
@@ -206,7 +206,7 @@ func TestPGToolSearchIndexInterruptedBuild(t *testing.T) {
 	require.NoError(t, pg.QueryRowContext(t.Context(), `SELECT i.indisvalid FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relname='idx_tool_calls_input_trgm'`).Scan(&valid))
 	require.False(t, valid)
 	require.NoError(t, (&Sync{pg: pg, schema: schema}).EnsureSchema(t.Context()))
-	require.True(t, pgIndexValid(t.Context(), pg, "idx_tool_calls_input_trgm"))
+	require.True(t, pgIndexValid(t.Context(), pg, schema, "idx_tool_calls_input_trgm"))
 }
 
 func TestPGToolSearchIndexContendedPushContinues(t *testing.T) {
@@ -259,7 +259,7 @@ func TestPGToolSearchIndexContendedPushContinues(t *testing.T) {
 	_, recorded = ensuredSchemas.Load(publisher.targetFingerprint)
 	require.True(t, recorded, "next push must record the completed setup")
 	for _, index := range toolSearchIndexesPG {
-		require.True(t, pgIndexValid(ctx, pg, index.name), index.name)
+		require.True(t, pgIndexValid(ctx, pg, schema, index.name), index.name)
 	}
 }
 
@@ -281,7 +281,7 @@ func TestPGToolSearchOwnerInstallsMissingExtension(t *testing.T) {
 	pg.SetMaxOpenConns(1)
 	_, err = pg.ExecContext(t.Context(), `SET ROLE `+role)
 	require.NoError(t, err)
-	complete, err := createMissingToolSearchIndexesPG(t.Context(), pg)
+	complete, err := createMissingToolSearchIndexesPG(t.Context(), pg, schema, true)
 	require.NoError(t, err)
 	require.False(t, complete)
 	var matches int
@@ -293,7 +293,7 @@ func TestPGToolSearchOwnerInstallsMissingExtension(t *testing.T) {
 	require.True(t, pushSchemaCurrent(t.Context(), pg))
 	require.NoError(t, (&Sync{pg: pg, schema: schema}).EnsureSchema(t.Context()))
 	for _, index := range toolSearchIndexesPG {
-		require.True(t, pgIndexValid(t.Context(), pg, index.name), index.name)
+		require.True(t, pgIndexValid(t.Context(), pg, schema, index.name), index.name)
 	}
 }
 
@@ -331,7 +331,7 @@ func TestPGToolSearchIndexTimeoutDoesNotStopPush(t *testing.T) {
 	_, err = publisher.Push(ctx, false, nil)
 	require.NoError(t, err)
 	for _, index := range toolSearchIndexesPG {
-		require.True(t, pgIndexValid(ctx, pg, index.name), index.name)
+		require.True(t, pgIndexValid(ctx, pg, schema, index.name), index.name)
 	}
 }
 
@@ -391,5 +391,5 @@ func TestPGToolSearchIndexMigrationKeepsToolWritesOpen(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, blocker.Commit())
 	require.NoError(t, <-result)
-	require.True(t, pgIndexValid(ctx, pg, "idx_tool_calls_input_trgm"))
+	require.True(t, pgIndexValid(ctx, pg, schema, "idx_tool_calls_input_trgm"))
 }

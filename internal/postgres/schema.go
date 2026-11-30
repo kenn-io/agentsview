@@ -1137,7 +1137,7 @@ func EnsureSchema(
 	if err != nil {
 		return err
 	}
-	_, err = ensureToolSearchIndexesPG(ctx, db)
+	_, err = ensureToolSearchIndexesPG(ctx, db, schema, true)
 	return err
 }
 
@@ -1294,7 +1294,7 @@ func ensureSchemaPG(
 		time.Since(step).Round(time.Millisecond),
 	)
 	step = time.Now()
-	if err := createContentSearchIndexesPG(ctx, db, false); err != nil {
+	if err := createContentSearchIndexesPG(ctx, db); err != nil {
 		optional = false
 		log.Printf("pg schema: content search indexes unavailable, search will scan: %v", err)
 	}
@@ -1477,7 +1477,7 @@ func pgTrgmSchema(ctx context.Context, pg hostedQuerier) (string, error) {
 func createContentSearchIndexesPG(ctx context.Context, pg interface {
 	pgSessionExecer
 	hostedQuerier
-}, includeToolIndexes bool,
+},
 ) error {
 	if _, err := pg.ExecContext(ctx, `CREATE EXTENSION IF NOT EXISTS pg_trgm`); err != nil {
 		return err
@@ -1492,9 +1492,6 @@ func createContentSearchIndexesPG(ctx context.Context, pg interface {
 		{"idx_messages_dialogue_trgm", "messages", "(COALESCE(dialogue_text, content))"},
 		{"idx_messages_thinking_trgm", "messages", "thinking_text"},
 	}
-	if includeToolIndexes {
-		indexes = append(indexes, toolSearchIndexesPG...)
-	}
 	for _, index := range indexes {
 		if _, err := pg.ExecContext(ctx, fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s USING gin (%s %s.gin_trgm_ops) WITH (fastupdate = off)`, index.name, index.table, index.expression, quotedExt)); err != nil {
 			return err
@@ -1505,8 +1502,8 @@ func createContentSearchIndexesPG(ctx context.Context, pg interface {
 	return err
 }
 
-func ensureToolSearchIndexesPG(ctx context.Context, pg *sql.DB) (bool, error) {
-	complete, err := createMissingToolSearchIndexesPG(ctx, pg)
+func ensureToolSearchIndexesPG(ctx context.Context, pg *sql.DB, schema string, installExtension bool) (bool, error) {
+	complete, err := createMissingToolSearchIndexesPG(ctx, pg, schema, installExtension)
 	if err != nil {
 		if ctx.Err() != nil {
 			return false, ctx.Err()
@@ -1517,9 +1514,16 @@ func ensureToolSearchIndexesPG(ctx context.Context, pg *sql.DB) (bool, error) {
 	return complete, nil
 }
 
-func createMissingToolSearchIndexesPG(ctx context.Context, pg *sql.DB) (complete bool, err error) {
+func createMissingToolSearchIndexesPG(ctx context.Context, pg *sql.DB, schema string, installExtension bool) (complete bool, err error) {
+	quotedSchema, err := quoteIdentifier(schema)
+	if err != nil {
+		return false, err
+	}
 	ext, err := pgTrgmSchema(ctx, pg)
 	if errors.Is(err, sql.ErrNoRows) {
+		if !installExtension {
+			return false, nil
+		}
 		version, versionErr := sessionVersionColumnPG(ctx, pg)
 		if versionErr != nil {
 			return false, versionErr
@@ -1539,9 +1543,12 @@ func createMissingToolSearchIndexesPG(ctx context.Context, pg *sql.DB) (complete
 	if err != nil {
 		return false, err
 	}
+	if !installExtension && ext != `"public"` {
+		return false, nil
+	}
 	allValid := func(query hostedQuerier) bool {
 		for _, index := range toolSearchIndexesPG {
-			if !pgIndexValid(ctx, query, index.name) {
+			if !pgIndexValid(ctx, query, schema, index.name) {
 				return false
 			}
 		}
@@ -1555,9 +1562,9 @@ func createMissingToolSearchIndexesPG(ctx context.Context, pg *sql.DB) (complete
 		return false, err
 	}
 	defer conn.Close()
-	const lockSQL = `hashtextextended('agentsview-tool-indexes:' || current_schema(), 0)`
+	const lockSQL = `hashtextextended('agentsview-tool-indexes:' || $1, 0)`
 	var locked bool
-	if err = conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock(`+lockSQL+`)`).Scan(&locked); err != nil {
+	if err = conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock(`+lockSQL+`)`, schema).Scan(&locked); err != nil {
 		return false, err
 	}
 	if !locked {
@@ -1567,7 +1574,7 @@ func createMissingToolSearchIndexesPG(ctx context.Context, pg *sql.DB) (complete
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		var unlocked bool
-		unlockErr := conn.QueryRowContext(cleanupCtx, `SELECT pg_advisory_unlock(`+lockSQL+`)`).Scan(&unlocked)
+		unlockErr := conn.QueryRowContext(cleanupCtx, `SELECT pg_advisory_unlock(`+lockSQL+`)`, schema).Scan(&unlocked)
 		if unlockErr != nil || !unlocked {
 			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 			if err == nil {
@@ -1577,13 +1584,13 @@ func createMissingToolSearchIndexesPG(ctx context.Context, pg *sql.DB) (complete
 		}
 	}()
 	for _, index := range toolSearchIndexesPG {
-		if pgIndexValid(ctx, conn, index.name) {
+		if pgIndexValid(ctx, conn, schema, index.name) {
 			continue
 		}
-		if _, err = conn.ExecContext(ctx, `DROP INDEX CONCURRENTLY IF EXISTS `+index.name); err != nil {
+		if _, err = conn.ExecContext(ctx, `DROP INDEX CONCURRENTLY IF EXISTS `+quotedSchema+`.`+index.name); err != nil {
 			return false, err
 		}
-		if _, err = conn.ExecContext(ctx, fmt.Sprintf(`CREATE INDEX CONCURRENTLY IF NOT EXISTS %s ON %s USING gin (%s %s.gin_trgm_ops) WITH (fastupdate = off)`, index.name, index.table, index.expression, ext)); err != nil {
+		if _, err = conn.ExecContext(ctx, fmt.Sprintf(`CREATE INDEX CONCURRENTLY IF NOT EXISTS %s ON %s.%s USING gin (%s %s.gin_trgm_ops) WITH (fastupdate = off)`, index.name, quotedSchema, index.table, index.expression, ext)); err != nil {
 			return false, err
 		}
 	}
@@ -2443,13 +2450,13 @@ func pgHasIndex(ctx context.Context, db *sql.DB, name string) bool {
 	return err == nil && n == 1
 }
 
-func pgIndexValid(ctx context.Context, db hostedQuerier, name string) bool {
+func pgIndexValid(ctx context.Context, db hostedQuerier, schema, name string) bool {
 	var n int
 	err := db.QueryRowContext(ctx,
 		`SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 		 JOIN pg_index i ON i.indexrelid = c.oid
-		 WHERE n.nspname = current_schema() AND c.relname = $1 AND i.indisvalid`,
-		name,
+		 WHERE n.nspname = $1 AND c.relname = $2 AND i.indisvalid`,
+		schema, name,
 	).Scan(&n)
 	return err == nil && n == 1
 }

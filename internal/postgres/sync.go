@@ -534,7 +534,7 @@ func (s *Sync) ensureSchemaLocked(ctx context.Context) error {
 		// Optional setup that fails, such as for a missing privilege, leaves
 		// the schema unrecorded so a later Sync tries it again.
 		optional := true
-		complete, err := ensureToolSearchIndexesPG(ctx, s.pg)
+		complete, err := ensureToolSearchIndexesPG(ctx, s.pg, s.schema, true)
 		if err != nil {
 			return err
 		}
@@ -586,7 +586,7 @@ func (s *Sync) ensureSchemaLocked(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	complete, err := ensureToolSearchIndexesPG(ctx, s.pg)
+	complete, err := ensureToolSearchIndexesPG(ctx, s.pg, s.schema, true)
 	if err != nil {
 		return err
 	}
