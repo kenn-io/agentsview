@@ -1153,6 +1153,7 @@ func TestProcessFileS3CodexReparsesStaleProjectBeforeSkip(t *testing.T) {
 		SourceSize:  int64(len(content)),
 		SourceMtime: mtime,
 	})
+	t.Cleanup(res.releaseStaged)
 
 	require.NoError(t, res.err)
 	require.False(t, res.skip)

@@ -92,7 +92,8 @@ func (inc *incrementalUpdate) hasCompactBoundary() bool {
 // rescan the affected call instead of stamping it current.
 func (inc *incrementalUpdate) hasResultSubagentLink() bool {
 	for _, link := range inc.links {
-		if link.HasResult && strings.TrimSpace(link.ResultContentRaw) != "" {
+		if link.HasResult && (link.ResultContentText != "" ||
+			strings.TrimSpace(link.ResultContentRaw) != "") {
 			return true
 		}
 	}

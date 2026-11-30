@@ -123,7 +123,9 @@ func (e *Engine) writeIncremental(ctx context.Context,
 			ResultContentLen: link.ResultContentLen,
 		}
 		toolCall := db.ToolCall{
-			ResultContent:       parser.DecodeContent(link.ResultContentRaw),
+			ResultContent: parser.DecodedToolResultContent(
+				link.ResultContentText, link.ResultContentRaw,
+			),
 			ResultContentLength: link.ResultContentLen,
 		}
 		if link.HasResult {

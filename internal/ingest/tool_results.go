@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/parser"
 )
 
 // PairAndFilterContext attaches result carriers to calls and removes empty
@@ -63,7 +62,7 @@ func PairToolResultsContext(
 			needDecode := result.Source != "" || !blocked[call.Category]
 			var decoded string
 			if needDecode {
-				decoded = parser.DecodeContent(result.ContentRaw)
+				decoded = result.DecodedContent()
 			}
 			if result.Source != "" {
 				event := db.ToolResultEvent{
