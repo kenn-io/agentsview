@@ -482,12 +482,19 @@ func (c *hourlyTouchCatalog) add(id string, touch reportingTouch) {
 	if exists && (old.inHour && !inHour || old.inHour == inHour && old.ordinal > touch.ordinal) {
 		return
 	}
-	entry := c.projects[touch.project]
-	entry.Identity = export.ProjectCatalogIdentity(touch.reference.Identity)
-	if touch.reference.Resolution == export.ProjectResolutionAmbiguous {
+	entry := hourlyTouchEntry(c.projects[touch.project], touch.reference)
+	c.bySession[id][touch.project] = hourlyTouchChoice{entry: entry, ordinal: touch.ordinal, inHour: inHour}
+}
+
+func hourlyTouchEntry(entry export.ProjectMapEntry, reference export.ProjectReference) export.ProjectMapEntry {
+	entry.Resolution = reference.Resolution
+	entry.Identity = export.ProjectCatalogIdentity(reference.Identity)
+	if reference.Resolution == "" || reference.Resolution == export.ProjectResolutionResolved && reference.Identity == nil {
+		entry.Resolution, entry.Identity = export.ProjectResolutionUnknown, nil
+	} else if reference.Resolution != export.ProjectResolutionResolved {
 		entry.Identity = nil
 	}
-	c.bySession[id][touch.project] = hourlyTouchChoice{entry: entry, ordinal: touch.ordinal, inHour: inHour}
+	return entry
 }
 
 func (c *hourlyTouchCatalog) write(hour *export.ReportingHour) {

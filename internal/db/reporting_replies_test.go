@@ -463,6 +463,28 @@ func TestReplyFallbackUsesStartingRepositoryEvidence(t *testing.T) {
 	}
 }
 
+func TestReplyFallbackWithoutIdentityIsUnknown(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+	insertSession(t, d, "fallback", "notes", func(s *Session) {
+		s.Agent, s.Machine = "codex", "local"
+		s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:01:00Z")
+	})
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "fallback", []Message{
+		{SessionID: "fallback", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
+		{SessionID: "fallback", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`)},
+	}))
+	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
+	day, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
+	require.NoError(t, err)
+	require.Len(t, day.Hours[12].Joint.Projects, 1)
+	for _, entry := range day.Hours[12].Joint.Projects {
+		assert.Equal(t, export.ProjectResolutionUnknown, entry.Resolution)
+		assert.Nil(t, entry.Identity)
+	}
+}
+
 func TestReportingReplyCatalogIncludesTouchesAcrossHours(t *testing.T) {
 	for _, usageOnlyHour := range []bool{false, true} {
 		t.Run(fmt.Sprintf("usage_only_hour=%t", usageOnlyHour), func(t *testing.T) {
