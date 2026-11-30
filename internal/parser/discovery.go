@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/v2"
+	"errors"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -502,7 +503,7 @@ func ResolveCodexShallowWatchRoots(root string) []string {
 // expansion. The name carries no legacy entrypoint verb so the
 // provider can call it without shimming a Discover* free function.
 func ClaudeProjectSessionFiles(projectsDir string) []DiscoveredFile {
-	return projectJSONLSessionFiles(projectsDir, AgentClaude, claudeS3Scanner, nil)
+	return projectJSONLSessionFiles(projectsDir, AgentClaude, claudeS3Scanner, nil, nil)
 }
 
 // IcodemateCLIProjectSessionFiles enumerates a terminal CLI projects root in
@@ -511,7 +512,7 @@ func ClaudeProjectSessionFiles(projectsDir string) []DiscoveredFile {
 // the icodemate provider segment (.../raw/icodemate) so machine metadata and
 // source labeling match the owning agent instead of Claude's.
 func IcodemateCLIProjectSessionFiles(projectsDir string) []DiscoveredFile {
-	return projectJSONLSessionFiles(projectsDir, AgentIcodemate, icodemateCLIS3Scanner, nil)
+	return projectJSONLSessionFiles(projectsDir, AgentIcodemate, icodemateCLIS3Scanner, nil, nil)
 }
 
 // ProjectJSONLSessionCandidates finds only the requested Claude-layout filename
@@ -524,7 +525,7 @@ func ProjectJSONLSessionCandidates(
 	if agent == AgentIcodemate {
 		scanner = icodemateCLIS3Scanner
 	}
-	return projectJSONLSessionFiles(root, agent, scanner, ids)
+	return projectJSONLSessionFiles(root, agent, scanner, ids, nil)
 }
 
 // projectJSONLSessionFiles walks one Claude-layout projects root
@@ -532,12 +533,17 @@ func ProjectJSONLSessionCandidates(
 // DiscoveredFile with the owning agent, and routes s3:// roots through the
 // agent's own S3 scanner so the provider segment and agent metadata match.
 // Transient read errors on individual projects are skipped: a project
-// directory echoed by a concurrent watch may disappear mid-walk.
+// directory echoed by a concurrent watch may disappear mid-walk. When
+// subagentIdx is non-nil (unfiltered local Claude discovery), each scanned
+// project's regular subagent transcripts and any directory-reading errors are
+// recorded so the sync pass can reuse the scan without masking incomplete
+// continuation visibility.
 func projectJSONLSessionFiles(
 	projectsDir string,
 	agent AgentType,
 	scanner func() S3SessionScanner,
 	wanted map[string]struct{},
+	subagentIdx *ClaudeSubagentIndex,
 ) []DiscoveredFile {
 	if strings.HasPrefix(projectsDir, "s3://") {
 		return s3PrefixScan(projectsDir, scanner())
@@ -573,6 +579,9 @@ func projectJSONLSessionFiles(
 		}
 		sessionFiles, err := os.ReadDir(projDir)
 		if err != nil {
+			if subagentIdx != nil && wanted == nil {
+				subagentIdx.recordProjectScan(projDir, claudeSubagentProjectScan{readErr: err}, nil)
+			}
 			continue
 		}
 
@@ -605,18 +614,27 @@ func projectJSONLSessionFiles(
 		// subagents/workflows/<workflow-id>/agent-<id>.jsonl, so walk the
 		// whole subagents tree instead of assuming transcripts are direct
 		// children of subagents/.
+		recordSubagents := subagentIdx != nil && wanted == nil
+		var scan claudeSubagentProjectScan
+		var projSubagents []string
 		for _, sf := range sessionFiles {
 			if !sf.IsDir() {
 				continue
 			}
-			subagentsDir := filepath.Join(
-				projDir, sf.Name(), "subagents",
-			)
+			parentDir := filepath.Join(projDir, sf.Name())
+			subagentsDir := filepath.Join(parentDir, "subagents")
+			var parentWalkErr error
 			_ = filepath.WalkDir(
 				subagentsDir,
 				func(path string, sub os.DirEntry, err error) error {
-					if err != nil || sub.IsDir() {
-						return nil //nolint:nilerr // Unavailable optional subagent paths are skipped during discovery.
+					if err != nil {
+						if recordSubagents && parentWalkErr == nil && !errors.Is(err, os.ErrNotExist) {
+							parentWalkErr = err
+						}
+						return nil
+					}
+					if sub.IsDir() {
+						return nil
 					}
 					name := sub.Name()
 					if !strings.HasPrefix(name, "agent-") ||
@@ -633,9 +651,21 @@ func projectJSONLSessionFiles(
 						Project: entry.Name(),
 						Agent:   agent,
 					})
+					if recordSubagents && sub.Type().IsRegular() {
+						projSubagents = append(projSubagents, path)
+					}
 					return nil
 				},
 			)
+			if recordSubagents && parentWalkErr != nil {
+				scan.parentErrs = append(scan.parentErrs, claudeSubagentParentErr{
+					parentDir: filepath.Clean(parentDir),
+					err:       parentWalkErr,
+				})
+			}
+		}
+		if recordSubagents {
+			subagentIdx.recordProjectScan(projDir, scan, projSubagents)
 		}
 	}
 

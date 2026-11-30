@@ -739,7 +739,7 @@ func (e *Engine) processProviderFile(
 		isCodexFormatAgent(file.Agent)
 	var codexUnchangedMtime int64
 	unresolvedForkEpoch := e.unresolvedCodexForks.currentEpoch()
-	verifiedCapture, verifiedMtime, verifiedFresh, verifiedStateOK := e.verifiedProviderSourceState(provider, source, file)
+	verifiedCapture, verifiedMtime, verifiedFresh, verifiedStateOK := e.verifiedProviderSourceState(ctx, provider, source, file)
 	if isCodexFormatAgent(file.Agent) && !explicitForce && !forceSourceCwdParse &&
 		!codexAuditDeepVerify && verifiedStateOK {
 		if skipRes, ok := e.unresolvedCodexForkSkip(
@@ -787,22 +787,9 @@ func (e *Engine) processProviderFile(
 	// content-authority providers under a pathRewriter: materialized
 	// remote stats cannot prove a re-download unchanged, so their remote
 	// freshness stays content-hash arbitrated.
-	var preParseStatHash *pendingProviderStatHash
-	if hasher, ok := e.sources().providerStatHashers[file.Agent]; ok &&
-		e.providerStatDigestEligible(file.Agent) {
-		if physicalPath := providerDiscoveredPath(source); physicalPath != "" {
-			targetKey := physicalPath
-			if e.pathRewriter != nil {
-				targetKey = e.pathRewriter(physicalPath)
-			}
-			preParseStatHash = &pendingProviderStatHash{
-				agent:        file.Agent,
-				physicalPath: physicalPath,
-				targetKey:    targetKey,
-				digest:       hasher.ComputeMultiFileStatHash(physicalPath),
-			}
-		}
-	}
+	preParseStatHash := e.capturePendingProviderStatHash(
+		ctx, file.Agent, providerDiscoveredPath(source),
+	)
 
 	// Persisted stat-digest skip. This runs before the single-session
 	// content guard below on purpose: a matching digest (size, mtime,
@@ -1048,8 +1035,12 @@ func (e *Engine) processProviderFile(
 				providerSemantics,
 			)
 			indexChanged, indexVerified := false, true
-			if file.Agent == parser.AgentCodex {
+			switch file.Agent {
+			case parser.AgentCodex:
 				indexChanged, indexVerified = e.codexCachedIndexSessionNameState(ctx, file.Path)
+			case parser.AgentClaude:
+				indexChanged = e.claudeSubagentMetaTitleChanged(ctx, file.Path)
+			default:
 			}
 			if !cacheFresh {
 				e.clearSkip(ctx, cacheKey)

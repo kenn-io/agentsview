@@ -173,6 +173,9 @@ func (e *Engine) tryProviderIncrementalAppend(
 				e.codexIndexSessionNameChanged(ctx, path))) {
 		return processResult{forceReplace: true}, false
 	}
+	if providerAgent == parser.AgentClaude && e.claudeSubagentMetaTitleChanged(ctx, path) {
+		return processResult{forceReplace: true}, false
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return processResult{}, false
