@@ -22,7 +22,20 @@ import (
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
+// requireNoStagedGCGuards fails when a staged GC guard is still held. The
+// guard count is process state, so a test that discards a staged result
+// without releasing it breaks every later test that measures the GC target.
+func requireNoStagedGCGuards(t *testing.T) {
+	t.Helper()
+	stagedGCMu.Lock()
+	defer stagedGCMu.Unlock()
+	require.Zero(t, stagedGCRefs,
+		"an earlier test left a staged GC guard held; release a discarded "+
+			"processFile result with releaseStaged and a worker job with releaseAll")
+}
+
 func TestDrainResultsReleasesStagedScratchAndGCGuard(t *testing.T) {
+	requireNoStagedGCGuards(t)
 	dir := t.TempDir()
 	sink, err := newCodexStagingSink(t.Context(), dir, nil)
 	require.NoError(t, err)
@@ -54,6 +67,7 @@ func TestDrainResultsReleasesStagedScratchAndGCGuard(t *testing.T) {
 }
 
 func TestCancelledCollectorReleasesReceivedAndPendingStagedResults(t *testing.T) {
+	requireNoStagedGCGuards(t)
 	engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{
 		Machine: "local", DiscardPendingWritesOnCancel: true,
 	})

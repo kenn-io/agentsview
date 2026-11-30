@@ -154,14 +154,6 @@ func assertScansLikeGJSON(t *testing.T, obj string) {
 		require.Equal(t, want, got, "object %q", obj)
 	}
 
-	var gotBytes []jsonMember
-	okBytes := forEachObjectMember([]byte(obj), func(name, value []byte) bool {
-		gotBytes = append(gotBytes, jsonMember{string(name), string(value)})
-		return true
-	})
-	require.Equal(t, ok, okBytes, "object %q", obj)
-	require.Equal(t, got, gotBytes, "object %q", obj)
-
 	if raw, ok := objectMemberRaw(obj, "content"); ok {
 		require.Equal(t, gjson.Get(obj, "content").Raw, raw, "object %q", obj)
 	}

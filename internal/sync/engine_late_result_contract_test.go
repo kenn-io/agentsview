@@ -84,3 +84,31 @@ func TestCodexAppendedResultRetainsRawIdentity(t *testing.T) {
 	assert.Len(t, messages[0].ToolCalls[0].ResultEvents, 2)
 	assert.Equal(t, "x", messages[0].ToolCalls[0].ResultContent)
 }
+
+// A late result the parser read as text is stored as that text and still
+// counts as result content for the secret scan.
+func TestIncrementalResultLinkReadAsText(t *testing.T) {
+	const output = `["saved","output"]`
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{DisableSignalRecomputation: true})
+	t.Cleanup(engine.Close)
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "s1", Project: "project-a", Agent: "claude", MessageCount: 1}))
+	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{
+		SessionID: "s1", Ordinal: 0, Role: "assistant", HasToolUse: true,
+		ToolCalls: []db.ToolCall{{SessionID: "s1", ToolUseID: "call", ToolName: "Bash", Category: "Bash"}},
+	}}))
+	inc := &incrementalUpdate{
+		sessionID: "s1", agent: parser.AgentClaude, msgCount: 1, nextOrdinal: 1,
+		links: []parser.ClaudeSubagentLink{{
+			ToolUseID: "call", HasResult: true, ResultContentText: output, ResultContentLen: len(output),
+		}},
+	}
+	assert.True(t, inc.hasResultSubagentLink())
+	require.NoError(t, engine.writeIncremental(t.Context(), inc))
+	messages, err := database.GetAllMessages(t.Context(), "s1")
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	require.Len(t, messages[0].ToolCalls, 1)
+	assert.Equal(t, output, messages[0].ToolCalls[0].ResultContent)
+	assert.Equal(t, len(output), messages[0].ToolCalls[0].ResultContentLength)
+}
