@@ -28,6 +28,7 @@ func newPGToolSearchIndexCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			applyClassifierConfig(cfg)
 			database, err := postgres.Open(cmd.Context(), pg.URL, pg.Schema, pg.AllowInsecure)
 			if err != nil {
 				return errors.New("opening PostgreSQL connection failed")
