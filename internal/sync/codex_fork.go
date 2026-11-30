@@ -35,14 +35,6 @@ func (e *Engine) codexForkHistoryLoader(reader *db.DB, load func(context.Context
 	}
 }
 
-func (e *Engine) codexForkRetainedMessage(ctx context.Context, reader *db.DB, store db.Store, id string, ordinal int) ([]db.Message, error) {
-	messages, err := store.GetMessages(ctx, id, ordinal, 1, true)
-	if err == nil {
-		err = reader.LoadCodexForkRepositoryTouches(ctx, id, messages, e.db.ArchiveContent().UsageOnly())
-	}
-	return messages, err
-}
-
 func (e *Engine) codexForkComparisonKey(message db.Message) ([32]byte, error) {
 	if e.db.ArchiveContent().UsageOnly() {
 		message.ToolCalls = slices.DeleteFunc(slices.Clone(message.ToolCalls), func(call db.ToolCall) bool {
@@ -329,7 +321,10 @@ func (e *Engine) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 		// omits it. Matched authoritative messages need only metadata.
 		retainMessage := retainMessages || (match < 0 && usageMessageOrdinals[m.Ordinal])
 		if retainMessage && len(m.ToolCalls) > 0 && (staged != nil || !retainMessages) {
-			loaded, err := e.codexForkRetainedMessage(ctx, reader, store, priorID, m.Ordinal)
+			loaded, err := store.GetMessages(ctx, priorID, m.Ordinal, 1, true)
+			if err == nil {
+				err = reader.LoadCodexForkRepositoryTouches(ctx, priorID, loaded, e.db.ArchiveContent().UsageOnly())
+			}
 			if err != nil {
 				return c, nil, nil, err
 			}

@@ -594,15 +594,8 @@ func copyUsageTouchesToFullRows(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
-// prepareIncrementalRepositoryTouchesTx validates the write and promotes
-// saved local touches when newly appended calls observe the same checkout.
-func (db *DB) prepareIncrementalRepositoryTouchesTx(ctx context.Context, tx *sql.Tx, sessionID string, msgs []Message) error {
-	if err := db.checkArchiveSessionProvenanceTx(ctx, tx, SessionBatchWrite{Session: Session{ID: sessionID}}); err != nil {
-		return err
-	}
-	return promoteIncrementalRepositoryTouches(contextTransaction{ctx, tx}, sessionID, msgs)
-}
-
+// promoteIncrementalRepositoryTouches upgrades saved local touches when newly
+// appended calls observe the same checkout.
 func promoteIncrementalRepositoryTouches(tx transactionQueries, sessionID string, msgs []Message) error {
 	var observed []export.ProjectReference
 	var roots []string
