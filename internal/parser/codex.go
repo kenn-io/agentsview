@@ -1058,8 +1058,8 @@ func (b *codexSessionBuilder) handleFunctionCallOutput(ctx context.Context,
 			status = payload.Get("status").Str
 		}
 		// Refine only a missing or neutral status; a protocol failure stands.
-		if (status == "" || status == "completed") && b.agent == AgentTraeX && len(blocks) > 1 &&
-			!output.Exists() && NormalizeToolCategory(toolName) == "Bash" {
+		if (status == "" || status == "completed") && b.agent == AgentTraeX && len(blocks) > 0 &&
+			NormalizeToolCategory(toolName) == "Bash" {
 			if exec := CodexBlocksExecStatus(blocks); exec != "" {
 				status = exec
 			}
@@ -1639,26 +1639,28 @@ func CodexExitHeader(text string) (end int, success bool) {
 	return match[1], strings.TrimLeft(text[start:stop], "-0") == ""
 }
 
-var (
-	codexRunningHeader = regexp.MustCompile(`^(?:Chunk ID: [^\r\n]+\r?\n)?(?:Wall time:? [^\r\n]+\r?\n)?(?:Process running with session ID|Script running with cell ID)\b`)
-	codexHandleKey     = regexp.MustCompile(`"(?:session_id|chunk_id)"\s*:`)
-)
+var codexRunningHeader = regexp.MustCompile(`^(?:Chunk ID: [^\r\n]+\r?\n)?(?:Wall time:? [^\r\n]+\r?\n)?(?:Process running with session ID|Script running with cell ID)\b`)
 
 // CodexRunningHeader recognizes the wire header of a pending command or cell.
 func CodexRunningHeader(text string) bool { return codexRunningHeader.MatchString(text) }
 
-// CodexBlocksExecStatus derives the execution status of a multi-block shell
-// result without changing display text. It returns "running", "errored",
+// CodexBlocksExecStatus derives the execution status of a TraeX text-block
+// shell result without changing display text. It returns "running", "errored",
 // "success" or "" (no structured evidence), in that order of precedence.
 func CodexBlocksExecStatus(blocks []string) string {
-	if end, _ := CodexExitHeader(strings.TrimSpace(strings.Join(blocks, ""))); end != 0 {
-		return "" // the stored text keeps the header; everything after it is stdout
+	if end, success := CodexExitHeader(strings.TrimSpace(strings.Join(blocks, ""))); end != 0 {
+		if success {
+			return "success"
+		}
+		return "errored"
 	}
 	status := ""
-	for _, seg := range CodexTextSegments(blocks, codexHandleKey) {
+	segs := CodexTextSegments(blocks)
+	for segIdx, seg := range segs {
+		atEOF := segIdx == len(segs)-1
 		suffix := strings.Join(seg, "")
 		for _, block := range seg {
-			switch codexTextExecStatus(strings.TrimSpace(suffix)) {
+			switch codexTextExecStatus(strings.TrimSpace(suffix), atEOF) {
 			case "running":
 				return "running"
 			case "errored":
@@ -1674,7 +1676,7 @@ func CodexBlocksExecStatus(blocks []string) string {
 	return status
 }
 
-func codexTextExecStatus(text string) string {
+func codexTextExecStatus(text string, atEOF bool) string {
 	if !strings.HasPrefix(text, "{") {
 		if CodexRunningHeader(text) {
 			return "running"
@@ -1688,6 +1690,9 @@ func codexTextExecStatus(text string) string {
 		return ""
 	}
 	if !jsontext.Value(text).IsValid(jsontext.AllowDuplicateNames(true)) {
+		if !atEOF {
+			return ""
+		}
 		return codexBrokenObjectExecStatus(text)
 	}
 	if e, ok := ParseCodexExecEnvelope(text); ok {
@@ -1724,9 +1729,9 @@ func codexObjectHasHandle(obj gjson.Result, allowMetadata bool) bool {
 	return false
 }
 
-// CodexTextSegments isolates JSON objects (including truncated objects matching truncatedKey)
-// from plain text, preserving block boundaries outside the objects.
-func CodexTextSegments(run []string, truncatedKey *regexp.Regexp) [][]string {
+// CodexTextSegments isolates JSON objects (including truncated objects reaching
+// EOF) from plain text, preserving block boundaries outside the objects.
+func CodexTextSegments(run []string) [][]string {
 	var dst [][]string
 	run = slices.Clone(run) // splitting a trailing block must not modify the wire run
 	joined := strings.Join(run, "")
@@ -1742,7 +1747,7 @@ func CodexTextSegments(run []string, truncatedKey *regexp.Regexp) [][]string {
 			}
 			run = run[i:]
 		}
-		end := codexObjectSpan(joined, run[0], truncatedKey)
+		end := codexObjectSpan(joined, run[0])
 		dst = append(dst, []string{joined[:end]})
 		joined = joined[end:]
 		for len(run) > 0 && len(run[0]) <= end {
@@ -1756,15 +1761,16 @@ func CodexTextSegments(run []string, truncatedKey *regexp.Regexp) [][]string {
 	return dst
 }
 
-func codexObjectSpan(joined, first string, truncatedKey *regexp.Regexp) int {
+func codexObjectSpan(joined, first string) int {
 	// The block starts with an object after trimming display whitespace.
 	start := strings.IndexByte(first, '{')
 	dec := jsontext.NewDecoder(strings.NewReader(joined[start:]), jsontext.AllowDuplicateNames(true))
-	if dec.SkipValue() == nil {
+	err := dec.SkipValue()
+	if err == nil {
 		return start + int(dec.InputOffset())
 	}
-	if truncatedKey.MatchString(joined) {
-		return len(joined) // a truncated envelope; its key can span blocks
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		return len(joined) // an unclosed JSON object reaching EOF; keep all blocks together
 	}
 	return len(first)
 }

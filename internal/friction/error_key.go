@@ -60,7 +60,7 @@ func errorKeyBody(text string) string {
 			unwrapped = true
 			continue
 		}
-		for _, seg := range parser.CodexTextSegments(run, codexEnvelopeKey) {
+		for _, seg := range parser.CodexTextSegments(run) {
 			for _, block := range seg {
 				block = strings.TrimSpace(block)
 				body := codexErrorBody(block)

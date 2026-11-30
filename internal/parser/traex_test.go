@@ -694,9 +694,9 @@ func TestTraeXProviderHistoryMutationToolOutputs(t *testing.T) {
 		wantStatus   string
 	}{
 		{"split text JSON", "spawn_agent", `[{"type":"text","text":"{\"agent_id\":\"ch"},{"type":"output_text","text":"ild\"}"}]`, nil, "traex:child", ""},
-		{"split exec JSON", "shell", `[{"type":"text","text":"{\"output\":\"ok\",\"metadata\":{"},{"type":"output_text","text":"\"exit_code\":0}}"}]`, new(`{"output":"ok","metadata":{"exit_code":0}}`), "", ""},
+		{"split exec JSON", "shell", `[{"type":"text","text":"{\"output\":\"ok\",\"metadata\":{"},{"type":"output_text","text":"\"exit_code\":0}}"}]`, new(`{"output":"ok","metadata":{"exit_code":0}}`), "", "success"},
 		{"split text", "shell", `[{"type":"input_text","text":"Do"},{"type":"text","text":"ne\n"},{"type":"output_text","text":"now"}]`, new("Done\nnow"), "", ""},
-		{"split zero exit", "shell", `[{"type":"text","text":"Exit code: 0\n"},{"type":"text","text":"Wall time: 1 second\nOutput:\nFAIL sample"}]`, new("Exit code: 0\nWall time: 1 second\nOutput:\nFAIL sample"), "", ""},
+		{"split zero exit", "shell", `[{"type":"text","text":"Exit code: 0\n"},{"type":"text","text":"Wall time: 1 second\nOutput:\nFAIL sample"}]`, new("Exit code: 0\nWall time: 1 second\nOutput:\nFAIL sample"), "", "success"},
 		{"failure after newline", "shell", `[{"type":"text","text":"command not found\n"},{"type":"text","text":"--- FAIL: TestExample"}]`, new("command not found\n--- FAIL: TestExample"), "", ""},
 		{"split running header", "shell", blocks("log", "Process run", "ning with session ID 1"), new("logProcess running with session ID 1"), "", "running"},
 		{"split object with tail", "shell", blocks(`{"sess`, `ion_id":1}`+"\ntail"), new("{\"session_id\":1}\ntail"), "", "running"},
@@ -707,7 +707,7 @@ func TestTraeXProviderHistoryMutationToolOutputs(t *testing.T) {
 		{"whitespace blocks", "shell", `[{"type":"text","text":""},{"type":"output_text","text":"  \n "}]`, new(""), "", ""},
 		{"missing output", "shell", "", nil, "", ""},
 		{"null output", "shell", "null", nil, "", ""},
-		{"zero exit with stdout json", "shell", blocks(exit, `{"session_id":1}`), new(exit + `{"session_id":1}`), "", ""},
+		{"zero exit with stdout json", "shell", blocks(exit, `{"session_id":1}`), new(exit + `{"session_id":1}`), "", "success"},
 		{"failure leading newline", "shell", blocks("command not found", "\n--- FAIL: TestExample"), new("command not found\n--- FAIL: TestExample"), "", ""},
 		{"failure with business json", "shell", blocks("command not found\n--- FAIL: TestExample\n", `{"diagnostic":"build"}`), new("command not found\n--- FAIL: TestExample\n" + `{"diagnostic":"build"}`), "", ""},
 		{"log and business json", "shell", blocks("log", `{"foo":"bar"}`), new(`log{"foo":"bar"}`), "", ""},
@@ -760,6 +760,22 @@ func TestTraeXProviderHistoryMutationToolOutputs(t *testing.T) {
 		{"failure words without structure", "shell", blocks("log\n", "FAIL example/build\nbuild failed"), new(strings.Join([]string{"log\n", "FAIL example/build\nbuild failed"}, "")), "", ""},
 		{"non-bash completed chunk", "read_file", blocks("log", `{"chunk_id":"c1","output":"","metadata":{"exit_code":1}}`), new(strings.Join([]string{"log", `{"chunk_id":"c1","output":"","metadata":{"exit_code":1}}`}, "")), "", ""},
 		{"running after object", "shell", blocks(`{"sample":`, `{"session_id":1}}`+"\nProcess run", "ning with session ID 1"), new(`{"sample":{"session_id":1}}` + "\nProcess running with session ID 1"), "", "running"},
+		{"split failed envelope", "shell", blocks(`{"metadata":{"exit_code":1},`, `"output":""}`), new(`{"metadata":{"exit_code":1},"output":""}`), "", "errored"},
+		{"single failed envelope", "shell", blocks(`{"metadata":{"exit_code":1},"output":""}`), new(`{"metadata":{"exit_code":1},"output":""}`), "", "errored"},
+		{"split zero envelope quoting failure", "shell", blocks(`{"metadata":{"exit_code":0},`, `"output":"command not found"}`), new(`{"metadata":{"exit_code":0},"output":"command not found"}`), "", "success"},
+		{"single zero envelope quoting failure", "shell", blocks(`{"metadata":{"exit_code":0},"output":"command not found"}`), new(`{"metadata":{"exit_code":0},"output":"command not found"}`), "", "success"},
+		{"split leading nonzero header empty output", "shell", blocks("Exit code: 1\n", "Wall time: 1 second\nOutput:\n"), new("Exit code: 1\nWall time: 1 second\nOutput:"), "", "errored"},
+		{"split leading zero header quoting failure", "shell", blocks("Exit code: 0\n", "Wall time: 1 second\nOutput:\ncommand not found"), new("Exit code: 0\nWall time: 1 second\nOutput:\ncommand not found"), "", "success"},
+		{"split truncated envelope across metadata key", "shell", blocks("log:", `{"output":"ok","met`, `adata":{"exit_code":0`), new(`log:{"output":"ok","metadata":{"exit_code":0`), "", "running"},
+		{"merged truncated envelope metadata", "shell", blocks("log:", `{"output":"ok","metadata":{"exit_code":0`), new(`log:{"output":"ok","metadata":{"exit_code":0`), "", "running"},
+		{"truncated metadata labels business json", "shell", blocks("command not found\n", `{"metadata":{"labels":{"app":"api"`), new("command not found\n" + `{"metadata":{"labels":{"app":"api"`), "", ""},
+		{"js object literal after empty metadata", "shell", blocks("command not found\n", `{"metadata": {}, output: getReport()}`), new("command not found\n" + `{"metadata": {}, output: getReport()}`), "", ""},
+		{"split js object literal after valid metadata", "shell", blocks("command not found\n", `{"metadata":{"exit_code":1},`, ` output: getReport()}`), new("command not found\n" + `{"metadata":{"exit_code":1}, output: getReport()}`), "", ""},
+		{"split truncated object with late unknown key", "shell", blocks("command not found\n", `{"metadata":{"exit_code":0`, `},"kind":"Pod"`), new("command not found\n" + `{"metadata":{"exit_code":0},"kind":"Pod"`), "", ""},
+		{"truncated metadata business duration object", "shell", blocks("command not found\n", `{"metadata":{"duration_seconds":{"code":"quota_exhausted"`), new("command not found\n" + `{"metadata":{"duration_seconds":{"code":"quota_exhausted"`), "", ""},
+		{"truncated empty metadata object", "shell", blocks("command not found\n", `{"metadata":{`), new("command not found\n" + `{"metadata":{`), "", ""},
+		{"js call in session_id", "shell", blocks("command not found\n", `{"session_id": getSession()}`), new("command not found\n" + `{"session_id": getSession()}`), "", ""},
+		{"running header after unclosed business object", "shell", blocks("log", `{"foo":"bar"`, "\nProcess running with session ID 1"), new(`log{"foo":"bar"` + "\nProcess running with session ID 1"), "", "running"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

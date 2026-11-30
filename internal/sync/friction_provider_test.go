@@ -232,6 +232,114 @@ func TestTraeXFrictionRetryBlocks(t *testing.T) {
 	t.Run("codex failure suffix", func(t *testing.T) {
 		check(t, parser.AgentCodex, nil, "command not found", blocks("log", "build fail", "ed"))
 	})
+	t.Run("traex archive status and finding parity", func(t *testing.T) {
+		for _, tc := range []struct {
+			name         string
+			outputs      []any
+			wantStatuses []string
+			wantErrors   []int
+			wantRepair   *int
+		}{
+			{
+				name:         "split failed empty envelope",
+				outputs:      []any{blocks(`{"metadata":{"exit_code":1},`, `"output":""}`), "ok"},
+				wantStatuses: []string{"errored", ""},
+				wantErrors:   []int{1},
+				wantRepair:   new(2),
+			},
+			{
+				name:         "single failed empty envelope",
+				outputs:      []any{blocks(`{"metadata":{"exit_code":1},"output":""}`), "ok"},
+				wantStatuses: []string{"errored", ""},
+				wantErrors:   []int{1},
+				wantRepair:   new(2),
+			},
+			{
+				name:         "split zero envelope quoting failure",
+				outputs:      []any{"command not found", blocks(`{"metadata":{"exit_code":0},`, `"output":"command not found"}`)},
+				wantStatuses: []string{"", "success"},
+				wantErrors:   []int{1},
+				wantRepair:   new(2),
+			},
+			{
+				name:         "single zero envelope quoting failure",
+				outputs:      []any{"command not found", blocks(`{"metadata":{"exit_code":0},"output":"command not found"}`)},
+				wantStatuses: []string{"", "success"},
+				wantErrors:   []int{1},
+				wantRepair:   new(2),
+			},
+			{
+				name:         "split truncated metadata envelope",
+				outputs:      []any{"command not found", blocks("log:", `{"output":"ok","met`, `adata":{"exit_code":0`)},
+				wantStatuses: []string{"", "running"},
+				wantErrors:   []int{1},
+				wantRepair:   nil,
+			},
+			{
+				name:         "merged truncated metadata envelope",
+				outputs:      []any{"command not found", blocks("log:", `{"output":"ok","metadata":{"exit_code":0`)},
+				wantStatuses: []string{"", "running"},
+				wantErrors:   []int{1},
+				wantRepair:   nil,
+			},
+			{
+				name:         "truncated business metadata labels preserves finding",
+				outputs:      []any{blocks("command not found\n", `{"metadata":{"labels":{"app":"api"`), "ok"},
+				wantStatuses: []string{"", ""},
+				wantErrors:   []int{1},
+				wantRepair:   new(2),
+			},
+			{
+				name:         "js object literal after empty metadata preserves finding",
+				outputs:      []any{blocks("command not found\n", `{"metadata": {}, output: getReport()}`), "ok"},
+				wantStatuses: []string{"", ""},
+				wantErrors:   []int{1},
+				wantRepair:   new(2),
+			},
+			{
+				name:         "split js object literal after valid metadata preserves finding",
+				outputs:      []any{blocks("command not found\n", `{"metadata":{"exit_code":1},`, ` output: getReport()}`), "ok"},
+				wantStatuses: []string{"", ""},
+				wantErrors:   []int{1},
+				wantRepair:   new(2),
+			},
+			{
+				name:         "split truncated object with late unknown key preserves finding",
+				outputs:      []any{blocks("command not found\n", `{"metadata":{"exit_code":0`, `},"kind":"Pod"`), "ok"},
+				wantStatuses: []string{"", ""},
+				wantErrors:   []int{1},
+				wantRepair:   new(2),
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				ctx := t.Context()
+				id, root := writeCodexOutputs(t, tc.outputs...)
+				sid := string(parser.AgentTraeX) + ":" + id
+				d := openTestDB(t)
+				e := NewEngine(ctx, d, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentTraeX: {root}}, Machine: "local", FrictionEnabled: true})
+				t.Cleanup(e.Close)
+				checkProviderRepair(t, e, d, sid, 1, tc.wantRepair)
+
+				for i, wantStatus := range tc.wantStatuses {
+					var gotStatus string
+					require.NoError(t, d.Reader().QueryRow(ctx,
+						`SELECT status FROM tool_result_events WHERE session_id = ? AND tool_call_message_ordinal = ?`,
+						sid, i+1,
+					).Scan(&gotStatus))
+					require.Equal(t, wantStatus, gotStatus, "ordinal %d status", i+1)
+				}
+				findings, err := d.SessionFrictionFindings(ctx, sid)
+				require.NoError(t, err)
+				var errorOrdinals []int
+				for _, f := range findings {
+					if f.Kind == "error" && f.MessageOrdinal != nil {
+						errorOrdinals = append(errorOrdinals, *f.MessageOrdinal)
+					}
+				}
+				require.Equal(t, tc.wantErrors, errorOrdinals)
+			})
+		}
+	})
 }
 
 func TestCodexSplitExitHeaderFrictionLookup(t *testing.T) {

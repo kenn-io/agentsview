@@ -61,46 +61,173 @@ func isAmbiguousCodexExecEnvelope(text string) bool {
 	if json.Unmarshal([]byte(text), &e, json.RejectUnknownMembers(true), jsontext.AllowDuplicateNames(true)) != nil {
 		return false
 	}
+	if !isOptionalScalar(e.ChunkID) || (e.Metadata != nil && !isOptionalScalar(e.Metadata.ChunkID)) {
+		return false
+	}
 	return e.Metadata != nil || e.hasSessionID()
 }
 
-// codexBrokenObjectExecStatus classifies text that starts an object but is not
-// valid JSON. Only a truncated wire envelope is pending: every top-level key
-// read before the cut must be an envelope field, and one must be metadata or
-// a handle. Other keys or non-JSON syntax mark stdout that merely looks alike.
+// codexBrokenObjectExecStatus classifies text that starts an object at EOF but
+// is not valid JSON. Only a truncated wire envelope is pending: every top-level
+// key and metadata field read before EOF must match the wire envelope schema,
+// any non-EOF syntax error rejects the object, and at least one live handle or
+// recognized metadata field must appear before the cut.
 func codexBrokenObjectExecStatus(text string) string {
 	dec := jsontext.NewDecoder(strings.NewReader(text), jsontext.AllowDuplicateNames(true))
-	if _, err := dec.ReadToken(); err != nil {
+	tok, err := dec.ReadToken()
+	if err != nil || tok.Kind() != '{' {
 		return ""
 	}
 	pending := false
 	for {
 		name, err := dec.ReadToken()
 		if err != nil {
-			break
+			if errors.Is(err, io.ErrUnexpectedEOF) && pending {
+				return "running"
+			}
+			return ""
 		}
 		if name.Kind() == '}' {
-			// A whole object followed by other text stands on its own.
-			return codexTextExecStatus(text[:dec.InputOffset()])
+			// A complete object followed by trailing text is not truncated.
+			return ""
 		}
 		switch name.String() {
 		case "output":
-		case "metadata", "session_id", "chunk_id":
-			pending = true
+			if err := dec.SkipValue(); err != nil {
+				if errors.Is(err, io.ErrUnexpectedEOF) && pending {
+					return "running"
+				}
+				return ""
+			}
+		case "session_id", "chunk_id":
+			hasHandle, ok, eof := readTruncatedHandleValue(dec)
+			if !ok {
+				return ""
+			}
+			if hasHandle {
+				pending = true
+			}
+			if eof {
+				if pending {
+					return "running"
+				}
+				return ""
+			}
+		case "metadata":
+			hasMeta, ok, eof := readTruncatedMetadataValue(dec)
+			if !ok {
+				return ""
+			}
+			if hasMeta {
+				pending = true
+			}
+			if eof {
+				if pending {
+					return "running"
+				}
+				return ""
+			}
 		default:
 			return ""
 		}
-		if err := dec.SkipValue(); err != nil {
-			if !errors.Is(err, io.ErrUnexpectedEOF) {
-				return ""
+	}
+}
+
+func readTruncatedHandleValue(dec *jsontext.Decoder) (hasHandle, ok, eof bool) {
+	tok, err := dec.ReadToken()
+	if err != nil {
+		if errors.Is(err, io.ErrUnexpectedEOF) {
+			return true, true, true
+		}
+		return false, false, false
+	}
+	switch tok.Kind() {
+	case 'n':
+		return false, true, false
+	case '"', '0':
+		return true, true, false
+	default:
+		return false, false, false
+	}
+}
+
+func readTruncatedScalarValue(dec *jsontext.Decoder, allowString bool) (ok, eof bool) {
+	tok, err := dec.ReadToken()
+	if err != nil {
+		if errors.Is(err, io.ErrUnexpectedEOF) {
+			return true, true
+		}
+		return false, false
+	}
+	switch tok.Kind() {
+	case 'n', '0':
+		return true, false
+	case '"':
+		return allowString, false
+	default:
+		return false, false
+	}
+}
+
+func readTruncatedMetadataValue(dec *jsontext.Decoder) (hasMeta, ok, eof bool) {
+	tok, err := dec.ReadToken()
+	if err != nil {
+		if errors.Is(err, io.ErrUnexpectedEOF) {
+			return false, true, true
+		}
+		return false, false, false
+	}
+	if tok.Kind() == 'n' {
+		return false, true, false
+	}
+	if tok.Kind() != '{' {
+		return false, false, false
+	}
+	for {
+		name, err := dec.ReadToken()
+		if err != nil {
+			if errors.Is(err, io.ErrUnexpectedEOF) {
+				return hasMeta, true, true
 			}
-			break
+			return false, false, false
+		}
+		if name.Kind() == '}' {
+			return hasMeta, true, false
+		}
+		switch name.String() {
+		case "exit_code":
+			ok, eof := readTruncatedScalarValue(dec, true)
+			if !ok {
+				return false, false, false
+			}
+			hasMeta = true
+			if eof {
+				return true, true, true
+			}
+		case "duration_seconds":
+			ok, eof := readTruncatedScalarValue(dec, false)
+			if !ok {
+				return false, false, false
+			}
+			hasMeta = true
+			if eof {
+				return true, true, true
+			}
+		case "session_id", "chunk_id":
+			hasHandle, ok, eof := readTruncatedHandleValue(dec)
+			if !ok {
+				return false, false, false
+			}
+			if hasHandle {
+				hasMeta = true
+			}
+			if eof {
+				return hasMeta, true, true
+			}
+		default:
+			return false, false, false
 		}
 	}
-	if pending {
-		return "running"
-	}
-	return ""
 }
 
 func (e CodexExecEnvelope) hasSessionID() bool {

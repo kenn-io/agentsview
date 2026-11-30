@@ -230,7 +230,7 @@ func codexRunOutcome(run []string) (repairOutcome, bool) {
 		return o, true
 	}
 	outcome, recognized := repairPassed, false
-	for _, seg := range parser.CodexTextSegments(run, codexEnvelopeKey) {
+	for _, seg := range parser.CodexTextSegments(run) {
 		suffix := strings.Join(seg, "")
 		for i, block := range seg {
 			if o, ok := codexTextOutcome(strings.TrimSpace(block)); ok {
