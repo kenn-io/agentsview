@@ -143,6 +143,16 @@ func TestTraeXFrictionRetryBlocks(t *testing.T) {
 			require.Equal(t, friction.ErrorKey("exec_command", "--- FAIL: TestExample"), key)
 		})
 	}
+	for _, agent := range []parser.AgentType{parser.AgentCodex, parser.AgentTraeX} {
+		t.Run(string(agent)+"/completed chunk retry", func(t *testing.T) {
+			check(t, agent, new(2), "command not found",
+				blocks("log", `{"chunk_id":"c1","output":"ok","metadata":{"exit_code":0}}`))
+		})
+		t.Run(string(agent)+"/failed chunk finding", func(t *testing.T) {
+			check(t, agent, new(2),
+				blocks("log", `{"chunk_id":"c1","output":"command not found","metadata":{"exit_code":1}}`), "ok")
+		})
+	}
 	t.Run("custom output", func(t *testing.T) {
 		check(t, parser.AgentTraeX, nil, customRetryOutput{"errored", "tool unavailable"},
 			customRetryOutput{"", blocks("log", `{"session_id":1}`)})

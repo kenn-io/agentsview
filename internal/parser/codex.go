@@ -1654,7 +1654,7 @@ func CodexBlocksHaveRunningHandle(blocks []string) bool {
 			text := strings.TrimSpace(suffix)
 			if strings.HasPrefix(text, "{") {
 				if jsontext.Value(text).IsValid(jsontext.AllowDuplicateNames(true)) {
-					if codexObjectHasHandle(gjson.Parse(text), true) {
+					if codexObjectHasRunningHandle(text) {
 						return true
 					}
 				} else if codexHandleKey.MatchString(text) {
@@ -1667,6 +1667,16 @@ func CodexBlocksHaveRunningHandle(blocks []string) bool {
 		}
 	}
 	return false
+}
+
+func codexObjectHasRunningHandle(text string) bool {
+	// Completed commands can still carry a chunk ID for their output.
+	if e, ok := ParseCodexExecEnvelope(text); ok {
+		if _, exited := e.ExitCode(); exited {
+			return e.HasSessionID()
+		}
+	}
+	return codexObjectHasHandle(gjson.Parse(text), true)
 }
 
 func codexObjectHasHandle(obj gjson.Result, allowMetadata bool) bool {

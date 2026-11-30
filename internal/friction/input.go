@@ -102,49 +102,6 @@ func (c RawToolCall) repairOutcome(agent string, failed bool) repairOutcome {
 	return repairPassed
 }
 
-type codexExecEnvelope struct {
-	Output    jsontext.Value     `json:"output"`
-	Metadata  *codexExecMetadata `json:"metadata"`
-	SessionID jsontext.Value     `json:"session_id"`
-	ChunkID   jsontext.Value     `json:"chunk_id"`
-}
-
-type codexExecMetadata struct {
-	ExitCode  jsontext.Value `json:"exit_code"`
-	Duration  *float64       `json:"duration_seconds"`
-	SessionID jsontext.Value `json:"session_id"`
-	ChunkID   jsontext.Value `json:"chunk_id"`
-}
-
-func (e codexExecEnvelope) exitCode() (int, bool) {
-	var code int
-	if e.Metadata == nil || e.Metadata.ExitCode.Kind() != '0' || json.Unmarshal(e.Metadata.ExitCode, &code) != nil {
-		return 0, false
-	}
-	return code, true
-}
-
-// A command can print JSON too. Only interpret the execution envelope,
-// never a nested field or a substring of stdout.
-func parseCodexExecEnvelope(text string) (codexExecEnvelope, bool) {
-	var e codexExecEnvelope
-	if !strings.HasPrefix(text, "{") || json.Unmarshal([]byte(text), &e, json.RejectUnknownMembers(true)) != nil {
-		return e, false
-	}
-	if !isOptionalScalar(e.ChunkID) || (e.Metadata != nil && !isOptionalScalar(e.Metadata.ChunkID)) {
-		return e, false
-	}
-	return e, e.Metadata != nil || hasSessionID(e.SessionID)
-}
-
-func isOptionalScalar(v jsontext.Value) bool {
-	return len(v) == 0 || v.Kind() == 'n' || v.Kind() == '"' || v.Kind() == '0'
-}
-
-func hasSessionID(id jsontext.Value) bool {
-	return len(id) > 0 && id.Kind() != 'n'
-}
-
 var (
 	codexTruncatedArray = regexp.MustCompile(`^\[\s*\{\s*"`)
 	codexEnvelopeKey    = regexp.MustCompile(`"(?:output|metadata|session_id|chunk_id)"\s*:`)
@@ -309,7 +266,7 @@ func codexTextOutcome(text string) (repairOutcome, bool) {
 	if outcome, ok := codexHeaderOutcome(text); ok {
 		return outcome, true
 	}
-	e, ok := parseCodexExecEnvelope(text)
+	e, ok := parser.ParseCodexExecEnvelope(text)
 	if !ok {
 		// An object can resemble an exec result but be truncated, repeat a key,
 		// or carry business metadata. Do not trust its exit code or fall through
@@ -326,8 +283,8 @@ func codexTextOutcome(text string) (repairOutcome, bool) {
 		}
 		return repairUnknown, false
 	}
-	code, ok := e.exitCode()
-	if !ok || hasSessionID(e.SessionID) || hasSessionID(e.Metadata.SessionID) {
+	code, ok := e.ExitCode()
+	if !ok || e.HasSessionID() {
 		return repairUnknown, true
 	}
 	if code != 0 {

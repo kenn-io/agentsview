@@ -69,8 +69,8 @@ func errorKeyBody(text string) string {
 }
 
 func codexErrorBody(text string) string {
-	e, ok := parseCodexExecEnvelope(text)
-	if _, exited := e.exitCode(); ok && exited && e.Output.Kind() == '"' {
+	e, ok := parser.ParseCodexExecEnvelope(text)
+	if _, exited := e.ExitCode(); ok && exited && e.Output.Kind() == '"' {
 		var output string
 		if json.Unmarshal(e.Output, &output) == nil && CleanErrorText(output) != "" {
 			return output
