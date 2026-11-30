@@ -218,8 +218,12 @@ func TestParseDiffCleanArchiveIsIdentical(t *testing.T) {
 
 func TestParseDiffUsageOnlyArchiveIsIdentical(t *testing.T) {
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	checkout := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(checkout, ".git"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(checkout, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/app.git\n"), 0o644))
+	call := testjsonl.ClaudeAssistantJSON([]map[string]any{{"type": "tool_use", "id": "read", "name": "Read", "input": map[string]any{"file_path": filepath.Join(checkout, "file")}}}, tsEarlyS5)
 	env.writeClaudeSession(t, "test-proj", "pd-usage-only.jsonl",
-		parseDiffClaudeContentRich())
+		parseDiffClaudeContentRich()+call+"\n")
 
 	cfg := sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
@@ -228,12 +232,19 @@ func TestParseDiffUsageOnlyArchiveIsIdentical(t *testing.T) {
 		Machine:        "local",
 		ArchiveContent: config.ArchiveContentUsage,
 	}
-	stats := sync.NewEngine(t.Context(), env.db, cfg).SyncAll(t.Context(), nil)
+	engine := sync.NewEngine(t.Context(), env.db, cfg)
+	t.Cleanup(engine.Close)
+	stats := engine.SyncAll(t.Context(), nil)
 	require.Equal(t, 1, stats.TotalSessions)
 	require.Equal(t, 1, stats.Synced)
 	require.Zero(t, stats.Failed)
+	var touches int
+	require.NoError(t, env.db.Reader().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM tool_calls WHERE repository_touches IS NOT NULL`).Scan(&touches))
+	require.Equal(t, 1, touches)
 
-	report, err := sync.NewDiffEngine(t.Context(), env.db, cfg).ParseDiff(
+	diff := sync.NewDiffEngine(t.Context(), env.db, cfg)
+	t.Cleanup(diff.Close)
+	report, err := diff.ParseDiff(
 		t.Context(),
 		sync.ParseDiffOptions{Agents: []parser.AgentType{parser.AgentClaude}},
 	)

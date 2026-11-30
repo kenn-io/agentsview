@@ -64,7 +64,8 @@ const artifactToolCallRawBytesSQL = `
 	length(CAST(COALESCE(skill_name, '') AS BLOB)) +
 	length(CAST(COALESCE(result_content, '') AS BLOB)) +
 	length(CAST(COALESCE(subagent_session_id, '') AS BLOB)) +
-	length(CAST(COALESCE(file_path, '') AS BLOB))`
+	length(CAST(COALESCE(file_path, '') AS BLOB)) +
+	length(CAST(COALESCE(repository_touches, '') AS BLOB))`
 
 const artifactResultEventRawBytesSQL = `
 	length(CAST(COALESCE(tool_use_id, '') AS BLOB)) +
@@ -190,7 +191,7 @@ func attachArtifactNestedCollectionsTx(
 		SELECT id, message_id, session_id, tool_name, category,
 			tool_use_id, input_json, skill_name,
 			result_content_length, result_content, subagent_session_id,
-			file_path, call_index
+			file_path, call_index, repository_touches
 		FROM tool_calls
 		WHERE session_id = ?
 		LIMIT ?`, sessionID, limits.SessionToolCalls+1)
@@ -204,6 +205,7 @@ func attachArtifactNestedCollectionsTx(
 		var toolUseID, inputJSON, skillName sql.NullString
 		var subagentSessionID, resultContent sql.NullString
 		var filePath sql.NullString
+		var touches sql.NullString
 		var resultLen sql.NullInt64
 		var callIndex sql.NullInt64
 		if err := rows.Scan(
@@ -211,7 +213,7 @@ func attachArtifactNestedCollectionsTx(
 			&row.call.ToolName, &row.call.Category,
 			&toolUseID, &inputJSON, &skillName,
 			&resultLen, &resultContent, &subagentSessionID,
-			&filePath, &callIndex,
+			&filePath, &callIndex, &touches,
 		); err != nil {
 			_ = rows.Close()
 			return fmt.Errorf("scanning bounded artifact tool call: %w", err)
@@ -239,6 +241,10 @@ func attachArtifactNestedCollectionsTx(
 		}
 		if callIndex.Valid {
 			row.call.CallIndex = int(callIndex.Int64)
+		}
+		if row.call.RepositoryTouches, err = decodeArtifactRepositoryTouches(touches.String); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("loading artifact repository touches: %w", err)
 		}
 		toolCalls = append(toolCalls, row)
 	}
