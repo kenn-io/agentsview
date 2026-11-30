@@ -3014,6 +3014,7 @@ func TestCodexSlashCommandUpgradeRetitlesInPlace(t *testing.T) {
 	source := filepath.Join(root, "rollout-"+id+".jsonl")
 	body := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(id, root, "codex_cli_rs", "2026-11-16T09:00:00Z"),
+		`{"type":"event_msg","payload":{"type":"task_started","turn_id":"external-import-turn-1"}}`,
 		testjsonl.CodexMsgJSON("user", envelope, "2026-11-16T09:00:01Z"),
 		testjsonl.CodexMsgJSON("user", output, "2026-11-16T09:00:01Z"),
 		testjsonl.CodexMsgJSON("user", "fix the failing build", "2026-11-16T09:00:02Z"),

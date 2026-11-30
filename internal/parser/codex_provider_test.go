@@ -1390,7 +1390,12 @@ func TestCodexProviderParseIncrementalNoLifecycleMarker(t *testing.T) {
 func TestCodexProviderParseIncrementalStagesCursorWithoutMessages(t *testing.T) {
 	root := t.TempDir()
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229eb"
-	path := writeCodexProviderSession(t, root, uuid, "initial request")
+	path := writeCodexProviderSessionContent(t, root, uuid, testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(uuid, "/work/project", "codex_cli_rs", tsEarly),
+		`{"type":"event_msg","payload":{"type":"task_started","turn_id":"external-import-turn-1"}}`,
+		testjsonl.CodexMsgJSON("user", "<command-name>/model</command-name>", tsEarlyS1),
+		`{"type":"event_msg","payload":{"type":"task_complete","turn_id":"external-import-turn-1"}}`,
+	))
 	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	source := requireCodexProviderSource(t, provider, uuid)
@@ -1403,7 +1408,7 @@ func TestCodexProviderParseIncrementalStagesCursorWithoutMessages(t *testing.T) 
 
 	tail := testjsonl.JoinJSONL(
 		testjsonl.CodexTurnContextJSON("gpt-5.6", "2024-01-01T10:00:04Z"),
-		codexEventMsgJSON("task_started", "2024-01-01T10:00:05Z"),
+		`{"timestamp":"2024-01-01T10:00:05Z","type":"event_msg","payload":{"type":"task_started","turn_id":"external-import-turn-2"}}`,
 	)
 	appendCodexProviderContent(t, path, tail)
 	currentFingerprint, err := provider.Fingerprint(t.Context(), source)
@@ -1440,6 +1445,40 @@ func TestCodexProviderParseIncrementalStagesCursorWithoutMessages(t *testing.T) 
 	require.True(t, staged)
 	assert.Equal(t, "gpt-5.6", seed.model)
 	assert.Equal(t, "task_started", seed.lastTaskEvent)
+	assert.True(t, seed.importedTurn)
+	require.NotEmpty(t, outcome.NextCursor)
+	appendCodexProviderContent(t, path, testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "<system-reminder>context</system-reminder> repair", tsEarlyS5)))
+	nextFingerprint, err := provider.Fingerprint(t.Context(), source)
+	require.NoError(t, err)
+	var nextCursor []byte
+	for _, cursor := range [][]byte{outcome.NextCursor, nil} {
+		fresh, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+		require.True(t, ok)
+		next, status, err := fresh.ParseIncremental(t.Context(), IncrementalRequest{Source: source, Fingerprint: nextFingerprint, SessionID: "codex:" + uuid, Offset: currentFingerprint.Size, StartOrdinal: 1, Seed: cursor})
+		require.NoError(t, err)
+		require.Equal(t, IncrementalApplied, status)
+		require.Len(t, next.Messages, 1)
+		assert.True(t, next.Messages[0].CodexImported)
+		assert.Equal(t, "repair", CodexPreviewText(next.Messages[0].Content, next.Messages[0].CodexImported))
+		nextCursor = next.NextCursor
+	}
+	appendCodexProviderContent(t, path, testjsonl.JoinJSONL(
+		`{"type":"event_msg","payload":{"type":"task_started","turn_id":"native-turn"}}`,
+		testjsonl.CodexMsgJSON("user", "<system-reminder>native</system-reminder>", tsEarlyS5),
+	))
+	finalFingerprint, err := provider.Fingerprint(t.Context(), source)
+	require.NoError(t, err)
+	fresh, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	final, status, err := fresh.ParseIncremental(t.Context(), IncrementalRequest{Source: source, Fingerprint: finalFingerprint, SessionID: "codex:" + uuid, Offset: nextFingerprint.Size, StartOrdinal: 2, Seed: nextCursor})
+	require.NoError(t, err)
+	require.Equal(t, IncrementalApplied, status)
+	require.Len(t, final.Messages, 1)
+	assert.False(t, final.Messages[0].CodexImported)
+	full, err := fresh.Parse(t.Context(), ParseRequest{Source: source, Fingerprint: finalFingerprint})
+	require.NoError(t, err)
+	require.Len(t, full.Results, 1)
+	assert.Equal(t, "repair", full.Results[0].Result.Session.FirstMessage)
 }
 
 func TestCodexProviderParseIncrementalNoDataAndTruncation(t *testing.T) {

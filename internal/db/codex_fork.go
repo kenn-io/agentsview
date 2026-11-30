@@ -27,6 +27,7 @@ type CodexForkMessage struct {
 	Digest       [32]byte
 	PendingUsage *CodexForkUsage
 	Origin       parser.CodexMessageOrigin
+	Imported     bool `json:",omitempty"`
 	Provisional  bool
 	TurnContext  int
 	// Observed summary contributors in each call's archived event order.

@@ -157,7 +157,7 @@ func chunkHasRealUserPrompt(agent parser.AgentType, msgs []parser.ParsedMessage)
 			continue
 		}
 		if isCodexFormatAgent(agent) {
-			if parser.CodexPreviewText(m.Content) != "" {
+			if parser.CodexPreviewText(m.Content, m.CodexImported) != "" {
 				return true
 			}
 		} else if m.Content != "" && !parser.IsSkippablePreviewCommand(m.Content) {

@@ -854,8 +854,10 @@ fixtures retain this field; missing identities remain source-local.
   has no public producer source; these are the shapes the Claude parser
   already reads. AgentsView keeps these messages in the transcript as written,
   and they still count as user messages. AgentsView removes Codex's ten leading
-  [control wrappers](https://github.com/openai/codex/blob/10a8d4ff/codex-rs/external-agent-migration/src/sessions/title.rs) from the title, including when a prompt follows in the same
-  message. Other user text, including typed slash commands, remains eligible.
+  [control wrappers](https://github.com/openai/codex/blob/10a8d4ff/codex-rs/external-agent-migration/src/sessions/title.rs) from imported titles, including when a prompt follows in the same
+  message. Imported Claude continuation records are skipped. Native Codex
+  text, including typed slash commands, remains eligible. Cursor version 10
+  retains the active import context across incremental sync and restart.
   Data version 209 reparses Codex, TraeX, Augure Code, and Open Interpreter
   sources in place. The corpus uses synthetic text.
   `TestCodexPreviewText`, `TestParseCodexSession_SlashCommandEnvelopes`, and

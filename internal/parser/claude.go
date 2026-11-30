@@ -3858,7 +3858,9 @@ func stripLeadingClaudeSystemReminderBlocks(content string) (string, bool) {
 		if closeIdx < 0 {
 			return "", false
 		}
-		rest = trimClaudeSystemMessagePrefix(rest[closeIdx+len("</system-reminder>"):])
+		rest = trimClaudeSystemMessagePrefix(
+			rest[closeIdx+len("</system-reminder>"):],
+		)
 		stripped = true
 	}
 	return rest, stripped

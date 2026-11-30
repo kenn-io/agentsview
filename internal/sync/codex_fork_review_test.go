@@ -370,7 +370,7 @@ func TestCodexForkReviewPreviewSkipsSlashCommand(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e, d, cp, _, meta := forkReviewEngine(t, 1, parser.AgentCodex)
-			lines := []string{testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime)}
+			lines := []string{`{"type":"event_msg","payload":{"type":"task_started","turn_id":"external-import-turn-1"}}`}
 			for _, text := range tt.userTexts {
 				lines = append(lines, testjsonl.CodexMsgJSON("user", text, forkReviewTime))
 			}
@@ -398,6 +398,25 @@ func TestCodexForkReviewPreviewSkipsSlashCommand(t *testing.T) {
 			assert.Equal(t, tt.wantPreview, s.FirstMessage)
 		})
 	}
+}
+
+func TestCodexForkReviewRetainedImportedPreview(t *testing.T) {
+	e, d, cp, _, meta := forkReviewEngine(t, 1, parser.AgentCodex)
+	const envelope = "<command-name>/model</command-name>"
+	body := meta + testjsonl.JoinJSONL(
+		`{"type":"event_msg","payload":{"type":"task_started","turn_id":"external-import-turn-1"}}`,
+		testjsonl.CodexMsgJSON("user", envelope, forkReviewTime),
+		testjsonl.CodexMsgJSON("user", "<system-reminder>context</system-reminder> repair", forkReviewTime),
+	)
+	require.NoError(t, os.WriteFile(cp, []byte(body), 0o600))
+	require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
+	require.NoError(t, os.WriteFile(cp, []byte(meta), 0o600))
+	require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+forkReviewChild))
+	session, err := d.GetSessionFull(t.Context(), "codex:"+forkReviewChild)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Equal(t, new("repair"), session.FirstMessage)
+	assert.Equal(t, []string{envelope, "<system-reminder>context</system-reminder> repair"}, messageContents(t, d, "codex:"+forkReviewChild))
 }
 
 func TestCodexForkReviewLegacyUsage(t *testing.T) {
