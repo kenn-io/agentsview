@@ -519,7 +519,7 @@ func IcodemateCLIProjectSessionFiles(projectsDir string) []DiscoveredFile {
 // projects root in the same Claude-layout terms as ClaudeProjectSessionFiles,
 // labeling every discovered transcript with AgentCodeBuddy.
 func CodeBuddyCBCProjectSessionFiles(projectsDir string) []DiscoveredFile {
-	return projectJSONLSessionFiles(projectsDir, AgentCodeBuddy, nil, nil)
+	return projectJSONLSessionFiles(projectsDir, AgentCodeBuddy, nil, nil, nil)
 }
 
 // ProjectJSONLSessionCandidates finds only the requested Claude-layout filename
