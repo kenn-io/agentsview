@@ -263,10 +263,10 @@ func attachArtifactNestedCollectionsTx(
 				}
 				obs := *evidence.Identity
 				label := export.SafeProjectDisplayLabel(obs.Project)
-				if _, ok := export.NormalizeGitRemote(obs.GitRemote); !ok {
+				if _, ok := export.NormalizeGitRemote(obs.GitRemote); !ok || obs.RemoteResolution == export.ProjectResolutionAmbiguous {
 					label = "Local repository"
 				}
-				ref := export.ResolveProjectReferenceFromObservation(obs, identityScope)
+				ref := reportingTouchReference(obs, identityScope)
 				if ref.Identity != nil && label != "" {
 					row.call.RepositoryReference = &export.ProjectReference{DisplayLabel: label, Resolution: ref.Resolution, Identity: export.ProjectCatalogIdentity(ref.Identity)}
 				}

@@ -49,6 +49,47 @@ func TestReportingTouchEvidencePrivacyAndVersion(t *testing.T) {
 	assert.Equal(t, "Local repository", day.Hours[12].Usage.ByProject[0].Project)
 }
 
+func TestReportingDistinctAmbiguousTouches(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+	insertSession(t, d, "s", "notes", func(s *Session) {
+		s.Agent, s.Machine = "codex", "local"
+		s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:01:00Z")
+	})
+	first := &export.ProjectIdentityObservation{Project: "private-one", Machine: "local", RootPath: "/workspace/private-one", RemoteResolution: export.ProjectResolutionAmbiguous}
+	second := &export.ProjectIdentityObservation{Project: "private-two", Machine: "local", RootPath: "/workspace/private-two", RemoteResolution: export.ProjectResolutionAmbiguous}
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{
+		{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
+		{SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []ToolCall{{ToolUseID: "a", ToolName: "Read", RepositoryTouch: first}, {ToolUseID: "b", ToolName: "Read", RepositoryTouch: second}}},
+	}))
+	opts := ReportingExportOptions{Date: time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC), Now: time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true}
+	day, err := d.ExportReportingDay(ctx, opts)
+	require.NoError(t, err)
+	var keys []string
+	for key, entry := range day.Hours[12].Joint.Projects {
+		if entry.Resolution == export.ProjectResolutionAmbiguous {
+			assert.Equal(t, "Local repository", entry.DisplayLabel)
+			assert.Nil(t, entry.Identity)
+			keys = append(keys, key)
+		}
+	}
+	require.Len(t, keys, 2)
+	encoded, err := json.Marshal(day)
+	require.NoError(t, err)
+	assert.NotContains(t, string(encoded), "private-one")
+	assert.NotContains(t, string(encoded), "private-two")
+	for _, row := range day.Hours[12].Usage.ByProject {
+		assert.Contains(t, keys, row.ProjectKey)
+		assert.Equal(t, int64(10), row.OutputTokens)
+		opts.ProjectKeys = []string{row.ProjectKey}
+	}
+	require.Len(t, opts.ProjectKeys, 1)
+	scoped, err := d.ExportReportingDay(ctx, opts)
+	require.NoError(t, err)
+	assert.Equal(t, int64(10), scoped.Hours[12].Usage.Totals.OutputTokens)
+}
+
 func TestReportingLocalSessionAndTouchShareAnonymousProject(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()

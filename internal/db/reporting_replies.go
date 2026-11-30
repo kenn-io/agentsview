@@ -119,20 +119,18 @@ func (r reportingReplies) partitionTouches(scope export.IdentityScope, projects 
 				touch := &result[id][i].touches[j]
 				var label string
 				var ref export.ProjectReference
-				var observations []export.ProjectIdentityObservation
 				if touch.evidence.Identity != nil {
 					obs := *touch.evidence.Identity
-					if _, ok := export.NormalizeGitRemote(obs.GitRemote); !ok {
+					if _, ok := export.NormalizeGitRemote(obs.GitRemote); !ok || obs.RemoteResolution == export.ProjectResolutionAmbiguous {
 						obs.Project = "Local repository"
 					}
 					label = obs.Project
-					observations = []export.ProjectIdentityObservation{obs}
-					ref = export.ResolveProjectReferenceFromObservation(obs, scope)
+					ref = reportingTouchReference(obs, scope)
 				} else {
 					ref = *touch.evidence.Reference
 					label = ref.DisplayLabel
 				}
-				base := export.BuildProjectsMapWithScope([]string{label}, observations, scope)
+				base := export.BuildProjectsMapWithScope([]string{label}, nil, scope)
 				ref.ProjectKey = base[label].ProjectKey
 				sessions := map[string]activity.SessionMeta{"touch": {SessionID: "touch", Project: label}}
 				groups, _, groupLabels := partitionReportingProjects(sessions, base, map[string]export.ProjectReference{"touch": ref})
@@ -140,6 +138,9 @@ func (r reportingReplies) partitionTouches(scope export.IdentityScope, projects 
 				for key, value := range groups {
 					entry := base[label]
 					entry.Resolution, entry.Identity = ref.Resolution, export.ProjectCatalogIdentity(ref.Identity)
+					if ref.Resolution == export.ProjectResolutionAmbiguous {
+						entry.Identity = nil
+					}
 					entry.ProjectKey = key
 					entry.DisplayLabel = value.DisplayLabel
 					projects[key] = entry

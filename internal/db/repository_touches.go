@@ -61,13 +61,32 @@ func decodeRepositoryObservation(raw string) (repositoryObservation, error) {
 	return stored, nil
 }
 
+// reportingTouchReference retains an opaque checkout key when the remote is
+// ambiguous. The key separates checkouts without claiming a Git identity.
+func reportingTouchReference(obs export.ProjectIdentityObservation, scope export.IdentityScope) export.ProjectReference {
+	ref := export.ResolveProjectReferenceFromObservation(obs, scope)
+	if ref.Resolution == export.ProjectResolutionAmbiguous {
+		obs.GitRemote = ""
+		obs.RemoteResolution = export.ProjectResolutionUnknown
+		if obs.RepositoryPath == "" {
+			obs.RepositoryPath = obs.RootPath
+		}
+		local := export.ResolveProjectReferenceFromObservation(obs, scope)
+		ref.Identity = export.ProjectCatalogIdentity(local.Identity)
+	}
+	return ref
+}
+
 // ValidateRepositoryReference checks the privacy-safe identity carried by an artifact.
 func ValidateRepositoryReference(ref *export.ProjectReference) error {
-	if ref == nil || ref.Identity == nil || ref.Resolution != export.ProjectResolutionResolved || ref.ProjectKey != "" || ref.Worktree != (export.WorktreeReference{}) || ref.Checkout != (export.CheckoutReference{}) || !validRepositoryReferenceKey(ref.Identity.Key, "p1:sha256:") || !validRepositoryReferenceKey(ref.Identity.RepositoryKey, "repo1:sha256:") || ref.DisplayLabel == "" || export.SafeProjectDisplayLabel(ref.DisplayLabel) != ref.DisplayLabel {
+	if ref == nil || ref.Identity == nil || (ref.Resolution != export.ProjectResolutionResolved && ref.Resolution != export.ProjectResolutionAmbiguous) || ref.ProjectKey != "" || ref.Worktree != (export.WorktreeReference{}) || ref.Checkout != (export.CheckoutReference{}) || !validRepositoryReferenceKey(ref.Identity.Key, "p1:sha256:") || !validRepositoryReferenceKey(ref.Identity.RepositoryKey, "repo1:sha256:") || ref.DisplayLabel == "" || export.SafeProjectDisplayLabel(ref.DisplayLabel) != ref.DisplayLabel {
 		return fmt.Errorf("invalid repository reference")
 	}
 	switch ref.Identity.Kind {
 	case export.ProjectKindGitRemote:
+		if ref.Resolution != export.ProjectResolutionResolved {
+			return fmt.Errorf("invalid repository remote resolution")
+		}
 		https, httpsOK := export.NormalizeGitRemote("https://" + ref.Identity.NormalizedRemote)
 		ssh, sshOK := export.NormalizeGitRemote("ssh://" + ref.Identity.NormalizedRemote)
 		if ((!httpsOK || https != ref.Identity.NormalizedRemote) && (!sshOK || ssh != ref.Identity.NormalizedRemote)) || ref.Identity.RootKey != "" {
