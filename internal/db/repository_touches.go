@@ -180,24 +180,16 @@ func mergeRepositoryTouchEvidence(saved, observed []export.ProjectReference) []e
 // copyRepositoryTouchEvidence preserves saved identities during a rebuild,
 // upgrading a local identity only when the same checkout now has a remote.
 func copyRepositoryTouchEvidence(ctx context.Context, tx *sql.Tx, usageOnly bool) error {
-	if !oldDBHasColumn(ctx, tx, "tool_calls", "repository_touches") {
-		return cleanupUsageRebuildTouches(ctx, tx, usageOnly)
-	}
-	return copyRepositoryTouchesForPolicy(ctx, tx, usageOnly)
-}
-
-func cleanupUsageRebuildTouches(ctx context.Context, tx *sql.Tx, usageOnly bool) error {
-	if usageOnly {
+	hasTouches := oldDBHasColumn(ctx, tx, "tool_calls", "repository_touches")
+	switch {
+	case usageOnly && !hasTouches:
 		return removeUsageRebuildTouches(ctx, tx)
+	case usageOnly:
+		return copyUsageRepositoryTouchRows(ctx, tx)
+	case hasTouches:
+		return copyRepositoryTouchRows(ctx, tx)
 	}
 	return nil
-}
-
-func copyRepositoryTouchesForPolicy(ctx context.Context, tx *sql.Tx, usageOnly bool) error {
-	if usageOnly {
-		return copyUsageRepositoryTouchRows(ctx, tx)
-	}
-	return copyRepositoryTouchRows(ctx, tx)
 }
 
 type usageTouchCopy struct {

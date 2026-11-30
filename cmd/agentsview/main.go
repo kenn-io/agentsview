@@ -170,13 +170,6 @@ func applyServeMemoryLimit() {
 	debug.SetMemoryLimit(serveMemoryLimitBytes)
 }
 
-func projectIdentityBackfillEngine(ctx context.Context, engine *sync.Engine, database *db.DB, cfg config.Config) *sync.Engine {
-	if engine != nil {
-		return engine
-	}
-	return sync.NewEngine(ctx, database, sync.EngineConfig{Machine: cfg.InstallationID, ScanProtectedPaths: cfg.ScanProtectedPaths, ArchiveContent: cfg.ArchiveContent})
-}
-
 func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restartPort int) error {
 	parser.SetAllowProtectedPathProbes(cfg.ScanProtectedPaths)
 	cfg.PersistentDaemon = !runningAsBackgroundChild() || os.Getenv(persistentDaemonEnvVar) == "true"
@@ -593,7 +586,14 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 
 	var identityBackfillFailure atomic.Pointer[string]
 	if !archiveOnly {
-		identityBackfillEngine := projectIdentityBackfillEngine(ctx, engine, database, cfg)
+		identityBackfillEngine := engine
+		if identityBackfillEngine == nil {
+			identityBackfillEngine = sync.NewEngine(ctx, database, sync.EngineConfig{
+				Machine:            cfg.InstallationID,
+				ScanProtectedPaths: cfg.ScanProtectedPaths,
+				ArchiveContent:     cfg.ArchiveContent,
+			})
+		}
 		go idleTracker.Do(func() {
 			err := identityBackfillEngine.RunStartupMaintenance(ctx, func() error {
 				return identityBackfillEngine.BackfillProjectIdentitySnapshots(ctx)

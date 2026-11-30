@@ -6007,6 +6007,7 @@ func (db *DB) init(ctx context.Context, progress OpenProgressFunc, deferMessageF
 	if err := execSchemaScriptLocked(ctx, w); err != nil {
 		return err
 	}
+
 	// Add result_content column to tool_calls if not present
 	// (non-destructive migration for existing databases).
 	var rcCount int
