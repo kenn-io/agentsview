@@ -4521,7 +4521,7 @@ func TestCodexNativePreviewAfterImport(t *testing.T) {
 				testjsonl.CodexSessionMetaJSON("native", "/work/project", "user", tsEarly),
 				`{"type":"event_msg","payload":{"type":"task_started","turn_id":"external-import-turn-1"}}`,
 				testjsonl.CodexMsgJSON("user", "<command-name>/model</command-name>", tsEarlyS1),
-				`{"type":"event_msg","payload":{"type":"task_started","turn_id":"native-turn"}}`,
+				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "native-turn", tsEarlyS5),
 				testjsonl.CodexMsgJSON("user", prompt, tsEarlyS5),
 			)
 			session, messages := runCodexParserTest(t, "test.jsonl", lines, false)
