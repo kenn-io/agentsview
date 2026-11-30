@@ -191,7 +191,8 @@ For an existing deployment, run
 `raw_message_dialogue`, `UPDATE (dialogue_text)`, and pricing grants above as
 the owner.
 `ON ALL TABLES` grants cover only tables that existed when they ran, and the
-runtime fails startup until both provisioning and these grants are complete.
+runtime fails startup until provisioning and the required raw sync grants are
+complete. The pricing grants are optional; they enable automatic price refresh.
 
 Hosted servers refresh prices at startup and daily. The runtime role needs the
 pricing grants above to save them. Without those grants, the server logs the

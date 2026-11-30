@@ -422,38 +422,21 @@ func runCurrent(
 	return err
 }
 
-// storeCatalog reconciles a fetched catalog with the stored table (see
-// pricing.Catalog.Reconcile) and writes rows, retirements, and the
-// OpenRouter ownership list in one transaction, so a crash or a
-// concurrent push never sees rows without the metadata that retires them.
-//
-// The ownership list and stored patterns are read before that transaction, and
-// the in-process refresh gate does not cover a second process on the
-// same archive (server loop beside a CLI refresh), so racing refreshes
-// can commit a plan built from a one-snapshot-stale read. The next
-// refresh recomputes ownership from the stored table and converges:
-// retiring an already-deleted row is a no-op and a re-listed pattern is
-// re-adopted.
+// storeCatalog writes a fetched catalog, using the store's transaction when available.
 func storeCatalog(ctx context.Context, database Store, catalog pricing.Catalog) error {
-	if catalog.GenAI != nil {
-		if err := database.UpsertGenAIPricing(
-			ctx, db.GenAIPricingDocument{
-				Version: catalog.GenAI.Version, SourceRef: catalog.GenAI.SourceRef,
-				Source: db.GenAIPricingSourceFetched,
-				Data:   catalog.GenAI.RawJSON(),
-			},
-		); err != nil {
-			return err
-		}
+	if err := storeCatalogGenAI(ctx, database, catalog); err != nil {
+		return err
 	}
 	if len(catalog.LiteLLM) == 0 && len(catalog.OpenRouter) == 0 {
 		return nil
 	}
-	value, err := database.GetPricingMetaContext(ctx, pricing.OpenRouterModelsMetaKey)
-	if err != nil {
-		return err
+	if atomic, ok := database.(interface {
+		ReconcilePricingCatalog(context.Context, pricing.Catalog) error
+	}); ok {
+		return atomic.ReconcilePricingCatalog(ctx, catalog)
 	}
-	previous, err := pricing.DecodeOpenRouterModels(value)
+	// Local archive processes retain their existing snapshot-before-write behavior.
+	value, err := database.GetPricingMetaContext(ctx, pricing.OpenRouterModelsMetaKey)
 	if err != nil {
 		return err
 	}
@@ -461,18 +444,35 @@ func storeCatalog(ctx context.Context, database Store, catalog pricing.Catalog) 
 	if err != nil {
 		return fmt.Errorf("listing stored pricing: %w", err)
 	}
+	prices, retired, meta, err := PlanCatalog(catalog, existing, value)
+	if err != nil {
+		return err
+	}
+	return database.ReconcileModelPricingContext(ctx, prices, retired, meta)
+}
+
+func storeCatalogGenAI(ctx context.Context, database Store, catalog pricing.Catalog) error {
+	if catalog.GenAI == nil {
+		return nil
+	}
+	return database.UpsertGenAIPricing(ctx, db.GenAIPricingDocument{
+		Version: catalog.GenAI.Version, SourceRef: catalog.GenAI.SourceRef,
+		Source: db.GenAIPricingSourceFetched, Data: catalog.GenAI.RawJSON(),
+	})
+}
+
+// PlanCatalog reconciles a fetched catalog against stored prices and ownership.
+func PlanCatalog(catalog pricing.Catalog, existing []db.ModelPricing, value string) ([]db.ModelPricing, []string, db.PricingMeta, error) {
+	previous, err := pricing.DecodeOpenRouterModels(value)
+	if err != nil {
+		return nil, nil, db.PricingMeta{}, err
+	}
 	stored := make([]string, len(existing))
 	for i, row := range existing {
 		stored[i] = row.ModelPattern
 	}
 	prices, owned, retired := catalog.Reconcile(stored, previous)
-	return database.ReconcileModelPricingContext(
-		ctx, dbModelPricing(prices), retired,
-		db.PricingMeta{
-			Key:   pricing.OpenRouterModelsMetaKey,
-			Value: pricing.EncodeOpenRouterModels(owned),
-		},
-	)
+	return dbModelPricing(prices), retired, db.PricingMeta{Key: pricing.OpenRouterModelsMetaKey, Value: pricing.EncodeOpenRouterModels(owned)}, nil
 }
 
 func seedEmbeddedGenAI(ctx context.Context, database Store) error {

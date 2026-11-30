@@ -127,15 +127,34 @@ type pausedPricingStore struct {
 	release chan struct{}
 }
 
-func (s *pausedPricingStore) ListModelPricing(ctx context.Context) ([]db.ModelPricing, error) {
-	rows, err := s.PricingStore.ListModelPricing(ctx)
+func (s *pausedPricingStore) pause(ctx context.Context) error {
 	close(s.read)
 	select {
 	case <-s.release:
+		return nil
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return ctx.Err()
 	}
-	return rows, err
+}
+
+func (s *pausedPricingStore) ListModelPricing(ctx context.Context) ([]db.ModelPricing, error) {
+	rows, err := s.PricingStore.ListModelPricing(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.pause(ctx); err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+func (s *pausedPricingStore) ReconcilePricingCatalog(ctx context.Context, catalog pricing.Catalog) error {
+	if err := s.pause(ctx); err != nil {
+		return err
+	}
+	return any(s.PricingStore).(interface {
+		ReconcilePricingCatalog(context.Context, pricing.Catalog) error
+	}).ReconcilePricingCatalog(ctx, catalog)
 }
 
 func TestHostedPricingConcurrentRefreshPreservesOwnership(t *testing.T) {
@@ -172,7 +191,7 @@ func TestHostedPricingConcurrentRefreshPreservesOwnership(t *testing.T) {
 	select {
 	case <-slow.read:
 	case <-time.After(30 * time.Second):
-		t.Fatal("slow refresh did not read its snapshot")
+		t.Fatal("slow refresh did not reach reconciliation")
 	}
 
 	openRouterModel := "provider-a/concurrent-synthetic-model"

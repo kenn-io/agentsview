@@ -9,6 +9,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/pricing"
+	"go.kenn.io/agentsview/internal/pricingrefresh"
 )
 
 // PricingStore keeps a hosted tenant's pricing tables current without a local
@@ -61,6 +62,28 @@ func (s *PricingStore) InsertMissingModelPricing(ctx context.Context, prices []d
 			}
 		}
 		return reconcileModelPricing(ctx, tx, missing, nil)
+	})
+}
+
+// ReconcilePricingCatalog plans and writes against one locked pricing snapshot.
+func (s *PricingStore) ReconcilePricingCatalog(ctx context.Context, catalog pricing.Catalog) error {
+	return s.write(ctx, func(tx *sql.Tx) error {
+		value, err := readPGPricingMeta(ctx, tx, pricing.OpenRouterModelsMetaKey)
+		if err != nil {
+			return err
+		}
+		existing, err := listPGModelPricing(ctx, tx)
+		if err != nil {
+			return err
+		}
+		prices, retired, meta, err := pricingrefresh.PlanCatalog(catalog, existing, value)
+		if err != nil {
+			return err
+		}
+		if err := reconcileModelPricing(ctx, tx, prices, retired); err != nil {
+			return err
+		}
+		return upsertPGPricingMeta(ctx, tx, meta.Key, meta.Value)
 	})
 }
 
