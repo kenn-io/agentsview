@@ -6,7 +6,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"reflect"
 	"slices"
 	"strings"
 
@@ -272,33 +271,37 @@ func saveObservedRepositoryTouches(tx transactionQueries, sessionID string, msgs
 // MergeRepositoryTouchEvidence keeps saved checkouts unless fresh evidence
 // identifies the same checkout or a more specific nested checkout.
 func MergeRepositoryTouchEvidence(saved, observed []export.ProjectReference) []export.ProjectReference {
-	var result []export.ProjectReference
-	matched := make([]bool, len(observed))
-	for _, old := range saved {
+	matched := make([]int, len(observed))
+	replaced := make([]bool, len(saved))
+	for i, old := range saved {
 		if old.Identity == nil || old.Identity.RootKey == "" {
-			result = append(result, old)
 			continue
 		}
-		replaced := false
 		for _, exact := range []bool{true, false} {
 			for j, fresh := range observed {
-				if matched[j] || fresh.Identity == nil || fresh.Identity.RootKey == "" {
+				if matched[j] != 0 || fresh.Identity == nil || fresh.Identity.RootKey == "" {
 					continue
 				}
 				same := fresh.Identity.RootKey == old.Identity.RootKey
 				if exact && same || !exact && slices.Contains(fresh.LocalAncestorRootKeys, old.Identity.RootKey) {
-					matched[j] = true
-					replaced = true
+					matched[j], replaced[i] = i+1, true
 					break
 				}
 			}
-			if replaced {
+			if replaced[i] {
 				break
 			}
 		}
-		if !replaced {
-			result = append(result, old)
-		}
+	}
+	return mergeOrderedRepositoryTouches(saved, observed, matched, replaced)
+}
+
+func mergeOrderedRepositoryTouches(saved, observed []export.ProjectReference, matched []int, replaced []bool) []export.ProjectReference {
+	var result []export.ProjectReference
+	next := 0
+	if !slices.ContainsFunc(matched, func(index int) bool { return index != 0 }) {
+		result = append(result, saved...)
+		next = len(saved)
 	}
 	for i, fresh := range observed {
 		if fresh.Identity == nil || fresh.Identity.RootKey == "" {
@@ -307,8 +310,19 @@ func MergeRepositoryTouchEvidence(saved, observed []export.ProjectReference) []e
 		parentOfSaved := slices.ContainsFunc(saved, func(old export.ProjectReference) bool {
 			return slices.Contains(old.LocalAncestorRootKeys, fresh.Identity.RootKey)
 		})
-		if matched[i] || !parentOfSaved {
+		if matched[i] != 0 || !parentOfSaved {
+			for next < len(saved) && next < matched[i]-1 {
+				if !replaced[next] {
+					result = append(result, saved[next])
+				}
+				next++
+			}
 			result = append(result, fresh)
+		}
+	}
+	for ; next < len(saved); next++ {
+		if !replaced[next] {
+			result = append(result, saved[next])
 		}
 	}
 	return result
@@ -646,16 +660,10 @@ func promoteIncrementalRepositoryTouches(tx transactionQueries, sessionID string
 		if err != nil {
 			return err
 		}
-		matching := slices.DeleteFunc(slices.Clone(observed), func(fresh export.ProjectReference) bool {
-			return !slices.ContainsFunc(saved, func(old export.ProjectReference) bool {
-				return old.Identity != nil && fresh.Identity.RootKey == old.Identity.RootKey
-			})
-		})
-		merged := MergeRepositoryTouchEvidence(saved, matching)
-		if reflect.DeepEqual(saved, merged) {
+		if !promoteRepositoryTouchReferences(saved, observed) {
 			continue
 		}
-		value, err := encodeRepositoryTouches(ToolCall{RepositoryTouches: merged})
+		value, err := encodeRepositoryTouches(ToolCall{RepositoryTouches: saved})
 		if err != nil {
 			return err
 		}
@@ -676,4 +684,20 @@ func promoteIncrementalRepositoryTouches(tx transactionQueries, sessionID string
 		return enqueueArtifactExportTx(tx, sessionID)
 	}
 	return nil
+}
+
+func promoteRepositoryTouchReferences(saved, observed []export.ProjectReference) bool {
+	changed := false
+	for i, old := range saved {
+		if old.Resolution != export.ProjectResolutionResolved || old.Identity == nil || old.Identity.Kind != export.ProjectKindMachineRoot {
+			continue
+		}
+		for _, fresh := range observed {
+			if fresh.Identity != nil && fresh.Identity.RootKey == old.Identity.RootKey {
+				saved[i], changed = fresh, true
+				break
+			}
+		}
+	}
+	return changed
 }
