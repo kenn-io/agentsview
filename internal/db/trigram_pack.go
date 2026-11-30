@@ -212,6 +212,9 @@ func (p *trigramPacker) pack(s string) string {
 	if len(p.nonASCII) > 0 {
 		clear(p.nonASCII)
 	}
+	// The entries slice earlier rows; clear them so a reused packer does not
+	// keep those multi-megabyte strings alive.
+	clear(p.nonASCIIOut)
 	p.nonASCIIOut = p.nonASCIIOut[:0]
 
 	uniqueASCII := 0

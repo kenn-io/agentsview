@@ -88,7 +88,7 @@ const (
 	toolSubstringReady            = toolSubstringVersion + ":ready"
 	toolSubstringBatchRows        = 1024
 	toolSubstringSmallBatchBytes  = 1 << 20
-	toolSubstringPackedBatchBytes = 1 << 20
+	toolSubstringPackedBatchBytes = toolSubstringSmallBatchBytes
 	toolSubstringPackMinBytes     = 8 << 10
 	toolSubstringLargeHashTrigger = 64 << 10
 	toolSubstringBuildHashSize    = 12 << 20
@@ -367,19 +367,18 @@ func packLargeToolSubstringRowsTx(
 	defer rows.Close()
 	packedBytes := 0
 	full := false
-	// keep appends packed rows in order until the budget is spent, always
-	// keeping a batch's first row so one oversized row still makes progress.
+	// keep appends packed rows in order and stops once they reach the budget.
+	// It runs only while the budget is unspent, so a batch's first row is
+	// always kept and one oversized row still makes progress.
 	keep := func(group []toolSubstringRow) {
 		for i, text := range builder.packRows(group) {
-			if len(kept) > 0 && packedBytes >= toolSubstringPackedBatchBytes {
-				full = true
-				return
-			}
 			kept = append(kept, packedToolRow{id: group[i].id, text: text})
 			packedBytes += len(text)
 			end = group[i].id
+			if full = packedBytes >= toolSubstringPackedBatchBytes; full {
+				return
+			}
 		}
-		full = packedBytes >= toolSubstringPackedBatchBytes
 	}
 	group := make([]toolSubstringRow, 0, trigramPackMaxWorkers)
 	for !full && rows.Next() {
