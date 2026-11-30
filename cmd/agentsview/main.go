@@ -1970,23 +1970,32 @@ func openDBWithOpener(
 }
 
 func openReadOnlyDB(ctx context.Context, cfg config.Config) (*db.DB, error) {
-	applyClassifierConfig(cfg)
-	database, err := db.OpenReadOnly(ctx, cfg.DBPath)
+	database, err := openCurrentArchive(ctx, cfg, db.OpenReadOnly)
 	if err != nil {
-		return nil, schemaUpgradeHint(err)
-	}
-	database.SetArchiveContent(cfg.ArchiveContent)
-	database.SetConfiguredWorktreeMappings(cfg.InstallationID, cfg.WorktreeMappings)
-	if database.NeedsResync() {
-		database.Close()
-		return nil, appendDaemonRestartUpgradeHint(
-			errors.New("opening read-only database: archive data needs resync"))
+		return nil, err
 	}
 	applyCustomPricing(database, cfg)
 	if err := applyCursorSecret(database, cfg); err != nil {
 		database.Close()
 		return nil, err
 	}
+	return database, nil
+}
+
+// Cold reads and explicit project repairs share the same compatibility gate;
+// both leave startup migrations to the daemon.
+func openCurrentArchive(ctx context.Context, cfg config.Config, open func(context.Context, string) (*db.DB, error)) (*db.DB, error) {
+	applyClassifierConfig(cfg)
+	database, err := open(ctx, cfg.DBPath)
+	if err != nil {
+		return nil, schemaUpgradeHint(err)
+	}
+	if database.NeedsResync() {
+		database.Close()
+		return nil, appendDaemonRestartUpgradeHint(errors.New("archive data needs resync"))
+	}
+	database.SetArchiveContent(cfg.ArchiveContent)
+	database.SetConfiguredWorktreeMappings(cfg.InstallationID, cfg.WorktreeMappings)
 	return database, nil
 }
 

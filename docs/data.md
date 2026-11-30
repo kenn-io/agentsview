@@ -170,6 +170,14 @@ To run a manual repair:
    repair waits until the next normal writable startup.
 1. Restart AgentsView.
 
+Manual repair does not adopt machines or run unrelated backfills. In an
+unclaimed archive, configured worktree mappings still protect sessions with an
+empty machine key, `local`, or the recorded former owner. If the archive
+already has an installation owner but the data directory is missing
+`telemetry-install-id`, restore the original identity file before repairing
+with configured mappings. If the archive needs a schema upgrade or resync,
+start AgentsView normally, then preview again.
+
 Subsequent imports and full resyncs retain the corrected attribution, and
 replica pushes carry the updated session projects to PostgreSQL and ClickHouse.
 

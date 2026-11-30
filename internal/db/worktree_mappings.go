@@ -379,7 +379,7 @@ func (db *DB) ListActiveWorktreeProjectMappingMachines(
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterating active worktree mapping machines: %w", err)
 	}
-	if configured := db.configuredWorktrees.Load(); configured != nil && !slices.Contains(machines, configured.machine) {
+	if configured := db.installedWorktreeMappings(); configured != nil && !slices.Contains(machines, configured.machine) {
 		machines = append(machines, configured.machine)
 		slices.Sort(machines)
 	}
@@ -652,7 +652,7 @@ func (db *DB) loadActiveWorktreeMappingsByMachineTx(
 			)
 		}
 	}
-	if configured := db.configuredWorktrees.Load(); configured != nil && machines[configured.machine] {
+	if configured := db.installedWorktreeMappings(); configured != nil && machines[configured.machine] {
 		machine := configured.machine
 		mappingsByMachine[machine] = db.mergeConfiguredWorktreeMappings(machine, mappingsByMachine[machine])
 	}

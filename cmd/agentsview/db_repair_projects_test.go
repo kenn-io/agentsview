@@ -128,8 +128,21 @@ func TestDBRepairProjectsPreviewAndApply(t *testing.T) {
 }
 
 func TestDBRepairProjectsLegacyOwnership(t *testing.T) {
+	t.Run("with_installation_id", func(t *testing.T) {
+		checkLegacyRepositoryRepair(t, loadRepositoryProjectRepairConfig(t))
+	})
+	t.Run("without_installation_id", func(t *testing.T) {
+		cfg := loadRepositoryProjectRepairConfig(t)
+		path := filepath.Join(cfg.DataDir, "telemetry-install-id")
+		require.NoError(t, os.Remove(path))
+		checkLegacyRepositoryRepair(t, cfg)
+		assert.NoFileExists(t, path, "repair must not adopt the archive")
+	})
+}
+
+func checkLegacyRepositoryRepair(t *testing.T, cfg config.Config) {
+	t.Helper()
 	ctx := t.Context()
-	cfg := loadRepositoryProjectRepairConfig(t)
 	database, err := db.Open(ctx, cfg.DBPath)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = database.Close() })
@@ -171,20 +184,11 @@ func TestDBRepairProjectsLegacyOwnership(t *testing.T) {
 		return v
 	}
 	before := version()
-	run := func(extra ...string) db.RepositoryProjectRepair {
-		cmd := newDBRepairProjectsCommand()
-		cmd.SetContext(ctx)
-		output, err := executeCommand(cmd, append([]string{"--project", "app", "--format", "json"}, extra...)...)
-		require.NoError(t, err)
-		var report db.RepositoryProjectRepair
-		require.NoError(t, json.Unmarshal([]byte(output), &report))
-		return report
-	}
-	preview := run()
+	preview := repairProjectsReport(t, "--project", "app")
 	assert.Equal(t, before, version(), "preview must not write")
 	require.NoError(t, conn.Close())
 	assert.Equal(t, 2, preview.Sessions)
-	assert.Equal(t, preview, run("--apply"))
+	assert.Equal(t, preview, repairProjectsReport(t, "--project", "app", "--apply"))
 	for id, want := range map[string]string{"empty": "app", "local": "app", "former": "app", "peer": "repo", "unmapped": "repo"} {
 		assertRepositorySessionProject(t, reader, id, want)
 	}
@@ -198,6 +202,111 @@ func TestDBRepairProjectsLegacyOwnership(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, installed)
 	assert.False(t, repositoryProjectRepairCompleted(t, reader))
+}
+
+func repairProjectsReport(t *testing.T, args ...string) db.RepositoryProjectRepair {
+	t.Helper()
+	cmd := newRootCommand()
+	cmd.SetContext(t.Context())
+	output, err := executeCommand(cmd, append([]string{"db", "repair-projects", "--format", "json"}, args...)...)
+	require.NoError(t, err)
+	var report db.RepositoryProjectRepair
+	require.NoError(t, json.Unmarshal([]byte(output), &report))
+	return report
+}
+
+func TestDBRepairProjectsMissingIDOnClaimedArchive(t *testing.T) {
+	ctx := t.Context()
+	cfg := loadRepositoryProjectRepairConfig(t)
+	path := filepath.Join(cfg.DataDir, "telemetry-install-id")
+	require.NoError(t, os.Remove(path))
+	database, err := db.Open(ctx, cfg.DBPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = database.Close() })
+	require.NoError(t, database.SetSyncState(ctx, "artifact_local_installation_id", cfg.InstallationID))
+	seedLegacyRepositoryProject(t, database, db.Session{
+		ID: "session", Machine: cfg.InstallationID, Project: "app", Agent: "codex", Cwd: "/workspace/app.dev",
+	}, "https://example.com/team/repo.git")
+	require.NoError(t, database.Close())
+
+	for _, args := range [][]string{{"--project", "app"}, {"--project", "app", "--apply"}} {
+		cmd := newDBRepairProjectsCommand()
+		cmd.SetContext(ctx)
+		_, err := executeCommand(cmd, args...)
+		require.ErrorContains(t, err, "telemetry-install-id")
+		assert.NoFileExists(t, path)
+	}
+	reader, err := db.OpenReadOnly(ctx, cfg.DBPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = reader.Close() })
+	assertRepositorySessionProject(t, reader, "session", "app")
+}
+
+func TestDBRepairProjectsDoesNotUpgradeIncompatibleSchema(t *testing.T) {
+	ctx := t.Context()
+	cfg := loadRepositoryProjectRepairConfig(t)
+	database, err := db.Open(ctx, cfg.DBPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = database.Close() })
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "DROP TABLE pg_sync_state")
+		return err
+	}))
+	require.NoError(t, database.Close())
+
+	for _, args := range [][]string{{"--project", "app"}, {"--project", "app", "--apply"}} {
+		cmd := newDBRepairProjectsCommand()
+		cmd.SetContext(ctx)
+		_, err := executeCommand(cmd, args...)
+		var gap *db.SchemaUpgradeRequiredError
+		require.ErrorAs(t, err, &gap)
+		assert.Equal(t, "pg_sync_state", gap.Table)
+	}
+	watch, err := sql.Open("sqlite3", "file:"+cfg.DBPath+"?mode=ro")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = watch.Close() })
+	var tables int
+	require.NoError(t, watch.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE name = 'pg_sync_state'").Scan(&tables))
+	assert.Zero(t, tables, "apply must leave the schema untouched")
+}
+
+func TestDBRepairProjectsLeavesUnrelatedBackfillsPending(t *testing.T) {
+	ctx := t.Context()
+	cfg := loadRepositoryProjectRepairConfig(t)
+	database, err := db.Open(ctx, cfg.DBPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = database.Close() })
+	for _, project := range []string{"branch", "outside"} {
+		seedLegacyRepositoryProject(t, database, db.Session{
+			ID: project, Agent: "codex", Machine: "local", Project: project, Cwd: "/elsewhere",
+		}, "https://example.com/team/repo.git")
+	}
+	// An older archive can lack the names registry and have prompt links
+	// queued for backfill on its next normal writable open.
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `DROP TABLE repository_project_names;
+			INSERT INTO messages(session_id, ordinal, role, content, dialogue_is_content)
+			VALUES ('outside', 0, 'user', 'Review https://github.com/team/repo/pull/42', 1);
+			INSERT OR REPLACE INTO stats(key, value) VALUES ('pr_links_backfill_state', '1:all:')`)
+		return err
+	}))
+	require.NoError(t, database.Close())
+
+	preview := repairProjectsReport(t, "--project", "branch")
+	require.Equal(t, 1, preview.Sessions)
+	require.Equal(t, preview, repairProjectsReport(t, "--project", "branch", "--apply"))
+	reader, err := db.OpenReadOnly(ctx, cfg.DBPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = reader.Close() })
+	assertRepositorySessionProject(t, reader, "branch", "repo")
+	assertRepositorySessionProject(t, reader, "outside", "outside")
+	var links, state, name string
+	require.NoError(t, reader.Reader().QueryRowContext(ctx, "SELECT pr_links FROM sessions WHERE id = 'outside'").Scan(&links))
+	assert.Empty(t, links)
+	require.NoError(t, reader.Reader().QueryRowContext(ctx, "SELECT value FROM stats WHERE key = 'pr_links_backfill_state'").Scan(&state))
+	assert.Equal(t, "1:all:", state)
+	require.NoError(t, reader.Reader().QueryRowContext(ctx, "SELECT project FROM repository_project_names WHERE normalized_remote = 'example.com/team/repo'").Scan(&name))
+	assert.Equal(t, "repo", name)
 }
 
 func TestRepositoryProjectUpgradeUsesConfiguredWorktreeMappings(t *testing.T) {

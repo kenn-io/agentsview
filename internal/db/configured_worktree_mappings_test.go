@@ -10,6 +10,23 @@ import (
 	"go.kenn.io/agentsview/internal/worktree"
 )
 
+func TestUnboundWorktreeMappingsDoNotIdentifyAnActiveMachine(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	d.SetConfiguredWorktreeMappings("", []worktree.Rule{
+		{PathPrefix: "/workspace", Layout: worktree.LayoutExplicit, Project: "app"},
+	})
+	machines, err := d.ListActiveWorktreeProjectMappingMachines(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, machines)
+	for _, machine := range []string{"", "local", "peer"} {
+		project, matched, err := d.ResolveWorktreeProjectMapping(ctx, machine, "/workspace/app.dev", "branch")
+		require.NoError(t, err)
+		assert.False(t, matched, "ordinary resolution cannot claim %q", machine)
+		assert.Equal(t, "branch", project)
+	}
+}
+
 func TestConfiguredAndArchiveWorktreeMappingPrecedence(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()

@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/worktree"
@@ -30,7 +31,7 @@ func (db *DB) SetConfiguredWorktreeMappings(machine string, rules []worktree.Rul
 
 func newConfiguredWorktreeMappings(machine string, rules []worktree.Rule) *configuredWorktreeMappings {
 	machine = strings.TrimSpace(machine)
-	if machine == "" || len(rules) == 0 {
+	if len(rules) == 0 {
 		return nil
 	}
 	mappings := make([]WorktreeProjectMapping, 0, len(rules))
@@ -49,12 +50,23 @@ func (db *DB) UseConfiguredWorktreeMappingsFrom(source *DB) {
 	db.configuredWorktrees.Store(source.configuredWorktrees.Load())
 }
 
+// Outside repository repair, a missing installation ID never identifies a
+// machine. Only the repair resolver reads unbound rules and archive ownership
+// together to recognize pre-adoption sessions.
+func (db *DB) installedWorktreeMappings() *configuredWorktreeMappings {
+	configured := db.configuredWorktrees.Load()
+	if configured == nil || configured.machine == "" {
+		return nil
+	}
+	return configured
+}
+
 // mergeConfiguredWorktreeMappings returns the effective rules in resolution
 // order. An enabled archive rule owns its exact prefix; a disabled archive
 // rule is still visible to callers listing stored metadata, but claims no cwd.
 // An empty machine selects rules for all machines for inventory evaluation.
 func (db *DB) mergeConfiguredWorktreeMappings(machine string, stored []WorktreeProjectMapping) []WorktreeProjectMapping {
-	configured := db.configuredWorktrees.Load()
+	configured := db.installedWorktreeMappings()
 	if configured == nil || (machine != "" && machine != configured.machine) {
 		return stored
 	}
@@ -67,7 +79,7 @@ func (configured *configuredWorktreeMappings) repairMappings(ctx context.Context
 	if configured == nil {
 		return stored, nil
 	}
-	if machine != configured.machine {
+	if configured.machine == "" || machine != configured.machine {
 		var installed, former, alias string
 		err := tx.QueryRowContext(ctx, `SELECT
 			COALESCE((SELECT value FROM pg_sync_state WHERE key = 'artifact_local_installation_id'), ''),
@@ -77,13 +89,15 @@ func (configured *configuredWorktreeMappings) repairMappings(ctx context.Context
 			return nil, err
 		}
 		switch {
+		case configured.machine == "" && installed != "":
+			return nil, errors.New("archive already has an installation owner; restore telemetry-install-id in the data directory before repairing projects with configured worktree mappings")
 		case installed != "" && installed != configured.machine, alias != "" && alias != configured.machine:
 			return stored, nil
 		case machine == "", machine == "local":
 			// Local ingestion sentinels.
 		case installed == "" && machine == former:
 			// Recorded owner awaiting adoption.
-		case installed == configured.machine && alias == installed:
+		case alias != "" && installed == configured.machine && alias == installed:
 			// Already adopted name still present on a session.
 		default:
 			return stored, nil

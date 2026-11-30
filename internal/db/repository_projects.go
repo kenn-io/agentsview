@@ -228,6 +228,17 @@ func (r *repositoryProjectResolver) resolve(ctx context.Context, c repositoryPro
 }
 
 func (r *repositoryProjectResolver) apply(ctx context.Context, c repositoryProjectCandidate, name repositoryProjectName) error {
+	// A compatible pre-registry archive can be repaired before the next
+	// startup. Create only the table needed to persist the selected name,
+	// in the same transaction as the project change.
+	if !r.hasNames {
+		if _, err := r.tx.ExecContext(ctx, `CREATE TABLE repository_project_names (
+			normalized_remote TEXT PRIMARY KEY, project TEXT NOT NULL, reason TEXT NOT NULL
+		)`); err != nil {
+			return err
+		}
+		r.hasNames = true
+	}
 	if _, err := r.tx.ExecContext(ctx, `INSERT INTO repository_project_names (normalized_remote, project, reason)
 		VALUES (?, ?, ?) ON CONFLICT(normalized_remote) DO NOTHING`, c.remote, name.project, name.reason); err != nil {
 		return err

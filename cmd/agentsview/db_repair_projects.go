@@ -26,9 +26,7 @@ func newDBRepairProjectsCommand() *cobra.Command {
 			var report db.RepositoryProjectRepair
 			if apply {
 				database, lock, err := openWriteDBWith(cmd.Context(), cfg, func(ctx context.Context, cfg config.Config) (*db.DB, error) {
-					applyClassifierConfig(cfg)
-					return db.OpenForRepositoryProjectRepair(ctx, cfg.DBPath, cfg.ArchiveContent,
-						db.WithConfiguredWorktreeMappings(cfg.InstallationID, cfg.WorktreeMappings))
+					return openCurrentArchive(ctx, cfg, db.OpenForRepositoryProjectRepair)
 				})
 				if err != nil {
 					return err

@@ -1447,9 +1447,6 @@ func (db *DB) SetCursorSecret(secret []byte) {
 // connections just adopt whatever journal mode the file already has.
 func makeDSN(path string, readOnly bool) string {
 	params := url.Values{}
-	params.Set("_busy_timeout", "5000")
-	params.Set("_foreign_keys", "ON")
-	params.Set("_cache_size", strconv.Itoa(sqliteCacheSizeKiB))
 	if readOnly {
 		params.Set("mode", "ro")
 	} else {
@@ -1458,6 +1455,13 @@ func makeDSN(path string, readOnly bool) string {
 		params.Set("_journal_mode", "WAL")
 		params.Set("_synchronous", "NORMAL")
 	}
+	return sqliteFileDSN(path, params)
+}
+
+func sqliteFileDSN(path string, params url.Values) string {
+	params.Set("_busy_timeout", "5000")
+	params.Set("_foreign_keys", "ON")
+	params.Set("_cache_size", strconv.Itoa(sqliteCacheSizeKiB))
 	escaped := (&url.URL{Path: path}).EscapedPath()
 	return "file:" + escaped + "?" + params.Encode()
 }
@@ -1617,17 +1621,6 @@ func OpenIsolatedWithArchiveContent(
 	return open(ctx, path, openOptions{}, policy, nil)
 }
 
-// OpenForRepositoryProjectRepair opens an archive for an explicit, possibly
-// scoped repair. Other migrations still run, but automatic repository repair
-// waits for the next normal writable open so it cannot exceed the caller's
-// scope or consume changes before RepairRepositoryProjects reports them.
-// The caller must hold exclusive archive ownership and close the returned DB.
-func OpenForRepositoryProjectRepair(
-	ctx context.Context, path string, policy config.ArchiveContent, opts ...OpenOption,
-) (*DB, error) {
-	return open(ctx, path, openOptions{deferRepositoryProjectRepair: true}, policy, nil, opts...)
-}
-
 // OpenFreshIsolatedContext initializes a current-schema archive in an empty,
 // pre-created regular file without running historical migrations or backfills.
 // Short-lived workflows that own and rebuild their scratch archive use this
@@ -1711,12 +1704,11 @@ func OpenFreshIsolatedContext(ctx context.Context, path string) (*DB, error) {
 type OpenOption func(*openOptions)
 
 type openOptions struct {
-	backgroundMaintenance        bool
-	deferRepositoryProjectRepair bool
-	deferMessageFTSRepair        bool
-	deferPRLinksBackfill         bool
-	configuredWorktrees          *configuredWorktreeMappings
-	adoptArchiveOwnership        func(context.Context, *DB) error
+	backgroundMaintenance bool
+	deferMessageFTSRepair bool
+	deferPRLinksBackfill  bool
+	configuredWorktrees   *configuredWorktreeMappings
+	adoptArchiveOwnership func(context.Context, *DB) error
 }
 
 func open(
@@ -1804,10 +1796,8 @@ func open(
 			return closeOnError(err)
 		}
 	}
-	if !options.deferRepositoryProjectRepair {
-		if err := d.migrateRepositoryProjects(ctx, progress); err != nil {
-			return closeOnError(fmt.Errorf("repairing repository project names: %w", err))
-		}
+	if err := d.migrateRepositoryProjects(ctx, progress); err != nil {
+		return closeOnError(fmt.Errorf("repairing repository project names: %w", err))
 	}
 
 	if dataStale || schemaRepairNeeded {
@@ -2220,6 +2210,17 @@ func initializeSchemaUpgradeMetadata(ctx context.Context, tx *sql.Tx) error {
 // any writable initialization. It is intended for cold CLI reads and recovery
 // cases where another process may own writable access to the archive.
 func OpenReadOnly(ctx context.Context, path string) (*DB, error) {
+	return openExistingArchive(ctx, path, true)
+}
+
+// OpenForRepositoryProjectRepair uses the same compatibility checks as preview.
+// It opens only an existing archive and leaves all startup migrations and
+// backfills to the next normal writable open. The caller holds the write lock.
+func OpenForRepositoryProjectRepair(ctx context.Context, path string) (*DB, error) {
+	return openExistingArchive(ctx, path, false)
+}
+
+func openExistingArchive(ctx context.Context, path string, readOnly bool) (*DB, error) {
 	if err := checkSimpleFTSRuntimeConfig(); err != nil {
 		return nil, err
 	}
@@ -2266,7 +2267,7 @@ func OpenReadOnly(ctx context.Context, path string) (*DB, error) {
 		return nil, errors.New("opening read-only database: schema is stale or incomplete")
 	}
 	db := &DB{
-		path: path, readOnly: true,
+		path: path, readOnly: readOnly,
 		usageCache: newUsageCacheManager(path),
 		usageKept:  newDailyUsageMemo(),
 	}
@@ -2279,6 +2280,17 @@ func OpenReadOnly(ctx context.Context, path string) (*DB, error) {
 		return nil, fmt.Errorf(
 			"generating cursor secret: %w", err,
 		)
+	}
+	if !readOnly {
+		// Use mode=rw without the startup writer's journal-mode pragma:
+		// only the explicit repair transaction should change the archive.
+		writer, err := sql.Open(sqliteArchiveDriverName, sqliteFileDSN(path, url.Values{"mode": {"rw"}}))
+		if err != nil {
+			reader.Close()
+			return nil, fmt.Errorf("opening project repair writer: %w", err)
+		}
+		writer.SetMaxOpenConns(1)
+		db.writer.Store(writer)
 	}
 	return db, nil
 }
