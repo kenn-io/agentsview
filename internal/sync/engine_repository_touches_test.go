@@ -15,7 +15,6 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -36,7 +35,7 @@ func storedRepositoryTouches(t *testing.T, database *db.DB, sessionID string) ma
 	return result
 }
 
-func TestNativeParserRepositoryTouchExport(t *testing.T) {
+func TestNativeParserRepositoryTouches(t *testing.T) {
 	for _, agent := range []parser.AgentType{parser.AgentClaude, parser.AgentCodex} {
 		t.Run(string(agent), func(t *testing.T) {
 			root := t.TempDir()
@@ -78,20 +77,19 @@ func TestNativeParserRepositoryTouchExport(t *testing.T) {
 			outcome := engine.writeBatchWithOutcome([]pendingWrite{{sess: result.Session, msgs: result.Messages}}, syncWriteDefault, true)
 			require.Equal(t, 1, outcome.writtenSessions)
 			require.Zero(t, outcome.failedSessions)
-			date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
-			day, err := database.ExportReportingDay(t.Context(), db.ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
+			rows, err := database.Reader().QueryContext(t.Context(), `SELECT repository_touches FROM tool_calls WHERE session_id=? ORDER BY call_index`, result.Session.ID)
 			require.NoError(t, err)
-			var app, lib bool
-			for _, entry := range day.Hours[12].Joint.Projects {
-				if entry.DisplayLabel == "app" {
-					app = true
-				}
-				if entry.DisplayLabel == "lib" {
-					lib = true
-				}
+			defer rows.Close()
+			var touches []string
+			for rows.Next() {
+				var raw string
+				require.NoError(t, rows.Scan(&raw))
+				touches = append(touches, raw)
 			}
-			assert.True(t, app)
-			assert.True(t, lib)
+			require.NoError(t, rows.Err())
+			require.Len(t, touches, 2)
+			assert.Contains(t, touches[0], "example.com/app")
+			assert.Contains(t, touches[1], "example.com/lib")
 		})
 	}
 }
@@ -165,8 +163,7 @@ func touchLabels(call db.ToolCall) []string {
 	return labels
 }
 
-func checkLinkedWorktreeTouchSurvivesDeletedCheckout(t *testing.T) {
-	t.Helper()
+func TestLinkedWorktreeTouchSurvivesDeletedCheckout(t *testing.T) {
 	database := openTestDB(t)
 	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
 	root := t.TempDir()
@@ -209,8 +206,6 @@ func checkLinkedWorktreeTouchSurvivesDeletedCheckout(t *testing.T) {
 	assert.Contains(t, touches[1], "example.com/app")
 	assert.Contains(t, touches[1], "example.com/lib")
 }
-
-// reportingBackfillFixture holds one undiscovered checkout and one saved touch.
 
 func TestRepositoryTouchesTranscriptPolicyWorkdir(t *testing.T) {
 	database := openTestDB(t)

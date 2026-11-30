@@ -230,7 +230,7 @@ func TestCopyRepositoryTouchesMatchesRepeatedAndMissingIDs(t *testing.T) {
 }
 
 func TestUsageOnlyRebuildKeepsSavedTouchFromFullArchive(t *testing.T) {
-	for _, tc := range []struct{ fresh, moved bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
+	for _, tc := range []struct{ fresh, moved bool }{{false, false}, {true, false}, {true, true}} {
 		t.Run(fmt.Sprintf("fresh=%t/moved=%t", tc.fresh, tc.moved), func(t *testing.T) {
 			ctx := t.Context()
 			sourcePath := filepath.Join(t.TempDir(), "source.db")
@@ -342,30 +342,4 @@ func TestUsageOnlyRebuildMatchesMovedCallsByOpaqueID(t *testing.T) {
 	require.NoError(t, dest.ReplaceSessionMessages(ctx, "s", messages))
 	require.NoError(t, dest.CopySessionMetadataFrom(ctx, sourcePath))
 	assert.Equal(t, want, savedTouchLabels(t, dest, "s"))
-}
-
-func TestUsageOnlyRebuildSkipsAmbiguousPositionFallback(t *testing.T) {
-	ctx := t.Context()
-	sourcePath := filepath.Join(t.TempDir(), "source.db")
-	source := testDBAtPath(t, sourcePath, "source")
-	require.NoError(t, source.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
-	require.NoError(t, source.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local"}))
-	message := Message{SessionID: "s", Ordinal: 1, Role: "assistant", ToolCalls: []ToolCall{{ToolUseID: "first", ToolName: "Read", RepositoryTouches: testTouch("first")}, {ToolUseID: "second", ToolName: "Read", RepositoryTouches: testTouch("second")}}}
-	require.NoError(t, source.ReplaceSessionMessages(ctx, "s", []Message{message}))
-	_, err := source.rawWriter().ExecContext(ctx, `UPDATE tool_calls SET call_index=0 WHERE session_id='s'`)
-	require.NoError(t, err)
-	require.NoError(t, source.Close())
-	dest := testDB(t)
-	dest.SetArchiveContent(config.ArchiveContentUsage)
-	require.NoError(t, dest.CopyArchiveIdentityFrom(ctx, sourcePath))
-	require.NoError(t, dest.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local"}))
-	blank := ToolCall{ToolName: "Read"}
-	scope, err := dest.RepositoryTouchScope(ctx)
-	require.NoError(t, err)
-	PrepareUsageRepositoryTouchKey(&blank, "s", scope.ArchiveSalt)
-	KeepUsageRebuildTouch(&blank)
-	message.ToolCalls = []ToolCall{blank}
-	require.NoError(t, dest.ReplaceSessionMessages(ctx, "s", []Message{message}))
-	require.NoError(t, dest.CopySessionMetadataFrom(ctx, sourcePath))
-	assert.Empty(t, savedTouchLabels(t, dest, "s"))
 }

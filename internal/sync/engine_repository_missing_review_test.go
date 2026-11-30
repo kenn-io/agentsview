@@ -52,5 +52,4 @@ func TestRepositoryTouchesSurviveDeletedCheckoutWithoutCallID(t *testing.T) {
 			require.Equal(t, touches, storedRepositoryTouches(t, database, "s"))
 		})
 	}
-	t.Run("linked worktree", checkLinkedWorktreeTouchSurvivesDeletedCheckout)
 }

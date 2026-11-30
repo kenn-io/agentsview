@@ -14,6 +14,7 @@ import (
 )
 
 func TestScopedDataVersionProviders(t *testing.T) {
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentCodex}, ScopedDataVersionProviders(196, 197))
 	t.Cleanup(InstallDataVersionScopesForTest(map[int][]parser.AgentType{
 		131: {parser.AgentHermes},
 		132: {parser.AgentAugureDesktop},
@@ -211,10 +212,6 @@ func TestScopedUpgradePending(t *testing.T) {
 	cancel()
 	_, err = d.ScopedUpgradePending(canceled)
 	assert.ErrorIs(t, err, context.Canceled)
-}
-
-func TestRepositoryTouchesUpgradeScope(t *testing.T) {
-	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentCodex}, ScopedDataVersionProviders(196, 197))
 }
 
 func TestCompleteScopedUpgradeWithoutPending(t *testing.T) {

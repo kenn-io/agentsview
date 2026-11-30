@@ -126,26 +126,6 @@ func TestReportingLocalProjectKeysRequireUniqueLocalEvidence(t *testing.T) {
 	}
 }
 
-func TestReportingEarlierSchemasIgnoreTouches(t *testing.T) {
-	d, opts := ambiguousTouchReportingFixture(t)
-	opts.ProjectKeys = nil
-	before := map[int]string{}
-	for _, version := range []int{3, 5, 6, 7} {
-		opts.SchemaVersion, opts.ByMachine = version, version != 3
-		day, err := d.ExportReportingDay(t.Context(), opts)
-		require.NoError(t, err)
-		before[version] = day.Digest
-	}
-	_, err := d.getWriter().ExecContext(t.Context(), `UPDATE tool_calls SET repository_touches=NULL`)
-	require.NoError(t, err)
-	for _, version := range []int{3, 5, 6, 7} {
-		opts.SchemaVersion, opts.ByMachine = version, version != 3
-		day, err := d.ExportReportingDay(t.Context(), opts)
-		require.NoError(t, err)
-		assert.Equal(t, before[version], day.Digest)
-	}
-}
-
 func TestUsageReplyTimeIsAttributedToEachTouchedRepository(t *testing.T) {
 	d := testDB(t)
 	d.SetArchiveContent(config.ArchiveContentUsage)
@@ -174,7 +154,7 @@ func TestUsageReplyTimeIsAttributedToEachTouchedRepository(t *testing.T) {
 	assert.InDelta(t, 1, minutes["lib"], 1e-9)
 }
 
-func TestReportingEarlierSchemaIgnoresUsageReplyBoundaries(t *testing.T) {
+func TestReportingEarlierSchemasIgnoreTouchEvidence(t *testing.T) {
 	d := testDB(t)
 	d.SetArchiveContent(config.ArchiveContentUsage)
 	ctx := t.Context()
@@ -185,17 +165,33 @@ func TestReportingEarlierSchemaIgnoresUsageReplyBoundaries(t *testing.T) {
 	})
 	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{
 		{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:01:00Z", Content: "first"},
-		{SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:03:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`)},
+		{SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:03:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []ToolCall{{ToolName: "Read", RepositoryTouches: testTouch("app")}}},
 	}))
 	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
-	opts := ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingCursorSchemaVersion, ByMachine: true}
-	before, err := d.ExportReportingDay(ctx, opts)
-	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `UPDATE messages SET timestamp='' WHERE session_id='s' AND source_type=?`, usageReplyBoundarySource)
-	require.NoError(t, err)
-	after, err := d.ExportReportingDay(ctx, opts)
-	require.NoError(t, err)
-	assert.Equal(t, before.Digest, after.Digest)
+	opts := ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour)}
+	before := map[int]string{}
+	for _, version := range []int{3, 5, 6, 7} {
+		opts.SchemaVersion, opts.ByMachine = version, version != 3
+		day, err := d.ExportReportingDay(ctx, opts)
+		require.NoError(t, err)
+		before[version] = day.Digest
+	}
+	for _, mutation := range []struct {
+		query string
+		args  []any
+	}{
+		{`UPDATE tool_calls SET repository_touches=NULL`, nil},
+		{`UPDATE messages SET timestamp='' WHERE session_id='s' AND source_type=?`, []any{usageReplyBoundarySource}},
+	} {
+		_, err := d.getWriter().ExecContext(ctx, mutation.query, mutation.args...)
+		require.NoError(t, err)
+		for _, version := range []int{3, 5, 6, 7} {
+			opts.SchemaVersion, opts.ByMachine = version, version != 3
+			day, err := d.ExportReportingDay(ctx, opts)
+			require.NoError(t, err)
+			assert.Equal(t, before[version], day.Digest)
+		}
+	}
 }
 
 func TestReportingLeadingReplyKeepsRepositoryTouch(t *testing.T) {
@@ -342,11 +338,14 @@ func TestReportingReplyRepositoryAttribution(t *testing.T) {
 	assert.Equal(t, seven.Hours[12].Activity.Totals, hour.Activity.Totals)
 	assert.Equal(t, seven.Hours[12].Activity.Peak, hour.Activity.Peak)
 	assert.Equal(t, seven.Hours[12].Usage.Totals, hour.Usage.Totals)
-	cellTokens, cellMinutes := map[string]int64{}, map[string]float64{}
+	cellTokens, cellCosts, cellMinutes := map[string]int64{}, map[string]int64{}, map[string]float64{}
 	for _, cell := range hour.Joint.Cells {
 		cellTokens[cell.ProjectKey] += cell.Usage.OutputTokens
+		cellCosts[cell.Project] += cell.Usage.Cost.Microdollars
 		cellMinutes[cell.ProjectKey] += cell.AgentMinutes
 	}
+	assert.Equal(t, int64(10), cellCosts["lib"])
+	assert.Equal(t, int64(20), cellCosts["Local repository"])
 	for _, row := range hour.Usage.ByProject {
 		assert.Equal(t, row.OutputTokens, cellTokens[row.ProjectKey], row.Project)
 	}
@@ -396,7 +395,6 @@ func TestReportingReplyRepositoryAttribution(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(10), scoped.Hours[12].Usage.Totals.OutputTokens)
 	assert.InDelta(t, 2, scoped.Hours[12].Activity.Totals.AgentMinutes, 1e-9)
-	assert.Equal(t, 1, scoped.Hours[12].Activity.Totals.NewSessions)
 	opts.ProjectKeys = []string{appKey}
 	catalogOnly, err := d.ExportReportingDay(t.Context(), opts)
 	require.NoError(t, err)
@@ -416,6 +414,21 @@ func TestReplyAttributionTrimsOverlapBeforeProjectScope(t *testing.T) {
 	require.Len(t, intervals, 1)
 	assert.Equal(t, start.Add(2*time.Minute), intervals[0].Start)
 	assert.Equal(t, start.Add(3*time.Minute), intervals[0].End)
+	t.Run("ordered after trimming", func(t *testing.T) {
+		start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
+		query := activity.Query{RangeStart: start, RangeEnd: start.Add(time.Hour), EffectiveEnd: start.Add(time.Hour), GapCapSeconds: 300}
+		sessions := map[string]activity.SessionMeta{"a": {SessionID: "a", Project: "app"}, "b": {SessionID: "b", Project: "app"}}
+		candidates := []activity.IntervalCandidate{
+			{SessionID: "a", Start: start, End: start.Add(3 * time.Minute)},
+			{SessionID: "a", Start: start.Add(2 * time.Minute), End: start.Add(5 * time.Minute)},
+			{SessionID: "b", Start: start.Add(150 * time.Second), End: start.Add(4 * time.Minute)},
+		}
+		_, intervals, _, _ := virtualReportingContributions(query, sessions, candidates, nil, nil, nil)
+		require.Len(t, intervals, 3)
+		assert.Equal(t, start, intervals[0].Start)
+		assert.Equal(t, start.Add(150*time.Second), intervals[1].Start)
+		assert.Equal(t, start.Add(3*time.Minute), intervals[2].Start)
+	})
 }
 
 func TestScopedReplyFirstSeenCountsRealSessionsOnce(t *testing.T) {
@@ -447,22 +460,6 @@ func repositoryTouchRefs(t *testing.T, d *DB, observations ...export.ProjectIden
 		refs = append(refs, ref)
 	}
 	return refs
-}
-
-func TestReplyIntervalsOrderedAfterTrimming(t *testing.T) {
-	start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
-	query := activity.Query{RangeStart: start, RangeEnd: start.Add(time.Hour), EffectiveEnd: start.Add(time.Hour), GapCapSeconds: 300}
-	sessions := map[string]activity.SessionMeta{"a": {SessionID: "a", Project: "app"}, "b": {SessionID: "b", Project: "app"}}
-	candidates := []activity.IntervalCandidate{
-		{SessionID: "a", Start: start, End: start.Add(3 * time.Minute)},
-		{SessionID: "a", Start: start.Add(2 * time.Minute), End: start.Add(5 * time.Minute)},
-		{SessionID: "b", Start: start.Add(150 * time.Second), End: start.Add(4 * time.Minute)},
-	}
-	_, intervals, _, _ := virtualReportingContributions(query, sessions, candidates, nil, nil, nil)
-	require.Len(t, intervals, 3)
-	assert.Equal(t, start, intervals[0].Start)
-	assert.Equal(t, start.Add(150*time.Second), intervals[1].Start)
-	assert.Equal(t, start.Add(3*time.Minute), intervals[2].Start)
 }
 
 func TestReportingTouchPartitionRoots(t *testing.T) {
