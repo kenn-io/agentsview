@@ -330,6 +330,53 @@ func TestSyncResolvesSHA256CoreAbbrev40CommitLinks(t *testing.T) {
 	require.Len(t, after.Commits, 1)
 	assert.Equal(t, fullSHA, after.Commits[0].SHA)
 	assert.Equal(t, "github.com/example/sha256-abbrev40", after.Commits[0].Origin)
+
+	// A SHA-256 core.abbrev=40 checkout deleted or blocked before first sync must
+	// not publish the unverified 40-character prefix as if it were a full SHA-1.
+	goneDB := openTestDB(t)
+	goneRoot := t.TempDir()
+	appendClaudeCommitTurn(t, filepath.Join(goneRoot, "p", "gone-40.jsonl"), "gone-40", repo, "Commit", "c1", "git commit -m 'SHA256 abbrev 40'", fmt.Sprintf("[main %s] SHA256 abbrev 40", fullSHA[:40]), "2026-10-30T10:00:00Z")
+	goneEngine := NewEngine(t.Context(), goneDB, EngineConfig{
+		Machine:   "local",
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {goneRoot}},
+	})
+	t.Cleanup(goneEngine.Close)
+	goneEngine.SyncAll(t.Context(), nil)
+	goneList, err := goneDB.SessionCommitLinks(t.Context(), "gone-40")
+	require.NoError(t, err)
+	assert.Empty(t, goneList.Commits, "unverified 40-char prefix from deleted checkout must not be published")
+
+	// A SHA-1 repository with core.abbrev=40 and no remote verifies object format
+	// as sha1, publishes the 40-char ID, and preserves it after checkout removal.
+	sha1Repo := t.TempDir()
+	runGit(t, sha1Repo, "init", "-q", "-b", "main")
+	runGit(t, sha1Repo, "config", "core.abbrev", "40")
+	runGit(t, sha1Repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "SHA1 abbrev 40")
+	sha1Full := runGit(t, sha1Repo, "rev-parse", "HEAD")
+	require.Len(t, sha1Full, 40)
+
+	sha1Root := t.TempDir()
+	sha1Path := filepath.Join(sha1Root, "p", "sha1-40.jsonl")
+	appendClaudeCommitTurn(t, sha1Path, "sha1-40", sha1Repo, "Commit", "c1", "git commit -m 'SHA1 abbrev 40'", fmt.Sprintf("[main %s] SHA1 abbrev 40", sha1Full), "2026-10-30T10:00:00Z")
+	sha1DB := openTestDB(t)
+	sha1Engine := NewEngine(t.Context(), sha1DB, EngineConfig{
+		Machine:   "local",
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {sha1Root}},
+	})
+	t.Cleanup(sha1Engine.Close)
+	sha1Engine.SyncAll(t.Context(), nil)
+	sha1List, err := sha1DB.SessionCommitLinks(t.Context(), "sha1-40")
+	require.NoError(t, err)
+	require.Len(t, sha1List.Commits, 1)
+	assert.Equal(t, sha1Full, sha1List.Commits[0].SHA)
+
+	require.NoError(t, os.RemoveAll(sha1Repo))
+	appendClaudeCommitTurn(t, sha1Path, "sha1-40", sha1Repo, "Later", "c2", "git commit -m 'Gone'", "[main 1234567] Gone", "2026-10-30T10:01:00Z")
+	sha1Engine.SyncPaths([]string{sha1Path})
+	sha1After, err := sha1DB.SessionCommitLinks(t.Context(), "sha1-40")
+	require.NoError(t, err)
+	require.Len(t, sha1After.Commits, 1)
+	assert.Equal(t, sha1Full, sha1After.Commits[0].SHA)
 }
 
 func TestResyncResolvesCopiedOrphanedCommitLinks(t *testing.T) {
@@ -682,4 +729,39 @@ func TestSyncResolvesCommitAfterGitInitRefreshesCachedMiss(t *testing.T) {
 	require.Len(t, list.Commits, 1)
 	assert.Equal(t, fullSHA, list.Commits[0].SHA)
 	assert.Equal(t, "github.com/example/late-init", list.Commits[0].Origin)
+}
+
+func TestSyncResolvesUpdatedRemoteOriginWithinCacheTTL(t *testing.T) {
+	testutil.IsolateGit(t)
+	database := openTestDB(t)
+	root, repo := t.TempDir(), t.TempDir()
+	runGit(t, repo, "init", "-q", "-b", "main")
+	runGit(t, repo, "remote", "add", "origin", "https://github.com/example/old-origin.git")
+	runGit(t, repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "First commit")
+	firstSHA := runGit(t, repo, "rev-parse", "HEAD")
+
+	path := filepath.Join(root, "p", "remote-change.jsonl")
+	appendClaudeCommitTurn(t, path, "remote-change", repo, "First", "c1", "git commit -m 'First commit'", fmt.Sprintf("[main %s] First commit", firstSHA[:7]), "2026-10-30T10:00:00Z")
+
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		Machine:   "local",
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},
+	})
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+	// Change the remote URL and make a second commit within the 1-minute cache TTL.
+	runGit(t, repo, "remote", "set-url", "origin", "https://github.com/example/new-origin.git")
+	runGit(t, repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "Second commit")
+	secondSHA := runGit(t, repo, "rev-parse", "HEAD")
+	appendClaudeCommitTurn(t, path, "remote-change", repo, "Second", "c2", "git commit -m 'Second commit'", fmt.Sprintf("[main %s] Second commit", secondSHA[:7]), "2026-10-30T10:00:10Z")
+	engine.SyncPaths([]string{path})
+
+	list, err := database.SessionCommitLinks(t.Context(), "remote-change")
+	require.NoError(t, err)
+	require.Len(t, list.Commits, 2)
+	assert.Equal(t, firstSHA, list.Commits[0].SHA)
+	assert.Equal(t, "github.com/example/old-origin", list.Commits[0].Origin, "previously resolved origin must be preserved")
+	assert.Equal(t, secondSHA, list.Commits[1].SHA)
+	assert.Equal(t, "github.com/example/new-origin", list.Commits[1].Origin, "new commit must pick up updated remote origin")
 }

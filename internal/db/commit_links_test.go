@@ -16,10 +16,10 @@ import (
 )
 
 const (
-	testFullSHA1 = "abc1234567890123456789012345678901234567"
-	testFullSHA2 = "def5678901234567890123456789012345678901"
-	testFullSHA3 = "123abcd567890123456789012345678901234567"
-	testFullSHA4 = "abc1234ff7890123456789012345678901234567"
+	testFullSHA1 = "abc1234567890123456789012345678901234567890123456789012345678901"
+	testFullSHA2 = "def5678901234567890123456789012345678901234567890123456789012345"
+	testFullSHA3 = "123abcd567890123456789012345678901234567890123456789012345678901"
+	testFullSHA4 = "abc1234ff7890123456789012345678901234567890123456789012345678901"
 )
 
 func commitMessages(id, input, result string) []Message {
@@ -1336,6 +1336,10 @@ func TestCommitLinksOriginNormalizationAndFiltering(t *testing.T) {
 		{raw: "https://github.com/team/repo.git.git", want: "github.com/team/repo.git"},
 		{raw: "git@github.com:team/repo.git.git", want: "github.com/team/repo.git"},
 		{raw: "github.com/team/repo.git", want: "github.com/team/repo.git"},
+		{raw: "https://bücher.example/team/app.git", want: "bücher.example/team/app"},
+		{raw: "bücher.example/team/app", want: "bücher.example/team/app"},
+		{raw: "https://MÜNCHEN.example/team/app.git", want: "münchen.example/team/app"},
+		{raw: "https://git_server/team/app.git", want: "git_server/team/app"},
 		{raw: "/tmp/local-repo", wantErr: true},
 		{raw: "./relative/path", wantErr: true},
 		{raw: "../relative/path", wantErr: true},
@@ -1371,10 +1375,12 @@ func TestCommitLinksOriginNormalizationAndFiltering(t *testing.T) {
 	insertSession(t, d, "repo-ipv6", "project-e")
 	insertSession(t, d, "repo-encoded", "project-f")
 	insertSession(t, d, "repo-dotgit", "project-h")
+	insertSession(t, d, "repo-idn", "project-j")
 	insertSession(t, d, "trailer-encoded", "project-g")
 	insertSession(t, d, "trailer-dotgit", "project-i")
+	insertSession(t, d, "trailer-idn", "project-k")
 	insertSession(t, d, "no-origin", "project-c")
-	for _, id := range []string{"repo-a", "repo-b", "repo-single", "repo-ipv6", "repo-encoded", "repo-dotgit", "no-origin"} {
+	for _, id := range []string{"repo-a", "repo-b", "repo-single", "repo-ipv6", "repo-encoded", "repo-dotgit", "repo-idn", "no-origin"} {
 		insertMessages(t, d, commitMessages(id, `{"command":"git commit -m fix"}`, "[main "+testFullSHA1+"] Fix parser")...)
 	}
 	encodedCanon, err := NormalizeCommitOrigin("https://github.com/team/app%23topic.git")
@@ -1383,6 +1389,9 @@ func TestCommitLinksOriginNormalizationAndFiltering(t *testing.T) {
 	dotGitCanon, err := NormalizeCommitOrigin("https://github.com/team/repo.git.git")
 	require.NoError(t, err)
 	require.Equal(t, "github.com/team/repo.git", dotGitCanon)
+	idnCanon, err := NormalizeCommitOrigin("https://bücher.example/team/app.git")
+	require.NoError(t, err)
+	require.Equal(t, "bücher.example/team/app", idnCanon)
 
 	_, err = d.StoreResolvedCommitLinks(t.Context(), []CommitLink{
 		{SessionID: "repo-a", SHA: testFullSHA1, Branch: "main", Subject: "Fix parser", Origin: "https://github.com/org/repo-a.git", MessageOrdinal: 2, CallIndex: 0, ToolUseID: "commit-call", CommittedAt: tsZero},
@@ -1391,6 +1400,7 @@ func TestCommitLinksOriginNormalizationAndFiltering(t *testing.T) {
 		{SessionID: "repo-ipv6", SHA: testFullSHA1, Branch: "main", Subject: "Fix parser", Origin: "[2001:db8::1]/team/app", MessageOrdinal: 2, CallIndex: 0, ToolUseID: "commit-call", CommittedAt: tsZero},
 		{SessionID: "repo-encoded", SHA: testFullSHA1, Branch: "main", Subject: "Fix parser", Origin: encodedCanon, MessageOrdinal: 2, CallIndex: 0, ToolUseID: "commit-call", CommittedAt: tsZero},
 		{SessionID: "repo-dotgit", SHA: testFullSHA1, Branch: "main", Subject: "Fix parser", Origin: dotGitCanon, MessageOrdinal: 2, CallIndex: 0, ToolUseID: "commit-call", CommittedAt: tsZero},
+		{SessionID: "repo-idn", SHA: testFullSHA1, Branch: "main", Subject: "Fix parser", Origin: idnCanon, MessageOrdinal: 2, CallIndex: 0, ToolUseID: "commit-call", CommittedAt: tsZero},
 	})
 	require.NoError(t, err)
 	_, err = d.StoreTrailerCommitLinks(t.Context(), "/work/encoded", encodedCanon, []gitlog.TrailerCommit{{
@@ -1401,10 +1411,14 @@ func TestCommitLinksOriginNormalizationAndFiltering(t *testing.T) {
 		SHA: testFullSHA2, Branch: "main", Subject: "Dotgit fix", CommittedAt: tsZero, Sessions: []string{"claude:trailer-dotgit"},
 	}})
 	require.NoError(t, err)
+	_, err = d.StoreTrailerCommitLinks(t.Context(), "/work/idn", idnCanon, []gitlog.TrailerCommit{{
+		SHA: testFullSHA2, Branch: "main", Subject: "IDN fix", CommittedAt: tsZero, Sessions: []string{"claude:trailer-idn"},
+	}})
+	require.NoError(t, err)
 
 	all, err := d.CommitSessionLinks(t.Context(), []string{testFullSHA1}, "")
 	require.NoError(t, err)
-	require.Len(t, all.Commits[0].Links, 7)
+	require.Len(t, all.Commits[0].Links, 8)
 
 	onlyA, err := d.CommitSessionLinks(t.Context(), []string{testFullSHA1}, "git@github.com:org/repo-a.git")
 	require.NoError(t, err)
@@ -1423,8 +1437,10 @@ func TestCommitLinksOriginNormalizationAndFiltering(t *testing.T) {
 		{testFullSHA1, "repo-ipv6", "[2001:db8::1]/team/app", []string{"https://[2001:db8::1]/team/app.git", "[2001:db8::1]/team/app"}},
 		{testFullSHA1, "repo-encoded", "github.com/team/app#topic", []string{"https://github.com/team/app%23topic.git", "github.com/team/app#topic"}},
 		{testFullSHA1, "repo-dotgit", "github.com/team/repo.git", []string{"https://github.com/team/repo.git.git", "git@github.com:team/repo.git.git", "github.com/team/repo.git"}},
+		{testFullSHA1, "repo-idn", "bücher.example/team/app", []string{"https://bücher.example/team/app.git", "bücher.example/team/app"}},
 		{testFullSHA2, "trailer-encoded", "github.com/team/app#topic", []string{"https://github.com/team/app%23topic.git", "github.com/team/app#topic"}},
 		{testFullSHA2, "trailer-dotgit", "github.com/team/repo.git", []string{"https://github.com/team/repo.git.git", "github.com/team/repo.git"}},
+		{testFullSHA2, "trailer-idn", "bücher.example/team/app", []string{"https://bücher.example/team/app.git", "bücher.example/team/app"}},
 	} {
 		for _, q := range tc.queries {
 			got, err := d.CommitSessionLinks(t.Context(), []string{tc.sha}, q)

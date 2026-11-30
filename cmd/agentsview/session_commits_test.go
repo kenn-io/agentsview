@@ -24,6 +24,11 @@ func TestSessionCommits(t *testing.T) {
 			{SessionID: "s-commit", ToolName: "Bash", Category: "Bash", ToolUseID: "exact-call", InputJSON: `{"command":"git commit -m fix"}`, ResultContent: "[main " + fullSHA + "] Fix parser", ResultEvents: []db.ToolResultEvent{{Source: "tool_result", Content: "[main " + fullSHA + "] Fix parser"}}},
 		}},
 	}))
+	_, err = d.StoreResolvedCommitLinks(t.Context(), []db.CommitLink{{
+		SessionID: "s-commit", SHA: fullSHA, Branch: "main", Subject: "Fix parser",
+		MessageOrdinal: 1, CallIndex: 0, ToolUseID: "exact-call",
+	}})
+	require.NoError(t, err)
 	_, err = d.StoreTrailerCommitLinks(t.Context(), "repo", "", []gitlog.TrailerCommit{{SHA: strings.Repeat("e", 40), Subject: "Editor commit", CommittedAt: "2026-10-30T10:10:00Z", Sessions: []string{"claude:s-commit"}}})
 	require.NoError(t, err)
 	require.NoError(t, d.Close())

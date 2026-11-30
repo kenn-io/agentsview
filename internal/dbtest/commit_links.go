@@ -159,6 +159,13 @@ func seedCommitTranscript(t *testing.T, d *db.DB, id, sha string) {
 		{SessionID: id, Ordinal: 0, Role: "user", Content: "Record the parser fix"},
 		{SessionID: id, Ordinal: 1, Role: "assistant", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "Bash", Category: "Bash", ToolUseID: "commit-call", InputJSON: `{"command":"git commit -m change"}`, ResultContent: result, ResultEvents: []db.ToolResultEvent{{Source: "tool_result", Content: result}}}}},
 	}))
+	if db.IsFullCommitSHA(sha) {
+		_, err := d.StoreResolvedCommitLinks(t.Context(), []db.CommitLink{{
+			SessionID: id, SHA: sha, Branch: "main", Subject: "Save the change",
+			MessageOrdinal: 1, CallIndex: 0, ToolUseID: "commit-call",
+		}})
+		require.NoError(t, err)
+	}
 }
 
 // SeedRetainedCommitLink creates transcript evidence for a deleted session.

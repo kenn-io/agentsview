@@ -15,6 +15,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/shlex"
 	"go.kenn.io/agentsview/internal/config"
@@ -726,16 +728,15 @@ func isAllDigits(s string) bool {
 }
 
 func isOriginHost(host string) bool {
-	if host == "" {
+	if host == "" || !utf8.ValidString(host) {
 		return false
 	}
 	for label := range strings.SplitSeq(host, ".") {
 		if label == "" || label[0] == '-' || label[len(label)-1] == '-' {
 			return false
 		}
-		for i := range len(label) {
-			c := label[i]
-			if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-' {
+		for _, r := range label {
+			if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '_' {
 				return false
 			}
 		}
@@ -876,11 +877,10 @@ type storedCommitLinks struct {
 	byToolUseID      map[string][]storedCommitLink
 	ambiguousToolIDs map[string]bool
 	originBySHA      map[string]string
-	sha256Repos      map[string]bool
 }
 
 func loadStoredFullCommitLinksTx(tx transactionQueries, sessionID string) (storedCommitLinks, error) {
-	rows, err := tx.Query(`SELECT sha, origin, repository, branch, subject, message_ordinal, call_index, tool_use_id
+	rows, err := tx.Query(`SELECT sha, origin, branch, subject, message_ordinal, call_index, tool_use_id
  FROM commit_links WHERE session_id=? AND length(sha) IN (40,64)`, sessionID)
 	if err != nil {
 		return storedCommitLinks{}, err
@@ -891,13 +891,12 @@ func loadStoredFullCommitLinksTx(tx transactionQueries, sessionID string) (store
 		byToolUseID:      make(map[string][]storedCommitLink),
 		ambiguousToolIDs: make(map[string]bool),
 		originBySHA:      make(map[string]string),
-		sha256Repos:      make(map[string]bool),
 	}
 	toolPos := make(map[string]commitCallPos)
 	for rows.Next() {
-		var sha, origin, repo, branch, subject, toolUseID string
+		var sha, origin, branch, subject, toolUseID string
 		var ordinal, callIndex int
-		if err := rows.Scan(&sha, &origin, &repo, &branch, &subject, &ordinal, &callIndex, &toolUseID); err != nil {
+		if err := rows.Scan(&sha, &origin, &branch, &subject, &ordinal, &callIndex, &toolUseID); err != nil {
 			return storedCommitLinks{}, err
 		}
 		if !IsFullCommitSHA(sha) {
@@ -918,9 +917,6 @@ func loadStoredFullCommitLinksTx(tx transactionQueries, sessionID string) (store
 		}
 		if origin != "" {
 			stored.originBySHA[sha] = origin
-		}
-		if len(sha) == 64 && repo != "" {
-			stored.sha256Repos[repo] = true
 		}
 	}
 	return stored, rows.Err()
@@ -1034,7 +1030,7 @@ func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error 
 			if l.Origin == "" && hasTarget {
 				needsResolve = true
 			}
-		} else if IsFullCommitSHA(l.SHA) && (len(l.SHA) == 64 || !stored.sha256Repos[l.Repository]) {
+		} else if len(l.SHA) == 64 && IsFullCommitSHA(l.SHA) {
 			l.Origin = stored.originBySHA[l.SHA]
 			if l.Origin == "" && hasTarget {
 				needsResolve = true
@@ -1120,7 +1116,7 @@ func (d *DB) TranscriptCommitLinkCandidates(ctx context.Context, sessionIDs []st
 					continue
 				}
 				l.SHA = prev.sha
-			} else if IsFullCommitSHA(l.SHA) && (len(l.SHA) == 64 || !stored.sha256Repos[l.Repository]) {
+			} else if len(l.SHA) == 64 && IsFullCommitSHA(l.SHA) {
 				if !hasTarget || stored.originBySHA[l.SHA] != "" {
 					continue
 				}

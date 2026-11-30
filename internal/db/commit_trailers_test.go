@@ -108,8 +108,13 @@ func TestTrailerCommitLinksOrdering(t *testing.T) {
 	commit.Ordinal = 1
 	commit.Timestamp = "2026-10-30T10:30:00Z"
 	insertMessages(t, d, prompt, commit)
+	_, err := d.StoreResolvedCommitLinks(t.Context(), []CommitLink{{
+		SessionID: "session-a", SHA: transcriptSHA, Branch: "main", Subject: "Exact",
+		MessageOrdinal: 1, CallIndex: 0, ToolUseID: "commit-call", CommittedAt: "2026-10-30T10:30:00Z",
+	}})
+	require.NoError(t, err)
 	sha := strings.Repeat("b", 40)
-	_, err := d.StoreTrailerCommitLinks(t.Context(), "repo", "", []gitlog.TrailerCommit{{
+	_, err = d.StoreTrailerCommitLinks(t.Context(), "repo", "", []gitlog.TrailerCommit{{
 		SHA: sha, CommittedAt: "2026-10-30T10:34:00Z", Sessions: []string{"claude:session-a"},
 	}})
 	require.NoError(t, err)

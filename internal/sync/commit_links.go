@@ -190,11 +190,13 @@ func (e *Engine) resolvePendingCommitLinksLocked(ctx context.Context) int {
 				continue
 			}
 			surviving := e.survivingTrailerCwd(c.Machine, expandedRepo)
-			identity := e.cachedProjectIdentity(c.Machine, surviving)
 			cacheKey := c.Machine + "\x00" + surviving
-			if (identity.gitDir == "" || identity.gitRemote == "") && !refreshedIdentity[cacheKey] {
+			var identity projectIdentityCacheEntry
+			if !refreshedIdentity[cacheKey] {
 				refreshedIdentity[cacheKey] = true
 				identity = e.refreshProjectIdentity(c.Machine, surviving)
+			} else {
+				identity = e.cachedProjectIdentity(c.Machine, surviving)
 			}
 			if identity.gitDir == "" {
 				continue
@@ -306,20 +308,18 @@ func (e *Engine) resolvePendingCommitLinksLocked(ctx context.Context) int {
 			var queries []gitlog.CommitPrefixCandidate
 			for _, c := range batch.candidates {
 				if len(c.SHA) == 40 && !isSHA256 {
-					if batch.origin != "" {
-						toStore = append(toStore, db.CommitLink{
-							SessionID:      c.SessionID,
-							SHA:            c.SHA,
-							Branch:         c.Branch,
-							Subject:        c.Subject,
-							Repository:     c.Repository,
-							Origin:         batch.origin,
-							MessageOrdinal: c.MessageOrdinal,
-							CallIndex:      c.CallIndex,
-							ToolUseID:      c.ToolUseID,
-							CommittedAt:    c.CommittedAt,
-						})
-					}
+					toStore = append(toStore, db.CommitLink{
+						SessionID:      c.SessionID,
+						SHA:            c.SHA,
+						Branch:         c.Branch,
+						Subject:        c.Subject,
+						Repository:     c.Repository,
+						Origin:         batch.origin,
+						MessageOrdinal: c.MessageOrdinal,
+						CallIndex:      c.CallIndex,
+						ToolUseID:      c.ToolUseID,
+						CommittedAt:    c.CommittedAt,
+					})
 					continue
 				}
 				toResolve = append(toResolve, c)

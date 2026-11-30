@@ -99,6 +99,12 @@ func TestWhyHumanCommitEvidence(t *testing.T) {
 					{SessionID: "s-commit", CallIndex: 1, ToolName: "Bash", Category: "Bash", ToolUseID: "commit-call-two", InputJSON: `{"command":"git commit -m fix","workdir":"/work/example"}`, ResultContent: "[feature/parser abc1234567890123456789012345678901234567] Fix parser"},
 				}},
 			}))
+			_, err = d.StoreResolvedCommitLinks(t.Context(), []db.CommitLink{{
+				SessionID: "s-commit", SHA: "abc1234567890123456789012345678901234567",
+				Branch: "feature/parser", Subject: "Fix parser", Repository: "/work/example",
+				MessageOrdinal: 1, CallIndex: 1, ToolUseID: "commit-call-two", CommittedAt: "2026-01-02T03:04:05Z",
+			}})
+			require.NoError(t, err)
 			switch state {
 			case "trashed":
 				require.NoError(t, d.SoftDeleteSession(t.Context(), "s-commit"))
@@ -221,6 +227,11 @@ func TestWhyRecordedPrompts(t *testing.T) {
 		)
 	}
 	require.NoError(t, d.InsertMessages(t.Context(), messages))
+	_, err = d.StoreResolvedCommitLinks(t.Context(), []db.CommitLink{
+		{SessionID: "claude:recorded", SHA: firstSHA, Branch: "main", Subject: "Accept recorded prompt 0", Repository: "/work/example", MessageOrdinal: 1, CallIndex: 0, ToolUseID: "commit-0"},
+		{SessionID: "claude:recorded", SHA: secondSHA, Branch: "main", Subject: "Accept recorded prompt 1", Repository: "/work/example", MessageOrdinal: 3, CallIndex: 0, ToolUseID: "commit-1"},
+	})
+	require.NoError(t, err)
 	require.NoError(t, d.Close())
 	t.Chdir(repo)
 	t.Run("JSON links match commits", func(t *testing.T) {
