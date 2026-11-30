@@ -45,9 +45,9 @@ agentsview daemon status
 agentsview daemon restart
 ```
 
-If you set a non-loopback host in `config.toml`, or in `AGENTSVIEW_HOST` under
-a [container deployment](/docs/configuration/#container-deployment), you must
-also enable `require_auth`. Otherwise, the server refuses to start instead of
+If you set a non-loopback host in `config.toml`, or in `AGENTSVIEW_HOST` under a
+[container deployment](/docs/configuration/#container-deployment), you must also
+enable `require_auth`. Otherwise, the server refuses to start instead of
 persistently exposing an unauthenticated API. The `--host` flag remains
 available for one-off unauthenticated binds.
 
@@ -62,8 +62,8 @@ header.
 
 !!! note
 
-    Older configs may still use `remote_access = true`. AgentsView still reads
-    that legacy key, but new setups should use `require_auth = true`.
+    Older configs may still use `remote_access = true`. AgentsView still reads that
+    legacy key, but new setups should use `require_auth = true`.
 
 ## Authentication
 
@@ -105,8 +105,8 @@ directory. Changing `host` creates a new namespace and can duplicate sessions
 from the same machine, while reusing it for a different machine can reuse stale
 cached state. If the same logical machine moves, changing only `url` is fine.
 
-Sessions keep `host` as their machine name. When the remote's AgentsView
-reports its installation identity, per-machine reporting exports
+Sessions keep `host` as their machine name. When the remote's AgentsView reports
+its installation identity, per-machine reporting exports
 (`agentsview export hour --by-machine`) and the change stream name those
 sessions by that identity instead. The remote's own archive uses the same
 identity, so a consumer that receives exports from both can tell they describe
@@ -135,10 +135,10 @@ remote-controlled URLs or response bodies. Common summaries point to the
 specific fix:
 
 - A rejected token means the collector's per-host `token` does not match the
-  remote daemon's `auth_token`.
+    remote daemon's `auth_token`.
 - A missing endpoint means the remote host needs a newer AgentsView.
 - Connection refusal usually means the daemon is not running, is still bound to
-  loopback, or uses a different port than the URL.
+    loopback, or uses a different port than the URL.
 - DNS and timeout messages point back to the configured `url`.
 
 A bare `agentsview source sync` treats offline, unreachable, and timed-out
@@ -188,11 +188,11 @@ without asking for a password or passphrase. Test it first:
 ssh -o BatchMode=yes user@devbox.example.com true
 ```
 
-Then run `agentsview source sync --host devbox`. A bare `agentsview source sync`,
-the daemon's periodic `interval` sync, and full rebuilds also include SSH hosts.
-Sessions get the same IDs, machine name, and paths as HTTP hosts, and mirrors,
-manifests, and delta transfers work as described in
-[Incremental sync](#incremental-sync).
+Then run `agentsview source sync --host devbox`. A bare
+`agentsview source sync`, the daemon's periodic `interval` sync, and full
+rebuilds also include SSH hosts. Sessions get the same IDs, machine name, and
+paths as HTTP hosts, and mirrors, manifests, and delta transfers work as
+described in [Incremental sync](#incremental-sync).
 
 A daemon started by a service manager may not see your SSH agent. For
 daemon-driven SSH sync, set `IdentityAgent` in `~/.ssh/config` or use a key
@@ -229,12 +229,12 @@ for a usable binary. AgentsView picks the first match:
 
 1. The cached binary for this version under `~/.cache/agentsview/bin/`.
 1. An `agentsview` on the remote's `PATH` that speaks the same remote-sync
-   protocol version. Your own install wins over an upload. AgentsView first runs
-   `agentsview version` and skips a `PATH` binary older than v0.23.0, or one
-   whose version is not a release number, such as `dev` or a bare commit hash.
-   Releases before v0.23.0 start a server instead of answering.
+    protocol version. Your own install wins over an upload. AgentsView first
+    runs `agentsview version` and skips a `PATH` binary older than v0.23.0, or
+    one whose version is not a release number, such as `dev` or a bare commit
+    hash. Releases before v0.23.0 start a server instead of answering.
 1. An upload, described next. Sync progress shows
-   `Installing agentsview on <host>` while it runs.
+    `Installing agentsview on <host>` while it runs.
 
 A release build downloads `agentsview_<version>_<os>_<arch>.tar.gz` from the
 GitHub release for its version and checks it against the release's `SHA256SUMS`.
@@ -257,7 +257,7 @@ messages:
 
 - `Could not resolve hostname`
 - `connect to host ... port ...: Connection refused`, `Connection timed out`,
-  `Operation timed out`, `No route to host`, or `Network is unreachable`
+    `Operation timed out`, `No route to host`, or `Network is unreachable`
 - `Connection timed out during banner exchange`
 
 These also cover a `ProxyJump` host that is down. AgentsView reports every other
@@ -273,28 +273,28 @@ AgentsView reports that as a failure instead of skipping the host.
 ### Limits
 
 - Remotes must run Linux or macOS on amd64 or arm64. Windows remotes are not
-  supported.
+    supported.
 - Release Linux binaries link against glibc. On a remote with an older glibc,
-  the check after install fails and the error shows its output.
+    the check after install fails and the error shows its output.
 - Discovery sees the environment of a non-interactive SSH session. Variables set
-  only in interactive shell start-up files are not visible.
+    only in interactive shell start-up files are not visible.
 - A shell start-up file that prints to stdout in non-interactive sessions
-  corrupts the response stream, as it does for `scp` and `rsync`. Sync then
-  fails with an error that names this cause.
+    corrupts the response stream, as it does for `scp` and `rsync`. Sync then
+    fails with an error that names this cause.
 - The first sync to a remote, and the first after each upgrade, uploads about 50
-  MB. A development build uploads itself again after each rebuild.
+    MB. A development build uploads itself again after each rebuild.
 - AgentsView removes each snapshot after adding it to the archive. A `serve`
-  process killed with `SIGKILL` can leave `agentsview-sqlite-snapshot-*`
-  directories on the remote. Later syncs do not clean them; delete them when no
-  sync is active. Snapshots use `<user cache>/agentsview/tmp` first
-  (`~/.cache/agentsview/tmp` on Linux), unless a temporary directory override
-  is set; then they use the temp
-  directory first. They try the other location if the first fails. The temp
-  directory follows `TMPDIR` on Unix, `TMP` or `TEMP` on Windows, and
-  `SystemTemp` for Windows SYSTEM processes, or the platform default.
+    process killed with `SIGKILL` can leave `agentsview-sqlite-snapshot-*`
+    directories on the remote. Later syncs do not clean them; delete them when
+    no sync is active. Snapshots use `<user cache>/agentsview/tmp` first
+    (`~/.cache/agentsview/tmp` on Linux), unless a temporary directory override
+    is set; then they use the temp directory first. They try the other location
+    if the first fails. The temp directory follows `TMPDIR` on Unix, `TMP` or
+    `TEMP` on Windows, and `SystemTemp` for Windows SYSTEM processes, or the
+    platform default.
 - Offline detection depends on OpenSSH's English error text. With another ssh
-  client or new OpenSSH wording, AgentsView reports an unreachable host as a
-  failure instead of skipping it.
+    client or new OpenSSH wording, AgentsView reports an unreachable host as a
+    failure instead of skipping it.
 
 ## Incremental sync
 
@@ -320,42 +320,42 @@ syncable source corpus for it.
 ### How a sync works
 
 1. The collector asks the remote daemon for its resolved agent roots. The remote
-   controls this allowlist, and the collector cannot name arbitrary roots.
+    controls this allowlist, and the collector cannot name arbitrary roots.
 1. The collector locks the host mirror and requests a gzip-compressed manifest
-   of regular, non-symlink files. Each entry carries its absolute remote path,
-   size, and modification time.
+    of regular, non-symlink files. Each entry carries its absolute remote path,
+    size, and modification time.
 1. The remote sends manifest entries sorted by mirror path. As each entry
-   arrives, the collector walks the mirror in the same order and compares file
-   size and modification time at microsecond precision, so it holds neither the
-   manifest nor the mirror listing in memory. It schedules missing or changed
-   files for fetch and removes mirror files that disappeared from the manifest.
-   Each list stays in memory up to 4 MiB of paths and spills to a temporary file
-   next to the mirror past that. Before changing the mirror, the collector
-   durably merges those paths into a bounded recovery journal next to the
-   mirror. When more than 8,192 files change, or their paths add up to more than
-   2 MiB, the journal records one full import instead, and that sync re-reads
-   every session from the host.
+    arrives, the collector walks the mirror in the same order and compares file
+    size and modification time at microsecond precision, so it holds neither
+    the manifest nor the mirror listing in memory. It schedules missing or
+    changed files for fetch and removes mirror files that disappeared from the
+    manifest. Each list stays in memory up to 4 MiB of paths and spills to a
+    temporary file next to the mirror past that. Before changing the mirror,
+    the collector durably merges those paths into a bounded recovery journal
+    next to the mirror. When more than 8,192 files change, or their paths add
+    up to more than 2 MiB, the journal records one full import instead, and
+    that sync re-reads every session from the host.
 1. The collector requests only missing or changed files in requests of at most 4
-   MiB of paths each. When every manifest file needs fetching, it requests a
-   full archive instead of sending the full file list. Archive transfers prefer
-   Zstandard compression, while gzip remains available through HTTP encoding
-   negotiation. Manifests use gzip.
+    MiB of paths each. When every manifest file needs fetching, it requests a
+    full archive instead of sending the full file list. Archive transfers
+    prefer Zstandard compression, while gzip remains available through HTTP
+    encoding negotiation. Manifests use gzip.
 1. For a changed file that the mirror already holds, the request also sends the
-   mirror copy's length and a SHA-256 hash of its last 64 KiB. When the file is
-   a JSON Lines `.jsonl` transcript, the remote copy is longer, and its bytes
-   before that length end the same way, the remote sends only the bytes past it
-   and the collector appends them to the mirror copy. Agent transcripts grow by
-   appending, so a long session transfers only its new lines. Any other file,
-   such as a SQLite database that rewrites earlier pages as it grows, and every
-   file from a remote that predates this check, arrives whole. If an append
-   fails partway, the mirror copy stays at its old length, so the next sync
-   fetches the file again.
+    mirror copy's length and a SHA-256 hash of its last 64 KiB. When the file
+    is a JSON Lines `.jsonl` transcript, the remote copy is longer, and its
+    bytes before that length end the same way, the remote sends only the bytes
+    past it and the collector appends them to the mirror copy. Agent
+    transcripts grow by appending, so a long session transfers only its new
+    lines. Any other file, such as a SQLite database that rewrites earlier
+    pages as it grows, and every file from a remote that predates this check,
+    arrives whole. If an append fails partway, the mirror copy stays at its old
+    length, so the next sync fetches the file again.
 1. The collector extracts the archive into the mirror with remote modification
-   times preserved. AgentsView classifies the pending journal paths and imports
-   only their affected sources. If a provider's exact scope cannot be proven, it
-   falls back to discovery under that provider's roots without widening other
-   providers. AgentsView retires the journal only after session writes and the
-   remote skip cache are durable.
+    times preserved. AgentsView classifies the pending journal paths and
+    imports only their affected sources. If a provider's exact scope cannot be
+    proven, it falls back to discovery under that provider's roots without
+    widening other providers. AgentsView retires the journal only after session
+    writes and the remote skip cache are durable.
 
 An explicit full import reparses the complete mirror without forcing unchanged
 bytes across the network. If a rejected delta request requires a full archive,
@@ -413,18 +413,18 @@ instead, so caches, extension state, and credential files stored near the
 sessions never enter the manifest, the archive, or the mirror:
 
 - **Cursor** exports only the transcript files its parser discovers under each
-  project's `agent-transcripts/` directory.
+    project's `agent-transcripts/` directory.
 - **VS Code Copilot** exports only chat session files under
-  `workspaceStorage/<hash>/chatSessions/` and
-  `globalStorage/{emptyWindowChatSessions,transferredChatSessions}/`, plus each
-  exporting workspace's `workspace.json` for project attribution.
+    `workspaceStorage/<hash>/chatSessions/` and
+    `globalStorage/{emptyWindowChatSessions,transferredChatSessions}/`, plus
+    each exporting workspace's `workspace.json` for project attribution.
 - **Zed** exports `threads/threads.db` as a consistent SQLite snapshot taken
-  with the online backup API, so committed write-ahead-log data arrives as one
-  standalone database without `-wal` or `-shm` sidecars. Hermes state databases
-  use the same snapshot mechanism.
+    with the online backup API, so committed write-ahead-log data arrives as one
+    standalone database without `-wal` or `-shm` sidecars. Hermes state
+    databases use the same snapshot mechanism.
 - **RooCode** and **Kilo Legacy** export only their discovered per-task session
-  files, **Poolside** narrows its root to `trajectories/`, and **Windsurf**
-  exports the sanitized copy described above.
+    files, **Poolside** narrows its root to `trajectories/`, and **Windsurf**
+    exports the sanitized copy described above.
 
 Budget mirror disk for the curated session files only, not for the full
 application-data directories those editors keep around them. When the last
@@ -445,7 +445,7 @@ A full HTTP transfer happens in these cases:
 - the per-host mirror is new or was removed
 - every manifest file is missing or changed
 - a delta request is rejected after a manifest succeeded, in which case the
-  collector retries once with a full archive
+    collector retries once with a full archive
 
 Windsurf's curated export is also fetched in full on every sync, independently
 of the directory-scoped archive decision.
@@ -521,12 +521,12 @@ accept the query parameter.
 
 The bind address, browser URL, and trusted origins serve different purposes:
 
-| Setting | Purpose |
-| --- | --- |
-| `--host` / `--port` | Choose the backend HTTP listener (default `127.0.0.1:8080`). |
-| `--proxy-bind-host` / `--public-port` | Choose the managed Caddy listener when `--proxy caddy` is enabled. |
-| `--public-url` | Choose the browser URL and add it to the trusted origins. Managed Caddy also uses it as its site address. |
-| `--public-origin` | Add trusted origins for request `Host` and `Origin` checks without selecting a browser URL. |
+| Setting                               | Purpose                                                                                                   |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `--host` / `--port`                   | Choose the backend HTTP listener (default `127.0.0.1:8080`).                                              |
+| `--proxy-bind-host` / `--public-port` | Choose the managed Caddy listener when `--proxy caddy` is enabled.                                        |
+| `--public-url`                        | Choose the browser URL and add it to the trusted origins. Managed Caddy also uses it as its site address. |
+| `--public-origin`                     | Add trusted origins for request `Host` and `Origin` checks without selecting a browser URL.               |
 
 If you already operate a hostname or reverse proxy, pass the URL you intend to
 open in the browser:
@@ -538,8 +538,8 @@ agentsview serve --public-url https://agents.example.com
 This setting does not configure DNS, port forwarding, certificates, or an
 external reverse proxy. The startup message labels it **browser URL**, separate
 from the backend's listening address, and does not confirm that the URL is
-reachable. Here, "public" means the client-facing address, which may be local
-or private.
+reachable. Here, "public" means the client-facing address, which may be local or
+private.
 
 Opening that URL locally helps when you want the same HTTPS hostname and proxy
 route as other clients. Direct backend access uses a different browser origin,
@@ -550,8 +550,8 @@ Use a concrete hostname or IP in `--public-url`. Wildcard addresses such as
 `0.0.0.0` and `::` select listening interfaces, so put them in `--host` or
 `--proxy-bind-host` instead of the browser URL.
 
-To add trusted origins without choosing a browser URL, use `--public-origin`.
-It works on its own or alongside `--public-url`:
+To add trusted origins without choosing a browser URL, use `--public-origin`. It
+works on its own or alongside `--public-url`:
 
 ```bash
 agentsview serve \
@@ -609,8 +609,8 @@ location /av/ {
 
 The same flag works with `serve --background`. Because the configuration-only
 `daemon start` and `daemon restart` commands do not accept serve-specific flags,
-start a subpath-mounted background server with `agentsview serve --background
---base-path /av`.
+start a subpath-mounted background server with
+`agentsview serve --background --base-path /av`.
 
 ### Forwarded dev environments
 
@@ -702,8 +702,8 @@ handles the public socket.
 !!! warning "Enable auth first"
 
     Managed Caddy exposes a public endpoint. Set `require_auth = true` in
-    `~/.agentsview/config.toml` before starting the server, or the proxy will
-    front an unauthenticated API. See [Quick Setup](#quick-setup).
+    `~/.agentsview/config.toml` before starting the server, or the proxy will front
+    an unauthenticated API. See [Quick Setup](#quick-setup).
 
 ```bash
 agentsview serve \
@@ -713,15 +713,15 @@ agentsview serve \
   --tls-key /path/to/key.pem
 ```
 
-| Flag                | Default     | Description                                           |
-| ------------------- | ----------- | ----------------------------------------------------- |
-| `--proxy`           |             | Proxy mode — currently `caddy`                        |
-| `--caddy-bin`       | `caddy`     | Path to the Caddy binary                              |
-| `--proxy-bind-host` | `127.0.0.1` | Interface for Caddy to bind                           |
-| `--public-port`     | URL port or `8443`      | Managed Caddy HTTP/HTTPS listener and URL port                      |
-| `--tls-cert`        |             | TLS certificate file path                             |
-| `--tls-key`         |             | TLS key file path                                     |
-| `--allowed-subnet`  |             | Client CIDR allowlist (repeatable or comma-separated) |
+| Flag                | Default            | Description                                           |
+| ------------------- | ------------------ | ----------------------------------------------------- |
+| `--proxy`           |                    | Proxy mode — currently `caddy`                        |
+| `--caddy-bin`       | `caddy`            | Path to the Caddy binary                              |
+| `--proxy-bind-host` | `127.0.0.1`        | Interface for Caddy to bind                           |
+| `--public-port`     | URL port or `8443` | Managed Caddy HTTP/HTTPS listener and URL port        |
+| `--tls-cert`        |                    | TLS certificate file path                             |
+| `--tls-key`         |                    | TLS key file path                                     |
+| `--allowed-subnet`  |                    | Client CIDR allowlist (repeatable or comma-separated) |
 
 Caddy must already be installed and on `PATH` unless you override it with
 `--caddy-bin`.
@@ -735,10 +735,11 @@ requires `--tls-cert` and `--tls-key`, and HTTP must omit them.
 
 - If the URL has an explicit port, Caddy uses that port.
 - If the URL omits a port, Caddy uses `--public-port`, or `8443` when the flag
-  is unset. For example, `--proxy caddy --public-url https://agents.example.com`
-  resolves to `https://agents.example.com:8443`, not port 443.
+    is unset. For example,
+    `--proxy caddy --public-url https://agents.example.com` resolves to
+    `https://agents.example.com:8443`, not port 443.
 - If both the URL and `--public-port` specify ports, they must match. For HTTPS
-  on port 443, pass `--public-port 443` or put `:443` in the URL.
+    on port 443, pass `--public-port 443` or put `:443` in the URL.
 
 Caddy binds to `127.0.0.1` by default, even when the URL contains a remote
 hostname. To accept LAN connections, set `--proxy-bind-host` and an
@@ -770,8 +771,8 @@ Requests from outside the allowed subnets receive `403`.
 
 ## Settings page
 
-You can also configure remote access from the **Settings** page. In the
-**Remote access** section, you can:
+You can also configure remote access from the **Settings** page. In the **Remote
+access** section, you can:
 
 - toggle `require_auth`
 - view the auto-generated auth token
@@ -783,20 +784,20 @@ Auth changes take effect as soon as you flip the toggle.
 
 ## CLI flags reference
 
-| Flag                | Default     | Description                                         |
-| ------------------- | ----------- | --------------------------------------------------- |
-| `--host`            | `127.0.0.1` | Interface to bind                                   |
-| `--require-auth`    | `false`     | Require a bearer token for API requests             |
-| `--public-url`      |             | Browser URL, also added to trusted origins             |
-| `--public-origin`   |             | Trusted browser origin (repeatable/comma-separated) |
-| `--write-timeout`   | `30s`       | API response deadline; long-running routes are exempt; `0` disables it |
-| `--proxy`           |             | Managed proxy mode (`caddy`)                        |
-| `--caddy-bin`       | `caddy`     | Caddy binary path                                   |
-| `--proxy-bind-host` | `127.0.0.1` | Interface for managed proxy                         |
-| `--public-port`     | URL port or `8443`      | Managed Caddy HTTP/HTTPS listener and URL port                     |
-| `--tls-cert`        |             | TLS certificate path                                |
-| `--tls-key`         |             | TLS key path                                        |
-| `--allowed-subnet`  |             | Client CIDR allowlist (repeatable/comma-separated)  |
+| Flag                | Default            | Description                                                            |
+| ------------------- | ------------------ | ---------------------------------------------------------------------- |
+| `--host`            | `127.0.0.1`        | Interface to bind                                                      |
+| `--require-auth`    | `false`            | Require a bearer token for API requests                                |
+| `--public-url`      |                    | Browser URL, also added to trusted origins                             |
+| `--public-origin`   |                    | Trusted browser origin (repeatable/comma-separated)                    |
+| `--write-timeout`   | `30s`              | API response deadline; long-running routes are exempt; `0` disables it |
+| `--proxy`           |                    | Managed proxy mode (`caddy`)                                           |
+| `--caddy-bin`       | `caddy`            | Caddy binary path                                                      |
+| `--proxy-bind-host` | `127.0.0.1`        | Interface for managed proxy                                            |
+| `--public-port`     | URL port or `8443` | Managed Caddy HTTP/HTTPS listener and URL port                         |
+| `--tls-cert`        |                    | TLS certificate path                                                   |
+| `--tls-key`         |                    | TLS key path                                                           |
+| `--allowed-subnet`  |                    | Client CIDR allowlist (repeatable/comma-separated)                     |
 
 ## Config file reference
 
@@ -823,12 +824,12 @@ allowed_subnets = ["192.168.1.0/24"]
 | `host`                  | Server bind interface; non-loopback values require `require_auth = true`   |
 | `require_auth`          | Require bearer-token authentication for API access                         |
 | `auth_token`            | Auto-generated 256-bit bearer token; overridden by `AGENTSVIEW_AUTH_TOKEN` |
-| `public_url`            | Browser URL, trusted origin, and managed Caddy site address                                      |
-| `public_origins`        | Additional trusted origins for request Host/Origin checks                                            |
+| `public_url`            | Browser URL, trusted origin, and managed Caddy site address                |
+| `public_origins`        | Additional trusted origins for request Host/Origin checks                  |
 | `proxy.mode`            | Managed proxy mode (`caddy`)                                               |
 | `proxy.bin`             | Path to proxy binary                                                       |
 | `proxy.bind_host`       | Interface for proxy to bind                                                |
-| `proxy.public_port`     | Managed Caddy HTTP/HTTPS listener and URL port                                                    |
+| `proxy.public_port`     | Managed Caddy HTTP/HTTPS listener and URL port                             |
 | `proxy.tls_cert`        | TLS certificate path                                                       |
 | `proxy.tls_key`         | TLS key path                                                               |
 | `proxy.allowed_subnets` | CIDR allowlist for proxy connections                                       |
