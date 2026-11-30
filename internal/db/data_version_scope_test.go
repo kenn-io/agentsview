@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -210,4 +211,18 @@ func TestScopedUpgradePending(t *testing.T) {
 	cancel()
 	_, err = d.ScopedUpgradePending(canceled)
 	assert.ErrorIs(t, err, context.Canceled)
+}
+
+func TestCompleteScopedUpgradeWithoutPending(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "archive.db")
+	d := testDBAtPath(t, path, "source")
+	dropToolSubstringIndexForTest(t, d)
+	require.NoError(t, d.Close())
+	d, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, d.Close()) })
+	require.True(t, d.SearchRepairPending())
+	require.NoError(t, d.CompleteScopedUpgrade(ctx))
+	assert.True(t, d.SearchRepairPending())
 }
