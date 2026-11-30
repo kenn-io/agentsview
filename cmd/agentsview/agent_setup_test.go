@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -516,7 +517,42 @@ func TestAgentSetupInstallsSessionStartHook(t *testing.T) {
 			}
 			require.Contains(t, commands, "user-hook")
 			require.Len(t, commands, 2, string(data))
-			require.Contains(t, strings.Join(commands, "\n"), "agentsview memory session-start --hook")
+			// PATH finds a different agentsview, so the hook names the
+			// binary that ran setup.
+			self, err := os.Executable()
+			require.NoError(t, err)
+			require.Contains(t, commands, self+" memory session-start --hook")
 		})
+	}
+}
+
+func TestHookExecutableNamesThisBinaryWhenPathFindsAnother(t *testing.T) {
+	dir := t.TempDir()
+	self := filepath.Join(dir, "apps", "agentsview")
+	other := filepath.Join(dir, "elsewhere", "agentsview")
+	for _, path := range []string{self, other} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	running := func() (string, error) { return self, nil }
+
+	// Kenn installs apps outside PATH on Windows: nothing on PATH.
+	notFound := func(string) (string, error) { return "", exec.ErrNotFound }
+	if got := hookExecutable(running, notFound); got != self {
+		t.Fatalf("with nothing on PATH, hook runs %q, want %q", got, self)
+	}
+	// PATH finds a different agentsview, which the hook must not run.
+	found := func(string) (string, error) { return other, nil }
+	if got := hookExecutable(running, found); got != self {
+		t.Fatalf("with another agentsview on PATH, hook runs %q, want %q", got, self)
+	}
+	// PATH finds this binary, so the bare name keeps working across updates.
+	same := func(string) (string, error) { return self, nil }
+	if got := hookExecutable(running, same); got != "agentsview" {
+		t.Fatalf("with this binary on PATH, hook runs %q, want the bare name", got)
 	}
 }
