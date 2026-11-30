@@ -325,3 +325,157 @@ for (const width of [320, 360, 400]) {
     await page.unrouteAll({ behavior: "wait" });
   });
 }
+
+const PHONE_SESSION = "test-session-duration-showcase";
+const PHONE_LOCALES = ["en", "zh-CN", "zh-TW", "ko", "fr", "ja", "az", "es"];
+
+// Opens a resumable session at 320px with a long model name, a terminal
+// opener, and the given interface language.
+async function openPhoneHeader(page: Page, locale: string) {
+  await page.addInitScript((value) => {
+    localStorage.setItem("agentsview-locale", value);
+  }, locale);
+  await page.route("**/api/v1/sessions/*/messages*", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    for (const message of body.messages ?? []) {
+      if (message.role !== "assistant") continue;
+      message.model = "claude-opus-4-6-20260101-extended-context";
+      message.reasoning_effort = "high";
+    }
+    await route.fulfill({ response, json: body });
+  });
+  await page.route("**/api/v1/openers", (route) =>
+    route.fulfill({
+      json: {
+        openers: [{ id: "wt", name: "Windows Terminal", kind: "terminal", bin: "wt" }],
+      },
+    }),
+  );
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto(`/sessions/${PHONE_SESSION}`);
+  await expect(page.locator(".model-badge")).toBeVisible();
+  await expect(page.locator(".session-breadcrumb .open-group")).toBeVisible();
+}
+
+// Reads the phone header in one layout pass: the metadata viewport and
+// every control outside it that falls past either screen edge.
+async function phoneHeaderLayout(page: Page) {
+  return page.evaluate(() => {
+    const header = document.querySelector(".session-breadcrumb")!;
+    const meta = header.querySelector<HTMLElement>(".meta-groups")!;
+    const offscreen = [
+      ...header.querySelectorAll<HTMLElement>("button, input, a[href], .open-group"),
+    ]
+      .filter((el) => !meta.contains(el))
+      .filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && (r.left < -0.5 || r.right > window.innerWidth + 0.5);
+      })
+      .map((el) => el.getAttribute("aria-label") ?? el.className);
+    return {
+      metaWidth: meta.clientWidth,
+      metaOverflow: meta.scrollWidth - meta.clientWidth,
+      // A classic scrollbar takes height from the strip's content box.
+      nativeScrollbar: meta.offsetHeight - meta.clientHeight,
+      offscreen,
+      pageOverflow: document.documentElement.scrollWidth - window.innerWidth,
+    };
+  });
+}
+
+async function expectPhoneHeaderFits(page: Page, state: string) {
+  // The header rewraps as late session data arrives, so retry until the
+  // layout settles.
+  await expect(async () => {
+    const layout = await phoneHeaderLayout(page);
+    expect(layout.metaWidth, `${state}: metadata viewport`).toBeGreaterThanOrEqual(48);
+    expect(layout.nativeScrollbar, `${state}: classic scrollbar`).toBe(0);
+    expect(layout.offscreen, `${state}: controls off screen`).toEqual([]);
+    expect(layout.pageOverflow, `${state}: page overflow`).toBeLessThanOrEqual(0);
+  }).toPass({ timeout: 1_500 });
+}
+
+for (const locale of PHONE_LOCALES) {
+  test(`the 320px header keeps its metadata scrollable and its controls on screen in ${locale}`, async ({
+    playwright,
+    browserName,
+  }, testInfo) => {
+    // Show classic scrollbars, as a desktop browser narrowed to phone
+    // width does, so a native scrollbar on the metadata strip is measured.
+    const browser = await playwright[browserName].launch({
+      ignoreDefaultArgs: ["--hide-scrollbars"],
+    });
+    try {
+      const page = await browser.newPage({ baseURL: testInfo.project.use.baseURL });
+      await openPhoneHeader(page, locale);
+      await expectPhoneHeaderFits(page, "normal");
+
+      // A sideways wheel over the strip brings its last item into view.
+      // Usage badges can arrive after the first wheel, so wheel again on
+      // each retry.
+      const meta = page.locator(".session-breadcrumb .meta-groups");
+      expect((await phoneHeaderLayout(page)).metaOverflow).toBeGreaterThan(0);
+      await expect(async () => {
+        await meta.hover();
+        await page.mouse.wheel(1000, 0);
+        const scrolled = await meta.evaluate((el) => {
+          const items = [...el.querySelectorAll(".meta-group > *")].filter(
+            (item) => item.getBoundingClientRect().width > 0,
+          );
+          const last = items.at(-1)!.getBoundingClientRect();
+          const view = el.getBoundingClientRect();
+          return {
+            scrollLeft: el.scrollLeft,
+            lastInView: last.left >= view.left - 0.5 && last.right <= view.right + 0.5,
+          };
+        });
+        expect(scrolled.scrollLeft).toBeGreaterThan(0);
+        expect(scrolled.lastInView).toBe(true);
+      }).toPass({ timeout: 1_500 });
+      if (locale === "en") {
+        await page.locator(".session-breadcrumb").screenshot({
+          path: testInfo.outputPath("header-320-normal.png"),
+        });
+      }
+
+      // Rename swaps the title for an input; a long name still fits.
+      const renamed = "A much longer session name than a phone header can show";
+      await page.route("**/api/v1/sessions/*/rename", async (route) => {
+        const detail = await (await page.request.get(`/api/v1/sessions/${PHONE_SESSION}`)).json();
+        await route.fulfill({ json: { ...detail, display_name: renamed } });
+      });
+      await page.locator(".session-breadcrumb .actions-btn").click();
+      await page.locator(".actions-menu-item:has(+ .actions-menu-item.danger)").click();
+      const input = page.locator(".session-breadcrumb .rename-input");
+      await expect(input).toBeFocused();
+      await input.fill(renamed);
+      await expectPhoneHeaderFits(page, "rename");
+      if (locale === "en") {
+        await page.locator(".session-breadcrumb").screenshot({
+          path: testInfo.outputPath("header-320-rename.png"),
+        });
+      }
+      await input.press("Enter");
+      await expect(page.locator(".session-breadcrumb .breadcrumb-current")).toHaveText(renamed);
+      await expectPhoneHeaderFits(page, "renamed");
+
+      // A successful launch names the terminal in the Resume button.
+      await page.route("**/api/v1/sessions/*/resume", (route) =>
+        route.fulfill({ json: { launched: true, terminal: "Windows Terminal" } }),
+      );
+      await page.locator(".session-breadcrumb .resume-btn").click();
+      await page.locator(".open-menu-item", { hasText: "Windows Terminal" }).click();
+      await expect(page.locator(".resume-btn.has-feedback-success")).toBeVisible();
+      await expectPhoneHeaderFits(page, "resume feedback");
+      if (locale === "en") {
+        await page.locator(".session-breadcrumb").screenshot({
+          path: testInfo.outputPath("header-320-resumed.png"),
+        });
+      }
+      await page.unrouteAll({ behavior: "wait" });
+    } finally {
+      await browser.close();
+    }
+  });
+}

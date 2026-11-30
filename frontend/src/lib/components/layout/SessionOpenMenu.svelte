@@ -30,9 +30,10 @@
       class:has-feedback-success={openers.feedback !== "" && openers.feedbackKind === "success"}
       class:has-feedback-error={openers.feedback !== "" && openers.feedbackKind === "error"}
       onclick={(e) => { e.stopPropagation(); openers.menuOpen = !openers.menuOpen; }}
-      title={openers.canLaunch
-        ? m.session_breadcrumb_resume_session_in_terminal()
-        : m.session_breadcrumb_session_actions()}
+      title={openers.feedback ||
+        (openers.canLaunch
+          ? m.session_breadcrumb_resume_session_in_terminal()
+          : m.session_breadcrumb_session_actions())}
       aria-label={openers.canLaunch
         ? m.session_breadcrumb_resume_session()
         : m.session_breadcrumb_session_actions()}
@@ -43,11 +44,20 @@
         {:else}
           <CheckIcon size="12" aria-hidden="true" />
         {/if}
-        {openers.feedback}
+        <span class="resume-label">{openers.feedback}</span>
       {:else}
-        {openers.canLaunch
-          ? m.session_breadcrumb_resume()
-          : m.session_breadcrumb_open()}
+        <span class="resume-icon" aria-hidden="true">
+          {#if openers.canLaunch}
+            <SquareTerminalIcon size="12" />
+          {:else}
+            <FolderIcon size="12" />
+          {/if}
+        </span>
+        <span class="resume-label">
+          {openers.canLaunch
+            ? m.session_breadcrumb_resume()
+            : m.session_breadcrumb_open()}
+        </span>
         <ChevronDownIcon size="10" aria-hidden="true" />
       {/if}
     </button>
@@ -194,6 +204,27 @@
 
   .resume-btn.has-feedback-error {
     color: var(--accent-red, #e55);
+  }
+
+  .resume-icon {
+    display: none;
+  }
+
+  /* On phones the trigger is an icon, so the header fits its title,
+     metadata, and actions at 320px. Feedback shows as its status icon,
+     with the message in the tooltip. The button's aria-label names it. */
+  @media (max-width: 640px) {
+    .resume-btn {
+      padding: 1px 6px;
+    }
+
+    .resume-icon {
+      display: flex;
+    }
+
+    .resume-label {
+      display: none;
+    }
   }
 
   .open-menu {

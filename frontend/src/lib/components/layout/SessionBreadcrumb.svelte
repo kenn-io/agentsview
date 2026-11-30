@@ -1,8 +1,10 @@
 <script lang="ts">
+  import { overlayScrollbars } from "@kenn-io/kit-ui";
   import DocbankStatus from "../content/DocbankStatus.svelte";
   import {
     ChartColumnIcon,
     CheckIcon,
+    ChevronLeftIcon,
     EllipsisIcon,
     LightbulbIcon,
     LinkIcon,
@@ -370,7 +372,8 @@
     onclick={onBack}
     title={m.session_breadcrumb_back_to_sessions()}
   >
-    {m.session_breadcrumb_sessions()}
+    <ChevronLeftIcon class="breadcrumb-back-icon" size="14" aria-hidden="true" />
+    <span class="breadcrumb-link-label">{m.session_breadcrumb_sessions()}</span>
   </button>
   <span class="breadcrumb-sep">/</span>
   {#if renaming}
@@ -415,7 +418,7 @@
       <!-- The groups share one wrapper so the phone strip can scroll them
            sideways while the open menu and actions after it stay put and
            their menus are not clipped by the scroller. -->
-      <span class="meta-groups">
+      <span class="meta-groups" {@attach overlayScrollbars({ axis: "x" })}>
         <span class="meta-group meta-identity">
           <span
             class="agent-badge"
@@ -554,6 +557,10 @@
 
   .breadcrumb-link:hover {
     color: var(--accent-blue);
+  }
+
+  .breadcrumb-link :global(.breadcrumb-back-icon) {
+    display: none;
   }
 
   .breadcrumb-sep {
@@ -1037,25 +1044,55 @@
       padding: 0 6px;
     }
 
-    /* The title keeps a readable minimum. The metadata groups take the
-       rest and scroll sideways; the open menu and actions after them stay
-       in view, outside the scroller, so their menus are not clipped. */
-    .breadcrumb-current {
+    /* The back link shrinks to a chevron so a 320px header still fits
+       the title, a usable metadata strip, and every action. Its label
+       stays for screen readers. */
+    .breadcrumb-link {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+
+    .breadcrumb-link :global(.breadcrumb-back-icon) {
+      display: block;
+    }
+
+    .breadcrumb-link-label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+
+    .breadcrumb-sep {
+      display: none;
+    }
+
+    /* The title, or the rename input in its place, keeps a readable
+       minimum. The metadata groups take the rest and scroll sideways; the
+       open menu and actions after them stay in view, outside the
+       scroller, so their menus are not clipped. */
+    .breadcrumb-current,
+    .rename-input {
       flex: 1 1 6em;
-      min-width: 2em;
+      min-width: 6em;
     }
 
     .breadcrumb-meta {
       gap: 1px;
     }
 
+    /* 48px keeps a few characters in view, enough to show the strip
+       scrolls. kit-ui's overlay scrollbar replaces the classic one, which
+       would cover the badges in the 32px header. */
     .meta-groups {
       display: flex;
       align-items: center;
       gap: 1px;
-      min-width: 0;
+      min-width: 48px;
       overflow-x: auto;
-      overscroll-behavior-x: contain;
     }
 
     .meta-identity > .agent-badge {
