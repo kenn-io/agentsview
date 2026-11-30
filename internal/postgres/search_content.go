@@ -298,6 +298,10 @@ func pgContentSearchPredicate(
 	return pgFTSExpression(f.Pattern, column, pb)
 }
 
+func pgToolInputScoped(f db.ContentSearchFilter) bool {
+	return f.SessionID != "" || f.Project != "" || f.ExcludeProject != "" || f.Machine != "" || f.Agent != "" || f.GitBranchExact != "" || f.GitBranch != "" || f.Date != "" || f.DateFrom != "" || f.DateTo != "" || f.ActiveSince != "" || !f.ExcludeActiveSince.IsZero() || len(f.ExcludeSessionIDs) > 0 || f.Scope != ""
+}
+
 // pgToolInputBranch builds the tool_input source branch SQL.
 func pgToolInputBranch(
 	f db.ContentSearchFilter, escapedPat string, pb *paramBuilder,
@@ -306,7 +310,7 @@ func pgToolInputBranch(
 	ilikeParam := pb.add(ilikePat)
 	from := "tool_calls tc"
 	where := fmt.Sprintf(`tc.input_json ILIKE '%%'||%s||'%%' ESCAPE E'\\'`, ilikeParam)
-	if utf8.RuneCountInString(f.Pattern) >= 3 {
+	if !pgToolInputScoped(f) && utf8.RuneCountInString(f.Pattern) >= 3 {
 		from = fmt.Sprintf(`(SELECT * FROM tool_calls WHERE input_json ILIKE '%%'||%s||'%%' ESCAPE E'\\' OFFSET 0) tc`, ilikeParam)
 		where = "TRUE"
 	}
@@ -651,13 +655,13 @@ func pgToolInputCandidateBranch(
 		}
 	}
 	column := "tc.input_json"
-	if selective {
+	if selective && !pgToolInputScoped(f) {
 		column = "input_json"
 	}
 	prefilter := pgPrefilterClause(column, lit, pb)
 	from := "tool_calls tc"
 	where := prefilter + " AND " + db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
-	if selective {
+	if selective && !pgToolInputScoped(f) {
 		from = "(SELECT * FROM tool_calls WHERE " + prefilter + " OFFSET 0) tc"
 		where = db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
 	}

@@ -4,6 +4,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -1434,6 +1435,59 @@ func TestPGToolSearchSameResults(t *testing.T) {
 			assert.Equal(t, "tool-scope-a", page.Matches[0].SessionID)
 			assert.Equal(t, 0, page.Matches[0].Ordinal)
 			assert.Contains(t, page.Matches[0].Snippet, "needle search")
+		})
+	}
+}
+
+func TestPGToolSearchScopedInputWork(t *testing.T) {
+	store := setupContentSearch(t)
+	pg := store.DB()
+	ctx := t.Context()
+	_, err := pg.ExecContext(ctx, `INSERT INTO sessions(id,machine,project,agent,started_at,message_count,user_message_count)
+		SELECT 'scoped-'||n,'machine','project','claude',now(),200,2 FROM generate_series(1,200) n;
+		INSERT INTO messages(session_id,ordinal,role,content)
+		SELECT 'scoped-'||s,n,'assistant','message' FROM generate_series(1,200) s CROSS JOIN generate_series(1,200) n;
+		INSERT INTO tool_calls(session_id,message_ordinal,call_index,tool_name,category,input_json)
+		SELECT 'scoped-'||s,n,0,'Read','Read','commonneedle' FROM generate_series(1,200) s CROSS JOIN generate_series(1,200) n;
+		ANALYZE sessions; ANALYZE messages; ANALYZE tool_calls`)
+	require.NoError(t, err)
+	for _, mode := range []string{"substring", "regex"} {
+		t.Run(mode, func(t *testing.T) {
+			filter := db.ContentSearchFilter{Pattern: "commonneedle", Mode: mode, SessionID: "scoped-1"}
+			pb := &paramBuilder{n: 1, args: []any{filter.SessionID}}
+			var branch string
+			if mode == "regex" {
+				branch = pgToolInputCandidateBranch(filter, []db.RegexText{{Text: filter.Pattern}}, pb)
+			} else {
+				branch = pgToolInputBranch(filter, escapeLike(filter.Pattern), pb)
+			}
+			var encoded []byte
+			err := pg.QueryRowContext(ctx, `EXPLAIN (ANALYZE, FORMAT JSON) WITH scoped AS (SELECT id FROM sessions WHERE id=$1) SELECT * FROM (`+branch+`) q`, pb.args...).Scan(&encoded)
+			require.NoError(t, err)
+			var nodes func(json.RawMessage) float64
+			nodes = func(data json.RawMessage) float64 {
+				var node struct {
+					Relation string            `json:"Relation Name"`
+					Rows     float64           `json:"Actual Rows"`
+					Loops    float64           `json:"Actual Loops"`
+					Plans    []json.RawMessage `json:"Plans"`
+				}
+				require.NoError(t, json.Unmarshal(data, &node))
+				total := 0.0
+				if node.Relation == "tool_calls" {
+					total += node.Rows * node.Loops
+				}
+				for _, child := range node.Plans {
+					total += nodes(child)
+				}
+				return total
+			}
+			var raw []struct {
+				Plan json.RawMessage `json:"Plan"`
+			}
+			require.NoError(t, json.Unmarshal(encoded, &raw))
+			require.Len(t, raw, 1)
+			require.Less(t, nodes(raw[0].Plan), 1000.0, "scoped search should not read every tool call")
 		})
 	}
 }

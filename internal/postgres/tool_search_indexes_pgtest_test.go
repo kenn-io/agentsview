@@ -4,6 +4,8 @@ package postgres
 
 import (
 	"context"
+	"fmt"
+	"math/rand/v2"
 	"testing"
 	"time"
 
@@ -250,5 +252,39 @@ func TestPGToolSearchIndexContendedPushContinues(t *testing.T) {
 	require.True(t, recorded, "next push must record the completed setup")
 	for _, index := range toolSearchIndexesPG {
 		require.True(t, pgIndexValid(ctx, pg, index.name), index.name)
+	}
+}
+
+func TestPGToolSearchOwnerInstallsMissingExtension(t *testing.T) {
+	const schema = "agentsview_tool_index_extension"
+	_, store := prepareUsageSchema(t, schema)
+	pg := store.DB()
+	_, err := pg.ExecContext(t.Context(), `DROP EXTENSION pg_trgm CASCADE`)
+	require.NoError(t, err)
+	_, err = pg.ExecContext(t.Context(), `INSERT INTO sessions(id,machine,project,agent) VALUES('extension-test','machine','project','claude'); INSERT INTO tool_calls(session_id,message_ordinal,call_index,tool_name,category,input_json) VALUES('extension-test',0,0,'Read','Read','needle')`)
+	require.NoError(t, err)
+	role := fmt.Sprintf("tool_search_extension_%x", rand.Uint64())
+	_, err = pg.ExecContext(t.Context(), `CREATE ROLE `+role+`; GRANT USAGE ON SCHEMA `+schema+` TO `+role+`; GRANT SELECT ON `+schema+`.tool_calls TO `+role)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, err := pg.ExecContext(context.WithoutCancel(t.Context()), `RESET ROLE; DROP OWNED BY `+role+`; DROP ROLE `+role)
+		require.NoError(t, err)
+	})
+	pg.SetMaxOpenConns(1)
+	_, err = pg.ExecContext(t.Context(), `SET ROLE `+role)
+	require.NoError(t, err)
+	complete, err := createMissingToolSearchIndexesPG(t.Context(), pg)
+	require.NoError(t, err)
+	require.False(t, complete)
+	var matches int
+	require.NoError(t, pg.QueryRowContext(t.Context(), `SELECT count(*) FROM tool_calls WHERE input_json ILIKE '%needle%'`).Scan(&matches))
+	require.Equal(t, 1, matches)
+	_, err = pg.ExecContext(t.Context(), `RESET ROLE`)
+	require.NoError(t, err)
+	pg.SetMaxOpenConns(0)
+	require.True(t, pushSchemaCurrent(t.Context(), pg))
+	require.NoError(t, (&Sync{pg: pg, schema: schema}).EnsureSchema(t.Context()))
+	for _, index := range toolSearchIndexesPG {
+		require.True(t, pgIndexValid(t.Context(), pg, index.name), index.name)
 	}
 }

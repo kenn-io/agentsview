@@ -1501,8 +1501,21 @@ func createContentSearchIndexesPG(ctx context.Context, pg interface {
 func createMissingToolSearchIndexesPG(ctx context.Context, pg *sql.DB) (complete bool, err error) {
 	ext, err := pgTrgmSchema(ctx, pg)
 	if errors.Is(err, sql.ErrNoRows) {
-		log.Printf("pg schema: tool search indexes unavailable, pg_trgm is absent")
-		return true, nil
+		version, versionErr := sessionVersionColumnPG(ctx, pg)
+		if versionErr != nil {
+			return false, versionErr
+		}
+		if version == "crdb_internal_mvcc_timestamp" {
+			return true, nil
+		}
+		if _, err := pg.ExecContext(ctx, `CREATE EXTENSION IF NOT EXISTS pg_trgm`); err != nil {
+			if ctx.Err() != nil {
+				return false, ctx.Err()
+			}
+			log.Printf("pg schema: tool search indexes unavailable, search will scan: %v", err)
+			return false, nil
+		}
+		ext, err = pgTrgmSchema(ctx, pg)
 	}
 	if err != nil {
 		return false, err
