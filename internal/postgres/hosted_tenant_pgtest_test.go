@@ -28,6 +28,35 @@ type hostedFixture struct {
 	schema, role, tenant, dsn string
 }
 
+type hostedCommitCancelTracer struct{ cancel context.CancelFunc }
+
+func (tracer *hostedCommitCancelTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if strings.EqualFold(data.SQL, "commit") {
+		return context.WithValue(ctx, tracer, true)
+	}
+	return ctx
+}
+
+func (tracer *hostedCommitCancelTracer) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryEndData) {
+	if ctx.Value(tracer) == true {
+		tracer.cancel()
+	}
+}
+
+func TestHostedProvisionSucceedsWhenContextEndsAfterCommit(t *testing.T) {
+	f := newHostedFixture(t, "tenant-cancel-after-commit")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cfg, err := pgx.ParseConfig(testPGURL(t))
+	require.NoError(t, err)
+	cfg.Tracer = &hostedCommitCancelTracer{cancel: cancel}
+	owner := stdlib.OpenDB(*cfg)
+	defer owner.Close()
+	require.NoError(t, EnsureHostedTenant(ctx, owner, f.schema, f.tenant))
+	require.ErrorIs(t, ctx.Err(), context.Canceled)
+	require.NoError(t, CheckHostedTenant(t.Context(), f.runtime, f.schema, f.tenant))
+}
+
 func newHostedFixture(t *testing.T, tenant string) hostedFixture {
 	t.Helper()
 	// The first fixture in a test's database uses the copy of the tenant's
@@ -245,6 +274,7 @@ func TestHostedProvisioningSkipsTrigramIndexesItCannotRelocate(t *testing.T) {
 
 	require.NoError(t, EnsureHostedTenant(t.Context(), owner, "tenant_a", "tenant-a"))
 	assert.Equal(t, "mirror", trigramSchema(t, owner))
+	require.Error(t, BuildToolSearchIndexes(t.Context(), owner, "tenant_a", false))
 	var indexed bool
 	require.NoError(t, owner.QueryRowContext(t.Context(), `SELECT to_regclass('tenant_a.idx_messages_dialogue_trgm') IS NOT NULL`).Scan(&indexed))
 	assert.False(t, indexed)
@@ -796,10 +826,11 @@ func TestHostedTenantUpgradeReconcilesAutomatedHeadlessReviews(t *testing.T) {
 	assert.Equal(t, revAfterUpgrade, revAfterNoop, "idempotent upgrade without changes leaves corpus_revision unchanged")
 }
 
-func TestHostedReprovisionToolIndexKeepsWritesOpen(t *testing.T) {
+func TestHostedToolIndexBuildKeepsWritesOpen(t *testing.T) {
 	f := newHostedFixture(t, "tenant-index-writes")
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
+	require.NoError(t, BuildToolSearchIndexes(ctx, f.admin, f.schema, false))
 	_, err := f.runtime.ExecContext(ctx, `INSERT INTO sessions(id,project,machine,agent) VALUES('first','p','m','claude'),('second','p','m','claude'); INSERT INTO messages(session_id,ordinal,role,content) VALUES('first',0,'assistant','first'),('second',0,'assistant','second')`)
 	require.NoError(t, err)
 	for _, index := range toolSearchIndexesPG {
@@ -815,11 +846,11 @@ func TestHostedReprovisionToolIndexKeepsWritesOpen(t *testing.T) {
 	owner := stdlib.OpenDB(*cfg)
 	t.Cleanup(func() { _ = owner.Close() })
 	result := make(chan error, 1)
-	go func() { result <- EnsureHostedTenant(ctx, owner, f.schema, f.tenant) }()
+	go func() { result <- BuildToolSearchIndexes(ctx, owner, f.schema, false) }()
 	select {
 	case <-gate.ready:
 	case <-ctx.Done():
-		t.Fatal("reprovision did not reach the tool index")
+		t.Fatal("index build did not start")
 	}
 	blocker, err := f.runtime.BeginTx(ctx, nil)
 	require.NoError(t, err)
@@ -845,10 +876,11 @@ func TestHostedReprovisionToolIndexKeepsWritesOpen(t *testing.T) {
 	}
 }
 
-func TestHostedReprovisionIndexTimeoutIsOptional(t *testing.T) {
+func TestHostedToolIndexTimeoutCanRetry(t *testing.T) {
 	f := newHostedFixture(t, "tenant-index-timeout")
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
+	require.NoError(t, BuildToolSearchIndexes(ctx, f.admin, f.schema, false))
 	_, err := f.runtime.ExecContext(ctx, `INSERT INTO sessions(id,project,machine,agent) VALUES('first','p','m','claude'),('second','p','m','claude'); INSERT INTO messages(session_id,ordinal,role,content) VALUES('first',0,'assistant','first'),('second',0,'assistant','second')`)
 	require.NoError(t, err)
 	_, err = f.admin.ExecContext(ctx, `DROP INDEX idx_tool_calls_input_trgm`)
@@ -862,11 +894,11 @@ func TestHostedReprovisionIndexTimeoutIsOptional(t *testing.T) {
 	owner := stdlib.OpenDB(*cfg)
 	t.Cleanup(func() { _ = owner.Close() })
 	result := make(chan error, 1)
-	go func() { result <- EnsureHostedTenant(ctx, owner, f.schema, f.tenant) }()
+	go func() { result <- BuildToolSearchIndexes(ctx, owner, f.schema, false) }()
 	select {
 	case <-gate.ready:
 	case <-ctx.Done():
-		t.Fatal("reprovision did not reach the tool index")
+		t.Fatal("index build did not start")
 	}
 	blocker, err := f.runtime.BeginTx(ctx, nil)
 	require.NoError(t, err)
@@ -874,11 +906,11 @@ func TestHostedReprovisionIndexTimeoutIsOptional(t *testing.T) {
 	_, err = blocker.ExecContext(ctx, `INSERT INTO tool_calls(session_id,message_ordinal,tool_name,category,input_json) VALUES('first',0,'Read','Read','first')`)
 	require.NoError(t, err)
 	close(gate.proceed)
-	require.NoError(t, <-result)
+	require.Error(t, <-result)
 	require.False(t, pgIndexValid(ctx, f.admin, f.schema, "idx_tool_calls_input_trgm"))
 	_, err = f.runtime.ExecContext(ctx, `INSERT INTO tool_calls(session_id,message_ordinal,tool_name,category,input_json) VALUES('second',0,'Read','Read','second')`)
 	require.NoError(t, err)
 	require.NoError(t, blocker.Commit())
-	require.NoError(t, EnsureHostedTenant(ctx, f.admin, f.schema, f.tenant))
+	require.NoError(t, BuildToolSearchIndexes(ctx, f.admin, f.schema, false))
 	require.True(t, pgIndexValid(ctx, f.admin, f.schema, "idx_tool_calls_input_trgm"))
 }

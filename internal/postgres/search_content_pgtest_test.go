@@ -1448,6 +1448,7 @@ func TestPGToolSearchScopedInputWork(t *testing.T) {
 	store := setupContentSearch(t)
 	pg := store.DB()
 	ctx := t.Context()
+	require.NoError(t, BuildToolSearchIndexes(ctx, pg, contentSearchSchema, true))
 	_, err := pg.ExecContext(ctx, `INSERT INTO sessions(id,machine,project,agent,started_at,message_count,user_message_count)
 		SELECT 'scoped-'||n,'machine','project','claude',now(),200,2 FROM generate_series(1,200) n;
 		INSERT INTO messages(session_id,ordinal,role,content)

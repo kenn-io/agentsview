@@ -46,5 +46,5 @@ func TestPGToolSearchCockroachWithoutExtension(t *testing.T) {
 	require.NoError(t, EnsureSchema(t.Context(), pg, schema))
 	complete, err := createMissingToolSearchIndexesPG(t.Context(), pg, schema, true)
 	require.NoError(t, err)
-	require.True(t, complete)
+	require.False(t, complete)
 }

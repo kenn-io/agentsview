@@ -42,13 +42,6 @@ func EnsureHostedTenant(ctx context.Context, database *sql.DB, schema, tenant st
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	finish := func() error {
-		if err := tx.Commit(); err != nil {
-			return err
-		}
-		_, err := ensureToolSearchIndexesPG(ctx, database, schema, false)
-		return err
-	}
 	// Transaction-scoped locking uses one pool connection, including concurrent
 	// provisioners and pools bounded to a single connection.
 	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "agentsview-hosted:"+schema); err != nil {
@@ -99,7 +92,7 @@ func EnsureHostedTenant(ctx context.Context, database *sql.DB, schema, tenant st
 		if err = backfillHostedAutomationPG(ctx, tx); err != nil {
 			return err
 		}
-		return finish()
+		return tx.Commit()
 	}
 	if _, err = tx.ExecContext(ctx, dropUsageChangeJournalSQL); err != nil {
 		return err
@@ -183,7 +176,7 @@ func EnsureHostedTenant(ctx context.Context, database *sql.DB, schema, tenant st
 	if err = backfillHostedAutomationPG(ctx, tx); err != nil {
 		return err
 	}
-	return finish()
+	return tx.Commit()
 }
 
 // Keep optional search indexes from aborting tenant provisioning when pg_trgm

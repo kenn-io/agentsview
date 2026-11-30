@@ -183,6 +183,19 @@ The next push using the schema-owner connection installs
 keep pushing before owner installation; their version and repair checks use the
 existing queries until the indexes are available.
 
+To speed up searches of tool inputs and results, run this command with the
+schema-owner connection after pushing or provisioning a hosted tenant:
+
+```bash
+agentsview replica pg index-tool-search
+```
+
+Add a target name to select a non-default connection. The command builds three
+indexes without blocking writes. It can take several minutes and use hundreds
+of MiB on a large archive. If it is interrupted, run it again. Push, serve, and
+hosted provisioning do not build these indexes. Very short searches can still
+scan, and common terms may need many index matches rechecked.
+
 To keep PostgreSQL current automatically, run the foreground watcher:
 
 ```bash

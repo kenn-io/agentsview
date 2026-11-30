@@ -1137,8 +1137,7 @@ func EnsureSchema(
 	if err != nil {
 		return err
 	}
-	_, err = ensureToolSearchIndexesPG(ctx, db, schema, true)
-	return err
+	return nil
 }
 
 // ensureSchemaPG is EnsureSchema that also reports whether every optional
@@ -1502,16 +1501,17 @@ func createContentSearchIndexesPG(ctx context.Context, pg interface {
 	return err
 }
 
-func ensureToolSearchIndexesPG(ctx context.Context, pg *sql.DB, schema string, installExtension bool) (bool, error) {
+// BuildToolSearchIndexes installs or repairs the optional tool-text indexes.
+// Without extension installation, pg_trgm must already be in public.
+func BuildToolSearchIndexes(ctx context.Context, pg *sql.DB, schema string, installExtension bool) error {
 	complete, err := createMissingToolSearchIndexesPG(ctx, pg, schema, installExtension)
 	if err != nil {
-		if ctx.Err() != nil {
-			return false, ctx.Err()
-		}
-		log.Printf("pg schema: tool search indexes unavailable, search will scan: %v", err)
-		return false, nil
+		return err
 	}
-	return complete, nil
+	if !complete {
+		return errors.New("tool search indexes are unavailable or another build is running")
+	}
+	return nil
 }
 
 func createMissingToolSearchIndexesPG(ctx context.Context, pg *sql.DB, schema string, installExtension bool) (complete bool, err error) {
@@ -1529,14 +1529,13 @@ func createMissingToolSearchIndexesPG(ctx context.Context, pg *sql.DB, schema st
 			return false, versionErr
 		}
 		if version == "crdb_internal_mvcc_timestamp" {
-			return true, nil
+			return false, nil
 		}
 		if _, err := pg.ExecContext(ctx, `CREATE EXTENSION IF NOT EXISTS pg_trgm`); err != nil {
 			if ctx.Err() != nil {
 				return false, ctx.Err()
 			}
-			log.Printf("pg schema: tool search indexes unavailable, search will scan: %v", err)
-			return false, nil
+			return false, err
 		}
 		ext, err = pgTrgmSchema(ctx, pg)
 	}
