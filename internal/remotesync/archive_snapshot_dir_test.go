@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -15,173 +14,129 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-func TestSQLiteSnapshotDirectory(t *testing.T) {
-	cache := t.TempDir()
-	explicit := t.TempDir()
-	stateDB := filepath.Join(t.TempDir(), "state.db")
-	writeHermesImportStateDB(t, stateDB)
-	t.Setenv("XDG_CACHE_HOME", cache)
-	t.Setenv("HOME", cache)
-	t.Setenv("LocalAppData", cache)
-	t.Setenv("TMPDIR", "")
+func TestSQLiteSnapshotDestinations(t *testing.T) {
+	tests := []struct {
+		name, override, failure string
+		delta                   bool
+	}{
+		{name: "override write full", override: "temp", failure: "write"},
+		{name: "override write delta", override: "temp", failure: "write", delta: true},
+		{name: "cache write full", failure: "write"},
+		{name: "cache write delta", failure: "write", delta: true},
+		{name: "cache preferred"},
+		{name: "temp preferred", override: "temp"},
+		{name: "cache creation fails", failure: "cache creation"},
+		{name: "temp creation fails", override: "temp", failure: "temp creation"},
+		{name: "both writes fail", failure: "both"},
+		{name: "cancelled", failure: "cancel"},
+		{name: "source removed", failure: "remove source"},
+	}
 	if runtime.GOOS == "windows" {
-		t.Setenv("TMP", "")
-		t.Setenv("TEMP", "")
+		tests = append(tests,
+			struct {
+				name, override, failure string
+				delta                   bool
+			}{name: "TEMP preferred", override: "TEMP"},
+			struct {
+				name, override, failure string
+				delta                   bool
+			}{name: "SystemTemp preferred", override: "SystemTemp"},
+		)
 	}
-	cacheRoot, err := os.UserCacheDir()
-	require.NoError(t, err)
-	cacheRoot = filepath.Join(cacheRoot, "agentsview", "tmp")
-
-	original := writeSQLiteSnapshotFile
-	var snapshotDir string
-	writeSQLiteSnapshotFile = func(ctx context.Context, dst, src string) error {
-		snapshotDir = filepath.Dir(dst)
-		return original(ctx, dst, src)
-	}
-	t.Cleanup(func() { writeSQLiteSnapshotFile = original })
-	write := func(t *testing.T, delta bool, wantRoot string) {
-		t.Helper()
-		targets := TargetSet{Dirs: map[parser.AgentType][]string{parser.AgentHermes: {stateDB}}}
-		var archive bytes.Buffer
-		var err error
-		if delta {
-			err = WriteArchiveFiles(t.Context(), &archive, targets, []string{stateDB})
-		} else {
-			err = WriteArchive(t.Context(), &archive, targets)
-		}
-		require.NoError(t, err)
-		assert.Equal(t, filepath.Clean(wantRoot), filepath.Clean(filepath.Dir(snapshotDir)))
-		assert.NotEmpty(t, archiveEntries(t, archive.Bytes()))
-		assert.NoDirExists(t, snapshotDir)
-	}
-
-	t.Run("cache", func(t *testing.T) { write(t, false, cacheRoot) })
-	t.Run("unwritable cache", func(t *testing.T) {
-		if runtime.GOOS == "windows" {
-			t.Skip("chmod does not make directories unwritable on Windows")
-		}
-		require.NoError(t, os.Chmod(cacheRoot, 0o500))
-		t.Cleanup(func() { require.NoError(t, os.Chmod(cacheRoot, 0o700)) })
-		probe := filepath.Join(cacheRoot, "probe")
-		err := os.Mkdir(probe, 0o700)
-		if err == nil {
-			require.NoError(t, os.Remove(probe))
-			t.Skip("cache directory remains writable")
-		}
-		for _, delta := range []bool{false, true} {
-			write(t, delta, os.TempDir()) //nolint:usetesting // Verify the platform fallback location.
-		}
-	})
-	overrides := []string{"TMPDIR"}
-	if runtime.GOOS == "windows" {
-		overrides = []string{"TMP", "TEMP"}
-	}
-	for _, name := range overrides {
-		t.Run(name, func(t *testing.T) {
-			t.Setenv(name, explicit)
-			write(t, false, explicit)
-		})
-	}
-}
-
-func TestSQLiteSnapshotWriteFallback(t *testing.T) {
-	cache := t.TempDir()
-	stateDB := filepath.Join(t.TempDir(), "state.db")
-	writeHermesImportStateDB(t, stateDB)
-	t.Setenv("XDG_CACHE_HOME", cache)
-	t.Setenv("HOME", cache)
-	t.Setenv("LocalAppData", cache)
-	t.Setenv("TMPDIR", "")
-	if runtime.GOOS == "windows" {
-		t.Setenv("TMP", "")
-		t.Setenv("TEMP", "")
-	}
-	cacheRoot, err := os.UserCacheDir()
-	require.NoError(t, err)
-	cacheRoot = filepath.Join(cacheRoot, "agentsview", "tmp")
-	tempRoot := os.TempDir() //nolint:usetesting // Check the actual fallback location.
-	original := writeSQLiteSnapshotFile
-	t.Cleanup(func() { writeSQLiteSnapshotFile = original })
-	cacheErr := errors.New("cache full")
-	tempErr := errors.New("temporary directory full")
-	for _, delta := range []bool{false, true} {
-		for _, failBoth := range []bool{false, true} {
-			name := fmt.Sprintf("delta=%t/both=%t", delta, failBoth)
-			t.Run(name, func(t *testing.T) {
-				var dirs []string
-				writeSQLiteSnapshotFile = func(ctx context.Context, dst, src string) error {
-					dirs = append(dirs, filepath.Dir(dst))
-					if len(dirs) == 1 || failBoth {
-						require.NoError(t, os.WriteFile(dst, []byte("partial"), 0o600))
-						if len(dirs) == 1 {
-							return cacheErr
-						}
-						return tempErr
-					}
-					return original(ctx, dst, src)
-				}
-				targets := TargetSet{Dirs: map[parser.AgentType][]string{parser.AgentHermes: {stateDB}}}
-				var archive bytes.Buffer
-				var err error
-				if delta {
-					err = WriteArchiveFiles(t.Context(), &archive, targets, []string{stateDB})
-				} else {
-					err = WriteArchive(t.Context(), &archive, targets)
-				}
-				if failBoth {
-					require.ErrorIs(t, err, tempErr)
-				} else {
-					require.NoError(t, err)
-					assert.NotEmpty(t, archiveEntries(t, archive.Bytes()))
-				}
-				require.Len(t, dirs, 2)
-				assert.Equal(t, filepath.Clean(cacheRoot), filepath.Clean(filepath.Dir(dirs[0])))
-				assert.Equal(t, filepath.Clean(tempRoot), filepath.Clean(filepath.Dir(dirs[1])))
-				for _, dir := range dirs {
-					assert.NoDirExists(t, dir)
-				}
-			})
-		}
-	}
-	for _, scenario := range []string{"cancelled", "source removed", "explicit temp"} {
-		t.Run(scenario, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			if scenario == "explicit temp" {
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cache := t.TempDir()
+			temp := t.TempDir()
+			stateDB := filepath.Join(t.TempDir(), "state.db")
+			writeHermesImportStateDB(t, stateDB)
+			t.Setenv("XDG_CACHE_HOME", cache)
+			t.Setenv("HOME", cache)
+			t.Setenv("LocalAppData", cache)
+			t.Setenv("TMPDIR", "")
+			if runtime.GOOS == "windows" {
+				t.Setenv("TMP", "")
+				t.Setenv("TEMP", "")
+				t.Setenv("SystemTemp", "")
+			}
+			if tt.override != "" {
 				name := "TMPDIR"
 				if runtime.GOOS == "windows" {
 					name = "TMP"
+					if tt.override != "temp" {
+						name = tt.override
+					}
 				}
-				t.Setenv(name, t.TempDir())
+				if tt.failure == "temp creation" {
+					temp = filepath.Join(temp, "missing")
+				}
+				t.Setenv(name, temp)
 			}
+			cacheRoot, err := os.UserCacheDir()
+			require.NoError(t, err)
+			cacheRoot = filepath.Join(cacheRoot, "agentsview", "tmp")
+			if tt.failure == "cache creation" {
+				require.NoError(t, os.MkdirAll(filepath.Dir(cacheRoot), 0o700))
+				require.NoError(t, os.WriteFile(cacheRoot, nil, 0o600))
+			}
+			tempRoot := os.TempDir() //nolint:usetesting // Check the platform-selected destination.
+			first, second := cacheRoot, tempRoot
+			if tt.override != "" {
+				first, second = tempRoot, cacheRoot
+			}
+			firstErr, secondErr := errors.New("first snapshot failed"), errors.New("second snapshot failed")
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			original := writeSQLiteSnapshotFile
+			t.Cleanup(func() { writeSQLiteSnapshotFile = original })
 			var dirs []string
-			writeSQLiteSnapshotFile = func(_ context.Context, dst, src string) error {
+			writeSQLiteSnapshotFile = func(ctx context.Context, dst, src string) error {
 				dirs = append(dirs, filepath.Dir(dst))
-				require.NoError(t, os.WriteFile(dst, []byte("partial"), 0o600))
-				switch scenario {
-				case "cancelled":
-					cancel()
-				case "source removed":
-					require.NoError(t, os.Remove(src))
+				if tt.failure == "write" && len(dirs) == 1 || tt.failure == "both" || tt.failure == "cancel" || tt.failure == "remove source" {
+					require.NoError(t, os.WriteFile(dst, []byte("partial"), 0o600))
+					if tt.failure == "cancel" {
+						cancel()
+					}
+					if tt.failure == "remove source" {
+						require.NoError(t, os.Remove(src))
+					}
+					if len(dirs) > 1 {
+						return secondErr
+					}
+					return firstErr
 				}
-				return cacheErr
+				return original(ctx, dst, src)
 			}
 			targets := TargetSet{Dirs: map[parser.AgentType][]string{parser.AgentHermes: {stateDB}}}
 			var archive bytes.Buffer
-			err := WriteArchive(ctx, &archive, targets)
-			switch scenario {
-			case "cancelled":
+			if tt.delta {
+				err = WriteArchiveFiles(ctx, &archive, targets, []string{stateDB})
+			} else {
+				err = WriteArchive(ctx, &archive, targets)
+			}
+			switch tt.failure {
+			case "both":
+				require.ErrorIs(t, err, firstErr)
+				require.ErrorIs(t, err, secondErr)
+			case "cancel":
 				require.ErrorIs(t, err, context.Canceled)
-			case "source removed":
+			case "remove source":
 				require.NoError(t, err)
 				assert.Empty(t, archiveEntries(t, archive.Bytes()))
-			case "explicit temp":
-				require.ErrorIs(t, err, cacheErr)
+			default:
+				require.NoError(t, err)
+				assert.Contains(t, archiveEntries(t, archive.Bytes()), archiveNameForTest(t, stateDB))
 			}
-			require.Len(t, dirs, 1)
-			assert.NoDirExists(t, dirs[0])
-			if scenario == "source removed" {
-				writeHermesImportStateDB(t, stateDB)
+			if tt.failure == "cache creation" || tt.failure == "temp creation" {
+				first = second
+			}
+			want := []string{first}
+			if tt.failure == "write" || tt.failure == "both" {
+				want = append(want, second)
+			}
+			require.Len(t, dirs, len(want))
+			for i, dir := range dirs {
+				assert.Equal(t, filepath.Clean(want[i]), filepath.Clean(filepath.Dir(dir)))
+				assert.NoDirExists(t, dir)
 			}
 		})
 	}

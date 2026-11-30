@@ -216,7 +216,13 @@ collector decodes both transports' zstd archives through the same bounded
 - The first sync to a remote, and the first after each upgrade, uploads
   roughly 50 MB; a development build re-uploads itself after every rebuild.
 - A `serve` process killed with `SIGKILL` can leave one
-  `agentsview-sqlite-snapshot-*` directory in the remote's temp directory.
+  `agentsview-sqlite-snapshot-*` directory on the remote. Snapshots use the user
+  cache at `<user cache>/agentsview/tmp` (`~/.cache/agentsview/tmp` on Linux)
+  first, unless a temporary directory override is set; then they use the temp
+  directory first. They try the other location if the first fails. The temp
+  directory follows `TMPDIR` on Unix, `TMP` or `TEMP` on Windows, and
+  `SystemTemp` for Windows SYSTEM processes, or the platform default. A leftover
+  directory is safe to delete.
 - Offline detection depends on OpenSSH's English error text; a different SSH
   client or new OpenSSH wording makes an unreachable host a reported failure
   instead of a silently skipped one — never the reverse.

@@ -3,6 +3,7 @@ package remotesync
 import (
 	"archive/tar"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -92,23 +93,36 @@ func WriteArchive(ctx context.Context, w io.Writer, targets TargetSet) error {
 	return nil
 }
 
-// sqliteSnapshotTempRoot picks where a state.db snapshot is staged. A snapshot is
-// as large as the source database, and the default /tmp is often a small tmpfs, so
-// without an explicit temp directory it goes under the user cache dir. "" means os.TempDir.
-func sqliteSnapshotTempRoot() string {
-	if (runtime.GOOS == "windows" && (os.Getenv("TMP") != "" || os.Getenv("TEMP") != "")) ||
-		(runtime.GOOS != "windows" && os.Getenv("TMPDIR") != "") {
-		return ""
-	}
+// sqliteSnapshotRoots orders the user cache and platform temp directory.
+// An empty root selects os.TempDir.
+func sqliteSnapshotRoots() []string {
 	cache, err := os.UserCacheDir()
 	if err != nil {
-		return ""
+		return []string{""}
 	}
-	dir := filepath.Join(cache, "agentsview", "tmp")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return ""
+	cache = filepath.Join(cache, "agentsview", "tmp")
+	if (runtime.GOOS == "windows" && (os.Getenv("TMP") != "" || os.Getenv("TEMP") != "" || os.Getenv("SystemTemp") != "")) ||
+		(runtime.GOOS != "windows" && os.Getenv("TMPDIR") != "") {
+		return []string{"", cache}
 	}
-	return dir
+	return []string{cache, ""}
+}
+
+func stageSQLiteSnapshot(ctx context.Context, root, stateDB string) (string, error) {
+	if root != "" {
+		if err := os.MkdirAll(root, 0o700); err != nil {
+			return "", err
+		}
+	}
+	dir, err := os.MkdirTemp(root, "agentsview-sqlite-snapshot-*")
+	if err != nil {
+		return "", err
+	}
+	if err := writeSQLiteSnapshotFile(ctx, filepath.Join(dir, "state.db"), stateDB); err != nil {
+		_ = os.RemoveAll(dir)
+		return "", err
+	}
+	return dir, nil
 }
 
 func writeSQLiteStateDBSnapshot(ctx context.Context, tw *tar.Writer, stateDB string) error {
@@ -116,24 +130,14 @@ func writeSQLiteStateDBSnapshot(ctx context.Context, tw *tar.Writer, stateDB str
 	if !exists {
 		return nil
 	}
-	root := sqliteSnapshotTempRoot()
-	var tmpDir, snapshotPath string
-	for {
-		var err error
-		tmpDir, err = os.MkdirTemp(root, "agentsview-sqlite-snapshot-*")
-		if err != nil {
-			if root != "" {
-				root = ""
-				continue
-			}
-			return fmt.Errorf("create sqlite snapshot dir: %w", err)
-		}
-		snapshotPath = filepath.Join(tmpDir, "state.db")
-		err = writeSQLiteSnapshotFile(ctx, snapshotPath, stateDB)
+	var tmpDir string
+	var errs []error
+	for _, root := range sqliteSnapshotRoots() {
+		dir, err := stageSQLiteSnapshot(ctx, root, stateDB)
 		if err == nil {
+			tmpDir = dir
 			break
 		}
-		_ = os.RemoveAll(tmpDir)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -148,13 +152,13 @@ func writeSQLiteStateDBSnapshot(ctx context.Context, tw *tar.Writer, stateDB str
 			}
 			return nil
 		}
-		if root != "" {
-			root = ""
-			continue
-		}
-		return fmt.Errorf("snapshot sqlite database %q: %w", stateDB, err)
+		errs = append(errs, err)
+	}
+	if tmpDir == "" {
+		return fmt.Errorf("snapshot sqlite database %q: %w", stateDB, errors.Join(errs...))
 	}
 	defer os.RemoveAll(tmpDir)
+	snapshotPath := filepath.Join(tmpDir, "state.db")
 	if err := os.Chtimes(snapshotPath, modTime, modTime); err != nil {
 		return fmt.Errorf("stamp sqlite database snapshot: %w", err)
 	}
