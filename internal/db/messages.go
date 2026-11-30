@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
@@ -76,22 +77,23 @@ const (
 // ToolCall represents a single tool invocation stored in
 // the tool_calls table.
 type ToolCall struct {
-	ObservedOutcome     *string           `json:"-"`
-	ObservedRepeat      *string           `json:"-"`
-	SequenceEnding      *string           `json:"-"`
-	MessageID           int64             `json:"-"`
-	SessionID           string            `json:"-"`
-	ToolName            string            `json:"tool_name"`
-	Category            string            `json:"category"`
-	ToolUseID           string            `json:"tool_use_id,omitempty"`
-	InputJSON           string            `json:"input_json,omitempty"`
-	FilePath            string            `json:"-"`
-	CallIndex           int               `json:"call_index"`
-	SkillName           string            `json:"skill_name,omitempty"`
-	ResultContentLength int               `json:"result_content_length,omitempty"`
-	ResultContent       string            `json:"result_content,omitempty"`
-	SubagentSessionID   string            `json:"subagent_session_id,omitempty"`
-	ResultEvents        []ToolResultEvent `json:"result_events,omitempty"`
+	RepositoryTouch     *export.ProjectIdentityObservation `json:"-"`
+	ObservedOutcome     *string                            `json:"-"`
+	ObservedRepeat      *string                            `json:"-"`
+	SequenceEnding      *string                            `json:"-"`
+	MessageID           int64                              `json:"-"`
+	SessionID           string                             `json:"-"`
+	ToolName            string                             `json:"tool_name"`
+	Category            string                             `json:"category"`
+	ToolUseID           string                             `json:"tool_use_id,omitempty"`
+	InputJSON           string                             `json:"input_json,omitempty"`
+	FilePath            string                             `json:"-"`
+	CallIndex           int                                `json:"call_index"`
+	SkillName           string                             `json:"skill_name,omitempty"`
+	ResultContentLength int                                `json:"result_content_length,omitempty"`
+	ResultContent       string                             `json:"result_content,omitempty"`
+	SubagentSessionID   string                             `json:"subagent_session_id,omitempty"`
+	ResultEvents        []ToolResultEvent                  `json:"result_events,omitempty"`
 	// Rendering is the exact text the parser inlined into the message
 	// content for this call. It is consumed by the storage projection and
 	// never persisted.
@@ -1611,6 +1613,11 @@ func (db *DB) insertMessages(ctx context.Context,
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	for _, sessionID := range messageSessionIDs(msgs) {
+		if err := reconcileRepositoryTouchesTx(contextTransaction{ctx, tx}, sessionID, messagesForSession(msgs, sessionID), 0, false); err != nil {
+			return err
+		}
+	}
 	if len(msgs) > 0 {
 		for _, sessionID := range messageSessionIDs(msgs) {
 			if err := reconcileConversationMessagesTx(tx, sessionID, messagesForSession(msgs, sessionID), false, db.usageOnlyStorage()); err != nil {
@@ -1869,6 +1876,13 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 
 	var replaced *messageRangeTotals
 	var pendingRecallRevocations recallEvidenceRevocationEvents
+	from := 0
+	if update.ReplaceFromOrdinal != nil {
+		from = *update.ReplaceFromOrdinal
+	}
+	if err := reconcileRepositoryTouchesTx(contextTransaction{ctx, tx}, sessionID, msgs, from, update.ReplaceFromOrdinal != nil); err != nil {
+		return false, err
+	}
 	if from := update.ReplaceFromOrdinal; from != nil {
 		if err := reconcileConversationRangeTx(tx, sessionID, msgs, true, db.usageOnlyStorage(), *from); err != nil {
 			return false, err
@@ -2188,6 +2202,9 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 	}
 	var pendingRecallRevocations recallEvidenceRevocationEvents
 
+	if err := reconcileRepositoryTouchesTx(contextTransaction{ctx, tx}, sessionID, msgs, 0, true); err != nil {
+		return err
+	}
 	if err := reconcileReplacedConversationTx(tx, sessionID, msgs, plan, useDiff, db.usageOnlyStorage()); err != nil {
 		return err
 	}
@@ -2647,6 +2664,9 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 	}
 	var pendingRecallRevocations recallEvidenceRevocationEvents
 
+	if err := reconcileRepositoryTouchesTx(contextTransaction{ctx, tx}, sessionID, msgs, 0, true); err != nil {
+		return err
+	}
 	if err := reconcileReplacedConversationTx(tx, sessionID, msgs, plan, useDiff, db.usageOnlyStorage()); err != nil {
 		return err
 	}

@@ -279,6 +279,14 @@ func (d *DB) CopyOrphanedDataFromExcluding(
 	if err := retainConversationTombstonesTx(ctx, tx); err != nil {
 		return nil, fmt.Errorf("retaining conversation tombstones: %w", err)
 	}
+	if oldDBHasTable(ctx, tx, "session_repository_touches") {
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO session_repository_touches
+			(session_id,message_ordinal,call_index,tool_use_id,tool_name,call_digest,observation)
+			SELECT r.session_id,r.message_ordinal,r.call_index,r.tool_use_id,r.tool_name,r.call_digest,r.observation
+			FROM old_db.session_repository_touches r JOIN _orphaned_ids o ON o.id=r.session_id`); err != nil {
+			return nil, fmt.Errorf("copying orphan repository touches: %w", err)
+		}
+	}
 
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf(
@@ -2221,6 +2229,9 @@ func (d *DB) CopySessionMetadataFrom(
 	}
 	if err := restoreBranchPushLinksTx(ctx, tx); err != nil {
 		return err
+	}
+	if err := copyRepositoryTouchesTx(ctx, tx); err != nil {
+		return fmt.Errorf("copying repository touches: %w", err)
 	}
 	return tx.Commit()
 }

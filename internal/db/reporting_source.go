@@ -22,6 +22,7 @@ type reportingSourceLoadStats struct {
 }
 
 type reportingExportSource struct {
+	replies             reportingReplies
 	localMachineID      string
 	machineAliases      map[string]string
 	codexCloudAccounts  map[string]string
@@ -51,6 +52,8 @@ type reportingSourceSession struct {
 }
 
 type reportingDaySource struct {
+	replies          reportingReplies
+	archiveScope     export.IdentityScope
 	localMachineID   string
 	machineAliases   map[string]string
 	archiveID        string
@@ -191,7 +194,13 @@ func (db *DB) loadReportingExportSource(
 	}
 
 	allSessions := mergeReportingSessions(sessions, usageSessions)
-	if schemaVersion == export.ReportingCursorSchemaVersion {
+	if schemaVersion == export.ReportingTouchSchemaVersion {
+		source.replies, err = loadReportingReplies(ctx, tx, allSessions)
+		if err != nil {
+			return source, err
+		}
+	}
+	if export.IsCursorReportingSchema(schemaVersion) {
 		source.codexCloudAccounts, source.codexCloudRepeats, err = reportingCodexCloudAccountsFrom(ctx, tx, allSessions)
 		if err != nil {
 			return source, err
@@ -318,6 +327,8 @@ func (src reportingExportSource) forDate(
 		}
 	}
 	return reportingDaySource{
+		replies:          src.replies,
+		archiveScope:     src.archiveScope,
 		localMachineID:   src.localMachineID,
 		machineAliases:   src.machineAliases,
 		archiveID:        src.archiveScope.ArchiveID,

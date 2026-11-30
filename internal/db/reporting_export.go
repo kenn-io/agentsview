@@ -9,6 +9,7 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"go.kenn.io/agentsview/internal/activity"
@@ -387,7 +388,7 @@ func reportingHoursFromSource(
 			hours[key.index].Machines[key.account] = part
 		}
 	}
-	if schemaVersion == export.ReportingCursorSchemaVersion && len(projectKeys) == 0 {
+	if export.IsCursorReportingSchema(schemaVersion) && len(projectKeys) == 0 {
 		for _, row := range source.cursorEvents {
 			if index, ok := reportingHourIndex(date, date.Add(time.Duration(hourCount)*time.Hour), row.at); ok {
 				hours[index].CursorEvents = append(hours[index].CursorEvents, row.event)
@@ -446,7 +447,7 @@ func reportingHoursFromMachineSource(
 		for _, row := range source.accountUsage {
 			standaloneUsage = append(standaloneUsage, row.usage)
 		}
-	} else if schemaVersion == export.ReportingCursorSchemaVersion {
+	} else if export.IsCursorReportingSchema(schemaVersion) {
 		standaloneUsage = slices.DeleteFunc(slices.Clone(standaloneUsage), func(row activity.UsageRow) bool { return row.Agent == "cursor" })
 	}
 	usage := append(
@@ -484,13 +485,19 @@ func reportingHoursFromMachineSource(
 	}
 	var references map[string]export.ProjectReference
 	var groupLabels map[string]string
+	var replies reportingReplies
 	if export.IsJointReportingSchema(schemaVersion) {
 		projects, references, groupLabels = partitionReportingProjects(sessionByID, projects, source.references)
+		if schemaVersion == export.ReportingTouchSchemaVersion {
+			replies = source.replies.partitionTouches(source.archiveScope, projects, groupLabels)
+		}
 		sessions = slices.Clone(sessions)
 		for i := range sessions {
 			sessions[i] = sessionByID[sessions[i].SessionID]
 		}
-		sessions, ids, events, usage = scopeJointReporting(sessions, events, usage, sessionByID, projects, projectKeys)
+		if schemaVersion != export.ReportingTouchSchemaVersion {
+			sessions, ids, events, usage = scopeJointReporting(sessions, events, usage, sessionByID, projects, projectKeys)
+		}
 		for i := range sessions {
 			sessions[i].ProjectKey = export.ProjectKeyForEntry(projects[sessions[i].Project])
 		}
@@ -514,6 +521,14 @@ func reportingHoursFromMachineSource(
 	// lies inside the daily one, so the start-ordered subslice for an hour
 	// equals pairing that hour on its own.
 	dayCandidates := activity.PairActivityEvents(events, date, end, gapCap)
+	if schemaVersion == export.ReportingTouchSchemaVersion && len(projectKeys) > 0 {
+		selected := make(map[string]bool, len(projectKeys))
+		for _, key := range projectKeys {
+			selected[key] = true
+		}
+		_, scopedCandidates, scopedUsage, virtual := virtualReportingContributions(query, sessionByID, dayCandidates, activityUsage, replies, selected)
+		firstSeen = scopedReplyFirstSeen(date, end, sessionByID, virtual, scopedCandidates, scopedUsage, groupLabels)
+	}
 	candidateStartsAt := func(c activity.IntervalCandidate, at time.Time) int {
 		return c.Start.Compare(at)
 	}
@@ -566,19 +581,119 @@ func reportingHoursFromMachineSource(
 			return nil, usageErr
 		}
 		hour.Usage = reportingUsage
+		if schemaVersion == export.ReportingTouchSchemaVersion {
+			selected := make(map[string]bool, len(projectKeys))
+			for _, key := range projectKeys {
+				selected[key] = true
+			}
+			hourQuery := query
+			hourQuery.RangeStart, hourQuery.RangeEnd, hourQuery.EffectiveEnd = hourStart, hourEnd, hourEnd
+			virtualSessions, virtualCandidates, virtualUsage, virtualByID := virtualReportingContributions(hourQuery, sessionByID, candidates, usage, replies, selected)
+			virtualActivityIDs := make(map[string]struct{})
+			virtualSessions = slices.DeleteFunc(virtualSessions, func(session activity.SessionMeta) bool {
+				original, _, _ := strings.Cut(session.SessionID, "\x00")
+				_, active := activityIDs[original]
+				if active {
+					virtualActivityIDs[session.SessionID] = struct{}{}
+				}
+				return !active
+			})
+			virtualActivityUsage := reportingActivityUsage(virtualUsage, virtualActivityIDs)
+			virtualReport, err := activity.AggregateCandidatesWithJointActivity(ctx, activity.Params{
+				RangeStart: hourStart, RangeEnd: hourEnd, Loc: time.UTC, EffectiveEnd: hourEnd,
+				GapCapSeconds: query.GapCapSeconds, Bucket: query.Bucket,
+			}, virtualSessions, virtualCandidates, virtualActivityUsage)
+			if err != nil {
+				return nil, err
+			}
+			virtualHour, err := reportingHourFromActivity(hourStart, virtualReport, schemaVersion)
+			if err != nil {
+				return nil, err
+			}
+			virtualReportingUsage, virtualHasUsage, err := reportingUsageForHour(hourStart, hourEnd, virtualUsage, virtualByID, projects)
+			if err != nil {
+				return nil, err
+			}
+			hour.Activity.ByProject = virtualHour.Activity.ByProject
+			hour.Usage.ByProject = virtualReportingUsage.ByProject
+			if len(projectKeys) > 0 {
+				hour.Activity = virtualHour.Activity
+				hour.Usage = virtualReportingUsage
+				hourHasUsage = virtualHasUsage
+			}
+			virtualReferences := make(map[string]export.ProjectReference, len(virtualByID))
+			for id, session := range virtualByID {
+				entry := projects[session.Project]
+				virtualReferences[id] = export.ProjectReference{ProjectKey: session.Project, Resolution: entry.Resolution, Identity: entry.Identity}
+			}
+			hour.Joint, err = jointReportingHour(hourStart, bucket, virtualReport.JointActivity, virtualReport.BySession, virtualUsage, virtualByID, projects, virtualReferences, projectKeys)
+			if err != nil {
+				return nil, err
+			}
+		}
 		applyReportingFirstSeen(&hour.Activity.Totals, firstSeen[i])
 		hour.HasData = hourHasUsage ||
 			hour.Activity.Totals.AgentMinutes > 0 ||
 			hour.Activity.Totals.ActiveMinutes > 0 ||
 			firstSeen[i].hasAny()
 		if !hour.HasData {
+			joint := hour.Joint
 			hour = quietReportingHour(hourStart, schemaVersion, bucket)
+			if schemaVersion == export.ReportingTouchSchemaVersion {
+				hour.Joint = joint
+			}
 		}
 		if export.IsJointReportingSchema(schemaVersion) {
 			hour.BucketSeconds = int(bucket / time.Second)
-			hour.Joint, err = jointReportingHour(hourStart, bucket, report.JointActivity, report.BySession, usage, sessionByID, projects, references, projectKeys)
+			if schemaVersion != export.ReportingTouchSchemaVersion {
+				hour.Joint, err = jointReportingHour(hourStart, bucket, report.JointActivity, report.BySession, usage, sessionByID, projects, references, projectKeys)
+			}
 			if err != nil {
 				return nil, err
+			}
+			if schemaVersion == export.ReportingTouchSchemaVersion {
+				contributing := make(map[string]map[int]bool)
+				mark := func(id string, ordinal int) {
+					items := replies[id]
+					n := sort.Search(len(items), func(n int) bool { return items[n].start > ordinal }) - 1
+					if n < 0 {
+						return
+					}
+					if contributing[id] == nil {
+						contributing[id] = make(map[int]bool)
+					}
+					contributing[id][n] = true
+				}
+				for _, candidate := range candidates {
+					if candidate.Start.Before(hourEnd) && candidate.End.After(hourStart) {
+						mark(candidate.SessionID, candidate.StartOrdinal)
+					}
+				}
+				for _, row := range usage {
+					if at, e := parseTimestamp(row.Timestamp); e == nil && !at.Before(hourStart) && at.Before(hourEnd) {
+						mark(row.SourceSessionID, int(row.MessageOrdinal))
+					}
+				}
+				for id, sessionReplies := range replies {
+					session, known := sessionByID[id]
+					if !known || machine != "" && source.sessionOrigin(session, schemaVersion) != machine {
+						continue
+					}
+					for index, reply := range sessionReplies {
+						for _, touch := range reply.touches {
+							if len(projectKeys) > 0 && !slices.Contains(projectKeys, touch.project) {
+								continue
+							}
+							at, e := parseTimestamp(touch.timestamp)
+							if !contributing[id][index] && (e != nil || at.Before(hourStart) || !at.Before(hourEnd)) {
+								continue
+							}
+							entry := projects[touch.project]
+							entry.ProjectKey = ""
+							hour.Joint.Projects[touch.project] = entry
+						}
+					}
+				}
 			}
 			restoreReportingProjectLabels(&hour, projects, groupLabels)
 		}
@@ -780,7 +895,7 @@ func (db *DB) reportingStandaloneUsageCandidatesFrom(
 		)
 	}
 
-	if schemaVersion == export.ReportingCursorSchemaVersion {
+	if export.IsCursorReportingSchema(schemaVersion) {
 		ledger.cursorPolls, err = loadReportingCursorPolls(ctx, tx, query.RangeStart, query.RangeEnd)
 		if err != nil {
 			return nil, err
@@ -800,7 +915,7 @@ func (db *DB) reportingStandaloneUsageCandidatesFrom(
 		accountFilter = " WHERE NOT (agent = 'cursor' AND account_user_id != '' AND account_polled_at != '' AND account_polled_at = latest_poll AND account_polled_at >= COALESCE((SELECT polled_at FROM cursor_account_polls WHERE account_user_id = event.account_user_id AND hour_start = " + reportingCursorHour + "),''))"
 	}
 	ledgerColumns := ""
-	if schemaVersion == export.ReportingCursorSchemaVersion {
+	if export.IsCursorReportingSchema(schemaVersion) {
 		ledgerColumns = ", account_user_id, account_polled_at, conversation_id, agentsview_timestamp_unix_micro(occurred_at)"
 	}
 	rows, err := tx.QueryContext(ctx, `
@@ -824,14 +939,14 @@ func (db *DB) reportingStandaloneUsageCandidatesFrom(
 		fields := []any{&row.Agent, &row.Timestamp, &row.Model, &inputTokens, &outputTokens, &cacheCreationTokens, &cacheReadTokens, &row.Cost, &row.UsageDedupKey}
 		var account, polledAt, conversationID string
 		var micros sql.NullInt64
-		if schemaVersion == export.ReportingCursorSchemaVersion {
+		if export.IsCursorReportingSchema(schemaVersion) {
 			fields = append(fields, &account, &polledAt, &conversationID, &micros)
 		}
 		if err := rows.Scan(fields...); err != nil {
 			return nil, fmt.Errorf("scanning standalone reporting usage: %w", err)
 		}
 		setStandaloneUsageFields(&row, inputTokens, outputTokens, cacheCreationTokens, cacheReadTokens)
-		if schemaVersion == export.ReportingCursorSchemaVersion && row.Agent == "cursor" {
+		if export.IsCursorReportingSchema(schemaVersion) && row.Agent == "cursor" {
 			if micros.Valid && micros.Int64 >= query.RangeStart.UnixMicro() && micros.Int64 < query.RangeEnd.UnixMicro() {
 				at := time.UnixMicro(micros.Int64).UTC()
 				ledger.cursorEvents = append(ledger.cursorEvents, reportingCursorEventRow{at: at, event: export.ReportingCursorEvent{

@@ -1,0 +1,276 @@
+package db
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/export"
+)
+
+type reportingTouch struct {
+	ordinal, callIndex int
+	timestamp          string
+	observation        export.ProjectIdentityObservation
+	project            string
+}
+
+type reportingReply struct {
+	start, end int
+	touches    []reportingTouch
+}
+
+type reportingReplies map[string][]reportingReply
+
+// loadReportingReplies reads complete sessions so a reply spanning the report
+// boundary keeps all of its touches.
+func loadReportingReplies(ctx context.Context, tx *sql.Tx, sessions []activity.SessionMeta) (reportingReplies, error) {
+	result := make(reportingReplies)
+	ids := make([]string, 0, len(sessions))
+	for _, session := range sessions {
+		ids = append(ids, session.SessionID)
+	}
+	err := queryChunked(ids, func(chunk []string) error {
+		encoded, err := json.Marshal(chunk)
+		if err != nil {
+			return err
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT session_id,ordinal FROM messages WHERE session_id IN (SELECT value FROM json_each(?)) AND role='user' AND is_system=0 AND COALESCE(source_subtype,'') <> 'tool_result' ORDER BY session_id,ordinal`, string(encoded))
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var id string
+			var ordinal int
+			if err := rows.Scan(&id, &ordinal); err != nil {
+				rows.Close()
+				return err
+			}
+			replies := result[id]
+			if len(replies) > 0 {
+				replies[len(replies)-1].end = ordinal
+			}
+			result[id] = append(replies, reportingReply{start: ordinal, end: int(^uint(0) >> 1)})
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		rows, err = tx.QueryContext(ctx, `SELECT r.session_id,r.message_ordinal,r.call_index,COALESCE(m.timestamp,''),r.observation FROM session_repository_touches r JOIN messages m ON m.session_id=r.session_id AND m.ordinal=r.message_ordinal WHERE r.session_id IN (SELECT value FROM json_each(?)) ORDER BY r.session_id,r.message_ordinal,r.call_index`, string(encoded))
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var id, raw string
+			var touch reportingTouch
+			if err := rows.Scan(&id, &touch.ordinal, &touch.callIndex, &touch.timestamp, &raw); err != nil {
+				rows.Close()
+				return err
+			}
+			if err := json.Unmarshal([]byte(raw), &touch.observation); err != nil {
+				rows.Close()
+				return fmt.Errorf("decode repository touch: %w", err)
+			}
+			replies := result[id]
+			i := sort.Search(len(replies), func(i int) bool { return replies[i].start > touch.ordinal }) - 1
+			if i >= 0 {
+				replies[i].touches = append(replies[i].touches, touch)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		return rows.Close()
+	})
+	return result, err
+}
+
+func (r reportingReplies) project(sessionID string, ordinal int, fallback string) string {
+	replies := r[sessionID]
+	i := sort.Search(len(replies), func(i int) bool { return replies[i].start > ordinal }) - 1
+	if i < 0 || ordinal >= replies[i].end || len(replies[i].touches) == 0 {
+		return fallback
+	}
+	return replies[i].touches[len(replies[i].touches)-1].project
+}
+
+// partitionTouches gives observations the same group keys as session projects.
+func (r reportingReplies) partitionTouches(scope export.IdentityScope, projects map[string]export.ProjectMapEntry, labels map[string]string) reportingReplies {
+	result := make(reportingReplies, len(r))
+	for id, replies := range r {
+		result[id] = make([]reportingReply, len(replies))
+		for i, reply := range replies {
+			result[id][i] = reply
+			result[id][i].touches = append([]reportingTouch(nil), reply.touches...)
+			for j := range result[id][i].touches {
+				touch := &result[id][i].touches[j]
+				obs := touch.observation
+				base := export.BuildProjectsMapWithScope([]string{obs.Project}, []export.ProjectIdentityObservation{obs}, scope)
+				ref := export.ResolveProjectReferenceFromObservation(obs, scope)
+				sessions := map[string]activity.SessionMeta{"touch": {SessionID: "touch", Project: obs.Project}}
+				groups, _, groupLabels := partitionReportingProjects(sessions, base, map[string]export.ProjectReference{"touch": ref})
+				touch.project = sessions["touch"].Project
+				for key, value := range groups {
+					entry := base[obs.Project]
+					entry.ProjectKey = key
+					entry.DisplayLabel = value.DisplayLabel
+					projects[key] = entry
+					labels[key] = groupLabels[key]
+				}
+			}
+		}
+	}
+	return result
+}
+
+func virtualReportingContributions(
+	query activity.Query, sessions map[string]activity.SessionMeta, candidates []activity.IntervalCandidate,
+	usage []activity.UsageRow, replies reportingReplies, selected map[string]bool,
+) ([]activity.SessionMeta, []activity.IntervalCandidate, []activity.UsageRow, map[string]activity.SessionMeta) {
+	virtual := map[string]activity.SessionMeta{}
+	virtualID := func(id, project string) string {
+		key := id + "\x00" + project
+		if _, ok := virtual[key]; !ok {
+			meta := sessions[id]
+			meta.SessionID, meta.Project, meta.ProjectKey = key, project, project
+			virtual[key] = meta
+		}
+		return key
+	}
+	accept := func(project string) bool { return len(selected) == 0 || selected[project] }
+	var intervals []activity.IntervalCandidate
+	ends := map[string]time.Time{}
+	gap := time.Duration(query.GapCapSeconds) * time.Second
+	for _, candidate := range candidates {
+		start, end, ok := activity.EffectiveIntervalBounds(candidate.Start.Truncate(time.Microsecond), candidate.End.Truncate(time.Microsecond), query.RangeStart, query.EffectiveEnd, gap)
+		if !ok {
+			continue
+		}
+		if ends[candidate.SessionID].After(start) {
+			start = ends[candidate.SessionID]
+		}
+		if !end.After(start) {
+			continue
+		}
+		ends[candidate.SessionID] = end
+		project := replies.project(candidate.SessionID, candidate.StartOrdinal, sessions[candidate.SessionID].Project)
+		if !accept(project) {
+			continue
+		}
+		candidate.Start, candidate.End = start, end
+		candidate.SessionID = virtualID(candidate.SessionID, project)
+		intervals = append(intervals, candidate)
+	}
+	var rows []activity.UsageRow
+	for _, row := range usage {
+		if _, ok := sessions[row.SessionID]; !ok {
+			if len(selected) == 0 {
+				rows = append(rows, row)
+			}
+			continue
+		}
+		project := replies.project(row.SourceSessionID, int(row.MessageOrdinal), sessions[row.SessionID].Project)
+		if !accept(project) {
+			continue
+		}
+		row.SessionID = virtualID(row.SessionID, project)
+		row.Project = project
+		rows = append(rows, row)
+	}
+	metas := make([]activity.SessionMeta, 0, len(virtual))
+	for _, meta := range virtual {
+		metas = append(metas, meta)
+	}
+	return metas, intervals, rows, virtual
+}
+
+// scopedReplyFirstSeen counts each real session once, at its first selected
+// contribution, even when several selected projects share the session.
+func scopedReplyFirstSeen(start, end time.Time, sessions map[string]activity.SessionMeta, virtual map[string]activity.SessionMeta, candidates []activity.IntervalCandidate, usage []activity.UsageRow, labels map[string]string) map[int]reportingFirstSeenCounts {
+	type first struct {
+		at    time.Time
+		timed bool
+	}
+	firstSession := map[string]first{}
+	projects := map[string]time.Time{}
+	models := map[string]time.Time{}
+	record := func(id, model string, at time.Time, timed bool) {
+		if at.Before(start) || !at.Before(end) {
+			return
+		}
+		original, _, ok := strings.Cut(id, "\x00")
+		if !ok {
+			return
+		}
+		f, exists := firstSession[original]
+		if !exists || at.Before(f.at) {
+			f.at = at
+		}
+		f.timed = f.timed || timed
+		firstSession[original] = f
+		project := labels[virtual[id].Project]
+		if project != "" {
+			setEarlierReportingTime(projects, project, at)
+		}
+		if model != "" {
+			setEarlierReportingTime(models, model, at)
+		}
+	}
+	for _, c := range candidates {
+		model := c.PriorModel
+		if c.ClosingRole == "assistant" && c.ClosingModel != "" {
+			model = c.ClosingModel
+		}
+		record(c.SessionID, model, c.Start, true)
+	}
+	for _, row := range usage {
+		if at, err := parseTimestamp(row.Timestamp); err == nil {
+			record(row.SessionID, row.Model, at, false)
+		}
+	}
+	counts := map[int]reportingFirstSeenCounts{}
+	for id, f := range firstSession {
+		i, ok := reportingHourIndex(start, end, f.at)
+		if !ok {
+			continue
+		}
+		c := counts[i]
+		c.sessions++
+		meta := sessions[id]
+		if meta.IsSubagent {
+			c.subagentSessions++
+		} else if meta.IsAutomated {
+			c.automatedSessions++
+		} else {
+			c.interactiveSessions++
+		}
+		if !f.timed {
+			c.untimedSessions++
+		}
+		counts[i] = c
+	}
+	for _, at := range projects {
+		if i, ok := reportingHourIndex(start, end, at); ok {
+			c := counts[i]
+			c.projects++
+			counts[i] = c
+		}
+	}
+	for _, at := range models {
+		if i, ok := reportingHourIndex(start, end, at); ok {
+			c := counts[i]
+			c.models++
+			counts[i] = c
+		}
+	}
+	return counts
+}

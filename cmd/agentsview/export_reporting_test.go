@@ -226,6 +226,18 @@ func TestExportReportingSchemaVersions(t *testing.T) {
 	}
 }
 
+func TestExportReportingTouchSchema(t *testing.T) {
+	dir := testDataDir(t)
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
+	require.NoError(t, database.Close())
+	now := time.Date(2026, 7, 29, 14, 37, 0, 0, time.UTC)
+	out, stderr, err := executeExportSessionsCommand(newExportReportingTestRoot(now), "export", "hour", "2026-07-28-10", "--schema-version", "8", "--by-machine")
+	require.NoError(t, err)
+	assert.Empty(t, stderr)
+	assert.Contains(t, out, `"schema_version":8`)
+}
+
 func TestExportReportingSchemaVersionRejectsBeforeOpen(t *testing.T) {
 	now := time.Date(2026, 7, 29, 14, 37, 0, 0, time.UTC)
 	for _, args := range [][]string{

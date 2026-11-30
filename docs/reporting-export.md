@@ -26,11 +26,21 @@ most 31 dates.
 By default, `hour`, `day`, and `digest` use schema version 3, and you can also
 pass `--schema-version 5` for joint cells or `--schema-version 6 --by-machine`
 for Cursor account usage, or `--schema-version 7 --by-machine` for Cursor event
-evidence. Versions 1, 2, and 4 are no longer available. Any unsupported schema
+evidence. Use `--schema-version 8 --by-machine` to attribute Claude Code and
+Codex replies to repositories their tools touched. Versions 1, 2, and 4 are no longer available. Any unsupported schema
 version fails before the command opens the archive or writes output. If your
 integration is pinned to version 1 or 2, update it to version 3; if it is
 pinned to version 4, update it to version 5. In either case, refresh your saved
 digests.
+
+Schema 8 assigns each reply's tokens, cost, and inferred agent time to the last
+repository its tools touched. A reply without a known repository stays under
+the session's starting project. Structured file paths and working directories
+count; a directory change in command text alone does not. Sync saves repository
+identity while a checkout exists, so a later export can include a deleted
+worktree. A checkout deleted before sync or backfill cannot be identified.
+The project catalog includes repositories touched in the hour and those touched
+by replies contributing to it, even when they have no charged cell.
 
 When a command succeeds, it writes exactly one canonical JSON document followed by one
 newline to stdout, and sends diagnostics to stderr. A malformed or future

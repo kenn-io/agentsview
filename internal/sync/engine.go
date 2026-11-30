@@ -10608,7 +10608,7 @@ func (e *Engine) BackfillProjectIdentitySnapshots(ctx context.Context) (resultEr
 		return err
 	}
 	if status.State == "not_needed" || status.State == "completed" {
-		return nil
+		return e.backfillRepositoryTouches(ctx)
 	}
 	if err := e.db.StartProjectIdentityBackfill(ctx); err != nil {
 		return err
@@ -10625,6 +10625,9 @@ func (e *Engine) BackfillProjectIdentitySnapshots(ctx context.Context) (resultEr
 			return err
 		}
 		if len(candidates) == 0 {
+			if err := e.backfillRepositoryTouches(ctx); err != nil {
+				return err
+			}
 			if err := e.db.CompleteProjectIdentityBackfill(ctx); err != nil {
 				return err
 			}
@@ -11384,6 +11387,9 @@ func (e *Engine) writeBatchWithOutcomeContext(
 			continue
 		}
 		s, msgs := prepared.Session, prepared.Messages
+		if !pw.sourceIdentityUnverified {
+			e.observeRepositoryTouches(ctx, s, msgs)
+		}
 		// Detect stale parser version BEFORE UpsertSession
 		// overwrites it. Existing message rows from an
 		// older parser lack new metadata columns, and newly
@@ -12167,6 +12173,9 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 			continue
 		}
 		s, msgs := prepared.Session, prepared.Messages
+		if !pw.sourceIdentityUnverified {
+			e.observeRepositoryTouches(ctx, s, msgs)
+		}
 		provenance, err := e.sessionArchiveProvenance(&s, pw.sess.ID)
 		if err != nil {
 			outcome.err = err
@@ -12439,6 +12448,9 @@ func (e *Engine) writeSessionFullWithResolver(
 		return errSessionPreserved
 	}
 	s, msgs := prepared.Session, prepared.Messages
+	if !pw.sourceIdentityUnverified {
+		e.observeRepositoryTouches(ctx, s, msgs)
+	}
 	_, err = e.upsertSessionPendingContentForWrite(ctx, pw, s)
 	if err != nil {
 		if isIntentionalSessionSkip(err) {
