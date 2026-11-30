@@ -128,7 +128,40 @@ func (r reportingReplies) project(sessionID string, ordinal int, fallback string
 	return replies[i].touches[len(replies[i].touches)-1].project
 }
 
-func partitionTouchReportingProjects(sessions map[string]activity.SessionMeta, projects map[string]export.ProjectMapEntry, references map[string]export.ProjectReference, replies reportingReplies, scope export.IdentityScope) (map[string]export.ProjectMapEntry, map[string]export.ProjectReference, map[string]string, reportingReplies) {
+func reportingLocalProjectKeys(observations []export.ProjectIdentityObservation, scope export.IdentityScope) map[string]string {
+	byName, byIdentity := map[string]map[string]bool{}, map[string]map[string]bool{}
+	for _, obs := range observations {
+		if obs.SourceArchiveID != "" && obs.SourceArchiveID != scope.ArchiveID {
+			continue
+		}
+		ref := export.ResolveProjectReferenceFromObservation(obs, scope)
+		if byName[ref.ProjectKey] == nil {
+			byName[ref.ProjectKey] = map[string]bool{}
+		}
+		identity := ""
+		if ref.Resolution == export.ProjectResolutionResolved && ref.Identity != nil {
+			identity = ref.Identity.Key
+		}
+		byName[ref.ProjectKey][identity] = true
+		if identity != "" {
+			if byIdentity[identity] == nil {
+				byIdentity[identity] = map[string]bool{}
+			}
+			byIdentity[identity][ref.ProjectKey] = true
+		}
+	}
+	result := map[string]string{}
+	for identity, names := range byIdentity {
+		for name := range names {
+			if len(names) == 1 && len(byName[name]) == 1 {
+				result[identity] = name
+			}
+		}
+	}
+	return result
+}
+
+func partitionTouchReportingProjects(sessions map[string]activity.SessionMeta, projects map[string]export.ProjectMapEntry, references map[string]export.ProjectReference, replies reportingReplies, scope export.IdentityScope, localKeys map[string]string) (map[string]export.ProjectMapEntry, map[string]export.ProjectReference, map[string]string, reportingReplies) {
 	projects, references = maps.Clone(projects), maps.Clone(references)
 	local := export.BuildProjectsMapWithScope([]string{"Local repository"}, nil, scope)["Local repository"]
 	projects["Local repository"] = local
@@ -138,8 +171,12 @@ func partitionTouchReportingProjects(sessions map[string]activity.SessionMeta, p
 			continue
 		}
 		session.Project = "Local repository"
+		if key := localKeys[ref.Identity.Key]; key != "" && key == ref.ProjectKey {
+			session.Project = key
+			projects[key] = export.ProjectMapEntry{ProjectKey: key}
+		}
 		sessions[id] = session
-		ref.ProjectKey = local.ProjectKey
+		ref.ProjectKey = projects[session.Project].ProjectKey
 		references[id] = ref
 	}
 	projects, references, labels := partitionReportingProjects(sessions, projects, references)
@@ -148,6 +185,9 @@ func partitionTouchReportingProjects(sessions map[string]activity.SessionMeta, p
 		if ref.Identity != nil {
 			if ref.Identity.Kind == export.ProjectKindMachineRoot {
 				labels[session.Project] = ref.Identity.Key
+				entry := projects[session.Project]
+				entry.DisplayLabel = "Local repository"
+				projects[session.Project] = entry
 			}
 			continue
 		}
@@ -158,16 +198,16 @@ func partitionTouchReportingProjects(sessions map[string]activity.SessionMeta, p
 		entry.DisplayLabel = "Local repository"
 		projects[session.Project] = entry
 	}
-	return projects, references, labels, replies.partitionTouches(scope, projects, labels)
+	return projects, references, labels, replies.partitionTouches(scope, projects, labels, localKeys)
 }
 
 // partitionTouches gives observations the same group keys as session projects.
-func (r reportingReplies) partitionTouches(scope export.IdentityScope, projects map[string]export.ProjectMapEntry, labels map[string]string) reportingReplies {
+func (r reportingReplies) partitionTouches(scope export.IdentityScope, projects map[string]export.ProjectMapEntry, labels map[string]string, localKeys map[string]string) reportingReplies {
 	result := make(reportingReplies, len(r))
 	cache := map[partitionTouchKey]touchPartition{}
 	for _, id := range SortedKeys(r) {
 		local := map[string]export.ProjectMapEntry{}
-		result[id] = partitionSessionTouches(r[id], scope, local, labels, cache)
+		result[id] = partitionSessionTouches(r[id], scope, local, labels, cache, localKeys)
 		for key, entry := range local {
 			projects[key] = mergeTouchEntry(projects[key], entry)
 		}
@@ -175,7 +215,7 @@ func (r reportingReplies) partitionTouches(scope export.IdentityScope, projects 
 	return result
 }
 
-func partitionSessionTouches(replies []reportingReply, scope export.IdentityScope, projects map[string]export.ProjectMapEntry, labels map[string]string, cache map[partitionTouchKey]touchPartition) []reportingReply {
+func partitionSessionTouches(replies []reportingReply, scope export.IdentityScope, projects map[string]export.ProjectMapEntry, labels map[string]string, cache map[partitionTouchKey]touchPartition, localKeys map[string]string) []reportingReply {
 	result := make([]reportingReply, len(replies))
 	for i, reply := range replies {
 		result[i] = reply
@@ -185,7 +225,7 @@ func partitionSessionTouches(replies []reportingReply, scope export.IdentityScop
 			key := newPartitionTouchKey(touch.reference)
 			part, ok := cache[key]
 			if !ok {
-				part = partitionTouch(scope, touch.reference)
+				part = partitionTouch(scope, touch.reference, localKeys)
 				cache[key] = part
 			}
 			part.register(projects, labels)
@@ -246,9 +286,14 @@ func (p touchPartition) register(projects map[string]export.ProjectMapEntry, lab
 }
 
 // partitionTouch computes the groups for one touch reference.
-func partitionTouch(scope export.IdentityScope, ref export.ProjectReference) touchPartition {
+func partitionTouch(scope export.IdentityScope, ref export.ProjectReference, localKeys map[string]string) touchPartition {
 	label := ref.DisplayLabel
 	base := export.BuildProjectsMapWithScope([]string{label}, nil, scope)
+	if ref.Identity != nil && ref.Identity.Kind == export.ProjectKindMachineRoot && localKeys[ref.Identity.Key] != "" {
+		entry := base[label]
+		entry.ProjectKey = localKeys[ref.Identity.Key]
+		base[label] = entry
+	}
 	ref.ProjectKey = base[label].ProjectKey
 	sessions := map[string]activity.SessionMeta{"touch": {SessionID: "touch", Project: label}}
 	groups, _, groupLabels := partitionReportingProjects(sessions, base, map[string]export.ProjectReference{"touch": ref})

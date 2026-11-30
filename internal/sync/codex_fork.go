@@ -377,6 +377,9 @@ func (e *Engine) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 						break
 					}
 					call, saved := &current.message.ToolCalls[j], m.ToolCalls[j]
+					if call.ToolUseID == saved.ToolUseID && call.CallIndex == saved.CallIndex && len(saved.RepositoryTouches) > 0 {
+						call.RepositoryTouches = db.MergeRepositoryTouchEvidence(saved.RepositoryTouches, call.RepositoryTouches)
+					}
 					if len(saved.ResultEvents) == 0 && (saved.ResultContent != "" || saved.ResultContentLength > 0) &&
 						len(call.ResultEvents) == 0 && call.ResultContent == "" && call.ResultContentLength == 0 {
 						call.ResultContent, call.ResultContentLength = saved.ResultContent, saved.ResultContentLength

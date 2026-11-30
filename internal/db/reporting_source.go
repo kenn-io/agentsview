@@ -41,6 +41,7 @@ type reportingExportSource struct {
 	projectObservations []export.ProjectIdentityObservation
 	archiveScope        export.IdentityScope
 	references          map[string]export.ProjectReference
+	localProjectKeys    map[string]string
 
 	loadStats reportingSourceLoadStats
 }
@@ -72,6 +73,7 @@ type reportingDaySource struct {
 	createdAt          map[string]time.Time
 	projects           map[string]export.ProjectMapEntry
 	references         map[string]export.ProjectReference
+	localProjectKeys   map[string]string
 
 	// codexCloudAccounts maps each Codex cloud session ID to the account
 	// key it was fetched for, in schemas that report those sessions by
@@ -220,7 +222,13 @@ func (db *DB) loadReportingExportSource(
 			ArchiveID:   archiveID,
 			ArchiveSalt: archiveSalt,
 		}
-		if len(labels) > 0 {
+		if schemaVersion == export.ReportingTouchSchemaVersion {
+			observations, err = db.listProjectIdentityObservationsFrom(ctx, tx, nil)
+			if err != nil {
+				return source, err
+			}
+			source.localProjectKeys = reportingLocalProjectKeys(observations, archiveScope)
+		} else if len(labels) > 0 {
 			observations, err = db.listProjectIdentityObservationsFrom(
 				ctx, tx, labels,
 			)
@@ -356,6 +364,7 @@ func (src reportingExportSource) forDate(
 		createdAt:          createdAt,
 		projects:           projects,
 		references:         references,
+		localProjectKeys:   src.localProjectKeys,
 
 		codexCloudAccounts: src.codexCloudAccounts,
 		codexCloudRepeats:  src.codexCloudRepeats,

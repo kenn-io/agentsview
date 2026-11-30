@@ -89,6 +89,62 @@ func TestUsageCodexForkRetainsArchivedRepositoryTouch(t *testing.T) {
 	}
 }
 
+func TestUsageCodexForkRebuildRetainsTouchAndUsage(t *testing.T) {
+	for _, stage := range []int64{1, 1 << 30} {
+		t.Run(strconv.FormatInt(stage, 10), func(t *testing.T) {
+			e, d, cp, pp, meta := forkReviewEngine(t, stage, parser.AgentCodex)
+			d.SetArchiveContent(config.ArchiveContentUsage)
+			require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
+			e.disableProjectDiscovery = false
+			checkout := filepath.Join(t.TempDir(), "app")
+			require.NoError(t, os.MkdirAll(filepath.Join(checkout, ".git"), 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(checkout, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/app.git\n"), 0o644))
+			turn := testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime)
+			user := testjsonl.CodexMsgJSON("user", "work", forkReviewTime)
+			call := testjsonl.CodexFunctionCallWithCallIDJSON("read_file", "call", fmt.Sprintf(`{"file_path":%q}`, filepath.Join(checkout, "file")), forkReviewTime)
+			require.NoError(t, os.WriteFile(cp, []byte(meta+testjsonl.JoinJSONL(turn, user, call, testjsonl.CodexTokenCountJSON(forkReviewTime, 20, 5, 0))), 0o600))
+			require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
+			require.NoError(t, os.Remove(cp))
+			stats := e.ResyncAll(t.Context(), nil)
+			require.True(t, stats.ArchiveRebuilt)
+			require.NoError(t, os.WriteFile(cp, []byte(meta+testjsonl.JoinJSONL(turn, user)), 0o600))
+			require.NoError(t, os.WriteFile(pp, []byte(testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(forkReviewParent, "/work/project", "user", forkReviewTime))), 0o600))
+			require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+forkReviewChild))
+			usage, err := d.GetSessionUsage(t.Context(), "codex:"+forkReviewChild, true)
+			require.NoError(t, err)
+			require.NotNil(t, usage)
+			assert.Equal(t, 5, usage.TotalOutputTokens)
+		})
+	}
+}
+
+func TestUsageCodexForkTouchSurvivesReplayRemoval(t *testing.T) {
+	for _, stage := range []int64{1, 1 << 30} {
+		t.Run(strconv.FormatInt(stage, 10), func(t *testing.T) {
+			e, d, cp, pp, meta := forkReviewEngine(t, stage, parser.AgentCodex)
+			d.SetArchiveContent(config.ArchiveContentUsage)
+			require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
+			e.disableProjectDiscovery = false
+			checkout := filepath.Join(t.TempDir(), "app")
+			gitdir := filepath.Join(checkout, ".git")
+			require.NoError(t, os.MkdirAll(gitdir, 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(gitdir, "config"), []byte("[remote \"origin\"]\nurl = https://example.com/app.git\n"), 0o644))
+			replay := testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "parent-turn", forkReviewTime), testjsonl.CodexMsgJSON("assistant", "parent answer", forkReviewTime))
+			child := testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime), testjsonl.CodexFunctionCallWithCallIDJSON("read_file", "", fmt.Sprintf(`{"file_path":%q}`, filepath.Join(checkout, "file")), forkReviewTime), testjsonl.CodexTokenCountJSON(forkReviewTime, 20, 5, 0))
+			require.NoError(t, os.WriteFile(cp, []byte(meta+replay+child), 0o600))
+			require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
+			require.NoError(t, os.Remove(filepath.Join(gitdir, "config")))
+			require.NoError(t, os.Remove(gitdir))
+			require.NoError(t, os.Remove(checkout))
+			require.NoError(t, os.WriteFile(pp, []byte(testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(forkReviewParent, "/work/project", "user", forkReviewTime))+replay), 0o600))
+			require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+forkReviewChild))
+			var touch string
+			require.NoError(t, d.Reader().QueryRowContext(t.Context(), `SELECT repository_touches FROM tool_calls WHERE session_id=?`, "codex:"+forkReviewChild).Scan(&touch))
+			assert.Contains(t, touch, "example.com/app")
+		})
+	}
+}
+
 func TestUsageCodexForkKeepsTokensAfterUntrackedCallDisappears(t *testing.T) {
 	for _, stage := range []int64{1, 1 << 30} {
 		for _, callID := range []string{"call", ""} {

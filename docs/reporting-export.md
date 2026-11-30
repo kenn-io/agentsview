@@ -50,7 +50,11 @@ the session's starting project.
 - Each hour's project catalog includes repositories touched in that hour or by
   replies contributing to it, even when they have no charged cell.
 - Repositories without a configured remote, or with an ambiguous one, appear as
-  "Local repository" with distinct project keys.
+  "Local repository" with distinct project keys. A unique local saved name and
+  identity retain the schema 7 project key. Schema 8 cannot restore a missing
+  name-to-identity pair for old data or checkouts deleted before sync. Ambiguous
+  names, imported identities, and repositories without a saved match use a
+  generic key; a checkout that later gains a remote has a new identity.
 - Sync probes paths only on its own machine, with that machine's path rules. A
   Windows drive path recorded on another platform stays under the session's
   project. Sessions imported through artifact folder sync keep the repository

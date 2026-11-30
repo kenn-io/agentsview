@@ -75,7 +75,7 @@ func TestReportingSessionSharesTouchKey(t *testing.T) {
 		s.StartedAt = new("2026-07-28T12:00:00Z")
 		s.EndedAt = new("2026-07-28T12:01:00Z")
 	})
-	obs := export.ProjectIdentityObservation{SessionID: "s", Project: "private-folder", Machine: "local", RootPath: "/workspace/private-folder"}
+	obs := export.ProjectIdentityObservation{SessionID: "s", Project: "private-folder", Machine: "local", RootPath: "/workspace/private-folder", RepositoryPath: "/workspace/private-folder"}
 	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, obs))
 	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{
 		{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
@@ -83,10 +83,47 @@ func TestReportingSessionSharesTouchKey(t *testing.T) {
 	}))
 	day, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC), Now: time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
 	require.NoError(t, err)
+	previous, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC), Now: time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC), SchemaVersion: export.ReportingCursorSchemaVersion, ByMachine: true})
+	require.NoError(t, err)
+	for key := range previous.Hours[12].Joint.Projects {
+		entry, ok := day.Hours[12].Joint.Projects[key]
+		assert.True(t, ok, "schema 8 should retain the schema 7 key")
+		assert.Equal(t, "Local repository", entry.DisplayLabel)
+	}
 	encoded, err := json.Marshal(day)
 	require.NoError(t, err)
 	assert.NotContains(t, string(encoded), "private-folder")
 	assert.Len(t, day.Hours[12].Joint.Projects, 1)
+}
+
+func TestReportingLocalProjectKeysRequireUniqueLocalEvidence(t *testing.T) {
+	scope := export.IdentityScope{ArchiveID: "archive-a", ArchiveSalt: "salt-a"}
+	first := export.ProjectIdentityObservation{Project: "project-a", Machine: "local", RootPath: "/workspace/a", RepositoryPath: "/workspace/a"}
+	second := export.ProjectIdentityObservation{Project: "project-a", Machine: "local", RootPath: "/workspace/b", RepositoryPath: "/workspace/b"}
+	otherName := first
+	otherName.Project = "project-b"
+	imported := first
+	imported.SourceArchiveID = "archive-b"
+	ambiguous := first
+	ambiguous.RemoteResolution = export.ProjectResolutionAmbiguous
+	ref := export.ResolveProjectReferenceFromObservation(first, scope)
+	require.NotNil(t, ref.Identity)
+	for _, tc := range []struct {
+		name         string
+		observations []export.ProjectIdentityObservation
+		want         string
+	}{
+		{"unique", []export.ProjectIdentityObservation{first, first}, ref.ProjectKey},
+		{"same name", []export.ProjectIdentityObservation{first, second}, ""},
+		{"same identity", []export.ProjectIdentityObservation{first, otherName}, ""},
+		{"imported", []export.ProjectIdentityObservation{imported}, ""},
+		{"ambiguous", []export.ProjectIdentityObservation{first, ambiguous}, ""},
+		{"unmatched", nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, reportingLocalProjectKeys(tc.observations, scope)[ref.Identity.Key])
+		})
+	}
 }
 
 func TestReportingEarlierSchemasIgnoreTouches(t *testing.T) {
@@ -446,7 +483,7 @@ func TestReportingTouchPartitionRoots(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			projects := map[string]export.ProjectMapEntry{}
-			partitioned := tc.replies.partitionTouches(scope, projects, map[string]string{})
+			partitioned := tc.replies.partitionTouches(scope, projects, map[string]string{}, nil)
 			entry := projects[partitioned["a"][0].touches[0].project]
 			require.NotNil(t, entry.Identity)
 			assert.Equal(t, tc.wantRoot, entry.Identity.RootKey)

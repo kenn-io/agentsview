@@ -239,7 +239,7 @@ func attachRepositoryTouchCalls(saved []repositoryTouchCall, msgs []Message) {
 				refs = byID[key]
 			}
 			if refs != nil {
-				call.RepositoryTouches = mergeRepositoryTouchEvidence(refs, call.RepositoryTouches)
+				call.RepositoryTouches = MergeRepositoryTouchEvidence(refs, call.RepositoryTouches)
 			}
 		}
 	}
@@ -274,9 +274,9 @@ func saveObservedRepositoryTouches(tx transactionQueries, sessionID string, msgs
 	return nil
 }
 
-// mergeRepositoryTouchEvidence only upgrades a local checkout when fresh
+// MergeRepositoryTouchEvidence only upgrades a local checkout when fresh
 // evidence names a remote for that same opaque checkout root.
-func mergeRepositoryTouchEvidence(saved, observed []export.ProjectReference) []export.ProjectReference {
+func MergeRepositoryTouchEvidence(saved, observed []export.ProjectReference) []export.ProjectReference {
 	result := append([]export.ProjectReference(nil), saved...)
 	for i, old := range result {
 		if old.Resolution != export.ProjectResolutionResolved || old.Identity == nil || old.Identity.Kind != export.ProjectKindMachineRoot || old.Identity.RootKey == "" {
@@ -437,7 +437,7 @@ func restoreUsageRepositoryTouch(ctx context.Context, tx *sql.Tx, salt string, c
 	if err != nil {
 		return err
 	}
-	value, err := encodeRepositoryTouches(ToolCall{RepositoryTouches: mergeRepositoryTouchEvidence(saved, observed)})
+	value, err := encodeRepositoryTouches(ToolCall{RepositoryTouches: MergeRepositoryTouchEvidence(saved, observed)})
 	if err != nil {
 		return err
 	}
@@ -473,7 +473,7 @@ func copyRepositoryTouchRows(ctx context.Context, tx *sql.Tx) error {
 		if err != nil {
 			return err
 		}
-		changes[id], err = encodeRepositoryTouches(ToolCall{RepositoryTouches: mergeRepositoryTouchEvidence(saved, observed)})
+		changes[id], err = encodeRepositoryTouches(ToolCall{RepositoryTouches: MergeRepositoryTouchEvidence(saved, observed)})
 		if err != nil {
 			return err
 		}
@@ -583,7 +583,7 @@ func copyUsageTouchesToFullRows(ctx context.Context, tx *sql.Tx) error {
 		if err != nil {
 			return err
 		}
-		value, err := encodeRepositoryTouches(ToolCall{RepositoryTouches: mergeRepositoryTouchEvidence(savedRefs, observed)})
+		value, err := encodeRepositoryTouches(ToolCall{RepositoryTouches: MergeRepositoryTouchEvidence(savedRefs, observed)})
 		if err != nil {
 			return err
 		}
@@ -642,7 +642,7 @@ func promoteIncrementalRepositoryTouches(tx transactionQueries, sessionID string
 		if err != nil {
 			return err
 		}
-		merged := mergeRepositoryTouchEvidence(saved, observed)
+		merged := MergeRepositoryTouchEvidence(saved, observed)
 		if reflect.DeepEqual(saved, merged) {
 			continue
 		}
