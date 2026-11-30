@@ -258,8 +258,9 @@ its export ID.
 - The same job prunes a session early when it has at least 10,000 source-less
   tombstones and at least ten times as many as live messages. It saves its
   progress and any unfinished session in `conversation_churn_scan`. Its first
-  run scans existing tombstones in bounded revision pages; later runs revisit
-  sessions with new tombstones. An interrupted deletion resumes on the next run.
+  run records the current revision. Later runs scan up to a revision saved on
+  an earlier run in bounded pages and revisit sessions with new tombstones.
+  Each run limits pages and delete batches; unfinished work resumes next run.
 - `db compact` prunes every such tombstone before it vacuums. It stops the
   usage-cache backfill first, so no long read snapshot pins the WAL.
 

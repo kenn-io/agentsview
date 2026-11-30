@@ -1,13 +1,42 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"database/sql"
+	"log"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
+
+type closedChurnWriter struct{ expiredClosed bool }
+
+func (f closedChurnWriter) PruneExpiredConversationTombstones(context.Context, time.Time, time.Duration) (int64, error) {
+	if f.expiredClosed {
+		return 7, db.ErrWriterClosed
+	}
+	return 7, nil
+}
+
+func (closedChurnWriter) PruneChurnedConversationTombstones(context.Context) (int64, error) {
+	return 0, db.ErrWriterClosed
+}
+
+func TestConversationPruneJobLogsExpiredWhenChurnWriterCloses(t *testing.T) {
+	var output bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&output)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	for _, expiredClosed := range []bool{false, true} {
+		output.Reset()
+		require.NoError(t, conversationPruneJob(closedChurnWriter{expiredClosed}, nil).Run(t.Context()))
+		require.Contains(t, output.String(), "pruned 7 expired and 0 churned tombstones")
+	}
+}
 
 func TestConversationPruneJobScansChurn(t *testing.T) {
 	d := dbtest.OpenTestDB(t)

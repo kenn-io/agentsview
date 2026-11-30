@@ -12,8 +12,12 @@ const conversationChurnScanKey = "conversation_churn_scan"
 const conversationChurnMinimum = 10_000
 const conversationChurnRatio = 10
 const conversationChurnPage = 10_000
+const conversationChurnRunLimit = 1_000
+const conversationChurnVersion = 1
 
 type conversationChurnScan struct {
+	Version int    `json:"version"`
+	Head    int64  `json:"head"`
 	Scan    int64  `json:"scan"`
 	Session string `json:"session"`
 	Cutoff  int64  `json:"cutoff"`
@@ -26,6 +30,10 @@ func (db *DB) PruneChurnedConversationTombstones(ctx context.Context) (int64, er
 }
 
 func (db *DB) pruneChurnedConversationTombstones(ctx context.Context, minimum, ratio int64, pageSize int) (int64, error) {
+	return db.pruneChurnedConversationTombstonesLimited(ctx, minimum, ratio, pageSize, conversationChurnRunLimit, conversationChurnRunLimit)
+}
+
+func (db *DB) pruneChurnedConversationTombstonesLimited(ctx context.Context, minimum, ratio int64, pageSize, pageLimit, batchLimit int) (int64, error) {
 	active, err := db.ConversationExportActive(ctx)
 	if err != nil || !active {
 		return 0, err
@@ -34,12 +42,19 @@ func (db *DB) pruneChurnedConversationTombstones(ctx context.Context, minimum, r
 	if err != nil {
 		return 0, err
 	}
+	if state.Version == 0 {
+		state = conversationChurnScan{Version: conversationChurnVersion, Head: head}
+		return 0, db.saveConversationChurn(ctx, generation, state, 0)
+	}
 	var pruned int64
 	if state.Session != "" {
-		n, err := db.deleteChurnedConversationTombstones(ctx, generation, state)
+		n, done, err := db.deleteChurnedConversationTombstonesLimited(ctx, generation, state, &batchLimit)
 		pruned += n
 		if err != nil {
 			return pruned, err
+		}
+		if !done {
+			return pruned, nil
 		}
 		state.Session, state.Cutoff = "", 0
 		if err := db.saveConversationChurn(ctx, generation, state, 0); err != nil {
@@ -47,12 +62,16 @@ func (db *DB) pruneChurnedConversationTombstones(ctx context.Context, minimum, r
 		}
 	}
 	seen := make(map[string]struct{})
-	for state.Scan < head {
-		sessions, boundary, err := db.scanConversationChurnPage(ctx, generation, state.Scan, head, pageSize)
+	var previous map[string]struct{}
+	for pages := 0; state.Scan < state.Head && pages < pageLimit; pages++ {
+		sessions, boundary, err := db.scanConversationChurnPage(ctx, generation, state.Scan, state.Head, pageSize)
 		if err != nil {
 			return pruned, err
 		}
 		for session := range sessions {
+			if _, ok := previous[session]; ok {
+				continue
+			}
 			if _, ok := seen[session]; ok {
 				continue
 			}
@@ -60,7 +79,7 @@ func (db *DB) pruneChurnedConversationTombstones(ctx context.Context, minimum, r
 				clear(seen)
 			}
 			seen[session] = struct{}{}
-			cutoff, err := db.conversationChurnCutoff(ctx, generation, session, head, minimum, ratio)
+			cutoff, err := db.conversationChurnCutoff(ctx, generation, session, state.Head, minimum, ratio)
 			if err != nil {
 				return pruned, err
 			}
@@ -71,10 +90,13 @@ func (db *DB) pruneChurnedConversationTombstones(ctx context.Context, minimum, r
 			if err := db.saveConversationChurn(ctx, generation, state, cutoff); err != nil {
 				return pruned, err
 			}
-			n, err := db.deleteChurnedConversationTombstones(ctx, generation, state)
+			n, done, err := db.deleteChurnedConversationTombstonesLimited(ctx, generation, state, &batchLimit)
 			pruned += n
 			if err != nil {
 				return pruned, err
+			}
+			if !done {
+				return pruned, nil
 			}
 			state.Session, state.Cutoff = "", 0
 			if err := db.saveConversationChurn(ctx, generation, state, 0); err != nil {
@@ -82,6 +104,13 @@ func (db *DB) pruneChurnedConversationTombstones(ctx context.Context, minimum, r
 			}
 		}
 		state.Scan = boundary
+		if err := db.saveConversationChurn(ctx, generation, state, 0); err != nil {
+			return pruned, err
+		}
+		previous = sessions
+	}
+	if state.Scan == state.Head {
+		state.Head = head
 		if err := db.saveConversationChurn(ctx, generation, state, 0); err != nil {
 			return pruned, err
 		}
@@ -109,9 +138,9 @@ func (db *DB) saveConversationChurn(ctx context.Context, generation string, stat
 	})
 }
 
-func (db *DB) deleteChurnedConversationTombstones(ctx context.Context, generation string, state conversationChurnScan) (int64, error) {
+func (db *DB) deleteChurnedConversationTombstonesLimited(ctx context.Context, generation string, state conversationChurnScan, budget *int) (int64, bool, error) {
 	var total int64
-	for {
+	for *budget > 0 {
 		var count int64
 		err := db.Update(ctx, func(tx *sql.Tx) error {
 			if err := requireConversationGenerationTx(ctx, tx, generation); err != nil {
@@ -127,13 +156,15 @@ func (db *DB) deleteChurnedConversationTombstones(ctx context.Context, generatio
 			return err
 		})
 		if err != nil {
-			return total, err
+			return total, false, err
 		}
+		*budget--
 		total += count
-		if count == 0 {
-			return total, nil
+		if count < conversationPruneRowidBatch {
+			return total, true, nil
 		}
 	}
+	return total, false, nil
 }
 
 func (db *DB) readConversationChurnState(ctx context.Context) (state conversationChurnScan, generation string, head int64, err error) {
@@ -162,19 +193,26 @@ func (db *DB) readConversationChurnState(ctx context.Context) (state conversatio
 	} else if err != nil {
 		return
 	} else {
+		var envelope struct {
+			Version *int `json:"version"`
+		}
+		if json.Unmarshal([]byte(raw), &envelope) == nil && envelope.Version != nil && *envelope.Version != conversationChurnVersion {
+			err = fmt.Errorf("unsupported conversation churn scan version %d", *envelope.Version)
+			return
+		}
 		var saved struct {
+			Version *int   `json:"version"`
+			Head    *int64 `json:"head"`
 			Scan    *int64 `json:"scan"`
 			Session string `json:"session"`
 			Cutoff  int64  `json:"cutoff"`
 		}
-		if json.Unmarshal([]byte(raw), &saved) != nil || saved.Scan == nil {
-			err = fmt.Errorf("invalid conversation churn scan %q", raw)
-			return
-		}
-		state = conversationChurnScan{Scan: *saved.Scan, Session: saved.Session, Cutoff: saved.Cutoff}
-		if state.Scan < 0 || state.Cutoff < 0 || (state.Session == "") != (state.Cutoff == 0) || state.Scan > head || state.Cutoff > head {
-			err = fmt.Errorf("invalid conversation churn scan %q", raw)
-			return
+		decodeErr := json.Unmarshal([]byte(raw), &saved)
+		if decodeErr == nil && saved.Version != nil && saved.Head != nil && saved.Scan != nil {
+			state = conversationChurnScan{Version: *saved.Version, Head: *saved.Head, Scan: *saved.Scan, Session: saved.Session, Cutoff: saved.Cutoff}
+			if state.Scan < 0 || state.Head < state.Scan || state.Head > head || state.Cutoff < 0 || state.Cutoff > state.Head || (state.Session == "") != (state.Cutoff == 0) {
+				state = conversationChurnScan{}
+			}
 		}
 	}
 	err = tx.Commit()
