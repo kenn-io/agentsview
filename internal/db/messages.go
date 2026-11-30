@@ -105,6 +105,14 @@ type ToolResult struct {
 	Status        string
 	ContentLength int
 	ContentRaw    string // raw JSON of the content field; decode lazily
+	// ContentText takes the place of ContentRaw when the parser read the
+	// result as text; see parser.ParsedToolResult.ContentText.
+	ContentText string
+}
+
+// DecodedContent returns the result's display payload.
+func (r ToolResult) DecodedContent() string {
+	return parser.DecodedToolResultContent(r.ContentText, r.ContentRaw)
 }
 
 // ToolResultEvent represents a canonical chronological result update.

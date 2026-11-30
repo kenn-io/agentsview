@@ -297,7 +297,7 @@ func isToolOutputRow(message Message) bool {
 	}
 	return slices.ContainsFunc(message.ToolResults, func(r ToolResult) bool {
 		return r.ContentRaw == message.Content ||
-			parser.DecodeContent(r.ContentRaw) == message.Content
+			r.DecodedContent() == message.Content
 	})
 }
 

@@ -1763,11 +1763,15 @@ func TestIncompleteStartupSyncPreservesCommittedBatchesOnRestart(t *testing.T) {
 	root := t.TempDir()
 	proj := filepath.Join(root, "proj")
 	require.NoError(t, os.MkdirAll(proj, 0o755))
-	for i := range 4 {
+	// The pass is canceled when its first session commits. By then the
+	// workers and their result queue can hold at most maxWorkers*3 more
+	// sessions, so a larger archive always leaves some unparsed.
+	const sessions = maxWorkers * 6
+	for i := range sessions {
 		path := filepath.Join(proj, fmt.Sprintf("sess-%d.jsonl", i))
 		content := testjsonl.NewSessionBuilder().
-			AddClaudeUser(fmt.Sprintf("2026-11-01T00:0%d:00Z", i), fmt.Sprintf("prompt %d", i)).
-			AddClaudeAssistant(fmt.Sprintf("2026-11-01T00:0%d:01Z", i), strings.Repeat("answer ", 4000)).
+			AddClaudeUser(fmt.Sprintf("2026-11-01T00:%02d:00Z", i), fmt.Sprintf("prompt %d", i)).
+			AddClaudeAssistant(fmt.Sprintf("2026-11-01T00:%02d:01Z", i), strings.Repeat("answer ", 4000)).
 			String()
 		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
 	}
@@ -1805,7 +1809,7 @@ func TestIncompleteStartupSyncPreservesCommittedBatchesOnRestart(t *testing.T) {
 	})
 	assert.True(t, abortedStats.Aborted)
 	assert.GreaterOrEqual(t, abortedStats.Synced, 1, "at least one batch must commit before cancellation")
-	assert.Less(t, abortedStats.Synced, 4, "cancellation must interrupt the pass before all sessions finish")
+	assert.Less(t, abortedStats.Synced, sessions, "cancellation must interrupt the pass before all sessions finish")
 
 	pending, err := database.ScopedUpgradePending(t.Context())
 	require.NoError(t, err)
@@ -1827,7 +1831,7 @@ func TestIncompleteStartupSyncPreservesCommittedBatchesOnRestart(t *testing.T) {
 	assert.Zero(t, resumed.Failed)
 	assert.Equal(t, committedBeforeRestart, resumed.Skipped,
 		"restarted pass must skip sessions committed before the interruption")
-	assert.Equal(t, 4-committedBeforeRestart, resumed.Synced,
+	assert.Equal(t, sessions-committedBeforeRestart, resumed.Synced,
 		"restarted pass must sync only the remaining sessions")
 
 	pending, err = database.ScopedUpgradePending(t.Context())
