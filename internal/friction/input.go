@@ -283,15 +283,12 @@ func codexTextOutcome(text string) (repairOutcome, bool) {
 		}
 		return repairUnknown, false
 	}
-	code, ok := e.ExitCode()
-	if !ok || e.HasSessionID() {
+	code, ok := e.CompletedExitCode()
+	if !ok {
 		return repairUnknown, true
 	}
 	if code != 0 {
 		return repairFailed, true
-	}
-	if e.Output.Kind() != '"' {
-		return repairUnknown, true
 	}
 	return repairPassed, true
 }

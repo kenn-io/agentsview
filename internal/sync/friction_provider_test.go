@@ -163,6 +163,7 @@ func TestTraeXFrictionRetryBlocks(t *testing.T) {
 		retry any
 		want  *int
 	}{
+		{"zero chunk missing output", blocks("log", `{"chunk_id":"c1","metadata":{"exit_code":0}}`), nil},
 		{"silent retry", blocks("", " \n "), new(2)},
 		{"missing output", "missing field", nil},
 		{"null output", nil, nil},

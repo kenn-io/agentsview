@@ -1672,8 +1672,8 @@ func CodexBlocksHaveRunningHandle(blocks []string) bool {
 func codexObjectHasRunningHandle(text string) bool {
 	// Completed commands can still carry a chunk ID for their output.
 	if e, ok := ParseCodexExecEnvelope(text); ok {
-		if _, exited := e.ExitCode(); exited {
-			return e.HasSessionID()
+		if _, exited := e.CompletedExitCode(); exited {
+			return false
 		}
 	}
 	return codexObjectHasHandle(gjson.Parse(text), true)

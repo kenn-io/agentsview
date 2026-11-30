@@ -30,6 +30,13 @@ func (e CodexExecEnvelope) ExitCode() (int, bool) {
 	return code, true
 }
 
+// CompletedExitCode reports a terminal execution. A successful command must
+// supply output, even when it is an empty string; a failed one need not.
+func (e CodexExecEnvelope) CompletedExitCode() (int, bool) {
+	code, ok := e.ExitCode()
+	return code, ok && !e.hasSessionID() && (code != 0 || e.Output.Kind() == '"')
+}
+
 // ParseCodexExecEnvelope recognizes the wire envelope, not arbitrary stdout JSON.
 func ParseCodexExecEnvelope(text string) (CodexExecEnvelope, bool) {
 	var e CodexExecEnvelope
@@ -39,11 +46,10 @@ func ParseCodexExecEnvelope(text string) (CodexExecEnvelope, bool) {
 	if !isOptionalScalar(e.ChunkID) || (e.Metadata != nil && !isOptionalScalar(e.Metadata.ChunkID)) {
 		return e, false
 	}
-	return e, e.Metadata != nil || e.HasSessionID()
+	return e, e.Metadata != nil || e.hasSessionID()
 }
 
-// HasSessionID reports a live session, which takes precedence over exit metadata.
-func (e CodexExecEnvelope) HasSessionID() bool {
+func (e CodexExecEnvelope) hasSessionID() bool {
 	return hasSessionID(e.SessionID) || (e.Metadata != nil && hasSessionID(e.Metadata.SessionID))
 }
 
