@@ -1221,6 +1221,9 @@ type Config struct {
 	InstallationCreatedAt time.Time `json:"-" toml:"-"`
 	// LocalMachineName is the display label, defaulting to the system hostname.
 	LocalMachineName string `json:"-" toml:"local_machine_name"`
+	// ReportingMachineID is the machine identity that per-machine reporting
+	// exports name as this host, when it differs from InstallationID.
+	ReportingMachineID string `json:"-" toml:"reporting_machine_id"`
 	// CursorAdminAPIKeyFile names a private file holding the Cursor admin API
 	// key, read by ResolveCursorAdminAPIKey.
 	CursorAdminAPIKeyFile string `json:"-" toml:"cursor_admin_api_key_file"`
@@ -2053,6 +2056,7 @@ func (c *Config) applyConfigTOML(data string) error {
 	}
 	var file struct {
 		LocalMachineName               *string                `toml:"local_machine_name"`
+		ReportingMachineID             string                 `toml:"reporting_machine_id"`
 		GithubToken                    string                 `toml:"github_token"`
 		ResolvePushLinks               bool                   `toml:"resolve_push_links"`
 		CursorSecret                   string                 `toml:"cursor_secret"`
@@ -2154,6 +2158,12 @@ func (c *Config) applyConfigTOML(data string) error {
 			return errors.New("local_machine_name must be non-empty")
 		}
 		c.LocalMachineName = name
+	}
+	if file.ReportingMachineID != "" {
+		if err := ValidateInstallationID(file.ReportingMachineID); err != nil {
+			return fmt.Errorf("reporting_machine_id: %w", err)
+		}
+		c.ReportingMachineID = file.ReportingMachineID
 	}
 	if err := oneSecretSource("", "cursor_admin_api_key", file.CursorAdminAPIKey,
 		"cursor_admin_api_key_file", file.CursorAdminAPIKeyFile); err != nil {
