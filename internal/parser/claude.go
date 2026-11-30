@@ -5,6 +5,7 @@ package parser
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"encoding/xml"
@@ -46,12 +47,10 @@ var (
 // since it sits beside "content" on the block, not inside it.
 const persistedOutputUnresolvedKey = "_persistedOutputUnresolved"
 
-// persistedOutputIndexKey marks a tool_result block, within the line
-// resolveClaudePersistedToolResultsContext rewrites, whose saved output was
-// read. Its value is the output's index in the parse's claudeSavedOutputs. A
-// transcript can carry the key too, so the parse trusts only the blocks it
-// wrote itself.
-const persistedOutputIndexKey = "_persistedOutputIndex"
+// persistedOutputIndexKeyPrefix starts the key that marks a tool_result block,
+// within the line resolveClaudePersistedToolResultsContext rewrites, whose
+// saved output was read. claudeSavedOutputs completes the key.
+const persistedOutputIndexKeyPrefix = "_persistedOutputIndex_"
 
 const (
 	initialScanBufSize         = 64 * 1024        // 64KB
@@ -152,7 +151,7 @@ func claudeParseFile(
 	attachmentParents := make(map[string]string)
 	var (
 		entries          = make([]dagEntry, 0)
-		savedOutputs     = new(claudeSavedOutputs)
+		savedOutputs     = newClaudeSavedOutputs()
 		attachments      []claudeAttachment
 		hasAnyUUID       bool
 		allHaveUUID      bool
@@ -1005,7 +1004,7 @@ func claudeParseSessionFrom(
 	stored := scan.stored
 	var (
 		entries      []dagEntry
-		savedOutputs = new(claudeSavedOutputs)
+		savedOutputs = newClaudeSavedOutputs()
 		attachments  []claudeAttachment
 		subagentMap  = make(map[string]string)
 		lineIndex    = startOrdinal
@@ -2654,7 +2653,6 @@ func resolveClaudePersistedToolResultsContext(
 		return line, nil
 	}
 	changed := false
-	issued := make(map[string]int) // rewritten block to output index
 	for i, rawBlock := range blocks {
 		var block map[string]jsontext.Value
 		if err := json.Unmarshal(rawBlock, &block); err != nil || block == nil {
@@ -2689,7 +2687,6 @@ func resolveClaudePersistedToolResultsContext(
 			outputs.truncate(kept)
 			return "", err
 		}
-		index := -1
 		switch {
 		case !ok:
 			block[persistedOutputUnresolvedKey] = jsontext.Value("true")
@@ -2698,17 +2695,13 @@ func resolveClaudePersistedToolResultsContext(
 			// which fails for text that is not UTF-8.
 			return unchanged()
 		default:
-			index = outputs.add(output)
-			block[persistedOutputIndexKey] = jsontext.Value(strconv.Itoa(index))
+			block[outputs.key] = jsontext.Value(strconv.Itoa(outputs.add(output)))
 		}
 		rewritten, err := json.Marshal(block, json.Deterministic(true))
 		if err != nil {
 			return unchanged()
 		}
 		blocks[i] = rewritten
-		if index >= 0 {
-			issued[string(rewritten)] = index
-		}
 		changed = true
 	}
 	if !changed {
@@ -2729,25 +2722,26 @@ func resolveClaudePersistedToolResultsContext(
 	if err != nil {
 		return unchanged()
 	}
-	for block, index := range issued {
-		outputs.issue(block, index)
-	}
 	return string(encoded), nil
 }
 
 // claudeSavedOutputs holds the tool outputs one parse read from side files.
-// A resolved tool_result block names its output by index under
-// persistedOutputIndexKey, and the output reaches the parsed result as the
-// string it was read into. Writing a multi-megabyte output into its line as a
-// JSON string, and decoding it back out for storage, allocated it twice more.
+// A resolved tool_result block names its output by index under key, and the
+// output reaches the parsed result as the string it was read into. Writing a
+// multi-megabyte output into its line as a JSON string, and decoding it back
+// out for storage, allocated it twice more.
 type claudeSavedOutputs struct {
+	// key ends in a random token drawn for this parse, so no block in the
+	// transcript can carry it and claim an output.
+	key   string
 	texts []string
 	// index finds an output's place in texts without comparing it with every
 	// earlier output.
 	index map[string]int
-	// issued maps each block the parse rewrote, by its exact bytes, to the
-	// index of its output.
-	issued map[string]int
+}
+
+func newClaudeSavedOutputs() *claudeSavedOutputs {
+	return &claudeSavedOutputs{key: persistedOutputIndexKeyPrefix + rand.Text()}
 }
 
 // add returns the index of text. Equal outputs share one index, so two blocks
@@ -2765,14 +2759,6 @@ func (o *claudeSavedOutputs) add(text string) int {
 	return len(o.texts) - 1
 }
 
-// issue records that the parse wrote block to name the output at index.
-func (o *claudeSavedOutputs) issue(block string, index int) {
-	if o.issued == nil {
-		o.issued = make(map[string]int)
-	}
-	o.issued[block] = index
-}
-
 func (o *claudeSavedOutputs) truncate(n int) {
 	for _, text := range o.texts[n:] {
 		delete(o.index, text)
@@ -2785,19 +2771,20 @@ func (o *claudeSavedOutputs) truncate(n int) {
 // resolveClaudePersistedToolResultsContext may have rewritten.
 func (o *claudeSavedOutputs) toolResult(block gjson.Result) (ParsedToolResult, bool) {
 	result, ok := parseToolResult(block)
-	if !ok || o == nil || !block.Get(persistedOutputIndexKey).Exists() {
+	if !ok || o == nil {
 		return result, ok
 	}
-	i, issued := o.issued[block.Raw]
-	if !issued {
+	index := block.Get(o.key)
+	if !index.Exists() {
 		return result, true
 	}
-	if text := o.texts[i]; text == "" {
+	text := o.texts[index.Int()]
+	if text == "" {
 		result.ContentRaw = `""`
 	} else {
 		result.ContentRaw, result.ContentText = "", text
 	}
-	result.ContentLength = len(o.texts[i])
+	result.ContentLength = len(text)
 	return result, true
 }
 

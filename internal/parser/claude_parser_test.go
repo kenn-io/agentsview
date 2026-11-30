@@ -1858,7 +1858,7 @@ func TestResolveClaudePersistedToolResultsPreservesUntouchedNumbers(t *testing.T
 		`{"type":"tool_result","content":` + contentJSON + `}` +
 		`]},"toolUseResult":{"persistedOutputPath":` + resultPathJSON + `}}`
 
-	outputs := new(claudeSavedOutputs)
+	outputs := newClaudeSavedOutputs()
 	got, err := resolveClaudePersistedToolResultsContext(t.Context(), sessionPath, line, nil, outputs)
 	require.NoError(t, err)
 

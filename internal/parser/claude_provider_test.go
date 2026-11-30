@@ -1814,18 +1814,19 @@ func TestResolveClaudePersistedToolResultsOutput(t *testing.T) {
 		`{"type":"tool_result","tool_use_id":"t4","content":` + stub(empty) + `}, ` +
 		`{"type":"tool_result","tool_use_id":"t5","content":` + stub(copied) + `} ]}}`
 
-	outputs := new(claudeSavedOutputs)
+	outputs := newClaudeSavedOutputs()
 	got, err := resolveClaudePersistedToolResultsContext(t.Context(), sessionPath, line, nil, outputs)
 	require.NoError(t, err)
 
+	key := mustJSONString(t, outputs.key)
 	want := `{"k\"q":true,"k#":null,"message":{"content":[` +
 		`{"type":"text","text":"a/bA"},` +
-		`{"_persistedOutputIndex":0,"content":` + stub(found) + `,"tool_use_id":"t1","type":"tool_result"},` +
+		`{` + key + `:0,"content":` + stub(found) + `,"tool_use_id":"t1","type":"tool_result"},` +
 		`{"_persistedOutputUnresolved":true,"content":` + stub(missing) + `,"tool_use_id":"t2","type":"tool_result"},` +
 		`{"type":"tool_result","tool_use_id":"t3","content":[{"type":"text","text":"inline"}]},` +
-		`{"_persistedOutputIndex":1,"content":` + stub(empty) + `,"tool_use_id":"t4","type":"tool_result"},` +
+		`{` + key + `:1,"content":` + stub(empty) + `,"tool_use_id":"t4","type":"tool_result"},` +
 		// Equal outputs share an index, so equal blocks stay equal.
-		`{"_persistedOutputIndex":0,"content":` + stub(copied) + `,"tool_use_id":"t5","type":"tool_result"}` +
+		`{` + key + `:0,"content":` + stub(copied) + `,"tool_use_id":"t5","type":"tool_result"}` +
 		`],"role":"user"},"type":"user","z":1}`
 	require.Equal(t, want, got)
 
@@ -1862,53 +1863,54 @@ func TestResolveClaudePersistedToolResultsKeepsLineWhenOutputIsNotUTF8(t *testin
 		`{"type":"tool_result","tool_use_id":"t1","content":` + stub(textPath) + `},` +
 		`{"type":"tool_result","tool_use_id":"t2","content":` + stub(binaryPath) + `}]}}`
 
-	outputs := new(claudeSavedOutputs)
+	outputs := newClaudeSavedOutputs()
 	got, err := resolveClaudePersistedToolResultsContext(t.Context(), sessionPath, line, nil, outputs)
 	require.NoError(t, err)
 	assert.Equal(t, line, got)
 	// The text output read before the failure is not kept for a line that
 	// does not name it, and reading it again starts from a clean table.
 	assert.Empty(t, outputs.texts)
-	assert.Zero(t, outputs.add("text output"))
+	outputs.add("text output")
 	assert.Equal(t, []string{"text output"}, outputs.texts)
 }
 
-// A saved output goes only to the block the parse resolved it for. A
-// transcript can carry the index key on other blocks, and those keep their own
-// content.
-func TestParseClaudeSessionIgnoresSavedOutputIndexesInTheTranscript(t *testing.T) {
+// A transcript can hold a block that an earlier parse rewrote, byte for byte.
+// The key that named the earlier parse's output names nothing in a later
+// parse, so the block keeps its own content.
+func TestParseClaudeSessionIgnoresAnEarlierParsesOutputKey(t *testing.T) {
 	dir := t.TempDir()
 	sessionPath := filepath.Join(dir, "proj", "s.jsonl")
 	sidecarPath := filepath.Join(dir, "proj", "s", "tool-results", "saved.txt")
 	writeSourceFile(t, sidecarPath, "saved output")
-	placeholder := mustJSONString(t, "<persisted-output>\nFull output saved to: "+sidecarPath+"\n</persisted-output>")
+	const placeholder = "<persisted-output>\npreview\n</persisted-output>"
+	resolved := `{"type":"user","timestamp":"2026-01-01T00:00:02Z","uuid":"u-1","parentUuid":"a-1",` +
+		`"toolUseResult":{"persistedOutputPath":` + mustJSONString(t, sidecarPath) + `},"message":{"role":"user","content":[` +
+		`{"type":"tool_result","tool_use_id":"toolu_saved","content":` + mustJSONString(t, placeholder) + `}]}}`
+	earlier, err := resolveClaudePersistedToolResultsContext(
+		t.Context(), sessionPath, resolved, nil, newClaudeSavedOutputs(),
+	)
+	require.NoError(t, err)
+	rewrittenBlock := gjson.Get(earlier, "message.content.0").Raw
+	require.Contains(t, rewrittenBlock, persistedOutputIndexKeyPrefix)
 	writeSourceFile(t, sessionPath, strings.Join([]string{
 		`{"type":"user","timestamp":"2026-01-01T00:00:00Z","uuid":"u-0","cwd":"/tmp/p","message":{"role":"user","content":"run"}}`,
 		`{"type":"assistant","timestamp":"2026-01-01T00:00:01Z","uuid":"a-1","parentUuid":"u-0","message":{"id":"msg-1","role":"assistant","model":"claude-sonnet-4","content":[` +
-			`{"type":"tool_use","id":"toolu_saved","name":"Bash","input":{"command":"a"}},` +
-			`{"type":"tool_use","id":"toolu_sibling","name":"Bash","input":{"command":"b"}},` +
-			`{"type":"tool_use","id":"toolu_other","name":"Bash","input":{"command":"c"}}]}}`,
-		`{"type":"user","timestamp":"2026-01-01T00:00:02Z","uuid":"u-1","parentUuid":"a-1","message":{"role":"user","content":[` +
-			`{"type":"tool_result","tool_use_id":"toolu_saved","content":` + placeholder + `},` +
-			`{"type":"tool_result","tool_use_id":"toolu_sibling","content":"sibling inline","_persistedOutputIndex":0}]}}`,
+			`{"type":"tool_use","id":"toolu_saved","name":"Bash","input":{"command":"a"}}]}}`,
+		resolved,
 		`{"type":"user","timestamp":"2026-01-01T00:00:03Z","uuid":"u-2","parentUuid":"u-1","message":{"role":"user","content":[` +
-			`{"type":"tool_result","tool_use_id":"toolu_other","content":"other inline","_persistedOutputIndex":0}]}}`,
+			rewrittenBlock + `]}}`,
 	}, "\n")+"\n")
 
 	results, err := parseClaudeSession(sessionPath, "proj", "local")
 	require.NoError(t, err)
 	require.Len(t, results, 1)
-	got := make(map[string]string)
+	var got []string
 	for _, message := range results[0].Messages {
 		for _, result := range message.ToolResults {
-			got[result.ToolUseID] = result.DecodedContent()
+			got = append(got, result.DecodedContent())
 		}
 	}
-	assert.Equal(t, map[string]string{
-		"toolu_saved":   "saved output",
-		"toolu_sibling": "sibling inline",
-		"toolu_other":   "other inline",
-	}, got)
+	assert.Equal(t, []string{"saved output", placeholder}, got)
 }
 
 // A session that records no git branch is read twice, once for project hints
