@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -1436,8 +1437,11 @@ func replacingConversationWrites(t *testing.T) map[string]func(context.Context, 
 		},
 		"WriteSessionBatch": func(ctx context.Context, d *DB, msgs []Message) error {
 			session := Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}
-			_, err := d.WriteSessionBatch([]SessionBatchWrite{{Session: session, Messages: msgs, ReplaceMessages: true, DataVersion: CurrentDataVersion()}})
-			return err
+			result, err := d.WriteSessionBatch([]SessionBatchWrite{{Session: session, Messages: msgs, ReplaceMessages: true, DataVersion: CurrentDataVersion()}})
+			if err != nil {
+				return err
+			}
+			return errors.Join(result.Errors...)
 		},
 		"ReplaceSessionContentStaged": func(ctx context.Context, d *DB, msgs []Message) error {
 			return d.ReplaceSessionContentStaged(ctx, "chat", msgs, newScratchStagedResults(t), nil, nil)
