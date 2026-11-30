@@ -325,7 +325,11 @@ func freebuffDesktopMtimeNS(value int64) int64 {
 // Only what the parser reads goes into the hash. The store's updated_at and
 // last_turn_finished_at are bookkeeping stamps the app rewrites on its own
 // schedule; neither reaches the parsed session except through the thread's
-// reported mtime, which is where a restamp is noticed.
+// reported mtime, which is where a restamp is noticed. Because the hash covers
+// the whole parse input, the sync engine treats a matching hash as proof the
+// stored session is current even when that reported mtime moved (see
+// providerFingerprintHashEstablishesFreshness), so a restamp alone re-reads no
+// transcript and rewrites no rows.
 func freebuffDesktopSessionFingerprint(
 	ctx context.Context, dbPath, threadID string, stableSnapshot bool,
 ) (string, bool, error) {

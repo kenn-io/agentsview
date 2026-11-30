@@ -7801,8 +7801,10 @@ func (e *Engine) syncProviderDBBacked(
 
 // providerDBBackedSourceFresh reports whether a DB-backed provider source is
 // already stored at the current data version with an unchanged source mtime
-// and, when required by the provider, an unchanged content hash. This is the
-// change-detection half of the legacy *PendingSessionIDs helpers.
+// and, when required by the provider, an unchanged content hash. A provider
+// whose fingerprint covers its whole parse input may match on that hash alone
+// when the mtime moved (see providerFingerprintHashEstablishesFreshness). This
+// is the change-detection half of the legacy *PendingSessionIDs helpers.
 func (e *Engine) providerDBBackedSourceFresh(ctx context.Context,
 	agent parser.AgentType,
 	source parser.SourceRef,
@@ -7838,16 +7840,22 @@ func (e *Engine) providerDBBackedSourceFresh(ctx context.Context,
 	if !ok {
 		return false
 	}
-	if storedMtime != fingerprint.MTimeNS {
+	// A matching fingerprint hash proves the stored session current for a
+	// provider whose fingerprint covers its whole parse input, even when the
+	// reported stat moved. Freebuff Desktop needs this: its mtime is the
+	// newest of the app's own bookkeeping stamps, so a restamp alone must not
+	// reparse and rewrite the thread.
+	statsMatch := storedMtime == fingerprint.MTimeNS
+	if !statsMatch &&
+		(fingerprint.Hash == "" || !providerFingerprintHashEstablishesFreshness(agent)) {
 		return false
 	}
-	if factory, ok := e.sources().providerFactories[agent]; ok && factory != nil &&
-		!e.providerFingerprintHashMatchesDB(ctx,
-			agent,
-			lookupPath,
-			fingerprint,
-			factory.Capabilities().Sync.FingerprintHashRequiredForFreshness,
-		) {
+	required := !statsMatch
+	if factory, ok := e.sources().providerFactories[agent]; ok && factory != nil {
+		required = required || factory.Capabilities().Sync.FingerprintHashRequiredForFreshness
+	}
+	if fingerprint.Hash != "" && (!statsMatch || required) &&
+		!e.providerFingerprintHashMatchesDB(ctx, agent, lookupPath, fingerprint, required) {
 		return false
 	}
 	return e.db.GetDataVersionByAgentPath(ctx,
@@ -9838,10 +9846,17 @@ func (e *Engine) providerFingerprintHashMatchesDB(ctx context.Context,
 // invalidates every member's stat identity; the per-member hash covers the
 // member's full parse input (session row, messages, selected transcript), so
 // a matching stored hash bounds re-parse and rewrite work to the changed
-// members instead of the whole archive. Providers whose fingerprint stat is
-// per-source stay stat-gated: a stat mismatch there means real change.
+// members instead of the whole archive. Freebuff Desktop's fingerprint hashes
+// every thread field and message row the parser reads, while its reported
+// mtime is the newest of the thread's bookkeeping stamps and its messages; the
+// app rewrites those stamps on its own schedule, so a stat mismatch can mean
+// nothing but a restamp. Providers whose fingerprint stat is per-source and
+// whose hash does not cover the parse input stay stat-gated: a stat mismatch
+// there means real change.
 func providerFingerprintHashEstablishesFreshness(agent parser.AgentType) bool {
-	return agent == parser.AgentHermes || agent == parser.AgentAugureDesktop
+	return agent == parser.AgentHermes ||
+		agent == parser.AgentAugureDesktop ||
+		agent == parser.AgentFreebuffDesktop
 }
 
 // shouldSkipByPath checks file size and mtime against what is

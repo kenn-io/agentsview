@@ -310,6 +310,77 @@ func TestSyncFreebuffDesktopReparsesAnInPlaceMetricsRewrite(t *testing.T) {
 	assert.Equal(t, 450, events[0].OutputTokens)
 }
 
+// TestSyncFreebuffDesktopSkipsABookkeepingRestamp pins that a thread-row
+// restamp alone neither reparses nor rewrites the stored session. The desktop
+// app advances updated_at on its own schedule (opening a project store,
+// migrating one) without a new turn, which moves the thread's reported mtime.
+// The content fingerprint hashes every field the parser reads, so a matching
+// hash proves the stored row current despite that stat mismatch.
+func TestSyncFreebuffDesktopSkipsABookkeepingRestamp(t *testing.T) {
+	projectsRoot := t.TempDir()
+	storePath := writeSyncFreebuffDesktopStore(
+		t, projectsRoot, "demo-a",
+		syncFreebuffDesktopFixtureThread("thread-001"),
+	)
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentFreebuffDesktop: {projectsRoot},
+		},
+		Machine: "devbox",
+	})
+	t.Cleanup(engine.Close)
+
+	runSyncAndAssert(t, engine, SyncStats{TotalSessions: 1, Synced: 1})
+	before, err := database.GetSession(
+		t.Context(), "freebuff-desktop:thread-001",
+	)
+	require.NoError(t, err)
+	require.NotNil(t, before)
+	require.NotNil(t, before.TranscriptRevision)
+
+	store, err := sql.Open("sqlite3", storePath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	mustExecProcessProviderSQL(t, store, `
+		UPDATE threads SET updated_at = updated_at + 600000 WHERE id = 'thread-001'
+	`)
+
+	// The restamp moved the reported mtime, so only the content hash can prove
+	// the thread unchanged.
+	restamped := engine.SyncAll(t.Context(), nil)
+	require.Equal(t, 0, restamped.Synced,
+		"a bookkeeping restamp must not reparse the thread")
+
+	after, err := database.GetSession(
+		t.Context(), "freebuff-desktop:thread-001",
+	)
+	require.NoError(t, err)
+	require.NotNil(t, after)
+	assert.Equal(t, *before.TranscriptRevision, *after.TranscriptRevision,
+		"an identical reparse must not rewrite the transcript")
+	assert.Equal(t, before.MessageCount, after.MessageCount)
+
+	// A restamp alone is not a content change, but a restamp that also rewrites
+	// a turn must still reach the archive.
+	mustExecProcessProviderSQL(t, store, `
+		UPDATE messages SET parts_json = '[{"kind":"text","text":"rewritten"}]'
+		WHERE thread_id = 'thread-001' AND seq = 3
+	`)
+	mustExecProcessProviderSQL(t, store, `
+		UPDATE threads SET updated_at = updated_at + 600000 WHERE id = 'thread-001'
+	`)
+	changed := engine.SyncAll(t.Context(), nil)
+	assert.Equal(t, 1, changed.Synced,
+		"a restamp beside a rewritten turn must reparse")
+	messages, err := database.GetMessages(
+		t.Context(), "freebuff-desktop:thread-001", 0, 100, true,
+	)
+	require.NoError(t, err)
+	require.Len(t, messages, 3)
+	assert.Equal(t, "rewritten", messages[2].Content)
+}
+
 // TestProviderSourceSupportsPersistedFreshnessExcludesFreebuffDesktop pins the
 // deliberate omission. Joining that list would let the engine skip a source on
 // a stored size and mtime match alone, and this store's timestamps are
