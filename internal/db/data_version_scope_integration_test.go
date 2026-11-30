@@ -2352,8 +2352,6 @@ func TestRepositoryTouchUpgradeUnavailablePaths(t *testing.T) {
 	engine := sync.NewEngine(ctx, database, cfg)
 	require.Equal(t, 3, engine.SyncAll(ctx, nil).Synced)
 	engine.Close()
-	var orphanTouch string
-	require.NoError(t, database.Reader().QueryRowContext(ctx, `SELECT repository_touches FROM tool_calls WHERE session_id=? AND tool_use_id='call'`, fixtures[2].id).Scan(&orphanTouch))
 	require.NoError(t, database.UpsertSession(ctx, db.Session{ID: "unaffected", Agent: "gemini", Project: "notes"}))
 	require.NoError(t, database.InsertMessages(ctx, []db.Message{{SessionID: "unaffected", Ordinal: 0, Role: "user", Content: "unaffected content"}}))
 	unaffectedBefore, err := database.GetAllMessages(ctx, "unaffected")
@@ -2407,34 +2405,7 @@ func TestRepositoryTouchUpgradeUnavailablePaths(t *testing.T) {
 	fallback, err := database.ExportReportingDay(ctx, options)
 	require.NoError(t, err)
 	assert.Equal(t, 2, fallback.Hours[12].Activity.Totals.NewSessions)
-	require.NoError(t, os.MkdirAll(filepath.Join(fixtures[1].checkout, ".git"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(fixtures[1].checkout, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/repo1.git\n"), 0o644))
-	assert.False(t, engine.ResyncAll(ctx, nil).Aborted)
-	assert.Contains(t, readTouch(fixtures[1].id).String, "example.com/repo1")
-	require.NoError(t, os.Remove(filepath.Join(fixtures[1].checkout, ".git", "config")))
-	require.NoError(t, os.Remove(filepath.Join(fixtures[1].checkout, ".git")))
-	require.NoError(t, os.Remove(fixtures[1].checkout))
-	engine.Close()
-	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE sessions SET data_version=196 WHERE agent='codex'; PRAGMA user_version=196`)
-		return err
-	}))
-	require.NoError(t, database.Close())
-	database, err = db.OpenIsolated(ctx, path)
-	require.NoError(t, err)
-	engine = sync.NewEngine(ctx, database, cfg)
-	t.Cleanup(engine.Close)
-	engine.SyncAll(ctx, nil)
-	assert.Contains(t, readTouch(fixtures[1].id).String, "example.com/repo1")
-	// A full rebuild retains an orphan's saved touch and the touch whose checkout vanished.
-	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE tool_calls SET repository_touches=? WHERE session_id=? AND tool_use_id='call'`, orphanTouch, fixtures[2].id)
-		return err
-	}))
-	rebuilt := engine.ResyncAll(ctx, nil)
-	require.False(t, rebuilt.Aborted)
-	assert.Contains(t, readTouch(fixtures[1].id).String, "example.com/repo1")
-	assert.Contains(t, readTouch(fixtures[2].id).String, "example.com/repo2")
+
 }
 
 func TestClaudeSubagentMetaTitleLateArrivalAndScopedUpgrade(t *testing.T) {

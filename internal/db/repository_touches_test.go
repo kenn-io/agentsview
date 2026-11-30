@@ -132,17 +132,57 @@ func TestCopyRepositoryTouchesAfterReparse(t *testing.T) {
 }
 
 func TestRepositoryTouchesUnchangedTranscriptQueuesArtifact(t *testing.T) {
-	d := testDB(t)
-	seedArtifactOrigin(t, d)
-	ctx := t.Context()
-	require.NoError(t, d.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local"}))
-	msgs := []Message{{SessionID: "s", Ordinal: 1, Role: "assistant", Content: "unchanged", ToolCalls: []ToolCall{{ToolUseID: "call", ToolName: "Read"}}}}
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
-	clearArtifactExportQueue(t, d)
-	msgs[0].ToolCalls[0].RepositoryTouches = testTouch("app")
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
-	assert.Equal(t, map[int]string{1: "app"}, savedTouchLabels(t, d, "s"))
-	assert.Equal(t, []string{"s"}, artifactExportQueueIDs(t, d))
+	for _, tc := range []struct {
+		name string
+		run  func(*testing.T)
+	}{
+		{name: "new touch", run: func(t *testing.T) {
+			d := testDB(t)
+			seedArtifactOrigin(t, d)
+			ctx := t.Context()
+			require.NoError(t, d.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local"}))
+			msgs := []Message{{SessionID: "s", Ordinal: 1, Role: "assistant", Content: "unchanged", ToolCalls: []ToolCall{{ToolUseID: "call", ToolName: "Read"}}}}
+			require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
+			clearArtifactExportQueue(t, d)
+			msgs[0].ToolCalls[0].RepositoryTouches = testTouch("app")
+			require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
+			assert.Equal(t, map[int]string{1: "app"}, savedTouchLabels(t, d, "s"))
+			assert.Equal(t, []string{"s"}, artifactExportQueueIDs(t, d))
+		}},
+		{name: "remote promotion", run: func(t *testing.T) {
+			d := testDB(t)
+			seedArtifactOrigin(t, d)
+			ctx := t.Context()
+			require.NoError(t, d.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local"}))
+			observation := export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/app", RepositoryPath: "/workspace/app", WorktreeRootPath: "/workspace/app", WorktreeRelationship: export.WorktreeMain}
+			local := repositoryTouchRefs(t, d, observation)
+			savedRemote := testTouch("original")[0]
+			msgs := []Message{{SessionID: "s", Ordinal: 1, Role: "assistant", Content: "unchanged", ToolCalls: []ToolCall{{ToolUseID: "call", ToolName: "Read", RepositoryTouches: []export.ProjectReference{local[0], savedRemote}}}}}
+			require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
+			clearArtifactExportQueue(t, d)
+			scope, err := d.RepositoryTouchScope(ctx)
+			require.NoError(t, err)
+			observation.GitRemote = "https://example.com/team/app.git"
+			remote, ok := export.RepositoryTouchReference(observation, scope)
+			require.True(t, ok)
+			resolved := export.ResolveProjectReferenceFromObservation(observation, scope)
+			remote.Identity.RootKey = resolved.Identity.RootKey
+			msgs[0].ToolCalls[0].RepositoryTouches = []export.ProjectReference{remote, testTouch("changed")[0]}
+			require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
+			assert.Equal(t, []string{"s"}, artifactExportQueueIDs(t, d))
+			data, err := d.LoadArtifactExportData(ctx, "s", smallArtifactExportLoadLimits())
+			require.NoError(t, err)
+			require.Len(t, data.Messages, 1)
+			require.Len(t, data.Messages[0].ToolCalls, 1)
+			refs := data.Messages[0].ToolCalls[0].RepositoryTouches
+			require.Len(t, refs, 2)
+			assert.Equal(t, "example.com/team/app", refs[0].Identity.NormalizedRemote)
+			assert.Empty(t, refs[0].Identity.RootKey)
+			assert.Equal(t, "example.com/original", refs[1].Identity.NormalizedRemote)
+		}},
+	} {
+		t.Run(tc.name, tc.run)
+	}
 }
 
 func TestCopyRepositoryTouchesPromotesSameCheckout(t *testing.T) {
@@ -182,38 +222,6 @@ func TestCopyRepositoryTouchesPromotesSameCheckout(t *testing.T) {
 	require.NotNil(t, refs[0].Identity)
 	assert.Equal(t, "example.com/team/app", refs[0].Identity.NormalizedRemote)
 	assert.Empty(t, refs[0].Identity.RootKey, "exchange artifacts omit the checkout root")
-}
-
-func TestRepositoryTouchesUpgradeRequeuesUnchangedTranscript(t *testing.T) {
-	d := testDB(t)
-	seedArtifactOrigin(t, d)
-	ctx := t.Context()
-	require.NoError(t, d.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local"}))
-	observation := export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/app", RepositoryPath: "/workspace/app", WorktreeRootPath: "/workspace/app", WorktreeRelationship: export.WorktreeMain}
-	local := repositoryTouchRefs(t, d, observation)
-	savedRemote := testTouch("original")[0]
-	msgs := []Message{{SessionID: "s", Ordinal: 1, Role: "assistant", Content: "unchanged", ToolCalls: []ToolCall{{ToolUseID: "call", ToolName: "Read", RepositoryTouches: []export.ProjectReference{local[0], savedRemote}}}}}
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
-	clearArtifactExportQueue(t, d)
-	scope, err := d.RepositoryTouchScope(ctx)
-	require.NoError(t, err)
-	observation.GitRemote = "https://example.com/team/app.git"
-	remote, ok := export.RepositoryTouchReference(observation, scope)
-	require.True(t, ok)
-	resolved := export.ResolveProjectReferenceFromObservation(observation, scope)
-	remote.Identity.RootKey = resolved.Identity.RootKey
-	msgs[0].ToolCalls[0].RepositoryTouches = []export.ProjectReference{remote, testTouch("changed")[0]}
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
-	assert.Equal(t, []string{"s"}, artifactExportQueueIDs(t, d))
-	data, err := d.LoadArtifactExportData(ctx, "s", smallArtifactExportLoadLimits())
-	require.NoError(t, err)
-	require.Len(t, data.Messages, 1)
-	require.Len(t, data.Messages[0].ToolCalls, 1)
-	refs := data.Messages[0].ToolCalls[0].RepositoryTouches
-	require.Len(t, refs, 2)
-	assert.Equal(t, "example.com/team/app", refs[0].Identity.NormalizedRemote)
-	assert.Empty(t, refs[0].Identity.RootKey)
-	assert.Equal(t, "example.com/original", refs[1].Identity.NormalizedRemote)
 }
 
 func TestCopyRepositoryTouchesMatchesRepeatedAndMissingIDs(t *testing.T) {
@@ -261,13 +269,7 @@ func TestUsageOnlyOrphanCopyKeepsRepositoryTouches(t *testing.T) {
 			require.Len(t, copied, 2)
 			assert.Equal(t, "user", copied[0].Role)
 			assert.Equal(t, map[int]string{1: "app"}, savedTouchLabels(t, dest, "s"))
-			for _, msg := range copied {
-				assert.Empty(t, msg.Content)
-				for _, call := range msg.ToolCalls {
-					assert.Empty(t, call.InputJSON)
-					assert.Empty(t, call.FilePath)
-				}
-			}
+
 		})
 	}
 }

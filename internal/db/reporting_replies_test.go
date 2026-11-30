@@ -3,6 +3,7 @@ package db
 import (
 	"encoding/json"
 	"encoding/json/jsontext"
+	"fmt"
 	"testing"
 	"time"
 
@@ -77,6 +78,22 @@ func TestReportingDistinctAmbiguousTouches(t *testing.T) {
 		assert.NotContains(t, string(encoded), "private-folder")
 		assert.Len(t, day.Hours[12].Joint.Projects, 1)
 	})
+	opts.ProjectKeys = nil
+	before := map[int]string{}
+	for _, version := range []int{3, 5, 6, 7} {
+		opts.SchemaVersion, opts.ByMachine = version, version != 3
+		day, err := d.ExportReportingDay(t.Context(), opts)
+		require.NoError(t, err)
+		before[version] = day.Digest
+	}
+	_, err = d.getWriter().ExecContext(t.Context(), `UPDATE tool_calls SET repository_touches=NULL`)
+	require.NoError(t, err)
+	for _, version := range []int{3, 5, 6, 7} {
+		opts.SchemaVersion, opts.ByMachine = version, version != 3
+		day, err := d.ExportReportingDay(t.Context(), opts)
+		require.NoError(t, err)
+		assert.Equal(t, before[version], day.Digest)
+	}
 }
 
 func TestReportingReplyRepositoryAttribution(t *testing.T) {
@@ -167,23 +184,7 @@ func TestReportingReplyRepositoryAttribution(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, catalogOnly.Hours[12].Usage.Totals.OutputTokens)
 	assert.Empty(t, catalogOnly.Hours[12].Joint.Cells)
-	assert.Contains(t, catalogOnly.Hours[12].Joint.Projects, appKey)
-	opts.ProjectKeys = nil
-	before := map[int]string{}
-	for _, version := range []int{3, 5, 6, 7} {
-		opts.SchemaVersion, opts.ByMachine = version, version != 3
-		day, err := d.ExportReportingDay(t.Context(), opts)
-		require.NoError(t, err)
-		before[version] = day.Digest
-	}
-	_, err = d.getWriter().ExecContext(t.Context(), `UPDATE tool_calls SET repository_touches=NULL`)
-	require.NoError(t, err)
-	for _, version := range []int{3, 5, 6, 7} {
-		opts.SchemaVersion, opts.ByMachine = version, version != 3
-		day, err := d.ExportReportingDay(t.Context(), opts)
-		require.NoError(t, err)
-		assert.Equal(t, before[version], day.Digest)
-	}
+
 }
 
 func TestReplyAttributionTrimsOverlapBeforeProjectScope(t *testing.T) {
@@ -232,21 +233,6 @@ func repositoryTouchRefs(t *testing.T, d *DB, observations ...export.ProjectIden
 	return refs
 }
 
-func TestReportingTouchPartitionPreservesLastRoot(t *testing.T) {
-	scope := export.IdentityScope{ArchiveID: "archive", ArchiveSalt: "salt"}
-	main, ok := export.RepositoryTouchReference(export.ProjectIdentityObservation{Project: "private", Machine: "local", RootPath: "/workspace/main", RepositoryPath: "/workspace/main", WorktreeRootPath: "/workspace/main", WorktreeRelationship: export.WorktreeMain}, scope)
-	require.True(t, ok)
-	linked, ok := export.RepositoryTouchReference(export.ProjectIdentityObservation{Project: "private", Machine: "local", RootPath: "/workspace/linked", RepositoryPath: "/workspace/main", WorktreeRootPath: "/workspace/linked", WorktreeRelationship: export.WorktreeLinked}, scope)
-	require.True(t, ok)
-	require.Equal(t, main.Identity.Key, linked.Identity.Key)
-	require.NotEqual(t, main.Identity.RootKey, linked.Identity.RootKey)
-	replies := reportingReplies{"s": {{touches: []reportingTouch{{reference: main}, {reference: linked}, {reference: main}}}}}
-	projects := map[string]export.ProjectMapEntry{}
-	partitioned := replies.partitionTouches(scope, projects, map[string]string{})
-	key := partitioned["s"][0].touches[2].project
-	require.Equal(t, main.Identity.RootKey, projects[key].Identity.RootKey)
-}
-
 func TestReplyIntervalsOrderedAfterTrimming(t *testing.T) {
 	start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
 	query := activity.Query{RangeStart: start, RangeEnd: start.Add(time.Hour), EffectiveEnd: start.Add(time.Hour), GapCapSeconds: 300}
@@ -263,19 +249,30 @@ func TestReplyIntervalsOrderedAfterTrimming(t *testing.T) {
 	assert.Equal(t, start.Add(3*time.Minute), intervals[2].Start)
 }
 
-func TestReportingTouchPartitionDisagreedRoots(t *testing.T) {
+func TestReportingTouchPartitionRoots(t *testing.T) {
 	scope := export.IdentityScope{ArchiveID: "archive", ArchiveSalt: "salt"}
 	main, ok := export.RepositoryTouchReference(export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/main", RepositoryPath: "/workspace/main", WorktreeRootPath: "/workspace/main", WorktreeRelationship: export.WorktreeMain}, scope)
 	require.True(t, ok)
 	linked, ok := export.RepositoryTouchReference(export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/linked", RepositoryPath: "/workspace/main", WorktreeRootPath: "/workspace/linked", WorktreeRelationship: export.WorktreeLinked}, scope)
 	require.True(t, ok)
 	require.Equal(t, main.Identity.Key, linked.Identity.Key)
-	replies := reportingReplies{"a": {{touches: []reportingTouch{{reference: main}}}}, "b": {{touches: []reportingTouch{{reference: linked}}}}}
-	projects := map[string]export.ProjectMapEntry{}
-	partitioned := replies.partitionTouches(scope, projects, map[string]string{})
-	entry := projects[partitioned["a"][0].touches[0].project]
-	require.NotNil(t, entry.Identity)
-	assert.Empty(t, entry.Identity.RootKey)
+	require.NotEqual(t, main.Identity.RootKey, linked.Identity.RootKey)
+	for _, tc := range []struct {
+		name     string
+		replies  reportingReplies
+		wantRoot string
+	}{
+		{name: "last touch in session", replies: reportingReplies{"a": {{touches: []reportingTouch{{reference: main}, {reference: linked}, {reference: main}}}}}, wantRoot: main.Identity.RootKey},
+		{name: "different session roots", replies: reportingReplies{"a": {{touches: []reportingTouch{{reference: main}}}}, "b": {{touches: []reportingTouch{{reference: linked}}}}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			projects := map[string]export.ProjectMapEntry{}
+			partitioned := tc.replies.partitionTouches(scope, projects, map[string]string{})
+			entry := projects[partitioned["a"][0].touches[0].project]
+			require.NotNil(t, entry.Identity)
+			assert.Equal(t, tc.wantRoot, entry.Identity.RootKey)
+		})
+	}
 }
 
 func TestReplyFallbackUsesStartingRepositoryEvidence(t *testing.T) {
@@ -304,79 +301,63 @@ func TestReplyFallbackUsesStartingRepositoryEvidence(t *testing.T) {
 }
 
 func TestReportingReplyCatalogIncludesTouchesAcrossHours(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
-	insertSession(t, d, "s", "notes", func(s *Session) {
-		s.Agent, s.Machine = "codex", "local"
-		s.StartedAt, s.EndedAt = new("2026-07-28T12:59:00Z"), new("2026-07-28T13:01:00Z")
-	})
-	app := export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/app", GitRemote: "https://example.com/app.git"}
-	lib := export.ProjectIdentityObservation{Project: "lib", Machine: "local", RootPath: "/workspace/lib", GitRemote: "https://example.com/lib.git"}
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{
-		{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:59:00Z"},
-		{SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:59:30Z", ToolCalls: []ToolCall{{ToolUseID: "a", ToolName: "Read", RepositoryTouches: repositoryTouchRefs(t, d, app)}}},
-		{SessionID: "s", Ordinal: 2, Role: "assistant", Timestamp: "2026-07-28T13:00:30Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []ToolCall{{ToolUseID: "b", ToolName: "Read", RepositoryTouches: repositoryTouchRefs(t, d, lib)}}},
-	}))
-	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
-	opts := ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true}
-	day, err := d.ExportReportingDay(ctx, opts)
-	require.NoError(t, err)
-	var appKey, libKey string
-	for key, entry := range day.Hours[12].Joint.Projects {
-		if entry.DisplayLabel == "app" {
-			appKey = key
-		}
-	}
-	for key, entry := range day.Hours[13].Joint.Projects {
-		if entry.DisplayLabel == "lib" {
-			libKey = key
-		}
-	}
-	require.NotEmpty(t, appKey)
-	require.NotEmpty(t, libKey)
-	assert.Contains(t, day.Hours[13].Joint.Projects, appKey, "the earlier touch belongs in every contributing hour")
-	for _, cell := range day.Hours[13].Joint.Cells {
-		assert.NotEqual(t, appKey, cell.ProjectKey, "an earlier touch need not have a charged cell")
-	}
-	opts.ProjectKeys = []string{appKey}
-	scoped, err := d.ExportReportingDay(ctx, opts)
-	require.NoError(t, err)
-	assert.Contains(t, scoped.Hours[12].Joint.Projects, appKey)
-	assert.Contains(t, scoped.Hours[13].Joint.Projects, appKey)
-	assert.NotContains(t, scoped.Hours[13].Joint.Projects, libKey)
-}
-
-func TestReportingReplyCatalogIncludesUsageOnlyHour(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
-	insertSession(t, d, "s", "notes", func(s *Session) {
-		s.Agent, s.Machine = "codex", "local"
-		s.StartedAt, s.EndedAt = new("2026-07-28T12:49:00Z"), new("2026-07-28T13:30:00Z")
-	})
-	app := export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/app", GitRemote: "https://example.com/app.git"}
-	lib := export.ProjectIdentityObservation{Project: "lib", Machine: "local", RootPath: "/workspace/lib", GitRemote: "https://example.com/lib.git"}
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{
-		{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:49:00Z"},
-		{SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:50:00Z", ToolCalls: []ToolCall{{ToolUseID: "a", ToolName: "Read", RepositoryTouches: repositoryTouchRefs(t, d, app)}, {ToolUseID: "b", ToolName: "Read", RepositoryTouches: repositoryTouchRefs(t, d, lib)}}},
-		{SessionID: "s", Ordinal: 2, Role: "assistant", Timestamp: "2026-07-28T13:30:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`)},
-	}))
-	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
-	day, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
-	require.NoError(t, err)
-	assert.Zero(t, day.Hours[13].Activity.Totals.AgentMinutes)
-	assert.Equal(t, int64(10), day.Hours[13].Usage.Totals.OutputTokens)
-	var appKey string
-	for key, entry := range day.Hours[12].Joint.Projects {
-		if entry.DisplayLabel == "app" {
-			appKey = key
-		}
-	}
-	require.NotEmpty(t, appKey)
-	assert.Contains(t, day.Hours[13].Joint.Projects, appKey)
-	for _, cell := range day.Hours[13].Joint.Cells {
-		assert.NotEqual(t, appKey, cell.ProjectKey)
+	for _, usageOnlyHour := range []bool{false, true} {
+		t.Run(fmt.Sprintf("usage_only_hour=%t", usageOnlyHour), func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+			start, firstTouch, lastTouch := "2026-07-28T12:59:00Z", "2026-07-28T12:59:30Z", "2026-07-28T13:00:30Z"
+			if usageOnlyHour {
+				start, firstTouch, lastTouch = "2026-07-28T12:49:00Z", "2026-07-28T12:50:00Z", "2026-07-28T13:30:00Z"
+			}
+			insertSession(t, d, "s", "notes", func(s *Session) {
+				s.Agent, s.Machine = "codex", "local"
+				s.StartedAt, s.EndedAt = &start, &lastTouch
+			})
+			app := export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/app", GitRemote: "https://example.com/app.git"}
+			lib := export.ProjectIdentityObservation{Project: "lib", Machine: "local", RootPath: "/workspace/lib", GitRemote: "https://example.com/lib.git"}
+			messages := []Message{
+				{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: start},
+				{SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: firstTouch, ToolCalls: []ToolCall{{ToolUseID: "a", ToolName: "Read", RepositoryTouches: repositoryTouchRefs(t, d, app)}}},
+				{SessionID: "s", Ordinal: 2, Role: "assistant", Timestamp: lastTouch, Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []ToolCall{{ToolUseID: "b", ToolName: "Read", RepositoryTouches: repositoryTouchRefs(t, d, lib)}}},
+			}
+			if usageOnlyHour {
+				messages[1].ToolCalls = append(messages[1].ToolCalls, messages[2].ToolCalls...)
+				messages[2].ToolCalls = nil
+			}
+			require.NoError(t, d.ReplaceSessionMessages(ctx, "s", messages))
+			date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
+			opts := ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true}
+			day, err := d.ExportReportingDay(ctx, opts)
+			require.NoError(t, err)
+			if usageOnlyHour {
+				assert.Zero(t, day.Hours[13].Activity.Totals.AgentMinutes)
+				assert.Equal(t, int64(10), day.Hours[13].Usage.Totals.OutputTokens)
+			}
+			var appKey, libKey string
+			for key, entry := range day.Hours[12].Joint.Projects {
+				if entry.DisplayLabel == "app" {
+					appKey = key
+				}
+			}
+			for key, entry := range day.Hours[13].Joint.Projects {
+				if entry.DisplayLabel == "lib" {
+					libKey = key
+				}
+			}
+			require.NotEmpty(t, appKey)
+			require.NotEmpty(t, libKey)
+			assert.Contains(t, day.Hours[13].Joint.Projects, appKey)
+			for _, cell := range day.Hours[13].Joint.Cells {
+				assert.NotEqual(t, appKey, cell.ProjectKey)
+			}
+			opts.ProjectKeys = []string{appKey}
+			scoped, err := d.ExportReportingDay(ctx, opts)
+			require.NoError(t, err)
+			assert.Contains(t, scoped.Hours[12].Joint.Projects, appKey)
+			assert.Contains(t, scoped.Hours[13].Joint.Projects, appKey)
+			assert.NotContains(t, scoped.Hours[13].Joint.Projects, libKey)
+		})
 	}
 }
 

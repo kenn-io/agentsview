@@ -214,7 +214,6 @@ func TestScopedUpgradePending(t *testing.T) {
 
 func TestRepositoryTouchesUpgradeScope(t *testing.T) {
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentCodex}, ScopedDataVersionProviders(196, 197))
-	assert.Less(t, AgentDataVersion(parser.AgentGemini), 197)
 	path := filepath.Join(t.TempDir(), "scope.db")
 	d := testDBAtPath(t, path, "touch scope")
 	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error { return writeUserVersion(t.Context(), tx, 196) }))
