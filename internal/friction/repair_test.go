@@ -63,6 +63,11 @@ func TestCodexExecOutcome(t *testing.T) {
 		{`[{"type":"output_text","text":"Chunk ID: ab\nWall time: 1 seconds\nProcess exited with code 1\nFinal output:\nfailed"}]`, repairFailed, true},
 		{`[{"type":"input_text","text":"Process running with session ID 17"},{"code":17}]`, repairUnknown, true},
 		{`[{"type":"text","text":"Process running with session ID 17","code":17}]`, repairUnknown, true},
+		{`{"output":"building","metadata":{"exit_code":0,"duration_seconds":{"code":"quota_exhausted"}}}`, repairUnknown, true},
+		{`{"output":"building","metadata":{"exit_code":0,"chunk_id":{"code":"quota_exhausted"}}}`, repairUnknown, true},
+		{`{"output":"building","session_id":17`, repairUnknown, true},
+		{`[{"type":"input_text","text":"{\"output\":\"building\",\"session_id\":17`, repairUnknown, true},
+		{`{"output":"building","session_id":17,"session_id":18}`, repairUnknown, true},
 	} {
 		got, ok := codexExecOutcome(tc.body)
 		assert.Equal(t, tc.handled, ok, tc.body)

@@ -111,7 +111,7 @@ type codexExecEnvelope struct {
 
 type codexExecMetadata struct {
 	ExitCode  jsontext.Value `json:"exit_code"`
-	Duration  jsontext.Value `json:"duration_seconds"`
+	Duration  *float64       `json:"duration_seconds"`
 	SessionID jsontext.Value `json:"session_id"`
 	ChunkID   jsontext.Value `json:"chunk_id"`
 }
@@ -131,14 +131,25 @@ func parseCodexExecEnvelope(text string) (codexExecEnvelope, bool) {
 	if !strings.HasPrefix(text, "{") || json.Unmarshal([]byte(text), &e, json.RejectUnknownMembers(true)) != nil {
 		return e, false
 	}
+	if !isOptionalScalar(e.ChunkID) || (e.Metadata != nil && !isOptionalScalar(e.Metadata.ChunkID)) {
+		return e, false
+	}
 	return e, e.Metadata != nil || hasSessionID(e.SessionID)
+}
+
+func isOptionalScalar(v jsontext.Value) bool {
+	return len(v) == 0 || v.Kind() == 'n' || v.Kind() == '"' || v.Kind() == '0'
 }
 
 func hasSessionID(id jsontext.Value) bool {
 	return len(id) > 0 && id.Kind() != 'n'
 }
 
-var codexRunningHeader = regexp.MustCompile(`^(?:Chunk ID: [^\r\n]+\r?\n)?(?:Wall time: [^\r\n]+\r?\n)?Process running with session ID\b`)
+var (
+	codexRunningHeader     = regexp.MustCompile(`^(?:Chunk ID: [^\r\n]+\r?\n)?(?:Wall time: [^\r\n]+\r?\n)?Process running with session ID\b`)
+	codexTruncatedArray    = regexp.MustCompile(`^\[\s*\{\s*"type"\s*:\s*"(?:text|input_text|output_text|input_image|agentsview_image)"`)
+	codexEnvelopeKeyPrefix = regexp.MustCompile(`^\{\s*"(?:output|metadata|session_id|chunk_id)"\s*:`)
+)
 
 // A function_call_output may carry typed content blocks instead of a string.
 // Validate the whole array before interpreting any text as execution status.
@@ -207,8 +218,8 @@ func codexExecOutcome(text string) (repairOutcome, bool) {
 	text = strings.TrimSpace(text)
 	blocks := codexTextBlocks(text)
 	if blocks == nil {
-		// An unsupported array has no trustworthy completion evidence.
-		if strings.HasPrefix(text, "[") && jsontext.Value(text).IsValid() {
+		// An unsupported or truncated content-block array has no trustworthy completion evidence.
+		if strings.HasPrefix(text, "[") && (jsontext.Value(text).IsValid() || codexTruncatedArray.MatchString(text)) {
 			return repairUnknown, true
 		}
 		return codexTextOutcome(text)
@@ -242,12 +253,18 @@ func codexTextOutcome(text string) (repairOutcome, bool) {
 	}
 	e, ok := parseCodexExecEnvelope(text)
 	if !ok {
-		// An object can resemble an exec result but contain business metadata.
-		// Do not trust its exit code or fall through to the plain-text success path.
-		var fields map[string]jsontext.Value
-		if strings.HasPrefix(text, "{") && json.Unmarshal([]byte(text), &fields) == nil {
-			return repairUnknown, fields["output"] != nil || fields["metadata"] != nil ||
-				fields["session_id"] != nil || fields["chunk_id"] != nil
+		// An object can resemble an exec result but be truncated, repeat a key,
+		// or carry business metadata. Do not trust its exit code or fall through
+		// to the plain-text success path.
+		if strings.HasPrefix(text, "{") {
+			var fields map[string]jsontext.Value
+			if json.Unmarshal([]byte(text), &fields, jsontext.AllowDuplicateNames(true)) == nil {
+				return repairUnknown, fields["output"] != nil || fields["metadata"] != nil ||
+					fields["session_id"] != nil || fields["chunk_id"] != nil
+			}
+			if codexEnvelopeKeyPrefix.MatchString(text) {
+				return repairUnknown, true
+			}
 		}
 		return repairUnknown, false
 	}

@@ -24,6 +24,9 @@ func TestErrorKeyKeepsBusinessMetadata(t *testing.T) {
 	const quotaExit = `{"output":"request failed","metadata":{"exit_code":1,"code":"quota_exhausted"}}`
 	const disabledExit = `{"output":"request failed","metadata":{"exit_code":1,"code":"account_disabled"}}`
 	assert.NotEqual(t, ErrorKeyPrefix(quotaExit), ErrorKeyPrefix(disabledExit))
+	const quotaDur = `{"output":"request failed","metadata":{"exit_code":1,"duration_seconds":{"code":"quota_exhausted"}}}`
+	const disabledDur = `{"output":"request failed","metadata":{"exit_code":1,"duration_seconds":{"code":"account_disabled"}}}`
+	assert.NotEqual(t, ErrorKeyPrefix(quotaDur), ErrorKeyPrefix(disabledDur))
 	assert.Equal(t, ErrorKeyPrefix("permission denied"), ErrorKeyPrefix(`[{"type":"text","text":"{\"output\":\"permission denied\",\"metadata\":{\"exit_code\":1}}"}]`))
 	assert.Equal(t, ErrorKeyPrefix("permission denied"), ErrorKeyPrefix(`[{"type":"output_text","text":"Exit code: 1\nWall time: 0.1 seconds\nOutput:\npermission denied"}]`))
 	assert.NotEqual(t, ErrorKeyPrefix(quota), ErrorKeyPrefix(disabled))
