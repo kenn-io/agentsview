@@ -321,6 +321,11 @@ func freebuffDesktopMtimeNS(value int64) int64 {
 // see a same-millisecond edit. Hashing the rows is what makes this provider's
 // usage totals observable: without it a turn whose metrics arrive after its
 // message row would never be re-read.
+//
+// Only what the parser reads goes into the hash. The store's updated_at and
+// last_turn_finished_at are bookkeeping stamps the app rewrites on its own
+// schedule; neither reaches the parsed session except through the thread's
+// reported mtime, which is where a restamp is noticed.
 func freebuffDesktopSessionFingerprint(
 	ctx context.Context, dbPath, threadID string, stableSnapshot bool,
 ) (string, bool, error) {
@@ -353,8 +358,6 @@ func freebuffDesktopSessionFingerprint(
 		thread.id, thread.projectID, thread.title, thread.status, thread.model,
 		thread.branch, thread.lastTurnOutcome,
 		strconv.FormatInt(thread.createdAt, 10),
-		strconv.FormatInt(thread.updatedAt, 10),
-		strconv.FormatInt(thread.lastTurnFinishedAt, 10),
 		// The run state holds the tool results, so a turn that gained one
 		// must change the fingerprint even though no row was inserted.
 		thread.harnessState,
