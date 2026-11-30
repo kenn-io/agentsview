@@ -201,6 +201,18 @@ func (lr *lineReader) readLineBytes() ([]byte, error) {
 			return chunk, nil
 		}
 
+		if need := len(lr.buf) + len(chunk); need > cap(lr.buf) {
+			// Double the buffer. append grows a large slice by a quarter,
+			// which reallocated about five times a multi-megabyte line's
+			// length for each file.
+			nextCap := max(cap(lr.buf)*2, need, initialScanBufSize)
+			if lr.maxLen > 0 && nextCap > lr.maxLen+1 {
+				nextCap = max(lr.maxLen+1, need)
+			}
+			grown := make([]byte, len(lr.buf), nextCap)
+			copy(grown, lr.buf)
+			lr.buf = grown
+		}
 		lr.buf = append(lr.buf, chunk...)
 
 		if len(lr.buf) > lr.maxLen {

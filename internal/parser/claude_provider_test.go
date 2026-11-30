@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -1790,7 +1791,7 @@ func TestClaudeParseClonesMetadataSubstringsFromPersistedLines(t *testing.T) {
 	assert.Equal(t, bigPayload, DecodeContent(raw))
 }
 
-func TestResolveClaudePersistedToolResultsSinglePassAllocation(t *testing.T) {
+func TestResolveClaudePersistedToolResultsAllocatesTheLineOnce(t *testing.T) {
 	dir := t.TempDir()
 	sessionPath := filepath.Join(dir, "proj", "alloc.jsonl")
 	sidecarPath := filepath.Join(dir, "proj", "alloc", "tool-results", "big.txt")
@@ -1798,25 +1799,113 @@ func TestResolveClaudePersistedToolResultsSinglePassAllocation(t *testing.T) {
 	writeSourceFile(t, sidecarPath, payload)
 
 	placeholder := mustJSONString(t, "<persisted-output>\nFull output saved to: "+sidecarPath+"\n</persisted-output>")
-	sidecarJSON := mustJSONString(t, sidecarPath)
-	line := `{"future_counter":9007199254740993,"type":"user","uuid":"u-1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":` + placeholder + `}]},"toolUseResult":{"persistedOutputPath":` + sidecarJSON + `}}`
+	line := `{"type":"user","uuid":"u-1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":` + placeholder + `}]}}`
 
-	resolved, err := resolveClaudePersistedToolResultsContext(t.Context(), sessionPath, line, nil)
-	require.NoError(t, err)
-	assert.Contains(t, resolved, `"future_counter":9007199254740993`)
-	assert.False(t, strings.HasSuffix(resolved, "\n"))
-
-	res := testing.Benchmark(func(b *testing.B) {
-		b.Helper()
-		b.ReportAllocs()
-		for range b.N {
-			got, err := resolveClaudePersistedToolResultsContext(t.Context(), sessionPath, line, nil)
-			require.NoError(b, err)
-			require.Greater(b, len(got), len(payload))
-		}
+	var resolved string
+	var err error
+	allocated := allocatedBytes(t, func() {
+		resolved, err = resolveClaudePersistedToolResultsContext(t.Context(), sessionPath, line, nil)
 	})
-	// Previously five nested json.Marshal passes plus io.ReadAll growth allocated
-	// >12x the sidecar size. Single-pass encoding stays under 6x.
-	assert.Less(t, res.AllocedBytesPerOp(), int64(len(payload))*6,
-		"expected single-pass persisted-result encoding to bound allocations")
+	require.NoError(t, err)
+	assert.Equal(t, payload, gjson.Get(resolved, "message.content.0.content").Str)
+	// One buffer to read the file and one string for the line. Marshaling
+	// the result through each enclosing value took more than five.
+	assert.Less(t, allocated, uint64(len(payload))*5/2)
+}
+
+// The resolved line must be the bytes json.Marshal with json.Deterministic
+// produced for it: sorted keys and minimal JSON for values it passes through.
+func TestResolveClaudePersistedToolResultsOutput(t *testing.T) {
+	dir := t.TempDir()
+	sessionPath := filepath.Join(dir, "proj", "s.jsonl")
+	found := filepath.Join(dir, "proj", "s", "tool-results", "found.txt")
+	missing := filepath.Join(dir, "proj", "s", "tool-results", "missing.txt")
+	writeSourceFile(t, found, "line1\n\"quoted\"\t\x1b[0m é \U0001F600 \\ end")
+
+	stub := func(path string) string {
+		return mustJSONString(t, "<persisted-output>\nFull output saved to: "+path+"\n</persisted-output>")
+	}
+	line := `{"z" : 1, "type":"user", "k\"q":true, "k#":null, "message" : {"role":"user", "content":[ ` +
+		`{"type":"text", "text":"a\/bA"}, ` +
+		`{"type":"tool_result","tool_use_id":"t1","content":` + stub(found) + `}, ` +
+		`{"type":"tool_result","tool_use_id":"t2","content":` + stub(missing) + `}, ` +
+		`{"type":"tool_result","tool_use_id":"t3","content":[ {"type":"text","text":"inline"} ]} ]}}`
+
+	got, err := resolveClaudePersistedToolResultsContext(t.Context(), sessionPath, line, nil)
+	require.NoError(t, err)
+
+	want := `{"k\"q":true,"k#":null,"message":{"content":[` +
+		`{"type":"text","text":"a/bA"},` +
+		`{"content":"line1\n\"quoted\"\t\u001b[0m ` + "é \U0001F600" + ` \\ end","tool_use_id":"t1","type":"tool_result"},` +
+		`{"_persistedOutputUnresolved":true,"content":` + stub(missing) + `,"tool_use_id":"t2","type":"tool_result"},` +
+		`{"type":"tool_result","tool_use_id":"t3","content":[{"type":"text","text":"inline"}]}` +
+		`],"role":"user"},"type":"user","z":1}`
+	assert.Equal(t, want, got)
+}
+
+func TestResolveClaudePersistedToolResultsKeepsLineWhenOutputIsNotUTF8(t *testing.T) {
+	dir := t.TempDir()
+	sessionPath := filepath.Join(dir, "proj", "s.jsonl")
+	sidecarPath := filepath.Join(dir, "proj", "s", "tool-results", "binary.bin")
+	writeSourceFile(t, sidecarPath, "binary \xff\xfe output")
+	line := `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":` +
+		mustJSONString(t, "<persisted-output>\nFull output saved to: "+sidecarPath+"\n</persisted-output>") + `}]}}`
+
+	got, err := resolveClaudePersistedToolResultsContext(t.Context(), sessionPath, line, nil)
+	require.NoError(t, err)
+	assert.Equal(t, line, got)
+}
+
+// A result is escaped in chunks, and a chunk must not end inside a multi-byte
+// character.
+func TestResolveClaudePersistedToolResultsKeepsMultiByteCharactersWhole(t *testing.T) {
+	dir := t.TempDir()
+	sessionPath := filepath.Join(dir, "proj", "s.jsonl")
+	sidecarPath := filepath.Join(dir, "proj", "s", "tool-results", "wide.txt")
+	// The odd leading byte puts a two-byte character across every chunk
+	// boundary.
+	payload := "x" + strings.Repeat("é", 3*persistedOutputQuoteChunk/2)
+	writeSourceFile(t, sidecarPath, payload)
+	line := `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":` +
+		mustJSONString(t, "<persisted-output>\nFull output saved to: "+sidecarPath+"\n</persisted-output>") + `}]}}`
+
+	got, err := resolveClaudePersistedToolResultsContext(t.Context(), sessionPath, line, nil)
+	require.NoError(t, err)
+	assert.Equal(t, payload, gjson.Get(got, "message.content.0.content").Str)
+}
+
+// A session that records no git branch is read twice, once for project hints
+// and once to parse. Neither read may copy a large line more than once.
+func TestClaudeProviderParseCopiesLargeToolResultLineOnce(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "proj", "large.jsonl")
+	payload := strings.Repeat("line of tool output with \"quotes\"\n", 110_000) // ~3.7 MiB
+	raw := mustJSONString(t, payload)
+	lines := []string{
+		`{"type":"user","timestamp":"2026-01-01T00:00:00Z","uuid":"u-0","cwd":"/tmp/p","message":{"role":"user","content":"run"}}`,
+		`{"type":"assistant","timestamp":"2026-01-01T00:00:01Z","uuid":"a-1","parentUuid":"u-0","message":{"id":"msg-1","role":"assistant","model":"claude-sonnet-4","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"cat log"}}]}}`,
+		`{"type":"user","timestamp":"2026-01-01T00:00:02Z","uuid":"u-1","parentUuid":"a-1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":` + raw + `}]}}`,
+	}
+	writeSourceFile(t, path, strings.Join(lines, "\n")+"\n")
+	provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	sources, err := provider.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+
+	var outcome ParseOutcome
+	allocated := allocatedBytes(t, func() {
+		outcome, err = provider.Parse(t.Context(), ParseRequest{Source: sources[0]})
+	})
+	require.NoError(t, err)
+	require.Len(t, outcome.Results, 1)
+	messages := outcome.Results[0].Result.Messages
+	require.Len(t, messages, 3)
+	require.Len(t, messages[2].ToolResults, 1)
+	assert.Equal(t, raw, messages[2].ToolResults[0].ContentRaw)
+	assert.Equal(t, len(payload), messages[2].ToolResults[0].ContentLength)
+	// Each read grows a line buffer to at most twice the line by doubling,
+	// and the parse keeps one compact copy of it. Before, the two reads and
+	// the tool result lookups made more than a dozen copies.
+	assert.Less(t, allocated, uint64(len(raw))*7)
 }

@@ -30,6 +30,8 @@ func readPersistedToolResultFileContext(ctx context.Context, f *os.File) ([]byte
 	return io.ReadAll(r)
 }
 
+const persistedToolResultTruncatedSuffix = "\n\n[agentsview: persisted tool result truncated at 16 MiB]"
+
 func persistedToolResultPrefix(b []byte) string {
 	if len(b) > maxPersistedToolResultSize {
 		return stringutil.SafeTruncate(string(b), maxPersistedToolResultSize)
@@ -37,10 +39,22 @@ func persistedToolResultPrefix(b []byte) string {
 	return string(b)
 }
 
+// persistedToolResultBytes is persistedToolResultText without the copy into a
+// string. The truncation marker may be written into b's spare capacity, so the
+// caller must not use b afterward.
+func persistedToolResultBytes(b []byte) []byte {
+	if len(b) <= maxPersistedToolResultSize {
+		return b
+	}
+	return append(
+		stringutil.SafeTruncate(b, maxPersistedToolResultSize),
+		persistedToolResultTruncatedSuffix...,
+	)
+}
+
 func persistedToolResultText(b []byte) string {
 	if len(b) > maxPersistedToolResultSize {
-		return persistedToolResultPrefix(b) +
-			"\n\n[agentsview: persisted tool result truncated at 16 MiB]"
+		return persistedToolResultPrefix(b) + persistedToolResultTruncatedSuffix
 	}
 	return string(b)
 }

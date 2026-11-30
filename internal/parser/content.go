@@ -132,7 +132,10 @@ func parseToolResult(block gjson.Result) (ParsedToolResult, bool) {
 	if tuid == "" {
 		return ParsedToolResult{}, false
 	}
-	rc := block.Get("content")
+	contentRaw, ok := objectMemberRaw(block.Raw, "content")
+	if !ok {
+		contentRaw = block.Get("content").Raw
+	}
 	status := ""
 	if block.Get("is_error").Type == gjson.True {
 		status = "errored"
@@ -141,10 +144,21 @@ func parseToolResult(block gjson.Result) (ParsedToolResult, bool) {
 		ToolUseID:                 strings.Clone(tuid),
 		Source:                    "tool_result",
 		Status:                    status,
-		ContentLength:             toolResultContentLength(rc),
-		ContentRaw:                rc.Raw,
+		ContentLength:             rawToolResultContentLength(contentRaw),
+		ContentRaw:                contentRaw,
 		PersistedOutputUnresolved: block.Get(persistedOutputUnresolvedKey).Bool(),
 	}, true
+}
+
+// rawToolResultContentLength is toolResultContentLength for a raw content
+// value. It measures a string without decoding it.
+func rawToolResultContentLength(raw string) int {
+	if body, ok := jsonStringBody(raw); ok {
+		if n, ok := decodeJSONStringBody(body, nil); ok {
+			return n
+		}
+	}
+	return toolResultContentLength(gjson.Parse(raw))
 }
 
 func toolResultContentLength(content gjson.Result) int {
@@ -182,6 +196,9 @@ func toolResultContentLength(content gjson.Result) int {
 // image blocks into canonical input_image blocks alongside text), and iFlow
 // nested response objects.
 func DecodeContent(raw string) string {
+	if decoded, ok := decodeJSONString(raw); ok {
+		return decoded
+	}
 	return decodeContent(gjson.Parse(raw))
 }
 

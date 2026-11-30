@@ -6744,8 +6744,8 @@ func (e *Engine) syncAllLocked(
 	stats.nonContainerDiscovered = nonContainerDiscovered
 	if verbose || writeMode == syncWriteBulk || (since.IsZero() && scope == nil) {
 		log.Printf(
-			"file sync: %d/%d files (%d synced, %d skipped, %d failed) in %s",
-			len(all), len(all), stats.Synced, stats.Skipped, stats.Failed,
+			"file sync: %d files (%d synced, %d skipped, %d failed) in %s",
+			len(all), stats.Synced, stats.Skipped, stats.Failed,
 			time.Since(tWorkers).Round(time.Millisecond),
 		)
 	}
