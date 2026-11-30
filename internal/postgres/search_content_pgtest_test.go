@@ -1415,7 +1415,7 @@ func TestPGSearchContentLongFoldedRegex(t *testing.T) {
 	assert.Empty(t, page.Matches)
 }
 
-func TestPGToolSearchSameResults(t *testing.T) {
+func TestPGToolSearchInputPatterns(t *testing.T) {
 	t.Parallel()
 	store := setupContentSearch(t)
 	for _, session := range []string{"tool-scope-a", "tool-scope-b"} {
@@ -1437,8 +1437,8 @@ func TestPGToolSearchSameResults(t *testing.T) {
 			assert.Contains(t, page.Matches[0].Snippet, "needle search")
 		})
 	}
-	for _, mode := range []string{"substring", "regex"} {
-		page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: "!!!", Mode: mode, Sources: []string{"tool_input"}, Scope: "all", Limit: 50})
+	for _, query := range []struct{ mode, pattern string }{{"substring", "needle"}, {"substring", "!!!"}, {"regex", "needle"}, {"regex", "ab"}, {"regex", "!!!"}} {
+		page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: query.pattern, Mode: query.mode, Sources: []string{"tool_input"}, Limit: 50})
 		require.NoError(t, err)
 		require.Len(t, page.Matches, 4)
 	}

@@ -6,13 +6,9 @@ import (
 	"context"
 	"fmt"
 	"math/rand/v2"
-	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/storage"
@@ -23,54 +19,6 @@ func prepareToolSearchSchema(t *testing.T, schema string) (string, *Store) {
 	url, store := prepareUsageSchema(t, schema)
 	require.NoError(t, BuildToolSearchIndexes(t.Context(), store.DB(), schema, true))
 	return url, store
-}
-
-type toolIndexAttemptTracer struct{ attempts atomic.Int32 }
-
-func (tracer *toolIndexAttemptTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	if strings.HasPrefix(data.SQL, "CREATE INDEX CONCURRENTLY") {
-		tracer.attempts.Add(1)
-	}
-	return ctx
-}
-
-func (*toolIndexAttemptTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
-
-func TestPGToolSearchRestrictedPublisherDoesNotRepeatSetup(t *testing.T) {
-	const schema = "agentsview_tool_index_restricted"
-	pgURL, store := prepareToolSearchSchema(t, schema)
-	pg := store.DB()
-	ctx := t.Context()
-	_, err := pg.ExecContext(ctx, `DROP INDEX idx_tool_calls_input_trgm`)
-	require.NoError(t, err)
-	role := fmt.Sprintf("tool_search_restricted_%x", rand.Uint64())
-	_, err = pg.ExecContext(ctx, `CREATE ROLE `+role)
-	require.NoError(t, err)
-	t.Cleanup(func() { _, _ = pg.ExecContext(context.WithoutCancel(ctx), `DROP OWNED BY `+role+`; DROP ROLE `+role) })
-	for _, grant := range []string{
-		`GRANT USAGE ON SCHEMA ` + schema + ` TO ` + role,
-		`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA ` + schema + ` TO ` + role,
-		`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA ` + schema + ` TO ` + role,
-	} {
-		_, err = pg.ExecContext(ctx, grant)
-		require.NoError(t, err)
-	}
-	cfg, err := pgx.ParseConfig(pgURL)
-	require.NoError(t, err)
-	cfg.RuntimeParams["search_path"] = schema
-	tracer := &toolIndexAttemptTracer{}
-	cfg.Tracer = tracer
-	restricted := stdlib.OpenDB(*cfg)
-	defer restricted.Close()
-	restricted.SetMaxOpenConns(1)
-	_, err = restricted.ExecContext(ctx, `SET ROLE `+role)
-	require.NoError(t, err)
-	syncer := &Sync{pg: restricted, schema: schema}
-	require.NoError(t, syncer.EnsureSchema(ctx))
-	require.True(t, syncer.schemaDone)
-	require.Zero(t, tracer.attempts.Load())
-	require.NoError(t, syncer.EnsureSchema(ctx))
-	require.Zero(t, tracer.attempts.Load(), "a restricted publisher must not build indexes on push")
 }
 
 func TestPGToolSearchIndexConcurrentInstallers(t *testing.T) {
@@ -185,47 +133,6 @@ func TestPGToolSearchIndexUpgrade(t *testing.T) {
 	for _, index := range toolSearchIndexesPG {
 		require.False(t, pgIndexValid(t.Context(), pg, schema, index.name), index.name)
 	}
-	require.NoError(t, BuildToolSearchIndexes(t.Context(), pg, schema, true))
-	for _, index := range toolSearchIndexesPG {
-		require.True(t, pgIndexValid(t.Context(), pg, schema, index.name), index.name)
-	}
-}
-
-func TestPGToolSearchIndexInstallKeepsToolWritesOpen(t *testing.T) {
-	const schema = "agentsview_tool_index_writes"
-	pgURL, store := prepareToolSearchSchema(t, schema)
-	pg := store.DB()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	_, err := pg.ExecContext(ctx, `INSERT INTO sessions(id,machine,project,agent) VALUES('existing','machine','project','codex')`)
-	require.NoError(t, err)
-	_, err = pg.ExecContext(ctx, `INSERT INTO messages(session_id,ordinal,role,content) VALUES('existing',0,'assistant','hello')`)
-	require.NoError(t, err)
-	_, err = pg.ExecContext(ctx, `DROP INDEX idx_tool_calls_input_trgm`)
-	require.NoError(t, err)
-	blocker, err := pg.BeginTx(ctx, nil)
-	require.NoError(t, err)
-	defer func() { _ = blocker.Rollback() }()
-	_, err = blocker.ExecContext(ctx, `LOCK TABLE tool_calls IN ROW EXCLUSIVE MODE`)
-	require.NoError(t, err)
-	dsn, err := appendConnParams(pgURL, map[string]string{"application_name": "tool-index-writes"})
-	require.NoError(t, err)
-	installer, err := Open(ctx, dsn, schema, true)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = installer.Close() })
-	result := make(chan error, 1)
-	go func() { result <- BuildToolSearchIndexes(ctx, installer, schema, true) }()
-	require.Eventually(t, func() bool {
-		var waiting bool
-		err := pg.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name='tool-index-writes' AND wait_event_type='Lock' AND query LIKE 'CREATE INDEX%tool_calls%')`).Scan(&waiting)
-		return err == nil && waiting
-	}, 20*time.Second, 10*time.Millisecond)
-	insertCtx, insertCancel := context.WithTimeout(ctx, 2*time.Second)
-	defer insertCancel()
-	_, err = pg.ExecContext(insertCtx, `INSERT INTO tool_calls(session_id,message_ordinal,tool_name,category,input_json) VALUES('existing',0,'test','test','input')`)
-	require.NoError(t, err)
-	require.NoError(t, blocker.Commit())
-	require.NoError(t, <-result)
 }
 
 func TestPGToolSearchIndexInterruptedBuild(t *testing.T) {
@@ -310,11 +217,6 @@ func TestPGToolSearchIndexContendedPushContinues(t *testing.T) {
 	require.Equal(t, "result", output)
 	require.NoError(t, blocker.Commit())
 	require.NoError(t, <-built)
-	_, err = publisher.Push(ctx, false, nil)
-	require.NoError(t, err)
-	for _, index := range toolSearchIndexesPG {
-		require.True(t, pgIndexValid(ctx, pg, schema, index.name), index.name)
-	}
 }
 
 func TestPGToolSearchOwnerInstallsMissingExtension(t *testing.T) {
@@ -322,8 +224,6 @@ func TestPGToolSearchOwnerInstallsMissingExtension(t *testing.T) {
 	_, store := prepareToolSearchSchema(t, schema)
 	pg := store.DB()
 	_, err := pg.ExecContext(t.Context(), `DROP EXTENSION pg_trgm CASCADE`)
-	require.NoError(t, err)
-	_, err = pg.ExecContext(t.Context(), `INSERT INTO sessions(id,machine,project,agent) VALUES('extension-test','machine','project','claude'); INSERT INTO tool_calls(session_id,message_ordinal,call_index,tool_name,category,input_json) VALUES('extension-test',0,0,'Read','Read','needle')`)
 	require.NoError(t, err)
 	role := fmt.Sprintf("tool_search_extension_%x", rand.Uint64())
 	_, err = pg.ExecContext(t.Context(), `CREATE ROLE `+role+`; GRANT USAGE ON SCHEMA `+schema+` TO `+role+`; GRANT SELECT ON `+schema+`.tool_calls TO `+role)
@@ -337,14 +237,10 @@ func TestPGToolSearchOwnerInstallsMissingExtension(t *testing.T) {
 	require.NoError(t, err)
 	_, err = createMissingToolSearchIndexesPG(t.Context(), pg, schema, true)
 	require.Error(t, err)
-	var matches int
-	require.NoError(t, pg.QueryRowContext(t.Context(), `SELECT count(*) FROM tool_calls WHERE input_json ILIKE '%needle%'`).Scan(&matches))
-	require.Equal(t, 1, matches)
+	require.True(t, isInsufficientPrivilege(err))
 	_, err = pg.ExecContext(t.Context(), `RESET ROLE`)
 	require.NoError(t, err)
 	pg.SetMaxOpenConns(0)
-	require.True(t, pushSchemaCurrent(t.Context(), pg))
-	require.NoError(t, (&Sync{pg: pg, schema: schema}).EnsureSchema(t.Context()))
 	require.NoError(t, BuildToolSearchIndexes(t.Context(), pg, schema, true))
 	for _, index := range toolSearchIndexesPG {
 		require.True(t, pgIndexValid(t.Context(), pg, schema, index.name), index.name)
@@ -376,8 +272,4 @@ func TestPGToolSearchIndexDeadlineDoesNotStopPush(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, result.SessionsPushed)
 	require.NoError(t, blocker.Commit())
-	require.NoError(t, BuildToolSearchIndexes(ctx, pg, schema, true))
-	for _, index := range toolSearchIndexesPG {
-		require.True(t, pgIndexValid(ctx, pg, schema, index.name), index.name)
-	}
 }

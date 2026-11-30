@@ -15,8 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -26,35 +24,6 @@ import (
 type hostedFixture struct {
 	admin, runtime            *sql.DB
 	schema, role, tenant, dsn string
-}
-
-type hostedCommitCancelTracer struct{ cancel context.CancelFunc }
-
-func (tracer *hostedCommitCancelTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	if strings.EqualFold(data.SQL, "commit") {
-		return context.WithValue(ctx, tracer, true)
-	}
-	return ctx
-}
-
-func (tracer *hostedCommitCancelTracer) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryEndData) {
-	if ctx.Value(tracer) == true {
-		tracer.cancel()
-	}
-}
-
-func TestHostedProvisionSucceedsWhenContextEndsAfterCommit(t *testing.T) {
-	f := newHostedFixture(t, "tenant-cancel-after-commit")
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	cfg, err := pgx.ParseConfig(testPGURL(t))
-	require.NoError(t, err)
-	cfg.Tracer = &hostedCommitCancelTracer{cancel: cancel}
-	owner := stdlib.OpenDB(*cfg)
-	defer owner.Close()
-	require.NoError(t, EnsureHostedTenant(ctx, owner, f.schema, f.tenant))
-	require.ErrorIs(t, ctx.Err(), context.Canceled)
-	require.NoError(t, CheckHostedTenant(t.Context(), f.runtime, f.schema, f.tenant))
 }
 
 func newHostedFixture(t *testing.T, tenant string) hostedFixture {

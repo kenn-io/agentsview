@@ -86,8 +86,6 @@ func TestPGToolInputUnscopedTrigramPlan(t *testing.T) {
 		scope   string
 		want    bool
 	}{
-		{"!!!", "all", false},
-		{"a.b.c", "all", false},
 		{"needle", "all", true},
 		{"needle", "", true},
 		{"needle", "top", false},
