@@ -379,6 +379,64 @@ func TestGrokUpgradePreservesParserRelationship(t *testing.T) {
 	assert.Equal(t, "subagent", relationship)
 }
 
+func TestClaudeRecordedForkUpgradeLinksParentInPlace(t *testing.T) {
+	assert.Equal(t, []parser.AgentType{parser.AgentClaude}, db.ScopedDataVersionProviders(193, 194))
+	version := db.CurrentDataVersion()
+	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: db.ScopedDataVersionProviders(193, 194)}))
+	database := dbtest.OpenTestDB(t)
+	root := t.TempDir()
+	const origID = "c0000000-0000-4000-8000-000000000193"
+	const forkID = "c0000000-0000-4000-8000-000000001193"
+	line := func(kind, uuid, parent, text string) string {
+		return testjsonl.ClaudeEntryJSON(kind, text, "2026-11-27T12:00:00Z", uuid, parent, "/work")
+	}
+	// The fork replays the original's post-compaction chain from c1,
+	// which is not the original's root.
+	orig := line("user", "u1", "", "first") + "\n" +
+		line("assistant", "a1", "u1", "first answer") + "\n" +
+		line("user", "c1", "", "summary") + "\n" +
+		line("assistant", "a2", "c1", "summary answer") + "\n"
+	fork := `{"type":"derived-from","v":1,"sessionId":"` + forkID + `","sessions":[{"type":"claude_code_session","id":"` + origID + `","via":"fork"}]}` + "\n" +
+		line("user", "c1", "", "summary") + "\n" +
+		line("assistant", "a2", "c1", "summary answer") + "\n" +
+		line("user", "f1", "a2", "fork question") + "\n" +
+		line("assistant", "f2", "f1", "fork answer") + "\n"
+	forkSource := filepath.Join(root, "project", forkID+".jsonl")
+	dbtest.WriteTestFile(t, filepath.Join(root, "project", origID+".jsonl"), []byte(orig))
+	dbtest.WriteTestFile(t, forkSource, []byte(fork))
+	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}}
+	engine := sync.NewEngine(t.Context(), database, cfg)
+	require.Equal(t, 2, engine.SyncAll(t.Context(), nil).Synced)
+	engine.Close()
+	// Model the archive the previous parser wrote: the fork unlinked.
+	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(t.Context(), "UPDATE sessions SET parent_session_id=NULL, relationship_type='' WHERE id=?", forkID); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(t.Context(), fmt.Sprintf("UPDATE sessions SET data_version=%d; PRAGMA user_version=%d", version-1, version-1))
+		return err
+	}))
+	path := database.Path()
+	require.NoError(t, database.Close())
+	database, err := db.OpenIsolated(t.Context(), path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	assert.False(t, database.NeedsResync(), "Claude upgrade must reparse in place")
+	engine = sync.NewEngine(t.Context(), database, cfg)
+	t.Cleanup(engine.Close)
+	require.Equal(t, 2, engine.SyncAll(t.Context(), nil).Synced)
+	session, err := database.GetSessionFull(t.Context(), forkID)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	require.NotNil(t, session.ParentSessionID)
+	assert.Equal(t, origID, *session.ParentSessionID)
+	assert.Equal(t, "continuation", session.RelationshipType)
+	assert.Equal(t, forkSource, database.GetSessionFilePath(t.Context(), forkID))
+	var count int
+	require.NoError(t, database.Reader().QueryRow(t.Context(), "SELECT count(*) FROM sessions").Scan(&count))
+	assert.Equal(t, 2, count)
+}
+
 func TestScopedUpgradeWaitsForAuthoritativeFullPass(t *testing.T) {
 	version := db.CurrentDataVersion()
 	t.Cleanup(db.InstallDataVersionScopesForTest(
@@ -1880,6 +1938,85 @@ func TestEvenerCompactionUpgradeReparsesStoredLabels(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, messages, 2)
 	assert.Equal(t, parser.EvenerLiteralCompactionSourceType, messages[1].SourceType)
+}
+
+func TestMusePersonalRunCategoryUpgradeReparsesInPlace(t *testing.T) {
+	scope := db.ScopedDataVersionProviders(192, 193)
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentMusePersonal}, scope)
+	version := db.CurrentDataVersion()
+	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
+	for _, tc := range []struct {
+		fixture          string
+		wantKind         string
+		wantAutomated    bool
+		wantRelationship string
+		wantParent       string
+		wantUsers        int
+	}{
+		// The cron sample has an injected approval, so it has two user
+		// messages and still counts as automated.
+		{"scheduler-cron", parser.SessionKindMuseBackground, true, "", "", 2},
+		// Delegated browser work becomes a parentless Subagent worker.
+		{"runtime-browser-input", parser.SessionKindNonInteractive, false, string(parser.RelSubagent), "", 1},
+		// A subagent run links to the session named by its requester.
+		{"runtime-subagent", parser.SessionKindNonInteractive, false, string(parser.RelSubagent), "muse-personal:77777777-8888-4999-8aaa-bbbbbbbbbbbb", 1},
+	} {
+		t.Run(tc.fixture, func(t *testing.T) {
+			ctx := t.Context()
+			database := dbtest.OpenTestDB(t)
+			root := t.TempDir()
+			data, err := os.ReadFile(filepath.Join("..", "parser", "testdata", "muse_personal", "sources", tc.fixture+".jsonl"))
+			require.NoError(t, err)
+			dbtest.WriteTestFile(t, filepath.Join(root, "agent-66666666-7777-4888-8999-000000000000", "sessions", "11111111-2222-4333-8444-555555555555.jsonl"), data)
+			cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentMusePersonal: {root}}, DisableFilesystemProjectDiscovery: true}
+			engine := sync.NewEngine(ctx, database, cfg)
+			stats := engine.SyncAll(ctx, nil)
+			require.Zero(t, stats.Failed)
+			require.Equal(t, 1, stats.Synced)
+			engine.Close()
+			const id = "muse-personal:11111111-2222-4333-8444-555555555555"
+
+			// Reproduce the version-192 archive: the parser left every Muse
+			// Personal session unclassified and without a relationship.
+			require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, `UPDATE sessions SET session_kind = '', is_automated = 0, relationship_type = '', parser_relationship_type = NULL, parent_session_id = NULL, parser_parent_session_id = NULL WHERE id = ?`, id)
+				return err
+			}))
+			require.NoError(t, database.SetSessionDataVersion(ctx, id, version-1))
+			require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version=%d", version-1))
+				return err
+			}))
+			path := database.Path()
+			require.NoError(t, database.Close())
+			database, err = db.OpenIsolated(ctx, path)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, database.Close()) })
+			_, fullRebuild, _, err := db.ArchiveResyncState(ctx, path)
+			require.NoError(t, err)
+			assert.False(t, fullRebuild)
+			engine = sync.NewEngine(ctx, database, cfg)
+			t.Cleanup(engine.Close)
+			stats = engine.SyncAll(ctx, nil)
+			require.Zero(t, stats.Failed)
+			require.Equal(t, 1, stats.Synced)
+			sess, err := database.GetSession(ctx, id)
+			require.NoError(t, err)
+			require.NotNil(t, sess)
+			assert.Equal(t, tc.wantKind, sess.SessionKind)
+			assert.Equal(t, tc.wantAutomated, sess.IsAutomated)
+			assert.Equal(t, tc.wantRelationship, sess.RelationshipType)
+			if tc.wantParent == "" {
+				assert.Nil(t, sess.ParentSessionID)
+			} else if assert.NotNil(t, sess.ParentSessionID) {
+				assert.Equal(t, tc.wantParent, *sess.ParentSessionID)
+			}
+			assert.Equal(t, tc.wantUsers, sess.UserMessageCount)
+			var sessions int
+			require.NoError(t, database.Reader().QueryRow(ctx, "SELECT count(*) FROM sessions").Scan(&sessions))
+			assert.Equal(t, 1, sessions, "the reparse keeps the session identity")
+		})
+	}
 }
 
 func TestClaudeToolResultImageUpgradeReparsesAndIndexes(t *testing.T) {

@@ -713,7 +713,17 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (191: import Antigravity CLI session titles from conversation_summaries.db;
 // native title reconciliation backfills stored sessions without reparsing.)
 // (192: use recorded labels for retained Codex runs.)
-const dataVersion = 192
+// (193: classify Muse Personal runs from the source of their first user item.
+// Scheduled and upkeep runs are stored as session_kind muse-background;
+// delegated browser and subagent runs as non-interactive workers, with
+// subagent runs linked to the session named by their requester field.
+// Re-parse Muse Personal sources in place; source and session identities are
+// unchanged.)
+// (194: link Claude Code forks to the session their derived-from record
+// names and trim the replayed prefix. Re-parse Claude sources in place;
+// source and session identities are unchanged.)
+// (195: derive push links from retained tool calls.)
+const dataVersion = 195
 
 const archiveOnlyVersionBase = 1 << 20
 
@@ -980,6 +990,9 @@ type DB struct {
 	usageFlights         kept.Flights[DailyUsageResult]
 	sessionStatsFacts    *sessionStatsFactsMemo
 	frustrationMemo      FrustrationMarkerMemo
+	usageRollupMu        sync.Mutex
+	usageRollupReaders   int
+	usageRollupIdle      chan struct{}
 	usageBackfillMu      sync.Mutex
 	usageBackfillCancel  context.CancelFunc
 	usageBackfillDone    chan struct{}
@@ -1010,9 +1023,11 @@ type DB struct {
 	// The immutable configuration snapshot is separate from archive rules.
 	configuredWorktrees atomic.Pointer[configuredWorktreeMappings]
 	// Rebuilds reserve attached IDs before their session rows are restored.
-	archiveRebuildProvenance atomic.Pointer[map[string]ArchiveSessionProvenance]
-	messageFTSRepairPending  atomic.Bool
-	searchIndexRepairPending atomic.Bool
+	archiveRebuildProvenance   atomic.Pointer[map[string]ArchiveSessionProvenance]
+	messageFTSRepairPending    atomic.Bool
+	searchIndexRepairPending   atomic.Bool
+	toolSubstringRepairPending atomic.Bool
+	prLinksBackfillPending     atomic.Bool
 	// writerClosed is set while the writer pool is intentionally closed for a
 	// worker maintenance pass (CloseWriter). It lets write attempts report
 	// ErrWriterClosed instead of the generic read-only error.
@@ -1456,6 +1471,41 @@ func configureReaderPool(reader *sql.DB) {
 	reader.SetConnMaxIdleTime(readerConnMaxIdleTime)
 }
 
+// holdUsageRollup lets the counter fill yield between batches while reads run.
+func (db *DB) holdUsageRollup() func() {
+	db.usageRollupMu.Lock()
+	if db.usageRollupReaders == 0 {
+		db.usageRollupIdle = make(chan struct{})
+	}
+	db.usageRollupReaders++
+	db.usageRollupMu.Unlock()
+	return func() {
+		db.usageRollupMu.Lock()
+		db.usageRollupReaders--
+		if db.usageRollupReaders == 0 {
+			close(db.usageRollupIdle)
+		}
+		db.usageRollupMu.Unlock()
+	}
+}
+
+func (db *DB) waitForUsageRollups(ctx context.Context) error {
+	for {
+		db.usageRollupMu.Lock()
+		if db.usageRollupReaders == 0 {
+			db.usageRollupMu.Unlock()
+			return nil
+		}
+		idle := db.usageRollupIdle
+		db.usageRollupMu.Unlock()
+		select {
+		case <-idle:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
 func (db *DB) tryAcquireBulkRead() (func(), bool) {
 	db.bulkReads.once.Do(func() {
 		db.bulkReads.slots = make(chan struct{}, bulkReadSlots)
@@ -1538,11 +1588,12 @@ func OpenWithProgress(
 	return open(ctx, path, openOptions{backgroundMaintenance: true}, policy, progress, opts...)
 }
 
-// OpenDaemonWithProgress defers search index repair until the daemon listens.
+// OpenDaemonWithProgress defers search index repair and pull request link
+// backfill until the daemon listens.
 func OpenDaemonWithProgress(
 	ctx context.Context, path string, policy config.ArchiveContent, progress OpenProgressFunc, opts ...OpenOption,
 ) (*DB, error) {
-	return open(ctx, path, openOptions{backgroundMaintenance: true, deferMessageFTSRepair: true}, policy, progress, opts...)
+	return open(ctx, path, openOptions{backgroundMaintenance: true, deferMessageFTSRepair: true, deferPRLinksBackfill: true}, policy, progress, opts...)
 }
 
 // OpenIsolated opens an archive without starting long-running database
@@ -1663,6 +1714,7 @@ type openOptions struct {
 	backgroundMaintenance        bool
 	deferRepositoryProjectRepair bool
 	deferMessageFTSRepair        bool
+	deferPRLinksBackfill         bool
 	configuredWorktrees          *configuredWorktreeMappings
 	adoptArchiveOwnership        func(context.Context, *DB) error
 }
@@ -1770,6 +1822,9 @@ func open(
 		}
 		if err := d.setDataVersion(ctx); err != nil {
 			return closeOnError(fmt.Errorf("setting data version: %w", err))
+		}
+		if err := d.preparePRLinksBackfill(ctx, progress, options.deferPRLinksBackfill); err != nil {
+			return closeOnError(fmt.Errorf("backfilling pull request links: %w", err))
 		}
 	}
 
@@ -2229,6 +2284,7 @@ func OpenReadOnly(ctx context.Context, path string) (*DB, error) {
 }
 
 var readOnlyRequiredTables = []string{
+	"branch_pushes",
 	"cursor_account_polls",
 	"commit_trailers",
 	"commit_links",
@@ -2575,8 +2631,20 @@ func readUserVersion(ctx context.Context, conn interface {
 	return version, archiveOnly, nil
 }
 
+// Reserve two small ranges outside normal parser versions for pending fills.
+const usageCounterFillVersionBase = 1 << 30
+
+func isUsageCounterFillVersion(version int) bool {
+	version -= usageCounterFillVersionBase
+	return (version >= 0 && version <= dataVersion) ||
+		(version >= archiveOnlyVersionBase && version <= archiveOnlyVersionBase+dataVersion)
+}
+
 // DecodeUserVersion returns the parser version and permanent archive-only mode.
 func DecodeUserVersion(version int) (int, bool) {
+	if isUsageCounterFillVersion(version) {
+		version -= usageCounterFillVersionBase
+	}
 	if version >= archiveOnlyVersionBase {
 		return version - archiveOnlyVersionBase, true
 	}
@@ -2584,6 +2652,13 @@ func DecodeUserVersion(version int) (int, bool) {
 }
 
 func writeUserVersion(ctx context.Context, tx *sql.Tx, version int) error {
+	var current int
+	if err := tx.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&current); err != nil {
+		return err
+	}
+	if isUsageCounterFillVersion(current) {
+		version += usageCounterFillVersionBase
+	}
 	var metadataExists bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'archive_metadata')`).Scan(&metadataExists); err != nil {
 		return err
@@ -2674,7 +2749,7 @@ func schemaColumnMigrations() []schemaColumnMigration {
 		},
 		{
 			"sessions", "structured_pr_links",
-			"ALTER TABLE sessions ADD COLUMN structured_pr_links TEXT NOT NULL DEFAULT ''; UPDATE sessions SET structured_pr_links=pr_links",
+			"ALTER TABLE sessions ADD COLUMN structured_pr_links TEXT NOT NULL DEFAULT ''; UPDATE sessions SET structured_pr_links=pr_links WHERE structured_pr_links IS NOT pr_links",
 		},
 		{"excluded_sessions", "file_path", "ALTER TABLE excluded_sessions ADD COLUMN file_path TEXT"},
 		{
@@ -3638,6 +3713,16 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 	if err := addMessageUsageCounters(ctx, w, progress); err != nil {
 		return err
 	}
+	pending, err := usageCounterFillPending(w.QueryRowContext(ctx, usageCounterFillPendingSQL))
+	if err != nil {
+		return err
+	}
+	if !deferMessageFTSRepair && pending {
+		progress.report("Filling message usage counters")
+		if err := fillMessageUsageCounters(ctx, w); err != nil {
+			return fmt.Errorf("filling message usage counters: %w", err)
+		}
+	}
 	if _, err := w.ExecContext(ctx, artifactSessionQueueTriggerCreatesSQL); err != nil {
 		return fmt.Errorf("installing artifact session queue triggers: %w", err)
 	}
@@ -3663,6 +3748,27 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 	}
 	if deferred {
 		db.searchIndexRepairPending.Store(true)
+	}
+	toolPending, err := prepareToolSubstringIndex(ctx, w)
+	if err != nil {
+		return err
+	}
+	if toolPending {
+		if deferMessageFTSRepair {
+			db.toolSubstringRepairPending.Store(true)
+		} else {
+			progress.report("Building tool search index")
+			log.Print("building SQLite tool search index; scanning tool text")
+			for {
+				done, err := buildToolSubstringBatch(ctx, w)
+				if err != nil {
+					return err
+				}
+				if done {
+					break
+				}
+			}
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -5647,6 +5753,7 @@ func (db *DB) DropFTS(ctx context.Context) error {
 	}
 	stmts = append(stmts, messageFTSDrops...)
 	stmts = append(stmts, dropSubstringIndexSQL...)
+	stmts = append(stmts, dropToolSubstringSQL()...)
 	// One transaction, so an interrupted drop cannot leave the index without
 	// its triggers while the corpus marker still says it is current.
 	tx, err := db.getWriter().BeginTx(ctx, nil)
@@ -5660,30 +5767,48 @@ func (db *DB) DropFTS(ctx context.Context) error {
 		}
 	}
 	if _, err := tx.ExecContext(ctx,
-		"DELETE FROM stats WHERE key IN (?, ?)", cjkFTSFingerprintStatsKey, searchCorpusVersionStatsKey,
+		"DELETE FROM stats WHERE key IN (?, ?, ?)", cjkFTSFingerprintStatsKey, searchCorpusVersionStatsKey, toolSubstringStateKey,
 	); err != nil {
 		return fmt.Errorf("clearing FTS versions: %w", err)
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	db.toolSubstringRepairPending.Store(false)
+	return nil
 }
 
 // RebuildFTS recreates the FTS tables, triggers, and
 // repopulates the indexes from the messages table.
 func (db *DB) RebuildFTS(ctx context.Context) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	w := db.getWriter()
-	if err := rebuildMessageFTS(ctx, w, nil, false); err != nil {
+	pending, err := func() (bool, error) {
+		db.mu.Lock()
+		defer db.mu.Unlock()
+		w := db.getWriter()
+		if err := rebuildMessageFTS(ctx, w, nil, false); err != nil {
+			return false, err
+		}
+		db.messageFTSRepairPending.Store(false)
+		if err := rebuildSubstringIndex(ctx, w); err != nil {
+			return false, err
+		}
+		pending, err := prepareToolSubstringIndex(ctx, w)
+		if err != nil {
+			return false, err
+		}
+		db.toolSubstringRepairPending.Store(pending)
+		if _, err := ensureCJKFTS(ctx, w, true, false); err != nil {
+			return false, fmt.Errorf("rebuild CJK fts index: %w", err)
+		}
+		db.searchIndexRepairPending.Store(false)
+		return pending, nil
+	}()
+	if err != nil {
 		return err
 	}
-	db.messageFTSRepairPending.Store(false)
-	if err := rebuildSubstringIndex(ctx, w); err != nil {
-		return err
+	if pending {
+		return db.RepairMessageFTS(ctx)
 	}
-	if _, err := ensureCJKFTS(ctx, w, true, false); err != nil {
-		return fmt.Errorf("rebuild CJK fts index: %w", err)
-	}
-	db.searchIndexRepairPending.Store(false)
 	return nil
 }
 

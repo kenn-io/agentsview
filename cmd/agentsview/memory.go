@@ -43,6 +43,7 @@ type memorySessionStartRequest struct {
 	Server      string
 	ServerToken string
 	PG          bool
+	Hook        bool
 }
 
 var (
@@ -138,6 +139,7 @@ func runMemorySessionStartCommand(
 		Target: strings.TrimSpace(target),
 		Server: strings.TrimSpace(server),
 		PG:     pg,
+		Hook:   hook,
 	}
 	if err := req.validate(strings.TrimSpace(serverTokenFile) != ""); err != nil {
 		return err
@@ -296,7 +298,7 @@ func executeMemorySessionStart(
 ) error {
 	switch req.Mode {
 	case memoryModeLocal:
-		return requestMemoryLocalRefresh(ctx)
+		return requestMemoryLocalRefresh(ctx, req.Hook)
 	case memoryModeHostedContributor:
 		return requestMemoryContributorRefresh(ctx, req.Target)
 	case memoryModeHostedReader:
@@ -391,16 +393,30 @@ func probeHostedReaderPostgreSQL(
 	return database.Close()
 }
 
-func requestLocalMemoryRefresh(ctx context.Context) error {
-	cfg, err := config.LoadMinimalFor(config.ScopeLocal)
+// requestLocalMemoryRefresh asks the local server to refresh. A hook never
+// starts, replaces, or waits for a server: without one already answering it
+// skips the request, since a server syncs when it starts, and it reports an
+// answering server it can't talk to.
+func requestLocalMemoryRefresh(ctx context.Context, hook bool) error {
+	cfg, err := loadDaemonClientConfig(config.ScopeLocal)
 	if err != nil {
 		return fmt.Errorf("memory session-start: loading config: %w", err)
 	}
-	tr, err := ensureTransportContext(
-		ctx, &cfg, transportIntentArchiveWrite, memorySessionStartTimeout,
-	)
-	if err != nil {
-		return fmt.Errorf("memory session-start: local daemon: %w", err)
+	var tr transport
+	if hook {
+		rt := FindDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken)
+		if rt == nil {
+			_, err = findIncompatibleWritableDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken)
+			return err
+		}
+		tr = transportFromRuntime(rt)
+	} else {
+		tr, err = ensureTransportContext(
+			ctx, &cfg, transportIntentArchiveWrite, memorySessionStartTimeout,
+		)
+		if err != nil {
+			return fmt.Errorf("memory session-start: local daemon: %w", err)
+		}
 	}
 	if tr.Mode != transportHTTP || tr.ReadOnly {
 		return errors.New(

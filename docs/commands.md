@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-11-17
+last_edited: 2026-11-28
 title: CLI Reference
 description: All AgentsView commands, flags, and environment variables
 ---
@@ -283,6 +283,21 @@ and Claude's `ide/` runtime metadata. An ordinary artifact vault currently
 prevents capture because its stopped-owner copying support is still required.
 If the source already contains a raw archive, use `archive backup` to preserve
 both its vault and its database, since `capture` refuses that input.
+
+For a throwaway preview instance, stop AgentsView and copy an ordinary archive
+to a new directory outside the source:
+
+```bash
+AGENTSVIEW_DATA_DIR=/source/archive agentsview archive copy /new/archive
+```
+
+The copy keeps sessions, messages, stars, pins, trash, assets, custom model prices, and
+the newest supported usage cache. Its new auth token is in `/new/archive/config.toml` as `auth_token`. It clears source paths, folder and worktree identity,
+credentials, and replica connections. Machine names and labels remain. Project
+labels containing paths become stable aliases. Archive-only mode disables source
+discovery, sync, and publication. Raw archive and artifact vault data and
+external archive bindings are omitted. Transcript text and tool output remain
+intact, so the copy is not a redacted dataset.
 
 Passing `--writers-stopped` records your attestation that source writers were
 stopped; it does not stop them for you. A rolling capture is not a final
@@ -2382,7 +2397,7 @@ configuration and search details, see
 
 ```bash
 agentsview index embeddings build           # build or refresh the index
-agentsview index embeddings switch <endpoint> --model <model> --dimension <n> [--api-key-file <path>]
+agentsview index embeddings switch <endpoint> --model <model> --dimension <n> [--api-key-file <path>] [--api openai|kit] [--reset-recipe]
 agentsview index embeddings list            # list embedding generations
 agentsview index embeddings activate <id>   # activate a generation
 agentsview index embeddings retire <id>     # retire a generation
@@ -2574,7 +2589,9 @@ agentsview memory session-start --hook [--plugin-root <path>]
 ```
 
 The default `local` mode makes sure the writable local daemon is available,
-then asks it to run a coalesced background reconciliation.
+then asks it to run a coalesced background reconciliation. With `--hook`, it
+skips the request when no server is running, since a server syncs when it
+starts, and still records the launcher link.
 `hosted-contributor` notifies the already running PostgreSQL push watcher for
 the selected target without starting another writer; that owner keeps its
 existing debounce, credentials, embedding work, and push cadence.
@@ -2709,7 +2726,7 @@ archive directly. See [daemon-backed reads](/docs/mcp/#daemon-backed-reads)
 for when it rediscovers the daemon.
 
 Pass `--profile memory` when you want the client to see only the
-`get_memory_status`, `search_content`, `get_messages`, and
+`agentsview.skills`, `get_memory_status`, `search_content`, `get_messages`, and
 `get_compaction_summaries` conversation-memory tools. `get_memory_status`
 reports archive, lexical, semantic, vector coverage, and source-telemetry
 readiness without running a search probe. The default `full` profile keeps the

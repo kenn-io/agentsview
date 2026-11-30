@@ -11,6 +11,13 @@ The latest release is
 
 **Improvements**
 
+- MCP clients can list and read the bundled conversation history guide in both
+  server profiles, with guidance for searching and reading evidence.
+
+- `agentsview archive copy` creates a self-contained copy of a stopped archive
+  for a throwaway preview instance, retaining history and usage caches while
+  clearing host paths and connections. Recovery vaults are omitted.
+
 - `replica pg push` loads new sessions into PostgreSQL much faster over slow or
   distant links. It used to wait for about 20 round trips per session; it now
   sends each group of up to 50 new sessions in a few round trips. With 100 ms
@@ -18,6 +25,23 @@ The latest release is
   sessions a minute. Pushes of sessions already in PostgreSQL work as before.
 
 **Bug fixes**
+
+- The agent session-start hook no longer starts a server when none is running.
+  It used to start one that could lock out a managed AgentsView service while
+  it restarted. A server syncs when it starts, so nothing is missed.
+
+- Muse Personal scheduled jobs and upkeep runs now count as automated, so they
+  no longer crowd session lists and counts by default. Turn on **Include
+  automated** to see them. Delegated runs and subagent runs count as Subagents,
+  like other headless workers, and stay searchable. Subagent runs nest under the
+  session that requested them; delegated runs record no parent and appear as
+  sidebar roots. Conversations with your Muse, including voice calls, stay
+  visible. AgentsView reads the run type Muse records on the first user message,
+  so no `[automated]` patterns are needed. Restart or run `agentsview sync` to
+  reclassify local Muse Personal sessions whose transcripts are still on disk.
+  Hosted operators run a parser rollout with a fresh run ID and repeat it until
+  the output contains `complete=true`; see [Reparse and
+  rollback](/docs/hosted-raw-sync/#reparse-and-rollback).
 
 - Reporting schema 7 lets integrations count shared Cursor billing events once
   across overlapping archives while retaining events unique to each archive.

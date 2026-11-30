@@ -35,6 +35,7 @@ func (db *DB) GetDailyUsage(
 func (db *DB) getDailyUsageUncached(
 	ctx context.Context, filter UsageFilter,
 ) (DailyUsageResult, error) {
+	defer db.holdUsageRollup()()
 	kind := usageQueryKindToken
 	if filter.ActiveSince == "" && filter.Termination == "" {
 		kind = usageQueryKindDayTotals

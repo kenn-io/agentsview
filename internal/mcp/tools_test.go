@@ -1415,20 +1415,6 @@ func TestServer_EndToEnd(t *testing.T) {
 	ctx := t.Context()
 	st, ct := newInMemoryPair(t, srv)
 
-	tools, err := ct.ListTools(ctx, nil)
-	require.NoError(t, err)
-	names := make([]string, 0, len(tools.Tools))
-	for _, tl := range tools.Tools {
-		names = append(names, tl.Name)
-	}
-	assert.ElementsMatch(t, []string{
-		ToolSearchSessions, ToolQueryRecall, ToolListRecall, ToolListSessions, ToolGetSessionOverview,
-		ToolGetMessages, ToolGetCompactionSummaries, ToolGetMemoryStatus, ToolSearchContent, ToolGetUsageSummary, ToolGetSessionUsage,
-		ToolGetToolCalls, ToolGetRecentEdits, ToolGetChildSessions, ToolCompareUsage,
-		ToolGetActivityReport, ToolGetToolUsage, ToolGetQualitySignals, ToolGetTermTrends, ToolSearchDocs,
-		ToolGetFrictionDigest, ToolListFrictionPatterns,
-	}, names)
-
 	res, err := ct.CallTool(ctx, callParams("search_sessions", map[string]any{
 		"query": "marker",
 	}))

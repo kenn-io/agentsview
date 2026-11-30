@@ -114,11 +114,11 @@ func prCommandFlag(command, flag string) (takesValue, ok bool) {
 }
 
 // unwrapPRCommand removes execution wrappers whose arguments have fixed roles.
-func unwrapPRCommand(ctx context.Context, args []*syntax.Word) ([]*syntax.Word, error) {
+func unwrapPRCommand(args []*syntax.Word, canceled func() bool) []*syntax.Word {
 	words, literal := shellWords(args)
-	for at := 0; ctx.Err() == nil && at < len(args); {
+	for at := 0; at < len(args) && (canceled == nil || !canceled()); {
 		if !literal[at] {
-			return nil, nil
+			return nil
 		}
 		switch words[at] {
 		case "command", "env":
@@ -136,20 +136,20 @@ func unwrapPRCommand(ctx context.Context, args []*syntax.Word) ([]*syntax.Word, 
 				case "--foreground", "--preserve-status", "-v", "--verbose":
 				default:
 					if !strings.HasPrefix(flag, "--kill-after=") && !strings.HasPrefix(flag, "--signal=") {
-						return nil, nil
+						return nil
 					}
 				}
 			}
 		duration:
 			if i >= len(words) || !literal[i] || words[i] == "" {
-				return nil, nil
+				return nil
 			}
 			at = i + 1
 		default:
-			return args[at:], nil
+			return args[at:]
 		}
 	}
-	return nil, ctx.Err()
+	return nil
 }
 
 func wrappedCommandStart(words []string, literal []bool) int {
@@ -214,6 +214,40 @@ func shellCommand(args []*syntax.Word) (string, bool) {
 	return "", false
 }
 
+// MayContainPRCommand reports whether text could possibly hold a literal
+// `gh` + `pr` shell invocation under shellLiteral's quoting rules. Callers may
+// use it as a fast reject before JSON or shell parsing; false guarantees
+// AnalyzePRCommand returns no links.
+func MayContainPRCommand(text string) bool {
+	return containsQuotedPair(text, 'g', 'h') && containsQuotedPair(text, 'p', 'r')
+}
+
+// containsQuotedPair reports whether a appears before b with only shell
+// quoting or line-continuation characters between them.
+func containsQuotedPair(s string, a, b byte) bool {
+	for i := 0; i < len(s); {
+		idx := strings.IndexByte(s[i:], a)
+		if idx < 0 {
+			return false
+		}
+		j := i + idx + 1
+		for j < len(s) {
+			switch s[j] {
+			case '\'', '"', '\\', '\r', '\n':
+				j++
+			default:
+				goto check
+			}
+		}
+	check:
+		if j < len(s) && s[j] == b {
+			return true
+		}
+		i = i + idx + 1
+	}
+	return false
+}
+
 // AnalyzePRCommand finds PR links in a single shell invocation.
 func AnalyzePRCommand(ctx context.Context, command string) ([]PRLink, error) {
 	return analyzePRCommand(ctx, command, strings.Contains(command, "GH_HOST"), 0)
@@ -242,8 +276,8 @@ func analyzePRCommand(ctx context.Context, command string, hostUnknown bool, dep
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		args, err := unwrapPRCommand(ctx, call.Args)
-		if err != nil {
+		args := unwrapPRCommand(call.Args, func() bool { return ctx.Err() != nil })
+		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		if inner, ok := shellCommand(args); ok && depth < 8 {
