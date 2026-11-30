@@ -480,6 +480,35 @@ for (const locale of PHONE_LOCALES) {
   });
 }
 
+test("the translated cost badge fits in the phone metadata viewport", async ({ page }) => {
+  await openPhoneHeader(page, "zh-CN");
+  const meta = page.locator(".session-breadcrumb .meta-groups");
+  const cost = meta.locator(".cost-badge");
+  await expect(cost).toBeVisible();
+  await expect(async () => {
+    await meta.evaluate((el) => {
+      const badge = el.querySelector(".cost-badge")!.getBoundingClientRect();
+      el.scrollLeft += badge.left - el.getBoundingClientRect().left;
+    });
+    const bounds = await cost.evaluate((el) => {
+      const badge = el.getBoundingClientRect();
+      const view = el.closest(".meta-groups")!.getBoundingClientRect();
+      return {
+        left: badge.left - view.left,
+        right: badge.right - view.right,
+        top: badge.top - view.top,
+        bottom: badge.bottom - view.bottom,
+      };
+    });
+    expect(bounds.left).toBeGreaterThanOrEqual(-0.5);
+    expect(bounds.right).toBeLessThanOrEqual(0.5);
+    expect(bounds.top).toBeGreaterThanOrEqual(-0.5);
+    expect(bounds.bottom).toBeLessThanOrEqual(0.5);
+  }).toPass({ timeout: 1_500 });
+  await expectPhoneHeaderFits(page, "translated cost");
+  expect((await page.locator(".breadcrumb-current").boundingBox())!.width).toBeGreaterThan(16);
+});
+
 test("the phone header stays reachable at 125% zoom", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("agentsview-zoom-level", "125"));
   await page.route("**/api/v1/sessions/*/usage**", async (route) => {

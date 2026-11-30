@@ -1135,6 +1135,17 @@
       max-width: none;
     }
 
+    .meta-stats {
+      max-width: 100%;
+    }
+
+    .meta-stats :global(.cost-badge) {
+      max-width: 100%;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      line-height: 12px;
+    }
+
     /* The phone strip scrolls sideways and may start with an empty
        identity group, so it drops the separators. */
     .meta-group + .meta-group::before {
