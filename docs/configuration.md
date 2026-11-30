@@ -1132,7 +1132,10 @@ with your Freebuff login and fills in the names it can match, keeping
 entries you already curated. An alias is only a fallback: a
 readable name recorded by the store itself always wins over the table.
 AgentsView never writes names into the file, only blank keys, and it
-preserves your entries byte-for-byte. The file is operator knowledge, not
+preserves your entries byte-for-byte. After you fill in the names, run
+`agentsview source sync --full` once: an ordinary sync re-reads a thread only
+after the app changes it, so sessions already in the archive otherwise keep
+their old model until then. The file is operator knowledge, not
 source data. The file stays on the ingest host, outside the archive and its
 PostgreSQL and ClickHouse replicas.
 

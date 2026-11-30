@@ -9,6 +9,26 @@ The latest release is
 
 ## Unreleased
 
+**New features**
+
+- Conversations you had in the Freebuff Desktop app now appear in AgentsView
+  with their transcript, tool activity, and real per-turn token and cost
+  totals, under their own `freebuff-desktop` agent. Set `FREEBUFF_DESKTOP_DIR`
+  or `agents.freebuff-desktop.dirs` if you keep the app's data somewhere other
+  than `~/.config/freebuff-desktop/projects/`. Tool output is the one gap: the
+  desktop app only keeps results for the recent window of each conversation, so
+  an older tool call can appear without its result. That is the store's
+  behavior, not a parse gap, and AgentsView does not invent output to fill it
+  in.
+- Freebuff Desktop usage reports now show the model each session ran on. Many
+  model selections were recorded only as an opaque gateway key, which previously
+  collapsed sessions into the shared agent template name. Those sessions now
+  show the key, and a new `model-aliases.json` file in the data directory lets
+  you name those keys, so one model stops splitting across two usage rows.
+  AgentsView adds each key it meets to the file with a blank name; fill in the
+  names and run `agentsview source sync --full` once so existing sessions are
+  re-read under their named models.
+
 **Bug fixes**
 
 - Reporting schema 7 lets integrations count shared Cursor billing events once
@@ -91,23 +111,6 @@ The latest release is
 
 **New features**
 
-- Conversations you had in the Freebuff Desktop app now appear in AgentsView
-  with their transcript, tool activity, and real per-turn token and cost
-  totals, under their own `freebuff-desktop` agent. Set `FREEBUFF_DESKTOP_DIR`
-  or `agents.freebuff-desktop.dirs` if you keep the app's data somewhere other
-  than `~/.config/freebuff-desktop/projects/`. Tool output is the one gap: the
-  desktop app only keeps results for the recent window of each conversation, so
-  an older tool call can appear without its result. That is the store's
-  behavior, not a parse gap, and AgentsView does not invent output to fill it
-  in.
-- Freebuff Desktop usage reports now show the model each session ran on. Many
-  model selections were recorded only as an opaque gateway key, which previously
-  collapsed sessions into the shared agent template name. Those sessions now show
-  the key, and a new `model-aliases.json` file in the data directory lets you
-  name those keys, so one model stops splitting across two usage rows.
-  AgentsView adds each key it meets to the file with a blank name; fill in the
-  names and run `agentsview source sync --full` once so existing sessions are re-read
-  under their named models.
 - Sync ChatGPT history through Chrome from the Import dialog or with
   `agentsview source import --type chatgpt --sync`. Later runs fetch only chats
   whose update time changed, and edited or shortened chats keep their previous
