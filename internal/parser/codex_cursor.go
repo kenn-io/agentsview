@@ -519,8 +519,15 @@ func (s *codexCursorState) observeTokenUsage(raw, dedupKey string, cumulative in
 		return true
 	}
 	mirror := s.pendingUsageRecord && tokenUsageDigest(raw) == s.pendingUsageRecordDigest
-	if mirror && hasCumulative && s.lastTokenCountTotalKnown &&
-		cumulative-s.lastTokenCountTotal > s.recordTotalSinceTokenCount {
+	// Before the first token_count the session total starts at zero. A
+	// replayed parent token_count sets the baseline through
+	// observeReplayedTokenCount instead.
+	baseline, baselineKnown := s.lastTokenCountTotal, s.lastTokenCountTotalKnown
+	if !s.lastTokenCountSeen {
+		baseline, baselineKnown = 0, true
+	}
+	if mirror && hasCumulative && baselineKnown &&
+		cumulative-baseline > s.recordTotalSinceTokenCount {
 		mirror = false
 	}
 	s.lastTokenUsageDigest = digest
@@ -533,6 +540,17 @@ func (s *codexCursorState) observeTokenUsage(raw, dedupKey string, cumulative in
 		s.forgetIDlessUsageRecord()
 	}
 	return mirror
+}
+
+// observeReplayedTokenCount takes the cumulative total of a parent
+// token_count that a fork replays and this parse skips. The fork's own
+// totals continue from it, so it is the baseline for the next mirror check.
+// It leaves the repeat key alone because the replayed event was not counted.
+func (s *codexCursorState) observeReplayedTokenCount(cumulative int64, hasCumulative bool) {
+	s.lastTokenCountSeen = true
+	s.lastTokenCountTotal = cumulative
+	s.lastTokenCountTotalKnown = hasCumulative
+	s.recordTotalSinceTokenCount = 0
 }
 
 type codexCursorKey struct {

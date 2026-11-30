@@ -438,6 +438,10 @@ func (b *codexSessionBuilder) processLine(ctx context.Context,
 			return false, nil
 		}
 		if b.suppresses(codexTypeEventMsg, payload) {
+			if payload.Get("type").Str == "token_count" {
+				total := payload.Get("info.total_token_usage.total_tokens")
+				b.observeReplayedTokenCount(total.Int(), total.Exists())
+			}
 			return false, nil
 		}
 		b.handleEventMsg(payload)

@@ -2,7 +2,9 @@ package parser
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -247,6 +249,43 @@ func TestCodexPendingMirrorExpiresAtTurnAcrossCheckpoint(t *testing.T) {
 	assert.Equal(t, fullUsage, incrementalUsage)
 }
 
+// assertCodexUsageCount checks that a full parse of prefix+tail and a parse
+// that resumes after prefix both attach want usages.
+func assertCodexUsageCount(t *testing.T, prefix, tail string, want int) {
+	t.Helper()
+	countUsage := func(messages []ParsedMessage) int {
+		var got int
+		for _, message := range messages {
+			if len(message.TokenUsage) > 0 {
+				got++
+			}
+		}
+		return got
+	}
+
+	fullPath := createTestFile(t, "usage-cumulative-full.jsonl", prefix+tail)
+	_, fullMessages, err := parseCodexTestSession(t, fullPath, "local", false)
+	require.NoError(t, err)
+	assert.Equal(t, want, countUsage(fullMessages), "full parse")
+
+	incrementalPath := createTestFile(t, "usage-cumulative-incremental.jsonl", prefix)
+	provider := newCodexTestProvider(t)
+	_, prefixMessages, err := provider.parseSession(incrementalPath, "local", false)
+	require.NoError(t, err)
+	prefixInfo, err := os.Stat(incrementalPath)
+	require.NoError(t, err)
+	file, err := os.OpenFile(incrementalPath, os.O_APPEND|os.O_WRONLY, 0o644)
+	require.NoError(t, err)
+	_, err = file.WriteString(tail)
+	require.NoError(t, err)
+	require.NoError(t, file.Close())
+	incremental, err := provider.parseSessionFromDetailed(t.Context(), incrementalPath, prefixInfo.Size(), len(prefixMessages), false)
+	require.NoError(t, err)
+	require.NotNil(t, incremental)
+	got := append(append([]ParsedMessage(nil), prefixMessages...), incremental.messages...)
+	assert.Equal(t, want, countUsage(got), "resumed parse")
+}
+
 func TestCodexRecordMirrorUsesCumulativeTotal(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -267,39 +306,75 @@ func TestCodexRecordMirrorUsesCumulativeTotal(t *testing.T) {
 				testjsonl.CodexMsgJSON("assistant", "third", tsLate),
 				codexUsageCountLineWithCumulative(t, tsLate, tc.calls, 100, 40, 12, 5, 112),
 			) + "\n"
-			countUsage := func(messages []ParsedMessage) int {
-				var got int
-				for _, message := range messages {
-					if len(message.TokenUsage) > 0 {
-						got++
-					}
-				}
-				return got
-			}
-
-			fullPath := createTestFile(t, "usage-cumulative-full.jsonl", prefix+tail)
-			_, fullMessages, err := parseCodexTestSession(t, fullPath, "local", false)
-			require.NoError(t, err)
-			assert.Equal(t, tc.want, countUsage(fullMessages))
-
-			incrementalPath := createTestFile(t, "usage-cumulative-incremental.jsonl", prefix)
-			provider := newCodexTestProvider(t)
-			_, prefixMessages, err := provider.parseSession(incrementalPath, "local", false)
-			require.NoError(t, err)
-			prefixInfo, err := os.Stat(incrementalPath)
-			require.NoError(t, err)
-			file, err := os.OpenFile(incrementalPath, os.O_APPEND|os.O_WRONLY, 0o644)
-			require.NoError(t, err)
-			_, err = file.WriteString(tail)
-			require.NoError(t, err)
-			require.NoError(t, file.Close())
-			incremental, err := provider.parseSessionFromDetailed(t.Context(), incrementalPath, prefixInfo.Size(), len(prefixMessages), false)
-			require.NoError(t, err)
-			require.NotNil(t, incremental)
-			got := append(append([]ParsedMessage(nil), prefixMessages...), incremental.messages...)
-			assert.Equal(t, tc.want, countUsage(got))
+			assertCodexUsageCount(t, prefix, tail, tc.want)
 		})
 	}
+}
+
+// Before the first token_count, the session total starts at zero, so the
+// first record's counters alone cannot make a later response its mirror.
+func TestCodexFirstRecordMirrorUsesSessionStartTotal(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		calls int
+		want  int
+	}{
+		{name: "total equal to the record is its mirror", calls: 1, want: 1},
+		{name: "total past the record is a separate response", calls: 2, want: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			prefix := codexUsageFixture(t,
+				testjsonl.CodexMsgJSON("assistant", "first", tsEarlyS5),
+				codexUsageRecordLine(t, tsLate, "response-1", 100, 40, 12, 5, 112),
+			)
+			tail := testjsonl.JoinJSONL(
+				testjsonl.CodexMsgJSON("assistant", "second", tsLate),
+				codexUsageCountLineWithCumulative(t, tsLate, tc.calls, 100, 40, 12, 5, 112),
+			) + "\n"
+			assertCodexUsageCount(t, prefix, tail, tc.want)
+		})
+	}
+}
+
+// A fork's totals continue from the parent's, so the replayed parent
+// token_count, not zero, is the baseline for the fork's first mirror.
+func TestCodexForkFirstRecordMirrorUsesReplayedTotal(t *testing.T) {
+	forkCreatedMs := time.Date(2024, 1, 1, 10, 0, 0, 0, time.UTC).UnixMilli()
+	forkID := testUUIDv7(forkCreatedMs, 1)
+	parentID := testUUIDv7(forkCreatedMs-7200_000, 0)
+	parentTurnID := testUUIDv7(forkCreatedMs-3600_000, 2)
+	childTurnID := testUUIDv7(forkCreatedMs+1000, 3)
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(
+		filepath.Join(root, "rollout-2024-01-01T08-00-00-"+parentID+".jsonl"),
+		[]byte(testjsonl.JoinJSONL(
+			testjsonl.CodexSessionMetaJSON(parentID, "/tmp", "user", tsEarly),
+			testjsonl.CodexTurnContextWithIDJSON("gpt-5.4", parentTurnID, tsEarly),
+		)), 0o600,
+	))
+	path := filepath.Join(root, "rollout-2024-01-01T10-00-00-"+forkID+".jsonl")
+	require.NoError(t, os.WriteFile(path, []byte(testjsonl.JoinJSONL(
+		testjsonl.CodexForkedSessionMetaJSON(forkID, parentID, "/tmp", "user", tsEarly),
+		testjsonl.CodexSessionMetaJSON(parentID, "/tmp", "user", tsEarly),
+		testjsonl.CodexTurnContextWithIDJSON("gpt-5.4", parentTurnID, tsEarly),
+		testjsonl.CodexMsgJSON("assistant", "parent answer", tsEarly),
+		codexUsageCountLineWithCumulative(t, tsEarly, 5, 100, 40, 12, 5, 112),
+		testjsonl.CodexTurnContextWithIDJSON("gpt-5.4", childTurnID, tsEarlyS1),
+		testjsonl.CodexMsgJSON("user", "child question", tsEarlyS1),
+		testjsonl.CodexMsgJSON("assistant", "child answer", tsEarlyS5),
+		codexUsageRecordLine(t, tsLate, "response-1", 100, 40, 12, 5, 112),
+		codexUsageCountLineWithCumulative(t, tsLate, 6, 100, 40, 12, 5, 112),
+	)), 0o600))
+
+	_, messages, err := newCodexTestProvider(t, root).parseSession(path, "local", false)
+	require.NoError(t, err)
+	var got int
+	for _, message := range messages {
+		if len(message.TokenUsage) > 0 {
+			got++
+		}
+	}
+	assert.Equal(t, 1, got)
 }
 
 func TestCodexMirrorAfterTwoRecordsCountsEachOnce(t *testing.T) {
