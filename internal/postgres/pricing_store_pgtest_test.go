@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -117,4 +119,85 @@ func TestHostedPricingRejectsUnsupportedStorageVersion(t *testing.T) {
 			assert.Equal(t, version, stored)
 		})
 	}
+}
+
+type pausedPricingStore struct {
+	*PricingStore
+	read    chan struct{}
+	release chan struct{}
+}
+
+func (s *pausedPricingStore) ListModelPricing(ctx context.Context) ([]db.ModelPricing, error) {
+	rows, err := s.PricingStore.ListModelPricing(ctx)
+	close(s.read)
+	select {
+	case <-s.release:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	return rows, err
+}
+
+func TestHostedPricingConcurrentRefreshPreservesOwnership(t *testing.T) {
+	t.Parallel()
+	f := newProjectionFixture(t)
+	m, _ := f.accept(t, "device-a", "priced", "")
+	outcome := projectionOutcome("priced transcript")
+	outcome.Outcome.Results[0].Result.UsageEvents[0].Model = "concurrent-synthetic-model"
+	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, m), m, outcome))
+	h, err := newHostedAdapter(t.Context(), f.runtime, f.tenant)
+	require.NoError(t, err)
+	store := NewPricingStore(h.DB())
+	base := pricing.Catalog{LiteLLM: []pricing.ModelPricing{{ModelPattern: "unrelated-model", InputPerMTok: money.MustParseDollars("1")}}}
+	require.NoError(t, pricingrefresh.RefreshStore(t.Context(), store, func(context.Context) (pricing.Catalog, error) { return base, nil }))
+
+	slow := &pausedPricingStore{PricingStore: store, read: make(chan struct{}), release: make(chan struct{})}
+	var releaseOnce sync.Once
+	slowDone := make(chan error, 1)
+	finished := make(chan struct{})
+	t.Cleanup(func() {
+		releaseOnce.Do(func() { close(slow.release) })
+		select {
+		case <-finished:
+		case <-time.After(30 * time.Second):
+			t.Error("slow refresh did not stop")
+		}
+	})
+	go func() {
+		defer close(finished)
+		slowDone <- pricingrefresh.RefreshStore(t.Context(), slow, func(context.Context) (pricing.Catalog, error) {
+			return base, errors.New("OpenRouter unavailable")
+		})
+	}()
+	select {
+	case <-slow.read:
+	case <-time.After(30 * time.Second):
+		t.Fatal("slow refresh did not read its snapshot")
+	}
+
+	openRouterModel := "provider-a/concurrent-synthetic-model"
+	fast := base
+	fast.OpenRouter = []pricing.ModelPricing{{ModelPattern: openRouterModel, InputPerMTok: money.MustParseDollars("9")}}
+	require.NoError(t, pricingrefresh.RefreshStore(t.Context(), store, func(context.Context) (pricing.Catalog, error) { return fast, nil }))
+	owned, err := store.GetPricingMetaContext(t.Context(), pricing.OpenRouterModelsMetaKey)
+	require.NoError(t, err)
+	assert.Contains(t, owned, openRouterModel)
+
+	releaseOnce.Do(func() { close(slow.release) })
+	select {
+	case err := <-slowDone:
+		require.ErrorContains(t, err, "OpenRouter unavailable")
+	case <-time.After(30 * time.Second):
+		t.Fatal("slow refresh did not finish")
+	}
+	owned, err = store.GetPricingMetaContext(t.Context(), pricing.OpenRouterModelsMetaKey)
+	require.NoError(t, err)
+	assert.Contains(t, owned, openRouterModel, "a concurrent partial refresh must retain the successful refresh's ownership")
+
+	later := pricing.Catalog{LiteLLM: []pricing.ModelPricing{{ModelPattern: "provider-b/concurrent-synthetic-model", InputPerMTok: money.MustParseDollars("2")}}}
+	require.NoError(t, pricingrefresh.RefreshStore(t.Context(), store, func(context.Context) (pricing.Catalog, error) { return later, nil }))
+	usage, err := h.GetSessionUsage(t.Context(), "codex:portable", true)
+	require.NoError(t, err)
+	require.NotNil(t, usage)
+	assert.NotContains(t, usage.UnpricedModels, "concurrent-synthetic-model", "the later provider spelling must retire the old OpenRouter row")
 }
