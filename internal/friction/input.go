@@ -87,7 +87,7 @@ func (c RawToolCall) repairOutcome(agent string, failed bool) repairOutcome {
 	}
 	if c.Category == "Bash" || (c.Category == "" && parser.NormalizeToolCategory(c.ToolName) == "Bash") {
 		if c.EventSource == "function_call_output" && parser.IsCodexFormatAgent(parser.AgentType(agent)) {
-			if outcome, ok := codexExecOutcome(c.LastEventContent); ok {
+			if outcome, ok := codexExecOutcome(c.LastEventContent, failed); ok {
 				return outcome
 			}
 		}
@@ -214,7 +214,7 @@ func codexTextBlocks(text string) []string {
 
 // The bool reports whether the caller should use this outcome, including
 // repairUnknown when a structured result lacks reliable completion evidence.
-func codexExecOutcome(text string) (repairOutcome, bool) {
+func codexExecOutcome(text string, failed bool) (repairOutcome, bool) {
 	text = strings.TrimSpace(text)
 	blocks := codexTextBlocks(text)
 	if blocks == nil {
@@ -241,12 +241,12 @@ func codexExecOutcome(text string) (repairOutcome, bool) {
 	if recognized {
 		return outcome, true
 	}
-	// Without an explicit exit envelope, scan decoded text blocks rather than
-	// letting the caller match line-anchored patterns against raw JSON.
-	if slices.ContainsFunc(blocks, negativeResult.MatchString) {
+	// Without an explicit exit envelope, scan only decoded text blocks so
+	// raw JSON fields such as image captions are never re-scanned by the caller.
+	if failed || slices.ContainsFunc(blocks, negativeResult.MatchString) {
 		return repairFailed, true
 	}
-	return repairUnknown, false
+	return repairPassed, true
 }
 
 func codexTextOutcome(text string) (repairOutcome, bool) {

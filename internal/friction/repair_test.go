@@ -75,7 +75,7 @@ func TestCodexExecOutcome(t *testing.T) {
 		{`{"other":"x","session_id":17`, repairUnknown, true},
 		{`{"output":"building","session_id":17,"session_id":18}`, repairUnknown, true},
 	} {
-		got, ok := codexExecOutcome(tc.body)
+		got, ok := codexExecOutcome(tc.body, false)
 		assert.Equal(t, tc.handled, ok, tc.body)
 		assert.Equal(t, tc.want, got, tc.body)
 	}
@@ -92,10 +92,20 @@ func TestCodexProjectedImageOutcome(t *testing.T) {
 		{image + `,"vendor":"business data"}`, repairUnknown},
 		{`{"type":"text","text":"plain","version":1}`, repairUnknown},
 	} {
-		got, handled := codexExecOutcome(start + tc.block + "]")
+		got, handled := codexExecOutcome(start+tc.block+"]", false)
 		require.True(t, handled)
 		assert.Equal(t, tc.want, got)
 	}
+	// Without an exit envelope, a validated block array must ignore image captions
+	// instead of falling through to raw-JSON negativeResult scanning.
+	const plainWithImageCaption = `[{"type":"input_text","text":"ok"},{"type":"agentsview_image","version":1,"text":"FAIL example/build: 2 tests failed","media_type":"image/png","byte_size":3}]`
+	call := RawToolCall{
+		Category: "Bash", EventSource: "function_call_output",
+		LastEventContent: plainWithImageCaption,
+		ResultContent:    plainWithImageCaption + " (2 tests failed)",
+	}
+	assert.Equal(t, repairPassed, call.repairOutcome("codex", false))
+	assert.Equal(t, repairFailed, call.repairOutcome("codex", true))
 }
 
 func TestCodexRunningRetry(t *testing.T) {
