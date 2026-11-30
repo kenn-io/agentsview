@@ -42,7 +42,7 @@ func BenchmarkRepositoryTouchBackfill(b *testing.B) {
 	b.Cleanup(engine.Close)
 	for b.Loop() {
 		b.StopTimer()
-		_, err := raw.ExecContext(b.Context(), `DELETE FROM session_repository_touches; DELETE FROM stats WHERE key='repository_touches_backfill_v1'`)
+		_, err := raw.ExecContext(b.Context(), `UPDATE tool_calls SET repository_touches=NULL; DELETE FROM stats WHERE key='repository_touches_backfill_v1'`)
 		require.NoError(b, err)
 		b.StartTimer()
 		require.NoError(b, engine.backfillRepositoryTouches(b.Context()))
@@ -143,7 +143,7 @@ func TestRepositoryTouchEngineBackfill(t *testing.T) {
 	t.Cleanup(engine.Close)
 	require.NoError(t, engine.BackfillProjectIdentitySnapshots(ctx))
 	var count int
-	require.NoError(t, raw.QueryRowContext(ctx, `SELECT COUNT(*) FROM session_repository_touches WHERE session_id='s'`).Scan(&count))
+	require.NoError(t, raw.QueryRowContext(ctx, `SELECT COUNT(*) FROM tool_calls WHERE session_id='s' AND repository_touches IS NOT NULL`).Scan(&count))
 	assert.Equal(t, 1, count)
 	var cursor string
 	require.NoError(t, raw.QueryRowContext(ctx, `SELECT value FROM stats WHERE key='repository_touches_backfill_v1'`).Scan(&cursor))
@@ -152,8 +152,58 @@ func TestRepositoryTouchEngineBackfill(t *testing.T) {
 	require.NoError(t, os.Remove(filepath.Join(repo, ".git")))
 	require.NoError(t, os.Remove(repo))
 	require.NoError(t, engine.BackfillProjectIdentitySnapshots(ctx))
-	require.NoError(t, raw.QueryRowContext(ctx, `SELECT COUNT(*) FROM session_repository_touches WHERE session_id='s'`).Scan(&count))
+	require.NoError(t, raw.QueryRowContext(ctx, `SELECT COUNT(*) FROM tool_calls WHERE session_id='s' AND repository_touches IS NOT NULL`).Scan(&count))
 	assert.Equal(t, 1, count)
+}
+
+func TestReviewExportBeforeRepositoryBackfill(t *testing.T) {
+	database := openTestDB(t)
+	ctx := t.Context()
+	require.NoError(t, database.ConfigureArtifactLocalMachine(ctx, "0123456789abcdef0123456789abcdef"))
+	root := t.TempDir()
+	for _, name := range []string{"app", "lib"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(root, name, ".git"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(root, name, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/"+name+".git\n"), 0o644))
+	}
+	require.NoError(t, database.UpsertSession(ctx, db.Session{ID: "s", Agent: "codex", Machine: "local", Project: "notes", Cwd: root, StartedAt: new("2026-07-28T12:00:00Z"), EndedAt: new("2026-07-28T12:01:00Z")}))
+	assistant := db.Message{SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`)}
+	for range 100 {
+		assistant.ToolCalls = append(assistant.ToolCalls, db.ToolCall{ToolName: "Bash"})
+	}
+	assistant.ToolCalls = append(assistant.ToolCalls, db.ToolCall{ToolUseID: "a", ToolName: "Read", InputJSON: `{"path":"app/file"}`}, db.ToolCall{ToolUseID: "b", ToolName: "Read", InputJSON: `{"path":"lib/file"}`})
+	require.NoError(t, database.InsertMessages(ctx, []db.Message{{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"}, assistant}))
+	raw, err := sql.Open("sqlite3", database.Path())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = raw.Close() })
+	_, err = raw.ExecContext(ctx, `DELETE FROM stats WHERE key='repository_touches_backfill_v1'`)
+	require.NoError(t, err)
+	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
+	opts := db.ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: 8, ByMachine: true}
+	_, err = database.ExportReportingDay(ctx, opts)
+	require.ErrorIs(t, err, db.ErrRepositoryTouchesPending)
+	opts.SchemaVersion = 7
+	_, err = database.ExportReportingDay(ctx, opts)
+	require.NoError(t, err)
+	opts.SchemaVersion = 8
+	batch, err := database.RepositoryBackfillCalls(ctx)
+	require.NoError(t, err)
+	require.Len(t, batch, 100)
+	require.NoError(t, database.ApplyRepositoryBackfill(ctx, batch))
+	_, err = database.ExportReportingDay(ctx, opts)
+	require.ErrorIs(t, err, db.ErrRepositoryTouchesPending)
+	engine := NewEngine(ctx, database, EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+	require.NoError(t, engine.BackfillProjectIdentitySnapshots(ctx))
+	day, err := database.ExportReportingDay(ctx, opts)
+	require.NoError(t, err)
+	found := map[string]bool{}
+	for _, entry := range day.Hours[12].Joint.Projects {
+		found[entry.DisplayLabel] = true
+	}
+	assert.True(t, found["app"])
+	assert.True(t, found["lib"])
+	require.Len(t, day.Hours[12].Usage.ByProject, 1)
+	assert.Equal(t, "lib", day.Hours[12].Usage.ByProject[0].Project)
 }
 
 func TestObserveRepositoryTouches(t *testing.T) {
@@ -167,17 +217,24 @@ func TestObserveRepositoryTouches(t *testing.T) {
 	e := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
 	defer e.Close()
 	for _, agent := range []string{"claude", "codex"} {
-		msgs := []db.Message{{ToolCalls: []db.ToolCall{{ToolName: "read", InputJSON: `{"path":"app/missing/file"}`}, {ToolName: "run", InputJSON: `{"workdir":"lib"}`}, {ToolName: "run", InputJSON: `{"command":"cd app"}`}}}}
+		msgs := []db.Message{{ToolCalls: []db.ToolCall{{ToolName: "read", InputJSON: `{"path":"app/missing/file"}`}, {ToolName: "run", InputJSON: `{"workdir":"lib"}`}, {ToolName: "run", InputJSON: `{"command":"cd app"}`}, {ToolName: "read", InputJSON: `{"cwd":"lib","path":"../app/file"}`}}}}
 		e.observeRepositoryTouches(t.Context(), db.Session{ID: "s", Agent: agent, Machine: "local", Cwd: root}, msgs)
-		require.NotNil(t, msgs[0].ToolCalls[0].RepositoryTouch)
-		require.NotNil(t, msgs[0].ToolCalls[1].RepositoryTouch)
-		assert.Equal(t, "app", msgs[0].ToolCalls[0].RepositoryTouch.Project)
-		assert.Equal(t, "lib", msgs[0].ToolCalls[1].RepositoryTouch.Project)
-		assert.Nil(t, msgs[0].ToolCalls[2].RepositoryTouch)
+		assert.Equal(t, []string{"app"}, touchLabels(msgs[0].ToolCalls[0]))
+		assert.Equal(t, []string{"lib"}, touchLabels(msgs[0].ToolCalls[1]))
+		assert.Empty(t, msgs[0].ToolCalls[2].RepositoryTouches)
+		assert.Equal(t, []string{"lib", "app"}, touchLabels(msgs[0].ToolCalls[3]))
 	}
 	foreign := []db.Message{{ToolCalls: []db.ToolCall{{InputJSON: `{"path":"app"}`}}}}
 	e.observeRepositoryTouches(t.Context(), db.Session{Agent: "codex", Machine: "foreign", Cwd: root}, foreign)
-	assert.Nil(t, foreign[0].ToolCalls[0].RepositoryTouch)
+	assert.Empty(t, foreign[0].ToolCalls[0].RepositoryTouches)
+}
+
+func touchLabels(call db.ToolCall) []string {
+	var labels []string
+	for _, ref := range call.RepositoryTouches {
+		labels = append(labels, ref.DisplayLabel)
+	}
+	return labels
 }
 
 func TestSyncRepositoryTouchSurvivesDeletedCheckout(t *testing.T) {

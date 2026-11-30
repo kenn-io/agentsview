@@ -69,7 +69,7 @@ const (
 	// 999-variable limit so binaries built against older SQLite
 	// versions still work.
 	messageInsertRowsPerStmt         = 31  // 32 params per row
-	toolCallInsertRowsPerStmt        = 66  // 15 params per row
+	toolCallInsertRowsPerStmt        = 62  // 16 params per row
 	toolResultEventInsertRowsPerStmt = 70  // 14 params per row
 	toolCallAgentStateRowsPerStmt    = 142 // 7 params per row
 )
@@ -77,26 +77,25 @@ const (
 // ToolCall represents a single tool invocation stored in
 // the tool_calls table.
 type ToolCall struct {
-	RepositoryContextTouches    []export.ProjectIdentityObservation `json:"-"`
-	RepositoryContextReferences []export.ProjectReference           `json:"-"`
-	RepositoryTouch             *export.ProjectIdentityObservation  `json:"-"`
-	RepositoryReference         *export.ProjectReference            `json:"-"`
-	ObservedOutcome             *string                             `json:"-"`
-	ObservedRepeat              *string                             `json:"-"`
-	SequenceEnding              *string                             `json:"-"`
-	MessageID                   int64                               `json:"-"`
-	SessionID                   string                              `json:"-"`
-	ToolName                    string                              `json:"tool_name"`
-	Category                    string                              `json:"category"`
-	ToolUseID                   string                              `json:"tool_use_id,omitempty"`
-	InputJSON                   string                              `json:"input_json,omitempty"`
-	FilePath                    string                              `json:"-"`
-	CallIndex                   int                                 `json:"call_index"`
-	SkillName                   string                              `json:"skill_name,omitempty"`
-	ResultContentLength         int                                 `json:"result_content_length,omitempty"`
-	ResultContent               string                              `json:"result_content,omitempty"`
-	SubagentSessionID           string                              `json:"subagent_session_id,omitempty"`
-	ResultEvents                []ToolResultEvent                   `json:"result_events,omitempty"`
+	// RepositoryTouches lists the repositories the call touched, in the
+	// order observed; the last is the call's final touch.
+	RepositoryTouches   []export.ProjectReference `json:"-"`
+	ObservedOutcome     *string                   `json:"-"`
+	ObservedRepeat      *string                   `json:"-"`
+	SequenceEnding      *string                   `json:"-"`
+	MessageID           int64                     `json:"-"`
+	SessionID           string                    `json:"-"`
+	ToolName            string                    `json:"tool_name"`
+	Category            string                    `json:"category"`
+	ToolUseID           string                    `json:"tool_use_id,omitempty"`
+	InputJSON           string                    `json:"input_json,omitempty"`
+	FilePath            string                    `json:"-"`
+	CallIndex           int                       `json:"call_index"`
+	SkillName           string                    `json:"skill_name,omitempty"`
+	ResultContentLength int                       `json:"result_content_length,omitempty"`
+	ResultContent       string                    `json:"result_content,omitempty"`
+	SubagentSessionID   string                    `json:"subagent_session_id,omitempty"`
+	ResultEvents        []ToolResultEvent         `json:"result_events,omitempty"`
 	// Rendering is the exact text the parser inlined into the message
 	// content for this call. It is consumed by the storage projection and
 	// never persisted.
@@ -1411,8 +1410,12 @@ func multiRowPlaceholders(rows, cols int) string {
 func insertToolCallsChunkTx(
 	tx transactionQueries, calls []ToolCall,
 ) error {
-	args := make([]any, 0, len(calls)*15)
+	args := make([]any, 0, len(calls)*16)
 	for _, tc := range calls {
+		touches, err := encodeRepositoryTouches(tc)
+		if err != nil {
+			return err
+		}
 		args = append(args,
 			tc.MessageID, tc.SessionID,
 			tc.ToolName, tc.Category,
@@ -1424,6 +1427,7 @@ func insertToolCallsChunkTx(
 			nilIfEmpty(tc.SubagentSessionID),
 			nilIfEmpty(tc.FilePath),
 			tc.CallIndex, tc.ObservedOutcome, tc.ObservedRepeat, tc.SequenceEnding,
+			touches,
 		)
 	}
 	query := `
@@ -1431,8 +1435,9 @@ func insertToolCallsChunkTx(
 			(message_id, session_id, tool_name, category,
 			 tool_use_id, input_json, skill_name,
 			 result_content_length, result_content, subagent_session_id,
-			 file_path, call_index, observed_outcome, observed_repeat, sequence_ending)
-		VALUES ` + multiRowPlaceholders(len(calls), 15)
+			 file_path, call_index, observed_outcome, observed_repeat, sequence_ending,
+			 repository_touches)
+		VALUES ` + multiRowPlaceholders(len(calls), 16)
 	if _, err := tx.Exec(query, args...); err != nil {
 		return fmt.Errorf(
 			"inserting tool_calls batch (%d rows): %w",
@@ -1616,11 +1621,6 @@ func (db *DB) insertMessages(ctx context.Context,
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	for _, sessionID := range messageSessionIDs(msgs) {
-		if err := reconcileRepositoryTouchesTx(contextTransaction{ctx, tx}, sessionID, messagesForSession(msgs, sessionID), 0, false); err != nil {
-			return err
-		}
-	}
 	if len(msgs) > 0 {
 		for _, sessionID := range messageSessionIDs(msgs) {
 			if err := reconcileConversationMessagesTx(tx, sessionID, messagesForSession(msgs, sessionID), false, db.usageOnlyStorage()); err != nil {
@@ -1879,14 +1879,10 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 
 	var replaced *messageRangeTotals
 	var pendingRecallRevocations recallEvidenceRevocationEvents
-	from := 0
-	if update.ReplaceFromOrdinal != nil {
-		from = *update.ReplaceFromOrdinal
-	}
-	if err := reconcileRepositoryTouchesTx(contextTransaction{ctx, tx}, sessionID, msgs, from, update.ReplaceFromOrdinal != nil); err != nil {
-		return false, err
-	}
 	if from := update.ReplaceFromOrdinal; from != nil {
+		if err := carryRepositoryTouchesTx(tx, sessionID, msgs, *from); err != nil {
+			return false, err
+		}
 		if err := reconcileConversationRangeTx(tx, sessionID, msgs, true, db.usageOnlyStorage(), *from); err != nil {
 			return false, err
 		}
@@ -2205,7 +2201,7 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 	}
 	var pendingRecallRevocations recallEvidenceRevocationEvents
 
-	if err := reconcileRepositoryTouchesTx(contextTransaction{ctx, tx}, sessionID, msgs, 0, true); err != nil {
+	if err := carryRepositoryTouchesTx(tx, sessionID, msgs, 0); err != nil {
 		return err
 	}
 	if err := reconcileReplacedConversationTx(tx, sessionID, msgs, plan, useDiff, db.usageOnlyStorage()); err != nil {
@@ -2667,7 +2663,7 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 	}
 	var pendingRecallRevocations recallEvidenceRevocationEvents
 
-	if err := reconcileRepositoryTouchesTx(contextTransaction{ctx, tx}, sessionID, msgs, 0, true); err != nil {
+	if err := carryRepositoryTouchesTx(tx, sessionID, msgs, 0); err != nil {
 		return err
 	}
 	if err := reconcileReplacedConversationTx(tx, sessionID, msgs, plan, useDiff, db.usageOnlyStorage()); err != nil {
@@ -4439,6 +4435,7 @@ func resolveToolCalls(
 				FilePath:          tc.FilePath,
 				CallIndex:         callIdx,
 				ObservedOutcome:   tc.ObservedOutcome, ObservedRepeat: tc.ObservedRepeat, SequenceEnding: tc.SequenceEnding,
+				RepositoryTouches: tc.RepositoryTouches,
 			})
 		}
 	}

@@ -27,24 +27,35 @@ By default, `hour`, `day`, and `digest` use schema version 3, and you can also
 pass `--schema-version 5` for joint cells or `--schema-version 6 --by-machine`
 for Cursor account usage, or `--schema-version 7 --by-machine` for Cursor event
 evidence. Use `--schema-version 8 --by-machine` to attribute Claude Code and
-Codex replies to repositories their tools touched. Versions 1, 2, and 4 are no longer available. Any unsupported schema
-version fails before the command opens the archive or writes output. If your
-integration is pinned to version 1 or 2, update it to version 3; if it is pinned
-to version 4, update it to version 5. In either case, refresh your saved
-digests.
+Codex replies to repositories their tools touched. Versions 1, 2, and 4 are no
+longer available. Any unsupported schema version fails before the command opens
+the archive or writes output. If your integration is pinned to version 1 or 2,
+update it to version 3; if it is pinned to version 4, update it to version 5. In
+either case, refresh your saved digests.
 
 Schema 8 assigns each reply's tokens, cost, and inferred agent time to the last
 repository its tools touched. A reply without a known repository stays under
-the session's starting project. Structured file paths and working directories
-count; a directory change in command text alone does not. Sync saves repository
-identity while a checkout exists, so a later export can include a deleted
-worktree. A checkout deleted before sync or backfill cannot be identified.
-The project catalog includes repositories touched in the hour and those touched
-by replies contributing to it, even when they have no charged cell.
-Repositories without a configured remote and projects whose identity is unknown
-appear as "Local repository" with distinct project keys. Sync probes paths on
-its own machine; a Windows drive path recorded on another platform stays under
-the session's project.
+the session's starting project.
+
+- A tool call's working directory counts before its file target, and a relative
+  file target resolves against that working directory. A directory change in
+  command text alone does not count.
+- Sync saves repository identity with each tool call while the checkout exists,
+  so a later export still includes a deleted worktree or a repository whose
+  remote changed. A checkout deleted before sync or backfill first saw it
+  cannot be identified.
+- An archive upgraded from an earlier version backfills identity from its
+  retained tool calls, including sessions whose transcript files are gone.
+  Schema 8 exports fail until that backfill finishes; start the writable
+  AgentsView daemon and retry the export after it finishes.
+- The project catalog includes repositories touched in the hour and those
+  touched by replies contributing to it, even when they have no charged cell.
+- Repositories without a configured remote, or with an ambiguous one, appear as
+  "Local repository" with distinct project keys.
+- Sync probes paths only on its own machine, with that machine's path rules. A
+  Windows drive path recorded on another platform stays under the session's
+  project. Sessions imported through artifact folder sync keep the repository
+  identity their origin saved.
 
 When a command succeeds, it writes exactly one canonical JSON document followed
 by one newline to stdout, and sends diagnostics to stderr. A malformed or future

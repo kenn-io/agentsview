@@ -6,103 +6,73 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/export"
 )
 
+const repositoryTouchesVersion = 1
+
+// repositoryTouches is the tool_calls.repository_touches envelope. It binds
+// catalog-safe references to the archived call they were observed for, so a
+// changed call at the same position never inherits them.
+type repositoryTouches struct {
+	Version    int                       `json:"version"`
+	ToolUseID  string                    `json:"tool_use_id"`
+	ToolName   string                    `json:"tool_name"`
+	Digest     string                    `json:"digest"`
+	References []export.ProjectReference `json:"references"`
+}
+
 type repositoryCallKey struct {
 	id, name, digest string
 }
 
-type repositoryCall struct {
-	ordinal, index int
-	key            repositoryCallKey
-	evidence       *repositoryObservation
+func repositoryCallKeyFor(call ToolCall) repositoryCallKey {
+	h := sha256.New()
+	fmt.Fprintf(h, "%d:%s%d:%s", len(call.InputJSON), call.InputJSON, len(call.FilePath), call.FilePath)
+	return repositoryCallKey{call.ToolUseID, call.ToolName, hex.EncodeToString(h.Sum(nil))}
 }
 
-const repositoryObservationVersion = 1
-
-type repositoryObservation struct {
-	Version           int                                 `json:"version"`
-	Identity          *export.ProjectIdentityObservation  `json:"identity,omitempty"`
-	Reference         *export.ProjectReference            `json:"reference,omitempty"`
-	ContextIdentities []export.ProjectIdentityObservation `json:"context_identities,omitempty"`
-	ContextReferences []export.ProjectReference           `json:"context_references,omitempty"`
+// encodeRepositoryTouches returns the column value for a call, or nil when
+// the call has no touched repository.
+func encodeRepositoryTouches(call ToolCall) (any, error) {
+	if len(call.RepositoryTouches) == 0 {
+		return nil, nil
+	}
+	key := repositoryCallKeyFor(call)
+	data, err := json.Marshal(repositoryTouches{Version: repositoryTouchesVersion, ToolUseID: key.id, ToolName: key.name, Digest: key.digest, References: call.RepositoryTouches})
+	if err != nil {
+		return nil, fmt.Errorf("encoding repository touches: %w", err)
+	}
+	return string(data), nil
 }
 
-func encodeRepositoryEvidence(evidence *repositoryObservation) ([]byte, error) {
-	evidence.Version = repositoryObservationVersion
-	return json.Marshal(evidence)
-}
-
-func decodeRepositoryObservation(raw string) (repositoryObservation, error) {
-	var stored repositoryObservation
+// decodeRepositoryTouches returns the references saved for call. It rejects
+// an unsupported version before checking the binding, so a newer encoding is
+// never mistaken for stale evidence. A binding mismatch returns nil.
+func decodeRepositoryTouches(raw string, call ToolCall) ([]export.ProjectReference, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	var stored repositoryTouches
 	if err := json.Unmarshal([]byte(raw), &stored); err != nil {
-		return stored, err
+		return nil, fmt.Errorf("decoding repository touches: %w", err)
 	}
-	if stored.Version != repositoryObservationVersion {
-		return stored, fmt.Errorf("unsupported repository observation version %d", stored.Version)
+	if stored.Version != repositoryTouchesVersion {
+		return nil, fmt.Errorf("unsupported repository touches version %d", stored.Version)
 	}
-	if (stored.Identity == nil) == (stored.Reference == nil) {
-		return stored, fmt.Errorf("invalid repository evidence")
+	if (repositoryCallKey{stored.ToolUseID, stored.ToolName, stored.Digest}) != repositoryCallKeyFor(call) {
+		return nil, nil
 	}
-	if stored.Identity != nil && (strings.TrimSpace(stored.Identity.Project) == "" || strings.TrimSpace(stored.Identity.Machine) == "" || strings.TrimSpace(stored.Identity.RootPath) == "") {
-		return stored, fmt.Errorf("incomplete repository observation")
-	}
-	if stored.Reference != nil {
-		if err := ValidateRepositoryReference(stored.Reference); err != nil {
-			return stored, err
+	for i := range stored.References {
+		if err := ValidateRepositoryReference(&stored.References[i]); err != nil {
+			return nil, err
 		}
 	}
-	if len(stored.ContextIdentities) > 0 && stored.Identity == nil || len(stored.ContextReferences) > 0 && stored.Reference == nil {
-		return stored, fmt.Errorf("invalid repository context evidence")
-	}
-	for _, obs := range stored.ContextIdentities {
-		if strings.TrimSpace(obs.Project) == "" || strings.TrimSpace(obs.Machine) == "" || strings.TrimSpace(obs.RootPath) == "" {
-			return stored, fmt.Errorf("incomplete repository context observation")
-		}
-	}
-	for i := range stored.ContextReferences {
-		if err := ValidateRepositoryReference(&stored.ContextReferences[i]); err != nil {
-			return stored, err
-		}
-	}
-	return stored, nil
-}
-
-func checkRepositoryObservationVersion(raw string) error {
-	var header struct {
-		Version int `json:"version"`
-	}
-	if err := json.Unmarshal([]byte(raw), &header); err != nil {
-		return err
-	}
-	if header.Version != repositoryObservationVersion {
-		return fmt.Errorf("unsupported repository observation version %d", header.Version)
-	}
-	return nil
-}
-
-func repositoryEvidence(call ToolCall) *repositoryObservation {
-	return &repositoryObservation{Identity: call.RepositoryTouch, Reference: call.RepositoryReference, ContextIdentities: call.RepositoryContextTouches, ContextReferences: call.RepositoryContextReferences}
-}
-
-// reportingTouchReference retains an opaque checkout key when the remote is
-// ambiguous. The key separates checkouts without claiming a Git identity.
-func reportingTouchReference(obs export.ProjectIdentityObservation, scope export.IdentityScope) export.ProjectReference {
-	ref := export.ResolveProjectReferenceFromObservation(obs, scope)
-	if ref.Resolution == export.ProjectResolutionAmbiguous {
-		obs.GitRemote = ""
-		obs.RemoteResolution = export.ProjectResolutionUnknown
-		if obs.RepositoryPath == "" {
-			obs.RepositoryPath = obs.RootPath
-		}
-		local := export.ResolveProjectReferenceFromObservation(obs, scope)
-		ref.Identity = export.ProjectCatalogIdentity(local.Identity)
-	}
-	return ref
+	return stored.References, nil
 }
 
 // ValidateRepositoryReference checks the privacy-safe identity carried by an artifact.
@@ -121,7 +91,7 @@ func ValidateRepositoryReference(ref *export.ProjectReference) error {
 			return fmt.Errorf("invalid repository remote")
 		}
 	case export.ProjectKindMachineRoot:
-		if ref.DisplayLabel != "Local repository" || ref.Identity.NormalizedRemote != "" || !validRepositoryReferenceKey(ref.Identity.RootKey, "r1:sha256:") {
+		if ref.DisplayLabel != export.LocalRepositoryLabel || ref.Identity.NormalizedRemote != "" || !validRepositoryReferenceKey(ref.Identity.RootKey, "r1:sha256:") {
 			return fmt.Errorf("invalid local repository reference")
 		}
 	default:
@@ -138,63 +108,64 @@ func validRepositoryReferenceKey(key, prefix string) bool {
 	return err == nil
 }
 
-func repositoryCallDigest(input, path string) string {
-	h := sha256.New()
-	fmt.Fprintf(h, "%d:%s%d:%s", len(input), input, len(path), path)
-	return hex.EncodeToString(h.Sum(nil))
+// RepositoryTouchScope returns the archive scope that sync uses to resolve
+// touched repositories into catalog-safe references.
+func (db *DB) RepositoryTouchScope(ctx context.Context) (export.IdentityScope, error) {
+	id, salt, err := reportingArchiveScope(ctx, db.getReader())
+	return export.IdentityScope{ArchiveID: id, ArchiveSalt: salt}, err
 }
 
-// reconcileRepositoryTouchesTx carries evidence only across uniquely matched
-// tool calls. Saved evidence fixes the repository observed at call time.
-func reconcileRepositoryTouchesTx(tx transactionQueries, sessionID string, msgs []Message, from int, replace bool) error {
-	if !replace {
-		for _, m := range msgs {
-			for i, tc := range m.ToolCalls {
-				if tc.RepositoryTouch == nil && tc.RepositoryReference == nil {
-					continue
-				}
-				data, err := encodeRepositoryEvidence(repositoryEvidence(tc))
-				if err != nil {
-					return err
-				}
-				if _, err := tx.Exec(`INSERT OR REPLACE INTO session_repository_touches (session_id,message_ordinal,call_index,tool_use_id,tool_name,call_digest,observation) VALUES (?,?,?,?,?,?,?)`, sessionID, m.Ordinal, i, tc.ToolUseID, tc.ToolName, repositoryCallDigest(tc.InputJSON, tc.FilePath), string(data)); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
+type savedRepositoryCall struct {
+	key        repositoryCallKey
+	references []export.ProjectReference
+}
+
+// uniqueRepositoryTouches maps each call key that occurs once among saved to
+// its still-bound references.
+func uniqueRepositoryTouches(saved []savedRepositoryCall) map[repositoryCallKey][]export.ProjectReference {
+	counts := make(map[repositoryCallKey]int, len(saved))
+	for _, call := range saved {
+		counts[call.key]++
 	}
-	rows, err := tx.Query(`SELECT m.ordinal, COALESCE(t.call_index, 0), COALESCE(t.tool_use_id, ''), t.tool_name, COALESCE(t.input_json, ''), COALESCE(t.file_path, ''), COALESCE(r.observation, ''), COALESCE(r.call_digest, ''), COALESCE(r.tool_use_id, ''), COALESCE(r.tool_name, '')
-		FROM messages m JOIN tool_calls t ON t.message_id = m.id
-		LEFT JOIN session_repository_touches r ON r.session_id=m.session_id AND r.message_ordinal=m.ordinal AND r.call_index=COALESCE(t.call_index,0)
-		WHERE m.session_id=?`, sessionID)
+	unique := make(map[repositoryCallKey][]export.ProjectReference)
+	for _, call := range saved {
+		if counts[call.key] == 1 && len(call.references) > 0 {
+			unique[call.key] = call.references
+		}
+	}
+	return unique
+}
+
+// carryRepositoryTouchesTx copies saved evidence onto uniquely matching calls
+// before a session's transcript is replaced from fromOrdinal. Saved evidence
+// fixes the repository observed while the checkout existed, so it wins over
+// fresh discovery. A moved ordinal or reused tool ID alone matches nothing.
+func carryRepositoryTouchesTx(tx transactionQueries, sessionID string, msgs []Message, fromOrdinal int) error {
+	rows, err := tx.Query(`SELECT m.ordinal, COALESCE(t.tool_use_id,''), t.tool_name, COALESCE(t.input_json,''), COALESCE(t.file_path,''), COALESCE(t.repository_touches,'')
+		FROM tool_calls t JOIN messages m ON m.id=t.message_id WHERE t.session_id=?`, sessionID)
 	if err != nil {
 		return err
 	}
-	var old []repositoryCall
+	var saved []savedRepositoryCall
+	counts := make(map[repositoryCallKey]int)
 	for rows.Next() {
-		var c repositoryCall
-		var input, path, observation, digest, savedID, savedName string
-		if err := rows.Scan(&c.ordinal, &c.index, &c.key.id, &c.key.name, &input, &path, &observation, &digest, &savedID, &savedName); err != nil {
+		var ordinal int
+		var call ToolCall
+		var raw string
+		if err := rows.Scan(&ordinal, &call.ToolUseID, &call.ToolName, &call.InputJSON, &call.FilePath, &raw); err != nil {
 			rows.Close()
 			return err
 		}
-		c.key.digest = repositoryCallDigest(input, path)
-		if observation != "" {
-			if err := checkRepositoryObservationVersion(observation); err != nil {
-				rows.Close()
-				return err
-			}
+		refs, err := decodeRepositoryTouches(raw, call)
+		if err != nil {
+			rows.Close()
+			return err
 		}
-		if observation != "" && digest == c.key.digest && savedID == c.key.id && savedName == c.key.name {
-			obs, err := decodeRepositoryObservation(observation)
-			if err != nil {
-				rows.Close()
-				return err
-			}
-			c.evidence = &obs
+		key := repositoryCallKeyFor(call)
+		saved = append(saved, savedRepositoryCall{key, refs})
+		if ordinal < fromOrdinal {
+			counts[key]++
 		}
-		old = append(old, c)
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
@@ -203,142 +174,104 @@ func reconcileRepositoryTouchesTx(tx transactionQueries, sessionID string, msgs 
 	if err := rows.Close(); err != nil {
 		return err
 	}
-	oldCount := make(map[repositoryCallKey]int)
-	oldEvidence := make(map[repositoryCallKey]*repositoryObservation)
-	var next []repositoryCall
-	for _, c := range old {
-		oldCount[c.key]++
-		if c.evidence != nil {
-			oldEvidence[c.key] = c.evidence
-		}
-		if !replace || c.ordinal < from {
-			next = append(next, c)
-		}
+	unique := uniqueRepositoryTouches(saved)
+	if len(unique) == 0 {
+		return nil
 	}
 	for _, m := range msgs {
-		for i, tc := range m.ToolCalls {
-			var evidence *repositoryObservation
-			if tc.RepositoryTouch != nil || tc.RepositoryReference != nil {
-				evidence = repositoryEvidence(tc)
+		for _, call := range m.ToolCalls {
+			counts[repositoryCallKeyFor(call)]++
+		}
+	}
+	for i := range msgs {
+		for j := range msgs[i].ToolCalls {
+			call := &msgs[i].ToolCalls[j]
+			key := repositoryCallKeyFor(*call)
+			if refs := unique[key]; refs != nil && counts[key] == 1 {
+				call.RepositoryTouches = refs
 			}
-			next = append(next, repositoryCall{ordinal: m.Ordinal, index: i, key: repositoryCallKey{tc.ToolUseID, tc.ToolName, repositoryCallDigest(tc.InputJSON, tc.FilePath)}, evidence: evidence})
-		}
-	}
-	counts := make(map[repositoryCallKey]int)
-	for _, c := range next {
-		counts[c.key]++
-	}
-	if _, err := tx.Exec(`DELETE FROM session_repository_touches WHERE session_id=?`, sessionID); err != nil {
-		return err
-	}
-	for _, c := range next {
-		obs := c.evidence
-		if oldCount[c.key] == 1 && counts[c.key] == 1 && oldEvidence[c.key] != nil {
-			obs = oldEvidence[c.key]
-		}
-		if obs == nil {
-			continue
-		}
-		data, err := encodeRepositoryEvidence(obs)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`INSERT INTO session_repository_touches (session_id,message_ordinal,call_index,tool_use_id,tool_name,call_digest,observation) VALUES (?,?,?,?,?,?,?)`, sessionID, c.ordinal, c.index, c.key.id, c.key.name, c.key.digest, string(data)); err != nil {
-			return err
 		}
 	}
 	return nil
 }
 
-type repositoryCopyKey struct {
-	session string
-	call    repositoryCallKey
-}
-
-// copyRepositoryTouchesTx maps saved evidence onto uniquely matching calls in
-// the rebuilt transcript. The attached old archive stays authoritative when a
-// checkout vanished before the rebuild.
+// copyRepositoryTouchesTx carries saved evidence from the attached old archive
+// onto uniquely matching calls in the rebuilt transcript, so a checkout that
+// vanished before the rebuild keeps its repository.
 func copyRepositoryTouchesTx(ctx context.Context, tx *sql.Tx) error {
-	if !oldDBHasTable(ctx, tx, "session_repository_touches") {
+	if !oldDBHasColumn(ctx, tx, "tool_calls", "repository_touches") {
 		return nil
 	}
-	type saved struct {
-		count       int
-		observation string
-	}
-	old := make(map[repositoryCopyKey]saved)
-	rows, err := tx.QueryContext(ctx, `SELECT COALESCE(map.target_id,t.session_id),COALESCE(t.tool_use_id,''),t.tool_name,COALESCE(t.input_json,''),COALESCE(t.file_path,''),COALESCE(r.observation,''),COALESCE(r.call_digest,''),COALESCE(r.tool_use_id,''),COALESCE(r.tool_name,'')
-		FROM old_db.tool_calls t JOIN old_db.messages m ON m.id=t.message_id
-		LEFT JOIN _codex_session_ids map ON map.source_id=t.session_id
-		LEFT JOIN old_db.session_repository_touches r ON r.session_id=t.session_id AND r.message_ordinal=m.ordinal AND r.call_index=COALESCE(t.call_index,0)`)
+	old := make(map[string][]savedRepositoryCall)
+	rows, err := tx.QueryContext(ctx, `SELECT COALESCE(map.target_id,t.session_id),COALESCE(t.tool_use_id,''),t.tool_name,COALESCE(t.input_json,''),COALESCE(t.file_path,''),COALESCE(t.repository_touches,'')
+		FROM old_db.tool_calls t LEFT JOIN _codex_session_ids map ON map.source_id=t.session_id
+		WHERE t.session_id IN (SELECT session_id FROM old_db.tool_calls WHERE repository_touches IS NOT NULL)`)
 	if err != nil {
 		return err
 	}
 	for rows.Next() {
-		var key repositoryCopyKey
-		var input, path, observation, digest, savedID, savedName string
-		if err := rows.Scan(&key.session, &key.call.id, &key.call.name, &input, &path, &observation, &digest, &savedID, &savedName); err != nil {
+		var session, raw string
+		var call ToolCall
+		if err := rows.Scan(&session, &call.ToolUseID, &call.ToolName, &call.InputJSON, &call.FilePath, &raw); err != nil {
 			rows.Close()
 			return err
 		}
-		key.call.digest = repositoryCallDigest(input, path)
-		if observation != "" {
-			if err := checkRepositoryObservationVersion(observation); err != nil {
+		refs, err := decodeRepositoryTouches(raw, call)
+		if err != nil {
+			rows.Close()
+			return err
+		}
+		old[session] = append(old[session], savedRepositoryCall{repositoryCallKeyFor(call), refs})
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for session, saved := range old {
+		unique := uniqueRepositoryTouches(saved)
+		if len(unique) == 0 {
+			continue
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT id,COALESCE(tool_use_id,''),tool_name,COALESCE(input_json,''),COALESCE(file_path,'') FROM tool_calls WHERE session_id=?`, session)
+		if err != nil {
+			return err
+		}
+		var current []ToolCall
+		var ids []int64
+		counts := make(map[repositoryCallKey]int)
+		for rows.Next() {
+			var id int64
+			var call ToolCall
+			if err := rows.Scan(&id, &call.ToolUseID, &call.ToolName, &call.InputJSON, &call.FilePath); err != nil {
 				rows.Close()
 				return err
 			}
+			current, ids = append(current, call), append(ids, id)
+			counts[repositoryCallKeyFor(call)]++
 		}
-		value := old[key]
-		value.count++
-		if observation != "" && digest == key.call.digest && savedID == key.call.id && savedName == key.call.name {
-			value.observation = observation
-		}
-		old[key] = value
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	type destination struct{ ordinal, index, count int }
-	dest := make(map[repositoryCopyKey]destination)
-	rows, err = tx.QueryContext(ctx, `SELECT t.session_id,m.ordinal,COALESCE(t.call_index,0),COALESCE(t.tool_use_id,''),t.tool_name,COALESCE(t.input_json,''),COALESCE(t.file_path,'') FROM tool_calls t JOIN messages m ON m.id=t.message_id`)
-	if err != nil {
-		return err
-	}
-	for rows.Next() {
-		var key repositoryCopyKey
-		var input, path string
-		var ordinal, index int
-		if err := rows.Scan(&key.session, &ordinal, &index, &key.call.id, &key.call.name, &input, &path); err != nil {
+		if err := rows.Err(); err != nil {
 			rows.Close()
 			return err
 		}
-		key.call.digest = repositoryCallDigest(input, path)
-		if _, ok := old[key]; !ok {
-			continue
-		}
-		value := dest[key]
-		value.count++
-		value.ordinal, value.index = ordinal, index
-		dest[key] = value
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	for key, evidence := range old {
-		to := dest[key]
-		if evidence.count != 1 || to.count != 1 || evidence.observation == "" {
-			continue
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO session_repository_touches (session_id,message_ordinal,call_index,tool_use_id,tool_name,call_digest,observation) VALUES (?,?,?,?,?,?,?) ON CONFLICT(session_id,message_ordinal,call_index) DO UPDATE SET tool_use_id=excluded.tool_use_id,tool_name=excluded.tool_name,call_digest=excluded.call_digest,observation=excluded.observation`, key.session, to.ordinal, to.index, key.call.id, key.call.name, key.call.digest, evidence.observation); err != nil {
+		if err := rows.Close(); err != nil {
 			return err
+		}
+		for i, call := range current {
+			key := repositoryCallKeyFor(call)
+			if unique[key] == nil || counts[key] != 1 {
+				continue
+			}
+			call.RepositoryTouches = unique[key]
+			value, err := encodeRepositoryTouches(call)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE tool_calls SET repository_touches=? WHERE id=?`, value, ids[i]); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -346,10 +279,22 @@ func copyRepositoryTouchesTx(ctx context.Context, tx *sql.Tx) error {
 
 const repositoryBackfillCursorKey = "repository_touches_backfill_v1"
 
+// ErrRepositoryTouchesPending reports that historical repository discovery
+// has not finished, so a schema 8 export would undercount touched repositories.
+var ErrRepositoryTouchesPending = errors.New("repository attribution is still being prepared; start the writable AgentsView daemon and retry")
+
+func requireRepositoryTouchesReady(ctx context.Context, tx *sql.Tx) error {
+	var state string
+	err := tx.QueryRowContext(ctx, `SELECT value FROM stats WHERE key=?`, repositoryBackfillCursorKey).Scan(&state)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && state != "done" {
+		return ErrRepositoryTouchesPending
+	}
+	return err
+}
+
 type RepositoryBackfillCall struct {
 	ID      int64
 	Session Session
-	Ordinal int
 	Call    ToolCall
 }
 
@@ -357,13 +302,13 @@ type RepositoryBackfillCall struct {
 func (db *DB) RepositoryBackfillCalls(ctx context.Context) ([]RepositoryBackfillCall, error) {
 	var cursor string
 	err := db.getReader().QueryRowContext(ctx, `SELECT value FROM stats WHERE key=?`, repositoryBackfillCursorKey).Scan(&cursor)
-	if err != nil && err != sql.ErrNoRows {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
 	if cursor == "done" {
 		return nil, nil
 	}
-	rows, err := db.getReader().QueryContext(ctx, `SELECT t.id,s.id,s.agent,s.machine,s.cwd,m.ordinal,COALESCE(t.call_index,0),COALESCE(t.tool_use_id,''),t.tool_name,COALESCE(t.input_json,''),COALESCE(t.file_path,'') FROM tool_calls t JOIN sessions s ON s.id=t.session_id JOIN messages m ON m.id=t.message_id WHERE t.id > CAST(? AS INTEGER) AND s.agent IN ('claude','codex') ORDER BY t.id LIMIT 100`, cursor)
+	rows, err := db.getReader().QueryContext(ctx, `SELECT t.id,s.id,s.agent,s.machine,s.cwd,COALESCE(t.tool_use_id,''),t.tool_name,COALESCE(t.input_json,''),COALESCE(t.file_path,'') FROM tool_calls t JOIN sessions s ON s.id=t.session_id WHERE t.id > CAST(? AS INTEGER) AND t.repository_touches IS NULL AND s.agent IN ('claude','codex') ORDER BY t.id LIMIT 100`, cursor)
 	if err != nil {
 		return nil, err
 	}
@@ -371,7 +316,7 @@ func (db *DB) RepositoryBackfillCalls(ctx context.Context) ([]RepositoryBackfill
 	var calls []RepositoryBackfillCall
 	for rows.Next() {
 		var c RepositoryBackfillCall
-		if err := rows.Scan(&c.ID, &c.Session.ID, &c.Session.Agent, &c.Session.Machine, &c.Session.Cwd, &c.Ordinal, &c.Call.CallIndex, &c.Call.ToolUseID, &c.Call.ToolName, &c.Call.InputJSON, &c.Call.FilePath); err != nil {
+		if err := rows.Scan(&c.ID, &c.Session.ID, &c.Session.Agent, &c.Session.Machine, &c.Session.Cwd, &c.Call.ToolUseID, &c.Call.ToolName, &c.Call.InputJSON, &c.Call.FilePath); err != nil {
 			return nil, err
 		}
 		calls = append(calls, c)
@@ -379,8 +324,9 @@ func (db *DB) RepositoryBackfillCalls(ctx context.Context) ([]RepositoryBackfill
 	return calls, rows.Err()
 }
 
-// ApplyRepositoryBackfill persists only calls that still match the captured
-// tuple and advances the cursor in the same transaction.
+// ApplyRepositoryBackfill saves evidence only on calls that still match the
+// captured tuple and have none yet, and advances the cursor in the same
+// transaction. An empty batch marks historical discovery complete.
 func (db *DB) ApplyRepositoryBackfill(ctx context.Context, calls []RepositoryBackfillCall) error {
 	db.mu.Lock()
 	defer db.mu.Unlock()
@@ -393,24 +339,20 @@ func (db *DB) ApplyRepositoryBackfill(ctx context.Context, calls []RepositoryBac
 	changedSessions := make(map[string]bool)
 	for _, c := range calls {
 		cursor = fmt.Sprint(c.ID)
-		if c.Call.RepositoryTouch == nil {
+		value, err := encodeRepositoryTouches(c.Call)
+		if err != nil || value == nil {
+			if err != nil {
+				return err
+			}
 			continue
 		}
-		data, err := encodeRepositoryEvidence(repositoryEvidence(c.Call))
+		result, err := tx.ExecContext(ctx, `UPDATE tool_calls SET repository_touches=? WHERE id=? AND repository_touches IS NULL AND COALESCE(tool_use_id,'')=? AND tool_name=? AND COALESCE(input_json,'')=? AND COALESCE(file_path,'')=?`, value, c.ID, c.Call.ToolUseID, c.Call.ToolName, c.Call.InputJSON, c.Call.FilePath)
 		if err != nil {
 			return err
 		}
-		result, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO session_repository_touches (session_id,message_ordinal,call_index,tool_use_id,tool_name,call_digest,observation)
-			SELECT t.session_id,m.ordinal,COALESCE(t.call_index,0),?,?,?,? FROM tool_calls t JOIN messages m ON m.id=t.message_id
-			WHERE t.id=? AND t.session_id=? AND m.ordinal=? AND COALESCE(t.call_index,0)=? AND COALESCE(t.tool_use_id,'')=? AND t.tool_name=? AND COALESCE(t.input_json,'')=? AND COALESCE(t.file_path,'')=?`, c.Call.ToolUseID, c.Call.ToolName, repositoryCallDigest(c.Call.InputJSON, c.Call.FilePath), string(data), c.ID, c.Session.ID, c.Ordinal, c.Call.CallIndex, c.Call.ToolUseID, c.Call.ToolName, c.Call.InputJSON, c.Call.FilePath)
-		if err != nil {
+		if changed, err := result.RowsAffected(); err != nil {
 			return err
-		}
-		changed, err := result.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if changed > 0 {
+		} else if changed > 0 {
 			changedSessions[c.Session.ID] = true
 		}
 	}
@@ -419,9 +361,50 @@ func (db *DB) ApplyRepositoryBackfill(ctx context.Context, calls []RepositoryBac
 			return err
 		}
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO stats (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, repositoryBackfillCursorKey, cursor)
-	if err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO stats (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, repositoryBackfillCursorKey, cursor); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+// rebindStrippedRepositoryTouchesTx validates evidence against each original
+// call, then binds the same references to the call as it will look once a
+// content policy clears its input. It derives no new identity.
+func rebindStrippedRepositoryTouchesTx(ctx context.Context, tx *sql.Tx, where string) error {
+	rows, err := tx.QueryContext(ctx, `SELECT id,COALESCE(tool_use_id,''),tool_name,COALESCE(input_json,''),COALESCE(file_path,''),repository_touches FROM tool_calls WHERE repository_touches IS NOT NULL AND `+where)
+	if err != nil {
+		return err
+	}
+	updates := map[int64]any{}
+	for rows.Next() {
+		var id int64
+		var call ToolCall
+		var raw string
+		if err := rows.Scan(&id, &call.ToolUseID, &call.ToolName, &call.InputJSON, &call.FilePath, &raw); err != nil {
+			rows.Close()
+			return err
+		}
+		if call.RepositoryTouches, err = decodeRepositoryTouches(raw, call); err != nil {
+			rows.Close()
+			return err
+		}
+		call.InputJSON = ""
+		if updates[id], err = encodeRepositoryTouches(call); err != nil {
+			rows.Close()
+			return err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for id, value := range updates {
+		if _, err := tx.ExecContext(ctx, `UPDATE tool_calls SET repository_touches=? WHERE id=?`, value, id); err != nil {
+			return err
+		}
+	}
+	return nil
 }

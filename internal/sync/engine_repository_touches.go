@@ -10,8 +10,22 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 )
+
+// repositoryTouchObserver resolves touched checkouts for one batch with a
+// single worktree resolver and archive scope.
+type repositoryTouchObserver struct {
+	e       *Engine
+	resolve worktreeProjectResolver
+	scope   export.IdentityScope
+}
+
+func (e *Engine) repositoryTouchObserver(ctx context.Context) (repositoryTouchObserver, error) {
+	scope, err := e.db.RepositoryTouchScope(ctx)
+	return repositoryTouchObserver{e: e, resolve: e.loadWorktreeProjectResolverContext(ctx), scope: scope}, err
+}
 
 func (e *Engine) backfillRepositoryTouches(ctx context.Context) error {
 	for {
@@ -22,10 +36,13 @@ func (e *Engine) backfillRepositoryTouches(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		resolve := e.loadWorktreeProjectResolverContext(ctx)
+		observer, err := e.repositoryTouchObserver(ctx)
+		if err != nil {
+			return err
+		}
 		for i := range calls {
-			msg := db.Message{Ordinal: calls[i].Ordinal, ToolCalls: []db.ToolCall{calls[i].Call}}
-			e.observeRepositoryTouchesWithResolver(calls[i].Session, []db.Message{msg}, resolve)
+			msg := db.Message{ToolCalls: []db.ToolCall{calls[i].Call}}
+			observer.observe(calls[i].Session, []db.Message{msg})
 			calls[i].Call = msg.ToolCalls[0]
 		}
 		if err := e.db.ApplyRepositoryBackfill(ctx, calls); err != nil {
@@ -38,11 +55,18 @@ func (e *Engine) backfillRepositoryTouches(ctx context.Context) error {
 }
 
 // observeRepositoryTouches captures evidence while the local checkout exists.
+// Without an archive scope the calls stay unobserved and keep the session's
+// project.
 func (e *Engine) observeRepositoryTouches(ctx context.Context, session db.Session, msgs []db.Message) {
-	e.observeRepositoryTouchesWithResolver(session, msgs, e.loadWorktreeProjectResolverContext(ctx))
+	if session.Agent != string(parser.AgentClaude) && session.Agent != string(parser.AgentCodex) {
+		return
+	}
+	if observer, err := e.repositoryTouchObserver(ctx); err == nil {
+		observer.observe(session, msgs)
+	}
 }
 
-func (e *Engine) observeRepositoryTouchesWithResolver(session db.Session, msgs []db.Message, resolve worktreeProjectResolver) {
+func (o repositoryTouchObserver) observe(session db.Session, msgs []db.Message) {
 	if session.Agent != string(parser.AgentClaude) && session.Agent != string(parser.AgentCodex) {
 		return
 	}
@@ -52,108 +76,94 @@ func (e *Engine) observeRepositoryTouchesWithResolver(session db.Session, msgs [
 	for i := range msgs {
 		for j := range msgs[i].ToolCalls {
 			call := &msgs[i].ToolCalls[j]
-			var fields map[string]any
-			_ = json.Unmarshal([]byte(call.InputJSON), &fields)
-			// A working directory establishes the call context before its file
-			// target. Capture both while their checkouts are still present.
-			for _, key := range []string{"workdir", "cwd"} {
-				value, ok := fields[key].(string)
-				if !ok || strings.TrimSpace(value) == "" {
+			if len(call.RepositoryTouches) > 0 {
+				continue
+			}
+			for _, path := range repositoryTouchLocations(session.Cwd, *call) {
+				ref, ok := o.reference(session, path)
+				if !ok {
 					continue
 				}
-				contextCall := db.Message{ToolCalls: []db.ToolCall{{FilePath: value}}}
-				e.observeRepositoryTouchesWithResolver(session, []db.Message{contextCall}, resolve)
-				if obs := contextCall.ToolCalls[0].RepositoryTouch; obs != nil {
-					if call.RepositoryTouch != nil {
-						call.RepositoryContextTouches = append(call.RepositoryContextTouches, *call.RepositoryTouch)
-					}
-					call.RepositoryTouch = obs
+				if n := len(call.RepositoryTouches); n > 0 && call.RepositoryTouches[n-1].Identity.Key == ref.Identity.Key {
+					continue
 				}
-			}
-			path := call.FilePath
-			directoryTarget := false
-			if path == "" {
-				path = parser.ResolveFilePathFromJSON(call.InputJSON)
-				if value, ok := fields["notebook_path"].(string); path == "" && ok {
-					path = value
-				}
-				for _, key := range []string{"workdir", "cwd"} {
-					if path != "" {
-						break
-					}
-					if value, ok := fields[key].(string); ok && strings.TrimSpace(value) != "" {
-						path = value
-						directoryTarget = key == "workdir" || key == "cwd"
-						break
-					}
-				}
-			}
-			if path == "" {
-				continue
-			}
-			if runtime.GOOS != "windows" && len(path) >= 3 && path[1] == ':' && (path[2] == '\\' || path[2] == '/') {
-				continue
-			}
-			base := session.Cwd
-			for _, key := range []string{"workdir", "cwd"} {
-				if directoryTarget {
-					break
-				}
-				if value, ok := fields[key].(string); ok && value != "" {
-					if filepath.IsAbs(value) {
-						base = value
-					} else {
-						base = filepath.Join(base, value)
-					}
-					break
-				}
-			}
-			if !filepath.IsAbs(path) {
-				path = filepath.Join(base, path)
-			}
-			path = filepath.Clean(path)
-			for {
-				if !e.mayDiscoverLocalProject(session.Machine, path) {
-					path = ""
-					break
-				}
-				info, err := os.Stat(path)
-				if err == nil {
-					if !info.IsDir() {
-						path = filepath.Dir(path)
-					}
-					break
-				}
-				if !errors.Is(err, os.ErrNotExist) {
-					path = ""
-					break
-				}
-				parent := filepath.Dir(path)
-				if parent == path {
-					path = ""
-					break
-				}
-				path = parent
-			}
-			if path == "" || !e.mayDiscoverLocalProject(session.Machine, path) {
-				continue
-			}
-			identity := e.cachedProjectIdentity(session.Machine, path)
-			if identity.gitDir == "" {
-				continue
-			}
-			project := parser.ExtractProjectFromCwd(identity.rootPath)
-			if mapped, ok := resolve(session.Machine, identity.rootPath, project); ok {
-				project = mapped
-			}
-			observedSession := session
-			observedSession.Project, observedSession.Cwd = project, path
-			if obs, ok := e.projectIdentityObservation(observedSession); ok {
-				if call.RepositoryTouch != nil && (call.RepositoryTouch.RootPath != obs.RootPath || call.RepositoryTouch.Machine != obs.Machine) {
-					call.RepositoryContextTouches = append(call.RepositoryContextTouches, *call.RepositoryTouch)
-				}
-				call.RepositoryTouch = &obs
+				call.RepositoryTouches = append(call.RepositoryTouches, ref)
 			}
 		}
 	}
+}
+
+// repositoryTouchLocations lists a call's explicit working directory before
+// its file target, resolving a relative target against that directory. Free
+// text such as a shell command is never inspected.
+func repositoryTouchLocations(sessionCwd string, call db.ToolCall) []string {
+	var fields map[string]any
+	_ = json.Unmarshal([]byte(call.InputJSON), &fields)
+	var locations []string
+	base := sessionCwd
+	for _, key := range []string{"workdir", "cwd"} {
+		if value, ok := fields[key].(string); ok && strings.TrimSpace(value) != "" {
+			base = joinTouchPath(sessionCwd, value)
+			locations = append(locations, base)
+			break
+		}
+	}
+	target := call.FilePath
+	if target == "" {
+		target = parser.ResolveFilePathFromJSON(call.InputJSON)
+	}
+	if value, ok := fields["notebook_path"].(string); target == "" && ok {
+		target = value
+	}
+	if target != "" {
+		locations = append(locations, joinTouchPath(base, target))
+	}
+	return locations
+}
+
+func joinTouchPath(base, path string) string {
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(base, path)
+	}
+	return filepath.Clean(path)
+}
+
+func (o repositoryTouchObserver) reference(session db.Session, path string) (export.ProjectReference, bool) {
+	if runtime.GOOS != "windows" && len(path) >= 3 && path[1] == ':' && (path[2] == '\\' || path[2] == '/') {
+		return export.ProjectReference{}, false
+	}
+	// The nearest existing ancestor locates the checkout of a file created or
+	// deleted later.
+	for {
+		if !o.e.mayDiscoverLocalProject(session.Machine, path) {
+			return export.ProjectReference{}, false
+		}
+		info, err := os.Stat(path)
+		if err == nil {
+			if !info.IsDir() {
+				path = filepath.Dir(path)
+			}
+			break
+		}
+		parent := filepath.Dir(path)
+		if !errors.Is(err, os.ErrNotExist) || parent == path {
+			return export.ProjectReference{}, false
+		}
+		path = parent
+	}
+	identity := o.e.cachedProjectIdentity(session.Machine, path)
+	if identity.gitDir == "" {
+		return export.ProjectReference{}, false
+	}
+	project := parser.ExtractProjectFromCwd(identity.rootPath)
+	if mapped, ok := o.resolve(session.Machine, identity.rootPath, project); ok {
+		project = mapped
+	}
+	observed := session
+	observed.Project, observed.Cwd = project, path
+	obs, ok := o.e.projectIdentityObservation(observed)
+	if !ok {
+		return export.ProjectReference{}, false
+	}
+	return export.RepositoryTouchReference(obs, o.scope)
 }

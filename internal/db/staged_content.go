@@ -337,7 +337,7 @@ func (db *DB) commitStagedDerivedStateAndCheckpoint(
 		return err
 	}
 
-	if err := reconcileRepositoryTouchesTx(contextTransaction{ctx, tx}, sessionID, msgs, 0, true); err != nil {
+	if err := carryRepositoryTouchesTx(tx, sessionID, msgs, 0); err != nil {
 		return err
 	}
 	if err := reconcileConversationMessagesTx(tx, sessionID, msgs, true, false); err != nil {
@@ -469,7 +469,7 @@ func (db *DB) replaceSessionContentStaged(
 	}
 	var pendingRecallRevocations recallEvidenceRevocationEvents
 
-	if err := reconcileRepositoryTouchesTx(contextTransaction{ctx, tx}, sessionID, msgs, 0, true); err != nil {
+	if err := carryRepositoryTouchesTx(tx, sessionID, msgs, 0); err != nil {
 		return err
 	}
 	if err := reconcileConversationMessagesTx(tx, sessionID, msgs, true, false); err != nil {
@@ -675,6 +675,7 @@ func replaceSessionMessagesTxStaged(
 				SubagentSessionID: m.ToolCalls[callIdx].SubagentSessionID,
 				FilePath:          m.ToolCalls[callIdx].FilePath,
 				CallIndex:         callIdx,
+				RepositoryTouches: m.ToolCalls[callIdx].RepositoryTouches,
 			}
 			occurrence := callOccurrences[tc.ToolUseID]
 			callOccurrences[tc.ToolUseID] = occurrence + 1

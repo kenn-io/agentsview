@@ -14,10 +14,10 @@ import (
 )
 
 type reportingTouch struct {
-	ordinal, callIndex int
-	timestamp          string
-	evidence           repositoryObservation
-	project            string
+	ordinal   int
+	timestamp string
+	reference export.ProjectReference
+	project   string
 }
 
 type reportingReply struct {
@@ -64,42 +64,30 @@ func loadReportingReplies(ctx context.Context, tx *sql.Tx, sessions []activity.S
 		if err := rows.Close(); err != nil {
 			return err
 		}
-		rows, err = tx.QueryContext(ctx, `SELECT r.session_id,r.message_ordinal,r.call_index,COALESCE(m.timestamp,''),r.observation,r.call_digest,COALESCE(t.input_json,''),COALESCE(t.file_path,''),r.tool_use_id,r.tool_name,COALESCE(t.tool_use_id,''),COALESCE(t.tool_name,'') FROM session_repository_touches r LEFT JOIN messages m ON m.session_id=r.session_id AND m.ordinal=r.message_ordinal LEFT JOIN tool_calls t ON t.message_id=m.id AND COALESCE(t.call_index,0)=r.call_index WHERE r.session_id IN (SELECT value FROM json_each(?)) ORDER BY r.session_id,r.message_ordinal,r.call_index`, string(encoded))
+		rows, err = tx.QueryContext(ctx, `SELECT t.session_id,m.ordinal,COALESCE(m.timestamp,''),COALESCE(t.tool_use_id,''),t.tool_name,COALESCE(t.input_json,''),COALESCE(t.file_path,''),t.repository_touches FROM tool_calls t JOIN messages m ON m.id=t.message_id WHERE t.session_id IN (SELECT value FROM json_each(?)) AND t.repository_touches IS NOT NULL ORDER BY t.session_id,m.ordinal,COALESCE(t.call_index,0),t.id`, string(encoded))
 		if err != nil {
 			return err
 		}
 		for rows.Next() {
-			var id, raw, digest, input, path, savedID, savedName, callID, callName string
+			var id, raw string
+			var call ToolCall
 			var touch reportingTouch
-			if err := rows.Scan(&id, &touch.ordinal, &touch.callIndex, &touch.timestamp, &raw, &digest, &input, &path, &savedID, &savedName, &callID, &callName); err != nil {
+			if err := rows.Scan(&id, &touch.ordinal, &touch.timestamp, &call.ToolUseID, &call.ToolName, &call.InputJSON, &call.FilePath, &raw); err != nil {
 				rows.Close()
 				return err
 			}
-			if err := checkRepositoryObservationVersion(raw); err != nil {
-				rows.Close()
-				return fmt.Errorf("decode repository touch: %w", err)
-			}
-			if digest != repositoryCallDigest(input, path) || savedID != callID || savedName != callName {
-				continue
-			}
-			touch.evidence, err = decodeRepositoryObservation(raw)
+			references, err := decodeRepositoryTouches(raw, call)
 			if err != nil {
 				rows.Close()
 				return fmt.Errorf("decode repository touch: %w", err)
 			}
 			replies := result[id]
 			i := sort.Search(len(replies), func(i int) bool { return replies[i].start > touch.ordinal }) - 1
-			if i >= 0 {
-				for _, obs := range touch.evidence.ContextIdentities {
-					contextTouch := touch
-					contextTouch.evidence = repositoryObservation{Identity: &obs}
-					replies[i].touches = append(replies[i].touches, contextTouch)
-				}
-				for _, ref := range touch.evidence.ContextReferences {
-					contextTouch := touch
-					contextTouch.evidence = repositoryObservation{Reference: &ref}
-					replies[i].touches = append(replies[i].touches, contextTouch)
-				}
+			if i < 0 {
+				continue
+			}
+			for _, ref := range references {
+				touch.reference = ref
 				replies[i].touches = append(replies[i].touches, touch)
 			}
 		}
@@ -131,19 +119,8 @@ func (r reportingReplies) partitionTouches(scope export.IdentityScope, projects 
 			result[id][i].touches = append([]reportingTouch(nil), reply.touches...)
 			for j := range result[id][i].touches {
 				touch := &result[id][i].touches[j]
-				var label string
-				var ref export.ProjectReference
-				if touch.evidence.Identity != nil {
-					obs := *touch.evidence.Identity
-					if _, ok := export.NormalizeGitRemote(obs.GitRemote); !ok || obs.RemoteResolution == export.ProjectResolutionAmbiguous {
-						obs.Project = "Local repository"
-					}
-					label = obs.Project
-					ref = reportingTouchReference(obs, scope)
-				} else {
-					ref = *touch.evidence.Reference
-					label = ref.DisplayLabel
-				}
+				ref := touch.reference
+				label := ref.DisplayLabel
 				base := export.BuildProjectsMapWithScope([]string{label}, nil, scope)
 				ref.ProjectKey = base[label].ProjectKey
 				sessions := map[string]activity.SessionMeta{"touch": {SessionID: "touch", Project: label}}

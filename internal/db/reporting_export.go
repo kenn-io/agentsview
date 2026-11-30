@@ -533,6 +533,8 @@ func reportingHoursFromMachineSource(
 		}
 		if schemaVersion != export.ReportingTouchSchemaVersion {
 			sessions, ids, events, usage = scopeJointReporting(sessions, events, usage, sessionByID, projects, projectKeys)
+		} else if len(projectKeys) > 0 {
+			sessions, ids, events, usage = scopeTouchReporting(sessions, events, usage, sessionByID, replies, projectKeys)
 		}
 		for i := range sessions {
 			sessions[i].ProjectKey = export.ProjectKeyForEntry(projects[sessions[i].Project])
@@ -557,12 +559,12 @@ func reportingHoursFromMachineSource(
 	// lies inside the daily one, so the start-ordered subslice for an hour
 	// equals pairing that hour on its own.
 	dayCandidates := activity.PairActivityEvents(events, date, end, gapCap)
+	selectedProjects := make(map[string]bool, len(projectKeys))
+	for _, key := range projectKeys {
+		selectedProjects[key] = true
+	}
 	if schemaVersion == export.ReportingTouchSchemaVersion && len(projectKeys) > 0 {
-		selected := make(map[string]bool, len(projectKeys))
-		for _, key := range projectKeys {
-			selected[key] = true
-		}
-		_, scopedCandidates, scopedUsage, virtual := virtualReportingContributions(query, sessionByID, dayCandidates, activityUsage, replies, selected)
+		_, scopedCandidates, scopedUsage, virtual := virtualReportingContributions(query, sessionByID, dayCandidates, activityUsage, replies, selectedProjects)
 		firstSeen = scopedReplyFirstSeen(date, end, sessionByID, virtual, scopedCandidates, scopedUsage, groupLabels)
 	}
 	candidateStartsAt := func(c activity.IntervalCandidate, at time.Time) int {
@@ -580,101 +582,79 @@ func reportingHoursFromMachineSource(
 			last, _ := slices.BinarySearchFunc(dayCandidates, hourEnd, candidateStartsAt)
 			candidates = dayCandidates[first:last:last]
 		}
-		var report activity.Report
-		hour := quietReportingHour(hourStart, schemaVersion, bucket)
-		hourHasUsage := false
-		if schemaVersion != export.ReportingTouchSchemaVersion || len(projectKeys) == 0 {
-			aggregate := activity.AggregateCandidates
-			if export.IsJointReportingSchema(schemaVersion) && schemaVersion != export.ReportingTouchSchemaVersion {
-				aggregate = activity.AggregateCandidatesWithJointActivity
-			}
-			var aggregateErr error
-			report, aggregateErr = aggregate(ctx, activity.Params{
-				RangeStart: hourStart, RangeEnd: hourEnd, Loc: time.UTC, EffectiveEnd: hourEnd,
-				GapCapSeconds: query.GapCapSeconds, Bucket: query.Bucket,
-			}, append([]activity.SessionMeta(nil), sessions...), candidates, activityUsage)
-			if aggregateErr != nil {
-				return nil, fmt.Errorf("aggregate reporting hour %s: %w", hourStart.Format("2006-01-02-15"), aggregateErr)
-			}
-			activity.SanitizeProjectLabels(&report, projects)
-			var conversionErr error
-			hour, conversionErr = reportingHourFromActivity(hourStart, report, schemaVersion)
-			if conversionErr != nil {
-				return nil, fmt.Errorf("convert reporting hour %s: %w", hourStart.Format("2006-01-02-15"), conversionErr)
-			}
-			var usageErr error
-			hour.Usage, hourHasUsage, usageErr = reportingUsageForHour(hourStart, hourEnd, usage, sessionByID, projects)
-			if usageErr != nil {
-				return nil, usageErr
-			}
-		}
+		hourSessions, hourCandidates, hourUsage, hourActivityUsage := sessions, candidates, usage, activityUsage
+		hourByID, hourReferences := sessionByID, references
 		if schemaVersion == export.ReportingTouchSchemaVersion {
-			selected := make(map[string]bool, len(projectKeys))
-			for _, key := range projectKeys {
-				selected[key] = true
-			}
+			// One attributed pass: each reply's contributions run under a
+			// virtual session per charged project.
 			hourQuery := query
 			hourQuery.RangeStart, hourQuery.RangeEnd, hourQuery.EffectiveEnd = hourStart, hourEnd, hourEnd
-			virtualSessions, virtualCandidates, virtualUsage, virtualByID := virtualReportingContributions(hourQuery, sessionByID, candidates, usage, replies, selected)
-			virtualActivityIDs := make(map[string]struct{})
-			virtualSessions = slices.DeleteFunc(virtualSessions, func(session activity.SessionMeta) bool {
+			var virtualSessions []activity.SessionMeta
+			virtualSessions, hourCandidates, hourUsage, hourByID = virtualReportingContributions(hourQuery, sessionByID, candidates, usage, replies, selectedProjects)
+			active := make(map[string]struct{})
+			hourSessions = slices.DeleteFunc(virtualSessions, func(session activity.SessionMeta) bool {
 				original, _, _ := strings.Cut(session.SessionID, "\x00")
-				_, active := activityIDs[original]
-				if active {
-					virtualActivityIDs[session.SessionID] = struct{}{}
+				_, ok := activityIDs[original]
+				if ok {
+					active[session.SessionID] = struct{}{}
 				}
-				return !active
+				return !ok
 			})
-			virtualActivityUsage := reportingActivityUsage(virtualUsage, virtualActivityIDs)
-			virtualReport, err := activity.AggregateCandidatesWithJointActivity(ctx, activity.Params{
-				RangeStart: hourStart, RangeEnd: hourEnd, Loc: time.UTC, EffectiveEnd: hourEnd,
-				GapCapSeconds: query.GapCapSeconds, Bucket: query.Bucket,
-			}, virtualSessions, virtualCandidates, virtualActivityUsage)
-			if err != nil {
-				return nil, err
-			}
-			virtualHour, err := reportingHourFromActivity(hourStart, virtualReport, schemaVersion)
-			if err != nil {
-				return nil, err
-			}
-			virtualReportingUsage, virtualHasUsage, err := reportingUsageForHour(hourStart, hourEnd, virtualUsage, virtualByID, projects)
-			if err != nil {
-				return nil, err
-			}
-			hour.Activity.ByProject = virtualHour.Activity.ByProject
-			hour.Usage.ByProject = virtualReportingUsage.ByProject
-			if len(projectKeys) > 0 {
-				hour.Activity = virtualHour.Activity
-				hour.Usage = virtualReportingUsage
-				hourHasUsage = virtualHasUsage
-			}
-			virtualReferences := make(map[string]export.ProjectReference, len(virtualByID))
-			for id, session := range virtualByID {
+			hourActivityUsage = reportingActivityUsage(hourUsage, active)
+			hourReferences = make(map[string]export.ProjectReference, len(hourByID))
+			for id, session := range hourByID {
 				entry := projects[session.Project]
-				virtualReferences[id] = export.ProjectReference{ProjectKey: session.Project, Resolution: entry.Resolution, Identity: entry.Identity}
-			}
-			hour.Joint, err = jointReportingHour(hourStart, bucket, virtualReport.JointActivity, virtualReport.BySession, virtualUsage, virtualByID, projects, virtualReferences, projectKeys)
-			if err != nil {
-				return nil, err
+				hourReferences[id] = export.ProjectReference{ProjectKey: session.Project, Resolution: entry.Resolution, Identity: entry.Identity}
 			}
 		}
+		aggregate := activity.AggregateCandidates
+		if export.IsJointReportingSchema(schemaVersion) {
+			aggregate = activity.AggregateCandidatesWithJointActivity
+		}
+		report, aggregateErr := aggregate(ctx, activity.Params{
+			RangeStart:    hourStart,
+			RangeEnd:      hourEnd,
+			Loc:           time.UTC,
+			EffectiveEnd:  hourEnd,
+			GapCapSeconds: query.GapCapSeconds,
+			Bucket:        query.Bucket,
+		}, append([]activity.SessionMeta(nil), hourSessions...), hourCandidates, hourActivityUsage)
+		if aggregateErr != nil {
+			return nil, fmt.Errorf(
+				"aggregate reporting hour %s: %w",
+				hourStart.Format("2006-01-02-15"),
+				aggregateErr,
+			)
+		}
+		activity.SanitizeProjectLabels(&report, projects)
+		hour, conversionErr := reportingHourFromActivity(
+			hourStart, report, schemaVersion,
+		)
+		if conversionErr != nil {
+			return nil, fmt.Errorf(
+				"convert reporting hour %s: %w",
+				hourStart.Format("2006-01-02-15"),
+				conversionErr,
+			)
+		}
+		reportingUsage, hourHasUsage, usageErr := reportingUsageForHour(
+			hourStart, hourEnd, hourUsage, hourByID, projects,
+		)
+		if usageErr != nil {
+			return nil, usageErr
+		}
+		hour.Usage = reportingUsage
 		applyReportingFirstSeen(&hour.Activity.Totals, firstSeen[i])
 		hour.HasData = hourHasUsage ||
 			hour.Activity.Totals.AgentMinutes > 0 ||
 			hour.Activity.Totals.ActiveMinutes > 0 ||
 			firstSeen[i].hasAny()
 		if !hour.HasData {
-			joint := hour.Joint
 			hour = quietReportingHour(hourStart, schemaVersion, bucket)
-			if schemaVersion == export.ReportingTouchSchemaVersion {
-				hour.Joint = joint
-			}
 		}
 		if export.IsJointReportingSchema(schemaVersion) {
 			hour.BucketSeconds = int(bucket / time.Second)
-			if schemaVersion != export.ReportingTouchSchemaVersion {
-				hour.Joint, err = jointReportingHour(hourStart, bucket, report.JointActivity, report.BySession, usage, sessionByID, projects, references, projectKeys)
-			}
+			hour.Joint, err = jointReportingHour(hourStart, bucket, report.JointActivity, report.BySession, hourUsage, hourByID, projects, hourReferences, projectKeys)
 			if err != nil {
 				return nil, err
 			}
@@ -1797,4 +1777,37 @@ func quietReportingHour(start time.Time, schemaVersion int, duration time.Durati
 			Buckets: buckets,
 		},
 	}
+}
+
+// scopeTouchReporting keeps only sessions that can charge a selected project:
+// those that start in one or touch one. Replies are attributed afterward.
+func scopeTouchReporting(
+	sessions []activity.SessionMeta, events []activity.ActivityEvent, usage []activity.UsageRow,
+	sessionByID map[string]activity.SessionMeta, replies reportingReplies, projectKeys []string,
+) ([]activity.SessionMeta, []string, []activity.ActivityEvent, []activity.UsageRow) {
+	relevant := func(id string) bool {
+		if slices.Contains(projectKeys, sessionByID[id].Project) {
+			return true
+		}
+		for _, reply := range replies[id] {
+			for _, touch := range reply.touches {
+				if slices.Contains(projectKeys, touch.project) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	keep := make(map[string]bool, len(sessionByID))
+	for id := range sessionByID {
+		keep[id] = relevant(id)
+	}
+	sessions = slices.DeleteFunc(slices.Clone(sessions), func(s activity.SessionMeta) bool { return !keep[s.SessionID] })
+	ids := make([]string, 0, len(sessions))
+	for _, session := range sessions {
+		ids = append(ids, session.SessionID)
+	}
+	events = slices.DeleteFunc(slices.Clone(events), func(e activity.ActivityEvent) bool { return !keep[e.SessionID] })
+	usage = slices.DeleteFunc(slices.Clone(usage), func(u activity.UsageRow) bool { return !keep[u.SessionID] })
+	return sessions, ids, events, usage
 }

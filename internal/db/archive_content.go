@@ -581,6 +581,9 @@ func dropCopiedToolContentTx(
 	ctx context.Context, tx *sql.Tx, tempIDsTable string,
 ) error {
 	inCopied := ` IN (SELECT id FROM ` + tempIDsTable + `)`
+	if err := rebindStrippedRepositoryTouchesTx(ctx, tx, "session_id"+inCopied); err != nil {
+		return fmt.Errorf("rebinding repository touches: %w", err)
+	}
 	// Rows of sessions parsed before the marker existed cannot be told apart
 	// by marker, so the copy fails closed per provider: every row shape the
 	// old parser used for tool output loses its text, even where that shape

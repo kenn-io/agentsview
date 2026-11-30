@@ -404,7 +404,8 @@ CREATE TABLE IF NOT EXISTS tool_calls (
     call_index INTEGER,
     observed_outcome TEXT,
     observed_repeat TEXT,
-    sequence_ending TEXT
+    sequence_ending TEXT,
+    repository_touches TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_tool_calls_session
@@ -989,17 +990,6 @@ CREATE TABLE IF NOT EXISTS repository_project_names (
     normalized_remote TEXT PRIMARY KEY,
     project TEXT NOT NULL,
     reason TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS session_repository_touches (
-    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    message_ordinal INTEGER NOT NULL,
-    call_index INTEGER NOT NULL,
-    tool_use_id TEXT NOT NULL,
-    tool_name TEXT NOT NULL,
-    call_digest TEXT NOT NULL,
-    observation TEXT NOT NULL,
-    PRIMARY KEY (session_id, message_ordinal, call_index)
 );
 
 CREATE TABLE IF NOT EXISTS session_project_identity_snapshots (

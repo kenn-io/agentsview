@@ -723,7 +723,7 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // names and trim the replayed prefix. Re-parse Claude sources in place;
 // source and session identities are unchanged.)
 // (195: derive push links from retained tool calls.)
-const dataVersion = 195
+const dataVersion = 196
 
 const archiveOnlyVersionBase = 1 << 20
 
@@ -3221,6 +3221,10 @@ func schemaColumnMigrations() []schemaColumnMigration {
 		{
 			"tool_calls", "call_index",
 			"ALTER TABLE tool_calls ADD COLUMN call_index INTEGER",
+		},
+		{
+			"tool_calls", "repository_touches",
+			"ALTER TABLE tool_calls ADD COLUMN repository_touches TEXT",
 		},
 		{
 			"worktree_project_mappings", "layout",
@@ -5998,6 +6002,12 @@ func (db *DB) init(ctx context.Context, progress OpenProgressFunc, deferMessageF
 	progress.report("Updating database schema and indexes")
 	if err := execSchemaScriptLocked(ctx, w); err != nil {
 		return err
+	}
+	// An empty archive has no historical calls to backfill. New syncs record
+	// their observations as they are written.
+	if _, err := w.ExecContext(ctx, `INSERT OR IGNORE INTO stats(key,value)
+		SELECT ?, 'done' WHERE NOT EXISTS (SELECT 1 FROM tool_calls LIMIT 1)`, repositoryBackfillCursorKey); err != nil {
+		return fmt.Errorf("initializing repository touch backfill: %w", err)
 	}
 
 	// Add result_content column to tool_calls if not present

@@ -858,7 +858,7 @@ func TestCopyOrphanedDataProjectsArchiveContent(t *testing.T) {
 				ToolCalls: []ToolCall{{
 					ToolName: "Bash", Category: "Bash", ToolUseID: "tool-use-1",
 					InputJSON: `{"command":"ls /private"}`, ResultContent: "README.md",
-					ResultContentLength: 9,
+					ResultContentLength: 9, RepositoryTouches: testTouch("app"),
 					ResultEvents: []ToolResultEvent{{
 						Source: "tool_result", Status: "ok",
 						Content: "README.md", ContentLength: 9,
@@ -1006,6 +1006,8 @@ func TestCopyOrphanedDataProjectsArchiveContent(t *testing.T) {
 		require.Len(t, messages[2].ToolCalls, 1)
 		assert.Equal(t, "child", messages[2].ToolCalls[0].SubagentSessionID)
 		assert.Empty(t, messages[2].ToolCalls[0].InputJSON)
+		assert.Equal(t, map[int]string{1: "app"}, savedTouchLabels(t, destination, "archived"),
+			"repository evidence stays bound after the copy clears tool input")
 
 		contentsOf := func(id string) []string {
 			rows, err := destination.GetAllMessages(t.Context(), id)

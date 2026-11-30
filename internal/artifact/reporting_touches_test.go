@@ -3,6 +3,9 @@ package artifact
 import (
 	"encoding/json"
 	"encoding/json/jsontext"
+	"fmt"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,14 +27,15 @@ func TestArtifactSyncPreservesReportingRepositoryTouch(t *testing.T) {
 		ReplaceMessages: true,
 		Messages: []db.Message{
 			{SessionID: "s", Ordinal: 0, Role: "user", Content: "work", Timestamp: "2026-07-28T12:00:00Z"},
-			{SessionID: "s", Ordinal: 1, Role: "assistant", Content: "done", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []db.ToolCall{{ToolUseID: "call", ToolName: "Read", FilePath: "/workspace/app/file", RepositoryTouch: observation}}},
+			{SessionID: "s", Ordinal: 1, Role: "assistant", Content: "done", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []db.ToolCall{{ToolUseID: "call", ToolName: "Read", FilePath: "/workspace/app/file", RepositoryTouches: artifactTouchRefs(t, source, *observation)}}},
 		},
 	}})
 	require.NoError(t, err)
+	other := export.ProjectIdentityObservation{SessionID: "s2", Project: "private-other", Machine: "local", RootPath: "/workspace/private-other", RepositoryPath: "/workspace/private-other"}
 	local := &export.ProjectIdentityObservation{SessionID: "s2", Project: "private-folder", Machine: "local", RootPath: "/workspace/private-folder", RepositoryPath: "/workspace/private-folder", WorktreeRootPath: "/workspace/private-folder", WorktreeRelationship: export.WorktreeMain}
 	_, err = source.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{
 		Session: db.Session{ID: "s2", Agent: "claude", Machine: "local", Project: "notes", StartedAt: new("2026-07-28T12:00:00Z"), EndedAt: new("2026-07-28T12:01:00Z"), MessageCount: 2, UserMessageCount: 1}, ReplaceMessages: true,
-		Messages: []db.Message{{SessionID: "s2", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"}, {SessionID: "s2", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", ToolCalls: []db.ToolCall{{ToolUseID: "local", ToolName: "Read", FilePath: "file", RepositoryTouch: local}}}},
+		Messages: []db.Message{{SessionID: "s2", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"}, {SessionID: "s2", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", ToolCalls: []db.ToolCall{{ToolUseID: "local", ToolName: "Read", FilePath: "file", RepositoryTouches: artifactTouchRefs(t, source, other, *local)}}}},
 	}})
 	require.NoError(t, err)
 	target := t.TempDir()
@@ -46,21 +50,38 @@ func TestArtifactSyncPreservesReportingRepositoryTouch(t *testing.T) {
 	_, err = SyncWithRepository(ctx, destination, repoB, SyncOptions{Target: target, Origin: "destination-machine"})
 	require.NoError(t, err)
 	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
-	day, err := destination.ExportReportingDay(ctx, db.ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
-	require.NoError(t, err)
-	require.NotEmpty(t, day.Hours[12].Usage.ByProject)
-	assert.Equal(t, "app", day.Hours[12].Usage.ByProject[0].Project)
-	assert.Equal(t, int64(10), day.Hours[12].Usage.ByProject[0].OutputTokens)
-	encoded, err := json.Marshal(day)
-	require.NoError(t, err)
-	assert.NotContains(t, string(encoded), "private-folder")
-	var localFound bool
-	for _, project := range day.Hours[12].Joint.Projects {
-		if project.DisplayLabel == "Local repository" && project.Identity != nil && project.Identity.Kind == export.ProjectKindMachineRoot {
-			localFound = true
+	opts := db.ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true}
+	var summaries []string
+	for _, archive := range []*db.DB{source, destination} {
+		day, err := archive.ExportReportingDay(ctx, opts)
+		require.NoError(t, err)
+		hour := day.Hours[12]
+		require.NotEmpty(t, hour.Usage.ByProject)
+		assert.Equal(t, "app", hour.Usage.ByProject[0].Project)
+		assert.Equal(t, int64(10), hour.Usage.ByProject[0].OutputTokens)
+		encoded, err := json.Marshal(day)
+		require.NoError(t, err)
+		assert.NotContains(t, string(encoded), "private-folder")
+		assert.NotContains(t, string(encoded), "private-other")
+		local := map[string]bool{}
+		for key, project := range hour.Joint.Projects {
+			if project.DisplayLabel == "Local repository" && project.Identity != nil && project.Identity.Kind == export.ProjectKindMachineRoot {
+				local[key] = true
+			}
 		}
+		assert.Len(t, local, 2)
+		parts := []string{fmt.Sprintf("projects=%d", len(hour.Joint.Projects))}
+		for _, row := range hour.Usage.ByProject {
+			parts = append(parts, fmt.Sprintf("usage:%s:%d:%v", row.Project, row.OutputTokens, row.Cost))
+		}
+		for _, row := range hour.Activity.ByProject {
+			parts = append(parts, fmt.Sprintf("activity:%s:%.3f", row.Project, row.AgentMinutes))
+		}
+		slices.Sort(parts)
+		summary := strings.Join(parts, " ")
+		summaries = append(summaries, summary)
 	}
-	assert.True(t, localFound)
+	assert.Equal(t, summaries[0], summaries[1])
 }
 
 func TestArtifactRepositoryReferenceHidesLocalPath(t *testing.T) {
@@ -69,16 +90,16 @@ func TestArtifactRepositoryReferenceHidesLocalPath(t *testing.T) {
 	observation := &export.ProjectIdentityObservation{SessionID: "s", Project: "private-folder", Machine: "local", RootPath: "/workspace/private-folder", RepositoryPath: "/workspace/private-folder", WorktreeRootPath: "/workspace/private-folder", WorktreeRelationship: export.WorktreeMain}
 	_, err := source.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{
 		Session: db.Session{ID: "s", Agent: "codex", Machine: "local", Project: "notes"}, ReplaceMessages: true,
-		Messages: []db.Message{{SessionID: "s", Ordinal: 0, Role: "assistant", ToolCalls: []db.ToolCall{{ToolUseID: "call", ToolName: "Read", FilePath: "file", RepositoryTouch: observation}}}},
+		Messages: []db.Message{{SessionID: "s", Ordinal: 0, Role: "assistant", ToolCalls: []db.ToolCall{{ToolUseID: "call", ToolName: "Read", FilePath: "file", RepositoryTouches: artifactTouchRefs(t, source, *observation)}}}},
 	}})
 	require.NoError(t, err)
 	data, err := source.LoadArtifactExportData(ctx, "s", artifactExportLoadLimits(productionArtifactLimits()))
 	require.NoError(t, err)
 	require.Len(t, data.Messages, 1)
 	require.Len(t, data.Messages[0].ToolCalls, 1)
-	ref := data.Messages[0].ToolCalls[0].RepositoryReference
-	require.NotNil(t, ref)
-	assert.Equal(t, "Local repository", ref.DisplayLabel)
+	refs := data.Messages[0].ToolCalls[0].RepositoryTouches
+	require.Len(t, refs, 1)
+	assert.Equal(t, "Local repository", refs[0].DisplayLabel)
 	encoded, err := encodeSegment(data.Messages)
 	require.NoError(t, err)
 	assert.Contains(t, string(encoded), `"v":6`)
@@ -86,7 +107,7 @@ func TestArtifactRepositoryReferenceHidesLocalPath(t *testing.T) {
 	assert.NotContains(t, string(encoded), "/workspace/")
 	decoded, err := decodeSegment(encoded)
 	require.NoError(t, err)
-	require.Equal(t, ref, decoded[0].ToolCalls[0].RepositoryReference)
+	require.Equal(t, refs, decoded[0].ToolCalls[0].RepositoryTouches)
 }
 
 func TestArtifactSyncPreservesAmbiguousLastTouch(t *testing.T) {
@@ -98,7 +119,7 @@ func TestArtifactSyncPreservesAmbiguousLastTouch(t *testing.T) {
 	ambiguous := &export.ProjectIdentityObservation{Project: "private-folder", Machine: "local", RootPath: "/workspace/private-folder", RemoteResolution: export.ProjectResolutionAmbiguous}
 	_, err := source.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{
 		Session: db.Session{ID: "s", Agent: "codex", Machine: "local", Project: "notes", StartedAt: new("2026-07-28T12:00:00Z"), EndedAt: new("2026-07-28T12:01:00Z"), MessageCount: 2, UserMessageCount: 1}, ReplaceMessages: true,
-		Messages: []db.Message{{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"}, {SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []db.ToolCall{{ToolUseID: "a", ToolName: "Read", FilePath: "a", RepositoryContextTouches: []export.ProjectIdentityObservation{*app}, RepositoryTouch: ambiguous}}}},
+		Messages: []db.Message{{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"}, {SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []db.ToolCall{{ToolUseID: "a", ToolName: "Read", FilePath: "a", RepositoryTouches: artifactTouchRefs(t, source, *app, *ambiguous)}}}},
 	}})
 	require.NoError(t, err)
 	data, err := source.LoadArtifactExportData(ctx, "s", artifactExportLoadLimits(productionArtifactLimits()))
@@ -138,4 +159,18 @@ func TestArtifactSyncPreservesAmbiguousLastTouch(t *testing.T) {
 		}
 		assert.True(t, appFound)
 	}
+}
+
+// artifactTouchRefs resolves observations as sync does for this archive.
+func artifactTouchRefs(t *testing.T, d *db.DB, observations ...export.ProjectIdentityObservation) []export.ProjectReference {
+	t.Helper()
+	scope, err := d.RepositoryTouchScope(t.Context())
+	require.NoError(t, err)
+	var refs []export.ProjectReference
+	for _, obs := range observations {
+		ref, ok := export.RepositoryTouchReference(obs, scope)
+		require.True(t, ok)
+		refs = append(refs, ref)
+	}
+	return refs
 }
