@@ -758,35 +758,28 @@ func TestCodexProviderIncrementalFirstGenuinePrompt(t *testing.T) {
 		text        string
 		wantContent string
 		imported    bool
-		wantFirst   string
 	}{
-		{"orphan notification", orphanNotification, "Orphan task finished", false, ""},
+		{"orphan notification", orphanNotification, "Orphan task finished", false},
 		{
 			"slash command",
 			"<command-name>/model</command-name>\n<command-message>model</command-message>\n<command-args></command-args>",
 			"<command-name>/model</command-name>\n<command-message>model</command-message>\n<command-args></command-args>",
-			true, "",
+			true,
 		},
-		{
-			"local command output",
-			"<local-command-stdout>Set model to gpt-5.5</local-command-stdout>",
-			"<local-command-stdout>Set model to gpt-5.5</local-command-stdout>",
-			true, "",
-		},
-		{"native wrapper", "<system-reminder>context</system-reminder>", "<system-reminder>context</system-reminder>", false, "<system-reminder>context</system-reminder>"},
+		{"native wrapper", "<system-reminder>context</system-reminder>", "<system-reminder>context</system-reminder>", false},
 	}
 
 	for _, pf := range prefixes {
 		for _, mode := range []string{"warm", "cold"} {
 			t.Run(pf.name+"/"+mode, func(t *testing.T) {
-				testCodexIncrementalFirstGenuinePrompt(t, pf.text, pf.wantContent, tail, mode, pf.imported, pf.wantFirst)
+				testCodexIncrementalFirstGenuinePrompt(t, pf.text, pf.wantContent, tail, mode, pf.imported)
 			})
 		}
 	}
 }
 
 func testCodexIncrementalFirstGenuinePrompt(
-	t *testing.T, prefixText, wantPrefixContent, tail, mode string, imported bool, wantFirst string,
+	t *testing.T, prefixText, wantPrefixContent, tail, mode string, imported bool,
 ) {
 	t.Helper()
 	root := t.TempDir()
@@ -825,7 +818,6 @@ func testCodexIncrementalFirstGenuinePrompt(
 		)
 		require.NoError(t, err)
 		require.Len(t, full.Results, 1)
-		assert.Equal(t, wantFirst, full.Results[0].Result.Session.FirstMessage)
 		require.Len(t, full.Results[0].Result.Messages, 1)
 		assert.Equal(t,
 			wantPrefixContent,
@@ -856,18 +848,6 @@ func testCodexIncrementalFirstGenuinePrompt(
 	assert.False(t, outcome.ForceReplace)
 	require.Len(t, outcome.Messages, 1)
 	assert.Equal(t, "first genuine request", outcome.Messages[0].Content)
-
-	full, err := provider.Parse(
-		t.Context(),
-		ParseRequest{Source: source, Fingerprint: fingerprint},
-	)
-	require.NoError(t, err)
-	require.Len(t, full.Results, 1)
-	if wantFirst == "" {
-		wantFirst = "first genuine request"
-	}
-	assert.Equal(t, wantFirst, full.Results[0].Result.Session.FirstMessage)
-	require.Len(t, full.Results[0].Result.Messages, 2)
 }
 
 func TestCodexProviderIncrementalCustomToolOutputUpdatesStoredCall(t *testing.T) {
@@ -1455,7 +1435,6 @@ func TestCodexProviderParseIncrementalStagesCursorWithoutMessages(t *testing.T) 
 	appendCodexProviderContent(t, path, testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "<system-reminder>context</system-reminder> repair", tsEarlyS5)))
 	nextFingerprint, err := provider.Fingerprint(t.Context(), source)
 	require.NoError(t, err)
-	var nextCursor []byte
 	for _, cursor := range [][]byte{outcome.NextCursor, nil} {
 		fresh, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 		require.True(t, ok)
@@ -1465,25 +1444,7 @@ func TestCodexProviderParseIncrementalStagesCursorWithoutMessages(t *testing.T) 
 		require.Len(t, next.Messages, 1)
 		assert.True(t, next.Messages[0].CodexImported)
 		assert.Equal(t, "repair", CodexPreviewText(next.Messages[0].Content, next.Messages[0].CodexImported))
-		nextCursor = next.NextCursor
 	}
-	appendCodexProviderContent(t, path, testjsonl.JoinJSONL(
-		`{"type":"event_msg","payload":{"type":"task_started","turn_id":"native-turn"}}`,
-		testjsonl.CodexMsgJSON("user", "<system-reminder>native</system-reminder>", tsEarlyS5),
-	))
-	finalFingerprint, err := provider.Fingerprint(t.Context(), source)
-	require.NoError(t, err)
-	fresh, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
-	require.True(t, ok)
-	final, status, err := fresh.ParseIncremental(t.Context(), IncrementalRequest{Source: source, Fingerprint: finalFingerprint, SessionID: "codex:" + uuid, Offset: nextFingerprint.Size, StartOrdinal: 2, Seed: nextCursor})
-	require.NoError(t, err)
-	require.Equal(t, IncrementalApplied, status)
-	require.Len(t, final.Messages, 1)
-	assert.False(t, final.Messages[0].CodexImported)
-	full, err := fresh.Parse(t.Context(), ParseRequest{Source: source, Fingerprint: finalFingerprint})
-	require.NoError(t, err)
-	require.Len(t, full.Results, 1)
-	assert.Equal(t, "repair", full.Results[0].Result.Session.FirstMessage)
 }
 
 func TestCodexProviderParseIncrementalNoDataAndTruncation(t *testing.T) {

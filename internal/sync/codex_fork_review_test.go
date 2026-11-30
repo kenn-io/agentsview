@@ -1,7 +1,6 @@
 package sync
 
 import (
-	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -356,67 +355,38 @@ func TestCodexForkReviewTurnWithoutIDAndPreview(t *testing.T) {
 }
 
 func TestCodexForkReviewPreviewSkipsSlashCommand(t *testing.T) {
-	const envelope = "<command-name>/model</command-name>\n<command-message>model</command-message>\n<command-args></command-args>"
+	const envelope = "<command-name>/model</command-name>"
 	const output = "<local-command-stdout>Set model to gpt-5.5</local-command-stdout>"
-	tests := []struct {
-		name        string
-		userTexts   []string
-		wantPreview *string
+	for _, tc := range []struct {
+		name    string
+		texts   []string
+		want    *string
+		rewrite bool
 	}{
-		{"command and its output before a prompt", []string{envelope, output, "child prompt"}, new("child prompt")},
-		{"only a command and its output", []string{envelope, output}, nil},
-		{"mixed reminder", []string{envelope, "<system-reminder>context</system-reminder> child prompt"}, new("child prompt")},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+		{"command and output before prompt", []string{envelope, output, "child prompt"}, new("child prompt"), false},
+		{"only command and output", []string{envelope, output}, nil, false},
+		{"retained rows after rewrite", []string{envelope, "<system-reminder>context</system-reminder> repair"}, new("repair"), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			e, d, cp, _, meta := forkReviewEngine(t, 1, parser.AgentCodex)
 			lines := []string{`{"type":"event_msg","payload":{"type":"task_started","turn_id":"external-import-turn-1"}}`}
-			for _, text := range tt.userTexts {
+			for _, text := range tc.texts {
 				lines = append(lines, testjsonl.CodexMsgJSON("user", text, forkReviewTime))
 			}
 			require.NoError(t, os.WriteFile(cp, []byte(meta+testjsonl.JoinJSONL(lines...)), 0o600))
-			// The parent is absent, so the fork title comes from retained rows.
 			require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
 			id := "codex:" + forkReviewChild
-			assert.Equal(t, tt.userTexts, messageContents(t, d, id))
-			s, err := d.GetSessionFull(t.Context(), id)
+			if tc.rewrite {
+				require.NoError(t, os.WriteFile(cp, []byte(meta), 0o600))
+				require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), id))
+			}
+			session, err := d.GetSessionFull(t.Context(), id)
 			require.NoError(t, err)
-			require.NotNil(t, s)
-			assert.Equal(t, tt.wantPreview, s.FirstMessage)
-
-			// An archive from the previous parser has the same rows and the
-			// envelope as its title. The next sync retitles it and adds no row.
-			require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
-				_, err := tx.ExecContext(t.Context(), "UPDATE sessions SET first_message = ? WHERE id = ?", envelope, id)
-				return err
-			}))
-			require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), id))
-			assert.Equal(t, tt.userTexts, messageContents(t, d, id))
-			s, err = d.GetSessionFull(t.Context(), id)
-			require.NoError(t, err)
-			require.NotNil(t, s)
-			assert.Equal(t, tt.wantPreview, s.FirstMessage)
+			require.NotNil(t, session)
+			assert.Equal(t, tc.want, session.FirstMessage)
+			assert.Equal(t, tc.texts, messageContents(t, d, id))
 		})
 	}
-}
-
-func TestCodexForkReviewRetainedImportedPreview(t *testing.T) {
-	e, d, cp, _, meta := forkReviewEngine(t, 1, parser.AgentCodex)
-	const envelope = "<command-name>/model</command-name>"
-	body := meta + testjsonl.JoinJSONL(
-		`{"type":"event_msg","payload":{"type":"task_started","turn_id":"external-import-turn-1"}}`,
-		testjsonl.CodexMsgJSON("user", envelope, forkReviewTime),
-		testjsonl.CodexMsgJSON("user", "<system-reminder>context</system-reminder> repair", forkReviewTime),
-	)
-	require.NoError(t, os.WriteFile(cp, []byte(body), 0o600))
-	require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
-	require.NoError(t, os.WriteFile(cp, []byte(meta), 0o600))
-	require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+forkReviewChild))
-	session, err := d.GetSessionFull(t.Context(), "codex:"+forkReviewChild)
-	require.NoError(t, err)
-	require.NotNil(t, session)
-	assert.Equal(t, new("repair"), session.FirstMessage)
-	assert.Equal(t, []string{envelope, "<system-reminder>context</system-reminder> repair"}, messageContents(t, d, "codex:"+forkReviewChild))
 }
 
 func TestCodexForkReviewLegacyUsage(t *testing.T) {

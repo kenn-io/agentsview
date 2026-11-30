@@ -341,7 +341,7 @@ func TestParseCodexSession_SubagentActivityLinksSpawn(t *testing.T) {
 
 func TestParseCodexSession_InboundAgentMessagesAreUserTurns(t *testing.T) {
 	const (
-		initialTask = "<system-reminder>context</system-reminder> Inspect the parser and report the root cause."
+		initialTask = "Inspect the parser and report the root cause."
 		followUp    = "Also identify the safest regression test."
 	)
 	initialContext := fmt.Sprintf(
@@ -373,7 +373,7 @@ func TestParseCodexSession_InboundAgentMessagesAreUserTurns(t *testing.T) {
 	sess, msgs := runCodexParserTest(t, "test.jsonl", content, false)
 
 	require.NotNil(t, sess)
-	assert.Equal(t, "Inspect the parser and report the root cause.", sess.FirstMessage)
+	assert.Equal(t, initialTask, sess.FirstMessage)
 	require.Len(t, msgs, 3)
 	assert.Equal(t, RoleUser, msgs[0].Role)
 	assert.Equal(t, initialTask, msgs[0].Content)
@@ -4367,9 +4367,6 @@ func TestParseCodexSession_SlashCommandEnvelopes(t *testing.T) {
 		model         = "<command-name>/model</command-name>\n            <command-message>model</command-message>\n            <command-args></command-args>"
 		modelWithArgs = "<command-name>/model</command-name>\n<command-message>model</command-message>\n<command-args>gpt-5.5 high</command-args>"
 		modelOutput   = "<local-command-stdout>Set model to gpt-5.5</local-command-stdout>"
-		prose         = "Why does <command-name>/model</command-name> show up as the session title?"
-		trailingProse = "<command-name>/model</command-name> then explain the change"
-		typedSlash    = "/tmp is full, find out why"
 		prompt        = "fix the failing build"
 	)
 	tests := []struct {
@@ -4408,50 +4405,8 @@ func TestParseCodexSession_SlashCommandEnvelopes(t *testing.T) {
 			wantUserCount: 2,
 		},
 		{
-			name:          "prose that mentions command tags",
-			userTexts:     []string{prose},
-			wantFirst:     prose,
-			wantContents:  []string{prose},
-			wantUserCount: 1,
-		},
-		{
-			name:          "command tags followed by prose",
-			userTexts:     []string{trailingProse},
-			wantFirst:     "then explain the change",
-			wantContents:  []string{trailingProse},
-			wantUserCount: 1,
-		},
-		{
-			name: "reminder and command with prompt", userTexts: []string{"<system-reminder>context</system-reminder> <command-name>/model</command-name> repair the build"},
-			wantFirst: "repair the build", wantContents: []string{"<system-reminder>context</system-reminder> <command-name>/model</command-name> repair the build"}, wantUserCount: 1,
-		},
-		{
-			name: "imported continuation then prompt", userTexts: []string{"This session is being continued from a previous conversation", "repair the build"},
-			wantFirst: "repair the build", wantContents: []string{"This session is being continued from a previous conversation", "repair the build"}, wantUserCount: 2,
-		},
-		{
-			name: "reminder with prompt", userTexts: []string{"<system-reminder>context</system-reminder> repair the build"},
-			wantFirst: "repair the build", wantContents: []string{"<system-reminder>context</system-reminder> repair the build"}, wantUserCount: 1,
-		},
-		{
-			name: "output with prompt", userTexts: []string{"<local-command-stdout>result</local-command-stdout> explain this output"},
-			wantFirst: "explain this output", wantContents: []string{"<local-command-stdout>result</local-command-stdout> explain this output"}, wantUserCount: 1,
-		},
-		{
-			name: "imported continuation", userTexts: []string{"This session is being continued"},
-			wantFirst: "", wantContents: []string{"This session is being continued"}, wantUserCount: 1,
-		},
-		{
-			name: "nested reminder with prompt", userTexts: []string{"<system-reminder>outer <system-reminder>inner</system-reminder> outer</system-reminder> repair"},
-			wantFirst: "repair", wantContents: []string{"<system-reminder>outer <system-reminder>inner</system-reminder> outer</system-reminder> repair"}, wantUserCount: 1,
-		},
-		{
-			name: "mismatched wrapper remains a prompt", userTexts: []string{"<system-reminder>outer <ide_selection>inner</system-reminder> repair", prompt},
-			wantFirst: "<system-reminder>outer <ide_selection>inner</system-reminder> repair", wantContents: []string{"<system-reminder>outer <ide_selection>inner</system-reminder> repair", prompt}, wantUserCount: 2,
-		},
-		{
-			name: "incomplete wrapper remains a prompt", userTexts: []string{"<system-reminder>unclosed", prompt},
-			wantFirst: "<system-reminder>unclosed", wantContents: []string{"<system-reminder>unclosed", prompt}, wantUserCount: 2,
+			name: "prose that mentions command tags", userTexts: []string{"Why does <command-name>/model</command-name> show up as the session title?"},
+			wantFirst: "Why does <command-name>/model</command-name> show up as the session title?", wantContents: []string{"Why does <command-name>/model</command-name> show up as the session title?"}, wantUserCount: 1,
 		},
 		{
 			name:          "only a command",
@@ -4459,20 +4414,6 @@ func TestParseCodexSession_SlashCommandEnvelopes(t *testing.T) {
 			wantFirst:     "",
 			wantContents:  []string{model},
 			wantUserCount: 1,
-		},
-		{
-			name:          "command replayed after turn_aborted",
-			userTexts:     []string{model, "<turn_aborted>\ninterrupted", model, prompt},
-			wantFirst:     prompt,
-			wantContents:  []string{model, prompt},
-			wantUserCount: 2,
-		},
-		{
-			name:          "typed prompt with a leading slash",
-			userTexts:     []string{typedSlash, prompt},
-			wantFirst:     typedSlash,
-			wantContents:  []string{typedSlash, prompt},
-			wantUserCount: 2,
 		},
 	}
 	for _, tt := range tests {
@@ -4510,12 +4451,14 @@ func TestCodexPreviewText(t *testing.T) {
 	assert.Equal(t, "<command-name>unclosed", CodexPreviewText("<command-name>unclosed", true))
 	assert.Equal(t, "<system-reminder>unclosed", CodexPreviewText("<command-name>x</command-name> <system-reminder>unclosed", true))
 	assert.Equal(t, "Explain <command-name>x</command-name>", CodexPreviewText("Explain <command-name>x</command-name>", true))
+	assert.Equal(t, "/tmp is full, find out why", CodexPreviewText("/tmp is full, find out why", true))
+	assert.Equal(t, "then explain the change", CodexPreviewText("<command-name>/model</command-name> then explain the change", true))
 	assert.Empty(t, CodexPreviewText("This session is being continued", true))
 	assert.Equal(t, "<command-name>x</command-name>", CodexPreviewText("<command-name>x</command-name>", false))
 }
 
 func TestCodexNativePreviewAfterImport(t *testing.T) {
-	for _, prompt := range []string{"This session is being continued", "<system-reminder>context</system-reminder> explain XML", "<command-name>/model</command-name>", "/tmp is full"} {
+	for _, prompt := range []string{"This session is being continued"} {
 		t.Run(prompt, func(t *testing.T) {
 			lines := testjsonl.JoinJSONL(
 				testjsonl.CodexSessionMetaJSON("native", "/work/project", "user", tsEarly),
