@@ -299,7 +299,7 @@ func pgContentSearchPredicate(
 }
 
 func pgToolInputScoped(f db.ContentSearchFilter) bool {
-	return f.SessionID != "" || f.Project != "" || f.ExcludeProject != "" || f.Machine != "" || f.Agent != "" || f.GitBranchExact != "" || f.GitBranch != "" || f.Date != "" || f.DateFrom != "" || f.DateTo != "" || f.ActiveSince != "" || !f.ExcludeActiveSince.IsZero() || len(f.ExcludeSessionIDs) > 0 || (f.Scope != "" && f.Scope != "all")
+	return db.ContentSearchHasSessionScope(f, db.PostgresQueryDialect()) || len(db.NormalizeExcludeSessionIDs(f.ExcludeSessionIDs)) > 0 || (f.Scope != "" && f.Scope != "all")
 }
 
 // pgTrigramText reports whether a substring has a trigram pg_trgm can extract.

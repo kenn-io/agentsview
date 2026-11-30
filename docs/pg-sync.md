@@ -194,7 +194,8 @@ Add a target name to select a non-default connection. The command builds three
 indexes without blocking writes. It can take several minutes and use hundreds
 of MiB on a large archive. If it is interrupted, run it again. Push, serve, and
 hosted provisioning do not build these indexes. Very short searches can still
-scan, and common terms may need many index matches rechecked.
+scan. Very common terms can be slower after indexing, especially when paging
+through many matches that PostgreSQL must recheck.
 
 To keep PostgreSQL current automatically, run the foreground watcher:
 

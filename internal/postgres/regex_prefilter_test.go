@@ -100,3 +100,13 @@ func TestPGToolInputUnscopedTrigramPlan(t *testing.T) {
 		})
 	}
 }
+
+func TestPGToolInputScopedSessionVisibility(t *testing.T) {
+	for _, filter := range []db.ContentSearchFilter{
+		{IncludeChildren: true},
+		{IncludeAutomated: true},
+		{IncludeOneShot: true},
+	} {
+		assert.True(t, pgToolInputScoped(filter), "%+v", filter)
+	}
+}

@@ -135,6 +135,28 @@ func TestPGToolSearchIndexUpgrade(t *testing.T) {
 	}
 }
 
+func TestPGToolSearchRejectsMismatchedIndexes(t *testing.T) {
+	for _, tc := range []struct{ name, definition string }{
+		{"method", "ON tool_calls (input_json)"},
+		{"column", "ON tool_calls USING gin (result_content gin_trgm_ops)"},
+		{"table", "ON tool_result_events USING gin (content gin_trgm_ops)"},
+		{"partial", "ON tool_calls USING gin (input_json gin_trgm_ops) WHERE input_json <> ''"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const schema = "agentsview_tool_index_mismatch"
+			_, store := prepareToolSearchSchema(t, schema)
+			pg := store.DB()
+			ctx := t.Context()
+			_, err := pg.ExecContext(ctx, `DROP INDEX idx_tool_calls_input_trgm`)
+			require.NoError(t, err)
+			_, err = pg.ExecContext(ctx, `CREATE INDEX idx_tool_calls_input_trgm `+tc.definition)
+			require.NoError(t, err)
+			require.ErrorContains(t, BuildToolSearchIndexes(ctx, pg, schema, true), "different definition")
+			require.True(t, pgIndexValid(ctx, pg, schema, "idx_tool_calls_input_trgm"))
+		})
+	}
+}
+
 func TestPGToolSearchIndexInterruptedBuild(t *testing.T) {
 	const schema = "agentsview_tool_index_interrupted"
 	pgURL, store := prepareToolSearchSchema(t, schema)
@@ -247,7 +269,7 @@ func TestPGToolSearchOwnerInstallsMissingExtension(t *testing.T) {
 	}
 }
 
-func TestPGToolSearchIndexDeadlineDoesNotStopPush(t *testing.T) {
+func TestPGToolSearchDeadlinePushSkipsIndexBuild(t *testing.T) {
 	const schema = "agentsview_tool_index_deadline_push"
 	pgURL, store := prepareToolSearchSchema(t, schema)
 	pg := store.DB()
@@ -271,5 +293,6 @@ func TestPGToolSearchIndexDeadlineDoesNotStopPush(t *testing.T) {
 	result, err := publisher.Push(pushCtx, false, nil)
 	require.NoError(t, err)
 	require.Equal(t, 1, result.SessionsPushed)
+	require.False(t, pgIndexValid(ctx, pg, schema, "idx_tool_calls_input_trgm"))
 	require.NoError(t, blocker.Commit())
 }

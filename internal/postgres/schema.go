@@ -1452,7 +1452,9 @@ func createPartialIndexesPG(ctx context.Context, db pgSessionExecer) error {
 	return nil
 }
 
-var toolSearchIndexesPG = []struct{ name, table, expression string }{
+type toolSearchIndexPG struct{ name, table, expression string }
+
+var toolSearchIndexesPG = []toolSearchIndexPG{
 	{"idx_tool_calls_input_trgm", "tool_calls", "input_json"},
 	{"idx_tool_calls_result_trgm", "tool_calls", "result_content"},
 	{"idx_tool_result_events_content_trgm", "tool_result_events", "content"},
@@ -1538,16 +1540,8 @@ func createMissingToolSearchIndexesPG(ctx context.Context, pg *sql.DB, schema st
 	if !installExtension && ext != `"public"` {
 		return false, nil
 	}
-	allValid := func(query hostedQuerier) bool {
-		for _, index := range toolSearchIndexesPG {
-			if !pgIndexValid(ctx, query, schema, index.name) {
-				return false
-			}
-		}
-		return true
-	}
-	if allValid(pg) {
-		return true, nil
+	if ready, err := toolSearchIndexesReady(ctx, pg, schema); err != nil || ready {
+		return ready, err
 	}
 	conn, err := pg.Conn(ctx)
 	if err != nil {
@@ -1576,7 +1570,11 @@ func createMissingToolSearchIndexesPG(ctx context.Context, pg *sql.DB, schema st
 		}
 	}()
 	for _, index := range toolSearchIndexesPG {
-		if pgIndexValid(ctx, conn, schema, index.name) {
+		ready, err := toolSearchIndexReady(ctx, conn, schema, index)
+		if err != nil {
+			return false, err
+		}
+		if ready {
 			continue
 		}
 		if _, err = conn.ExecContext(ctx, `DROP INDEX CONCURRENTLY IF EXISTS `+quotedSchema+`.`+index.name); err != nil {
@@ -1586,7 +1584,44 @@ func createMissingToolSearchIndexesPG(ctx context.Context, pg *sql.DB, schema st
 			return false, err
 		}
 	}
-	return allValid(conn), nil
+	return toolSearchIndexesReady(ctx, conn, schema)
+}
+
+func toolSearchIndexesReady(ctx context.Context, db hostedQuerier, schema string) (bool, error) {
+	ready := true
+	for _, index := range toolSearchIndexesPG {
+		valid, err := toolSearchIndexReady(ctx, db, schema, index)
+		if err != nil {
+			return false, err
+		}
+		ready = ready && valid
+	}
+	return ready, nil
+}
+
+func toolSearchIndexReady(ctx context.Context, db hostedQuerier, schema string, index toolSearchIndexPG) (bool, error) {
+	var valid, matches bool
+	err := db.QueryRowContext(ctx, `SELECT i.indisvalid,
+		COALESCE(am.amname = 'gin' AND tbl.relname = $3 AND a.attname = $4
+		AND i.indnkeyatts = 1 AND i.indnatts = 1 AND i.indpred IS NULL
+		AND i.indexprs IS NULL AND opc.opcname = 'gin_trgm_ops', FALSE)
+		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		JOIN pg_index i ON i.indexrelid = c.oid
+		JOIN pg_class tbl ON tbl.oid = i.indrelid
+		JOIN pg_am am ON am.oid = c.relam
+		LEFT JOIN pg_attribute a ON a.attrelid = tbl.oid AND a.attnum = i.indkey[0]
+		LEFT JOIN pg_opclass opc ON opc.oid = i.indclass[0]
+		WHERE n.nspname = $1 AND c.relname = $2`, schema, index.name, index.table, index.expression).Scan(&valid, &matches)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !matches {
+		return false, fmt.Errorf("index %s has a different definition", index.name)
+	}
+	return valid, nil
 }
 
 // backfillIsAutomatedPG corrects stale automation verdicts. Per-row
