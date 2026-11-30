@@ -999,6 +999,121 @@ func TestInferSkillNameShellCommandsAndNixStore(t *testing.T) {
 			cmd:  "cat /skills/2fa/SKILL.md",
 			want: "2fa",
 		},
+		{
+			name: "conditional OR assignment invalidates prior binding",
+			cmd:  `d=/skills/old; true || d=/skills/new; cat "$d/SKILL.md"`,
+			want: "",
+		},
+		{
+			name: "conditional AND assignment after general command invalidates prior binding",
+			cmd:  `d=/skills/old; false && d=/skills/new; cat "$d/SKILL.md"`,
+			want: "",
+		},
+		{
+			name: "conditional AND assignment visible within same AND chain",
+			cmd:  `test -d /skills && d=/skills/new && cat "$d/SKILL.md"`,
+			want: "new",
+		},
+		{
+			name: "pipeline assignment does not persist",
+			cmd:  `d=/skills/old; d=/skills/new | cat; cat "$d/SKILL.md"`,
+			want: "",
+		},
+		{
+			name: "background assignment does not persist",
+			cmd:  `d=/skills/old; d=/skills/new & cat "$d/SKILL.md"`,
+			want: "",
+		},
+		{
+			name: "chained unconditional AND assignments persist",
+			cmd:  `base=/a/b && d=$base/foo && cat "$d/SKILL.md"`,
+			want: "foo",
+		},
+		{
+			name: "multi-assignment expands left to right",
+			cmd:  `base=/skills/old; base=/skills/new d=$base; cat "$d/SKILL.md"`,
+			want: "new",
+		},
+		{
+			name: "escaped quote in earlier segment does not swallow read",
+			cmd:  `echo "a\"b"; cat /skills/foo/SKILL.md`,
+			want: "foo",
+		},
+		{
+			name: "escaped variable reference inside double quotes stays unresolved",
+			cmd:  `d=/skills/foo; cat "\$d/SKILL.md"`,
+			want: "",
+		},
+		{
+			name: "escaped variable reference unquoted stays unresolved",
+			cmd:  `d=/skills/foo; cat \$d/SKILL.md`,
+			want: "",
+		},
+		{
+			name: "escaped semicolon does not start a new command",
+			cmd:  `echo \; cat /skills/foo/SKILL.md`,
+			want: "",
+		},
+		{
+			name: "trailing comment does not block assignment",
+			cmd:  "d=/skills/old; d=/skills/new # switch\ncat \"$d/SKILL.md\"",
+			want: "new",
+		},
+		{
+			name: "commented-out assignment is ignored",
+			cmd:  "# example; d=/skills/foo\ncat \"$d/SKILL.md\"",
+			want: "",
+		},
+		{
+			name: "quote inside comment does not swallow later command",
+			cmd:  "# don't break quotes\ncat /skills/foo/SKILL.md",
+			want: "foo",
+		},
+		{
+			name: "heredoc body is not treated as executed command",
+			cmd:  "tee run.sh <<'EOF'\ncat /skills/foo/SKILL.md\nEOF",
+			want: "",
+		},
+		{
+			name: "command after heredoc delimiter still runs",
+			cmd:  "tee run.sh <<'EOF'\ncat /skills/foo/SKILL.md\nEOF\ncat /skills/bar/SKILL.md",
+			want: "bar",
+		},
+		{
+			name: "tab-stripped heredoc body is ignored",
+			cmd:  "tee run.sh <<-EOF\n\tcat /skills/foo/SKILL.md\n\tEOF\ncat /skills/bar/SKILL.md",
+			want: "bar",
+		},
+		{
+			name: "backslash-newline continuation keeps command intact",
+			cmd:  "cat \\\n/skills/foo/SKILL.md",
+			want: "foo",
+		},
+		{
+			name: "append assignment updates bound variable",
+			cmd:  `d=/skills; d+=/foo; cat "$d/SKILL.md"`,
+			want: "foo",
+		},
+		{
+			name: "append assignment on unbound variable stays unresolved",
+			cmd:  `d+=/foo; cat "$d/SKILL.md"`,
+			want: "",
+		},
+		{
+			name: "assignment in loop body invalidates prior binding",
+			cmd:  `d=/skills/old; for x in 1; do d=/skills/new; done; cat "$d/SKILL.md"`,
+			want: "",
+		},
+		{
+			name: "windows drive root yields empty name",
+			cmd:  `cat C:\SKILL.md`,
+			want: "",
+		},
+		{
+			name: "windows named skill directory yields folder name",
+			cmd:  `cat C:\skills\foo\SKILL.md`,
+			want: "foo",
+		},
 	}
 
 	for _, discoveryDisabled := range []bool{false, true} {
@@ -1100,6 +1215,11 @@ func TestInferSkillNameValidationAcrossParsers(t *testing.T) {
 		{"nix store SKILL.md", "/nix/store/1wblblvsqzpzfcp114z7rr0xgfxkyqm0-SKILL.md/SKILL.md", ""},
 		{"nix store named", "/nix/store/zvn44cry56jxg9lqb6b9jb6cdwkbk9-hm_sqlopt/SKILL.md", "hm_sqlopt"},
 		{"nix store bare hash", "/nix/store/k9258qyqyaq0dayx5mflzknlg07p7fjs/SKILL.md", ""},
+		{"space in dir not rescanned", "/skills/has space/SKILL.md", ""},
+		{"unresolved var with space not rescanned", "$ROOT/has space/foo/SKILL.md", ""},
+		{"cmd subst with space not rescanned", "/skills/$(printf x)/review/SKILL.md", ""},
+		{"windows drive root", `C:\SKILL.md`, ""},
+		{"windows named dir", `C:\skills\foo\SKILL.md`, "foo"},
 	}
 	for _, discoveryDisabled := range []bool{false, true} {
 		mode := "discovery-enabled"
@@ -1132,9 +1252,12 @@ func TestInferSkillNameValidationAcrossParsers(t *testing.T) {
 				})
 			}
 
-			// Pi skill:// URI validation also rejects unresolved vars and bare versions.
+			// Pi skill:// URI validation also rejects unresolved vars, bare versions,
+			// and invalid URIs with trailing SKILL.md resource paths.
 			assert.Empty(t, inferPiSkillName(ctx, "read", `{"path":"skill://$s/SKILL.md"}`, ""))
 			assert.Empty(t, inferPiSkillName(ctx, "read", `{"path":"skill://0.3"}`, ""))
+			assert.Empty(t, inferPiSkillName(ctx, "read", `{"path":"skill://0.3/references/SKILL.md"}`, ""))
+			assert.Equal(t, "create-plan", inferPiSkillName(ctx, "read", `{"path":"skill://create-plan/references/SKILL.md"}`, ""))
 		})
 	}
 }

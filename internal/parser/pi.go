@@ -637,7 +637,11 @@ func inferPiSkillName(ctx context.Context, toolName, inputJSON, sessionCwd strin
 		// directory first, mirroring the OpenCode parser.
 		for _, key := range []string{"path", "file_path"} {
 			fp := gjson.Get(inputJSON, key).Str
-			if skill, ok := piSkillURISkillName(fp); ok {
+			if isPiSkillURI(fp) {
+				// A recognized skill:// URI is authoritative: an invalid
+				// URI name must not fall through to filesystem-path
+				// inference (e.g. skill://0.3/references/SKILL.md -> "references").
+				skill, _ := piSkillURISkillName(fp)
 				return skill
 			}
 			if fp != "" && sessionCwd != "" {
@@ -649,6 +653,10 @@ func inferPiSkillName(ctx context.Context, toolName, inputJSON, sessionCwd strin
 		return inferSkillNameFromJSONPaths(ctx, inputJSON)
 	}
 	return inferCodexSkillNameWithBase(ctx, toolName, inputJSON, sessionCwd)
+}
+
+func isPiSkillURI(path string) bool {
+	return strings.HasPrefix(strings.TrimSpace(path), "skill://")
 }
 
 // piSkillURISkillName extracts the decoded skill name from the

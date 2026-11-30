@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"io"
+	"maps"
 	"os"
 	pathpkg "path"
 	"path/filepath"
@@ -88,75 +89,237 @@ func inferCodexSkillNameWithBase(ctx context.Context, toolName, inputJSON, fallb
 // own leading verb: only read commands (cat/sed/... and grep/rg) yield
 // paths, so SKILL.md in an unrelated segment (e.g. `echo SKILL.md`) is
 // ignored, and a grep/rg search pattern is not mistaken for a file.
-// Simple NAME=value assignments in earlier segments are substituted
-// lexically into subsequent segments; loop variables and unresolved
-// expansions are never guessed.
+// Simple NAME=value assignments known to execute in the current shell
+// are substituted lexically into subsequent segments; loop variables,
+// conditional/subshell assignments, and unresolved expansions are never
+// guessed.
 func skillPathsFromCommand(cmd string) []string {
 	var paths []string
 	var vars map[string]string
+	var condVars map[string]string
+	lastWasUncondAssign := false
+	compoundDepth := 0
+
 	for _, seg := range splitShellSegments(cmd) {
-		tokens := tokenizeCommandWithVars(seg, vars)
-		if len(tokens) == 0 {
+		if seg.prevOp != "&&" {
+			condVars = nil
+			lastWasUncondAssign = false
+		}
+
+		rawWords := splitRawShellWords(seg.text)
+		if len(rawWords) == 0 {
+			lastWasUncondAssign = false
 			continue
 		}
-		if updateShellVars(&vars, tokens) {
+
+		leadWord := expandRawShellWord(rawWords[0], nil)
+		switch leadWord {
+		case "if", "for", "while", "until", "case":
+			compoundDepth++
+		case "fi", "done", "esac":
+			if compoundDepth > 0 {
+				compoundDepth--
+			}
+		}
+
+		inSubshell := seg.prevOp == "|" || seg.nextOp == "|" || seg.nextOp == "&"
+		isUnconditional := compoundDepth == 0 && !inSubshell &&
+			(seg.prevOp == "" || seg.prevOp == ";" || seg.prevOp == "\n" || seg.prevOp == "&" ||
+				(seg.prevOp == "&&" && lastWasUncondAssign))
+		inCondAnd := compoundDepth == 0 && !inSubshell && seg.prevOp == "&&" && !lastWasUncondAssign
+
+		if handled, persisted := applyShellVarStatement(&vars, &condVars, rawWords, isUnconditional, inCondAnd); handled {
+			lastWasUncondAssign = persisted
 			continue
 		}
+
+		invalidateMutatedShellVars(&vars, &condVars, rawWords)
+		activeVars := mergeShellVars(vars, condVars)
+		tokens := tokenizeCommandWithVars(seg.text, activeVars)
 		paths = append(paths, skillPathsFromTokens(tokens)...)
+		lastWasUncondAssign = false
 	}
 	return paths
 }
 
+type shellSegment struct {
+	text   string
+	prevOp string
+	nextOp string
+}
+
+type shellHeredoc struct {
+	delim     string
+	stripTabs bool
+}
+
+func isDoubleQuotedShellEscape(c byte) bool {
+	switch c {
+	case '"', '\\', '$', '`':
+		return true
+	default:
+		return false
+	}
+}
+
+func isUnquotedShellEscape(c byte) bool {
+	switch c {
+	case '\'', '"', '`', '$', '\\', ';', '|', '&', '>', '<', '(', ')', '#', ' ', '\t':
+		return true
+	default:
+		return false
+	}
+}
+
+func skipLineContinuation(s string, i int) (int, bool) {
+	if s[i] != '\\' || i+1 >= len(s) {
+		return 0, false
+	}
+	if s[i+1] == '\n' {
+		return 2, true
+	}
+	if s[i+1] == '\r' && i+2 < len(s) && s[i+2] == '\n' {
+		return 3, true
+	}
+	return 0, false
+}
+
 // splitShellSegments splits a shell command on unquoted control operators
 // (&&, ||, ;, &, |, and newline) outside single quotes, double quotes,
-// backticks, and $(...) command substitutions.
-func splitShellSegments(cmd string) []string {
-	var segments []string
+// backticks, and $(...) command substitutions, honoring escapes, comments,
+// line continuations, and heredoc bodies.
+func splitShellSegments(cmd string) []shellSegment {
+	var segments []shellSegment
 	var stack []byte
-	start := 0
-	emit := func(end int) {
-		if seg := strings.TrimSpace(cmd[start:end]); seg != "" {
-			segments = append(segments, seg)
+	var segBuf strings.Builder
+	var pendingHeredocs []shellHeredoc
+	prevOp := ""
+	atWordStart := true
+
+	emit := func(nextOp string) {
+		if text := strings.TrimSpace(segBuf.String()); text != "" {
+			segments = append(segments, shellSegment{
+				text:   text,
+				prevOp: prevOp,
+				nextOp: nextOp,
+			})
 		}
+		segBuf.Reset()
+		prevOp = nextOp
+		atWordStart = true
 	}
+
 	for i := 0; i < len(cmd); i++ {
 		c := cmd[i]
 		if len(stack) == 0 {
+			if n, ok := skipLineContinuation(cmd, i); ok {
+				i += n - 1
+				continue
+			}
+			if c == '\\' && i+1 < len(cmd) && isUnquotedShellEscape(cmd[i+1]) {
+				segBuf.WriteByte(c)
+				segBuf.WriteByte(cmd[i+1])
+				i++
+				atWordStart = false
+				continue
+			}
+			if c == '#' && atWordStart {
+				for i+1 < len(cmd) && cmd[i+1] != '\n' {
+					i++
+				}
+				continue
+			}
 			switch c {
+			case ' ', '\t', '\r':
+				segBuf.WriteByte(c)
+				atWordStart = true
 			case '\'', '"', '`':
 				stack = append(stack, c)
+				segBuf.WriteByte(c)
+				atWordStart = false
 			case '$':
 				if i+1 < len(cmd) && cmd[i+1] == '(' {
 					stack = append(stack, '(')
+					segBuf.WriteString("$(")
 					i++
+				} else {
+					segBuf.WriteByte(c)
 				}
-			case ';', '\n':
-				emit(i)
-				start = i + 1
-			case '|':
-				emit(i)
-				if i+1 < len(cmd) && cmd[i+1] == '|' {
-					i++
-				}
-				start = i + 1
-			case '&':
-				if i > 0 && cmd[i-1] == '>' {
+				atWordStart = false
+			case '<':
+				if i+1 < len(cmd) && cmd[i+1] == '<' {
+					if i+2 < len(cmd) && cmd[i+2] == '<' {
+						segBuf.WriteString("<<<")
+						i += 2
+						atWordStart = false
+						continue
+					}
+					hd, nextIdx := parseHeredocHeader(cmd, i, &segBuf)
+					if hd.delim != "" {
+						pendingHeredocs = append(pendingHeredocs, hd)
+					}
+					i = nextIdx - 1
+					atWordStart = false
 					continue
 				}
-				emit(i)
-				if i+1 < len(cmd) && cmd[i+1] == '&' {
-					i++
+				segBuf.WriteByte(c)
+				atWordStart = false
+			case ';':
+				emit(";")
+			case '\n':
+				emit("\n")
+				if len(pendingHeredocs) > 0 {
+					nextPos := consumeHeredocBodies(cmd, i+1, pendingHeredocs)
+					pendingHeredocs = nil
+					if nextPos > len(cmd) {
+						return segments
+					}
+					i = nextPos - 1
 				}
-				start = i + 1
+			case '|':
+				if i+1 < len(cmd) && cmd[i+1] == '|' {
+					emit("||")
+					i++
+				} else {
+					emit("|")
+				}
+			case '&':
+				if i > 0 && cmd[i-1] == '>' {
+					segBuf.WriteByte(c)
+					atWordStart = false
+					continue
+				}
+				if i+1 < len(cmd) && cmd[i+1] == '&' {
+					emit("&&")
+					i++
+				} else {
+					emit("&")
+				}
+			default:
+				segBuf.WriteByte(c)
+				atWordStart = false
 			}
 			continue
 		}
+
 		switch stack[len(stack)-1] {
 		case '\'':
+			segBuf.WriteByte(c)
 			if c == '\'' {
 				stack = stack[:len(stack)-1]
 			}
 		case '"':
+			if n, ok := skipLineContinuation(cmd, i); ok {
+				i += n - 1
+				continue
+			}
+			if c == '\\' && i+1 < len(cmd) && isDoubleQuotedShellEscape(cmd[i+1]) {
+				segBuf.WriteByte(c)
+				segBuf.WriteByte(cmd[i+1])
+				i++
+				continue
+			}
+			segBuf.WriteByte(c)
 			switch c {
 			case '"':
 				stack = stack[:len(stack)-1]
@@ -165,10 +328,18 @@ func splitShellSegments(cmd string) []string {
 			case '$':
 				if i+1 < len(cmd) && cmd[i+1] == '(' {
 					stack = append(stack, '(')
+					segBuf.WriteByte('(')
 					i++
 				}
 			}
 		case '`':
+			if c == '\\' && i+1 < len(cmd) && (cmd[i+1] == '`' || cmd[i+1] == '\\' || cmd[i+1] == '$') {
+				segBuf.WriteByte(c)
+				segBuf.WriteByte(cmd[i+1])
+				i++
+				continue
+			}
+			segBuf.WriteByte(c)
 			switch c {
 			case '`':
 				stack = stack[:len(stack)-1]
@@ -177,10 +348,18 @@ func splitShellSegments(cmd string) []string {
 			case '$':
 				if i+1 < len(cmd) && cmd[i+1] == '(' {
 					stack = append(stack, '(')
+					segBuf.WriteByte('(')
 					i++
 				}
 			}
 		case '(':
+			if c == '\\' && i+1 < len(cmd) && isUnquotedShellEscape(cmd[i+1]) {
+				segBuf.WriteByte(c)
+				segBuf.WriteByte(cmd[i+1])
+				i++
+				continue
+			}
+			segBuf.WriteByte(c)
 			switch c {
 			case ')':
 				stack = stack[:len(stack)-1]
@@ -191,59 +370,418 @@ func splitShellSegments(cmd string) []string {
 			}
 		}
 	}
-	emit(len(cmd))
+	emit("")
 	return segments
 }
 
-// updateShellVars records simple NAME=value assignments and clears
-// variables mutated by loop headers or unset. It reports whether the
-// segment was consumed as a variable statement rather than a command.
-func updateShellVars(vars *map[string]string, tokens []string) bool {
-	if len(tokens) == 0 {
-		return false
+func parseHeredocHeader(cmd string, i int, segBuf *strings.Builder) (shellHeredoc, int) {
+	segBuf.WriteString("<<")
+	j := i + 2
+	stripTabs := false
+	if j < len(cmd) && cmd[j] == '-' {
+		stripTabs = true
+		segBuf.WriteByte('-')
+		j++
 	}
-	switch tokens[0] {
-	case "for":
-		if len(tokens) >= 2 && isShellVarName(tokens[1]) && *vars != nil {
-			delete(*vars, tokens[1])
+	for j < len(cmd) && (cmd[j] == ' ' || cmd[j] == '\t') {
+		segBuf.WriteByte(cmd[j])
+		j++
+	}
+	var delim strings.Builder
+	for j < len(cmd) {
+		ch := cmd[j]
+		if ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' ||
+			ch == ';' || ch == '|' || ch == '&' || ch == '<' || ch == '>' || ch == '#' {
+			break
 		}
-		return true
-	case "unset":
-		if *vars != nil {
-			for _, arg := range tokens[1:] {
-				delete(*vars, arg)
+		switch ch {
+		case '\'', '"':
+			q := ch
+			segBuf.WriteByte(q)
+			j++
+			for j < len(cmd) {
+				segBuf.WriteByte(cmd[j])
+				if cmd[j] == q {
+					j++
+					break
+				}
+				delim.WriteByte(cmd[j])
+				j++
+			}
+		case '\\':
+			if j+1 < len(cmd) && cmd[j+1] != '\n' {
+				segBuf.WriteByte(ch)
+				segBuf.WriteByte(cmd[j+1])
+				delim.WriteByte(cmd[j+1])
+				j += 2
+				continue
+			}
+			segBuf.WriteByte(ch)
+			delim.WriteByte(ch)
+			j++
+		default:
+			segBuf.WriteByte(ch)
+			delim.WriteByte(ch)
+			j++
+		}
+	}
+	return shellHeredoc{delim: delim.String(), stripTabs: stripTabs}, j
+}
+
+func consumeHeredocBodies(cmd string, pos int, heredocs []shellHeredoc) int {
+	for _, hd := range heredocs {
+		for pos <= len(cmd) {
+			if pos >= len(cmd) {
+				return len(cmd) + 1
+			}
+			nl := strings.IndexByte(cmd[pos:], '\n')
+			var lineEnd int
+			var nextPos int
+			if nl < 0 {
+				lineEnd = len(cmd)
+				nextPos = len(cmd) + 1
+			} else {
+				lineEnd = pos + nl
+				nextPos = lineEnd + 1
+			}
+			line := strings.TrimSuffix(cmd[pos:lineEnd], "\r")
+			if hd.stripTabs {
+				line = strings.TrimLeft(line, "\t")
+			}
+			pos = nextPos
+			if line == hd.delim {
+				break
 			}
 		}
-		return true
 	}
+	return pos
+}
 
-	assignTokens := tokens
-	if len(assignTokens) >= 2 {
-		switch assignTokens[0] {
-		case "export", "local", "readonly":
-			assignTokens = assignTokens[1:]
+// splitRawShellWords splits a command segment into raw (unexpanded,
+// still-quoted) shell words, dropping output redirection targets.
+func splitRawShellWords(seg string) []string {
+	var words []string
+	var cur strings.Builder
+	var stack []byte
+	inWord := false
+	skipNext := false
+	flush := func() {
+		if !inWord {
+			return
 		}
-	}
-	for _, tok := range assignTokens {
-		name, _, ok := strings.Cut(tok, "=")
-		if !ok || !isShellVarName(name) {
-			return false
+		if skipNext {
+			skipNext = false
+		} else {
+			words = append(words, cur.String())
 		}
+		cur.Reset()
+		inWord = false
 	}
-	for _, tok := range assignTokens {
-		name, val, _ := strings.Cut(tok, "=")
-		if skillPathHasShellExpansion(val) {
-			if *vars != nil {
-				delete(*vars, name)
+	for i := 0; i < len(seg); i++ {
+		c := seg[i]
+		if len(stack) == 0 {
+			if n, ok := skipLineContinuation(seg, i); ok {
+				i += n - 1
+				continue
+			}
+			if c == '\\' && i+1 < len(seg) && isUnquotedShellEscape(seg[i+1]) {
+				cur.WriteByte(c)
+				cur.WriteByte(seg[i+1])
+				inWord = true
+				i++
+				continue
+			}
+			switch c {
+			case '\'', '"', '`':
+				stack = append(stack, c)
+				cur.WriteByte(c)
+				inWord = true
+			case ' ', '\t', '\n', '\r':
+				flush()
+			case '>':
+				flush()
+				skipNext = true
+			case '$':
+				if i+1 < len(seg) && seg[i+1] == '(' {
+					stack = append(stack, '(')
+					cur.WriteString("$(")
+					inWord = true
+					i++
+					continue
+				}
+				cur.WriteByte(c)
+				inWord = true
+			default:
+				cur.WriteByte(c)
+				inWord = true
 			}
 			continue
 		}
-		if *vars == nil {
-			*vars = make(map[string]string)
+		switch stack[len(stack)-1] {
+		case '\'':
+			cur.WriteByte(c)
+			if c == '\'' {
+				stack = stack[:len(stack)-1]
+			}
+		case '"':
+			if n, ok := skipLineContinuation(seg, i); ok {
+				i += n - 1
+				continue
+			}
+			if c == '\\' && i+1 < len(seg) && isDoubleQuotedShellEscape(seg[i+1]) {
+				cur.WriteByte(c)
+				cur.WriteByte(seg[i+1])
+				i++
+				continue
+			}
+			cur.WriteByte(c)
+			switch c {
+			case '"':
+				stack = stack[:len(stack)-1]
+			case '`':
+				stack = append(stack, '`')
+			case '$':
+				if i+1 < len(seg) && seg[i+1] == '(' {
+					stack = append(stack, '(')
+					cur.WriteByte('(')
+					i++
+				}
+			}
+		case '`':
+			if c == '\\' && i+1 < len(seg) && (seg[i+1] == '`' || seg[i+1] == '\\' || seg[i+1] == '$') {
+				cur.WriteByte(c)
+				cur.WriteByte(seg[i+1])
+				i++
+				continue
+			}
+			cur.WriteByte(c)
+			switch c {
+			case '`':
+				stack = stack[:len(stack)-1]
+			case '\'', '"':
+				stack = append(stack, c)
+			case '$':
+				if i+1 < len(seg) && seg[i+1] == '(' {
+					stack = append(stack, '(')
+					cur.WriteByte('(')
+					i++
+				}
+			}
+		case '(':
+			if c == '\\' && i+1 < len(seg) && isUnquotedShellEscape(seg[i+1]) {
+				cur.WriteByte(c)
+				cur.WriteByte(seg[i+1])
+				i++
+				continue
+			}
+			cur.WriteByte(c)
+			switch c {
+			case ')':
+				stack = stack[:len(stack)-1]
+			case '(':
+				stack = append(stack, '(')
+			case '\'', '"', '`':
+				stack = append(stack, c)
+			}
 		}
-		(*vars)[name] = val
 	}
-	return true
+	flush()
+	return words
+}
+
+func splitRawAssignment(word string) (name, rawRHS string, isAppend, ok bool) {
+	lhs, rhs, hasEq := strings.Cut(word, "=")
+	if !hasEq {
+		return "", "", false, false
+	}
+	if strings.HasSuffix(lhs, "+") {
+		isAppend = true
+		lhs = strings.TrimSuffix(lhs, "+")
+	}
+	if !isShellVarName(lhs) {
+		return "", "", false, false
+	}
+	return lhs, rhs, isAppend, true
+}
+
+func mergeShellVars(base, overlay map[string]string) map[string]string {
+	if len(overlay) == 0 {
+		return base
+	}
+	if len(base) == 0 {
+		return overlay
+	}
+	merged := make(map[string]string, len(base)+len(overlay))
+	maps.Copy(merged, base)
+	maps.Copy(merged, overlay)
+	return merged
+}
+
+func expandRawShellWord(raw string, vars map[string]string) string {
+	tokens := tokenizeCommandWithVars(raw, vars)
+	if len(tokens) == 0 {
+		return ""
+	}
+	return strings.Join(tokens, " ")
+}
+
+// applyShellVarStatement handles variable-only statements (assignments,
+// export/local/readonly assignments, for headers, and unset). Assignments
+// are evaluated left-to-right against the evolving variable map. Conditional
+// or subshell assignments invalidate the parent binding instead of persisting
+// uncertain values.
+func applyShellVarStatement(
+	vars, condVars *map[string]string,
+	rawWords []string,
+	isUnconditional, inCondAnd bool,
+) (handled, persistedUncond bool) {
+	if len(rawWords) == 0 {
+		return false, false
+	}
+	first := expandRawShellWord(rawWords[0], nil)
+	switch first {
+	case "for":
+		if len(rawWords) >= 2 {
+			name := expandRawShellWord(rawWords[1], nil)
+			if isShellVarName(name) {
+				delete(*vars, name)
+				delete(*condVars, name)
+			}
+		}
+		return true, false
+	case "unset":
+		for _, w := range rawWords[1:] {
+			name := expandRawShellWord(w, nil)
+			if isShellVarName(name) {
+				delete(*vars, name)
+				delete(*condVars, name)
+			}
+		}
+		return true, false
+	}
+
+	assignWords := rawWords
+	if len(assignWords) >= 2 {
+		switch first {
+		case "export", "local", "readonly":
+			assignWords = assignWords[1:]
+		}
+	}
+	for _, w := range assignWords {
+		if _, _, _, ok := splitRawAssignment(w); !ok {
+			return false, false
+		}
+	}
+
+	for _, w := range assignWords {
+		name, rawRHS, isAppend, _ := splitRawAssignment(w)
+		isArray := strings.HasPrefix(rawRHS, "(")
+		active := mergeShellVars(*vars, *condVars)
+		val := expandRawShellWord(rawRHS, active)
+
+		canEvaluate := !isArray && !skillPathHasShellExpansion(val)
+		if isAppend {
+			prev, hasPrev := active[name]
+			if !hasPrev {
+				canEvaluate = false
+			} else {
+				val = prev + val
+			}
+		}
+
+		if isUnconditional && canEvaluate {
+			if *vars == nil {
+				*vars = make(map[string]string)
+			}
+			(*vars)[name] = val
+			delete(*condVars, name)
+			continue
+		}
+
+		// Conditional, subshell, or unresolvable write: invalidate the
+		// parent binding so later commands never see a stale value.
+		delete(*vars, name)
+		if inCondAnd && canEvaluate {
+			if *condVars == nil {
+				*condVars = make(map[string]string)
+			}
+			(*condVars)[name] = val
+		} else {
+			delete(*condVars, name)
+		}
+	}
+	return true, isUnconditional
+}
+
+// invalidateMutatedShellVars clears tracked bindings that a non-assignment
+// statement may mutate (such as assignments after do/then/else, declare,
+// typeset, read, or printf -v).
+func invalidateMutatedShellVars(vars, condVars *map[string]string, rawWords []string) {
+	if len(*vars) == 0 && len(*condVars) == 0 {
+		return
+	}
+	words := rawWords
+	for len(words) > 0 {
+		w := expandRawShellWord(words[0], nil)
+		switch w {
+		case "do", "then", "else", "elif", "{", "(":
+			words = words[1:]
+			continue
+		}
+		break
+	}
+	if len(words) == 0 {
+		return
+	}
+	lead := expandRawShellWord(words[0], nil)
+	switch lead {
+	case "export", "local", "readonly", "declare", "typeset":
+		for _, w := range words[1:] {
+			if name, _, _, ok := splitRawAssignment(w); ok {
+				delete(*vars, name)
+				delete(*condVars, name)
+			} else if name := expandRawShellWord(w, nil); isShellVarName(name) {
+				delete(*vars, name)
+				delete(*condVars, name)
+			}
+		}
+		return
+	case "read":
+		for _, w := range words[1:] {
+			if strings.HasPrefix(w, "-") {
+				continue
+			}
+			if name := expandRawShellWord(w, nil); isShellVarName(name) {
+				delete(*vars, name)
+				delete(*condVars, name)
+			}
+		}
+		return
+	case "printf":
+		for i := 1; i+1 < len(words); i++ {
+			if expandRawShellWord(words[i], nil) == "-v" {
+				if name := expandRawShellWord(words[i+1], nil); isShellVarName(name) {
+					delete(*vars, name)
+					delete(*condVars, name)
+				}
+			}
+		}
+		return
+	}
+
+	// If control keywords were stripped (e.g. `do d=/skills/new`), any
+	// leading assignments belong to that compound body and may mutate the
+	// shell variable.
+	if len(words) < len(rawWords) {
+		for _, w := range words {
+			name, _, _, ok := splitRawAssignment(w)
+			if !ok {
+				break
+			}
+			delete(*vars, name)
+			delete(*condVars, name)
+		}
+	}
 }
 
 func isShellVarName(s string) bool {
@@ -375,6 +913,16 @@ func tokenizeCommandWithVars(seg string, vars map[string]string) []string {
 	for i := 0; i < len(seg); i++ {
 		c := seg[i]
 		if len(stack) == 0 {
+			if n, ok := skipLineContinuation(seg, i); ok {
+				i += n - 1
+				continue
+			}
+			if c == '\\' && i+1 < len(seg) && isUnquotedShellEscape(seg[i+1]) {
+				cur.WriteByte(seg[i+1])
+				inToken = true
+				i++
+				continue
+			}
 			switch c {
 			case '\'', '"':
 				stack = append(stack, c)
@@ -429,6 +977,18 @@ func tokenizeCommandWithVars(seg string, vars map[string]string) []string {
 				cur.WriteByte(c)
 			}
 		case '"':
+			if n, ok := skipLineContinuation(seg, i); ok {
+				i += n - 1
+				continue
+			}
+			if c == '\\' && i+1 < len(seg) && isDoubleQuotedShellEscape(seg[i+1]) {
+				if substDepth > 0 {
+					cur.WriteByte(c)
+				}
+				cur.WriteByte(seg[i+1])
+				i++
+				continue
+			}
 			switch c {
 			case '"':
 				stack = stack[:len(stack)-1]
@@ -461,6 +1021,12 @@ func tokenizeCommandWithVars(seg string, vars map[string]string) []string {
 				cur.WriteByte(c)
 			}
 		case '`':
+			if c == '\\' && i+1 < len(seg) && (seg[i+1] == '`' || seg[i+1] == '\\' || seg[i+1] == '$') {
+				cur.WriteByte(c)
+				cur.WriteByte(seg[i+1])
+				i++
+				continue
+			}
 			switch c {
 			case '`':
 				stack = stack[:len(stack)-1]
@@ -482,6 +1048,12 @@ func tokenizeCommandWithVars(seg string, vars map[string]string) []string {
 				cur.WriteByte(c)
 			}
 		case '(':
+			if c == '\\' && i+1 < len(seg) && isUnquotedShellEscape(seg[i+1]) {
+				cur.WriteByte(c)
+				cur.WriteByte(seg[i+1])
+				i++
+				continue
+			}
 			switch c {
 			case ')':
 				stack = stack[:len(stack)-1]
@@ -586,11 +1158,14 @@ func inferSkillNameFromJSONPaths(ctx context.Context, inputJSON string) string {
 		}
 		switch t := x.(type) {
 		case string:
-			// A JSON string value is already one unescaped path, so
-			// try it whole first — the free-text regex below splits
-			// on whitespace and would truncate paths with spaces.
-			if name := skillNameFromPath(ctx, t, baseDir); name != "" {
-				found = name
+			// A JSON string that is already a complete SKILL.md path is
+			// validated once; if rejected, do not rescan suffixes with the
+			// free-text regex (which would turn "/skills/has space/SKILL.md"
+			// into "space" or "$ROOT/has space/foo/SKILL.md" into "foo").
+			if isSkillMarkdownPath(strings.TrimSpace(t)) {
+				if name := skillNameFromPath(ctx, t, baseDir); name != "" {
+					found = name
+				}
 				return
 			}
 			for _, path := range skillPathsFromText(t) {
@@ -871,7 +1446,7 @@ func skillNameFromParentDir(rawPath string) string {
 	cleaned := pathpkg.Clean(strings.ReplaceAll(rawPath, "\\", "/"))
 	dir := pathpkg.Dir(cleaned)
 	base := pathpkg.Base(dir)
-	if base == "." || base == "/" || base == ".." {
+	if base == "." || base == "/" || base == ".." || (dir == base && isWindowsDriveRoot(dir)) {
 		return ""
 	}
 	parent := pathpkg.Dir(dir)
@@ -883,6 +1458,13 @@ func skillNameFromParentDir(rawPath string) string {
 		return rest
 	}
 	return base
+}
+
+func isWindowsDriveRoot(s string) bool {
+	if len(s) != 2 || s[1] != ':' {
+		return false
+	}
+	return (s[0] >= 'a' && s[0] <= 'z') || (s[0] >= 'A' && s[0] <= 'Z')
 }
 
 // validateSkillName accepts non-empty names starting with a letter or
