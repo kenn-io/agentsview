@@ -203,6 +203,14 @@ func decodePreflightedSegment(preflight segmentPreflight) ([]db.Message, error) 
 			record.DialogueText = &dialogue
 		}
 		for _, call := range record.ToolCalls {
+			if len(call.RepositoryContextReferences) > 0 && call.RepositoryReference == nil {
+				return nil, errors.New("repository context requires a repository reference")
+			}
+			for i := range call.RepositoryContextReferences {
+				if err := db.ValidateRepositoryReference(&call.RepositoryContextReferences[i]); err != nil {
+					return nil, err
+				}
+			}
 			if call.RepositoryReference != nil {
 				if record.Version < messageSegmentFormatVersion {
 					return nil, errors.New("repository reference requires message segment version 6")
@@ -415,16 +423,17 @@ func (m segmentMessage) dbMessage() db.Message {
 		msg.ToolCalls = make([]db.ToolCall, len(m.ToolCalls))
 		for i, call := range m.ToolCalls {
 			msg.ToolCalls[i] = db.ToolCall{
-				RepositoryReference: call.RepositoryReference,
-				ToolName:            call.ToolName,
-				Category:            call.Category,
-				ToolUseID:           call.ToolUseID,
-				InputJSON:           call.InputJSON,
-				FilePath:            call.FilePath,
-				SkillName:           call.SkillName,
-				ResultContentLength: call.ResultContentLength,
-				ResultContent:       call.ResultContent,
-				SubagentSessionID:   call.SubagentSessionID,
+				RepositoryReference:         call.RepositoryReference,
+				RepositoryContextReferences: call.RepositoryContextReferences,
+				ToolName:                    call.ToolName,
+				Category:                    call.Category,
+				ToolUseID:                   call.ToolUseID,
+				InputJSON:                   call.InputJSON,
+				FilePath:                    call.FilePath,
+				SkillName:                   call.SkillName,
+				ResultContentLength:         call.ResultContentLength,
+				ResultContent:               call.ResultContent,
+				SubagentSessionID:           call.SubagentSessionID,
 			}
 			if len(call.ResultEvents) > 0 {
 				msg.ToolCalls[i].ResultEvents = make([]db.ToolResultEvent, len(call.ResultEvents))

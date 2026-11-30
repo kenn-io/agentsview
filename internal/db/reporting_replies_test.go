@@ -43,10 +43,12 @@ func TestReportingTouchEvidencePrivacyAndVersion(t *testing.T) {
 	require.ErrorContains(t, err, "unsupported repository observation version 2")
 	_, err = d.getWriter().ExecContext(ctx, `UPDATE tool_calls SET input_json='{"path":"different"}'`)
 	require.NoError(t, err)
-	day, err = d.ExportReportingDay(ctx, opts)
-	require.NoError(t, err)
-	require.Len(t, day.Hours[12].Usage.ByProject, 1)
-	assert.Equal(t, "Local repository", day.Hours[12].Usage.ByProject[0].Project)
+	_, err = d.ExportReportingDay(ctx, opts)
+	require.ErrorContains(t, err, "unsupported repository observation version 2")
+	_, err = d.LoadArtifactExportData(ctx, "s", smallArtifactExportLoadLimits())
+	require.ErrorContains(t, err, "unsupported repository observation version 2")
+	err = d.ReplaceSessionMessages(ctx, "s", msgs)
+	require.ErrorContains(t, err, "unsupported repository observation version 2")
 }
 
 func TestReportingDistinctAmbiguousTouches(t *testing.T) {

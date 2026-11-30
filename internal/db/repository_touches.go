@@ -25,13 +25,11 @@ type repositoryCall struct {
 const repositoryObservationVersion = 1
 
 type repositoryObservation struct {
-	Version   int                                `json:"version"`
-	Identity  *export.ProjectIdentityObservation `json:"identity,omitempty"`
-	Reference *export.ProjectReference           `json:"reference,omitempty"`
-}
-
-func encodeRepositoryObservation(obs *export.ProjectIdentityObservation) ([]byte, error) {
-	return encodeRepositoryEvidence(&repositoryObservation{Identity: obs})
+	Version           int                                 `json:"version"`
+	Identity          *export.ProjectIdentityObservation  `json:"identity,omitempty"`
+	Reference         *export.ProjectReference            `json:"reference,omitempty"`
+	ContextIdentities []export.ProjectIdentityObservation `json:"context_identities,omitempty"`
+	ContextReferences []export.ProjectReference           `json:"context_references,omitempty"`
 }
 
 func encodeRepositoryEvidence(evidence *repositoryObservation) ([]byte, error) {
@@ -58,7 +56,37 @@ func decodeRepositoryObservation(raw string) (repositoryObservation, error) {
 			return stored, err
 		}
 	}
+	if len(stored.ContextIdentities) > 0 && stored.Identity == nil || len(stored.ContextReferences) > 0 && stored.Reference == nil {
+		return stored, fmt.Errorf("invalid repository context evidence")
+	}
+	for _, obs := range stored.ContextIdentities {
+		if strings.TrimSpace(obs.Project) == "" || strings.TrimSpace(obs.Machine) == "" || strings.TrimSpace(obs.RootPath) == "" {
+			return stored, fmt.Errorf("incomplete repository context observation")
+		}
+	}
+	for i := range stored.ContextReferences {
+		if err := ValidateRepositoryReference(&stored.ContextReferences[i]); err != nil {
+			return stored, err
+		}
+	}
 	return stored, nil
+}
+
+func checkRepositoryObservationVersion(raw string) error {
+	var header struct {
+		Version int `json:"version"`
+	}
+	if err := json.Unmarshal([]byte(raw), &header); err != nil {
+		return err
+	}
+	if header.Version != repositoryObservationVersion {
+		return fmt.Errorf("unsupported repository observation version %d", header.Version)
+	}
+	return nil
+}
+
+func repositoryEvidence(call ToolCall) *repositoryObservation {
+	return &repositoryObservation{Identity: call.RepositoryTouch, Reference: call.RepositoryReference, ContextIdentities: call.RepositoryContextTouches, ContextReferences: call.RepositoryContextReferences}
 }
 
 // reportingTouchReference retains an opaque checkout key when the remote is
@@ -125,7 +153,7 @@ func reconcileRepositoryTouchesTx(tx transactionQueries, sessionID string, msgs 
 				if tc.RepositoryTouch == nil && tc.RepositoryReference == nil {
 					continue
 				}
-				data, err := encodeRepositoryEvidence(&repositoryObservation{Identity: tc.RepositoryTouch, Reference: tc.RepositoryReference})
+				data, err := encodeRepositoryEvidence(repositoryEvidence(tc))
 				if err != nil {
 					return err
 				}
@@ -152,6 +180,12 @@ func reconcileRepositoryTouchesTx(tx transactionQueries, sessionID string, msgs 
 			return err
 		}
 		c.key.digest = repositoryCallDigest(input, path)
+		if observation != "" {
+			if err := checkRepositoryObservationVersion(observation); err != nil {
+				rows.Close()
+				return err
+			}
+		}
 		if observation != "" && digest == c.key.digest && savedID == c.key.id && savedName == c.key.name {
 			obs, err := decodeRepositoryObservation(observation)
 			if err != nil {
@@ -185,7 +219,7 @@ func reconcileRepositoryTouchesTx(tx transactionQueries, sessionID string, msgs 
 		for i, tc := range m.ToolCalls {
 			var evidence *repositoryObservation
 			if tc.RepositoryTouch != nil || tc.RepositoryReference != nil {
-				evidence = &repositoryObservation{Identity: tc.RepositoryTouch, Reference: tc.RepositoryReference}
+				evidence = repositoryEvidence(tc)
 			}
 			next = append(next, repositoryCall{ordinal: m.Ordinal, index: i, key: repositoryCallKey{tc.ToolUseID, tc.ToolName, repositoryCallDigest(tc.InputJSON, tc.FilePath)}, evidence: evidence})
 		}
@@ -248,6 +282,12 @@ func copyRepositoryTouchesTx(ctx context.Context, tx *sql.Tx) error {
 			return err
 		}
 		key.call.digest = repositoryCallDigest(input, path)
+		if observation != "" {
+			if err := checkRepositoryObservationVersion(observation); err != nil {
+				rows.Close()
+				return err
+			}
+		}
 		value := old[key]
 		value.count++
 		if observation != "" && digest == key.call.digest && savedID == key.call.id && savedName == key.call.name {
@@ -356,7 +396,7 @@ func (db *DB) ApplyRepositoryBackfill(ctx context.Context, calls []RepositoryBac
 		if c.Call.RepositoryTouch == nil {
 			continue
 		}
-		data, err := encodeRepositoryObservation(c.Call.RepositoryTouch)
+		data, err := encodeRepositoryEvidence(repositoryEvidence(c.Call))
 		if err != nil {
 			return err
 		}

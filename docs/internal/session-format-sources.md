@@ -1422,6 +1422,13 @@ fixtures retain this field; missing identities remain source-local.
   call per file. `custom_tool_call` items carry the same patch text under
   `input` instead of a JSON `patch` argument.
 
+- **Tool working directories (rechecked 2026-11-29):** The Codex
+  [`exec_command` schema](https://github.com/openai/codex/blob/main/codex-rs/core/src/tools/handlers/shell_spec.rs)
+  defines `cmd` and `workdir`; `TestParseCodexSession_FunctionCalls` exercises
+  retained input. Claude's documented file tools use `file_path` as described
+  above. The regression combining a working directory and a file path in one
+  call is synthetic; it covers inputs that contain both explicit locations.
+
 - **Git metadata (branch checked 2026-10-09, repository URL checked
   2026-10-15):** Issue
   [#2161](https://github.com/kenn-io/agentsview/issues/2161) reports that Codex

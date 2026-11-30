@@ -54,6 +54,22 @@ func (e *Engine) observeRepositoryTouchesWithResolver(session db.Session, msgs [
 			call := &msgs[i].ToolCalls[j]
 			var fields map[string]any
 			_ = json.Unmarshal([]byte(call.InputJSON), &fields)
+			// A working directory establishes the call context before its file
+			// target. Capture both while their checkouts are still present.
+			for _, key := range []string{"workdir", "cwd"} {
+				value, ok := fields[key].(string)
+				if !ok || strings.TrimSpace(value) == "" {
+					continue
+				}
+				contextCall := db.Message{ToolCalls: []db.ToolCall{{FilePath: value}}}
+				e.observeRepositoryTouchesWithResolver(session, []db.Message{contextCall}, resolve)
+				if obs := contextCall.ToolCalls[0].RepositoryTouch; obs != nil {
+					if call.RepositoryTouch != nil {
+						call.RepositoryContextTouches = append(call.RepositoryContextTouches, *call.RepositoryTouch)
+					}
+					call.RepositoryTouch = obs
+				}
+			}
 			path := call.FilePath
 			directoryTarget := false
 			if path == "" {
@@ -133,6 +149,9 @@ func (e *Engine) observeRepositoryTouchesWithResolver(session db.Session, msgs [
 			observedSession := session
 			observedSession.Project, observedSession.Cwd = project, path
 			if obs, ok := e.projectIdentityObservation(observedSession); ok {
+				if call.RepositoryTouch != nil && (call.RepositoryTouch.RootPath != obs.RootPath || call.RepositoryTouch.Machine != obs.Machine) {
+					call.RepositoryContextTouches = append(call.RepositoryContextTouches, *call.RepositoryTouch)
+				}
 				call.RepositoryTouch = &obs
 			}
 		}

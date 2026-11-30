@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/activity"
 )
 
 // BenchmarkExportReportingDayLongSessions measures a day export where 32
@@ -110,7 +111,18 @@ func BenchmarkReportingScopedReplyAttribution(b *testing.B) {
 		break
 	}
 	require.Len(b, opts.ProjectKeys, 1)
-	var oldTime, newTime time.Duration
+	tx, err := d.getReader().BeginTx(b.Context(), nil)
+	require.NoError(b, err)
+	b.Cleanup(func() { _ = tx.Rollback() })
+	var all, selected []activity.SessionMeta
+	for i := range 1000 {
+		meta := activity.SessionMeta{SessionID: fmt.Sprintf("s-%04d", i)}
+		all = append(all, meta)
+		if i%10 == 0 {
+			selected = append(selected, meta)
+		}
+	}
+	var oldTime, newTime, selectedRead, allRead time.Duration
 	b.ResetTimer()
 	for b.Loop() {
 		opts.SchemaVersion = 7
@@ -123,7 +135,17 @@ func BenchmarkReportingScopedReplyAttribution(b *testing.B) {
 		_, err = d.ExportReportingDay(b.Context(), opts)
 		newTime += time.Since(start)
 		require.NoError(b, err)
+		start = time.Now()
+		_, err = loadReportingReplies(b.Context(), tx, selected)
+		selectedRead += time.Since(start)
+		require.NoError(b, err)
+		start = time.Now()
+		_, err = loadReportingReplies(b.Context(), tx, all)
+		allRead += time.Since(start)
+		require.NoError(b, err)
 	}
 	b.ReportMetric(float64(oldTime.Nanoseconds())/float64(b.N), "schema7-ns/op")
 	b.ReportMetric(float64(newTime.Nanoseconds())/float64(b.N), "schema8-ns/op")
+	b.ReportMetric(float64(selectedRead.Nanoseconds())/float64(b.N), "selected-read-ns/op")
+	b.ReportMetric(float64(allRead.Nanoseconds())/float64(b.N), "all-read-ns/op")
 }

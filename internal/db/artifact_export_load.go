@@ -245,6 +245,12 @@ func attachArtifactNestedCollectionsTx(
 		if callIndex.Valid {
 			row.call.CallIndex = int(callIndex.Int64)
 		}
+		if observation.Valid {
+			if err := checkRepositoryObservationVersion(observation.String); err != nil {
+				rows.Close()
+				return fmt.Errorf("decoding artifact repository touch: %w", err)
+			}
+		}
 		if observation.Valid && digest.String == repositoryCallDigest(row.call.InputJSON, row.call.FilePath) && touchID.String == row.call.ToolUseID && touchName.String == row.call.ToolName {
 			evidence, err := decodeRepositoryObservation(observation.String)
 			if err != nil {
@@ -253,6 +259,7 @@ func attachArtifactNestedCollectionsTx(
 			}
 			if evidence.Reference != nil {
 				row.call.RepositoryReference = evidence.Reference
+				row.call.RepositoryContextReferences = evidence.ContextReferences
 			} else {
 				if identityScope.ArchiveID == "" {
 					identityScope.ArchiveID, identityScope.ArchiveSalt, err = reportingArchiveScope(ctx, tx)
@@ -267,6 +274,16 @@ func attachArtifactNestedCollectionsTx(
 					label = "Local repository"
 				}
 				ref := reportingTouchReference(obs, identityScope)
+				for _, contextObs := range evidence.ContextIdentities {
+					contextRef := reportingTouchReference(contextObs, identityScope)
+					contextLabel := export.SafeProjectDisplayLabel(contextObs.Project)
+					if _, ok := export.NormalizeGitRemote(contextObs.GitRemote); !ok || contextObs.RemoteResolution == export.ProjectResolutionAmbiguous {
+						contextLabel = "Local repository"
+					}
+					if contextRef.Identity != nil && contextLabel != "" {
+						row.call.RepositoryContextReferences = append(row.call.RepositoryContextReferences, export.ProjectReference{DisplayLabel: contextLabel, Resolution: contextRef.Resolution, Identity: export.ProjectCatalogIdentity(contextRef.Identity)})
+					}
+				}
 				if ref.Identity != nil && label != "" {
 					row.call.RepositoryReference = &export.ProjectReference{DisplayLabel: label, Resolution: ref.Resolution, Identity: export.ProjectCatalogIdentity(ref.Identity)}
 				}

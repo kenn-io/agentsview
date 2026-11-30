@@ -98,7 +98,7 @@ func TestArtifactSyncPreservesAmbiguousLastTouch(t *testing.T) {
 	ambiguous := &export.ProjectIdentityObservation{Project: "private-folder", Machine: "local", RootPath: "/workspace/private-folder", RemoteResolution: export.ProjectResolutionAmbiguous}
 	_, err := source.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{
 		Session: db.Session{ID: "s", Agent: "codex", Machine: "local", Project: "notes", StartedAt: new("2026-07-28T12:00:00Z"), EndedAt: new("2026-07-28T12:01:00Z"), MessageCount: 2, UserMessageCount: 1}, ReplaceMessages: true,
-		Messages: []db.Message{{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"}, {SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []db.ToolCall{{ToolUseID: "a", ToolName: "Read", FilePath: "a", RepositoryTouch: app}, {ToolUseID: "b", ToolName: "Read", FilePath: "b", RepositoryTouch: ambiguous}}}},
+		Messages: []db.Message{{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"}, {SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []db.ToolCall{{ToolUseID: "a", ToolName: "Read", FilePath: "a", RepositoryContextTouches: []export.ProjectIdentityObservation{*app}, RepositoryTouch: ambiguous}}}},
 	}})
 	require.NoError(t, err)
 	data, err := source.LoadArtifactExportData(ctx, "s", artifactExportLoadLimits(productionArtifactLimits()))
@@ -130,5 +130,12 @@ func TestArtifactSyncPreservesAmbiguousLastTouch(t *testing.T) {
 		entry := day.Hours[12].Joint.Projects[row.ProjectKey]
 		assert.Equal(t, export.ProjectResolutionAmbiguous, entry.Resolution)
 		assert.Nil(t, entry.Identity)
+		var appFound bool
+		for _, project := range day.Hours[12].Joint.Projects {
+			if project.DisplayLabel == "app" {
+				appFound = true
+			}
+		}
+		assert.True(t, appFound)
 	}
 }

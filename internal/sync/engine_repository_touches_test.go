@@ -204,13 +204,15 @@ func TestSyncRepositoryTouchSurvivesDeletedCheckout(t *testing.T) {
 			write := pendingWrite{sess: parser.ParsedSession{ID: "s", Agent: agent, Machine: "local", Project: "notes", Cwd: root, StartedAt: start, EndedAt: start.Add(time.Minute), MessageCount: 2, UserMessageCount: 1}, msgs: []parser.ParsedMessage{
 				{Ordinal: 0, Role: parser.RoleUser, Content: "start", Timestamp: start},
 				{Ordinal: 1, Role: parser.RoleAssistant, Content: "done", HasToolUse: true, Timestamp: start.Add(time.Minute), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []parser.ParsedToolCall{
-					{ToolUseID: "a", ToolName: "read", InputJSON: `{"path":"app/file"}`},
-					{ToolUseID: "b", ToolName: "read", InputJSON: `{"path":"lib-worktree/file"}`},
+					{ToolUseID: "a", ToolName: "read", InputJSON: fmt.Sprintf(`{"workdir":%q,"file_path":%q}`, filepath.Join(root, "app"), filepath.Join(root, "lib-worktree", "file"))},
 				}},
 			}}
 			outcome := engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
 			require.Equal(t, 1, outcome.writtenSessions)
 			require.Zero(t, outcome.failedSessions)
+			require.NoError(t, os.Remove(filepath.Join(root, "app", ".git", "config")))
+			require.NoError(t, os.Remove(filepath.Join(root, "app", ".git")))
+			require.NoError(t, os.Remove(filepath.Join(root, "app")))
 			require.NoError(t, os.Remove(filepath.Join(root, "lib-worktree", ".git")))
 			require.NoError(t, os.Remove(filepath.Join(root, "lib-worktree")))
 			engine.projectIdentityCache = nil
