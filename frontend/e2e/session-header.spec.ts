@@ -441,9 +441,16 @@ for (const locale of PHONE_LOCALES) {
 
       // Rename swaps the title for an input; a long name still fits.
       const renamed = "A much longer session name than a phone header can show";
+      let savedName: string | undefined;
+      await page.route(`**/api/v1/sessions/${PHONE_SESSION}`, async (route) => {
+        const response = await route.fetch();
+        const detail = await response.json();
+        await route.fulfill({ response, json: savedName ? { ...detail, display_name: savedName } : detail });
+      });
       await page.route("**/api/v1/sessions/*/rename", async (route) => {
         const detail = await (await page.request.get(`/api/v1/sessions/${PHONE_SESSION}`)).json();
-        await route.fulfill({ json: { ...detail, display_name: renamed } });
+        savedName = route.request().postDataJSON().display_name;
+        await route.fulfill({ json: { ...detail, display_name: savedName } });
       });
       await page.locator(".session-breadcrumb .actions-btn").click();
       await page.locator(".actions-menu-item:has(+ .actions-menu-item.danger)").click();
@@ -457,6 +464,8 @@ for (const locale of PHONE_LOCALES) {
         });
       }
       await input.press("Enter");
+      await expect(page.locator(".session-breadcrumb .breadcrumb-current")).toHaveText(renamed);
+      await page.reload();
       await expect(page.locator(".session-breadcrumb .breadcrumb-current")).toHaveText(renamed);
       await expectPhoneHeaderFits(page, "renamed");
 
