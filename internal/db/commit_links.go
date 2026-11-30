@@ -96,6 +96,7 @@ type CommitLinkCandidate struct {
 	CallIndex      int
 	ToolUseID      string
 	CommittedAt    string
+	Verified       bool
 }
 
 type SessionCommitList struct {
@@ -1086,67 +1087,40 @@ func (d *DB) TranscriptCommitLinkCandidates(ctx context.Context, sessionIDs []st
 		for _, l := range extracted {
 			l.SHA = strings.ToLower(l.SHA)
 			hasTarget := l.Repository != "" || l.gitDir != ""
+			verified := false
 			if prev, ok := stored.match(l, uniqueToolIDs); ok {
 				if prev.origin != "" || !hasTarget {
 					continue
 				}
 				l.SHA = prev.sha
+				verified = true
 			} else if len(l.SHA) == 64 && IsFullCommitSHA(l.SHA) {
 				if !hasTarget || stored.originBySHA[l.SHA] != "" {
 					continue
 				}
+				verified = true
 			}
 			out = append(out, CommitLinkCandidate{
 				SessionID: id, Machine: machine, SHA: l.SHA, Branch: l.Branch,
 				Subject: l.Subject, Repository: l.Repository, GitDir: l.gitDir,
 				MessageOrdinal: l.MessageOrdinal, CallIndex: l.CallIndex,
 				ToolUseID: l.ToolUseID, CommittedAt: l.CommittedAt,
+				Verified: verified,
 			})
 		}
 	}
 	return out, tx.Commit()
 }
 
-// CommitLinkRef identifies a stored commit_links row by its primary key.
-type CommitLinkRef struct {
-	SessionID string
-	SHA       string
-}
-
 // StoreResolvedCommitLinks inserts or updates transcript commit links that have
 // been resolved to full 40- or 64-character commit IDs. Non-full SHAs are ignored.
 func (d *DB) StoreResolvedCommitLinks(ctx context.Context, links []CommitLink) (int, error) {
-	return d.ApplyResolvedCommitLinks(ctx, links, nil)
-}
-
-// ApplyResolvedCommitLinks atomically deletes superseded commit_links rows
-// (such as tentative 40-character prefixes in SHA-256 repositories) and inserts
-// or updates transcript commit links resolved to full commit IDs.
-func (d *DB) ApplyResolvedCommitLinks(ctx context.Context, links []CommitLink, remove []CommitLinkRef) (int, error) {
-	if d.ArchiveContent() != config.ArchiveContentFull || (len(links) == 0 && len(remove) == 0) {
+	if d.ArchiveContent() != config.ArchiveContentFull || len(links) == 0 {
 		return 0, nil
 	}
 	var stored int
 	err := d.Update(ctx, func(tx *sql.Tx) error {
 		changed := make(map[string]struct{})
-		for _, ref := range remove {
-			sha := strings.ToLower(strings.TrimSpace(ref.SHA))
-			if ref.SessionID == "" || sha == "" {
-				continue
-			}
-			result, err := tx.ExecContext(ctx, `DELETE FROM commit_links WHERE session_id=? AND sha=?`, ref.SessionID, sha)
-			if err != nil {
-				return err
-			}
-			n, err := result.RowsAffected()
-			if err != nil {
-				return err
-			}
-			if n > 0 {
-				stored += int(n)
-				changed[ref.SessionID] = struct{}{}
-			}
-		}
 		for _, l := range links {
 			sha := strings.ToLower(strings.TrimSpace(l.SHA))
 			if !IsFullCommitSHA(sha) || l.SessionID == "" {

@@ -371,13 +371,27 @@ func TestSyncResolvesSHA256CoreAbbrev40CommitLinks(t *testing.T) {
 	require.Len(t, sha1List.Commits, 1)
 	assert.Equal(t, sha1Full, sha1List.Commits[0].SHA)
 
+	// Replacing the SHA-1 checkout (which had no remote) with a SHA-256 repo and
+	// appending to the transcript must preserve the previously verified 40-char
+	// SHA-1 link without deleting it or attaching the SHA-256 repo's remote, while
+	// still resolving new SHA-256 commits.
 	require.NoError(t, os.RemoveAll(sha1Repo))
-	appendClaudeCommitTurn(t, sha1Path, "sha1-40", sha1Repo, "Later", "c2", "git commit -m 'Gone'", "[main 1234567] Gone", "2026-10-30T10:01:00Z")
+	require.NoError(t, os.MkdirAll(sha1Repo, 0o700))
+	runGit(t, sha1Repo, "init", "--object-format=sha256", "-q", "-b", "main")
+	runGit(t, sha1Repo, "remote", "add", "origin", "https://github.com/example/replaced-sha256.git")
+	runGit(t, sha1Repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "Replacement SHA256")
+	replacedSHA256 := runGit(t, sha1Repo, "rev-parse", "HEAD")
+	require.Len(t, replacedSHA256, 64)
+
+	appendClaudeCommitTurn(t, sha1Path, "sha1-40", sha1Repo, "Later", "c2", "git commit -m 'Replacement SHA256'", fmt.Sprintf("[main %s] Replacement SHA256", replacedSHA256[:7]), "2026-10-30T10:01:00Z")
 	sha1Engine.SyncPaths([]string{sha1Path})
 	sha1After, err := sha1DB.SessionCommitLinks(t.Context(), "sha1-40")
 	require.NoError(t, err)
-	require.Len(t, sha1After.Commits, 1)
+	require.Len(t, sha1After.Commits, 2)
 	assert.Equal(t, sha1Full, sha1After.Commits[0].SHA)
+	assert.Empty(t, sha1After.Commits[0].Origin, "verified SHA-1 link must not adopt replacement SHA-256 remote")
+	assert.Equal(t, replacedSHA256, sha1After.Commits[1].SHA)
+	assert.Equal(t, "github.com/example/replaced-sha256", sha1After.Commits[1].Origin)
 }
 
 func TestResyncResolvesCopiedOrphanedCommitLinks(t *testing.T) {

@@ -1568,11 +1568,11 @@ func TestCommitLinksShortBeforeFullKeepsEarliestEvidence(t *testing.T) {
 
 	// Resolving the earlier abbreviated call replaces the later call's metadata
 	// with the earliest call's message, timestamp, prompt, and origin.
-	updated, err := d.ApplyResolvedCommitLinks(t.Context(), []CommitLink{{
+	updated, err := d.StoreResolvedCommitLinks(t.Context(), []CommitLink{{
 		SessionID: "s1", SHA: testFullSHA1, Branch: "main", Subject: "Fix parser",
 		Repository: "/work/repo", Origin: "github.com/org/repo",
 		MessageOrdinal: 1, CallIndex: 0, ToolUseID: "early-call", CommittedAt: "2026-10-30T10:00:05Z",
-	}}, nil)
+	}})
 	require.NoError(t, err)
 	assert.Equal(t, 1, updated)
 
@@ -1621,10 +1621,10 @@ func TestCommitLinksCrossRepoShortPrefixCollisionPreserved(t *testing.T) {
 	require.Len(t, candidates, 2, "matching short prefixes across separate repositories must both remain candidates")
 	assert.Equal(t, []string{"/repo-a", "/repo-b"}, []string{candidates[0].Repository, candidates[1].Repository})
 
-	_, err = d.ApplyResolvedCommitLinks(t.Context(), []CommitLink{
+	_, err = d.StoreResolvedCommitLinks(t.Context(), []CommitLink{
 		{SessionID: "s1", SHA: fullA, Branch: "main", Subject: "Commit A", Repository: "/repo-a", Origin: "github.com/org/repo-a", MessageOrdinal: 1, CallIndex: 0, ToolUseID: "call-a", CommittedAt: "2026-10-30T10:00:05Z"},
 		{SessionID: "s1", SHA: fullB, Branch: "main", Subject: "Commit B", Repository: "/repo-b", Origin: "github.com/org/repo-b", MessageOrdinal: 3, CallIndex: 0, ToolUseID: "call-b", CommittedAt: "2026-10-30T10:01:05Z"},
-	}, nil)
+	})
 	require.NoError(t, err)
 
 	list, err := d.SessionCommitLinks(t.Context(), "s1")

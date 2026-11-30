@@ -167,7 +167,6 @@ func (e *Engine) resolvePendingCommitLinksLocked(ctx context.Context) int {
 	byRepo := make(map[string]*repoBatch)
 	refreshedIdentity := make(map[string]bool)
 	var toStore []db.CommitLink
-	var toRemove []db.CommitLinkRef
 
 	for _, c := range candidates {
 		var repoRoot, gitDir, commonDir, origin string
@@ -208,21 +207,7 @@ func (e *Engine) resolvePendingCommitLinksLocked(ctx context.Context) int {
 			}
 			origin, _ = export.NormalizeGitRemote(identity.gitRemote)
 		}
-		if len(c.SHA) == 64 && db.IsFullCommitSHA(c.SHA) {
-			if origin != "" {
-				toStore = append(toStore, db.CommitLink{
-					SessionID:      c.SessionID,
-					SHA:            c.SHA,
-					Branch:         c.Branch,
-					Subject:        c.Subject,
-					Repository:     c.Repository,
-					Origin:         origin,
-					MessageOrdinal: c.MessageOrdinal,
-					CallIndex:      c.CallIndex,
-					ToolUseID:      c.ToolUseID,
-					CommittedAt:    c.CommittedAt,
-				})
-			}
+		if c.Verified && origin == "" {
 			continue
 		}
 		batch := byRepo[repoRoot]
@@ -286,15 +271,15 @@ func (e *Engine) resolvePendingCommitLinksLocked(ctx context.Context) int {
 			repoCtx, repoCancel := context.WithTimeout(ctx, repoBudget)
 			defer repoCancel()
 
-			has40 := false
+			needsObjFmt := false
 			for _, c := range batch.candidates {
-				if len(c.SHA) == 40 {
-					has40 = true
+				if len(c.SHA) == 40 || c.Verified {
+					needsObjFmt = true
 					break
 				}
 			}
 			isSHA256 := false
-			if has40 {
+			if needsObjFmt {
 				objFmt, err := gitlog.ObjectFormat(repoCtx, repoRoot)
 				if err != nil {
 					log.Printf("detect commit object format in %s: %v", repoRoot, err)
@@ -307,6 +292,23 @@ func (e *Engine) resolvePendingCommitLinksLocked(ctx context.Context) int {
 			var toResolve []db.CommitLinkCandidate
 			var queries []gitlog.CommitPrefixCandidate
 			for _, c := range batch.candidates {
+				if c.Verified {
+					if batch.origin != "" && ((isSHA256 && len(c.SHA) == 64) || (!isSHA256 && len(c.SHA) == 40)) {
+						toStore = append(toStore, db.CommitLink{
+							SessionID:      c.SessionID,
+							SHA:            c.SHA,
+							Branch:         c.Branch,
+							Subject:        c.Subject,
+							Repository:     c.Repository,
+							Origin:         batch.origin,
+							MessageOrdinal: c.MessageOrdinal,
+							CallIndex:      c.CallIndex,
+							ToolUseID:      c.ToolUseID,
+							CommittedAt:    c.CommittedAt,
+						})
+					}
+					continue
+				}
 				if len(c.SHA) == 40 && !isSHA256 {
 					toStore = append(toStore, db.CommitLink{
 						SessionID:      c.SessionID,
@@ -336,9 +338,6 @@ func (e *Engine) resolvePendingCommitLinksLocked(ctx context.Context) int {
 			}
 			for _, c := range toResolve {
 				fullSHA, ok := resolved[gitlog.CommitPrefixCandidate{ShortSHA: c.SHA, Subject: c.Subject}]
-				if isSHA256 && len(c.SHA) == 40 {
-					toRemove = append(toRemove, db.CommitLinkRef{SessionID: c.SessionID, SHA: c.SHA})
-				}
 				if !ok || !db.IsFullCommitSHA(fullSHA) || (isSHA256 && len(fullSHA) != 64) {
 					continue
 				}
@@ -359,8 +358,8 @@ func (e *Engine) resolvePendingCommitLinksLocked(ctx context.Context) int {
 	}
 
 	var stored int
-	if len(toStore) > 0 || len(toRemove) > 0 {
-		stored, err = e.db.ApplyResolvedCommitLinks(ctx, toStore, toRemove)
+	if len(toStore) > 0 {
+		stored, err = e.db.StoreResolvedCommitLinks(ctx, toStore)
 		if err != nil {
 			log.Printf("store resolved commit links: %v", err)
 			return 0
