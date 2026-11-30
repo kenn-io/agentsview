@@ -15,6 +15,9 @@ The latest release is
   repository their tools touched, and includes touched repositories in the
   project catalog.
 
+- Hosted PostgreSQL servers refresh model prices at startup and daily when the
+  runtime role has the pricing grants in Hosted Raw Sync.
+
 - An archive restored on another computer can report that computer's own
   sessions as its local machine. Set `reporting_machine_id` to the machine
   identity of the new host's session sources; `export --by-machine` then names

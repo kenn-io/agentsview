@@ -56,6 +56,23 @@ func releaseRefreshGateReference(database *db.DB, gate *refreshGate) {
 	}
 }
 
+// Store is the pricing data used by the refresh lifecycle.
+type Store interface {
+	GetPricingMetaContext(context.Context, string) (string, error)
+	SetPricingMetaContext(context.Context, string, string) error
+	ListModelPricing(context.Context) ([]db.ModelPricing, error)
+	ReconcileModelPricingContext(context.Context, []db.ModelPricing, []string, db.PricingMeta) error
+	DeleteModelPricingContext(context.Context, []string) error
+	UpsertGenAIPricing(context.Context, db.GenAIPricingDocument) error
+	InsertMissingGenAIPricing(context.Context, db.GenAIPricingDocument) error
+}
+
+// RefreshStore runs the startup and scheduled refresh against a pricing store.
+func RefreshStore(ctx context.Context, store Store, fetch func(context.Context) (pricing.Catalog, error)) error {
+	_, err := refreshAtWithWriteLock(ctx, store, fetch, time.Now(), true, runUnlocked)
+	return err
+}
+
 // RefreshCooldown is the minimum interval between upstream fetch attempts.
 // Attempts are recorded before fetching, so failures observe the same cooldown.
 const RefreshCooldown = time.Hour
@@ -76,7 +93,7 @@ func SeedFallback(database *db.DB) error {
 
 // SeedFallbackContext is SeedFallback with cancellation checks between each
 // catalog operation. It is intended for bounded, short-lived workflows.
-func SeedFallbackContext(ctx context.Context, database *db.DB) error {
+func SeedFallbackContext(ctx context.Context, database Store) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -180,7 +197,7 @@ func runUnlocked(_ context.Context, work func() error) error {
 
 func refreshAtWithWriteLock(
 	ctx context.Context,
-	database *db.DB,
+	database Store,
 	fetch func(context.Context) (pricing.Catalog, error),
 	now time.Time,
 	seedFallback bool,
@@ -388,7 +405,7 @@ func runCurrent(
 // refresh recomputes ownership from the stored table and converges:
 // retiring an already-deleted row is a no-op and a re-listed pattern is
 // re-adopted.
-func storeCatalog(ctx context.Context, database *db.DB, catalog pricing.Catalog) error {
+func storeCatalog(ctx context.Context, database Store, catalog pricing.Catalog) error {
 	if catalog.GenAI != nil {
 		if err := database.UpsertGenAIPricing(
 			ctx, db.GenAIPricingDocument{
@@ -429,7 +446,7 @@ func storeCatalog(ctx context.Context, database *db.DB, catalog pricing.Catalog)
 	)
 }
 
-func seedEmbeddedGenAI(ctx context.Context, database *db.DB) error {
+func seedEmbeddedGenAI(ctx context.Context, database Store) error {
 	embedded := pricing.EmbeddedGenAIDocument()
 	return database.InsertMissingGenAIPricing(ctx, db.GenAIPricingDocument{
 		Version: embedded.Version, SourceRef: embedded.SourceRef,
@@ -444,7 +461,7 @@ func seedEmbeddedGenAI(ctx context.Context, database *db.DB) error {
 // never leaves an OpenRouter row beside or under an embedded one while
 // the ownership list still claims it. Databases that never stored the
 // list keep none.
-func storeFallbackContext(ctx context.Context, database *db.DB) error {
+func storeFallbackContext(ctx context.Context, database Store) error {
 	value, err := database.GetPricingMetaContext(
 		ctx, pricing.OpenRouterModelsMetaKey,
 	)

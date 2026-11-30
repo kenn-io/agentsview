@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -88,7 +89,7 @@ func TestHostedRuntimePreparationOffRetainsPublicReads(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(cfg.DataDir, pgRawSyncDataDirectory), []byte("occupied"), 0600))
 	startup, err := prepareReplicaServeImpl(t.Context(), pgReplica{}, cfg, "", nil, false)
 	require.NoError(t, err)
-	require.Nil(t, startup.startWorker)
+	require.NotNil(t, startup.startWorker)
 	startup.cleanup()
 	startup.cleanup()
 	store, closeStore, err := openPGReadStore(t.Context(), cfg, cfg.PG)
@@ -99,6 +100,65 @@ func TestHostedRuntimePreparationOffRetainsPublicReads(t *testing.T) {
 	cfg.PG.RawTenant = ""
 	_, err = prepareReplicaServeImpl(t.Context(), pgReplica{}, cfg, "", nil, false)
 	require.ErrorContains(t, err, "raw_tenant")
+}
+
+func TestHostedPricingWorkerReadinessAndShutdown(t *testing.T) {
+	entered := make(chan struct{})
+	canceled := make(chan struct{})
+	release := make(chan struct{})
+	var enteredOnce, canceledOnce, releaseOnce sync.Once
+	withPricingCatalogTransport(t, pricingCatalogTransport{before: func(req *http.Request) {
+		enteredOnce.Do(func() { close(entered) })
+		<-req.Context().Done()
+		canceledOnce.Do(func() { close(canceled) })
+		<-release
+	}})
+	cfg, _ := hostedRuntimeConfig(t)
+	startup, err := prepareReplicaServeImpl(t.Context(), pgReplica{}, cfg, "", nil, false)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		releaseOnce.Do(func() { close(release) })
+		startup.cleanup()
+	})
+	select {
+	case <-entered:
+		t.Fatal("pricing fetch started before readiness")
+	default:
+	}
+
+	startup.startWorker()
+	select {
+	case <-entered:
+	case <-time.After(30 * time.Second):
+		t.Fatal("pricing fetch did not start")
+	}
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/ping", nil)
+	request.Header.Set("Authorization", "Bearer "+cfg.AuthToken)
+	response := httptest.NewRecorder()
+	startup.srv.Handler().ServeHTTP(response, request)
+	require.Equal(t, http.StatusOK, response.Code)
+
+	stopped := make(chan struct{})
+	go func() {
+		startup.cleanup()
+		close(stopped)
+	}()
+	select {
+	case <-canceled:
+	case <-time.After(30 * time.Second):
+		t.Fatal("shutdown did not cancel the pricing fetch")
+	}
+	select {
+	case <-stopped:
+		t.Fatal("shutdown returned before the pricing fetch finished")
+	case <-time.After(time.Second): //nolint:kennlint // deadlinetest: the transport holds the canceled fetch until release
+	}
+	releaseOnce.Do(func() { close(release) })
+	select {
+	case <-stopped:
+	case <-time.After(30 * time.Second):
+		t.Fatal("shutdown did not join the pricing worker")
+	}
 }
 
 func TestHostedRuntimeHealthRequiresStatusToken(t *testing.T) {
@@ -149,6 +209,7 @@ func TestHostedRuntimeHealthRequiresStatusToken(t *testing.T) {
 }
 
 func TestHostedRuntimePreparationSandboxAndIdle(t *testing.T) {
+	withPricingCatalogTransport(t, pricingCatalogTransport{})
 	cfg, _ := hostedRuntimeConfig(t)
 	cfg.PG.RawDerivation = true
 	p, err := rawderive.NewSubprocessParser(5 * time.Second)

@@ -175,6 +175,11 @@ GRANT INSERT, DELETE ON hosted_sessions.starred_sessions,
   hosted_sessions.raw_session_links TO hosted_runtime;
 GRANT INSERT, DELETE ON hosted_sessions.friction_findings TO hosted_runtime;
 
+GRANT INSERT, UPDATE, DELETE ON hosted_sessions.model_pricing TO hosted_runtime;
+GRANT INSERT, DELETE ON hosted_sessions.model_pricing_bands TO hosted_runtime;
+GRANT INSERT, UPDATE ON hosted_sessions.genai_pricing,
+  hosted_sessions.pricing_meta, hosted_sessions.sync_metadata TO hosted_runtime;
+
 GRANT USAGE ON SEQUENCE hosted_sessions.raw_ingest_jobs_id_seq,
   hosted_sessions.tool_calls_id_seq, hosted_sessions.tool_result_events_id_seq,
   hosted_sessions.usage_events_id_seq, hosted_sessions.pinned_messages_id_seq
@@ -186,6 +191,10 @@ For an existing deployment, run
 `raw_message_dialogue` and `UPDATE (dialogue_text)` grants above as the owner.
 `ON ALL TABLES` grants cover only tables that existed when they ran, and the
 runtime fails startup until both provisioning and these grants are complete.
+
+Hosted servers refresh prices at startup and daily. The runtime role needs the
+pricing grants above to save them. Without those grants, the server logs the
+error and keeps saved prices, or uses built-in rates when none are saved.
 
 Hosted storage keeps retained dialogue in `raw_message_dialogue` and copies it
 into materialized message rows. When dialogue repeats a message's content,
