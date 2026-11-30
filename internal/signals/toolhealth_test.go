@@ -1,6 +1,7 @@
 package signals
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -611,4 +612,44 @@ func TestProviderFailureStatuses_FullAndIncremental(t *testing.T) {
 	assert.Equal(t, 2, got.FailureCount)
 	assert.Equal(t, 2, got.ConsecutiveFailureMax)
 	assert.Equal(t, 2, got.FinalFailureStreak)
+}
+
+func TestIsUnknownResultContent_ImageOnlyAndFastReject(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+		want    bool
+	}{
+		{"plain text", "build succeeded in 1.2s", false},
+		{"plain text with embedded image marker", "header\n[image]\nfooter", false},
+		{"image markers only", "  [image]\n[image]  ", true},
+		{"binary placeholder", "[binary content]", true},
+		{"single image object", `{"type":"image","source":{"type":"base64"}}`, true},
+		{"single agentsview_image object", `{"type":"agentsview_image","text":"![Image: png](asset://abc.png)"}`, true},
+		{"image array with blank text", `[{"type":"input_image"},{"type":"text","text":"   "}]`, true},
+		{"image array with readable text", `[{"type":"input_image"},{"type":"text","text":"caption"}]`, false},
+		{"empty array", `[]`, false},
+		{"non-image object", `{"status":"ok"}`, false},
+		{"trailing tokens after image object", `{"type":"image"} trailing`, false},
+		{"trailing tokens after image array", `[{"type":"image"}] trailing`, false},
+		{"unclosed bracket text", `[INFO] server listening on :8080`, false},
+		{"offloaded image markdown", `![Image: image/png, 10 bytes](asset://deadbeef.png)`, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, IsUnknownResultContent(tc.content))
+		})
+	}
+
+	largePlain := strings.Repeat("build output line /src/pkg/file.go:42\n", 26000)
+	plainAllocs := testing.AllocsPerRun(5, func() {
+		require.False(t, IsUnknownResultContent(largePlain))
+	})
+	assert.Zero(t, plainAllocs, "plain non-JSON tool output must not allocate in IsUnknownResultContent")
+
+	largeWithMarker := "prefix " + strings.Repeat("log line [image] detail\n", 10000)
+	markerAllocs := testing.AllocsPerRun(5, func() {
+		require.False(t, IsUnknownResultContent(largeWithMarker))
+	})
+	assert.Zero(t, markerAllocs, "plain output containing [image] must not allocate in IsUnknownResultContent")
 }

@@ -3,6 +3,8 @@ package signals
 import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"errors"
+	"io"
 	"slices"
 	"strings"
 )
@@ -58,10 +60,22 @@ func isStagedMarker(line string) bool {
 
 func isImageOnlyResult(content string) bool {
 	content = strings.TrimSpace(content)
-	imageMarkersOnly := strings.Contains(content, "[image]") &&
-		strings.TrimSpace(strings.ReplaceAll(content, "[image]", "")) == ""
-	return content == "[binary content]" || imageMarkersOnly || isImageOnlyJSON(content) ||
+	return content == "[binary content]" || isImageMarkersOnly(content) || isImageOnlyJSON(content) ||
 		isOffloadedImageReference(content)
+}
+
+func isImageMarkersOnly(content string) bool {
+	if !strings.HasPrefix(content, "[image]") {
+		return false
+	}
+	rest := content
+	for rest != "" {
+		if !strings.HasPrefix(rest, "[image]") {
+			return false
+		}
+		rest = strings.TrimSpace(rest[len("[image]"):])
+	}
+	return true
 }
 
 func isOffloadedImageReference(content string) bool {
@@ -83,25 +97,60 @@ func isOffloadedImageReference(content string) bool {
 }
 
 func isImageOnlyJSON(content string) bool {
-	var blocks []jsontext.Value
-	if err := json.Unmarshal([]byte(content), &blocks); err == nil && len(blocks) > 0 {
+	content = strings.TrimSpace(content)
+	if len(content) < 2 {
+		return false
+	}
+	switch content[0] {
+	case '[':
+		if content[len(content)-1] != ']' {
+			return false
+		}
+		dec := jsontext.NewDecoder(strings.NewReader(content))
+		tok, err := dec.ReadToken()
+		if err != nil || tok.Kind() != '[' {
+			return false
+		}
 		hasImage := false
-		for _, block := range blocks {
-			image, text, ok := classifyResultBlock(block)
+		count := 0
+		for dec.PeekKind() != ']' {
+			raw, err := dec.ReadValue()
+			if err != nil {
+				return false
+			}
+			image, text, ok := classifyResultBlock(raw)
 			if !ok || text {
 				return false
 			}
 			hasImage = hasImage || image
+			count++
 		}
-		return hasImage
-	}
-
-	var block jsontext.Value
-	if err := json.Unmarshal([]byte(content), &block); err != nil {
+		if count == 0 || !hasImage {
+			return false
+		}
+		if tok, err := dec.ReadToken(); err != nil || tok.Kind() != ']' {
+			return false
+		}
+		_, err = dec.ReadToken()
+		return errors.Is(err, io.EOF)
+	case '{':
+		if content[len(content)-1] != '}' {
+			return false
+		}
+		dec := jsontext.NewDecoder(strings.NewReader(content))
+		raw, err := dec.ReadValue()
+		if err != nil {
+			return false
+		}
+		image, text, ok := classifyResultBlock(raw)
+		if !ok || !image || text {
+			return false
+		}
+		_, err = dec.ReadToken()
+		return errors.Is(err, io.EOF)
+	default:
 		return false
 	}
-	image, text, ok := classifyResultBlock(block)
-	return ok && image && !text
 }
 
 func classifyResultBlock(raw jsontext.Value) (image, text, ok bool) {

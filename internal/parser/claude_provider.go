@@ -287,18 +287,7 @@ func (p *claudeProvider) ParseSourceSize(ctx context.Context, source SourceRef) 
 	if err != nil {
 		return 0, err
 	}
-	var size int64
-	for _, input := range append(paths, path) {
-		if err := ctx.Err(); err != nil {
-			return 0, err
-		}
-		info, err := os.Stat(input)
-		if err != nil {
-			return 0, err
-		}
-		size += info.Size()
-	}
-	return size, nil
+	return claudeLayoutParseSourceSize(ctx, append(paths, path))
 }
 
 func (p *claudeProvider) Parse(

@@ -37,6 +37,13 @@ const (
 	projectIdentityCacheTTL = time.Minute
 )
 
+var (
+	// syncProgressLogInterval bounds how often long bulk sync passes log
+	// aggregate file progress to debug.log.
+	syncProgressLogInterval = 30 * time.Second
+	syncProgressNow         = time.Now
+)
+
 type syncWriteMode int
 
 const (
@@ -6735,10 +6742,10 @@ func (e *Engine) syncAllLocked(
 		verifiedPassFinished = true
 	}
 	stats.nonContainerDiscovered = nonContainerDiscovered
-	if verbose {
+	if verbose || writeMode == syncWriteBulk || (since.IsZero() && scope == nil) {
 		log.Printf(
-			"file sync: %d synced, %d skipped in %s",
-			stats.Synced, stats.Skipped,
+			"file sync: %d/%d files (%d synced, %d skipped, %d failed) in %s",
+			len(all), len(all), stats.Synced, stats.Skipped, stats.Failed,
 			time.Since(tWorkers).Round(time.Millisecond),
 		)
 	}
@@ -8551,6 +8558,23 @@ func (e *Engine) collectAndBatchWithOptions(
 	budget := e.retentionBudget()
 	archiveRetention := budget.pendingCapacity > 0
 	pendingRetentionLimit := budget.pendingCapacity
+	passStart := syncProgressNow()
+	lastProgressLog := passStart
+	maybeLogProgress := func(filesDone int) {
+		if (!archiveRetention && writeMode != syncWriteBulk) || total <= 0 || syncProgressLogInterval <= 0 {
+			return
+		}
+		now := syncProgressNow()
+		if now.Sub(lastProgressLog) < syncProgressLogInterval {
+			return
+		}
+		lastProgressLog = now
+		log.Printf(
+			"sync progress: %d/%d files (%d synced, %d skipped, %d failed) in %s",
+			filesDone, total, stats.Synced, stats.Skipped, stats.Failed,
+			now.Sub(passStart).Round(time.Second),
+		)
+	}
 	defer func() {
 		if writeMode == syncWriteBulk && budget.scavengePending.Load() {
 			e.reportFinalizingProgress(
@@ -8618,6 +8642,7 @@ func (e *Engine) collectAndBatchWithOptions(
 			}
 			log.Printf("sync error: %v", r.err)
 			r.releaseAll()
+			maybeLogProgress(i + 1)
 			continue
 		}
 		if len(r.excludedSessionIDs) > 0 || len(r.sourceMissingMembers) > 0 {
@@ -8682,6 +8707,7 @@ func (e *Engine) collectAndBatchWithOptions(
 			progress.SessionsDone++
 			e.reportProgress(onProgress, progress)
 			r.releaseAll()
+			maybeLogProgress(i + 1)
 			continue
 		}
 		completionCtx := ctx
@@ -8840,6 +8866,7 @@ func (e *Engine) collectAndBatchWithOptions(
 			progress.SessionsDone++
 			e.reportProgress(onProgress, progress)
 			r.releaseAll()
+			maybeLogProgress(i + 1)
 			continue
 		}
 		if r.cacheSkip {
@@ -8898,6 +8925,7 @@ func (e *Engine) collectAndBatchWithOptions(
 			progress.SessionsDone++
 			e.reportProgress(onProgress, progress)
 			r.releaseAll()
+			maybeLogProgress(i + 1)
 			continue
 		}
 
@@ -8970,10 +8998,21 @@ func (e *Engine) collectAndBatchWithOptions(
 					r.releaseAll()
 					progress.SessionsDone++
 					e.reportProgress(onProgress, progress)
+					maybeLogProgress(i + 1)
 					continue
 				}
 			}
 			sourceNeedsRetry := presenceProofWithheld
+			// Charge actual parsed payload bytes so providers that
+			// underestimate ParseSourceSize (for example via sidecars or
+			// compression) still flush before pending grows past the bound.
+			parsedBytes := parsedResultsPayloadBytes(allowed)
+			if archiveRetention && parsedBytes > 0 {
+				resultRetentionBytes = max(
+					resultRetentionBytes,
+					budget.payloadRetainedBytes(parsedBytes),
+				)
+			}
 			if resultRetentionBytes > 0 && len(pending) > 0 &&
 				(pendingRetentionBytes >= pendingRetentionLimit ||
 					resultRetentionBytes > pendingRetentionLimit-pendingRetentionBytes) {
@@ -9026,7 +9065,7 @@ func (e *Engine) collectAndBatchWithOptions(
 					pw.staged = r.staged
 				}
 				pending = append(pending, pw)
-				pendingBytes += pw.sourceBytes
+				pendingBytes += max(pw.sourceBytes, parseResultPayloadBytes(pr))
 				if runtimeMetrics != nil {
 					runtimeMetrics.pendingWrites(len(pending))
 				}
@@ -9081,6 +9120,7 @@ func (e *Engine) collectAndBatchWithOptions(
 
 		progress.SessionsDone++
 		e.reportProgress(onProgress, progress)
+		maybeLogProgress(i + 1)
 	}
 
 flush:
@@ -12321,6 +12361,78 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 	sources := make([]batchSourceFile, 0, len(batch))
 	pendingByID := make(map[string]pendingWrite, len(batch))
 	resolveWorktreeProject := e.loadWorktreeProjectResolverContext(ctx)
+	batchBytesLimit := e.retentionBudget().writeBatchBytesLimit()
+	var assembledBytes int64
+
+	flushWrites := func() bool {
+		if len(writes) == 0 {
+			return true
+		}
+		if ctx.Err() != nil {
+			return false
+		}
+		tWrite := time.Now()
+		result, err := e.db.WriteSessionBatchContext(ctx, writes)
+		e.phaseStats.WriteNanos.Add(int64(time.Since(tWrite)))
+		e.phaseStats.Batches.Add(1)
+		e.phaseStats.WriteBatchSize.Add(int64(len(writes)))
+		e.phaseStats.BatchedWrites.Add(int64(result.WrittenSessions))
+		if err != nil {
+			outcome.err = errors.Join(outcome.err, err)
+			log.Printf("write session batch: %v", err)
+			for _, pw := range pendingByID {
+				e.markStaleFailedMemberWrite(ctx, pw)
+			}
+			outcome.failedSessions += len(writes)
+			clear(writes)
+			writes = writes[:0]
+			pendingIndexes = pendingIndexes[:0]
+			sources = sources[:0]
+			clear(pendingByID)
+			assembledBytes = 0
+			return false
+		}
+		for _, writtenIndex := range result.WrittenIndexes {
+			if writtenIndex >= 0 && writtenIndex < len(pendingIndexes) {
+				pendingIndex := pendingIndexes[writtenIndex]
+				outcome.written[pendingIndex] = true
+				outcome.resolved[pendingIndex] = true
+			}
+		}
+		for _, id := range result.FailedIDs {
+			if pw, ok := pendingByID[id]; ok {
+				e.markStaleFailedMemberWrite(ctx, pw)
+			}
+		}
+		// Resolve skips by write index: two sources in one batch can share a
+		// session id, and each skipped source must be skip-cached.
+		for _, excludedIndex := range result.ExcludedIndexes {
+			if excludedIndex < 0 || excludedIndex >= len(pendingIndexes) {
+				continue
+			}
+			pendingIndex := pendingIndexes[excludedIndex]
+			outcome.resolved[pendingIndex] = true
+			if source := sources[excludedIndex]; source.path != "" {
+				e.cacheSkip(
+					source.path, source.mtime, source.fingerprint,
+				)
+			}
+		}
+		for _, err := range result.Errors {
+			outcome.err = errors.Join(outcome.err, err)
+			log.Printf("write session batch: %v", err)
+		}
+		outcome.writtenSessions += result.WrittenSessions
+		outcome.writtenMessages += result.WrittenMessages
+		outcome.failedSessions += result.FailedSessions
+		clear(writes)
+		writes = writes[:0]
+		pendingIndexes = pendingIndexes[:0]
+		sources = sources[:0]
+		clear(pendingByID)
+		assembledBytes = 0
+		return true
+	}
 
 	for pendingIndex, pw := range batch {
 		if ctx.Err() != nil {
@@ -12331,7 +12443,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 			ctx, pw, resolveWorktreeProject, true,
 		)
 		if prepErr != nil {
-			outcome.err = prepErr
+			outcome.err = errors.Join(outcome.err, prepErr)
 			outcome.failedSessions++
 			return outcome
 		}
@@ -12345,7 +12457,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 		s, msgs := prepared.Session, prepared.Messages
 		provenance, err := e.sessionArchiveProvenance(&s, pw.sess.ID)
 		if err != nil {
-			outcome.err = err
+			outcome.err = errors.Join(outcome.err, err)
 			outcome.failedSessions++
 			return outcome
 		}
@@ -12401,9 +12513,18 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 		identityObservation, hasIdentityObservation := e.projectIdentityObservationForWrite(pw, s)
 		claudeSources, err := e.claudeSubagentWriteSources(ctx, pw)
 		if err != nil {
-			outcome.err = err
+			outcome.err = errors.Join(outcome.err, err)
 			outcome.failedSessions++
 			return outcome
+		}
+		// Restoring archived persisted tool results can expand small parsed
+		// sessions back to multi-MiB payloads during prepare. Flush assembled
+		// writes before this session pushes the batch past the byte bound.
+		preparedBytes := preparedSessionPayloadBytes(msgs)
+		if len(writes) > 0 && assembledBytes+preparedBytes > batchBytesLimit {
+			if !flushWrites() {
+				return outcome
+			}
 		}
 		writes = append(writes, db.SessionBatchWrite{
 			CodexForkState:      prepared.codexForkState,
@@ -12436,62 +12557,14 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 			mtime:       pw.sess.File.Mtime,
 			fingerprint: pw.sess.File.Hash,
 		})
-	}
-	if len(writes) == 0 {
-		return outcome
-	}
-	if ctx.Err() != nil {
-		return outcome
-	}
-
-	tWrite := time.Now()
-	result, err := e.db.WriteSessionBatchContext(ctx, writes)
-	e.phaseStats.WriteNanos.Add(int64(time.Since(tWrite)))
-	e.phaseStats.Batches.Add(1)
-	e.phaseStats.WriteBatchSize.Add(int64(len(writes)))
-	e.phaseStats.BatchedWrites.Add(int64(result.WrittenSessions))
-	if err != nil {
-		outcome.err = err
-		log.Printf("write session batch: %v", err)
-		for _, pw := range pendingByID {
-			e.markStaleFailedMemberWrite(ctx, pw)
-		}
-		outcome.failedSessions += len(writes)
-		return outcome
-	}
-	for _, writtenIndex := range result.WrittenIndexes {
-		if writtenIndex >= 0 && writtenIndex < len(pendingIndexes) {
-			pendingIndex := pendingIndexes[writtenIndex]
-			outcome.written[pendingIndex] = true
-			outcome.resolved[pendingIndex] = true
+		assembledBytes += preparedBytes
+		if assembledBytes >= batchBytesLimit {
+			if !flushWrites() {
+				return outcome
+			}
 		}
 	}
-	for _, id := range result.FailedIDs {
-		if pw, ok := pendingByID[id]; ok {
-			e.markStaleFailedMemberWrite(ctx, pw)
-		}
-	}
-	// Resolve skips by write index: two sources in one batch can share a
-	// session id, and each skipped source must be skip-cached.
-	for _, excludedIndex := range result.ExcludedIndexes {
-		if excludedIndex < 0 || excludedIndex >= len(pendingIndexes) {
-			continue
-		}
-		pendingIndex := pendingIndexes[excludedIndex]
-		outcome.resolved[pendingIndex] = true
-		if source := sources[excludedIndex]; source.path != "" {
-			e.cacheSkip(
-				source.path, source.mtime, source.fingerprint,
-			)
-		}
-	}
-	for _, err := range result.Errors {
-		outcome.err = errors.Join(outcome.err, err)
-		log.Printf("write session batch: %v", err)
-	}
-	outcome.writtenSessions = result.WrittenSessions
-	outcome.writtenMessages = result.WrittenMessages
-	outcome.failedSessions += result.FailedSessions
+	flushWrites()
 	return outcome
 }
 
