@@ -245,11 +245,12 @@ every message.
 
 Message IDs are opaque archive identities, not row IDs, ordinals, timestamps, or
 text hashes. Preserve them through verified appends, unchanged complete
-reparses, and unambiguous native source IDs, including retained tombstones. A
-full-session write that applies an in-place diff reconciles only from the first
-ordinal the diff writes, so the rows below it keep their IDs. Changed no-ID
-replacements must report identity ambiguity. Rebuilds retain these IDs and
-tombstones but use the new database generation for revisions and cursors.
+reparses, and unambiguous native source IDs, including retained tombstones.
+Every full-session write keeps the IDs of the leading rows that match the stored
+projection, so a session that grows or changes later on reconciles only from its
+first changed row. Changed no-ID replacements must report identity ambiguity.
+Rebuilds retain these IDs and tombstones but use the new database generation for
+revisions and cursors.
 
 Conversation tombstones that have no native source ID are pruned two ways.
 Tombstones with a source ID stay, because they map a returning message back to

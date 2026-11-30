@@ -1433,6 +1433,14 @@ func TestConversationExportDiffedReplaceKeepsUnchangedIDs(t *testing.T) {
 		"ReplaceSessionContent": func(ctx context.Context, d *DB, msgs []Message) error {
 			return d.ReplaceSessionContent(ctx, "chat", msgs, SessionSignalUpdate{}, nil)
 		},
+		"WriteSessionBatch": func(ctx context.Context, d *DB, msgs []Message) error {
+			session := Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}
+			_, err := d.WriteSessionBatch([]SessionBatchWrite{{Session: session, Messages: msgs, ReplaceMessages: true, DataVersion: CurrentDataVersion()}})
+			return err
+		},
+		"ReplaceSessionContentStaged": func(ctx context.Context, d *DB, msgs []Message) error {
+			return d.ReplaceSessionContentStaged(ctx, "chat", msgs, newScratchStagedResults(t), nil, nil)
+		},
 	}
 	for name, write := range writes {
 		t.Run(name, func(t *testing.T) {

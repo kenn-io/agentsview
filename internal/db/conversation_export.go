@@ -530,8 +530,9 @@ func conversationRowFromMessage(m Message) (conversationRow, bool) {
 }
 
 // reconcileConversationMessagesTx runs before physical row replacement. Only
-// native source identity or an unchanged complete projection preserves IDs;
-// content digests are equality evidence, never logical message identifiers.
+// native source identity, an unchanged complete projection, or unchanged
+// leading rows preserve IDs; content digests are equality evidence, never
+// logical message identifiers.
 func reconcileConversationMessagesTx(tx transactionQueries, sessionID string, msgs []Message, replace, usageOnly bool) error {
 	return reconcileConversationRangeTx(tx, sessionID, msgs, replace, usageOnly, math.MinInt)
 }
@@ -593,6 +594,12 @@ func projectConversationMessagesTx(tx transactionQueries, sessionID string, msgs
 		}
 	}
 	equal := replace && len(old) == len(incoming)
+	// Leading rows that match the stored projection are the same messages, so
+	// a session that grew or changed later on keeps their IDs.
+	same := 0
+	for replace && same < len(old) && same < len(incoming) && conversationRowsEqual(old[same], incoming[same]) {
+		same++
+	}
 	for i := range incoming {
 		if !equal || conversationRowsEqual(old[i], incoming[i]) {
 			continue
@@ -620,7 +627,7 @@ func projectConversationMessagesTx(tx transactionQueries, sessionID string, msgs
 	retained := map[string]bool{}
 	for i := range incoming {
 		row := &incoming[i]
-		if equal {
+		if equal || i < same {
 			row.MessageID = old[i].MessageID
 			// Identity gaps survive an unchanged projection; policy gaps must
 			// reflect this write even when stored text is still absent. A row
