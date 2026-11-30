@@ -533,8 +533,6 @@ func reportingHoursFromMachineSource(
 		}
 		if schemaVersion != export.ReportingTouchSchemaVersion {
 			sessions, ids, events, usage = scopeJointReporting(sessions, events, usage, sessionByID, projects, projectKeys)
-		} else if len(projectKeys) > 0 {
-			sessions, ids, events, usage = scopeTouchReporting(sessions, events, usage, sessionByID, replies, projectKeys)
 		}
 		for i := range sessions {
 			sessions[i].ProjectKey = export.ProjectKeyForEntry(projects[sessions[i].Project])
@@ -1777,37 +1775,4 @@ func quietReportingHour(start time.Time, schemaVersion int, duration time.Durati
 			Buckets: buckets,
 		},
 	}
-}
-
-// scopeTouchReporting keeps only sessions that can charge a selected project:
-// those that start in one or touch one. Replies are attributed afterward.
-func scopeTouchReporting(
-	sessions []activity.SessionMeta, events []activity.ActivityEvent, usage []activity.UsageRow,
-	sessionByID map[string]activity.SessionMeta, replies reportingReplies, projectKeys []string,
-) ([]activity.SessionMeta, []string, []activity.ActivityEvent, []activity.UsageRow) {
-	relevant := func(id string) bool {
-		if slices.Contains(projectKeys, sessionByID[id].Project) {
-			return true
-		}
-		for _, reply := range replies[id] {
-			for _, touch := range reply.touches {
-				if slices.Contains(projectKeys, touch.project) {
-					return true
-				}
-			}
-		}
-		return false
-	}
-	keep := make(map[string]bool, len(sessionByID))
-	for id := range sessionByID {
-		keep[id] = relevant(id)
-	}
-	sessions = slices.DeleteFunc(slices.Clone(sessions), func(s activity.SessionMeta) bool { return !keep[s.SessionID] })
-	ids := make([]string, 0, len(sessions))
-	for _, session := range sessions {
-		ids = append(ids, session.SessionID)
-	}
-	events = slices.DeleteFunc(slices.Clone(events), func(e activity.ActivityEvent) bool { return !keep[e.SessionID] })
-	usage = slices.DeleteFunc(slices.Clone(usage), func(u activity.UsageRow) bool { return !keep[u.SessionID] })
-	return sessions, ids, events, usage
 }

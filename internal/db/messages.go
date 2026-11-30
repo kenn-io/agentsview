@@ -77,25 +77,25 @@ const (
 // ToolCall represents a single tool invocation stored in
 // the tool_calls table.
 type ToolCall struct {
+	ObservedOutcome     *string           `json:"-"`
+	ObservedRepeat      *string           `json:"-"`
+	SequenceEnding      *string           `json:"-"`
+	MessageID           int64             `json:"-"`
+	SessionID           string            `json:"-"`
+	ToolName            string            `json:"tool_name"`
+	Category            string            `json:"category"`
+	ToolUseID           string            `json:"tool_use_id,omitempty"`
+	InputJSON           string            `json:"input_json,omitempty"`
+	FilePath            string            `json:"-"`
+	CallIndex           int               `json:"call_index"`
+	SkillName           string            `json:"skill_name,omitempty"`
+	ResultContentLength int               `json:"result_content_length,omitempty"`
+	ResultContent       string            `json:"result_content,omitempty"`
+	SubagentSessionID   string            `json:"subagent_session_id,omitempty"`
+	ResultEvents        []ToolResultEvent `json:"result_events,omitempty"`
 	// RepositoryTouches lists the repositories the call touched, in the
 	// order observed; the last is the call's final touch.
-	RepositoryTouches   []export.ProjectReference `json:"-"`
-	ObservedOutcome     *string                   `json:"-"`
-	ObservedRepeat      *string                   `json:"-"`
-	SequenceEnding      *string                   `json:"-"`
-	MessageID           int64                     `json:"-"`
-	SessionID           string                    `json:"-"`
-	ToolName            string                    `json:"tool_name"`
-	Category            string                    `json:"category"`
-	ToolUseID           string                    `json:"tool_use_id,omitempty"`
-	InputJSON           string                    `json:"input_json,omitempty"`
-	FilePath            string                    `json:"-"`
-	CallIndex           int                       `json:"call_index"`
-	SkillName           string                    `json:"skill_name,omitempty"`
-	ResultContentLength int                       `json:"result_content_length,omitempty"`
-	ResultContent       string                    `json:"result_content,omitempty"`
-	SubagentSessionID   string                    `json:"subagent_session_id,omitempty"`
-	ResultEvents        []ToolResultEvent         `json:"result_events,omitempty"`
+	RepositoryTouches []export.ProjectReference `json:"-"`
 	// Rendering is the exact text the parser inlined into the message
 	// content for this call. It is consumed by the storage projection and
 	// never persisted.

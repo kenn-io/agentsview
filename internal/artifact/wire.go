@@ -262,18 +262,19 @@ type segmentMessage struct {
 }
 
 type segmentToolCall struct {
-	RepositoryTouches   []export.ProjectReference `json:"repository_touches,omitempty"`
-	CallIndex           int                       `json:"call_index"`
-	ToolName            string                    `json:"tool_name"`
-	Category            string                    `json:"category,omitempty"`
-	ToolUseID           string                    `json:"tool_use_id,omitempty"`
-	InputJSON           string                    `json:"input_json,omitempty"`
-	FilePath            string                    `json:"file_path,omitempty"`
-	SkillName           string                    `json:"skill_name,omitempty"`
-	ResultContentLength int                       `json:"result_content_length,omitempty"`
-	ResultContent       string                    `json:"result_content,omitempty"`
-	SubagentSessionID   string                    `json:"subagent_session_id,omitempty"`
-	ResultEvents        []segmentResultEvent      `json:"result_events,omitempty"`
+	CallIndex           int                  `json:"call_index"`
+	ToolName            string               `json:"tool_name"`
+	Category            string               `json:"category,omitempty"`
+	ToolUseID           string               `json:"tool_use_id,omitempty"`
+	InputJSON           string               `json:"input_json,omitempty"`
+	FilePath            string               `json:"file_path,omitempty"`
+	SkillName           string               `json:"skill_name,omitempty"`
+	ResultContentLength int                  `json:"result_content_length,omitempty"`
+	ResultContent       string               `json:"result_content,omitempty"`
+	SubagentSessionID   string               `json:"subagent_session_id,omitempty"`
+	ResultEvents        []segmentResultEvent `json:"result_events,omitempty"`
+	// RepositoryTouches requires segment v6.
+	RepositoryTouches []export.ProjectReference `json:"repository_touches,omitempty"`
 }
 
 type segmentResultEvent struct {
