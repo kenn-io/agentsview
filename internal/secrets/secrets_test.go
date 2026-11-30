@@ -350,3 +350,35 @@ func TestScanJWTNotDuplicatedAsHighEntropy(t *testing.T) {
 	}
 	assert.True(t, foundJWT, "expected a jwt candidate; got %+v", got)
 }
+
+// A text of parallelRuleBytes or more runs its rules concurrently. Padding
+// the same secrets past that size must give the serial path's findings with
+// every span shifted by the padding, including candidate suppression and
+// the order of matches that share a start.
+func TestScanLargeTextMatchesSerialScan(t *testing.T) {
+	core := strings.Join([]string{
+		"k=AKIA7QHWN2DKR4FYPLJM",
+		"tok ghp_8Hk3Wn7Dz4Rp2Vx9Mb6Tj0Qc5Lm1Yp8Bv4Hg",
+		"xoxb-549271836401-fHk7Bm3Pz9Wt5Vx2Yq8Nc",
+		"KEY=sk-ant-api03-Xa9Kd03Lm5Qp7Rt2Vw8Zb4",
+		"auth: eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.dumm_Sig-Value12345",
+		"https://user:supersecretpw@example.com",
+		"SECRET=Xa9Kd03Lm5Qp7Rt2Vw8Zb4Nc6",
+	}, "\n")
+	pad := strings.Repeat("plain log line\n", parallelRuleBytes/15+1)
+	require.GreaterOrEqual(t, len(pad), parallelRuleBytes)
+	shift := func(ms []Match) []Match {
+		out := make([]Match, len(ms))
+		for i, m := range ms {
+			m.Start += len(pad)
+			m.End += len(pad)
+			out[i] = m
+		}
+		return out
+	}
+	for name, scan := range map[string]func(string) []Match{"Scan": Scan, "ScanDefinite": ScanDefinite} {
+		serial := scan(core)
+		require.NotEmpty(t, serial, name)
+		assert.Equal(t, shift(serial), scan(pad+core), name)
+	}
+}

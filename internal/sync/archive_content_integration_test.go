@@ -205,12 +205,11 @@ func TestUsageOnlyStoragePreservesUsageWithoutTranscriptContent(t *testing.T) {
 		t.Context(), claudeSessionID,
 	)
 	require.NoError(t, err)
-	require.Less(t, len(usageClaudeMessages), len(fullClaudeMessages),
-		"usage-only storage must omit rows unrelated to accounting")
 	for _, message := range usageClaudeMessages {
 		assert.True(t, (message.TokenUsage != nil && message.Model != "" &&
 			message.Model != "<synthetic>") ||
-			(message.Role == "assistant" && message.Model != "<synthetic>"),
+			(message.Role == "assistant" && message.Model != "<synthetic>") ||
+			(message.Role == "user" && message.SourceType == "usage_reply_boundary" && message.Timestamp != ""),
 			"stored message %d is unrelated to usage accounting", message.Ordinal,
 		)
 		assert.Empty(t, message.Content)
@@ -289,7 +288,9 @@ func TestUsageOnlyStorageClaudeContextFirstWorker(t *testing.T) {
 							require.Len(t, assistants[0].ToolCalls, 1)
 							assert.Equal(t, "call-1", assistants[0].ToolCalls[0].ToolUseID)
 						} else {
-							assert.Len(t, messages, 1)
+							require.Len(t, messages, 2)
+							assert.Equal(t, "user", messages[1].Role)
+							assert.Empty(t, messages[1].Content)
 						}
 					}
 					if policy == config.ArchiveContentUsage {
@@ -740,10 +741,14 @@ func TestResyncProjectsArchivedSessionsOntoArchiveContent(t *testing.T) {
 			case config.ArchiveContentUsage:
 				assert.Nil(t, stored.FirstMessage)
 				assert.Empty(t, calls)
+				require.Len(t, messages, 3)
+				assert.Equal(t, "user", messages[0].Role)
+				assert.Equal(t, "2026-08-31T10:00:00Z", messages[0].Timestamp)
+				assert.Equal(t, "assistant", messages[1].Role)
+				assert.Equal(t, "assistant", messages[2].Role)
 				billed := 0
 				for _, message := range messages {
 					assert.Empty(t, message.Content, "ordinal %d", message.Ordinal)
-					assert.Equal(t, "assistant", message.Role, "ordinal %d", message.Ordinal)
 					if len(message.TokenUsage) > 0 {
 						billed++
 					}

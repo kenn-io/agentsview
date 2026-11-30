@@ -5,8 +5,10 @@
 package secrets
 
 import (
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 )
 
 // Confidence levels. Definite rules are well-anchored vendor formats;
@@ -100,32 +102,22 @@ func scanRaw(text string) []Match {
 // subset (e.g. definite-only) through the identical match/sort logic.
 func scanRulesRaw(text string, rs []rule) []Match {
 	var out []Match
-	for i := range rs {
-		r := &rs[i]
-		if !hasPrefilter(text, r.prefilters) {
-			continue
+	if len(text) < parallelRuleBytes {
+		for i := range rs {
+			out = appendRuleMatches(out, text, &rs[i])
 		}
-		for _, loc := range r.re.FindAllStringSubmatchIndex(text, -1) {
-			s, e := loc[0], loc[1]
-			if r.group > 0 {
-				gs, ge := loc[2*r.group], loc[2*r.group+1]
-				if gs < 0 {
-					continue
-				}
-				s, e = gs, ge
-			}
-			span := text[s:e]
-			if r.validate != nil && !r.validate(span) {
-				continue
-			}
-			out = append(out, Match{
-				Rule:       r.name,
-				Confidence: r.confidence,
-				Start:      s,
-				End:        e,
-				Redacted:   r.mask(span),
-			})
+	} else {
+		// Each rule's prefilter and regexp read the whole text, so a large
+		// tool result takes many full passes in a row. Run the rules side by
+		// side and join their matches in rule order, which keeps the sort
+		// below seeing the same input as the serial loop.
+		perRule := make([][]Match, len(rs))
+		var wg sync.WaitGroup
+		for i := range rs {
+			wg.Go(func() { perRule[i] = appendRuleMatches(nil, text, &rs[i]) })
 		}
+		wg.Wait()
+		out = slices.Concat(perRule...)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Start != out[j].Start {
@@ -133,6 +125,38 @@ func scanRulesRaw(text string, rs []rule) []Match {
 		}
 		return out[i].End > out[j].End
 	})
+	return out
+}
+
+// parallelRuleBytes is the text size from which scanRulesRaw runs its rules
+// concurrently. Below it, goroutine startup costs more than the scan.
+const parallelRuleBytes = 1 << 20
+
+func appendRuleMatches(out []Match, text string, r *rule) []Match {
+	if !hasPrefilter(text, r.prefilters) {
+		return out
+	}
+	for _, loc := range r.re.FindAllStringSubmatchIndex(text, -1) {
+		s, e := loc[0], loc[1]
+		if r.group > 0 {
+			gs, ge := loc[2*r.group], loc[2*r.group+1]
+			if gs < 0 {
+				continue
+			}
+			s, e = gs, ge
+		}
+		span := text[s:e]
+		if r.validate != nil && !r.validate(span) {
+			continue
+		}
+		out = append(out, Match{
+			Rule:       r.name,
+			Confidence: r.confidence,
+			Start:      s,
+			End:        e,
+			Redacted:   r.mask(span),
+		})
+	}
 	return out
 }
 

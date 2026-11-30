@@ -393,9 +393,15 @@ jobs:
         shell: bash
         run: kit-retry 3 5 go run ./internal/pricing/cmd/litellm-snapshot -restore
 
+      # Linux test steps build SQLite with SQLITE_NO_SYNC, which turns its
+      # fsync calls into no-ops. The suites create thousands of SQLite files,
+      # and on a Linux disk waiting for fsync doubled the internal/db time.
+      # The flag only gives up durability after an OS crash, which no test
+      # checks. Set it on test steps only: the x86-64-v2 startup build reads
+      # the job's CGO_CFLAGS for a release-style binary.
       - name: Run Go tests (Linux, single package)
         if: runner.os == 'Linux' && matrix.package != ''
-        run: go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --rerun-fails=2 --rerun-fails-report gotestsum/${{ matrix.suite }}-reruns.txt --packages "${{ matrix.package }}" -- -tags "fts5" -count=1 -timeout=20m
+        run: CGO_CFLAGS="$CGO_CFLAGS -DSQLITE_NO_SYNC" go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --rerun-fails=2 --rerun-fails-report gotestsum/${{ matrix.suite }}-reruns.txt --packages "${{ matrix.package }}" -- -tags "fts5" -count=1 -timeout=20m
         env:
           CGO_ENABLED: "1"
 
@@ -471,7 +477,18 @@ jobs:
         shell: bash
         run: |
           packages="$(go list -tags fts5 ./... | grep -vE '/(cmd/perfsim|internal/sync)$')"
+          export CGO_CFLAGS="$CGO_CFLAGS -DSQLITE_NO_SYNC"
           go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/${{ matrix.suite }}.json --rerun-fails=2 --rerun-fails-report gotestsum/${{ matrix.suite }}-reruns.txt --packages "$packages" -- -tags "fts5" -count=1 -timeout=20m
+        env:
+          CGO_ENABLED: "1"
+
+      # This shard owns the shared Linux cache, and its tests compile every cgo
+      # package with SQLITE_NO_SYNC. e2e restores the cache and builds with the
+      # default flags, so build those objects too, or the save prunes them and
+      # e2e recompiles SQLite and the packages above it.
+      - name: Warm default-flag builds for jobs that share the cache
+        if: runner.os == 'Linux' && matrix.testSet == 'other' && github.event_name == 'push' && github.ref == 'refs/heads/main' && env.GO_CACHE_HIT != 'true'
+        run: go build -tags "fts5" ./...
         env:
           CGO_ENABLED: "1"
 

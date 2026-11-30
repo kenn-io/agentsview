@@ -310,6 +310,7 @@ func TestReadOnlySchemaCompatibilityRejectsMissingReadColumn(t *testing.T) {
 		{"session local modified", "sessions", "local_modified_at"},
 		{"message", "messages", "source_subtype"},
 		{"tool call", "tool_calls", "result_content"},
+		{"repository touches", "tool_calls", "repository_touches"},
 		{"tool result event", "tool_result_events", "content"},
 		{"insight", "insights", "template_id"},
 		{"pinned message", "pinned_messages", "note"},

@@ -16,6 +16,7 @@ import (
 // complete message set to store, the computed signal values,
 // and the data version to stamp after messages are written.
 type SessionBatchWrite struct {
+	artifactImport bool
 	CodexForkState *CodexForkState
 	// StagedToolKeys maps final occurrence keys back to the parsed scratch keys.
 	StagedToolKeys    map[string]string
@@ -532,6 +533,13 @@ func (db *DB) writeOneSessionBatchTx(
 	filled, completed := 0, 0
 	var imageDiff *messageDiffPlan
 	if replaceMessages && sessionExists {
+		carry := carryRepositoryTouches
+		if write.artifactImport {
+			carry = saveObservedRepositoryTouches
+		}
+		if err := carry(queries, write.Session.ID, msgs); err != nil {
+			return 0, err
+		}
 		if err := reconcileConversationMessagesTx(queries, write.Session.ID, msgs, true, usageOnly); err != nil {
 			return 0, err
 		}

@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-11-27
+last_edited: 2026-11-29
 title: Changelog
 description: Release history for AgentsView
 ---
@@ -10,6 +10,10 @@ The latest release is
 ## Unreleased
 
 **Improvements**
+
+- Reporting schema 8 credits Claude Code and Codex replies to the last
+  repository their tools touched, and includes touched repositories in the
+  project catalog.
 
 - An archive restored on another computer can report that computer's own
   sessions as its local machine. Set `reporting_machine_id` to the machine
