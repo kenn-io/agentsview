@@ -1057,10 +1057,14 @@ func (b *codexSessionBuilder) handleFunctionCallOutput(ctx context.Context,
 			source = "custom_tool_call_output"
 			status = payload.Get("status").Str
 		}
-		if status == "" && b.agent == AgentTraeX && len(blocks) > 1 &&
-			!output.Exists() && NormalizeToolCategory(toolName) == "Bash" && CodexBlocksHaveRunningHandle(blocks) {
-			status = "running"
-		} else if source == "custom_tool_call_output" && status == "" {
+		// Refine only a missing or neutral status; a protocol failure stands.
+		if (status == "" || status == "completed") && b.agent == AgentTraeX && len(blocks) > 1 &&
+			!output.Exists() && NormalizeToolCategory(toolName) == "Bash" {
+			if exec := CodexBlocksExecStatus(blocks); exec != "" {
+				status = exec
+			}
+		}
+		if source == "custom_tool_call_output" && status == "" {
 			status = "completed"
 		}
 		b.appendToolResultEvent(ctx, callID, ParsedToolResultEvent{
@@ -1643,40 +1647,65 @@ var (
 // CodexRunningHeader recognizes the wire header of a pending command or cell.
 func CodexRunningHeader(text string) bool { return codexRunningHeader.MatchString(text) }
 
-// CodexBlocksHaveRunningHandle detects pending execution without changing display text.
-func CodexBlocksHaveRunningHandle(blocks []string) bool {
+// CodexBlocksExecStatus derives the execution status of a multi-block shell
+// result without changing display text. It returns "running", "errored",
+// "success" or "" (no structured evidence), in that order of precedence.
+func CodexBlocksExecStatus(blocks []string) string {
 	if end, _ := CodexExitHeader(strings.TrimSpace(strings.Join(blocks, ""))); end != 0 {
-		return false // everything after the exit header is stdout
+		return "" // the stored text keeps the header; everything after it is stdout
 	}
+	status := ""
 	for _, seg := range CodexTextSegments(blocks, codexHandleKey) {
 		suffix := strings.Join(seg, "")
 		for _, block := range seg {
-			text := strings.TrimSpace(suffix)
-			if strings.HasPrefix(text, "{") {
-				if jsontext.Value(text).IsValid(jsontext.AllowDuplicateNames(true)) {
-					if codexObjectHasRunningHandle(text) {
-						return true
-					}
-				} else if codexHandleKey.MatchString(text) {
-					return true
+			switch codexTextExecStatus(strings.TrimSpace(suffix)) {
+			case "running":
+				return "running"
+			case "errored":
+				status = "errored"
+			case "success":
+				if status == "" {
+					status = "success"
 				}
-			} else if CodexRunningHeader(text) {
-				return true
 			}
 			suffix = suffix[len(block):]
 		}
 	}
-	return false
+	return status
 }
 
-func codexObjectHasRunningHandle(text string) bool {
-	// Completed commands can still carry a chunk ID for their output.
-	if e, ok := ParseCodexExecEnvelope(text); ok {
-		if _, exited := e.CompletedExitCode(); exited {
-			return false
+func codexTextExecStatus(text string) string {
+	if !strings.HasPrefix(text, "{") {
+		if CodexRunningHeader(text) {
+			return "running"
 		}
+		if end, success := CodexExitHeader(text); end != 0 {
+			if success {
+				return "success"
+			}
+			return "errored"
+		}
+		return ""
 	}
-	return codexObjectHasHandle(gjson.Parse(text), true)
+	if !jsontext.Value(text).IsValid(jsontext.AllowDuplicateNames(true)) {
+		return codexBrokenObjectExecStatus(text)
+	}
+	if e, ok := ParseCodexExecEnvelope(text); ok {
+		// Completed commands can still carry a chunk ID for their output.
+		code, exited := e.CompletedExitCode()
+		switch {
+		case !exited:
+			return "running"
+		case code != 0:
+			return "errored"
+		}
+		return "success"
+	}
+	// Not the wire envelope: only a live handle is evidence; business JSON is not.
+	if codexObjectHasHandle(gjson.Parse(text), true) || isAmbiguousCodexExecEnvelope(text) {
+		return "running"
+	}
+	return ""
 }
 
 func codexObjectHasHandle(obj gjson.Result, allowMetadata bool) bool {

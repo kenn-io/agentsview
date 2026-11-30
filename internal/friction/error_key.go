@@ -53,6 +53,13 @@ func errorKeyBody(text string) string {
 	var blocks []string
 	unwrapped := false
 	for _, run := range codexTextRuns(text) {
+		// A leading exit header owns the entire run, as in codexRunOutcome.
+		joined := strings.TrimSpace(strings.Join(run, ""))
+		if end, _ := parser.CodexExitHeader(joined); end != 0 && CleanErrorText(joined[end:]) != "" {
+			blocks = append(blocks, joined[end:])
+			unwrapped = true
+			continue
+		}
 		for _, seg := range parser.CodexTextSegments(run, codexEnvelopeKey) {
 			for _, block := range seg {
 				block = strings.TrimSpace(block)

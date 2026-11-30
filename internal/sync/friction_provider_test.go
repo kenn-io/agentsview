@@ -148,6 +148,14 @@ func TestTraeXFrictionRetryBlocks(t *testing.T) {
 			check(t, agent, new(2), "command not found",
 				blocks("log", `{"chunk_id":"c1","output":"ok","metadata":{"exit_code":0}}`))
 		})
+		for _, tc := range []struct{ name, stdout string }{
+			{"truncated kubectl object", `{"kind":"Pod","metadata":{"name":"x"`},
+			{"javascript output expression", `{ "output": path.join(dir) }`},
+		} {
+			t.Run(string(agent)+"/"+tc.name+" finding", func(t *testing.T) {
+				check(t, agent, new(2), blocks("command not found\n", tc.stdout), "ok")
+			})
+		}
 		t.Run(string(agent)+"/failed chunk finding", func(t *testing.T) {
 			check(t, agent, new(2),
 				blocks("log", `{"chunk_id":"c1","output":"command not found","metadata":{"exit_code":1}}`), "ok")
@@ -182,6 +190,22 @@ func TestTraeXFrictionRetryBlocks(t *testing.T) {
 		{"nonzero exit", blocks("log\n", "Exit code: 1"), nil},
 		{"failed summary", blocks("ok\n", "FAIL example/build"), nil},
 		{"business JSON", blocks("log", `{"foo":"bar"}`), new(2)},
+		{"failed chunk empty output", blocks("log", `{"chunk_id":"c1","output":"","metadata":{"exit_code":1}}`), nil},
+		{"zero chunk quoting failure", blocks("log", `{"chunk_id":"c1","output":"command not found","metadata":{"exit_code":0}}`), new(2)},
+		{"zero chunk quoting exit status", blocks("log", `{"chunk_id":"c1","output":"exit status 1","metadata":{"exit_code":0}}`), new(2)},
+		{"zero exit with live session", blocks("log", `{"session_id":1,"output":"ok","metadata":{"exit_code":0}}`), nil},
+		{"duplicate exit code", blocks("log", `{"chunk_id":"c1","output":"ok","metadata":{"exit_code":0,"exit_code":1}}`), nil},
+		{"failed then completed chunk", blocks(`{"output":"","metadata":{"exit_code":1}}`, "\n", `{"output":"ok","metadata":{"exit_code":0}}`), nil},
+		{"truncated envelope in metadata", blocks("log", `{"output":"","metadata":{"exit_code":1`), nil},
+		{"truncated envelope after metadata", blocks("log", `{"output":"","metadata":{"exit_code":1}`), nil},
+		{"duplicate exit code without handle", blocks("log", `{"output":"ok","metadata":{"exit_code":0,"exit_code":1}}`), nil},
+		{"duplicate exit code reversed", blocks("log", `{"output":"ok","metadata":{"exit_code":1,"exit_code":0}}`), nil},
+		{"business diagnostic object", blocks("log", `{"diagnostic":"build"}`), new(2)},
+		{"business nested session", blocks("log", `{"sample":{"session_id":"s1"}}`), new(2)},
+		{"business duplicate key", blocks("log", `{"diagnostic":"build","diagnostic":"test"}`), new(2)},
+		{"truncated business object", blocks("log", `{"diagnostic":"build"`), new(2)},
+		{"nonzero exit header after log", blocks("log\n", "Exit code: 1\nWall time: 1 second\nOutput:\nboom"), nil},
+		{"zero exit header after log", blocks("log\n", "Exit code: 0\nWall time: 1 second\nOutput:\nexit status 1"), new(2)},
 	} {
 		for _, agent := range []parser.AgentType{parser.AgentCodex, parser.AgentTraeX} {
 			t.Run(string(agent)+"/"+tc.name, func(t *testing.T) {
@@ -189,9 +213,64 @@ func TestTraeXFrictionRetryBlocks(t *testing.T) {
 			})
 		}
 	}
+	for _, agent := range []parser.AgentType{parser.AgentCodex, parser.AgentTraeX} {
+		for _, tc := range []struct {
+			name, status string
+			output       any
+			want         *int
+		}{
+			{"completed running handle", "completed", blocks("log", `{"session_id":1}`), nil},
+			{"completed failed chunk", "completed", blocks("log", `{"chunk_id":"c1","output":"","metadata":{"exit_code":1}}`), nil},
+			{"completed zero chunk", "completed", blocks("log", `{"chunk_id":"c1","output":"exit status 1","metadata":{"exit_code":0}}`), new(2)},
+			{"errored zero chunk", "errored", blocks("log", `{"chunk_id":"c1","output":"ok","metadata":{"exit_code":0}}`), nil},
+		} {
+			t.Run(string(agent)+"/custom "+tc.name, func(t *testing.T) {
+				check(t, agent, tc.want, customRetryOutput{"errored", "tool unavailable"}, customRetryOutput{tc.status, tc.output})
+			})
+		}
+	}
 	t.Run("codex failure suffix", func(t *testing.T) {
 		check(t, parser.AgentCodex, nil, "command not found", blocks("log", "build fail", "ed"))
 	})
+}
+
+func TestCodexSplitExitHeaderFrictionLookup(t *testing.T) {
+	const header = "Exit code: 1\nWall time: 1 second\nOutput:\n"
+	const body = "command not found"
+	split := []map[string]string{{"type": "output_text", "text": header}, {"type": "output_text", "text": body}}
+	for _, agent := range []parser.AgentType{parser.AgentCodex, parser.AgentTraeX} {
+		t.Run(string(agent), func(t *testing.T) {
+			ctx := t.Context()
+			id, root := writeCodexOutputs(t, header+body, split, "ok")
+			d := openTestDB(t)
+			e := NewEngine(ctx, d, EngineConfig{AgentDirs: map[parser.AgentType][]string{agent: {root}}, Machine: "local", FrictionEnabled: true})
+			t.Cleanup(e.Close)
+			require.Equal(t, 1, e.SyncAll(ctx, nil).Synced)
+			require.NoError(t, d.UpdateSessionSignals(ctx, string(agent)+":"+id, db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{RulesVersion: "friction-v3"}}))
+			_, err := e.BackfillFriction(ctx)
+			require.NoError(t, err)
+			fs, err := d.SessionFrictionFindings(ctx, string(agent)+":"+id)
+			require.NoError(t, err)
+			want := friction.ErrorKey("exec_command", body)
+			var ordinals []int
+			for _, f := range fs {
+				if f.Kind == "error" {
+					require.NotNil(t, f.MessageOrdinal)
+					ordinals = append(ordinals, *f.MessageOrdinal)
+					require.Equal(t, want, f.ErrorKey)
+				}
+			}
+			require.ElementsMatch(t, []int{1, 2}, ordinals)
+			got, err := d.LookupFrictionErrors(ctx, db.FrictionLookupQuery{Text: body})
+			require.NoError(t, err)
+			require.Len(t, got.Patterns, 1)
+			require.Equal(t, 2, got.Patterns[0].OccurrenceCount)
+			require.Len(t, got.Repairs, 2)
+			for _, repair := range got.Repairs {
+				require.Equal(t, 3, repair.RepairOrdinal)
+			}
+		})
+	}
 }
 
 func writeCodexRetry(t *testing.T, retries ...any) (id, root string) {

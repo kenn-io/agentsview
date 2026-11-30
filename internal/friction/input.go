@@ -90,6 +90,11 @@ func (c RawToolCall) repairOutcome(agent string, failed bool) repairOutcome {
 			if outcome, ok := codexExecOutcome(c.LastEventContent, failed); ok {
 				return outcome
 			}
+			if c.EventStatus == "success" {
+				// The parser sets this only for a verified zero-exit envelope,
+				// whose stdout may quote failure text.
+				return repairPassed
+			}
 		}
 		if negativeResult.MatchString(c.LastEventContent) ||
 			(c.ResultContent != c.LastEventContent && negativeResult.MatchString(c.ResultContent)) {

@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -718,15 +719,46 @@ func TestTraeXProviderHistoryMutationToolOutputs(t *testing.T) {
 		{"zero chunk null output", "shell", blocks("log", `{"chunk_id":"c1","output":null,"metadata":{"exit_code":0}}`), new(`log{"chunk_id":"c1","output":null,"metadata":{"exit_code":0}}`), "", "running"},
 		{"chunk with business metadata", "shell", blocks("log", `{"chunk_id":"c1","output":"ok","metadata":{"exit_code":0,"code":"quota_exhausted"}}`), new(`log{"chunk_id":"c1","output":"ok","metadata":{"exit_code":0,"code":"quota_exhausted"}}`), "", "running"},
 		{"duplicate chunk id", "shell", blocks("log", `{"chunk_id":"c1","output":"ok","metadata":{"exit_code":0},"chunk_id":"c2"}`), new(`log{"chunk_id":"c1","output":"ok","metadata":{"exit_code":0},"chunk_id":"c2"}`), "", "running"},
-		{"exited chunk nonzero", "shell", blocks("log", `{"chunk_id":"c1","output":"command not found","metadata":{"exit_code":1}}`), new(`log{"chunk_id":"c1","output":"command not found","metadata":{"exit_code":1}}`), "", ""},
-		{"failed chunk missing output", "shell", blocks("log", `{"chunk_id":"c1","metadata":{"exit_code":1}}`), new(`log{"chunk_id":"c1","metadata":{"exit_code":1}}`), "", ""},
-		{"completed chunk", "shell", blocks("log", `{"chunk_id":"c1","output":"ok","metadata":{"exit_code":0}}`), new(`log{"chunk_id":"c1","output":"ok","metadata":{"exit_code":0}}`), "", ""},
-		{"failed metadata chunk", "shell", blocks("log", `{"output":"command not found","metadata":{"chunk_id":"c1","exit_code":1}}`), new(`log{"output":"command not found","metadata":{"chunk_id":"c1","exit_code":1}}`), "", ""},
+		{"exited chunk nonzero", "shell", blocks("log", `{"chunk_id":"c1","output":"command not found","metadata":{"exit_code":1}}`), new(`log{"chunk_id":"c1","output":"command not found","metadata":{"exit_code":1}}`), "", "errored"},
+		{"failed chunk missing output", "shell", blocks("log", `{"chunk_id":"c1","metadata":{"exit_code":1}}`), new(`log{"chunk_id":"c1","metadata":{"exit_code":1}}`), "", "errored"},
+		{"completed chunk", "shell", blocks("log", `{"chunk_id":"c1","output":"ok","metadata":{"exit_code":0}}`), new(`log{"chunk_id":"c1","output":"ok","metadata":{"exit_code":0}}`), "", "success"},
+		{"failed metadata chunk", "shell", blocks("log", `{"output":"command not found","metadata":{"chunk_id":"c1","exit_code":1}}`), new(`log{"output":"command not found","metadata":{"chunk_id":"c1","exit_code":1}}`), "", "errored"},
 		{"chunk with quoted exit", "shell", blocks("log", `{"chunk_id":"c1","output":"ok","metadata":{"exit_code":"0"}}`), new(`log{"chunk_id":"c1","output":"ok","metadata":{"exit_code":"0"}}`), "", "running"},
 		{"chunk with fractional exit", "shell", blocks("log", `{"chunk_id":"c1","output":"ok","metadata":{"exit_code":0.5}}`), new(`log{"chunk_id":"c1","output":"ok","metadata":{"exit_code":0.5}}`), "", "running"},
 		{"chunk with live session", "shell", blocks("log", `{"chunk_id":"c1","output":"ok","metadata":{"exit_code":0,"session_id":1}}`), new(`log{"chunk_id":"c1","output":"ok","metadata":{"exit_code":0,"session_id":1}}`), "", "running"},
 		{"metadata handle", "shell", blocks("log", `{"metadata":{"chunk_id":1}}`), new(`log{"metadata":{"chunk_id":1}}`), "", "running"},
-		{"null handle", "shell", blocks("log", `{"output":"","metadata":{"exit_code":0,"session_id":null}}`), new(`log{"output":"","metadata":{"exit_code":0,"session_id":null}}`), "", ""},
+		{"null handle", "shell", blocks("log", `{"output":"","metadata":{"exit_code":0,"session_id":null}}`), new(`log{"output":"","metadata":{"exit_code":0,"session_id":null}}`), "", "success"},
+		{"failed chunk empty output", "shell", blocks("log", `{"chunk_id":"c1","output":"","metadata":{"exit_code":1}}`), new(strings.Join([]string{"log", `{"chunk_id":"c1","output":"","metadata":{"exit_code":1}}`}, "")), "", "errored"},
+		{"zero chunk quoting failure", "shell", blocks("log", `{"chunk_id":"c1","output":"command not found","metadata":{"exit_code":0}}`), new(strings.Join([]string{"log", `{"chunk_id":"c1","output":"command not found","metadata":{"exit_code":0}}`}, "")), "", "success"},
+		{"zero chunk quoting exit status", "shell", blocks("log", `{"chunk_id":"c1","output":"exit status 1","metadata":{"exit_code":0}}`), new(strings.Join([]string{"log", `{"chunk_id":"c1","output":"exit status 1","metadata":{"exit_code":0}}`}, "")), "", "success"},
+		{"zero exit with live session", "shell", blocks("log", `{"session_id":1,"output":"ok","metadata":{"exit_code":0}}`), new(strings.Join([]string{"log", `{"session_id":1,"output":"ok","metadata":{"exit_code":0}}`}, "")), "", "running"},
+		{"duplicate exit code", "shell", blocks("log", `{"chunk_id":"c1","output":"ok","metadata":{"exit_code":0,"exit_code":1}}`), new(strings.Join([]string{"log", `{"chunk_id":"c1","output":"ok","metadata":{"exit_code":0,"exit_code":1}}`}, "")), "", "running"},
+		{"duplicate exit code without handle", "shell", blocks("log", `{"output":"ok","metadata":{"exit_code":0,"exit_code":1}}`), new(strings.Join([]string{"log", `{"output":"ok","metadata":{"exit_code":0,"exit_code":1}}`}, "")), "", "running"},
+		{"duplicate exit code reversed", "shell", blocks("log", `{"output":"ok","metadata":{"exit_code":1,"exit_code":0}}`), new(strings.Join([]string{"log", `{"output":"ok","metadata":{"exit_code":1,"exit_code":0}}`}, "")), "", "running"},
+		{"truncated envelope in metadata", "shell", blocks("log", `{"output":"","metadata":{"exit_code":1`), new(strings.Join([]string{"log", `{"output":"","metadata":{"exit_code":1`}, "")), "", "running"},
+		{"truncated envelope after metadata", "shell", blocks("log", `{"output":"","metadata":{"exit_code":1}`), new(strings.Join([]string{"log", `{"output":"","metadata":{"exit_code":1}`}, "")), "", "running"},
+		{"business object alone", "shell", blocks("log", `{"output":"custom","status":"ok"}`), new(strings.Join([]string{"log", `{"output":"custom","status":"ok"}`}, "")), "", ""},
+		{"business diagnostic object", "shell", blocks("log", `{"diagnostic":"build"}`), new(strings.Join([]string{"log", `{"diagnostic":"build"}`}, "")), "", ""},
+		{"business nested session", "shell", blocks("log", `{"sample":{"session_id":"s1"}}`), new(strings.Join([]string{"log", `{"sample":{"session_id":"s1"}}`}, "")), "", ""},
+		{"business duplicate key", "shell", blocks("log", `{"diagnostic":"build","diagnostic":"test"}`), new(strings.Join([]string{"log", `{"diagnostic":"build","diagnostic":"test"}`}, "")), "", ""},
+		{"business duplicate output", "shell", blocks("log", `{"output":"custom","output":"other","status":"ok"}`), new(strings.Join([]string{"log", `{"output":"custom","output":"other","status":"ok"}`}, "")), "", ""},
+		{"truncated kubectl object", "shell", blocks("command not found\n", `{"kind":"Pod","metadata":{"name":"x"`), new(strings.Join([]string{"command not found\n", `{"kind":"Pod","metadata":{"name":"x"`}, "")), "", ""},
+		{"truncated object with late unknown key", "shell", blocks("command not found\n", `{"metadata":{"name":"x"},"kind":"Pod"`), new(strings.Join([]string{"command not found\n", `{"metadata":{"name":"x"},"kind":"Pod"`}, "")), "", ""},
+		{"javascript output expression", "shell", blocks("command not found\n", `{ "output": path.join(dir) }`), new(strings.Join([]string{"command not found\n", `{ "output": path.join(dir) }`}, "")), "", ""},
+		{"javascript metadata expression", "shell", blocks("command not found\n", `{ "metadata": load(dir) }`), new(strings.Join([]string{"command not found\n", `{ "metadata": load(dir) }`}, "")), "", ""},
+		{"truncated output only", "shell", blocks("command not found\n", `{"output":"partial`), new(strings.Join([]string{"command not found\n", `{"output":"partial`}, "")), "", ""},
+		{"truncated before metadata key", "shell", blocks("command not found\n", `{"output":"","meta`), new(strings.Join([]string{"command not found\n", `{"output":"","meta`}, "")), "", ""},
+		{"truncated session handle", "shell", blocks("log", `{"output":"building","session_id":1`), new(strings.Join([]string{"log", `{"output":"building","session_id":1`}, "")), "", "running"},
+		{"truncated nested envelope key", "shell", blocks("command not found\n", `{"items":[{"output":"x","metadata":{"exit_code":1`), new(strings.Join([]string{"command not found\n", `{"items":[{"output":"x","metadata":{"exit_code":1`}, "")), "", ""},
+		{"failed envelope with tail", "shell", blocks("log", `{"output":"","metadata":{"exit_code":1}}`+"\ntail"+``), new(strings.Join([]string{"log", `{"output":"","metadata":{"exit_code":1}}` + "\ntail" + ``}, "")), "", "errored"},
+		{"truncated business object", "shell", blocks("log", `{"diagnostic":"build"`), new(strings.Join([]string{"log", `{"diagnostic":"build"`}, "")), "", ""},
+		{"business output object", "shell", blocks("command not found\n", `{"output":"custom","status":"ok"}`), new(strings.Join([]string{"command not found\n", `{"output":"custom","status":"ok"}`}, "")), "", ""},
+		{"failed then completed chunk", "shell", blocks(`{"output":"","metadata":{"exit_code":1}}`, "\n", `{"output":"ok","metadata":{"exit_code":0}}`), new(strings.Join([]string{`{"output":"","metadata":{"exit_code":1}}`, "\n", `{"output":"ok","metadata":{"exit_code":0}}`}, "")), "", "errored"},
+		{"completed then running chunk", "shell", blocks(`{"output":"ok","metadata":{"exit_code":0}}`, "\n", `{"session_id":1}`), new(strings.Join([]string{`{"output":"ok","metadata":{"exit_code":0}}`, "\n", `{"session_id":1}`}, "")), "", "running"},
+		{"nonzero exit header after log", "shell", blocks("log\n", "Exit code: 1\nWall time: 1 second\nOutput:\ncommand not found"), new(strings.Join([]string{"log\n", "Exit code: 1\nWall time: 1 second\nOutput:\ncommand not found"}, "")), "", "errored"},
+		{"zero exit header after log", "shell", blocks("log\n", "Exit code: 0\nWall time: 1 second\nOutput:\nexit status 1"), new(strings.Join([]string{"log\n", "Exit code: 0\nWall time: 1 second\nOutput:\nexit status 1"}, "")), "", "success"},
+		{"failure words without structure", "shell", blocks("log\n", "FAIL example/build\nbuild failed"), new(strings.Join([]string{"log\n", "FAIL example/build\nbuild failed"}, "")), "", ""},
+		{"non-bash completed chunk", "read_file", blocks("log", `{"chunk_id":"c1","output":"","metadata":{"exit_code":1}}`), new(strings.Join([]string{"log", `{"chunk_id":"c1","output":"","metadata":{"exit_code":1}}`}, "")), "", ""},
 		{"running after object", "shell", blocks(`{"sample":`, `{"session_id":1}}`+"\nProcess run", "ning with session ID 1"), new(`{"sample":{"session_id":1}}` + "\nProcess running with session ID 1"), "", "running"},
 	}
 	for _, tt := range tests {
@@ -761,6 +793,59 @@ func TestTraeXProviderHistoryMutationToolOutputs(t *testing.T) {
 			require.Len(t, events, 1)
 			assert.Equal(t, *tt.want, events[0].Content)
 			assert.Equal(t, tt.wantStatus, events[0].Status)
+		})
+	}
+}
+
+func TestTraeXCustomToolOutputExecStatus(t *testing.T) {
+	const (
+		running = `[{"type":"output_text","text":"log"},{"type":"output_text","text":"{\"session_id\":1}"}]`
+		passed  = `[{"type":"output_text","text":"log"},{"type":"output_text","text":"{\"output\":\"ok\",\"metadata\":{\"exit_code\":0}}"}]`
+		failed  = `[{"type":"output_text","text":"log"},{"type":"output_text","text":"{\"output\":\"\",\"metadata\":{\"exit_code\":1}}"}]`
+		plain   = `[{"type":"output_text","text":"log"},{"type":"output_text","text":"done"}]`
+	)
+	tests := []struct {
+		name, status, output, want string
+	}{
+		{"completed running handle", "completed", running, "running"},
+		{"missing status running handle", "", running, "running"},
+		{"completed failed chunk", "completed", failed, "errored"},
+		{"completed zero chunk", "completed", passed, "success"},
+		{"completed plain text", "completed", plain, "completed"},
+		{"missing status plain text", "", plain, "completed"},
+		{"errored zero chunk", "errored", passed, "errored"},
+		{"errored running handle", "errored", running, "errored"},
+		{"cancelled zero chunk", "cancelled", passed, "cancelled"},
+		{"denied zero chunk", "denied", passed, "denied"},
+		{"failed running handle", "failed", running, "failed"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			const uuid = "019fcf70-1111-7000-8000-000000000005"
+			root := t.TempDir()
+			var status string
+			if tt.status != "" {
+				status = `,"status":"` + tt.status + `"`
+			}
+			writeCodexProviderSessionContent(t, root, uuid, testjsonl.JoinJSONL(
+				testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project", "codex-tui", tsEarly),
+				`{"type":"history_mutation","payload":{"operation":"append","items":[{"type":"function_call","name":"shell","call_id":"call-1","arguments":"{}"},{"type":"custom_tool_call_output","call_id":"call-1"`+status+`,"output":`+tt.output+`}]}}`,
+			))
+			provider, ok := NewProvider(AgentTraeX, ProviderConfig{Roots: []string{root}})
+			require.True(t, ok)
+			sources, err := provider.Discover(t.Context())
+			require.NoError(t, err)
+			require.Len(t, sources, 1)
+			outcome, err := provider.Parse(t.Context(), ParseRequest{Source: sources[0]})
+			require.NoError(t, err)
+			require.Len(t, outcome.Results, 1)
+			msgs := outcome.Results[0].Result.Messages
+			require.Len(t, msgs, 1)
+			require.Len(t, msgs[0].ToolCalls, 1)
+			events := msgs[0].ToolCalls[0].ResultEvents
+			require.Len(t, events, 1)
+			assert.Equal(t, tt.want, events[0].Status)
+			assert.Equal(t, "custom_tool_call_output", events[0].Source)
 		})
 	}
 }

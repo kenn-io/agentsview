@@ -3,6 +3,8 @@ package parser
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
+	"io"
 	"strings"
 )
 
@@ -47,6 +49,58 @@ func ParseCodexExecEnvelope(text string) (CodexExecEnvelope, bool) {
 		return e, false
 	}
 	return e, e.Metadata != nil || e.hasSessionID()
+}
+
+// isAmbiguousCodexExecEnvelope reports a wire envelope rejected only for
+// repeating a key, which leaves its exit code undecided.
+func isAmbiguousCodexExecEnvelope(text string) bool {
+	if jsontext.Value(text).IsValid() {
+		return false
+	}
+	var e CodexExecEnvelope
+	if json.Unmarshal([]byte(text), &e, json.RejectUnknownMembers(true), jsontext.AllowDuplicateNames(true)) != nil {
+		return false
+	}
+	return e.Metadata != nil || e.hasSessionID()
+}
+
+// codexBrokenObjectExecStatus classifies text that starts an object but is not
+// valid JSON. Only a truncated wire envelope is pending: every top-level key
+// read before the cut must be an envelope field, and one must be metadata or
+// a handle. Other keys or non-JSON syntax mark stdout that merely looks alike.
+func codexBrokenObjectExecStatus(text string) string {
+	dec := jsontext.NewDecoder(strings.NewReader(text), jsontext.AllowDuplicateNames(true))
+	if _, err := dec.ReadToken(); err != nil {
+		return ""
+	}
+	pending := false
+	for {
+		name, err := dec.ReadToken()
+		if err != nil {
+			break
+		}
+		if name.Kind() == '}' {
+			// A whole object followed by other text stands on its own.
+			return codexTextExecStatus(text[:dec.InputOffset()])
+		}
+		switch name.String() {
+		case "output":
+		case "metadata", "session_id", "chunk_id":
+			pending = true
+		default:
+			return ""
+		}
+		if err := dec.SkipValue(); err != nil {
+			if !errors.Is(err, io.ErrUnexpectedEOF) {
+				return ""
+			}
+			break
+		}
+	}
+	if pending {
+		return "running"
+	}
+	return ""
 }
 
 func (e CodexExecEnvelope) hasSessionID() bool {

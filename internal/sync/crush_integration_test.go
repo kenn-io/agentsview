@@ -169,12 +169,18 @@ func insertSyncCrushMessage(
 }
 
 func TestCrushRepairInput(t *testing.T) {
+	const build = `{\"command\":\"build\"}`
 	for _, tc := range []struct {
-		name, first, second string
-		repairs             int
+		name, first, second, retry string
+		repairs                    int
 	}{
-		{"damaged", "{broken", "{different", 0},
-		{"same", `{\"command\":\"build\"}`, `{\"command\":\"build\"}`, 1},
+		{"damaged", "{broken", "{different", `"content":"ok"`, 0},
+		{"same", build, build, `"content":"ok"`, 1},
+		{"is_error false", build, build, `"content":"ok","is_error":false`, 1},
+		{"is_error quoted text", build, build, `"content":"permission denied","is_error":true`, 0},
+		{"is_error empty", build, build, `"content":"","is_error":true`, 0},
+		{"is_error null", build, build, `"content":null,"is_error":true`, 0},
+		{"is_error missing content", build, build, `"is_error":true`, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, path, source := writeSyncCrushDB(t)
@@ -182,7 +188,7 @@ func TestCrushRepairInput(t *testing.T) {
 			insertSyncCrushMessage(t, source, "call-1", "assistant", `[{"type":"tool_call","data":{"id":"a","name":"bash","input":"`+tc.first+`"}}]`, start, "")
 			insertSyncCrushMessage(t, source, "result-1", "tool", `[{"type":"tool_result","data":{"tool_call_id":"a","content":"command not found"}}]`, start+1, "")
 			insertSyncCrushMessage(t, source, "call-2", "assistant", `[{"type":"tool_call","data":{"id":"b","name":"bash","input":"`+tc.second+`"}}]`, start+2, "")
-			insertSyncCrushMessage(t, source, "result-2", "tool", `[{"type":"tool_result","data":{"tool_call_id":"b","content":"ok"}}]`, start+3, "")
+			insertSyncCrushMessage(t, source, "result-2", "tool", `[{"type":"tool_result","data":{"tool_call_id":"b",`+tc.retry+`}}]`, start+3, "")
 			archive := openTestDB(t)
 			engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCrush: {path}}, Machine: "local"})
 			t.Cleanup(engine.Close)
