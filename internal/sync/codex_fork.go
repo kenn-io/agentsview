@@ -28,8 +28,8 @@ const codexForkUnresolvedWarning = "Fork parent unavailable. Messages remain vis
 func (e *Engine) codexForkHistoryLoader(reader *db.DB, load func(context.Context, string) ([]db.Message, error)) func(context.Context, string) ([]db.Message, error) {
 	return func(ctx context.Context, id string) ([]db.Message, error) {
 		messages, err := load(ctx, id)
-		if err == nil && e.db.ArchiveContent().UsageOnly() {
-			err = reader.LoadCodexForkRepositoryTouches(ctx, id, messages)
+		if err == nil {
+			err = reader.LoadCodexForkRepositoryTouches(ctx, id, messages, e.db.ArchiveContent().UsageOnly())
 		}
 		return messages, err
 	}
@@ -37,8 +37,8 @@ func (e *Engine) codexForkHistoryLoader(reader *db.DB, load func(context.Context
 
 func (e *Engine) codexForkRetainedMessage(ctx context.Context, reader *db.DB, store db.Store, id string, ordinal int) ([]db.Message, error) {
 	messages, err := store.GetMessages(ctx, id, ordinal, 1, true)
-	if err == nil && e.db.ArchiveContent().UsageOnly() {
-		err = reader.LoadCodexForkRepositoryTouches(ctx, id, messages)
+	if err == nil {
+		err = reader.LoadCodexForkRepositoryTouches(ctx, id, messages, e.db.ArchiveContent().UsageOnly())
 	}
 	return messages, err
 }
@@ -370,6 +370,15 @@ func (e *Engine) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 						state.PreserveHistory = true
 					}
 				}
+				for j := range current.message.ToolCalls {
+					call := &current.message.ToolCalls[j]
+					for _, saved := range m.ToolCalls {
+						if call.ToolUseID == saved.ToolUseID && call.CallIndex == saved.CallIndex && len(saved.RepositoryTouches) > 0 {
+							call.RepositoryTouches = db.MergeRepositoryTouchEvidence(saved.RepositoryTouches, call.RepositoryTouches)
+							break
+						}
+					}
+				}
 				// Results are updates, not a completeness count. Equal-sized partial
 				// snapshots can carry different events for the same archived call.
 				for j := range current.message.ToolCalls {
@@ -377,9 +386,6 @@ func (e *Engine) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 						break
 					}
 					call, saved := &current.message.ToolCalls[j], m.ToolCalls[j]
-					if call.ToolUseID == saved.ToolUseID && call.CallIndex == saved.CallIndex && len(saved.RepositoryTouches) > 0 {
-						call.RepositoryTouches = db.MergeRepositoryTouchEvidence(saved.RepositoryTouches, call.RepositoryTouches)
-					}
 					if len(saved.ResultEvents) == 0 && (saved.ResultContent != "" || saved.ResultContentLength > 0) &&
 						len(call.ResultEvents) == 0 && call.ResultContent == "" && call.ResultContentLength == 0 {
 						call.ResultContent, call.ResultContentLength = saved.ResultContent, saved.ResultContentLength

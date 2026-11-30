@@ -49,7 +49,7 @@ func (db *DB) RepositoryTouchScope(ctx context.Context) (export.IdentityScope, e
 }
 
 // LoadCodexForkRepositoryTouches restores evidence only for retained fork history.
-func (db *DB) LoadCodexForkRepositoryTouches(ctx context.Context, sessionID string, messages []Message) error {
+func (db *DB) LoadCodexForkRepositoryTouches(ctx context.Context, sessionID string, messages []Message, usageOnly bool) error {
 	if len(messages) == 0 {
 		return nil
 	}
@@ -94,7 +94,7 @@ func (db *DB) LoadCodexForkRepositoryTouches(ctx context.Context, sessionID stri
 			}
 			if call.ToolName == "" && (id == "" || strings.HasPrefix(id, repositoryTouchKeyPrefix)) {
 				call.usageTouchCandidate = true
-			} else {
+			} else if usageOnly {
 				PrepareUsageRepositoryTouchKey(call, sessionID, scope.ArchiveSalt)
 			}
 		}

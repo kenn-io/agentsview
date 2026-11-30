@@ -139,8 +139,8 @@ func artifactTouchRefs(t *testing.T, d *db.DB, observations ...export.ProjectIde
 
 func TestArtifactRepositoryCallPositionsSurviveSegment(t *testing.T) {
 	messages := []db.Message{{SessionID: "s", Ordinal: 1, Role: "assistant", ToolCalls: []db.ToolCall{
-		{ToolUseID: "first", CallIndex: 0},
-		{ToolUseID: "second", CallIndex: 1},
+		{ToolUseID: "first", CallIndex: 1},
+		{ToolUseID: "second", CallIndex: 3},
 	}}}
 	encoded, err := encodeSegment(messages)
 	require.NoError(t, err)
@@ -148,8 +148,8 @@ func TestArtifactRepositoryCallPositionsSurviveSegment(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, decoded, 1)
 	require.Len(t, decoded[0].ToolCalls, 2)
-	assert.Equal(t, 0, decoded[0].ToolCalls[0].CallIndex)
-	assert.Equal(t, 1, decoded[0].ToolCalls[1].CallIndex)
+	assert.Equal(t, 1, decoded[0].ToolCalls[0].CallIndex)
+	assert.Equal(t, 3, decoded[0].ToolCalls[1].CallIndex)
 }
 
 func TestArtifactSyncPromotesOriginRepositoryRemote(t *testing.T) {
