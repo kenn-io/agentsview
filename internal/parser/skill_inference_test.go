@@ -360,57 +360,6 @@ func TestInferCodexSkillNameIgnoresNonReadSegments(t *testing.T) {
 	}
 }
 
-func TestTokenizeCommand(t *testing.T) {
-	tests := []struct {
-		name string
-		cmd  string
-		want []string
-	}{
-		{
-			// Backslashes are literal so Windows paths survive intact;
-			// a full shell lexer such as shlex would consume them.
-			name: "preserves backslash path",
-			cmd:  `cat C:\Users\me\skills\foo\SKILL.md`,
-			want: []string{"cat", `C:\Users\me\skills\foo\SKILL.md`},
-		},
-		{
-			name: "double-quoted argument stays one token",
-			cmd:  `grep "foo SKILL.md" notes.txt`,
-			want: []string{"grep", "foo SKILL.md", "notes.txt"},
-		},
-		{
-			name: "single-quoted argument stays one token",
-			cmd:  `rg 'see SKILL.md for'`,
-			want: []string{"rg", "see SKILL.md for"},
-		},
-		{
-			name: "drops redirect target attached to operator",
-			cmd:  "cat foo >skills/x/SKILL.md",
-			want: []string{"cat", "foo"},
-		},
-		{
-			name: "drops redirect operator attached to source",
-			cmd:  "cat file> out",
-			want: []string{"cat", "file"},
-		},
-		{
-			name: "drops space-separated redirect target",
-			cmd:  "cat a > b",
-			want: []string{"cat", "a"},
-		},
-		{
-			name: "keeps quoted redirect char as content",
-			cmd:  `grep ">" f`,
-			want: []string{"grep", ">", "f"},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, tokenizeCommand(tt.cmd))
-		})
-	}
-}
-
 func TestInferCodexSkillNameIgnoresRedirectTargets(t *testing.T) {
 	// A redirect destination (>, >>, 2> ...) is written, not read, so a
 	// SKILL.md target must not be inferred even with a workdir file. The
@@ -820,8 +769,13 @@ func TestInferSkillNameShellCommandsAndNixStore(t *testing.T) {
 			want: "foo",
 		},
 		{
-			name: "exported variable assignment substituted",
-			cmd:  "export d=/a/b/foo && cat $d/SKILL.md",
+			name: "leading AND variable assignment substituted",
+			cmd:  "d=/a/b/foo && cat $d/SKILL.md",
+			want: "foo",
+		},
+		{
+			name: "pipeline after pure assignment prefix substituted",
+			cmd:  `d=/a/b/foo; cat "$d/SKILL.md" | head -n 20`,
 			want: "foo",
 		},
 		{
@@ -1000,24 +954,24 @@ func TestInferSkillNameShellCommandsAndNixStore(t *testing.T) {
 			want: "2fa",
 		},
 		{
-			name: "conditional OR assignment invalidates prior binding",
+			name: "conditional OR assignment clears tracked bindings",
 			cmd:  `d=/skills/old; true || d=/skills/new; cat "$d/SKILL.md"`,
 			want: "",
 		},
 		{
-			name: "conditional AND assignment after general command invalidates prior binding",
+			name: "conditional AND assignment after general command clears tracked bindings",
 			cmd:  `d=/skills/old; false && d=/skills/new; cat "$d/SKILL.md"`,
 			want: "",
 		},
 		{
-			name: "conditional AND assignment visible within same AND chain",
+			name: "conditional AND chain after non-assignment does not guess",
 			cmd:  `test -d /skills && d=/skills/new && cat "$d/SKILL.md"`,
-			want: "new",
+			want: "",
 		},
 		{
-			name: "pipeline assignment does not leak into parent shell",
+			name: "pipeline clears tracked bindings",
 			cmd:  `d=/skills/old; d=/skills/new | cat; cat "$d/SKILL.md"`,
-			want: "old",
+			want: "",
 		},
 		{
 			name: "pipeline assignment on unset variable does not persist",
@@ -1025,14 +979,14 @@ func TestInferSkillNameShellCommandsAndNixStore(t *testing.T) {
 			want: "",
 		},
 		{
-			name: "background assignment does not leak into parent shell",
+			name: "background assignment clears tracked bindings",
 			cmd:  `d=/skills/old; d=/skills/new & cat "$d/SKILL.md"`,
-			want: "old",
+			want: "",
 		},
 		{
-			name: "background AND list assignment does not leak into parent shell",
+			name: "background AND list clears tracked bindings",
 			cmd:  `d=/skills/old; d=/skills/new && : & cat "$d/SKILL.md"`,
-			want: "old",
+			want: "",
 		},
 		{
 			name: "background assignment on unset variable does not persist",
@@ -1040,47 +994,57 @@ func TestInferSkillNameShellCommandsAndNixStore(t *testing.T) {
 			want: "",
 		},
 		{
-			name: "subshell assignment does not leak into parent shell",
+			name: "subshell clears tracked bindings",
 			cmd:  `d=/skills/old; (true; d=/skills/new; true); cat "$d/SKILL.md"`,
-			want: "old",
+			want: "",
 		},
 		{
-			name: "conditional brace group invalidates parent binding",
+			name: "conditional brace group clears tracked bindings",
 			cmd:  `d=/skills/old; false && { true; d=/skills/new; }; cat "$d/SKILL.md"`,
 			want: "",
 		},
 		{
-			name: "newline after AND preserves conditional scope",
+			name: "compound redirection side effect clears tracked bindings",
+			cmd:  `d=/skills/old; { cat "$d/SKILL.md"; } >"$((d=1))"`,
+			want: "",
+		},
+		{
+			name: "newline after AND clears tracked bindings",
 			cmd:  "d=/skills/old; false &&\nd=/skills/new; cat \"$d/SKILL.md\"",
 			want: "",
 		},
 		{
-			name: "indexed array assignment invalidates prior scalar binding",
+			name: "indexed array assignment clears tracked bindings",
 			cmd:  `d=/skills/old; d[0]=/skills/new; cat "$d/SKILL.md"`,
 			want: "",
 		},
 		{
-			name: "multi-element array assignment invalidates prior scalar binding",
+			name: "multi-element array assignment clears tracked bindings",
 			cmd:  `d=/skills/old; d=(/skills/new /skills/other); cat "$d/SKILL.md"`,
 			want: "",
 		},
 		{
-			name: "assignment in if condition updates parent binding",
+			name: "if statement clears tracked bindings",
 			cmd:  `d=/skills/old; if d=/skills/new; then :; fi; cat "$d/SKILL.md"`,
-			want: "new",
+			want: "",
 		},
 		{
-			name: "unset in conditional if body invalidates parent binding",
+			name: "unset in conditional if body clears tracked bindings",
 			cmd:  `d=/skills/old; if true; then unset d; fi; cat "$d/SKILL.md"`,
 			want: "",
 		},
 		{
-			name: "nested if inside then preserves conditional scope",
+			name: "nested if inside then clears tracked bindings",
 			cmd:  `d=/skills/old; if false; then if true; then :; fi; d=/skills/new; fi; cat "$d/SKILL.md"`,
 			want: "",
 		},
 		{
-			name: "command substitution assignment does not guarantee AND success",
+			name: "function call clears tracked bindings",
+			cmd:  `d=/skills/old; f() { :; d=/skills/new; }; f; cat "$d/SKILL.md"`,
+			want: "",
+		},
+		{
+			name: "command substitution assignment clears tracked bindings",
 			cmd:  `d=/skills/old; x=$(false) && d=/skills/new; cat "$d/SKILL.md"`,
 			want: "",
 		},
@@ -1100,19 +1064,19 @@ func TestInferSkillNameShellCommandsAndNixStore(t *testing.T) {
 			want: "bar",
 		},
 		{
-			name: "export expands arguments against entry bindings",
-			cmd:  `base=/skills/old; export base=/skills/new d=$base; cat "$d/SKILL.md"`,
-			want: "old",
+			name: "declaration builtins do not guess across mutations",
+			cmd:  `d=/skills/old; export d=/skills/new d+=suffix; cat "$d/SKILL.md"`,
+			want: "",
 		},
 		{
-			name: "attribute-only export preserves binding",
-			cmd:  `d=/skills/foo; export d; cat "$d/SKILL.md"`,
-			want: "foo",
+			name: "invalid export flag does not attribute new value",
+			cmd:  `d=/skills/old; export -Z d=/skills/new; cat "$d/SKILL.md"`,
+			want: "",
 		},
 		{
-			name: "attribute-only readonly preserves binding",
-			cmd:  `d=/skills/foo; readonly d; cat "$d/SKILL.md"`,
-			want: "foo",
+			name: "declaration with arithmetic side effect does not attribute stale value",
+			cmd:  `d=/skills/old; export x=$((d=1)) p=$d; cat "$p/SKILL.md"`,
+			want: "",
 		},
 		{
 			name: "heredoc delimiter with embedded hash ignores body",
@@ -1150,13 +1114,23 @@ func TestInferSkillNameShellCommandsAndNixStore(t *testing.T) {
 			want: "foo",
 		},
 		{
-			name: "dynamic unset expands tracked variable",
+			name: "dynamic unset clears tracked bindings",
 			cmd:  `d=/skills/old; n=d; unset "$n"; cat "$d/SKILL.md"`,
 			want: "",
 		},
 		{
 			name: "arithmetic left shift is not treated as heredoc",
 			cmd:  "(( bits = 1 << 2 ))\ncat /skills/foo/SKILL.md",
+			want: "foo",
+		},
+		{
+			name: "indexed arithmetic mutation clears tracked bindings",
+			cmd:  `d=/skills/old; ((d[0]=1)); cat "$d/SKILL.md"`,
+			want: "",
+		},
+		{
+			name: "earlier complete read line retained before later syntax error",
+			cmd:  "cat /skills/foo/SKILL.md\n)",
 			want: "foo",
 		},
 		{
@@ -1225,9 +1199,9 @@ func TestInferSkillNameShellCommandsAndNixStore(t *testing.T) {
 			want: "foo",
 		},
 		{
-			name: "append assignment updates bound variable",
+			name: "append assignment clears tracked bindings",
 			cmd:  `d=/skills; d+=/foo; cat "$d/SKILL.md"`,
-			want: "foo",
+			want: "",
 		},
 		{
 			name: "append assignment on unbound variable stays unresolved",
@@ -1235,7 +1209,7 @@ func TestInferSkillNameShellCommandsAndNixStore(t *testing.T) {
 			want: "",
 		},
 		{
-			name: "assignment in loop body invalidates prior binding",
+			name: "assignment in loop body clears tracked bindings",
 			cmd:  `d=/skills/old; for x in 1; do d=/skills/new; done; cat "$d/SKILL.md"`,
 			want: "",
 		},
@@ -1396,6 +1370,11 @@ func TestInferSkillNameValidationAcrossParsers(t *testing.T) {
 
 			// Surrounding prose containing $ before an independent valid SKILL.md path still extracts the valid path.
 			assert.Equal(t, "foo", inferSkillNameFromJSONPaths(ctx, `{"text":"Read $ROOT notes, then /skills/foo/SKILL.md"}`))
+			assert.Equal(t, "foo", inferSkillNameFromJSONPaths(ctx, `{"text":"/tmp/notes mentions $ROOT; read /skills/foo/SKILL.md"}`))
+
+			// Standalone relative JSON strings and path arrays with spaces are not rescanned for suffixes.
+			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, `"has space/SKILL.md"`))
+			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, `{"paths":["has space/SKILL.md"]}`))
 
 			// Windows drive-root paths against a Unix session cwd stay unnamed, while named Windows dirs resolve.
 			assert.Empty(t, inferPiSkillName(ctx, "read", `{"path":"C:/SKILL.md"}`, "/worktrees/demo"))

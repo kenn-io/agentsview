@@ -9,6 +9,7 @@ import (
 	pathpkg "path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"unicode"
@@ -90,33 +91,48 @@ func inferCodexSkillNameWithBase(ctx context.Context, toolName, inputJSON, fallb
 // commands (cat/head/tail/less/more, grep/rg, and non-in-place sed)
 // yield file paths, so SKILL.md in heredoc bodies, comments, write
 // redirects, or unrelated commands (e.g. `echo SKILL.md`) is ignored.
-// Simple NAME=value assignments known to execute in the current shell
-// are substituted lexically into subsequent commands; loop variables,
-// subshells, conditional mutations, and unresolved expansions are never
-// guessed.
+//
+// Variable substitution is intentionally restricted to a leading
+// straight-line prefix of simple scalar NAME=value assignments (separated
+// by `;`, newline, or `&&`) immediately preceding a read command (or
+// pipeline). Once any non-assignment command, declaration builtin,
+// compound construct, redirection, or side effect appears, tracked
+// bindings are cleared and subsequent commands contribute only literal,
+// variable-free SKILL.md paths.
 func skillPathsFromCommand(cmd string) []string {
-	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(cmd), "")
-	if err != nil {
-		return nil
-	}
-	var eval skillShellEval
-	vars := make(map[string]string)
-	eval.evalStmts(file.Stmts, vars)
-	return eval.paths
-}
+	var paths []string
+	var vars map[string]string
+	prefixActive := true
 
-type skillShellEval struct {
-	paths []string
-}
-
-func (e *skillShellEval) evalStmts(stmts []*syntax.Stmt, vars map[string]string) bool {
-	guaranteedOK := true
-	for _, stmt := range stmts {
-		if !e.evalStmt(stmt, vars) {
-			guaranteedOK = false
+	for stmt, err := range syntax.NewParser(syntax.Variant(syntax.LangBash)).StmtsSeq(strings.NewReader(cmd)) {
+		if err != nil {
+			break
 		}
+		if prefixActive {
+			if nextVars, consumed := consumePureAssignStmt(stmt, vars); consumed {
+				vars = nextVars
+				continue
+			}
+			if chainPaths, handled := extractLeadingAndChain(stmt, vars); handled {
+				paths = append(paths, chainPaths...)
+				vars = nil
+				prefixActive = false
+				continue
+			}
+			if len(vars) > 0 {
+				if stmtPaths, ok := extractSimpleReadStmt(stmt, vars); ok {
+					paths = append(paths, stmtPaths...)
+					vars = nil
+					prefixActive = false
+					continue
+				}
+			}
+			vars = nil
+			prefixActive = false
+		}
+		paths = append(paths, extractLiteralReadPaths(stmt)...)
 	}
-	return guaranteedOK
+	return paths
 }
 
 func cloneShellVars(vars map[string]string) map[string]string {
@@ -125,150 +141,76 @@ func cloneShellVars(vars map[string]string) map[string]string {
 	return out
 }
 
-func (e *skillShellEval) evalStmt(stmt *syntax.Stmt, vars map[string]string) bool {
-	if stmt == nil {
-		return true
+// consumePureAssignStmt evaluates a standalone assignment-only statement
+// (no verb, no redirections, no background/negation, no +=, no arrays,
+// and no expansion side effects) left-to-right against vars.
+func consumePureAssignStmt(stmt *syntax.Stmt, vars map[string]string) (map[string]string, bool) {
+	if stmt == nil || stmt.Background || stmt.Negated || len(stmt.Redirs) > 0 {
+		return nil, false
 	}
-	if stmt.Background {
-		// Background lists run in a subshell; never mutate parent vars.
-		subVars := cloneShellVars(vars)
-		e.evalStmtCmd(stmt, subVars)
-		return false
+	call, ok := stmt.Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Args) > 0 || len(call.Assigns) == 0 {
+		return nil, false
 	}
-	ok := e.evalStmtCmd(stmt, vars)
-	for _, r := range stmt.Redirs {
-		if r.N != nil && isShellVarName(r.N.Value) {
-			delete(vars, r.N.Value)
-			ok = false
+	next := cloneShellVars(vars)
+	for _, assign := range call.Assigns {
+		if assign.Name == nil || assign.Append || assign.Naked || assign.Index != nil || assign.Array != nil {
+			return nil, false
 		}
-		if r.Word != nil {
-			invalidateWordSideEffects(r.Word, vars)
+		if assign.Value == nil {
+			next[assign.Name.Value] = ""
+			continue
 		}
+		if wordHasSideEffect(assign.Value) {
+			return nil, false
+		}
+		val, resolved := evalShellWord(assign.Value, next)
+		if !resolved || skillPathHasShellExpansion(val) {
+			return nil, false
+		}
+		next[assign.Name.Value] = val
 	}
-	if stmt.Negated {
-		return false
-	}
-	return ok
+	return next, true
 }
 
-func (e *skillShellEval) evalStmtCmd(stmt *syntax.Stmt, vars map[string]string) bool {
-	if stmt.Cmd == nil {
-		return len(stmt.Redirs) == 0
+// extractLeadingAndChain handles a top-level `&&` chain that begins with
+// one or more pure scalar assignments (guaranteed to exit 0), allowing
+// the immediately following read command (or pipeline) to substitute those
+// bindings before falling back to literal reads for any remaining segments.
+func extractLeadingAndChain(stmt *syntax.Stmt, vars map[string]string) ([]string, bool) {
+	if stmt == nil || stmt.Background || stmt.Negated || len(stmt.Redirs) > 0 {
+		return nil, false
 	}
-	switch cmd := stmt.Cmd.(type) {
-	case *syntax.CallExpr:
-		return e.evalCallExpr(cmd, stmt.Redirs, vars)
-	case *syntax.DeclClause:
-		return e.evalDeclClause(cmd, stmt.Redirs, vars)
-	case *syntax.BinaryCmd:
-		return e.evalBinaryCmd(cmd, vars)
-	case *syntax.Subshell:
-		subVars := cloneShellVars(vars)
-		e.evalStmts(cmd.Stmts, subVars)
-		return false
-	case *syntax.Block:
-		return e.evalStmts(cmd.Stmts, vars) && len(stmt.Redirs) == 0
-	case *syntax.IfClause:
-		return e.evalIfClause(cmd, vars, false)
-	case *syntax.ForClause:
-		if loop, ok := cmd.Loop.(*syntax.WordIter); ok && loop.Name != nil {
-			delete(vars, loop.Name.Value)
-		}
-		invalidateNodeTargets(cmd, vars)
-		bodyVars := cloneShellVars(vars)
-		e.evalStmts(cmd.Do, bodyVars)
-		return false
-	case *syntax.WhileClause:
-		invalidateNodeTargets(cmd, vars)
-		bodyVars := cloneShellVars(vars)
-		e.evalStmts(cmd.Cond, bodyVars)
-		e.evalStmts(cmd.Do, bodyVars)
-		return false
-	case *syntax.CaseClause:
-		for _, item := range cmd.Items {
-			branchVars := cloneShellVars(vars)
-			e.evalStmts(item.Stmts, branchVars)
-			invalidateStmtsTargets(item.Stmts, vars)
-		}
-		return false
-	case *syntax.ArithmCmd:
-		invalidateNodeTargets(cmd, vars)
-		return false
-	case *syntax.TimeClause:
-		if cmd.Stmt != nil {
-			e.evalStmt(cmd.Stmt, vars)
-		}
-		return false
-	case *syntax.CoprocClause:
-		if cmd.Stmt != nil {
-			subVars := cloneShellVars(vars)
-			e.evalStmt(cmd.Stmt, subVars)
-		}
-		return false
-	case *syntax.FuncDecl:
-		// Function definitions do not execute their bodies.
-		return false
-	default:
-		invalidateNodeTargets(cmd, vars)
-		return false
+	bin, ok := stmt.Cmd.(*syntax.BinaryCmd)
+	if !ok || bin.Op != syntax.AndStmt {
+		return nil, false
 	}
-}
-
-func (e *skillShellEval) evalIfClause(cmd *syntax.IfClause, vars map[string]string, conditional bool) bool {
-	if len(cmd.Cond) > 0 {
-		if conditional {
-			condVars := cloneShellVars(vars)
-			e.evalStmts(cmd.Cond, condVars)
-			invalidateStmtsTargets(cmd.Cond, vars)
-		} else {
-			e.evalStmts(cmd.Cond, vars)
+	chain := flattenAndChain(bin)
+	i := 0
+	for i < len(chain) {
+		nextVars, consumed := consumePureAssignStmt(chain[i], vars)
+		if !consumed {
+			break
 		}
+		vars = nextVars
+		i++
 	}
-	thenVars := cloneShellVars(vars)
-	e.evalStmts(cmd.Then, thenVars)
-	invalidateStmtsTargets(cmd.Then, vars)
-	if cmd.Else != nil {
-		elseVars := cloneShellVars(vars)
-		e.evalIfClause(cmd.Else, elseVars, true)
-		invalidateNodeTargets(cmd.Else, vars)
+	if i == 0 {
+		return nil, false
 	}
-	return false
-}
-
-func (e *skillShellEval) evalBinaryCmd(cmd *syntax.BinaryCmd, vars map[string]string) bool {
-	switch cmd.Op {
-	case syntax.AndStmt:
-		chain := flattenAndChain(cmd)
-		var chainVars map[string]string
-		for _, s := range chain {
-			if chainVars == nil {
-				if e.evalStmt(s, vars) {
-					continue
-				}
-				chainVars = cloneShellVars(vars)
-				continue
+	var out []string
+	if i < len(chain) {
+		if len(vars) > 0 {
+			if p, ok := extractSimpleReadStmt(chain[i], vars); ok {
+				out = append(out, p...)
+				i++
 			}
-			e.evalStmt(s, chainVars)
-			invalidateNodeTargets(s, vars)
 		}
-		return chainVars == nil
-	case syntax.OrStmt:
-		e.evalStmt(cmd.X, vars)
-		branchVars := cloneShellVars(vars)
-		e.evalStmt(cmd.Y, branchVars)
-		invalidateNodeTargets(cmd.Y, vars)
-		return false
-	case syntax.Pipe, syntax.PipeAll:
-		xVars := cloneShellVars(vars)
-		e.evalStmt(cmd.X, xVars)
-		yVars := cloneShellVars(vars)
-		e.evalStmt(cmd.Y, yVars)
-		// Invalidate targets from the final pipeline stage in case lastpipe is active.
-		invalidateNodeTargets(cmd.Y, vars)
-		return false
-	default:
-		return false
+		for ; i < len(chain); i++ {
+			out = append(out, extractLiteralReadPaths(chain[i])...)
+		}
 	}
+	return out, true
 }
 
 func flattenAndChain(cmd *syntax.BinaryCmd) []*syntax.Stmt {
@@ -289,442 +231,101 @@ func flattenAndChain(cmd *syntax.BinaryCmd) []*syntax.Stmt {
 	return stmts
 }
 
-func (e *skillShellEval) evalCallExpr(cmd *syntax.CallExpr, redirs []*syntax.Redirect, vars map[string]string) bool {
-	// Standalone assignments (no command verb): evaluated left-to-right.
-	if len(cmd.Args) == 0 {
-		allPure := len(redirs) == 0
-		for _, assign := range cmd.Assigns {
-			if !applyScalarAssign(assign, vars, vars) {
-				allPure = false
-			}
+// extractSimpleReadStmt substitutes vars into a single read command (or
+// pipeline of simple commands) immediately following a pure assignment
+// prefix, provided no argument or redirection carries side effects.
+func extractSimpleReadStmt(stmt *syntax.Stmt, vars map[string]string) ([]string, bool) {
+	if stmt == nil || redirsHaveSideEffect(stmt.Redirs) {
+		return nil, false
+	}
+	switch cmd := stmt.Cmd.(type) {
+	case *syntax.CallExpr:
+		if len(cmd.Args) == 0 || len(cmd.Assigns) > 0 || slices.ContainsFunc(cmd.Args, wordHasSideEffect) {
+			return nil, false
 		}
-		return allPure
-	}
-
-	// Prefix env assignments on a command call do not persist in the parent
-	// shell, though any embedded parameter/arithmetic side effects do.
-	for _, assign := range cmd.Assigns {
-		invalidateAssignSideEffects(assign, vars)
-	}
-
-	verbRaw, verbOK := evalShellWord(cmd.Args[0], vars)
-	for _, arg := range cmd.Args {
-		invalidateWordSideEffects(arg, vars)
-	}
-	if !verbOK {
-		clear(vars)
-		return false
-	}
-
-	verb := commandVerb(verbRaw)
-	switch verb {
-	case "unset":
-		applyUnsetBuiltin(cmd.Args[1:], vars)
-		return false
-	case "read":
-		applyReadBuiltin(cmd.Args[1:], vars)
-		return false
-	case "printf":
-		applyPrintfBuiltin(cmd.Args[1:], vars)
-		return false
-	case "eval", ".", "source":
-		clear(vars)
-		return false
-	case "cat", "head", "tail", "less", "more", "grep", "rg", "sed":
-		tokens := make([]string, len(cmd.Args))
-		tokens[0] = verbRaw
-		for i := 1; i < len(cmd.Args); i++ {
-			if val, ok := evalShellWord(cmd.Args[i], vars); ok {
-				tokens[i] = val
-			} else {
-				// Preserve operand position while ensuring this slot is
-				// never accepted as a skill file path.
-				tokens[i] = "$"
-			}
+		return extractCallReadPaths(cmd, stmt.Redirs, vars), true
+	case *syntax.BinaryCmd:
+		if cmd.Op != syntax.Pipe && cmd.Op != syntax.PipeAll {
+			return nil, false
 		}
-		e.paths = append(e.paths, skillPathsFromTokens(tokens)...)
-		if verb != "sed" || !sedWritesInPlace(tokens[1:]) {
-			for _, r := range redirs {
-				if r.Op == syntax.RdrIn && r.Word != nil {
-					if val, ok := evalShellWord(r.Word, vars); ok && isSkillMarkdownPath(strings.TrimSpace(val)) {
-						e.paths = append(e.paths, val)
-					}
-				}
-			}
+		left, okL := extractSimpleReadStmt(cmd.X, vars)
+		right, okR := extractSimpleReadStmt(cmd.Y, vars)
+		if !okL && !okR {
+			return nil, false
 		}
-		return false
+		return append(left, right...), true
 	default:
-		return false
+		return nil, false
 	}
 }
 
-func (e *skillShellEval) evalDeclClause(cmd *syntax.DeclClause, redirs []*syntax.Redirect, vars map[string]string) bool {
-	variant := ""
-	if cmd.Variant != nil {
-		variant = cmd.Variant.Value
-	}
-	// Declaration builtins expand all arguments against the bindings visible
-	// at command entry before applying assignments.
-	entryVars := cloneShellVars(vars)
-	hasTransformFlag := false
-	allPure := len(redirs) == 0 && (variant == "export" || variant == "readonly")
-
-	for _, assign := range cmd.Args {
-		invalidateAssignSideEffects(assign, vars)
-		if assign.Naked && assign.Name == nil {
-			if assign.Value != nil {
-				if w, ok := evalShellWord(assign.Value, entryVars); ok && strings.HasPrefix(w, "-") {
-					if declFlagTransformsValue(variant, w) {
-						hasTransformFlag = true
-					}
-					continue
-				}
-			}
-			// Dynamic argument (e.g. `export "$x"`) may target any variable.
-			clear(vars)
-			return false
+func redirsHaveSideEffect(redirs []*syntax.Redirect) bool {
+	for _, r := range redirs {
+		if r.N != nil && isShellVarName(r.N.Value) {
+			return true
+		}
+		if r.Word != nil && wordHasSideEffect(r.Word) {
+			return true
 		}
 	}
-
-	for _, assign := range cmd.Args {
-		if assign.Name == nil {
-			continue
-		}
-		name := assign.Name.Value
-		if assign.Naked {
-			// `export d` and `readonly d` only mark attributes and preserve d's value.
-			if (variant == "export" || variant == "readonly") && !hasTransformFlag {
-				continue
-			}
-			delete(vars, name)
-			allPure = false
-			continue
-		}
-		if hasTransformFlag || (variant != "export" && variant != "readonly" && variant != "local") {
-			delete(vars, name)
-			allPure = false
-			continue
-		}
-		if !applyScalarAssign(assign, entryVars, vars) {
-			allPure = false
-		}
-	}
-	return allPure && !hasTransformFlag
+	return false
 }
 
-func declFlagTransformsValue(variant, flag string) bool {
-	if flag == "--" || flag == "-" || strings.HasPrefix(flag, "--") {
-		return false
-	}
-	if variant == "export" || variant == "readonly" {
-		return strings.ContainsAny(flag[1:], "f")
-	}
-	return strings.ContainsAny(flag[1:], "aAilunfg")
-}
-
-// applyScalarAssign evaluates assign against readVars and writes or
-// invalidates its target in writeVars. It returns true only when the
-// assignment is a pure scalar write guaranteed to exit 0.
-func applyScalarAssign(assign *syntax.Assign, readVars, writeVars map[string]string) bool {
-	if assign.Name == nil {
-		return false
-	}
-	name := assign.Name.Value
-	if assign.Index != nil || assign.Array != nil || assign.Naked {
-		invalidateAssignSideEffects(assign, writeVars)
-		delete(writeVars, name)
-		return false
-	}
-	if assign.Value == nil {
-		if !assign.Append {
-			writeVars[name] = ""
-		}
-		return true
-	}
-	hasSideEffect := wordHasSideEffect(assign.Value)
-	val, ok := evalShellWord(assign.Value, readVars)
-	if hasSideEffect {
-		invalidateWordSideEffects(assign.Value, writeVars)
-	}
-	if !ok || skillPathHasShellExpansion(val) {
-		delete(writeVars, name)
-		return false
-	}
-	if assign.Append {
-		prev, hasPrev := readVars[name]
-		if !hasPrev {
-			delete(writeVars, name)
-			return !hasSideEffect
-		}
-		val = prev + val
-	}
-	writeVars[name] = val
-	return !hasSideEffect
-}
-
-func applyUnsetBuiltin(args []*syntax.Word, vars map[string]string) {
-	parsingFlags := true
-	for _, arg := range args {
-		val, ok := evalShellWord(arg, vars)
-		if !ok {
-			clear(vars)
-			return
-		}
-		if parsingFlags && strings.HasPrefix(val, "-") {
-			if val == "--" {
-				parsingFlags = false
-			}
-			continue
-		}
-		parsingFlags = false
-		if idx := strings.IndexByte(val, '['); idx > 0 {
-			val = val[:idx]
-		}
-		if isShellVarName(val) {
-			delete(vars, val)
-		}
-	}
-}
-
-func applyReadBuiltin(args []*syntax.Word, vars map[string]string) {
-	parsingFlags := true
-	for i := 0; i < len(args); i++ {
-		val, ok := evalShellWord(args[i], vars)
-		if !ok {
-			clear(vars)
-			return
-		}
-		if parsingFlags && strings.HasPrefix(val, "-") && val != "-" {
-			if val == "--" {
-				parsingFlags = false
-				continue
-			}
-			if val == "-a" && i+1 < len(args) {
-				i++
-				if arrName, arrOK := evalShellWord(args[i], vars); arrOK && isShellVarName(arrName) {
-					delete(vars, arrName)
-				} else {
-					clear(vars)
-					return
-				}
-				continue
-			}
-			if readFlagTakesValue(val) {
-				i++
-			}
-			continue
-		}
-		parsingFlags = false
-		if isShellVarName(val) {
-			delete(vars, val)
-		}
-	}
-}
-
-func readFlagTakesValue(flag string) bool {
-	switch flag {
-	case "-d", "-i", "-n", "-N", "-p", "-t", "-u":
-		return true
-	default:
-		return false
-	}
-}
-
-func applyPrintfBuiltin(args []*syntax.Word, vars map[string]string) {
-	for i := 0; i+1 < len(args); i++ {
-		val, ok := evalShellWord(args[i], vars)
-		if !ok {
-			continue
-		}
-		if val == "--" {
-			return
-		}
-		if val == "-v" {
-			target, targetOK := evalShellWord(args[i+1], vars)
-			if !targetOK {
-				clear(vars)
-				return
-			}
-			if idx := strings.IndexByte(target, '['); idx > 0 {
-				target = target[:idx]
-			}
-			if isShellVarName(target) {
-				delete(vars, target)
-			}
-			return
-		}
-	}
-}
-
-func invalidateStmtsTargets(stmts []*syntax.Stmt, vars map[string]string) {
-	for _, stmt := range stmts {
-		invalidateNodeTargets(stmt, vars)
-	}
-}
-
-// invalidateNodeTargets deletes from vars any variable that node could
-// assign, unset, or mutate if executed in the current shell.
-func invalidateNodeTargets(node syntax.Node, vars map[string]string) {
-	if node == nil || len(vars) == 0 {
-		return
-	}
+// extractLiteralReadPaths walks a parsed shell subtree (excluding function
+// definitions) and extracts variable-free SKILL.md paths from read commands.
+func extractLiteralReadPaths(node syntax.Node) []string {
+	var paths []string
 	syntax.Walk(node, func(n syntax.Node) bool {
-		if n == nil || len(vars) == 0 {
+		if n == nil {
 			return false
 		}
 		switch v := n.(type) {
-		case *syntax.Subshell, *syntax.FuncDecl, *syntax.CoprocClause:
+		case *syntax.FuncDecl:
 			return false
 		case *syntax.Stmt:
-			if v.Background {
-				return false
-			}
-		case *syntax.BinaryCmd:
-			if v.Op == syntax.Pipe || v.Op == syntax.PipeAll {
-				invalidateNodeTargets(v.Y, vars)
-				return false
-			}
-		case *syntax.CallExpr:
-			if len(v.Args) == 0 {
-				for _, assign := range v.Assigns {
-					if assign.Name != nil {
-						delete(vars, assign.Name.Value)
-					}
-					invalidateAssignSideEffects(assign, vars)
-				}
-				return false
-			}
-			for _, assign := range v.Assigns {
-				invalidateAssignSideEffects(assign, vars)
-			}
-			verbRaw, verbOK := evalShellWord(v.Args[0], vars)
-			if !verbOK {
-				clear(vars)
-				return false
-			}
-			switch commandVerb(verbRaw) {
-			case "unset":
-				applyUnsetBuiltin(v.Args[1:], vars)
-			case "read":
-				applyReadBuiltin(v.Args[1:], vars)
-			case "printf":
-				applyPrintfBuiltin(v.Args[1:], vars)
-			case "eval", ".", "source":
-				clear(vars)
-				return false
-			}
-		case *syntax.DeclClause:
-			variant := ""
-			if v.Variant != nil {
-				variant = v.Variant.Value
-			}
-			for _, assign := range v.Args {
-				if assign.Naked && assign.Name == nil {
-					if assign.Value != nil {
-						if w, ok := evalShellWord(assign.Value, vars); ok && strings.HasPrefix(w, "-") {
-							continue
-						}
-					}
-					clear(vars)
-					return false
-				}
-				if assign.Name != nil {
-					if assign.Naked && (variant == "export" || variant == "readonly") {
-						continue
-					}
-					delete(vars, assign.Name.Value)
-				}
-			}
-		case *syntax.WordIter:
-			if v.Name != nil {
-				delete(vars, v.Name.Value)
-			}
-		case *syntax.Redirect:
-			if v.N != nil && isShellVarName(v.N.Value) {
-				delete(vars, v.N.Value)
-			}
-		case *syntax.ParamExp:
-			if v.Param != nil && v.Exp != nil &&
-				(v.Exp.Op == syntax.AssignUnset || v.Exp.Op == syntax.AssignUnsetOrNull) {
-				delete(vars, v.Param.Value)
-			}
-		case *syntax.BinaryArithm:
-			if isArithmAssignOp(v.Op) {
-				invalidateArithmTarget(v.X, vars)
-			}
-		case *syntax.UnaryArithm:
-			if v.Op == syntax.Inc || v.Op == syntax.Dec {
-				invalidateArithmTarget(v.X, vars)
+			if call, ok := v.Cmd.(*syntax.CallExpr); ok && len(call.Args) > 0 {
+				paths = append(paths, extractCallReadPaths(call, v.Redirs, nil)...)
 			}
 		}
 		return true
 	})
+	return paths
 }
 
-func invalidateAssignSideEffects(assign *syntax.Assign, vars map[string]string) {
-	if assign == nil || len(vars) == 0 {
-		return
+func extractCallReadPaths(cmd *syntax.CallExpr, redirs []*syntax.Redirect, vars map[string]string) []string {
+	verbRaw, ok := evalShellWord(cmd.Args[0], vars)
+	if !ok {
+		return nil
 	}
-	if assign.Index != nil {
-		invalidateNodeTargets(assign.Index, vars)
-	}
-	if assign.Value != nil {
-		invalidateWordSideEffects(assign.Value, vars)
-	}
-	if assign.Array != nil {
-		invalidateNodeTargets(assign.Array, vars)
-	}
-}
-
-func invalidateWordSideEffects(w *syntax.Word, vars map[string]string) {
-	if w == nil || len(vars) == 0 {
-		return
-	}
-	syntax.Walk(w, func(n syntax.Node) bool {
-		if n == nil || len(vars) == 0 {
-			return false
-		}
-		switch v := n.(type) {
-		case *syntax.CmdSubst, *syntax.ProcSubst:
-			return false
-		case *syntax.ParamExp:
-			if v.Param != nil && v.Exp != nil &&
-				(v.Exp.Op == syntax.AssignUnset || v.Exp.Op == syntax.AssignUnsetOrNull) {
-				delete(vars, v.Param.Value)
-			}
-		case *syntax.BinaryArithm:
-			if isArithmAssignOp(v.Op) {
-				invalidateArithmTarget(v.X, vars)
-			}
-		case *syntax.UnaryArithm:
-			if v.Op == syntax.Inc || v.Op == syntax.Dec {
-				invalidateArithmTarget(v.X, vars)
-			}
-		}
-		return true
-	})
-}
-
-func invalidateArithmTarget(expr syntax.ArithmExpr, vars map[string]string) {
-	w, ok := expr.(*syntax.Word)
-	if !ok || len(w.Parts) != 1 {
-		return
-	}
-	if lit, ok := w.Parts[0].(*syntax.Lit); ok && isShellVarName(lit.Value) {
-		delete(vars, lit.Value)
-	}
-}
-
-func isArithmAssignOp(op syntax.BinAritOperator) bool {
-	switch op {
-	case syntax.Assgn, syntax.AddAssgn, syntax.SubAssgn, syntax.MulAssgn,
-		syntax.QuoAssgn, syntax.RemAssgn, syntax.AndAssgn, syntax.OrAssgn,
-		syntax.XorAssgn, syntax.ShlAssgn, syntax.ShrAssgn,
-		syntax.AndBoolAssgn, syntax.OrBoolAssgn, syntax.XorBoolAssgn, syntax.PowAssgn:
-		return true
+	verb := commandVerb(verbRaw)
+	switch verb {
+	case "cat", "head", "tail", "less", "more", "grep", "rg", "sed":
 	default:
-		return false
+		return nil
 	}
+
+	tokens := make([]string, len(cmd.Args))
+	tokens[0] = verbRaw
+	for i := 1; i < len(cmd.Args); i++ {
+		if val, ok := evalShellWord(cmd.Args[i], vars); ok {
+			tokens[i] = val
+		} else {
+			// Preserve operand position while ensuring this slot is
+			// never accepted as a skill file path.
+			tokens[i] = "$"
+		}
+	}
+	out := skillPathsFromTokens(tokens)
+	if verb != "sed" || !sedWritesInPlace(tokens[1:]) {
+		for _, r := range redirs {
+			if r.Op == syntax.RdrIn && r.Word != nil {
+				if val, ok := evalShellWord(r.Word, vars); ok && isSkillMarkdownPath(strings.TrimSpace(val)) {
+					out = append(out, val)
+				}
+			}
+		}
+	}
+	return out
 }
 
 func wordHasSideEffect(w *syntax.Word) bool {
@@ -915,62 +516,6 @@ func sedWritesInPlace(args []string) bool {
 	return false
 }
 
-// tokenizeCommand splits a command segment into tokens on unquoted
-// whitespace, honoring single and double quotes so a quoted argument
-// stays one token (e.g. the multi-word pattern in `grep "a b" f`).
-// Unlike a full shell lexer it treats backslash literally, preserving
-// Windows paths such as C:\skills\foo\SKILL.md.
-//
-// An unquoted output redirection (>, >>, 2>, ...) is dropped together
-// with its target token, because that target is written, not read.
-// Doing this during tokenization, rather than over the token slice
-// afterward, is what keeps a quoted ">" (a literal search pattern) from
-// being mistaken for a redirect operator once the quotes are stripped.
-func tokenizeCommand(seg string) []string {
-	var tokens []string
-	var cur strings.Builder
-	inToken := false
-	skipNext := false
-	var quote rune
-	flush := func() {
-		if !inToken {
-			return
-		}
-		if skipNext {
-			skipNext = false
-		} else {
-			tokens = append(tokens, cur.String())
-		}
-		cur.Reset()
-		inToken = false
-	}
-	for _, r := range seg {
-		switch {
-		case quote != 0:
-			if r == quote {
-				quote = 0
-			} else {
-				cur.WriteRune(r)
-			}
-		case r == '\'' || r == '"':
-			quote = r
-			inToken = true
-		case r == ' ' || r == '\t' || r == '\n' || r == '\r':
-			flush()
-		case r == '>':
-			// Unquoted '>' starts an output redirect: emit any preceding
-			// source token, then drop the redirect target that follows.
-			flush()
-			skipNext = true
-		default:
-			cur.WriteRune(r)
-			inToken = true
-		}
-	}
-	flush()
-	return tokens
-}
-
 // commandVerb returns the lowercased base name of a command token,
 // dropping any leading path (e.g. "/usr/bin/grep" -> "grep").
 func commandVerb(token string) string {
@@ -1094,17 +639,44 @@ func isAuthoritativeSkillPath(key, raw string) bool {
 		return false
 	}
 	switch strings.ToLower(key) {
-	case "path", "file_path", "filepath", "file", "filename", "target_file", "target_path":
+	case "path", "paths", "file_path", "file_paths", "filepath", "filepaths",
+		"file", "files", "filename", "target_file", "target_path":
 		return true
 	}
 	if !strings.ContainsAny(trimmed, " \t\n\r") {
 		return true
 	}
-	first := trimmed
-	if idx := strings.IndexAny(trimmed, " \t\n\r"); idx >= 0 {
-		first = trimmed[:idx]
+	// Surrounding prose contains an independent path token after whitespace
+	// (e.g. "Read $ROOT notes, then /skills/foo/SKILL.md" or
+	// "/tmp/notes mentions $ROOT; read /skills/foo/SKILL.md"). A single
+	// path whose directory names contain spaces (e.g. "has space/SKILL.md"
+	// or "$ROOT/has space/foo/SKILL.md") does not.
+	return !hasEmbeddedPathToken(trimmed)
+}
+
+func hasEmbeddedPathToken(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] != ' ' && s[i] != '\t' && s[i] != '\n' && s[i] != '\r' {
+			continue
+		}
+		j := i + 1
+		for j < len(s) && (s[j] == ' ' || s[j] == '\t' || s[j] == '\n' || s[j] == '\r') {
+			j++
+		}
+		if j >= len(s) {
+			break
+		}
+		rest := s[j:]
+		if strings.HasPrefix(rest, "/") ||
+			strings.HasPrefix(rest, "~/") ||
+			strings.HasPrefix(rest, "./") ||
+			strings.HasPrefix(rest, "../") ||
+			isWindowsAbsPath(rest) {
+			return true
+		}
+		i = j - 1
 	}
-	return strings.ContainsAny(first, `/\`) || isWindowsDriveRoot(first)
+	return false
 }
 
 func isCursorSkillReadTool(toolName string) bool {
