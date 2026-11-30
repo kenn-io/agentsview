@@ -490,9 +490,9 @@ changes, messages without native IDs can become `identity_ambiguous` even when
 their own text did not change. An identical complete projection preserves those
 IDs, and so does a projection that is identical except that messages gain native
 IDs, each used once, such as after a parser upgrade starts keeping them; those
-messages lose their `identity_unavailable` gap. Messages before the first one
-that changed keep their IDs. Every exported message corresponds to a normalized
-database message record.
+messages lose their `identity_unavailable` gap. When no message is removed,
+messages before the first one that changed keep their IDs. Every exported
+message corresponds to a normalized database message record.
 
 Messages without stored content and content excluded by archive policy are
 explicit gaps, not empty successful conversations. The `gap` values distinguish

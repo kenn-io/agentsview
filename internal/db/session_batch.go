@@ -540,7 +540,7 @@ func (db *DB) writeOneSessionBatchTx(
 		if err := carry(queries, write.Session.ID, msgs); err != nil {
 			return 0, err
 		}
-		if err := reconcileConversationMessagesTx(queries, write.Session.ID, msgs, true, usageOnly); err != nil {
+		if err := reconcileReplacedConversationTx(queries, write.Session.ID, msgs, usageOnly); err != nil {
 			return 0, err
 		}
 		if replacementTranscriptChanged && !sourceIDsOnly {

@@ -1425,8 +1425,9 @@ func BenchmarkConversationExport(b *testing.B) {
 // A diffed full-session write keeps the IDs of rows below the first ordinal it
 // writes, so growing a session without native source IDs leaves no tombstones
 // for messages that did not change.
-func TestConversationExportDiffedReplaceKeepsUnchangedIDs(t *testing.T) {
-	writes := map[string]func(context.Context, *DB, []Message) error{
+// replacingConversationWrites are the writers that replace a whole session.
+func replacingConversationWrites(t *testing.T) map[string]func(context.Context, *DB, []Message) error {
+	return map[string]func(context.Context, *DB, []Message) error{
 		"ReplaceSessionMessages": func(ctx context.Context, d *DB, msgs []Message) error {
 			return d.ReplaceSessionMessages(ctx, "chat", msgs)
 		},
@@ -1442,7 +1443,10 @@ func TestConversationExportDiffedReplaceKeepsUnchangedIDs(t *testing.T) {
 			return d.ReplaceSessionContentStaged(ctx, "chat", msgs, newScratchStagedResults(t), nil, nil)
 		},
 	}
-	for name, write := range writes {
+}
+
+func TestConversationExportDiffedReplaceKeepsUnchangedIDs(t *testing.T) {
+	for name, write := range replacingConversationWrites(t) {
 		t.Run(name, func(t *testing.T) {
 			d := testDB(t)
 			ctx := t.Context()
@@ -1470,6 +1474,7 @@ func TestConversationExportDiffedReplaceKeepsUnchangedIDs(t *testing.T) {
 			require.Len(t, appended.Changes, 1)
 			assert.Equal(t, 4, appended.Changes[0].Ordinal)
 			assert.False(t, appended.Changes[0].Deleted)
+			assert.Equal(t, "identity_unavailable", appended.Changes[0].Gap)
 			ids[4] = appended.Changes[0].MessageID
 
 			// Completing a reply and appending replaces only the completed row.
@@ -1513,6 +1518,38 @@ func TestConversationExportDiffedReplaceKeepsUnchangedIDs(t *testing.T) {
 				return r.Err()
 			}))
 			assert.Equal(t, []string{ids[0], ids[1], ids[2]}, live)
+		})
+	}
+}
+
+// Dropping one of two identical messages cannot say which one survived, so the
+// survivor keeps neither ID.
+func TestConversationExportReplaceDroppingIdenticalMessage(t *testing.T) {
+	for name, write := range replacingConversationWrites(t) {
+		t.Run(name, func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
+			require.NoError(t, d.InsertMessages(ctx, []Message{
+				{SessionID: "chat", Ordinal: 0, Role: "user", Content: "Retry"},
+				{SessionID: "chat", Ordinal: 1, Role: "user", Content: "Retry"},
+			}))
+			initial, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
+			require.NoError(t, err)
+			require.Len(t, initial.Changes, 2)
+
+			require.NoError(t, write(ctx, d, []Message{{SessionID: "chat", Ordinal: 0, Role: "user", Content: "Retry"}}))
+			next, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Checkpoint: initial.Checkpoint})
+			require.NoError(t, err)
+			var live []ConversationChange
+			for _, change := range next.Changes {
+				if !change.Deleted {
+					live = append(live, change)
+				}
+			}
+			require.Len(t, live, 1)
+			assert.NotContains(t, []string{initial.Changes[0].MessageID, initial.Changes[1].MessageID}, live[0].MessageID)
+			assert.Equal(t, "identity_ambiguous", live[0].Gap)
 		})
 	}
 }

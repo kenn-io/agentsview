@@ -340,7 +340,7 @@ func (db *DB) commitStagedDerivedStateAndCheckpoint(
 	if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
 		return err
 	}
-	if err := reconcileConversationMessagesTx(tx, sessionID, msgs, true, false); err != nil {
+	if err := reconcileReplacedConversationTx(tx, sessionID, msgs, false); err != nil {
 		return err
 	}
 	// The staged transcript is byte-for-byte identical, so preserve every
@@ -472,7 +472,7 @@ func (db *DB) replaceSessionContentStaged(
 	if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
 		return err
 	}
-	if err := reconcileConversationMessagesTx(tx, sessionID, msgs, true, false); err != nil {
+	if err := reconcileReplacedConversationTx(tx, sessionID, msgs, false); err != nil {
 		return err
 	}
 	if err := replaceSessionMessagesTxStaged(

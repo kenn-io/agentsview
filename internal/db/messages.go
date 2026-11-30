@@ -2257,7 +2257,7 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 	if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
 		return err
 	}
-	if err := reconcileReplacedConversationTx(tx, sessionID, msgs, plan, useDiff, db.usageOnlyStorage()); err != nil {
+	if err := reconcileReplacedConversationTx(tx, sessionID, msgs, db.usageOnlyStorage()); err != nil {
 		return err
 	}
 	if useDiff {
@@ -2719,7 +2719,7 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 	if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
 		return err
 	}
-	if err := reconcileReplacedConversationTx(tx, sessionID, msgs, plan, useDiff, db.usageOnlyStorage()); err != nil {
+	if err := reconcileReplacedConversationTx(tx, sessionID, msgs, db.usageOnlyStorage()); err != nil {
 		return err
 	}
 	if useDiff {

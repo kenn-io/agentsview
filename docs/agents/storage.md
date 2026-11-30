@@ -248,9 +248,9 @@ text hashes. Preserve them through verified appends, unchanged complete
 reparses, and unambiguous native source IDs, including retained tombstones.
 Every full-session write keeps the IDs of the leading rows that match the stored
 projection, so a session that grows or changes later on reconciles only from its
-first changed row. Changed no-ID replacements must report identity ambiguity.
-Rebuilds retain these IDs and tombstones but use the new database generation for
-revisions and cursors.
+first changed row. A write that drops rows reconciles the whole session. Changed
+no-ID replacements must report identity ambiguity. Rebuilds retain these IDs and
+tombstones but use the new database generation for revisions and cursors.
 
 Conversation tombstones that have no native source ID are pruned two ways.
 Tombstones with a source ID stay, because they map a returning message back to

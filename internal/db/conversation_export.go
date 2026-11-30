@@ -530,11 +530,67 @@ func conversationRowFromMessage(m Message) (conversationRow, bool) {
 }
 
 // reconcileConversationMessagesTx runs before physical row replacement. Only
-// native source identity, an unchanged complete projection, or unchanged
-// leading rows preserve IDs; content digests are equality evidence, never
-// logical message identifiers.
+// native source identity or an unchanged complete projection preserves IDs;
+// content digests are equality evidence, never logical message identifiers.
 func reconcileConversationMessagesTx(tx transactionQueries, sessionID string, msgs []Message, replace, usageOnly bool) error {
 	return reconcileConversationRangeTx(tx, sessionID, msgs, replace, usageOnly, math.MinInt)
+}
+
+// reconcileReplacedConversationTx reconciles the conversation index for a
+// whole-session replacement. Leading rows that match the stored projection are
+// the same messages, so when nothing is dropped only the rest of the session is
+// reconciled and those rows keep their IDs. Without that floor, a session that
+// grew fails the unchanged-projection check and every row without a native
+// source ID gets a new ID and a tombstone. Replacements that drop rows reconcile
+// the whole session, as do sessions recovering from usage-only storage: their
+// policy-gap rows can project messages the table no longer holds, and the gap
+// must be cleared by a complete projection.
+func reconcileReplacedConversationTx(tx transactionQueries, sessionID string, msgs []Message, usageOnly bool) error {
+	if usageOnly {
+		return reconcileConversationMessagesTx(tx, sessionID, msgs, true, usageOnly)
+	}
+	old, err := conversationRowsFromTx(tx, sessionID, math.MinInt)
+	if err != nil {
+		return err
+	}
+	var incoming []conversationRow
+	for _, msg := range msgs {
+		msg.SessionID = sessionID
+		if row, ok := conversationRowFromMessage(msg); ok {
+			incoming = append(incoming, row)
+		}
+	}
+	same := 0
+	for same < len(old) && same < len(incoming) && old[same].Gap != "archive_content_excluded" &&
+		conversationRowsEqual(old[same], incoming[same]) && old[same].visibleDigest == incoming[same].visibleDigest &&
+		old[same].visibleGap == incoming[same].visibleGap {
+		same++
+	}
+	if same == 0 || len(incoming) < len(old) {
+		return reconcileConversationMessagesTx(tx, sessionID, msgs, true, usageOnly)
+	}
+	var gap bool
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM conversation_session_changes
+	 WHERE session_id=? AND gap='archive_content_excluded')`, sessionID).Scan(&gap); err != nil {
+		return err
+	}
+	if gap {
+		return reconcileConversationMessagesTx(tx, sessionID, msgs, true, usageOnly)
+	}
+	from := old[same-1].Ordinal + 1
+	if same < len(incoming) {
+		from = incoming[same].Ordinal
+		if same < len(old) {
+			from = min(from, old[same].Ordinal)
+		}
+	}
+	tail := make([]Message, 0, len(msgs))
+	for _, m := range msgs {
+		if m.Ordinal >= from {
+			tail = append(tail, m)
+		}
+	}
+	return reconcileConversationRangeTx(tx, sessionID, tail, true, usageOnly, from)
 }
 
 // reconcileConversationRangeTx reconciles the projection for a replacement
@@ -594,12 +650,6 @@ func projectConversationMessagesTx(tx transactionQueries, sessionID string, msgs
 		}
 	}
 	equal := replace && len(old) == len(incoming)
-	// Leading rows that match the stored projection are the same messages, so
-	// a session that grew or changed later on keeps their IDs.
-	same := 0
-	for replace && same < len(old) && same < len(incoming) && conversationRowsEqual(old[same], incoming[same]) {
-		same++
-	}
 	for i := range incoming {
 		if !equal || conversationRowsEqual(old[i], incoming[i]) {
 			continue
@@ -627,7 +677,7 @@ func projectConversationMessagesTx(tx transactionQueries, sessionID string, msgs
 	retained := map[string]bool{}
 	for i := range incoming {
 		row := &incoming[i]
-		if equal || i < same {
+		if equal {
 			row.MessageID = old[i].MessageID
 			// Identity gaps survive an unchanged projection; policy gaps must
 			// reflect this write even when stored text is still absent. A row
