@@ -103,13 +103,13 @@ func TestHostedRuntimePreparationOffRetainsPublicReads(t *testing.T) {
 
 func TestHostedPricingWorkerReadinessAndShutdown(t *testing.T) {
 	entered := make(chan struct{})
-	canceled := make(chan struct{})
+	canceled := make(chan error, 1)
 	release := make(chan struct{})
 	var enteredOnce, canceledOnce, releaseOnce sync.Once
 	withPricingCatalogTransport(t, pricingCatalogTransport{before: func(req *http.Request) {
 		enteredOnce.Do(func() { close(entered) })
 		<-req.Context().Done()
-		canceledOnce.Do(func() { close(canceled) })
+		canceledOnce.Do(func() { canceled <- req.Context().Err() })
 		<-release
 	}})
 	cfg, _ := hostedRuntimeConfig(t)
@@ -131,7 +131,8 @@ func TestHostedPricingWorkerReadinessAndShutdown(t *testing.T) {
 		close(stopped)
 	}()
 	select {
-	case <-canceled:
+	case err := <-canceled:
+		require.ErrorIs(t, err, context.Canceled)
 	case <-time.After(30 * time.Second):
 		t.Fatal("shutdown did not cancel the pricing fetch")
 	}
