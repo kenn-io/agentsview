@@ -11,7 +11,7 @@
 // It is a standalone helper, not an agentsview subcommand: the main
 // binary must not carry an authenticated network dependency. Run it
 // when you want names refreshed; it never runs during a sync. After
-// running it, run `agentsview sync --full` so existing Freebuff
+// running it, run `agentsview source sync --full` so existing Freebuff
 // Desktop sessions are re-read under their named models.
 package main
 
@@ -193,7 +193,7 @@ func readAuthToken(desktopRoot, appRoot string) (string, error) {
 	}
 	data, err := os.ReadFile(filepath.Join(desktopRoot, "state.json"))
 	if err != nil {
-		return "", fmt.Errorf("no Freebuff login: cannot read the desktop app's state — sign in to Freebuff first")
+		return "", errors.New("no Freebuff login: cannot read the desktop app's state — sign in to Freebuff first")
 	}
 	var state struct {
 		AuthSessions map[string]struct {
@@ -281,7 +281,7 @@ func harvestLegacyIDs(configRoot string) (map[string]bool, error) {
 		if os.IsNotExist(err) {
 			return ids, nil
 		}
-		return nil, fmt.Errorf("harvesting model ids: cannot scan the CLI config root")
+		return nil, errors.New("harvesting model ids: cannot scan the CLI config root")
 	}
 	return ids, nil
 }
@@ -369,7 +369,7 @@ func readAliasModels(dataDir string) (map[string]string, bool, error) {
 		if os.IsNotExist(err) {
 			return models, false, nil
 		}
-		return nil, false, fmt.Errorf("reading model aliases: cannot read the alias file")
+		return nil, false, errors.New("reading model aliases: cannot read the alias file")
 	}
 	var raw struct {
 		Version int               `json:"version"`
@@ -433,15 +433,15 @@ func modelsEqual(a, b map[string]string) bool {
 func writeMerged(dataDir string, merged map[string]string) error {
 	scratch, err := os.MkdirTemp("", "freebuff-models")
 	if err != nil {
-		return fmt.Errorf("writing model aliases: cannot stage the alias file")
+		return errors.New("writing model aliases: cannot stage the alias file")
 	}
 	defer os.RemoveAll(scratch)
 	table := modelalias.Load(scratch)
 	if n := table.Merge(merged); n != len(merged) {
-		return fmt.Errorf("writing model aliases: merge dropped entries")
+		return errors.New("writing model aliases: merge dropped entries")
 	}
 	if err := table.Write(modelalias.AliasesPath(dataDir)); err != nil {
-		return fmt.Errorf("writing model aliases: cannot publish the alias file")
+		return errors.New("writing model aliases: cannot publish the alias file")
 	}
 	return nil
 }

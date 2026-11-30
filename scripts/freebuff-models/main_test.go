@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -372,7 +371,7 @@ func TestErrorsOmitLocalPaths(t *testing.T) {
 	dataDir := t.TempDir()
 	t.Setenv("FREEBUFF_DESKTOP_DIR", filepath.Join(t.TempDir(), "absent"))
 
-	_, err := run(context.Background(), dataDir, t.TempDir(), nil, "https://catalog.example")
+	_, err := run(t.Context(), dataDir, t.TempDir(), nil, "https://catalog.example")
 
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), dataDir,
