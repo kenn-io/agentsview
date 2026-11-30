@@ -32,7 +32,7 @@ type reportingReplies map[string][]reportingReply
 
 // reportingReplyCandidates keeps whole sessions when any touch or fallback
 // project may match the requested keys, preserving last-touch attribution.
-func reportingReplyCandidates(ctx context.Context, tx *sql.Tx, sessions []activity.SessionMeta, references map[string]export.ProjectReference, observations []export.ProjectIdentityObservation, scope export.IdentityScope, localKeys map[string]string, selected []string) ([]activity.SessionMeta, error) {
+func reportingReplyCandidates(ctx context.Context, tx *sql.Tx, sessions []activity.SessionMeta, references map[string]export.ProjectReference, observations []export.ProjectIdentityObservation, scope export.IdentityScope, localKeys map[string]string, selected []string, usage []activityReportUsageCandidate) ([]activity.SessionMeta, error) {
 	if len(selected) == 0 {
 		return sessions, nil
 	}
@@ -89,7 +89,25 @@ func reportingReplyCandidates(ctx context.Context, tx *sql.Tx, sessions []activi
 	if err != nil {
 		return nil, err
 	}
+	includeReportingUsagePeers(include, usage)
 	return slices.DeleteFunc(slices.Clone(sessions), func(session activity.SessionMeta) bool { return !include[session.SessionID] }), nil
+}
+
+func includeReportingUsagePeers(include map[string]bool, usage []activityReportUsageCandidate) {
+	type snapshot struct{ message, request string }
+	keys := map[snapshot]bool{}
+	for _, candidate := range usage {
+		row := candidate.scan
+		if include[row.sessionID] && row.claudeMessageID != "" {
+			keys[snapshot{row.claudeMessageID, row.claudeRequestID}] = true
+		}
+	}
+	for _, candidate := range usage {
+		row := candidate.scan
+		if row.claudeMessageID != "" && keys[snapshot{row.claudeMessageID, row.claudeRequestID}] {
+			include[row.sessionID] = true
+		}
+	}
 }
 
 // loadReportingReplies reads complete sessions so a reply spanning the report

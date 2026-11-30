@@ -272,21 +272,22 @@ func saveObservedRepositoryTouches(tx transactionQueries, sessionID string, msgs
 // MergeRepositoryTouchEvidence keeps saved checkouts unless fresh evidence
 // identifies the same checkout or a more specific nested checkout.
 func MergeRepositoryTouchEvidence(saved, observed []export.ProjectReference) []export.ProjectReference {
-	result := append([]export.ProjectReference(nil), saved...)
+	var result []export.ProjectReference
 	matched := make([]bool, len(observed))
-	for i, old := range result {
+	for _, old := range saved {
 		if old.Identity == nil || old.Identity.RootKey == "" {
+			result = append(result, old)
 			continue
 		}
 		replaced := false
 		for _, exact := range []bool{true, false} {
 			for j, fresh := range observed {
-				if matched[j] || fresh.Resolution != export.ProjectResolutionResolved || fresh.Identity == nil {
+				if matched[j] || fresh.Identity == nil || fresh.Identity.RootKey == "" {
 					continue
 				}
 				same := fresh.Identity.RootKey == old.Identity.RootKey
 				if exact && same || !exact && slices.Contains(fresh.LocalAncestorRootKeys, old.Identity.RootKey) {
-					result[i], matched[j] = fresh, true
+					matched[j] = true
 					replaced = true
 					break
 				}
@@ -295,15 +296,18 @@ func MergeRepositoryTouchEvidence(saved, observed []export.ProjectReference) []e
 				break
 			}
 		}
+		if !replaced {
+			result = append(result, old)
+		}
 	}
 	for i, fresh := range observed {
-		if matched[i] || fresh.Resolution != export.ProjectResolutionResolved || fresh.Identity == nil || fresh.Identity.RootKey == "" {
+		if fresh.Identity == nil || fresh.Identity.RootKey == "" {
 			continue
 		}
 		parentOfSaved := slices.ContainsFunc(saved, func(old export.ProjectReference) bool {
 			return slices.Contains(old.LocalAncestorRootKeys, fresh.Identity.RootKey)
 		})
-		if !parentOfSaved {
+		if matched[i] || !parentOfSaved {
 			result = append(result, fresh)
 		}
 	}

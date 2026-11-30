@@ -364,11 +364,11 @@ func TestRepositoryTouchesSyncAndExport(t *testing.T) {
 				require.NoError(t, os.Remove(filepath.Join(docs, ".git", "config")))
 				require.NoError(t, os.Remove(filepath.Join(docs, ".git")))
 				require.NoError(t, os.Remove(docs))
-				engine.projectIdentityCache = nil
 				if rebuild {
 					stats := engine.ResyncAll(t.Context(), nil)
 					require.True(t, stats.ArchiveRebuilt)
 				} else {
+					engine.projectIdentityCache = nil
 					require.NoError(t, engine.ReparsePathsContext(t.Context(), []string{source}))
 				}
 				var touches string

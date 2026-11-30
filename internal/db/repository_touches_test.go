@@ -21,6 +21,18 @@ func testTouch(name string) []export.ProjectReference {
 	return []export.ProjectReference{{DisplayLabel: name, Resolution: export.ProjectResolutionResolved, Identity: &export.ProjectIdentity{Key: "p1:sha256:" + key, RepositoryKey: "repo1:sha256:" + key, Kind: export.ProjectKindGitRemote, NormalizedRemote: "example.com/" + name}}}
 }
 
+func TestMergeRepositoryTouchEvidencePreservesFreshOrderAndAmbiguity(t *testing.T) {
+	a, b := testTouch("a")[0], testTouch("b")[0]
+	a.Identity.RootKey, b.Identity.RootKey = "root-a", "root-b"
+	ambiguous := a
+	identity := *a.Identity
+	identity.RootKey = "root-child"
+	ambiguous.Identity, ambiguous.Resolution = &identity, export.ProjectResolutionAmbiguous
+	ambiguous.LocalAncestorRootKeys = []string{"root-a"}
+	assert.Equal(t, []export.ProjectReference{a, b}, MergeRepositoryTouchEvidence([]export.ProjectReference{b}, []export.ProjectReference{a, b}))
+	assert.Equal(t, []export.ProjectReference{ambiguous}, MergeRepositoryTouchEvidence([]export.ProjectReference{a}, []export.ProjectReference{ambiguous}))
+}
+
 // savedTouchLabels returns the final touch label of each call with evidence,
 // keyed by message ordinal.
 func savedTouchLabels(t *testing.T, d *DB, sessionID string) map[int]string {

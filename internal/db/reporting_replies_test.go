@@ -660,3 +660,44 @@ func TestReportingCrossMachineDedupKeepsSourceRepository(t *testing.T) {
 	}
 	require.True(t, found)
 }
+
+func TestReportingScopedDedupKeepsSourceReply(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+	for _, item := range []struct{ id, project string }{{"parent", "notes"}, {"child", "other"}} {
+		insertSession(t, d, item.id, item.project, func(s *Session) {
+			s.Agent, s.Machine = "claude", "local"
+			s.Cwd = "/workspace/" + item.project
+			s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:06:00Z")
+		})
+	}
+	notes := export.ProjectIdentityObservation{SessionID: "parent", Project: "notes", Machine: "local", RootPath: "/workspace/notes", GitRemote: "https://example.com/notes.git"}
+	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, notes))
+	app := export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/app", GitRemote: "https://example.com/app.git"}
+	insertMessages(t, d,
+		Message{SessionID: "parent", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
+		Message{SessionID: "parent", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:05:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":5}`), ClaudeMessageID: "shared", ClaudeRequestID: "request"},
+		Message{SessionID: "child", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
+		Message{SessionID: "child", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:06:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ClaudeMessageID: "shared", ClaudeRequestID: "request", ToolCalls: []ToolCall{{ToolName: "Read", RepositoryTouches: repositoryTouchRefs(t, d, app)}}},
+	)
+	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
+	opts := ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true}
+	full, err := d.ExportReportingDay(ctx, opts)
+	require.NoError(t, err)
+	require.Equal(t, int64(10), full.Hours[12].Usage.Totals.OutputTokens)
+	scope, err := d.RepositoryTouchScope(ctx)
+	require.NoError(t, err)
+	ref := export.ResolveProjectReferenceFromObservation(notes, scope)
+	key := ref.ProjectKey + "/resolved/" + ref.Identity.Key
+	opts.ProjectKeys = []string{key}
+	scoped, err := d.ExportReportingDay(ctx, opts)
+	require.NoError(t, err)
+	var expected int64
+	for _, row := range full.Hours[12].Usage.ByProject {
+		if row.ProjectKey == key {
+			expected += row.OutputTokens
+		}
+	}
+	assert.Equal(t, expected, scoped.Hours[12].Usage.Totals.OutputTokens)
+}

@@ -244,7 +244,7 @@ func (db *DB) loadReportingExportSource(
 		}
 	}
 	if schemaVersion == export.ReportingTouchSchemaVersion {
-		candidates, err := reportingReplyCandidates(ctx, tx, allSessions, references, observations, archiveScope, source.localProjectKeys, projectKeys)
+		candidates, err := reportingReplyCandidates(ctx, tx, allSessions, references, observations, archiveScope, source.localProjectKeys, projectKeys, usageCandidates)
 		if err != nil {
 			return source, err
 		}
