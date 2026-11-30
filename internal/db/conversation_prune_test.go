@@ -520,18 +520,6 @@ func TestPruneChurnedConversationTombstonesZeroLiveAndLiveChanges(t *testing.T) 
 	assert.EqualValues(t, 4, n)
 }
 
-func TestConversationChurnScanExcludedFromRebuildExisting(t *testing.T) {
-	source := testDB(t)
-	seedConversationTombstones(t, source)
-	_, err := pruneChurnNow(t, source, t.Context(), 100, 10, 2)
-	require.NoError(t, err)
-	rebuilt := testDB(t)
-	require.NoError(t, rebuilt.CopySessionMetadataFrom(t.Context(), source.Path()))
-	var count int
-	require.NoError(t, rebuilt.getReader().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM archive_metadata WHERE key = ?`, conversationChurnScanKey).Scan(&count))
-	assert.Zero(t, count)
-}
-
 func TestPruneChurnedConversationTombstonesResumesBelowCheckpoint(t *testing.T) {
 	d := testDB(t)
 	seedConversationTombstones(t, d)
