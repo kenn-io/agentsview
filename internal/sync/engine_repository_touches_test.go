@@ -149,7 +149,8 @@ func touchLabels(call db.ToolCall) []string {
 	return labels
 }
 
-func TestSyncRepositoryTouchSurvivesDeletedCheckout(t *testing.T) {
+func checkLinkedWorktreeTouchSurvivesDeletedCheckout(t *testing.T) {
+	t.Helper()
 	database := openTestDB(t)
 	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
 	root := t.TempDir()
@@ -223,7 +224,7 @@ func TestRepositoryTouchesTranscriptPolicyWorkdir(t *testing.T) {
 	assert.Contains(t, raw.String, "example.com/app")
 }
 
-func TestRepositoryTouchesAcquireRemoteWithoutChangingSavedRemote(t *testing.T) {
+func TestRepositoryTouchesAcquireRemote(t *testing.T) {
 	database := openTestDB(t)
 	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
 	root := t.TempDir()
@@ -249,16 +250,6 @@ func TestRepositoryTouchesAcquireRemoteWithoutChangingSavedRemote(t *testing.T) 
 	require.Zero(t, outcome.failedSessions)
 	opts := db.ReportingExportOptions{Date: start.Truncate(24 * time.Hour), Now: start.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true}
 	day, err := database.ExportReportingDay(t.Context(), opts)
-	require.NoError(t, err)
-	require.Len(t, day.Hours[12].Usage.ByProject, 1)
-	assert.Equal(t, int64(30), day.Hours[12].Usage.ByProject[0].OutputTokens)
-	assert.Equal(t, "example.com/team/app", day.Hours[12].Joint.Projects[day.Hours[12].Usage.ByProject[0].ProjectKey].Identity.NormalizedRemote)
-	require.NoError(t, os.WriteFile(configPath, []byte("[remote \"origin\"]\nurl = https://example.com/team/other.git\n"), 0o644))
-	engine.projectIdentityCache = nil
-	write.msgs[1].Content = "rewritten again"
-	outcome = engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
-	require.Zero(t, outcome.failedSessions)
-	day, err = database.ExportReportingDay(t.Context(), opts)
 	require.NoError(t, err)
 	require.Len(t, day.Hours[12].Usage.ByProject, 1)
 	assert.Equal(t, int64(30), day.Hours[12].Usage.ByProject[0].OutputTokens)

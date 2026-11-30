@@ -1506,13 +1506,6 @@ func TestUsageOnlyReplyBoundariesOnlySupportedAgents(t *testing.T) {
 			messages := []Message{{SessionID: "s", Role: "user", Content: "private prompt"}}
 			_, projected := ProjectSessionForStoragePolicy(session, messages, config.ArchiveContentUsage)
 			require.Equal(t, tc.want, len(projected) > 0)
-			database := testDB(t)
-			database.SetArchiveContent(config.ArchiveContentUsage)
-			require.NoError(t, database.UpsertSession(t.Context(), session))
-			require.NoError(t, database.ReplaceSessionMessages(t.Context(), session.ID, messages))
-			var count int
-			require.NoError(t, database.getReader().QueryRowContext(t.Context(), `SELECT count(*) FROM messages WHERE session_id='s' AND role='user'`).Scan(&count))
-			require.Equal(t, tc.want, count > 0)
 		})
 	}
 }

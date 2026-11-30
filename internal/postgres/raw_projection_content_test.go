@@ -334,7 +334,7 @@ func TestRawContentRevisionJSONRepresentation(t *testing.T) {
 	p.Signals.ToolObservations = []db.ToolObservation{{Outcome: "empty", Repeat: "exact", SequenceEnding: new("abandoned")}}
 	call := &p.Messages[0].ToolCalls[0]
 	call.ObservedOutcome, call.ObservedRepeat, call.SequenceEnding = new("empty"), new("exact"), new("abandoned")
-	call.RepositoryTouches = []export.ProjectReference{{DisplayLabel: "app"}}
+	call.RepositoryTouches = []export.ProjectReference{{DisplayLabel: "app", Resolution: export.ProjectResolutionResolved, Identity: &export.ProjectIdentity{Key: "p1:sha256:" + strings.Repeat("a", 64), RepositoryKey: "repo1:sha256:" + strings.Repeat("a", 64), Kind: export.ProjectKindGitRemote, NormalizedRemote: "example.com/app"}}}
 	derived, err := rawContentRevision(p)
 	require.NoError(t, err)
 	assert.Equal(t, got, derived)

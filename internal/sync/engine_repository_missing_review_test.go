@@ -66,4 +66,6 @@ func TestRepositoryTouchesSurviveDeletedCheckoutWithMissingOrRepeatedCallID(t *t
 			}
 		}
 	}
+	t.Run("linked worktree", checkLinkedWorktreeTouchSurvivesDeletedCheckout)
+	t.Run("policy switch and moved ordinal", checkMovedUsageTouchSurvivesDeletedCheckout)
 }

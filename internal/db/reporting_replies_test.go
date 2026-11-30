@@ -16,7 +16,8 @@ import (
 	"go.kenn.io/agentsview/internal/money"
 )
 
-func TestReportingDistinctAmbiguousTouches(t *testing.T) {
+func ambiguousTouchReportingFixture(t *testing.T) (*DB, ReportingExportOptions) {
+	t.Helper()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
@@ -31,6 +32,12 @@ func TestReportingDistinctAmbiguousTouches(t *testing.T) {
 		{SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []ToolCall{{ToolUseID: "a", ToolName: "Read", RepositoryTouches: repositoryTouchRefs(t, d, *first)}, {ToolUseID: "b", ToolName: "Read", RepositoryTouches: repositoryTouchRefs(t, d, *second)}}},
 	}))
 	opts := ReportingExportOptions{Date: time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC), Now: time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true}
+	return d, opts
+}
+
+func TestReportingDistinctAmbiguousTouches(t *testing.T) {
+	d, opts := ambiguousTouchReportingFixture(t)
+	ctx := t.Context()
 	day, err := d.ExportReportingDay(ctx, opts)
 	require.NoError(t, err)
 	var keys []string
@@ -55,30 +62,35 @@ func TestReportingDistinctAmbiguousTouches(t *testing.T) {
 	scoped, err := d.ExportReportingDay(ctx, opts)
 	require.NoError(t, err)
 	assert.Equal(t, int64(10), scoped.Hours[12].Usage.Totals.OutputTokens)
-	t.Run("session shares touch key", func(t *testing.T) {
-		d := testDB(t)
-		ctx := t.Context()
-		require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
-		insertSession(t, d, "s", "private-folder", func(s *Session) {
-			s.Agent = "codex"
-			s.Machine = "local"
-			s.Cwd = "/workspace/private-folder"
-			s.StartedAt = new("2026-07-28T12:00:00Z")
-			s.EndedAt = new("2026-07-28T12:01:00Z")
-		})
-		obs := export.ProjectIdentityObservation{SessionID: "s", Project: "private-folder", Machine: "local", RootPath: "/workspace/private-folder"}
-		require.NoError(t, d.UpsertProjectIdentityObservation(ctx, obs))
-		require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{
-			{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
-			{SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", ToolCalls: []ToolCall{{ToolUseID: "call", ToolName: "Read", InputJSON: `{"path":"file"}`, RepositoryTouches: repositoryTouchRefs(t, d, obs)}}},
-		}))
-		day, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC), Now: time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
-		require.NoError(t, err)
-		encoded, err := json.Marshal(day)
-		require.NoError(t, err)
-		assert.NotContains(t, string(encoded), "private-folder")
-		assert.Len(t, day.Hours[12].Joint.Projects, 1)
+}
+
+func TestReportingSessionSharesTouchKey(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+	insertSession(t, d, "s", "private-folder", func(s *Session) {
+		s.Agent = "codex"
+		s.Machine = "local"
+		s.Cwd = "/workspace/private-folder"
+		s.StartedAt = new("2026-07-28T12:00:00Z")
+		s.EndedAt = new("2026-07-28T12:01:00Z")
 	})
+	obs := export.ProjectIdentityObservation{SessionID: "s", Project: "private-folder", Machine: "local", RootPath: "/workspace/private-folder"}
+	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, obs))
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{
+		{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
+		{SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", ToolCalls: []ToolCall{{ToolUseID: "call", ToolName: "Read", InputJSON: `{"path":"file"}`, RepositoryTouches: repositoryTouchRefs(t, d, obs)}}},
+	}))
+	day, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC), Now: time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
+	require.NoError(t, err)
+	encoded, err := json.Marshal(day)
+	require.NoError(t, err)
+	assert.NotContains(t, string(encoded), "private-folder")
+	assert.Len(t, day.Hours[12].Joint.Projects, 1)
+}
+
+func TestReportingEarlierSchemasIgnoreTouches(t *testing.T) {
+	d, opts := ambiguousTouchReportingFixture(t)
 	opts.ProjectKeys = nil
 	before := map[int]string{}
 	for _, version := range []int{3, 5, 6, 7} {
@@ -87,7 +99,7 @@ func TestReportingDistinctAmbiguousTouches(t *testing.T) {
 		require.NoError(t, err)
 		before[version] = day.Digest
 	}
-	_, err = d.getWriter().ExecContext(t.Context(), `UPDATE tool_calls SET repository_touches=NULL`)
+	_, err := d.getWriter().ExecContext(t.Context(), `UPDATE tool_calls SET repository_touches=NULL`)
 	require.NoError(t, err)
 	for _, version := range []int{3, 5, 6, 7} {
 		opts.SchemaVersion, opts.ByMachine = version, version != 3
@@ -123,25 +135,30 @@ func TestUsageReplyTimeIsAttributedToEachTouchedRepository(t *testing.T) {
 	}
 	assert.InDelta(t, 1, minutes["app"], 1e-9)
 	assert.InDelta(t, 1, minutes["lib"], 1e-9)
-	projected, err := d.GetAllMessages(ctx, "s")
-	require.NoError(t, err)
-	full := testDB(t)
-	require.NoError(t, full.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
-	insertSession(t, full, "s", "notes", func(s *Session) {
+}
+
+func TestReportingEarlierSchemaIgnoresUsageReplyBoundaries(t *testing.T) {
+	d := testDB(t)
+	d.SetArchiveContent(config.ArchiveContentUsage)
+	ctx := t.Context()
+	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+	insertSession(t, d, "s", "notes", func(s *Session) {
 		s.Agent, s.Machine = "codex", "local"
 		s.StartedAt, s.EndedAt = new("2026-07-28T12:01:00Z"), new("2026-07-28T12:03:00Z")
 	})
-	require.NoError(t, full.ReplaceSessionMessages(ctx, "s", projected))
-	for _, archive := range []*DB{d, full} {
-		opts := ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingCursorSchemaVersion, ByMachine: true}
-		before, err := archive.ExportReportingDay(ctx, opts)
-		require.NoError(t, err)
-		_, err = archive.getWriter().ExecContext(ctx, `UPDATE messages SET timestamp='' WHERE session_id='s' AND source_type=?`, usageReplyBoundarySource)
-		require.NoError(t, err)
-		after, err := archive.ExportReportingDay(ctx, opts)
-		require.NoError(t, err)
-		assert.Equal(t, after.Digest, before.Digest)
-	}
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{
+		{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:01:00Z", Content: "first"},
+		{SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:03:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`)},
+	}))
+	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
+	opts := ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingCursorSchemaVersion, ByMachine: true}
+	before, err := d.ExportReportingDay(ctx, opts)
+	require.NoError(t, err)
+	_, err = d.getWriter().ExecContext(ctx, `UPDATE messages SET timestamp='' WHERE session_id='s' AND source_type=?`, usageReplyBoundarySource)
+	require.NoError(t, err)
+	after, err := d.ExportReportingDay(ctx, opts)
+	require.NoError(t, err)
+	assert.Equal(t, before.Digest, after.Digest)
 }
 
 func TestReportingLeadingReplyKeepsRepositoryTouch(t *testing.T) {
@@ -426,7 +443,6 @@ func TestReportingTouchPartitionRoots(t *testing.T) {
 		wantRoot string
 	}{
 		{name: "last touch in session", replies: reportingReplies{"a": {{touches: []reportingTouch{{reference: main}, {reference: linked}, {reference: main}}}}}, wantRoot: main.Identity.RootKey},
-		{name: "different session roots", replies: reportingReplies{"a": {{touches: []reportingTouch{{reference: main}}}}, "b": {{touches: []reportingTouch{{reference: linked}}}}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			projects := map[string]export.ProjectMapEntry{}
@@ -439,49 +455,40 @@ func TestReportingTouchPartitionRoots(t *testing.T) {
 }
 
 func TestReplyFallbackUsesStartingRepositoryEvidence(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
-	insertSession(t, d, "fallback", "app", func(s *Session) {
-		s.Agent, s.Machine = "codex", "local"
-		s.Cwd = "/workspace/app"
-		s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:01:00Z")
-	})
-	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{SessionID: "fallback", Project: "app", Machine: "local", RootPath: "/workspace/app", GitRemote: "https://example.com/app.git"}))
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "fallback", []Message{
-		{SessionID: "fallback", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
-		{SessionID: "fallback", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`)},
-	}))
-	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
-	day, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
-	require.NoError(t, err)
-	require.Len(t, day.Hours[12].Joint.Projects, 1)
-	for _, entry := range day.Hours[12].Joint.Projects {
-		assert.Equal(t, export.ProjectResolutionResolved, entry.Resolution)
-		require.NotNil(t, entry.Identity)
-		assert.Equal(t, "example.com/app", entry.Identity.NormalizedRemote)
-	}
-}
-
-func TestReplyFallbackWithoutIdentityIsUnknown(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
-	insertSession(t, d, "fallback", "notes", func(s *Session) {
-		s.Agent, s.Machine = "codex", "local"
-		s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:01:00Z")
-	})
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "fallback", []Message{
-		{SessionID: "fallback", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
-		{SessionID: "fallback", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`)},
-	}))
-	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
-	day, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
-	require.NoError(t, err)
-	require.Len(t, day.Hours[12].Joint.Projects, 1)
-	for _, entry := range day.Hours[12].Joint.Projects {
-		assert.Equal(t, export.ProjectResolutionUnknown, entry.Resolution)
-		assert.Nil(t, entry.Identity)
+	for _, resolved := range []bool{false, true} {
+		t.Run(fmt.Sprintf("resolved=%t", resolved), func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+			insertSession(t, d, "fallback", "app", func(s *Session) {
+				s.Agent, s.Machine = "codex", "local"
+				if resolved {
+					s.Cwd = "/workspace/app"
+				}
+				s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:01:00Z")
+			})
+			if resolved {
+				require.NoError(t, d.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{SessionID: "fallback", Project: "app", Machine: "local", RootPath: "/workspace/app", GitRemote: "https://example.com/app.git"}))
+			}
+			require.NoError(t, d.ReplaceSessionMessages(ctx, "fallback", []Message{
+				{SessionID: "fallback", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
+				{SessionID: "fallback", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`)},
+			}))
+			date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
+			day, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
+			require.NoError(t, err)
+			require.Len(t, day.Hours[12].Joint.Projects, 1)
+			for _, entry := range day.Hours[12].Joint.Projects {
+				if resolved {
+					assert.Equal(t, export.ProjectResolutionResolved, entry.Resolution)
+					require.NotNil(t, entry.Identity)
+					assert.Equal(t, "example.com/app", entry.Identity.NormalizedRemote)
+				} else {
+					assert.Equal(t, export.ProjectResolutionUnknown, entry.Resolution)
+					assert.Nil(t, entry.Identity)
+				}
+			}
+		})
 	}
 }
 

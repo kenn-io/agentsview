@@ -212,7 +212,11 @@ func TestLoadArtifactExportDataRawByteBoundaries(t *testing.T) {
 	t.Run("repository references", func(t *testing.T) {
 		database := artifactExportLoadTestDB(t)
 		require.NoError(t, database.ReplaceSessionMessages(t.Context(), "session", []Message{{SessionID: "session", Role: "assistant", ToolCalls: []ToolCall{{ToolName: "Read"}}}}))
-		_, err := database.getWriter().ExecContext(t.Context(), `UPDATE tool_calls SET repository_touches=? WHERE session_id='session'`, strings.Repeat("x", 1024))
+		refs := append(testTouch("app"), testTouch("lib")...)
+		refs = append(refs, testTouch("other")...)
+		encoded, err := encodeRepositoryTouches(ToolCall{RepositoryTouches: refs})
+		require.NoError(t, err)
+		_, err = database.getWriter().ExecContext(t.Context(), `UPDATE tool_calls SET repository_touches=? WHERE session_id='session'`, encoded)
 		require.NoError(t, err)
 		limits := smallArtifactExportLoadLimits()
 		limits.MessageBytes = 512

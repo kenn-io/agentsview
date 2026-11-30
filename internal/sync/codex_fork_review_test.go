@@ -39,84 +39,52 @@ func forkReviewEngine(t *testing.T, stage int64, agent parser.AgentType) (*Engin
 func TestUsageCodexForkRetainsArchivedRepositoryTouch(t *testing.T) {
 	for _, stage := range []int64{1, 1 << 30} {
 		for _, callID := range []string{"call_test", ""} {
-			t.Run(fmt.Sprintf("%d/id=%q", stage, callID), func(t *testing.T) {
-				e, d, cp, pp, meta := forkReviewEngine(t, stage, parser.AgentCodex)
-				d.SetArchiveContent(config.ArchiveContentUsage)
-				require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
-				e.disableProjectDiscovery = false
-				checkout := filepath.Join(t.TempDir(), "app")
-				require.NoError(t, os.MkdirAll(filepath.Join(checkout, ".git"), 0o755))
-				require.NoError(t, os.WriteFile(filepath.Join(checkout, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/app.git\n"), 0o644))
-				turn := testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime)
-				user := testjsonl.CodexMsgJSON("user", "work", forkReviewTime)
-				call := testjsonl.CodexFunctionCallWithCallIDJSON("read_file", callID, fmt.Sprintf(`{"file_path":%q}`, filepath.Join(checkout, "file")), forkReviewTime)
-				body := meta + testjsonl.JoinJSONL(turn, user, call, testjsonl.CodexTokenCountJSON(forkReviewTime, 20, 5, 0))
-				require.NoError(t, os.WriteFile(cp, []byte(body), 0o600))
-				require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
-				var touch string
-				require.NoError(t, d.Reader().QueryRowContext(t.Context(), `SELECT repository_touches FROM tool_calls WHERE session_id=?`, "codex:"+forkReviewChild).Scan(&touch))
-				require.Contains(t, touch, "example.com/app")
-				require.NoError(t, os.Remove(filepath.Join(checkout, ".git", "config")))
-				require.NoError(t, os.Remove(filepath.Join(checkout, ".git")))
-				require.NoError(t, os.Remove(checkout))
-				require.NoError(t, os.WriteFile(cp, []byte(meta+testjsonl.JoinJSONL(turn, user)), 0o600))
-				require.NoError(t, os.WriteFile(pp, []byte(testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(forkReviewParent, "/work/project", "user", forkReviewTime))), 0o600))
-				require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+forkReviewChild))
-				date := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
-				day, err := d.ExportReportingDay(t.Context(), db.ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
-				require.NoError(t, err)
-				require.Equal(t, int64(5), day.Hours[10].Usage.Totals.OutputTokens)
-				var appTokens int64
-				for _, row := range day.Hours[10].Usage.ByProject {
-					if row.Project == "app" {
-						appTokens += row.OutputTokens
-					}
+			for _, deleted := range []bool{false, true} {
+				for _, shortened := range []bool{false, true} {
+					t.Run(fmt.Sprintf("%d/id=%q/deleted=%t/shortened=%t", stage, callID, deleted, shortened), func(t *testing.T) {
+						e, d, cp, pp, meta := forkReviewEngine(t, stage, parser.AgentCodex)
+						d.SetArchiveContent(config.ArchiveContentUsage)
+						require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
+						e.disableProjectDiscovery = false
+						checkout := filepath.Join(t.TempDir(), "app")
+						require.NoError(t, os.MkdirAll(filepath.Join(checkout, ".git"), 0o755))
+						require.NoError(t, os.WriteFile(filepath.Join(checkout, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/app.git\n"), 0o644))
+						turn := testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime)
+						user := testjsonl.CodexMsgJSON("user", "work", forkReviewTime)
+						call := testjsonl.CodexFunctionCallWithCallIDJSON("read_file", callID, fmt.Sprintf(`{"file_path":%q}`, filepath.Join(checkout, "file")), forkReviewTime)
+						body := meta + testjsonl.JoinJSONL(turn, user, call, testjsonl.CodexTokenCountJSON(forkReviewTime, 20, 5, 0))
+						require.NoError(t, os.WriteFile(cp, []byte(body), 0o600))
+						require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
+						var touch string
+						require.NoError(t, d.Reader().QueryRowContext(t.Context(), `SELECT repository_touches FROM tool_calls WHERE session_id=?`, "codex:"+forkReviewChild).Scan(&touch))
+						require.Contains(t, touch, "example.com/app")
+						if deleted {
+							require.NoError(t, os.Remove(filepath.Join(checkout, ".git", "config")))
+							require.NoError(t, os.Remove(filepath.Join(checkout, ".git")))
+							require.NoError(t, os.Remove(checkout))
+						}
+						if shortened {
+							require.NoError(t, os.WriteFile(cp, []byte(meta+testjsonl.JoinJSONL(turn, user)), 0o600))
+						}
+						require.NoError(t, os.WriteFile(pp, []byte(testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(forkReviewParent, "/work/project", "user", forkReviewTime))), 0o600))
+						require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+forkReviewChild))
+						messages, err := d.GetAllMessages(t.Context(), "codex:"+forkReviewChild)
+						require.NoError(t, err)
+						require.Len(t, messages, 2)
+						date := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+						day, err := d.ExportReportingDay(t.Context(), db.ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
+						require.NoError(t, err)
+						require.Equal(t, int64(5), day.Hours[10].Usage.Totals.OutputTokens)
+						var appTokens int64
+						for _, row := range day.Hours[10].Usage.ByProject {
+							if row.Project == "app" {
+								appTokens += row.OutputTokens
+							}
+						}
+						assert.Equal(t, int64(5), appTokens)
+					})
 				}
-				assert.Equal(t, int64(5), appTokens)
-			})
-		}
-	}
-}
-
-func TestUsageCodexForkRecoveryDoesNotDuplicateTouchedReply(t *testing.T) {
-	for _, stage := range []int64{1, 1 << 30} {
-		for _, deleted := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%d/deleted=%t", stage, deleted), func(t *testing.T) {
-				e, d, cp, pp, meta := forkReviewEngine(t, stage, parser.AgentCodex)
-				d.SetArchiveContent(config.ArchiveContentUsage)
-				require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
-				e.disableProjectDiscovery = false
-				checkout := filepath.Join(t.TempDir(), "app")
-				require.NoError(t, os.MkdirAll(filepath.Join(checkout, ".git"), 0o755))
-				require.NoError(t, os.WriteFile(filepath.Join(checkout, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/app.git\n"), 0o644))
-				turn := testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime)
-				user := testjsonl.CodexMsgJSON("user", "work", forkReviewTime)
-				call := testjsonl.CodexFunctionCallWithCallIDJSON("read_file", "call", fmt.Sprintf(`{"file_path":%q}`, filepath.Join(checkout, "file")), forkReviewTime)
-				body := meta + testjsonl.JoinJSONL(turn, user, call, testjsonl.CodexTokenCountJSON(forkReviewTime, 20, 5, 0))
-				require.NoError(t, os.WriteFile(cp, []byte(body), 0o600))
-				require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
-				if deleted {
-					require.NoError(t, os.Remove(filepath.Join(checkout, ".git", "config")))
-					require.NoError(t, os.Remove(filepath.Join(checkout, ".git")))
-					require.NoError(t, os.Remove(checkout))
-				}
-				require.NoError(t, os.WriteFile(pp, []byte(testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(forkReviewParent, "/work/project", "user", forkReviewTime))), 0o600))
-				require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+forkReviewChild))
-				messages, err := d.GetAllMessages(t.Context(), "codex:"+forkReviewChild)
-				require.NoError(t, err)
-				require.Len(t, messages, 2)
-				date := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
-				day, err := d.ExportReportingDay(t.Context(), db.ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
-				require.NoError(t, err)
-				assert.Equal(t, int64(5), day.Hours[10].Usage.Totals.OutputTokens)
-				var appTokens int64
-				for _, row := range day.Hours[10].Usage.ByProject {
-					if row.Project == "app" {
-						appTokens += row.OutputTokens
-					}
-				}
-				assert.Equal(t, int64(5), appTokens)
-			})
+			}
 		}
 	}
 }

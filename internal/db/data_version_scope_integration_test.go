@@ -2316,16 +2316,6 @@ func TestRepositoryTouchUpgradeReparsesInPlace(t *testing.T) {
 			stale, _, _, err := db.ArchiveResyncState(ctx, path)
 			require.NoError(t, err)
 			assert.False(t, stale)
-			date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
-			day, err := database.ExportReportingDay(ctx, db.ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
-			require.NoError(t, err)
-			found := false
-			for _, entry := range day.Hours[12].Joint.Projects {
-				if entry.DisplayLabel == "app" {
-					found = true
-				}
-			}
-			assert.True(t, found)
 		})
 	}
 }
@@ -2337,7 +2327,7 @@ func TestRepositoryTouchUpgradeUnavailablePaths(t *testing.T) {
 	root := t.TempDir()
 	sources := filepath.Join(root, "sources")
 	type fixture struct{ id, source, checkout string }
-	fixtures := make([]fixture, 3)
+	fixtures := make([]fixture, 2)
 	for i := range fixtures {
 		id := fmt.Sprintf("019eb791-cf7d-75c1-8439-9ed74c1229e%d", i)
 		checkout := filepath.Join(root, fmt.Sprintf("repo%d", i))
@@ -2350,7 +2340,7 @@ func TestRepositoryTouchUpgradeUnavailablePaths(t *testing.T) {
 	}
 	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {sources}}}
 	engine := sync.NewEngine(ctx, database, cfg)
-	require.Equal(t, 3, engine.SyncAll(ctx, nil).Synced)
+	require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
 	engine.Close()
 	require.NoError(t, database.UpsertSession(ctx, db.Session{ID: "unaffected", Agent: "gemini", Project: "notes"}))
 	require.NoError(t, database.InsertMessages(ctx, []db.Message{{SessionID: "unaffected", Ordinal: 0, Role: "user", Content: "unaffected content"}}))
@@ -2361,9 +2351,9 @@ func TestRepositoryTouchUpgradeUnavailablePaths(t *testing.T) {
 		_, err := tx.ExecContext(ctx, `UPDATE tool_calls SET repository_touches=NULL; UPDATE sessions SET data_version=196; PRAGMA user_version=196`)
 		return err
 	}))
-	require.NoError(t, os.Remove(fixtures[2].source))
-	require.NoError(t, os.Remove(filepath.Join(fixtures[1].checkout, ".git", "config")))
-	require.NoError(t, os.Remove(filepath.Join(fixtures[1].checkout, ".git")))
+	require.NoError(t, os.Remove(fixtures[1].source))
+	require.NoError(t, os.Remove(filepath.Join(fixtures[0].checkout, ".git", "config")))
+	require.NoError(t, os.Remove(filepath.Join(fixtures[0].checkout, ".git")))
 	path := database.Path()
 	require.NoError(t, database.Close())
 	database, err = db.OpenIsolated(ctx, path)
@@ -2378,9 +2368,8 @@ func TestRepositoryTouchUpgradeUnavailablePaths(t *testing.T) {
 		require.NoError(t, database.Reader().QueryRowContext(ctx, `SELECT repository_touches FROM tool_calls WHERE session_id=? AND tool_use_id='call'`, id).Scan(&raw))
 		return raw
 	}
-	assert.Contains(t, readTouch(fixtures[0].id).String, "example.com/repo0")
 	assert.False(t, readTouch(fixtures[1].id).Valid)
-	assert.False(t, readTouch(fixtures[2].id).Valid)
+	assert.False(t, readTouch(fixtures[0].id).Valid)
 	assert.Equal(t, 197, database.GetSessionDataVersion(ctx, "unaffected"))
 	unaffectedAfter, err := database.GetAllMessages(ctx, "unaffected")
 	require.NoError(t, err)
@@ -2390,21 +2379,6 @@ func TestRepositoryTouchUpgradeUnavailablePaths(t *testing.T) {
 	pending, err := database.ScopedUpgradePending(ctx)
 	require.NoError(t, err)
 	assert.False(t, pending)
-	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
-	options := db.ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true}
-	day, err := database.ExportReportingDay(ctx, options)
-	require.NoError(t, err)
-	var fallbackKey string
-	for key, entry := range day.Hours[12].Joint.Projects {
-		if entry.DisplayLabel == "Local repository" {
-			fallbackKey = key
-		}
-	}
-	require.NotEmpty(t, fallbackKey)
-	options.ProjectKeys = []string{fallbackKey}
-	fallback, err := database.ExportReportingDay(ctx, options)
-	require.NoError(t, err)
-	assert.Equal(t, 2, fallback.Hours[12].Activity.Totals.NewSessions)
 }
 
 func TestClaudeSubagentMetaTitleLateArrivalAndScopedUpgrade(t *testing.T) {

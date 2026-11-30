@@ -57,7 +57,8 @@ func TestIncrementalRepositoryTouchRemotePromotion(t *testing.T) {
 	require.Len(t, day.Hours[12].Usage.ByProject, 2)
 }
 
-func TestUsageOnlyRepositoryTouchSurvivesDeletedCheckout(t *testing.T) {
+func checkMovedUsageTouchSurvivesDeletedCheckout(t *testing.T) {
+	t.Helper()
 	for _, original := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentTranscripts, config.ArchiveContentUsage} {
 		t.Run(string(original), func(t *testing.T) {
 			database := openTestDB(t)
