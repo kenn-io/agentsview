@@ -1,0 +1,255 @@
+package db
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+)
+
+const conversationChurnScanKey = "conversation_churn_scan"
+const conversationChurnMinimum = 10_000
+const conversationChurnRatio = 10
+const conversationChurnPage = 10_000
+
+type conversationChurnScan struct {
+	Scan    int64  `json:"scan"`
+	Session string `json:"session"`
+	Cutoff  int64  `json:"cutoff"`
+}
+
+// PruneChurnedConversationTombstones removes source-less tombstones from
+// sessions whose deleted records far outnumber their live messages.
+func (db *DB) PruneChurnedConversationTombstones(ctx context.Context) (int64, error) {
+	return db.pruneChurnedConversationTombstones(ctx, conversationChurnMinimum, conversationChurnRatio, conversationChurnPage)
+}
+
+func (db *DB) pruneChurnedConversationTombstones(ctx context.Context, minimum, ratio int64, pageSize int) (int64, error) {
+	active, err := db.ConversationExportActive(ctx)
+	if err != nil || !active {
+		return 0, err
+	}
+	state, generation, head, err := db.readConversationChurnState(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var pruned int64
+	if state.Session != "" {
+		n, err := db.deleteChurnedConversationTombstones(ctx, generation, state)
+		pruned += n
+		if err != nil {
+			return pruned, err
+		}
+		state.Session, state.Cutoff = "", 0
+		if err := db.saveConversationChurn(ctx, generation, state, 0); err != nil {
+			return pruned, err
+		}
+	}
+	seen := make(map[string]struct{})
+	for state.Scan < head {
+		sessions, boundary, err := db.scanConversationChurnPage(ctx, generation, state.Scan, head, pageSize)
+		if err != nil {
+			return pruned, err
+		}
+		for session := range sessions {
+			if _, ok := seen[session]; ok {
+				continue
+			}
+			if len(seen) == pageSize {
+				clear(seen)
+			}
+			seen[session] = struct{}{}
+			cutoff, err := db.conversationChurnCutoff(ctx, generation, session, head, minimum, ratio)
+			if err != nil {
+				return pruned, err
+			}
+			if cutoff == 0 {
+				continue
+			}
+			state.Session, state.Cutoff = session, cutoff
+			if err := db.saveConversationChurn(ctx, generation, state, cutoff); err != nil {
+				return pruned, err
+			}
+			n, err := db.deleteChurnedConversationTombstones(ctx, generation, state)
+			pruned += n
+			if err != nil {
+				return pruned, err
+			}
+			state.Session, state.Cutoff = "", 0
+			if err := db.saveConversationChurn(ctx, generation, state, 0); err != nil {
+				return pruned, err
+			}
+		}
+		state.Scan = boundary
+		if err := db.saveConversationChurn(ctx, generation, state, 0); err != nil {
+			return pruned, err
+		}
+	}
+	return pruned, nil
+}
+
+func (db *DB) saveConversationChurn(ctx context.Context, generation string, state conversationChurnScan, floor int64) error {
+	return db.Update(ctx, func(tx *sql.Tx) error {
+		if err := requireConversationGenerationTx(ctx, tx, generation); err != nil {
+			return err
+		}
+		if floor > 0 {
+			if err := raiseConversationPrunedFloorTx(ctx, tx, floor); err != nil {
+				return err
+			}
+		}
+		raw, err := json.Marshal(state)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO archive_metadata(key, value) VALUES (?, ?)
+		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, conversationChurnScanKey, string(raw))
+		return err
+	})
+}
+
+func (db *DB) deleteChurnedConversationTombstones(ctx context.Context, generation string, state conversationChurnScan) (int64, error) {
+	var total int64
+	for {
+		var count int64
+		err := db.Update(ctx, func(tx *sql.Tx) error {
+			if err := requireConversationGenerationTx(ctx, tx, generation); err != nil {
+				return err
+			}
+			result, err := tx.ExecContext(ctx, `DELETE FROM conversation_messages WHERE rowid IN (
+			 SELECT rowid FROM conversation_messages WHERE session_id = ? AND removed = 1 AND source_id = '' AND revision <= ? LIMIT ?)`,
+				state.Session, state.Cutoff, conversationPruneRowidBatch)
+			if err != nil {
+				return err
+			}
+			count, err = result.RowsAffected()
+			return err
+		})
+		if err != nil {
+			return total, err
+		}
+		total += count
+		if count == 0 {
+			return total, nil
+		}
+	}
+}
+
+func (db *DB) readConversationChurnState(ctx context.Context) (state conversationChurnScan, generation string, head int64, err error) {
+	release, err := db.acquireBulkRead(ctx)
+	if err != nil {
+		return
+	}
+	defer release()
+	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
+	generation, err = sessionExportMetadataValue(ctx, tx, archiveMetadataDatabaseIDKey, ErrDatabaseIDMissing, "database id")
+	if err != nil {
+		return
+	}
+	head, err = archiveJournalRevision(ctx, tx, conversationRevisionKey, "conversation publication")
+	if err != nil {
+		return
+	}
+	var raw string
+	err = tx.QueryRowContext(ctx, `SELECT value FROM archive_metadata WHERE key = ?`, conversationChurnScanKey).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	} else if err != nil {
+		return
+	} else {
+		var saved struct {
+			Scan    *int64 `json:"scan"`
+			Session string `json:"session"`
+			Cutoff  int64  `json:"cutoff"`
+		}
+		if json.Unmarshal([]byte(raw), &saved) != nil || saved.Scan == nil {
+			err = fmt.Errorf("invalid conversation churn scan %q", raw)
+			return
+		}
+		state = conversationChurnScan{Scan: *saved.Scan, Session: saved.Session, Cutoff: saved.Cutoff}
+		if state.Scan < 0 || state.Cutoff < 0 || (state.Session == "") != (state.Cutoff == 0) || state.Scan > head || state.Cutoff > head {
+			err = fmt.Errorf("invalid conversation churn scan %q", raw)
+			return
+		}
+	}
+	err = tx.Commit()
+	return
+}
+
+func (db *DB) scanConversationChurnPage(ctx context.Context, generation string, after, head int64, pageSize int) (map[string]struct{}, int64, error) {
+	release, err := db.acquireBulkRead(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer release()
+	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := requireConversationGenerationTx(ctx, tx, generation); err != nil {
+		return nil, 0, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT session_id, revision FROM conversation_messages
+	 WHERE revision > ? AND revision <= ? AND removed = 1 ORDER BY revision LIMIT ?`, after, head, pageSize)
+	if err != nil {
+		return nil, 0, err
+	}
+	sessions := make(map[string]struct{})
+	var boundary int64
+	var count int
+	for rows.Next() {
+		var session string
+		if err = rows.Scan(&session, &boundary); err != nil {
+			break
+		}
+		sessions[session] = struct{}{}
+		count++
+	}
+	if err == nil {
+		err = rows.Err()
+	}
+	if closeErr := rows.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return nil, 0, err
+	}
+	if count < pageSize {
+		boundary = head
+	}
+	return sessions, boundary, tx.Commit()
+}
+
+func (db *DB) conversationChurnCutoff(ctx context.Context, generation, session string, head, minimum, ratio int64) (int64, error) {
+	release, err := db.acquireBulkRead(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer release()
+	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := requireConversationGenerationTx(ctx, tx, generation); err != nil {
+		return 0, err
+	}
+	var live, removed, cutoff int64
+	err = tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(removed = 0), 0),
+	 COALESCE(SUM(removed = 1 AND source_id = '' AND revision <= ?), 0),
+	 COALESCE(MAX(CASE WHEN removed = 1 AND source_id = '' AND revision <= ? THEN revision END), 0)
+	 FROM conversation_messages WHERE session_id = ?`, head, head, session).Scan(&live, &removed, &cutoff)
+	if err != nil {
+		return 0, err
+	}
+	if removed < minimum || (live > 0 && removed/live < ratio) {
+		cutoff = 0
+	}
+	return cutoff, tx.Commit()
+}

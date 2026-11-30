@@ -37,8 +37,15 @@ func conversationPruneJob(database *db.DB, idle *server.IdleTracker) poller.Job 
 				// Compaction or maintenance holds the writer; the next run retries.
 				return nil
 			}
-			if pruned > 0 {
-				log.Printf("conversation export: pruned %d expired tombstones", pruned)
+			if err != nil {
+				return err
+			}
+			churned, err := database.PruneChurnedConversationTombstones(ctx)
+			if errors.Is(err, db.ErrWriterClosed) {
+				return nil
+			}
+			if pruned > 0 || churned > 0 {
+				log.Printf("conversation export: pruned %d expired and %d churned tombstones", pruned, churned)
 			}
 			return err
 		},
