@@ -12578,6 +12578,8 @@ func TestChunkHasRealUserPromptCodex(t *testing.T) {
 	assert.False(t, chunkHasRealUserPrompt(parser.AgentCodex, []parser.ParsedMessage{row}))
 	row.SourceSubtype = ""
 	row.Content = "<system-reminder>context</system-reminder>"
+	assert.True(t, chunkHasRealUserPrompt(parser.AgentCodex, []parser.ParsedMessage{row}))
+	row.CodexImported = true
 	assert.False(t, chunkHasRealUserPrompt(parser.AgentCodex, []parser.ParsedMessage{row}))
 	row.Content += " repair"
 	assert.True(t, chunkHasRealUserPrompt(parser.AgentCodex, []parser.ParsedMessage{row}))

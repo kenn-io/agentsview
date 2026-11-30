@@ -757,43 +757,48 @@ func TestCodexProviderIncrementalFirstGenuinePrompt(t *testing.T) {
 		name        string
 		text        string
 		wantContent string
+		imported    bool
+		wantFirst   string
 	}{
-		{"orphan notification", orphanNotification, "Orphan task finished"},
+		{"orphan notification", orphanNotification, "Orphan task finished", false, ""},
 		{
 			"slash command",
 			"<command-name>/model</command-name>\n<command-message>model</command-message>\n<command-args></command-args>",
 			"<command-name>/model</command-name>\n<command-message>model</command-message>\n<command-args></command-args>",
+			true, "",
 		},
 		{
 			"local command output",
 			"<local-command-stdout>Set model to gpt-5.5</local-command-stdout>",
 			"<local-command-stdout>Set model to gpt-5.5</local-command-stdout>",
+			true, "",
 		},
+		{"native wrapper", "<system-reminder>context</system-reminder>", "<system-reminder>context</system-reminder>", false, "<system-reminder>context</system-reminder>"},
 	}
 
 	for _, pf := range prefixes {
 		for _, mode := range []string{"warm", "cold"} {
 			t.Run(pf.name+"/"+mode, func(t *testing.T) {
-				testCodexIncrementalFirstGenuinePrompt(t, pf.text, pf.wantContent, tail, mode)
+				testCodexIncrementalFirstGenuinePrompt(t, pf.text, pf.wantContent, tail, mode, pf.imported, pf.wantFirst)
 			})
 		}
 	}
 }
 
 func testCodexIncrementalFirstGenuinePrompt(
-	t *testing.T, prefixText, wantPrefixContent, tail, mode string,
+	t *testing.T, prefixText, wantPrefixContent, tail, mode string, imported bool, wantFirst string,
 ) {
 	t.Helper()
 	root := t.TempDir()
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229f4"
-	prefix := testjsonl.JoinJSONL(
-		testjsonl.CodexSessionMetaJSON(
-			uuid, "/workspace/project-a", "codex_cli_rs", tsEarly,
-		),
-		testjsonl.CodexMsgJSON(
-			"user", prefixText, tsEarlyS1,
-		),
-	)
+	lines := []string{testjsonl.CodexSessionMetaJSON(
+		uuid, "/workspace/project-a", "codex_cli_rs", tsEarly,
+	)}
+	if imported {
+		lines = append(lines, `{"type":"event_msg","payload":{"type":"task_started","turn_id":"external-import-turn-1"}}`)
+	}
+	lines = append(lines, testjsonl.CodexMsgJSON("user", prefixText, tsEarlyS1))
+	prefix := testjsonl.JoinJSONL(lines...)
 	content := prefix
 	if mode == "cold" {
 		content += tail
@@ -820,7 +825,7 @@ func testCodexIncrementalFirstGenuinePrompt(
 		)
 		require.NoError(t, err)
 		require.Len(t, full.Results, 1)
-		assert.Empty(t, full.Results[0].Result.Session.FirstMessage)
+		assert.Equal(t, wantFirst, full.Results[0].Result.Session.FirstMessage)
 		require.Len(t, full.Results[0].Result.Messages, 1)
 		assert.Equal(t,
 			wantPrefixContent,
@@ -858,10 +863,10 @@ func testCodexIncrementalFirstGenuinePrompt(
 	)
 	require.NoError(t, err)
 	require.Len(t, full.Results, 1)
-	assert.Equal(t,
-		"first genuine request",
-		full.Results[0].Result.Session.FirstMessage,
-	)
+	if wantFirst == "" {
+		wantFirst = "first genuine request"
+	}
+	assert.Equal(t, wantFirst, full.Results[0].Result.Session.FirstMessage)
 	require.Len(t, full.Results[0].Result.Messages, 2)
 }
 
