@@ -938,9 +938,6 @@ func mergeCodeBuddyCBCUsage(prev, next codebuddyCBCUsage) codebuddyCBCUsage {
 		merged.hasContext = true
 	}
 	merged.input = max(merged.prompt-merged.cacheRead-merged.cacheWrite, 0)
-	if merged.hasOutput {
-		merged.reasoning = min(merged.reasoning, merged.output)
-	}
 	return merged
 }
 
@@ -1382,11 +1379,11 @@ func codebuddyCBCUsageFrom(pd gjson.Result) (codebuddyCBCUsage, bool) {
 	u.cacheWrite = write
 	u.input = max(u.prompt-read-write, 0)
 	u.output = max(int(outputField.Int()), 0)
-	u.reasoning = min(reason, u.output)
+	u.reasoning = reason
 	if last := pd.Get("lastStepInputTokens"); last.Type == gjson.Number && last.Int() >= 0 {
 		u.context, u.hasContext = int(last.Int()), true
 	}
-	return u, u.hasInput || u.hasOutput || u.hasRead || u.hasWrite
+	return u, u.hasInput || u.hasOutput || u.hasRead || u.hasWrite || u.hasReason
 }
 
 func codebuddyFirstNumber(obj gjson.Result, keys ...string) gjson.Result {
@@ -1456,7 +1453,7 @@ func (u codebuddyCBCUsage) apply(msg *ParsedMessage) {
 		normalized["cache_creation_input_tokens"] = u.cacheWrite
 	}
 	if u.hasReason {
-		normalized["reasoning_tokens"] = u.reasoning
+		normalized["reasoning_tokens"] = min(u.reasoning, u.output)
 	}
 	data, err := json.Marshal(normalized, json.Deterministic(true))
 	if err != nil {

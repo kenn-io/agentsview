@@ -458,6 +458,22 @@ func TestCodeBuddyCBCPartialThenCompleteUsage(t *testing.T) {
 	assert.JSONEq(t, `{"input_tokens":300,"output_tokens":120,"cache_read_input_tokens":600,"cache_creation_input_tokens":100,"reasoning_tokens":40}`, string(asst.TokenUsage))
 	assert.Equal(t, 120, res.Session.TotalOutputTokens)
 	assert.Equal(t, 1000, res.Session.PeakContextTokens)
+
+	// Reasoning tokens arriving before completion_tokens must survive merging
+	// and clamp only against the final output total.
+	reasonFirstPath := filepath.Join(dir, "projects", "p", "reason-before-output.jsonl")
+	writeCodeBuddyJSONL(t, reasonFirstPath,
+		`{"id":"u1","type":"message","role":"user","timestamp":1793000000001,"content":"think"}`,
+		`{"id":"r1","parentId":"u1","type":"reasoning","timestamp":1793000000002,"content":[{"type":"text","text":"deep thought"}],"providerData":{"agent":"cli","conversationRequestId":"req-2","messageId":"m2","stepSeq":1,"model":"glm-5.1","rawUsage":{"prompt_tokens":100,"completion_thinking_tokens":40}}}`,
+		`{"id":"a1","parentId":"r1","type":"message","role":"assistant","timestamp":1793000000003,"content":[{"type":"output_text","text":"answer"}],"providerData":{"agent":"cli","conversationRequestId":"req-2","messageId":"m2","stepSeq":1,"model":"glm-5.1","rawUsage":{"prompt_tokens":100,"completion_tokens":120}}}`,
+	)
+	res2, ok, err := parseCodeBuddyCBCFile(t.Context(), codebuddyCBCParseInput{path: reasonFirstPath, project: "p"})
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Len(t, res2.Messages, 2)
+	assert.Equal(t, 120, res2.Messages[1].OutputTokens)
+	assert.Equal(t, 100, res2.Messages[1].ContextTokens)
+	assert.JSONEq(t, `{"input_tokens":100,"output_tokens":120,"reasoning_tokens":40}`, string(res2.Messages[1].TokenUsage))
 }
 
 func TestCodeBuddyProviderWatchRootsAndScopedDiscovery(t *testing.T) {
