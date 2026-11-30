@@ -984,14 +984,11 @@ jobs:
 
       - uses: kenn-io/kit/.github/actions/kit-retry@v0.58.1
 
-      # This job builds only test binaries, so SQLITE_NO_SYNC applies to the
-      # whole job, including the cache warm-up below. See the Linux test
-      # steps in the test job for why.
       - name: Prepare SQLite header
         if: runner.os == 'Linux'
         run: |
           make sqlite-vec-header
-          echo "CGO_CFLAGS=-O2 -g -I$GITHUB_WORKSPACE/.sqlite-include -DSQLITE_NO_SYNC" >> "$GITHUB_ENV"
+          echo "CGO_CFLAGS=-O2 -g -I$GITHUB_WORKSPACE/.sqlite-include" >> "$GITHUB_ENV"
 
       - name: Restore pricing snapshot
         run: kit-retry 3 5 go run ./internal/pricing/cmd/litellm-snapshot -restore
