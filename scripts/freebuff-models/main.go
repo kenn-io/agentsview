@@ -5,8 +5,8 @@
 // catalog key (`m-<hex>`). This command fetches the gateway's model
 // catalog with the local Freebuff login, matches each key to the
 // model id a local Freebuff installation has used, and merges the
-// names into model-aliases.json in the data directory. Entries the
-// operator already curated are kept byte-for-byte.
+// names into model-aliases.json in the data directory. Names the
+// operator already curated are kept.
 //
 // It is a standalone helper, not an agentsview subcommand: the main
 // binary must not carry an authenticated network dependency. Run it

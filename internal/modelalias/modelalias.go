@@ -14,6 +14,7 @@ package modelalias
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -121,7 +122,8 @@ func (t *Table) IsEmpty() bool {
 // of precedence, never violated:
 //
 //   - a name already present in the file is preserved, including an
-//     intentionally blank one — the file wins byte-for-byte;
+//     intentionally blank one — the name on disk wins; the file is
+//     re-serialized, so hand-formatting is not preserved;
 //   - a key already in memory keeps its existing name;
 //   - new keys met via Record are appended with an empty name;
 //   - a key the operator deleted stays deleted, unless Record met it
@@ -146,12 +148,25 @@ func (t *Table) Flush(dataDir string) error {
 	path := AliasesPath(dataDir)
 	out := map[string]string{}
 	data, err := os.ReadFile(path)
-	if err == nil {
+	switch {
+	case err == nil:
 		var raw fileShape
 		if err := json.Unmarshal(data, &raw); err != nil {
 			return errMalformed
 		}
-		maps.Copy(out, raw.Models)
+		for key, name := range raw.Models {
+			key = strings.TrimSpace(key)
+			if key == "" {
+				continue
+			}
+			if _, ok := out[key]; !ok {
+				out[key] = name
+			}
+		}
+	case !os.IsNotExist(err):
+		// A file that exists but cannot be read must never be replaced:
+		// doing so would drop every name it holds.
+		return fmt.Errorf("model aliases: cannot read the alias file: %w", err)
 	}
 	grew := false
 	for key := range seen {

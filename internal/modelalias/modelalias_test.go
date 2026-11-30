@@ -3,6 +3,7 @@ package modelalias
 import (
 	"encoding/json/v2"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -75,6 +76,42 @@ func TestFlushPreservesOperatorNames(t *testing.T) {
 		"an intentionally blank name survives the rewrite")
 	assert.Contains(t, string(data), `"m-new": ""`,
 		"a newly seen key is appended blank")
+}
+
+func TestFlushRefusesUnreadableFile(t *testing.T) {
+	dir := t.TempDir()
+	path := AliasesPath(dir)
+	require.NoError(t, os.Mkdir(path, 0o700),
+		"a directory stands in for a file that exists but cannot be read")
+
+	table := Load(dir)
+	table.Record("m-new")
+	err := table.Flush(dir)
+
+	require.Error(t, err,
+		"a read failure must not be treated as a missing file")
+	info, statErr := os.Stat(path)
+	require.NoError(t, statErr)
+	assert.True(t, info.IsDir(),
+		"the path that could not be read is left as it was")
+}
+
+func TestFlushTrimsKeysAlreadyInTheFile(t *testing.T) {
+	dir := t.TempDir()
+	path := AliasesPath(dir)
+	raw := `{"version":1,"models":{" m-spaced ":"spaced-name"}}`
+	require.NoError(t, os.WriteFile(path, []byte(raw), 0o600))
+
+	table := Load(dir)
+	table.Record("m-spaced")
+	require.NoError(t, table.Flush(dir))
+
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, 1, strings.Count(string(data), "m-spaced"),
+		"a padded key and its trimmed form are one entry, not two")
+	assert.Equal(t, "spaced-name", Load(dir).Resolve("m-spaced"),
+		"the operator's name survives the rewrite")
 }
 
 func TestFlushSkipsRewriteWithoutGrowth(t *testing.T) {
