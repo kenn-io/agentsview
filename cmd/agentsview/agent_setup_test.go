@@ -540,28 +540,18 @@ func TestHookExecutableNamesThisBinaryWhenPathFindsAnother(t *testing.T) {
 	self := filepath.Join(dir, "apps", "agentsview")
 	other := filepath.Join(dir, "elsewhere", "agentsview")
 	for _, path := range []string{self, other} {
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(path), 0o755))
 	}
 	running := func() (string, error) { return self, nil }
 
 	// Kenn installs apps outside PATH on Windows: nothing on PATH.
 	notFound := func(string) (string, error) { return "", exec.ErrNotFound }
-	if got := hookExecutable(running, notFound); got != self {
-		t.Fatalf("with nothing on PATH, hook runs %q, want %q", got, self)
-	}
+	require.Equal(t, self, hookExecutable(running, notFound), "with nothing on PATH")
 	// PATH finds a different agentsview, which the hook must not run.
 	found := func(string) (string, error) { return other, nil }
-	if got := hookExecutable(running, found); got != self {
-		t.Fatalf("with another agentsview on PATH, hook runs %q, want %q", got, self)
-	}
+	require.Equal(t, self, hookExecutable(running, found), "with another agentsview on PATH")
 	// PATH finds this binary, so the bare name keeps working across updates.
 	same := func(string) (string, error) { return self, nil }
-	if got := hookExecutable(running, same); got != "agentsview" {
-		t.Fatalf("with this binary on PATH, hook runs %q, want the bare name", got)
-	}
+	require.Equal(t, "agentsview", hookExecutable(running, same), "with this binary on PATH")
 }
