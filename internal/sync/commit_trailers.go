@@ -48,11 +48,20 @@ func (e *Engine) reconcileCommitTrailersWithBudget(ctx context.Context, budget t
 		origin   string
 	}
 	paths := map[string]trailerRepoTarget{}
+	refreshedIdentity := map[string]bool{}
 	for _, r := range repositories {
 		if !e.cwdFilter.allows(r.Cwd) {
 			continue
 		}
-		identity := e.cachedProjectIdentity(r.Machine, e.survivingTrailerCwd(r.Machine, r.Cwd))
+		surviving := e.survivingTrailerCwd(r.Machine, r.Cwd)
+		cacheKey := r.Machine + "\x00" + surviving
+		var identity projectIdentityCacheEntry
+		if !refreshedIdentity[cacheKey] {
+			refreshedIdentity[cacheKey] = true
+			identity = e.refreshProjectIdentity(r.Machine, surviving)
+		} else {
+			identity = e.cachedProjectIdentity(r.Machine, surviving)
+		}
 		if identity.gitDir == "" {
 			continue
 		}

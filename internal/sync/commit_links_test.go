@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json/v2"
 	"fmt"
 	"os"
@@ -739,7 +740,10 @@ func TestSyncResolvesUpdatedRemoteOriginWithinCacheTTL(t *testing.T) {
 	runGit(t, repo, "remote", "add", "origin", "https://github.com/example/old-origin.git")
 	runGit(t, repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "First commit")
 	firstSHA := runGit(t, repo, "rev-parse", "HEAD")
+	runGit(t, repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "First trailer\n\nAgent-Session: claude:trailer-remote")
+	firstTrailerSHA := runGit(t, repo, "rev-parse", "HEAD")
 
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "trailer-remote", Agent: "claude", Project: "p", Machine: "local", Cwd: repo}))
 	path := filepath.Join(root, "p", "remote-change.jsonl")
 	appendClaudeCommitTurn(t, path, "remote-change", repo, "First", "c1", "git commit -m 'First commit'", fmt.Sprintf("[main %s] First commit", firstSHA[:7]), "2026-10-30T10:00:00Z")
 
@@ -750,12 +754,16 @@ func TestSyncResolvesUpdatedRemoteOriginWithinCacheTTL(t *testing.T) {
 	t.Cleanup(engine.Close)
 	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 
-	// Change the remote URL and make a second commit within the 1-minute cache TTL.
+	// Change the remote URL and make new transcript + trailer commits within the 1-minute cache TTL.
 	runGit(t, repo, "remote", "set-url", "origin", "https://github.com/example/new-origin.git")
 	runGit(t, repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "Second commit")
 	secondSHA := runGit(t, repo, "rev-parse", "HEAD")
+	runGit(t, repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "Second trailer\n\nAgent-Session: claude:trailer-remote")
+	secondTrailerSHA := runGit(t, repo, "rev-parse", "HEAD")
+
 	appendClaudeCommitTurn(t, path, "remote-change", repo, "Second", "c2", "git commit -m 'Second commit'", fmt.Sprintf("[main %s] Second commit", secondSHA[:7]), "2026-10-30T10:00:10Z")
 	engine.SyncPaths([]string{path})
+	engine.ReconcileCommitTrailers(t.Context())
 
 	list, err := database.SessionCommitLinks(t.Context(), "remote-change")
 	require.NoError(t, err)
@@ -764,4 +772,90 @@ func TestSyncResolvesUpdatedRemoteOriginWithinCacheTTL(t *testing.T) {
 	assert.Equal(t, "github.com/example/old-origin", list.Commits[0].Origin, "previously resolved origin must be preserved")
 	assert.Equal(t, secondSHA, list.Commits[1].SHA)
 	assert.Equal(t, "github.com/example/new-origin", list.Commits[1].Origin, "new commit must pick up updated remote origin")
+
+	trailers, err := database.SessionCommitLinks(t.Context(), "trailer-remote")
+	require.NoError(t, err)
+	require.Len(t, trailers.Commits, 2)
+	trailerOriginBySHA := map[string]string{}
+	for _, c := range trailers.Commits {
+		trailerOriginBySHA[c.SHA] = c.Origin
+	}
+	assert.Equal(t, "github.com/example/old-origin", trailerOriginBySHA[firstTrailerSHA], "existing trailer origin must be preserved")
+	assert.Equal(t, "github.com/example/new-origin", trailerOriginBySHA[secondTrailerSHA], "newly scanned trailer must record updated remote origin")
+}
+
+func TestUpgradeBackfillVerifiesLegacy40CharSHA256Prefixes(t *testing.T) {
+	testutil.IsolateGit(t)
+	repoReachable := t.TempDir()
+	runGit(t, repoReachable, "init", "--object-format=sha256", "-q", "-b", "main")
+	runGit(t, repoReachable, "config", "core.abbrev", "40")
+	runGit(t, repoReachable, "remote", "add", "origin", "https://github.com/example/upgraded-sha256.git")
+	runGit(t, repoReachable, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "Legacy SHA256")
+	fullSHA := runGit(t, repoReachable, "rev-parse", "HEAD")
+	require.Len(t, fullSHA, 64)
+
+	missingRepo := filepath.Join(t.TempDir(), "deleted-sha256-repo")
+	missing40 := strings.Repeat("b", 40)
+
+	dbPath := filepath.Join(t.TempDir(), "sessions.db")
+	d, err := db.Open(t.Context(), dbPath)
+	require.NoError(t, err)
+	for _, item := range []struct{ id, cwd, sha40, subj string }{
+		{"legacy-ok", repoReachable, fullSHA[:40], "Legacy SHA256"},
+		{"legacy-gone", missingRepo, missing40, "Deleted SHA256"},
+	} {
+		require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: item.id, Agent: "claude", Project: "p", Machine: "local", Cwd: item.cwd}))
+		require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
+			{SessionID: item.id, Ordinal: 0, Role: "user", Content: "Commit"},
+			{SessionID: item.id, Ordinal: 1, Role: "assistant", ToolCalls: []db.ToolCall{{
+				SessionID: item.id, ToolName: "Bash", Category: "Bash", ToolUseID: "c1",
+				InputJSON:     fmt.Sprintf(`{"command":"git commit -m '%s'"}`, item.subj),
+				ResultContent: fmt.Sprintf("[main %s] %s", item.sha40, item.subj),
+			}}},
+		}))
+		// Simulate pre-v3 archive rows storing unverified 40-char SHA-256 abbreviations.
+		_, err = d.StoreResolvedCommitLinks(t.Context(), []db.CommitLink{{
+			SessionID: item.id, SHA: item.sha40, Branch: "main", Subject: item.subj,
+			Repository: item.cwd, MessageOrdinal: 1, CallIndex: 0, ToolUseID: "c1",
+		}})
+		require.NoError(t, err)
+	}
+	// Reset the v3 backfill marker via raw SQL and reopen to trigger the one-time upgrade backfill.
+	require.NoError(t, d.Close())
+
+	rawDB, err := sql.Open("sqlite3", dbPath)
+	require.NoError(t, err)
+	_, err = rawDB.ExecContext(t.Context(), `DELETE FROM stats WHERE key='commit_links_backfill_v3'; DELETE FROM commit_link_resolve_queue`)
+	require.NoError(t, err)
+	require.NoError(t, rawDB.Close())
+
+	upgraded, err := db.Open(t.Context(), dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = upgraded.Close() })
+
+	// Upgrade backfill must drop unverified legacy 40-char rows and enqueue both sessions.
+	for _, id := range []string{"legacy-ok", "legacy-gone"} {
+		list, err := upgraded.SessionCommitLinks(t.Context(), id)
+		require.NoError(t, err)
+		assert.Empty(t, list.Commits, "unverified legacy 40-char row for %s must not stay published on upgrade", id)
+	}
+	queued, err := upgraded.PendingCommitLinkSessions(t.Context())
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"legacy-ok", "legacy-gone"}, queued)
+
+	// Next sync expands the reachable SHA-256 commit to 64 chars and keeps the
+	// deleted checkout's unverified 40-char prefix omitted.
+	engine := NewEngine(t.Context(), upgraded, EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+	engine.SyncAll(t.Context(), nil)
+
+	okList, err := upgraded.SessionCommitLinks(t.Context(), "legacy-ok")
+	require.NoError(t, err)
+	require.Len(t, okList.Commits, 1)
+	assert.Equal(t, fullSHA, okList.Commits[0].SHA)
+	assert.Equal(t, "github.com/example/upgraded-sha256", okList.Commits[0].Origin)
+
+	goneList, err := upgraded.SessionCommitLinks(t.Context(), "legacy-gone")
+	require.NoError(t, err)
+	assert.Empty(t, goneList.Commits, "deleted SHA-256 checkout must not publish unverified 40-char prefix")
 }

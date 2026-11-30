@@ -1141,6 +1141,13 @@ func TestTrailerCommitTranscriptDeduplication(t *testing.T) {
 			d := testDB(t)
 			insertSession(t, d, "editor", "project-a")
 			insertMessages(t, d, commitMessages("editor", `{"command":"git commit -m fix"}`, "[main "+tt.transcriptSHA+"] Fix parser")...)
+			if IsFullCommitSHA(tt.transcriptSHA) {
+				_, err := d.StoreResolvedCommitLinks(t.Context(), []CommitLink{{
+					SessionID: "editor", SHA: tt.transcriptSHA, Branch: "main", Subject: "Fix parser",
+					MessageOrdinal: 2, CallIndex: 0, ToolUseID: "commit-call", CommittedAt: tsZero,
+				}})
+				require.NoError(t, err)
+			}
 			_, err := d.StoreTrailerCommitLinks(t.Context(), "repo", "https://github.com/example/app.git", tt.trailers)
 			require.NoError(t, err)
 

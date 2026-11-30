@@ -985,6 +985,10 @@ func matchStoredCommitLink(links []storedCommitLink, prefix, branch, subject str
 }
 
 func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error {
+	return refreshSessionCommitLinks(tx, sessionID, true)
+}
+
+func refreshSessionCommitLinks(tx transactionQueries, sessionID string, preserveStored bool) error {
 	calls, cwd, _, err := loadSessionCommitCallsTx(tx, sessionID)
 	if err != nil {
 		return err
@@ -1010,7 +1014,7 @@ func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error 
 	extracted := commitLinks(calls, cwd)
 	var stored storedCommitLinks
 	var uniqueToolIDs map[string]bool
-	if len(extracted) > 0 {
+	if len(extracted) > 0 && preserveStored {
 		stored, err = loadStoredFullCommitLinksTx(tx, sessionID)
 		if err != nil {
 			return err
@@ -1320,7 +1324,7 @@ func (d *DB) backfillCommitLinksLocked(ctx context.Context, w *writerHandle) err
 		if err != nil {
 			return err
 		}
-		if err := refreshSessionCommitLinksTx(tx, id); err != nil {
+		if err := refreshSessionCommitLinks(tx, id, false); err != nil {
 			return fmt.Errorf("backfilling commit links: %w", err)
 		}
 		after, err := sessionCommitLinkRows(ctx, tx, "{}", "l.session_id=?", id)

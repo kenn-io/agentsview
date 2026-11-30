@@ -2828,13 +2828,15 @@ FROM old_db.branch_pushes p JOIN `+tempIDsTable+` copied ON copied.source_id=p.s
 
 	if oldDBHasTable(ctx, tx, "commit_links") {
 		originExpr := "''"
+		shaFilter := "length(sha)=64"
 		if oldDBHasColumn(ctx, tx, "commit_links", "origin") {
 			originExpr = "origin"
+			shaFilter = "length(sha) IN (40,64)"
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO commit_links
    (session_id,sha,branch,subject,repository,origin,message_ordinal,call_index,tool_use_id,committed_at,project)
    SELECT `+sessionID+`,sha,branch,subject,repository,`+originExpr+`,message_ordinal,call_index,tool_use_id,committed_at,project
-   FROM old_db.commit_links WHERE length(sha) IN (40,64) AND sha NOT GLOB '*[^0-9a-f]*' AND session_id IN (SELECT source_id FROM `+tempIDsTable+`)`); err != nil {
+   FROM old_db.commit_links WHERE `+shaFilter+` AND sha NOT GLOB '*[^0-9a-f]*' AND session_id IN (SELECT source_id FROM `+tempIDsTable+`)`); err != nil {
 			return fmt.Errorf("copying commit links: %w", err)
 		}
 	}
