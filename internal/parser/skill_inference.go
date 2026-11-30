@@ -178,7 +178,7 @@ func consumePureAssignStmt(stmt *syntax.Stmt, vars map[string]string) (map[strin
 
 func isBashReadonlyVar(name string) bool {
 	switch name {
-	case "BASHOPTS", "BASH_VERSINFO", "BASH_VERSION", "EUID", "PPID", "SHELLOPTS", "UID":
+	case "BASHOPTS", "BASH_VERSINFO", "EUID", "PPID", "SHELLOPTS", "UID":
 		return true
 	default:
 		return false
@@ -363,11 +363,9 @@ func wordIsPure(w *syntax.Word) bool {
 func wordPartsArePure(parts []syntax.WordPart) bool {
 	for _, part := range parts {
 		switch v := part.(type) {
-		case *syntax.Lit:
-		case *syntax.SglQuoted:
-			if v.Dollar {
-				return false
-			}
+		case *syntax.Lit, *syntax.SglQuoted:
+			// Ordinary literals and single-quoted strings (including ANSI-C
+			// $'...') cannot mutate shell variables or fail.
 		case *syntax.DblQuoted:
 			if v.Dollar || !wordPartsArePure(v.Parts) {
 				return false
@@ -672,7 +670,7 @@ func isAuthoritativeSkillPath(key, raw string) bool {
 	if !isSkillMarkdownPath(trimmed) {
 		return false
 	}
-	if !strings.ContainsAny(trimmed, " \t\n\r") {
+	if !hasWhitespaceOutsideSubst(trimmed) {
 		return true
 	}
 	// Standalone JSON strings (key == "") and path-bearing fields are always
@@ -681,42 +679,91 @@ func isAuthoritativeSkillPath(key, raw string) bool {
 	// whole value looks like a single path rather than surrounding sentences.
 	switch strings.ToLower(key) {
 	case "text", "content", "message", "prompt", "body", "description", "note", "notes", "comment", "summary", "query":
-		if strings.ContainsAny(trimmed, ";,\n\r") || hasEmbeddedPathToken(trimmed) {
-			return false
-		}
-		first := trimmed
-		if idx := strings.IndexAny(trimmed, " \t"); idx >= 0 {
-			first = trimmed[:idx]
-		}
-		return strings.ContainsAny(first, `/\`) || isWindowsDriveRoot(first)
+		return proseValueLooksLikeSinglePath(trimmed)
 	default:
 		return true
 	}
 }
 
-func hasEmbeddedPathToken(s string) bool {
+// hasWhitespaceOutsideSubst reports whether s contains whitespace outside
+// $(...) command substitutions and backticks, so a path such as
+// "/skills/$(printf /tmp)/review/SKILL.md" is recognized as one token.
+func hasWhitespaceOutsideSubst(s string) bool {
+	depth := 0
+	inBacktick := false
 	for i := 0; i < len(s); i++ {
-		if s[i] != ' ' && s[i] != '\t' && s[i] != '\n' && s[i] != '\r' {
+		c := s[i]
+		if inBacktick {
+			if c == '`' {
+				inBacktick = false
+			}
 			continue
 		}
-		j := i + 1
-		for j < len(s) && (s[j] == ' ' || s[j] == '\t' || s[j] == '\n' || s[j] == '\r') {
-			j++
+		if depth > 0 {
+			switch c {
+			case '(':
+				depth++
+			case ')':
+				depth--
+			}
+			continue
 		}
-		if j >= len(s) {
-			break
-		}
-		rest := s[j:]
-		if strings.HasPrefix(rest, "/") ||
-			strings.HasPrefix(rest, "~/") ||
-			strings.HasPrefix(rest, "./") ||
-			strings.HasPrefix(rest, "../") ||
-			isWindowsAbsPath(rest) {
+		switch c {
+		case '`':
+			inBacktick = true
+		case '$':
+			if i+1 < len(s) && s[i+1] == '(' {
+				depth = 1
+				i++
+			}
+		case ' ', '\t', '\n', '\r':
 			return true
 		}
-		i = j - 1
 	}
 	return false
+}
+
+// proseValueLooksLikeSinglePath reports whether a whitespace-containing string
+// in a prose field (e.g. "text") looks like a single path with spaces in a
+// directory name (such as "/skills/has space/SKILL.md" or
+// "$ROOT/has space/foo/SKILL.md") rather than surrounding prose referencing a
+// SKILL.md path.
+func proseValueLooksLikeSinglePath(s string) bool {
+	if strings.Count(s, "SKILL.md") > 1 || strings.ContainsAny(s, ";,\n\r") {
+		return false
+	}
+	parts := strings.Split(strings.ReplaceAll(s, "\\", "/"), "/")
+	if len(parts) < 2 {
+		return false
+	}
+	first := parts[0]
+	if strings.ContainsAny(first, " \t") {
+		return false
+	}
+	if first != "" && first != "~" && first != "." && first != ".." &&
+		!isWindowsDriveRoot(first) && !strings.HasPrefix(first, "$") {
+		return false
+	}
+	for _, seg := range parts[1 : len(parts)-1] {
+		if seg == "" {
+			continue
+		}
+		if seg[0] == ' ' || seg[0] == '\t' || seg[len(seg)-1] == ' ' || seg[len(seg)-1] == '\t' {
+			return false
+		}
+		fields := strings.Fields(seg)
+		if len(fields) > 2 {
+			return false
+		}
+		// A shell variable after whitespace inside a segment indicates
+		// prose (e.g. "notes $ROOT") rather than a spaced folder name.
+		for _, f := range fields[1:] {
+			if strings.ContainsAny(f, "$`") {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func isCursorSkillReadTool(toolName string) bool {

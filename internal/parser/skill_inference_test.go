@@ -1179,6 +1179,21 @@ func TestInferSkillNameShellCommandsAndNixStore(t *testing.T) {
 			want: "",
 		},
 		{
+			name: "writable BASH_VERSION assignment preserves unrelated bindings",
+			cmd:  `d=/skills/foo; BASH_VERSION=x; cat "$d/SKILL.md"`,
+			want: "foo",
+		},
+		{
+			name: "writable BASH_VERSION assignment allows chained AND assignment",
+			cmd:  `BASH_VERSION=test && d=/skills/foo; cat "$d/SKILL.md"`,
+			want: "foo",
+		},
+		{
+			name: "ANSI-C single-quoted grep pattern preserves file operand binding",
+			cmd:  `d=/skills/foo; grep $'name\t' "$d/SKILL.md"`,
+			want: "foo",
+		},
+		{
 			name: "chained unconditional AND assignments persist",
 			cmd:  `base=/a/b && d=$base/foo && cat "$d/SKILL.md"`,
 			want: "foo",
@@ -1418,6 +1433,9 @@ func TestInferSkillNameValidationAcrossParsers(t *testing.T) {
 			assert.Equal(t, "foo", inferSkillNameFromJSONPaths(ctx, `{"text":"Read $ROOT notes, then skills/foo/SKILL.md"}`))
 			assert.Equal(t, "foo", inferSkillNameFromJSONPaths(ctx, `{"text":"Read $ROOT notes, then /skills/foo/SKILL.md"}`))
 			assert.Equal(t, "foo", inferSkillNameFromJSONPaths(ctx, `{"text":"/tmp/notes mentions $ROOT; read /skills/foo/SKILL.md"}`))
+			assert.Equal(t, "foo", inferSkillNameFromJSONPaths(ctx, `{"text":"/tmp/notes mentions foo/SKILL.md"}`))
+			assert.Equal(t, "foo", inferSkillNameFromJSONPaths(ctx, `{"text":"/tmp/notes mentions $ROOT then skills/foo/SKILL.md"}`))
+			assert.Equal(t, "bar", inferSkillNameFromJSONPaths(ctx, `{"text":"/skills/bar/SKILL.md then read skills/foo/SKILL.md"}`))
 
 			// Standalone JSON strings, path arrays, and complete paths in prose fields are not rescanned for suffixes.
 			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, `"has space/SKILL.md"`))
@@ -1426,6 +1444,7 @@ func TestInferSkillNameValidationAcrossParsers(t *testing.T) {
 			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, `"/skills/$(printf /tmp)/review/SKILL.md"`))
 			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, `{"text":"/skills/has space/SKILL.md"}`))
 			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, `{"text":"$ROOT/has space/foo/SKILL.md"}`))
+			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, `{"text":"/skills/$(printf /tmp)/review/SKILL.md"}`))
 
 			// Windows drive-root paths against a Unix session cwd stay unnamed, while named Windows dirs resolve.
 			assert.Empty(t, inferPiSkillName(ctx, "read", `{"path":"C:/SKILL.md"}`, "/worktrees/demo"))
