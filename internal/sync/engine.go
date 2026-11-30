@@ -6580,23 +6580,6 @@ func (e *Engine) syncAllLocked(
 		}()
 	}
 
-	// Upgrade the pass-scoped continuation index to an immutable complete index
-	// built from full discovery when scope == nil so freshness and cutoff checks
-	// perform zero extra directory scans. Scoped passes keep the lazy index.
-	if scope == nil {
-		var claudePaths []string
-		for _, f := range all {
-			if f.Agent == parser.AgentClaude {
-				claudePaths = append(claudePaths, f.Path)
-			}
-		}
-		if len(claudePaths) > 0 {
-			ctx = parser.WithClaudeSubagentIndex(
-				ctx, parser.NewClaudeSubagentIndexFromPaths(claudePaths),
-			)
-		}
-	}
-
 	wave := firstImportFromContext(ctx)
 	if wave != nil && wave.limit > 0 {
 		if err := e.firstImportSelect(ctx, dedupeDiscoveredFiles(all), scope, wave); err != nil {
@@ -7380,7 +7363,10 @@ func (e *Engine) discoveredFileEffectiveMtime(
 		}
 	}
 	if file.Agent == parser.AgentClaude {
-		mtime = claudeSubagentMetaEffectiveMtime(ctx, file.Path, mtime)
+		mtime, err = claudeSubagentMetaEffectiveMtime(ctx, file.Path, mtime)
+		if err != nil {
+			return 0, err
+		}
 	}
 	return mtime, nil
 }
@@ -7390,8 +7376,12 @@ func (e *Engine) discoveredFileEffectiveMtime(
 // enclosing subagents directory timestamp when absent to expose deletions)
 // into the incremental-sync cutoff check without altering persisted file_mtime
 // or transcript-only hashes.
-func claudeSubagentMetaEffectiveMtime(ctx context.Context, path string, mtime int64) int64 {
-	for _, metaPath := range parser.ClaudeSubagentMetaPaths(ctx, path) {
+func claudeSubagentMetaEffectiveMtime(ctx context.Context, path string, mtime int64) (int64, error) {
+	metaPaths, err := parser.ClaudeSubagentMetaPaths(ctx, path)
+	if err != nil {
+		return 0, err
+	}
+	for _, metaPath := range metaPaths {
 		if info, err := os.Stat(metaPath); err == nil {
 			changeTime, _ := fileChangeTime(metaPath, info)
 			mtime = max(mtime, info.ModTime().UnixNano(), changeTime)
@@ -7402,7 +7392,7 @@ func claudeSubagentMetaEffectiveMtime(ctx context.Context, path string, mtime in
 			}
 		}
 	}
-	return mtime
+	return mtime, nil
 }
 
 // providerSourceMtime resolves a provider-sourced file's effective mtime through
@@ -9859,6 +9849,9 @@ func (e *Engine) claudeSubagentMetaTitleChanged(
 	metaPath, ok := parser.ClaudeSubagentMetaPath(path)
 	if !ok {
 		return false
+	}
+	if _, err := parser.ClaudeSubagentMetaPaths(ctx, path); err != nil {
+		return true
 	}
 	if e.db.ArchiveContent().UsageOnly() {
 		return false

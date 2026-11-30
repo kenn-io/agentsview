@@ -259,15 +259,23 @@ func (p *claudeProvider) PlanRawCapture(
 // one-shot CLI sync) the full-content hash that Fingerprint performs for
 // every unchanged transcript. The ctime term in the tuple preserves the
 // in-place-rewrite detection the content hash provided.
+func claudeMultiFileStatHash(idx *ClaudeSubagentIndex, chatPath string) uint64 {
+	metaPaths, err := claudeSubagentMetaPaths(idx, chatPath)
+	if err != nil {
+		return 0
+	}
+	return fileStatTupleDigest(0xC1, append([]string{chatPath}, metaPaths...)...)
+}
+
 func (p *claudeProvider) ComputeMultiFileStatHash(chatPath string) uint64 {
-	return fileStatTupleDigest(0xC1, append([]string{chatPath}, claudeSubagentMetaPaths(nil, chatPath)...)...)
+	return claudeMultiFileStatHash(nil, chatPath)
 }
 
 // ClaudeMultiFileStatHash computes the same multi-file stat digest as
 // claudeProvider.ComputeMultiFileStatHash while reusing any pass-scoped
 // ClaudeSubagentIndex attached to ctx.
 func ClaudeMultiFileStatHash(ctx context.Context, chatPath string) uint64 {
-	return fileStatTupleDigest(0xC1, append([]string{chatPath}, ClaudeSubagentMetaPaths(ctx, chatPath)...)...)
+	return claudeMultiFileStatHash(claudeSubagentIndexFrom(ctx), chatPath)
 }
 
 func (p *claudeProvider) ParseSourceSize(ctx context.Context, source SourceRef) (int64, error) {
@@ -576,11 +584,18 @@ func newClaudeLayoutSourceSet(
 func (s claudeSourceSet) Discover(ctx context.Context) ([]SourceRef, error) {
 	var sources []SourceRef
 	seen := make(map[string]struct{})
+	subagentIdx := claudeSubagentIndexFrom(ctx)
 	for _, root := range s.roots {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		for _, file := range s.spec.listFiles(root) {
+		var files []DiscoveredFile
+		if s.spec.agent == AgentClaude && subagentIdx != nil {
+			files = projectJSONLSessionFiles(root, AgentClaude, claudeS3Scanner, nil, subagentIdx)
+		} else {
+			files = s.spec.listFiles(root)
+		}
+		for _, file := range files {
 			source, ok := s.discoveredSourceRef(root, file)
 			if !ok {
 				continue

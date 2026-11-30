@@ -370,7 +370,11 @@ func (p *claudeIndexObservingProvider) Parse(
 	ctx context.Context, req parser.ParseRequest,
 ) (parser.ParseOutcome, error) {
 	p.factory.mu.Lock()
-	paths := parser.ClaudeSubagentMetaPaths(ctx, p.factory.probePath)
+	paths, err := parser.ClaudeSubagentMetaPaths(ctx, p.factory.probePath)
+	if err != nil {
+		p.factory.mu.Unlock()
+		return parser.ParseOutcome{}, err
+	}
 	p.factory.observed = append(p.factory.observed, paths)
 	if p.factory.calls == 0 {
 		if err := os.MkdirAll(filepath.Dir(p.factory.lateSibling), 0o755); err != nil {

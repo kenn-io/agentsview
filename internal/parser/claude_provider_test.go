@@ -1575,23 +1575,67 @@ func TestClaudeSubagentIncrementalAITitleSupersedesMetaTitle(t *testing.T) {
 }
 
 func TestClaudeSubagentIndexResolvesContinuationSiblings(t *testing.T) {
-	t.Run("complete index resolves siblings without touching the filesystem", func(t *testing.T) {
-		p1 := filepath.Join("/nonexistent-root", "proj", "parent-1", "subagents", "agent-a1.jsonl")
-		p2 := filepath.Join("/nonexistent-root", "proj", "parent-2", "subagents", "workflows", "wf", "agent-a1.jsonl")
-		sameParent := filepath.Join("/nonexistent-root", "proj", "parent-1", "subagents", "workflows", "wf", "agent-a1.jsonl")
-		otherAgent := filepath.Join("/nonexistent-root", "proj", "parent-2", "subagents", "agent-other.jsonl")
+	t.Run("discovery populates pass-scoped index without re-scanning disk", func(t *testing.T) {
+		root := t.TempDir()
+		p1 := filepath.Join(root, "proj", "parent-1", "subagents", "agent-a1.jsonl")
+		p2 := filepath.Join(root, "proj", "parent-2", "subagents", "workflows", "wf", "agent-a1.jsonl")
+		sameParent := filepath.Join(root, "proj", "parent-1", "subagents", "workflows", "wf", "agent-a1.jsonl")
+		otherAgent := filepath.Join(root, "proj", "parent-2", "subagents", "agent-other.jsonl")
+		for _, path := range []string{p1, p2, sameParent, otherAgent} {
+			writeSourceFile(t, path, claudeProviderFixture("msg"))
+		}
 
-		idx := NewClaudeSubagentIndexFromPaths([]string{p1, p2, sameParent, otherAgent})
-		ctx := WithClaudeSubagentIndex(t.Context(), idx)
+		ctx := WithClaudeSubagentIndex(t.Context(), NewLazyClaudeSubagentIndex())
+		provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
+		require.True(t, ok)
+		_, err := provider.Discover(ctx)
+		require.NoError(t, err)
 
-		got := ClaudeSubagentMetaPaths(ctx, p1)
+		// A sibling created after discovery is not seen in the same pass,
+		// proving lookups reuse the discovery scan without re-walking disk.
+		lateSibling := filepath.Join(root, "proj", "parent-3", "subagents", "agent-a1.jsonl")
+		writeSourceFile(t, lateSibling, claudeProviderFixture("late"))
+
+		got, err := ClaudeSubagentMetaPaths(ctx, p1)
+		require.NoError(t, err)
 		assert.Equal(t, []string{
 			strings.TrimSuffix(p1, ".jsonl") + ".meta.json",
 			strings.TrimSuffix(p2, ".jsonl") + ".meta.json",
 		}, got)
+
+		gotOther, err := ClaudeSubagentMetaPaths(ctx, otherAgent)
+		require.NoError(t, err)
 		assert.Equal(t, []string{
 			strings.TrimSuffix(otherAgent, ".jsonl") + ".meta.json",
-		}, ClaudeSubagentMetaPaths(ctx, otherAgent))
+		}, gotOther)
+	})
+
+	t.Run("discovery records unlistable sibling subagents error in shared index", func(t *testing.T) {
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("chmod 0111 permission error requires non-root unix")
+		}
+		root := t.TempDir()
+		p1 := filepath.Join(root, "proj", "parent-1", "subagents", "agent-a1.jsonl")
+		p2 := filepath.Join(root, "proj", "parent-2", "subagents", "agent-a1.jsonl")
+		writeSourceFile(t, p1, claudeProviderFixture("first"))
+		writeSourceFile(t, p2, claudeProviderFixture("second"))
+
+		p2SubagentsDir := filepath.Dir(p2)
+		require.NoError(t, os.Chmod(p2SubagentsDir, 0o111))
+		t.Cleanup(func() { _ = os.Chmod(p2SubagentsDir, 0o700) })
+
+		ctx := WithClaudeSubagentIndex(t.Context(), NewLazyClaudeSubagentIndex())
+		provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
+		require.True(t, ok)
+		discovered, err := provider.Discover(ctx)
+		require.NoError(t, err)
+		require.Len(t, discovered, 1)
+		assert.Equal(t, p1, discovered[0].DisplayPath)
+
+		_, err = ClaudeSubagentMetaPaths(ctx, p1)
+		require.Error(t, err)
+		assert.Zero(t, ClaudeSubagentMetaStatHash(ctx, p1))
+		assert.Zero(t, ClaudeMultiFileStatHash(ctx, p1))
 	})
 
 	t.Run("lazy index scans on demand and resolves on-disk siblings", func(t *testing.T) {
@@ -1602,7 +1646,8 @@ func TestClaudeSubagentIndexResolvesContinuationSiblings(t *testing.T) {
 		writeSourceFile(t, p2, claudeProviderFixture("second"))
 
 		ctx := WithClaudeSubagentIndex(t.Context(), NewLazyClaudeSubagentIndex())
-		got := ClaudeSubagentMetaPaths(ctx, p1)
+		got, err := ClaudeSubagentMetaPaths(ctx, p1)
+		require.NoError(t, err)
 		assert.Equal(t, []string{
 			strings.TrimSuffix(p1, ".jsonl") + ".meta.json",
 			strings.TrimSuffix(p2, ".jsonl") + ".meta.json",
@@ -1629,20 +1674,6 @@ func TestClaudeSubagentIndexResolvesContinuationSiblings(t *testing.T) {
 		assert.Equal(t, []string{p2}, siblingsForP1)
 
 		_, err = idx.siblingTranscripts(p2)
-		require.Error(t, err)
-
-		ctx := WithClaudeSubagentIndex(t.Context(), idx)
-		assert.Equal(t, []string{
-			strings.TrimSuffix(p1, ".jsonl") + ".meta.json",
-			strings.TrimSuffix(p2, ".jsonl") + ".meta.json",
-		}, ClaudeSubagentMetaPaths(ctx, p1))
-
-		// Nil-index fallback delegates to the same per-parent error isolation.
-		fallbackSiblings, err := claudeSubagentSiblingTranscripts(p1)
-		require.NoError(t, err)
-		assert.Equal(t, []string{p2}, fallbackSiblings)
-
-		_, err = claudeSubagentSiblingTranscripts(p2)
 		require.Error(t, err)
 	})
 }

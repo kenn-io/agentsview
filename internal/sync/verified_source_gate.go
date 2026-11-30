@@ -384,7 +384,10 @@ func codexSidecarSignature(path string, metadata parser.CodexMetadata) (verified
 // verified-source trust without changing the transcript's own mtime or content
 // hash. Non-regular files or unreliable change times fail closed.
 func claudeSubagentMetaSidecarSignature(ctx context.Context, path string) (verifiedSourceSignature, bool) {
-	metaPaths := parser.ClaudeSubagentMetaPaths(ctx, path)
+	metaPaths, err := parser.ClaudeSubagentMetaPaths(ctx, path)
+	if err != nil {
+		return verifiedSourceSignature{}, false
+	}
 	if len(metaPaths) == 0 {
 		return verifiedSourceSignature{}, true
 	}
