@@ -942,13 +942,13 @@ func TestToolSubstringBuildScansUntilReady(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, snapshot.Close())
 	require.Len(t, hits, 1)
-	done, err := buildToolSubstringBatch(ctx, d.getWriter())
+	done, err := buildToolSubstringBatch(ctx, d.getWriter(), newToolSubstringBuilder())
 	require.NoError(t, err)
 	require.False(t, done)
 	_, err = d.getWriter().ExecContext(ctx, `UPDATE tool_calls SET input_json='updatedneedle' WHERE session_id='s' AND input_json='unindexedneedle'`)
 	require.NoError(t, err)
 	for !done {
-		done, err = buildToolSubstringBatch(ctx, d.getWriter())
+		done, err = buildToolSubstringBatch(ctx, d.getWriter(), newToolSubstringBuilder())
 		require.NoError(t, err)
 	}
 	assert.Empty(t, substringHits(t, d, f))
@@ -972,7 +972,7 @@ func TestToolSubstringCursorSurvivesAnotherHandleRebuild(t *testing.T) {
 	pending, err := prepareToolSubstringIndex(ctx, d.getWriter())
 	require.NoError(t, err)
 	require.True(t, pending)
-	done, err := buildToolSubstringBatch(ctx, d.getWriter())
+	done, err := buildToolSubstringBatch(ctx, d.getWriter(), newToolSubstringBuilder())
 	require.NoError(t, err)
 	require.False(t, done)
 	var progress string
@@ -988,7 +988,7 @@ func TestToolSubstringCursorSurvivesAnotherHandleRebuild(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, pending)
 	for !done {
-		done, err = buildToolSubstringBatch(ctx, d.getWriter())
+		done, err = buildToolSubstringBatch(ctx, d.getWriter(), newToolSubstringBuilder())
 		require.NoError(t, err)
 	}
 	var matches int
@@ -1025,7 +1025,7 @@ func TestToolSubstringConcurrentBuilds(t *testing.T) {
 				return
 			}
 			for {
-				done, err := buildToolSubstringBatch(ctx, store.getWriter())
+				done, err := buildToolSubstringBatch(ctx, store.getWriter(), newToolSubstringBuilder())
 				if err != nil || done {
 					errs <- err
 					return
@@ -1157,6 +1157,10 @@ func TestToolSubstringSelectivity(t *testing.T) {
 
 func TestToolSubstringBuildBatchBounds(t *testing.T) {
 	t.Run("large row", func(t *testing.T) {
+		origLarge := toolSubstringLargeBatchBytes
+		toolSubstringLargeBatchBytes = 1 << 20
+		t.Cleanup(func() { toolSubstringLargeBatchBytes = origLarge })
+
 		d := testDB(t)
 		ctx := t.Context()
 		seedSearchSession(t, d, "s", "proj", [][2]string{{"assistant", "running"}})
@@ -1170,17 +1174,43 @@ func TestToolSubstringBuildBatchBounds(t *testing.T) {
 		pending, err := prepareToolSubstringIndex(ctx, d.getWriter())
 		require.NoError(t, err)
 		require.True(t, pending)
-		done, err := buildToolSubstringBatch(ctx, d.getWriter())
+		done, err := buildToolSubstringBatch(ctx, d.getWriter(), newToolSubstringBuilder())
 		require.NoError(t, err)
 		require.False(t, done)
 		var cursor string
 		require.NoError(t, d.getReader().QueryRow(ctx, "SELECT CAST(value AS TEXT) FROM stats WHERE key=?", toolSubstringStateKey).Scan(&cursor))
 		assert.Equal(t, "1:0:1", cursor)
-		done, err = buildToolSubstringBatch(ctx, d.getWriter())
+		done, err = buildToolSubstringBatch(ctx, d.getWriter(), newToolSubstringBuilder())
 		require.NoError(t, err)
 		require.False(t, done)
 		require.NoError(t, d.getReader().QueryRow(ctx, "SELECT CAST(value AS TEXT) FROM stats WHERE key=?", toolSubstringStateKey).Scan(&cursor))
 		assert.Equal(t, "1:0:2", cursor)
+	})
+	t.Run("small rows byte bound", func(t *testing.T) {
+		d := testDB(t)
+		ctx := t.Context()
+		seedSearchSession(t, d, "s", "proj", [][2]string{{"assistant", "running"}})
+		body := strings.Repeat("a", 4096)
+		// 257 * 4 KiB = 1 MiB + 4 KiB: first batch takes 256 rows (1 MiB), second takes row 257.
+		_, err := d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<257)
+	 INSERT INTO tool_calls(message_id,session_id,tool_name,category,input_json)
+	 SELECT m.id,m.session_id,'Read','Read',? FROM messages m,n WHERE m.session_id='s'`, body)
+		require.NoError(t, err)
+		dropToolSubstringIndexForTest(t, d)
+		pending, err := prepareToolSubstringIndex(ctx, d.getWriter())
+		require.NoError(t, err)
+		require.True(t, pending)
+		done, err := buildToolSubstringBatch(ctx, d.getWriter(), newToolSubstringBuilder())
+		require.NoError(t, err)
+		require.False(t, done)
+		var cursor string
+		require.NoError(t, d.getReader().QueryRow(ctx, "SELECT CAST(value AS TEXT) FROM stats WHERE key=?", toolSubstringStateKey).Scan(&cursor))
+		assert.Equal(t, "1:0:256", cursor)
+		done, err = buildToolSubstringBatch(ctx, d.getWriter(), newToolSubstringBuilder())
+		require.NoError(t, err)
+		require.False(t, done)
+		require.NoError(t, d.getReader().QueryRow(ctx, "SELECT CAST(value AS TEXT) FROM stats WHERE key=?", toolSubstringStateKey).Scan(&cursor))
+		assert.Equal(t, "1:0:257", cursor)
 	})
 	t.Run("empty rows", func(t *testing.T) {
 		d := testDB(t)
@@ -1194,13 +1224,13 @@ func TestToolSubstringBuildBatchBounds(t *testing.T) {
 		pending, err := prepareToolSubstringIndex(ctx, d.getWriter())
 		require.NoError(t, err)
 		require.True(t, pending)
-		done, err := buildToolSubstringBatch(ctx, d.getWriter())
+		done, err := buildToolSubstringBatch(ctx, d.getWriter(), newToolSubstringBuilder())
 		require.NoError(t, err)
 		require.False(t, done)
 		var cursor string
 		require.NoError(t, d.getReader().QueryRow(ctx, "SELECT CAST(value AS TEXT) FROM stats WHERE key=?", toolSubstringStateKey).Scan(&cursor))
 		assert.Equal(t, fmt.Sprintf("1:0:%d", toolSubstringBatchRows), cursor)
-		done, err = buildToolSubstringBatch(ctx, d.getWriter())
+		done, err = buildToolSubstringBatch(ctx, d.getWriter(), newToolSubstringBuilder())
 		require.NoError(t, err)
 		require.False(t, done)
 		require.NoError(t, d.getReader().QueryRow(ctx, "SELECT CAST(value AS TEXT) FROM stats WHERE key=?", toolSubstringStateKey).Scan(&cursor))
