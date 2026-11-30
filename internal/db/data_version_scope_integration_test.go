@@ -2643,8 +2643,11 @@ func TestDataVersion197ScopedUpgradeFixesSkillNamesAndPreservesIdentity(t *testi
 		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call-1", `{"cmd":"d=~/.claude/plugins/cache/x/kenn/0.2.29/skills/scrub-private-data; cat $d/SKILL.md"}`, "2026-09-01T10:00:02Z"),
 		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call-2", `{"cmd":"for s in a b; do echo $s; cat $P/$s/SKILL.md; done"}`, "2026-09-01T10:00:03Z"),
 		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call-3", `{"cmd":"cat /nix/store/1wblblvsqzpzfcp114z7rr0xgfxkyqm0-SKILL.md/SKILL.md"}`, "2026-09-01T10:00:04Z"),
+		testjsonl.CodexFunctionCallOutputJSON("call-3", "Chunk ID: nix1\nProcess exited with code 0\nOutput:\n---\nname: nix-frontmatter-skill\ndescription: Nix writeTextDir skill\n---\n", "2026-09-01T10:00:04Z"),
 		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call-4", `{"cmd":"cat /nix/store/zvn44cry56jxg9lqb6b9jb6cdwkbk9-hm_sqlopt/SKILL.md"}`, "2026-09-01T10:00:05Z"),
 		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call-5", `{"cmd":"cat /skills/0.3/SKILL.md"}`, "2026-09-01T10:00:06Z"),
+		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call-6", `{"cmd":"grep usage /nix/store/1wblblvsqzpzfcp114z7rr0xgfxkyqm0-SKILL.md/SKILL.md"}`, "2026-09-01T10:00:07Z"),
+		testjsonl.CodexFunctionCallOutputJSON("call-6", "Chunk ID: nix2\nProcess exited with code 0\nOutput:\n12:usage notes\n", "2026-09-01T10:00:07Z"),
 	)
 	dbtest.WriteTestFile(t, sourcePath, []byte(body))
 
@@ -2709,5 +2712,5 @@ func TestDataVersion197ScopedUpgradeFixesSkillNamesAndPreservesIdentity(t *testi
 			skills = append(skills, tc.SkillName)
 		}
 	}
-	assert.Equal(t, []string{"scrub-private-data", "", "", "hm_sqlopt", ""}, skills)
+	assert.Equal(t, []string{"scrub-private-data", "", "nix-frontmatter-skill", "hm_sqlopt", "", "nix-frontmatter-skill"}, skills)
 }

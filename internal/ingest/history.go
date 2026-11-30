@@ -241,6 +241,7 @@ func reconcileClaudePersistedToolResults(
 	// call is only re-blanked: its length was set by the first pass, which
 	// saw every event, and recomputing from the now-blank events would
 	// overwrite it with the restored event's length.
+	var skillCache parser.SkillResultCache
 	for _, pos := range touched {
 		call := &candidate.Messages[pos.mi].ToolCalls[pos.ci]
 		if options.BlockedResultCategories[call.Category] {
@@ -251,10 +252,13 @@ func reconcileClaudePersistedToolResults(
 			continue
 		}
 		if err := pairToolCallResultSummaryContext(
-			ctx, call, options.BlockedResultCategories,
+			ctx, call, options.BlockedResultCategories, &skillCache,
 		); err != nil {
 			return HistoryResult{}, err
 		}
+	}
+	if skillCache.Len() > 0 {
+		backfillSkillNamesFromCache(candidate.Messages, &skillCache)
 	}
 	result.Candidate = candidate
 	result.Action = HistoryMerge

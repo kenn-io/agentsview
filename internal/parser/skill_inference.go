@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"sync"
 	"unicode"
 
 	"github.com/tidwall/gjson"
@@ -25,7 +24,7 @@ import (
 const maxSkillFrontmatterSize = 64 << 10
 
 var (
-	skillNameByPath sync.Map
+	skillNameByPath = boundedSkillCache{maxEntries: 4096}
 	skillPathRE     = regexp.MustCompile(`(?:"([^"]*[/\\]SKILL\.md)"|'([^']*[/\\]SKILL\.md)'|(\S*[/\\]SKILL\.md)|(?:^|[\s"'])(SKILL\.md))`)
 )
 
@@ -605,51 +604,7 @@ func skillFilePaths(args []string) []string {
 // first non-flag operand) is skipped so it is not read as a file;
 // operands after it are files.
 func skillPathsFromSearchArgs(verb string, args []string) []string {
-	var files []string
-	patternSeen := false
-	endOfFlags := false
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if !endOfFlags && arg == "--" {
-			endOfFlags = true
-			continue
-		}
-		if !endOfFlags && arg != "-" && strings.HasPrefix(arg, "-") {
-			if strings.HasPrefix(arg, "--") {
-				flag, _, hasValue := strings.Cut(arg, "=")
-				if flag == "--regexp" || flag == "--file" {
-					patternSeen = true
-				}
-				if !hasValue && searchLongValueFlags[flag] {
-					i++
-				}
-				continue
-			}
-			// Walk single-dash short options (including clusters such as
-			// -ie and attached values such as -ePATTERN or -rfoo). Stop as
-			// soon as a command-specific value-taking flag is seen so its
-			// attached value is never misinterpreted as more flags.
-			for j := 1; j < len(arg); j++ {
-				ch := arg[j]
-				if ch == 'e' || ch == 'f' {
-					patternSeen = true
-				}
-				if isSearchShortValueFlag(verb, ch) {
-					if j == len(arg)-1 {
-						i++
-					}
-					break
-				}
-			}
-			continue
-		}
-		if !patternSeen {
-			patternSeen = true
-			continue
-		}
-		files = append(files, arg)
-	}
-	return skillFilePaths(files)
+	return skillFilePaths(searchFileOperands(verb, args))
 }
 
 func isSearchShortValueFlag(verb string, c byte) bool {
@@ -833,8 +788,8 @@ func skillNameFromPath(ctx context.Context, path, baseDir string) string {
 		}
 		return validateSkillName(skillNameFromParentDir(clean))
 	}
-	if cached, ok := skillNameByPath.Load(clean); ok {
-		return cached.(string)
+	if cached, ok := skillNameByPath.load(clean); ok {
+		return cached
 	}
 
 	var name string
@@ -855,7 +810,7 @@ func skillNameFromPath(ctx context.Context, path, baseDir string) string {
 	// Do not cache rejected/empty names so a later valid frontmatter read
 	// at the same path is not hidden.
 	if name != "" {
-		skillNameByPath.Store(clean, name)
+		skillNameByPath.store(clean, name)
 	}
 	return name
 }
@@ -984,25 +939,7 @@ func skillNameFromFrontmatter(path string) string {
 	if err != nil {
 		return ""
 	}
-	text := strings.TrimPrefix(string(b), "\ufeff")
-	if !strings.HasPrefix(text, "---") {
-		return ""
-	}
-	lines := strings.Split(text, "\n")
-	for i := 1; i < len(lines); i++ {
-		line := strings.TrimSpace(lines[i])
-		if line == "---" || line == "..." {
-			return ""
-		}
-		key, value, ok := strings.Cut(line, ":")
-		if !ok || strings.TrimSpace(key) != "name" {
-			continue
-		}
-		value = strings.TrimSpace(value)
-		value = strings.Trim(value, `"'`)
-		return value
-	}
-	return ""
+	return parseSkillFrontmatterName(string(b))
 }
 
 func skillNameFromParentDir(rawPath string) string {

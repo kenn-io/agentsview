@@ -1227,3 +1227,78 @@ func TestCodexStagedParseCancellation(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, entries, "cancellation releases scratch storage")
 }
+
+func TestCodexStagingSkillFrontmatterFallbackParity(t *testing.T) {
+	nixPath := "/nix/store/1wblblvsqzpzfcp114z7rr0xgfxkyqm0-SKILL.md/SKILL.md"
+	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122b99"
+
+	body := testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(uuid, "/work", "codex_cli_rs", "2026-09-01T10:00:00Z"),
+		testjsonl.CodexMsgJSON("user", "inspect nix skill", "2026-09-01T10:00:01Z"),
+		// Call 1: grep before cat — resolved via per-session backfill once call 2 parses frontmatter.
+		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call_grep", `{"cmd":"grep usage `+nixPath+`"}`, "2026-09-01T10:00:02Z"),
+		testjsonl.CodexFunctionCallOutputJSON("call_grep", "Chunk ID: a\nProcess exited with code 0\nOutput:\n12:usage notes\n", "2026-09-01T10:00:03Z"),
+		// Call 2: cat with frontmatter — populates per-session cache for nixPath.
+		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call_cat", `{"cmd":"cat `+nixPath+`"}`, "2026-09-01T10:00:04Z"),
+		testjsonl.CodexFunctionCallOutputJSON("call_cat", "Chunk ID: b\nProcess exited with code 0\nOutput:\n---\nname: nix-deploy\ndescription: deploy\n---\n# Deploy\n", "2026-09-01T10:00:05Z"),
+		// Call 3: tail after cat — hits per-session cache immediately.
+		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call_tail", `{"cmd":"tail -n 5 `+nixPath+`"}`, "2026-09-01T10:00:06Z"),
+		testjsonl.CodexFunctionCallOutputJSON("call_tail", "Chunk ID: c\nProcess exited with code 0\nOutput:\ndone\n", "2026-09-01T10:00:07Z"),
+		// Call 4: unresolved shell var recovers from its own frontmatter without entering the path cache.
+		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call_dyn_ok", `{"cmd":"cat \"$p/SKILL.md\""}`, "2026-09-01T10:00:08Z"),
+		testjsonl.CodexFunctionCallOutputJSON("call_dyn_ok", "Chunk ID: d\nProcess exited with code 0\nOutput:\n---\nname: dynamic-skill\n---\n", "2026-09-01T10:00:09Z"),
+		// Call 5: later unresolved shell var without frontmatter stays empty.
+		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call_dyn_empty", `{"cmd":"cat \"$p/SKILL.md\""}`, "2026-09-01T10:00:10Z"),
+		testjsonl.CodexFunctionCallOutputJSON("call_dyn_empty", "Chunk ID: e\nProcess exited with code 0\nOutput:\nplain output\n", "2026-09-01T10:00:11Z"),
+	)
+
+	root := t.TempDir()
+	day := filepath.Join(root, "2026", "09", "01")
+	require.NoError(t, os.MkdirAll(day, 0o755))
+	require.NoError(t, os.WriteFile(
+		filepath.Join(day, "rollout-2026-09-01T10-00-00-"+uuid+".jsonl"),
+		[]byte(body), 0o644,
+	))
+
+	wantSkills := []string{"nix-deploy", "nix-deploy", "nix-deploy", "dynamic-skill", ""}
+	for _, tc := range []struct {
+		name    string
+		blocked []string
+	}{
+		{name: "unblocked"},
+		{name: "blocked_bash", blocked: []string{"Bash"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := func(minBytes int64) []string {
+				database := openTestDB(t)
+				engine := NewEngine(t.Context(), database, EngineConfig{
+					AgentDirs:                         map[parser.AgentType][]string{parser.AgentCodex: {root}},
+					Machine:                           "local",
+					DisableFilesystemProjectDiscovery: true,
+					BlockedResultCategories:           tc.blocked,
+					StagedCodexParseMinBytes:          minBytes,
+					CodexStagingDir:                   t.TempDir(),
+				})
+				t.Cleanup(engine.Close)
+				stats := engine.SyncAll(t.Context(), nil)
+				require.Zero(t, stats.Failed)
+				require.Equal(t, 1, stats.Synced)
+
+				msgs, err := database.GetAllMessages(t.Context(), "codex:"+uuid)
+				require.NoError(t, err)
+				var skills []string
+				for _, m := range msgs {
+					for _, call := range m.ToolCalls {
+						skills = append(skills, call.SkillName)
+					}
+				}
+				return skills
+			}
+
+			collecting := run(1 << 30) // force collecting path
+			staged := run(1)           // force staged streaming path
+			assert.Equal(t, wantSkills, collecting, "collecting path")
+			assert.Equal(t, wantSkills, staged, "staged path must match collecting path")
+		})
+	}
+}

@@ -83,9 +83,11 @@ type codexStagingSink struct {
 	// unrecoverable for this parse: events are no longer accepted and the
 	// publish must fail, so a disk-full or I/O error can never commit a
 	// "successful" archive missing tool outputs.
-	stageErr        error
-	validationStats db.ValidationStats
-	forkSummaries   map[string]bool
+	stageErr          error
+	validationStats   db.ValidationStats
+	forkSummaries     map[string]bool
+	skillCache        parser.SkillResultCache
+	pendingSkillCalls map[string][]parser.ParsedToolCallPosition
 }
 
 // fail records the sticky staging failure. Later events and the publish
@@ -434,19 +436,37 @@ func releaseStagedGCGuards(guards []func()) {
 }
 
 func (s *codexStagingSink) AppendMessage(m parser.ParsedMessage) int {
+	for callIndex := range m.ToolCalls {
+		tc := &m.ToolCalls[callIndex]
+		if tc.SkillName != "" {
+			continue
+		}
+		if name := s.skillCache.LookupForToolCall(tc.ToolName, tc.InputJSON); name != "" {
+			tc.SkillName = name
+		}
+	}
 	ordinal := s.CodexCollectingSink.AppendMessage(m)
 	for callIndex, tc := range m.ToolCalls {
 		if tc.ToolUseID == "" {
 			continue
 		}
+		pos := parser.ParsedToolCallPosition{
+			MessageOrdinal: ordinal,
+			CallIndex:      callIndex,
+		}
+		if tc.SkillName == "" {
+			if cacheKey := parser.SkillReadCacheKey(tc.ToolName, tc.InputJSON); cacheKey != "" {
+				if s.pendingSkillCalls == nil {
+					s.pendingSkillCalls = make(map[string][]parser.ParsedToolCallPosition)
+				}
+				s.pendingSkillCalls[cacheKey] = append(s.pendingSkillCalls[cacheKey], pos)
+			}
+		}
 		occurrence := s.callOccurrences[tc.ToolUseID]
 		s.callOccurrences[tc.ToolUseID] = occurrence + 1
 		stageKey := db.StagedToolCallKey(tc.ToolUseID, occurrence)
 		s.currentCallKey[tc.ToolUseID] = stageKey
-		s.callKeyByPosition[parser.ParsedToolCallPosition{
-			MessageOrdinal: ordinal,
-			CallIndex:      callIndex,
-		}] = stageKey
+		s.callKeyByPosition[pos] = stageKey
 		s.categoryByCallKey[stageKey] = tc.Category
 		if s.toolNameByCallKey == nil {
 			s.toolNameByCallKey = make(map[string]string)
@@ -542,6 +562,26 @@ func (s *codexStagingSink) AppendToolResultEvent(ctx context.Context,
 	}
 	contentLength := len(ev.Content)
 	summaryParticipates := *rawEvent.SummaryParticipates
+	// Infer fallback skill names from the raw tool output before blanking
+	// or replacing with a placeholder so staged sync matches the collecting
+	// ingest path even for blocked result categories.
+	if summaryParticipates && ev.Content != "" && !parser.IsSkillToolResultErrorStatus(ev.Status) {
+		if tc := s.ToolCallAt(callID, target); tc != nil && tc.SkillName == "" {
+			if name, cacheKey := s.skillCache.ResolveToolCallWithKey(tc.ToolName, tc.InputJSON, ev.Content); name != "" {
+				// Clone so the small skill name never pins the source line buffer.
+				name = strings.Clone(name)
+				tc.SkillName = name
+				if cacheKey != "" && len(s.pendingSkillCalls[cacheKey]) > 0 {
+					for _, pos := range s.pendingSkillCalls[cacheKey] {
+						if pending := s.ToolCallAtPosition(pos); pending != nil && pending.SkillName == "" {
+							pending.SkillName = name
+						}
+					}
+					delete(s.pendingSkillCalls, cacheKey)
+				}
+			}
+		}
+	}
 	if blanked == 0 {
 		// The collecting path sanitizes result-event content in the central
 		// db validation pass. Staged events bypass that pass because the
