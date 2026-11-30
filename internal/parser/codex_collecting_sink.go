@@ -134,20 +134,25 @@ func (s *CodexCollectingSink) appendToolResultEvent(
 	tc.ResultEvents = append(tc.ResultEvents, ev)
 }
 
-// ToolCallAt returns the mutable tool call for callID/target when present in
-// this sink's collected messages, or nil when it lives in an earlier chunk.
-func (s *CodexCollectingSink) ToolCallAt(
+// ToolCallWithPosition returns the mutable tool call and its stable
+// ParsedToolCallPosition for callID/target when present in this sink's
+// collected messages.
+func (s *CodexCollectingSink) ToolCallWithPosition(
 	callID string, target *ParsedToolCallPosition,
-) *ParsedToolCall {
+) (*ParsedToolCall, ParsedToolCallPosition, bool) {
 	if callID == "" {
-		return nil
+		return nil, ParsedToolCallPosition{}, false
 	}
 	ref, ok := s.callRef(callID, target)
 	if !ok || ref.messageIndex < 0 || ref.messageIndex >= len(s.messages) ||
 		ref.callIndex < 0 || ref.callIndex >= len(s.messages[ref.messageIndex].ToolCalls) {
-		return nil
+		return nil, ParsedToolCallPosition{}, false
 	}
-	return &s.messages[ref.messageIndex].ToolCalls[ref.callIndex]
+	msg := &s.messages[ref.messageIndex]
+	return &msg.ToolCalls[ref.callIndex], ParsedToolCallPosition{
+		MessageOrdinal: msg.Ordinal,
+		CallIndex:      ref.callIndex,
+	}, true
 }
 
 // ToolCallAtPosition returns the mutable tool call at pos when present in

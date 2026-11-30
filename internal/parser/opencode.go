@@ -1371,6 +1371,7 @@ func decodeOpenCodeMessageRowsContext(
 	parts map[string][]openCodePartRow,
 ) (parsed []ParsedMessage, hasUserOrAst bool, malformed int) {
 	ordinal := 0
+	var skillCache SkillResultCache
 	for _, m := range msgs {
 		var md openCodeMessageData
 		if json.Unmarshal([]byte(m.data), &md) != nil {
@@ -1400,7 +1401,7 @@ func decodeOpenCodeMessageRowsContext(
 		}
 
 		pm := buildOpenCodeMessage(
-			ctx, ordinal, m.id, role, m.timeCreated, msgParts, cwd,
+			ctx, ordinal, m.id, role, m.timeCreated, msgParts, cwd, &skillCache,
 		)
 		applyOpenCodeTokenUsage(&pm, md, m.data, msgParts, false)
 		applyOpenCodeRecordedCost(&pm, msgParts)
@@ -1414,6 +1415,19 @@ func decodeOpenCodeMessageRowsContext(
 
 		parsed = append(parsed, pm)
 		ordinal++
+	}
+	if skillCache.Len() > 0 {
+		for i := range parsed {
+			for j := range parsed[i].ToolCalls {
+				tc := &parsed[i].ToolCalls[j]
+				if tc.SkillName != "" {
+					continue
+				}
+				if name := skillCache.LookupForToolCallWithBase(tc.ToolName, tc.InputJSON, cwd); name != "" {
+					tc.SkillName = name
+				}
+			}
+		}
 	}
 	return parsed, hasUserOrAst, malformed
 }
@@ -1699,6 +1713,7 @@ func buildOpenCodeMessage(
 	timeCreatedMs int64,
 	parts []openCodePartRow,
 	cwd string,
+	skillCache *SkillResultCache,
 ) ParsedMessage {
 	var (
 		texts       []string
@@ -1717,7 +1732,7 @@ func buildOpenCodeMessage(
 			}
 		case "tool":
 			hasToolUse = true
-			tc := extractOpenCodeToolCall(ctx, p.data, cwd)
+			tc := extractOpenCodeToolCall(ctx, p.data, cwd, skillCache)
 			if tc.ToolName != "" {
 				toolCalls = append(toolCalls, tc)
 			}
@@ -1803,7 +1818,9 @@ type openCodeToolMetadata struct {
 	Interrupted bool `json:"interrupted"`
 }
 
-func extractOpenCodeToolCall(ctx context.Context, data, cwd string) ParsedToolCall {
+func extractOpenCodeToolCall(
+	ctx context.Context, data, cwd string, skillCache *SkillResultCache,
+) ParsedToolCall {
 	var d openCodeToolData
 	if err := json.Unmarshal([]byte(data), &d); err != nil {
 		return ParsedToolCall{}
@@ -1847,6 +1864,15 @@ func extractOpenCodeToolCall(ctx context.Context, data, cwd string) ParsedToolCa
 		}
 	default:
 		skillName = inferOpenCodeSkillName(ctx, d.ToolName, inputJSON, cwd)
+	}
+	// OpenCode v1/SQLite tool calls store completed tool output in
+	// state.output without retaining it on ResultEvents. Inspect it
+	// transiently as a frontmatter fallback for unnamed SKILL.md reads.
+	if skillName == "" && stateValid && state.Status == "completed" && !isFailure &&
+		d.ToolName != "invalid" && strings.Contains(inputJSON, "SKILL.md") {
+		if output := gjson.GetBytes(d.State, "output").Str; output != "" {
+			skillName, _ = skillCache.ResolveToolCallWithBase(d.ToolName, inputJSON, cwd, output)
+		}
 	}
 
 	tc := ParsedToolCall{

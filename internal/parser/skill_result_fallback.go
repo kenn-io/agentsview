@@ -67,14 +67,30 @@ func (c *SkillResultCache) Len() int {
 	return len(c.byPath)
 }
 
+// Seed stores a known concrete path -> skill name mapping in this session's
+// cache (for example, when reconstructing session cache state from previously
+// stored tool calls during incremental ingestion or staging finalization).
+func (c *SkillResultCache) Seed(cacheKey, skillName string) {
+	if c == nil {
+		return
+	}
+	c.store(cacheKey, strings.Clone(validateSkillName(skillName)))
+}
+
 // LookupForToolCall returns a cached skill name for a SKILL.md read tool
 // call whose normalized concrete path was already resolved from another
 // tool result in this session.
 func (c *SkillResultCache) LookupForToolCall(toolName, inputJSON string) string {
+	return c.LookupForToolCallWithBase(toolName, inputJSON, "")
+}
+
+// LookupForToolCallWithBase is like LookupForToolCall using fallbackBaseDir
+// when inputJSON omits a working-directory hint.
+func (c *SkillResultCache) LookupForToolCallWithBase(toolName, inputJSON, fallbackBaseDir string) string {
 	if c == nil || len(c.byPath) == 0 || !strings.Contains(inputJSON, "SKILL.md") {
 		return ""
 	}
-	key := SkillReadCacheKey(toolName, inputJSON)
+	key := SkillReadCacheKeyWithBase(toolName, inputJSON, fallbackBaseDir)
 	if key == "" {
 		return ""
 	}
@@ -84,23 +100,30 @@ func (c *SkillResultCache) LookupForToolCall(toolName, inputJSON string) string 
 // ResolveToolCall infers a skill name from the paired tool result when
 // toolName/inputJSON represents a single-file SKILL.md read whose skill
 // name could not be determined statically (e.g. Nix writeTextDir
-// /nix/store/<hash>-SKILL.md/SKILL.md or an unresolved shell variable
-// read such as `cat "$p/SKILL.md"`).
+// /nix/store/<hash>-SKILL.md/SKILL.md or a quoted single-file shell read
+// such as `cat "$p/SKILL.md"`).
 func (c *SkillResultCache) ResolveToolCall(toolName, inputJSON, resultContent string) string {
-	name, _ := c.ResolveToolCallWithKey(toolName, inputJSON, resultContent)
+	name, _ := c.ResolveToolCallWithBase(toolName, inputJSON, "", resultContent)
 	return name
 }
 
 // ResolveToolCallWithKey is like ResolveToolCall and also returns the
-// normalized concrete SKILL.md cache key (when non-empty) so streaming
-// sinks can backfill earlier reads of the same path in the session.
+// normalized concrete SKILL.md cache key (when non-empty).
 func (c *SkillResultCache) ResolveToolCallWithKey(
 	toolName, inputJSON, resultContent string,
+) (name, cacheKey string) {
+	return c.ResolveToolCallWithBase(toolName, inputJSON, "", resultContent)
+}
+
+// ResolveToolCallWithBase is like ResolveToolCallWithKey using fallbackBaseDir
+// when inputJSON omits a working-directory hint.
+func (c *SkillResultCache) ResolveToolCallWithBase(
+	toolName, inputJSON, fallbackBaseDir, resultContent string,
 ) (name, cacheKey string) {
 	if !strings.Contains(inputJSON, "SKILL.md") {
 		return "", ""
 	}
-	cand := skillReadCandidateFromToolCall(toolName, inputJSON)
+	cand := skillReadCandidateFromToolCall(toolName, inputJSON, fallbackBaseDir)
 	if !cand.ok {
 		return "", ""
 	}
@@ -138,10 +161,16 @@ func (c *SkillResultCache) store(key, name string) {
 // single-file SKILL.md read tool call, or "" when the call is not a
 // concrete single-file SKILL.md read.
 func SkillReadCacheKey(toolName, inputJSON string) string {
+	return SkillReadCacheKeyWithBase(toolName, inputJSON, "")
+}
+
+// SkillReadCacheKeyWithBase is like SkillReadCacheKey using fallbackBaseDir
+// when inputJSON omits a working-directory hint.
+func SkillReadCacheKeyWithBase(toolName, inputJSON, fallbackBaseDir string) string {
 	if !strings.Contains(inputJSON, "SKILL.md") {
 		return ""
 	}
-	cand := skillReadCandidateFromToolCall(toolName, inputJSON)
+	cand := skillReadCandidateFromToolCall(toolName, inputJSON, fallbackBaseDir)
 	if !cand.ok {
 		return ""
 	}
@@ -166,26 +195,33 @@ type skillReadCandidate struct {
 	cacheKey               string
 }
 
-func skillReadCandidateFromToolCall(toolName, inputJSON string) skillReadCandidate {
+func skillReadCandidateFromToolCall(toolName, inputJSON, fallbackBaseDir string) skillReadCandidate {
 	if isCursorSkillReadTool(toolName) {
-		return skillReadCandidateFromJSON(inputJSON)
+		return skillReadCandidateFromJSON(inputJSON, fallbackBaseDir)
 	}
 	if isCodexShellTool(toolName) {
 		cmd := skillCommandFromInput(inputJSON)
 		if !strings.Contains(cmd, "SKILL.md") {
 			return skillReadCandidate{}
 		}
-		return skillReadCandidateFromShell(cmd, skillBaseDirFromInput(inputJSON))
+		baseDir := skillBaseDirFromInput(inputJSON)
+		if baseDir == "" {
+			baseDir = fallbackBaseDir
+		}
+		return skillReadCandidateFromShell(cmd, baseDir)
 	}
 	return skillReadCandidate{}
 }
 
-func skillReadCandidateFromJSON(inputJSON string) skillReadCandidate {
+func skillReadCandidateFromJSON(inputJSON, fallbackBaseDir string) skillReadCandidate {
 	trimmed := strings.TrimSpace(inputJSON)
 	if trimmed == "" {
 		return skillReadCandidate{}
 	}
 	baseDir := skillBaseDirFromInput(trimmed)
+	if baseDir == "" {
+		baseDir = fallbackBaseDir
+	}
 	var paths []string
 	var sawPiURI bool
 	allowFrontmatter := true
@@ -251,123 +287,297 @@ func skillReadCandidateFromJSON(inputJSON string) skillReadCandidate {
 	}
 }
 
-type shellSkillRead struct {
-	path             string
-	allowFrontmatter bool
-}
-
-type shellSkillCollector struct {
-	found     *shellSkillRead
-	ambiguous bool
-}
-
-func (c *shellSkillCollector) record(r shellSkillRead) {
-	if c.ambiguous {
-		return
-	}
-	if c.found == nil {
-		copyRead := r
-		c.found = &copyRead
-		return
-	}
-	// Multiple SKILL.md reads in one command are ambiguous unless they
-	// refer to the exact same concrete path (never unresolved "$/SKILL.md").
-	if skillPathHasShellExpansion(c.found.path) || skillPathHasShellExpansion(r.path) ||
-		normalizeRawSkillPath(c.found.path) != normalizeRawSkillPath(r.path) {
-		c.ambiguous = true
-		c.found = nil
-		return
-	}
-	// If the same path is read twice, keep frontmatter eligibility only if
-	// the first read was already eligible.
-	if !c.found.allowFrontmatter {
-		c.found.allowFrontmatter = false
-	}
-}
-
+// skillReadCandidateFromShell analyzes a shell command for tool-result
+// frontmatter eligibility and concrete per-session cache keys.
+//
+// Frontmatter extraction is strictly limited to a straight-line sequence of
+// silent setup statements (pure scalar assignments, cd, test/[/[[, true)
+// followed by ONE sole output-producing read command (or frontmatter-preserving
+// pipeline) and optional trailing silent statements, with no loops, branches,
+// subshells, blocks, extra file operands, or unrelated stdout producers.
+//
+// Non-frontmatter single-file reads (such as grep, tail, mid-file sed, or
+// reads inside multi-output scripts) still return ok=true with
+// allowResultFrontmatter=false and their concrete cacheKey so they can reuse a
+// name discovered elsewhere in the same session.
 func skillReadCandidateFromShell(cmd, baseDir string) skillReadCandidate {
-	var col shellSkillCollector
-	var vars map[string]string
-	prefixActive := true
-	priorOutput := false
-
+	var topStmts []*syntax.Stmt
+	parseErr := false
 	for stmt, err := range syntax.NewParser(syntax.Variant(syntax.LangBash)).StmtsSeq(strings.NewReader(cmd)) {
 		if err != nil {
+			parseErr = true
 			break
+		}
+		topStmts = append(topStmts, stmt)
+	}
+	if len(topStmts) == 0 {
+		return skillReadCandidate{}
+	}
+
+	// Flatten top-level straight-line statements (splitting top-level && chains).
+	var flat []*syntax.Stmt
+	straightLine := !parseErr
+	for _, stmt := range topStmts {
+		if stmt == nil {
+			continue
+		}
+		if stmtIsLeadingAndChain(stmt) {
+			flat = append(flat, flattenAndChain(stmt.Cmd.(*syntax.BinaryCmd))...)
+			continue
+		}
+		flat = append(flat, stmt)
+	}
+
+	var (
+		vars            map[string]string
+		prefixActive    = true
+		sawCD           bool
+		outputProducers int
+		foundPath       string
+		foundAllowFM    bool
+		foundAfterCD    bool
+		ambiguous       bool
+	)
+
+	recordPath := func(path string, allowFM, afterCD bool) {
+		if ambiguous {
+			return
+		}
+		if foundPath == "" {
+			foundPath = path
+			foundAllowFM = allowFM
+			foundAfterCD = afterCD
+			return
+		}
+		if skillPathHasShellExpansion(foundPath) || skillPathHasShellExpansion(path) ||
+			normalizeRawSkillPath(foundPath) != normalizeRawSkillPath(path) {
+			ambiguous = true
+			foundPath = ""
+			foundAllowFM = false
+			return
+		}
+		foundAllowFM = false
+		if afterCD {
+			foundAfterCD = true
+		}
+	}
+
+	for _, stmt := range flat {
+		if stmt == nil {
+			continue
 		}
 		if prefixActive {
 			if nextVars, consumed := consumePureAssignStmt(stmt, vars); consumed {
 				vars = nextVars
 				continue
 			}
-			if stmtIsLeadingAndChain(stmt) {
-				bin := stmt.Cmd.(*syntax.BinaryCmd)
-				chain := flattenAndChain(bin)
-				i := 0
-				for i < len(chain) {
-					updated, consumed := consumePureAssignStmt(chain[i], vars)
-					if !consumed {
-						break
-					}
-					vars = updated
-					i++
-				}
-				if i == len(chain) {
-					continue
-				}
-				if stmtProducesNoStdout(chain[i]) {
-					vars = nil
-					prefixActive = false
-					i++
-				} else if len(vars) > 0 && stmtIsSimpleReadOrPipe(chain[i]) {
-					col.collectStmt(chain[i], vars, priorOutput, false)
-					vars = nil
-					prefixActive = false
-					priorOutput = true
-					i++
-				} else {
-					vars = nil
-					prefixActive = false
-				}
-				for ; i < len(chain); i++ {
-					if stmtProducesNoStdout(chain[i]) {
-						continue
-					}
-					col.collectStmt(chain[i], nil, priorOutput, false)
-					priorOutput = true
-				}
-				continue
-			}
-			if stmtProducesNoStdout(stmt) {
-				vars = nil
-				prefixActive = false
-				continue
-			}
-			if len(vars) > 0 && stmtIsSimpleReadOrPipe(stmt) {
-				col.collectStmt(stmt, vars, priorOutput, false)
-				vars = nil
-				prefixActive = false
-				priorOutput = true
-				continue
-			}
+		}
+		if stmtIsCD(stmt) {
+			sawCD = true
 			vars = nil
 			prefixActive = false
-		}
-		if stmtProducesNoStdout(stmt) {
 			continue
 		}
-		col.collectStmt(stmt, nil, priorOutput, false)
-		priorOutput = true
+		if stmtProducesNoStdout(stmt) {
+			vars = nil
+			prefixActive = false
+			continue
+		}
+
+		// This statement can produce stdout or control flow.
+		outputProducers++
+		var activeVars map[string]string
+		if prefixActive && len(vars) > 0 && stmtIsSimpleReadOrPipe(stmt) {
+			activeVars = vars
+		}
+		vars = nil
+		prefixActive = false
+
+		// Straight-line single read or pipeline?
+		if res, handled := analyzeDirectReadOrPipeline(stmt, activeVars); handled {
+			if res.ambiguous {
+				ambiguous = true
+				foundPath = ""
+				foundAllowFM = false
+				break
+			}
+			if res.path != "" {
+				recordPath(res.path, straightLine && res.allowFrontmatter, sawCD)
+			}
+			continue
+		}
+
+		// Compound statement (loops, branches, blocks, subshells, OR chains):
+		// never eligible for frontmatter extraction, but scan for concrete
+		// non-loop SKILL.md reads for cache lookup and reject loops/ambiguity.
+		straightLine = false
+		if scanCompoundForCacheKey(stmt, sawCD, recordPath, &ambiguous) {
+			break
+		}
 	}
 
-	if col.ambiguous || col.found == nil || skillPathIsGlob(col.found.path) {
+	if ambiguous || foundPath == "" || skillPathIsGlob(foundPath) {
+		return skillReadCandidate{}
+	}
+	// Frontmatter is only trusted when this SKILL.md read was the sole
+	// output-producing statement in the entire straight-line command.
+	if outputProducers != 1 || !straightLine {
+		foundAllowFM = false
+	}
+
+	effectiveBase := baseDir
+	if foundAfterCD {
+		// A preceding cd changes the working directory, so relative paths
+		// cannot be keyed against the tool call's initial workdir.
+		effectiveBase = ""
+	}
+	cacheKey := normalizeSkillCachePath(foundPath, effectiveBase)
+	if !foundAllowFM && cacheKey == "" {
 		return skillReadCandidate{}
 	}
 	return skillReadCandidate{
 		ok:                     true,
-		allowResultFrontmatter: col.found.allowFrontmatter,
-		cacheKey:               normalizeSkillCachePath(col.found.path, baseDir),
+		allowResultFrontmatter: foundAllowFM,
+		cacheKey:               cacheKey,
 	}
+}
+
+type directReadResult struct {
+	path             string
+	allowFrontmatter bool
+	ambiguous        bool
+}
+
+func analyzeDirectReadOrPipeline(stmt *syntax.Stmt, vars map[string]string) (directReadResult, bool) {
+	if stmt == nil || stmt.Background || stmt.Negated {
+		return directReadResult{}, false
+	}
+	switch cmd := stmt.Cmd.(type) {
+	case *syntax.CallExpr:
+		if len(cmd.Args) == 0 {
+			return directReadResult{}, true
+		}
+		return analyzeReadCall(cmd, stmt.Redirs, vars), true
+	case *syntax.BinaryCmd:
+		if cmd.Op != syntax.Pipe && cmd.Op != syntax.PipeAll {
+			return directReadResult{}, false
+		}
+		if len(stmt.Redirs) > 0 {
+			return directReadResult{}, false
+		}
+		stages := flattenPipeStages(stmt)
+		if len(stages) == 0 {
+			return directReadResult{}, true
+		}
+		preservesFM := true
+		for _, stage := range stages[1:] {
+			if !pipeStagePreservesFrontmatter(stage) {
+				preservesFM = false
+				break
+			}
+		}
+		var out directReadResult
+		for idx, stage := range stages {
+			if stage == nil {
+				continue
+			}
+			call, ok := stage.Cmd.(*syntax.CallExpr)
+			if !ok {
+				return directReadResult{}, false
+			}
+			if len(call.Args) == 0 {
+				continue
+			}
+			var stageVars map[string]string
+			if idx == 0 {
+				stageVars = vars
+			}
+			res := analyzeReadCall(call, stage.Redirs, stageVars)
+			if res.ambiguous {
+				return directReadResult{ambiguous: true}, true
+			}
+			if res.path == "" {
+				continue
+			}
+			if out.path != "" {
+				if skillPathHasShellExpansion(out.path) || skillPathHasShellExpansion(res.path) ||
+					normalizeRawSkillPath(out.path) != normalizeRawSkillPath(res.path) {
+					return directReadResult{ambiguous: true}, true
+				}
+				out.allowFrontmatter = false
+				continue
+			}
+			out.path = res.path
+			out.allowFrontmatter = idx == 0 && preservesFM && res.allowFrontmatter
+		}
+		return out, true
+	default:
+		return directReadResult{}, false
+	}
+}
+
+// scanCompoundForCacheKey walks a compound statement to detect loops or
+// ambiguous SKILL.md reads and collect any single concrete cache-lookup path.
+// It returns true when scanning can stop early due to ambiguity.
+func scanCompoundForCacheKey(
+	stmt *syntax.Stmt, sawCD bool,
+	recordPath func(path string, allowFM, afterCD bool),
+	ambiguous *bool,
+) bool {
+	if stmt == nil || *ambiguous {
+		return *ambiguous
+	}
+	var walk func(node syntax.Node, inLoop, afterCD bool)
+	walk = func(node syntax.Node, inLoop, afterCD bool) {
+		if node == nil || *ambiguous {
+			return
+		}
+		switch v := node.(type) {
+		case *syntax.FuncDecl:
+			return
+		case *syntax.ForClause:
+			for _, s := range v.Do {
+				walk(s, true, true)
+			}
+			return
+		case *syntax.WhileClause:
+			for _, s := range v.Cond {
+				walk(s, true, true)
+			}
+			for _, s := range v.Do {
+				walk(s, true, true)
+			}
+			return
+		case *syntax.Stmt:
+			if stmtIsCD(v) {
+				return
+			}
+			if call, ok := v.Cmd.(*syntax.CallExpr); ok && len(call.Args) > 0 {
+				res := analyzeReadCall(call, v.Redirs, nil)
+				if res.ambiguous || (inLoop && res.path != "") {
+					*ambiguous = true
+					return
+				}
+				if res.path != "" {
+					recordPath(res.path, false, afterCD)
+				}
+				return
+			}
+			syntax.Walk(v.Cmd, func(child syntax.Node) bool {
+				if child == nil || child == v.Cmd || *ambiguous {
+					return false
+				}
+				switch child.(type) {
+				case *syntax.FuncDecl, *syntax.ForClause, *syntax.WhileClause, *syntax.Stmt:
+					walk(child, inLoop, true)
+					return false
+				}
+				return true
+			})
+		}
+	}
+	walk(stmt, false, sawCD)
+	return *ambiguous
 }
 
 func stmtIsLeadingAndChain(stmt *syntax.Stmt) bool {
@@ -379,7 +589,7 @@ func stmtIsLeadingAndChain(stmt *syntax.Stmt) bool {
 }
 
 func stmtIsSimpleReadOrPipe(stmt *syntax.Stmt) bool {
-	if stmt == nil || redirsHaveSideEffect(stmt.Redirs) {
+	if stmt == nil || stmt.Background || stmt.Negated || redirsHaveSideEffect(stmt.Redirs) {
 		return false
 	}
 	switch cmd := stmt.Cmd.(type) {
@@ -397,10 +607,22 @@ func stmtIsSimpleReadOrPipe(stmt *syntax.Stmt) bool {
 		if cmd.Op != syntax.Pipe && cmd.Op != syntax.PipeAll {
 			return false
 		}
-		return stmtIsSimpleReadOrPipe(cmd.X) || stmtIsSimpleReadOrPipe(cmd.Y)
+		return stmtIsSimpleReadOrPipe(cmd.X)
 	default:
 		return false
 	}
+}
+
+func stmtIsCD(stmt *syntax.Stmt) bool {
+	if stmt == nil || stmt.Background || len(stmt.Redirs) > 0 {
+		return false
+	}
+	call, ok := stmt.Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Args) == 0 {
+		return false
+	}
+	verb, ok := evalShellWord(call.Args[0], nil)
+	return ok && commandVerb(verb) == "cd"
 }
 
 func stmtProducesNoStdout(stmt *syntax.Stmt) bool {
@@ -419,97 +641,11 @@ func stmtProducesNoStdout(stmt *syntax.Stmt) bool {
 			return false
 		}
 		switch commandVerb(verb) {
-		case "cd", "test", "[", "export", "unset", "set", "shopt", "true", "false", ":":
+		case "test", "[", "export", "unset", "set", "shopt", "true", "false", ":":
 			return true
 		}
 	}
 	return false
-}
-
-func (c *shellSkillCollector) collectStmt(
-	stmt *syntax.Stmt, vars map[string]string, priorOutput, inLoop bool,
-) {
-	if stmt == nil || c.ambiguous {
-		return
-	}
-	switch cmd := stmt.Cmd.(type) {
-	case *syntax.FuncDecl:
-		return
-	case *syntax.ForClause:
-		for _, s := range cmd.Do {
-			c.collectStmt(s, nil, true, true)
-		}
-	case *syntax.WhileClause:
-		for _, s := range cmd.Cond {
-			c.collectStmt(s, nil, true, true)
-		}
-		for _, s := range cmd.Do {
-			c.collectStmt(s, nil, true, true)
-		}
-	case *syntax.CallExpr:
-		if len(cmd.Args) == 0 {
-			return
-		}
-		c.collectCall(cmd, stmt.Redirs, vars, priorOutput, inLoop)
-	case *syntax.BinaryCmd:
-		if cmd.Op == syntax.Pipe || cmd.Op == syntax.PipeAll {
-			stages := flattenPipeStages(stmt)
-			c.collectPipeline(stages, vars, priorOutput, inLoop)
-			return
-		}
-		if cmd.Op == syntax.AndStmt {
-			chain := flattenAndChain(cmd)
-			po := priorOutput
-			for _, seg := range chain {
-				if stmtProducesNoStdout(seg) {
-					continue
-				}
-				c.collectStmt(seg, nil, po, inLoop)
-				po = true
-			}
-			return
-		}
-		c.collectStmt(cmd.X, nil, true, inLoop)
-		c.collectStmt(cmd.Y, nil, true, inLoop)
-	case *syntax.IfClause:
-		c.collectIfClause(cmd, priorOutput, inLoop)
-	case *syntax.Subshell:
-		c.collectStmts(cmd.Stmts, priorOutput, inLoop)
-	case *syntax.Block:
-		c.collectStmts(cmd.Stmts, priorOutput, inLoop)
-	case *syntax.CaseClause:
-		for _, item := range cmd.Items {
-			c.collectStmts(item.Stmts, true, inLoop)
-		}
-	}
-}
-
-func (c *shellSkillCollector) collectIfClause(ifClause *syntax.IfClause, priorOutput, inLoop bool) {
-	if ifClause == nil {
-		return
-	}
-	po := priorOutput
-	for _, s := range ifClause.Cond {
-		if !stmtProducesNoStdout(s) {
-			c.collectStmt(s, nil, po, inLoop)
-			po = true
-		}
-	}
-	c.collectStmts(ifClause.Then, po, inLoop)
-	if ifClause.Else != nil {
-		c.collectIfClause(ifClause.Else, po, inLoop)
-	}
-}
-
-func (c *shellSkillCollector) collectStmts(stmts []*syntax.Stmt, priorOutput, inLoop bool) {
-	po := priorOutput
-	for _, s := range stmts {
-		if stmtProducesNoStdout(s) {
-			continue
-		}
-		c.collectStmt(s, nil, po, inLoop)
-		po = true
-	}
 }
 
 func flattenPipeStages(stmt *syntax.Stmt) []*syntax.Stmt {
@@ -529,34 +665,9 @@ func flattenPipeStages(stmt *syntax.Stmt) []*syntax.Stmt {
 	return stages
 }
 
-func (c *shellSkillCollector) collectPipeline(
-	stages []*syntax.Stmt, vars map[string]string, priorOutput, inLoop bool,
-) {
-	if len(stages) == 0 {
-		return
-	}
-	// Downstream stages keep frontmatter intact only when every stage after
-	// stage 0 is a frontmatter-preserving filter (head, cat, less, more, nl,
-	// or non-in-place sed) with no extra file operands or stdout redirects.
-	preservesFrontmatter := true
-	for _, stage := range stages[1:] {
-		if !pipeStagePreservesFrontmatter(stage) {
-			preservesFrontmatter = false
-			break
-		}
-	}
-	for idx, stage := range stages {
-		stageVars := vars
-		if idx > 0 && !stmtIsSimpleReadOrPipe(stage) {
-			stageVars = nil
-		}
-		stagePriorOutput := priorOutput || idx > 0 || !preservesFrontmatter
-		c.collectStmt(stage, stageVars, stagePriorOutput, inLoop)
-	}
-}
-
 func pipeStagePreservesFrontmatter(stmt *syntax.Stmt) bool {
-	if stmt == nil || redirsRedirectStdout(stmt.Redirs) {
+	if stmt == nil || stmt.Background || stmt.Negated ||
+		redirsRedirectStdout(stmt.Redirs) || redirsReplaceStdin(stmt.Redirs) {
 		return false
 	}
 	call, ok := stmt.Cmd.(*syntax.CallExpr)
@@ -575,29 +686,24 @@ func pipeStagePreservesFrontmatter(stmt *syntax.Stmt) bool {
 	}
 	tokens := make([]string, len(call.Args)-1)
 	for i := 1; i < len(call.Args); i++ {
-		if val, ok := evalShellWord(call.Args[i], nil); ok {
-			tokens[i-1] = val
-		} else {
-			tokens[i-1] = "$"
-		}
+		tokens[i-1] = evalShellOperand(call.Args[i], nil)
 	}
 	if verb == "sed" {
 		if sedWritesInPlace(tokens) {
 			return false
 		}
-		files, skipsLineOne := sedFileOperands(tokens)
-		return !skipsLineOne && len(files) == 0
+		files, preservesLineOne := sedFileOperands(tokens)
+		return preservesLineOne && len(files) == 0
 	}
 	files := shellReadFileOperands(verb, tokens)
 	return len(files) == 0
 }
 
-func (c *shellSkillCollector) collectCall(
-	cmd *syntax.CallExpr, redirs []*syntax.Redirect,
-	vars map[string]string, priorOutput, inLoop bool,
-) {
+func analyzeReadCall(
+	cmd *syntax.CallExpr, redirs []*syntax.Redirect, vars map[string]string,
+) directReadResult {
 	if len(cmd.Args) == 0 {
-		return
+		return directReadResult{}
 	}
 	if vars != nil && (len(cmd.Assigns) > 0 || redirsHaveSideEffect(redirs)) {
 		vars = nil
@@ -611,43 +717,62 @@ func (c *shellSkillCollector) collectCall(
 	}
 	verbRaw, ok := evalShellWord(cmd.Args[0], vars)
 	if !ok {
-		return
+		return directReadResult{}
 	}
 	verb := commandVerb(verbRaw)
 	switch verb {
 	case "cat", "head", "tail", "less", "more", "grep", "rg", "sed":
 	default:
-		return
+		return directReadResult{}
 	}
 
 	args := make([]string, len(cmd.Args)-1)
+	unresolvedSafe := make([]bool, len(cmd.Args)-1)
 	for i := 1; i < len(cmd.Args); i++ {
 		if val, ok := evalShellWord(cmd.Args[i], vars); ok {
 			args[i-1] = val
-		} else if wordEndsWithSkillMD(cmd.Args[i]) {
+		} else if wordIsSingleUnresolvedSkillMD(cmd.Args[i]) {
 			args[i-1] = "$/SKILL.md"
+			unresolvedSafe[i-1] = true
 		} else {
-			args[i-1] = "$"
+			// Preserve literal option prefixes (e.g. -i"$EXT", -C"$N")
+			// so option classification stays accurate.
+			args[i-1] = evalShellOperand(cmd.Args[i], vars)
 		}
 	}
+
 	var files []string
-	skipsLineOne := false
+	sedPreservesLineOne := true
 	if verb == "sed" {
 		if sedWritesInPlace(args) {
-			return
+			return directReadResult{}
 		}
-		files, skipsLineOne = sedFileOperands(args)
+		files, sedPreservesLineOne = sedFileOperands(args)
 	} else {
 		files = shellReadFileOperands(verb, args)
 	}
+
+	// Track whether any unresolved SKILL.md operand came from an unsafe
+	// multi-word expansion (e.g. unquoted $p/SKILL.md or "${arr[@]}/SKILL.md").
+	unsafeUnresolvedSkill := false
+	for i, arg := range args {
+		if skillPathHasShellExpansion(arg) && isSkillMarkdownPath(strings.TrimSpace(arg)) && !unresolvedSafe[i] {
+			unsafeUnresolvedSkill = true
+		}
+	}
+
 	for _, r := range redirs {
 		if r.Op == syntax.RdrIn && r.Word != nil {
 			if val, ok := evalShellWord(r.Word, vars); ok {
 				files = append(files, val)
-			} else if wordEndsWithSkillMD(r.Word) {
+			} else if wordIsSingleUnresolvedSkillMD(r.Word) {
 				files = append(files, "$/SKILL.md")
 			} else {
-				files = append(files, "$")
+				val := evalShellOperand(r.Word, vars)
+				if skillPathHasShellExpansion(val) && isSkillMarkdownPath(strings.TrimSpace(val)) {
+					unsafeUnresolvedSkill = true
+				}
+				files = append(files, val)
 			}
 		}
 	}
@@ -662,24 +787,22 @@ func (c *shellSkillCollector) collectCall(
 		}
 	}
 	if len(skillPaths) == 0 {
-		return
+		return directReadResult{}
 	}
-	if inLoop || len(skillPaths) > 1 {
-		c.ambiguous = true
-		c.found = nil
-		return
+	if len(skillPaths) > 1 {
+		return directReadResult{ambiguous: true}
 	}
 
-	allowFrontmatter := !priorOutput &&
-		!skipsLineOne &&
+	allowFrontmatter := !unsafeUnresolvedSkill &&
+		sedPreservesLineOne &&
 		otherFiles == 0 &&
 		!redirsRedirectStdout(redirs) &&
 		isFrontmatterReadVerb(verb)
 
-	c.record(shellSkillRead{
+	return directReadResult{
 		path:             skillPaths[0],
 		allowFrontmatter: allowFrontmatter,
-	})
+	}
 }
 
 func isFrontmatterReadVerb(verb string) bool {
@@ -701,6 +824,20 @@ func redirsRedirectStdout(redirs []*syntax.Redirect) bool {
 				return true
 			}
 		case syntax.RdrIn, syntax.DplIn, syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc:
+		}
+	}
+	return false
+}
+
+func redirsReplaceStdin(redirs []*syntax.Redirect) bool {
+	for _, r := range redirs {
+		switch r.Op {
+		case syntax.RdrIn, syntax.DplIn, syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc, syntax.RdrInOut:
+			if r.N == nil || r.N.Value == "0" {
+				return true
+			}
+		case syntax.RdrOut, syntax.AppOut, syntax.RdrClob, syntax.AppClob,
+			syntax.DplOut, syntax.RdrAll, syntax.AppAll, syntax.RdrAllClob, syntax.AppAllClob:
 		}
 	}
 	return false
@@ -780,9 +917,16 @@ func searchFileOperands(verb string, args []string) []string {
 	return files
 }
 
-func sedFileOperands(args []string) (files []string, skipsLineOne bool) {
+// sedFileOperands extracts file operands from sed arguments and reports
+// whether the sed program is provably a simple line-1 prefix print/quit
+// command (such as `sed -n '1,40p'`, `sed -n '1,40p;41q'`, or `sed '40q'`)
+// with no external -f script, deletions, substitutions, or mid-file ranges.
+func sedFileOperands(args []string) (files []string, preservesLineOne bool) {
 	scriptSeen := false
 	endOfFlags := false
+	quiet := false
+	hasExternalFile := false
+	var scripts []string
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if !endOfFlags && arg == "--" {
@@ -792,37 +936,47 @@ func sedFileOperands(args []string) (files []string, skipsLineOne bool) {
 		if !endOfFlags && arg != "-" && strings.HasPrefix(arg, "-") {
 			if strings.HasPrefix(arg, "--") {
 				flag, val, hasValue := strings.Cut(arg, "=")
-				if flag == "--expression" || flag == "--file" {
+				switch flag {
+				case "--quiet", "--silent":
+					quiet = true
+				case "--expression":
 					scriptSeen = true
-					if flag == "--expression" {
-						if hasValue && sedScriptSkipsLineOne(val) {
-							skipsLineOne = true
-						} else if !hasValue && i+1 < len(args) && sedScriptSkipsLineOne(args[i+1]) {
-							skipsLineOne = true
-						}
+					if hasValue {
+						scripts = append(scripts, val)
+					} else if i+1 < len(args) {
+						scripts = append(scripts, args[i+1])
+						i++
 					}
+				case "--file":
+					scriptSeen = true
+					hasExternalFile = true
 					if !hasValue {
 						i++
 					}
-				} else if !hasValue && flag == "--line-length" {
-					i++
+				case "--line-length":
+					if !hasValue {
+						i++
+					}
 				}
 				continue
 			}
 			for j := 1; j < len(arg); j++ {
 				ch := arg[j]
+				if ch == 'n' {
+					quiet = true
+				}
 				if ch == 'e' || ch == 'f' {
 					scriptSeen = true
-					if ch == 'e' {
+					if ch == 'f' {
+						hasExternalFile = true
+					} else {
 						var expr string
 						if j == len(arg)-1 && i+1 < len(args) {
 							expr = args[i+1]
 						} else if j < len(arg)-1 {
 							expr = arg[j+1:]
 						}
-						if sedScriptSkipsLineOne(expr) {
-							skipsLineOne = true
-						}
+						scripts = append(scripts, expr)
 					}
 					if j == len(arg)-1 {
 						i++
@@ -840,49 +994,62 @@ func sedFileOperands(args []string) (files []string, skipsLineOne bool) {
 		}
 		if !scriptSeen {
 			scriptSeen = true
-			if sedScriptSkipsLineOne(arg) {
-				skipsLineOne = true
-			}
+			scripts = append(scripts, arg)
 			continue
 		}
 		files = append(files, arg)
 	}
-	return files, skipsLineOne
+	if hasExternalFile || len(scripts) != 1 {
+		return files, false
+	}
+	return files, sedScriptPreservesLineOne(scripts[0], quiet)
 }
 
-// sedScriptSkipsLineOne reports whether a simple sed address script skips
-// line 1 (such as "50,80p", "100,$p", "50p", or "1,10d"), so mid-file
-// excerpts are not misread as YAML frontmatter.
-func sedScriptSkipsLineOne(script string) bool {
+// sedScriptPreservesLineOne allowlists only simple, side-effect-free sed
+// prefix programs that output starting verbatim at line 1:
+//   - with -n: "1,<N>p", "1,$p", or "1,<N>p;<M>q" (with N >= 2 and M > N or M >= 2)
+//   - without -n: "<N>q" (with N >= 2)
+func sedScriptPreservesLineOne(script string, quiet bool) bool {
 	s := strings.TrimSpace(script)
 	if s == "" {
 		return false
 	}
-	i := 0
-	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
-		i++
+	if !quiet {
+		// Without -n, only a pure "<N>q" prefix truncation preserves line 1
+		// verbatim without duplicating lines or transforming text.
+		nStr, ok := strings.CutSuffix(s, "q")
+		if !ok {
+			return false
+		}
+		n, err := strconv.Atoi(strings.TrimSpace(nStr))
+		return err == nil && n >= 2
 	}
-	if i == 0 || i > 9 {
+	// With -n, allow "1,<end>p" optionally followed by ";<M>q".
+	first, second, hasSemi := strings.Cut(s, ";")
+	first = strings.TrimSpace(first)
+	if !strings.HasPrefix(first, "1,") || !strings.HasSuffix(first, "p") {
 		return false
 	}
-	startLine, err := strconv.Atoi(s[:i])
-	if err != nil {
-		return false
+	endStr := strings.TrimSpace(first[len("1:") : len(first)-1])
+	if endStr != "$" {
+		endLine, err := strconv.Atoi(endStr)
+		if err != nil || endLine < 2 {
+			return false
+		}
 	}
-	rest := s[i:]
-	if startLine > 1 && (strings.HasPrefix(rest, ",") || strings.HasPrefix(rest, "p")) {
+	if !hasSemi {
 		return true
 	}
-	if startLine == 1 && strings.HasPrefix(rest, ",") {
-		j := 1
-		for j < len(rest) && rest[j] >= '0' && rest[j] <= '9' {
-			j++
-		}
-		if j < len(rest) && rest[j] == 'd' {
-			return true
-		}
+	second = strings.TrimSpace(second)
+	if second == "" {
+		return true
 	}
-	return false
+	qStr, ok := strings.CutSuffix(second, "q")
+	if !ok {
+		return false
+	}
+	qLine, err := strconv.Atoi(strings.TrimSpace(qStr))
+	return err == nil && qLine >= 2
 }
 
 func headTailFileOperands(args []string) []string {
@@ -947,7 +1114,7 @@ func nlFileOperands(args []string) []string {
 					if j == len(arg)-1 {
 						i++
 					}
-					j = len(arg) // break outer short-option scan
+					j = len(arg)
 				}
 			}
 			continue
@@ -957,16 +1124,46 @@ func nlFileOperands(args []string) []string {
 	return files
 }
 
-// wordEndsWithSkillMD reports whether an unresolved shell word ends with a
-// literal "/SKILL.md" or "\SKILL.md" suffix and contains no unquoted glob
-// metacharacters, so commands like `cat "$p/SKILL.md"` are recognized as
-// single-file SKILL.md reads while `cat "$DIR/*/SKILL.md"` is rejected.
-func wordEndsWithSkillMD(w *syntax.Word) bool {
+// wordIsSingleUnresolvedSkillMD reports whether an unresolved shell word is
+// guaranteed by Bash quoting semantics to expand to a single operand ending
+// in "/SKILL.md" or "\SKILL.md". Unquoted expansions (which can word-split
+// or glob) and array/positional expansions ("$@", "${arr[@]}") are rejected.
+func wordIsSingleUnresolvedSkillMD(w *syntax.Word) bool {
 	if w == nil || len(w.Parts) == 0 || wordHasGlobLiteral(w.Parts) {
+		return false
+	}
+	if !wordPartsExpandToSingleArg(w.Parts, false) {
 		return false
 	}
 	tail := trailingLiteralText(w.Parts)
 	return strings.HasSuffix(tail, "/SKILL.md") || strings.HasSuffix(tail, `\SKILL.md`)
+}
+
+func wordPartsExpandToSingleArg(parts []syntax.WordPart, inDblQuote bool) bool {
+	for _, part := range parts {
+		switch v := part.(type) {
+		case *syntax.Lit, *syntax.SglQuoted:
+		case *syntax.DblQuoted:
+			if v.Dollar || !wordPartsExpandToSingleArg(v.Parts, true) {
+				return false
+			}
+		case *syntax.ParamExp:
+			if !inDblQuote {
+				return false
+			}
+			if v.Param == nil || v.Param.Value == "@" || v.Param.Value == "*" ||
+				v.Index != nil || v.Names != 0 {
+				return false
+			}
+		case *syntax.CmdSubst:
+			if !inDblQuote {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func wordHasGlobLiteral(parts []syntax.WordPart) bool {
@@ -1060,7 +1257,7 @@ func normalizeSkillCachePath(rawPath, baseDir string) string {
 	}
 	slashed := strings.ReplaceAll(p, "\\", "/")
 	if strings.HasPrefix(slashed, "/") || strings.HasPrefix(slashed, "~/") || isWindowsAbsPath(p) {
-		return pathpkg.Clean(slashed)
+		return strings.Clone(pathpkg.Clean(slashed))
 	}
 	base := strings.TrimSpace(baseDir)
 	if base == "" {
@@ -1068,21 +1265,22 @@ func normalizeSkillCachePath(rawPath, baseDir string) string {
 	}
 	baseSlashed := strings.ReplaceAll(base, "\\", "/")
 	if strings.HasPrefix(baseSlashed, "/") || strings.HasPrefix(baseSlashed, "~/") || isWindowsAbsPath(base) {
-		return pathpkg.Clean(baseSlashed + "/" + slashed)
+		return strings.Clone(pathpkg.Clean(baseSlashed + "/" + slashed))
 	}
 	return ""
 }
 
 // skillNameFromToolResult unwraps common tool-result envelopes (Codex
 // exec_command/shell_command headers, legacy JSON shell results, OpenCode
-// <file>/<content> wrappers, and 1-based line-number prefixes) and extracts
-// a validated YAML frontmatter name from the start of a SKILL.md file.
+// <file>/<content> and "Read file ..., lines 1-N" headers, and 1-based
+// line-number prefixes) and extracts a validated YAML frontmatter name
+// from the start of a SKILL.md file.
 func skillNameFromToolResult(resultContent string) string {
 	body, ok := unwrapToolResultBody(resultContent)
 	if !ok || body == "" {
 		return ""
 	}
-	return strings.Clone(validateSkillName(parseSkillFrontmatterName(body)))
+	return strings.Clone(validateSkillName(parseSkillFrontmatterName(body, maxFrontmatterLines)))
 }
 
 func unwrapToolResultBody(raw string) (string, bool) {
@@ -1114,6 +1312,14 @@ func unwrapToolResultBody(raw string) (string, bool) {
 		body = unwrapped
 	}
 
+	// OpenCode beta read header: "Read file <path>, lines 1-N"
+	if unwrapped, matched, ok := unwrapReadFileLinesHeader(body); matched {
+		if !ok {
+			return "", false
+		}
+		body = unwrapped
+	}
+
 	// Strip leading XML tags emitted by OpenCode / read-file wrappers
 	// (<file>, <path>...</path>, <type>...</type>, <content>).
 	body = unwrapXMLFileEnvelope(body)
@@ -1122,6 +1328,29 @@ func unwrapToolResultBody(raw string) (string, bool) {
 		body = body[:maxSkillFrontmatterSize]
 	}
 	return body, body != ""
+}
+
+func unwrapReadFileLinesHeader(s string) (rest string, matched, ok bool) {
+	trimmed := strings.TrimLeft(s, "\r\n")
+	if !strings.HasPrefix(trimmed, "Read file ") {
+		return s, false, false
+	}
+	firstLine, after, hasNL := strings.Cut(trimmed, "\n")
+	firstLine = strings.TrimSuffix(firstLine, "\r")
+	_, rangePart, hasLines := strings.Cut(firstLine, ", lines ")
+	if !hasLines {
+		return s, false, false
+	}
+	if !hasNL {
+		return "", true, false
+	}
+	rangePart = strings.TrimSpace(rangePart)
+	startStr, _, _ := strings.Cut(rangePart, "-")
+	startLine, err := strconv.Atoi(strings.TrimSpace(startStr))
+	if err != nil || startLine != 1 {
+		return "", true, false
+	}
+	return after, true, true
 }
 
 func hasCodexOutputHeader(s string) bool {
@@ -1190,11 +1419,12 @@ func unwrapXMLFileEnvelope(s string) string {
 	return rest
 }
 
-// parseSkillFrontmatterName extracts and validates the top-level YAML
-// frontmatter "name" field from the start of a SKILL.md document, handling
-// both plain text and 1-based line-numbered outputs (e.g. Claude Read "1→",
-// OpenCode "00001| ", cat -n "1\t", or "1: ").
-func parseSkillFrontmatterName(text string) string {
+// parseSkillFrontmatterName extracts the raw top-level YAML frontmatter
+// "name" field from the start of a SKILL.md document, handling both plain
+// text and 1-based line-numbered outputs (e.g. Claude Read "1→", OpenCode
+// "00001| ", cat -n "1\t", or "1: "). When maxLines > 0, scanning stops
+// after maxLines frontmatter lines; 0 scans up to maxSkillFrontmatterSize.
+func parseSkillFrontmatterName(text string, maxLines int) string {
 	text = strings.TrimPrefix(text, "\ufeff")
 	if len(text) > maxSkillFrontmatterSize {
 		text = text[:maxSkillFrontmatterSize]
@@ -1209,7 +1439,11 @@ func parseSkillFrontmatterName(text string) string {
 	numbered := false
 	if firstLine != "---" && strings.TrimRight(firstLine, " \t") != "---" {
 		stripped, detectedSep, ok := stripLineNumberPrefix(firstLine, 1, "")
-		if !ok || strings.TrimRight(stripped, " \t") != "---" {
+		if !ok {
+			return ""
+		}
+		stripped = strings.TrimPrefix(stripped, "\ufeff")
+		if strings.TrimRight(stripped, " \t") != "---" {
 			return ""
 		}
 		sep = detectedSep
@@ -1221,7 +1455,10 @@ func parseSkillFrontmatterName(text string) string {
 	closed := false
 	allYAML := true
 
-	for lineNum := 2; lineNum <= maxFrontmatterLines+1; lineNum++ {
+	for lineNum := 2; maxLines <= 0 || lineNum <= maxLines+1; lineNum++ {
+		if rest == "" {
+			break
+		}
 		line, after, more := strings.Cut(rest, "\n")
 		line = strings.TrimSuffix(line, "\r")
 		if numbered {

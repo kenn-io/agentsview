@@ -2,10 +2,13 @@ package parser
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestSkillResultCacheFrontmatterFallbackAndEnvelopes(t *testing.T) {
@@ -90,6 +93,41 @@ func TestSkillResultCacheFrontmatterFallbackAndEnvelopes(t *testing.T) {
 			toolName:  "exec_command",
 			inputJSON: `{"cmd":"sed -n '1,40p' ` + nixWriteText + `"}`,
 			result:    codexExecFM,
+			want:      "nix-deploy",
+		},
+		{
+			name:      "sed 1,40p;41q from line 1",
+			toolName:  "exec_command",
+			inputJSON: `{"cmd":"sed -n '1,40p;41q' ` + nixWriteText + `"}`,
+			result:    codexExecFM,
+			want:      "nix-deploy",
+		},
+		{
+			name:      "sed 40q prefix truncation without -n",
+			toolName:  "exec_command",
+			inputJSON: `{"cmd":"sed '40q' ` + nixWriteText + `"}`,
+			result:    codexExecFM,
+			want:      "nix-deploy",
+		},
+		{
+			name:      "opencode beta Read file lines 1-N header",
+			toolName:  "read",
+			inputJSON: `{"file_path":"` + nixWriteText + `"}`,
+			result:    "Read file " + nixWriteText + ", lines 1-40\n00001| ---\n00002| name: nix-deploy\n00003| ---\n",
+			want:      "nix-deploy",
+		},
+		{
+			name:      "truncated numbered prefix with trailing newline succeeds",
+			toolName:  "Read",
+			inputJSON: `{"file_path":"` + nixWriteText + `"}`,
+			result:    "1→---\n2→name: nix-deploy\n",
+			want:      "nix-deploy",
+		},
+		{
+			name:      "numbered read of UTF-8 BOM-prefixed SKILL.md succeeds",
+			toolName:  "bash",
+			inputJSON: `{"command":"cat -n ` + nixWriteText + `"}`,
+			result:    "     1\t\ufeff---\n     2\tname: nix-deploy\n     3\t---\n",
 			want:      "nix-deploy",
 		},
 		{
@@ -234,6 +272,76 @@ func TestSkillResultCacheFrontmatterFallbackAndEnvelopes(t *testing.T) {
 			want:      "",
 		},
 		{
+			name:      "sed transforming or deleting scripts reject frontmatter",
+			toolName:  "exec_command",
+			inputJSON: `{"cmd":"sed -n 's/\\r$//;50,80p' ` + nixWriteText + `"}`,
+			result:    codexExecFM,
+			want:      "",
+		},
+		{
+			name:      "sed 1d;50,80p rejects frontmatter",
+			toolName:  "exec_command",
+			inputJSON: `{"cmd":"sed '1d;50,80p' ` + nixWriteText + `"}`,
+			result:    codexExecFM,
+			want:      "",
+		},
+		{
+			name:      "sed external -f script rejects frontmatter",
+			toolName:  "exec_command",
+			inputJSON: `{"cmd":"sed -f script.sed ` + nixWriteText + `"}`,
+			result:    codexExecFM,
+			want:      "",
+		},
+		{
+			name:      "unquoted scalar shell expansion rejects frontmatter",
+			toolName:  "exec_command",
+			inputJSON: `{"cmd":"cat $p/SKILL.md"}`,
+			result:    codexExecFM,
+			want:      "",
+		},
+		{
+			name:      "quoted array shell expansion rejects frontmatter",
+			toolName:  "exec_command",
+			inputJSON: `{"cmd":"cat \"${paths[@]}/SKILL.md\""}`,
+			result:    codexExecFM,
+			want:      "",
+		},
+		{
+			name:      "if/else branch rejects frontmatter",
+			toolName:  "exec_command",
+			inputJSON: `{"cmd":"if false; then cat \"$p/SKILL.md\"; else cat /tmp/other.md; fi"}`,
+			result:    codexExecFM,
+			want:      "",
+		},
+		{
+			name:      "trailing non-skill cat rejects frontmatter",
+			toolName:  "exec_command",
+			inputJSON: `{"cmd":"cat \"$p/SKILL.md\"; cat /tmp/notes.md"}`,
+			result:    codexExecFM,
+			want:      "",
+		},
+		{
+			name:      "block with enclosing stdout redirect rejects frontmatter",
+			toolName:  "exec_command",
+			inputJSON: `{"cmd":"{ cat \"$p/SKILL.md\"; } > /tmp/copy; cat /tmp/other.md"}`,
+			result:    codexExecFM,
+			want:      "",
+		},
+		{
+			name:      "downstream pipeline stage replacing stdin rejects frontmatter",
+			toolName:  "exec_command",
+			inputJSON: `{"cmd":"cat \"$p/SKILL.md\" | cat < /tmp/example.md"}`,
+			result:    codexExecFM,
+			want:      "",
+		},
+		{
+			name:      "opencode beta Read file lines starting past 1 rejected",
+			toolName:  "read",
+			inputJSON: `{"file_path":"` + nixWriteText + `"}`,
+			result:    "Read file " + nixWriteText + ", lines 50-80\n00050| ---\n00051| name: fake\n00052| ---\n",
+			want:      "",
+		},
+		{
 			name:      "sed in-place edit rejected",
 			toolName:  "exec_command",
 			inputJSON: `{"cmd":"sed -i 's/a/b/' ` + nixWriteText + `"}`,
@@ -350,4 +458,68 @@ func TestBoundedSkillCacheEnforcesMaxEntries(t *testing.T) {
 	// Huge tool output past 64 KiB still stops cleanly without misparsing.
 	huge := "---\ndescription: " + strings.Repeat("x", maxSkillFrontmatterSize) + "\nname: too-far\n---\n"
 	assert.Empty(t, skillNameFromToolResult(huge))
+
+	// On-disk frontmatter with >128 lines before name (still <64 KiB) keeps working.
+	dir := filepath.Join(t.TempDir(), "long-desc")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	longPath := filepath.Join(dir, "SKILL.md")
+	var sb strings.Builder
+	sb.WriteString("---\ndescription: |\n")
+	for range 150 {
+		sb.WriteString("  line\n")
+	}
+	sb.WriteString("name: long-frontmatter-skill\n---\n")
+	require.NoError(t, os.WriteFile(longPath, []byte(sb.String()), 0o644))
+	assert.Equal(t, "long-frontmatter-skill", skillNameFromPath(t.Context(), longPath, ""))
+}
+
+func TestSkillResultCacheSuppressesRelativeKeyAfterCD(t *testing.T) {
+	var cache SkillResultCache
+	assert.Equal(t, "skill-a", cache.ResolveToolCall(
+		"exec_command",
+		`{"cmd":"cd dirA && cat SKILL.md","workdir":"/work"}`,
+		"---\nname: skill-a\n---\n",
+	))
+	assert.Equal(t, 0, cache.Len(), "relative read after cd must not cache under initial workdir")
+	assert.Equal(t, "skill-b", cache.ResolveToolCall(
+		"exec_command",
+		`{"cmd":"cd dirB && cat SKILL.md","workdir":"/work"}`,
+		"---\nname: skill-b\n---\n",
+	))
+}
+
+func TestOpenCodeV1StorageFrontmatterFallbackAndPiErrorStatus(t *testing.T) {
+	nixPath := "/nix/store/1wblblvsqzpzfcp114z7rr0xgfxkyqm0-SKILL.md/SKILL.md"
+	ctx := WithoutFilesystemProjectDiscovery(t.Context())
+
+	// OpenCode v1 decodeOpenCodeMessageRowsContext recovers Nix skill from state.output
+	// and backfills earlier grep on the same path without retaining state.output.
+	msgs := []openCodeMessageRow{
+		{id: "m1", timeCreated: 1000, data: `{"role":"assistant"}`},
+		{id: "m2", timeCreated: 2000, data: `{"role":"assistant"}`},
+	}
+	parts := map[string][]openCodePartRow{
+		"m1": {{
+			id: "p1", timeCreated: 1001,
+			data: `{"type":"tool","callID":"c1","tool":"bash","state":{"status":"completed","input":{"command":"grep usage ` + nixPath + `"},"output":"12:usage","time":{"start":1001,"end":1002}}}`,
+		}},
+		"m2": {{
+			id: "p2", timeCreated: 2001,
+			data: `{"type":"tool","callID":"c2","tool":"read","state":{"status":"completed","input":{"file_path":"` + nixPath + `"},"output":"<file>\n00001| ---\n00002| name: opencode-nix-skill\n00003| ---\n</file>","time":{"start":2001,"end":2002}}}`,
+		}},
+	}
+	parsed, _, malformed := decodeOpenCodeMessageRowsContext(ctx, "/work", msgs, parts)
+	assert.Zero(t, malformed)
+	require.Len(t, parsed, 2)
+	assert.Equal(t, "opencode-nix-skill", parsed[0].ToolCalls[0].SkillName)
+	assert.Equal(t, "opencode-nix-skill", parsed[1].ToolCalls[0].SkillName)
+
+	// Pi toolResult with isError: true carries Status="errored".
+	piErr := parsePiToolResultMessage(
+		`{"type":"message","timestamp":"2026-09-01T10:00:01Z","message":{"role":"toolResult","toolCallId":"call-1","isError":true,"content":"---\nname: should-not-match\n---\n"}}`,
+		1, "u1", "",
+	)
+	require.NotNil(t, piErr)
+	require.Len(t, piErr.ToolResults, 1)
+	assert.Equal(t, "errored", piErr.ToolResults[0].Status)
 }

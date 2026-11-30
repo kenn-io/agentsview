@@ -1294,6 +1294,66 @@ func TestInferSkillNameShellCommandsAndNixStore(t *testing.T) {
 			want: "foo",
 		},
 		{
+			name: "sed attached -i with unresolved var stays an edit",
+			cmd:  `sed -i"$EXT" 's/a/b/' /skills/foo/SKILL.md`,
+			want: "",
+		},
+		{
+			name: "sed combined -ni with unresolved var stays an edit",
+			cmd:  `sed -ni"$EXT" 's/a/b/' /skills/foo/SKILL.md`,
+			want: "",
+		},
+		{
+			name: "sed long --in-place with unresolved var stays an edit",
+			cmd:  `sed --in-place="$EXT" 's/a/b/' /skills/foo/SKILL.md`,
+			want: "",
+		},
+		{
+			name: "grep attached -C with unresolved var keeps SKILL.md as pattern",
+			cmd:  `grep -C"$N" /skills/foo/SKILL.md notes.txt`,
+			want: "",
+		},
+		{
+			name: "grep long --after-context with unresolved var keeps SKILL.md as pattern",
+			cmd:  `grep --after-context="$N" /skills/foo/SKILL.md notes.txt`,
+			want: "",
+		},
+		{
+			name: "grep attached -D with unresolved var keeps SKILL.md as pattern",
+			cmd:  `grep -D"$ACT" /skills/foo/SKILL.md notes.txt`,
+			want: "",
+		},
+		{
+			name: "rg attached -r with unresolved var keeps SKILL.md as pattern",
+			cmd:  `rg -r"$REP" /skills/foo/SKILL.md notes.txt`,
+			want: "",
+		},
+		{
+			name: "rg attached -g with unresolved var keeps SKILL.md as pattern",
+			cmd:  `rg -g"$GLOB" /skills/foo/SKILL.md notes.txt`,
+			want: "",
+		},
+		{
+			name: "rg attached -E with unresolved var keeps SKILL.md as pattern",
+			cmd:  `rg -E"$ENC" /skills/foo/SKILL.md notes.txt`,
+			want: "",
+		},
+		{
+			name: "grep attached -e with unresolved var preserves pattern and reads SKILL.md",
+			cmd:  `grep -e"$PAT" /skills/foo/SKILL.md`,
+			want: "foo",
+		},
+		{
+			name: "grep long --regexp with unresolved var preserves pattern and reads SKILL.md",
+			cmd:  `grep --regexp="$PAT" /skills/foo/SKILL.md`,
+			want: "foo",
+		},
+		{
+			name: "parent traversal after unresolved var does not hide expansion",
+			cmd:  `cat "/skills/$DIR/../SKILL.md"`,
+			want: "",
+		},
+		{
 			name: "chained unconditional AND assignments persist",
 			cmd:  `base=/a/b && d=$base/foo && cat "$d/SKILL.md"`,
 			want: "foo",

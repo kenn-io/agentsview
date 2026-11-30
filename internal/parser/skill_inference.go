@@ -343,12 +343,13 @@ func extractCallReadPaths(cmd *syntax.CallExpr, redirs []*syntax.Redirect, vars 
 	return out
 }
 
-// evalShellOperand evaluates w like evalShellWord, except that an
-// unresolvable part does not discard the whole word. Everything up to and
-// including the last unresolvable part collapses to a single "$" and the
-// literal text after it is kept, so "$HOME/.claude/skills/foo/SKILL.md"
-// becomes "$/.claude/skills/foo/SKILL.md". The skill folder still names
-// the skill, and the "$" keeps skillNameFromPath from reading the file.
+// evalShellOperand evaluates w like evalShellWord, except that each
+// unresolvable part is replaced in place with "$" instead of discarding
+// the whole word. Literal option prefixes (such as -i"$EXT", --in-place="$EXT",
+// -C"$N", or -e"$PAT") and trailing literal skill folders (such as
+// "$HOME/.claude/skills/foo/SKILL.md" -> "$/.claude/skills/foo/SKILL.md")
+// are both preserved, while the "$" keeps skillNameFromPath from reading
+// the file on disk.
 func evalShellOperand(w *syntax.Word, vars map[string]string) string {
 	var b strings.Builder
 	evalShellOperandParts(&b, w.Parts, vars, false)
@@ -363,7 +364,6 @@ func evalShellOperandParts(b *strings.Builder, parts []syntax.WordPart, vars map
 		}
 		s, ok := evalShellWordParts([]syntax.WordPart{part}, vars, inDblQuote)
 		if !ok {
-			b.Reset()
 			b.WriteString("$")
 			continue
 		}
@@ -902,7 +902,11 @@ func skillFolderHasShellExpansion(path string) bool {
 	if strings.Contains(path, "$(") || strings.ContainsRune(path, '`') {
 		return true
 	}
-	dir := pathpkg.Dir(pathpkg.Clean(strings.ReplaceAll(path, "\\", "/")))
+	slashed := strings.ReplaceAll(path, "\\", "/")
+	if idx := strings.IndexAny(slashed, "$`"); idx >= 0 && strings.Contains(slashed[idx:], "..") {
+		return true
+	}
+	dir := pathpkg.Dir(pathpkg.Clean(slashed))
 	return strings.ContainsAny(pathpkg.Base(dir), "${}")
 }
 
@@ -939,7 +943,7 @@ func skillNameFromFrontmatter(path string) string {
 	if err != nil {
 		return ""
 	}
-	return parseSkillFrontmatterName(string(b))
+	return parseSkillFrontmatterName(string(b), 0)
 }
 
 func skillNameFromParentDir(rawPath string) string {

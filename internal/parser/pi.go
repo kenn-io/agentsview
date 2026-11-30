@@ -784,6 +784,10 @@ func parsePiToolResultMessage(
 	toolUseID := gjson.Get(line, "message.toolCallId").Str
 	content := gjson.Get(line, "message.content")
 	contentLen := toolResultContentLength(content)
+	status := ""
+	if gjson.Get(line, "message.isError").Type == gjson.True {
+		status = "errored"
+	}
 
 	ts := piTimestamp(line)
 
@@ -797,6 +801,7 @@ func parsePiToolResultMessage(
 		ToolResults: []ParsedToolResult{
 			{
 				ToolUseID:     toolUseID,
+				Status:        status,
 				ContentLength: contentLen,
 				ContentRaw:    content.Raw,
 			},

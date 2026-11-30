@@ -1916,8 +1916,9 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		transcriptChanged = transcriptChanged || changed
 	}
 	var insertedResultEvents map[ToolCallPosition][]ToolResultEvent
+	touchedSkillMD := messagesContainSkillMDCall(msgs)
 	for _, resultUpdate := range update.ToolCallResultUpdates {
-		changed, inserted, err := applyToolCallResultUpdateTx(ctx,
+		changed, inserted, skillTouched, err := applyToolCallResultUpdateTx(ctx,
 			tx, sessionID, resultUpdate,
 			update.BlockedResultCategories, policy, db.AssetsDir(),
 		)
@@ -1925,6 +1926,7 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 			return false, err
 		}
 		transcriptChanged = transcriptChanged || changed
+		touchedSkillMD = touchedSkillMD || skillTouched
 		if len(inserted) > 0 {
 			if insertedResultEvents == nil {
 				insertedResultEvents = make(map[ToolCallPosition][]ToolResultEvent)
@@ -1934,6 +1936,13 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 				insertedResultEvents[key], inserted...,
 			)
 		}
+	}
+	if touchedSkillMD {
+		backfilled, err := reconcileSessionSkillCacheTx(ctx, tx, sessionID)
+		if err != nil {
+			return false, err
+		}
+		transcriptChanged = transcriptChanged || backfilled
 	}
 	if transcriptChanged {
 		if err := bumpIncrementalTranscriptRevisionTx(ctx, tx, sessionID, msgs, update, db.usageOnlyStorage()); err != nil {
@@ -3962,7 +3971,7 @@ func applyToolCallSubagentLinkTx(ctx context.Context,
 				events[i].SubagentSessionID = currentSubagent
 			}
 		}
-		changed, _, err := applyToolCallResultUpdateTx(ctx, tx, sessionID, ToolCallResultUpdate{
+		changed, _, _, err := applyToolCallResultUpdateTx(ctx, tx, sessionID, ToolCallResultUpdate{
 			ToolUseID: link.ToolUseID,
 			Position:  ToolCallPosition{MessageOrdinal: messageOrdinal, CallIndex: callIndex},
 			Events:    events,
@@ -4019,16 +4028,16 @@ func applyToolCallResultUpdateTx(ctx context.Context,
 	tx *sql.Tx, sessionID string, update ToolCallResultUpdate,
 	blockedResultCategories map[string]bool,
 	imagePolicy config.ToolResultImages, assetsDir string,
-) (bool, []ToolResultEvent, error) {
+) (bool, []ToolResultEvent, bool, error) {
 	if strings.TrimSpace(update.ToolUseID) == "" || len(update.Events) == 0 {
-		return false, nil, nil
+		return false, nil, false, nil
 	}
 
 	position := update.Position
 	var toolCallID int64
-	var category string
+	var category, toolName, inputJSON, existingSkillName string
 	if err := tx.QueryRowContext(ctx,
-		`SELECT tc.id, tc.category
+		`SELECT tc.id, tc.category, tc.tool_name, COALESCE(tc.input_json, ''), COALESCE(tc.skill_name, '')
 		 FROM tool_calls tc
 		 JOIN messages m ON m.id = tc.message_id
 		 WHERE tc.session_id = ? AND m.session_id = tc.session_id AND m.ordinal = ?
@@ -4036,31 +4045,32 @@ func applyToolCallResultUpdateTx(ctx context.Context,
 		   AND COALESCE(tc.tool_use_id, '') = ?`,
 		sessionID, position.MessageOrdinal, position.CallIndex,
 		update.ToolUseID,
-	).Scan(&toolCallID, &category); err != nil {
+	).Scan(&toolCallID, &category, &toolName, &inputJSON, &existingSkillName); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return false, nil, nil
+			return false, nil, false, nil
 		}
-		return false, nil, fmt.Errorf(
+		return false, nil, false, fmt.Errorf(
 			"checking tool result target for %s/%s: %w",
 			sessionID, update.ToolUseID, err,
 		)
 	}
+	skillTouched := strings.Contains(inputJSON, "SKILL.md")
 
 	var missing bool
 	if err := tx.QueryRowContext(ctx, toolResultMetadataMissingSQL,
 		sessionID, position.MessageOrdinal, position.CallIndex,
 	).Scan(&missing); err != nil {
-		return false, nil, fmt.Errorf("checking tool result metadata: %w", err)
+		return false, nil, false, fmt.Errorf("checking tool result metadata: %w", err)
 	}
 	if missing {
-		return false, nil, ErrToolResultMetadataMissing
+		return false, nil, false, ErrToolResultMetadataMissing
 	}
 	// Deduplication probes raw identity directly, and the summary reads
 	// only the call's distinct agents. Full and staged writes initialize
 	// summary state lazily on their first late result, after verifying that
 	// the stored events retain their raw metadata.
 	if err := ensureToolCallAgentStateTx(ctx, tx, sessionID, position); err != nil {
-		return false, nil, err
+		return false, nil, false, err
 	}
 	var nextEventIndex int
 	if err := tx.QueryRowContext(ctx,
@@ -4070,7 +4080,7 @@ func applyToolCallResultUpdateTx(ctx context.Context,
 		   AND call_index = ?`,
 		sessionID, position.MessageOrdinal, position.CallIndex,
 	).Scan(&nextEventIndex); err != nil {
-		return false, nil, fmt.Errorf(
+		return false, nil, false, fmt.Errorf(
 			"reading next event index for %s/%s: %w",
 			sessionID, update.ToolUseID, err,
 		)
@@ -4139,12 +4149,12 @@ func applyToolCallResultUpdateTx(ctx context.Context,
 					nilIfEmpty(stored.AgentID), stored.Status, stored.RawContentDigest,
 				)
 				if err != nil {
-					return false, nil, fmt.Errorf("linking existing tool result for %s/%s: %w",
+					return false, nil, false, fmt.Errorf("linking existing tool result for %s/%s: %w",
 						sessionID, update.ToolUseID, err)
 				}
 				count, err := result.RowsAffected()
 				if err != nil {
-					return false, nil, fmt.Errorf("counting linked tool results for %s/%s: %w",
+					return false, nil, false, fmt.Errorf("counting linked tool results for %s/%s: %w",
 						sessionID, update.ToolUseID, err)
 				}
 				metadataChanged = metadataChanged || count > 0
@@ -4152,7 +4162,7 @@ func applyToolCallResultUpdateTx(ctx context.Context,
 			continue // equivalent event already stored
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
-			return false, nil, fmt.Errorf(
+			return false, nil, false, fmt.Errorf(
 				"checking tool result equivalence for %s/%s: %w",
 				sessionID, update.ToolUseID, err,
 			)
@@ -4168,26 +4178,37 @@ func applyToolCallResultUpdateTx(ctx context.Context,
 		})
 	}
 	if len(insertRows) == 0 {
-		return metadataChanged, nil, nil
+		return metadataChanged, nil, skillTouched, nil
 	}
 	if err := insertToolResultEventsTx(tx, insertRows); err != nil {
-		return false, nil, err
+		return false, nil, false, err
 	}
 	if err := upsertToolCallAgentStateRows(tx, insertRows); err != nil {
-		return false, nil, err
+		return false, nil, false, err
 	}
 
 	summary, err := summarizeToolCallFromStateTx(ctx,
 		tx, sessionID, position,
 	)
 	if err != nil {
-		return false, nil, err
+		return false, nil, false, err
 	}
 	resultLength, err := summarizeToolCallLengthFromStateTx(ctx,
 		tx, sessionID, position,
 	)
 	if err != nil {
-		return false, nil, err
+		return false, nil, false, err
+	}
+	var inferredSkill string
+	if existingSkillName == "" && skillTouched {
+		candidateSummary := summary
+		if blocked {
+			candidateSummary = latestUnblockedIncomingContent(incoming)
+		}
+		if candidateSummary != "" && !latestIncomingEventErrored(incoming) {
+			var cache parser.SkillResultCache
+			inferredSkill = cache.ResolveToolCall(toolName, inputJSON, candidateSummary)
+		}
 	}
 	var storedSummary string
 	if !blocked {
@@ -4207,22 +4228,141 @@ func applyToolCallResultUpdateTx(ctx context.Context,
 			imagePolicy,
 		)
 		if err != nil {
-			return false, nil, err
+			return false, nil, false, err
 		}
 		storedSummary = DedupToolCallResultSummary(summary, sole)
 	}
-	if _, err := tx.ExecContext(ctx,
+	if inferredSkill != "" {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE tool_calls
+			 SET result_content_length = ?, result_content = ?,
+			     skill_name = CASE WHEN COALESCE(skill_name, '') = '' THEN ? ELSE skill_name END
+			 WHERE id = ?`,
+			resultLength, storedSummary, inferredSkill, toolCallID,
+		); err != nil {
+			return false, nil, false, fmt.Errorf(
+				"updating tool result summary for %s/%s: %w",
+				sessionID, update.ToolUseID, err,
+			)
+		}
+	} else if _, err := tx.ExecContext(ctx,
 		`UPDATE tool_calls
 		 SET result_content_length = ?, result_content = ?
 		 WHERE id = ?`,
 		resultLength, storedSummary, toolCallID,
 	); err != nil {
-		return false, nil, fmt.Errorf(
+		return false, nil, false, fmt.Errorf(
 			"updating tool result summary for %s/%s: %w",
 			sessionID, update.ToolUseID, err,
 		)
 	}
-	return true, inserted, nil
+	return true, inserted, skillTouched, nil
+}
+
+func messagesContainSkillMDCall(msgs []Message) bool {
+	for i := range msgs {
+		for j := range msgs[i].ToolCalls {
+			if strings.Contains(msgs[i].ToolCalls[j].InputJSON, "SKILL.md") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func latestUnblockedIncomingContent(events []ToolResultEvent) string {
+	for _, ev := range slices.Backward(events) {
+		if ev.SummaryParticipates != nil && !*ev.SummaryParticipates {
+			continue
+		}
+		if strings.TrimSpace(ev.Content) == "" {
+			continue
+		}
+		return ev.Content
+	}
+	return ""
+}
+
+func latestIncomingEventErrored(events []ToolResultEvent) bool {
+	for _, ev := range slices.Backward(events) {
+		if ev.SummaryParticipates != nil && !*ev.SummaryParticipates {
+			continue
+		}
+		if strings.TrimSpace(ev.Content) == "" && ev.Status == "" {
+			continue
+		}
+		return parser.IsSkillToolResultErrorStatus(ev.Status)
+	}
+	return false
+}
+
+// reconcileSessionSkillCacheTx shares concrete-path skill names across
+// incremental batches within one session so earlier or later grep/tail/offset
+// reads of the same concrete SKILL.md path match full-session ingestion.
+func reconcileSessionSkillCacheTx(
+	ctx context.Context, tx *sql.Tx, sessionID string,
+) (bool, error) {
+	rows, err := tx.QueryContext(ctx,
+		`SELECT id, tool_name, COALESCE(input_json, ''), COALESCE(skill_name, '')
+		 FROM tool_calls
+		 WHERE session_id = ? AND input_json LIKE '%SKILL.md%'
+		 ORDER BY id`,
+		sessionID,
+	)
+	if err != nil {
+		return false, fmt.Errorf("querying session SKILL.md calls for %s: %w", sessionID, err)
+	}
+	defer rows.Close()
+
+	type pendingRow struct {
+		id        int64
+		toolName  string
+		inputJSON string
+	}
+	var cache parser.SkillResultCache
+	var pending []pendingRow
+	for rows.Next() {
+		var id int64
+		var toolName, inputJSON, skillName string
+		if err := rows.Scan(&id, &toolName, &inputJSON, &skillName); err != nil {
+			return false, err
+		}
+		if skillName != "" {
+			if key := parser.SkillReadCacheKey(toolName, inputJSON); key != "" {
+				cache.Seed(key, skillName)
+			}
+			continue
+		}
+		pending = append(pending, pendingRow{id: id, toolName: toolName, inputJSON: inputJSON})
+	}
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	if err := rows.Close(); err != nil {
+		return false, err
+	}
+	if cache.Len() == 0 || len(pending) == 0 {
+		return false, nil
+	}
+
+	updated := false
+	for _, row := range pending {
+		name := cache.LookupForToolCall(row.toolName, row.inputJSON)
+		if name == "" {
+			continue
+		}
+		res, err := tx.ExecContext(ctx,
+			`UPDATE tool_calls SET skill_name = ? WHERE id = ? AND COALESCE(skill_name, '') = ''`,
+			name, row.id,
+		)
+		if err != nil {
+			return false, fmt.Errorf("backfilling session skill_name for %s/%d: %w", sessionID, row.id, err)
+		}
+		if n, err := res.RowsAffected(); err == nil && n > 0 {
+			updated = true
+		}
+	}
+	return updated, nil
 }
 
 // SystemMessageFingerprint returns the ordered, comma-separated list of

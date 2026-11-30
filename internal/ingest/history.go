@@ -3,6 +3,7 @@ package ingest
 import (
 	"context"
 	"slices"
+	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -245,6 +246,14 @@ func reconcileClaudePersistedToolResults(
 	for _, pos := range touched {
 		call := &candidate.Messages[pos.mi].ToolCalls[pos.ci]
 		if options.BlockedResultCategories[call.Category] {
+			if call.SkillName == "" && strings.Contains(call.InputJSON, "SKILL.md") &&
+				!latestToolResultEventErrored(call.ResultEvents) {
+				if summary, err := SummarizeToolResultEventsContext(ctx, call.ResultEvents); err == nil && summary != "" {
+					if name := skillCache.ResolveToolCall(call.ToolName, call.InputJSON, summary); name != "" {
+						call.SkillName = name
+					}
+				}
+			}
 			call.ResultContent = ""
 			for k := range call.ResultEvents {
 				call.ResultEvents[k].Content = ""

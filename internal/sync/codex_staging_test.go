@@ -1250,6 +1250,10 @@ func TestCodexStagingSkillFrontmatterFallbackParity(t *testing.T) {
 		// Call 5: later unresolved shell var without frontmatter stays empty.
 		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call_dyn_empty", `{"cmd":"cat \"$p/SKILL.md\""}`, "2026-09-01T10:00:10Z"),
 		testjsonl.CodexFunctionCallOutputJSON("call_dyn_empty", "Chunk ID: e\nProcess exited with code 0\nOutput:\nplain output\n", "2026-09-01T10:00:11Z"),
+		// Call 6: multi-event call where a later event supersedes earlier frontmatter with non-frontmatter.
+		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call_superseded", `{"cmd":"cat \"$q/SKILL.md\""}`, "2026-09-01T10:00:12Z"),
+		testjsonl.CodexFunctionCallOutputJSON("call_superseded", "Chunk ID: f1\nProcess exited with code 0\nOutput:\n---\nname: stale-skill\n---\n", "2026-09-01T10:00:13Z"),
+		testjsonl.CodexFunctionCallOutputJSON("call_superseded", "Chunk ID: f2\nProcess exited with code 1\nOutput:\nfailed\n", "2026-09-01T10:00:14Z"),
 	)
 
 	root := t.TempDir()
@@ -1260,7 +1264,7 @@ func TestCodexStagingSkillFrontmatterFallbackParity(t *testing.T) {
 		[]byte(body), 0o644,
 	))
 
-	wantSkills := []string{"nix-deploy", "nix-deploy", "nix-deploy", "dynamic-skill", ""}
+	wantSkills := []string{"nix-deploy", "nix-deploy", "nix-deploy", "dynamic-skill", "", ""}
 	for _, tc := range []struct {
 		name    string
 		blocked []string
@@ -1299,6 +1303,74 @@ func TestCodexStagingSkillFrontmatterFallbackParity(t *testing.T) {
 			staged := run(1)           // force staged streaming path
 			assert.Equal(t, wantSkills, collecting, "collecting path")
 			assert.Equal(t, wantSkills, staged, "staged path must match collecting path")
+		})
+	}
+}
+
+func TestCodexIncrementalLateToolResultResolvesAndBackfillsSkillName(t *testing.T) {
+	nixPath := "/nix/store/1wblblvsqzpzfcp114z7rr0xgfxkyqm0-SKILL.md/SKILL.md"
+	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122baa"
+
+	chunk1 := testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(uuid, "/work", "codex_cli_rs", "2026-09-01T10:00:00Z"),
+		testjsonl.CodexMsgJSON("user", "inspect nix skill", "2026-09-01T10:00:01Z"),
+		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call_grep", `{"cmd":"grep usage `+nixPath+`"}`, "2026-09-01T10:00:02Z"),
+		testjsonl.CodexFunctionCallOutputJSON("call_grep", "Chunk ID: a\nProcess exited with code 0\nOutput:\n12:usage notes\n", "2026-09-01T10:00:03Z"),
+		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call_cat", `{"cmd":"cat `+nixPath+`"}`, "2026-09-01T10:00:04Z"),
+	)
+	chunk2 := testjsonl.CodexFunctionCallOutputJSON(
+		"call_cat",
+		"Chunk ID: b\nProcess exited with code 0\nOutput:\n---\nname: nix-deploy\n---\n",
+		"2026-09-01T10:00:05Z",
+	) + "\n"
+
+	for _, tc := range []struct {
+		name    string
+		blocked []string
+	}{
+		{name: "unblocked"},
+		{name: "blocked_bash", blocked: []string{"Bash"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			day := filepath.Join(root, "2026", "09", "01")
+			require.NoError(t, os.MkdirAll(day, 0o755))
+			path := filepath.Join(day, "rollout-2026-09-01T10-00-00-"+uuid+".jsonl")
+			require.NoError(t, os.WriteFile(path, []byte(chunk1), 0o644))
+
+			database := openTestDB(t)
+			engine := NewEngine(t.Context(), database, EngineConfig{
+				AgentDirs:                         map[parser.AgentType][]string{parser.AgentCodex: {root}},
+				Machine:                           "local",
+				DisableFilesystemProjectDiscovery: true,
+				BlockedResultCategories:           tc.blocked,
+			})
+			t.Cleanup(engine.Close)
+
+			stats := engine.SyncAll(t.Context(), nil)
+			require.Zero(t, stats.Failed)
+			require.Equal(t, 1, stats.Synced)
+
+			// Append late tool output in a second sync batch.
+			f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+			require.NoError(t, err)
+			_, err = f.WriteString(chunk2)
+			require.NoError(t, err)
+			require.NoError(t, f.Close())
+
+			stats = engine.SyncAll(t.Context(), nil)
+			require.Zero(t, stats.Failed)
+			require.Equal(t, 1, stats.Synced)
+
+			msgs, err := database.GetAllMessages(t.Context(), "codex:"+uuid)
+			require.NoError(t, err)
+			var skills []string
+			for _, m := range msgs {
+				for _, call := range m.ToolCalls {
+					skills = append(skills, call.SkillName)
+				}
+			}
+			assert.Equal(t, []string{"nix-deploy", "nix-deploy"}, skills)
 		})
 	}
 }
