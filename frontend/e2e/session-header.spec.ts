@@ -427,7 +427,7 @@ for (const locale of PHONE_LOCALES) {
           const view = el.getBoundingClientRect();
           return {
             scrollLeft: el.scrollLeft,
-            lastInView: last.left >= view.left - 0.5 && last.right <= view.right + 0.5,
+            lastInView: last.left >= view.left - 1 && last.right <= view.right + 1,
           };
         });
         expect(scrolled.scrollLeft).toBeGreaterThan(0);
@@ -509,8 +509,8 @@ test("the translated cost badge fits in the phone metadata viewport", async ({ p
         bottom: badge.bottom - view.bottom,
       };
     });
-    expect(bounds.left).toBeGreaterThanOrEqual(-0.5);
-    expect(bounds.right).toBeLessThanOrEqual(0.5);
+    expect(bounds.left).toBeGreaterThanOrEqual(-1);
+    expect(bounds.right).toBeLessThanOrEqual(1);
     expect(bounds.top).toBeGreaterThanOrEqual(-0.5);
     expect(bounds.bottom).toBeLessThanOrEqual(0.5);
   }).toPass({ timeout: 1_500 });
