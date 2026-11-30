@@ -9,6 +9,11 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
+func (c RawToolCall) repairOutcome(agent string, failed bool) repairOutcome {
+	_, repair := c.outcomes(agent, failed)
+	return repair
+}
+
 func TestExecutionEnvelopeScope(t *testing.T) {
 	cmd := RawToolCall{Category: "Bash", EventSource: "function_call_output", LastEventContent: `{"output":"","metadata":{"exit_code":1}}`}
 	assert.Equal(t, repairPassed, cmd.repairOutcome("claude", false))

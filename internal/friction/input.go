@@ -64,47 +64,53 @@ const (
 	repairPassed
 )
 
-func (c RawToolCall) repairOutcome(agent string, failed bool) repairOutcome {
+// outcomes decides whether to file this call and whether it repairs an earlier one.
+func (c RawToolCall) outcomes(agent string, failed bool) (bool, repairOutcome) {
 	switch c.EventStatus {
 	case "failed", "error", "errored", "denied", "cancelled":
-		return repairFailed
+		return failed || agent == string(parser.AgentTraeX), repairFailed
 	}
 	if c.EventStatus != "" && !signals.IsCompletedToolStatus(c.EventStatus) {
-		return repairUnknown
+		return failed, repairUnknown
 	}
 	switch c.EventSource {
 	case "wait_output", "subagent_notification", "progress":
 		// These describe a child or an update, not the call's completion.
-		return repairUnknown
+		return failed, repairUnknown
 	case "tool_result", "function_call_output", "custom_tool_call_output", "tool_execution":
 	default:
 		if !signals.IsCompletedToolStatus(c.EventStatus) {
-			return repairUnknown
+			return failed, repairUnknown
 		}
 	}
 	if c.LastEventContent == "" && c.EventContentLength != 0 {
-		return repairUnknown // stripped by storage policy
+		return failed, repairUnknown // stripped by storage policy
 	}
 	if c.Category == "Bash" || (c.Category == "" && parser.NormalizeToolCategory(c.ToolName) == "Bash") {
 		if (c.EventSource == "function_call_output" || c.EventSource == "custom_tool_call_output") && parser.IsCodexFormatAgent(parser.AgentType(agent)) {
-			if outcome, ok := codexExecOutcome(c.LastEventContent, failed); ok {
-				return outcome
-			}
-			if c.EventStatus == "success" {
-				// The parser sets this only for a verified zero-exit envelope,
-				// whose stdout may quote failure text.
-				return repairPassed
+			text := strings.TrimSpace(c.LastEventContent)
+			if agent == string(parser.AgentTraeX) && !strings.HasPrefix(text, "[") {
+				// TraeX archives joined stdout. Only a terminal exit in the whole
+				// result can supersede the content heuristic for an error finding.
+				if outcome, ok := codexTextOutcome(text); ok {
+					if outcome != repairUnknown && (c.EventStatus == "" || c.EventStatus == "completed") {
+						failed = outcome == repairFailed
+					}
+					return failed, outcome
+				}
+			} else if outcome, ok := codexExecOutcome(text, failed); ok {
+				return failed, outcome
 			}
 		}
 		if negativeResult.MatchString(c.LastEventContent) ||
 			(c.ResultContent != c.LastEventContent && negativeResult.MatchString(c.ResultContent)) {
-			return repairFailed
+			return failed, repairFailed
 		}
 	}
 	if failed {
-		return repairFailed
+		return failed, repairFailed
 	}
-	return repairPassed
+	return failed, repairPassed
 }
 
 var (
@@ -409,10 +415,10 @@ func BuildSessionInput(subjectID string, dims Dims, isSubAgent bool, msgs []RawM
 		if c.EventStatus != "" && c.LastEventContent != "" {
 			text = c.LastEventContent
 		}
-		failed := signals.IsFailure(c.row())
+		failed, outcome := c.outcomes(dims.Agent, signals.IsFailure(c.row()))
 		in.Messages = append(in.Messages, Message{
 			Ordinal: c.MessageOrdinal, Role: "tool", Text: text,
-			Failed: failed, Passed: c.repairOutcome(dims.Agent, failed) == repairPassed, InputJSON: c.repairInput(dims.Agent),
+			Failed: failed, Passed: outcome == repairPassed, InputJSON: c.repairInput(dims.Agent),
 			ToolName: c.ToolName, NoiseName: NoiseToolName(c.ToolName, c.Category),
 			CallIndex: c.CallIndex, Timestamp: callTime(c),
 		})

@@ -163,7 +163,7 @@ func TestTraeXFrictionRetryBlocks(t *testing.T) {
 	}
 	t.Run("custom output", func(t *testing.T) {
 		check(t, parser.AgentTraeX, nil, customRetryOutput{"errored", "tool unavailable"},
-			customRetryOutput{"", blocks("log", `{"session_id":1}`)})
+			customRetryOutput{"", blocks(`{"sess`, `ion_id":1}`)})
 		check(t, parser.AgentTraeX, new(2), customRetryOutput{"errored", "tool unavailable"}, customRetryOutput{"", "ok"})
 	})
 	for _, tc := range []struct {
@@ -207,7 +207,8 @@ func TestTraeXFrictionRetryBlocks(t *testing.T) {
 		{"nonzero exit header after log", blocks("log\n", "Exit code: 1\nWall time: 1 second\nOutput:\nboom"), nil},
 		{"zero exit header after log", blocks("log\n", "Exit code: 0\nWall time: 1 second\nOutput:\nexit status 1"), new(2)},
 	} {
-		for _, agent := range []parser.AgentType{parser.AgentCodex, parser.AgentTraeX} {
+		// These providers archive native block arrays, preserving their boundaries.
+		for _, agent := range []parser.AgentType{parser.AgentCodex, parser.AgentAugureCode, parser.AgentInterpreter} {
 			t.Run(string(agent)+"/"+tc.name, func(t *testing.T) {
 				check(t, agent, tc.want, "command not found", tc.retry)
 			})
@@ -219,10 +220,10 @@ func TestTraeXFrictionRetryBlocks(t *testing.T) {
 			output       any
 			want         *int
 		}{
-			{"completed running handle", "completed", blocks("log", `{"session_id":1}`), nil},
-			{"completed failed chunk", "completed", blocks("log", `{"chunk_id":"c1","output":"","metadata":{"exit_code":1}}`), nil},
-			{"completed zero chunk", "completed", blocks("log", `{"chunk_id":"c1","output":"exit status 1","metadata":{"exit_code":0}}`), new(2)},
-			{"errored zero chunk", "errored", blocks("log", `{"chunk_id":"c1","output":"ok","metadata":{"exit_code":0}}`), nil},
+			{"completed running handle", "completed", blocks(`{"session_id":1}`), nil},
+			{"completed failed chunk", "completed", blocks(`{"chunk_id":"c1","output":"","metadata":{"exit_code":1}}`), nil},
+			{"completed zero chunk", "completed", blocks(`{"chunk_id":"c1","output":"exit status 1","metadata":{"exit_code":0}}`), new(2)},
+			{"errored zero chunk", "errored", blocks(`{"chunk_id":"c1","output":"ok","metadata":{"exit_code":0}}`), nil},
 		} {
 			t.Run(string(agent)+"/custom "+tc.name, func(t *testing.T) {
 				check(t, agent, tc.want, customRetryOutput{"errored", "tool unavailable"}, customRetryOutput{tc.status, tc.output})
@@ -236,79 +237,85 @@ func TestTraeXFrictionRetryBlocks(t *testing.T) {
 		for _, tc := range []struct {
 			name         string
 			outputs      []any
-			wantStatuses []string
-			wantErrors   []int
+			wantStatuses [2]string
 			wantRepair   *int
 		}{
 			{
-				name:         "split failed empty envelope",
-				outputs:      []any{blocks(`{"metadata":{"exit_code":1},`, `"output":""}`), "ok"},
-				wantStatuses: []string{"errored", ""},
-				wantErrors:   []int{1},
-				wantRepair:   new(2),
+				name:       "split failed empty envelope",
+				outputs:    []any{blocks(`{"metadata":{"exit_code":1},`, `"output":""}`), "ok"},
+				wantRepair: new(2),
 			},
 			{
-				name:         "single failed empty envelope",
-				outputs:      []any{blocks(`{"metadata":{"exit_code":1},"output":""}`), "ok"},
-				wantStatuses: []string{"errored", ""},
-				wantErrors:   []int{1},
-				wantRepair:   new(2),
+				name:       "single failed empty envelope",
+				outputs:    []any{blocks(`{"metadata":{"exit_code":1},"output":""}`), "ok"},
+				wantRepair: new(2),
 			},
 			{
-				name:         "split zero envelope quoting failure",
-				outputs:      []any{"command not found", blocks(`{"metadata":{"exit_code":0},`, `"output":"command not found"}`)},
-				wantStatuses: []string{"", "success"},
-				wantErrors:   []int{1},
-				wantRepair:   new(2),
+				name:       "split zero envelope quoting failure",
+				outputs:    []any{"command not found", blocks(`{"metadata":{"exit_code":0},`, `"output":"command not found"}`)},
+				wantRepair: new(2),
 			},
 			{
-				name:         "single zero envelope quoting failure",
-				outputs:      []any{"command not found", blocks(`{"metadata":{"exit_code":0},"output":"command not found"}`)},
-				wantStatuses: []string{"", "success"},
-				wantErrors:   []int{1},
-				wantRepair:   new(2),
+				name:       "single zero envelope quoting failure",
+				outputs:    []any{"command not found", blocks(`{"metadata":{"exit_code":0},"output":"command not found"}`)},
+				wantRepair: new(2),
 			},
 			{
-				name:         "split truncated metadata envelope",
-				outputs:      []any{"command not found", blocks("log:", `{"output":"ok","met`, `adata":{"exit_code":0`)},
-				wantStatuses: []string{"", "running"},
-				wantErrors:   []int{1},
-				wantRepair:   nil,
+				name:       "split truncated metadata envelope",
+				outputs:    []any{"command not found", blocks(`{"output":"ok","met`, `adata":{"exit_code":0`)},
+				wantRepair: nil,
 			},
 			{
-				name:         "merged truncated metadata envelope",
-				outputs:      []any{"command not found", blocks("log:", `{"output":"ok","metadata":{"exit_code":0`)},
-				wantStatuses: []string{"", "running"},
-				wantErrors:   []int{1},
-				wantRepair:   nil,
+				name:       "merged truncated metadata envelope",
+				outputs:    []any{"command not found", blocks(`{"output":"ok","metadata":{"exit_code":0`)},
+				wantRepair: nil,
 			},
 			{
-				name:         "truncated business metadata labels preserves finding",
-				outputs:      []any{blocks("command not found\n", `{"metadata":{"labels":{"app":"api"`), "ok"},
-				wantStatuses: []string{"", ""},
-				wantErrors:   []int{1},
-				wantRepair:   new(2),
+				name:       "truncated business metadata labels preserves finding",
+				outputs:    []any{blocks("command not found\n", `{"metadata":{"labels":{"app":"api"`), "ok"},
+				wantRepair: new(2),
 			},
 			{
-				name:         "js object literal after empty metadata preserves finding",
-				outputs:      []any{blocks("command not found\n", `{"metadata": {}, output: getReport()}`), "ok"},
-				wantStatuses: []string{"", ""},
-				wantErrors:   []int{1},
-				wantRepair:   new(2),
+				name:       "js object literal after empty metadata preserves finding",
+				outputs:    []any{blocks("command not found\n", `{"metadata": {}, output: getReport()}`), "ok"},
+				wantRepair: new(2),
 			},
 			{
-				name:         "split js object literal after valid metadata preserves finding",
-				outputs:      []any{blocks("command not found\n", `{"metadata":{"exit_code":1},`, ` output: getReport()}`), "ok"},
-				wantStatuses: []string{"", ""},
-				wantErrors:   []int{1},
-				wantRepair:   new(2),
+				name:       "split js object literal after valid metadata preserves finding",
+				outputs:    []any{blocks("command not found\n", `{"metadata":{"exit_code":1},`, ` output: getReport()}`), "ok"},
+				wantRepair: new(2),
 			},
 			{
-				name:         "split truncated object with late unknown key preserves finding",
-				outputs:      []any{blocks("command not found\n", `{"metadata":{"exit_code":0`, `},"kind":"Pod"`), "ok"},
-				wantStatuses: []string{"", ""},
-				wantErrors:   []int{1},
-				wantRepair:   new(2),
+				name:       "split truncated object with late unknown key preserves finding",
+				outputs:    []any{blocks("command not found\n", `{"metadata":{"exit_code":0`, `},"kind":"Pod"`), "ok"},
+				wantRepair: new(2),
+			},
+			{
+				name: "whole live handle", outputs: []any{"command not found", blocks(`{"sess`, `ion_id":"s1"}`)},
+			},
+			{
+				name: "nested handle in JS stdout", outputs: []any{blocks("command not found\n", `{"context":`, `{"session_id":1}`, `, output: getReport()}`), "ok"},
+				wantRepair: new(2),
+			},
+			{
+				name: "zero exit header quoting failure", outputs: []any{"command not found", blocks("Exit code: 0\n", "Wall time: 1 second\nOutput:\ncommand not found")},
+				wantRepair: new(2),
+			},
+			{
+				name: "nonzero exit header without stdout", outputs: []any{blocks("Exit code: 1\n", "Wall time: 1 second\nOutput:\n"), "ok"},
+				wantRepair: new(2),
+			},
+			{
+				name: "provider failure overrides zero exit", outputs: []any{customRetryOutput{"errored", blocks(`{"metadata":{"exit_code":0},"output":"ok"}`)}, "ok"},
+				wantStatuses: [2]string{"errored"}, wantRepair: new(2),
+			},
+			{
+				name: "log prefix is stdout", outputs: []any{"command not found", blocks("log:", `{"output":"ok","met`, `adata":{"exit_code":0`)},
+				wantRepair: new(2),
+			},
+			{
+				name: "explicit failed status", outputs: []any{customRetryOutput{"failed", blocks(`{"metadata":{"exit_code":0},"output":"ok"}`)}, "ok"},
+				wantStatuses: [2]string{"failed"}, wantRepair: new(2),
 			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -332,11 +339,12 @@ func TestTraeXFrictionRetryBlocks(t *testing.T) {
 				require.NoError(t, err)
 				var errorOrdinals []int
 				for _, f := range findings {
-					if f.Kind == "error" && f.MessageOrdinal != nil {
+					if f.Kind == "error" {
+						require.NotNil(t, f.MessageOrdinal)
 						errorOrdinals = append(errorOrdinals, *f.MessageOrdinal)
 					}
 				}
-				require.Equal(t, tc.wantErrors, errorOrdinals)
+				require.Equal(t, []int{1}, errorOrdinals)
 			})
 		}
 	})
