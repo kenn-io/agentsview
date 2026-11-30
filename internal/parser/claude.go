@@ -3851,19 +3851,31 @@ func stripLeadingClaudeSystemReminderContent(content string) string {
 }
 
 func stripLeadingClaudeSystemReminderBlocks(content string) (string, bool) {
+	return stripLeadingClaudeTagBlocks(content, []string{"system-reminder"})
+}
+
+func stripLeadingClaudeTagBlocks(content string, tags []string) (string, bool) {
 	rest := trimClaudeSystemMessagePrefix(content)
 	stripped := false
-	for strings.HasPrefix(rest, "<system-reminder>") {
-		closeIdx := strings.Index(rest, "</system-reminder>")
-		if closeIdx < 0 {
-			return "", false
+	for {
+		matched := false
+		for _, tag := range tags {
+			if !strings.HasPrefix(rest, "<"+tag+">") {
+				continue
+			}
+			closeTag := "</" + tag + ">"
+			closeIdx := strings.Index(rest, closeTag)
+			if closeIdx < 0 {
+				return "", false
+			}
+			rest = trimClaudeSystemMessagePrefix(rest[closeIdx+len(closeTag):])
+			stripped, matched = true, true
+			break
 		}
-		rest = trimClaudeSystemMessagePrefix(
-			rest[closeIdx+len("</system-reminder>"):],
-		)
-		stripped = true
+		if !matched {
+			return rest, stripped
+		}
 	}
-	return rest, stripped
 }
 
 func trimClaudeSystemMessagePrefix(content string) string {

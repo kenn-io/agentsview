@@ -15353,6 +15353,43 @@ func TestIncrementalSync_CodexAppend(t *testing.T) {
 	assert.Equal(t, 1, sess.UserMessageCount)
 }
 
+func TestIncrementalSync_CodexPreviewAfterWrappers(t *testing.T) {
+	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
+	initial := testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON("preview", "/tmp/proj", "codex_cli_rs", tsEarly),
+		testjsonl.CodexMsgJSON("user", "<command-name>/model</command-name>", tsEarlyS1),
+	)
+	path := env.writeCodexSession(t, filepath.Join("2024", "01", "01"), "rollout-20240101-preview.jsonl", initial)
+	env.engine.SyncAll(t.Context(), nil)
+	appendAndSync := func(role, content string) {
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+		require.NoError(t, err)
+		_, err = f.WriteString(testjsonl.JoinJSONL(testjsonl.CodexMsgJSON(role, content, tsEarlyS5)))
+		require.NoError(t, err)
+		require.NoError(t, f.Close())
+		env.engine.SyncPaths([]string{path})
+	}
+	for _, msg := range []struct{ role, content string }{
+		{"user", "<system-reminder>context</system-reminder>"},
+		{"assistant", "working"},
+		{"user", "<subagent_notification>\n{\"agent_id\":\"019c9c96-6ee7-77c0-ba4c-380f844289d5\",\"status\":{\"completed\":\"done\"}}\n</subagent_notification>"},
+	} {
+		appendAndSync(msg.role, msg.content)
+		sess, err := env.db.GetSessionFull(t.Context(), "codex:preview")
+		require.NoError(t, err)
+		require.NotNil(t, sess)
+		assert.Nil(t, sess.FirstMessage)
+		// Subagent notifications already force a parse for tool-result reconciliation.
+		assert.Equal(t, !strings.HasPrefix(msg.content, "<subagent_notification>"), sess.LastWriteIncremental)
+	}
+	appendAndSync("user", "<system-reminder>context</system-reminder> repair the build")
+	sess, err := env.db.GetSessionFull(t.Context(), "codex:preview")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	assert.Equal(t, new("repair the build"), sess.FirstMessage)
+	assert.False(t, sess.LastWriteIncremental)
+}
+
 func TestSyncPathsCodexSameStatInPlaceRewriteRejectedByCheckpoint(t *testing.T) {
 	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentCodex)

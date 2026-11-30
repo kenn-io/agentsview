@@ -365,6 +365,7 @@ func TestCodexForkReviewPreviewSkipsSlashCommand(t *testing.T) {
 	}{
 		{"command and its output before a prompt", []string{envelope, output, "child prompt"}, new("child prompt")},
 		{"only a command and its output", []string{envelope, output}, nil},
+		{"mixed reminder", []string{envelope, "<system-reminder>context</system-reminder> child prompt"}, new("child prompt")},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -355,6 +355,35 @@ func TestUsageOnlyStorageClaudeUserAppendStaysIncremental(t *testing.T) {
 	assert.Nil(t, stored.FirstMessage)
 }
 
+func TestUsageOnlyStorageCodexUserAppendStaysIncremental(t *testing.T) {
+	root := t.TempDir()
+	const id = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+	path := filepath.Join(root, "rollout-"+id+".jsonl")
+	initial := testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(id, "/workspace/project", "codex_cli_rs", "2026-08-31T10:00:00Z"),
+		testjsonl.CodexMsgJSON("user", "<command-name>/model</command-name>", "2026-08-31T10:00:01Z"),
+	)
+	require.NoError(t, os.WriteFile(path, []byte(initial), 0o600))
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}},
+		Machine:   "local", ArchiveContent: config.ArchiveContentUsage,
+	})
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	require.NoError(t, err)
+	_, err = f.WriteString(testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "repair the build", "2026-08-31T10:00:02Z")))
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	engine.SyncPathsContext(t.Context(), []string{path})
+	stored, err := database.GetSessionFull(t.Context(), "codex:"+id)
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	assert.True(t, stored.LastWriteIncremental)
+	assert.Nil(t, stored.FirstMessage)
+}
+
 func TestUsageOnlyStorageClaudeAITitleAppendStaysIncremental(t *testing.T) {
 	t.Parallel()
 	claudeRoot := t.TempDir()

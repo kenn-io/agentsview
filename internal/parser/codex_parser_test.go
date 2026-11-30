@@ -341,7 +341,7 @@ func TestParseCodexSession_SubagentActivityLinksSpawn(t *testing.T) {
 
 func TestParseCodexSession_InboundAgentMessagesAreUserTurns(t *testing.T) {
 	const (
-		initialTask = "Inspect the parser and report the root cause."
+		initialTask = "<system-reminder>context</system-reminder> Inspect the parser and report the root cause."
 		followUp    = "Also identify the safest regression test."
 	)
 	initialContext := fmt.Sprintf(
@@ -373,7 +373,7 @@ func TestParseCodexSession_InboundAgentMessagesAreUserTurns(t *testing.T) {
 	sess, msgs := runCodexParserTest(t, "test.jsonl", content, false)
 
 	require.NotNil(t, sess)
-	assert.Equal(t, initialTask, sess.FirstMessage)
+	assert.Equal(t, "Inspect the parser and report the root cause.", sess.FirstMessage)
 	require.Len(t, msgs, 3)
 	assert.Equal(t, RoleUser, msgs[0].Role)
 	assert.Equal(t, initialTask, msgs[0].Content)
@@ -4417,9 +4417,21 @@ func TestParseCodexSession_SlashCommandEnvelopes(t *testing.T) {
 		{
 			name:          "command tags followed by prose",
 			userTexts:     []string{trailingProse},
-			wantFirst:     trailingProse,
+			wantFirst:     "then explain the change",
 			wantContents:  []string{trailingProse},
 			wantUserCount: 1,
+		},
+		{
+			name: "reminder with prompt", userTexts: []string{"<system-reminder>context</system-reminder> repair the build"},
+			wantFirst: "repair the build", wantContents: []string{"<system-reminder>context</system-reminder> repair the build"}, wantUserCount: 1,
+		},
+		{
+			name: "output with prompt", userTexts: []string{"<local-command-stdout>result</local-command-stdout> explain this output"},
+			wantFirst: "explain this output", wantContents: []string{"<local-command-stdout>result</local-command-stdout> explain this output"}, wantUserCount: 1,
+		},
+		{
+			name: "native continuation", userTexts: []string{"This session is being continued"},
+			wantFirst: "This session is being continued", wantContents: []string{"This session is being continued"}, wantUserCount: 1,
 		},
 		{
 			name:          "only a command",
@@ -4463,30 +4475,14 @@ func TestParseCodexSession_SlashCommandEnvelopes(t *testing.T) {
 	}
 }
 
-func TestIsSkippableCodexPreview(t *testing.T) {
-	tests := []struct {
-		name    string
-		content string
-		want    bool
-	}{
-		{"command envelope", "<command-name>/model</command-name>\n<command-message>model</command-message>\n<command-args></command-args>", true},
-		{"command envelope with args", "<command-name>/model</command-name><command-args>gpt-5.5 high</command-args>", true},
-		{"local command output", "<local-command-stdout>Set model to gpt-5.5</local-command-stdout>", true},
-		{"local command error", "<local-command-stderr>unknown model</local-command-stderr>", true},
-		{"local command caveat", "<local-command-caveat>Caveat: local commands follow.</local-command-caveat>", true},
-		{"task notification", "<task-notification>\n<status>completed</status>\n</task-notification>", true},
-		{"only a system reminder", "<system-reminder>context</system-reminder>", true},
-		{"continuation notice", "This session is being continued from a previous conversation.", true},
-		{"prompt", "fix the failing build", false},
-		{"typed slash command", "/model", false},
-		{"typed prompt with a leading slash", "/tmp is full, find out why", false},
-		{"command tags followed by prose", "<command-name>/model</command-name> then explain the change", false},
-		{"system reminder before a prompt", "<system-reminder>context</system-reminder>\nfix the failing build", false},
-		{"prose that mentions local command output", "Why is <local-command-stdout> in the title?", false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, IsSkippableCodexPreview(tt.content))
+func TestCodexPreviewText(t *testing.T) {
+	for _, tag := range []string{"command-message", "command-name", "command-args", "local-command-caveat", "local-command-stderr", "local-command-stdout", "task-notification", "system-reminder", "ide_opened_file", "ide_selection"} {
+		t.Run(tag, func(t *testing.T) {
+			assert.Equal(t, "repair", CodexPreviewText("<"+tag+">context</"+tag+"> repair"))
 		})
 	}
+	assert.Equal(t, "repair", CodexPreviewText("<command-name>x</command-name><system-reminder>y</system-reminder> repair"))
+	assert.Empty(t, CodexPreviewText("<command-name>unclosed"))
+	assert.Equal(t, "Explain <command-name>x</command-name>", CodexPreviewText("Explain <command-name>x</command-name>"))
+	assert.Equal(t, "This session is being continued", CodexPreviewText("This session is being continued"))
 }

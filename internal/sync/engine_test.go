@@ -12572,3 +12572,13 @@ func TestDBBackedProcessingFailureCountsWithoutLosingDiscovery(t *testing.T) {
 	stats.providerFailures++
 	require.False(t, stats.AuthoritativeDiscoveryComplete())
 }
+
+func TestChunkHasRealUserPromptCodex(t *testing.T) {
+	row := parser.ParsedMessage{Role: parser.RoleUser, Content: "orphan result", SourceSubtype: parser.SourceSubtypeToolResult}
+	assert.False(t, chunkHasRealUserPrompt(parser.AgentCodex, []parser.ParsedMessage{row}))
+	row.SourceSubtype = ""
+	row.Content = "<system-reminder>context</system-reminder>"
+	assert.False(t, chunkHasRealUserPrompt(parser.AgentCodex, []parser.ParsedMessage{row}))
+	row.Content += " repair"
+	assert.True(t, chunkHasRealUserPrompt(parser.AgentCodex, []parser.ParsedMessage{row}))
+}
