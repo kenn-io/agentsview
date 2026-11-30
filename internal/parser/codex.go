@@ -665,11 +665,68 @@ var codexControlWrappers = []string{
 	"command-message", "command-name", "command-args", "local-command-caveat", "local-command-stderr", "local-command-stdout", "task-notification", "system-reminder", "ide_opened_file", "ide_selection",
 }
 
-// CodexPreviewText removes the control wrappers Codex recognizes when naming
-// imported threads. Transcript content remains unchanged.
+// CodexPreviewText removes complete leading control wrappers from titles.
+// Transcript content remains unchanged.
 func CodexPreviewText(content string) string {
-	rest, _, _ := stripLeadingClaudeTagBlocks(content, codexControlWrappers)
-	return strings.TrimSpace(rest)
+	rest := trimClaudeSystemMessagePrefix(content)
+	for {
+		end, ok := codexControlWrapperEnd(rest)
+		if !ok {
+			return strings.TrimSpace(rest)
+		}
+		rest = trimClaudeSystemMessagePrefix(rest[end:])
+	}
+}
+
+// codexControlWrapperEnd matches nested recognized wrappers. A mismatched or
+// incomplete wrapper stays in the title with all of its content.
+func codexControlWrapperEnd(content string) (int, bool) {
+	var stack []string
+	for pos := 0; pos < len(content); {
+		start := strings.IndexByte(content[pos:], '<')
+		if start < 0 {
+			return 0, false
+		}
+		start += pos
+		if len(stack) == 0 && start != 0 {
+			return 0, false
+		}
+		end := strings.IndexByte(content[start:], '>')
+		if end < 0 {
+			return 0, false
+		}
+		end += start
+		if nested := strings.IndexByte(content[start+1:end], '<'); nested >= 0 {
+			if len(stack) == 0 {
+				return 0, false
+			}
+			pos = start + 1 + nested
+			continue
+		}
+		tag := content[start+1 : end]
+		closing := strings.HasPrefix(tag, "/")
+		name := strings.TrimPrefix(tag, "/")
+		if !slices.Contains(codexControlWrappers, name) {
+			if len(stack) == 0 {
+				return 0, false
+			}
+			pos = end + 1
+			continue
+		}
+		if closing {
+			if len(stack) == 0 || stack[len(stack)-1] != name {
+				return 0, false
+			}
+			stack = stack[:len(stack)-1]
+			if len(stack) == 0 {
+				return end + 1, true
+			}
+		} else {
+			stack = append(stack, name)
+		}
+		pos = end + 1
+	}
+	return 0, false
 }
 
 func (b *codexSessionBuilder) observeFirstMessage(content string) {
