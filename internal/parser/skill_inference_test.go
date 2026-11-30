@@ -1194,6 +1194,36 @@ func TestInferSkillNameShellCommandsAndNixStore(t *testing.T) {
 			want: "foo",
 		},
 		{
+			name: "ANSI-C single-quoted sed in-place flag is ignored",
+			cmd:  `d=/skills/foo; sed $'-i' 's/a/b/' "$d/SKILL.md"`,
+			want: "",
+		},
+		{
+			name: "ANSI-C hex-escaped sed in-place flag with -e is ignored",
+			cmd:  `d=/skills/foo; sed $'\x2di' -e 's/a/b/' "$d/SKILL.md"`,
+			want: "",
+		},
+		{
+			name: "ANSI-C octal-escaped sed in-place flag is ignored",
+			cmd:  `d=/skills/foo; sed $'\055i' 's/a/b/' "$d/SKILL.md"`,
+			want: "",
+		},
+		{
+			name: "ANSI-C literal sed in-place flag without vars is ignored",
+			cmd:  `sed $'-i' 's/a/b/' /skills/foo/SKILL.md`,
+			want: "",
+		},
+		{
+			name: "ANSI-C single-quoted grep -e treats next arg as pattern",
+			cmd:  `d=/skills/foo; grep $'-e' "$d/SKILL.md"`,
+			want: "",
+		},
+		{
+			name: "ANSI-C hex-escaped grep -e treats next arg as pattern",
+			cmd:  `grep $'\x2de' /skills/foo/SKILL.md`,
+			want: "",
+		},
+		{
 			name: "chained unconditional AND assignments persist",
 			cmd:  `base=/a/b && d=$base/foo && cat "$d/SKILL.md"`,
 			want: "foo",
@@ -1428,23 +1458,32 @@ func TestInferSkillNameValidationAcrossParsers(t *testing.T) {
 			assert.Empty(t, inferPiSkillName(ctx, "read", `{"path":"skill://0.3/references/SKILL.md"}`, ""))
 			assert.Equal(t, "create-plan", inferPiSkillName(ctx, "read", `{"path":"skill://create-plan/references/SKILL.md"}`, ""))
 
-			// Surrounding prose containing $ or relative paths before an independent valid SKILL.md path still extracts it.
-			assert.Equal(t, "foo", inferSkillNameFromJSONPaths(ctx, `{"text":"Read foo/SKILL.md"}`))
-			assert.Equal(t, "foo", inferSkillNameFromJSONPaths(ctx, `{"text":"Read $ROOT notes, then skills/foo/SKILL.md"}`))
-			assert.Equal(t, "foo", inferSkillNameFromJSONPaths(ctx, `{"text":"Read $ROOT notes, then /skills/foo/SKILL.md"}`))
-			assert.Equal(t, "foo", inferSkillNameFromJSONPaths(ctx, `{"text":"/tmp/notes mentions $ROOT; read /skills/foo/SKILL.md"}`))
-			assert.Equal(t, "foo", inferSkillNameFromJSONPaths(ctx, `{"text":"/tmp/notes mentions foo/SKILL.md"}`))
-			assert.Equal(t, "foo", inferSkillNameFromJSONPaths(ctx, `{"text":"/tmp/notes mentions $ROOT then skills/foo/SKILL.md"}`))
-			assert.Equal(t, "bar", inferSkillNameFromJSONPaths(ctx, `{"text":"/skills/bar/SKILL.md then read skills/foo/SKILL.md"}`))
+			// Non-JSON raw text still extracts valid SKILL.md paths.
+			assert.Equal(t, "foo", inferSkillNameFromJSONPaths(ctx, `Read foo/SKILL.md`))
+			assert.Equal(t, "foo", inferSkillNameFromJSONPaths(ctx, `Read $ROOT notes, then /skills/foo/SKILL.md`))
+			assert.Equal(t, "foo", inferSkillNameFromJSONPaths(ctx, `/tmp/notes: foo/SKILL.md`))
 
-			// Standalone JSON strings, path arrays, and complete paths in prose fields are not rescanned for suffixes.
+			// JSON string values are validated whole as paths and never rescanned for suffixes.
 			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, `"has space/SKILL.md"`))
 			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, `{"paths":["has space/SKILL.md"]}`))
 			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, `"$ROOT/has space /foo/SKILL.md"`))
 			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, `"/skills/$(printf /tmp)/review/SKILL.md"`))
+			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, `{"text":"skills/has space/SKILL.md"}`))
 			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, `{"text":"/skills/has space/SKILL.md"}`))
-			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, `{"text":"$ROOT/has space/foo/SKILL.md"}`))
-			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, `{"text":"/skills/$(printf /tmp)/review/SKILL.md"}`))
+			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, `{"text":"/skills/has more space/SKILL.md"}`))
+			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, `{"text":"/skills/has three words/SKILL.md"}`))
+			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, `{"text":"$ROOT/has more space/foo/SKILL.md"}`))
+			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, `{"text":"/skills/$(printf ') /tmp')/review/SKILL.md"}`))
+			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, "{\"text\":\"/skills/\u00a0/has space/SKILL.md\"}"))
+			assert.Equal(t, "foo", inferSkillNameFromJSONPaths(ctx, "{\"text\":\"/skills/has space/\u00a0/foo/SKILL.md\"}"))
+
+			// Real on-disk SKILL.md under a multi-word space directory still resolves via frontmatter when discovery is enabled.
+			spacedSkill := writeTestSkill(t, "has three words", "spaced-skill")
+			if discoveryDisabled {
+				assert.Empty(t, inferSkillNameFromJSONPaths(ctx, `{"file_path":`+quoteJSON(t, spacedSkill)+`}`))
+			} else {
+				assert.Equal(t, "spaced-skill", inferSkillNameFromJSONPaths(ctx, `{"file_path":`+quoteJSON(t, spacedSkill)+`}`))
+			}
 
 			// Windows drive-root paths against a Unix session cwd stay unnamed, while named Windows dirs resolve.
 			assert.Empty(t, inferPiSkillName(ctx, "read", `{"path":"C:/SKILL.md"}`, "/worktrees/demo"))

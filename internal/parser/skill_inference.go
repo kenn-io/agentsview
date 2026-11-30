@@ -14,6 +14,7 @@ import (
 	"unicode"
 
 	"github.com/tidwall/gjson"
+	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -396,7 +397,12 @@ func evalShellWordParts(parts []syntax.WordPart, vars map[string]string, inDblQu
 			b.WriteString(unescapeShellLit(v.Value, inDblQuote))
 		case *syntax.SglQuoted:
 			if v.Dollar {
-				return "", false
+				s, err := expand.Literal(nil, &syntax.Word{Parts: []syntax.WordPart{v}})
+				if err != nil {
+					return "", false
+				}
+				b.WriteString(s)
+				continue
 			}
 			b.WriteString(v.Value)
 		case *syntax.DblQuoted:
@@ -620,150 +626,40 @@ func inferSkillNameFromJSONPaths(ctx context.Context, inputJSON string) string {
 		return ""
 	}
 	var found string
-	var walk func(string, any)
-	walk = func(key string, x any) {
+	var walk func(any)
+	walk = func(x any) {
 		if found != "" {
 			return
 		}
 		switch t := x.(type) {
 		case string:
-			// An authoritative path value (path-like key or path-shaped string)
-			// is validated once; if rejected, do not rescan suffixes with the
-			// free-text regex (which would turn "/skills/has space/SKILL.md"
-			// into "space" or "$ROOT/has space/foo/SKILL.md" into "foo").
-			// Surrounding prose (e.g. "Read $ROOT notes, then /skills/foo/SKILL.md")
-			// still falls through to free-text extraction.
-			if isAuthoritativeSkillPath(key, t) {
-				if name := skillNameFromPath(ctx, t, baseDir); name != "" {
-					found = name
-				}
+			// Each JSON string in a file-read tool's input is a single
+			// unescaped value. Validate it whole as a path and never
+			// rescan rejected strings for whitespace-delimited suffixes
+			// (which would turn "/skills/has space/SKILL.md" into "space"
+			// or "$ROOT/has space/foo/SKILL.md" into "foo").
+			if name := skillNameFromPath(ctx, t, baseDir); name != "" {
+				found = name
 				return
-			}
-			for _, path := range skillPathsFromText(t) {
-				if name := skillNameFromPath(ctx, path, baseDir); name != "" {
-					found = name
-					return
-				}
 			}
 		case []any:
 			for _, item := range t {
-				walk(key, item)
+				walk(item)
 				if found != "" {
 					return
 				}
 			}
 		case map[string]any:
-			for k, item := range t {
-				walk(k, item)
+			for _, item := range t {
+				walk(item)
 				if found != "" {
 					return
 				}
 			}
 		}
 	}
-	walk("", v)
+	walk(v)
 	return found
-}
-
-func isAuthoritativeSkillPath(key, raw string) bool {
-	trimmed := strings.TrimSpace(raw)
-	if !isSkillMarkdownPath(trimmed) {
-		return false
-	}
-	if !hasWhitespaceOutsideSubst(trimmed) {
-		return true
-	}
-	// Standalone JSON strings (key == "") and path-bearing fields are always
-	// validated as a single complete path so rejected values are never rescanned
-	// for suffixes. Prose fields with whitespace are authoritative only when the
-	// whole value looks like a single path rather than surrounding sentences.
-	switch strings.ToLower(key) {
-	case "text", "content", "message", "prompt", "body", "description", "note", "notes", "comment", "summary", "query":
-		return proseValueLooksLikeSinglePath(trimmed)
-	default:
-		return true
-	}
-}
-
-// hasWhitespaceOutsideSubst reports whether s contains whitespace outside
-// $(...) command substitutions and backticks, so a path such as
-// "/skills/$(printf /tmp)/review/SKILL.md" is recognized as one token.
-func hasWhitespaceOutsideSubst(s string) bool {
-	depth := 0
-	inBacktick := false
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if inBacktick {
-			if c == '`' {
-				inBacktick = false
-			}
-			continue
-		}
-		if depth > 0 {
-			switch c {
-			case '(':
-				depth++
-			case ')':
-				depth--
-			}
-			continue
-		}
-		switch c {
-		case '`':
-			inBacktick = true
-		case '$':
-			if i+1 < len(s) && s[i+1] == '(' {
-				depth = 1
-				i++
-			}
-		case ' ', '\t', '\n', '\r':
-			return true
-		}
-	}
-	return false
-}
-
-// proseValueLooksLikeSinglePath reports whether a whitespace-containing string
-// in a prose field (e.g. "text") looks like a single path with spaces in a
-// directory name (such as "/skills/has space/SKILL.md" or
-// "$ROOT/has space/foo/SKILL.md") rather than surrounding prose referencing a
-// SKILL.md path.
-func proseValueLooksLikeSinglePath(s string) bool {
-	if strings.Count(s, "SKILL.md") > 1 || strings.ContainsAny(s, ";,\n\r") {
-		return false
-	}
-	parts := strings.Split(strings.ReplaceAll(s, "\\", "/"), "/")
-	if len(parts) < 2 {
-		return false
-	}
-	first := parts[0]
-	if strings.ContainsAny(first, " \t") {
-		return false
-	}
-	if first != "" && first != "~" && first != "." && first != ".." &&
-		!isWindowsDriveRoot(first) && !strings.HasPrefix(first, "$") {
-		return false
-	}
-	for _, seg := range parts[1 : len(parts)-1] {
-		if seg == "" {
-			continue
-		}
-		if seg[0] == ' ' || seg[0] == '\t' || seg[len(seg)-1] == ' ' || seg[len(seg)-1] == '\t' {
-			return false
-		}
-		fields := strings.Fields(seg)
-		if len(fields) > 2 {
-			return false
-		}
-		// A shell variable after whitespace inside a segment indicates
-		// prose (e.g. "notes $ROOT") rather than a spaced folder name.
-		for _, f := range fields[1:] {
-			if strings.ContainsAny(f, "$`") {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 func isCursorSkillReadTool(toolName string) bool {
