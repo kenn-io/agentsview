@@ -641,8 +641,6 @@ func normalizeCanonicalCommitOrigin(raw string) (string, bool, error) {
 	}
 	cleaned := path.Clean("/" + repoPath)
 	cleaned = strings.Trim(cleaned, "/")
-	cleaned = strings.TrimSuffix(cleaned, ".git")
-	cleaned = strings.Trim(cleaned, "/")
 	if cleaned == "" || cleaned == "." {
 		return "", true, ErrInvalidCommitOrigin
 	}
@@ -1172,8 +1170,20 @@ func (d *DB) ApplyResolvedCommitLinks(ctx context.Context, links []CommitLink, r
  (session_id,sha,branch,subject,repository,origin,message_ordinal,call_index,tool_use_id,committed_at,project)
  SELECT ?,?,?,?,?,?,?,?,?,?,project FROM sessions WHERE id=?
  ON CONFLICT(session_id,sha) DO UPDATE SET
-  origin=COALESCE(NULLIF(commit_links.origin,''),excluded.origin)
- WHERE commit_links.origin='' AND excluded.origin<>''`,
+  branch=CASE WHEN excluded.message_ordinal < commit_links.message_ordinal OR (excluded.message_ordinal = commit_links.message_ordinal AND excluded.call_index < commit_links.call_index) THEN excluded.branch ELSE commit_links.branch END,
+  subject=CASE WHEN excluded.message_ordinal < commit_links.message_ordinal OR (excluded.message_ordinal = commit_links.message_ordinal AND excluded.call_index < commit_links.call_index) THEN excluded.subject ELSE commit_links.subject END,
+  repository=CASE WHEN excluded.message_ordinal < commit_links.message_ordinal OR (excluded.message_ordinal = commit_links.message_ordinal AND excluded.call_index < commit_links.call_index) THEN excluded.repository ELSE commit_links.repository END,
+  origin=CASE
+   WHEN excluded.message_ordinal < commit_links.message_ordinal OR (excluded.message_ordinal = commit_links.message_ordinal AND excluded.call_index < commit_links.call_index)
+   THEN CASE WHEN excluded.origin<>'' THEN excluded.origin WHEN excluded.repository=commit_links.repository THEN commit_links.origin ELSE '' END
+   ELSE COALESCE(NULLIF(commit_links.origin,''),excluded.origin)
+  END,
+  message_ordinal=CASE WHEN excluded.message_ordinal < commit_links.message_ordinal OR (excluded.message_ordinal = commit_links.message_ordinal AND excluded.call_index < commit_links.call_index) THEN excluded.message_ordinal ELSE commit_links.message_ordinal END,
+  call_index=CASE WHEN excluded.message_ordinal < commit_links.message_ordinal OR (excluded.message_ordinal = commit_links.message_ordinal AND excluded.call_index < commit_links.call_index) THEN excluded.call_index ELSE commit_links.call_index END,
+  tool_use_id=CASE WHEN excluded.message_ordinal < commit_links.message_ordinal OR (excluded.message_ordinal = commit_links.message_ordinal AND excluded.call_index < commit_links.call_index) THEN excluded.tool_use_id ELSE commit_links.tool_use_id END,
+  committed_at=CASE WHEN excluded.message_ordinal < commit_links.message_ordinal OR (excluded.message_ordinal = commit_links.message_ordinal AND excluded.call_index < commit_links.call_index) THEN excluded.committed_at ELSE commit_links.committed_at END
+ WHERE (excluded.message_ordinal < commit_links.message_ordinal OR (excluded.message_ordinal = commit_links.message_ordinal AND excluded.call_index < commit_links.call_index))
+    OR (commit_links.origin='' AND excluded.origin<>'' AND (commit_links.repository='' OR commit_links.repository=excluded.repository))`,
 				l.SessionID, sha, l.Branch, l.Subject, l.Repository, origin,
 				l.MessageOrdinal, l.CallIndex, l.ToolUseID, l.CommittedAt, l.SessionID,
 			)

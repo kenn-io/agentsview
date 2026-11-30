@@ -589,3 +589,65 @@ func TestSyncResolvesHomeRelativeAndExplicitGitDirCommitLinks(t *testing.T) {
 		assert.Empty(t, blocked.Commits, "include_cwd_prefixes must still block %s", id)
 	}
 }
+
+func TestReconcileCommitTrailersRetriesPendingTranscriptLinksAndEmits(t *testing.T) {
+	testutil.IsolateGit(t)
+	database := openTestDB(t)
+	repo := t.TempDir()
+	runGit(t, repo, "init", "-q", "-b", "main")
+	runGit(t, repo, "remote", "add", "origin", "https://github.com/example/maint.git")
+	runGit(t, repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "Untagged commit")
+	untaggedSHA := runGit(t, repo, "rev-parse", "HEAD")
+	runGit(t, repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "Tagged commit\n\nAgent-Session: claude:maint-trailer")
+	taggedSHA := runGit(t, repo, "rev-parse", "HEAD")
+
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "maint-trailer", Agent: "claude", Project: "p", Machine: "local", Cwd: repo}))
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "maint-transcript", Agent: "claude", Project: "p", Machine: "local", Cwd: repo}))
+	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{
+		{SessionID: "maint-transcript", Ordinal: 0, Role: "user", Content: "Commit"},
+		{SessionID: "maint-transcript", Ordinal: 1, Role: "assistant", ToolCalls: []db.ToolCall{{
+			SessionID: "maint-transcript", ToolName: "Bash", Category: "Bash", ToolUseID: "c1",
+			InputJSON:     `{"command":"git commit -m 'Untagged commit'"}`,
+			ResultContent: fmt.Sprintf("[main %s] Untagged commit", untaggedSHA[:7]),
+		}}},
+	}))
+
+	emitter := &fakeEmitter{}
+	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+	engine.emitter = emitter
+
+	// First scheduled maintenance pass fails prefix resolution: trailer scan
+	// still succeeds and emits, while the transcript session remains queued.
+	engine.resolveCommitPrefixesHook = func(context.Context, string, []gitlog.CommitPrefixCandidate) (map[gitlog.CommitPrefixCandidate]string, error) {
+		return nil, context.DeadlineExceeded
+	}
+	engine.ReconcileCommitTrailers(t.Context())
+
+	trailerLinks, err := database.SessionCommitLinks(t.Context(), "maint-trailer")
+	require.NoError(t, err)
+	require.Len(t, trailerLinks.Commits, 1)
+	assert.Equal(t, taggedSHA, trailerLinks.Commits[0].SHA)
+	assert.Equal(t, "trailer", trailerLinks.Commits[0].Source)
+
+	queued, err := database.PendingCommitLinkSessions(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"maint-transcript"}, queued)
+	assert.Equal(t, []string{"sessions"}, emitter.got())
+
+	// Second scheduled maintenance pass has no new trailers, retries the queued
+	// transcript link, clears the queue, and emits "sessions".
+	engine.resolveCommitPrefixesHook = nil
+	engine.ReconcileCommitTrailers(t.Context())
+
+	transcriptLinks, err := database.SessionCommitLinks(t.Context(), "maint-transcript")
+	require.NoError(t, err)
+	require.Len(t, transcriptLinks.Commits, 1)
+	assert.Equal(t, untaggedSHA, transcriptLinks.Commits[0].SHA)
+	assert.Equal(t, "github.com/example/maint", transcriptLinks.Commits[0].Origin)
+
+	queued, err = database.PendingCommitLinkSessions(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, queued)
+	assert.Equal(t, []string{"sessions", "sessions"}, emitter.got())
+}

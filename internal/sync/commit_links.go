@@ -39,6 +39,7 @@ func (e *Engine) resolvePendingCommitLinks(ctx context.Context) int {
 		e.lastSync = time.Now()
 		e.lastSyncStats = SyncStats{LinksUpdated: resolved}
 		e.mu.Unlock()
+		e.emit("sessions")
 	}
 	return resolved
 }
