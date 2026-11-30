@@ -18,6 +18,7 @@ import (
 
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
@@ -419,7 +420,7 @@ func fxFullToolOutput(dir, ref string, storedBytes int64, previewLen int) (strin
 		return "", false
 	}
 	b, err := readPersistedToolResultBytes(f)
-	if err != nil || !utf8.ValidString(persistedToolResultPrefix(b)) || len(b) <= previewLen || (int64(len(b)) != storedBytes && len(b) < maxPersistedToolResultSize) {
+	if err != nil || !utf8.Valid(stringutil.SafeTruncate(b, maxPersistedToolResultSize)) || len(b) <= previewLen || (int64(len(b)) != storedBytes && len(b) < maxPersistedToolResultSize) {
 		return "", false
 	}
 	return persistedToolResultText(b), true

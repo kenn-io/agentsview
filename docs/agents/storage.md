@@ -397,28 +397,31 @@ the archive; S3 materializations do not record temporary paths.
 
 Claude Code (and iCodeMate CLI, which shares its transcript layout and parser)
 moves a large tool output to a side file in the session's `tool-results` folder
-and leaves a placeholder in the transcript. The parser inlines the side file
-while it exists, so the first sync archives the full output. Once Claude Code
-deletes the side file after its cleanup period, a later full parse sees only the
-placeholder. The parser marks exactly the tool_result block that genuinely tried
-and failed to resolve a `persistedOutputPath`
-(`parser.ParsedToolResult.PersistedOutputUnresolved`; never derived from the
-placeholder text's own shape). `ingest.ReconcileProviderHistory`
-(`internal/ingest/history.go`) restores each flagged current event from the one
-archived event whose `tool_use_id`, source, and timestamp all match — never by
-array position, so a dedup collapse or a retry/branch reorder can never pair the
-wrong occurrence; no unique match leaves the event untouched, and a later,
-unflagged occurrence of the same `tool_use_id` is never overwritten. Restoration
-only happens when the archive held real text; that text, its length, and its raw
-digest are restored. When the archive held only a length without text (the
-`transcripts`/`usage` archive-content policies, or a blocked category), the
-event is left alone: "blank content, kept length" already means something else
-to every reader of `tool_result_events` (a deduped summary, re-derived from its
-one content-bearing event), and restoring a bare length would reproduce that
-same shape for an unrelated reason with no way to tell the two apart later.
-Accepted limit: once such an event's side file ages out, its archived length
-cannot be recovered on a later reparse; the event keeps whatever length its
-current placeholder text itself resolves to, not the archived length.
+and leaves a placeholder in the transcript. The parser reads the side file while
+it exists and stores its text as the tool result, so the first sync archives the
+full output. The text goes to the parsed result as the string the file was read
+into (`parser.ParsedToolResult.ContentText`); it is not written into the
+transcript line. Once Claude Code deletes the side file after its cleanup
+period, a later full parse sees only the placeholder. The parser marks exactly
+the tool_result block that genuinely tried and failed to resolve a
+`persistedOutputPath` (`parser.ParsedToolResult.PersistedOutputUnresolved`;
+never derived from the placeholder text's own shape).
+`ingest.ReconcileProviderHistory` (`internal/ingest/history.go`) restores each
+flagged current event from the one archived event whose `tool_use_id`, source,
+and timestamp all match — never by array position, so a dedup collapse or a
+retry/branch reorder can never pair the wrong occurrence; no unique match leaves
+the event untouched, and a later, unflagged occurrence of the same `tool_use_id`
+is never overwritten. Restoration only happens when the archive held real text;
+that text, its length, and its raw digest are restored. When the archive held
+only a length without text (the `transcripts`/`usage` archive-content policies,
+or a blocked category), the event is left alone: "blank content, kept length"
+already means something else to every reader of `tool_result_events` (a deduped
+summary, re-derived from its one content-bearing event), and restoring a bare
+length would reproduce that same shape for an unrelated reason with no way to
+tell the two apart later. Accepted limit: once such an event's side file ages
+out, its archived length cannot be recovered on a later reparse; the event keeps
+whatever length its current placeholder text itself resolves to, not the
+archived length.
 
 This is the same provider-history dispatcher every other agent's archive
 preservation already goes through, gated by `ingest.IsClaudeFormatTranscript`

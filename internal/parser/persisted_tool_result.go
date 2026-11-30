@@ -1,10 +1,10 @@
 package parser
 
 import (
-	"bytes"
 	"context"
 	"io"
 	"os"
+	"strings"
 
 	"go.kenn.io/agentsview/internal/ctxio"
 	"go.kenn.io/agentsview/internal/stringutil"
@@ -14,43 +14,34 @@ func readPersistedToolResultBytes(reader io.Reader) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(reader, maxPersistedToolResultSize+1))
 }
 
-// readPersistedToolResultFileContext reads up to maxPersistedToolResultSize+1
-// bytes from f using its stat size to pre-size the buffer and avoid geometric
-// growth allocations on multi-MiB sidecar files.
-func readPersistedToolResultFileContext(ctx context.Context, f *os.File) ([]byte, error) {
-	r := io.LimitReader(ctxio.Reader{Context: ctx, Reader: f}, maxPersistedToolResultSize+1)
-	if info, err := f.Stat(); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
-		var buf bytes.Buffer
-		buf.Grow(int(min(info.Size(), int64(maxPersistedToolResultSize)+1)) + bytes.MinRead)
-		if _, err := buf.ReadFrom(r); err != nil {
-			return nil, err
-		}
-		return buf.Bytes(), nil
+// readPersistedToolResultText reads a saved tool output from f and returns it
+// as persistedToolResultText does. The file is read straight into the string,
+// which is sized from the file's length, so an output of several megabytes is
+// allocated once.
+func readPersistedToolResultText(ctx context.Context, f *os.File) (string, error) {
+	var text strings.Builder
+	if info, err := f.Stat(); err == nil && info.Mode().IsRegular() {
+		text.Grow(int(min(info.Size(), maxPersistedToolResultSize+1)))
 	}
-	return io.ReadAll(r)
+	r := io.LimitReader(ctxio.Reader{Context: ctx, Reader: f}, maxPersistedToolResultSize+1)
+	if _, err := io.Copy(&text, r); err != nil {
+		return "", err
+	}
+	return markTruncatedPersistedToolResult(text.String()), nil
 }
 
 const persistedToolResultTruncatedSuffix = "\n\n[agentsview: persisted tool result truncated at 16 MiB]"
 
-func persistedToolResultPrefix(b []byte) string {
-	return string(stringutil.SafeTruncate(b, maxPersistedToolResultSize))
-}
-
-// persistedToolResultBytes returns b cut to maxPersistedToolResultSize, with
-// a marker when it was cut. The marker may be written into b's spare capacity,
-// so the caller must not use b afterward.
-func persistedToolResultBytes(b []byte) []byte {
-	if len(b) <= maxPersistedToolResultSize {
-		return b
+// markTruncatedPersistedToolResult cuts text to maxPersistedToolResultSize and
+// appends a marker when it was longer.
+func markTruncatedPersistedToolResult(text string) string {
+	if len(text) <= maxPersistedToolResultSize {
+		return text
 	}
-	return append(
-		stringutil.SafeTruncate(b, maxPersistedToolResultSize),
-		persistedToolResultTruncatedSuffix...,
-	)
+	return stringutil.SafeTruncate(text, maxPersistedToolResultSize) +
+		persistedToolResultTruncatedSuffix
 }
 
-// persistedToolResultText is persistedToolResultBytes as a string, with the
-// same rule that the caller must not use b afterward.
 func persistedToolResultText(b []byte) string {
-	return string(persistedToolResultBytes(b))
+	return markTruncatedPersistedToolResult(string(b))
 }

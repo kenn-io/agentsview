@@ -41,6 +41,11 @@ func storedFields(v reflect.Value, root string) any {
 			if !field.IsExported() || field.Name == "FileMtime" || field.Name == "FileInode" || field.Name == "FileDevice" || field.Name == "FileHash" || field.Name == "RecordedProject" {
 				continue
 			}
+			// ContentText is on the carrier that pairs a result with its call
+			// and is never stored. The paired call and its result events are.
+			if field.Name == "ContentText" {
+				continue
+			}
 			fields[field.Name] = storedFields(v.Field(i), root)
 		}
 		return fields
