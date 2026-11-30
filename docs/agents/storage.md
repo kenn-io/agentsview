@@ -1566,7 +1566,12 @@ independent rules version. A saved count must match both the version selected
 for Signals and the current session version at lookup. A mismatch triggers a
 fresh count. Bump `frustrationMarkerRulesVersion` whenever the Go or PostgreSQL
 frustration classifier changes a verdict. On startup, writable PostgreSQL
-stores fill missing or stale counts after the Usage cache warms. A cacheable
+stores fill missing or stale counts after the Usage cache warms. A scan of two
+or more uncounted sessions uses up to four concurrent pool reads. Concurrent
+scans share a budget that reserves one connection for other reads in finite
+pools with at least two connections. A scan then rescans in one statement if
+any session version changed after its read, so every count
+comes from one committed state. Borrowed transactions scan once. A cacheable
 Signals load scans misses once and shares its report with matching requests.
 Other reads wait briefly for matching startup fill chunks before scanning
 misses. Requests send scanned counts, including zero counts, to one background
@@ -1593,7 +1598,7 @@ text. Go judges the rest with `signals.IsFrustrationMarker`:
 
 - prompts with any other rune;
 - every prompt when the server encoding is not UTF8. The store reads the
-  encoding first and then runs `pgFrustrationGoPromptsSQL`, which binds only
+  encoding on open and runs `pgFrustrationGoPromptsSQL`, which binds only
   the session IDs: PostgreSQL converts parameters to the server encoding
   before the query runs, and the alphabet pattern holds runes LATIN1 and
   similar encodings lack;

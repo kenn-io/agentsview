@@ -1640,6 +1640,10 @@ type ParsedSession struct {
 	// claudeRenameSeen preserves explicit title precedence when combining
 	// transcripts, including a /rename command that cleared the title.
 	claudeRenameSeen bool
+	// claudeMetaTitleOnly reports that SessionName came from a sibling
+	// .meta.json sidecar rather than a transcript title record, so transcript
+	// ai-title records keep precedence across subagent continuations.
+	claudeMetaTitleOnly bool
 
 	TotalOutputTokens    int
 	PeakContextTokens    int

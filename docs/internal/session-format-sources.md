@@ -575,7 +575,16 @@ fixtures retain this field; missing identities remain source-local.
   `relationship_type = 'subagent'`, and attributes it to the parent at
   presentation time only — `session usage` and `?subagents=true` combine them,
   while daily and activity aggregates keep counting the child sessions
-  directly. Fork branches created inside a subagent subtree remain delegated
+  directly. Verified 2026-11-29 against 1,661 local Claude Code subagent
+  sidecars (Claude Code 2.1.332): subagent `.jsonl` files omit `custom-title`
+  and `ai-title` records, while each sibling `agent-<id>.meta.json` carries a
+  short `description` string (the parent `Agent` tool call's `description`
+  argument, up to 59 bytes observed). When a Claude subagent transcript has no
+  title of its own, AgentsView reads `description` from the sibling `.meta.json`
+  into `session_name`, includes the sidecar in raw capture, watch/changed-path
+  classification, stat-hash freshness, and S3 sidecar hydration, and reparses
+  Claude sources in place at data version 196. Fork branches created inside a
+  subagent subtree remain delegated
   usage and are included in that presentation-time total; root-level forks are
   still traversed only to discover nested subagents. Verified 2026-07-30
   against wire-captured billing for three local Claude Code sessions: parents
