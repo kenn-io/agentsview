@@ -103,9 +103,25 @@ func (c RawToolCall) repairOutcome(agent string, failed bool) repairOutcome {
 }
 
 type codexExecEnvelope struct {
-	Output    jsontext.Value `json:"output"`
-	Metadata  jsontext.Value `json:"metadata"`
+	Output    jsontext.Value     `json:"output"`
+	Metadata  *codexExecMetadata `json:"metadata"`
+	SessionID jsontext.Value     `json:"session_id"`
+	ChunkID   jsontext.Value     `json:"chunk_id"`
+}
+
+type codexExecMetadata struct {
+	ExitCode  jsontext.Value `json:"exit_code"`
+	Duration  jsontext.Value `json:"duration_seconds"`
 	SessionID jsontext.Value `json:"session_id"`
+	ChunkID   jsontext.Value `json:"chunk_id"`
+}
+
+func (e codexExecEnvelope) exitCode() (int, bool) {
+	var code int
+	if e.Metadata == nil || e.Metadata.ExitCode.Kind() != '0' || json.Unmarshal(e.Metadata.ExitCode, &code) != nil {
+		return 0, false
+	}
+	return code, true
 }
 
 // A command can print JSON too. Only interpret the execution envelope,
@@ -115,7 +131,7 @@ func parseCodexExecEnvelope(text string) (codexExecEnvelope, bool) {
 	if !strings.HasPrefix(text, "{") || json.Unmarshal([]byte(text), &e, json.RejectUnknownMembers(true)) != nil {
 		return e, false
 	}
-	return e, e.Metadata.Kind() == '{' || hasSessionID(e.SessionID)
+	return e, e.Metadata != nil || hasSessionID(e.SessionID)
 }
 
 func hasSessionID(id jsontext.Value) bool {
@@ -124,23 +140,81 @@ func hasSessionID(id jsontext.Value) bool {
 
 var codexRunningHeader = regexp.MustCompile(`^(?:Chunk ID: [^\r\n]+\r?\n)?(?:Wall time: [^\r\n]+\r?\n)?Process running with session ID\b`)
 
+// A function_call_output may carry typed content blocks instead of a string.
+// Validate the whole array before interpreting any text as execution status.
+func codexTextBlocks(text string) []string {
+	if !strings.HasPrefix(text, "[") {
+		return nil
+	}
+	var blocks []struct {
+		Type     string  `json:"type"`
+		Text     *string `json:"text"`
+		ImageURL *string `json:"image_url"`
+	}
+	if json.Unmarshal([]byte(text), &blocks, json.RejectUnknownMembers(true)) != nil {
+		return nil
+	}
+	var texts []string
+	for _, b := range blocks {
+		switch b.Type {
+		case "text", "input_text", "output_text":
+			if b.Text == nil || b.ImageURL != nil {
+				return nil
+			}
+			texts = append(texts, strings.TrimSpace(*b.Text))
+		case "input_image":
+			if b.ImageURL == nil || b.Text != nil {
+				return nil
+			}
+		default:
+			return nil
+		}
+	}
+	return texts
+}
+
 func codexExecOutcome(text string) (repairOutcome, bool) {
 	text = strings.TrimSpace(text)
+	blocks := codexTextBlocks(text)
+	if len(blocks) == 0 {
+		return codexTextOutcome(text)
+	}
+	// A session handle in any block leaves the call pending. Otherwise a
+	// failure takes precedence over a successful exit in another block.
+	outcome, recognized := repairUnknown, false
+	for _, block := range blocks {
+		if o, ok := codexTextOutcome(block); ok {
+			if o == repairUnknown {
+				return o, true
+			}
+			if !recognized || o == repairFailed {
+				outcome = o
+			}
+			recognized = true
+		}
+	}
+	return outcome, recognized
+}
+
+func codexTextOutcome(text string) (repairOutcome, bool) {
 	if codexRunningHeader.MatchString(text) {
 		return repairUnknown, true
+	}
+	if header := codexOutputHeader.FindStringSubmatch(text); header != nil {
+		if strings.TrimLeft(header[1]+header[2], "-0") != "" {
+			return repairFailed, true
+		}
+		return repairPassed, true
 	}
 	e, ok := parseCodexExecEnvelope(text)
 	if !ok {
 		return repairUnknown, false
 	}
-	var metadata struct {
-		ExitCode  *int           `json:"exit_code"`
-		SessionID jsontext.Value `json:"session_id"`
-	}
-	if hasSessionID(e.SessionID) || json.Unmarshal(e.Metadata, &metadata) != nil || hasSessionID(metadata.SessionID) || metadata.ExitCode == nil {
+	code, ok := e.exitCode()
+	if !ok || hasSessionID(e.SessionID) || hasSessionID(e.Metadata.SessionID) {
 		return repairUnknown, true
 	}
-	if *metadata.ExitCode != 0 {
+	if code != 0 {
 		return repairFailed, true
 	}
 	if e.Output.Kind() != '"' {

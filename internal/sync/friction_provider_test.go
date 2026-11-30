@@ -26,7 +26,12 @@ func checkProviderRepair(t *testing.T, e *Engine, d *db.DB, id string, fail int,
 	require.NoError(t, err)
 	for _, f := range findings {
 		if f.Kind == "error" && f.MessageOrdinal != nil && *f.MessageOrdinal == fail {
-			require.Equal(t, repair, f.RepairOrdinal)
+			if repair == nil {
+				require.Nil(t, f.RepairOrdinal)
+			} else {
+				require.NotNil(t, f.RepairOrdinal)
+				require.Equal(t, *repair, *f.RepairOrdinal)
+			}
 			return
 		}
 	}
@@ -60,12 +65,21 @@ func TestClaudeRepairPayload(t *testing.T) {
 }
 
 func TestCodexExecRepair(t *testing.T) {
-	for _, tc := range []struct{ name, middle, last string }{
+	block := func(s string) []map[string]string {
+		return []map[string]string{{"type": "input_text", "text": s}}
+	}
+	for _, tc := range []struct {
+		name   string
+		middle any
+		last   string
+	}{
 		{"exit metadata", `{"output":"","metadata":{"exit_code":1,"duration_seconds":0.2}}`, "success"},
 		{"null envelope output", `{"output":null,"metadata":{"exit_code":1}}`, "ok"},
 		{"missing envelope output", `{"metadata":{"exit_code":1}}`, "ok"},
 		{"successful envelope", "exit status 1", `{"output":"command not found in sample log","metadata":{"exit_code":0}}`},
 		{"empty output", "exit status 1", ""},
+		{"running JSON block", block(`{"output":"building","session_id":17}`), ""},
+		{"running text block", block("Process running with session ID 17"), ""},
 		{"missing output", "missing field", ""},
 		{"cancelled", "cancelled call", ""},
 	} {
@@ -73,7 +87,7 @@ func TestCodexExecRepair(t *testing.T) {
 			const id = "019eb791-cf7d-75c1-8439-9ed74c122b10"
 			const ts = "2024-01-01T10:00:03Z"
 			lines := []string{testjsonl.CodexSessionMetaJSON(id, "/workspace", "codex_cli_rs", ts), testjsonl.CodexMsgJSON("user", "run test", ts)}
-			for i, s := range []string{"command not found", tc.middle, tc.last} {
+			for i, s := range []any{"command not found", tc.middle, tc.last} {
 				callID := fmt.Sprint("c", i)
 				output := testjsonl.CodexFunctionCallOutputJSON(callID, s, ts)
 				switch s {

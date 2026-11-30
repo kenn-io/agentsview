@@ -48,6 +48,26 @@ func TestRolloutExecutionEnvelope(t *testing.T) {
 	}
 }
 
+func TestCodexExecOutcome(t *testing.T) {
+	for _, tc := range []struct {
+		body       string
+		want       repairOutcome
+		recognized bool
+	}{
+		{`{"output":"request failed","metadata":{"exit_code":0,"code":"quota_exhausted"}}`, repairUnknown, false},
+		{`{"chunk_id":"c1","output":"building","session_id":17}`, repairUnknown, true},
+		{`[{"type":"input_text","text":"{\"output\":\"building\",\"session_id\":17}"}]`, repairUnknown, true},
+		{`[{"type":"input_text","text":"log"},{"type":"input_text","text":"Process running with session ID 17"}]`, repairUnknown, true},
+		{`[{"type":"output_text","text":"Chunk ID: ab\nWall time: 1 seconds\nProcess exited with code 1\nFinal output:\nfailed"}]`, repairFailed, true},
+		{`[{"type":"input_text","text":"Process running with session ID 17"},{"code":17}]`, repairUnknown, false},
+		{`[{"type":"text","text":"Process running with session ID 17","code":17}]`, repairUnknown, false},
+	} {
+		got, ok := codexExecOutcome(tc.body)
+		assert.Equal(t, tc.recognized, ok, tc.body)
+		assert.Equal(t, tc.want, got, tc.body)
+	}
+}
+
 func TestCodexRunningRetry(t *testing.T) {
 	const args = `{"cmd":"build"}`
 	call := func(ord int, tool, input, output string) RawToolCall {
