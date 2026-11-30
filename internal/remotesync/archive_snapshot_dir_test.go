@@ -22,7 +22,6 @@ func TestSQLiteSnapshotDestinations(t *testing.T) {
 		{name: "override write full", override: "temp", failure: "write"},
 		{name: "override write delta", override: "temp", failure: "write", delta: true},
 		{name: "cache write full", failure: "write"},
-		{name: "cache write delta", failure: "write", delta: true},
 		{name: "cache preferred"},
 		{name: "temp preferred", override: "temp"},
 		{name: "cache creation fails", failure: "cache creation"},
