@@ -201,33 +201,15 @@ func copyRepositoryTouchesForPolicy(ctx context.Context, tx *sql.Tx, usageOnly b
 }
 
 type usageTouchCopy struct {
-	oldID, toolName, category, subagent, sessionID, newID, oldRaw, newRaw string
-	rowID                                                                 int64
-	index, oldCount                                                       int
-	sameOrdinal                                                           bool
+	oldID, toolName, category, subagent, sessionID, newID, oldRaw, newRaw, role string
+	rowID                                                                       int64
+	index, oldCount, oldPositionCount, ordinal                                  int
+	sameOrdinal                                                                 bool
 }
 
 func copyUsageRepositoryTouchRows(ctx context.Context, tx *sql.Tx) error {
-	rows, err := tx.QueryContext(ctx, `SELECT COALESCE(old.tool_use_id,''),old.tool_name,old.category,COALESCE(old.subagent_session_id,''),newmsg.session_id,COALESCE(new.tool_use_id,''),old.repository_touches,COALESCE(new.repository_touches,''),new.id,COALESCE(old.call_index,0),oldmsg.ordinal=newmsg.ordinal,
- (SELECT count(*) FROM old_db.tool_calls o WHERE o.session_id=old.session_id AND o.tool_use_id=old.tool_use_id AND COALESCE(o.call_index,0)=COALESCE(old.call_index,0))
- FROM old_db.tool_calls old JOIN old_db.messages oldmsg ON oldmsg.id=old.message_id
- LEFT JOIN _codex_session_ids map ON map.source_id=old.session_id
- JOIN messages newmsg ON newmsg.session_id=COALESCE(map.target_id,old.session_id) AND newmsg.role=oldmsg.role AND (newmsg.ordinal=oldmsg.ordinal OR (COALESCE(old.tool_use_id,'')<>'' AND EXISTS(SELECT 1 FROM tool_calls candidate WHERE candidate.message_id=newmsg.id AND COALESCE(candidate.call_index,0)=COALESCE(old.call_index,0))))
- JOIN tool_calls new ON new.message_id=newmsg.id AND COALESCE(new.call_index,0)=COALESCE(old.call_index,0)
- WHERE old.repository_touches IS NOT NULL`)
+	calls, err := loadSavedUsageTouches(ctx, tx)
 	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	var calls []usageTouchCopy
-	for rows.Next() {
-		var call usageTouchCopy
-		if err := rows.Scan(&call.oldID, &call.toolName, &call.category, &call.subagent, &call.sessionID, &call.newID, &call.oldRaw, &call.newRaw, &call.rowID, &call.index, &call.sameOrdinal, &call.oldCount); err != nil {
-			return err
-		}
-		calls = append(calls, call)
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return err
 	}
 	if len(calls) == 0 {
@@ -238,11 +220,81 @@ func copyUsageRepositoryTouchRows(ctx context.Context, tx *sql.Tx) error {
 		return err
 	}
 	for _, call := range calls {
-		if err := restoreUsageRepositoryTouch(ctx, tx, salt, call); err != nil {
+		if err := restoreUsageTouchCandidates(ctx, tx, salt, call); err != nil {
 			return err
 		}
 	}
 	return removeUsageRebuildTouches(ctx, tx)
+}
+
+func loadSavedUsageTouches(ctx context.Context, tx *sql.Tx) ([]usageTouchCopy, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT COALESCE(old.tool_use_id,''),old.tool_name,old.category,COALESCE(old.subagent_session_id,''),COALESCE(map.target_id,old.session_id),old.repository_touches,COALESCE(old.call_index,0),oldmsg.ordinal,oldmsg.role,
+ (SELECT count(*) FROM old_db.tool_calls o WHERE o.session_id=old.session_id AND o.tool_use_id=old.tool_use_id AND COALESCE(o.call_index,0)=COALESCE(old.call_index,0)),
+ (SELECT count(*) FROM old_db.tool_calls o WHERE o.message_id=old.message_id AND COALESCE(o.call_index,0)=COALESCE(old.call_index,0))
+ FROM old_db.tool_calls old JOIN old_db.messages oldmsg ON oldmsg.id=old.message_id
+ LEFT JOIN _codex_session_ids map ON map.source_id=old.session_id
+ WHERE old.repository_touches IS NOT NULL`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var calls []usageTouchCopy
+	for rows.Next() {
+		var call usageTouchCopy
+		if err := rows.Scan(&call.oldID, &call.toolName, &call.category, &call.subagent, &call.sessionID, &call.oldRaw, &call.index, &call.ordinal, &call.role, &call.oldCount, &call.oldPositionCount); err != nil {
+			return nil, err
+		}
+		calls = append(calls, call)
+	}
+	return calls, errors.Join(rows.Err(), rows.Close())
+}
+
+func restoreUsageTouchCandidates(ctx context.Context, tx *sql.Tx, salt string, call usageTouchCopy) error {
+	id := usageTouchCopyID(call, salt)
+	rows, err := tx.QueryContext(ctx, `SELECT new.id,COALESCE(new.tool_use_id,''),COALESCE(new.repository_touches,''),newmsg.ordinal=?
+ FROM tool_calls new JOIN messages newmsg ON newmsg.id=new.message_id
+ WHERE new.session_id=? AND new.tool_use_id=? AND new.tool_use_id<>'' AND COALESCE(new.call_index,0)=? AND newmsg.role=?
+ UNION ALL
+ SELECT new.id,COALESCE(new.tool_use_id,''),COALESCE(new.repository_touches,''),1
+ FROM messages newmsg JOIN tool_calls new ON new.message_id=newmsg.id
+ WHERE newmsg.session_id=? AND newmsg.ordinal=? AND newmsg.role=? AND COALESCE(new.call_index,0)=? AND (?='' OR COALESCE(new.tool_use_id,'')='')`,
+		call.ordinal, call.sessionID, id, call.index, call.role, call.sessionID, call.ordinal, call.role, call.index, id)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var candidates []usageTouchCopy
+	matchedID := false
+	for rows.Next() {
+		candidate := call
+		if err := rows.Scan(&candidate.rowID, &candidate.newID, &candidate.newRaw, &candidate.sameOrdinal); err != nil {
+			return err
+		}
+		matchedID = matchedID || (id != "" && candidate.newID == id)
+		candidates = append(candidates, candidate)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	if !matchedID && (len(candidates) != 1 || call.oldPositionCount != 1) {
+		return nil
+	}
+	for _, candidate := range candidates {
+		if matchedID && candidate.newID == "" {
+			continue
+		}
+		if err := restoreUsageRepositoryTouch(ctx, tx, salt, candidate); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func usageTouchCopyID(call usageTouchCopy, salt string) string {
+	if call.toolName != "" && !usageOnlySubagentCallRequired(ToolCall{ToolName: call.toolName, Category: call.category, SubagentSessionID: call.subagent}) {
+		return usageRepositoryTouchKey(call.oldID, call.sessionID, salt)
+	}
+	return call.oldID
 }
 
 func removeUsageRebuildTouches(ctx context.Context, tx *sql.Tx) error {
@@ -254,10 +306,7 @@ func removeUsageRebuildTouches(ctx context.Context, tx *sql.Tx) error {
 }
 
 func restoreUsageRepositoryTouch(ctx context.Context, tx *sql.Tx, salt string, call usageTouchCopy) error {
-	oldID := call.oldID
-	if call.toolName != "" && !usageOnlySubagentCallRequired(ToolCall{ToolName: call.toolName, Category: call.category, SubagentSessionID: call.subagent}) {
-		oldID = usageRepositoryTouchKey(oldID, call.sessionID, salt)
-	}
+	oldID := usageTouchCopyID(call, salt)
 	if call.newID != "" && oldID != "" && call.newID != oldID {
 		return nil
 	}
@@ -266,7 +315,7 @@ func restoreUsageRepositoryTouch(ctx context.Context, tx *sql.Tx, salt string, c
 		if oldID == "" || call.oldCount != 1 || call.newID != oldID {
 			return nil
 		}
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM tool_calls WHERE session_id=? AND COALESCE(tool_use_id,'')=? AND COALESCE(call_index,0)=?`, call.sessionID, oldID, call.index).Scan(&count); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM tool_calls WHERE session_id=? AND tool_use_id=? AND COALESCE(call_index,0)=?`, call.sessionID, oldID, call.index).Scan(&count); err != nil {
 			return err
 		}
 		if count != 1 {

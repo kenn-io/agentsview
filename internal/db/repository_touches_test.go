@@ -311,9 +311,12 @@ func TestUsageOnlyRebuildMatchesMovedCallsByOpaqueID(t *testing.T) {
 	source := testDBAtPath(t, sourcePath, "source")
 	require.NoError(t, source.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
 	require.NoError(t, source.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local"}))
-	messages := []Message{
-		{SessionID: "s", Ordinal: 1, Role: "assistant", ToolCalls: []ToolCall{{ToolUseID: "first", ToolName: "Read", RepositoryTouches: testTouch("first")}}},
-		{SessionID: "s", Ordinal: 2, Role: "assistant", ToolCalls: []ToolCall{{ToolUseID: "second", ToolName: "Read", RepositoryTouches: testTouch("second")}}},
+	var messages []Message
+	want := make(map[int]string)
+	for i := range 32 {
+		id := fmt.Sprintf("call-%d", i)
+		messages = append(messages, Message{SessionID: "s", Ordinal: i + 1, Role: "assistant", ToolCalls: []ToolCall{{ToolUseID: id, ToolName: "Read", RepositoryTouches: testTouch(id)}}})
+		want[64-i] = id
 	}
 	require.NoError(t, source.ReplaceSessionMessages(ctx, "s", messages))
 	require.NoError(t, source.Close())
@@ -324,12 +327,42 @@ func TestUsageOnlyRebuildMatchesMovedCallsByOpaqueID(t *testing.T) {
 	scope, err := dest.RepositoryTouchScope(ctx)
 	require.NoError(t, err)
 	for i := range messages {
-		messages[i].Ordinal = 4 - i
+		messages[i].Ordinal = 64 - i
 		messages[i].ToolCalls[0].RepositoryTouches = nil
 		PrepareUsageRepositoryTouchKey(&messages[i].ToolCalls[0], "s", scope.ArchiveSalt)
 		KeepUsageRebuildTouch(&messages[i].ToolCalls[0])
 	}
+	blank := ToolCall{ToolName: "Read"}
+	PrepareUsageRepositoryTouchKey(&blank, "s", scope.ArchiveSalt)
+	KeepUsageRebuildTouch(&blank)
+	messages = append(messages, Message{SessionID: "s", Ordinal: 1, Role: "assistant", ToolCalls: []ToolCall{blank}})
 	require.NoError(t, dest.ReplaceSessionMessages(ctx, "s", messages))
 	require.NoError(t, dest.CopySessionMetadataFrom(ctx, sourcePath))
-	assert.Equal(t, map[int]string{4: "first", 3: "second"}, savedTouchLabels(t, dest, "s"))
+	assert.Equal(t, want, savedTouchLabels(t, dest, "s"))
+}
+
+func TestUsageOnlyRebuildSkipsAmbiguousPositionFallback(t *testing.T) {
+	ctx := t.Context()
+	sourcePath := filepath.Join(t.TempDir(), "source.db")
+	source := testDBAtPath(t, sourcePath, "source")
+	require.NoError(t, source.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+	require.NoError(t, source.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local"}))
+	message := Message{SessionID: "s", Ordinal: 1, Role: "assistant", ToolCalls: []ToolCall{{ToolUseID: "first", ToolName: "Read", RepositoryTouches: testTouch("first")}, {ToolUseID: "second", ToolName: "Read", RepositoryTouches: testTouch("second")}}}
+	require.NoError(t, source.ReplaceSessionMessages(ctx, "s", []Message{message}))
+	_, err := source.rawWriter().ExecContext(ctx, `UPDATE tool_calls SET call_index=0 WHERE session_id='s'`)
+	require.NoError(t, err)
+	require.NoError(t, source.Close())
+	dest := testDB(t)
+	dest.SetArchiveContent(config.ArchiveContentUsage)
+	require.NoError(t, dest.CopyArchiveIdentityFrom(ctx, sourcePath))
+	require.NoError(t, dest.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local"}))
+	blank := ToolCall{ToolName: "Read"}
+	scope, err := dest.RepositoryTouchScope(ctx)
+	require.NoError(t, err)
+	PrepareUsageRepositoryTouchKey(&blank, "s", scope.ArchiveSalt)
+	KeepUsageRebuildTouch(&blank)
+	message.ToolCalls = []ToolCall{blank}
+	require.NoError(t, dest.ReplaceSessionMessages(ctx, "s", []Message{message}))
+	require.NoError(t, dest.CopySessionMetadataFrom(ctx, sourcePath))
+	assert.Empty(t, savedTouchLabels(t, dest, "s"))
 }
