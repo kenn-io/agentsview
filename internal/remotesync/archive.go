@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"go.kenn.io/agentsview/internal/ctxio"
@@ -93,9 +94,10 @@ func WriteArchive(ctx context.Context, w io.Writer, targets TargetSet) error {
 
 // sqliteSnapshotTempRoot picks where a state.db snapshot is staged. A snapshot is
 // as large as the source database, and the default /tmp is often a small tmpfs, so
-// without an explicit TMPDIR it goes under the user cache dir. "" means os.TempDir.
+// without an explicit temp directory it goes under the user cache dir. "" means os.TempDir.
 func sqliteSnapshotTempRoot() string {
-	if os.Getenv("TMPDIR") != "" {
+	if (runtime.GOOS == "windows" && (os.Getenv("TMP") != "" || os.Getenv("TEMP") != "")) ||
+		(runtime.GOOS != "windows" && os.Getenv("TMPDIR") != "") {
 		return ""
 	}
 	cache, err := os.UserCacheDir()
@@ -114,7 +116,11 @@ func writeSQLiteStateDBSnapshot(ctx context.Context, tw *tar.Writer, stateDB str
 	if !exists {
 		return nil
 	}
-	tmpDir, err := os.MkdirTemp(sqliteSnapshotTempRoot(), "agentsview-sqlite-snapshot-*")
+	root := sqliteSnapshotTempRoot()
+	tmpDir, err := os.MkdirTemp(root, "agentsview-sqlite-snapshot-*")
+	if err != nil && root != "" {
+		tmpDir, err = os.MkdirTemp("", "agentsview-sqlite-snapshot-*")
+	}
 	if err != nil {
 		return fmt.Errorf("create sqlite snapshot dir: %w", err)
 	}
