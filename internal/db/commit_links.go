@@ -544,14 +544,17 @@ func NormalizeCommitOrigin(raw string) (string, error) {
 	if raw == "" {
 		return "", nil
 	}
-	// Accept an already-normalized host[:port]/path identity (such as
-	// "github.com/owner/repo" or "git.example.com:8443/team/app") before
-	// SCP-style parsing so a numeric port is not mistaken for a path segment.
-	if scheme, ok := normalizedHostPortPathScheme(raw); ok {
-		if normalized, ok := export.NormalizeGitRemote(scheme + raw); ok {
+	if strings.Contains(raw, "://") {
+		if normalized, ok := export.NormalizeGitRemote(raw); ok {
 			return normalized, nil
 		}
 		return "", ErrInvalidCommitOrigin
+	}
+	// Validate an already-canonical host[:port]/path identity directly without
+	// re-parsing it as a URL so decoded path characters (#, ?, spaces, @) and
+	// non-default ports are preserved across repeated normalization.
+	if normalized, matched, err := normalizeCanonicalCommitOrigin(raw); matched {
+		return normalized, err
 	}
 	if strings.HasPrefix(raw, "[") {
 		return "", ErrInvalidCommitOrigin
@@ -562,22 +565,38 @@ func NormalizeCommitOrigin(raw string) (string, error) {
 	return "", ErrInvalidCommitOrigin
 }
 
-func normalizedHostPortPathScheme(raw string) (string, bool) {
-	if strings.Contains(raw, "://") || strings.Contains(raw, "@") ||
-		strings.ContainsAny(raw, " \t\r\n\\") ||
-		strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, ".") || strings.HasPrefix(raw, "~") {
-		return "", false
+func normalizeCanonicalCommitOrigin(raw string) (string, bool, error) {
+	if strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, ".") || strings.HasPrefix(raw, "~") ||
+		strings.ContainsAny(raw, "\t\r\n\\") || hasControlChar(raw) {
+		return "", false, nil
 	}
 	hostPort, repoPath, ok := strings.Cut(raw, "/")
-	if !ok || repoPath == "" {
-		return "", false
+	if !ok || hostPort == "" {
+		return "", false, nil
+	}
+	canonHostPort, ok := normalizeCanonicalOriginHostPort(hostPort)
+	if !ok {
+		return "", false, nil
+	}
+	if repoPath == "" {
+		return "", true, ErrInvalidCommitOrigin
 	}
 	for seg := range strings.SplitSeq(repoPath, "/") {
 		if seg == "." || seg == ".." {
-			return "", false
+			return "", true, ErrInvalidCommitOrigin
 		}
 	}
-	scheme := "https://"
+	cleaned := path.Clean("/" + repoPath)
+	cleaned = strings.Trim(cleaned, "/")
+	cleaned = strings.TrimSuffix(cleaned, ".git")
+	cleaned = strings.Trim(cleaned, "/")
+	if cleaned == "" || cleaned == "." {
+		return "", true, ErrInvalidCommitOrigin
+	}
+	return canonHostPort + "/" + cleaned, true, nil
+}
+
+func normalizeCanonicalOriginHostPort(hostPort string) (string, bool) {
 	if strings.HasPrefix(hostPort, "[") {
 		closeIdx := strings.IndexByte(hostPort, ']')
 		if closeIdx < 2 {
@@ -587,33 +606,44 @@ func normalizedHostPortPathScheme(raw string) (string, bool) {
 		if ip == nil || ip.To4() != nil {
 			return "", false
 		}
+		canonHost := "[" + ip.String() + "]"
 		rest := hostPort[closeIdx+1:]
-		if rest != "" {
-			port, hasColon := strings.CutPrefix(rest, ":")
-			if !hasColon || !isAllDigits(port) {
-				return "", false
-			}
-			if port == "443" {
-				scheme = "http://"
-			}
+		if rest == "" {
+			return canonHost, true
 		}
-		return scheme, true
-	}
-	host := hostPort
-	if h, port, hasColon := strings.Cut(hostPort, ":"); hasColon {
-		if !isAllDigits(port) {
+		port, hasColon := strings.CutPrefix(rest, ":")
+		if !hasColon || !isAllDigits(port) {
 			return "", false
 		}
-		host = h
-		// Preserve an explicit :443 carried from a non-default http:// remote.
-		if port == "443" {
-			scheme = "http://"
-		}
+		return canonHost + ":" + port, true
 	}
-	if !isOriginHost(host) {
+	host := hostPort
+	port := ""
+	if h, p, hasColon := strings.Cut(hostPort, ":"); hasColon {
+		if !isAllDigits(p) {
+			return "", false
+		}
+		host, port = h, p
+	}
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	if ip := net.ParseIP(host); ip != nil && ip.To4() != nil {
+		host = ip.String()
+	} else if !isOriginHost(host) {
 		return "", false
 	}
-	return scheme, true
+	if port != "" {
+		return host + ":" + port, true
+	}
+	return host, true
+}
+
+func hasControlChar(s string) bool {
+	for i := range len(s) {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return true
+		}
+	}
+	return false
 }
 
 func isAllDigits(s string) bool {
@@ -767,31 +797,43 @@ type storedCommitLink struct {
 	origin string
 }
 
-func loadStoredFullCommitLinksTx(tx transactionQueries, sessionID string) (map[commitCallKey][]storedCommitLink, map[string]string, error) {
-	rows, err := tx.Query(`SELECT sha, origin, message_ordinal, call_index, tool_use_id
+type storedCommitLinks struct {
+	byCall      map[commitCallKey][]storedCommitLink
+	originBySHA map[string]string
+	sha256Repos map[string]bool
+}
+
+func loadStoredFullCommitLinksTx(tx transactionQueries, sessionID string) (storedCommitLinks, error) {
+	rows, err := tx.Query(`SELECT sha, origin, repository, message_ordinal, call_index, tool_use_id
  FROM commit_links WHERE session_id=? AND length(sha) IN (40,64)`, sessionID)
 	if err != nil {
-		return nil, nil, err
+		return storedCommitLinks{}, err
 	}
 	defer rows.Close()
-	byCall := make(map[commitCallKey][]storedCommitLink)
-	originBySHA := make(map[string]string)
+	stored := storedCommitLinks{
+		byCall:      make(map[commitCallKey][]storedCommitLink),
+		originBySHA: make(map[string]string),
+		sha256Repos: make(map[string]bool),
+	}
 	for rows.Next() {
-		var sha, origin, toolUseID string
+		var sha, origin, repo, toolUseID string
 		var ordinal, callIndex int
-		if err := rows.Scan(&sha, &origin, &ordinal, &callIndex, &toolUseID); err != nil {
-			return nil, nil, err
+		if err := rows.Scan(&sha, &origin, &repo, &ordinal, &callIndex, &toolUseID); err != nil {
+			return storedCommitLinks{}, err
 		}
 		if !IsFullCommitSHA(sha) {
 			continue
 		}
 		key := commitCallKey{ordinal: ordinal, callIndex: callIndex, toolUseID: toolUseID}
-		byCall[key] = append(byCall[key], storedCommitLink{sha: sha, origin: origin})
+		stored.byCall[key] = append(stored.byCall[key], storedCommitLink{sha: sha, origin: origin})
 		if origin != "" {
-			originBySHA[sha] = origin
+			stored.originBySHA[sha] = origin
+		}
+		if len(sha) == 64 && repo != "" {
+			stored.sha256Repos[repo] = true
 		}
 	}
-	return byCall, originBySHA, rows.Err()
+	return stored, rows.Err()
 }
 
 func matchStoredCommitLink(links []storedCommitLink, prefix string) (storedCommitLink, bool) {
@@ -832,10 +874,9 @@ func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error 
 		return err
 	}
 	extracted := commitLinks(calls, cwd)
-	var byCall map[commitCallKey][]storedCommitLink
-	var originBySHA map[string]string
+	var stored storedCommitLinks
 	if len(extracted) > 0 {
-		byCall, originBySHA, err = loadStoredFullCommitLinksTx(tx, sessionID)
+		stored, err = loadStoredFullCommitLinksTx(tx, sessionID)
 		if err != nil {
 			return err
 		}
@@ -846,14 +887,15 @@ func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error 
 	needsResolve := false
 	for _, l := range extracted {
 		l.SHA = strings.ToLower(l.SHA)
-		if IsFullCommitSHA(l.SHA) {
-			l.Origin = originBySHA[l.SHA]
+		key := commitCallKey{ordinal: l.MessageOrdinal, callIndex: l.CallIndex, toolUseID: l.ToolUseID}
+		if prev, ok := matchStoredCommitLink(stored.byCall[key], l.SHA); ok {
+			l.SHA = prev.sha
+			l.Origin = prev.origin
 			if l.Origin == "" && l.Repository != "" {
 				needsResolve = true
 			}
-		} else if prev, ok := matchStoredCommitLink(byCall[commitCallKey{ordinal: l.MessageOrdinal, callIndex: l.CallIndex, toolUseID: l.ToolUseID}], l.SHA); ok {
-			l.SHA = prev.sha
-			l.Origin = prev.origin
+		} else if IsFullCommitSHA(l.SHA) && (len(l.SHA) == 64 || !stored.sha256Repos[l.Repository]) {
+			l.Origin = stored.originBySHA[l.SHA]
 			if l.Origin == "" && l.Repository != "" {
 				needsResolve = true
 			}
@@ -880,8 +922,8 @@ func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error 
 }
 
 // TranscriptCommitLinkCandidates returns transcript commit calls in sessionIDs
-// that still need short-prefix resolution to a full commit ID or lack a
-// repository origin.
+// that still need prefix resolution to a full commit ID or lack a repository
+// origin.
 func (d *DB) TranscriptCommitLinkCandidates(ctx context.Context, sessionIDs []string) ([]CommitLinkCandidate, error) {
 	if d.ArchiveContent() != config.ArchiveContentFull || len(sessionIDs) == 0 {
 		return nil, nil
@@ -925,21 +967,22 @@ func (d *DB) TranscriptCommitLinkCandidates(ctx context.Context, sessionIDs []st
 		if len(extracted) == 0 {
 			continue
 		}
-		byCall, originBySHA, err := loadStoredFullCommitLinksTx(q, id)
+		stored, err := loadStoredFullCommitLinksTx(q, id)
 		if err != nil {
 			return nil, err
 		}
 		for _, l := range extracted {
 			l.SHA = strings.ToLower(l.SHA)
-			if IsFullCommitSHA(l.SHA) {
-				if l.Repository == "" || originBySHA[l.SHA] != "" {
-					continue
-				}
-			} else if prev, ok := matchStoredCommitLink(byCall[commitCallKey{ordinal: l.MessageOrdinal, callIndex: l.CallIndex, toolUseID: l.ToolUseID}], l.SHA); ok {
+			key := commitCallKey{ordinal: l.MessageOrdinal, callIndex: l.CallIndex, toolUseID: l.ToolUseID}
+			if prev, ok := matchStoredCommitLink(stored.byCall[key], l.SHA); ok {
 				if prev.origin != "" || l.Repository == "" {
 					continue
 				}
 				l.SHA = prev.sha
+			} else if IsFullCommitSHA(l.SHA) && (len(l.SHA) == 64 || !stored.sha256Repos[l.Repository]) {
+				if l.Repository == "" || stored.originBySHA[l.SHA] != "" {
+					continue
+				}
 			}
 			out = append(out, CommitLinkCandidate{
 				SessionID: id, Machine: machine, SHA: l.SHA, Branch: l.Branch,
@@ -952,15 +995,46 @@ func (d *DB) TranscriptCommitLinkCandidates(ctx context.Context, sessionIDs []st
 	return out, tx.Commit()
 }
 
+// CommitLinkRef identifies a stored commit_links row by its primary key.
+type CommitLinkRef struct {
+	SessionID string
+	SHA       string
+}
+
 // StoreResolvedCommitLinks inserts or updates transcript commit links that have
 // been resolved to full 40- or 64-character commit IDs. Non-full SHAs are ignored.
 func (d *DB) StoreResolvedCommitLinks(ctx context.Context, links []CommitLink) (int, error) {
-	if d.ArchiveContent() != config.ArchiveContentFull || len(links) == 0 {
+	return d.ApplyResolvedCommitLinks(ctx, links, nil)
+}
+
+// ApplyResolvedCommitLinks atomically deletes superseded commit_links rows
+// (such as tentative 40-character prefixes in SHA-256 repositories) and inserts
+// or updates transcript commit links resolved to full commit IDs.
+func (d *DB) ApplyResolvedCommitLinks(ctx context.Context, links []CommitLink, remove []CommitLinkRef) (int, error) {
+	if d.ArchiveContent() != config.ArchiveContentFull || (len(links) == 0 && len(remove) == 0) {
 		return 0, nil
 	}
 	var stored int
 	err := d.Update(ctx, func(tx *sql.Tx) error {
 		changed := make(map[string]struct{})
+		for _, ref := range remove {
+			sha := strings.ToLower(strings.TrimSpace(ref.SHA))
+			if ref.SessionID == "" || sha == "" {
+				continue
+			}
+			result, err := tx.ExecContext(ctx, `DELETE FROM commit_links WHERE session_id=? AND sha=?`, ref.SessionID, sha)
+			if err != nil {
+				return err
+			}
+			n, err := result.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if n > 0 {
+				stored += int(n)
+				changed[ref.SessionID] = struct{}{}
+			}
+		}
 		for _, l := range links {
 			sha := strings.ToLower(strings.TrimSpace(l.SHA))
 			if !IsFullCommitSHA(sha) || l.SessionID == "" {

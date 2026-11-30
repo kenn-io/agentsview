@@ -6,11 +6,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	gitlog "go.kenn.io/agentsview/internal/db/git"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testutil"
 )
@@ -274,4 +277,192 @@ func TestResolveTranscriptCommitLinksCwdFilter(t *testing.T) {
 	noList, err := database.SessionCommitLinks(t.Context(), "s-no")
 	require.NoError(t, err)
 	assert.Empty(t, noList.Commits)
+}
+
+func TestSyncResolvesSHA256CoreAbbrev40CommitLinks(t *testing.T) {
+	testutil.IsolateGit(t)
+	database := openTestDB(t)
+	root, repo := t.TempDir(), t.TempDir()
+	runGit(t, repo, "init", "--object-format=sha256", "-q", "-b", "main")
+	runGit(t, repo, "config", "core.abbrev", "40")
+	runGit(t, repo, "remote", "add", "origin", "https://github.com/example/sha256-abbrev40.git")
+	commitOut := runGit(t, repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "SHA256 abbrev 40")
+	fullSHA := runGit(t, repo, "rev-parse", "HEAD")
+	require.Len(t, fullSHA, 64)
+	require.Contains(t, commitOut, fullSHA[:40])
+
+	path := filepath.Join(root, "p", "sha256-40.jsonl")
+	appendClaudeCommitTurn(t, path, "sha256-40", repo, "Commit", "c1", "git commit -m 'SHA256 abbrev 40'", fmt.Sprintf("[main %s] SHA256 abbrev 40", fullSHA[:40]), "2026-10-30T10:00:00Z")
+	// Include a non-existent 40-char prefix to confirm SHA-256 repos do not retain
+	// unresolvable 40-character prefixes as if they were full SHA-1 IDs.
+	missing40 := strings.Repeat("a", 40)
+	appendClaudeCommitTurn(t, path, "sha256-40", repo, "Missing", "c2", "git commit -m 'Missing'", fmt.Sprintf("[main %s] Missing", missing40), "2026-10-30T10:01:00Z")
+
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		Machine:   "local",
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},
+	})
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+	list, err := database.SessionCommitLinks(t.Context(), "sha256-40")
+	require.NoError(t, err)
+	require.Len(t, list.Commits, 1)
+	assert.Equal(t, fullSHA, list.Commits[0].SHA)
+	assert.Equal(t, "github.com/example/sha256-abbrev40", list.Commits[0].Origin)
+
+	byFull, err := database.CommitSessionLinks(t.Context(), []string{fullSHA}, "https://github.com/example/sha256-abbrev40.git")
+	require.NoError(t, err)
+	require.Len(t, byFull.Commits[0].Links, 1)
+	assert.Equal(t, "sha256-40", byFull.Commits[0].Links[0].SessionID)
+
+	by40, err := database.CommitSessionLinks(t.Context(), []string{fullSHA[:40]}, "")
+	require.NoError(t, err)
+	assert.Empty(t, by40.Commits[0].Links, "tentative 40-char SHA-256 prefix must be replaced, not retained")
+
+	// Removing the checkout and triggering a transcript rewrite preserves the 64-char SHA.
+	require.NoError(t, os.RemoveAll(repo))
+	appendClaudeCommitTurn(t, path, "sha256-40", repo, "After delete", "c3", "git commit -m 'Gone'", "[main 1234567] Gone", "2026-10-30T10:02:00Z")
+	engine.SyncPaths([]string{path})
+
+	after, err := database.SessionCommitLinks(t.Context(), "sha256-40")
+	require.NoError(t, err)
+	require.Len(t, after.Commits, 1)
+	assert.Equal(t, fullSHA, after.Commits[0].SHA)
+	assert.Equal(t, "github.com/example/sha256-abbrev40", after.Commits[0].Origin)
+}
+
+func TestResyncResolvesCopiedOrphanedCommitLinks(t *testing.T) {
+	testutil.IsolateGit(t)
+	database := openTestDB(t)
+	root, repo := t.TempDir(), t.TempDir()
+	runGit(t, repo, "init", "-q", "-b", "main")
+	runGit(t, repo, "remote", "add", "origin", "https://github.com/example/orphan-resync.git")
+	runGit(t, repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "Orphan commit")
+	fullSHA := runGit(t, repo, "rev-parse", "HEAD")
+
+	// Store a session whose source file no longer exists, containing a git commit
+	// with an abbreviated SHA and no git push, without pre-resolved commit_links.
+	deletedPath := filepath.Join(root, "deleted", "orphan-commit.jsonl")
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
+		ID: "orphan-commit", Agent: "claude", Project: "p", Machine: "local",
+		Cwd: repo, FilePath: &deletedPath,
+	}))
+	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{
+		{SessionID: "orphan-commit", Ordinal: 0, Role: "user", Content: "Commit"},
+		{SessionID: "orphan-commit", Ordinal: 1, Role: "assistant", ToolCalls: []db.ToolCall{{
+			SessionID: "orphan-commit", ToolName: "Bash", Category: "Bash", ToolUseID: "c1",
+			InputJSON:     `{"command":"git commit -m 'Orphan commit'"}`,
+			ResultContent: fmt.Sprintf("[main %s] Orphan commit", fullSHA[:7]),
+		}}},
+	}))
+
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		Machine:   "local",
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},
+	})
+	t.Cleanup(engine.Close)
+
+	stats := engine.ResyncAll(t.Context(), nil)
+	require.False(t, stats.Aborted, "resync warnings: %v", stats.Warnings)
+
+	list, err := database.SessionCommitLinks(t.Context(), "orphan-commit")
+	require.NoError(t, err)
+	require.Len(t, list.Commits, 1)
+	assert.Equal(t, fullSHA, list.Commits[0].SHA)
+	assert.Equal(t, "github.com/example/orphan-resync", list.Commits[0].Origin)
+}
+
+func TestResolvePendingCommitLinksFairBudgetAndRotation(t *testing.T) {
+	testutil.IsolateGit(t)
+	database := openTestDB(t)
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+
+	mkRepo := func(name, remote, subject string) (string, string) {
+		dir := filepath.Join(base, name)
+		require.NoError(t, os.Mkdir(dir, 0o700))
+		runGit(t, dir, "init", "-q", "-b", "main")
+		runGit(t, dir, "remote", "add", "origin", remote)
+		runGit(t, dir, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", subject)
+		return dir, runGit(t, dir, "rev-parse", "HEAD")
+	}
+	repoA, shaA := mkRepo("a-slow", "https://github.com/example/a.git", "Commit A")
+	repoB, shaB := mkRepo("b-healthy", "https://github.com/example/b.git", "Commit B")
+	repoC, shaC := mkRepo("c-healthy", "https://github.com/example/c.git", "Commit C")
+
+	for _, item := range []struct{ id, repo, sha, subj string }{
+		{"s-a", repoA, shaA, "Commit A"},
+		{"s-b", repoB, shaB, "Commit B"},
+		{"s-c", repoC, shaC, "Commit C"},
+	} {
+		require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: item.id, Agent: "claude", Project: "p", Machine: "local", Cwd: item.repo}))
+		require.NoError(t, database.InsertMessages(t.Context(), []db.Message{
+			{SessionID: item.id, Ordinal: 0, Role: "user", Content: "Commit"},
+			{SessionID: item.id, Ordinal: 1, Role: "assistant", ToolCalls: []db.ToolCall{{
+				SessionID: item.id, ToolName: "Bash", Category: "Bash", ToolUseID: "c1",
+				InputJSON:     fmt.Sprintf(`{"command":"git commit -m '%s'"}`, item.subj),
+				ResultContent: fmt.Sprintf("[main %s] %s", item.sha[:7], item.subj),
+			}}},
+		}))
+	}
+
+	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+
+	var attempted []string
+	engine.resolveCommitPrefixesHook = func(ctx context.Context, repo string, candidates []gitlog.CommitPrefixCandidate) (map[gitlog.CommitPrefixCandidate]string, error) {
+		attempted = append(attempted, repo)
+		dl, ok := ctx.Deadline()
+		require.True(t, ok, "each repository attempt must have a bounded deadline")
+		if repo == repoA {
+			// First of 3 repositories gets ~1/3 of the 60s budget, never the full 60s.
+			assert.LessOrEqual(t, time.Until(dl), defaultCommitLinkResolveBudget/2)
+			return nil, context.DeadlineExceeded
+		}
+		require.NoError(t, ctx.Err())
+		return gitlog.ResolveCommitPrefixes(ctx, repo, candidates)
+	}
+
+	// Pass 1: repoA exhausts its fair slice, while healthy repoB and repoC still
+	// resolve within the same pass and clear the queue.
+	engine.SyncAll(t.Context(), nil)
+	assert.Equal(t, []string{repoA, repoB, repoC}, attempted)
+
+	for _, item := range []struct{ id, sha string }{{"s-b", shaB}, {"s-c", shaC}} {
+		list, err := database.SessionCommitLinks(t.Context(), item.id)
+		require.NoError(t, err)
+		require.Len(t, list.Commits, 1, "healthy repo %s must not be starved by slow repoA", item.id)
+		assert.Equal(t, item.sha, list.Commits[0].SHA)
+	}
+	queued, err := database.PendingCommitLinkSessions(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"s-a"}, queued)
+
+	// Re-queue s-b and force repoA to rotate behind repoB via the cursor.
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "s-b2", Agent: "claude", Project: "p", Machine: "local", Cwd: repoB}))
+	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{
+		{SessionID: "s-b2", Ordinal: 0, Role: "user", Content: "Commit"},
+		{SessionID: "s-b2", Ordinal: 1, Role: "assistant", ToolCalls: []db.ToolCall{{
+			SessionID: "s-b2", ToolName: "Bash", Category: "Bash", ToolUseID: "c1",
+			InputJSON:     `{"command":"git commit -m 'Commit B'"}`,
+			ResultContent: fmt.Sprintf("[main %s] Commit B", shaB[:7]),
+		}}},
+	}))
+	engine.commitLinkRepoCursor = repoA
+	attempted = nil
+	engine.resolveCommitPrefixesHook = func(ctx context.Context, repo string, candidates []gitlog.CommitPrefixCandidate) (map[gitlog.CommitPrefixCandidate]string, error) {
+		attempted = append(attempted, repo)
+		return gitlog.ResolveCommitPrefixes(ctx, repo, candidates)
+	}
+	engine.SyncAll(t.Context(), nil)
+	assert.Equal(t, []string{repoB, repoA}, attempted, "cursor must rotate past the previously slow repository")
+
+	listA, err := database.SessionCommitLinks(t.Context(), "s-a")
+	require.NoError(t, err)
+	require.Len(t, listA.Commits, 1)
+	assert.Equal(t, shaA, listA.Commits[0].SHA)
+	queued, err = database.PendingCommitLinkSessions(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, queued)
 }

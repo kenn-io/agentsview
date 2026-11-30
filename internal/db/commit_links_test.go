@@ -1325,11 +1325,21 @@ func TestCommitLinksOriginNormalizationAndFiltering(t *testing.T) {
 		{raw: "[2001:db8::1]/team/app", want: "[2001:db8::1]/team/app"},
 		{raw: "https://[2001:db8::1]:8443/team/app.git", want: "[2001:db8::1]:8443/team/app"},
 		{raw: "[2001:db8::1]:8443/team/app", want: "[2001:db8::1]:8443/team/app"},
+		{raw: "https://github.com/team/app%23topic.git", want: "github.com/team/app#topic"},
+		{raw: "github.com/team/app#topic", want: "github.com/team/app#topic"},
+		{raw: "https://github.com/team/app%3Fv%3D1.git", want: "github.com/team/app?v=1"},
+		{raw: "github.com/team/app?v=1", want: "github.com/team/app?v=1"},
+		{raw: "https://github.com/team/my%20repo.git", want: "github.com/team/my repo"},
+		{raw: "github.com/team/my repo", want: "github.com/team/my repo"},
+		{raw: "https://github.com/org/@scope/pkg.git", want: "github.com/org/@scope/pkg"},
+		{raw: "github.com/org/@scope/pkg", want: "github.com/org/@scope/pkg"},
 		{raw: "/tmp/local-repo", wantErr: true},
 		{raw: "./relative/path", wantErr: true},
 		{raw: "../relative/path", wantErr: true},
 		{raw: "~/repo", wantErr: true},
 		{raw: "gitbox/../secret", wantErr: true},
+		{raw: "git.example.com:8443/../secret", wantErr: true},
+		{raw: "git.example.com:8443/", wantErr: true},
 		{raw: `C:\work\repo`, wantErr: true},
 		{raw: "C:/work/repo", wantErr: true},
 		{raw: "file:///tmp/local-repo", wantErr: true},
@@ -1353,21 +1363,32 @@ func TestCommitLinksOriginNormalizationAndFiltering(t *testing.T) {
 	insertSession(t, d, "repo-b", "project-b")
 	insertSession(t, d, "repo-single", "project-d")
 	insertSession(t, d, "repo-ipv6", "project-e")
+	insertSession(t, d, "repo-encoded", "project-f")
+	insertSession(t, d, "trailer-encoded", "project-g")
 	insertSession(t, d, "no-origin", "project-c")
-	for _, id := range []string{"repo-a", "repo-b", "repo-single", "repo-ipv6", "no-origin"} {
+	for _, id := range []string{"repo-a", "repo-b", "repo-single", "repo-ipv6", "repo-encoded", "no-origin"} {
 		insertMessages(t, d, commitMessages(id, `{"command":"git commit -m fix"}`, "[main "+testFullSHA1+"] Fix parser")...)
 	}
-	_, err := d.StoreResolvedCommitLinks(t.Context(), []CommitLink{
+	encodedCanon, err := NormalizeCommitOrigin("https://github.com/team/app%23topic.git")
+	require.NoError(t, err)
+	require.Equal(t, "github.com/team/app#topic", encodedCanon)
+
+	_, err = d.StoreResolvedCommitLinks(t.Context(), []CommitLink{
 		{SessionID: "repo-a", SHA: testFullSHA1, Branch: "main", Subject: "Fix parser", Origin: "https://github.com/org/repo-a.git", MessageOrdinal: 2, CallIndex: 0, ToolUseID: "commit-call", CommittedAt: tsZero},
 		{SessionID: "repo-b", SHA: testFullSHA1, Branch: "main", Subject: "Fix parser", Origin: "git.example.com:8443/org/repo-b", MessageOrdinal: 2, CallIndex: 0, ToolUseID: "commit-call", CommittedAt: tsZero},
 		{SessionID: "repo-single", SHA: testFullSHA1, Branch: "main", Subject: "Fix parser", Origin: "gitbox/team/app", MessageOrdinal: 2, CallIndex: 0, ToolUseID: "commit-call", CommittedAt: tsZero},
 		{SessionID: "repo-ipv6", SHA: testFullSHA1, Branch: "main", Subject: "Fix parser", Origin: "[2001:db8::1]/team/app", MessageOrdinal: 2, CallIndex: 0, ToolUseID: "commit-call", CommittedAt: tsZero},
+		{SessionID: "repo-encoded", SHA: testFullSHA1, Branch: "main", Subject: "Fix parser", Origin: encodedCanon, MessageOrdinal: 2, CallIndex: 0, ToolUseID: "commit-call", CommittedAt: tsZero},
 	})
+	require.NoError(t, err)
+	_, err = d.StoreTrailerCommitLinks(t.Context(), "/work/encoded", encodedCanon, []gitlog.TrailerCommit{{
+		SHA: testFullSHA2, Branch: "main", Subject: "Trailer fix", CommittedAt: tsZero, Sessions: []string{"claude:trailer-encoded"},
+	}})
 	require.NoError(t, err)
 
 	all, err := d.CommitSessionLinks(t.Context(), []string{testFullSHA1}, "")
 	require.NoError(t, err)
-	require.Len(t, all.Commits[0].Links, 5)
+	require.Len(t, all.Commits[0].Links, 6)
 
 	onlyA, err := d.CommitSessionLinks(t.Context(), []string{testFullSHA1}, "git@github.com:org/repo-a.git")
 	require.NoError(t, err)
@@ -1376,16 +1397,19 @@ func TestCommitLinksOriginNormalizationAndFiltering(t *testing.T) {
 	assert.Equal(t, "github.com/org/repo-a", onlyA.Commits[0].Links[0].Origin)
 
 	for _, tc := range []struct {
+		sha        string
 		wantID     string
 		wantOrigin string
 		queries    []string
 	}{
-		{"repo-b", "git.example.com:8443/org/repo-b", []string{"https://git.example.com:8443/org/repo-b.git", "git.example.com:8443/org/repo-b"}},
-		{"repo-single", "gitbox/team/app", []string{"ssh://git@gitbox/team/app.git", "gitbox/team/app"}},
-		{"repo-ipv6", "[2001:db8::1]/team/app", []string{"https://[2001:db8::1]/team/app.git", "[2001:db8::1]/team/app"}},
+		{testFullSHA1, "repo-b", "git.example.com:8443/org/repo-b", []string{"https://git.example.com:8443/org/repo-b.git", "git.example.com:8443/org/repo-b"}},
+		{testFullSHA1, "repo-single", "gitbox/team/app", []string{"ssh://git@gitbox/team/app.git", "gitbox/team/app"}},
+		{testFullSHA1, "repo-ipv6", "[2001:db8::1]/team/app", []string{"https://[2001:db8::1]/team/app.git", "[2001:db8::1]/team/app"}},
+		{testFullSHA1, "repo-encoded", "github.com/team/app#topic", []string{"https://github.com/team/app%23topic.git", "github.com/team/app#topic"}},
+		{testFullSHA2, "trailer-encoded", "github.com/team/app#topic", []string{"https://github.com/team/app%23topic.git", "github.com/team/app#topic"}},
 	} {
 		for _, q := range tc.queries {
-			got, err := d.CommitSessionLinks(t.Context(), []string{testFullSHA1}, q)
+			got, err := d.CommitSessionLinks(t.Context(), []string{tc.sha}, q)
 			require.NoError(t, err)
 			require.Len(t, got.Commits[0].Links, 1, "origin query %q", q)
 			assert.Equal(t, tc.wantID, got.Commits[0].Links[0].SessionID)

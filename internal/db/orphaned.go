@@ -2881,17 +2881,17 @@ FROM old_db.branch_pushes p JOIN `+tempIDsTable+` copied ON copied.source_id=p.s
 	if err := copyPinnedMessagesForIDs(ctx, tx, tempIDsTable); err != nil {
 		return err
 	}
-	return deriveCopiedPushLinks(ctx, tx, tempIDsTable)
+	return deriveCopiedCommitLinks(ctx, tx, tempIDsTable)
 }
 
-func deriveCopiedPushLinks(ctx context.Context, tx *sql.Tx, tempIDsTable string) error {
-	ids, err := sessionIDsTx(ctx, tx, `id IN (SELECT id FROM `+tempIDsTable+`) AND id IN (SELECT session_id FROM tool_calls WHERE category='Bash' AND input_json LIKE '%git%' AND input_json LIKE '%push%')`)
+func deriveCopiedCommitLinks(ctx context.Context, tx *sql.Tx, tempIDsTable string) error {
+	ids, err := sessionIDsTx(ctx, tx, `id IN (SELECT id FROM `+tempIDsTable+`) AND id IN (SELECT session_id FROM tool_calls WHERE (category='Bash' OR tool_name='wait') AND input_json LIKE '%git%' AND (input_json LIKE '%push%' OR input_json LIKE '%commit%'))`)
 	if err != nil {
 		return err
 	}
 	for _, id := range ids {
 		if err := refreshSessionCommitLinksTx(contextTransaction{ctx: ctx, tx: tx}, id); err != nil {
-			return fmt.Errorf("deriving copied push links: %w", err)
+			return fmt.Errorf("deriving copied commit links: %w", err)
 		}
 	}
 	return nil

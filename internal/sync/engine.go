@@ -563,7 +563,9 @@ type Engine struct {
 	frictionEnabled    bool
 	frictionBackfillMu gosync.Mutex
 	// frictionReviewHook replaces friction.Review in tests.
-	frictionReviewHook func(friction.SessionInput) []friction.Signal
+	frictionReviewHook        func(friction.SessionInput) []friction.Signal
+	commitLinkRepoCursor      string
+	resolveCommitPrefixesHook commitPrefixResolver
 
 	// containerMu guards the OpenCode-family shared-SQLite freshness
 	// gate (see opencode_container_gate.go). trustedSQLiteContainers

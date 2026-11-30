@@ -17,9 +17,22 @@ import (
 	"go.kenn.io/agentsview/internal/export"
 )
 
+const (
+	defaultCommitLinkResolveBudget = 60 * time.Second
+	minCommitLinkRepoBudget        = 2 * time.Second
+)
+
+type commitPrefixResolver func(
+	context.Context,
+	string,
+	[]gitlog.CommitPrefixCandidate,
+) (map[gitlog.CommitPrefixCandidate]string, error)
+
 // resolvePendingCommitLinksLocked drains commit_link_resolve_queue in bounded
-// work proportional to queued sessions. Sessions whose repository resolution
-// fails, times out, or is canceled remain queued for the next pass.
+// work proportional to queued sessions. Each repository gets a fair slice of
+// the pass budget and repository order rotates across passes so one slow
+// repository cannot starve healthy repositories. Sessions whose repository
+// resolution fails, times out, or is canceled remain queued for the next pass.
 func (e *Engine) resolvePendingCommitLinksLocked(ctx context.Context) int {
 	if e.ephemeral || e.forceParse || e.db.ArchiveContent() != config.ArchiveContentFull || ctx.Err() != nil {
 		return 0
@@ -44,6 +57,7 @@ func (e *Engine) resolvePendingCommitLinksLocked(ctx context.Context) int {
 	}
 	byRepo := make(map[string]*repoBatch)
 	var toStore []db.CommitLink
+	var toRemove []db.CommitLinkRef
 
 	for _, c := range candidates {
 		if c.Repository == "" || !e.cwdFilter.allows(c.Repository) {
@@ -54,7 +68,7 @@ func (e *Engine) resolvePendingCommitLinksLocked(ctx context.Context) int {
 			continue
 		}
 		origin, _ := export.NormalizeGitRemote(identity.gitRemote)
-		if db.IsFullCommitSHA(c.SHA) {
+		if len(c.SHA) == 64 && db.IsFullCommitSHA(c.SHA) {
 			if origin != "" {
 				toStore = append(toStore, db.CommitLink{
 					SessionID:      c.SessionID,
@@ -79,8 +93,22 @@ func (e *Engine) resolvePendingCommitLinksLocked(ctx context.Context) int {
 		batch.candidates = append(batch.candidates, c)
 	}
 
-	resolveCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
-	defer cancel()
+	repoRoots := slices.Sorted(maps.Keys(byRepo))
+	if e.commitLinkRepoCursor != "" && len(repoRoots) > 1 {
+		idx, found := slices.BinarySearch(repoRoots, e.commitLinkRepoCursor)
+		if found {
+			idx = (idx + 1) % len(repoRoots)
+		}
+		if idx > 0 && idx < len(repoRoots) {
+			repoRoots = slices.Concat(repoRoots[idx:], repoRoots[:idx])
+		}
+	}
+
+	deadline := time.Now().Add(defaultCommitLinkResolveBudget)
+	resolvePrefixes := e.resolveCommitPrefixesHook
+	if resolvePrefixes == nil {
+		resolvePrefixes = gitlog.ResolveCommitPrefixes
+	}
 
 	failedSessions := make(map[string]struct{})
 	markBatchFailed := func(batch *repoBatch) {
@@ -89,15 +117,17 @@ func (e *Engine) resolvePendingCommitLinksLocked(ctx context.Context) int {
 		}
 	}
 
-	for _, repoRoot := range slices.Sorted(maps.Keys(byRepo)) {
+	for i, repoRoot := range repoRoots {
 		batch := byRepo[repoRoot]
 		if batch == nil {
 			continue
 		}
-		if resolveCtx.Err() != nil {
+		remaining := time.Until(deadline)
+		if ctx.Err() != nil || remaining <= 0 {
 			markBatchFailed(batch)
 			continue
 		}
+		e.commitLinkRepoCursor = repoRoot
 		gitDir, commonDir, _ := gitDirectoryContext(repoRoot, e.mayProbeLocalPath)
 		if !e.mayProbeLocalPath(filepath.Join(gitDir, "HEAD")) ||
 			!e.mayProbeLocalPath(filepath.Join(gitDir, "commondir")) ||
@@ -107,39 +137,93 @@ func (e *Engine) resolvePendingCommitLinksLocked(ctx context.Context) int {
 		if _, err := os.Stat(filepath.Join(gitDir, "HEAD")); errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
-		queries := make([]gitlog.CommitPrefixCandidate, 0, len(batch.candidates))
-		for _, c := range batch.candidates {
-			queries = append(queries, gitlog.CommitPrefixCandidate{ShortSHA: c.SHA, Subject: c.Subject})
+
+		remainingRepos := len(repoRoots) - i
+		repoBudget := remaining / time.Duration(remainingRepos)
+		if repoBudget < minCommitLinkRepoBudget {
+			repoBudget = min(minCommitLinkRepoBudget, remaining)
 		}
-		resolved, err := gitlog.ResolveCommitPrefixes(resolveCtx, repoRoot, queries)
-		if err != nil {
-			log.Printf("resolve commit links in %s: %v", repoRoot, err)
-			markBatchFailed(batch)
-			continue
-		}
-		for _, c := range batch.candidates {
-			fullSHA, ok := resolved[gitlog.CommitPrefixCandidate{ShortSHA: c.SHA, Subject: c.Subject}]
-			if !ok || !db.IsFullCommitSHA(fullSHA) {
-				continue
+		func() {
+			repoCtx, repoCancel := context.WithTimeout(ctx, repoBudget)
+			defer repoCancel()
+
+			has40 := false
+			for _, c := range batch.candidates {
+				if len(c.SHA) == 40 {
+					has40 = true
+					break
+				}
 			}
-			toStore = append(toStore, db.CommitLink{
-				SessionID:      c.SessionID,
-				SHA:            fullSHA,
-				Branch:         c.Branch,
-				Subject:        c.Subject,
-				Repository:     c.Repository,
-				Origin:         batch.origin,
-				MessageOrdinal: c.MessageOrdinal,
-				CallIndex:      c.CallIndex,
-				ToolUseID:      c.ToolUseID,
-				CommittedAt:    c.CommittedAt,
-			})
-		}
+			isSHA256 := false
+			if has40 {
+				objFmt, err := gitlog.ObjectFormat(repoCtx, repoRoot)
+				if err != nil {
+					log.Printf("detect commit object format in %s: %v", repoRoot, err)
+					markBatchFailed(batch)
+					return
+				}
+				isSHA256 = objFmt == "sha256"
+			}
+
+			var toResolve []db.CommitLinkCandidate
+			var queries []gitlog.CommitPrefixCandidate
+			for _, c := range batch.candidates {
+				if len(c.SHA) == 40 && !isSHA256 {
+					if batch.origin != "" {
+						toStore = append(toStore, db.CommitLink{
+							SessionID:      c.SessionID,
+							SHA:            c.SHA,
+							Branch:         c.Branch,
+							Subject:        c.Subject,
+							Repository:     c.Repository,
+							Origin:         batch.origin,
+							MessageOrdinal: c.MessageOrdinal,
+							CallIndex:      c.CallIndex,
+							ToolUseID:      c.ToolUseID,
+							CommittedAt:    c.CommittedAt,
+						})
+					}
+					continue
+				}
+				toResolve = append(toResolve, c)
+				queries = append(queries, gitlog.CommitPrefixCandidate{ShortSHA: c.SHA, Subject: c.Subject})
+			}
+			if len(queries) == 0 {
+				return
+			}
+			resolved, err := resolvePrefixes(repoCtx, repoRoot, queries)
+			if err != nil {
+				log.Printf("resolve commit links in %s: %v", repoRoot, err)
+				markBatchFailed(batch)
+				return
+			}
+			for _, c := range toResolve {
+				fullSHA, ok := resolved[gitlog.CommitPrefixCandidate{ShortSHA: c.SHA, Subject: c.Subject}]
+				if isSHA256 && len(c.SHA) == 40 {
+					toRemove = append(toRemove, db.CommitLinkRef{SessionID: c.SessionID, SHA: c.SHA})
+				}
+				if !ok || !db.IsFullCommitSHA(fullSHA) || (isSHA256 && len(fullSHA) != 64) {
+					continue
+				}
+				toStore = append(toStore, db.CommitLink{
+					SessionID:      c.SessionID,
+					SHA:            fullSHA,
+					Branch:         c.Branch,
+					Subject:        c.Subject,
+					Repository:     c.Repository,
+					Origin:         batch.origin,
+					MessageOrdinal: c.MessageOrdinal,
+					CallIndex:      c.CallIndex,
+					ToolUseID:      c.ToolUseID,
+					CommittedAt:    c.CommittedAt,
+				})
+			}
+		}()
 	}
 
 	var stored int
-	if len(toStore) > 0 {
-		stored, err = e.db.StoreResolvedCommitLinks(ctx, toStore)
+	if len(toStore) > 0 || len(toRemove) > 0 {
+		stored, err = e.db.ApplyResolvedCommitLinks(ctx, toStore, toRemove)
 		if err != nil {
 			log.Printf("store resolved commit links: %v", err)
 			return 0

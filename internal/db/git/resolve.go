@@ -18,7 +18,7 @@ type CommitPrefixCandidate struct {
 }
 
 func isHexPrefix(s string, minLen int) bool {
-	if len(s) < minLen || len(s) > 63 || isSHALine(s) {
+	if len(s) < minLen || len(s) > 63 {
 		return false
 	}
 	for i := range len(s) {
@@ -28,6 +28,16 @@ func isHexPrefix(s string, minLen int) bool {
 		}
 	}
 	return true
+}
+
+// ObjectFormat reports the repository's Git object hash format ("sha1" or "sha256").
+func ObjectFormat(ctx context.Context, repo string) (string, error) {
+	runner := gitcmd.New()
+	out, stderr, err := runner.Run(ctx, repo, nil, "rev-parse", "--show-object-format")
+	if err != nil {
+		return "", fmt.Errorf("git rev-parse --show-object-format: %w: %s", err, stderr)
+	}
+	return strings.TrimSpace(string(out)), nil
 }
 
 // CommitSubjectMatches reports whether a Git commit subject (%s) matches the

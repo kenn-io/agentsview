@@ -46,16 +46,22 @@ func TestResolveCommitPrefixes(t *testing.T) {
 			runGit(t, repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", longSubj)
 			second := runGit(t, repo, "rev-parse", "HEAD")
 
+			gotFmt, err := ObjectFormat(t.Context(), repo)
+			require.NoError(t, err)
+			assert.Equal(t, tc.name, gotFmt)
+
 			cMatch := CommitPrefixCandidate{ShortSHA: first[:7], Subject: "Fix parser bug"}
+			cAbbrev40 := CommitPrefixCandidate{ShortSHA: first[:40], Subject: "Fix parser bug"}
 			cWrapped := CommitPrefixCandidate{ShortSHA: second[:10], Subject: longSubj[:32]}
 			cWrongSubj := CommitPrefixCandidate{ShortSHA: first[:7], Subject: "Unrelated subject"}
 			cMissing := CommitPrefixCandidate{ShortSHA: "deadbeef", Subject: "No such commit"}
 
-			got, err := ResolveCommitPrefixes(t.Context(), repo, []CommitPrefixCandidate{cMatch, cWrapped, cWrongSubj, cMissing})
+			got, err := ResolveCommitPrefixes(t.Context(), repo, []CommitPrefixCandidate{cMatch, cAbbrev40, cWrapped, cWrongSubj, cMissing})
 			require.NoError(t, err)
 			assert.Equal(t, map[CommitPrefixCandidate]string{
-				cMatch:   first,
-				cWrapped: second,
+				cMatch:    first,
+				cAbbrev40: first,
+				cWrapped:  second,
 			}, got)
 		})
 	}
