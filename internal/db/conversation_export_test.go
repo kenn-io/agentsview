@@ -1444,7 +1444,10 @@ func replacingConversationWrites(t *testing.T) map[string]func(context.Context, 
 			return errors.Join(result.Errors...)
 		},
 		"ReplaceSessionContentStaged": func(ctx context.Context, d *DB, msgs []Message) error {
-			return d.ReplaceSessionContentStaged(ctx, "chat", msgs, newScratchStagedResults(t), nil, nil)
+			// Staged writers keep tool results outside the messages.
+			staged := newScratchStagedResults(t)
+			staged.AddEvent(t, "call-1", "listing")
+			return d.ReplaceSessionContentStaged(ctx, "chat", msgs, staged, nil, nil)
 		},
 	}
 }
@@ -1457,7 +1460,8 @@ func TestConversationExportDiffedReplaceKeepsUnchangedIDs(t *testing.T) {
 			require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
 			msgs := []Message{
 				{SessionID: "chat", Ordinal: 0, Role: "user", Content: "First question"},
-				{SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "First answer"},
+				{SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "First answer", HasToolUse: true,
+					ToolCalls: []ToolCall{{ToolName: "Bash", Category: "Bash", ToolUseID: "call-1", InputJSON: `{"command":"ls"}`}}},
 				{SessionID: "chat", Ordinal: 2, Role: "user", Content: "Second question"},
 				{SessionID: "chat", Ordinal: 3, Role: "assistant", Content: "Second ans"},
 			}
