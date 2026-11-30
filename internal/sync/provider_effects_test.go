@@ -12,6 +12,7 @@ import (
 )
 
 func TestValidateProviderOutcome_FreebuffException(t *testing.T) {
+	t.Parallel()
 	// The Codebuff provider may emit Freebuff sessions based on the
 	// agentType field in run-state.json. Both agents share the same
 	// on-disk layout and are discovered by one provider.
@@ -44,6 +45,7 @@ func TestValidateProviderOutcome_FreebuffException(t *testing.T) {
 }
 
 func TestValidateProviderOutcome_RejectsWrongAgent(t *testing.T) {
+	t.Parallel()
 	// Non-Freebuff agents from the Codebuff provider should be rejected.
 	def := parser.AgentDef{
 		Type:      parser.AgentCodebuff,
@@ -75,6 +77,7 @@ func TestValidateProviderOutcome_RejectsWrongAgent(t *testing.T) {
 }
 
 func TestValidateProviderSessionID_FreebuffPrefix(t *testing.T) {
+	t.Parallel()
 	def := parser.AgentDef{
 		Type:     parser.AgentCodebuff,
 		IDPrefix: "codebuff:",

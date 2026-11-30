@@ -113,6 +113,7 @@ func TestSyncAllSinceOpenClawSQLiteKeepsTimestampPreservingChanges(t *testing.T)
 }
 
 func TestSyncAllSinceOpenClawLegacyUsesMtimeCutoff(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "main", "sessions", "legacy.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))

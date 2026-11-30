@@ -16,6 +16,7 @@ import (
 )
 
 func TestRebuildKeepsHealthyHistoryWhenCodexParentIsMissing(t *testing.T) {
+	t.Parallel()
 	const parent = "11111111-1111-4111-8111-111111111111"
 	const child = "22222222-2222-4222-8222-222222222222"
 	const healthy = "33333333-3333-4333-8333-333333333333"
@@ -183,6 +184,7 @@ func TestRebuildMissingParentRemainsRetryableAcrossRestart(t *testing.T) {
 }
 
 func TestRebuildDeferredFilteredAndExcludedSources(t *testing.T) {
+	t.Parallel()
 	const parent = "11111111-1111-4111-8111-111111111111"
 	const child = "22222222-2222-4222-8222-222222222222"
 	const filtered = "33333333-3333-4333-8333-333333333333"
@@ -339,6 +341,7 @@ func TestStartupWithMissingParentReportsRetryingCompletion(t *testing.T) {
 // A row without messages can still hold saved usage. A fork fallback must not
 // replace that usage while its parent is missing, but available messages import.
 func TestMissingParentForkKeepsMessagelessRowWithUsage(t *testing.T) {
+	t.Parallel()
 	const parent = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
 	const child = "ffffffff-ffff-4fff-8fff-ffffffffffff"
 	const id = "codex:" + child

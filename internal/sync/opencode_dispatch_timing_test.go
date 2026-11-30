@@ -14,6 +14,7 @@ import (
 )
 
 func TestOpenCodeDispatchTiming(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	oc := createOpenCodeDB(t, env.opencodeDir)
 	oc.addProject(t, "project-a", "/workspace/project-a")

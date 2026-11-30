@@ -21,6 +21,7 @@ import (
 // A result moved to a derived id keeps its retry flag, so an incomplete
 // parse is not stamped current under the new id.
 func TestSourceCollisionKeepsRetryFlag(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	chats := filepath.Join(root, "tmp", "hash", "chats")
 	require.NoError(t, os.MkdirAll(chats, 0o755))
@@ -63,6 +64,7 @@ func TestSourceCollisionKeepsRetryFlag(t *testing.T) {
 // A failed ownership lookup skips the source this pass so it retries, rather
 // than treating the id as unowned.
 func TestSourceCollisionLookupErrorSkipsSource(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "tmp", "hash", "chats", "session-2026-01-01T10-00-a.json")
 	provider, ok := parser.NewProvider(parser.AgentGemini, parser.ProviderConfig{Roots: []string{root}})
@@ -89,6 +91,7 @@ func TestSourceCollisionLookupErrorSkipsSource(t *testing.T) {
 // pass's claims, so a claim whose write never landed can't push a file onto a
 // derived id.
 func TestChangedPathSyncResetsSourceClaims(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	chats := filepath.Join(root, "tmp", "hash", "chats")
 	require.NoError(t, os.MkdirAll(chats, 0o755))

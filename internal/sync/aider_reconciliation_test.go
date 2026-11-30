@@ -15,6 +15,7 @@ import (
 )
 
 func TestReconcileWatchRootsAiderOverlappingRootsReuseStableRunIdentity(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")
 	require.NoError(t, os.MkdirAll(repo, 0o755))
@@ -56,6 +57,7 @@ func TestReconcileWatchRootsAiderOverlappingRootsReuseStableRunIdentity(t *testi
 }
 
 func TestReconcileWatchRootsAiderScansOneLargeContainerOnce(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")
 	require.NoError(t, os.MkdirAll(repo, 0o755))
@@ -90,6 +92,7 @@ func TestReconcileWatchRootsAiderScansOneLargeContainerOnce(t *testing.T) {
 }
 
 func TestReconcileWatchRootsAiderTombstonesDeletedVirtualRun(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")
 	require.NoError(t, os.MkdirAll(repo, 0o755))
@@ -129,6 +132,7 @@ func TestReconcileWatchRootsAiderTombstonesDeletedVirtualRun(t *testing.T) {
 }
 
 func TestReconcileWatchRootsAiderTombstonesDeletedRunWhenPositionIsReused(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")
 	require.NoError(t, os.MkdirAll(repo, 0o755))

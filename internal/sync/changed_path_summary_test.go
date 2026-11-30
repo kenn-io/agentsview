@@ -235,6 +235,7 @@ func TestChangedPathPassLogsSummary(t *testing.T) {
 }
 
 func TestFormatByteCount(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		in   int64
 		want string

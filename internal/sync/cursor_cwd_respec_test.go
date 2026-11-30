@@ -119,6 +119,7 @@ func TestCursorSourceCwdDecisionUsesGenericStates(t *testing.T) {
 }
 
 func TestUnavailableCursorCwdPreservesArchivedProjectAttribution(t *testing.T) {
+	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 	e := NewEngine(t.Context(), d, EngineConfig{Machine: "local"})
 	t.Cleanup(func() { e.Close() })
@@ -166,6 +167,7 @@ func TestUnavailableCursorCwdPreservesArchivedProjectAttribution(t *testing.T) {
 }
 
 func TestFilteredCursorCwdReconciliationScopesSourceIdentity(t *testing.T) {
+	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 	workspaceRoot := t.TempDir()
 	allowed := filepath.Join(workspaceRoot, "allowed")
@@ -218,6 +220,7 @@ func TestFilteredCursorCwdReconciliationScopesSourceIdentity(t *testing.T) {
 }
 
 func TestFilteredCursorCwdReconciliationKeepsSteadyStateRowsStale(t *testing.T) {
+	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 	workspaceRoot := t.TempDir()
 	allowed := filepath.Join(workspaceRoot, "allowed")

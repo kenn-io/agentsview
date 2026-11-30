@@ -221,6 +221,7 @@ func collectSemanticTestResult(
 func TestOmnigentWholeContainerCachePromotesAfterSuccessfulWrite(
 	t *testing.T,
 ) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	container := filepath.Join(root, "chat.db")
@@ -269,6 +270,7 @@ func TestOmnigentWholeContainerCachePromotesAfterSuccessfulWrite(
 func TestOmnigentCachedStateRestorationReparsesChangedSource(
 	t *testing.T,
 ) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	container := filepath.Join(root, "chat.db")
@@ -333,6 +335,7 @@ func TestOmnigentCachedStateRestorationReparsesChangedSource(
 }
 
 func TestOmnigentContainerSkipCacheEntryFreshWithoutStoredRow(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	container := filepath.Join(t.TempDir(), "chat.db")
 	memberPath := container + "#member"
@@ -371,6 +374,7 @@ func TestOmnigentContainerSkipCacheEntryFreshWithoutStoredRow(t *testing.T) {
 }
 
 func TestSyncSemanticsDeclaredRowlessCacheFreshnessSkipsParse(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	path := filepath.Join(root, "rowless.jsonl")
@@ -421,6 +425,7 @@ func TestSyncSemanticsDeclaredRowlessCacheFreshnessSkipsParse(t *testing.T) {
 func TestOmnigentCompleteResultOwnershipTombstonesAndRevivesMissingMember(
 	t *testing.T,
 ) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	container := filepath.Join(root, "chat.db")
@@ -509,6 +514,7 @@ func TestOmnigentCompleteResultOwnershipTombstonesAndRevivesMissingMember(
 func TestCompleteResultOwnershipReadFailureAbortsWithoutCaching(
 	t *testing.T,
 ) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	container := filepath.Join(root, "chat.db")
@@ -544,6 +550,7 @@ func TestCompleteResultOwnershipReadFailureAbortsWithoutCaching(
 }
 
 func TestSyncSemanticsUnchangedResultPolicies(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	path := filepath.Join(t.TempDir(), "shared.db#member")
 	size := int64(10)
@@ -589,6 +596,7 @@ func TestSyncSemanticsUnchangedResultPolicies(t *testing.T) {
 func TestOmnigentDependentSourceExpansionPreservesEngineIDPrefixing(
 	t *testing.T,
 ) {
+	t.Parallel()
 	database := openTestDB(t)
 	container := filepath.Join(t.TempDir(), "chat.db")
 	rootPath := parser.VirtualSourcePath(container, "root")
@@ -778,6 +786,7 @@ func testReconciliationBaselineFailureRejectsCache(
 // pre-omnigent timing: ordinary providers write rowless cache entries
 // immediately and a failed ownership baseline does not revoke them.
 func TestBaselineFailureKeepsRowlessCacheForOtherProviders(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	path := filepath.Join(t.TempDir(), "container.db")
 	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})

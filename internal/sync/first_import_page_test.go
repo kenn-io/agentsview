@@ -12,6 +12,7 @@ import (
 )
 
 func TestFirstImportSelectsNewestPage(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	project := filepath.Join(root, "project")
 	require.NoError(t, os.MkdirAll(project, 0o755))

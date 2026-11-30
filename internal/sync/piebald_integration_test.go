@@ -309,6 +309,7 @@ func TestSyncPiebaldSingleBulkAndIncremental(t *testing.T) {
 }
 
 func TestSyncPiebaldLegacySchema(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentPiebald)
 	piebald := createLegacyPiebaldDB(t, env.piebaldDir)
 	piebald.addLegacyChat(

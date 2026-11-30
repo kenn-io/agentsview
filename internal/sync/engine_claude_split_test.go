@@ -390,6 +390,7 @@ func testClaudeSplitMatchesFullParse(
 // a sync that lands inside one assistant response must not re-parse the
 // whole transcript to finish it.
 func TestClaudeIncrementalSplitReparsesOnlyTheOpenRun(t *testing.T) {
+	t.Parallel()
 	counter := &claudeFullParseCounter{inner: claudeSplitFactory(t)}
 	env, dir := newClaudeSplitTestEnv(t, counter, config.ArchiveContentFull)
 
@@ -422,6 +423,7 @@ func TestClaudeIncrementalSplitReparsesOnlyTheOpenRun(t *testing.T) {
 // and parent, which chain from the stored tail, so the check passes and
 // the sync still re-parses only the open run.
 func TestClaudeIncrementalSplitStaysOnRunInDAGSession(t *testing.T) {
+	t.Parallel()
 	counter := &claudeFullParseCounter{inner: claudeSplitFactory(t)}
 	env, dir := newClaudeSplitTestEnv(t, counter, config.ArchiveContentFull)
 
@@ -458,6 +460,7 @@ func TestClaudeIncrementalSplitStaysOnRunInDAGSession(t *testing.T) {
 // tool_result sits between them, so the full parser keeps them apart and
 // the sync must append without re-parsing the whole transcript.
 func TestClaudeIncrementalSameIDAfterToolResultAppends(t *testing.T) {
+	t.Parallel()
 	counter := &claudeFullParseCounter{inner: claudeSplitFactory(t)}
 	env, dir := newClaudeSplitTestEnv(t, counter, config.ArchiveContentFull)
 
@@ -487,6 +490,7 @@ func TestClaudeIncrementalSameIDAfterToolResultAppends(t *testing.T) {
 // a split response rewrites only the rows from the run onward: earlier
 // rows keep their row identity and their pins.
 func TestClaudeIncrementalSplitLeavesEarlierRowsInPlace(t *testing.T) {
+	t.Parallel()
 	counter := &claudeFullParseCounter{inner: claudeSplitFactory(t)}
 	env, dir := newClaudeSplitTestEnv(t, counter, config.ArchiveContentFull)
 
@@ -528,6 +532,7 @@ func TestClaudeIncrementalSplitLeavesEarlierRowsInPlace(t *testing.T) {
 // completed tool_use run advances the stored cursor, so later syncs of
 // the same file neither re-parse it nor leave it unarchived.
 func TestClaudeIncrementalToolUseRunIsNotReparsedEverySync(t *testing.T) {
+	t.Parallel()
 	counter := &claudeFullParseCounter{inner: claudeSplitFactory(t)}
 	env, dir := newClaudeSplitTestEnv(t, counter, config.ArchiveContentFull)
 
@@ -572,6 +577,7 @@ func TestClaudeIncrementalToolUseRunIsNotReparsedEverySync(t *testing.T) {
 // failure surfaces and leaves the stored rows alone instead of being
 // swallowed as a fallback.
 func TestClaudeIncrementalSplitPropagatesReParseFailure(t *testing.T) {
+	t.Parallel()
 	factory := &claudeIncrementalErrorFactory{
 		inner: claudeSplitFactory(t),
 		// Call 1 parses the appended window, call 2 re-parses the run.

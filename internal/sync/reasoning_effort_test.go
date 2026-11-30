@@ -10,6 +10,7 @@ import (
 )
 
 func TestReasoningEffortNativeConversionAndDiff(t *testing.T) {
+	t.Parallel()
 	rows := toDBMessages(pendingWrite{
 		sess: parser.ParsedSession{ID: "sync-session"},
 		msgs: []parser.ParsedMessage{

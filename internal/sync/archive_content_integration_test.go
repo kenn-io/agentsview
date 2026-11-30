@@ -22,6 +22,7 @@ import (
 )
 
 func TestUsageOnlyStoragePreservesUsageWithoutTranscriptContent(t *testing.T) {
+	t.Parallel()
 	codexRoot := t.TempDir()
 	sessionID := "019eb791-cf7d-75c1-8439-9ed74c1229e1"
 	path := filepath.Join(
@@ -302,6 +303,7 @@ func TestUsageOnlyStorageClaudeContextFirstWorker(t *testing.T) {
 }
 
 func TestUsageOnlyStorageClaudeUserAppendStaysIncremental(t *testing.T) {
+	t.Parallel()
 	claudeRoot := t.TempDir()
 	sessionID := "usage-only-incremental-claude"
 	path := filepath.Join(claudeRoot, "project", sessionID+".jsonl")
@@ -351,6 +353,7 @@ func TestUsageOnlyStorageClaudeUserAppendStaysIncremental(t *testing.T) {
 }
 
 func TestUsageOnlyStorageClaudeAITitleAppendStaysIncremental(t *testing.T) {
+	t.Parallel()
 	claudeRoot := t.TempDir()
 	sessionID := "usage-only-ai-title"
 	path := filepath.Join(claudeRoot, "project", sessionID+".jsonl")
@@ -409,6 +412,7 @@ func TestUsageOnlyStorageClaudeAITitleAppendStaysIncremental(t *testing.T) {
 }
 
 func TestUsageOnlyStorageSettlesLegacySignalBackfillOnce(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "legacy-usage.db")
 	seedDatabase, err := db.Open(t.Context(), path)
 	require.NoError(t, err)
@@ -474,6 +478,7 @@ func TestUsageOnlyStorageSettlesLegacySignalBackfillOnce(t *testing.T) {
 func TestUsageOnlyStoragePreservesNestedToolLinkedSubagentUsage(
 	t *testing.T,
 ) {
+	t.Parallel()
 	fullDB := dbtest.OpenTestDB(t)
 	usageDB := dbtest.OpenTestDB(t)
 	usageDB.SetArchiveContent(config.ArchiveContentUsage)
@@ -629,6 +634,7 @@ func joinedContent(messages []db.Message) string {
 func TestTranscriptsArchiveContentSyncKeepsTranscriptWithoutToolPayloads(
 	t *testing.T,
 ) {
+	t.Parallel()
 	claudeRoot := t.TempDir()
 	const sessionID = "transcripts-claude-session"
 	writeTranscriptsFixture(t, claudeRoot, sessionID)
@@ -891,6 +897,7 @@ func TestArchivePolicyCortexToolResultsDoNotChangeAutomation(t *testing.T) {
 }
 
 func TestFrictionBackfillProjectsRowsAfterPolicyTightens(t *testing.T) {
+	t.Parallel()
 	claudeRoot := t.TempDir()
 	const sessionID = "friction-policy-transition-session"
 	writeTranscriptsFixture(t, claudeRoot, sessionID)

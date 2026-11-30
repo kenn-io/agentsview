@@ -16,6 +16,7 @@ import (
 func TestProviderSourceFreshBeforeFingerprintRejectsUnverifiedStatDigest(
 	t *testing.T,
 ) {
+	t.Parallel()
 	database := openTestDB(t)
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	require.NoError(t, os.WriteFile(path, []byte("unchanged\n"), 0o644))
@@ -55,6 +56,7 @@ func TestProviderSourceFreshBeforeFingerprintRejectsUnverifiedStatDigest(
 }
 
 func TestClaudeIncrementalWritePersistsCompleteSourceStatHash(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	projectDir := filepath.Join(root, "project-a")

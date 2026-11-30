@@ -926,6 +926,7 @@ func TestProcessS3ClaudeFetchesSidecarWithUnrelatedToolResultsAncestor(
 }
 
 func TestS3ClaudeToolResultRelParsesWindowsPaths(t *testing.T) {
+	t.Parallel()
 	rel, ok := s3ClaudeToolResultRel(
 		`C:\Users\alice\.claude\projects\proj\session\tool-results\win.txt`,
 	)

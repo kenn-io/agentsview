@@ -129,6 +129,7 @@ func TestCopilotStoreStatErrorsSurviveIncrementalCutoff(t *testing.T) {
 }
 
 func TestCopilotStoreReadFailurePreservesUsageAndRetries(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "session-state", "locked.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
@@ -175,6 +176,7 @@ BEGIN EXCLUSIVE`)
 }
 
 func TestCopilotStoreGapAndRecoveryDoNotDoubleCount(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "session-state", "gap", "events.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))

@@ -42,6 +42,7 @@ const crushSyncTestSchema = `
 `
 
 func TestSyncCrushReparsesWhenRegistryProjectPathChanges(t *testing.T) {
+	t.Parallel()
 	dataDir, _, _ := writeSyncCrushDB(t)
 	oldProjectDir := filepath.Join(t.TempDir(), "old-project")
 	newProjectDir := filepath.Join(t.TempDir(), "new-project")
@@ -83,6 +84,7 @@ func TestSyncCrushReparsesWhenRegistryProjectPathChanges(t *testing.T) {
 }
 
 func TestReconcileProviderRootsCrushDBFileRootPreservesDeletedSourceSession(t *testing.T) {
+	t.Parallel()
 	_, dbPath, sourceDB := writeSyncCrushDB(t)
 	database := openTestDB(t)
 	// Configure the database-file root that normalizeCrushRoots accepts and

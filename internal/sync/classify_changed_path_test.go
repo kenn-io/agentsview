@@ -43,6 +43,7 @@ func TestChangedPathWithinRoot(t *testing.T) {
 }
 
 func TestChangedPathWithinAnyRoot(t *testing.T) {
+	t.Parallel()
 	roots := []string{
 		filepath.FromSlash("/home/u/.claude/projects"),
 		filepath.FromSlash("/home/u/.config/opencode"),

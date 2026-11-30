@@ -11,6 +11,7 @@ import (
 )
 
 func TestIflowProviderDiscoversProjects(t *testing.T) {
+	t.Parallel()
 	// Create a temporary directory structure for testing
 	tmpDir := t.TempDir()
 
@@ -76,6 +77,7 @@ func TestIflowProviderDiscoversProjects(t *testing.T) {
 }
 
 func TestIflowProviderFindsSourceFile(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 
 	// Create a project directory

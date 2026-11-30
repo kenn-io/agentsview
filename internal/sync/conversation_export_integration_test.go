@@ -17,6 +17,7 @@ import (
 )
 
 func TestConversationExportUsesStoredTextThroughNormalSync(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "project-a", "conversation-a.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
@@ -92,6 +93,7 @@ func conversationProjectionState(t *testing.T, database *db.DB) (rows int, activ
 }
 
 func TestResyncPreservesFrustrationCounts(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	root := t.TempDir()
 	path := filepath.Join(root, "project", "conversation.jsonl")
@@ -115,6 +117,7 @@ func TestResyncPreservesFrustrationCounts(t *testing.T) {
 }
 
 func TestConversationExportColdArchiveStaysColdThroughResync(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "project-a", "conversation-a.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))

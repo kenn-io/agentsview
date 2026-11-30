@@ -74,6 +74,7 @@ func TestWatcherIntervalOverride(t *testing.T) {
 }
 
 func TestWatcherIntervalOverrideChangeReschedules(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		const (
 			batchDelay = 500 * time.Millisecond
@@ -241,6 +242,7 @@ func TestWatcherRetryFollowsWaitingClientPace(t *testing.T) {
 }
 
 func TestIntervalOverrideUsesShortestHold(t *testing.T) {
+	t.Parallel()
 	override := &IntervalOverride{}
 	require.Zero(t, override.Value())
 

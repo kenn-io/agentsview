@@ -53,6 +53,7 @@ func TestIncrementalResultSanitizationRespectsCategory(t *testing.T) {
 }
 
 func TestCodexAppendedResultRetainsRawIdentity(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	engine := NewEngine(t.Context(), database, EngineConfig{DisableSignalRecomputation: true})
 	t.Cleanup(engine.Close)

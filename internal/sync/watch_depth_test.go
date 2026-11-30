@@ -36,6 +36,7 @@ func TestMergeWatchDepth(t *testing.T) {
 }
 
 func TestMergeExtraDirectories(t *testing.T) {
+	t.Parallel()
 	assert.Nil(t, MergeExtraDirectories(nil, nil))
 	assert.Equal(t, []string{"*/logs"}, MergeExtraDirectories([]string{"*/logs"}, nil))
 	assert.Equal(t, []string{"*/logs", "*/other"}, MergeExtraDirectories(

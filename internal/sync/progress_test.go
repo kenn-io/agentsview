@@ -117,6 +117,7 @@ func TestAnomalyStats_RecordUnknownSchemaSessions(t *testing.T) {
 // TestAnomalyAccumulator_RecordUnknownSchemaSession verifies whole-session
 // accumulation per agent (no per-source dedup) and that a reset clears it.
 func TestAnomalyAccumulator_RecordUnknownSchemaSession(t *testing.T) {
+	t.Parallel()
 	var acc anomalyAccumulator
 	acc.reset()
 
@@ -197,6 +198,7 @@ func TestAnomalyStats_RecordGenMetadataWithoutUsage(t *testing.T) {
 // whole-session accumulation per agent (no per-source dedup) and that a
 // reset clears it.
 func TestAnomalyAccumulator_RecordGenMetadataWithoutUsageSession(t *testing.T) {
+	t.Parallel()
 	var acc anomalyAccumulator
 	acc.reset()
 
@@ -221,6 +223,7 @@ func TestAnomalyAccumulator_RecordGenMetadataWithoutUsageSession(t *testing.T) {
 }
 
 func TestAnomalyAccumulator_Aggregate(t *testing.T) {
+	t.Parallel()
 	var acc anomalyAccumulator
 	acc.reset()
 
@@ -255,6 +258,7 @@ func TestAnomalyAccumulator_Aggregate(t *testing.T) {
 // file that forks into several sessions counts its malformed lines once, while
 // distinct files and empty-path (DB-backed) sessions still accumulate.
 func TestAnomalyAccumulator_DedupesMalformedLinesPerSourceFile(t *testing.T) {
+	t.Parallel()
 	var acc anomalyAccumulator
 	acc.reset()
 
@@ -278,6 +282,7 @@ func TestAnomalyAccumulator_DedupesMalformedLinesPerSourceFile(t *testing.T) {
 }
 
 func TestAnomalyAccumulator_ResetClears(t *testing.T) {
+	t.Parallel()
 	var acc anomalyAccumulator
 	acc.recordMalformedLines("claude", "x.jsonl", 9)
 	acc.recordSanitize(validationStats{TimestampsBlanked: 1})
@@ -331,6 +336,7 @@ func TestAnomalyStats_IsZero(t *testing.T) {
 }
 
 func TestAnomalyStats_RecordUnsupportedSourceLayouts(t *testing.T) {
+	t.Parallel()
 	var a AnomalyStats
 	a.RecordUnsupportedSourceLayouts("trae", 2)
 	a.RecordUnsupportedSourceLayouts("trae", 1)
@@ -340,6 +346,7 @@ func TestAnomalyStats_RecordUnsupportedSourceLayouts(t *testing.T) {
 }
 
 func TestAnomalyAccumulator_DedupesUnsupportedSource(t *testing.T) {
+	t.Parallel()
 	var acc anomalyAccumulator
 	acc.recordUnsupportedSourceLayout("trae", "state.vscdb")
 	acc.recordUnsupportedSourceLayout("trae", "state.vscdb")
@@ -390,6 +397,7 @@ func TestProgress_Percent(t *testing.T) {
 // run with only malformed-line counts omits the empty nested "sanitize"
 // object. Plain omitempty cannot do this for struct-valued fields.
 func TestSyncStatsJSONOmitsZeroAnomalies(t *testing.T) {
+	t.Parallel()
 	clean, err := json.Marshal(SyncStats{Synced: 3})
 	require.NoError(t, err)
 	assert.NotContains(t, string(clean), "anomalies",
@@ -410,6 +418,7 @@ func TestSyncStatsJSONOmitsZeroAnomalies(t *testing.T) {
 }
 
 func TestSyncStatsCwdUpdatedSurvivesWorkerJSONRoundTrip(t *testing.T) {
+	t.Parallel()
 	stats := SyncStats{}
 	stats.RecordCwdUpdated(2)
 	require.True(t, stats.hasSessionChanges())

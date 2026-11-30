@@ -159,6 +159,7 @@ func TestStoredSourceRankUsesPhysicalPathsWhenAvailable(t *testing.T) {
 }
 
 func TestReconciliationMissingMemberSkipsStoredRankLookup(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	stored := writeSourceRankOpenClawSession(t, root, "missing", "saved question")
 	provider, ok := parser.NewProvider(parser.AgentOpenClaw, parser.ProviderConfig{Roots: []string{root}})

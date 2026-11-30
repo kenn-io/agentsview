@@ -36,6 +36,7 @@ func TestIsCodexFormatAgent(t *testing.T) {
 // resolution: one UUID with a live dated copy and a flat archived copy folds
 // to the dated one, exactly as it does for Codex.
 func TestDedupeTraeXPrefersDatedLayout(t *testing.T) {
+	t.Parallel()
 	const uuid = "019fbcca-9fd4-7d20-83dc-0762b2f839b3"
 	name := "rollout-2026-08-01T18-07-03-" + uuid + ".jsonl"
 	files := []parser.DiscoveredFile{
@@ -63,6 +64,7 @@ func TestDedupeTraeXPrefersDatedLayout(t *testing.T) {
 // agents share the rollout filename shape, so a UUID that exists under both
 // must survive as two files rather than collapsing into one.
 func TestDedupeKeepsTraeXAndCodexSeparate(t *testing.T) {
+	t.Parallel()
 	const uuid = "019fbcca-9fd4-7d20-83dc-0762b2f839b3"
 	name := "rollout-2026-08-01T18-07-03-" + uuid + ".jsonl"
 	files := []parser.DiscoveredFile{
@@ -91,6 +93,7 @@ func TestDedupeKeepsTraeXAndCodexSeparate(t *testing.T) {
 }
 
 func TestTraeXUsesIncrementalAppend(t *testing.T) {
+	t.Parallel()
 	assert.True(t, usesIncrementalAppend(string(parser.AgentTraeX)))
 	assert.True(t, usesIncrementalAppend(string(parser.AgentCodex)))
 	assert.False(t, usesIncrementalAppend(string(parser.AgentGemini)))
@@ -99,6 +102,7 @@ func TestTraeXUsesIncrementalAppend(t *testing.T) {
 // TestParseDiffLiveMtimeTraeXUsesTranscriptStat pins TraeX to the same
 // transcript-only live mtime Codex uses for the parse-diff raced guard.
 func TestParseDiffLiveMtimeTraeXUsesTranscriptStat(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "rollout-2026-08-01T18-07-03-x.jsonl")
 	require.NoError(t, os.WriteFile(path, []byte("{}\n"), 0o644))
 	info, err := os.Stat(path)
@@ -112,6 +116,7 @@ func TestParseDiffLiveMtimeTraeXUsesTranscriptStat(t *testing.T) {
 // TestShouldSkipProviderSourceByDBIgnoresNonCodexFormat keeps the DB-aware
 // skip scoped to the Codex format family.
 func TestShouldSkipProviderSourceByDBIgnoresNonCodexFormat(t *testing.T) {
+	t.Parallel()
 	e := &Engine{}
 	assert.False(t, e.shouldSkipProviderSourceByDB(t.Context(),
 		parser.DiscoveredFile{Agent: parser.AgentGemini, Path: "/tmp/x.jsonl"},
@@ -121,6 +126,7 @@ func TestShouldSkipProviderSourceByDBIgnoresNonCodexFormat(t *testing.T) {
 }
 
 func TestShouldSkipProviderSourceByDBScopesCodexFormatAgent(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	path := filepath.Join(t.TempDir(), "rollout.jsonl")
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{

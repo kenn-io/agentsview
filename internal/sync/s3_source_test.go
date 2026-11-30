@@ -643,6 +643,7 @@ func TestSyncAllSinceReparsesCursorS3ToolResultsFromVersion101(t *testing.T) {
 }
 
 func TestFilterFilesByMtimeKeepsS3ChangedFingerprint(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	path := "s3://bucket/laptop/raw/claude/test-proj/fingerprint.jsonl"
 	mtime := time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC).UnixNano()
@@ -676,6 +677,7 @@ func TestFilterFilesByMtimeKeepsS3ChangedFingerprint(t *testing.T) {
 }
 
 func TestFilterFilesByMtimeKeepsS3ChangedSize(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	path := "s3://bucket/laptop/raw/claude/test-proj/size.jsonl"
 	mtime := time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC).UnixNano()
@@ -1072,6 +1074,7 @@ func TestFilterFilesByMtimeSkipsS3CodexAbsentIndexSignals(t *testing.T) {
 }
 
 func TestPickPreferredCodexDiscoveredFileUsesS3MachinePrefix(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	const uuid = "11111111-1111-4111-8111-111111111111"
 	root := "s3://bucket/laptop/raw/codex"
@@ -1320,6 +1323,7 @@ func TestProcessFileS3FetchErrorDoesNotCacheSkip(t *testing.T) {
 }
 
 func TestDedupeClaudeS3IncludesSourceMachine(t *testing.T) {
+	t.Parallel()
 	e := &Engine{db: openTestDB(t)}
 	files := []parser.DiscoveredFile{
 		{
@@ -1344,6 +1348,7 @@ func TestDedupeClaudeS3IncludesSourceMachine(t *testing.T) {
 }
 
 func TestDedupeCodexS3IncludesSourceMachine(t *testing.T) {
+	t.Parallel()
 	const uuid = "11111111-1111-4111-8111-111111111111"
 	files := []parser.DiscoveredFile{
 		{
@@ -1439,6 +1444,7 @@ func TestSyncAllCodexS3DuplicatePreferenceAcrossRoots(t *testing.T) {
 }
 
 func TestSyncS3MachineFromRootUsesRawAgentLayout(t *testing.T) {
+	t.Parallel()
 	assert.Equal(t,
 		"laptop",
 		s3MachineFromRoot("s3://bucket/archive/raw/laptop/raw/claude"),
@@ -1493,6 +1499,7 @@ func TestS3DiscoveredSessionIDUsesProvider(t *testing.T) {
 }
 
 func TestSafeS3TempRelPathUsesProvider(t *testing.T) {
+	t.Parallel()
 	cursorProvider, ok := parser.S3ProviderFor(parser.AgentCursor)
 	require.True(t, ok)
 	got, err := safeS3TempRelPath(parser.DiscoveredFile{
@@ -1513,6 +1520,7 @@ func TestSafeS3TempRelPathUsesProvider(t *testing.T) {
 }
 
 func TestIsS3AgentRootSegmentUsesCapability(t *testing.T) {
+	t.Parallel()
 	assert.True(t, isS3AgentRootSegment("claude"))
 	assert.True(t, isS3AgentRootSegment("codex"))
 	assert.True(t, isS3AgentRootSegment("cursor"))
@@ -1521,6 +1529,7 @@ func TestIsS3AgentRootSegmentUsesCapability(t *testing.T) {
 }
 
 func TestHydrateS3DiscoveredFileDerivesCursorProject(t *testing.T) {
+	t.Parallel()
 	e := withTestSources(&Engine{
 		db: openTestDB(t),
 	}, &engineSources{
@@ -1853,6 +1862,7 @@ func TestSourceMtimeS3IcodemateUsesSidecarMetadata(t *testing.T) {
 }
 
 func TestPickPreferredClaudeDiscoveredFileUsesS3Metadata(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	oldFile := parser.DiscoveredFile{
 		Agent:           parser.AgentClaude,
@@ -1882,6 +1892,7 @@ func TestPickPreferredClaudeDiscoveredFileUsesS3Metadata(t *testing.T) {
 }
 
 func TestClaudeSourceMatchesStoredUsesS3Metadata(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	path := "s3://bucket/claude/test-proj/session.jsonl"
 	mtime := time.Date(2026, 6, 24, 13, 5, 0, 0, time.UTC).UnixNano()
@@ -1915,6 +1926,7 @@ func TestClaudeSourceMatchesStoredUsesS3Metadata(t *testing.T) {
 // ID; the caller needs that ID to drop a previously-archived row on resync, so
 // an empty Results slice must not short-circuit the exclusion through.
 func TestParseMaterializedS3SourcePreservesExclusionsWithoutResults(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	e := &Engine{db: database, machine: "laptop"}
 
@@ -1949,6 +1961,7 @@ func TestParseMaterializedS3SourcePreservesExclusionsWithoutResults(t *testing.T
 // s3:// short-circuit in discoveredFileEffectiveMtime that error makes
 // filterFilesByMtime keep every old object, defeating the cutoff.
 func TestFilterFilesByMtimeAppliesCutoffToProviderDiscoveredClaudeS3(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	path := "s3://bucket/laptop/raw/claude/test-proj/old.jsonl"
 	mtime := time.Date(2026, 6, 24, 12, 0, 0, 0, time.UTC).UnixNano()

@@ -153,6 +153,7 @@ func TestSessionAnnotationWritesDuringSync(t *testing.T) {
 }
 
 func TestSessionAnnotationWritesEmitOnlyOnChange(t *testing.T) {
+	t.Parallel()
 	fx := newEngineFixture(t)
 	emitter := &fakeEmitter{}
 	fx.engineWithEmitter(t.Context(), emitter)

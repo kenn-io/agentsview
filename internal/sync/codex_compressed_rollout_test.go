@@ -189,6 +189,7 @@ func TestCodexCompressedRolloutStoresSameMessagesAsPlain(t *testing.T) {
 // plain one is the session's source; after Codex removes it, the session
 // keeps its id and messages and its path moves to the compressed file.
 func TestCodexPlainRolloutWinsUntilCompressed(t *testing.T) {
+	t.Parallel()
 	one := codexUserEntryJSON("2026-09-01T10:00:01Z", "one")
 	two := codexAssistantEntryJSON("2026-09-01T10:00:02Z", "two")
 	content := compressedRolloutContent(one, two)
@@ -211,6 +212,7 @@ func TestCodexPlainRolloutWinsUntilCompressed(t *testing.T) {
 }
 
 func TestCodexChangedPathPrefersPlainOverCompressed(t *testing.T) {
+	t.Parallel()
 	one := codexUserEntryJSON("2026-09-01T10:00:01Z", "one")
 	two := codexAssistantEntryJSON("2026-09-01T10:00:02Z", "new answer")
 	root := t.TempDir()
@@ -235,6 +237,7 @@ func TestCodexChangedPathPrefersPlainOverCompressed(t *testing.T) {
 // synced while plain and then compressed by Codex keeps its archived rows,
 // follows the path change, and is not parsed again while it stays unchanged.
 func TestCodexCompressionAfterSyncKeepsArchiveAndSkipsUnchangedFile(t *testing.T) {
+	t.Parallel()
 	one := codexUserEntryJSON("2026-09-01T10:00:01Z", "one")
 	two := codexAssistantEntryJSON("2026-09-01T10:00:02Z", "two")
 	three := codexUserEntryJSON("2026-09-01T10:00:03Z", "three")
@@ -267,6 +270,7 @@ func TestCodexCompressionAfterSyncKeepsArchiveAndSkipsUnchangedFile(t *testing.T
 // TestCodexCompressedRolloutThatGrewAddsMessages: the compressed file holds
 // turns the last sync of the plain file never saw; the archive gains them.
 func TestCodexCompressedRolloutThatGrewAddsMessages(t *testing.T) {
+	t.Parallel()
 	one := codexUserEntryJSON("2026-09-01T10:00:01Z", "one")
 	two := codexAssistantEntryJSON("2026-09-01T10:00:02Z", "two")
 	three := codexUserEntryJSON("2026-09-01T10:00:03Z", "three")
@@ -326,6 +330,7 @@ func TestCodexTruncatedCompressedRolloutKeepsArchive(t *testing.T) {
 }
 
 func TestCodexReconciliationPrefersRestoredPlain(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	content := compressedRolloutContent(codexUserEntryJSON("2026-09-01T10:00:01Z", "one"))
 	compressed := writeCompressedCodexRollout(t, root, "01", codexCompressedName, content)
@@ -415,6 +420,7 @@ func TestCodexDuplicatePreferenceAcrossRoots(t *testing.T) {
 }
 
 func TestCodexReconciliationPrefersPlainOnEqualRecency(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	base := t.TempDir()
 	compressedRoot := filepath.Join(base, "a-root")

@@ -262,6 +262,7 @@ func TestCodexStagedPublishFailureKeepsPriorContent(t *testing.T) {
 // outputs. The scratch connection is poisoned by closing it under the
 // sink, which is the same failure shape a disk-full or I/O error takes.
 func TestCodexStagedScratchFailureIsSticky(t *testing.T) {
+	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122b05"
 	root := t.TempDir()
 	day := filepath.Join(root, "2024", "01", "01")

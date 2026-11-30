@@ -55,6 +55,7 @@ func TestClaudeFormatArchiveSessionID(t *testing.T) {
 }
 
 func TestUsesCompositeSidecarFreshness(t *testing.T) {
+	t.Parallel()
 	require.True(t, usesCompositeSidecarFreshness(
 		parser.AgentIcodemate, "/r/proj/abc.jsonl",
 	))
@@ -167,6 +168,7 @@ func TestPreferClaudeDiscoveredFile(t *testing.T) {
 // only strict transcript growth counts as append progress, so an equal-size
 // or shorter copy can never displace the committed source.
 func TestClaudeCandidateHasAppendProgress(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	at := time.Now().Truncate(time.Second)
 	small := writeTranscriptFile(t, dir, "a.jsonl", 100, at, parser.AgentIcodemate)
