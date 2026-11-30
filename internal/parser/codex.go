@@ -668,7 +668,7 @@ var codexControlWrappers = []string{
 // CodexPreviewText removes the control wrappers Codex recognizes when naming
 // imported threads. Transcript content remains unchanged.
 func CodexPreviewText(content string) string {
-	rest, _ := stripLeadingClaudeTagBlocks(content, codexControlWrappers)
+	rest, _, _ := stripLeadingClaudeTagBlocks(content, codexControlWrappers)
 	return strings.TrimSpace(rest)
 }
 

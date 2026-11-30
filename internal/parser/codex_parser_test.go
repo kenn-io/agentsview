@@ -4434,6 +4434,10 @@ func TestParseCodexSession_SlashCommandEnvelopes(t *testing.T) {
 			wantFirst: "This session is being continued", wantContents: []string{"This session is being continued"}, wantUserCount: 1,
 		},
 		{
+			name: "incomplete wrapper remains a prompt", userTexts: []string{"<system-reminder>unclosed", prompt},
+			wantFirst: "<system-reminder>unclosed", wantContents: []string{"<system-reminder>unclosed", prompt}, wantUserCount: 2,
+		},
+		{
 			name:          "only a command",
 			userTexts:     []string{model},
 			wantFirst:     "",
@@ -4482,7 +4486,8 @@ func TestCodexPreviewText(t *testing.T) {
 		})
 	}
 	assert.Equal(t, "repair", CodexPreviewText("<command-name>x</command-name><system-reminder>y</system-reminder> repair"))
-	assert.Empty(t, CodexPreviewText("<command-name>unclosed"))
+	assert.Equal(t, "<command-name>unclosed", CodexPreviewText("<command-name>unclosed"))
+	assert.Equal(t, "<system-reminder>unclosed", CodexPreviewText("<command-name>x</command-name> <system-reminder>unclosed"))
 	assert.Equal(t, "Explain <command-name>x</command-name>", CodexPreviewText("Explain <command-name>x</command-name>"))
 	assert.Equal(t, "This session is being continued", CodexPreviewText("This session is being continued"))
 }

@@ -3851,12 +3851,15 @@ func stripLeadingClaudeSystemReminderContent(content string) string {
 }
 
 func stripLeadingClaudeSystemReminderBlocks(content string) (string, bool) {
-	return stripLeadingClaudeTagBlocks(content, []string{"system-reminder"})
+	rest, stripped, incomplete := stripLeadingClaudeTagBlocks(content, []string{"system-reminder"})
+	if incomplete {
+		return "", false
+	}
+	return rest, stripped
 }
 
-func stripLeadingClaudeTagBlocks(content string, tags []string) (string, bool) {
-	rest := trimClaudeSystemMessagePrefix(content)
-	stripped := false
+func stripLeadingClaudeTagBlocks(content string, tags []string) (rest string, stripped, incomplete bool) {
+	rest = trimClaudeSystemMessagePrefix(content)
 	for {
 		matched := false
 		for _, tag := range tags {
@@ -3866,14 +3869,14 @@ func stripLeadingClaudeTagBlocks(content string, tags []string) (string, bool) {
 			closeTag := "</" + tag + ">"
 			closeIdx := strings.Index(rest, closeTag)
 			if closeIdx < 0 {
-				return "", false
+				return rest, stripped, true
 			}
 			rest = trimClaudeSystemMessagePrefix(rest[closeIdx+len(closeTag):])
 			stripped, matched = true, true
 			break
 		}
 		if !matched {
-			return rest, stripped
+			return rest, stripped, false
 		}
 	}
 }
