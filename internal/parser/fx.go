@@ -423,7 +423,7 @@ func fxFullToolOutput(dir, ref string, storedBytes int64, previewLen int) (strin
 	if err != nil || !utf8.Valid(stringutil.SafeTruncate(b, maxPersistedToolResultSize)) || len(b) <= previewLen || (int64(len(b)) != storedBytes && len(b) < maxPersistedToolResultSize) {
 		return "", false
 	}
-	return persistedToolResultText(b), true
+	return markTruncatedPersistedToolResult(string(b)), true
 }
 
 func fxArtifactRefValid(ref string) bool {

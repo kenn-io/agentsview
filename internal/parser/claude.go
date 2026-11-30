@@ -48,7 +48,9 @@ const persistedOutputUnresolvedKey = "_persistedOutputUnresolved"
 
 // persistedOutputIndexKey marks a tool_result block, within the line
 // resolveClaudePersistedToolResultsContext rewrites, whose saved output was
-// read. Its value is the output's index in the parse's claudeSavedOutputs.
+// read. Its value is the output's index in the parse's claudeSavedOutputs. A
+// transcript can carry the key too, so the parse trusts only the blocks it
+// wrote itself.
 const persistedOutputIndexKey = "_persistedOutputIndex"
 
 const (
@@ -2646,12 +2648,13 @@ func resolveClaudePersistedToolResultsContext(
 
 	// A line that cannot be rewritten stays as it was, without the outputs
 	// read for it.
-	kept := outputs.len()
+	kept := len(outputs.texts)
 	unchanged := func() (string, error) {
 		outputs.truncate(kept)
 		return line, nil
 	}
 	changed := false
+	issued := make(map[string]int) // rewritten block to output index
 	for i, rawBlock := range blocks {
 		var block map[string]jsontext.Value
 		if err := json.Unmarshal(rawBlock, &block); err != nil || block == nil {
@@ -2686,6 +2689,7 @@ func resolveClaudePersistedToolResultsContext(
 			outputs.truncate(kept)
 			return "", err
 		}
+		index := -1
 		switch {
 		case !ok:
 			block[persistedOutputUnresolvedKey] = jsontext.Value("true")
@@ -2694,13 +2698,16 @@ func resolveClaudePersistedToolResultsContext(
 			// which fails for text that is not UTF-8.
 			return unchanged()
 		default:
-			block[persistedOutputIndexKey] = jsontext.Value(
-				strconv.Itoa(outputs.add(output)),
-			)
+			index = outputs.add(output)
+			block[persistedOutputIndexKey] = jsontext.Value(strconv.Itoa(index))
 		}
-		blocks[i], err = json.Marshal(block, json.Deterministic(true))
+		rewritten, err := json.Marshal(block, json.Deterministic(true))
 		if err != nil {
 			return unchanged()
+		}
+		blocks[i] = rewritten
+		if index >= 0 {
+			issued[string(rewritten)] = index
 		}
 		changed = true
 	}
@@ -2722,6 +2729,9 @@ func resolveClaudePersistedToolResultsContext(
 	if err != nil {
 		return unchanged()
 	}
+	for block, index := range issued {
+		outputs.issue(block, index)
+	}
 	return string(encoded), nil
 }
 
@@ -2732,24 +2742,41 @@ func resolveClaudePersistedToolResultsContext(
 // JSON string, and decoding it back out for storage, allocated it twice more.
 type claudeSavedOutputs struct {
 	texts []string
-}
-
-func (o *claudeSavedOutputs) len() int {
-	return len(o.texts)
+	// index finds an output's place in texts without comparing it with every
+	// earlier output.
+	index map[string]int
+	// issued maps each block the parse rewrote, by its exact bytes, to the
+	// index of its output.
+	issued map[string]int
 }
 
 // add returns the index of text. Equal outputs share one index, so two blocks
 // that differ only in which file held the same output stay byte-identical, as
 // they were when the output was written into the block.
 func (o *claudeSavedOutputs) add(text string) int {
-	if i := slices.Index(o.texts, text); i >= 0 {
+	if i, ok := o.index[text]; ok {
 		return i
 	}
+	if o.index == nil {
+		o.index = make(map[string]int)
+	}
+	o.index[text] = len(o.texts)
 	o.texts = append(o.texts, text)
 	return len(o.texts) - 1
 }
 
+// issue records that the parse wrote block to name the output at index.
+func (o *claudeSavedOutputs) issue(block string, index int) {
+	if o.issued == nil {
+		o.issued = make(map[string]int)
+	}
+	o.issued[block] = index
+}
+
 func (o *claudeSavedOutputs) truncate(n int) {
+	for _, text := range o.texts[n:] {
+		delete(o.index, text)
+	}
 	clear(o.texts[n:])
 	o.texts = o.texts[:n]
 }
@@ -2758,15 +2785,11 @@ func (o *claudeSavedOutputs) truncate(n int) {
 // resolveClaudePersistedToolResultsContext may have rewritten.
 func (o *claudeSavedOutputs) toolResult(block gjson.Result) (ParsedToolResult, bool) {
 	result, ok := parseToolResult(block)
-	if !ok || o == nil {
+	if !ok || o == nil || !block.Get(persistedOutputIndexKey).Exists() {
 		return result, ok
 	}
-	index := block.Get(persistedOutputIndexKey)
-	if index.Type != gjson.Number {
-		return result, true
-	}
-	i := int(index.Int())
-	if i < 0 || i >= len(o.texts) || float64(i) != index.Num {
+	i, issued := o.issued[block.Raw]
+	if !issued {
 		return result, true
 	}
 	if text := o.texts[i]; text == "" {

@@ -15,9 +15,9 @@ func readPersistedToolResultBytes(reader io.Reader) ([]byte, error) {
 }
 
 // readPersistedToolResultText reads a saved tool output from f and returns it
-// as persistedToolResultText does. The file is read straight into the string,
-// which is sized from the file's length, so an output of several megabytes is
-// allocated once.
+// as markTruncatedPersistedToolResult cuts it. The file is read straight into
+// the string, which is sized from the file's length, so an output of several
+// megabytes is allocated once.
 func readPersistedToolResultText(ctx context.Context, f *os.File) (string, error) {
 	var text strings.Builder
 	if info, err := f.Stat(); err == nil && info.Mode().IsRegular() {
@@ -40,8 +40,4 @@ func markTruncatedPersistedToolResult(text string) string {
 	}
 	return stringutil.SafeTruncate(text, maxPersistedToolResultSize) +
 		persistedToolResultTruncatedSuffix
-}
-
-func persistedToolResultText(b []byte) string {
-	return markTruncatedPersistedToolResult(string(b))
 }
