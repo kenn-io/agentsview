@@ -3,6 +3,7 @@ package main
 import (
 	"database/sql"
 	"encoding/json/v2"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -65,6 +66,53 @@ func TestExportReportingByMachine(t *testing.T) {
 	assert.EqualValues(t, 100, day.Hours[10].Machines["origin-a"].Usage.Totals.OutputTokens)
 	assert.EqualValues(t, 900, day.Hours[10].Machines["origin-b"].Usage.Totals.OutputTokens)
 	assert.EqualValues(t, 17, day.Hours[10].Machines["archive:machine-test-archive"].Usage.Totals.OutputTokens)
+}
+
+// An archive restored on another computer names that computer as its
+// installation. reporting_machine_id names the host it runs on now, so the
+// host's own sessions report as local and the restored history keeps its origin.
+func TestExportReportingByMachineUsesConfiguredReportingMachine(t *testing.T) {
+	const host = "00112233445566778899aabbccddeeff"
+	dataDir := testDataDir(t)
+	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"),
+		[]byte("reporting_machine_id = \""+host+"\"\n"), 0o600))
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
+	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "origin-a"))
+	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `
+			INSERT INTO sessions(id, project, machine, agent, message_count, started_at, ended_at) VALUES
+			('restored', 'same-project', 'local', 'claude', 2, '2026-07-28T10:00:00Z', '2026-07-28T10:01:00Z'),
+			('host', 'same-project', '`+host+`', 'claude', 2, '2026-07-28T10:00:00Z', '2026-07-28T10:02:00Z');
+			INSERT INTO messages(session_id, ordinal, role, content, timestamp, model) VALUES
+			('restored', 0, 'user', 'start', '2026-07-28T10:00:00Z', ''),
+			('restored', 1, 'assistant', 'end', '2026-07-28T10:01:00Z', 'model-a'),
+			('host', 0, 'user', 'start', '2026-07-28T10:00:00Z', ''),
+			('host', 1, 'assistant', 'end', '2026-07-28T10:02:00Z', 'model-a');
+			INSERT INTO usage_events(session_id, source, model, output_tokens, occurred_at, dedup_key) VALUES
+			('restored', 'fixture', 'model-a', 100, '2026-07-28T10:01:00Z', 'restored'),
+			('host', 'fixture', 'model-a', 900, '2026-07-28T10:02:00Z', 'host');`)
+		return err
+	}))
+	require.NoError(t, database.Close())
+
+	now := time.Date(2026, 7, 29, 12, 0, 0, 0, time.UTC)
+	stdout, _, err := executeExportSessionsCommand(newExportReportingTestRoot(now),
+		"export", "hour", "--schema-version", "5", "--by-machine", "2026-07-28-10")
+	require.NoError(t, err)
+	var hour struct {
+		LocalMachineID string `json:"local_machine_id"`
+		Machines       map[string]struct {
+			Usage struct {
+				Totals struct {
+					OutputTokens int64 `json:"output_tokens"`
+				} `json:"totals"`
+			} `json:"usage"`
+		} `json:"machines"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(stdout), &hour))
+	assert.Equal(t, host, hour.LocalMachineID)
+	assert.EqualValues(t, 900, hour.Machines[host].Usage.Totals.OutputTokens)
+	assert.EqualValues(t, 100, hour.Machines["origin-a"].Usage.Totals.OutputTokens)
 }
 
 func TestExportReportingCursorAccountHour(t *testing.T) {
