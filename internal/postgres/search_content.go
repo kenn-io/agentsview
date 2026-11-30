@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
+	"unicode"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/stringutil"
@@ -299,7 +299,23 @@ func pgContentSearchPredicate(
 }
 
 func pgToolInputScoped(f db.ContentSearchFilter) bool {
-	return f.SessionID != "" || f.Project != "" || f.ExcludeProject != "" || f.Machine != "" || f.Agent != "" || f.GitBranchExact != "" || f.GitBranch != "" || f.Date != "" || f.DateFrom != "" || f.DateTo != "" || f.ActiveSince != "" || !f.ExcludeActiveSince.IsZero() || len(f.ExcludeSessionIDs) > 0 || f.Scope != ""
+	return f.SessionID != "" || f.Project != "" || f.ExcludeProject != "" || f.Machine != "" || f.Agent != "" || f.GitBranchExact != "" || f.GitBranch != "" || f.Date != "" || f.DateFrom != "" || f.DateTo != "" || f.ActiveSince != "" || !f.ExcludeActiveSince.IsZero() || len(f.ExcludeSessionIDs) > 0 || (f.Scope != "" && f.Scope != "all")
+}
+
+// pgTrigramText reports whether a substring has a trigram pg_trgm can extract.
+func pgTrigramText(text string) bool {
+	run := 0
+	for _, r := range text {
+		if unicode.IsLetter(r) || unicode.IsNumber(r) {
+			run++
+			if run == 3 {
+				return true
+			}
+		} else {
+			run = 0
+		}
+	}
+	return false
 }
 
 // pgToolInputBranch builds the tool_input source branch SQL.
@@ -310,7 +326,7 @@ func pgToolInputBranch(
 	ilikeParam := pb.add(ilikePat)
 	from := "tool_calls tc"
 	where := fmt.Sprintf(`tc.input_json ILIKE '%%'||%s||'%%' ESCAPE E'\\'`, ilikeParam)
-	if !pgToolInputScoped(f) && utf8.RuneCountInString(f.Pattern) >= 3 {
+	if !pgToolInputScoped(f) && pgTrigramText(f.Pattern) {
 		from = fmt.Sprintf(`(SELECT * FROM tool_calls WHERE input_json ILIKE '%%'||%s||'%%' ESCAPE E'\\' OFFSET 0) tc`, ilikeParam)
 		where = "TRUE"
 	}
@@ -649,7 +665,11 @@ func pgToolInputCandidateBranch(
 ) string {
 	selective := false
 	for _, text := range lit {
-		if utf8.RuneCountInString(text.Text) >= 3 {
+		literal := text.Text
+		if text.Fold {
+			literal = stringutil.SafeTruncate(literal, pgFoldedMaxBytes)
+		}
+		if pgTrigramText(literal) {
 			selective = true
 			break
 		}

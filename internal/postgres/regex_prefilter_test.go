@@ -57,3 +57,48 @@ func TestPGEncodableRegexText(t *testing.T) {
 		})
 	}
 }
+
+func TestPGTrigramText(t *testing.T) {
+	for _, tc := range []struct {
+		text string
+		want bool
+	}{
+		{"", false},
+		{"!!!", false},
+		{"a.b.c", false},
+		{"ab_cd", false},
+		{"ab", false},
+		{"abc", true},
+		{"a.bcd!", true},
+		{"123", true},
+		{"²³⁴", true},
+		{"漢字語", true},
+	} {
+		t.Run(tc.text, func(t *testing.T) {
+			assert.Equal(t, tc.want, pgTrigramText(tc.text))
+		})
+	}
+}
+
+func TestPGToolInputUnscopedTrigramPlan(t *testing.T) {
+	for _, tc := range []struct {
+		pattern string
+		scope   string
+		want    bool
+	}{
+		{"!!!", "all", false},
+		{"a.b.c", "all", false},
+		{"needle", "all", true},
+		{"needle", "", true},
+		{"needle", "top", false},
+		{"needle", "subordinate", false},
+	} {
+		t.Run(tc.pattern+"/"+tc.scope, func(t *testing.T) {
+			f := db.ContentSearchFilter{Pattern: tc.pattern, Scope: tc.scope}
+			literal := pgToolInputBranch(f, escapeLike(f.Pattern), &paramBuilder{})
+			regex := pgToolInputCandidateBranch(f, []db.RegexText{{Text: tc.pattern}}, &paramBuilder{})
+			assert.Equal(t, tc.want, strings.Contains(literal, "OFFSET 0"))
+			assert.Equal(t, tc.want, strings.Contains(regex, "OFFSET 0"))
+		})
+	}
+}

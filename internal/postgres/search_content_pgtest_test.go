@@ -1422,12 +1422,12 @@ func TestPGToolSearchSameResults(t *testing.T) {
 		insertCSSession(t, store, session, "tool-project", "claude", "2026-05-01T10:00:00Z", "2026-05-01T10:30:00Z")
 		for ordinal := range 2 {
 			insertCSMessage(t, store, session, ordinal, "assistant", "running", "2026-05-01T10:00:00Z", false)
-			insertCSToolCall(t, store, session, ordinal, 0, "Bash", fmt.Sprintf("%s-%d", session, ordinal), `{"command":"needle search 123 ab"}`, "")
+			insertCSToolCall(t, store, session, ordinal, 0, "Bash", fmt.Sprintf("%s-%d", session, ordinal), `{"command":"needle search 123 ab !!!"}`, "")
 		}
 	}
 	_, err := store.DB().ExecContext(t.Context(), `UPDATE messages SET is_sidechain = true WHERE session_id='tool-scope-a' AND ordinal=1`)
 	require.NoError(t, err)
-	for _, query := range []struct{ mode, pattern string }{{"substring", "needle"}, {"substring", "ne"}, {"regex", "needle"}, {"regex", "ab"}, {"regex", "[0-9]+"}} {
+	for _, query := range []struct{ mode, pattern string }{{"substring", "needle"}, {"substring", "ne"}, {"substring", "!!!"}, {"regex", "!!!"}, {"regex", "needle"}, {"regex", "ab"}, {"regex", "[0-9]+"}} {
 		t.Run(query.mode+"/"+query.pattern, func(t *testing.T) {
 			page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: query.pattern, Mode: query.mode, Sources: []string{"tool_input"}, SessionID: "tool-scope-a", Scope: "top", Limit: 50})
 			require.NoError(t, err)
@@ -1436,6 +1436,11 @@ func TestPGToolSearchSameResults(t *testing.T) {
 			assert.Equal(t, 0, page.Matches[0].Ordinal)
 			assert.Contains(t, page.Matches[0].Snippet, "needle search")
 		})
+	}
+	for _, mode := range []string{"substring", "regex"} {
+		page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: "!!!", Mode: mode, Sources: []string{"tool_input"}, Scope: "all", Limit: 50})
+		require.NoError(t, err)
+		require.Len(t, page.Matches, 4)
 	}
 }
 
