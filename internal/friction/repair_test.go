@@ -36,6 +36,7 @@ func TestRolloutExecutionEnvelope(t *testing.T) {
 		{"running in metadata", `{"output":"","metadata":{"exit_code":0,"session_id":17}}`, false, repairUnknown},
 		{"completed", `{"output":"","metadata":{"exit_code":0,"session_id":null}}`, false, repairPassed},
 		{"running text", "Chunk ID: a\nWall time: 1 seconds\nProcess running with session ID 17\nOutput:\nbuilding", false, repairUnknown},
+		{"running script cell", "Script running with cell ID g1\nWall time 30 seconds", false, repairUnknown},
 		{"business output without metadata", `{"output":"request failed","code":"account_disabled"}`, false, repairUnknown},
 		{"empty content array", `[]`, false, repairPassed},
 		{"missing fields", `{"metadata":{}}`, false, repairUnknown},
@@ -61,6 +62,9 @@ func TestCodexExecOutcome(t *testing.T) {
 		{`[{"type":"input_text","text":"{\"output\":\"building\",\"session_id\":17}"}]`, repairUnknown, true},
 		{`[{"type":"input_text","text":"log"},{"type":"input_text","text":"Process running with session ID 17"}]`, repairUnknown, true},
 		{`[{"type":"output_text","text":"Chunk ID: ab\nWall time: 1 seconds\nProcess exited with code 1\nFinal output:\nfailed"}]`, repairFailed, true},
+		{`[{"type":"input_text","text":"FAIL example/build"}]`, repairFailed, true},
+		{`[{"type":"input_text","text":"FAIL example/build"},{"type":"output_text","text":"Exit code: 0\nWall time: 1 seconds\nOutput:\nok"}]`, repairPassed, true},
+		{`[{"type":"input_text","text":"Script running with cell ID g1"}]`, repairUnknown, true},
 		{`[{"type":"input_text","text":"Process running with session ID 17"},{"code":17}]`, repairUnknown, true},
 		{`[{"type":"text","text":"Process running with session ID 17","code":17}]`, repairUnknown, true},
 		{`{"output":"building","metadata":{"exit_code":0,"duration_seconds":{"code":"quota_exhausted"}}}`, repairUnknown, true},
@@ -102,20 +106,29 @@ func TestCodexRunningRetry(t *testing.T) {
 			EventSource: "function_call_output", ResultContent: output, LastEventContent: output,
 		}
 	}
-	calls := []RawToolCall{
-		call(1, "exec_command", args, "command not found"),
-		call(2, "exec_command", args, `{"output":"starting","session_id":17}`),
-		call(3, "write_stdin", `{"session_id":17}`, "exit status 1"),
-		call(4, "exec_command", args, `{"output":"","metadata":{"exit_code":0}}`),
-	}
-	for _, tc := range []struct {
-		count  int
-		repair *int
-	}{{3, nil}, {4, new(4)}} {
-		in := BuildSessionInput("retry", Dims{Agent: "codex"}, false, nil, calls[:tc.count], BuildOptions{})
-		got := DetectErrors(in.Messages, in.SubjectID)
-		require.NotEmpty(t, got)
-		assert.Equal(t, tc.repair, got[0].RepairOrdinal)
+	for _, middle := range []struct{ name, output string }{
+		{"session json", `{"output":"starting","session_id":17}`},
+		{"script cell", "Script running with cell ID g1\nWall time 30 seconds"},
+		{"script cell block", `[{"type":"input_text","text":"Script running with cell ID g1"}]`},
+		{"failed text block", `[{"type":"input_text","text":"FAIL example/build"}]`},
+	} {
+		t.Run(middle.name, func(t *testing.T) {
+			calls := []RawToolCall{
+				call(1, "exec_command", args, "command not found"),
+				call(2, "exec_command", args, middle.output),
+				call(3, "write_stdin", `{"session_id":17}`, "exit status 1"),
+				call(4, "exec_command", args, `{"output":"","metadata":{"exit_code":0}}`),
+			}
+			for _, tc := range []struct {
+				count  int
+				repair *int
+			}{{2, nil}, {3, nil}, {4, new(4)}} {
+				in := BuildSessionInput("retry", Dims{Agent: "codex"}, false, nil, calls[:tc.count], BuildOptions{})
+				got := DetectErrors(in.Messages, in.SubjectID)
+				require.NotEmpty(t, got)
+				assert.Equal(t, tc.repair, got[0].RepairOrdinal)
+			}
+		})
 	}
 }
 

@@ -54,7 +54,7 @@ type RawToolCall struct {
 
 // Summaries that contradict a successful exit veto repair links only. The
 // historical failure detector intentionally uses a narrower set of signals.
-var negativeResult = regexp.MustCompile(`(?im)\bexit(?:ed with)? (?:status|code)[:=]?\s*-?[1-9][0-9]*\b|^\s*(?:--- FAIL:|FAIL(?:ED)?(?:\s|$)|build failed\b|(?:fatal|error):\s)|\b[1-9][0-9]* (?:tests? )?failed\b|^Process running with session ID\b`)
+var negativeResult = regexp.MustCompile(`(?im)\bexit(?:ed with)? (?:status|code)[:=]?\s*-?[1-9][0-9]*\b|^\s*(?:--- FAIL:|FAIL(?:ED)?(?:\s|$)|build failed\b|(?:fatal|error):\s)|\b[1-9][0-9]* (?:tests? )?failed\b|^(?:Process running with session ID|Script running with cell ID)\b`)
 
 type repairOutcome int
 
@@ -146,7 +146,7 @@ func hasSessionID(id jsontext.Value) bool {
 }
 
 var (
-	codexRunningHeader  = regexp.MustCompile(`^(?:Chunk ID: [^\r\n]+\r?\n)?(?:Wall time: [^\r\n]+\r?\n)?Process running with session ID\b`)
+	codexRunningHeader  = regexp.MustCompile(`^(?:Chunk ID: [^\r\n]+\r?\n)?(?:Wall time:? [^\r\n]+\r?\n)?(?:Process running with session ID|Script running with cell ID)\b`)
 	codexTruncatedArray = regexp.MustCompile(`^\[\s*\{\s*"`)
 	codexEnvelopeKey    = regexp.MustCompile(`"(?:output|metadata|session_id|chunk_id)"\s*:`)
 )
@@ -238,7 +238,15 @@ func codexExecOutcome(text string) (repairOutcome, bool) {
 			recognized = true
 		}
 	}
-	return outcome, recognized
+	if recognized {
+		return outcome, true
+	}
+	// Without an explicit exit envelope, scan decoded text blocks rather than
+	// letting the caller match line-anchored patterns against raw JSON.
+	if slices.ContainsFunc(blocks, negativeResult.MatchString) {
+		return repairFailed, true
+	}
+	return repairUnknown, false
 }
 
 func codexTextOutcome(text string) (repairOutcome, bool) {
