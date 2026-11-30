@@ -75,31 +75,29 @@ func TestRepositoryTouchesFollowUniqueCalls(t *testing.T) {
 		require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
 		assert.Empty(t, savedTouchLabels(t, d, "s"))
 	})
-}
-
-func TestRepositoryTouchKeepsOriginalIdentity(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	require.NoError(t, d.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local"}))
-	call := ToolCall{ToolUseID: "call", ToolName: "Read", InputJSON: `{"path":"file"}`, RepositoryTouches: testTouch("child")}
-	msgs := []Message{{SessionID: "s", Ordinal: 1, Role: "assistant", ToolCalls: []ToolCall{call}}}
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
-	msgs[0].ToolCalls[0].RepositoryTouches = testTouch("parent")
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
-	assert.Equal(t, map[int]string{1: "child"}, savedTouchLabels(t, d, "s"))
-}
-
-func TestRepositoryTouchSurvivesTranscriptOnlyReparse(t *testing.T) {
-	d := testDB(t)
-	d.SetArchiveContent(config.ArchiveContentTranscripts)
-	ctx := t.Context()
-	require.NoError(t, d.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local"}))
-	call := ToolCall{ToolUseID: "call", ToolName: "Read", FilePath: "/workspace/app/file", InputJSON: `{"path":"/workspace/app/file"}`, RepositoryTouches: testTouch("app")}
-	msgs := []Message{{SessionID: "s", Ordinal: 1, Role: "assistant", ToolCalls: []ToolCall{call}}}
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
-	msgs[0].ToolCalls[0].RepositoryTouches = nil
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
-	assert.Equal(t, map[int]string{1: "app"}, savedTouchLabels(t, d, "s"))
+	t.Run("saved identity wins", func(t *testing.T) {
+		d := testDB(t)
+		ctx := t.Context()
+		require.NoError(t, d.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local"}))
+		call := ToolCall{ToolUseID: "call", ToolName: "Read", InputJSON: `{"path":"file"}`, RepositoryTouches: testTouch("child")}
+		msgs := []Message{{SessionID: "s", Ordinal: 1, Role: "assistant", ToolCalls: []ToolCall{call}}}
+		require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
+		msgs[0].ToolCalls[0].RepositoryTouches = testTouch("parent")
+		require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
+		assert.Equal(t, map[int]string{1: "child"}, savedTouchLabels(t, d, "s"))
+	})
+	t.Run("transcript policy", func(t *testing.T) {
+		d := testDB(t)
+		d.SetArchiveContent(config.ArchiveContentTranscripts)
+		ctx := t.Context()
+		require.NoError(t, d.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local"}))
+		call := ToolCall{ToolUseID: "call", ToolName: "Read", FilePath: "/workspace/app/file", InputJSON: `{"path":"/workspace/app/file"}`, RepositoryTouches: testTouch("app")}
+		msgs := []Message{{SessionID: "s", Ordinal: 1, Role: "assistant", ToolCalls: []ToolCall{call}}}
+		require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
+		msgs[0].ToolCalls[0].RepositoryTouches = nil
+		require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
+		assert.Equal(t, map[int]string{1: "app"}, savedTouchLabels(t, d, "s"))
+	})
 }
 
 func TestCopyRepositoryTouchesAfterReparse(t *testing.T) {
@@ -118,23 +116,22 @@ func TestCopyRepositoryTouchesAfterReparse(t *testing.T) {
 	require.NoError(t, dest.ReplaceSessionMessages(ctx, "s", []Message{{SessionID: "s", Ordinal: 3, Role: "assistant", ToolCalls: []ToolCall{call}}}))
 	require.NoError(t, dest.CopySessionMetadataFrom(ctx, sourcePath))
 	assert.Equal(t, map[int]string{3: "app"}, savedTouchLabels(t, dest, "s"))
-}
-
-func TestFutureRepositoryTouchesFailRebuildCopy(t *testing.T) {
-	ctx := t.Context()
-	dir := t.TempDir()
-	sourcePath := filepath.Join(dir, "source.db")
-	source := testDBAtPath(t, sourcePath, "source")
-	require.NoError(t, source.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local"}))
-	call := ToolCall{ToolUseID: "call", ToolName: "read", InputJSON: `{"path":"file"}`, RepositoryTouches: testTouch("app")}
-	require.NoError(t, source.ReplaceSessionMessages(ctx, "s", []Message{{SessionID: "s", Ordinal: 1, Role: "assistant", ToolCalls: []ToolCall{call}}}))
-	_, err := source.getWriter().ExecContext(ctx, `UPDATE tool_calls SET repository_touches=json_set(repository_touches,'$.version',2)`)
-	require.NoError(t, err)
-	require.NoError(t, source.Close())
-	dest := testDBAtPath(t, filepath.Join(dir, "dest.db"), "destination")
-	t.Cleanup(func() { _ = dest.Close() })
-	require.NoError(t, dest.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local"}))
-	require.ErrorContains(t, dest.CopySessionMetadataFrom(ctx, sourcePath), "unsupported repository touches version 2")
+	t.Run("future version", func(t *testing.T) {
+		ctx := t.Context()
+		dir := t.TempDir()
+		sourcePath := filepath.Join(dir, "source.db")
+		source := testDBAtPath(t, sourcePath, "source")
+		require.NoError(t, source.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local"}))
+		call := ToolCall{ToolUseID: "call", ToolName: "read", InputJSON: `{"path":"file"}`, RepositoryTouches: testTouch("app")}
+		require.NoError(t, source.ReplaceSessionMessages(ctx, "s", []Message{{SessionID: "s", Ordinal: 1, Role: "assistant", ToolCalls: []ToolCall{call}}}))
+		_, err := source.getWriter().ExecContext(ctx, `UPDATE tool_calls SET repository_touches=json_set(repository_touches,'$.version',2)`)
+		require.NoError(t, err)
+		require.NoError(t, source.Close())
+		dest := testDBAtPath(t, filepath.Join(dir, "dest.db"), "destination")
+		t.Cleanup(func() { _ = dest.Close() })
+		require.NoError(t, dest.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local"}))
+		require.ErrorContains(t, dest.CopySessionMetadataFrom(ctx, sourcePath), "unsupported repository touches version 2")
+	})
 }
 
 func TestRepositoryTouchBackfillRechecksCall(t *testing.T) {

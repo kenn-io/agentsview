@@ -243,6 +243,8 @@ func TestExportReportingTouchSchemaWaitsForBackfill(t *testing.T) {
 	dir := testDataDir(t)
 	path := filepath.Join(dir, "sessions.db")
 	database := dbtest.OpenTestDBAt(t, path)
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "pending", Agent: "codex", Machine: "local"}))
+	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{SessionID: "pending", Ordinal: 0, Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Read", InputJSON: `{"path":"file"}`}}}}))
 	require.NoError(t, database.Close())
 	raw, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)

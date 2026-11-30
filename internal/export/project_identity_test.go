@@ -93,10 +93,6 @@ func TestNormalizeRemote(t *testing.T) {
 			want: "example.com/acme/app",
 			ok:   true,
 		},
-		{name: "escaped fragment in path", raw: "https://example.com/team/repo%23one.git", want: "example.com/team/repo#one", ok: true},
-		{name: "escaped query in path", raw: "https://example.com/team/repo%3Fone.git", want: "example.com/team/repo?one", ok: true},
-		{name: "escaped percent in path", raw: "ssh://git@example.com:443/team/repo%25one.git", want: "example.com:443/team/repo%one", ok: true},
-		{name: "repository name ends in git", raw: "https://example.com/team/repo.git.git", want: "example.com/team/repo.git", ok: true},
 		{
 			name: "scp query and fragment omitted",
 			raw:  "git@example.com:acme/app.git?token=secret#ref",

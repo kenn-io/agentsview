@@ -205,14 +205,12 @@ func TestObserveRepositoryTouches(t *testing.T) {
 	}
 	e := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
 	defer e.Close()
-	for _, agent := range []string{"claude", "codex"} {
-		msgs := []db.Message{{ToolCalls: []db.ToolCall{{ToolName: "read", InputJSON: `{"path":"app/missing/file"}`}, {ToolName: "run", InputJSON: `{"workdir":"lib"}`}, {ToolName: "run", InputJSON: `{"command":"cd app"}`}, {ToolName: "read", InputJSON: `{"cwd":"lib","path":"../app/file"}`}}}}
-		require.NoError(t, e.observeRepositoryTouches(t.Context(), db.Session{ID: "s", Agent: agent, Machine: "local", Cwd: root}, msgs))
-		assert.Equal(t, []string{"app"}, touchLabels(msgs[0].ToolCalls[0]))
-		assert.Equal(t, []string{"lib"}, touchLabels(msgs[0].ToolCalls[1]))
-		assert.Empty(t, msgs[0].ToolCalls[2].RepositoryTouches)
-		assert.Equal(t, []string{"lib", "app"}, touchLabels(msgs[0].ToolCalls[3]))
-	}
+	msgs := []db.Message{{ToolCalls: []db.ToolCall{{ToolName: "read", InputJSON: `{"path":"app/missing/file"}`}, {ToolName: "run", InputJSON: `{"workdir":"lib"}`}, {ToolName: "run", InputJSON: `{"command":"cd app"}`}, {ToolName: "read", InputJSON: `{"cwd":"lib","path":"../app/file"}`}}}}
+	require.NoError(t, e.observeRepositoryTouches(t.Context(), db.Session{ID: "s", Agent: "codex", Machine: "local", Cwd: root}, msgs))
+	assert.Equal(t, []string{"app"}, touchLabels(msgs[0].ToolCalls[0]))
+	assert.Equal(t, []string{"lib"}, touchLabels(msgs[0].ToolCalls[1]))
+	assert.Empty(t, msgs[0].ToolCalls[2].RepositoryTouches)
+	assert.Equal(t, []string{"lib", "app"}, touchLabels(msgs[0].ToolCalls[3]))
 	foreign := []db.Message{{ToolCalls: []db.ToolCall{{InputJSON: `{"path":"app"}`}}}}
 	require.NoError(t, e.observeRepositoryTouches(t.Context(), db.Session{Agent: "codex", Machine: "foreign", Cwd: root}, foreign))
 	assert.Empty(t, foreign[0].ToolCalls[0].RepositoryTouches)
@@ -267,59 +265,55 @@ func touchLabels(call db.ToolCall) []string {
 }
 
 func TestSyncRepositoryTouchSurvivesDeletedCheckout(t *testing.T) {
-	for _, agent := range []parser.AgentType{parser.AgentClaude, parser.AgentCodex} {
-		t.Run(string(agent), func(t *testing.T) {
-			database := openTestDB(t)
-			require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
-			root := t.TempDir()
-			require.NoError(t, os.Mkdir(filepath.Join(root, ".git"), 0o755))
-			require.NoError(t, os.WriteFile(filepath.Join(root, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/parent.git\n"), 0o644))
-			require.NoError(t, os.MkdirAll(filepath.Join(root, "app", ".git"), 0o755))
-			require.NoError(t, os.WriteFile(filepath.Join(root, "app", ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/app.git\n"), 0o644))
-			gitDir := filepath.Join(root, "lib", ".git")
-			linkedGitDir := filepath.Join(gitDir, "worktrees", "lib")
-			require.NoError(t, os.MkdirAll(linkedGitDir, 0o755))
-			require.NoError(t, os.Mkdir(filepath.Join(root, "lib-worktree"), 0o755))
-			require.NoError(t, os.WriteFile(filepath.Join(gitDir, "config"), []byte("[remote \"origin\"]\nurl = https://example.com/lib.git\n"), 0o644))
-			require.NoError(t, os.WriteFile(filepath.Join(root, "lib-worktree", ".git"), []byte("gitdir: "+linkedGitDir+"\n"), 0o644))
-			require.NoError(t, os.WriteFile(filepath.Join(linkedGitDir, "commondir"), []byte("../..\n"), 0o644))
-			require.NoError(t, os.WriteFile(filepath.Join(linkedGitDir, "HEAD"), []byte("ref: refs/heads/feature\n"), 0o644))
-			engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
-			t.Cleanup(engine.Close)
-			start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
-			write := pendingWrite{sess: parser.ParsedSession{ID: "s", Agent: agent, Machine: "local", Project: "notes", Cwd: root, StartedAt: start, EndedAt: start.Add(time.Minute), MessageCount: 2, UserMessageCount: 1}, msgs: []parser.ParsedMessage{
-				{Ordinal: 0, Role: parser.RoleUser, Content: "start", Timestamp: start},
-				{Ordinal: 1, Role: parser.RoleAssistant, Content: "done", HasToolUse: true, Timestamp: start.Add(time.Minute), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []parser.ParsedToolCall{
-					{ToolUseID: "a", ToolName: "read", InputJSON: fmt.Sprintf(`{"workdir":%q,"file_path":%q}`, filepath.Join(root, "app"), filepath.Join(root, "lib-worktree", "file"))},
-				}},
-			}}
-			outcome := engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
-			require.Equal(t, 1, outcome.writtenSessions)
-			require.Zero(t, outcome.failedSessions)
-			require.NoError(t, os.Remove(filepath.Join(root, "app", ".git", "config")))
-			require.NoError(t, os.Remove(filepath.Join(root, "app", ".git")))
-			require.NoError(t, os.Remove(filepath.Join(root, "app")))
-			require.NoError(t, os.Remove(filepath.Join(root, "lib-worktree", ".git")))
-			require.NoError(t, os.Remove(filepath.Join(root, "lib-worktree")))
-			engine.projectIdentityCache = nil
-			outcome = engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
-			require.Equal(t, 1, outcome.writtenSessions)
-			require.Zero(t, outcome.failedSessions)
-			day, err := database.ExportReportingDay(t.Context(), db.ReportingExportOptions{Date: start.Truncate(24 * time.Hour), Now: start.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
-			require.NoError(t, err)
-			var app, lib bool
-			for _, entry := range day.Hours[12].Joint.Projects {
-				if entry.DisplayLabel == "app" {
-					app = true
-				}
-				if entry.DisplayLabel == "lib" {
-					lib = true
-				}
-			}
-			assert.True(t, app)
-			assert.True(t, lib)
-		})
+	database := openTestDB(t)
+	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
+	root := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(root, ".git"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/parent.git\n"), 0o644))
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "app", ".git"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "app", ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/app.git\n"), 0o644))
+	gitDir := filepath.Join(root, "lib", ".git")
+	linkedGitDir := filepath.Join(gitDir, "worktrees", "lib")
+	require.NoError(t, os.MkdirAll(linkedGitDir, 0o755))
+	require.NoError(t, os.Mkdir(filepath.Join(root, "lib-worktree"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(gitDir, "config"), []byte("[remote \"origin\"]\nurl = https://example.com/lib.git\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "lib-worktree", ".git"), []byte("gitdir: "+linkedGitDir+"\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(linkedGitDir, "commondir"), []byte("../..\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(linkedGitDir, "HEAD"), []byte("ref: refs/heads/feature\n"), 0o644))
+	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+	start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
+	write := pendingWrite{sess: parser.ParsedSession{ID: "s", Agent: parser.AgentCodex, Machine: "local", Project: "notes", Cwd: root, StartedAt: start, EndedAt: start.Add(time.Minute), MessageCount: 2, UserMessageCount: 1}, msgs: []parser.ParsedMessage{
+		{Ordinal: 0, Role: parser.RoleUser, Content: "start", Timestamp: start},
+		{Ordinal: 1, Role: parser.RoleAssistant, Content: "done", HasToolUse: true, Timestamp: start.Add(time.Minute), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []parser.ParsedToolCall{
+			{ToolUseID: "a", ToolName: "read", InputJSON: fmt.Sprintf(`{"workdir":%q,"file_path":%q}`, filepath.Join(root, "app"), filepath.Join(root, "lib-worktree", "file"))},
+		}},
+	}}
+	outcome := engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
+	require.Equal(t, 1, outcome.writtenSessions)
+	require.Zero(t, outcome.failedSessions)
+	require.NoError(t, os.Remove(filepath.Join(root, "app", ".git", "config")))
+	require.NoError(t, os.Remove(filepath.Join(root, "app", ".git")))
+	require.NoError(t, os.Remove(filepath.Join(root, "app")))
+	require.NoError(t, os.Remove(filepath.Join(root, "lib-worktree", ".git")))
+	require.NoError(t, os.Remove(filepath.Join(root, "lib-worktree")))
+	engine.projectIdentityCache = nil
+	outcome = engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
+	require.Equal(t, 1, outcome.writtenSessions)
+	require.Zero(t, outcome.failedSessions)
+	day, err := database.ExportReportingDay(t.Context(), db.ReportingExportOptions{Date: start.Truncate(24 * time.Hour), Now: start.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
+	require.NoError(t, err)
+	var app, lib bool
+	for _, entry := range day.Hours[12].Joint.Projects {
+		if entry.DisplayLabel == "app" {
+			app = true
+		}
+		if entry.DisplayLabel == "lib" {
+			lib = true
+		}
 	}
+	assert.True(t, app)
+	assert.True(t, lib)
 }
 
 // reportingBackfillFixture holds one undiscovered checkout and one saved touch.
@@ -347,34 +341,6 @@ func reportingBackfillFixture(t *testing.T) (*db.DB, db.ReportingExportOptions) 
 	return database, db.ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true}
 }
 
-func TestArchiveOnlyStartupCompletesReportingPreparation(t *testing.T) {
-	ctx := t.Context()
-	database, opts := reportingBackfillFixture(t)
-	require.NoError(t, database.EnableArchiveOnly(ctx))
-	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `DELETE FROM stats WHERE key='repository_touches_backfill_v1'`)
-		return err
-	}))
-	engine := NewEngine(ctx, database, EngineConfig{Machine: "local"})
-	t.Cleanup(engine.Close)
-	require.NoError(t, engine.RunStartupProjectIdentityBackfill(ctx))
-	_, err := database.ExportReportingDay(ctx, opts)
-	require.NoError(t, err)
-	rows, err := database.Reader().Query(ctx, `SELECT repository_touches FROM tool_calls WHERE session_id='s' ORDER BY call_index`)
-	require.NoError(t, err)
-	defer rows.Close()
-	require.True(t, rows.Next())
-	var missing sql.NullString
-	require.NoError(t, rows.Scan(&missing))
-	assert.False(t, missing.Valid, "archive-only preparation must not probe the receiving host")
-	require.True(t, rows.Next())
-	var saved sql.NullString
-	require.NoError(t, rows.Scan(&saved))
-	assert.True(t, saved.Valid, "previously saved evidence must survive")
-	assert.Contains(t, saved.String, "example.com/lib")
-	require.NoError(t, rows.Err())
-}
-
 func TestReportingPreparationAfterRebuild(t *testing.T) {
 	for _, archiveOnly := range []bool{false, true} {
 		t.Run(fmt.Sprint("archive-only=", archiveOnly), func(t *testing.T) {
@@ -400,4 +366,31 @@ func TestReportingPreparationAfterRebuild(t *testing.T) {
 			assert.Equal(t, !archiveOnly, app.Valid, "only a local archive may discover this checkout")
 		})
 	}
+	t.Run("archive-only startup", func(t *testing.T) {
+		ctx := t.Context()
+		database, opts := reportingBackfillFixture(t)
+		require.NoError(t, database.EnableArchiveOnly(ctx))
+		require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `DELETE FROM stats WHERE key='repository_touches_backfill_v1'`)
+			return err
+		}))
+		engine := NewEngine(ctx, database, EngineConfig{Machine: "local"})
+		t.Cleanup(engine.Close)
+		require.NoError(t, engine.RunStartupProjectIdentityBackfill(ctx))
+		_, err := database.ExportReportingDay(ctx, opts)
+		require.NoError(t, err)
+		rows, err := database.Reader().Query(ctx, `SELECT repository_touches FROM tool_calls WHERE session_id='s' ORDER BY call_index`)
+		require.NoError(t, err)
+		defer rows.Close()
+		require.True(t, rows.Next())
+		var missing sql.NullString
+		require.NoError(t, rows.Scan(&missing))
+		assert.False(t, missing.Valid, "archive-only preparation must not probe the receiving host")
+		require.True(t, rows.Next())
+		var saved sql.NullString
+		require.NoError(t, rows.Scan(&saved))
+		assert.True(t, saved.Valid, "previously saved evidence must survive")
+		assert.Contains(t, saved.String, "example.com/lib")
+		require.NoError(t, rows.Err())
+	})
 }

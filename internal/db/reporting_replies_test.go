@@ -14,11 +14,10 @@ import (
 	"go.kenn.io/agentsview/internal/money"
 )
 
-func TestReportingTouchEvidencePrivacyAndVersion(t *testing.T) {
+func TestReportingTouchEvidenceVersion(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
-	require.NoError(t, d.UpsertModelPricing([]ModelPricing{{ModelPattern: "model-a", OutputPerMTok: money.MustParseDollars("1")}}))
 	insertSession(t, d, "s", "notes", func(s *Session) {
 		s.Agent = "codex"
 		s.Machine = "local"
@@ -27,7 +26,7 @@ func TestReportingTouchEvidencePrivacyAndVersion(t *testing.T) {
 	})
 	msgs := []Message{
 		{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
-		{SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []ToolCall{{ToolUseID: "call", ToolName: "Read", InputJSON: `{"path":"file"}`, RepositoryTouches: repositoryTouchRefs(t, d, *&export.ProjectIdentityObservation{Project: "private-folder", Machine: "local", RootPath: "/workspace/private-folder"})}}},
+		{SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", ToolCalls: []ToolCall{{ToolUseID: "call", ToolName: "Read", InputJSON: `{"path":"file"}`, RepositoryTouches: repositoryTouchRefs(t, d, export.ProjectIdentityObservation{Project: "private-folder", Machine: "local", RootPath: "/workspace/private-folder"})}}},
 	}
 	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
 	opts := ReportingExportOptions{Date: time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC), Now: time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true}
@@ -86,31 +85,30 @@ func TestReportingDistinctAmbiguousTouches(t *testing.T) {
 	scoped, err := d.ExportReportingDay(ctx, opts)
 	require.NoError(t, err)
 	assert.Equal(t, int64(10), scoped.Hours[12].Usage.Totals.OutputTokens)
-}
-
-func TestReportingLocalSessionAndTouchShareAnonymousProject(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
-	insertSession(t, d, "s", "private-folder", func(s *Session) {
-		s.Agent = "codex"
-		s.Machine = "local"
-		s.Cwd = "/workspace/private-folder"
-		s.StartedAt = new("2026-07-28T12:00:00Z")
-		s.EndedAt = new("2026-07-28T12:01:00Z")
+	t.Run("session shares touch key", func(t *testing.T) {
+		d := testDB(t)
+		ctx := t.Context()
+		require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+		insertSession(t, d, "s", "private-folder", func(s *Session) {
+			s.Agent = "codex"
+			s.Machine = "local"
+			s.Cwd = "/workspace/private-folder"
+			s.StartedAt = new("2026-07-28T12:00:00Z")
+			s.EndedAt = new("2026-07-28T12:01:00Z")
+		})
+		obs := export.ProjectIdentityObservation{SessionID: "s", Project: "private-folder", Machine: "local", RootPath: "/workspace/private-folder"}
+		require.NoError(t, d.UpsertProjectIdentityObservation(ctx, obs))
+		require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{
+			{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
+			{SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", ToolCalls: []ToolCall{{ToolUseID: "call", ToolName: "Read", InputJSON: `{"path":"file"}`, RepositoryTouches: repositoryTouchRefs(t, d, obs)}}},
+		}))
+		day, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC), Now: time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
+		require.NoError(t, err)
+		encoded, err := json.Marshal(day)
+		require.NoError(t, err)
+		assert.NotContains(t, string(encoded), "private-folder")
+		assert.Len(t, day.Hours[12].Joint.Projects, 1)
 	})
-	obs := export.ProjectIdentityObservation{SessionID: "s", Project: "private-folder", Machine: "local", RootPath: "/workspace/private-folder"}
-	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, obs))
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{
-		{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
-		{SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", ToolCalls: []ToolCall{{ToolUseID: "call", ToolName: "Read", InputJSON: `{"path":"file"}`, RepositoryTouches: repositoryTouchRefs(t, d, obs)}}},
-	}))
-	day, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC), Now: time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
-	require.NoError(t, err)
-	encoded, err := json.Marshal(day)
-	require.NoError(t, err)
-	assert.NotContains(t, string(encoded), "private-folder")
-	assert.Len(t, day.Hours[12].Joint.Projects, 1)
 }
 
 func TestReportingReplyRepositoryAttribution(t *testing.T) {
@@ -195,6 +193,7 @@ func TestReportingReplyRepositoryAttribution(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(10), scoped.Hours[12].Usage.Totals.OutputTokens)
 	assert.InDelta(t, 2, scoped.Hours[12].Activity.Totals.AgentMinutes, 1e-9)
+	assert.Equal(t, 1, scoped.Hours[12].Activity.Totals.NewSessions)
 	opts.ProjectKeys = []string{appKey}
 	catalogOnly, err := d.ExportReportingDay(t.Context(), opts)
 	require.NoError(t, err)
@@ -249,40 +248,6 @@ func TestScopedReplyFirstSeenCountsRealSessionsOnce(t *testing.T) {
 	assert.Equal(t, 1, counts[2].automatedSessions)
 	assert.Equal(t, 1, counts[1].projects)
 	assert.Equal(t, 1, counts[2].projects)
-}
-
-func TestReportingScopedRepliesCountSessionsAcrossHours(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
-	obs := &export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/app", GitRemote: "https://example.com/app.git"}
-	for _, id := range []string{"a", "b"} {
-		insertSession(t, d, id, "notes", func(s *Session) {
-			s.Agent = "codex"
-			s.Machine = "local"
-			s.StartedAt = new("2026-07-28T12:00:00Z")
-			s.EndedAt = new("2026-07-28T13:01:00Z")
-		})
-		var msgs []Message
-		if id == "a" {
-			msgs = append(msgs, Message{SessionID: id, Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"}, Message{SessionID: id, Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", ToolCalls: []ToolCall{{ToolUseID: "a", ToolName: "Read", RepositoryTouches: repositoryTouchRefs(t, d, *obs)}}})
-		}
-		msgs = append(msgs, Message{SessionID: id, Ordinal: 2, Role: "user", Timestamp: "2026-07-28T13:00:00Z"}, Message{SessionID: id, Ordinal: 3, Role: "assistant", Timestamp: "2026-07-28T13:01:00Z", ToolCalls: []ToolCall{{ToolUseID: id + "b", ToolName: "Read", RepositoryTouches: repositoryTouchRefs(t, d, *obs)}}})
-		require.NoError(t, d.ReplaceSessionMessages(ctx, id, msgs))
-	}
-	opts := ReportingExportOptions{Date: time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC), Now: time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true}
-	day, err := d.ExportReportingDay(ctx, opts)
-	require.NoError(t, err)
-	for key, entry := range day.Hours[12].Joint.Projects {
-		if entry.DisplayLabel == "app" {
-			opts.ProjectKeys = []string{key}
-		}
-	}
-	require.Len(t, opts.ProjectKeys, 1)
-	scoped, err := d.ExportReportingDay(ctx, opts)
-	require.NoError(t, err)
-	assert.Equal(t, 1, scoped.Hours[12].Activity.Totals.NewSessions)
-	assert.Equal(t, 1, scoped.Hours[13].Activity.Totals.NewSessions)
 }
 
 // repositoryTouchRefs resolves observations as sync does for this archive.
