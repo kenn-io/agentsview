@@ -2226,13 +2226,18 @@ The status bar names the parser upgrade when some session results may be out of
 date, and archive-data API responses carry `X-Agentsview-Archive-Stale: true`
 until a successful authoritative pass clears the marker. Writes receive HTTP 503
 with `Retry-After: 5` only while a maintenance worker holds the writer. After an
-incomplete pass, writes resume while the stale warning remains.
+incomplete pass, writes resume while the stale warning remains. Already
+committed batches stay saved in `sessions.db` at the new parser version, so the
+next restart or full `agentsview sync` skips unchanged committed sessions and
+reparses only the remaining stale or changed sources.
 Other stale data versions trigger a full resync into a fresh temporary database,
 which copies preserved and orphaned session data from the previous database
 before swapping atomically. If a full resync
-aborts, AgentsView falls back to an incremental sync and leaves the data-version
-marker stale. The running daemon retries the rebuild after an hour, backing off
-to daily, and a restart also retries.
+aborts or is killed before swapping, the existing archive stays intact, the
+temporary database is removed, and the rebuild starts over on the next retry or
+restart. AgentsView falls back to an incremental sync and leaves the
+data-version marker stale. The running daemon retries the rebuild after an hour,
+backing off to daily, and a restart also retries.
 
 ## History from a saved archive
 

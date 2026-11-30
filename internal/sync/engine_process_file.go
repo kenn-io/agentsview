@@ -1313,9 +1313,11 @@ func (e *Engine) processProviderFile(
 	// data. A result still classified as a skip below releases it immediately.
 	sourceBytes := e.parseRetentionSourceBytes(file)
 	if sizer, ok := provider.(parser.ParseSourceSizer); ok {
-		sourceBytes, err = sizer.ParseSourceSize(ctx, source)
-		if err != nil {
-			return processResult{err: err}, true
+		sizedBytes, sizeErr := sizer.ParseSourceSize(ctx, source)
+		if sizeErr == nil {
+			sourceBytes = sizedBytes
+		} else if !errors.Is(sizeErr, parser.ErrUseDefaultParseSourceSize) {
+			return processResult{err: sizeErr}, true
 		}
 	}
 	unknownSourceSize := sourceBytes < 0

@@ -626,3 +626,40 @@ func TestIcodemateCLIParentToolResultDirectoryChangeMapsSubagentSources(t *testi
 		changed[0].DisplayPath, changed[1].DisplayPath,
 	})
 }
+
+func TestIcodemateParseSourceSize(t *testing.T) {
+	cliRoot := t.TempDir()
+	projectDir := filepath.Join(cliRoot, "project")
+	sessionPath := filepath.Join(projectDir, "session-cli.jsonl")
+	sessionContent := claudeProviderFixture("cli")
+	writeSourceFile(t, sessionPath, sessionContent)
+
+	sidecar := filepath.Join(projectDir, "session-cli", "tool-results", "out.txt")
+	sidecarPayload := strings.Repeat("a", 4096)
+	writeSourceFile(t, sidecar, sidecarPayload)
+
+	oversized := filepath.Join(projectDir, "session-cli", "tool-results", "huge.txt")
+	writeSourceFile(t, oversized, "head")
+	require.NoError(t, os.Truncate(oversized, maxPersistedToolResultSize+4096))
+
+	provider, ok := NewProvider(AgentIcodemate, ProviderConfig{Roots: []string{cliRoot}})
+	require.True(t, ok)
+	sizer, ok := provider.(ParseSourceSizer)
+	require.True(t, ok)
+
+	sources, err := provider.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+
+	got, err := sizer.ParseSourceSize(t.Context(), sources[0])
+	require.NoError(t, err)
+	want := int64(len(sessionContent)) + int64(len(sidecarPayload)) + int64(maxPersistedToolResultSize)
+	assert.Equal(t, want, got)
+
+	_, err = sizer.ParseSourceSize(t.Context(), SourceRef{
+		Provider: AgentIcodemate,
+		Opaque:   openCodeFormatSource{},
+	})
+	assert.ErrorIs(t, err, ErrUseDefaultParseSourceSize,
+		"OpenCode-layout icodemate sources must defer to default container-aware sizing")
+}
