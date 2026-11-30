@@ -104,13 +104,6 @@ func (db *DB) LoadCodexForkRepositoryTouches(ctx context.Context, sessionID stri
 	return rows.Err()
 }
 
-func carryRepositoryTouchesForWrite(tx transactionQueries, write SessionBatchWrite, msgs []Message) error {
-	if write.artifactImport {
-		return saveObservedRepositoryTouches(tx, write.Session.ID, msgs)
-	}
-	return carryRepositoryTouches(tx, write.Session.ID, msgs)
-}
-
 // carryRepositoryTouches keeps observations captured while a checkout existed.
 func carryRepositoryTouches(tx transactionQueries, sessionID string, msgs []Message) error {
 	saved, err := loadRepositoryTouchCalls(tx, sessionID)
@@ -454,20 +447,25 @@ func restoreUsageRepositoryTouch(ctx context.Context, tx *sql.Tx, salt string, c
 			return nil
 		}
 	}
-	saved, err := decodeRepositoryTouches(call.oldRaw)
-	if err != nil {
-		return err
-	}
-	observed, err := decodeRepositoryTouches(call.newRaw)
-	if err != nil {
-		return err
-	}
-	value, err := encodeRepositoryTouches(ToolCall{RepositoryTouches: MergeRepositoryTouchEvidence(saved, observed)})
+	value, err := mergeRepositoryTouchValues(call.oldRaw, call.newRaw)
 	if err != nil {
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE tool_calls SET repository_touches=? WHERE id=?`, value, call.rowID)
 	return err
+}
+
+// mergeRepositoryTouchValues merges stored evidence with a fresh observation.
+func mergeRepositoryTouchValues(savedRaw, observedRaw string) (any, error) {
+	saved, err := decodeRepositoryTouches(savedRaw)
+	if err != nil {
+		return nil, err
+	}
+	observed, err := decodeRepositoryTouches(observedRaw)
+	if err != nil {
+		return nil, err
+	}
+	return encodeRepositoryTouches(ToolCall{RepositoryTouches: MergeRepositoryTouchEvidence(saved, observed)})
 }
 
 func copyRepositoryTouchRows(ctx context.Context, tx *sql.Tx) error {
@@ -490,15 +488,7 @@ func copyRepositoryTouchRows(ctx context.Context, tx *sql.Tx) error {
 		if err := rows.Scan(&id, &oldRaw, &newRaw); err != nil {
 			return err
 		}
-		saved, err := decodeRepositoryTouches(oldRaw)
-		if err != nil {
-			return err
-		}
-		observed, err := decodeRepositoryTouches(newRaw)
-		if err != nil {
-			return err
-		}
-		changes[id], err = encodeRepositoryTouches(ToolCall{RepositoryTouches: MergeRepositoryTouchEvidence(saved, observed)})
+		changes[id], err = mergeRepositoryTouchValues(oldRaw, newRaw)
 		if err != nil {
 			return err
 		}
@@ -600,15 +590,7 @@ func copyUsageTouchesToFullRows(ctx context.Context, tx *sql.Tx) error {
 		if !ok {
 			continue
 		}
-		savedRefs, err := decodeRepositoryTouches(old.oldRaw)
-		if err != nil {
-			return err
-		}
-		observed, err := decodeRepositoryTouches(item.raw)
-		if err != nil {
-			return err
-		}
-		value, err := encodeRepositoryTouches(ToolCall{RepositoryTouches: MergeRepositoryTouchEvidence(savedRefs, observed)})
+		value, err := mergeRepositoryTouchValues(old.oldRaw, item.raw)
 		if err != nil {
 			return err
 		}

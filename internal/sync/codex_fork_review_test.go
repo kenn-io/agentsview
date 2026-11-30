@@ -34,83 +34,69 @@ func forkReviewEngine(t *testing.T, stage int64, agent parser.AgentType) (*Engin
 	return e, d, cp, pp, meta
 }
 
-func TestCodexForkTouchSurvivesReplayRemoval(t *testing.T) {
+func TestCodexForkTouchRecovery(t *testing.T) {
 	for _, stage := range []int64{1, 1 << 30} {
 		for _, tc := range []struct {
-			policy config.ArchiveContent
-			patch  bool
-		}{{config.ArchiveContentFull, false}, {config.ArchiveContentUsage, false}, {config.ArchiveContentUsage, true}} {
-			policy, patch := tc.policy, tc.patch
-			t.Run(fmt.Sprintf("%d/%s/patch=%t", stage, policy, patch), func(t *testing.T) {
+			name                      string
+			policy                    config.ArchiveContent
+			patch, shortened, tracked bool
+			callID                    string
+		}{
+			{"full replay", config.ArchiveContentFull, false, false, true, ""},
+			{"usage replay", config.ArchiveContentUsage, false, false, true, ""},
+			{"usage patch replay", config.ArchiveContentUsage, true, false, true, ""},
+			{"usage shortened untracked", config.ArchiveContentUsage, false, true, false, "call"},
+			{"usage shortened untracked no ID", config.ArchiveContentUsage, false, true, false, ""},
+			{"usage shortened tracked", config.ArchiveContentUsage, false, true, true, "call"},
+			{"usage shortened tracked no ID", config.ArchiveContentUsage, false, true, true, ""},
+		} {
+			t.Run(fmt.Sprintf("%d/%s", stage, tc.name), func(t *testing.T) {
 				e, d, cp, pp, meta := forkReviewEngine(t, stage, parser.AgentCodex)
-				d.SetArchiveContent(policy)
-				require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
-				e.disableProjectDiscovery = false
+				d.SetArchiveContent(tc.policy)
 				checkout := filepath.Join(t.TempDir(), "app")
-				gitdir := filepath.Join(checkout, ".git")
-				require.NoError(t, os.MkdirAll(gitdir, 0o755))
-				require.NoError(t, os.WriteFile(filepath.Join(gitdir, "config"), []byte("[remote \"origin\"]\nurl = https://example.com/app.git\n"), 0o644))
-				replay := testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "parent-turn", forkReviewTime), testjsonl.CodexMsgJSON("assistant", "parent answer", forkReviewTime))
-				call := testjsonl.CodexFunctionCallWithCallIDJSON("read_file", "", fmt.Sprintf(`{"file_path":%q}`, filepath.Join(checkout, "file")), forkReviewTime)
-				if patch {
-					text := fmt.Sprintf("*** Begin Patch\n*** Update File: %s\n@@\n-old\n+new\n*** Update File: %s\n@@\n-old\n+new\n*** End Patch", filepath.Join(t.TempDir(), "outside"), filepath.Join(checkout, "file"))
-					call = testjsonl.CodexFunctionCallWithCallIDJSON("apply_patch", "", map[string]any{"patch": text}, forkReviewTime)
+				if tc.tracked {
+					require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
+					e.disableProjectDiscovery = false
+					require.NoError(t, os.MkdirAll(filepath.Join(checkout, ".git"), 0o755))
+					require.NoError(t, os.WriteFile(filepath.Join(checkout, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/app.git\n"), 0o644))
 				}
-				child := testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime), call, testjsonl.CodexTokenCountJSON(forkReviewTime, 20, 5, 0))
+				turn := testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime)
+				user := testjsonl.CodexMsgJSON("user", "work", forkReviewTime)
+				call := testjsonl.CodexFunctionCallWithCallIDJSON("read_file", tc.callID, fmt.Sprintf(`{"file_path":%q}`, filepath.Join(checkout, "file")), forkReviewTime)
+				if tc.patch {
+					patch := fmt.Sprintf("*** Begin Patch\n*** Update File: %s\n@@\n-old\n+new\n*** Update File: %s\n@@\n-old\n+new\n*** End Patch", filepath.Join(t.TempDir(), "outside"), filepath.Join(checkout, "file"))
+					call = testjsonl.CodexFunctionCallWithCallIDJSON("apply_patch", "", map[string]any{"patch": patch}, forkReviewTime)
+				}
+				replay := ""
+				child := testjsonl.JoinJSONL(turn, user, call, testjsonl.CodexTokenCountJSON(forkReviewTime, 20, 5, 0))
+				if !tc.shortened {
+					replay = testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "parent-turn", forkReviewTime), testjsonl.CodexMsgJSON("assistant", "parent answer", forkReviewTime))
+					child = testjsonl.JoinJSONL(turn, call, testjsonl.CodexTokenCountJSON(forkReviewTime, 20, 5, 0))
+				}
 				require.NoError(t, os.WriteFile(cp, []byte(meta+replay+child), 0o600))
 				require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
-				require.NoError(t, os.Remove(filepath.Join(gitdir, "config")))
-				require.NoError(t, os.Remove(gitdir))
-				require.NoError(t, os.Remove(checkout))
+				if tc.tracked {
+					require.NoError(t, os.Remove(filepath.Join(checkout, ".git", "config")))
+					require.NoError(t, os.Remove(filepath.Join(checkout, ".git")))
+					require.NoError(t, os.Remove(checkout))
+				}
+				if tc.shortened {
+					require.NoError(t, os.WriteFile(cp, []byte(meta+testjsonl.JoinJSONL(turn, user)), 0o600))
+				}
 				require.NoError(t, os.WriteFile(pp, []byte(testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(forkReviewParent, "/work/project", "user", forkReviewTime))+replay), 0o600))
 				require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+forkReviewChild))
-				touches := storedRepositoryTouches(t, d, "codex:"+forkReviewChild)
-				require.Len(t, touches, 1)
-				assert.Contains(t, touches[0], "example.com/app")
+				usage, err := d.GetSessionUsage(t.Context(), "codex:"+forkReviewChild, true)
+				require.NoError(t, err)
+				require.NotNil(t, usage)
+				assert.Equal(t, 5, usage.TotalOutputTokens)
+				if tc.tracked {
+					ordinal := 0
+					if tc.shortened {
+						ordinal = 1
+					}
+					assert.Contains(t, storedRepositoryTouches(t, d, "codex:"+forkReviewChild)[ordinal], "example.com/app")
+				}
 			})
-		}
-	}
-}
-
-func TestUsageCodexForkKeepsTokensAfterCallDisappears(t *testing.T) {
-	for _, stage := range []int64{1, 1 << 30} {
-		for _, callID := range []string{"call", ""} {
-			for _, tracked := range []bool{false, true} {
-				t.Run(fmt.Sprintf("%d/id=%q/tracked=%t", stage, callID, tracked), func(t *testing.T) {
-					e, d, cp, pp, meta := forkReviewEngine(t, stage, parser.AgentCodex)
-					d.SetArchiveContent(config.ArchiveContentUsage)
-					root := t.TempDir()
-					if tracked {
-						require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
-						e.disableProjectDiscovery = false
-						require.NoError(t, os.Mkdir(filepath.Join(root, ".git"), 0o755))
-						require.NoError(t, os.WriteFile(filepath.Join(root, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/app.git\n"), 0o644))
-					}
-					turn := testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime)
-					user := testjsonl.CodexMsgJSON("user", "work", forkReviewTime)
-					call := testjsonl.CodexFunctionCallWithCallIDJSON("read_file", callID, fmt.Sprintf(`{"file_path":%q}`, filepath.Join(root, "file")), forkReviewTime)
-					body := meta + testjsonl.JoinJSONL(turn, user, call, testjsonl.CodexTokenCountJSON(forkReviewTime, 20, 5, 0))
-					require.NoError(t, os.WriteFile(cp, []byte(body), 0o600))
-					require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
-					if tracked {
-						require.NoError(t, os.Remove(filepath.Join(root, ".git", "config")))
-						require.NoError(t, os.Remove(filepath.Join(root, ".git")))
-					}
-					require.NoError(t, os.WriteFile(cp, []byte(meta+testjsonl.JoinJSONL(turn, user)), 0o600))
-					require.NoError(t, os.WriteFile(pp, []byte(testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(forkReviewParent, "/work/project", "user", forkReviewTime))), 0o600))
-					require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+forkReviewChild))
-					messages, err := d.GetAllMessages(t.Context(), "codex:"+forkReviewChild)
-					require.NoError(t, err)
-					require.Len(t, messages, 2)
-					usage, err := d.GetSessionUsage(t.Context(), "codex:"+forkReviewChild, true)
-					require.NoError(t, err)
-					require.NotNil(t, usage)
-					assert.Equal(t, 5, usage.TotalOutputTokens)
-					if tracked {
-						require.Contains(t, storedRepositoryTouches(t, d, "codex:"+forkReviewChild)[1], "example.com/app")
-					}
-				})
-			}
 		}
 	}
 	t.Run("rebuild with saved touch", func(t *testing.T) {
@@ -131,6 +117,9 @@ func TestUsageCodexForkKeepsTokensAfterCallDisappears(t *testing.T) {
 				require.NoError(t, os.Remove(cp))
 				stats := e.ResyncAll(t.Context(), nil)
 				require.True(t, stats.ArchiveRebuilt)
+				require.NoError(t, os.Remove(filepath.Join(checkout, ".git", "config")))
+				require.NoError(t, os.Remove(filepath.Join(checkout, ".git")))
+				require.NoError(t, os.Remove(checkout))
 				require.NoError(t, os.WriteFile(cp, []byte(meta+testjsonl.JoinJSONL(turn, user)), 0o600))
 				require.NoError(t, os.WriteFile(pp, []byte(testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(forkReviewParent, "/work/project", "user", forkReviewTime))), 0o600))
 				require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+forkReviewChild))
@@ -138,6 +127,7 @@ func TestUsageCodexForkKeepsTokensAfterCallDisappears(t *testing.T) {
 				require.NoError(t, err)
 				require.NotNil(t, usage)
 				assert.Equal(t, 5, usage.TotalOutputTokens)
+				assert.Contains(t, storedRepositoryTouches(t, d, "codex:"+forkReviewChild)[1], "example.com/app")
 			})
 		}
 	})

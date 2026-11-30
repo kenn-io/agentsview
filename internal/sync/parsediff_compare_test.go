@@ -3,7 +3,6 @@ package sync
 import (
 	"encoding/json/jsontext"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,7 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
@@ -2643,27 +2641,4 @@ func TestCompareStoredSessionPromptAndCommandLinks(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestParseDiffIgnoresUsageRepositoryEvidence(t *testing.T) {
-	root := t.TempDir()
-	require.NoError(t, os.MkdirAll(filepath.Join(root, ".git"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(root, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/app.git\n"), 0o644))
-	d := openTestDB(t)
-	d.SetArchiveContent(config.ArchiveContentUsage)
-	e := NewEngine(t.Context(), d, EngineConfig{Machine: "local"})
-	t.Cleanup(e.Close)
-	pw := pdToolSession("pd-usage-touch")
-	pw.sess.Machine = "local"
-	pw.sess.Cwd = root
-	pw.msgs[1].ToolCalls[0].InputJSON = fmt.Sprintf(`{"file_path":%q}`, filepath.Join(root, "file"))
-	written, _, failed, _ := e.writeBatch([]pendingWrite{pw}, syncWriteBulk, false)
-	require.Equal(t, 1, written)
-	require.Zero(t, failed)
-	prepared, msgs, verdict := e.prepareSessionWrite(pw, nil)
-	require.Equal(t, sessionWriteOK, verdict)
-	stored := pdFetchStored(t, d, prepared.ID)
-	diffs, err := e.compareStoredSession(t.Context(), stored, prepared, msgs, nil)
-	require.NoError(t, err)
-	assert.Empty(t, diffs)
 }

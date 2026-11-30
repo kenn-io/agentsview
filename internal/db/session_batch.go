@@ -533,7 +533,11 @@ func (db *DB) writeOneSessionBatchTx(
 	filled, completed := 0, 0
 	var imageDiff *messageDiffPlan
 	if replaceMessages && sessionExists {
-		if err := carryRepositoryTouchesForWrite(queries, write, msgs); err != nil {
+		carry := carryRepositoryTouches
+		if write.artifactImport {
+			carry = saveObservedRepositoryTouches
+		}
+		if err := carry(queries, write.Session.ID, msgs); err != nil {
 			return 0, err
 		}
 		if err := reconcileConversationMessagesTx(queries, write.Session.ID, msgs, true, usageOnly); err != nil {

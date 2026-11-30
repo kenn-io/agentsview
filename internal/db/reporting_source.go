@@ -136,9 +136,12 @@ func (db *DB) loadReportingExportSource(
 	if err != nil {
 		return source, err
 	}
-	events, err := db.reportingActivityFrom(ctx, tx, activityIDs, schemaVersion)
+	events, err := db.activityReportActivityFrom(ctx, tx, activityIDs)
 	if err != nil {
 		return source, err
+	}
+	if schemaVersion != export.ReportingTouchSchemaVersion {
+		events = slices.DeleteFunc(events, func(event activity.ActivityEvent) bool { return event.UsageBoundary })
 	}
 	createdAtRaw, createdAt, err := reportingCreatedAtFrom(ctx, tx, activityIDs)
 	if err != nil {
@@ -269,14 +272,6 @@ func (db *DB) loadReportingExportSource(
 		ReplySessions:       len(source.replies),
 	}
 	return source, nil
-}
-
-func (db *DB) reportingActivityFrom(ctx context.Context, tx *sql.Tx, ids []string, schemaVersion int) ([]activity.ActivityEvent, error) {
-	events, err := db.activityReportActivityFrom(ctx, tx, ids)
-	if err == nil && schemaVersion != export.ReportingTouchSchemaVersion {
-		events = slices.DeleteFunc(events, func(event activity.ActivityEvent) bool { return event.UsageBoundary })
-	}
-	return events, err
 }
 
 func (src reportingExportSource) forDate(

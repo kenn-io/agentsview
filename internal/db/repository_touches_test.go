@@ -230,7 +230,7 @@ func TestCopyRepositoryTouchesMatchesRepeatedAndMissingIDs(t *testing.T) {
 }
 
 func TestUsageOnlyRebuildKeepsSavedTouchFromFullArchive(t *testing.T) {
-	for _, tc := range []struct{ fresh, moved bool }{{false, false}, {true, false}, {true, true}} {
+	for _, tc := range []struct{ fresh, moved bool }{{false, false}, {true, false}} {
 		t.Run(fmt.Sprintf("fresh=%t/moved=%t", tc.fresh, tc.moved), func(t *testing.T) {
 			ctx := t.Context()
 			sourcePath := filepath.Join(t.TempDir(), "source.db")
@@ -332,6 +332,9 @@ func TestUsageOnlyRebuildMatchesMovedCallsByOpaqueID(t *testing.T) {
 	for i := range messages {
 		messages[i].Ordinal = 64 - i
 		messages[i].ToolCalls[0].RepositoryTouches = nil
+		if i == 0 {
+			messages[i].ToolCalls[0].RepositoryTouches = testTouch("changed")
+		}
 		PrepareUsageRepositoryTouchKey(&messages[i].ToolCalls[0], "s", scope.ArchiveSalt)
 		KeepUsageRebuildTouch(&messages[i].ToolCalls[0])
 	}

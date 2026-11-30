@@ -13,7 +13,8 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-func TestRepositoryTouchesSurviveDeletedCheckoutWithoutCallID(t *testing.T) {
+func checkRepositoryTouchesWithoutCallID(t *testing.T) {
+	t.Helper()
 	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
 		t.Run(string(policy), func(t *testing.T) {
 			database := openTestDB(t)
@@ -45,10 +46,7 @@ func TestRepositoryTouchesSurviveDeletedCheckoutWithoutCallID(t *testing.T) {
 				require.NoError(t, os.Remove(filepath.Join(root, name, ".git")))
 				require.NoError(t, os.Remove(filepath.Join(root, name)))
 			}
-			engine.projectIdentityCache = nil
-			write.msgs[1].Content = "rewritten"
-			result = engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
-			require.Zero(t, result.failedSessions)
+			rewriteRepositoryTouch(t, engine, write, 1)
 			require.Equal(t, touches, storedRepositoryTouches(t, database, "s"))
 		})
 	}

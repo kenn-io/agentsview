@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"sort"
 	"strings"
@@ -94,8 +95,12 @@ func reportingReplyCandidates(ctx context.Context, tx *sql.Tx, sessions []activi
 // loadReportingReplies reads complete sessions so a reply spanning the report
 // boundary keeps all of its touches.
 func loadReportingReplies(ctx context.Context, tx *sql.Tx, sessions []activity.SessionMeta) (reportingReplies, error) {
-	result := make(reportingReplies)
-	ids := seedReportingReplies(sessions, result)
+	result := make(reportingReplies, len(sessions))
+	ids := make([]string, 0, len(sessions))
+	for _, session := range sessions {
+		ids = append(ids, session.SessionID)
+		result[session.SessionID] = []reportingReply{{start: 0, end: math.MaxInt}}
+	}
 	err := queryChunked(ids, func(chunk []string) error {
 		encoded, err := json.Marshal(chunk)
 		if err != nil {
@@ -158,15 +163,6 @@ func loadReportingReplies(ctx context.Context, tx *sql.Tx, sessions []activity.S
 	return result, err
 }
 
-func seedReportingReplies(sessions []activity.SessionMeta, result reportingReplies) []string {
-	ids := make([]string, 0, len(sessions))
-	for _, session := range sessions {
-		ids = append(ids, session.SessionID)
-		result[session.SessionID] = []reportingReply{{start: 0, end: int(^uint(0) >> 1)}}
-	}
-	return ids
-}
-
 func appendReportingReply(replies []reportingReply, ordinal int) []reportingReply {
 	if len(replies) > 0 {
 		last := &replies[len(replies)-1]
@@ -175,7 +171,7 @@ func appendReportingReply(replies []reportingReply, ordinal int) []reportingRepl
 		}
 		last.end = ordinal
 	}
-	return append(replies, reportingReply{start: ordinal, end: int(^uint(0) >> 1)})
+	return append(replies, reportingReply{start: ordinal, end: math.MaxInt})
 }
 
 func (r reportingReplies) project(sessionID string, ordinal int, fallback string) string {

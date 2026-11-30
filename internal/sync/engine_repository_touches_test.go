@@ -37,6 +37,22 @@ func storedRepositoryTouches(t *testing.T, database *db.DB, sessionID string) ma
 	return result
 }
 
+func rewriteRepositoryTouch(t *testing.T, engine *Engine, write pendingWrite, ordinal int) {
+	t.Helper()
+	engine.projectIdentityCache = nil
+	write.msgs[ordinal].Content += " rewritten"
+	outcome := engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
+	require.Equal(t, 1, outcome.writtenSessions)
+	require.Zero(t, outcome.failedSessions)
+}
+
+func TestRepositoryTouchesRetainDeletedCheckouts(t *testing.T) {
+	t.Run("without call ID", checkRepositoryTouchesWithoutCallID)
+	t.Run("linked worktree", checkLinkedWorktreeTouch)
+	t.Run("local child", checkLocalChildTouch)
+	t.Run("nested checkout", checkNestedCheckoutTouch)
+}
+
 func TestNativeParserRepositoryTouches(t *testing.T) {
 	for _, agent := range []parser.AgentType{parser.AgentClaude, parser.AgentCodex} {
 		t.Run(string(agent), func(t *testing.T) {
@@ -185,7 +201,8 @@ func touchLabels(call db.ToolCall) []string {
 	return labels
 }
 
-func TestLinkedWorktreeTouchSurvivesDeletedCheckout(t *testing.T) {
+func checkLinkedWorktreeTouch(t *testing.T) {
+	t.Helper()
 	database := openTestDB(t)
 	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
 	root := t.TempDir()
@@ -218,11 +235,7 @@ func TestLinkedWorktreeTouchSurvivesDeletedCheckout(t *testing.T) {
 	require.NoError(t, os.Remove(filepath.Join(root, "app")))
 	require.NoError(t, os.Remove(filepath.Join(root, "lib-worktree", ".git")))
 	require.NoError(t, os.Remove(filepath.Join(root, "lib-worktree")))
-	engine.projectIdentityCache = nil
-	write.msgs[1].Content = "rewritten"
-	outcome = engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
-	require.Equal(t, 1, outcome.writtenSessions)
-	require.Zero(t, outcome.failedSessions)
+	rewriteRepositoryTouch(t, engine, write, 1)
 	touches := storedRepositoryTouches(t, database, "s")
 	require.Len(t, touches, 1)
 	assert.Contains(t, touches[1], "example.com/app")
@@ -278,7 +291,8 @@ func TestRepositoryTouchesAcquireRemote(t *testing.T) {
 	assert.Contains(t, touches[3], "example.com/team/app")
 }
 
-func TestRepositoryTouchDiscoversNestedCheckout(t *testing.T) {
+func checkNestedCheckoutTouch(t *testing.T) {
+	t.Helper()
 	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
 		t.Run(string(policy), func(t *testing.T) {
 			database := openTestDB(t)
@@ -297,24 +311,15 @@ func TestRepositoryTouchDiscoversNestedCheckout(t *testing.T) {
 			require.Contains(t, storedRepositoryTouches(t, database, "s")[0], "example.com/app")
 			require.NoError(t, os.Mkdir(filepath.Join(nested, ".git"), 0o755))
 			require.NoError(t, os.WriteFile(filepath.Join(nested, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/lib.git\n"), 0o644))
-			engine.projectIdentityCache = nil
-			write.msgs[0].Content = "reparsed"
-			outcome = engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
-			require.Zero(t, outcome.failedSessions)
+			rewriteRepositoryTouch(t, engine, write, 0)
 			assert.Contains(t, storedRepositoryTouches(t, database, "s")[0], "example.com/lib")
 			require.NoError(t, os.WriteFile(filepath.Join(nested, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/new-lib.git\n"), 0o644))
-			engine.projectIdentityCache = nil
-			write.msgs[0].Content = "remote changed"
-			outcome = engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
-			require.Zero(t, outcome.failedSessions)
+			rewriteRepositoryTouch(t, engine, write, 0)
 			assert.Contains(t, storedRepositoryTouches(t, database, "s")[0], "example.com/new-lib")
 			require.NoError(t, os.Remove(filepath.Join(nested, ".git", "config")))
 			require.NoError(t, os.Remove(filepath.Join(nested, ".git")))
 			require.NoError(t, os.Remove(nested))
-			engine.projectIdentityCache = nil
-			write.msgs[0].Content = "reparsed again"
-			outcome = engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
-			require.Zero(t, outcome.failedSessions)
+			rewriteRepositoryTouch(t, engine, write, 0)
 			assert.Contains(t, storedRepositoryTouches(t, database, "s")[0], "example.com/new-lib")
 		})
 	}
@@ -394,7 +399,8 @@ func TestRepositoryTouchesSyncAndExport(t *testing.T) {
 	}
 }
 
-func TestRepositoryTouchLocalChildDoesNotBecomeParent(t *testing.T) {
+func checkLocalChildTouch(t *testing.T) {
+	t.Helper()
 	database := openTestDB(t)
 	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
 	root := t.TempDir()
@@ -412,10 +418,7 @@ func TestRepositoryTouchLocalChildDoesNotBecomeParent(t *testing.T) {
 	outcome := engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
 	require.Zero(t, outcome.failedSessions)
 	require.NoError(t, os.Remove(filepath.Join(child, ".git")))
-	engine.projectIdentityCache = nil
-	write.msgs[1].Content = "rewritten"
-	outcome = engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
-	require.Zero(t, outcome.failedSessions)
+	rewriteRepositoryTouch(t, engine, write, 1)
 	touches := storedRepositoryTouches(t, database, "s")
 	require.Len(t, touches, 1)
 	assert.Contains(t, touches[1], "Local repository")
