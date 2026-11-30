@@ -7,9 +7,10 @@ import (
 	"golang.org/x/exp/utf8string"
 )
 
-// SafeTruncate cuts a string to maxBytes without breaking a UTF-8 character sequence.
-// It assumes valid UTF-8 input and a nonnegative maxBytes. Callers add any suffix.
-func SafeTruncate(s string, maxBytes int) string {
+// SafeTruncate cuts a string or byte slice to maxBytes without breaking a UTF-8
+// character sequence. It assumes valid UTF-8 input and a nonnegative maxBytes.
+// Callers add any suffix. A truncated byte slice shares s's backing array.
+func SafeTruncate[S ~string | ~[]byte](s S, maxBytes int) S {
 	if len(s) <= maxBytes {
 		return s
 	}
