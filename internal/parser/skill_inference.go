@@ -584,16 +584,37 @@ func skillFilePaths(args []string) []string {
 func skillPathsFromSearchArgs(args []string) []string {
 	var files []string
 	patternSeen := false
+	endOfFlags := false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
-		if arg != "-" && strings.HasPrefix(arg, "-") {
-			flag, _, hasValue := strings.Cut(arg, "=")
-			if flag == "-e" || flag == "-f" ||
-				flag == "--regexp" || flag == "--file" {
-				patternSeen = true
+		if !endOfFlags && arg == "--" {
+			endOfFlags = true
+			continue
+		}
+		if !endOfFlags && arg != "-" && strings.HasPrefix(arg, "-") {
+			if strings.HasPrefix(arg, "--") {
+				flag, _, hasValue := strings.Cut(arg, "=")
+				if flag == "--regexp" || flag == "--file" {
+					patternSeen = true
+				}
+				if !hasValue && searchValueFlags[flag] {
+					i++
+				}
+				continue
 			}
-			if !hasValue && searchValueFlags[flag] {
-				i++
+			// Walk single-dash short options (including clusters such as
+			// -ie and attached values such as -ePATTERN or -fFILE).
+			for j := 1; j < len(arg); j++ {
+				ch := arg[j]
+				if ch == 'e' || ch == 'f' {
+					patternSeen = true
+				}
+				if isSearchShortValueFlag(ch) {
+					if j == len(arg)-1 {
+						i++
+					}
+					break
+				}
 			}
 			continue
 		}
@@ -604,6 +625,15 @@ func skillPathsFromSearchArgs(args []string) []string {
 		files = append(files, arg)
 	}
 	return skillFilePaths(files)
+}
+
+func isSearchShortValueFlag(c byte) bool {
+	switch c {
+	case 'A', 'B', 'C', 'm', 'd', 'e', 'f', 'g', 't', 'T':
+		return true
+	default:
+		return false
+	}
 }
 
 func inferSkillNameFromJSONPaths(ctx context.Context, inputJSON string) string {

@@ -1224,6 +1224,26 @@ func TestInferSkillNameShellCommandsAndNixStore(t *testing.T) {
 			want: "",
 		},
 		{
+			name: "ANSI-C attached grep -ePATTERN preserves file operand",
+			cmd:  `d=/skills/foo; grep $'-ename' "$d/SKILL.md"`,
+			want: "foo",
+		},
+		{
+			name: "attached grep -fFILE and bundled -iePATTERN preserve file operand",
+			cmd:  `grep -iename /skills/foo/SKILL.md`,
+			want: "foo",
+		},
+		{
+			name: "attached grep -fFILE preserves file operand",
+			cmd:  `grep -fpatterns.txt /skills/foo/SKILL.md`,
+			want: "foo",
+		},
+		{
+			name: "grep double-dash terminates flags before pattern and file",
+			cmd:  `grep -- -name /skills/foo/SKILL.md`,
+			want: "foo",
+		},
+		{
 			name: "chained unconditional AND assignments persist",
 			cmd:  `base=/a/b && d=$base/foo && cat "$d/SKILL.md"`,
 			want: "foo",
