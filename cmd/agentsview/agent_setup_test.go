@@ -13,6 +13,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/agenthook"
 	"go.kenn.io/kit/agentsetup"
 
 	"go.kenn.io/agentsview/internal/skills"
@@ -521,7 +522,15 @@ func TestAgentSetupInstallsSessionStartHook(t *testing.T) {
 			// binary that ran setup.
 			self, err := os.Executable()
 			require.NoError(t, err)
-			require.Contains(t, commands, self+" memory session-start --hook")
+			hookArguments := []string{"memory", "session-start", "--hook"}
+			// Shell-form hooks quote the path; Claude Code's Windows exec form
+			// stores it apart from the arguments, joined above.
+			shellForm, err := agenthook.BuildCommand(self, hookArguments...)
+			require.NoError(t, err)
+			execForm := self + " " + strings.Join(hookArguments, " ")
+			require.Condition(t, func() bool {
+				return slices.Contains(commands, shellForm.Native) || slices.Contains(commands, execForm)
+			}, "no hook runs %q: %q", self, commands)
 		})
 	}
 }
