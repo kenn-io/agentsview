@@ -17,6 +17,20 @@ func TestCodexTextErrorKey(t *testing.T) {
 	assert.NotEmpty(t, ErrorKey("exec_command", `{"output":" ","metadata":{"exit_code":1}}`))
 }
 
+func TestErrorKeyKeepsBusinessMetadata(t *testing.T) {
+	const body = "operation failed"
+	const quota = `{"output":"operation failed","metadata":{"error_code":"quota_exhausted"}}`
+	const disabled = `{"output":"operation failed","metadata":{"error_code":"account_disabled"}}`
+	assert.NotEqual(t, ErrorKeyPrefix(quota), ErrorKeyPrefix(disabled))
+	for _, result := range []string{
+		quota, disabled,
+		`{"output":"operation failed","metadata":{"exit_code":null}}`,
+		`{"output":"operation failed","metadata":{"exit_code":"pending"}}`,
+	} {
+		assert.NotEqual(t, ErrorKeyPrefix(body), ErrorKeyPrefix(result))
+	}
+}
+
 func TestErrorKey(t *testing.T) {
 	for _, tc := range []struct{ name, a, b, different string }{
 		{"rust", "error[E0277]: bad type\n --> /tmp/src.rs:10:1", "E0277", "E0599"},

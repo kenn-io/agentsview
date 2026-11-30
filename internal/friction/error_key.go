@@ -48,10 +48,19 @@ const codexWallTimeLine = `Wall time: [0-9]+(?:\.[0-9]+)? seconds?\r?\n`
 var codexOutputHeader = regexp.MustCompile(`^(?:Exit code: -?[0-9]+\r?\n` + codexWallTimeLine + `Output:|` +
 	`Chunk ID: [^\r\n]+\r?\n` + codexWallTimeLine + `Process exited with code -?[0-9]+\r?\n(?:Original token count: [0-9]+\r?\n)?(?:Final output|Output):)\r?\n`)
 
+// Business results can also carry output and metadata. Only discard metadata
+// from a JSON result when it identifies a command exit.
+func (e codexExecEnvelope) hasExitCode() bool {
+	var metadata struct {
+		ExitCode *int `json:"exit_code"`
+	}
+	return json.Unmarshal(e.Metadata, &metadata) == nil && metadata.ExitCode != nil
+}
+
 // Strip execution metadata only for lookup keys. Display text and filing
 // fingerprints continue to use the original result.
 func errorKeyBody(text string) string {
-	if e, ok := parseCodexExecEnvelope(text); ok && e.Metadata.Kind() == '{' && e.Output.Kind() == '"' {
+	if e, ok := parseCodexExecEnvelope(text); ok && e.Output.Kind() == '"' && e.hasExitCode() {
 		var output string
 		if json.Unmarshal(e.Output, &output) == nil && CleanErrorText(output) != "" {
 			return output
