@@ -34,18 +34,36 @@ type Params struct {
 
 // SessionMeta is one candidate session whose window intersects the day.
 type SessionMeta struct {
-	SessionID       string
-	Title           string
-	Project         string
-	ProjectKey      string // optional canonical key for joint export grouping
-	Agent           string
-	Machine         string
-	StartedAt       string // RFC3339 or ""
-	EndedAt         string // RFC3339 or ""
-	IsAutomated     bool   // automation flag, independent of delegation
-	IsSubagent      bool   // delegation takes precedence over automation
-	IsLaunched      bool   // eligible to extend a launcher's activity
-	ParentSessionID string
+	SessionID        string
+	Title            string
+	ExplicitTitle    string // non-empty display_name or session_name (never project/id fallback)
+	NeedsParentTitle bool   // unnamed subagent eligible to inherit a named ancestor's ExplicitTitle
+	Project          string
+	ProjectKey       string // optional canonical key for joint export grouping
+	Agent            string
+	Machine          string
+	StartedAt        string // RFC3339 or ""
+	EndedAt          string // RFC3339 or ""
+	IsAutomated      bool   // automation flag, independent of delegation
+	IsSubagent       bool   // delegation takes precedence over automation
+	IsLaunched       bool   // eligible to extend a launcher's activity
+	ParentSessionID  string
+}
+
+// WithExplicitTitle returns a copy of s with ExplicitTitle recorded, Title
+// populated via the project/ID fallback when empty, and NeedsParentTitle set
+// for unnamed subagents that have a parent.
+func (s SessionMeta) WithExplicitTitle(explicitTitle string) SessionMeta {
+	s.ExplicitTitle = explicitTitle
+	s.Title = explicitTitle
+	if s.Title == "" {
+		s.Title = s.Project
+	}
+	if s.Title == "" {
+		s.Title = s.SessionID
+	}
+	s.NeedsParentTitle = s.IsSubagent && explicitTitle == "" && s.ParentSessionID != ""
+	return s
 }
 
 // ActivityEvent is one timestamped message (backends send only timestamped rows).

@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-11-26
+last_edited: 2026-11-27
 ---
 
 # Session Format Source Inventory
@@ -287,9 +287,17 @@ evidence; they do not establish whether a tool helped the task.
   for interactive terminal launches; SDK libraries use `sdk-py` or `sdk-ts`.
   Worker prompts record `turnOrigin=sdk`; relayed human prompts record
   `turnOrigin=human` and `origin.kind=human`, even when `promptSource=sdk`.
-  AgentsView assigns `relationship_type=subagent` for parentless `sdk-cli`
-  sessions with no existing relationship when the first real normalized prompt
-  has SDK origin, after queued prompts merge. SDK ingress discards queued SDK
+  AgentsView records `parser_relationship_type=subagent` for parentless
+  `sdk-cli` sessions with no existing relationship when the first real
+  normalized prompt has SDK origin, after queued prompts merge. When such a
+  parentless headless run is classified as automated, AgentsView leaves
+  `relationship_type` empty so it counts as Automated instead of Subagents,
+  and restores `relationship_type=subagent` if automation clears (for example,
+  on a second user turn or after removing a user `[automated]` pattern).
+  Sessions with `entrypoint=roborev` (from `CLAUDE_CODE_ENTRYPOINT=roborev`,
+  which Claude Code preserves verbatim on `-p` launches) count as automated
+  directly via `IsAutomatedSessionMetadata` without subagent promotion. SDK
+  ingress discards queued SDK
   origin before attachments are persisted. A queued first prompt supplies no
   SDK evidence and blocks later-turn inference. Human origin wins conflicting
   markers; missing origin remains ambiguous. Explicit provider kinds remain
@@ -560,7 +568,16 @@ fixtures retain this field; missing identities remain source-local.
   `relationship_type = 'subagent'`, and attributes it to the parent at
   presentation time only — `session usage` and `?subagents=true` combine them,
   while daily and activity aggregates keep counting the child sessions
-  directly. Fork branches created inside a subagent subtree remain delegated
+  directly. Verified 2026-11-29 against 1,661 local Claude Code subagent
+  sidecars (Claude Code 2.1.332): subagent `.jsonl` files omit `custom-title`
+  and `ai-title` records, while each sibling `agent-<id>.meta.json` carries a
+  short `description` string (the parent `Agent` tool call's `description`
+  argument, up to 59 bytes observed). When a Claude subagent transcript has no
+  title of its own, AgentsView reads `description` from the sibling `.meta.json`
+  into `session_name`, includes the sidecar in raw capture, watch/changed-path
+  classification, stat-hash freshness, and S3 sidecar hydration, and reparses
+  Claude sources in place at data version 196. Fork branches created inside a
+  subagent subtree remain delegated
   usage and are included in that presentation-time total; root-level forks are
   still traversed only to discover nested subagents. Verified 2026-07-30
   against wire-captured billing for three local Claude Code sessions: parents
@@ -639,10 +656,21 @@ fixtures retain this field; missing identities remain source-local.
   replayed chain entries are byte-identical to the originals (same `uuid`,
   `parentUuid`, `timestamp`, `requestId`, `message.id`, and usage) except for
   a rewritten `sessionId` and, when spawned by the background launcher, an
-  injected `sessionKind:"bg"` on every chain entry. The new transcript carries
-  no pointer back to the original session (no Codex-style `forked_from_id`),
-  so `internal/parser/claude_lineage.go` establishes lineage from sibling
-  content overlap anchored on the asymmetric `bg` stamp. Reverified 2026-08-09
+  injected `sessionKind:"bg"` on every chain entry. Older Claude Code versions
+  write no pointer back to the original session (no Codex-style
+  `forked_from_id`) into the new transcript, so `internal/parser/claude_lineage.go`
+  establishes lineage from sibling content overlap anchored on the asymmetric
+  `bg` stamp. Verified 2026-11-27 against Claude Code 2.1.332 by forking a
+  transcript with `--resume <session> --fork-session`: ahead of the replayed
+  chain, the fork writes a uuid-less
+  `{"type":"derived-from","v":1,"sessionId":...,"sessions":[...]}` record whose
+  entries list inherited links first; the last `via:"fork"` entry,
+  `{"id":"<original>","via":"fork"}`, names the original, and launcher
+  (`subprocess`) entries can follow it. The parser takes the last `fork` entry
+  in a version 1 record before the first chain entry as the parent, unless a
+  later `clear` entry started unrelated work, finds its
+  transcript in the fork's project directory or another one under the same
+  root, and skips the sibling election. Reverified 2026-08-09
   by fork-resuming a transcript containing a uuid-less `queued_command`
   attachment: only uuid-bearing chain entries are replayed into the fork;
   uuid-less records (queued commands, queue-operations, ai-title, mode) never
@@ -1351,7 +1379,20 @@ fixtures retain this field; missing identities remain source-local.
   prefix in labels. Codex writes dated rollouts under the home's `sessions`
   directory and its `session_index.jsonl` beside that directory. The sandbox
   omits `--thread-source`, so Agentsview identifies parentless `codex_exec`
-  sessions in these homes as roborev runs from their path.
+  sessions in these homes as roborev runs from their path. Raw capture keeps
+  the marked home in its paths so replay preserves that classification.
+
+- **Roborev recorded labels (2026-11-26):** [Roborev's recorded-label
+  change](https://github.com/kenn-io/roborev/pull/1865) makes `CodexSandbox.prepare` in
+  `internal/agent/codex_sandbox.go` write `roborev.json` in the retained
+  `.codex-run-v1-*` home before the run starts, with a `label` string.
+  AgentsView reads it from the parent of the rollout's `sessions` directory on
+  a full parse; `docs/configuration.md` lists what can replace it later.
+  A missing, malformed, or empty label leaves the project derived from the
+  configured folder or the session's working directory; a read error fails the
+  parse for retry. `TestCodexLabeledRunDiscoveryAndParse` covers the missing
+  and malformed fallbacks, and `TestCodexRecordedLabelReadErrorRetries` covers
+  the read error.
 
 - **Launch classification (reverified 2026-10-08):**
   `session_meta.payload.originator=codex_exec` is durable producer evidence of
@@ -5073,6 +5114,10 @@ schemas keep their existing ordering behavior.
   the nanosecond-representable epoch-second range instead of converting them,
   so a future unit change surfaces as missing timestamps rather than as a
   silently overflowed far-future mtime that would wedge resync.
+- **Empty sessions:** Devin Desktop can create a session row before it writes
+  any message nodes or a transcript (see [issue #3419](https://github.com/kenn-io/agentsview/issues/3419)).
+  Verified with synthetic SQLite fixtures: AgentsView skips such rows until
+  a node yields a message or a transcript is exported.
 - **Evidence:** `no-public-source`.
 - **Upstream:** Cognition's first-party
   [Devin documentation](https://docs.devin.ai/) and public repositories were
@@ -6813,14 +6858,56 @@ schemas keep their existing ordering behavior.
   index keys.
 - **Usage and cost:** None emitted. `context_window_usage` is a context
   snapshot, not per-message usage. Internal `model_id` is not exposed as a
-  public model name. Titles, parent links and chat/subagent classification
-  remain unknown.
+  public model name. Titles remain unknown, and the format has no structured
+  parent field; see run classification for the derived subagent parent link.
+- **Run classification:** every `item` line carries a top-level `source`; the
+  header has none. A private check of all 3,939 transcripts from one Muse
+  Personal installation on 2026-11-25 found `source` on every item line.
+  Classified by the first user-role item's `source`: `scheduler.cron`,
+  `runtime.action`, `runtime.self_improvement`, `runtime.feed` and
+  `runtime.proactivity` covered 3,536 sessions; `runtime.browser_input` (88),
+  plain-`runtime` subagent envelopes (128) and plain-`runtime` delegated
+  assignments (82) covered 298; 100 stayed interactive; five had no user item.
+  None of the first two groups was a conversation. The delegated assignments
+  have `Carry out this assignment end to end, then report the result.` (45) or
+  `## Task and updates` (37) as their whole first line; every user item in them
+  is stamped `runtime`, and none carries chat context, voice items or a parent
+  reference. Conversations open with plain `runtime`, a voice source such as
+  `runtime.voice_audio`, or `runtime.onboarding`. Plain `runtime` also opens
+  subagent runs, whose first user item opens with a `[Subagent Context]`
+  envelope. Its first line had one shape in all 128:
+  `[Subagent Context] You are running as a subagent (depth N/M); your completed results are delivered to your parent agent automatically, so do not busy-poll for status.`
+  The check found no structured parent field: every header had `session_id`
+  equal to `agent_id`. Envelope fields sit one per line as `- Field: value.`
+  after the opening line. All 128 subagent envelopes carried
+  `- Requester agent id: <UUID>.`, and every one named an existing session. The
+  envelope's `Your session` field named the run itself in only 87 of 128, so it
+  is not used. `runtime.browser_input` runs and delegated assignments carry no
+  parent reference. Context items such as `runtime.skill_invalidation` and
+  `runtime.chats` can come first with a different role, so the first item is not
+  the signal. Scheduled runs can receive injected user items, such as approvals
+  (half of the 1,520 `scheduler.cron` sessions had two user items), so message
+  count does not separate them from conversations.
+  `internal/parser/testdata/muse_personal/sources/` holds one synthetic sample
+  per first-user source; none is a capture.
+  `TestMusePersonalSessionKindUsesFirstUserItem` covers sessions with no user
+  item and other edge cases inline.
 - **Agentsview:** `internal/parser/muse_personal.go` and
   `internal/parser/muse_personal_provider.go` require UUID layout and matching
   version-1 header identity. Recognized future transcript versions and
   duplicate session identities leave discovery incomplete so they cannot
   authorize raw custody tombstones. Sessions use `muse-personal:<session_id>`.
   Visible assistant commentary participates in dialogue search and export.
+  The first user item, in sequence order, classifies the session. Scheduled and
+  upkeep sources are stored as `session_kind` `muse-background` and count as
+  automated at any message count. `runtime.browser_input`, plain-`runtime`
+  sessions whose first line is one of the two assignment openers and
+  plain-`runtime` subagent envelopes are stored as `non-interactive`, which
+  makes them Subagent workers. A subagent envelope needs the whole banner as its
+  first line. The envelope is that line plus the `- Field: value.` lines after
+  it. When its `- Requester agent id:` lines name exactly one other session, the
+  run links to it as its parent; otherwise the worker stays parentless. All
+  other sessions keep an empty kind.
   Items are sorted by sequence before pairing; ties keep physical order. Only
   byte-identical same-sequence records are deduplicated. A checkpoint is
   anchored after the highest preceding physical item sequence; it does not

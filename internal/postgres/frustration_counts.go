@@ -10,6 +10,8 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/signals"
+	"golang.org/x/sync/errgroup"
+	"golang.org/x/sync/semaphore"
 )
 
 // Bump when the Go or PostgreSQL frustration classifier changes a verdict.
@@ -237,9 +239,72 @@ func (s *Store) writeFrustrationCountBatch(ctx context.Context, versions map[str
 }
 
 func (s *Store) scanFrustrationCounts(ctx context.Context, ids []string, versionColumn string) (map[string]int, map[string]string, error) {
-	var encoding string
-	if err := s.pg.QueryRowContext(ctx, `SELECT current_setting('server_encoding')`).Scan(&encoding); err != nil {
-		return nil, nil, fmt.Errorf("reading server encoding: %w", err)
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	pool := s.DB()
+	if pool == nil {
+		return s.scanFrustrationSlice(ctx, ids, versionColumn)
+	}
+	n := min(4, len(ids))
+	if limit := pool.Stats().MaxOpenConnections; limit > 0 {
+		n = min(n, limit/2)
+		state := s.runtimeState()
+		// Serving sizes the pool before scans start and keeps that size.
+		state.frustrationScansOnce.Do(func() { state.frustrationScans = semaphore.NewWeighted(int64(limit - 1)) })
+		if err := state.frustrationScans.Acquire(ctx, int64(n)); err != nil {
+			return nil, nil, err
+		}
+		defer state.frustrationScans.Release(int64(n))
+	}
+	if n < 2 {
+		return s.scanFrustrationSlice(ctx, ids, versionColumn)
+	}
+	return s.scanFrustrationParallel(ctx, ids, versionColumn, n)
+}
+
+func (s *Store) scanFrustrationParallel(ctx context.Context, ids []string, versionColumn string, n int) (map[string]int, map[string]string, error) {
+	parts := make([][]string, n)
+	for i, id := range ids {
+		parts[i%n] = append(parts[i%n], id)
+	}
+	counts := make([]map[string]int, n)
+	versions := make([]map[string]string, n)
+	g, groupCtx := errgroup.WithContext(ctx)
+	for i, part := range parts {
+		g.Go(func() error {
+			var err error
+			counts[i], versions[i], err = s.scanFrustrationSlice(groupCtx, part, versionColumn)
+			return err
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return nil, nil, err
+	}
+	mergedCounts := make(map[string]int, len(ids))
+	mergedVersions := make(map[string]string, len(ids))
+	for i := range parts {
+		maps.Copy(mergedCounts, counts[i])
+		maps.Copy(mergedVersions, versions[i])
+	}
+	// Each slice reads its own snapshot. The counts describe one committed
+	// state only when no session changed after its slice read it; otherwise
+	// scan them again in one statement. A concurrent sync can therefore cost
+	// both the parallel scan and one full serial scan.
+	current, err := db.ScanTrendVersions(s.pg.QueryContext(ctx, `SELECT id, `+frustrationSessionVersion(versionColumn)+` FROM sessions WHERE id = ANY($1)`, ids))
+	if err != nil {
+		return nil, nil, fmt.Errorf("reading session versions: %w", err)
+	}
+	if !maps.Equal(current, mergedVersions) {
+		return s.scanFrustrationSlice(ctx, ids, versionColumn)
+	}
+	return mergedCounts, mergedVersions, nil
+}
+
+func (s *Store) scanFrustrationSlice(ctx context.Context, ids []string, versionColumn string) (map[string]int, map[string]string, error) {
+	encoding := s.serverEncoding
+	if s.cockroach {
+		encoding = "UTF8"
 	}
 	counts := make(map[string]int, len(ids))
 	versions := make(map[string]string, len(ids))

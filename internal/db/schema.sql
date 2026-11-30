@@ -37,6 +37,12 @@ CREATE TABLE IF NOT EXISTS sessions (
     parent_session_id TEXT,
     parser_parent_session_id TEXT,
     parser_relationship_type TEXT,
+    -- 1 when the parser marked the session subagent only because it is a
+    -- parentless headless run, not because of an explicit child marker.
+    relationship_inferred INTEGER NOT NULL DEFAULT 0,
+    -- 1 once a spawn edge or launcher link has given the session a parent.
+    -- It survives the deletion of that parent.
+    spawn_linked INTEGER NOT NULL DEFAULT 0,
     relationship_type TEXT NOT NULL DEFAULT '',
     total_output_tokens INTEGER NOT NULL DEFAULT 0,
     peak_context_tokens INTEGER NOT NULL DEFAULT 0,
@@ -1844,6 +1850,14 @@ CREATE TABLE IF NOT EXISTS codex_fork_state (
  state_json TEXT NOT NULL
 );
 
+-- The Codex cloud account key of a chat imported from another computer's
+-- artifacts. Import clears the source path, which names the key for chats
+-- fetched on this computer, so reporting exports read it here instead.
+CREATE TABLE IF NOT EXISTS codex_cloud_accounts (
+ session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+ account_key TEXT NOT NULL
+);
+
 -- OCR text is shared by all occurrences of the same image and processor.
 CREATE TABLE IF NOT EXISTS image_text_cache (
     id INTEGER PRIMARY KEY,
@@ -1877,3 +1891,14 @@ CREATE TRIGGER IF NOT EXISTS image_text_session_delete BEFORE DELETE ON sessions
     DELETE FROM image_text_cache WHERE image_hash IN (SELECT image_hash FROM image_text_occurrences WHERE session_id=old.id)
     AND NOT EXISTS (SELECT 1 FROM image_text_occurrences o WHERE o.image_hash=image_text_cache.image_hash AND o.session_id<>old.id);
 END;
+
+CREATE TABLE IF NOT EXISTS branch_pushes (
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    repo TEXT NOT NULL,
+    branch TEXT NOT NULL,
+    call_at TEXT NOT NULL,
+    pr_links TEXT,
+    attempted_at TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (session_id, repo, branch, call_at)
+);
+CREATE INDEX IF NOT EXISTS idx_branch_pushes_pending ON branch_pushes(repo, branch) WHERE pr_links IS NULL;

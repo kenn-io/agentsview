@@ -293,6 +293,7 @@
   "message_content_role_teammate": "Komanda yoldaşı",
   "message_content_role_user": "İstifadəçi",
   "message_content_copy_message": "Mesajı kopyala",
+  "message_content_copy_link": "Mesajın keçidini kopyala",
   "message_content_copied_message": "Mesaj kopyalandı",
   "message_content_copied": "Kopyalandı!",
   "message_content_code_collapsed_with_language": "Kod bloku yığılıb · {language} · genişləndir",
@@ -3256,11 +3257,5 @@
   "session_toc_search": "Sorğularda axtar",
   "session_toc_no_match": "Uyğun sorğu yoxdur",
   "shortcuts_toggle_session_toc": "Sorğuya keç",
-  "getting_started_title": "Başlayın",
-  "getting_started_dismiss": "Bağla",
-  "getting_started_open_session": "Sessiya açın",
-  "getting_started_search": "Tarixçənizdə axtarın",
-  "getting_started_usage": "Token istifadəsinə baxın",
-  "getting_started_insights": "Təhlillərinizi oxuyun",
   "session_diagnostics_hide": "Diaqnostikanı gizlət"
 }

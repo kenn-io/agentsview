@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-11-26
+last_edited: 2026-11-27
 title: Changelog
 description: Release history for AgentsView
 ---
@@ -28,12 +28,61 @@ The latest release is
   AgentsView adds each key it meets to the file with a blank name; fill in the
   names and run `agentsview source sync --full` once so existing sessions are
   re-read under their named models.
+**Improvements**
+
+- An archive restored on another computer can report that computer's own
+  sessions as its local machine. Set `reporting_machine_id` to the machine
+  identity of the new host's session sources; `export --by-machine` then names
+  it as `local_machine_id` and keeps the restored history under the original
+  installation. See [reporting export](reporting-export.md).
+
+- MCP clients can list and read the bundled conversation history guide in both
+  server profiles, with guidance for searching and reading evidence.
+
+- `agentsview archive copy` creates a self-contained copy of a stopped archive
+  for a throwaway preview instance, retaining history and usage caches while
+  clearing host paths and connections. Recovery vaults are omitted.
+
+- `replica pg push` loads new sessions into PostgreSQL much faster over slow or
+  distant links. It used to wait for about 20 round trips per session; it now
+  sends each group of up to 50 new sessions in a few round trips. With 100 ms
+  of latency, a test push of new sessions went from about 27 to about 1,100
+  sessions a minute. Pushes of sessions already in PostgreSQL work as before.
 
 **Bug fixes**
+
+- The agent session-start hook no longer starts a server when none is running.
+  It used to start one that could lock out a managed AgentsView service while
+  it restarted. A server syncs when it starts, so nothing is missed.
+
+- Muse Personal scheduled jobs and upkeep runs now count as automated, so they
+  no longer crowd session lists and counts by default. Turn on **Include
+  automated** to see them. Delegated runs and subagent runs count as Subagents,
+  like other headless workers, and stay searchable. Subagent runs nest under the
+  session that requested them; delegated runs record no parent and appear as
+  sidebar roots. Conversations with your Muse, including voice calls, stay
+  visible. AgentsView reads the run type Muse records on the first user message,
+  so no `[automated]` patterns are needed. Restart or run `agentsview sync` to
+  reclassify local Muse Personal sessions whose transcripts are still on disk.
+  Hosted operators run a parser rollout with a fresh run ID and repeat it until
+  the output contains `complete=true`; see [Reparse and
+  rollback](/docs/hosted-raw-sync/#reparse-and-rollback).
 
 - Reporting schema 7 lets integrations count shared Cursor billing events once
   across overlapping archives while retaining events unique to each archive.
   Integrations must reconcile event keys and poll times across reports.
+- Reporting schema 7 counts each Codex Cloud chat once when several computers
+  sync the same ChatGPT login. Schema 5 and 6 `--by-machine` exports put the
+  chats under each computer that downloaded them, so an integration that keeps
+  one copy per origin counts every chat once per computer. Schema 7 reports
+  them under `codex-cloud-account:<key>`, a key that is the same on every
+  computer for that login. Chats imported through artifact folder sync keep
+  the key, so upgrade every computer that imports from the folder: computers
+  that run an older version skip these chats until AgentsView on them is
+  upgraded. When an archive holds its own copy of a chat and an imported
+  copy, the account part counts the chat once and takes its token usage from
+  the copy that captured the most. The hour's archive-wide totals still count
+  both copies. See [Reporting Export](/docs/reporting-export/).
 
 - `agentsview source import --type gemini-apps` now imports real Google
   Takeout exports. It used to reject every export with `input does not contain

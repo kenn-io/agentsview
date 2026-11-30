@@ -453,7 +453,7 @@ func TestClaudeSubagentSiblingTranscriptsStayWithinTheirProject(t *testing.T) {
 		"review two", "done two",
 		"2026-08-05T03:47:55.807Z", "2026-08-05T03:48:07.294Z")
 
-	siblings, err := claudeSubagentSiblingTranscripts(firstPath)
+	siblings, err := NewLazyClaudeSubagentIndex().siblingTranscripts(firstPath)
 	require.NoError(t, err)
 	assert.Empty(t, siblings,
 		"a run in another project directory is not a companion")

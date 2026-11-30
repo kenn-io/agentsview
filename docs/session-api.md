@@ -577,7 +577,9 @@ Contract:
   ID must be a single path segment with reserved characters percent-encoded.
   Anything else is logged to the desktop log and ignored.
 - Pass an optional `?msg=<ordinal>` or `?msg=last` query to scroll to that
-  message. The app drops other query parameters.
+  message. The app drops other query parameters. An ordinal identifies a
+  position, so a transcript rewrite can make an existing link open a different
+  message.
 - If the app is already running, it focuses its window and navigates to the
   session. Otherwise, it launches and opens the session once its backend is
   ready. On Windows and Linux, a second launch forwards its URL to the running
@@ -716,6 +718,28 @@ including on GitHub Enterprise installations. Use a full URL or `-R
 host/owner/repo` for another host. A command containing `GH_HOST` does not
 produce a hostless `-R` link. Transcript-only and usage-only archives do not
 retain tool inputs, so they cannot recover command or child-agent prompt links.
+
+Set `resolve_push_links = true` in `config.toml` to look up pull requests
+for successful pushes to existing GitHub branches. AgentsView sends repository
+and branch names to GitHub using `gh` and its token. A PR must be open at the
+timestamp on the message containing the shell call. Calls without a timestamp
+are skipped. If a PR opens later while the command is still running, that push
+stays unlinked.
+
+Only a `git push --porcelain` report can prove a branch update. A shell call
+is skipped when it runs a literal push alongside an `sh -c`, `bash -c`, or
+`zsh -c` script whose text cannot be read. Stored output is not split by
+command, so output from other opaque commands in the same call, such as
+`eval`, sourced scripts, or other executables, may still be read as a push
+report. Ordinary push output and commands with dynamic option arguments are
+skipped. Only `github.com` remotes are supported.
+For forks, lookup searches the fork and its parent. Failed lookups remain
+eligible for the next pass. Lookups run at startup and every ten minutes,
+processing up to 100 branches per pass, least recently attempted first.
+
+All transcript-only and usage-only archives omit the inputs and results
+needed to derive push links. Hosted raw projection does not perform lookups;
+replicas receive links from the local archive.
 
 To filter by pull request, use `session list --pr` or the `pr` query parameter.
 Pass `owner/repo` for any pull request in that repository, `owner/repo#123` for

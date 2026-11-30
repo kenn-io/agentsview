@@ -115,7 +115,10 @@ func TestGetActivityReportAutomatedSubagentPrecedence(t *testing.T) {
 				s.Entrypoint = "sdk-cli"
 			}
 			if tc.id == "worker" {
+				// A parentless headless run has no parser relationship; the
+				// write promotes it from its shape.
 				s.SessionKind = "non-interactive"
+				s.RelationshipType = ""
 			}
 			s.FirstMessage = Ptr("You are a code reviewer. Review this change.")
 			s.UserMessageCount = 1
@@ -135,8 +138,8 @@ func TestGetActivityReportAutomatedSubagentPrecedence(t *testing.T) {
 	require.True(t, dangling.IsAutomated)
 	report, err := d.GetActivityReport(t.Context(), AnalyticsFilter{Timezone: "UTC"}, dayQuery(t, "2026-06-14", "UTC"))
 	require.NoError(t, err)
-	assert.Equal(t, 3, report.Totals.SubagentSessions)
-	assert.Zero(t, report.Totals.AutomatedSessions)
+	assert.Equal(t, 2, report.Totals.SubagentSessions)
+	assert.Equal(t, 1, report.Totals.AutomatedSessions)
 	assert.Zero(t, report.Totals.InteractiveSessions)
 }
 
@@ -1893,4 +1896,197 @@ func TestActivityReportEvidenceIncludesLaunchedRuns(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, sessions, 1)
 	assert.Equal(t, "child", sessions[0].SessionID)
+}
+
+func TestGetActivityReport_SubagentFallsBackToParentTitle(t *testing.T) {
+	ctx := t.Context()
+	tests := []struct {
+		name      string
+		seed      func(t *testing.T, d *DB)
+		wantTitle string
+	}{
+		{
+			name: "unnamed subagent inherits parent session_name in same day",
+			seed: func(t *testing.T, d *DB) {
+				t.Helper()
+				insertSession(t, d, "parent", "parent-proj", func(s *Session) {
+					s.Agent = "claude"
+					s.SessionName = Ptr("auth-refactor")
+					s.StartedAt = Ptr("2026-06-16T09:00:00Z")
+					s.EndedAt = Ptr("2026-06-16T10:00:00Z")
+				})
+				insertSession(t, d, "child", "child-proj", func(s *Session) {
+					s.Agent = "claude"
+					s.RelationshipType = "subagent"
+					s.ParentSessionID = Ptr("parent")
+					s.FirstMessage = Ptr("private child prompt")
+					s.StartedAt = Ptr("2026-06-16T10:00:00Z")
+					s.EndedAt = Ptr("2026-06-16T10:05:00Z")
+				})
+			},
+			wantTitle: "auth-refactor",
+		},
+		{
+			name: "unnamed subagent inherits parent display_name when parent is outside day range",
+			seed: func(t *testing.T, d *DB) {
+				t.Helper()
+				insertSession(t, d, "parent", "parent-proj", func(s *Session) {
+					s.Agent = "claude"
+					s.SessionName = Ptr("old-name")
+					s.StartedAt = Ptr("2026-06-14T09:00:00Z")
+					s.EndedAt = Ptr("2026-06-14T10:00:00Z")
+				})
+				require.NoError(t, d.RenameSession(ctx, "parent", Ptr("Renamed parent")))
+				insertSession(t, d, "child", "child-proj", func(s *Session) {
+					s.Agent = "claude"
+					s.RelationshipType = "subagent"
+					s.ParentSessionID = Ptr("parent")
+					s.StartedAt = Ptr("2026-06-16T10:00:00Z")
+					s.EndedAt = Ptr("2026-06-16T10:05:00Z")
+				})
+			},
+			wantTitle: "Renamed parent",
+		},
+		{
+			name: "subagent keeps its own session_name over parent title",
+			seed: func(t *testing.T, d *DB) {
+				t.Helper()
+				insertSession(t, d, "parent", "parent-proj", func(s *Session) {
+					s.Agent = "claude"
+					s.SessionName = Ptr("auth-refactor")
+					s.StartedAt = Ptr("2026-06-14T09:00:00Z")
+					s.EndedAt = Ptr("2026-06-14T10:00:00Z")
+				})
+				insertSession(t, d, "child", "child-proj", func(s *Session) {
+					s.Agent = "claude"
+					s.RelationshipType = "subagent"
+					s.ParentSessionID = Ptr("parent")
+					s.SessionName = Ptr("Audit auth handler: token checks")
+					s.StartedAt = Ptr("2026-06-16T10:00:00Z")
+					s.EndedAt = Ptr("2026-06-16T10:05:00Z")
+				})
+			},
+			wantTitle: "Audit auth handler: token checks",
+		},
+		{
+			name: "nested unnamed subagent walks to named grandparent",
+			seed: func(t *testing.T, d *DB) {
+				t.Helper()
+				insertSession(t, d, "root", "root-proj", func(s *Session) {
+					s.Agent = "claude"
+					s.SessionName = Ptr("Root plan")
+					s.StartedAt = Ptr("2026-06-14T09:00:00Z")
+					s.EndedAt = Ptr("2026-06-14T10:00:00Z")
+				})
+				insertSession(t, d, "mid", "mid-proj", func(s *Session) {
+					s.Agent = "claude"
+					s.RelationshipType = "subagent"
+					s.ParentSessionID = Ptr("root")
+					s.StartedAt = Ptr("2026-06-15T09:00:00Z")
+					s.EndedAt = Ptr("2026-06-15T10:00:00Z")
+				})
+				insertSession(t, d, "child", "child-proj", func(s *Session) {
+					s.Agent = "claude"
+					s.RelationshipType = "subagent"
+					s.ParentSessionID = Ptr("mid")
+					s.StartedAt = Ptr("2026-06-16T10:00:00Z")
+					s.EndedAt = Ptr("2026-06-16T10:05:00Z")
+				})
+			},
+			wantTitle: "Root plan",
+		},
+		{
+			name: "unnamed parent never leaks first_message or parent project to child",
+			seed: func(t *testing.T, d *DB) {
+				t.Helper()
+				insertSession(t, d, "parent", "parent-proj", func(s *Session) {
+					s.Agent = "claude"
+					s.FirstMessage = Ptr("secret parent prompt")
+					s.StartedAt = Ptr("2026-06-14T09:00:00Z")
+					s.EndedAt = Ptr("2026-06-14T10:00:00Z")
+				})
+				insertSession(t, d, "child", "child-proj", func(s *Session) {
+					s.Agent = "claude"
+					s.RelationshipType = "subagent"
+					s.ParentSessionID = Ptr("parent")
+					s.FirstMessage = Ptr("secret child prompt")
+					s.StartedAt = Ptr("2026-06-16T10:00:00Z")
+					s.EndedAt = Ptr("2026-06-16T10:05:00Z")
+				})
+			},
+			wantTitle: "child-proj",
+		},
+		{
+			name: "soft-deleted parent title is ignored",
+			seed: func(t *testing.T, d *DB) {
+				t.Helper()
+				insertSession(t, d, "parent", "parent-proj", func(s *Session) {
+					s.Agent = "claude"
+					s.SessionName = Ptr("Deleted parent")
+					s.StartedAt = Ptr("2026-06-14T09:00:00Z")
+					s.EndedAt = Ptr("2026-06-14T10:00:00Z")
+				})
+				require.NoError(t, d.SoftDeleteSession(ctx, "parent"))
+				insertSession(t, d, "child", "child-proj", func(s *Session) {
+					s.Agent = "claude"
+					s.RelationshipType = "subagent"
+					s.ParentSessionID = Ptr("parent")
+					s.StartedAt = Ptr("2026-06-16T10:00:00Z")
+					s.EndedAt = Ptr("2026-06-16T10:05:00Z")
+				})
+			},
+			wantTitle: "child-proj",
+		},
+		{
+			name: "soft-deleted intermediate subagent is skipped to inherit named grandparent",
+			seed: func(t *testing.T, d *DB) {
+				t.Helper()
+				insertSession(t, d, "root", "root-proj", func(s *Session) {
+					s.Agent = "claude"
+					s.SessionName = Ptr("Root plan")
+					s.StartedAt = Ptr("2026-06-14T09:00:00Z")
+					s.EndedAt = Ptr("2026-06-14T10:00:00Z")
+				})
+				insertSession(t, d, "mid", "mid-proj", func(s *Session) {
+					s.Agent = "claude"
+					s.RelationshipType = "subagent"
+					s.ParentSessionID = Ptr("root")
+					s.SessionName = Ptr("Deleted middle title")
+					s.StartedAt = Ptr("2026-06-15T09:00:00Z")
+					s.EndedAt = Ptr("2026-06-15T10:00:00Z")
+				})
+				require.NoError(t, d.SoftDeleteSession(ctx, "mid"))
+				insertSession(t, d, "child", "child-proj", func(s *Session) {
+					s.Agent = "claude"
+					s.RelationshipType = "subagent"
+					s.ParentSessionID = Ptr("mid")
+					s.StartedAt = Ptr("2026-06-16T10:00:00Z")
+					s.EndedAt = Ptr("2026-06-16T10:05:00Z")
+				})
+			},
+			wantTitle: "Root plan",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			d := testDB(t)
+			tc.seed(t, d)
+			seedMessage(t, d, "child", 1, "user", "2026-06-16T10:00:00Z", "")
+			seedMessage(t, d, "child", 2, "assistant", "2026-06-16T10:05:00Z", "opus")
+
+			r, err := d.GetActivityReport(ctx, AnalyticsFilter{Timezone: "UTC"},
+				dayQuery(t, "2026-06-16", "UTC"))
+			require.NoError(t, err)
+			var childRow *activity.SessionRow
+			for i := range r.BySession {
+				if r.BySession[i].SessionID == "child" {
+					childRow = &r.BySession[i]
+					break
+				}
+			}
+			require.NotNil(t, childRow)
+			assert.Equal(t, tc.wantTitle, childRow.Title)
+		})
+	}
 }

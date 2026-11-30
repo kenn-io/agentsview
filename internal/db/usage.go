@@ -384,7 +384,7 @@ SELECT
 	m.provider_id,
 	m.token_usage,
 	m.usage_output_tokens,
-	m.usage_web_search_requests,
+	NULL AS usage_web_search_requests,
 	0 AS input_tokens,
 	0 AS output_tokens,
 	0 AS cache_creation_input_tokens,
@@ -472,7 +472,7 @@ SELECT
 	m.provider_id,
 	m.token_usage,
 	m.usage_output_tokens,
-	m.usage_web_search_requests,
+	NULL AS usage_web_search_requests,
 	0 AS input_tokens,
 	0 AS output_tokens,
 	0 AS cache_creation_input_tokens,
@@ -537,8 +537,8 @@ SELECT
 	m.model,
 	m.provider_id,
 	m.token_usage,
-	m.usage_output_tokens,
-	m.usage_web_search_requests,
+	%s,
+	%s,
 	0 AS input_tokens,
 	0 AS output_tokens,
 	0 AS cache_creation_input_tokens,
@@ -656,6 +656,7 @@ usage_event_timestamp_rows AS MATERIALIZED (
 )
 ` + fmt.Sprintf(
 		dailyUsageMessageRowsSQLTemplate,
+		"m.usage_output_tokens", "NULL AS usage_web_search_requests",
 		"message_timestamp_rows",
 		messageTimestampJoinWhere,
 	) + `
@@ -672,6 +673,7 @@ UNION ALL
 
 ` + fmt.Sprintf(
 		dailyUsageMessageRowsSQLTemplate,
+		"m.usage_output_tokens", "NULL AS usage_web_search_requests",
 		"messages",
 		messageFallbackWhere,
 	) + `
@@ -1441,7 +1443,9 @@ func usageSnapshotClaudeMessageRowsSQL(b usageBounds) (string, []any) {
 		args = append(args, timestampArgs...)
 		args = append(args, fallbackArgs...)
 	}
-	return fmt.Sprintf(dailyUsageMessageRowsSQLTemplate, "messages", where), args
+	return fmt.Sprintf(dailyUsageMessageRowsSQLTemplate,
+		"agentsview_usage_output_tokens(m.token_usage) AS usage_output_tokens",
+		"agentsview_usage_web_search_requests(m.token_usage) AS usage_web_search_requests", "messages", where), args
 }
 
 func scanUsageRow(rows *sql.Rows) (usageScanRow, error) {

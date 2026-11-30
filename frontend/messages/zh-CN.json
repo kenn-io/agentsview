@@ -285,6 +285,7 @@
   "message_content_role_teammate": "队友",
   "message_content_role_user": "用户",
   "message_content_copy_message": "复制消息",
+  "message_content_copy_link": "复制消息链接",
   "message_content_copied_message": "消息已复制",
   "message_content_copied": "已复制！",
   "message_content_code_collapsed_with_language": "代码块已折叠 · {language} · 展开",
@@ -3142,11 +3143,5 @@
   "session_toc_search": "搜索提示",
   "session_toc_no_match": "没有匹配的提示",
   "shortcuts_toggle_session_toc": "跳转到提示",
-  "getting_started_title": "开始使用",
-  "getting_started_dismiss": "关闭",
-  "getting_started_open_session": "打开会话",
-  "getting_started_search": "搜索历史记录",
-  "getting_started_usage": "查看令牌用量",
-  "getting_started_insights": "阅读洞察",
   "session_diagnostics_hide": "隐藏诊断"
 }

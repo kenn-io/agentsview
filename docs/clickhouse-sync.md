@@ -21,10 +21,10 @@ path.
 
 In substring and regex modes, content search matches dialogue when you pass
 `--in messages` and reasoning when you pass `--in thinking`. Both modes include
-reasoning by default; pass `--in messages` to skip it. If a regex has no literal
-prefix, search loads every in-scope body from the selected sources into memory
-before matching and paginating. Hybrid keyword search matches dialogue, and
-semantic search uses rendered messages.
+reasoning by default; pass `--in messages` to skip it. Regex search filters
+candidates when the pattern has a usable fixed prefix or one required text run.
+Otherwise, it reads every in-scope body. Hybrid keyword search matches dialogue,
+and semantic search uses rendered messages.
 
 The first push from each archive after upgrading to a binary that stores
 dialogue is a full push. It re-sends every session in your configured mirror

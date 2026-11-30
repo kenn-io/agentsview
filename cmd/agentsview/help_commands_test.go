@@ -24,6 +24,14 @@ var agentHelpCoreCommands = []string{
 	"recall", "insight", "friction", "memory", "skills", "secrets", "export", "doctor",
 }
 
+func TestEmbeddingsSwitchHelpNomicDefaults(t *testing.T) {
+	help, err := executeCommand(newRootCommand(), "index", "embeddings", "switch", "--help")
+	require.NoError(t, err)
+	for _, text := range []string{"nomic-embed-text, ", "nomic-embed-text:latest", "nomic-embed-text:v1.5", "nomic-embed-text-v1.5", "nomic-ai/nomic-embed-text-v1.5", "search_query: ", "search_document: ", "gemini-embedding-2", "gemini-embedding-2-preview", "--api string", "--reset-recipe"} {
+		assert.Contains(t, help, text)
+	}
+}
+
 func TestAgentAdvertisedCommandsParse(t *testing.T) {
 	root := newRootCommand()
 	help, err := executeCommand(root, "--help")

@@ -291,6 +291,7 @@
   "message_content_role_teammate": "チームメイト",
   "message_content_role_user": "ユーザー",
   "message_content_copy_message": "メッセージをコピーする",
+  "message_content_copy_link": "メッセージへのリンクをコピー",
   "message_content_copied_message": "コピーされたメッセージ",
   "message_content_copied": "コピーしました！",
   "message_content_code_collapsed_with_language": "コードブロック（折りたたみ済み） · {language} · 展開",
@@ -3216,11 +3217,5 @@
   "session_toc_search": "プロンプトを検索",
   "session_toc_no_match": "一致するプロンプトはありません",
   "shortcuts_toggle_session_toc": "プロンプトへ移動",
-  "getting_started_title": "はじめに",
-  "getting_started_dismiss": "閉じる",
-  "getting_started_open_session": "セッションを開く",
-  "getting_started_search": "履歴を検索",
-  "getting_started_usage": "トークン使用量を見る",
-  "getting_started_insights": "インサイトを読む",
   "session_diagnostics_hide": "診断を非表示"
 }

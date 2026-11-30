@@ -553,10 +553,11 @@ func substringUnion(
 			FROM tool_calls tc
 			JOIN messages mm ON mm.id = tc.message_id
 			JOIN sessions s ON s.id = tc.session_id
-			WHERE tc.input_json LIKE ? ESCAPE '\' AND tc.%s`,
-			snippetExpr("tc.input_json"), scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect())))
-		args = append(args, like)
+			WHERE tc.%s%s AND tc.input_json LIKE ? ESCAPE '\'`,
+			snippetExpr("tc.input_json"), scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), candidates.toolInput.sql))
 		args = append(args, scopeArgs...)
+		args = append(args, candidates.toolInput.args...)
+		args = append(args, like)
 	}
 	if hasSource(f, "tool_result") {
 		// Canonical output: result_content only when the call has no result
@@ -579,15 +580,15 @@ func substringUnion(
 			FROM tool_calls tc
 			JOIN messages mm ON mm.id = tc.message_id
 			JOIN sessions s ON s.id = tc.session_id
-			WHERE tc.result_content LIKE ? ESCAPE '\'
+			WHERE tc.%s%s AND tc.result_content LIKE ? ESCAPE '\'
 			  AND NOT EXISTS (SELECT 1 FROM tool_result_events tre
 			    WHERE tre.session_id = tc.session_id
 			      AND tre.tool_use_id = tc.tool_use_id
-			      AND tc.tool_use_id <> '')
-			  AND tc.%s`,
-			snippetExpr("tc.result_content"), scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect())))
-		args = append(args, like)
+			      AND tc.tool_use_id <> '')`,
+			snippetExpr("tc.result_content"), scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), candidates.toolResult.sql))
 		args = append(args, scopeArgs...)
+		args = append(args, candidates.toolResult.args...)
+		args = append(args, like)
 		branches = append(branches, fmt.Sprintf(`
 			SELECT tre.session_id, s.project, s.agent,
 				s.transcript_revision AS transcript_revision,
@@ -600,10 +601,11 @@ func substringUnion(
 			FROM tool_result_events tre
 			JOIN sessions s ON s.id = tre.session_id
 			`+eventAnchorJoin+`
-			WHERE tre.content LIKE ? ESCAPE '\' AND tre.%s`,
-			snippetExpr("tre.content"), scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect())))
-		args = append(args, like)
+			WHERE tre.%s%s AND tre.content LIKE ? ESCAPE '\'`,
+			snippetExpr("tre.content"), scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()), candidates.toolEvent.sql))
 		args = append(args, scopeArgs...)
+		args = append(args, candidates.toolEvent.args...)
+		args = append(args, like)
 	}
 	if hasSource(f, "tool_result") {
 		branches = append(branches, imageTextSearchBranches(f, scope, eventAnchorJoin, "c.text LIKE ? ESCAPE '\\'", false)...)
@@ -809,7 +811,7 @@ func (db *DB) searchContentRegex(
 // newest first, and keeps the RE2 matches for the page at f.Cursor, plus one
 // more for cursor detection. It stops after the batch that fills the page.
 func (db *DB) regexSearchRows(
-	ctx context.Context, f ContentSearchFilter, re *regexp.Regexp, literals []regexLiteral,
+	ctx context.Context, f ContentSearchFilter, re *regexp.Regexp, literals []RegexText,
 	candidates substringCandidateFilters,
 ) ([]ContentMatch, error) {
 	// One snapshot keeps the session batches consistent with each other.
@@ -904,12 +906,10 @@ func (p *regexPage) read(rows *sql.Rows) error {
 // sort_ts, src, row_id, legacy_thinking. The message and thinking branches
 // keep only the rows candidates lists.
 func regexCandidateRows(
-	ctx context.Context, q messageRowsQuerier, f ContentSearchFilter, literals []regexLiteral,
+	ctx context.Context, q messageRowsQuerier, f ContentSearchFilter, literals []RegexText,
 	scope string, scopeArgs []any, candidates substringCandidateFilters,
 ) (*sql.Rows, error) {
-	if len(literals) > maxRegexSQLLiterals {
-		literals = literals[:maxRegexSQLLiterals]
-	}
+	literals = capRegexLiterals(literals)
 	eventAnchorJoin := LexicalEventAnchorJoinSQL(f.Scope)
 
 	var branches []string
@@ -917,7 +917,7 @@ func regexCandidateRows(
 
 	addLiterals := func() {
 		for _, literal := range literals {
-			args = append(args, literal.text)
+			args = append(args, literal.Text)
 		}
 	}
 	prefilterClause := func(col string) string {
@@ -927,7 +927,7 @@ func regexCandidateRows(
 		conditions := make([]string, 0, len(literals))
 		for _, literal := range literals {
 			column := col
-			if literal.fold {
+			if literal.Fold {
 				column = "lower(" + col + ")"
 			}
 			conditions = append(conditions, "instr("+column+", ?) > 0")
@@ -1168,22 +1168,29 @@ func foldPrefixEnd(s string, i int, sub string) (int, bool) {
 
 const maxRegexSQLLiterals = 8
 
+func capRegexLiterals(literals []RegexText) []RegexText {
+	if len(literals) > maxRegexSQLLiterals {
+		return literals[:maxRegexSQLLiterals]
+	}
+	return literals
+}
+
 // regexBodyLiterals puts the compiled prefix first, whole, because captures
 // can split it into runs too short for the trigram index, and drops runs it
 // already contains.
-func regexBodyLiterals(re *regexp.Regexp, literals []regexLiteral) []regexLiteral {
+func regexBodyLiterals(re *regexp.Regexp, literals []RegexText) []RegexText {
 	prefix, _ := re.LiteralPrefix()
-	var out []regexLiteral
-	seen := make(map[regexLiteral]struct{})
+	var out []RegexText
+	seen := make(map[RegexText]struct{})
 	if strings.ContainsRune(prefix, utf8.RuneError) {
 		prefix = ""
 	}
 	if prefix != "" {
-		out = append(out, regexLiteral{text: prefix})
+		out = append(out, RegexText{Text: prefix})
 		seen[out[0]] = struct{}{}
 	}
 	for _, literal := range literals {
-		if _, ok := seen[literal]; ok || (prefix != "" && !literal.fold && strings.Contains(prefix, literal.text)) {
+		if _, ok := seen[literal]; ok || (prefix != "" && !literal.Fold && strings.Contains(prefix, literal.Text)) {
 			continue
 		}
 		seen[literal] = struct{}{}
@@ -1193,26 +1200,26 @@ func regexBodyLiterals(re *regexp.Regexp, literals []regexLiteral) []regexLitera
 }
 
 // regexLiteralTexts passes the same required text to the substring planner.
-func regexLiteralTexts(literals []regexLiteral) []string {
+func regexLiteralTexts(literals []RegexText) []string {
 	texts := make([]string, len(literals))
 	for i, literal := range literals {
-		texts[i] = literal.text
+		texts[i] = literal.Text
 	}
 	return texts
 }
 
-// regexLiteral is text every regex match contains and whether it folds case.
-type regexLiteral struct {
-	text string
-	fold bool
+// RegexText is text required by every match and whether it folds case.
+type RegexText struct {
+	Text string
+	Fold bool
 }
 
 // requiredLiterals returns safe fixed runs in pattern order. SQLite lower folds
 // ASCII only, while Go also folds K and S to non-ASCII.
-func requiredLiterals(pattern string) []regexLiteral {
+func requiredLiterals(pattern string) []RegexText {
 	// regexp.Compile has already validated the pattern.
 	re, _ := syntax.Parse(pattern, syntax.Perl)
-	var literals []regexLiteral
+	var literals []RegexText
 	var visit func(*syntax.Regexp)
 	visit = func(re *syntax.Regexp) {
 		switch re.Op {
@@ -1225,7 +1232,7 @@ func requiredLiterals(pattern string) []regexLiteral {
 					if fold {
 						text = strings.ToLower(text)
 					}
-					literals = append(literals, regexLiteral{text: text, fold: fold})
+					literals = append(literals, RegexText{Text: text, Fold: fold})
 				}
 				run = nil
 			}
@@ -1254,15 +1261,20 @@ func requiredLiterals(pattern string) []regexLiteral {
 	return literals
 }
 
-// LiteralPrefix extracts a required literal prefix from a regex for use
-// as a cheap SQL LIKE prefilter. Returns "" when no literal prefix exists.
-func LiteralPrefix(pattern string) string {
-	re, err := regexp.Compile(pattern)
-	if err != nil {
-		return ""
-	}
+// RegexRequiredText returns a usable prefix or sole required run for replica filters.
+func RegexRequiredText(re *regexp.Regexp) []RegexText {
+	literals := requiredLiterals(re.String())
 	prefix, _ := re.LiteralPrefix()
-	return prefix
+	if !strings.ContainsRune(prefix, 0) {
+		literals = regexBodyLiterals(re, literals)
+	}
+	if len(literals) <= 1 {
+		return literals
+	}
+	if prefix != "" && !strings.ContainsRune(prefix, 0) && !strings.ContainsRune(prefix, utf8.RuneError) {
+		return literals[:1]
+	}
+	return nil
 }
 
 // errFTSUnavailable is returned by the "fts" and "hybrid" content-search

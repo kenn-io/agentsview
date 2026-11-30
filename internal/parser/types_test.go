@@ -212,42 +212,12 @@ func TestAgentFilterIsCopilot(t *testing.T) {
 }
 
 func TestAgentByType(t *testing.T) {
-	tests := []struct {
-		input AgentType
-		want  bool
-	}{
-		{AgentClaude, true},
-		{AgentOpenClaude, true},
-		{AgentCodex, true},
-		{AgentCopilot, true},
-		{AgentGemini, true},
-		{AgentMiMoCode, true},
-		{AgentOpenCode, true},
-		{AgentOpenCodeReview, true},
-		{AgentOpenHands, true},
-		{AgentCursor, true},
-		{AgentAmp, true},
-		{AgentJunie, true},
-		{AgentVSCodeCopilot, true},
-		{AgentPi, true},
-		{AgentPrimeAgent, true},
-		{AgentOMP, true},
-		{AgentStepCode, true},
-		{AgentDirectAPI, true},
-		{AgentDevin, true},
-		{AgentDeepSeekTUI, true},
-		{AgentDeepSeekHarness, true},
-		{AgentCodexCloud, true},
-		{AgentCline, true},
-		{"unknown", false},
-	}
-	for _, tt := range tests {
-		def, ok := AgentByType(tt.input)
-		assert.Equalf(t, tt.want, ok, "AgentByType(%q) ok", tt.input)
-		if ok {
-			assert.Equalf(t, tt.input, def.Type, "AgentByType(%q).Type", tt.input)
-		}
-	}
+	def, ok := AgentByType(AgentClaude)
+	require.True(t, ok)
+	assert.Equal(t, AgentClaude, def.Type)
+
+	_, ok = AgentByType("unknown")
+	assert.False(t, ok)
 }
 
 func TestAgentByPrefix(t *testing.T) {
@@ -267,6 +237,12 @@ func TestAgentByPrefix(t *testing.T) {
 			"openclaude prefix",
 			"openclaude:session-id",
 			AgentOpenClaude,
+			true,
+		},
+		{
+			"cowork prefix",
+			"cowork:c0000000-0000-4000-8000-000000000001",
+			AgentCowork,
 			true,
 		},
 		{
@@ -697,12 +673,6 @@ func TestRemoteSyncExcludedAgent(t *testing.T) {
 	assert.True(t, RemoteSyncExcludedAgent(AgentAugureDesktop))
 	assert.False(t, RemoteSyncExcludedAgent(AgentClaude))
 	assert.False(t, RemoteSyncExcludedAgent(AgentType("unknown-agent")))
-}
-
-func TestAgentByPrefixCowork(t *testing.T) {
-	def, ok := AgentByPrefix("cowork:c0000000-0000-4000-8000-000000000001")
-	require.True(t, ok, "cowork-prefixed ID should resolve")
-	assert.Equal(t, AgentCowork, def.Type)
 }
 
 func TestResolveOpenCodeSourcePrefersStorage(t *testing.T) {

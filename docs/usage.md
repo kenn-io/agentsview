@@ -14,10 +14,7 @@ Session providers**, where you can configure those sources.
 
 Once your archive has sessions and none is selected, AgentsView shows the
 analytics dashboard. It gives you an overview of your agent activity across all
-projects, even when sidebar filters hide every session. First-time users with
-session history also see a **Get started** checklist for opening a session,
-searching history, viewing token use, and exploring insights; it disappears once
-completed or dismissed.
+projects, even when sidebar filters hide every session.
 
 ![Analytics dashboard](/docs/assets/generated/screenshots/dashboard.png)
 
@@ -520,8 +517,10 @@ costs.
   multiple labels to require all of them. You can create labels through the
   [CLI or API](/docs/session-api/#agentsview-session-label).
 - **Pull request.** Enter `owner/repo#123` and press Enter to find sessions
-  whose retained prompts mention that pull request or whose transcript has a
-  structured link. A mention does not establish that the session worked on it.
+  whose retained prompts or commands mention that pull request, whose transcript
+  has a structured link, or whose `git push --porcelain` report shows an update
+  to its head branch when push link lookup is enabled. A mention does not
+  establish that the session worked on it.
 - **Min Prompts.** Filter to sessions with at least 2, 3, 5, or 10 user
   messages.
 - **Hide single-turn.** Hide sessions with one or fewer user messages (shown by
@@ -662,8 +661,9 @@ choose one under **Layout** in the session header's **View** menu, or set one in
 | Stream  | Chat without speaker labels                |
 | Skim    | One line per message and tool call         |
 
-All four layouts share one reading column. Choose **Default**, **Wider**, or
-**Full** under **Settings > Appearance > Reading width** to control its width.
+All four layouts share one reading column. To control its width, choose
+**Default**, **Wider**, or **Full** under **Reading width** in the session
+header's **View** menu, or under **Settings > Appearance > Reading width**.
 
 ### Focused transcript mode
 
@@ -1202,6 +1202,9 @@ in-flight work.
 
 These actions let you resume where you left off without manually navigating to
 the project directory.
+
+Choose **Copy link to message** in a message's controls to copy a link that
+opens that message.
 
 ### The agentsview:// URL scheme
 

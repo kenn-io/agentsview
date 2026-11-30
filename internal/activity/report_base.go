@@ -60,6 +60,14 @@ func BuildReportArtifacts(
 		if err != nil {
 			return CandidateArtifacts{}, Progress{}, err
 		}
+		if len(ancestors.ParentTitles) > 0 {
+			sessions = slices.Clone(sessions)
+			for i := range sessions {
+				if title := ancestors.ParentTitles[sessions[i].SessionID]; title != "" {
+					sessions[i].Title = title
+				}
+			}
+		}
 	}
 	sweepIDs := slices.Clone(ids)
 	hidden := make(map[string]bool)

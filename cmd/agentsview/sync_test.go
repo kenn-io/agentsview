@@ -1988,52 +1988,40 @@ func TestDoSyncPrintsStatusBeforeWaitingForDaemonStartup(t *testing.T) {
 	env.assertNoLocalDB(t)
 }
 
-func TestDoSyncFullSkipsRedundantDaemonInitialSync(t *testing.T) {
-	env := newSyncCLIEnv(t)
-	ts := syncRouteTestServer(t, func(w http.ResponseWriter, r *http.Request) {
-		if !assert.Equal(t, "/api/v1/resync", r.URL.Path) {
-			return
-		}
-		writeDoneSSE(t, w, agentsync.SyncStats{})
-	})
-	endpoint := serverEndpoint(t, ts)
-	var skipInitialSync bool
-	stubStartBackgroundServeForTransport(t, func(
-		_ context.Context, cfg *config.Config, _ time.Duration, _ bool,
-	) (*DaemonRuntime, error) {
-		skipInitialSync = cfg.SkipInitialSync
-		return &DaemonRuntime{Host: endpoint.Host, Port: endpoint.Port}, nil
-	})
-
-	hadFailures := doSync(t.Context(), SyncConfig{Full: true})
-
-	assert.False(t, hadFailures)
-	assert.True(t, skipInitialSync)
-	env.assertNoLocalDB(t)
-}
-
 func TestDoSyncSkipsRedundantDaemonInitialSync(t *testing.T) {
-	env := newSyncCLIEnv(t)
-	ts := syncRouteTestServer(t, func(w http.ResponseWriter, r *http.Request) {
-		if !assert.Equal(t, "/api/v1/sync", r.URL.Path) {
-			return
-		}
-		writeDoneSSE(t, w, agentsync.SyncStats{})
-	})
-	endpoint := serverEndpoint(t, ts)
-	var skipInitialSync bool
-	stubStartBackgroundServeForTransport(t, func(
-		_ context.Context, cfg *config.Config, _ time.Duration, _ bool,
-	) (*DaemonRuntime, error) {
-		skipInitialSync = cfg.SkipInitialSync
-		return &DaemonRuntime{Host: endpoint.Host, Port: endpoint.Port}, nil
-	})
+	tests := []struct {
+		name     string
+		cfg      SyncConfig
+		wantPath string
+	}{
+		{name: "incremental", cfg: SyncConfig{}, wantPath: "/api/v1/sync"},
+		{name: "full", cfg: SyncConfig{Full: true}, wantPath: "/api/v1/resync"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := newSyncCLIEnv(t)
+			ts := syncRouteTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+				if !assert.Equal(t, tt.wantPath, r.URL.Path) {
+					return
+				}
+				writeDoneSSE(t, w, agentsync.SyncStats{})
+			})
+			endpoint := serverEndpoint(t, ts)
+			var skipInitialSync bool
+			stubStartBackgroundServeForTransport(t, func(
+				_ context.Context, cfg *config.Config, _ time.Duration, _ bool,
+			) (*DaemonRuntime, error) {
+				skipInitialSync = cfg.SkipInitialSync
+				return &DaemonRuntime{Host: endpoint.Host, Port: endpoint.Port}, nil
+			})
 
-	hadFailures := doSync(t.Context(), SyncConfig{})
+			hadFailures := doSync(t.Context(), tt.cfg)
 
-	assert.False(t, hadFailures)
-	assert.True(t, skipInitialSync)
-	env.assertNoLocalDB(t)
+			assert.False(t, hadFailures)
+			assert.True(t, skipInitialSync)
+			env.assertNoLocalDB(t)
+		})
+	}
 }
 
 func TestDoSyncRemoteHostKeepsDaemonInitialLocalSync(t *testing.T) {

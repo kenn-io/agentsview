@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { gettingStarted } from "../../stores/gettingStarted.svelte.js";
   import { m } from "../../i18n/index.js";
   import {
     Button,
     IconButton,
     KbdBadge,
+    overlayScrollbars,
     SegmentedControl,
     type SegmentedControlOption,
   } from "@kenn-io/kit-ui";
@@ -35,6 +35,7 @@
     SearchMode,
   } from "../../stores/search.svelte.js";
 
+  let paletteEl = $state<HTMLDivElement>();
   let hintStatus = $state<VectorBuildStatus | null>(null);
   $effect(() => {
     if (searchStore.mode !== "fulltext") return;
@@ -129,7 +130,6 @@
   function handleInput(e: Event) {
     const target = e.target as HTMLInputElement;
     inputValue = target.value;
-    if (inputValue.trim()) gettingStarted.complete("search");
     selectedIndex = 0;
 
     if (isServerSearchQuery(inputValue)) {
@@ -315,7 +315,7 @@
   onmouseup={handleOverlayMouseup}
   onkeydown={handleKeydown}
 >
-  <div class="palette">
+  <div class="palette" bind:this={paletteEl}>
     <div class="palette-input-wrap">
       <SearchIcon class="search-icon" size="14" strokeWidth="2" aria-hidden="true" />
       <input
@@ -399,7 +399,11 @@
       {showSearchResults && searchStore.isSearching ? m.command_palette_searching() : ""}
     </div>
 
-    <div class="palette-results" aria-busy={showSearchResults && searchStore.isSearching}>
+    <div
+      class="palette-results"
+      aria-busy={showSearchResults && searchStore.isSearching}
+      {@attach overlayScrollbars({ axis: "y", host: paletteEl })}
+    >
       {#if showSearchResults}
         {#if searchStore.isSearching}
           <!-- Placeholder rows shaped like results keep the palette at a

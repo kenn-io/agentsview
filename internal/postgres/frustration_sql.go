@@ -48,7 +48,9 @@ import (
 // have. Each OFFSET 0 keeps the planner from inlining a subquery and
 // computing a column once per reference. The first level copies the content
 // once, so later steps do not each decompress the stored value.
-const pgFrustrationPromptsSQL = `
+const pgFrustrationScanMarker = `/* frustration prompt scan */`
+
+const pgFrustrationPromptsSQL = pgFrustrationScanMarker + `
 	SELECT id, %s::text, false, ''
 	FROM sessions
 	WHERE id = ANY($1)

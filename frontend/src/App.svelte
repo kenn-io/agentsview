@@ -48,7 +48,7 @@
 </script>
 
 <script lang="ts">
-  import { FlashBanner, showFlash } from "@kenn-io/kit-ui";
+  import { FlashBanner, overlayScrollbars, showFlash } from "@kenn-io/kit-ui";
   import { onMount, untrack } from "svelte";
   import AppHeader from "./lib/components/layout/AppHeader.svelte";
   import ThreeColumnLayout from "./lib/components/layout/ThreeColumnLayout.svelte";
@@ -103,7 +103,6 @@
   import { setAuthToken, getAuthToken, setServerUrl } from "./lib/api/runtime.js";
   import { setupVisibilityHealthCheck } from "./lib/utils/health.js";
   import { LIVE_SESSION_API_VERSION } from "./lib/api/remoteVersion.js";
-  import { gettingStarted } from "./lib/stores/gettingStarted.svelte.js";
   import { reportTelemetry, setupTelemetryReporting } from "./lib/utils/telemetry.js";
   import { registerShortcuts } from "./lib/utils/keyboard.js";
   import { shouldAutoSwitchTranscriptModeToNormal } from "./lib/utils/transcript-mode.js";
@@ -146,21 +145,25 @@
       }
     | undefined = $state(undefined);
 
-  // Load active session's messages when selection changes.
-  // Only track activeSessionId and activeSessionLoadVersion (bumped
-  // when a not-found session recovers, so the same id reloads) —
-  // untrack the rest to prevent reactive loops from
-  // messages.loading / messages.messages.
+  // Reload messages when the route, selection, recovery version, or remote live availability changes.
+  // Untrack message state to prevent reactive loops.
   let lastMessageLoadSessionId: string | null = null;
+  let lastMessageLoadRoute: typeof router.route | null = null;
+  let lastMessageLoadVersion: number | null = null;
+  let lastMessageLoadLiveAllowed: boolean | null = null;
   $effect(() => {
     const route = router.route;
     const id = sessions.activeSessionId;
     const liveAllowed = remoteLiveAllowed;
-    void sessions.activeSessionLoadVersion;
+    const loadVersion = sessions.activeSessionLoadVersion;
     let current = true;
     untrack(() => {
       const idChanged = id !== lastMessageLoadSessionId;
+      const liveOnly = !idChanged && route === lastMessageLoadRoute && loadVersion === lastMessageLoadVersion && liveAllowed !== lastMessageLoadLiveAllowed;
       lastMessageLoadSessionId = id;
+      lastMessageLoadRoute = route;
+      lastMessageLoadVersion = loadVersion;
+      lastMessageLoadLiveAllowed = liveAllowed;
       if (route !== "sessions") {
         sessions.cancelRouteReads();
         messages.cancelInFlight();
@@ -185,7 +188,7 @@
         (ui.pendingScrollSession === null ||
           ui.pendingScrollSession === id ||
           (!idChanged && ui.pendingScrollSession === router.sessionId));
-      if (!pendingMatchesSession) {
+      if (!pendingMatchesSession && !liveOnly) {
         ui.clearSelection();
         ui.pendingScrollOrdinal = null;
         ui.pendingScrollSession = null;
@@ -640,7 +643,6 @@
       // Wait for the URL to name the session, so a stale selection left from another page is not counted.
       if (session && session.id === activeId && routedId === activeId && activeId !== viewedSessionId) {
         viewedSessionId = activeId;
-        gettingStarted.complete("session");
         reportTelemetry("session_viewed", { agent: session.agent });
       }
     });
@@ -694,28 +696,29 @@
     });
   });
 
+  let linkedMsgParam = $derived(router.params["msg"] ?? null);
+  let linkedCallParam = $derived(router.params["call"]);
+  let linkedToolUseId = $derived(router.params["tool_use_id"]);
+  let linkedRevision = $derived(router.params["rev"]);
+  let linkedFingerprint = $derived(router.params["fp"]);
+
   // Deep-link: apply the ?msg param. Kept separate from the
   // hydration effect above so scroll intent is not re-applied
   // every time hydration state changes.
   $effect(() => {
     const sid = router.sessionId;
-    const msgParam = router.params["msg"] ?? null;
-    const call = parseScrollCall(
-      router.params["call"],
-      router.params["tool_use_id"],
-      router.params["rev"],
-      router.params["fp"],
-    );
+    const msgParam = linkedMsgParam;
+    const call = parseScrollCall(linkedCallParam, linkedToolUseId, linkedRevision, linkedFingerprint);
     untrack(() => {
+      ui.linkedMessage = null;
       if (!sid || !msgParam) return;
       if (msgParam === "last") {
         ui.pendingScrollOrdinal = -1;
         ui.pendingScrollSession = sid;
-      } else {
-        const ordinal = parseInt(msgParam, 10);
-        if (Number.isFinite(ordinal)) {
-          ui.scrollToOrdinal(ordinal, sid, call);
-        }
+      } else if (/^\d+$/.test(msgParam)) {
+        const ordinal = Number(msgParam);
+        ui.linkedMessage = { sessionId: sid, ordinal };
+        ui.scrollToOrdinal(ordinal, sid, call);
       }
     });
   });
@@ -833,6 +836,8 @@
     }
   });
 
+  let pageScrollHost: HTMLDivElement | undefined = $state(undefined);
+
   onMount(() => {
     globalAuthToken = getAuthToken();
     settings.load();
@@ -907,37 +912,41 @@
 
 <FlashBanner toneLabels={{ danger: m.settings_save_error_label() }} />
 
-{#if router.route === "usage" || router.route === "token-usage"}
-  <div class="page-scroll">
-    <UsagePage />
-  </div>
-{:else if router.route === "activity"}
-  <div class="page-scroll">
-    <ActivityPage />
-  </div>
-{:else if router.route === "recall"}
-  <div class="page-scroll">
-    <RecallPage />
-  </div>
-{:else if router.route === "quality"}
-  <div class="page-scroll">
-    <QualityPage />
-  </div>
-{:else if router.route === "friction"}
-  <div class="page-scroll">
-    <FrictionPage />
-  </div>
-{:else if router.route === "pinned"}
-  <div class="page-scroll">
-    <PinnedPage />
-  </div>
-{:else if router.route === "trash"}
-  <div class="page-scroll">
-    <TrashPage />
-  </div>
-{:else if router.route === "recent-edits"}
-  <div class="page-scroll">
-    <RecentEditsPage />
+{#if router.route === "usage" || router.route === "token-usage" || router.route === "activity" || router.route === "recall" || router.route === "quality" || router.route === "friction" || router.route === "pinned" || router.route === "trash" || router.route === "recent-edits"}
+  <div class="page-scroll-host" bind:this={pageScrollHost}>
+    {#if router.route === "usage" || router.route === "token-usage"}
+      <div class="page-scroll" {@attach overlayScrollbars({ axis: "y", host: pageScrollHost })}>
+        <UsagePage />
+      </div>
+    {:else if router.route === "activity"}
+      <div class="page-scroll" {@attach overlayScrollbars({ axis: "y", host: pageScrollHost })}>
+        <ActivityPage />
+      </div>
+    {:else if router.route === "recall"}
+      <div class="page-scroll" {@attach overlayScrollbars({ axis: "y", host: pageScrollHost })}>
+        <RecallPage />
+      </div>
+    {:else if router.route === "quality"}
+      <div class="page-scroll" {@attach overlayScrollbars({ axis: "y", host: pageScrollHost })}>
+        <QualityPage />
+      </div>
+    {:else if router.route === "friction"}
+      <div class="page-scroll" {@attach overlayScrollbars({ axis: "y", host: pageScrollHost })}>
+        <FrictionPage />
+      </div>
+    {:else if router.route === "pinned"}
+      <div class="page-scroll" {@attach overlayScrollbars({ axis: "y", host: pageScrollHost })}>
+        <PinnedPage />
+      </div>
+    {:else if router.route === "trash"}
+      <div class="page-scroll" {@attach overlayScrollbars({ axis: "y", host: pageScrollHost })}>
+        <TrashPage />
+      </div>
+    {:else if router.route === "recent-edits"}
+      <div class="page-scroll" {@attach overlayScrollbars({ axis: "y", host: pageScrollHost })}>
+        <RecentEditsPage />
+      </div>
+    {/if}
   </div>
 {:else if router.route === "data"}
   <div class="fixed-page-host">
@@ -1062,21 +1071,25 @@
 {/if}
 
 <style>
+  .page-scroll-host {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
   .page-scroll {
     flex: 1;
     min-height: 0;
     overflow-y: auto;
-    /* Reserve the scrollbar's width up front so centered columns and
-       right-aligned controls do not shift when content first makes the page
-       scroll. */
-    scrollbar-gutter: stable;
   }
 
-  /* Match the transcript's reading column and scrollbar inset. */
+  /* Match the transcript's reading column. */
   :global(.session-live-notice) {
-    --column-inset: calc((100% - var(--transcript-scrollbar, 0px) - var(--reading-column)) / 2);
+    --column-inset: calc((100% - var(--reading-column)) / 2);
     flex-shrink: 0;
-    margin: 8px calc(max(12px, var(--column-inset)) + var(--transcript-scrollbar, 0px)) 0 max(12px, var(--column-inset));
+    margin: 8px max(12px, var(--column-inset)) 0;
   }
 
   :global(.session-live-notice .state-notice__description) {

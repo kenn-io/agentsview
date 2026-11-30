@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -55,6 +56,222 @@ func (f *frustrationFixture) open(t *testing.T) *Store {
 
 func waitFrustrationSave(store *Store) {
 	store.runtimeState().frustrationSaves.wg.Wait()
+}
+
+type frustrationOverlapTracer struct {
+	queries atomic.Int32
+	overlap chan struct{}
+}
+
+func (tracer *frustrationOverlapTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if strings.Contains(data.SQL, pgFrustrationScanMarker) {
+		if tracer.queries.Add(1) == 2 {
+			close(tracer.overlap)
+		}
+		select {
+		case <-tracer.overlap:
+		case <-ctx.Done():
+		}
+	}
+	return ctx
+}
+
+func (*frustrationOverlapTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+type frustrationBlockedTracer struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (tracer *frustrationBlockedTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if strings.Contains(data.SQL, pgFrustrationScanMarker) {
+		tracer.started <- struct{}{}
+		select {
+		case <-tracer.release:
+		case <-ctx.Done():
+		}
+	}
+	return ctx
+}
+
+func (*frustrationBlockedTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func TestFrustrationConcurrentScansLeaveConnection(t *testing.T) {
+	t.Parallel()
+	f := newFrustrationFixture(t, "agentsview")
+	tracer := &frustrationBlockedTracer{started: make(chan struct{}, 3), release: make(chan struct{})}
+	reader := tracedContentReader(t, f.open(t), tracer)
+	reader.DB().SetMaxOpenConns(3)
+	ctx, cancel := context.WithTimeout(f.ctx, 10*time.Second)
+	defer cancel()
+	done := make(chan error, 3)
+	for range 3 {
+		go func() {
+			_, _, err := reader.scanFrustrationCounts(ctx, []string{"one", "two"}, f.versionColumn)
+			done <- err
+		}()
+	}
+	defer func() {
+		close(tracer.release)
+		for range 3 {
+			assert.NoError(t, <-done)
+		}
+	}()
+	for range 2 {
+		select {
+		case <-tracer.started:
+		case <-ctx.Done():
+			t.Fatal("scans did not start")
+		}
+	}
+	select {
+	case <-tracer.started:
+		t.Fatal("third scan took the reserved connection")
+	case <-time.After(time.Second):
+	}
+	readCtx, cancelRead := context.WithTimeout(ctx, time.Second)
+	defer cancelRead()
+	var one int
+	require.NoError(t, reader.DB().QueryRowContext(readCtx, "SELECT 1").Scan(&one))
+	assert.Equal(t, 1, one)
+}
+
+func TestFrustrationCountsParallelScan(t *testing.T) {
+	t.Parallel()
+	f := newFrustrationFixture(t, "agentsview")
+	store := f.open(t)
+	_, err := f.pg.ExecContext(f.ctx, `INSERT INTO sessions (id, machine, project, agent, message_count, user_message_count, quality_signal_version, created_at)
+		SELECT 'batch-' || n, 'host', CASE WHEN n % 2 = 0 THEN 'project-a' ELSE 'project-b' END, 'claude', 1, 1, 1, now() FROM generate_series(1, 500) n`)
+	require.NoError(t, err)
+	_, err = f.pg.ExecContext(f.ctx, `INSERT INTO messages (session_id, ordinal, role, content)
+		SELECT 'batch-' || n, 0, 'user', CASE n % 3 WHEN 0 THEN 'this is broken' WHEN 1 THEN 'all is well' ELSE 'もういい、this is broken' END FROM generate_series(1, 500) n`)
+	require.NoError(t, err)
+	ids := make([]string, 500)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("batch-%d", i+1)
+	}
+	wantCounts, wantVersions, err := store.scanFrustrationSlice(f.ctx, ids, f.versionColumn)
+	require.NoError(t, err)
+	require.Len(t, wantVersions, 500)
+	require.NotContains(t, wantCounts, "batch-1")
+	tracer := &frustrationOverlapTracer{overlap: make(chan struct{})}
+	reader := tracedContentReader(t, store, tracer)
+	ctx, cancel := context.WithTimeout(f.ctx, 10*time.Second)
+	defer cancel()
+	counts, versions, err := reader.scanFrustrationCounts(ctx, ids, f.versionColumn)
+	require.NoError(t, err)
+	assert.Equal(t, wantCounts, counts)
+	assert.Equal(t, wantVersions, versions)
+	assert.EqualValues(t, 4, tracer.queries.Load())
+
+	tx, err := reader.beginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	require.NoError(t, err)
+	defer tx.Rollback()
+	counts, versions, err = reader.readView(tx).scanFrustrationCounts(ctx, ids, f.versionColumn)
+	require.NoError(t, err)
+	assert.Equal(t, wantCounts, counts)
+	assert.Equal(t, wantVersions, versions)
+	assert.EqualValues(t, 5, tracer.queries.Load())
+
+	reader.DB().SetMaxOpenConns(5)
+	counts, versions, err = reader.scanFrustrationCounts(ctx, ids, f.versionColumn)
+	require.NoError(t, err)
+	assert.Equal(t, wantCounts, counts)
+	assert.Equal(t, wantVersions, versions)
+	assert.EqualValues(t, 7, tracer.queries.Load())
+
+	counter := &signalRowsCounter{storeExecutor: reader.pg}
+	reader.pg = counter
+	canceled, cancelScan := context.WithCancel(f.ctx)
+	cancelScan()
+	counts, versions, err = reader.scanFrustrationCounts(canceled, ids, f.versionColumn)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Nil(t, counts)
+	assert.Nil(t, versions)
+	assert.Zero(t, counter.scans.Load(), "a canceled scan must not start worker queries")
+
+	for i, project := range []string{"project-a", "project-b"} {
+		want := 0
+		for n := 1; n <= 500; n++ {
+			if n%2 == i {
+				want += wantCounts[fmt.Sprintf("batch-%d", n)]
+			}
+		}
+		result, err := store.GetAnalyticsSignals(f.ctx, db.AnalyticsFilter{Project: project})
+		require.NoError(t, err)
+		assert.Equal(t, 250, result.QualityHealth.ComputedSessions)
+		assert.Equal(t, want, result.QualityHealth.Totals.FrustrationMarkerCount)
+	}
+}
+
+type frustrationSyncTracer struct {
+	queries   atomic.Int32
+	firstRead chan struct{}
+	synced    chan struct{}
+}
+
+type frustrationQueryKey struct{}
+
+// TraceQueryStart holds the second prompt read until a sync commits.
+func (tracer *frustrationSyncTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if !strings.Contains(data.SQL, pgFrustrationScanMarker) {
+		return ctx
+	}
+	n := tracer.queries.Add(1)
+	if n == 2 {
+		select {
+		case <-tracer.synced:
+		case <-ctx.Done():
+		}
+	}
+	return context.WithValue(ctx, frustrationQueryKey{}, n)
+}
+
+func (tracer *frustrationSyncTracer) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryEndData) {
+	if ctx.Value(frustrationQueryKey{}) == int32(1) {
+		close(tracer.firstRead)
+	}
+}
+
+func TestFrustrationCountsParallelScanSeesOneCommittedSync(t *testing.T) {
+	t.Parallel()
+	f := newFrustrationFixture(t, "agentsview")
+	tracer := &frustrationSyncTracer{firstRead: make(chan struct{}), synced: make(chan struct{})}
+	reader := tracedContentReader(t, f.open(t), tracer)
+	ctx, cancel := context.WithTimeout(f.ctx, 10*time.Second)
+	defer cancel()
+	type scanResult struct {
+		counts   map[string]int
+		versions map[string]string
+		err      error
+	}
+	done := make(chan scanResult, 1)
+	go func() {
+		counts, versions, err := reader.scanFrustrationCounts(ctx, []string{"one", "two"}, f.versionColumn)
+		done <- scanResult{counts, versions, err}
+	}()
+	select {
+	case <-tracer.firstRead:
+	case <-ctx.Done():
+		t.Fatal("no slice finished reading")
+	}
+	// One sync clears the marker from both sessions after one slice has read.
+	tx, err := f.pg.BeginTx(f.ctx, nil)
+	require.NoError(t, err)
+	defer tx.Rollback()
+	_, err = tx.ExecContext(f.ctx, `UPDATE messages SET content = 'all is well' WHERE session_id IN ('one', 'two')`)
+	require.NoError(t, err)
+	_, err = tx.ExecContext(f.ctx, `UPDATE sessions SET updated_at = now() WHERE id IN ('one', 'two')`)
+	require.NoError(t, err)
+	require.NoError(t, tx.Commit())
+	close(tracer.synced)
+	got := <-done
+	require.NoError(t, got.err)
+	assert.Empty(t, got.counts)
+	versions, err := db.ScanTrendVersions(f.pg.QueryContext(ctx, `SELECT id, `+frustrationSessionVersion(f.versionColumn)+` FROM sessions WHERE id = ANY($1)`, []string{"one", "two"}))
+	require.NoError(t, err)
+	assert.Equal(t, versions, got.versions)
+	assert.EqualValues(t, 3, tracer.queries.Load())
 }
 
 func TestFrustrationSaveDoesNotRetryUnwritableCounts(t *testing.T) {
@@ -570,6 +787,45 @@ func TestFrustrationFillSkipsTimedOutChunk(t *testing.T) {
 	require.Equal(t, 1, count, "later chunk should finish after a timeout")
 }
 
+func TestFrustrationFillTimeoutWaitingForScanBudget(t *testing.T) {
+	previous := frustrationFillChunkTimeout
+	frustrationFillChunkTimeout = time.Second
+	t.Cleanup(func() { frustrationFillChunkTimeout = previous })
+	f := newFrustrationFixture(t, "agentsview")
+	tracer := &frustrationBlockedTracer{started: make(chan struct{}, 3), release: make(chan struct{})}
+	reader := tracedContentReader(t, f.open(t), tracer)
+	reader.DB().SetMaxOpenConns(3)
+	ctx, cancel := context.WithTimeout(f.ctx, 10*time.Second)
+	defer cancel()
+	done := make(chan error, 2)
+	for range 2 {
+		go func() {
+			_, _, err := reader.scanFrustrationCounts(ctx, []string{"one", "two"}, f.versionColumn)
+			done <- err
+		}()
+	}
+	defer func() {
+		close(tracer.release)
+		for range 2 {
+			assert.NoError(t, <-done)
+		}
+	}()
+	for range 2 {
+		select {
+		case <-tracer.started:
+		case <-ctx.Done():
+			t.Fatal("scans did not start")
+		}
+	}
+	err := reader.fillFrustrationCounts(ctx, []string{"one", "two"}, f.versionColumn)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	select {
+	case <-tracer.started:
+		t.Fatal("fill started a scan while waiting for the budget")
+	default:
+	}
+}
+
 func TestFrustrationFillDeploymentGates(t *testing.T) {
 	testPGURL(t)
 	for _, scenario := range []string{"read-only", "read-only-transaction", "writable"} {
@@ -604,10 +860,11 @@ func TestFrustrationFillDeploymentGates(t *testing.T) {
 
 type signalRowsCounter struct {
 	storeExecutor
-	reads   atomic.Int32
-	scans   atomic.Int32
-	entered chan struct{}
-	gate    chan struct{}
+	reads        atomic.Int32
+	scans        atomic.Int32
+	scanSessions atomic.Int32
+	entered      chan struct{}
+	gate         chan struct{}
 }
 
 // flightWaitContext signals when the second request starts waiting on its flight.
@@ -646,6 +903,7 @@ func (c *signalRowsCounter) QueryContext(ctx context.Context, query string, args
 	}
 	if strings.Contains(query, "SELECT session_id, NULL") {
 		c.scans.Add(1)
+		c.scanSessions.Add(int32(len(args[0].([]string))))
 	}
 	return c.storeExecutor.QueryContext(ctx, query, args...)
 }
@@ -654,18 +912,18 @@ func TestFrustrationFillConcurrentSignalsShareOneLoad(t *testing.T) {
 	f := newFrustrationFixture(t, "agentsview")
 	store := f.open(t)
 	require.NotEmpty(t, store.keptAnalyticsVersion(f.ctx, "signals|{}"))
-	_, err := f.pg.ExecContext(f.ctx, `INSERT INTO session_frustration_counts(session_id,session_version,rules_version,marker_count) VALUES ('one','stale',0,0)`)
+	_, err := f.pg.ExecContext(f.ctx, `INSERT INTO session_frustration_counts(session_id,session_version,rules_version,marker_count) VALUES ('one','stale',0,0), ('two','stale',0,0)`)
 	require.NoError(t, err)
 	tx, err := f.pg.BeginTx(f.ctx, nil)
 	require.NoError(t, err)
 	defer tx.Rollback()
-	_, err = tx.ExecContext(f.ctx, `SELECT 1 FROM session_frustration_counts WHERE session_id='one' FOR UPDATE`)
+	_, err = tx.ExecContext(f.ctx, `SELECT 1 FROM session_frustration_counts WHERE session_id IN ('one', 'two') FOR UPDATE`)
 	require.NoError(t, err)
 	counter := &signalRowsCounter{storeExecutor: store.pg, entered: make(chan struct{}), gate: make(chan struct{})}
 	store.pg = counter
 	stop := store.StartFrustrationFill(f.ctx)
 	defer func() { tx.Rollback(); stop() }()
-	require.Eventually(t, func() bool { return counter.scans.Load() == 1 }, 10*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { return counter.scanSessions.Load() == 2 }, 10*time.Second, 10*time.Millisecond)
 	type response struct {
 		result db.SignalsAnalyticsResponse
 		err    error
@@ -706,7 +964,8 @@ func TestFrustrationFillConcurrentSignalsShareOneLoad(t *testing.T) {
 	}
 	// One row read confirms both requests reached the kept.Reads flight during the fill.
 	require.EqualValues(t, 1, counter.reads.Load())
-	require.EqualValues(t, 2, counter.scans.Load())
+	// The fill and the one shared load each scan both sessions once.
+	require.EqualValues(t, 4, counter.scanSessions.Load())
 }
 
 func TestFrustrationSaveSkipsConcurrentInsert(t *testing.T) {

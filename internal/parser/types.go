@@ -1560,6 +1560,10 @@ const SessionKindNonInteractive = "non-interactive"
 // is the roborev feature tag (`codex exec --thread-source roborev`).
 const SessionKindRoborev = "roborev"
 
+// SessionKindMuseBackground marks a Muse Personal scheduled job or upkeep
+// pass that Muse started itself, rather than a conversation with the person.
+const SessionKindMuseBackground = "muse-background"
+
 // FileInfo holds file system metadata for a session source file.
 type FileInfo struct {
 	Path   string
@@ -1597,13 +1601,14 @@ type CodexMessageOrigin struct {
 
 // ParsedSession holds session metadata extracted from a JSONL file.
 type ParsedSession struct {
-	CodexFork  *CodexForkInfo `json:"-"`
-	ID         string
-	Project    string
-	Machine    string
-	Agent      AgentType
-	AgentLabel string
-	Entrypoint string
+	RecordedProject bool           `json:"-"`
+	CodexFork       *CodexForkInfo `json:"-"`
+	ID              string
+	Project         string
+	Machine         string
+	Agent           AgentType
+	AgentLabel      string
+	Entrypoint      string
 	// SessionKind is a provider-owned top-level session classification marker
 	// (for example, Claude Code "bg" or Grok "non-interactive"); empty for
 	// interactive sessions and for agents that do not emit one.
@@ -1669,6 +1674,10 @@ type ParsedSession struct {
 	// claudeRenameSeen preserves explicit title precedence when combining
 	// transcripts, including a /rename command that cleared the title.
 	claudeRenameSeen bool
+	// claudeMetaTitleOnly reports that SessionName came from a sibling
+	// .meta.json sidecar rather than a transcript title record, so transcript
+	// ai-title records keep precedence across subagent continuations.
+	claudeMetaTitleOnly bool
 
 	TotalOutputTokens    int
 	PeakContextTokens    int

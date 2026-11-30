@@ -1152,10 +1152,104 @@ func buildProviderStatHashers(
 // session row guarantees provider_freshness reflects the file state
 // the write actually committed.
 type pendingProviderStatHash struct {
-	agent        parser.AgentType
-	physicalPath string
-	targetKey    string
-	digest       uint64
+	agent         parser.AgentType
+	physicalPath  string
+	targetKey     string
+	digest        uint64
+	metaTargetKey string
+	metaDigest    uint64
+}
+
+func (e *Engine) newPendingProviderStatHash(
+	ctx context.Context,
+	agent parser.AgentType,
+	physicalPath, targetKey string,
+	digest uint64,
+) *pendingProviderStatHash {
+	h := &pendingProviderStatHash{
+		agent:        agent,
+		physicalPath: physicalPath,
+		targetKey:    targetKey,
+		digest:       digest,
+	}
+	if agent == parser.AgentClaude {
+		if metaPath, ok := parser.ClaudeSubagentMetaPath(physicalPath); ok {
+			if e.pathRewriter != nil {
+				h.metaTargetKey = e.pathRewriter(metaPath)
+				h.metaDigest = parser.ClaudeSubagentMetaContentHash(ctx, physicalPath)
+			} else {
+				h.metaTargetKey = metaPath
+				h.metaDigest = parser.ClaudeSubagentMetaStatHash(ctx, physicalPath)
+			}
+		}
+	}
+	return h
+}
+
+func (e *Engine) capturePendingProviderStatHash(
+	ctx context.Context,
+	agent parser.AgentType, physicalPath string,
+) *pendingProviderStatHash {
+	if physicalPath == "" {
+		return nil
+	}
+	hasher, ok := e.sources().providerStatHashers[agent]
+	if !ok {
+		return nil
+	}
+	targetKey := physicalPath
+	if e.pathRewriter != nil {
+		targetKey = e.pathRewriter(physicalPath)
+	}
+	if targetKey == "" {
+		return nil
+	}
+	if e.providerStatDigestEligible(agent) {
+		var digest uint64
+		if agent == parser.AgentClaude {
+			digest = parser.ClaudeMultiFileStatHash(ctx, physicalPath)
+		} else {
+			digest = hasher.ComputeMultiFileStatHash(physicalPath)
+		}
+		return e.newPendingProviderStatHash(
+			ctx, agent, physicalPath, targetKey, digest,
+		)
+	}
+	// Whole-archive remote imports keep temp-file stat digests disabled for
+	// transcripts, but Claude subagent companion titles still track a
+	// content-based digest under the stable rewritten key.
+	if agent == parser.AgentClaude {
+		if h := e.newPendingProviderStatHash(ctx, agent, physicalPath, targetKey, 0); h.metaDigest != 0 {
+			return h
+		}
+	}
+	return nil
+}
+
+func (e *Engine) upsertProviderStatHashPair(
+	ctx context.Context,
+	hash pendingProviderStatHash,
+) {
+	if hash.digest != 0 {
+		if err := e.db.UpsertProviderStatHash(
+			ctx, hash.agent, hash.targetKey, hash.digest,
+		); err != nil {
+			log.Printf(
+				"provider_freshness write for %s/%s: %v",
+				hash.agent, hash.targetKey, err,
+			)
+		}
+	}
+	if hash.metaTargetKey != "" && hash.metaDigest != 0 {
+		if err := e.db.UpsertProviderStatHash(
+			ctx, hash.agent, hash.metaTargetKey, hash.metaDigest,
+		); err != nil {
+			log.Printf(
+				"provider_freshness write for %s/%s: %v",
+				hash.agent, hash.metaTargetKey, err,
+			)
+		}
+	}
 }
 
 // recordProviderStatHash persists the pre-computed per-component stat
@@ -1174,7 +1268,7 @@ func (e *Engine) recordProviderStatHash(
 	ctx context.Context,
 	hash pendingProviderStatHash,
 ) {
-	if hash.digest == 0 {
+	if hash.digest == 0 && hash.metaDigest == 0 {
 		return
 	}
 	if _, ok := e.sources().providerStatHashers[hash.agent]; !ok {
@@ -1183,14 +1277,7 @@ func (e *Engine) recordProviderStatHash(
 	if !e.providerStatHashMetadataVerified(hash) {
 		return
 	}
-	if err := e.db.UpsertProviderStatHash(
-		ctx, hash.agent, hash.targetKey, hash.digest,
-	); err != nil {
-		log.Printf(
-			"provider_freshness write for %s/%s: %v",
-			hash.agent, hash.targetKey, err,
-		)
-	}
+	e.upsertProviderStatHashPair(ctx, hash)
 }
 
 // providerStatHashMetadataVerified prevents Codex freshness from outrunning
@@ -1674,6 +1761,7 @@ func (e *Engine) syncChangedPathsLocked(
 		Phase:  PhaseDiscovering,
 		Detail: "Preparing changed session paths",
 	})
+	ctx = parser.WithClaudeSubagentIndex(ctx, parser.NewLazyClaudeSubagentIndex())
 	ctx = parser.WithProjectRootMemo(ctx)
 	ctx = parser.WithCodexParentInventoryBatch(ctx)
 	ctx = withSettleUnresolvedCodexForks(ctx)
@@ -3071,67 +3159,81 @@ func (e *Engine) swapResyncDatabaseLocked(
 		})
 	}
 
-	// Close the original to quiesce writes and checkpoint its WAL before the
-	// rename. The worker path already holds the daemon's write barrier; the
-	// in-process path relies on this close for the same guarantee.
-	reportResyncPhase(PhaseCopyingMetadata, "Closing current database before swap")
-	if err := origDB.CloseConnections(ctx); err != nil {
-		log.Printf("resync: close orig db: %v", err)
-		stats.Aborted = true
-		stats.Warnings = append(stats.Warnings,
-			"close before swap failed: "+err.Error(),
-		)
-		err = fmt.Errorf("full resync not installed, archive unchanged: %w", err)
-		removeTempDB(tempPath)
-		// Connections may be partially closed; reopen to restore service.
-		if rerr := origDB.Reopen(); rerr != nil {
-			log.Printf("resync: recovery reopen: %v", rerr)
-			return false, errors.Join(err, fmt.Errorf("recovery reopen: %w", rerr))
-		}
-		return false, err
-	}
-
-	reportResyncPhase(PhaseSwappingDatabase, "Swapping rebuilt database into place")
-	// CloseConnections checkpointed the original (including the
-	// barrier-closed-writer case), so its remaining sidecars are stale files
-	// whose removal cannot discard data, and a failed rename below reopens a
-	// complete original.
-	removeWAL(origPath)
-
-	if err := atomicfile.Replace(tempPath, origPath); err != nil {
-		log.Printf("resync: rename temp db: %v", err)
-		stats.Aborted = true
-		stats.Warnings = append(stats.Warnings,
-			"resync swap failed: "+err.Error(),
-		)
-		removeTempDB(tempPath)
-		// Restore service even on rename failure.
-		if rerr := origDB.Reopen(); rerr != nil {
-			log.Printf("resync: recovery reopen: %v", rerr)
-			return false, errors.Join(err, fmt.Errorf("recovery reopen: %w", rerr))
-		}
-		return false, err
-	}
-	removeWAL(tempPath)
-
-	if err := ops.reopen(origDB); err != nil {
-		log.Printf("resync: reopen db: %v", err)
-		// The replacement is already renamed into place; a failed reopen
-		// leaves both pools closed and every read failing until restart, so
-		// retry before surfacing the failure.
-		if rerr := ops.reopen(origDB); rerr != nil {
-			log.Printf("resync: recovery reopen: %v", rerr)
+	// Hold the database write lock and pause new reads across the entire
+	// close-rename-reopen window so live HTTP requests wait for the replacement
+	// pool and no lock-holding caller can block on paused reads.
+	swapErr := origDB.WithArchiveSwap(ctx, func(swap *db.ArchiveSwap) error {
+		// Close the original to quiesce writes and checkpoint its WAL before the
+		// rename. The worker path already holds the daemon's write barrier; the
+		// in-process path relies on this close for the same guarantee.
+		reportResyncPhase(PhaseCopyingMetadata, "Closing current database before swap")
+		if err := swap.Close(ctx); err != nil {
+			log.Printf("resync: close orig db: %v", err)
 			stats.Aborted = true
 			stats.Warnings = append(stats.Warnings,
-				"resync swap completed but reopening active database failed: "+
-					err.Error(),
+				"close before swap failed: "+err.Error(),
 			)
-			return true, errors.Join(err, fmt.Errorf("recovery reopen: %w", rerr))
+			err = fmt.Errorf("full resync not installed, archive unchanged: %w", err)
+			removeTempDB(tempPath)
+			// Connections may be partially closed; reopen to restore service.
+			if rerr := swap.Reopen(); rerr != nil {
+				log.Printf("resync: recovery reopen: %v", rerr)
+				return errors.Join(err, fmt.Errorf("recovery reopen: %w", rerr))
+			}
+			return err
 		}
-		log.Printf("resync: reopen recovered on retry")
-		stats.Warnings = append(stats.Warnings,
-			"resync reopen required a retry: "+err.Error(),
-		)
+
+		reportResyncPhase(PhaseSwappingDatabase, "Swapping rebuilt database into place")
+		// Close checkpointed the original (including the
+		// barrier-closed-writer case), so its remaining sidecars are stale files
+		// whose removal cannot discard data, and a failed rename below reopens a
+		// complete original.
+		removeWAL(origPath)
+
+		if err := atomicfile.Replace(tempPath, origPath); err != nil {
+			log.Printf("resync: rename temp db: %v", err)
+			stats.Aborted = true
+			stats.Warnings = append(stats.Warnings,
+				"resync swap failed: "+err.Error(),
+			)
+			removeTempDB(tempPath)
+			// Restore service even on rename failure.
+			if rerr := swap.Reopen(); rerr != nil {
+				log.Printf("resync: recovery reopen: %v", rerr)
+				return errors.Join(err, fmt.Errorf("recovery reopen: %w", rerr))
+			}
+			return err
+		}
+		removeWAL(tempPath)
+		installed = true
+
+		if err := ops.reopen(swap.Reopen); err != nil {
+			log.Printf("resync: reopen db: %v", err)
+			// The replacement is already renamed into place; a failed reopen
+			// leaves both pools closed and every read failing until restart, so
+			// retry before surfacing the failure.
+			if rerr := ops.reopen(swap.Reopen); rerr != nil {
+				log.Printf("resync: recovery reopen: %v", rerr)
+				stats.Aborted = true
+				stats.Warnings = append(stats.Warnings,
+					"resync swap completed but reopening active database failed: "+
+						err.Error(),
+				)
+				return errors.Join(err, fmt.Errorf("recovery reopen: %w", rerr))
+			}
+			log.Printf("resync: reopen recovered on retry")
+			stats.Warnings = append(stats.Warnings,
+				"resync reopen required a retry: "+err.Error(),
+			)
+		}
+		return nil
+	})
+	if swapErr != nil {
+		if !stats.Aborted {
+			stats.Aborted = true
+			stats.Warnings = append(stats.Warnings, "resync swap failed: "+swapErr.Error())
+		}
+		return installed, swapErr
 	}
 	origDB.MarkDataCurrent()
 	if err := origDB.CheckpointWALTruncateWithRetry(ctx); err != nil {
@@ -4658,6 +4760,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		stats.Aborted = true
 		return stats, metrics, 0, eligibility, nil, err
 	}
+	ctx = parser.WithClaudeSubagentIndex(ctx, parser.NewLazyClaudeSubagentIndex())
 	ctx = parser.WithProjectRootMemo(ctx)
 	ctx = parser.WithCodexParentInventoryBatch(ctx)
 	ctx = withSettleUnresolvedCodexForks(ctx)
@@ -6462,6 +6565,7 @@ func (e *Engine) syncAllLocked(
 		}
 	}()
 	ctx = e.parsePolicyContext(ctx)
+	ctx = parser.WithClaudeSubagentIndex(ctx, parser.NewLazyClaudeSubagentIndex())
 	ctx = parser.WithProjectRootMemo(ctx)
 	ctx = parser.WithCodexParentInventoryBatch(ctx)
 
@@ -7301,14 +7405,54 @@ func (e *Engine) discoveredFileEffectiveMtime(
 	// Provider-authoritative sources resolve freshness through the provider
 	// Fingerprint so composite provider-owned source state participates in
 	// incremental-sync cutoff checks.
+	var (
+		mtime int64
+		ok    bool
+		err   error
+	)
 	if file.ProviderSource != nil && file.ProviderProcess {
-		if mtime, ok, err := e.providerSourceMtime(ctx, file); err != nil {
+		mtime, ok, err = e.providerSourceMtime(ctx, file)
+		if err != nil {
 			return 0, err
-		} else if ok {
-			return mtime, nil
 		}
 	}
-	return discoveredFileMtime(ctx, file)
+	if !ok {
+		mtime, err = discoveredFileMtime(ctx, file)
+		if err != nil {
+			return 0, err
+		}
+	}
+	if file.Agent == parser.AgentClaude {
+		mtime, err = claudeSubagentMetaEffectiveMtime(ctx, file.Path, mtime)
+		if err != nil {
+			return 0, err
+		}
+	}
+	return mtime, nil
+}
+
+// claudeSubagentMetaEffectiveMtime folds a Claude subagent transcript's sibling
+// .meta.json timestamps (and any continuation siblings' sidecars, or their
+// enclosing subagents directory timestamp when absent to expose deletions)
+// into the incremental-sync cutoff check without altering persisted file_mtime
+// or transcript-only hashes.
+func claudeSubagentMetaEffectiveMtime(ctx context.Context, path string, mtime int64) (int64, error) {
+	metaPaths, err := parser.ClaudeSubagentMetaPaths(ctx, path)
+	if err != nil {
+		return 0, err
+	}
+	for _, metaPath := range metaPaths {
+		if info, err := os.Stat(metaPath); err == nil {
+			changeTime, _ := fileChangeTime(metaPath, info)
+			mtime = max(mtime, info.ModTime().UnixNano(), changeTime)
+		} else if errors.Is(err, os.ErrNotExist) {
+			if dirInfo, dirErr := os.Stat(filepath.Dir(metaPath)); dirErr == nil {
+				changeTime, _ := fileChangeTime(filepath.Dir(metaPath), dirInfo)
+				mtime = max(mtime, dirInfo.ModTime().UnixNano(), changeTime)
+			}
+		}
+	}
+	return mtime, nil
 }
 
 // providerSourceMtime resolves a provider-sourced file's effective mtime through
@@ -9340,7 +9484,7 @@ func (e *Engine) applyProviderFilePathPolicies(
 	if provider.Capabilities().Source.MultiSessionSource == parser.CapabilitySupported {
 		if agent == parser.AgentCodebuff {
 			e.applyCodebuffClassificationPolicies(ctx, filePath, res)
-			e.stageProviderStatHash(agent, filePath, res)
+			e.stageProviderStatHash(ctx, agent, filePath, res)
 		}
 		return
 	}
@@ -9511,13 +9655,13 @@ func (e *Engine) applyProviderFilePathPolicies(
 		kept = append(kept, result)
 	}
 	res.results = kept
-	e.stageProviderStatHash(agent, filePath, res)
+	e.stageProviderStatHash(ctx, agent, filePath, res)
 }
 
 // stageProviderStatHash stages the per-component provider_freshness digest for
 // a source whose parse kept at least one result.
 func (e *Engine) stageProviderStatHash(
-	agent parser.AgentType, filePath string, res *processResult,
+	ctx context.Context, agent parser.AgentType, filePath string, res *processResult,
 ) {
 	if len(res.results) > 0 && filePath != "" {
 		// Per-event work gates the digest stage by what actually got kept
@@ -9544,29 +9688,15 @@ func (e *Engine) stageProviderStatHash(
 		// same digest-eligibility rule so a path-rewritten import of a
 		// content-authority provider never re-stages what the pre-parse
 		// site deliberately withheld.
-		if res.providerStatHash == nil &&
-			e.providerStatDigestEligible(agent) {
-			if hasher, ok := e.sources().providerStatHashers[agent]; ok {
-				targetKey := filePath
-				if e.pathRewriter != nil {
-					targetKey = e.pathRewriter(filePath)
-				}
-				if targetKey != "" {
-					res.providerStatHash = &pendingProviderStatHash{
-						agent:        agent,
-						physicalPath: filePath,
-						targetKey:    targetKey,
-						digest:       hasher.ComputeMultiFileStatHash(filePath),
-					}
-				}
-			}
+		if res.providerStatHash == nil {
+			res.providerStatHash = e.capturePendingProviderStatHash(ctx, agent, filePath)
 		}
 		// Test observability: this counter lets tests distinguish a
 		// regression that drops just the staging block from one that
 		// drops the entire freshness gate. See stagedProviderStatHashes
 		// on Engine and the per-row suppress test in
 		// codebuff_integration_test.go.
-		if res.providerStatHash != nil {
+		if res.providerStatHash != nil && res.providerStatHash.digest != 0 {
 			e.stagedProviderStatHashes.Add(1)
 		}
 	}
@@ -9772,10 +9902,74 @@ func (e *Engine) providerSourceUnchangedInDB(
 		DataVersion: e.db.GetDataVersionByAgentPath(ctx, lookupPath, string(agent)),
 	}
 	fresh := providerSourceMetadataFresh(stored)
+	if fresh && agent == parser.AgentClaude && e.claudeSubagentMetaTitleChanged(ctx, providerDiscoveredPath(source)) {
+		fresh = false
+	}
 	if fresh {
 		e.stampProviderStatHashForConfirmedSource(ctx, preParseStatHash)
 	}
 	return fresh
+}
+
+// claudeSubagentMetaTitleChanged reports whether a Claude subagent transcript's
+// sibling .meta.json sidecar (or any continuation sibling's sidecar) requires
+// a full reparse. Local sources compare per-file stat digests stored in
+// provider_freshness; path-rewritten remote imports compare content-based
+// digests under the stable rewritten key so fresh temp-file stats never cause
+// redundant reparses while edits and deletions refresh stored titles. When no
+// digest is stored yet, it falls back to checking whether any companion
+// description exists for an unnamed stored session.
+func (e *Engine) claudeSubagentMetaTitleChanged(
+	ctx context.Context, path string,
+) bool {
+	metaPath, ok := parser.ClaudeSubagentMetaPath(path)
+	if !ok {
+		return false
+	}
+	if _, err := parser.ClaudeSubagentMetaPaths(ctx, path); err != nil {
+		return true
+	}
+	if e.db.ArchiveContent().UsageOnly() {
+		return false
+	}
+	lookupMetaPath := metaPath
+	var currentDigest uint64
+	if e.pathRewriter != nil {
+		lookupMetaPath = e.pathRewriter(metaPath)
+		currentDigest = parser.ClaudeSubagentMetaContentHash(ctx, path)
+	} else if e.providerStatDigestEligible(parser.AgentClaude) {
+		currentDigest = parser.ClaudeSubagentMetaStatHash(ctx, path)
+	}
+	if currentDigest != 0 && lookupMetaPath != "" {
+		storedDigest, hasStored := sourceFreshnessSnapshotFrom(ctx).StatHash(
+			string(parser.AgentClaude), lookupMetaPath,
+		)
+		var hashErr error
+		if !hasStored {
+			storedDigest, hasStored, hashErr = e.db.GetProviderStatHash(
+				ctx, parser.AgentClaude, lookupMetaPath,
+			)
+		}
+		if hashErr == nil && hasStored {
+			return storedDigest != currentDigest
+		}
+		// Pre-existing remote Claude subagents imported before companion
+		// tracking have no stored companion digest; force one authoritative
+		// parse so edits or removals before upgrade are not stamped over.
+		if e.pathRewriter != nil {
+			return true
+		}
+	}
+	descs := parser.ClaudeSubagentMetaDescriptions(ctx, path)
+	if !slices.ContainsFunc(descs, func(d string) bool { return d != "" }) {
+		return false
+	}
+	id := e.idPrefix + strings.TrimSuffix(filepath.Base(path), ".jsonl")
+	storedName, found, err := e.db.GetSessionName(ctx, id)
+	if err != nil || !found {
+		return true
+	}
+	return storedName == ""
 }
 
 func providerSourceMetadataFresh(stored db.VirtualContainerMemberFreshness) bool {
@@ -9808,20 +10002,13 @@ func (e *Engine) stampProviderStatHashForConfirmedSource(
 	ctx context.Context,
 	statHash *pendingProviderStatHash,
 ) {
-	if statHash == nil || statHash.digest == 0 {
+	if statHash == nil || (statHash.digest == 0 && statHash.metaDigest == 0) {
 		return
 	}
 	if !e.providerStatHashMetadataVerified(*statHash) {
 		return
 	}
-	if err := e.db.UpsertProviderStatHash(
-		ctx, statHash.agent, statHash.targetKey, statHash.digest,
-	); err != nil {
-		log.Printf(
-			"provider_freshness write for %s/%s: %v",
-			statHash.agent, statHash.targetKey, err,
-		)
-	}
+	e.upsertProviderStatHashPair(ctx, *statHash)
 }
 
 func (e *Engine) providerFingerprintHashMatchesDB(ctx context.Context,
@@ -9947,6 +10134,9 @@ func (e *Engine) providerSingleSessionFresh(
 	sessionID := claudeSessionIDFromPath(path)
 	if sessionID == "" {
 		return 0, false, false, false
+	}
+	if e.claudeSubagentMetaTitleChanged(ctx, path) {
+		return 0, false, true, false
 	}
 	lookupPath := path
 	if e.pathRewriter != nil {
@@ -11177,7 +11367,7 @@ func (e *Engine) preserveUnavailableSourceProjects(
 	indexes := make(map[string][]int)
 	ids := make([]string, 0, len(batch))
 	for i := range batch {
-		if batch[i].sourceProjectResolved {
+		if batch[i].sourceProjectResolved || batch[i].sess.RecordedProject {
 			continue
 		}
 		sess := batch[i].sess
@@ -13248,6 +13438,7 @@ func (e *Engine) syncSingleSessionContext(ctx context.Context, sessionID string,
 		)
 	}
 	ctx = e.parsePolicyContext(ctx)
+	ctx = parser.WithClaudeSubagentIndex(ctx, parser.NewLazyClaudeSubagentIndex())
 	if err := e.lockSync(try); err != nil {
 		return fmt.Errorf("%w: %w", ErrSessionRefreshNotStarted, err)
 	}
@@ -13300,7 +13491,7 @@ func (e *Engine) syncSingleSessionContext(ctx context.Context, sessionID string,
 	if exhaustive && def.Type == parser.AgentCodex && e.db.GetSessionFilePath(ctx, sessionID) != "" {
 		raw := strings.TrimPrefix(sessionID, def.IDPrefix)
 		if found := e.findProviderSourceFile(ctx, def, sessionID, raw, ""); found != "" &&
-			parser.CodexSourceLabelForRoots(e.sources().agentDirs[def.Type], found) != "" {
+			parser.CodexLabeledSource(e.sources().agentDirs[def.Type], found) {
 			path = found
 		}
 	}

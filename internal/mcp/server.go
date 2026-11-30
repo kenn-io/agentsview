@@ -118,7 +118,11 @@ func newServer(opts ServeOptions) *mcp.Server {
 	if version == "" {
 		version = "dev"
 	}
-	instructions := "Use returned web_url values when linking to recorded sessions."
+	catalog := fullSkills
+	if opts.Profile == ProfileMemory {
+		catalog = memorySkills
+	}
+	instructions := "Use returned web_url values when linking to recorded sessions.\n" + catalog.Instructions()
 	if opts.Profile != ProfileMemory {
 		instructions += routeInstructions
 	}
@@ -179,6 +183,10 @@ func newServer(opts ServeOptions) *mcp.Server {
 		ReadOnlyHint: true, DestructiveHint: &nonDestructive,
 		IdempotentHint: true, OpenWorldHint: &openWorld,
 	}
+	skillsTool := catalog.Tool()
+	skillsTool.Annotations = readOnly
+	s.AddTool(skillsTool, catalog.Handler)
+
 	memoryOnly := opts.Profile == ProfileMemory
 
 	mcp.AddTool(s, &mcp.Tool{Name: ToolGetCompactionSummaries, Description: "Read full compaction summaries for one session_id or sessions active since active_since. Use next_cursor to continue.", Annotations: readOnly}, t.compactionSummaries)

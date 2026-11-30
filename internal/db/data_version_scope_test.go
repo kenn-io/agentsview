@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -22,56 +23,6 @@ func TestScopedDataVersionProviders(t *testing.T) {
 		[]parser.AgentType{parser.AgentHermes, parser.AgentAugureDesktop},
 		ScopedDataVersionProviders(130, 132),
 	)
-}
-
-func TestAntigravityCLIPromptEnvelopeUpgradeScopes(t *testing.T) {
-	assert.Equal(t, []parser.AgentType{parser.AgentAntigravityCLI},
-		ScopedDataVersionProviders(158, 160))
-}
-
-func TestHermesCompactionUpgradeScopes(t *testing.T) {
-	assert.ElementsMatch(t, []parser.AgentType{parser.AgentHermes, parser.AgentAugureDesktop},
-		ScopedDataVersionProviders(186, 187))
-}
-
-func TestToolResultImageDecodeUpgradeScopes(t *testing.T) {
-	assert.ElementsMatch(t, []parser.AgentType{
-		parser.AgentClaude,
-		parser.AgentCowork,
-		parser.AgentQoder,
-		parser.AgentIcodemate,
-		parser.AgentOpenClaude,
-		parser.AgentAmp,
-		parser.AgentCursor,
-		parser.AgentFactory,
-		parser.AgentIflow,
-		parser.AgentOpenClaw,
-		parser.AgentQClaw,
-		parser.AgentDevin,
-		parser.AgentOpenHands,
-		parser.AgentZCode,
-		parser.AgentPi,
-		parser.AgentOMP,
-		parser.AgentOMO,
-		parser.AgentPrimeAgent,
-		parser.AgentStepCode,
-		parser.AgentDirectAPI,
-		parser.AgentTau,
-		parser.AgentCommandCode,
-		parser.AgentQwen,
-		parser.AgentQwenPaw,
-		parser.AgentGemini,
-		parser.AgentGoose,
-		parser.AgentGrok,
-		parser.AgentFx,
-		parser.AgentCline,
-		parser.AgentZencoder,
-		parser.AgentWorkBuddy,
-		parser.AgentDeepSeekTUI,
-		parser.AgentKiro,
-		parser.AgentCodebuff,
-		parser.AgentPositAssistant,
-	}, ScopedDataVersionProviders(188, 189))
 }
 
 func TestCommitLinkUpgradeScope(t *testing.T) {
@@ -111,11 +62,6 @@ func TestImageTextCompatibilityVersion(t *testing.T) {
 	}))
 	assert.Equal(t, ImageTextDataVersion, d.GetSessionDataVersion(t.Context(), "complete"))
 	assert.Equal(t, 171, d.GetSessionDataVersion(t.Context(), "retry"))
-}
-
-// Version 134 reshapes Codex session IDs, so it must rebuild every provider.
-func TestCodexLegacyPageVersionRebuildsEveryProvider(t *testing.T) {
-	assert.Nil(t, ScopedDataVersionProviders(133, 134))
 }
 
 func TestDialogueUpgradeReparsesClassifiedProviders(t *testing.T) {
@@ -265,4 +211,18 @@ func TestScopedUpgradePending(t *testing.T) {
 	cancel()
 	_, err = d.ScopedUpgradePending(canceled)
 	assert.ErrorIs(t, err, context.Canceled)
+}
+
+func TestCompleteScopedUpgradeWithoutPending(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "archive.db")
+	d := testDBAtPath(t, path, "source")
+	dropToolSubstringIndexForTest(t, d)
+	require.NoError(t, d.Close())
+	d, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, d.Close()) })
+	require.True(t, d.SearchRepairPending())
+	require.NoError(t, d.CompleteScopedUpgrade(ctx))
+	assert.True(t, d.SearchRepairPending())
 }

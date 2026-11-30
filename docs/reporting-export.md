@@ -28,12 +28,12 @@ pass `--schema-version 5` for joint cells or `--schema-version 6 --by-machine`
 for Cursor account usage, or `--schema-version 7 --by-machine` for Cursor event
 evidence. Versions 1, 2, and 4 are no longer available. Any unsupported schema
 version fails before the command opens the archive or writes output. If your
-integration is pinned to version 1 or 2, update it to version 3; if it is
-pinned to version 4, update it to version 5. In either case, refresh your saved
+integration is pinned to version 1 or 2, update it to version 3; if it is pinned
+to version 4, update it to version 5. In either case, refresh your saved
 digests.
 
-When a command succeeds, it writes exactly one canonical JSON document followed by one
-newline to stdout, and sends diagnostics to stderr. A malformed or future
+When a command succeeds, it writes exactly one canonical JSON document followed
+by one newline to stdout, and sends diagnostics to stderr. A malformed or future
 period, an open hour, a reversed or oversized digest range, or an unavailable
 archive exits with a non-zero code.
 
@@ -47,12 +47,27 @@ agentsview export day --schema-version 5 --by-machine 2026-07-28
 ```
 
 With `--by-machine`, each hour adds `local_machine_id` and a `machines` object.
-The keys in `machines` are originating machine identities, and each value is a
-complete schema 5 hour without nested machine metadata. `local_machine_id` comes
-from the archive's recorded installation rather than its display label, and any
-recorded machine aliases resolve to their canonical identities. If your archive
-has not recorded its installation identity yet, run `agentsview source sync`
-first.
+The keys in `machines` are originating machine identities, apart from the
+reserved `archive:`, `cursor-account:`, and `codex-cloud-account:` keys
+described below. Each value is a complete schema 5 hour without nested machine
+metadata. `local_machine_id` comes from the archive's recorded installation
+rather than its display label, and any recorded machine aliases resolve to their
+canonical identities. If your archive has not recorded its installation identity
+yet, run `agentsview source sync` first.
+
+An archive restored on another computer keeps the installation identity of the
+computer it came from, so its history stays attributed there. Give the new
+host's session sources their own `machine` identity, then set
+`reporting_machine_id` in `config.toml` to that identity:
+
+```toml
+reporting_machine_id = "00112233445566778899aabbccddeeff"
+```
+
+`local_machine_id` then names the new host. The restored history still appears
+under the original installation's key in `machines`, so a downstream report does
+not credit it to two computers. The value must be a 32-character hexadecimal
+machine identity.
 
 Every machine snapshot uses the same read transaction, bucket resolution,
 project selection, pricing, and usage-survivor selection as the combined hour.
@@ -100,22 +115,60 @@ in the whole-hour total but are omitted from machine parts. Schema 7 has no
 `cursor-account:*` parts, so consumers reconcile the ledger before summing.
 Other standalone usage stays in the archive part.
 
-To combine schema 7 reports for an hour, union events by `(key, conversation_id)`.
-When any event with a given key has a conversation ID, drop copies with that key
-and an empty ID. Otherwise union the empty-ID events by key. Choose the event
-copy with the newest `polled_at`, breaking ties by the lowest source device ID.
-Credit its account only when its stamp matches the newest poll for that account
-across all sources. Otherwise count it under the archive of the lowest-ID device
-holding the event. Consumers must implement this reconciliation to count shared
-events once. Schemas 5 and 6 lack the event identities needed for it. Use one
-schema version across reporters. Schema 7 uses the same machine ID hashing as
-schema 6.
+To combine schema 7 reports for an hour, union events by
+`(key, conversation_id)`. When any event with a given key has a conversation ID,
+drop copies with that key and an empty ID. Otherwise union the empty-ID events
+by key. Choose the event copy with the newest `polled_at`, breaking ties by the
+lowest source device ID. Credit its account only when its stamp matches the
+newest poll for that account across all sources. Otherwise count it under the
+archive of the lowest-ID device holding the event. Consumers must implement this
+reconciliation to count shared events once. Schemas 5 and 6 lack the event
+identities needed for it. Use one schema version across reporters. Schema 7 uses
+the same machine ID hashing as schema 6, and also hashes machine IDs starting
+with `codex-cloud-account:`.
 
-Events without a conversation ID and older rows that have not been fetched
-again retain fingerprint-only ambiguity. Each archive stores one row per
-fingerprint, so two events with the same fingerprint and different conversation
-IDs in one archive still count as one. A later fetch fills a missing conversation
-ID without replacing one already stored.
+Events without a conversation ID and older rows that have not been fetched again
+retain fingerprint-only ambiguity. Each archive stores one row per fingerprint,
+so two events with the same fingerprint and different conversation IDs in one
+archive still count as one. A later fetch fills a missing conversation ID
+without replacing one already stored.
+
+Schema 7 reports Codex Cloud chats under `codex-cloud-account:<key>`. These
+chats run on OpenAI's servers, and every computer that syncs the same ChatGPT
+login downloads the same chats. `<key>` is the 32-character hex account key that
+AgentsView derives from the login's workspace and user IDs, and it names the
+folder that holds the login's chats under `<data dir>/sources/codex-cloud/`.
+Every computer that syncs the login uses the same key, so a consumer that keeps
+one snapshot per origin and UTC hour counts each chat once. A chat imported
+through [artifact folder sync](artifact-sync.md) keeps the account key that the
+fetching computer recorded. A chat with no recorded key, and every Codex Cloud
+chat in schemas 5 and 6, stays under the machine that synced it.
+
+An archive can hold one chat more than once, such as its own copy and a copy
+imported from another computer. The account part then reports one copy's
+activity and one copy's usage. AgentsView chooses both from every copy in the
+archive, so a one-day export and a multi-day digest choose the same copies.
+
+- Activity comes from the copy with the newest message. When copies tie, the
+  archive's own copy wins.
+- Usage comes from the copy with the most captured tokens. Only a computer that
+  watched the chat run captures its token usage, so this copy can differ from
+  the activity copy. Ties follow the activity rule. The account part reports
+  that usage under the activity copy, so the `activity` and `usage` sections
+  agree.
+
+The other copies appear in no `machines` part. The hour's archive-wide totals
+still include every copy, so take Codex Cloud figures from the `machines` parts
+to count each chat once. The parts omit Cursor events; add those from
+`cursor_events` as described above.
+
+A `codex-cloud-account:<key>` part is not a machine identity. Computers that
+sync the same login can hold different chats for an hour, for example when one
+has not synced recently, so their parts for that key can differ. The parts carry
+no fetch time, so AgentsView gives no rule for choosing between them. A copy
+from a computer that synced less recently can be missing chats. Project keys for
+projects known only by label differ between archives, so the digests of two
+complete copies can differ too.
 
 Your downstream integration can pick one snapshot per originating machine and
 UTC hour before summing totals. Dropping an entire overlapping archive would
@@ -206,14 +259,14 @@ combined peak.
 
 Activity totals also report additive first-seen counts for sessions, interactive
 sessions, subagent sessions, automated sessions, untimed sessions, projects, and
-models. `new_interactive_sessions + new_subagent_sessions +
-new_automated_sessions` equals `new_sessions`, while untimed sessions are
-counted separately and can belong to any category. A session's first-seen hour
-is the start of its earliest effective activity interval after applying the
-five-minute gap cap and export-range clipping. When a session has no such
-interval, AgentsView falls back to an in-range session usage event, an activity
-event, `started_at`, or `created_at`, in that order. Sessions placed by fallback
-are counted as untimed.
+models.
+`new_interactive_sessions + new_subagent_sessions + new_automated_sessions`
+equals `new_sessions`, while untimed sessions are counted separately and can
+belong to any category. A session's first-seen hour is the start of its earliest
+effective activity interval after applying the five-minute gap cap and
+export-range clipping. When a session has no such interval, AgentsView falls
+back to an in-range session usage event, an activity event, `started_at`, or
+`created_at`, in that order. Sessions placed by fallback are counted as untimed.
 
 In every activity total and every model, agent, or project breakdown,
 `agent_minutes` is serialized as the exact floating-point sum of
