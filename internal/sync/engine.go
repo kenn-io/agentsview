@@ -563,9 +563,7 @@ type Engine struct {
 	frictionEnabled    bool
 	frictionBackfillMu gosync.Mutex
 	// frictionReviewHook replaces friction.Review in tests.
-	frictionReviewHook        func(friction.SessionInput) []friction.Signal
-	commitLinkRepoCursor      string
-	resolveCommitPrefixesHook commitPrefixResolver
+	frictionReviewHook func(friction.SessionInput) []friction.Signal
 
 	// containerMu guards the OpenCode-family shared-SQLite freshness
 	// gate (see opencode_container_gate.go). trustedSQLiteContainers
@@ -4434,9 +4432,6 @@ func (e *Engine) reconcileProviderRootsGroupedWithOutcomes(
 				changed = true
 			}
 		}
-		if ctx.Err() == nil && e.resolvePendingCommitLinksLocked(ctx) > 0 {
-			changed = true
-		}
 		if persistEligible {
 			e.persistSkipCache(ctx)
 		} else if len(errs) > 0 {
@@ -4982,9 +4977,6 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		} else {
 			stats.RecordLinksUpdated(repaired)
 		}
-	}
-	if !passEpilogueDeferred(ctx) && ctx.Err() == nil {
-		stats.RecordLinksUpdated(e.resolvePendingCommitLinksLocked(ctx))
 	}
 	canTombstoneCompletedScopes :=
 		retErr == nil && (failures > 0 || stats.Deferred > 0) &&
@@ -6719,7 +6711,7 @@ func (e *Engine) syncAllLocked(
 	if e.soleArchiveWriter.Load() {
 		ctx = e.withSourceFreshnessSnapshot(ctx, all)
 	}
-	var options collectAndBatchOptions
+	options := collectAndBatchOptions{}
 	if wave != nil {
 		sortDiscoveredFilesByMtime(ctx, all)
 		options.afterWrite = wave.onWrite
@@ -6905,11 +6897,8 @@ func (e *Engine) syncAllLocked(
 		MessagesIndexed: stats.messagesIndexed,
 	})
 
-	if e.archiveRebuildIndex == nil {
-		if since.IsZero() && scope == nil {
-			stats.RecordLinksUpdated(e.reconcileCommitTrailersLocked(ctx))
-		}
-		stats.RecordLinksUpdated(e.resolvePendingCommitLinksLocked(ctx))
+	if since.IsZero() && scope == nil && e.archiveRebuildIndex == nil {
+		stats.RecordLinksUpdated(e.reconcileCommitTrailersLocked(ctx))
 	}
 	// Store the anomaly-folded stats so LastSyncStats (UI) matches the
 	// value returned to the CLI summary. The deferred applyTo only reads
@@ -13914,9 +13903,6 @@ func (e *Engine) processAndWriteSessionFile(
 				"link incremental subagent sessions: %w", err)
 		}
 		sessionsChanged = sessionsChanged || linked > 0
-		if e.resolvePendingCommitLinksLocked(ctx) > 0 {
-			sessionsChanged = true
-		}
 		return false, sessionsChanged, nil
 	}
 
@@ -14038,9 +14024,6 @@ func (e *Engine) processAndWriteSessionFile(
 		)
 	}
 	sessionsChanged = sessionsChanged || linked > 0
-	if e.resolvePendingCommitLinksLocked(ctx) > 0 {
-		sessionsChanged = true
-	}
 	if sourceComplete && atomicDAG {
 		if err := e.db.SetSessionDataVersionsContext(ctx,
 			writtenIDs, db.CurrentDataVersion(),

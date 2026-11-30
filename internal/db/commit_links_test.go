@@ -7,12 +7,14 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	gitlog "go.kenn.io/agentsview/internal/db/git"
+	"go.kenn.io/agentsview/internal/export"
 )
 
 const (
@@ -1141,13 +1143,6 @@ func TestTrailerCommitTranscriptDeduplication(t *testing.T) {
 			d := testDB(t)
 			insertSession(t, d, "editor", "project-a")
 			insertMessages(t, d, commitMessages("editor", `{"command":"git commit -m fix"}`, "[main "+tt.transcriptSHA+"] Fix parser")...)
-			if IsFullCommitSHA(tt.transcriptSHA) {
-				_, err := d.StoreResolvedCommitLinks(t.Context(), []CommitLink{{
-					SessionID: "editor", SHA: tt.transcriptSHA, Branch: "main", Subject: "Fix parser",
-					MessageOrdinal: 2, CallIndex: 0, ToolUseID: "commit-call", CommittedAt: tsZero,
-				}})
-				require.NoError(t, err)
-			}
 			_, err := d.StoreTrailerCommitLinks(t.Context(), "repo", "https://github.com/example/app.git", tt.trailers)
 			require.NoError(t, err)
 
@@ -1378,52 +1373,38 @@ func TestCommitLinksOriginNormalizationAndFiltering(t *testing.T) {
 	}
 
 	d := testDB(t)
-	insertSession(t, d, "repo-a", "project-a")
-	insertSession(t, d, "repo-b", "project-b")
-	insertSession(t, d, "repo-single", "project-d")
-	insertSession(t, d, "repo-ipv6", "project-e")
-	insertSession(t, d, "repo-encoded", "project-f")
-	insertSession(t, d, "repo-dotgit", "project-h")
-	insertSession(t, d, "repo-idn", "project-j")
-	insertSession(t, d, "trailer-encoded", "project-g")
-	insertSession(t, d, "trailer-dotgit", "project-i")
-	insertSession(t, d, "trailer-idn", "project-k")
-	insertSession(t, d, "no-origin", "project-c")
-	for _, id := range []string{"repo-a", "repo-b", "repo-single", "repo-ipv6", "repo-encoded", "repo-dotgit", "repo-idn", "no-origin"} {
-		insertMessages(t, d, commitMessages(id, `{"command":"git commit -m fix"}`, "[main "+testFullSHA1+"] Fix parser")...)
+	for _, item := range []struct{ id, project, remote string }{
+		{"repo-a", "project-a", "https://github.com/org/repo-a.git"},
+		{"repo-b", "project-b", "https://git.example.com:8443/org/repo-b.git"},
+		{"repo-single", "project-d", "ssh://git@gitbox/team/app.git"},
+		{"repo-ipv6", "project-e", "https://[2001:db8::1]/team/app.git"},
+		{"repo-encoded", "project-f", "https://github.com/team/app%23topic.git"},
+		{"repo-dotgit", "project-h", "https://github.com/team/repo.git.git"},
+		{"repo-idn", "project-j", "https://git.परीक्षा/team/app.git"},
+		{"no-origin", "project-c", ""},
+	} {
+		insertSession(t, d, item.id, item.project)
+		if item.remote != "" {
+			require.NoError(t, d.UpsertProjectIdentityObservation(t.Context(), export.ProjectIdentityObservation{
+				SessionID: item.id, Project: item.project, Machine: "local",
+				GitRemote: item.remote, ObservedAt: time.Date(2026, 10, 30, 10, 0, 0, 0, time.UTC),
+			}))
+		}
+		insertMessages(t, d, commitMessages(item.id, `{"command":"git commit -m fix"}`, "[main "+testFullSHA1+"] Fix parser")...)
 	}
-	encodedCanon, err := NormalizeCommitOrigin("https://github.com/team/app%23topic.git")
-	require.NoError(t, err)
-	require.Equal(t, "github.com/team/app#topic", encodedCanon)
-	dotGitCanon, err := NormalizeCommitOrigin("https://github.com/team/repo.git.git")
-	require.NoError(t, err)
-	require.Equal(t, "github.com/team/repo.git", dotGitCanon)
-	idnCanon, err := NormalizeCommitOrigin("https://git.परीक्षा/team/app.git")
-	require.NoError(t, err)
-	require.Equal(t, "git.परीक्षा/team/app", idnCanon)
-
-	_, err = d.StoreResolvedCommitLinks(t.Context(), []CommitLink{
-		{SessionID: "repo-a", SHA: testFullSHA1, Branch: "main", Subject: "Fix parser", Origin: "https://github.com/org/repo-a.git", MessageOrdinal: 2, CallIndex: 0, ToolUseID: "commit-call", CommittedAt: tsZero},
-		{SessionID: "repo-b", SHA: testFullSHA1, Branch: "main", Subject: "Fix parser", Origin: "git.example.com:8443/org/repo-b", MessageOrdinal: 2, CallIndex: 0, ToolUseID: "commit-call", CommittedAt: tsZero},
-		{SessionID: "repo-single", SHA: testFullSHA1, Branch: "main", Subject: "Fix parser", Origin: "gitbox/team/app", MessageOrdinal: 2, CallIndex: 0, ToolUseID: "commit-call", CommittedAt: tsZero},
-		{SessionID: "repo-ipv6", SHA: testFullSHA1, Branch: "main", Subject: "Fix parser", Origin: "[2001:db8::1]/team/app", MessageOrdinal: 2, CallIndex: 0, ToolUseID: "commit-call", CommittedAt: tsZero},
-		{SessionID: "repo-encoded", SHA: testFullSHA1, Branch: "main", Subject: "Fix parser", Origin: encodedCanon, MessageOrdinal: 2, CallIndex: 0, ToolUseID: "commit-call", CommittedAt: tsZero},
-		{SessionID: "repo-dotgit", SHA: testFullSHA1, Branch: "main", Subject: "Fix parser", Origin: dotGitCanon, MessageOrdinal: 2, CallIndex: 0, ToolUseID: "commit-call", CommittedAt: tsZero},
-		{SessionID: "repo-idn", SHA: testFullSHA1, Branch: "main", Subject: "Fix parser", Origin: idnCanon, MessageOrdinal: 2, CallIndex: 0, ToolUseID: "commit-call", CommittedAt: tsZero},
-	})
-	require.NoError(t, err)
-	_, err = d.StoreTrailerCommitLinks(t.Context(), "/work/encoded", encodedCanon, []gitlog.TrailerCommit{{
-		SHA: testFullSHA2, Branch: "main", Subject: "Trailer fix", CommittedAt: tsZero, Sessions: []string{"claude:trailer-encoded"},
-	}})
-	require.NoError(t, err)
-	_, err = d.StoreTrailerCommitLinks(t.Context(), "/work/dotgit", dotGitCanon, []gitlog.TrailerCommit{{
-		SHA: testFullSHA2, Branch: "main", Subject: "Dotgit fix", CommittedAt: tsZero, Sessions: []string{"claude:trailer-dotgit"},
-	}})
-	require.NoError(t, err)
-	_, err = d.StoreTrailerCommitLinks(t.Context(), "/work/idn", idnCanon, []gitlog.TrailerCommit{{
-		SHA: testFullSHA2, Branch: "main", Subject: "IDN fix", CommittedAt: tsZero, Sessions: []string{"claude:trailer-idn"},
-	}})
-	require.NoError(t, err)
+	for _, item := range []struct{ id, project, repo, rawOrigin, subj string }{
+		{"trailer-encoded", "project-g", "/work/encoded", "https://github.com/team/app%23topic.git", "Trailer fix"},
+		{"trailer-dotgit", "project-i", "/work/dotgit", "https://github.com/team/repo.git.git", "Dotgit fix"},
+		{"trailer-idn", "project-k", "/work/idn", "https://git.परीक्षा/team/app.git", "IDN fix"},
+	} {
+		insertSession(t, d, item.id, item.project)
+		canon, err := NormalizeCommitOrigin(item.rawOrigin)
+		require.NoError(t, err)
+		_, err = d.StoreTrailerCommitLinks(t.Context(), item.repo, canon, []gitlog.TrailerCommit{{
+			SHA: testFullSHA2, Branch: "main", Subject: item.subj, CommittedAt: tsZero, Sessions: []string{"claude:" + item.id},
+		}})
+		require.NoError(t, err)
+	}
 
 	all, err := d.CommitSessionLinks(t.Context(), []string{testFullSHA1}, "")
 	require.NoError(t, err)
@@ -1464,179 +1445,39 @@ func TestCommitLinksOriginNormalizationAndFiltering(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalidCommitOrigin)
 }
 
-func TestCommitLinksResolvedPreservedAcrossRewrite(t *testing.T) {
+func TestCommitLinksShortSHAsOmittedAndOriginUpserted(t *testing.T) {
 	d := testDB(t)
 	insertSession(t, d, "s1", "project-a", func(s *Session) { s.Cwd = "/work/repo" })
-	msgs := commitMessages("s1", `{"command":"git commit -m first && git commit -m second"}`, "[main abc1234] First\n[main def5678] Second")
+	sha1Full := strings.Repeat("a", 40)
+	msgs := commitMessages("s1", `{"command":"git commit -m short && git commit -m full"}`, "[main abc1234] Short\n[main "+sha1Full+"] Full")
 	insertMessages(t, d, msgs...)
 
-	// Unresolved short prefixes must not be stored.
+	// Only full SHAs are stored; abbreviated prefixes are omitted.
 	before, err := d.SessionCommitLinks(t.Context(), "s1")
 	require.NoError(t, err)
-	assert.Empty(t, before.Commits)
+	require.Len(t, before.Commits, 1)
+	assert.Equal(t, sha1Full, before.Commits[0].SHA)
+	assert.Empty(t, before.Commits[0].Origin)
 
-	// Storing a short SHA via StoreResolvedCommitLinks must be ignored.
-	storedShort, err := d.StoreResolvedCommitLinks(t.Context(), []CommitLink{{
-		SessionID: "s1", SHA: "abc1234", Branch: "main", Subject: "First", Repository: "/work/repo", MessageOrdinal: 2, CallIndex: 0, ToolUseID: "commit-call", CommittedAt: tsZero,
-	}})
-	require.NoError(t, err)
-	assert.Zero(t, storedShort)
-
-	stored, err := d.StoreResolvedCommitLinks(t.Context(), []CommitLink{
-		{SessionID: "s1", SHA: testFullSHA1, Branch: "main", Subject: "First", Repository: "/work/repo", Origin: "https://github.com/org/repo.git", MessageOrdinal: 2, CallIndex: 0, ToolUseID: "commit-call", CommittedAt: tsZero},
-		{SessionID: "s1", SHA: testFullSHA2, Branch: "main", Subject: "Second", Repository: "/work/repo", Origin: "https://github.com/org/repo.git", MessageOrdinal: 2, CallIndex: 0, ToolUseID: "commit-call", CommittedAt: tsZero},
-	})
-	require.NoError(t, err)
-	assert.Equal(t, 2, stored)
-
+	// Once project identity is observed, reads and subsequent upserts populate
+	// origin and preserve it across message rewrites and session deletion.
+	require.NoError(t, d.UpsertProjectIdentityObservation(t.Context(), export.ProjectIdentityObservation{
+		SessionID: "s1", Project: "project-a", Machine: "local",
+		RootPath: "/work/repo", GitRemote: "https://github.com/org/repo.git", ObservedAt: time.Date(2026, 10, 30, 10, 0, 0, 0, time.UTC),
+	}))
 	appended := append(append([]Message(nil), msgs...), Message{SessionID: "s1", Ordinal: 3, Role: "user", Content: "Follow up"})
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "s1", appended))
 	afterRewrite, err := d.SessionCommitLinks(t.Context(), "s1")
 	require.NoError(t, err)
-	require.Len(t, afterRewrite.Commits, 2)
-	assert.Equal(t, []string{testFullSHA1, testFullSHA2}, []string{afterRewrite.Commits[0].SHA, afterRewrite.Commits[1].SHA})
-	for _, c := range afterRewrite.Commits {
-		assert.Equal(t, "github.com/org/repo", c.Origin)
-	}
-
-	// Shifting the commit call to a later message ordinal during transcript
-	// replacement preserves both resolved links via the unique tool_use_id and
-	// updates their stored message_ordinal.
-	shifted := make([]Message, 0, len(msgs)+2)
-	shifted = append(shifted,
-		Message{SessionID: "s1", Ordinal: 0, Role: "user", Content: "Preamble 1"},
-		Message{SessionID: "s1", Ordinal: 1, Role: "assistant", Content: "Preamble 2"},
-	)
-	for _, m := range msgs {
-		m.Ordinal += 2
-		shifted = append(shifted, m)
-	}
-	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "s1", shifted))
-	afterShift, err := d.SessionCommitLinks(t.Context(), "s1")
-	require.NoError(t, err)
-	require.Len(t, afterShift.Commits, 2)
-	assert.Equal(t, []string{testFullSHA1, testFullSHA2}, []string{afterShift.Commits[0].SHA, afterShift.Commits[1].SHA})
-	for _, c := range afterShift.Commits {
-		assert.Equal(t, 4, c.MessageOrdinal)
-		assert.Equal(t, "github.com/org/repo", c.Origin)
-	}
-}
-
-func TestCommitRepoContextTildeAndGitDir(t *testing.T) {
-	for _, tc := range []struct {
-		name, cwd, input, wantRepo, wantGitDir string
-	}{
-		{"unquoted cd tilde", "/work", `{"command":"cd ~/src/repo && git commit -m fix"}`, "~/src/repo", ""},
-		{"quoted cd tilde stays literal", "/work", `{"command":"cd '~/src/repo' && git commit -m fix"}`, "/work/~/src/repo", ""},
-		{"git-dir before -C resolves against final cwd", "/outside", `{"command":"git --git-dir=../../repo/.git -C sub --work-tree=/wt commit -m fix"}`, "/outside/sub", "/repo/.git"},
-		{"git-dir with unquoted tilde", "/outside", `{"command":"git --git-dir=~/repo/.git --work-tree=/wt commit -m fix"}`, "/outside", "~/repo/.git"},
-		{"argv git-dir tilde stays literal", "/outside", `{"command":["git","--git-dir=~/repo/.git","commit","-m","fix"]}`, "/outside", "/outside/~/repo/.git"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			repo, gitDir := commitRepoContext(tc.input, tc.cwd)
-			assert.Equal(t, tc.wantRepo, repo)
-			assert.Equal(t, tc.wantGitDir, gitDir)
-		})
-	}
-}
-
-func TestCommitLinksShortBeforeFullKeepsEarliestEvidence(t *testing.T) {
-	d := testDB(t)
-	insertSession(t, d, "s1", "project-a", func(s *Session) { s.Cwd = "/work/repo" })
-	msgs := []Message{
-		{SessionID: "s1", Ordinal: 0, Role: "user", Content: "Earliest prompt", Timestamp: "2026-10-30T10:00:00Z"},
-		{SessionID: "s1", Ordinal: 1, Role: "assistant", Timestamp: "2026-10-30T10:00:05Z", ToolCalls: []ToolCall{{
-			SessionID: "s1", ToolName: "Bash", Category: "Bash", ToolUseID: "early-call",
-			InputJSON:     `{"command":"git commit -m 'Fix parser'"}`,
-			ResultContent: "[main " + testFullSHA1[:7] + "] Fix parser",
-		}}},
-		{SessionID: "s1", Ordinal: 2, Role: "user", Content: "Later prompt", Timestamp: "2026-10-30T10:05:00Z"},
-		{SessionID: "s1", Ordinal: 3, Role: "assistant", Timestamp: "2026-10-30T10:05:05Z", ToolCalls: []ToolCall{{
-			SessionID: "s1", ToolName: "Bash", Category: "Bash", ToolUseID: "late-call",
-			InputJSON:     `{"command":"git commit -m 'Fix parser'"}`,
-			ResultContent: "[main " + testFullSHA1 + "] Fix parser",
-		}}},
-	}
-	insertMessages(t, d, msgs...)
-
-	// Before resolution, only the later full-SHA call is stored.
-	before, err := d.SessionCommitLinks(t.Context(), "s1")
-	require.NoError(t, err)
-	require.Len(t, before.Commits, 1)
-	assert.Equal(t, 3, before.Commits[0].MessageOrdinal)
-	assert.Equal(t, "late-call", before.Commits[0].ToolUseID)
-
-	// Resolving the earlier abbreviated call replaces the later call's metadata
-	// with the earliest call's message, timestamp, prompt, and origin.
-	updated, err := d.StoreResolvedCommitLinks(t.Context(), []CommitLink{{
-		SessionID: "s1", SHA: testFullSHA1, Branch: "main", Subject: "Fix parser",
-		Repository: "/work/repo", Origin: "github.com/org/repo",
-		MessageOrdinal: 1, CallIndex: 0, ToolUseID: "early-call", CommittedAt: "2026-10-30T10:00:05Z",
-	}})
-	require.NoError(t, err)
-	assert.Equal(t, 1, updated)
-
-	after, err := d.SessionCommitLinks(t.Context(), "s1")
-	require.NoError(t, err)
-	require.Len(t, after.Commits, 1)
-	assert.Equal(t, 1, after.Commits[0].MessageOrdinal)
-	assert.Equal(t, "early-call", after.Commits[0].ToolUseID)
-	assert.Equal(t, "2026-10-30T10:00:05Z", after.Commits[0].CommittedAt)
-	assert.Equal(t, "github.com/org/repo", after.Commits[0].Origin)
-	require.NotNil(t, after.Commits[0].Turn)
-	assert.Equal(t, "Earliest prompt", after.Commits[0].Turn.Text)
-
-	// A subsequent transcript rewrite preserves the earliest evidence.
-	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "s1", append(msgs, Message{SessionID: "s1", Ordinal: 4, Role: "user", Content: "Done"})))
-	afterRewrite, err := d.SessionCommitLinks(t.Context(), "s1")
-	require.NoError(t, err)
 	require.Len(t, afterRewrite.Commits, 1)
-	assert.Equal(t, 1, afterRewrite.Commits[0].MessageOrdinal)
-	assert.Equal(t, "early-call", afterRewrite.Commits[0].ToolUseID)
 	assert.Equal(t, "github.com/org/repo", afterRewrite.Commits[0].Origin)
-}
 
-func TestCommitLinksCrossRepoShortPrefixCollisionPreserved(t *testing.T) {
-	d := testDB(t)
-	insertSession(t, d, "s1", "project-a", func(s *Session) { s.Cwd = "/work" })
-	fullA := "abc1234" + strings.Repeat("1", 33)
-	fullB := "abc1234" + strings.Repeat("2", 33)
-	insertMessages(t, d,
-		Message{SessionID: "s1", Ordinal: 0, Role: "user", Content: "Commit in repo A", Timestamp: "2026-10-30T10:00:00Z"},
-		Message{SessionID: "s1", Ordinal: 1, Role: "assistant", Timestamp: "2026-10-30T10:00:05Z", ToolCalls: []ToolCall{{
-			SessionID: "s1", ToolName: "Bash", Category: "Bash", ToolUseID: "call-a",
-			InputJSON:     `{"command":"git -C /repo-a commit -m 'Commit A'"}`,
-			ResultContent: "[main abc1234] Commit A",
-		}}},
-		Message{SessionID: "s1", Ordinal: 2, Role: "user", Content: "Commit in repo B", Timestamp: "2026-10-30T10:01:00Z"},
-		Message{SessionID: "s1", Ordinal: 3, Role: "assistant", Timestamp: "2026-10-30T10:01:05Z", ToolCalls: []ToolCall{{
-			SessionID: "s1", ToolName: "Bash", Category: "Bash", ToolUseID: "call-b",
-			InputJSON:     `{"command":"git -C /repo-b commit -m 'Commit B'"}`,
-			ResultContent: "[main abc1234] Commit B",
-		}}},
-	)
-
-	candidates, err := d.TranscriptCommitLinkCandidates(t.Context(), []string{"s1"})
+	require.NoError(t, d.DeleteSession(t.Context(), "s1"))
+	afterDelete, err := d.CommitSessionLinks(t.Context(), []string{sha1Full}, "github.com/org/repo")
 	require.NoError(t, err)
-	require.Len(t, candidates, 2, "matching short prefixes across separate repositories must both remain candidates")
-	assert.Equal(t, []string{"/repo-a", "/repo-b"}, []string{candidates[0].Repository, candidates[1].Repository})
-
-	_, err = d.StoreResolvedCommitLinks(t.Context(), []CommitLink{
-		{SessionID: "s1", SHA: fullA, Branch: "main", Subject: "Commit A", Repository: "/repo-a", Origin: "github.com/org/repo-a", MessageOrdinal: 1, CallIndex: 0, ToolUseID: "call-a", CommittedAt: "2026-10-30T10:00:05Z"},
-		{SessionID: "s1", SHA: fullB, Branch: "main", Subject: "Commit B", Repository: "/repo-b", Origin: "github.com/org/repo-b", MessageOrdinal: 3, CallIndex: 0, ToolUseID: "call-b", CommittedAt: "2026-10-30T10:01:05Z"},
-	})
-	require.NoError(t, err)
-
-	list, err := d.SessionCommitLinks(t.Context(), "s1")
-	require.NoError(t, err)
-	require.Len(t, list.Commits, 2)
-	assert.Equal(t, []string{fullA, fullB}, []string{list.Commits[0].SHA, list.Commits[1].SHA})
-
-	byB, err := d.CommitSessionLinks(t.Context(), []string{fullB}, "https://github.com/org/repo-b.git")
-	require.NoError(t, err)
-	require.Len(t, byB.Commits[0].Links, 1)
-	assert.Equal(t, "s1", byB.Commits[0].Links[0].SessionID)
-	assert.Equal(t, "github.com/org/repo-b", byB.Commits[0].Links[0].Origin)
+	require.Len(t, afterDelete.Commits[0].Links, 1)
+	assert.True(t, afterDelete.Commits[0].Links[0].Missing)
+	assert.Equal(t, "github.com/org/repo", afterDelete.Commits[0].Links[0].Origin)
 }
 
 func TestCopyCommitTrailersFromUpgradedColumnOrder(t *testing.T) {

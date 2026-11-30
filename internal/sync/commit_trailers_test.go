@@ -409,3 +409,24 @@ func TestReconcileCommitTrailersSkipsPrunedWorktree(t *testing.T) {
 	assert.Zero(t, engine.reconcileCommitTrailersWithBudget(t.Context(), time.Minute))
 	assert.NotContains(t, logs.String(), "commit trailers in")
 }
+
+func TestReconcileCommitTrailersRecordsUpdatedOrigin(t *testing.T) {
+	database, engine, repo, first, runGit := commitTrailerFixture(t)
+	runGit(repo, "remote", "add", "origin", "https://github.com/example/first-origin.git")
+	engine.ReconcileCommitTrailers(t.Context())
+
+	runGit(repo, "remote", "set-url", "origin", "https://github.com/example/second-origin.git")
+	runGit(repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "Second\n\nAgent-Session: claude:editor-session")
+	second := runGit(repo, "rev-parse", "HEAD")
+	engine.ReconcileCommitTrailers(t.Context())
+
+	list, err := database.SessionCommitLinks(t.Context(), "editor-session")
+	require.NoError(t, err)
+	require.Len(t, list.Commits, 2)
+	bySHA := map[string]string{}
+	for _, c := range list.Commits {
+		bySHA[c.SHA] = c.Origin
+	}
+	assert.Equal(t, "github.com/example/first-origin", bySHA[first])
+	assert.Equal(t, "github.com/example/second-origin", bySHA[second])
+}

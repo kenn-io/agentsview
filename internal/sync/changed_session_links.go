@@ -65,7 +65,6 @@ func (ids changedSessionLinks) link(ctx context.Context, e *Engine, stats *SyncS
 		return nil
 	}
 	if len(ids) == 0 {
-		stats.RecordLinksUpdated(e.resolvePendingCommitLinksLocked(ctx))
 		return nil
 	}
 	sessionIDs := make([]string, 0, len(ids))
@@ -84,6 +83,5 @@ func (ids changedSessionLinks) link(ctx context.Context, e *Engine, stats *SyncS
 		return linkErr
 	}
 	stats.RecordLinksUpdated(linked)
-	stats.RecordLinksUpdated(e.resolvePendingCommitLinksLocked(ctx))
 	return nil
 }

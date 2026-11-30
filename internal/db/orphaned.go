@@ -1208,7 +1208,7 @@ func (d *DB) CopyCommitTrailersFrom(ctx context.Context, sourcePath string) erro
 		if hasOrigin {
 			originExpr = "origin"
 		}
-		if _, err := conn.ExecContext(ctx, `INSERT OR IGNORE INTO commit_trailers (session_id,sha,branch,subject,repository,origin,committed_at,project) SELECT session_id,sha,branch,subject,repository,`+originExpr+`,committed_at,project FROM old_db.commit_trailers`); err != nil {
+		if _, err := conn.ExecContext(ctx, `INSERT OR IGNORE INTO commit_trailers (session_id,sha,branch,subject,repository,origin,committed_at,project) SELECT session_id,sha,branch,subject,repository,`+originExpr+`,committed_at,project FROM old_db.commit_trailers WHERE length(sha) IN (40,64) AND sha NOT GLOB '*[^0-9a-f]*'`); err != nil {
 			return fmt.Errorf("copying commit trailers: %w", err)
 		}
 	}
@@ -1341,15 +1341,13 @@ func (d *DB) CopyExcludedSessionsFrom(
 				return err
 			}
 			originExpr := "''"
-			shaFilter := "length(l.sha)=64"
 			if hasOrigin {
 				originExpr = "l.origin"
-				shaFilter = "length(l.sha) IN (40,64)"
 			}
 			if _, err := conn.ExecContext(ctx, `INSERT OR IGNORE INTO commit_links
     (session_id,sha,branch,subject,repository,origin,message_ordinal,call_index,tool_use_id,committed_at,project)
     SELECT l.session_id,l.sha,l.branch,l.subject,l.repository,`+originExpr+`,l.message_ordinal,l.call_index,l.tool_use_id,l.committed_at,l.project
-    FROM old_db.commit_links l WHERE `+shaFilter+` AND l.sha NOT GLOB '*[^0-9a-f]*' AND NOT EXISTS (SELECT 1 FROM old_db.sessions s WHERE s.id=l.session_id)`); err != nil {
+    FROM old_db.commit_links l WHERE length(l.sha) IN (40,64) AND l.sha NOT GLOB '*[^0-9a-f]*' AND NOT EXISTS (SELECT 1 FROM old_db.sessions s WHERE s.id=l.session_id)`); err != nil {
 				return fmt.Errorf("copying excluded commit links: %w", err)
 			}
 		}
@@ -2833,15 +2831,13 @@ FROM old_db.branch_pushes p JOIN `+tempIDsTable+` copied ON copied.source_id=p.s
 
 	if oldDBHasTable(ctx, tx, "commit_links") {
 		originExpr := "''"
-		shaFilter := "length(sha)=64"
 		if oldDBHasColumn(ctx, tx, "commit_links", "origin") {
 			originExpr = "origin"
-			shaFilter = "length(sha) IN (40,64)"
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO commit_links
    (session_id,sha,branch,subject,repository,origin,message_ordinal,call_index,tool_use_id,committed_at,project)
    SELECT `+sessionID+`,sha,branch,subject,repository,`+originExpr+`,message_ordinal,call_index,tool_use_id,committed_at,project
-   FROM old_db.commit_links WHERE `+shaFilter+` AND sha NOT GLOB '*[^0-9a-f]*' AND session_id IN (SELECT source_id FROM `+tempIDsTable+`)`); err != nil {
+   FROM old_db.commit_links WHERE length(sha) IN (40,64) AND sha NOT GLOB '*[^0-9a-f]*' AND session_id IN (SELECT source_id FROM `+tempIDsTable+`)`); err != nil {
 			return fmt.Errorf("copying commit links: %w", err)
 		}
 	}
@@ -2888,17 +2884,17 @@ FROM old_db.branch_pushes p JOIN `+tempIDsTable+` copied ON copied.source_id=p.s
 	if err := copyPinnedMessagesForIDs(ctx, tx, tempIDsTable); err != nil {
 		return err
 	}
-	return deriveCopiedCommitLinks(ctx, tx, tempIDsTable)
+	return deriveCopiedPushLinks(ctx, tx, tempIDsTable)
 }
 
-func deriveCopiedCommitLinks(ctx context.Context, tx *sql.Tx, tempIDsTable string) error {
-	ids, err := sessionIDsTx(ctx, tx, `id IN (SELECT id FROM `+tempIDsTable+`) AND id IN (SELECT session_id FROM tool_calls WHERE (category='Bash' OR tool_name='wait') AND input_json LIKE '%git%' AND (input_json LIKE '%push%' OR input_json LIKE '%commit%'))`)
+func deriveCopiedPushLinks(ctx context.Context, tx *sql.Tx, tempIDsTable string) error {
+	ids, err := sessionIDsTx(ctx, tx, `id IN (SELECT id FROM `+tempIDsTable+`) AND id IN (SELECT session_id FROM tool_calls WHERE category='Bash' AND input_json LIKE '%git%' AND input_json LIKE '%push%')`)
 	if err != nil {
 		return err
 	}
 	for _, id := range ids {
 		if err := refreshSessionCommitLinksTx(contextTransaction{ctx: ctx, tx: tx}, id); err != nil {
-			return fmt.Errorf("deriving copied commit links: %w", err)
+			return fmt.Errorf("deriving copied push links: %w", err)
 		}
 	}
 	return nil

@@ -1752,19 +1752,14 @@ Sessions permanently deleted before this release have no transcript links
 because their stored tool calls are already gone.
 
 To build a transcript link, AgentsView requires a `git commit` invocation
-(allowing Git global options) and Git's commit summary containing a 7- to
-64-character SHA in the call's stored output. Quiet commits and summaries with
-shorter SHAs create no link. Because Git normally prints an abbreviated SHA,
-sync resolves each short prefix against the local Git repository, verifies that
-the commit's subject matches the transcript summary, and fails closed if the
-prefix is ambiguous or the checkout is unreachable. Short prefixes that cannot
-be resolved to a full 40- or 64-character SHA are not stored. Once resolved,
-full-SHA transcript links are preserved across subsequent session appends.
-Older Codex commands stored as argument arrays support direct Git calls as well
-as scripts passed to `sh`, `bash`, or `zsh` with `-c` or `-lc`. Codex output
-received in a later `write_stdin` poll links back to the original commit call
-when its process ID matches; polls without an originating commit call produce
-no links.
+(allowing Git global options) and Git's commit summary containing a full 40-
+or 64-character SHA in the call's stored output. Quiet commits and abbreviated
+short prefixes create no transcript link; use `agentsview git-hook` to record
+full SHAs through `Agent-Session` trailers. Older Codex commands stored as
+argument arrays support direct Git calls as well as scripts passed to `sh`,
+`bash`, or `zsh` with `-c` or `-lc`. Codex output received in a later
+`write_stdin` poll links back to the original commit call when its process ID
+matches; polls without an originating commit call produce no links.
 
 Code-mode scripts with a single tool call and a fixed command literal can link
 commits even when output has no process ID, though command literals containing

@@ -99,12 +99,6 @@ func TestWhyHumanCommitEvidence(t *testing.T) {
 					{SessionID: "s-commit", CallIndex: 1, ToolName: "Bash", Category: "Bash", ToolUseID: "commit-call-two", InputJSON: `{"command":"git commit -m fix","workdir":"/work/example"}`, ResultContent: "[feature/parser abc1234567890123456789012345678901234567] Fix parser"},
 				}},
 			}))
-			_, err = d.StoreResolvedCommitLinks(t.Context(), []db.CommitLink{{
-				SessionID: "s-commit", SHA: "abc1234567890123456789012345678901234567",
-				Branch: "feature/parser", Subject: "Fix parser", Repository: "/work/example",
-				MessageOrdinal: 1, CallIndex: 1, ToolUseID: "commit-call-two", CommittedAt: "2026-01-02T03:04:05Z",
-			}})
-			require.NoError(t, err)
 			switch state {
 			case "trashed":
 				require.NoError(t, d.SoftDeleteSession(t.Context(), "s-commit"))
@@ -227,11 +221,6 @@ func TestWhyRecordedPrompts(t *testing.T) {
 		)
 	}
 	require.NoError(t, d.InsertMessages(t.Context(), messages))
-	_, err = d.StoreResolvedCommitLinks(t.Context(), []db.CommitLink{
-		{SessionID: "claude:recorded", SHA: firstSHA, Branch: "main", Subject: "Accept recorded prompt 0", Repository: "/work/example", MessageOrdinal: 1, CallIndex: 0, ToolUseID: "commit-0"},
-		{SessionID: "claude:recorded", SHA: secondSHA, Branch: "main", Subject: "Accept recorded prompt 1", Repository: "/work/example", MessageOrdinal: 3, CallIndex: 0, ToolUseID: "commit-1"},
-	})
-	require.NoError(t, err)
 	require.NoError(t, d.Close())
 	t.Chdir(repo)
 	t.Run("JSON links match commits", func(t *testing.T) {
@@ -344,10 +333,13 @@ func TestWhyOriginScoping(t *testing.T) {
 	d, err := db.Open(t.Context(), sessionsDBPath(dataDir))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = d.Close() })
-	_, err = d.StoreResolvedCommitLinks(t.Context(), []db.CommitLink{
-		{SessionID: "sess-a", SHA: sha, Branch: "main", Subject: "Add file", Repository: "/work/repo-a", Origin: "github.com/example/repo-a", MessageOrdinal: 1, CallIndex: 0, ToolUseID: "t1", CommittedAt: "2026-01-02T03:04:05Z"},
-		{SessionID: "sess-b", SHA: sha, Branch: "main", Subject: "Add file", Repository: "/work/repo-b", Origin: "github.com/example/repo-b", MessageOrdinal: 1, CallIndex: 0, ToolUseID: "t2", CommittedAt: "2026-01-02T03:04:05Z"},
-	})
+	_, err = d.StoreTrailerCommitLinks(t.Context(), "/work/repo-a", "https://github.com/example/repo-a.git", []gitlog.TrailerCommit{{
+		SHA: sha, Branch: "main", Subject: "Add file", CommittedAt: "2026-01-02T03:04:05Z", Sessions: []string{"claude:sess-a"},
+	}})
+	require.NoError(t, err)
+	_, err = d.StoreTrailerCommitLinks(t.Context(), "/work/repo-b", "https://github.com/example/repo-b.git", []gitlog.TrailerCommit{{
+		SHA: sha, Branch: "main", Subject: "Add file", CommittedAt: "2026-01-02T03:04:05Z", Sessions: []string{"claude:sess-b"},
+	}})
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
 

@@ -17,14 +17,11 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-// ReconcileCommitTrailers discovers editor commits and retries queued
-// transcript commit-link resolutions independently of source writes.
+// ReconcileCommitTrailers discovers editor commits independently of source writes.
 func (e *Engine) ReconcileCommitTrailers(ctx context.Context) {
 	e.syncMu.Lock()
 	defer e.syncMu.Unlock()
-	updated := e.reconcileCommitTrailersLocked(ctx)
-	updated += e.resolvePendingCommitLinksLocked(ctx)
-	if updated > 0 {
+	if e.reconcileCommitTrailersLocked(ctx) > 0 {
 		e.emit("sessions")
 	}
 }

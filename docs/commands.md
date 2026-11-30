@@ -2289,10 +2289,9 @@ minutes if later messages keep the session active. Trashed or permanently
 deleted sessions include `missing: true` and omit the turn. For retention and
 lookup limits, see
 [commit lookups](https://agentsview.io/docs/session-api/#commit-lookups).
-Transcript links require stored Git summaries with SHAs of 7 to 64 characters
-that resolve to a full 40- or 64-character commit SHA in the local repository;
-quiet commits and unresolvable short prefixes get no transcript link. Links
-also include Codex poll results
+Transcript links require stored Git summaries with full 40- or 64-character
+commit SHAs; quiet commits and abbreviated short prefixes get no transcript
+link. Links also include Codex poll results
 paired with the original call. Calls that span repositories use the first
 directory, adjusted by the last `cd` before the first commit invocation.
 Archives that retain only transcripts keep trailer links, while usage-only

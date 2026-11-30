@@ -790,7 +790,6 @@ func (e *Engine) resyncBuildLocked(
 	// Scan once every session and its cwd have been restored.
 	e.db = newDB
 	pendingLinksUpdated += e.reconcileCommitTrailersLocked(ctx)
-	pendingLinksUpdated += e.resolvePendingCommitLinksLocked(ctx)
 	e.db = origDB
 
 	// Re-link subagent sessions after orphan copy so copied
