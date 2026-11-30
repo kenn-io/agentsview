@@ -848,12 +848,13 @@ fixtures retain this field; missing identities remain source-local.
 
 - **Unmirrored usage records:** The parser counts `token_usage_record` and
   skips the next `token_count` in the same turn when its per-response
-  counters match and its cumulative total grew by no more than the records
-  counted since the previous `token_count`. Before the first `token_count`
-  the session total starts at zero; in a fork it starts at the replayed
-  parent's last `token_count`. A larger increase means a separate response,
-  so both count. The parser skips an unchanged `token_count` repeat
-  and leaves a pending record in place.
+  counters match and its cumulative total equals the record's
+  `thread_token_usage.total_tokens`. A larger total means a separate response,
+  so both count. A record without a thread total falls back to the previous
+  `token_count`: the cumulative total may grow by no more than the records
+  counted since then. With neither total, matching counters are a mirror. The
+  parser skips an unchanged `token_count` repeat and leaves a pending record in
+  place.
   Repeated records use the counters and `response_id` when present, so
   distinct responses with equal counters can still count. The parser stores
   `reasoning_output_tokens` separately. `output_tokens` already includes
@@ -861,9 +862,8 @@ fixtures retain this field; missing identities remain source-local.
   state across appends. Data version 197 reparses Codex,
   TraeX, Augure Code, and Open Interpreter. `TestCodexTokenUsageRecordAndMirror`
   covers mirrored, unmirrored, and repeated usage records.
-  `TestCodexFirstRecordMirrorUsesSessionStartTotal` and
-  `TestCodexForkFirstRecordMirrorUsesReplayedTotal` cover the first
-  `token_count` of a session and of a fork.
+  `TestCodexRecordMirrorUsesRecordThreadTotal` covers a first record and a
+  thread total that includes history the file does not contain.
 
 - **Archived shell argv:** Older Codex shell calls record `command` as an
   argument array, including `bash -lc` scripts. Commit links read these arrays

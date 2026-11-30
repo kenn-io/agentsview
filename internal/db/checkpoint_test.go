@@ -306,6 +306,7 @@ func codexCursorBytes(t *testing.T) []byte {
 	b = append(b, make([]byte, sha256.Size)...) // pending usage record digest
 	b = binary.LittleEndian.AppendUint64(b, 0)  // last token count total
 	b = binary.LittleEndian.AppendUint64(b, 0)  // usage recorded since the last count
+	b = binary.LittleEndian.AppendUint64(b, 0)  // pending usage record thread total
 	b = binary.LittleEndian.AppendUint32(b, 0)  // last usage record response ID
 	b = binary.LittleEndian.AppendUint32(b, 0)  // pending usage record response ID
 	b = binary.LittleEndian.AppendUint32(b, 0)  // last task event

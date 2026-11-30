@@ -2,9 +2,7 @@ package parser
 
 import (
 	"os"
-	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -23,6 +21,25 @@ func codexUsageRecordLine(t *testing.T, ts, responseID string, input, cached, ou
 				"output_tokens": output, "reasoning_output_tokens": reasoning,
 				"total_tokens": total,
 			},
+		},
+	})
+}
+
+// codexUsageRecordLineWithThreadTotal writes a token_usage_record that, like
+// current Codex, also states the thread's cumulative total_tokens.
+func codexUsageRecordLineWithThreadTotal(t *testing.T, ts, responseID string, threadTotal, input, cached, output, reasoning, total int) string {
+	t.Helper()
+	return mustCodexLine(t, map[string]any{
+		"type":      "token_usage_record",
+		"timestamp": ts,
+		"payload": map[string]any{
+			"response_id": responseID,
+			"usage": map[string]int{
+				"input_tokens": input, "cached_input_tokens": cached,
+				"output_tokens": output, "reasoning_output_tokens": reasoning,
+				"total_tokens": total,
+			},
+			"thread_token_usage": map[string]int{"total_tokens": threadTotal},
 		},
 	})
 }
@@ -311,21 +328,25 @@ func TestCodexRecordMirrorUsesCumulativeTotal(t *testing.T) {
 	}
 }
 
-// Before the first token_count, the session total starts at zero, so the
-// first record's counters alone cannot make a later response its mirror.
-func TestCodexFirstRecordMirrorUsesSessionStartTotal(t *testing.T) {
+// A record's thread total identifies its mirror without an earlier
+// token_count, including when the thread total carries usage from history
+// this file does not contain, as in a fork or a revert page.
+func TestCodexRecordMirrorUsesRecordThreadTotal(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		calls int
-		want  int
+		name        string
+		threadTotal int
+		calls       int
+		want        int
 	}{
-		{name: "total equal to the record is its mirror", calls: 1, want: 1},
-		{name: "total past the record is a separate response", calls: 2, want: 2},
+		{name: "first record mirror counts once", threadTotal: 112, calls: 1, want: 1},
+		{name: "first record then separate response counts twice", threadTotal: 112, calls: 2, want: 2},
+		{name: "inherited total mirror counts once", threadTotal: 672, calls: 6, want: 1},
+		{name: "inherited total then separate response counts twice", threadTotal: 672, calls: 7, want: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			prefix := codexUsageFixture(t,
 				testjsonl.CodexMsgJSON("assistant", "first", tsEarlyS5),
-				codexUsageRecordLine(t, tsLate, "response-1", 100, 40, 12, 5, 112),
+				codexUsageRecordLineWithThreadTotal(t, tsLate, "response-1", tc.threadTotal, 100, 40, 12, 5, 112),
 			)
 			tail := testjsonl.JoinJSONL(
 				testjsonl.CodexMsgJSON("assistant", "second", tsLate),
@@ -334,47 +355,6 @@ func TestCodexFirstRecordMirrorUsesSessionStartTotal(t *testing.T) {
 			assertCodexUsageCount(t, prefix, tail, tc.want)
 		})
 	}
-}
-
-// A fork's totals continue from the parent's, so the replayed parent
-// token_count, not zero, is the baseline for the fork's first mirror.
-func TestCodexForkFirstRecordMirrorUsesReplayedTotal(t *testing.T) {
-	forkCreatedMs := time.Date(2024, 1, 1, 10, 0, 0, 0, time.UTC).UnixMilli()
-	forkID := testUUIDv7(forkCreatedMs, 1)
-	parentID := testUUIDv7(forkCreatedMs-7200_000, 0)
-	parentTurnID := testUUIDv7(forkCreatedMs-3600_000, 2)
-	childTurnID := testUUIDv7(forkCreatedMs+1000, 3)
-	root := t.TempDir()
-	require.NoError(t, os.WriteFile(
-		filepath.Join(root, "rollout-2024-01-01T08-00-00-"+parentID+".jsonl"),
-		[]byte(testjsonl.JoinJSONL(
-			testjsonl.CodexSessionMetaJSON(parentID, "/tmp", "user", tsEarly),
-			testjsonl.CodexTurnContextWithIDJSON("gpt-5.4", parentTurnID, tsEarly),
-		)), 0o600,
-	))
-	path := filepath.Join(root, "rollout-2024-01-01T10-00-00-"+forkID+".jsonl")
-	require.NoError(t, os.WriteFile(path, []byte(testjsonl.JoinJSONL(
-		testjsonl.CodexForkedSessionMetaJSON(forkID, parentID, "/tmp", "user", tsEarly),
-		testjsonl.CodexSessionMetaJSON(parentID, "/tmp", "user", tsEarly),
-		testjsonl.CodexTurnContextWithIDJSON("gpt-5.4", parentTurnID, tsEarly),
-		testjsonl.CodexMsgJSON("assistant", "parent answer", tsEarly),
-		codexUsageCountLineWithCumulative(t, tsEarly, 5, 100, 40, 12, 5, 112),
-		testjsonl.CodexTurnContextWithIDJSON("gpt-5.4", childTurnID, tsEarlyS1),
-		testjsonl.CodexMsgJSON("user", "child question", tsEarlyS1),
-		testjsonl.CodexMsgJSON("assistant", "child answer", tsEarlyS5),
-		codexUsageRecordLine(t, tsLate, "response-1", 100, 40, 12, 5, 112),
-		codexUsageCountLineWithCumulative(t, tsLate, 6, 100, 40, 12, 5, 112),
-	)), 0o600))
-
-	_, messages, err := newCodexTestProvider(t, root).parseSession(path, "local", false)
-	require.NoError(t, err)
-	var got int
-	for _, message := range messages {
-		if len(message.TokenUsage) > 0 {
-			got++
-		}
-	}
-	assert.Equal(t, 1, got)
 }
 
 func TestCodexMirrorAfterTwoRecordsCountsEachOnce(t *testing.T) {
@@ -517,6 +497,9 @@ func TestCodexCursorCheckpointPersistsRecordMirrorState(t *testing.T) {
 		lastTokenCountTotalKnown:     true,
 		lastTokenCountTotal:          224,
 		recordTotalSinceTokenCount:   112,
+
+		pendingUsageRecordThreadTotal:      336,
+		pendingUsageRecordThreadTotalKnown: true,
 	}
 	blob, err := seed.MarshalBinary()
 	require.NoError(t, err)
@@ -532,6 +515,8 @@ func TestCodexCursorCheckpointPersistsRecordMirrorState(t *testing.T) {
 	assert.Equal(t, seed.lastTokenCountTotalKnown, got.lastTokenCountTotalKnown)
 	assert.Equal(t, seed.lastTokenCountTotal, got.lastTokenCountTotal)
 	assert.Equal(t, seed.recordTotalSinceTokenCount, got.recordTotalSinceTokenCount)
+	assert.Equal(t, seed.pendingUsageRecordThreadTotal, got.pendingUsageRecordThreadTotal)
+	assert.Equal(t, seed.pendingUsageRecordThreadTotalKnown, got.pendingUsageRecordThreadTotalKnown)
 	assert.Equal(t, seed.pendingUsageRecordResponseID, got.pendingUsageRecordResponseID)
 
 	// A version 6 checkpoint has no record-mirror state. Rejecting it sends

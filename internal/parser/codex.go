@@ -438,10 +438,6 @@ func (b *codexSessionBuilder) processLine(ctx context.Context,
 			return false, nil
 		}
 		if b.suppresses(codexTypeEventMsg, payload) {
-			if payload.Get("type").Str == "token_count" {
-				total := payload.Get("info.total_token_usage.total_tokens")
-				b.observeReplayedTokenCount(total.Int(), total.Exists())
-			}
 			return false, nil
 		}
 		b.handleEventMsg(payload)
@@ -758,7 +754,8 @@ func (b *codexSessionBuilder) handleTokenUsageRecord(
 	}
 	for _, counter := range []string{"input_tokens", "cached_input_tokens", "output_tokens", "cache_write_input_tokens"} {
 		if usage.Get(counter).Type == gjson.Number {
-			if !b.observeTokenUsageRecord(usage.Raw, payload.Get("response_id").Str) {
+			threadTotal := payload.Get("thread_token_usage.total_tokens")
+			if !b.observeTokenUsageRecord(usage.Raw, payload.Get("response_id").Str, threadTotal.Int(), threadTotal.Exists()) {
 				b.attachTokenUsage(usage.Raw)
 			}
 			return
