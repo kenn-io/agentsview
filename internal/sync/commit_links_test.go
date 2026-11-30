@@ -371,10 +371,29 @@ func TestSyncResolvesSHA256CoreAbbrev40CommitLinks(t *testing.T) {
 	require.Len(t, sha1List.Commits, 1)
 	assert.Equal(t, sha1Full, sha1List.Commits[0].SHA)
 
-	// Replacing the SHA-1 checkout (which had no remote) with a SHA-256 repo and
-	// appending to the transcript must preserve the previously verified 40-char
-	// SHA-1 link without deleting it or attaching the SHA-256 repo's remote, while
-	// still resolving new SHA-256 commits.
+	// Replacing the SHA-1 checkout (which had no remote) with an UNRELATED SHA-1
+	// repository carrying a remote must preserve the original SHA-1 link without
+	// misattributing the unrelated repository's remote to it.
+	require.NoError(t, os.RemoveAll(sha1Repo))
+	require.NoError(t, os.MkdirAll(sha1Repo, 0o700))
+	runGit(t, sha1Repo, "init", "-q", "-b", "main")
+	runGit(t, sha1Repo, "remote", "add", "origin", "https://github.com/example/unrelated-sha1.git")
+	runGit(t, sha1Repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "Unrelated SHA1")
+	unrelatedSHA1 := runGit(t, sha1Repo, "rev-parse", "HEAD")
+	require.Len(t, unrelatedSHA1, 40)
+
+	appendClaudeCommitTurn(t, sha1Path, "sha1-40", sha1Repo, "Unrelated", "c2", "git commit -m 'Unrelated SHA1'", fmt.Sprintf("[main %s] Unrelated SHA1", unrelatedSHA1[:7]), "2026-10-30T10:01:00Z")
+	sha1Engine.SyncPaths([]string{sha1Path})
+	sha1Mid, err := sha1DB.SessionCommitLinks(t.Context(), "sha1-40")
+	require.NoError(t, err)
+	require.Len(t, sha1Mid.Commits, 2)
+	assert.Equal(t, sha1Full, sha1Mid.Commits[0].SHA)
+	assert.Empty(t, sha1Mid.Commits[0].Origin, "verified SHA-1 link must not adopt an unrelated same-format repository's remote")
+	assert.Equal(t, unrelatedSHA1, sha1Mid.Commits[1].SHA)
+	assert.Equal(t, "github.com/example/unrelated-sha1", sha1Mid.Commits[1].Origin)
+
+	// Replacing the checkout with a SHA-256 repo and appending again must still
+	// preserve both earlier verified SHA-1 links and resolve the new SHA-256 commit.
 	require.NoError(t, os.RemoveAll(sha1Repo))
 	require.NoError(t, os.MkdirAll(sha1Repo, 0o700))
 	runGit(t, sha1Repo, "init", "--object-format=sha256", "-q", "-b", "main")
@@ -383,15 +402,47 @@ func TestSyncResolvesSHA256CoreAbbrev40CommitLinks(t *testing.T) {
 	replacedSHA256 := runGit(t, sha1Repo, "rev-parse", "HEAD")
 	require.Len(t, replacedSHA256, 64)
 
-	appendClaudeCommitTurn(t, sha1Path, "sha1-40", sha1Repo, "Later", "c2", "git commit -m 'Replacement SHA256'", fmt.Sprintf("[main %s] Replacement SHA256", replacedSHA256[:7]), "2026-10-30T10:01:00Z")
+	appendClaudeCommitTurn(t, sha1Path, "sha1-40", sha1Repo, "Later", "c3", "git commit -m 'Replacement SHA256'", fmt.Sprintf("[main %s] Replacement SHA256", replacedSHA256[:7]), "2026-10-30T10:02:00Z")
 	sha1Engine.SyncPaths([]string{sha1Path})
 	sha1After, err := sha1DB.SessionCommitLinks(t.Context(), "sha1-40")
 	require.NoError(t, err)
-	require.Len(t, sha1After.Commits, 2)
+	require.Len(t, sha1After.Commits, 3)
 	assert.Equal(t, sha1Full, sha1After.Commits[0].SHA)
 	assert.Empty(t, sha1After.Commits[0].Origin, "verified SHA-1 link must not adopt replacement SHA-256 remote")
-	assert.Equal(t, replacedSHA256, sha1After.Commits[1].SHA)
-	assert.Equal(t, "github.com/example/replaced-sha256", sha1After.Commits[1].Origin)
+	assert.Equal(t, unrelatedSHA1, sha1After.Commits[1].SHA)
+	assert.Equal(t, "github.com/example/unrelated-sha1", sha1After.Commits[1].Origin)
+	assert.Equal(t, replacedSHA256, sha1After.Commits[2].SHA)
+	assert.Equal(t, "github.com/example/replaced-sha256", sha1After.Commits[2].Origin)
+
+	// Conversely, adding a remote to the SAME remote-less checkout verifies the
+	// commit exists there and populates origin on the verified link.
+	sameRepo := t.TempDir()
+	runGit(t, sameRepo, "init", "--object-format=sha256", "-q", "-b", "main")
+	runGit(t, sameRepo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "Same repo first")
+	sameFirst := runGit(t, sameRepo, "rev-parse", "HEAD")
+	require.Len(t, sameFirst, 64)
+
+	samePath := filepath.Join(sha1Root, "p", "same-later-remote.jsonl")
+	appendClaudeCommitTurn(t, samePath, "same-later-remote", sameRepo, "First", "c1", "git commit -m 'Same repo first'", fmt.Sprintf("[main %s] Same repo first", sameFirst), "2026-10-30T10:03:00Z")
+	sha1Engine.SyncPaths([]string{samePath})
+	sameBefore, err := sha1DB.SessionCommitLinks(t.Context(), "same-later-remote")
+	require.NoError(t, err)
+	require.Len(t, sameBefore.Commits, 1)
+	assert.Equal(t, sameFirst, sameBefore.Commits[0].SHA)
+	assert.Empty(t, sameBefore.Commits[0].Origin)
+
+	runGit(t, sameRepo, "remote", "add", "origin", "https://github.com/example/added-later.git")
+	runGit(t, sameRepo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "Same repo second")
+	sameSecond := runGit(t, sameRepo, "rev-parse", "HEAD")
+	appendClaudeCommitTurn(t, samePath, "same-later-remote", sameRepo, "Second", "c2", "git commit -m 'Same repo second'", fmt.Sprintf("[main %s] Same repo second", sameSecond[:7]), "2026-10-30T10:04:00Z")
+	sha1Engine.SyncPaths([]string{samePath})
+	sameAfter, err := sha1DB.SessionCommitLinks(t.Context(), "same-later-remote")
+	require.NoError(t, err)
+	require.Len(t, sameAfter.Commits, 2)
+	assert.Equal(t, sameFirst, sameAfter.Commits[0].SHA)
+	assert.Equal(t, "github.com/example/added-later", sameAfter.Commits[0].Origin)
+	assert.Equal(t, sameSecond, sameAfter.Commits[1].SHA)
+	assert.Equal(t, "github.com/example/added-later", sameAfter.Commits[1].Origin)
 }
 
 func TestResyncResolvesCopiedOrphanedCommitLinks(t *testing.T) {

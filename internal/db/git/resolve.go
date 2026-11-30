@@ -18,7 +18,7 @@ type CommitPrefixCandidate struct {
 }
 
 func isHexPrefix(s string, minLen int) bool {
-	if len(s) < minLen || len(s) > 63 {
+	if len(s) < minLen || len(s) > 64 {
 		return false
 	}
 	for i := range len(s) {

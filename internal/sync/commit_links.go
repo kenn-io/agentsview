@@ -273,7 +273,7 @@ func (e *Engine) resolvePendingCommitLinksLocked(ctx context.Context) int {
 
 			needsObjFmt := false
 			for _, c := range batch.candidates {
-				if len(c.SHA) == 40 || c.Verified {
+				if !c.Verified && len(c.SHA) == 40 {
 					needsObjFmt = true
 					break
 				}
@@ -293,30 +293,20 @@ func (e *Engine) resolvePendingCommitLinksLocked(ctx context.Context) int {
 			var queries []gitlog.CommitPrefixCandidate
 			for _, c := range batch.candidates {
 				if c.Verified {
-					if batch.origin != "" && ((isSHA256 && len(c.SHA) == 64) || (!isSHA256 && len(c.SHA) == 40)) {
-						toStore = append(toStore, db.CommitLink{
-							SessionID:      c.SessionID,
-							SHA:            c.SHA,
-							Branch:         c.Branch,
-							Subject:        c.Subject,
-							Repository:     c.Repository,
-							Origin:         batch.origin,
-							MessageOrdinal: c.MessageOrdinal,
-							CallIndex:      c.CallIndex,
-							ToolUseID:      c.ToolUseID,
-							CommittedAt:    c.CommittedAt,
-						})
+					if batch.origin == "" {
+						continue
 					}
+					toResolve = append(toResolve, c)
+					queries = append(queries, gitlog.CommitPrefixCandidate{ShortSHA: c.SHA, Subject: c.Subject})
 					continue
 				}
-				if len(c.SHA) == 40 && !isSHA256 {
+				if len(c.SHA) == 40 && !isSHA256 && batch.origin == "" {
 					toStore = append(toStore, db.CommitLink{
 						SessionID:      c.SessionID,
 						SHA:            c.SHA,
 						Branch:         c.Branch,
 						Subject:        c.Subject,
 						Repository:     c.Repository,
-						Origin:         batch.origin,
 						MessageOrdinal: c.MessageOrdinal,
 						CallIndex:      c.CallIndex,
 						ToolUseID:      c.ToolUseID,
@@ -338,6 +328,43 @@ func (e *Engine) resolvePendingCommitLinksLocked(ctx context.Context) int {
 			}
 			for _, c := range toResolve {
 				fullSHA, ok := resolved[gitlog.CommitPrefixCandidate{ShortSHA: c.SHA, Subject: c.Subject}]
+				if c.Verified {
+					if !ok || fullSHA != c.SHA {
+						continue
+					}
+					toStore = append(toStore, db.CommitLink{
+						SessionID:      c.SessionID,
+						SHA:            c.SHA,
+						Branch:         c.Branch,
+						Subject:        c.Subject,
+						Repository:     c.Repository,
+						Origin:         batch.origin,
+						MessageOrdinal: c.MessageOrdinal,
+						CallIndex:      c.CallIndex,
+						ToolUseID:      c.ToolUseID,
+						CommittedAt:    c.CommittedAt,
+					})
+					continue
+				}
+				if len(c.SHA) == 40 && !isSHA256 {
+					origin := ""
+					if ok && fullSHA == c.SHA {
+						origin = batch.origin
+					}
+					toStore = append(toStore, db.CommitLink{
+						SessionID:      c.SessionID,
+						SHA:            c.SHA,
+						Branch:         c.Branch,
+						Subject:        c.Subject,
+						Repository:     c.Repository,
+						Origin:         origin,
+						MessageOrdinal: c.MessageOrdinal,
+						CallIndex:      c.CallIndex,
+						ToolUseID:      c.ToolUseID,
+						CommittedAt:    c.CommittedAt,
+					})
+					continue
+				}
 				if !ok || !db.IsFullCommitSHA(fullSHA) || (isSHA256 && len(fullSHA) != 64) {
 					continue
 				}
