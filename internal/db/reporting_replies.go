@@ -456,10 +456,6 @@ func virtualReportingContributions(
 		row.Project = project
 		rows = append(rows, row)
 	}
-	return reportingContributionsResult(virtual, intervals, rows)
-}
-
-func reportingContributionsResult(virtual map[string]activity.SessionMeta, intervals []activity.IntervalCandidate, rows []activity.UsageRow) ([]activity.SessionMeta, []activity.IntervalCandidate, []activity.UsageRow, map[string]activity.SessionMeta) {
 	sort.SliceStable(intervals, func(i, j int) bool { return intervals[i].Start.Before(intervals[j].Start) })
 	metas := make([]activity.SessionMeta, 0, len(virtual))
 	for _, meta := range virtual {

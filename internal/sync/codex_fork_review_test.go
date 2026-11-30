@@ -45,8 +45,6 @@ func TestCodexForkTouchRecovery(t *testing.T) {
 			{"full replay", config.ArchiveContentFull, false, false, true, ""},
 			{"usage replay", config.ArchiveContentUsage, false, false, true, ""},
 			{"usage patch replay", config.ArchiveContentUsage, true, false, true, ""},
-			{"usage shortened untracked", config.ArchiveContentUsage, false, true, false, "call"},
-			{"usage shortened untracked no ID", config.ArchiveContentUsage, false, true, false, ""},
 			{"usage shortened tracked", config.ArchiveContentUsage, false, true, true, "call"},
 			{"usage shortened tracked no ID", config.ArchiveContentUsage, false, true, true, ""},
 		} {

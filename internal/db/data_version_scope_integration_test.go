@@ -2339,7 +2339,7 @@ func TestRepositoryTouchUpgradeReparsesInPlace(t *testing.T) {
 				stale, _, _, err := db.ArchiveResyncState(ctx, path)
 				require.NoError(t, err)
 				assert.False(t, stale)
-			} else {
+			} else if tc.unavailable == "checkout" {
 				assert.False(t, raw.Valid)
 			}
 			assert.Equal(t, 197, database.GetSessionDataVersion(ctx, "unaffected"))

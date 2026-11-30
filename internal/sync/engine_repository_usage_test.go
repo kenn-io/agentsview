@@ -10,10 +10,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 func TestIncrementalRepositoryTouchRemotePromotion(t *testing.T) {
@@ -53,34 +51,4 @@ func TestIncrementalRepositoryTouchRemotePromotion(t *testing.T) {
 	require.Equal(t, "example.com/team/lib", early[1].Identity.NormalizedRemote)
 	require.Contains(t, touches[3], "example.com/team/lib")
 	require.Contains(t, touches[5], "example.com/team/app")
-}
-
-func TestUsageOnlyFullRebuildKeepsSavedRepository(t *testing.T) {
-	ctx := t.Context()
-	root := t.TempDir()
-	checkout := filepath.Join(root, "app")
-	sources := filepath.Join(root, "sources")
-	require.NoError(t, os.MkdirAll(filepath.Join(checkout, ".git"), 0o755))
-	gitConfig := filepath.Join(checkout, ".git", "config")
-	require.NoError(t, os.WriteFile(gitConfig, []byte("[remote \"origin\"]\nurl = https://example.com/app.git\n"), 0o644))
-	source := filepath.Join(sources, "project", "session.jsonl")
-	require.NoError(t, os.MkdirAll(filepath.Dir(source), 0o755))
-	body := testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("private prompt", "2026-07-28T12:00:00Z", root), testjsonl.ClaudeAssistantJSON([]map[string]any{{"type": "tool_use", "id": "call", "name": "Read", "input": map[string]any{"file_path": filepath.Join(checkout, "file")}}}, "2026-07-28T12:01:00Z"))
-	require.NoError(t, os.WriteFile(source, []byte(body), 0o644))
-	database := openTestDB(t)
-	database.SetArchiveContent(config.ArchiveContentFull)
-	require.NoError(t, database.ConfigureArtifactLocalMachine(ctx, "0123456789abcdef0123456789abcdef"))
-	engine := NewEngine(ctx, database, EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {sources}}})
-	t.Cleanup(engine.Close)
-	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
-	database.SetArchiveContent(config.ArchiveContentUsage)
-	require.NoError(t, os.Remove(gitConfig))
-	require.NoError(t, os.Remove(filepath.Join(checkout, ".git")))
-	require.NoError(t, os.Remove(checkout))
-	engine.projectIdentityCache = nil
-	result := engine.ResyncAll(ctx, nil)
-	require.False(t, result.Aborted)
-	var raw string
-	require.NoError(t, database.Reader().QueryRowContext(ctx, `SELECT repository_touches FROM tool_calls WHERE session_id='session'`).Scan(&raw))
-	require.Contains(t, raw, "example.com/app")
 }

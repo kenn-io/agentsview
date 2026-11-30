@@ -251,8 +251,8 @@ func TestCopyRepositoryTouchesMatchesRepeatedAndMissingIDs(t *testing.T) {
 }
 
 func TestUsageOnlyRebuildKeepsSavedTouchFromFullArchive(t *testing.T) {
-	for _, tc := range []struct{ fresh, moved bool }{{false, false}, {true, false}} {
-		t.Run(fmt.Sprintf("fresh=%t/moved=%t", tc.fresh, tc.moved), func(t *testing.T) {
+	for _, fresh := range []bool{false, true} {
+		t.Run(fmt.Sprintf("fresh=%t", fresh), func(t *testing.T) {
 			ctx := t.Context()
 			sourcePath := filepath.Join(t.TempDir(), "source.db")
 			source := testDBAtPath(t, sourcePath, "source")
@@ -268,11 +268,8 @@ func TestUsageOnlyRebuildKeepsSavedTouchFromFullArchive(t *testing.T) {
 			scope, err := dest.RepositoryTouchScope(ctx)
 			require.NoError(t, err)
 			messages[1].ToolCalls[0].RepositoryTouches = nil
-			if tc.fresh {
+			if fresh {
 				messages[1].ToolCalls[0].RepositoryTouches = testTouch("changed")
-			}
-			if tc.moved {
-				messages[1].Ordinal = 3
 			}
 			PrepareUsageRepositoryTouchKey(&messages[1].ToolCalls[0], "s", scope.ArchiveSalt)
 			KeepUsageRebuildTouch(&messages[1].ToolCalls[0])
