@@ -87,6 +87,14 @@ type catalogDoc struct {
 }
 
 func main() {
+	flag.Usage = func() {
+		fmt.Fprintf(flag.CommandLine.Output(),
+			"Usage: %s [flags]\n\n"+
+				"Names the model keys Freebuff Desktop records, then run\n"+
+				"`agentsview source sync --full` so existing sessions use the names.\n\n",
+			filepath.Base(os.Args[0]))
+		flag.PrintDefaults()
+	}
 	dataDir := flag.String("data-dir", "", "agentsview data directory holding model-aliases.json")
 	configRoot := flag.String("config-root", "",
 		"Freebuff CLI config root to harvest model ids from "+
