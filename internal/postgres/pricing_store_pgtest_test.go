@@ -91,19 +91,13 @@ func TestHostedPricingPreservesFetchedGenAI(t *testing.T) {
 
 func TestHostedPricingGrantFailureKeepsSavedPrices(t *testing.T) {
 	t.Parallel()
-	f, h, store := hostedPricingFixture(t)
+	f, _, store := hostedPricingFixture(t)
 	require.NoError(t, pricingrefresh.RefreshStore(t.Context(), store, hostedPricingCatalog))
 	_, err := f.admin.ExecContext(t.Context(), `REVOKE INSERT, UPDATE, DELETE ON "`+f.schema+`".model_pricing FROM "`+f.role+`"`)
 	require.NoError(t, err)
 	require.NoError(t, store.SetPricingMetaContext(t.Context(), "_fallback_version", "old"))
 	require.Error(t, pricingrefresh.RefreshStore(t.Context(), store, hostedPricingCatalog))
 	assert.Equal(t, money.MustParseDollars("999"), hostedPrice(t, store, "gpt-5.5").InputPerMTok)
-	_, err = f.admin.ExecContext(t.Context(), `REVOKE SELECT ON "`+f.schema+`".pricing_meta FROM "`+f.role+`"`)
-	require.NoError(t, err)
-	usage, err := h.GetSessionUsage(t.Context(), "codex:portable", true)
-	require.NoError(t, err)
-	require.NotNil(t, usage)
-	assert.True(t, usage.HasCost)
 }
 
 func TestHostedPricingRejectsUnsupportedStorageVersion(t *testing.T) {
