@@ -1134,6 +1134,36 @@ func TestInferSkillNameShellCommandsAndNixStore(t *testing.T) {
 			want: "foo",
 		},
 		{
+			name: "assignment-only AND chain preserves bindings for following read",
+			cmd:  `base=/skills && d=$base/foo; cat "$d/SKILL.md"`,
+			want: "foo",
+		},
+		{
+			name: "prefix binding resolves read starting an AND chain",
+			cmd:  `d=/skills/foo; cat "$d/SKILL.md" && true`,
+			want: "foo",
+		},
+		{
+			name: "pipeline after assignment prefix retains literal read in env-prefixed stage",
+			cmd:  `x=1; printf '' | LC_ALL=C cat /skills/foo/SKILL.md`,
+			want: "foo",
+		},
+		{
+			name: "unknown simple param assignment keeps unrelated bindings",
+			cmd:  `d=/skills/foo; x=$HOME; cat "$d/SKILL.md"`,
+			want: "foo",
+		},
+		{
+			name: "unknown simple param assignment in AND chain allows subsequent assignment",
+			cmd:  `x=$HOME && d=/skills/foo; cat "$d/SKILL.md"`,
+			want: "foo",
+		},
+		{
+			name: "unknown simple param assignment invalidates its own target",
+			cmd:  `d=/skills/foo; d=$HOME; cat "$d/SKILL.md"`,
+			want: "",
+		},
+		{
 			name: "chained unconditional AND assignments persist",
 			cmd:  `base=/a/b && d=$base/foo && cat "$d/SKILL.md"`,
 			want: "foo",
@@ -1368,13 +1398,17 @@ func TestInferSkillNameValidationAcrossParsers(t *testing.T) {
 			assert.Empty(t, inferPiSkillName(ctx, "read", `{"path":"skill://0.3/references/SKILL.md"}`, ""))
 			assert.Equal(t, "create-plan", inferPiSkillName(ctx, "read", `{"path":"skill://create-plan/references/SKILL.md"}`, ""))
 
-			// Surrounding prose containing $ before an independent valid SKILL.md path still extracts the valid path.
+			// Surrounding prose containing $ or relative paths before an independent valid SKILL.md path still extracts it.
+			assert.Equal(t, "foo", inferSkillNameFromJSONPaths(ctx, `{"text":"Read foo/SKILL.md"}`))
+			assert.Equal(t, "foo", inferSkillNameFromJSONPaths(ctx, `{"text":"Read $ROOT notes, then skills/foo/SKILL.md"}`))
 			assert.Equal(t, "foo", inferSkillNameFromJSONPaths(ctx, `{"text":"Read $ROOT notes, then /skills/foo/SKILL.md"}`))
 			assert.Equal(t, "foo", inferSkillNameFromJSONPaths(ctx, `{"text":"/tmp/notes mentions $ROOT; read /skills/foo/SKILL.md"}`))
 
-			// Standalone relative JSON strings and path arrays with spaces are not rescanned for suffixes.
+			// Standalone JSON strings and path arrays with spaces or unresolved expansions are not rescanned for suffixes.
 			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, `"has space/SKILL.md"`))
 			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, `{"paths":["has space/SKILL.md"]}`))
+			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, `"$ROOT/has space /foo/SKILL.md"`))
+			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, `"/skills/$(printf /tmp)/review/SKILL.md"`))
 
 			// Windows drive-root paths against a Unix session cwd stay unnamed, while named Windows dirs resolve.
 			assert.Empty(t, inferPiSkillName(ctx, "read", `{"path":"C:/SKILL.md"}`, "/worktrees/demo"))

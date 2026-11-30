@@ -113,10 +113,10 @@ func skillPathsFromCommand(cmd string) []string {
 				vars = nextVars
 				continue
 			}
-			if chainPaths, handled := extractLeadingAndChain(stmt, vars); handled {
+			if chainPaths, nextVars, stillPrefix, handled := extractLeadingAndChain(stmt, vars); handled {
 				paths = append(paths, chainPaths...)
-				vars = nil
-				prefixActive = false
+				vars = nextVars
+				prefixActive = stillPrefix
 				continue
 			}
 			if len(vars) > 0 {
@@ -166,55 +166,60 @@ func consumePureAssignStmt(stmt *syntax.Stmt, vars map[string]string) (map[strin
 		}
 		val, resolved := evalShellWord(assign.Value, next)
 		if !resolved || skillPathHasShellExpansion(val) {
-			return nil, false
+			// A side-effect-free scalar assignment whose value cannot be
+			// resolved (e.g. x=$HOME) still exits 0 and only leaves its
+			// own target unknown without discarding unrelated bindings.
+			delete(next, assign.Name.Value)
+			continue
 		}
 		next[assign.Name.Value] = val
 	}
 	return next, true
 }
 
-// extractLeadingAndChain handles a top-level `&&` chain that begins with
-// one or more pure scalar assignments (guaranteed to exit 0), allowing
-// the immediately following read command (or pipeline) to substitute those
-// bindings before falling back to literal reads for any remaining segments.
-func extractLeadingAndChain(stmt *syntax.Stmt, vars map[string]string) ([]string, bool) {
+// extractLeadingAndChain handles a top-level `&&` chain while the pure
+// assignment prefix is active. Pure assignment chains keep the prefix
+// active for subsequent statements; chains that transition into a simple
+// read command (or pipeline) resolve that first read with the accumulated
+// bindings and collect literal reads from any remaining segments.
+func extractLeadingAndChain(stmt *syntax.Stmt, vars map[string]string) (out []string, nextVars map[string]string, stillPrefix, handled bool) {
 	if stmt == nil || stmt.Background || stmt.Negated || len(stmt.Redirs) > 0 {
-		return nil, false
+		return nil, nil, false, false
 	}
 	bin, ok := stmt.Cmd.(*syntax.BinaryCmd)
 	if !ok || bin.Op != syntax.AndStmt {
-		return nil, false
+		return nil, nil, false, false
 	}
 	chain := flattenAndChain(bin)
 	i := 0
 	for i < len(chain) {
-		nextVars, consumed := consumePureAssignStmt(chain[i], vars)
+		updated, consumed := consumePureAssignStmt(chain[i], vars)
 		if !consumed {
 			break
 		}
-		vars = nextVars
+		vars = updated
 		i++
 	}
-	if i == 0 {
-		return nil, false
+	if i == len(chain) {
+		return nil, vars, true, true
 	}
-	var out []string
-	if i < len(chain) {
-		if len(vars) > 0 {
-			if p, ok := extractSimpleReadStmt(chain[i], vars); ok {
-				out = append(out, p...)
-				i++
-			}
-		}
-		for ; i < len(chain); i++ {
-			out = append(out, extractLiteralReadPaths(chain[i])...)
+	if i == 0 && len(vars) == 0 {
+		return nil, nil, false, false
+	}
+	if len(vars) > 0 {
+		if p, ok := extractSimpleReadStmt(chain[i], vars); ok {
+			out = append(out, p...)
+			i++
 		}
 	}
-	return out, true
+	for ; i < len(chain); i++ {
+		out = append(out, extractLiteralReadPaths(chain[i])...)
+	}
+	return out, nil, false, true
 }
 
 func flattenAndChain(cmd *syntax.BinaryCmd) []*syntax.Stmt {
-	var stmts []*syntax.Stmt
+	stmts := make([]*syntax.Stmt, 0, 2)
 	var walk func(*syntax.Stmt)
 	walk = func(s *syntax.Stmt) {
 		if s != nil && !s.Background && !s.Negated && len(s.Redirs) == 0 {
@@ -249,9 +254,12 @@ func extractSimpleReadStmt(stmt *syntax.Stmt, vars map[string]string) ([]string,
 			return nil, false
 		}
 		left, okL := extractSimpleReadStmt(cmd.X, vars)
+		if !okL {
+			left = extractLiteralReadPaths(cmd.X)
+		}
 		right, okR := extractSimpleReadStmt(cmd.Y, vars)
-		if !okL && !okR {
-			return nil, false
+		if !okR {
+			right = extractLiteralReadPaths(cmd.Y)
 		}
 		return append(left, right...), true
 	default:
@@ -638,45 +646,19 @@ func isAuthoritativeSkillPath(key, raw string) bool {
 	if !isSkillMarkdownPath(trimmed) {
 		return false
 	}
-	switch strings.ToLower(key) {
-	case "path", "paths", "file_path", "file_paths", "filepath", "filepaths",
-		"file", "files", "filename", "target_file", "target_path":
-		return true
-	}
 	if !strings.ContainsAny(trimmed, " \t\n\r") {
 		return true
 	}
-	// Surrounding prose contains an independent path token after whitespace
-	// (e.g. "Read $ROOT notes, then /skills/foo/SKILL.md" or
-	// "/tmp/notes mentions $ROOT; read /skills/foo/SKILL.md"). A single
-	// path whose directory names contain spaces (e.g. "has space/SKILL.md"
-	// or "$ROOT/has space/foo/SKILL.md") does not.
-	return !hasEmbeddedPathToken(trimmed)
-}
-
-func hasEmbeddedPathToken(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] != ' ' && s[i] != '\t' && s[i] != '\n' && s[i] != '\r' {
-			continue
-		}
-		j := i + 1
-		for j < len(s) && (s[j] == ' ' || s[j] == '\t' || s[j] == '\n' || s[j] == '\r') {
-			j++
-		}
-		if j >= len(s) {
-			break
-		}
-		rest := s[j:]
-		if strings.HasPrefix(rest, "/") ||
-			strings.HasPrefix(rest, "~/") ||
-			strings.HasPrefix(rest, "./") ||
-			strings.HasPrefix(rest, "../") ||
-			isWindowsAbsPath(rest) {
-			return true
-		}
-		i = j - 1
+	// Prose fields with whitespace may contain surrounding text before an
+	// independent SKILL.md path (e.g. "Read $ROOT notes, then skills/foo/SKILL.md").
+	// Standalone JSON strings (key == "") and path-bearing fields are validated
+	// as a single complete path so rejected values are never rescanned for suffixes.
+	switch strings.ToLower(key) {
+	case "text", "content", "message", "prompt", "body", "description", "note", "notes", "comment", "summary", "query":
+		return false
+	default:
+		return true
 	}
-	return false
 }
 
 func isCursorSkillReadTool(toolName string) bool {
