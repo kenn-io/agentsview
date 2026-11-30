@@ -129,9 +129,10 @@ func TestResumedUsageOnlyPushCountsStoredRows(t *testing.T) {
 	ts := "2026-02-01T00:00:00.000Z"
 	msgs := []db.Message{fixtureMessage(heavyID, 0, "assistant", "reply", ts)}
 	for i := 1; i <= 40; i++ {
-		// Usage archives retain timed, content-free reply boundaries.
+		// Tool-result carriers are dropped even when user boundaries are retained.
 		msg := fixtureMessage(heavyID, i, "user", fmt.Sprintf("prompt %d", i), ts)
 		msg.TokenUsage, msg.Model = nil, ""
+		msg.SourceSubtype = "tool_result"
 		msgs = append(msgs, msg)
 	}
 	_, err := local.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{
@@ -143,22 +144,21 @@ func TestResumedUsageOnlyPushCountsStoredRows(t *testing.T) {
 	require.NoError(t, err)
 	stored, err := local.GetAllMessages(ctx, heavyID)
 	require.NoError(t, err)
-	require.Len(t, stored, 41)
+	require.Len(t, stored, 1)
 	assert.Equal(t, "assistant", stored[0].Role)
-	for _, msg := range stored[1:] {
-		assert.Equal(t, "user", msg.Role)
-		assert.Empty(t, msg.Content)
-		assert.Equal(t, ts, msg.Timestamp)
-	}
+	session, err := local.GetSession(ctx, heavyID)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Equal(t, 41, session.MessageCount)
 
 	// The interrupted run stores only the newest session, the heavy one.
 	killSecondSessionBatch(t, newTestSync(t, local, target, storage.PusherOptions{}), false)
 	conn := chtest.Open(t, target.URL, target.Database)
-	// Another archive's 1000 live messages keep this resumed push below a
-	// quarter of the mirror, including the retained boundaries.
+	// Counting stored rows keeps the resumed push below a quarter of the
+	// mirror; counting the 41 source rows would trigger compaction.
 	_, err = conn.ExecContext(ctx, `INSERT INTO sessions SELECT * REPLACE (
 		'other-session' AS id, 'other-archive' AS source_archive_id,
-		CAST(1000, 'Nullable(Int64)') AS stored_message_count)
+		CAST(100, 'Nullable(Int64)') AS stored_message_count)
 		FROM (SELECT * FROM sessions FINAL WHERE id = '`+heavyID+`')`)
 	require.NoError(t, err)
 	require.Equal(t, 1, chtest.Count(t, conn, "sessions", "source_archive_id = 'other-archive'"))

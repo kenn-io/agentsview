@@ -48,6 +48,60 @@ func (db *DB) RepositoryTouchScope(ctx context.Context) (export.IdentityScope, e
 	return export.IdentityScope{ArchiveID: id, ArchiveSalt: salt}, err
 }
 
+// LoadCodexForkRepositoryTouches restores evidence only for retained fork history.
+func (db *DB) LoadCodexForkRepositoryTouches(ctx context.Context, sessionID string, messages []Message) error {
+	if len(messages) == 0 {
+		return nil
+	}
+	scope, err := db.RepositoryTouchScope(ctx)
+	if err != nil {
+		return err
+	}
+	positions := make(map[int64]int, len(messages))
+	ids := make([]int64, 0, len(messages))
+	for i := range messages {
+		positions[messages[i].ID] = i
+		ids = append(ids, messages[i].ID)
+	}
+	encoded, err := json.Marshal(ids)
+	if err != nil {
+		return err
+	}
+	rows, err := db.getReader().QueryContext(ctx, `SELECT message_id,COALESCE(call_index,0),COALESCE(tool_use_id,''),repository_touches FROM tool_calls WHERE message_id IN (SELECT value FROM json_each(?)) AND session_id=? AND repository_touches IS NOT NULL`, string(encoded), sessionID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var messageID int64
+		var index int
+		var id, raw string
+		if err := rows.Scan(&messageID, &index, &id, &raw); err != nil {
+			return err
+		}
+		i, ok := positions[messageID]
+		if !ok {
+			continue
+		}
+		for j := range messages[i].ToolCalls {
+			call := &messages[i].ToolCalls[j]
+			if call.CallIndex != index || call.ToolUseID != id {
+				continue
+			}
+			call.RepositoryTouches, err = decodeRepositoryTouches(raw)
+			if err != nil {
+				return err
+			}
+			if call.ToolName == "" && (id == "" || strings.HasPrefix(id, repositoryTouchKeyPrefix)) {
+				call.usageTouchCandidate = true
+			} else {
+				PrepareUsageRepositoryTouchKey(call, sessionID, scope.ArchiveSalt)
+			}
+		}
+	}
+	return rows.Err()
+}
+
 func carryRepositoryTouchesForWrite(tx transactionQueries, write SessionBatchWrite, msgs []Message) error {
 	if write.artifactImport {
 		return saveObservedRepositoryTouches(tx, write.Session.ID, msgs)
@@ -115,7 +169,7 @@ func normalizeSavedTouchKeys(tx transactionQueries, sessionID string, saved []re
 		}
 	}
 	if !projected {
-		return saved, nil
+		return normalizeUnprojectedTouchKeys(tx, sessionID, saved, msgs)
 	}
 	var salt string
 	if err := tx.QueryRow(`SELECT value FROM archive_metadata WHERE key=?`, archiveMetadataArchiveSaltKey).Scan(&salt); err != nil {
@@ -126,6 +180,38 @@ func normalizeSavedTouchKeys(tx transactionQueries, sessionID string, saved []re
 		if call.key.id != "" && !usageOnlySubagentCallRequired(call.call) {
 			call.key.id = usageRepositoryTouchKey(call.key.id, sessionID, salt)
 			result = append(result, call)
+		}
+	}
+	return result, nil
+}
+
+func normalizeUnprojectedTouchKeys(tx transactionQueries, sessionID string, saved []repositoryTouchCall, msgs []Message) ([]repositoryTouchCall, error) {
+	var hasOpaque bool
+	for _, call := range saved {
+		hasOpaque = hasOpaque || call.call.ToolName == "" && strings.HasPrefix(call.key.id, repositoryTouchKeyPrefix)
+	}
+	if !hasOpaque {
+		return saved, nil
+	}
+	var salt string
+	if err := tx.QueryRow(`SELECT value FROM archive_metadata WHERE key=?`, archiveMetadataArchiveSaltKey).Scan(&salt); err != nil {
+		return nil, err
+	}
+	byOpaque := make(map[repositoryTouchCallKey]string)
+	for _, msg := range msgs {
+		for _, call := range msg.ToolCalls {
+			if call.ToolUseID != "" && !usageOnlySubagentCallRequired(call) {
+				byOpaque[repositoryTouchCallKey{usageRepositoryTouchKey(call.ToolUseID, sessionID, salt), call.CallIndex}] = call.ToolUseID
+			}
+		}
+	}
+	result := append([]repositoryTouchCall(nil), saved...)
+	for _, call := range saved {
+		if call.call.ToolName == "" {
+			if id, ok := byOpaque[call.key]; ok {
+				call.key.id = id
+				result = append(result, call)
+			}
 		}
 	}
 	return result, nil

@@ -350,6 +350,42 @@ func TestFullRebuildKeepsSavedTouchFromUsageArchive(t *testing.T) {
 	}
 }
 
+func TestReparseKeepsSavedTouchAfterLooseningUsagePolicy(t *testing.T) {
+	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentTranscripts} {
+		for _, fresh := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/fresh=%t", policy, fresh), func(t *testing.T) {
+				ctx := t.Context()
+				path := filepath.Join(t.TempDir(), "archive.db")
+				archive := testDBAtPath(t, path, "source")
+				archive.SetArchiveContent(config.ArchiveContentUsage)
+				require.NoError(t, archive.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+				require.NoError(t, archive.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local"}))
+				scope, err := archive.RepositoryTouchScope(ctx)
+				require.NoError(t, err)
+				call := ToolCall{ToolUseID: "call", ToolName: "Read", RepositoryTouches: testTouch("app")}
+				PrepareUsageRepositoryTouchKey(&call, "s", scope.ArchiveSalt)
+				require.NoError(t, archive.ReplaceSessionMessages(ctx, "s", []Message{{SessionID: "s", Ordinal: 1, Role: "assistant", ToolCalls: []ToolCall{call}}}))
+				require.NoError(t, archive.Close())
+				archive, err = OpenIsolated(ctx, path)
+				require.NoError(t, err)
+				t.Cleanup(func() { require.NoError(t, archive.Close()) })
+				archive.SetArchiveContent(policy)
+				call = ToolCall{ToolUseID: "call", ToolName: "Read"}
+				if fresh {
+					call.RepositoryTouches = testTouch("changed")
+				}
+				require.NoError(t, archive.ReplaceSessionMessages(ctx, "s", []Message{{SessionID: "s", Ordinal: 1, Role: "assistant", ToolCalls: []ToolCall{call}}}))
+				assert.Equal(t, map[int]string{1: "app"}, savedTouchLabels(t, archive, "s"))
+				messages, err := archive.GetAllMessages(ctx, "s")
+				require.NoError(t, err)
+				require.Len(t, messages, 1)
+				require.Len(t, messages[0].ToolCalls, 1)
+				assert.Equal(t, "call", messages[0].ToolCalls[0].ToolUseID)
+			})
+		}
+	}
+}
+
 func TestUsageOnlyRebuildMatchesMovedCallsByOpaqueID(t *testing.T) {
 	ctx := t.Context()
 	sourcePath := filepath.Join(t.TempDir(), "source.db")

@@ -25,6 +25,24 @@ type preparedSessionWrite struct {
 
 const codexForkUnresolvedWarning = "Fork parent unavailable. Messages remain visible; unverified history may include parent replay, and its token usage is withheld until reconciliation."
 
+func (e *Engine) codexForkHistoryLoader(reader *db.DB, load func(context.Context, string) ([]db.Message, error)) func(context.Context, string) ([]db.Message, error) {
+	return func(ctx context.Context, id string) ([]db.Message, error) {
+		messages, err := load(ctx, id)
+		if err == nil && e.db.ArchiveContent().UsageOnly() {
+			err = reader.LoadCodexForkRepositoryTouches(ctx, id, messages)
+		}
+		return messages, err
+	}
+}
+
+func (e *Engine) codexForkRetainedMessage(ctx context.Context, reader *db.DB, store db.Store, id string, ordinal int) ([]db.Message, error) {
+	messages, err := store.GetMessages(ctx, id, ordinal, 1, true)
+	if err == nil && e.db.ArchiveContent().UsageOnly() {
+		err = reader.LoadCodexForkRepositoryTouches(ctx, id, messages)
+	}
+	return messages, err
+}
+
 // reconcileCodexFork keeps available content while the replay parent is absent.
 // Source origins and replay evidence commit with the resulting transcript. A
 // restart therefore never mistakes a fallback for previously resolved history.
@@ -54,9 +72,9 @@ func (e *Engine) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 	for _, event := range retainedEvents {
 		needsHistory = needsHistory || event.MessageOrdinal != nil
 	}
-	loadHistory := store.GetAllMessages
+	loadHistory := e.codexForkHistoryLoader(reader, store.GetAllMessages)
 	if staged != nil || !retainMessages {
-		loadHistory = reader.GetCodexForkMessageMetadata
+		loadHistory = e.codexForkHistoryLoader(reader, reader.GetCodexForkMessageMetadata)
 	}
 	var prior []db.Message
 	if needsHistory {
@@ -290,7 +308,7 @@ func (e *Engine) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 		// omits it. Matched authoritative messages need only metadata.
 		retainMessage := retainMessages || (match < 0 && usageMessageOrdinals[m.Ordinal])
 		if retainMessage && len(m.ToolCalls) > 0 && (staged != nil || !retainMessages) {
-			loaded, err := store.GetMessages(ctx, priorID, m.Ordinal, 1, true)
+			loaded, err := e.codexForkRetainedMessage(ctx, reader, store, priorID, m.Ordinal)
 			if err != nil {
 				return c, nil, nil, err
 			}
