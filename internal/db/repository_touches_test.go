@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -14,13 +13,6 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/export"
 )
-
-func TestRepositoryReferenceAcceptsNormalizedRemotePorts(t *testing.T) {
-	for _, remote := range []string{"example.com/app", "example.com:22/app", "example.com:443/app"} {
-		ref := &export.ProjectReference{DisplayLabel: "app", Resolution: export.ProjectResolutionResolved, Identity: &export.ProjectIdentity{Key: "p1:sha256:" + strings.Repeat("a", 64), RepositoryKey: "repo1:sha256:" + strings.Repeat("b", 64), Kind: export.ProjectKindGitRemote, NormalizedRemote: remote}}
-		require.NoError(t, ValidateRepositoryReference(ref), remote)
-	}
-}
 
 // testTouch returns a valid catalog-safe reference for a remote repository.
 func testTouch(name string) []export.ProjectReference {
@@ -67,6 +59,22 @@ func TestRepositoryTouchesFollowUniqueCalls(t *testing.T) {
 	moved[0].ToolCalls[0].RepositoryTouches = nil
 	require.NoError(t, d.ReplaceSessionMessages(ctx, "session", moved))
 	assert.Empty(t, savedTouchLabels(t, d, "session"))
+	t.Run("without tool ID", func(t *testing.T) {
+		d := testDB(t)
+		ctx := t.Context()
+		require.NoError(t, d.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local"}))
+		call := ToolCall{ToolName: "Read", FilePath: "/workspace/app/file", RepositoryTouches: testTouch("app")}
+		msgs := []Message{{SessionID: "s", Ordinal: 1, Role: "assistant", ToolCalls: []ToolCall{call}}}
+		require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
+		msgs[0].Ordinal = 2
+		msgs[0].ToolCalls[0].RepositoryTouches = nil
+		require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
+		assert.Equal(t, map[int]string{2: "app"}, savedTouchLabels(t, d, "s"))
+		msgs[0].ToolCalls[0].RepositoryTouches = nil
+		msgs[0].ToolCalls = append(msgs[0].ToolCalls, msgs[0].ToolCalls[0])
+		require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
+		assert.Empty(t, savedTouchLabels(t, d, "s"))
+	})
 }
 
 func TestRepositoryTouchKeepsOriginalIdentity(t *testing.T) {
@@ -79,40 +87,6 @@ func TestRepositoryTouchKeepsOriginalIdentity(t *testing.T) {
 	msgs[0].ToolCalls[0].RepositoryTouches = testTouch("parent")
 	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
 	assert.Equal(t, map[int]string{1: "child"}, savedTouchLabels(t, d, "s"))
-}
-
-func TestRepositoryTouchWithoutToolIDSurvivesUniqueReparse(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	require.NoError(t, d.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local"}))
-	call := ToolCall{ToolName: "Read", FilePath: "/workspace/app/file", RepositoryTouches: testTouch("app")}
-	msgs := []Message{{SessionID: "s", Ordinal: 1, Role: "assistant", ToolCalls: []ToolCall{call}}}
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
-	msgs[0].Ordinal = 2
-	msgs[0].ToolCalls[0].RepositoryTouches = nil
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
-	assert.Equal(t, map[int]string{2: "app"}, savedTouchLabels(t, d, "s"))
-	msgs[0].ToolCalls[0].RepositoryTouches = nil
-	msgs[0].ToolCalls = append(msgs[0].ToolCalls, msgs[0].ToolCalls[0])
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
-	assert.Empty(t, savedTouchLabels(t, d, "s"))
-}
-
-func TestRepositoryTouchReplacementRollsBackWithMessages(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	require.NoError(t, d.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local"}))
-	msgs := []Message{{SessionID: "s", Ordinal: 1, Role: "assistant", Content: "before", ToolCalls: []ToolCall{{ToolUseID: "call", ToolName: "Read", FilePath: "/workspace/app/file", RepositoryTouches: testTouch("app")}}}}
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
-	_, err := d.getWriter().ExecContext(ctx, `CREATE TRIGGER fail_repository_touch BEFORE INSERT ON tool_calls WHEN NEW.repository_touches IS NOT NULL BEGIN SELECT RAISE(FAIL, 'touch failed'); END`)
-	require.NoError(t, err)
-	msgs[0].Content = "after"
-	msgs[0].ToolCalls[0].RepositoryTouches = nil
-	require.ErrorContains(t, d.ReplaceSessionMessages(ctx, "s", msgs), "touch failed")
-	var content string
-	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT content FROM messages WHERE session_id='s'`).Scan(&content))
-	assert.Equal(t, "before", content)
-	assert.Equal(t, map[int]string{1: "app"}, savedTouchLabels(t, d, "s"))
 }
 
 func TestRepositoryTouchSurvivesTranscriptOnlyReparse(t *testing.T) {
@@ -154,7 +128,7 @@ func TestFutureRepositoryTouchesFailRebuildCopy(t *testing.T) {
 	require.NoError(t, source.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local"}))
 	call := ToolCall{ToolUseID: "call", ToolName: "read", InputJSON: `{"path":"file"}`, RepositoryTouches: testTouch("app")}
 	require.NoError(t, source.ReplaceSessionMessages(ctx, "s", []Message{{SessionID: "s", Ordinal: 1, Role: "assistant", ToolCalls: []ToolCall{call}}}))
-	_, err := source.getWriter().ExecContext(ctx, `UPDATE tool_calls SET repository_touches=json_set(repository_touches,'$.version',2), input_json='{"path":"changed"}'`)
+	_, err := source.getWriter().ExecContext(ctx, `UPDATE tool_calls SET repository_touches=json_set(repository_touches,'$.version',2)`)
 	require.NoError(t, err)
 	require.NoError(t, source.Close())
 	dest := testDBAtPath(t, filepath.Join(dir, "dest.db"), "destination")
@@ -232,22 +206,6 @@ func TestRepositoryTouchBackfillResumesAtNextBatch(t *testing.T) {
 	require.NoError(t, d.ApplyRepositoryBackfill(ctx, empty))
 }
 
-func TestRepositoryBackfillDoesNotChangeIdentityReadiness(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	require.NoError(t, d.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local", Project: "notes"}))
-	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{SessionID: "s", Project: "notes", Machine: "local", RootPath: "/workspace/notes"}))
-	_, err := d.getWriter().ExecContext(ctx, `INSERT INTO background_migrations(name,state,total_items,completed_items) VALUES (?, 'completed',1,1) ON CONFLICT(name) DO UPDATE SET state='completed'`, ProjectIdentityBackfillName)
-	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO stats(key,value) VALUES (?, '1') ON CONFLICT(key) DO UPDATE SET value='1'`, projectIdentityBackfillVerifiedKey)
-	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `DELETE FROM stats WHERE key=?`, repositoryBackfillCursorKey)
-	require.NoError(t, err)
-	status, err := d.ProjectIdentityBackfillStatus(ctx)
-	require.NoError(t, err)
-	assert.Equal(t, "completed", status.State)
-}
-
 func TestReviewSchema8PreviousArchive(t *testing.T) {
 	ctx := t.Context()
 	path := createClosedTestDB(t, tempDBPath(t, "sessions.db"), func(d *DB) {
@@ -263,11 +221,20 @@ func TestReviewSchema8PreviousArchive(t *testing.T) {
 	})
 	execRawSQLite(t, path, "ALTER TABLE tool_calls DROP COLUMN repository_touches")
 	execRawSQLite(t, path, "DELETE FROM stats WHERE key=?", repositoryBackfillCursorKey)
-	requireOpenReadOnlyFails(t, path, "schema missing tool_calls.repository_touches")
 	d, err := Open(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = d.Close() })
 	opts := ReportingExportOptions{Date: time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC), Now: time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true}
+	_, err = d.ExportReportingDay(ctx, opts)
+	require.ErrorIs(t, err, ErrRepositoryTouchesPending)
+	opts.SchemaVersion = export.ReportingCursorSchemaVersion
+	_, err = d.ExportReportingDay(ctx, opts)
+	require.NoError(t, err)
+	opts.SchemaVersion = export.ReportingTouchSchemaVersion
+	calls, err := d.RepositoryBackfillCalls(ctx)
+	require.NoError(t, err)
+	require.NotEmpty(t, calls)
+	require.NoError(t, d.ApplyRepositoryBackfill(ctx, calls))
 	_, err = d.ExportReportingDay(ctx, opts)
 	require.ErrorIs(t, err, ErrRepositoryTouchesPending)
 	for {

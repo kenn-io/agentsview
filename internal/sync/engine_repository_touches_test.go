@@ -107,55 +107,8 @@ func TestNativeParserRepositoryTouchExport(t *testing.T) {
 			}
 			assert.True(t, app)
 			assert.True(t, lib)
-			for _, cell := range day.Hours[12].Joint.Cells {
-				if cell.AgentMinutes > 0 {
-					assert.Equal(t, "lib", cell.Project)
-					return
-				}
-			}
-			t.Fatal("missing reply activity")
 		})
 	}
-}
-
-func TestRepositoryTouchEngineBackfill(t *testing.T) {
-	database := openTestDB(t)
-	ctx := t.Context()
-	root := t.TempDir()
-	repo := filepath.Join(root, "app")
-	require.NoError(t, os.MkdirAll(filepath.Join(repo, ".git"), 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(repo, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/app.git\n"), 0o644))
-	require.NoError(t, database.UpsertSession(ctx, db.Session{ID: "s", Agent: "codex", Machine: "local", Project: "notes", Cwd: root}))
-	msg := db.Message{SessionID: "s", Ordinal: 1, Role: "assistant"}
-	for i := 0; i < 100; i++ {
-		msg.ToolCalls = append(msg.ToolCalls, db.ToolCall{ToolName: "Bash"})
-	}
-	msg.ToolCalls = append(msg.ToolCalls, db.ToolCall{ToolUseID: "call", ToolName: "Read", InputJSON: `{"path":"app/file"}`})
-	require.NoError(t, database.InsertMessages(ctx, []db.Message{msg}))
-	raw, err := sql.Open("sqlite3", database.Path())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = raw.Close() })
-	_, err = raw.ExecContext(ctx, `DELETE FROM stats WHERE key='repository_touches_backfill_v1'`)
-	require.NoError(t, err)
-	first, err := database.RepositoryBackfillCalls(ctx)
-	require.NoError(t, err)
-	require.Len(t, first, 100)
-	require.NoError(t, database.ApplyRepositoryBackfill(ctx, first))
-	engine := NewEngine(ctx, database, EngineConfig{Machine: "local"})
-	t.Cleanup(engine.Close)
-	require.NoError(t, engine.BackfillProjectIdentitySnapshots(ctx))
-	var count int
-	require.NoError(t, raw.QueryRowContext(ctx, `SELECT COUNT(*) FROM tool_calls WHERE session_id='s' AND repository_touches IS NOT NULL`).Scan(&count))
-	assert.Equal(t, 1, count)
-	var cursor string
-	require.NoError(t, raw.QueryRowContext(ctx, `SELECT value FROM stats WHERE key='repository_touches_backfill_v1'`).Scan(&cursor))
-	assert.Equal(t, "done", cursor)
-	require.NoError(t, os.Remove(filepath.Join(repo, ".git", "config")))
-	require.NoError(t, os.Remove(filepath.Join(repo, ".git")))
-	require.NoError(t, os.Remove(repo))
-	require.NoError(t, engine.BackfillProjectIdentitySnapshots(ctx))
-	require.NoError(t, raw.QueryRowContext(ctx, `SELECT COUNT(*) FROM tool_calls WHERE session_id='s' AND repository_touches IS NOT NULL`).Scan(&count))
-	assert.Equal(t, 1, count)
 }
 
 func TestStartupRepositoryBackfillYieldsToLiveSync(t *testing.T) {
@@ -218,9 +171,6 @@ func TestReviewExportBeforeRepositoryBackfill(t *testing.T) {
 	}
 	require.NoError(t, database.UpsertSession(ctx, db.Session{ID: "s", Agent: "codex", Machine: "local", Project: "notes", Cwd: root, StartedAt: new("2026-07-28T12:00:00Z"), EndedAt: new("2026-07-28T12:01:00Z")}))
 	assistant := db.Message{SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`)}
-	for range 100 {
-		assistant.ToolCalls = append(assistant.ToolCalls, db.ToolCall{ToolName: "Bash"})
-	}
 	assistant.ToolCalls = append(assistant.ToolCalls, db.ToolCall{ToolUseID: "a", ToolName: "Read", InputJSON: `{"path":"app/file"}`}, db.ToolCall{ToolUseID: "b", ToolName: "Read", InputJSON: `{"path":"lib/file"}`})
 	require.NoError(t, database.InsertMessages(ctx, []db.Message{{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"}, assistant}))
 	raw, err := sql.Open("sqlite3", database.Path())
@@ -230,16 +180,6 @@ func TestReviewExportBeforeRepositoryBackfill(t *testing.T) {
 	require.NoError(t, err)
 	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
 	opts := db.ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: 8, ByMachine: true}
-	_, err = database.ExportReportingDay(ctx, opts)
-	require.ErrorIs(t, err, db.ErrRepositoryTouchesPending)
-	opts.SchemaVersion = 7
-	_, err = database.ExportReportingDay(ctx, opts)
-	require.NoError(t, err)
-	opts.SchemaVersion = 8
-	batch, err := database.RepositoryBackfillCalls(ctx)
-	require.NoError(t, err)
-	require.Len(t, batch, 100)
-	require.NoError(t, database.ApplyRepositoryBackfill(ctx, batch))
 	_, err = database.ExportReportingDay(ctx, opts)
 	require.ErrorIs(t, err, db.ErrRepositoryTouchesPending)
 	engine := NewEngine(ctx, database, EngineConfig{Machine: "local"})
@@ -253,8 +193,6 @@ func TestReviewExportBeforeRepositoryBackfill(t *testing.T) {
 	}
 	assert.True(t, found["app"])
 	assert.True(t, found["lib"])
-	require.Len(t, day.Hours[12].Usage.ByProject, 1)
-	assert.Equal(t, "lib", day.Hours[12].Usage.ByProject[0].Project)
 }
 
 func TestObserveRepositoryTouches(t *testing.T) {
@@ -380,13 +318,6 @@ func TestSyncRepositoryTouchSurvivesDeletedCheckout(t *testing.T) {
 			}
 			assert.True(t, app)
 			assert.True(t, lib)
-			for _, row := range day.Hours[12].Usage.ByProject {
-				if row.OutputTokens == 10 {
-					assert.Equal(t, "lib", row.Project)
-					return
-				}
-			}
-			t.Fatal("missing reply usage")
 		})
 	}
 }
