@@ -534,6 +534,14 @@ func (s *Sync) ensureSchemaLocked(ctx context.Context) error {
 		// Optional setup that fails, such as for a missing privilege, leaves
 		// the schema unrecorded so a later Sync tries it again.
 		optional := true
+		complete, err := createMissingToolSearchIndexesPG(ctx, s.pg)
+		if err != nil {
+			if !isInsufficientPrivilege(err) {
+				return err
+			}
+			log.Printf("pg schema: tool search indexes unavailable, insufficient privilege: %v", err)
+		}
+		optional = optional && complete
 		if err := createMissingPreparationIndexesPG(ctx, s.pg); err != nil {
 			if !isInsufficientPrivilege(err) {
 				return err
@@ -571,7 +579,7 @@ func (s *Sync) ensureSchemaLocked(ctx context.Context) error {
 			optional = false
 			log.Printf("pg schema: raw custody schema skipped, insufficient privilege: %v", err)
 		}
-		s.schemaDone = true
+		s.schemaDone = complete
 		if optional {
 			s.recordEnsuredSchemaLocked(ctx)
 		}
