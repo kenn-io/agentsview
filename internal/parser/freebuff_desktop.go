@@ -829,6 +829,7 @@ func buildFreebuffDesktopMessage(
 	}
 
 	var text, thinking strings.Builder
+	toolCalls := 0
 	for _, part := range decodeFreebuffDesktopParts(row.partsJSON) {
 		switch part.Kind {
 		case "tool":
@@ -836,8 +837,10 @@ func buildFreebuffDesktopMessage(
 				continue
 			}
 			message.ToolCalls = append(
-				message.ToolCalls, freebuffDesktopToolCall(part, row.seq),
+				message.ToolCalls,
+				freebuffDesktopToolCall(part, row.seq, toolCalls),
 			)
+			toolCalls++
 			message.HasToolUse = true
 		case "text":
 			freebuffDesktopAppendText(&text, part.Text)
@@ -895,16 +898,19 @@ func decodeFreebuffDesktopParts(partsJSON string) []freebuffDesktopPart {
 // freebuffDesktopToolCall builds one tool call. ToolUseID comes from the
 // part's own id, which the store issues per call; a name-derived id would
 // collide across the many str_replace and run_terminal_command calls one turn
-// makes. InputJSON is the part's input verbatim.
+// makes. index is the call's position in its message, so the fallback stays
+// distinct when two parts without ids call the same tool. InputJSON is the
+// part's input verbatim.
 func freebuffDesktopToolCall(
-	part freebuffDesktopPart, seq int64,
+	part freebuffDesktopPart, seq int64, index int,
 ) ParsedToolCall {
 	toolUseID := part.ID
 	if toolUseID == "" {
 		// A part without an id can never be paired with a result, so give it
-		// a per-row identity rather than a colliding name-derived one.
+		// an identity from its row and position rather than a name-derived
+		// one, which repeats across calls to the same tool.
 		toolUseID = "part-" + strconv.FormatInt(seq, 10) +
-			"-" + strconv.Itoa(len(part.ToolName))
+			"-" + strconv.Itoa(index)
 	}
 	return ParsedToolCall{
 		ToolUseID: toolUseID,
