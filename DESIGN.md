@@ -146,6 +146,14 @@ App-level glue that remains local:
   window, and Recent edits' File column takes the spare width (`fill`). Pass a
   translated `resizeLabel` on every resizable header.
 
+The app also loads kit-ui's named themes (`themes.css`). They stay off unless
+kit-ui's theme store puts `data-kit-theme` on `<html>`, so the default look is
+kit-ui's default pair. Under a named theme, `frontend/src/app.css` keeps the
+app's teal, which stays apart from cyan, and, under quiet, the bundled Inter and
+JetBrains Mono faces. The app's solid selection colors apply only to the default
+look; named themes bring their own. `e2e/appearance-a11y.spec.ts` checks both
+looks.
+
 Relative date ranges follow kit-ui semantics: "Last N days" spans N calendar
 days inclusive of today. `presetRange()` (dateRangeSelector.ts) and
 `rollingRange()` (utils/dates.ts) must stay consistent with each other and with
