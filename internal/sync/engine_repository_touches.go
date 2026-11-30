@@ -70,16 +70,18 @@ func (o repositoryTouchObserver) observeCall(session db.Session, call *db.ToolCa
 	if len(locations) > 0 && o.e.db.ArchiveContent().UsageOnly() {
 		o.prepareUsageTouch(call, session.ID)
 	}
+	observed := make([]export.ProjectReference, 0, len(locations))
 	for _, path := range locations {
 		ref, ok := o.reference(session, path)
-		if !ok {
+		if !ok || ref.Identity == nil {
 			continue
 		}
-		if n := len(call.RepositoryTouches); n > 0 && call.RepositoryTouches[n-1].Identity.Key == ref.Identity.Key {
+		if n := len(observed); n > 0 && observed[n-1].Identity != nil && observed[n-1].Identity.Key == ref.Identity.Key {
 			continue
 		}
-		call.RepositoryTouches = append(call.RepositoryTouches, ref)
+		observed = append(observed, ref)
 	}
+	call.RepositoryTouches = observed
 	if len(saved) > 0 {
 		call.RepositoryTouches = db.MergeRepositoryTouchEvidence(saved, call.RepositoryTouches)
 	}
