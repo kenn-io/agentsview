@@ -29,15 +29,15 @@ var (
 	skillPathRE     = regexp.MustCompile(`(?:"([^"]*[/\\]SKILL\.md)"|'([^']*[/\\]SKILL\.md)'|(\S*[/\\]SKILL\.md)|(?:^|[\s"'])(SKILL\.md))`)
 )
 
-// searchValueFlags lists grep/rg flags (short and long) that consume
-// the following token as their value, so it is neither the search
-// pattern nor a file operand.
-var searchValueFlags = map[string]bool{
-	"-A": true, "-B": true, "-C": true, "-m": true, "-d": true,
-	"-e": true, "-f": true, "-g": true, "-t": true, "-T": true,
+// searchLongValueFlags lists grep/rg long flags that consume the
+// following token as their value when not written with "=", so it is
+// neither the search pattern nor a file operand.
+var searchLongValueFlags = map[string]bool{
 	"--after-context": true, "--before-context": true, "--context": true,
+	"--devices": true, "--directories": true, "--encoding": true,
+	"--file": true, "--glob": true, "--max-columns": true,
 	"--max-count": true, "--max-depth": true, "--regexp": true,
-	"--file": true, "--glob": true, "--type": true, "--type-not": true,
+	"--replace": true, "--threads": true, "--type": true, "--type-not": true,
 }
 
 // inferToolSkillName infers a skill name for an assistant tool
@@ -516,9 +516,10 @@ func skillPathsFromTokens(tokens []string) []string {
 		return nil
 	}
 	args := tokens[1:]
-	switch commandVerb(tokens[0]) {
+	verb := commandVerb(tokens[0])
+	switch verb {
 	case "grep", "rg":
-		return skillPathsFromSearchArgs(args)
+		return skillPathsFromSearchArgs(verb, args)
 	case "sed":
 		// sed is a read verb, but -i / --in-place edits its operands in
 		// place, so a SKILL.md argument is written, not read.
@@ -581,7 +582,7 @@ func skillFilePaths(args []string) []string {
 // arguments. The search pattern (the value of -e/-f, or otherwise the
 // first non-flag operand) is skipped so it is not read as a file;
 // operands after it are files.
-func skillPathsFromSearchArgs(args []string) []string {
+func skillPathsFromSearchArgs(verb string, args []string) []string {
 	var files []string
 	patternSeen := false
 	endOfFlags := false
@@ -597,19 +598,21 @@ func skillPathsFromSearchArgs(args []string) []string {
 				if flag == "--regexp" || flag == "--file" {
 					patternSeen = true
 				}
-				if !hasValue && searchValueFlags[flag] {
+				if !hasValue && searchLongValueFlags[flag] {
 					i++
 				}
 				continue
 			}
 			// Walk single-dash short options (including clusters such as
-			// -ie and attached values such as -ePATTERN or -fFILE).
+			// -ie and attached values such as -ePATTERN or -rfoo). Stop as
+			// soon as a command-specific value-taking flag is seen so its
+			// attached value is never misinterpreted as more flags.
 			for j := 1; j < len(arg); j++ {
 				ch := arg[j]
 				if ch == 'e' || ch == 'f' {
 					patternSeen = true
 				}
-				if isSearchShortValueFlag(ch) {
+				if isSearchShortValueFlag(verb, ch) {
 					if j == len(arg)-1 {
 						i++
 					}
@@ -627,13 +630,20 @@ func skillPathsFromSearchArgs(args []string) []string {
 	return skillFilePaths(files)
 }
 
-func isSearchShortValueFlag(c byte) bool {
-	switch c {
-	case 'A', 'B', 'C', 'm', 'd', 'e', 'f', 'g', 't', 'T':
-		return true
-	default:
-		return false
+func isSearchShortValueFlag(verb string, c byte) bool {
+	switch verb {
+	case "rg":
+		switch c {
+		case 'A', 'B', 'C', 'E', 'M', 'd', 'e', 'f', 'g', 'j', 'm', 'r', 't', 'T':
+			return true
+		}
+	default: // grep
+		switch c {
+		case 'A', 'B', 'C', 'D', 'd', 'e', 'f', 'm':
+			return true
+		}
 	}
+	return false
 }
 
 func inferSkillNameFromJSONPaths(ctx context.Context, inputJSON string) string {

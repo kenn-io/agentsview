@@ -1244,6 +1244,41 @@ func TestInferSkillNameShellCommandsAndNixStore(t *testing.T) {
 			want: "foo",
 		},
 		{
+			name: "rg attached replacement -rfoo does not treat f as -f flag",
+			cmd:  `rg -rfoo /skills/foo/SKILL.md notes.txt`,
+			want: "",
+		},
+		{
+			name: "rg attached replacement -rfoo followed by pattern and real skill file",
+			cmd:  `rg -rfoo name /skills/foo/SKILL.md`,
+			want: "foo",
+		},
+		{
+			name: "rg attached encoding -Eeuc-jp does not treat e as -e flag",
+			cmd:  `rg -Eeuc-jp /skills/foo/SKILL.md`,
+			want: "",
+		},
+		{
+			name: "grep attached device action -Dread does not treat e as -e flag",
+			cmd:  `grep -Dread /skills/foo/SKILL.md notes.txt`,
+			want: "",
+		},
+		{
+			name: "grep boolean -T does not consume pattern operand",
+			cmd:  `grep -nT name /skills/foo/SKILL.md`,
+			want: "foo",
+		},
+		{
+			name: "grep boolean -r does not consume pattern operand",
+			cmd:  `grep -rn name /skills/foo/SKILL.md`,
+			want: "foo",
+		},
+		{
+			name: "rg value-taking -T skips excluded type before pattern and file",
+			cmd:  `rg -T md name /skills/foo/SKILL.md`,
+			want: "foo",
+		},
+		{
 			name: "chained unconditional AND assignments persist",
 			cmd:  `base=/a/b && d=$base/foo && cat "$d/SKILL.md"`,
 			want: "foo",
