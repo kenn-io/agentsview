@@ -11545,8 +11545,8 @@ func (e *Engine) writeBatchWithOutcomeContext(
 			}
 			continue
 		}
-		prepared, verdict, prepErr := e.prepareSessionObservedContext(
-			ctx, pw, resolveWorktreeProject,
+		prepared, verdict, prepErr := e.prepareSessionNormalizedContext(
+			ctx, pw, resolveWorktreeProject, true,
 		)
 		if prepErr != nil {
 			outcome.err = prepErr
@@ -11817,16 +11817,6 @@ func (e *Engine) prepareSessionWriteContext(
 		ctx, pw, resolveWorktreeProject, false,
 	)
 	return prepared.Session, prepared.Messages, verdict, err
-}
-
-// prepareSessionObservedContext prepares a session for writing and records
-// the repositories its tool calls touched while their checkouts exist.
-func (e *Engine) prepareSessionObservedContext(
-	ctx context.Context,
-	pw pendingWrite,
-	resolveWorktreeProject worktreeProjectResolver,
-) (preparedSessionWrite, sessionWriteVerdict, error) {
-	return e.prepareSessionNormalizedContext(ctx, pw, resolveWorktreeProject, true)
 }
 
 func (e *Engine) prepareSessionNormalizedContext(
@@ -12337,8 +12327,8 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 			return outcome
 		}
 		tPrep := time.Now()
-		prepared, verdict, prepErr := e.prepareSessionObservedContext(
-			ctx, pw, resolveWorktreeProject,
+		prepared, verdict, prepErr := e.prepareSessionNormalizedContext(
+			ctx, pw, resolveWorktreeProject, true,
 		)
 		if prepErr != nil {
 			outcome.err = prepErr
@@ -12615,8 +12605,8 @@ func (e *Engine) writeSessionFullWithResolver(
 		e.recordUnresolvedCodexForksAfterWrite([]pendingWrite{pw}, outcome.written)
 		return nil
 	}
-	prepared, verdict, err := e.prepareSessionObservedContext(
-		ctx, pw, resolveWorktreeProject,
+	prepared, verdict, err := e.prepareSessionNormalizedContext(
+		ctx, pw, resolveWorktreeProject, true,
 	)
 	if err != nil {
 		return err

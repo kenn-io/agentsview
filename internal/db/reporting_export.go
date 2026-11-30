@@ -509,7 +509,7 @@ func reportingHoursFromMachineSource(
 	activityIDs := reportingSessionIDSet(ids)
 	activityUsage := reportingActivityUsage(usage, activityIDs)
 	createdAt := source.createdAt
-	gapCap := time.Duration(query.GapCapSeconds) * time.Second
+	gapCap, touchHours := reportingCatalogInputs(query.GapCapSeconds, date, replies)
 	firstSeen := buildReportingFirstSeen(
 		date,
 		end,
@@ -625,7 +625,7 @@ func reportingHoursFromMachineSource(
 				return nil, err
 			}
 			if schemaVersion == export.ReportingTouchSchemaVersion {
-				addReportingTouchCatalog(&hour, hourStart, hourEnd, gapCap, replies, sessionByID, projects, selectedProjects, candidates, usage, source, machine)
+				addReportingTouchCatalog(&hour, hourStart, hourEnd, gapCap, replies, sessionByID, projects, selectedProjects, candidates, usage, source, machine, touchHours[i])
 			}
 			restoreReportingProjectLabels(&hour, projects, groupLabels)
 		}

@@ -48,46 +48,78 @@ func (db *DB) RepositoryTouchScope(ctx context.Context) (export.IdentityScope, e
 
 // carryRepositoryTouches keeps observations captured while a checkout existed.
 func carryRepositoryTouches(tx transactionQueries, sessionID string, msgs []Message) error {
-	rows, err := tx.Query(`SELECT tool_use_id, COALESCE(call_index,0), repository_touches FROM tool_calls WHERE session_id=? AND tool_use_id IS NOT NULL AND tool_use_id<>'' AND repository_touches IS NOT NULL`, sessionID)
+	saved, err := loadRepositoryTouchCalls(tx, sessionID)
 	if err != nil {
 		return err
 	}
+	attachRepositoryTouchCalls(saved, msgs)
+	return saveObservedRepositoryTouches(tx, sessionID, msgs)
+}
+
+type repositoryTouchCallKey struct {
+	id    string
+	index int
+}
+
+type repositoryTouchCall struct {
+	key     repositoryTouchCallKey
+	ordinal int
+	refs    []export.ProjectReference
+}
+
+func loadRepositoryTouchCalls(tx transactionQueries, sessionID string) ([]repositoryTouchCall, error) {
+	rows, err := tx.Query(`SELECT COALESCE(t.tool_use_id,''), COALESCE(t.call_index,0), m.ordinal, COALESCE(t.repository_touches,'') FROM tool_calls t JOIN messages m ON m.id=t.message_id WHERE t.session_id=?`, sessionID)
+	if err != nil {
+		return nil, err
+	}
 	defer rows.Close()
-	type key struct {
-		id    string
-		index int
-	}
-	saved := map[key][]export.ProjectReference{}
+	var saved []repositoryTouchCall
 	for rows.Next() {
-		var k key
+		var item repositoryTouchCall
 		var raw string
-		if err := rows.Scan(&k.id, &k.index, &raw); err != nil {
-			return err
+		if err := rows.Scan(&item.key.id, &item.key.index, &item.ordinal, &raw); err != nil {
+			return nil, err
 		}
-		refs, err := decodeRepositoryTouches(raw)
+		item.refs, err = decodeRepositoryTouches(raw)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		saved[k] = refs
+		saved = append(saved, item)
 	}
-	if err := rows.Err(); err != nil {
-		return err
+	return saved, rows.Err()
+}
+
+func attachRepositoryTouchCalls(saved []repositoryTouchCall, msgs []Message) {
+	type position struct {
+		repositoryTouchCallKey
+		ordinal int
 	}
-	if err := rows.Close(); err != nil {
-		return err
+	byPosition := make(map[position][]export.ProjectReference)
+	byID := make(map[repositoryTouchCallKey][]export.ProjectReference)
+	oldCount, newCount := make(map[repositoryTouchCallKey]int), make(map[repositoryTouchCallKey]int)
+	for _, item := range saved {
+		byPosition[position{item.key, item.ordinal}] = item.refs
+		oldCount[item.key]++
+		byID[item.key] = item.refs
+	}
+	for _, msg := range msgs {
+		for _, call := range msg.ToolCalls {
+			newCount[repositoryTouchCallKey{call.ToolUseID, call.CallIndex}]++
+		}
 	}
 	for i := range msgs {
 		for j := range msgs[i].ToolCalls {
 			call := &msgs[i].ToolCalls[j]
-			if call.ToolUseID == "" {
-				continue
+			key := repositoryTouchCallKey{call.ToolUseID, call.CallIndex}
+			refs := byPosition[position{key, msgs[i].Ordinal}]
+			if refs == nil && key.id != "" && oldCount[key] == 1 && newCount[key] == 1 {
+				refs = byID[key]
 			}
-			if refs := saved[key{call.ToolUseID, call.CallIndex}]; refs != nil {
+			if refs != nil {
 				call.RepositoryTouches = mergeRepositoryTouchEvidence(refs, call.RepositoryTouches)
 			}
 		}
 	}
-	return saveObservedRepositoryTouches(tx, sessionID, msgs)
 }
 
 // saveObservedRepositoryTouches stores new evidence without replacing message rows.
@@ -102,7 +134,7 @@ func saveObservedRepositoryTouches(tx transactionQueries, sessionID string, msgs
 			if err != nil {
 				return err
 			}
-			result, err := tx.Exec(`UPDATE tool_calls SET repository_touches=? WHERE session_id=? AND message_id IN (SELECT id FROM messages WHERE session_id=? AND ordinal=?) AND COALESCE(tool_use_id,'')=? AND COALESCE(call_index,0)=? AND (repository_touches IS NULL OR (COALESCE(tool_use_id,'')<>'' AND repository_touches<>?))`, value, sessionID, sessionID, msg.Ordinal, call.ToolUseID, call.CallIndex, value)
+			result, err := tx.Exec(`UPDATE tool_calls SET repository_touches=? WHERE session_id=? AND message_id IN (SELECT id FROM messages WHERE session_id=? AND ordinal=?) AND COALESCE(tool_use_id,'')=? AND COALESCE(call_index,0)=? AND (repository_touches IS NULL OR repository_touches<>?)`, value, sessionID, sessionID, msg.Ordinal, call.ToolUseID, call.CallIndex, value)
 			if err != nil {
 				return err
 			}
@@ -143,17 +175,54 @@ func copyRepositoryTouchEvidence(ctx context.Context, tx *sql.Tx) error {
 	if !oldDBHasColumn(ctx, tx, "tool_calls", "repository_touches") {
 		return nil
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE tool_calls AS new SET repository_touches=(
-  SELECT json_group_array(json(COALESCE((SELECT observed.value FROM json_each(new.repository_touches) observed
-   WHERE json_extract(saved.value,'$.resolution')='resolved' AND json_extract(saved.value,'$.identity.kind')='machine_root'
-   AND json_extract(observed.value,'$.resolution')='resolved' AND json_extract(observed.value,'$.identity.kind')='git_remote'
-   AND json_extract(saved.value,'$.identity.root_key')<>'' AND json_extract(saved.value,'$.identity.root_key')=json_extract(observed.value,'$.identity.root_key') LIMIT 1),saved.value)))
-  FROM json_each(old.repository_touches) saved)
-  FROM old_db.tool_calls AS old LEFT JOIN _codex_session_ids map ON map.source_id=old.session_id
-  WHERE new.session_id=COALESCE(map.target_id,old.session_id) AND new.tool_use_id=old.tool_use_id
-  AND new.tool_use_id IS NOT NULL AND new.tool_use_id<>'' AND COALESCE(new.call_index,0)=COALESCE(old.call_index,0)
-  AND old.repository_touches IS NOT NULL`)
-	return err
+	return copyRepositoryTouchRows(ctx, tx)
+}
+
+func copyRepositoryTouchRows(ctx context.Context, tx *sql.Tx) error {
+	rows, err := tx.QueryContext(ctx, `SELECT new.id, old.repository_touches, COALESCE(new.repository_touches,'')
+ FROM old_db.tool_calls old LEFT JOIN _codex_session_ids map ON map.source_id=old.session_id
+ JOIN tool_calls new ON new.session_id=COALESCE(map.target_id,old.session_id) AND COALESCE(new.tool_use_id,'')=COALESCE(old.tool_use_id,'') AND COALESCE(new.call_index,0)=COALESCE(old.call_index,0)
+ JOIN messages newmsg ON newmsg.id=new.message_id JOIN old_db.messages oldmsg ON oldmsg.id=old.message_id
+ WHERE old.repository_touches IS NOT NULL
+ AND (oldmsg.ordinal=newmsg.ordinal OR (COALESCE(old.tool_use_id,'')<>''
+  AND (SELECT count(*) FROM old_db.tool_calls o WHERE o.session_id=old.session_id AND o.tool_use_id=old.tool_use_id AND COALESCE(o.call_index,0)=COALESCE(old.call_index,0))=1
+  AND (SELECT count(*) FROM tool_calls n WHERE n.session_id=new.session_id AND n.tool_use_id=new.tool_use_id AND COALESCE(n.call_index,0)=COALESCE(new.call_index,0))=1))`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	changes := map[int64]any{}
+	for rows.Next() {
+		var id int64
+		var oldRaw, newRaw string
+		if err := rows.Scan(&id, &oldRaw, &newRaw); err != nil {
+			return err
+		}
+		saved, err := decodeRepositoryTouches(oldRaw)
+		if err != nil {
+			return err
+		}
+		observed, err := decodeRepositoryTouches(newRaw)
+		if err != nil {
+			return err
+		}
+		changes[id], err = encodeRepositoryTouches(ToolCall{RepositoryTouches: mergeRepositoryTouchEvidence(saved, observed)})
+		if err != nil {
+			return err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for id, value := range changes {
+		if _, err := tx.ExecContext(ctx, `UPDATE tool_calls SET repository_touches=? WHERE id=?`, value, id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // prepareIncrementalRepositoryTouchesTx validates the write and promotes

@@ -354,9 +354,32 @@ func reportingReplyReference(id, project string, sessions map[string]activity.Se
 	return export.ProjectReference{ProjectKey: project, Resolution: export.ProjectResolutionUnknown}
 }
 
+type reportingTimedTouch struct {
+	sessionID string
+	touch     reportingTouch
+}
+
+// reportingCatalogInputs indexes timestamped touches once for the whole day.
+func reportingCatalogInputs(gapSeconds float64, date time.Time, replies reportingReplies) (time.Duration, [24][]reportingTimedTouch) {
+	var hours [24][]reportingTimedTouch
+	end := date.Add(24 * time.Hour)
+	for id, items := range replies {
+		for _, reply := range items {
+			for _, touch := range reply.touches {
+				at, err := parseTimestamp(touch.timestamp)
+				if err == nil && !at.Before(date) && at.Before(end) {
+					index := int(at.Sub(date) / time.Hour)
+					hours[index] = append(hours[index], reportingTimedTouch{id, touch})
+				}
+			}
+		}
+	}
+	return time.Duration(gapSeconds) * time.Second, hours
+}
+
 // addReportingTouchCatalog includes touches made in the hour and touches from
 // every reply contributing activity or usage to it.
-func addReportingTouchCatalog(hour *export.ReportingHour, start, end time.Time, gap time.Duration, replies reportingReplies, sessions map[string]activity.SessionMeta, projects map[string]export.ProjectMapEntry, selected map[string]bool, candidates []activity.IntervalCandidate, usage []activity.UsageRow, source reportingDaySource, machine string) {
+func addReportingTouchCatalog(hour *export.ReportingHour, start, end time.Time, gap time.Duration, replies reportingReplies, sessions map[string]activity.SessionMeta, projects map[string]export.ProjectMapEntry, selected map[string]bool, candidates []activity.IntervalCandidate, usage []activity.UsageRow, source reportingDaySource, machine string, timed []reportingTimedTouch) {
 	contributing := make(map[string]map[int]bool)
 	mark := func(id string, ordinal int) {
 		items := replies[id]
@@ -392,25 +415,25 @@ func addReportingTouchCatalog(hour *export.ReportingHour, start, end time.Time, 
 			mark(row.SourceSessionID, int(row.MessageOrdinal))
 		}
 	}
-	for id, items := range replies {
+
+	add := func(id string, touch reportingTouch) {
 		session, known := sessions[id]
-		if !known || machine != "" && source.sessionOrigin(session, export.ReportingTouchSchemaVersion) != machine {
-			continue
+		if !known || machine != "" && source.sessionOrigin(session, export.ReportingTouchSchemaVersion) != machine || len(selected) > 0 && !selected[touch.project] {
+			return
 		}
-		for index, reply := range items {
-			for _, touch := range reply.touches {
-				if len(selected) > 0 && !selected[touch.project] {
-					continue
-				}
-				at, err := parseTimestamp(touch.timestamp)
-				if !contributing[id][index] && (err != nil || at.Before(start) || !at.Before(end)) {
-					continue
-				}
-				entry := projects[touch.project]
-				entry.ProjectKey = ""
-				hour.Joint.Projects[touch.project] = entry
+		entry := projects[touch.project]
+		entry.ProjectKey = ""
+		hour.Joint.Projects[touch.project] = entry
+	}
+	for id, indices := range contributing {
+		for index := range indices {
+			for _, touch := range replies[id][index].touches {
+				add(id, touch)
 			}
 		}
+	}
+	for _, item := range timed {
+		add(item.sessionID, item.touch)
 	}
 }
 

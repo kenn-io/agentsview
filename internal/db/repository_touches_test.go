@@ -214,3 +214,25 @@ func TestRepositoryTouchesUpgradeRequeuesUnchangedTranscript(t *testing.T) {
 	assert.Empty(t, refs[0].Identity.RootKey)
 	assert.Equal(t, "example.com/original", refs[1].Identity.NormalizedRemote)
 }
+
+func TestCopyRepositoryTouchesMatchesRepeatedAndMissingIDs(t *testing.T) {
+	ctx := t.Context()
+	sourcePath := filepath.Join(t.TempDir(), "source.db")
+	source := testDBAtPath(t, sourcePath, "source")
+	require.NoError(t, source.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local"}))
+	calls := []Message{
+		{SessionID: "s", Ordinal: 1, Role: "assistant", ToolCalls: []ToolCall{{ToolUseID: "same", ToolName: "read", RepositoryTouches: testTouch("app")}}},
+		{SessionID: "s", Ordinal: 3, Role: "assistant", ToolCalls: []ToolCall{{ToolUseID: "same", ToolName: "read", RepositoryTouches: testTouch("lib")}}},
+		{SessionID: "s", Ordinal: 5, Role: "assistant", ToolCalls: []ToolCall{{ToolName: "read", RepositoryTouches: testTouch("third")}}},
+	}
+	require.NoError(t, source.ReplaceSessionMessages(ctx, "s", calls))
+	require.NoError(t, source.Close())
+	dest := testDB(t)
+	require.NoError(t, dest.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local"}))
+	for i := range calls {
+		calls[i].ToolCalls[0].RepositoryTouches = nil
+	}
+	require.NoError(t, dest.ReplaceSessionMessages(ctx, "s", calls))
+	require.NoError(t, dest.CopySessionMetadataFrom(ctx, sourcePath))
+	require.Equal(t, map[int]string{1: "app", 3: "lib", 5: "third"}, savedTouchLabels(t, dest, "s"))
+}

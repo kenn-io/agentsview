@@ -21,13 +21,20 @@ const repositoryTouchKeyPrefix = "touch:"
 // PrepareUsageRepositoryTouchKey replaces the source call ID with an opaque,
 // archive-scoped key before the usage-only storage projection.
 func PrepareUsageRepositoryTouchKey(call *ToolCall, sessionID, salt string) {
-	if call.ToolUseID == "" || usageOnlySubagentCallRequired(*call) {
+	if usageOnlySubagentCallRequired(*call) {
 		return
 	}
-	hash := hmac.New(sha256.New, []byte(salt))
-	hash.Write([]byte("repository-touch\x00" + sessionID + "\x00" + call.ToolUseID))
-	call.ToolUseID = fmt.Sprintf("%s%x", repositoryTouchKeyPrefix, hash.Sum(nil))
+	call.ToolUseID = usageRepositoryTouchKey(call.ToolUseID, sessionID, salt)
 	call.usageTouchCandidate = true
+}
+
+func usageRepositoryTouchKey(id, sessionID, salt string) string {
+	if id == "" {
+		return ""
+	}
+	hash := hmac.New(sha256.New, []byte(salt))
+	hash.Write([]byte("repository-touch\x00" + sessionID + "\x00" + id))
+	return fmt.Sprintf("%s%x", repositoryTouchKeyPrefix, hash.Sum(nil))
 }
 
 // archiveContentRanks orders policies from least to most restrictive. The
@@ -119,7 +126,7 @@ func ProjectSessionForStoragePolicy(
 			IsAutomatedTranscript(
 				session.UserMessageCount, messages, session.FirstMessage,
 			)
-		return sessionForStoragePolicy(session, policy), usageOnlyMessages(messages)
+		return sessionForStoragePolicy(session, policy), usageOnlyMessages(messages, repositoryTouchAgent(session.Agent))
 	case config.ArchiveContentTranscripts:
 		return session, transcriptMessages(messages)
 	default:
@@ -159,15 +166,30 @@ func (db *DB) ProjectSessionForStorage(
 	return db.sessionAndMessagesForStorage(session, messages)
 }
 
-func (db *DB) messagesForStorage(messages []Message) []Message {
+func (db *DB) messagesForStorage(ctx context.Context, messages []Message) []Message {
 	switch db.ArchiveContent() {
 	case config.ArchiveContentUsage:
-		return usageOnlyMessages(messages)
+		return db.usageMessagesForStorage(ctx, messages)
 	case config.ArchiveContentTranscripts:
 		return transcriptMessages(messages)
 	default:
 		return messages
 	}
+}
+
+func repositoryTouchAgent(agent string) bool {
+	return agent == string(parser.AgentClaude) || agent == string(parser.AgentCodex)
+}
+
+func (db *DB) usageMessagesForStorage(ctx context.Context, messages []Message) []Message {
+	if len(messages) == 0 {
+		return messages
+	}
+	var agent string
+	err := db.getReader().QueryRowContext(ctx, `SELECT agent FROM sessions WHERE id=?`, messages[0].SessionID).Scan(&agent)
+	// Preserve attribution if the session cannot yet be read; the write still
+	// validates its context and session in its own transaction.
+	return usageOnlyMessages(messages, err != nil || repositoryTouchAgent(agent))
 }
 
 func (db *DB) subagentLinksForStorage(
@@ -335,13 +357,13 @@ func transcriptSubagentLinks(
 	return stored
 }
 
-func usageOnlyMessages(messages []Message) []Message {
+func usageOnlyMessages(messages []Message, keepBoundaries bool) []Message {
 	if messages == nil {
 		return nil
 	}
 	stored := make([]Message, 0, len(messages))
 	for _, message := range messages {
-		if projected, ok := usageOnlyMessage(message); ok {
+		if projected, ok := usageOnlyMessage(message, keepBoundaries); ok {
 			stored = append(stored, projected)
 		}
 	}
@@ -349,8 +371,8 @@ func usageOnlyMessages(messages []Message) []Message {
 }
 
 // usageOnlyMessage retains only content-free reply boundaries and usage facts.
-func usageOnlyMessage(message Message) (Message, bool) {
-	if message.Role == "user" && !message.IsSystem && message.SourceSubtype != "tool_result" {
+func usageOnlyMessage(message Message, keepBoundaries bool) (Message, bool) {
+	if keepBoundaries && message.Role == "user" && !message.IsSystem && message.SourceSubtype != "tool_result" {
 		return Message{SessionID: message.SessionID, Ordinal: message.Ordinal, Role: "user"}, true
 	}
 	if !usageOnlyMessageRequired(message) {

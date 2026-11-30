@@ -1620,7 +1620,7 @@ func (db *DB) insertMessages(ctx context.Context,
 	}
 	msgs, _ = db.ProjectToolResultImagesWithPolicy(msgs, policy)
 	rawMessages := msgs
-	msgs = db.messagesForStorage(msgs)
+	msgs = db.messagesForStorage(ctx, msgs)
 	if len(rawMessages) == 0 {
 		return nil
 	}
@@ -1870,7 +1870,7 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 	msgs, _ = db.ProjectToolResultImagesWithPolicy(msgs, policy)
 
 	rawMessages := msgs
-	msgs = db.messagesForStorage(msgs)
+	msgs = db.messagesForStorage(ctx, msgs)
 	update.SubagentLinks = db.subagentLinksForStorage(update.SubagentLinks)
 	update.ToolCallResultUpdates = db.toolCallResultUpdatesForStorage(update.ToolCallResultUpdates)
 	if db.ArchiveContent().OmitsToolContent() {
@@ -2175,7 +2175,7 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 		return err
 	}
 	rawMessages := msgs
-	msgs = db.messagesForStorage(msgs)
+	msgs = db.messagesForStorage(ctx, msgs)
 
 	t := time.Now()
 	var lockWait time.Duration
@@ -2646,7 +2646,7 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 		}
 	}
 	rawMessages := msgs
-	msgs = db.messagesForStorage(msgs)
+	msgs = db.messagesForStorage(ctx, msgs)
 	if db.usageOnlyStorage() {
 		signals = usageOnlySignalUpdate()
 		findings = nil
