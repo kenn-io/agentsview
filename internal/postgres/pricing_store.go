@@ -45,19 +45,14 @@ func (s *PricingStore) InsertMissingModelPricing(ctx context.Context, prices []d
 		if err != nil {
 			return err
 		}
-		patterns := make([]string, len(existing))
-		for i, row := range existing {
-			patterns[i] = row.ModelPattern
+		patterns := make(map[string]struct{}, len(existing))
+		for _, row := range existing {
+			patterns[row.ModelPattern] = struct{}{}
 		}
-		candidates := make([]string, len(prices))
-		for i, row := range prices {
-			candidates[i] = row.ModelPattern
-		}
-		covered := pricing.CoveredPatterns(patterns, candidates)
 		aliases := pricing.DateAliasedModels()
 		missing := make([]db.ModelPricing, 0, len(prices))
 		for _, row := range prices {
-			if !slices.Contains(covered, row.ModelPattern) && !slices.Contains(aliases, row.ModelPattern) {
+			if _, exists := patterns[row.ModelPattern]; !exists && !slices.Contains(aliases, row.ModelPattern) {
 				missing = append(missing, row)
 			}
 		}

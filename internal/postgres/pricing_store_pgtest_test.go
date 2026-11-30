@@ -72,6 +72,22 @@ func TestHostedPricingRefreshAndUpgrade(t *testing.T) {
 	assert.Equal(t, money.MustParseDollars("999"), hostedPrice(t, store, "gpt-5.5").InputPerMTok)
 }
 
+func TestHostedPricingFailedRefreshKeepsProviderFallbacks(t *testing.T) {
+	t.Parallel()
+	_, _, store := hostedPricingFixture(t)
+	const saved = "bedrock/us-gov-east-1/anthropic.claude-opus-5-5"
+	const fallback = "bedrock_mantle/anthropic.claude-opus-5-5"
+	savedPrice := money.MustParseDollars("123")
+	require.NoError(t, store.ReconcileModelPricingContext(t.Context(), []db.ModelPricing{{ModelPattern: saved, InputPerMTok: savedPrice}}, nil, db.PricingMeta{}))
+
+	err := pricingrefresh.RefreshStore(t.Context(), store, func(context.Context) (pricing.Catalog, error) {
+		return pricing.Catalog{}, errors.New("catalog unavailable")
+	})
+	require.ErrorContains(t, err, "catalog unavailable")
+	assert.Equal(t, savedPrice, hostedPrice(t, store, saved).InputPerMTok)
+	assert.NotEqual(t, money.Money{}, hostedPrice(t, store, fallback).InputPerMTok)
+}
+
 func TestHostedPricingPreservesFetchedGenAI(t *testing.T) {
 	t.Parallel()
 	_, h, store := hostedPricingFixture(t)
