@@ -1880,7 +1880,7 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 	var replaced *messageRangeTotals
 	var pendingRecallRevocations recallEvidenceRevocationEvents
 	if from := update.ReplaceFromOrdinal; from != nil {
-		if err := carryRepositoryTouchesTx(tx, sessionID, msgs, *from); err != nil {
+		if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
 			return false, err
 		}
 		if err := reconcileConversationRangeTx(tx, sessionID, msgs, true, db.usageOnlyStorage(), *from); err != nil {
@@ -2201,7 +2201,7 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 	}
 	var pendingRecallRevocations recallEvidenceRevocationEvents
 
-	if err := carryRepositoryTouchesTx(tx, sessionID, msgs, 0); err != nil {
+	if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
 		return err
 	}
 	if err := reconcileReplacedConversationTx(tx, sessionID, msgs, plan, useDiff, db.usageOnlyStorage()); err != nil {
@@ -2663,7 +2663,7 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 	}
 	var pendingRecallRevocations recallEvidenceRevocationEvents
 
-	if err := carryRepositoryTouchesTx(tx, sessionID, msgs, 0); err != nil {
+	if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
 		return err
 	}
 	if err := reconcileReplacedConversationTx(tx, sessionID, msgs, plan, useDiff, db.usageOnlyStorage()); err != nil {

@@ -337,7 +337,7 @@ func (db *DB) commitStagedDerivedStateAndCheckpoint(
 		return err
 	}
 
-	if err := carryRepositoryTouchesTx(tx, sessionID, msgs, 0); err != nil {
+	if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
 		return err
 	}
 	if err := reconcileConversationMessagesTx(tx, sessionID, msgs, true, false); err != nil {
@@ -469,7 +469,7 @@ func (db *DB) replaceSessionContentStaged(
 	}
 	var pendingRecallRevocations recallEvidenceRevocationEvents
 
-	if err := carryRepositoryTouchesTx(tx, sessionID, msgs, 0); err != nil {
+	if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
 		return err
 	}
 	if err := reconcileConversationMessagesTx(tx, sessionID, msgs, true, false); err != nil {

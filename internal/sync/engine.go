@@ -505,8 +505,6 @@ type Engine struct {
 	// groupedReconcileGroupHook is a test seam called with syncMu held at the
 	// start of each ReconcileProviderRootsGrouped group; nil in production.
 	groupedReconcileGroupHook func(index int)
-	// repositoryBackfillBatchHook runs after a committed touch batch in tests.
-	repositoryBackfillBatchHook func()
 	// pollScans holds the metadata snapshots polling compares between passes.
 	pollScans            pollScanState
 	unresolvedCodexForks unresolvedCodexForkTracker
@@ -10586,27 +10584,10 @@ func (e *Engine) BackfillSignalComputer() func(context.Context, string) error {
 // stored session metadata. Candidate selection and progress are durable, while
 // filesystem and Git discovery happen here so database startup remains cheap.
 func (e *Engine) BackfillProjectIdentitySnapshots(ctx context.Context) (resultErr error) {
-	return e.backfillProjectIdentitySnapshots(ctx, nil)
+	return e.backfillProjectIdentitySnapshots(ctx)
 }
 
-// RunStartupProjectIdentityBackfill yields to live syncs after each committed
-// repository touch batch.
-func (e *Engine) RunStartupProjectIdentityBackfill(ctx context.Context) error {
-	return e.RunStartupMaintenance(ctx, func() error {
-		return e.prepareStartupRepositoryTouches(ctx)
-	})
-}
-
-func (e *Engine) prepareStartupRepositoryTouches(ctx context.Context) error {
-	if errors.Is(e.sourceSyncErr, db.ErrArchiveOnly) {
-		// Imported archives retain saved references, but the receiving host
-		// cannot discover repositories on their source machines.
-		return e.db.ApplyRepositoryBackfill(ctx, nil)
-	}
-	return e.backfillProjectIdentitySnapshots(ctx, e.yieldRepositoryBackfill)
-}
-
-func (e *Engine) backfillProjectIdentitySnapshots(ctx context.Context, yield func()) (resultErr error) {
+func (e *Engine) backfillProjectIdentitySnapshots(ctx context.Context) (resultErr error) {
 	identityPending := true
 	if errors.Is(e.sourceSyncErr, db.ErrArchiveOnly) {
 		return e.sourceSyncErr
@@ -10633,7 +10614,7 @@ func (e *Engine) backfillProjectIdentitySnapshots(ctx context.Context, yield fun
 	}
 	if status.State == "not_needed" || status.State == "completed" {
 		identityPending = false
-		return e.backfillRepositoryTouches(ctx, yield)
+		return nil
 	}
 	if err := e.db.StartProjectIdentityBackfill(ctx); err != nil {
 		return err
@@ -10656,7 +10637,7 @@ func (e *Engine) backfillProjectIdentitySnapshots(ctx context.Context, yield fun
 			log.Printf("project identity backfill: completed %d sessions",
 				status.TotalItems)
 			identityPending = false
-			return e.backfillRepositoryTouches(ctx, yield)
+			return nil
 		}
 		observations := make([]export.ProjectIdentityObservation, 0, len(candidates))
 		for _, session := range candidates {
@@ -11676,13 +11657,7 @@ func (e *Engine) prepareSessionObservedContext(
 	pw pendingWrite,
 	resolveWorktreeProject worktreeProjectResolver,
 ) (preparedSessionWrite, sessionWriteVerdict, error) {
-	prepared, verdict, err := e.prepareSessionNormalizedContext(
-		ctx, pw, resolveWorktreeProject, true,
-	)
-	if err == nil && verdict == sessionWriteOK && !pw.sourceIdentityUnverified {
-		err = e.observeRepositoryTouches(ctx, prepared.Session, prepared.Messages)
-	}
-	return prepared, verdict, err
+	return e.prepareSessionNormalizedContext(ctx, pw, resolveWorktreeProject, true)
 }
 
 func (e *Engine) prepareSessionNormalizedContext(
@@ -11762,7 +11737,7 @@ func (e *Engine) prepareSessionNormalizedContext(
 		ToolResultImages:        e.toolResultImages,
 		ArchiveContent:          e.db.ArchiveContent(),
 	}
-	rows, err := ingest.FinalizeRows(ctx, candidate, options)
+	rows, err := e.finalizeObservedRows(ctx, candidate, options, derive && !pw.sourceIdentityUnverified)
 	if err != nil {
 		return preparedSessionWrite{}, sessionWritePreserved, err
 	}

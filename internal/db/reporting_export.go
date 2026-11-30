@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"maps"
 	"math"
 	"slices"
 	"sort"
@@ -491,41 +490,10 @@ func reportingHoursFromMachineSource(
 	var groupLabels map[string]string
 	var replies reportingReplies
 	if export.IsJointReportingSchema(schemaVersion) {
-		sessionReferences := source.references
 		if schemaVersion == export.ReportingTouchSchemaVersion {
-			projects = maps.Clone(projects)
-			sessionReferences = maps.Clone(source.references)
-			localEntry := export.BuildProjectsMapWithScope([]string{"Local repository"}, nil, source.archiveScope)["Local repository"]
-			projects["Local repository"] = localEntry
-			for id, session := range sessionByID {
-				ref := sessionReferences[id]
-				if ref.Identity == nil || ref.Identity.Kind != export.ProjectKindMachineRoot {
-					continue
-				}
-				session.Project = "Local repository"
-				sessionByID[id] = session
-				ref.ProjectKey = localEntry.ProjectKey
-				sessionReferences[id] = ref
-			}
-		}
-		projects, references, groupLabels = partitionReportingProjects(sessionByID, projects, sessionReferences)
-		if schemaVersion == export.ReportingTouchSchemaVersion {
-			for id, session := range sessionByID {
-				ref := references[id]
-				if ref.Identity != nil {
-					if ref.Identity.Kind == export.ProjectKindMachineRoot {
-						groupLabels[session.Project] = ref.Identity.Key
-					}
-					continue
-				}
-				if groupLabels[session.Project] == "" {
-					continue
-				}
-				entry := projects[session.Project]
-				entry.DisplayLabel = "Local repository"
-				projects[session.Project] = entry
-			}
-			replies = source.replies.partitionTouches(source.archiveScope, projects, groupLabels)
+			projects, references, groupLabels, replies = partitionTouchReportingProjects(sessionByID, projects, source.references, source.replies, source.archiveScope)
+		} else {
+			projects, references, groupLabels = partitionReportingProjects(sessionByID, projects, source.references)
 		}
 		sessions = slices.Clone(sessions)
 		for i := range sessions {
@@ -601,8 +569,8 @@ func reportingHoursFromMachineSource(
 			hourActivityUsage = reportingActivityUsage(hourUsage, active)
 			hourReferences = make(map[string]export.ProjectReference, len(hourByID))
 			for id, session := range hourByID {
-				entry := projects[session.Project]
-				hourReferences[id] = export.ProjectReference{ProjectKey: session.Project, Resolution: entry.Resolution, Identity: entry.Identity}
+				original, _, _ := strings.Cut(id, "\x00")
+				hourReferences[id] = reportingReplyReference(original, session.Project, sessionByID, references, replies)
 			}
 		}
 		aggregate := activity.AggregateCandidates
@@ -657,40 +625,18 @@ func reportingHoursFromMachineSource(
 				return nil, err
 			}
 			if schemaVersion == export.ReportingTouchSchemaVersion {
-				contributing := make(map[string]map[int]bool)
-				mark := func(id string, ordinal int) {
-					items := replies[id]
-					n := sort.Search(len(items), func(n int) bool { return items[n].start > ordinal }) - 1
-					if n < 0 {
-						return
-					}
-					if contributing[id] == nil {
-						contributing[id] = make(map[int]bool)
-					}
-					contributing[id][n] = true
-				}
-				for _, candidate := range candidates {
-					if candidate.Start.Before(hourEnd) && candidate.End.After(hourStart) {
-						mark(candidate.SessionID, candidate.StartOrdinal)
-					}
-				}
-				for _, row := range usage {
-					if at, e := parseTimestamp(row.Timestamp); e == nil && !at.Before(hourStart) && at.Before(hourEnd) {
-						mark(row.SourceSessionID, int(row.MessageOrdinal))
-					}
-				}
 				for id, sessionReplies := range replies {
 					session, known := sessionByID[id]
 					if !known || machine != "" && source.sessionOrigin(session, schemaVersion) != machine {
 						continue
 					}
-					for index, reply := range sessionReplies {
+					for _, reply := range sessionReplies {
 						for _, touch := range reply.touches {
 							if len(projectKeys) > 0 && !slices.Contains(projectKeys, touch.project) {
 								continue
 							}
 							at, e := parseTimestamp(touch.timestamp)
-							if !contributing[id][index] && (e != nil || at.Before(hourStart) || !at.Before(hourEnd)) {
+							if e != nil || at.Before(hourStart) || !at.Before(hourEnd) {
 								continue
 							}
 							entry := projects[touch.project]

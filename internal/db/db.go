@@ -6003,13 +6003,6 @@ func (db *DB) init(ctx context.Context, progress OpenProgressFunc, deferMessageF
 	if err := execSchemaScriptLocked(ctx, w); err != nil {
 		return err
 	}
-	// An empty archive has no historical calls to backfill. New syncs record
-	// their observations as they are written.
-	if _, err := w.ExecContext(ctx, `INSERT OR IGNORE INTO stats(key,value)
-		SELECT ?, 'done' WHERE NOT EXISTS (SELECT 1 FROM tool_calls LIMIT 1)`, repositoryBackfillCursorKey); err != nil {
-		return fmt.Errorf("initializing repository touch backfill: %w", err)
-	}
-
 	// Add result_content column to tool_calls if not present
 	// (non-destructive migration for existing databases).
 	var rcCount int

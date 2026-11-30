@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -27,57 +28,14 @@ func (e *Engine) repositoryTouchObserver(ctx context.Context) (repositoryTouchOb
 	return repositoryTouchObserver{e: e, resolve: e.loadWorktreeProjectResolverContext(ctx), scope: scope}, err
 }
 
-// Finish discovery in the replacement archive before it becomes visible.
-func (e *Engine) copyMetadataAndPrepareRepositoryTouches(ctx context.Context, target *db.DB, sourcePath string) error {
-	if err := target.CopySessionMetadataFrom(ctx, sourcePath); err != nil {
-		return err
-	}
-	archiveOnly, err := target.IsArchiveOnly(ctx)
-	if err != nil {
-		return err
-	}
-	if archiveOnly {
-		return target.ApplyRepositoryBackfill(ctx, nil)
-	}
-	original := e.db
-	e.db = target
-	defer func() { e.db = original }()
-	return e.backfillRepositoryTouches(ctx, nil)
-}
-
-func (e *Engine) backfillRepositoryTouches(ctx context.Context, yield func()) error {
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		calls, err := e.db.RepositoryBackfillCalls(ctx)
-		if err != nil {
-			return err
-		}
-		observer, err := e.repositoryTouchObserver(ctx)
-		if err != nil {
-			return err
-		}
-		for i := range calls {
-			msg := db.Message{ToolCalls: []db.ToolCall{calls[i].Call}}
-			observer.observe(calls[i].Session, []db.Message{msg})
-			calls[i].Call = msg.ToolCalls[0]
-		}
-		if err := e.db.ApplyRepositoryBackfill(ctx, calls); err != nil || len(calls) == 0 {
-			return err
-		}
-		if yield != nil {
-			yield()
+// finalizeObservedRows resolves paths after reconciliation and before input is stripped.
+func (e *Engine) finalizeObservedRows(ctx context.Context, candidate ingest.Candidate, options ingest.ContentOptions, observe bool) (ingest.PreparedSession, error) {
+	if observe {
+		if err := e.observeRepositoryTouches(ctx, candidate.Session, candidate.Messages); err != nil {
+			return ingest.PreparedSession{}, err
 		}
 	}
-}
-
-// yieldRepositoryBackfill lets live syncs run after a committed backfill batch.
-func (e *Engine) yieldRepositoryBackfill() {
-	if e.repositoryBackfillBatchHook != nil {
-		e.repositoryBackfillBatchHook()
-	}
-	e.syncMu.yield(nil)
+	return ingest.FinalizeRows(ctx, candidate, options)
 }
 
 // observeRepositoryTouches captures evidence while the local checkout exists.

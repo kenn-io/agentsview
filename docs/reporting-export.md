@@ -42,14 +42,12 @@ the session's starting project.
   command text alone does not count.
 - Sync saves repository identity with each tool call while the checkout exists,
   so a later export still includes a deleted worktree or a repository whose
-  remote changed. A checkout deleted before sync or backfill first saw it
-  cannot be identified.
-- An archive upgraded from an earlier version backfills identity from its
-  retained tool calls, including sessions whose transcript files are gone.
-  Schema 8 exports fail until that backfill finishes; start the writable
-  AgentsView daemon and retry the export after it finishes.
-- The project catalog includes repositories touched in the hour and those
-  touched by replies contributing to it, even when they have no charged cell.
+  remote changed. A checkout deleted before sync first saw it cannot be
+  identified.
+- The upgrade reparses Claude and Codex sessions in place. Sessions whose
+  source or checkout is gone stay under the starting repository.
+- The project catalog includes repositories touched in the hour, even when
+  they have no charged cell.
 - Repositories without a configured remote, or with an ambiguous one, appear as
   "Local repository" with distinct project keys.
 - Sync probes paths only on its own machine, with that machine's path rules. A

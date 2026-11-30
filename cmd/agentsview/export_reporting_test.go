@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
+	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
 
 const (
@@ -237,25 +238,6 @@ func TestExportReportingTouchSchema(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, stderr)
 	assert.Contains(t, out, `"schema_version":8`)
-}
-
-func TestExportReportingTouchSchemaWaitsForBackfill(t *testing.T) {
-	dir := testDataDir(t)
-	path := filepath.Join(dir, "sessions.db")
-	database := dbtest.OpenTestDBAt(t, path)
-	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "pending", Agent: "codex", Machine: "local"}))
-	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{SessionID: "pending", Ordinal: 0, Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Read", InputJSON: `{"path":"file"}`}}}}))
-	require.NoError(t, database.Close())
-	raw, err := sql.Open("sqlite3", path)
-	require.NoError(t, err)
-	defer raw.Close()
-	_, err = raw.ExecContext(t.Context(), `DELETE FROM stats WHERE key='repository_touches_backfill_v1'`)
-	require.NoError(t, err)
-	now := time.Date(2026, 7, 29, 14, 37, 0, 0, time.UTC)
-	out, _, err := executeExportSessionsCommand(newExportReportingTestRoot(now), "export", "hour", "2026-07-28-10", "--schema-version", "8", "--by-machine")
-	require.ErrorIs(t, err, db.ErrRepositoryTouchesPending)
-	require.ErrorContains(t, err, "start the writable AgentsView daemon and retry")
-	assert.Empty(t, out)
 }
 
 func TestExportReportingSchemaVersionRejectsBeforeOpen(t *testing.T) {
@@ -754,4 +736,32 @@ func assertDigestDayMatchesReportingDay(
 		hourDigests[i] = day.Hours[i].Digest
 	}
 	assert.Equal(t, hourDigests, digest.HourDigests)
+}
+
+func TestExportReportingArchiveOnlyUpgrade(t *testing.T) {
+	ctx := t.Context()
+	dir := testDataDir(t)
+	path := filepath.Join(dir, "sessions.db")
+	database := dbtest.OpenTestDBAt(t, path)
+	require.NoError(t, database.ConfigureArtifactLocalMachine(ctx, "0123456789abcdef0123456789abcdef"))
+	require.NoError(t, database.UpsertSession(ctx, db.Session{ID: "s", Agent: "codex", Machine: "local", Project: "notes", StartedAt: new("2026-07-28T12:00:00Z"), EndedAt: new("2026-07-28T12:01:00Z")}))
+	require.NoError(t, database.ReplaceSessionMessages(ctx, "s", []db.Message{{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"}, {SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z"}}))
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `DELETE FROM stats WHERE key='repository_touches_backfill_v1'; UPDATE sessions SET data_version=195; PRAGMA user_version=195`)
+		return err
+	}))
+	require.NoError(t, database.EnableArchiveOnly(ctx))
+	require.NoError(t, database.Close())
+	database, err := db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	engine := syncpkg.NewEngine(ctx, database, syncpkg.EngineConfig{Machine: "local"})
+	stats, err := engine.ResyncAllWithOptions(ctx, nil, syncpkg.RebuildOptions{})
+	require.NoError(t, err)
+	require.True(t, stats.ArchiveRebuilt)
+	engine.Close()
+	require.NoError(t, database.Close())
+	now := time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC)
+	out, _, err := executeExportSessionsCommand(newExportReportingTestRoot(now), "export", "hour", "2026-07-28-12", "--schema-version", "8", "--by-machine")
+	require.NoError(t, err)
+	assert.Contains(t, out, `"schema_version":8`)
 }

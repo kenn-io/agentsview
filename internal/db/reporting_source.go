@@ -104,11 +104,6 @@ func (db *DB) loadReportingExportSource(
 		createdAt:       map[string]time.Time{},
 		references:      map[string]export.ProjectReference{},
 	}
-	if schemaVersion == export.ReportingTouchSchemaVersion {
-		if err := requireRepositoryTouchesReady(ctx, tx); err != nil {
-			return source, err
-		}
-	}
 	if !start.Before(end) {
 		return source, nil
 	}

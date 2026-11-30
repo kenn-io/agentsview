@@ -84,7 +84,7 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	193:                         {parser.AgentMusePersonal},
 	194:                         {parser.AgentClaude},
 	195:                         {},
-	196:                         {}, // Repository touches are discovered by deferred daemon backfill.
+	196:                         {parser.AgentClaude, parser.AgentCodex}, // Observe touched repositories while checkouts exist.
 }
 
 // firstScopedDataVersion is the oldest version that may be declared. Released

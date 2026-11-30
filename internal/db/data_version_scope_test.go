@@ -211,3 +211,16 @@ func TestScopedUpgradePending(t *testing.T) {
 	_, err = d.ScopedUpgradePending(canceled)
 	assert.ErrorIs(t, err, context.Canceled)
 }
+
+func TestRepositoryTouchesUpgradeScope(t *testing.T) {
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentCodex}, ScopedDataVersionProviders(195, 196))
+	assert.Less(t, AgentDataVersion(parser.AgentGemini), 196)
+	path := filepath.Join(t.TempDir(), "scope.db")
+	d := testDBAtPath(t, path, "touch scope")
+	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error { return writeUserVersion(t.Context(), tx, 195) }))
+	require.NoError(t, d.Close())
+	stale, full, _, err := ArchiveResyncState(t.Context(), path)
+	require.NoError(t, err)
+	assert.True(t, stale)
+	assert.False(t, full)
+}

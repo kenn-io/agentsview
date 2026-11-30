@@ -170,6 +170,13 @@ func applyServeMemoryLimit() {
 	debug.SetMemoryLimit(serveMemoryLimitBytes)
 }
 
+func projectIdentityBackfillEngine(ctx context.Context, engine *sync.Engine, database *db.DB, cfg config.Config) *sync.Engine {
+	if engine != nil {
+		return engine
+	}
+	return sync.NewEngine(ctx, database, sync.EngineConfig{Machine: cfg.InstallationID, ScanProtectedPaths: cfg.ScanProtectedPaths, ArchiveContent: cfg.ArchiveContent})
+}
+
 func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restartPort int) error {
 	parser.SetAllowProtectedPathProbes(cfg.ScanProtectedPaths)
 	cfg.PersistentDaemon = !runningAsBackgroundChild() || os.Getenv(persistentDaemonEnvVar) == "true"
@@ -585,22 +592,19 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	}
 
 	var identityBackfillFailure atomic.Pointer[string]
-	identityBackfillEngine := engine
-	if identityBackfillEngine == nil {
-		identityBackfillEngine = sync.NewEngine(ctx, database, sync.EngineConfig{
-			Machine:            cfg.InstallationID,
-			ScanProtectedPaths: cfg.ScanProtectedPaths,
-			ArchiveContent:     cfg.ArchiveContent,
+	if !archiveOnly {
+		identityBackfillEngine := projectIdentityBackfillEngine(ctx, engine, database, cfg)
+		go idleTracker.Do(func() {
+			err := identityBackfillEngine.RunStartupMaintenance(ctx, func() error {
+				return identityBackfillEngine.BackfillProjectIdentitySnapshots(ctx)
+			})
+			if err != nil && ctx.Err() == nil {
+				message := err.Error()
+				identityBackfillFailure.Store(&message)
+				log.Printf("project identity backfill: %v", err)
+			}
 		})
 	}
-	go idleTracker.Do(func() {
-		err := identityBackfillEngine.RunStartupProjectIdentityBackfill(ctx)
-		if err != nil && ctx.Err() == nil {
-			message := err.Error()
-			identityBackfillFailure.Store(&message)
-			log.Printf("project identity backfill: %v", err)
-		}
-	})
 
 	// Seed model_pricing so a fresh database (first run, or a
 	// resync whose pricing copy failed) is populated before

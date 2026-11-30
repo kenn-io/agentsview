@@ -241,7 +241,7 @@ func attachArtifactNestedCollectionsTx(
 		if callIndex.Valid {
 			row.call.CallIndex = int(callIndex.Int64)
 		}
-		if row.call.RepositoryTouches, err = decodeRepositoryTouches(touches.String, row.call); err != nil {
+		if row.call.RepositoryTouches, err = decodeRepositoryTouches(touches.String); err != nil {
 			_ = rows.Close()
 			return fmt.Errorf("loading artifact repository touches: %w", err)
 		}

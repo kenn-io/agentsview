@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -34,7 +33,7 @@ func savedTouchLabels(t *testing.T, d *DB, sessionID string) map[int]string {
 		var call ToolCall
 		var raw string
 		require.NoError(t, rows.Scan(&ordinal, &call.ToolUseID, &call.ToolName, &call.InputJSON, &call.FilePath, &raw))
-		refs, err := decodeRepositoryTouches(raw, call)
+		refs, err := decodeRepositoryTouches(raw)
 		require.NoError(t, err)
 		if len(refs) > 0 {
 			labels[ordinal] = refs[len(refs)-1].DisplayLabel
@@ -54,11 +53,11 @@ func TestRepositoryTouchesFollowUniqueCalls(t *testing.T) {
 	moved := []Message{{SessionID: "session", Ordinal: 3, Role: "assistant", ToolCalls: []ToolCall{{ToolUseID: "call", ToolName: "read", InputJSON: `{"path":"file"}`}}}}
 	require.NoError(t, d.ReplaceSessionMessages(ctx, "session", moved))
 	assert.Equal(t, map[int]string{3: "app"}, savedTouchLabels(t, d, "session"))
-	// A changed call reusing the tool ID at the same position inherits nothing.
+	// Tool identity and index retain the saved touch across input changes.
 	moved[0].ToolCalls[0].InputJSON = `{"path":"other"}`
 	moved[0].ToolCalls[0].RepositoryTouches = nil
 	require.NoError(t, d.ReplaceSessionMessages(ctx, "session", moved))
-	assert.Empty(t, savedTouchLabels(t, d, "session"))
+	assert.Equal(t, map[int]string{3: "app"}, savedTouchLabels(t, d, "session"))
 	t.Run("without tool ID", func(t *testing.T) {
 		d := testDB(t)
 		ctx := t.Context()
@@ -69,7 +68,7 @@ func TestRepositoryTouchesFollowUniqueCalls(t *testing.T) {
 		msgs[0].Ordinal = 2
 		msgs[0].ToolCalls[0].RepositoryTouches = nil
 		require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
-		assert.Equal(t, map[int]string{2: "app"}, savedTouchLabels(t, d, "s"))
+		assert.Empty(t, savedTouchLabels(t, d, "s"))
 		msgs[0].ToolCalls[0].RepositoryTouches = nil
 		msgs[0].ToolCalls = append(msgs[0].ToolCalls, msgs[0].ToolCalls[0])
 		require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
@@ -82,6 +81,7 @@ func TestRepositoryTouchesFollowUniqueCalls(t *testing.T) {
 		call := ToolCall{ToolUseID: "call", ToolName: "Read", InputJSON: `{"path":"file"}`, RepositoryTouches: testTouch("child")}
 		msgs := []Message{{SessionID: "s", Ordinal: 1, Role: "assistant", ToolCalls: []ToolCall{call}}}
 		require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
+		msgs[0].Content = "rewritten"
 		msgs[0].ToolCalls[0].RepositoryTouches = testTouch("parent")
 		require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
 		assert.Equal(t, map[int]string{1: "child"}, savedTouchLabels(t, d, "s"))
@@ -94,6 +94,7 @@ func TestRepositoryTouchesFollowUniqueCalls(t *testing.T) {
 		call := ToolCall{ToolUseID: "call", ToolName: "Read", FilePath: "/workspace/app/file", InputJSON: `{"path":"/workspace/app/file"}`, RepositoryTouches: testTouch("app")}
 		msgs := []Message{{SessionID: "s", Ordinal: 1, Role: "assistant", ToolCalls: []ToolCall{call}}}
 		require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
+		msgs[0].Content = "rewritten"
 		msgs[0].ToolCalls[0].RepositoryTouches = nil
 		require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
 		assert.Equal(t, map[int]string{1: "app"}, savedTouchLabels(t, d, "s"))
@@ -116,132 +117,18 @@ func TestCopyRepositoryTouchesAfterReparse(t *testing.T) {
 	require.NoError(t, dest.ReplaceSessionMessages(ctx, "s", []Message{{SessionID: "s", Ordinal: 3, Role: "assistant", ToolCalls: []ToolCall{call}}}))
 	require.NoError(t, dest.CopySessionMetadataFrom(ctx, sourcePath))
 	assert.Equal(t, map[int]string{3: "app"}, savedTouchLabels(t, dest, "s"))
-	t.Run("future version", func(t *testing.T) {
-		ctx := t.Context()
-		dir := t.TempDir()
-		sourcePath := filepath.Join(dir, "source.db")
-		source := testDBAtPath(t, sourcePath, "source")
-		require.NoError(t, source.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local"}))
-		call := ToolCall{ToolUseID: "call", ToolName: "read", InputJSON: `{"path":"file"}`, RepositoryTouches: testTouch("app")}
-		require.NoError(t, source.ReplaceSessionMessages(ctx, "s", []Message{{SessionID: "s", Ordinal: 1, Role: "assistant", ToolCalls: []ToolCall{call}}}))
-		_, err := source.getWriter().ExecContext(ctx, `UPDATE tool_calls SET repository_touches=json_set(repository_touches,'$.version',2)`)
-		require.NoError(t, err)
-		require.NoError(t, source.Close())
-		dest := testDBAtPath(t, filepath.Join(dir, "dest.db"), "destination")
-		t.Cleanup(func() { _ = dest.Close() })
-		require.NoError(t, dest.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local"}))
-		require.ErrorContains(t, dest.CopySessionMetadataFrom(ctx, sourcePath), "unsupported repository touches version 2")
-	})
 }
 
-func TestRepositoryTouchBackfillRechecksCall(t *testing.T) {
+func TestRepositoryTouchesUnchangedTranscriptQueuesArtifact(t *testing.T) {
 	d := testDB(t)
-	ctx := t.Context()
-	require.NoError(t, d.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local"}))
-	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "s", Ordinal: 1, Role: "assistant", ToolCalls: []ToolCall{{ToolUseID: "a", ToolName: "read", InputJSON: `{"path":"file"}`}}}}))
-	_, err := d.getWriter().ExecContext(ctx, `DELETE FROM stats WHERE key=?`, repositoryBackfillCursorKey)
-	require.NoError(t, err)
-	calls, err := d.RepositoryBackfillCalls(ctx)
-	require.NoError(t, err)
-	require.Len(t, calls, 1)
-	calls[0].Call.RepositoryTouches = testTouch("app")
-	_, err = d.getWriter().ExecContext(ctx, `UPDATE tool_calls SET input_json='changed' WHERE id=?`, calls[0].ID)
-	require.NoError(t, err)
-	require.NoError(t, d.ApplyRepositoryBackfill(ctx, calls))
-	var count int
-	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT COUNT(*) FROM tool_calls WHERE repository_touches IS NOT NULL`).Scan(&count))
-	assert.Zero(t, count)
-	calls, err = d.RepositoryBackfillCalls(ctx)
-	require.NoError(t, err)
-	assert.Empty(t, calls)
-	require.NoError(t, d.ApplyRepositoryBackfill(ctx, calls))
-	var cursor string
-	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT value FROM stats WHERE key=?`, repositoryBackfillCursorKey).Scan(&cursor))
-	assert.Equal(t, "done", cursor)
-}
-
-func TestRepositoryTouchBackfillQueuesArtifactRepublish(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
 	seedArtifactOrigin(t, d)
+	ctx := t.Context()
 	require.NoError(t, d.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local"}))
-	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "s", Ordinal: 1, Role: "assistant", ToolCalls: []ToolCall{{ToolUseID: "call", ToolName: "Read", FilePath: "/workspace/app/file"}}}}))
+	msgs := []Message{{SessionID: "s", Ordinal: 1, Role: "assistant", Content: "unchanged", ToolCalls: []ToolCall{{ToolUseID: "call", ToolName: "Read"}}}}
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
 	clearArtifactExportQueue(t, d)
-	_, err := d.getWriter().ExecContext(ctx, `DELETE FROM stats WHERE key=?`, repositoryBackfillCursorKey)
-	require.NoError(t, err)
-	calls, err := d.RepositoryBackfillCalls(ctx)
-	require.NoError(t, err)
-	require.Len(t, calls, 1)
-	calls[0].Call.RepositoryTouches = testTouch("app")
-	require.NoError(t, d.ApplyRepositoryBackfill(ctx, calls))
+	msgs[0].ToolCalls[0].RepositoryTouches = testTouch("app")
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", msgs))
+	assert.Equal(t, map[int]string{1: "app"}, savedTouchLabels(t, d, "s"))
 	assert.Equal(t, []string{"s"}, artifactExportQueueIDs(t, d))
-}
-
-func TestRepositoryTouchBackfillResumesAtNextBatch(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	require.NoError(t, d.UpsertSession(ctx, Session{ID: "s", Agent: "codex", Machine: "local"}))
-	message := Message{SessionID: "s", Ordinal: 1, Role: "assistant"}
-	for range 101 {
-		message.ToolCalls = append(message.ToolCalls, ToolCall{ToolName: "Read"})
-	}
-	require.NoError(t, d.InsertMessages(ctx, []Message{message}))
-	_, err := d.getWriter().ExecContext(ctx, `DELETE FROM stats WHERE key=?`, repositoryBackfillCursorKey)
-	require.NoError(t, err)
-	first, err := d.RepositoryBackfillCalls(ctx)
-	require.NoError(t, err)
-	require.Len(t, first, 100)
-	require.NoError(t, d.ApplyRepositoryBackfill(ctx, first))
-	last, err := d.RepositoryBackfillCalls(ctx)
-	require.NoError(t, err)
-	require.Len(t, last, 1)
-	assert.Greater(t, last[0].ID, first[99].ID)
-	require.NoError(t, d.ApplyRepositoryBackfill(ctx, last))
-	empty, err := d.RepositoryBackfillCalls(ctx)
-	require.NoError(t, err)
-	assert.Empty(t, empty)
-	require.NoError(t, d.ApplyRepositoryBackfill(ctx, empty))
-}
-
-func TestReviewSchema8PreviousArchive(t *testing.T) {
-	ctx := t.Context()
-	path := createClosedTestDB(t, tempDBPath(t, "sessions.db"), func(d *DB) {
-		require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
-		insertSession(t, d, "s", "notes", func(s *Session) {
-			s.Agent, s.Machine = "codex", "local"
-			s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:01:00Z")
-		})
-		require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{
-			{SessionID: "s", Ordinal: 0, Role: "user", Timestamp: "2026-07-28T12:00:00Z"},
-			{SessionID: "s", Ordinal: 1, Role: "assistant", Timestamp: "2026-07-28T12:01:00Z", ToolCalls: []ToolCall{{ToolUseID: "a", ToolName: "Read", FilePath: "/workspace/app/file"}}},
-		}))
-	})
-	execRawSQLite(t, path, "ALTER TABLE tool_calls DROP COLUMN repository_touches")
-	execRawSQLite(t, path, "DELETE FROM stats WHERE key=?", repositoryBackfillCursorKey)
-	d, err := Open(ctx, path)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = d.Close() })
-	opts := ReportingExportOptions{Date: time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC), Now: time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true}
-	_, err = d.ExportReportingDay(ctx, opts)
-	require.ErrorIs(t, err, ErrRepositoryTouchesPending)
-	opts.SchemaVersion = export.ReportingCursorSchemaVersion
-	_, err = d.ExportReportingDay(ctx, opts)
-	require.NoError(t, err)
-	opts.SchemaVersion = export.ReportingTouchSchemaVersion
-	calls, err := d.RepositoryBackfillCalls(ctx)
-	require.NoError(t, err)
-	require.NotEmpty(t, calls)
-	require.NoError(t, d.ApplyRepositoryBackfill(ctx, calls))
-	_, err = d.ExportReportingDay(ctx, opts)
-	require.ErrorIs(t, err, ErrRepositoryTouchesPending)
-	for {
-		calls, err := d.RepositoryBackfillCalls(ctx)
-		require.NoError(t, err)
-		require.NoError(t, d.ApplyRepositoryBackfill(ctx, calls))
-		if len(calls) == 0 {
-			break
-		}
-	}
-	_, err = d.ExportReportingDay(ctx, opts)
-	require.NoError(t, err)
 }

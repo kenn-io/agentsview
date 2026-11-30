@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json/v2"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -65,20 +67,19 @@ func loadReportingReplies(ctx context.Context, tx *sql.Tx, sessions []activity.S
 		if err := rows.Close(); err != nil {
 			return err
 		}
-		rows, err = tx.QueryContext(ctx, `SELECT t.session_id,m.ordinal,COALESCE(m.timestamp,''),COALESCE(t.tool_use_id,''),t.tool_name,COALESCE(t.input_json,''),COALESCE(t.file_path,''),t.repository_touches FROM tool_calls t JOIN messages m ON m.id=t.message_id WHERE t.session_id IN (SELECT value FROM json_each(?)) AND t.repository_touches IS NOT NULL ORDER BY t.session_id,m.ordinal,COALESCE(t.call_index,0),t.id`, string(encoded))
+		rows, err = tx.QueryContext(ctx, `SELECT t.session_id,m.ordinal,COALESCE(m.timestamp,''),t.repository_touches FROM tool_calls t JOIN messages m ON m.id=t.message_id WHERE t.session_id IN (SELECT value FROM json_each(?)) AND t.repository_touches IS NOT NULL ORDER BY t.session_id,m.ordinal,COALESCE(t.call_index,0),t.id`, string(encoded))
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var id, raw string
-			var call ToolCall
 			var touch reportingTouch
-			if err := rows.Scan(&id, &touch.ordinal, &touch.timestamp, &call.ToolUseID, &call.ToolName, &call.InputJSON, &call.FilePath, &raw); err != nil {
+			if err := rows.Scan(&id, &touch.ordinal, &touch.timestamp, &raw); err != nil {
 				rows.Close()
 				return err
 			}
-			references, err := decodeRepositoryTouches(raw, call)
+			references, err := decodeRepositoryTouches(raw)
 			if err != nil {
 				rows.Close()
 				return fmt.Errorf("decode repository touch: %w", err)
@@ -114,30 +115,83 @@ func (r reportingReplies) project(sessionID string, ordinal int, fallback string
 	return replies[i].touches[len(replies[i].touches)-1].project
 }
 
+func partitionTouchReportingProjects(sessions map[string]activity.SessionMeta, projects map[string]export.ProjectMapEntry, references map[string]export.ProjectReference, replies reportingReplies, scope export.IdentityScope) (map[string]export.ProjectMapEntry, map[string]export.ProjectReference, map[string]string, reportingReplies) {
+	projects, references = maps.Clone(projects), maps.Clone(references)
+	local := export.BuildProjectsMapWithScope([]string{"Local repository"}, nil, scope)["Local repository"]
+	projects["Local repository"] = local
+	for id, session := range sessions {
+		ref := references[id]
+		if ref.Identity == nil || ref.Identity.Kind != export.ProjectKindMachineRoot {
+			continue
+		}
+		session.Project = "Local repository"
+		sessions[id] = session
+		ref.ProjectKey = local.ProjectKey
+		references[id] = ref
+	}
+	projects, references, labels := partitionReportingProjects(sessions, projects, references)
+	for id, session := range sessions {
+		ref := references[id]
+		if ref.Identity != nil {
+			if ref.Identity.Kind == export.ProjectKindMachineRoot {
+				labels[session.Project] = ref.Identity.Key
+			}
+			continue
+		}
+		if labels[session.Project] == "" {
+			continue
+		}
+		entry := projects[session.Project]
+		entry.DisplayLabel = "Local repository"
+		projects[session.Project] = entry
+	}
+	return projects, references, labels, replies.partitionTouches(scope, projects, labels)
+}
+
 // partitionTouches gives observations the same group keys as session projects.
 func (r reportingReplies) partitionTouches(scope export.IdentityScope, projects map[string]export.ProjectMapEntry, labels map[string]string) reportingReplies {
 	result := make(reportingReplies, len(r))
 	cache := map[partitionTouchKey]touchPartition{}
-	for id, replies := range r {
-		result[id] = make([]reportingReply, len(replies))
-		for i, reply := range replies {
-			result[id][i] = reply
-			result[id][i].touches = append([]reportingTouch(nil), reply.touches...)
-			for j := range result[id][i].touches {
-				touch := &result[id][i].touches[j]
-				key := newPartitionTouchKey(touch.reference)
-				part, ok := cache[key]
-				if !ok {
-					part = partitionTouch(scope, touch.reference)
-					cache[key] = part
-				}
-				// Re-register on every touch so the last touch's entry wins.
-				part.register(projects, labels)
-				touch.project = part.project
-			}
+	for _, id := range SortedKeys(r) {
+		local := map[string]export.ProjectMapEntry{}
+		result[id] = partitionSessionTouches(r[id], scope, local, labels, cache)
+		for key, entry := range local {
+			projects[key] = mergeTouchEntry(projects[key], entry)
 		}
 	}
 	return result
+}
+
+func partitionSessionTouches(replies []reportingReply, scope export.IdentityScope, projects map[string]export.ProjectMapEntry, labels map[string]string, cache map[partitionTouchKey]touchPartition) []reportingReply {
+	result := make([]reportingReply, len(replies))
+	for i, reply := range replies {
+		result[i] = reply
+		result[i].touches = append([]reportingTouch(nil), reply.touches...)
+		for j := range result[i].touches {
+			touch := &result[i].touches[j]
+			key := newPartitionTouchKey(touch.reference)
+			part, ok := cache[key]
+			if !ok {
+				part = partitionTouch(scope, touch.reference)
+				cache[key] = part
+			}
+			part.register(projects, labels)
+			touch.project = part.project
+		}
+	}
+	return result
+}
+
+func mergeTouchEntry(first, next export.ProjectMapEntry) export.ProjectMapEntry {
+	if first.ProjectKey == "" || first.Resolution == "" {
+		return next
+	}
+	if first.Identity != nil && next.Identity != nil && first.Identity.RootKey != next.Identity.RootKey {
+		identity := *first.Identity
+		identity.RootKey = ""
+		first.Identity = &identity
+	}
+	return first
 }
 
 // partitionTouchKey holds every reference field that decides a touch's group,
@@ -268,11 +322,36 @@ func virtualReportingContributions(
 		row.Project = project
 		rows = append(rows, row)
 	}
+	return reportingContributionsResult(virtual, intervals, rows)
+}
+
+func reportingContributionsResult(virtual map[string]activity.SessionMeta, intervals []activity.IntervalCandidate, rows []activity.UsageRow) ([]activity.SessionMeta, []activity.IntervalCandidate, []activity.UsageRow, map[string]activity.SessionMeta) {
+	sort.SliceStable(intervals, func(i, j int) bool { return intervals[i].Start.Before(intervals[j].Start) })
 	metas := make([]activity.SessionMeta, 0, len(virtual))
 	for _, meta := range virtual {
 		metas = append(metas, meta)
 	}
 	return metas, intervals, rows, virtual
+}
+
+func reportingReplyReference(id, project string, sessions map[string]activity.SessionMeta, references map[string]export.ProjectReference, replies reportingReplies) export.ProjectReference {
+	if sessions[id].Project == project {
+		return references[id]
+	}
+	items := replies[id]
+	if items == nil {
+		return export.ProjectReference{ProjectKey: project, Resolution: export.ProjectResolutionUnknown}
+	}
+	for _, reply := range slices.Backward(items) {
+		for _, touch := range slices.Backward(reply.touches) {
+			if touch.project == project {
+				ref := touch.reference
+				ref.ProjectKey = project
+				return ref
+			}
+		}
+	}
+	return export.ProjectReference{ProjectKey: project, Resolution: export.ProjectResolutionUnknown}
 }
 
 // scopedReplyFirstSeen counts each real session once, at its first selected
