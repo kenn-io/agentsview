@@ -1345,6 +1345,8 @@ func TestCommitLinksOriginNormalizationAndFiltering(t *testing.T) {
 		{raw: "github.com/team/repo.git", want: "github.com/team/repo.git"},
 		{raw: "https://bücher.example/team/app.git", want: "bücher.example/team/app"},
 		{raw: "bücher.example/team/app", want: "bücher.example/team/app"},
+		{raw: "https://git.परीक्षा/team/app.git", want: "git.परीक्षा/team/app"},
+		{raw: "git.परीक्षा/team/app", want: "git.परीक्षा/team/app"},
 		{raw: "https://MÜNCHEN.example/team/app.git", want: "münchen.example/team/app"},
 		{raw: "https://git_server/team/app.git", want: "git_server/team/app"},
 		{raw: "/tmp/local-repo", wantErr: true},
@@ -1396,9 +1398,9 @@ func TestCommitLinksOriginNormalizationAndFiltering(t *testing.T) {
 	dotGitCanon, err := NormalizeCommitOrigin("https://github.com/team/repo.git.git")
 	require.NoError(t, err)
 	require.Equal(t, "github.com/team/repo.git", dotGitCanon)
-	idnCanon, err := NormalizeCommitOrigin("https://bücher.example/team/app.git")
+	idnCanon, err := NormalizeCommitOrigin("https://git.परीक्षा/team/app.git")
 	require.NoError(t, err)
-	require.Equal(t, "bücher.example/team/app", idnCanon)
+	require.Equal(t, "git.परीक्षा/team/app", idnCanon)
 
 	_, err = d.StoreResolvedCommitLinks(t.Context(), []CommitLink{
 		{SessionID: "repo-a", SHA: testFullSHA1, Branch: "main", Subject: "Fix parser", Origin: "https://github.com/org/repo-a.git", MessageOrdinal: 2, CallIndex: 0, ToolUseID: "commit-call", CommittedAt: tsZero},
@@ -1444,10 +1446,10 @@ func TestCommitLinksOriginNormalizationAndFiltering(t *testing.T) {
 		{testFullSHA1, "repo-ipv6", "[2001:db8::1]/team/app", []string{"https://[2001:db8::1]/team/app.git", "[2001:db8::1]/team/app"}},
 		{testFullSHA1, "repo-encoded", "github.com/team/app#topic", []string{"https://github.com/team/app%23topic.git", "github.com/team/app#topic"}},
 		{testFullSHA1, "repo-dotgit", "github.com/team/repo.git", []string{"https://github.com/team/repo.git.git", "git@github.com:team/repo.git.git", "github.com/team/repo.git"}},
-		{testFullSHA1, "repo-idn", "bücher.example/team/app", []string{"https://bücher.example/team/app.git", "bücher.example/team/app"}},
+		{testFullSHA1, "repo-idn", "git.परीक्षा/team/app", []string{"https://git.परीक्षा/team/app.git", "git.परीक्षा/team/app"}},
 		{testFullSHA2, "trailer-encoded", "github.com/team/app#topic", []string{"https://github.com/team/app%23topic.git", "github.com/team/app#topic"}},
 		{testFullSHA2, "trailer-dotgit", "github.com/team/repo.git", []string{"https://github.com/team/repo.git.git", "github.com/team/repo.git"}},
-		{testFullSHA2, "trailer-idn", "bücher.example/team/app", []string{"https://bücher.example/team/app.git", "bücher.example/team/app"}},
+		{testFullSHA2, "trailer-idn", "git.परीक्षा/team/app", []string{"https://git.परीक्षा/team/app.git", "git.परीक्षा/team/app"}},
 	} {
 		for _, q := range tc.queries {
 			got, err := d.CommitSessionLinks(t.Context(), []string{tc.sha}, q)

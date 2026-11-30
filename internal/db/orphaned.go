@@ -1341,13 +1341,15 @@ func (d *DB) CopyExcludedSessionsFrom(
 				return err
 			}
 			originExpr := "''"
+			shaFilter := "length(l.sha)=64"
 			if hasOrigin {
 				originExpr = "l.origin"
+				shaFilter = "length(l.sha) IN (40,64)"
 			}
 			if _, err := conn.ExecContext(ctx, `INSERT OR IGNORE INTO commit_links
     (session_id,sha,branch,subject,repository,origin,message_ordinal,call_index,tool_use_id,committed_at,project)
     SELECT l.session_id,l.sha,l.branch,l.subject,l.repository,`+originExpr+`,l.message_ordinal,l.call_index,l.tool_use_id,l.committed_at,l.project
-    FROM old_db.commit_links l WHERE length(l.sha) IN (40,64) AND l.sha NOT GLOB '*[^0-9a-f]*' AND NOT EXISTS (SELECT 1 FROM old_db.sessions s WHERE s.id=l.session_id)`); err != nil {
+    FROM old_db.commit_links l WHERE `+shaFilter+` AND l.sha NOT GLOB '*[^0-9a-f]*' AND NOT EXISTS (SELECT 1 FROM old_db.sessions s WHERE s.id=l.session_id)`); err != nil {
 				return fmt.Errorf("copying excluded commit links: %w", err)
 			}
 		}

@@ -9,13 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"path"
 	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/shlex"
@@ -666,39 +666,39 @@ func normalizeCanonicalCommitOrigin(raw string) (string, bool, error) {
 }
 
 func normalizeCanonicalOriginHostPort(hostPort string) (string, bool) {
+	if hostPort == "" || !utf8.ValidString(hostPort) ||
+		strings.ContainsAny(hostPort, "@/?#%\\ \t\r\n") ||
+		strings.HasSuffix(hostPort, ":") || hasControlChar(hostPort) {
+		return "", false
+	}
+	u, err := url.Parse("https://" + hostPort)
+	if err != nil || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.Host != hostPort {
+		return "", false
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if host == "" {
+		return "", false
+	}
+	port := u.Port()
 	if strings.HasPrefix(hostPort, "[") {
-		closeIdx := strings.IndexByte(hostPort, ']')
-		if closeIdx < 2 {
-			return "", false
-		}
-		ip := net.ParseIP(hostPort[1:closeIdx])
+		ip := net.ParseIP(host)
 		if ip == nil || ip.To4() != nil {
 			return "", false
 		}
 		canonHost := "[" + ip.String() + "]"
-		rest := hostPort[closeIdx+1:]
-		if rest == "" {
-			return canonHost, true
+		if port != "" {
+			return canonHost + ":" + port, true
 		}
-		port, hasColon := strings.CutPrefix(rest, ":")
-		if !hasColon || !isAllDigits(port) {
-			return "", false
-		}
-		return canonHost + ":" + port, true
+		return canonHost, true
 	}
-	host := hostPort
-	port := ""
-	if h, p, hasColon := strings.Cut(hostPort, ":"); hasColon {
-		if !isAllDigits(p) {
-			return "", false
-		}
-		host, port = h, p
-	}
-	host = strings.TrimSuffix(strings.ToLower(host), ".")
 	if ip := net.ParseIP(host); ip != nil && ip.To4() != nil {
 		host = ip.String()
-	} else if !isOriginHost(host) {
-		return "", false
+	} else {
+		for label := range strings.SplitSeq(host, ".") {
+			if label == "" || label[0] == '-' || label[len(label)-1] == '-' {
+				return "", false
+			}
+		}
 	}
 	if port != "" {
 		return host + ":" + port, true
@@ -713,35 +713,6 @@ func hasControlChar(s string) bool {
 		}
 	}
 	return false
-}
-
-func isAllDigits(s string) bool {
-	if s == "" {
-		return false
-	}
-	for i := range len(s) {
-		if s[i] < '0' || s[i] > '9' {
-			return false
-		}
-	}
-	return true
-}
-
-func isOriginHost(host string) bool {
-	if host == "" || !utf8.ValidString(host) {
-		return false
-	}
-	for label := range strings.SplitSeq(host, ".") {
-		if label == "" || label[0] == '-' || label[len(label)-1] == '-' {
-			return false
-		}
-		for _, r := range label {
-			if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '_' {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 func loadSessionCommitCallsTx(tx transactionQueries, sessionID string) (calls []commitCall, cwd, machine string, err error) {
@@ -1337,9 +1308,10 @@ func (d *DB) backfillCommitLinksLocked(ctx context.Context, w *writerHandle) err
 			}
 		}
 	}
-	// Remove any remaining short-prefix rows (e.g. from deleted sessions or
-	// earlier archives) that could not be resolved to a full commit ID.
-	shortRows, err := tx.QueryContext(ctx, `SELECT DISTINCT session_id FROM commit_links WHERE length(sha) NOT IN (40,64) OR sha GLOB '*[^0-9a-f]*'`)
+	// Remove any remaining unverified pre-v3 rows (e.g. from permanently deleted
+	// sessions without tool-call evidence) so legacy 7–40-character prefixes are
+	// never kept as verified full commit IDs. Independent commit_trailers stay intact.
+	shortRows, err := tx.QueryContext(ctx, `SELECT DISTINCT session_id FROM commit_links WHERE length(sha) <> 64 OR sha GLOB '*[^0-9a-f]*'`)
 	if err != nil {
 		return err
 	}
@@ -1357,7 +1329,7 @@ func (d *DB) backfillCommitLinksLocked(ctx context.Context, w *writerHandle) err
 	}
 	shortRows.Close()
 	if len(shortSessions) > 0 {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM commit_links WHERE length(sha) NOT IN (40,64) OR sha GLOB '*[^0-9a-f]*'`); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM commit_links WHERE length(sha) <> 64 OR sha GLOB '*[^0-9a-f]*'`); err != nil {
 			return err
 		}
 		encoded, err := json.Marshal(shortSessions)

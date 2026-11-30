@@ -754,16 +754,13 @@ func TestSyncResolvesUpdatedRemoteOriginWithinCacheTTL(t *testing.T) {
 	t.Cleanup(engine.Close)
 	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 
-	// Change the remote URL and make new transcript + trailer commits within the 1-minute cache TTL.
+	// Change the remote URL and make a second transcript commit within the 1-minute cache TTL.
 	runGit(t, repo, "remote", "set-url", "origin", "https://github.com/example/new-origin.git")
 	runGit(t, repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "Second commit")
 	secondSHA := runGit(t, repo, "rev-parse", "HEAD")
-	runGit(t, repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "Second trailer\n\nAgent-Session: claude:trailer-remote")
-	secondTrailerSHA := runGit(t, repo, "rev-parse", "HEAD")
 
 	appendClaudeCommitTurn(t, path, "remote-change", repo, "Second", "c2", "git commit -m 'Second commit'", fmt.Sprintf("[main %s] Second commit", secondSHA[:7]), "2026-10-30T10:00:10Z")
 	engine.SyncPaths([]string{path})
-	engine.ReconcileCommitTrailers(t.Context())
 
 	list, err := database.SessionCommitLinks(t.Context(), "remote-change")
 	require.NoError(t, err)
@@ -773,6 +770,14 @@ func TestSyncResolvesUpdatedRemoteOriginWithinCacheTTL(t *testing.T) {
 	assert.Equal(t, secondSHA, list.Commits[1].SHA)
 	assert.Equal(t, "github.com/example/new-origin", list.Commits[1].Origin, "new commit must pick up updated remote origin")
 
+	// Change the remote URL again and create a commit linked only via its
+	// Agent-Session trailer (with no transcript sync) so ReconcileCommitTrailers
+	// must refresh the cached identity itself.
+	runGit(t, repo, "remote", "set-url", "origin", "https://github.com/example/trailer-only-origin.git")
+	runGit(t, repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "Second trailer\n\nAgent-Session: claude:trailer-remote")
+	secondTrailerSHA := runGit(t, repo, "rev-parse", "HEAD")
+	engine.ReconcileCommitTrailers(t.Context())
+
 	trailers, err := database.SessionCommitLinks(t.Context(), "trailer-remote")
 	require.NoError(t, err)
 	require.Len(t, trailers.Commits, 2)
@@ -781,7 +786,7 @@ func TestSyncResolvesUpdatedRemoteOriginWithinCacheTTL(t *testing.T) {
 		trailerOriginBySHA[c.SHA] = c.Origin
 	}
 	assert.Equal(t, "github.com/example/old-origin", trailerOriginBySHA[firstTrailerSHA], "existing trailer origin must be preserved")
-	assert.Equal(t, "github.com/example/new-origin", trailerOriginBySHA[secondTrailerSHA], "newly scanned trailer must record updated remote origin")
+	assert.Equal(t, "github.com/example/trailer-only-origin", trailerOriginBySHA[secondTrailerSHA], "newly scanned trailer must record updated remote origin")
 }
 
 func TestUpgradeBackfillVerifiesLegacy40CharSHA256Prefixes(t *testing.T) {
@@ -820,6 +825,20 @@ func TestUpgradeBackfillVerifiesLegacy40CharSHA256Prefixes(t *testing.T) {
 		}})
 		require.NoError(t, err)
 	}
+	// Also seed a permanently deleted session carrying both a legacy unverified
+	// 40-char transcript row and an independent full trailer link.
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "legacy-deleted", Agent: "claude", Project: "p", Machine: "local", Cwd: missingRepo}))
+	_, err = d.StoreResolvedCommitLinks(t.Context(), []db.CommitLink{{
+		SessionID: "legacy-deleted", SHA: strings.Repeat("c", 40), Branch: "main", Subject: "Legacy deleted",
+		Repository: missingRepo, MessageOrdinal: 1, CallIndex: 0, ToolUseID: "c1",
+	}})
+	require.NoError(t, err)
+	_, err = d.StoreTrailerCommitLinks(t.Context(), missingRepo, "https://github.com/example/upgraded-sha256.git", []gitlog.TrailerCommit{{
+		SHA: fullSHA, Branch: "main", Subject: "Independent trailer", CommittedAt: "2026-10-30T10:00:00Z", Sessions: []string{"claude:legacy-deleted"},
+	}})
+	require.NoError(t, err)
+	require.NoError(t, d.DeleteSession(t.Context(), "legacy-deleted"))
+
 	// Reset the v3 backfill marker via raw SQL and reopen to trigger the one-time upgrade backfill.
 	require.NoError(t, d.Close())
 
@@ -833,12 +852,18 @@ func TestUpgradeBackfillVerifiesLegacy40CharSHA256Prefixes(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = upgraded.Close() })
 
-	// Upgrade backfill must drop unverified legacy 40-char rows and enqueue both sessions.
+	// Upgrade backfill must drop unverified legacy 40-char rows (including on
+	// permanently deleted sessions) while preserving independent trailer rows.
 	for _, id := range []string{"legacy-ok", "legacy-gone"} {
 		list, err := upgraded.SessionCommitLinks(t.Context(), id)
 		require.NoError(t, err)
 		assert.Empty(t, list.Commits, "unverified legacy 40-char row for %s must not stay published on upgrade", id)
 	}
+	deletedList, err := upgraded.SessionCommitLinks(t.Context(), "legacy-deleted")
+	require.NoError(t, err)
+	require.Len(t, deletedList.Commits, 1)
+	assert.Equal(t, fullSHA, deletedList.Commits[0].SHA)
+	assert.Equal(t, "trailer", deletedList.Commits[0].Source)
 	queued, err := upgraded.PendingCommitLinkSessions(t.Context())
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{"legacy-ok", "legacy-gone"}, queued)
