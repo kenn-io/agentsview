@@ -17,47 +17,25 @@ import (
 	"go.kenn.io/agentsview/internal/export"
 )
 
-func (e *Engine) resolveTranscriptCommitLinksForSessions(ctx context.Context, sessionIDs []string) int {
-	if e.ephemeral || e.forceParse || e.db.ArchiveContent() != config.ArchiveContentFull || len(sessionIDs) == 0 {
+// resolvePendingCommitLinksLocked drains commit_link_resolve_queue in bounded
+// work proportional to queued sessions. Sessions whose repository resolution
+// fails, times out, or is canceled remain queued for the next pass.
+func (e *Engine) resolvePendingCommitLinksLocked(ctx context.Context) int {
+	if e.ephemeral || e.forceParse || e.db.ArchiveContent() != config.ArchiveContentFull || ctx.Err() != nil {
 		return 0
 	}
-	stored, _ := e.resolveTranscriptCommitLinks(ctx, sessionIDs)
-	return stored
-}
-
-func (e *Engine) resolveAllTranscriptCommitLinksLocked(ctx context.Context) int {
-	if e.ephemeral || e.forceParse || e.db.ArchiveContent() != config.ArchiveContentFull {
+	queuedIDs, err := e.db.PendingCommitLinkSessions(ctx)
+	if err != nil {
+		log.Printf("pending commit link sessions: %v", err)
 		return 0
 	}
-	stored, _ := e.resolveTranscriptCommitLinks(ctx, nil)
-	return stored
-}
-
-func (e *Engine) resolvePendingTranscriptCommitLinksLocked(ctx context.Context) int {
-	if e.ephemeral || e.forceParse || e.db.ArchiveContent() != config.ArchiveContentFull {
+	if len(queuedIDs) == 0 {
 		return 0
 	}
-	pending, err := e.db.CommitLinksResolvePending(ctx)
-	if err != nil || !pending {
-		return 0
-	}
-	stored, complete := e.resolveTranscriptCommitLinks(ctx, nil)
-	if complete && ctx.Err() == nil {
-		if err := e.db.ClearCommitLinksResolvePending(ctx); err != nil {
-			log.Printf("clear commit link resolve pending: %v", err)
-		}
-	}
-	return stored
-}
-
-func (e *Engine) resolveTranscriptCommitLinks(ctx context.Context, sessionIDs []string) (int, bool) {
-	candidates, err := e.db.TranscriptCommitLinkCandidates(ctx, sessionIDs)
+	candidates, err := e.db.TranscriptCommitLinkCandidates(ctx, queuedIDs)
 	if err != nil {
 		log.Printf("transcript commit link candidates: %v", err)
-		return 0, false
-	}
-	if len(candidates) == 0 {
-		return 0, true
+		return 0
 	}
 
 	type repoBatch struct {
@@ -104,14 +82,20 @@ func (e *Engine) resolveTranscriptCommitLinks(ctx context.Context, sessionIDs []
 	resolveCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 
-	complete := true
-	for _, repoRoot := range slices.Sorted(maps.Keys(byRepo)) {
-		if resolveCtx.Err() != nil {
-			complete = false
-			break
+	failedSessions := make(map[string]struct{})
+	markBatchFailed := func(batch *repoBatch) {
+		for _, c := range batch.candidates {
+			failedSessions[c.SessionID] = struct{}{}
 		}
+	}
+
+	for _, repoRoot := range slices.Sorted(maps.Keys(byRepo)) {
 		batch := byRepo[repoRoot]
 		if batch == nil {
+			continue
+		}
+		if resolveCtx.Err() != nil {
+			markBatchFailed(batch)
 			continue
 		}
 		gitDir, commonDir, _ := gitDirectoryContext(repoRoot, e.mayProbeLocalPath)
@@ -130,7 +114,7 @@ func (e *Engine) resolveTranscriptCommitLinks(ctx context.Context, sessionIDs []
 		resolved, err := gitlog.ResolveCommitPrefixes(resolveCtx, repoRoot, queries)
 		if err != nil {
 			log.Printf("resolve commit links in %s: %v", repoRoot, err)
-			complete = false
+			markBatchFailed(batch)
 			continue
 		}
 		for _, c := range batch.candidates {
@@ -153,13 +137,25 @@ func (e *Engine) resolveTranscriptCommitLinks(ctx context.Context, sessionIDs []
 		}
 	}
 
-	if len(toStore) == 0 {
-		return 0, complete
+	var stored int
+	if len(toStore) > 0 {
+		stored, err = e.db.StoreResolvedCommitLinks(ctx, toStore)
+		if err != nil {
+			log.Printf("store resolved commit links: %v", err)
+			return 0
+		}
 	}
-	stored, err := e.db.StoreResolvedCommitLinks(ctx, toStore)
-	if err != nil {
-		log.Printf("store resolved commit links: %v", err)
-		return 0, false
+
+	doneIDs := make([]string, 0, len(queuedIDs))
+	for _, id := range queuedIDs {
+		if _, failed := failedSessions[id]; !failed {
+			doneIDs = append(doneIDs, id)
+		}
 	}
-	return stored, complete
+	if len(doneIDs) > 0 && ctx.Err() == nil {
+		if err := e.db.ClearPendingCommitLinkSessions(ctx, doneIDs); err != nil {
+			log.Printf("clear pending commit link sessions: %v", err)
+		}
+	}
+	return stored
 }

@@ -83,6 +83,6 @@ func (ids changedSessionLinks) link(ctx context.Context, e *Engine, stats *SyncS
 		return linkErr
 	}
 	stats.RecordLinksUpdated(linked)
-	stats.RecordLinksUpdated(e.resolveTranscriptCommitLinksForSessions(ctx, sessionIDs))
+	stats.RecordLinksUpdated(e.resolvePendingCommitLinksLocked(ctx))
 	return nil
 }

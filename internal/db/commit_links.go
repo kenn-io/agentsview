@@ -8,6 +8,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"net"
 	"path"
 	"reflect"
 	"regexp"
@@ -26,11 +27,10 @@ import (
 )
 
 const (
-	MaxCommitSHAs             = 200
-	commitLinksBackfillKey    = "commit_links_backfill_v3"
-	commitLinksResolvePending = "commit_links_resolve_pending"
-	commitCommandToken        = `(?:"(?:\\[\s\S]|[^"\\])*"|'(?:[^']|'\\'')*'|[^\s;&|"']+)`
-	commitGlobalOption        = `(?:-[cC]\s+` + commitCommandToken + `|--(?:git-dir|work-tree|namespace|config-env)(?:=|\s+)` + commitCommandToken + `|'--(?:git-dir|work-tree|namespace|config-env)=(?:[^']|'\\'')*'|-[pP]|--(?:no-pager|paginate|bare|no-replace-objects|literal-pathspecs|glob-pathspecs|noglob-pathspecs|icase-pathspecs|no-optional-locks|no-lazy-fetch|no-advice))`
+	MaxCommitSHAs          = 200
+	commitLinksBackfillKey = "commit_links_backfill_v3"
+	commitCommandToken     = `(?:"(?:\\[\s\S]|[^"\\])*"|'(?:[^']|'\\'')*'|[^\s;&|"']+)`
+	commitGlobalOption     = `(?:-[cC]\s+` + commitCommandToken + `|--(?:git-dir|work-tree|namespace|config-env)(?:=|\s+)` + commitCommandToken + `|'--(?:git-dir|work-tree|namespace|config-env)=(?:[^']|'\\'')*'|-[pP]|--(?:no-pager|paginate|bare|no-replace-objects|literal-pathspecs|glob-pathspecs|noglob-pathspecs|icase-pathspecs|no-optional-locks|no-lazy-fetch|no-advice))`
 )
 
 var (
@@ -551,6 +551,10 @@ func NormalizeCommitOrigin(raw string) (string, error) {
 		if normalized, ok := export.NormalizeGitRemote(scheme + raw); ok {
 			return normalized, nil
 		}
+		return "", ErrInvalidCommitOrigin
+	}
+	if strings.HasPrefix(raw, "[") {
+		return "", ErrInvalidCommitOrigin
 	}
 	if normalized, ok := export.NormalizeGitRemote(raw); ok {
 		return normalized, nil
@@ -560,23 +564,45 @@ func NormalizeCommitOrigin(raw string) (string, error) {
 
 func normalizedHostPortPathScheme(raw string) (string, bool) {
 	if strings.Contains(raw, "://") || strings.Contains(raw, "@") ||
-		strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, `\`) {
+		strings.ContainsAny(raw, " \t\r\n\\") ||
+		strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, ".") || strings.HasPrefix(raw, "~") {
 		return "", false
 	}
 	hostPort, repoPath, ok := strings.Cut(raw, "/")
 	if !ok || repoPath == "" {
 		return "", false
 	}
-	host := hostPort
-	scheme := "https://"
-	if h, port, hasColon := strings.Cut(hostPort, ":"); hasColon {
-		if port == "" {
+	for seg := range strings.SplitSeq(repoPath, "/") {
+		if seg == "." || seg == ".." {
 			return "", false
 		}
-		for i := range len(port) {
-			if port[i] < '0' || port[i] > '9' {
+	}
+	scheme := "https://"
+	if strings.HasPrefix(hostPort, "[") {
+		closeIdx := strings.IndexByte(hostPort, ']')
+		if closeIdx < 2 {
+			return "", false
+		}
+		ip := net.ParseIP(hostPort[1:closeIdx])
+		if ip == nil || ip.To4() != nil {
+			return "", false
+		}
+		rest := hostPort[closeIdx+1:]
+		if rest != "" {
+			port, hasColon := strings.CutPrefix(rest, ":")
+			if !hasColon || !isAllDigits(port) {
 				return "", false
 			}
+			if port == "443" {
+				scheme = "http://"
+			}
+		}
+		return scheme, true
+	}
+	host := hostPort
+	if h, port, hasColon := strings.Cut(hostPort, ":"); hasColon {
+		if !isAllDigits(port) {
+			return "", false
 		}
 		host = h
 		// Preserve an explicit :443 carried from a non-default http:// remote.
@@ -584,10 +610,40 @@ func normalizedHostPortPathScheme(raw string) (string, bool) {
 			scheme = "http://"
 		}
 	}
-	if strings.Contains(host, ".") || strings.EqualFold(host, "localhost") {
-		return scheme, true
+	if !isOriginHost(host) {
+		return "", false
 	}
-	return "", false
+	return scheme, true
+}
+
+func isAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := range len(s) {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func isOriginHost(host string) bool {
+	if host == "" {
+		return false
+	}
+	for label := range strings.SplitSeq(host, ".") {
+		if label == "" || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for i := range len(label) {
+			c := label[i]
+			if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-' {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func loadSessionCommitCallsTx(tx transactionQueries, sessionID string) (calls []commitCall, cwd, machine string, err error) {
@@ -761,6 +817,9 @@ func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error 
 		if err := refreshSessionBranchPushesTx(tx, sessionID, nil); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(`DELETE FROM commit_link_resolve_queue WHERE session_id=?`, sessionID); err != nil {
+			return err
+		}
 		var stored bool
 		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM commit_links WHERE session_id=?)`, sessionID).Scan(&stored); err != nil {
 			return err
@@ -784,28 +843,47 @@ func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error 
 	if _, err := tx.Exec(`DELETE FROM commit_links WHERE session_id=?`, sessionID); err != nil {
 		return err
 	}
+	needsResolve := false
 	for _, l := range extracted {
 		l.SHA = strings.ToLower(l.SHA)
 		if IsFullCommitSHA(l.SHA) {
 			l.Origin = originBySHA[l.SHA]
+			if l.Origin == "" && l.Repository != "" {
+				needsResolve = true
+			}
 		} else if prev, ok := matchStoredCommitLink(byCall[commitCallKey{ordinal: l.MessageOrdinal, callIndex: l.CallIndex, toolUseID: l.ToolUseID}], l.SHA); ok {
 			l.SHA = prev.sha
 			l.Origin = prev.origin
+			if l.Origin == "" && l.Repository != "" {
+				needsResolve = true
+			}
 		} else {
+			if l.Repository != "" {
+				needsResolve = true
+			}
 			continue
 		}
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO commit_links (session_id,sha,branch,subject,repository,origin,message_ordinal,call_index,tool_use_id,committed_at,project) SELECT ?,?,?,?,?,?,?,?,?,?,project FROM sessions WHERE id=?`, sessionID, l.SHA, l.Branch, l.Subject, l.Repository, l.Origin, l.MessageOrdinal, l.CallIndex, l.ToolUseID, l.CommittedAt, sessionID); err != nil {
 			return err
 		}
 	}
+	if needsResolve {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO commit_link_resolve_queue (session_id) VALUES (?)`, sessionID); err != nil {
+			return err
+		}
+	} else {
+		if _, err := tx.Exec(`DELETE FROM commit_link_resolve_queue WHERE session_id=?`, sessionID); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
-// TranscriptCommitLinkCandidates returns transcript commit calls that still
-// need short-prefix resolution to a full commit ID or lack a repository origin.
-// A nil sessionIDs scans every session with commit tool calls.
+// TranscriptCommitLinkCandidates returns transcript commit calls in sessionIDs
+// that still need short-prefix resolution to a full commit ID or lack a
+// repository origin.
 func (d *DB) TranscriptCommitLinkCandidates(ctx context.Context, sessionIDs []string) ([]CommitLinkCandidate, error) {
-	if d.ArchiveContent() != config.ArchiveContentFull {
+	if d.ArchiveContent() != config.ArchiveContentFull || len(sessionIDs) == 0 {
 		return nil, nil
 	}
 	tx, err := d.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -816,31 +894,24 @@ func (d *DB) TranscriptCommitLinkCandidates(ctx context.Context, sessionIDs []st
 	q := contextTransaction{ctx: ctx, tx: tx}
 
 	var candidateIDs []string
-	loadIDs := func(query string, args ...any) error {
-		rows, err := tx.QueryContext(ctx, query, args...)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
+	for chunk := range slices.Chunk(sessionIDs, maxSQLVars) {
+		placeholders, args := InPlaceholders(chunk)
+		if err := func() error {
+			rows, err := tx.QueryContext(ctx, `SELECT DISTINCT t.session_id FROM tool_calls t JOIN sessions s ON s.id=t.session_id WHERE t.session_id IN `+placeholders+` AND t.category='Bash' AND t.input_json LIKE '%commit%'`, args...)
+			if err != nil {
 				return err
 			}
-			candidateIDs = append(candidateIDs, id)
-		}
-		return rows.Err()
-	}
-	if sessionIDs == nil {
-		if err := loadIDs(`SELECT DISTINCT t.session_id FROM tool_calls t JOIN sessions s ON s.id=t.session_id WHERE t.category='Bash' AND t.input_json LIKE '%commit%'`); err != nil {
-			return nil, err
-		}
-	} else {
-		for chunk := range slices.Chunk(sessionIDs, maxSQLVars) {
-			placeholders, args := InPlaceholders(chunk)
-			if err := loadIDs(`SELECT DISTINCT t.session_id FROM tool_calls t JOIN sessions s ON s.id=t.session_id WHERE t.session_id IN `+placeholders+` AND t.category='Bash' AND t.input_json LIKE '%commit%'`, args...); err != nil {
-				return nil, err
+			defer rows.Close()
+			for rows.Next() {
+				var id string
+				if err := rows.Scan(&id); err != nil {
+					return err
+				}
+				candidateIDs = append(candidateIDs, id)
 			}
+			return rows.Err()
+		}(); err != nil {
+			return nil, err
 		}
 	}
 
@@ -934,18 +1005,42 @@ func (d *DB) StoreResolvedCommitLinks(ctx context.Context, links []CommitLink) (
 	return stored, err
 }
 
-func (d *DB) CommitLinksResolvePending(ctx context.Context) (bool, error) {
-	var pending int
-	if err := d.getReader().QueryRowContext(ctx, `SELECT count(*) FROM stats WHERE key=? AND value!=0`, commitLinksResolvePending).Scan(&pending); err != nil {
-		return false, err
+// PendingCommitLinkSessions returns queued session IDs awaiting full-SHA or
+// origin resolution against local Git repositories.
+func (d *DB) PendingCommitLinkSessions(ctx context.Context) ([]string, error) {
+	if d.ArchiveContent() != config.ArchiveContentFull {
+		return nil, nil
 	}
-	return pending != 0, nil
+	rows, err := d.getReader().QueryContext(ctx, `SELECT session_id FROM commit_link_resolve_queue ORDER BY session_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
-func (d *DB) ClearCommitLinksResolvePending(ctx context.Context) error {
+// ClearPendingCommitLinkSessions removes resolved or permanently unresolvable
+// session IDs from commit_link_resolve_queue.
+func (d *DB) ClearPendingCommitLinkSessions(ctx context.Context, sessionIDs []string) error {
+	if len(sessionIDs) == 0 {
+		return nil
+	}
 	return d.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `DELETE FROM stats WHERE key=?`, commitLinksResolvePending)
-		return err
+		for chunk := range slices.Chunk(sessionIDs, maxSQLVars) {
+			placeholders, args := InPlaceholders(chunk)
+			if _, err := tx.ExecContext(ctx, `DELETE FROM commit_link_resolve_queue WHERE session_id IN `+placeholders, args...); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
@@ -1043,11 +1138,6 @@ func (d *DB) backfillCommitLinksLocked(ctx context.Context, w *writerHandle) err
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET local_modified_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id IN (SELECT value FROM json_each(?))`, string(encoded)); err != nil {
-			return err
-		}
-	}
-	if len(ids) > 0 {
-		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO stats(key,value) VALUES (?,1)`, commitLinksResolvePending); err != nil {
 			return err
 		}
 	}

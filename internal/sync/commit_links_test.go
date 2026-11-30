@@ -2,7 +2,6 @@ package sync
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json/v2"
 	"fmt"
 	"os"
@@ -128,7 +127,7 @@ func TestSyncPathsResolvesIncrementalAndPreservesAcrossCheckoutRemoval(t *testin
 	assert.Empty(t, missingList.Commits)
 }
 
-func TestSyncAllResolvesPendingUpgradeCommitLinksForUnchangedSessions(t *testing.T) {
+func TestSyncAllResolvesQueuedCommitLinksAfterCancellation(t *testing.T) {
 	testutil.IsolateGit(t)
 	database := openTestDB(t)
 	repo := t.TempDir()
@@ -137,40 +136,108 @@ func TestSyncAllResolvesPendingUpgradeCommitLinksForUnchangedSessions(t *testing
 	runGit(t, repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "Historical commit")
 	fullSHA := runGit(t, repo, "rev-parse", "HEAD")
 
+	// Writing a transcript with an abbreviated SHA atomically enqueues the session.
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "hist", Agent: "claude", Project: "p", Machine: "local", Cwd: repo}))
 	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{
 		{SessionID: "hist", Ordinal: 0, Role: "user", Content: "Commit"},
 		{SessionID: "hist", Ordinal: 1, Role: "assistant", ToolCalls: []db.ToolCall{{SessionID: "hist", ToolName: "Bash", Category: "Bash", ToolUseID: "c1", InputJSON: `{"command":"git commit -m 'Historical commit'"}`, ResultContent: fmt.Sprintf("[main %s] Historical commit", fullSHA[:7])}}},
 	}))
-
-	conn, err := sql.Open("sqlite3", database.Path())
+	queued, err := database.PendingCommitLinkSessions(t.Context())
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, conn.Close()) })
-	_, err = conn.ExecContext(t.Context(), `INSERT OR REPLACE INTO stats(key,value) VALUES ('commit_links_resolve_pending',1)`)
-	require.NoError(t, err)
+	require.Equal(t, []string{"hist"}, queued)
 
 	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
 	t.Cleanup(engine.Close)
 
-	// A canceled sync must keep pending work queued.
+	// A canceled sync must keep the session queued for retry.
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
 	engine.SyncAll(canceled, nil)
-	pending, err := database.CommitLinksResolvePending(t.Context())
+	queued, err = database.PendingCommitLinkSessions(t.Context())
 	require.NoError(t, err)
-	assert.True(t, pending)
+	assert.Equal(t, []string{"hist"}, queued)
 
-	// Next full sync resolves unchanged historical sessions and clears the marker.
+	// Next sync resolves the queued unchanged session and clears the queue.
 	engine.SyncAll(t.Context(), nil)
-	pending, err = database.CommitLinksResolvePending(t.Context())
+	queued, err = database.PendingCommitLinkSessions(t.Context())
 	require.NoError(t, err)
-	assert.False(t, pending)
+	assert.Empty(t, queued)
 
 	list, err := database.SessionCommitLinks(t.Context(), "hist")
 	require.NoError(t, err)
 	require.Len(t, list.Commits, 1)
 	assert.Equal(t, fullSHA, list.Commits[0].SHA)
 	assert.Equal(t, "github.com/example/upgrade", list.Commits[0].Origin)
+}
+
+func TestSyncAllResolvesDBBackedGooseCommitLinks(t *testing.T) {
+	testutil.IsolateGit(t)
+	repo := t.TempDir()
+	runGit(t, repo, "init", "-q", "-b", "main")
+	runGit(t, repo, "remote", "add", "origin", "https://github.com/example/goose-app.git")
+	runGit(t, repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "Goose commit")
+	fullSHA := runGit(t, repo, "rev-parse", "HEAD")
+
+	pathRoot, _, sourceDB := writeSyncGooseDB(t)
+	_, err := sourceDB.ExecContext(t.Context(), `UPDATE sessions SET working_dir = ? WHERE id = 'session-001'`, repo)
+	require.NoError(t, err)
+	insertSyncGooseMessage(t, sourceDB, "assistant", `[
+		{"type":"toolRequest","id":"call-commit","toolCall":{"status":"success","value":{"name":"shell","arguments":{"command":"git commit -m 'Goose commit'"}}}}
+	]`, 1_700_000_002)
+	insertSyncGooseMessage(t, sourceDB, "user", fmt.Sprintf(`[
+		{"type":"toolResponse","id":"call-commit","toolResult":{"status":"success","value":{"content":[{"type":"text","text":"[main %s] Goose commit"}]}}}
+	]`, fullSHA[:7]), 1_700_000_003)
+
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		Machine:   "local",
+		AgentDirs: map[parser.AgentType][]string{parser.AgentGoose: {pathRoot}},
+	})
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+	list, err := database.SessionCommitLinks(t.Context(), "goose:session-001")
+	require.NoError(t, err)
+	require.Len(t, list.Commits, 1)
+	assert.Equal(t, fullSHA, list.Commits[0].SHA)
+	assert.Equal(t, "github.com/example/goose-app", list.Commits[0].Origin)
+}
+
+func TestReconcileProviderRootsResolvesCommitLinks(t *testing.T) {
+	testutil.IsolateGit(t)
+	database := openTestDB(t)
+	rootA, rootB, repo := t.TempDir(), t.TempDir(), t.TempDir()
+	runGit(t, repo, "init", "-q", "-b", "main")
+	runGit(t, repo, "remote", "add", "origin", "https://github.com/example/reconcile.git")
+	runGit(t, repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "First reconciled")
+	first := runGit(t, repo, "rev-parse", "HEAD")
+	runGit(t, repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "Second reconciled")
+	second := runGit(t, repo, "rev-parse", "HEAD")
+
+	appendClaudeCommitTurn(t, filepath.Join(rootA, "p", "rec-a.jsonl"), "rec-a", repo, "First", "c1", "git commit -m 'First reconciled'", fmt.Sprintf("[main %s] First reconciled", first[:7]), "2026-10-30T10:00:00Z")
+	appendClaudeCommitTurn(t, filepath.Join(rootB, "p", "rec-b.jsonl"), "rec-b", repo, "Second", "c1", "git commit -m 'Second reconciled'", fmt.Sprintf("[main %s] Second reconciled", second[:7]), "2026-10-30T10:05:00Z")
+
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		Machine:   "local",
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {rootA, rootB}},
+	})
+	t.Cleanup(engine.Close)
+
+	require.NoError(t, engine.ReconcileProviderRoots(t.Context(), parser.AgentClaude, []string{rootA}))
+	listA, err := database.SessionCommitLinks(t.Context(), "rec-a")
+	require.NoError(t, err)
+	require.Len(t, listA.Commits, 1)
+	assert.Equal(t, first, listA.Commits[0].SHA)
+	assert.Equal(t, "github.com/example/reconcile", listA.Commits[0].Origin)
+
+	require.NoError(t, engine.ReconcileProviderRootsGrouped(t.Context(), []ProviderRootsGroup{
+		{Agent: parser.AgentClaude, Roots: []string{rootB}},
+	}))
+	listB, err := database.SessionCommitLinks(t.Context(), "rec-b")
+	require.NoError(t, err)
+	require.Len(t, listB.Commits, 1)
+	assert.Equal(t, second, listB.Commits[0].SHA)
+	assert.Equal(t, "github.com/example/reconcile", listB.Commits[0].Origin)
 }
 
 func TestResolveTranscriptCommitLinksCwdFilter(t *testing.T) {
@@ -197,7 +264,7 @@ func TestResolveTranscriptCommitLinksCwdFilter(t *testing.T) {
 
 	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local", IncludeCwdPrefixes: []string{allowed}})
 	t.Cleanup(engine.Close)
-	assert.Equal(t, 1, engine.resolveAllTranscriptCommitLinksLocked(t.Context()))
+	assert.Equal(t, 1, engine.resolvePendingCommitLinksLocked(t.Context()))
 
 	okList, err := database.SessionCommitLinks(t.Context(), "s-ok")
 	require.NoError(t, err)

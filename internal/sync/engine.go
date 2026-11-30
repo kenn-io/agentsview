@@ -4432,6 +4432,9 @@ func (e *Engine) reconcileProviderRootsGroupedWithOutcomes(
 				changed = true
 			}
 		}
+		if ctx.Err() == nil && e.resolvePendingCommitLinksLocked(ctx) > 0 {
+			changed = true
+		}
 		if persistEligible {
 			e.persistSkipCache(ctx)
 		} else if len(errs) > 0 {
@@ -4977,6 +4980,9 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		} else {
 			stats.RecordLinksUpdated(repaired)
 		}
+	}
+	if !passEpilogueDeferred(ctx) && ctx.Err() == nil {
+		stats.RecordLinksUpdated(e.resolvePendingCommitLinksLocked(ctx))
 	}
 	canTombstoneCompletedScopes :=
 		retErr == nil && (failures > 0 || stats.Deferred > 0) &&
@@ -6711,12 +6717,7 @@ func (e *Engine) syncAllLocked(
 	if e.soleArchiveWriter.Load() {
 		ctx = e.withSourceFreshnessSnapshot(ctx, all)
 	}
-	affectedSessionIDs := make(changedSessionLinks)
-	options := collectAndBatchOptions{
-		observeResult: func(job syncJob) {
-			affectedSessionIDs.observe(job, e.idPrefix)
-		},
-	}
+	var options collectAndBatchOptions
 	if wave != nil {
 		sortDiscoveredFilesByMtime(ctx, all)
 		options.afterWrite = wave.onWrite
@@ -6906,17 +6907,7 @@ func (e *Engine) syncAllLocked(
 		if since.IsZero() && scope == nil {
 			stats.RecordLinksUpdated(e.reconcileCommitTrailersLocked(ctx))
 		}
-		if len(affectedSessionIDs) > 0 {
-			sessionIDs := make([]string, 0, len(affectedSessionIDs))
-			for id := range affectedSessionIDs {
-				sessionIDs = append(sessionIDs, id)
-			}
-			slices.Sort(sessionIDs)
-			stats.RecordLinksUpdated(e.resolveTranscriptCommitLinksForSessions(ctx, sessionIDs))
-		}
-		if since.IsZero() && scope == nil {
-			stats.RecordLinksUpdated(e.resolvePendingTranscriptCommitLinksLocked(ctx))
-		}
+		stats.RecordLinksUpdated(e.resolvePendingCommitLinksLocked(ctx))
 	}
 	// Store the anomaly-folded stats so LastSyncStats (UI) matches the
 	// value returned to the CLI summary. The deferred applyTo only reads
@@ -13921,7 +13912,7 @@ func (e *Engine) processAndWriteSessionFile(
 				"link incremental subagent sessions: %w", err)
 		}
 		sessionsChanged = sessionsChanged || linked > 0
-		if e.resolveTranscriptCommitLinksForSessions(ctx, []string{res.incremental.sessionID}) > 0 {
+		if e.resolvePendingCommitLinksLocked(ctx) > 0 {
 			sessionsChanged = true
 		}
 		return false, sessionsChanged, nil
@@ -14045,7 +14036,7 @@ func (e *Engine) processAndWriteSessionFile(
 		)
 	}
 	sessionsChanged = sessionsChanged || linked > 0
-	if e.resolveTranscriptCommitLinksForSessions(ctx, writtenIDs) > 0 {
+	if e.resolvePendingCommitLinksLocked(ctx) > 0 {
 		sessionsChanged = true
 	}
 	if sourceComplete && atomicDAG {

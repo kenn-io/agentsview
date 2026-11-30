@@ -1832,6 +1832,12 @@ BEGIN
     UPDATE commit_links SET project=OLD.project WHERE session_id=OLD.id;
 END;
 
+-- Bounded queue of sessions with transcript commit calls awaiting full-SHA or
+-- origin resolution against local Git repositories.
+CREATE TABLE IF NOT EXISTS commit_link_resolve_queue (
+    session_id TEXT PRIMARY KEY
+) WITHOUT ROWID;
+
 -- Git trailer evidence survives transcript rewrites and checkout removal.
 CREATE TABLE IF NOT EXISTS commit_trailers (
     session_id TEXT NOT NULL,
