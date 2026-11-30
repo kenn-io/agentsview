@@ -319,10 +319,10 @@
     return ordinals;
   }
 
-  // Recompute visible timestamp when minimap opens or
+  // Recompute visible timestamp when the analysis panel is shown or
   // message content changes (e.g. SSE reload).
   $effect(() => {
-    if (ui.vitalsOpen) {
+    if (ui.vitalsShown) {
       // Track message array so the effect re-runs after
       // content changes while the minimap is open.
       void messages.messages.length;
@@ -428,7 +428,7 @@
         }
       }
 
-      if (ui.vitalsOpen) {
+      if (ui.vitalsShown) {
         publishVisibleTimestamp();
       }
 
