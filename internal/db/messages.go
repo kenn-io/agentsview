@@ -78,6 +78,7 @@ const (
 // the tool_calls table.
 type ToolCall struct {
 	RepositoryTouch     *export.ProjectIdentityObservation `json:"-"`
+	RepositoryReference *export.ProjectReference           `json:"-"`
 	ObservedOutcome     *string                            `json:"-"`
 	ObservedRepeat      *string                            `json:"-"`
 	SequenceEnding      *string                            `json:"-"`

@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/export"
 )
 
 // exportOnlyKinds mirrors folderExchangeKinds, which are also the only kinds
@@ -2229,6 +2230,7 @@ func TestExportRoundTripsSessionQualitySignals(t *testing.T) {
 func TestExportMessageSegmentVersions(t *testing.T) {
 	plain := db.Message{Role: "user", Content: "ordinary"}
 	prompt := db.Message{Ordinal: 1, Role: "user", Content: "prompt", DialogueText: new("prompt")}
+	touch := db.Message{Ordinal: 2, Role: "assistant", ToolCalls: []db.ToolCall{{RepositoryReference: &export.ProjectReference{DisplayLabel: "app", Resolution: export.ProjectResolutionResolved, Identity: &export.ProjectIdentity{Key: "p1:sha256:" + strings.Repeat("a", 64), RepositoryKey: "repo1:sha256:" + strings.Repeat("b", 64), Kind: export.ProjectKindGitRemote, NormalizedRemote: "example.com/app"}}}}}
 	for _, tc := range []struct {
 		name            string
 		messages        []db.Message
@@ -2236,6 +2238,12 @@ func TestExportMessageSegmentVersions(t *testing.T) {
 		want            [][]db.Message
 		versions        []string
 	}{
+		{
+			name:     "repository reference raises every record to v6",
+			messages: []db.Message{plain, touch},
+			want:     [][]db.Message{{plain, touch}},
+			versions: []string{`"v":6`},
+		},
 		{
 			name:     "no dialogue keeps v4",
 			messages: []db.Message{plain},

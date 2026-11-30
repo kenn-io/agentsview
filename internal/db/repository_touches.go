@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"go.kenn.io/agentsview/internal/export"
 )
@@ -18,7 +19,76 @@ type repositoryCallKey struct {
 type repositoryCall struct {
 	ordinal, index int
 	key            repositoryCallKey
-	observation    *export.ProjectIdentityObservation
+	evidence       *repositoryObservation
+}
+
+const repositoryObservationVersion = 1
+
+type repositoryObservation struct {
+	Version   int                                `json:"version"`
+	Identity  *export.ProjectIdentityObservation `json:"identity,omitempty"`
+	Reference *export.ProjectReference           `json:"reference,omitempty"`
+}
+
+func encodeRepositoryObservation(obs *export.ProjectIdentityObservation) ([]byte, error) {
+	return encodeRepositoryEvidence(&repositoryObservation{Identity: obs})
+}
+
+func encodeRepositoryEvidence(evidence *repositoryObservation) ([]byte, error) {
+	evidence.Version = repositoryObservationVersion
+	return json.Marshal(evidence)
+}
+
+func decodeRepositoryObservation(raw string) (repositoryObservation, error) {
+	var stored repositoryObservation
+	if err := json.Unmarshal([]byte(raw), &stored); err != nil {
+		return stored, err
+	}
+	if stored.Version != repositoryObservationVersion {
+		return stored, fmt.Errorf("unsupported repository observation version %d", stored.Version)
+	}
+	if (stored.Identity == nil) == (stored.Reference == nil) {
+		return stored, fmt.Errorf("invalid repository evidence")
+	}
+	if stored.Identity != nil && (strings.TrimSpace(stored.Identity.Project) == "" || strings.TrimSpace(stored.Identity.Machine) == "" || strings.TrimSpace(stored.Identity.RootPath) == "") {
+		return stored, fmt.Errorf("incomplete repository observation")
+	}
+	if stored.Reference != nil {
+		if err := ValidateRepositoryReference(stored.Reference); err != nil {
+			return stored, err
+		}
+	}
+	return stored, nil
+}
+
+// ValidateRepositoryReference checks the privacy-safe identity carried by an artifact.
+func ValidateRepositoryReference(ref *export.ProjectReference) error {
+	if ref == nil || ref.Identity == nil || ref.Resolution != export.ProjectResolutionResolved || ref.ProjectKey != "" || ref.Worktree != (export.WorktreeReference{}) || ref.Checkout != (export.CheckoutReference{}) || !validRepositoryReferenceKey(ref.Identity.Key, "p1:sha256:") || !validRepositoryReferenceKey(ref.Identity.RepositoryKey, "repo1:sha256:") || ref.DisplayLabel == "" || export.SafeProjectDisplayLabel(ref.DisplayLabel) != ref.DisplayLabel {
+		return fmt.Errorf("invalid repository reference")
+	}
+	switch ref.Identity.Kind {
+	case export.ProjectKindGitRemote:
+		https, httpsOK := export.NormalizeGitRemote("https://" + ref.Identity.NormalizedRemote)
+		ssh, sshOK := export.NormalizeGitRemote("ssh://" + ref.Identity.NormalizedRemote)
+		if ((!httpsOK || https != ref.Identity.NormalizedRemote) && (!sshOK || ssh != ref.Identity.NormalizedRemote)) || ref.Identity.RootKey != "" {
+			return fmt.Errorf("invalid repository remote")
+		}
+	case export.ProjectKindMachineRoot:
+		if ref.DisplayLabel != "Local repository" || ref.Identity.NormalizedRemote != "" || !validRepositoryReferenceKey(ref.Identity.RootKey, "r1:sha256:") {
+			return fmt.Errorf("invalid local repository reference")
+		}
+	default:
+		return fmt.Errorf("invalid repository identity kind")
+	}
+	return nil
+}
+
+func validRepositoryReferenceKey(key, prefix string) bool {
+	if !strings.HasPrefix(key, prefix) || len(key) != len(prefix)+sha256.Size*2 {
+		return false
+	}
+	_, err := hex.DecodeString(strings.TrimPrefix(key, prefix))
+	return err == nil
 }
 
 func repositoryCallDigest(input, path string) string {
@@ -28,15 +98,15 @@ func repositoryCallDigest(input, path string) string {
 }
 
 // reconcileRepositoryTouchesTx carries evidence only across uniquely matched
-// tool calls. Freshly discovered evidence takes precedence over saved evidence.
+// tool calls. Saved evidence fixes the repository observed at call time.
 func reconcileRepositoryTouchesTx(tx transactionQueries, sessionID string, msgs []Message, from int, replace bool) error {
 	if !replace {
 		for _, m := range msgs {
 			for i, tc := range m.ToolCalls {
-				if tc.RepositoryTouch == nil {
+				if tc.RepositoryTouch == nil && tc.RepositoryReference == nil {
 					continue
 				}
-				data, err := json.Marshal(tc.RepositoryTouch)
+				data, err := encodeRepositoryEvidence(&repositoryObservation{Identity: tc.RepositoryTouch, Reference: tc.RepositoryReference})
 				if err != nil {
 					return err
 				}
@@ -47,7 +117,7 @@ func reconcileRepositoryTouchesTx(tx transactionQueries, sessionID string, msgs 
 		}
 		return nil
 	}
-	rows, err := tx.Query(`SELECT m.ordinal, COALESCE(t.call_index, 0), COALESCE(t.tool_use_id, ''), t.tool_name, COALESCE(t.input_json, ''), COALESCE(t.file_path, ''), COALESCE(r.observation, ''), COALESCE(r.call_digest, '')
+	rows, err := tx.Query(`SELECT m.ordinal, COALESCE(t.call_index, 0), COALESCE(t.tool_use_id, ''), t.tool_name, COALESCE(t.input_json, ''), COALESCE(t.file_path, ''), COALESCE(r.observation, ''), COALESCE(r.call_digest, ''), COALESCE(r.tool_use_id, ''), COALESCE(r.tool_name, '')
 		FROM messages m JOIN tool_calls t ON t.message_id = m.id
 		LEFT JOIN session_repository_touches r ON r.session_id=m.session_id AND r.message_ordinal=m.ordinal AND r.call_index=COALESCE(t.call_index,0)
 		WHERE m.session_id=?`, sessionID)
@@ -57,19 +127,19 @@ func reconcileRepositoryTouchesTx(tx transactionQueries, sessionID string, msgs 
 	var old []repositoryCall
 	for rows.Next() {
 		var c repositoryCall
-		var input, path, observation, digest string
-		if err := rows.Scan(&c.ordinal, &c.index, &c.key.id, &c.key.name, &input, &path, &observation, &digest); err != nil {
+		var input, path, observation, digest, savedID, savedName string
+		if err := rows.Scan(&c.ordinal, &c.index, &c.key.id, &c.key.name, &input, &path, &observation, &digest, &savedID, &savedName); err != nil {
 			rows.Close()
 			return err
 		}
 		c.key.digest = repositoryCallDigest(input, path)
-		if observation != "" && digest == c.key.digest {
-			var obs export.ProjectIdentityObservation
-			if err := json.Unmarshal([]byte(observation), &obs); err != nil {
+		if observation != "" && digest == c.key.digest && savedID == c.key.id && savedName == c.key.name {
+			obs, err := decodeRepositoryObservation(observation)
+			if err != nil {
 				rows.Close()
 				return err
 			}
-			c.observation = &obs
+			c.evidence = &obs
 		}
 		old = append(old, c)
 	}
@@ -81,12 +151,12 @@ func reconcileRepositoryTouchesTx(tx transactionQueries, sessionID string, msgs 
 		return err
 	}
 	oldCount := make(map[repositoryCallKey]int)
-	oldEvidence := make(map[repositoryCallKey]*export.ProjectIdentityObservation)
+	oldEvidence := make(map[repositoryCallKey]*repositoryObservation)
 	var next []repositoryCall
 	for _, c := range old {
 		oldCount[c.key]++
-		if c.observation != nil {
-			oldEvidence[c.key] = c.observation
+		if c.evidence != nil {
+			oldEvidence[c.key] = c.evidence
 		}
 		if !replace || c.ordinal < from {
 			next = append(next, c)
@@ -94,7 +164,11 @@ func reconcileRepositoryTouchesTx(tx transactionQueries, sessionID string, msgs 
 	}
 	for _, m := range msgs {
 		for i, tc := range m.ToolCalls {
-			next = append(next, repositoryCall{ordinal: m.Ordinal, index: i, key: repositoryCallKey{tc.ToolUseID, tc.ToolName, repositoryCallDigest(tc.InputJSON, tc.FilePath)}, observation: tc.RepositoryTouch})
+			var evidence *repositoryObservation
+			if tc.RepositoryTouch != nil || tc.RepositoryReference != nil {
+				evidence = &repositoryObservation{Identity: tc.RepositoryTouch, Reference: tc.RepositoryReference}
+			}
+			next = append(next, repositoryCall{ordinal: m.Ordinal, index: i, key: repositoryCallKey{tc.ToolUseID, tc.ToolName, repositoryCallDigest(tc.InputJSON, tc.FilePath)}, evidence: evidence})
 		}
 	}
 	counts := make(map[repositoryCallKey]int)
@@ -105,14 +179,14 @@ func reconcileRepositoryTouchesTx(tx transactionQueries, sessionID string, msgs 
 		return err
 	}
 	for _, c := range next {
-		obs := c.observation
-		if obs == nil && c.key.id != "" && oldCount[c.key] == 1 && counts[c.key] == 1 {
+		obs := c.evidence
+		if oldCount[c.key] == 1 && counts[c.key] == 1 && oldEvidence[c.key] != nil {
 			obs = oldEvidence[c.key]
 		}
 		if obs == nil {
 			continue
 		}
-		data, err := json.Marshal(obs)
+		data, err := encodeRepositoryEvidence(obs)
 		if err != nil {
 			return err
 		}
@@ -140,7 +214,7 @@ func copyRepositoryTouchesTx(ctx context.Context, tx *sql.Tx) error {
 		observation string
 	}
 	old := make(map[repositoryCopyKey]saved)
-	rows, err := tx.QueryContext(ctx, `SELECT COALESCE(map.target_id,t.session_id),COALESCE(t.tool_use_id,''),t.tool_name,COALESCE(t.input_json,''),COALESCE(t.file_path,''),COALESCE(r.observation,''),COALESCE(r.call_digest,'')
+	rows, err := tx.QueryContext(ctx, `SELECT COALESCE(map.target_id,t.session_id),COALESCE(t.tool_use_id,''),t.tool_name,COALESCE(t.input_json,''),COALESCE(t.file_path,''),COALESCE(r.observation,''),COALESCE(r.call_digest,''),COALESCE(r.tool_use_id,''),COALESCE(r.tool_name,'')
 		FROM old_db.tool_calls t JOIN old_db.messages m ON m.id=t.message_id
 		LEFT JOIN _codex_session_ids map ON map.source_id=t.session_id
 		LEFT JOIN old_db.session_repository_touches r ON r.session_id=t.session_id AND r.message_ordinal=m.ordinal AND r.call_index=COALESCE(t.call_index,0)`)
@@ -149,18 +223,15 @@ func copyRepositoryTouchesTx(ctx context.Context, tx *sql.Tx) error {
 	}
 	for rows.Next() {
 		var key repositoryCopyKey
-		var input, path, observation, digest string
-		if err := rows.Scan(&key.session, &key.call.id, &key.call.name, &input, &path, &observation, &digest); err != nil {
+		var input, path, observation, digest, savedID, savedName string
+		if err := rows.Scan(&key.session, &key.call.id, &key.call.name, &input, &path, &observation, &digest, &savedID, &savedName); err != nil {
 			rows.Close()
 			return err
-		}
-		if key.call.id == "" {
-			continue
 		}
 		key.call.digest = repositoryCallDigest(input, path)
 		value := old[key]
 		value.count++
-		if observation != "" && digest == key.call.digest {
+		if observation != "" && digest == key.call.digest && savedID == key.call.id && savedName == key.call.name {
 			value.observation = observation
 		}
 		old[key] = value
@@ -186,9 +257,6 @@ func copyRepositoryTouchesTx(ctx context.Context, tx *sql.Tx) error {
 			rows.Close()
 			return err
 		}
-		if key.call.id == "" {
-			continue
-		}
 		key.call.digest = repositoryCallDigest(input, path)
 		if _, ok := old[key]; !ok {
 			continue
@@ -210,7 +278,7 @@ func copyRepositoryTouchesTx(ctx context.Context, tx *sql.Tx) error {
 		if evidence.count != 1 || to.count != 1 || evidence.observation == "" {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO session_repository_touches (session_id,message_ordinal,call_index,tool_use_id,tool_name,call_digest,observation) VALUES (?,?,?,?,?,?,?)`, key.session, to.ordinal, to.index, key.call.id, key.call.name, key.call.digest, evidence.observation); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO session_repository_touches (session_id,message_ordinal,call_index,tool_use_id,tool_name,call_digest,observation) VALUES (?,?,?,?,?,?,?) ON CONFLICT(session_id,message_ordinal,call_index) DO UPDATE SET tool_use_id=excluded.tool_use_id,tool_name=excluded.tool_name,call_digest=excluded.call_digest,observation=excluded.observation`, key.session, to.ordinal, to.index, key.call.id, key.call.name, key.call.digest, evidence.observation); err != nil {
 			return err
 		}
 	}
@@ -263,19 +331,32 @@ func (db *DB) ApplyRepositoryBackfill(ctx context.Context, calls []RepositoryBac
 	}
 	defer func() { _ = tx.Rollback() }()
 	cursor := "done"
+	changedSessions := make(map[string]bool)
 	for _, c := range calls {
 		cursor = fmt.Sprint(c.ID)
 		if c.Call.RepositoryTouch == nil {
 			continue
 		}
-		data, err := json.Marshal(c.Call.RepositoryTouch)
+		data, err := encodeRepositoryObservation(c.Call.RepositoryTouch)
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO session_repository_touches (session_id,message_ordinal,call_index,tool_use_id,tool_name,call_digest,observation)
+		result, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO session_repository_touches (session_id,message_ordinal,call_index,tool_use_id,tool_name,call_digest,observation)
 			SELECT t.session_id,m.ordinal,COALESCE(t.call_index,0),?,?,?,? FROM tool_calls t JOIN messages m ON m.id=t.message_id
 			WHERE t.id=? AND t.session_id=? AND m.ordinal=? AND COALESCE(t.call_index,0)=? AND COALESCE(t.tool_use_id,'')=? AND t.tool_name=? AND COALESCE(t.input_json,'')=? AND COALESCE(t.file_path,'')=?`, c.Call.ToolUseID, c.Call.ToolName, repositoryCallDigest(c.Call.InputJSON, c.Call.FilePath), string(data), c.ID, c.Session.ID, c.Ordinal, c.Call.CallIndex, c.Call.ToolUseID, c.Call.ToolName, c.Call.InputJSON, c.Call.FilePath)
 		if err != nil {
+			return err
+		}
+		changed, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if changed > 0 {
+			changedSessions[c.Session.ID] = true
+		}
+	}
+	for id := range changedSessions {
+		if err := enqueueArtifactExportTx(contextTransaction{ctx, tx}, id); err != nil {
 			return err
 		}
 	}

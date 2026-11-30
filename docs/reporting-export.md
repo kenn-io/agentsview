@@ -41,6 +41,10 @@ identity while a checkout exists, so a later export can include a deleted
 worktree. A checkout deleted before sync or backfill cannot be identified.
 The project catalog includes repositories touched in the hour and those touched
 by replies contributing to it, even when they have no charged cell.
+Repositories without a configured remote and projects whose identity is unknown
+appear as "Local repository" with distinct project keys. Sync probes paths on
+its own machine; a Windows drive path recorded on another platform stays under
+the session's project.
 
 When a command succeeds, it writes exactly one canonical JSON document followed by one
 newline to stdout, and sends diagnostics to stderr. A malformed or future

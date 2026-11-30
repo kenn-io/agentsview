@@ -1,7 +1,9 @@
 package sync
 
 import (
+	"database/sql"
 	"encoding/json/jsontext"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -13,7 +15,146 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
+
+func BenchmarkRepositoryTouchBackfill(b *testing.B) {
+	root := b.TempDir()
+	repo := filepath.Join(root, "app")
+	require.NoError(b, os.MkdirAll(filepath.Join(repo, ".git"), 0o755))
+	require.NoError(b, os.WriteFile(filepath.Join(repo, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/app.git\n"), 0o644))
+	database, err := db.Open(b.Context(), filepath.Join(root, "archive.db"))
+	require.NoError(b, err)
+	b.Cleanup(func() { _ = database.Close() })
+	for i := 0; i < 100; i++ {
+		id := fmt.Sprintf("session-%03d", i)
+		require.NoError(b, database.UpsertSession(b.Context(), db.Session{ID: id, Agent: "codex", Machine: "local", Cwd: root}))
+		msg := db.Message{SessionID: id, Ordinal: 0, Role: "assistant"}
+		for j := 0; j < 100; j++ {
+			msg.ToolCalls = append(msg.ToolCalls, db.ToolCall{ToolName: "Read", InputJSON: `{"path":"app/file"}`})
+		}
+		require.NoError(b, database.InsertMessages(b.Context(), []db.Message{msg}))
+	}
+	raw, err := sql.Open("sqlite3", database.Path())
+	require.NoError(b, err)
+	b.Cleanup(func() { _ = raw.Close() })
+	engine := NewEngine(b.Context(), database, EngineConfig{Machine: "local"})
+	b.Cleanup(engine.Close)
+	for b.Loop() {
+		b.StopTimer()
+		_, err := raw.ExecContext(b.Context(), `DELETE FROM session_repository_touches; DELETE FROM stats WHERE key='repository_touches_backfill_v1'`)
+		require.NoError(b, err)
+		b.StartTimer()
+		require.NoError(b, engine.backfillRepositoryTouches(b.Context()))
+	}
+}
+
+func TestNativeParserRepositoryTouchExport(t *testing.T) {
+	for _, agent := range []parser.AgentType{parser.AgentClaude, parser.AgentCodex} {
+		t.Run(string(agent), func(t *testing.T) {
+			root := t.TempDir()
+			for _, name := range []string{"app", "lib"} {
+				require.NoError(t, os.MkdirAll(filepath.Join(root, name, ".git"), 0o755))
+				require.NoError(t, os.WriteFile(filepath.Join(root, name, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/"+name+".git\n"), 0o644))
+			}
+			const uuid = "019eb791-cf7d-75c1-8439-9ed74c1229e1"
+			const start = "2026-07-28T12:00:00Z"
+			const end = "2026-07-28T12:01:00Z"
+			sourceRoot := filepath.Join(root, "sources")
+			var path, content string
+			if agent == parser.AgentClaude {
+				path = filepath.Join(sourceRoot, "project", uuid+".jsonl")
+				content = testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("work", start, root), testjsonl.ClaudeAssistantJSON([]map[string]any{
+					{"type": "tool_use", "id": "a", "name": "Read", "input": map[string]any{"file_path": filepath.Join(root, "app", "file")}},
+					{"type": "tool_use", "id": "b", "name": "Read", "input": map[string]any{"file_path": filepath.Join(root, "lib", "file")}},
+				}, end))
+			} else {
+				path = filepath.Join(sourceRoot, "2026", "07", "28", "rollout-2026-07-28T12-00-00-"+uuid+".jsonl")
+				patch := "*** Begin Patch\n*** Update File: app/file\n@@\n-old\n+new\n*** Update File: lib/file\n@@\n-old\n+new\n*** End Patch"
+				content = testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(uuid, root, "codex_cli_rs", start), testjsonl.CodexMsgJSON("user", "work", start), testjsonl.CodexFunctionCallArgsJSON("apply_patch", map[string]any{"patch": patch}, end))
+			}
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+			require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+			provider, ok := parser.NewProvider(agent, parser.ProviderConfig{Roots: []string{sourceRoot}, Machine: "local"})
+			require.True(t, ok)
+			sources, err := provider.Discover(t.Context())
+			require.NoError(t, err)
+			require.Len(t, sources, 1)
+			parsed, err := provider.Parse(t.Context(), parser.ParseRequest{Source: sources[0]})
+			require.NoError(t, err)
+			require.Len(t, parsed.Results, 1)
+			database := openTestDB(t)
+			require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
+			engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
+			t.Cleanup(engine.Close)
+			result := parsed.Results[0].Result
+			outcome := engine.writeBatchWithOutcome([]pendingWrite{{sess: result.Session, msgs: result.Messages}}, syncWriteDefault, true)
+			require.Equal(t, 1, outcome.writtenSessions)
+			require.Zero(t, outcome.failedSessions)
+			date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
+			day, err := database.ExportReportingDay(t.Context(), db.ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
+			require.NoError(t, err)
+			var app, lib bool
+			for _, entry := range day.Hours[12].Joint.Projects {
+				if entry.DisplayLabel == "app" {
+					app = true
+				}
+				if entry.DisplayLabel == "lib" {
+					lib = true
+				}
+			}
+			assert.True(t, app)
+			assert.True(t, lib)
+			for _, cell := range day.Hours[12].Joint.Cells {
+				if cell.AgentMinutes > 0 {
+					assert.Equal(t, "lib", cell.Project)
+					return
+				}
+			}
+			t.Fatal("missing reply activity")
+		})
+	}
+}
+
+func TestRepositoryTouchEngineBackfill(t *testing.T) {
+	database := openTestDB(t)
+	ctx := t.Context()
+	root := t.TempDir()
+	repo := filepath.Join(root, "app")
+	require.NoError(t, os.MkdirAll(filepath.Join(repo, ".git"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/app.git\n"), 0o644))
+	require.NoError(t, database.UpsertSession(ctx, db.Session{ID: "s", Agent: "codex", Machine: "local", Project: "notes", Cwd: root}))
+	msg := db.Message{SessionID: "s", Ordinal: 1, Role: "assistant"}
+	for i := 0; i < 100; i++ {
+		msg.ToolCalls = append(msg.ToolCalls, db.ToolCall{ToolName: "Bash"})
+	}
+	msg.ToolCalls = append(msg.ToolCalls, db.ToolCall{ToolUseID: "call", ToolName: "Read", InputJSON: `{"path":"app/file"}`})
+	require.NoError(t, database.InsertMessages(ctx, []db.Message{msg}))
+	raw, err := sql.Open("sqlite3", database.Path())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = raw.Close() })
+	_, err = raw.ExecContext(ctx, `DELETE FROM stats WHERE key='repository_touches_backfill_v1'`)
+	require.NoError(t, err)
+	first, err := database.RepositoryBackfillCalls(ctx)
+	require.NoError(t, err)
+	require.Len(t, first, 100)
+	require.NoError(t, database.ApplyRepositoryBackfill(ctx, first))
+	engine := NewEngine(ctx, database, EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+	require.NoError(t, engine.BackfillProjectIdentitySnapshots(ctx))
+	var count int
+	require.NoError(t, raw.QueryRowContext(ctx, `SELECT COUNT(*) FROM session_repository_touches WHERE session_id='s'`).Scan(&count))
+	assert.Equal(t, 1, count)
+	var cursor string
+	require.NoError(t, raw.QueryRowContext(ctx, `SELECT value FROM stats WHERE key='repository_touches_backfill_v1'`).Scan(&cursor))
+	assert.Equal(t, "done", cursor)
+	require.NoError(t, os.Remove(filepath.Join(repo, ".git", "config")))
+	require.NoError(t, os.Remove(filepath.Join(repo, ".git")))
+	require.NoError(t, os.Remove(repo))
+	require.NoError(t, engine.BackfillProjectIdentitySnapshots(ctx))
+	require.NoError(t, raw.QueryRowContext(ctx, `SELECT COUNT(*) FROM session_repository_touches WHERE session_id='s'`).Scan(&count))
+	assert.Equal(t, 1, count)
+}
 
 func TestObserveRepositoryTouches(t *testing.T) {
 	database := openTestDB(t)
@@ -45,6 +186,8 @@ func TestSyncRepositoryTouchSurvivesDeletedCheckout(t *testing.T) {
 			database := openTestDB(t)
 			require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
 			root := t.TempDir()
+			require.NoError(t, os.Mkdir(filepath.Join(root, ".git"), 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(root, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/parent.git\n"), 0o644))
 			require.NoError(t, os.MkdirAll(filepath.Join(root, "app", ".git"), 0o755))
 			require.NoError(t, os.WriteFile(filepath.Join(root, "app", ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/app.git\n"), 0o644))
 			gitDir := filepath.Join(root, "lib", ".git")
@@ -70,7 +213,6 @@ func TestSyncRepositoryTouchSurvivesDeletedCheckout(t *testing.T) {
 			require.Zero(t, outcome.failedSessions)
 			require.NoError(t, os.Remove(filepath.Join(root, "lib-worktree", ".git")))
 			require.NoError(t, os.Remove(filepath.Join(root, "lib-worktree")))
-			engine.disableProjectDiscovery = true
 			engine.projectIdentityCache = nil
 			outcome = engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
 			require.Equal(t, 1, outcome.writtenSessions)

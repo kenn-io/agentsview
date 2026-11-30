@@ -8,6 +8,8 @@ import (
 	"math"
 	"sort"
 	"strings"
+
+	"go.kenn.io/agentsview/internal/export"
 )
 
 // ErrArtifactExportLimit identifies a deterministic session-shape violation
@@ -187,23 +189,26 @@ func attachArtifactNestedCollectionsTx(
 		call  ToolCall
 	}
 	rows, err := tx.QueryContext(ctx, `
-		SELECT id, message_id, session_id, tool_name, category,
-			tool_use_id, input_json, skill_name,
-			result_content_length, result_content, subagent_session_id,
-			file_path, call_index
-		FROM tool_calls
-		WHERE session_id = ?
+		SELECT t.id, t.message_id, t.session_id, t.tool_name, t.category,
+			t.tool_use_id, t.input_json, t.skill_name,
+			t.result_content_length, t.result_content, t.subagent_session_id,
+			t.file_path, t.call_index, r.observation, r.call_digest, r.tool_use_id, r.tool_name
+		FROM tool_calls t JOIN messages m ON m.id=t.message_id
+		LEFT JOIN session_repository_touches r ON r.session_id=t.session_id AND r.message_ordinal=m.ordinal AND r.call_index=COALESCE(t.call_index,0)
+		WHERE t.session_id = ?
 		LIMIT ?`, sessionID, limits.SessionToolCalls+1)
 	if err != nil {
 		return fmt.Errorf("loading bounded artifact tool calls: %w", err)
 	}
 	defer rows.Close()
 	toolCalls := make([]toolCallRow, 0)
+	var identityScope export.IdentityScope
 	for rows.Next() {
 		var row toolCallRow
 		var toolUseID, inputJSON, skillName sql.NullString
 		var subagentSessionID, resultContent sql.NullString
 		var filePath sql.NullString
+		var observation, digest, touchID, touchName sql.NullString
 		var resultLen sql.NullInt64
 		var callIndex sql.NullInt64
 		if err := rows.Scan(
@@ -211,7 +216,7 @@ func attachArtifactNestedCollectionsTx(
 			&row.call.ToolName, &row.call.Category,
 			&toolUseID, &inputJSON, &skillName,
 			&resultLen, &resultContent, &subagentSessionID,
-			&filePath, &callIndex,
+			&filePath, &callIndex, &observation, &digest, &touchID, &touchName,
 		); err != nil {
 			_ = rows.Close()
 			return fmt.Errorf("scanning bounded artifact tool call: %w", err)
@@ -239,6 +244,33 @@ func attachArtifactNestedCollectionsTx(
 		}
 		if callIndex.Valid {
 			row.call.CallIndex = int(callIndex.Int64)
+		}
+		if observation.Valid && digest.String == repositoryCallDigest(row.call.InputJSON, row.call.FilePath) && touchID.String == row.call.ToolUseID && touchName.String == row.call.ToolName {
+			evidence, err := decodeRepositoryObservation(observation.String)
+			if err != nil {
+				rows.Close()
+				return fmt.Errorf("decoding artifact repository touch: %w", err)
+			}
+			if evidence.Reference != nil {
+				row.call.RepositoryReference = evidence.Reference
+			} else {
+				if identityScope.ArchiveID == "" {
+					identityScope.ArchiveID, identityScope.ArchiveSalt, err = reportingArchiveScope(ctx, tx)
+					if err != nil {
+						rows.Close()
+						return err
+					}
+				}
+				obs := *evidence.Identity
+				label := export.SafeProjectDisplayLabel(obs.Project)
+				if _, ok := export.NormalizeGitRemote(obs.GitRemote); !ok {
+					label = "Local repository"
+				}
+				ref := export.ResolveProjectReferenceFromObservation(obs, identityScope)
+				if ref.Identity != nil && label != "" {
+					row.call.RepositoryReference = &export.ProjectReference{DisplayLabel: label, Resolution: ref.Resolution, Identity: export.ProjectCatalogIdentity(ref.Identity)}
+				}
+			}
 		}
 		toolCalls = append(toolCalls, row)
 	}

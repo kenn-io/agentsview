@@ -32,22 +32,6 @@ type BackgroundMigrationStatus struct {
 func ensureProjectIdentityBackfillQueuedTx(
 	ctx context.Context, tx *sql.Tx,
 ) error {
-	var touchDone bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM stats WHERE key=? AND value='done')`, repositoryBackfillCursorKey).Scan(&touchDone); err != nil {
-		return err
-	}
-	if !touchDone {
-		var hasCalls bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tool_calls t JOIN sessions s ON s.id=t.session_id WHERE s.agent IN ('claude','codex'))`).Scan(&hasCalls); err != nil {
-			return err
-		}
-		if !hasCalls {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO stats (key,value) VALUES (?, 'done') ON CONFLICT(key) DO UPDATE SET value='done'`, repositoryBackfillCursorKey); err != nil {
-				return err
-			}
-			touchDone = true
-		}
-	}
 	var state string
 	err := tx.QueryRowContext(ctx, `
 		SELECT state FROM background_migrations WHERE name = ?`,
@@ -63,7 +47,7 @@ func ensureProjectIdentityBackfillQueuedTx(
 			`SELECT value FROM stats WHERE key = ?`,
 			projectIdentityBackfillVerifiedKey,
 		).Scan(&verified)
-		if verifyErr == nil && verified == "1" && touchDone {
+		if verifyErr == nil && verified == "1" {
 			return nil
 		}
 		if verifyErr != nil && !errors.Is(verifyErr, sql.ErrNoRows) {
@@ -84,7 +68,7 @@ func ensureProjectIdentityBackfillQueuedTx(
 		)`).Scan(&missing); err != nil {
 		return fmt.Errorf("checking project identity backfill candidates: %w", err)
 	}
-	if !missing && touchDone {
+	if !missing {
 		if state == "completed" {
 			if _, err := tx.ExecContext(ctx, `
 				INSERT INTO stats (key, value) VALUES (?, '1')
@@ -175,14 +159,6 @@ func (db *DB) projectIdentityBackfillStatus(ctx context.Context, countPending bo
 	)
 	if err == nil {
 		if status.State == "completed" {
-			var touchDone bool
-			if err := db.getReader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM stats WHERE key=? AND value='done')`, repositoryBackfillCursorKey).Scan(&touchDone); err != nil {
-				return status, err
-			}
-			if !touchDone {
-				status.State = "pending"
-				return status, nil
-			}
 			var verified string
 			verifyErr := db.getReader().QueryRowContext(ctx,
 				`SELECT value FROM stats WHERE key = ?`,
@@ -223,11 +199,7 @@ func (db *DB) projectIdentityBackfillStatus(ctx context.Context, countPending bo
 		return status, err
 	}
 	status.TotalItems = missing
-	var touchDone bool
-	if err := db.getReader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM stats WHERE key=? AND value='done')`, repositoryBackfillCursorKey).Scan(&touchDone); err != nil {
-		return status, err
-	}
-	if missing == 0 && touchDone {
+	if missing == 0 {
 		status.State = "not_needed"
 	} else {
 		status.State = "pending"

@@ -22,9 +22,10 @@ func (e *Engine) backfillRepositoryTouches(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		resolve := e.loadWorktreeProjectResolverContext(ctx)
 		for i := range calls {
 			msg := db.Message{Ordinal: calls[i].Ordinal, ToolCalls: []db.ToolCall{calls[i].Call}}
-			e.observeRepositoryTouches(ctx, calls[i].Session, []db.Message{msg})
+			e.observeRepositoryTouchesWithResolver(calls[i].Session, []db.Message{msg}, resolve)
 			calls[i].Call = msg.ToolCalls[0]
 		}
 		if err := e.db.ApplyRepositoryBackfill(ctx, calls); err != nil {
@@ -38,13 +39,16 @@ func (e *Engine) backfillRepositoryTouches(ctx context.Context) error {
 
 // observeRepositoryTouches captures evidence while the local checkout exists.
 func (e *Engine) observeRepositoryTouches(ctx context.Context, session db.Session, msgs []db.Message) {
+	e.observeRepositoryTouchesWithResolver(session, msgs, e.loadWorktreeProjectResolverContext(ctx))
+}
+
+func (e *Engine) observeRepositoryTouchesWithResolver(session db.Session, msgs []db.Message, resolve worktreeProjectResolver) {
 	if session.Agent != string(parser.AgentClaude) && session.Agent != string(parser.AgentCodex) {
 		return
 	}
 	if session.Machine == "" {
 		session.Machine = "local"
 	}
-	resolve := e.loadWorktreeProjectResolverContext(ctx)
 	for i := range msgs {
 		for j := range msgs[i].ToolCalls {
 			call := &msgs[i].ToolCalls[j]
@@ -53,7 +57,14 @@ func (e *Engine) observeRepositoryTouches(ctx context.Context, session db.Sessio
 			path := call.FilePath
 			directoryTarget := false
 			if path == "" {
-				for _, key := range []string{"file_path", "notebook_path", "path", "workdir", "cwd"} {
+				path = parser.ResolveFilePathFromJSON(call.InputJSON)
+				if value, ok := fields["notebook_path"].(string); path == "" && ok {
+					path = value
+				}
+				for _, key := range []string{"workdir", "cwd"} {
+					if path != "" {
+						break
+					}
 					if value, ok := fields[key].(string); ok && strings.TrimSpace(value) != "" {
 						path = value
 						directoryTarget = key == "workdir" || key == "cwd"

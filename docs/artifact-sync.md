@@ -127,3 +127,8 @@ database from backup, keep only one active writer for that restored origin.
   `agentsview source sync --full --target <folder>` on the computer that
   fetched it. Computers that run an older AgentsView version skip these
   chats until AgentsView on those computers is upgraded.
+- Repository attribution evidence travels with tool calls as a remote
+  identity or an opaque local identity. The evidence omits local root paths and
+  names of repositories without remotes. Older installations defer sessions
+  carrying this evidence until they are upgraded. Tool inputs and file paths
+  remain part of the existing trusted-folder exchange.

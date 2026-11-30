@@ -16,7 +16,7 @@ import (
 type reportingTouch struct {
 	ordinal, callIndex int
 	timestamp          string
-	observation        export.ProjectIdentityObservation
+	evidence           repositoryObservation
 	project            string
 }
 
@@ -64,18 +64,22 @@ func loadReportingReplies(ctx context.Context, tx *sql.Tx, sessions []activity.S
 		if err := rows.Close(); err != nil {
 			return err
 		}
-		rows, err = tx.QueryContext(ctx, `SELECT r.session_id,r.message_ordinal,r.call_index,COALESCE(m.timestamp,''),r.observation FROM session_repository_touches r JOIN messages m ON m.session_id=r.session_id AND m.ordinal=r.message_ordinal WHERE r.session_id IN (SELECT value FROM json_each(?)) ORDER BY r.session_id,r.message_ordinal,r.call_index`, string(encoded))
+		rows, err = tx.QueryContext(ctx, `SELECT r.session_id,r.message_ordinal,r.call_index,COALESCE(m.timestamp,''),r.observation,r.call_digest,COALESCE(t.input_json,''),COALESCE(t.file_path,'') FROM session_repository_touches r JOIN messages m ON m.session_id=r.session_id AND m.ordinal=r.message_ordinal JOIN tool_calls t ON t.message_id=m.id AND COALESCE(t.call_index,0)=r.call_index AND COALESCE(t.tool_use_id,'')=r.tool_use_id AND t.tool_name=r.tool_name WHERE r.session_id IN (SELECT value FROM json_each(?)) ORDER BY r.session_id,r.message_ordinal,r.call_index`, string(encoded))
 		if err != nil {
 			return err
 		}
 		for rows.Next() {
-			var id, raw string
+			var id, raw, digest, input, path string
 			var touch reportingTouch
-			if err := rows.Scan(&id, &touch.ordinal, &touch.callIndex, &touch.timestamp, &raw); err != nil {
+			if err := rows.Scan(&id, &touch.ordinal, &touch.callIndex, &touch.timestamp, &raw, &digest, &input, &path); err != nil {
 				rows.Close()
 				return err
 			}
-			if err := json.Unmarshal([]byte(raw), &touch.observation); err != nil {
+			if digest != repositoryCallDigest(input, path) {
+				continue
+			}
+			touch.evidence, err = decodeRepositoryObservation(raw)
+			if err != nil {
 				rows.Close()
 				return fmt.Errorf("decode repository touch: %w", err)
 			}
@@ -113,18 +117,36 @@ func (r reportingReplies) partitionTouches(scope export.IdentityScope, projects 
 			result[id][i].touches = append([]reportingTouch(nil), reply.touches...)
 			for j := range result[id][i].touches {
 				touch := &result[id][i].touches[j]
-				obs := touch.observation
-				base := export.BuildProjectsMapWithScope([]string{obs.Project}, []export.ProjectIdentityObservation{obs}, scope)
-				ref := export.ResolveProjectReferenceFromObservation(obs, scope)
-				sessions := map[string]activity.SessionMeta{"touch": {SessionID: "touch", Project: obs.Project}}
+				var label string
+				var ref export.ProjectReference
+				var observations []export.ProjectIdentityObservation
+				if touch.evidence.Identity != nil {
+					obs := *touch.evidence.Identity
+					if _, ok := export.NormalizeGitRemote(obs.GitRemote); !ok {
+						obs.Project = "Local repository"
+					}
+					label = obs.Project
+					observations = []export.ProjectIdentityObservation{obs}
+					ref = export.ResolveProjectReferenceFromObservation(obs, scope)
+				} else {
+					ref = *touch.evidence.Reference
+					label = ref.DisplayLabel
+				}
+				base := export.BuildProjectsMapWithScope([]string{label}, observations, scope)
+				ref.ProjectKey = base[label].ProjectKey
+				sessions := map[string]activity.SessionMeta{"touch": {SessionID: "touch", Project: label}}
 				groups, _, groupLabels := partitionReportingProjects(sessions, base, map[string]export.ProjectReference{"touch": ref})
 				touch.project = sessions["touch"].Project
 				for key, value := range groups {
-					entry := base[obs.Project]
+					entry := base[label]
+					entry.Resolution, entry.Identity = ref.Resolution, export.ProjectCatalogIdentity(ref.Identity)
 					entry.ProjectKey = key
 					entry.DisplayLabel = value.DisplayLabel
 					projects[key] = entry
 					labels[key] = groupLabels[key]
+					if ref.Identity != nil && ref.Identity.Kind == export.ProjectKindMachineRoot {
+						labels[key] = ref.Identity.Key
+					}
 				}
 			}
 		}

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"sort"
@@ -487,8 +488,40 @@ func reportingHoursFromMachineSource(
 	var groupLabels map[string]string
 	var replies reportingReplies
 	if export.IsJointReportingSchema(schemaVersion) {
-		projects, references, groupLabels = partitionReportingProjects(sessionByID, projects, source.references)
+		sessionReferences := source.references
 		if schemaVersion == export.ReportingTouchSchemaVersion {
+			projects = maps.Clone(projects)
+			sessionReferences = maps.Clone(source.references)
+			localEntry := export.BuildProjectsMapWithScope([]string{"Local repository"}, nil, source.archiveScope)["Local repository"]
+			projects["Local repository"] = localEntry
+			for id, session := range sessionByID {
+				ref := sessionReferences[id]
+				if ref.Identity == nil || ref.Identity.Kind != export.ProjectKindMachineRoot {
+					continue
+				}
+				session.Project = "Local repository"
+				sessionByID[id] = session
+				ref.ProjectKey = localEntry.ProjectKey
+				sessionReferences[id] = ref
+			}
+		}
+		projects, references, groupLabels = partitionReportingProjects(sessionByID, projects, sessionReferences)
+		if schemaVersion == export.ReportingTouchSchemaVersion {
+			for id, session := range sessionByID {
+				ref := references[id]
+				if ref.Identity != nil {
+					if ref.Identity.Kind == export.ProjectKindMachineRoot {
+						groupLabels[session.Project] = ref.Identity.Key
+					}
+					continue
+				}
+				if groupLabels[session.Project] == "" {
+					continue
+				}
+				entry := projects[session.Project]
+				entry.DisplayLabel = "Local repository"
+				projects[session.Project] = entry
+			}
 			replies = source.replies.partitionTouches(source.archiveScope, projects, groupLabels)
 		}
 		sessions = slices.Clone(sessions)
@@ -544,43 +577,34 @@ func reportingHoursFromMachineSource(
 			last, _ := slices.BinarySearchFunc(dayCandidates, hourEnd, candidateStartsAt)
 			candidates = dayCandidates[first:last:last]
 		}
-		aggregate := activity.AggregateCandidates
-		if export.IsJointReportingSchema(schemaVersion) {
-			aggregate = activity.AggregateCandidatesWithJointActivity
+		var report activity.Report
+		hour := quietReportingHour(hourStart, schemaVersion, bucket)
+		hourHasUsage := false
+		if schemaVersion != export.ReportingTouchSchemaVersion || len(projectKeys) == 0 {
+			aggregate := activity.AggregateCandidates
+			if export.IsJointReportingSchema(schemaVersion) && schemaVersion != export.ReportingTouchSchemaVersion {
+				aggregate = activity.AggregateCandidatesWithJointActivity
+			}
+			var aggregateErr error
+			report, aggregateErr = aggregate(ctx, activity.Params{
+				RangeStart: hourStart, RangeEnd: hourEnd, Loc: time.UTC, EffectiveEnd: hourEnd,
+				GapCapSeconds: query.GapCapSeconds, Bucket: query.Bucket,
+			}, append([]activity.SessionMeta(nil), sessions...), candidates, activityUsage)
+			if aggregateErr != nil {
+				return nil, fmt.Errorf("aggregate reporting hour %s: %w", hourStart.Format("2006-01-02-15"), aggregateErr)
+			}
+			activity.SanitizeProjectLabels(&report, projects)
+			var conversionErr error
+			hour, conversionErr = reportingHourFromActivity(hourStart, report, schemaVersion)
+			if conversionErr != nil {
+				return nil, fmt.Errorf("convert reporting hour %s: %w", hourStart.Format("2006-01-02-15"), conversionErr)
+			}
+			var usageErr error
+			hour.Usage, hourHasUsage, usageErr = reportingUsageForHour(hourStart, hourEnd, usage, sessionByID, projects)
+			if usageErr != nil {
+				return nil, usageErr
+			}
 		}
-		report, aggregateErr := aggregate(ctx, activity.Params{
-			RangeStart:    hourStart,
-			RangeEnd:      hourEnd,
-			Loc:           time.UTC,
-			EffectiveEnd:  hourEnd,
-			GapCapSeconds: query.GapCapSeconds,
-			Bucket:        query.Bucket,
-		}, append([]activity.SessionMeta(nil), sessions...), candidates, activityUsage)
-		if aggregateErr != nil {
-			return nil, fmt.Errorf(
-				"aggregate reporting hour %s: %w",
-				hourStart.Format("2006-01-02-15"),
-				aggregateErr,
-			)
-		}
-		activity.SanitizeProjectLabels(&report, projects)
-		hour, conversionErr := reportingHourFromActivity(
-			hourStart, report, schemaVersion,
-		)
-		if conversionErr != nil {
-			return nil, fmt.Errorf(
-				"convert reporting hour %s: %w",
-				hourStart.Format("2006-01-02-15"),
-				conversionErr,
-			)
-		}
-		reportingUsage, hourHasUsage, usageErr := reportingUsageForHour(
-			hourStart, hourEnd, usage, sessionByID, projects,
-		)
-		if usageErr != nil {
-			return nil, usageErr
-		}
-		hour.Usage = reportingUsage
 		if schemaVersion == export.ReportingTouchSchemaVersion {
 			selected := make(map[string]bool, len(projectKeys))
 			for _, key := range projectKeys {

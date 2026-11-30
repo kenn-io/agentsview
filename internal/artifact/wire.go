@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 )
 
@@ -53,11 +54,13 @@ const (
 	// Segment v2 adds the optional prompt_source provenance field on
 	// message records. Segment v3 adds the optional provider_id billing
 	// field. Segment v4 adds reasoning_effort, and v5 adds dialogue_text
-	// and ranges that reconstruct it from content.
+	// and ranges that reconstruct it from content. Segment v6 adds per-call
+	// repository identity evidence.
 	// Earlier segments still decode with missing fields empty. Export writes
 	// the lowest version that holds every record in the segment.
 	messageSegmentPreDialogueVersion = 4
-	messageSegmentFormatVersion      = 5
+	messageSegmentDialogueVersion    = 5
+	messageSegmentFormatVersion      = 6
 	messageSegmentMinDecodeVersion   = 1
 	metadataEventFormatVersion       = 1
 )
@@ -259,17 +262,18 @@ type segmentMessage struct {
 }
 
 type segmentToolCall struct {
-	CallIndex           int                  `json:"call_index"`
-	ToolName            string               `json:"tool_name"`
-	Category            string               `json:"category,omitempty"`
-	ToolUseID           string               `json:"tool_use_id,omitempty"`
-	InputJSON           string               `json:"input_json,omitempty"`
-	FilePath            string               `json:"file_path,omitempty"`
-	SkillName           string               `json:"skill_name,omitempty"`
-	ResultContentLength int                  `json:"result_content_length,omitempty"`
-	ResultContent       string               `json:"result_content,omitempty"`
-	SubagentSessionID   string               `json:"subagent_session_id,omitempty"`
-	ResultEvents        []segmentResultEvent `json:"result_events,omitempty"`
+	RepositoryReference *export.ProjectReference `json:"repository_reference,omitempty"`
+	CallIndex           int                      `json:"call_index"`
+	ToolName            string                   `json:"tool_name"`
+	Category            string                   `json:"category,omitempty"`
+	ToolUseID           string                   `json:"tool_use_id,omitempty"`
+	InputJSON           string                   `json:"input_json,omitempty"`
+	FilePath            string                   `json:"file_path,omitempty"`
+	SkillName           string                   `json:"skill_name,omitempty"`
+	ResultContentLength int                      `json:"result_content_length,omitempty"`
+	ResultContent       string                   `json:"result_content,omitempty"`
+	SubagentSessionID   string                   `json:"subagent_session_id,omitempty"`
+	ResultEvents        []segmentResultEvent     `json:"result_events,omitempty"`
 }
 
 type segmentResultEvent struct {
@@ -328,6 +332,9 @@ func ValidateRawSource(raw *RawSourceRef) error {
 func encodeSegment(msgs []db.Message) ([]byte, error) {
 	version := messageSegmentPreDialogueVersion
 	if slices.ContainsFunc(msgs, func(msg db.Message) bool { return msg.DialogueText != nil }) {
+		version = messageSegmentDialogueVersion
+	}
+	if slices.ContainsFunc(msgs, messageHasRepositoryTouch) {
 		version = messageSegmentFormatVersion
 	}
 	var buf bytes.Buffer
@@ -341,6 +348,10 @@ func encodeSegment(msgs []db.Message) ([]byte, error) {
 		buf.Write(data)
 	}
 	return buf.Bytes(), nil
+}
+
+func messageHasRepositoryTouch(msg db.Message) bool {
+	return slices.ContainsFunc(msg.ToolCalls, func(call db.ToolCall) bool { return call.RepositoryReference != nil })
 }
 
 // Limit range overhead and fall back to literal dialogue for fragmented text.
@@ -416,6 +427,7 @@ func segmentMessageFromDB(msg db.Message) segmentMessage {
 		record.ToolCalls = make([]segmentToolCall, len(msg.ToolCalls))
 		for i, call := range msg.ToolCalls {
 			record.ToolCalls[i] = segmentToolCall{
+				RepositoryReference: call.RepositoryReference,
 				CallIndex:           i,
 				ToolName:            call.ToolName,
 				Category:            call.Category,
