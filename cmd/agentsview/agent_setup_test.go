@@ -523,13 +523,14 @@ func TestAgentSetupInstallsSessionStartHook(t *testing.T) {
 			self, err := os.Executable()
 			require.NoError(t, err)
 			hookArguments := []string{"memory", "session-start", "--hook"}
-			// Shell-form hooks quote the path; Claude Code's Windows exec form
-			// stores it apart from the arguments, joined above.
-			shellForm, err := agenthook.BuildCommand(self, hookArguments...)
+			// Kit quotes the path in whichever form the agent runs on this OS;
+			// Claude Code's Windows exec form stores it apart from the
+			// arguments, joined above.
+			forms, err := agenthook.BuildCommand(self, hookArguments...)
 			require.NoError(t, err)
-			execForm := self + " " + strings.Join(hookArguments, " ")
+			want := []string{forms.Native, forms.POSIX, forms.Windows, forms.PowerShell, self + " " + strings.Join(hookArguments, " ")}
 			require.Condition(t, func() bool {
-				return slices.Contains(commands, shellForm.Native) || slices.Contains(commands, execForm)
+				return slices.ContainsFunc(commands, func(command string) bool { return slices.Contains(want, command) })
 			}, "no hook runs %q: %q", self, commands)
 		})
 	}
