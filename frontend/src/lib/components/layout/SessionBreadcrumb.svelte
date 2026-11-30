@@ -388,7 +388,7 @@
       }}
       onblur={submitRename}
     />
-    {#if renameError}<span class="rename-error" role="alert">{renameError}</span>{/if}
+    {#if renameError}<span class="rename-error" role="alert" title={renameError}>{renameError}</span>{/if}
   {:else}
     <span class="breadcrumb-current">
       {session?.display_name ?? session?.project ?? ""}
@@ -1039,7 +1039,10 @@
   }
 
   @media (max-width: 640px) {
+    /* Positioned so the Resume menu and its feedback panel can align to
+       the header's right edge. */
     .session-breadcrumb {
+      position: relative;
       gap: 4px;
       padding: 0 6px;
     }
@@ -1080,6 +1083,25 @@
       min-width: 6em;
     }
 
+    /* A rename error shares the row with the input. It is capped and
+       ellipsized, and the input gives up part of its minimum while the
+       error shows, so the pair needs little more room than the title did
+       and the actions stay on screen. The full text stays in the DOM for
+       assistive technology and in the tooltip. */
+    .rename-input:has(+ .rename-error) {
+      flex-basis: 3em;
+      min-width: 3em;
+    }
+
+    .rename-error {
+      flex: 0 1 auto;
+      min-width: 0;
+      max-width: 2em;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+
     .breadcrumb-meta {
       gap: 1px;
     }
@@ -1092,6 +1114,8 @@
       align-items: center;
       gap: 1px;
       min-width: 48px;
+      padding-bottom: 8px;
+      margin-bottom: -8px;
       overflow-x: auto;
     }
 

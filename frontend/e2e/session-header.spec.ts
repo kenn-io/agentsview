@@ -479,3 +479,137 @@ for (const locale of PHONE_LOCALES) {
     }
   });
 }
+
+test("the 320px Resume menu opens from the header's right edge inside the screen", async ({
+  page,
+}) => {
+  await openPhoneHeader(page, "en");
+  await page.locator(".session-breadcrumb .resume-btn").click();
+  const menu = page.locator(".session-breadcrumb .open-menu");
+  await expect(menu).toBeVisible();
+  // The menu belongs to the open group, outside the metadata scroller, so
+  // the scroller cannot clip it.
+  expect(await menu.evaluate((el) => el.closest(".meta-groups") === null)).toBe(true);
+  const header = await box(page, ".session-breadcrumb");
+  const placed = (await menu.boundingBox())!;
+  expect(placed.x).toBeGreaterThanOrEqual(0);
+  expect(placed.x + placed.width).toBeLessThanOrEqual(320);
+  expect(header.x + header.width - (placed.x + placed.width)).toBeCloseTo(6, 0);
+  expect(placed.y).toBeGreaterThanOrEqual(header.y + header.height);
+  await expect(menu.locator(".open-menu-item", { hasText: "Windows Terminal" })).toBeVisible();
+});
+
+test("phone Resume feedback names what happened in a visible status panel", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: async () => {} },
+      configurable: true,
+    });
+  });
+  await openPhoneHeader(page, "en");
+  await page.route("**/api/v1/sessions/*/resume", (route) =>
+    route.fulfill({
+      json: { launched: false, command: "claude --resume synthetic-session", cwd: "/tmp/synthetic" },
+    }),
+  );
+  const trigger = page.locator(".session-breadcrumb .resume-btn");
+  const before = (await trigger.boundingBox())!;
+  await trigger.click();
+  await page.locator(".open-menu-item", { hasText: "Copy command" }).click();
+
+  const status = page.locator(".session-breadcrumb").getByRole("status");
+  await expect(status).toHaveText("Command copied!");
+  await expect(status).toBeVisible();
+  await expect(page.locator(".resume-btn.has-feedback-success")).toBeVisible();
+  const header = await box(page, ".session-breadcrumb");
+  const panel = (await status.boundingBox())!;
+  // Below the header, so it takes none of the header's width.
+  expect(panel.y).toBeGreaterThanOrEqual(header.y + header.height);
+  expect(panel.x).toBeGreaterThanOrEqual(0);
+  expect(panel.x + panel.width).toBeLessThanOrEqual(320);
+  expect(await status.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  // The trigger stays compact.
+  expect((await trigger.boundingBox())!.width).toBeLessThanOrEqual(before.width + 0.5);
+  await expectPhoneHeaderFits(page, "copied feedback");
+  await page.unrouteAll({ behavior: "wait" });
+});
+
+test("a failed rename at 320px ellipsizes its error and keeps every action on screen", async ({
+  page,
+}) => {
+  await openPhoneHeader(page, "en");
+  const message =
+    "Synthetic rename failure: the archive could not save this display name right now";
+  await page.route("**/api/v1/sessions/*/rename", (route) =>
+    route.fulfill({ status: 400, json: { error: message } }),
+  );
+  await page.locator(".session-breadcrumb .actions-btn").click();
+  await page.locator(".actions-menu-item:has(+ .actions-menu-item.danger)").click();
+  const input = page.locator(".session-breadcrumb .rename-input");
+  await expect(input).toBeFocused();
+  await input.fill("Synthetic name");
+  await input.press("Enter");
+
+  const error = page.locator(".session-breadcrumb .rename-error");
+  // The full text stays available to assistive technology.
+  await expect(error).toHaveText(message);
+  await expect(error).toHaveAttribute("title", message);
+  await expect(error).toBeVisible();
+  await expectPhoneHeaderFits(page, "rename error");
+  const layout = await error.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const meta = document.querySelector(".session-breadcrumb .breadcrumb-meta")!;
+    return {
+      width: r.width,
+      right: r.right,
+      metaLeft: meta.getBoundingClientRect().left,
+      clipped: el.scrollWidth > el.clientWidth,
+    };
+  });
+  expect(layout.width).toBeGreaterThan(8);
+  expect(layout.clipped).toBe(true);
+  expect(layout.right).toBeLessThanOrEqual(layout.metaLeft + 0.5);
+  await page.unrouteAll({ behavior: "wait" });
+});
+
+test("the plan usage popup opens inside a 320px screen after scrolling into view", async ({
+  page,
+}) => {
+  // A plan usage outcome without figures gives any session the popup.
+  await page.route("**/api/v1/sessions/*/usage**", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    await route.fulfill({
+      response,
+      json: { ...body, plan_usage: { outcome_kind: "settled_no_row" } },
+    });
+  });
+  await openPhoneHeader(page, "en");
+  const trigger = page.locator(".session-breadcrumb .plan-usage-trigger");
+  const meta = page.locator(".session-breadcrumb .meta-groups");
+  await expect(trigger).toBeAttached();
+  await meta.evaluate((el) => {
+    const trigger = el.querySelector(".plan-usage-trigger")!.getBoundingClientRect();
+    el.scrollLeft += trigger.left - el.getBoundingClientRect().left;
+  });
+  const visibleTrigger = await trigger.evaluate((el) => {
+    const trigger = el.getBoundingClientRect();
+    const viewport = el.closest(".meta-groups")!.getBoundingClientRect();
+    return {
+      x: (Math.max(trigger.left, viewport.left) + Math.min(trigger.right, viewport.right)) / 2,
+      y: trigger.top + trigger.height / 2,
+    };
+  });
+  await page.mouse.click(visibleTrigger.x, visibleTrigger.y);
+  const menu = page.locator(".session-breadcrumb .plan-usage-menu");
+  await expect(menu.locator(".plan-usage-headline")).toBeVisible();
+  await expect(async () => {
+    const placed = (await menu.boundingBox())!;
+    const anchor = (await trigger.boundingBox())!;
+    expect(placed.x).toBeGreaterThanOrEqual(0);
+    expect(placed.x + placed.width).toBeLessThanOrEqual(320);
+    expect(placed.y).toBeGreaterThanOrEqual(anchor.y + anchor.height - 0.5);
+    expect(placed.y + placed.height).toBeLessThanOrEqual(800);
+  }).toPass({ timeout: 1_500 });
+  await page.unrouteAll({ behavior: "wait" });
+});

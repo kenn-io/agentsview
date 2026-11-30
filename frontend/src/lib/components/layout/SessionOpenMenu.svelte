@@ -61,6 +61,15 @@
         <ChevronDownIcon size="10" aria-hidden="true" />
       {/if}
     </button>
+    <!-- Announces the outcome of a resume, open, or copy. Phones show it as
+         a short-lived panel below the header, since their trigger is only
+         an icon; wider screens show the same text in the trigger. -->
+    <span
+      class="open-feedback"
+      class:open-feedback--shown={openers.feedback !== ""}
+      class:open-feedback--error={openers.feedbackKind === "error"}
+      role="status"
+    >{openers.feedback}</span>
     {#if openers.menuOpen}
       <div class="open-menu">
         {#if openers.canLaunch}
@@ -210,9 +219,21 @@
     display: none;
   }
 
+  /* Wider screens show the feedback in the trigger, so the status region
+     is only read out. */
+  .open-feedback {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
   /* On phones the trigger is an icon, so the header fits its title,
-     metadata, and actions at 320px. Feedback shows as its status icon,
-     with the message in the tooltip. The button's aria-label names it. */
+     metadata, and actions at 320px. Feedback shows as its status icon in
+     the trigger and as a panel below the header, which takes no header
+     width. The button's aria-label names it. */
   @media (max-width: 640px) {
     .resume-btn {
       padding: 1px 6px;
@@ -224,6 +245,40 @@
 
     .resume-label {
       display: none;
+    }
+
+    /* The header is the containing block here, so the menu (placed
+       below) and the feedback panel line up with its right edge instead
+       of the trigger, which sits too far left at 320px for a menu to open
+       from it. */
+    .open-group {
+      position: static;
+    }
+
+    .open-feedback--shown {
+      top: 100%;
+      right: 6px;
+      width: auto;
+      height: auto;
+      max-width: calc(100% - 12px);
+      margin-top: 4px;
+      padding: 4px 8px;
+      overflow: visible;
+      clip-path: none;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      font-size: 11px;
+      color: var(--accent-green, #2ea043);
+      background: var(--bg-popover);
+      border: 1px solid var(--border-popover);
+      border-radius: var(--radius-md);
+      box-shadow: var(--shadow-lg);
+      z-index: var(--z-popover);
+      pointer-events: none;
+    }
+
+    .open-feedback--shown.open-feedback--error {
+      color: var(--accent-red, #e55);
     }
   }
 
@@ -241,6 +296,13 @@
     min-width: 200px;
     z-index: var(--z-popover);
     box-shadow: var(--shadow-lg);
+  }
+
+  @media (max-width: 640px) {
+    .open-menu {
+      right: 6px;
+      max-width: calc(100% - 12px);
+    }
   }
 
   .open-menu-item {
