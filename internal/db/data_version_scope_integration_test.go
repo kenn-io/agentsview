@@ -2630,3 +2630,84 @@ func TestClaudeSubagentContinuationSiblingMetaRefresh(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, got.DisplayName)
 }
+
+func TestDataVersion197ScopedUpgradeFixesSkillNamesAndPreservesIdentity(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	const id = "77777777-7777-4777-8777-777777777777"
+	sessionID := "codex:" + id
+	sourcePath := filepath.Join(root, "2026", "09", "01", "rollout-2026-09-01T10-00-00-"+id+".jsonl")
+	body := testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(id, root, "codex_cli_rs", "2026-09-01T10:00:00Z"),
+		testjsonl.CodexMsgJSON("user", "inspect skills", "2026-09-01T10:00:01Z"),
+		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call-1", `{"cmd":"d=~/.claude/plugins/cache/x/kenn/0.2.29/skills/scrub-private-data; cat $d/SKILL.md"}`, "2026-09-01T10:00:02Z"),
+		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call-2", `{"cmd":"for s in a b; do echo $s; cat $P/$s/SKILL.md; done"}`, "2026-09-01T10:00:03Z"),
+		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call-3", `{"cmd":"cat /nix/store/1wblblvsqzpzfcp114z7rr0xgfxkyqm0-SKILL.md/SKILL.md"}`, "2026-09-01T10:00:04Z"),
+		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call-4", `{"cmd":"cat /nix/store/zvn44cry56jxg9lqb6b9jb6cdwkbk9-hm_sqlopt/SKILL.md"}`, "2026-09-01T10:00:05Z"),
+		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call-5", `{"cmd":"cat /skills/0.3/SKILL.md"}`, "2026-09-01T10:00:06Z"),
+	)
+	dbtest.WriteTestFile(t, sourcePath, []byte(body))
+
+	database := dbtest.OpenTestDB(t)
+	cfg := sync.EngineConfig{
+		Machine:                           "local",
+		AgentDirs:                         map[parser.AgentType][]string{parser.AgentCodex: {root}},
+		DisableFilesystemProjectDiscovery: true,
+	}
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+
+	before, err := database.GetSession(ctx, sessionID)
+	require.NoError(t, err)
+	require.NotNil(t, before)
+	beforePath := database.GetSessionFilePath(ctx, sessionID)
+	require.Equal(t, sourcePath, beforePath)
+
+	// Simulate pre-197 archive state with stale junk skill names.
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE tool_calls SET skill_name = '$s' WHERE session_id = ?`, sessionID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET data_version = 196 WHERE id = ?`, sessionID); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `PRAGMA user_version = 196`)
+		return err
+	}))
+
+	dbPath := database.Path()
+	require.NoError(t, database.Close())
+
+	needsSync, fullRebuild, _, err := db.ArchiveResyncState(ctx, dbPath)
+	require.NoError(t, err)
+	assert.True(t, needsSync)
+	assert.False(t, fullRebuild, "data version 197 must upgrade in place without a full rebuild")
+
+	database, err = db.OpenIsolated(ctx, dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+
+	engine = sync.NewEngine(ctx, database, cfg)
+	t.Cleanup(engine.Close)
+	stats := engine.SyncAll(ctx, nil)
+	require.Zero(t, stats.Failed)
+	require.Equal(t, 1, stats.Synced)
+
+	after, err := database.GetSession(ctx, sessionID)
+	require.NoError(t, err)
+	require.NotNil(t, after)
+	assert.Equal(t, before.ID, after.ID)
+	assert.Equal(t, beforePath, database.GetSessionFilePath(ctx, sessionID))
+	assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(ctx, sessionID))
+
+	messages, err := database.GetAllMessages(ctx, sessionID)
+	require.NoError(t, err)
+	var skills []string
+	for _, msg := range messages {
+		for _, tc := range msg.ToolCalls {
+			skills = append(skills, tc.SkillName)
+		}
+	}
+	assert.Equal(t, []string{"scrub-private-data", "", "", "hm_sqlopt", ""}, skills)
+}

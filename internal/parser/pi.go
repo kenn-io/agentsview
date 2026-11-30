@@ -668,7 +668,11 @@ func piSkillURISkillName(path string) (string, bool) {
 		return "", false
 	}
 	name, err := url.PathUnescape(rest)
-	if err != nil || name == "" {
+	if err != nil {
+		return "", false
+	}
+	name = validateSkillName(name)
+	if name == "" {
 		return "", false
 	}
 	return name, true

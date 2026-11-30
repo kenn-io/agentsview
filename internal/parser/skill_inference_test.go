@@ -798,6 +798,347 @@ func TestSkillNameFromFrontmatterBoundsReadSize(t *testing.T) {
 	assert.Equal(t, "huge", skillNameFromPath(t.Context(), path, ""))
 }
 
+func TestInferSkillNameShellCommandsAndNixStore(t *testing.T) {
+	tests := []struct {
+		name string
+		cmd  string
+		want string
+	}{
+		{
+			name: "simple variable assignment substituted",
+			cmd:  "d=~/.claude/plugins/cache/x/kenn/0.2.29/skills/scrub-private-data; cat $d/SKILL.md",
+			want: "scrub-private-data",
+		},
+		{
+			name: "braced variable assignment substituted",
+			cmd:  "d=/a/b/foo; cat ${d}/SKILL.md",
+			want: "foo",
+		},
+		{
+			name: "double-quoted variable assignment substituted",
+			cmd:  `d="/a/b/foo"; cat "$d/SKILL.md"`,
+			want: "foo",
+		},
+		{
+			name: "exported variable assignment substituted",
+			cmd:  "export d=/a/b/foo && cat $d/SKILL.md",
+			want: "foo",
+		},
+		{
+			name: "newline-separated variable assignment substituted",
+			cmd:  "d=/a/b/foo\ncat $d/SKILL.md",
+			want: "foo",
+		},
+		{
+			name: "chained variable assignment substituted",
+			cmd:  "base=/a/b; d=$base/foo; cat $d/SKILL.md",
+			want: "foo",
+		},
+		{
+			name: "single-quoted variable stays unresolved",
+			cmd:  "d=/a/b/foo; cat '$d/SKILL.md'",
+			want: "",
+		},
+		{
+			name: "variable overwritten by command substitution rejected",
+			cmd:  "d=/a/b/foo; d=$(ls /skills); cat $d/SKILL.md",
+			want: "",
+		},
+		{
+			name: "variable overwritten by loop header rejected",
+			cmd:  "d=/a/b/foo; for d in x y; do echo $d; cat $d/SKILL.md; done",
+			want: "",
+		},
+		{
+			name: "unset variable rejected",
+			cmd:  "d=/a/b/foo; unset d; cat $d/SKILL.md",
+			want: "",
+		},
+		{
+			name: "unresolved $s rejected",
+			cmd:  "cat $s/SKILL.md",
+			want: "",
+		},
+		{
+			name: "unresolved $d rejected",
+			cmd:  "cat $d/SKILL.md",
+			want: "",
+		},
+		{
+			name: "unresolved $D rejected",
+			cmd:  "cat $D/SKILL.md",
+			want: "",
+		},
+		{
+			name: "unresolved $p rejected",
+			cmd:  "cat $p/SKILL.md",
+			want: "",
+		},
+		{
+			name: "for loop variable rejected",
+			cmd:  "for s in a b; do cat $P/$s/SKILL.md; done",
+			want: "",
+		},
+		{
+			name: "for loop variable in separate segment rejected",
+			cmd:  "P=/skills; for s in a b; do echo $s; cat $P/$s/SKILL.md; done",
+			want: "",
+		},
+		{
+			name: "partial variable interpolation rejected",
+			cmd:  "cat $P/principle-$s/SKILL.md",
+			want: "",
+		},
+		{
+			name: "partial variable interpolation with assigned base rejected",
+			cmd:  "P=/skills; cat $P/principle-$s/SKILL.md",
+			want: "",
+		},
+		{
+			name: "braced unresolved variable rejected",
+			cmd:  "cat ${SKILL_DIR}/SKILL.md",
+			want: "",
+		},
+		{
+			name: "quoted command substitution pipe rejected",
+			cmd:  `cat "$(ls /skills | head -1)/SKILL.md"`,
+			want: "",
+		},
+		{
+			name: "quoted command substitution with subdir rejected",
+			cmd:  `cat "$(ls /skills | head -n 1)/foo/SKILL.md"`,
+			want: "",
+		},
+		{
+			name: "unquoted command substitution rejected",
+			cmd:  "cat $(ls /skills | head -1)/SKILL.md",
+			want: "",
+		},
+		{
+			name: "unquoted command substitution with subdir rejected",
+			cmd:  "cat $(ls /skills | head -1)/foo/SKILL.md",
+			want: "",
+		},
+		{
+			name: "backtick command substitution rejected",
+			cmd:  "cat `ls /skills | head -1`/SKILL.md",
+			want: "",
+		},
+		{
+			name: "backtick command substitution with subdir rejected",
+			cmd:  "cat `ls /skills | head -1`/foo/SKILL.md",
+			want: "",
+		},
+		{
+			name: "bare version 0.3 rejected",
+			cmd:  "cat /skills/0.3/SKILL.md",
+			want: "",
+		},
+		{
+			name: "bare version 1.2.3 rejected",
+			cmd:  "cat /skills/1.2.3/SKILL.md",
+			want: "",
+		},
+		{
+			name: "nix store writeTextDir SKILL.md rejected",
+			cmd:  "cat /nix/store/1wblblvsqzpzfcp114z7rr0xgfxkyqm0-SKILL.md/SKILL.md",
+			want: "",
+		},
+		{
+			name: "nix store named dir strips mistyped hash",
+			cmd:  "cat /nix/store/zvn44cry56jxg9lqb6b9jb6cdwkbk9-hm_sqlopt/SKILL.md",
+			want: "hm_sqlopt",
+		},
+		{
+			name: "nix store bare hash rejected",
+			cmd:  "cat /nix/store/k9258qyqyaq0dayx5mflzknlg07p7fjs/SKILL.md",
+			want: "",
+		},
+		{
+			name: "nix store empty rest after dash rejected",
+			cmd:  "cat /nix/store/1wblblvsqzpzfcp114z7rr0xgfxkyqm0-/SKILL.md",
+			want: "",
+		},
+		{
+			name: "nix store bare version rest rejected",
+			cmd:  "cat /nix/store/1wblblvsqzpzfcp114z7rr0xgfxkyqm0-0.3/SKILL.md",
+			want: "",
+		},
+		{
+			name: "nix store nested skill directory preserved",
+			cmd:  "cat /nix/store/1wblblvsqzpzfcp114z7rr0xgfxkyqm0-my-pkg/skills/foo/SKILL.md",
+			want: "foo",
+		},
+		{
+			name: "leading dot directory rejected",
+			cmd:  "cat /skills/.hidden/SKILL.md",
+			want: "",
+		},
+		{
+			name: "leading dash directory rejected",
+			cmd:  "cat /skills/-bad/SKILL.md",
+			want: "",
+		},
+		{
+			name: "leading underscore directory rejected",
+			cmd:  "cat /skills/_bad/SKILL.md",
+			want: "",
+		},
+		{
+			name: "space in directory rejected",
+			cmd:  `cat "/skills/has space/SKILL.md"`,
+			want: "",
+		},
+		{
+			name: "valid alphanumeric and punctuation names kept",
+			cmd:  "cat /skills/python3.11/SKILL.md",
+			want: "python3.11",
+		},
+		{
+			name: "leading digit skill name kept",
+			cmd:  "cat /skills/2fa/SKILL.md",
+			want: "2fa",
+		},
+	}
+
+	for _, discoveryDisabled := range []bool{false, true} {
+		mode := "discovery-enabled"
+		if discoveryDisabled {
+			mode = "discovery-disabled"
+		}
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			if discoveryDisabled {
+				ctx = WithoutFilesystemProjectDiscovery(ctx)
+			}
+			for _, tt := range tests {
+				t.Run(tt.name, func(t *testing.T) {
+					input := `{"cmd":` + quoteJSON(t, tt.cmd) + `}`
+					assert.Equal(t, tt.want,
+						inferCodexSkillNameWithBase(ctx, "exec_command", input, ""),
+						"inferCodexSkillNameWithBase",
+					)
+					assert.Equal(t, tt.want,
+						inferToolSkillName(ctx, "Shell", `{"command":`+quoteJSON(t, tt.cmd)+`}`),
+						"inferToolSkillName",
+					)
+				})
+			}
+		})
+	}
+}
+
+func TestInferSkillNameNixStoreFrontmatterWins(t *testing.T) {
+	nixStore := filepath.Join(t.TempDir(), "nix", "store")
+	writeAt := func(dirName, fmName string) string {
+		dir := filepath.Join(nixStore, dirName)
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		p := filepath.Join(dir, "SKILL.md")
+		require.NoError(t, os.WriteFile(p, []byte("---\nname: "+fmName+"\n---\n"), 0o644))
+		return p
+	}
+
+	writeTextDirPath := writeAt("1wblblvsqzpzfcp114z7rr0xgfxkyqm0-SKILL.md", "real-nix-skill")
+	namedStorePath := writeAt("zvn44cry56jxg9lqb6b9jb6cdwkbk9-hm_sqlopt", "sqlopt")
+
+	assert.Equal(t, "real-nix-skill", inferCodexSkillNameWithBase(
+		t.Context(), "exec_command", `{"cmd":`+quoteJSON(t, "cat "+writeTextDirPath)+`}`, "",
+	))
+	assert.Empty(t, inferCodexSkillNameWithBase(
+		WithoutFilesystemProjectDiscovery(t.Context()), "exec_command", `{"cmd":`+quoteJSON(t, "cat "+writeTextDirPath)+`}`, "",
+	))
+
+	assert.Equal(t, "sqlopt", inferToolSkillName(
+		t.Context(), "Read", `{"file_path":`+quoteJSON(t, namedStorePath)+`}`,
+	))
+	assert.Equal(t, "hm_sqlopt", inferToolSkillName(
+		WithoutFilesystemProjectDiscovery(t.Context()), "Read", `{"file_path":`+quoteJSON(t, namedStorePath)+`}`,
+	))
+}
+
+func TestInferSkillNameValidatesFrontmatterAndDoesNotCacheRejected(t *testing.T) {
+	for _, bad := range []string{"0.3", "1.2.3", "$s", "-bad", "has space", "_bad", ".hidden"} {
+		t.Run("rejects frontmatter "+bad, func(t *testing.T) {
+			path := writeTestSkill(t, "good-folder", bad)
+			assert.Empty(t, inferToolSkillName(t.Context(), "Read", `{"file_path":`+quoteJSON(t, path)+`}`))
+			assert.Empty(t, inferCodexSkillNameWithBase(t.Context(), "exec_command", `{"cmd":`+quoteJSON(t, "cat "+path)+`}`, ""))
+		})
+	}
+
+	t.Run("rejected path does not hide later valid frontmatter", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "nix", "store", "1wblblvsqzpzfcp114z7rr0xgfxkyqm0-SKILL.md")
+		path := filepath.Join(dir, "SKILL.md")
+
+		// Before the file exists, parent dir is rejected and must not be cached.
+		assert.Empty(t, inferCodexSkillNameWithBase(
+			t.Context(), "exec_command", `{"cmd":`+quoteJSON(t, "cat "+path)+`}`, "",
+		))
+
+		// Invalid frontmatter is also rejected and must not be cached.
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		require.NoError(t, os.WriteFile(path, []byte("---\nname: 0.3\n---\n"), 0o644))
+		assert.Empty(t, inferToolSkillName(
+			t.Context(), "Read", `{"file_path":`+quoteJSON(t, path)+`}`,
+		))
+
+		// A later valid frontmatter read at the same path succeeds.
+		require.NoError(t, os.WriteFile(path, []byte("---\nname: recovered-skill\n---\n"), 0o644))
+		assert.Equal(t, "recovered-skill", inferToolSkillName(
+			t.Context(), "Read", `{"file_path":`+quoteJSON(t, path)+`}`,
+		))
+	})
+}
+
+func TestInferSkillNameValidationAcrossParsers(t *testing.T) {
+	cases := []struct {
+		name string
+		path string
+		want string
+	}{
+		{"unresolved var", "/skills/$s/SKILL.md", ""},
+		{"bare version", "/skills/0.3/SKILL.md", ""},
+		{"nix store SKILL.md", "/nix/store/1wblblvsqzpzfcp114z7rr0xgfxkyqm0-SKILL.md/SKILL.md", ""},
+		{"nix store named", "/nix/store/zvn44cry56jxg9lqb6b9jb6cdwkbk9-hm_sqlopt/SKILL.md", "hm_sqlopt"},
+		{"nix store bare hash", "/nix/store/k9258qyqyaq0dayx5mflzknlg07p7fjs/SKILL.md", ""},
+	}
+	for _, discoveryDisabled := range []bool{false, true} {
+		mode := "discovery-enabled"
+		if discoveryDisabled {
+			mode = "discovery-disabled"
+		}
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			if discoveryDisabled {
+				ctx = WithoutFilesystemProjectDiscovery(ctx)
+			}
+			for _, tc := range cases {
+				t.Run(tc.name, func(t *testing.T) {
+					readJSON := `{"file_path":` + quoteJSON(t, tc.path) + `}`
+					assert.Equal(t, tc.want, inferSkillNameFromJSONPaths(ctx, readJSON), "json paths")
+					assert.Equal(t, tc.want, inferOpenCodeSkillName(ctx, "read", readJSON, ""), "opencode")
+					assert.Equal(t, tc.want, inferPiSkillName(ctx, "read", readJSON, ""), "pi")
+
+					gooseCall, ok := gooseParseToolCall(ctx, gjson.Parse(
+						`{"id":"call-1","toolCall":{"status":"success","value":{"name":"Read","arguments":{"file_path":`+strconv.Quote(tc.path)+`}}}}`,
+					))
+					require.True(t, ok)
+					assert.Equal(t, tc.want, gooseCall.SkillName, "goose")
+
+					_, _, _, _, _, claudeCalls, _ := ExtractTextContent(ctx, gjson.Parse(
+						`[{"type":"tool_use","id":"call-1","name":"Read","input":{"file_path":`+strconv.Quote(tc.path)+`}}]`,
+					))
+					require.Len(t, claudeCalls, 1)
+					assert.Equal(t, tc.want, claudeCalls[0].SkillName, "claude/content")
+				})
+			}
+
+			// Pi skill:// URI validation also rejects unresolved vars and bare versions.
+			assert.Empty(t, inferPiSkillName(ctx, "read", `{"path":"skill://$s/SKILL.md"}`, ""))
+			assert.Empty(t, inferPiSkillName(ctx, "read", `{"path":"skill://0.3"}`, ""))
+		})
+	}
+}
+
 func writeTestSkill(t *testing.T, folder, name string) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "skills", folder)

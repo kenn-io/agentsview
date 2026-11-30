@@ -5,10 +5,12 @@ import (
 	"encoding/json/v2"
 	"io"
 	"os"
+	pathpkg "path"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/tidwall/gjson"
 )
@@ -22,7 +24,6 @@ const maxSkillFrontmatterSize = 64 << 10
 var (
 	skillNameByPath sync.Map
 	skillPathRE     = regexp.MustCompile(`(?:"([^"]*[/\\]SKILL\.md)"|'([^']*[/\\]SKILL\.md)'|(\S*[/\\]SKILL\.md)|(?:^|[\s"'])(SKILL\.md))`)
-	shellSegmentRE  = regexp.MustCompile(`\s*(?:&&|\|\||;|&|\|)\s*`)
 )
 
 // searchValueFlags lists grep/rg flags (short and long) that consume
@@ -87,16 +88,214 @@ func inferCodexSkillNameWithBase(ctx context.Context, toolName, inputJSON, fallb
 // own leading verb: only read commands (cat/sed/... and grep/rg) yield
 // paths, so SKILL.md in an unrelated segment (e.g. `echo SKILL.md`) is
 // ignored, and a grep/rg search pattern is not mistaken for a file.
+// Simple NAME=value assignments in earlier segments are substituted
+// lexically into subsequent segments; loop variables and unresolved
+// expansions are never guessed.
 func skillPathsFromCommand(cmd string) []string {
 	var paths []string
-	for _, seg := range shellSegmentRE.Split(cmd, -1) {
-		paths = append(paths, skillPathsFromSegment(seg)...)
+	var vars map[string]string
+	for _, seg := range splitShellSegments(cmd) {
+		tokens := tokenizeCommandWithVars(seg, vars)
+		if len(tokens) == 0 {
+			continue
+		}
+		if updateShellVars(&vars, tokens) {
+			continue
+		}
+		paths = append(paths, skillPathsFromTokens(tokens)...)
 	}
 	return paths
 }
 
-func skillPathsFromSegment(seg string) []string {
-	tokens := tokenizeCommand(seg)
+// splitShellSegments splits a shell command on unquoted control operators
+// (&&, ||, ;, &, |, and newline) outside single quotes, double quotes,
+// backticks, and $(...) command substitutions.
+func splitShellSegments(cmd string) []string {
+	var segments []string
+	var stack []byte
+	start := 0
+	emit := func(end int) {
+		if seg := strings.TrimSpace(cmd[start:end]); seg != "" {
+			segments = append(segments, seg)
+		}
+	}
+	for i := 0; i < len(cmd); i++ {
+		c := cmd[i]
+		if len(stack) == 0 {
+			switch c {
+			case '\'', '"', '`':
+				stack = append(stack, c)
+			case '$':
+				if i+1 < len(cmd) && cmd[i+1] == '(' {
+					stack = append(stack, '(')
+					i++
+				}
+			case ';', '\n':
+				emit(i)
+				start = i + 1
+			case '|':
+				emit(i)
+				if i+1 < len(cmd) && cmd[i+1] == '|' {
+					i++
+				}
+				start = i + 1
+			case '&':
+				if i > 0 && cmd[i-1] == '>' {
+					continue
+				}
+				emit(i)
+				if i+1 < len(cmd) && cmd[i+1] == '&' {
+					i++
+				}
+				start = i + 1
+			}
+			continue
+		}
+		switch stack[len(stack)-1] {
+		case '\'':
+			if c == '\'' {
+				stack = stack[:len(stack)-1]
+			}
+		case '"':
+			switch c {
+			case '"':
+				stack = stack[:len(stack)-1]
+			case '`':
+				stack = append(stack, '`')
+			case '$':
+				if i+1 < len(cmd) && cmd[i+1] == '(' {
+					stack = append(stack, '(')
+					i++
+				}
+			}
+		case '`':
+			switch c {
+			case '`':
+				stack = stack[:len(stack)-1]
+			case '\'', '"':
+				stack = append(stack, c)
+			case '$':
+				if i+1 < len(cmd) && cmd[i+1] == '(' {
+					stack = append(stack, '(')
+					i++
+				}
+			}
+		case '(':
+			switch c {
+			case ')':
+				stack = stack[:len(stack)-1]
+			case '(':
+				stack = append(stack, '(')
+			case '\'', '"', '`':
+				stack = append(stack, c)
+			}
+		}
+	}
+	emit(len(cmd))
+	return segments
+}
+
+// updateShellVars records simple NAME=value assignments and clears
+// variables mutated by loop headers or unset. It reports whether the
+// segment was consumed as a variable statement rather than a command.
+func updateShellVars(vars *map[string]string, tokens []string) bool {
+	if len(tokens) == 0 {
+		return false
+	}
+	switch tokens[0] {
+	case "for":
+		if len(tokens) >= 2 && isShellVarName(tokens[1]) && *vars != nil {
+			delete(*vars, tokens[1])
+		}
+		return true
+	case "unset":
+		if *vars != nil {
+			for _, arg := range tokens[1:] {
+				delete(*vars, arg)
+			}
+		}
+		return true
+	}
+
+	assignTokens := tokens
+	if len(assignTokens) >= 2 {
+		switch assignTokens[0] {
+		case "export", "local", "readonly":
+			assignTokens = assignTokens[1:]
+		}
+	}
+	for _, tok := range assignTokens {
+		name, _, ok := strings.Cut(tok, "=")
+		if !ok || !isShellVarName(name) {
+			return false
+		}
+	}
+	for _, tok := range assignTokens {
+		name, val, _ := strings.Cut(tok, "=")
+		if skillPathHasShellExpansion(val) {
+			if *vars != nil {
+				delete(*vars, name)
+			}
+			continue
+		}
+		if *vars == nil {
+			*vars = make(map[string]string)
+		}
+		(*vars)[name] = val
+	}
+	return true
+}
+
+func isShellVarName(s string) bool {
+	if s == "" || !isShellVarStart(s[0]) {
+		return false
+	}
+	for i := 1; i < len(s); i++ {
+		if !isShellVarPart(s[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func isShellVarStart(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+}
+
+func isShellVarPart(c byte) bool {
+	return isShellVarStart(c) || (c >= '0' && c <= '9')
+}
+
+// matchShellVarRef matches a simple $NAME or ${NAME} reference at the
+// start of s (where s[0] == '$') and returns the variable name and
+// bytes consumed. Complex expansions such as $(...) or ${NAME:-x}
+// return ("", 0) so they remain unresolved.
+func matchShellVarRef(s string) (string, int) {
+	if len(s) < 2 || s[0] != '$' {
+		return "", 0
+	}
+	if s[1] == '{' {
+		end := strings.IndexByte(s[2:], '}')
+		if end <= 0 {
+			return "", 0
+		}
+		name := s[2 : 2+end]
+		if !isShellVarName(name) {
+			return "", 0
+		}
+		return name, 2 + end + 1
+	}
+	if !isShellVarStart(s[1]) {
+		return "", 0
+	}
+	end := 2
+	for end < len(s) && isShellVarPart(s[end]) {
+		end++
+	}
+	return s[1:end], end
+}
+
+func skillPathsFromTokens(tokens []string) []string {
 	if len(tokens) == 0 {
 		return nil
 	}
@@ -151,11 +350,16 @@ func sedWritesInPlace(args []string) bool {
 // afterward, is what keeps a quoted ">" (a literal search pattern) from
 // being mistaken for a redirect operator once the quotes are stripped.
 func tokenizeCommand(seg string) []string {
+	return tokenizeCommandWithVars(seg, nil)
+}
+
+func tokenizeCommandWithVars(seg string, vars map[string]string) []string {
 	var tokens []string
 	var cur strings.Builder
+	var stack []byte
 	inToken := false
 	skipNext := false
-	var quote rune
+	substDepth := 0
 	flush := func() {
 		if !inToken {
 			return
@@ -168,27 +372,135 @@ func tokenizeCommand(seg string) []string {
 		cur.Reset()
 		inToken = false
 	}
-	for _, r := range seg {
-		switch {
-		case quote != 0:
-			if r == quote {
-				quote = 0
-			} else {
-				cur.WriteRune(r)
+	for i := 0; i < len(seg); i++ {
+		c := seg[i]
+		if len(stack) == 0 {
+			switch c {
+			case '\'', '"':
+				stack = append(stack, c)
+				inToken = true
+			case ' ', '\t', '\n', '\r':
+				flush()
+			case '>':
+				// Unquoted '>' starts an output redirect: emit any preceding
+				// source token, then drop the redirect target that follows.
+				flush()
+				skipNext = true
+			case '`':
+				stack = append(stack, '`')
+				substDepth++
+				cur.WriteByte(c)
+				inToken = true
+			case '$':
+				if i+1 < len(seg) && seg[i+1] == '(' {
+					stack = append(stack, '(')
+					substDepth++
+					cur.WriteString("$(")
+					inToken = true
+					i++
+					continue
+				}
+				if len(vars) > 0 {
+					if name, consumed := matchShellVarRef(seg[i:]); consumed > 0 {
+						if val, ok := vars[name]; ok {
+							cur.WriteString(val)
+							inToken = true
+							i += consumed - 1
+							continue
+						}
+					}
+				}
+				cur.WriteByte(c)
+				inToken = true
+			default:
+				cur.WriteByte(c)
+				inToken = true
 			}
-		case r == '\'' || r == '"':
-			quote = r
-			inToken = true
-		case r == ' ' || r == '\t' || r == '\n' || r == '\r':
-			flush()
-		case r == '>':
-			// Unquoted '>' starts an output redirect: emit any preceding
-			// source token, then drop the redirect target that follows.
-			flush()
-			skipNext = true
-		default:
-			cur.WriteRune(r)
-			inToken = true
+			continue
+		}
+		switch stack[len(stack)-1] {
+		case '\'':
+			if c == '\'' {
+				stack = stack[:len(stack)-1]
+				if substDepth > 0 {
+					cur.WriteByte(c)
+				}
+			} else {
+				cur.WriteByte(c)
+			}
+		case '"':
+			switch c {
+			case '"':
+				stack = stack[:len(stack)-1]
+				if substDepth > 0 {
+					cur.WriteByte(c)
+				}
+			case '`':
+				stack = append(stack, '`')
+				substDepth++
+				cur.WriteByte(c)
+			case '$':
+				if i+1 < len(seg) && seg[i+1] == '(' {
+					stack = append(stack, '(')
+					substDepth++
+					cur.WriteString("$(")
+					i++
+					continue
+				}
+				if substDepth == 0 && len(vars) > 0 {
+					if name, consumed := matchShellVarRef(seg[i:]); consumed > 0 {
+						if val, ok := vars[name]; ok {
+							cur.WriteString(val)
+							i += consumed - 1
+							continue
+						}
+					}
+				}
+				cur.WriteByte(c)
+			default:
+				cur.WriteByte(c)
+			}
+		case '`':
+			switch c {
+			case '`':
+				stack = stack[:len(stack)-1]
+				substDepth--
+				cur.WriteByte(c)
+			case '\'', '"':
+				stack = append(stack, c)
+				cur.WriteByte(c)
+			case '$':
+				if i+1 < len(seg) && seg[i+1] == '(' {
+					stack = append(stack, '(')
+					substDepth++
+					cur.WriteString("$(")
+					i++
+					continue
+				}
+				cur.WriteByte(c)
+			default:
+				cur.WriteByte(c)
+			}
+		case '(':
+			switch c {
+			case ')':
+				stack = stack[:len(stack)-1]
+				substDepth--
+				cur.WriteByte(c)
+			case '(':
+				stack = append(stack, '(')
+				substDepth++
+				cur.WriteByte(c)
+			case '\'', '"':
+				stack = append(stack, c)
+				cur.WriteByte(c)
+			case '`':
+				stack = append(stack, '`')
+				substDepth++
+				cur.WriteByte(c)
+			default:
+				cur.WriteByte(c)
+			}
 		}
 	}
 	flush()
@@ -386,7 +698,7 @@ func skillPathMatchHasBoundary(text string, end int) bool {
 // concrete file, and would otherwise yield a bogus name like "**".
 func skillNameFromPath(ctx context.Context, path, baseDir string) string {
 	path = strings.TrimSpace(path)
-	if path == "" || skillPathIsGlob(path) || !isSkillMarkdownPath(path) {
+	if path == "" || skillPathIsGlob(path) || skillPathHasShellExpansion(path) || !isSkillMarkdownPath(path) {
 		return ""
 	}
 	if filesystemProjectDiscoveryDisabled(ctx) {
@@ -395,7 +707,7 @@ func skillNameFromPath(ctx context.Context, path, baseDir string) string {
 		if skillPathIsBare(path) {
 			return ""
 		}
-		return skillNameFromParentDir(strings.ReplaceAll(path, "\\", "/"))
+		return validateSkillName(skillNameFromParentDir(strings.ReplaceAll(path, "\\", "/")))
 	}
 	resolved, readable := resolveSkillPath(path, baseDir)
 	clean := filepath.Clean(resolved)
@@ -404,7 +716,7 @@ func skillNameFromPath(ctx context.Context, path, baseDir string) string {
 		if skillPathIsBare(path) {
 			return ""
 		}
-		return skillNameFromParentDir(clean)
+		return validateSkillName(skillNameFromParentDir(clean))
 	}
 	if cached, ok := skillNameByPath.Load(clean); ok {
 		return cached.(string)
@@ -424,7 +736,12 @@ func skillNameFromPath(ctx context.Context, path, baseDir string) string {
 		// being miscounted as the working directory's name.
 		name = skillNameFromParentDir(clean)
 	}
-	skillNameByPath.Store(clean, name)
+	name = validateSkillName(name)
+	// Do not cache rejected/empty names so a later valid frontmatter read
+	// at the same path is not hidden.
+	if name != "" {
+		skillNameByPath.Store(clean, name)
+	}
 	return name
 }
 
@@ -490,6 +807,12 @@ func skillPathIsGlob(path string) bool {
 	return strings.ContainsAny(path, "*?[")
 }
 
+// skillPathHasShellExpansion reports whether a captured path contains
+// unresolved shell expansion syntax ($, backtick, $(, ${).
+func skillPathHasShellExpansion(path string) bool {
+	return strings.ContainsAny(path, "$`")
+}
+
 // skillPathIsBare reports whether a captured path is just "SKILL.md"
 // with no directory component, so the surrounding folder name is not
 // available as a skill-name fallback.
@@ -544,10 +867,65 @@ func skillNameFromFrontmatter(path string) string {
 	return ""
 }
 
-func skillNameFromParentDir(path string) string {
-	dir := filepath.Base(filepath.Dir(path))
-	if dir == "." || dir == string(filepath.Separator) {
+func skillNameFromParentDir(rawPath string) string {
+	cleaned := pathpkg.Clean(strings.ReplaceAll(rawPath, "\\", "/"))
+	dir := pathpkg.Dir(cleaned)
+	base := pathpkg.Base(dir)
+	if base == "." || base == "/" || base == ".." {
 		return ""
 	}
-	return dir
+	parent := pathpkg.Dir(dir)
+	if parent == "/nix/store" || parent == "nix/store" || strings.HasSuffix(parent, "/nix/store") {
+		hash, rest, ok := strings.Cut(base, "-")
+		if !ok || hash == "" || rest == "" || rest == "SKILL.md" {
+			return ""
+		}
+		return rest
+	}
+	return base
+}
+
+// validateSkillName accepts non-empty names starting with a letter or
+// digit and containing only letters, digits, '-', '_', '.', and ':'.
+// Bare dotted version strings such as "0.3" or "1.2.3" are rejected.
+func validateSkillName(name string) string {
+	if name == "" || isBareVersionString(name) {
+		return ""
+	}
+	for i, r := range name {
+		isAlphaNum := unicode.IsLetter(r) || unicode.IsDigit(r)
+		if i == 0 {
+			if !isAlphaNum {
+				return ""
+			}
+			continue
+		}
+		if !isAlphaNum && r != '-' && r != '_' && r != '.' && r != ':' {
+			return ""
+		}
+	}
+	return name
+}
+
+// isBareVersionString reports whether s is a dotted numeric version
+// such as "0.3" or "1.2.3".
+func isBareVersionString(s string) bool {
+	hasDot := false
+	prevDot := false
+	for i := range len(s) {
+		c := s[i]
+		if c == '.' {
+			if i == 0 || i == len(s)-1 || prevDot {
+				return false
+			}
+			hasDot = true
+			prevDot = true
+			continue
+		}
+		if c < '0' || c > '9' {
+			return false
+		}
+		prevDot = false
+	}
+	return hasDot
 }

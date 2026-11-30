@@ -726,7 +726,11 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (196: read Claude Code subagent titles from sibling agent-*.meta.json
 // description fields when the transcript has no title of its own. Re-parse
 // Claude sources in place; source and session identities are unchanged.)
-const dataVersion = 196
+// (197: reject unresolved shell expansions, bare versions, and malformed
+// names during SKILL.md skill-name inference, strip Nix store hashes, and
+// substitute simple preceding shell variable assignments. Re-parse affected
+// providers in place; source and session identities are unchanged.)
+const dataVersion = 197
 
 const archiveOnlyVersionBase = 1 << 20
 
