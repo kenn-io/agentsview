@@ -21,7 +21,7 @@ const repositoryTouchKeyPrefix = "touch:"
 // PrepareUsageRepositoryTouchKey replaces the source call ID with an opaque,
 // archive-scoped key before the usage-only storage projection.
 func PrepareUsageRepositoryTouchKey(call *ToolCall, sessionID, salt string) {
-	if usageOnlySubagentCallRequired(*call) {
+	if call.usageTouchCandidate || usageOnlySubagentCallRequired(*call) {
 		return
 	}
 	call.ToolUseID = usageRepositoryTouchKey(call.ToolUseID, sessionID, salt)

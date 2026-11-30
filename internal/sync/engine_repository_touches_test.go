@@ -140,6 +140,46 @@ func TestObserveRepositoryTouches(t *testing.T) {
 	}
 }
 
+func TestRepositoryTouchesKeepSeparateRootsForSameRemote(t *testing.T) {
+	database := openTestDB(t)
+	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
+	root := t.TempDir()
+	for _, name := range []string{"work", "target"} {
+		path := filepath.Join(root, name, ".git")
+		require.NoError(t, os.MkdirAll(path, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(path, "config"), []byte("[remote \"origin\"]\nurl = https://example.com/shared.git\n"), 0o644))
+	}
+	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+	start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
+	write := pendingWrite{sess: parser.ParsedSession{ID: "s", Agent: parser.AgentCodex, Machine: "local", Project: "notes", Cwd: root, StartedAt: start, EndedAt: start.Add(time.Minute)}, msgs: []parser.ParsedMessage{
+		{Ordinal: 0, Role: parser.RoleUser, Content: "work", Timestamp: start},
+		{Ordinal: 1, Role: parser.RoleAssistant, Content: "done", Timestamp: start.Add(time.Minute), Model: "model-a", TokenUsage: jsontext.Value(`{"output_tokens":10}`), ToolCalls: []parser.ParsedToolCall{{ToolUseID: "call", ToolName: "Read", InputJSON: fmt.Sprintf(`{"workdir":%q,"file_path":%q}`, filepath.Join(root, "work"), filepath.Join(root, "target", "file"))}}},
+	}}
+	outcome := engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
+	require.Zero(t, outcome.failedSessions)
+	var before []export.ProjectReference
+	require.NoError(t, json.Unmarshal([]byte(storedRepositoryTouches(t, database, "s")[1]), &before))
+	require.Len(t, before, 2)
+	assert.NotEqual(t, before[0].Identity.RootKey, before[1].Identity.RootKey)
+	require.NoError(t, os.Remove(filepath.Join(root, "target", ".git", "config")))
+	require.NoError(t, os.Remove(filepath.Join(root, "target", ".git")))
+	require.NoError(t, os.Remove(filepath.Join(root, "target")))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "work", ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/changed.git\n"), 0o644))
+	rewriteRepositoryTouch(t, engine, write, 1)
+	var after []export.ProjectReference
+	require.NoError(t, json.Unmarshal([]byte(storedRepositoryTouches(t, database, "s")[1]), &after))
+	require.Len(t, after, 2)
+	assert.Equal(t, "example.com/changed", after[0].Identity.NormalizedRemote)
+	assert.Equal(t, "example.com/shared", after[1].Identity.NormalizedRemote)
+	day, err := database.ExportReportingDay(t.Context(), db.ReportingExportOptions{Date: start.Truncate(24 * time.Hour), Now: start.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
+	require.NoError(t, err)
+	require.Len(t, day.Hours[12].Usage.ByProject, 1)
+	entry := day.Hours[12].Joint.Projects[day.Hours[12].Usage.ByProject[0].ProjectKey]
+	require.NotNil(t, entry.Identity)
+	assert.Equal(t, "example.com/shared", entry.Identity.NormalizedRemote)
+}
+
 func TestRepositoryTouchWorkingDirectoryPrecedence(t *testing.T) {
 	for _, tc := range []struct {
 		input string

@@ -7,11 +7,13 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -47,6 +49,7 @@ func TestCodexForkTouchRecovery(t *testing.T) {
 			{"usage patch replay", config.ArchiveContentUsage, true, false, true, ""},
 			{"usage shortened tracked", config.ArchiveContentUsage, false, true, true, "call"},
 			{"usage shortened tracked no ID", config.ArchiveContentUsage, false, true, true, ""},
+			{"full to usage shortened tracked", config.ArchiveContentFull, false, true, true, "call"},
 		} {
 			t.Run(fmt.Sprintf("%d/%s", stage, tc.name), func(t *testing.T) {
 				e, d, cp, pp, meta := forkReviewEngine(t, stage, parser.AgentCodex)
@@ -73,6 +76,9 @@ func TestCodexForkTouchRecovery(t *testing.T) {
 				}
 				require.NoError(t, os.WriteFile(cp, []byte(meta+replay+child), 0o600))
 				require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
+				if tc.name == "full to usage shortened tracked" {
+					d.SetArchiveContent(config.ArchiveContentUsage)
+				}
 				if tc.tracked {
 					require.NoError(t, os.Remove(filepath.Join(checkout, ".git", "config")))
 					require.NoError(t, os.Remove(filepath.Join(checkout, ".git")))
@@ -80,6 +86,10 @@ func TestCodexForkTouchRecovery(t *testing.T) {
 				}
 				if tc.shortened {
 					require.NoError(t, os.WriteFile(cp, []byte(meta+testjsonl.JoinJSONL(turn, user)), 0o600))
+				}
+				if tc.name == "full to usage shortened tracked" {
+					require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+forkReviewChild))
+					require.NoError(t, os.WriteFile(cp, []byte(meta+child), 0o600))
 				}
 				require.NoError(t, os.WriteFile(pp, []byte(testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(forkReviewParent, "/work/project", "user", forkReviewTime))+replay), 0o600))
 				require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+forkReviewChild))
@@ -93,6 +103,15 @@ func TestCodexForkTouchRecovery(t *testing.T) {
 						ordinal = 1
 					}
 					assert.Contains(t, storedRepositoryTouches(t, d, "codex:"+forkReviewChild)[ordinal], "example.com/app")
+				}
+				if tc.name == "full to usage shortened tracked" {
+					date := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+					day, err := d.ExportReportingDay(t.Context(), db.ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
+					require.NoError(t, err)
+					require.Len(t, day.Hours[10].Usage.ByProject, 1)
+					entry := day.Hours[10].Joint.Projects[day.Hours[10].Usage.ByProject[0].ProjectKey]
+					require.NotNil(t, entry.Identity)
+					assert.Equal(t, "example.com/app", entry.Identity.NormalizedRemote)
 				}
 			})
 		}

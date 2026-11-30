@@ -76,7 +76,10 @@ func (o repositoryTouchObserver) observeCall(session db.Session, call *db.ToolCa
 		if !ok || ref.Identity == nil {
 			continue
 		}
-		if n := len(observed); n > 0 && observed[n-1].Identity != nil && observed[n-1].Identity.Key == ref.Identity.Key {
+		if n := len(observed); n > 0 &&
+			observed[n-1].Identity != nil &&
+			observed[n-1].Identity.Key == ref.Identity.Key &&
+			observed[n-1].Identity.RootKey == ref.Identity.RootKey {
 			continue
 		}
 		observed = append(observed, ref)
