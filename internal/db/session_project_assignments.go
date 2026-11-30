@@ -184,7 +184,7 @@ func (db *DB) ClearSessionProjectAssignment(
 		)
 	}
 
-	mappings, err := db.loadActiveWorktreeMappingsTx(ctx, tx, machine)
+	mappings, err := db.loadActiveWorktreeMappings(ctx, tx, machine)
 	if err != nil {
 		return ClearedSessionProjectAssignment{}, fmt.Errorf(
 			"loading active worktree mappings: %w", err,

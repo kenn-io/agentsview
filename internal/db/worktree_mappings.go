@@ -531,26 +531,7 @@ func (db *DB) activeWorktreeProjectMappings(
 	ctx context.Context,
 	machine string,
 ) ([]WorktreeProjectMapping, error) {
-	machine = strings.TrimSpace(machine)
-	rows, err := db.getReader().QueryContext(ctx, `
-		SELECT id, machine, path_prefix, layout, project, original_project,
-			enabled, created_at, updated_at
-		FROM worktree_project_mappings
-		WHERE machine = ? AND enabled = 1
-		ORDER BY length(path_prefix) DESC, path_prefix`,
-		machine,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("querying active worktree mappings: %w", err)
-	}
-	mappings, err := scanWorktreeMappings(rows)
-	if err != nil {
-		return nil, err
-	}
-	if machine == "" {
-		return mappings, nil
-	}
-	return db.mergeConfiguredWorktreeMappings(machine, mappings), nil
+	return db.loadActiveWorktreeMappings(ctx, db.getReader(), strings.TrimSpace(machine))
 }
 
 func resolveWorktreeProjectFromMapping(
@@ -619,12 +600,16 @@ type worktreeMappingSessionUpdate struct {
 	nextProject    string
 }
 
-func (db *DB) loadActiveWorktreeMappingsTx(
-	ctx context.Context,
-	tx *sql.Tx,
-	machine string,
-) ([]WorktreeProjectMapping, error) {
-	rows, err := tx.QueryContext(ctx, `
+func (db *DB) loadActiveWorktreeMappings(ctx context.Context, q messageRowsQuerier, machine string) ([]WorktreeProjectMapping, error) {
+	mappings, err := storedActiveWorktreeMappings(ctx, q, machine)
+	if err != nil || machine == "" {
+		return mappings, err
+	}
+	return db.mergeConfiguredWorktreeMappings(machine, mappings), nil
+}
+
+func storedActiveWorktreeMappings(ctx context.Context, q messageRowsQuerier, machine string) ([]WorktreeProjectMapping, error) {
+	rows, err := q.QueryContext(ctx, `
 		SELECT id, machine, path_prefix, layout, project, original_project,
 			enabled, created_at, updated_at
 		FROM worktree_project_mappings
@@ -635,11 +620,7 @@ func (db *DB) loadActiveWorktreeMappingsTx(
 	if err != nil {
 		return nil, fmt.Errorf("querying active worktree mappings: %w", err)
 	}
-	mappings, err := scanWorktreeMappings(rows)
-	if err != nil || machine == "" {
-		return mappings, err
-	}
-	return db.mergeConfiguredWorktreeMappings(machine, mappings), nil
+	return scanWorktreeMappings(rows)
 }
 
 func (db *DB) loadActiveWorktreeMappingsByMachineTx(
@@ -850,7 +831,7 @@ func (db *DB) applyWorktreeProjectMappings(
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	mappings, err := db.loadActiveWorktreeMappingsTx(ctx, tx, machine)
+	mappings, err := db.loadActiveWorktreeMappings(ctx, tx, machine)
 	if err != nil {
 		return ApplyWorktreeProjectMappingsResult{}, fmt.Errorf(
 			"loading active worktree mappings: %w", err,
@@ -944,7 +925,7 @@ func (db *DB) applyWorktreeProjectMappingToSession(
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	mappings, err := db.loadActiveWorktreeMappingsTx(ctx, tx, machine)
+	mappings, err := db.loadActiveWorktreeMappings(ctx, tx, machine)
 	if err != nil {
 		return false, fmt.Errorf("loading active worktree mappings: %w", err)
 	}

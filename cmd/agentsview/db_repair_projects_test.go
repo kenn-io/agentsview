@@ -127,6 +127,79 @@ func TestDBRepairProjectsPreviewAndApply(t *testing.T) {
 	})
 }
 
+func TestDBRepairProjectsLegacyOwnership(t *testing.T) {
+	ctx := t.Context()
+	cfg := loadRepositoryProjectRepairConfig(t)
+	database, err := db.Open(ctx, cfg.DBPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = database.Close() })
+	require.NoError(t, database.SetSyncState(ctx, "artifact_local_machine_name", "former"))
+	for _, s := range []db.Session{
+		{ID: "empty", Machine: "local", Project: "app", Cwd: "/workspace/app.dev"},
+		{ID: "local", Machine: "local", Project: "app", Cwd: "/workspace/app.dev"},
+		{ID: "former", Machine: "former", Project: "app", Cwd: "/workspace/app.dev"},
+		{ID: "peer", Machine: "remote-host", Project: "app", Cwd: "/workspace/app.dev"},
+		{ID: "unmapped", Machine: "local", Project: "app", Cwd: "/elsewhere"},
+		{ID: "excluded", Machine: "former", Project: "pr456", Cwd: "/elsewhere"},
+	} {
+		s.Agent = "codex"
+		seedLegacyRepositoryProject(t, database, s, "https://example.com/team/repo.git")
+	}
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "UPDATE sessions SET machine = '' WHERE id = 'empty'")
+		return err
+	}))
+	excluded, err := database.GetSessionFull(ctx, "excluded")
+	require.NoError(t, err)
+	clearRepositoryProjectRepairMarker(t, database)
+	require.NoError(t, database.Close())
+
+	reader, err := db.OpenReadOnly(ctx, cfg.DBPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = reader.Close() })
+	// Compare on the same connection: data_version changes if another
+	// connection commits to any table, including ownership metadata.
+	watch, err := sql.Open("sqlite3", "file:"+cfg.DBPath+"?mode=ro")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = watch.Close() })
+	conn, err := watch.Conn(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	version := func() int {
+		var v int
+		require.NoError(t, conn.QueryRowContext(ctx, "PRAGMA data_version").Scan(&v))
+		return v
+	}
+	before := version()
+	run := func(extra ...string) db.RepositoryProjectRepair {
+		cmd := newDBRepairProjectsCommand()
+		cmd.SetContext(ctx)
+		output, err := executeCommand(cmd, append([]string{"--project", "app", "--format", "json"}, extra...)...)
+		require.NoError(t, err)
+		var report db.RepositoryProjectRepair
+		require.NoError(t, json.Unmarshal([]byte(output), &report))
+		return report
+	}
+	preview := run()
+	assert.Equal(t, before, version(), "preview must not write")
+	require.NoError(t, conn.Close())
+	assert.Equal(t, 2, preview.Sessions)
+	assert.Equal(t, preview, run("--apply"))
+	for id, want := range map[string]string{"empty": "app", "local": "app", "former": "app", "peer": "repo", "unmapped": "repo"} {
+		assertRepositorySessionProject(t, reader, id, want)
+	}
+	after, err := reader.GetSessionFull(ctx, "excluded")
+	require.NoError(t, err)
+	assert.Equal(t, excluded, after)
+	owner, err := reader.GetSyncState(ctx, "artifact_local_machine_name")
+	require.NoError(t, err)
+	assert.Equal(t, "former", owner)
+	installed, err := reader.GetSyncState(ctx, "artifact_local_installation_id")
+	require.NoError(t, err)
+	assert.Empty(t, installed)
+	assert.False(t, repositoryProjectRepairCompleted(t, reader))
+}
+
 func TestRepositoryProjectUpgradeUsesConfiguredWorktreeMappings(t *testing.T) {
 	for _, tc := range []struct {
 		name          string

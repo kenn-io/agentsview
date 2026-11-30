@@ -57,11 +57,11 @@ func (db *DB) migrateRepositoryProjects(ctx context.Context, progress OpenProgre
 // Cache within a transaction, never across writes or archives. A saved choice
 // prevents later imports or pruning from changing an established name.
 type repositoryProjectResolver struct {
-	db       *DB
-	tx       *sql.Tx
-	hasNames bool
-	names    map[string]repositoryProjectName
-	mappings map[string][]WorktreeProjectMapping
+	configured *configuredWorktreeMappings
+	tx         *sql.Tx
+	hasNames   bool
+	names      map[string]repositoryProjectName
+	mappings   map[string][]WorktreeProjectMapping
 }
 
 func (db *DB) newRepositoryProjectResolver(ctx context.Context, tx *sql.Tx) (*repositoryProjectResolver, error) {
@@ -72,7 +72,7 @@ func (db *DB) newRepositoryProjectResolver(ctx context.Context, tx *sql.Tx) (*re
 		return nil, err
 	}
 	return &repositoryProjectResolver{
-		db: db, tx: tx, hasNames: hasNames,
+		configured: db.configuredWorktrees.Load(), tx: tx, hasNames: hasNames,
 		names: map[string]repositoryProjectName{}, mappings: map[string][]WorktreeProjectMapping{},
 	}, nil
 }
@@ -210,8 +210,11 @@ func (r *repositoryProjectResolver) resolve(ctx context.Context, c repositoryPro
 	}
 	mappings, ok := r.mappings[c.machine]
 	if !ok {
-		var err error
-		mappings, err = r.db.loadActiveWorktreeMappingsTx(ctx, r.tx, c.machine)
+		stored, err := storedActiveWorktreeMappings(ctx, r.tx, c.machine)
+		if err != nil {
+			return repositoryProjectName{}, false, err
+		}
+		mappings, err = r.configured.repairMappings(ctx, r.tx, c.machine, stored)
 		if err != nil {
 			return repositoryProjectName{}, false, err
 		}

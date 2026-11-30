@@ -1,6 +1,8 @@
 package db
 
 import (
+	"context"
+	"database/sql"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/worktree"
@@ -56,9 +58,44 @@ func (db *DB) mergeConfiguredWorktreeMappings(machine string, stored []WorktreeP
 	if configured == nil || (machine != "" && machine != configured.machine) {
 		return stored
 	}
+	return configured.mergeForMachine(configured.machine, stored)
+}
+
+// Repair can run before installation adoption. Read ownership in the repair
+// transaction rather than migrating machines during a preview or scoped apply.
+func (configured *configuredWorktreeMappings) repairMappings(ctx context.Context, tx *sql.Tx, machine string, stored []WorktreeProjectMapping) ([]WorktreeProjectMapping, error) {
+	if configured == nil {
+		return stored, nil
+	}
+	if machine != configured.machine {
+		var installed, former, alias string
+		err := tx.QueryRowContext(ctx, `SELECT
+			COALESCE((SELECT value FROM pg_sync_state WHERE key = 'artifact_local_installation_id'), ''),
+			COALESCE((SELECT value FROM pg_sync_state WHERE key = 'artifact_local_machine_name'), ''),
+			COALESCE((SELECT value FROM pg_sync_state WHERE key = ?), '')`, MachineAliasKeyPrefix+machine).Scan(&installed, &former, &alias)
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case installed != "" && installed != configured.machine, alias != "" && alias != configured.machine:
+			return stored, nil
+		case machine == "", machine == "local":
+			// Local ingestion sentinels.
+		case installed == "" && machine == former:
+			// Recorded owner awaiting adoption.
+		case installed == configured.machine && alias == installed:
+			// Already adopted name still present on a session.
+		default:
+			return stored, nil
+		}
+	}
+	return configured.mergeForMachine(machine, stored), nil
+}
+
+func (configured *configuredWorktreeMappings) mergeForMachine(machine string, stored []WorktreeProjectMapping) []WorktreeProjectMapping {
 	claimed := make(map[string]bool, len(stored))
 	for _, mapping := range stored {
-		if mapping.Enabled && mapping.Machine == configured.machine {
+		if mapping.Enabled && mapping.Machine == machine {
 			claimed[normalizedMappingPath(mapping.PathPrefix)] = true
 		}
 	}
@@ -66,6 +103,7 @@ func (db *DB) mergeConfiguredWorktreeMappings(machine string, stored []WorktreeP
 	merged = append(merged, stored...)
 	for _, mapping := range configured.rules {
 		if !claimed[mapping.PathPrefix] {
+			mapping.Machine = machine
 			merged = append(merged, mapping)
 		}
 	}
