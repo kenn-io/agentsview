@@ -38,9 +38,10 @@ The latest release is
 
 - Syncing a growing Codex session no longer gives every earlier message a new
   conversation export ID and a tombstone. A sync that re-reads the whole session
-  now keeps the IDs of messages that didn't change, as other full-session writes
-  already did. One archive had 1.8 million tombstones for a single session of
-  about 10,000 messages, and exports walked every one of them as a change.
+  now keeps the IDs of messages before the first one that changed, as other
+  full-session writes already did. One archive had 1.8 million tombstones for a
+  single session of about 10,000 messages, and exports walked every one of them
+  as a change.
 
 - The agent session-start hook no longer starts a server when none is running.
   It used to start one that could lock out a managed AgentsView service while
