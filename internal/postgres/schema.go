@@ -1134,10 +1134,7 @@ func EnsureSchema(
 	ctx context.Context, db *sql.DB, schema string,
 ) error {
 	_, err := ensureSchemaPG(ctx, db, schema)
-	if err != nil {
-		return err
-	}
-	return nil
+	return err
 }
 
 // ensureSchemaPG is EnsureSchema that also reports whether every optional
@@ -1486,13 +1483,12 @@ func createContentSearchIndexesPG(ctx context.Context, pg interface {
 		return err
 	}
 	// Disable the pending list so continuous ingest cannot grow it unbounded.
-	indexes := []struct{ name, table, expression string }{
-		{"idx_messages_content_trgm", "messages", "content"},
-		{"idx_messages_dialogue_trgm", "messages", "(COALESCE(dialogue_text, content))"},
-		{"idx_messages_thinking_trgm", "messages", "thinking_text"},
-	}
-	for _, index := range indexes {
-		if _, err := pg.ExecContext(ctx, fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON %s USING gin (%s %s.gin_trgm_ops) WITH (fastupdate = off)`, index.name, index.table, index.expression, quotedExt)); err != nil {
+	for _, index := range []struct{ name, expression string }{
+		{"idx_messages_content_trgm", "content"},
+		{"idx_messages_dialogue_trgm", "(COALESCE(dialogue_text, content))"},
+		{"idx_messages_thinking_trgm", "thinking_text"},
+	} {
+		if _, err := pg.ExecContext(ctx, fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON messages USING gin (%s %s.gin_trgm_ops) WITH (fastupdate = off)`, index.name, index.expression, quotedExt)); err != nil {
 			return err
 		}
 	}
@@ -1532,9 +1528,6 @@ func createMissingToolSearchIndexesPG(ctx context.Context, pg *sql.DB, schema st
 			return false, nil
 		}
 		if _, err := pg.ExecContext(ctx, `CREATE EXTENSION IF NOT EXISTS pg_trgm`); err != nil {
-			if ctx.Err() != nil {
-				return false, ctx.Err()
-			}
 			return false, err
 		}
 		ext, err = pgTrgmSchema(ctx, pg)

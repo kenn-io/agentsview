@@ -894,7 +894,6 @@ ______________________________________________________________________
   automatically on startup. If the PostgreSQL role lacks DDL permissions, run
   `agentsview replica pg push` from a machine with write access to update the
   schema.
-- **Tool search indexes.** On a current schema, the next owner push waits while it builds three trigram indexes on tool input and results; other pushes can continue, and terms under three characters still scan.
 - **Trigram index bloat on pre-0.33.0 schemas.** The content search index was
   created with GIN `fastupdate` on, which let a pending-insert list grow
   unbounded under continuous ingest. Version 0.33.0 creates the index with
