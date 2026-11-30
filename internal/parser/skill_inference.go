@@ -329,25 +329,47 @@ func extractCallReadPaths(cmd *syntax.CallExpr, redirs []*syntax.Redirect, vars 
 	tokens := make([]string, len(cmd.Args))
 	tokens[0] = verbRaw
 	for i := 1; i < len(cmd.Args); i++ {
-		if val, ok := evalShellWord(cmd.Args[i], vars); ok {
-			tokens[i] = val
-		} else {
-			// Preserve operand position while ensuring this slot is
-			// never accepted as a skill file path.
-			tokens[i] = "$"
-		}
+		tokens[i] = evalShellOperand(cmd.Args[i], vars)
 	}
 	out := skillPathsFromTokens(tokens)
 	if verb != "sed" || !sedWritesInPlace(tokens[1:]) {
 		for _, r := range redirs {
 			if r.Op == syntax.RdrIn && r.Word != nil {
-				if val, ok := evalShellWord(r.Word, vars); ok && isSkillMarkdownPath(strings.TrimSpace(val)) {
+				if val := evalShellOperand(r.Word, vars); isSkillMarkdownPath(strings.TrimSpace(val)) {
 					out = append(out, val)
 				}
 			}
 		}
 	}
 	return out
+}
+
+// evalShellOperand evaluates w like evalShellWord, except that an
+// unresolvable part does not discard the whole word. Everything up to and
+// including the last unresolvable part collapses to a single "$" and the
+// literal text after it is kept, so "$HOME/.claude/skills/foo/SKILL.md"
+// becomes "$/.claude/skills/foo/SKILL.md". The skill folder still names
+// the skill, and the "$" keeps skillNameFromPath from reading the file.
+func evalShellOperand(w *syntax.Word, vars map[string]string) string {
+	var b strings.Builder
+	evalShellOperandParts(&b, w.Parts, vars, false)
+	return b.String()
+}
+
+func evalShellOperandParts(b *strings.Builder, parts []syntax.WordPart, vars map[string]string, inDblQuote bool) {
+	for _, part := range parts {
+		if dq, ok := part.(*syntax.DblQuoted); ok && !dq.Dollar {
+			evalShellOperandParts(b, dq.Parts, vars, true)
+			continue
+		}
+		s, ok := evalShellWordParts([]syntax.WordPart{part}, vars, inDblQuote)
+		if !ok {
+			b.Reset()
+			b.WriteString("$")
+			continue
+		}
+		b.WriteString(s)
+	}
 }
 
 // wordIsPure reports whether w consists solely of literals, ordinary
@@ -781,8 +803,18 @@ func skillPathMatchHasBoundary(text string, end int) bool {
 // concrete file, and would otherwise yield a bogus name like "**".
 func skillNameFromPath(ctx context.Context, path, baseDir string) string {
 	path = strings.TrimSpace(path)
-	if path == "" || skillPathIsGlob(path) || skillPathHasShellExpansion(path) || !isSkillMarkdownPath(path) {
+	if path == "" || skillPathIsGlob(path) || !isSkillMarkdownPath(path) {
 		return ""
+	}
+	if skillPathHasShellExpansion(path) {
+		// An expansion before the skill folder, as in
+		// "$HOME/.claude/skills/foo/SKILL.md", leaves the folder name
+		// intact. The file cannot be located, so name the skill from the
+		// folder without reading frontmatter or caching.
+		if skillFolderHasShellExpansion(path) {
+			return ""
+		}
+		return validateSkillName(skillNameFromParentDir(path))
 	}
 	if filesystemProjectDiscoveryDisabled(ctx) {
 		// Captured paths name another host. Do not expand the worker's home,
@@ -905,6 +937,18 @@ func skillPathIsGlob(path string) bool {
 // unresolved shell expansion syntax ($, backtick, $(, ${).
 func skillPathHasShellExpansion(path string) bool {
 	return strings.ContainsAny(path, "$`")
+}
+
+// skillFolderHasShellExpansion reports whether an expansion can reach the
+// folder that names the skill. Command substitutions and backticks may
+// contain slashes, so any of them makes the folder boundary unreliable.
+// "${a/b/c}/SKILL.md" leaves "c}" as the folder, which the brace rejects.
+func skillFolderHasShellExpansion(path string) bool {
+	if strings.Contains(path, "$(") || strings.ContainsRune(path, '`') {
+		return true
+	}
+	dir := pathpkg.Dir(pathpkg.Clean(strings.ReplaceAll(path, "\\", "/")))
+	return strings.ContainsAny(pathpkg.Base(dir), "${}")
 }
 
 // skillPathIsBare reports whether a captured path is just "SKILL.md"

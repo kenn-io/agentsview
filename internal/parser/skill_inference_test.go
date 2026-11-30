@@ -859,9 +859,9 @@ func TestInferSkillNameShellCommandsAndNixStore(t *testing.T) {
 			want: "",
 		},
 		{
-			name: "quoted command substitution with subdir rejected",
+			name: "quoted command substitution before literal skill dir",
 			cmd:  `cat "$(ls /skills | head -n 1)/foo/SKILL.md"`,
-			want: "",
+			want: "foo",
 		},
 		{
 			name: "unquoted command substitution rejected",
@@ -869,9 +869,9 @@ func TestInferSkillNameShellCommandsAndNixStore(t *testing.T) {
 			want: "",
 		},
 		{
-			name: "unquoted command substitution with subdir rejected",
+			name: "unquoted command substitution before literal skill dir",
 			cmd:  "cat $(ls /skills | head -1)/foo/SKILL.md",
-			want: "",
+			want: "foo",
 		},
 		{
 			name: "backtick command substitution rejected",
@@ -879,9 +879,24 @@ func TestInferSkillNameShellCommandsAndNixStore(t *testing.T) {
 			want: "",
 		},
 		{
-			name: "backtick command substitution with subdir rejected",
+			name: "backtick command substitution before literal skill dir",
 			cmd:  "cat `ls /skills | head -1`/foo/SKILL.md",
-			want: "",
+			want: "foo",
+		},
+		{
+			name: "unresolved HOME before literal skill dir",
+			cmd:  "cat $HOME/.claude/skills/foo/SKILL.md",
+			want: "foo",
+		},
+		{
+			name: "quoted braced variable before literal skill dir",
+			cmd:  `cat "${CODEX_HOME}/skills/foo/SKILL.md"`,
+			want: "foo",
+		},
+		{
+			name: "root variable cleared by an earlier command",
+			cmd:  "S=/src/skills; gh pr view 60; sed -n 26,32p $S/skills/foo/SKILL.md",
+			want: "foo",
 		},
 		{
 			name: "bare version 0.3 rejected",
@@ -1470,7 +1485,9 @@ func TestInferSkillNameValidationAcrossParsers(t *testing.T) {
 		{"nix store named", "/nix/store/zvn44cry56jxg9lqb6b9jb6cdwkbk9-hm_sqlopt/SKILL.md", "hm_sqlopt"},
 		{"nix store bare hash", "/nix/store/k9258qyqyaq0dayx5mflzknlg07p7fjs/SKILL.md", ""},
 		{"space in dir not rescanned", "/skills/has space/SKILL.md", ""},
-		{"unresolved var with space not rescanned", "$ROOT/has space/foo/SKILL.md", ""},
+		{"unresolved root var keeps literal skill dir", "$ROOT/has space/foo/SKILL.md", "foo"},
+		{"braced root var keeps literal skill dir", "${CODEX_HOME}/skills/foo/SKILL.md", "foo"},
+		{"var in skill dir", "${ROOT}/principle-$s/SKILL.md", ""},
 		{"cmd subst with space not rescanned", "/skills/$(printf x)/review/SKILL.md", ""},
 		{"windows drive root", `C:\SKILL.md`, ""},
 		{"windows named dir", `C:\skills\foo\SKILL.md`, "foo"},
@@ -1521,13 +1538,13 @@ func TestInferSkillNameValidationAcrossParsers(t *testing.T) {
 			// JSON string values are validated whole as paths and never rescanned for suffixes.
 			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, `"has space/SKILL.md"`))
 			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, `{"paths":["has space/SKILL.md"]}`))
-			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, `"$ROOT/has space /foo/SKILL.md"`))
+			assert.Equal(t, "foo", inferSkillNameFromJSONPaths(ctx, `"$ROOT/has space /foo/SKILL.md"`))
 			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, `"/skills/$(printf /tmp)/review/SKILL.md"`))
 			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, `{"text":"skills/has space/SKILL.md"}`))
 			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, `{"text":"/skills/has space/SKILL.md"}`))
 			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, `{"text":"/skills/has more space/SKILL.md"}`))
 			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, `{"text":"/skills/has three words/SKILL.md"}`))
-			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, `{"text":"$ROOT/has more space/foo/SKILL.md"}`))
+			assert.Equal(t, "foo", inferSkillNameFromJSONPaths(ctx, `{"text":"$ROOT/has more space/foo/SKILL.md"}`))
 			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, `{"text":"/skills/$(printf ') /tmp')/review/SKILL.md"}`))
 			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, "{\"text\":\"/skills/\u00a0/has space/SKILL.md\"}"))
 			assert.Equal(t, "foo", inferSkillNameFromJSONPaths(ctx, "{\"text\":\"/skills/has space/\u00a0/foo/SKILL.md\"}"))
