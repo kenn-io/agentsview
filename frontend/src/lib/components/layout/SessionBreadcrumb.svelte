@@ -1063,6 +1063,9 @@
        the header's right edge. */
     .session-breadcrumb {
       position: relative;
+      flex-wrap: wrap;
+      height: auto;
+      min-height: 32px;
       gap: 4px;
       padding: 0 6px;
     }
@@ -1100,7 +1103,7 @@
     .breadcrumb-current,
     .rename-input {
       flex: 1 1 6em;
-      min-width: 0;
+      min-width: calc(32px * var(--agentsview-zoom-compensation, 1));
     }
 
     /* Keep the full error readable without taking space from the header. */
@@ -1122,9 +1125,9 @@
 
     .breadcrumb-meta {
       gap: 1px;
-      /* Reserve room for the fixed actions before the title takes space. */
       flex: 1 1 auto;
-      min-width: min-content;
+      flex-wrap: wrap;
+      min-width: min(100%, 150px);
     }
 
     /* Keep 48 screen pixels of metadata at any interface zoom. Reserve the
@@ -1134,6 +1137,7 @@
       align-items: center;
       gap: 1px;
       min-width: calc(48px * var(--agentsview-zoom-compensation, 1));
+      min-height: calc(30px + var(--scrollbar-track-size));
       flex: 1 1 0;
       container-type: inline-size;
       padding-bottom: var(--scrollbar-track-size);

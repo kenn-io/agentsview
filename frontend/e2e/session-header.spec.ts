@@ -664,6 +664,8 @@ for (const zoom of [175, 200]) {
       String(zoom),
     );
     await openPhoneHeader(page, "en");
+    await expectPhoneHeaderFits(page, `${zoom}% zoom`);
+    expect((await page.locator(".breadcrumb-current").boundingBox())!.width).toBeGreaterThanOrEqual(31.5);
     await page.locator(".session-breadcrumb .resume-btn").click();
     const menu = page.locator(".session-breadcrumb .open-menu");
     await expect(menu.locator(".open-menu-item", { hasText: "Windows Terminal" })).toBeVisible();
