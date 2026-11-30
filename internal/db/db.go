@@ -1044,6 +1044,9 @@ type DB struct {
 	customPricing       map[string]config.CustomModelRate
 	effectivePricing    map[string]export.ModelRates
 	emptyCatalogPricing map[string]export.ModelRates
+	// reportingMachine overrides the installation identity that per-machine
+	// reporting exports name as local. See SetReportingMachine.
+	reportingMachine string
 	// pricingConfigGen advances whenever the in-memory pricing above
 	// changes, so usagePricing never serves rows built from older inputs.
 	pricingConfigGen atomic.Uint64
@@ -1418,6 +1421,15 @@ func (db *DB) SetEmptyCatalogPricing(
 	db.invalidateSessionStatsFacts()
 	db.usageKept.DeleteSlots(func(string) bool { return true })
 	db.pricingConfigGen.Add(1)
+}
+
+// SetReportingMachine names the machine identity that per-machine reporting
+// exports report as this host. An archive restored on another computer keeps
+// the installation identity of the computer it came from, and its history stays
+// attributed there; the new host's own sessions carry the identity named here.
+// Empty keeps the installation identity.
+func (db *DB) SetReportingMachine(machine string) {
+	db.reportingMachine = machine
 }
 
 // SetCursorSecret updates the secret key used for cursor signing.

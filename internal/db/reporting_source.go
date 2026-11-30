@@ -24,6 +24,7 @@ type reportingSourceLoadStats struct {
 type reportingExportSource struct {
 	replies             reportingReplies
 	localMachineID      string
+	reportingMachineID  string
 	machineAliases      map[string]string
 	codexCloudAccounts  map[string]string
 	codexCloudRepeats   reportingCodexCloudRepeats
@@ -52,24 +53,25 @@ type reportingSourceSession struct {
 }
 
 type reportingDaySource struct {
-	replies          reportingReplies
-	archiveScope     export.IdentityScope
-	localMachineID   string
-	machineAliases   map[string]string
-	archiveID        string
-	activitySessions []activity.SessionMeta
-	activityIDs      []string
-	activityEvents   []activity.ActivityEvent
-	usageSessions    []activity.SessionMeta
-	usageCandidates  []activityReportUsageCandidate
-	standaloneUsage  []activity.UsageRow
-	accountUsage     []reportingAccountRow
-	cursorEvents     []reportingCursorEventRow
-	cursorPolls      []reportingCursorPollRow
-	pricing          []export.EffectivePricingRow
-	createdAt        map[string]time.Time
-	projects         map[string]export.ProjectMapEntry
-	references       map[string]export.ProjectReference
+	replies            reportingReplies
+	archiveScope       export.IdentityScope
+	localMachineID     string
+	reportingMachineID string
+	machineAliases     map[string]string
+	archiveID          string
+	activitySessions   []activity.SessionMeta
+	activityIDs        []string
+	activityEvents     []activity.ActivityEvent
+	usageSessions      []activity.SessionMeta
+	usageCandidates    []activityReportUsageCandidate
+	standaloneUsage    []activity.UsageRow
+	accountUsage       []reportingAccountRow
+	cursorEvents       []reportingCursorEventRow
+	cursorPolls        []reportingCursorPollRow
+	pricing            []export.EffectivePricingRow
+	createdAt          map[string]time.Time
+	projects           map[string]export.ProjectMapEntry
+	references         map[string]export.ProjectReference
 
 	// codexCloudAccounts maps each Codex cloud session ID to the account
 	// key it was fetched for, in schemas that report those sessions by
@@ -327,24 +329,25 @@ func (src reportingExportSource) forDate(
 		}
 	}
 	return reportingDaySource{
-		replies:          src.replies,
-		archiveScope:     src.archiveScope,
-		localMachineID:   src.localMachineID,
-		machineAliases:   src.machineAliases,
-		archiveID:        src.archiveScope.ArchiveID,
-		activitySessions: activitySessions,
-		activityIDs:      activityIDs,
-		activityEvents:   activityEvents,
-		usageSessions:    usageSessions,
-		usageCandidates:  usageCandidates,
-		standaloneUsage:  standaloneUsage,
-		accountUsage:     accountUsage,
-		cursorEvents:     filterReportingRows(src.cursorEvents, func(row *reportingCursorEventRow) bool { return !row.at.Before(date) && row.at.Before(end) }),
-		cursorPolls:      filterReportingRows(src.cursorPolls, func(row *reportingCursorPollRow) bool { return !row.at.Before(date) && row.at.Before(end) }),
-		pricing:          src.pricing,
-		createdAt:        createdAt,
-		projects:         projects,
-		references:       references,
+		replies:            src.replies,
+		archiveScope:       src.archiveScope,
+		localMachineID:     src.localMachineID,
+		reportingMachineID: src.reportingMachineID,
+		machineAliases:     src.machineAliases,
+		archiveID:          src.archiveScope.ArchiveID,
+		activitySessions:   activitySessions,
+		activityIDs:        activityIDs,
+		activityEvents:     activityEvents,
+		usageSessions:      usageSessions,
+		usageCandidates:    usageCandidates,
+		standaloneUsage:    standaloneUsage,
+		accountUsage:       accountUsage,
+		cursorEvents:       filterReportingRows(src.cursorEvents, func(row *reportingCursorEventRow) bool { return !row.at.Before(date) && row.at.Before(end) }),
+		cursorPolls:        filterReportingRows(src.cursorPolls, func(row *reportingCursorPollRow) bool { return !row.at.Before(date) && row.at.Before(end) }),
+		pricing:            src.pricing,
+		createdAt:          createdAt,
+		projects:           projects,
+		references:         references,
 
 		codexCloudAccounts: src.codexCloudAccounts,
 		codexCloudRepeats:  src.codexCloudRepeats,

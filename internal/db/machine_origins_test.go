@@ -332,3 +332,60 @@ func TestCodexCloudCopiesMatchBetweenDayAndDigest(t *testing.T) {
 		assert.Equal(t, reportingDigestDayFromDay(day), digest)
 	}
 }
+
+// An archive restored on another computer keeps its installation identity,
+// which names the computer it came from. The new host's own sessions carry a
+// configured machine identity. Its per-machine reports must name that host as
+// local and report the restored history under the installation it came from,
+// or the history would be claimed by two computers.
+func TestReportingMachineNamesHostOfRestoredArchive(t *testing.T) {
+	const hostMachine = "00112233445566778899aabbccddeeff"
+	tests := []struct {
+		name      string
+		reporting string
+		wantLocal string
+	}{
+		{"installation by default", "", testLocalInstallation},
+		{"configured host machine", hostMachine, hostMachine},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+			_, err := d.rawWriter().ExecContext(ctx, `
+				INSERT INTO sessions(id,project,machine,agent,message_count,started_at,ended_at) VALUES
+				('restored','project','local','claude',2,'2026-07-28T10:00:00Z','2026-07-28T10:02:00Z'),
+				('host','project','`+hostMachine+`','claude',2,'2026-07-28T10:10:00Z','2026-07-28T10:13:00Z');
+				INSERT INTO messages(session_id,ordinal,role,content,timestamp,model) VALUES
+				('restored',0,'user','start','2026-07-28T10:00:00Z',''),
+				('restored',1,'assistant','end','2026-07-28T10:02:00Z','model-a'),
+				('host',0,'user','start','2026-07-28T10:10:00Z',''),
+				('host',1,'assistant','end','2026-07-28T10:13:00Z','model-a')`)
+			require.NoError(t, err)
+			d.SetReportingMachine(tt.reporting)
+
+			opts := ReportingExportOptions{
+				Date:          time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC),
+				Now:           time.Date(2026, 7, 30, 0, 0, 0, 0, time.UTC),
+				SchemaVersion: 5,
+				ByMachine:     true,
+			}
+			day, err := d.ExportReportingDay(ctx, opts)
+			require.NoError(t, err)
+			digests, err := d.ExportReportingDigest(ctx, ReportingDigestExportOptions{
+				From: opts.Date, To: opts.Date, Now: opts.Now, SchemaVersion: 5, ByMachine: true,
+			})
+			require.NoError(t, err)
+			require.Len(t, digests, 1)
+			assert.Equal(t, day.Hours[10].Digest, digests[0].HourDigests[10])
+
+			hour := day.Hours[10]
+			assert.Equal(t, tt.wantLocal, hour.LocalMachineID)
+			require.Contains(t, hour.Machines, testLocalInstallation)
+			require.Contains(t, hour.Machines, hostMachine)
+			assert.InDelta(t, 2, hour.Machines[testLocalInstallation].Activity.Totals.AgentMinutes, 0.001)
+			assert.InDelta(t, 3, hour.Machines[hostMachine].Activity.Totals.AgentMinutes, 0.001)
+		})
+	}
+}

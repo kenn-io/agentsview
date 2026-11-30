@@ -78,7 +78,7 @@ func (m machineIdentities) origin(machine, archiveID string) string {
 	return machine
 }
 
-func loadReportingMachineIdentity(ctx context.Context, tx *sql.Tx, schema int, s *reportingExportSource) error {
+func loadReportingMachineIdentity(ctx context.Context, tx *sql.Tx, schema int, reporting string, s *reportingExportSource) error {
 	if !export.IsJointReportingSchema(schema) {
 		return errors.New("machine snapshots require reporting schema 5 or 6")
 	}
@@ -89,7 +89,7 @@ func loadReportingMachineIdentity(ctx context.Context, tx *sql.Tx, schema int, s
 	if ids.local == "" {
 		return errors.New("machine snapshots require recorded installation identity; run agentsview source sync first")
 	}
-	s.localMachineID, s.machineAliases = ids.local, ids.aliases
+	s.localMachineID, s.machineAliases, s.reportingMachineID = ids.local, ids.aliases, reporting
 	return nil
 }
 

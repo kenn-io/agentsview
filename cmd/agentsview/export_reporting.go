@@ -276,6 +276,7 @@ func openReportingExportDB(
 		return nil, func() {}, err
 	}
 	applyEmptyCatalogPricing(database, appConfig.CustomModelPricing)
+	database.SetReportingMachine(appConfig.ReportingMachineID)
 	return database, func() {
 		_ = database.Close()
 	}, nil
