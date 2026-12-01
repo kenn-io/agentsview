@@ -170,9 +170,9 @@ func TestRequestDBCompactStream(t *testing.T) {
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
 				if tt.wantLost {
-					assert.ErrorIs(t, err, errCompactStreamLost)
+					require.ErrorIs(t, err, errCompactStreamLost)
 				} else {
-					assert.NotErrorIs(t, err, errCompactStreamLost)
+					require.NotErrorIs(t, err, errCompactStreamLost)
 				}
 				return
 			}
