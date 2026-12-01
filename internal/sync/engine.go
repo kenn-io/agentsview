@@ -6714,7 +6714,11 @@ func (e *Engine) syncAllLocked(
 	options := collectAndBatchOptions{}
 	pendingUpgrade := false
 	if wave == nil && since.IsZero() && scope == nil {
-		pendingUpgrade, _ = e.db.ScopedUpgradePending(ctx)
+		var err error
+		pendingUpgrade, err = e.db.ScopedUpgradePending(ctx)
+		if err != nil {
+			log.Printf("cannot prioritize scoped upgrade: %v", err)
+		}
 	}
 	if wave != nil || pendingUpgrade {
 		sortDiscoveredFilesByMtime(ctx, all)

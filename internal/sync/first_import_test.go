@@ -419,14 +419,15 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 			}
 		})
 	}()
+	finished := false
+	var resumeOnce sync.Once
+	release := func() { resumeOnce.Do(func() { close(resume) }) }
 	t.Cleanup(func() {
 		cancel()
-		select {
-		case <-resume:
-		default:
-			close(resume)
+		release()
+		if !finished {
+			<-done
 		}
-		<-done
 	})
 	select {
 	case <-paused:
@@ -444,8 +445,9 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	require.NotNil(t, oldest.FirstMessage)
 	assert.Equal(t, "hello", *oldest.FirstMessage)
 	cancel()
-	close(resume)
+	release()
 	stats := <-done
+	finished = true
 	assert.True(t, stats.Aborted)
 	pending, err := archive.ScopedUpgradePending(t.Context())
 	require.NoError(t, err)
@@ -462,5 +464,16 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	require.NotNil(t, oldest)
 	require.NotNil(t, oldest.FirstMessage)
 	assert.Equal(t, "refreshed", *oldest.FirstMessage)
-	done <- stats
+}
+
+func TestSortDiscoveredFilesKeepsAgentRecency(t *testing.T) {
+	files := []parser.DiscoveredFile{
+		{Agent: parser.AgentClaude, Path: "same", ProviderSource: &parser.SourceRef{DiscoveryMTimeNS: 30}},
+		{Agent: parser.AgentCodex, Path: "same", ProviderSource: &parser.SourceRef{DiscoveryMTimeNS: 10}},
+		{Agent: parser.AgentClaude, Path: "middle", ProviderSource: &parser.SourceRef{DiscoveryMTimeNS: 20}},
+	}
+	sortDiscoveredFilesByMtime(t.Context(), files)
+	assert.Equal(t, []string{"same", "middle", "same"}, []string{files[0].Path, files[1].Path, files[2].Path})
+	assert.Equal(t, parser.AgentClaude, files[0].Agent)
+	assert.Equal(t, parser.AgentCodex, files[2].Agent)
 }

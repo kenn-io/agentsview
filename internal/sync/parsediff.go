@@ -377,12 +377,13 @@ func sortAndLimitParseDiffFiles(ctx context.Context,
 }
 
 func sortDiscoveredFilesByMtime(ctx context.Context, files []parser.DiscoveredFile) {
-	mtimes := make(map[string]int64, len(files))
+	mtimes := make(map[firstImportSource]int64, len(files))
 	for _, f := range files {
-		mtimes[f.Path] = discoveredFileOrderingMtime(ctx, f)
+		mtimes[firstImportSource{f.Agent, f.Path}] = discoveredFileOrderingMtime(ctx, f)
 	}
 	sort.SliceStable(files, func(i, j int) bool {
-		mi, mj := mtimes[files[i].Path], mtimes[files[j].Path]
+		mi := mtimes[firstImportSource{files[i].Agent, files[i].Path}]
+		mj := mtimes[firstImportSource{files[j].Agent, files[j].Path}]
 		if mi != mj {
 			return mi > mj
 		}
