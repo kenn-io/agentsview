@@ -204,3 +204,35 @@ func TestScanDirsSaveResetAndValidation(t *testing.T) {
 	}
 	require.FileExists(t, filepath.Join(dir, "config.toml"))
 }
+
+func TestScanDirsPreservesSourcesAndEnvOverride(t *testing.T) {
+	dir := setupTestEnv(t)
+	t.Setenv("CLAUDE_PROJECTS_DIR", "/env/projects")
+	original := "[agents.claude]\ndirs = [\"relative-old\"]\nhomes = [\"~/work\"]\nextra = \"keep\"\n\n[[session_sources]]\nagent = \"claude\"\ndir = \"/other\"\nmachine = \"host-a\"\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte(original), 0o600))
+	cfg, err := LoadMinimal()
+	require.NoError(t, err)
+	dirs, state := cfg.ScanDirs(parser.AgentClaude)
+	assert.Equal(t, "env", state)
+	assert.Equal(t, []string{"/env/projects"}, dirs)
+	_, err = cfg.NormalizeAgentDirs(map[string][]string{"claude": {"/new"}})
+	require.ErrorContains(t, err, "environment variable")
+	t.Setenv("CLAUDE_PROJECTS_DIR", "")
+	cfg, err = LoadMinimal()
+	require.NoError(t, err)
+	normalized, err := cfg.NormalizeAgentDirs(map[string][]string{"claude": {"relative-old", "/new"}})
+	require.NoError(t, err)
+	require.NoError(t, cfg.SaveSettings(map[string]any{"agent_dirs": normalized}))
+	raw, err := os.ReadFile(filepath.Join(dir, "config.toml"))
+	require.NoError(t, err)
+	var data map[string]any
+	_, err = toml.Decode(string(raw), &data)
+	require.NoError(t, err)
+	agents := data["agents"].(map[string]any)
+	claude := agents["claude"].(map[string]any)
+	assert.Equal(t, "keep", claude["extra"])
+	assert.Equal(t, []any{"~/work"}, claude["homes"])
+	sources := data["session_sources"].([]map[string]any)
+	require.Len(t, sources, 1)
+	assert.Equal(t, "host-a", sources[0]["machine"])
+}
