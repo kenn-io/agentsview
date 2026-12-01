@@ -155,11 +155,10 @@ func (p messageDiffPlan) firstWrittenOrdinal() (int, bool) {
 }
 
 // reconcileReplacedConversationTx reconciles the conversation index for a
-// whole-session replacement. A diff plan limits reconciliation to rows at or
-// after its first write; earlier rows keep their IDs. Full replacements and
-// sessions recovering from usage-only storage reconcile the whole session so
-// policy gaps can be cleared. The projector also preserves matching rows within
-// the reconciled range.
+// whole-session replacement. A diff narrows projection to rows at or after its
+// first write; the projector preserves matching IDs within that range. Full
+// replacements and usage-only recovery reconcile all rows so policy gaps can
+// be cleared.
 func reconcileReplacedConversationTx(
 	tx transactionQueries, sessionID string, msgs []Message,
 	plan messageDiffPlan, useDiff, usageOnly bool,
