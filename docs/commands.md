@@ -1217,20 +1217,19 @@ rolls back. Reads continue throughout, except for a brief pause during the
 final swap. The command prints each step on stderr. The build and any fallback
 copies show bytes written every 15 seconds; the build total is an estimate.
 
-Where the filesystem supports hard links, the backup and the installed archive are links instead of copies, which
-shortens the pause; otherwise the command copies and verifies them. Checks of
-the compacted database confirm its version, schema, core tables, and checksum
-without scanning every page.
+Where the filesystem supports hard links, the backup and the installed archive
+are links instead of copies, which shortens the pause; otherwise the command
+copies and verifies them. Checks of the compacted database confirm its version,
+schema, core tables, and checksum without scanning every page.
 
 If compaction fails or is interrupted partway through, the archive stays safe.
 A recovery manifest named `compact-recovery.json` beside the database records
 the operation, and the next writable start finishes or rolls back the
 replacement before opening the archive. Until that happens, the daemon can keep
 refusing writes with an error naming the manifest; restarting the daemon
-resolves it.
-Once a compaction commits, recovery only cleans up leftover staging files and
-never replaces the archive, so sessions ingested afterward stay safe. Do not
-delete the manifest or database files by hand.
+resolves it. Once a compaction commits, recovery only cleans up leftover
+staging files and never replaces the archive, so sessions ingested afterward
+stay safe. Do not delete the manifest or database files by hand.
 
 ______________________________________________________________________
 

@@ -1140,7 +1140,7 @@ func sha256FileContext(ctx context.Context, path string) (string, int64, error) 
 	hash := sha256.New()
 	n, err := io.CopyBuffer(hash, ctxio.Reader{Context: ctx, Reader: f}, make([]byte, 1<<20))
 	if err != nil {
-		return "", n, err
+		return "", 0, err
 	}
 	return hex.EncodeToString(hash.Sum(nil)), n, nil
 }
