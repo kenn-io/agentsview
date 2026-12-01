@@ -4,7 +4,6 @@ import (
 	"encoding/json/v2"
 	"net/http"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -49,7 +48,7 @@ func TestPrepareWarnsWhenRemoteSendsNoIdentity(t *testing.T) {
 			}
 			var warnings []string
 			hs := RemoteSync{Host: "devbox", Source: HTTPSource{URL: server.URL}, DataDir: t.TempDir(), DB: database, Progress: func(p syncpkg.Progress) {
-				if strings.HasPrefix(p.Detail, "Warning: ") {
+				if p.Warning {
 					warnings = append(warnings, p.Detail)
 				}
 			}}
@@ -92,7 +91,7 @@ func TestPrepareWarnsAboutReservedRemoteName(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	var warnings []string
 	prepared, err := (RemoteSync{Host: "local", Source: HTTPSource{URL: server.URL}, DataDir: t.TempDir(), DB: database, Progress: func(p syncpkg.Progress) {
-		if strings.HasPrefix(p.Detail, "Warning: ") {
+		if p.Warning {
 			warnings = append(warnings, p.Detail)
 		}
 	}}).Prepare(t.Context())

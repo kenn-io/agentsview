@@ -1402,6 +1402,35 @@ type fakeEmitter struct {
 
 func (f *fakeEmitter) Emit(_ string) { f.count.Add(1) }
 
+func TestStartRemoteHostSync_LogsWarnings(t *testing.T) {
+	database := dbtest.OpenTestDB(t)
+	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+	originalRun := runRemoteHostSync
+	t.Cleanup(func() { runRemoteHostSync = originalRun })
+	var output bytes.Buffer
+	originalLog := log.Writer()
+	log.SetOutput(&output)
+	t.Cleanup(func() { log.SetOutput(originalLog) })
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		runRemoteHostSync = func(_ context.Context, _ config.Config, _ *db.DB, _ config.RemoteHost, _ bool, progress agentsync.ProgressFunc) (remotesync.SyncStats, error) {
+			progress(agentsync.Progress{Detail: "ordinary progress"})
+			progress(agentsync.Progress{Detail: "identity missing", Warning: true})
+			cancel()
+			return remotesync.SyncStats{}, nil
+		}
+		exited := make(chan struct{})
+		go func() {
+			startRemoteHostSync(ctx, config.Config{}, database, engine, config.RemoteHost{Host: "host-a", Interval: time.Second}, nil, nil)
+			close(exited)
+		}()
+		<-exited
+	})
+	assert.Contains(t, output.String(), "scheduled remote sync host-a: warning: identity missing")
+	assert.NotContains(t, output.String(), "ordinary progress")
+}
+
 func TestStartRemoteHostSync_EmitsAfterSuccess(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		em := &fakeEmitter{}

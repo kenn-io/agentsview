@@ -31,6 +31,8 @@ const defaultProgressStallAfter = 5 * time.Minute
 
 // Progress reports sync progress to listeners.
 type Progress struct {
+	// Warning marks a user-facing notice.
+	Warning           bool      `json:"-"`
 	Phase             Phase     `json:"phase"`
 	Detail            string    `json:"detail,omitempty"`
 	Hint              string    `json:"hint,omitempty"`

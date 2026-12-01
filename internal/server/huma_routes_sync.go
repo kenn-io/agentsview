@@ -666,7 +666,6 @@ func (s *Server) humaSyncRemotes(
 					},
 				)
 				if ctx.Err() == nil {
-					response.Warnings = nil
 					stream.SendJSON("done", response)
 				}
 				return
@@ -716,10 +715,11 @@ func (s *Server) runRemoteSyncRequest(
 	var warningsMu sync.Mutex
 	report := progress
 	progress = func(p syncpkg.Progress) {
-		if strings.HasPrefix(p.Detail, remotesync.WarningPrefix) {
+		if p.Warning {
 			warningsMu.Lock()
 			response.Warnings = append(response.Warnings, p.Detail)
 			warningsMu.Unlock()
+			return
 		}
 		if report != nil {
 			report(p)

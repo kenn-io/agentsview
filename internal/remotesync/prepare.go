@@ -22,8 +22,6 @@ import (
 	"go.kenn.io/kit/atomicfile"
 )
 
-const WarningPrefix = "Warning: "
-
 var (
 	ErrDuplicateMirrorLock = errors.New("duplicate mirror lock identity")
 	ErrPreparedInUse       = errors.New("prepared remote sources are in use")
@@ -481,7 +479,7 @@ func (hs RemoteSync) prepare(
 		return nil, fmt.Errorf("record origin of %s: %w", hs.Host, err)
 	}
 	if hs.Host == "local" && config.ValidateInstallationID(targets.InstallationID) != nil {
-		hs.reportProgressDetail(WarningPrefix + `remote "local" sends no installation identity and its sessions are credited to this installation, so combined reports may count them twice. Rename this remote and upgrade AgentsView on it for future syncs; existing sessions remain credited to this installation.`)
+		hs.reportWarning(`remote "local" sends no installation identity and its sessions are credited to this installation, so combined reports may count them twice. Rename this remote and upgrade AgentsView on it for future syncs; existing sessions remain credited to this installation.`)
 	} else if hs.Host != "local" && config.ValidateInstallationID(targets.InstallationID) != nil {
 		origin, err := hs.DB.GetSyncState(ctx, db.MachineOriginKeyPrefix+hs.Host)
 		if err != nil {
@@ -492,7 +490,7 @@ func (hs RemoteSync) prepare(
 			return nil, fmt.Errorf("record origin of %s: %w", hs.Host, err)
 		}
 		if origin == "" && alias == "" {
-			hs.reportProgressDetail(fmt.Sprintf(WarningPrefix+"remote %q sends no installation identity; its sessions are reported as %q and may be counted twice in combined reports. Upgrade AgentsView on %q to credit them to its own identity.", hs.Host, hs.Host, hs.Host))
+			hs.reportWarning(fmt.Sprintf("remote %q sends no installation identity; its sessions are reported as %q and may be counted twice in combined reports. Upgrade AgentsView on %q to credit them to its own identity.", hs.Host, hs.Host, hs.Host))
 		}
 	}
 	prepared := &PreparedRemote{
@@ -585,6 +583,10 @@ func (hs RemoteSync) prepare(
 		return nil, err
 	}
 	return prepared, nil
+}
+
+func (hs RemoteSync) reportWarning(detail string) {
+	hs.report(syncpkg.Progress{Detail: detail, Warning: true})
 }
 
 // logRemotePhase records how long one preparation phase took for host.

@@ -334,9 +334,13 @@ func (p *remoteProgressPrinter) Print(progress sync.Progress) {
 	if label == "" {
 		return
 	}
+	if progress.Warning {
+		p.finishCurrent()
+		fmt.Fprintf(p.w, "  Warning: %s\n", label)
+		return
+	}
 	if strings.HasPrefix(label, "Synced ") ||
-		strings.HasPrefix(label, "Skipped ") ||
-		strings.HasPrefix(label, remotesync.WarningPrefix) {
+		strings.HasPrefix(label, "Skipped ") {
 		p.finishCurrent()
 		fmt.Fprintf(p.w, "  %s\n", label)
 		return
@@ -552,7 +556,7 @@ var runRemoteHostSync = func(
 		DB:                      database,
 		BlockedResultCategories: appCfg.ResultContentBlockedCategories,
 		Progress: func(p sync.Progress) {
-			if progress != nil && strings.HasPrefix(p.Detail, remotesync.WarningPrefix) {
+			if progress != nil && p.Warning {
 				progress(p)
 			}
 		},
@@ -1124,17 +1128,18 @@ func runDaemonRemoteSync(
 	if err := json.Unmarshal(response.Body, &out); err != nil {
 		return nil, err
 	}
-	if onProgress != nil {
-		for _, warning := range out.Warnings {
-			onProgress(sync.Progress{Detail: warning})
-		}
-	}
-	return daemonRemoteSyncResult(out)
+	return daemonRemoteSyncResult(out, onProgress)
 }
 
 func daemonRemoteSyncResult(
 	out apiclient.RemoteSyncResponse,
+	onProgress sync.ProgressFunc,
 ) ([]remoteHostFailure, error) {
+	if onProgress != nil {
+		for _, warning := range out.Warnings {
+			onProgress(sync.Progress{Detail: warning, Warning: true})
+		}
+	}
 	failures := remoteFailuresFromResponse(out)
 	if out.ErrorData != nil && *out.ErrorData != "" {
 		if (out.ErrorCode != nil && *out.ErrorCode == "unified_rebuild_aborted") ||
@@ -1179,7 +1184,7 @@ func consumeDaemonRemoteSyncEvents(stream *runtime.Stream[[]byte], onProgress sy
 			if err := json.Unmarshal(frame.Data, &out); err != nil {
 				return nil, err
 			}
-			return daemonRemoteSyncResult(out)
+			return daemonRemoteSyncResult(out, onProgress)
 		case "progress":
 			if len(frame.Data) > 0 {
 				if err := reportDaemonSyncProgress(string(frame.Data), onProgress); err != nil {

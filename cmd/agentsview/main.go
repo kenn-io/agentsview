@@ -3867,7 +3867,11 @@ func startRemoteHostSync(
 			full bool,
 		) (remotesync.SyncStats, error) {
 			return runRemoteSyncTransportWithCleanup(
-				ctx, cfg, database, rh, full, false, nil,
+				ctx, cfg, database, rh, full, false, func(p sync.Progress) {
+					if p.Warning {
+						log.Printf("scheduled remote sync %s: warning: %s", rh.Host, p.Detail)
+					}
+				},
 			)
 		},
 	)

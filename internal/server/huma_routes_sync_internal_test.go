@@ -2559,8 +2559,19 @@ func TestSyncRemotesReturnsIdentityWarning(t *testing.T) {
 	stream := postRemoteSync(t, f.handler, []config.RemoteHost{{Host: "host-a"}}, withAccept("text/event-stream"))
 	require.Equal(t, http.StatusOK, stream.Code)
 	assert.Contains(t, stream.Body.String(), "event: progress")
-	assert.Contains(t, stream.Body.String(), "counted twice")
-	assert.Equal(t, 1, strings.Count(stream.Body.String(), "counted twice"))
+	foundDone := false
+	for _, frame := range strings.Split(stream.Body.String(), "\n\n") {
+		if strings.HasPrefix(frame, "event: progress\n") {
+			assert.NotContains(t, frame, "counted twice")
+		}
+		if data, ok := strings.CutPrefix(frame, "event: done\ndata: "); ok {
+			foundDone = true
+			var done remoteSyncResponse
+			require.NoError(t, json.Unmarshal([]byte(data), &done))
+			assert.Equal(t, response.Warnings, done.Warnings)
+		}
+	}
+	assert.True(t, foundDone)
 }
 
 func TestSyncRemotesRedactsStoredHTTPConfigOnFailure(t *testing.T) {
