@@ -74,6 +74,10 @@ func writeSyncFreebuffDesktopStore(
 		if thread.rootPath != "" {
 			rootPath = thread.rootPath
 		}
+		updatedAt := freebuffDesktopSyncTestTS
+		if thread.updatedAt != 0 {
+			updatedAt = thread.updatedAt
+		}
 		mustExecProcessProviderSQL(t, database, `
 			INSERT OR REPLACE INTO projects (id, root_path, created_at)
 			VALUES ('project-1', ?, ?)
@@ -86,7 +90,7 @@ func writeSyncFreebuffDesktopStore(
 			) VALUES (?, 'project-1', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`, thread.id, rootPath, thread.title, thread.status, thread.model,
 			thread.branch, thread.lastTurnFinished, thread.outcome,
-			freebuffDesktopSyncTestTS, freebuffDesktopSyncTestTS,
+			freebuffDesktopSyncTestTS, updatedAt,
 			thread.harnessState)
 		for _, message := range thread.messages {
 			mustExecProcessProviderSQL(t, database, `
@@ -110,8 +114,11 @@ type syncFreebuffDesktopThread struct {
 	outcome          string
 	harnessState     string
 	lastTurnFinished int64
-	rootPath         string
-	messages         []syncFreebuffDesktopMessage
+	// updatedAt overrides the fixture's shared thread stamp; a zero value
+	// keeps every store on freebuffDesktopSyncTestTS.
+	updatedAt int64
+	rootPath  string
+	messages  []syncFreebuffDesktopMessage
 }
 
 type syncFreebuffDesktopMessage struct {
@@ -889,7 +896,17 @@ func TestSyncFreebuffDesktopKeepsTheMachineLabelOfAConfiguredDatabaseFile(
 		"the labeled root is the store file, not the directory discovery reads")
 
 	// The daemon reconciles the roots as configured, so the collapsed root
-	// must keep the label on every later pass too.
+	// must keep the label on every later pass too. The thread must actually be
+	// re-read: an unchanged store would let the pass reuse the stored label and
+	// hide a scope that lost the configured spelling. Rewrite a turn in place
+	// without moving any timestamp, so only the content fingerprint notices.
+	store, err := sql.Open("sqlite3", dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	mustExecProcessProviderSQL(t, store, `
+		UPDATE messages SET parts_json = '[{"kind":"text","text":"second, rewritten"}]'
+		WHERE thread_id = 'thread-001' AND seq = 3
+	`)
 	require.NoError(t, engine.ReconcileProviderRoots(
 		t.Context(), parser.AgentFreebuffDesktop, []string{dbPath},
 	))
@@ -900,6 +917,75 @@ func TestSyncFreebuffDesktopKeepsTheMachineLabelOfAConfiguredDatabaseFile(
 	require.NotNil(t, session)
 	assert.Equal(t, "remote-box", session.Machine,
 		"a refresh keeps the label the store file was configured with")
+	messages, err := database.GetMessages(
+		t.Context(), "freebuff-desktop:thread-001", 0, 100, true,
+	)
+	require.NoError(t, err)
+	require.Len(t, messages, 3)
+	assert.Equal(t, "second, rewritten", messages[2].Content,
+		"the scheduled scan must re-read the store it labeled")
+
+	// A thread the scan meets for the first time has no stored label to reuse:
+	// the pass itself must admit it under the configured machine.
+	mustExecProcessProviderSQL(t, store, `
+		INSERT INTO threads (
+			id, project_id, project_path, title, status, created_at, updated_at
+		) VALUES ('thread-002', 'project-1', '/workspace/demo', 'Second thread',
+			'closed', ?, ?)
+	`, freebuffDesktopSyncTestTS, freebuffDesktopSyncTestTS)
+	mustExecProcessProviderSQL(t, store, `
+		INSERT INTO messages (thread_id, role, parts_json, ts)
+		VALUES ('thread-002', 'user', '[{"kind":"text","text":"hello"}]', ?)
+	`, freebuffDesktopSyncTestTS)
+	require.NoError(t, engine.ReconcileProviderRoots(
+		t.Context(), parser.AgentFreebuffDesktop, []string{dbPath},
+	))
+	newSession, err := database.GetSession(
+		t.Context(), "freebuff-desktop:thread-002",
+	)
+	require.NoError(t, err)
+	require.NotNil(t, newSession, "the scan must import the new thread")
+	assert.Equal(t, "remote-box", newSession.Machine,
+		"a thread first imported by the scan keeps the store file's label")
+}
+
+// TestSourceMtimeSeesAFreebuffDesktopEditWithoutATimestampChange pins the
+// polling fallback: the desktop store rewrites a turn in place at millisecond
+// resolution, so a fresh message, usage, or agent-state value can arrive with
+// every timestamp unchanged. The freshness token must carry the content digest
+// or the watcher's polling never refreshes the open session.
+func TestSourceMtimeSeesAFreebuffDesktopEditWithoutATimestampChange(
+	t *testing.T,
+) {
+	projectsRoot := t.TempDir()
+	dbPath := writeSyncFreebuffDesktopStore(
+		t, projectsRoot, "demo-a",
+		syncFreebuffDesktopFixtureThread("thread-001"),
+	)
+	archive := openTestDB(t)
+	engine := NewEngine(t.Context(), archive, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentFreebuffDesktop: {projectsRoot},
+		},
+		Machine: "devbox",
+	})
+	t.Cleanup(engine.Close)
+	runSyncAndAssert(t, engine, SyncStats{TotalSessions: 1, Synced: 1})
+
+	before := engine.SourceMtime(t.Context(), "freebuff-desktop:thread-001")
+	require.NotZero(t, before)
+
+	store, err := sql.Open("sqlite3", dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	mustExecProcessProviderSQL(t, store, `
+		UPDATE messages SET parts_json = '[{"kind":"text","text":"edited in place"}]'
+		WHERE thread_id = 'thread-001' AND seq = 2
+	`)
+
+	after := engine.SourceMtime(t.Context(), "freebuff-desktop:thread-001")
+	assert.NotEqual(t, before, after,
+		"an edit that keeps every timestamp must still move the polling token")
 }
 
 // TestSourceMtimeResolvesADuplicateThreadIDThroughItsStoredPath pins the
@@ -910,8 +996,10 @@ func TestSourceMtimeResolvesADuplicateThreadIDThroughItsStoredPath(t *testing.T)
 	root := t.TempDir()
 	a := syncFreebuffDesktopFixtureThread("same-thread")
 	a.rootPath = "/workspace/a"
+	a.updatedAt = freebuffDesktopSyncTestTS + 1_000
 	b := syncFreebuffDesktopFixtureThread("same-thread")
 	b.rootPath = "/workspace/b"
+	b.updatedAt = freebuffDesktopSyncTestTS + 9_000
 	writeSyncFreebuffDesktopStore(t, root, "demo-a", a)
 	pathB := writeSyncFreebuffDesktopStore(t, root, "demo-b", b)
 	archive := openTestDB(t)
@@ -937,10 +1025,30 @@ func TestSourceMtimeResolvesADuplicateThreadIDThroughItsStoredPath(t *testing.T)
 
 	baseMtime := engine.SourceMtime(t.Context(), "freebuff-desktop:same-thread")
 	require.NotZero(t, baseMtime)
-	assert.NotZero(t, engine.SourceMtime(t.Context(), altID),
+	altMtime := engine.SourceMtime(t.Context(), altID)
+	require.NotZero(t, altMtime,
 		"a duplicate-id session is reachable through its stored source path")
 	assert.Equal(t,
 		archive.GetSessionFilePath(t.Context(), altID),
 		pathB+"#same-thread",
 	)
+	// The two stores carry different thread stamps, so a lookup that opened
+	// the wrong store (or fell back to the base session) would report the same
+	// timestamp for both.
+	assert.NotEqual(t, baseMtime, altMtime,
+		"each duplicate-id session must report the store its path names")
+
+	// Advance only the alternate store: its token must move, and the base
+	// session in the other store must not.
+	store, err := sql.Open("sqlite3", pathB)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	mustExecProcessProviderSQL(t, store, `
+		UPDATE threads SET updated_at = updated_at + 600000 WHERE id = 'same-thread'
+	`)
+	assert.NotEqual(t, altMtime, engine.SourceMtime(t.Context(), altID),
+		"advancing the alternate store must move its own token")
+	assert.Equal(t, baseMtime,
+		engine.SourceMtime(t.Context(), "freebuff-desktop:same-thread"),
+		"the other store's session must not move")
 }

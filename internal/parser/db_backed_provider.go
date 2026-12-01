@@ -281,9 +281,23 @@ func (p *dbBackedProvider) ResolveReconciliationScopes(
 	); err != nil {
 		return ReconciliationScopePlan{}, err
 	}
-	return containerAwareReconciliationScopePlan(
+	plan := containerAwareReconciliationScopePlan(
 		p.Config.Roots, requested, nil,
-	), nil
+	)
+	// Config.Roots is expanded onto the directories that hold the stores, so a
+	// scope traverses the directory even when the operator configured the store
+	// file itself. The engine rebuilds the discovery provider from the scope's
+	// traversal roots, and discovery stamps SourceRef.ConfiguredRoot from that
+	// configuration, so handing back the directory would drop the configured
+	// spelling that carries the operator's machine label. Restore it here.
+	for i := range plan.Scopes {
+		for j, root := range plan.Scopes[i].TraversalRoots {
+			if origin := p.sources.configuredRoot(root); origin != "" {
+				plan.Scopes[i].TraversalRoots[j] = origin
+			}
+		}
+	}
+	return plan, nil
 }
 
 func (p *dbBackedProvider) DiscoverEach(

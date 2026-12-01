@@ -317,6 +317,50 @@ func TestFreebuffDesktopReconciliationScopeMapsStoreFileToDirectory(t *testing.T
 		plan.Scopes[0].TraversalRoots)
 }
 
+// TestFreebuffDesktopReconciliationKeepsAConfiguredStoreFileRoot proves a scope
+// over a store-file root traverses the file in its configured spelling. The
+// provider expands its configured roots onto the directories owning the stores,
+// so a scope that handed back only the directory would make the engine rebuild
+// discovery without the configured root, and every thread it first reads would
+// lose the machine label the operator attached to that file.
+func TestFreebuffDesktopReconciliationKeepsAConfiguredStoreFileRoot(t *testing.T) {
+	root := newFreebuffDesktopTestRoot(t)
+	store := newFreebuffDesktopTestStore(t, root, "demo-a")
+	store.write(t, freebuffDesktopTestThread{
+		ID: "thread-001", Title: "Configured file", CreatedAt: freebuffDesktopTestTS,
+	})
+	factory := newFreebuffDesktopProviderFactory(AgentDef{
+		Type: AgentFreebuffDesktop, IDPrefix: "freebuff-desktop:",
+	})
+	provider := factory.NewProvider(ProviderConfig{Roots: []string{store.dbPath}})
+
+	plan, err := provider.ResolveReconciliationScopes(
+		t.Context(), ReconciliationScopeRequest{Roots: []string{store.dbPath}},
+	)
+	require.NoError(t, err)
+	require.Len(t, plan.Scopes, 1)
+	require.Equal(t, []string{store.dbPath}, plan.Scopes[0].TraversalRoots,
+		"the scope must traverse the configured store file")
+
+	// The engine rebuilds the discovery provider from the scope's traversal
+	// roots alone, so this is the provider that stamps the label.
+	scoped := factory.NewProvider(ProviderConfig{
+		Roots: plan.Scopes[0].TraversalRoots,
+	})
+	discoverer, ok := scoped.(StreamingDiscoverer)
+	require.True(t, ok)
+	var configured []string
+	require.NoError(t, discoverer.DiscoverEach(
+		t.Context(), func(source SourceRef) error {
+			configured = append(configured, source.ConfiguredRoot)
+			return nil
+		},
+	))
+	require.Len(t, configured, 1)
+	assert.Equal(t, store.dbPath, configured[0],
+		"discovery must keep stamping the configured store file")
+}
+
 func TestFreebuffDesktopDiscoverySkipsForeignStore(t *testing.T) {
 	root := newFreebuffDesktopTestRoot(t)
 	valid := newFreebuffDesktopTestStore(t, root, "demo-valid")

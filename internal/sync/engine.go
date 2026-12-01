@@ -13127,15 +13127,35 @@ func (e *Engine) providerSessionSourceMtime(
 			return 0
 		}
 	}
-	if def.Type == parser.AgentCursorIDE && fingerprint.Hash != "" {
-		// SourceMtime is an equality-only change token (see the Codebuff
-		// branch): folding the member content digest in lets the watcher's
-		// polling fallback see an edit that leaves lastUpdatedAt untouched.
+	if fingerprint.Hash != "" && providerSourceMtimeFoldsFingerprintHash(def.Type) {
+		// SourceMtime is an equality-only change token: folding the member
+		// content digest in lets the watcher's polling fallback see an edit
+		// that leaves the provider's own timestamps untouched.
 		h := fnv.New64a()
 		_, _ = fmt.Fprintf(h, "%d|%s", fingerprint.MTimeNS, fingerprint.Hash)
 		return int64(h.Sum64())
 	}
 	return fingerprint.MTimeNS
+}
+
+// providerSourceMtimeFoldsFingerprintHash reports whether SourceMtime's change
+// token must include the fingerprint's content digest rather than only the
+// provider-reported mtime. These providers rewrite a member in place and stamp
+// it at the resolution of the store's own clock, so a message, usage or
+// agent-state edit can land without moving anything the mtime path compares.
+func providerSourceMtimeFoldsFingerprintHash(agent parser.AgentType) bool {
+	switch agent {
+	case parser.AgentCursorIDE:
+		// The composer document's lastUpdatedAt survives bubble edits.
+		return true
+	case parser.AgentFreebuffDesktop:
+		// The desktop store stamps turns in milliseconds and its thread mtime
+		// is the newest bookkeeping or message stamp, neither of which the app
+		// guarantees to advance when it rewrites a turn while streaming.
+		return true
+	default:
+		return false
+	}
 }
 
 func providerSourcePathNeedsFingerprint(path string) bool {
