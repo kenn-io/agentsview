@@ -298,7 +298,8 @@ func writeConversationExportError(command *cobra.Command, cause error) error {
 // conversation query raised after the archive opened. Open errors already
 // carry it from openReadOnlyDB.
 func conversationUpgradeHint(command *cobra.Command, cause error) error {
-	if !db.IsSchemaUpgradeRequired(cause) || errors.As(cause, new(upgradeHintedError)) {
+	_, hinted := errors.AsType[upgradeHintedError](cause)
+	if !db.IsSchemaUpgradeRequired(cause) || hinted {
 		return cause
 	}
 	cfg, err := config.LoadPFlagsFor(command.Flags(), config.ScopeLocal)
