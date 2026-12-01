@@ -209,8 +209,7 @@ Claude.ai restores those turns, while dropped pins and notes remain in the
 Trash copy. Trashed and permanently deleted chats stay deleted.
 
 Each chat has a 32 MiB response limit. Larger chats count as failed while Sync
-continues. Sync retries failed chats next time. An expired sign-in or five
-chat failures in a row ends Sync.
+continues. An expired sign-in or five chat failures in a row ends Sync.
 Completed chats stay imported and refresh in the session list, and the next
 Sync fetches unfinished chats. After you click **Stop**, the server may briefly
 report that Chrome Sync is already running; wait a moment, then click
