@@ -1387,13 +1387,13 @@ func newLaggedRecallSearch(t *testing.T, maxLag int) laggedRecallSearch {
 	t.Cleanup(func() { require.NoError(t, ix.Close()) })
 	encoders, err := vectorDocumentEncoderSet(cfg.Vector.Embeddings)
 	require.NoError(t, err)
-	mgr := embeddingManager(ix, database, encoders, cfg, vector.RecallIndexSpec().Name, nil)
+	queryEncoder, err := newVectorQueryEncoder(cfg.Vector.Embeddings, "")
+	require.NoError(t, err)
+	mgr := embeddingManager(ix, database, encoders, cfg, vector.RecallIndexSpec().Name, queryEncoder.Endpoint)
 	started, err := mgr.TryBuild(t.Context(), vector.BuildRequest{})
 	require.NoError(t, err)
 	require.True(t, started)
 
-	queryEncoder, err := newVectorQueryEncoder(cfg.Vector.Embeddings, "")
-	require.NoError(t, err)
 	searcher := recallSearcherAdapter{
 		ix: ix, enc: queryEncoder.Encode, database: database, cfg: cfg,
 	}
@@ -1433,6 +1433,13 @@ func TestRecallSearchServesIndexWithinRevisionLag(t *testing.T) {
 	searcher.enc = writeDuringSearch(`UPDATE recall_entries SET status = 'rejected' WHERE id = 'entry-2'`)
 	_, _, _, err = searcher.SearchRecall(t.Context(), "connection reuse", 5)
 	require.NoError(t, err, "two revisions behind is within a lag of 2")
+	reportedEndpoint := func() string {
+		gens, err := l.mgr.Generations(t.Context())
+		require.NoError(t, err)
+		require.Len(t, gens, 1)
+		return gens[0].SearchEndpoint
+	}
+	assert.NotEmpty(t, reportedEndpoint(), "a searchable index reports its endpoint")
 
 	// One more revision puts the index past the bound.
 	searcher.enc = l.queryEncoder
@@ -1440,12 +1447,14 @@ func TestRecallSearchServesIndexWithinRevisionLag(t *testing.T) {
 	_, _, _, err = searcher.SearchRecall(t.Context(), "connection reuse", 5)
 	require.ErrorIs(t, err, db.ErrSemanticUnavailable)
 	assert.Contains(t, err.Error(), "embeddings build --store recall")
+	assert.Empty(t, reportedEndpoint(), "an index search refuses reports no endpoint")
 
 	started, err := l.mgr.TryBuild(t.Context(), vector.BuildRequest{})
 	require.NoError(t, err)
 	require.True(t, started)
 	_, _, _, err = searcher.SearchRecall(t.Context(), "connection reuse", 5)
 	require.NoError(t, err)
+	assert.NotEmpty(t, reportedEndpoint())
 }
 
 func TestRecallRevisionFresh(t *testing.T) {

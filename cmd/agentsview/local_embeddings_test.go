@@ -128,10 +128,22 @@ func TestLocalEmbeddingsResolution(t *testing.T) {
 		endpoint, err := encoder.Endpoint(t.Context())
 		require.NoError(t, err)
 		assert.Equal(t, "http://127.0.0.1:1234/v1", endpoint)
-		localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) { return "", embedlocal.ErrNotFound }
+	})
+	t.Run("report leaves search free to find a restarted server", func(t *testing.T) {
+		restarted := newEmbeddingsStubServer(t, 4)
+		t.Cleanup(restarted.Close)
+		localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) { return "http://127.0.0.1:1/v1", nil }
+		encoder, err := newVectorQueryEncoder(c, "")
+		require.NoError(t, err)
+		endpoint, err := encoder.Endpoint(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, "http://127.0.0.1:1/v1", endpoint)
+		localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) { return restarted.URL + "/v1", nil }
+		_, err = encoder.Encode(t.Context(), []string{"hello"})
+		require.NoError(t, err)
 		endpoint, err = encoder.Endpoint(t.Context())
 		require.NoError(t, err)
-		assert.Equal(t, "http://127.0.0.1:1234/v1", endpoint)
+		assert.Equal(t, restarted.URL+"/v1", endpoint)
 	})
 	t.Run("report and first search share the winning server", func(t *testing.T) {
 		first := newEmbeddingsStubServer(t, 4)

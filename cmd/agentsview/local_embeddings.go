@@ -87,43 +87,29 @@ func downloadMegabytes(size int64) int64 { return (size + 999999) / 1000000 }
 func lazyLocalEncoder(c config.VectorEmbeddingsConfig, name string, server config.VectorEmbeddingsServerConfig, role embedconfig.Role, retryRateLimits bool) vectorEncoder {
 	var mu sync.Mutex
 	var cached *vectorEncoder
-	resolve := func(ctx context.Context, install bool) (*vectorEncoder, error) {
+	return vectorEncoder{Encode: func(ctx context.Context, texts []string) ([][]float32, error) {
 		mu.Lock()
 		current := cached
 		mu.Unlock()
-		if current != nil {
-			return current, nil
-		}
-		var endpoint string
-		var err error
-		if install {
-			endpoint, err = resolveLocalEmbeddings(ctx, server, nil, nil)
-		} else {
-			endpoint, err = localEmbeddingEndpoint(ctx, embedlocal.Options{SkipOllama: server.Local})
-		}
-		if err != nil {
-			return nil, err
-		}
-		resolved := c
-		deployment := server
-		deployment.Endpoint = endpoint
-		resolved.Servers = map[string]config.VectorEmbeddingsServerConfig{name: deployment}
-		encoder, err := newVectorEncoder(resolved, name, role, retryRateLimits)
-		if err != nil {
-			return nil, err
-		}
-		mu.Lock()
-		if cached == nil {
-			cached = &encoder
-		}
-		current = cached
-		mu.Unlock()
-		return current, nil
-	}
-	return vectorEncoder{Encode: func(ctx context.Context, texts []string) ([][]float32, error) {
-		current, err := resolve(ctx, true)
-		if err != nil {
-			return nil, err
+		if current == nil {
+			endpoint, err := resolveLocalEmbeddings(ctx, server, nil, nil)
+			if err != nil {
+				return nil, err
+			}
+			resolved := c
+			deployment := server
+			deployment.Endpoint = endpoint
+			resolved.Servers = map[string]config.VectorEmbeddingsServerConfig{name: deployment}
+			encoder, err := newVectorEncoder(resolved, name, role, retryRateLimits)
+			if err != nil {
+				return nil, err
+			}
+			mu.Lock()
+			if cached == nil {
+				cached = &encoder
+			}
+			current = cached
+			mu.Unlock()
 		}
 		vectors, err := current.Encode(ctx, texts)
 		if _, ok := errors.AsType[*embedclient.TransportError](err); ok {
@@ -135,9 +121,24 @@ func lazyLocalEncoder(c config.VectorEmbeddingsConfig, name string, server confi
 		}
 		return vectors, err
 	}, Endpoint: func(ctx context.Context) (string, error) {
-		current, err := resolve(ctx, false)
-		if err != nil {
-			return "", err
+		// A report reads the server search picked, or looks one up without
+		// picking it, so a later search still rediscovers after a restart.
+		mu.Lock()
+		current := cached
+		mu.Unlock()
+		if current == nil {
+			endpoint, err := localEmbeddingEndpoint(ctx, embedlocal.Options{SkipOllama: server.Local})
+			if err != nil {
+				return "", err
+			}
+			mu.Lock()
+			current = cached
+			mu.Unlock()
+			if current == nil {
+				deployment := server
+				deployment.Endpoint = endpoint
+				return deployment.EmbedDeployment().Canonical()
+			}
 		}
 		return current.Endpoint(ctx)
 	}}

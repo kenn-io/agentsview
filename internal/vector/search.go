@@ -507,10 +507,10 @@ SELECT doc_key, ordinal, ordinal_end, subordinate
 func (ix *Index) StaleActive(
 	ctx context.Context, space embedmodel.Descriptor, wantRevision string,
 ) (bool, error) {
-	return ix.StaleActiveWithin(ctx, space, wantRevision, func(completed, want string) bool {
-		return completed == want
-	})
+	return ix.StaleActiveWithin(ctx, space, wantRevision, sameRevision)
 }
+
+func sameRevision(completed, want string) bool { return completed == want }
 
 // StaleActiveWithin is StaleActive with a caller-supplied revision test:
 // fresh(completed, want) reports whether an active generation completed at
@@ -532,7 +532,15 @@ func (ix *Index) StaleActiveWithin(
 	if !hasActive {
 		return false, nil
 	}
-	matches, err := space.Matches(active)
+	return ix.generationStale(ctx, active, space, wantRevision, fresh)
+}
+
+// generationStale applies StaleActiveWithin's test to the generation key.
+func (ix *Index) generationStale(
+	ctx context.Context, key string, space embedmodel.Descriptor, wantRevision string,
+	fresh func(completed, want string) bool,
+) (bool, error) {
+	matches, err := space.Matches(key)
 	if err != nil {
 		return false, fmt.Errorf("matching active generation: %w", err)
 	}
@@ -542,7 +550,7 @@ func (ix *Index) StaleActiveWithin(
 	if wantRevision == "" {
 		return false, nil
 	}
-	completed, ok, err := ix.metaGet(ctx, completedCorpusRevisionMetaKey+active)
+	completed, ok, err := ix.metaGet(ctx, completedCorpusRevisionMetaKey+key)
 	if err != nil {
 		return false, fmt.Errorf("reading completed corpus revision: %w", err)
 	}

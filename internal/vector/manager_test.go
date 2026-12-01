@@ -164,7 +164,7 @@ func TestManagerResolvesBuildTargetForEveryPass(t *testing.T) {
 		ix,
 		soloEncoders(fakeBuildEncoder()),
 		oldGeneration,
-		func(context.Context) (BuildTarget, error) { return target, nil }, nil,
+		func(context.Context) (BuildTarget, error) { return target, nil }, SearchReport{},
 	)
 
 	started, err := m.TryBuild(t.Context(), BuildRequest{})
@@ -741,17 +741,18 @@ func TestManagerGenerationsSearchEndpoint(t *testing.T) {
 	space := legacySpace(genA.Fingerprint())
 	var resolveErr, endpointErr error
 	var activate bool
+	var revision string
 	calls := 0
 	m := NewResolvingManager(ix, EncoderSet{}, genA, func(ctx context.Context) (BuildTarget, error) {
 		if activate {
 			require.NoError(t, builder.Activate(ctx, idB, true))
 			space = legacySpace(genB.Fingerprint())
 		}
-		return BuildTarget{Space: space}, resolveErr
-	}, func(context.Context) (string, error) {
+		return BuildTarget{Space: space, CorpusRevision: revision}, resolveErr
+	}, SearchReport{Endpoint: func(context.Context) (string, error) {
 		calls++
 		return "https://example.com/v1", endpointErr
-	})
+	}, RevisionFresh: func(completed, want string) bool { return completed == "r1" && want == "r2" }})
 	t.Cleanup(m.Shutdown)
 
 	gens, err := m.Generations(ctx)
@@ -775,6 +776,20 @@ func TestManagerGenerationsSearchEndpoint(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, gens[0].SearchEndpoint)
 	resolveErr = nil
+	space = legacySpace(genA.Fingerprint())
+	revision = "r2"
+	gens, err = m.Generations(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, gens[0].SearchEndpoint, "no completed revision")
+	require.NoError(t, ix.metaSet(ctx, completedCorpusRevisionMetaKey+gens[0].key, "r1"))
+	gens, err = m.Generations(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "https://example.com/v1", gens[0].SearchEndpoint, "lag search accepts")
+	revision = "r3"
+	gens, err = m.Generations(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, gens[0].SearchEndpoint, "lag search refuses")
+	revision = ""
 	activate = true
 	gens, err = m.Generations(ctx)
 	require.NoError(t, err)

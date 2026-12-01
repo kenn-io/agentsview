@@ -145,7 +145,7 @@ func TestKitMigrationReusesExistingGenerationForIndexingAndSearch(t *testing.T) 
 	manager := vector.NewResolvingManager(ix, encoders, gen,
 		func(context.Context) (vector.BuildTarget, error) {
 			return vector.BuildTarget{Source: source, Generation: gen, Space: space}, nil
-		}, nil)
+		}, vector.SearchReport{})
 
 	ran, err := manager.TryBuild(ctx, vector.BuildRequest{Backstop: true})
 	require.NoError(t, err)

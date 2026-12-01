@@ -915,7 +915,8 @@ func embeddingManager(
 		}
 		return vector.NewResolvingManager(
 			ix, encoders, gen,
-			func(context.Context) (vector.BuildTarget, error) { return target, nil }, endpoint,
+			func(context.Context) (vector.BuildTarget, error) { return target, nil },
+			vector.SearchReport{Endpoint: endpoint},
 		)
 	}
 	return vector.NewResolvingManager(
@@ -930,7 +931,7 @@ func embeddingManager(
 				Source: source, Generation: generation, CorpusRevision: revision,
 				Space: vectorSpace(cfg.Vector.Embeddings, generation),
 			}, err
-		}, endpoint,
+		}, vector.SearchReport{Endpoint: endpoint, RevisionFresh: recallSearcherAdapter{cfg: cfg}.revisionFresh},
 	)
 }
 

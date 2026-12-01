@@ -80,11 +80,11 @@ func validateBuildRequest(req BuildRequest) error {
 // their check-then-act refusal invariants (Missing coverage, the
 // active-generation check) hold under concurrent calls.
 type Manager struct {
-	searchEndpoint func(context.Context) (string, error)
-	ix             *Index
-	encoders       EncoderSet
-	gen            kitvec.Generation
-	resolveTarget  func(context.Context) (BuildTarget, error)
+	search        SearchReport
+	ix            *Index
+	encoders      EncoderSet
+	gen           kitvec.Generation
+	resolveTarget func(context.Context) (BuildTarget, error)
 
 	// opMu serializes lifecycle operations: build starts (begin) and the
 	// whole of Activate/Retire. It is never held across a running build —
@@ -226,6 +226,14 @@ type BuildTarget struct {
 	Space embedmodel.Descriptor
 }
 
+// SearchReport describes the search that Generations reports on: Endpoint
+// returns its server, and RevisionFresh is the revision test search passes to
+// StaleActiveWithin (exact match when nil).
+type SearchReport struct {
+	Endpoint      func(context.Context) (string, error)
+	RevisionFresh func(completed, want string) bool
+}
+
 // NewManager creates a Manager that builds gen's embedding space over ix,
 // scanning src and encoding with one of encoders' entries per build (the
 // default, or BuildRequest.Using). Each encoder is wrapped so a panic
@@ -238,7 +246,7 @@ func NewManager(
 		ix, encoders, gen,
 		func(context.Context) (BuildTarget, error) {
 			return BuildTarget{Source: src, Generation: gen}, nil
-		}, nil,
+		}, SearchReport{},
 	)
 }
 
@@ -250,7 +258,7 @@ func NewResolvingManager(
 	encoders EncoderSet,
 	displayGen kitvec.Generation,
 	resolveTarget func(context.Context) (BuildTarget, error),
-	searchEndpoint func(context.Context) (string, error),
+	search SearchReport,
 ) *Manager {
 	wrapped := EncoderSet{Default: encoders.Default, ByName: make(map[string]ManagedEncoder, len(encoders.ByName))}
 	for name, me := range encoders.ByName {
@@ -259,7 +267,7 @@ func NewResolvingManager(
 	}
 	detachedCtx, cancelDetached := context.WithCancel(context.Background())
 	return &Manager{
-		searchEndpoint: searchEndpoint, ix: ix, encoders: wrapped, gen: displayGen,
+		search: search, ix: ix, encoders: wrapped, gen: displayGen,
 		resolveTarget: resolveTarget, now: time.Now,
 		detachedCtx: detachedCtx, cancelDetached: cancelDetached,
 	}
@@ -418,11 +426,16 @@ func (m *Manager) Shutdown() {
 }
 
 // Generations delegates to the underlying Index, listing every generation
-// with its coverage of the current mirror.
+// with its coverage of the current mirror. With a SearchReport endpoint, it
+// stamps the active row when search would accept it.
 func (m *Manager) Generations(ctx context.Context) ([]GenerationInfo, error) {
 	gens, err := m.ix.Generations(ctx)
-	if err != nil || m.searchEndpoint == nil {
+	if err != nil || m.search.Endpoint == nil {
 		return gens, err
+	}
+	fresh := m.search.RevisionFresh
+	if fresh == nil {
+		fresh = sameRevision
 	}
 	for i := range gens {
 		if gens[i].State != "active" {
@@ -432,9 +445,9 @@ func (m *Manager) Generations(ctx context.Context) ([]GenerationInfo, error) {
 		if targetErr != nil {
 			break
 		}
-		matches, matchErr := target.Space.Matches(gens[i].key)
-		if matchErr == nil && matches {
-			endpoint, endpointErr := m.searchEndpoint(ctx)
+		stale, staleErr := m.ix.generationStale(ctx, gens[i].key, target.Space, target.CorpusRevision, fresh)
+		if staleErr == nil && !stale {
+			endpoint, endpointErr := m.search.Endpoint(ctx)
 			if endpointErr == nil {
 				gens[i].SearchEndpoint = endpoint
 			}
