@@ -213,7 +213,6 @@ func newServeCommandWithDaemonDeps(deps daemonCommandDeps) *cobra.Command {
 			}
 			return runServeLoop(cmd.Context(), mustLoadConfig(cmd), serveOptions{
 				ReplaceDaemon:   replace,
-				NoSyncExplicit:  cmd.Flags().Changed("no-sync"),
 				SkipInitialSync: skipInitialSync,
 				BasePath:        basePath,
 				Pprof:           pprofEnabled,

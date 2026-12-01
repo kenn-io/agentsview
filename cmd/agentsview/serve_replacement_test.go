@@ -67,7 +67,7 @@ func TestPrepareForegroundServeDaemonAutoReplacesOlderDaemon(t *testing.T) {
 	assert.Nil(t, FindDaemonRuntime(t.Context(), dir))
 }
 
-func TestPrepareForegroundServeDaemonPreservesNoSyncWhenReplacingOlderDaemon(
+func TestPrepareForegroundServeDaemonCollectsWhenReplacingOlderNoSyncDaemon(
 	t *testing.T,
 ) {
 	dir := runtimeTestDir(t)
@@ -91,40 +91,6 @@ func TestPrepareForegroundServeDaemonPreservesNoSyncWhenReplacingOlderDaemon(
 	cfg := config.Config{DataDir: dir}
 	cont, release, err := prepareForegroundServeDaemon(t.Context(),
 		&cfg, serveReplacementOptions{},
-	)
-	t.Cleanup(release)
-
-	require.NoError(t, err)
-	assert.True(t, cont)
-	assert.True(t, cfg.NoSync)
-}
-
-func TestPrepareForegroundServeDaemonExplicitNoSyncOverridesRuntime(
-	t *testing.T,
-) {
-	dir := runtimeTestDir(t)
-	t.Cleanup(func() { UnmarkDaemonStarting(dir) })
-	host, port := testPingServer(t)
-	_, err := WriteDaemonRuntimeWithAuthAndNoSync(nil,
-		dir, host, port, "1.0.0", "", false, false, true, nil,
-	)
-	require.NoError(t, err)
-	t.Cleanup(func() { RemoveDaemonRuntime(dir) })
-	setTestVersion(t, "1.1.0")
-
-	stubStopDaemonRuntimeForUpgrade(t, func(ctx context.Context,
-		cfg config.Config, rt *DaemonRuntime,
-	) error {
-		assert.False(t, cfg.NoSync)
-		assert.True(t, rt.NoSync)
-		RemoveDaemonRuntime(dir)
-		return nil
-	})
-
-	cfg := config.Config{DataDir: dir, NoSync: false}
-	cont, release, err := prepareForegroundServeDaemon(t.Context(),
-		&cfg,
-		serveReplacementOptions{NoSyncExplicit: true},
 	)
 	t.Cleanup(release)
 

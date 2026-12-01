@@ -446,7 +446,7 @@ func prepareAutoStartReplacement(ctx context.Context, cfg *config.Config, rt *Da
 	// NoSync adoption must reach the child arguments after validation.
 	effective.DBPath = cfg.DBPath
 	effective.AuthToken = cfg.AuthToken
-	effective.NoSync = cfg.NoSync
+	effective.NoSync = cfg.NoSync || (rt != nil && rt.NoSync)
 	effective.PersistentDaemon = cfg.PersistentDaemon
 	if err := prepareBackgroundReplacement(ctx, &effective, rt, true); err != nil {
 		return err
@@ -1055,9 +1055,6 @@ func adoptDaemonRuntimeLaunchOptions(cfg *config.Config, rt *DaemonRuntime) {
 		return
 	}
 	cfg.PersistentDaemon = cfg.PersistentDaemon || rt.Persistent
-	if rt.NoSync {
-		cfg.NoSync = true
-	}
 }
 
 func serveBackgroundArgsWithNoSync(args []string, noSync bool) []string {

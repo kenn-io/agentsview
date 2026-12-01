@@ -2288,7 +2288,7 @@ func testRunServeBackgroundPreservesLaunchOptions(t *testing.T, persistent bool)
 				serveReplacementOptions{},
 			)
 
-			assert.Equal(t, []string{"serve", "--no-sync"}, gotArgs)
+			assert.Equal(t, []string{"serve"}, gotArgs)
 		})
 	}
 }

@@ -24,8 +24,7 @@ const (
 )
 
 type serveReplacementOptions struct {
-	Replace        bool
-	NoSyncExplicit bool
+	Replace bool
 }
 
 type serveReplacementDecision struct {
@@ -87,9 +86,6 @@ func prepareForegroundServeDaemon(ctx context.Context,
 		fmt.Println("Replacing agentsview daemon")
 		for _, line := range serveDaemonReplacementLines(decision) {
 			fmt.Println(line)
-		}
-		if !opts.NoSyncExplicit {
-			adoptDaemonRuntimeLaunchOptions(cfg, decision.Runtime)
 		}
 		if err := stopDaemonRuntimeForUpgrade(ctx, *cfg, decision.Runtime); err != nil {
 			if acquiredStartLock {
