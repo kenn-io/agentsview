@@ -91,8 +91,9 @@ func probeScript(ids []string) (string, error) {
 }
 
 // installScript reads a gzip tarball on stdin and installs its agentsview as
-// identity id, then applies retention. Renaming the file (not a directory)
-// keeps concurrent installs of one identity harmless. Retention is best
+// identity id, then applies retention. Its stdout carries only upload
+// progress. Renaming the file (not a directory) keeps concurrent installs of
+// one identity harmless. Retention is best
 // effort: once the binary is in place, a directory another install removed
 // first, or one the user cannot delete, must not fail the install.
 func installScript(id string) (string, error) {
@@ -105,9 +106,17 @@ func installScript(id string) (string, error) {
 		`id="` + id + `"`,
 		`mkdir -p "$bin"`,
 		`tmp=$(mktemp -d "$bin/.tmp-XXXXXX")`,
-		`cleanup() { rm -rf "$tmp"; }`,
+		`cleanup() { rm -rf "$tmp"; wait || true; }`,
 		`trap cleanup EXIT`,
-		`tar -xzf - -C "$tmp"`,
+		// The upload sends nothing back, so report the bytes received each
+		// second they grow; ssh's idle limit then ends only a stalled upload.
+		// The reporter stops once cleanup removes the file or the script dies.
+		`up="$tmp/upload.tar.gz"`,
+		`: > "$up"`,
+		`(n=0; while [ -f "$up" ] && kill -0 $$ 2>/dev/null; do ` +
+			`m=$(wc -c < "$up") || break; [ "$m" = "$n" ] || echo "$m"; n=$m; sleep 1; done) & ` +
+			`cat > "$up"`,
+		`tar -xzf "$up" -C "$tmp"`,
 		`[ -f "$tmp/agentsview" ] || ` +
 			`{ echo "archive has no agentsview executable" >&2; exit 3; }`,
 		`chmod 755 "$tmp/agentsview"`,
