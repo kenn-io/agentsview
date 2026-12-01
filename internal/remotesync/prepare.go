@@ -15,11 +15,14 @@ import (
 	"sync"
 	"time"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/kit/atomicfile"
 )
+
+const WarningPrefix = "Warning: "
 
 var (
 	ErrDuplicateMirrorLock = errors.New("duplicate mirror lock identity")
@@ -476,6 +479,19 @@ func (hs RemoteSync) prepare(
 	}
 	if err := hs.DB.RecordRemoteMachineOrigin(ctx, hs.Host, targets.InstallationID); err != nil {
 		return nil, fmt.Errorf("record origin of %s: %w", hs.Host, err)
+	}
+	if hs.Host != "" && hs.Host != "local" && config.ValidateInstallationID(targets.InstallationID) != nil {
+		origin, err := hs.DB.GetSyncState(ctx, db.MachineOriginKeyPrefix+hs.Host)
+		if err != nil {
+			return nil, fmt.Errorf("record origin of %s: %w", hs.Host, err)
+		}
+		alias, err := hs.DB.GetSyncState(ctx, db.MachineAliasKeyPrefix+hs.Host)
+		if err != nil {
+			return nil, fmt.Errorf("record origin of %s: %w", hs.Host, err)
+		}
+		if origin == "" && alias == "" {
+			hs.reportProgressDetail(fmt.Sprintf(WarningPrefix+"remote %q sends no installation identity; its sessions are reported as %q and may be counted twice in combined reports. Upgrade AgentsView on %q to credit them to its own identity.", hs.Host, hs.Host, hs.Host))
+		}
 	}
 	prepared := &PreparedRemote{
 		sync:                      hs,

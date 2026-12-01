@@ -1475,6 +1475,7 @@ func TestRemoteProgressPrinterStaysLineOrientedOnNonTerminalFile(t *testing.T) {
 	})
 	printer.Print(agentsync.Progress{Detail: "Synced 2 sessions"})
 	printer.Print(agentsync.Progress{Detail: "Skipped offline host"})
+	printer.Print(agentsync.Progress{Detail: "Warning: remote identity missing"})
 	printer.Finish()
 	printer.Finish()
 	require.NoError(t, file.Close())
@@ -1488,8 +1489,16 @@ func TestRemoteProgressPrinterStaysLineOrientedOnNonTerminalFile(t *testing.T) {
 	assert.Contains(t, out, "Processing sessions...")
 	assert.Contains(t, out, "Synced 2 sessions")
 	assert.Contains(t, out, "Skipped offline host")
+	assert.Equal(t, 1, strings.Count(out, "  Warning: remote identity missing\n"))
 	assert.Contains(t, out, "Processing sessions:")
 	assert.Contains(t, out, " elapsed\n")
+}
+
+func TestRemoteProgressPrinterDirectWarnings(t *testing.T) {
+	var out bytes.Buffer
+	printRemoteWarning(&out, agentsync.Progress{Detail: "Synced 2 sessions"})
+	printRemoteWarning(&out, agentsync.Progress{Detail: "Warning: remote identity missing"})
+	assert.Equal(t, "  Warning: remote identity missing\n", out.String())
 }
 
 func TestIsTerminalWriterClassifiesDestinations(t *testing.T) {

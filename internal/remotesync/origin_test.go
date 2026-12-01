@@ -4,13 +4,76 @@ import (
 	"encoding/json/v2"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
+
+func TestPrepareWarnsWhenRemoteSendsNoIdentity(t *testing.T) {
+	const identity = "fedcba9876543210fedcba9876543210"
+	for _, tc := range []struct {
+		name, identity, stateKey string
+		warn                     bool
+	}{
+		{name: "missing", warn: true},
+		{name: "malformed", identity: "invalid", warn: true},
+		{name: "valid", identity: identity},
+		{name: "recorded origin", stateKey: db.MachineOriginKeyPrefix},
+		{name: "adopted alias", stateKey: db.MachineAliasKeyPrefix},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			targets := TargetSet{Dirs: map[parser.AgentType][]string{parser.AgentClaude: {"/remote"}}, InstallationID: tc.identity}
+			server := newCurrentProtocolServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v1/remote-sync/targets":
+					data, err := json.Marshal(targets)
+					require.NoError(t, err)
+					_, _ = w.Write(data)
+				case "/api/v1/remote-sync/manifest":
+					_, _ = w.Write([]byte(`{"files":[]}`))
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(server.Close)
+			database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "active.db"))
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, database.Close()) })
+			if tc.stateKey != "" {
+				require.NoError(t, database.SetSyncState(t.Context(), tc.stateKey+"devbox", identity))
+			}
+			var warnings []string
+			hs := RemoteSync{Host: "devbox", Source: HTTPSource{URL: server.URL}, DataDir: t.TempDir(), DB: database, Progress: func(p syncpkg.Progress) {
+				if strings.HasPrefix(p.Detail, "Warning: ") {
+					warnings = append(warnings, p.Detail)
+				}
+			}}
+			prepared, err := hs.Prepare(t.Context())
+			require.NoError(t, err)
+			require.NoError(t, prepared.Close())
+			if tc.warn {
+				require.Len(t, warnings, 1)
+				assert.Contains(t, warnings[0], `remote "devbox"`)
+				assert.Contains(t, warnings[0], "counted twice")
+				assert.Contains(t, warnings[0], `Upgrade AgentsView on "devbox"`)
+				targets.InstallationID = identity
+				warnings = nil
+				prepared, err = hs.Prepare(t.Context())
+				require.NoError(t, err)
+				require.NoError(t, prepared.Close())
+				recorded, err := database.GetSyncState(t.Context(), db.MachineOriginKeyPrefix+"devbox")
+				require.NoError(t, err)
+				assert.Equal(t, identity, recorded)
+			}
+			assert.Empty(t, warnings)
+		})
+	}
+}
 
 // The collector records the installation identity the remote reports, so
 // reporting names the host's sessions by the origin the host's own archive

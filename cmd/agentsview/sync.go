@@ -332,7 +332,8 @@ func (p *remoteProgressPrinter) Print(progress sync.Progress) {
 		return
 	}
 	if strings.HasPrefix(label, "Synced ") ||
-		strings.HasPrefix(label, "Skipped ") {
+		strings.HasPrefix(label, "Skipped ") ||
+		strings.HasPrefix(label, remotesync.WarningPrefix) {
 		p.finishCurrent()
 		fmt.Fprintf(p.w, "  %s\n", label)
 		return
@@ -544,7 +545,14 @@ var runRemoteHostSync = func(
 		DataDir:                 appCfg.DataDir,
 		DB:                      database,
 		BlockedResultCategories: appCfg.ResultContentBlockedCategories,
+		Progress:                func(p sync.Progress) { printRemoteWarning(os.Stdout, p) },
 	}.Run(ctx)
+}
+
+func printRemoteWarning(w io.Writer, p sync.Progress) {
+	if strings.HasPrefix(p.Detail, remotesync.WarningPrefix) {
+		fmt.Fprintf(w, "  %s\n", p.Detail)
+	}
 }
 
 // remoteHostFailure records a configured remote host that failed
