@@ -370,23 +370,11 @@ func TestAntigravityDBUnreadToolStepSelection(t *testing.T) {
 func TestAntigravityDBClearedOutputUsesCoveringSidecar(t *testing.T) {
 	const id = "eeeeaaaa-ffff-0000-1111-222222222222"
 	view := agTestToolCall{id: "call_view", name: "view_file", args: `{"AbsolutePath":"/w/a.go"}`}
-	cleared := agTestToolStep(1779000020, view, "")
-	fields, err := agProtoParse(cleared)
-	require.NoError(t, err)
-	// Rewrite the status (field 4) to CORTEX_STEP_STATUS_CLEARED.
-	var rewritten []pbField
-	for _, f := range fields {
-		if f.Number == 4 {
-			rewritten = append(rewritten, pbField{num: 4, wire: pbWireVarint, varint: 5})
-			continue
-		}
-		rewritten = append(rewritten, pbField{num: f.Number, wire: f.Wire, varint: f.Varint, bytes: f.Bytes})
-	}
 	path := antigravityCLIBrainFixture{
 		setupDB: agTestInsertSteps(
 			agTestUserStep(1779000000, "show a.go"),
 			agTestPlannerStep(1779000010, "", "", view),
-			encodePB(rewritten),
+			agTestWithStatus(t, agTestToolStep(1779000020, view, ""), 5),
 		),
 		sidecar: `{"steps":[
 			{"type":"CORTEX_STEP_TYPE_USER_INPUT","metadata":{"createdAt":"2026-05-17T06:40:00Z"},"userInput":{"userResponse":"show a.go"}},
@@ -507,6 +495,22 @@ func TestAntigravityDBClearedPlannerNeedsTranscript(t *testing.T) {
 			assert.Equal(t, "call_run", msgs[1].ToolCalls[0].ToolUseID)
 		})
 	}
+	t.Run("transcript lists fewer calls than the database restored", func(t *testing.T) {
+		second := agTestToolCall{id: "call_two", name: "run_command", args: `{"CommandLine":"make test"}`}
+		path := antigravityCLIBrainFixture{
+			setupDB: agTestInsertSteps(
+				agTestUserStep(1779000000, "build it"),
+				clearedPlanner,
+				agTestToolStep(1779000020, run, "built"),
+				agTestToolStep(1779000030, second, "tested"),
+			),
+			transcript: agTestBrainLine(t, map[string]any{"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE",
+				"tool_calls": []any{map[string]any{"name": "run_command", "args": map[string]any{}}}}),
+		}.write(t, id)
+		_, _, _, status, err := parseAntigravityCLITestSessionWithStatus(t, path, "", "m")
+		require.NoError(t, err)
+		assert.False(t, status.NeedsRetry, "the database shows every call the transcript recorded")
+	})
 	t.Run("cleared reply that kept its text but not its thinking", func(t *testing.T) {
 		path := antigravityCLIBrainFixture{setupDB: agTestInsertSteps(
 			agTestUserStep(1779000000, "build it"),
@@ -539,6 +543,23 @@ func TestAntigravityDBUnparsedPlannerStaysUnread(t *testing.T) {
 	_, _, _, status, err := parseAntigravityCLITestSessionWithStatus(t, path, "", "m")
 	require.NoError(t, err)
 	assert.True(t, status.NeedsRetry)
+
+	t.Run("brain prose gives the rebuilt turn its time and place", func(t *testing.T) {
+		root := filepath.Dir(filepath.Dir(path))
+		transcript := antigravityBrainTranscriptPath(root, id)
+		mustMkdir(t, filepath.Dir(transcript))
+		mustWrite(t, transcript, []byte(agTestBrainLine(t, map[string]any{
+			"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "content": "Building.",
+			"created_at": "2026-05-17T06:40:10Z",
+			"tool_calls": []any{map[string]any{"name": "run_command", "args": map[string]any{}}},
+		})))
+		_, msgs, err := parseAntigravityCLITestSession(t, path, "", "m")
+		require.NoError(t, err)
+		require.Len(t, msgs, 3)
+		assert.Equal(t, "build it", msgs[0].Content)
+		assert.Equal(t, "Building.", msgs[1].Content)
+		assert.False(t, msgs[1].Timestamp.IsZero())
+	})
 }
 
 // TestAntigravityBrainPlannerWithUnrestoredCallsStaysUnread pins that filling
@@ -790,4 +811,65 @@ func TestAntigravitySidecarCheckpointReadsCapturedRequests(t *testing.T) {
 	require.Len(t, res.messages, 1)
 	assert.Equal(t, "[Checkpoint]\nUser Requests: fix the build, then ship it\nThe build was fixed.",
 		res.messages[0].Content)
+}
+
+// TestAntigravityClearedStepEdges pins three edges of waiting for cleared
+// content: a transcript line that logs a tool's output as empty settles it;
+// a cleared body no reader knows is not waited for; and an IDE database that
+// yields nothing of its own, with no transcript to stand in, fails the parse
+// so the archive keeps its content.
+func TestAntigravityClearedStepEdges(t *testing.T) {
+	const id = "eeee1515-ffff-0000-1111-222222222222"
+	run := agTestToolCall{id: "call_run", name: "run_command", args: `{"CommandLine":"true"}`}
+	clearedRun := agTestWithStatus(t, agTestToolStep(1779000020, run, ""), 5)
+
+	t.Run("transcript logs the cleared output as empty", func(t *testing.T) {
+		for _, content := range []string{"", "Created At: 2026-05-17T06:40:20Z\nCompleted At: 2026-05-17T06:40:21Z\n"} {
+			path := antigravityCLIBrainFixture{
+				setupDB: agTestInsertSteps(
+					agTestUserStep(1779000000, "run true"),
+					agTestPlannerStep(1779000010, "", "", run),
+					clearedRun,
+				),
+				transcript: agTestBrainLine(t, map[string]any{"step_index": 2, "source": "MODEL", "type": "GENERIC", "status": "DONE", "content": content}),
+			}.write(t, id)
+			_, _, _, status, err := parseAntigravityCLITestSessionWithStatus(t, path, "", "m")
+			require.NoError(t, err)
+			assert.False(t, status.NeedsRetry)
+			_, _, _, err = parseAntigravityTestSession(t, path, "", "m")
+			require.NoError(t, err)
+		}
+	})
+	t.Run("cleared body no reader knows is not waited for", func(t *testing.T) {
+		path := antigravityCLIBrainFixture{
+			setupDB: agTestInsertSteps(
+				agTestUserStep(1779000000, "show a.go"),
+				agTestPlannerStep(1779000010, "Done.", ""),
+				agTestWithStatus(t, agTestStep(8, 1779000020, nil, pbField{num: 41, wire: pbWireBytes, bytes: []byte("x")}), 5),
+			),
+		}.write(t, id)
+		_, msgs, _, err := parseAntigravityTestSession(t, path, "", "m")
+		require.NoError(t, err)
+		require.Len(t, msgs, 2)
+	})
+	for _, tt := range []struct{ name, transcript string }{
+		{name: "no transcript"},
+		{
+			name: "transcript without the cleared step",
+			transcript: agTestBrainLine(t, map[string]any{"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT",
+				"content": "hello", "created_at": "2026-05-17T06:40:00Z"}),
+		},
+	} {
+		t.Run("ide database with only cleared content and "+tt.name, func(t *testing.T) {
+			path := antigravityCLIBrainFixture{
+				setupDB: agTestInsertSteps(
+					agTestWithStatus(t, agTestStep(14, 1779000000, nil), 5),
+					agTestWithStatus(t, agTestStep(101, 1779000010, nil), 5),
+				),
+				transcript: tt.transcript,
+			}.write(t, id)
+			_, _, _, err := parseAntigravityTestSession(t, path, "", "m")
+			require.Error(t, err)
+		})
+	}
 }

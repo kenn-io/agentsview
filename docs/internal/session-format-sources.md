@@ -5572,8 +5572,16 @@ schemas keep their existing ordering behavior.
   on its own. A trajectory sidecar that covers every step wins instead when
   the database yields nothing or holds steps that neither the decoder nor a
   fill could read. Otherwise the sidecar and the brain transcript stand in
-  only when the database yields nothing, and a brain transcript that cannot
-  be read fails the parse only then.
+  only when the database yields nothing. Cleared content no source supplies
+  is waited for rather than stored empty: a cleared tool output, system
+  message, or planner counts as missing until the brain transcript has a
+  line for that step, because the database cannot tell cleared thinking
+  from none, while a body no reader knows is not waited for. The CLI stores
+  such a session and leaves it stale for retry, so saved history is kept.
+  The IDE provider, which replaces stored messages and has no retry state,
+  fails the parse instead, as it does for an unreadable database. A brain
+  transcript that cannot be read therefore fails the parse when the
+  transcript must stand in for the database or supply cleared content.
   [agentsview#3135](https://github.com/kenn-io/agentsview/issues/3135) reports
   `USER_INPUT` field 19 → 3 → 1 as typed text and 19 → 3 → 2 → 27 → 1 → 2 as
   the skill expansion; the schema names these `items[].text` and a scope

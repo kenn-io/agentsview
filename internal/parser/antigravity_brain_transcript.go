@@ -511,9 +511,12 @@ func fillAntigravityDBStepsFromBrain(
 		}
 		if entry.content == "" && entry.thinking == "" {
 			// A cleared planner the transcript logged with nothing more than
-			// its calls lost nothing the database cannot show.
-			if step.lost && step.decoded && step.msg.Role == RoleAssistant &&
-				entry.source == "MODEL" && len(entry.toolCalls) == len(step.msg.ToolCalls) {
+			// its calls, or a tool output it logged as empty, lost nothing
+			// the database cannot show.
+			planner := step.msg.Role == RoleAssistant && entry.source == "MODEL" &&
+				len(entry.toolCalls) <= len(step.msg.ToolCalls)
+			output := len(step.msg.ToolResults) == 1 && isAntigravityBrainToolOutput(entry)
+			if step.lost && step.decoded && (planner || output) {
 				step.unread = false
 			}
 			continue
@@ -545,16 +548,26 @@ func fillAntigravityDBStep(
 			return false, false
 		}
 		output := antigravityToolOutputText(entry.content)
+		if output == "" {
+			// The transcript logged this output as empty, so nothing is
+			// missing.
+			return false, true
+		}
 		raw, err := json.Marshal(output)
-		if err != nil || output == "" {
+		if err != nil {
 			return false, false
 		}
 		msg.ToolResults[0].ContentRaw = string(raw)
 		msg.ToolResults[0].ContentLength = len(output)
 		return true, true
 	case step.decoded && msg.Role == RoleAssistant:
-		// A model turn whose text or thinking was cleared.
+		// A model turn whose text or thinking was cleared. A turn rebuilt
+		// from a row that did not parse has no time of its own.
 		filled := false
+		if msg.Timestamp.IsZero() && !entry.createdAt.IsZero() {
+			msg.Timestamp = entry.createdAt
+			filled = true
+		}
 		if msg.ThinkingText == "" && entry.thinking != "" {
 			msg.ThinkingText = entry.thinking
 			msg.HasThinking = true

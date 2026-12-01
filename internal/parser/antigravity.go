@@ -169,9 +169,12 @@ func (p *antigravityProvider) parseSession(ctx context.Context,
 	if sidecarWins {
 		messages = tRes.messages
 		transcriptFidelity = TranscriptFidelityFull
-	} else if dbOK && dbResult.lostSteps() > 0 {
+	} else if dbResult.lostSteps() > 0 && (dbOK || !antigravityBrainTranscriptCoversDB(
+		renderAntigravityBrainTranscriptSteps(brainEntries), dbResult.steps,
+	)) {
 		// Content Antigravity cleared is missing and nothing supplied it,
-		// for example because the brain transcript is unreadable. This
+		// for example because the brain transcript is unreadable or, for a
+		// database that yields nothing of its own, absent or incomplete. This
 		// provider force-replaces stored messages and has no retry status,
 		// so fail the parse, as for an unreadable database: stored history
 		// keeps the content and the engine retries until a copy supplies it.
@@ -431,8 +434,11 @@ func loadAntigravityStepsWithRawCount(ctx context.Context,
 			createdAt = parsedStep.timestamp
 			msg, decoded = decodeAntigravityParsedStep(parsedStep)
 			ranCall = antigravityStepRanCall(parsedStep.fields)
-			lost = antigravityStepLostContent(parsedStep.fields, msg, decoded)
-			unread = antigravityStepHasUnknownBody(parsedStep.fields) || lost
+			unknown := antigravityStepHasUnknownBody(parsedStep.fields)
+			// Content Antigravity cleared from a body this decoder reads is
+			// worth waiting for; a body no reader knows is not.
+			lost = !unknown && antigravityStepLostContent(parsedStep.fields, msg, decoded)
+			unread = unknown || lost
 		}
 		stepPositions[idx] = len(steps)
 		steps = append(steps, antigravityLoadedStep{
