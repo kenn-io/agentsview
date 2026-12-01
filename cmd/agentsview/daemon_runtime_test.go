@@ -1662,6 +1662,10 @@ func TestIsDaemonStarting_LegacyStartupLock(t *testing.T) {
 	assert.True(t, IsLocalDaemonActive(t.Context(), dir))
 }
 
+func TestReadOnlyStartupProbeTreatsUnknownLockAsStarting(t *testing.T) {
+	assert.True(t, isExternalDaemonStartingReadOnly(t.Context(), "relative"))
+}
+
 func TestLiveWritableRuntimeWithMismatchedCreateTimeIsRemoved(t *testing.T) {
 	dir := runtimeTestDir(t)
 	liveCreateTime, ok := processCreateTimeMillis(os.Getpid())

@@ -1107,6 +1107,9 @@ func isExternalDaemonStarting(ctx context.Context, dataDir string) bool {
 // isExternalDaemonStartingReadOnly observes the start lock without preparing
 // the runtime directory or changing its permissions.
 func isExternalDaemonStartingReadOnly(ctx context.Context, dataDir string) bool {
+	if isLegacyDaemonStarting(dataDir, false) {
+		return true
+	}
 	dir := config.RuntimeDir(dataDir)
 	startLockMu.Lock()
 	defer startLockMu.Unlock()
@@ -1120,12 +1123,19 @@ func isExternalDaemonStartingReadOnly(ctx context.Context, dataDir string) bool 
 		return false
 	}
 	held, err := (daemon.RuntimeStore{Dir: dir}).StartLockHeld(ctx)
-	return err == nil && held
+	if err == nil {
+		return held
+	}
+	if orphanedStartupState(dataDir, orphanedStartupStateNow()) {
+		held, err = (daemon.RuntimeStore{Dir: dir}).StartLockHeld(ctx)
+		return err != nil || held
+	}
+	return true
 }
 
 const legacyStartupLockPrefix = "server.starting."
 
-func isLegacyDaemonStarting(dataDir string) bool {
+func isLegacyDaemonStarting(dataDir string, clean bool) bool {
 	entries, err := os.ReadDir(dataDir)
 	if err != nil {
 		return false
@@ -1144,7 +1154,9 @@ func isLegacyDaemonStarting(dataDir string) bool {
 			continue
 		}
 		if !daemon.ProcessAlive(pid) {
-			_ = os.Remove(path)
+			if clean {
+				_ = os.Remove(path)
+			}
 			continue
 		}
 		return true
@@ -1154,7 +1166,7 @@ func isLegacyDaemonStarting(dataDir string) bool {
 
 // IsDaemonStarting reports whether the shared kit daemon start lock is held.
 func IsDaemonStarting(ctx context.Context, dataDir string) bool {
-	return isDaemonStarting(ctx, dataDir) || isLegacyDaemonStarting(dataDir)
+	return isDaemonStarting(ctx, dataDir) || isLegacyDaemonStarting(dataDir, true)
 }
 
 // IsDaemonActive reports whether a server process is managing dataDir.

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
@@ -52,6 +54,11 @@ func TestExportConversationSchemaIsRequiredOnlyForConversations(t *testing.T) {
 				assert.Equal(t, before, after, "read-only export must not run archive migrations")
 				return
 			}
+			reader, err := openReadOnlyDB(t.Context(), config.Config{DBPath: path})
+			require.NoError(t, err)
+			_, err = reader.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
+			assert.True(t, db.IsSchemaUpgradeRequired(err))
+			require.NoError(t, reader.Close())
 			for _, args := range [][]string{
 				{"export", "conversations", "changes"},
 				{"export", "conversations", "message", "alpha-new", "message-a", "--revision", "1", "--database-id", "export-sessions-test-db"},
@@ -79,6 +86,11 @@ func TestExportConversationSchemaIsRequiredOnlyForConversations(t *testing.T) {
 			assert.Equal(t, before, after, "read-only export must not run archive migrations")
 		})
 	}
+}
+
+func TestConversationUpgradeHintPreservesOtherErrors(t *testing.T) {
+	cause := errors.New("conversation read failed")
+	assert.Same(t, cause, conversationUpgradeHint(newRootCommand(), cause))
 }
 
 func TestExportConversationsFirstExportBuildsProjection(t *testing.T) {

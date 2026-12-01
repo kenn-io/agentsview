@@ -2110,7 +2110,7 @@ func rejectLiveWritableDaemonBeforeDirectWrite(ctx context.Context, cfg config.C
 		return nil
 	}
 	dataDir := writeLockDataDir(cfg)
-	if isExternalDaemonStarting(ctx, dataDir) || isLegacyDaemonStarting(dataDir) {
+	if isExternalDaemonStarting(ctx, dataDir) || isLegacyDaemonStarting(dataDir, true) {
 		return errors.New("local daemon is starting and owns the SQLite archive; " +
 			"refusing to write directly. Retry once it is ready",
 		)

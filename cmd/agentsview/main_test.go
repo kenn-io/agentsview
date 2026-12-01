@@ -3236,6 +3236,12 @@ func TestPrintSyncSummaryAnomalySection(t *testing.T) {
 }
 
 func TestOpenReadOnlyDBRejectsStaleArchive(t *testing.T) {
+	_, path := staleExportArchive(t)
+	recovery, err := db.OpenReadOnly(t.Context(), path)
+	require.NoError(t, err)
+	assert.True(t, recovery.NeedsResync())
+	require.NoError(t, recovery.Close())
+
 	for _, tc := range []struct {
 		name                           string
 		allowScoped, promoted, wantErr bool
@@ -3274,6 +3280,15 @@ func TestOpenReadOnlyDBRejectsStaleArchive(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCompactEstimateDuringDaemonStartingSaysToWait(t *testing.T) {
+	dataDir, path := staleExportArchive(t)
+	holdExternalDaemonStartLock(t, dataDir)
+	_, err := estimateDBCompact(t.Context(), config.Config{DataDir: dataDir, DBPath: path})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "AgentsView is starting and upgrading this archive")
+	assert.NotContains(t, err.Error(), "daemon restart")
 }
 
 // staleExportArchive seeds an archive in the test data dir whose data version
@@ -3347,6 +3362,22 @@ func TestExportWithNoDaemonStartingSaysToRestart(t *testing.T) {
 		_, statErr := os.Stat(filepath.Join(config.RuntimeDir(dataDir), "daemon.lock"))
 		assert.ErrorIs(t, statErr, os.ErrNotExist, args)
 	}
+}
+
+func TestExportDuringLegacyDaemonStartingSaysToWait(t *testing.T) {
+	dataDir, _ := staleExportArchive(t)
+	marker := filepath.Join(dataDir, fmt.Sprintf("%s%d", legacyStartupLockPrefix, os.Getpid()))
+	require.NoError(t, os.WriteFile(marker, []byte(strconv.Itoa(os.Getpid())), 0o600))
+	staleMarker := filepath.Join(dataDir, legacyStartupLockPrefix+"0-stale")
+	require.NoError(t, os.WriteFile(staleMarker, []byte(strconv.Itoa(deadPID(t))), 0o600))
+	for _, args := range staleArchiveExportCommands {
+		_, _, err := executeExportSessionsCommand(newRootCommand(), args...)
+		require.Error(t, err, args)
+		assert.Contains(t, err.Error(), "AgentsView is starting and upgrading this archive", args)
+		assert.NotContains(t, err.Error(), "daemon restart", args)
+	}
+	assert.FileExists(t, marker)
+	assert.FileExists(t, staleMarker)
 }
 
 // The daemon's own startup reads the archive read-only while holding the
