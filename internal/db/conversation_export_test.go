@@ -1426,12 +1426,15 @@ func BenchmarkConversationExport(b *testing.B) {
 // replacingConversationWrites are the writers that replace a whole session.
 var replacingConversationWrites = map[string]func(*testing.T, *DB, []Message) error{
 	"ReplaceSessionMessages": func(t *testing.T, d *DB, msgs []Message) error {
+		t.Helper()
 		return d.ReplaceSessionMessages(t.Context(), "chat", msgs)
 	},
 	"ReplaceSessionContent": func(t *testing.T, d *DB, msgs []Message) error {
+		t.Helper()
 		return d.ReplaceSessionContent(t.Context(), "chat", msgs, SessionSignalUpdate{}, nil)
 	},
 	"WriteSessionBatch": func(t *testing.T, d *DB, msgs []Message) error {
+		t.Helper()
 		session := Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}
 		result, err := d.WriteSessionBatch([]SessionBatchWrite{{Session: session, Messages: msgs, ReplaceMessages: true, DataVersion: CurrentDataVersion()}})
 		if err != nil {
@@ -1440,6 +1443,7 @@ var replacingConversationWrites = map[string]func(*testing.T, *DB, []Message) er
 		return errors.Join(result.Errors...)
 	},
 	"ReplaceSessionContentStaged": func(t *testing.T, d *DB, msgs []Message) error {
+		t.Helper()
 		// Staged writers keep tool results outside the messages.
 		staged := newScratchStagedResults(t)
 		for _, m := range msgs {
@@ -1462,8 +1466,10 @@ func TestConversationExportDiffedReplaceKeepsUnchangedIDs(t *testing.T) {
 			require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
 			msgs := []Message{
 				{SessionID: "chat", Ordinal: 0, Role: "user", Content: "First question"},
-				{SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "First answer", HasToolUse: true,
-					ToolCalls: []ToolCall{{ToolName: "Bash", Category: "Bash", ToolUseID: "call-1", InputJSON: `{"command":"ls"}`}}},
+				{
+					SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "First answer", HasToolUse: true,
+					ToolCalls: []ToolCall{{ToolName: "Bash", Category: "Bash", ToolUseID: "call-1", InputJSON: `{"command":"ls"}`}},
+				},
 				{SessionID: "chat", Ordinal: 2, Role: "user", Content: "Second question"},
 				{SessionID: "chat", Ordinal: 3, Role: "assistant", Content: "Second ans"},
 			}
