@@ -134,42 +134,30 @@ func stampBefore(polledAt time.Time, n int) string {
 }
 
 // RecordCursorAccountPoll commits matched events and completed prior hours together.
+const cursorPollStampsQuery = `SELECT account_polled_at FROM cursor_usage_events UNION SELECT polled_at FROM cursor_account_polls ORDER BY 1 DESC`
+
 func (db *DB) RecordCursorAccountPoll(ctx context.Context, assignments map[string][]string, polledAt time.Time, hours []CursorAccountHour) error {
 	stamp := polledAt.UTC().Format(cursorPollLayout)
 	return db.Update(ctx, func(tx *sql.Tx) error {
 		// A refresh stamped by a clock that ran ahead can't outrank this one; keep those stamps' order, below it.
-		rows, err := tx.QueryContext(ctx, `SELECT account_polled_at FROM cursor_usage_events WHERE account_polled_at >= ? UNION SELECT polled_at FROM cursor_account_polls WHERE polled_at >= ? ORDER BY 1 DESC`, stamp, stamp)
+		rows, err := tx.QueryContext(ctx, cursorPollStampsQuery)
 		if err != nil {
-			return fmt.Errorf("reading future Cursor poll stamps: %w", err)
+			return fmt.Errorf("reading Cursor poll stamps: %w", err)
 		}
-		stamps, err := scanStrings(rows)
-		if err != nil {
-			return err
-		}
-		if len(stamps) > 0 {
-			rows, err := tx.QueryContext(ctx, `SELECT account_polled_at FROM cursor_usage_events WHERE account_polled_at < ? AND account_polled_at != '' UNION SELECT polled_at FROM cursor_account_polls WHERE polled_at < ? AND polled_at != '' ORDER BY 1 DESC`, stamp, stamp)
-			if err != nil {
-				return fmt.Errorf("reading older Cursor poll stamps: %w", err)
-			}
-			for rows.Next() {
-				var older string
-				if err := rows.Scan(&older); err != nil {
-					rows.Close()
-					return err
-				}
-				next := stampBefore(polledAt, len(stamps)+1)
-				if older <= next {
-					break
-				}
-				stamps = append(stamps, older)
-			}
-			if err := rows.Err(); err != nil {
+		var stamps []string
+		for rows.Next() {
+			var old string
+			if err := rows.Scan(&old); err != nil {
 				rows.Close()
 				return err
 			}
-			if err := rows.Close(); err != nil {
-				return err
+			if old < stamp && old <= stampBefore(polledAt, len(stamps)+1) {
+				break
 			}
+			stamps = append(stamps, old)
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return err
 		}
 		if len(stamps) > 0 {
 			mapping := make(map[string]string, len(stamps))
