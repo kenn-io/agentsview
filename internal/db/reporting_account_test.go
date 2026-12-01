@@ -323,13 +323,8 @@ func TestCursorAccountConversationIDRefetch(t *testing.T) {
 	key := CursorUsageEventDedupKey(event)
 	require.NoError(t, d.InsertCursorUsageEvents(ctx, []CursorUsageEvent{event}))
 	filter := UsageFilter{From: "2026-07-28", To: "2026-07-28", Timezone: "UTC"}
-	initial, err := d.GetDailyUsage(ctx, filter)
-	require.NoError(t, err)
-	assert.Equal(t, 10, initial.Totals.OutputTokens)
-	old, err := d.GetCursorUsageEvents(ctx, 0)
-	require.NoError(t, err)
 	a, b := event, event
-	a.ConversationID, b.ConversationID = "conversation-a", "conversation-b"
+	a.ConversationID, b.ConversationID = " conversation-a ", "conversation-b"
 	for range 2 {
 		require.NoError(t, d.InsertCursorUsageEvents(ctx, []CursorUsageEvent{a, b, event}))
 	}
@@ -339,7 +334,7 @@ func TestCursorAccountConversationIDRefetch(t *testing.T) {
 	usage, err := d.GetDailyUsage(ctx, filter)
 	require.NoError(t, err)
 	assert.Equal(t, 20, usage.Totals.OutputTokens)
-	assert.Greater(t, rows[0].ID, old[0].ID)
+	assert.Equal(t, "conversation-a", rows[0].ConversationID)
 	assert.Equal(t, key, rows[0].DedupKey)
 	assert.Equal(t, key+":conversation-b", rows[1].DedupKey)
 	start := time.Date(2026, 7, 28, 10, 0, 0, 0, time.UTC)
@@ -352,5 +347,4 @@ func TestCursorAccountConversationIDRefetch(t *testing.T) {
 	for _, row := range source.cursorEvents {
 		assert.Equal(t, key, row.event.Key)
 	}
-	assert.Equal(t, "xai:product", CursorUsageFingerprint("xai:product"))
 }

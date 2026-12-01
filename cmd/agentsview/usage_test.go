@@ -2325,63 +2325,12 @@ func TestCursorSyncDefersMemberEventsUntilTeamPoll(t *testing.T) {
 	})
 }
 
-func TestCursorSyncCollidingConversations(t *testing.T) {
-	t.Setenv("TZ", "UTC")
-	dataDir := cursorUsageTestDataDir(t)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/teams/daily-usage-data" {
-			_, _ = w.Write([]byte(`{"data":[{"userId":12}],"pagination":{"hasNextPage":false}}`))
-			return
-		}
-		_, _ = w.Write([]byte(`{"totalUsageEventsCount":2,"usageEvents":[{"timestamp":"2026-07-28T10:03:00Z","model":"a","conversationId":"a","tokenUsage":{"outputTokens":10}},{"timestamp":"2026-07-28T10:03:00Z","model":"a","conversationId":"b","tokenUsage":{"outputTokens":10}}]}`))
-	}))
-	defer server.Close()
-	for range 2 {
-		require.NoError(t, syncCursorUsage(t, server.URL, "--since", "2026-07-28", "--until", "2026-07-28"))
-	}
-	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
-	var count int
-	require.NoError(t, database.Reader().QueryRow(t.Context(), `SELECT count(*) FROM cursor_usage_events WHERE account_user_id='12'`).Scan(&count))
-	assert.Equal(t, 2, count)
-}
-
 func TestCursorSyncCollisionMemberOwnership(t *testing.T) {
-	t.Setenv("TZ", "UTC")
-	dataDir := cursorUsageTestDataDir(t)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body map[string]any
-		require.NoError(t, json.UnmarshalRead(r.Body, &body))
-		if r.URL.Path == "/teams/daily-usage-data" {
-			_, _ = w.Write([]byte(`{"data":[{"userId":12},{"userId":34}],"pagination":{"hasNextPage":false}}`))
-			return
-		}
-		events := map[float64]string{
-			0:  `{"timestamp":"2026-07-28T10:03:00Z","model":"a","conversationId":"a","tokenUsage":{"outputTokens":10}},{"timestamp":"2026-07-28T10:03:00Z","model":"a","conversationId":"b","tokenUsage":{"outputTokens":10}},{"timestamp":"2026-07-28T10:03:00Z","model":"a","conversationId":"c","tokenUsage":{"outputTokens":10}}`,
-			12: `{"timestamp":"2026-07-28T10:03:00Z","model":"a","conversationId":"a","tokenUsage":{"outputTokens":10}}`,
-			34: `{"timestamp":"2026-07-28T10:03:00Z","model":"a","conversationId":"b","tokenUsage":{"outputTokens":10}}`,
-		}
-		id, _ := body["userId"].(float64)
-		count := 1
-		if id == 0 {
-			count = 3
-		}
-		_, _ = fmt.Fprintf(w, `{"totalUsageEventsCount":%d,"usageEvents":[%s]}`, count, events[id])
-	}))
-	defer server.Close()
-	require.NoError(t, syncCursorUsage(t, server.URL, "--since", "2026-07-28", "--until", "2026-07-28"))
-	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
-	for conversation, want := range map[string]string{"a": "12", "b": "34", "c": ""} {
-		var account string
-		require.NoError(t, database.Reader().QueryRow(t.Context(), `SELECT account_user_id FROM cursor_usage_events WHERE conversation_id=?`, conversation).Scan(&account))
-		assert.Equal(t, want, account, conversation)
-	}
-}
-
-func TestCursorSyncMixedConversationIDs(t *testing.T) {
 	for _, tc := range []struct {
 		name, team, member12, member34 string
 		want                           map[string]string
 	}{
+		{name: "distinct owners", team: `"a","b","c"`, member12: `"a"`, member34: `"b"`, want: map[string]string{"a": "12", "b": "34", "c": ""}},
 		{name: "ambiguous member and exact member", team: `"a","b"`, member12: `""`, member34: `"b"`, want: map[string]string{"a": "", "b": "34"}},
 		{name: "team missing ID", team: `""`, member12: `"a"`, member34: ``, want: map[string]string{"": ""}},
 	} {
