@@ -379,7 +379,7 @@ func sortAndLimitParseDiffFiles(ctx context.Context,
 func sortDiscoveredFilesByMtime(ctx context.Context, files []parser.DiscoveredFile, skipRemoteStats bool) {
 	mtimes := make(map[firstImportSource]int64, len(files))
 	for _, f := range files {
-		mtime := int64(0)
+		var mtime int64
 		if skipRemoteStats && strings.HasPrefix(f.Path, "s3://") {
 			mtime = f.SourceMtime
 			if discovered, ok := parseDiffDiscoveryMtime(f); ok {

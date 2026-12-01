@@ -1432,7 +1432,7 @@ func TestWorkerSyncRelaysSessionRefreshBeforeCompletion(t *testing.T) {
 		case event := <-events:
 			assert.Equal(t, "sessions", event.Scope)
 		default:
-			t.Error("open subscriber did not receive the committed batch refresh")
+			assert.Fail(t, "open subscriber did not receive the committed batch refresh")
 		}
 		return workerResult{Status: "ok", DiscoveryComplete: true}, nil
 	})
