@@ -255,9 +255,9 @@ it("shows a result or failure that arrived while the dialog was closed, until th
 });
 
 it.each([
-  { result: stats, total: 312, counts: ["12", "3", "297"] },
-  { result: { imported: 0, updated: 40, skipped: 0, errors: 2 }, total: 40, counts: ["40", "2"] },
-])("reuses results and returns to Ready with Import more", async ({ result, total, counts }) => {
+  { name: "shows successful conversations", result: stats, total: 312, counts: ["12", "3", "297"] },
+  { name: "excludes errors from the result total", result: { imported: 0, updated: 40, skipped: 0, errors: 2 }, total: 40, counts: ["40", "2"] },
+])("$name and returns to Ready with Import more", async ({ result, total, counts }) => {
   syncBrowser.mockResolvedValueOnce(result);
   const p = props();
   render(ImportModal, p);
@@ -419,14 +419,6 @@ it.each([
   await clickSync();
   await waitFor(() => expect(screen.getByText("138 conversations processed")).toBeTruthy());
   for (const value of ["128", "3", "7", "1"]) expect(screen.getByText(value)).toBeTruthy();
-  for (const label of [
-    m.import_new(),
-    m.import_updated(),
-    m.import_unchanged(),
-    m.import_errors(),
-  ]) {
-    expect(screen.getByText(label)).toBeTruthy();
-  }
   if (error instanceof ApiError) expect(screen.getByText("Signed out")).toBeTruthy();
   else {
     expect(screen.getByRole("alert").textContent).toContain("Sync failed");

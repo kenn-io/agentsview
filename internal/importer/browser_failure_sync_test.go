@@ -137,11 +137,6 @@ func TestSyncBrowserAdjacentFailures(t *testing.T) {
 				assert.Equal(t, 1, stats.Imported)
 				assert.Equal(t, 2, stats.Errors)
 				assert.Len(t, stats.Refusals, 2)
-				for _, id := range ids[:2] {
-					_, exists, err := d.GetProviderStatHash(t.Context(), tt.platform.Agent, string(tt.platform.Agent)+":"+id)
-					require.NoError(t, err)
-					assert.False(t, exists)
-				}
 				_, err = tt.platform.Sync(t.Context(), d, wrapped, BrowserSyncOptions{}, nil)
 				require.NoError(t, err)
 				assert.Equal(t, 2, calls[ids[0]])

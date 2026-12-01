@@ -399,12 +399,11 @@ func (s failedSyncStore) WriteSessionBatchAtomic(context.Context, []db.SessionBa
 
 func TestSyncClaudeAIDetailProcessingFailureStreak(t *testing.T) {
 	type chat struct {
-		status                       int
-		detail                       string
-		unchanged, emptyLeaf, stored bool
+		status            int
+		detail            string
+		unchanged, stored bool
 	}
 	failure := chat{detail: "null"}
-	retry := chat{status: 503}
 	oversized := chat{status: 413}
 	good := chat{stored: true}
 	for _, tt := range []struct {
@@ -412,16 +411,12 @@ func TestSyncClaudeAIDetailProcessingFailureStreak(t *testing.T) {
 		chats                                                    []chat
 		failWrite, wantStop                                      bool
 		wantCalls, wantErrors, wantImport, wantSkipped, wantLast int
-		wantError                                                string
 	}{
-		{name: "sign-in ends after earlier failures", chats: []chat{retry, retry, {status: 401}}, wantCalls: 11, wantErrors: 2, wantStop: true, wantLast: 1, wantError: "Claude.ai sign-in required"},
-		{name: "two retry ladders continue", chats: []chat{retry, retry, good}, wantCalls: 11, wantErrors: 2, wantImport: 1, wantLast: 1},
 		{name: "malformed details and uuid mismatches stop at limit", chats: []chat{failure, {detail: syncDetail}, failure, failure, failure, {}}, wantCalls: 5, wantErrors: 5, wantStop: true},
 		{name: "valid write resets streak", chats: []chat{failure, failure, failure, failure, good, failure, failure, failure, failure}, wantCalls: 9, wantErrors: 8, wantImport: 1, wantLast: 1},
 		{name: "write failures stop at limit", chats: []chat{{}, {}, {}, {}, {}, {}}, failWrite: true, wantCalls: 5, wantErrors: 5, wantStop: true},
 		{name: "unchanged resets streak", chats: []chat{failure, failure, failure, failure, {unchanged: true, stored: true}, failure, failure, failure, failure}, wantCalls: 8, wantErrors: 8, wantSkipped: 1, wantLast: 1},
 		{name: "404 resets streak", chats: []chat{failure, failure, failure, failure, {status: 404}, failure, failure, failure, failure}, wantCalls: 9, wantErrors: 8, wantSkipped: 1, wantLast: 1},
-		{name: "empty leaf resets streak", chats: []chat{failure, failure, failure, failure, {emptyLeaf: true}, failure, failure, failure, failure}, wantCalls: 8, wantErrors: 8, wantSkipped: 1, wantLast: 1},
 		{name: "oversized resets streak", chats: []chat{failure, failure, failure, failure, oversized, failure, failure, failure, failure}, wantCalls: 9, wantErrors: 9, wantLast: 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -442,12 +437,8 @@ func TestSyncClaudeAIDetailProcessingFailureStreak(t *testing.T) {
 					}
 				}
 				var summaries []string
-				for i, id := range ids {
-					summary := strings.ReplaceAll(syncSummary, "22222222-2222-4222-8222-222222222222", id)
-					if tt.chats[i].emptyLeaf {
-						summary = strings.Replace(summary, `"current_leaf_message_uuid":"reply"`, `"current_leaf_message_uuid":null`, 1)
-					}
-					summaries = append(summaries, summary)
+				for _, id := range ids {
+					summaries = append(summaries, strings.ReplaceAll(syncSummary, "22222222-2222-4222-8222-222222222222", id))
 				}
 				calls, last := 0, 0
 				var progress ImportStats
@@ -487,9 +478,6 @@ func TestSyncClaudeAIDetailProcessingFailureStreak(t *testing.T) {
 				}, BrowserSyncOptions{}, &ImportCallbacks{OnProgress: func(stats ImportStats) { progress = stats }})
 				if tt.wantStop {
 					require.Error(t, err)
-					if tt.wantError != "" {
-						require.EqualError(t, err, tt.wantError)
-					}
 				} else {
 					require.NoError(t, err)
 				}

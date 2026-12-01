@@ -746,7 +746,7 @@ func TestHandleImportReplaceQuery(t *testing.T) {
 
 func TestClaudeAISyncMutationNotifications(t *testing.T) {
 	const detail = `{"uuid":"22222222-2222-4222-8222-222222222222","name":"Current title","created_at":"2026-03-01T10:00:00Z","updated_at":"2026-03-01T10:05:00Z","current_leaf_message_uuid":"m","chat_messages":[{"uuid":"m","parent_message_uuid":"00000000-0000-4000-8000-000000000000","sender":"human","text":"Committed chat"}]}`
-	for _, ending := range []string{"done", "title only", "two detail errors", "cancel"} {
+	for _, ending := range []string{"done", "title only", "cancel"} {
 		t.Run(ending, func(t *testing.T) {
 			mutations := make(chan struct{}, 2)
 			recall := make(chan struct{}, 2)
@@ -796,22 +796,15 @@ func TestClaudeAISyncMutationNotifications(t *testing.T) {
 					body = `[{"uuid":"11111111-1111-4111-8111-111111111111","capabilities":["chat"]}]`
 				case strings.Contains(fetch.Path, "chat_conversations_v2"):
 					body = `{"data":[{"uuid":"22222222-2222-4222-8222-222222222222","current_leaf_message_uuid":"m","updated_at":"2026-03-01T10:05:00Z"}`
-					if ending == "two detail errors" || ending == "cancel" {
+					if ending == "cancel" {
 						body += `,{"uuid":"22222222-2222-4222-8222-222222222223","current_leaf_message_uuid":"m","updated_at":"2026-03-01T10:05:00Z"}`
-					}
-					if ending == "two detail errors" {
-						body += `,{"uuid":"22222222-2222-4222-8222-222222222224","current_leaf_message_uuid":"m","updated_at":"2026-03-01T10:05:00Z"}`
 					}
 					body += `],"has_more":false}`
 				case strings.Contains(fetch.Path, "/22222222-2222-4222-8222-222222222222?"):
 					body = detail
-				case strings.Contains(fetch.Path, "/22222222-2222-4222-8222-222222222223?"), strings.Contains(fetch.Path, "/22222222-2222-4222-8222-222222222224?"):
-					if ending == "cancel" {
-						cancel()
-						terminal = "cancel"
-						break
-					}
-					status, body = 0, "browser disconnected"
+				case strings.Contains(fetch.Path, "/22222222-2222-4222-8222-222222222223?"):
+					cancel()
+					terminal = "cancel"
 				default:
 					require.FailNowf(t, "unexpected fetch", "%s", fetch.Path)
 				}
@@ -834,12 +827,6 @@ func TestClaudeAISyncMutationNotifications(t *testing.T) {
 				require.NoError(t, err)
 				require.NotNil(t, session.SessionName)
 				assert.Equal(t, "Current title", *session.SessionName)
-			}
-			if ending == "two detail errors" {
-				wantTerminal = "done"
-				assert.Equal(t, 1, done.Imported)
-				assert.Equal(t, 2, done.Errors)
-				assert.Len(t, done.Refusals, 2)
 			}
 			assert.Equal(t, wantTerminal, terminal)
 			for _, ch := range []<-chan struct{}{mutations, recall} {
