@@ -2290,3 +2290,45 @@ func TestCursorSyncCollisionMemberOwnership(t *testing.T) {
 		assert.Equal(t, want, account, conversation)
 	}
 }
+
+func TestCursorSyncMixedConversationIDs(t *testing.T) {
+	for _, tc := range []struct {
+		name, team, member12, member34 string
+		want                           map[string]string
+	}{
+		{name: "ambiguous member and exact member", team: `"a","b"`, member12: `""`, member34: `"b"`, want: map[string]string{"a": "", "b": "34"}},
+		{name: "team missing ID", team: `""`, member12: `"a"`, member34: ``, want: map[string]string{"": ""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("TZ", "UTC")
+			dataDir := cursorUsageTestDataDir(t)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body map[string]any
+				require.NoError(t, json.UnmarshalRead(r.Body, &body))
+				if r.URL.Path == "/teams/daily-usage-data" {
+					_, _ = w.Write([]byte(`{"data":[{"userId":12},{"userId":34}],"pagination":{"hasNextPage":false}}`))
+					return
+				}
+				id, _ := body["userId"].(float64)
+				ids := map[float64]string{0: tc.team, 12: tc.member12, 34: tc.member34}[id]
+				var conversations []string
+				if ids != "" {
+					require.NoError(t, json.Unmarshal([]byte("["+ids+"]"), &conversations))
+				}
+				var events []string
+				for _, conversation := range conversations {
+					events = append(events, fmt.Sprintf(`{"timestamp":"2026-07-28T10:03:00Z","model":"a","conversationId":%q,"tokenUsage":{"outputTokens":10}}`, conversation))
+				}
+				_, _ = fmt.Fprintf(w, `{"totalUsageEventsCount":%d,"usageEvents":[%s]}`, len(events), strings.Join(events, ","))
+			}))
+			defer server.Close()
+			require.NoError(t, syncCursorUsage(t, server.URL, "--since", "2026-07-28", "--until", "2026-07-28"))
+			database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
+			for conversation, want := range tc.want {
+				var account string
+				require.NoError(t, database.Reader().QueryRow(t.Context(), `SELECT account_user_id FROM cursor_usage_events WHERE conversation_id=?`, conversation).Scan(&account))
+				assert.Equal(t, want, account, conversation)
+			}
+		})
+	}
+}
