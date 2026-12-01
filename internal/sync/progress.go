@@ -7,6 +7,8 @@ import (
 	"strings"
 	gosync "sync"
 	"time"
+
+	"go.kenn.io/agentsview/internal/db"
 )
 
 // Phase describes the current sync phase.
@@ -110,7 +112,8 @@ type SyncStats struct {
 	// run and is omitted from the summary.
 	Anomalies AnomalyStats `json:"anomalies,omitzero"`
 
-	filesOK int // unexported: file-level success counter
+	vanishedSources []db.SessionSourcePath
+	filesOK         int // unexported: file-level success counter
 	// sourceMissingArchiveMembers carries members discovered in the original
 	// archive while a full resync writes into its replacement. Orphan copy must
 	// materialize them before the rebuild can apply the same guarded source-state
