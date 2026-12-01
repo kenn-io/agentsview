@@ -922,19 +922,6 @@ func TestCollectorOnlyUpgradeResyncClearsNeedsResyncAndPreservesRemoteSessions(t
 
 func TestSyncWorkerStreamsSessionRefresh(t *testing.T) {
 	cfg := testConfigWithClaudeFixture(t)
-	database, err := db.Open(t.Context(), cfg.DBPath)
-	require.NoError(t, err)
-	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
-	require.Equal(t, 3, engine.SyncAll(t.Context(), nil).Synced)
-	engine.Close()
-	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(t.Context(), `UPDATE sessions SET data_version = ?`, db.CurrentDataVersion()-1); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(t.Context(), `INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', ?)`, db.CurrentDataVersion())
-		return err
-	}))
-	require.NoError(t, database.Close())
 	var out bytes.Buffer
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "sync"}, &out))
 	var refresh, result bool
@@ -946,6 +933,7 @@ func TestSyncWorkerStreamsSessionRefresh(t *testing.T) {
 			refresh = true
 		}
 		if line.Result != nil {
+			assert.True(t, refresh, "refresh must precede the result")
 			result = true
 		}
 	}

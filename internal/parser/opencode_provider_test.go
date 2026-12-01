@@ -1219,6 +1219,17 @@ func TestOpenCodeProviderSQLiteDiscoversAllListedSessions(t *testing.T) {
 	for _, src := range discovered {
 		assert.Equal(t, src.DisplayPath, src.FingerprintKey)
 	}
+	require.NotEmpty(t, discovered)
+	root := fixture.Root
+	mtime, err := OpenCodeSourceMtime(t.Context(), discovered[0].DisplayPath)
+	require.NoError(t, err)
+	assert.Equal(t, mtime, discovered[0].DiscoveryMTimeNS)
+	partial, ok := newOpenCodeFormatSourceSet([]string{root}, openCodeProviderSpecForAgent(AgentOpenCode), nil).sqliteSourceRefFromMeta(root, OpenCodeSessionMeta{
+		VirtualPath: discovered[0].DisplayPath, FileMtime: mtime, WatermarkOnly: true,
+	})
+	require.True(t, ok)
+	assert.Zero(t, partial.DiscoveryMTimeNS)
+
 }
 
 // TestOpenCodeProviderSQLiteFingerprintUsesDiscoveryMeta pins that
@@ -1241,14 +1252,6 @@ func TestOpenCodeProviderSQLiteFingerprintUsesDiscoveryMeta(t *testing.T) {
 	discovered, err := provider.Discover(t.Context())
 	require.NoError(t, err)
 	require.Len(t, discovered, 1)
-	mtime, err := OpenCodeSourceMtime(t.Context(), discovered[0].DisplayPath)
-	require.NoError(t, err)
-	assert.Equal(t, mtime, discovered[0].DiscoveryMTimeNS)
-	partial, ok := newOpenCodeFormatSourceSet([]string{root}, openCodeProviderSpecForAgent(AgentOpenCode), nil).sqliteSourceRefFromMeta(root, OpenCodeSessionMeta{
-		VirtualPath: discovered[0].DisplayPath, FileMtime: mtime, WatermarkOnly: true,
-	})
-	require.True(t, ok)
-	assert.Zero(t, partial.DiscoveryMTimeNS)
 
 	garbage := []byte("not a sqlite database")
 	require.NoError(t, os.WriteFile(dbPath, garbage, 0o644))

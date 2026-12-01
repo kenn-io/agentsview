@@ -311,6 +311,24 @@ func TestZCodeConfiguredRootWithoutDBDirKeepsAppendingDB(t *testing.T) {
 }
 
 func TestZCodeProviderSourceMethodsAndParse(t *testing.T) {
+	t.Run("discovery uses session activity", func(t *testing.T) {
+		fixture := newZCodeTestFixture(t)
+		fixture.insertSession(t, "session-older", "/project", "older", "2026-07-06T13:00:00Z", "2026-07-06T13:10:00Z", "", "")
+		fixture.insertSession(t, "session-newer", "/project", "newer", "2026-07-06T13:15:00Z", "2026-07-06T13:15:00Z", "", "")
+		dbMtime := time.Date(2026, 7, 6, 13, 20, 0, 0, time.UTC)
+		require.NoError(t, os.Chtimes(fixture.DBPath, dbMtime, dbMtime))
+		provider, ok := NewProvider(AgentZCode, ProviderConfig{Roots: []string{fixture.CLIRoot}})
+		require.True(t, ok)
+		sources, err := provider.Discover(t.Context())
+		require.NoError(t, err)
+		require.Len(t, sources, 2)
+		mtimes := make(map[string]int64, len(sources))
+		for _, source := range sources {
+			mtimes[source.DisplayPath] = source.DiscoveryMTimeNS
+		}
+		assert.Less(t, mtimes[fixture.DBPath+"#session-older"], mtimes[fixture.DBPath+"#session-newer"])
+	})
+
 	fixture := newZCodeTestFixture(t)
 	fixture.insertSession(
 		t,
@@ -898,7 +916,6 @@ func TestZCodeFingerprintTracksDBMtimeForUsageOnlyChanges(t *testing.T) {
 		1000,
 		2,
 	)
-	fixture.insertSession(t, "session-newer", "/project", "newer", "2026-07-06T13:15:00Z", "2026-07-06T13:15:00Z", "", "")
 	dbMtime := time.Date(2026, 7, 6, 13, 20, 0, 0, time.UTC)
 	require.NoError(t, os.Chtimes(fixture.DBPath, dbMtime, dbMtime))
 
@@ -910,8 +927,7 @@ func TestZCodeFingerprintTracksDBMtimeForUsageOnlyChanges(t *testing.T) {
 
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
-	require.Len(t, sources, 2)
-	assert.Less(t, sources[0].DiscoveryMTimeNS, sources[1].DiscoveryMTimeNS)
+	require.Len(t, sources, 1)
 
 	fingerprint, err := provider.Fingerprint(t.Context(), sources[0])
 	require.NoError(t, err)

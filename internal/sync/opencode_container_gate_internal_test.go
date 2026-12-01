@@ -499,7 +499,6 @@ func TestDiscoveredFileWatermarkCutoffRequiresLiveCapture(t *testing.T) {
 		ProviderSource:  &sources[0],
 		ProviderProcess: true,
 	}
-	assert.Equal(t, carried, discoveredFileOrderingMtime(t.Context(), file), "ordering reuses the carried watermark without reopening the container")
 
 	// No live capture: the stale carried watermark cannot decide the
 	// cutoff, so the live composite (dominated by the child write) decides.
