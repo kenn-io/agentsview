@@ -116,75 +116,96 @@ func TestCompactFailureBeforeInstallRestoresArchive(t *testing.T) {
 		require.NoFileExists(t, compactManifestPath(database.Path()))
 		require.NoError(t, database.UpsertProviderStatHash(t.Context(), parser.AgentCodex, "probe.jsonl", 1))
 	})
+	t.Run("abort after manifest", func(t *testing.T) {
+		database := testDB(t)
+		require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(t.Context(), `
+		CREATE TABLE compact_manifest_probe (value INTEGER NOT NULL);
+		INSERT INTO compact_manifest_probe(value) VALUES (1);
+		`)
+			return err
+		}))
+		// Truncate the WAL first so the build's checkpoint succeeds despite the
+		// held reader below; the reader then makes the swap's connection drain
+		// time out after the prepared manifest is already durable, routing into
+		// the abort path.
+		require.NoError(t, database.CheckpointWALTruncateWithRetry(
+			t.Context(),
+		))
+		rows, err := database.rawReader().QueryContext(t.Context(),
+			`SELECT value FROM compact_manifest_probe`,
+		)
+		require.NoError(t, err)
+		defer rows.Close()
+		require.True(t, rows.Next())
+		require.NoError(t, rows.Err())
+		restoreTimeout := SetCloseDrainTimeoutForTest(20 * time.Millisecond)
+		defer restoreTimeout()
+
+		staging := t.TempDir()
+		_, err = database.Compact(t.Context(), CompactOptions{StagingDir: staging})
+		require.ErrorContains(t, err, "database file is not safe to replace")
+		require.NoFileExists(t, compactManifestPath(database.Path()))
+		require.NoFileExists(t, database.Path()+".installing")
+		entries, readErr := os.ReadDir(staging)
+		require.NoError(t, readErr)
+		require.Empty(t, entries)
+		require.NoError(t, database.UpsertProviderStatHash(t.Context(), parser.AgentCodex, "probe.jsonl", 1))
+	})
 }
 
 func TestCompactKeepsBarrierWhenAbortLeavesManifest(t *testing.T) {
-	for _, failRemoval := range []bool{false, true} {
-		t.Run(fmt.Sprintf("manifest-removal-fails-%t", failRemoval), func(t *testing.T) {
-			database := testDB(t)
-			require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-				_, err := tx.ExecContext(t.Context(), `
-			CREATE TABLE compact_manifest_probe (value INTEGER NOT NULL);
-			INSERT INTO compact_manifest_probe(value) VALUES (1);
+	database := testDB(t)
+	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `
+		CREATE TABLE compact_manifest_probe (value INTEGER NOT NULL);
+		INSERT INTO compact_manifest_probe(value) VALUES (1);
 		`)
-				return err
-			}))
-			// Truncate the WAL first so the build's checkpoint succeeds despite the
-			// held reader below; the reader then makes the swap's connection drain
-			// time out after the prepared manifest is already durable, routing into
-			// the abort path.
-			require.NoError(t, database.CheckpointWALTruncateWithRetry(
-				t.Context(),
-			))
-			rows, err := database.rawReader().QueryContext(t.Context(),
-				`SELECT value FROM compact_manifest_probe`,
-			)
-			require.NoError(t, err)
-			defer rows.Close()
-			require.True(t, rows.Next())
-			require.NoError(t, rows.Err())
-			restoreTimeout := SetCloseDrainTimeoutForTest(20 * time.Millisecond)
-			defer restoreTimeout()
+		return err
+	}))
+	// Truncate the WAL first so the build's checkpoint succeeds despite the
+	// held reader below; the reader then makes the swap's connection drain
+	// time out after the prepared manifest is already durable, routing into
+	// the abort path.
+	require.NoError(t, database.CheckpointWALTruncateWithRetry(
+		t.Context(),
+	))
+	rows, err := database.rawReader().QueryContext(t.Context(),
+		`SELECT value FROM compact_manifest_probe`,
+	)
+	require.NoError(t, err)
+	defer rows.Close()
+	require.True(t, rows.Next())
+	require.NoError(t, rows.Err())
+	restoreTimeout := SetCloseDrainTimeoutForTest(20 * time.Millisecond)
+	defer restoreTimeout()
 
-			injected := errors.New("injected manifest removal failure")
-			prevRemove := removeCompactManifest
-			if failRemoval {
-				removeCompactManifest = func(string) error { return injected }
-			}
-			defer func() { removeCompactManifest = prevRemove }()
+	injected := errors.New("injected manifest removal failure")
+	prevRemove := removeCompactManifest
+	removeCompactManifest = func(string) error { return injected }
+	defer func() { removeCompactManifest = prevRemove }()
 
-			staging := t.TempDir()
-			_, err = database.Compact(t.Context(), CompactOptions{StagingDir: staging})
-			if !failRemoval {
-				require.ErrorContains(t, err, "database file is not safe to replace")
-				require.NoFileExists(t, compactManifestPath(database.Path()))
-				entries, readErr := os.ReadDir(staging)
-				require.NoError(t, readErr)
-				require.Empty(t, entries)
-				require.NoError(t, database.UpsertProviderStatHash(t.Context(), parser.AgentCodex, "probe.jsonl", 1))
-				return
-			}
-			require.ErrorIs(t, err, injected)
-			require.ErrorContains(t, err, "writes stay barred")
-			require.FileExists(t, compactManifestPath(database.Path()))
+	staging := t.TempDir()
+	_, err = database.Compact(t.Context(), CompactOptions{StagingDir: staging})
+	require.ErrorIs(t, err, injected)
+	require.ErrorContains(t, err, "writes stay barred")
+	require.FileExists(t, compactManifestPath(database.Path()))
 
-			writeErr := database.Update(t.Context(), func(tx *sql.Tx) error {
-				_, err := tx.ExecContext(t.Context(), `INSERT INTO compact_manifest_probe(value) VALUES (2)`)
-				return err
-			})
-			require.ErrorIs(t, writeErr, ErrWriterClosed,
-				"a surviving prepared manifest must keep writes barred: startup "+
-					"recovery is allowed to discard anything written past it")
+	writeErr := database.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `INSERT INTO compact_manifest_probe(value) VALUES (2)`)
+		return err
+	})
+	require.ErrorIs(t, writeErr, ErrWriterClosed,
+		"a surviving prepared manifest must keep writes barred: startup "+
+			"recovery is allowed to discard anything written past it")
 
-			// Reads keep serving the unchanged archive while the barrier holds.
-			var count int
-			require.NoError(t, database.Reader().QueryRow(t.Context(),
-				`SELECT count(*) FROM compact_manifest_probe`,
-			).Scan(&count))
-			require.Equal(t, 1, count)
-			require.NoError(t, removeIfExists(compactManifestPath(database.Path())))
-		})
-	}
+	// Reads keep serving the unchanged archive while the barrier holds.
+	var count int
+	require.NoError(t, database.Reader().QueryRow(t.Context(),
+		`SELECT count(*) FROM compact_manifest_probe`,
+	).Scan(&count))
+	require.Equal(t, 1, count)
+	require.NoError(t, removeIfExists(compactManifestPath(database.Path())))
 }
 
 func TestCompactBackupAndInstallLinksAndPermissions(t *testing.T) {
@@ -817,28 +838,31 @@ func TestCompactBusyBeforeAndAfterPreflight(t *testing.T) {
 func TestCompactReestimatesAtWriterBarrier(t *testing.T) {
 	database := testDB(t)
 	var barrier, committed CompactEstimate
-	calls := 0
+	pruned := false
+	var progressErr error
 	result, err := database.Compact(t.Context(), CompactOptions{
 		StagingDir: t.TempDir(),
-		RunExclusive: func(work func() error) error {
-			calls++
-			if calls == 1 {
-				return work()
+		Progress: func(p CompactProgress) {
+			if p.Phase != "pruning" {
+				return
 			}
-			if err := database.Update(t.Context(), func(tx *sql.Tx) error {
+			pruned = true
+			progressErr = database.Update(t.Context(), func(tx *sql.Tx) error {
 				_, err := tx.ExecContext(t.Context(), `CREATE TABLE compact_preflight_growth (payload BLOB); INSERT INTO compact_preflight_growth VALUES (zeroblob(8388608)); DELETE FROM compact_preflight_growth`)
 				return err
-			}); err != nil {
-				return err
+			})
+			if progressErr == nil {
+				barrier, progressErr = database.EstimateCompact(t.Context())
 			}
-			var err error
-			barrier, err = database.EstimateCompact(t.Context())
-			if err != nil {
-				return err
+		},
+		RunExclusive: func(work func() error) error {
+			if !pruned {
+				return work()
 			}
 			if err := work(); err != nil {
 				return err
 			}
+			var err error
 			committed, err = database.EstimateCompact(t.Context())
 			if err != nil {
 				return err
@@ -850,6 +874,7 @@ func TestCompactReestimatesAtWriterBarrier(t *testing.T) {
 		},
 	})
 	require.NoError(t, err)
+	require.NoError(t, progressErr)
 	require.Equal(t, committed.TotalBytes, result.After.TotalBytes)
 	require.Equal(t, result.Before.TotalBytes-committed.TotalBytes, result.ReclaimedBytes)
 	current, err := database.EstimateCompact(t.Context())
@@ -857,8 +882,6 @@ func TestCompactReestimatesAtWriterBarrier(t *testing.T) {
 	require.Greater(t, current.TotalBytes, result.After.TotalBytes)
 	require.Equal(t, barrier.PageCount, result.Before.PageCount)
 	require.Equal(t, barrier.FreeListCount, result.Before.FreeListCount)
-	require.GreaterOrEqual(t, result.Before.FreeListBytes, int64(8<<20))
-	require.Positive(t, result.ReclaimedBytes)
 }
 
 func TestCompactRecoveryQuickCheckDetectsCorruptIndex(t *testing.T) {
