@@ -112,6 +112,100 @@ func TestNativeParserRepositoryTouches(t *testing.T) {
 	}
 }
 
+func TestConversationExportRepositoryTouches(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"app", "lib"} {
+		dir := filepath.Join(root, name, ".git")
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "config"), []byte("[remote \"origin\"]\nurl = https://example.com/"+name+".git\n"), 0o644))
+	}
+	const uuid = "019eb791-cf7d-75c1-8439-9ed74c1229e1"
+	sourceRoot := filepath.Join(root, "sources")
+	path := filepath.Join(sourceRoot, "project", uuid+".jsonl")
+	content := testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("work", "2026-07-28T12:00:00Z", root), testjsonl.ClaudeAssistantJSON([]map[string]any{
+		{"type": "tool_use", "id": "a", "name": "Edit", "input": map[string]any{"file_path": filepath.Join(root, "lib", "file")}},
+		{"type": "tool_use", "id": "b", "name": "Edit", "input": map[string]any{"file_path": filepath.Join(root, "app", "file")}},
+		{"type": "tool_use", "id": "c", "name": "Read", "input": map[string]any{"file_path": filepath.Join(root, "lib", "file")}},
+	}, "2026-07-28T12:01:00Z"))
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+	provider, ok := parser.NewProvider(parser.AgentClaude, parser.ProviderConfig{Roots: []string{sourceRoot}, Machine: "local"})
+	require.True(t, ok)
+	sources, err := provider.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	parsed, err := provider.Parse(t.Context(), parser.ParseRequest{Source: sources[0]})
+	require.NoError(t, err)
+	require.Len(t, parsed.Results, 1)
+	database := openTestDB(t)
+	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
+	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+	result := parsed.Results[0].Result
+	outcome := engine.writeBatchWithOutcome([]pendingWrite{{sess: result.Session, msgs: result.Messages}}, syncWriteDefault, true)
+	require.Equal(t, 1, outcome.writtenSessions)
+	require.Zero(t, outcome.failedSessions)
+	page, err := database.ExportConversationChanges(t.Context(), db.ConversationExportOptions{ToolSummaries: true, Repositories: true})
+	require.NoError(t, err)
+	var refs []export.ProjectReference
+	for _, change := range page.Changes {
+		if change.Type == "tool_summary" {
+			refs = change.Repositories
+		}
+	}
+	require.Len(t, refs, 2)
+	assert.Equal(t, "lib", refs[0].DisplayLabel)
+	assert.Equal(t, "app", refs[1].DisplayLabel)
+	var streamed []export.ProjectReference
+	err = database.ExportConversationSession(t.Context(), db.ConversationSessionOptions{SessionID: result.Session.ID, ToolSummaries: true, Repositories: true}, func(record any) error {
+		if change, ok := record.(db.ConversationSessionChange); ok && change.Type == "tool_summary" {
+			streamed = change.Repositories
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, refs, streamed)
+}
+
+func TestConversationRepositoryWorktreesDeduplicate(t *testing.T) {
+	database := openTestDB(t)
+	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
+	root := t.TempDir()
+	repo, worktree := filepath.Join(root, "repo"), filepath.Join(root, "worktree")
+	gitDir := filepath.Join(repo, ".git")
+	linked := filepath.Join(gitDir, "worktrees", "branch")
+	require.NoError(t, os.MkdirAll(linked, 0o755))
+	require.NoError(t, os.Mkdir(worktree, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(worktree, ".git"), []byte("gitdir: "+linked+"\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(linked, "commondir"), []byte("../..\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(linked, "HEAD"), []byte("ref: refs/heads/feature\n"), 0o644))
+	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+	start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
+	write := pendingWrite{sess: parser.ParsedSession{ID: "s", Agent: parser.AgentCodex, Machine: "local", Project: "notes", Cwd: root, StartedAt: start}, msgs: []parser.ParsedMessage{
+		{Ordinal: 0, Role: parser.RoleUser, Content: "work", Timestamp: start},
+		{Ordinal: 1, Role: parser.RoleAssistant, Content: "done", Timestamp: start, ToolCalls: []parser.ParsedToolCall{{ToolUseID: "a", ToolName: "Read", InputJSON: fmt.Sprintf(`{"workdir":%q,"file_path":%q}`, repo, filepath.Join(worktree, "file"))}}},
+	}}
+	outcome := engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true)
+	require.Equal(t, 1, outcome.writtenSessions)
+	require.Zero(t, outcome.failedSessions)
+	var refs []export.ProjectReference
+	require.NoError(t, json.Unmarshal([]byte(storedRepositoryTouches(t, database, "s")[1]), &refs))
+	require.Len(t, refs, 2)
+	require.Equal(t, refs[0].Identity.Key, refs[1].Identity.Key)
+	require.NotEqual(t, refs[0].Identity.RootKey, refs[1].Identity.RootKey)
+	page, err := database.ExportConversationChanges(t.Context(), db.ConversationExportOptions{ToolSummaries: true, Repositories: true})
+	require.NoError(t, err)
+	for _, change := range page.Changes {
+		if change.Type == "tool_summary" {
+			require.Len(t, change.Repositories, 1)
+			assert.Equal(t, refs[0].Identity.Key, change.Repositories[0].Identity.Key)
+			return
+		}
+	}
+	require.FailNow(t, "missing tool summary")
+}
+
 func TestObserveRepositoryTouches(t *testing.T) {
 	database := openTestDB(t)
 	root := t.TempDir()
@@ -399,6 +493,13 @@ func TestRepositoryTouchesSyncAndExport(t *testing.T) {
 				engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local", ArchiveContent: policy, AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {filepath.Join(root, "sources")}}})
 				t.Cleanup(engine.Close)
 				require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+				var checkpoint string
+				if policy == config.ArchiveContentFull && !rebuild {
+					page, err := database.ExportConversationChanges(t.Context(), db.ConversationExportOptions{ToolSummaries: true, Repositories: true})
+					require.NoError(t, err)
+					require.NotEmpty(t, page.Checkpoint)
+					checkpoint = page.Checkpoint
+				}
 				require.NoError(t, os.Mkdir(filepath.Join(lib, ".git"), 0o755))
 				require.NoError(t, os.WriteFile(filepath.Join(lib, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/lib.git\n"), 0o644))
 				require.NoError(t, os.Remove(filepath.Join(docs, ".git", "config")))
@@ -410,6 +511,17 @@ func TestRepositoryTouchesSyncAndExport(t *testing.T) {
 				} else {
 					engine.projectIdentityCache = nil
 					require.NoError(t, engine.ReparsePathsContext(t.Context(), []string{source}))
+				}
+				if checkpoint != "" {
+					page, err := database.ExportConversationChanges(t.Context(), db.ConversationExportOptions{ToolSummaries: true, Repositories: true, Checkpoint: checkpoint})
+					require.NoError(t, err)
+					require.Len(t, page.Changes, 1)
+					assert.Equal(t, "tool_summary", page.Changes[0].Type)
+					labels := []string{}
+					for _, ref := range page.Changes[0].Repositories {
+						labels = append(labels, ref.DisplayLabel)
+					}
+					assert.Equal(t, []string{"app", "lib", "docs"}, labels)
 				}
 				var touches string
 				require.NoError(t, database.Reader().QueryRowContext(t.Context(), `SELECT repository_touches FROM tool_calls WHERE session_id='session' AND call_index=1`).Scan(&touches))

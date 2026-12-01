@@ -339,11 +339,10 @@ and the session-summary v1 contract shipped in 0.37.1. Releases 0.38.0 and
 reporting version 1. Version 2 corrected those markers, version 3 introduced
 exact microdollar money objects, and version 4 added resolved-model pricing
 provenance with complete request-pricing bands and application counts. Currently,
-usage daily JSON is version 6, session-summary export (`export sessions`) is
-version 7, and the activity report is version 9. Do not treat transitional
+usage daily JSON is version 6, session-summary export (`export sessions`) defaults
+to version 7 and offers version 8 with `--schema-version 8`, and the activity report is version 9. Do not treat transitional
 releases 0.38.0 and 0.38.1 as v1-compatible. Consumers should require the
-expected `schema_version` and ignore unknown additive fields. The commands do
-not provide an earlier-version output mode.
+expected `schema_version` and ignore unknown additive fields.
 
 The activity report includes the shared report-level `pricing` and `projects`
 blocks. `pricing.models` is keyed by reported model names, and each entry
