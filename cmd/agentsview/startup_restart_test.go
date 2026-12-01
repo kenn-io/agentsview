@@ -28,6 +28,62 @@ import (
 )
 
 func TestScopedPreparationFailurePreventsStartupFallback(t *testing.T) {
+	t.Run("deferred worker", func(t *testing.T) {
+		t.Setenv(syncWorkerChildEnvVar, "1")
+		cfg := testConfigWithClaudeFixture(t)
+		const sessionID = "visible-seed-0"
+		writeRestartSession(t, cfg, sessionID)
+		require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, io.Discard))
+		database, lock := openTestWriteDB(t, cfg)
+		for i := range 256 {
+			require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: fmt.Sprintf("seed-%03d", i), Project: "sample", Machine: "local", Agent: "claude", StartedAt: new(string("2028-01-01T00:00:00Z"))}))
+		}
+		_, err := database.ContinueConversationExportInitialization(t.Context())
+		require.NoError(t, err)
+		require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(t.Context(), `UPDATE messages SET content='old transcript' WHERE session_id=? AND ordinal=0;
+				UPDATE sessions SET data_version=? WHERE id=?;
+				INSERT OR REPLACE INTO stats(key,value) VALUES('scoped_upgrade_pending',1);
+				CREATE TRIGGER fail_deferred_projection BEFORE INSERT ON conversation_messages BEGIN SELECT RAISE(ABORT,'projection failed'); END`, sessionID, db.CurrentDataVersion()-1, sessionID)
+			return err
+		}))
+		engine := syncpkg.NewEngine(t.Context(), database, syncpkg.EngineConfig{AgentDirs: cfg.AgentDirs, Machine: "local", DeferStartupMaintenance: true})
+		t.Cleanup(engine.Close)
+		launched := false
+		restore := stubLaunchSyncWorker(t, func(ctx context.Context, cfg config.Config, req syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
+			launched = true
+			var out bytes.Buffer
+			err := runSyncWorkerContext(ctx, cfg, req, &out)
+			return decodeSingleResult(t, &out), err
+		})
+		t.Cleanup(restore)
+		timeout := make(chan time.Time, 1)
+		timeout <- time.Now()
+		ran, err := runDeferredStartupSyncFallback(t.Context(), cfg, engine, database, lock, nil, timeout, false)
+		require.ErrorIs(t, err, errWorkerPreparation)
+		assert.ErrorContains(t, err, "projection failed")
+		assert.False(t, ran)
+		assert.False(t, launched)
+		assert.False(t, engine.StartupReconciled())
+		messages, err := database.GetMessages(t.Context(), sessionID, 0, 10, true)
+		require.NoError(t, err)
+		require.NotEmpty(t, messages)
+		assert.Equal(t, "old transcript", messages[0].Content)
+		require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(t.Context(), `DROP TRIGGER fail_deferred_projection`)
+			return err
+		}))
+		timeout <- time.Now()
+		ran, err = runDeferredStartupSyncFallback(t.Context(), cfg, engine, database, lock, nil, timeout, false)
+		require.NoError(t, err)
+		assert.True(t, ran)
+		assert.True(t, launched)
+		assert.True(t, engine.StartupReconciled())
+		messages, err = database.GetMessages(t.Context(), sessionID, 0, 10, true)
+		require.NoError(t, err)
+		require.NotEmpty(t, messages)
+		assert.Equal(t, sessionID, messages[0].Content)
+	})
 	for _, skip := range []bool{false, true} {
 		t.Run(fmt.Sprintf("skip_initial_sync=%t", skip), func(t *testing.T) {
 			isolateServeTestHome(t)

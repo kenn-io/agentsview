@@ -1070,11 +1070,11 @@ func runDeferredStartupSyncFallback(
 
 	// Route the skipped startup sync through the worker so it does not run at
 	// archive scale in the daemon. Only a failure in which no worker ran — a
-	// spawn or pre-launch handoff failure — (or a test binary) falls back to
-	// the in-process path; a worker that ran and reported failure is surfaced
-	// without re-running. Both paths acknowledge startup so the watcher leaves
-	// collecting mode.
-	if !testing.Testing() {
+	// spawn or pre-launch handoff failure — or a test binary outside a simulated
+	// worker, falls back to the in-process path. A worker that reported failure
+	// is surfaced without re-running. Both paths acknowledge startup so the
+	// watcher leaves collecting mode.
+	if !testing.Testing() || runningAsSyncWorker() {
 		_, ran, err := runWorkerSyncPass(
 			ctx, ctx, cfg, engine, database, lock, true, nil,
 		)
