@@ -122,6 +122,7 @@ type paddedSource struct {
 	dirSource
 	padDir      string
 	deltaStatus int
+	failBatch   int
 	deltas      *[]int
 	fulls       *int
 }
@@ -161,7 +162,7 @@ func (s paddedSource) Archive(ctx context.Context, request ArchiveRequest) (*Arc
 			size += len(path)
 		}
 		*s.deltas = append(*s.deltas, size)
-		if s.deltaStatus != 0 {
+		if s.deltaStatus != 0 && len(*s.deltas) == s.failBatch {
 			return nil, &StatusError{Code: s.deltaStatus}
 		}
 	}
@@ -179,7 +180,7 @@ func TestRemoteSyncAppliesAChangeTooLargeToHoldInMemory(t *testing.T) {
 	}{
 		{"in delta batches", 0, 2},
 		{"from the full archive after a refused delta", 400, 1},
-		{"server error", 500, 1},
+		{"server error", 500, 2},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -222,7 +223,7 @@ func TestRemoteSyncAppliesAChangeTooLargeToHoldInMemory(t *testing.T) {
 				Host: "devbox", DataDir: dataDir, DB: database,
 				Source: paddedSource{
 					dirSource: source, padDir: padDir,
-					deltaStatus: tt.deltaStatus, deltas: &deltas, fulls: &fulls,
+					deltaStatus: tt.deltaStatus, failBatch: tt.wantDeltas, deltas: &deltas, fulls: &fulls,
 				},
 				Progress: func(p syncpkg.Progress) { progress = append(progress, p) },
 			}.Run(t.Context())
@@ -230,9 +231,19 @@ func TestRemoteSyncAppliesAChangeTooLargeToHoldInMemory(t *testing.T) {
 			if tt.deltaStatus == 500 {
 				require.Error(t, err)
 				assert.Equal(t, "HTTP remote sync failed: remote daemon returned 500 Internal Server Error", FailureSummary(err))
-				assert.Len(t, deltas, 1)
+				assert.Len(t, deltas, 2)
 				assert.Zero(t, fulls)
 				assert.NotContains(t, uniqueProgressDetails(progress), "devbox refused a partial download; downloading the full session archive instead")
+				stats, err = RemoteSync{
+					Host: "devbox", DataDir: dataDir, DB: database,
+					Source: paddedSource{dirSource: source, padDir: padDir, deltas: &deltas, fulls: &fulls},
+				}.Run(t.Context())
+				require.NoError(t, err)
+				assert.Greater(t, len(deltas), 2)
+				assert.Zero(t, fulls)
+				sessions, err := database.ListSessions(t.Context(), db.SessionFilter{})
+				require.NoError(t, err)
+				assert.Len(t, sessions.Sessions, 2)
 				return
 			}
 			require.NoError(t, err)

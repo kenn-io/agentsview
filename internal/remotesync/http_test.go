@@ -2785,14 +2785,46 @@ func TestHTTPSyncReportsAMirrorFailureAsLocal(t *testing.T) {
 }
 
 func TestHTTPSyncFallsBackToFullWhenDeltaRejected(t *testing.T) {
+	remote := newMirrorTestRemote(t)
+	base := time.Date(2026, 7, 8, 10, 0, 0, 0, time.UTC)
+	changed := remote.writeSession(t, "a.jsonl", base, "session a")
+	remote.writeSession(t, "b.jsonl", base, "session b")
+	remote.writeSession(t, "c.jsonl", base, "session c")
+	_, hs := newMirrorSync(t, remote, t.TempDir())
+	_, err := hs.Run(t.Context())
+	require.NoError(t, err)
+
+	remote.deltaStatus = http.StatusForbidden
+	remote.writeSession(t, "a.jsonl", base.Add(5*time.Second), "session a", "session a continued")
+	stats, err := hs.Run(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.SessionsSynced)
+	require.Len(t, remote.archiveRequests, 3)
+	assert.Equal(t, []string{changed}, remote.archiveRequests[1].DeltaFiles)
+	assert.Empty(t, remote.archiveRequests[2].DeltaFiles)
+}
+
+func TestHTTPSyncRetriesDeltaAfterTemporaryError(t *testing.T) {
 	for _, tt := range []struct {
 		name        string
 		status      int
 		wantSummary string
 	}{
-		{"server error", http.StatusInternalServerError, "HTTP remote sync failed: remote daemon returned 500 Internal Server Error"},
-		{"rate limited", http.StatusTooManyRequests, "HTTP remote sync failed: remote daemon returned 429 Too Many Requests"},
-		{"refused", http.StatusForbidden, ""},
+		{
+			name:        "server error",
+			status:      http.StatusInternalServerError,
+			wantSummary: "HTTP remote sync failed: remote daemon returned 500 Internal Server Error",
+		},
+		{
+			name:        "rate limited",
+			status:      http.StatusTooManyRequests,
+			wantSummary: "HTTP remote sync failed: remote daemon returned 429 Too Many Requests",
+		},
+		{
+			name:        "timeout",
+			status:      http.StatusRequestTimeout,
+			wantSummary: "HTTP remote sync failed: remote daemon returned 408 Request Timeout",
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			remote := newMirrorTestRemote(t)
@@ -2806,23 +2838,17 @@ func TestHTTPSyncFallsBackToFullWhenDeltaRejected(t *testing.T) {
 
 			remote.deltaStatus = tt.status
 			remote.writeSession(t, "a.jsonl", base.Add(5*time.Second), "session a", "session a continued")
+			_, err = hs.Run(t.Context())
+			require.Error(t, err)
+			assert.Equal(t, tt.wantSummary, FailureSummary(err))
+			require.Len(t, remote.archiveRequests, 2)
+			assert.Equal(t, []string{changed}, remote.archiveRequests[1].DeltaFiles)
+
+			remote.deltaStatus = 0
 			stats, err := hs.Run(t.Context())
-			if tt.wantSummary != "" {
-				require.Error(t, err)
-				assert.Equal(t, tt.wantSummary, FailureSummary(err))
-				require.Len(t, remote.archiveRequests, 2)
-				assert.Equal(t, []string{changed}, remote.archiveRequests[1].DeltaFiles)
-				remote.deltaStatus = 0
-				stats, err = hs.Run(t.Context())
-				require.NoError(t, err)
-				require.Len(t, remote.archiveRequests, 3)
-				assert.Equal(t, []string{changed}, remote.archiveRequests[2].DeltaFiles)
-			} else {
-				require.NoError(t, err)
-				require.Len(t, remote.archiveRequests, 3)
-				assert.Equal(t, []string{changed}, remote.archiveRequests[1].DeltaFiles)
-				assert.Empty(t, remote.archiveRequests[2].DeltaFiles)
-			}
+			require.NoError(t, err)
+			require.Len(t, remote.archiveRequests, 3)
+			assert.Equal(t, []string{changed}, remote.archiveRequests[2].DeltaFiles)
 			assert.Equal(t, 1, stats.SessionsSynced)
 		})
 	}
