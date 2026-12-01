@@ -376,15 +376,22 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	for i := range count {
 		writeFirstImportClaudeSession(t, project, i, time.Unix(1700000000+int64(i), 0))
 	}
+	forgeRoot := t.TempDir()
+	forgePath := writeProcessProviderForgeDB(t, forgeRoot)
 	archive := openTestDB(t)
 	engine := NewEngine(t.Context(), archive, EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", DeferStartupMaintenance: true,
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}, parser.AgentForge: {forgeRoot}}, SourceMachines: map[parser.AgentType]map[string]string{parser.AgentForge: {forgeRoot: "archivebox"}}, Machine: "local", DeferStartupMaintenance: true,
 	})
 	t.Cleanup(engine.Close)
 	engine.workerCountOverride = 1
 	initial := engine.SyncAll(t.Context(), nil)
 	require.Zero(t, initial.Failed)
-	require.Equal(t, count, initial.Synced)
+	require.Equal(t, count+1, initial.Synced)
+	forge, err := sql.Open("sqlite3", forgePath)
+	require.NoError(t, err)
+	_, err = forge.ExecContext(t.Context(), `UPDATE conversations SET context = REPLACE(context, 'Run provider process.', 'Refreshed database.'), updated_at = '2030-01-01 00:00:00'`)
+	require.NoError(t, err)
+	require.NoError(t, forge.Close())
 	for i := range count {
 		path := filepath.Join(project, fmt.Sprintf("session-%03d.jsonl", i))
 		content := testjsonl.NewSessionBuilder().AddClaudeUser("2026-01-01T00:00:00Z", "refreshed").String()
@@ -402,7 +409,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	}))
 	engine.Close()
 	engine = NewEngine(t.Context(), archive, EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", DeferStartupMaintenance: true,
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}, parser.AgentForge: {forgeRoot}}, SourceMachines: map[parser.AgentType]map[string]string{parser.AgentForge: {forgeRoot: "archivebox"}}, Machine: "local", DeferStartupMaintenance: true,
 	})
 	t.Cleanup(engine.Close)
 	engine.workerCountOverride = 1
@@ -434,6 +441,12 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		require.FailNow(t, "sync did not reach the first batch")
 	}
+	refreshedDB, err := archive.GetSession(t.Context(), "forge:conv-001")
+	require.NoError(t, err)
+	require.NotNil(t, refreshedDB)
+	require.NotNil(t, refreshedDB.FirstMessage)
+	assert.Equal(t, "Refreshed database.", *refreshedDB.FirstMessage)
+	assert.Equal(t, "archivebox", refreshedDB.Machine)
 	newest, err := archive.GetSession(t.Context(), "session-249")
 	require.NoError(t, err)
 	require.NotNil(t, newest)

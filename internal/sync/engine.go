@@ -6659,9 +6659,17 @@ func (e *Engine) syncAllLocked(
 		}
 	}
 	orderedFirstImport := wave != nil
-	if orderedFirstImport {
+	pendingUpgrade := false
+	if !orderedFirstImport && since.IsZero() && scope == nil {
+		var err error
+		pendingUpgrade, err = e.db.ScopedUpgradePending(ctx)
+		if err != nil {
+			log.Printf("cannot prioritize scoped upgrade: %v", err)
+		}
+	}
+	if orderedFirstImport || pendingUpgrade {
 		err := e.forEachFirstImportDBFile(ctx, scope, func(file parser.DiscoveredFile) {
-			if !wave.partial {
+			if wave == nil || !wave.partial {
 				all = append(all, file)
 			} else if _, ok := wave.selected[firstImportSource{file.Agent, file.Path}]; ok {
 				all = append(all, file)
@@ -6712,14 +6720,6 @@ func (e *Engine) syncAllLocked(
 		ctx = e.withSourceFreshnessSnapshot(ctx, all)
 	}
 	options := collectAndBatchOptions{}
-	pendingUpgrade := false
-	if wave == nil && since.IsZero() && scope == nil {
-		var err error
-		pendingUpgrade, err = e.db.ScopedUpgradePending(ctx)
-		if err != nil {
-			log.Printf("cannot prioritize scoped upgrade: %v", err)
-		}
-	}
 	if wave != nil || pendingUpgrade {
 		sortDiscoveredFilesByMtime(ctx, all)
 	}
@@ -6777,7 +6777,7 @@ func (e *Engine) syncAllLocked(
 		SessionsDone:    stats.filesDiscovered,
 		MessagesIndexed: stats.messagesIndexed,
 	}
-	if orderedFirstImport {
+	if orderedFirstImport || pendingUpgrade {
 		dbProgress.SessionsDone = progressTotal
 	}
 
@@ -6785,7 +6785,7 @@ func (e *Engine) syncAllLocked(
 		if total == 0 {
 			return
 		}
-		if orderedFirstImport {
+		if orderedFirstImport || pendingUpgrade {
 			total = 0
 		}
 		progressTotal += total
