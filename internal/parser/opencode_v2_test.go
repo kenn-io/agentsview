@@ -803,12 +803,13 @@ CREATE TABLE session_part (
 
 	// Editing part contents in place without time_updated must change both full-scan and single-session fingerprints.
 	metaByID := func(ms []OpenCodeSessionMeta, id string) OpenCodeSessionMeta {
+		t.Helper()
 		for _, m := range ms {
 			if m.SessionID == id {
 				return m
 			}
 		}
-		t.Fatalf("missing session %s", id)
+		require.FailNowf(t, "missing session %s", id)
 		return OpenCodeSessionMeta{}
 	}
 	origMeta := metaByID(metas, "ses_parts_only")
