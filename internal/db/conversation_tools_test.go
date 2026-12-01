@@ -3,7 +3,7 @@ package db
 import (
 	"database/sql"
 	"encoding/json/v2"
-	"fmt"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -602,7 +602,7 @@ func TestConversationRepositoriesCursorKeepsFlag(t *testing.T) {
 	d := testDB(t)
 	toolSession(t, d, "chat")
 	for _, enabled := range []bool{false, true} {
-		t.Run(fmt.Sprint(enabled), func(t *testing.T) {
+		t.Run(strconv.FormatBool(enabled), func(t *testing.T) {
 			page, err := d.ExportConversationChanges(t.Context(), ConversationExportOptions{ToolSummaries: true, Repositories: enabled, Limit: 1})
 			require.NoError(t, err)
 			require.NotEmpty(t, page.NextCursor)

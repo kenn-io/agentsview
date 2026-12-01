@@ -203,7 +203,7 @@ func TestConversationRepositoryWorktreesDeduplicate(t *testing.T) {
 			return
 		}
 	}
-	t.Fatal("missing tool summary")
+	require.FailNow(t, "missing tool summary")
 }
 
 func TestObserveRepositoryTouches(t *testing.T) {
