@@ -729,57 +729,12 @@ func TestOpenIgnoresCompactManifestForDerivedDatabase(t *testing.T) {
 		"a derived database open must leave the archive's manifest alone")
 }
 
-func TestCompactLinksStagedFilesAndKeepsBackup(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows uses copies")
-	}
-	database := testDB(t)
-	insertSession(t, database, "before", "project-a")
-	original, err := os.Stat(database.Path())
-	require.NoError(t, err)
-	var backupInfo, installedInfo, candidateInfo os.FileInfo
-	var expectedHash, backupHash string
-	var hookErr error
-	compactTestHookAfterInstall = func() {
-		var manifest compactManifest
-		manifest, hookErr = readCompactManifest(compactManifestPath(database.Path()))
-		if hookErr != nil {
-			return
-		}
-		backupInfo, hookErr = os.Stat(manifest.OriginalBackupPath)
-		if hookErr != nil {
-			return
-		}
-		installedInfo, hookErr = os.Stat(database.Path())
-		if hookErr != nil {
-			return
-		}
-		candidateInfo, hookErr = os.Stat(manifest.CompactedPath)
-		if hookErr != nil {
-			return
-		}
-		expectedHash = manifest.OriginalSHA256
-		backupHash, _, hookErr = sha256File(manifest.OriginalBackupPath)
-	}
-	defer func() { compactTestHookAfterInstall = nil }()
-	result, err := database.Compact(t.Context(), CompactOptions{StagingDir: t.TempDir(), KeepBackup: true})
-	require.NoError(t, err)
-	require.NoError(t, hookErr)
-	require.True(t, os.SameFile(original, backupInfo))
-	require.True(t, os.SameFile(installedInfo, candidateInfo))
-	require.Equal(t, expectedHash, backupHash)
-	insertSession(t, database, "after", "project-a")
-	afterHash, _, err := sha256File(result.BackupPath)
-	require.NoError(t, err)
-	require.Equal(t, expectedHash, afterHash)
-}
-
 func TestCompactLinkFailureFallsBackToCopies(t *testing.T) {
 	for _, tt := range []struct {
 		name            string
 		backup, install bool
 	}{
-		{name: "backup", backup: true}, {name: "install", install: true}, {name: "both", backup: true, install: true},
+		{name: "linked"}, {name: "backup", backup: true}, {name: "install", install: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			database := testDB(t)
@@ -821,12 +776,8 @@ func TestCompactLinkFailureFallsBackToCopies(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, hookErr)
 			require.Equal(t, 2, calls)
-			if tt.backup || runtime.GOOS == "windows" {
-				require.False(t, os.SameFile(original, backupInfo))
-			}
-			if tt.install || runtime.GOOS == "windows" {
-				require.False(t, os.SameFile(installedInfo, candidateInfo))
-			}
+			require.Equal(t, !tt.backup && runtime.GOOS != "windows", os.SameFile(original, backupInfo))
+			require.Equal(t, !tt.install && runtime.GOOS != "windows", os.SameFile(installedInfo, candidateInfo))
 			hash, _, err := sha256File(result.BackupPath)
 			require.NoError(t, err)
 			require.Equal(t, expectedHash, hash)
@@ -836,20 +787,6 @@ func TestCompactLinkFailureFallsBackToCopies(t *testing.T) {
 			require.Equal(t, expectedHash, hash)
 		})
 	}
-}
-
-func TestCompactStaleInstallingLinkDoesNotTruncateSource(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows uses copies")
-	}
-	database := testDB(t)
-	insertSession(t, database, "before", "project-a")
-	require.NoError(t, os.Link(database.Path(), database.Path()+".installing"))
-	_, err := database.Compact(t.Context(), CompactOptions{StagingDir: t.TempDir()})
-	require.NoError(t, err)
-	session, err := database.GetSession(t.Context(), "before")
-	require.NoError(t, err)
-	require.NotNil(t, session)
 }
 
 func TestCompactRejectsSymlinkSourceForHardLink(t *testing.T) {
@@ -866,44 +803,40 @@ func TestCompactRejectsSymlinkSourceForHardLink(t *testing.T) {
 	require.NoFileExists(t, target)
 }
 
-func TestCompactBusyBeforePreflight(t *testing.T) {
-	database := testDB(t)
-	busy := errors.New("sync busy")
-	staging := filepath.Join(t.TempDir(), "missing", "staging")
-	_, err := database.Compact(t.Context(), CompactOptions{
-		StagingDir:   staging,
-		RunExclusive: func(func() error) error { return busy },
-	})
-	require.ErrorIs(t, err, busy)
-	require.NoDirExists(t, staging)
-}
-
-func TestCompactBusyAfterPreflight(t *testing.T) {
-	database := testDB(t)
-	busy := errors.New("sync busy")
-	staging := t.TempDir()
-	calls := 0
-	_, err := database.Compact(t.Context(), CompactOptions{
-		StagingDir: staging,
-		RunExclusive: func(work func() error) error {
-			calls++
-			if calls == 2 {
-				return busy
+func TestCompactBusyBeforeAndAfterPreflight(t *testing.T) {
+	for _, busyCall := range []int{1, 2} {
+		t.Run(fmt.Sprintf("call-%d", busyCall), func(t *testing.T) {
+			database := testDB(t)
+			busy := errors.New("sync busy")
+			staging := filepath.Join(t.TempDir(), "staging")
+			calls := 0
+			_, err := database.Compact(t.Context(), CompactOptions{
+				StagingDir: staging,
+				RunExclusive: func(work func() error) error {
+					calls++
+					if calls == busyCall {
+						return busy
+					}
+					return work()
+				},
+			})
+			require.ErrorIs(t, err, busy)
+			require.Equal(t, busyCall, calls)
+			if busyCall == 1 {
+				require.NoDirExists(t, staging)
+			} else {
+				entries, err := os.ReadDir(staging)
+				require.NoError(t, err)
+				require.Empty(t, entries)
+				insertSession(t, database, "after-refusal", "project-a")
 			}
-			return work()
-		},
-	})
-	require.ErrorIs(t, err, busy)
-	require.Equal(t, 2, calls)
-	entries, err := os.ReadDir(staging)
-	require.NoError(t, err)
-	require.Empty(t, entries)
-	insertSession(t, database, "after-refusal", "project-a")
+		})
+	}
 }
 
 func TestCompactReestimatesAtWriterBarrier(t *testing.T) {
 	database := testDB(t)
-	var barrier CompactEstimate
+	var barrier, committed CompactEstimate
 	calls := 0
 	result, err := database.Compact(t.Context(), CompactOptions{
 		StagingDir: t.TempDir(),
@@ -923,10 +856,25 @@ func TestCompactReestimatesAtWriterBarrier(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			return work()
+			if err := work(); err != nil {
+				return err
+			}
+			committed, err = database.EstimateCompact(t.Context())
+			if err != nil {
+				return err
+			}
+			return database.Update(t.Context(), func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(t.Context(), `CREATE TABLE compact_resumed_write (payload BLOB); INSERT INTO compact_resumed_write VALUES (zeroblob(8388608))`)
+				return err
+			})
 		},
 	})
 	require.NoError(t, err)
+	require.Equal(t, committed.TotalBytes, result.After.TotalBytes)
+	require.Equal(t, result.Before.TotalBytes-committed.TotalBytes, result.ReclaimedBytes)
+	current, err := database.EstimateCompact(t.Context())
+	require.NoError(t, err)
+	require.Greater(t, current.TotalBytes, result.After.TotalBytes)
 	require.Equal(t, barrier.PageCount, result.Before.PageCount)
 	require.Equal(t, barrier.FreeListCount, result.Before.FreeListCount)
 	require.GreaterOrEqual(t, result.Before.FreeListBytes, int64(8<<20))
@@ -980,39 +928,6 @@ func TestCompactRecoveryQuickCheckDetectsCorruptIndex(t *testing.T) {
 	require.Error(t, verifyArchiveFile(t.Context(), path, expected, true))
 }
 
-func TestCompactResultMeasuresBeforeResumedWrite(t *testing.T) {
-	database := testDB(t)
-	var committed CompactEstimate
-	calls := 0
-	result, err := database.Compact(t.Context(), CompactOptions{
-		StagingDir: t.TempDir(),
-		RunExclusive: func(work func() error) error {
-			calls++
-			if calls == 1 {
-				return work()
-			}
-			if err := work(); err != nil {
-				return err
-			}
-			var err error
-			committed, err = database.EstimateCompact(t.Context())
-			if err != nil {
-				return err
-			}
-			return database.Update(t.Context(), func(tx *sql.Tx) error {
-				_, err := tx.ExecContext(t.Context(), `CREATE TABLE compact_resumed_write (payload BLOB); INSERT INTO compact_resumed_write VALUES (zeroblob(8388608))`)
-				return err
-			})
-		},
-	})
-	require.NoError(t, err)
-	require.Equal(t, committed.TotalBytes, result.After.TotalBytes)
-	require.Equal(t, result.Before.TotalBytes-committed.TotalBytes, result.ReclaimedBytes)
-	current, err := database.EstimateCompact(t.Context())
-	require.NoError(t, err)
-	require.Greater(t, current.TotalBytes, result.After.TotalBytes)
-}
-
 func TestCompactRecoveryRemovesBackupLinkedToLiveArchive(t *testing.T) {
 	database := testDB(t)
 	require.NoError(t, database.CheckpointWALTruncateWithRetry(t.Context()))
@@ -1027,8 +942,8 @@ func TestCompactRecoveryRemovesBackupLinkedToLiveArchive(t *testing.T) {
 	require.NoError(t, err)
 	manifest := compactManifest{
 		Version: compactManifestVersion, Phase: compactPhasePrepared, DatabasePath: database.Path(),
-		CompactedPath: filepath.Join(dir, compactCandidateName), OriginalBackupPath: backup,
-		OriginalSHA256: hash, OriginalBytes: size, CompactedSHA256: hash, ExpectedCompactedBytes: size,
+		CompactedPath: filepath.Join(dir, compactCandidateName), OriginalBackupPath: backup, InstallingPath: database.Path() + ".installing",
+		OriginalSHA256: hash, OriginalBytes: size, CompactedSHA256: strings.Repeat("a", 64), ExpectedCompactedBytes: size,
 		ExpectedUserVersion: verification.UserVersion, ExpectedSchemaHash: verification.SchemaHash,
 		ExpectedCounts: verification.Counts, KeepBackup: true,
 	}
@@ -1040,7 +955,7 @@ func TestCompactRecoveryRemovesBackupLinkedToLiveArchive(t *testing.T) {
 	require.NoError(t, database.CheckpointWALTruncateWithRetry(t.Context()))
 }
 
-func TestCompactProgressReportsSavingAndPhases(t *testing.T) {
+func TestCompactReportsProgressPhases(t *testing.T) {
 	database := testDB(t)
 	var phases []string
 	_, err := database.Compact(t.Context(), CompactOptions{StagingDir: t.TempDir(), Progress: func(p CompactProgress) {

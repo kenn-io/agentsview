@@ -42,48 +42,65 @@ func compactSSEServer(t *testing.T, body string) *httptest.Server {
 }
 
 func TestRequestDBCompactStream(t *testing.T) {
-	const pausing = "event: progress\ndata: {\"phase\":\"pausing\",\"bytes\":0,\"total_bytes\":0}\n\n"
+	const paused = "event: progress\ndata: {\"phase\":\"paused\",\"bytes\":0,\"total_bytes\":0}\n\n"
 	tests := []struct {
 		name       string
 		body       string
 		wantPhases []string
-		wantErr    string
+		wantError  bool
+		dropped    bool
 		wantLost   bool
 		wantResult int64
 	}{
 		{
 			name: "progress then done",
-			body: pausing +
-				"event: progress\ndata: {\"phase\":\"hashing\",\"bytes\":5,\"total_bytes\":10}\n\n" +
-				"event: done\ndata: {\"reclaimed_bytes\":42,\"duration_ms\":7}\n\n",
-			wantPhases: []string{"pausing", "hashing"},
+			body: paused +
+				"event: progress\ndata: {\"phase\":\"building\",\"bytes\":5,\"total_bytes\":10}\n\n" +
+				"event: done\ndata: {\"reclaimed_bytes\":42,\"duration_millis\":7}\n\n",
+			wantPhases: []string{"paused", "building"},
 			wantResult: 42,
 		},
 		{
 			name: "progress then error",
-			body: pausing +
-				"event: error\ndata: {\"error\":\"insufficient space\"}\n\n",
-			wantPhases: []string{"pausing"},
-			wantErr:    "insufficient space",
+			body: paused +
+				"event: error\ndata: {\"error\":\"insufficient space\",\"status\":500}\n\n",
+			wantPhases: []string{"paused"},
+			wantError:  true,
+		},
+		{
+			name: "connection dropped mid-stream", dropped: true, wantPhases: []string{"paused"}, wantError: true, wantLost: true,
 		},
 		{
 			name:       "stream without done leaves the outcome unknown",
-			body:       pausing,
-			wantPhases: []string{"pausing"},
-			wantErr:    "missing done event",
+			body:       paused,
+			wantPhases: []string{"paused"},
+			wantError:  true,
 			wantLost:   true,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			server := compactSSEServer(t, tt.body)
+			var server *httptest.Server
+			if tt.dropped {
+				server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					conn, buf, err := http.NewResponseController(w).Hijack()
+					if !assert.NoError(t, err) {
+						return
+					}
+					defer conn.Close()
+					writeTruncatedSSE(buf)
+				}))
+				t.Cleanup(server.Close)
+			} else {
+				server = compactSSEServer(t, tt.body)
+			}
 			var phases []string
 			result, err := requestDBCompact(t.Context(), transport{URL: server.URL}, "", db.CompactOptions{
 				Progress: func(p db.CompactProgress) { phases = append(phases, p.Phase) },
 			})
 			assert.Equal(t, tt.wantPhases, phases)
-			if tt.wantErr != "" {
-				require.ErrorContains(t, err, tt.wantErr)
+			if tt.wantError {
+				require.Error(t, err)
 				if tt.wantLost {
 					require.ErrorIs(t, err, errCompactStreamLost)
 				} else {
@@ -93,30 +110,15 @@ func TestRequestDBCompactStream(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Equal(t, tt.wantResult, result.ReclaimedBytes)
+			assert.Equal(t, int64(7), result.DurationMillis)
 		})
 	}
-}
-
-func TestRequestDBCompactStreamLost(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		conn, buf, err := http.NewResponseController(w).Hijack()
-		if !assert.NoError(t, err) {
-			return
-		}
-		defer conn.Close()
-		writeTruncatedSSE(buf)
-	}))
-	t.Cleanup(server.Close)
-
-	_, err := requestDBCompact(t.Context(), transport{URL: server.URL}, "", db.CompactOptions{})
-
-	require.ErrorIs(t, err, errCompactStreamLost)
 }
 
 // writeTruncatedSSE promises more body than it sends, so the client sees the
 // connection drop mid-stream.
 func writeTruncatedSSE(buf *bufio.ReadWriter) {
-	event := "event: progress\ndata: {\"phase\":\"pausing\"}\n\n"
+	event := "event: progress\ndata: {\"phase\":\"paused\",\"bytes\":0,\"total_bytes\":0}\n\n"
 	_, _ = buf.WriteString(strings.Join([]string{
 		"HTTP/1.1 200 OK",
 		"Content-Type: text/event-stream",

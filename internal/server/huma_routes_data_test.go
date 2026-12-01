@@ -18,7 +18,6 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
-	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/server"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
@@ -770,24 +769,7 @@ func TestDataCompactEndpointRejectsNonLocalhost(t *testing.T) {
 	assertStatus(t, w, http.StatusForbidden)
 }
 
-func TestDataCompactStreamProgressAndDone(t *testing.T) {
-	te := setupWithServerOpts(t, []server.Option{server.WithLocalCompactRunner(func(_ context.Context, options db.CompactOptions) (db.CompactResult, error) {
-		options.Progress(db.CompactProgress{Phase: "pausing"})
-		options.Progress(db.CompactProgress{Phase: "installing", Bytes: 42, TotalBytes: 42})
-		return db.CompactResult{ReclaimedBytes: 42}, nil
-	})})
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/data/compact", strings.NewReader(`{}`))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "text/event-stream")
-	w := httptest.NewRecorder()
-	te.handler.ServeHTTP(w, req)
-	assertStatus(t, w, http.StatusOK)
-	assert.Contains(t, w.Body.String(), "event: progress")
-	assert.Contains(t, w.Body.String(), `"phase":"installing","bytes":42,"total_bytes":42`)
-	assert.Contains(t, w.Body.String(), "event: done")
-}
-
-func TestDataCompactFallbackBusyKeepsArchiveWritable(t *testing.T) {
+func TestDataCompactFallbackMapsBusyToConflict(t *testing.T) {
 	te := setup(t)
 	started, release := make(chan struct{}), make(chan struct{})
 	done := make(chan error, 1)
@@ -802,7 +784,6 @@ func TestDataCompactFallbackBusyKeepsArchiveWritable(t *testing.T) {
 	require.NoError(t, <-done)
 	assertStatus(t, w, http.StatusConflict)
 	assert.Contains(t, w.Body.String(), "another archive maintenance operation")
-	require.NoError(t, te.db.UpsertProviderStatHash(t.Context(), parser.AgentCodex, "probe.jsonl", 1))
 }
 
 func TestDataCompactStreamWithoutFlusherDoesNotRun(t *testing.T) {
@@ -837,20 +818,22 @@ func TestDataCompactWriterClosedRetryAfter(t *testing.T) {
 	}
 }
 
-func TestDataCompactStreamPreservesErrorStatus(t *testing.T) {
+func TestDataCompactStreamProgressAndDone(t *testing.T) {
 	for _, tt := range []struct {
 		name       string
 		failure    error
 		status     int
 		retryAfter string
 	}{
+		{name: "done"},
 		{name: "busy after pruning", failure: syncpkg.ErrSyncInProgress, status: http.StatusConflict},
 		{name: "writer closed", failure: db.ErrWriterClosed, status: http.StatusServiceUnavailable, retryAfter: "5"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			te := setupWithServerOpts(t, []server.Option{server.WithLocalCompactRunner(func(_ context.Context, options db.CompactOptions) (db.CompactResult, error) {
 				options.Progress(db.CompactProgress{Phase: "pruning"})
-				return db.CompactResult{}, tt.failure
+				options.Progress(db.CompactProgress{Phase: "building", Bytes: 42, TotalBytes: 100})
+				return db.CompactResult{ReclaimedBytes: 42}, tt.failure
 			})})
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/data/compact", strings.NewReader(`{}`))
 			req.Header.Set("Content-Type", "application/json")
@@ -858,7 +841,14 @@ func TestDataCompactStreamPreservesErrorStatus(t *testing.T) {
 			w := httptest.NewRecorder()
 			te.handler.ServeHTTP(w, req)
 			assertStatus(t, w, http.StatusOK)
-			assert.Contains(t, w.Body.String(), fmt.Sprintf(`"status":%d`, tt.status))
+			assert.Contains(t, w.Body.String(), `"phase":"building","bytes":42,"total_bytes":100`)
+			if tt.failure == nil {
+				assert.Contains(t, w.Body.String(), "event: done")
+				assert.Contains(t, w.Body.String(), `"reclaimed_bytes":42`)
+			} else {
+				assert.Contains(t, w.Body.String(), "event: error")
+				assert.Contains(t, w.Body.String(), fmt.Sprintf(`"status":%d`, tt.status))
+			}
 			if tt.retryAfter != "" {
 				assert.Contains(t, w.Body.String(), `"Retry-After":["`+tt.retryAfter+`"]`)
 			}

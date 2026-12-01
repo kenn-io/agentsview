@@ -22,4 +22,13 @@ func TestForegroundCompactRunnerReturnsPopulatedResult(t *testing.T) {
 	require.NoError(t, err)
 	require.Positive(t, result.Before.DatabaseBytes)
 	require.Positive(t, result.After.DatabaseBytes)
+
+	started, release := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	go func() { done <- engine.TryRunExclusive(func() error { close(started); <-release; return nil }) }()
+	<-started
+	_, err = newForegroundCompactRunner(engine, database)(t.Context(), db.CompactOptions{StagingDir: t.TempDir()})
+	close(release)
+	require.NoError(t, <-done)
+	require.ErrorIs(t, err, syncpkg.ErrSyncInProgress)
 }
