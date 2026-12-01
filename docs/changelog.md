@@ -14,9 +14,10 @@ The latest release is
 - Conversation exports can list repositories each session worked in, in
   first-touch order.
 
-- Save a default remote server for session, recall, insight and MCP reads,
-  with `--local` available for workstation reads. An explicit
-  memory session-start --mode hosted-reader now also takes its read target,
+- Save a default remote server for session, recall, insight, MCP and report
+  reads, with `--local` available for workstation reads. An explicit
+  `memory session-start --mode hosted-reader` also takes its read target,
+  including a named PostgreSQL target, from the memory environment variables.
   including a named PostgreSQL target, from the memory environment variables.
 
 - A PostgreSQL push watcher that owns the archive now collects scheduled remote

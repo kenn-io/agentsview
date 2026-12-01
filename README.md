@@ -271,7 +271,8 @@ cache economics, tool/model/agent mix, and a temporal hourly breakdown. The
 `--format json` output follows a versioned v1 schema (`schema_version: 1`)
 suitable for downstream consumers.
 
-By default, `stats` only reads the local SQLite archive. Git-derived outcome
+`stats` reads the configured default remote, or the local SQLite archive when
+no remote is configured. Git-derived outcome
 metrics are opt-in because they can be slow or brittle on large/missing repos:
 use `--include-git-outcomes` for commits/LOC/files changed, and
 `--include-github-outcomes` for GitHub PR counts via `gh` (this also enables git

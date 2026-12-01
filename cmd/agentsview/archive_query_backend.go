@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"time"
+
+	"github.com/spf13/cobra"
 
 	"go.kenn.io/agentsview/internal/apiclient"
 
@@ -28,6 +31,7 @@ const (
 )
 
 type archiveQueryPolicy struct {
+	Command              *cobra.Command
 	Offline              bool
 	NoSync               bool
 	AutoStart            bool
@@ -36,11 +40,15 @@ type archiveQueryPolicy struct {
 	DirectReadOnlyAction string
 }
 
-type archiveQueryBackend interface {
+type archiveReportBackend interface {
 	ActivityReport(context.Context, ActivityReportConfig) (activity.Report, error)
 	DailyUsage(context.Context, dailyUsageQuery) (dailyUsageReport, error)
-	SessionUsage(context.Context, sessionUsageQuery) (*sessionUsageOutput, int, error)
 	MachineLabels(context.Context) (service.MachineLabelCatalog, error)
+}
+
+type archiveQueryBackend interface {
+	archiveReportBackend
+	SessionUsage(context.Context, sessionUsageQuery) (*sessionUsageOutput, int, error)
 }
 
 // sessionUsageQuery selects the session and the attribution scope for
@@ -74,7 +82,41 @@ type dailyUsageQuery struct {
 func resolveArchiveQueryBackend(
 	ctx context.Context,
 	policy archiveQueryPolicy,
-) (archiveQueryBackend, func(), error) {
+) (archiveReportBackend, func(), error) {
+	if cmd := policy.Command; cmd != nil {
+		// --offline keeps its local meaning over a saved default, but an
+		// explicit target, or an orphaned --server-token-file the saved
+		// default would refuse, still goes through the shared selector.
+		explicit := cmd.Flags().Changed("server") || cmd.Flags().Changed("server-token-file") || cmd.Flags().Changed("pg")
+		if !policy.Offline || explicit {
+			if err := applySavedRemote(cmd); err != nil {
+				return nil, nil, err
+			}
+		}
+		server, _ := cmd.Flags().GetString("server")
+		if server != "" && pgReadRequested(cmd) {
+			return nil, nil, errServerWithPG()
+		}
+		if server != "" {
+			token, err := explicitServerToken(cmd)
+			if err != nil {
+				return nil, nil, err
+			}
+			backend := daemonArchiveQueryBackend{tr: transport{Mode: transportHTTP, URL: server}, authToken: token}
+			if remote, ok := savedRemote(cmd); ok {
+				backend.saved = &remote
+			}
+			return backend, func() {}, nil
+		}
+		if pgReadRequested(cmd) {
+			store, cleanup, err := openReportPGStore(cmd)
+			if err != nil {
+				return nil, nil, err
+			}
+			return pgArchiveQueryBackend{store: store}, cleanup, nil
+		}
+	}
+
 	cfg, err := config.LoadMinimalFor(config.ScopeLocal)
 	if err != nil {
 		return nil, nil, fmt.Errorf("loading config: %w", err)
@@ -208,6 +250,16 @@ func openArchiveQueryDB(
 type daemonArchiveQueryBackend struct {
 	tr        transport
 	authToken string
+	// saved is the selected [remote] target. Its requests carry it on their
+	// context so they use the same-origin client and saved-target errors.
+	saved *config.RemoteConfig
+}
+
+func (b daemonArchiveQueryBackend) requestContext(ctx context.Context) context.Context {
+	if b.saved == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, savedRemoteKey{}, *b.saved)
 }
 
 func (b daemonArchiveQueryBackend) ActivityReport(
@@ -220,14 +272,14 @@ func (b daemonArchiveQueryBackend) ActivityReport(
 	if cfg.Preset != "custom" && cfg.From == "" && cfg.Date == "" {
 		cfg.Date = todayIn(cfg.Timezone)
 	}
-	return fetchHTTPActivityReport(ctx, b.tr, b.authToken, cfg)
+	return fetchHTTPActivityReport(b.requestContext(ctx), b.tr, b.authToken, cfg)
 }
 
 func (b daemonArchiveQueryBackend) DailyUsage(
 	ctx context.Context,
 	query dailyUsageQuery,
 ) (dailyUsageReport, error) {
-	return fetchHTTPDailyUsage(ctx, b.tr, b.authToken, query)
+	return fetchHTTPDailyUsage(b.requestContext(ctx), b.tr, b.authToken, query)
 }
 
 func (b daemonArchiveQueryBackend) SessionUsage(
@@ -240,9 +292,10 @@ func (b daemonArchiveQueryBackend) SessionUsage(
 func (b daemonArchiveQueryBackend) MachineLabels(
 	ctx context.Context,
 ) (service.MachineLabelCatalog, error) {
+	ctx = b.requestContext(ctx)
 	return service.MachineLabels(
 		ctx,
-		servicehttp.NewHTTPBackend(b.tr.URL, b.authToken, b.tr.ReadOnly, ""),
+		servicehttp.NewHTTPBackend(b.tr.URL, b.authToken, b.tr.ReadOnly, "", savedRemoteOptions(ctx)...),
 	)
 }
 
@@ -281,16 +334,21 @@ func (b localArchiveQueryBackend) DailyUsage(
 	ensureUsagePricing(
 		ctx, b.database, b.offline, b.cfg.CustomModelPricing,
 	)
+	return storeDailyUsage(ctx, b.database, query)
+}
+
+func storeDailyUsage(ctx context.Context, store db.Store, query dailyUsageQuery) (dailyUsageReport, error) {
 	filter := localDailyUsageFilter(query)
-	filter.Machine, err = db.ResolveMachineFilter(ctx, b.database, filter.Machine)
+	var err error
+	filter.Machine, err = db.ResolveMachineFilter(ctx, store, filter.Machine)
 	if err != nil {
 		return dailyUsageReport{}, err
 	}
-	result, err := b.database.GetDailyUsage(ctx, filter)
+	result, err := store.GetDailyUsage(ctx, filter)
 	if err != nil {
 		return dailyUsageReport{}, err
 	}
-	planUsage, err := b.database.GetPlanUsageSessionCounts(ctx, filter)
+	planUsage, err := store.GetPlanUsageSessionCounts(ctx, filter)
 	if err != nil {
 		return dailyUsageReport{}, err
 	}
@@ -304,7 +362,11 @@ func (b localArchiveQueryBackend) DailyUsage(
 func (b localArchiveQueryBackend) MachineLabels(
 	ctx context.Context,
 ) (service.MachineLabelCatalog, error) {
-	labels, err := b.database.GetMachineLabels(ctx)
+	return storeMachineLabels(ctx, b.database)
+}
+
+func storeMachineLabels(ctx context.Context, store db.Store) (service.MachineLabelCatalog, error) {
+	labels, err := store.GetMachineLabels(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -421,4 +483,54 @@ func closeArchiveQueryBackend(cleanup func()) {
 	if cleanup != nil {
 		cleanup()
 	}
+}
+
+// transportAPIClient connects a report fetcher to tr. A saved target on ctx
+// gets the same-origin client, whose responses report themselves through
+// apiclient.SameOriginResponse so the fetcher never echoes their body.
+func transportAPIClient(ctx context.Context, tr transport, token string, client *http.Client) (*apiclient.Client, error) {
+	if _, ok := savedRemoteFromContext(ctx); ok {
+		return apiclient.NewSameOriginHTTPClient(tr.URL, token, client)
+	}
+	return apiclient.NewHTTPClient(tr.URL, token, client)
+}
+
+func openReportPGStore(cmd *cobra.Command) (db.Store, func(), error) {
+	cfg, err := config.LoadPFlagsFor(cmd.Flags(), config.ScopeLocal)
+	if err != nil {
+		return nil, nil, err
+	}
+	pgCfg, _, err := resolvePGReadConfig(cmd, cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	store, cleanup, err := openPGReadStore(cmd.Context(), cfg, pgCfg)
+	if err != nil {
+		closeArchiveQueryBackend(cleanup)
+		return nil, nil, err
+	}
+	if priced, ok := store.(customPricingStore); ok {
+		priced.SetCustomPricing(cfg.CustomModelPricing)
+	}
+	return store, cleanup, nil
+}
+
+type pgArchiveQueryBackend struct {
+	store db.Store
+}
+
+func (b pgArchiveQueryBackend) DailyUsage(ctx context.Context, query dailyUsageQuery) (dailyUsageReport, error) {
+	return storeDailyUsage(ctx, b.store, query)
+}
+
+func (b pgArchiveQueryBackend) ActivityReport(ctx context.Context, cfg ActivityReportConfig) (activity.Report, error) {
+	store, ok := b.store.(activityCLIStore)
+	if !ok {
+		return activity.Report{}, errors.New("activity reports not available from this PostgreSQL store")
+	}
+	return resolveActivityReport(ctx, cfg, store)
+}
+
+func (b pgArchiveQueryBackend) MachineLabels(ctx context.Context) (service.MachineLabelCatalog, error) {
+	return storeMachineLabels(ctx, b.store)
 }

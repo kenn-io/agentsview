@@ -1458,7 +1458,10 @@ Report token usage and estimated cost grouped by local-time day, covering the
 last 30 days by default. For full reporting behavior and agent coverage, see
 [Token Usage & Costs](/docs/token-usage/).
 
-This report reads committed archive data. If it starts the daemon, session sync
+This report reads the configured [default remote](/docs/configuration/#default-remote-reads),
+or the local archive when no remote is configured. Pass `--local`, `--server`,
+`--server-token-file`, or `--pg` to select a target. `--offline` uses the local
+archive unless a remote target is explicit. If it starts the local daemon, session sync
 runs in the background; to include fresh source changes right away, run
 `agentsview source sync` first. When an older archive needs reparsing, the
 daemon upgrades it before serving and prints startup progress in your terminal.
@@ -1941,7 +1944,10 @@ ______________________________________________________________________
 ### `agentsview report stats`
 
 View experimental, window-scoped workspace analytics across sessions and git
-activity. For the full write-up, see [Stats](/docs/stats/).
+activity. It follows the configured default remote; use `--local`, `--server`,
+`--server-token-file`, or `--pg` to select a target. PostgreSQL and servers
+without session stats cannot serve this report. For details, see
+[Stats](/docs/stats/).
 
 ```bash
 agentsview report stats [flags]

@@ -114,6 +114,11 @@ func newExportCommandWithDeps(deps exportReportingDeps) *cobra.Command {
 			return cmd.Help()
 		},
 	}
+	cmd.PersistentPreRun = func(cmd *cobra.Command, _ []string) {
+		if cmd.Name() != "export" {
+			noticeLocalArchive(cmd)
+		}
+	}
 	cmd.AddCommand(newExportSessionsCommand())
 	cmd.AddCommand(newExportConversationsCommand())
 	cmd.AddCommand(newExportStatusCommand())

@@ -16,15 +16,18 @@ import (
 	"time"
 
 	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
+	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/servicehttp"
 )
 
 // ActivityReportConfig holds the flags for `agentsview activity report`.
 type ActivityReportConfig struct {
+	cmd                 *cobra.Command
 	Preset              string
 	Date                string
 	From                string
@@ -70,6 +73,7 @@ func runActivityReport(ctx context.Context, cfg ActivityReportConfig) error {
 		}
 	}
 	backend, cleanup, err := resolveArchiveQueryBackend(ctx, archiveQueryPolicy{
+		Command:              cfg.cmd,
 		Offline:              cfg.Offline,
 		NoSync:               cfg.NoSync,
 		ReadOnlyDaemon:       archiveQueryUseReadOnlyDaemon,
@@ -143,7 +147,7 @@ func fetchHTTPActivityReport(
 		}
 		q.Date = &runtime.Date{Time: date}
 	}
-	api, err := apiclient.NewHTTPClient(tr.URL, authToken, &http.Client{Timeout: 0})
+	api, err := transportAPIClient(ctx, tr, authToken, &http.Client{Timeout: 0})
 	if err != nil {
 		return activity.Report{}, err
 	}
@@ -154,6 +158,9 @@ func fetchHTTPActivityReport(
 	resp := response.HTTPResponse
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		if apiclient.SameOriginResponse(resp) {
+			return activity.Report{}, servicehttp.ResponseError(resp, response.Body, err)
+		}
 		body := response.Body
 		return activity.Report{}, fmt.Errorf(
 			"activity report: HTTP %d: %s",
@@ -228,7 +235,7 @@ func fetchHTTPActivitySessionPage(
 	if cfg.SessionsReportID != "" {
 		query.IncludeReport = new(true)
 	}
-	api, err := apiclient.NewHTTPClient(tr.URL, authToken, &http.Client{Timeout: 0})
+	api, err := transportAPIClient(ctx, tr, authToken, &http.Client{Timeout: 0})
 	if err != nil {
 		return activity.Report{}, err
 	}
@@ -240,6 +247,9 @@ func fetchHTTPActivitySessionPage(
 	}
 	response := result.HTTPResponse
 	if response.StatusCode != http.StatusOK {
+		if apiclient.SameOriginResponse(response) {
+			return activity.Report{}, servicehttp.ResponseError(response, result.Body, err)
+		}
 		body := result.Body
 		return activity.Report{}, fmt.Errorf(
 			"activity sessions: HTTP %d: %s",
@@ -377,8 +387,14 @@ func resolveActivityReportPriced(
 // query, and runs the report against the database. It is the testable seam:
 // all validation (timezone, bounds, bucket allow-list, range limits) happens
 // inside activity.ResolveQuery before any database query.
+type activityCLIStore interface {
+	db.Store
+	db.ActivityReportArtifactStore
+	db.ActivityReportTokenStore
+}
+
 func resolveActivityReport(
-	ctx context.Context, cfg ActivityReportConfig, database *db.DB,
+	ctx context.Context, cfg ActivityReportConfig, database activityCLIStore,
 ) (activity.Report, error) {
 	var q activity.Query
 	var f db.AnalyticsFilter
@@ -496,7 +512,7 @@ func resolveCLIActivitySelection(
 }
 
 func decodeCLIActivitySessionCursor(
-	database *db.DB,
+	database db.ActivityReportTokenStore,
 	token string,
 ) (cliActivitySessionCursor, error) {
 	payload, err := database.DecodeActivityReportToken(token)
