@@ -1206,20 +1206,37 @@ agentsview daemon start
 
 If a writable daemon is running, the command sends the compact request to that
 daemon, and direct file access is refused while another daemon owns the
-archive. Reads continue during the staged build, while writes return a
-retryable archive-maintenance error until the verified replacement commits;
-connections pause only for the final swap. Compactions are serialized per
-archive, so requesting a compaction during a sync, resync, or another
-compaction fails right away with a conflict instead of queueing.
+archive. Compactions are serialized per archive, so requesting a compaction
+during a sync, resync, or another compaction fails right away with a conflict
+instead of queueing. Deleted-message records removed before a refusal stay
+removed, as they would after the daemon's own cleanup.
+
+Saving continues while the command removes deleted-message records. It then
+prints `Saving paused at` with the elapsed time, and writes return a retryable
+archive-maintenance error until it prints `Saving resumed at`, after success or
+after a failure it rolled back. Reads continue throughout, except for a brief
+pause during the final swap. While saving is paused, the command prints each
+step on stderr. Long steps show bytes done: in place on a terminal, and at most
+every 15 seconds in a pipe or log. The build's total is an estimate.
+
+Free space is checked before the command starts, again once saving pauses, and
+against the built candidate's actual size. Where the filesystem supports hard
+links, the backup and the installed archive are links instead of copies, which
+shortens the pause; otherwise the command copies and verifies them. Checks of
+the compacted database confirm its version, schema, core tables, and checksum
+without scanning every page.
 
 If compaction fails or is interrupted partway through, the archive stays safe.
 A recovery manifest named `compact-recovery.json` beside the database records
 the operation, and the next writable start finishes or rolls back the
 replacement before opening the archive. Until that happens, the daemon can keep
-refusing writes with an error naming the manifest; restarting the daemon
-resolves it. Once a compaction commits, recovery only cleans up leftover
-staging files and never replaces the archive, so sessions ingested afterward
-stay safe. Do not delete the manifest or database files by hand.
+refusing writes with an error naming the manifest, and the command prints
+`Saving remains paused until agentsview restarts`; restarting the daemon
+resolves it. If the daemon connection drops while saving is paused, the command
+cannot tell whether saving resumed; restarting the daemon resolves either case.
+Once a compaction commits, recovery only cleans up leftover staging files and
+never replaces the archive, so sessions ingested afterward stay safe. Do not
+delete the manifest or database files by hand.
 
 ______________________________________________________________________
 
