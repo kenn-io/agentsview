@@ -3276,23 +3276,108 @@ func TestOpenReadOnlyDBRejectsStaleArchive(t *testing.T) {
 	}
 }
 
-func TestSchemaUpgradeHint(t *testing.T) {
-	t.Run("guides outdated-schema errors to a daemon restart", func(t *testing.T) {
-		base := &db.SchemaUpgradeRequiredError{
-			Table:  "tool_calls",
-			Column: "file_path",
-		}
-		got := schemaUpgradeHint(base)
-		// The original error stays wrappable so logs keep the detail, and the
-		// hint names the command that actually runs the pending migration.
-		require.ErrorIs(t, got, base)
-		assert.Contains(t, got.Error(), "agentsview daemon restart")
-	})
+// staleExportArchive seeds an archive in the test data dir whose data version
+// is older than this binary, so read-only opens refuse it as needing resync.
+func staleExportArchive(t *testing.T) (dataDir, path string) {
+	t.Helper()
+	dataDir = testDataDir(t)
+	path = filepath.Join(dataDir, "sessions.db")
+	require.NoError(t, seedExportSessionsArchiveAt(t, path).Close())
+	raw, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	_, err = raw.ExecContext(t.Context(), "PRAGMA user_version = 129")
+	require.NoError(t, err)
+	require.NoError(t, raw.Close())
+	return dataDir, path
+}
 
-	t.Run("passes unrelated errors through unchanged", func(t *testing.T) {
-		base := errors.New("disk is on fire")
-		assert.Equal(t, base, schemaUpgradeHint(base))
+func archiveUserVersion(t *testing.T, path string) int {
+	t.Helper()
+	raw, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	defer raw.Close()
+	var version int
+	require.NoError(t, raw.QueryRowContext(t.Context(), "PRAGMA user_version").Scan(&version))
+	return version
+}
+
+var staleArchiveExportCommands = [][]string{
+	{"export", "day", "2026-06-01"},
+	{"export", "conversations", "changes"},
+}
+
+func TestExportDuringDaemonStartingSaysToWait(t *testing.T) {
+	dataDir, path := staleExportArchive(t)
+	holdExternalDaemonStartLock(t, dataDir)
+	data, err := json.Marshal(startupState{
+		PID:       os.Getpid(),
+		StartedAt: time.Now().Add(-4 * time.Minute),
+		Phase:     "opening database",
+		Detail:    "Finalizing database setup",
 	})
+	require.NoError(t, err)
+	require.NoError(t, writeStartupState(dataDir, data))
+
+	for _, args := range staleArchiveExportCommands {
+		stdout, _, err := executeExportSessionsCommand(newRootCommand(), args...)
+		require.Error(t, err, args)
+		assert.Empty(t, stdout, args)
+		msg := err.Error()
+		assert.Contains(t, msg, "archive data needs resync", args)
+		assert.Contains(t, msg, "AgentsView is starting and upgrading this archive (Finalizing database setup, 4m", args)
+		assert.Contains(t, msg, "so far). Try again once it's running.", args)
+		assert.NotContains(t, msg, "daemon restart", args)
+	}
+	assert.Equal(t, 129, archiveUserVersion(t, path))
+}
+
+func TestExportWithNoDaemonStartingSaysToRestart(t *testing.T) {
+	staleExportArchive(t)
+	for _, args := range staleArchiveExportCommands {
+		stdout, _, err := executeExportSessionsCommand(newRootCommand(), args...)
+		require.Error(t, err, args)
+		assert.Empty(t, stdout, args)
+		assert.Contains(t, err.Error(), "archive data needs resync", args)
+		assert.Contains(t, err.Error(), "agentsview daemon restart", args)
+		assert.NotContains(t, err.Error(), "AgentsView is starting", args)
+	}
+}
+
+// The daemon's own startup reads the archive read-only while holding the
+// start lock; that read keeps the restart advice.
+func TestOpenReadOnlyDBDuringOwnStartupSaysToRestart(t *testing.T) {
+	dataDir, path := staleExportArchive(t)
+	MarkDaemonStarting(t.Context(), dataDir)
+	t.Cleanup(func() { UnmarkDaemonStarting(dataDir) })
+
+	reader, err := openReadOnlyDB(t.Context(), config.Config{DataDir: dataDir, DBPath: path})
+	if reader != nil {
+		t.Cleanup(func() { reader.Close() })
+	}
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "agentsview daemon restart")
+}
+
+func TestDaemonStartingUpgradeHint(t *testing.T) {
+	now := time.Date(2026, 12, 1, 16, 0, 0, 0, time.UTC)
+	const prefix = "AgentsView is starting and upgrading this archive"
+	const suffix = ". Try again once it's running."
+	for name, tc := range map[string]struct {
+		state *startupState
+		want  string
+	}{
+		"no snapshot": {nil, prefix + suffix},
+		"phase only":  {&startupState{Phase: "opening database"}, prefix + " (opening database)" + suffix},
+		"detail and elapsed": {
+			&startupState{Phase: "opening database", Detail: "Finalizing database setup", StartedAt: now.Add(-252 * time.Second)},
+			prefix + " (Finalizing database setup, 4m12s so far)" + suffix,
+		},
+		"elapsed only": {&startupState{StartedAt: now.Add(-90 * time.Second)}, prefix + " (1m30s so far)" + suffix},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.want, daemonStartingUpgradeHint(tc.state, now))
+		})
+	}
 }
 
 type watchSyncRecorder struct {

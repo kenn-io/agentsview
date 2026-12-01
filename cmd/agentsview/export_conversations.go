@@ -286,7 +286,7 @@ func writeConversationExportError(command *cobra.Command, cause error) error {
 		code, result.Error = conversationRevisionChangedExitCode, "revision_changed"
 		result.Message = "this message revision was superseded; read the next changes cycle for its current state"
 	default:
-		return schemaUpgradeHint(cause)
+		return cause
 	}
 	if err := json.MarshalEncode(jsontext.NewEncoder(command.ErrOrStderr()), result); err != nil {
 		return err
