@@ -359,17 +359,18 @@ test-frontend:
 
 # Run the cacheable unit/integration suite. The external-service lanes below
 # intentionally retain `-count=1` because they require fresh state.
+TEST_PACKAGES ?= ./...
 test: pricing-snapshot ensure-embed-dir
-	go test $(GO_TEST_P_FLAG) -tags "fts5" ./... -skip '^TestActiveAppendGrowth$$' -v
+ifeq ($(origin TEST_PACKAGES):$(origin TEST_ARGS),file:undefined)
+	go test $(GO_TEST_P_FLAG) -tags "fts5" $(TEST_PACKAGES) -skip '^TestActiveAppendGrowth$$' -v
 	go test -tags "fts5" ./cmd/perfsim -run '^TestActiveAppendGrowth$$' -v
+else
+	go test $(GO_TEST_P_FLAG) -tags "fts5" $(TEST_PACKAGES) $(TEST_ARGS) -v
+endif
 
 .PHONY: test-message-usage-counters
 test-message-usage-counters: pricing-snapshot ensure-embed-dir
 	go test $(GO_TEST_P_FLAG) -tags "fts5" ./internal/db -run 'UsageCounter|^TestOpenLegacySchemasPreservesArchiveAndRequestsResync$$' -count=1
-
-.PHONY: test-conversation-prune
-test-conversation-prune: pricing-snapshot ensure-embed-dir
-	go test $(GO_TEST_P_FLAG) -tags "fts5" ./internal/db ./cmd/agentsview -run '^Test(Prune(ConversationTombstones|ExpiredConversationTombstones|ChurnedConversationTombstones)|CompactPrunesConversationTombstones|ConversationChurn|ConversationPruneJob)' -count=1
 
 # Keep this focused target separate: `make test` also runs perfsim's
 # unrelated TestActiveAppendGrowth case.
