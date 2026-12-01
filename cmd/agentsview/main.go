@@ -2017,7 +2017,7 @@ func openReadOnlyDBWithScopedUpgrade(ctx context.Context, cfg config.Config, all
 // startup is running, so the advice is to wait.
 func appendReadOnlyUpgradeHint(ctx context.Context, cfg config.Config, err error) error {
 	dir := writeLockDataDir(cfg)
-	if !isExternalDaemonStarting(ctx, dir) {
+	if !isExternalDaemonStartingReadOnly(ctx, dir) {
 		return appendDaemonRestartUpgradeHint(err)
 	}
 	return upgradeHintedError{fmt.Errorf("%w\n\n%s", err, daemonStartingUpgradeHint(readStartupState(dir), time.Now()))}

@@ -1104,6 +1104,25 @@ func isExternalDaemonStarting(ctx context.Context, dataDir string) bool {
 	return daemonStartingWithLockProbe(ctx, dataDir, true)
 }
 
+// isExternalDaemonStartingReadOnly observes the start lock without preparing
+// the runtime directory or changing its permissions.
+func isExternalDaemonStartingReadOnly(ctx context.Context, dataDir string) bool {
+	dir := config.RuntimeDir(dataDir)
+	startLockMu.Lock()
+	defer startLockMu.Unlock()
+	if dir != dataDir {
+		held, err := (daemon.RuntimeStore{Dir: dataDir}).StartLockHeld(ctx)
+		if err == nil && held {
+			return true
+		}
+	}
+	if _, ok := startLocks.Load(filepath.Join(dir, "daemon.lock")); ok {
+		return false
+	}
+	held, err := (daemon.RuntimeStore{Dir: dir}).StartLockHeld(ctx)
+	return err == nil && held
+}
+
 const legacyStartupLockPrefix = "server.starting."
 
 func isLegacyDaemonStarting(dataDir string) bool {
