@@ -46,7 +46,8 @@ func prepareForegroundServeDaemon(ctx context.Context,
 	decision := decideServeDaemonReplacement(ctx, *cfg, opts)
 	takeover := decision.Runtime != nil && !runningAsBackgroundChild() &&
 		decision.Runtime.Record.Metadata[runtimePersistent] == "false"
-	implicitTakeover := takeover && decision.Action == serveReplacementUseExisting
+	implicitTakeover := takeover && decision.Action == serveReplacementUseExisting &&
+		decision.Runtime.Record.Version == version
 	if implicitTakeover {
 		decision.Action = serveReplacementAuto
 		decision.Reason = "temporary background daemon; foreground server takes over"

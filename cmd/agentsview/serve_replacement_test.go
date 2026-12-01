@@ -453,6 +453,20 @@ func TestPrepareForegroundServeDaemonBackgroundChildRefusesTemporaryDaemon(t *te
 	require.ErrorContains(t, err, "agentsview already running at")
 }
 
+func TestPrepareForegroundServeDaemonRefusesNewerTemporaryDaemon(t *testing.T) {
+	dir := runtimeTestDir(t)
+	host, port := testPingServer(t)
+	writeRuntimeRecordFixture(t, dir, daemonRuntimeRecord(host, port,
+		withRuntimeVersion("1.2.0"), withRuntimeMetadata(runtimePersistent, "false"),
+	))
+	setTestVersion(t, "1.1.0")
+	forbidStopDaemonRuntimeForUpgrade(t, "newer daemon must be left running")
+	cont, release, err := prepareForegroundServeDaemon(t.Context(), &config.Config{DataDir: dir}, serveReplacementOptions{})
+	t.Cleanup(release)
+	assert.False(t, cont)
+	require.ErrorContains(t, err, "agentsview already running at")
+}
+
 func TestPrepareForegroundServeDaemonFailsWhenPersistentDaemonRuns(t *testing.T) {
 	dir := runtimeTestDir(t)
 	host, port := testPingServer(t)
