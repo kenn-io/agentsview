@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-11-27
+last_edited: 2026-12-01
 ---
 
 # Session Format Source Inventory
@@ -2560,6 +2560,29 @@ fixtures retain this field; missing identities remain source-local.
   `internal/parser/opencodereview_provider.go`.
 
 ## OpenCode (`opencode`)
+
+**Part rows check (2026-12-01):** OpenCode
+[v2.4.0](https://github.com/anomalyco/opencode/releases/tag/v2.4.0) saves each
+assistant text, reasoning, and tool item as its own `session_part` row and
+leaves the message's inline `content` empty (issue #3509). Checked at
+`44aed4fd144611879046ae923c25541f913780ad`, the v2.4.0 release commit: the
+[migration](https://github.com/anomalyco/opencode/blob/44aed4fd144611879046ae923c25541f913780ad/packages/core/src/database/migration/20261029002625_session_part.ts)
+and
+[table](https://github.com/anomalyco/opencode/blob/44aed4fd144611879046ae923c25541f913780ad/packages/core/src/session/sql.ts#L107)
+key rows by `(message_id, ordinal)`, with `session_id`, `type`, `call_id`,
+`time_created`, `time_updated`, and `data`. `data` is the same JSON item that
+inline `content` holds, including its `type`. Token usage and cost stay on the
+message row. The
+[reader](https://github.com/anomalyco/opencode/blob/44aed4fd144611879046ae923c25541f913780ad/packages/core/src/session/history.ts#L96)
+shows a message's part rows in `ordinal` order, then any inline items. The
+[projector](https://github.com/anomalyco/opencode/blob/44aed4fd144611879046ae923c25541f913780ad/packages/core/src/session/projector.ts#L608)
+explains why both can exist: an older build can write inline content to a
+message whose parts already moved. Every part insert and rewrite stamps
+`time_updated`, and a shrinking message deletes its trailing parts. Agentsview
+reads parts the same way, and adds each part's `message_id`, `ordinal`, and
+`time_updated` to the freshness fingerprint. Sessions without part rows keep
+their previous fingerprint. Parser tests use the upstream table definition with
+constructed rows; no real 2.4 database has been captured.
 
 **Empty-search reply check (2026-09-27):** The pinned
 [`grep` tool](https://github.com/anomalyco/opencode/blob/dff8fbc149fb7492e4f07b713ac31ea70d9a541c/packages/core/src/tool/grep.ts#L39)

@@ -8,6 +8,8 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"io"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -147,10 +149,35 @@ func openCodeProjectionFormatCached(ctx context.Context, db *sql.DB, dbPath stri
 	return format, nil
 }
 
+// OpenCode 2.4 adds session_part: each assistant content item is its own row,
+// and the message's inline content is left empty.
+func openCodePartRowsCached(ctx context.Context, db *sql.DB, dbPath string) (bool, error) {
+	state, cacheable := StatSQLiteContainerState(dbPath)
+	openCodeSessionSchemaCacheMu.Lock()
+	entry, hit := openCodeSessionSchemaCache[dbPath]
+	openCodeSessionSchemaCacheMu.Unlock()
+	if cacheable && hit && entry.state == state && entry.partRowsOnce {
+		return entry.hasPartRows, nil
+	}
+	has, err := openCodeTableHasColumn(ctx, db, "session_part", "data")
+	if err != nil || !cacheable {
+		return has, err
+	}
+	openCodeSessionSchemaCacheMu.Lock()
+	previous := openCodeSessionSchemaCache[dbPath]
+	if previous.state != state {
+		previous = openCodeSessionSchemaCacheEntry{state: state}
+	}
+	previous.hasPartRows, previous.partRowsOnce = has, true
+	openCodeSessionSchemaCache[dbPath] = previous
+	openCodeSessionSchemaCacheMu.Unlock()
+	return has, nil
+}
+
 // Full discovery groups the projection table once. Polls and single-session
 // fingerprints use the producer's session_id index and never read other sessions.
 // Include the ordering column in the identity to detect transcript reordering.
-func openCodeV2AggregateSQL(format openCodeProjectionFormat, single bool) (columns, joins string) {
+func openCodeV2AggregateSQL(format openCodeProjectionFormat, partRows, single bool) (columns, joins string) {
 	if format == openCodeProjectionAbsent {
 		return ", 0, 0, ''", ""
 	}
@@ -158,19 +185,47 @@ func openCodeV2AggregateSQL(format openCodeProjectionFormat, single bool) (colum
 	if format == openCodeProjectionChronological {
 		orderColumn = "time_created"
 	}
-	if single {
-		return fmt.Sprintf(`, COALESCE((SELECT MAX(time_updated) FROM session_message WHERE session_id = s.id), 0),
+	if !partRows {
+		if single {
+			return fmt.Sprintf(`, COALESCE((SELECT MAX(time_updated) FROM session_message WHERE session_id = s.id), 0),
 		(SELECT COUNT(*) FROM session_message WHERE session_id = s.id),
 		(SELECT COALESCE(group_concat(id || ':' || ordering || ':' || time_updated), '')
 		 FROM (SELECT id, %s AS ordering, time_updated FROM session_message WHERE session_id = s.id ORDER BY id))`, orderColumn), ""
-	}
-	return ", COALESCE(v.mx, 0), COALESCE(v.n, 0), COALESCE(v.ident, '')", fmt.Sprintf(`
+		}
+		return ", COALESCE(v.mx, 0), COALESCE(v.n, 0), COALESCE(v.ident, '')", fmt.Sprintf(`
 	LEFT JOIN (
 		SELECT session_id, MAX(time_updated) mx, COUNT(*) n,
 		       group_concat(id || ':' || ordering || ':' || time_updated) ident
 		FROM (SELECT session_id, id, %s AS ordering, time_updated FROM session_message ORDER BY session_id, id)
 		GROUP BY session_id
 	) v ON v.session_id = s.id`, orderColumn)
+	}
+	// Part rows are keyed by (message_id, ordinal), and OpenCode stamps
+	// time_updated on every insert and rewrite. A session without parts keeps
+	// the digest it had before part rows existed.
+	if single {
+		return fmt.Sprintf(`, MAX(COALESCE((SELECT MAX(time_updated) FROM session_message WHERE session_id = s.id), 0),
+		    COALESCE((SELECT MAX(time_updated) FROM session_part WHERE session_id = s.id), 0)),
+		(SELECT COUNT(*) FROM session_message WHERE session_id = s.id) +
+		    (SELECT COUNT(*) FROM session_part WHERE session_id = s.id),
+		(SELECT COALESCE(group_concat(id || ':' || ordering || ':' || time_updated), '')
+		 FROM (SELECT id, %s AS ordering, time_updated FROM session_message WHERE session_id = s.id ORDER BY id)) ||
+		COALESCE('|parts:' || (SELECT group_concat(message_id || ':' || ordinal || ':' || time_updated)
+		 FROM (SELECT message_id, ordinal, time_updated FROM session_part WHERE session_id = s.id ORDER BY message_id, ordinal)), '')`, orderColumn), ""
+	}
+	return ", MAX(COALESCE(v.mx, 0), COALESCE(vp.mx, 0)), COALESCE(v.n, 0) + COALESCE(vp.n, 0), COALESCE(v.ident, '') || COALESCE('|parts:' || vp.ident, '')", fmt.Sprintf(`
+	LEFT JOIN (
+		SELECT session_id, MAX(time_updated) mx, COUNT(*) n,
+		       group_concat(id || ':' || ordering || ':' || time_updated) ident
+		FROM (SELECT session_id, id, %s AS ordering, time_updated FROM session_message ORDER BY session_id, id)
+		GROUP BY session_id
+	) v ON v.session_id = s.id
+	LEFT JOIN (
+		SELECT session_id, MAX(time_updated) mx, COUNT(*) n,
+		       group_concat(message_id || ':' || ordinal || ':' || time_updated) ident
+		FROM (SELECT session_id, message_id, ordinal, time_updated FROM session_part ORDER BY session_id, message_id, ordinal)
+		GROUP BY session_id
+	) vp ON vp.session_id = s.id`, orderColumn)
 }
 
 type openCodeV2Message struct {
@@ -224,7 +279,40 @@ type openCodeV2Content struct {
 	} `json:"state"`
 }
 
-func loadOpenCodeV2Messages(ctx context.Context, db *sql.DB, sessionID, cwd string, format openCodeProjectionFormat) ([]ParsedMessage, bool, string, error) {
+// loadOpenCodeV2Parts returns a session's part rows in OpenCode's read order,
+// grouped by message.
+func loadOpenCodeV2Parts(ctx context.Context, db *sql.DB, sessionID string, hash io.Writer) (map[string][]openCodeV2Content, error) {
+	rows, err := db.QueryContext(ctx, `SELECT message_id, ordinal, data FROM session_part WHERE session_id = ? ORDER BY message_id, ordinal`, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("loading opencode v2 parts: %w", err)
+	}
+	defer rows.Close()
+	parts := make(map[string][]openCodeV2Content)
+	for rows.Next() {
+		var messageID, raw string
+		var ordinal int64
+		if err := rows.Scan(&messageID, &ordinal, &raw); err != nil {
+			return nil, fmt.Errorf("scanning opencode v2 part: %w", err)
+		}
+		fmt.Fprintf(hash, "part\x00%s\x00%d\x00%s\x00", messageID, ordinal, raw)
+		var item openCodeV2Content
+		if err := json.Unmarshal([]byte(raw), &item, jsontext.AllowInvalidUTF8(true)); err != nil {
+			return nil, fmt.Errorf("decoding opencode v2 part %s/%d: %w", messageID, ordinal, err)
+		}
+		parts[messageID] = append(parts[messageID], item)
+	}
+	return parts, rows.Err()
+}
+
+func loadOpenCodeV2Messages(ctx context.Context, db *sql.DB, sessionID, cwd string, format openCodeProjectionFormat, partRows bool) ([]ParsedMessage, bool, string, error) {
+	hash := sha256.New()
+	var parts map[string][]openCodeV2Content
+	if partRows {
+		var err error
+		if parts, err = loadOpenCodeV2Parts(ctx, db, sessionID, hash); err != nil {
+			return nil, false, "", err
+		}
+	}
 	order := "seq"
 	if format == openCodeProjectionChronological {
 		order = "time_created, id"
@@ -236,7 +324,6 @@ func loadOpenCodeV2Messages(ctx context.Context, db *sql.DB, sessionID, cwd stri
 	defer rows.Close()
 	var parsed []ParsedMessage
 	present := false
-	hash := sha256.New()
 	for rows.Next() {
 		var id, kind, raw string
 		var created int64
@@ -272,8 +359,10 @@ func loadOpenCodeV2Messages(ctx context.Context, db *sql.DB, sessionID, cwd stri
 			}
 		case "assistant":
 			pm.Role = RoleAssistant
+			// OpenCode reads part rows first, then inline content. A message an
+			// older build rewrote after its parts moved has both.
 			var texts []string
-			for _, item := range data.Content {
+			for _, item := range slices.Concat(parts[id], data.Content) {
 				switch item.Type {
 				case "text":
 					if item.Text != "" {
