@@ -104,6 +104,8 @@
   "status_bar_writes_paused": "封存資料的變更已暫停。",
   "status_bar_archive_rebuilding": "封存資料結果可能已過時。重建完成前，變更操作已暫停。",
   "status_bar_archive_stale_rebuild": "封存資料結果可能已過時。按一下以重建。",
+  "status_bar_remote_sync_failed": "{host}：{reason}，上次同步於 {time}",
+  "status_bar_remote_sync_failed_never": "{host}：{reason}，從未同步",
   "status_bar_sync_failed": "同步失敗",
   "status_bar_sessions": [
     {

@@ -21,6 +21,7 @@ describe("StatusBar", () => {
     getCodexCloudStatus.mockReset().mockResolvedValue([]);
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-04-08T05:00:00Z"));
+    sync.remoteHosts = [];
     sync.archiveStale = false;
     sync.syncPending = false;
     sync.upgradePending = false;
@@ -53,6 +54,23 @@ describe("StatusBar", () => {
     sync.upgradePending = false;
     sync.writesPaused = false;
     sync.lastSyncError = null;
+  });
+
+  it("shows remote failures alongside local errors and clears them on recovery", async () => {
+    sync.lastSyncError = "local failure";
+    sync.remoteHosts = [
+      { host: "alpha", last_error: "incompatible", last_sync: "2026-04-06T05:00:00Z" },
+      { host: "beta", last_error: "timeout", last_sync: "" },
+    ];
+    const component = mount(StatusBar, { target: document.body });
+    await tick();
+    expect(document.body.textContent).toContain("Sync failed");
+    expect(document.body.textContent).toContain("alpha: incompatible, last synced 2d ago");
+    expect(document.body.textContent).toContain("beta: timeout, never synced");
+    sync.remoteHosts = [];
+    await tick();
+    expect(document.body.textContent).not.toContain("alpha: incompatible");
+    await unmount(component);
   });
 
   it("pauses Codex Cloud polling while hidden and resumes when visible", async () => {

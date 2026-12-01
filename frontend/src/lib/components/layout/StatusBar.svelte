@@ -74,6 +74,17 @@
   // Read-only and archive-only backends cannot rebuild the archive.
   let canRebuildArchive = $derived(!sync.syncing && !sync.readOnly && !sync.archiveOnly);
 
+  let failedRemoteHosts = $derived.by(() => {
+    // eslint-disable-next-line @typescript-eslint/no-unused-expressions -- refresh relative times
+    relativeTimeTick;
+    return sync.remoteHosts.filter((host) => host.last_error).map((host) => ({
+      ...host,
+      text: host.last_sync
+        ? m.status_bar_remote_sync_failed({ host: host.host, reason: host.last_error, time: formatRelativeTime(host.last_sync) })
+        : m.status_bar_remote_sync_failed_never({ host: host.host, reason: host.last_error }),
+    }));
+  });
+
   let showSyncError = $derived(!sync.syncing && sync.lastSyncError !== null);
   let showArchiveNotice = $derived(
     sync.archiveStale || sync.syncPending || sync.upgradePending || sync.writesPaused,
@@ -253,19 +264,26 @@
         {m.status_bar_sync_failed()}
       </span>
     {/if}
+    {#each failedRemoteHosts as host, index (host.host)}
+      {#if sync.versionMismatch || showArchiveNotice || showSyncError || index > 0}<span class="sep">&middot;</span>{/if}
+      <Tooltip focusable align="end" class="tooltip">
+        {#snippet content()}<span class="remote-sync-detail">{host.text}</span>{/snippet}
+        <span class="sync-error remote-sync-error" role="alert">{host.text}</span>
+      </Tooltip>
+    {/each}
     {#if progressText}
-      {#if sync.versionMismatch || showArchiveNotice || showSyncError}<span class="sep">&middot;</span>{/if}
+      {#if sync.versionMismatch || showArchiveNotice || showSyncError || failedRemoteHosts.length}<span class="sep">&middot;</span>{/if}
       <span class="sync-progress" title={progressTitle ?? undefined}>
         {progressText}
       </span>
     {:else if lastSyncText}
-      {#if sync.versionMismatch || showArchiveNotice || showSyncError}<span class="sep">&middot;</span>{/if}
+      {#if sync.versionMismatch || showArchiveNotice || showSyncError || failedRemoteHosts.length}<span class="sep">&middot;</span>{/if}
       <span title={lastSyncTimestamp ?? undefined}>
         {m.status_bar_synced_ago({ time: lastSyncText })}
       </span>
     {/if}
     {#if sync.serverVersion}
-      {#if sync.versionMismatch || showArchiveNotice || showSyncError || progressText || sync.lastSync}
+      {#if sync.versionMismatch || showArchiveNotice || showSyncError || failedRemoteHosts.length || progressText || sync.lastSync}
         <span class="sep">&middot;</span>
       {/if}
       <button
@@ -307,6 +325,25 @@
   .sync-error {
     color: var(--accent-red);
     font-weight: 500;
+  }
+
+  :global(.kit-tooltip-trigger:has(.remote-sync-error)) {
+    min-width: 0;
+  }
+
+  .remote-sync-detail {
+    display: block;
+    max-width: min(24rem, 80vw);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .remote-sync-error {
+    min-width: 0;
+    max-width: 28rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   /* Plain accent green is about 3:1 on the light status bar; mixing toward

@@ -461,6 +461,7 @@ export * from "./recallExtractProgressItem.ts";
 export * from "./recallExtractProgressItemState.ts";
 export * from "./recallExtractProgressResponse.ts";
 export * from "./recallScoreBreakdown.ts";
+export * from "./remoteHostStatus.ts";
 export * from "./remotesyncArchiveRequest.ts";
 export * from "./remotesyncArchiveRequestCodexIndexFiles.ts";
 export * from "./remotesyncArchiveRequestDirs.ts";

@@ -104,6 +104,8 @@
   "status_bar_writes_paused": "存档更改已暂停。",
   "status_bar_archive_rebuilding": "存档结果可能已过时。重建完成前，修改操作已暂停。",
   "status_bar_archive_stale_rebuild": "存档结果可能已过时。点击以重建。",
+  "status_bar_remote_sync_failed": "{host}：{reason}，上次同步于 {time}",
+  "status_bar_remote_sync_failed_never": "{host}：{reason}，从未同步",
   "status_bar_sync_failed": "同步失败",
   "status_bar_sessions": [
     {

@@ -58,6 +58,7 @@ class SyncStore {
   upgradePending: boolean = $state(false);
   writesPaused: boolean = $state(false);
 
+  remoteHosts: { host: string; last_sync: string; last_error: string }[] = $state([]);
   syncing: boolean = $state(false);
   // Message from the last sync or resync that failed, cleared when one
   // succeeds. The header Sync button has no other place to report it.
@@ -199,6 +200,7 @@ class SyncStore {
       this.statusHydrated = true;
       const changed = newLastSync !== null && newLastSync !== this.lastSync;
       this.lastSync = newLastSync;
+      this.remoteHosts = status.remote_hosts ?? [];
       this.lastSyncStats = status.stats ?? null;
       this.archiveStale = status.archive_stale === true;
       this.syncPending = status.sync_pending === true;

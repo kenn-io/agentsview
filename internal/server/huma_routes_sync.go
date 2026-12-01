@@ -40,7 +40,14 @@ func syncEventDescription(op *huma.Operation) {
 	op.Description = "Streams progress and done events. An error event preserves the error text and may include code sync_running when a sync is already running, or archive_busy when another connection holds a read transaction on the archive. Other errors omit code."
 }
 
+type remoteHostStatus struct {
+	Host      string `json:"host"`
+	LastSync  string `json:"last_sync"`
+	LastError string `json:"last_error"`
+}
+
 type syncStatusResponse struct {
+	RemoteHosts    []remoteHostStatus `json:"remote_hosts"`
 	SyncPending    bool               `json:"sync_pending" doc:"Local ingestion is catching up after an idle period"`
 	ArchiveStale   bool               `json:"archive_stale" doc:"Results may reflect the archive before a required parser rebuild"`
 	UpgradePending bool               `json:"upgrade_pending" doc:"Some session results may be out of date after a scoped parser upgrade"`
@@ -202,11 +209,28 @@ func (s *Server) humaSyncStatus(
 	ctx context.Context,
 	_ *emptyInput,
 ) (*jsonOutput[syncStatusResponse], error) {
+	remoteHosts := make([]remoteHostStatus, 0, len(s.cfg.RemoteHosts))
+	if local, ok := s.db.(*db.DB); ok {
+		hosts := make([]string, 0, len(s.cfg.RemoteHosts))
+		for _, host := range s.cfg.RemoteHosts {
+			hosts = append(hosts, host.Host)
+		}
+		statuses, err := local.RemoteSyncStatuses(ctx, hosts)
+		if err != nil {
+			log.Printf("reading remote sync status: %v", err)
+		} else {
+			for _, host := range hosts {
+				status := statuses[host]
+				remoteHosts = append(remoteHosts, remoteHostStatus{Host: host, LastSync: status.LastSync, LastError: status.LastError})
+			}
+		}
+	}
 	engine := s.syncStatusEngine()
 	upgradePending := s.scopedUpgradePending(ctx)
 	writesPaused := s.archiveWritesPaused()
 	if engine == nil {
 		return &jsonOutput[syncStatusResponse]{Body: syncStatusResponse{
+			RemoteHosts:    remoteHosts,
 			ArchiveStale:   s.archiveStale(),
 			SyncPending:    s.syncPending(),
 			UpgradePending: upgradePending,
@@ -226,6 +250,7 @@ func (s *Server) humaSyncStatus(
 	}
 	return &jsonOutput[syncStatusResponse]{
 		Body: syncStatusResponse{
+			RemoteHosts:    remoteHosts,
 			ArchiveStale:   s.archiveStale(),
 			SyncPending:    s.syncPending(),
 			UpgradePending: upgradePending,

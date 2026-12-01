@@ -149,10 +149,39 @@ func TestHTTPSyncRejectsMismatchedRemoteProtocol(t *testing.T) {
 			}))
 			t.Cleanup(ts.Close)
 
-			_, err := RemoteSync{Host: "devbox", Source: HTTPSource{URL: ts.URL}}.Prepare(t.Context())
-
+			database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, database.Close()) })
+			last := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+			require.NoError(t, database.RecordRemoteSyncOutcome(t.Context(), "devbox", last, ""))
+			_, err = (RemoteSync{Host: "devbox", DB: database, Source: HTTPSource{URL: ts.URL}}).Run(t.Context())
 			require.ErrorContains(t, err, "incompatible")
+			statuses, err := database.RemoteSyncStatuses(t.Context(), []string{"devbox"})
+			require.NoError(t, err)
+			require.Equal(t, last.Format(time.RFC3339), statuses["devbox"].LastSync)
+			require.Contains(t, statuses["devbox"].LastError, "incompatible")
 		})
+	}
+}
+
+func TestRemoteSyncRecordsFailuresAndIgnoresCancellation(t *testing.T) {
+	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{&StatusError{Code: 500}, "500"},
+		{context.DeadlineExceeded, "timed out"},
+		{context.Canceled, "timed out"},
+	} {
+		hs := RemoteSync{Host: "host-a", DB: database, runPrepare: func(context.Context) (*PreparedRemote, error) { return nil, tc.err }}
+		_, err := hs.Run(t.Context())
+		require.ErrorIs(t, err, tc.err)
+		statuses, err := database.RemoteSyncStatuses(t.Context(), []string{"host-a"})
+		require.NoError(t, err)
+		require.Contains(t, statuses["host-a"].LastError, tc.want)
 	}
 }
 
@@ -199,6 +228,7 @@ func TestHTTPSyncDownloadsArchiveAndImports(t *testing.T) {
 	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	require.NoError(t, database.RecordRemoteSyncOutcome(t.Context(), "devbox", time.Now(), "failed"))
 
 	stats, err := RemoteSync{
 		Host:   "devbox",
@@ -208,6 +238,10 @@ func TestHTTPSyncDownloadsArchiveAndImports(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.SessionsSynced)
+	statuses, err := database.RemoteSyncStatuses(t.Context(), []string{"devbox"})
+	require.NoError(t, err)
+	require.NotEmpty(t, statuses["devbox"].LastSync)
+	require.Empty(t, statuses["devbox"].LastError)
 }
 
 func TestHTTPSyncReportsDownloadAndImportProgress(t *testing.T) {

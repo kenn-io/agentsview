@@ -3003,3 +3003,24 @@ func TestUsageRefreshValidationPrecedesStartupGate(t *testing.T) {
 	})
 	assert.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
 }
+
+func TestSyncStatusRemoteHosts(t *testing.T) {
+	f := newSyncRouteFixture(t, withRemoteHosts(config.RemoteHost{Host: "alpha"}, config.RemoteHost{Host: "beta"}))
+	last := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	require.NoError(t, f.db.RecordRemoteSyncOutcome(t.Context(), "alpha", last, ""))
+	require.NoError(t, f.db.RecordRemoteSyncOutcome(t.Context(), "alpha", last, "failed"))
+	require.NoError(t, f.db.RecordRemoteSyncOutcome(t.Context(), "removed", last, "failed"))
+	read := func() syncStatusResponse {
+		t.Helper()
+		response := httptest.NewRecorder()
+		f.handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "http://127.0.0.1:0/api/v1/sync/status", nil))
+		require.Equal(t, http.StatusOK, response.Code)
+		var result syncStatusResponse
+		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &result))
+		return result
+	}
+	status := read()
+	require.Equal(t, []remoteHostStatus{{Host: "alpha", LastSync: last.Format(time.RFC3339), LastError: "failed"}, {Host: "beta"}}, status.RemoteHosts)
+	require.NoError(t, f.db.RecordRemoteSyncOutcome(t.Context(), "alpha", last.Add(time.Hour), ""))
+	require.Empty(t, read().RemoteHosts[0].LastError)
+}
