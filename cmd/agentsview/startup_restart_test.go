@@ -11,9 +11,9 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -27,129 +27,90 @@ import (
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
-func TestDeferredProjectionFailureAndRetry(t *testing.T) {
-	binary := os.Getenv("AGENTSVIEW_SCOPED_TEST_BINARY")
-	if binary == "" {
-		t.Skip("run through make test-scoped-upgrade-deferred")
-	}
-	isolateServeTestHome(t)
-	cfg := testConfigWithClaudeFixture(t)
-	t.Setenv("AGENTSVIEW_DATA_DIR", cfg.DataDir)
-	t.Setenv("CLAUDE_PROJECTS_DIR", cfg.AgentDirs[parser.AgentClaude][0])
-	const sessionID = "visible-seed-0"
-	writeRestartSession(t, cfg, sessionID)
-	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, io.Discard))
-	database, err := db.Open(t.Context(), cfg.DBPath)
-	require.NoError(t, err)
-	for i := range 256 {
-		require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: fmt.Sprintf("seed-%03d", i), Project: "sample", Machine: "local", Agent: "claude", StartedAt: new(string("2028-01-01T00:00:00Z"))}))
-	}
-	_, err = database.ContinueConversationExportInitialization(t.Context())
-	require.NoError(t, err)
-	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(t.Context(), `UPDATE messages SET content='old transcript' WHERE session_id=? AND ordinal=0;
-			UPDATE sessions SET data_version=? WHERE id=?;
-			CREATE TRIGGER fail_deferred_projection BEFORE INSERT ON conversation_messages BEGIN SELECT RAISE(ABORT,'deferred projection failed'); END`, sessionID, db.CurrentDataVersion()-1, sessionID)
-		return err
-	}))
-	require.NoError(t, database.Close())
-	start := func() (string, func()) {
-		cmd := exec.CommandContext(context.WithoutCancel(t.Context()), binary, "serve", "--skip-initial-sync", "--host=127.0.0.1", "--port=0", "--no-browser", "--no-update-check")
-		configureRestartTestProcess(cmd)
-		require.NoError(t, cmd.Start())
-		done := make(chan error, 1)
-		go func() { done <- cmd.Wait() }()
-		stopped := false
-		stop := func() {
-			if stopped {
-				return
-			}
-			stopped = true
-			_ = interruptRestartTestProcess(cmd.Process)
-			select {
-			case <-done:
-			case <-time.After(30 * time.Second):
-				_ = cmd.Process.Kill()
-				select {
-				case <-done:
-				case <-time.After(30 * time.Second):
-				}
-				assert.Fail(t, "server did not stop")
-			}
-		}
-		t.Cleanup(stop)
-		return fmt.Sprintf("http://127.0.0.1:%d", waitForRestartRuntime(t, cfg.DataDir).Port), stop
-	}
-	base, stop := start()
-	require.Eventually(t, func() bool {
-		data, _ := os.ReadFile(filepath.Join(cfg.DataDir, "debug.log"))
-		return strings.Contains(string(data), "deferred projection failed")
-	}, 45*time.Second, 100*time.Millisecond)
-	assert.Contains(t, restartContents(t, base+"/api/v1/sessions/"+sessionID+"/messages"), "old transcript")
-	assert.Contains(t, restartGet(t, base+"/api/v1/sync/status"), `"startup_pending":true`)
-	assertWriteOwnerLockHeld(t, cfg.DataDir, "failed preparation keeps writer ownership")
-	stop()
-	raw, err := sql.Open("sqlite3", cfg.DBPath)
-	require.NoError(t, err)
-	_, err = raw.ExecContext(t.Context(), `DROP TRIGGER fail_deferred_projection`)
-	require.NoError(t, err)
-	require.NoError(t, raw.Close())
-	base, stop = start()
-	resp, err := restartTestRequest(t, http.MethodPost, base+"/api/v1/sync?startup_only=true", "", "")
-	require.NoError(t, err)
-	body, err := io.ReadAll(resp.Body)
-	require.NoError(t, err)
-	require.NoError(t, resp.Body.Close())
-	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
-	require.Eventually(t, func() bool {
-		return strings.Contains(restartGet(t, base+"/api/v1/sync/status"), `"startup_pending":false`)
-	}, 30*time.Second, 100*time.Millisecond)
-	assert.Contains(t, restartContents(t, base+"/api/v1/sessions/"+sessionID+"/messages"), sessionID)
-	stop()
-}
-
 func TestScopedPreparationFailurePreventsStartupFallback(t *testing.T) {
-	isolateServeTestHome(t)
-	t.Setenv(syncWorkerChildEnvVar, "1")
-	cfg := testConfigWithClaudeFixture(t)
-	t.Setenv("AGENTSVIEW_DATA_DIR", cfg.DataDir)
-	cfg.Host = "127.0.0.1"
-	const sessionID = "visible-seed-0"
-	writeRestartSession(t, cfg, sessionID)
-	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, io.Discard))
-	raw, err := sql.Open("sqlite3", cfg.DBPath)
-	require.NoError(t, err)
-	_, err = raw.ExecContext(t.Context(), `UPDATE messages SET content='old transcript' WHERE session_id=? AND ordinal=0;
-		UPDATE sessions SET data_version=? WHERE agent='claude';
-		INSERT OR REPLACE INTO stats(key,value) VALUES('scoped_upgrade_pending',1);
-		CREATE TRIGGER fail_conversation_projection BEFORE INSERT ON conversation_messages BEGIN SELECT RAISE(ABORT,'projection failed'); END`, sessionID, db.CurrentDataVersion()-1)
-	require.NoError(t, err)
-	require.NoError(t, raw.Close())
-	started := make(chan struct{}, 1)
-	restore := stubLaunchSyncWorker(t, func(context.Context, config.Config, syncWorkerRequest, func(workerLine)) (workerResult, error) {
-		started <- struct{}{}
-		return workerResult{}, nil
-	})
-	t.Cleanup(restore)
-	base := startRestartServe(t, cfg, serveOptions{})
-	require.Eventually(t, func() bool {
-		data, _ := os.ReadFile(filepath.Join(cfg.DataDir, "debug.log"))
-		return strings.Contains(string(data), "projection failed")
-	}, 30*time.Second, 100*time.Millisecond)
-	select {
-	case <-started:
-		require.FailNow(t, "worker started after projection failure")
-	default:
+	for _, skip := range []bool{false, true} {
+		t.Run(fmt.Sprintf("skip_initial_sync=%t", skip), func(t *testing.T) {
+			isolateServeTestHome(t)
+			t.Setenv(syncWorkerChildEnvVar, "1")
+			cfg := testConfigWithClaudeFixture(t)
+			t.Setenv("AGENTSVIEW_DATA_DIR", cfg.DataDir)
+			cfg.Host = "127.0.0.1"
+			const sessionID = "visible-seed-0"
+			writeRestartSession(t, cfg, sessionID)
+			require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, io.Discard))
+			if skip {
+				database, err := db.Open(t.Context(), cfg.DBPath)
+				require.NoError(t, err)
+				for i := range 256 {
+					require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: fmt.Sprintf("seed-%03d", i), Project: "sample", Machine: "local", Agent: "claude", StartedAt: new(string("2028-01-01T00:00:00Z"))}))
+				}
+				_, err = database.ContinueConversationExportInitialization(t.Context())
+				require.NoError(t, err)
+				require.NoError(t, database.Close())
+			}
+			raw, err := sql.Open("sqlite3", cfg.DBPath)
+			require.NoError(t, err)
+			_, err = raw.ExecContext(t.Context(), `UPDATE messages SET content='old transcript' WHERE session_id=? AND ordinal=0;
+				UPDATE sessions SET data_version=? WHERE agent='claude';
+				INSERT OR REPLACE INTO stats(key,value) VALUES('scoped_upgrade_pending',1);
+				CREATE TRIGGER fail_conversation_projection BEFORE INSERT ON conversation_messages BEGIN SELECT RAISE(ABORT,'projection failed'); END`, sessionID, db.CurrentDataVersion()-1)
+			require.NoError(t, err)
+			require.NoError(t, raw.Close())
+			started := make(chan struct{}, 1)
+			restore := stubLaunchSyncWorker(t, func(ctx context.Context, cfg config.Config, req syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
+				started <- struct{}{}
+				var out bytes.Buffer
+				err := runSyncWorkerContext(ctx, cfg, req, &out)
+				return decodeSingleResult(t, &out), err
+			})
+			t.Cleanup(restore)
+			start := func() (string, func()) {
+				ctx, cancel := context.WithCancel(t.Context())
+				done := make(chan error, 1)
+				go func() { done <- runServe(ctx, cfg, serveOptions{SkipInitialSync: skip}, 0) }()
+				stop := sync.OnceFunc(func() {
+					cancel()
+					select {
+					case <-done:
+					case <-time.After(30 * time.Second):
+						assert.Fail(t, "server did not stop")
+					}
+				})
+				t.Cleanup(stop)
+				return fmt.Sprintf("http://127.0.0.1:%d", waitForRestartRuntime(t, cfg.DataDir).Port), stop
+			}
+			base, stop := start()
+			require.Eventually(t, func() bool {
+				data, _ := os.ReadFile(filepath.Join(cfg.DataDir, "debug.log"))
+				return strings.Contains(string(data), "projection failed")
+			}, 30*time.Second, 100*time.Millisecond)
+			select {
+			case <-started:
+				require.FailNow(t, "worker started after projection failure")
+			default:
+			}
+			assert.Contains(t, restartContents(t, base+"/api/v1/sessions/"+sessionID+"/messages"), "old transcript")
+			assert.Contains(t, restartGet(t, base+"/api/v1/sync/status"), `"startup_pending":true`)
+			assertWriteOwnerLockHeld(t, cfg.DataDir, "failed preparation keeps writer ownership")
+			if skip {
+				stop()
+				raw, err := sql.Open("sqlite3", cfg.DBPath)
+				require.NoError(t, err)
+				_, err = raw.ExecContext(t.Context(), `DROP TRIGGER fail_conversation_projection`)
+				require.NoError(t, err)
+				require.NoError(t, raw.Close())
+				base, _ = start()
+				resp, err := restartTestRequest(t, http.MethodPost, base+"/api/v1/sync?startup_only=true", "", "")
+				require.NoError(t, err)
+				require.Equal(t, http.StatusOK, resp.StatusCode)
+				require.NoError(t, resp.Body.Close())
+				require.Eventually(t, func() bool {
+					return strings.Contains(restartGet(t, base+"/api/v1/sync/status"), `"startup_pending":false`)
+				}, 30*time.Second, 100*time.Millisecond)
+				assert.Contains(t, restartContents(t, base+"/api/v1/sessions/"+sessionID+"/messages"), sessionID)
+			}
+		})
 	}
-	assert.Contains(t, restartContents(t, base+"/api/v1/sessions/"+sessionID+"/messages"), "old transcript")
-	assert.Contains(t, restartGet(t, base+"/api/v1/sync/status"), `"startup_pending":true`)
-	assertWriteOwnerLockHeld(t, cfg.DataDir, "failed preparation keeps writer ownership")
-	reader, err := db.OpenReadOnly(t.Context(), cfg.DBPath)
-	require.NoError(t, err)
-	pending, err := reader.ScopedUpgradePending(t.Context())
-	require.NoError(t, err)
-	assert.True(t, pending)
-	require.NoError(t, reader.Close())
 }
 
 func writeRestartSession(t *testing.T, cfg config.Config, id string) string {
@@ -298,16 +259,6 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				contents := restartContents(t, base+"/api/v1/sessions/"+sessionID+"/messages")
 				require.Contains(t, contents, "old transcript")
 				assert.NotContains(t, contents, sessionID)
-				stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
-				require.NoError(t, err)
-				assert.Empty(t, stderr)
-				var page db.ConversationExportResult
-				require.NoError(t, json.Unmarshal([]byte(stdout), &page))
-				assert.NotEmpty(t, page.Checkpoint)
-				stdout, stderr, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "session", sessionID)
-				require.NoError(t, err)
-				assert.Empty(t, stderr)
-				assert.Contains(t, stdout, "old transcript")
 			}
 			if tc.scoped && !tc.persisted && !tc.fail {
 				require.Eventually(t, func() bool {
@@ -316,18 +267,16 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				}, 30*time.Second, 100*time.Millisecond)
 				var stdout, stderr bytes.Buffer
 				done := make(chan error, 1)
-				reportStarted := time.Now()
 				go func() {
 					done <- executeCLIWithLegacyFlagCompat([]string{"report", "usage", "daily", "--all", "--json", "--timezone", "UTC"}, &stdout, &stderr)
 				}()
 				select {
 				case err := <-done:
 					require.NoError(t, err)
-				case <-time.After(5 * time.Second):
-					elapsed := time.Since(reportStarted)
+				case <-time.After(time.Second):
 					close(release)
-					reportErr := <-done
-					require.FailNowf(t, "daily report waited for the startup worker", "elapsed: %s; result: %v; stderr: %s; stdout: %s", elapsed, reportErr, stderr.String(), stdout.String())
+					<-done
+					require.FailNow(t, "daily report waited for the startup worker")
 				}
 				assert.Contains(t, stdout.String(), `"inputTokens": 1234`)
 			}

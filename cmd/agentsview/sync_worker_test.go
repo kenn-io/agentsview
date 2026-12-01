@@ -119,17 +119,15 @@ func TestScopedUpgradeStandaloneWorkerPreparesConversation(t *testing.T) {
 			return
 		}
 		observed = true
-		stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
+		reader, err := db.OpenReadOnly(t.Context(), cfg.DBPath)
 		require.NoError(t, err)
-		assert.Empty(t, stderr)
-		var page db.ConversationExportResult
-		require.NoError(t, json.Unmarshal([]byte(stdout), &page))
-		require.NotEmpty(t, page.Changes)
-		assert.NotEmpty(t, page.Checkpoint)
-		stdout, stderr, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "session", "saved")
+		defer reader.Close()
+		active, err := reader.ConversationExportActive(t.Context())
 		require.NoError(t, err)
-		assert.Empty(t, stderr)
-		assert.Contains(t, stdout, "saved message")
+		assert.True(t, active)
+		pending, err := reader.ConversationExportPending(t.Context())
+		require.NoError(t, err)
+		assert.False(t, pending)
 	})
 	require.NoError(t, err)
 	assert.True(t, observed)

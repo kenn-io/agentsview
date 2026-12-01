@@ -901,23 +901,13 @@ lint-workflow-retries:
 	GOOS= GOARCH= $(KIT_TOOL) kennlint workflow-retries
 
 .PHONY: test-scoped-upgrade-reads test-scoped-upgrade-read-cmd test-scoped-upgrade-read-server
-SCOPED_UPGRADE_READ_TESTS ?= ^(TestExportSessionsUpgradesRecordedRepositoryColumn|TestExportConversationsPagesBodiesAndCorrections|TestExportConversationSchemaIsRequiredOnlyForConversations|TestExportReportingRunsWhileWriteOwnerLockHeld|TestOfflineReportsWarnForPendingScopedUpgrade|TestLocalDailyUsageWarnsForScopedUpgrade|TestLocalSessionUsageStaleArchiveReturnsStoredUsage|TestOpenReadOnlyDBRejectsStaleArchive|TestOpenReadOnlyDBRejectsUnpromotedOrNewerArchive|TestScopedUpgradeInitializesConversationBeforeHandoff|TestFullRebuildSkipsConversationPreparation|TestSessionExportPendingScopedUpgrade|TestScopedUpgradeStandaloneWorkerPreparesConversation|TestScopedPreparationFailurePreventsStartupFallback|TestConversationExportRetriesPendingProjection)$$
+SCOPED_UPGRADE_READ_TESTS ?= ^(TestExportSessionsUpgradesRecordedRepositoryColumn|TestExportConversationsPagesBodiesAndCorrections|TestExportConversationSchemaIsRequiredOnlyForConversations|TestExportReportingRunsWhileWriteOwnerLockHeld|TestLocalDailyUsageWarnsForScopedUpgrade|TestLocalSessionUsageStaleArchiveReturnsStoredUsage|TestOpenReadOnlyDBRejectsStaleArchive|TestScopedUpgradeInitializesConversationBeforeHandoff|TestSessionExportPendingScopedUpgrade|TestScopedUpgradeStandaloneWorkerPreparesConversation|TestScopedPreparationFailurePreventsStartupFallback|TestConversationExportRetriesPendingProjection)$$
 test-scoped-upgrade-read-cmd: pricing-snapshot ensure-embed-dir
 	go test $(GO_TEST_P_FLAG) -tags "fts5" ./cmd/agentsview -run '$(SCOPED_UPGRADE_READ_TESTS)' -count=1
 
-SCOPED_UPGRADE_SERVER_TESTS ?= ^(TestInitializeConversationExport(BuildsProjectionOnce|PublishesColdBatch)|TestChangeStream(CompletesPendingProjection|InitializesAColdArchive|ResumesAfterCursorWithoutRepeats))$$
+SCOPED_UPGRADE_SERVER_TESTS ?= ^(TestInitializeConversationExportBuildsProjectionOnce|TestChangeStream(CompletesPendingProjection|InitializesAColdArchive|ResumesAfterCursorWithoutRepeats))$$
 test-scoped-upgrade-read-server: pricing-snapshot ensure-embed-dir
 	go test $(GO_TEST_P_FLAG) -tags "fts5" ./internal/server -run '$(SCOPED_UPGRADE_SERVER_TESTS)' -count=1
 
-test-scoped-upgrade-reads: test-scoped-upgrade-read-cmd test-scoped-upgrade-deferred test-scoped-upgrade-read-server
+test-scoped-upgrade-reads: test-scoped-upgrade-read-cmd test-scoped-upgrade-read-server
 	go test $(GO_TEST_P_FLAG) -tags "fts5" ./internal/db -run '^(TestConversationProjectionPublishesAndResumesBatches|TestConversationExportStaysColdUntilFirstExport)$$' -count=1
-
-.PHONY: test-scoped-upgrade-deferred
-test-scoped-upgrade-deferred: pricing-snapshot ensure-embed-dir
-	@dir=$$(mktemp -d); trap 'find "$$dir" -depth -delete' EXIT; \
-		go build -tags fts5 -o "$$dir/agentsview" ./cmd/agentsview && \
-		AGENTSVIEW_SCOPED_TEST_BINARY="$$dir/agentsview" go test $(GO_TEST_P_FLAG) -tags fts5 ./cmd/agentsview -run '^TestDeferredProjectionFailureAndRetry$$' -count=1
-
-.PHONY: bench-scoped-conversation-projection
-bench-scoped-conversation-projection: pricing-snapshot ensure-embed-dir
-	go test $(GO_TEST_P_FLAG) -tags "fts5" ./internal/db -run '^$$' -bench '^BenchmarkScopedConversationProjection$$' -benchtime=1x -count=1

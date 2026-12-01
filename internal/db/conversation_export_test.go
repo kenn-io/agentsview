@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1172,9 +1171,13 @@ func conversationProjectionState(t *testing.T, d *DB) (rows int, active bool) {
 func TestConversationProjectionPublishesAndResumesBatches(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
-	for i := 0; i <= conversationExportBatchSize; i++ {
+	for i := range 600 {
 		id := fmt.Sprintf("session-%03d", i)
-		require.NoError(t, d.UpsertSession(ctx, Session{ID: id, Project: "sample", Machine: "local", Agent: "claude", StartedAt: new(string("2024-01-01T00:00:00Z"))}))
+		started := "2024-01-01T00:00:00Z"
+		if i == 0 {
+			started = "2025-01-01T00:00:00Z"
+		}
+		require.NoError(t, d.UpsertSession(ctx, Session{ID: id, Project: "sample", Machine: "local", Agent: "claude", StartedAt: &started}))
 		require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: id, Role: "user", Content: id}}))
 	}
 	tx, err := d.getWriter().BeginTx(ctx, nil)
@@ -1195,7 +1198,15 @@ func TestConversationProjectionPublishesAndResumesBatches(t *testing.T) {
 	first, err := reader.ExportConversationChanges(ctx, ConversationExportOptions{})
 	require.NoError(t, err)
 	require.Len(t, first.Changes, conversationExportBatchSize)
-	err = reader.ExportConversationSession(ctx, ConversationSessionOptions{SessionID: "session-000"}, func(any) error { return nil })
+	foundNewest := false
+	for _, change := range first.Changes {
+		foundNewest = foundNewest || change.SessionID == "session-000"
+	}
+	require.True(t, foundNewest, "the newest session belongs in the seed batch")
+	changed, err := d.ContinueConversationExportInitialization(ctx)
+	require.NoError(t, err)
+	require.True(t, changed)
+	err = reader.ExportConversationSession(ctx, ConversationSessionOptions{SessionID: "session-300"}, func(any) error { return nil })
 	require.ErrorIs(t, err, ErrConversationInitializationRequired)
 	_, err = d.getWriter().ExecContext(ctx, `CREATE TRIGGER projection_failure BEFORE INSERT ON conversation_messages BEGIN SELECT RAISE(ABORT, 'projection failure'); END`)
 	require.NoError(t, err)
@@ -1204,12 +1215,14 @@ func TestConversationProjectionPublishesAndResumesBatches(t *testing.T) {
 	stillPending, err := d.ConversationExportPending(ctx)
 	require.NoError(t, err)
 	require.True(t, stillPending)
+	err = reader.ExportConversationSession(ctx, ConversationSessionOptions{SessionID: "session-000"}, func(any) error { return nil })
+	require.NoError(t, err)
 	d.conversationInitMu.Lock()
 	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `UPDATE sessions SET project=project WHERE id='session-000'`)
 		return err
 	}))
-	changed, err := d.ContinueConversationExportInitialization(ctx)
+	changed, err = d.ContinueConversationExportInitialization(ctx)
 	d.conversationInitMu.Unlock()
 	require.NoError(t, err)
 	require.False(t, changed, "a reader should not wait for an initializer holding the writer")
@@ -1219,11 +1232,17 @@ func TestConversationProjectionPublishesAndResumesBatches(t *testing.T) {
 	require.NoError(t, err)
 	next, err := reader.ExportConversationChanges(ctx, ConversationExportOptions{Checkpoint: first.Checkpoint})
 	require.NoError(t, err)
-	require.Len(t, next.Changes, 1)
-	assert.Equal(t, "session-000", next.Changes[0].SessionID)
+	require.Len(t, next.Changes, 344)
 	again, err := reader.ExportConversationChanges(ctx, ConversationExportOptions{})
 	require.NoError(t, err)
-	assert.Equal(t, first.Changes[0].MessageID, again.Changes[0].MessageID)
+	published := make(map[string]ConversationChange, len(again.Changes))
+	for _, change := range again.Changes {
+		published[change.SessionID] = change
+	}
+	for _, change := range first.Changes {
+		assert.Equal(t, change.MessageID, published[change.SessionID].MessageID)
+		assert.Equal(t, change.Revision, published[change.SessionID].Revision)
+	}
 }
 
 func TestConversationExportStaysColdUntilFirstExport(t *testing.T) {
@@ -1557,44 +1576,6 @@ func TestConversationExportGainedSourceIDWithOtherChanges(t *testing.T) {
 				assert.Empty(t, updated.Gap)
 			})
 		}
-	}
-}
-
-func BenchmarkScopedConversationProjection(b *testing.B) {
-	b.ReportAllocs()
-	d := testDB(b)
-	require.NoError(b, d.Update(b.Context(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(b.Context(), `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<90000)
-			INSERT INTO sessions(id,project,machine,agent) SELECT printf('session-%06d',i),'project-a','local',CASE WHEN i%2=0 THEN 'claude' ELSE 'codex' END FROM n`)
-		if err != nil {
-			return err
-		}
-		_, err = tx.ExecContext(b.Context(), `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<19)
-			INSERT INTO messages(session_id,ordinal,role,content,source_uuid)
-			SELECT id,i,CASE WHEN i%2=0 THEN 'user' ELSE 'assistant' END,
-			CASE WHEN i%5=0 THEN printf('%0500d',i) ELSE 'sample message' END,printf('message-%d',i)
-			FROM sessions CROSS JOIN n WHERE i < 2 + (CAST(substr(id,9) AS INTEGER) % 19)`)
-		return err
-	}))
-	b.ResetTimer()
-	for b.Loop() {
-		start := time.Now()
-		initialized, err := d.ContinueConversationExportInitialization(b.Context())
-		require.NoError(b, err)
-		require.True(b, initialized)
-		reader, err := OpenReadOnly(b.Context(), d.Path())
-		require.NoError(b, err)
-		_, err = reader.ExportConversationChanges(b.Context(), ConversationExportOptions{Limit: 1})
-		require.NoError(b, err)
-		b.ReportMetric(float64(time.Since(start).Microseconds())/1000, "cold-export-ms")
-		_, err = d.EnsureConversationExportInitialized(b.Context())
-		require.NoError(b, err)
-		b.ReportMetric(float64(time.Since(start).Microseconds())/1000, "full-projection-ms")
-		start = time.Now()
-		_, err = reader.ExportConversationChanges(b.Context(), ConversationExportOptions{Limit: 1})
-		require.NoError(b, err)
-		b.ReportMetric(float64(time.Since(start).Microseconds())/1000, "warm-export-ms")
-		require.NoError(b, reader.Close())
 	}
 }
 

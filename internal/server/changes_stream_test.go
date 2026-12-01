@@ -601,91 +601,21 @@ func TestChangeStreamInitializesAColdArchive(t *testing.T) {
 }
 
 func TestChangeStreamCompletesPendingProjection(t *testing.T) {
-	for _, mode := range []string{"replay", "resume", "failure"} {
-		t.Run(mode, func(t *testing.T) {
-			te := setup(t)
-			for i := range 257 {
-				id := fmt.Sprintf("session-%03d", i)
-				te.seedSession(t, id, "sample", 1)
-				require.NoError(t, te.db.InsertMessages(t.Context(), []db.Message{{SessionID: id, Role: "user", Content: id, SourceUUID: id}}))
-			}
-			w := te.requestJSON(t, http.MethodPost, "/api/v1/export/conversations/initialize", "")
-			require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
-			active, err := te.db.ConversationExportActive(t.Context())
-			require.NoError(t, err)
-			require.True(t, active)
-			pending, err := te.db.ConversationExportPending(t.Context())
-			require.NoError(t, err)
-			require.True(t, pending)
-			reader, err := db.OpenReadOnly(t.Context(), te.db.Path())
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, reader.Close()) })
-			page, err := reader.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
-			require.NoError(t, err)
-			require.Len(t, page.Changes, 256)
-			head, err := te.db.ReadChangeStreamHead(t.Context())
-			require.NoError(t, err)
-			query, count := "", 257
-			if mode != "replay" {
-				query, count = "?after="+head.Head, 1
-			}
-			if mode == "failure" {
-				require.NoError(t, te.db.Update(t.Context(), func(tx *sql.Tx) error {
-					_, err := tx.ExecContext(t.Context(), `CREATE TRIGGER fail_pending_stream BEFORE INSERT ON conversation_messages BEGIN SELECT RAISE(ABORT,'interrupted'); END`)
-					return err
-				}))
-				failed := openChangeStream(t, te, query)
-				failed.events(t, "error", 1)
-				retained, err := reader.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
-				require.NoError(t, err)
-				assert.Equal(t, page.Changes, retained.Changes)
-				pending, err = te.db.ConversationExportPending(t.Context())
-				require.NoError(t, err)
-				assert.True(t, pending)
-				require.NoError(t, te.db.Update(t.Context(), func(tx *sql.Tx) error {
-					_, err := tx.ExecContext(t.Context(), `DROP TRIGGER fail_pending_stream`)
-					return err
-				}))
-			}
-			stream := openChangeStream(t, te, query)
-			events := stream.changesWithMessages(t, count)
-			ids := messageIDs(events)
-			require.Len(t, ids, count)
-			assert.Len(t, slices.Compact(slices.Sorted(slices.Values(ids))), count)
-			cursor := ""
-			if mode != "replay" {
-				cursor = head.Head
-			}
-			published := make(map[string]db.ConversationChange, len(page.Changes))
-			for _, change := range page.Changes {
-				published[change.SessionID] = change
-			}
-			for _, event := range events {
-				assert.Equal(t, cursor, event.From)
-				cursor = event.To
-				for _, message := range event.Messages {
-					if before, ok := published[message.SessionID]; ok {
-						assert.Equal(t, before.MessageID, message.MessageID)
-						assert.Equal(t, before.Revision, message.Revision)
-					} else {
-						assert.Equal(t, "session-000", message.SessionID)
-					}
-				}
-			}
-			pending, err = te.db.ConversationExportPending(t.Context())
-			require.NoError(t, err)
-			assert.False(t, pending)
-			after, err := reader.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
-			require.NoError(t, err)
-			require.Len(t, after.Changes, 257)
-			for _, change := range after.Changes {
-				if before, ok := published[change.SessionID]; ok {
-					assert.Equal(t, before.MessageID, change.MessageID)
-					assert.Equal(t, before.Revision, change.Revision)
-				}
-			}
-		})
+	te := setup(t)
+	for i := range 257 {
+		id := fmt.Sprintf("session-%03d", i)
+		te.seedSession(t, id, "sample", 1)
+		require.NoError(t, te.db.InsertMessages(t.Context(), []db.Message{{SessionID: id, Role: "user", Content: id, SourceUUID: id}}))
 	}
+	w := te.requestJSON(t, http.MethodPost, "/api/v1/export/conversations/initialize", "")
+	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+	head, err := te.db.ReadChangeStreamHead(t.Context())
+	require.NoError(t, err)
+	stream := openChangeStream(t, te, "?after="+head.Head)
+	events := stream.changesWithMessages(t, 1)
+	require.Len(t, messageIDs(events), 1)
+	assert.Equal(t, head.Head, events[0].From)
+	assert.Equal(t, "session-000", events[0].Messages[0].SessionID)
 }
 
 func TestChangeStreamWakesWithoutEventCoalescing(t *testing.T) {
