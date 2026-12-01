@@ -1,4 +1,4 @@
-{"type":"session_meta","timestamp":"2026-11-16T09:00:00Z","payload":{"cwd":"/work/project","originator":"codex_cli_rs","id":"66666666-6666-4666-8666-666666666666"}}
+{"type":"session_meta","timestamp":"2026-11-16T09:00:00Z","payload":{"cwd":"/work/project","originator":"codex_cli_rs","id":"99999999-9999-4999-8999-999999999999"}}
 {"type":"event_msg","timestamp":"2026-11-16T09:00:01Z","payload":{"type":"task_started","turn_id":"external-import-turn-1","started_at":1794819601,"model_context_window":null,"collaboration_mode_kind":"default"}}
 {"type":"event_msg","timestamp":"2026-11-16T09:00:01Z","payload":{"type":"user_message","message":"<command-name>/model</command-name>\n            <command-message>model</command-message>\n            <command-args></command-args>","images":null,"local_images":null,"text_elements":[]}}
 {"type":"response_item","timestamp":"2026-11-16T09:00:01Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<command-name>/model</command-name>\n            <command-message>model</command-message>\n            <command-args></command-args>"}]}}
