@@ -859,6 +859,8 @@ func TestUpgradeExportSchemaInPlaceOnlyAddsExportIdentitySchema(t *testing.T) {
 			user_message_count = 1,
 			is_automated = 1
 		WHERE id = 'schema-only';
+		PRAGMA user_version=197;
+		ALTER TABLE sessions DROP COLUMN start_cwd;
 		DELETE FROM archive_metadata;
 		ALTER TABLE project_identity_observations DROP COLUMN checkout_state;
 		DROP TABLE remote_skipped_files;
@@ -881,6 +883,12 @@ func TestUpgradeExportSchemaInPlaceOnlyAddsExportIdentitySchema(t *testing.T) {
 	conn, err = sql.Open("sqlite3", path)
 	requireNoError(t, err, "reopen schema-only upgrade fixture")
 	defer conn.Close()
+	var version int
+	require.NoError(t, conn.QueryRowContext(t.Context(), `PRAGMA user_version`).Scan(&version))
+	assert.Equal(t, 197, version)
+	var folder string
+	require.NoError(t, conn.QueryRowContext(t.Context(), `SELECT start_cwd FROM sessions WHERE id='schema-only'`).Scan(&folder))
+	assert.Empty(t, folder)
 	var isAutomated int
 	requireNoError(t, conn.QueryRowContext(t.Context(),
 		`SELECT is_automated FROM sessions WHERE id = 'schema-only'`,
@@ -934,6 +942,19 @@ func TestUpgradeExportSchemaInPlaceRejectsUnrelatedSchemaGap(t *testing.T) {
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not eligible")
+	err = UpgradeExportSchemaInPlace(t.Context(), d.Path(), &SchemaUpgradeRequiredError{Table: "sessions", Column: "cwd"})
+	require.ErrorContains(t, err, "not eligible")
+}
+
+func TestUpgradeExportSchemaInPlaceRejectsMissingSessions(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "empty.db")
+	conn, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(t.Context(), `CREATE TABLE unrelated (id TEXT)`)
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
+	err = UpgradeExportSchemaInPlace(t.Context(), path, &SchemaUpgradeRequiredError{Table: "sessions", Column: "start_cwd"})
+	require.ErrorContains(t, err, "not eligible")
 }
 
 func TestUpgradeExportSchemaInPlaceRejectsUnsupportedExistingTableGap(t *testing.T) {

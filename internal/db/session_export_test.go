@@ -2698,6 +2698,12 @@ func TestSessionExportStartFolders(t *testing.T) {
 	for id, tokens := range map[string]int{"a": 10, "b": 20} {
 		require.NoError(t, d.ReplaceSessionUsageEvents(ctx, id, []UsageEvent{{Source: "provider", Model: "model", InputTokens: tokens, OccurredAt: "2026-01-01T00:00:00Z"}}))
 	}
+	unknownHost, err := d.ExportSessionSummaries(ctx, SessionExportOptions{StartFolders: true})
+	require.NoError(t, err)
+	for _, row := range unknownHost.Rows {
+		assert.Empty(t, row.StartFolder)
+	}
+	d.SetReportingMachine("this-machine")
 	var start, cwd string
 	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT start_cwd, cwd FROM sessions WHERE id='a'`).Scan(&start, &cwd))
 	assert.Equal(t, "/a/Desktop", start)

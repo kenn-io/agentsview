@@ -18600,6 +18600,7 @@ func TestStartFoldersExportAndUsageOnlyResync(t *testing.T) {
 	ctx := t.Context()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
 	require.NoError(t, env.db.SetSyncState(ctx, "artifact_local_installation_id", "local-install"))
+	env.db.SetReportingMachine("local-install")
 	for _, tc := range []struct{ file, cwd string }{
 		{"first.jsonl", "/first/Desktop"},
 		{"second.jsonl", "/second/Desktop"},

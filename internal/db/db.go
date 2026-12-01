@@ -1453,7 +1453,8 @@ func (db *DB) SetEmptyCatalogPricing(
 // exports use for this host. An archive restored on another computer keeps
 // the installation identity of the computer it came from, and its history stays
 // attributed there; the new host's own sessions carry the identity named here.
-// Empty keeps the installation identity.
+// Empty uses the archive identity for reporting and leaves folder export without
+// a current host.
 func (db *DB) SetReportingMachine(machine string) {
 	db.reportingMachine = machine
 }
@@ -2123,7 +2124,10 @@ CREATE TABLE IF NOT EXISTS background_migrations (
 );` + projectIdentityRevisionSchemaSQL + projectIdentitySnapshotInvariantSchemaSQL + cursorAccountPollsSchemaSQL + `
 CREATE INDEX IF NOT EXISTS idx_cursor_account_polls_hour ON cursor_account_polls(hour_start);`
 
+const sessionStartCwdMigrationSQL = "ALTER TABLE sessions ADD COLUMN start_cwd TEXT NOT NULL DEFAULT ''"
+
 var exportIdentityColumnMigrations = []schemaColumnMigration{
+	{"sessions", "start_cwd", sessionStartCwdMigrationSQL},
 	{"cursor_usage_events", "account_user_id", "ALTER TABLE cursor_usage_events ADD COLUMN account_user_id TEXT NOT NULL DEFAULT ''"},
 	{"cursor_usage_events", "account_polled_at", "ALTER TABLE cursor_usage_events ADD COLUMN account_polled_at TEXT NOT NULL DEFAULT ''"},
 	{"cursor_usage_events", "conversation_id", "ALTER TABLE cursor_usage_events ADD COLUMN conversation_id TEXT NOT NULL DEFAULT ''"},
@@ -2140,6 +2144,7 @@ var exportIdentityColumnMigrations = []schemaColumnMigration{
 }
 
 var exportIdentityUpgradeTables = map[string]struct{}{
+	"sessions":                           {},
 	"cursor_usage_events":                {},
 	"cursor_account_polls":               {},
 	"archive_metadata":                   {},
@@ -2168,7 +2173,7 @@ func exportSchemaUpgradeEligible(
 		return false, fmt.Errorf("checking export schema eligibility: %w", err)
 	}
 	if !tableExists {
-		return true, nil
+		return target.Table != "sessions", nil
 	}
 	for _, migration := range exportIdentityColumnMigrations {
 		if migration.table == target.Table && migration.column == target.Column {
@@ -3124,7 +3129,7 @@ func schemaColumnMigrations() []schemaColumnMigration {
 		},
 		{
 			"sessions", "start_cwd",
-			"ALTER TABLE sessions ADD COLUMN start_cwd TEXT NOT NULL DEFAULT ''",
+			sessionStartCwdMigrationSQL,
 		},
 		{
 			"sessions", "cwd",

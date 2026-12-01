@@ -28,8 +28,10 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/pricing"
 	agentsync "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/testjsonl"
 	"go.kenn.io/kit/daemon"
 )
 
@@ -621,48 +623,85 @@ func TestExportSessionsRequiresExistingDatabaseID(t *testing.T) {
 }
 
 func TestExportSessionsUpgradesRecordedRepositoryColumn(t *testing.T) {
+	const host = "0123456789abcdef0123456789abcdef"
 	for _, stale := range []bool{false, true} {
 		t.Run(fmt.Sprintf("parser_resync_%t", stale), func(t *testing.T) {
+			ctx := t.Context()
 			dataDir := testDataDir(t)
+			require.NoError(t, os.WriteFile(filepath.Join(dataDir, "telemetry-install-id"), []byte(host), 0o600))
 			dbPath := filepath.Join(dataDir, "sessions.db")
-			seedExportSessionsArchiveAt(t, dbPath)
+			database := seedExportSessionsArchiveAt(t, dbPath)
+			require.NoError(t, database.SetSyncState(ctx, "artifact_local_installation_id", host))
+			require.NoError(t, database.Close())
 			raw, err := sql.Open("sqlite3", dbPath)
 			require.NoError(t, err)
 			if stale {
-				_, err = raw.ExecContext(t.Context(), "PRAGMA user_version=137")
+				_, err = raw.ExecContext(ctx, "PRAGMA user_version=197")
 				require.NoError(t, err)
 			}
 			var versionBefore int
-			require.NoError(t, raw.QueryRowContext(t.Context(), "PRAGMA user_version").Scan(&versionBefore))
-			_, err = raw.ExecContext(t.Context(), "ALTER TABLE session_project_identity_snapshots DROP COLUMN recorded_git_remote")
+			require.NoError(t, raw.QueryRowContext(ctx, "PRAGMA user_version").Scan(&versionBefore))
+			_, err = raw.ExecContext(ctx, `ALTER TABLE session_project_identity_snapshots DROP COLUMN recorded_git_remote; ALTER TABLE sessions DROP COLUMN start_cwd`)
 			require.NoError(t, err)
 			require.NoError(t, raw.Close())
-
-			stdout, stderr, err := executeExportSessionsCommand(
-				newRootCommand(), "export", "sessions", "--format", "json",
-			)
-			assert.Empty(t, stderr)
-			if stale {
-				require.ErrorContains(t, err, "archive data needs resync")
-				assert.Empty(t, stdout)
-			} else {
-				require.NoError(t, err)
-				doc := decodeExportSessionsDocument(t, stdout)
-				assert.Len(t, doc.Sessions, 2)
-				assert.Equal(t, "export-sessions-test-db", doc.DatabaseID)
+			for _, flag := range []string{"", "--start-folders"} {
+				args := []string{"export", "sessions", "--format", "json"}
+				if flag != "" {
+					args = append(args, flag)
+				}
+				stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), args...)
+				assert.Empty(t, stderr)
+				if stale {
+					require.ErrorContains(t, err, "archive data needs resync")
+					assert.Empty(t, stdout)
+				} else {
+					require.NoError(t, err)
+					assert.Len(t, decodeExportSessionsDocument(t, stdout).Sessions, 2)
+					assert.NotContains(t, stdout, "start_folder")
+				}
 			}
-			// The schema is readable, but export must not bypass parser upgrades.
-			readonly, err := db.OpenReadOnly(t.Context(), dbPath)
-			require.NoError(t, err)
-			assert.Equal(t, stale, readonly.NeedsResync())
-			require.NoError(t, readonly.Close())
-
 			raw, err = sql.Open("sqlite3", dbPath)
 			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, raw.Close()) })
 			var versionAfter int
-			require.NoError(t, raw.QueryRowContext(t.Context(), "PRAGMA user_version").Scan(&versionAfter))
-			assert.Equal(t, versionBefore, versionAfter, "an export must not mark unread sources as reparsed")
+			require.NoError(t, raw.QueryRowContext(ctx, "PRAGMA user_version").Scan(&versionAfter))
+			assert.Equal(t, versionBefore, versionAfter)
+			var count int
+			require.NoError(t, raw.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info('sessions') WHERE name='start_cwd'`).Scan(&count))
+			assert.Equal(t, 1, count)
+			if !stale {
+				_, err = raw.ExecContext(ctx, `UPDATE sessions SET start_cwd='/current/start' WHERE id='alpha-new'`)
+				require.NoError(t, err)
+			}
+			require.NoError(t, raw.Close())
+			if stale {
+				root := t.TempDir()
+				project := filepath.Join(root, "project")
+				require.NoError(t, os.MkdirAll(project, 0o755))
+				content := testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("hello", "2026-06-01T10:00:00Z", "/post-sync"), testjsonl.ClaudeAssistantJSON("reply", "2026-06-01T10:01:00Z"), testjsonl.ClaudeUserJSON("follow-up", "2026-06-01T10:02:00Z", "/post-sync"))
+				require.NoError(t, os.WriteFile(filepath.Join(project, "new.jsonl"), []byte(content), 0o600))
+				database, err = db.OpenIsolated(ctx, dbPath)
+				require.NoError(t, err)
+				engine := agentsync.NewEngine(ctx, database, agentsync.EngineConfig{Machine: host, AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}})
+				stats := engine.SyncAll(ctx, nil)
+				assert.Zero(t, stats.Failed)
+				engine.Close()
+				require.NoError(t, database.Close())
+			}
+			for _, flag := range []string{"", "--start-folders"} {
+				args := []string{"export", "sessions"}
+				if flag != "" {
+					args = append(args, flag)
+				}
+				stdout, _, err := executeExportSessionsCommand(newRootCommand(), args...)
+				require.NoError(t, err)
+				if flag == "" {
+					assert.NotContains(t, stdout, "start_folder")
+				} else if stale {
+					assert.Contains(t, stdout, "/post-sync")
+				} else {
+					assert.Contains(t, stdout, "/current/start")
+				}
+			}
 		})
 	}
 }
@@ -1615,7 +1654,9 @@ func TestExportDayDuringLockedSchemaUpgradeSaysToWait(t *testing.T) {
 
 func TestExportSessionsStartFolders(t *testing.T) {
 	database := seedExportSessionsArchive(t)
-	require.NoError(t, database.SetSyncState(t.Context(), "artifact_local_installation_id", "local-install"))
+	const host = "0123456789abcdef0123456789abcdef"
+	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(database.Path()), "telemetry-install-id"), []byte(host), 0o600))
+	require.NoError(t, database.SetSyncState(t.Context(), "artifact_local_installation_id", host))
 	insertExportSessionsTestSession(t, database, db.Session{ID: "start-folder", Project: "alpha", Machine: "local", Agent: "claude", StartCwd: "/work/start", StartedAt: dbtest.Ptr("2026-06-01T09:30:00Z"), MessageCount: 2, UserMessageCount: 2})
 	for _, format := range []string{"json", "ndjson"} {
 		t.Run(format, func(t *testing.T) {
@@ -1634,21 +1675,34 @@ func TestExportSessionsStartFolders(t *testing.T) {
 }
 
 func TestExportSessionsStartFoldersRestoredArchive(t *testing.T) {
-	const host = "00112233445566778899aabbccddeeff"
-	dataDir := testDataDir(t)
-	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte("reporting_machine_id = \""+host+"\"\n"), 0o600))
-	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
-	require.NoError(t, database.SetDatabaseIDForTest(t.Context(), "export-db"))
-	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "origin-a"))
-	for _, session := range []db.Session{
-		{ID: "restored", Project: "project", Machine: "local", Agent: "claude", StartCwd: "/old-host", MessageCount: 2, UserMessageCount: 2},
-		{ID: "host", Project: "project", Machine: host, Agent: "codex", StartCwd: "/current-host", MessageCount: 2, UserMessageCount: 2},
+	const installation = "00112233445566778899aabbccddeeff"
+	const override = "ffeeddccbbaa99887766554433221100"
+	for _, tc := range []struct{ name, reporting, want, other string }{
+		{"installation", "", "/current-host", "/override-host"},
+		{"override", override, "/override-host", "/current-host"},
 	} {
-		insertExportSessionsTestSession(t, database, session)
+		t.Run(tc.name, func(t *testing.T) {
+			dataDir := testDataDir(t)
+			require.NoError(t, os.WriteFile(filepath.Join(dataDir, "telemetry-install-id"), []byte(installation), 0o600))
+			if tc.reporting != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte("reporting_machine_id = \""+tc.reporting+"\"\n"), 0o600))
+			}
+			database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
+			require.NoError(t, database.SetDatabaseIDForTest(t.Context(), "export-db"))
+			require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "origin-a"))
+			for _, session := range []db.Session{
+				{ID: "restored", Project: "project", Machine: "local", Agent: "claude", StartCwd: "/old-host", MessageCount: 2, UserMessageCount: 2},
+				{ID: "host", Project: "project", Machine: installation, Agent: "codex", StartCwd: "/current-host", MessageCount: 2, UserMessageCount: 2},
+				{ID: "override", Project: "project", Machine: override, Agent: "claude", StartCwd: "/override-host", MessageCount: 2, UserMessageCount: 2},
+			} {
+				insertExportSessionsTestSession(t, database, session)
+			}
+			require.NoError(t, database.Close())
+			stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--start-folders", "--all")
+			require.NoError(t, err)
+			assert.Contains(t, stdout, tc.want)
+			assert.NotContains(t, stdout, tc.other)
+			assert.NotContains(t, stdout, "/old-host")
+		})
 	}
-	require.NoError(t, database.Close())
-	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--start-folders", "--all")
-	require.NoError(t, err)
-	assert.Contains(t, stdout, "/current-host")
-	assert.NotContains(t, stdout, "/old-host")
 }

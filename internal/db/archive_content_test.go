@@ -1530,6 +1530,7 @@ func TestStartFolderFollowsArchiveContentPolicy(t *testing.T) {
 			d := testSessionExportDB(t)
 			d.SetArchiveContent(tc.policy)
 			require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", "local-install"))
+			d.SetReportingMachine("local-install")
 			insertExportSession(t, d, Session{ID: "session", Agent: "claude", Machine: "local", StartCwd: "/first/Desktop", Cwd: "/current"})
 			var start, cwd string
 			require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT start_cwd, cwd FROM sessions WHERE id='session'`).Scan(&start, &cwd))

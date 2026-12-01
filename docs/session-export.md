@@ -380,12 +380,15 @@ typed missing-schema error, the command can create `archive_metadata`,
 `project_identity_observations`, and `session_project_identity_snapshots` when
 they are missing. It can also add an explicitly supported column to an existing
 `project_identity_observations`, `session_project_identity_snapshots`, or
-`cursor_usage_events` table. Both happen in one transaction, and then the
-command reopens the archive read-only. It never creates a missing
+`cursor_usage_events` table, or add `sessions.start_cwd` to an existing
+`sessions` table. Both happen in one transaction, and then the command reopens
+the archive read-only. It never creates a missing
 `cursor_usage_events` table. An existing table with any other missing column is
 not eligible. The command does not initialize unrelated tables, run data
 repairs, or reclassify sessions. Any other missing core schema still requires
-the normal writable daemon migration or a full resync.
+the normal writable daemon migration or a full resync. An archive with an older
+parser data version still needs a writable sync before any session export,
+including exports without `--start-folders`.
 
 When an older archive lacks per-session identity snapshots, the writable daemon
 reconstructs them in a resumable background migration. That reconstruction is
