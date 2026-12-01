@@ -1,1 +1,3 @@
-*¤Æ¥ÐŠ+The retry loop now backs off exponentially.
+ *
+¤Æ¥Ð¢-
++The retry loop now backs off exponentially.

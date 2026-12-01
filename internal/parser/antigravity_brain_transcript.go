@@ -249,10 +249,11 @@ func roleForAntigravityBrainSource(source string) (RoleType, bool) {
 	}
 }
 
-// isAntigravityUserTurn reports whether m counts as a user turn. A user
-// message that only carries tool results is a transport for a call's output.
+// isAntigravityUserTurn reports whether m counts as a user turn. A system row
+// is not the user's, and a user message that only carries tool results is a
+// transport for a call's output.
 func isAntigravityUserTurn(m ParsedMessage) bool {
-	return m.Role == RoleUser && len(m.ToolResults) == 0
+	return m.Role == RoleUser && !m.IsSystem && len(m.ToolResults) == 0
 }
 
 // antigravityBrainTranscriptStep pairs a rendered transcript message with its
@@ -275,14 +276,15 @@ func isAntigravityBrainToolOutput(entry antigravityBrainTranscriptEntry) bool {
 		len(entry.toolCalls) == 0
 }
 
-// antigravityBrainToolOutputText drops the timing lines Antigravity writes
-// ahead of a tool's output. They repeat the step's timestamps and are not part
-// of what the tool returned.
-func antigravityBrainToolOutputText(content string) string {
+// antigravityToolOutputText drops the timing lines Antigravity writes ahead of
+// a tool's output, in the brain transcript and in the database alike. They
+// repeat the step's timestamps and are not part of what the tool returned.
+// Only leading lines whose value is a timestamp are dropped, so output that
+// itself starts with such a label keeps it.
+func antigravityToolOutputText(content string) string {
 	for {
 		line, rest, found := strings.Cut(content, "\n")
-		if !strings.HasPrefix(line, "Created At: ") &&
-			!strings.HasPrefix(line, "Completed At: ") {
+		if !isAntigravityTimingLine(line) {
 			return content
 		}
 		if !found {
@@ -290,6 +292,16 @@ func antigravityBrainToolOutputText(content string) string {
 		}
 		content = rest
 	}
+}
+
+func isAntigravityTimingLine(line string) bool {
+	for _, label := range []string{"Created At: ", "Completed At: "} {
+		if value, ok := strings.CutPrefix(line, label); ok {
+			_, err := time.Parse(time.RFC3339, value)
+			return err == nil
+		}
+	}
+	return false
 }
 
 // takeAntigravityBrainResultID removes and returns the pending call a tool
@@ -338,7 +350,7 @@ func renderAntigravityBrainTranscriptSteps(
 			id := takeAntigravityBrainResultID(
 				&pending, toolIDs[stepIndex].result,
 			)
-			output := antigravityBrainToolOutputText(entry.content)
+			output := antigravityToolOutputText(entry.content)
 			raw, _ := json.Marshal(output)
 			steps = append(steps, antigravityBrainTranscriptStep{
 				stepIndex: stepIndex,
@@ -376,7 +388,7 @@ func renderAntigravityBrainTranscriptSteps(
 				pending = append(pending, toolCalls[i].ToolUseID)
 			}
 		} else if isAntigravityBrainToolOutput(entry) {
-			content = antigravityBrainToolOutputText(content)
+			content = antigravityToolOutputText(content)
 		}
 		if content == "" && len(toolCalls) > 0 {
 			// A step that only called tools has no prose of its own, so the

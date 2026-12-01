@@ -27,7 +27,7 @@ func TestAntigravityCLIPromptEnvelopeUpgradeReparsesUnchangedSource(t *testing.T
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "conversations", uuid+".db")
 	require.NoError(t, os.MkdirAll(filepath.Dir(sourcePath), 0o755))
-	createAntigravityCLIDisplayStepDB(t, sourcePath, "fallback prompt from SQLite")
+	createAntigravityCLIDisplayStepDB(t, sourcePath, envelope)
 	brainPath := filepath.Join(root, "brain", uuid, ".system_generated", "logs", "transcript.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(brainPath), 0o755))
 	line, err := json.Marshal(map[string]any{
@@ -101,7 +101,7 @@ func TestAntigravityCLIRepeatedHistoryPromptUpgradeReparsesUnchangedSource(t *te
 	dbPath := filepath.Join(convDir, uuid+".db")
 	createAntigravityCLIDisplayStepDB(t, dbPath, prompt)
 	conn := openAntigravityCLITestDB(t, dbPath)
-	insertAntigravityCLIStep(t, conn, 1, 17, "The deployment check passed")
+	insertAntigravityCLIStep(t, conn, 1, 15, "The deployment check passed")
 	require.NoError(t, conn.Close())
 	history := `{"conversationId": "` + uuid + `", "timestamp": 1779000000000, "display": "` + prompt + `"}` + "\n" +
 		`{"conversationId": "` + uuid + `", "timestamp": 1779000600000, "display": "` + prompt + `"}` + "\n"

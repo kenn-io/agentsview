@@ -185,15 +185,13 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 		dbOK := dbErr == nil &&
 			hasDisplayableAntigravityCLITrajectoryMessage(dbResult.messages)
 
-		// Prefer the agy-reader trajectory sidecar: it is the daemon's own
-		// decode, with structured tool calls/results and thinking, where the
-		// heuristic DB decode only recovers loose strings. Selection is
-		// content-based, not mtime-based: the sidecar wins when it covers at
-		// least as many steps as the raw DB decode, so a sidecar lagging
-		// behind a live session loses until agy-reader catches up. Coverage
-		// is required whenever the DB loaded with raw rows -- even rows the
-		// heuristic cannot decode -- so a partial sidecar is never persisted
-		// as a current transcript.
+		// The database is the conversation's complete record and decodes by
+		// its schema, so it wins whenever it yields a transcript. The
+		// trajectory sidecar and the brain transcript are copies: the brain
+		// log leaves out steps such as errors and names no call IDs. They
+		// stand in only when the database yields nothing, and then only when
+		// they cover every database step, so a copy lagging behind a live
+		// session is never stored as a current transcript.
 		sidecarPath := strings.TrimSuffix(path, ".db") + ".trajectory.json"
 		tRes, tErr := parseAntigravityCLITrajectory(
 			sidecarPath, dbResult.executors,
@@ -211,6 +209,12 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 		brainTranscriptCovers := dbErr == nil &&
 			antigravityBrainTranscriptCoversDB(brainTranscriptSteps, dbResult.steps)
 		switch {
+		case dbOK:
+			messages = mergeAntigravityDBHistoryMessages(
+				dbResult.messages, historyMsgs,
+			)
+			hasTrajectory = true
+			transcriptFidelity = TranscriptFidelityFull
 		case sidecarOK && sidecarCovers:
 			messages = tRes.messages
 			hasTrajectory = true
@@ -224,11 +228,6 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 			)
 			hasTrajectory = true
 			transcriptFidelity = TranscriptFidelityFull
-		case dbOK:
-			messages = mergeAntigravityDBHistoryMessages(
-				dbResult.messages, historyMsgs,
-			)
-			hasTrajectory = true
 		case sidecarOK:
 			// Partial sidecar and an undecodable DB: store the best
 			// available transcript but leave the row stale so the next

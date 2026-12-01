@@ -5521,20 +5521,45 @@ schemas keep their existing ordering behavior.
   and
   [parser](https://github.com/getagentseal/codeburn/blob/3472885629c41725b40c19c0780ecce148b067bf/src/providers/antigravity.ts).
 
-- **Usage and cost:** Heuristically decoded generation metadata or sidecars
-  provide uncached input, output (including thinking), cache-read, and model
+- **Usage and cost:** Decoded generation metadata or sidecars provide
+  uncached input, output (including thinking), cache-read, and model
   data. There is no separate reliable reasoning counter or reported USD cost;
   Agentsview catalog-prices tokens. Decode failures are surfaced explicitly.
+
+- **Step schema (checked 2026-12-01):** `steps.step_payload` is a
+  `gemini_coder.Step` (`third_party/gemini_coder/proto/trajectory.proto`).
+  Its serialized descriptors, with those of the 40 files it imports, are
+  embedded in the Antigravity CLI 1.5.15 Linux amd64 binary (SHA-256
+  `7b004d26c3fdea25a7c9d456de4bfaccef4be1e4cc7fd6db628859c5c941fa2d`).
+  Protobuf-go keeps each file's raw descriptor as a byte slice whose length
+  sits beside its address in the initializer, so each file can be extracted
+  exactly and loaded into a descriptor pool. Every one of 26,314 steps in 185
+  local conversations decoded against it, with the type and status matching
+  the `step_type` and `status` columns. Field 1 is the `CortexStepType`, 4 the
+  status, and 5 `CortexStepMetadata` (`created_at` 1, `tool_call` 4). The
+  `step` oneof holds the body: `user_input` 19 (`items` 3 → `text` 1,
+  `user_response` 2), `planner_response` 20 (`response` 1, `thinking` 3,
+  `tool_calls` 7 as `ChatToolCall` with `id` 1, `name` 2, `arguments_json` 3),
+  `error_message` 24 (`error` 3 → `user_error_message` 1), `system_message`
+  114 (`message` 1), and `generic` 140 (`result` 2 → `result` 1, the tool's
+  output). A step that ran a call repeats that call in `metadata.tool_call`.
+  Agentsview reads these fields by number and shows nothing for a body it
+  does not read. When Antigravity clears steps it keeps their bodies but
+  drops the planner's `tool_calls`; the call is restored from the tool step's
+  `metadata.tool_call`. Data version 198 reparses `antigravity` and
+  `antigravity-cli` sources in place.
 
 - **Agentsview:** `internal/parser/antigravity.go`,
   `internal/parser/antigravity_proto.go`,
   `internal/parser/antigravity_brain_transcript.go`, and
-  `internal/parser/antigravity_provider.go`; field decoding is deliberately
-  marked as reverse engineering.
+  `internal/parser/antigravity_provider.go`. The database decode is the
+  transcript whenever it yields one; the trajectory sidecar and the brain
+  transcript stand in only when it does not.
   [agentsview#3135](https://github.com/kenn-io/agentsview/issues/3135) reports
   `USER_INPUT` field 19 → 3 → 1 as typed text and 19 → 3 → 2 → 27 → 1 → 2 as
-  the skill expansion; the parser prefers the typed text, checked only against
-  a synthetic CLI fixture. The brain transcript needs no such decoding: it is
+  the skill expansion; the schema names these `items[].text` and a scope
+  item, and the parser takes the first text item. The brain transcript needs
+  no protobuf decoding: it is
   line-delimited JSON with named fields, verified 2026-09-26 against
   transcripts two Antigravity builds wrote, and it is read as untrusted
   structured input. Rechecked 2026-09-29 with synthetic transcripts through
@@ -5679,12 +5704,13 @@ schemas keep their existing ordering behavior.
   `internal/parser/antigravity_crypto.go`,
   `internal/parser/antigravity_brain_transcript.go`, and
   `internal/parser/antigravity_cli_provider.go`. Plaintext brain transcripts
-  at `brain/<uuid>/.system_generated/logs/transcript.jsonl` are folded into
-  CLI sessions alongside `.db` `gen_metadata` token usage. A brain transcript
-  replaces the SQLite decode only when every SQLite step has a transcript line
-  at the same `step_index`, and every decoded, user, or planner step's line
-  has content; otherwise it is a fallback, and `history.jsonl` prompts it
-  lacks are added back. Generation metadata moves only onto the model's own
+  at `brain/<uuid>/.system_generated/logs/transcript.jsonl` stand in for
+  the SQLite decode only when that decode yields no transcript, as described
+  under the `antigravity` step schema. The brain transcript is then used
+  only when every SQLite step has a transcript line at the same
+  `step_index`, and every decoded, user, or planner step's line has content;
+  otherwise it is a partial fallback, and `history.jsonl` prompts it lacks
+  are added back. Generation metadata moves only onto the model's own
   transcript entries. Checkpointed WAL databases on read-only mounts without
   `.db-shm` or framed `-wal` sidecars fall back to `immutable=1`. An
   unreadable database fails the parse and keeps the archived session unless a
@@ -5717,11 +5743,12 @@ schemas keep their existing ordering behavior.
   embedded in the 1.5.15 binary. The top-level field numbers 5 and 20 match
   T3 Code's Antigravity reader. Agentsview stores each output as the result
   of the call the database names, falls back to call order when no database
-  is readable, and strips the leading timing lines. Data version 198
-  reparses existing `antigravity` and `antigravity-cli` sources in place.
-  The transcript leaves out `CORTEX_STEP_TYPE_ERROR_MESSAGE` (17) steps,
-  such as quota errors. A database holding one therefore fails brain
-  transcript coverage and falls back to the heuristic SQLite decode.
+  is readable, and strips leading `Created At:`/`Completed At:` lines whose
+  value is a timestamp. The transcript leaves out
+  `CORTEX_STEP_TYPE_ERROR_MESSAGE` (17) steps, such as quota errors, and the
+  bodies of 38 cleared system messages were missing from one local database
+  but present in its transcript. Since the database decodes by schema, the
+  transcript is read only when the database yields no transcript.
 - **Change detection (checked 2026-10-20):** SQLite's
   [WAL-index format](https://sqlite.org/walformat.html#the_wal_index_or_shm_file)
   describes `-shm` as a transient index rather than database content.

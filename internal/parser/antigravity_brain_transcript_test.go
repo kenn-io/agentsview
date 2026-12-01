@@ -126,11 +126,7 @@ func TestAntigravityBrainTranscriptIsItsOwnSession(t *testing.T) {
 	assert.Equal(t, path, found.DisplayPath, "round-trip path")
 }
 
-// TestAntigravityBrainTranscriptFoldsIntoItsDBSession pins that a transcript
-// belonging to a conversation the IDE database already holds is folded into
-// that session rather than stored beside it as a second session for the same
-// conversation.
-func TestAntigravityBrainTranscriptFoldsIntoItsDBSession(t *testing.T) {
+func TestAntigravityBrainTranscriptSharesDBSession(t *testing.T) {
 	id := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 
 	dbOnly := t.TempDir()
@@ -163,9 +159,7 @@ func TestAntigravityBrainTranscriptFoldsIntoItsDBSession(t *testing.T) {
 
 	results := parseAntigravitySources(t, provider, sources)
 	require.Len(t, results, 1, "one session, not two")
-	assert.Equal(t, baseline[0].Session.MessageCount+4,
-		results[0].Session.MessageCount,
-		"the transcript's entries join the database session")
+	assert.Equal(t, baseline[0].Messages, results[0].Messages, "the database supplies the transcript")
 	assert.Equal(t, baseline[0].Session.ID, results[0].Session.ID,
 		"the session keeps its conversation id")
 }
