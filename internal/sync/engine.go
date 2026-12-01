@@ -6732,6 +6732,7 @@ func (e *Engine) syncAllLocked(
 		options.afterWrite = wave.onWrite
 	} else if pendingUpgrade {
 		options.afterWrite = func() { e.emit("sessions") }
+		options.flushOnNoWrite = true
 	}
 	stats = e.collectAndBatchWithOptions(ctx, e.startWorkers(ctx, all), len(all), progressTotal, onProgress, writeMode, options)
 	stats.filesDiscovered = fileCount
@@ -8205,8 +8206,9 @@ func pendingBatchLimit(ctx context.Context) int {
 }
 
 type collectAndBatchOptions struct {
-	observeResult func(syncJob)
-	afterWrite    func()
+	observeResult  func(syncJob)
+	afterWrite     func()
+	flushOnNoWrite bool
 }
 
 func (e *Engine) collectAndBatchWithOptions(
@@ -8639,6 +8641,11 @@ func (e *Engine) collectAndBatchWithOptions(
 			r.releaseAll()
 			drainResults(results, total-i-1)
 			goto flush
+		}
+		// A scoped upgrade may reach unchanged sources before filling a batch.
+		// Publish the refreshed rows before scanning the remaining backlog.
+		if options.flushOnNoWrite && len(pending) > 0 && (r.err != nil || r.skip || (len(r.results) == 0 && r.incremental == nil)) {
+			flushPending()
 		}
 		resultRetentionBytes := int64(0)
 		if archiveRetention && r.retentionLease != nil {

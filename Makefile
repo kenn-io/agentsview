@@ -906,7 +906,5 @@ SCOPED_UPGRADE_SYNC_RUN ?= TestScopedUpgradeRefreshesRecentFilesFirst|TestSortDi
 test-scoped-upgrade-sync: pricing-snapshot ensure-embed-dir
 	go test $(GO_TEST_P_FLAG) -tags "fts5" ./internal/sync -run '^($(SCOPED_UPGRADE_SYNC_RUN))$$' -count=1
 
-.PHONY: test-scoped-upgrade-recency
-test-scoped-upgrade-recency: test-scoped-upgrade-sync
 	go test $(GO_TEST_P_FLAG) -tags "fts5" ./internal/parser -run '^TestOpenCodeProviderSQLiteFingerprintUsesDiscoveryMeta$$' -count=1
 	go test $(GO_TEST_P_FLAG) -tags "fts5" ./cmd/agentsview -run '^(TestSyncWorkerStreamsScopedUpgradeRefresh|TestWorkerSyncRelaysSessionRefreshBeforeCompletion)$$' -count=1

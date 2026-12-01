@@ -438,7 +438,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	_, err = forge.ExecContext(t.Context(), `UPDATE conversations SET context = REPLACE(context, 'Run provider process.', 'Refreshed database.'), updated_at = '2030-01-01 00:00:00' WHERE conversation_id = 'conv-001'`)
 	require.NoError(t, err)
 	require.NoError(t, forge.Close())
-	for i := range count {
+	for i := count - 20; i < count; i++ {
 		path := filepath.Join(project, fmt.Sprintf("session-%03d.jsonl", i))
 		content := testjsonl.NewSessionBuilder().AddClaudeUser("2026-01-01T00:00:00Z", "refreshed").String()
 		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
@@ -446,7 +446,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 		require.NoError(t, os.Chtimes(path, mtime, mtime))
 	}
 	require.NoError(t, archive.Update(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(t.Context(), `UPDATE sessions SET data_version = ? WHERE agent = 'claude' OR id = 'forge:conv-001'`, db.CurrentDataVersion()-1)
+		_, err := tx.ExecContext(t.Context(), `UPDATE sessions SET data_version = ? WHERE (agent = 'claude' AND id >= 'session-230') OR id = 'forge:conv-001'`, db.CurrentDataVersion()-1)
 		if err != nil {
 			return err
 		}
@@ -475,7 +475,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	done := make(chan SyncStats, 1)
 	go func() {
 		done <- engine.SyncAll(ctx, func(p Progress) {
-			if p.Phase == PhaseSyncing && p.SessionsDone == 100 {
+			if p.Phase == PhaseSyncing && p.SessionsDone == 22 {
 				close(paused)
 				<-resume
 			}
@@ -499,7 +499,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	select {
 	case scope := <-refresh:
 		assert.Equal(t, "sessions", scope)
-	case <-time.After(30 * time.Second):
+	default:
 		require.FailNow(t, "open consumer did not receive a refresh")
 	}
 	refreshedDB, err := archive.GetSession(t.Context(), "forge:conv-001")
@@ -540,7 +540,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	pending, err = archive.ScopedUpgradePending(t.Context())
 	require.NoError(t, err)
 	assert.False(t, pending)
-	oldest, err = archive.GetSession(t.Context(), "session-000")
+	oldest, err = archive.GetSession(t.Context(), "session-230")
 	require.NoError(t, err)
 	require.NotNil(t, oldest)
 	require.NotNil(t, oldest.FirstMessage)
