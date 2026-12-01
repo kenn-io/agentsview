@@ -325,7 +325,7 @@ cursor-reset error so you can restart from a fresh first page. Rows inserted
 under the watermark mid-pagination also trigger a reset instead of slipping into
 the in-flight run.
 
-Version 8 orders by session ID and bounds the walk by the highest ID among all sessions on the first page. Activity does not move a session. Deletion or a filter change can drop a session, and only a database ID change resets the cursor. A session added later can appear if its ID falls between the current position and the starting bound.
+Version 8 orders by session ID and bounds the walk by the latest creation time among all sessions on the first page. Activity does not move a session. Deletion or a filter change can drop a session, and only a database ID change resets the cursor. Later sessions can join if they share the watermark millisecond, the clock moves backward, or an orphan copy retains its original creation time. A session that starts matching the filter later can join if its creation time is within the bound. Version 8 cannot be combined with `--all`.
 
 Each page reads its session rows, usage, pricing, project snapshots, worktree
 observations, and archive metadata inside a single SQLite read transaction.

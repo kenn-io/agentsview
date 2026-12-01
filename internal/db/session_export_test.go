@@ -1904,14 +1904,16 @@ func TestSessionExportIDOrderBoundsNewSessions(t *testing.T) {
 	for _, id := range []string{"a", "b", "c"} {
 		insertExportSession(t, d, Session{ID: id, Project: "alpha"})
 	}
+	_, err := d.getWriter().ExecContext(ctx, `UPDATE sessions SET created_at = '2026-01-01T00:00:00.000Z'`)
+	require.NoError(t, err)
 	result, err := d.ExportSessionSummaries(ctx, SessionExportOptions{SchemaVersion: export.SessionSummaryIDOrderSchemaVersion, Limit: 1})
 	require.NoError(t, err)
 	require.Equal(t, []string{"a"}, sessionExportRowIDs(result.Rows))
 	for _, id := range []string{"bb", "z"} {
 		insertExportSession(t, d, Session{ID: id, Project: "alpha"})
 	}
-	// Give the new sessions the same creation time as the starting set.
-	_, err = d.getWriter().ExecContext(ctx, `UPDATE sessions SET created_at = '2026-01-01T00:00:00.000Z'`)
+	// A new session sharing the watermark can join; a later one stays out.
+	_, err = d.getWriter().ExecContext(ctx, `UPDATE sessions SET created_at = CASE WHEN id = 'bb' THEN '2026-01-01T00:00:00.000Z' ELSE '2026-01-02T00:00:00.000Z' END WHERE id IN ('bb', 'z')`)
 	require.NoError(t, err)
 	seen := []string{"a"}
 	for result.NextCursor != "" {
@@ -1929,6 +1931,8 @@ func TestSessionExportIDOrderContinuesDuringActivity(t *testing.T) {
 	for i := range 2000 {
 		insertExportSession(t, d, Session{ID: fmt.Sprintf("session-%04d", i), Project: "alpha", StartedAt: Ptr("2026-01-01T00:00:00Z")})
 	}
+	_, err := d.getWriter().ExecContext(ctx, `UPDATE sessions SET created_at = '2020-01-01T00:00:00.000Z'`)
+	require.NoError(t, err)
 	insertMessages(t, d, Message{
 		SessionID: "session-1000", Ordinal: 0, Role: "assistant",
 		Timestamp: "2026-01-01T00:00:00Z", Model: "model-computed",

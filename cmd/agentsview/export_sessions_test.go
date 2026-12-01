@@ -193,14 +193,10 @@ func TestExportSessionsAllJSONEmitsOneDocument(t *testing.T) {
 }
 
 func TestExportSessionsAllVersion8(t *testing.T) {
-	seedExportSessionsArchive(t)
-	stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--all", "--schema-version", "8", "--limit", "1")
-	require.NoError(t, err)
+	stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--all", "--schema-version", "8")
+	require.ErrorContains(t, err, "--all cannot be combined with --schema-version 8")
+	assert.Empty(t, stdout)
 	assert.Empty(t, stderr)
-	doc := decodeExportSessionsDocument(t, stdout)
-	assert.Equal(t, 8, doc.SchemaVersion)
-	assert.Len(t, doc.Sessions, 2)
-	assert.Empty(t, doc.Cursor.Next)
 }
 
 func TestExportSessionsAllJSONMergesPricingAcrossPages(t *testing.T) {

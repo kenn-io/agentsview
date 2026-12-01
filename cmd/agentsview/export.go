@@ -292,6 +292,9 @@ func startExportDaemon(ctx context.Context, cfg *config.Config) (*DaemonRuntime,
 }
 
 func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
+	if cfg.All && cfg.SchemaVersion == export.SessionSummaryIDOrderSchemaVersion {
+		return errors.New("--all cannot be combined with --schema-version 8")
+	}
 	if cfg.Cursor != "" {
 		if err := validateExportSessionsCursorFlags(cmd.Flags()); err != nil {
 			return err

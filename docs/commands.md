@@ -2111,7 +2111,7 @@ agentsview export sessions [flags]
 | `--limit`             | `500`   | Maximum sessions to return; max `db.MaxSessionLimit`      |
 | `--schema-version`    | `7`     | Session export schema version (`7` or `8`)                |
 | `--cursor`            |         | Opaque cursor from a previous response                    |
-| `--all`               | `false` | Export every eligible page as one output stream           |
+| `--all`               | `false` | Export every eligible page as one output stream (schema 7 only) |
 | `--wait`              | `false` | Wait for project identification                           |
 | `--project`           |         | Filter by exact project name                              |
 | `--exclude-project`   |         | Exclude sessions from the given project                   |
