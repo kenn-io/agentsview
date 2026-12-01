@@ -233,27 +233,6 @@ type GenerationInfo struct {
 	key string // kit generation key
 }
 
-// StampSearchEndpoint reports the endpoint used for active searches when known.
-func StampSearchEndpoint(ctx context.Context, gens []GenerationInfo, read func(context.Context) (string, error)) {
-	if read == nil {
-		return
-	}
-	for _, gen := range gens {
-		if gen.State == "active" {
-			endpoint, err := read(ctx)
-			if err != nil {
-				return
-			}
-			for i := range gens {
-				if gens[i].State == "active" {
-					gens[i].SearchEndpoint = endpoint
-				}
-			}
-			return
-		}
-	}
-}
-
 // ChunkOverlap derives the SplitOptions.Overlap rune count from
 // maxInputChars: 15% of the chunk size, so consecutive chunks share enough
 // context for the anchor/window logic to bridge a run split mid-message.

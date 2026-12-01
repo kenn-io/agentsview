@@ -1448,20 +1448,6 @@ func TestRecallSearchServesIndexWithinRevisionLag(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestRecallSearchEndpointTracksCorpusRevision(t *testing.T) {
-	l := newLaggedRecallSearch(t, 0)
-	endpoint := searchableEndpoint(l.searcher.ix, l.database, l.searcher.cfg, vector.RecallIndexSpec(), func(context.Context) (string, error) {
-		return "https://example.com/v1", nil
-	})
-	got, err := endpoint(t.Context())
-	require.NoError(t, err)
-	assert.Equal(t, "https://example.com/v1", got)
-	require.NoError(t, l.mutate(t.Context(), `UPDATE recall_entries SET title = 'Pool policy' WHERE id = 'entry-1'`))
-	got, err = endpoint(t.Context())
-	require.NoError(t, err)
-	assert.Empty(t, got)
-}
-
 func TestRecallRevisionFresh(t *testing.T) {
 	tests := []struct {
 		name      string

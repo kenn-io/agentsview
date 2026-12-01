@@ -1171,7 +1171,7 @@ func runEmbeddingsList(ctx context.Context, out io.Writer, jsonOutput bool, stor
 			return err
 		}
 	} else {
-		gens, err = directListGenerationsForOutput(ctx, cfg, spec, jsonOutput)
+		gens, err = directListGenerations(ctx, cfg, spec)
 		if err != nil {
 			return err
 		}
@@ -1199,10 +1199,6 @@ func runEmbeddingsList(ctx context.Context, out io.Writer, jsonOutput bool, stor
 func directListGenerations(
 	ctx context.Context, cfg config.Config, spec vector.IndexSpec,
 ) ([]vector.GenerationInfo, error) {
-	return directListGenerationsForOutput(ctx, cfg, spec, false)
-}
-
-func directListGenerationsForOutput(ctx context.Context, cfg config.Config, spec vector.IndexSpec, jsonOutput bool) ([]vector.GenerationInfo, error) {
 	path := cfg.Vector.ResolvedDBPath(cfg.DataDir)
 	exists, err := vector.StoreExists(ctx, path, spec)
 	if err != nil {
@@ -1216,24 +1212,21 @@ func directListGenerationsForOutput(ctx context.Context, cfg config.Config, spec
 		return nil, fmt.Errorf("opening vectors.db: %w", err)
 	}
 	defer ix.Close()
-	gens, err := ix.Generations(ctx)
-	if err != nil || !jsonOutput {
-		return gens, err
+	var database *db.DB
+	if spec.Name == vector.RecallIndexSpec().Name {
+		database, err = openReadOnlyDB(ctx, cfg)
+		if err != nil {
+			return ix.Generations(ctx)
+		}
+		defer database.Close()
 	}
-	if encoder, err := newVectorQueryEncoder(cfg.Vector.Embeddings, ""); err == nil {
-		vector.StampSearchEndpoint(ctx, gens, func(ctx context.Context) (string, error) {
-			var database *db.DB
-			if spec.Name == vector.RecallIndexSpec().Name {
-				database, err = openReadOnlyDB(ctx, cfg)
-				if err != nil {
-					return "", err
-				}
-				defer database.Close()
-			}
-			return searchableEndpoint(ix, database, cfg, spec, encoder.Endpoint)(ctx)
-		})
+	var endpoint func(context.Context) (string, error)
+	if encoder, encoderErr := newVectorQueryEncoder(cfg.Vector.Embeddings, ""); encoderErr == nil {
+		endpoint = encoder.Endpoint
 	}
-	return gens, nil
+	manager := embeddingManager(ix, database, vector.EncoderSet{}, cfg, spec.Name, endpoint)
+	defer manager.Shutdown()
+	return manager.Generations(ctx)
 }
 
 // printGenerationsTable renders gens as the `embeddings list` tabwriter

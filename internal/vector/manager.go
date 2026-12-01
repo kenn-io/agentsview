@@ -421,8 +421,25 @@ func (m *Manager) Shutdown() {
 // with its coverage of the current mirror.
 func (m *Manager) Generations(ctx context.Context) ([]GenerationInfo, error) {
 	gens, err := m.ix.Generations(ctx)
-	if err == nil {
-		StampSearchEndpoint(ctx, gens, m.searchEndpoint)
+	if err != nil || m.searchEndpoint == nil {
+		return gens, err
+	}
+	for i := range gens {
+		if gens[i].State != "active" {
+			continue
+		}
+		target, targetErr := m.resolveTarget(ctx)
+		if targetErr != nil {
+			break
+		}
+		matches, matchErr := target.Space.Matches(gens[i].key)
+		if matchErr == nil && matches {
+			endpoint, endpointErr := m.searchEndpoint(ctx)
+			if endpointErr == nil {
+				gens[i].SearchEndpoint = endpoint
+			}
+		}
+		break
 	}
 	return gens, err
 }

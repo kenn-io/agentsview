@@ -725,3 +725,60 @@ func TestManagerActivateAndRetireRefuseWhileBuildRunning(t *testing.T) {
 	close(release)
 	waitFor(t, func() bool { return !m.Status().Running }, "build never finished")
 }
+
+func TestManagerGenerationsSearchEndpoint(t *testing.T) {
+	ix := openTestIndex(t)
+	ctx := t.Context()
+	genA, genB := fakeGeneration("model-a"), fakeGeneration("model-b")
+	builder := NewManager(ix, twoDocSource(), soloEncoders(fakeBuildEncoder()), genA)
+	t.Cleanup(builder.Shutdown)
+	_, err := builder.TryBuild(ctx, BuildRequest{})
+	require.NoError(t, err)
+	fpB, err := ix.EnsureGeneration(ctx, genB, sqlitevec.StateBuilding)
+	require.NoError(t, err)
+	idB := generationIDByFingerprint(t, ix, fpB)
+
+	space := legacySpace(genA.Fingerprint())
+	var resolveErr, endpointErr error
+	var activate bool
+	calls := 0
+	m := NewResolvingManager(ix, EncoderSet{}, genA, func(ctx context.Context) (BuildTarget, error) {
+		if activate {
+			require.NoError(t, builder.Activate(ctx, idB, true))
+			space = legacySpace(genB.Fingerprint())
+		}
+		return BuildTarget{Space: space}, resolveErr
+	}, func(context.Context) (string, error) {
+		calls++
+		return "https://example.com/v1", endpointErr
+	})
+	t.Cleanup(m.Shutdown)
+
+	gens, err := m.Generations(ctx)
+	require.NoError(t, err)
+	require.Len(t, gens, 2)
+	assert.Equal(t, "https://example.com/v1", gens[0].SearchEndpoint)
+	assert.Empty(t, gens[1].SearchEndpoint)
+	assert.Equal(t, 1, calls)
+
+	endpointErr = errors.New("unavailable")
+	gens, err = m.Generations(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, gens[0].SearchEndpoint)
+	endpointErr = nil
+	space = legacySpace(genB.Fingerprint())
+	gens, err = m.Generations(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, gens[0].SearchEndpoint)
+	resolveErr = errors.New("unavailable")
+	gens, err = m.Generations(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, gens[0].SearchEndpoint)
+	resolveErr = nil
+	activate = true
+	gens, err = m.Generations(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "active", gens[0].State)
+	assert.Empty(t, gens[0].SearchEndpoint)
+	assert.Empty(t, gens[1].SearchEndpoint)
+}
