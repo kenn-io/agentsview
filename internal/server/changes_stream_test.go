@@ -604,7 +604,7 @@ func TestChangeStreamCompletesPendingProjection(t *testing.T) {
 	for _, mode := range []string{"replay", "resume", "failure"} {
 		t.Run(mode, func(t *testing.T) {
 			te := setup(t)
-			for i := 0; i < 257; i++ {
+			for i := range 257 {
 				id := fmt.Sprintf("session-%03d", i)
 				te.seedSession(t, id, "sample", 1)
 				require.NoError(t, te.db.InsertMessages(t.Context(), []db.Message{{SessionID: id, Role: "user", Content: id, SourceUUID: id}}))

@@ -217,8 +217,7 @@ func exportConversationChanges(command *cobra.Command, options db.ConversationEx
 // daemon, whose startup sync would change what the export reads.
 func resumeConversationExport(command *cobra.Command) error {
 	err := initializeConversationExport(command)
-	var held writeOwnerLockHeldError
-	if errors.As(err, &held) {
+	if _, ok := errors.AsType[writeOwnerLockHeldError](err); ok {
 		return nil
 	}
 	return err

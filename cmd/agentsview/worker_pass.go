@@ -44,8 +44,10 @@ var errWorkerSpawn = errors.New("sync worker spawn failed")
 // process ever ran and no sync occurred. Both failure paths restore the writer
 // (and keep the flock) before returning, so callers treat it like
 // errWorkerSpawn: fall back to the in-process pass or retry later.
-var errWorkerHandoff = errors.New("sync worker handoff failed")
-var errWorkerPreparation = errors.New("sync worker preparation failed")
+var (
+	errWorkerHandoff     = errors.New("sync worker handoff failed")
+	errWorkerPreparation = errors.New("sync worker preparation failed")
+)
 
 // workerNeverRan reports whether an error occurred before the worker started.
 func workerNeverRan(err error) bool {

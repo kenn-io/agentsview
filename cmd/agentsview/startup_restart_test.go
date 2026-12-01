@@ -41,7 +41,7 @@ func TestDeferredProjectionFailureAndRetry(t *testing.T) {
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, io.Discard))
 	database, err := db.Open(t.Context(), cfg.DBPath)
 	require.NoError(t, err)
-	for i := 0; i < 256; i++ {
+	for i := range 256 {
 		require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: fmt.Sprintf("seed-%03d", i), Project: "sample", Machine: "local", Agent: "claude", StartedAt: new(string("2028-01-01T00:00:00Z"))}))
 	}
 	_, err = database.ContinueConversationExportInitialization(t.Context())
@@ -54,7 +54,7 @@ func TestDeferredProjectionFailureAndRetry(t *testing.T) {
 	}))
 	require.NoError(t, database.Close())
 	start := func() (string, func()) {
-		cmd := exec.Command(binary, "serve", "--skip-initial-sync", "--host=127.0.0.1", "--port=0", "--no-browser", "--no-update-check")
+		cmd := exec.CommandContext(context.WithoutCancel(t.Context()), binary, "serve", "--skip-initial-sync", "--host=127.0.0.1", "--port=0", "--no-browser", "--no-update-check")
 		configureRestartTestProcess(cmd)
 		require.NoError(t, cmd.Start())
 		done := make(chan error, 1)
@@ -74,7 +74,7 @@ func TestDeferredProjectionFailureAndRetry(t *testing.T) {
 				case <-done:
 				case <-time.After(30 * time.Second):
 				}
-				t.Error("server did not stop")
+				assert.Fail(t, "server did not stop")
 			}
 		}
 		t.Cleanup(stop)
@@ -138,7 +138,7 @@ func TestScopedPreparationFailurePreventsStartupFallback(t *testing.T) {
 	}, 30*time.Second, 100*time.Millisecond)
 	select {
 	case <-started:
-		t.Fatal("worker started after projection failure")
+		require.FailNow(t, "worker started after projection failure")
 	default:
 	}
 	assert.Contains(t, restartContents(t, base+"/api/v1/sessions/"+sessionID+"/messages"), "old transcript")

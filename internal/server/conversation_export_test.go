@@ -15,7 +15,7 @@ import (
 
 func TestInitializeConversationExportPublishesColdBatch(t *testing.T) {
 	te := setup(t)
-	for i := 0; i < 257; i++ {
+	for i := range 257 {
 		id := fmt.Sprintf("session-%03d", i)
 		te.seedSession(t, id, "alpha", 1)
 		require.NoError(t, te.db.InsertMessages(t.Context(), []db.Message{{SessionID: id, Role: "user", Content: id}}))

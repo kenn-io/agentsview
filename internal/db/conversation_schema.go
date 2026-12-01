@@ -105,9 +105,11 @@ func ensureConversationSchemaLocked(ctx context.Context, w *writerHandle) error 
 	return tx.Commit()
 }
 
-const conversationExportInitializedKey = "conversation_export_initialized"
-const conversationExportCursorKey = "conversation_export_cursor"
-const conversationExportBatchSize = 256
+const (
+	conversationExportInitializedKey = "conversation_export_initialized"
+	conversationExportCursorKey      = "conversation_export_cursor"
+	conversationExportBatchSize      = 256
+)
 
 type conversationExportCursor struct {
 	ID   string   `json:"id"`

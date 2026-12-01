@@ -23,7 +23,7 @@ func TestConversationExportRetriesPendingProjection(t *testing.T) {
 		t.Run(first, func(t *testing.T) {
 			dataDir := testDataDir(t)
 			database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
-			for i := 0; i < 257; i++ {
+			for i := range 257 {
 				id := fmt.Sprintf("session-%03d", i)
 				insertExportSessionsTestSession(t, database, db.Session{ID: id, Project: "sample", Machine: "local", Agent: "claude", StartedAt: new(string("2024-01-01T00:00:00Z"))})
 				require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{SessionID: id, Role: "user", Content: id}}))
