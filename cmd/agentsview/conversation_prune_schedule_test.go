@@ -12,14 +12,17 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 )
 
-type closedChurnWriter struct{ expiredErr, churnErr error }
+type closedChurnWriter struct {
+	expired, churned     int64
+	expiredErr, churnErr error
+}
 
 func (f closedChurnWriter) PruneExpiredConversationTombstones(context.Context, time.Time, time.Duration) (int64, error) {
-	return 7, f.expiredErr
+	return f.expired, f.expiredErr
 }
 
 func (f closedChurnWriter) PruneChurnedConversationTombstones(context.Context) (int64, error) {
-	return 3, f.churnErr
+	return f.churned, f.churnErr
 }
 
 func TestConversationPruneJobLogsCountsOnErrors(t *testing.T) {
@@ -34,10 +37,13 @@ func TestConversationPruneJobLogsCountsOnErrors(t *testing.T) {
 		wantErr error
 		log     string
 	}{
-		{"expired closed", closedChurnWriter{expiredErr: db.ErrWriterClosed}, nil, "pruned 7 expired and 0 churned"},
-		{"churn closed", closedChurnWriter{churnErr: db.ErrWriterClosed}, nil, "pruned 7 expired and 3 churned"},
-		{"expired error", closedChurnWriter{expiredErr: otherErr}, otherErr, "pruned 7 expired and 0 churned"},
-		{"churn error", closedChurnWriter{churnErr: otherErr}, otherErr, "pruned 7 expired and 3 churned"},
+		{"expired closed", closedChurnWriter{expired: 7, expiredErr: db.ErrWriterClosed}, nil, "pruned 7 expired and 0 churned"},
+		{"churn closed", closedChurnWriter{expired: 7, churned: 3, churnErr: db.ErrWriterClosed}, nil, "pruned 7 expired and 3 churned"},
+		{"expired error", closedChurnWriter{expired: 7, expiredErr: otherErr}, otherErr, "pruned 7 expired and 0 churned"},
+		{"churn error", closedChurnWriter{expired: 7, churned: 3, churnErr: otherErr}, otherErr, "pruned 7 expired and 3 churned"},
+		{"expired closed without changes", closedChurnWriter{expiredErr: db.ErrWriterClosed}, nil, ""},
+		{"churn closed without changes", closedChurnWriter{churnErr: db.ErrWriterClosed}, nil, ""},
+		{"error without changes", closedChurnWriter{churnErr: otherErr}, otherErr, "pruned 0 expired and 0 churned"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			output.Reset()
@@ -47,7 +53,11 @@ func TestConversationPruneJobLogsCountsOnErrors(t *testing.T) {
 			} else {
 				require.ErrorIs(t, err, tc.wantErr)
 			}
-			require.Contains(t, output.String(), tc.log)
+			if tc.log == "" {
+				require.Empty(t, output.String())
+			} else {
+				require.Contains(t, output.String(), tc.log)
+			}
 		})
 	}
 }

@@ -40,7 +40,7 @@ func conversationPruneJob(database interface {
 			if err == nil {
 				churned, err = database.PruneChurnedConversationTombstones(ctx)
 			}
-			if pruned > 0 || churned > 0 || err != nil {
+			if pruned > 0 || churned > 0 || (err != nil && !errors.Is(err, db.ErrWriterClosed)) {
 				log.Printf("conversation export: pruned %d expired and %d churned tombstones", pruned, churned)
 			}
 			if errors.Is(err, db.ErrWriterClosed) {
