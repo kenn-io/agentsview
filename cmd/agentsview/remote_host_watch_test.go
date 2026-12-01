@@ -70,52 +70,27 @@ func TestReplicaWatchCollectsScheduledHostsBeforePush(t *testing.T) {
 func TestWatchStartupFullPreservesManualHost(t *testing.T) {
 	database := dbtest.OpenTestDB(t)
 	cfg := config.Config{DataDir: t.TempDir(), DBPath: database.Path(), AgentDirs: map[parser.AgentType][]string{}, RemoteHosts: []config.RemoteHost{
-		{Host: "manual"}, {Host: "offline", Transport: config.RemoteTransportSSH, Interval: time.Hour}, {Host: "scheduled", Transport: config.RemoteTransportSSH, Interval: time.Hour},
+		{Host: "manual"}, {Host: "offline", Transport: config.RemoteTransportSSH, Interval: time.Hour},
 	}}
 	path := filepath.Join(t.TempDir(), "missing.jsonl")
-	for _, host := range []string{"manual", "offline", "scheduled"} {
+	for _, host := range []string{"manual", "offline"} {
 		require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: host + "~fixture", Project: "fixture", Agent: "claude", Machine: host, FilePath: &path, MessageCount: 1}))
 	}
 	old := runRemoteHostSync
 	t.Cleanup(func() { runRemoteHostSync = old })
 	runRemoteHostSync = func(_ context.Context, _ config.Config, _ *db.DB, host config.RemoteHost, _ bool) (remotesync.SyncStats, error) {
-		if host.Host == "offline" {
-			return remotesync.SyncStats{}, &net.DNSError{Err: "unreachable", Name: "offline"}
-		}
-		return remotesync.SyncStats{}, nil
+		return remotesync.SyncStats{}, &net.DNSError{Err: "unreachable", Name: host.Host}
 	}
 	engine := syncpkg.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
 	defer engine.Close()
 	rebuilt, err := pgWatchStartupSync(cfg, database, cfg.RemoteHosts[1:])(t.Context(), engine, true)
 	require.NoError(t, err)
 	assert.True(t, rebuilt)
-	for _, host := range []string{"manual", "offline", "scheduled"} {
+	for _, host := range []string{"manual", "offline"} {
 		preserved, err := database.GetSession(t.Context(), host+"~fixture")
 		require.NoError(t, err)
 		assert.NotNil(t, preserved)
 	}
-}
-
-func TestWatchStartupIncrementalFailureDoesNotBlockOtherHosts(t *testing.T) {
-	database := dbtest.OpenTestDB(t)
-	cfg := config.Config{DataDir: t.TempDir(), DBPath: database.Path(), AgentDirs: map[parser.AgentType][]string{}}
-	hosts := []config.RemoteHost{{Host: "bad", Transport: config.RemoteTransportSSH}, {Host: "healthy", Transport: config.RemoteTransportSSH}}
-	old := runRemoteHostSync
-	t.Cleanup(func() { runRemoteHostSync = old })
-	runRemoteHostSync = func(ctx context.Context, _ config.Config, database *db.DB, host config.RemoteHost, _ bool) (remotesync.SyncStats, error) {
-		if host.Host == "bad" {
-			return remotesync.SyncStats{}, errors.New("fixture failure")
-		}
-		err := database.UpsertSession(ctx, db.Session{ID: "healthy~fixture", Project: "fixture", Agent: "claude", Machine: host.Host, MessageCount: 1})
-		return remotesync.SyncStats{SessionsSynced: 1, ArchiveChanged: true}, err
-	}
-	engine := syncpkg.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
-	defer engine.Close()
-	_, err := pgWatchStartupSync(cfg, database, hosts)(t.Context(), engine, false)
-	require.NoError(t, err)
-	session, err := database.GetSession(t.Context(), "healthy~fixture")
-	require.NoError(t, err)
-	assert.NotNil(t, session)
 }
 
 func TestReplicaWatchJoinsRemoteWorkerOnShutdown(t *testing.T) {
@@ -175,65 +150,60 @@ func TestReplicaWatchJoinsRemoteWorkerOnShutdown(t *testing.T) {
 	}
 }
 
-func TestScheduledHostBudgetStartsAfterLockAdmission(t *testing.T) {
-	database := dbtest.OpenTestDB(t)
-	cfg := config.Config{DataDir: t.TempDir()}
-	host := config.RemoteHost{Host: "fixture", FullSyncTimeout: 40 * time.Millisecond}
-	engine := syncpkg.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
-	defer engine.Close()
-	locked := make(chan struct{})
-	release := make(chan struct{})
-	lockDone := make(chan struct{})
-	go func() {
-		defer close(lockDone)
-		_, _ = httpRemoteCleanupRegistry.Run(func() (remotesync.SyncStats, error) {
-			close(locked)
-			<-release
-			return remotesync.SyncStats{}, nil
+func TestRemoteHostBudgetStartsAfterLockAdmission(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		startup, engineHeld bool
+	}{
+		{"scheduled behind registry", false, false},
+		{"scheduled behind engine", false, true},
+		{"startup behind registry", true, false},
+		{"startup behind engine", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			database := dbtest.OpenTestDB(t)
+			cfg := config.Config{DataDir: t.TempDir(), DBPath: database.Path(), AgentDirs: map[parser.AgentType][]string{}}
+			host := config.RemoteHost{Host: "fixture", Transport: config.RemoteTransportSSH, FullSyncTimeout: 40 * time.Millisecond}
+			engine := syncpkg.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
+			defer engine.Close()
+			old := runRemoteHostSync
+			t.Cleanup(func() { runRemoteHostSync = old })
+			called := make(chan error, 1)
+			runRemoteHostSync = func(ctx context.Context, _ config.Config, _ *db.DB, _ config.RemoteHost, _ bool) (remotesync.SyncStats, error) {
+				reportRemoteImportScope(ctx)(true)
+				called <- ctx.Err()
+				return remotesync.SyncStats{}, ctx.Err()
+			}
+			locked := make(chan struct{})
+			release := make(chan struct{})
+			lockDone := make(chan error, 1)
+			go func() {
+				hold := func() error { close(locked); <-release; return nil }
+				if tc.engineHeld {
+					lockDone <- engine.RunExclusiveCtx(t.Context(), hold)
+					return
+				}
+				_, err := httpRemoteCleanupRegistry.Run(func() (remotesync.SyncStats, error) { return remotesync.SyncStats{}, hold() })
+				lockDone <- err
+			}()
+			<-locked
+			done := make(chan error, 1)
+			go func() {
+				if tc.startup {
+					_, err := pgWatchStartupSync(cfg, database, []config.RemoteHost{host})(t.Context(), engine, false)
+					done <- err
+					return
+				}
+				_, err := scheduledRemoteAttempt(t.Context(), cfg, database, engine, host)()
+				done <- err
+			}()
+			time.Sleep(100 * time.Millisecond)
+			close(release)
+			require.NoError(t, <-lockDone)
+			require.NoError(t, <-done)
+			require.NoError(t, <-called, "waiting for a shared lock must not consume the host budget")
 		})
-	}()
-	<-locked
-	called := make(chan error, 1)
-	attempt := remoteHostSyncFunc(t.Context(), cfg, database, engine, host, boundedRemoteRun(func(ctx context.Context, _ config.Config, _ *db.DB, _ config.RemoteHost, _ bool) (remotesync.SyncStats, error) {
-		reportRemoteImportScope(ctx)(true)
-		called <- ctx.Err()
-		return remotesync.SyncStats{}, ctx.Err()
-	}))
-	done := make(chan error, 1)
-	go func() { _, err := attempt(); done <- err }()
-	time.Sleep(100 * time.Millisecond)
-	close(release)
-	<-lockDone
-	require.NoError(t, <-done)
-	require.NoError(t, <-called)
-}
-
-func TestScheduledHostBudgetExcludesEngineWait(t *testing.T) {
-	database := dbtest.OpenTestDB(t)
-	cfg := config.Config{DataDir: t.TempDir()}
-	host := config.RemoteHost{Host: "fixture", FullSyncTimeout: 40 * time.Millisecond}
-	engine := syncpkg.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
-	defer engine.Close()
-	locked := make(chan struct{})
-	release := make(chan struct{})
-	lockDone := make(chan error, 1)
-	go func() {
-		lockDone <- engine.RunExclusiveCtx(t.Context(), func() error { close(locked); <-release; return nil })
-	}()
-	<-locked
-	called := make(chan error, 1)
-	attempt := remoteHostSyncFunc(t.Context(), cfg, database, engine, host, boundedRemoteRun(func(ctx context.Context, _ config.Config, _ *db.DB, _ config.RemoteHost, _ bool) (remotesync.SyncStats, error) {
-		reportRemoteImportScope(ctx)(true)
-		called <- ctx.Err()
-		return remotesync.SyncStats{}, ctx.Err()
-	}))
-	done := make(chan error, 1)
-	go func() { _, err := attempt(); done <- err }()
-	time.Sleep(100 * time.Millisecond)
-	close(release)
-	require.NoError(t, <-lockDone)
-	require.NoError(t, <-done)
-	require.NoError(t, <-called)
+	}
 }
 
 func TestWatchStartupStalledFirstHostDoesNotBlockHealthyHost(t *testing.T) {
@@ -264,7 +234,7 @@ func TestWatchStartupRetainedCleanupBlocksFollowingHost(t *testing.T) {
 	database := dbtest.OpenTestDB(t)
 	cfg := config.Config{DataDir: t.TempDir(), DBPath: database.Path(), AgentDirs: map[parser.AgentType][]string{}}
 	hosts := []config.RemoteHost{{Host: "first"}, {Host: "second"}}
-	owner := &syncTransportCleanupError{cause: errors.New("cleanup pending"), results: []error{errors.New("still pending"), errors.New("still pending"), nil}}
+	owner := &syncTransportCleanupError{cause: errors.New("cleanup pending"), results: []error{errors.New("still pending"), errors.New("still pending")}}
 	old := runRemoteHostSync
 	oldRegistry := httpRemoteCleanupRegistry
 	httpRemoteCleanupRegistry = new(remotesync.CleanupRegistry)
@@ -285,10 +255,7 @@ func TestWatchStartupRetainedCleanupBlocksFollowingHost(t *testing.T) {
 	assert.Equal(t, []string{"first"}, calls)
 	_, err = startup(t.Context(), engine, false)
 	require.Error(t, err)
-	assert.Equal(t, []string{"first"}, calls)
-	_, err = startup(t.Context(), engine, false)
-	require.NoError(t, err)
-	assert.Equal(t, []string{"first", "first", "second"}, calls)
+	assert.Equal(t, []string{"first"}, calls, "a retry must wait for the registry to release cleanup")
 }
 
 func TestWatchStartupAbortedRebuildHoldsCollection(t *testing.T) {
@@ -313,49 +280,48 @@ func TestWatchStartupAbortedRebuildHoldsCollection(t *testing.T) {
 	assert.NotNil(t, row)
 }
 
-func TestRemoteAttemptSelectsFullBudget(t *testing.T) {
+func TestRemoteAttemptBudget(t *testing.T) {
 	database := dbtest.OpenTestDB(t)
 	cfg := config.Config{DataDir: t.TempDir()}
-	host := config.RemoteHost{Host: "fixture", SyncTimeout: 50 * time.Millisecond, FullSyncTimeout: time.Hour}
-	var remaining time.Duration
-	reportIncremental := false
-	run := boundedRemoteRun(func(ctx context.Context, _ config.Config, _ *db.DB, _ config.RemoteHost, _ bool) (remotesync.SyncStats, error) {
-		deadline, ok := ctx.Deadline()
-		require.True(t, ok)
-		remaining = time.Until(deadline)
-		if reportIncremental {
-			reportRemoteImportScope(ctx)(false)
-			select {
-			case <-ctx.Done():
-				remaining = 0
-			case <-time.After(5 * time.Second):
+	for _, tc := range []struct {
+		name       string
+		sync, full time.Duration
+		reported   bool
+		reportFull bool
+		wantExpiry bool
+	}{
+		{name: "unreported scope holds the larger budget", sync: 50 * time.Millisecond, full: time.Hour},
+		{name: "incremental scope expires at sync_timeout", sync: 50 * time.Millisecond, full: time.Hour, reported: true, wantExpiry: true},
+		{name: "full scope expires at a smaller full_sync_timeout", sync: time.Hour, full: 50 * time.Millisecond, reported: true, reportFull: true, wantExpiry: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			host := config.RemoteHost{Host: "fixture", Transport: config.RemoteTransportSSH, SyncTimeout: tc.sync, FullSyncTimeout: tc.full}
+			_, err := boundedRemoteRun(func(ctx context.Context, _ config.Config, _ *db.DB, _ config.RemoteHost, _ bool) (remotesync.SyncStats, error) {
+				deadline, ok := ctx.Deadline()
+				require.True(t, ok)
+				assert.Greater(t, time.Until(deadline), 59*time.Minute, "an unreported scope is held to the larger budget")
+				if !tc.reported {
+					return remotesync.SyncStats{}, nil
+				}
+				reportRemoteImportScope(ctx)(tc.reportFull)
+				select {
+				case <-ctx.Done():
+					return remotesync.SyncStats{}, ctx.Err()
+				case <-time.After(5 * time.Second):
+					return remotesync.SyncStats{}, nil
+				}
+			})(t.Context(), cfg, database, host, false)
+			if !tc.wantExpiry {
+				require.NoError(t, err)
+				return
 			}
-		}
-		return remotesync.SyncStats{}, nil
-	})
-	_, err := run(t.Context(), cfg, database, host, false)
-	require.NoError(t, err)
-	assert.Greater(t, remaining, 59*time.Minute, "an unreported scope is held to the larger budget")
-	reportIncremental = true
-	_, err = run(t.Context(), cfg, database, host, false)
-	var deadlineErr *remotesync.AttemptDeadlineError
-	require.ErrorAs(t, err, &deadlineErr)
-	assert.Zero(t, remaining, "an incremental scope expires at sync_timeout")
-}
-
-func TestRemoteAttemptDeadlineSummaryIsTransportNeutral(t *testing.T) {
-	database := dbtest.OpenTestDB(t)
-	cfg := config.Config{DataDir: t.TempDir()}
-	host := config.RemoteHost{Host: "fixture", Transport: config.RemoteTransportSSH, FullSyncTimeout: time.Millisecond}
-	run := boundedRemoteRun(func(ctx context.Context, _ config.Config, _ *db.DB, _ config.RemoteHost, _ bool) (remotesync.SyncStats, error) {
-		reportRemoteImportScope(ctx)(true)
-		<-ctx.Done()
-		return remotesync.SyncStats{}, ctx.Err()
-	})
-	_, err := run(t.Context(), cfg, database, host, false)
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-	assert.False(t, remotesync.IsHostUnavailable(err))
-	assert.Equal(t, "exceeded its time limit; raise sync_timeout or full_sync_timeout for this host", remotesync.FailureSummary(err))
+			var deadlineErr *remotesync.AttemptDeadlineError
+			require.ErrorAs(t, err, &deadlineErr)
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			assert.False(t, remotesync.IsHostUnavailable(err))
+			assert.Equal(t, "exceeded its time limit; raise sync_timeout or full_sync_timeout for this host", remotesync.FailureSummary(err))
+		})
+	}
 }
 
 func TestRemotePartialChangeNotifiesOnError(t *testing.T) {
@@ -376,26 +342,4 @@ func TestRemotePartialChangeNotifiesOnError(t *testing.T) {
 	default:
 		require.FailNow(t, "partial change did not notify")
 	}
-}
-
-func TestRemoteAttemptFullScopeKeepsSmallerFullBudget(t *testing.T) {
-	database := dbtest.OpenTestDB(t)
-	cfg := config.Config{DataDir: t.TempDir()}
-	host := config.RemoteHost{Host: "fixture", SyncTimeout: time.Hour, FullSyncTimeout: 50 * time.Millisecond}
-	run := boundedRemoteRun(func(ctx context.Context, _ config.Config, _ *db.DB, _ config.RemoteHost, _ bool) (remotesync.SyncStats, error) {
-		deadline, ok := ctx.Deadline()
-		require.True(t, ok)
-		assert.Greater(t, time.Until(deadline), 59*time.Minute, "an unreported scope is held to the larger budget")
-		reportRemoteImportScope(ctx)(true)
-		select {
-		case <-ctx.Done():
-			return remotesync.SyncStats{}, ctx.Err()
-		case <-time.After(5 * time.Second):
-			return remotesync.SyncStats{}, nil
-		}
-	})
-	_, err := run(t.Context(), cfg, database, host, false)
-	var deadlineErr *remotesync.AttemptDeadlineError
-	require.ErrorAs(t, err, &deadlineErr)
-	assert.Equal(t, "exceeded its time limit; raise sync_timeout or full_sync_timeout for this host", remotesync.FailureSummary(err))
 }

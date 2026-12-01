@@ -840,7 +840,7 @@ func (b *localArchiveWriteBackend) ReplicaPushWatch(
 			var workers stdsync.WaitGroup
 			for _, host := range hosts {
 				workers.Go(func() {
-					attempt := remoteHostSyncFunc(ctx, b.appCfg, b.database, engine, host, boundedRemoteRun(runRemoteHostSync))
+					attempt := scheduledRemoteAttempt(ctx, b.appCfg, b.database, engine, host)
 					runRemoteHostSyncLoop(ctx, host.Host, host.Interval, notifyPartialRemote(attempt, emitter), emitter, nil, nil)
 				})
 			}
@@ -848,6 +848,12 @@ func (b *localArchiveWriteBackend) ReplicaPushWatch(
 		}
 	}
 	return watch.run(ctx)
+}
+
+// scheduledRemoteAttempt is one watcher pull of host: the shared locks first,
+// then the host's time budget, so waiting for the locks is never charged.
+func scheduledRemoteAttempt(ctx context.Context, cfg config.Config, database *db.DB, engine *syncpkg.Engine, host config.RemoteHost) func() (int, error) {
+	return remoteHostSyncFunc(ctx, cfg, database, engine, host, boundedRemoteRun(runRemoteHostSync))
 }
 
 func notifyPartialRemote(attempt func() (int, error), emitter syncpkg.Emitter) func() (int, error) {
