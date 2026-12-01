@@ -35,10 +35,8 @@ var (
 )
 
 // errWorkerSpawn marks a failure to start the worker process (locating the
-// executable, wiring stdout, or exec). Daemon call sites fall back to the
-// in-process path only when no worker ran (this error or errWorkerHandoff,
-// see workerNeverRan); a worker that ran and reported a non-ok result is
-// surfaced as-is rather than re-run in process.
+// executable, wiring stdout, or exec). Daemon call sites may fall back after
+// this error or errWorkerHandoff, once preparation has succeeded.
 var errWorkerSpawn = errors.New("sync worker spawn failed")
 
 // errWorkerHandoff marks a pre-launch handoff failure: closing the writer or
@@ -49,10 +47,7 @@ var errWorkerSpawn = errors.New("sync worker spawn failed")
 var errWorkerHandoff = errors.New("sync worker handoff failed")
 var errWorkerPreparation = errors.New("sync worker preparation failed")
 
-// workerNeverRan reports whether err marks a pass in which no worker process
-// ran: a spawn failure or a pre-launch handoff failure. Daemon call sites gate
-// their in-process fallback on it; a worker that ran and failed is surfaced
-// as-is rather than re-run.
+// workerNeverRan reports whether an error occurred before the worker started.
 func workerNeverRan(err error) bool {
 	return errors.Is(err, errWorkerSpawn) || errors.Is(err, errWorkerHandoff) || errors.Is(err, errWorkerPreparation)
 }
@@ -269,7 +264,8 @@ func prepareScopedConversationExport(ctx context.Context, database *db.DB) error
 
 // workerWritePassLocked hands the writer to a worker, then reacquires it even
 // when the worker fails. The caller holds the engine's exclusive sync lock.
-// Before launch, failures retain ownership and allow an in-process fallback.
+// Before launch, failures retain ownership. A failed preparation prevents
+// fallback because reparsing must wait for the projection.
 func workerWritePassLocked(
 	ctx context.Context,
 	recoveryCtx context.Context,

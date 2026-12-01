@@ -237,8 +237,8 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	// taking the write lock, so its allocation high-water returns to the OS
 	// instead of pinning the daemon. The daemon then opens the DB, starts the
 	// watcher, and closes the worker-to-watcher event gap below. The worker
-	// acquires the write lock the daemon has not taken yet; on any failure the
-	// daemon falls back to its in-process initial sync.
+	// acquires the write lock the daemon has not taken yet; a spawn failure
+	// falls back to the in-process initial sync.
 	var workerStartupResult workerResult
 	workerSyncDone := false
 	startupRebuild := false

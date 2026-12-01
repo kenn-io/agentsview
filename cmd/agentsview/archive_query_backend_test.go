@@ -343,59 +343,41 @@ func TestOfflineReportsWarnForPendingScopedUpgrade(t *testing.T) {
 	reader, err := openReadOnlyDBAllowScoped(t.Context(), config.Config{DBPath: path})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reader.Close()) })
-	backend := localArchiveQueryBackend{database: reader, offline: true, skipFreshData: true}
-	for name, run := range map[string]func(*testing.T){
-		"daily": func(t *testing.T) {
-			t.Helper()
-			_, err := backend.DailyUsage(t.Context(), dailyUsageQuery{NoDefaultRange: true})
-			require.NoError(t, err)
-		},
-		"activity": func(t *testing.T) {
-			t.Helper()
-			_, err := backend.ActivityReport(t.Context(), ActivityReportConfig{Preset: "day", Date: "2026-01-01", Timezone: "UTC"})
-			require.NoError(t, err)
-		},
-		"session": func(t *testing.T) {
-			t.Helper()
-			out, _, err := backend.SessionUsage(t.Context(), sessionUsageQuery{SessionID: "saved"})
-			require.NoError(t, err)
-			require.NotNil(t, out)
-			assert.Equal(t, 42, out.TotalOutputTokens)
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			stderr := captureStderr(t, func() { run(t) })
-			assert.Equal(t, 1, strings.Count(stderr, apiclient.ArchiveStaleWarning))
-		})
-	}
-}
-
-func TestLocalReportsWarnOnceWhileDaemonStarts(t *testing.T) {
-	database := dbtest.OpenTestDB(t)
-	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(t.Context(), "INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
-		return err
-	}))
 	cfg := config.Config{DataDir: runtimeTestDir(t)}
-	MarkDaemonStarting(t.Context(), cfg.DataDir)
-	t.Cleanup(func() { UnmarkDaemonStarting(cfg.DataDir) })
-	backend := localArchiveQueryBackend{cfg: cfg, database: database, offline: true}
-	for name, run := range map[string]func(*testing.T){
-		"daily": func(t *testing.T) {
-			t.Helper()
-			_, err := backend.DailyUsage(t.Context(), dailyUsageQuery{NoDefaultRange: true})
-			require.NoError(t, err)
-		},
-		"activity": func(t *testing.T) {
-			t.Helper()
-			_, err := backend.ActivityReport(t.Context(), ActivityReportConfig{Preset: "day", Date: "2026-01-01", Timezone: "UTC"})
-			require.NoError(t, err)
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			stderr := captureStderr(t, func() { run(t) })
-			assert.Equal(t, 1, strings.Count(stderr, apiclient.ArchiveStaleWarning))
-		})
+	backend := localArchiveQueryBackend{cfg: cfg, database: reader, offline: true, skipFreshData: true}
+	for _, starting := range []bool{false, true} {
+		backend.skipFreshData = !starting
+		if starting {
+			MarkDaemonStarting(t.Context(), cfg.DataDir)
+			defer UnmarkDaemonStarting(cfg.DataDir)
+		}
+		for name, run := range map[string]func(*testing.T){
+			"daily": func(t *testing.T) {
+				t.Helper()
+				_, err := backend.DailyUsage(t.Context(), dailyUsageQuery{NoDefaultRange: true})
+				require.NoError(t, err)
+			},
+			"activity": func(t *testing.T) {
+				t.Helper()
+				_, err := backend.ActivityReport(t.Context(), ActivityReportConfig{Preset: "day", Date: "2026-01-01", Timezone: "UTC"})
+				require.NoError(t, err)
+			},
+			"session": func(t *testing.T) {
+				t.Helper()
+				out, _, err := backend.SessionUsage(t.Context(), sessionUsageQuery{SessionID: "saved"})
+				require.NoError(t, err)
+				require.NotNil(t, out)
+				assert.Equal(t, 42, out.TotalOutputTokens)
+			},
+		} {
+			if starting && name == "session" {
+				continue
+			}
+			t.Run(name, func(t *testing.T) {
+				stderr := captureStderr(t, func() { run(t) })
+				assert.Equal(t, 1, strings.Count(stderr, apiclient.ArchiveStaleWarning))
+			})
+		}
 	}
 }
 

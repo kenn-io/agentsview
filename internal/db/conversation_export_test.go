@@ -1561,6 +1561,7 @@ func TestConversationExportGainedSourceIDWithOtherChanges(t *testing.T) {
 }
 
 func BenchmarkScopedConversationProjection(b *testing.B) {
+	b.ReportAllocs()
 	d := testDB(b)
 	require.NoError(b, d.Update(b.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(b.Context(), `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<90000)
@@ -1578,7 +1579,7 @@ func BenchmarkScopedConversationProjection(b *testing.B) {
 	b.ResetTimer()
 	for b.Loop() {
 		start := time.Now()
-		initialized, err := d.EnsureConversationExportInitialized(b.Context())
+		initialized, err := d.ContinueConversationExportInitialization(b.Context())
 		require.NoError(b, err)
 		require.True(b, initialized)
 		reader, err := OpenReadOnly(b.Context(), d.Path())
@@ -1586,6 +1587,9 @@ func BenchmarkScopedConversationProjection(b *testing.B) {
 		_, err = reader.ExportConversationChanges(b.Context(), ConversationExportOptions{Limit: 1})
 		require.NoError(b, err)
 		b.ReportMetric(float64(time.Since(start).Microseconds())/1000, "cold-export-ms")
+		_, err = d.EnsureConversationExportInitialized(b.Context())
+		require.NoError(b, err)
+		b.ReportMetric(float64(time.Since(start).Microseconds())/1000, "full-projection-ms")
 		start = time.Now()
 		_, err = reader.ExportConversationChanges(b.Context(), ConversationExportOptions{Limit: 1})
 		require.NoError(b, err)

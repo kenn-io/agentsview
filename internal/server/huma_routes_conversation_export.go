@@ -31,16 +31,7 @@ func (s *Server) humaInitializeConversationExport(
 	if !ok {
 		return nil, apiError(http.StatusNotImplemented, "not available in remote mode")
 	}
-	pending, err := local.ConversationExportPending(ctx)
-	if err != nil {
-		return nil, internalError("check conversation export", err)
-	}
-	var initialized bool
-	if pending {
-		initialized, err = local.ContinueConversationExportInitialization(ctx)
-	} else {
-		initialized, err = local.EnsureConversationExportInitialized(ctx)
-	}
+	initialized, err := local.ContinueConversationExportInitialization(ctx)
 	if err != nil {
 		if handled := handleHumaReadOnly(err); handled != nil {
 			return nil, handled
