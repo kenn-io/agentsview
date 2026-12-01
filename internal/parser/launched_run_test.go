@@ -46,6 +46,8 @@ func TestLaunchedRunID(t *testing.T) {
 		{"other agent's evidence", "codex exec hello", result, ""},
 		{"ID in a call that starts no run", "grep 'session id' ~/.codex/log.txt", banner, ""},
 		{"quoted launcher text", "echo 'codex exec hello'", banner, ""},
+		{"launch inside a launcher's argument", `codex exec "$(claude -p --session-id ` + launchedOther + ` x)"`, banner, ""},
+		{"quoted launcher in an argument stays text", `codex exec 'claude -p --session-id ` + launchedOther + `'`, banner, "codex:" + launchedID},
 		{"interactive session", "claude --session-id " + launchedID, "", ""},
 		{"codex exec resume", "codex exec resume " + launchedID, banner, ""},
 		{"codex exec resume with options", "codex exec --json resume --last", thread, ""},
@@ -92,6 +94,7 @@ func TestCodexTranscriptLaunchedRuns(t *testing.T) {
 	const parent = "019eb791-cf7d-75c1-8439-9ed74c122c80"
 	const codeModeClaude = "22222222-2222-4222-8222-222222222222"
 	const codeModeCodex = "33333333-3333-4333-8333-333333333333"
+	const lateBanner = "44444444-4444-4444-8444-444444444444"
 	codeModeCall := func(id, command string) string {
 		script := "const r = await tools.exec_command({cmd: " + strconv.Quote(command) + "}); text(r.output);"
 		return `{"type":"response_item","timestamp":"2026-10-01T10:00:06Z","payload":{"type":"custom_tool_call","name":"exec","call_id":"` + id + `","input":` + strconv.Quote(script) + `}}`
@@ -111,8 +114,11 @@ func TestCodexTranscriptLaunchedRuns(t *testing.T) {
 		codeModeOutput("call-4", "done\n"),
 		codeModeCall("call-5", "codex exec review"),
 		codeModeOutput("call-5", codexBannerFor(codeModeCodex)),
+		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call-6", map[string]any{"cmd": "codex exec long"}, "2026-10-01T10:00:08Z"),
+		testjsonl.CodexFunctionCallOutputJSON("call-6", "Process running with session ID 7", "2026-10-01T10:00:09Z"),
+		testjsonl.CodexFunctionCallOutputJSON("call-6", codexBannerFor(lateBanner), "2026-10-01T10:00:10Z"),
 	}, "\n") + "\n"
 	sess, _ := runCodexParserTest(t, "rollout-2026-10-01T10-00-00-"+parent+".jsonl", content, false)
 	require.NotNil(t, sess)
-	assert.Equal(t, []string{codeModeClaude, launchedOther, "codex:" + launchedID, "codex:" + codeModeCodex}, sess.LaunchedRuns)
+	assert.Equal(t, []string{codeModeClaude, launchedOther, "codex:" + launchedID, "codex:" + codeModeCodex, "codex:" + lateBanner}, sess.LaunchedRuns)
 }

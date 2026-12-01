@@ -131,7 +131,8 @@ func LaunchedRunID(input, output string) string {
 					ids[strings.ToLower(value)] = true
 				}
 			}
-			return false
+			// Walk into substitutions so a launch in an argument also counts.
+			return true
 		})
 	}
 	for _, command := range commands {

@@ -95,7 +95,7 @@ type codexSessionBuilder struct {
 	gitBranch                   string
 	gitRemote                   string
 	callNames                   map[string]string
-	launchedCalls               map[string]string
+	launchedCalls               map[string]*codexLaunchCall
 	launchedRuns                []string
 	agentSpawnCalls             map[string]string
 	agentWaitCalls              map[string]string
@@ -909,9 +909,11 @@ func (b *codexSessionBuilder) handleFunctionCall(
 	}
 	if callID != "" && call.Category == "Bash" && mentionsLauncher(inputJSON) {
 		if b.launchedCalls == nil {
-			b.launchedCalls = make(map[string]string)
+			b.launchedCalls = make(map[string]*codexLaunchCall)
 		}
-		b.launchedCalls[callID] = inputJSON
+		// A reused call ID starts a new call, so judge the previous one now.
+		b.judgeLaunchCall(callID)
+		b.launchedCalls[callID] = &codexLaunchCall{input: inputJSON}
 	}
 	toolCalls := []ParsedToolCall{call}
 	if name == "apply_patch" {
@@ -1025,9 +1027,9 @@ func (b *codexSessionBuilder) handleFunctionCallOutput(ctx context.Context,
 	defer b.forgetToolCall(callID)
 
 	output, raw := parseCodexFunctionOutput(payload, b.agent)
-	if input, ok := b.launchedCalls[callID]; ok {
-		delete(b.launchedCalls, callID)
-		b.addLaunchedRun(LaunchedRunID(input, codexOutputText(output, raw)))
+	// A call can report several results; its launch is judged on all of them.
+	if call := b.launchedCalls[callID]; call != nil {
+		call.output += codexOutputText(output, raw) + "\n"
 	}
 	if !output.Exists() {
 		if strings.TrimSpace(raw) == "" {
@@ -1106,17 +1108,29 @@ func codexOutputText(output gjson.Result, raw string) string {
 	return raw
 }
 
-func (b *codexSessionBuilder) addLaunchedRun(id string) {
-	if id != "" && !slices.Contains(b.launchedRuns, id) {
+// codexLaunchCall is a shell call that may start a run and the output of
+// every result it has reported so far.
+type codexLaunchCall struct {
+	input, output string
+}
+
+// judgeLaunchCall records the run a finished call started, if any.
+func (b *codexSessionBuilder) judgeLaunchCall(callID string) {
+	call := b.launchedCalls[callID]
+	if call == nil {
+		return
+	}
+	delete(b.launchedCalls, callID)
+	if id := LaunchedRunID(call.input, call.output); id != "" && !slices.Contains(b.launchedRuns, id) {
 		b.launchedRuns = append(b.launchedRuns, id)
 	}
 }
 
-// finishLaunchedRuns adds calls whose command alone names the run and
-// returns the session's runs in a stable order.
+// finishLaunchedRuns judges every call once all results are in and returns
+// the session's runs in a stable order.
 func (b *codexSessionBuilder) finishLaunchedRuns() []string {
-	for _, input := range b.launchedCalls {
-		b.addLaunchedRun(LaunchedRunID(input, ""))
+	for callID := range b.launchedCalls {
+		b.judgeLaunchCall(callID)
 	}
 	slices.Sort(b.launchedRuns)
 	return b.launchedRuns
