@@ -355,6 +355,7 @@ func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
 		}
 		database = reopened
 	}
+	database.SetReportingMachine(appCfg.ReportingMachineID)
 	if err := ensureExportSessionsPricing(ctx, database, appCfg); err != nil {
 		return err
 	}

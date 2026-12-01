@@ -532,9 +532,13 @@ func (db *DB) exportSessionSummariesTx(
 		})
 	}
 	if ids != nil {
+		local := ids.local
+		if db.reportingMachine != "" {
+			local = db.reportingMachine
+		}
 		for i := range resultRows {
 			row := &resultRows[i]
-			if ids.local != "" && ids.origin(row.Machine, archiveID) == ids.local && (row.Agent == "claude" || row.Agent == "codex") {
+			if ids.local != "" && local != "" && ids.origin(row.Machine, archiveID) == local && (row.Agent == "claude" || row.Agent == "codex") {
 				row.StartFolder = row.startCwd
 			}
 		}

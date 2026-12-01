@@ -26,7 +26,8 @@ Pass `--start-folders` to include `start_folder` for local Claude Code and Codex
 sessions. It is the first folder recorded by the session, even if its working
 folder changes later. An absent field means the folder is unknown, the session
 originated elsewhere, or the agent is unsupported. Keep these paths on the
-computer; conversation exports do not include them.
+computer; conversation exports do not include them. Repeat `--start-folders`
+on each cursor page.
 
 ## Output shapes
 
@@ -351,8 +352,9 @@ complete offline artifacts.
 Each cursor embeds the archive `database_id`, filter parameters, ordering,
 watermark, last keyset position, and limit. Version 7 cursors also carry snapshot and prefix digests.
 Combining `--cursor` with any query-affecting flag is an error. You can pair
-`--cursor` only with `--format`, `--json`, `--limit`, and `--wait`. You cannot
-pair it with `--project`, `--exclude-project`, `--machine`, `--git-branch`,
+`--cursor` only with `--format`, `--json`, `--limit`, `--wait`, and
+`--start-folders`. You cannot pair it with `--project`, `--exclude-project`,
+`--machine`, `--git-branch`,
 `--agent`, date filters, `--active-since`, message-count filters,
 `--include-one-shot`, `--include-automated`, `--include-children`, `--outcome`,
 `--health-grade`, `--min-tool-failures`, `--has-secret`, `--schema-version`, or `--all`.

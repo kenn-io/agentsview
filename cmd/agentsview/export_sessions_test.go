@@ -1632,3 +1632,23 @@ func TestExportSessionsStartFolders(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, stdout, `"start_folder":"/work/start"`)
 }
+
+func TestExportSessionsStartFoldersRestoredArchive(t *testing.T) {
+	const host = "00112233445566778899aabbccddeeff"
+	dataDir := testDataDir(t)
+	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte("reporting_machine_id = \""+host+"\"\n"), 0o600))
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
+	require.NoError(t, database.SetDatabaseIDForTest(t.Context(), "export-db"))
+	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "origin-a"))
+	for _, session := range []db.Session{
+		{ID: "restored", Project: "project", Machine: "local", Agent: "claude", StartCwd: "/old-host", MessageCount: 2, UserMessageCount: 2},
+		{ID: "host", Project: "project", Machine: host, Agent: "codex", StartCwd: "/current-host", MessageCount: 2, UserMessageCount: 2},
+	} {
+		insertExportSessionsTestSession(t, database, session)
+	}
+	require.NoError(t, database.Close())
+	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--start-folders", "--all")
+	require.NoError(t, err)
+	assert.Contains(t, stdout, "/current-host")
+	assert.NotContains(t, stdout, "/old-host")
+}

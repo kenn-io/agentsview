@@ -1449,8 +1449,8 @@ func (db *DB) SetEmptyCatalogPricing(
 	db.pricingConfigGen.Add(1)
 }
 
-// SetReportingMachine names the machine identity that per-machine reporting
-// exports report as this host. An archive restored on another computer keeps
+// SetReportingMachine names the machine identity that reporting and session
+// exports use for this host. An archive restored on another computer keeps
 // the installation identity of the computer it came from, and its history stays
 // attributed there; the new host's own sessions carry the identity named here.
 // Empty keeps the installation identity.

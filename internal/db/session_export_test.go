@@ -2685,7 +2685,7 @@ func TestSessionExportStartFolders(t *testing.T) {
 	_, err := d.getWriter().ExecContext(ctx, `INSERT OR REPLACE INTO pg_sync_state (key, value) VALUES ('artifact_local_installation_id', 'this-machine')`)
 	require.NoError(t, err)
 	for _, s := range []Session{
-		{ID: "a", Machine: "local", Agent: "claude", StartCwd: "/a/Desktop", Cwd: "/later", StartedAt: Ptr("2026-01-01T00:00:00Z")},
+		{ID: "a", Machine: "local", Agent: "claude", StartCwd: "/old", Cwd: "/later", StartedAt: Ptr("2026-01-01T00:00:00Z")},
 		{ID: "b", Machine: "local", Agent: "codex", StartCwd: "/b/Desktop", StartedAt: Ptr("2026-01-01T00:00:00Z")},
 		{ID: "foreign", Machine: "other-machine", Agent: "codex", StartCwd: "/foreign", StartedAt: Ptr("2026-01-01T00:00:00Z")},
 		{ID: "other-agent", Machine: "local", Agent: "cowork", StartCwd: "/other", StartedAt: Ptr("2026-01-01T00:00:00Z")},
@@ -2694,7 +2694,7 @@ func TestSessionExportStartFolders(t *testing.T) {
 	} {
 		insertExportSession(t, d, s)
 	}
-	require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Machine: "local", Agent: "claude", Cwd: "/new", StartedAt: Ptr("2026-01-01T00:00:00Z"), MessageCount: 1}))
+	require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Machine: "local", Agent: "claude", StartCwd: "/a/Desktop", Cwd: "/new", StartedAt: Ptr("2026-01-01T00:00:00Z"), MessageCount: 1}))
 	for id, tokens := range map[string]int{"a": 10, "b": 20} {
 		require.NoError(t, d.ReplaceSessionUsageEvents(ctx, id, []UsageEvent{{Source: "provider", Model: "model", InputTokens: tokens, OccurredAt: "2026-01-01T00:00:00Z"}}))
 	}
@@ -2738,6 +2738,7 @@ func TestSessionExportStartFolders(t *testing.T) {
 	assert.NotContains(t, string(data), "/a/Desktop")
 	_, err = d.getWriter().ExecContext(ctx, `DELETE FROM pg_sync_state WHERE key='artifact_local_installation_id'`)
 	require.NoError(t, err)
+	d.SetReportingMachine("this-machine")
 	noIdentity, err := d.ExportSessionSummaries(ctx, SessionExportOptions{StartFolders: true})
 	require.NoError(t, err)
 	for _, row := range noIdentity.Rows {

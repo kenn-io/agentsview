@@ -1,7 +1,7 @@
 {
   "version": 198,
   "bump": true,
-  "digest": "193849476d6ec4c9fae53b4a4c162cc3bdbd6c24afecaa1568282d7af6257235",
+  "digest": "1cca65ac664dda04ab7d5aad465180681f37f283276cfc68d88313761bc27faa",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "a78a35821ddca790da949aadc0217d71c285fad5d3e90496e2f3613f61b1cc6d"
@@ -22,7 +22,7 @@
       "implicit/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.pb": "75503fa6e29b4c41841cc67ad15599ac683af700f4ca04d9d8bfd6b4c6799875"
     },
     "augure-code": {
-      "2026/09/07/rollout-2026-09-07T14-02-01-3f2b1c9a-7d51-4e0a-9b2f-1c8a4d5e6f70.jsonl": "9e113e6d1c35a0b1b6d588a0102aa323d0f8a703a6221bfd3df3ccc1effd96e0"
+      "2026/09/07/rollout-2026-09-07T14-02-01-3f2b1c9a-7d51-4e0a-9b2f-1c8a4d5e6f70.jsonl": "4c1d21fb3382d2da84d2031be6d9643907a6b6a603aed4ac7bd7673edb6c1f21"
     },
     "augure-desktop": {
       "state.db#20260910_075655_ca54ab": "e987e2afd33234732c2ab2ce8fd525628a9137464ad36e580a3e34b5a41f471a"
@@ -75,8 +75,8 @@
       "11111111-2222-3333-4444-555555555555.json": "6594ee468b10aad4b57611c8c225f8f0240d136f51f042399cb00cc1f7ca7b16"
     },
     "cowork": {
-      "org/ws/local_50000000-0000-4000-8000-000000000001/.claude/projects/-sessions-demo/c0000000-0000-4000-8000-000000000001.jsonl": "239a62f3817933ded05a51cf132781cfb745be3cbb467e80a4125ac8c8cc2479",
-      "org/ws/local_50000000-0000-4000-8000-000000000001/.claude/projects/-sessions-demo/c0000000-0000-4000-8000-000000000001/subagents/agent-0000000000000001.jsonl": "6d498439ccda6927bac1fb90f42caf7c99df7e16447c05220adc1c90faa88532"
+      "org/ws/local_50000000-0000-4000-8000-000000000001/.claude/projects/-sessions-demo/c0000000-0000-4000-8000-000000000001.jsonl": "72476be42115479265cb9424efdf93e1355736dba6394e6e957166edd5d5b187",
+      "org/ws/local_50000000-0000-4000-8000-000000000001/.claude/projects/-sessions-demo/c0000000-0000-4000-8000-000000000001/subagents/agent-0000000000000001.jsonl": "76129fc1aa259703bda02cc35ca8ee536e274b0a31a22f329088e40f0e7dd6c9"
     },
     "crush": {
       "crush.db#session": "3105e04ca7d4103399f40dc1be59833a26e5133c1ee3a8a0e5d105243617cf37"
@@ -188,7 +188,7 @@
       "encoded-cwd/session-omp.jsonl": "c359948aec5deed303cf46dfe5048c58123353cb72cdf8f844cc1927a8890dcc"
     },
     "open-interpreter": {
-      "2026/11/05/rollout-2026-11-05T19-12-21-01a1ad20-5c4f-7010-9529-8716a3356361.jsonl": "b7f6f8a4b40843534981dbc08f77517c5ead079d75ef335606193c60305d1cc2"
+      "2026/11/05/rollout-2026-11-05T19-12-21-01a1ad20-5c4f-7010-9529-8716a3356361.jsonl": "159e909c321b3abe16e8851a2de80b281375d7a872bcfec3c9e603bb3a4c8f52"
     },
     "openclaude": {
       "project/blank_thinking_usage.jsonl": "c003a18e2e9a7e81c437589643362b9d9df0ae688b27ab3339576e2799b46eb2",
@@ -242,7 +242,7 @@
       "main/sessions/abc-123.jsonl": "4f9f973fe4d9b543fa2c861872df7764c91fc467ff101b45377c085bd4e3bd07"
     },
     "qoder": {
-      "project/11111111-1111-4111-8111-111111111111.jsonl": "91b6733bf2b49932c2de54deab726532058ae8cb917495ce71c04e78131f6525"
+      "project/11111111-1111-4111-8111-111111111111.jsonl": "dc5e79ea96a5f5eb611a7765ff1271c777e135bce0499c7739862bde14ddd746"
     },
     "qwen": {
       "project/chats/session-123.jsonl": "27684db88e877811cfd519eb6989725c883d114ba80462865eb0592b48ce0df4"
@@ -269,8 +269,8 @@
       "workspaceStorage/hash/state.vscdb": "847d68ea2c2bed07e401c1ffb5a85e6b1c3e3807a102fac13ffee5efb700de61"
     },
     "traex": {
-      "2026/06/11/rollout-2026-06-11T12-44-06-3f2b1c9a-7d51-4e0a-9b2f-1c8a4d5e6f70.jsonl": "558cfa411efe40a470e55b1193ea37d382f525bc7f5b94e26adb0a0a6f632289",
-      "2026/08/01/rollout-2026-08-01T18-07-04-019fbcca-9fd4-7d20-83dc-0762b2f839b3.jsonl": "107e1ab8773c98baa514f6b00ed154f1dc00032bef04338bb471739ef5de3fb5"
+      "2026/06/11/rollout-2026-06-11T12-44-06-3f2b1c9a-7d51-4e0a-9b2f-1c8a4d5e6f70.jsonl": "5c9a38a8eea6ec5dfe85bfe2730ca1ba4bbf640833d409a79ef66adfaf5fa258",
+      "2026/08/01/rollout-2026-08-01T18-07-04-019fbcca-9fd4-7d20-83dc-0762b2f839b3.jsonl": "165b0ea121bced2e8db5b895143fbed4272f1fef2d7c438dd5d40fde8f4f90a0"
     },
     "vibe": {
       "session_20260613_123456_abc123def/messages.jsonl": "3a26c0d4b9d04855aea969092a5e078d800b86cd777aa00b1ccd0d074dbe717b"

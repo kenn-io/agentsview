@@ -65,6 +65,7 @@ type dagEntry struct {
 	uuid       string
 	parentUuid string
 	entryType  string // "user" or "assistant"
+	cwd        string
 	lineIndex  int
 	line       string
 	timestamp  time.Time
@@ -461,6 +462,7 @@ func claudeParseFile(
 			uuid:       uuid,
 			parentUuid: parentUuid,
 			entryType:  strings.Clone(entryType),
+			cwd:        strings.Clone(gjson.GetBytes(lineBytes, "cwd").Str),
 			lineIndex:  lineIndex,
 			line:       line,
 			timestamp:  ts,
@@ -2023,6 +2025,14 @@ func parseDAG(
 		}
 		meta.applyTo(&sess)
 		sess.LaunchedRuns = launchedRuns(messages)
+		// A fork owns only its branch's entries, not its parent's first folder.
+		sess.StartCwd = ""
+		for _, entry := range branchEntries {
+			if entry.entryType == "user" {
+				sess.StartCwd = entry.cwd
+				break
+			}
+		}
 		if err := accumulateMessageTokenUsageContext(
 			ctx, &sess, messages,
 		); err != nil {

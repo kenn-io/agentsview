@@ -474,7 +474,7 @@ func TestParseClaudeSession_MetadataOnForkSessions(
 
 	// Fork from b
 	forkMsgs := []map[string]any{
-		{"type": "user", "timestamp": "2024-01-01T10:01:00Z", "uuid": "fork-u1", "parentUuid": "b", "message": map[string]any{"content": "forked question"}},
+		{"type": "user", "timestamp": "2024-01-01T10:01:00Z", "uuid": "fork-u1", "parentUuid": "b", "cwd": "/private", "message": map[string]any{"content": "forked question"}},
 		{"type": "assistant", "timestamp": "2024-01-01T10:01:01Z", "uuid": "fork-a1", "parentUuid": "fork-u1", "message": map[string]any{"content": []map[string]any{{"type": "text", "text": "forked answer"}}}},
 	}
 	for _, m := range forkMsgs {
@@ -488,6 +488,8 @@ func TestParseClaudeSession_MetadataOnForkSessions(
 	require.NoError(t, err)
 	require.Len(t, results, 2, "expected main + fork result")
 
+	assert.Equal(t, "/workspace", results[0].Session.StartCwd)
+	assert.Equal(t, "/private", results[1].Session.StartCwd)
 	// Both sessions should carry the same source metadata.
 	for i, r := range results {
 		s := r.Session
