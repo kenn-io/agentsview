@@ -1,6 +1,12 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { StatusBar, Tooltip, autoReposition, dismissable } from "@kenn-io/kit-ui";
+  import {
+    StatusBar,
+    Tooltip,
+    autoReposition,
+    dismissable,
+    floatingPopoverStyle,
+  } from "@kenn-io/kit-ui";
   import { m } from "../../i18n/index.js";
   import { sync } from "../../stores/sync.svelte.js";
   import { perf } from "../../stores/perf.svelte.js";
@@ -88,7 +94,6 @@
   // A remote failure opens its full text on click, tap or Enter and stays
   // open until dismissed; a hover tooltip closes right after a touch tap.
   const REMOTE_PANEL_ID = "remote-sync-detail";
-  const REMOTE_PANEL_GAP = 8;
   let openRemoteHost = $state<string | null>(null);
   let remotePanelEl = $state<HTMLElement>();
   let remotePanelStyle = $state("");
@@ -107,14 +112,16 @@
     const trigger = host ? remoteTriggers[host] : undefined;
     if (!host || !panel || !trigger) return;
     const place = () => {
-      const rect = trigger.getBoundingClientRect();
-      const width = panel.offsetWidth;
-      const left = Math.max(
-        REMOTE_PANEL_GAP,
-        Math.min(rect.right - width, window.innerWidth - width - REMOTE_PANEL_GAP),
-      );
-      const top = Math.max(REMOTE_PANEL_GAP, rect.top - panel.offsetHeight - REMOTE_PANEL_GAP);
-      remotePanelStyle = `left: ${left}px; top: ${top}px`;
+      remotePanelStyle = floatingPopoverStyle({
+        trigger: trigger.getBoundingClientRect(),
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        popoverWidth: panel.offsetWidth,
+        popoverHeight: panel.offsetHeight,
+        align: "end",
+        placement: "above",
+        triggerGap: 8,
+      });
     };
     place();
     const stopRepositioning = autoReposition(() => [panel, trigger], place);
@@ -317,7 +324,7 @@
         aria-controls={openRemote?.host === host.host ? REMOTE_PANEL_ID : undefined}
         onclick={() => toggleRemoteHost(host.host)}
       >
-        <span class="sync-error remote-sync-error" role="alert">{host.text}</span>
+        <span class="sync-error remote-sync-error">{host.text}</span>
       </button>
     {/each}
     {#if openRemote}
@@ -388,11 +395,11 @@
     font-weight: 500;
   }
 
-  /* The counts keep only their own width, so the right group, where sync
-     failures sit, gets the rest of the bar. Below 760px the counts are
-     hidden and the empty section would otherwise hold half the bar.
-     The extra class outranks kit-ui's scoped rule. */
-  :global(.kit-status-bar .kit-status-bar__section.kit-status-bar__section--left) {
+  /* While a remote host is failing, the counts keep only their own width,
+     so the right group, where the failures sit, gets the rest of the bar.
+     Below 760px the counts are hidden and the empty section would otherwise
+     hold half the bar. The extra class outranks kit-ui's scoped rule. */
+  :global(.kit-status-bar:has(.remote-sync-trigger) .kit-status-bar__section.kit-status-bar__section--left) {
     flex: 0 1 auto;
   }
 
@@ -401,7 +408,7 @@
      the rest scrolls in by swipe or keyboard focus instead of being cut off
      out of reach. The Perf toggle's auto margin keeps the group
      right-aligned whenever it fits. */
-  :global(.kit-status-bar .kit-status-bar__section.kit-status-bar__section--right) {
+  :global(.kit-status-bar .kit-status-bar__section.kit-status-bar__section--right:has(.remote-sync-trigger)) {
     justify-content: flex-start;
     overflow-x: auto;
     scrollbar-width: none;
@@ -464,8 +471,11 @@
     overflow-wrap: anywhere;
   }
 
-  .perf-toggle {
+  :global(.kit-status-bar__section--right:has(.remote-sync-trigger)) .perf-toggle {
     margin-left: auto;
+  }
+
+  .perf-toggle {
     height: 18px;
     display: flex;
     align-items: center;

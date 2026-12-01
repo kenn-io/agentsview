@@ -13,6 +13,7 @@ import type {
   SyncSyncStats as SyncStats,
   DbStats as Stats,
   VersionInfo,
+  RemoteHostStatus,
 } from "../api/generated/index.js";
 import type { DbSessionTiming as SessionTiming } from "../api/generated/index.js";
 
@@ -58,7 +59,7 @@ class SyncStore {
   upgradePending: boolean = $state(false);
   writesPaused: boolean = $state(false);
 
-  remoteHosts: { host: string; last_sync: string; last_error: string }[] = $state([]);
+  remoteHosts: RemoteHostStatus[] = $state([]);
   syncing: boolean = $state(false);
   // Message from the last sync or resync that failed, cleared when one
   // succeeds. The header Sync button has no other place to report it.
