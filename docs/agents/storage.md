@@ -102,14 +102,14 @@ handing a scoped pass to a worker, or starting a standalone worker, the writer
 initializes a cold conversation export index so reads can use it during the
 pass. A full, authoritative sync pass deletes the key, even when individual
 sources failed to parse. Incremental passes, aborted passes, and passes with
-provider failures or deferred sources leave it in place.
-Writable servers keep serving saved rows while affected sources reparse and mark
-archive-data API responses with `X-Agentsview-Archive-Stale: true`. This header
-warns that some rows may be old; it does not set `archive_stale` or request a
-full rebuild. `/sync/status` reports the durable marker as `upgrade_pending` and
-the live writer barrier separately as `writes_paused`. A failed pass can reopen
-the writer and clear `writes_paused` while `upgrade_pending` remains true.
-Writes that reach a closed writer receive HTTP 503 with `Retry-After: 5`.
+provider failures or deferred sources leave it in place. Writable servers keep
+serving saved rows while affected sources reparse and mark archive-data API
+responses with `X-Agentsview-Archive-Stale: true`. This header warns that some
+rows may be old; it does not set `archive_stale` or request a full rebuild.
+`/sync/status` reports the durable marker as `upgrade_pending` and the live
+writer barrier separately as `writes_paused`. A failed pass can reopen the
+writer and clear `writes_paused` while `upgrade_pending` remains true. Writes
+that reach a closed writer receive HTTP 503 with `Retry-After: 5`.
 
 The replacement archive's writer raises `wal_autocheckpoint` to 128 MiB of pages
 for the bulk load; the live writer keeps SQLite's 1,000-page default. The
@@ -300,13 +300,13 @@ from stored messages, through the daemon when one owns the archive. It commits
 recent sessions first, then the rest in batches. A cursor resumes interrupted
 work, and each batch receives later revisions. A whole-session export reports
 pending while its session awaits projection. A writable change stream finishes
-pending batches before replaying messages. Once the first batch commits,
-message writes maintain the index in their own transactions. A rebuild copies
-the source's cold or active state and pending cursor with the archive identity
+pending batches before replaying messages. Once the first batch commits, message
+writes maintain the index in their own transactions. A rebuild copies the
+source's cold or active state and pending cursor with the archive identity
 before any other copy, and copies between archives in different states fail.
-Session-level records (policy gaps, deletion, project changes) stay transactional
-in both states. Copied orphans and trash use the same stored records; absent
-source files do not make their archived text unavailable.
+Session-level records (policy gaps, deletion, project changes) stay
+transactional in both states. Copied orphans and trash use the same stored
+records; absent source files do not make their archived text unavailable.
 
 Archive refresh seeks live conversation rows by `(session_id, ordinal)` through
 `idx_conversation_messages_ordinal`, which excludes removed rows. Keep this
@@ -399,9 +399,9 @@ content still contains the thinking.
   `is_content` set, and payload loads restore it from the payload's content.
 - PostgreSQL and ClickHouse replicas keep no marker. They rewrite existing
   copies once from schema setup, guarded by the `dialogue_dedupe_v1` and
-  `agentsview_dialogue_deduplicated` metadata keys. The ClickHouse mutation
-  must write `''` beneath the NULL; an UPDATE to plain NULL keeps the old
-  string under the null mask.
+  `agentsview_dialogue_deduplicated` metadata keys. The ClickHouse mutation must
+  write `''` beneath the NULL; an UPDATE to plain NULL keeps the old string
+  under the null mask.
 
 Data version 146 reparses providers with dialogue classification in place,
 including the shared Codex parser. Retained sources that cannot be reparsed keep
@@ -667,20 +667,20 @@ written.
   the orphan and trash copies. Keep the two in step when either changes.
 - Copied tool renderings use exact reconstructed text where possible. When
   stored inputs cannot reconstruct a recognizable tool rendering, transcript
-  projection keeps the preceding prose and tool label but discards the
-  remaining message tail, whose argument boundaries are unknown.
+  projection keeps the preceding prose and tool label but discards the remaining
+  message tail, whose argument boundaries are unknown.
 - Usage-only rows retain normalized context/output token values and their
   presence flags as well as `token_usage`; model-mix totals use these columns.
 - PostgreSQL pushes record `prompt_evidence_discarded` per session from the
-  source archive policy. Automation audits preserve the stored verdict only
-  when this marker explains the missing prompt evidence. Full-content rows
-  remain eligible for corrections.
+  source archive policy. Automation audits preserve the stored verdict only when
+  this marker explains the missing prompt evidence. Full-content rows remain
+  eligible for corrections.
 - Usage-only mode disables vector building, serving, and export. Opening the
-  writable archive clears the local message and recall indexes under the
-  vector write lock. PostgreSQL pushes clear all generations of indexed
-  content for owned sessions, including sessions already deleted locally.
-  Cleanup finds candidates in PostgreSQL and rechecks ownership under the
-  session lock before deleting them.
+  writable archive clears the local message and recall indexes under the vector
+  write lock. PostgreSQL pushes clear all generations of indexed content for
+  owned sessions, including sessions already deleted locally. Cleanup finds
+  candidates in PostgreSQL and rechecks ownership under the session lock before
+  deleting them.
 - Compute derived values (signals, secret findings) from the projected messages
   so a later recompute from stored rows reproduces them.
 
@@ -744,21 +744,20 @@ their backend.
 1. Create `internal/<name>` with a `Store` that implements `db.Store` with
    `ReadOnly() bool` returning true, a `Sync` (or similar) that implements
    `storage.Pusher`, and a `Backend` struct that implements `storage.Replica`.
-   `ValidateTarget` runs before any local work; put connection rules the
-   backend enforces up front there (ClickHouse rejects plaintext remote URLs
-   without `allow_insecure`), and return nil when there are none. Use
+   `ValidateTarget` runs before any local work; put connection rules the backend
+   enforces up front there (ClickHouse rejects plaintext remote URLs without
+   `allow_insecure`), and return nil when there are none. Use
    `internal/postgres/backend.go` and `internal/clickhouse/backend.go` as the
    two worked examples. The push returns `storage.PushResult` and reports
    progress as `storage.PushProgress`; a backend without a vector phase sets
-   `Vectors.Skipped`. Route catalog reads through `readbase.NewCatalog` with
-   an adapter implementing every `readbase.CatalogBackend` method; route
+   `Vectors.Skipped`. Route catalog reads through `readbase.NewCatalog` with an
+   adapter implementing every `readbase.CatalogBackend` method; route
    ClickHouse-style analytics through `readbase.NewAnalytics`. Route
-   ClickHouse-style session and transcript reads through
-   `readbase.NewSessions`, with every `readbase.SessionsBackend` SQL method
-   explicitly forwarding to shared `readbase.SessionQueries` builders or
-   supplying specialized SQL. ClickHouse embeds `readbase.MirrorStubs`;
-   PostgreSQL uses `readbase.ReadOnlyStubs`. Keep typed loaders in the
-   backend.
+   ClickHouse-style session and transcript reads through `readbase.NewSessions`,
+   with every `readbase.SessionsBackend` SQL method explicitly forwarding to
+   shared `readbase.SessionQueries` builders or supplying specialized SQL.
+   ClickHouse embeds `readbase.MirrorStubs`; PostgreSQL uses
+   `readbase.ReadOnlyStubs`. Keep typed loaders in the backend.
 1. Add the config section and its resolvers in `internal/config` the way
    `[pg]`/`[pg.NAME]` and `[clickhouse]` work: a struct, `Resolve<Name>`,
    `Resolve<Name>Target`, and `<Name>TargetNames`. `Backend.Targets` and
@@ -768,20 +767,20 @@ their backend.
    add the compile-time assertions in `internal/backendcontract/contract.go`.
 1. Add the CLI verb in `cmd/agentsview/cli.go` with
    `newReplicaCommand(<name>.Backend{}, extra...)`. That gives `<name> push`,
-   `<name> push --watch`, `<name> status`, and `<name> serve` from
-   `replica.go` and `replica_watch.go` with no new command code. Backend-only
-   verbs (like `pg vectors`) are the `extra` commands. A background service
-   needs a `serviceKind` entry in `pg_service_manager.go`.
+   `<name> push --watch`, `<name> status`, and `<name> serve` from `replica.go`
+   and `replica_watch.go` with no new command code. Backend-only verbs (like
+   `pg vectors`) are the `extra` commands. A background service needs a
+   `serviceKind` entry in `pg_service_manager.go`.
 1. Regenerate the OpenAPI document and clients with
    `cd frontend && npm run generate:api`, then add the backend's generated
    daemon operation to `replicaPushOperations` in
-   `cmd/agentsview/daemon_push.go`. The daemon route `/api/v1/push/<name>`
-   comes from the registry; `internal/server` needs no change.
+   `cmd/agentsview/daemon_push.go`. The daemon route `/api/v1/push/<name>` comes
+   from the registry; `internal/server` needs no change.
    `TestReplicaBackendsHaveDaemonPushOperations` fails until the entry exists.
 1. Add tests: a `Backend` unit test for target mapping (no database), the
-   backend's own tagged integration tests, and an entry in the classifier
-   wiring guard (`classifier_wiring_test.go`) if the backend opens stores
-   through a variable not named `backend`.
+   backend's own tagged integration tests, and an entry in the classifier wiring
+   guard (`classifier_wiring_test.go`) if the backend opens stores through a
+   variable not named `backend`.
 
 ### Vector search on a replica
 
@@ -842,9 +841,9 @@ Keep identity-only corrections in the reporting digest. The wire contract is in
 [reporting exports](../reporting-export.md#project-identity-evidence).
 
 - Keep observable behavior and query shape aligned between SQLite,
-  PostgreSQL/CockroachDB, and ClickHouse. Match queries, indexes,
-  aggregations, filters and ordering unless a documented SQL or storage layout
-  constraint requires a difference.
+  PostgreSQL/CockroachDB, and ClickHouse. Match queries, indexes, aggregations,
+  filters and ordering unless a documented SQL or storage layout constraint
+  requires a difference.
 - Do not fix correctness in only one backend unless the user limits the task to
   that backend. If implementations must differ, explain why and preserve the
   same behavior. Performance work follows
@@ -868,24 +867,23 @@ Keep identity-only corrections in the reporting digest. The wire contract is in
   retain their separate live revision fence.
 - All three backends share activity report assembly and session usage selection
   in `internal/activity`. Explicit inputs supply usage, candidate streams,
-  message counts and project maps; SQL, pricing, caches and read lifetimes
-  stay in each backend. Daily usage query strategies and aggregation loops
-  remain per backend.
+  message counts and project maps; SQL, pricing, caches and read lifetimes stay
+  in each backend. Daily usage query strategies and aggregation loops remain per
+  backend.
 - ClickHouse Activity reports select, price, and sum usage in SQL with
   `readActivityUsageSums` in `internal/clickhouse`. Go resolves each model to
-  its rates over the range as a schedule of segments; SQL picks a row's
-  segment and pricing band and does the integer cost math. The schedule and
-  the assembly of the summed groups live in
-  `internal/readbase/activityusage.go`. The SQLite and PostgreSQL reports keep
-  the Go rules in `internal/activity`, because the SQL was slower for them on
-  a one-year archive of 30,000 sessions:
-    - SQLite: the usage step took 6.2 s in SQL and 0.99 s in Go, 6.3x slower. One
-      sort of the 600,000 usage rows already takes 1.1 s, and the rules need
-      several. The runs SQL took 11.1 s against 1.9 s for the Go pairing, 5.8x
-      slower, even with an inexact stand-in for `last_value(... IGNORE NULLS)`,
-      which SQLite lacks.
-    - PostgreSQL: the usage selection alone took 1.86 s at best, against about 1 s
-      for the whole Go usage step, at least 1.9x slower.
+  its rates over the range as a schedule of segments; SQL picks a row's segment
+  and pricing band and does the integer cost math. The schedule and the assembly
+  of the summed groups live in `internal/readbase/activityusage.go`. The SQLite
+  and PostgreSQL reports keep the Go rules in `internal/activity`, because the
+  SQL was slower for them on a one-year archive of 30,000 sessions:
+  - SQLite: the usage step took 6.2 s in SQL and 0.99 s in Go, 6.3x slower. One
+    sort of the 600,000 usage rows already takes 1.1 s, and the rules need
+    several. The runs SQL took 11.1 s against 1.9 s for the Go pairing, 5.8x
+    slower, even with an inexact stand-in for `last_value(... IGNORE NULLS)`,
+    which SQLite lacks.
+  - PostgreSQL: the usage selection alone took 1.86 s at best, against about 1 s
+    for the whole Go usage step, at least 1.9x slower.
 
 PostgreSQL saves current-range inputs at graceful close, with 256 MiB per file
 and total, and refreshes changed sessions after restart. On a cache hit, reports
@@ -905,8 +903,8 @@ reported cost wins.
 
 - Decide in Go, after the catalog lookup, through `db.ReportedCostForPricing`.
   SQL cannot see the catalog, so SQL that zeroes billable tokens or sums
-  explicit costs must treat recorded rows as unpriced and carry the figure in
-  a separate `recorded_cost_microdollars` column (ClickHouse does this).
+  explicit costs must treat recorded rows as unpriced and carry the figure in a
+  separate `recorded_cost_microdollars` column (ClickHouse does this).
 - Message rows select no cost in SQL. SQLite and PostgreSQL scanners fill it
   from the token JSON with `db.MessageRecordedCost`; ClickHouse extracts it in
   SQL and stores it in `usage_messages.usage_recorded_cost` and the snapshot
@@ -1325,14 +1323,14 @@ raw ID's tail, the text after its last `:` or `~` (`db.SessionIDTail`), so each
 backend filters on that tail before it checks the exact suffix forms:
 
 - SQLite and PostgreSQL index the tail expression as `idx_sessions_id_tail`. The
-  query must repeat the indexed expression exactly. PostgreSQL installs it as
-  a [push preparation index](#postgresql-push-preparation-indexes), so a
+  query must repeat the indexed expression exactly. PostgreSQL installs it as a
+  [push preparation index](#postgresql-push-preparation-indexes), so a
   restricted publisher keeps pushing and lookups scan until an owner installs
   it.
 - ClickHouse keeps an `id_tail` bloom filter skipping index on `sessions`. The
   candidate subquery reads with `final = 0` because FINAL widens each matching
-  granule to every overlapping key range in other parts. The outer read
-  applies FINAL by primary key.
+  granule to every overlapping key range in other parts. The outer read applies
+  FINAL by primary key.
 
 `internal/dbtest` `AssertRawSuffix` checks the same cases on every backend.
 
@@ -1640,9 +1638,9 @@ text. Go judges the rest with `signals.IsFrustrationMarker`:
 - prompts with any other rune;
 - every prompt when the server encoding is not UTF8. The store reads the
   encoding on open and runs `pgFrustrationGoPromptsSQL`, which binds only the
-  session IDs: PostgreSQL converts parameters to the server encoding before
-  the query runs, and the alphabet pattern holds runes LATIN1 and similar
-  encodings lack;
+  session IDs: PostgreSQL converts parameters to the server encoding before the
+  query runs, and the alphabet pattern holds runes LATIN1 and similar encodings
+  lack;
 - plain prompts longer than 16 KiB after code fences are stripped, when a cheap
   bound cannot rule out the all-capitals rule.
 
@@ -1650,8 +1648,8 @@ The SQL follows `IsFrustrationMarker` step by step. Port it with these rules:
 
 - PostgreSQL patterns are POSIX ARE and CockroachDB patterns are RE2, so use
   only syntax both read the same way. `\b` means backspace in ARE, and the ARE
-  word escapes and `lower()` follow the server locale. Write word boundaries
-  as `(^|[^0-9A-Za-z_])` and `($|[^0-9A-Za-z_])`, letters as ASCII case pairs,
+  word escapes and `lower()` follow the server locale. Write word boundaries as
+  `(^|[^0-9A-Za-z_])` and `($|[^0-9A-Za-z_])`, letters as ASCII case pairs,
   whitespace as the ASCII class `unicode.IsSpace` accepts, and non-ASCII runes
   as literal characters.
 - Measure lengths with `octet_length`; Go compares bytes.
@@ -1664,12 +1662,12 @@ The SQL follows `IsFrustrationMarker` step by step. Port it with these rules:
   The caps rule is therefore ruled out with a bound: all-capital words are at
   most the `[A-Z]{2,}` runs, and words of two or more letters are at least 32
   per match of 32 such words in a row and at least `FrustrationCapsMinWords`.
-  The caps-run count divided by `FrustrationCapsMinWords` is tested first.
-  When that bound is below the threshold, so is the exact ratio. SQL counts
-  every word for unresolved prompts of at most 16 KiB, which covers typed
-  prompts and short prompts after a fenced paste. Longer prompts use the
-  32-word bound before falling back to Go. `translate()` is slower still (42
-  s), so the SQL never uses it.
+  The caps-run count divided by `FrustrationCapsMinWords` is tested first. When
+  that bound is below the threshold, so is the exact ratio. SQL counts every
+  word for unresolved prompts of at most 16 KiB, which covers typed prompts and
+  short prompts after a fenced paste. Longer prompts use the 32-word bound
+  before falling back to Go. `translate()` is slower still (42 s), so the SQL
+  never uses it.
 
 On a fixture of 2,500 sessions with 41,162 prompts (484 MiB of prompt text, 1.9%
 of it outside the plain alphabet), one Signals load with an empty memo took 4.1
@@ -1690,12 +1688,12 @@ own metadata, which is why the docs below call the database a mirror.
 - SQLite is the archive. `clickhouse push` writes ClickHouse. `clickhouse serve`
   queries ClickHouse for the HTTP API and UI. Vectors ride the same push:
   `vector_generations`, `vector_documents`, `vector_chunks`, and
-  `vector_push_state` are ReplacingMergeTree tables keyed by config
-  fingerprint and source archive, and the searcher ranks chunks with an exact
+  `vector_push_state` are ReplacingMergeTree tables keyed by config fingerprint
+  and source archive, and the searcher ranks chunks with an exact
   `cosineDistance` scan (no vector similarity index yet; the query already has
-  the `ORDER BY distance LIMIT` shape that index accelerates). Dashboard
-  writes (rename, trash, insights, stars, pins) return `db.ErrReadOnly` and
-  stay on SQLite. Never delete, drop, truncate, or recreate SQLite to handle a
+  the `ORDER BY distance LIMIT` shape that index accelerates). Dashboard writes
+  (rename, trash, insights, stars, pins) return `db.ErrReadOnly` and stay on
+  SQLite. Never delete, drop, truncate, or recreate SQLite to handle a
   ClickHouse schema or data-version change. Design decisions live in
   [ClickHouse push and serve](../internal/clickhouse-mirror.md).
 - Keep push order per batch: insert dependents, then
@@ -1715,57 +1713,57 @@ own metadata, which is why the docs below call the database a mirror.
   Store every ClickHouse push cursor and version in the mirror's
   `sync_metadata`. Never store ClickHouse sync state in SQLite.
 - A watch push for changed files (`PushOptions.SkipIfUnchanged`) writes nothing
-  when the archive holds no change for the mirror, and `Sync.EnsureSchema`
-  skips the schema step while the mirror's tables, server, and stored exchange
-  probe match what this process last prepared. When a push starts writing
-  something new, add the local change it writes to `unchangedSinceLastPush`,
-  or a watch never pushes it before the interval push. See
+  when the archive holds no change for the mirror, and `Sync.EnsureSchema` skips
+  the schema step while the mirror's tables, server, and stored exchange probe
+  match what this process last prepared. When a push starts writing something
+  new, add the local change it writes to `unchangedSinceLastPush`, or a watch
+  never pushes it before the interval push. See
   [ClickHouse push and serve](../internal/clickhouse-mirror.md#decisions).
 - A push that rewrote at least `compactionShare` of the live messages runs
-  `OPTIMIZE TABLE ... FINAL` on `compactionTables` (`compactAfterRewrite`).
-  Add every new table a session push rewrites to that list. Compaction
-  failures are logged and never fail the push. See
+  `OPTIMIZE TABLE ... FINAL` on `compactionTables` (`compactAfterRewrite`). Add
+  every new table a session push rewrites to that list. Compaction failures are
+  logged and never fail the push. See
   [Compaction after a large rewrite](../internal/clickhouse-mirror.md#compaction-after-a-large-rewrite).
 - ClickHouse cannot change `index_granularity` or other read-only table settings
   on an existing table. Changing one means rebuilding the table without losing
   rows, as `rebuildUsageSnapshots` does; see
   [Snapshot table granularity](../internal/clickhouse-mirror.md#snapshot-table-granularity).
 - Every mirrored table is `ReplacingMergeTree(push_version)`. Every connection
-  sets `final = 1` and, unless the URL sets it, `max_threads = 8`. Do not
-  write `FINAL` in query text. One exception: a lookup may collect sort keys
-  in an `IN` subquery with `SETTINGS final = 0` and let the outer read apply
-  FINAL, because a skipping index loses most of its effect under FINAL (see
-  [Raw session ID lookups](#raw-session-id-lookups)). `clickhouse serve` keeps
-  a separate 4-connection pool for the session list, sidebar filters, and
+  sets `final = 1` and, unless the URL sets it, `max_threads = 8`. Do not write
+  `FINAL` in query text. One exception: a lookup may collect sort keys in an
+  `IN` subquery with `SETTINGS final = 0` and let the outer read apply FINAL,
+  because a skipping index loses most of its effect under FINAL (see
+  [Raw session ID lookups](#raw-session-id-lookups)). `clickhouse serve` keeps a
+  separate 4-connection pool for the session list, sidebar filters, and
   one-session reads (`pageQueryContext`); dashboard, Usage, report, and search
-  scans use the main pool (`queryContext`), sized by the URL's
-  `max_open_conns` (default 12). `OpenForAdmin` bootstraps through the server
-  `default` database; do not ping a DSN-path database that does not exist yet.
+  scans use the main pool (`queryContext`), sized by the URL's `max_open_conns`
+  (default 12). `OpenForAdmin` bootstraps through the server `default` database;
+  do not ping a DSN-path database that does not exist yet.
 - Derived tables (`usage_messages`, `terminal_event_snapshots`) are
   insert-maintained by materialized views and keyed by
-  `ReplacingMergeTree(revision)`, where live rows use an odd revision above
-  the backfill's even one. `usage_messages` rows count when they are at or
-  above `sessions.content_version`, because messages land before the session
-  row is published, a push that keeps a session's messages republishes only
-  its row, and a push that appends messages keeps the older rows at their
-  versions. `terminal_event_snapshots` rows match `sessions.push_version`
-  exactly. Any read that pairs a session with its dependent rows compares them
-  with `content_version`, never `push_version`, and a check that rejects
-  unpublished rows bounds them by `sessions.rows_version`, the newest version
-  the session row published. A materialized view runs inside the insert and
-  reads joined tables in full, so filter a joined table to the inserted
-  block's sessions. Create and update long-lived views through `ensureView`,
-  which replaces the query of a view an older release created. Views never see
-  deletes; `deleteMirrorSessions` clears the derived tables. Startup backfills
-  record completion in `sync_metadata` only after finishing, never modify
-  source tables, and must stay safe to repeat. See the
+  `ReplacingMergeTree(revision)`, where live rows use an odd revision above the
+  backfill's even one. `usage_messages` rows count when they are at or above
+  `sessions.content_version`, because messages land before the session row is
+  published, a push that keeps a session's messages republishes only its row,
+  and a push that appends messages keeps the older rows at their versions.
+  `terminal_event_snapshots` rows match `sessions.push_version` exactly. Any
+  read that pairs a session with its dependent rows compares them with
+  `content_version`, never `push_version`, and a check that rejects unpublished
+  rows bounds them by `sessions.rows_version`, the newest version the session
+  row published. A materialized view runs inside the insert and reads joined
+  tables in full, so filter a joined table to the inserted block's sessions.
+  Create and update long-lived views through `ensureView`, which replaces the
+  query of a view an older release created. Views never see deletes;
+  `deleteMirrorSessions` clears the derived tables. Startup backfills record
+  completion in `sync_metadata` only after finishing, never modify source
+  tables, and must stay safe to repeat. See the
   [Activity report reads](../internal/clickhouse-mirror.md#activity-report-reads)
   design section.
 - Usage reads add priced sums from `usage_rollup`, built from `prepared_usage`
   under the same stamp, and rank only the rows the rollup does not sum. A read
-  must return what it returns without the rollup; when a condition cannot
-  hold, read without it. Any change to how usage rows are deduplicated, dated,
-  or priced must also change the rollup's build and read SQL, and the
+  must return what it returns without the rollup; when a condition cannot hold,
+  read without it. Any change to how usage rows are deduplicated, dated, or
+  priced must also change the rollup's build and read SQL, and the
   `usage_rollup_chtest_test.go` comparisons must keep passing. See
   [Usage rollup](../internal/clickhouse-mirror.md#usage-rollup).
 - `clickhouse push` stores per-session dashboard facts on `sessions`
@@ -1778,31 +1776,30 @@ own metadata, which is why the docs below call the database a mirror.
   republishes the session rows below that version. SQLite and PostgreSQL still
   scan. See [Dashboard facts](../internal/clickhouse-mirror.md#dashboard-facts).
 - Activity report queries receive the selected session IDs as the
-  `activity_candidate_ids` external table on the request context. Do not
-  rebuild candidate discovery inside later queries, and never materialize a
-  recursive CTE.
+  `activity_candidate_ids` external table on the request context. Do not rebuild
+  candidate discovery inside later queries, and never materialize a recursive
+  CTE.
 - Design ClickHouse SQL for MergeTree. Do not paste PostgreSQL queries
-  unchanged. Orphan filters must treat `parent_session_id IS NULL` as an
-  orphan (`NULL NOT IN (...)` is unknown).
+  unchanged. Orphan filters must treat `parent_session_id IS NULL` as an orphan
+  (`NULL NOT IN (...)` is unknown).
 - clickhouse-go inlines every bound argument into the statement text, and the
   server rejects statements over `max_query_size` (256 KiB by default). Never
-  build an `IN (...)` list from a set the database already selected, such as
-  the sessions matching a filter or the Claude snapshot keys of those
-  sessions. Embed the selecting predicate as a subquery (`chSessionSet`) or
-  derive the keys in a CTE instead. Chunked lists (`db.QueryChunkedSize`) are
-  for sets that arrive from outside the database, and they bound entry count,
-  not bytes.
+  build an `IN (...)` list from a set the database already selected, such as the
+  sessions matching a filter or the Claude snapshot keys of those sessions.
+  Embed the selecting predicate as a subquery (`chSessionSet`) or derive the
+  keys in a CTE instead. Chunked lists (`db.QueryChunkedSize`) are for sets that
+  arrive from outside the database, and they bound entry count, not bytes.
 - Do not add skipping indexes or projections for time ranges or text search on
-  session-keyed tables such as `messages` and `usage_messages`. Session IDs
-  are random, so each granule mixes sessions from unrelated dates, and every
-  part spans the whole key range. Under `final = 1` the exact-mode expansion
+  session-keyed tables such as `messages` and `usage_messages`. Session IDs are
+  random, so each granule mixes sessions from unrelated dates, and every part
+  spans the whole key range. Under `final = 1` the exact-mode expansion
   (`use_skip_indexes_if_final_exact_mode`) adds back most granules an index
   skipped, and projections are not read at all. On a 4.4M-message mirror a
   minmax on `messages.timestamp` skipped none of 541 granules, the former
-  `usage_messages` minmax made the Activity usage read 1.2x to 3.4x slower,
-  and a `text` index on `messages.content` made `ILIKE` search about 3x slower
-  with 3.5x the memory while adding 24% to storage, 3x to insert time, and 5x
-  to merge time. Before adding an index, measure the real query with
+  `usage_messages` minmax made the Activity usage read 1.2x to 3.4x slower, and
+  a `text` index on `messages.content` made `ILIKE` search about 3x slower with
+  3.5x the memory while adding 24% to storage, 3x to insert time, and 5x to
+  merge time. Before adding an index, measure the real query with
   `EXPLAIN indexes = 1` under `final = 1`, on more than one part.
 
 ### ClickHouse test fixtures
@@ -1862,12 +1859,12 @@ Because each test owns a database, the tests run in parallel:
 
 - Start a new `pgtest` test with `t.Parallel()` and get its database from
   `testPGURL(t)`, or `PGTestURL(t)` in the external `postgres_test` package.
-  Subtests inherit an ancestor test's database when one already exists;
-  sibling subtests whose parent did not create a database each get their own.
+  Subtests inherit an ancestor test's database when one already exists; sibling
+  subtests whose parent did not create a database each get their own.
   `isolatedPGDatabase(t)` returns another, separate database.
 - A test that only needs a schema to exist before it starts gets its database
-  from `testPGSchemaURL(t, schema)`. On PostgreSQL that database is a copy of
-  a template in which `EnsureSchema` already created `schema`. Copying and the
+  from `testPGSchemaURL(t, schema)`. On PostgreSQL that database is a copy of a
+  template in which `EnsureSchema` already created `schema`. Copying and the
   test's own `EnsureSchema`, which finds the schema current, take about 20 ms;
   creating the schema takes about 90 ms. `testPGStoreURL(t)` does this for the
   store schema, and `newHostedFixture` does it for tenants through
@@ -1879,31 +1876,31 @@ Because each test owns a database, the tests run in parallel:
 - The first call decides a test's database. A test that calls `testPGURL(t)`
   before `testPGSchemaURL` gets an empty database.
 - Setup helpers that drop and recreate their schema skip both when
-  `takeFreshSchemaCopy(t, dsn, schema)` reports an untouched copy, and reset
-  the schema on later calls, such as one per subtest.
+  `takeFreshSchemaCopy(t, dsn, schema)` reports an untouched copy, and reset the
+  schema on later calls, such as one per subtest.
 - Tests of how `EnsureSchema` creates, upgrades, or repairs a schema use
   `testPGURL(t)`, so the code under test runs on an empty database.
 - CockroachDB has no `CREATE DATABASE ... TEMPLATE`, so there every test gets an
   empty database and creates its schema itself.
 - Leave out `t.Parallel()` when the test changes process-wide state, such as
-  `t.Setenv`, `time.Local`, `log.SetOutput`, `db.SetUserAutomationPrefixes`,
-  or `pricing.SetConfiguredAliases`. Go runs those tests one at a time before
-  the parallel ones start.
+  `t.Setenv`, `time.Local`, `log.SetOutput`, `db.SetUserAutomationPrefixes`, or
+  `pricing.SetConfiguredAliases`. Go runs those tests one at a time before the
+  parallel ones start.
 - Roles are server-wide. Give each role a name no other test uses.
 - Concurrent tests share the server's connections and lock table. Hosted schema
   creation and cleanup can exhaust lock memory (SQLSTATE 53200) with 12
-  concurrent tests on a default 100-connection server. Each database-owning
-  test holds a slot while its databases exist, and subtests inherit an
-  ancestor's held slot. PostgreSQL permits the smaller of
-  `max_connections / 8` and `max_connections * max_locks_per_transaction / 2048`
-  slots, with at least one slot. The default settings permit three slots, so
-  the CI service and `docker-compose.test.yml` set
-  `max_locks_per_transaction=256`, which permits 12. Slot files in the system
-  temporary directory, keyed by server address, share this limit across test
-  processes. CockroachDB has no shared lock table and no slots.
+  concurrent tests on a default 100-connection server. Each database-owning test
+  holds a slot while its databases exist, and subtests inherit an ancestor's
+  held slot. PostgreSQL permits the smaller of `max_connections / 8` and
+  `max_connections * max_locks_per_transaction / 2048` slots, with at least one
+  slot. The default settings permit three slots, so the CI service and
+  `docker-compose.test.yml` set `max_locks_per_transaction=256`, which permits
+  12\. Slot files in the system temporary directory, keyed by server address,
+  share this limit across test processes. CockroachDB has no shared lock table
+  and no slots.
 - Run CockroachDB with an in-memory store
-  (`start-single-node --store=type=mem,size=4GiB`). Schema setup takes about
-  10 s per test there, against 86 s on a disk store.
+  (`start-single-node --store=type=mem,size=4GiB`). Schema setup takes about 10
+  s per test there, against 86 s on a disk store.
 
 Use `make test-postgres` to start a disposable container and run the suite. The
 same lease applies to PostgreSQL. Use `make postgres-up` and
