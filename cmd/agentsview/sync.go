@@ -230,7 +230,10 @@ func doSync(ctx context.Context, cfg SyncConfig) (hadRemoteFailures bool) {
 	defer closeWriteDB(database, writeLock)
 
 	if cfg.Host != "" {
-		if err := runRemoteSyncOnce(ctx, appCfg, database, remoteHosts[0], cfg.Full); err != nil {
+		progress := newRemoteProgressPrinter(os.Stdout, time.Now)
+		err := runRemoteSyncOnce(ctx, appCfg, database, remoteHosts[0], cfg.Full, progress.Print)
+		progress.Finish()
+		if err != nil {
 			reportRemoteFailures([]remoteHostFailure{{Host: remoteHosts[0], Err: err}})
 			return true
 		}
@@ -301,6 +304,7 @@ type remoteProgressPrinter struct {
 	started  time.Time
 	inPlace  bool
 	finished bool
+	warnings map[string]bool
 }
 
 const remoteLocalSyncProgressLabel = "Syncing local sessions"
@@ -334,6 +338,15 @@ func (p *remoteProgressPrinter) Print(progress sync.Progress) {
 	if strings.HasPrefix(label, "Synced ") ||
 		strings.HasPrefix(label, "Skipped ") ||
 		strings.HasPrefix(label, remotesync.WarningPrefix) {
+		if strings.HasPrefix(label, remotesync.WarningPrefix) {
+			if p.warnings == nil {
+				p.warnings = make(map[string]bool)
+			}
+			if p.warnings[label] {
+				return
+			}
+			p.warnings[label] = true
+		}
 		p.finishCurrent()
 		fmt.Fprintf(p.w, "  %s\n", label)
 		return
@@ -432,10 +445,10 @@ func syncLocalAndRemotes(
 // --host path and the configured-hosts fan-out.
 func runRemoteSyncOnce(
 	ctx context.Context, appCfg config.Config, database *db.DB,
-	rh config.RemoteHost, full bool,
+	rh config.RemoteHost, full bool, progress sync.ProgressFunc,
 ) error {
 	_, err := runRemoteSyncTransport(
-		ctx, appCfg, database, rh, full,
+		ctx, appCfg, database, rh, full, progress,
 	)
 	return err
 }
@@ -446,9 +459,10 @@ func runRemoteSyncTransport(
 	database *db.DB,
 	rh config.RemoteHost,
 	full bool,
+	progress sync.ProgressFunc,
 ) (remotesync.SyncStats, error) {
 	return runRemoteSyncTransportWithCleanup(
-		ctx, appCfg, database, rh, full, true,
+		ctx, appCfg, database, rh, full, true, progress,
 	)
 }
 
@@ -459,12 +473,13 @@ func runRemoteSyncTransportWithCleanup(
 	rh config.RemoteHost,
 	full bool,
 	acquireHTTPCleanup bool,
+	progress sync.ProgressFunc,
 ) (remotesync.SyncStats, error) {
 	if !acquireHTTPCleanup {
-		return runRemoteHostSync(ctx, appCfg, database, rh, full)
+		return runRemoteHostSync(ctx, appCfg, database, rh, full, progress)
 	}
 	return httpRemoteCleanupRegistry.Run(func() (remotesync.SyncStats, error) {
-		return runRemoteHostSync(ctx, appCfg, database, rh, full)
+		return runRemoteHostSync(ctx, appCfg, database, rh, full, progress)
 	})
 }
 
@@ -526,6 +541,7 @@ var runRemoteHostSync = func(
 	database *db.DB,
 	rh config.RemoteHost,
 	full bool,
+	progress sync.ProgressFunc,
 ) (remotesync.SyncStats, error) {
 	source, err := remotesource.For(rh, remotesource.Options{
 		Version: version, DataDir: appCfg.DataDir,
@@ -545,14 +561,12 @@ var runRemoteHostSync = func(
 		DataDir:                 appCfg.DataDir,
 		DB:                      database,
 		BlockedResultCategories: appCfg.ResultContentBlockedCategories,
-		Progress:                func(p sync.Progress) { printRemoteWarning(os.Stdout, p) },
+		Progress: func(p sync.Progress) {
+			if progress != nil && strings.HasPrefix(p.Detail, remotesync.WarningPrefix) {
+				progress(p)
+			}
+		},
 	}.Run(ctx)
-}
-
-func printRemoteWarning(w io.Writer, p sync.Progress) {
-	if strings.HasPrefix(p.Detail, remotesync.WarningPrefix) {
-		fmt.Fprintf(w, "  %s\n", p.Detail)
-	}
 }
 
 // remoteHostFailure records a configured remote host that failed
@@ -672,7 +686,7 @@ func runConfiguredLocalAndRemotes(
 					hosts, forceFull, progress,
 					func(rh config.RemoteHost, remoteFull bool) error {
 						_, err := runRemoteSyncTransport(
-							ctx, appCfg, database, rh, remoteFull,
+							ctx, appCfg, database, rh, remoteFull, progress,
 						)
 						return err
 					},

@@ -31867,6 +31867,7 @@ type RemoteSyncResponse struct {
 	ErrorCode  *string             `json:"error_code,omitempty"`
 	Failures   []RemoteSyncFailure `json:"failures,omitempty"`
 	LocalStats *SyncSyncStats      `json:"local_stats,omitempty"`
+	Warnings   []string            `json:"warnings,omitempty"`
 }
 
 func (r RemoteSyncResponse) Validate() error {

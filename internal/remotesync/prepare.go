@@ -480,7 +480,9 @@ func (hs RemoteSync) prepare(
 	if err := hs.DB.RecordRemoteMachineOrigin(ctx, hs.Host, targets.InstallationID); err != nil {
 		return nil, fmt.Errorf("record origin of %s: %w", hs.Host, err)
 	}
-	if hs.Host != "" && hs.Host != "local" && config.ValidateInstallationID(targets.InstallationID) != nil {
+	if hs.Host == "local" && config.ValidateInstallationID(targets.InstallationID) != nil {
+		hs.reportProgressDetail(WarningPrefix + `remote "local" sends no installation identity and its sessions are credited to this installation, so combined reports may count them twice. Rename this remote and upgrade AgentsView on it for future syncs; existing sessions remain credited to this installation.`)
+	} else if hs.Host != "local" && config.ValidateInstallationID(targets.InstallationID) != nil {
 		origin, err := hs.DB.GetSyncState(ctx, db.MachineOriginKeyPrefix+hs.Host)
 		if err != nil {
 			return nil, fmt.Errorf("record origin of %s: %w", hs.Host, err)

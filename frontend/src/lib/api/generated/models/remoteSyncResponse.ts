@@ -9,4 +9,5 @@ export interface RemoteSyncResponse {
   error_code?: string;
   failures?: RemoteSyncFailure[];
   local_stats?: SyncSyncStats;
+  warnings?: string[];
 }

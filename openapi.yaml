@@ -6954,6 +6954,10 @@ components:
           type: array
         local_stats:
           $ref: "#/components/schemas/SyncSyncStats"
+        warnings:
+          items:
+            type: string
+          type: array
       type: object
     RemotesyncArchiveRequest:
       additionalProperties: false

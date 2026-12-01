@@ -75,6 +75,34 @@ func TestPrepareWarnsWhenRemoteSendsNoIdentity(t *testing.T) {
 	}
 }
 
+func TestPrepareWarnsAboutReservedRemoteName(t *testing.T) {
+	server := newCurrentProtocolServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/remote-sync/targets":
+			_, _ = w.Write([]byte(`{}`))
+		case "/api/v1/remote-sync/manifest":
+			_, _ = w.Write([]byte(`{"files":[]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "active.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	var warnings []string
+	prepared, err := (RemoteSync{Host: "local", Source: HTTPSource{URL: server.URL}, DataDir: t.TempDir(), DB: database, Progress: func(p syncpkg.Progress) {
+		if strings.HasPrefix(p.Detail, "Warning: ") {
+			warnings = append(warnings, p.Detail)
+		}
+	}}).Prepare(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, prepared.Close())
+	require.Len(t, warnings, 1)
+	assert.Contains(t, warnings[0], "Rename this remote")
+	assert.Contains(t, warnings[0], "upgrade AgentsView")
+}
+
 // The collector records the installation identity the remote reports, so
 // reporting names the host's sessions by the origin the host's own archive
 // uses.

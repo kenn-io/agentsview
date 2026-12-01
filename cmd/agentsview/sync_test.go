@@ -895,7 +895,7 @@ token = "remote-token"
 	originalHTTP := runRemoteHostSync
 	runRemoteHostSync = func(
 		_ context.Context, _ config.Config, _ *db.DB,
-		rh config.RemoteHost, full bool,
+		rh config.RemoteHost, full bool, _ agentsync.ProgressFunc,
 	) (remotesync.SyncStats, error) {
 		httpCalls++
 		assert.Equal(t, config.RemoteHost{Host: "one-box", URL: "https://one.example.test", Token: "remote-token"}, rh)
@@ -1028,7 +1028,7 @@ func TestRunRemoteSyncOnceDispatchesHTTP(t *testing.T) {
 	err := runRemoteSyncOnce(t.Context(), config.Config{}, nil, config.RemoteHost{
 		Host: "devbox", Transport: config.RemoteTransportHTTP,
 		URL: "http://devbox:8080", Token: "remote-token",
-	}, true)
+	}, true, nil)
 
 	require.NoError(t, err)
 	assert.Equal(t, "http://devbox:8080", called.URL)
@@ -1064,7 +1064,7 @@ destination = "user@ssh-box.example.test"
 func TestRunRemoteSyncTransportRejectsUnknownTransportBeforeSync(t *testing.T) {
 	_, err := runRemoteSyncTransport(
 		t.Context(), config.Config{DataDir: t.TempDir()}, nil,
-		config.RemoteHost{Host: "devbox", Transport: "sftp"}, false,
+		config.RemoteHost{Host: "devbox", Transport: "sftp"}, false, nil,
 	)
 
 	require.EqualError(t, err, `invalid remote transport "sftp"; use http or ssh`)
@@ -1109,7 +1109,7 @@ func TestRunRemoteHostSyncHTTPRequiresExplicitHTTPToken(t *testing.T) {
 			Transport: config.RemoteTransportHTTP,
 			URL:       ts.URL,
 		},
-		false,
+		false, nil,
 	)
 
 	require.Error(t, err)
@@ -1129,6 +1129,7 @@ func stubRemoteHostSyncForTest(
 		_ *db.DB,
 		rh config.RemoteHost,
 		full bool,
+		_ agentsync.ProgressFunc,
 	) (remotesync.SyncStats, error) {
 		return fn(ctx, rh, full)
 	}
@@ -1161,7 +1162,7 @@ func TestRunRemoteSyncTransportRetainsFailedHTTPCleanupUntilReleased(t *testing.
 	rh := config.RemoteHost{Host: "alpha", Transport: config.RemoteTransportHTTP}
 
 	_, err := runRemoteSyncTransport(
-		t.Context(), config.Config{}, nil, rh, false,
+		t.Context(), config.Config{}, nil, rh, false, nil,
 	)
 	require.Same(t, owner, err)
 	assert.Equal(t, 1, owner.retries,
@@ -1169,7 +1170,7 @@ func TestRunRemoteSyncTransportRetainsFailedHTTPCleanupUntilReleased(t *testing.
 	assert.Equal(t, 1, runs)
 
 	stats, err := runRemoteSyncTransport(
-		t.Context(), config.Config{}, nil, rh, false,
+		t.Context(), config.Config{}, nil, rh, false, nil,
 	)
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.SessionsSynced)
@@ -1205,7 +1206,7 @@ func TestRunRemoteHostsStopsOnPendingHTTPCleanupWithoutMisattribution(t *testing
 	t.Cleanup(restore)
 	run := func(rh config.RemoteHost, full bool) error {
 		_, err := runRemoteSyncTransport(
-			t.Context(), config.Config{}, nil, rh, full,
+			t.Context(), config.Config{}, nil, rh, full, nil,
 		)
 		return err
 	}
@@ -1476,6 +1477,7 @@ func TestRemoteProgressPrinterStaysLineOrientedOnNonTerminalFile(t *testing.T) {
 	printer.Print(agentsync.Progress{Detail: "Synced 2 sessions"})
 	printer.Print(agentsync.Progress{Detail: "Skipped offline host"})
 	printer.Print(agentsync.Progress{Detail: "Warning: remote identity missing"})
+	printer.Print(agentsync.Progress{Detail: "Warning: remote identity missing"})
 	printer.Finish()
 	printer.Finish()
 	require.NoError(t, file.Close())
@@ -1492,13 +1494,6 @@ func TestRemoteProgressPrinterStaysLineOrientedOnNonTerminalFile(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(out, "  Warning: remote identity missing\n"))
 	assert.Contains(t, out, "Processing sessions:")
 	assert.Contains(t, out, " elapsed\n")
-}
-
-func TestRemoteProgressPrinterDirectWarnings(t *testing.T) {
-	var out bytes.Buffer
-	printRemoteWarning(&out, agentsync.Progress{Detail: "Synced 2 sessions"})
-	printRemoteWarning(&out, agentsync.Progress{Detail: "Warning: remote identity missing"})
-	assert.Equal(t, "  Warning: remote identity missing\n", out.String())
 }
 
 func TestIsTerminalWriterClassifiesDestinations(t *testing.T) {
@@ -2734,6 +2729,8 @@ func TestRunRemoteSyncWithOmittedTransportReachesHTTPMirrorPath(t *testing.T) {
 	}))
 	t.Cleanup(ts.Close)
 	database := dbtest.OpenTestDB(t)
+	var out bytes.Buffer
+	printer := newRemoteProgressPrinter(&out, time.Now)
 
 	_, err := runRemoteSyncTransport(
 		t.Context(),
@@ -2744,9 +2741,11 @@ func TestRunRemoteSyncWithOmittedTransportReachesHTTPMirrorPath(t *testing.T) {
 			URL:   ts.URL,
 			Token: "remote-token",
 		},
-		false,
+		false, printer.Print,
 	)
 	require.NoError(t, err)
+	printer.Finish()
+	assert.Equal(t, 1, strings.Count(out.String(), "Warning: remote"))
 	assert.Equal(t, 1, manifestRequests,
 		"configured DataDir must route HTTP sync through the manifest/mirror path")
 }

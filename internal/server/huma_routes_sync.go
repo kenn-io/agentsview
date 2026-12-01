@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -120,6 +121,7 @@ type remoteSyncResponse struct {
 	cause      error
 	LocalStats *syncpkg.SyncStats  `json:"local_stats,omitempty"`
 	Failures   []remoteSyncFailure `json:"failures,omitempty"`
+	Warnings   []string            `json:"warnings,omitempty"`
 	Error      string              `json:"error,omitempty"`
 	ErrorCode  string              `json:"error_code,omitempty"`
 }
@@ -664,6 +666,7 @@ func (s *Server) humaSyncRemotes(
 					},
 				)
 				if ctx.Err() == nil {
+					response.Warnings = nil
 					stream.SendJSON("done", response)
 				}
 				return
@@ -710,6 +713,24 @@ func (s *Server) runRemoteSyncRequest(
 	req remoteSyncRequest,
 	progress func(syncpkg.Progress),
 ) (response remoteSyncResponse) {
+	var warningsMu sync.Mutex
+	warnings := make(map[string]bool)
+	report := progress
+	progress = func(p syncpkg.Progress) {
+		if strings.HasPrefix(p.Detail, remotesync.WarningPrefix) {
+			warningsMu.Lock()
+			if warnings[p.Detail] {
+				warningsMu.Unlock()
+				return
+			}
+			warnings[p.Detail] = true
+			response.Warnings = append(response.Warnings, p.Detail)
+			warningsMu.Unlock()
+		}
+		if report != nil {
+			report(p)
+		}
+	}
 	ingestionCfg := s.ingestionConfig()
 	started := time.Now()
 	var remoteStats remotesync.SyncStats
@@ -886,6 +907,7 @@ func (s *Server) runRemoteSyncRequest(
 	response = remoteSyncResponse{
 		LocalStats: localStats,
 		Failures:   failures,
+		Warnings:   response.Warnings,
 		Error:      remoteSyncTopLevelError(blocked),
 		cause:      blocked,
 	}

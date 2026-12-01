@@ -1535,7 +1535,7 @@ func TestRemoteHostSyncFuncAcquiresHTTPCleanupBeforeEngine(t *testing.T) {
 	originalHTTP := runRemoteHostSync
 	httpCalls := 0
 	runRemoteHostSync = func(
-		context.Context, config.Config, *db.DB, config.RemoteHost, bool,
+		context.Context, config.Config, *db.DB, config.RemoteHost, bool, agentsync.ProgressFunc,
 	) (remotesync.SyncStats, error) {
 		httpCalls++
 		return remotesync.SyncStats{SessionsSynced: 1}, nil
@@ -1550,7 +1550,7 @@ func TestRemoteHostSyncFuncAcquiresHTTPCleanupBeforeEngine(t *testing.T) {
 			rh config.RemoteHost, full bool,
 		) (remotesync.SyncStats, error) {
 			return runRemoteSyncTransportWithCleanup(
-				ctx, cfg, database, rh, full, false,
+				ctx, cfg, database, rh, full, false, nil,
 			)
 		},
 	)
@@ -1623,7 +1623,7 @@ func TestRemoteHostSyncFuncDispatchesHTTPTransport(t *testing.T) {
 			rh config.RemoteHost, full bool,
 		) (remotesync.SyncStats, error) {
 			return runRemoteSyncTransportWithCleanup(
-				ctx, cfg, database, rh, full, false,
+				ctx, cfg, database, rh, full, false, nil,
 			)
 		},
 	)
@@ -1744,7 +1744,7 @@ func TestCollectorOnlyScheduledRemoteSyncDoesNotLoopFullAfterUpgrade(t *testing.
 				ctx context.Context, cfg config.Config, d *db.DB,
 				rh config.RemoteHost, full bool,
 			) (remotesync.SyncStats, error) {
-				stats, err := runRemoteSyncTransportWithCleanup(ctx, cfg, d, rh, full, false)
+				stats, err := runRemoteSyncTransportWithCleanup(ctx, cfg, d, rh, full, false, nil)
 				lastStats = stats
 				return stats, err
 			},

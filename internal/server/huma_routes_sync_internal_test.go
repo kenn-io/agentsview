@@ -2534,6 +2534,35 @@ func TestPrepareRemoteHostsRejectsHTTPHostWithoutToken(t *testing.T) {
 	assert.False(t, prepareCalled)
 }
 
+func TestSyncRemotesReturnsIdentityWarning(t *testing.T) {
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		remotesync.SetProtocolHeader(w.Header())
+		switch r.URL.Path {
+		case "/api/v1/remote-sync/targets":
+			_, _ = w.Write([]byte(`{}`))
+		case "/api/v1/remote-sync/manifest":
+			_, _ = w.Write([]byte(`{"files":[]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(remote.Close)
+	f := newSyncRouteFixture(t, withRemoteHosts(config.RemoteHost{Host: "host-a", URL: remote.URL, Token: "token"}))
+	w := postRemoteSync(t, f.handler, []config.RemoteHost{{Host: "host-a"}})
+	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+	response := decodeRecorder[remoteSyncResponse](t, w)
+	require.Empty(t, response.Error)
+	require.Empty(t, response.Failures)
+	require.Len(t, response.Warnings, 1)
+	assert.Contains(t, response.Warnings[0], `remote "host-a"`)
+	assert.Contains(t, response.Warnings[0], "counted twice")
+	stream := postRemoteSync(t, f.handler, []config.RemoteHost{{Host: "host-a"}}, withAccept("text/event-stream"))
+	require.Equal(t, http.StatusOK, stream.Code)
+	assert.Contains(t, stream.Body.String(), "event: progress")
+	assert.Contains(t, stream.Body.String(), "counted twice")
+	assert.Equal(t, 1, strings.Count(stream.Body.String(), "counted twice"))
+}
+
 func TestSyncRemotesRedactsStoredHTTPConfigOnFailure(t *testing.T) {
 	stored := config.RemoteHost{
 		Host:      "devbox",
