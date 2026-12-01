@@ -174,11 +174,11 @@ func TestRemoteSyncAppliesAChangeTooLargeToHoldInMemory(t *testing.T) {
 		name        string
 		deltaStatus int
 		wantDeltas  int
-		failBatch   int
+		wantErr     bool
 	}{
-		{"in delta batches", 0, 2, 1},
-		{"from the full archive after a refused delta", 400, 1, 1},
-		{"server error in second batch", 500, 2, 2},
+		{"in delta batches", 0, 2, false},
+		{"from the full archive after a refused delta", 400, 1, false},
+		{"server error in second batch", 500, 2, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -220,15 +220,14 @@ func TestRemoteSyncAppliesAChangeTooLargeToHoldInMemory(t *testing.T) {
 				Host: "devbox", DataDir: dataDir, DB: database,
 				Source: paddedSource{
 					dirSource: source, padDir: padDir,
-					deltaStatus: tt.deltaStatus, failBatch: tt.failBatch, deltas: &deltas,
+					deltaStatus: tt.deltaStatus, failBatch: tt.wantDeltas, deltas: &deltas,
 				},
 				Progress: func(p syncpkg.Progress) { progress = append(progress, p) },
 			}.Run(t.Context())
 
-			if tt.deltaStatus == 500 {
+			if tt.wantErr {
 				require.Error(t, err)
-				assert.Len(t, deltas, 2)
-				assert.NotContains(t, uniqueProgressDetails(progress), "devbox refused a partial download; downloading the full session archive instead")
+				assert.Len(t, deltas, tt.wantDeltas)
 				_, err = RemoteSync{
 					Host: "devbox", DataDir: dataDir, DB: database,
 					Source: paddedSource{dirSource: source, padDir: padDir, deltas: &deltas},

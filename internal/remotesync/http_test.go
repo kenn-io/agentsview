@@ -2784,13 +2784,14 @@ func TestHTTPSyncReportsAMirrorFailureAsLocal(t *testing.T) {
 		"for this host; check the data directory permissions", FailureSummary(err))
 }
 
-func TestHTTPSyncFallsBackToFullWhenDeltaRejected(t *testing.T) {
+func TestHTTPSyncDeltaFailure(t *testing.T) {
 	for _, tt := range []struct {
-		name   string
-		status int
+		name     string
+		status   int
+		wantFull bool
 	}{
-		{"refused", http.StatusForbidden},
-		{"server error", http.StatusInternalServerError},
+		{"refused", http.StatusForbidden, true},
+		{"server error", http.StatusInternalServerError, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			remote := newMirrorTestRemote(t)
@@ -2805,7 +2806,7 @@ func TestHTTPSyncFallsBackToFullWhenDeltaRejected(t *testing.T) {
 			remote.deltaStatus = tt.status
 			remote.writeSession(t, "a.jsonl", base.Add(5*time.Second), "session a", "session a continued")
 			stats, err := hs.Run(t.Context())
-			if tt.status == http.StatusForbidden {
+			if tt.wantFull {
 				require.NoError(t, err)
 				assert.Equal(t, 1, stats.SessionsSynced)
 				require.Len(t, remote.archiveRequests, 3)

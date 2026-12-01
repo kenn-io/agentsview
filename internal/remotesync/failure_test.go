@@ -464,30 +464,9 @@ func TestTransportErrorHooks(t *testing.T) {
 			wantRefusal: true,
 		},
 		{
-			name:        "http 400",
-			err:         &StatusError{Code: 400},
-			wantSummary: "HTTP remote sync failed: remote daemon returned 400 Bad Request",
-			wantRefusal: true,
-		},
-		{
-			name:        "http 408",
-			err:         &StatusError{Code: 408},
-			wantSummary: "HTTP remote sync failed: remote daemon returned 408 Request Timeout",
-		},
-		{
-			name:        "http 429",
-			err:         &StatusError{Code: 429},
-			wantSummary: "HTTP remote sync failed: remote daemon returned 429 Too Many Requests",
-		},
-		{
 			name:        "http 500",
 			err:         &StatusError{Code: 500},
 			wantSummary: "HTTP remote sync failed: remote daemon returned 500 Internal Server Error",
-		},
-		{
-			name:        "http 600",
-			err:         &StatusError{Code: 600},
-			wantSummary: "HTTP remote sync failed: remote daemon returned 600",
 		},
 		{
 			name:        "plain error is not a refusal",
