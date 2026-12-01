@@ -849,3 +849,83 @@ func TestCachedOpenCodeFailureDoesNotVerifyContainer(t *testing.T) {
 	assert.Equal(t, "repaired prompt", messages[0].Content,
 		"a cached failure must not authorize watermark-only discovery after repair")
 }
+
+type vanishedSourceFactory struct {
+	parser.ProviderFactory
+	path, stage string
+}
+
+func (f vanishedSourceFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
+	return vanishedSourceProvider{f.ProviderFactory.NewProvider(cfg), f.path, f.stage}
+}
+
+type vanishedSourceProvider struct {
+	parser.Provider
+	path, stage string
+}
+
+func (p vanishedSourceProvider) DiscoverEach(ctx context.Context, yield func(parser.SourceRef) error) error {
+	return p.Provider.(parser.StreamingDiscoverer).DiscoverEach(ctx, yield)
+}
+
+func (p vanishedSourceProvider) removeAt(stage string, source parser.SourceRef) error {
+	if p.stage == stage && source.DisplayPath == p.path {
+		return os.Remove(p.path)
+	}
+	return nil
+}
+
+func (p vanishedSourceProvider) Fingerprint(ctx context.Context, source parser.SourceRef) (parser.SourceFingerprint, error) {
+	if err := p.removeAt("fingerprint", source); err != nil {
+		return parser.SourceFingerprint{}, err
+	}
+	return p.Provider.Fingerprint(ctx, source)
+}
+
+func (p vanishedSourceProvider) ParseSourceSize(ctx context.Context, source parser.SourceRef) (int64, error) {
+	if err := p.removeAt("size", source); err != nil {
+		return 0, err
+	}
+	return p.Provider.(parser.ParseSourceSizer).ParseSourceSize(ctx, source)
+}
+
+func (p vanishedSourceProvider) Parse(ctx context.Context, req parser.ParseRequest) (parser.ParseOutcome, error) {
+	if p.stage == "companion" && req.Source.DisplayPath == p.path {
+		return parser.ParseOutcome{}, &os.PathError{Path: p.path + ".companion", Err: os.ErrNotExist}
+	}
+	if err := p.removeAt("parse", req.Source); err != nil {
+		return parser.ParseOutcome{}, err
+	}
+	return p.Provider.Parse(ctx, req)
+}
+
+func TestSyncAllSkipsSourceDeletedAfterDiscovery(t *testing.T) {
+	t.Parallel()
+	for _, stage := range []string{"fingerprint", "size", "parse", "companion"} {
+		t.Run(stage, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			path := writeClaudeProjectSession(t, root, "project", "gone")
+			writeClaudeProjectSession(t, root, "project", "survivor")
+			factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+			require.True(t, ok)
+			database := openTestDB(t)
+			engine := NewEngine(t.Context(), database, EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local",
+				ProviderFactories: []parser.ProviderFactory{vanishedSourceFactory{factory, path, stage}},
+			})
+			t.Cleanup(engine.Close)
+			stats := engine.SyncAll(t.Context(), nil)
+			if stage == "companion" {
+				assert.Equal(t, 1, stats.Failed)
+				assert.False(t, stats.ProcessingComplete())
+			} else {
+				assert.Zero(t, stats.Failed)
+				assert.True(t, stats.ProcessingComplete())
+			}
+			survivor, err := database.GetSessionFull(t.Context(), "survivor")
+			require.NoError(t, err)
+			assert.NotNil(t, survivor)
+		})
+	}
+}
