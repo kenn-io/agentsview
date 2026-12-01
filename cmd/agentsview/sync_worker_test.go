@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -101,33 +102,53 @@ func TestSyncWorkerStartupModeSyncsAndEmitsTerminalResult(t *testing.T) {
 }
 
 func TestScopedUpgradeStandaloneWorkerPreparesConversation(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
-	cfg.DataDir = testDataDir(t)
-	cfg.DBPath = filepath.Join(cfg.DataDir, "sessions.db")
-	database, err := db.Open(t.Context(), cfg.DBPath)
-	require.NoError(t, err)
-	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "saved", Project: "project-a", Machine: "local", Agent: "claude"}))
-	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{SessionID: "saved", Ordinal: 0, Role: "user", Content: "saved message", SourceUUID: "message-a"}}))
-	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(t.Context(), "INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
-		return err
-	}))
-	require.NoError(t, database.Close())
-	observed := false
-	err = runSyncWorkerStartup(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, func(workerLine) {}, func(p sync.Progress) {
-		if p.Detail != "Preparing session sync" {
-			return
-		}
-		observed = true
-		reader, err := db.OpenReadOnly(t.Context(), cfg.DBPath)
+	for _, pending := range []bool{false, true} {
+		t.Run(fmt.Sprintf("pending=%v", pending), func(t *testing.T) {
+			cfg := testConfigWithClaudeFixture(t)
+			cfg.DataDir = testDataDir(t)
+			cfg.DBPath = filepath.Join(cfg.DataDir, "sessions.db")
+			database, err := db.Open(t.Context(), cfg.DBPath)
+			require.NoError(t, err)
+			require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "saved", Project: "project-a", Machine: "local", Agent: "claude"}))
+			require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{SessionID: "saved", Ordinal: 0, Role: "user", Content: "saved message", SourceUUID: "message-a"}}))
+			require.NoError(t, database.Close())
+			if pending {
+				promoteScopedUpgradeForTest(t, cfg.DBPath)
+			}
+			observed := false
+			err = runSyncWorkerStartup(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, func(workerLine) {}, func(p sync.Progress) {
+				if p.Detail != "Preparing session sync" {
+					return
+				}
+				observed = true
+				reader, err := db.OpenReadOnly(t.Context(), cfg.DBPath)
+				require.NoError(t, err)
+				defer reader.Close()
+				active, err := reader.ConversationExportActive(t.Context())
+				require.NoError(t, err)
+				assert.Equal(t, pending, active)
+			})
+			require.NoError(t, err)
+			assert.True(t, observed)
+		})
+	}
+	t.Run("full rebuild", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "sessions.db")
+		database := dbtest.OpenTestDBAt(t, path)
+		require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = 133; INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', %d)", db.CurrentDataVersion()))
+			return err
+		}))
+		require.NoError(t, database.Close())
+		database, err := db.OpenIsolated(t.Context(), path)
 		require.NoError(t, err)
-		defer reader.Close()
-		active, err := reader.ConversationExportActive(t.Context())
+		defer database.Close()
+		require.True(t, database.NeedsResync())
+		require.NoError(t, prepareScopedConversationExport(t.Context(), database))
+		active, err := database.ConversationExportActive(t.Context())
 		require.NoError(t, err)
-		assert.True(t, active)
+		assert.False(t, active)
 	})
-	require.NoError(t, err)
-	assert.True(t, observed)
 }
 
 func TestSyncWorkerRepairsMessageFTSExceptAtStartup(t *testing.T) {

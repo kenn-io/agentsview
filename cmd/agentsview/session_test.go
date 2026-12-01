@@ -1043,44 +1043,38 @@ func TestSessionToolCallsVariants(t *testing.T) {
 	})
 }
 
-func TestSessionExport_StreamsFromDisk(t *testing.T) {
-	dataDir := newAgentDataDir(t)
-
-	src := filepath.Join(t.TempDir(), "session.jsonl")
-	body := "{\"type\":\"user\",\"content\":\"hello\"}\n" +
-		"{\"type\":\"assistant\",\"content\":\"hi\"}\n"
-	require.NoError(t, os.WriteFile(src, []byte(body), 0o600))
-
-	seedSessionWithOpts(t, dataDir, "s-1", "proj",
-		func(s *db.Session) { s.FilePath = &src })
-
-	out, err := executeCommand(newRootCommand(),
-		"session", "export", "s-1")
-	require.NoError(t, err)
-	assert.Equal(t, body, out)
-}
-
-func TestSessionExportPendingScopedUpgrade(t *testing.T) {
-	dataDir := newAgentDataDir(t)
-	src := filepath.Join(t.TempDir(), "session.jsonl")
-	body := "{\"type\":\"user\",\"content\":\"hello\"}\n"
-	require.NoError(t, os.WriteFile(src, []byte(body), 0o600))
-	seedSessionArchiveRows(t, dataDir, sessionSeed{id: "s-pending", project: "proj", mut: func(s *db.Session) { s.FilePath = &src }})
-	path := filepath.Join(dataDir, "sessions.db")
+func promoteScopedUpgradeForTest(t *testing.T, path string) {
+	t.Helper()
 	raw, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
 	_, err = raw.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", db.CurrentDataVersion()-1))
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
-	database, lock, err := openWriteDB(t.Context(), config.Config{DataDir: dataDir, DBPath: path})
+	database, err := db.OpenIsolated(t.Context(), path)
 	require.NoError(t, err)
-	t.Cleanup(func() { closeWriteDB(database, lock) })
 	pending, err := database.ScopedUpgradePending(t.Context())
 	require.NoError(t, err)
 	require.True(t, pending)
-	out, err := executeCommand(newRootCommand(), "session", "export", "s-pending")
-	require.NoError(t, err)
-	assert.Equal(t, body, out)
+	require.NoError(t, database.Close())
+}
+
+func TestSessionExport_StreamsFromDisk(t *testing.T) {
+	for _, pending := range []bool{false, true} {
+		t.Run(fmt.Sprintf("pending=%v", pending), func(t *testing.T) {
+			dataDir := newAgentDataDir(t)
+			src := filepath.Join(t.TempDir(), "session.jsonl")
+			body := "{\"type\":\"user\",\"content\":\"hello\"}\n" +
+				"{\"type\":\"assistant\",\"content\":\"hi\"}\n"
+			require.NoError(t, os.WriteFile(src, []byte(body), 0o600))
+			seedSessionWithOpts(t, dataDir, "s-1", "proj", func(s *db.Session) { s.FilePath = &src })
+			if pending {
+				promoteScopedUpgradeForTest(t, filepath.Join(dataDir, "sessions.db"))
+			}
+			out, err := executeCommand(newRootCommand(), "session", "export", "s-1")
+			require.NoError(t, err)
+			assert.Equal(t, body, out)
+		})
+	}
 }
 
 func TestSessionExportMasksSecretsUnlessRevealed(t *testing.T) {

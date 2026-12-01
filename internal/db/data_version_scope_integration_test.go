@@ -438,6 +438,34 @@ func TestClaudeRecordedForkUpgradeLinksParentInPlace(t *testing.T) {
 }
 
 func TestScopedUpgradeWaitsForAuthoritativeFullPass(t *testing.T) {
+	t.Run("full rebuild with marker", func(t *testing.T) {
+		database := dbtest.OpenTestDB(t)
+		path := database.Path()
+		require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = 133; INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', %d)", db.CurrentDataVersion()))
+			return err
+		}))
+		require.NoError(t, database.Close())
+		reader, err := db.OpenReadOnly(t.Context(), path)
+		require.NoError(t, err)
+		defer reader.Close()
+		assert.True(t, reader.NeedsResync())
+		assert.False(t, reader.ScopedUpgradeReadable())
+	})
+	t.Run("unpromoted", func(t *testing.T) {
+		database := dbtest.OpenTestDB(t)
+		path := database.Path()
+		require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", db.CurrentDataVersion()-1))
+			return err
+		}))
+		require.NoError(t, database.Close())
+		reader, err := db.OpenReadOnly(t.Context(), path)
+		require.NoError(t, err)
+		defer reader.Close()
+		assert.True(t, reader.NeedsResync())
+		assert.False(t, reader.ScopedUpgradeReadable())
+	})
 	version := db.CurrentDataVersion()
 	t.Cleanup(db.InstallDataVersionScopesForTest(
 		map[int][]parser.AgentType{version: {parser.AgentCodebuff}},
@@ -461,6 +489,7 @@ func TestScopedUpgradeWaitsForAuthoritativeFullPass(t *testing.T) {
 		reader, err := db.OpenReadOnly(t.Context(), path)
 		require.NoError(t, err)
 		defer func() { require.NoError(t, reader.Close()) }()
+		assert.Equal(t, startup, reader.ScopedUpgradeReadable())
 		return startup, reader.NeedsResync()
 	}
 	startup, coldRead := waiting()

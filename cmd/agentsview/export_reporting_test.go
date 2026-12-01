@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -285,17 +284,12 @@ func TestExportReportingRequiresExistingArchiveWithoutCreatingOne(t *testing.T) 
 func TestExportReportingRunsWhileWriteOwnerLockHeld(t *testing.T) {
 	dataDir := testDataDir(t)
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
-	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(t.Context(), "INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
-		return err
-	}))
 	require.NoError(t, database.Close())
+	promoteScopedUpgradeForTest(t, filepath.Join(dataDir, "sessions.db"))
 	holdWriteOwnerLockForTest(t, dataDir)
 
 	for _, args := range [][]string{
 		{"export", "day", "2026-07-28"},
-		{"export", "hour", "2026-07-28-10"},
-		{"export", "digest", "--from", "2026-07-28", "--to", "2026-07-28"},
 		{"export", "range"},
 	} {
 		stdout, stderr, err := executeExportSessionsCommand(

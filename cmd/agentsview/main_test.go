@@ -3236,30 +3236,23 @@ func TestPrintSyncSummaryAnomalySection(t *testing.T) {
 }
 
 func TestOpenReadOnlyDBRejectsStaleArchive(t *testing.T) {
-	for _, tc := range []struct {
-		name        string
-		version     int
-		allowScoped bool
-	}{
-		{"full rebuild with marker", 133, true},
-		{"unpromoted", db.CurrentDataVersion() - 1, true},
-		{"scoped upgrade without allowance", db.CurrentDataVersion(), false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, allowScoped := range []bool{false, true} {
+		t.Run(fmt.Sprintf("allowScoped=%v", allowScoped), func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "sessions.db")
 			writer := dbtest.OpenTestDBAt(t, path)
 			require.NoError(t, writer.Close())
-			raw, err := sql.Open("sqlite3", path)
-			require.NoError(t, err)
-			_, err = raw.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", tc.version))
-			require.NoError(t, err)
-			if tc.name != "unpromoted" {
-				_, err = raw.ExecContext(t.Context(), "INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
+			if allowScoped {
+				raw, err := sql.Open("sqlite3", path)
 				require.NoError(t, err)
+				_, err = raw.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", db.CurrentDataVersion()-1))
+				require.NoError(t, err)
+				require.NoError(t, raw.Close())
+			} else {
+				promoteScopedUpgradeForTest(t, path)
 			}
-			require.NoError(t, raw.Close())
 			var reader *db.DB
-			if tc.allowScoped {
+			var err error
+			if allowScoped {
 				reader, err = openReadOnlyDBAllowScoped(t.Context(), config.Config{DBPath: path})
 			} else {
 				reader, err = openReadOnlyDB(t.Context(), config.Config{DBPath: path})

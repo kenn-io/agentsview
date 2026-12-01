@@ -214,14 +214,6 @@ func TestExportConversationsPagesBodiesAndCorrections(t *testing.T) {
 	require.Len(t, page.Changes, 1)
 	require.NotEmpty(t, page.NextCursor)
 	assert.Empty(t, page.Checkpoint)
-	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(t.Context(), "INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
-		return err
-	}))
-	whole, wholeErr, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "session", "conversation-a")
-	require.NoError(t, err)
-	assert.Empty(t, wholeErr)
-	assert.Contains(t, whole, "αβγ")
 	var messages []db.ConversationChange
 	for {
 		for _, change := range page.Changes {
@@ -304,4 +296,10 @@ func TestExportConversationsPagesBodiesAndCorrections(t *testing.T) {
 	require.Error(t, err)
 	assert.Empty(t, stdout)
 	assert.Contains(t, stderr, `"error":"reconciliation_required"`)
+	require.NoError(t, database.Close())
+	promoteScopedUpgradeForTest(t, path)
+	whole, wholeErr, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "session", "conversation-a")
+	require.NoError(t, err)
+	assert.Empty(t, wholeErr)
+	assert.Contains(t, whole, "αβγ")
 }
