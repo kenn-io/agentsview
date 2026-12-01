@@ -380,7 +380,7 @@ func TestImportGeminiAppsPersistenceGuards(t *testing.T) {
 		assert.Equal(t, 1, stats.Skipped)
 		assert.Zero(t, stats.Errors)
 		assert.Empty(t, stats.Refusals)
-		assert.Equal(t, 1, indexing)
+		assert.Zero(t, indexing)
 		page, err = d.ListSessions(t.Context(), db.SessionFilter{Agent: "gemini-apps"})
 		require.NoError(t, err)
 		assert.Empty(t, page.Sessions)
@@ -423,8 +423,10 @@ func TestImportGeminiAppsReportsTrashedSession(t *testing.T) {
 	id := page.Sessions[0].ID
 	require.NoError(t, d.SoftDeleteSession(t.Context(), id))
 
-	stats, err := ImportGeminiApps(t.Context(), d, root, nil)
+	indexing := 0
+	stats, err := ImportGeminiApps(t.Context(), d, root, &ImportCallbacks{OnIndexing: func() { indexing++ }})
 	require.NoError(t, err)
+	assert.Zero(t, indexing)
 	assert.Equal(t, 1, stats.Errors)
 	assert.Equal(t, []ImportRefusal{{SessionID: id, Reason: RefusalTrashed}}, stats.Refusals)
 }

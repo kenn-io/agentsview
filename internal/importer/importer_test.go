@@ -1602,8 +1602,10 @@ func TestImportClaudeAIReportsTrashedSession(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, d.SoftDeleteSession(ctx, "claude-ai:import-test-001"))
 
-	stats, err := ImportClaudeAI(ctx, d, strings.NewReader(testConversationsJSON), nil)
+	indexing := 0
+	stats, err := ImportClaudeAI(ctx, d, strings.NewReader(testConversationsJSON), &ImportCallbacks{OnIndexing: func() { indexing++ }})
 	require.NoError(t, err)
+	assert.Zero(t, indexing)
 	assert.Equal(t, 1, stats.Errors)
 	assert.Zero(t, stats.Skipped)
 	assert.Equal(t, []ImportRefusal{{SessionID: "claude-ai:import-test-001", Reason: RefusalTrashed}}, stats.Refusals)
