@@ -329,11 +329,6 @@ func TestLocalDailyUsageWarnsForScopedUpgrade(t *testing.T) {
 		require.NoError(t, err)
 	})
 	assert.Contains(t, stderr, apiclient.ArchiveStaleWarning)
-	stderr = captureStderr(t, func() {
-		_, err := backend.ActivityReport(t.Context(), ActivityReportConfig{Preset: "day", Date: "2026-01-01", Timezone: "UTC"})
-		require.NoError(t, err)
-	})
-	assert.Contains(t, stderr, apiclient.ArchiveStaleWarning)
 }
 
 func TestLocalSessionUsageReportsNotFoundWhenStale(t *testing.T) {

@@ -237,8 +237,8 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	// taking the write lock, so its allocation high-water returns to the OS
 	// instead of pinning the daemon. The daemon then opens the DB, starts the
 	// watcher, and closes the worker-to-watcher event gap below. The worker
-	// acquires the write lock the daemon has not taken yet; a spawn failure
-	// falls back to the in-process initial sync.
+	// acquires the write lock the daemon has not taken yet; on any failure the
+	// daemon falls back to its in-process initial sync.
 	var workerStartupResult workerResult
 	workerSyncDone := false
 	startupRebuild := false
@@ -484,11 +484,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 						}
 						defer done()
 						result, err := runWorkerWritePass(ctx, ctx, cfg, engine, database, writeLock, "startup", nil)
-						if errors.Is(err, errWorkerPreparation) {
-							log.Printf("startup sync: %v", err)
-							return
-						}
-						if workerCanFallback(err) {
+						if workerNeverRan(err) {
 							_, _, err = engine.RunStartupSyncFallback(ctx, nil)
 							if err != nil && ctx.Err() == nil {
 								log.Printf("startup sync fallback: %v", err)
@@ -1070,15 +1066,15 @@ func runDeferredStartupSyncFallback(
 
 	// Route the skipped startup sync through the worker so it does not run at
 	// archive scale in the daemon. Only a failure in which no worker ran — a
-	// spawn or pre-launch handoff failure — or a test binary outside a simulated
-	// worker, falls back to the in-process path. A worker that reported failure
-	// is surfaced without re-running. Both paths acknowledge startup so the
-	// watcher leaves collecting mode.
-	if !testing.Testing() || runningAsSyncWorker() {
+	// spawn or pre-launch handoff failure — (or a test binary) falls back to
+	// the in-process path; a worker that ran and reported failure is surfaced
+	// without re-running. Both paths acknowledge startup so the watcher leaves
+	// collecting mode.
+	if !testing.Testing() {
 		_, ran, err := runWorkerSyncPass(
 			ctx, ctx, cfg, engine, database, lock, true, nil,
 		)
-		if err == nil || !workerCanFallback(err) {
+		if err == nil || !workerNeverRan(err) {
 			return ran, err
 		}
 		log.Printf(
@@ -1427,7 +1423,7 @@ func newForegroundSyncRunner(
 			stats, _, err := runForegroundWorkerSyncPass(
 				ctx, daemonCtx, cfg, engine, database, lock, onLine,
 			)
-			if err == nil || !workerCanFallback(err) {
+			if err == nil || !workerNeverRan(err) {
 				return stats, err
 			}
 			log.Printf(

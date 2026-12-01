@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -154,57 +153,6 @@ func TestRunWorkerWritePassYieldsWriteOwnership(t *testing.T) {
 	assert.Equal(t, "ok", result.Status)
 	assertWriteOwnerLockHeld(t, cfg.DataDir, "flock reacquired after the worker")
 	assert.NoError(t, writeOneSession(t.Context(), database), "writer reopened")
-}
-
-func TestScopedUpgradeInitializesConversationBeforeHandoff(t *testing.T) {
-	for _, tc := range []struct {
-		name        string
-		fullRebuild bool
-	}{
-		{"scoped", false},
-		{"full rebuild", true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			dataDir := testDataDir(t)
-			cfg := config.Config{DataDir: dataDir, DBPath: filepath.Join(dataDir, "sessions.db")}
-			seed := dbtest.OpenTestDBAt(t, cfg.DBPath)
-			require.NoError(t, seed.UpsertSession(t.Context(), db.Session{ID: "saved", Project: "project-a", Machine: "local", Agent: "claude"}))
-			require.NoError(t, seed.InsertMessages(t.Context(), []db.Message{{SessionID: "saved", Role: "user", Content: "saved message"}}))
-			require.NoError(t, seed.Update(t.Context(), func(tx *sql.Tx) error {
-				_, err := tx.ExecContext(t.Context(), "INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
-				return err
-			}))
-			require.NoError(t, seed.Close())
-			if tc.fullRebuild {
-				raw, err := sql.Open("sqlite3", cfg.DBPath)
-				require.NoError(t, err)
-				_, err = raw.ExecContext(t.Context(), "PRAGMA user_version = 133")
-				require.NoError(t, err)
-				require.NoError(t, raw.Close())
-			}
-			database, lock := openTestWriteDB(t, cfg)
-			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{})
-			defer engine.Close()
-			called := false
-			restore := stubLaunchSyncWorker(t, func(ctx context.Context, _ config.Config, _ syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
-				called = true
-				reader, err := db.OpenReadOnly(ctx, cfg.DBPath)
-				require.NoError(t, err)
-				defer reader.Close()
-				active, err := reader.ConversationExportActive(ctx)
-				require.NoError(t, err)
-				assert.Equal(t, !tc.fullRebuild, active)
-				pending, err := reader.ConversationExportPending(ctx)
-				require.NoError(t, err)
-				assert.False(t, pending)
-				return workerResult{Status: "ok", DiscoveryComplete: true}, nil
-			})
-			defer restore()
-			_, err := runWorkerWritePass(t.Context(), t.Context(), cfg, engine, database, lock, "startup", nil)
-			require.NoError(t, err)
-			assert.True(t, called)
-		})
-	}
 }
 
 // TestRunWorkerWritePassReloadsSkipCacheBeforeReleasingLock checks the durable

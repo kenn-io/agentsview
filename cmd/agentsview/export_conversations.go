@@ -166,7 +166,7 @@ func exportConversationSession(command *cobra.Command, options db.ConversationSe
 	if !errors.Is(err, db.ErrConversationInitializationRequired) {
 		return err
 	}
-	if err := resumeConversationExport(command); err != nil {
+	if err := initializeConversationExport(command); err != nil {
 		return fmt.Errorf("initializing conversation export: %w", err)
 	}
 	database, err = openConversationExportDB(command)
@@ -174,11 +174,7 @@ func exportConversationSession(command *cobra.Command, options db.ConversationSe
 		return err
 	}
 	defer database.Close()
-	err = database.ExportConversationSession(command.Context(), options, write)
-	if errors.Is(err, db.ErrConversationInitializationRequired) {
-		return errors.New("conversation export for this session is still being prepared; retry shortly")
-	}
-	return err
+	return database.ExportConversationSession(command.Context(), options, write)
 }
 
 // exportConversationChanges lists changes from the read-only archive. The first
@@ -190,39 +186,24 @@ func exportConversationChanges(command *cobra.Command, options db.ConversationEx
 		return db.ConversationExportResult{}, err
 	}
 	result, err := database.ExportConversationChanges(command.Context(), options)
-	pending, pendingErr := database.ConversationExportPending(command.Context())
 	database.Close()
-	if pendingErr != nil {
-		return result, pendingErr
+	if !errors.Is(err, db.ErrConversationInitializationRequired) {
+		return result, err
 	}
-	if pending && err == nil || errors.Is(err, db.ErrConversationInitializationRequired) {
-		if resumeErr := resumeConversationExport(command); resumeErr != nil {
-			if err == nil && len(result.Changes) > 0 {
-				return result, nil
-			}
-			return result, resumeErr
-		}
-		database, openErr := openConversationExportDB(command)
-		if openErr != nil {
-			return result, openErr
-		}
-		defer database.Close()
-		return database.ExportConversationChanges(command.Context(), options)
+	if err := initializeConversationExport(command); err != nil {
+		return db.ConversationExportResult{}, fmt.Errorf("initializing conversation export: %w", err)
 	}
-	return result, err
+	database, err = openConversationExportDB(command)
+	if err != nil {
+		return db.ConversationExportResult{}, err
+	}
+	defer database.Close()
+	return database.ExportConversationChanges(command.Context(), options)
 }
 
 // initializeConversationExport asks the daemon that owns the archive to build
 // the projection, or builds it directly when no daemon does. It never starts a
 // daemon, whose startup sync would change what the export reads.
-func resumeConversationExport(command *cobra.Command) error {
-	err := initializeConversationExport(command)
-	if _, ok := errors.AsType[writeOwnerLockHeldError](err); ok {
-		return nil
-	}
-	return err
-}
-
 func initializeConversationExport(command *cobra.Command) error {
 	ctx := command.Context()
 	cfg, err := config.LoadPFlagsFor(command.Flags(), config.ScopeLocal)
@@ -268,7 +249,7 @@ func initializeConversationExport(command *cobra.Command) error {
 		return err
 	}
 	defer closeWriteDB(database, lock)
-	_, err = database.ContinueConversationExportInitialization(ctx)
+	_, err = database.EnsureConversationExportInitialized(ctx)
 	return err
 }
 

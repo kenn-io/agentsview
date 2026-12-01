@@ -257,9 +257,7 @@ func (b localArchiveQueryBackend) ActivityReport(
 	ctx context.Context,
 	cfg ActivityReportConfig,
 ) (activity.Report, error) {
-	if !ensureFreshData(ctx, b.cfg, b.database, b.skipFreshData) {
-		b.warnStaleArchive(ctx)
-	}
+	ensureFreshData(ctx, b.cfg, b.database, b.skipFreshData)
 	return resolveActivityReportPriced(
 		ctx, cfg, b.database, b.cfg.CustomModelPricing,
 	)
@@ -269,14 +267,15 @@ func (b localArchiveQueryBackend) DailyUsage(
 	ctx context.Context,
 	query dailyUsageQuery,
 ) (dailyUsageReport, error) {
-	if !ensureFreshData(ctx, b.cfg, b.database, b.skipFreshData) {
-		b.warnStaleArchive(ctx)
+	ensureFreshData(ctx, b.cfg, b.database, b.skipFreshData)
+	upgradePending, err := b.database.ScopedUpgradePending(ctx)
+	if err != nil || upgradePending {
+		fmt.Fprintln(os.Stderr, apiclient.ArchiveStaleWarning)
 	}
 	ensureUsagePricing(
 		ctx, b.database, b.offline, b.cfg.CustomModelPricing,
 	)
 	filter := localDailyUsageFilter(query)
-	var err error
 	filter.Machine, err = db.ResolveMachineFilter(ctx, b.database, filter.Machine)
 	if err != nil {
 		return dailyUsageReport{}, err
@@ -294,13 +293,6 @@ func (b localArchiveQueryBackend) DailyUsage(
 		PlanOnlySessions:       planUsage.PlanOnly,
 		PartlyCapturedSessions: planUsage.PartlyCaptured,
 	}, nil
-}
-
-func (b localArchiveQueryBackend) warnStaleArchive(ctx context.Context) {
-	pending, err := b.database.ScopedUpgradePending(ctx)
-	if b.database.NeedsResync() || err != nil || pending {
-		fmt.Fprintln(os.Stderr, apiclient.ArchiveStaleWarning)
-	}
 }
 
 func (b localArchiveQueryBackend) MachineLabels(
@@ -342,6 +334,7 @@ func (b localArchiveQueryBackend) SessionUsage(
 	)
 
 	stale := b.database.NeedsResync()
+	upgradePending, upgradeErr := b.database.ScopedUpgradePending(ctx)
 	refreshIncomplete := stale && !b.skipFreshData && !query.NoSync
 	if known && !b.skipFreshData && !query.NoSync && !stale {
 		engine := sync.NewEngine(ctx, b.database, sync.EngineConfig{
@@ -392,8 +385,8 @@ func (b localArchiveQueryBackend) SessionUsage(
 	}
 	if stale && !b.skipFreshData && !query.NoSync {
 		fmt.Fprintln(os.Stderr, "warning: archive data version changed; showing stored usage until the archive is rebuilt")
-	} else {
-		b.warnStaleArchive(ctx)
+	} else if upgradeErr != nil || upgradePending {
+		fmt.Fprintln(os.Stderr, apiclient.ArchiveStaleWarning)
 	}
 	if len(u.UnpricedModels) > 0 && !b.offline {
 		refreshed, refErr := pricingrefresh.RefreshIfStale(

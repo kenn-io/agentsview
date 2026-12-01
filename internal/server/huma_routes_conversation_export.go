@@ -19,7 +19,7 @@ func (s *Server) registerConversationExportRoutes() {
 
 type conversationExportInitializeResponse struct {
 	DatabaseID  string `json:"database_id" doc:"Archive generation that now serves conversation exports"`
-	Initialized bool   `json:"initialized" doc:"Whether this request processed a projection batch"`
+	Initialized bool   `json:"initialized" doc:"Whether this request built the projection"`
 }
 
 // The export CLI reads the archive read-only, so a cold archive asks the
@@ -31,7 +31,7 @@ func (s *Server) humaInitializeConversationExport(
 	if !ok {
 		return nil, apiError(http.StatusNotImplemented, "not available in remote mode")
 	}
-	initialized, err := local.ContinueConversationExportInitialization(ctx)
+	initialized, err := local.EnsureConversationExportInitialized(ctx)
 	if err != nil {
 		if handled := handleHumaReadOnly(err); handled != nil {
 			return nil, handled

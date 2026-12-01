@@ -1012,7 +1012,6 @@ type DB struct {
 	usageBackfillEnabled bool
 	usageNotifyWork      func() (func(), bool)
 	mu                   sync.Mutex // serializes writes
-	conversationInitMu   sync.Mutex // serializes conversation projection initialization
 	compactMu            sync.Mutex // serializes staged archive compactions
 	connMu               sync.RWMutex
 	readPause            atomic.Pointer[chan struct{}] // non-nil while a live file swap pauses new readers

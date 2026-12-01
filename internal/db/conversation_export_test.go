@@ -1168,83 +1168,6 @@ func conversationProjectionState(t *testing.T, d *DB) (rows int, active bool) {
 	return rows, active
 }
 
-func TestConversationProjectionPublishesAndResumesBatches(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	for i := range 600 {
-		id := fmt.Sprintf("session-%03d", i)
-		started := "2024-01-01T00:00:00Z"
-		if i == 0 {
-			started = "2025-01-01T00:00:00Z"
-		}
-		require.NoError(t, d.UpsertSession(ctx, Session{ID: id, Project: "sample", Machine: "local", Agent: "claude", StartedAt: &started}))
-		require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: id, Role: "user", Content: id}}))
-	}
-	tx, err := d.getWriter().BeginTx(ctx, nil)
-	require.NoError(t, err)
-	done, _, err := initializeConversationExportBatchTx(ctx, tx, false)
-	require.NoError(t, err)
-	require.False(t, done)
-	require.NoError(t, tx.Commit())
-	rebuilt := testDB(t)
-	require.NoError(t, rebuilt.CopyArchiveIdentityFrom(ctx, d.Path()))
-	rebuildPending, err := rebuilt.ConversationExportPending(ctx)
-	require.NoError(t, err)
-	require.True(t, rebuildPending)
-
-	reader, err := OpenReadOnly(ctx, d.Path())
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, reader.Close()) })
-	first, err := reader.ExportConversationChanges(ctx, ConversationExportOptions{})
-	require.NoError(t, err)
-	require.Len(t, first.Changes, conversationExportBatchSize)
-	foundNewest := false
-	for _, change := range first.Changes {
-		foundNewest = foundNewest || change.SessionID == "session-000"
-	}
-	require.True(t, foundNewest, "the newest session belongs in the seed batch")
-	changed, err := d.ContinueConversationExportInitialization(ctx)
-	require.NoError(t, err)
-	require.True(t, changed)
-	err = reader.ExportConversationSession(ctx, ConversationSessionOptions{SessionID: "session-300"}, func(any) error { return nil })
-	require.ErrorIs(t, err, ErrConversationInitializationRequired)
-	_, err = d.getWriter().ExecContext(ctx, `CREATE TRIGGER projection_failure BEFORE INSERT ON conversation_messages BEGIN SELECT RAISE(ABORT, 'projection failure'); END`)
-	require.NoError(t, err)
-	_, err = d.EnsureConversationExportInitialized(ctx)
-	require.ErrorContains(t, err, "projection failure")
-	stillPending, err := d.ConversationExportPending(ctx)
-	require.NoError(t, err)
-	require.True(t, stillPending)
-	err = reader.ExportConversationSession(ctx, ConversationSessionOptions{SessionID: "session-000"}, func(any) error { return nil })
-	require.NoError(t, err)
-	d.conversationInitMu.Lock()
-	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE sessions SET project=project WHERE id='session-000'`)
-		return err
-	}))
-	changed, err = d.ContinueConversationExportInitialization(ctx)
-	d.conversationInitMu.Unlock()
-	require.NoError(t, err)
-	require.False(t, changed, "a reader should not wait for an initializer holding the writer")
-	_, err = d.getWriter().ExecContext(ctx, `DROP TRIGGER projection_failure`)
-	require.NoError(t, err)
-	_, err = d.EnsureConversationExportInitialized(ctx)
-	require.NoError(t, err)
-	next, err := reader.ExportConversationChanges(ctx, ConversationExportOptions{Checkpoint: first.Checkpoint})
-	require.NoError(t, err)
-	require.Len(t, next.Changes, 344)
-	again, err := reader.ExportConversationChanges(ctx, ConversationExportOptions{})
-	require.NoError(t, err)
-	published := make(map[string]ConversationChange, len(again.Changes))
-	for _, change := range again.Changes {
-		published[change.SessionID] = change
-	}
-	for _, change := range first.Changes {
-		assert.Equal(t, change.MessageID, published[change.SessionID].MessageID)
-		assert.Equal(t, change.Revision, published[change.SessionID].Revision)
-	}
-}
-
 func TestConversationExportStaysColdUntilFirstExport(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
@@ -1579,9 +1502,6 @@ func TestConversationExportGainedSourceIDWithOtherChanges(t *testing.T) {
 	}
 }
 
-// A full-session write keeps the IDs of rows below the first ordinal its diff
-// writes, so growing a session without native source IDs leaves no tombstones
-// for messages before the first one that changed.
 func TestConversationExportDiffedReplaceKeepsUnchangedIDs(t *testing.T) {
 	for name, write := range replacingConversationWrites {
 		t.Run(name, func(t *testing.T) {

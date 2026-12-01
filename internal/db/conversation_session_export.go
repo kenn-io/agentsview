@@ -153,15 +153,6 @@ func (db *DB) ExportConversationSession(ctx context.Context, opts ConversationSe
 		return err
 	}
 	if known {
-		var pending bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM archive_metadata m WHERE m.key=? AND ?>json_extract(m.value,'$.id') AND ? NOT IN (SELECT value FROM json_each(m.value,'$.seed')))`, conversationExportCursorKey, opts.SessionID, opts.SessionID).Scan(&pending); err != nil {
-			return err
-		}
-		if pending {
-			return ErrConversationInitializationRequired
-		}
-	}
-	if known {
 		// Attach through a live change, as a walk would, so the header carries
 		// the classification and project a change row would carry.
 		probe := []ConversationChange{{SessionID: opts.SessionID}}

@@ -4,10 +4,8 @@ import (
 	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -17,61 +15,6 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
-
-func TestConversationExportRetriesPendingProjection(t *testing.T) {
-	for _, first := range []string{"changes", "session"} {
-		t.Run(first, func(t *testing.T) {
-			dataDir := testDataDir(t)
-			database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
-			for i := range 257 {
-				id := fmt.Sprintf("session-%03d", i)
-				insertExportSessionsTestSession(t, database, db.Session{ID: id, Project: "sample", Machine: "local", Agent: "claude", StartedAt: new(string("2024-01-01T00:00:00Z"))})
-				require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{SessionID: id, Role: "user", Content: id}}))
-			}
-			if first == "changes" {
-				require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-					_, err := tx.ExecContext(t.Context(), `CREATE TRIGGER fail_pending_projection BEFORE INSERT ON conversation_messages WHEN NEW.session_id='session-000' BEGIN SELECT RAISE(ABORT,'interrupted'); END`)
-					return err
-				}))
-				_, err := database.EnsureConversationExportInitialized(t.Context())
-				require.ErrorContains(t, err, "interrupted")
-			}
-			require.NoError(t, database.Close())
-			if first == "session" {
-				stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "session", "session-000")
-				require.ErrorContains(t, err, "retry shortly")
-				assert.Empty(t, stdout)
-			}
-			raw, err := sql.Open("sqlite3", filepath.Join(dataDir, "sessions.db"))
-			require.NoError(t, err)
-			_, err = raw.ExecContext(t.Context(), `CREATE TRIGGER IF NOT EXISTS fail_pending_projection BEFORE INSERT ON conversation_messages WHEN NEW.session_id='session-000' BEGIN SELECT RAISE(ABORT,'interrupted'); END`)
-			require.NoError(t, err)
-			var stdout string
-			if first == "changes" {
-				stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
-				require.NoError(t, err)
-				var page db.ConversationExportResult
-				require.NoError(t, json.Unmarshal([]byte(stdout), &page))
-				require.Len(t, page.Changes, 256)
-				require.NotEmpty(t, page.Checkpoint)
-			} else {
-				stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "session", "session-000")
-				require.ErrorContains(t, err, "interrupted")
-				assert.Empty(t, stdout)
-			}
-			_, err = raw.ExecContext(t.Context(), `DROP TRIGGER fail_pending_projection`)
-			require.NoError(t, err)
-			require.NoError(t, raw.Close())
-			if first == "session" {
-				stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "session", "session-000")
-				require.NoError(t, err)
-				var record db.ConversationSessionHeader
-				require.NoError(t, json.Unmarshal([]byte(strings.Split(stdout, "\n")[0]), &record))
-				assert.Equal(t, "session-000", record.SessionID)
-			}
-		})
-	}
-}
 
 func TestExportConversationSchemaIsRequiredOnlyForConversations(t *testing.T) {
 	for name, setup := range map[string]string{

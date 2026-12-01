@@ -899,15 +899,3 @@ actions-lock-check: gh-actions-lock-install
 .PHONY: lint-workflow-retries
 lint-workflow-retries:
 	GOOS= GOARCH= $(KIT_TOOL) kennlint workflow-retries
-
-.PHONY: test-scoped-upgrade-reads test-scoped-upgrade-read-cmd test-scoped-upgrade-read-server
-SCOPED_UPGRADE_READ_TESTS ?= ^(TestExportSessionsUpgradesRecordedRepositoryColumn|TestExportConversationsPagesBodiesAndCorrections|TestExportConversationSchemaIsRequiredOnlyForConversations|TestExportReportingRunsWhileWriteOwnerLockHeld|TestLocalDailyUsageWarnsForScopedUpgrade|TestLocalSessionUsageStaleArchiveReturnsStoredUsage|TestOpenReadOnlyDBRejectsStaleArchive|TestScopedUpgradeInitializesConversationBeforeHandoff|TestSessionExportPendingScopedUpgrade|TestScopedUpgradeStandaloneWorkerPreparesConversation|TestScopedPreparationFailurePreventsStartupFallback|TestConversationExportRetriesPendingProjection)$$
-test-scoped-upgrade-read-cmd: pricing-snapshot ensure-embed-dir
-	go test $(GO_TEST_P_FLAG) -tags "fts5" ./cmd/agentsview -run '$(SCOPED_UPGRADE_READ_TESTS)' -count=1
-
-SCOPED_UPGRADE_SERVER_TESTS ?= ^(TestInitializeConversationExportBuildsProjectionOnce|TestChangeStream(CompletesPendingProjection|InitializesAColdArchive|ResumesAfterCursorWithoutRepeats))$$
-test-scoped-upgrade-read-server: pricing-snapshot ensure-embed-dir
-	go test $(GO_TEST_P_FLAG) -tags "fts5" ./internal/server -run '$(SCOPED_UPGRADE_SERVER_TESTS)' -count=1
-
-test-scoped-upgrade-reads: test-scoped-upgrade-read-cmd test-scoped-upgrade-read-server
-	go test $(GO_TEST_P_FLAG) -tags "fts5" ./internal/db -run '^(TestConversationProjectionPublishesAndResumesBatches|TestConversationExportStaysColdUntilFirstExport)$$' -count=1

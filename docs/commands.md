@@ -1449,8 +1449,8 @@ endpoint. `usage statusline` still waits for initial sync, including when it
 reuses a daemon started by daily usage, and caps the combined wait and report
 request at 30 seconds.
 
-Offline reports can read saved rows during a scoped parser upgrade and warn
-when those rows may be stale. If the archive needs a full rebuild or schema
+Offline reports can read saved rows during a scoped parser upgrade. Usage
+reports warn when those rows may be stale. If the archive needs a full rebuild or schema
 upgrade, run `agentsview daemon restart` and wait before retrying.
 
 ```bash
@@ -2185,9 +2185,9 @@ user and assistant messages in bounded chunks. For identity, content,
 checkpoint, and coverage rules, see
 [Conversation Export](/docs/conversation-export/).
 These exports can read an initialized index during a scoped parser upgrade.
-The sync owner initializes a cold index before handing the archive to the
-upgrade worker; a large archive can delay the start of that worker. A first
-export outside that handoff still needs writable access.
+The upgrade worker initializes a cold index before reparsing; a large archive
+can delay the reparse. A first export outside that worker still needs writable
+access.
 
 ```bash
 agentsview export conversations changes

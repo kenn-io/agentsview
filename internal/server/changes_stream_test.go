@@ -600,24 +600,6 @@ func TestChangeStreamInitializesAColdArchive(t *testing.T) {
 	}
 }
 
-func TestChangeStreamCompletesPendingProjection(t *testing.T) {
-	te := setup(t)
-	for i := range 257 {
-		id := fmt.Sprintf("session-%03d", i)
-		te.seedSession(t, id, "sample", 1)
-		require.NoError(t, te.db.InsertMessages(t.Context(), []db.Message{{SessionID: id, Role: "user", Content: id, SourceUUID: id}}))
-	}
-	w := te.requestJSON(t, http.MethodPost, "/api/v1/export/conversations/initialize", "")
-	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
-	head, err := te.db.ReadChangeStreamHead(t.Context())
-	require.NoError(t, err)
-	stream := openChangeStream(t, te, "?after="+head.Head)
-	events := stream.changesWithMessages(t, 1)
-	require.Len(t, messageIDs(events), 1)
-	assert.Equal(t, head.Head, events[0].From)
-	assert.Equal(t, "session-000", events[0].Messages[0].SessionID)
-}
-
 func TestChangeStreamWakesWithoutEventCoalescing(t *testing.T) {
 	// The data_changed events coalesce emits within an hour; the change
 	// stream must not wait for that window.

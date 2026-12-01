@@ -35,8 +35,10 @@ var (
 )
 
 // errWorkerSpawn marks a failure to start the worker process (locating the
-// executable, wiring stdout, or exec). Daemon call sites may fall back after
-// this error or errWorkerHandoff, once preparation has succeeded.
+// executable, wiring stdout, or exec). Daemon call sites fall back to the
+// in-process path only when no worker ran (this error or errWorkerHandoff,
+// see workerNeverRan); a worker that ran and reported a non-ok result is
+// surfaced as-is rather than re-run in process.
 var errWorkerSpawn = errors.New("sync worker spawn failed")
 
 // errWorkerHandoff marks a pre-launch handoff failure: closing the writer or
@@ -44,18 +46,14 @@ var errWorkerSpawn = errors.New("sync worker spawn failed")
 // process ever ran and no sync occurred. Both failure paths restore the writer
 // (and keep the flock) before returning, so callers treat it like
 // errWorkerSpawn: fall back to the in-process pass or retry later.
-var (
-	errWorkerHandoff     = errors.New("sync worker handoff failed")
-	errWorkerPreparation = errors.New("sync worker preparation failed")
-)
+var errWorkerHandoff = errors.New("sync worker handoff failed")
 
-// workerNeverRan reports whether an error occurred before the worker started.
+// workerNeverRan reports whether err marks a pass in which no worker process
+// ran: a spawn failure or a pre-launch handoff failure. Daemon call sites gate
+// their in-process fallback on it; a worker that ran and failed is surfaced
+// as-is rather than re-run.
 func workerNeverRan(err error) bool {
-	return errors.Is(err, errWorkerSpawn) || errors.Is(err, errWorkerHandoff) || errors.Is(err, errWorkerPreparation)
-}
-
-func workerCanFallback(err error) bool {
-	return workerNeverRan(err) && !errors.Is(err, errWorkerPreparation)
+	return errors.Is(err, errWorkerSpawn) || errors.Is(err, errWorkerHandoff)
 }
 
 // launchSyncWorker is the worker-launch seam. Production self-execs the binary;
@@ -242,32 +240,15 @@ func runWorkerSyncPassExclusive(
 	return stats, ran, err
 }
 
-// prepareScopedConversationExport initializes the durable export index before
-// a scoped worker reparses saved messages.
-func prepareScopedConversationExport(ctx context.Context, database *db.DB) error {
-	if database.NeedsResync() {
-		return nil
-	}
-	pending, err := database.ScopedUpgradePending(ctx)
-	if err != nil {
-		return fmt.Errorf("checking scoped upgrade: %w", err)
-	}
-	projectionPending, err := database.ConversationExportPending(ctx)
-	if err != nil {
-		return fmt.Errorf("checking conversation export: %w", err)
-	}
-	if pending || projectionPending {
-		if _, err := database.EnsureConversationExportInitialized(ctx); err != nil {
-			return fmt.Errorf("initializing conversation export: %w", err)
-		}
-	}
-	return nil
-}
-
-// workerWritePassLocked hands the writer to a worker, then reacquires it even
-// when the worker fails. The caller holds the engine's exclusive sync lock.
-// Before launch, failures retain ownership. A failed preparation prevents
-// fallback because reparsing must wait for the projection.
+// workerWritePassLocked is the writer-handoff body: it closes the writer
+// (readers keep serving), releases the write lock, runs the worker, then
+// unconditionally reacquires the lock and reopens the writer. Losing write
+// ownership permanently is worse than a failed pass, so reacquisition and
+// reopen run even when the worker fails. The caller holds the engine's
+// exclusive sync lock. The two pre-launch exits — a failed writer close and a
+// failed lock release — wrap errWorkerHandoff: no worker ran, and both paths
+// restore the writer (keeping the flock) before returning, so callers may
+// fall back in process or retry.
 func workerWritePassLocked(
 	ctx context.Context,
 	recoveryCtx context.Context,
@@ -278,9 +259,6 @@ func workerWritePassLocked(
 	mode string,
 	onLine func(workerLine),
 ) (workerResult, error) {
-	if err := prepareScopedConversationExport(ctx, database); err != nil {
-		return workerResult{}, fmt.Errorf("%w: %w", errWorkerPreparation, err)
-	}
 	if err := closeWriterForPass(recoveryCtx, database, mode+" pass"); err != nil {
 		return workerResult{}, fmt.Errorf("%w: %w", errWorkerHandoff, err)
 	}

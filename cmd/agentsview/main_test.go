@@ -3266,6 +3266,7 @@ func TestOpenReadOnlyDBRejectsStaleArchive(t *testing.T) {
 			}
 			require.Error(t, err)
 			assert.Nil(t, reader)
+			assert.Contains(t, err.Error(), "agentsview daemon restart")
 		})
 	}
 }
