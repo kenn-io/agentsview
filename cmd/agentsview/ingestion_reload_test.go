@@ -672,16 +672,13 @@ func TestReloadWaitsForRunningSync(t *testing.T) {
 	}()
 	<-entered
 	done := make(chan error, 1)
-	go func() { _, err := f.ingestion.Reload(t.Context()); done <- err }()
-	timer := time.NewTimer(100 * time.Millisecond)
-	defer timer.Stop()
-	select {
-	case err := <-done:
-		close(release)
-		<-finished
-		require.FailNow(t, "reload returned before the sync finished", "%v", err)
-	case <-timer.C:
-	}
+	var returned atomic.Bool
+	go func() {
+		_, err := f.ingestion.Reload(t.Context())
+		returned.Store(true)
+		done <- err
+	}()
+	assert.Never(t, returned.Load, 100*time.Millisecond, 10*time.Millisecond, "reload waits for the running sync")
 	close(release)
 	<-finished
 	require.NoError(t, <-done)
