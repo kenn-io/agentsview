@@ -430,3 +430,53 @@ func TestReconcileCommitTrailersRecordsUpdatedOrigin(t *testing.T) {
 	assert.Equal(t, "github.com/example/first-origin", bySHA[first])
 	assert.Equal(t, "github.com/example/second-origin", bySHA[second])
 }
+
+func TestReconcileCommitTrailersQuotedRemoteOrigin(t *testing.T) {
+	runCase := func(t *testing.T, configLine, queryOrigin, wantOrigin string) (string, *db.CommitSessionList) {
+		t.Helper()
+		database, engine, repo, sha, _ := commitTrailerFixture(t)
+		cfgPath := filepath.Join(repo, ".git", "config")
+		existing, err := os.ReadFile(cfgPath)
+		require.NoError(t, err)
+		updated := string(existing) + "\n[remote \"origin\"]\n\t" + configLine + "\n"
+		require.NoError(t, os.WriteFile(cfgPath, []byte(updated), 0o644))
+
+		engine.ReconcileCommitTrailers(t.Context())
+
+		list, err := database.SessionCommitLinks(t.Context(), "editor-session")
+		require.NoError(t, err)
+		require.Len(t, list.Commits, 1)
+		assert.Equal(t, wantOrigin, list.Commits[0].Origin)
+
+		matches, err := database.CommitSessionLinks(t.Context(), []string{sha}, queryOrigin)
+		require.NoError(t, err)
+		require.Len(t, matches.Commits, 1)
+		require.Len(t, matches.Commits[0].Links, 1)
+		assert.Equal(t, sha, matches.Commits[0].Links[0].SHA)
+		assert.Equal(t, wantOrigin, matches.Commits[0].Links[0].Origin)
+		return list.Commits[0].Origin, matches
+	}
+
+	unquotedOrigin, unquotedMatches := runCase(
+		t,
+		`url = https://github.com/example/quoted-origin.git`,
+		"https://github.com/example/quoted-origin.git",
+		"github.com/example/quoted-origin",
+	)
+	quotedOrigin, quotedMatches := runCase(
+		t,
+		`url = "https://github.com/example/quoted-origin.git" ; inline comment`,
+		"https://github.com/example/quoted-origin.git",
+		"github.com/example/quoted-origin",
+	)
+	assert.Equal(t, unquotedOrigin, quotedOrigin)
+	assert.Equal(t, unquotedMatches.Commits[0].Links[0].Origin, quotedMatches.Commits[0].Links[0].Origin)
+
+	// Git quotes remote URLs containing '#' or spaces so '#' is not treated as a comment.
+	runCase(
+		t,
+		`url = "https://github.com/example/repo%20name.git" # trailing comment`,
+		"github.com/example/repo name",
+		"github.com/example/repo name",
+	)
+}
