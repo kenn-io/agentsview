@@ -160,8 +160,8 @@ type Replica interface {
 	// sync pass.
 	ValidateTarget(target ReplicaTarget) error
 	// NewPusher prepares a push session from local into target. It
-	// validates the target and may connect; EnsureSchema must run before
-	// the first push.
+	// validates the target and connects to verify reachability; EnsureSchema
+	// must run before the first push.
 	NewPusher(
 		ctx context.Context, target ReplicaTarget, local *db.DB,
 		opts PusherOptions,
