@@ -352,6 +352,21 @@ func TestCaptureDoesNotPublishFailure(t *testing.T) {
 	}
 }
 
+type fileInfoWithoutIdentity struct{ os.FileInfo }
+
+func TestCaptureFileWithoutDirectoryEntryIdentity(t *testing.T) {
+	source := filepath.Join(t.TempDir(), "transcript.jsonl")
+	dbtest.WriteTestFile(t, source, []byte("session data"))
+	info, err := os.Stat(source)
+	require.NoError(t, err)
+	target := filepath.Join(t.TempDir(), "copy")
+	_, err = captureFile(t.Context(), source, target, "source", "transcript.jsonl", fileInfoWithoutIdentity{info})
+	require.NoError(t, err)
+	data, err := os.ReadFile(target)
+	require.NoError(t, err)
+	assert.Equal(t, "session data", string(data))
+}
+
 func TestCaptureRejectsChangedFile(t *testing.T) {
 	source := filepath.Join(t.TempDir(), "transcript.jsonl")
 	dbtest.WriteTestFile(t, source, []byte("before"))

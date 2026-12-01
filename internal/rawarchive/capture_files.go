@@ -119,8 +119,16 @@ func captureRootFile(ctx context.Context, root *os.Root, source, target, rootID,
 	if err != nil {
 		return CaptureFile{}, err
 	}
-	if !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+	if !opened.Mode().IsRegular() {
 		return CaptureFile{}, errors.New("source changed before capture")
+	}
+	if !os.SameFile(info, opened) {
+		// Directory entries on filesystems without object IDs may lack the
+		// identity that SameFile needs. Compare the rooted path's identity.
+		current, err := root.Lstat(source)
+		if err != nil || !current.Mode().IsRegular() || !os.SameFile(current, opened) {
+			return CaptureFile{}, errors.New("source changed before capture")
+		}
 	}
 	method := "copy"
 	wantHash := ""
