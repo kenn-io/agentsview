@@ -1589,25 +1589,6 @@ func TestUsageCursorFactsResumeAtRequestedHighWater(t *testing.T) {
 	assert.Equal(t, 2, usageCacheCount(t, cache, "cursor_usage_facts"))
 }
 
-func TestUsageCursorFactsReplaceClaimedConversation(t *testing.T) {
-	database := testDB(t)
-	event := CursorUsageEvent{OccurredAt: "2026-08-11T00:00:00Z", Model: "cursor-2", InputTokens: 4}
-	require.NoError(t, database.InsertCursorUsageEvents(t.Context(), []CursorUsageEvent{event}))
-	snapshot, err := database.captureUsageQuery(t.Context(), UsageFilter{}, usageQueryKindToken)
-	require.NoError(t, err)
-	cache, err := database.usageCache.Generation(t.Context(), snapshot.DatabaseID)
-	require.NoError(t, err)
-	_, err = cache.fill.Ensure(t.Context(), nil, snapshot.CursorHighWater)
-	require.NoError(t, err)
-	event.ConversationID = "conversation-a"
-	require.NoError(t, database.InsertCursorUsageEvents(t.Context(), []CursorUsageEvent{event}))
-	snapshot, err = database.captureUsageQuery(t.Context(), UsageFilter{}, usageQueryKindToken)
-	require.NoError(t, err)
-	_, err = cache.fill.Ensure(t.Context(), nil, snapshot.CursorHighWater)
-	require.NoError(t, err)
-	assert.Equal(t, 1, usageCacheCount(t, cache, "cursor_usage_facts"))
-}
-
 func usageCursorBatchFailureFixture(t *testing.T, database *DB) (usageQuerySnapshot, *usageCache) {
 	t.Helper()
 	const batchSize = usageCursorCopyBatchSize

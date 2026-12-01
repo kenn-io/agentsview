@@ -4,6 +4,7 @@ package postgres
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -223,4 +224,84 @@ func TestCursorConversationMirrorReconciliation(t *testing.T) {
 	result, err := store.GetDailyUsage(t.Context(), db.UsageFilter{From: "2026-11-04", To: "2026-11-04", Timezone: "UTC"})
 	require.NoError(t, err)
 	assert.Equal(t, 30, result.Totals.InputTokens)
+
+	source := &pgUsageCacheSource{Store: store, target: "test"}
+	ids := map[int64]bool{}
+	_, before, err := source.StreamUsageAccounts(t.Context(), func(account db.UsageSourceAccount) error {
+		assert.False(t, ids[account.ID])
+		ids[account.ID] = true
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Len(t, ids, 3)
+	_, err = syncer.pg.ExecContext(t.Context(), `INSERT INTO cursor_usage_conversations (occurred_at, model, input_tokens, dedup_key, fingerprint) VALUES ('2026-11-04 13:00:00Z', 'test', 10, 'another:conversation', 'another')`)
+	require.NoError(t, err)
+	count := 0
+	_, after, err := source.StreamUsageAccounts(t.Context(), func(account db.UsageSourceAccount) error { count++; return nil })
+	require.NoError(t, err)
+	assert.Greater(t, after, before)
+	assert.Equal(t, 4, count)
+}
+
+func TestCursorConversationMirrorPreservesOlderReader(t *testing.T) {
+	pgURL := testPGSchemaURL(t, usageTestSchema)
+	local := testDB(t)
+	require.NoError(t, local.UpsertSession(t.Context(), db.Session{ID: "session-a", Agent: "claude", Project: "project-a", Machine: "machine-a"}))
+	require.NoError(t, local.SetSessionDataVersion(t.Context(), "session-a", db.CurrentDataVersion()))
+	require.NoError(t, local.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{{OccurredAt: "2026-11-04T13:00:00Z", Model: "test", InputTokens: 10, ConversationID: "a"}, {OccurredAt: "2026-11-04T13:00:00Z", Model: "test", InputTokens: 10, ConversationID: "b"}}))
+	syncer, err := New(t.Context(), pgURL, usageTestSchema, local, "first", true, storage.PusherOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, syncer.Close()) })
+	_, err = syncer.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	var version int
+	require.NoError(t, syncer.pg.QueryRowContext(t.Context(), maxDataVersionSQL).Scan(&version))
+	assert.Equal(t, 197, version)
+	var key string
+	var count, tokens int
+	require.NoError(t, syncer.pg.QueryRowContext(t.Context(), `SELECT min(dedup_key), count(*), sum(input_tokens) FROM cursor_usage_events`).Scan(&key, &count, &tokens))
+	assert.Equal(t, db.CursorUsageEventDedupKey(db.CursorUsageEvent{OccurredAt: "2026-11-04T13:00:00Z", Model: "test", InputTokens: 10}), key)
+	assert.Equal(t, 1, count)
+	assert.Equal(t, 10, tokens)
+	peer := testDB(t)
+	require.NoError(t, peer.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{{OccurredAt: "2026-11-04T13:00:00Z", Model: "test", InputTokens: 10, ConversationID: "b"}, {OccurredAt: "2026-11-04T13:00:00Z", Model: "test", InputTokens: 10, ConversationID: "a"}}))
+	peerSync, err := New(t.Context(), pgURL, usageTestSchema, peer, "second", true, storage.PusherOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, peerSync.Close()) })
+	_, err = peerSync.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	store, err := NewStore(t.Context(), pgURL, usageTestSchema, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	result, err := store.GetDailyUsage(t.Context(), db.UsageFilter{From: "2026-11-04", To: "2026-11-04", Timezone: "UTC"})
+	require.NoError(t, err)
+	assert.Equal(t, 20, result.Totals.InputTokens)
+}
+
+func TestCursorConversationMirrorBoundedRead(t *testing.T) {
+	pgURL := testPGSchemaURL(t, usageTestSchema)
+	local := testDB(t)
+	syncer, err := New(t.Context(), pgURL, usageTestSchema, local, "first", true, storage.PusherOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, syncer.Close()) })
+	_, err = syncer.pg.ExecContext(t.Context(), `
+INSERT INTO cursor_usage_events(occurred_at, model, dedup_key)
+SELECT DATE '2020-01-01' + (n / 300), 'test', lpad(n::text, 64, '0') FROM generate_series(0, 299999) n;
+INSERT INTO cursor_usage_conversations(occurred_at, model, dedup_key, fingerprint)
+SELECT occurred_at, model, dedup_key || ':a', dedup_key FROM cursor_usage_events WHERE id % 2 = 0;
+ANALYZE cursor_usage_events; ANALYZE cursor_usage_conversations`)
+	require.NoError(t, err)
+	bounds := ` AND occurred_at >= '2021-01-01' AND occurred_at < '2021-01-02'`
+	var bounded, unbounded int
+	start := time.Now()
+	err = syncer.pg.QueryRowContext(t.Context(), `SELECT count(*) FROM cursor_usage_events cu WHERE true`+bounds+` AND `+db.CursorUsageMirrorPredicate(bounds)).Scan(&bounded)
+	boundedTime := time.Since(start)
+	require.NoError(t, err)
+	start = time.Now()
+	err = syncer.pg.QueryRowContext(t.Context(), `SELECT count(*) FROM cursor_usage_events cu WHERE true`+bounds+` AND `+db.CursorUsageMirrorPredicate("")).Scan(&unbounded)
+	unboundedTime := time.Since(start)
+	require.NoError(t, err)
+	assert.Equal(t, 150, bounded)
+	assert.Equal(t, bounded, unbounded)
+	t.Logf("bounded exclusion: %s; unbounded exclusion: %s", boundedTime, unboundedTime)
 }

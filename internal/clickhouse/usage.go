@@ -168,7 +168,7 @@ SELECT
 	'' AS group_key, '' AS session_name,
 	CAST(NULL AS Nullable(DateTime64(6, 'UTC'))) AS started_at,
 	cu.occurred_at AS activity_at
-FROM cursor_usage_events cu
+FROM %s cu
 WHERE %s AND %s
 `
 
@@ -397,8 +397,10 @@ func chCursorUsageRowsSQLForBounds(
 	if !ok {
 		return "", nil, false
 	}
-	legacyBounds, args := appendChUsageColumnBounds("", "occurred_at", b, args)
-	return fmt.Sprintf(chDailyCursorUsageRowsSQLTemplate, where, db.CursorUsageMirrorPredicate(legacyBounds)), args, true
+	legacyBounds, legacyArgs := appendChUsageColumnBounds("", "occurred_at", b, append([]any(nil), args...))
+	legacy := fmt.Sprintf(chDailyCursorUsageRowsSQLTemplate, "cursor_usage_events", where, db.CursorUsageMirrorPredicate(legacyBounds))
+	conversations := fmt.Sprintf(chDailyCursorUsageRowsSQLTemplate, "cursor_usage_conversations", where, "1=1")
+	return legacy + " UNION ALL " + conversations, append(legacyArgs, args...), true
 }
 
 // cursorUsageRowsInBounds reports whether a daily read under f selects any
@@ -2659,7 +2661,7 @@ func (s *Store) usageRowMemoKey(
 // chUsageReadTables name the rows a prepared usage read depends on besides
 // prepared_usage itself, whose rows the state's stamp identifies.
 var chUsageReadTables = []string{
-	"sessions", "usage_session_snapshots", "cursor_usage_events", "usage_event_prices",
+	"sessions", "usage_session_snapshots", "cursor_usage_events", "cursor_usage_conversations", "usage_event_prices",
 	"usage_price_contexts", "model_pricing", "model_pricing_bands", "genai_pricing", "sync_metadata",
 }
 
