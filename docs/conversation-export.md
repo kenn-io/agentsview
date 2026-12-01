@@ -441,7 +441,8 @@ again lists `app` and `lib` once each. A session with no recorded touches lists
 `[]`. Claude Code and Codex record tool working directories and explicit file
 paths as evidence. References omit local paths and remote root keys. Match
 repositories by `identity.key`, which matches `project.identity.key` for the
-same repository. Repository references have an empty `project_key`. A
+same repository. Locally recorded repository references have empty
+`project_key`, `worktree.relationship`, and `checkout.state` fields. A
 checkpoint made without `--repositories` restarts the tool journal whenever the
 flag is enabled again.
 
@@ -449,8 +450,8 @@ AgentsView sends a summary again when the session's transcript, start, end, or
 repository evidence changes, when a call's result is classified, when a
 delegated subagent session arrives, is deleted, or changes its start or end,
 when its storage policy gap changes, or when the session is trashed or
-restored. Replace the
-summary you hold; consecutive summaries can be identical. Additional rules:
+restored. Replace the summary you hold; consecutive summaries can be
+identical. Additional rules:
 
 - A trashed session's summary has `deleted: true` and no `tool_summary`. A
   permanently deleted session has no summary change; its session change reports
