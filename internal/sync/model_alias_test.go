@@ -179,3 +179,69 @@ func TestSyncWithoutAliasDirWritesNoFile(t *testing.T) {
 	assert.Empty(t, found,
 		"no alias file appears anywhere without a configured directory")
 }
+
+// TestPollReloadsAndSavesModelAliases pins the scheduled polling pass, which
+// reconciles instead of syncing changed paths for sources without filesystem
+// watching. A long-lived daemon must reload names the operator added since
+// startup before that pass parses anything, and must save the keys the pass
+// discovers, exactly as a full sync does.
+func TestPollReloadsAndSavesModelAliases(t *testing.T) {
+	projectsRoot := t.TempDir()
+	writeSyncFreebuffDesktopStore(
+		t, projectsRoot, "demo-a", opaqueModelThread("thread-001"),
+	)
+	dataDir := t.TempDir()
+	seed := modelalias.Load(dataDir)
+	seed.Merge(map[string]string{"m-7e20df6765": "startup-name"})
+	require.NoError(t, seed.Write(modelalias.AliasesPath(dataDir)))
+
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentFreebuffDesktop: {projectsRoot},
+		},
+		Machine:         "devbox",
+		ModelAliasesDir: dataDir,
+	})
+	t.Cleanup(engine.Close)
+	runSyncAndAssert(t, engine, SyncStats{TotalSessions: 1, Synced: 1})
+
+	// While the daemon runs, a store with two new threads appears: one whose
+	// key the operator named after startup, one the engine has never seen.
+	late := modelalias.Load(dataDir)
+	late.Merge(map[string]string{"m-11aa22bb33": "renamed-late"})
+	require.NoError(t, late.Write(modelalias.AliasesPath(dataDir)))
+	named := opaqueModelThread("thread-002")
+	named.model = "m-11aa22bb33"
+	named.harnessState = `{"sessionState":{"mainAgentState":` +
+		`{"agentType":"freebuff-desktop-thread-local-v3"},` +
+		`"fileContext":{"agentTemplates":{` +
+		`"freebuff-desktop-thread-local-v3":{"model":"m-11aa22bb33"}}}}}`
+	unnamed := opaqueModelThread("thread-003")
+	unnamed.model = "m-22bb33cc44"
+	unnamed.harnessState = `{"sessionState":{"mainAgentState":` +
+		`{"agentType":"freebuff-desktop-thread-local-v3"},` +
+		`"fileContext":{"agentTemplates":{` +
+		`"freebuff-desktop-thread-local-v3":{"model":"m-22bb33cc44"}}}}}`
+	writeSyncFreebuffDesktopStore(t, projectsRoot, "demo-b", named, unnamed)
+
+	require.NoError(t, engine.PollProviderRootsGrouped(t.Context(),
+		[]ProviderRootsGroup{{
+			Agent: parser.AgentFreebuffDesktop,
+			Roots: []string{projectsRoot},
+		}}, false,
+	))
+
+	events, err := database.GetUsageEvents(
+		t.Context(), "freebuff-desktop:thread-002",
+	)
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	assert.Equal(t, "renamed-late", events[0].Model,
+		"a name written after startup must reach the polling pass")
+
+	raw, err := os.ReadFile(modelalias.AliasesPath(dataDir))
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"m-22bb33cc44": ""`,
+		"a key the polling pass discovered is saved without waiting for a sync")
+}

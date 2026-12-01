@@ -103,6 +103,13 @@ func (e *Engine) ForgetPollScans() {
 func (e *Engine) PollProviderRootsGrouped(
 	ctx context.Context, groups []ProviderRootsGroup, authoritative bool,
 ) error {
+	// The reconcile fallback parses without the changed-path sync that reloads
+	// and flushes the alias table, and a daemon's poll is the only pass some
+	// sources ever see. Reload here so names the operator added while the
+	// daemon runs reach this pass, and flush at the end so the keys it met are
+	// saved instead of waiting for an unrelated sync or shutdown.
+	e.beginModelAliases()
+	defer e.finishModelAliases()
 	state := &e.pollScans
 	state.mu.Lock()
 	defer state.mu.Unlock()

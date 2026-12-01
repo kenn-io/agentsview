@@ -50,9 +50,14 @@ func (spec dbBackedProviderSpec) capabilities() Capabilities {
 }
 
 type dbBackedProviderFactory struct {
-	def            AgentDef
-	spec           func(bool) dbBackedProviderSpec
-	normalizeRoots func([]string) []string
+	def  AgentDef
+	spec func(bool) dbBackedProviderSpec
+	// normalizeRoots expands configured roots into the directories that hold
+	// a store. It also reports, for each expanded directory whose configured
+	// spelling names the store file itself, the configured location that
+	// produced it, so a machine label on that location keeps matching its
+	// sessions after the root collapses onto its parent directory.
+	normalizeRoots func([]string) ([]string, map[string]string)
 	tracker        *sqliteChangeTracker
 }
 
@@ -66,11 +71,13 @@ func (f dbBackedProviderFactory) Capabilities() Capabilities {
 
 func (f dbBackedProviderFactory) NewProvider(cfg ProviderConfig) Provider {
 	cfg = cfg.Clone()
+	var origins map[string]string
 	if f.normalizeRoots != nil {
-		cfg.Roots = f.normalizeRoots(cfg.Roots)
+		cfg.Roots, origins = f.normalizeRoots(cfg.Roots)
 	}
 	spec := f.spec(cfg.StableSourceSnapshots)
 	sources := newDBBackedSourceSet(spec, cfg.Roots)
+	sources.origins = origins
 	sources.tracker = f.tracker
 	sources.stableSnapshot = cfg.StableSourceSnapshots
 	return &dbBackedProvider{
@@ -436,6 +443,10 @@ type dbBackedSource struct {
 type dbBackedSourceSet struct {
 	spec  dbBackedProviderSpec
 	roots []string
+	// origins maps an expanded root to the configured location it collapsed
+	// from. Only roots whose configured spelling named a store file carry
+	// one; a root that did not move keeps no configured root.
+	origins map[string]string
 	// A tracker opts into insert-only watcher work. Edits and deletions still
 	// rely on reconciliation; providers without one keep full event listings.
 	tracker        *sqliteChangeTracker
@@ -871,11 +882,24 @@ func (s dbBackedSourceSet) dbPathForEvent(root, path string) (string, bool) {
 	return "", false
 }
 
+// configuredRoot returns the configured location an expanded root collapsed
+// from, or "" when the repository holds the store directly. A root that did
+// not move keeps no configured root, so existing scope and preference rules
+// see exactly what they saw before.
+func (s dbBackedSourceSet) configuredRoot(root string) string {
+	origin := s.origins[filepath.Clean(root)]
+	if origin == "" || origin == filepath.Clean(root) {
+		return ""
+	}
+	return origin
+}
+
 func (s dbBackedSourceSet) newSourceRef(
 	root, dbPath, sessionID, virtualPath string,
 ) SourceRef {
 	return SourceRef{
 		Provider:       s.spec.agent,
+		ConfiguredRoot: s.configuredRoot(root),
 		Key:            virtualPath,
 		DisplayPath:    virtualPath,
 		FingerprintKey: virtualPath,

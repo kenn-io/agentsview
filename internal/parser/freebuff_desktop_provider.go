@@ -152,18 +152,25 @@ func freebuffDesktopStoreSupported(
 // that hold a store. The desktop app keeps one store per project beneath its
 // projects directory, so the default root is a container of stores rather than
 // a store itself. A root that already holds a database, or a path to the
-// database file itself, is kept as the directory that owns it. A root whose
-// children hold no store is left intact: a missing directory is an empty
-// expansion, never a discovery failure.
+// database file itself, is kept as the directory that owns it; the configured
+// file is returned as that directory's origin so the machine label attached to
+// it keeps matching. A root whose children hold no store is left intact: a
+// missing directory is an empty expansion, never a discovery failure.
 //
 // The expansion reads the filesystem, so it is re-evaluated whenever the sync
 // engine reconstructs the provider for a pass. A project directory created
 // after startup therefore arrives on the next scheduled reconcile, which is why
 // this agent opts into PeriodicReconcile.
-func normalizeFreebuffDesktopRoots(roots []string) []string {
+func normalizeFreebuffDesktopRoots(
+	roots []string,
+) ([]string, map[string]string) {
 	cleaned := cleanJSONLRoots(roots)
 	out := make([]string, 0, len(cleaned))
 	seen := make(map[string]struct{}, len(cleaned))
+	// origins keeps the configured spelling of a root that named a store file.
+	// The operator labels that path in session_sources, so a session must keep
+	// pointing at it after the root collapses onto the owning directory.
+	origins := make(map[string]string, len(cleaned))
 	add := func(dir string) {
 		dir = filepath.Clean(dir)
 		if dir == "" || dir == "." {
@@ -182,6 +189,7 @@ func normalizeFreebuffDesktopRoots(roots []string) []string {
 		}
 		if filepath.Base(root) == FreebuffDesktopDBName {
 			add(filepath.Dir(root))
+			origins[filepath.Dir(root)] = root
 			continue
 		}
 		if IsRegularFile(filepath.Join(root, FreebuffDesktopDBName)) {
@@ -197,7 +205,7 @@ func normalizeFreebuffDesktopRoots(roots []string) []string {
 			add(child)
 		}
 	}
-	return out
+	return out, origins
 }
 
 // freebuffDesktopStoreDirs lists the direct child directories of root that hold

@@ -193,8 +193,10 @@ func TestFreebuffDesktopRootsExpandToProjectDirectories(t *testing.T) {
 	first := newFreebuffDesktopTestStore(t, root, "demo-a")
 	newFreebuffDesktopTestStore(t, root, "demo-b")
 
-	expanded := normalizeFreebuffDesktopRoots([]string{root})
+	expanded, origins := normalizeFreebuffDesktopRoots([]string{root})
 	require.Len(t, expanded, 2)
+	assert.Empty(t, origins,
+		"a container root labels itself; it does not collapse onto anything")
 	for _, dir := range expanded {
 		assert.Equal(t, FreebuffDesktopDBName,
 			filepath.Base(freebuffDesktopDBPath(dir)),
@@ -203,18 +205,22 @@ func TestFreebuffDesktopRootsExpandToProjectDirectories(t *testing.T) {
 	}
 
 	// A root that already holds a store is kept as-is.
-	assert.Equal(t, []string{first.projectDir},
-		normalizeFreebuffDesktopRoots([]string{first.projectDir}),
+	same, sameOrigins := normalizeFreebuffDesktopRoots([]string{first.projectDir})
+	assert.Equal(t, []string{first.projectDir}, same)
+	assert.Empty(t, sameOrigins)
+	// A path to the store file resolves to the directory that owns it, and
+	// the configured file survives as that directory's origin so the machine
+	// label attached to the file still matches.
+	collapsed, collapsedOrigins := normalizeFreebuffDesktopRoots(
+		[]string{first.dbPath},
 	)
-	// A path to the store file resolves to the directory that owns it.
-	assert.Equal(t, []string{first.projectDir},
-		normalizeFreebuffDesktopRoots([]string{first.dbPath}),
-	)
+	assert.Equal(t, []string{first.projectDir}, collapsed)
+	assert.Equal(t, first.dbPath, collapsedOrigins[first.projectDir])
 	// A missing root is an empty expansion, never a discovery failure.
 	missing := filepath.Join(root, "absent")
-	assert.Equal(t, []string{missing},
-		normalizeFreebuffDesktopRoots([]string{missing}),
-	)
+	absent, absentOrigins := normalizeFreebuffDesktopRoots([]string{missing})
+	assert.Equal(t, []string{missing}, absent)
+	assert.Empty(t, absentOrigins)
 }
 
 func TestFreebuffDesktopUnreadableStoreGenerationIsRefused(t *testing.T) {
@@ -230,7 +236,8 @@ func TestFreebuffDesktopUnreadableStoreGenerationIsRefused(t *testing.T) {
 
 	// A future generation is not this provider's business: its directory is
 	// never expanded into a root and its file is never read.
-	assert.NotContains(t, normalizeFreebuffDesktopRoots([]string{root}), v3Dir)
+	refused, _ := normalizeFreebuffDesktopRoots([]string{root})
+	assert.NotContains(t, refused, v3Dir)
 	assert.Empty(t, freebuffDesktopDBPath(v3Dir))
 
 	// A v2-named file whose schema is not the shape this parser reads is

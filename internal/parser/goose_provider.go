@@ -13,9 +13,11 @@ const GooseDBName = "sessions.db"
 
 func newGooseProviderFactory(def AgentDef) ProviderFactory {
 	return dbBackedProviderFactory{
-		def:            cloneAgentDef(def),
-		spec:           gooseProviderSpec,
-		normalizeRoots: normalizeGooseRoots,
+		def:  cloneAgentDef(def),
+		spec: gooseProviderSpec,
+		normalizeRoots: func(roots []string) ([]string, map[string]string) {
+			return normalizeGooseRoots(roots), nil
+		},
 		tracker: &sqliteChangeTracker{
 			agent: AgentGoose,
 			open: func(_ context.Context, dbPath string, stableSnapshot bool) (*sql.DB, error) {

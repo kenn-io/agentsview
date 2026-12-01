@@ -13242,8 +13242,13 @@ func (e *Engine) SourceMtime(ctx context.Context, sessionID string) int64 {
 		// (which mirrors the legacy List*SessionMeta last-modified value).
 		// Non-provider, non-file-based agents have no local source.
 		if e.isProviderAuthoritative(def.Type) {
+			// Pass the archived source path: a store can hold the same
+			// app-assigned id as another store, and the session stored under
+			// it keeps an alternate id that a lookup by id alone cannot
+			// resolve back to the right store.
 			return e.providerSessionSourceMtime(
-				ctx, def, sessionID, rawSessionID, "",
+				ctx, def, sessionID, rawSessionID,
+				e.db.GetSessionFilePath(ctx, sessionID),
 			)
 		}
 		return 0

@@ -855,3 +855,92 @@ func TestSyncFreebuffDesktopDoesNotReuseAnArchivedIDAfterItsStoreDisappears(
 	require.Contains(t, altID, "_alt-",
 		"an independent thread with the same id gets its own identity")
 }
+
+// TestSyncFreebuffDesktopKeepsTheMachineLabelOfAConfiguredDatabaseFile pins the
+// label of a root configured as the store file itself. Discovery expands that
+// root into the directory owning the store, so a session must carry the
+// configured location the operator labeled rather than the expanded directory.
+func TestSyncFreebuffDesktopKeepsTheMachineLabelOfAConfiguredDatabaseFile(
+	t *testing.T,
+) {
+	projectsRoot := t.TempDir()
+	dbPath := writeSyncFreebuffDesktopStore(
+		t, projectsRoot, "demo-a", syncFreebuffDesktopFixtureThread("thread-001"),
+	)
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentFreebuffDesktop: {dbPath},
+		},
+		SourceMachines: map[parser.AgentType]map[string]string{
+			parser.AgentFreebuffDesktop: {dbPath: "remote-box"},
+		},
+		Machine: "devbox",
+	})
+	t.Cleanup(engine.Close)
+	runSyncAndAssert(t, engine, SyncStats{TotalSessions: 1, Synced: 1})
+
+	session, err := database.GetSession(
+		t.Context(), "freebuff-desktop:thread-001",
+	)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Equal(t, "remote-box", session.Machine,
+		"the labeled root is the store file, not the directory discovery reads")
+
+	// The daemon reconciles the roots as configured, so the collapsed root
+	// must keep the label on every later pass too.
+	require.NoError(t, engine.ReconcileProviderRoots(
+		t.Context(), parser.AgentFreebuffDesktop, []string{dbPath},
+	))
+	session, err = database.GetSession(
+		t.Context(), "freebuff-desktop:thread-001",
+	)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Equal(t, "remote-box", session.Machine,
+		"a refresh keeps the label the store file was configured with")
+}
+
+// TestSourceMtimeResolvesADuplicateThreadIDThroughItsStoredPath pins the
+// freshness lookup of a thread stored under an alternate id. Both stores hold
+// the same app-assigned thread id, so a lookup by id alone finds the base
+// session or nothing; only the archived source path names the right store.
+func TestSourceMtimeResolvesADuplicateThreadIDThroughItsStoredPath(t *testing.T) {
+	root := t.TempDir()
+	a := syncFreebuffDesktopFixtureThread("same-thread")
+	a.rootPath = "/workspace/a"
+	b := syncFreebuffDesktopFixtureThread("same-thread")
+	b.rootPath = "/workspace/b"
+	writeSyncFreebuffDesktopStore(t, root, "demo-a", a)
+	pathB := writeSyncFreebuffDesktopStore(t, root, "demo-b", b)
+	archive := openTestDB(t)
+	engine := NewEngine(t.Context(), archive, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentFreebuffDesktop: {root},
+		},
+		Machine: "devbox",
+	})
+	t.Cleanup(engine.Close)
+	runSyncAndAssert(t, engine, SyncStats{TotalSessions: 2, Synced: 2})
+
+	page, err := archive.ListSessions(t.Context(), db.SessionFilter{})
+	require.NoError(t, err)
+	require.Len(t, page.Sessions, 2)
+	altID := ""
+	for _, session := range page.Sessions {
+		if session.Cwd == "/workspace/b" {
+			altID = session.ID
+		}
+	}
+	require.Contains(t, altID, "_alt-")
+
+	baseMtime := engine.SourceMtime(t.Context(), "freebuff-desktop:same-thread")
+	require.NotZero(t, baseMtime)
+	assert.NotZero(t, engine.SourceMtime(t.Context(), altID),
+		"a duplicate-id session is reachable through its stored source path")
+	assert.Equal(t,
+		archive.GetSessionFilePath(t.Context(), altID),
+		pathB+"#same-thread",
+	)
+}
