@@ -72,6 +72,11 @@ func runActivityReport(ctx context.Context, cfg ActivityReportConfig) error {
 				"Use --date YYYY-MM-DD, or --preset custom with --from/--to RFC3339; use an IANA --timezone and --bucket 5m, 15m, 1h, 1d, or 1w. Run `agentsview activity report --help` for details.")
 		}
 	}
+	if cfg.SessionsReportID != "" && pgReadRequested(cfg.cmd) {
+		return cliValidationError(
+			errors.New("--sessions-report-id cannot be used with --pg"),
+			"direct PostgreSQL reads resume a page from --sessions-cursor alone; omit --sessions-report-id")
+	}
 	backend, cleanup, err := resolveArchiveQueryBackend(ctx, archiveQueryPolicy{
 		Command:              cfg.cmd,
 		Offline:              cfg.Offline,

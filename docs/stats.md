@@ -83,8 +83,8 @@ agentsview report stats --agent claude --include-project my-app
 | --------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------- |
 | `--format`                  | `human` | Output format: `human` or `json`                                                                                  |
 | `--json`                    | `false` | Alias for `--format json`                                                                                         |
-| `--since`                   | `28d`   | Start of window: a duration such as `28d` or `24h` (`Nd` or `Nh`), a `YYYY-MM-DD` date, or an RFC3339 timestamp   |
-| `--until`                   | now     | End of window: a duration such as `28d` or `24h` (`Nd` or `Nh`), a `YYYY-MM-DD` date, or an RFC3339 timestamp     |
+| `--since`                   | `28d`   | Start of window: a duration such as `28d` or `24h` (`Nd` or `Nh`), a `YYYY-MM-DD` UTC day, or RFC3339 timestamp   |
+| `--until`                   | now     | End of window: a duration such as `28d` or `24h` (`Nd` or `Nh`), a `YYYY-MM-DD` UTC day, or an RFC3339 timestamp  |
 | `--agent`                   | `all`   | Restrict to one agent, or leave as `all`                                                                          |
 | `--include-project`         |         | Repeatable project allowlist                                                                                      |
 | `--exclude-project`         |         | Repeatable project blocklist                                                                                      |
@@ -92,7 +92,7 @@ agentsview report stats --agent claude --include-project my-app
 | `--include-automated`       | `false` | Include automated sessions, which are excluded by default                                                         |
 | `--include-git-outcomes`    | `false` | Include git-derived outcome stats (commits, lines, files)                                                         |
 | `--include-github-outcomes` | `false` | Include GitHub pull-request counts; implies `--include-git-outcomes`                                              |
-| `--timezone`                | local   | Timezone used for temporal reporting                                                                              |
+| `--timezone`                | local   | Timezone for temporal reporting buckets; it does not shift `--since` or `--until` days                            |
 
 ## Data scope
 

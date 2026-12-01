@@ -1281,7 +1281,7 @@ agentsview report usage statusline [flags]
 | `--format`  | `human` | Output format: `human` or `json`                 |
 | `--json`    | `false` | Alias for `--format json`                        |
 | `--agent`   |         | Filter by agent name                             |
-| `--offline` | `false` | Read the archive without sync or pricing fetches |
+| `--offline` | `false` | Read local archive; no sync or pricing fetches   |
 | `--no-sync` | `false` | Skip source refresh                              |
 
 Default output is a single line:
@@ -1352,7 +1352,11 @@ style = "bold green"
 The offline flags read the existing archive without starting a daemon or
 syncing source files, leaving a separate `agentsview serve` process or periodic
 `agentsview source sync` to keep the archive fresh. Cache preparation can still
-take time.
+take time. With a saved
+[default remote](/docs/configuration/#default-remote-reads), `--offline` still
+reads the workstation's local archive and prints a note to stderr, so the
+prompt shows local spend rather than the hub's. To show the hub's spend, drop
+`--offline`.
 
 ## Source freshness
 

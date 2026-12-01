@@ -149,9 +149,9 @@ func registerStatsFlags(
 ) {
 	f := cmd.Flags()
 	f.StringVar(since, "since", "28d",
-		"Start of window (duration like 28d, or YYYY-MM-DD)")
+		"Start of window (duration like 28d, or YYYY-MM-DD as a UTC day)")
 	f.StringVar(until, "until", "",
-		"End of window (YYYY-MM-DD; default: now)")
+		"End of window (YYYY-MM-DD as a UTC day; default: now)")
 	f.StringVar(agent, "agent", "all",
 		"Filter by agent (claude, codex, cursor, ... or 'all')")
 	f.BoolVar(includeOneShot, "include-one-shot", false,
@@ -163,7 +163,7 @@ func registerStatsFlags(
 	f.StringArrayVar(excludeProjects, "exclude-project", nil,
 		"Exclude these projects (repeatable)")
 	f.StringVar(timezone, "timezone", "",
-		"Timezone for temporal (default: local system timezone)")
+		"Timezone for temporal reporting buckets, not --since/--until days (default: local system timezone)")
 	f.BoolVar(includeGitOutcomes, "include-git-outcomes", false,
 		"Include git-derived outcome stats (commits, LOC, files)")
 	f.BoolVar(includeGHOutcomes, "include-github-outcomes", false,

@@ -92,6 +92,9 @@ func resolveArchiveQueryBackend(
 			if err := applySavedRemote(cmd); err != nil {
 				return nil, nil, err
 			}
+		} else if local, _ := cmd.Flags().GetBool("local"); !local {
+			// --offline bypasses a saved remote; say so on stderr only.
+			noticeLocalArchive(cmd)
 		}
 		server, _ := cmd.Flags().GetString("server")
 		if server != "" && pgReadRequested(cmd) {

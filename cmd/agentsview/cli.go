@@ -695,7 +695,7 @@ func newUsageDailyCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&cfg.All, "all", false, "Include all history (overrides default 30-day window)")
 	cmd.Flags().StringVar(&cfg.Agent, "agent", "", "Filter by agent name")
 	cmd.Flags().BoolVar(&cfg.Breakdown, "breakdown", false, "Show per-model breakdown rows")
-	cmd.Flags().BoolVar(&cfg.Offline, "offline", false, "Use fallback pricing only (ignored for remote reads)")
+	cmd.Flags().BoolVar(&cfg.Offline, "offline", false, "Read the local archive with fallback pricing; bypasses a saved remote, not --server or --pg")
 	cmd.Flags().BoolVar(&cfg.NoSync, "no-sync", false, "Skip on-demand sync before querying (ignored for remote reads)")
 	cmd.Flags().StringVar(&cfg.Timezone, "timezone", "", "IANA timezone for date bucketing")
 	registerRemoteReadFlags(cmd)
@@ -724,8 +724,8 @@ func newUsageStatuslineCommand() *cobra.Command {
 	}
 	registerFormatFlags(cmd.Flags())
 	cmd.Flags().StringVar(&cfg.Agent, "agent", "", "Filter by agent name")
-	cmd.Flags().BoolVar(&cfg.Offline, "offline", false, "Use fallback pricing only")
-	cmd.Flags().BoolVar(&cfg.NoSync, "no-sync", false, "Skip on-demand sync before querying")
+	cmd.Flags().BoolVar(&cfg.Offline, "offline", false, "Read the local archive with fallback pricing; bypasses a saved remote, not --server or --pg")
+	cmd.Flags().BoolVar(&cfg.NoSync, "no-sync", false, "Skip on-demand sync before querying (ignored for remote reads)")
 	registerRemoteReadFlags(cmd)
 	return cmd
 }
@@ -792,7 +792,7 @@ func newActivityReportCommand() *cobra.Command {
 		"Exclusive end of the zero-based session bucket range")
 	registerFormatFlags(cmd.Flags())
 	cmd.Flags().BoolVar(&cfg.NoSync, "no-sync", false, "Skip on-demand sync before querying (ignored for remote reads)")
-	cmd.Flags().BoolVar(&cfg.Offline, "offline", false, "Use fallback pricing only (ignored for remote reads)")
+	cmd.Flags().BoolVar(&cfg.Offline, "offline", false, "Read the local archive with fallback pricing; bypasses a saved remote, not --server or --pg")
 	return cmd
 }
 

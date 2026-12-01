@@ -1,7 +1,9 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -127,15 +129,26 @@ func TestRemoteReportTargetPrecedence(t *testing.T) {
 	}))
 	t.Cleanup(hub.Close)
 	env := []string{"AGENTSVIEW_REMOTE_URL=" + hub.URL, "AGENTSVIEW_REMOTE_TOKEN_FILE=" + filepath.Join(t.TempDir(), "missing")}
+	const bypassed = "note: this command reads the local archive; the configured remote is not used"
 	_, stderr, err := runScopedConfigCLI(t, env, "usage", "statusline", "--local", "--offline", "--json")
 	require.NoError(t, err, stderr)
 	assert.Zero(t, requests)
-	_, stderr, err = runScopedConfigCLI(t, env, "usage", "statusline", "--offline", "--json")
-	require.NoError(t, err, stderr)
-	assert.Zero(t, requests)
+	assert.NotContains(t, stderr, bypassed)
+	for _, args := range [][]string{
+		{"usage", "statusline", "--offline", "--json"},
+		{"usage", "daily", "--offline", "--json"},
+		{"activity", "report", "--offline", "--json"},
+	} {
+		stdout, stderr, err := runScopedConfigCLI(t, env, args...)
+		require.NoError(t, err, stderr)
+		assert.Zero(t, requests)
+		assert.Contains(t, stderr, bypassed, args)
+		assert.NotContains(t, stdout, bypassed, args)
+	}
 	_, stderr, err = runScopedConfigCLI(t, env, "usage", "statusline", "--server", hub.URL, "--offline", "--json")
 	require.NoError(t, err, stderr)
 	assert.Equal(t, 1, requests)
+	assert.NotContains(t, stderr, bypassed)
 	_, stderr, err = runScopedConfigCLI(t, env, "stats", "--pg")
 	require.Error(t, err)
 	assert.Contains(t, stderr, "not available from PostgreSQL")
@@ -323,5 +336,26 @@ func TestRemoteReportLocalConflictRefusedBeforeDispatch(t *testing.T) {
 		}
 	}
 	assert.Zero(t, hits.Load())
+	assert.NoFileExists(t, filepath.Join(dir, "sessions.db"))
+}
+
+func TestRemoteActivityPostgresRejectsReportID(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
+	t.Setenv("AGENTSVIEW_PG_URL", "postgres://reader@localhost/archive")
+	isolateAgentHomes(t, dir)
+	forbidPGReadStore(t)
+	cmd := newActivityReportCommand()
+	cmd.SetArgs([]string{"--pg", "--sessions-report-id", "generation-1", "--sessions-cursor", "page-2", "--json"})
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	err := cmd.ExecuteContext(t.Context())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--sessions-report-id")
+	assert.Contains(t, err.Error(), "--pg")
+	diag, ok := errors.AsType[*cliDiagnosticError](err)
+	require.True(t, ok, "%v", err)
+	assert.Equal(t, "validation", diag.kind)
 	assert.NoFileExists(t, filepath.Join(dir, "sessions.db"))
 }

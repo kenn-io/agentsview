@@ -1493,7 +1493,7 @@ agentsview report usage daily [flags]
 | `--all`       | `false`       | Scan all history; overrides the default 30-day window                    |
 | `--agent`     |               | Filter by agent name                                                     |
 | `--breakdown` | `false`       | Show per-model rows and populate detailed JSON breakdown arrays          |
-| `--offline`   | `false`       | Read the archive directly without sync or pricing fetches                |
+| `--offline`   | `false`       | Read the local archive without sync or pricing fetches                   |
 | `--no-sync`   | `false`       | Skip source refresh; a new daemon starts without automatic sync          |
 | `--timezone`  | system        | IANA timezone name for date bucketing                                    |
 
@@ -1531,8 +1531,12 @@ agentsview report usage statusline [flags]
 | `--format`  | `human` | Output format: `human` or `json`                 |
 | `--json`    | `false` | Alias for `--format json`                        |
 | `--agent`   |         | Filter by agent name                             |
-| `--offline` | `false` | Read the archive without sync or pricing fetches |
+| `--offline` | `false` | Read local archive; no sync or pricing fetches   |
 | `--no-sync` | `false` | Skip source refresh                              |
+
+With a saved [default remote](/docs/configuration/#default-remote-reads),
+`--offline` reads the local archive instead of the hub and prints a note to
+stderr.
 
 **Example:**
 
@@ -1626,7 +1630,7 @@ agentsview report activity [flags]
 | `--format`   | `human`   | Output format: `human` or `json`                      |
 | `--json`     | `false`   | Alias for `--format json`                             |
 | `--no-sync`  | `false`   | Skip on-demand sync before querying                   |
-| `--offline`  | `false`   | Use fallback pricing only                             |
+| `--offline`  | `false`   | Read the local archive with fallback pricing          |
 
 **Examples:**
 
