@@ -306,7 +306,7 @@ func syncReportingArchive(ctx context.Context, cfg config.Config) error {
 			if daemonRuntimeAhead(incompatible) {
 				return errors.New(staleClientUpgradeHint())
 			}
-			if incompatible.API == daemonAPIVersion {
+			if incompatible != nil && incompatible.API == daemonAPIVersion {
 				err = fmt.Errorf("%w; restart the daemon after upgrading AgentsView", err)
 			}
 			return cliUnavailableError(fmt.Errorf("local archive %s is not current: %w", cfg.DBPath, err), "restart the daemon")
