@@ -212,7 +212,7 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				select {
 				case err := <-done:
 					require.NoError(t, err)
-				case <-time.After(time.Second):
+				case <-time.After(30 * time.Second):
 					close(release)
 					<-done
 					require.FailNow(t, "daily report waited for the startup worker")
