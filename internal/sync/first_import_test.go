@@ -558,26 +558,8 @@ func TestSortDiscoveredFilesKeepsAgentRecency(t *testing.T) {
 		{Agent: parser.AgentCodex, Path: "same", ProviderSource: &parser.SourceRef{DiscoveryMTimeNS: 10}},
 		{Agent: parser.AgentClaude, Path: "middle", ProviderSource: &parser.SourceRef{DiscoveryMTimeNS: 20}},
 	}
-	sortDiscoveredFilesByMtime(t.Context(), files, false)
+	sortDiscoveredFilesByMtime(t.Context(), files)
 	assert.Equal(t, []string{"same", "middle", "same"}, []string{files[0].Path, files[1].Path, files[2].Path})
 	assert.Equal(t, parser.AgentClaude, files[0].Agent)
 	assert.Equal(t, parser.AgentCodex, files[2].Agent)
-}
-
-func TestScopedUpgradeSortUsesCarriedRemoteTimes(t *testing.T) {
-	oldLookup := lookupS3Provider
-	t.Cleanup(func() { lookupS3Provider = oldLookup })
-	lookups := 0
-	lookupS3Provider = func(parser.AgentType) (parser.S3Provider, bool) {
-		lookups++
-		return nil, false
-	}
-	files := []parser.DiscoveredFile{
-		{Agent: parser.AgentClaude, Path: "s3://example/unknown"},
-		{Agent: parser.AgentClaude, Path: "s3://example/new", SourceMtime: 20},
-		{Agent: parser.AgentCodex, Path: "s3://example/middle", ProviderSource: &parser.SourceRef{DiscoveryMTimeNS: 10}},
-	}
-	sortDiscoveredFilesByMtime(t.Context(), files, true)
-	assert.Zero(t, lookups)
-	assert.Equal(t, []string{"s3://example/new", "s3://example/middle", "s3://example/unknown"}, []string{files[0].Path, files[1].Path, files[2].Path})
 }

@@ -6726,7 +6726,7 @@ func (e *Engine) syncAllLocked(
 	}
 	options := collectAndBatchOptions{}
 	if wave != nil || pendingUpgrade {
-		sortDiscoveredFilesByMtime(ctx, all, pendingUpgrade)
+		sortDiscoveredFilesByMtime(ctx, all)
 	}
 	if wave != nil {
 		options.afterWrite = wave.onWrite
