@@ -455,6 +455,22 @@ func TestEmbeddingsListJSONFormat(t *testing.T) {
 	assert.Equal(t, "http://127.0.0.1:1", body.Generations[0].SearchEndpoint)
 }
 
+func TestEmbeddingsListJSONRejectsOlderDaemon(t *testing.T) {
+	dataDir := testDataDir(t)
+	writeEmbeddingsTestConfig(t, dataDir, "http://127.0.0.1:1")
+	writeLiveRuntime(t, dataDir, false, withRuntimeAPIVersion(daemonAPIVersion-1))
+
+	cmd := newEmbeddingsListCommand()
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"--format", "json"})
+	err := cmd.Execute()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), fmt.Sprintf("daemon API version %d is incompatible with client API version %d", daemonAPIVersion-1, daemonAPIVersion))
+	assert.Contains(t, err.Error(), "restart the daemon after upgrading AgentsView")
+	assert.Empty(t, out.String())
+}
+
 func TestEmbeddingsListOmitsEndpointForStaleGeneration(t *testing.T) {
 	dataDir := testDataDir(t)
 	writeEmbeddingsTestConfig(t, dataDir, "http://127.0.0.1:1")
