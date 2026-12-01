@@ -1,6 +1,7 @@
 package remotesync
 
 import (
+	"context"
 	"crypto/tls"
 	"fmt"
 	"io"
@@ -47,15 +48,34 @@ func TestRemoteSyncSilentReleasesLocalSync(t *testing.T) {
 	require.NoError(t, os.WriteFile(localPath, []byte(`{"type":"user","message":{"role":"user","content":"local session"},"sessionId":"local","timestamp":"2026-01-01T00:00:00Z"}`+"\n"), 0o644))
 	engine := syncpkg.NewEngine(t.Context(), database, syncpkg.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {localRoot}}})
 	t.Cleanup(engine.Close)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*testHTTPIdle)
+	defer cancel()
+	start := time.Now()
 	remoteDone := make(chan error, 1)
-	go func() { remoteDone <- engine.RunExclusive(func() error { _, err := hs.Run(t.Context()); return err }) }()
-	<-started
+	go func() { remoteDone <- engine.RunExclusive(func() error { _, err := hs.Run(ctx); return err }) }()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("remote archive did not start before the deadline")
+	}
 	localDone := make(chan error, 1)
-	go func() { localDone <- engine.SyncPathsContext(t.Context(), []string{localPath}) }()
-	err := <-remoteDone
+	go func() { localDone <- engine.SyncPathsContext(ctx, []string{localPath}) }()
+	var err error
+	select {
+	case err = <-remoteDone:
+		require.NoError(t, ctx.Err())
+		assert.Less(t, time.Since(start), 5*testHTTPIdle)
+	case <-ctx.Done():
+		t.Fatal("remote sync did not finish before the deadline")
+	}
 	require.Error(t, err)
 	assert.True(t, IsHostUnavailable(err))
-	require.NoError(t, <-localDone)
+	select {
+	case err = <-localDone:
+		require.NoError(t, err)
+	case <-ctx.Done():
+		t.Fatal("local sync did not finish before the deadline")
+	}
 	result, err := database.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: "local session", Limit: 10, IncludeOneShot: true})
 	require.NoError(t, err)
 	require.Len(t, result.Matches, 1)
