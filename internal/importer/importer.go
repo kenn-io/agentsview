@@ -295,30 +295,14 @@ func upsertConversation(
 		}
 	}
 
-	// Avoid rebuilding search when the archive already refuses this session.
-	// The transaction checks again in case its state changes after this read.
-	if state, ok := store.(interface {
-		IsSessionExcluded(context.Context, string) bool
-		IsSessionTrashed(context.Context, string) bool
-	}); ok {
-		if state.IsSessionExcluded(ctx, s.ID) {
-			return importSkipped, nil
-		}
-		if state.IsSessionTrashed(ctx, s.ID) {
-			return importNew, fmt.Errorf("writing conversation: %w", db.ErrSessionTrashed)
-		}
-	}
-
-	// Suspend FTS before first message-changing operation to
-	// avoid per-row trigger overhead during bulk work.
-	fts.suspend(ctx)
-
 	if err := store.UpsertSessionWithMessages(ctx, sess, msgs); err != nil {
 		if errors.Is(err, db.ErrSessionExcluded) {
 			return importSkipped, nil
 		}
 		return importNew, fmt.Errorf("writing conversation: %w", err)
 	}
+	// Keep search intact if the first write fails; suspend it for later writes.
+	fts.suspend(ctx)
 	bumpImportedSession(ctx, store, s.ID)
 
 	if isNew {
