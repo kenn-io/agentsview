@@ -834,7 +834,7 @@ fixtures retain this field; missing identities remain source-local.
 
 ## Codex (`codex`)
 
-- **Imported Claude Code sessions (checked 2026-11-16 at
+- **Imported Claude Code sessions (rechecked 2026-12-05 at
   `c0d47262f33fdb866e2012baad52cf6584e37c03`):** Codex imports sessions from
   other agents as native rollouts. For a Claude Code transcript, the pinned
   [record reader](https://github.com/openai/codex/blob/c0d47262f33fdb866e2012baad52cf6584e37c03/codex-rs/external-agent-migration/src/sessions/records_cla.rs)
@@ -854,8 +854,9 @@ fixtures retain this field; missing identities remain source-local.
   has no public producer source; these are the shapes the Claude parser
   already reads. AgentsView keeps these messages in the transcript as written,
   and they still count as user messages. AgentsView removes Codex's ten leading
-  [control wrappers](https://github.com/openai/codex/blob/10a8d4ff/codex-rs/external-agent-migration/src/sessions/title.rs) from imported titles, including when a prompt follows in the same
-  message. Imported Claude continuation records are skipped. Native Codex
+  [control wrappers](https://github.com/openai/codex/blob/10a8d4ff/codex-rs/external-agent-migration/src/sessions/title.rs)
+  from imported titles, including when a prompt follows in the same message.
+  Imported Claude continuation records are skipped. Native Codex
   text, including typed slash commands, remains eligible. Cursor version 10
   retains the active import context across incremental sync and restart.
   Data version 209 reparses Codex, TraeX, Augure Code, and Open Interpreter
