@@ -23,6 +23,7 @@ func TestSyncBrowserAdjacentFailures(t *testing.T) {
 			name: "Claude.ai", platform: claudeAIPlatform(), id: browserTestID, failure: 400,
 			detail: func(id string) string { return "/chat_conversations/" + id + "?" },
 			fetch: func(t *testing.T, ids []string) BrowserFetch {
+				t.Helper()
 				var summaries []string
 				for _, id := range ids {
 					summaries = append(summaries, strings.ReplaceAll(syncSummary, "22222222-2222-4222-8222-222222222222", id))
@@ -42,6 +43,7 @@ func TestSyncBrowserAdjacentFailures(t *testing.T) {
 			name: "ChatGPT", platform: chatGPTPlatform(), id: browserTestID, failure: 403,
 			detail: func(id string) string { return chatGPTRequest(chatGPTDetailRequest, id, 0, false) },
 			fetch: func(t *testing.T, ids []string) BrowserFetch {
+				t.Helper()
 				var items []string
 				for _, id := range ids {
 					items = append(items, fmt.Sprintf(`{"id":%q,"update_time":1}`, id))
@@ -67,6 +69,7 @@ func TestSyncBrowserAdjacentFailures(t *testing.T) {
 			name: "Gemini", platform: geminiAppsPlatform(), id: func(i int) string { return fmt.Sprintf("c_%016x", i) }, failure: 400,
 			detail: func(id string) string { return geminiRequest(geminiDetailRequest, id, "") },
 			fetch: func(t *testing.T, ids []string) BrowserFetch {
+				t.Helper()
 				var entries []any
 				for _, id := range ids {
 					entries = append(entries, []any{id, "Chat", nil, nil, nil, []any{1790000000, 0}})
@@ -82,6 +85,7 @@ func TestSyncBrowserAdjacentFailures(t *testing.T) {
 			name: "Grok", platform: grokWebPlatform(), id: browserTestID, failure: 400,
 			detail: func(id string) string { return grokRequest(grokResponsesRequest, id, "") },
 			fetch: func(t *testing.T, ids []string) BrowserFetch {
+				t.Helper()
 				var items []string
 				for _, id := range ids {
 					items = append(items, fmt.Sprintf(`{"conversationId":%q,"title":"Chat","modifyTime":"2026-10-21T08:00:00Z"}`, id))

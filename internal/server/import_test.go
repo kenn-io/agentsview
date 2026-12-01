@@ -836,7 +836,10 @@ func TestClaudeAISyncMutationNotifications(t *testing.T) {
 				assert.Equal(t, "Current title", *session.SessionName)
 			}
 			if ending == "two detail errors" {
-				wantTerminal = "error"
+				wantTerminal = "done"
+				assert.Equal(t, 1, done.Imported)
+				assert.Equal(t, 2, done.Errors)
+				assert.Len(t, done.Refusals, 2)
 			}
 			assert.Equal(t, wantTerminal, terminal)
 			for _, ch := range []<-chan struct{}{mutations, recall} {

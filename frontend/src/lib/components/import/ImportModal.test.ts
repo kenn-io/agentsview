@@ -419,7 +419,12 @@ it.each([
   await clickSync();
   await waitFor(() => expect(screen.getByText("139 conversations processed")).toBeTruthy());
   for (const value of ["128", "3", "7", "1"]) expect(screen.getByText(value)).toBeTruthy();
-  for (const label of [m.import_new(), m.import_updated(), m.import_unchanged(), m.import_errors()]) {
+  for (const label of [
+    m.import_new(),
+    m.import_updated(),
+    m.import_unchanged(),
+    m.import_errors(),
+  ]) {
     expect(screen.getByText(label)).toBeTruthy();
   }
   if (error instanceof ApiError) expect(screen.getByText("Signed out")).toBeTruthy();
