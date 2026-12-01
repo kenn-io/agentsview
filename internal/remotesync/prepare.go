@@ -57,7 +57,9 @@ type PreparedRemoteSyncs struct {
 	sources               []*PreparedRemote
 	unavailableIDPrefixes []string
 	closing               bool
+	committed             bool
 	borrows               int
+	recordOutcome         func(RemoteSync, error)
 }
 
 // PrepareRemoteSyncs prepares up to four remote hosts concurrently. Persistent
@@ -225,6 +227,7 @@ func prepareRemoteSyncsWithUnavailable(
 		source, err := prepare(workCtx, hs)
 		result := preparationResult{source: source}
 		if err != nil {
+			hs.recordOutcome(ctx, err)
 			result.err = &HostError{Host: hs.Host, Operation: "prepare", Err: err}
 			result.unavailable = skipUnavailable && source == nil &&
 				workCtx.Err() == nil && IsHostUnavailable(err)
@@ -335,6 +338,7 @@ func (p *PreparedRemoteSyncs) BorrowRebuildOptions(ctx context.Context) (
 	if p.closing {
 		return syncpkg.RebuildOptions{}, nil, ErrPreparedClosed
 	}
+	p.recordOutcome = func(hs RemoteSync, err error) { hs.recordOutcome(ctx, err) }
 	options.Contributors = make(
 		[]syncpkg.RebuildContributor, 0, len(p.sources),
 	)
@@ -402,14 +406,24 @@ func (p *PreparedRemoteSyncs) Commit() error {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.committed {
+		return nil
+	}
 	for _, source := range p.sources {
 		if source == nil {
 			continue
 		}
 		if err := source.Commit(); err != nil {
+			if p.recordOutcome != nil {
+				p.recordOutcome(source.sync, err)
+			}
 			return &HostError{Host: source.sync.Host, Operation: "commit rebuild", Err: err}
 		}
+		if p.recordOutcome != nil {
+			p.recordOutcome(source.sync, nil)
+		}
 	}
+	p.committed = true
 	return nil
 }
 
@@ -736,6 +750,9 @@ func (p *PreparedRemote) RebuildContributor(
 	}
 	contributor.Finished = func(stats syncpkg.SyncStats, err error) {
 		p.commitReady = err == nil && stats.ProcessingComplete()
+		if err != nil {
+			p.sync.recordOutcome(ctx, err)
+		}
 		if p.mirrorImport != nil {
 			pendingStats := &p.mirrorImport.pending.Stats
 			pendingStats.SessionsSynced = stats.Synced

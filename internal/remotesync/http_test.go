@@ -164,6 +164,44 @@ func TestHTTPSyncRejectsMismatchedRemoteProtocol(t *testing.T) {
 	}
 }
 
+func TestRebuildRecordsRemoteStatus(t *testing.T) {
+	remote := newMirrorTestRemote(t)
+	remote.writeSession(t, "session.jsonl", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), "session")
+	database, hs := newMirrorSync(t, remote, t.TempDir())
+	last := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	require.NoError(t, database.RecordRemoteSyncOutcome(t.Context(), hs.Host, last, ""))
+	mismatch := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set(ProtocolHeader, strconv.Itoa(ProtocolVersion+1))
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	t.Cleanup(mismatch.Close)
+	bad := hs
+	bad.Source = HTTPSource{URL: mismatch.URL}
+	_, err := PrepareAvailableRemoteSyncs(t.Context(), []RemoteSync{bad})
+	require.ErrorContains(t, err, "incompatible")
+	statuses, err := database.RemoteSyncStatuses(t.Context(), []string{hs.Host})
+	require.NoError(t, err)
+	require.Equal(t, last.Format(time.RFC3339), statuses[hs.Host].LastSync)
+	require.Contains(t, statuses[hs.Host].LastError, "incompatible")
+
+	prepared, err := PrepareAvailableRemoteSyncs(t.Context(), []RemoteSync{hs})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, prepared.Close()) })
+	options, release, err := prepared.BorrowRebuildOptions(t.Context())
+	require.NoError(t, err)
+	defer release()
+	engine := syncpkg.NewEngine(t.Context(), database, syncpkg.EngineConfig{})
+	t.Cleanup(engine.Close)
+	stats, err := engine.ResyncAllWithOptions(t.Context(), nil, options)
+	require.NoError(t, err)
+	require.False(t, stats.Aborted)
+	require.NoError(t, prepared.Commit())
+	statuses, err = database.RemoteSyncStatuses(t.Context(), []string{hs.Host})
+	require.NoError(t, err)
+	require.Empty(t, statuses[hs.Host].LastError)
+	require.NotEqual(t, last.Format(time.RFC3339), statuses[hs.Host].LastSync)
+}
+
 func TestRemoteSyncRecordsFailuresAndIgnoresCancellation(t *testing.T) {
 	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
 	require.NoError(t, err)
