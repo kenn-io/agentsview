@@ -2,12 +2,14 @@ package sync_test
 
 import (
 	"database/sql"
+	"encoding/binary"
 	"encoding/json/v2"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 
@@ -1132,4 +1134,91 @@ func TestAntigravityCLIPartialDiscoverySyncsHealthyStandaloneWhenContainerUnread
 	require.NoError(t, err)
 	require.NotNil(t, archived)
 	assert.Nil(t, archived.SourceMissingAt)
+}
+
+// agyTestPB encodes one length-delimited protobuf field.
+func agyTestPB(num int, value []byte) []byte {
+	out := binary.AppendUvarint(nil, uint64(num<<3|2))
+	out = binary.AppendUvarint(out, uint64(len(value)))
+	return append(out, value...)
+}
+
+// agyTestToolCall encodes a ChatToolCall {id, name, arguments_json}.
+func agyTestToolCall(id, name, args string) []byte {
+	return slices.Concat(
+		agyTestPB(1, []byte(id)), agyTestPB(2, []byte(name)), agyTestPB(3, []byte(args)),
+	)
+}
+
+// TestSyncEngineAntigravityCLI_BrainToolOutputsPairWithCalls pins that a tool
+// output the brain transcript logs as a MODEL step is stored as the result of
+// the call that produced it, not as an assistant message. The outputs arrive
+// in the reverse of call order, so only the IDs the database records can pair
+// them correctly.
+func TestSyncEngineAntigravityCLI_BrainToolOutputsPairWithCalls(t *testing.T) {
+	t.Parallel()
+	env := setupSingleAgentTestEnv(t, parser.AgentAntigravityCLI)
+	uuid := "44444444-5555-6666-7777-888888888888"
+	convDir := filepath.Join(env.antigravityCLIDir, "conversations")
+	require.NoError(t, os.MkdirAll(convDir, 0o755))
+	dbPath := filepath.Join(convDir, uuid+".db")
+	copyAntigravityCLITestSchemaTemplate(t, dbPath)
+	conn := openAntigravityCLITestDB(t, dbPath)
+	insertAntigravityCLIStep(t, conn, 0, 14, "Read both files")
+	// planner_response (20) with tool_calls (7) for a.txt then b.txt.
+	planner := agyTestPB(20, slices.Concat(
+		agyTestPB(7, agyTestToolCall("call_a", "read_file", `{"Path":"/w/a.txt"}`)),
+		agyTestPB(7, agyTestToolCall("call_b", "read_file", `{"Path":"/w/b.txt"}`)),
+	))
+	// A generic step names the call it ran in metadata (5) tool_call (4).
+	result := func(id, path string) []byte {
+		return agyTestPB(5, agyTestPB(4, agyTestToolCall(id, "read_file", `{"Path":"`+path+`"}`)))
+	}
+	for _, step := range []struct {
+		idx, kind int
+		payload   []byte
+	}{
+		{1, 15, planner},
+		{2, 132, result("call_b", "/w/b.txt")},
+		{3, 132, result("call_a", "/w/a.txt")},
+		{4, 15, antigravityCLIStringPayload("Both files are short.")},
+	} {
+		_, err := conn.ExecContext(t.Context(),
+			`INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+			step.idx, step.kind, step.payload)
+		require.NoError(t, err)
+	}
+	require.NoError(t, conn.Close())
+
+	brainLog := filepath.Join(env.antigravityCLIDir, "brain", uuid,
+		".system_generated", "logs", "transcript.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(brainLog), 0o755))
+	require.NoError(t, os.WriteFile(brainLog, []byte(
+		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-11-30T20:43:00Z","content":"Read both files"}`+"\n"+
+			`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-30T20:43:01Z","thinking":"Read both.","tool_calls":[{"name":"read_file","args":{"Path":"/w/a.txt"}},{"name":"read_file","args":{"Path":"/w/b.txt"}}]}`+"\n"+
+			`{"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-11-30T20:43:02Z","content":"Created At: 2026-11-30T20:43:02Z\nCompleted At: 2026-11-30T20:43:02Z\nShowing lines 1-1 of 1\n1: bravo"}`+"\n"+
+			`{"step_index":3,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-11-30T20:43:03Z","content":"Created At: 2026-11-30T20:43:03Z\nCompleted At: 2026-11-30T20:43:03Z\nShowing lines 1-1 of 1\n1: alpha"}`+"\n"+
+			`{"step_index":4,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-30T20:43:04Z","content":"Both files are short."}`+"\n",
+	), 0o600))
+
+	runSyncAndAssert(t, env.engine, sync.SyncStats{
+		TotalSessions: 1, Synced: 1, Anomalies: agyCLIUnknownSchemaAnomaly(1),
+	})
+
+	sessionID := "antigravity-cli:" + uuid
+	assertMessageRoles(t, env.db, sessionID, "user", "assistant", "assistant")
+	msgs := fetchMessages(t, env.db, sessionID)
+	require.Len(t, msgs, 3)
+	assert.Equal(t, "Read both files", msgs[0].Content)
+	require.Len(t, msgs[1].ToolCalls, 2)
+	assert.Equal(t, "call_a", msgs[1].ToolCalls[0].ToolUseID)
+	assert.Equal(t, "Showing lines 1-1 of 1\n1: alpha", msgs[1].ToolCalls[0].ResultContent)
+	assert.Equal(t, "call_b", msgs[1].ToolCalls[1].ToolUseID)
+	assert.Equal(t, "Showing lines 1-1 of 1\n1: bravo", msgs[1].ToolCalls[1].ResultContent)
+	assert.Equal(t, "Both files are short.", msgs[2].Content)
+
+	sess, err := env.db.GetSession(t.Context(), sessionID)
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	assert.Equal(t, 1, sess.UserMessageCount)
 }

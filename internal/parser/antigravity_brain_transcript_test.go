@@ -383,3 +383,80 @@ func TestAntigravityEncryptedStreamsStayUnstored(t *testing.T) {
 		assert.Empty(t, changed, "encrypted stream routed to a source")
 	}
 }
+
+// TestRenderAntigravityBrainToolOutputs pins how tool outputs, which the brain
+// logs as MODEL steps, pair with their calls. A conversation with no database
+// pairs them in call order with IDs derived from the step. The database's IDs
+// win when present, and an output with no pending call keeps its text.
+func TestRenderAntigravityBrainToolOutputs(t *testing.T) {
+	planner := antigravityBrainTranscriptEntry{
+		stepIndex: 3, source: "MODEL", stepType: "PLANNER_RESPONSE",
+		toolCalls: []ParsedToolCall{
+			{ToolName: "read_file", Category: "Read"},
+			{ToolName: "run_command", Category: "Bash"},
+		},
+	}
+	output := func(idx int64, text string) antigravityBrainTranscriptEntry {
+		return antigravityBrainTranscriptEntry{
+			stepIndex: idx, source: "MODEL", stepType: "GENERIC", status: "DONE",
+			content: "Created At: 2026-11-30T20:43:42Z\nCompleted At: 2026-11-30T20:43:43Z\n" + text,
+		}
+	}
+	tests := []struct {
+		name        string
+		entries     []antigravityBrainTranscriptEntry
+		toolIDs     map[int]antigravityStepToolIDs
+		wantCalls   []string
+		wantResults [][2]string // tool use ID, output text
+		wantProse   []string    // content of messages without tool results
+	}{
+		{
+			name:        "no database pairs in call order",
+			entries:     []antigravityBrainTranscriptEntry{planner, output(4, "file text"), output(5, "exit 0")},
+			wantCalls:   []string{"agy-brain-3-0", "agy-brain-3-1"},
+			wantResults: [][2]string{{"agy-brain-3-0", "file text"}, {"agy-brain-3-1", "exit 0"}},
+			wantProse:   []string{"[Read: read_file]\n[Bash: run_command]"},
+		},
+		{
+			name:    "database IDs override call order",
+			entries: []antigravityBrainTranscriptEntry{planner, output(4, "exit 0"), output(5, "file text")},
+			toolIDs: map[int]antigravityStepToolIDs{
+				3: {calls: []string{"call_read", "call_run"}},
+				4: {result: "call_run"},
+				5: {result: "call_read"},
+			},
+			wantCalls:   []string{"call_read", "call_run"},
+			wantResults: [][2]string{{"call_run", "exit 0"}, {"call_read", "file text"}},
+			wantProse:   []string{"[Read: read_file]\n[Bash: run_command]"},
+		},
+		{
+			name:      "output without a pending call stays visible",
+			entries:   []antigravityBrainTranscriptEntry{output(4, "stray output")},
+			wantProse: []string{"stray output"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			steps := renderAntigravityBrainTranscriptSteps(tt.entries, tt.toolIDs)
+			var calls []string
+			var results [][2]string
+			var prose []string
+			for _, step := range steps {
+				for _, call := range step.msg.ToolCalls {
+					calls = append(calls, call.ToolUseID)
+				}
+				for _, result := range step.msg.ToolResults {
+					assert.Equal(t, RoleUser, step.msg.Role)
+					assert.Empty(t, step.msg.Content)
+					results = append(results, [2]string{result.ToolUseID, result.DecodedContent()})
+				}
+				if len(step.msg.ToolResults) == 0 {
+					prose = append(prose, step.msg.Content)
+				}
+			}
+			assert.Equal(t, tt.wantCalls, calls)
+			assert.Equal(t, tt.wantResults, results)
+			assert.Equal(t, tt.wantProse, prose)
+		})
+	}
+}

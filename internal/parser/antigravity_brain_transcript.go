@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"os"
@@ -21,12 +22,23 @@ import (
 //
 //	step_index  number  step order, with gaps where a step logged nothing
 //	source      string  USER_EXPLICIT, MODEL, or SYSTEM
-//	type        string  USER_INPUT, PLANNER_RESPONSE, VIEW_FILE, ...
-//	status      string  DONE, ...
+//	type        string  USER_INPUT, PLANNER_RESPONSE, GENERIC, ...
+//	status      string  DONE, ERROR, RUNNING, ...
 //	created_at  string  RFC3339
 //	content     string  the step's text; absent on some steps
 //	thinking    string  the model's reasoning, when it logged any
 //	tool_calls  array   [{"name": ..., "args": {...}}]
+//
+// The output of a tool call is a step of its own. It also has source MODEL,
+// but it carries no tool_calls and its type is the tool step (GENERIC on
+// current builds). It follows the planner step that made the call, and a
+// planner step that makes several calls is followed by one such step per call
+// in call order. Such a step is the call's result, not model prose, so it
+// becomes a tool result paired with its call. The transcript names no call
+// IDs. When the conversation's SQLite database is available, its steps supply
+// them: planner_response.tool_calls[].id on the planner step and
+// metadata.tool_call.id on the step that ran the call. Without the database,
+// results pair with the pending calls in order.
 //
 // This matters because a conversation's own stream, conversations/<uuid>.pb,
 // is AES-encrypted: without the key it holds nothing this parser can read,
@@ -213,6 +225,7 @@ func antigravityBrainToolCalls(calls gjson.Result) []ParsedToolCall {
 			continue
 		}
 		out = append(out, ParsedToolCall{
+			ToolUseID: call.Get("id").Str,
 			ToolName:  name,
 			Category:  NormalizeToolCategory(name),
 			InputJSON: call.Get("args").Raw,
@@ -236,6 +249,12 @@ func roleForAntigravityBrainSource(source string) (RoleType, bool) {
 	}
 }
 
+// isAntigravityUserTurn reports whether m counts as a user turn. A user
+// message that only carries tool results is a transport for a call's output.
+func isAntigravityUserTurn(m ParsedMessage) bool {
+	return m.Role == RoleUser && len(m.ToolResults) == 0
+}
+
 // antigravityBrainTranscriptStep pairs a rendered transcript message with its
 // raw step_index from transcript.jsonl so callers can transfer per-step
 // generation metadata from SQLite gen_metadata.
@@ -244,20 +263,121 @@ type antigravityBrainTranscriptStep struct {
 	msg       ParsedMessage
 }
 
-// collectAntigravityBrainTranscriptSteps renders one step-indexed message per
-// logged step, in step order.
+// antigravityBrainPlannerResponseType is the type of a model turn, the only
+// MODEL step that is the model's own output rather than a tool's.
+const antigravityBrainPlannerResponseType = "PLANNER_RESPONSE"
+
+// isAntigravityBrainToolOutput reports whether entry is the output of a tool
+// call rather than a model turn.
+func isAntigravityBrainToolOutput(entry antigravityBrainTranscriptEntry) bool {
+	return entry.source == "MODEL" &&
+		entry.stepType != antigravityBrainPlannerResponseType &&
+		len(entry.toolCalls) == 0
+}
+
+// antigravityBrainToolOutputText drops the timing lines Antigravity writes
+// ahead of a tool's output. They repeat the step's timestamps and are not part
+// of what the tool returned.
+func antigravityBrainToolOutputText(content string) string {
+	for {
+		line, rest, found := strings.Cut(content, "\n")
+		if !strings.HasPrefix(line, "Created At: ") &&
+			!strings.HasPrefix(line, "Completed At: ") {
+			return content
+		}
+		if !found {
+			return ""
+		}
+		content = rest
+	}
+}
+
+// takeAntigravityBrainResultID removes and returns the pending call a tool
+// output belongs to: the call the database names when it is pending, and
+// otherwise the oldest pending call.
+func takeAntigravityBrainResultID(pending *[]string, named string) string {
+	at := 0
+	if named != "" {
+		if i := slices.Index(*pending, named); i >= 0 {
+			at = i
+		}
+	}
+	id := (*pending)[at]
+	*pending = slices.Delete(*pending, at, at+1)
+	return id
+}
+
+// collectAntigravityBrainTranscriptSteps reads the transcript at path and
+// renders its steps. toolIDs, keyed by step index, may be nil.
 func collectAntigravityBrainTranscriptSteps(
-	path string,
+	path string, toolIDs map[int]antigravityStepToolIDs,
 ) ([]antigravityBrainTranscriptStep, error) {
 	entries, err := readAntigravityBrainTranscript(path)
 	if err != nil {
 		return nil, err
 	}
+	return renderAntigravityBrainTranscriptSteps(entries, toolIDs), nil
+}
+
+// renderAntigravityBrainTranscriptSteps renders one step-indexed message per
+// logged step, in step order. A tool's output becomes a result-only user
+// message that the sync engine pairs with its call and then drops, as for the
+// trajectory sidecar. An output with no pending call to pair with stays a
+// message of its own so its text is not lost.
+func renderAntigravityBrainTranscriptSteps(
+	entries []antigravityBrainTranscriptEntry,
+	toolIDs map[int]antigravityStepToolIDs,
+) []antigravityBrainTranscriptStep {
 	steps := make([]antigravityBrainTranscriptStep, 0, len(entries))
+	// pending holds the IDs of the latest planner step's calls that have no
+	// output yet.
+	var pending []string
 	for _, entry := range entries {
+		stepIndex := int(entry.stepIndex)
+		if isAntigravityBrainToolOutput(entry) && len(pending) > 0 {
+			id := takeAntigravityBrainResultID(
+				&pending, toolIDs[stepIndex].result,
+			)
+			output := antigravityBrainToolOutputText(entry.content)
+			raw, _ := json.Marshal(output)
+			steps = append(steps, antigravityBrainTranscriptStep{
+				stepIndex: stepIndex,
+				msg: ParsedMessage{
+					Role:          RoleUser,
+					Timestamp:     entry.createdAt,
+					SourceType:    entry.stepType,
+					SourceSubtype: entry.status,
+					ToolResults: []ParsedToolResult{{
+						ToolUseID:     id,
+						ContentRaw:    string(raw),
+						ContentLength: len(output),
+					}},
+				},
+			})
+			continue
+		}
 		role, isSystem := roleForAntigravityBrainSource(entry.source)
 		content := entry.content
-		toolCalls := entry.toolCalls
+		toolCalls := slices.Clone(entry.toolCalls)
+		if entry.source == "MODEL" && !isAntigravityBrainToolOutput(entry) {
+			// A new model turn: outputs that follow belong to its calls.
+			dbIDs := toolIDs[stepIndex].calls
+			pending = pending[:0]
+			for i := range toolCalls {
+				switch {
+				case toolCalls[i].ToolUseID != "":
+				case len(dbIDs) == len(toolCalls) && dbIDs[i] != "":
+					toolCalls[i].ToolUseID = dbIDs[i]
+				default:
+					toolCalls[i].ToolUseID = fmt.Sprintf(
+						"agy-brain-%d-%d", stepIndex, i,
+					)
+				}
+				pending = append(pending, toolCalls[i].ToolUseID)
+			}
+		} else if isAntigravityBrainToolOutput(entry) {
+			content = antigravityBrainToolOutputText(content)
+		}
 		if content == "" && len(toolCalls) > 0 {
 			// A step that only called tools has no prose of its own, so the
 			// call headers are the message text, exactly as the trajectory
@@ -292,14 +412,16 @@ func collectAntigravityBrainTranscriptSteps(
 			},
 		})
 	}
-	return steps, nil
+	return steps
 }
 
 // collectAntigravityBrainTranscriptMessages renders one message per logged
 // step, in step order. Ordinals are assigned by the caller's own ordering
-// pass when the messages join a database session.
-func collectAntigravityBrainTranscriptMessages(path string) ([]ParsedMessage, error) {
-	steps, err := collectAntigravityBrainTranscriptSteps(path)
+// pass when the messages join a database session. toolIDs may be nil.
+func collectAntigravityBrainTranscriptMessages(
+	path string, toolIDs map[int]antigravityStepToolIDs,
+) ([]ParsedMessage, error) {
+	steps, err := collectAntigravityBrainTranscriptSteps(path, toolIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -320,7 +442,7 @@ func parseAntigravityBrainTranscriptSession(
 	if err != nil {
 		return nil, nil, fmt.Errorf("stat %s: %w", path, err)
 	}
-	messages, err := collectAntigravityBrainTranscriptMessages(path)
+	messages, err := collectAntigravityBrainTranscriptMessages(path, nil)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -332,7 +454,7 @@ func parseAntigravityBrainTranscriptSession(
 	var userCount int
 	var startedAt, endedAt time.Time
 	for _, m := range messages {
-		if m.Role == RoleUser {
+		if isAntigravityUserTurn(m) {
 			userCount++
 			if firstMessage == "" && m.Content != "" {
 				firstMessage = truncate(

@@ -730,7 +730,11 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (198: record the codex exec and claude -p runs a transcript's shell calls
 // started, so archived runs link to their launcher. Re-parse the Claude and
 // Codex parsers' providers in place; identities are unchanged.)
-const dataVersion = 198
+// (199: store the tool outputs an Antigravity brain transcript logs as MODEL
+// steps as results of the calls that produced them, paired by the call IDs
+// the conversation database records. Re-parse Antigravity sources in place;
+// source and session identities are unchanged.)
+const dataVersion = 199
 
 const archiveOnlyVersionBase = 1 << 20
 

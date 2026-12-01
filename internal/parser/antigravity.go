@@ -177,7 +177,7 @@ func (p *antigravityProvider) parseSession(ctx context.Context,
 	// folded in here rather than stored as a second session so one conversation
 	// stays one session.
 	brainMessages, err := collectAntigravityBrainTranscriptMessages(
-		antigravityBrainTranscriptPath(root, id),
+		antigravityBrainTranscriptPath(root, id), dbResult.toolIDsByStep(),
 	)
 	if err != nil && !os.IsNotExist(err) {
 		return nil, nil, nil, err
@@ -195,7 +195,7 @@ func (p *antigravityProvider) parseSession(ctx context.Context,
 	var userCount int
 	var startedAt, endedAt time.Time
 	for _, m := range messages {
-		if m.Role == RoleUser {
+		if isAntigravityUserTurn(m) {
 			userCount++
 			if firstMessage == "" && m.Content != "" {
 				firstMessage = truncate(
@@ -325,6 +325,15 @@ const (
 	agExecutorMetadataCascadeConfigField = 10
 	agCascadeConfigPlannerConfigField    = 1
 	agCascadePlannerConfigModelNameField = 28
+
+	// CortexStep.metadata and CortexStep.planner_response, matching the
+	// field numbers T3 Code's Antigravity reader uses. The nested names come
+	// from the Antigravity CLI 1.5.15 descriptors.
+	agCortexStepMetadataField                 = 5
+	agCortexStepPlannerResponseField          = 20
+	agCortexStepMetadataToolCallField         = 4
+	agCortexStepPlannerResponseToolCallsField = 7
+	agChatToolCallIDField                     = 1
 )
 
 type antigravityStep struct {
@@ -409,14 +418,17 @@ func loadAntigravityStepsWithRawCount(ctx context.Context,
 		parsedStep, parsed := newAntigravityStep(idx, stepType, payload)
 		var msg ParsedMessage
 		var decoded bool
+		var toolIDs antigravityStepToolIDs
 		kind := antigravityStepKind(stepType)
 		if parsed {
 			kind = parsedStep.kind
 			msg, decoded = decodeAntigravityParsedStep(parsedStep)
+			toolIDs = antigravityStepToolIDsFromProto(kind, parsedStep.fields)
 		}
 		stepPositions[idx] = len(steps)
 		steps = append(steps, antigravityLoadedStep{
 			idx: idx, kind: kind, msg: msg, decoded: decoded,
+			toolIDs: toolIDs,
 		})
 		result.rawStepCount++
 	}
@@ -466,11 +478,79 @@ func loadAntigravityStepsWithRawCount(ctx context.Context,
 	return result, nil
 }
 
+// toolIDsByStep returns the tool-call IDs each loaded step records, keyed by
+// step index, leaving out steps that record none.
+func (r antigravityStepLoadResult) toolIDsByStep() map[int]antigravityStepToolIDs {
+	ids := make(map[int]antigravityStepToolIDs)
+	for _, step := range r.steps {
+		if len(step.toolIDs.calls) > 0 || step.toolIDs.result != "" {
+			ids[step.idx] = step.toolIDs
+		}
+	}
+	return ids
+}
+
 type antigravityLoadedStep struct {
 	idx     int
 	kind    antigravityStepKind
 	msg     ParsedMessage
 	decoded bool
+	toolIDs antigravityStepToolIDs
+}
+
+// antigravityStepToolIDs holds the tool-call IDs one step records. A planner
+// response lists the IDs of the calls it makes, and the step that ran a call
+// names that call's ID in its metadata. Together they say which output belongs
+// to which call.
+type antigravityStepToolIDs struct {
+	// calls are planner_response.tool_calls[].id in call order. An entry is
+	// empty when that call carried no readable ID.
+	calls []string
+	// result is metadata.tool_call.id on a step that ran a call.
+	result string
+}
+
+// antigravityStepToolIDsFromProto reads the tool-call IDs from a decoded step
+// payload.
+func antigravityStepToolIDsFromProto(
+	kind antigravityStepKind, fields []agProtoField,
+) antigravityStepToolIDs {
+	var ids antigravityStepToolIDs
+	switch kind {
+	case antigravityStepKindUserInput:
+		return ids
+	case antigravityStepKindPlannerResponse:
+		planner, ok := agProtoFind(fields, agCortexStepPlannerResponseField)
+		if !ok {
+			return ids
+		}
+		for _, call := range planner.Nested {
+			if call.Number != agCortexStepPlannerResponseToolCallsField {
+				continue
+			}
+			ids.calls = append(ids.calls, agChatToolCallID(call))
+		}
+		return ids
+	}
+	metadata, ok := agProtoFind(fields, agCortexStepMetadataField)
+	if !ok {
+		return ids
+	}
+	if call, ok := agProtoFind(metadata.Nested, agCortexStepMetadataToolCallField); ok {
+		ids.result = agChatToolCallID(call)
+	}
+	return ids
+}
+
+// agChatToolCallID returns a ChatToolCall's id, or "" when the field is not a
+// decoded message with a UTF-8 id.
+func agChatToolCallID(call agProtoField) string {
+	idField, ok := agProtoFind(call.Nested, agChatToolCallIDField)
+	if !ok {
+		return ""
+	}
+	id, _ := agProtoString(idField)
+	return id
 }
 
 type antigravityGenerationMetadata struct {

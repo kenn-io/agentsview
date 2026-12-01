@@ -5702,6 +5702,26 @@ schemas keep their existing ordering behavior.
   leaves CWD empty when the value is missing or relative. The exact absolute
   workspace remains the CWD. The project label is derived from the path text
   without probing the recorded folder when filesystem discovery is disabled.
+- **Brain transcript tool outputs (checked 2026-12-01):** Antigravity CLI
+  1.5.15 brain transcripts written under T3 Code ACP profiles and
+  `~/.gemini/antigravity-cli/` log each tool call's output as its own
+  `source: "MODEL"` step with type `GENERIC` and no `tool_calls`. The content
+  starts with `Created At:` and `Completed At:` lines. A planner step that
+  makes N calls is followed by N such steps. Across 185 local transcripts,
+  every output followed its planner step in call order. The transcript names
+  no call IDs, but the conversation database does.
+  `CortexStepPlannerResponse.tool_calls` (planner payload field 20, field 7)
+  carries each `ChatToolCall.id`, and the `CORTEX_STEP_TYPE_GENERIC` (132)
+  step that ran the call repeats it in `CortexStepMetadata.tool_call`
+  (payload field 5, field 4). The nested names come from the descriptors
+  embedded in the 1.5.15 binary. The top-level field numbers 5 and 20 match
+  T3 Code's Antigravity reader. Agentsview stores each output as the result
+  of the call the database names, falls back to call order when no database
+  is readable, and strips the leading timing lines. Data version 198
+  reparses existing `antigravity` and `antigravity-cli` sources in place.
+  The transcript leaves out `CORTEX_STEP_TYPE_ERROR_MESSAGE` (17) steps,
+  such as quota errors. A database holding one therefore fails brain
+  transcript coverage and falls back to the heuristic SQLite decode.
 - **Change detection (checked 2026-10-20):** SQLite's
   [WAL-index format](https://sqlite.org/walformat.html#the_wal_index_or_shm_file)
   describes `-shm` as a transient index rather than database content.

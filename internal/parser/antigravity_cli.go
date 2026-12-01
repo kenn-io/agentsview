@@ -125,7 +125,7 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 	// stays empty for legacy .pb and sidecar-only sessions where no schema
 	// is available, so SourceVersion is never fabricated.
 	var sourceVersion string
-	brainTranscriptSteps, brainTranscriptErr := collectAntigravityBrainTranscriptSteps(
+	brainTranscriptEntries, brainTranscriptErr := readAntigravityBrainTranscript(
 		antigravityBrainTranscriptPath(root, id),
 	)
 	if brainTranscriptErr != nil && !os.IsNotExist(brainTranscriptErr) {
@@ -139,6 +139,24 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 		// SQLite decoding trims outer whitespace before normalization.
 		historyPrompts[strings.TrimSpace(msg.Content)] = struct{}{}
 	}
+
+	var dbResult antigravityStepLoadResult
+	var dbErr error
+	if ext == ".db" {
+		dbResult, dbErr = loadAntigravityCLIDBSteps(ctx, path)
+		for i := range dbResult.messages {
+			normalizeAntigravityCLIUserMessage(&dbResult.messages[i], historyPrompts)
+		}
+	}
+	// The database's steps name the calls that tool outputs belong to. A
+	// database that failed to load names none, and outputs pair in order.
+	var brainToolIDs map[int]antigravityStepToolIDs
+	if dbErr == nil {
+		brainToolIDs = dbResult.toolIDsByStep()
+	}
+	brainTranscriptSteps := renderAntigravityBrainTranscriptSteps(
+		brainTranscriptEntries, brainToolIDs,
+	)
 	brainTranscriptMsgs := make([]ParsedMessage, len(brainTranscriptSteps))
 	for i := range brainTranscriptSteps {
 		msg := &brainTranscriptSteps[i].msg
@@ -149,13 +167,7 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 		brainTranscriptMsgs,
 	)
 
-	var dbErr error
 	if ext == ".db" {
-		var dbResult antigravityStepLoadResult
-		dbResult, dbErr = loadAntigravityCLIDBSteps(ctx, path)
-		for i := range dbResult.messages {
-			normalizeAntigravityCLIUserMessage(&dbResult.messages[i], historyPrompts)
-		}
 		sourceVersion = dbResult.sourceVersion
 		hasGenMetadata = dbResult.hasGenMetadata
 		// gen_metadata token usage describes the session's actual
@@ -363,7 +375,7 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 	var userCount int
 	var startedAt, endedAt time.Time
 	for _, m := range messages {
-		if m.Role == RoleUser {
+		if isAntigravityUserTurn(m) {
 			userCount++
 			if firstMessage == "" && m.Content != "" {
 				firstMessage = truncate(
@@ -524,7 +536,9 @@ func antigravityBrainTranscriptCoversDB(
 ) bool {
 	displayable := make(map[int]bool, len(brainSteps))
 	for _, bs := range brainSteps {
+		// A tool output logs its text as the result of its call.
 		displayable[bs.stepIndex] = displayable[bs.stepIndex] ||
+			len(bs.msg.ToolResults) > 0 ||
 			hasDisplayableAntigravityCLITrajectoryMessage(
 				[]ParsedMessage{bs.msg},
 			)
