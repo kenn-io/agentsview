@@ -94,6 +94,23 @@ describe("EmbeddingsSettings", () => {
     flushSync();
   }
 
+  it("loads generation coverage without discovering the search endpoint", async () => {
+    let discoveries = 0;
+    embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValue(runningStatus(10));
+    embeddingsService.getApiV1EmbeddingsGenerations.mockImplementation(async (params) => {
+      if (!params.omit_search_endpoint) discoveries++;
+      return { generations: [BUILDING_GENERATION] };
+    });
+    const component = mount(EmbeddingsSettings, { target: document.body });
+    try {
+      await settle();
+      expect(document.body.textContent).toContain("test-embed-model");
+      expect(discoveries).toBe(0);
+    } finally {
+      unmount(component);
+    }
+  });
+
   it("approves only the disclosed download when retrying after Ollama stops", async () => {
     const setup = {
       enabled: false,
