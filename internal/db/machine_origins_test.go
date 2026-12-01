@@ -25,6 +25,33 @@ func recordRemoteOrigin(t *testing.T, database *DB, host, identity string) {
 // identity. The collector must name the same origin, or a consumer that keeps
 // one copy per originating machine counts the host's activity twice.
 func TestRemoteMachineOriginNamesReportingSnapshots(t *testing.T) {
+	for _, tt := range []struct {
+		name, host, identity, stateKey string
+		warn                           bool
+	}{
+		{name: "missing", host: "devbox", warn: true},
+		{name: "malformed", host: "devbox", identity: "invalid", warn: true},
+		{name: "valid", host: "devbox", identity: testRemoteInstallation},
+		{name: "recorded origin", host: "devbox", stateKey: MachineOriginKeyPrefix},
+		{name: "adopted alias", host: "devbox", stateKey: MachineAliasKeyPrefix},
+		{name: "local with malformed identity", host: "local", identity: "invalid", warn: true},
+		{name: "local with valid identity", host: "local", identity: testRemoteInstallation},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			d := testDB(t)
+			if tt.stateKey != "" {
+				require.NoError(t, d.SetSyncState(t.Context(), tt.stateKey+tt.host, testRemoteInstallation))
+			}
+			warn, err := d.RecordRemoteMachineOrigin(t.Context(), tt.host, tt.identity)
+			require.NoError(t, err)
+			assert.Equal(t, tt.warn, warn)
+			if tt.host == "local" {
+				origin, err := d.GetSyncState(t.Context(), MachineOriginKeyPrefix+tt.host)
+				require.NoError(t, err)
+				assert.Empty(t, origin)
+			}
+		})
+	}
 	tests := []struct {
 		name     string
 		reported string

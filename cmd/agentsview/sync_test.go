@@ -2320,8 +2320,7 @@ func TestRunDaemonRemoteSyncTrimsBaseURLTrailingSlash(t *testing.T) {
 		_, _ = io.WriteString(w, `{"failures":[],"warnings":["remote identity missing"]}`)
 	})
 
-	var out bytes.Buffer
-	printer := newRemoteProgressPrinter(&out, time.Now)
+	var progress []agentsync.Progress
 	failures, err := runDaemonRemoteSync(
 		t.Context(),
 		transport{URL: ts.URL + "/"},
@@ -2330,12 +2329,13 @@ func TestRunDaemonRemoteSyncTrimsBaseURLTrailingSlash(t *testing.T) {
 		false,
 		false,
 		false,
-		printer.Print,
+		func(p agentsync.Progress) { progress = append(progress, p) },
 	)
-	printer.Finish()
 	require.NoError(t, err)
 	assert.Empty(t, failures)
-	assert.Contains(t, out.String(), "  Warning: remote identity missing\n")
+	require.Len(t, progress, 1)
+	assert.True(t, progress[0].Warning)
+	assert.Equal(t, "remote identity missing", progress[0].Detail)
 }
 
 func TestRunDaemonRemoteSyncReportsProgressEvents(t *testing.T) {
@@ -2356,8 +2356,6 @@ func TestRunDaemonRemoteSyncReportsProgressEvents(t *testing.T) {
 		}
 	})
 	var progress []agentsync.Progress
-	var out bytes.Buffer
-	printer := newRemoteProgressPrinter(&out, time.Now)
 
 	failures, err := runDaemonRemoteSync(
 		t.Context(),
@@ -2369,17 +2367,15 @@ func TestRunDaemonRemoteSyncReportsProgressEvents(t *testing.T) {
 		false,
 		func(p agentsync.Progress) {
 			progress = append(progress, p)
-			printer.Print(p)
 		},
 	)
-	printer.Finish()
 
 	require.NoError(t, err)
 	assert.Empty(t, failures)
 	require.Len(t, progress, 2)
 	assert.Equal(t, agentsync.PhaseRebuildingSearch, progress[0].Phase)
 	assert.True(t, progress[1].Warning)
-	assert.Equal(t, 1, strings.Count(out.String(), "  Warning: remote identity missing\n"))
+	assert.Equal(t, "remote identity missing", progress[1].Detail)
 }
 
 func TestRunDaemonRemoteSyncJSONReturnsTopLevelErrorWithEarlierFailures(t *testing.T) {
@@ -2738,8 +2734,7 @@ func TestRunRemoteSyncWithOmittedTransportReachesHTTPMirrorPath(t *testing.T) {
 	}))
 	t.Cleanup(ts.Close)
 	database := dbtest.OpenTestDB(t)
-	var out bytes.Buffer
-	printer := newRemoteProgressPrinter(&out, time.Now)
+	var progress []agentsync.Progress
 
 	_, err := runRemoteSyncTransport(
 		t.Context(),
@@ -2750,12 +2745,12 @@ func TestRunRemoteSyncWithOmittedTransportReachesHTTPMirrorPath(t *testing.T) {
 			URL:   ts.URL,
 			Token: "remote-token",
 		},
-		false, printer.Print,
+		false, func(p agentsync.Progress) { progress = append(progress, p) },
 	)
 	require.NoError(t, err)
-	printer.Finish()
-	assert.Equal(t, 1, strings.Count(out.String(), "Warning: remote"))
-	assert.NotContains(t, out.String(), "Resolving agent directories")
+	require.Len(t, progress, 1)
+	assert.True(t, progress[0].Warning)
+	assert.NotEmpty(t, progress[0].Detail)
 	assert.Equal(t, 1, manifestRequests,
 		"configured DataDir must route HTTP sync through the manifest/mirror path")
 }

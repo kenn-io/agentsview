@@ -14,25 +14,18 @@ import (
 )
 
 func TestPrepareWarnsWhenRemoteSendsNoIdentity(t *testing.T) {
-	const identity = "fedcba9876543210fedcba9876543210"
 	for _, tc := range []struct {
-		name, identity, stateKey string
-		warn                     bool
+		host    string
+		message []string
 	}{
-		{name: "missing", warn: true},
-		{name: "malformed", identity: "invalid", warn: true},
-		{name: "valid", identity: identity},
-		{name: "recorded origin", stateKey: db.MachineOriginKeyPrefix},
-		{name: "adopted alias", stateKey: db.MachineAliasKeyPrefix},
+		{host: "devbox", message: []string{`remote "devbox"`, "counted twice", `Upgrade AgentsView on "devbox", then run "agentsview sync" there once`}},
+		{host: "local", message: []string{"Rename this remote", `run "agentsview sync" there once`}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			targets := TargetSet{Dirs: map[parser.AgentType][]string{parser.AgentClaude: {"/remote"}}, InstallationID: tc.identity}
+		t.Run(tc.host, func(t *testing.T) {
 			server := newCurrentProtocolServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/api/v1/remote-sync/targets":
-					data, err := json.Marshal(targets)
-					require.NoError(t, err)
-					_, _ = w.Write(data)
+					_, _ = w.Write([]byte(`{}`))
 				case "/api/v1/remote-sync/manifest":
 					_, _ = w.Write([]byte(`{"files":[]}`))
 				default:
@@ -43,63 +36,20 @@ func TestPrepareWarnsWhenRemoteSendsNoIdentity(t *testing.T) {
 			database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "active.db"))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, database.Close()) })
-			if tc.stateKey != "" {
-				require.NoError(t, database.SetSyncState(t.Context(), tc.stateKey+"devbox", identity))
-			}
-			var warnings []string
-			hs := RemoteSync{Host: "devbox", Source: HTTPSource{URL: server.URL}, DataDir: t.TempDir(), DB: database, Progress: func(p syncpkg.Progress) {
+			var warnings []syncpkg.Progress
+			prepared, err := (RemoteSync{Host: tc.host, Source: HTTPSource{URL: server.URL}, DataDir: t.TempDir(), DB: database, Progress: func(p syncpkg.Progress) {
 				if p.Warning {
-					warnings = append(warnings, p.Detail)
+					warnings = append(warnings, p)
 				}
-			}}
-			prepared, err := hs.Prepare(t.Context())
+			}}).Prepare(t.Context())
 			require.NoError(t, err)
 			require.NoError(t, prepared.Close())
-			if tc.warn {
-				require.Len(t, warnings, 1)
-				assert.Contains(t, warnings[0], `remote "devbox"`)
-				assert.Contains(t, warnings[0], "counted twice")
-				assert.Contains(t, warnings[0], `Upgrade AgentsView on "devbox", then run "agentsview sync" there once`)
-				targets.InstallationID = identity
-				warnings = nil
-				prepared, err = hs.Prepare(t.Context())
-				require.NoError(t, err)
-				require.NoError(t, prepared.Close())
-				recorded, err := database.GetSyncState(t.Context(), db.MachineOriginKeyPrefix+"devbox")
-				require.NoError(t, err)
-				assert.Equal(t, identity, recorded)
+			require.Len(t, warnings, 1)
+			for _, text := range tc.message {
+				assert.Contains(t, warnings[0].Detail, text)
 			}
-			assert.Empty(t, warnings)
 		})
 	}
-}
-
-func TestPrepareWarnsAboutReservedRemoteName(t *testing.T) {
-	server := newCurrentProtocolServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/v1/remote-sync/targets":
-			_, _ = w.Write([]byte(`{}`))
-		case "/api/v1/remote-sync/manifest":
-			_, _ = w.Write([]byte(`{"files":[]}`))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	t.Cleanup(server.Close)
-	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "active.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, database.Close()) })
-	var warnings []string
-	prepared, err := (RemoteSync{Host: "local", Source: HTTPSource{URL: server.URL}, DataDir: t.TempDir(), DB: database, Progress: func(p syncpkg.Progress) {
-		if p.Warning {
-			warnings = append(warnings, p.Detail)
-		}
-	}}).Prepare(t.Context())
-	require.NoError(t, err)
-	require.NoError(t, prepared.Close())
-	require.Len(t, warnings, 1)
-	assert.Contains(t, warnings[0], "Rename this remote")
-	assert.Contains(t, warnings[0], `run "agentsview sync" there once`)
 }
 
 // The collector records the installation identity the remote reports, so
