@@ -1459,12 +1459,30 @@ func TestCommitLinksShortSHAsOmittedAndOriginUpserted(t *testing.T) {
 	assert.Equal(t, sha1Full, before.Commits[0].SHA)
 	assert.Empty(t, before.Commits[0].Origin)
 
-	// Once project identity is observed, reads and subsequent upserts populate
-	// origin and preserve it across message rewrites and session deletion.
+	// Seed a matching trailer with empty origin to verify it never blocks
+	// project-identity origin backfill.
+	_, err = d.StoreTrailerCommitLinks(t.Context(), "/work/repo", "", []gitlog.TrailerCommit{{
+		SHA: sha1Full, Branch: "main", Subject: "Full", CommittedAt: tsZero, Sessions: []string{"claude:s1"},
+	}})
+	require.NoError(t, err)
+	_, err = d.getWriter().ExecContext(t.Context(), `UPDATE sessions SET local_modified_at=? WHERE id='s1'`, tsZero)
+	require.NoError(t, err)
+
+	// Once project identity is observed, commit_links.origin is updated
+	// atomically and sessions.local_modified_at advances for mirror pushes.
 	require.NoError(t, d.UpsertProjectIdentityObservation(t.Context(), export.ProjectIdentityObservation{
 		SessionID: "s1", Project: "project-a", Machine: "local",
 		RootPath: "/work/repo", GitRemote: "https://github.com/org/repo.git", ObservedAt: time.Date(2026, 10, 30, 10, 0, 0, 0, time.UTC),
 	}))
+	var modifiedAfter string
+	require.NoError(t, d.getReader().QueryRowContext(t.Context(), `SELECT local_modified_at FROM sessions WHERE id='s1'`).Scan(&modifiedAfter))
+	assert.NotEqual(t, tsZero, modifiedAfter, "identity-only origin backfill must advance local_modified_at")
+
+	afterIdentity, err := d.CommitSessionLinks(t.Context(), []string{sha1Full}, "github.com/org/repo")
+	require.NoError(t, err)
+	require.Len(t, afterIdentity.Commits[0].Links, 1)
+	assert.Equal(t, "github.com/org/repo", afterIdentity.Commits[0].Links[0].Origin)
+
 	appended := append(append([]Message(nil), msgs...), Message{SessionID: "s1", Ordinal: 3, Role: "user", Content: "Follow up"})
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "s1", appended))
 	afterRewrite, err := d.SessionCommitLinks(t.Context(), "s1")
@@ -1478,6 +1496,82 @@ func TestCommitLinksShortSHAsOmittedAndOriginUpserted(t *testing.T) {
 	require.Len(t, afterDelete.Commits[0].Links, 1)
 	assert.True(t, afterDelete.Commits[0].Links[0].Missing)
 	assert.Equal(t, "github.com/org/repo", afterDelete.Commits[0].Links[0].Origin)
+}
+
+func TestCommitLinksMetadataRefreshGitDirAndResyncRestore(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "s1", "project-a", func(s *Session) { s.Cwd = "/work/repo-a" })
+	sha1 := strings.Repeat("1", 40)
+	sha2 := strings.Repeat("2", 40)
+
+	// Explicit --git-dir must not inherit session origin on write or snapshot update.
+	insertMessages(t, d,
+		userMsg("s1", 0, "Commit to repo B"),
+		Message{SessionID: "s1", Ordinal: 1, Role: "assistant", Timestamp: "2026-10-30T10:00:00Z", HasToolUse: true, ToolCalls: []ToolCall{{
+			SessionID: "s1", ToolName: "Bash", Category: "Bash", ToolUseID: "gd",
+			InputJSON: `{"command":"git --git-dir=/work/repo-b/.git commit -m other"}`, ResultContent: "[main " + sha1 + "] Other",
+		}}},
+		Message{SessionID: "s1", Ordinal: 2, Role: "assistant", Timestamp: "2026-10-30T10:01:00Z", HasToolUse: true, ToolCalls: []ToolCall{{
+			SessionID: "s1", ToolName: "Bash", Category: "Bash", ToolUseID: "local",
+			InputJSON: `{"command":"git commit -m local"}`, ResultContent: "[old-branch " + sha2 + "] Old subject",
+		}}},
+	)
+	require.NoError(t, d.UpsertProjectIdentityObservation(t.Context(), export.ProjectIdentityObservation{
+		SessionID: "s1", Project: "project-a", Machine: "local",
+		RootPath: "/work/repo-a", GitRemote: "https://github.com/org/repo-a.git", ObservedAt: time.Date(2026, 10, 30, 10, 0, 0, 0, time.UTC),
+	}))
+	list, err := d.SessionCommitLinks(t.Context(), "s1")
+	require.NoError(t, err)
+	require.Len(t, list.Commits, 2)
+	assert.Empty(t, list.Commits[0].Origin, "--git-dir commit must not inherit session origin")
+	assert.Equal(t, "github.com/org/repo-a", list.Commits[1].Origin)
+
+	// Reparsing/delayed output selecting a different call or corrected metadata
+	// refreshes branch, subject, repository, committed_at, and origin together.
+	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "s1", []Message{
+		userMsg("s1", 0, "Earlier prompt"),
+		{SessionID: "s1", Ordinal: 1, Role: "assistant", Timestamp: "2026-10-30T09:59:00Z", HasToolUse: true, ToolCalls: []ToolCall{{
+			SessionID: "s1", ToolName: "Bash", Category: "Bash", ToolUseID: "earlier",
+			InputJSON: `{"command":"git -C /work/repo-c commit -m refreshed"}`, ResultContent: "[new-branch " + sha2 + "] Refreshed subject",
+		}}},
+	}))
+	refreshed, err := d.SessionCommitLinks(t.Context(), "s1")
+	require.NoError(t, err)
+	require.Len(t, refreshed.Commits, 1)
+	assert.Equal(t, "new-branch", refreshed.Commits[0].Branch)
+	assert.Equal(t, "Refreshed subject", refreshed.Commits[0].Subject)
+	assert.Equal(t, "/work/repo-c", refreshed.Commits[0].Repository)
+	assert.Equal(t, "2026-10-30T09:59:00Z", refreshed.Commits[0].CommittedAt)
+	assert.Empty(t, refreshed.Commits[0].Origin, "stale origin must clear when selected call repository changes")
+
+	// CopySessionMetadataFrom restores historical origin A on rebuilt commits
+	// while preserving current remote B for newly discovered commits.
+	oldDB := testDB(t)
+	insertSession(t, oldDB, "resync", "project-a", func(s *Session) { s.Cwd = "/work/repo" })
+	require.NoError(t, oldDB.UpsertProjectIdentityObservation(t.Context(), export.ProjectIdentityObservation{
+		SessionID: "resync", Project: "project-a", Machine: "local",
+		RootPath: "/work/repo", GitRemote: "https://github.com/org/remote-a.git", ObservedAt: time.Date(2026, 10, 30, 10, 0, 0, 0, time.UTC),
+	}))
+	insertMessages(t, oldDB, commitMessages("resync", `{"command":"git commit -m first"}`, "[main "+sha1+"] First")...)
+
+	rebuilt := testDB(t)
+	insertSession(t, rebuilt, "resync", "project-a", func(s *Session) { s.Cwd = "/work/repo" })
+	require.NoError(t, rebuilt.UpsertProjectIdentityObservation(t.Context(), export.ProjectIdentityObservation{
+		SessionID: "resync", Project: "project-a", Machine: "local",
+		RootPath: "/work/repo", GitRemote: "https://github.com/org/remote-b.git", ObservedAt: time.Date(2026, 10, 30, 11, 0, 0, 0, time.UTC),
+	}))
+	insertMessages(t, rebuilt, commitMessages("resync", `{"command":"git commit -m first && git commit -m second"}`, "[main "+sha1+"] First\n[main "+sha2+"] Second")...)
+	require.NoError(t, rebuilt.CopySessionMetadataFrom(t.Context(), oldDB.Path()))
+
+	restored, err := rebuilt.SessionCommitLinks(t.Context(), "resync")
+	require.NoError(t, err)
+	require.Len(t, restored.Commits, 2)
+	bySHA := map[string]string{}
+	for _, c := range restored.Commits {
+		bySHA[c.SHA] = c.Origin
+	}
+	assert.Equal(t, "github.com/org/remote-a", bySHA[sha1])
+	assert.Equal(t, "github.com/org/remote-b", bySHA[sha2])
 }
 
 func TestCopyCommitTrailersFromUpgradedColumnOrder(t *testing.T) {

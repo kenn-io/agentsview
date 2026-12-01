@@ -173,6 +173,17 @@ func commitRepository(input, cwd string) string {
 	return cwd
 }
 
+func hasExplicitGitDir(input string) bool {
+	command := commitCommandText(input)
+	invocation := commitInvocationRE.FindString(command)
+	for _, option := range commitGlobalOptionRE.FindAllString(invocation, -1) {
+		if strings.HasPrefix(option, "--git-dir") || strings.HasPrefix(option, "'--git-dir=") {
+			return true
+		}
+	}
+	return strings.Contains(command, "GIT_DIR=")
+}
+
 // commitArgv returns an argv command's shell text. A git argv that does not
 // start with a commit invocation returns none, since later matches are argument text.
 func commitArgv(input string) (string, bool) {
@@ -763,25 +774,35 @@ func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error 
 		}
 		return nil
 	}
+	type callPos struct {
+		ordinal int
+		index   int
+	}
+	explicitGitDir := make(map[callPos]bool, len(calls))
+	for _, call := range calls {
+		if hasExplicitGitDir(call.input) {
+			explicitGitDir[callPos{call.MessageOrdinal, call.CallIndex}] = true
+		}
+	}
 	keepSHAs := make([]string, 0, len(links))
 	for _, l := range links {
 		keepSHAs = append(keepSHAs, l.SHA)
 		origin := ""
-		if sessionOrigin != "" && (l.Repository == "" || l.Repository == cwd) {
+		if sessionOrigin != "" && !explicitGitDir[callPos{l.MessageOrdinal, l.CallIndex}] && (l.Repository == "" || l.Repository == cwd) {
 			origin = sessionOrigin
 		}
 		if _, err := tx.Exec(`INSERT INTO commit_links
  (session_id,sha,branch,subject,repository,origin,message_ordinal,call_index,tool_use_id,committed_at,project)
  SELECT ?,?,?,?,?,?,?,?,?,?,project FROM sessions WHERE id=?
  ON CONFLICT(session_id,sha) DO UPDATE SET
-  branch=COALESCE(NULLIF(commit_links.branch,''),excluded.branch),
-  subject=COALESCE(NULLIF(commit_links.subject,''),excluded.subject),
-  repository=COALESCE(NULLIF(commit_links.repository,''),excluded.repository),
-  origin=COALESCE(NULLIF(commit_links.origin,''),excluded.origin),
+  branch=excluded.branch,
+  subject=excluded.subject,
+  repository=excluded.repository,
+  origin=CASE WHEN commit_links.origin<>'' AND commit_links.repository=excluded.repository THEN commit_links.origin ELSE excluded.origin END,
   message_ordinal=excluded.message_ordinal,
   call_index=excluded.call_index,
   tool_use_id=excluded.tool_use_id,
-  committed_at=COALESCE(NULLIF(commit_links.committed_at,''),excluded.committed_at)`,
+  committed_at=excluded.committed_at`,
 			sessionID, l.SHA, l.Branch, l.Subject, l.Repository, origin,
 			l.MessageOrdinal, l.CallIndex, l.ToolUseID, l.CommittedAt, sessionID); err != nil {
 			return err
@@ -916,8 +937,7 @@ var commitLinkSelect = `WITH trailer_owners AS (SELECT key AS trailer_id,value A
  SELECT c.session_id,c.sha,c.branch,c.subject,c.repository,
  COALESCE(
   NULLIF(c.origin,''),
-  (SELECT MAX(t.origin) FROM resolved_trailers t WHERE t.owner_id=c.session_id AND t.sha=c.sha),
-  (SELECT NULLIF(p.normalized_remote,'') FROM session_project_identity_snapshots p JOIN sessions sp ON sp.id=p.session_id WHERE p.session_id=c.session_id AND (c.repository='' OR c.repository=sp.cwd)),
+  NULLIF((SELECT MAX(t.origin) FROM resolved_trailers t WHERE t.owner_id=c.session_id AND t.sha=c.sha),''),
   ''
  ) AS origin,
  c.message_ordinal,c.call_index,c.tool_use_id,c.committed_at,c.project,'transcript' AS source
@@ -1005,7 +1025,7 @@ func (d *DB) StoreTrailerCommitLinks(ctx context.Context, repo, origin string, c
 
 type TrailerRepository struct{ Machine, Cwd string }
 
-// Preserve the resolved owner's current project and origin before its session is purged.
+// Preserve the resolved owner's current project before its session is purged.
 func retainTrailerProjectsTx(ctx context.Context, tx *sql.Tx, ids []string) error {
 	if len(ids) == 0 {
 		return nil
@@ -1022,17 +1042,25 @@ func retainTrailerProjectsTx(ctx context.Context, tx *sql.Tx, ids []string) erro
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE commit_links SET origin=COALESCE((
- SELECT NULLIF(p.normalized_remote,'') FROM session_project_identity_snapshots p
- JOIN sessions s ON s.id=p.session_id
- WHERE p.session_id=commit_links.session_id AND (commit_links.repository='' OR commit_links.repository=s.cwd)
-),'') WHERE origin='' AND session_id IN (SELECT value FROM json_each(?))`, string(selected)); err != nil {
-		return err
-	}
 	_, err = tx.ExecContext(ctx, `UPDATE commit_trailers SET project=(
  SELECT s.project FROM sessions s JOIN json_each(?1) o ON o.value=s.id WHERE o.key=commit_trailers.session_id)
  WHERE session_id IN (SELECT o.key FROM json_each(?1) o JOIN json_each(?2) selected ON selected.value=o.value)`, owners, string(selected))
 	return err
+}
+
+func restoreCommitLinkOriginsTx(ctx context.Context, tx *sql.Tx) error {
+	if !oldDBHasTable(ctx, tx, "commit_links") || !oldDBHasColumn(ctx, tx, "commit_links", "origin") {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE main.commit_links SET origin=o.origin
+FROM old_db.commit_links o
+LEFT JOIN _codex_page_metadata mapped ON mapped.source_id=o.session_id
+  AND NOT EXISTS (SELECT 1 FROM main.sessions WHERE id=o.session_id)
+WHERE main.commit_links.session_id=COALESCE(mapped.target_id,o.session_id)
+  AND main.commit_links.sha=o.sha AND o.origin<>''`); err != nil {
+		return fmt.Errorf("restoring commit link origins: %w", err)
+	}
+	return nil
 }
 
 func (d *DB) TrailerRepositories(ctx context.Context) ([]TrailerRepository, error) {
