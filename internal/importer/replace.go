@@ -16,6 +16,8 @@ import (
 type ImportOptions struct {
 	// Replace lists session IDs whose archived messages the export may replace when the default import refuses them; the previous version moves to the trash as a copy.
 	Replace []string
+	// RestoreContext bounds search restoration; nil lets it finish after import cancellation.
+	RestoreContext context.Context
 }
 
 func (o ImportOptions) replaces(id string) bool {
@@ -30,7 +32,7 @@ func ImportClaudeAI(
 	cb *ImportCallbacks,
 	machine ...string,
 ) (ImportStats, error) {
-	return ImportClaudeAIWithOptions(ctx, RestoreContext{context.WithoutCancel(ctx)}, store, r, cb, ImportOptions{}, machine...)
+	return ImportClaudeAIWithOptions(ctx, store, r, cb, ImportOptions{}, machine...)
 }
 
 // ImportChatGPT imports a ChatGPT export directory with default options; see ImportChatGPTWithOptions.
@@ -42,7 +44,7 @@ func ImportChatGPT(
 	cb *ImportCallbacks,
 	machine ...string,
 ) (ImportStats, error) {
-	return ImportChatGPTWithOptions(ctx, RestoreContext{context.WithoutCancel(ctx)}, store, dir, assetsDir, cb, ImportOptions{}, machine...)
+	return ImportChatGPTWithOptions(ctx, store, dir, assetsDir, cb, ImportOptions{}, machine...)
 }
 
 // sessionReplacer is the archive capability replace mode needs.

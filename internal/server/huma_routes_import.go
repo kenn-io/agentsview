@@ -294,14 +294,6 @@ func (s *Server) importClaudeAIFromFile(
 	return s.importClaudeAIFromFileWithCallbacks(ctx, file, nil, opts)
 }
 
-// Search restoration outlives a disconnected request but stops at shutdown.
-func (s *Server) importRestoreContext(ctx context.Context) importer.RestoreContext {
-	if s.baseCtx != nil {
-		return importer.RestoreContext{Context: s.baseCtx}
-	}
-	return importer.RestoreContext{Context: context.WithoutCancel(ctx)}
-}
-
 func (s *Server) importClaudeAIFromFileWithCallbacks(
 	ctx context.Context,
 	file huma.FormFile,
@@ -313,10 +305,11 @@ func (s *Server) importClaudeAIFromFileWithCallbacks(
 		return importer.ImportStats{}, err
 	}
 	defer cleanup()
+	opts.RestoreContext = s.baseCtx
 	var stats importer.ImportStats
 	err = s.SerializeArchiveWrite(ctx, func() error {
 		var importErr error
-		stats, importErr = importer.ImportClaudeAIWithOptions(ctx, s.importRestoreContext(ctx), s.db, reader, cb, opts)
+		stats, importErr = importer.ImportClaudeAIWithOptions(ctx, s.db, reader, cb, opts)
 		return importErr
 	})
 	// Refresh after every import attempt; even a failed import can commit title-only changes counted as skipped.
@@ -456,10 +449,11 @@ func (s *Server) importChatGPTFromFile(
 			"failed to extract zip: "+err.Error())
 	}
 	defer cleanup()
+	opts.RestoreContext = s.baseCtx
 	var stats importer.ImportStats
 	err = s.SerializeArchiveWrite(ctx, func() error {
 		var importErr error
-		stats, importErr = importer.ImportChatGPTWithOptions(ctx, s.importRestoreContext(ctx), s.db, dir,
+		stats, importErr = importer.ImportChatGPTWithOptions(ctx, s.db, dir,
 			filepath.Join(s.cfg.DataDir, "assets"), cb, opts)
 		return importErr
 	})

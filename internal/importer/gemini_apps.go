@@ -12,7 +12,6 @@ import (
 // each Prompted activity through the shared import persistence path.
 func ImportGeminiApps(
 	ctx context.Context,
-	restoreCtx RestoreContext,
 	store db.Store,
 	root string,
 	cb *ImportCallbacks,
@@ -20,7 +19,7 @@ func ImportGeminiApps(
 ) (stats ImportStats, retErr error) {
 	fts := newLazyFTS(ctx, store, cb.indexing)
 	defer func() {
-		if err := fts.restore(restoreCtx); err != nil {
+		if err := fts.restore(ctx, nil); err != nil {
 			retErr = errors.Join(retErr, err)
 		}
 	}()

@@ -72,9 +72,6 @@ type ftsSuspender interface {
 	RebuildFTS(ctx context.Context) error
 }
 
-// RestoreContext sets the lifetime of search restoration after an import.
-type RestoreContext struct{ context.Context }
-
 // lazyFTS suspends FTS triggers on first call to suspend()
 // and rebuilds on restore(). If suspend() is never called
 // (no message work happened), restore() is a no-op. This
@@ -107,14 +104,18 @@ func (f *lazyFTS) suspend(ctx context.Context) {
 	f.dropped = true
 }
 
-func (f *lazyFTS) restore(ctx context.Context) error {
+func (f *lazyFTS) restore(ctx, restoreCtx context.Context) error {
 	if f == nil || !f.dropped {
 		return nil
 	}
 	if f.onIndexing != nil {
 		f.onIndexing()
 	}
-	if err := f.sus.RebuildFTS(ctx); err != nil {
+	if restoreCtx == nil {
+		// Search must be restored even if the import request was cancelled.
+		restoreCtx = context.WithoutCancel(ctx)
+	}
+	if err := f.sus.RebuildFTS(restoreCtx); err != nil {
 		return fmt.Errorf("rebuilding FTS index: %w", err)
 	}
 	return nil
@@ -128,11 +129,8 @@ func (f *lazyFTS) restore(ctx context.Context) error {
 // User-renamed display names are preserved. Excluded (deleted)
 // sessions are counted as skipped. Refused conversations are
 // counted as errors and listed in Refusals with a reason.
-// restoreCtx keeps search restoration alive after import cancellation and can
-// stop it when the owner shuts down.
 func ImportClaudeAIWithOptions(
 	ctx context.Context,
-	restoreCtx RestoreContext,
 	store db.Store,
 	r io.Reader,
 	cb *ImportCallbacks,
@@ -141,7 +139,7 @@ func ImportClaudeAIWithOptions(
 ) (stats ImportStats, retErr error) {
 	fts := newLazyFTS(ctx, store, cb.indexing)
 	defer func() {
-		if err := fts.restore(restoreCtx); err != nil {
+		if err := fts.restore(ctx, opts.RestoreContext); err != nil {
 			retErr = errors.Join(retErr, err)
 		}
 	}()
@@ -348,11 +346,9 @@ func (a *assetResolverAdapter) Copy(
 // the store. Existing sessions are extended when the export contains
 // their archived messages followed by new ones; see
 // upsertChatGPTConversation. Sessions opts lists may be replaced when
-// that import refuses them (see ImportOptions). restoreCtx keeps search
-// restoration alive after import cancellation and can stop it at shutdown.
+// that import refuses them (see ImportOptions).
 func ImportChatGPTWithOptions(
 	ctx context.Context,
-	restoreCtx RestoreContext,
 	store db.Store,
 	dir string,
 	assetsDir string,
@@ -362,7 +358,7 @@ func ImportChatGPTWithOptions(
 ) (stats ImportStats, retErr error) {
 	fts := newLazyFTS(ctx, store, cb.indexing)
 	defer func() {
-		if err := fts.restore(restoreCtx); err != nil {
+		if err := fts.restore(ctx, opts.RestoreContext); err != nil {
 			retErr = errors.Join(retErr, err)
 		}
 	}()
