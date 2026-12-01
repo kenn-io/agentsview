@@ -434,7 +434,7 @@ func TestCaptureRejectsReplacedFile(t *testing.T) {
 			info, err := file.Stat()
 			require.NoError(t, err)
 			require.NoError(t, file.Close())
-			var entryInfo os.FileInfo = info
+			entryInfo := info
 			if tc.missingIdentity {
 				entryInfo = fileInfoWithoutIdentity{info}
 			}
