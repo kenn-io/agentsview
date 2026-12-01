@@ -28,6 +28,7 @@ func captureTree(ctx context.Context, source, target string, binding RootSpec) (
 	}
 	var files []CaptureFile
 	var omitted []CaptureOmission
+	directoryIdentities := make(map[string]bool)
 	err = fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -72,14 +73,22 @@ func captureTree(ctx context.Context, source, target string, binding RootSpec) (
 				}
 			}
 		}
-		info, err := entry.Info()
+		sourceName := filepath.FromSlash(name)
+		dir := filepath.Dir(sourceName)
+		missingIdentity, ok := directoryIdentities[dir]
+		if !ok {
+			unavailable, err := directoryIdentityUnavailable(root, dir)
+			if err != nil {
+				return fmt.Errorf("capture %s: %w", name, err)
+			}
+			missingIdentity = unavailable
+			directoryIdentities[dir] = missingIdentity
+		}
+		info, err := captureEntryInfo(root, sourceName, entry, missingIdentity)
 		if err != nil {
 			return err
 		}
-		sourceName := filepath.FromSlash(name)
-		file, err := captureRootFile(ctx, root, sourceName, destination, binding.ID, name, info, func() bool {
-			return directoryIdentityUnavailable(root, sourceName)
-		})
+		file, err := captureRootFile(ctx, root, sourceName, destination, binding.ID, name, info)
 		if err != nil {
 			return fmt.Errorf("capture %s: %w", name, err)
 		}
@@ -87,6 +96,13 @@ func captureTree(ctx context.Context, source, target string, binding RootSpec) (
 		return nil
 	})
 	return files, omitted, err
+}
+
+func captureEntryInfo(root *os.Root, name string, entry fs.DirEntry, missingIdentity bool) (os.FileInfo, error) {
+	if missingIdentity {
+		return root.Lstat(name)
+	}
+	return entry.Info()
 }
 
 func credentialCaptureName(name string) bool {
@@ -109,10 +125,10 @@ func captureFile(ctx context.Context, source, target, rootID, name string, info 
 		return CaptureFile{}, err
 	}
 	defer root.Close()
-	return captureRootFile(ctx, root, filepath.Base(source), target, rootID, name, info, nil)
+	return captureRootFile(ctx, root, filepath.Base(source), target, rootID, name, info)
 }
 
-func captureRootFile(ctx context.Context, root *os.Root, source, target, rootID, name string, info os.FileInfo, identityUnavailable func() bool) (CaptureFile, error) {
+func captureRootFile(ctx context.Context, root *os.Root, source, target, rootID, name string, info os.FileInfo) (CaptureFile, error) {
 	f, err := root.Open(source)
 	if err != nil {
 		return CaptureFile{}, err
@@ -122,17 +138,8 @@ func captureRootFile(ctx context.Context, root *os.Root, source, target, rootID,
 	if err != nil {
 		return CaptureFile{}, err
 	}
-	if !opened.Mode().IsRegular() {
+	if !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
 		return CaptureFile{}, errors.New("source changed before capture")
-	}
-	if !os.SameFile(info, opened) {
-		if identityUnavailable == nil || !identityUnavailable() {
-			return CaptureFile{}, errors.New("source changed before capture")
-		}
-		current, err := root.Lstat(source)
-		if err != nil || !current.Mode().IsRegular() || !os.SameFile(current, opened) {
-			return CaptureFile{}, errors.New("source changed before capture")
-		}
 	}
 	method := "copy"
 	wantHash := ""

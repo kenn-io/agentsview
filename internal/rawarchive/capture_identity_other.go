@@ -4,4 +4,4 @@ package rawarchive
 
 import "os"
 
-func directoryIdentityUnavailable(_ *os.Root, _ string) bool { return false }
+func directoryIdentityUnavailable(_ *os.Root, _ string) (bool, error) { return false, nil }

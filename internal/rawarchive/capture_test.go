@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/v2"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -354,42 +356,65 @@ func TestCaptureDoesNotPublishFailure(t *testing.T) {
 
 type fileInfoWithoutIdentity struct{ os.FileInfo }
 
-func TestCaptureFileWithoutDirectoryEntryIdentity(t *testing.T) {
+func TestCaptureEntryIdentity(t *testing.T) {
 	dir := t.TempDir()
 	source := filepath.Join(dir, "transcript.jsonl")
 	dbtest.WriteTestFile(t, source, []byte("session data"))
-	info, err := os.Stat(source)
+	file, err := os.Open(source)
 	require.NoError(t, err)
+	info, err := file.Stat()
+	require.NoError(t, err)
+	require.NoError(t, file.Close())
 	root, err := os.OpenRoot(dir)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, root.Close()) })
-	target := filepath.Join(t.TempDir(), "copy")
-	_, err = captureRootFile(t.Context(), root, "transcript.jsonl", target, "source", "transcript.jsonl", fileInfoWithoutIdentity{info}, func() bool { return true })
-	require.NoError(t, err)
-	data, err := os.ReadFile(target)
-	require.NoError(t, err)
-	assert.Equal(t, "session data", string(data))
+	for _, tc := range []struct {
+		name            string
+		entry           fs.DirEntry
+		missingIdentity bool
+	}{
+		{"directory identity", fs.FileInfoToDirEntry(info), false},
+		{"missing identity", fs.FileInfoToDirEntry(fileInfoWithoutIdentity{info}), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			baseline, err := captureEntryInfo(root, "transcript.jsonl", tc.entry, tc.missingIdentity)
+			require.NoError(t, err)
+			target := filepath.Join(t.TempDir(), "copy")
+			_, err = captureRootFile(t.Context(), root, "transcript.jsonl", target, "source", "transcript.jsonl", baseline)
+			require.NoError(t, err)
+			data, err := os.ReadFile(target)
+			require.NoError(t, err)
+			assert.Equal(t, "session data", string(data))
+		})
+	}
 }
 
 func TestCaptureRejectsReplacedFile(t *testing.T) {
 	for _, data := range []string{"session data", "SQLite format 3\x00"} {
-		t.Run(data[:6], func(t *testing.T) {
-			dir := t.TempDir()
-			source := filepath.Join(dir, "source")
-			dbtest.WriteTestFile(t, source, []byte(data))
-			info, err := os.Stat(source)
-			require.NoError(t, err)
-			require.NoError(t, os.Rename(source, filepath.Join(dir, "original")))
-			dbtest.WriteTestFile(t, source, []byte(data))
-			require.NoError(t, os.Chtimes(source, info.ModTime(), info.ModTime()))
-			root, err := os.OpenRoot(dir)
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, root.Close()) })
-			target := filepath.Join(t.TempDir(), "copy")
-			_, err = captureRootFile(t.Context(), root, "source", target, "source", "source", info, func() bool { return false })
-			require.ErrorContains(t, err, "source changed before capture")
-			assert.NoFileExists(t, target)
-		})
+		for _, missingIdentity := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/missing-identity-%t", data[:6], missingIdentity), func(t *testing.T) {
+				dir := t.TempDir()
+				source := filepath.Join(dir, "source")
+				dbtest.WriteTestFile(t, source, []byte(data))
+				file, err := os.Open(source)
+				require.NoError(t, err)
+				info, err := file.Stat()
+				require.NoError(t, err)
+				require.NoError(t, file.Close())
+				root, err := os.OpenRoot(dir)
+				require.NoError(t, err)
+				t.Cleanup(func() { require.NoError(t, root.Close()) })
+				baseline, err := captureEntryInfo(root, "source", fs.FileInfoToDirEntry(info), missingIdentity)
+				require.NoError(t, err)
+				require.NoError(t, os.Rename(source, filepath.Join(dir, "original")))
+				dbtest.WriteTestFile(t, source, []byte(data))
+				require.NoError(t, os.Chtimes(source, info.ModTime(), info.ModTime()))
+				target := filepath.Join(t.TempDir(), "copy")
+				_, err = captureRootFile(t.Context(), root, "source", target, "source", "source", baseline)
+				require.ErrorContains(t, err, "source changed before capture")
+				assert.NoFileExists(t, target)
+			})
+		}
 	}
 }
 
