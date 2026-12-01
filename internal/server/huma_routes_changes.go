@@ -164,10 +164,7 @@ func (s *Server) initializeChangeStreamMessages(
 	}
 	// The build serves every subscriber and later exports, so a subscriber
 	// that disconnects must not cancel it; the server's lifetime bounds it.
-	buildCtx := context.Background()
-	if s.baseCtx != nil {
-		buildCtx = s.baseCtx
-	}
+	buildCtx := s.conversationBuildContext()
 	done := make(chan error, 1)
 	go func() {
 		_, err := local.EnsureConversationExportInitialized(buildCtx)

@@ -22,6 +22,13 @@ type conversationExportInitializeResponse struct {
 	Initialized bool   `json:"initialized" doc:"Whether this request built the projection"`
 }
 
+func (s *Server) conversationBuildContext() context.Context {
+	if s.baseCtx != nil {
+		return s.baseCtx
+	}
+	return context.Background()
+}
+
 // The export CLI reads the archive read-only, so a cold archive asks the
 // daemon that owns the writer to build the projection before its first walk.
 func (s *Server) humaInitializeConversationExport(
@@ -32,10 +39,7 @@ func (s *Server) humaInitializeConversationExport(
 		return nil, apiError(http.StatusNotImplemented, "not available in remote mode")
 	}
 	// The build serves later exports, so a caller leaving must not cancel it.
-	buildCtx := context.WithoutCancel(ctx)
-	if s.baseCtx != nil {
-		buildCtx = s.baseCtx
-	}
+	buildCtx := s.conversationBuildContext()
 	initialized, err := local.EnsureConversationExportInitialized(buildCtx)
 	if err != nil {
 		if handled := handleHumaReadOnly(err); handled != nil {
@@ -43,7 +47,7 @@ func (s *Server) humaInitializeConversationExport(
 		}
 		return nil, internalError("initialize conversation export", err)
 	}
-	databaseID, err := local.GetOrCreateDatabaseID(ctx)
+	databaseID, err := local.GetOrCreateDatabaseID(buildCtx)
 	if err != nil {
 		return nil, internalError("initialize conversation export", err)
 	}
