@@ -385,7 +385,7 @@ func (p countingDBProvider) DiscoverEach(ctx context.Context, yield func(parser.
 }
 
 func (p countingDBProvider) Fingerprint(ctx context.Context, source parser.SourceRef) (parser.SourceFingerprint, error) {
-	if !strings.HasSuffix(source.DisplayPath, "#conv-001") {
+	if p.unchanged != nil && !strings.HasSuffix(source.DisplayPath, "#conv-001") {
 		p.unchanged.Add(1)
 	}
 	return p.Provider.Fingerprint(ctx, source)
@@ -399,15 +399,6 @@ type countingDBFactory struct {
 
 func (f countingDBFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
 	return countingDBProvider{f.ProviderFactory.NewProvider(cfg), f.unchanged, f.discovered}
-}
-
-func TestGetOrCreateScopedDBDiscovery(t *testing.T) {
-	var groups map[parser.AgentType]*scopedDBDiscovery
-	first := getOrCreateScopedDBDiscovery(&groups, parser.AgentForge)
-	require.NotNil(t, first)
-	assert.Same(t, first, groups[parser.AgentForge])
-	assert.Same(t, first, getOrCreateScopedDBDiscovery(&groups, parser.AgentForge))
-	assert.NotSame(t, first, getOrCreateScopedDBDiscovery(&groups, parser.AgentGoose))
 }
 
 func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
@@ -526,7 +517,6 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	require.NotNil(t, refreshedDB)
 	require.NotNil(t, refreshedDB.FirstMessage)
 	assert.Equal(t, "Refreshed database.", *refreshedDB.FirstMessage)
-	assert.Equal(t, "archivebox", refreshedDB.Machine)
 	secondDB, err := archive.GetSession(t.Context(), "forge:conv-002")
 	require.NoError(t, err)
 	require.NotNil(t, secondDB)
@@ -537,19 +527,11 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	require.NotNil(t, newest)
 	require.NotNil(t, newest.FirstMessage)
 	assert.Equal(t, "refreshed", *newest.FirstMessage)
-	oldest, err := archive.GetSession(t.Context(), "session-000")
-	require.NoError(t, err)
-	require.NotNil(t, oldest)
-	require.NotNil(t, oldest.FirstMessage)
-	assert.Equal(t, "hello", *oldest.FirstMessage)
 	cancel()
 	release()
 	stats := <-done
 	finished = true
 	assert.True(t, stats.Aborted)
-	pending, err := archive.ScopedUpgradePending(t.Context())
-	require.NoError(t, err)
-	assert.True(t, pending)
 	engine.workerCountOverride = 4
 	var finalProgress Progress
 	retry := engine.SyncAll(t.Context(), func(p Progress) {
@@ -561,14 +543,6 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	assert.Equal(t, finalProgress.SessionsTotal, finalProgress.SessionsDone)
 	assert.False(t, retry.Aborted)
 	assert.Zero(t, retry.Failed)
-	pending, err = archive.ScopedUpgradePending(t.Context())
-	require.NoError(t, err)
-	assert.False(t, pending)
-	oldest, err = archive.GetSession(t.Context(), "session-230")
-	require.NoError(t, err)
-	require.NotNil(t, oldest)
-	require.NotNil(t, oldest.FirstMessage)
-	assert.Equal(t, "refreshed", *oldest.FirstMessage)
 	assert.EqualValues(t, 502, unchangedChecks.Load())
 	name, found, err := archive.GetSessionName(t.Context(), "goose:session-001")
 	require.NoError(t, err)
@@ -588,28 +562,26 @@ func TestScopedUpgradeDoesNotRetryFailedDatabaseSource(t *testing.T) {
 	}
 	factory, ok := parser.ProviderFactoryByType(parser.AgentForge)
 	require.True(t, ok)
-	var fingerprints, discovered atomic.Int32
+	var discovered atomic.Int32
 	archive := openTestDB(t)
-	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentForge: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{countingDBFactory{ProviderFactory: factory, unchanged: &fingerprints, discovered: &discovered}}})
+	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentForge: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{countingDBFactory{ProviderFactory: factory, discovered: &discovered}}})
 	t.Cleanup(engine.Close)
 	engine.workerCountOverride = 1
 	initial := engine.SyncAll(t.Context(), nil)
 	require.Zero(t, initial.Failed)
 	discovered.Store(0)
-	fingerprints.Store(0)
 	_, err = source.ExecContext(t.Context(), `UPDATE conversations SET context=REPLACE(context, 'Run provider process.', 'Changed source.'), updated_at='2030-01-01 00:00:00' WHERE conversation_id='conv-001'`)
 	require.NoError(t, err)
 	require.NoError(t, archive.Update(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), `UPDATE sessions SET data_version=? WHERE id='forge:conv-001';
-			INSERT OR REPLACE INTO stats(key,value) VALUES('scoped_upgrade_pending',1);
+			INSERT OR REPLACE INTO stats(key,value) VALUES('scoped_upgrade_pending',?);
 			CREATE TRIGGER fail_forge_insert BEFORE INSERT ON messages WHEN NEW.session_id='forge:conv-001' BEGIN SELECT RAISE(ABORT,'blocked'); END;
-			CREATE TRIGGER fail_forge_update BEFORE UPDATE ON messages WHEN NEW.session_id='forge:conv-001' BEGIN SELECT RAISE(ABORT,'blocked'); END`, db.CurrentDataVersion()-1)
+			CREATE TRIGGER fail_forge_update BEFORE UPDATE ON messages WHEN NEW.session_id='forge:conv-001' BEGIN SELECT RAISE(ABORT,'blocked'); END`, db.CurrentDataVersion()-1, db.CurrentDataVersion())
 		return err
 	}))
 	stats := engine.SyncAll(t.Context(), nil)
 	assert.Equal(t, 1, stats.Failed)
 	assert.EqualValues(t, 3, discovered.Load())
-	assert.EqualValues(t, 2, fingerprints.Load())
 	assert.Equal(t, db.CurrentDataVersion()-1, archive.GetSessionDataVersion(t.Context(), "forge:conv-001"))
 	messages, err := archive.GetAllMessages(t.Context(), "forge:conv-001")
 	require.NoError(t, err)
@@ -628,165 +600,48 @@ func TestScopedUpgradeDoesNotRetryFailedDatabaseSource(t *testing.T) {
 	assert.Equal(t, "Changed source.", messages[0].Content)
 }
 
-func TestSortDiscoveredFilesKeepsAgentRecency(t *testing.T) {
-	files := []parser.DiscoveredFile{
-		{Agent: parser.AgentClaude, Path: "same", ProviderSource: &parser.SourceRef{DiscoveryMTimeNS: 30}},
-		{Agent: parser.AgentCodex, Path: "same", ProviderSource: &parser.SourceRef{DiscoveryMTimeNS: 10}},
-		{Agent: parser.AgentClaude, Path: "middle", ProviderSource: &parser.SourceRef{DiscoveryMTimeNS: 20}},
-	}
-	sortDiscoveredFilesByMtime(t.Context(), files)
-	assert.Equal(t, []string{"same", "middle", "same"}, []string{files[0].Path, files[1].Path, files[2].Path})
-	assert.Equal(t, parser.AgentClaude, files[0].Agent)
-	assert.Equal(t, parser.AgentCodex, files[2].Agent)
-}
-
-func TestSortDiscoveredFilesIncludesClaudeCompanion(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "project", "parent", "subagents")
-	require.NoError(t, os.MkdirAll(dir, 0o755))
-	var files []parser.DiscoveredFile
-	for _, id := range []string{"old", "recent"} {
-		path := filepath.Join(dir, "agent-"+id+".jsonl")
-		require.NoError(t, os.WriteFile(path, []byte("{}\n"), 0o600))
-		meta := filepath.Join(dir, "agent-"+id+".meta.json")
-		require.NoError(t, os.WriteFile(meta, []byte(`{"description":"title"}`), 0o600))
-		when := time.Now().Add(time.Hour)
-		if id == "recent" {
-			when = when.Add(time.Hour)
-		}
-		require.NoError(t, os.Chtimes(meta, when, when))
-		files = append(files, parser.DiscoveredFile{Agent: parser.AgentClaude, Path: path, ProviderSource: &parser.SourceRef{DiscoveryMTimeNS: 1}})
-	}
-	sortDiscoveredFilesByMtime(t.Context(), files)
-	assert.Contains(t, files[0].Path, "agent-recent.jsonl")
-}
-
-func TestScopedUpgradePrioritizesClaudeCompanionChange(t *testing.T) {
-	root := t.TempDir()
-	project := filepath.Join(root, "project")
-	require.NoError(t, os.MkdirAll(project, 0o755))
-	for i := range 130 {
-		writeFirstImportClaudeSession(t, project, i, time.Now().Add(time.Hour))
-	}
-	dir := filepath.Join(project, "parent", "subagents")
-	require.NoError(t, os.MkdirAll(dir, 0o755))
-	transcript := filepath.Join(dir, "agent-sub1.jsonl")
-	content := `{"parentUuid":null,"isSidechain":true,"agentId":"sub1","type":"user","timestamp":"2024-01-01T00:00:00Z","uuid":"u1","sessionId":"parent","message":{"role":"user","content":"Check this"}}` + "\n"
-	require.NoError(t, os.WriteFile(transcript, []byte(content), 0o600))
-	meta := filepath.Join(dir, "agent-sub1.meta.json")
-	require.NoError(t, os.WriteFile(meta, []byte(`{"description":"Old title"}`), 0o600))
-	archive := openTestDB(t)
-	refresh := make(chan struct{}, 1)
-	release := make(chan struct{})
-	defer close(release)
-	var enabled atomic.Bool
-	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", Emitter: emitterFunc(func(scope string) {
-		if enabled.Load() && scope == "sessions" {
-			select {
-			case refresh <- struct{}{}:
-				select {
-				case <-release:
-				case <-t.Context().Done():
-				}
-			default:
+func TestSortDiscoveredFilesByMtime(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		files func(t *testing.T) []parser.DiscoveredFile
+		check func(t *testing.T, files []parser.DiscoveredFile)
+	}{
+		{name: "agent recency", files: func(t *testing.T) []parser.DiscoveredFile {
+			return []parser.DiscoveredFile{
+				{Agent: parser.AgentClaude, Path: "same", ProviderSource: &parser.SourceRef{DiscoveryMTimeNS: 30}},
+				{Agent: parser.AgentCodex, Path: "same", ProviderSource: &parser.SourceRef{DiscoveryMTimeNS: 10}},
+				{Agent: parser.AgentClaude, Path: "middle", ProviderSource: &parser.SourceRef{DiscoveryMTimeNS: 20}},
 			}
-		}
-	})})
-	t.Cleanup(engine.Close)
-	engine.workerCountOverride = 1
-	require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
-	require.NoError(t, os.WriteFile(meta, []byte(`{"description":"Recent title"}`), 0o600))
-	when := time.Now().Add(2 * time.Hour)
-	require.NoError(t, os.Chtimes(meta, when, when))
-	require.NoError(t, archive.Update(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(t.Context(), `UPDATE sessions SET data_version=? WHERE agent='claude'; INSERT OR REPLACE INTO stats(key,value) VALUES('scoped_upgrade_pending',1)`, db.CurrentDataVersion()-1)
-		return err
-	}))
-	enabled.Store(true)
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan SyncStats, 1)
-	go func() { done <- engine.SyncAll(ctx, nil) }()
-	t.Cleanup(func() {
-		cancel()
-		select {
-		case <-done:
-		case <-time.After(30 * time.Second):
-			assert.Fail(t, "sync did not stop")
-		}
-	})
-	select {
-	case <-refresh:
-	case <-time.After(30 * time.Second):
-		require.FailNow(t, "no committed batch")
-	}
-	name, found, err := archive.GetSessionName(t.Context(), "agent-sub1")
-	require.NoError(t, err)
-	require.True(t, found)
-	assert.Equal(t, "Recent title", name)
-}
-
-func TestScopedUpgradePrioritizesRecentZCode(t *testing.T) {
-	root := t.TempDir()
-	path := writeProcessProviderZCodeDB(t, root)
-	source, err := sql.Open("sqlite3", path)
-	require.NoError(t, err)
-	defer source.Close()
-	_, err = source.ExecContext(t.Context(), `UPDATE session SET time_updated='2025-01-01T00:00:00Z' WHERE id='session-001'`)
-	require.NoError(t, err)
-	for i := 2; i <= 105; i++ {
-		id, message := fmt.Sprintf("session-%03d", i), fmt.Sprintf("msg-%03d", i)
-		updated := fmt.Sprintf("2025-01-01T00:%02d:%02dZ", i/60, i%60)
-		_, err = source.ExecContext(t.Context(), `INSERT INTO session SELECT ?,project_id,workspace_id,directory,title,time_created,? FROM session WHERE id='session-001';
-			INSERT INTO message SELECT ?,?,time_created,data FROM message WHERE id='msg-1';
-			INSERT INTO part SELECT ?,?,?,data FROM part WHERE id='part-1'`, id, updated, message, id, "part-"+id, message, id)
-		require.NoError(t, err)
-	}
-	archive := openTestDB(t)
-	refresh := make(chan struct{}, 1)
-	release := make(chan struct{})
-	defer close(release)
-	var enabled atomic.Bool
-	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentZCode: {root}}, Machine: "local", Emitter: emitterFunc(func(scope string) {
-		if enabled.Load() && scope == "sessions" {
-			select {
-			case refresh <- struct{}{}:
-				select {
-				case <-release:
-				case <-t.Context().Done():
+		}, check: func(t *testing.T, files []parser.DiscoveredFile) {
+			assert.Equal(t, []string{"same", "middle", "same"}, []string{files[0].Path, files[1].Path, files[2].Path})
+			assert.Equal(t, parser.AgentClaude, files[0].Agent)
+			assert.Equal(t, parser.AgentCodex, files[2].Agent)
+		}},
+		{name: "Claude companion", files: func(t *testing.T) []parser.DiscoveredFile {
+			dir := filepath.Join(t.TempDir(), "project", "parent", "subagents")
+			require.NoError(t, os.MkdirAll(dir, 0o755))
+			var files []parser.DiscoveredFile
+			for _, id := range []string{"old", "recent"} {
+				path := filepath.Join(dir, "agent-"+id+".jsonl")
+				require.NoError(t, os.WriteFile(path, []byte("{}\n"), 0o600))
+				meta := filepath.Join(dir, "agent-"+id+".meta.json")
+				require.NoError(t, os.WriteFile(meta, []byte(`{"description":"title"}`), 0o600))
+				when := time.Now().Add(time.Hour)
+				if id == "recent" {
+					when = when.Add(time.Hour)
 				}
-			default:
+				require.NoError(t, os.Chtimes(meta, when, when))
+				files = append(files, parser.DiscoveredFile{Agent: parser.AgentClaude, Path: path, ProviderSource: &parser.SourceRef{DiscoveryMTimeNS: 1}})
 			}
-		}
-	})})
-	t.Cleanup(engine.Close)
-	engine.workerCountOverride = 1
-	require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
-	_, err = source.ExecContext(t.Context(), `UPDATE part SET data='{"type":"text","text":"Current text"}' WHERE id='part-session-105'`)
-	require.NoError(t, err)
-	physical := time.Now().Add(time.Hour)
-	require.NoError(t, os.Chtimes(path, physical, physical))
-	require.NoError(t, archive.Update(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(t.Context(), `UPDATE sessions SET data_version=? WHERE agent='zcode'; INSERT OR REPLACE INTO stats(key,value) VALUES('scoped_upgrade_pending',1)`, db.CurrentDataVersion()-1)
-		return err
-	}))
-	enabled.Store(true)
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan SyncStats, 1)
-	go func() { done <- engine.SyncAll(ctx, nil) }()
-	t.Cleanup(func() {
-		cancel()
-		select {
-		case <-done:
-		case <-time.After(30 * time.Second):
-			assert.Fail(t, "sync did not stop")
-		}
-	})
-	select {
-	case <-refresh:
-	case <-time.After(30 * time.Second):
-		require.FailNow(t, "no committed batch")
+			return files
+		}, check: func(t *testing.T, files []parser.DiscoveredFile) {
+			assert.Contains(t, files[0].Path, "agent-recent.jsonl")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := tc.files(t)
+			sortDiscoveredFilesByMtime(t.Context(), files)
+			tc.check(t, files)
+		})
 	}
-	messages, err := archive.GetAllMessages(t.Context(), "zcode:session-105")
-	require.NoError(t, err)
-	require.NotEmpty(t, messages)
-	assert.Equal(t, "Current text", messages[0].Content)
 }

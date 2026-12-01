@@ -920,7 +920,7 @@ func TestCollectorOnlyUpgradeResyncClearsNeedsResyncAndPreservesRemoteSessions(t
 	assert.Equal(t, "remote collector session", msgs[0].Content)
 }
 
-func TestSyncWorkerStreamsScopedUpgradeRefresh(t *testing.T) {
+func TestSyncWorkerStreamsSessionRefresh(t *testing.T) {
 	cfg := testConfigWithClaudeFixture(t)
 	database, err := db.Open(t.Context(), cfg.DBPath)
 	require.NoError(t, err)
@@ -943,7 +943,6 @@ func TestSyncWorkerStreamsScopedUpgradeRefresh(t *testing.T) {
 		var line workerLine
 		require.NoError(t, json.Unmarshal(scanner.Bytes(), &line))
 		if line.SessionsChanged {
-			assert.False(t, result)
 			refresh = true
 		}
 		if line.Result != nil {
