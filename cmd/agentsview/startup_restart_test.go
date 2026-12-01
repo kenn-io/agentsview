@@ -115,6 +115,10 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				archive, err := db.Open(t.Context(), cfg.DBPath)
 				require.NoError(t, err)
 				require.NoError(t, archive.RepairMessageFTS(t.Context()))
+				if !tc.persisted && !tc.fail {
+					_, err = archive.GetDailyUsage(t.Context(), db.UsageFilter{Timezone: "UTC"})
+					require.NoError(t, err)
+				}
 				require.NoError(t, archive.Close())
 				conn, err := sql.Open("sqlite3", cfg.DBPath)
 				require.NoError(t, err)
@@ -212,7 +216,7 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				select {
 				case err := <-done:
 					require.NoError(t, err)
-				case <-time.After(30 * time.Second):
+				case <-time.After(time.Second):
 					close(release)
 					<-done
 					require.FailNow(t, "daily report waited for the startup worker")

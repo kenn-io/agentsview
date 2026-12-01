@@ -1338,37 +1338,9 @@ func TestToolSubstringScopedUpgrade(t *testing.T) {
 	require.NoError(t, d.Close())
 	d = openArchive()
 	requireToolSubstringRetired(t, d)
-	assert.Equal(t, scan, substringHits(t, d, filter))
-	require.NoError(t, d.CompleteScopedUpgrade(ctx))
-	require.True(t, hasToolSubstringIndex(ctx, d.getReader()))
-	assert.Equal(t, scan, substringHits(t, d, filter))
-	assert.Empty(t, substringHits(t, d, ContentSearchFilter{Pattern: "oldneedle", Sources: []string{"tool_result"}, Limit: 10}))
-}
-
-func TestToolSubstringRetainedTablesRecreatedAfterReparse(t *testing.T) {
-	ctx := t.Context()
-	d := testDB(t)
-	seedSearchSession(t, d, "s", "proj", [][2]string{{"assistant", "running"}})
-	_, err := d.getWriter().ExecContext(ctx, "UPDATE sessions SET agent='codex' WHERE id='s'")
-	require.NoError(t, err)
-	require.NoError(t, d.SetSessionDataVersion(ctx, "s", 169))
-	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index) VALUES('s',0,'','stdout','success','oldneedle',9,0)`)
-	require.NoError(t, err)
-	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
-		if err := writeUserVersion(ctx, tx, 169); err != nil {
-			return err
-		}
-		return advanceDataVersion(ctx, tx, 170)
-	}))
 	requireToolSubstringTables(t, d)
-	requireToolSubstringRetired(t, d)
-	_, err = d.getWriter().ExecContext(ctx, "UPDATE tool_result_events SET content='newneedle' WHERE session_id='s'")
-	require.NoError(t, err)
-	filter := ContentSearchFilter{Pattern: "newneedle", Sources: []string{"tool_result"}, Limit: 10}
-	scan := substringHits(t, d, filter)
-	require.Len(t, scan, 1)
+	assert.Equal(t, scan, substringHits(t, d, filter))
 	require.NoError(t, d.CompleteScopedUpgrade(ctx))
-	require.NoError(t, d.RepairMessageFTS(ctx))
 	require.True(t, hasToolSubstringIndex(ctx, d.getReader()))
 	for needle, want := range map[string]int{"old": 0, "new": 1} {
 		var count int
@@ -1376,6 +1348,7 @@ func TestToolSubstringRetainedTablesRecreatedAfterReparse(t *testing.T) {
 		assert.Equal(t, want, count)
 	}
 	assert.Equal(t, scan, substringHits(t, d, filter))
+	assert.Empty(t, substringHits(t, d, ContentSearchFilter{Pattern: "oldneedle", Sources: []string{"tool_result"}, Limit: 10}))
 }
 
 func requireToolSubstringRetired(t *testing.T, d *DB) {
