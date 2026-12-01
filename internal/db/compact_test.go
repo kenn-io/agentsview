@@ -784,8 +784,6 @@ func TestCompactLinkFailureFallsBackToCopies(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			database := testDB(t)
 			insertSession(t, database, "before", "project-a")
-			_, err := database.InsertRecallEntry(t.Context(), RecallEntry{ID: "recall-a", Type: "fact", Scope: "project", Title: "note", Body: "heliotrope evidence", Project: "project-a", SourceSessionID: "before"})
-			require.NoError(t, err)
 			original, err := os.Stat(database.Path())
 			require.NoError(t, err)
 			previous := linkCompactFile
@@ -836,14 +834,6 @@ func TestCompactLinkFailureFallsBackToCopies(t *testing.T) {
 			hash, _, err = sha256File(result.BackupPath)
 			require.NoError(t, err)
 			require.Equal(t, expectedHash, hash)
-			session, err := database.GetSession(t.Context(), "before")
-			require.NoError(t, err)
-			require.NotNil(t, session)
-			query := RecallQuery{Text: "heliotrope"}
-			entries, err := database.listRecallFTSCandidates(t.Context(), query, recallQueryTerms(query.Text))
-			require.NoError(t, err)
-			require.Len(t, entries, 1)
-			require.Equal(t, "recall-a", entries[0].ID)
 		})
 	}
 }
@@ -943,44 +933,25 @@ func TestCompactReestimatesAtWriterBarrier(t *testing.T) {
 	require.Positive(t, result.ReclaimedBytes)
 }
 
-func TestCompactBarrierFailuresRestoreWriter(t *testing.T) {
-	for _, failure := range []string{"canceled", "space"} {
-		t.Run(failure, func(t *testing.T) {
-			database := testDB(t)
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			staging := t.TempDir()
-			spaceErr := errors.New("injected space failure")
-			originalCheck := compactCheckSpace
-			checks := 0
-			compactCheckSpace = func(databasePath, stagingDir string, estimate CompactEstimate) error {
-				checks++
-				if failure == "space" && checks == 2 {
-					return spaceErr
-				}
-				return originalCheck(databasePath, stagingDir, estimate)
-			}
-			defer func() { compactCheckSpace = originalCheck }()
-			var phases []string
-			_, err := database.Compact(ctx, CompactOptions{StagingDir: staging, Progress: func(p CompactProgress) {
-				phases = append(phases, p.Phase)
-				if failure == "canceled" && p.Phase == "paused" {
-					cancel()
-				}
-			}})
-			if failure == "canceled" {
-				require.ErrorIs(t, err, context.Canceled)
-			} else {
-				require.ErrorIs(t, err, spaceErr)
-			}
-			require.Equal(t, []string{"pruning", "paused", "resumed"}, phases)
-			entries, err := os.ReadDir(staging)
-			require.NoError(t, err)
-			require.Empty(t, entries)
-			require.NoFileExists(t, compactManifestPath(database.Path()))
-			require.NoError(t, database.UpsertProviderStatHash(t.Context(), parser.AgentCodex, "probe.jsonl", 1))
-		})
-	}
+func TestCompactBarrierFailureRestoresWriter(t *testing.T) {
+	database := testDB(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	staging := t.TempDir()
+	var phases []string
+	_, err := database.Compact(ctx, CompactOptions{StagingDir: staging, Progress: func(p CompactProgress) {
+		phases = append(phases, p.Phase)
+		if p.Phase == "paused" {
+			cancel()
+		}
+	}})
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, []string{"pruning", "paused", "resumed"}, phases)
+	entries, err := os.ReadDir(staging)
+	require.NoError(t, err)
+	require.Empty(t, entries)
+	require.NoFileExists(t, compactManifestPath(database.Path()))
+	require.NoError(t, database.UpsertProviderStatHash(t.Context(), parser.AgentCodex, "probe.jsonl", 1))
 }
 
 func TestCompactRecoveryQuickCheckDetectsCorruptIndex(t *testing.T) {

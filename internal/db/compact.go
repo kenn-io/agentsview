@@ -52,7 +52,6 @@ var (
 	compactTestHookAfterInstall func()
 	linkCompactFile             = linkStagedFile
 	compactProgressInterval     = 15 * time.Second
-	compactCheckSpace           = checkCompactSpace
 )
 
 // removeCompactManifest indirects manifest deletion so tests can inject a
@@ -433,9 +432,6 @@ func (db *DB) compactLocked(ctx context.Context, op *compactOperation, result *C
 	}()
 
 	result.Before, err = db.EstimateCompact(ctx)
-	if err == nil {
-		err = compactCheckSpace(db.path, op.stagingDir, result.Before)
-	}
 	if err != nil {
 		cleanupErr := removeIfExists(op.opDir)
 		reopenErr := db.ReopenWriter()
@@ -509,7 +505,7 @@ func (db *DB) prepareCompactStaging(
 		return nil, err
 	}
 	sweepCompactOrphans(stagingDir, "", compactOpDirPrefixFor(db.path))
-	if err := compactCheckSpace(db.path, stagingDir, estimate); err != nil {
+	if err := checkCompactSpace(db.path, stagingDir, estimate); err != nil {
 		return nil, err
 	}
 	opDir, err := os.MkdirTemp(stagingDir, compactOpDirPrefixFor(db.path))

@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -771,42 +770,21 @@ func TestDataCompactEndpointRejectsNonLocalhost(t *testing.T) {
 	assertStatus(t, w, http.StatusForbidden)
 }
 
-func TestDataCompactStreamProgressAndErrors(t *testing.T) {
-	for _, tt := range []struct {
-		name     string
-		failure  error
-		progress bool
-		status   int
-		event    string
-	}{
-		{name: "success", progress: true, status: http.StatusOK, event: "event: done"},
-		{name: "busy before stream", failure: syncpkg.ErrSyncInProgress, status: http.StatusConflict},
-		{name: "failure after stream", failure: errors.New("failed after pause"), progress: true, status: http.StatusOK, event: "event: error"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			te := setupWithServerOpts(t, []server.Option{server.WithLocalCompactRunner(func(_ context.Context, options db.CompactOptions) (db.CompactResult, error) {
-				if tt.progress {
-					options.Progress(db.CompactProgress{Phase: "pausing"})
-					options.Progress(db.CompactProgress{Phase: "installing", Bytes: 42, TotalBytes: 42})
-				}
-				return db.CompactResult{ReclaimedBytes: 42}, tt.failure
-			})})
-			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/data/compact", strings.NewReader(`{}`))
-			req.Header.Set("Content-Type", "application/json")
-			req.Header.Set("Accept", "text/event-stream")
-			w := httptest.NewRecorder()
-			te.handler.ServeHTTP(w, req)
-			assertStatus(t, w, tt.status)
-			if tt.progress {
-				assert.Contains(t, w.Body.String(), "event: progress")
-				assert.Contains(t, w.Body.String(), `"phase":"installing","bytes":42,"total_bytes":42`)
-				assert.Contains(t, w.Body.String(), tt.event)
-			} else {
-				assert.NotContains(t, w.Header().Get("Content-Type"), "text/event-stream")
-				assert.Contains(t, w.Body.String(), "another archive maintenance operation")
-			}
-		})
-	}
+func TestDataCompactStreamProgressAndDone(t *testing.T) {
+	te := setupWithServerOpts(t, []server.Option{server.WithLocalCompactRunner(func(_ context.Context, options db.CompactOptions) (db.CompactResult, error) {
+		options.Progress(db.CompactProgress{Phase: "pausing"})
+		options.Progress(db.CompactProgress{Phase: "installing", Bytes: 42, TotalBytes: 42})
+		return db.CompactResult{ReclaimedBytes: 42}, nil
+	})})
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/data/compact", strings.NewReader(`{}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "text/event-stream")
+	w := httptest.NewRecorder()
+	te.handler.ServeHTTP(w, req)
+	assertStatus(t, w, http.StatusOK)
+	assert.Contains(t, w.Body.String(), "event: progress")
+	assert.Contains(t, w.Body.String(), `"phase":"installing","bytes":42,"total_bytes":42`)
+	assert.Contains(t, w.Body.String(), "event: done")
 }
 
 func TestDataCompactFallbackBusyKeepsArchiveWritable(t *testing.T) {

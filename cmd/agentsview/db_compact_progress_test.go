@@ -60,11 +60,10 @@ func TestRequestDBCompactStream(t *testing.T) {
 			wantResult: 42,
 		},
 		{
-			name: "aborted then error",
+			name: "progress then error",
 			body: pausing +
-				"event: progress\ndata: {\"phase\":\"aborted\",\"bytes\":0,\"total_bytes\":0}\n\n" +
 				"event: error\ndata: {\"error\":\"insufficient space\"}\n\n",
-			wantPhases: []string{"pausing", "aborted"},
+			wantPhases: []string{"pausing"},
 			wantErr:    "insufficient space",
 		},
 		{

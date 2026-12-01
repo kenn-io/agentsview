@@ -1219,8 +1219,8 @@ pause during the final swap. While saving is paused, the command prints each
 step on stderr. The build and any fallback copies show bytes written every
 15 seconds; the build total is an estimate.
 
-Free space is checked before the command starts, again once saving pauses, and
-against the built candidate's actual size. Where the filesystem supports hard
+Free space is checked before the command starts and against the built
+candidate's actual size. Where the filesystem supports hard
 links, the backup and the installed archive are links instead of copies, which
 shortens the pause; otherwise the command copies and verifies them. Checks of
 the compacted database confirm its version, schema, core tables, and checksum
