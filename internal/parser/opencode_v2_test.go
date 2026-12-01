@@ -800,4 +800,28 @@ CREATE TABLE session_part (
 	cost, ok := msgs[1].RecordedCost()
 	require.True(t, ok)
 	assert.Equal(t, int64(2500), cost.Microdollars)
+
+	// Editing part contents in place without time_updated must change both full-scan and single-session fingerprints.
+	metaByID := func(ms []OpenCodeSessionMeta, id string) OpenCodeSessionMeta {
+		for _, m := range ms {
+			if m.SessionID == id {
+				return m
+			}
+		}
+		t.Fatalf("missing session %s", id)
+		return OpenCodeSessionMeta{}
+	}
+	origMeta := metaByID(metas, "ses_parts_only")
+	_, err = writer.ExecContext(t.Context(), `UPDATE session_part SET data = '{"tokens":{"input":12,"output":8,"reasoning":2,"cache":{"read":4,"write":0}},"cost":0.0035}' WHERE session_id = 'ses_parts_only' AND ordinal = 0`)
+	require.NoError(t, err)
+	updatedMetas, err := ListOpenCodeSessionMeta(t.Context(), path)
+	require.NoError(t, err)
+	require.Len(t, updatedMetas, 2)
+	updatedMeta := metaByID(updatedMetas, "ses_parts_only")
+	assert.NotEqual(t, origMeta.ChildDigest, updatedMeta.ChildDigest)
+	updatedMtime, updatedDigest, updatedComposite, err := openCodeSessionCompositeMtime(t.Context(), writer, path, "ses_parts_only")
+	require.NoError(t, err)
+	assert.True(t, updatedComposite)
+	assert.Equal(t, updatedMeta.FileMtime, updatedMtime*1_000_000)
+	assert.Equal(t, updatedMeta.ChildDigest, updatedDigest)
 }

@@ -239,7 +239,10 @@ func openCodeV2AggregateSQL(format openCodeProjectionFormat, parts openCodeProje
 	}
 	partMaxAgg := "0"
 	singlePartMax := "0"
-	partTimeExpr := "0"
+	partTimeExpr := "hex(COALESCE(data, ''))"
+	if parts.hasType {
+		partTimeExpr = "hex(COALESCE(type, '')) || ':' || hex(COALESCE(data, ''))"
+	}
 	if parts.hasTimeUpdated {
 		partMaxAgg = "COALESCE(MAX(ptime), 0)"
 		singlePartMax = "COALESCE((SELECT MAX(time_updated) FROM session_part WHERE session_id = s.id), 0)"
