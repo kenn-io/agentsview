@@ -620,7 +620,7 @@ func TestConversationRepositoriesReplayKeepsSummaryRevision(t *testing.T) {
 	summaries, _, checkpoint := toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true})
 	old := summaries["chat"]
 	var streamed ConversationSessionChange
-	err := d.ExportConversationSession(t.Context(), ConversationSessionOptions{SessionID: "chat", ToolSummaries: true}, func(record any) error {
+	err := d.ExportConversationSession(t.Context(), ConversationSessionOptions{SessionID: "chat", ToolSummaries: true, Repositories: true}, func(record any) error {
 		if change, ok := record.(ConversationSessionChange); ok && change.Type == "tool_summary" {
 			streamed = change
 		}
@@ -628,6 +628,8 @@ func TestConversationRepositoriesReplayKeepsSummaryRevision(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, old.Revision, streamed.Revision)
+	require.Len(t, streamed.Repositories, 1)
+	assert.Equal(t, "app", streamed.Repositories[0].DisplayLabel)
 	summaries, _, _ = toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true, Repositories: true, Checkpoint: checkpoint})
 	replayed := summaries["chat"]
 	assert.Equal(t, old.Revision, replayed.Revision)
