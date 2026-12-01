@@ -873,6 +873,10 @@ func (p vanishedSourceProvider) DiscoverScopesEach(ctx context.Context, scopes [
 	return p.Provider.(parser.ScopedStreamingDiscoverer).DiscoverScopesEach(ctx, scopes, yield)
 }
 
+func (p vanishedSourceProvider) ComputeMultiFileStatHash(path string) uint64 {
+	return p.Provider.(parser.MultiFileStatHasher).ComputeMultiFileStatHash(path)
+}
+
 func (p vanishedSourceProvider) removeAt(stage string, source parser.SourceRef) error {
 	if p.stage == stage && source.DisplayPath == p.path {
 		return os.Remove(p.path)
@@ -906,7 +910,7 @@ func (p vanishedSourceProvider) Parse(ctx context.Context, req parser.ParseReque
 
 func TestSyncAllSkipsSourceDeletedAfterDiscovery(t *testing.T) {
 	t.Parallel()
-	for _, stage := range []string{"fingerprint", "size", "parse", "companion"} {
+	for _, stage := range []string{"fingerprint", "size", "parse"} {
 		t.Run(stage, func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
@@ -921,13 +925,10 @@ func TestSyncAllSkipsSourceDeletedAfterDiscovery(t *testing.T) {
 			})
 			t.Cleanup(engine.Close)
 			stats := engine.SyncAll(t.Context(), nil)
-			if stage == "companion" {
-				assert.Equal(t, 1, stats.Failed)
-				assert.False(t, stats.ProcessingComplete())
-			} else {
-				assert.Zero(t, stats.Failed)
-				assert.True(t, stats.ProcessingComplete())
-			}
+			assert.Zero(t, stats.Failed)
+			assert.True(t, stats.ProcessingComplete())
+			_, err := os.Stat(path)
+			require.ErrorIs(t, err, os.ErrNotExist)
 			survivor, err := database.GetSessionFull(t.Context(), "survivor")
 			require.NoError(t, err)
 			assert.NotNil(t, survivor)
@@ -935,78 +936,84 @@ func TestSyncAllSkipsSourceDeletedAfterDiscovery(t *testing.T) {
 	}
 }
 
-func TestStartupGapSkipsSourceDeletedAfterDiscovery(t *testing.T) {
+func TestSyncAllCountsMissingCompanionAsFailure(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	path := writeClaudeProjectSession(t, root, "project", "gone")
-	writeClaudeProjectSession(t, root, "project", "survivor")
+	path := writeClaudeProjectSession(t, root, "project", "session")
 	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
 	require.True(t, ok)
 	database := openTestDB(t)
-	cfg := EngineConfig{
+	engine := NewEngine(t.Context(), database, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local",
-		ProviderFactories: []parser.ProviderFactory{factory},
-	}
-	initial := NewEngine(t.Context(), database, cfg)
-	initialStats := initial.SyncAll(t.Context(), nil)
-	require.True(t, initialStats.ProcessingComplete())
-	initial.Close()
-	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
-	require.NoError(t, err)
-	_, err = file.WriteString("\n")
-	require.NoError(t, err)
-	require.NoError(t, file.Close())
-
-	cfg.ProviderFactories = []parser.ProviderFactory{vanishedSourceFactory{factory, path, "fingerprint"}}
-	engine := NewEngine(t.Context(), database, cfg)
+		ProviderFactories: []parser.ProviderFactory{vanishedSourceFactory{factory, path, "companion"}},
+	})
 	t.Cleanup(engine.Close)
-	require.NoError(t, engine.ReconcileStartupWatchRoots(t.Context(), []string{root}, false))
-	_, err = os.Stat(path)
-	require.ErrorIs(t, err, os.ErrNotExist)
-	gone, err := database.GetSessionFull(t.Context(), "gone")
+	stats := engine.SyncAll(t.Context(), nil)
+	assert.Equal(t, 1, stats.Failed)
+	assert.False(t, stats.ProcessingComplete())
+	_, err := os.Stat(path)
 	require.NoError(t, err)
-	require.NotNil(t, gone)
-	assertSourceMissingState(t, gone)
-	survivor, err := database.GetSessionFull(t.Context(), "survivor")
-	require.NoError(t, err)
-	require.NotNil(t, survivor)
-	assert.Nil(t, survivor.SourceMissingAt)
 }
 
-func TestStartupGapImportsSurvivingDuplicate(t *testing.T) {
+func TestStartupGapHandlesVanishedSource(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
-	preferred := writeClaudeProjectSession(t, root, "project-a", "duplicate")
-	survivor := writeClaudeProjectSession(t, root, "project-b", "duplicate")
-	writeClaudeProjectSession(t, root, "project-c", "unrelated")
-	contents, err := os.ReadFile(survivor)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(survivor, []byte(strings.ReplaceAll(string(contents), "hi duplicate", "yo duplicate")), 0o644))
-	require.NoError(t, os.Chtimes(preferred, time.Unix(200, 0), time.Unix(200, 0)))
-	require.NoError(t, os.Chtimes(survivor, time.Unix(100, 0), time.Unix(100, 0)))
-	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
-	require.True(t, ok)
-	database := openTestDB(t)
-	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{factory}}
-	initial := NewEngine(t.Context(), database, cfg)
-	initialStats := initial.SyncAll(t.Context(), nil)
-	require.True(t, initialStats.ProcessingComplete())
-	initial.Close()
-	require.NoError(t, os.Chtimes(preferred, time.Unix(300, 0), time.Unix(300, 0)))
-	cfg.ProviderFactories = []parser.ProviderFactory{vanishedSourceFactory{factory, preferred, "fingerprint"}}
-	engine := NewEngine(t.Context(), database, cfg)
-	t.Cleanup(engine.Close)
-	require.NoError(t, engine.ReconcileStartupWatchRoots(t.Context(), []string{root}, false))
-	session, err := database.GetSessionFull(t.Context(), "duplicate")
-	require.NoError(t, err)
-	require.NotNil(t, session)
-	assert.Nil(t, session.SourceMissingAt)
-	messages, err := database.GetAllMessages(t.Context(), "duplicate")
-	require.NoError(t, err)
-	require.NotEmpty(t, messages)
-	assert.Equal(t, "yo duplicate", messages[0].Content)
-	unrelated, err := database.GetSessionFull(t.Context(), "unrelated")
-	require.NoError(t, err)
-	require.NotNil(t, unrelated)
-	assert.Nil(t, unrelated.SourceMissingAt)
+	for _, duplicate := range []bool{false, true} {
+		name := "sole copy"
+		if duplicate {
+			name = "preferred duplicate"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			path := writeClaudeProjectSession(t, root, "project-a", "session")
+			writeClaudeProjectSession(t, root, "project-c", "unrelated")
+			if duplicate {
+				survivor := writeClaudeProjectSession(t, root, "project-b", "session")
+				contents, err := os.ReadFile(survivor)
+				require.NoError(t, err)
+				require.NoError(t, os.WriteFile(survivor, []byte(strings.ReplaceAll(string(contents), "hi session", "yo session")), 0o644))
+				require.NoError(t, os.Chtimes(path, time.Unix(200, 0), time.Unix(200, 0)))
+				require.NoError(t, os.Chtimes(survivor, time.Unix(100, 0), time.Unix(100, 0)))
+			}
+			factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+			require.True(t, ok)
+			database := openTestDB(t)
+			cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{factory}}
+			initial := NewEngine(t.Context(), database, cfg)
+			initialStats := initial.SyncAll(t.Context(), nil)
+			require.True(t, initialStats.ProcessingComplete())
+			initial.Close()
+			if duplicate {
+				require.NoError(t, os.Chtimes(path, time.Unix(300, 0), time.Unix(300, 0)))
+			} else {
+				file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+				require.NoError(t, err)
+				_, err = file.WriteString("\n")
+				require.NoError(t, err)
+				require.NoError(t, file.Close())
+			}
+			cfg.ProviderFactories = []parser.ProviderFactory{vanishedSourceFactory{factory, path, "fingerprint"}}
+			engine := NewEngine(t.Context(), database, cfg)
+			t.Cleanup(engine.Close)
+			require.NoError(t, engine.ReconcileStartupWatchRoots(t.Context(), []string{root}, false))
+			_, err := os.Stat(path)
+			require.ErrorIs(t, err, os.ErrNotExist)
+			session, err := database.GetSessionFull(t.Context(), "session")
+			require.NoError(t, err)
+			require.NotNil(t, session)
+			if duplicate {
+				assert.Nil(t, session.SourceMissingAt)
+				messages, err := database.GetAllMessages(t.Context(), "session")
+				require.NoError(t, err)
+				require.NotEmpty(t, messages)
+				assert.Equal(t, "yo session", messages[0].Content)
+			} else {
+				assertSourceMissingState(t, session)
+			}
+			unrelated, err := database.GetSessionFull(t.Context(), "unrelated")
+			require.NoError(t, err)
+			require.NotNil(t, unrelated)
+			assert.Nil(t, unrelated.SourceMissingAt)
+		})
+	}
 }
