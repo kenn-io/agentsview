@@ -36,21 +36,15 @@ func conversationPruneJob(database interface {
 			}
 			defer done()
 			pruned, err := database.PruneExpiredConversationTombstones(ctx, time.Now(), db.ConversationTombstoneRetention)
-			if errors.Is(err, db.ErrWriterClosed) {
-				// Compaction or maintenance holds the writer; the next run retries.
-				if pruned > 0 {
-					log.Printf("conversation export: pruned %d expired and 0 churned tombstones", pruned)
-				}
-				return nil
+			var churned int64
+			if err == nil {
+				churned, err = database.PruneChurnedConversationTombstones(ctx)
 			}
-			if err != nil {
-				return err
-			}
-			churned, err := database.PruneChurnedConversationTombstones(ctx)
-			if pruned > 0 || churned > 0 {
+			if pruned > 0 || churned > 0 || err != nil {
 				log.Printf("conversation export: pruned %d expired and %d churned tombstones", pruned, churned)
 			}
 			if errors.Is(err, db.ErrWriterClosed) {
+				// Compaction or maintenance holds the writer; the next run retries.
 				return nil
 			}
 			return err

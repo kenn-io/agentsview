@@ -268,13 +268,16 @@ its export ID.
   run records the current revision. Later runs scan up to a revision saved on
   an earlier run in bounded pages and revisit sessions with new tombstones.
   Each run limits pages and delete batches; unfinished work resumes next run.
+  Each delete batch raises the reader restart floor to the newest revision it
+  removes in the same transaction.
 - `db compact` prunes every such tombstone before it vacuums. It stops the
   usage-cache backfill first, so no long read snapshot pins the WAL.
 
-All three raise `conversation_pruned_revision` in `archive_metadata` to the newest
-pruned tombstone's revision before deleting anything. The scan for that revision
-runs on a reader, and the deletes run in rowid batches, so the writer is held
-only briefly, the WAL stays small, and tombstones written meanwhile survive.
+All three raise `conversation_pruned_revision` in `archive_metadata` to the
+newest removed revision. Retention and compaction scan on a reader and raise
+the floor before deleting. The churn path raises it with each batch's delete.
+Deletes run in rowid batches, so the writer is held only briefly, the WAL stays
+small, and tombstones written meanwhile survive.
 
 Every change-stream cursor and export position records the floor it was issued
 under. A position restarts (`reset` or `ErrConversationReconciliationRequired`)
