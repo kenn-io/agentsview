@@ -3,6 +3,7 @@ package db
 import (
 	"database/sql"
 	"encoding/json/v2"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -595,4 +596,41 @@ func TestConversationRepositoriesSkipTouchWithoutIdentity(t *testing.T) {
 	summaries, _, _ := toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true, Repositories: true})
 	require.Len(t, summaries["chat"].Repositories, 1)
 	assert.Equal(t, "app", summaries["chat"].Repositories[0].DisplayLabel)
+}
+
+func TestConversationRepositoriesCursorKeepsFlag(t *testing.T) {
+	d := testDB(t)
+	toolSession(t, d, "chat")
+	for _, enabled := range []bool{false, true} {
+		t.Run(fmt.Sprint(enabled), func(t *testing.T) {
+			page, err := d.ExportConversationChanges(t.Context(), ConversationExportOptions{ToolSummaries: true, Repositories: enabled, Limit: 1})
+			require.NoError(t, err)
+			require.NotEmpty(t, page.NextCursor)
+			_, err = d.ExportConversationChanges(t.Context(), ConversationExportOptions{ToolSummaries: true, Repositories: !enabled, Cursor: page.NextCursor, Limit: 1})
+			require.ErrorIs(t, err, ErrInvalidCursor)
+		})
+	}
+}
+
+func TestConversationRepositoriesReplayKeepsSummaryRevision(t *testing.T) {
+	d := testDB(t)
+	toolSession(t, d, "chat", ToolCall{ToolName: "Read", ToolUseID: "call", RepositoryTouches: []export.ProjectReference{
+		{DisplayLabel: "app", Identity: &export.ProjectIdentity{Key: "app", Kind: export.ProjectKindGitRemote}},
+	}})
+	summaries, _, checkpoint := toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true})
+	old := summaries["chat"]
+	var streamed ConversationSessionChange
+	err := d.ExportConversationSession(t.Context(), ConversationSessionOptions{SessionID: "chat", ToolSummaries: true}, func(record any) error {
+		if change, ok := record.(ConversationSessionChange); ok && change.Type == "tool_summary" {
+			streamed = change
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, old.Revision, streamed.Revision)
+	summaries, _, _ = toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true, Repositories: true, Checkpoint: checkpoint})
+	replayed := summaries["chat"]
+	assert.Equal(t, old.Revision, replayed.Revision)
+	require.Len(t, replayed.Repositories, 1)
+	assert.Equal(t, "app", replayed.Repositories[0].DisplayLabel)
 }

@@ -445,7 +445,12 @@ repositories by `identity.key`, which matches `project.identity.key` for the
 same repository. Locally recorded repository references have empty
 `project_key`, `worktree.relationship`, and `checkout.state` fields. A
 checkpoint made without `--repositories` restarts the tool journal whenever the
-flag is enabled again.
+flag is enabled again. Keep `--repositories` unchanged when continuing a cursor.
+
+The replay can carry the same summary revision a consumer already saved,
+including one read with the `session` command. When revisions match, apply the
+replay's `repositories` field to the saved summary. If the saved revision is
+newer, keep it and read the session with both flags to get its repositories.
 
 AgentsView sends a summary again when the session's transcript, start, end, or
 repository evidence changes, when a call's result is classified, when a
