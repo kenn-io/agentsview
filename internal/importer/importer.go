@@ -104,18 +104,15 @@ func (f *lazyFTS) suspend(ctx context.Context) {
 	f.dropped = true
 }
 
-func (f *lazyFTS) restore(ctx, restoreCtx context.Context) error {
+func (f *lazyFTS) restore(ctx context.Context) error {
 	if f == nil || !f.dropped {
 		return nil
 	}
 	if f.onIndexing != nil {
 		f.onIndexing()
 	}
-	if restoreCtx == nil {
-		// Search must be restored even if the import request was cancelled.
-		restoreCtx = context.WithoutCancel(ctx)
-	}
-	if err := f.sus.RebuildFTS(restoreCtx); err != nil {
+	// Search must be restored even if the import request was cancelled.
+	if err := f.sus.RebuildFTS(context.WithoutCancel(ctx)); err != nil {
 		return fmt.Errorf("rebuilding FTS index: %w", err)
 	}
 	return nil
@@ -139,7 +136,7 @@ func ImportClaudeAIWithOptions(
 ) (stats ImportStats, retErr error) {
 	fts := newLazyFTS(ctx, store, cb.indexing)
 	defer func() {
-		if err := fts.restore(ctx, opts.RestoreContext); err != nil {
+		if err := fts.restore(ctx); err != nil {
 			retErr = errors.Join(retErr, err)
 		}
 	}()
@@ -358,7 +355,7 @@ func ImportChatGPTWithOptions(
 ) (stats ImportStats, retErr error) {
 	fts := newLazyFTS(ctx, store, cb.indexing)
 	defer func() {
-		if err := fts.restore(ctx, opts.RestoreContext); err != nil {
+		if err := fts.restore(ctx); err != nil {
 			retErr = errors.Join(retErr, err)
 		}
 	}()

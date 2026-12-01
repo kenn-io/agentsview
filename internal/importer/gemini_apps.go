@@ -19,7 +19,7 @@ func ImportGeminiApps(
 ) (stats ImportStats, retErr error) {
 	fts := newLazyFTS(ctx, store, cb.indexing)
 	defer func() {
-		if err := fts.restore(ctx, nil); err != nil {
+		if err := fts.restore(ctx); err != nil {
 			retErr = errors.Join(retErr, err)
 		}
 	}()

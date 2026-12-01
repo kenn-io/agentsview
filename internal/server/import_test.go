@@ -454,27 +454,6 @@ const claudeAIUploadConv = `{
       }]
     }`
 
-func TestImportClaudeAISearchRestoreStopsAtShutdown(t *testing.T) {
-	baseCtx, shutdown := context.WithCancel(t.Context())
-	defer shutdown()
-	srv := testServer(t, 5*time.Second, WithBaseContext(baseCtx))
-	database := srv.db.(*db.DB)
-	require.True(t, database.HasFTS(t.Context()))
-	file, err := os.Create(filepath.Join(t.TempDir(), "conversations.json"))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = file.Close() })
-	_, err = file.WriteString("[" + claudeAIUploadConv + "]")
-	require.NoError(t, err)
-	_, err = file.Seek(0, io.SeekStart)
-	require.NoError(t, err)
-
-	_, err = srv.importClaudeAIFromFileWithCallbacks(t.Context(), huma.FormFile{File: file, Filename: "conversations.json"}, &importer.ImportCallbacks{
-		OnIndexing: shutdown,
-	}, importer.ImportOptions{})
-	require.ErrorContains(t, err, "context canceled")
-	assert.False(t, database.HasFTS(t.Context()))
-}
-
 func TestImportClaudeAISearchRestoreSurvivesRequestCancel(t *testing.T) {
 	baseCtx, shutdown := context.WithCancel(t.Context())
 	defer shutdown()

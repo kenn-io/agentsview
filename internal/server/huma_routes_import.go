@@ -305,7 +305,6 @@ func (s *Server) importClaudeAIFromFileWithCallbacks(
 		return importer.ImportStats{}, err
 	}
 	defer cleanup()
-	opts.RestoreContext = s.baseCtx
 	var stats importer.ImportStats
 	err = s.SerializeArchiveWrite(ctx, func() error {
 		var importErr error
@@ -449,7 +448,6 @@ func (s *Server) importChatGPTFromFile(
 			"failed to extract zip: "+err.Error())
 	}
 	defer cleanup()
-	opts.RestoreContext = s.baseCtx
 	var stats importer.ImportStats
 	err = s.SerializeArchiveWrite(ctx, func() error {
 		var importErr error

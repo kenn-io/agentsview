@@ -16,8 +16,6 @@ import (
 type ImportOptions struct {
 	// Replace lists session IDs whose archived messages the export may replace when the default import refuses them; the previous version moves to the trash as a copy.
 	Replace []string
-	// RestoreContext bounds search restoration; nil lets it finish after import cancellation.
-	RestoreContext context.Context
 }
 
 func (o ImportOptions) replaces(id string) bool {
