@@ -243,9 +243,13 @@ func TestHostedProvisioningSkipsTrigramIndexesItCannotRelocate(t *testing.T) {
 
 	require.NoError(t, EnsureHostedTenant(t.Context(), owner, "tenant_a", "tenant-a"))
 	assert.Equal(t, "mirror", trigramSchema(t, owner))
+	require.Error(t, BuildToolSearchIndexes(t.Context(), owner, "tenant_a", false))
 	var indexed bool
 	require.NoError(t, owner.QueryRowContext(t.Context(), `SELECT to_regclass('tenant_a.idx_messages_dialogue_trgm') IS NOT NULL`).Scan(&indexed))
 	assert.False(t, indexed)
+	for _, index := range toolSearchIndexesPG {
+		assert.False(t, pgIndexValid(t.Context(), owner, "tenant_a", index.name), index.name)
+	}
 }
 
 // isolatedPGDatabase returns a DSN for a new database dropped at cleanup, so a

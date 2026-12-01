@@ -1763,15 +1763,21 @@ func TestClaudeParseClonesMetadataSubstringsFromLargeLines(t *testing.T) {
 	require.Greater(t, len(raw), 500_000)
 
 	rawStart := uintptr(unsafe.Pointer(unsafe.StringData(raw)))
-	rawEnd := rawStart + uintptr(len(raw))
-	const slack = 4096
+	// The raw output is a substring of the compact JSON line retained by
+	// the parser. Locate that line's exact bounds using the output's offset.
+	// Padding the output range can include unrelated neighboring allocations.
+	line := compactClaudeEntry([]byte(strings.Split(content, "\n")[2]))
+	rawOffset := strings.Index(line, raw)
+	require.GreaterOrEqual(t, rawOffset, 0)
+	lineStart := rawStart - uintptr(rawOffset)
+	lineEnd := lineStart + uintptr(len(line))
 
 	assertNotPinnedToRaw := func(name, s string) {
 		t.Helper()
 		require.NotEmpty(t, s, name)
 		ptr := uintptr(unsafe.Pointer(unsafe.StringData(s)))
-		nearRaw := ptr+slack >= rawStart && ptr <= rawEnd+slack
-		assert.False(t, nearRaw, "%s must be cloned so it does not pin the large tool_result line", name)
+		pinsLine := ptr >= lineStart && ptr < lineEnd
+		assert.False(t, pinsLine, "%s must be cloned so it does not pin the large tool_result line", name)
 	}
 
 	assertNotPinnedToRaw("SourceUUID", resMsg.SourceUUID)
