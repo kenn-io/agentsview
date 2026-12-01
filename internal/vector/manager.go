@@ -457,6 +457,11 @@ func (m *Manager) Generations(ctx context.Context) ([]GenerationInfo, error) {
 	return gens, err
 }
 
+// GenerationsWithoutEndpoint lists generations without probing the search endpoint.
+func (m *Manager) GenerationsWithoutEndpoint(ctx context.Context) ([]GenerationInfo, error) {
+	return m.ix.Generations(ctx)
+}
+
 // Activate transitions the generation identified by id to active, retiring
 // whichever generation was previously active (in one transaction, via the
 // same activateGeneration primitive Build's auto-activation uses, so two

@@ -808,9 +808,8 @@ messages  1   active  nomic-embed-text  768  482       0        3f2a9c1e0b7d
 Run `agentsview index embeddings list --format json` to see `search_endpoint` on
 the active generation, for example `https://embeddings.example.com/v1`. It is
 the canonical server URL search uses, without credentials or a trailing slash.
-The field is omitted when the active generation no longer matches the model
-settings or when no local server is found. Treat an omitted field as
-unconfirmed. If the CLI reports an incompatible older daemon after an upgrade,
+The field is omitted when the endpoint cannot be confirmed for the active
+generation. If the CLI reports an incompatible older daemon after an upgrade,
 restart the daemon and run the command again.
 
 Generations move from **building** to **active** to **retired**. A first build

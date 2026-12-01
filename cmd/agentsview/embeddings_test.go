@@ -530,7 +530,7 @@ func TestDirectListGenerationsReturnsEmptyForUnbuiltSelectedStore(t *testing.T) 
 			require.NoError(t, err)
 			require.NoError(t, ix.Close())
 
-			generations, err := directListGenerations(t.Context(), cfg, tc.list)
+			generations, err := directListGenerations(t.Context(), cfg, tc.list, false)
 
 			require.NoError(t, err)
 			assert.Empty(t, generations)
@@ -2338,7 +2338,7 @@ func TestDirectListGenerationsVersionMismatchSurfacesRebuildRequired(t *testing.
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
 
-	_, err = directListGenerations(t.Context(), cfg, vector.MessageIndexSpec())
+	_, err = directListGenerations(t.Context(), cfg, vector.MessageIndexSpec(), false)
 	require.Error(t, err)
 	require.ErrorIs(t, err, vector.ErrMirrorVersionMismatch,
 		"a stale-shape vectors.db must not be listed as if it were current")

@@ -1167,12 +1167,12 @@ func runEmbeddingsList(ctx context.Context, out io.Writer, jsonOutput bool, stor
 			return err
 		}
 		client.store = daemonEmbeddingStore(spec.Name)
-		gens, err = client.generations(ctx)
+		gens, err = client.generations(ctx, !jsonOutput)
 		if err != nil {
 			return err
 		}
 	} else {
-		gens, err = directListGenerations(ctx, cfg, spec)
+		gens, err = directListGenerations(ctx, cfg, spec, !jsonOutput)
 		if err != nil {
 			return err
 		}
@@ -1198,7 +1198,7 @@ func runEmbeddingsList(ctx context.Context, out io.Writer, jsonOutput bool, stor
 // generations, or returns an empty list without error when the index has
 // never been built.
 func directListGenerations(
-	ctx context.Context, cfg config.Config, spec vector.IndexSpec,
+	ctx context.Context, cfg config.Config, spec vector.IndexSpec, omitEndpoint bool,
 ) ([]vector.GenerationInfo, error) {
 	path := cfg.Vector.ResolvedDBPath(cfg.DataDir)
 	exists, err := vector.StoreExists(ctx, path, spec)
@@ -1213,6 +1213,9 @@ func directListGenerations(
 		return nil, fmt.Errorf("opening vectors.db: %w", err)
 	}
 	defer ix.Close()
+	if omitEndpoint {
+		return ix.Generations(ctx)
+	}
 	var database *db.DB
 	if spec.Name == vector.RecallIndexSpec().Name {
 		database, err = openReadOnlyDB(ctx, cfg)
@@ -1557,12 +1560,15 @@ func (c embeddingsDaemonClient) status(ctx context.Context) (vector.BuildStatus,
 	return *response.JSON200, nil
 }
 
-func (c embeddingsDaemonClient) generations(ctx context.Context) ([]vector.GenerationInfo, error) {
+func (c embeddingsDaemonClient) generations(ctx context.Context, omitEndpoint bool) ([]vector.GenerationInfo, error) {
 	api, err := apiclient.NewHTTPClient(c.baseURL, c.token, embeddingsDaemonHTTPClient)
 	if err != nil {
 		return nil, err
 	}
 	query := &apiclient.GetAPIV1EmbeddingsGenerationsQuery{}
+	if omitEndpoint {
+		query.OmitSearchEndpoint = new(true)
+	}
 	if c.store != "" {
 		query.Store = new(c.store)
 	}

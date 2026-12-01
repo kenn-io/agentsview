@@ -70,6 +70,10 @@ func (f *fakeEmbeddingsManager) Generations(_ context.Context) ([]vector.Generat
 	return f.generations, f.generationsErr
 }
 
+func (f *fakeEmbeddingsManager) GenerationsWithoutEndpoint(ctx context.Context) ([]vector.GenerationInfo, error) {
+	return f.Generations(ctx)
+}
+
 func (f *fakeEmbeddingsManager) Activate(_ context.Context, id int64, force bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
