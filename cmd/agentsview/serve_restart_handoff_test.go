@@ -491,6 +491,27 @@ func TestReplacementServeCollectsAfterNoSyncDaemon(t *testing.T) {
 	assert.False(t, current.NoSync)
 }
 
+func TestForegroundReplacementKeepsExplicitNoSync(t *testing.T) {
+	_, dataDir := isolateServeTestHome(t)
+	startRestartFixture(t, dataDir, "background")
+	old := waitForRestartRuntime(t, dataDir)
+	record := old.Record
+	record.Version = "1.0.0"
+	_, err := runtimeStore(dataDir).Write(record)
+	require.NoError(t, err)
+
+	process, done := startRestartFixture(t, dataDir, "foreground", "--no-sync")
+	require.Eventually(t, func() bool {
+		select {
+		case <-done:
+			return false
+		default:
+		}
+		current := FindDaemonRuntime(t.Context(), dataDir)
+		return current != nil && current.Record.PID == process.Pid && current.NoSync
+	}, 30*time.Second, 100*time.Millisecond)
+}
+
 func stallRestartSettingsRequest(t *testing.T, port int, basePath string) (net.Conn, *bufio.Reader) {
 	t.Helper()
 	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", fmt.Sprintf("127.0.0.1:%d", port))

@@ -831,7 +831,7 @@ reports the conflict and asks you to restart it with the current binary.
 
 To replace a daemon on purpose, including for a release downgrade, run
 `serve --replace` or `agentsview daemon restart`. A replacement started by
-`serve` uses the new command's sync setting. Pass `--no-sync` to keep sync
+foreground `serve` uses the new command's sync setting. Pass `--no-sync` to keep sync
 disabled. Every replacement path checks archive
 compatibility before stopping the daemon, so an older binary cannot replace a
 daemon whose SQLite data version it cannot open. When a live daemon is
