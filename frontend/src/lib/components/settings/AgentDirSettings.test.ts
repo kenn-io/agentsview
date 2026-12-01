@@ -14,6 +14,36 @@ function providerSwitch(name: string): HTMLInputElement {
   return control;
 }
 
+function field(label: string): HTMLInputElement {
+  const input = document.body.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+  if (!input) throw new Error(`missing field: ${label}`);
+  return input;
+}
+
+function type(input: HTMLInputElement, value: string) {
+  input.value = value;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+function press(input: HTMLInputElement, key: string) {
+  input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+}
+
+/** Stands in for the server: a saved list replaces the agent's folders,
+ *  a reset brings back the built-in ones. */
+function serveScanDirs(builtIn: string[]) {
+  return vi.spyOn(settings, "save").mockImplementation(async (patch) => {
+    settings.sessionProviders = settings.sessionProviders.map((p) => {
+      if (patch.reset_scan_dirs?.includes(p.id)) {
+        return { ...p, scan_dirs: builtIn, scan_dirs_state: "default" };
+      }
+      const next = patch.scan_dirs?.[p.id];
+      return next ? { ...p, scan_dirs: next, scan_dirs_state: "saved" } : p;
+    });
+    return true;
+  });
+}
+
 beforeEach(() => {
   vi.restoreAllMocks();
   localStorage.clear();
@@ -23,6 +53,8 @@ beforeEach(() => {
       id: "claude",
       display_name: "Claude Code",
       dirs: ["/sessions/claude"],
+      scan_dirs: ["/sessions/claude"],
+      scan_dirs_state: "default",
       homes_supported: true,
       homes: ["~/.claude-work"],
     },
@@ -30,6 +62,8 @@ beforeEach(() => {
       id: "gemini",
       display_name: "Gemini",
       dirs: ["/sessions/gemini"],
+      scan_dirs: ["/sessions/gemini"],
+      scan_dirs_state: "default",
       homes_supported: false,
       homes: [],
     },
@@ -45,12 +79,14 @@ afterEach(() => {
 });
 
 describe("AgentDirSettings", () => {
-  it("shows full provider paths that wrap only after a separator", async () => {
+  it("shows environment-set scan folders read-only, wrapping only after a separator", async () => {
     settings.sessionProviders = [
       {
         id: "cowork",
         display_name: "Claude Cowork",
         dirs: ["/Users/me/Library/Application Support/Claude/sessions"],
+        scan_dirs: ["/Users/me/Library/Application Support/Claude/sessions"],
+        scan_dirs_state: "env",
         homes_supported: false,
         homes: [],
       },
@@ -76,6 +112,9 @@ describe("AgentDirSettings", () => {
       "sessions",
     ]);
     expect(path?.querySelectorAll("wbr")).toHaveLength(segments.length);
+    expect(document.body.textContent).toContain("Set by an environment variable.");
+    expect(document.body.querySelector("input:not([role])")).toBeNull();
+    expect(document.body.textContent).not.toContain("Use defaults");
     unmount(component);
   });
 
@@ -192,7 +231,15 @@ describe("AgentDirSettings", () => {
     },
   ])("adds and removes alternate homes for $name", async ({ id, name, env, first, second }) => {
     settings.sessionProviders = [
-      { id, display_name: name, dirs: [], homes_supported: true, homes: [first] },
+      {
+        id,
+        display_name: name,
+        dirs: [],
+        scan_dirs: [],
+        scan_dirs_state: "default",
+        homes_supported: true,
+        homes: [first],
+      },
     ];
     const save = vi.spyOn(settings, "save").mockImplementation(async (patch) => {
       const homes = patch.agent_homes?.[id] ?? [];
@@ -264,6 +311,145 @@ describe("AgentDirSettings", () => {
     expect(
       document.body.querySelector('button[aria-label="Remove Claude Code home ~/.claude-work"]'),
     ).toBeNull();
+    await unmount(component);
+  });
+
+  it("saves an edited built-in folder as the agent's own list", async () => {
+    const save = serveScanDirs(["/sessions/claude"]);
+    const component = mount(AgentDirSettings, { target: document.body });
+    await tick();
+
+    expect(document.body.textContent).toContain("Built-in folders. Editing saves your own list.");
+    const input = field("Claude Code scan folder /sessions/claude");
+    expect(input.value).toBe("/sessions/claude");
+    type(input, " /mnt/drive/claude ");
+    press(input, "Enter");
+    await tick();
+    await tick();
+
+    expect(save).toHaveBeenCalledWith({ scan_dirs: { claude: ["/mnt/drive/claude"] } });
+    expect(field("Claude Code scan folder /mnt/drive/claude").value).toBe("/mnt/drive/claude");
+    expect(document.body.textContent).toContain("Use defaults");
+    await unmount(component);
+  });
+
+  it("puts back a cleared folder without saving", async () => {
+    const save = serveScanDirs(["/sessions/claude"]);
+    const component = mount(AgentDirSettings, { target: document.body });
+    await tick();
+
+    const input = field("Claude Code scan folder /sessions/claude");
+    type(input, "  ");
+    input.dispatchEvent(new FocusEvent("blur"));
+    input.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    await tick();
+
+    expect(save).not.toHaveBeenCalled();
+    expect(field("Claude Code scan folder /sessions/claude").value).toBe("/sessions/claude");
+    await unmount(component);
+  });
+
+  it("adds, removes, and resets scan folders with whole-list saves", async () => {
+    const save = serveScanDirs(["/sessions/claude"]);
+    const component = mount(AgentDirSettings, { target: document.body });
+    await tick();
+
+    const add = field("New Claude Code scan folder");
+    type(add, "/mnt/drive/claude");
+    press(add, "Enter");
+    await tick();
+    await tick();
+    expect(save).toHaveBeenLastCalledWith({
+      scan_dirs: { claude: ["/sessions/claude", "/mnt/drive/claude"] },
+    });
+    await vi.waitFor(() => expect(field("New Claude Code scan folder").value).toBe(""));
+
+    document.body
+      .querySelector<HTMLButtonElement>(
+        'button[aria-label="Remove Claude Code scan folder /sessions/claude"]',
+      )!
+      .click();
+    await tick();
+    await tick();
+    expect(save).toHaveBeenLastCalledWith({ scan_dirs: { claude: ["/mnt/drive/claude"] } });
+
+    document.body
+      .querySelector<HTMLButtonElement>(
+        'button[aria-label="Remove Claude Code scan folder /mnt/drive/claude"]',
+      )!
+      .click();
+    await tick();
+    await tick();
+    expect(save).toHaveBeenLastCalledWith({ scan_dirs: { claude: [] } });
+    expect(document.body.textContent).toContain("No folders, nothing is scanned");
+
+    const reset = [...document.body.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Use defaults",
+    );
+    if (!reset) throw new Error("missing Use defaults");
+    reset.click();
+    await tick();
+    await tick();
+    expect(save).toHaveBeenLastCalledWith({ reset_scan_dirs: ["claude"] });
+    expect(field("Claude Code scan folder /sessions/claude").value).toBe("/sessions/claude");
+    expect(document.body.textContent).not.toContain("Use defaults");
+    await unmount(component);
+  });
+
+  it("flags a folder already listed without sending a request", async () => {
+    const save = serveScanDirs(["/sessions/claude"]);
+    const component = mount(AgentDirSettings, { target: document.body });
+    await tick();
+
+    const add = field("New Claude Code scan folder");
+    type(add, "/sessions/claude");
+    press(add, "Enter");
+    await tick();
+
+    expect(save).not.toHaveBeenCalled();
+    expect(document.body.querySelector(".provider-field-error")?.textContent).toBe(
+      "Folder already listed",
+    );
+    expect(add.getAttribute("aria-invalid")).toBe("true");
+
+    type(add, "/sessions/claude2");
+    await tick();
+    expect(document.body.querySelector(".provider-field-error")).toBeNull();
+    await unmount(component);
+  });
+
+  it("shows the server's reason and keeps the draft when a save is refused", async () => {
+    const reason = "scan folder must be an absolute path or start with ~/";
+    vi.spyOn(settings, "save").mockImplementation(async () => {
+      settings.saveError = reason;
+      return false;
+    });
+    const component = mount(AgentDirSettings, { target: document.body });
+    await tick();
+
+    const add = field("New Claude Code scan folder");
+    type(add, "relative/dir");
+    press(add, "Enter");
+    await tick();
+    await tick();
+
+    expect(document.body.querySelector('[role="alert"]')?.textContent).toBe(reason);
+    expect(field("New Claude Code scan folder").value).toBe("relative/dir");
+    await unmount(component);
+  });
+
+  it("disables scan folder controls in read-only mode", async () => {
+    settings.readOnly = true;
+    const component = mount(AgentDirSettings, { target: document.body });
+    await tick();
+
+    expect(field("Claude Code scan folder /sessions/claude").disabled).toBe(true);
+    expect(field("New Claude Code scan folder").disabled).toBe(true);
+    expect(
+      document.body.querySelector<HTMLButtonElement>(
+        'button[aria-label="Remove Claude Code scan folder /sessions/claude"]',
+      )?.disabled,
+    ).toBe(true);
     await unmount(component);
   });
 });

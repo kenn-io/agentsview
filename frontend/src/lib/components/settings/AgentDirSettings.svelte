@@ -2,7 +2,7 @@
   import { Button, IconButton, TextInput, Toggle } from "@kenn-io/kit-ui";
   import { XIcon } from "../../icons.js";
   import { m } from "../../i18n/index.js";
-  import { settings } from "../../stores/settings.svelte.js";
+  import { settings, type SessionProvider } from "../../stores/settings.svelte.js";
 
   const HOME_ENV_VARS: Record<string, string> = {
     claude: "CLAUDE_CONFIG_DIR",
@@ -13,9 +13,20 @@
   let homeDrafts: Record<string, string> = $state({});
   let homesSaving: string | null = $state(null);
 
+  // Unsaved text per scan-folder field, keyed by scanKey(); a field with
+  // no entry shows its saved folder.
+  let scanDrafts: Record<string, string> = $state({});
+  let scanSaving: string | null = $state(null);
+  // The field whose text names a folder the list already has.
+  let duplicateField: string | null = $state(null);
+  // Bumped to remount a field when its draft is dropped: kit-ui's
+  // TextInput keeps typed text when the value it is given returns to an
+  // earlier one, so a cleared draft would otherwise stay on screen.
+  let fieldRevision: Record<string, number> = $state({});
+
   let pendingDisabledAgents: string[] = $state([]);
   let providerSaving = $state(false);
-  let saveFailed = $state(false);
+  let saveError: string | null = $state(null);
   let changesApplied = $state(false);
 
   $effect(() => {
@@ -43,7 +54,7 @@
       : [...confirmed, id];
     pendingDisabledAgents = next;
     providerSaving = true;
-    saveFailed = false;
+    saveError = null;
 
     const saved = await settings.save({ disabled_agents: next });
     if (saved) {
@@ -51,24 +62,30 @@
       changesApplied = true;
     } else {
       pendingDisabledAgents = confirmed;
-      saveFailed = true;
+      saveError = m.settings_session_providers_save_failed();
     }
     providerSaving = false;
   }
 
   function busy(): boolean {
-    return providerSaving || homesSaving !== null || settings.saving || settings.readOnly;
+    return (
+      providerSaving ||
+      homesSaving !== null ||
+      scanSaving !== null ||
+      settings.saving ||
+      settings.readOnly
+    );
   }
 
   async function saveHomes(id: string, next: string[]) {
     if (busy()) return false;
     homesSaving = id;
-    saveFailed = false;
+    saveError = null;
     const saved = await settings.save({ agent_homes: { [id]: next } });
     if (saved) {
       changesApplied = true;
     } else {
-      saveFailed = true;
+      saveError = m.settings_session_providers_save_failed();
     }
     homesSaving = null;
     return saved;
@@ -88,6 +105,79 @@
       current.filter((entry) => entry !== home),
     );
   }
+
+  const NEW_FIELD = "\u0000new";
+
+  function scanKey(id: string, dir: string): string {
+    return `${id}\u0000${dir}`;
+  }
+
+  /** Saves one agent's whole scan-folder list, or with `null` returns it
+   *  to the built-in folders. A refusal shows the server's reason. */
+  async function saveScanDirs(id: string, next: string[] | null): Promise<boolean> {
+    if (busy()) return false;
+    scanSaving = id;
+    saveError = null;
+    const saved = await settings.save(
+      next === null ? { reset_scan_dirs: [id] } : { scan_dirs: { [id]: next } },
+    );
+    if (saved) {
+      changesApplied = true;
+    } else {
+      saveError = settings.saveError ?? m.settings_session_providers_save_failed();
+    }
+    scanSaving = null;
+    return saved;
+  }
+
+  function setScanDraft(key: string, value: string) {
+    scanDrafts[key] = value;
+    if (duplicateField === key) duplicateField = null;
+  }
+
+  function clearScanDraft(key: string) {
+    delete scanDrafts[key];
+    fieldRevision[key] = (fieldRevision[key] ?? 0) + 1;
+    if (duplicateField === key) duplicateField = null;
+  }
+
+  async function commitScanEdit(provider: SessionProvider, dir: string) {
+    const key = scanKey(provider.id, dir);
+    const draft = scanDrafts[key];
+    if (draft === undefined || busy()) return;
+    const next = draft.trim();
+    // A cleared field goes back to its saved folder; removing is the X.
+    if (next === "" || next === dir) {
+      clearScanDraft(key);
+      return;
+    }
+    if (provider.scan_dirs.includes(next)) {
+      duplicateField = key;
+      return;
+    }
+    const list = provider.scan_dirs.map((entry) => (entry === dir ? next : entry));
+    if (await saveScanDirs(provider.id, list)) clearScanDraft(key);
+  }
+
+  async function addScanDir(provider: SessionProvider) {
+    const key = scanKey(provider.id, NEW_FIELD);
+    const next = (scanDrafts[key] ?? "").trim();
+    if (!next || busy()) return;
+    if (provider.scan_dirs.includes(next)) {
+      duplicateField = key;
+      return;
+    }
+    if (await saveScanDirs(provider.id, [...provider.scan_dirs, next])) clearScanDraft(key);
+  }
+
+  function removeScanDir(provider: SessionProvider, dir: string) {
+    void saveScanDirs(
+      provider.id,
+      provider.scan_dirs.filter((entry) => entry !== dir),
+    ).then((saved) => {
+      if (saved) clearScanDraft(scanKey(provider.id, dir));
+    });
+  }
 </script>
 
 <div class="provider-list">
@@ -103,16 +193,99 @@
         onchange={(enabled) => setProviderEnabled(provider.id, enabled)}
       />
       <div class="provider-details">
-        <div class="provider-paths">
-          {#if provider.dirs.length === 0}
-            <span class="provider-not-configured">
-              {m.settings_session_providers_not_configured()}
-            </span>
-          {:else}
-            {#each provider.dirs as dir}
+        <div class="provider-scan">
+          <div class="provider-scan-header">
+            <span class="provider-homes-title">{m.settings_scan_dirs_title()}</span>
+            {#if provider.scan_dirs_state === "saved"}
+              <Button
+                size="sm"
+                disabled={busy()}
+                onclick={() => void saveScanDirs(provider.id, null)}
+              >
+                {m.settings_scan_dirs_use_defaults()}
+              </Button>
+            {/if}
+          </div>
+          {#if provider.scan_dirs.length === 0}
+            <span class="provider-not-configured">{m.settings_scan_dirs_empty()}</span>
+          {/if}
+          {#if provider.scan_dirs_state === "env"}
+            {#each provider.scan_dirs as dir (dir)}
               <code class="provider-path">{#each pathSegments(dir) as seg, i (i)}<span
                     class="provider-path-seg">{seg}</span><wbr />{/each}</code>
             {/each}
+            <p class="provider-scan-hint">{m.settings_scan_dirs_env_hint()}</p>
+          {:else}
+            {#each provider.scan_dirs as dir (dir)}
+              {@const key = scanKey(provider.id, dir)}
+              <div class="provider-home provider-scan-row">
+                {#key fieldRevision[key]}
+                <TextInput
+                  size="md"
+                  block
+                  disabled={busy()}
+                  invalid={duplicateField === key}
+                  ariaLabel={m.settings_scan_dirs_input_aria({
+                    provider: provider.display_name,
+                    dir,
+                  })}
+                  value={scanDrafts[key] ?? dir}
+                  oninput={(value) => setScanDraft(key, value)}
+                  onblur={() => void commitScanEdit(provider, dir)}
+                  onkeydown={(e) => {
+                    if (e.key === "Enter") void commitScanEdit(provider, dir);
+                  }}
+                />
+                {/key}
+                <IconButton
+                  size="sm"
+                  disabled={busy()}
+                  ariaLabel={m.settings_scan_dirs_remove_aria({
+                    provider: provider.display_name,
+                    dir,
+                  })}
+                  onclick={() => removeScanDir(provider, dir)}
+                >
+                  <XIcon size="12" strokeWidth="2" aria-hidden="true" />
+                </IconButton>
+              </div>
+              {#if duplicateField === key}
+                <p class="provider-field-error">{m.settings_scan_dirs_duplicate()}</p>
+              {/if}
+            {/each}
+            {@const newKey = scanKey(provider.id, NEW_FIELD)}
+            <div class="provider-home-add">
+              {#key fieldRevision[newKey]}
+              <TextInput
+                size="md"
+                block
+                autofocus={fieldRevision[newKey] !== undefined}
+                disabled={busy()}
+                invalid={duplicateField === newKey}
+                placeholder={m.settings_scan_dirs_placeholder()}
+                ariaLabel={m.settings_scan_dirs_new_aria({
+                  provider: provider.display_name,
+                })}
+                value={scanDrafts[newKey] ?? ""}
+                oninput={(value) => setScanDraft(newKey, value)}
+                onkeydown={(e) => {
+                  if (e.key === "Enter") void addScanDir(provider);
+                }}
+              />
+              {/key}
+              <Button
+                disabled={busy() || !(scanDrafts[newKey] ?? "").trim()}
+                onclick={() => void addScanDir(provider)}
+              >
+                {m.settings_scan_dirs_add()}
+              </Button>
+            </div>
+            {#if duplicateField === newKey}
+              <p class="provider-field-error">{m.settings_scan_dirs_duplicate()}</p>
+            {/if}
+            {#if provider.scan_dirs_state === "default"}
+              <p class="provider-scan-hint">{m.settings_scan_dirs_default_hint()}</p>
+            {/if}
           {/if}
         </div>
         {#if provider.homes_supported}
@@ -179,10 +352,8 @@
       {m.settings_session_providers_applied_notice()}
     </p>
   {/if}
-  {#if saveFailed}
-    <p class="provider-error" role="alert">
-      {m.settings_session_providers_save_failed()}
-    </p>
+  {#if saveError}
+    <p class="provider-error" role="alert">{saveError}</p>
   {/if}
 </div>
 
@@ -237,14 +408,44 @@
     overflow-wrap: anywhere;
   }
 
-  /* The top padding centers the first path line on the 20px line the
-     name and switch share. */
-  .provider-paths {
+  /* The scan block opens with its title on the 20px line the name and
+     switch share, so the title row is that tall even without a button. */
+  .provider-scan {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: var(--space-1);
     min-width: 0;
-    padding-top: calc((20px - 11px * 1.4) / 2);
+  }
+
+  .provider-scan-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    min-height: 20px;
+    max-width: 420px;
+  }
+
+  .provider-scan-header > :global(.kit-button) {
+    flex: none;
+  }
+
+  /* Each folder field keeps 180px, enough for a path's tail, with its
+     remove button beside it at every width down to 320px. */
+  .provider-scan-row {
+    max-width: 420px;
+  }
+
+  .provider-scan-row > :global(.kit-text-input) {
+    flex: 1 1 180px;
+    min-width: 0;
+  }
+
+  .provider-field-error {
+    margin: 0;
+    color: var(--accent-red);
+    font-size: 11px;
+    line-height: 1.4;
   }
 
   .provider-path,
@@ -322,10 +523,6 @@
       grid-column: 1 / -1;
       padding-inline-start: 0;
     }
-
-    .provider-paths {
-      padding-top: 0;
-    }
   }
 
   /* The Add button moves under the field when a long translated label
@@ -343,7 +540,8 @@
     min-width: 0;
   }
 
-  .provider-homes-hint {
+  .provider-homes-hint,
+  .provider-scan-hint {
     margin: 0;
     color: var(--text-muted);
     font-size: 11px;

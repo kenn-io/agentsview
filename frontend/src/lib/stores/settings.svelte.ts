@@ -58,6 +58,10 @@ interface AppSettings extends Omit<
   session_providers: SessionProvider[];
   disabled_agents: string[];
   agent_homes?: Record<string, string[]>;
+  /** Replaces each listed agent's saved scan folders. */
+  scan_dirs?: Record<string, string[]>;
+  /** Agents whose saved scan folders go back to the built-in list. */
+  reset_scan_dirs?: string[];
   terminal: TerminalConfig;
   chart_palette: ChartPalette;
 }
@@ -103,6 +107,10 @@ class SettingsStore {
   readOnly: boolean = $state(false);
   chartPalette: ChartPalette = $state(DEFAULT_CHART_PALETTE);
   toolResultImages: ToolResultImagesPolicy = $state("keep");
+  /** Go duration text, such as "5s" or "10m0s". */
+  syncInterval: string = $state("");
+  backgroundSyncInterval: string = $state("");
+  syncIdleAfter: string = $state("");
   loaded: boolean = $state(false);
   loading: boolean = $state(false);
   saving: boolean = $state(false);
@@ -195,6 +203,11 @@ class SettingsStore {
     this.chartPalette = data.chart_palette;
     this.restartSupported = data.restart_supported === true;
     this.restartRequired = data.restart_required === true;
+    // Fixtures that predate the sync fields leave them out; the Sync
+    // panel then marks no choice instead of failing the load.
+    this.syncInterval = data.sync_interval ?? "";
+    this.backgroundSyncInterval = data.background_sync_interval ?? "";
+    this.syncIdleAfter = data.sync_idle_after ?? "";
     // A response without the field, including every fixture that predates
     // it, reads as the default keep policy instead of failing the load.
     this.toolResultImages =

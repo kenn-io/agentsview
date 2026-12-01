@@ -301,10 +301,17 @@ describe("SettingsPage", () => {
     expect(nav!.textContent).toContain("Connections");
     expect(nav!.textContent).toContain("Session providers");
     expect(nav!.textContent).not.toContain("Agent Directories");
+    const dataGroup = Array.from(nav!.querySelectorAll<HTMLElement>(".kit-settings__nav-item")).map(
+      (item) =>
+        item.querySelector(".kit-settings__nav-label")?.textContent?.trim() ??
+        item.textContent?.trim(),
+    );
+    const providers = dataGroup.findIndex((label) => label?.startsWith("Session providers"));
+    expect(dataGroup[providers + 1]).toMatch(/^Sync/);
 
     // Every destination carries an icon so the list scans by shape.
     const navItems = Array.from(nav!.querySelectorAll<HTMLElement>(".kit-settings__nav-item"));
-    expect(navItems).toHaveLength(7);
+    expect(navItems).toHaveLength(8);
     for (const item of navItems) {
       expect(
         item.querySelector(".kit-settings__nav-icon svg"),
@@ -405,6 +412,41 @@ describe("SettingsPage", () => {
     },
   );
 
+  it.each(["sync interval", "nobody is watching"])("finds Sync by %s", async (query) => {
+    settingsService.getApiV1Settings.mockResolvedValue({
+      agent_dirs: {},
+      chart_palette: "agentsview",
+      github_configured: false,
+      host: "127.0.0.1",
+      port: 8080,
+      read_only: false,
+      require_auth: false,
+      terminal: { mode: "auto" },
+      sync_interval: "5s",
+      background_sync_interval: "10m0s",
+      sync_idle_after: "30m0s",
+    });
+    const component = mount(SettingsPage, { target: document.body });
+    await tick();
+    await tick();
+
+    const search = document.body.querySelector<HTMLInputElement>(
+      'input[type="search"][aria-label="Search settings"]',
+    )!;
+    search.value = query;
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    await tick();
+
+    const found = document.body.querySelectorAll('nav[aria-label="Settings"] button');
+    expect(found).toHaveLength(1);
+    expect(found[0]?.textContent).toContain("Sync");
+    expect(
+      document.body.querySelector<HTMLElement>(".settings-panel:not([hidden])")?.textContent,
+    ).toContain("While open");
+
+    unmount(component);
+  });
+
   it("filters settings by keywords and restores the selected panel", async () => {
     settingsService.getApiV1Settings.mockResolvedValue({
       agent_dirs: {},
@@ -469,7 +511,7 @@ describe("SettingsPage", () => {
     restoredSearch.dispatchEvent(new Event("input", { bubbles: true }));
     await tick();
 
-    expect(restoredNav.querySelectorAll("button")).toHaveLength(7);
+    expect(restoredNav.querySelectorAll("button")).toHaveLength(8);
     expect(
       document.body.querySelector(".settings-page")?.classList.contains("settings-no-results"),
     ).toBe(false);

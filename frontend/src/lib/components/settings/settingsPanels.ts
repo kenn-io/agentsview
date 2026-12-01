@@ -5,6 +5,7 @@ import {
   ImageIcon,
   PaletteIcon,
   PlugIcon,
+  RefreshCwIcon,
   SparklesIcon,
   SettingsIcon,
 } from "../../icons.js";
@@ -14,6 +15,7 @@ export type SettingsPanelId =
   | "appearance"
   | "general"
   | "agent-directories"
+  | "sync"
   | "tool-result-images"
   | "embeddings"
   | "github"
@@ -85,6 +87,19 @@ export function settingsPanels(): SettingsPanelMeta[] {
       description: m.settings_session_providers_description(),
       group: data,
       keywords: m.settings_search_keywords_agent_directories(),
+    },
+    {
+      id: "sync",
+      icon: RefreshCwIcon,
+      label: m.settings_sync_title(),
+      title: m.settings_sync_title(),
+      description: m.settings_sync_description(),
+      group: data,
+      keywords: [
+        m.settings_search_keywords_sync(),
+        m.settings_sync_open(),
+        m.settings_sync_background(),
+      ].join(" "),
     },
     {
       id: "tool-result-images",
