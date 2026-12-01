@@ -72,11 +72,22 @@ describe("SyncSettings", () => {
     expect(extra.getAttribute("aria-checked")).toBe("true");
   });
 
-  it("drops unsaved background choices that the idle pause would cut short", () => {
-    settings.syncIdleAfter = "5m0s";
+  it("restores the default background interval after choosing another", async () => {
+    settings.syncIdleAfter = "10m0s";
+    const save = vi.spyOn(settings, "save").mockImplementation(async (patch) => {
+      if (patch.background_sync_interval) {
+        settings.backgroundSyncInterval = patch.background_sync_interval;
+      }
+      return true;
+    });
     render(SyncSettings);
-
-    expect(options("When nobody is watching")).toEqual(["Same as open", "1 min", "10 min"]);
+    await fireEvent.click(
+      within(group("When nobody is watching")).getByRole("radio", { name: "1 min" }),
+    );
+    await fireEvent.click(
+      within(group("When nobody is watching")).getByRole("radio", { name: "10 min" }),
+    );
+    expect(save).toHaveBeenLastCalledWith({ background_sync_interval: "10m0s" });
   });
 
   it("offers every background choice and no pause note when syncing never pauses", () => {

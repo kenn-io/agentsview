@@ -235,6 +235,10 @@ func (s *Server) humaUpdateSettings(
 				s.mu.Unlock()
 				return nil, apiError(http.StatusBadRequest, err.Error())
 			}
+			if err := validateScanDirs(raw, dirs); err != nil {
+				s.mu.Unlock()
+				return nil, err
+			}
 			patch["agent_dirs"] = dirs
 		}
 		rollback := s.ingestionRollbackLocked(patch)
@@ -251,6 +255,24 @@ func (s *Server) humaUpdateSettings(
 		}
 	}
 	return s.humaGetSettings(ctx, &emptyInput{})
+}
+
+// validateScanDirs checks settings-only input before the rollback writer runs.
+func validateScanDirs(raw map[string][]string, dirs map[parser.AgentType][]string) error {
+	for name, roots := range raw {
+		agent := parser.AgentType(strings.ToLower(strings.TrimSpace(name)))
+		if len(roots) > 0 && len(dirs[agent]) == 0 {
+			return apiError(http.StatusBadRequest, "scan folder is blank")
+		}
+	}
+	for agent, roots := range dirs {
+		for _, root := range roots {
+			if strings.HasPrefix(strings.ToLower(root), "s3://") && !parser.AgentSupportsS3Discovery(agent) {
+				return apiError(http.StatusBadRequest, string(agent)+" does not support S3 discovery")
+			}
+		}
+	}
+	return nil
 }
 
 // applyIngestionSettings hands saved provider settings to the running daemon

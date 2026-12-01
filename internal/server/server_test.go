@@ -6080,8 +6080,16 @@ func TestSettingsScanDirsAndIntervals(t *testing.T) {
 			require.Equal(t, "saved", provider.State)
 		}
 	}
+	w = put(`{"scan_dirs":{"gemini":[" "]}}`)
+	assertStatus(t, w, http.StatusBadRequest)
+	assertBodyContains(t, w, "scan folder is blank")
+	assertStatus(t, put(`{"scan_dirs":{"gemini":[" ","/sessions/a"]}}`), http.StatusOK)
 	assertStatus(t, put(`{"sync_interval":"-1s"}`), http.StatusBadRequest)
 	assertStatus(t, put(`{"scan_dirs":{"gemini":["relative"]}}`), http.StatusBadRequest)
+	w = put(`{"scan_dirs":{"gemini":["s3://bucket/sessions"]}}`)
+	assertStatus(t, w, http.StatusBadRequest)
+	assertBodyContains(t, w, "does not support S3 discovery")
+	assertStatus(t, put(`{"scan_dirs":{"claude":["s3://bucket/sessions"]}}`), http.StatusOK)
 	assertStatus(t, put(`{"scan_dirs":{"gemini":[]},"reset_scan_dirs":["gemini"]}`), http.StatusBadRequest)
 	w = put(`{"reset_scan_dirs":["gemini"]}`)
 	assertStatus(t, w, http.StatusOK)
@@ -6116,4 +6124,22 @@ func TestSettingsScanDirsAndIntervalsRollback(t *testing.T) {
 	assert.NotContains(t, saved, "agents")
 	assert.Equal(t, "5s", saved["sync_interval"])
 	assert.Equal(t, "10m0s", saved["background_sync_interval"])
+}
+
+func TestSettingsRollbackPreservesExistingUnsupportedS3(t *testing.T) {
+	t.Parallel()
+	te := setupWithServerOpts(t, []server.Option{server.WithIngestionReloader(func(context.Context) (config.Config, error) { return config.Config{}, errors.New("reload failed") })}, func(cfg *config.Config) {
+		require.NoError(t, cfg.SaveSettings(map[string]any{"agent_dirs": map[parser.AgentType][]string{parser.AgentGemini: {"s3://bucket/old"}}}))
+	})
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", strings.NewReader(`{"scan_dirs":{"gemini":["/sessions/new"]}}`))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	te.handler.ServeHTTP(w, req)
+	assertStatus(t, w, http.StatusInternalServerError)
+	var saved struct {
+		Agents map[string]config.AgentDirectoryConfig `toml:"agents"`
+	}
+	_, err := toml.DecodeFile(filepath.Join(te.dataDir, "config.toml"), &saved)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"s3://bucket/old"}, saved.Agents["gemini"].Dirs)
 }

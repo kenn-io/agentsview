@@ -70,16 +70,9 @@
     ),
   );
 
-  // Background syncing pauses after the idle time, so a longer interval
-  // would never run; offer only choices shorter than it, plus the saved one.
   const backgroundOptions = $derived(
     withSaved(
-      BACKGROUND_CHOICES.filter(
-        (c) =>
-          idleSeconds <= 0 ||
-          c.seconds < idleSeconds ||
-          c.value === settings.backgroundSyncInterval,
-      ).map((c) => ({
+      BACKGROUND_CHOICES.map((c) => ({
         value: c.value,
         label: c.seconds === 0 ? m.settings_sync_same_as_open() : formatSeconds(c.seconds),
       })),

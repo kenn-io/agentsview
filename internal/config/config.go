@@ -2574,7 +2574,7 @@ func (c *Config) ScanDirs(agent parser.AgentType) ([]string, string) {
 		return slices.Clone(dirs), "env"
 	}
 	if dirs, ok := c.fileAgentDirs[agent]; ok {
-		return slices.Clone(dirs), "saved"
+		return dedupeTrimmedStrings(dirs), "saved"
 	}
 	return slices.Clone(c.defaultAgentDirs[agent]), "default"
 }
