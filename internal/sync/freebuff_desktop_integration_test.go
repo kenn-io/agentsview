@@ -811,3 +811,47 @@ func TestSyncFreebuffDesktopKeepsThreadsSharingAnID(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, found)
 }
+
+// TestSyncFreebuffDesktopDoesNotReuseAnArchivedIDAfterItsStoreDisappears pins
+// the High finding: thread ids are assigned by the app and can repeat across
+// stores, so a newcomer in another store is not the archived thread's
+// successor just because that store is gone. Reusing the id would overwrite
+// the archived transcript and its usage.
+func TestSyncFreebuffDesktopDoesNotReuseAnArchivedIDAfterItsStoreDisappears(
+	t *testing.T,
+) {
+	root := t.TempDir()
+	a := syncFreebuffDesktopFixtureThread("same-thread")
+	a.rootPath = "/workspace/a"
+	pathA := writeSyncFreebuffDesktopStore(t, root, "demo-a", a)
+	archive := openTestDB(t)
+	engine := NewEngine(t.Context(), archive, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentFreebuffDesktop: {root},
+		},
+		Machine: "devbox",
+	})
+	t.Cleanup(engine.Close)
+	runSyncAndAssert(t, engine, SyncStats{TotalSessions: 1, Synced: 1})
+
+	require.NoError(t, os.RemoveAll(filepath.Dir(pathA)))
+
+	b := syncFreebuffDesktopFixtureThread("same-thread")
+	b.rootPath = "/workspace/b"
+	writeSyncFreebuffDesktopStore(t, root, "demo-b", b)
+	runSyncAndAssert(t, engine, SyncStats{TotalSessions: 1, Synced: 1})
+
+	page, err := archive.ListSessions(t.Context(), db.SessionFilter{})
+	require.NoError(t, err)
+	require.Len(t, page.Sessions, 2,
+		"the newcomer must not overwrite the archived thread")
+	byCwd := make(map[string]string, len(page.Sessions))
+	for _, session := range page.Sessions {
+		byCwd[session.Cwd] = session.ID
+	}
+	assert.Equal(t, "freebuff-desktop:same-thread", byCwd["/workspace/a"],
+		"the vanished store's thread keeps its archived identity")
+	altID := byCwd["/workspace/b"]
+	require.Contains(t, altID, "_alt-",
+		"an independent thread with the same id gets its own identity")
+}

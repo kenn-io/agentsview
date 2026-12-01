@@ -169,6 +169,50 @@ func ReconcileProviderHistory(
 	}
 }
 
+// freebuffDesktopFinalTurnPending reports whether the last non-system
+// assistant turn still has a call without a completed result, following
+// parser.Classify's rule: only the final turn decides whether the session is
+// parked on an open call. Calls from older turns may have lost their results
+// long before the archive existed and must not keep a finished turn pending.
+func freebuffDesktopFinalTurnPending(messages []db.Message) bool {
+	last := -1
+	for i, message := range slices.Backward(messages) {
+		if message.IsSystem {
+			continue
+		}
+		if message.Role == "assistant" {
+			last = i
+		}
+		break
+	}
+	if last == -1 {
+		return false
+	}
+	resolved := make(map[string]bool)
+	for _, message := range messages[last+1:] {
+		for _, result := range message.ToolResults {
+			if result.ToolUseID != "" {
+				resolved[result.ToolUseID] = true
+			}
+		}
+	}
+	for _, call := range messages[last].ToolCalls {
+		if call.ToolUseID == "" {
+			continue
+		}
+		for _, event := range call.ResultEvents {
+			if event.Status != "running" {
+				resolved[call.ToolUseID] = true
+				break
+			}
+		}
+		if !resolved[call.ToolUseID] {
+			return true
+		}
+	}
+	return false
+}
+
 // HasToolCallsWithoutResults reports whether any tool call in messages has no
 // result event. Freebuff Desktop's run state retains results for its most
 // recent turns only, so a call that had one in an earlier parse can reappear
@@ -259,10 +303,11 @@ func reconcileFreebuffDesktopToolResults(
 	}
 	// Restoring the trailing result can resolve the turn's only open call,
 	// but the parser classified termination before this merge. Recompute an
-	// inferred status; a status the source recorded stays as it is.
+	// inferred status from the merged final turn; a status the source
+	// recorded stays as it is.
 	if !candidate.Parsed.Session.TerminationStatusFromSource &&
 		candidate.Parsed.Session.TerminationStatus == parser.TerminationToolCallPending &&
-		!HasToolCallsWithoutResults(candidate.Messages) {
+		!freebuffDesktopFinalTurnPending(candidate.Messages) {
 		candidate.Parsed.Session.TerminationStatus = parser.TerminationClean
 		status := string(parser.TerminationClean)
 		candidate.Session.TerminationStatus = &status

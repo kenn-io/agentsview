@@ -13,7 +13,9 @@ import (
 // session keeps its id unless its file is gone and an unclaimed replacement
 // has at least as many messages. Other files with the same id are stored under
 // parser.AltSessionID unless the provider recognizes a move. File-based
-// providers mark alternate IDs as continuations.
+// providers mark alternate IDs as continuations. A provider whose ids the app
+// assigns rather than derives from a path (Freebuff Desktop) never reuses an
+// id once its stored source is gone, because the newcomer may be unrelated.
 // A session the write step will filter out (admitted false) keeps any id its
 // file already holds but never claims or mints one.
 // The second result requests message replacement when an existing id moves
@@ -64,6 +66,14 @@ func (e *Engine) sourceCollisionID(
 		if hasStored && !owner.Trashed && stored != "" &&
 			s.MessageCount >= owner.MessageCount {
 			available = e.storedSourceGone(ctx, provider, stored)
+			// This provider's ids are assigned by the app, not derived from
+			// a path, so another store may hold an unrelated thread with
+			// the same id. A vanished owner is not evidence that the
+			// newcomer continues it; keep the archived identity and give
+			// the newcomer its own.
+			if available && s.Agent == parser.AgentFreebuffDesktop {
+				available = false
+			}
 		}
 		if available && deleted == "" && e.claimSessionID(ctx, provider, fullID, lookupPath) {
 			return s.ID, hasStored, nil

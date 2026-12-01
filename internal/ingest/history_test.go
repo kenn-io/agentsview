@@ -636,6 +636,64 @@ func TestReconcileProviderHistoryClaudeRestoreGuards(t *testing.T) {
 	}
 }
 
+// TestReconcileProviderHistoryFreebuffCompletionUsesTheFinalTurn pins the
+// rule parser.Classify applies: only the final turn decides whether a session
+// is parked on an open call. A call from an older turn whose result was never
+// archived must not keep a completed turn pending after the trailing result is
+// restored.
+func TestReconcileProviderHistoryFreebuffCompletionUsesTheFinalTurn(t *testing.T) {
+	prior := &ingest.PriorSession{
+		Session: db.Session{
+			ID:    "freebuff-desktop:thread-1",
+			Agent: string(parser.AgentFreebuffDesktop),
+		},
+		Messages: []db.Message{{
+			Ordinal: 1, Role: "assistant",
+			ToolCalls: []db.ToolCall{{
+				ToolUseID: "call-new", ToolName: "read_files", Category: "Read",
+				ResultEvents: []db.ToolResultEvent{{
+					ToolUseID: "call-new", Source: "session", Status: "completed",
+					Content: "the archived output", ContentLength: len("the archived output"),
+				}},
+			}},
+		}},
+	}
+	pending := string(parser.TerminationToolCallPending)
+	candidate := ingest.Candidate{
+		Session: db.Session{
+			ID: "freebuff-desktop:thread-1", Agent: string(parser.AgentFreebuffDesktop),
+			TerminationStatus: &pending,
+		},
+		Messages: []db.Message{
+			{Ordinal: 0, Role: "assistant", ToolCalls: []db.ToolCall{{
+				ToolUseID: "call-old", ToolName: "read_files", Category: "Read",
+			}}},
+			{Ordinal: 1, Role: "assistant", ToolCalls: []db.ToolCall{{
+				ToolUseID: "call-new", ToolName: "read_files", Category: "Read",
+			}}},
+		},
+		Parsed: parser.ParseResult{Session: parser.ParsedSession{
+			ID: "thread-1", Agent: parser.AgentFreebuffDesktop,
+			TerminationStatus: parser.TerminationToolCallPending,
+		}},
+	}
+
+	result, err := ingest.ReconcileProviderHistory(
+		t.Context(), candidate, prior, ingest.ContentOptions{},
+	)
+	require.NoError(t, err)
+	assert.Equal(t, ingest.HistoryMerge, result.Action)
+	require.Len(t, result.Candidate.Messages[1].ToolCalls[0].ResultEvents, 1)
+	assert.Equal(t, "the archived output",
+		result.Candidate.Messages[1].ToolCalls[0].ResultEvents[0].Content)
+	assert.Equal(t, parser.TerminationClean,
+		result.Candidate.Parsed.Session.TerminationStatus,
+		"the older call's missing result does not keep the finished turn pending")
+	require.NotNil(t, result.Candidate.Session.TerminationStatus)
+	assert.Equal(t, string(parser.TerminationClean),
+		*result.Candidate.Session.TerminationStatus)
+}
+
 func openCodeHistoryCandidate(hash, content string) ingest.Candidate {
 	return ingest.Candidate{
 		Session: db.Session{

@@ -165,15 +165,32 @@ func freebuffDesktopTestMetrics(
 
 // freebuffDesktopTestRunState builds a harness_state blob whose messageHistory
 // carries one tool result per supplied toolCallId.
+// freebuffDesktopTestRunState wraps each result value in the one-part content
+// array the app writes. Use freebuffDesktopTestRunStateContent when the test
+// needs a content array with another shape.
 func freebuffDesktopTestRunState(
 	agentType, model string, results map[string]string,
 ) string {
-	entries := make([]string, 0, len(results))
-	for _, id := range slices.Sorted(maps.Keys(results)) {
+	contents := make(map[string]string, len(results))
+	for id, value := range results {
+		contents[id] = fmt.Sprintf(
+			`[{"type":"json","value":%s}]`, value,
+		)
+	}
+	return freebuffDesktopTestRunStateContent(agentType, model, contents)
+}
+
+// freebuffDesktopTestRunStateContent builds the run state from complete
+// content arrays, so a test can exercise an empty array or a multi-part one.
+func freebuffDesktopTestRunStateContent(
+	agentType, model string, contents map[string]string,
+) string {
+	entries := make([]string, 0, len(contents))
+	for _, id := range slices.Sorted(maps.Keys(contents)) {
 		entries = append(entries, fmt.Sprintf(
 			`{"role":"tool","toolName":"read_files","toolCallId":%s,`+
-				`"content":[{"type":"json","value":%s}]}`,
-			strconv.Quote(id), results[id],
+				`"content":%s}`,
+			strconv.Quote(id), contents[id],
 		))
 	}
 	return fmt.Sprintf(
@@ -613,11 +630,11 @@ func TestFreebuffDesktopToolResultMergeUsesTheRunStateWindow(t *testing.T) {
 	store := newFreebuffDesktopTestStore(t, root, "demo")
 	store.write(t, freebuffDesktopTestThread{
 		ID: "thread-results", Title: "Results", CreatedAt: freebuffDesktopTestTS,
-		HarnessState: freebuffDesktopTestRunState(
+		HarnessState: freebuffDesktopTestRunStateContent(
 			"freebuff-desktop-thread-local-v3", "upstage/solar-pro4",
 			map[string]string{
-				"call-retained": `["auth.go:12"]`,
-				"call-empty":    `""`,
+				"call-retained": `[{"type":"json","value":["auth.go:12"]}]`,
+				"call-empty":    `[]`,
 			},
 		),
 		Messages: []freebuffDesktopTestMessage{{
@@ -650,6 +667,8 @@ func TestFreebuffDesktopToolResultMergeUsesTheRunStateWindow(t *testing.T) {
 	// A present but empty result still completes its call.
 	require.Len(t, calls[1].ResultEvents, 1)
 	assert.Equal(t, "completed", calls[1].ResultEvents[0].Status)
+	assert.Empty(t, calls[1].ResultEvents[0].Content,
+		"an empty content array is a completion, not a dropped result")
 
 	// The window is pruned: a call with no history entry stays unresolved and
 	// is never given invented output.

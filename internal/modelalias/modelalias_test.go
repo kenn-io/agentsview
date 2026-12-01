@@ -267,6 +267,7 @@ func TestReloadAppliesNewNamesAndKeepsRecordedKeys(t *testing.T) {
 	dir := t.TempDir()
 	table := Load(dir)
 	table.Record("m-recorded")
+	table.Record("m-unlisted")
 
 	operator := Load(dir)
 	operator.Merge(map[string]string{
@@ -282,7 +283,9 @@ func TestReloadAppliesNewNamesAndKeepsRecordedKeys(t *testing.T) {
 	data, err := os.ReadFile(AliasesPath(dir))
 	require.NoError(t, err)
 	assert.Contains(t, string(data), `"m-recorded": "z-ai/glm-5.3-flash"`,
-		"a key recorded before the reload stays pending for the flush")
+		"a key recorded before the reload keeps the operator's name")
+	assert.Contains(t, string(data), `"m-unlisted": ""`,
+		"a key only this table recorded survives the reload for the flush")
 }
 
 func TestReloadMissingFileClearsDeletedNames(t *testing.T) {
