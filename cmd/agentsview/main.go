@@ -484,7 +484,11 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 						}
 						defer done()
 						result, err := runWorkerWritePass(ctx, ctx, cfg, engine, database, writeLock, "startup", nil)
-						if workerNeverRan(err) {
+						if errors.Is(err, errWorkerPreparation) {
+							log.Printf("startup sync: %v", err)
+							return
+						}
+						if workerCanFallback(err) {
 							_, _, err = engine.RunStartupSyncFallback(ctx, nil)
 							if err != nil && ctx.Err() == nil {
 								log.Printf("startup sync fallback: %v", err)
@@ -1074,7 +1078,7 @@ func runDeferredStartupSyncFallback(
 		_, ran, err := runWorkerSyncPass(
 			ctx, ctx, cfg, engine, database, lock, true, nil,
 		)
-		if err == nil || !workerNeverRan(err) {
+		if err == nil || !workerCanFallback(err) {
 			return ran, err
 		}
 		log.Printf(
@@ -1423,7 +1427,7 @@ func newForegroundSyncRunner(
 			stats, _, err := runForegroundWorkerSyncPass(
 				ctx, daemonCtx, cfg, engine, database, lock, onLine,
 			)
-			if err == nil || !workerNeverRan(err) {
+			if err == nil || !workerCanFallback(err) {
 				return stats, err
 			}
 			log.Printf(

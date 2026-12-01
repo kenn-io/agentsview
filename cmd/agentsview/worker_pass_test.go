@@ -265,11 +265,11 @@ func TestFullRebuildSkipsConversationPreparation(t *testing.T) {
 	assert.True(t, called)
 }
 
-func TestScopedPreparationFailureAllowsStartupFallback(t *testing.T) {
+func TestScopedPreparationFailurePreventsStartupFallback(t *testing.T) {
 	cfg := testConfigWithClaudeFixture(t)
 	database, lock := openTestWriteDB(t, cfg)
-	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "saved", Project: "project-a", Machine: "local", Agent: "claude"}))
-	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{SessionID: "saved", Ordinal: 0, Role: "user", Content: "saved message", SourceUUID: "message-a"}}))
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "session0", Project: "project-a", Machine: "local", Agent: "claude"}))
+	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{SessionID: "session0", Ordinal: 0, Role: "user", Content: "saved message", SourceUUID: "message-a"}}))
 	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), `INSERT INTO stats(key,value) VALUES ('scoped_upgrade_pending',1); CREATE TRIGGER fail_conversation_projection BEFORE INSERT ON conversation_messages BEGIN SELECT RAISE(ABORT, 'projection failed'); END`)
 		return err
@@ -282,10 +282,12 @@ func TestScopedPreparationFailureAllowsStartupFallback(t *testing.T) {
 	pending, err := database.ScopedUpgradePending(t.Context())
 	require.NoError(t, err)
 	assert.True(t, pending)
-	_, ran, err := engine.RunStartupSyncFallback(t.Context(), nil)
-	require.NoError(t, err)
-	assert.True(t, ran)
-	messages, err := database.GetAllMessages(t.Context(), "saved")
+	assert.False(t, workerCanFallback(err))
+	if workerCanFallback(err) {
+		_, _, err = engine.RunStartupSyncFallback(t.Context(), nil)
+		require.NoError(t, err)
+	}
+	messages, err := database.GetAllMessages(t.Context(), "session0")
 	require.NoError(t, err)
 	require.Len(t, messages, 1)
 	assert.Equal(t, "saved message", messages[0].Content)

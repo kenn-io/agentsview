@@ -148,15 +148,7 @@ func (db *DB) EnsureConversationExportInitialized(ctx context.Context) (bool, er
 	}
 	initialized := false
 	for {
-		tx, err := db.getWriter().BeginTx(ctx, nil)
-		if err != nil {
-			return initialized, err
-		}
-		done, changed, err := initializeConversationExportBatchTx(ctx, tx, db.usageOnlyStorage())
-		if err == nil {
-			err = tx.Commit()
-		}
-		_ = tx.Rollback()
+		done, changed, err := db.initializeConversationExportBatch(ctx)
 		if err != nil {
 			return initialized, err
 		}
@@ -165,6 +157,33 @@ func (db *DB) EnsureConversationExportInitialized(ctx context.Context) (bool, er
 			return initialized, nil
 		}
 	}
+}
+
+// ContinueConversationExportInitialization advances one batch when the writer
+// is idle. A running initializer already makes progress without this request.
+func (db *DB) ContinueConversationExportInitialization(ctx context.Context) (bool, error) {
+	if !db.mu.TryLock() {
+		return false, nil
+	}
+	defer db.mu.Unlock()
+	if db.writerClosed.Load() {
+		return false, nil
+	}
+	_, changed, err := db.initializeConversationExportBatch(ctx)
+	return changed, err
+}
+
+func (db *DB) initializeConversationExportBatch(ctx context.Context) (bool, bool, error) {
+	tx, err := db.getWriter().BeginTx(ctx, nil)
+	if err != nil {
+		return false, false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	done, changed, err := initializeConversationExportBatchTx(ctx, tx, db.usageOnlyStorage())
+	if err != nil {
+		return false, false, err
+	}
+	return done, changed, tx.Commit()
 }
 
 // Each committed batch is visible to readers and leaves a cursor for retry.

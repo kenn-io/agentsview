@@ -47,13 +47,18 @@ var errWorkerSpawn = errors.New("sync worker spawn failed")
 // (and keep the flock) before returning, so callers treat it like
 // errWorkerSpawn: fall back to the in-process pass or retry later.
 var errWorkerHandoff = errors.New("sync worker handoff failed")
+var errWorkerPreparation = errors.New("sync worker preparation failed")
 
 // workerNeverRan reports whether err marks a pass in which no worker process
 // ran: a spawn failure or a pre-launch handoff failure. Daemon call sites gate
 // their in-process fallback on it; a worker that ran and failed is surfaced
 // as-is rather than re-run.
 func workerNeverRan(err error) bool {
-	return errors.Is(err, errWorkerSpawn) || errors.Is(err, errWorkerHandoff)
+	return errors.Is(err, errWorkerSpawn) || errors.Is(err, errWorkerHandoff) || errors.Is(err, errWorkerPreparation)
+}
+
+func workerCanFallback(err error) bool {
+	return workerNeverRan(err) && !errors.Is(err, errWorkerPreparation)
 }
 
 // launchSyncWorker is the worker-launch seam. Production self-execs the binary;
@@ -276,7 +281,7 @@ func workerWritePassLocked(
 	onLine func(workerLine),
 ) (workerResult, error) {
 	if err := prepareScopedConversationExport(ctx, database); err != nil {
-		return workerResult{}, fmt.Errorf("%w: %w", errWorkerHandoff, err)
+		return workerResult{}, fmt.Errorf("%w: %w", errWorkerPreparation, err)
 	}
 	if err := closeWriterForPass(recoveryCtx, database, mode+" pass"); err != nil {
 		return workerResult{}, fmt.Errorf("%w: %w", errWorkerHandoff, err)

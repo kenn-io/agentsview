@@ -161,6 +161,21 @@ func exportConversationSession(command *cobra.Command, options db.ConversationSe
 	if err != nil {
 		return err
 	}
+	pending, pendingErr := database.ConversationExportPending(command.Context())
+	if pendingErr != nil {
+		database.Close()
+		return pendingErr
+	}
+	if pending {
+		database.Close()
+		if resumeErr := resumeConversationExport(command); resumeErr != nil {
+			return resumeErr
+		}
+		database, err = openConversationExportDB(command)
+		if err != nil {
+			return err
+		}
+	}
 	err = database.ExportConversationSession(command.Context(), options, write)
 	if errors.Is(err, db.ErrConversationInitializationRequired) {
 		active, checkErr := database.ConversationExportActive(command.Context())
@@ -197,7 +212,22 @@ func exportConversationChanges(command *cobra.Command, options db.ConversationEx
 		return db.ConversationExportResult{}, err
 	}
 	result, err := database.ExportConversationChanges(command.Context(), options)
+	pending, pendingErr := database.ConversationExportPending(command.Context())
 	database.Close()
+	if pendingErr != nil {
+		return result, pendingErr
+	}
+	if pending && err == nil {
+		if resumeErr := resumeConversationExport(command); resumeErr != nil {
+			return result, resumeErr
+		}
+		database, openErr := openConversationExportDB(command)
+		if openErr != nil {
+			return result, openErr
+		}
+		defer database.Close()
+		return database.ExportConversationChanges(command.Context(), options)
+	}
 	if !errors.Is(err, db.ErrConversationInitializationRequired) {
 		return result, err
 	}
@@ -216,6 +246,19 @@ func exportConversationChanges(command *cobra.Command, options db.ConversationEx
 // the projection, or builds it directly when no daemon does. It never starts a
 // daemon, whose startup sync would change what the export reads.
 func initializeConversationExport(command *cobra.Command) error {
+	return initializeConversationExportMode(command, false)
+}
+
+func resumeConversationExport(command *cobra.Command) error {
+	err := initializeConversationExportMode(command, true)
+	var held writeOwnerLockHeldError
+	if errors.As(err, &held) {
+		return nil
+	}
+	return err
+}
+
+func initializeConversationExportMode(command *cobra.Command, resume bool) error {
 	ctx := command.Context()
 	cfg, err := config.LoadPFlagsFor(command.Flags(), config.ScopeLocal)
 	if err != nil {
@@ -260,7 +303,11 @@ func initializeConversationExport(command *cobra.Command) error {
 		return err
 	}
 	defer closeWriteDB(database, lock)
-	_, err = database.EnsureConversationExportInitialized(ctx)
+	if resume {
+		_, err = database.ContinueConversationExportInitialization(ctx)
+	} else {
+		_, err = database.EnsureConversationExportInitialized(ctx)
+	}
 	return err
 }
 

@@ -1,7 +1,9 @@
 package server_test
 
 import (
+	"database/sql"
 	"encoding/json/v2"
+	"fmt"
 	"net/http"
 	"testing"
 
@@ -10,6 +12,30 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 )
+
+func TestInitializeConversationExportResumesPendingProjection(t *testing.T) {
+	te := setup(t)
+	for i := 0; i < 257; i++ {
+		id := fmt.Sprintf("session-%03d", i)
+		te.seedSession(t, id, "alpha", 1)
+		require.NoError(t, te.db.InsertMessages(t.Context(), []db.Message{{SessionID: id, Role: "user", Content: id}}))
+	}
+	require.NoError(t, te.db.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `CREATE TRIGGER fail_pending BEFORE INSERT ON conversation_messages WHEN NEW.session_id='session-000' BEGIN SELECT RAISE(ABORT,'interrupted'); END`)
+		return err
+	}))
+	_, err := te.db.EnsureConversationExportInitialized(t.Context())
+	require.ErrorContains(t, err, "interrupted")
+	require.NoError(t, te.db.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `DROP TRIGGER fail_pending`)
+		return err
+	}))
+	w := te.requestJSON(t, http.MethodPost, "/api/v1/export/conversations/initialize", "")
+	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+	pending, err := te.db.ConversationExportPending(t.Context())
+	require.NoError(t, err)
+	assert.False(t, pending)
+}
 
 func TestInitializeConversationExportBuildsProjectionOnce(t *testing.T) {
 	te := setup(t)

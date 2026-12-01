@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +17,32 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
+
+func TestConversationExportRetriesPendingProjection(t *testing.T) {
+	dataDir := testDataDir(t)
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
+	for i := 0; i < 513; i++ {
+		id := fmt.Sprintf("session-%03d", i)
+		insertExportSessionsTestSession(t, database, db.Session{ID: id, Project: "sample", Machine: "local", Agent: "claude", StartedAt: new(string("2024-01-01T00:00:00Z"))})
+		require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{SessionID: id, Role: "user", Content: id}}))
+	}
+	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `CREATE TRIGGER fail_pending_projection BEFORE INSERT ON conversation_messages WHEN NEW.session_id='session-000' BEGIN SELECT RAISE(ABORT,'interrupted'); END`)
+		return err
+	}))
+	_, err := database.EnsureConversationExportInitialized(t.Context())
+	require.ErrorContains(t, err, "interrupted")
+	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `DROP TRIGGER fail_pending_projection`)
+		return err
+	}))
+	require.NoError(t, database.Close())
+	_, _, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
+	require.NoError(t, err)
+	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "session", "session-256")
+	require.NoError(t, err)
+	assert.Contains(t, stdout, "session-256")
+}
 
 func TestExportConversationSchemaIsRequiredOnlyForConversations(t *testing.T) {
 	for name, setup := range map[string]string{
