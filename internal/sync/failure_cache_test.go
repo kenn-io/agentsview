@@ -870,6 +870,9 @@ func (p vanishedSourceProvider) DiscoverEach(ctx context.Context, yield func(par
 }
 
 func (p vanishedSourceProvider) DiscoverScopesEach(ctx context.Context, scopes []parser.ReconciliationScope, yield func(parser.SourceRef) error) error {
+	if p.stage == "recovery-error" {
+		return errors.New("recovery discovery failed")
+	}
 	return p.Provider.(parser.ScopedStreamingDiscoverer).DiscoverScopesEach(ctx, scopes, yield)
 }
 
@@ -878,7 +881,7 @@ func (p vanishedSourceProvider) ComputeMultiFileStatHash(path string) uint64 {
 }
 
 func (p vanishedSourceProvider) removeAt(stage string, source parser.SourceRef) error {
-	if p.stage == stage && source.DisplayPath == p.path {
+	if (p.stage == stage || p.stage == "recovery-error" && stage == "fingerprint") && source.DisplayPath == p.path {
 		return os.Remove(p.path)
 	}
 	return nil
@@ -1002,6 +1005,88 @@ func TestStartupGapHandlesVanishedSource(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, session)
 			if duplicate {
+				assert.Nil(t, session.SourceMissingAt)
+				messages, err := database.GetAllMessages(t.Context(), "session")
+				require.NoError(t, err)
+				require.NotEmpty(t, messages)
+				assert.Equal(t, "yo session", messages[0].Content)
+			} else {
+				assertSourceMissingState(t, session)
+			}
+			unrelated, err := database.GetSessionFull(t.Context(), "unrelated")
+			require.NoError(t, err)
+			require.NotNil(t, unrelated)
+			assert.Nil(t, unrelated.SourceMissingAt)
+		})
+	}
+}
+
+func TestSyncAllReconcilesVanishedSource(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		duplicate, fallback, recoveryError, rebuild bool
+	}{{}, {duplicate: true}, {fallback: true}, {duplicate: true, fallback: true}, {fallback: true, recoveryError: true}, {rebuild: true}, {duplicate: true, rebuild: true}, {rebuild: true, recoveryError: true}} {
+		t.Run(fmt.Sprintf("duplicate=%t/fallback=%t/recoveryError=%t/rebuild=%t", tc.duplicate, tc.fallback, tc.recoveryError, tc.rebuild), func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			path := writeClaudeProjectSession(t, root, "project-a", "session")
+			writeClaudeProjectSession(t, root, "project-c", "unrelated")
+			if tc.duplicate {
+				survivor := writeClaudeProjectSession(t, root, "project-b", "session")
+				contents, err := os.ReadFile(survivor)
+				require.NoError(t, err)
+				require.NoError(t, os.WriteFile(survivor, []byte(strings.ReplaceAll(string(contents), "hi session", "yo session")), 0o644))
+				require.NoError(t, os.Chtimes(path, time.Unix(200, 0), time.Unix(200, 0)))
+				require.NoError(t, os.Chtimes(survivor, time.Unix(100, 0), time.Unix(100, 0)))
+			}
+			factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+			require.True(t, ok)
+			database := openTestDB(t)
+			cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{factory}}
+			initial := NewEngine(t.Context(), database, cfg)
+			initialStats := initial.SyncAll(t.Context(), nil)
+			require.True(t, initialStats.ProcessingComplete())
+			initial.Close()
+			require.NoError(t, os.Chtimes(path, time.Unix(300, 0), time.Unix(300, 0)))
+			stage := "fingerprint"
+			if tc.recoveryError {
+				stage = "recovery-error"
+			}
+			cfg.ProviderFactories = []parser.ProviderFactory{vanishedSourceFactory{factory, path, stage}}
+			cfg.DeferStartupMaintenance = tc.fallback
+			engine := NewEngine(t.Context(), database, cfg)
+			t.Cleanup(engine.Close)
+			var stats SyncStats
+			if tc.fallback {
+				assert.False(t, engine.StartupReconciled())
+				var ran bool
+				var err error
+				stats, ran, err = engine.RunStartupSyncFallback(t.Context(), nil)
+				require.NoError(t, err)
+				require.True(t, ran)
+				assert.Equal(t, !tc.recoveryError, engine.StartupReconciled())
+			} else if tc.rebuild {
+				stats = engine.ResyncAll(t.Context(), nil)
+			} else {
+				stats = engine.SyncAll(t.Context(), nil)
+			}
+			if tc.recoveryError {
+				assert.False(t, stats.ProcessingComplete())
+				if tc.rebuild {
+					assert.True(t, stats.Aborted)
+					session, err := database.GetSessionFull(t.Context(), "session")
+					require.NoError(t, err)
+					require.NotNil(t, session)
+					assert.Nil(t, session.SourceMissingAt)
+				}
+				return
+			}
+			require.Zero(t, stats.Failed)
+			require.True(t, stats.ProcessingComplete())
+			session, err := database.GetSessionFull(t.Context(), "session")
+			require.NoError(t, err)
+			require.NotNil(t, session)
+			if tc.duplicate {
 				assert.Nil(t, session.SourceMissingAt)
 				messages, err := database.GetAllMessages(t.Context(), "session")
 				require.NoError(t, err)
