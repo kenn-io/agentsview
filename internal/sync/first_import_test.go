@@ -367,3 +367,100 @@ func TestFirstImportClearsMarkerAfterSourceFailure(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, repaired)
 }
+
+func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
+	root := t.TempDir()
+	project := filepath.Join(root, "project")
+	require.NoError(t, os.MkdirAll(project, 0o755))
+	const count = 250
+	for i := range count {
+		writeFirstImportClaudeSession(t, project, i, time.Unix(1700000000+int64(i), 0))
+	}
+	archive := openTestDB(t)
+	engine := NewEngine(t.Context(), archive, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", DeferStartupMaintenance: true,
+	})
+	t.Cleanup(engine.Close)
+	engine.workerCountOverride = 1
+	initial := engine.SyncAll(t.Context(), nil)
+	require.Zero(t, initial.Failed)
+	require.Equal(t, count, initial.Synced)
+	for i := range count {
+		path := filepath.Join(project, fmt.Sprintf("session-%03d.jsonl", i))
+		content := testjsonl.NewSessionBuilder().AddClaudeUser("2026-01-01T00:00:00Z", "refreshed").String()
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+		mtime := time.Unix(1800000000+int64(i), 0)
+		require.NoError(t, os.Chtimes(path, mtime, mtime))
+	}
+	require.NoError(t, archive.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `UPDATE sessions SET data_version = ?`, db.CurrentDataVersion()-1)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(t.Context(), `INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', ?)`, db.CurrentDataVersion())
+		return err
+	}))
+	engine.Close()
+	engine = NewEngine(t.Context(), archive, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", DeferStartupMaintenance: true,
+	})
+	t.Cleanup(engine.Close)
+	engine.workerCountOverride = 1
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	paused := make(chan struct{})
+	resume := make(chan struct{})
+	done := make(chan SyncStats, 1)
+	go func() {
+		done <- engine.SyncAll(ctx, func(p Progress) {
+			if p.Phase == PhaseSyncing && p.SessionsDone == 100 {
+				close(paused)
+				<-resume
+			}
+		})
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-resume:
+		default:
+			close(resume)
+		}
+		<-done
+	})
+	select {
+	case <-paused:
+	case <-time.After(30 * time.Second):
+		require.FailNow(t, "sync did not reach the first batch")
+	}
+	newest, err := archive.GetSession(t.Context(), "session-249")
+	require.NoError(t, err)
+	require.NotNil(t, newest)
+	require.NotNil(t, newest.FirstMessage)
+	assert.Equal(t, "refreshed", *newest.FirstMessage)
+	oldest, err := archive.GetSession(t.Context(), "session-000")
+	require.NoError(t, err)
+	require.NotNil(t, oldest)
+	require.NotNil(t, oldest.FirstMessage)
+	assert.Equal(t, "hello", *oldest.FirstMessage)
+	cancel()
+	close(resume)
+	stats := <-done
+	assert.True(t, stats.Aborted)
+	pending, err := archive.ScopedUpgradePending(t.Context())
+	require.NoError(t, err)
+	assert.True(t, pending)
+	engine.workerCountOverride = 4
+	retry := engine.SyncAll(t.Context(), nil)
+	assert.False(t, retry.Aborted)
+	assert.Zero(t, retry.Failed)
+	pending, err = archive.ScopedUpgradePending(t.Context())
+	require.NoError(t, err)
+	assert.False(t, pending)
+	oldest, err = archive.GetSession(t.Context(), "session-000")
+	require.NoError(t, err)
+	require.NotNil(t, oldest)
+	require.NotNil(t, oldest.FirstMessage)
+	assert.Equal(t, "refreshed", *oldest.FirstMessage)
+	done <- stats
+}

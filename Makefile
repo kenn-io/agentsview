@@ -899,3 +899,7 @@ actions-lock-check: gh-actions-lock-install
 .PHONY: lint-workflow-retries
 lint-workflow-retries:
 	GOOS= GOARCH= $(KIT_TOOL) kennlint workflow-retries
+
+.PHONY: test-scoped-upgrade-recency
+test-scoped-upgrade-recency: pricing-snapshot ensure-embed-dir
+	go test $(GO_TEST_P_FLAG) -tags "fts5" ./internal/sync -run '^TestScopedUpgradeRefreshesRecentFilesFirst$$' -count=1

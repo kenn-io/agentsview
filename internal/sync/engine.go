@@ -6712,8 +6712,14 @@ func (e *Engine) syncAllLocked(
 		ctx = e.withSourceFreshnessSnapshot(ctx, all)
 	}
 	options := collectAndBatchOptions{}
-	if wave != nil {
+	pendingUpgrade := false
+	if wave == nil && since.IsZero() && scope == nil {
+		pendingUpgrade, _ = e.db.ScopedUpgradePending(ctx)
+	}
+	if wave != nil || pendingUpgrade {
 		sortDiscoveredFilesByMtime(ctx, all)
+	}
+	if wave != nil {
 		options.afterWrite = wave.onWrite
 	}
 	stats = e.collectAndBatchWithOptions(ctx, e.startWorkers(ctx, all), len(all), progressTotal, onProgress, writeMode, options)
