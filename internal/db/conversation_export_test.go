@@ -1442,6 +1442,12 @@ var replacingConversationWrites = map[string]func(*testing.T, *DB, []Message) er
 		}
 		return errors.Join(result.Errors...)
 	},
+	"WriteSessionIncremental": func(t *testing.T, d *DB, msgs []Message) error {
+		t.Helper()
+		from := 0
+		_, err := d.WriteSessionIncremental(t.Context(), "chat", msgs, IncrementalSessionUpdate{ReplaceFromOrdinal: &from})
+		return err
+	},
 	"ReplaceSessionContentStaged": func(t *testing.T, d *DB, msgs []Message) error {
 		t.Helper()
 		// Staged writers keep tool results outside the messages.
@@ -1455,9 +1461,47 @@ var replacingConversationWrites = map[string]func(*testing.T, *DB, []Message) er
 	},
 }
 
-// A full-session write keeps the IDs of rows below the first ordinal its diff
-// writes, so growing a session without native source IDs leaves no tombstones
-// for messages before the first one that changed.
+func TestConversationExportGainedSourceIDWithOtherChanges(t *testing.T) {
+	for name, write := range replacingConversationWrites {
+		for _, scenario := range []string{"append", "earlier edit"} {
+			t.Run(name+"/"+scenario, func(t *testing.T) {
+				d := testDB(t)
+				ctx := t.Context()
+				require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
+				msgs := []Message{{SessionID: "chat", Ordinal: 0, Role: "user", Content: "Question"}, {SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "Answer"}}
+				require.NoError(t, d.InsertMessages(ctx, msgs))
+				initial, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
+				require.NoError(t, err)
+				var answer ConversationChange
+				for _, change := range initial.Changes {
+					if change.Ordinal == 1 && !change.Deleted {
+						answer = change
+					}
+				}
+				require.NotEmpty(t, answer.MessageID)
+				msgs[1].SourceUUID = "source-1"
+				if scenario == "earlier edit" {
+					msgs[0].Content = "Edited question"
+				} else {
+					msgs = append(msgs, Message{SessionID: "chat", Ordinal: 2, Role: "user", Content: "Next"})
+				}
+				require.NoError(t, write(t, d, msgs))
+				next, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Checkpoint: initial.Checkpoint})
+				require.NoError(t, err)
+				var updated ConversationChange
+				for _, change := range next.Changes {
+					if change.Ordinal == 1 && !change.Deleted {
+						updated = change
+					}
+				}
+				require.NotEmpty(t, updated.MessageID)
+				assert.Equal(t, answer.MessageID, updated.MessageID)
+				assert.Empty(t, updated.Gap)
+			})
+		}
+	}
+}
+
 func TestConversationExportDiffedReplaceKeepsUnchangedIDs(t *testing.T) {
 	for name, write := range replacingConversationWrites {
 		t.Run(name, func(t *testing.T) {
@@ -1493,8 +1537,7 @@ func TestConversationExportDiffedReplaceKeepsUnchangedIDs(t *testing.T) {
 			assert.Equal(t, "identity_unavailable", appended.Changes[0].Gap)
 			ids[4] = appended.Changes[0].MessageID
 
-			// Completing a reply and appending replaces the rows from the
-			// completed one on; the rows below it keep their IDs.
+			// Completing a reply and appending replaces only the completed row.
 			msgs[3].Content = "Second answer, completed"
 			msgs = append(msgs, Message{SessionID: "chat", Ordinal: 5, Role: "assistant", Content: "Third answer"})
 			require.NoError(t, write(t, d, msgs))
@@ -1509,19 +1552,21 @@ func TestConversationExportDiffedReplaceKeepsUnchangedIDs(t *testing.T) {
 				created = append(created, change.Ordinal)
 				assert.NotEqual(t, ids[change.Ordinal], change.MessageID)
 			}
-			assert.Equal(t, []int{3, 4}, removed)
-			assert.ElementsMatch(t, []int{3, 4, 5}, created)
+			assert.Equal(t, []int{3}, removed)
+			assert.ElementsMatch(t, []int{3, 5}, created)
 		})
 	}
 }
 
-// A replacement the diff planner refuses cannot say which of two identical
-// messages survived, so every row, even an unchanged first one, gets a new ID
-// and an ambiguity gap.
-func TestConversationExportReplaceRefusedDiffReconcilesWholeSession(t *testing.T) {
-	cases := map[string]struct{ stored, next []string }{
-		"drops an identical message":    {stored: []string{"Retry", "Retry"}, next: []string{"Retry"}},
-		"rewrites most stored messages": {stored: []string{"Retry", "Old", "Retry"}, next: []string{"Retry", "Retry", "New"}},
+// Unchanged positions retain their IDs across replacements.
+func TestConversationExportUnchangedPositionsAcrossWriters(t *testing.T) {
+	cases := map[string]struct {
+		stored, next  []string
+		deleted, live []int
+	}{
+		"drops an identical message":    {stored: []string{"Retry", "Retry", "Retry", "Retry"}, next: []string{"Retry", "Retry", "Retry"}, deleted: []int{3}},
+		"rewrites most stored messages": {stored: []string{"Retry", "Old", "Retry"}, next: []string{"Retry", "Retry", "New"}, deleted: []int{1, 2}, live: []int{1, 2}},
+		"edits before repeated replies": {stored: []string{"Question", "Retry", "Retry"}, next: []string{"Changed question", "Retry", "Retry", "Retry"}, deleted: []int{0}, live: []int{0, 3}},
 	}
 	messages := func(texts []string) []Message {
 		msgs := make([]Message, len(texts))
@@ -1548,17 +1593,18 @@ func TestConversationExportReplaceRefusedDiffReconcilesWholeSession(t *testing.T
 				require.NoError(t, write(t, d, messages(tc.next)))
 				next, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Checkpoint: initial.Checkpoint})
 				require.NoError(t, err)
-				var live []int
+				var deleted, live []int
 				for _, change := range next.Changes {
 					if change.Deleted {
+						deleted = append(deleted, change.Ordinal)
 						continue
 					}
 					live = append(live, change.Ordinal)
 					assert.False(t, oldIDs[change.MessageID], "ordinal %d kept an old ID", change.Ordinal)
 					assert.Equal(t, "identity_ambiguous", change.Gap, "ordinal %d", change.Ordinal)
 				}
-				assert.Len(t, live, len(tc.next))
-				assert.Contains(t, live, 0)
+				assert.ElementsMatch(t, tc.deleted, deleted)
+				assert.ElementsMatch(t, tc.live, live)
 			})
 		}
 	}
@@ -1567,33 +1613,36 @@ func TestConversationExportReplaceRefusedDiffReconcilesWholeSession(t *testing.T
 // A native source ID reused by a new message marks the unchanged earlier
 // occurrence below the diff ambiguous too.
 func TestConversationExportReplaceReusingSourceID(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
-	msgs := []Message{{SessionID: "chat", Ordinal: 0, Role: "user", Content: "Question", SourceUUID: "u1"}}
-	require.NoError(t, d.InsertMessages(ctx, msgs))
-	_, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
-	require.NoError(t, err)
-
-	msgs = append(msgs, Message{SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "Answer", SourceUUID: "u1"})
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "chat", msgs))
-	var gaps []string
-	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
-		r, err := tx.QueryContext(ctx, `SELECT gap FROM conversation_messages WHERE session_id = 'chat' AND removed = 0 ORDER BY ordinal`)
-		if err != nil {
-			return err
-		}
-		defer r.Close()
-		for r.Next() {
-			var gap string
-			if err := r.Scan(&gap); err != nil {
-				return err
-			}
-			gaps = append(gaps, gap)
-		}
-		return r.Err()
-	}))
-	assert.Equal(t, []string{"identity_ambiguous", "identity_ambiguous"}, gaps)
+	for name, write := range replacingConversationWrites {
+		t.Run(name, func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
+			msgs := []Message{{SessionID: "chat", Ordinal: 0, Role: "user", Content: "Question", SourceUUID: "u1"}}
+			require.NoError(t, d.InsertMessages(ctx, msgs))
+			_, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
+			require.NoError(t, err)
+			msgs = append(msgs, Message{SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "Answer", SourceUUID: "u1"})
+			require.NoError(t, write(t, d, msgs))
+			var gaps []string
+			require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+				r, err := tx.QueryContext(ctx, `SELECT gap FROM conversation_messages WHERE session_id = 'chat' AND removed = 0 ORDER BY ordinal`)
+				if err != nil {
+					return err
+				}
+				defer r.Close()
+				for r.Next() {
+					var gap string
+					if err := r.Scan(&gap); err != nil {
+						return err
+					}
+					gaps = append(gaps, gap)
+				}
+				return r.Err()
+			}))
+			assert.Equal(t, []string{"identity_ambiguous", "identity_ambiguous"}, gaps)
+		})
+	}
 }
 
 // Recovering from usage-only storage reconciles the whole session even when the

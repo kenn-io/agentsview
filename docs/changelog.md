@@ -50,6 +50,10 @@ The latest release is
   single session of about 10,000 messages, and exports walked every one of them
   as a change.
 
+- Re-reading a growing or edited Codex session keeps export IDs for unchanged
+  messages before and after an edit. Readers receive the edited message and any
+  new reply without replacement records for unchanged messages.
+
 - The agent session-start hook no longer starts a server when none is running.
   It used to start one that could lock out a managed AgentsView service while
   it restarted. A server syncs when it starts, so nothing is missed.
