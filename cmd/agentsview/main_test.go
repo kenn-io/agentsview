@@ -3324,15 +3324,19 @@ func TestExportDuringDaemonStartingSaysToWait(t *testing.T) {
 		assert.Empty(t, stdout, args)
 		msg := err.Error()
 		assert.Contains(t, msg, "archive data needs resync", args)
-		assert.Contains(t, msg, "AgentsView is starting and upgrading this archive (Finalizing database setup, 4m", args)
-		assert.Contains(t, msg, "so far). Try again once it's running.", args)
+		assert.Contains(t, msg, "AgentsView is starting and upgrading this archive. Try again once it's running.", args)
+		assert.NotContains(t, msg, "Finalizing database setup", args)
 		assert.NotContains(t, msg, "daemon restart", args)
+		_, statErr := os.Stat(filepath.Join(config.RuntimeDir(dataDir), "daemon.lock"))
+		require.NoError(t, statErr, args)
 	}
 	assert.Equal(t, 129, archiveUserVersion(t, path))
 }
 
 func TestExportWithNoDaemonStartingSaysToRestart(t *testing.T) {
-	staleExportArchive(t)
+	dataDir, _ := staleExportArchive(t)
+	_, err := os.Stat(filepath.Join(config.RuntimeDir(dataDir), "daemon.lock"))
+	require.ErrorIs(t, err, os.ErrNotExist)
 	for _, args := range staleArchiveExportCommands {
 		stdout, _, err := executeExportSessionsCommand(newRootCommand(), args...)
 		require.Error(t, err, args)
@@ -3340,6 +3344,8 @@ func TestExportWithNoDaemonStartingSaysToRestart(t *testing.T) {
 		assert.Contains(t, err.Error(), "archive data needs resync", args)
 		assert.Contains(t, err.Error(), "agentsview daemon restart", args)
 		assert.NotContains(t, err.Error(), "AgentsView is starting", args)
+		_, statErr := os.Stat(filepath.Join(config.RuntimeDir(dataDir), "daemon.lock"))
+		assert.ErrorIs(t, statErr, os.ErrNotExist, args)
 	}
 }
 
@@ -3356,28 +3362,6 @@ func TestOpenReadOnlyDBDuringOwnStartupSaysToRestart(t *testing.T) {
 	}
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "agentsview daemon restart")
-}
-
-func TestDaemonStartingUpgradeHint(t *testing.T) {
-	now := time.Date(2026, 12, 1, 16, 0, 0, 0, time.UTC)
-	const prefix = "AgentsView is starting and upgrading this archive"
-	const suffix = ". Try again once it's running."
-	for name, tc := range map[string]struct {
-		state *startupState
-		want  string
-	}{
-		"no snapshot": {nil, prefix + suffix},
-		"phase only":  {&startupState{Phase: "opening database"}, prefix + " (opening database)" + suffix},
-		"detail and elapsed": {
-			&startupState{Phase: "opening database", Detail: "Finalizing database setup", StartedAt: now.Add(-252 * time.Second)},
-			prefix + " (Finalizing database setup, 4m12s so far)" + suffix,
-		},
-		"elapsed only": {&startupState{StartedAt: now.Add(-90 * time.Second)}, prefix + " (1m30s so far)" + suffix},
-	} {
-		t.Run(name, func(t *testing.T) {
-			assert.Equal(t, tc.want, daemonStartingUpgradeHint(tc.state, now))
-		})
-	}
 }
 
 type watchSyncRecorder struct {

@@ -2020,7 +2020,7 @@ func appendReadOnlyUpgradeHint(ctx context.Context, cfg config.Config, err error
 	if !isExternalDaemonStartingReadOnly(ctx, dir) {
 		return appendDaemonRestartUpgradeHint(err)
 	}
-	return upgradeHintedError{fmt.Errorf("%w\n\n%s", err, daemonStartingUpgradeHint(readStartupState(dir), time.Now()))}
+	return upgradeHintedError{fmt.Errorf("%w\n\n%s", err, "AgentsView is starting and upgrading this archive. Try again once it's running.")}
 }
 
 // upgradeHintedError marks an error that already carries upgrade advice, so
@@ -2028,26 +2028,6 @@ func appendReadOnlyUpgradeHint(ctx context.Context, cfg config.Config, err error
 type upgradeHintedError struct{ error }
 
 func (e upgradeHintedError) Unwrap() error { return e.error }
-
-func daemonStartingUpgradeHint(st *startupState, now time.Time) string {
-	var details []string
-	if st != nil {
-		if st.Detail != "" {
-			details = append(details, st.Detail)
-		} else if st.Phase != "" {
-			details = append(details, st.Phase)
-		}
-		if !st.StartedAt.IsZero() && !now.Before(st.StartedAt) {
-			details = append(details, now.Sub(st.StartedAt).Round(time.Second).String()+" so far")
-		}
-	}
-	detail := ""
-	if len(details) > 0 {
-		detail = " (" + strings.Join(details, ", ") + ")"
-	}
-	return "AgentsView is starting and upgrading this archive" + detail +
-		". Try again once it's running."
-}
 
 func appendDaemonRestartUpgradeHint(err error) error {
 	return upgradeHintedError{fmt.Errorf("%w\n\n%s", err, daemonRestartUpgradeHint())}
