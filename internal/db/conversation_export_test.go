@@ -1246,9 +1246,9 @@ func TestEnsureConversationExportInitializedWithClosedWriter(t *testing.T) {
 			initialized, err := d.EnsureConversationExportInitialized(t.Context())
 			assert.False(t, initialized)
 			if active {
-				assert.NoError(t, err)
+				require.NoError(t, err)
 			} else {
-				assert.ErrorIs(t, err, ErrWriterClosed)
+				require.ErrorIs(t, err, ErrWriterClosed)
 			}
 			require.NoError(t, d.ReopenWriter())
 		})
