@@ -4746,6 +4746,9 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		stats.Aborted = true
 		return stats, metrics, 0, eligibility, nil, err
 	}
+	if skipVanished {
+		spool.RetainAlternatives()
+	}
 	cleaned := false
 	defer func() {
 		if !cleaned {
@@ -4848,19 +4851,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		pageCtx := context.WithValue(
 			ctx, reconciliationBaselineContextKey{}, baselineTracker,
 		)
-		var vanished map[db.SessionSourcePath]bool
-		pageStats := e.collectAndBatchWithOptions(
-			pageCtx, e.startWorkers(pageCtx, files), len(files), len(files), onProgress,
-			syncWriteDefault, collectAndBatchOptions{
-				skipVanishedSources: skipVanished,
-				onVanishedSource: func(job syncJob) {
-					if vanished == nil {
-						vanished = make(map[db.SessionSourcePath]bool)
-					}
-					vanished[db.SessionSourcePath{Agent: string(job.agent), FilePath: job.path}] = true
-				},
-			},
-		)
+		pageStats, vanished := e.collectReconciliationPage(pageCtx, page, files, providers, spool, skipVanished, onProgress)
 		mergeReconciliationSyncStats(&stats, pageStats)
 		if pageStats.Aborted || pageStats.Failed > 0 {
 			cleanupErr := e.revokeRejectedReconciliationBaselines(
@@ -5943,6 +5934,53 @@ func reconciliationWatchRoot(
 		}
 	}
 	return best
+}
+
+func (e *Engine) collectReconciliationPage(ctx context.Context, page []reconciliationCandidate, files []parser.DiscoveredFile, providers map[parser.AgentType]parser.Provider, spool reconciliationSpoolStore, skipVanished bool, onProgress ProgressFunc) (SyncStats, map[db.SessionSourcePath]bool) {
+	var stats SyncStats
+	vanished := make(map[db.SessionSourcePath]bool)
+	replacing := false
+	for len(files) > 0 {
+		current := make(map[db.SessionSourcePath]bool)
+		pass := e.collectAndBatchWithOptions(ctx, e.startWorkers(ctx, files), len(files), len(files), onProgress, syncWriteDefault, collectAndBatchOptions{
+			skipVanishedSources: skipVanished,
+			forceReplace:        replacing,
+			onVanishedSource: func(job syncJob) {
+				key := db.SessionSourcePath{Agent: string(job.agent), FilePath: job.path}
+				current[key] = true
+				vanished[key] = true
+			},
+		})
+		mergeReconciliationSyncStats(&stats, pass)
+		if pass.Aborted || pass.Failed > 0 || len(current) == 0 {
+			break
+		}
+		var replacements []reconciliationCandidate
+		for i, candidate := range page {
+			if !current[db.SessionSourcePath{Agent: string(candidate.Provider), FilePath: candidate.Path}] {
+				continue
+			}
+			replacement, found, err := spool.ReplaceVanished(ctx, candidate)
+			if err != nil {
+				log.Printf("replace vanished reconciliation source: %v", err)
+				stats.RecordFailed()
+				return stats, vanished
+			}
+			if found {
+				page[i] = replacement
+				replacements = append(replacements, replacement)
+			}
+		}
+		var err error
+		files, err = e.rehydrateReconciliationPage(ctx, replacements, providers, true)
+		replacing = true
+		if err != nil {
+			log.Printf("rehydrate replacement reconciliation source: %v", err)
+			stats.RecordFailed()
+			break
+		}
+	}
+	return stats, vanished
 }
 
 func (e *Engine) rehydrateReconciliationPage(
@@ -8302,6 +8340,7 @@ type collectAndBatchOptions struct {
 	skipVanishedSources bool
 	flushOnNoWrite      bool
 	onVanishedSource    func(syncJob)
+	forceReplace        bool
 }
 
 // The collector clears pointer-bearing entries before reslicing completed batches
@@ -9170,7 +9209,7 @@ func (e *Engine) collectAndBatchWithOptions(
 					checkpointHashState:     pr.CheckpointHashState,
 					checkpointAnchorDigest:  pr.CheckpointAnchorDigest,
 					needsRetry:              sessionNeedsRetry || atomicDAG,
-					forceReplace:            r.forceReplace,
+					forceReplace:            r.forceReplace || options.forceReplace,
 					ordinalDrift:            r.ordinalDrift,
 					baselineEligible:        !sourceNeedsRetry,
 					storageTrustPath:        r.storageTrustPath,

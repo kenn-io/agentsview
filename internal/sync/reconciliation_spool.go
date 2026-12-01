@@ -75,16 +75,18 @@ type reconciliationSpool struct {
 	path string
 	db   *sql.DB
 
-	mu                sync.Mutex
-	closed            bool
-	sealed            bool
-	lastAddWon        bool
-	lastAddReplaced   reconciliationCandidate
-	lastAddReplacedOK bool
-	metrics           ReconciliationMetrics
+	mu                 sync.Mutex
+	closed             bool
+	sealed             bool
+	retainAlternatives bool
+	lastAddWon         bool
+	lastAddReplaced    reconciliationCandidate
+	lastAddReplacedOK  bool
+	metrics            ReconciliationMetrics
 }
 
 type reconciliationSpoolStore interface {
+	RetainAlternatives()
 	Add(context.Context, reconciliationCandidate) error
 	AddNonAuthoritativeScopes(context.Context, []reconciliationSourceScope) error
 	Candidate(context.Context, parser.AgentType, string) (reconciliationCandidate, bool, error)
@@ -93,6 +95,7 @@ type reconciliationSpoolStore interface {
 	HasNonAuthoritativeScopes(context.Context, parser.AgentType) (bool, error)
 	ContainsNonAuthoritativeScope(context.Context, parser.AgentType, string) (bool, error)
 	Page(context.Context, reconciliationCursor, int) ([]reconciliationCandidate, error)
+	ReplaceVanished(context.Context, reconciliationCandidate) (reconciliationCandidate, bool, error)
 	LastAddWon() bool
 	LastAddReplaced() (reconciliationCandidate, bool)
 	Metrics() ReconciliationMetrics
@@ -271,6 +274,8 @@ func (spool *reconciliationSpool) initialize(ctx context.Context) error {
 		) WITHOUT ROWID;
 		CREATE INDEX candidates_by_stored_path
 			ON candidates(provider, stored_path, member_identity);
+		CREATE TABLE alternatives AS SELECT * FROM candidates WHERE 0;
+		CREATE INDEX alternatives_by_identity ON alternatives(provider, identity);
 		CREATE TABLE non_authoritative_scopes (
 			provider TEXT NOT NULL,
 			path TEXT NOT NULL,
@@ -454,6 +459,11 @@ func (spool *reconciliationSpool) Add(
 		}
 		return fmt.Errorf("check reconciliation candidate: %w", err)
 	}
+	if existed && spool.retainAlternatives {
+		if err := spool.addAlternative(ctx, candidate, stateVersion, statePayload); err != nil {
+			return err
+		}
+	}
 	_, err = spool.db.ExecContext(ctx, `
 		INSERT INTO candidates (
 			provider, identity, path, stored_path, member_identity, watch_root, machine,
@@ -501,6 +511,50 @@ func (spool *reconciliationSpool) Add(
 	spool.lastAddReplacedOK = existed && reconciliationCandidatePreferred(candidate, existing)
 	spool.mu.Unlock()
 	return nil
+}
+
+func (spool *reconciliationSpool) RetainAlternatives() {
+	spool.retainAlternatives = true
+}
+
+func (spool *reconciliationSpool) addAlternative(ctx context.Context, candidate reconciliationCandidate, version uint8, payload []byte) error {
+	_, err := spool.db.ExecContext(ctx, `
+		INSERT INTO alternatives SELECT * FROM candidates WHERE provider = ? AND identity = ? AND NOT EXISTS (
+			SELECT 1 FROM alternatives WHERE provider = ? AND identity = ? AND path = candidates.path
+		);
+	`, string(candidate.Provider), candidate.Identity, string(candidate.Provider), candidate.Identity)
+	if err != nil {
+		return err
+	}
+	_, err = spool.db.ExecContext(ctx, `INSERT INTO alternatives SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (
+		SELECT 1 FROM alternatives WHERE provider = ? AND identity = ? AND path = ?
+	)`, string(candidate.Provider), candidate.Identity, candidate.Path, candidate.StoredPath, candidate.MemberIdentity,
+		candidate.WatchRoot, candidate.Machine, candidate.Project, version, payload, candidate.Preference1,
+		candidate.Preference2, candidate.Preference3, string(candidate.Provider), candidate.Identity, candidate.Path)
+	return err
+}
+
+func (spool *reconciliationSpool) ReplaceVanished(ctx context.Context, vanished reconciliationCandidate) (reconciliationCandidate, bool, error) {
+	if _, err := spool.db.ExecContext(ctx, `DELETE FROM alternatives WHERE provider = ? AND identity = ? AND path = ?`, string(vanished.Provider), vanished.Identity, vanished.Path); err != nil {
+		return reconciliationCandidate{}, false, err
+	}
+	var candidate reconciliationCandidate
+	var provider string
+	err := spool.db.QueryRowContext(ctx, `SELECT provider, identity, path, stored_path, member_identity, watch_root, machine, project,
+		source_state_version, source_state, preference_1, preference_2, preference_3 FROM alternatives
+		WHERE provider = ? AND identity = ? ORDER BY preference_1 DESC, preference_2 DESC, preference_3 DESC, path LIMIT 1`, string(vanished.Provider), vanished.Identity).Scan(
+		&provider, &candidate.Identity, &candidate.Path, &candidate.StoredPath, &candidate.MemberIdentity, &candidate.WatchRoot,
+		&candidate.Machine, &candidate.Project, &candidate.SourceState.Version, &candidate.SourceState.Payload,
+		&candidate.Preference1, &candidate.Preference2, &candidate.Preference3)
+	if errors.Is(err, sql.ErrNoRows) {
+		return candidate, false, nil
+	}
+	if err != nil {
+		return candidate, false, err
+	}
+	candidate.Provider = parser.AgentType(provider)
+	_, err = spool.db.ExecContext(ctx, `REPLACE INTO candidates SELECT * FROM alternatives WHERE provider = ? AND identity = ? AND path = ?`, provider, candidate.Identity, candidate.Path)
+	return candidate, err == nil, err
 }
 
 func (spool *reconciliationSpool) LastAddWon() bool {
