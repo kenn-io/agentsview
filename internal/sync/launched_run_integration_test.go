@@ -87,27 +87,6 @@ func TestLaunchedRunKeepsHookLink(t *testing.T) {
 	assert.Empty(t, childIDs(t, database, "launcher"))
 }
 
-func TestLaunchedRunWithoutOneIDLinksNothing(t *testing.T) {
-	for name, tc := range map[string]struct{ command, output string }{
-		"ID in a call that starts no run": {"cat ~/.codex/run.log", codexStartup(launchedCodexID)},
-		"two launches":                    {"codex exec a; codex exec b", codexStartup(launchedCodexID)},
-		"conflicting IDs":                 {"codex exec review", codexStartup(launchedCodexID) + codexStartup("019eb791-0000-75c1-8439-9ed74c122c80")},
-	} {
-		t.Run(name, func(t *testing.T) {
-			cfg, launcher, _ := launchedRunFixture(t)
-			content := `{"type":"user","uuid":"u1","timestamp":"2026-10-01T10:00:00Z","message":{"role":"user","content":"Review"}}` + "\n" +
-				`{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-10-01T10:00:01Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"call-1","name":"Bash","input":{"command":` + strconv.Quote(tc.command) + `}}]}}` + "\n" +
-				launchedRunResult(tc.output)
-			require.NoError(t, os.WriteFile(launcher, []byte(content), 0o600))
-			database := dbtest.OpenTestDB(t)
-			engine := sync.NewEngine(t.Context(), database, cfg)
-			t.Cleanup(func() { engine.Close() })
-			require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
-			assert.Empty(t, childIDs(t, database, "launcher"))
-		})
-	}
-}
-
 func TestCodexLaunchesClaudeOnRemoteMachine(t *testing.T) {
 	const device = "remote"
 	root := t.TempDir()

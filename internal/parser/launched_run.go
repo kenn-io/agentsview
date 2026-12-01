@@ -82,8 +82,6 @@ func LaunchedRunID(input, output string) string {
 	ids := map[string]bool{}
 	var scan func(command string, depth int)
 	scan = func(command string, depth int) {
-		// PowerShell starts a quoted executable path with the call operator.
-		command = strings.TrimPrefix(strings.TrimSpace(command), "& ")
 		file, err := syntax.NewParser().Parse(strings.NewReader(command), "")
 		if err != nil || depth > 8 {
 			return
@@ -106,7 +104,7 @@ func LaunchedRunID(input, output string) string {
 				return true
 			}
 			name := strings.ToLower(strings.ReplaceAll(words[0], `\`, "/"))
-			name = strings.TrimSuffix(strings.TrimSuffix(path.Base(name), ".exe"), ".cmd")
+			name = strings.TrimSuffix(path.Base(name), ".exe")
 			if name != "codex" && name != "claude" || !OneShotRunArgs(name, words) {
 				return true
 			}
@@ -163,26 +161,14 @@ func launchedOutputIDs(agent, output string) []string {
 			ids = append(ids, "codex:"+strings.ToLower(match[1]))
 		}
 	}
-	if !strings.Contains(output, `_id"`) {
-		return ids
-	}
-	var events []jsontext.Value
 	for line := range strings.Lines(output) {
 		line = strings.TrimSpace(line)
-		var batch []jsontext.Value
-		if strings.HasPrefix(line, "[") && jsonv2.Unmarshal([]byte(line), &batch) == nil {
-			events = append(events, batch...)
-		} else if strings.HasPrefix(line, "{") {
-			events = append(events, jsontext.Value(line))
-		}
-	}
-	for _, raw := range events {
 		var event struct {
 			Type      string `json:"type"`
 			SessionID string `json:"session_id"`
 			ThreadID  string `json:"thread_id"`
 		}
-		if jsonv2.Unmarshal(raw, &event) != nil {
+		if !strings.HasPrefix(line, "{") || jsonv2.Unmarshal([]byte(line), &event) != nil {
 			continue
 		}
 		if agent == "codex" && event.Type == "thread.started" && launchedValidID.MatchString(event.ThreadID) {
@@ -220,7 +206,7 @@ func claudeAppendShowsLaunch(messages []ParsedMessage) bool {
 }
 
 // launchedRuns lists the runs a transcript's shell calls started, pairing each
-// call with its result events and the results later messages carry.
+// call with the results later messages carry.
 func launchedRuns(messages []ParsedMessage) []string {
 	var calls []*ParsedToolCall
 	outputs := map[string]string{}
@@ -240,13 +226,7 @@ func launchedRuns(messages []ParsedMessage) []string {
 	}
 	var runs []string
 	for _, call := range calls {
-		output := outputs[call.ToolUseID]
-		var outputSb235 strings.Builder
-		for _, event := range call.ResultEvents {
-			outputSb235.WriteString(event.Content + "\n")
-		}
-		output += outputSb235.String()
-		if run := LaunchedRunID(call.InputJSON, output); run != "" && !slices.Contains(runs, run) {
+		if run := LaunchedRunID(call.InputJSON, outputs[call.ToolUseID]); run != "" && !slices.Contains(runs, run) {
 			runs = append(runs, run)
 		}
 	}
