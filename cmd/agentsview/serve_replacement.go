@@ -44,9 +44,10 @@ func prepareForegroundServeDaemon(ctx context.Context,
 		return false, noRelease, errors.New("nil config")
 	}
 	decision := decideServeDaemonReplacement(ctx, *cfg, opts)
-	takeover := decision.Action == serveReplacementUseExisting && !runningAsBackgroundChild() &&
+	takeover := decision.Runtime != nil && !runningAsBackgroundChild() &&
 		decision.Runtime.Record.Metadata[runtimePersistent] == "false"
-	if takeover {
+	implicitTakeover := takeover && decision.Action == serveReplacementUseExisting
+	if implicitTakeover {
 		decision.Action = serveReplacementAuto
 		decision.Reason = "temporary background daemon; foreground server takes over"
 	}
@@ -80,6 +81,15 @@ func prepareForegroundServeDaemon(ctx context.Context,
 		releaseReplacementLock, err := acquireForegroundServeLaunchLock(*cfg)
 		if err != nil {
 			return false, noRelease, err
+		}
+		if implicitTakeover {
+			current := FindDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken)
+			if current == nil || current.Record.PID != decision.Runtime.Record.PID ||
+				current.Record.Metadata[runtimePersistent] != "false" {
+				releaseReplacementLock()
+				return false, noRelease, errors.New("daemon changed during foreground startup; retry serve")
+			}
+			decision.Runtime = current
 		}
 
 		ownsStartLock, acquiredStartLock := markDaemonStarting(ctx, cfg.DataDir)

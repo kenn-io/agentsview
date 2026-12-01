@@ -25,6 +25,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
+	"go.kenn.io/kit/daemon"
 )
 
 func TestServeRestartArgsPreserveLaunchOptions(t *testing.T) {
@@ -32,6 +33,51 @@ func TestServeRestartArgsPreserveLaunchOptions(t *testing.T) {
 	require.NoError(t, flags.Parse([]string{"--host=127.0.0.1", "--base-path=/example", "--public-origin=https://example.com", "--public-origin=https://example.org", "--allowed-subnet=192.0.2.0/24", "--no-sync", "--background", "--port=1234", "--skip-initial-sync"}))
 	args := serveRestartArgs(flags)
 	assert.Equal(t, []string{"--allowed-subnet=192.0.2.0/24", "--base-path=/example", "--host=127.0.0.1", "--no-sync=true", "--public-origin=https://example.com,https://example.org", "--skip-initial-sync=true"}, args)
+}
+
+func TestForegroundServeTakesOverUsageDaemon(t *testing.T) {
+	binary := filepath.Join(t.TempDir(), "agentsview")
+	build := exec.CommandContext(t.Context(), "go", "build", "-tags", "fts5", "-o", binary, ".")
+	out, err := build.CombinedOutput()
+	require.NoError(t, err, "%s", out)
+	_, dataDir := isolateServeTestHome(t)
+	t.Setenv("AGENTSVIEW_TEST_REAL_CLI", "")
+	t.Setenv("AGENTSVIEW_NO_DAEMON", "0")
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 30*time.Second)
+		defer cancel()
+		_, err := stopWritableDaemonsForUpdate(ctx, config.Config{DataDir: dataDir})
+		assert.NoError(t, err)
+	})
+	usage := exec.CommandContext(t.Context(), binary, "session", "usage", "missing-session", "--no-sync")
+	usageOutput, _ := usage.CombinedOutput() // The absent session can fail after starting the daemon.
+	old := FindDaemonRuntime(t.Context(), dataDir)
+	require.NotNil(t, old, "usage output: %s", usageOutput)
+	require.False(t, old.Persistent)
+	require.True(t, old.NoSync)
+	waitForBackgroundLaunchLock(t, dataDir)
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	port := listener.Addr().(*net.TCPAddr).Port
+	require.NoError(t, listener.Close())
+	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
+	cmd := exec.CommandContext(ctx, binary, "serve", "--host=127.0.0.1", fmt.Sprintf("--port=%d", port), "--no-browser", "--no-update-check")
+	require.NoError(t, cmd.Start())
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	t.Cleanup(func() { cancel(); <-done })
+	var current *DaemonRuntime
+	require.Eventually(t, func() bool {
+		current = FindDaemonRuntime(t.Context(), dataDir)
+		return current != nil && current.Record.PID == cmd.Process.Pid
+	}, 30*time.Second, 100*time.Millisecond)
+	assert.NotEqual(t, old.Record.PID, current.Record.PID)
+	assert.True(t, current.Persistent)
+	assert.False(t, current.NoSync)
+	assert.Equal(t, port, current.Port)
+	assert.False(t, daemon.RuntimeProcessAlive(old.Record))
+	restartTestSend(t, http.MethodGet, urlFromDaemonRuntime(current)+"/api/v1/sessions", "", "", http.StatusOK)
 }
 
 // isolateServeTestHome points every config, data, and agent directory into a

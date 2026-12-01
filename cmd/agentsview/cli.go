@@ -187,9 +187,9 @@ func newServeCommandWithDaemonDeps(deps daemonCommandDeps) *cobra.Command {
 			"Runs in the foreground unless --background is set. `agentsview daemon\n" +
 			"start` starts this same server in the background using saved configuration.\n" +
 			"Foreground serve replaces a server started by --background or another\n" +
-			"command. If a compatible server from `daemon start` or another foreground\n" +
-			"serve is already running, serve reports its URL and exits with status 1 so\n" +
-			"a service manager retries; --background exits with status 0.\n" +
+			"command. If a compatible server from `daemon start` or another\n" +
+			"foreground serve is running, serve reports its URL and exits with\n" +
+			"status 1 so a service manager retries; --background exits with status 0.\n" +
 			"Stopping the server also stops its background sync and file watchers.",
 		Example: "  agentsview serve --no-browser\n" +
 			"  agentsview serve --background",

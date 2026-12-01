@@ -399,30 +399,58 @@ func TestPrepareForegroundServeDaemonKeepsLaunchLockThroughDBOpen(
 }
 
 func TestPrepareForegroundServeDaemonTakesOverTemporaryDaemon(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		opts   serveReplacementOptions
+		noSync bool
+	}{
+		{name: "automatic"},
+		{name: "replace", opts: serveReplacementOptions{Replace: true}},
+		{name: "explicit no-sync", noSync: true},
+		{name: "replace and explicit no-sync", opts: serveReplacementOptions{Replace: true}, noSync: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := runtimeTestDir(t)
+			t.Cleanup(func() { UnmarkDaemonStarting(dir) })
+			host, port := testPingServer(t)
+			writeRuntimeRecordFixture(t, dir, daemonRuntimeRecord(host, port,
+				withRuntimeVersion("1.1.0"), withRuntimeMetadata(runtimePersistent, "false"),
+				withRuntimeNoSync(true),
+			))
+			setTestVersion(t, "1.1.0")
+			var stoppedPID int
+			stubStopDaemonRuntimeForUpgrade(t, func(_ context.Context, _ config.Config, rt *DaemonRuntime) error {
+				stoppedPID = rt.Record.PID
+				RemoveDaemonRuntime(dir)
+				return nil
+			})
+			cfg := config.Config{DataDir: dir, NoSync: tc.noSync}
+			out := captureStdout(t, func() {
+				cont, release, err := prepareForegroundServeDaemon(t.Context(), &cfg, tc.opts)
+				t.Cleanup(release)
+				require.NoError(t, err)
+				assert.True(t, cont)
+			})
+			assert.Equal(t, os.Getpid(), stoppedPID)
+			assert.Contains(t, out, "Replacing agentsview daemon")
+			assert.Equal(t, tc.noSync, cfg.NoSync)
+		})
+	}
+}
+
+func TestPrepareForegroundServeDaemonBackgroundChildRefusesTemporaryDaemon(t *testing.T) {
+	t.Setenv(backgroundChildEnvVar, "1")
 	dir := runtimeTestDir(t)
-	t.Cleanup(func() { UnmarkDaemonStarting(dir) })
 	host, port := testPingServer(t)
 	writeRuntimeRecordFixture(t, dir, daemonRuntimeRecord(host, port,
 		withRuntimeVersion("1.1.0"), withRuntimeMetadata(runtimePersistent, "false"),
-		withRuntimeNoSync(true),
 	))
 	setTestVersion(t, "1.1.0")
-	var stoppedPID int
-	stubStopDaemonRuntimeForUpgrade(t, func(_ context.Context, _ config.Config, rt *DaemonRuntime) error {
-		stoppedPID = rt.Record.PID
-		RemoveDaemonRuntime(dir)
-		return nil
-	})
-	cfg := config.Config{DataDir: dir}
-	out := captureStdout(t, func() {
-		cont, release, err := prepareForegroundServeDaemon(t.Context(), &cfg, serveReplacementOptions{})
-		t.Cleanup(release)
-		require.NoError(t, err)
-		assert.True(t, cont)
-	})
-	assert.Equal(t, os.Getpid(), stoppedPID)
-	assert.Contains(t, out, "Replacing agentsview daemon")
-	assert.False(t, cfg.NoSync)
+	forbidStopDaemonRuntimeForUpgrade(t, "background child must leave daemon running")
+	cont, release, err := prepareForegroundServeDaemon(t.Context(), &config.Config{DataDir: dir}, serveReplacementOptions{})
+	t.Cleanup(release)
+	assert.False(t, cont)
+	require.ErrorContains(t, err, "agentsview already running at")
 }
 
 func TestPrepareForegroundServeDaemonFailsWhenPersistentDaemonRuns(t *testing.T) {
