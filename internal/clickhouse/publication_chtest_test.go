@@ -80,6 +80,9 @@ func testRefusedReplacementKeepsPublishedSession(t *testing.T, afterSnapshot boo
 	result, err := s.Push(ctx, false, nil)
 	require.NoError(t, err)
 	require.Equal(t, 1, result.Errors)
+	status, err := s.Status(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 4, status.Messages)
 	conn := chtest.Open(t, target.URL, target.Database)
 	for _, table := range publicationTables {
 		_, err := conn.ExecContext(ctx, "OPTIMIZE TABLE "+table+" FINAL")

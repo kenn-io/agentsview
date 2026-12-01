@@ -39,8 +39,8 @@ func (s *Sync) cleanupPublication(ctx context.Context, ids []string, pending []u
 		for _, table := range publicationTables {
 			id, key := publicationKey(table)
 			keys := strings.Join(key, ", ")
-			query := "DELETE FROM " + table + " WHERE " + id + " IN (" + placeholders + ") AND push_version <= ? AND (push_version IN (" + versionList(pending) + ") OR (" + id + ", push_version) IN (SELECT r." + id + ", r.push_version FROM " + table + " AS r INNER JOIN (SELECT id, push_version FROM sessions FINAL) AS s ON r." + id + " = s.id WHERE r.push_version <= s.push_version)) AND (" + keys + ") NOT IN (SELECT " + keys + " FROM published_" + table + " WHERE " + id + " IN (" + placeholders + ") SETTINGS final = 1) SETTINGS lightweight_deletes_sync = 2"
-			args := slices.Concat(idArgs, []any{version}, idArgs)
+			query := "DELETE FROM " + table + " WHERE " + id + " IN (" + placeholders + ") AND push_version <= ? AND (push_version IN (" + versionList(pending) + ") OR (" + id + ", push_version) IN (SELECT r." + id + ", r.push_version FROM " + table + " AS r INNER JOIN (SELECT id, push_version FROM sessions FINAL) AS s ON r." + id + " = s.id WHERE r." + id + " IN (" + placeholders + ") AND r.push_version <= s.push_version)) AND (" + keys + ") NOT IN (SELECT " + keys + " FROM published_" + table + " WHERE " + id + " IN (" + placeholders + ") SETTINGS final = 1) SETTINGS lightweight_deletes_sync = 2"
+			args := slices.Concat(idArgs, []any{version}, idArgs, idArgs)
 			if _, err := s.conn.ExecContext(ctx, query, args...); err != nil {
 				return fmt.Errorf("cleaning publication rows in %s: %w", table, err)
 			}

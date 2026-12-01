@@ -287,7 +287,7 @@ func ReadStatus(
 	status.LastPushMachine = meta[archiveMetadataKey(lastPushMachineKeyBase, archiveID)]
 	status.Scope = meta[archiveMetadataKey(pushScopeKeyBase, archiveID)]
 	sessionSQL := `SELECT COUNT(*) FROM sessions`
-	messageSQL := `SELECT COUNT(*) FROM messages`
+	messageSQL := `SELECT COUNT(*) FROM published_messages`
 	var sessionArgs, messageArgs []any
 	if pred, args := statusProjectPredicate(projects, exclude); pred != "" {
 		sessionSQL += " WHERE " + pred
