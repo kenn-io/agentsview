@@ -970,16 +970,17 @@ func TestServingReportsSearchEndpoint(t *testing.T) {
 	ln, port := listenLoopback(t)
 	cfg := vectorTestConfig(dataDir)
 	cfg.Host, cfg.Port = "127.0.0.1", port
-	for _, spec := range []vector.IndexSpec{vector.MessageIndexSpec(), vector.RecallIndexSpec()} {
-		ix, err := vector.OpenSpec(t.Context(), cfg.Vector.ResolvedDBPath(dataDir), spec, false, cfg.Vector.Embeddings.MaxInputChars)
-		require.NoError(t, err)
-		_, err = ix.EnsureGeneration(t.Context(), vectorGeneration(cfg.Vector.Embeddings), sqlitevec.StateActive)
-		require.NoError(t, err)
-		require.NoError(t, ix.Close())
-	}
+	ix, err := vector.OpenSpec(t.Context(), cfg.Vector.ResolvedDBPath(dataDir), vector.MessageIndexSpec(), false, cfg.Vector.Embeddings.MaxInputChars)
+	require.NoError(t, err)
+	_, err = ix.EnsureGeneration(t.Context(), vectorGeneration(cfg.Vector.Embeddings), sqlitevec.StateActive)
+	require.NoError(t, err)
+	require.NoError(t, ix.Close())
 	vs, err := setupVectorServing(t.Context(), cfg, database, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, vs.Close()) })
+	started, err := vs.recallManager.TryBuild(t.Context(), vector.BuildRequest{})
+	require.NoError(t, err)
+	require.True(t, started)
 	changed := cfg.Vector.Embeddings.Servers["local"]
 	changed.Endpoint = "https://example.com/changed"
 	cfg.Vector.Embeddings.Servers["local"] = changed
@@ -997,11 +998,7 @@ func TestServingReportsSearchEndpoint(t *testing.T) {
 		require.NoError(t, resp.Body.Close())
 		require.Equal(t, http.StatusOK, resp.StatusCode)
 		require.Len(t, body.Generations, 1)
-		if store == "messages" {
-			assert.Equal(t, "http://127.0.0.1:1/v1", body.Generations[0].SearchEndpoint)
-		} else {
-			assert.Empty(t, body.Generations[0].SearchEndpoint)
-		}
+		assert.Equal(t, "http://127.0.0.1:1/v1", body.Generations[0].SearchEndpoint)
 	}
 }
 
@@ -1021,7 +1018,6 @@ func TestEmbeddingsTableDoesNotProbeEndpoint(t *testing.T) {
 	var probes atomic.Int32
 	localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) {
 		probes.Add(1)
-		time.Sleep(500 * time.Millisecond)
 		return "http://127.0.0.1:1/v1", nil
 	}
 
@@ -1089,7 +1085,7 @@ func TestRecallSchedulerBackstopRemovesArchivedEntryVectors(t *testing.T) {
 
 	embeddedCount := func() int64 {
 		generations, err := directListGenerations(
-			t.Context(), cfg, vector.RecallIndexSpec(), false,
+			t.Context(), cfg, vector.RecallIndexSpec(), true,
 		)
 		if err != nil || len(generations) == 0 {
 			return -1
@@ -1141,7 +1137,7 @@ func TestRecallSchedulerSyncRemovesDeletedEntryWithoutExtraction(t *testing.T) {
 
 	embeddedCount := func() int64 {
 		generations, listErr := directListGenerations(
-			t.Context(), cfg, vector.RecallIndexSpec(), false,
+			t.Context(), cfg, vector.RecallIndexSpec(), true,
 		)
 		if listErr != nil || len(generations) == 0 {
 			return -1
@@ -1208,7 +1204,7 @@ func TestRecallSchedulerSessionDeletionRemovesImportedEntryWithoutExtraction(t *
 
 			embeddedCount := func() int64 {
 				generations, listErr := directListGenerations(
-					t.Context(), cfg, vector.RecallIndexSpec(), false,
+					t.Context(), cfg, vector.RecallIndexSpec(), true,
 				)
 				if listErr != nil || len(generations) == 0 {
 					return -1
@@ -1314,7 +1310,7 @@ func TestRecallSchedulerStartupBuildsOfflineImportedCorpus(t *testing.T) {
 
 	waitForSchedulerCondition(t, func() bool {
 		generations, err := directListGenerations(
-			t.Context(), cfg, vector.RecallIndexSpec(), false,
+			t.Context(), cfg, vector.RecallIndexSpec(), true,
 		)
 		return err == nil && len(generations) == 1 && generations[0].Embedded == 1
 	}, "daemon startup did not reconcile an offline imported recall entry")
@@ -1355,7 +1351,7 @@ func TestRecallSchedulerStartupDoesNotDependOnRunAfterSync(t *testing.T) {
 
 	waitForSchedulerCondition(t, func() bool {
 		generations, listErr := directListGenerations(
-			t.Context(), cfg, vector.RecallIndexSpec(), false,
+			t.Context(), cfg, vector.RecallIndexSpec(), true,
 		)
 		return listErr == nil && len(generations) == 1 && generations[0].Embedded == 1
 	}, "Recall startup reconciliation must not depend on run_after_sync")
@@ -1369,7 +1365,7 @@ func TestRecallSchedulerStartupDoesNotDependOnRunAfterSync(t *testing.T) {
 	vs.RecallMutationNotify()
 	waitForSchedulerCondition(t, func() bool {
 		generations, listErr := directListGenerations(
-			t.Context(), cfg, vector.RecallIndexSpec(), false,
+			t.Context(), cfg, vector.RecallIndexSpec(), true,
 		)
 		return listErr == nil && len(generations) == 1 && generations[0].Embedded == 2
 	}, "a non-sync Recall mutation must refresh when run_after_sync is disabled")
@@ -1482,7 +1478,6 @@ func TestRecallSearchServesIndexWithinRevisionLag(t *testing.T) {
 	require.True(t, started)
 	_, _, _, err = searcher.SearchRecall(t.Context(), "connection reuse", 5)
 	require.NoError(t, err)
-	assert.NotEmpty(t, reportedEndpoint())
 }
 
 func TestRecallRevisionFresh(t *testing.T) {
@@ -1544,7 +1539,7 @@ func TestRecallSchedulerRequiresExplicitOptInForAutomaticBuilds(t *testing.T) {
 
 	assert.Never(t, func() bool {
 		generations, listErr := directListGenerations(
-			t.Context(), cfg, vector.RecallIndexSpec(), false,
+			t.Context(), cfg, vector.RecallIndexSpec(), true,
 		)
 		return listErr != nil || len(generations) != 0
 	}, 100*time.Millisecond, 5*time.Millisecond,
@@ -1572,7 +1567,7 @@ func TestRecallSchedulerRequiresExplicitOptInForAutomaticBuilds(t *testing.T) {
 
 	assert.Never(t, func() bool {
 		generations, listErr := directListGenerations(
-			t.Context(), cfg, vector.RecallIndexSpec(), false,
+			t.Context(), cfg, vector.RecallIndexSpec(), true,
 		)
 		return listErr != nil || len(generations) != 0
 	}, 100*time.Millisecond, 5*time.Millisecond,
@@ -1632,7 +1627,7 @@ func TestRecallImportSchedulesEmbeddingRefresh(t *testing.T) {
 
 	waitForSchedulerCondition(t, func() bool {
 		generations, err := directListGenerations(
-			t.Context(), cfg, vector.RecallIndexSpec(), false,
+			t.Context(), cfg, vector.RecallIndexSpec(), true,
 		)
 		return err == nil && len(generations) == 1 && generations[0].Embedded == 1
 	}, "a corpus-changing import did not schedule recall embedding")

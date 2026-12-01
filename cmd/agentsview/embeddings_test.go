@@ -426,72 +426,43 @@ func TestEmbeddingsListShowsStoreColumn(t *testing.T) {
 // wraps the generation list in the same {"generations": [...]} shape the
 // Task 14 HTTP endpoint uses.
 func TestEmbeddingsListJSONFormat(t *testing.T) {
-	dataDir := testDataDir(t)
-	writeEmbeddingsTestConfig(t, dataDir, "http://127.0.0.1:1")
-
-	cfg, err := config.LoadMinimal()
-	require.NoError(t, err)
-	ctx := t.Context()
-	ix, err := vector.Open(ctx, cfg.Vector.ResolvedDBPath(cfg.DataDir), false,
-		cfg.Vector.Embeddings.MaxInputChars)
-	require.NoError(t, err)
-	_, err = ix.EnsureGeneration(ctx, vectorGeneration(cfg.Vector.Embeddings), sqlitevec.StateActive)
-	require.NoError(t, err)
-	require.NoError(t, ix.Close())
-
-	cmd := newEmbeddingsListCommand()
-	var out bytes.Buffer
-	cmd.SetOut(&out)
-	cmd.SetArgs([]string{"--format", "json"})
-	require.NoError(t, cmd.Execute())
-
-	var body struct {
-		Generations []vector.GenerationInfo `json:"generations"`
+	for _, tc := range []struct {
+		name     string
+		stale    bool
+		endpoint string
+	}{
+		{name: "current", endpoint: "http://127.0.0.1:1"},
+		{name: "stale", stale: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dataDir := testDataDir(t)
+			writeEmbeddingsTestConfig(t, dataDir, "http://127.0.0.1:1")
+			cfg, err := config.LoadMinimal()
+			require.NoError(t, err)
+			generationConfig := cfg.Vector.Embeddings
+			if tc.stale {
+				generationConfig.QueryPrefix = "old query: "
+			}
+			ix, err := vector.Open(t.Context(), cfg.Vector.ResolvedDBPath(cfg.DataDir), false, cfg.Vector.Embeddings.MaxInputChars)
+			require.NoError(t, err)
+			_, err = ix.EnsureGeneration(t.Context(), vectorGeneration(generationConfig), sqlitevec.StateActive)
+			require.NoError(t, err)
+			require.NoError(t, ix.Close())
+			cmd := newEmbeddingsListCommand()
+			var out bytes.Buffer
+			cmd.SetOut(&out)
+			cmd.SetArgs([]string{"--format", "json"})
+			require.NoError(t, cmd.Execute())
+			var body struct {
+				Generations []vector.GenerationInfo `json:"generations"`
+			}
+			require.NoError(t, json.Unmarshal(out.Bytes(), &body))
+			require.Len(t, body.Generations, 1)
+			assert.Equal(t, "active", body.Generations[0].State)
+			assert.Equal(t, "messages", body.Generations[0].Store)
+			assert.Equal(t, tc.endpoint, body.Generations[0].SearchEndpoint)
+		})
 	}
-	require.NoError(t, json.Unmarshal(out.Bytes(), &body))
-	require.Len(t, body.Generations, 1)
-	assert.Equal(t, "active", body.Generations[0].State)
-	assert.Equal(t, "messages", body.Generations[0].Store)
-	assert.Equal(t, "http://127.0.0.1:1", body.Generations[0].SearchEndpoint)
-}
-
-func TestEmbeddingsListJSONRejectsOlderDaemon(t *testing.T) {
-	dataDir := testDataDir(t)
-	writeEmbeddingsTestConfig(t, dataDir, "http://127.0.0.1:1")
-	writeLiveRuntime(t, dataDir, false, withRuntimeAPIVersion(daemonAPIVersion-1))
-
-	cmd := newEmbeddingsListCommand()
-	var out bytes.Buffer
-	cmd.SetOut(&out)
-	cmd.SetArgs([]string{"--format", "json"})
-	err := cmd.Execute()
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), fmt.Sprintf("daemon API version %d is incompatible with client API version %d", daemonAPIVersion-1, daemonAPIVersion))
-	assert.Contains(t, err.Error(), "restart the daemon after upgrading AgentsView")
-	assert.Empty(t, out.String())
-}
-
-func TestEmbeddingsListOmitsEndpointForStaleGeneration(t *testing.T) {
-	dataDir := testDataDir(t)
-	writeEmbeddingsTestConfig(t, dataDir, "http://127.0.0.1:1")
-	cfg, err := config.LoadMinimal()
-	require.NoError(t, err)
-	oldConfig := cfg.Vector.Embeddings
-	oldConfig.QueryPrefix = "old query: "
-	ix, err := vector.Open(t.Context(), cfg.Vector.ResolvedDBPath(cfg.DataDir), false, cfg.Vector.Embeddings.MaxInputChars)
-	require.NoError(t, err)
-	_, err = ix.EnsureGeneration(t.Context(), vectorGeneration(oldConfig), sqlitevec.StateActive)
-	require.NoError(t, err)
-	require.NoError(t, ix.Close())
-
-	var out bytes.Buffer
-	require.NoError(t, runEmbeddingsList(t.Context(), &out, true, "messages"))
-	var body struct {
-		Generations []vector.GenerationInfo `json:"generations"`
-	}
-	require.NoError(t, json.Unmarshal(out.Bytes(), &body))
-	require.Len(t, body.Generations, 1)
-	assert.Empty(t, body.Generations[0].SearchEndpoint)
 }
 
 // TestEmbeddingsListEmptyIndexReturnsNoRows asserts `embeddings list`

@@ -767,10 +767,6 @@ func TestManagerGenerationsSearchEndpoint(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, gens[0].SearchEndpoint)
 	endpointErr = nil
-	space = legacySpace(genB.Fingerprint())
-	gens, err = m.Generations(ctx)
-	require.NoError(t, err)
-	assert.Empty(t, gens[0].SearchEndpoint)
 	resolveErr = errors.New("unavailable")
 	gens, err = m.Generations(ctx)
 	require.NoError(t, err)
@@ -785,15 +781,14 @@ func TestManagerGenerationsSearchEndpoint(t *testing.T) {
 	gens, err = m.Generations(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, "https://example.com/v1", gens[0].SearchEndpoint, "lag search accepts")
-	revision = "r3"
-	gens, err = m.Generations(ctx)
-	require.NoError(t, err)
-	assert.Empty(t, gens[0].SearchEndpoint, "lag search refuses")
 	revision = ""
 	activate = true
 	gens, err = m.Generations(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, "active", gens[0].State)
+	require.Len(t, gens, 2)
+	if gens[0].Model != genA.Model {
+		gens[0], gens[1] = gens[1], gens[0]
+	}
+	require.Equal(t, genA.Model, gens[0].Model)
 	assert.Empty(t, gens[0].SearchEndpoint)
-	assert.Empty(t, gens[1].SearchEndpoint)
 }

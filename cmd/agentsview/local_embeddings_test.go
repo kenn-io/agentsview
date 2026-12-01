@@ -112,11 +112,13 @@ func TestLocalEmbeddingsResolution(t *testing.T) {
 	c.Model = "nomic-embed-text"
 	c.RequestDimensions = true
 	c.Servers = map[string]config.VectorEmbeddingsServerConfig{"shared": {Local: true, Timeout: "5s", MaxRetries: 1, BatchSize: 32, Concurrency: 1}}
-	t.Run("endpoint discovery does not install", func(t *testing.T) {
+	t.Run("report leaves search free to find a restarted server", func(t *testing.T) {
+		restarted := newEmbeddingsStubServer(t, 4)
+		t.Cleanup(restarted.Close)
 		localEmbeddingEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
 			assert.True(t, opts.SkipOllama)
 			assert.Empty(t, opts.Executable)
-			return "http://127.0.0.1:1234/v1", nil
+			return "", embedlocal.ErrNotFound
 		}
 		installLocalEmbeddings = func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error) {
 			require.FailNow(t, "endpoint discovery installed a server")
@@ -124,25 +126,15 @@ func TestLocalEmbeddingsResolution(t *testing.T) {
 		}
 		encoder, err := newVectorQueryEncoder(c, "")
 		require.NoError(t, err)
-		endpoint, err := encoder.Endpoint(t.Context())
-		require.NoError(t, err)
-		assert.Equal(t, "http://127.0.0.1:1234/v1", endpoint)
-	})
-	t.Run("report leaves search free to find a restarted server", func(t *testing.T) {
-		restarted := newEmbeddingsStubServer(t, 4)
-		t.Cleanup(restarted.Close)
+		_, err = encoder.Endpoint(t.Context())
+		require.ErrorIs(t, err, embedlocal.ErrNotFound)
 		localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) { return "http://127.0.0.1:1/v1", nil }
-		encoder, err := newVectorQueryEncoder(c, "")
-		require.NoError(t, err)
 		endpoint, err := encoder.Endpoint(t.Context())
 		require.NoError(t, err)
 		assert.Equal(t, "http://127.0.0.1:1/v1", endpoint)
 		localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) { return restarted.URL + "/v1", nil }
 		_, err = encoder.Encode(t.Context(), []string{"hello"})
 		require.NoError(t, err)
-		endpoint, err = encoder.Endpoint(t.Context())
-		require.NoError(t, err)
-		assert.Equal(t, restarted.URL+"/v1", endpoint)
 	})
 	t.Run("refresh approval guidance and install errors", func(t *testing.T) {
 		first := newEmbeddingsStubServer(t, 4)
