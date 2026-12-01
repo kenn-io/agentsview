@@ -26,16 +26,9 @@
   }
 
   function takeDraft(): Draft | null {
-    const terminalDraft = (history.state as { terminalDraft?: unknown } | null)?.terminalDraft;
-    if (terminalDraft !== undefined) history.replaceState(null, "");
-    if (!terminalDraft || typeof terminalDraft !== "object") return null;
-    const value = terminalDraft as Record<string, unknown>;
-    if (
-      typeof value.mode !== "string" || !["auto", "custom", "clipboard"].includes(value.mode) ||
-      typeof value.bin !== "string" || typeof value.args !== "string"
-    ) return null;
-    const restored = { mode: value.mode, bin: value.bin, args: value.args };
-    return equal(restored, saved) ? null : restored;
+    const terminalDraft = (history.state as { terminalDraft?: Draft } | null)?.terminalDraft;
+    if (terminalDraft) history.replaceState(null, "");
+    return terminalDraft ?? null;
   }
 
   let draft = $state<Draft | null>(takeDraft());
