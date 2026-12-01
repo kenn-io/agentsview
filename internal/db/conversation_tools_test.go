@@ -585,3 +585,14 @@ func TestConversationRepositoriesCheckpoint(t *testing.T) {
 	assert.Empty(t, summaries)
 	assert.Empty(t, others)
 }
+
+func TestConversationRepositoriesSkipTouchWithoutIdentity(t *testing.T) {
+	d := testDB(t)
+	toolSession(t, d, "chat", ToolCall{ToolName: "Read", ToolUseID: "call", RepositoryTouches: []export.ProjectReference{
+		{DisplayLabel: "unknown"},
+		{DisplayLabel: "app", Identity: &export.ProjectIdentity{Key: "app", Kind: export.ProjectKindGitRemote}},
+	}})
+	summaries, _, _ := toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true, Repositories: true})
+	require.Len(t, summaries["chat"].Repositories, 1)
+	assert.Equal(t, "app", summaries["chat"].Repositories[0].DisplayLabel)
+}

@@ -309,7 +309,7 @@ func attachConversationToolSummaries(ctx context.Context, tx *sql.Tx, changes []
 				seen[sessionID] = map[string]bool{}
 			}
 			for _, ref := range refs {
-				if seen[sessionID][ref.Identity.Key] {
+				if ref.Identity == nil || seen[sessionID][ref.Identity.Key] {
 					continue
 				}
 				seen[sessionID][ref.Identity.Key] = true
