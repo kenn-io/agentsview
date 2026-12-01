@@ -11328,7 +11328,7 @@ func (c *Client) GetAPIV1FrictionFindingsWithResponse(ctx context.Context, optio
 	}
 }
 
-// PostAPIV1FrictionLookup Look up historical tool errors by text or key
+// PostAPIV1FrictionLookup Look up historical tool errors by literal text
 func (c *Client) PostAPIV1FrictionLookupWithResponse(ctx context.Context, options *PostAPIV1FrictionLookupRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1FrictionLookupResp, error) {
 	var err error
 	reqParams := runtime.RequestOptionsParameters{
@@ -29713,34 +29713,21 @@ func (d DBDistributionBucketV1) Validate() error {
 }
 
 type DBFrictionErrorOccurrence struct {
-	CallIndex      *int64  `json:"call_index,omitempty"`
-	ErrorKey       *string `json:"error_key,omitempty"`
-	FailingOrdinal int64   `json:"failing_ordinal"`
+	// CallIndex Zero-based tool call index within that message
+	CallIndex int64 `json:"call_index"`
 
-	// Fingerprint Representative fingerprint of the matched pattern
-	Fingerprint string     `json:"fingerprint" validate:"required"`
-	OccurredAt  *time.Time `json:"occurred_at" validate:"required"`
-	SessionID   string     `json:"session_id" validate:"required"`
-	WebURL      *string    `json:"web_url,omitempty"`
+	// FailingOrdinal Ordinal of the message containing the failed tool call
+	FailingOrdinal int64      `json:"failing_ordinal"`
+	OccurredAt     *time.Time `json:"occurred_at" validate:"required"`
+	SessionID      string     `json:"session_id" validate:"required"`
+
+	// Text Stored error text, which may be truncated by the detector
+	Text     string  `json:"text" validate:"required"`
+	ToolName string  `json:"tool_name" validate:"required"`
+	WebURL   *string `json:"web_url,omitempty"`
 }
 
 func (d DBFrictionErrorOccurrence) Validate() error {
-	return runtime.ConvertValidatorError(typesValidator.Struct(d))
-}
-
-type DBFrictionErrorPattern struct {
-	ErrorKey *string `json:"error_key,omitempty"`
-
-	// Fingerprint Filing fingerprint of the most recent matching finding
-	Fingerprint     string  `json:"fingerprint" validate:"required"`
-	LastSeenDate    *string `json:"last_seen_date,omitempty"`
-	OccurrenceCount int64   `json:"occurrence_count"`
-	SessionCount    int64   `json:"session_count"`
-	Title           string  `json:"title" validate:"required"`
-	ToolName        string  `json:"tool_name" validate:"required"`
-}
-
-func (d DBFrictionErrorPattern) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(d))
 }
 

@@ -165,7 +165,7 @@ func TestComputeSessionFrictionOverBudgetIsSkippedWithoutReview(t *testing.T) {
 	)
 	require.NoError(t, err)
 	assert.False(t, reviewed, "an over-budget session must not be reviewed")
-	assert.Equal(t, friction.SkippedRulesVersion, update.RulesVersion)
+	assert.Equal(t, "friction-v2:skipped", update.RulesVersion)
 	assert.Empty(t, update.Findings)
 	assert.NotEmpty(t, update.Hash)
 }
@@ -200,7 +200,7 @@ func TestRefreshFriction(t *testing.T) {
 			ArchiveContent: config.ArchiveContentUsage,
 		}))
 		assert.Zero(t, prepared.Session.FrictionCount)
-		assert.Equal(t, friction.RulesVersion, prepared.Session.FrictionRulesVersion)
+		assert.Equal(t, "friction-v2", prepared.Session.FrictionRulesVersion)
 		assert.NotEqual(t, "stale", prepared.Session.FrictionHash)
 		assert.Equal(t, prepared.Friction.Hash, prepared.Session.FrictionHash)
 	})
@@ -211,7 +211,7 @@ func TestRefreshFriction(t *testing.T) {
 		}
 		require.NoError(t, ingest.RefreshFriction(prepared, ingest.ContentOptions{}))
 		assert.Zero(t, prepared.Session.FrictionCount)
-		assert.Equal(t, friction.SkippedRulesVersion, prepared.Session.FrictionRulesVersion)
+		assert.Equal(t, "friction-v2:skipped", prepared.Session.FrictionRulesVersion)
 	})
 }
 

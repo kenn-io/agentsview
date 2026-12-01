@@ -3,13 +3,15 @@
  */
 
 export interface DbFrictionErrorOccurrence {
-  call_index?: number;
-  error_key?: string;
+  /** Zero-based tool call index within that message */
+  call_index: number;
+  /** Ordinal of the message containing the failed tool call */
   failing_ordinal: number;
-  /** Representative fingerprint of the matched pattern */
-  fingerprint: string;
   /** @nullable */
   occurred_at: string | null;
   session_id: string;
+  /** Stored error text, which may be truncated by the detector */
+  text: string;
+  tool_name: string;
   web_url?: string;
 }

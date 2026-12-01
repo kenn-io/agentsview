@@ -133,12 +133,12 @@ has not linked it in `filing`. Both tools report
 [Friction Log](/docs/configuration/#friction-log) heuristics rather than ground
 truth.
 
-Use `lookup_friction_error` with error text or a returned `ek1:` error key in
-`text`, and an optional exact `tool` name. It returns matching patterns with
-counts and recent failure references. Pass a reference's session ID and failing
-ordinal to `get_messages` to inspect the failure. Lookup searches SQLite and
-ordinary PostgreSQL mirrors. Its case-sensitive literal fallback searches the
-stored error excerpt.
+Use `lookup_friction_error` with a case-sensitive literal substring of the
+stored error text in `text` and an optional exact `tool` name. Each result is
+one observed failure, with its stored text, session ID, message ordinal, and
+zero-based call index. Pass the session ID and failing ordinal to `get_messages`
+to inspect the original message. Lookup supports SQLite and ordinary PostgreSQL
+mirrors.
 
 With `list_sessions`, you can filter by `labels` (every listed label must
 match) and `pr` (`owner/repo`, `owner/repo#123`, or

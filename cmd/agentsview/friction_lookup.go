@@ -18,9 +18,9 @@ func newFrictionLookupCommand() *cobra.Command {
 	var asJSON bool
 	var format string
 	cmd := &cobra.Command{
-		Use:          "lookup [error-text-or-key]",
+		Use:          "lookup [error-text]",
 		Short:        "Find matching historical tool errors",
-		Long:         "Look up an archived tool error by text or key. With no argument, read the error from stdin.",
+		Long:         "Find archived tool errors by a literal text substring. With no argument, read the text from stdin.",
 		Args:         cobra.MaximumNArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -56,28 +56,22 @@ func newFrictionLookupCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&query.Tool, "tool", "", "Exact tool name")
-	cmd.Flags().IntVar(&query.Limit, "limit", 0, "Maximum patterns and occurrence references, each (default 20, max 100)")
+	cmd.Flags().IntVar(&query.Limit, "limit", 0, "Maximum matching failures (default 20, max 100)")
 	cmd.Flags().StringVar(&format, "format", "table", "Output format: table or json")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Print JSON (alias for --format json)")
 	return cmd
 }
 
 func printFrictionLookup(w io.Writer, out *db.FrictionLookupResult) error {
-	if len(out.Patterns) == 0 {
+	if len(out.Occurrences) == 0 {
 		_, err := fmt.Fprintln(w, "(no matching friction errors)")
 		return err
 	}
 	tw := tabwriter.NewWriter(w, 0, 2, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "COUNT\tSESSIONS\tLAST SEEN\tTITLE")
-	for _, p := range out.Patterns {
-		_, _ = fmt.Fprintf(tw, "%d\t%d\t%s\t%s\n", p.OccurrenceCount, p.SessionCount,
-			sanitizeTerminal(p.LastSeenDate), sanitizeTerminal(p.Title))
-	}
-	if len(out.Occurrences) > 0 {
-		_, _ = fmt.Fprintln(tw, "\nSESSION\tFAILING MSG")
-		for _, o := range out.Occurrences {
-			_, _ = fmt.Fprintf(tw, "%s\t%d\n", sanitizeTerminal(o.SessionID), o.FailingOrdinal)
-		}
+	_, _ = fmt.Fprintln(tw, "SESSION\tFAILING MSG\tCALL\tTOOL\tERROR")
+	for _, o := range out.Occurrences {
+		_, _ = fmt.Fprintf(tw, "%s\t%d\t%d\t%s\t%q\n", sanitizeTerminal(o.SessionID), o.FailingOrdinal,
+			o.CallIndex, sanitizeTerminal(o.ToolName), sanitizeTerminal(o.Text))
 	}
 	return tw.Flush()
 }

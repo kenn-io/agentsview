@@ -46,7 +46,7 @@ func TestLookupFrictionErrorTool(t *testing.T) {
 		{"found", map[string]any{"text": "TS2322", "tool": "Bash", "limit": 1}, 1, false},
 		{"no match", map[string]any{"text": "TS2322", "tool": "Edit"}, 0, false},
 		{"missing text", map[string]any{}, 0, true},
-		{"truecolor only", map[string]any{"text": "\x1b[38:2::1:2:3m"}, 0, true},
+		{"different line", map[string]any{"text": "main.ts:8:1: error TS2322"}, 0, false},
 		{"blank text", map[string]any{"text": "  "}, 0, true},
 		{"large limit", map[string]any{"text": "TS2322", "limit": 101}, 0, true},
 	} {
@@ -61,12 +61,12 @@ func TestLookupFrictionErrorTool(t *testing.T) {
 			require.NoError(t, err)
 			var out db.FrictionLookupResult
 			require.NoError(t, json.Unmarshal(b, &out))
-			require.Len(t, out.Patterns, tc.want)
 			require.Len(t, out.Occurrences, tc.want)
 			if tc.want > 0 {
 				assert.Equal(t, "claude:compiler-error", out.Occurrences[0].SessionID)
-				assert.Equal(t, out.Patterns[0].ErrorKey, out.Occurrences[0].ErrorKey)
+				assert.Equal(t, dbtest.FrictionErrorText, out.Occurrences[0].Text)
 				assert.Equal(t, 1, out.Occurrences[0].FailingOrdinal)
+				assert.Zero(t, out.Occurrences[0].CallIndex)
 			}
 		})
 	}
@@ -78,7 +78,7 @@ func TestRemoteFrictionLookupCatalog(t *testing.T) {
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				assert.Equal(t, "/api/v1/friction/lookup", r.URL.Path)
 				w.Header().Set("Content-Type", "application/json")
-				_, _ = fmt.Fprint(w, `{"patterns":[],"occurrences":[]}`)
+				_, _ = fmt.Fprint(w, `{"occurrences":[]}`)
 			}))
 			t.Cleanup(ts.Close)
 			svc := servicehttp.NewHTTPBackendForServer(ts.URL, "", servicehttp.HTTPServerCapabilities{APIVersion: version, FrictionReadable: true})

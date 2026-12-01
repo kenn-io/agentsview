@@ -1620,16 +1620,13 @@ components:
       additionalProperties: false
       properties:
         call_index:
+          description: Zero-based tool call index within that message
           format: int64
           type: integer
-        error_key:
-          type: string
         failing_ordinal:
+          description: Ordinal of the message containing the failed tool call
           format: int64
           type: integer
-        fingerprint:
-          description: Representative fingerprint of the matched pattern
-          type: string
         occurred_at:
           format: date-time
           type:
@@ -1637,57 +1634,38 @@ components:
             - "null"
         session_id:
           type: string
-        web_url:
-          type: string
-      required:
-        - fingerprint
-        - session_id
-        - failing_ordinal
-        - occurred_at
-      type: object
-    DbFrictionErrorPattern:
-      additionalProperties: false
-      properties:
-        error_key:
-          type: string
-        fingerprint:
-          description: Filing fingerprint of the most recent matching finding
-          type: string
-        last_seen_date:
-          type: string
-        occurrence_count:
-          format: int64
-          type: integer
-        session_count:
-          format: int64
-          type: integer
-        title:
+        text:
+          description: Stored error text, which may be truncated by the detector
           type: string
         tool_name:
           type: string
+        web_url:
+          type: string
       required:
-        - fingerprint
+        - session_id
+        - failing_ordinal
+        - call_index
         - tool_name
-        - title
-        - occurrence_count
-        - session_count
+        - text
+        - occurred_at
       type: object
     DbFrictionLookupQuery:
       additionalProperties: false
       properties:
         limit:
-          description: Maximum patterns and occurrence references, each (default 20)
+          description: Maximum matching failures (default 20)
           format: int64
           maximum: 100
           minimum: 0
           type: integer
         text:
-          description: Error text, exact ek1 error key, or exact fl1 fingerprint
+          description: Case-sensitive literal substring of the stored error text
           maxLength: 65536
           minLength: 1
           type: string
         tool:
           description: Exact tool name; omit to search across tools
+          maxLength: 256
           type: string
       required:
         - text
@@ -1699,12 +1677,7 @@ components:
           items:
             $ref: "#/components/schemas/DbFrictionErrorOccurrence"
           type: array
-        patterns:
-          items:
-            $ref: "#/components/schemas/DbFrictionErrorPattern"
-          type: array
       required:
-        - patterns
         - occurrences
       type: object
     DbHeatmapEntry:
@@ -15564,7 +15537,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Gateway Timeout
-      summary: Look up historical tool errors by text or key
+      summary: Look up historical tool errors by literal text
       tags:
         - Friction
   /api/v1/friction/patterns:

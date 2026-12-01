@@ -31,7 +31,7 @@ func (s *Server) registerFrictionRoutes() {
 		"Get friction digest as Markdown", "text/markdown", s.humaFrictionDigestMarkdown)
 	s.get(group, "/friction/findings", "List friction findings", s.humaListFrictionFindings)
 	s.get(group, "/friction/patterns", "List friction patterns", s.humaListFrictionPatterns)
-	s.post(group, "/friction/lookup", "Look up historical tool errors by text or key", s.humaLookupFrictionErrors)
+	s.post(group, "/friction/lookup", "Look up historical tool errors by literal text", s.humaLookupFrictionErrors)
 	s.postLong(group, "/friction/run", "Run friction review", s.humaRunFrictionReview)
 	s.post(group, "/diagnostics", "Append a diagnostic", s.humaAppendDiagnostic)
 	s.registerFrictionIssueRoutes(group)

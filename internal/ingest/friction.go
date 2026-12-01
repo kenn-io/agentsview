@@ -64,7 +64,6 @@ func ComputeSessionFriction(
 			Detector:       sig.Detector,
 			MessageOrdinal: sig.Ordinal,
 			CallIndex:      sig.CallIndex,
-			ErrorKey:       sig.ErrorKey,
 			ToolName:       sig.ToolName,
 			Label:          sig.Label,
 			Text:           sig.Text,

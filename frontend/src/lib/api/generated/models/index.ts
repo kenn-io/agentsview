@@ -70,7 +70,6 @@ export * from "./dbDistributionBucket.ts";
 export * from "./dbDistributionBucketV1.ts";
 export * from "./dbExtractProgressStats.ts";
 export * from "./dbFrictionErrorOccurrence.ts";
-export * from "./dbFrictionErrorPattern.ts";
 export * from "./dbFrictionLookupQuery.ts";
 export * from "./dbFrictionLookupResult.ts";
 export * from "./dbHeatmapEntry.ts";

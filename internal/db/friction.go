@@ -29,7 +29,6 @@ type FrictionFinding struct {
 	Evidence       string
 	Title          string
 	Fingerprint    string
-	ErrorKey       string
 	OccurredAt     *time.Time
 	Seq            int
 	RulesVersion   string
@@ -60,7 +59,7 @@ func FrictionHash(
 		buf = append(buf, f...)
 		h.Write(buf)
 	}
-	write("friction-hash-v2")
+	write("friction-hash-v1")
 	write(rulesVersion)
 	write(strconv.Itoa(len(findings)))
 	for _, f := range findings {
@@ -74,7 +73,6 @@ func FrictionHash(
 		write(f.Evidence)
 		write(f.Title)
 		write(f.Fingerprint)
-		write(f.ErrorKey)
 		write(formatFrictionTime(f.OccurredAt))
 		write(strconv.Itoa(f.Seq))
 	}
@@ -153,27 +151,26 @@ func replaceSessionFrictionRowsTx(
 			return false, fmt.Errorf("deleting friction findings for %s: %w", sessionID, err)
 		}
 	}
-	// Keep each statement below 999 variables.
-	const cols = 15
-	const rowsPerStmt = 999 / cols
+	// Fourteen parameters per row keep each statement below 999 variables.
+	const rowsPerStmt = 70
 	sessionArg, rulesArg := any(sessionID), any(u.RulesVersion)
 	for start := 0; start < len(u.Findings); start += rowsPerStmt {
 		batch := u.Findings[start:min(start+rowsPerStmt, len(u.Findings))]
-		args := make([]any, 0, len(batch)*cols)
+		args := make([]any, 0, len(batch)*14)
 		for i := range batch {
 			f := &batch[i]
 			args = append(args,
 				sessionArg, f.Kind, f.Detector, f.MessageOrdinal, f.CallIndex,
 				f.ToolName, f.Label, f.Text, f.Evidence, f.Title, f.Fingerprint,
-				frictionTimeArg(f.OccurredAt), f.Seq, rulesArg, f.ErrorKey,
+				frictionTimeArg(f.OccurredAt), f.Seq, rulesArg,
 			)
 		}
 		if _, err := tx.Exec(`
 			INSERT INTO friction_findings (
 				session_id, kind, detector, message_ordinal, call_index,
 				tool_name, label, text, evidence, title, fingerprint,
-				occurred_at, seq, rules_version, error_key
-			) VALUES `+multiRowPlaceholders(len(batch), cols), args...,
+				occurred_at, seq, rules_version
+			) VALUES `+multiRowPlaceholders(len(batch), 14), args...,
 		); err != nil {
 			return false, fmt.Errorf("inserting friction finding for %s: %w", sessionID, err)
 		}
@@ -290,7 +287,7 @@ func (db *DB) SessionFrictionFindings(
 	rows, err := db.getReader().QueryContext(ctx, `
 		SELECT session_id, kind, detector, message_ordinal, call_index,
 		       tool_name, label, text, evidence, title, fingerprint,
-		       occurred_at, seq, rules_version, error_key
+		       occurred_at, seq, rules_version
 		FROM friction_findings
 		WHERE session_id = ?
 		ORDER BY seq, id`, sessionID)
@@ -305,7 +302,6 @@ func (db *DB) SessionFrictionFindings(
 			&f.SessionID, &f.Kind, &f.Detector, &f.MessageOrdinal,
 			&f.CallIndex, &f.ToolName, &f.Label, &f.Text, &f.Evidence,
 			&f.Title, &f.Fingerprint, &occurred, &f.Seq, &f.RulesVersion,
-			&f.ErrorKey,
 		); err != nil {
 			return nil, fmt.Errorf("scanning friction finding: %w", err)
 		}

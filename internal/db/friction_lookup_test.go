@@ -2,7 +2,6 @@ package db
 
 import (
 	"context"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -13,33 +12,31 @@ import (
 	"go.kenn.io/agentsview/internal/friction"
 )
 
-func lookupFinding(tool, text string, ordinal int, at time.Time) FrictionFinding {
-	s := friction.Signal{Kind: friction.KindError, ToolName: tool, Text: text}
-	return FrictionFinding{
-		Kind: string(s.Kind), Detector: friction.DetectorError, ToolName: tool, Text: text,
-		MessageOrdinal: new(ordinal), CallIndex: new(0), OccurredAt: &at,
-		Title: s.Title(), Fingerprint: s.Fingerprint(), ErrorKey: friction.ErrorKey(tool, text),
-		Seq: ordinal,
-	}
-}
-
 func TestLookupFrictionErrors(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	base := time.Date(2026, 9, 16, 12, 0, 0, 0, time.UTC)
-	first := lookupFinding("Bash", "error[E0277]: first output", 1, base)
-	latest := lookupFinding("Bash", "error[E0277]: latest output", 2, base.Add(time.Millisecond))
-	repeated := lookupFinding("Bash", "error[E0277]: different output", 8, base.Add(-time.Second))
-	other := lookupFinding("exec", "error[E0277]: elsewhere", 0, base.AddDate(0, 0, -1))
-	legacy := lookupFinding("Bash", "old failure: missing 100% of input", 0, base)
-	legacy.ErrorKey = ""
+	first := FrictionFinding{
+		Kind: "error", Detector: "error", ToolName: "Bash", Text: "failed at 100%",
+		MessageOrdinal: new(1), CallIndex: new(0), OccurredAt: &base,
+	}
+	latest := first
+	latest.OccurredAt = new(base.Add(time.Millisecond))
+	latest.CallIndex = new(1)
+	latest.Seq = 1
+	unlocated := latest
+	unlocated.CallIndex = nil
+	unlocated.Seq = 2
+	nonError := first
+	nonError.Kind = "correction"
+	nonError.Seq = 3
 	for _, seed := range []struct {
 		id   string
 		rows []FrictionFinding
 	}{
-		{"a", []FrictionFinding{first, repeated, legacy}},
-		{"b", []FrictionFinding{latest, other}},
-		{"trashed", []FrictionFinding{latest}},
+		{"a", []FrictionFinding{first, latest, unlocated, nonError}},
+		{"b", []FrictionFinding{first}},
+		{"trashed", []FrictionFinding{first}},
 	} {
 		insertSession(t, d, seed.id, "proj")
 		require.NoError(t, d.replaceSessionFriction(ctx, seed.id, seed.rows, friction.RulesVersion,
@@ -48,111 +45,33 @@ func TestLookupFrictionErrors(t *testing.T) {
 	_, err := d.getWriter().ExecContext(ctx, "UPDATE sessions SET deleted_at = ? WHERE id = 'trashed'", base.Format(time.RFC3339))
 	require.NoError(t, err)
 
-	for _, tc := range []struct {
-		name, text, tool string
-		limit            int
-		fingerprints     []string
-		ordinals         []int
-	}{
-		{"across tools", "E0277", "", 0, []string{latest.Fingerprint, other.Fingerprint}, []int{2, 1, 8, 0}},
-		{"exact tool", "E0277", "Bash", 0, []string{latest.Fingerprint}, []int{2, 1, 8}},
-		{"stable key", first.ErrorKey, "", 0, []string{latest.Fingerprint}, []int{2, 1, 8}},
-		{"wrong tool", "E0277", "bash", 0, nil, nil},
-		{"bounded", "E0277", "", 1, []string{latest.Fingerprint}, []int{2}},
-		{"exact fingerprint", first.Fingerprint, "", 0, []string{first.Fingerprint}, []int{1}},
-		{"legacy substring", "100%", "", 0, []string{legacy.Fingerprint}, []int{0}},
-		{"no wildcard", "missing %", "", 0, nil, nil},
-		{"no match", "TS2322", "", 0, nil, nil},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := d.LookupFrictionErrors(t.Context(), FrictionLookupQuery{Text: tc.text, Tool: tc.tool, Limit: tc.limit})
-			require.NoError(t, err)
-			require.Len(t, got.Patterns, len(tc.fingerprints))
-			require.Len(t, got.Occurrences, len(tc.ordinals))
-			for i, want := range tc.fingerprints {
-				assert.Equal(t, want, got.Patterns[i].Fingerprint)
-			}
-			for i, want := range tc.ordinals {
-				assert.Equal(t, want, got.Occurrences[i].FailingOrdinal)
-			}
-		})
-	}
-	got, err := d.LookupFrictionErrors(ctx, FrictionLookupQuery{Text: "E0277", Limit: 1})
+	readOnly, err := OpenReadOnly(ctx, d.Path())
 	require.NoError(t, err)
-	require.Len(t, got.Patterns, 1)
-	assert.Equal(t, FrictionErrorPattern{
-		Fingerprint: latest.Fingerprint, ErrorKey: latest.ErrorKey, Title: latest.Title, ToolName: "Bash",
-		LastSeenDate: "2026-09-16", OccurrenceCount: 3, SessionCount: 2,
-	}, got.Patterns[0])
-	require.Len(t, got.Occurrences, 1)
-	assert.Equal(t, FrictionErrorOccurrence{
-		Fingerprint: latest.Fingerprint, ErrorKey: latest.ErrorKey, SessionID: "b",
-		FailingOrdinal: 2, CallIndex: new(0), OccurredAt: latest.OccurredAt,
-	}, got.Occurrences[0])
+	t.Cleanup(func() { require.NoError(t, readOnly.CloseContext(context.WithoutCancel(ctx))) })
+	q := FrictionLookupQuery{Text: "100%"}
+	want := []FrictionErrorOccurrence{
+		{SessionID: "a", FailingOrdinal: 1, CallIndex: 1, ToolName: "Bash", Text: latest.Text, OccurredAt: latest.OccurredAt},
+		{SessionID: "a", FailingOrdinal: 1, CallIndex: 0, ToolName: "Bash", Text: first.Text, OccurredAt: first.OccurredAt},
+		{SessionID: "b", FailingOrdinal: 1, CallIndex: 0, ToolName: "Bash", Text: first.Text, OccurredAt: first.OccurredAt},
+	}
+	for _, store := range []*DB{d, readOnly} {
+		got, err := store.LookupFrictionErrors(ctx, q)
+		require.NoError(t, err)
+		assert.Equal(t, want, got.Occurrences)
+	}
 
-	_, err = d.LookupFrictionErrors(ctx, FrictionLookupQuery{Text: "\x1b[38:2::1:2:3m"})
-	require.ErrorIs(t, err, ErrInvalidFrictionLookup)
-	_, err = d.LookupFrictionErrors(ctx, FrictionLookupQuery{Text: "E0277", Tool: strings.Repeat("é", 129)})
+	limited, err := d.LookupFrictionErrors(ctx, FrictionLookupQuery{Text: "failed at", Limit: 1})
+	require.NoError(t, err)
+	assert.Equal(t, want[:1], limited.Occurrences)
+	noTrim, err := d.LookupFrictionErrors(ctx, FrictionLookupQuery{Text: " 100% "})
+	require.NoError(t, err)
+	assert.Empty(t, noTrim.Occurrences)
+	_, err = d.LookupFrictionErrors(ctx, FrictionLookupQuery{Text: "100%", Tool: strings.Repeat("é", 129)})
 	require.ErrorIs(t, err, ErrInvalidFrictionLookup)
 
 	// A transcript edit invalidates old coordinates until review catches up.
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "b", []Message{{SessionID: "b", Ordinal: 0, Role: "user", Content: "new text"}}))
-	stale, err := d.LookupFrictionErrors(ctx, FrictionLookupQuery{Text: "E0277", Tool: "Bash"})
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "a", []Message{{SessionID: "a", Ordinal: 0, Role: "user", Content: "new text"}}))
+	stale, err := readOnly.LookupFrictionErrors(ctx, q)
 	require.NoError(t, err)
-	require.Len(t, stale.Patterns, 1)
-	assert.Equal(t, 3, stale.Patterns[0].OccurrenceCount)
-	require.Len(t, stale.Occurrences, 2)
-	assert.Equal(t, "a", stale.Occurrences[0].SessionID)
-	assert.Equal(t, "a", stale.Occurrences[1].SessionID)
-}
-
-func TestFrictionLookupMigratesOldArchive(t *testing.T) {
-	ctx := t.Context()
-	path := filepath.Join(t.TempDir(), "session.db")
-	open := func() *DB {
-		d, err := Open(ctx, path)
-		require.NoError(t, err)
-		t.Cleanup(func() { require.NoError(t, d.CloseContext(context.WithoutCancel(ctx))) })
-		return d
-	}
-	d := open()
-	insertSession(t, d, "old", "proj")
-	f := lookupFinding("Bash", "error[E0277]: bad type", 0, time.Now().UTC())
-	key := f.ErrorKey
-	f.ErrorKey = ""
-	require.NoError(t, d.replaceSessionFriction(ctx, "old", []FrictionFinding{f}, "friction-v2", "legacy-hash"))
-	for _, stmt := range []string{
-		"DROP INDEX idx_friction_error_lookup",
-		"ALTER TABLE friction_findings DROP COLUMN error_key",
-	} {
-		_, err := d.getWriter().ExecContext(ctx, stmt)
-		require.NoError(t, err)
-	}
-	require.NoError(t, d.CloseContext(ctx))
-
-	readOnly, err := OpenReadOnly(ctx, path)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, readOnly.CloseContext(context.WithoutCancel(ctx))) })
-	q := FrictionLookupQuery{Text: f.Fingerprint}
-	before, err := readOnly.LookupFrictionErrors(ctx, q)
-	require.NoError(t, err)
-	require.Len(t, before.Patterns, 1)
-	assert.Empty(t, before.Patterns[0].ErrorKey)
-	require.Len(t, before.Occurrences, 1)
-	assert.Equal(t, "old", before.Occurrences[0].SessionID)
-	missing, err := readOnly.LookupFrictionErrors(ctx, FrictionLookupQuery{Text: key})
-	require.NoError(t, err)
-	assert.Empty(t, missing.Patterns)
-	require.NoError(t, readOnly.CloseContext(ctx))
-
-	for range 2 {
-		d = open()
-		after, err := d.LookupFrictionErrors(ctx, q)
-		require.NoError(t, err)
-		assert.Equal(t, before, after)
-		ids, err := d.StaleFrictionSessions(ctx, 20)
-		require.NoError(t, err)
-		assert.Equal(t, []string{"old"}, ids, "the existing backfill must revisit this session")
-		require.NoError(t, d.CloseContext(ctx))
-	}
+	assert.Equal(t, want[2:], stale.Occurrences)
 }

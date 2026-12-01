@@ -31,7 +31,6 @@ func DetectErrors(msgs []Message, subjectID string) []Signal {
 			ToolName:    toolName,
 			Ordinal:     new(m.Ordinal),
 			CallIndex:   new(m.CallIndex),
-			ErrorKey:    ErrorKey(toolName, m.Text),
 			OccurredAt:  m.Timestamp,
 		})
 	}

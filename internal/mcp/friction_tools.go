@@ -73,9 +73,9 @@ func (t *toolset) frictionDigest(
 // --- lookup_friction_error ---
 
 type frictionLookupIn struct {
-	Text  string `json:"text" jsonschema:"Error text, an exact ek1 error key, or an exact fl1 fingerprint."`
+	Text  string `json:"text" jsonschema:"Case-sensitive literal substring of the stored error text."`
 	Tool  string `json:"tool,omitempty" jsonschema:"Exact tool name; omit to search across tools."`
-	Limit int    `json:"limit,omitempty" jsonschema:"Maximum patterns and occurrence references, each (default 20, max 100)."`
+	Limit int    `json:"limit,omitempty" jsonschema:"Maximum matching failures (default 20, max 100)."`
 }
 
 func (t *toolset) lookupFrictionError(

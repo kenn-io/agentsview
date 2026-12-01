@@ -106,8 +106,7 @@ func frictionFixture(sessionID string) []FrictionFinding {
 			MessageOrdinal: &ord, CallIndex: &call, ToolName: "Bash",
 			Text:  `{"error":"boom","success":false}`,
 			Title: "[friction/error] Bash: boom", Fingerprint: "fl1:bb",
-			ErrorKey: friction.ErrorKey("Bash", "boom"),
-			Seq:      1,
+			Seq: 1,
 		},
 		{
 			SessionID: sessionID, Kind: "pattern",
@@ -218,10 +217,6 @@ func TestFrictionHash(t *testing.T) {
 			f[2].MessageOrdinal = &zero
 			return f, friction.RulesVersion
 		}},
-		{"error key", func(f []FrictionFinding) ([]FrictionFinding, string) {
-			f[1].ErrorKey = friction.ErrorKey("Bash", "different")
-			return f, friction.RulesVersion
-		}},
 		{"order", func(f []FrictionFinding) ([]FrictionFinding, string) {
 			f[0], f[1] = f[1], f[0]
 			return f, friction.RulesVersion
@@ -258,7 +253,7 @@ func TestFrictionHashEncoding(t *testing.T) {
 	}}
 	// Fixed digests of the length-prefixed UTF-8 fields. Encoding changes would
 	// otherwise make unchanged findings trigger another mirror push.
-	assert.Equal(t, "b79414062676d5b7ab0b4186f48752f7a568ffb3c0fbb662133dcd7965e8f466",
+	assert.Equal(t, "ac8a122b3470eb85ca9ad372af8e804b76a25f2779b9ea9a8ea95d047e58604f",
 		FrictionHash(findings, "rules-a"))
 }
 

@@ -36,8 +36,8 @@ func TestFrictionLookupCLI(t *testing.T) {
 		{"argument", []string{"--json", "--tool", "Bash", "TS2322"}, "", true, ""},
 		{"daemon disabled", []string{"TS2322"}, "", false, "daemon autostart is disabled"},
 		{"no match", []string{"--json", "--tool", "Edit", "TS2322"}, "", true, ""},
-		{"multiline stdin over HTTP", []string{"--format=json", "--limit=1"}, "src.ts:8:1: error TS2322: different\nmore detail\n", true, ""},
-		{"truecolor only", nil, "\x1b[38:2::1:2:3m", false, "text must be nonblank"},
+		{"multiline stdin over HTTP", []string{"--format=json", "--limit=1"}, "incompatible type\ncheck the assignment", true, ""},
+		{"different source location", []string{"--json", "main.ts:8:1: error TS2322"}, "", true, ""},
 		{"blank stdin", nil, " \n", false, "text must be nonblank"},
 		{"oversize stdin", nil, strings.Repeat("x", db.MaxFrictionLookupText+1), false, "at most"},
 		{"invalid limit", []string{"--limit=101", "TS2322"}, "", false, "limit must be between"},
@@ -64,15 +64,16 @@ func TestFrictionLookupCLI(t *testing.T) {
 			require.NoError(t, err, stderr.String())
 			var result db.FrictionLookupResult
 			require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
-			if tc.name == "no match" {
-				assert.JSONEq(t, `{"patterns":[],"occurrences":[]}`, stdout.String())
+			if tc.name == "no match" || tc.name == "different source location" {
+				assert.JSONEq(t, `{"occurrences":[]}`, stdout.String())
 				return
 			}
-			require.Len(t, result.Patterns, 1)
 			require.Len(t, result.Occurrences, 1)
-			assert.Equal(t, "Bash", result.Patterns[0].ToolName)
+			assert.Equal(t, "Bash", result.Occurrences[0].ToolName)
+			assert.Equal(t, dbtest.FrictionErrorText, result.Occurrences[0].Text)
 			assert.Equal(t, "claude:compiler-error", result.Occurrences[0].SessionID)
 			assert.Equal(t, 1, result.Occurrences[0].FailingOrdinal)
+			assert.Zero(t, result.Occurrences[0].CallIndex)
 			if tc.remote {
 				assert.Equal(t, ts.URL+"/sessions/claude/compiler-error?msg=1", result.Occurrences[0].WebURL)
 			}
