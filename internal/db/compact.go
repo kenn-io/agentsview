@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cenkalti/backoff/v7"
@@ -48,6 +49,8 @@ const (
 var (
 	compactTestHookDuringBuild  func()
 	compactTestHookAfterInstall func()
+	linkCompactFile             = linkStagedFile
+	compactCheckSpace           = checkCompactSpace
 )
 
 // removeCompactManifest indirects manifest deletion so tests can inject a
@@ -94,8 +97,40 @@ type CompactEstimate struct {
 // CompactOptions controls where the staged archive is built and whether the
 // original database is retained after a successful replacement.
 type CompactOptions struct {
-	StagingDir string `json:"staging_dir"`
-	KeepBackup bool   `json:"keep_backup"`
+	StagingDir   string                   `json:"staging_dir"`
+	KeepBackup   bool                     `json:"keep_backup"`
+	RunExclusive func(func() error) error `json:"-"`
+	Progress     func(CompactProgress)    `json:"-"`
+}
+
+type CompactProgress struct {
+	Phase      string `json:"phase"`
+	Bytes      int64  `json:"bytes"`
+	TotalBytes int64  `json:"total_bytes"`
+}
+
+type compactReporter struct {
+	mu        sync.Mutex
+	send      func(CompactProgress)
+	phase     string
+	last      time.Time
+	completed bool
+}
+
+func (r *compactReporter) report(phase string, bytes, total int64) {
+	if r.send == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if total > 0 && bytes > total {
+		bytes = total
+	}
+	complete := total > 0 && bytes >= total
+	if phase != r.phase || (complete && !r.completed) || time.Since(r.last) >= time.Second {
+		r.send(CompactProgress{Phase: phase, Bytes: bytes, TotalBytes: total})
+		r.phase, r.last, r.completed = phase, time.Now(), complete
+	}
 }
 
 // CompactResult is the observable result of a staged archive replacement.
@@ -326,11 +361,11 @@ func (db *DB) Compact(ctx context.Context, options CompactOptions) (result Compa
 		return result, ErrWriterClosed
 	}
 
-	result.Before, err = db.EstimateCompact(ctx)
+	estimate, err := db.EstimateCompact(ctx)
 	if err != nil {
 		return result, fmt.Errorf("estimate archive compaction: %w", err)
 	}
-	op, err := db.prepareCompactStaging(options, result.Before)
+	op, err := db.prepareCompactStaging(options, estimate)
 	if err != nil {
 		return result, err
 	}
@@ -346,33 +381,65 @@ func (db *DB) Compact(ctx context.Context, options CompactOptions) (result Compa
 		_ = os.Remove(op.opDir)
 		return result, fmt.Errorf("remove deleted conversation records: %w", err)
 	}
+	reporter := &compactReporter{send: options.Progress}
+	entered := false
+	work := func() error { entered = true; return db.compactLocked(ctx, op, &result, reporter) }
+	if options.RunExclusive != nil {
+		err = options.RunExclusive(work)
+	} else {
+		err = work()
+	}
+	if err != nil {
+		if !entered {
+			err = errors.Join(err, removeIfExists(op.opDir))
+		} else if !db.writerClosed.Load() {
+			reporter.report("aborted", 0, 0)
+		}
+		return result, err
+	}
+	if op.options.KeepBackup {
+		result.BackupPath = op.backupPath
+	}
+	db.cleanupCommittedCompact(op)
+	return result, nil
+}
+
+func (db *DB) compactLocked(ctx context.Context, op *compactOperation, result *CompactResult, reporter *compactReporter) error {
+	var err error
+	reporter.report("pausing", 0, 0)
 	if err := db.CloseWriter(); err != nil {
 		primary := fmt.Errorf("close archive writer for compaction: %w", err)
-		_ = os.Remove(op.opDir)
-		if rerr := db.ReopenWriter(); rerr != nil {
-			return result, errors.Join(primary, fmt.Errorf(
-				"reopen archive writer after failed compaction barrier: %w", rerr))
-		}
-		return result, primary
+		cleanupErr := removeIfExists(op.opDir)
+		reopenErr := db.ReopenWriter()
+		return errors.Join(primary, cleanupErr, reopenErr)
 	}
 
-	if err := db.buildCompactCandidate(ctx, op); err != nil {
+	result.Before, err = db.EstimateCompact(ctx)
+	if err == nil {
+		err = compactCheckSpace(db.path, op.stagingDir, result.Before)
+	}
+	if err != nil {
+		cleanupErr := removeIfExists(op.opDir)
+		reopenErr := db.ReopenWriter()
+		return errors.Join(fmt.Errorf("check archive before compaction: %w", err), cleanupErr, reopenErr)
+	}
+	if err := db.buildCompactCandidate(ctx, op, result.Before, reporter); err != nil {
 		// Remove the staged artifacts and manifest while the barrier still
 		// bars every write, then restore write service on the untouched
 		// original. The order matters: a write that landed while a prepared
 		// manifest survived could be discarded by startup recovery.
 		primary := db.abortCompactBeforeInstall(err, op)
 		if berr := compactManifestSettled(op.manifestPath); berr != nil {
-			return result, errors.Join(primary, berr)
+			return errors.Join(primary, berr)
 		}
 		if rerr := db.ReopenWriter(); rerr != nil {
-			return result, errors.Join(primary, fmt.Errorf(
+			return errors.Join(primary, fmt.Errorf(
 				"reopen archive writer after compaction failure: %w", rerr))
 		}
-		return result, primary
+		return primary
 	}
 	if err := db.installCompactCandidate(ctx, op); err != nil {
-		return result, err
+		return err
 	}
 	if compactTestHookAfterInstall != nil {
 		compactTestHookAfterInstall()
@@ -382,28 +449,24 @@ func (db *DB) Compact(ctx context.Context, options CompactOptions) (result Compa
 	// the caller (an HTTP request, a Ctrl-C'd CLI) has gone away.
 	opCtx := context.WithoutCancel(ctx)
 	if err := db.verifyReopenedArchive(opCtx, op.verification); err != nil {
-		return result, db.rollbackCompactInstall(opCtx,
+		return db.rollbackCompactInstall(opCtx,
 			fmt.Errorf("verify reopened archive: %w", err), op)
 	}
-	op.manifest.Phase = compactPhaseCommitted
-	if err := writeCompactManifest(op.manifestPath, op.manifest); err != nil {
-		return result, db.rollbackCompactInstall(opCtx,
-			fmt.Errorf("record committed archive compaction: %w", err), op)
-	}
-	// Commit point: the compacted archive is authoritative from here on.
-	db.writerClosed.Store(false)
-
 	if after, aerr := db.EstimateCompact(opCtx); aerr != nil {
 		log.Printf("compact: measuring compacted archive: %v", aerr)
 	} else {
 		result.After = after
 		result.ReclaimedBytes = result.Before.TotalBytes - after.TotalBytes
 	}
-	if op.options.KeepBackup {
-		result.BackupPath = op.backupPath
+	op.manifest.Phase = compactPhaseCommitted
+	if err := writeCompactManifest(op.manifestPath, op.manifest); err != nil {
+		return db.rollbackCompactInstall(opCtx,
+			fmt.Errorf("record committed archive compaction: %w", err), op)
 	}
-	db.cleanupCommittedCompact(op)
-	return result, nil
+	// Commit point: the compacted archive is authoritative from here on.
+	db.writerClosed.Store(false)
+
+	return nil
 }
 
 // prepareCompactStaging resolves the staging layout, settles any leftover
@@ -428,7 +491,7 @@ func (db *DB) prepareCompactStaging(
 		return nil, err
 	}
 	sweepCompactOrphans(stagingDir, "", compactOpDirPrefixFor(db.path))
-	if err := checkCompactSpace(db.path, stagingDir, estimate); err != nil {
+	if err := compactCheckSpace(db.path, stagingDir, estimate); err != nil {
 		return nil, err
 	}
 	opDir, err := os.MkdirTemp(stagingDir, compactOpDirPrefixFor(db.path))
@@ -480,8 +543,28 @@ func settleLeftoverCompactManifest(databasePath, manifestPath string) error {
 // buildCompactCandidate produces the verified candidate and durable backup
 // while readers keep serving and the write barrier holds the source stable,
 // then records the prepared manifest and stages the install copy.
-func (db *DB) buildCompactCandidate(ctx context.Context, op *compactOperation) error {
-	if err := db.vacuumIntoCandidate(ctx, op.candidatePath); err != nil {
+func (db *DB) buildCompactCandidate(ctx context.Context, op *compactOperation, estimate CompactEstimate, reporter *compactReporter) error {
+	reporter.report("building", 0, estimate.EstimatedDatabaseBytes)
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				if size, err := optionalFileSize(op.candidatePath); err == nil {
+					reporter.report("building", size, estimate.EstimatedDatabaseBytes)
+				}
+			}
+		}
+	}()
+	err := db.vacuumIntoCandidate(ctx, op.candidatePath)
+	close(stop)
+	<-done
+	if err != nil {
 		return err
 	}
 	if compactTestHookDuringBuild != nil {
@@ -493,6 +576,7 @@ func (db *DB) buildCompactCandidate(ctx context.Context, op *compactOperation) e
 	if err := syncDirectory(op.opDir); err != nil {
 		return fmt.Errorf("sync compact staging directory: %w", err)
 	}
+	reporter.report("verifying", 0, 0)
 	verification, err := db.captureVerification(ctx)
 	if err != nil {
 		return fmt.Errorf("capture archive verification: %w", err)
@@ -501,10 +585,11 @@ func (db *DB) buildCompactCandidate(ctx context.Context, op *compactOperation) e
 	op.manifest.ExpectedUserVersion = verification.UserVersion
 	op.manifest.ExpectedSchemaHash = verification.SchemaHash
 	op.manifest.ExpectedCounts = maps.Clone(verification.Counts)
-	if err := verifyArchiveFile(ctx, op.candidatePath, verification); err != nil {
+	if err := verifyArchiveFile(ctx, op.candidatePath, verification, false); err != nil {
 		return fmt.Errorf("verify compacted archive: %w", err)
 	}
-	compactedHash, compactedBytes, err := sha256File(op.candidatePath)
+	reporter.report("hashing", 0, 0)
+	compactedHash, compactedBytes, err := sha256FileProgress(ctx, op.candidatePath, func(n, total int64) { reporter.report("hashing", n, total) })
 	if err != nil {
 		return fmt.Errorf("hash compacted archive: %w", err)
 	}
@@ -522,7 +607,21 @@ func (db *DB) buildCompactCandidate(ctx context.Context, op *compactOperation) e
 	); err != nil {
 		return err
 	}
-	originalHash, originalBytes, err := copyFileSHA256(ctx, db.path, op.backupPath)
+	reporter.report("backing-up", 0, sourceStat.Size())
+	if err := removeIfExists(op.backupPath); err != nil {
+		return err
+	}
+	var originalHash string
+	var originalBytes int64
+	progress := func(n, total int64) { reporter.report("backing-up", n, total) }
+	if linkCompactFile(db.path, op.backupPath) == nil {
+		originalHash, originalBytes, err = sha256FileProgress(ctx, op.backupPath, progress)
+	} else {
+		if err := removeIfExists(op.backupPath); err != nil {
+			return err
+		}
+		originalHash, originalBytes, err = copyFileSHA256Progress(ctx, db.path, op.backupPath, progress)
+	}
 	if err != nil {
 		return fmt.Errorf("backup original archive: %w", err)
 	}
@@ -543,10 +642,16 @@ func (db *DB) buildCompactCandidate(ctx context.Context, op *compactOperation) e
 	if err := writeCompactManifest(op.manifestPath, op.manifest); err != nil {
 		return fmt.Errorf("write compact recovery manifest: %w", err)
 	}
-	if err := copyFileVerified(
-		ctx, op.candidatePath, op.installingPath, compactedHash,
-	); err != nil {
-		return fmt.Errorf("stage compacted archive for install: %w", err)
+	reporter.report("installing", 0, compactedBytes)
+	if err := removeIfExists(op.installingPath); err != nil {
+		return err
+	}
+	if err := linkCompactFile(op.candidatePath, op.installingPath); err != nil {
+		if err := copyFileVerifiedProgress(ctx, op.candidatePath, op.installingPath, compactedHash, func(n, total int64) { reporter.report("installing", n, total) }); err != nil {
+			return fmt.Errorf("stage compacted archive for install: %w", err)
+		}
+	} else {
+		reporter.report("installing", compactedBytes, compactedBytes)
 	}
 	if err := syncDirectory(filepath.Dir(db.path)); err != nil {
 		return fmt.Errorf("sync archive directory before install: %w", err)
@@ -952,9 +1057,6 @@ func (db *DB) captureVerification(ctx context.Context) (archiveVerification, err
 }
 
 func (db *DB) verifyReopenedArchive(ctx context.Context, expected archiveVerification) error {
-	if err := verifyQuickCheck(ctx, db.rawReader()); err != nil {
-		return err
-	}
 	actual, err := db.captureVerification(ctx)
 	if err != nil {
 		return err
@@ -1032,26 +1134,65 @@ func sameCounts(a, b map[string]int64) bool {
 	return true
 }
 
+type compactProgressReader struct {
+	ctx         context.Context
+	reader      io.Reader
+	total, read int64
+	progress    func(int64, int64)
+}
+
+func (r *compactProgressReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	n, err := r.reader.Read(p)
+	r.read += int64(n)
+	if n > 0 && r.progress != nil {
+		r.progress(r.read, r.total)
+	}
+	if cancelErr := r.ctx.Err(); cancelErr != nil {
+		return n, cancelErr
+	}
+	return n, err
+}
+
 func sha256File(path string) (string, int64, error) {
+	return sha256FileProgress(context.Background(), path, nil)
+}
+
+func sha256FileProgress(ctx context.Context, path string, progress func(int64, int64)) (string, int64, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", 0, err
 	}
 	defer f.Close()
-	hash := sha256.New()
-	n, err := io.Copy(hash, f)
+	stat, err := f.Stat()
 	if err != nil {
 		return "", 0, err
+	}
+	hash := sha256.New()
+	r := &compactProgressReader{ctx: ctx, reader: f, total: stat.Size(), progress: progress}
+	n, err := io.CopyBuffer(hash, r, make([]byte, 1<<20))
+	if err != nil {
+		return "", n, err
 	}
 	return hex.EncodeToString(hash.Sum(nil)), n, nil
 }
 
 func copyFileSHA256(ctx context.Context, source, target string) (string, int64, error) {
+	return copyFileSHA256Progress(ctx, source, target, nil)
+}
+
+func copyFileSHA256Progress(ctx context.Context, source, target string, progress func(int64, int64)) (string, int64, error) {
 	in, err := os.Open(source)
 	if err != nil {
 		return "", 0, err
 	}
 	defer in.Close()
+	stat, err := in.Stat()
+	if err != nil {
+		return "", 0, err
+	}
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return "", 0, err
 	}
@@ -1061,42 +1202,26 @@ func copyFileSHA256(ctx context.Context, source, target string) (string, int64, 
 	}
 	defer out.Close()
 	hash := sha256.New()
-	writer := io.MultiWriter(out, hash)
-	buffer := make([]byte, 1<<20)
-	var total int64
-	for {
-		if err := ctx.Err(); err != nil {
-			return "", total, err
-		}
-		n, readErr := in.Read(buffer)
-		if n > 0 {
-			written, writeErr := writer.Write(buffer[:n])
-			if writeErr != nil {
-				return "", total, writeErr
-			}
-			if written != n {
-				return "", total, io.ErrShortWrite
-			}
-			total += int64(n)
-		}
-		if readErr != nil {
-			if errors.Is(readErr, io.EOF) {
-				break
-			}
-			return "", total, readErr
-		}
+	r := &compactProgressReader{ctx: ctx, reader: in, total: stat.Size(), progress: progress}
+	n, err := io.CopyBuffer(io.MultiWriter(out, hash), r, make([]byte, 1<<20))
+	if err != nil {
+		return "", n, err
 	}
 	if err := out.Sync(); err != nil {
-		return "", total, err
+		return "", n, err
 	}
-	return hex.EncodeToString(hash.Sum(nil)), total, nil
+	return hex.EncodeToString(hash.Sum(nil)), n, nil
 }
 
 func copyFileVerified(ctx context.Context, source, target, expectedHash string) error {
+	return copyFileVerifiedProgress(ctx, source, target, expectedHash, nil)
+}
+
+func copyFileVerifiedProgress(ctx context.Context, source, target, expectedHash string, progress func(int64, int64)) error {
 	if err := removeIfExists(target); err != nil {
 		return err
 	}
-	hash, _, err := copyFileSHA256(ctx, source, target)
+	hash, _, err := copyFileSHA256Progress(ctx, source, target, progress)
 	if err != nil {
 		return err
 	}
@@ -1309,7 +1434,7 @@ func recoverPreparedCompact(
 		// installed candidate to WAL mode. Content verification decides;
 		// row counts could not have moved while the write barrier held.
 		if err := verifyArchiveFile(
-			context.Background(), databasePath, expected,
+			context.Background(), databasePath, expected, true,
 		); err == nil {
 			return finishCompactRecovery(databasePath, manifestPath, manifest)
 		}
@@ -1405,25 +1530,27 @@ func compactRecoveryFileState(
 	if hash != expectedHash || size != expectedBytes {
 		return false, nil
 	}
-	if err := verifyArchiveFile(context.Background(), path, expected); err != nil {
+	if err := verifyArchiveFile(context.Background(), path, expected, true); err != nil {
 		return false, nil //nolint:nilerr // A candidate that fails integrity verification is ineligible for recovery.
 	}
 	return true, nil
 }
 
-func verifyArchiveFile(ctx context.Context, path string, expected archiveVerification) error {
+func verifyArchiveFile(ctx context.Context, path string, expected archiveVerification, quick bool) error {
 	conn, err := sql.Open(sqliteUsageDriverName, makeDSN(path, true))
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
+	if quick {
+		if err := verifyQuickCheck(ctx, conn); err != nil {
+			return err
+		}
+	}
 	return verifyArchiveConn(ctx, conn, expected)
 }
 
 func verifyArchiveConn(ctx context.Context, conn *sql.DB, expected archiveVerification) error {
-	if err := verifyQuickCheck(ctx, conn); err != nil {
-		return err
-	}
 	userVersion, err := pragmaInt64DB(ctx, conn, "user_version")
 	if err != nil {
 		return err

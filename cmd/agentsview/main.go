@@ -1491,21 +1491,16 @@ func newForegroundResyncRunner(
 	}
 }
 
-// newForegroundCompactRunner keeps archive compaction behind the same
-// non-blocking maintenance barrier as user-triggered sync and resync.
+// newForegroundCompactRunner protects compaction's stable snapshot with the
+// same non-blocking maintenance barrier as user-triggered sync and resync.
 func newForegroundCompactRunner(
 	engine *sync.Engine, database *db.DB,
 ) server.LocalCompactRunner {
 	return func(
 		ctx context.Context, options db.CompactOptions,
 	) (db.CompactResult, error) {
-		var result db.CompactResult
-		err := engine.TryRunExclusive(func() error {
-			var err error
-			result, err = database.Compact(ctx, options)
-			return err
-		})
-		return result, err
+		options.RunExclusive = engine.TryRunExclusive
+		return database.Compact(ctx, options)
 	}
 }
 

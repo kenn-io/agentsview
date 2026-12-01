@@ -555,7 +555,7 @@ func (s *Server) SerializeArchiveWrite(ctx context.Context, work func() error) e
 
 // tryArchiveWrite runs user-triggered archive maintenance under the daemon
 // engine's exclusive lock without waiting for it, which is the barrier
-// newForegroundCompactRunner puts compaction behind. Background work keeps
+// compaction uses for its stable snapshot. Background work keeps
 // SerializeArchiveWrite so scheduled obligations are not lost. Local servers
 // without a daemon engine share the on-demand sync engine's lock.
 func (s *Server) tryArchiveWrite(ctx context.Context, work func() error) error {

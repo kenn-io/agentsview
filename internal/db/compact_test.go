@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -726,4 +727,338 @@ func TestOpenIgnoresCompactManifestForDerivedDatabase(t *testing.T) {
 	require.NoError(t, derived.Close())
 	require.FileExists(t, manifestPath,
 		"a derived database open must leave the archive's manifest alone")
+}
+
+func TestCompactLinksStagedFilesAndKeepsBackup(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows uses copies")
+	}
+	database := testDB(t)
+	insertSession(t, database, "before", "project-a")
+	original, err := os.Stat(database.Path())
+	require.NoError(t, err)
+	var backupInfo, installedInfo, candidateInfo os.FileInfo
+	var expectedHash, backupHash string
+	var hookErr error
+	compactTestHookAfterInstall = func() {
+		var manifest compactManifest
+		manifest, hookErr = readCompactManifest(compactManifestPath(database.Path()))
+		if hookErr != nil {
+			return
+		}
+		backupInfo, hookErr = os.Stat(manifest.OriginalBackupPath)
+		if hookErr != nil {
+			return
+		}
+		installedInfo, hookErr = os.Stat(database.Path())
+		if hookErr != nil {
+			return
+		}
+		candidateInfo, hookErr = os.Stat(manifest.CompactedPath)
+		if hookErr != nil {
+			return
+		}
+		expectedHash = manifest.OriginalSHA256
+		backupHash, _, hookErr = sha256File(manifest.OriginalBackupPath)
+	}
+	defer func() { compactTestHookAfterInstall = nil }()
+	result, err := database.Compact(t.Context(), CompactOptions{StagingDir: t.TempDir(), KeepBackup: true})
+	require.NoError(t, err)
+	require.NoError(t, hookErr)
+	require.True(t, os.SameFile(original, backupInfo))
+	require.True(t, os.SameFile(installedInfo, candidateInfo))
+	require.Equal(t, expectedHash, backupHash)
+	insertSession(t, database, "after", "project-a")
+	afterHash, _, err := sha256File(result.BackupPath)
+	require.NoError(t, err)
+	require.Equal(t, expectedHash, afterHash)
+}
+
+func TestCompactLinkFailureFallsBackToCopies(t *testing.T) {
+	for _, tt := range []struct {
+		name            string
+		backup, install bool
+	}{
+		{name: "backup", backup: true}, {name: "install", install: true}, {name: "both", backup: true, install: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			database := testDB(t)
+			insertSession(t, database, "before", "project-a")
+			_, err := database.InsertRecallEntry(t.Context(), RecallEntry{ID: "recall-a", Type: "fact", Scope: "project", Title: "note", Body: "heliotrope evidence", Project: "project-a", SourceSessionID: "before"})
+			require.NoError(t, err)
+			original, err := os.Stat(database.Path())
+			require.NoError(t, err)
+			previous := linkCompactFile
+			calls := 0
+			linkCompactFile = func(source, target string) error {
+				calls++
+				if calls == 1 && tt.backup || calls == 2 && tt.install {
+					return errors.New("injected link failure")
+				}
+				return previous(source, target)
+			}
+			defer func() { linkCompactFile = previous }()
+			var backupInfo, installedInfo, candidateInfo os.FileInfo
+			var expectedHash string
+			var hookErr error
+			compactTestHookAfterInstall = func() {
+				var m compactManifest
+				m, hookErr = readCompactManifest(compactManifestPath(database.Path()))
+				if hookErr != nil {
+					return
+				}
+				expectedHash = m.OriginalSHA256
+				backupInfo, hookErr = os.Stat(m.OriginalBackupPath)
+				if hookErr != nil {
+					return
+				}
+				installedInfo, hookErr = os.Stat(database.Path())
+				if hookErr != nil {
+					return
+				}
+				candidateInfo, hookErr = os.Stat(m.CompactedPath)
+			}
+			defer func() { compactTestHookAfterInstall = nil }()
+			result, err := database.Compact(t.Context(), CompactOptions{StagingDir: t.TempDir(), KeepBackup: true})
+			require.NoError(t, err)
+			require.NoError(t, hookErr)
+			require.Equal(t, 2, calls)
+			if tt.backup || runtime.GOOS == "windows" {
+				require.False(t, os.SameFile(original, backupInfo))
+			}
+			if tt.install || runtime.GOOS == "windows" {
+				require.False(t, os.SameFile(installedInfo, candidateInfo))
+			}
+			hash, _, err := sha256File(result.BackupPath)
+			require.NoError(t, err)
+			require.Equal(t, expectedHash, hash)
+			insertSession(t, database, "after", "project-a")
+			hash, _, err = sha256File(result.BackupPath)
+			require.NoError(t, err)
+			require.Equal(t, expectedHash, hash)
+			session, err := database.GetSession(t.Context(), "before")
+			require.NoError(t, err)
+			require.NotNil(t, session)
+			query := RecallQuery{Text: "heliotrope"}
+			entries, err := database.listRecallFTSCandidates(t.Context(), query, recallQueryTerms(query.Text))
+			require.NoError(t, err)
+			require.Len(t, entries, 1)
+			require.Equal(t, "recall-a", entries[0].ID)
+		})
+	}
+}
+
+func TestCompactCancelDuringHashReopensWriter(t *testing.T) {
+	for _, phase := range []string{"hashing", "backing-up"} {
+		t.Run(phase, func(t *testing.T) {
+			database := testDB(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			staging := t.TempDir()
+			var canceled bool
+			_, err := database.Compact(ctx, CompactOptions{StagingDir: staging, Progress: func(p CompactProgress) {
+				if p.Phase == phase && p.Bytes > 0 {
+					canceled = true
+					cancel()
+				}
+			}})
+			require.True(t, canceled)
+			require.ErrorIs(t, err, context.Canceled)
+			require.NoFileExists(t, compactManifestPath(database.Path()))
+			entries, err := os.ReadDir(staging)
+			require.NoError(t, err)
+			require.Empty(t, entries)
+			require.NoError(t, database.UpsertProviderStatHash(t.Context(), parser.AgentCodex, "probe.jsonl", 1))
+		})
+	}
+}
+
+func TestCompactStaleInstallingLinkDoesNotTruncateSource(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows uses copies")
+	}
+	database := testDB(t)
+	insertSession(t, database, "before", "project-a")
+	require.NoError(t, os.Link(database.Path(), database.Path()+".installing"))
+	_, err := database.Compact(t.Context(), CompactOptions{StagingDir: t.TempDir()})
+	require.NoError(t, err)
+	session, err := database.GetSession(t.Context(), "before")
+	require.NoError(t, err)
+	require.NotNil(t, session)
+}
+
+func TestCompactRejectsSymlinkSourceForHardLink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows uses copies")
+	}
+	dir := t.TempDir()
+	source := filepath.Join(dir, "source")
+	alias := filepath.Join(dir, "alias")
+	target := filepath.Join(dir, "target")
+	require.NoError(t, os.WriteFile(source, []byte("original"), 0o600))
+	require.NoError(t, os.Symlink(source, alias))
+	require.Error(t, linkStagedFile(alias, target))
+	require.NoFileExists(t, target)
+}
+
+func TestCompactFailedBackupLinkDoesNotTruncateSource(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows uses copies")
+	}
+	database := testDB(t)
+	insertSession(t, database, "before", "project-a")
+	previous := linkCompactFile
+	calls := 0
+	linkCompactFile = func(source, target string) error {
+		calls++
+		if calls == 1 {
+			if err := os.Link(source, target); err != nil {
+				return err
+			}
+			return errors.New("injected failure after linking")
+		}
+		return previous(source, target)
+	}
+	defer func() { linkCompactFile = previous }()
+	_, err := database.Compact(t.Context(), CompactOptions{StagingDir: t.TempDir()})
+	require.NoError(t, err)
+	session, err := database.GetSession(t.Context(), "before")
+	require.NoError(t, err)
+	require.NotNil(t, session)
+}
+
+func TestCompactReestimatesAtWriterBarrier(t *testing.T) {
+	database := testDB(t)
+	var barrier CompactEstimate
+	result, err := database.Compact(t.Context(), CompactOptions{
+		StagingDir: t.TempDir(),
+		RunExclusive: func(work func() error) error {
+			if err := database.Update(t.Context(), func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(t.Context(), `CREATE TABLE compact_preflight_growth (payload BLOB); INSERT INTO compact_preflight_growth VALUES (zeroblob(8388608)); DELETE FROM compact_preflight_growth`)
+				return err
+			}); err != nil {
+				return err
+			}
+			var err error
+			barrier, err = database.EstimateCompact(t.Context())
+			if err != nil {
+				return err
+			}
+			return work()
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, barrier.PageCount, result.Before.PageCount)
+	require.Equal(t, barrier.FreeListCount, result.Before.FreeListCount)
+	require.GreaterOrEqual(t, result.Before.FreeListBytes, int64(8<<20))
+	require.Positive(t, result.ReclaimedBytes)
+}
+
+func TestCompactBarrierFailuresRestoreWriter(t *testing.T) {
+	for _, failure := range []string{"canceled", "space"} {
+		t.Run(failure, func(t *testing.T) {
+			database := testDB(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			staging := t.TempDir()
+			spaceErr := errors.New("injected space failure")
+			originalCheck := compactCheckSpace
+			checks := 0
+			compactCheckSpace = func(databasePath, stagingDir string, estimate CompactEstimate) error {
+				checks++
+				if failure == "space" && checks == 2 {
+					return spaceErr
+				}
+				return originalCheck(databasePath, stagingDir, estimate)
+			}
+			defer func() { compactCheckSpace = originalCheck }()
+			var phases []string
+			_, err := database.Compact(ctx, CompactOptions{StagingDir: staging, Progress: func(p CompactProgress) {
+				phases = append(phases, p.Phase)
+				if failure == "canceled" && p.Phase == "pausing" {
+					cancel()
+				}
+			}})
+			if failure == "canceled" {
+				require.ErrorIs(t, err, context.Canceled)
+			} else {
+				require.ErrorIs(t, err, spaceErr)
+			}
+			require.Equal(t, []string{"pausing", "aborted"}, phases)
+			entries, err := os.ReadDir(staging)
+			require.NoError(t, err)
+			require.Empty(t, entries)
+			require.NoFileExists(t, compactManifestPath(database.Path()))
+			require.NoError(t, database.UpsertProviderStatHash(t.Context(), parser.AgentCodex, "probe.jsonl", 1))
+		})
+	}
+}
+
+func TestCompactRecoveryQuickCheckDetectsCorruptIndex(t *testing.T) {
+	database := testDB(t)
+	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `CREATE TABLE compact_corrupt_probe (value TEXT); CREATE INDEX compact_corrupt_index ON compact_corrupt_probe(value); INSERT INTO compact_corrupt_probe VALUES ('example')`)
+		return err
+	}))
+	expected, err := database.captureVerification(t.Context())
+	require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), "candidate.db")
+	_, err = database.getWriter().Exec(t.Context(), `VACUUM INTO ?`, path)
+	require.NoError(t, err)
+	candidate, err := sql.Open(sqliteUsageDriverName, makeDSN(path, true))
+	require.NoError(t, err)
+	var root, pageSize int64
+	require.NoError(t, candidate.QueryRowContext(t.Context(), `SELECT rootpage FROM sqlite_master WHERE name = 'compact_corrupt_index'`).Scan(&root))
+	require.NoError(t, candidate.QueryRowContext(t.Context(), `PRAGMA page_size`).Scan(&pageSize))
+	require.NoError(t, candidate.Close())
+	file, err := os.OpenFile(path, os.O_WRONLY, 0)
+	require.NoError(t, err)
+	_, err = file.WriteAt([]byte{0}, (root-1)*pageSize)
+	require.NoError(t, err)
+	require.NoError(t, file.Close())
+	require.NoError(t, verifyArchiveFile(t.Context(), path, expected, false))
+	require.Error(t, verifyArchiveFile(t.Context(), path, expected, true))
+}
+
+func TestCompactResultMeasuresBeforeResumedWrite(t *testing.T) {
+	database := testDB(t)
+	var committed CompactEstimate
+	result, err := database.Compact(t.Context(), CompactOptions{
+		StagingDir: t.TempDir(),
+		RunExclusive: func(work func() error) error {
+			if err := work(); err != nil {
+				return err
+			}
+			var err error
+			committed, err = database.EstimateCompact(t.Context())
+			if err != nil {
+				return err
+			}
+			return database.Update(t.Context(), func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(t.Context(), `CREATE TABLE compact_resumed_write (payload BLOB); INSERT INTO compact_resumed_write VALUES (zeroblob(8388608))`)
+				return err
+			})
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, committed.TotalBytes, result.After.TotalBytes)
+	require.Equal(t, result.Before.TotalBytes-committed.TotalBytes, result.ReclaimedBytes)
+	current, err := database.EstimateCompact(t.Context())
+	require.NoError(t, err)
+	require.Greater(t, current.TotalBytes, result.After.TotalBytes)
+}
+
+func TestCompactProgressReportsPhaseAndCompletion(t *testing.T) {
+	var got []CompactProgress
+	reporter := &compactReporter{send: func(p CompactProgress) { got = append(got, p) }}
+	reporter.report("pausing", 0, 0)
+	reporter.report("building", 0, 10)
+	reporter.last = time.Now().Add(time.Hour)
+	reporter.report("building", 1, 10)
+	reporter.report("building", 12, 10)
+	require.Equal(t, []CompactProgress{
+		{Phase: "pausing"},
+		{Phase: "building", TotalBytes: 10},
+		{Phase: "building", Bytes: 10, TotalBytes: 10},
+	}, got)
 }

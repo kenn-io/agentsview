@@ -7,7 +7,6 @@ import type {
   DataProjectRulesResponse,
   DataStripImagesApplyRequest,
   DataStripImagesRequest,
-  DbCompactResult,
   DbProjectInventory,
   DbSessionPage,
   DbStripImagesReport,
@@ -18,6 +17,7 @@ import type {
   GetApiV1DataProjectsParams,
 } from "../models";
 
+import { orvalRequest } from "../../runtime.ts";
 import { orvalFetch } from "../../runtime.ts";
 
 export const getPostApiV1DataCompactUrl = () => {
@@ -29,8 +29,8 @@ export const getPostApiV1DataCompactUrl = () => {
  */
 export const postApiV1DataCompact = async (
   dataCompactRequest: DataCompactRequest,
-  options?: Parameters<typeof orvalFetch>[1],
-): Promise<DbCompactResult> => {
+  options?: Parameters<typeof orvalRequest>[1],
+): Promise<Response> => {
   const getHeaders = (
     h?: NonNullable<RequestInit["headers"]>,
   ): Record<string, string | readonly string[]> => {
@@ -50,7 +50,7 @@ export const postApiV1DataCompact = async (
     }
     return headers;
   };
-  return orvalFetch<DbCompactResult>(getPostApiV1DataCompactUrl(), {
+  return orvalRequest<Response>(getPostApiV1DataCompactUrl(), {
     ...options,
     method: "POST",
     headers: { "Content-Type": "application/json", ...getHeaders(options?.headers) },
