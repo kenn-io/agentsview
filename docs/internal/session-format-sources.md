@@ -4129,10 +4129,13 @@ schemas keep their existing ordering behavior.
   job control: they carry no transcript content, they are not surface events,
   and the upstream type notes state that collecting model output from them is
   not required. They are in the known-event inventory and are ignored when a
-  session is rebuilt. Session IDs are arbitrary non-empty strings and are
-  injectively encoded before use as a directory name. A sessions root belongs
-  to one physical encoding; the upstream backend rejects an opposite-suffix
-  artifact rather than providing mixed-root fallback or migration.
+  session is rebuilt. Builds from `0.2.2-rc.2` onward record the root
+  session's Agent Teams on/off selection as a required `team/mode` event. It
+  carries no transcript content, so Agentsview lists it as known and ignores
+  it. Session IDs are arbitrary non-empty strings and are injectively encoded
+  before use as a directory name. A sessions root belongs to one physical
+  encoding; the upstream backend rejects an opposite-suffix artifact rather
+  than providing mixed-root fallback or migration.
 
 - **Evidence:** `source`.
 
@@ -4195,7 +4198,15 @@ schemas keep their existing ordering behavior.
     [known event types](https://github.com/deepseek-ai/deepseek-harness/blob/687f282e8625c6b8d11ff58211a90524be2e4317/packages/core/session/src/known-event-types.ts).
     They carry job identity, the creating tool call, timing, and the terminal
     status, but no model-visible output, so they are metadata. The tool output
-    remains in the paired `tool/result`.
+    remains in the paired `tool/result`. Release `dsh-v0.2.2-rc.2`, commit
+    `ddac96760b6edf8fa0fe17cbdcf0b512f4c12b2c`, retains generation 4 and adds
+    `team/mode` to its
+    [known event types](https://github.com/deepseek-ai/deepseek-harness/blob/ddac96760b6edf8fa0fe17cbdcf0b512f4c12b2c/packages/core/session/src/known-event-types.ts).
+    Its
+    [persistence change](https://github.com/deepseek-ai/deepseek-harness/blob/ddac96760b6edf8fa0fe17cbdcf0b512f4c12b2c/docs/persistence-changes/2026-10-19-session-team-mode.md)
+    declares the event required and keeps the header version, so readers that
+    do not know it refuse the session. Reverified 2026-12-01 against
+    `dsh-v0.2.3-alpha.3`, commit `841f76d3c51966375ebed9b25512ebce4ac02079`.
 
     Physical framing was reverified 2026-11-02 at commit
     `ce7073d51254c26cd63b22a60835b8f948deb447`. The
