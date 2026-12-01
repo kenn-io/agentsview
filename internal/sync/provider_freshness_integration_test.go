@@ -25,6 +25,7 @@ import (
 // and rewrote unchanged sessions on every full/periodic sync. Vibe is used as a
 // representative of that group.
 func TestProviderAuthoritativeUnchangedSessionSkipsOnResync(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -57,6 +58,7 @@ func TestProviderAuthoritativeUnchangedSessionSkipsOnResync(t *testing.T) {
 }
 
 func TestCursorSameMtimeHashChangeReparses(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -109,6 +111,7 @@ func TestCursorSameMtimeHashChangeReparses(t *testing.T) {
 }
 
 func TestCursorUnreadableStoreDoesNotCountAsFresh(t *testing.T) {
+	t.Parallel()
 	cursorRoot := filepath.Join(t.TempDir(), ".cursor")
 	projects := filepath.Join(cursorRoot, "projects")
 	const sessionID = "11111111-2222-4333-8444-555555555555"
@@ -164,8 +167,10 @@ func TestCursorUnreadableStoreDoesNotCountAsFresh(t *testing.T) {
 }
 
 func TestCursorStoreEnrichmentFailureStillArchivesTranscriptUpdates(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []string{"chats is a file", "unsupported metadata"} {
 		t.Run(failure, func(t *testing.T) {
+			t.Parallel()
 			cursorDir := filepath.Join(t.TempDir(), ".cursor")
 			root := filepath.Join(cursorDir, "projects")
 			const sessionID = "11111111-2222-4333-8444-555555555555"

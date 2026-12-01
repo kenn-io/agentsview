@@ -80,9 +80,9 @@ func pairToolResultsContext(
 				!parser.IsSkillToolResultErrorStatus(result.Status) &&
 				strings.Contains(call.InputJSON, "SKILL.md")
 			needDecode := result.Source != "" || !blocked[call.Category] || wantSkillFallback
-			decoded := ""
+			var decoded string
 			if needDecode {
-				decoded = parser.DecodeContent(result.ContentRaw)
+				decoded = result.DecodedContent()
 			}
 			if result.Source != "" {
 				event := db.ToolResultEvent{

@@ -14,6 +14,7 @@ import (
 // without any new bytes. That must not re-parse the transcript, whether the
 // change arrives as a watched path or in a full pass.
 func TestClaudeModifiedTimeTouchDoesNotReparse(t *testing.T) {
+	t.Parallel()
 	fx := newEngineFixture(t)
 	t.Cleanup(fx.engine.Close)
 	path := fx.writeClaudeSession(t, "proj", "checkpoint.jsonl", "first")
@@ -64,6 +65,7 @@ func TestClaudeModifiedTimeTouchDoesNotReparse(t *testing.T) {
 // A transcript rewritten in place at the same size, with a new modified time,
 // holds different bytes and is still re-parsed.
 func TestClaudeSameSizeRewriteWithNewModifiedTimeReparses(t *testing.T) {
+	t.Parallel()
 	fx := newEngineFixture(t)
 	t.Cleanup(fx.engine.Close)
 	path := fx.writeClaudeSession(t, "proj", "checkpoint.jsonl", "first")

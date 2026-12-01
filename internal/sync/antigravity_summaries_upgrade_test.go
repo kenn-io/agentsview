@@ -18,9 +18,11 @@ import (
 // unchanged. Remote mirrors in that state see no change at all. The scoped
 // upgrade must reparse those sources in place.
 func TestAntigravitySummaryUpgradeReparsesUnchangedSources(t *testing.T) {
+	t.Parallel()
 	const previousVersion = 167
 	for name, tc := range antigravitySummaryCases() {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			tc.write(t, root)
 			testjsonl.WriteAntigravitySummaries(t, root, map[string]testjsonl.AntigravitySummary{

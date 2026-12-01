@@ -103,6 +103,7 @@ func TestOpenCodeFamilyReasoningTokensArePricedOnce(t *testing.T) {
 // without reasoning. The scoped upgrade reparses unchanged OpenCode-family
 // sources in place so output counts reasoning once.
 func TestOpenCodeReasoningUpgradeReparsesUnchangedSource(t *testing.T) {
+	t.Parallel()
 	const (
 		sessionID       = "opencode:ses_up"
 		previousVersion = 178

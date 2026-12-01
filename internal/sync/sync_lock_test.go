@@ -9,6 +9,7 @@ import (
 )
 
 func TestEngineSyncLockYieldWithoutWaitersKeepsLock(t *testing.T) {
+	t.Parallel()
 	var lock engineSyncLock
 	lock.Lock()
 	ran := false
@@ -22,6 +23,7 @@ func TestEngineSyncLockYieldWithoutWaitersKeepsLock(t *testing.T) {
 // sync.Mutex alone does not give: the yielding holder resumes only after the
 // goroutine already blocked in Lock has run its critical section.
 func TestEngineSyncLockYieldHandsLockToBlockedWaiter(t *testing.T) {
+	t.Parallel()
 	var lock engineSyncLock
 	lock.Lock()
 	order := make(chan string, 3)
@@ -50,6 +52,7 @@ func TestEngineSyncLockYieldHandsLockToBlockedWaiter(t *testing.T) {
 // yields. Both must run, oldest first, before the yielder resumes; the first
 // one finishing must not let the yielder back in ahead of the second.
 func TestEngineSyncLockYieldAdmitsEveryCallerWaitingAtTheBoundary(t *testing.T) {
+	t.Parallel()
 	var lock engineSyncLock
 	lock.Lock()
 	order := make(chan string, 4)
@@ -83,6 +86,7 @@ func TestEngineSyncLockYieldAdmitsEveryCallerWaitingAtTheBoundary(t *testing.T) 
 // one engine that both yield while another sync waits. Each yield must hand
 // the lock on and resume later; neither may strand the other.
 func TestEngineSyncLockOverlappingYieldsAllResume(t *testing.T) {
+	t.Parallel()
 	var lock engineSyncLock
 	lock.Lock() // pass A
 	order := make(chan string, 8)

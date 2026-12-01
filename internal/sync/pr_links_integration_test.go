@@ -26,6 +26,7 @@ func storedPRURLs(t *testing.T, d *db.DB, id string) []string {
 }
 
 func TestIncrementalSync_ClaudePRLinkAppends(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	prLink := func(n string) string {
 		return `{"type":"pr-link","prNumber":` + n +
@@ -54,6 +55,7 @@ func TestIncrementalSync_ClaudePRLinkAppends(t *testing.T) {
 }
 
 func TestParseDiffIgnoresLauncherParents(t *testing.T) {
+	t.Parallel()
 	env := setupFocusedTestEnv(t, parser.AgentClaude, parser.AgentGemini)
 	env.writeClaudeSession(t, "test-proj", "pd-prs.jsonl", testjsonl.JoinJSONL(
 		testjsonl.ClaudeUserJSON("Review", tsZero),
@@ -74,6 +76,7 @@ func TestParseDiffIgnoresLauncherParents(t *testing.T) {
 }
 
 func TestCodexPromptPRLinks(t *testing.T) {
+	t.Parallel()
 	const id = "019f0000-0000-7000-8000-000000000004"
 	env := setupTestEnv(t)
 	env.writeCodexSession(t, "2026/07/29", "rollout-2026-07-29T14-55-00-"+id+".jsonl", testjsonl.JoinJSONL(
@@ -85,6 +88,7 @@ func TestCodexPromptPRLinks(t *testing.T) {
 }
 
 func TestIncrementalSync_PromptPRLinks(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	path := env.writeClaudeSession(t, "proj", "prompt-append.jsonl", testjsonl.JoinJSONL(
 		testjsonl.ClaudeUserJSON("Start", tsZero),
@@ -101,6 +105,7 @@ func TestIncrementalSync_PromptPRLinks(t *testing.T) {
 }
 
 func TestIncrementalStructuredLinkAlsoInPrompt(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	path := env.writeClaudeSession(t, "proj", "shared-pr.jsonl", testjsonl.JoinJSONL(
 		testjsonl.ClaudeUserJSON("Review https://github.com/owner/repo/pull/1", tsZero),
@@ -118,6 +123,7 @@ func TestIncrementalStructuredLinkAlsoInPrompt(t *testing.T) {
 }
 
 func TestParseDiffDetectsPRLinkChanges(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	env.writeClaudeSession(t, "proj", "changed-pr.jsonl", testjsonl.JoinJSONL(
 		testjsonl.ClaudeUserJSON("Review https://github.com/owner/repo/pull/1", tsZero),

@@ -49,6 +49,7 @@ func vsCopilotTraceLine(
 func TestReconcileWatchRootsPreservesVisualStudioCopilotSessionBehindSymlinkedVSRoot(
 	t *testing.T,
 ) {
+	t.Parallel()
 	root := t.TempDir()
 	conversationID := "5bc5f6d7-9a6e-4f9c-8f3c-b7be2e7d9f20"
 	vsRoot := filepath.Join(root, ".vs")
@@ -94,6 +95,7 @@ func TestReconcileWatchRootsPreservesVisualStudioCopilotSessionBehindSymlinkedVS
 }
 
 func TestReconcileWatchRootsVisualStudioCopilot300MembersUsesOneBoundedScan(t *testing.T) {
+	t.Parallel()
 	const members = 300
 	root := t.TempDir()
 	tracePath := filepath.Join(
@@ -227,6 +229,7 @@ func vsAtomicMaxInt64(value *atomic.Int64, candidate int64) {
 // secondary one under the old "best conversation" heuristic, which used to drop
 // the secondary conversation entirely.
 func TestSyncEngineVisualStudioCopilotMultipleConversationsPerFile(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -293,6 +296,7 @@ func TestSyncEngineVisualStudioCopilotMultipleConversationsPerFile(t *testing.T)
 // Caching by mtime would hide the failure once the file became readable
 // without a content change (e.g. a permission fix).
 func TestSyncEngineVisualStudioCopilotReadErrorNotCachedAsSkip(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -334,6 +338,7 @@ func TestSyncEngineVisualStudioCopilotReadErrorNotCachedAsSkip(t *testing.T) {
 // errors) is cleared when a new engine is constructed, so the read failure is
 // retried rather than silently skipped after upgrade.
 func TestSyncEngineVisualStudioCopilotClearsStaleReadErrorSkip(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -397,6 +402,7 @@ func vsCopilotSingleConversationTrace(
 // while still returning the virtual path, keeping a re-sync scoped to the one
 // conversation instead of re-parsing every conversation in the file.
 func TestFindSourceFileVisualStudioCopilotReturnsVirtualPath(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -425,6 +431,7 @@ func TestFindSourceFileVisualStudioCopilotReturnsVirtualPath(t *testing.T) {
 func TestSyncRootsSinceVisualStudioCopilotPollMarksDeletedVS2026SourceMissing(
 	t *testing.T,
 ) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -467,6 +474,7 @@ func TestSyncRootsSinceVisualStudioCopilotPollMarksDeletedVS2026SourceMissing(
 }
 
 func TestSyncPathsVisualStudioCopilotMarksDeletedVS2026SourceMissing(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -512,6 +520,7 @@ func TestSyncPathsVisualStudioCopilotMarksDeletedVS2026SourceMissing(t *testing.
 func TestSyncRootsSinceVisualStudioCopilotPollPreservesVS2026SessionWhenRootMissing(
 	t *testing.T,
 ) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -555,6 +564,7 @@ func TestSyncRootsSinceVisualStudioCopilotPollPreservesVS2026SessionWhenRootMiss
 func TestSyncRootsSinceVisualStudioCopilotRecanonicalizesDeletedVS2026SessionToOldLegacyTrace(
 	t *testing.T,
 ) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -613,6 +623,7 @@ func TestSyncRootsSinceVisualStudioCopilotRecanonicalizesDeletedVS2026SessionToO
 // a single-session re-sync keeps the stored project rather than overwriting it
 // with the provider's default project.
 func TestSyncSingleSessionContextVisualStudioCopilotPreservesProject(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -657,6 +668,7 @@ func TestSyncSingleSessionContextVisualStudioCopilotPreservesProject(t *testing.
 // later treats as complete, so the conversation must fail to sync and be retried
 // until every sibling is readable.
 func TestSyncEngineVisualStudioCopilotUnreadableSiblingBlocksPartialSession(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -715,6 +727,7 @@ func TestSyncEngineVisualStudioCopilotUnreadableSiblingBlocksPartialSession(t *t
 // skip fingerprint must span all of them; keying it on the representative file
 // alone would skip the re-sync and leave the session stale.
 func TestSyncSingleSessionVisualStudioCopilotReparsesWhenSiblingChanges(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -769,6 +782,7 @@ func TestSyncSingleSessionVisualStudioCopilotReparsesWhenSiblingChanges(t *testi
 // decide whether to resync; if it only saw the representative file, a sibling
 // trace gaining spans would be missed and the session would never refresh.
 func TestSourceMtimeVisualStudioCopilotReflectsSiblingChanges(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -827,6 +841,7 @@ func TestSourceMtimeVisualStudioCopilotReflectsSiblingChanges(t *testing.T) {
 // fingerprint identical to the stored one and be skipped as "unchanged",
 // silently caching the directory read error.
 func TestSyncSingleSessionVisualStudioCopilotDirReadErrorSurfaces(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -878,6 +893,7 @@ func TestSyncSingleSessionVisualStudioCopilotDirReadErrorSurfaces(t *testing.T) 
 // message replacement, so a reparse after a sibling is rotated away would
 // otherwise permanently drop messages already stored in SQLite.
 func TestSyncEngineVisualStudioCopilotPreservesSessionWhenSiblingDeleted(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -944,6 +960,7 @@ func TestSyncEngineVisualStudioCopilotPreservesSessionWhenSiblingDeleted(t *test
 // that a same-message-count reparse which loses tool result events does not
 // overwrite the richer archived transcript.
 func TestSyncEngineVisualStudioCopilotPreservesToolResultsWhenTraceShrinks(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1004,6 +1021,7 @@ func TestSyncEngineVisualStudioCopilotPreservesToolResultsWhenTraceShrinks(t *te
 // verifies that a shrink caused by a rotated sibling does not hide richer data
 // that appears on a remaining same-key span.
 func TestSyncEngineVisualStudioCopilotMergesRicherMatchedMessageWhenTraceShrinks(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1105,6 +1123,7 @@ func TestSyncEngineVisualStudioCopilotMergesRicherMatchedMessageWhenTraceShrinks
 }
 
 func TestSyncEngineVisualStudioCopilotMergesUpdateAndPreservesIncompleteSameCount(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1177,6 +1196,7 @@ func TestSyncEngineVisualStudioCopilotMergesUpdateAndPreservesIncompleteSameCoun
 }
 
 func TestSyncEngineVisualStudioCopilotMergeDerivesFirstMessageFromMergedRows(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1253,6 +1273,7 @@ func TestSyncEngineVisualStudioCopilotMergeDerivesFirstMessageFromMergedRows(t *
 // in a remaining or newly written trace file while still retaining archived-only
 // messages.
 func TestSyncEngineVisualStudioCopilotMergesNewMessageWhenTraceShrinks(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1333,6 +1354,7 @@ func TestSyncEngineVisualStudioCopilotMergesNewMessageWhenTraceShrinks(t *testin
 // larger new trace, the composite size can grow even though archived-only
 // messages still need to be retained.
 func TestSyncEngineVisualStudioCopilotMergesNewMessageWhenCompositeGrows(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1408,6 +1430,7 @@ func TestSyncEngineVisualStudioCopilotMergesNewMessageWhenCompositeGrows(t *test
 // timestamp replaces the archived copy instead of being appended as a new
 // transcript row while another archived-only sibling row is retained.
 func TestSyncEngineVisualStudioCopilotDoesNotAppendRotatedDuplicateToolCall(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1481,6 +1504,7 @@ func TestSyncEngineVisualStudioCopilotDoesNotAppendRotatedDuplicateToolCall(t *t
 // unchanged must still be detected, so Visual Studio Copilot is excluded from
 // the generic skip cache.
 func TestSyncAllVisualStudioCopilotSkipCacheUsesCompositeFingerprint(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}

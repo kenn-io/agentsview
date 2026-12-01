@@ -11,6 +11,7 @@ import (
 )
 
 func TestScanSecretsFromMessages(t *testing.T) {
+	t.Parallel()
 	sess := db.Session{ID: "s1"}
 	msgs := []db.Message{
 		{
@@ -42,6 +43,7 @@ func TestScanSecretsFromMessages(t *testing.T) {
 }
 
 func TestScanSecretsDedupEventsVsResult(t *testing.T) {
+	t.Parallel()
 	sess := db.Session{ID: "s1"}
 	// Tool call WITH result events: result_content must be skipped.
 	msgs := []db.Message{{
@@ -71,6 +73,7 @@ func TestScanSecretsDedupEventsVsResult(t *testing.T) {
 // the ToolResultEvent.EventIndex field, so SecretFindingSource can re-locate
 // the source after a round-trip.
 func TestScanSecretsResultEventIndexIsSlicePosition(t *testing.T) {
+	t.Parallel()
 	sess := db.Session{ID: "s1"}
 	// The secret is in the second event (slice position 1); its EventIndex
 	// field is a non-positional value to prove the scanner ignores it.
@@ -103,6 +106,7 @@ func TestScanSecretsResultEventIndexIsSlicePosition(t *testing.T) {
 // rules version, keeping the FP-prone, CPU-heavy candidate regexes out of the
 // sync hot path.
 func TestComputeSignalsAndSecretsDefiniteOnly(t *testing.T) {
+	t.Parallel()
 	sess := db.Session{ID: "s1"}
 	msgs := []db.Message{{
 		SessionID: "s1", Ordinal: 0, Role: "user",
@@ -124,6 +128,7 @@ func TestComputeSignalsAndSecretsDefiniteOnly(t *testing.T) {
 // adds candidate findings, and stamps the full version (so a second backfill is
 // a no-op).
 func TestInlineScanThenBackfillStoresCandidates(t *testing.T) {
+	t.Parallel()
 	fx := newEngineFixture(t)
 	ctx := t.Context()
 	const id = "s1"
@@ -163,6 +168,7 @@ func TestInlineScanThenBackfillStoresCandidates(t *testing.T) {
 // and candidate findings separately while preserving the existing
 // WithSecrets semantic (sessions with ≥1 definite finding).
 func TestScanSecretsBreakdown(t *testing.T) {
+	t.Parallel()
 	fx := newEngineFixture(t)
 	ctx := t.Context()
 	const id = "s1"
@@ -210,6 +216,7 @@ func TestScanSecretsBreakdown(t *testing.T) {
 // missing stamp here would persist empty-version findings invisible to
 // current-version listings.
 func TestScanSecretsFromMessagesStampsRulesVersion(t *testing.T) {
+	t.Parallel()
 	sess := db.Session{ID: "s1"}
 	msgs := []db.Message{
 		{
@@ -246,6 +253,7 @@ func countConfidence(findings []db.SecretFinding, confidence string) int {
 }
 
 func TestEngineScanSecretsBackfillResumable(t *testing.T) {
+	t.Parallel()
 	fx := newEngineFixture(t)
 	ctx := t.Context()
 	// Seed two sessions with secret-bearing content directly, bypassing the
@@ -285,6 +293,7 @@ func TestEngineScanSecretsBackfillResumable(t *testing.T) {
 // scan run with a canceled context must return that error rather than report a
 // partial scan as success, and must persist nothing.
 func TestScanSecretsCanceledContextReturnsError(t *testing.T) {
+	t.Parallel()
 	fx := newEngineFixture(t)
 	require.NoError(t, fx.db.UpsertSession(t.Context(), db.Session{
 		ID: "s1", Project: "proj", Machine: "m", Agent: "claude",

@@ -1261,3 +1261,33 @@ func resolveLiveRootPath(cleaned string) (string, bool) {
 	}
 	return filepath.ToSlash(filepath.Clean(abs)), true
 }
+
+// LocalRepositoryLabel names a repository without a usable remote, so its
+// checkout path never leaves the machine.
+const LocalRepositoryLabel = "Local repository"
+
+// RepositoryTouchReference resolves a touched checkout into a catalog-safe
+// reference: no project key, worktree, or checkout details. A checkout whose
+// remote is missing or ambiguous is labeled LocalRepositoryLabel and keeps an
+// opaque checkout identity, so distinct checkouts stay distinct.
+func RepositoryTouchReference(obs ProjectIdentityObservation, scope IdentityScope) (ProjectReference, bool) {
+	label := SafeProjectDisplayLabel(obs.Project)
+	ref := ResolveProjectReferenceFromObservation(obs, scope)
+	if _, ok := NormalizeGitRemote(obs.GitRemote); !ok || ref.Resolution == ProjectResolutionAmbiguous {
+		label = LocalRepositoryLabel
+		obs.GitRemote = ""
+		obs.RemoteResolution = ProjectResolutionUnknown
+		if obs.RepositoryPath == "" {
+			obs.RepositoryPath = obs.RootPath
+		}
+		local := ResolveProjectReferenceFromObservation(obs, scope)
+		ref.Identity = local.Identity
+		if ref.Resolution != ProjectResolutionAmbiguous {
+			ref.Resolution = local.Resolution
+		}
+	}
+	if ref.Identity == nil || label == "" {
+		return ProjectReference{}, false
+	}
+	return ProjectReference{DisplayLabel: label, Resolution: ref.Resolution, Identity: ProjectCatalogIdentity(ref.Identity)}, true
+}

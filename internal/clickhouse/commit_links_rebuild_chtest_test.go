@@ -15,7 +15,7 @@ import (
 
 func TestClickHouseRetainedCommitLinksAfterNarrowRebuild(t *testing.T) {
 	t.Parallel()
-	for _, policy := range []config.ArchiveContent{config.ArchiveContentTranscripts} {
+	for _, policy := range []config.ArchiveContent{config.ArchiveContentTranscripts, config.ArchiveContentUsage} {
 		for _, full := range []bool{false, true} {
 			t.Run(string(policy)+map[bool]string{false: "/generation", true: "/full"}[full], func(t *testing.T) {
 				a, target := seedFixture(t)
@@ -57,15 +57,26 @@ func TestClickHouseRetainedCommitLinksAfterNarrowRebuild(t *testing.T) {
 					result, err := sa.Push(t.Context(), full, nil)
 					require.NoError(t, err)
 					require.True(t, i > 0 || result.Full)
-					dbtest.AssertSharedCommitLinks(t, store, 1, "dddddddddddddddddddddddddddddddddddddddd")
+					if policy == config.ArchiveContentTranscripts {
+						dbtest.AssertSharedCommitLinks(t, store, 1, "cccccccccccccccccccccccccccccccccccccccc", "dddddddddddddddddddddddddddddddddddddddd")
+					} else {
+						dbtest.AssertSharedCommitLinks(t, store, 1, "dddddddddddddddddddddddddddddddddddddddd")
+					}
 				}
 				sb = newTestSync(t, dbtest.RebuildCommitArchive(t, b, policy), target, storage.PusherOptions{})
 				_, err = sb.Push(t.Context(), full, nil)
 				require.NoError(t, err)
-				dbtest.AssertSharedCommitLinks(t, store, 1)
-				links, err := store.SessionCommitLinks(t.Context(), "shared")
-				require.NoError(t, err)
-				require.Equal(t, "legacy", links.Commits[0].Subject)
+				if policy == config.ArchiveContentTranscripts {
+					dbtest.AssertSharedCommitLinks(t, store, 1, "cccccccccccccccccccccccccccccccccccccccc", "dddddddddddddddddddddddddddddddddddddddd")
+					links, err := store.SessionCommitLinks(t.Context(), "shared")
+					require.NoError(t, err)
+					require.Equal(t, "Save the change", links.Commits[0].Subject)
+				} else {
+					dbtest.AssertSharedCommitLinks(t, store, 1)
+					links, err := store.SessionCommitLinks(t.Context(), "shared")
+					require.NoError(t, err)
+					require.Equal(t, "legacy", links.Commits[0].Subject)
+				}
 			})
 		}
 	}

@@ -33,6 +33,7 @@ func BenchmarkCodexForkDivergentContextPrefixes(b *testing.B) {
 }
 
 func TestCodexForkContextContainsMemoizedSubsequences(t *testing.T) {
+	t.Parallel()
 	turns := []db.CodexForkTurnContext{
 		{Parent: 0, TurnID: "boundary"}, // 1
 		{Parent: 1, TurnID: "a"},        // 2

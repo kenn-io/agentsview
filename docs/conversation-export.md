@@ -479,19 +479,15 @@ message keeps its `message_id`.
 
 Native identities stored in `source_uuid` handle edits, insertions, and
 deletions without turning every change into a new utterance. Some source
-formats lack native message IDs. Proven append operations and unchanged
-replacement snapshots can preserve their assigned identities, whereas an
-arbitrary rewrite cannot be identified reliably by matching positions,
-timestamps, or repeated text. That ambiguity is a coverage gap, not proof that
-an earlier citation still refers to the same utterance.
+formats lack native message IDs. A message without a native ID keeps its ID
+while its position, role, timestamp, and text are unchanged, including after an
+earlier edit or an append. Identical messages at the same position are treated
+as the same message. Changed or moved messages report `identity_ambiguous`.
+A message gaining a unique native ID keeps its ID if no stored row or tombstone
+already holds that source ID; it loses its `identity_unavailable` gap.
 
-A full resync counts as a replacement too. If a session's complete projection
-changes, messages without native IDs can become `identity_ambiguous` even when
-their own text did not change. An identical complete projection preserves those
-IDs, and so does a projection that is identical except that messages gain
-native IDs, each used once, such as after a parser upgrade starts keeping them;
-those messages lose their `identity_unavailable` gap. Every exported message
-corresponds to a normalized database message record.
+A full resync counts as a replacement too. Every exported message corresponds
+to a normalized database message record.
 
 Messages without stored content and content excluded by archive policy are
 explicit gaps, not empty successful conversations. The `gap` values distinguish

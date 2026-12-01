@@ -17,6 +17,7 @@ import (
 // generic empty-agent OnCoverageDegraded fallback is NOT called. Calling
 // OnCoverageDegraded in addition would bypass per-agent probe gates.
 func TestWatcherStartFailureSuppressesFallbackWhenPollingOwnershipSet(t *testing.T) {
+	t.Parallel()
 	backend := newFakeWatchBackend()
 	backend.startErr = errors.New("backend start failed")
 
@@ -87,6 +88,7 @@ func TestWatcherStartFailureSuppressesFallbackWhenPollingOwnershipSet(t *testing
 // physical path leaves the configured dir with no authoritative polling
 // coverage.
 func TestWatcherStartFailureEmitsNamedObligationForCleanRoot(t *testing.T) {
+	t.Parallel()
 	backend := newFakeWatchBackend()
 	backend.startErr = errors.New("backend start failed")
 
@@ -145,6 +147,7 @@ func TestWatcherStartFailureEmitsNamedObligationForCleanRoot(t *testing.T) {
 // empty agent string), the start-failure path still emits an obligation
 // covering it with an empty-agent scope so that root is never silently dropped.
 func TestWatcherStartFailureEmitsEmptyAgentScopeForNoAgentRoot(t *testing.T) {
+	t.Parallel()
 	backend := newFakeWatchBackend()
 	backend.startErr = errors.New("backend start failed")
 
@@ -188,6 +191,7 @@ func TestWatcherStartFailureEmitsEmptyAgentScopeForNoAgentRoot(t *testing.T) {
 // authoritatively reconcile a scope whose nested root is missing, tombstoning
 // every session beneath it.
 func TestWatcherStartFailureNoEmptyAgentForNamedRoot(t *testing.T) {
+	t.Parallel()
 	backend := newFakeWatchBackend()
 	backend.startErr = errors.New("backend start failed")
 
@@ -233,6 +237,7 @@ func TestWatcherStartFailureNoEmptyAgentForNamedRoot(t *testing.T) {
 // RegisterRoots only stored named agents in rootAgents, discarding empty-agent
 // scopes entirely, so /legacy-dir was silently dropped.
 func TestWatcherStartFailureMixedScopesBothDirsAreCovered(t *testing.T) {
+	t.Parallel()
 	backend := newFakeWatchBackend()
 	backend.startErr = errors.New("backend start failed")
 

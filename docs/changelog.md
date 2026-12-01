@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-11-27
+last_edited: 2026-11-29
 title: Changelog
 description: Release history for AgentsView
 ---
@@ -10,6 +10,10 @@ The latest release is
 ## Unreleased
 
 **Improvements**
+
+- Reporting schema 8 credits Claude Code and Codex replies to the last
+  repository their tools touched, and includes touched repositories in the
+  project catalog.
 
 - An archive restored on another computer can report that computer's own
   sessions as its local machine. Set `reporting_machine_id` to the machine
@@ -31,6 +35,24 @@ The latest release is
   sessions a minute. Pushes of sessions already in PostgreSQL work as before.
 
 **Bug fixes**
+
+- Claude Code and Codex can start the AgentsView MCP server when agentsview
+  is installed in a folder that isn't on `PATH`, as app managers often do on
+  Windows. `agentsview agent setup` now registers the server with
+  agentsview's full path unless `PATH` already finds the same binary, in which
+  case the entry keeps the bare `agentsview`. Rerun setup to update an entry
+  that an earlier release wrote with the bare name; it doesn't need `--force`.
+
+- Syncing a growing Codex session no longer gives every earlier message a new
+  conversation export ID and a tombstone. A sync that re-reads the whole session
+  now keeps the IDs of messages before the first one that changed, as other
+  full-session writes already did. One archive had 1.8 million tombstones for a
+  single session of about 10,000 messages, and exports walked every one of them
+  as a change.
+
+- Re-reading a growing or edited Codex session keeps export IDs for unchanged
+  messages before and after an edit. Readers receive the edited message and any
+  new reply without replacement records for unchanged messages.
 
 - The agent session-start hook no longer starts a server when none is running.
   It used to start one that could lock out a managed AgentsView service while

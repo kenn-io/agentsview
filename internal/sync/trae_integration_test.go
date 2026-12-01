@@ -113,6 +113,7 @@ func traeSyncSession(id, reply string) map[string]any {
 }
 
 func TestTraeEncryptedLayoutReportsUnsupportedSource(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		setup func(t *testing.T, path string)
@@ -148,6 +149,7 @@ func TestTraeEncryptedLayoutReportsUnsupportedSource(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			root := filepath.Join(t.TempDir(), "Trae", "User")
 			path := filepath.Join(root, "globalStorage", "state.vscdb")
 			test.setup(t, path)
@@ -179,6 +181,7 @@ func TestTraeEncryptedLayoutReportsUnsupportedSource(t *testing.T) {
 }
 
 func TestReconcileTraeUnsupportedSiblingPreservesArchiveAuthority(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "Trae", "User")
 	globalPath := filepath.Join(root, "globalStorage", "state.vscdb")
 	unsupportedPath := filepath.Join(root, "workspaceStorage", "unsupported", "state.vscdb")
@@ -241,6 +244,7 @@ func TestReconcileTraeUnsupportedSiblingPreservesArchiveAuthority(t *testing.T) 
 }
 
 func TestReconcileTraeUnsupportedContainerRemovalPreservesArchive(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "Trae", "User")
 	globalPath := filepath.Join(root, "globalStorage", "state.vscdb")
 	unsupportedPath := filepath.Join(root, "workspaceStorage", "unsupported", "state.vscdb")
@@ -279,6 +283,7 @@ func TestReconcileTraeUnsupportedContainerRemovalPreservesArchive(t *testing.T) 
 }
 
 func TestWatchBatchTraeMissingContainerPreservesArchive(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "Trae", "User")
 	path := filepath.Join(root, "globalStorage", "state.vscdb")
 	writeTraeSyncDB(t, path, "archived reply")
@@ -311,6 +316,7 @@ func TestWatchBatchTraeMissingContainerPreservesArchive(t *testing.T) {
 }
 
 func TestReconcileTraeCompleteContainerTombstonesRemovedMember(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "Trae", "User")
 	path := filepath.Join(root, "globalStorage", "state.vscdb")
 	writeTraeSyncDB(t, path, "first reply")
@@ -354,6 +360,7 @@ func TestReconcileTraeCompleteContainerTombstonesRemovedMember(t *testing.T) {
 }
 
 func TestReconcileTraeEmptyContainerTombstonesLastMember(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "Trae", "User")
 	path := filepath.Join(root, "globalStorage", "state.vscdb")
 	writeTraeSyncDB(t, path, "last reply")
@@ -386,8 +393,10 @@ func TestReconcileTraeEmptyContainerTombstonesLastMember(t *testing.T) {
 }
 
 func TestProcessFileProviderTraeSameSizeSameMtimeRewriteReparses(t *testing.T) {
+	t.Parallel()
 	for _, seedCache := range []bool{true, false} {
 		t.Run(map[bool]string{true: "skip cache", false: "fresh engine"}[seedCache], func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			path := filepath.Join(root, "globalStorage", "state.vscdb")
 			writeTraeSyncDB(t, path, "initial reply")
@@ -419,6 +428,7 @@ func TestProcessFileProviderTraeSameSizeSameMtimeRewriteReparses(t *testing.T) {
 }
 
 func TestProcessFileProviderTraeUnchangedSecondSyncDropsStoredVirtualResults(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "globalStorage", "state.vscdb")
 	writeTraeSyncDB(t, path, "steady reply")
@@ -453,6 +463,7 @@ func TestProcessFileProviderTraeUnchangedSecondSyncDropsStoredVirtualResults(t *
 }
 
 func TestProcessFileProviderTraeChangedContainerDropsUnchangedSibling(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "globalStorage", "state.vscdb")
 	writeTraeSyncDB(t, path, "alpha reply")
@@ -505,6 +516,7 @@ func TestProcessFileProviderTraeChangedContainerDropsUnchangedSibling(t *testing
 }
 
 func TestProcessFileProviderTraeWALWatcherEventDropsUnchangedSibling(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "globalStorage", "state.vscdb")
 	seedTraeSyncWALDB(t, path, []any{
@@ -560,6 +572,7 @@ func TestProcessFileProviderTraeWALWatcherEventDropsUnchangedSibling(t *testing.
 }
 
 func TestProcessFileProviderTraeRemovedWALSidecarDoesNotForceParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "globalStorage", "state.vscdb")
 	writeTraeSyncDB(t, path, "steady reply")

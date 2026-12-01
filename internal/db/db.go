@@ -726,11 +726,13 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (196: read Claude Code subagent titles from sibling agent-*.meta.json
 // description fields when the transcript has no title of its own. Re-parse
 // Claude sources in place; source and session identities are unchanged.)
-// (197: reject unresolved shell expansions, bare versions, and malformed
-// names during SKILL.md skill-name inference, strip Nix store hashes, and
-// substitute simple preceding shell variable assignments. Re-parse affected
-// providers in place; source and session identities are unchanged.)
-const dataVersion = 197
+// (197: capture repository touches for Claude and Codex sessions.)
+// (198: reject unresolved shell expansions, bare versions, and malformed
+// names during SKILL.md skill-name inference, strip Nix store hashes,
+// substitute simple preceding shell variable assignments, and fall back
+// to paired tool-result frontmatter for unnamed SKILL.md reads. Re-parse
+// affected providers in place; source and session identities are unchanged.)
+const dataVersion = 198
 
 const archiveOnlyVersionBase = 1 << 20
 
@@ -1853,8 +1855,9 @@ func (db *DB) prepareToolIndexLocked(ctx context.Context, progress OpenProgressF
 	if !deferBuild {
 		progress.report("Building tool search index")
 		log.Print("building SQLite tool search index; scanning tool text")
+		builder := newToolSubstringBuilder()
 		for {
-			done, err := buildToolSubstringBatch(ctx, w)
+			done, err := buildToolSubstringBatch(ctx, w, builder)
 			if err != nil {
 				return err
 			}
@@ -2764,6 +2767,7 @@ func legacySchemaColumnMigrations() []schemaColumnMigration {
 
 func schemaColumnMigrations() []schemaColumnMigration {
 	return []schemaColumnMigration{
+		{"commit_trailers", "origin", "ALTER TABLE commit_trailers ADD COLUMN origin TEXT NOT NULL DEFAULT ''"},
 		{"cursor_usage_events", "account_user_id", "ALTER TABLE cursor_usage_events ADD COLUMN account_user_id TEXT NOT NULL DEFAULT ''"},
 		{"cursor_usage_events", "account_polled_at", "ALTER TABLE cursor_usage_events ADD COLUMN account_polled_at TEXT NOT NULL DEFAULT ''"},
 		{"cursor_usage_events", "conversation_id", "ALTER TABLE cursor_usage_events ADD COLUMN conversation_id TEXT NOT NULL DEFAULT ''"},
@@ -3259,6 +3263,10 @@ func schemaColumnMigrations() []schemaColumnMigration {
 		{
 			"tool_calls", "call_index",
 			"ALTER TABLE tool_calls ADD COLUMN call_index INTEGER",
+		},
+		{
+			"tool_calls", "repository_touches",
+			"ALTER TABLE tool_calls ADD COLUMN repository_touches TEXT",
 		},
 		{
 			"worktree_project_mappings", "layout",

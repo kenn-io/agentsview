@@ -90,6 +90,109 @@ describe("HourOfWeekHeatmap", () => {
     unmount(component);
   });
 
+  it("uses a single-tab-stop roving grid with arrow navigation, focus tooltips, and selection", async () => {
+    const component = mountWithData();
+    await tick();
+    stubFetches();
+
+    const grid = document.querySelector<SVGElement>('[role="grid"]');
+    expect(grid).not.toBeNull();
+    const cells = Array.from(document.querySelectorAll<SVGElement>('.how-cell[role="gridcell"]'));
+    expect(cells).toHaveLength(168);
+    // Only one cell is in the Tab order at a time.
+    expect(cells.filter((cell) => cell.getAttribute("tabindex") === "0")).toHaveLength(1);
+
+    const sundayMidnight = cells[0]!;
+    expect(sundayMidnight.getAttribute("tabindex")).toBe("0");
+    expect(sundayMidnight.getAttribute("aria-label")).toMatch(/Sun.*00.*9/);
+    expect(sundayMidnight.getAttribute("aria-selected")).toBe("false");
+
+    sundayMidnight.focus();
+    await tick();
+    expect(document.querySelector(".tooltip")?.textContent).toMatch(/Sun.*00.*9/);
+
+    // Arrow navigation moves focus and roving tabindex across hours and days.
+    sundayMidnight.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
+    );
+    await tick();
+    expect(document.activeElement).toBe(cells[1]);
+    expect(cells[1]!.getAttribute("tabindex")).toBe("0");
+    expect(sundayMidnight.getAttribute("tabindex")).toBe("-1");
+
+    cells[1]!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    await tick();
+    // Row 1 is Monday (dayIdx 0), hour 1 (3 messages in fixture).
+    const mondayOne = cells[25]!;
+    expect(document.activeElement).toBe(mondayOne);
+    expect(mondayOne.getAttribute("aria-label")).toMatch(/Mon.*01.*3/);
+
+    mondayOne.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await tick();
+    expect(analytics.selectedDow).toBe(0);
+    expect(analytics.selectedHour).toBe(1);
+    expect(mondayOne.getAttribute("aria-selected")).toBe("true");
+
+    mondayOne.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+    await tick();
+    expect(document.activeElement).toBe(cells[47]);
+
+    cells[47]!.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
+    await tick();
+    expect(document.activeElement).toBe(cells[24]);
+
+    unmount(component);
+  });
+
+  it("lets full-size day and hour pickers select and combine any day/hour pair", async () => {
+    const component = mountWithData();
+    await tick();
+    stubFetches();
+
+    const triggers = () =>
+      Array.from(
+        document.querySelectorAll<HTMLButtonElement>(".how-controls .kit-typeahead__trigger"),
+      );
+    expect(triggers().map((button) => button.textContent?.trim())).toEqual([
+      "All days",
+      "All hours",
+    ]);
+
+    async function pickOption(triggerIndex: number, label: string) {
+      triggers()[triggerIndex]!.click();
+      await tick();
+      const option = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).find(
+        (el) => el.textContent?.trim() === label,
+      );
+      expect(option, `option ${label} should exist`).toBeDefined();
+      option!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+      await tick();
+    }
+
+    // Picking a day then an hour combines both dimensions.
+    await pickOption(0, "Mon");
+    expect(analytics.selectedDow).toBe(0);
+    expect(analytics.selectedHour).toBeNull();
+
+    await pickOption(1, "09:00");
+    expect(analytics.selectedDow).toBe(0);
+    expect(analytics.selectedHour).toBe(9);
+    expect(triggers().map((button) => button.textContent?.trim())).toEqual(["Mon", "09:00"]);
+
+    // Re-selecting the active day keeps the combined selection intact instead of toggling it off.
+    await pickOption(0, "Mon");
+    expect(analytics.selectedDow).toBe(0);
+    expect(analytics.selectedHour).toBe(9);
+
+    // Clearing the day keeps the hour filter.
+    await pickOption(0, "All days");
+    expect(analytics.selectedDow).toBeNull();
+    expect(analytics.selectedHour).toBe(9);
+    expect(triggers().map((button) => button.textContent?.trim())).toEqual(["All days", "09:00"]);
+
+    unmount(component);
+  });
+
   it("fits all 24 hour columns inside the available width", async () => {
     Object.defineProperty(HTMLElement.prototype, "clientWidth", {
       configurable: true,
@@ -98,7 +201,7 @@ describe("HourOfWeekHeatmap", () => {
     const component = mountWithData();
     await tick();
 
-    const svg = document.querySelector<SVGSVGElement>("svg");
+    const svg = document.querySelector<SVGSVGElement>(".how-chart svg");
     expect(Number(svg?.getAttribute("width"))).toBe(480);
     const cells = document.querySelectorAll<SVGRectElement>(".how-cell");
     expect(cells).toHaveLength(7 * 24);

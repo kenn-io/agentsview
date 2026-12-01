@@ -13,8 +13,10 @@ import (
 )
 
 func TestCodexForkMessageFreeBoundarySurvivesShortening(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []int64{1, 1 << 30} {
 		t.Run(fmt.Sprintf("stage=%d", stage), func(t *testing.T) {
+			t.Parallel()
 			e, d, cp, pp, meta := forkReviewEngine(t, stage, parser.AgentCodex)
 			replay := testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "parent-turn", forkReviewTime), testjsonl.CodexMsgJSON("assistant", "parent replay", forkReviewTime))
 			child := testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "message-free-child", forkReviewTime), testjsonl.CodexTurnContextJSON("gpt-5", forkReviewTime), testjsonl.CodexMsgJSON("assistant", "retained idless child", forkReviewTime), testjsonl.CodexTokenCountJSON(forkReviewTime, 20, 5, 0))
@@ -42,6 +44,7 @@ func TestCodexForkMessageFreeBoundarySurvivesShortening(t *testing.T) {
 }
 
 func TestCodexForkMessageFreeChildBoundary(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []int64{1, 1 << 30} {
 		for _, tc := range []struct {
 			name                               string
@@ -52,6 +55,7 @@ func TestCodexForkMessageFreeChildBoundary(t *testing.T) {
 			{"message_free_boundary", true, false},
 		} {
 			t.Run(fmt.Sprintf("stage=%d/%s", stage, tc.name), func(t *testing.T) {
+				t.Parallel()
 				e, d, cp, pp, meta := forkReviewEngine(t, stage, parser.AgentCodex)
 				replay := testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "parent-turn", forkReviewTime), testjsonl.CodexMsgJSON("assistant", "parent replay", forkReviewTime), testjsonl.CodexTokenCountJSON(forkReviewTime, 100, 40, 0))
 				boundary := testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime))
@@ -105,9 +109,11 @@ func TestCodexForkMessageFreeChildBoundary(t *testing.T) {
 }
 
 func TestCodexForkReorderedArchivedReplay(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []int64{1, 1 << 30} {
 		for _, withChild := range []bool{true, false} {
 			t.Run(fmt.Sprintf("stage=%d/child_in_second_snapshot=%v", stage, withChild), func(t *testing.T) {
+				t.Parallel()
 				e, d, cp, pp, meta := forkReviewEngine(t, stage, parser.AgentCodex)
 				child := testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime), testjsonl.CodexMsgJSON("assistant", "child answer", forkReviewTime), testjsonl.CodexTokenCountJSON(forkReviewTime, 20, 5, 0))
 				replay := testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "parent-turn", forkReviewTime), testjsonl.CodexMsgJSON("assistant", "parent replay", forkReviewTime), testjsonl.CodexTokenCountJSON(forkReviewTime, 100, 40, 0))

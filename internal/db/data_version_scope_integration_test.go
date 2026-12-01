@@ -2258,6 +2258,104 @@ func TestZCodeToolResultImageUpgradeReparsesAndIndexes(t *testing.T) {
 	assert.Positive(t, occCount)
 }
 
+func TestRepositoryTouchUpgradeReparsesInPlace(t *testing.T) {
+	for _, tc := range []struct {
+		agent       parser.AgentType
+		unavailable string
+	}{
+		{parser.AgentClaude, ""},
+		{parser.AgentCodex, ""},
+		{parser.AgentCodex, "source"},
+		{parser.AgentCodex, "checkout"},
+	} {
+		t.Run(fmt.Sprintf("%s/%s", tc.agent, tc.unavailable), func(t *testing.T) {
+			ctx := t.Context()
+			database := dbtest.OpenTestDB(t)
+			require.NoError(t, database.ConfigureArtifactLocalMachine(ctx, "0123456789abcdef0123456789abcdef"))
+			root := t.TempDir()
+			checkout := filepath.Join(root, "app")
+			require.NoError(t, os.MkdirAll(filepath.Join(checkout, ".git"), 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(checkout, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/app.git\n"), 0o644))
+			sourceRoot := filepath.Join(root, "sources")
+			const id = "019eb791-cf7d-75c1-8439-9ed74c1229e1"
+			const start = "2026-07-28T12:00:00Z"
+			const end = "2026-07-28T12:01:00Z"
+			var source, body string
+			if tc.agent == parser.AgentClaude {
+				source = filepath.Join(sourceRoot, "project", id+".jsonl")
+				body = testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("work", start, root), testjsonl.ClaudeAssistantJSON([]map[string]any{{"type": "tool_use", "id": "call", "name": "Read", "input": map[string]any{"file_path": filepath.Join(checkout, "file")}}}, end))
+			} else {
+				source = filepath.Join(sourceRoot, "2026", "07", "28", "rollout-2026-07-28T12-00-00-"+id+".jsonl")
+				body = testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(id, root, "codex_cli_rs", start), testjsonl.CodexMsgJSON("user", "work", start), testjsonl.CodexFunctionCallWithCallIDJSON("read_file", "call", fmt.Sprintf(`{"file_path":%q}`, filepath.Join(checkout, "file")), end))
+			}
+			dbtest.WriteTestFile(t, source, []byte(body))
+			cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{tc.agent: {sourceRoot}}}
+			engine := sync.NewEngine(ctx, database, cfg)
+			require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+			engine.Close()
+			var session string
+			require.NoError(t, database.Reader().QueryRowContext(ctx, `SELECT id FROM sessions WHERE agent=?`, string(tc.agent)).Scan(&session))
+			before, err := database.GetAllMessages(ctx, session)
+			require.NoError(t, err)
+			require.NoError(t, database.UpsertSession(ctx, db.Session{ID: "unaffected", Agent: "gemini", Project: "notes"}))
+			require.NoError(t, database.InsertMessages(ctx, []db.Message{{SessionID: "unaffected", Ordinal: 0, Role: "user", Content: "unaffected content"}}))
+			unaffected, err := database.GetAllMessages(ctx, "unaffected")
+			require.NoError(t, err)
+			require.Len(t, unaffected, 1)
+			require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, `UPDATE tool_calls SET repository_touches=NULL; UPDATE sessions SET data_version=196; PRAGMA user_version=196`)
+				return err
+			}))
+			switch tc.unavailable {
+			case "source":
+				require.NoError(t, os.Remove(source))
+			case "checkout":
+				require.NoError(t, os.Remove(filepath.Join(checkout, ".git", "config")))
+				require.NoError(t, os.Remove(filepath.Join(checkout, ".git")))
+			}
+			path := database.Path()
+			require.NoError(t, database.Close())
+			database, err = db.OpenIsolated(ctx, path)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, database.Close()) })
+			engine = sync.NewEngine(ctx, database, cfg)
+			t.Cleanup(engine.Close)
+			stats := engine.SyncAll(ctx, nil)
+			assert.Zero(t, stats.Failed)
+			if tc.unavailable != "source" {
+				assert.Equal(t, 1, stats.Synced)
+			}
+			after, err := database.GetAllMessages(ctx, session)
+			require.NoError(t, err)
+			require.Len(t, after, len(before))
+			for i := range before {
+				assert.Equal(t, before[i].ID, after[i].ID)
+			}
+			var raw sql.NullString
+			require.NoError(t, database.Reader().QueryRowContext(ctx, `SELECT repository_touches FROM tool_calls WHERE session_id=? AND tool_use_id='call'`, session).Scan(&raw))
+			switch tc.unavailable {
+			case "":
+				require.True(t, raw.Valid)
+				assert.Contains(t, raw.String, "example.com/app")
+				stale, _, _, err := db.ArchiveResyncState(ctx, path)
+				require.NoError(t, err)
+				assert.False(t, stale)
+			case "checkout":
+				assert.False(t, raw.Valid)
+			}
+			assert.Equal(t, 197, database.GetSessionDataVersion(ctx, "unaffected"))
+			unaffectedAfter, err := database.GetAllMessages(ctx, "unaffected")
+			require.NoError(t, err)
+			require.Len(t, unaffectedAfter, 1)
+			assert.Equal(t, unaffected[0].ID, unaffectedAfter[0].ID)
+			assert.Equal(t, "unaffected content", unaffectedAfter[0].Content)
+			pending, err := database.ScopedUpgradePending(ctx)
+			require.NoError(t, err)
+			assert.False(t, pending)
+		})
+	}
+}
+
 func TestClaudeSubagentMetaTitleLateArrivalAndScopedUpgrade(t *testing.T) {
 	ctx := t.Context()
 	root := t.TempDir()
@@ -2408,7 +2506,7 @@ func TestClaudeSubagentMetaTitleLateArrivalAndScopedUpgrade(t *testing.T) {
 	assert.Equal(t, 4, clearedAfter.MessageCount)
 
 	// Simulate an archive upgrading from data version 195 with a pre-fix
-	// unnamed subagent row; reopening at 196 must schedule a scoped Claude
+	// unnamed subagent row; reopening must schedule a scoped Claude
 	// reparse that keeps session identity and fills session_name.
 	dbtest.WriteTestFile(t, subPath, []byte(subBody))
 	dbtest.WriteTestFile(t, metaPath, []byte(`{"agentType":"general-purpose","description":"Audit auth handler: token checks","finished":true}`))
@@ -2631,7 +2729,7 @@ func TestClaudeSubagentContinuationSiblingMetaRefresh(t *testing.T) {
 	assert.Nil(t, got.DisplayName)
 }
 
-func TestDataVersion197ScopedUpgradeFixesSkillNamesAndPreservesIdentity(t *testing.T) {
+func TestDataVersion198ScopedUpgradeFixesSkillNamesAndPreservesIdentity(t *testing.T) {
 	ctx := t.Context()
 	root := t.TempDir()
 	const id = "77777777-7777-4777-8777-777777777777"
@@ -2667,15 +2765,15 @@ func TestDataVersion197ScopedUpgradeFixesSkillNamesAndPreservesIdentity(t *testi
 	beforePath := database.GetSessionFilePath(ctx, sessionID)
 	require.Equal(t, sourcePath, beforePath)
 
-	// Simulate pre-197 archive state with stale junk skill names.
+	// Simulate pre-198 archive state with stale junk skill names.
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `UPDATE tool_calls SET skill_name = '$s' WHERE session_id = ?`, sessionID); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET data_version = 196 WHERE id = ?`, sessionID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET data_version = 197 WHERE id = ?`, sessionID); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `PRAGMA user_version = 196`)
+		_, err := tx.ExecContext(ctx, `PRAGMA user_version = 197`)
 		return err
 	}))
 
@@ -2685,7 +2783,7 @@ func TestDataVersion197ScopedUpgradeFixesSkillNamesAndPreservesIdentity(t *testi
 	needsSync, fullRebuild, _, err := db.ArchiveResyncState(ctx, dbPath)
 	require.NoError(t, err)
 	assert.True(t, needsSync)
-	assert.False(t, fullRebuild, "data version 197 must upgrade in place without a full rebuild")
+	assert.False(t, fullRebuild, "data version 198 must upgrade in place without a full rebuild")
 
 	database, err = db.OpenIsolated(ctx, dbPath)
 	require.NoError(t, err)

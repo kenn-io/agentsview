@@ -55,8 +55,10 @@ func writeSourceRankOpenClawSession(t *testing.T, root, id, content string) stri
 }
 
 func TestOpenClawUnchangedSourcesSkipStoredRankLookup(t *testing.T) {
+	t.Parallel()
 	for _, count := range []int{1, 64} {
 		t.Run(strconv.Itoa(count), func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			for i := range count {
 				path := writeSourceRankOpenClawSession(t, root, fmt.Sprintf("session-%d", i), "saved question")
@@ -159,6 +161,7 @@ func TestStoredSourceRankUsesPhysicalPathsWhenAvailable(t *testing.T) {
 }
 
 func TestReconciliationMissingMemberSkipsStoredRankLookup(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	stored := writeSourceRankOpenClawSession(t, root, "missing", "saved question")
 	provider, ok := parser.NewProvider(parser.AgentOpenClaw, parser.ProviderConfig{Roots: []string{root}})

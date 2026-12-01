@@ -20,9 +20,11 @@ import (
 // Reparse the synthetic source only to establish a valid message/call shape;
 // omit those two fields before the real artifact-import database boundary.
 func TestCodexForkImportedResultOccurrences(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []int64{1, 1 << 30} {
 		for _, current := range []string{"absent", "fresh", "idless"} {
 			t.Run(strconv.FormatInt(stage, 10)+"/"+current, func(t *testing.T) {
+				t.Parallel()
 				root := t.TempDir()
 				cp := filepath.Join(root, "rollout-2026-09-01T11-00-00-"+forkReviewChild+".jsonl")
 				pp := filepath.Join(root, "rollout-2026-09-01T10-00-00-"+forkReviewParent+".jsonl")
@@ -140,8 +142,10 @@ func TestCodexForkImportedResultOccurrences(t *testing.T) {
 }
 
 func TestCodexForkNativeResultIdentity(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []int64{1, 1 << 30} {
 		t.Run(strconv.FormatInt(stage, 10), func(t *testing.T) {
+			t.Parallel()
 			e, d, cp, _, meta := forkReviewEngine(t, stage, parser.AgentCodex)
 			prefix := meta + testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime), testjsonl.CodexFunctionCallJSON("exec_command", "", forkReviewTime))
 			require.NoError(t, os.WriteFile(cp, []byte(prefix+testjsonl.JoinJSONL(testjsonl.CodexFunctionCallOutputJSON("call_test", "alpha", "2026-09-01T10:01:00Z"), testjsonl.CodexFunctionCallOutputJSON("call_test", "second longer", "2026-09-01T10:02:00Z"))), 0o600))
@@ -176,9 +180,11 @@ func TestCodexForkNativeResultIdentity(t *testing.T) {
 }
 
 func TestCodexForkImportedMultiAgentSummaryLength(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []int64{1, 1 << 30} {
 		for _, replacement := range []string{"none", "reordered", "length-only", "participation-only"} {
 			t.Run(strconv.FormatInt(stage, 10)+"/"+replacement, func(t *testing.T) {
+				t.Parallel()
 				root := t.TempDir()
 				cp := filepath.Join(root, "rollout-2026-09-01T11-00-00-"+forkReviewChild+".jsonl")
 				pp := filepath.Join(root, "rollout-2026-09-01T10-00-00-"+forkReviewParent+".jsonl")

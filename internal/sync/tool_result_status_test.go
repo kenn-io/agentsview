@@ -15,6 +15,7 @@ import (
 )
 
 func TestClaudeLateToolResultPreservesFailureMetadata(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "project-a", "session.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))

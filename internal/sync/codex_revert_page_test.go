@@ -206,6 +206,7 @@ func messageContents(t *testing.T, database *db.DB, id string) []string {
 }
 
 func TestCodexRevertPagesFormATree(t *testing.T) {
+	t.Parallel()
 	const (
 		pageA = "22222222-2222-4222-8222-222222222222"
 		pageB = "33333333-3333-4333-8333-333333333333"
@@ -270,6 +271,7 @@ func TestCodexRevertPagesFormATree(t *testing.T) {
 }
 
 func TestCodexRevertPagesRetainDailyUsage(t *testing.T) {
+	t.Parallel()
 	for _, layout := range []struct {
 		name     string
 		crossDay bool
@@ -282,6 +284,7 @@ func TestCodexRevertPagesRetainDailyUsage(t *testing.T) {
 	} {
 		for _, staged := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/staged=%t", layout.name, staged), func(t *testing.T) {
+				t.Parallel()
 				root := t.TempDir()
 				for page := range 3 {
 					writeCodexUsagePage(t, root, page, layout.crossDay, layout.previous)
@@ -320,6 +323,7 @@ func TestCodexRevertPagesRetainDailyUsage(t *testing.T) {
 }
 
 func TestCodexRevertPageSinceSyncParsesOnlyChangedPage(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	old := time.Now().Add(-2 * time.Hour)
 	for page := range 3 {
@@ -353,6 +357,7 @@ func TestCodexRevertPageSinceSyncParsesOnlyChangedPage(t *testing.T) {
 }
 
 func TestCodexRevertPageArchiveMoveKeepsOneSession(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	dated := filepath.Join(base, "sessions")
 	archived := filepath.Join(base, "archived_sessions")
@@ -401,6 +406,7 @@ func TestCodexRevertPageArchiveMoveKeepsOneSession(t *testing.T) {
 }
 
 func TestCodexRevertPageSourceMtimeTracksThePage(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeCodexUsagePage(t, root, 0, true, false)
 	pagePath := writeCodexUsagePage(t, root, 1, true, false)
@@ -421,6 +427,7 @@ func TestCodexRevertPageSourceMtimeTracksThePage(t *testing.T) {
 }
 
 func TestSyncPathsCodexIndexEventRefreshesRevertPageName(t *testing.T) {
+	t.Parallel()
 	const (
 		otherThread = "66666666-6666-4666-8666-666666666666"
 		otherPage   = "77777777-7777-4777-8777-777777777777"
@@ -490,6 +497,7 @@ func TestSyncPathsCodexIndexEventRefreshesRevertPageName(t *testing.T) {
 }
 
 func TestCodexRevertPageUpgradeReplacesStaleThreadRow(t *testing.T) {
+	t.Parallel()
 	const goneOrphan = "99999999-9999-4999-8999-999999999999"
 	for _, tc := range []struct {
 		name                     string
@@ -501,6 +509,7 @@ func TestCodexRevertPageUpgradeReplacesStaleThreadRow(t *testing.T) {
 		{"both_missing", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			var headPath, lastPath string
 			for page := range 3 {
@@ -639,6 +648,7 @@ func TestCodexRevertPageUpgradeReplacesStaleThreadRow(t *testing.T) {
 }
 
 func TestCodexRevertPageRebuildPreservesDeletionState(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		version     int
@@ -659,6 +669,7 @@ func TestCodexRevertPageRebuildPreservesDeletionState(t *testing.T) {
 		{"remote_upgrade_deleted_missing_page", 130, false, "host_a~", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			headPath := writeCodexUsagePage(t, root, 0, true, true)
 			var missingPath string
@@ -758,6 +769,7 @@ func TestCodexRevertPageRebuildPreservesDeletionState(t *testing.T) {
 }
 
 func TestCodexRevertPageSpawnedSubagentLinksToThePage(t *testing.T) {
+	t.Parallel()
 	const childID = "88888888-8888-4888-8888-888888888888"
 	root := t.TempDir()
 	writeCodexUsagePage(t, root, 0, true, false)
@@ -792,6 +804,7 @@ func TestCodexRevertPageSpawnedSubagentLinksToThePage(t *testing.T) {
 }
 
 func TestCodexOlderHeaderRevertPageSecondSyncReparsesNothing(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	root := filepath.Join(home, "sessions")
 	for page := range 3 {
@@ -824,6 +837,7 @@ func TestCodexOlderHeaderRevertPageSecondSyncReparsesNothing(t *testing.T) {
 // and deletions follow each page to codex:<thread>_<rollout>, whether the
 // source files are present, gone, or never existed on this machine.
 func TestCodexOlderHeaderRevertPageUpgradeMovesCuration(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		prefix      string
@@ -838,6 +852,7 @@ func TestCodexOlderHeaderRevertPageUpgradeMovesCuration(t *testing.T) {
 		{"archive_only_http_mirror", "host_a~", false, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			paths := make([]string, 4)
 			for page := range 4 {

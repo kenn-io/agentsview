@@ -15,6 +15,7 @@ import (
 )
 
 func TestClaudeContinuationWriteFailureContinuesBatch(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
 	t.Cleanup(engine.Close)
@@ -48,6 +49,7 @@ func TestClaudeContinuationWriteFailureContinuesBatch(t *testing.T) {
 }
 
 func TestClaudeContinuationMissingSourcePreservesArchive(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name                     string
 		rebuild, symlink, single bool
@@ -58,6 +60,7 @@ func TestClaudeContinuationMissingSourcePreservesArchive(t *testing.T) {
 		{name: "single-session import", single: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			if tc.symlink && runtime.GOOS == "windows" {
 				t.Skip("symlink creation requires privileges on Windows")
 			}
@@ -151,6 +154,7 @@ func TestClaudeContinuationMissingSourcePreservesArchive(t *testing.T) {
 }
 
 func TestClaudeS3WritesDoNotRetainTemporaryContributors(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
 	t.Cleanup(engine.Close)
@@ -175,6 +179,7 @@ func TestClaudeS3WritesDoNotRetainTemporaryContributors(t *testing.T) {
 }
 
 func TestClaudeContinuationUnlistableSiblingSubagentsPreservesArchive(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("chmod 0111 permission error requires non-root unix")
 	}

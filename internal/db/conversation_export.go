@@ -571,12 +571,12 @@ func reconcileConversationRangeTx(tx transactionQueries, sessionID string, msgs 
 // projectConversationMessagesTx writes the message rows of an active archive
 // at or after fromOrdinal.
 func projectConversationMessagesTx(tx transactionQueries, sessionID string, msgs []Message, replace, usageOnly bool, fromOrdinal int) error {
-	var incoming []conversationRow
+	incoming := make([]conversationRow, 0)
 	counts := map[string]int{}
 	for _, msg := range msgs {
 		msg.SessionID = sessionID
 		row, ok := conversationRowFromMessage(msg)
-		if !ok {
+		if !ok || usageOnly && isUsageReplyBoundary(msg) {
 			continue
 		}
 		incoming = append(incoming, row)
@@ -592,23 +592,41 @@ func projectConversationMessagesTx(tx transactionQueries, sessionID string, msgs
 			return err
 		}
 	}
-	equal := replace && len(old) == len(incoming)
-	for i := range incoming {
-		if !equal || conversationRowsEqual(old[i], incoming[i]) {
-			continue
+	// A gained source ID proves identity only if no live row or tombstone
+	// already owns it.
+	matches := func(previous, row conversationRow) (bool, error) {
+		if conversationRowsEqual(previous, row) {
+			return true, nil
 		}
-		if !conversationRowGainsSourceID(old[i], incoming[i], counts) {
-			equal = false
-			continue
+		if !conversationRowGainsSourceID(previous, row, counts) {
+			return false, nil
 		}
-		// A gained ID already held by a kept row or a tombstone needs the
-		// native-identity reconciliation below.
 		var held bool
-		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM conversation_messages WHERE session_id=? AND source_id=?)`,
-			sessionID, incoming[i].sourceID).Scan(&held); err != nil {
+		err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM conversation_messages WHERE session_id=? AND source_id=?)`,
+			sessionID, row.sourceID).Scan(&held)
+		return !held, err
+	}
+	oldByOrdinal := make(map[int]conversationRow, len(old))
+	oldSourceCounts := map[string]int{}
+	for _, row := range old {
+		oldByOrdinal[row.Ordinal] = row
+		if row.sourceID != "" {
+			oldSourceCounts[row.sourceID]++
+		}
+	}
+	// An unchanged prefix proves a pure append and avoids native-ID lookups.
+	equal := replace && len(old) <= len(incoming)
+	for i := range old {
+		if !equal {
+			break
+		}
+		same, err := matches(old[i], incoming[i])
+		if err != nil {
 			return err
 		}
-		equal = !held
+		if !same || len(old) < len(incoming) && old[i].sourceID != "" && counts[old[i].sourceID] != oldSourceCounts[old[i].sourceID] {
+			equal = false
+		}
 	}
 	// Tombstones are absent from old, so only the table can prove a session is new.
 	fresh := len(old) == 0
@@ -620,15 +638,17 @@ func projectConversationMessagesTx(tx transactionQueries, sessionID string, msgs
 	retained := map[string]bool{}
 	for i := range incoming {
 		row := &incoming[i]
-		if equal {
-			row.MessageID = old[i].MessageID
-			// Identity gaps survive an unchanged projection; policy gaps must
-			// reflect this write even when stored text is still absent. A row
-			// that gains its native ID no longer lacks one.
-			gainedSourceID := old[i].Gap == "identity_unavailable" && row.sourceID != ""
-			if old[i].Gap != "archive_content_excluded" && !gainedSourceID {
-				row.Gap = old[i].Gap
+		previous, exists := oldByOrdinal[row.Ordinal]
+		keep := equal && i < len(old)
+		if !equal && exists && (row.sourceID == "" || previous.sourceID == "") {
+			var err error
+			keep, err = matches(previous, *row)
+			if err != nil {
+				return err
 			}
+		}
+		if keep {
+			keepConversationIdentity(row, previous)
 		} else if row.sourceID != "" && fresh {
 			// No stored rows to match, so only in-batch duplicates are ambiguous.
 			if counts[row.sourceID] > 1 {
@@ -656,8 +676,9 @@ func projectConversationMessagesTx(tx transactionQueries, sessionID string, msgs
 				row.MessageID = id
 			} else if count > 0 || counts[row.sourceID]+kept > 1 {
 				// A native ID can restore its sole tombstone, but a reused source
-				// ID cannot identify which occurrence survived a replacement.
-				if !replace {
+				// ID cannot identify which occurrence survived a replacement. A kept
+				// occurrence below the range is just as ambiguous.
+				if !replace || kept > 0 {
 					if _, err := tx.Exec(`UPDATE conversation_messages SET gap='identity_ambiguous' WHERE session_id=? AND source_id=? AND removed=0`, sessionID, row.sourceID); err != nil {
 						return err
 					}
@@ -665,7 +686,7 @@ func projectConversationMessagesTx(tx transactionQueries, sessionID string, msgs
 				row.Gap = "identity_ambiguous"
 			}
 		}
-		if row.MessageID == "" && row.body != nil && replace && len(old) > 0 && row.sourceID == "" {
+		if row.MessageID == "" && row.body != nil && replace && len(old) > 0 && row.sourceID == "" && !equal {
 			row.Gap = "identity_ambiguous"
 		}
 		if row.MessageID == "" {
@@ -688,6 +709,15 @@ func projectConversationMessagesTx(tx transactionQueries, sessionID string, msgs
 		}
 	}
 	return putConversationRowsTx(tx, incoming, fresh)
+}
+
+// keepConversationIdentity retains identity gaps while refreshing policy gaps.
+func keepConversationIdentity(row *conversationRow, old conversationRow) {
+	row.MessageID = old.MessageID
+	gainedSourceID := old.Gap == "identity_unavailable" && row.sourceID != ""
+	if old.Gap != "archive_content_excluded" && !gainedSourceID {
+		row.Gap = old.Gap
+	}
 }
 
 // conversationRowGainsSourceID reports whether incoming is the stored row

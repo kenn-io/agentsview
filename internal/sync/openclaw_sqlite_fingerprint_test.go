@@ -17,8 +17,10 @@ import (
 )
 
 func TestOpenClawSQLiteSyncOnlyChangedMember(t *testing.T) {
+	t.Parallel()
 	for _, members := range []int{2, 50} {
 		t.Run(strconv.Itoa(members), func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			dbPath := createOpenClawSyncSQLiteFixture(t, root, "changed")
 			for i := 1; i < members; i++ {
@@ -54,6 +56,7 @@ func TestOpenClawSQLiteSyncOnlyChangedMember(t *testing.T) {
 }
 
 func TestSyncAllSinceOpenClawSQLiteKeepsTimestampPreservingChanges(t *testing.T) {
+	t.Parallel()
 	for _, members := range []int{2, 50} {
 		for _, tc := range []struct {
 			name     string
@@ -74,6 +77,7 @@ func TestSyncAllSinceOpenClawSQLiteKeepsTimestampPreservingChanges(t *testing.T)
 			},
 		} {
 			t.Run(strconv.Itoa(members)+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
 				root := t.TempDir()
 				dbPath := createOpenClawSyncSQLiteFixture(t, root, "changed")
 				for i := 1; i < members; i++ {
@@ -113,6 +117,7 @@ func TestSyncAllSinceOpenClawSQLiteKeepsTimestampPreservingChanges(t *testing.T)
 }
 
 func TestSyncAllSinceOpenClawLegacyUsesMtimeCutoff(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "main", "sessions", "legacy.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))

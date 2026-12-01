@@ -12,12 +12,14 @@ import (
 )
 
 func TestLegacyCodexTrashScopeSurvivesReturningPage(t *testing.T) {
+	t.Parallel()
 	for _, moved := range []bool{false, true} {
 		name := "same_path"
 		if moved {
 			name = "archived_path"
 		}
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			ctx := t.Context()
 			root, archived := t.TempDir(), t.TempDir()
 			headPath := writeCodexUsagePage(t, root, 0, true, true)
@@ -67,12 +69,14 @@ func TestLegacyCodexTrashScopeSurvivesReturningPage(t *testing.T) {
 }
 
 func TestLegacyCodexTrashRestorePreservesArchivedPage(t *testing.T) {
+	t.Parallel()
 	for _, restorePage := range []bool{false, true} {
 		name := "restore_thread"
 		if restorePage {
 			name = "restore_page"
 		}
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			ctx := t.Context()
 			root := t.TempDir()
 			writeCodexUsagePage(t, root, 0, true, true)

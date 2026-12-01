@@ -23,6 +23,7 @@ import (
 // which already returns configurable sources alongside a discovery error,
 // instead of a second discovery-fixture provider.
 func TestDiscoverProviderSourcesDiscardsNonHermesIncompleteDiscovery(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path, fingerprint := writeProcessProviderSource(t, root, "fixture.jsonl")
 	source := processFixtureSource(path)

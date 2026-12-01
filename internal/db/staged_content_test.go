@@ -262,18 +262,19 @@ func TestReplaceSessionContentStagedIdenticalPublishKeepsRevision(t *testing.T) 
 		ID: sessionID, Agent: "codex", Project: "project", Machine: "local",
 		MessageCount: 1,
 	}))
-	publish := func() {
+	publish := func(withTouch bool) {
 		t.Helper()
 		staged := newScratchStagedResults(t)
 		staged.AddEvent(t, "call_1", "same output")
+		call := ToolCall{SessionID: sessionID, ToolUseID: "call_1", ToolName: "exec_command", Category: "Bash", CallIndex: 0}
+		if withTouch {
+			call.RepositoryTouches = testTouch("app")
+		}
 		require.NoError(t, database.ReplaceSessionContentStaged(
 			t.Context(), sessionID, []Message{{
 				SessionID: sessionID, Ordinal: 0, Role: "assistant",
 				Content: "running", HasToolUse: true,
-				ToolCalls: []ToolCall{{
-					SessionID: sessionID, ToolUseID: "call_1",
-					ToolName: "exec_command", Category: "Bash", CallIndex: 0,
-				}},
+				ToolCalls: []ToolCall{call},
 			}}, staged, map[string]bool{},
 			func(map[string]StagedToolVerdict) (SessionSignalUpdate, []SecretFinding, error) {
 				return SessionSignalUpdate{}, nil, nil
@@ -281,20 +282,21 @@ func TestReplaceSessionContentStagedIdenticalPublishKeepsRevision(t *testing.T) 
 		))
 	}
 
-	publish()
+	publish(false)
 	first, err := database.GetSession(t.Context(), sessionID)
 	require.NoError(t, err)
 	require.NotNil(t, first)
 	require.NotNil(t, first.TranscriptRevision)
 	firstRevision := *first.TranscriptRevision
 
-	publish()
+	publish(true)
 	second, err := database.GetSession(t.Context(), sessionID)
 	require.NoError(t, err)
 	require.NotNil(t, second)
 	require.NotNil(t, second.TranscriptRevision)
 	require.Equal(t, firstRevision, *second.TranscriptRevision,
 		"an identical staged verification must not bump transcript revision")
+	require.Equal(t, map[int]string{0: "app"}, savedTouchLabels(t, database, sessionID))
 }
 
 func TestReplaceSessionContentStagedIdenticalPublishRefreshesDerivedState(

@@ -75,6 +75,7 @@ func (r *lstatRecorder) countUnder(dir string) int {
 }
 
 func TestReconcileProviderRootsDoesNotExpandAcrossProviders(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}

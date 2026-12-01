@@ -68,11 +68,12 @@ func (s SessionMeta) WithExplicitTitle(explicitTitle string) SessionMeta {
 
 // ActivityEvent is one timestamped message (backends send only timestamped rows).
 type ActivityEvent struct {
-	SessionID string
-	Ordinal   int
-	Timestamp string // RFC3339 (non-empty)
-	Role      string // "user" | "assistant" | ...
-	Model     string // "" when unknown
+	SessionID     string
+	Ordinal       int
+	Timestamp     string // RFC3339 (non-empty)
+	Role          string // "user" | "assistant" | ...
+	Model         string // "" when unknown
+	UsageBoundary bool   // content-free usage archive reply boundary
 }
 
 // UsageRow is one cost/token row from the usage-row union, with cost already

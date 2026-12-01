@@ -17,6 +17,7 @@ import (
 // Ambiguous legacy usage must remain withheld after parent recovery.
 // Controls prove unambiguous and current-source usage can still recover.
 func TestCodexForkLegacyDuplicateUsageOwnership(t *testing.T) {
+	t.Parallel()
 	const parent = "11111111-1111-4111-8111-111111111111"
 	const child = "22222222-2222-4222-8222-222222222222"
 	const id = "codex:" + child
@@ -25,6 +26,7 @@ func TestCodexForkLegacyDuplicateUsageOwnership(t *testing.T) {
 	for _, stage := range []int64{1, 1 << 30} {
 		for _, scenario := range []string{"collision", "distinct-key", "complete-occurrences", "current-usage"} {
 			t.Run(fmt.Sprintf("stage=%d/%s", stage, scenario), func(t *testing.T) {
+				t.Parallel()
 				root := t.TempDir()
 				cp := filepath.Join(root, "rollout-2026-09-01T11-00-00-"+child+".jsonl")
 				pp := filepath.Join(root, "rollout-2026-09-01T10-00-00-"+parent+".jsonl")

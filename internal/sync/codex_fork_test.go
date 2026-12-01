@@ -15,6 +15,7 @@ import (
 )
 
 func TestMissingParentForkPreservesShortenedHistoryAcrossReopen(t *testing.T) {
+	t.Parallel()
 	const parent = "11111111-1111-4111-8111-111111111111"
 	const child = "22222222-2222-4222-8222-222222222222"
 	const id = "codex:" + child
@@ -22,6 +23,7 @@ func TestMissingParentForkPreservesShortenedHistoryAcrossReopen(t *testing.T) {
 	for _, knownParent := range []bool{false, true} {
 		for _, staging := range []int64{1, 1 << 30} {
 			t.Run(fmt.Sprintf("known=%v/staging=%d", knownParent, staging), func(t *testing.T) {
+				t.Parallel()
 				root := t.TempDir()
 				parentPath := filepath.Join(root, "rollout-2026-09-01T10-00-00-"+parent+".jsonl")
 				childPath := filepath.Join(root, "rollout-2026-09-01T11-00-00-"+child+".jsonl")
@@ -133,6 +135,7 @@ func TestMissingParentForkPreservesShortenedHistoryAcrossReopen(t *testing.T) {
 }
 
 func TestMissingParentForkPreservesLegacySourceHistory(t *testing.T) {
+	t.Parallel()
 	const parent = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	const child = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 	root := t.TempDir()
@@ -157,6 +160,7 @@ func TestMissingParentForkPreservesLegacySourceHistory(t *testing.T) {
 }
 
 func TestMissingParentForkWithholdsUnverifiableArchivedUsage(t *testing.T) {
+	t.Parallel()
 	const parent = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	const child = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 	const id = "codex:" + child
@@ -197,12 +201,14 @@ func TestMissingParentForkWithholdsUnverifiableArchivedUsage(t *testing.T) {
 }
 
 func TestMissingParentForkKeepsPartialRecords(t *testing.T) {
+	t.Parallel()
 	const parent = "11111111-1111-4111-8111-111111111111"
 	const child = "22222222-2222-4222-8222-222222222222"
 	const ts = "2026-09-01T10:00:00Z"
 	for _, stage := range []int64{1, 1 << 30} {
 		for _, cut := range []string{"tool-output", "usage"} {
 			t.Run(fmt.Sprintf("stage=%d/cut=%s", stage, cut), func(t *testing.T) {
+				t.Parallel()
 				dir := t.TempDir()
 				pp := filepath.Join(dir, "rollout-2026-09-01T10-00-00-"+parent+".jsonl")
 				cp := filepath.Join(dir, "rollout-2026-09-01T11-00-00-"+child+".jsonl")
@@ -242,12 +248,14 @@ func TestMissingParentForkKeepsPartialRecords(t *testing.T) {
 }
 
 func TestCodexForkReconcilesLateParentPage(t *testing.T) {
+	t.Parallel()
 	const parent = "11111111-1111-4111-8111-111111111111"
 	const child = "22222222-2222-4222-8222-222222222222"
 	const page = "33333333-3333-4333-8333-333333333333"
 	const ts = "2026-09-01T10:00:00Z"
 	for _, stage := range []int64{1, 1 << 30} {
 		t.Run(strconv.FormatInt(stage, 10), func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			pp := filepath.Join(dir, "rollout-2026-09-01T10-00-00-"+parent+".jsonl")
 			cp := filepath.Join(dir, "rollout-2026-09-01T11-00-00-"+child+".jsonl")
@@ -274,11 +282,13 @@ func TestCodexForkReconcilesLateParentPage(t *testing.T) {
 }
 
 func TestMissingParentForkRetainedCallSignals(t *testing.T) {
+	t.Parallel()
 	const parent = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	const child = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 	const ts = "2026-09-01T10:00:00Z"
 	for _, stage := range []int64{1, 1 << 30} {
 		t.Run(strconv.FormatInt(stage, 10), func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			cp := filepath.Join(dir, "rollout-2026-09-01T11-00-00-"+child+".jsonl")
 			meta := testjsonl.JoinJSONL(testjsonl.CodexForkedSessionMetaJSON(child, parent, "/work/project", "user", ts))
