@@ -842,6 +842,9 @@ the launcher's total. The response also includes `session_found` and `applied`.
   classification unchanged in the meantime.
 - The link is stored separately from the transcript and survives reparses and
   full resyncs. Mirrors receive the resulting parent on push.
+- Sync records the same link for a `codex exec` or `claude -p` run whose
+  starting shell call shows the run's session ID, unless the run already has
+  one; see [`agentsview agent setup`](/docs/commands/#agentsview-agent-setup).
 - A session cannot be its own parent, and any link that would make a session
   its own ancestor returns HTTP 400. Clearing an absent link succeeds without
   changing the session.

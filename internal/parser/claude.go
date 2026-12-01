@@ -1268,6 +1268,10 @@ func claudeParseSessionFrom(
 	); err != nil {
 		return nil, nil, time.Time{}, 0, err
 	}
+	// Only a full parse records launched runs on the session.
+	if claudeAppendShowsLaunch(msgs) {
+		return nil, nil, time.Time{}, 0, ErrClaudeIncrementalNeedsFullParse
+	}
 	if len(attachments) > 0 {
 		for _, a := range attachments {
 			if !a.timestamp.IsZero() && a.timestamp.Before(scan.storedTailTimestamp) {
@@ -1777,6 +1781,7 @@ func parseLinear(
 		ClaudeLinearParse: &linear,
 	}
 	meta.applyTo(&sess)
+	sess.LaunchedRuns = launchedRuns(messages)
 	if err := accumulateMessageTokenUsageContext(ctx, &sess, messages); err != nil {
 		return nil, err
 	}
@@ -2008,6 +2013,7 @@ func parseDAG(
 			ClaudeLinearParse: &linear,
 		}
 		meta.applyTo(&sess)
+		sess.LaunchedRuns = launchedRuns(messages)
 		if err := accumulateMessageTokenUsageContext(
 			ctx, &sess, messages,
 		); err != nil {

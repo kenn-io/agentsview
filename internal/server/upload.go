@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
@@ -189,6 +190,7 @@ func sessionBatchWriteFromParsed(
 		FileSize:             int64Ptr(sess.File.Size),
 		FileMtime:            int64Ptr(sess.File.Mtime),
 		FileHash:             strPtr(sess.File.Hash),
+		LaunchedRuns:         slices.Clone(sess.LaunchedRuns),
 	}
 	db.ApplyParsedSessionIdentity(&dbSess, sess)
 	if sess.FirstMessage != "" {
