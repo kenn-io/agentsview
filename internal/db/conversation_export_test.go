@@ -1643,9 +1643,12 @@ func TestConversationExportDiffedReplaceKeepsUnchangedIDs(t *testing.T) {
 
 // Unchanged positions retain their IDs when the diff planner refuses a rewrite.
 func TestConversationExportReplaceRefusedDiffReconcilesWholeSession(t *testing.T) {
-	cases := map[string]struct{ stored, next []string }{
-		"drops an identical message":    {stored: []string{"Retry", "Retry"}, next: []string{"Retry"}},
-		"rewrites most stored messages": {stored: []string{"Retry", "Old", "Retry"}, next: []string{"Retry", "Retry", "New"}},
+	cases := map[string]struct {
+		stored, next  []string
+		deleted, live []int
+	}{
+		"drops an identical message":    {stored: []string{"Retry", "Retry"}, next: []string{"Retry"}, deleted: []int{1}},
+		"rewrites most stored messages": {stored: []string{"Retry", "Old", "Retry"}, next: []string{"Retry", "Retry", "New"}, deleted: []int{1, 2}, live: []int{1, 2}},
 	}
 	messages := func(texts []string) []Message {
 		msgs := make([]Message, len(texts))
@@ -1672,17 +1675,18 @@ func TestConversationExportReplaceRefusedDiffReconcilesWholeSession(t *testing.T
 				require.NoError(t, write(t, d, messages(tc.next)))
 				next, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Checkpoint: initial.Checkpoint})
 				require.NoError(t, err)
-				var live []int
+				var deleted, live []int
 				for _, change := range next.Changes {
 					if change.Deleted {
+						deleted = append(deleted, change.Ordinal)
 						continue
 					}
 					live = append(live, change.Ordinal)
 					assert.False(t, oldIDs[change.MessageID], "ordinal %d kept an old ID", change.Ordinal)
 					assert.Equal(t, "identity_ambiguous", change.Gap, "ordinal %d", change.Ordinal)
 				}
-				assert.Len(t, live, len(tc.next)-1)
-				assert.NotContains(t, live, 0)
+				assert.ElementsMatch(t, tc.deleted, deleted)
+				assert.ElementsMatch(t, tc.live, live)
 				_, err = d.GetConversationMessage(ctx, ConversationMessageOptions{DatabaseID: initial.DatabaseID, SessionID: "chat", MessageID: initial.Changes[0].MessageID, Revision: initial.Changes[0].Revision})
 				require.NoError(t, err)
 			})
