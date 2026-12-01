@@ -479,7 +479,7 @@ func (hs RemoteSync) prepare(
 		return nil, fmt.Errorf("record origin of %s: %w", hs.Host, err)
 	}
 	if warn {
-		hs.reportWarning(fmt.Sprintf("remote %q sends no installation identity; its sessions are reported as %q and may be counted twice in combined reports. Install or upgrade AgentsView on %q, run `agentsview source sync` there, then sync the remote again.", hs.Host, hs.Host, hs.Host))
+		hs.report(syncpkg.Progress{Warning: true, Detail: fmt.Sprintf("remote %q sends no installation identity; its sessions are reported as %q and may be counted twice in combined reports. Install or upgrade AgentsView on %q, run `agentsview source sync` there, then sync the remote again.", hs.Host, hs.Host, hs.Host)})
 	}
 	prepared := &PreparedRemote{
 		sync:                      hs,
@@ -571,10 +571,6 @@ func (hs RemoteSync) prepare(
 		return nil, err
 	}
 	return prepared, nil
-}
-
-func (hs RemoteSync) reportWarning(detail string) {
-	hs.report(syncpkg.Progress{Detail: detail, Warning: true})
 }
 
 // logRemotePhase records how long one preparation phase took for host.

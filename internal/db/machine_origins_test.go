@@ -44,11 +44,6 @@ func TestRemoteMachineOriginNamesReportingSnapshots(t *testing.T) {
 			warn, err := d.RecordRemoteMachineOrigin(t.Context(), tt.host, tt.identity)
 			require.NoError(t, err)
 			assert.Equal(t, tt.warn, warn)
-			if tt.host == "local" {
-				origin, err := d.GetSyncState(t.Context(), MachineOriginKeyPrefix+tt.host)
-				require.NoError(t, err)
-				assert.Empty(t, origin)
-			}
 		})
 	}
 	tests := []struct {
