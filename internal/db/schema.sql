@@ -76,7 +76,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     runaway_tool_loop_count INTEGER NOT NULL DEFAULT 0,
     data_version INTEGER NOT NULL DEFAULT 0,
     cwd TEXT NOT NULL DEFAULT '',
-    start_cwd TEXT NOT NULL DEFAULT '',
+    start_cwd TEXT,
     git_branch TEXT NOT NULL DEFAULT '',
     -- JSON array of parser-derived pull request links; '' when none.
     pr_links TEXT NOT NULL DEFAULT '',

@@ -327,9 +327,14 @@ func TestConvertSessionStartCwdAgents(t *testing.T) {
 		{parser.AgentAugureCode, ""},
 	} {
 		t.Run(string(tc.agent), func(t *testing.T) {
-			session, err := ingest.ConvertSessionContext(t.Context(), parser.ParsedSession{Agent: tc.agent, StartCwd: "/first"}, nil)
+			session, err := ingest.ConvertSessionContext(t.Context(), parser.ParsedSession{Agent: tc.agent, StartCwd: "/first", StartCwdSeen: true}, nil)
 			require.NoError(t, err)
-			assert.Equal(t, tc.want, session.StartCwd)
+			if tc.want == "" {
+				assert.Nil(t, session.StartCwd)
+			} else {
+				require.NotNil(t, session.StartCwd)
+				assert.Equal(t, tc.want, *session.StartCwd)
+			}
 		})
 	}
 }

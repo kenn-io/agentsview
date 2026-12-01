@@ -159,7 +159,8 @@ evidence; they do not establish whether a tool helped the task.
   `cwd` on user records; no authoritative transcript schema is published.
   AgentsView records the first user record's `cwd`, including
   an absent value as unknown, separately from its existing working directory.
-  Data version 198 reparses Claude.
+  The archive distinguishes a missing user record from an unknown folder.
+  Data version 199 reparses Claude.
 
 - **Tool paths (rechecked 2026-11-29):** The
   [hooks reference](https://code.claude.com/docs/en/hooks#pretooluse-input)
@@ -831,7 +832,8 @@ fixtures retain this field; missing identities remain source-local.
   reads `cwd` from the first session metadata and notes that later metadata can
   be copied from fork history. AgentsView records the first accepted owner's
   metadata `cwd` separately from the latest working directory. An absent first
-  value stays unknown. Data version 198 reparses Codex.
+  value stays unknown. The archive distinguishes absent metadata from an unknown
+  folder. Data version 199 reparses Codex.
 
 - **Reasoning, compaction, and usage repeats (checked 2026-11-11 at
   `87b7bdbf2efb9cb6fb15d821ef535061012c0138`):** The pinned

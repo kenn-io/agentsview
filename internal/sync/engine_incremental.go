@@ -236,6 +236,7 @@ func (e *Engine) tryProviderIncrementalAppend(
 				StoredEntrypoint:          inc.Entrypoint,
 				StoredSessionKind:         inc.SessionKind,
 				StoredUserMessageCount:    inc.UserMsgCount,
+				CaptureClaudeStartCwd:     !inc.StartCwdSeen,
 				StoredClaudeLinearParse:   inc.ClaudeLinearParse,
 				StoredLastClaudeMessageID: storedLastClaudeMessageID,
 				StoredTailTimestamp:       storedTailTimestamp,
@@ -439,11 +440,6 @@ func (e *Engine) tryIncrementalJSONL(
 			agent, file.Path, currentSize,
 		)
 		return processResult{forceReplace: true}, false
-	}
-	// Until a user message is stored, an append may contain the first user
-	// record and its starting folder, including an explicitly unknown folder.
-	if agent == parser.AgentClaude && inc.UserMsgCount == 0 {
-		return processResult{}, false
 	}
 
 	// Persist the same effective file_mtime a full parse would store. Codex

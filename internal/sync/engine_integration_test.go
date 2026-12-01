@@ -16703,7 +16703,7 @@ func TestIncrementalSyncClaudeStartFolderAfterAssistant(t *testing.T) {
 				Machine:   "local", ArchiveContent: config.ArchiveContentUsage,
 			})
 			t.Cleanup(engine.Close)
-			path := env.writeClaudeSession(t, "proj", "start-folder.jsonl", testjsonl.NewSessionBuilder().AddClaudeAssistant(tsZero, "reply").String())
+			path := env.writeClaudeSession(t, "proj", "start-folder.jsonl", `{"type":"attachment","timestamp":"2024-01-01T10:00:00Z","attachment":{"type":"queued_command","commandMode":"prompt","prompt":"queued"}}`+"\n")
 			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 			f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
 			require.NoError(t, err)

@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -1531,7 +1532,7 @@ func TestStartFolderFollowsArchiveContentPolicy(t *testing.T) {
 			d.SetArchiveContent(tc.policy)
 			require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", "local-install"))
 			d.SetReportingMachine("local-install")
-			insertExportSession(t, d, Session{ID: "session", Agent: "claude", Machine: "local", StartCwd: "/first/Desktop", Cwd: "/current"})
+			insertExportSession(t, d, Session{ID: "session", Agent: "claude", Machine: "local", StartCwd: Ptr("/first/Desktop"), Cwd: "/current"})
 			var start, cwd string
 			require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT start_cwd, cwd FROM sessions WHERE id='session'`).Scan(&start, &cwd))
 			assert.Equal(t, tc.want, start)
@@ -1545,30 +1546,41 @@ func TestStartFolderFollowsArchiveContentPolicy(t *testing.T) {
 }
 
 func TestUsageCopyKeepsStartFolder(t *testing.T) {
-	for _, trashed := range []bool{false, true} {
-		t.Run(fmt.Sprintf("trashed=%t", trashed), func(t *testing.T) {
-			ctx := t.Context()
-			source := testDB(t)
-			insertSession(t, source, "copied", "project", func(s *Session) {
-				s.StartCwd = "/private/start"
-				s.Cwd = "/current"
+	for _, tc := range []struct {
+		name   string
+		folder *string
+	}{
+		{"unseen", nil}, {"unknown", Ptr("")}, {"known", Ptr("/private/start")},
+	} {
+		for _, trashed := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/trashed=%t", tc.name, trashed), func(t *testing.T) {
+				ctx := t.Context()
+				source := testDB(t)
+				insertSession(t, source, "copied", "project", func(s *Session) {
+					s.StartCwd = tc.folder
+					s.Cwd = "/current"
+				})
+				if trashed {
+					require.NoError(t, source.SoftDeleteSession(ctx, "copied"))
+				}
+				destination := testDB(t)
+				destination.SetArchiveContent(config.ArchiveContentUsage)
+				var err error
+				if trashed {
+					_, err = destination.CopyTrashedDataFrom(ctx, source.Path())
+				} else {
+					_, err = destination.CopyOrphanedDataFrom(ctx, source.Path())
+				}
+				require.NoError(t, err)
+				var start sql.NullString
+				var cwd string
+				require.NoError(t, destination.getReader().QueryRowContext(ctx, `SELECT start_cwd, cwd FROM sessions WHERE id='copied'`).Scan(&start, &cwd))
+				assert.Equal(t, tc.folder != nil, start.Valid)
+				if tc.folder != nil {
+					assert.Equal(t, *tc.folder, start.String)
+				}
+				assert.Equal(t, "/current", cwd)
 			})
-			if trashed {
-				require.NoError(t, source.SoftDeleteSession(ctx, "copied"))
-			}
-			destination := testDB(t)
-			destination.SetArchiveContent(config.ArchiveContentUsage)
-			var err error
-			if trashed {
-				_, err = destination.CopyTrashedDataFrom(ctx, source.Path())
-			} else {
-				_, err = destination.CopyOrphanedDataFrom(ctx, source.Path())
-			}
-			require.NoError(t, err)
-			var start, cwd string
-			require.NoError(t, destination.getReader().QueryRowContext(ctx, `SELECT start_cwd, cwd FROM sessions WHERE id='copied'`).Scan(&start, &cwd))
-			assert.Equal(t, "/private/start", start)
-			assert.Equal(t, "/current", cwd)
-		})
+		}
 	}
 }

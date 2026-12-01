@@ -395,6 +395,7 @@ func (p *claudeProvider) ParseIncremental(
 				entrypoint:  req.StoredEntrypoint,
 				sessionKind: req.StoredSessionKind,
 			},
+			captureStartCwd:           req.CaptureClaudeStartCwd,
 			storedLinearParse:         req.StoredClaudeLinearParse,
 			storedTailClaudeMessageID: req.StoredLastClaudeMessageID,
 			storedTailTimestamp:       req.StoredTailTimestamp,

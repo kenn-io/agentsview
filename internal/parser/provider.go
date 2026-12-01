@@ -1134,6 +1134,8 @@ type IncrementalRequest struct {
 	StoredSessionKind string
 	// StoredUserMessageCount bounds first-prompt classification to one reparse.
 	StoredUserMessageCount int
+	// CaptureClaudeStartCwd requests a full parse when the first raw user record arrives.
+	CaptureClaudeStartCwd bool
 	// StoredClaudeLinearParse mirrors the session's persisted
 	// claude_linear_parse flag: whether the last full parse fell back
 	// to linear processing. Linearity is monotonic across appends, so

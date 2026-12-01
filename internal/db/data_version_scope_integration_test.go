@@ -2872,7 +2872,7 @@ func TestStartFolderScopedUpgradeReparsesInPlace(t *testing.T) {
 			var start string
 			require.NoError(t, database.Reader().QueryRowContext(ctx, `SELECT start_cwd FROM sessions WHERE id=?`, sessionID).Scan(&start))
 			assert.Equal(t, "/old", start)
-			assert.Equal(t, 198, database.GetSessionDataVersion(ctx, sessionID))
+			assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(ctx, sessionID))
 		})
 	}
 }

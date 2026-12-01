@@ -496,7 +496,7 @@ func (p *claudeProvider) joinClaudeSubagentContinuations(
 	joined.Session.SessionKind = ""
 	joined.Session.Cwd = ""
 	joined.Session.StartCwd = ""
-	joined.Session.claudeStartCwdSeen = false
+	joined.Session.StartCwdSeen = false
 	joined.Session.GitBranch = ""
 	joined.Session.SessionName = ""
 	joined.Session.PRLinks = nil
@@ -528,9 +528,9 @@ func (p *claudeProvider) joinClaudeSubagentContinuations(
 			joined.Session.FirstMessage = member.result.Session.FirstMessage
 		}
 		meta := member.result.Session
-		if !joined.Session.claudeStartCwdSeen && meta.claudeStartCwdSeen {
+		if !joined.Session.StartCwdSeen && meta.StartCwdSeen {
 			joined.Session.StartCwd = meta.StartCwd
-			joined.Session.claudeStartCwdSeen = true
+			joined.Session.StartCwdSeen = true
 		}
 		joined.Session.ClaudeSubagentSources = append(joined.Session.ClaudeSubagentSources, member.path)
 		joined.Session.AgentLabel = firstNonEmptyJSONLString(joined.Session.AgentLabel, meta.AgentLabel)

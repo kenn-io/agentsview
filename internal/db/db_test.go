@@ -886,9 +886,9 @@ func TestUpgradeExportSchemaInPlaceOnlyAddsExportIdentitySchema(t *testing.T) {
 	var version int
 	require.NoError(t, conn.QueryRowContext(t.Context(), `PRAGMA user_version`).Scan(&version))
 	assert.Equal(t, 197, version)
-	var folder string
+	var folder sql.NullString
 	require.NoError(t, conn.QueryRowContext(t.Context(), `SELECT start_cwd FROM sessions WHERE id='schema-only'`).Scan(&folder))
-	assert.Empty(t, folder)
+	assert.False(t, folder.Valid)
 	var isAutomated int
 	requireNoError(t, conn.QueryRowContext(t.Context(),
 		`SELECT is_automated FROM sessions WHERE id = 'schema-only'`,

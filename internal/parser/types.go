@@ -1583,8 +1583,10 @@ type ParsedSession struct {
 	RelationshipType RelationshipType
 	Cwd              string
 	// StartCwd is the first recorded working folder; empty means unknown.
-	StartCwd  string
-	GitBranch string
+	StartCwd string
+	// StartCwdSeen records whether the source supplied its first qualifying record.
+	StartCwdSeen bool `json:"-"`
+	GitBranch    string
 	// GitRemote is the sanitized repository URL recorded by the provider.
 	// It remains evidence when the original checkout is no longer available.
 	GitRemote          string
@@ -1644,8 +1646,7 @@ type ParsedSession struct {
 	ClaudeSubagentSources []string
 	// claudeRenameSeen preserves explicit title precedence when combining
 	// transcripts, including a /rename command that cleared the title.
-	claudeRenameSeen   bool
-	claudeStartCwdSeen bool
+	claudeRenameSeen bool
 	// claudeMetaTitleOnly reports that SessionName came from a sibling
 	// .meta.json sidecar rather than a transcript title record, so transcript
 	// ai-title records keep precedence across subagent continuations.

@@ -971,9 +971,10 @@ type claudeStoredIdentity struct {
 // claudeIncrementalScan carries the per-session stored state an
 // incremental parse needs beyond the file path and byte offset.
 type claudeIncrementalScan struct {
-	startOrdinal  int
-	lastEntryUUID string
-	stored        claudeStoredIdentity
+	captureStartCwd bool
+	startOrdinal    int
+	lastEntryUUID   string
+	stored          claudeStoredIdentity
 	// storedLinearParse mirrors the session's persisted
 	// claude_linear_parse flag: whether the last full parse fell back
 	// to linear processing (multi-root or unresolvable-parent DAG).
@@ -1029,6 +1030,7 @@ func claudeParseSessionFrom(
 		appendedCustomTitle    string
 		sawNewPRLink           bool
 		sawCostState           bool
+		sawFirstUserRecord     bool
 	)
 
 	consumed, err := readJSONLFrom(
@@ -1046,6 +1048,9 @@ func claudeParseSessionFrom(
 				}
 			}
 			entryType := gjson.Get(line, "type").Str
+			if scan.captureStartCwd && entryType == "user" {
+				sawFirstUserRecord = true
+			}
 			if claudeSessionIdentityUpdate(line, stored) {
 				sawSessionIdentityEdit = true
 			}
@@ -1201,7 +1206,7 @@ func claudeParseSessionFrom(
 		*scan.storedSessionName != appendedCustomTitle {
 		return nil, nil, time.Time{}, 0, ErrClaudeIncrementalNeedsFullParse
 	}
-	if sawSessionIdentityEdit {
+	if sawFirstUserRecord || sawSessionIdentityEdit {
 		return nil, nil, time.Time{}, 0, ErrClaudeIncrementalNeedsFullParse
 	}
 	if sawNewPRLink {
@@ -1738,7 +1743,7 @@ func (m claudeSessionMeta) applyTo(sess *ParsedSession) {
 	sess.SourceVersion = m.sourceVersion
 	sess.Cwd = m.cwd
 	sess.StartCwd = m.startCwd
-	sess.claudeStartCwdSeen = m.startCwdSeen
+	sess.StartCwdSeen = m.startCwdSeen
 	sess.GitBranch = m.gitBranch
 	sess.SessionName = m.displayName
 	sess.AgentLabel = m.agentLabel
@@ -2030,11 +2035,11 @@ func parseDAG(
 		sess.LaunchedRuns = launchedRuns(messages)
 		// A fork owns only its branch's entries, not its parent's first folder.
 		sess.StartCwd = ""
-		sess.claudeStartCwdSeen = false
+		sess.StartCwdSeen = false
 		for _, entry := range branchEntries {
 			if entry.entryType == "user" {
 				sess.StartCwd = entry.cwd
-				sess.claudeStartCwdSeen = true
+				sess.StartCwdSeen = true
 				break
 			}
 		}

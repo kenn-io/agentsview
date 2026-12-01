@@ -395,22 +395,22 @@ type Session struct {
 	SecretLeakCount     int             `json:"secret_leak_count"`
 	SecretsRulesVersion string          `json:"-"`
 	// Friction summary columns stay out of the session API payload.
-	FrictionCount               int    `json:"-"`
-	FrictionRulesVersion        string `json:"-"`
-	FrictionHash                string `json:"-"`
-	QualitySignalVersion        int    `json:"-"`
-	ShortPromptCount            int    `json:"-"`
-	UnstructuredStart           bool   `json:"-"`
-	MissingSuccessCriteriaCount int    `json:"-"`
-	MissingVerificationCount    int    `json:"-"`
-	DuplicatePromptCount        int    `json:"-"`
-	NoCodeContextCount          int    `json:"-"`
-	RunawayToolLoopCount        int    `json:"-"`
-	DataVersion                 int    `json:"-"`
-	Cwd                         string `json:"cwd,omitempty"`
-	StartCwd                    string `json:"-"`
-	GitBranch                   string `json:"git_branch,omitempty"`
-	ProjectAssigned             bool   `json:"project_assigned,omitempty"`
+	FrictionCount               int     `json:"-"`
+	FrictionRulesVersion        string  `json:"-"`
+	FrictionHash                string  `json:"-"`
+	QualitySignalVersion        int     `json:"-"`
+	ShortPromptCount            int     `json:"-"`
+	UnstructuredStart           bool    `json:"-"`
+	MissingSuccessCriteriaCount int     `json:"-"`
+	MissingVerificationCount    int     `json:"-"`
+	DuplicatePromptCount        int     `json:"-"`
+	NoCodeContextCount          int     `json:"-"`
+	RunawayToolLoopCount        int     `json:"-"`
+	DataVersion                 int     `json:"-"`
+	Cwd                         string  `json:"cwd,omitempty"`
+	StartCwd                    *string `json:"-"`
+	GitBranch                   string  `json:"git_branch,omitempty"`
+	ProjectAssigned             bool    `json:"project_assigned,omitempty"`
 	// PRLinks lists pull or merge requests from structured records and retained
 	// user prompts. A prompt mention does not establish active work.
 	// Always serialized, as [] when empty, so a client merging a fresh
@@ -3313,6 +3313,7 @@ type IncrementalInfo struct {
 	NextOrdinal          int
 	LastEntryUUID        string
 	ClaudeLinearParse    *bool
+	StartCwdSeen         bool
 	FileInode            int64
 	FileDevice           int64
 	MsgCount             int
@@ -3436,7 +3437,7 @@ func (db *DB) GetSessionForIncremental(ctx context.Context,
 			COALESCE(snap.recorded_git_remote, ''),
 			s.machine, s.cwd, s.agent_label, s.entrypoint, s.session_kind,
 			file_size, file_mtime,
-			next_ordinal, last_entry_uuid, claude_linear_parse,
+			next_ordinal, last_entry_uuid, claude_linear_parse, s.start_cwd IS NOT NULL,
 			file_inode, file_device,
 			message_count, user_message_count,
 			first_message,
@@ -3478,7 +3479,7 @@ func (db *DB) GetSessionForIncremental(ctx context.Context,
 		&info.RecordedGitRemote,
 		&info.Machine, &info.Cwd,
 		&info.AgentLabel, &info.Entrypoint, &info.SessionKind,
-		&fs, &fm, &info.NextOrdinal, &lastEntryUUID, &linearParse,
+		&fs, &fm, &info.NextOrdinal, &lastEntryUUID, &linearParse, &info.StartCwdSeen,
 		&fi, &fd,
 		&info.MsgCount, &info.UserMsgCount,
 		&firstMsg,

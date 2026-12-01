@@ -1014,7 +1014,7 @@ SELECT
 	sessions.machine,
 	sessions.agent,
 	sessions.cwd,
-	sessions.start_cwd,
+	COALESCE(sessions.start_cwd, ''),
 	sessions.git_branch,
 	sessions.started_at,
 	sessions.ended_at,

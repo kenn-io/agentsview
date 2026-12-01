@@ -2685,16 +2685,17 @@ func TestSessionExportStartFolders(t *testing.T) {
 	_, err := d.getWriter().ExecContext(ctx, `INSERT OR REPLACE INTO pg_sync_state (key, value) VALUES ('artifact_local_installation_id', 'this-machine')`)
 	require.NoError(t, err)
 	for _, s := range []Session{
-		{ID: "a", Machine: "local", Agent: "claude", StartCwd: "/old", Cwd: "/later", StartedAt: Ptr("2026-01-01T00:00:00Z")},
-		{ID: "b", Machine: "local", Agent: "codex", StartCwd: "/b/Desktop", StartedAt: Ptr("2026-01-01T00:00:00Z")},
-		{ID: "foreign", Machine: "other-machine", Agent: "codex", StartCwd: "/foreign", StartedAt: Ptr("2026-01-01T00:00:00Z")},
-		{ID: "other-agent", Machine: "local", Agent: "cowork", StartCwd: "/other", StartedAt: Ptr("2026-01-01T00:00:00Z")},
-		{ID: "other-codex-agent", Machine: "local", Agent: "traex", StartCwd: "/traex", StartedAt: Ptr("2026-01-01T00:00:00Z")},
-		{ID: "unknown", Machine: "local", Agent: "codex", StartedAt: Ptr("2026-01-01T00:00:00Z")},
+		{ID: "a", Machine: "local", Agent: "claude", StartCwd: Ptr("/old"), Cwd: "/later", StartedAt: Ptr("2026-01-01T00:00:00Z")},
+		{ID: "b", Machine: "local", Agent: "codex", StartCwd: Ptr("/b/Desktop"), StartedAt: Ptr("2026-01-01T00:00:00Z")},
+		{ID: "foreign", Machine: "other-machine", Agent: "codex", StartCwd: Ptr("/foreign"), StartedAt: Ptr("2026-01-01T00:00:00Z")},
+		{ID: "other-agent", Machine: "local", Agent: "cowork", StartCwd: Ptr("/other"), StartedAt: Ptr("2026-01-01T00:00:00Z")},
+		{ID: "other-codex-agent", Machine: "local", Agent: "traex", StartCwd: Ptr("/traex"), StartedAt: Ptr("2026-01-01T00:00:00Z")},
+		{ID: "unknown", Machine: "local", Agent: "codex", StartCwd: Ptr(""), StartedAt: Ptr("2026-01-01T00:00:00Z")},
+		{ID: "unseen", Machine: "local", Agent: "claude", StartedAt: Ptr("2026-01-01T00:00:00Z")},
 	} {
 		insertExportSession(t, d, s)
 	}
-	require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Machine: "local", Agent: "claude", StartCwd: "/a/Desktop", Cwd: "/new", StartedAt: Ptr("2026-01-01T00:00:00Z"), MessageCount: 1}))
+	require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Machine: "local", Agent: "claude", StartCwd: Ptr("/a/Desktop"), Cwd: "/new", StartedAt: Ptr("2026-01-01T00:00:00Z"), MessageCount: 1}))
 	for id, tokens := range map[string]int{"a": 10, "b": 20} {
 		require.NoError(t, d.ReplaceSessionUsageEvents(ctx, id, []UsageEvent{{Source: "provider", Model: "model", InputTokens: tokens, OccurredAt: "2026-01-01T00:00:00Z"}}))
 	}
@@ -2722,8 +2723,11 @@ func TestSessionExportStartFolders(t *testing.T) {
 	require.NotNil(t, rows["b"].ModelUsage)
 	assert.Equal(t, 10, rows["a"].ModelUsage.InputTokens)
 	assert.Equal(t, 20, rows["b"].ModelUsage.InputTokens)
-	for _, id := range []string{"foreign", "other-agent", "other-codex-agent", "unknown"} {
+	for _, id := range []string{"foreign", "other-agent", "other-codex-agent", "unknown", "unseen"} {
 		assert.Empty(t, rows[id].StartFolder)
+		encoded, err := json.Marshal(rows[id])
+		require.NoError(t, err)
+		assert.NotContains(t, string(encoded), "start_folder")
 	}
 	unflagged, err := d.ExportSessionSummaries(ctx, SessionExportOptions{})
 	require.NoError(t, err)
