@@ -125,7 +125,10 @@ func TestPreparedUsagePublicationAndPricing(t *testing.T) {
 		Session: *session, Messages: messages[:1], ReplaceMessages: true, DataVersion: 1,
 	}})
 	require.NoError(t, err)
-	syncer.hooks = &pushHooks{beforeSessionRows: func([]db.Session) error { return errors.New("injected publication failure") }}
+	syncer.hooks = &pushHooks{
+		afterUsageSnapshots:      func([]db.Session) error { return errors.New("injected publication failure") },
+		beforePublicationCleanup: func() error { return errors.New("injected cleanup failure") },
+	}
 	result, err = syncer.Push(ctx, false, nil)
 	require.NoError(t, err)
 	require.Equal(t, 1, result.Errors)

@@ -326,7 +326,7 @@ func catchUpUsageSnapshotRebuild(ctx context.Context, conn *sql.DB, number uint6
 // its table again and leaves the rebuild to the other.
 func claimUsageSnapshotRebuild(ctx context.Context, conn *sql.DB, number uint64, staleAfter time.Duration) (bool, error) {
 	_, err := conn.ExecContext(ctx, "CREATE TABLE "+usageSnapshotRebuildName(number)+" AS "+
-		usageSessionSnapshotTable+" ENGINE = ReplacingMergeTree(revision) ORDER BY id")
+		usageSessionSnapshotTable+" ENGINE = ReplacingMergeTree(revision) ORDER BY (id, publication)")
 	if ex, ok := errors.AsType[*chdriver.Exception](err); ok && ex.Code == codeTableAlreadyExists {
 		log.Printf("ClickHouse: another process is rebuilding %s, so this start leaves it as it is; "+
 			"if that rebuild stops, a start after its tables are an hour old rebuilds the table", usageSessionSnapshotTable)

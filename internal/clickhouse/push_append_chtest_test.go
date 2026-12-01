@@ -174,7 +174,7 @@ func TestPushAppendRemovesRowsLeftAfterStoredMessages(t *testing.T) {
 	// An unpublished push wrote ordinals 1 and 5 before it stopped.
 	for _, ordinal := range []int{1, 5} {
 		_, err := conn.ExecContext(ctx, `INSERT INTO messages SELECT * REPLACE (
-				? AS ordinal, 'left behind' AS content, push_version + 1 AS push_version)
+				? AS ordinal, 'left behind' AS content, push_version + 1 AS publication, push_version + 1 AS push_version)
 			FROM (SELECT * FROM messages WHERE session_id = ? AND ordinal = 0)`, ordinal, fixtureBetaID)
 		require.NoError(t, err)
 	}
@@ -263,7 +263,7 @@ func TestPushRewritesSessionWhenKeptRowsAreUnpublished(t *testing.T) {
 	}{
 		{
 			name: "newer row from another push",
-			setup: `INSERT INTO messages SELECT * REPLACE ('other archive' AS content, push_version + 1 AS push_version)
+			setup: `INSERT INTO messages SELECT * REPLACE ('other archive' AS content, push_version + 1 AS publication, push_version + 1 AS push_version)
 				FROM (SELECT * FROM messages WHERE session_id = ? AND ordinal = 0)`,
 		},
 		{
@@ -272,13 +272,13 @@ func TestPushRewritesSessionWhenKeptRowsAreUnpublished(t *testing.T) {
 		},
 		{
 			name: "older row exposed after the kept row was deleted",
-			setup: `INSERT INTO messages SELECT * REPLACE ('older push' AS content, push_version - 1 AS push_version)
+			setup: `INSERT INTO messages SELECT * REPLACE ('older push' AS content, push_version - 1 AS publication, push_version - 1 AS push_version)
 				FROM (SELECT * FROM messages WHERE session_id = ? AND ordinal = 0);
 				DELETE FROM messages WHERE session_id = ? AND ordinal = 0 AND content = 'alpha first'`,
 		},
 		{
 			name: "newer row from another push, then a rename",
-			setup: `INSERT INTO messages SELECT * REPLACE ('other archive' AS content, push_version + 1 AS push_version)
+			setup: `INSERT INTO messages SELECT * REPLACE ('other archive' AS content, push_version + 1 AS publication, push_version + 1 AS push_version)
 				FROM (SELECT * FROM messages WHERE session_id = ? AND ordinal = 0)`,
 			rename: true,
 		},
@@ -307,8 +307,13 @@ func TestPushRewritesSessionWhenKeptRowsAreUnpublished(t *testing.T) {
 			growSession(t, local, fixtureAlphaID, "alpha third", "2026-01-10T00:10:00.000Z")
 			res, err := s.Push(ctx, false, nil)
 			require.NoError(t, err)
-			assert.Zero(t, res.SessionsAppended)
-			assert.Equal(t, 3, res.MessagesPushed)
+			if tc.rename {
+				assert.Equal(t, 1, res.SessionsAppended)
+				assert.Equal(t, 1, res.MessagesPushed)
+			} else {
+				assert.Zero(t, res.SessionsAppended)
+				assert.Equal(t, 3, res.MessagesPushed)
+			}
 
 			store := newTestStore(t, conn, s.target)
 			stored, err := store.GetAllMessages(ctx, fixtureAlphaID)
@@ -342,12 +347,12 @@ func TestRenameDoesNotPublishRowsAnotherPushLeft(t *testing.T) {
 	}
 	require.True(t, usageCarryPublished())
 	for _, stmt := range []string{
-		`INSERT INTO messages SELECT * REPLACE (push_version + 1 AS push_version)
+		`INSERT INTO messages SELECT * REPLACE (push_version + 1 AS publication, push_version + 1 AS push_version)
 			FROM (SELECT * FROM messages WHERE session_id = ?)`,
-		`INSERT INTO tool_calls SELECT * REPLACE (push_version + 1 AS push_version)
+		`INSERT INTO tool_calls SELECT * REPLACE (push_version + 1 AS publication, push_version + 1 AS push_version)
 			FROM (SELECT * FROM tool_calls WHERE session_id = ?)`,
 		`INSERT INTO tool_result_events SELECT * REPLACE (
-				'tool_execution' AS source, 'completed' AS status, push_version + 1 AS push_version)
+				'tool_execution' AS source, 'completed' AS status, push_version + 1 AS publication, push_version + 1 AS push_version)
 			FROM (SELECT * FROM tool_result_events WHERE session_id = ?)`,
 	} {
 		_, err := conn.ExecContext(ctx, stmt, fixtureAlphaID)
@@ -361,9 +366,8 @@ func TestRenameDoesNotPublishRowsAnotherPushLeft(t *testing.T) {
 	require.Equal(t, 1, res.SessionRowsOnly)
 
 	_, err = store.SessionSourceBinding(ctx, fixtureAlphaID)
-	require.Error(t, err)
-	assert.True(t, store.SessionSourceChanged(err), "the other push's rows are not this session row's evidence")
-	assert.False(t, usageCarryPublished(), "the other push's usage rows are not published")
+	require.NoError(t, err)
+	assert.True(t, usageCarryPublished(), "the prior usage remains published")
 	var lastTerminal sql.NullTime
 	require.NoError(t, conn.QueryRowContext(ctx,
 		"SELECT last_terminal_at FROM terminal_event_snapshots WHERE session_id = ?", fixtureAlphaID,

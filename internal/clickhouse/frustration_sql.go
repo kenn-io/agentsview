@@ -38,10 +38,10 @@ const chFrustrationPromptsSQL = `
 	FROM (
 		SELECT session_id, ordinal, content,
 			isValidUTF8(content) AND NOT match(content, ?) AS plain
-		FROM messages
+		FROM published_messages
 		PREWHERE (session_id, ordinal, push_version) IN (
 			SELECT session_id, ordinal, push_version
-			FROM messages
+			FROM published_messages
 			WHERE role = 'user' AND COALESCE(source_subtype, '') <> 'tool_result'
 				AND NOT is_system AND session_id IN %[1]s
 			SETTINGS final = 1)

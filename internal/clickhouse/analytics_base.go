@@ -21,7 +21,7 @@ func (s *Store) analytics() *readbase.Analytics {
 }
 
 func (s analyticsSQL) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
-	return s.store.queryContext(ctx, query, args...)
+	return s.store.queryContext(ctx, publishedReadSQL(query), args...)
 }
 
 func (s analyticsSQL) Sessions(ctx context.Context, f db.AnalyticsFilter, includeDate, includeTime bool, extraPred string, extraArgs []any) ([]readbase.AnalyticsSession, error) {
@@ -132,14 +132,14 @@ func (s analyticsSQL) ActivityBucketsSQL(f db.AnalyticsFilter, granularity strin
 				toInt64(countIf(m.role = 'assistant')) AS assistant_messages,
 				toInt64(countIf(m.has_thinking = true)) AS thinking_messages
 			FROM filtered_sessions fs
-			JOIN messages m ON m.session_id = fs.id
+			JOIN published_messages m ON m.session_id = fs.id
 			` + readbase.AnalyticsMessageFilterClause("m.model", f.Model, db.ClickHouseQueryDialect()) + `
 			GROUP BY bucket
 		),
 		tool_rows AS (
 			SELECT ` + bucketExpr + ` AS bucket, toInt64(COUNT(*)) AS tool_calls
 			FROM filtered_sessions fs
-			JOIN tool_calls tc ON tc.session_id = fs.id
+			JOIN published_tool_calls tc ON tc.session_id = fs.id
 			` + chAnalyticsToolMessageJoin("tc", f.Model) + `
 			` + readbase.AnalyticsMessageFilterClause("m.model", f.Model, db.ClickHouseQueryDialect()) + `
 			GROUP BY bucket
@@ -209,7 +209,7 @@ func chActivityBucketsFromFactsSQL(where, localDate, bucketExpr string) string {
 			FROM filtered_sessions fs
 			JOIN (
 				SELECT session_id, role, is_system, source_subtype, has_thinking
-				FROM messages
+				FROM published_messages
 				WHERE session_id IN (SELECT id FROM filtered_sessions WHERE NOT facts_known)
 			) m ON m.session_id = fs.id
 			GROUP BY bucket
@@ -219,7 +219,7 @@ func chActivityBucketsFromFactsSQL(where, localDate, bucketExpr string) string {
 			FROM filtered_sessions fs
 			JOIN (
 				SELECT session_id
-				FROM tool_calls
+				FROM published_tool_calls
 				WHERE session_id IN (SELECT id FROM filtered_sessions WHERE NOT facts_known)
 			) tc ON tc.session_id = fs.id
 			GROUP BY bucket
@@ -278,7 +278,7 @@ func (s analyticsSQL) ActivityAgentsSQL(f db.AnalyticsFilter, granularity string
 			FROM filtered_sessions fs
 			JOIN (
 				SELECT session_id
-				FROM messages
+				FROM published_messages
 				WHERE session_id IN (SELECT id FROM filtered_sessions WHERE NOT facts_known)
 			) m ON m.session_id = fs.id
 			GROUP BY bucket, agent
@@ -316,7 +316,7 @@ func (s analyticsSQL) HourOfWeekSQL(f db.AnalyticsFilter) (string, []any) {
 		message_buckets AS (
 			SELECT toInt64(` + dowExpr + `) AS day_of_week,
 				toInt64(` + hourExpr + `) AS hour
-			FROM messages m
+			FROM published_messages m
 			JOIN filtered_sessions fs ON fs.id = m.session_id
 			WHERE m.timestamp IS NOT NULL
 		)
@@ -344,7 +344,7 @@ func (s analyticsSQL) VisitTools(ctx context.Context, f db.AnalyticsFilter, ids 
 	query := `SELECT tc.session_id, tc.category,
 			trim(tc.tool_name), toInt64(COUNT(*)),
 			MAX(` + timestamp + `), minOrNullIf(tc.message_ordinal, tc.message_facts OR m.session_id != '')` + db.ToolEffectivenessSQL("tc", "s.quality_signal_version") + `
-			FROM tool_calls tc
+			FROM published_tool_calls tc
 			JOIN (SELECT id, quality_signal_version, COALESCE(started_at, created_at) AS session_ts
 				FROM sessions WHERE id IN ` + ph + `) s ON s.id = tc.session_id
 			` + chToolMessageJoin(ph) + `
@@ -374,7 +374,7 @@ const (
 // a call matches at most one message, so ANY keeps one row per key.
 func chToolMessageJoin(ids string) string {
 	return `LEFT ANY JOIN (` + chAnalyticsToolCallMessagesSQL + `(
-				SELECT DISTINCT session_id FROM tool_calls
+				SELECT DISTINCT session_id FROM published_tool_calls
 				WHERE session_id IN ` + ids + ` AND NOT message_facts)) m
 				ON m.session_id = tc.session_id
 				AND m.ordinal = tc.message_ordinal`
@@ -428,7 +428,7 @@ func (s analyticsSQL) VisitSkills(ctx context.Context, f db.AnalyticsFilter, ids
 	rows, qErr := s.store.queryContext(ctx,
 		`SELECT tc.session_id, trim(tc.skill_name),
 			toInt64(COUNT(*)), MAX(`+timestamp+`)
-			FROM tool_calls tc
+			FROM published_tool_calls tc
 			JOIN (SELECT id, COALESCE(started_at, created_at) AS session_ts
 				FROM sessions WHERE id IN `+ph+`) s ON s.id = tc.session_id
 			`+chToolMessageJoin(ph)+`
@@ -487,7 +487,7 @@ func (s analyticsSQL) TopSessionsSQL(f db.AnalyticsFilter, metric string, includ
 							ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
 						)) - toUnixTimestamp64Micro(timestamp)) / 1000.0
 					)) AS delta_ms
-				FROM messages
+				FROM published_messages
 				WHERE ` + db.ExcludeClaudeHooksSQL("source_subtype") + `
 			)
 			GROUP BY session_id
@@ -534,7 +534,7 @@ func (s analyticsSQL) TrendSessionVersions(ctx context.Context, f db.AnalyticsFi
 	where, args := chBuildAnalyticsWhere(sf, "COALESCE(s.started_at, s.created_at)", "s.", true, true)
 	// A content push writes all messages at one version, then deletes vanished rows.
 	// The maximum version detects the insert; the count detects the subsequent delete.
-	return db.ScanTrendVersions(s.QueryContext(ctx, `SELECT s.id, concat(toString(s.push_version), '|', toString(m.n), '|', toString(m.v)) FROM sessions s LEFT JOIN (SELECT session_id, count() AS n, max(push_version) AS v FROM messages GROUP BY session_id) m ON m.session_id = s.id WHERE `+where, args...))
+	return db.ScanTrendVersions(s.QueryContext(ctx, `SELECT s.id, concat(toString(s.push_version), '|', toString(m.n), '|', toString(m.v)) FROM sessions s LEFT JOIN (SELECT session_id, count() AS n, max(push_version) AS v FROM published_messages GROUP BY session_id) m ON m.session_id = s.id WHERE `+where, args...))
 }
 
 func (s analyticsSQL) TrendSessionWindow(f db.AnalyticsFilter, set string, args []any) (string, []any) {

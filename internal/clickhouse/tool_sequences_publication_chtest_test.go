@@ -26,9 +26,11 @@ func TestToolSequencesRefuseUnpublishedEvidence(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		change func(t *testing.T, local *db.DB, target Target, s *Sync)
+		want   int
 	}{
 		{
 			name: "newer messages without their session row",
+			want: http.StatusOK,
 			change: func(t *testing.T, local *db.DB, _ Target, s *Sync) {
 				appendMessage(t, local, fixtureAlphaID, "alpha third", "2026-01-10T00:30:00.000Z")
 				s.hooks = failBeforeSessionRows
@@ -38,6 +40,7 @@ func TestToolSequencesRefuseUnpublishedEvidence(t *testing.T) {
 		},
 		{
 			name: "an emptied transcript without its session row",
+			want: http.StatusOK,
 			change: func(t *testing.T, local *db.DB, _ Target, s *Sync) {
 				require.NoError(t, local.ReplaceSessionMessages(t.Context(), fixtureAlphaID, nil))
 				s.hooks = failBeforeSessionRows
@@ -47,6 +50,7 @@ func TestToolSequencesRefuseUnpublishedEvidence(t *testing.T) {
 		},
 		{
 			name: "messages deleted ahead of their session row",
+			want: http.StatusConflict,
 			change: func(t *testing.T, _ *db.DB, target Target, _ *Sync) {
 				conn := chtest.Open(t, target.URL, target.Database)
 				_, err := conn.ExecContext(t.Context(), "DELETE FROM messages WHERE session_id = ?", fixtureAlphaID)
@@ -55,6 +59,7 @@ func TestToolSequencesRefuseUnpublishedEvidence(t *testing.T) {
 		},
 		{
 			name: "one message deleted ahead of its session row",
+			want: http.StatusConflict,
 			change: func(t *testing.T, _ *db.DB, target Target, _ *Sync) {
 				conn := chtest.Open(t, target.URL, target.Database)
 				_, err := conn.ExecContext(t.Context(), "DELETE FROM messages WHERE session_id = ? AND ordinal = 0", fixtureAlphaID)
@@ -63,6 +68,7 @@ func TestToolSequencesRefuseUnpublishedEvidence(t *testing.T) {
 		},
 		{
 			name: "a leftover result event from an older push",
+			want: http.StatusOK,
 			change: func(t *testing.T, _ *db.DB, target Target, _ *Sync) {
 				conn := chtest.Open(t, target.URL, target.Database)
 				_, err := conn.ExecContext(t.Context(), `INSERT INTO tool_result_events
@@ -95,9 +101,11 @@ func TestToolSequencesRefuseUnpublishedEvidence(t *testing.T) {
 			tc.change(t, local, target, s)
 
 			res := get()
-			assert.Equal(t, http.StatusConflict, res.Code, res.Body.String())
-			assert.Contains(t, res.Body.String(), `"code":"source_changed"`)
-			assert.NotContains(t, res.Body.String(), `"sequences"`)
+			assert.Equal(t, tc.want, res.Code, res.Body.String())
+			if tc.want == http.StatusConflict {
+				assert.Contains(t, res.Body.String(), `"code":"source_changed"`)
+				assert.NotContains(t, res.Body.String(), `"sequences"`)
+			}
 		})
 	}
 }

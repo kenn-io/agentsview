@@ -71,7 +71,7 @@ func BenchmarkFinalRowsIncrementalSessions(b *testing.B) {
 			f := &finalRows{spec: sessionsFinalTable}
 			snapshot, err := store.readPartsSnapshot(ctx)
 			require.NoError(b, err)
-			change, err := store.prepareFinalRows(ctx, f, snapshot["sessions"])
+			change, err := store.prepareFinalRows(ctx, f, snapshot["sessions"], "")
 			require.NoError(b, err)
 			f.apply(change)
 
@@ -99,7 +99,7 @@ func BenchmarkFinalRowsIncrementalSessions(b *testing.B) {
 			loopCtx := chdriver.Context(ctx, chdriver.WithSettings(chdriver.Settings{"log_comment": comment}))
 			checks := 0
 			for b.Loop() {
-				change, err := store.prepareFinalRows(loopCtx, f, tp)
+				change, err := store.prepareFinalRows(loopCtx, f, tp, "")
 				require.NoError(b, err)
 				require.False(b, change.full, "the check must read only the changed keys")
 				require.Len(b, slices.Collect(maps.Keys(change.parts)), len(names))

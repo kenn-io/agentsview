@@ -872,7 +872,7 @@ func chPreparedActivityRangeSQL(lowerBound, upperBound string) (string, []any) {
 // usage. Rows a shorter republished session left behind stay below it and are
 // skipped. A push that keeps a session's messages republishes its row with the
 // messages' version as content_version.
-const chUsageMessageCurrent = "m.push_version >= s.content_version"
+const chUsageMessageCurrent = "1"
 
 // chStoredMessageUsable renders the condition a stored message meets when
 // its usage counts, from the expressions of its usage_present and model
@@ -901,8 +901,8 @@ func clickUsageNormalizedQuery(messageWhere, eventWhere string) string {
 // (each terminated by a comma) ahead of usage_raw.
 func clickUsageNormalizedQueryWith(ctes, messageWhere, eventWhere string) string {
 	return clickUsageNormalizedQueryFrom(ctes, messageWhere, eventWhere,
-		"usage_messages m JOIN sessions s ON s.id = m.session_id", chStoredMessageRecordedCost,
-		"usage_events ue JOIN sessions s ON s.id = ue.session_id", chUsageMessageCurrent, "")
+		"published_usage_messages m JOIN sessions s ON s.id = m.session_id", chStoredMessageRecordedCost,
+		"published_usage_events ue JOIN sessions s ON s.id = ue.session_id", chUsageMessageCurrent, "")
 }
 
 // chStoredMessageRecordedCost is a usage_messages row's recorded cost.
@@ -910,7 +910,7 @@ const chStoredMessageRecordedCost = "m." + usageRecordedCostColumn
 
 // chSnapshotMessageFrom pairs each snapshot message fact with its recorded
 // cost; both arrays map usage_messages, so they have the same length.
-const chSnapshotMessageFrom = "usage_session_snapshots s ARRAY JOIN s.usage_facts AS m, s." +
+const chSnapshotMessageFrom = "published_usage_session_snapshots s ARRAY JOIN s.usage_facts AS m, s." +
 	usageRecordedCostsColumn + " AS m_recorded_cost"
 
 // chSnapshotMessageRecordedCost is the recorded cost chSnapshotMessageFrom

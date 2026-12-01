@@ -192,11 +192,10 @@ func newKeptRows(p sessionPayload, keep int, contentVersion, rowsVersion uint64)
 // still holds exactly the rows the session row published for the kept
 // messages. Another archive's push of the same session that stopped before
 // publishing its session row leaves rows at a newer version than the session
-// row's rows_version, which win on read over the rows an append would keep.
-// Its delete, or its deletion of the session, can remove kept rows. Either way
-// the append would publish a mix of two archives' rows, so the push rewrites
-// the session instead. Pushes are versioned by start time, so this misses only
-// a push that runs at the same time as this one.
+// row's rows_version. Its deletion of the session can remove kept rows. Either
+// way the append rewrites the session instead of keeping unverified rows.
+// Pushes are versioned by start time, so this misses only a push that runs at
+// the same time as this one.
 func (s *Sync) keptRowsPublished(ctx context.Context, kept map[string]keptRows) (map[string]bool, error) {
 	out := make(map[string]bool, len(kept))
 	through := make(map[string]int, len(kept))
@@ -299,6 +298,8 @@ func (s *Sync) insertCarriedSnapshots(
 		ext.Column("carry_rows", "String"), ext.Column("carry_through", "Int64"))
 	names = append(names, pushVersionCol)
 	values = append(values, "n."+pushVersionCol)
+	names = append(names, "publication")
+	values = append(values, "n."+pushVersionCol)
 	table, err := ext.NewTable(carriedSnapshotsTable, columns...)
 	if err != nil {
 		return nil, fmt.Errorf("describing carried usage snapshots: %w", err)
@@ -315,7 +316,7 @@ func (s *Sync) insertCarriedSnapshots(
 	query := "INSERT INTO " + spec.name + " (" + strings.Join(names, ", ") + ") SELECT " +
 		strings.Join(values, ", ") + " FROM " + carriedSnapshotsTable + ` AS n
 		INNER JOIN (
-			SELECT id, agentsview_message_rows_fingerprint AS kept_rows, usage_messages FROM ` + spec.name + `
+			SELECT id, agentsview_message_rows_fingerprint AS kept_rows, usage_messages FROM published_` + spec.name + `
 			WHERE id IN (SELECT id FROM ` + carriedSnapshotsTable + `) LIMIT 1 BY id
 		) AS p ON p.id = n.id AND p.kept_rows = n.carry_rows`
 	if _, err := s.conn.ExecContext(chdriver.Context(ctx, chdriver.WithExternalTable(table)), query); err != nil {

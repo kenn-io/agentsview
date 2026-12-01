@@ -50,6 +50,8 @@ func (s *Sync) PushWithOptions(
 ) (storage.PushResult, error) {
 	s.fullRunRecorded = false
 	s.usageWritten = false
+	s.publicationCleanupPending = false
+	s.publicationCleanupFailed = false
 	result, err := s.pushWithOptions(ctx, opts, onProgress)
 	if err != nil {
 		// The failure may come from a schema changed under this process,
@@ -97,10 +99,33 @@ func (s *Sync) pushWithOptions(
 		s.archiveKey(fullPushRunKeyBase),
 		s.archiveKey(curationFingerprintKeyBase),
 		s.archiveKey(cursorUsageMaxIDKeyBase),
+		s.archiveKey(publicationCleanupKeyBase),
 	)
 	if err != nil {
 		return result, err
 	}
+	if marker := meta[s.archiveKey(publicationCleanupKeyBase)]; marker != "" {
+		from, parseErr := strconv.ParseUint(marker, 10, 64)
+		if parseErr != nil {
+			return result, fmt.Errorf("invalid publication cleanup marker: %w", parseErr)
+		}
+		if err := s.resumePublicationCleanup(ctx, from, version); err != nil {
+			log.Printf("clickhouse push: publication cleanup remains pending: %v", err)
+			s.publicationCleanupPending, s.publicationCleanupFailed = true, true
+		} else if err := writeMetadata(ctx, conn, map[string]string{s.archiveKey(publicationCleanupKeyBase): ""}); err != nil {
+			log.Printf("clickhouse push: publication cleanup marker remains pending: %v", err)
+			s.publicationCleanupPending, s.publicationCleanupFailed = true, true
+		} else {
+			meta[s.archiveKey(publicationCleanupKeyBase)] = ""
+		}
+	}
+	defer func() {
+		if s.publicationCleanupPending && !s.publicationCleanupFailed {
+			if err := writeMetadata(ctx, conn, map[string]string{s.archiveKey(publicationCleanupKeyBase): ""}); err != nil {
+				log.Printf("clickhouse push: publication cleanup marker remains pending: %v", err)
+			}
+		}
+	}()
 	storedCutoff := meta[s.archiveKey(lastPushCutoffKeyBase)]
 	storedScope := meta[s.archiveKey(pushScopeKeyBase)]
 	storedDeletion, _ := strconv.ParseInt(meta[s.archiveKey(deletionRevisionKeyBase)], 10, 64)
@@ -521,6 +546,7 @@ func (s *Sync) unchangedSinceLastPush(
 		}
 	}
 	if meta[s.archiveKey(databaseIDKeyBase)] != databaseID ||
+		meta[s.archiveKey(publicationCleanupKeyBase)] != "" ||
 		meta[s.archiveKey(storedCountRepairKeyBase)] != "" ||
 		meta[s.archiveKey(fullPushRunKeyBase)] != "" ||
 		meta[s.archiveKey(deletionRevisionKeyBase)] != strconv.FormatInt(localDeletion, 10) {
@@ -623,6 +649,7 @@ type sessionWrite struct {
 	keptContent     string
 	keptVersion     uint64
 	keptRowsVersion uint64
+	keptThrough     int64
 	// keptMessageRows and keptLeadingRows are the mirror's message rows
 	// fingerprints. A row-only write records them again. With content,
 	// keepMessages > 0 asks the push to keep the rows of that many leading
@@ -651,6 +678,7 @@ const currentSessionRowSQL = `stored_message_count IS NOT NULL AND dashboard_fac
 type mirrorSession struct {
 	fingerprint, contentFingerprint, archiveID string
 	contentVersion, rowsVersion                uint64
+	keptThrough                                int64
 	// messageRows is the message rows fingerprint of the storedMessages
 	// message rows the mirror holds, and leadingRows the fingerprint of all
 	// but the last of them.
@@ -687,6 +715,7 @@ func planSessionWrite(
 		}
 		return sessionWrite{
 			row: true, content: true, keptVersion: stored.contentVersion, keptRowsVersion: stored.rowsVersion,
+			keptThrough:     stored.keptThrough,
 			keptMessageRows: stored.messageRows, keptLeadingRows: stored.leadingRows,
 			keepMessages: stored.storedMessages,
 		}
@@ -697,6 +726,7 @@ func planSessionWrite(
 	return sessionWrite{
 		row: true, keptContent: local.content, keptVersion: stored.contentVersion,
 		keptRowsVersion: stored.rowsVersion,
+		keptThrough:     stored.keptThrough,
 		keptMessageRows: stored.messageRows, keptLeadingRows: stored.leadingRows,
 	}
 }
@@ -771,7 +801,7 @@ func (s *Sync) readMirrorSessions(ctx context.Context, ids []string) (map[string
 		if err := func() error {
 			rows, err := s.conn.QueryContext(ctx, `SELECT id, agentsview_push_fingerprint,
 					agentsview_content_fingerprint, source_archive_id, content_version, rows_version,
-					agentsview_message_rows_fingerprint, agentsview_leading_message_rows_fingerprint,
+					agentsview_message_rows_fingerprint, agentsview_leading_message_rows_fingerprint, kept_through_ordinal,
 					ifNull(stored_message_count, 0),
 					`+currentSessionRowSQL+`
 				FROM sessions WHERE id IN (`+placeholders+")",
@@ -786,7 +816,7 @@ func (s *Sync) readMirrorSessions(ctx context.Context, ids []string) (map[string
 				var rowCurrent uint8
 				var storedMessages int64
 				if err := rows.Scan(&id, &m.fingerprint, &m.contentFingerprint, &m.archiveID,
-					&m.contentVersion, &m.rowsVersion, &m.messageRows, &m.leadingRows, &storedMessages, &rowCurrent); err != nil {
+					&m.contentVersion, &m.rowsVersion, &m.messageRows, &m.leadingRows, &m.keptThrough, &storedMessages, &rowCurrent); err != nil {
 					return fmt.Errorf("scanning clickhouse session fingerprint: %w", err)
 				}
 				m.rowCurrent = rowCurrent != 0
@@ -1179,6 +1209,7 @@ type sessionPublication struct {
 	rowsVersion    uint64
 	messageRows    string
 	leadingRows    string
+	keptThrough    int64
 }
 
 // contentWrite is a session whose dependent rows a batch writes. keep is how
@@ -1188,15 +1219,12 @@ type contentWrite struct {
 	keep    int
 }
 
-// pushSessionBatch writes one batch in the order the consistency design
-// requires: dependents, version-bounded delete of older dependents, then
-// session rows carrying the fingerprints. A session whose dependent rows the
+// pushSessionBatch writes dependents and snapshots before publishing session
+// rows, then cleans up rows outside the published view. A session whose dependent rows the
 // plan keeps gets only its session row and usage snapshot, which record the
 // kept rows' version as content_version, or only its commit links. A session
 // that only grew keeps its stored message rows and gets the rest appended;
-// see push_append.go. Search hides image text older than the winning session
-// row's content_version, including when an older writer publishes a newer
-// row after an interrupted push.
+// see push_append.go.
 func (s *Sync) pushSessionBatch(
 	ctx context.Context, batch []db.Session, writes map[string]sessionWrite,
 	fingerprints map[string]sessionFingerprint, version uint64, loaded map[string]sessionPayload,
@@ -1287,9 +1315,11 @@ func (s *Sync) pushSessionBatch(
 			content = append(content, contentWrite{payload: p, keep: w.keepMessages})
 			publication := sessionPublication{
 				contentVersion: version, rowsVersion: version, messageRows: pw.rows, leadingRows: pw.leading,
+				keptThrough: -1,
 			}
 			if w.keepMessages > 0 {
 				publication.contentVersion = w.keptVersion
+				publication.keptThrough = int64(keptThrough[id])
 			}
 			publications[id] = publication
 			n = len(p.messages) - w.keepMessages
@@ -1297,6 +1327,7 @@ func (s *Sync) pushSessionBatch(
 			publications[id] = sessionPublication{
 				contentVersion: w.keptVersion, rowsVersion: w.keptRowsVersion,
 				messageRows: w.keptMessageRows, leadingRows: w.keptLeadingRows,
+				keptThrough: w.keptThrough,
 			}
 		}
 		if w.row {
@@ -1306,6 +1337,20 @@ func (s *Sync) pushSessionBatch(
 			links = append(links, p)
 		}
 		written = append(written, sessionWritten{write: w, messages: n})
+	}
+	if len(published) > 0 {
+		if !s.publicationCleanupPending {
+			if err := writeMetadata(ctx, s.conn, map[string]string{s.archiveKey(publicationCleanupKeyBase): strconv.FormatUint(version, 10)}); err != nil {
+				return nil, err
+			}
+			s.publicationCleanupPending = true
+		}
+		defer func() {
+			if err := s.cleanupPublication(ctx, sessionIDs(sessionsOf(published)), version); err != nil {
+				log.Printf("clickhouse push: publication cleanup remains pending: %v", err)
+				s.publicationCleanupFailed = true
+			}
+		}()
 	}
 	if err := s.insertDependents(ctx, content, version); err != nil {
 		return nil, err
@@ -1331,9 +1376,8 @@ func (s *Sync) pushSessionBatch(
 			return nil, err
 		}
 	}
-	// The usage_messages view never sees deletes, so a shorter republished
-	// session would leave its removed ordinals behind at the old version.
-	if err := s.deleteVanishedRows(ctx, ids, slices.Concat(dependentTables, []string{"usage_messages"}),
+	// Curation tables keep their existing latest-wins behavior.
+	if err := s.deleteVanishedRows(ctx, ids, []string{"secret_findings", "commit_links", "pinned_messages"},
 		keptThrough, version); err != nil {
 		return nil, err
 	}
@@ -1347,6 +1391,11 @@ func (s *Sync) pushSessionBatch(
 	}
 	if err := s.insertUsageSessionSnapshots(ctx, published, publications, carries, version); err != nil {
 		return nil, err
+	}
+	if s.hooks != nil && s.hooks.afterUsageSnapshots != nil {
+		if err := s.hooks.afterUsageSnapshots(batch); err != nil {
+			return nil, err
+		}
 	}
 	if err := s.insertSessions(ctx, published, publications, version); err != nil {
 		return nil, err
@@ -1544,7 +1593,11 @@ func insertRowsSpec(ctx context.Context, conn *sql.DB, spec tableSpec, rows [][]
 			return fmt.Errorf("clickhouse %s row has %d values for %d columns",
 				table, len(row), len(spec.columns)+1)
 		}
-		if _, err := stmt.ExecContext(ctx, row...); err != nil {
+		args := row
+		if publicationTable(spec.name) {
+			args = append(slices.Clone(row), row[len(row)-1])
+		}
+		if _, err := stmt.ExecContext(ctx, args...); err != nil {
 			_ = tx.Rollback()
 			return fmt.Errorf("appending clickhouse %s row: %w", table, err)
 		}
@@ -1561,6 +1614,9 @@ func insertSQL(spec tableSpec) string {
 		names = append(names, c.name)
 	}
 	names = append(names, pushVersionCol)
+	if publicationTable(spec.name) {
+		names = append(names, "publication")
+	}
 	return "INSERT INTO " + spec.name + " (" + strings.Join(names, ", ") + ")"
 }
 
@@ -1603,7 +1659,7 @@ func (s *Sync) sessionRow(p sessionPayload, publication sessionPublication, vers
 	}
 	row = append(row, computeDashboardFacts(p.messages).row()...)
 	return append(row, p.fingerprint.content, publication.contentVersion, publication.messageRows,
-		publication.leadingRows, publication.rowsVersion, version)
+		publication.leadingRows, publication.rowsVersion, publication.keptThrough, version)
 }
 
 func lastMessageAt(msgs []db.Message) *time.Time {

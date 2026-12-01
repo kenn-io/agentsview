@@ -41,7 +41,7 @@ func (s *Store) scanUserBoundaryOrdinals(
 	query := `
 		WITH spans AS (` + strings.Join(parts, " UNION ALL ") + `)
 		SELECT sp.idx, m.ordinal
-		FROM spans sp JOIN messages m ON m.session_id = sp.session_id
+		FROM spans sp JOIN published_messages m ON m.session_id = sp.session_id
 		WHERE ` + clickhouseEmbeddableUserSQL("m") + systemPrefixSettings
 	rows, err := s.queryContext(ctx, query, args...)
 	if err != nil {
@@ -101,7 +101,7 @@ func (s *Store) loadExtentMessages(
 	}
 	rows, err := s.queryContext(ctx, `
 		SELECT session_id, ordinal, role, is_system, is_sidechain, content
-		FROM messages
+		FROM published_messages
 		WHERE session_id IN (`+strings.Join(placeholders, ",")+`)
 		ORDER BY session_id, ordinal`, args...)
 	if err != nil {
@@ -292,7 +292,7 @@ func (s *Store) lookupAnchorMetaChunk(
 		`, true, false)
 		FROM refs r
 		JOIN sessions s ON s.id = r.session_id
-		LEFT JOIN messages m ON m.session_id = r.session_id AND m.ordinal = r.ordinal` + systemPrefixSettings
+		LEFT JOIN published_messages m ON m.session_id = r.session_id AND m.ordinal = r.ordinal` + systemPrefixSettings
 	rows, err := s.queryContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("looking up clickhouse match anchors: %w", err)

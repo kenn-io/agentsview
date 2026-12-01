@@ -3,6 +3,7 @@ package clickhouse
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
@@ -101,7 +102,7 @@ func (s sessionsSQL) ToolCallsSQL(ordinals int) string {
 		SELECT message_ordinal, call_index, tool_name, category,
 			tool_use_id, input_json, skill_name, result_content_length,
 			result_content, subagent_session_id, file_path, observed_outcome, observed_repeat, sequence_ending
-		FROM tool_calls
+		FROM published_tool_calls
 		WHERE session_id = ?` + filter + `
 		ORDER BY message_ordinal, call_index`
 }
@@ -112,7 +113,7 @@ func (s sessionsSQL) ToolResultEventsSQL(ordinals int) string {
 		SELECT tool_call_message_ordinal, call_index,
 			tool_use_id, agent_id, subagent_session_id, source, status,
 			content, content_length, timestamp, event_index
-		FROM tool_result_events
+		FROM published_tool_result_events
 		WHERE session_id = ?` + filter + `
 		ORDER BY tool_call_message_ordinal, call_index, event_index`
 }
@@ -189,12 +190,17 @@ func (s *Store) GetSessionVersion(ctx context.Context, id string) (int, int64, b
 }
 
 // Session and transcript reads run on the pages pool; see pageMaxOpenConns.
+func publishedReadSQL(query string) string {
+	query = strings.ReplaceAll(query, "FROM messages", "FROM published_messages")
+	return strings.ReplaceAll(query, "JOIN messages", "JOIN published_messages")
+}
+
 func (s sessionsSQL) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
-	return s.pageQueryContext(ctx, query, args...)
+	return s.pageQueryContext(ctx, publishedReadSQL(query), args...)
 }
 
 func (s sessionsSQL) QueryRowContext(ctx context.Context, query string, args ...any) readbase.Row {
-	return s.pageQueryRowContext(ctx, query, args...)
+	return s.pageQueryRowContext(ctx, publishedReadSQL(query), args...)
 }
 
 func (s sessionsSQL) FormatTime(value any) string { return formatDBTime(value) }

@@ -721,7 +721,7 @@ func (s *Store) prepareUsageDelta(ctx context.Context, changed []usageSnapshotKe
 func (s *Store) usageSnapshotRevisions(ctx context.Context, ids []string) (map[string]string, error) {
 	rows, err := s.queryContext(chdriver.Context(ctx, chdriver.WithParameters(chdriver.Parameters{
 		"usage_changed_sessions": chStringArrayLiteral(ids),
-	})), `SELECT id, toString(revision) FROM usage_session_snapshots s WHERE `+chUsageChangedSessionsWhere)
+	})), `SELECT id, toString(revision) FROM published_usage_session_snapshots s WHERE `+chUsageChangedSessionsWhere)
 	if err != nil {
 		return nil, fmt.Errorf("reading changed usage snapshots: %w", err)
 	}

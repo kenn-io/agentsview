@@ -20,7 +20,11 @@ func TestEveryTableIsVersionedReplacingMergeTree(t *testing.T) {
 			assert.Contains(t, ddl, "ENGINE = ReplacingMergeTree(push_version)")
 			assert.Contains(t, ddl, "push_version UInt64")
 			require.NotEmpty(t, spec.orderBy)
-			assert.Contains(t, ddl, "ORDER BY ("+strings.Join(spec.orderBy, ", ")+")")
+			keys := strings.Join(spec.orderBy, ", ")
+			if publicationTable(spec.name) {
+				keys += ", publication"
+			}
+			assert.Contains(t, ddl, "ORDER BY ("+keys+")")
 			names := map[string]columnSpec{}
 			for _, c := range spec.columns {
 				assert.NotEqual(t, pushVersionCol, c.name, "push_version is appended by createSQL")

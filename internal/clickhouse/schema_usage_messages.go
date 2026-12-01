@@ -60,7 +60,7 @@ const usageRecordedCostsColumn = "usage_recorded_costs"
 // Keep the source key, not the timestamp, as the replacement key: a retry may
 // correct a timestamp or remove usage without changing the message ordinal.
 const usageMessageFields = `session_id, ordinal, timestamp, model, provider_id,
-	claude_message_id, claude_request_id, source_uuid, push_version`
+	claude_message_id, claude_request_id, source_uuid, push_version, publication`
 
 // usageMessagesOrderBy is the replacement key of usage_messages, the same key
 // as messages, since the view writes one row per message.
@@ -78,7 +78,7 @@ func ensureUsageMessages(ctx context.Context, conn *sql.DB, current map[string]s
 	columns := []string{
 		"session_id String", "ordinal Int64", "timestamp Nullable(DateTime64(6, 'UTC'))",
 		"model " + tLowString, "provider_id " + tLowString, "claude_message_id String",
-		"claude_request_id String", "source_uuid String", "push_version UInt64",
+		"claude_request_id String", "source_uuid String", "push_version UInt64", "publication UInt64",
 	}
 	fields := []string{usageMessageFields}
 	targets := []string{usageMessageFields}
@@ -95,7 +95,7 @@ func ensureUsageMessages(ctx context.Context, conn *sql.DB, current map[string]s
 	// the same push version. UInt128 preserves every possible UInt64 version.
 	columns = append(columns, "revision UInt128")
 	if _, err := conn.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS usage_messages ("+strings.Join(columns, ", ")+`)
-		 ENGINE = ReplacingMergeTree(revision) ORDER BY (`+strings.Join(usageMessagesOrderBy, ", ")+`)
+		 ENGINE = ReplacingMergeTree(revision) ORDER BY (`+strings.Join(usageMessagesOrderBy, ", ")+`, publication)
 		 SETTINGS index_granularity = 64`); err != nil {
 		return fmt.Errorf("creating stored usage messages: %w", err)
 	}
@@ -179,6 +179,7 @@ func ensureUsageSessionSnapshots(ctx context.Context, conn *sql.DB) error {
 	}
 	columns = append(columns,
 		"push_version UInt64",
+		"publication UInt64",
 		"revision UInt128 DEFAULT toUInt128(push_version) * 2 + 1",
 	)
 	factTypes := []string{"ordinal Int64", "timestamp Nullable(DateTime64(6, 'UTC'))", "model String", "provider_id String", "claude_message_id String", "claude_request_id String", "source_uuid String"}
@@ -200,7 +201,7 @@ func ensureUsageSessionSnapshots(ctx context.Context, conn *sql.DB) error {
 		")) MATERIALIZED arrayMap(m -> tuple("+strings.Join(factValues, ",")+"),usage_messages)",
 		chSnapshotPreparesUsageColumn)
 	_, err = conn.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS "+spec.name+" ("+
-		strings.Join(columns, ",")+") ENGINE=ReplacingMergeTree(revision) ORDER BY id")
+		strings.Join(columns, ",")+") ENGINE=ReplacingMergeTree(revision) ORDER BY (id, publication)")
 	if err != nil {
 		return fmt.Errorf("creating complete usage snapshots: %w", err)
 	}
@@ -231,6 +232,9 @@ func ensureUsageSessionSnapshots(ctx context.Context, conn *sql.DB) error {
 		}
 	}
 	if err := rebuildUsageSnapshots(ctx, conn, usageSnapshotRebuildStale); err != nil {
+		return err
+	}
+	if err := ensurePublishedViews(ctx, conn); err != nil {
 		return err
 	}
 	if err := ensurePreparedUsage(ctx, conn); err != nil {
@@ -463,8 +467,8 @@ type chExchangeProbe struct {
 // The refresh stores it on every prepared row; scalar subqueries are
 // evaluated before the refresh scans, so a push that lands mid-refresh can
 // only make the stored stamp older than the rows, never newer.
-const chSnapshotStampSQL = `(SELECT count() FROM usage_session_snapshots) AS snapshot_count,
-	(SELECT sum(sipHash64(id, revision)) FROM usage_session_snapshots) AS snapshot_hash`
+const chSnapshotStampSQL = `(SELECT count() FROM published_usage_session_snapshots) AS snapshot_count,
+	(SELECT sum(sipHash64(id, revision)) FROM published_usage_session_snapshots) AS snapshot_hash`
 
 // chPreparedUsageColumns lists the prepared columns in the order
 // scanActivityUsageRows reads them; ts_key is not part of a usage row.
@@ -507,8 +511,7 @@ const chPriceStampSQL = `(SELECT count() FROM usage_event_prices WHERE pricing_d
 // The digest subquery inside the count names FINAL because the count's
 // final=0 would otherwise apply to it and read superseded digests.
 const chLiveUsageStampSQL = `SELECT snapshots.1, snapshots.2, pricing_digest, price_rows FROM (SELECT
-	(SELECT (count(), sum(sipHash64(id, revision))) FROM (
-		SELECT id, max(revision) AS revision FROM usage_session_snapshots GROUP BY id) SETTINGS final = 0) AS snapshots,
+	(SELECT (count(), sum(sipHash64(id, revision))) FROM published_usage_session_snapshots) AS snapshots,
 	` + chPreparedUsagePricingDigestSQL + ` AS pricing_digest,
 	(SELECT count() FROM usage_event_prices WHERE pricing_digest = (SELECT max(value) FROM sync_metadata FINAL
 		WHERE key = '` + usagePricedDigestKey + `') SETTINGS final = 0) AS price_rows)`
@@ -534,7 +537,7 @@ func chPreparedUsageKeyedSQL(sessionWhere string) string {
 	}
 	selection := clickUsageNormalizedQueryFrom("", messageWhere, eventWhere,
 		chSnapshotMessageFrom, chSnapshotMessageRecordedCost,
-		"usage_session_snapshots s ARRAY JOIN s.usage_events AS ue", "1", "s.revision")
+		"published_usage_session_snapshots s ARRAY JOIN s.usage_events AS ue", "1", "s.revision")
 	return `SELECT *, ` + chPriceModelCaseSQL() + ` AS price_model, ` + chUsagePriceKeySQL + ` AS price_key
 		FROM (` + selection + `)`
 }
@@ -549,8 +552,8 @@ func chRawHostUsageRowsSQL() string {
 	const sessions = " AND s.id IN (SELECT id FROM usage_raw_host_sessions)"
 	selection := clickUsageNormalizedQueryFrom("",
 		chUsageStoredMessageEligibility+sessions, chUsageEventEligibility+sessions,
-		"usage_messages m JOIN sessions s ON s.id = m.session_id", chStoredMessageRecordedCost,
-		"usage_events ue JOIN sessions s ON s.id = ue.session_id", chUsageMessageCurrent, "toUInt128(0)")
+		"published_usage_messages m JOIN sessions s ON s.id = m.session_id", chStoredMessageRecordedCost,
+		"published_usage_events ue JOIN sessions s ON s.id = ue.session_id", chUsageMessageCurrent, "toUInt128(0)")
 	keyed := `SELECT *, ` + chPriceModelCaseSQL() + ` AS price_model, ` + chUsagePriceKeySQL + ` AS price_key
 		FROM (` + selection + `)`
 	// Exact index filtering also reads overlapping newer parts before FINAL,
@@ -1334,14 +1337,14 @@ func chPreparedUsageBehindSQL() string {
 		arrayCount((present, model) -> ` + chStoredMessageUsable("present", "model") + `,
 			s.usage_facts.usage_present, s.usage_facts.model)
 		+ arrayCount(model -> ` + chUsageEventUsable("model") + `, s.usage_events.model))
-	FROM usage_session_snapshots s
+	FROM published_usage_session_snapshots s
 	WHERE s.deleted_at IS NULL AND (s.id, s.revision) IN (
-		SELECT id, max(revision) FROM usage_session_snapshots GROUP BY id
+		SELECT id, max(revision) FROM published_usage_session_snapshots GROUP BY id
 		HAVING max((revision, ` + chSnapshotPreparesUsage + `)).2
 			AND (id, max(revision)) NOT IN (
 				SELECT session_id, snapshot_revision FROM prepared_usage
 				GROUP BY session_id, snapshot_revision SETTINGS final=0)
-		SETTINGS final=0)`
+		)`
 }
 
 // preparedUsageRebuildDue reports whether a push should rebuild prepared_usage

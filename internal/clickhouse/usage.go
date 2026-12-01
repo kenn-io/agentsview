@@ -287,8 +287,10 @@ func chUsageRawSQLFromWheres(
 ) (string, []any) {
 	messageTS, eventTS := "m.timestamp", "ue.occurred_at"
 	messageJoin, eventJoin := "", ""
+	messageTable, eventTable := "usage_messages", "usage_events"
 	sessionColumns := chUsageUnjoinedSessionColumns
 	if !pricing {
+		messageTable, eventTable = "published_usage_messages", "published_usage_events"
 		messageTS = "COALESCE(m.timestamp, s.started_at)"
 		eventTS = "COALESCE(ue.occurred_at, s.started_at)"
 		messageJoin = "\n\t\tJOIN sessions s ON s.id = m.session_id"
@@ -300,7 +302,7 @@ func chUsageRawSQLFromWheres(
 			'message' AS source, %[1]s AS ts,
 			m.timestamp AS pricing_ts,
 			m.model AS model, m.provider_id AS provider_id, %[8]s%[5]s
-		FROM usage_messages m%[3]s
+		FROM %[9]s m%[3]s
 		WHERE %[6]s
 		UNION ALL
 		SELECT ue.session_id AS session_id, ue.message_ordinal AS message_ordinal,
@@ -321,10 +323,10 @@ func chUsageRawSQLFromWheres(
 				if(ue.cost_status = 'recorded' AND ue.cost_source != 'copilot-reported', NULL, ue.cost_microdollars) AS cost_microdollars,
 				ue.cost_source AS cost_source,
 				if(ue.cost_status = 'recorded' AND ue.cost_source != 'copilot-reported', ue.cost_microdollars, NULL) AS recorded_cost_microdollars,%[5]s
-		FROM usage_events ue%[4]s
+		FROM %[10]s ue%[4]s
 		WHERE %[7]s`,
 		messageTS, eventTS, messageJoin, eventJoin, sessionColumns,
-		messageWhere, eventWhere, chUsageStoredMessageUsage)
+		messageWhere, eventWhere, chUsageStoredMessageUsage, messageTable, eventTable)
 	args := make([]any, 0, len(messageArgs)+len(eventArgs))
 	args = append(args, messageArgs...)
 	args = append(args, eventArgs...)
@@ -338,13 +340,13 @@ func chMatchingUsageRawSQL(f db.UsageFilter) (string, []any) {
 	query := fmt.Sprintf(`
 		SELECT m.session_id AS session_id,
 			COALESCE(m.timestamp, s.started_at) AS ts
-		FROM messages m
+		FROM published_messages m
 		JOIN sessions s ON s.id = m.session_id
 		WHERE %s
 		UNION ALL
 		SELECT ue.session_id AS session_id,
 			COALESCE(ue.occurred_at, s.started_at) AS ts
-		FROM usage_events ue
+		FROM published_usage_events ue
 		JOIN sessions s ON s.id = ue.session_id
 		WHERE %s`,
 		messageWhere, eventWhere)
@@ -2686,27 +2688,18 @@ func carryRawUsage[T any](ctx context.Context, s *Store, memo *kept.Memo[T], sta
 }
 
 func (s *Store) usageCarryPublished(ctx context.Context) bool {
-	// Rows older than the session's content_version or newer than its
-	// rows_version identify an interrupted publication. An append keeps older
-	// rows between the two.
-	// Unequal usable-row counts reject a replacement interrupted after deleting old rows.
-	// A newer snapshot can contain metadata the session has not published yet.
-	// Count all rows raw Usage reads, including older content versions.
+	// Compare the published raw rows with the published snapshots before
+	// carrying a cached raw result into the prepared path.
 	raw := clickUsageNormalizedQueryFrom("", chUsageStoredMessageEligibility, chUsageEventEligibility,
-		"usage_messages m JOIN sessions s ON s.id = m.session_id", chStoredMessageRecordedCost,
-		"usage_events ue JOIN sessions s ON s.id = ue.session_id", "1", "")
+		"published_usage_messages m JOIN sessions s ON s.id = m.session_id", chStoredMessageRecordedCost,
+		"published_usage_events ue JOIN sessions s ON s.id = ue.session_id", "1", "")
 	query := `SELECT
-		(SELECT count() FROM (SELECT session_id, min(push_version) AS oldest, max(push_version) AS newest FROM (
-			SELECT session_id, push_version FROM usage_messages UNION ALL
-			SELECT session_id, push_version FROM usage_events) GROUP BY session_id) r
-			INNER JOIN sessions AS s ON s.id = r.session_id WHERE r.oldest < s.content_version OR r.newest > s.rows_version)
-		+ (SELECT count() FROM usage_session_snapshots AS s
+		(SELECT count() FROM published_usage_session_snapshots AS s
 			LEFT JOIN (SELECT session_id, count() AS n FROM (` + raw + `) GROUP BY session_id) r ON r.session_id = s.id
 			WHERE if(s.prepares_usage, arrayCount((present, model) -> ` + chStoredMessageUsable("present", "model") + `,
 				s.usage_facts.usage_present, s.usage_facts.model)
 				+ arrayCount(model -> ` + chUsageEventUsable("model") + `, s.usage_events.model), 0) != ifNull(r.n, 0))
-		+ (SELECT count() FROM usage_session_snapshots AS u
-			INNER JOIN sessions AS s ON s.id = u.id WHERE u.push_version > s.push_version)`
+		`
 	var violations uint64
 	err := s.queryRowContext(ctx, query).Scan(&violations)
 	if s.beforeUsageCarryCheck != nil {
@@ -2797,7 +2790,7 @@ func (s *Store) usageIdentitiesLocked(
 	var changes []trackedChange
 	for _, table := range tables {
 		if f := s.finalRowsTracker(table, pricingDigest); f != nil {
-			change, err := s.prepareFinalRows(ctx, f, snapshot[table])
+			change, err := s.prepareFinalRows(ctx, f, snapshot[table], snapshot["sessions"].digest)
 			if err != nil {
 				s.logUsageReadiness(fmt.Sprintf("row identity probe failed, serving uncached: %v", err))
 				return nil, false
@@ -2929,6 +2922,7 @@ func (s *Store) readUsageRowIdentities(
 	var args []any
 	for i, table := range tables {
 		columns, where := "*", ""
+		relation := table
 		switch table {
 		case "messages":
 			columns = "session_id, ordinal, push_version"
@@ -2937,6 +2931,7 @@ func (s *Store) readUsageRowIdentities(
 		case "usage_session_snapshots":
 			// Revision identifies the usage arrays without hashing them; push_version identifies publication.
 			columns = "id, revision, push_version"
+			relation = "published_" + table
 		case "sync_metadata":
 			columns = "key, value"
 			where = " WHERE key != ?"
@@ -2946,7 +2941,7 @@ func (s *Store) readUsageRowIdentities(
 			args = append(args, pricingDigest)
 		}
 		queries[i] = fmt.Sprintf("assumeNotNull((SELECT toString(tuple(count(), sumWithOverflow(%s))) FROM %s%s))",
-			chUsageRowHashSQL(columns), table, where)
+			chUsageRowHashSQL(columns), relation, where)
 	}
 	identities := make([]string, len(tables))
 	if err := s.queryRowContext(ctx, "SELECT ["+strings.Join(queries, ",")+"]", args...).Scan(&identities); err != nil {
@@ -3103,12 +3098,12 @@ func appendChUsageMatchingActivityClauses(
 		AND (
 			s.id IN (
 				SELECT m.session_id
-				FROM messages m
+				FROM published_messages m
 				WHERE ` + messageWhere + `
 			)
 			OR s.id IN (
 				SELECT ue.session_id
-				FROM usage_events ue
+				FROM published_usage_events ue
 				WHERE ` + eventWhere + `
 			)
 		)`
@@ -3175,7 +3170,7 @@ func (s *Store) GetSessionPlanUsage(
 	ctx context.Context, sessionID string,
 ) (*db.SessionPlanUsage, error) {
 	rows, err := s.conn.QueryContext(ctx,
-		`SELECT `+db.SessionPlanUsageColumns+` FROM session_plan_usage WHERE session_id = ?`,
+		`SELECT `+db.SessionPlanUsageColumns+` FROM published_session_plan_usage WHERE session_id = ?`,
 		sessionID,
 	)
 	if err != nil {
@@ -3198,7 +3193,7 @@ func (s *Store) GetSessionUsageTotal(
 	ctx context.Context, sessionID string,
 ) (*db.SessionUsageTotal, error) {
 	rows, err := s.conn.QueryContext(ctx,
-		`SELECT `+db.SessionUsageTotalColumns+` FROM session_usage_totals WHERE session_id = ?`,
+		`SELECT `+db.SessionUsageTotalColumns+` FROM published_session_usage_totals WHERE session_id = ?`,
 		sessionID,
 	)
 	if err != nil {
@@ -3227,9 +3222,9 @@ func (s *Store) sessionMayHaveUsageRows(ctx context.Context, sess *db.Session) (
 	}
 	var found uint64
 	if err := s.queryRowContext(ctx, `SELECT count() FROM (
-		SELECT 1 FROM messages m WHERE m.session_id = ? AND `+chUsageMessageSourceEligibility+` LIMIT 1
+		SELECT 1 FROM published_messages m WHERE m.session_id = ? AND `+chUsageMessageSourceEligibility+` LIMIT 1
 		UNION ALL
-		SELECT 1 FROM usage_events ue WHERE ue.session_id = ? AND `+chUsageEventSourceEligibility+` LIMIT 1)`,
+		SELECT 1 FROM published_usage_events ue WHERE ue.session_id = ? AND `+chUsageEventSourceEligibility+` LIMIT 1)`,
 		sess.ID, sess.ID,
 	).Scan(&found); err != nil {
 		return false, fmt.Errorf("probing clickhouse usage rows for %s: %w", sess.ID, err)

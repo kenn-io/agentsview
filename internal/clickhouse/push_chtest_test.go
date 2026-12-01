@@ -432,8 +432,8 @@ func TestPushRecoversFromFailureBeforeSessionRows(t *testing.T) {
 	assert.Zero(t, res.SessionsPushed)
 
 	conn := chtest.Open(t, target.URL, target.Database)
-	assert.Equal(t, 3, chtest.Count(t, conn, "messages", "session_id = ?", fixtureAlphaID),
-		"dependents landed before the failure")
+	assert.Equal(t, 2, chtest.Count(t, conn, "messages", "session_id = ?", fixtureAlphaID),
+		"cleanup removed the refused dependent rows")
 	var count int
 	require.NoError(t, conn.QueryRowContext(ctx,
 		`SELECT message_count FROM sessions WHERE id = ?`, fixtureAlphaID).Scan(&count))

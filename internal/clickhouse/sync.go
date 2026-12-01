@@ -57,7 +57,9 @@ type Sync struct {
 	// digest: the inputs of the prepared usage stamp. A push that changed
 	// none of them skips the prepared usage check; see
 	// preparedUsageRebuildDue.
-	usageWritten bool
+	usageWritten              bool
+	publicationCleanupPending bool
+	publicationCleanupFailed  bool
 
 	// unownedPruned records that this Sync already removed this machine's
 	// mirror sessions without an archive id that the archive no longer
@@ -81,10 +83,11 @@ type Sync struct {
 // pushHooks exposes the push boundaries the consistency design depends on
 // so tests can prove the recovery path without a real crash.
 type pushHooks struct {
-	// beforeSessionRows runs after a batch's dependent rows are written and
-	// its stale rows deleted, before the session rows (and fingerprints)
-	// land.
-	beforeSessionRows func(batch []db.Session) error
+	// beforeSessionRows runs after dependent rows land, before the snapshot
+	// and session rows publish them.
+	beforeSessionRows        func(batch []db.Session) error
+	afterUsageSnapshots      func(batch []db.Session) error
+	beforePublicationCleanup func() error
 	// beforeVectorState runs after a vector batch's documents and chunks are
 	// written and its stale rows deleted, before its push state rows land.
 	beforeVectorState func(sessionIDs []string) error

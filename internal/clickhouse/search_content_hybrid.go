@@ -137,7 +137,7 @@ func (s *Store) fetchHybridKeywordBatch(
 	args = append(args, k, offset)
 	query := `
 		SELECT m.session_id, m.ordinal, COALESCE(m.dialogue_text, m.content), 0
-		FROM messages m
+		FROM published_messages m
 		JOIN sessions s ON s.id = m.session_id
 		WHERE ` + contentPred + `
 			AND m.role IN ('user', 'assistant')
@@ -155,7 +155,7 @@ func (s *Store) fetchHybridKeywordBatch(
 		query = `WITH candidates AS MATERIALIZED (
 			SELECT m.session_id, m.ordinal, ` + column + ` AS body,
 				COALESCE(s.ended_at, s.started_at, s.created_at) AS activity
-			FROM messages m
+			FROM published_messages m
 			JOIN sessions s ON s.id = m.session_id
 			WHERE ` + db.WordFilterSQL(filter, column, kf, words, false) + `
 				AND m.role IN ('user', 'assistant')

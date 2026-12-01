@@ -145,7 +145,7 @@ func chAnalyticsMessageTimeExists(
 		preds = append(preds, expr+" = ?")
 		args = append(args, append(exprArgs, *f.Hour)...)
 	}
-	return sessionIDExpr + " IN (SELECT m.session_id FROM messages m WHERE " +
+	return sessionIDExpr + " IN (SELECT m.session_id FROM published_messages m WHERE " +
 		strings.Join(preds, " AND ") + ")", args
 }
 
@@ -162,7 +162,7 @@ func (s analyticsSQL) VisitSessionIDSets(ctx context.Context, ids []string, visi
 func (s analyticsSQL) ToolCountsSQL(idSet string, args []any) (string, []any) {
 	return `
 			SELECT tc.session_id, m.model, m.timestamp, toInt64(COUNT(*))
-			FROM tool_calls tc
+			FROM published_tool_calls tc
 			JOIN (` + chAnalyticsToolCallMessagesSQL + idSet + `) m
 				ON m.session_id = tc.session_id
 				AND m.ordinal = tc.message_ordinal
@@ -189,7 +189,7 @@ func chAnalyticsToolMessageJoin(
 		return ""
 	}
 	return `
-			JOIN messages m
+			JOIN published_messages m
 				ON m.session_id = ` + toolAlias + `.session_id
 				AND m.ordinal = ` + toolAlias + `.message_ordinal`
 }
@@ -207,7 +207,7 @@ func (s analyticsSQL) Autonomy(ctx context.Context, _ []string, f db.AnalyticsFi
 			toInt64(countIf(role = 'user' AND is_system = false
 				AND source_subtype != 'tool_result')) AS user_count,
 			toInt64(countIf(role = 'assistant' AND has_tool_use = true)) AS tool_count
-		FROM messages
+		FROM published_messages
 		WHERE `+sessionIn+`
 		GROUP BY session_id`,
 		slices.Concat(knownArgs, args)...,
@@ -269,7 +269,7 @@ func chAnalyticsFactSets(f db.AnalyticsFilter) (known string, knownArgs []any, u
 // sessions' messages rather than every message. The join keys on session
 // id, so rows outside the selection could never match.
 const chAnalyticsToolCallMessagesSQL = `SELECT session_id, ordinal, timestamp, model
-					FROM messages WHERE session_id IN `
+					FROM published_messages WHERE session_id IN `
 
 // analyticsSessionIDsContext attaches every selected session id as an
 // external table, so a read over the selection is one statement and one
@@ -348,7 +348,7 @@ func (s analyticsSQL) scanMissingVelocities(ctx context.Context, ids []string, o
 	}
 	rows, err := s.QueryContext(ctx, `
 		SELECT session_id, ordinal, role, timestamp, content_length
-		FROM messages
+		FROM published_messages
 		WHERE `+db.ExcludeClaudeHooksSQL("source_subtype")+` AND session_id IN `+ph+`
 		ORDER BY session_id, ordinal`)
 	if err != nil {
@@ -375,7 +375,7 @@ func (s analyticsSQL) VelocityToolCounts(ctx context.Context, _ []string, f db.A
 		WHERE `+known+` AND s.fact_tool_calls > 0
 		UNION ALL
 		SELECT session_id, toInt64(COUNT(*))
-		FROM tool_calls
+		FROM published_tool_calls
 		WHERE `+sessionIn+`
 		GROUP BY session_id`,
 		slices.Concat(knownArgs, args)...,
@@ -504,5 +504,5 @@ func chAnalyticsToolSessionWindow(f db.AnalyticsFilter) (string, []any) {
 		return "", nil
 	}
 	messagePred, messageArgs := chAnalyticsMessageWindowPred("wm.timestamp", from, to)
-	return "(" + sessionPred + " OR s.id IN (SELECT wm.session_id FROM messages wm WHERE " + messagePred + "))", append(args, messageArgs...)
+	return "(" + sessionPred + " OR s.id IN (SELECT wm.session_id FROM published_messages wm WHERE " + messagePred + "))", append(args, messageArgs...)
 }

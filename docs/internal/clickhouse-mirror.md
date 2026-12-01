@@ -121,39 +121,18 @@ start time in Unix nanoseconds. Same-key rows from a retry collapse on merge and
 on read. Timestamps are `DateTime64(6, 'UTC')`. `sessions.last_message_at` is
 computed at push time so date filters do not need a correlated `MAX`.
 
-**Push order is the consistency mechanism.** ClickHouse has no multi-statement
-transactions. Per batch of changed sessions (100 by default, set by the target's
-`push_batch_size`), with `v` this push's version:
+**Session publication.** ClickHouse has no multi-statement transactions. A
+push writes dependent rows and a complete usage snapshot under its version,
+then writes the session row last. The dependent tables include `publication` in
+their sorting keys, so a newer write cannot replace the previous rows before
+its session row lands. The `published_*` views select only rows named by the
+current session row. A failed first push has no published rows.
 
-1. Insert dependent rows (messages, tool calls, result events, usage, findings,
-   pins).
-1. `DELETE ... WHERE session_id IN (...) AND push_version < v` per dependent
-   table and for `usage_messages`, limited to rows whose sort key has no row
-   at `v` or later. Its materialized view never sees deletes, so a shorter
-   republished session would otherwise leave obsolete usage rows in the
-   mirror. Tool result events and tool calls go before messages, so a failure
-   between deletes never leaves calls whose copied message fields name a
-   deleted message.
-1. Insert session rows with fingerprint and `source_archive_id`.
-
-A session whose messages and other dependent rows are unchanged skips steps 1
-and 2: the push rewrites only its session row and usage snapshot. See
-[Pushes rewrite only what differs](#pushes-rewrite-only-what-differs).
-
-The delete removes only keys the session no longer has, such as messages cut
-from a shorter session or a tool call dropped from a kept message. A key the
-push rewrote keeps its older row until `ReplacingMergeTree` collapses it, which
-every `final=1` read already does, as the vector push does for rewritten
-documents. On a server that runs deletes as patch parts
-(`lightweight_delete_mode = lightweight_update`), deleting those rows too
-wrote one patch row per row of every re-pushed session, and every later read of
-the table paid to apply them until a merge or `APPLY PATCHES` folded them in.
-Re-pushed sessions usually keep all their keys, so most of these deletes now
-match no rows and write nothing.
-
-A crash before step 3 leaves the fingerprint stale, so the next push re-selects
-the session. A crash between 1 and 2 leaves extra old rows that step 2 removes
-on retry.
+After each batch, cleanup removes rows outside those views through that push's
+version. A marker records unfinished cleanup before the first content write.
+The next push resumes it before planning, including when the archive has not
+changed. Cleanup failures are logged and leave the marker for another push.
+Secret findings, pins, and commit links keep their separate latest-wins rules.
 
 **A large rewrite ends in a compaction.** See
 [Compaction after a large rewrite](#compaction-after-a-large-rewrite).
@@ -196,11 +175,9 @@ the rows stored in the tables keyed by message ordinal (`messages`,
 `tool_calls`, `tool_result_events`, and `image_text`) for the session's
 `stored_message_count` messages, exactly as the push rendered them, and
 `agentsview_leading_message_rows_fingerprint` hashes the same rows without the
-last stored message's. `content_version` records the push version of the oldest
-dependent rows the session row describes. Readers pair a session with its
-messages, image text, usage rows, and tool result events by accepting rows at or
-above it. `push_version` stays the version of the session row itself, which
-caches keyed on it rely on.
+last stored message's. `content_version` and `rows_version` bound the versions
+of the dependent rows, and `kept_through_ordinal` identifies the last message
+whose older rows an append kept. `push_version` names the session row itself.
 
 A push plans each session against its mirror row:
 
@@ -244,32 +221,11 @@ often runs while the last message waits on a tool result, and the result fills
 in that message's tool call row when it arrives. In a test on a real archive,
 three of five sessions that grew between two pushes had changed only that row.
 
-The hash covers the rows the session row published, which can differ from the
-rows a read sees. Another archive's push of the same session can stop after
-writing its rows and before publishing its session row. Its rows carry a newer
-version, so they win over the published rows on read. Its delete, or its
-deletion of the whole session, can remove published rows. The session row
-records `rows_version`, the newest version among the rows it published. A push
-that rewrites only the session row, such as a rename, keeps that value, so the
-other archive's rows stay newer than it. Before keeping rows, the push reads the
-versions and counts of the stored rows at or below the last kept ordinal in
-`messages`, `tool_calls`, `tool_result_events`, and `image_text`. Any version
-below `content_version` or above `rows_version`, or any count other than the
-local session's, makes the push rewrite the whole session. Push versions follow
-start time, so the check misses only a push of the same session that runs at the
-same time. Then the push:
-
-1. Inserts the rows of the later messages, and the image text anchored after
-   the last kept message, at the new version.
-1. Rewrites the tables not keyed by message ordinal (usage events, plan usage,
-   the usage total, secret findings, pins, and commit links), which are small.
-1. Deletes rows older pushes left in the ordinal-keyed tables after the last
-   kept ordinal under keys this push did not write, such as rows an interrupted
-   push wrote before it stopped. Rows at or below that ordinal stay.
-1. Publishes the session row with the old `content_version`, the new message
-   rows fingerprints, and the push's version as both `rows_version` and
-   `push_version`.
-
+Before keeping rows, the push checks the versions and counts at or below the
+last kept ordinal in `messages`, `tool_calls`, `tool_result_events`, and
+`image_text`. An abandoned row or a count mismatch makes the push rewrite the
+session. An append writes the changed messages and the small usage tables,
+then publishes the session row with the retained ordinal and version range.
 Anything else that changes a kept row changes the hash, and the push rewrites
 the whole session at the new version: an edited or renumbered earlier message, a
 tool result filled in for a call before the last stored message, image text
@@ -281,15 +237,12 @@ message, and most Codex cloud sessions were re-parsed in full on every sync.
 Rows written before the message rows fingerprints existed record none, so the
 first push that changes such a session rewrites it in full and records them.
 
-Because an append keeps `content_version`, a session's dependent rows can carry
-several versions from `content_version` through `rows_version`. Reads accept
-that range: usage and image text reads keep rows at or above `content_version`,
-the terminal event snapshot takes the latest event in the range, and the
-session source binding and the Usage carry check accept rows from
-`content_version` through `rows_version` while the counts match. A rename moves
-`push_version` past rows another archive's interrupted push left, so these
-checks use `rows_version` as the upper bound. A
-routine push that only appends writes too few messages to trigger
+For messages, tool calls, results, image text, and usage messages, a row is
+published when its version equals `rows_version`, or falls between
+`content_version` and `rows_version` and its ordinal is at or below
+`kept_through_ordinal`. Usage events, plan usage, and session totals match
+`rows_version`; usage snapshots match the session row's `push_version`.
+A routine append writes too few messages to trigger
 [compaction](#compaction-after-a-large-rewrite).
 
 **A kept message's usage stays in the mirror's snapshot.** Each push writes
@@ -350,15 +303,8 @@ Each full-push reason gets its own scope:
 A full push no longer repairs mirror rows that differ from what their
 fingerprints claim. A change to how a push renders content that its
 fingerprints do not cover needs a new marker that rewrites every session, or
-a fingerprint change. A serve binary from before `content_version` reads
-dependent rows against `push_version`, so on a mirror where a newer client
-rewrote only some session rows it hides those sessions' image text and
-Activity usage until it upgrades. A serve binary from before appends requires
-every evidence row at exactly `content_version`, so it refuses the source
-binding of an appended session and fails its tool-sequence and file-reference
-reads, and a pushing client from before appends
-restores the terminal event view that matches events at exactly
-`content_version`. Upgrade serve and every pushing client together.
+a fingerprint change. Upgrade the serving binary and every pushing client
+together.
 
 **Shared filter builder, ClickHouse dialect.** Existing SQLite and PostgreSQL
 SQL stay byte-identical. ClickHouse uses `UNION ALL` in recursive CTEs,

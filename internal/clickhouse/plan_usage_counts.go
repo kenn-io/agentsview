@@ -9,7 +9,7 @@ import (
 )
 
 // chPlanUsageSessions selects the sessions that have a plan usage row.
-const chPlanUsageSessions = `(SELECT session_id FROM session_plan_usage)`
+const chPlanUsageSessions = `(SELECT session_id FROM published_session_plan_usage)`
 
 // GetPlanUsageSessionCounts counts the sessions a usage report leaves out
 // as plan-only and the sessions it undercounts as partly captured, with
@@ -27,7 +27,7 @@ func (s *Store) GetPlanUsageSessionCounts(
 	messageWhere, args := appendChUsageSourceFilterClauses(
 		chUsageMatchingMessageEligibility+`
 			AND m.session_id IN `+chPlanUsageSessions+`
-			AND s.id NOT IN (SELECT session_id FROM usage_events WHERE session_id IN `+chPlanUsageSessions+`)`,
+			AND s.id NOT IN (SELECT session_id FROM published_usage_events WHERE session_id IN `+chPlanUsageSessions+`)`,
 		args, "m.model", f)
 	messageWhere, args = appendChUsageSessionFilterClauses(messageWhere, args, f, "")
 	messageWhere, args = appendChUsageColumnBounds(
@@ -35,16 +35,16 @@ func (s *Store) GetPlanUsageSessionCounts(
 	query := `
 		SELECT '` + db.PlanUsageCountKindPlanOnly + `' AS kind, s.id AS session_id,
 			m.model AS model, COALESCE(m.timestamp, s.started_at) AS ts
-		FROM messages m
+		FROM published_messages m
 		JOIN sessions s ON s.id = m.session_id
 		WHERE ` + messageWhere
 
 	if len(db.CSVFilterValues(f.Model)) == 0 {
 		var sessionWhere string
 		sessionWhere, args = appendChUsageSessionFilterClauses(`s.deleted_at IS NULL
-			AND s.id NOT IN (SELECT session_id FROM usage_events WHERE session_id IN `+chPlanUsageSessions+`)
+			AND s.id NOT IN (SELECT session_id FROM published_usage_events WHERE session_id IN `+chPlanUsageSessions+`)
 			AND s.id NOT IN (
-				SELECT m.session_id FROM messages m
+				SELECT m.session_id FROM published_messages m
 				WHERE m.session_id IN `+chPlanUsageSessions+`
 				AND `+chUsageMatchingMessageSourceEligibility+`
 			)`, args, f, "")
@@ -52,7 +52,7 @@ func (s *Store) GetPlanUsageSessionCounts(
 		query += `
 		UNION ALL
 		SELECT '` + db.PlanUsageCountKindPlanOnly + `', s.id, '', s.started_at
-		FROM session_plan_usage p
+		FROM published_session_plan_usage p
 		JOIN sessions s ON s.id = p.session_id
 		WHERE ` + sessionWhere
 	}
@@ -68,8 +68,8 @@ func (s *Store) GetPlanUsageSessionCounts(
 		UNION ALL
 		SELECT '` + db.PlanUsageCountKindPartlyCaptured + `', s.id, ue.model,
 			COALESCE(ue.occurred_at, s.started_at)
-		FROM usage_events ue
-		JOIN session_plan_usage p ON p.session_id = ue.session_id
+		FROM published_usage_events ue
+		JOIN published_session_plan_usage p ON p.session_id = ue.session_id
 		JOIN sessions s ON s.id = ue.session_id
 		WHERE ` + eventWhere
 

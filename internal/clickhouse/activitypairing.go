@@ -257,7 +257,7 @@ func (s *Store) readActivityMessages(ctx context.Context, ids []string) ([]activ
 	}
 	ctx = chdriver.Context(ctx, chdriver.WithExternalTable(table))
 	rows, err := s.bulk.Query(ctx, `SELECT session_id,ordinal,timestamp,role,model,
-		toBool(is_system = false AND source_subtype <> 'tool_result') FROM messages
+		toBool(is_system = false AND source_subtype <> 'tool_result') FROM published_messages
 		WHERE session_id IN (SELECT id FROM activity_pairing_ids) ORDER BY session_id,ordinal`+activityPairingSettings)
 	if err != nil {
 		return nil, fmt.Errorf("querying pairing messages: %w", err)
@@ -300,7 +300,7 @@ func (s *Store) readActivityTerminalEvents(ctx context.Context, ids []string) (m
 		return nil, err
 	}
 	ctx = chdriver.Context(ctx, chdriver.WithExternalTable(table))
-	rows, err := s.queryContext(ctx, `SELECT session_id,tool_call_message_ordinal,call_index,event_index,timestamp FROM tool_result_events
+	rows, err := s.queryContext(ctx, `SELECT session_id,tool_call_message_ordinal,call_index,event_index,timestamp FROM published_tool_result_events
 		WHERE session_id IN (SELECT id FROM activity_pairing_ids) AND source='tool_execution' AND status IN ('completed','errored')
 		AND timestamp IS NOT NULL ORDER BY session_id,timestamp,call_index,event_index`+activityPairingSettings)
 	if err != nil {

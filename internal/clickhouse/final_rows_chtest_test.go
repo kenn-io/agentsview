@@ -41,7 +41,7 @@ func requireTrackerFollows(
 		t.Helper()
 		snapshot, err := store.readPartsSnapshot(ctx)
 		require.NoError(t, err)
-		change, err := store.prepareFinalRows(ctx, f, snapshot[f.spec.table])
+		change, err := store.prepareFinalRows(ctx, f, snapshot[f.spec.table], "")
 		require.NoError(t, err)
 		if change != nil {
 			f.apply(change)
@@ -135,11 +135,11 @@ func TestFinalRowsFollowSnapshots(t *testing.T) {
 		var sum string
 		require.NoError(t, store.DB().QueryRowContext(ctx, `SELECT count(),
 			reinterpretAsFixedString(sumWithOverflow(reinterpretAsUInt128(sipHash128Reference(tuple(id, revision, push_version)))))
-			FROM usage_session_snapshots FINAL`).Scan(&count, &sum))
+			FROM published_usage_session_snapshots`).Scan(&count, &sum))
 		hash, err := parseRowHash(sum)
 		require.NoError(t, err)
 		rows, err := store.DB().QueryContext(ctx, `SELECT id, push_version, toString(revision), prepares_usage,
-			sipHash128Reference(tuple(id, revision, push_version)) FROM usage_session_snapshots FINAL`)
+			sipHash128Reference(tuple(id, revision, push_version)) FROM published_usage_session_snapshots`)
 		require.NoError(t, err)
 		defer rows.Close()
 		fields := map[string]finalFields{}
@@ -155,16 +155,19 @@ func TestFinalRowsFollowSnapshots(t *testing.T) {
 		return (&finalRows{count: count, sum: hash}).identity(), fields
 	}
 	insert := func(id string, version int) string {
-		return fmt.Sprintf(`INSERT INTO usage_session_snapshots (id, push_version, usage_messages)
-			VALUES ('%s', %d, [(0, 'assistant', NULL, 'claude-test', '', '{"input_tokens":%d}', '', '', '')])`,
-			id, version, version)
+		return fmt.Sprintf(`INSERT INTO usage_session_snapshots (id, push_version, publication, usage_messages)
+			VALUES ('%s', %d, %d, [(0, 'assistant', NULL, 'claude-test', '', '{"input_tokens":%d}', '', '', '')])`,
+			id, version, version, version)
+	}
+	publish := func(id string, version int) string {
+		return fmt.Sprintf("INSERT INTO sessions (id, push_version) VALUES ('%s', %d)", id, version)
 	}
 	f := &finalRows{spec: snapshotsFinalTable}
 	requireTrackerFollows(t, store, f, want, []finalRowsStep{
-		{name: "first snapshots", sql: []string{"SYSTEM STOP MERGES usage_session_snapshots", insert("a", 1), insert("b", 1)}},
-		{name: "new snapshot", sql: []string{insert("a", 2)}},
-		{name: "merge alone", sql: []string{"SYSTEM START MERGES usage_session_snapshots", "OPTIMIZE TABLE usage_session_snapshots FINAL"}},
-		{name: "snapshot after the merge", sql: []string{"SYSTEM STOP MERGES usage_session_snapshots", insert("b", 3)}},
+		{name: "first snapshots", full: true, sql: []string{"SYSTEM STOP MERGES usage_session_snapshots", insert("a", 1), insert("b", 1), publish("a", 1), publish("b", 1)}},
+		{name: "new snapshot", full: true, sql: []string{insert("a", 2), publish("a", 2)}},
+		{name: "merge alone", full: true, sql: []string{"SYSTEM START MERGES usage_session_snapshots", "OPTIMIZE TABLE usage_session_snapshots FINAL"}},
+		{name: "snapshot after the merge", full: true, sql: []string{"SYSTEM STOP MERGES usage_session_snapshots", insert("b", 3), publish("b", 3)}},
 	})
 }
 
@@ -200,7 +203,7 @@ func TestFinalRowsFollowOneDigestsPrices(t *testing.T) {
 	after, err := store.readPartsSnapshot(t.Context())
 	require.NoError(t, err)
 	require.NotEqual(t, snapshot[chUsagePriceTable].digest, after[chUsagePriceTable].digest)
-	change, err := store.prepareFinalRows(t.Context(), f, after[chUsagePriceTable])
+	change, err := store.prepareFinalRows(t.Context(), f, after[chUsagePriceTable], "")
 	require.NoError(t, err)
 	require.Nil(t, change, "records of another digest must not change the tracked ones")
 	require.Equal(t, before, f.identity())
@@ -252,7 +255,7 @@ func TestUsageCoverageVersionInvalidation(t *testing.T) {
 			SELECT * REPLACE (push_version + 1 AS push_version, 'renamed' AS display_name)
 			FROM sessions ORDER BY id LIMIT 1`},
 		{"new snapshot", `INSERT INTO usage_session_snapshots
-			SELECT * REPLACE (push_version + 1 AS push_version, revision + 2 AS revision)
+			SELECT * REPLACE (push_version + 1 AS publication, push_version + 1 AS push_version, revision + 2 AS revision)
 			FROM usage_session_snapshots ORDER BY id LIMIT 1`},
 		{"price record change", fmt.Sprintf(`INSERT INTO usage_event_prices
 			SELECT * REPLACE (push_version + 1 AS push_version, token_cost_microdollars + 1 AS token_cost_microdollars)
@@ -392,7 +395,7 @@ func TestFinalRowsSettleAfterMerge(t *testing.T) {
 			if tc.tracked {
 				snapshot, err := store.readPartsSnapshot(ctx)
 				require.NoError(t, err)
-				change, err := store.prepareFinalRows(ctx, f, snapshot["sessions"])
+				change, err := store.prepareFinalRows(ctx, f, snapshot["sessions"], "")
 				require.NoError(t, err)
 				f.apply(change)
 			}
@@ -402,7 +405,7 @@ func TestFinalRowsSettleAfterMerge(t *testing.T) {
 			if tc.mergeBeforeRead {
 				execPreparedUsage(t, store, merge...)
 			}
-			change, err := store.prepareFinalRows(ctx, f, snapshot["sessions"])
+			change, err := store.prepareFinalRows(ctx, f, snapshot["sessions"], "")
 			require.NoError(t, err)
 			require.Equal(t, !tc.tracked, change.full)
 			if !tc.mergeBeforeRead {
@@ -416,7 +419,7 @@ func TestFinalRowsSettleAfterMerge(t *testing.T) {
 			}
 			f.apply(change)
 
-			next, err := store.prepareFinalRows(ctx, f, fresh["sessions"])
+			next, err := store.prepareFinalRows(ctx, f, fresh["sessions"], "")
 			require.NoError(t, err)
 			require.NotNil(t, next)
 			assert.False(t, next.full, "the check after a kept read must not reread the table")
@@ -496,7 +499,7 @@ func TestFinalRowsIncrementalReadKeepsToSnapshotParts(t *testing.T) {
 		t.Helper()
 		snapshot, err := store.readPartsSnapshot(ctx)
 		require.NoError(t, err)
-		change, err := store.prepareFinalRows(ctx, f, snapshot["sessions"])
+		change, err := store.prepareFinalRows(ctx, f, snapshot["sessions"], "")
 		require.NoError(t, err)
 		return change
 	}
@@ -506,7 +509,7 @@ func TestFinalRowsIncrementalReadKeepsToSnapshotParts(t *testing.T) {
 	snapshot, err := store.readPartsSnapshot(ctx)
 	require.NoError(t, err)
 	execPreparedUsage(t, store, insert("'a'", 3))
-	change, err := store.prepareFinalRows(ctx, f, snapshot["sessions"])
+	change, err := store.prepareFinalRows(ctx, f, snapshot["sessions"], "")
 	require.NoError(t, err)
 	require.False(t, change.full)
 	f.apply(change)
@@ -518,4 +521,25 @@ func TestFinalRowsIncrementalReadKeepsToSnapshotParts(t *testing.T) {
 	f.apply(change)
 	assert.Equal(t, map[string]uint64{"a": 3, "b": 1, "c": 2}, versions())
 	assert.EqualValues(t, 3, f.count)
+}
+
+func TestSnapshotIdentityChangesWhenSessionPublishes(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	store := newFinalRowsStore(t)
+	execPreparedUsage(t, store,
+		`INSERT INTO sessions (id, push_version) VALUES ('published', 1)`,
+		`INSERT INTO usage_session_snapshots (id, push_version, publication) VALUES ('published', 1, 1)`)
+	version := func() string {
+		t.Helper()
+		v, ok, err := store.usageRowsVersion(ctx, chUsageCoverageTables, "")
+		require.NoError(t, err)
+		require.True(t, ok)
+		return v
+	}
+	before := version()
+	execPreparedUsage(t, store, `INSERT INTO usage_session_snapshots (id, push_version, publication) VALUES ('published', 2, 2)`)
+	require.Equal(t, before, version(), "an unpublished snapshot does not change the read")
+	execPreparedUsage(t, store, `INSERT INTO sessions (id, push_version) VALUES ('published', 2)`)
+	require.NotEqual(t, before, version(), "publishing the snapshot changes the read")
 }

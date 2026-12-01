@@ -164,10 +164,11 @@ type finalRows struct {
 	partition, noPartitionAt string
 	// parts are the parts the state was derived from; nil before the first
 	// read. uuid names the table they belonged to.
-	parts map[string]partInfo
-	uuid  string
-	count uint64
-	sum   rowHash
+	parts               map[string]partInfo
+	uuid                string
+	publicationSessions string
+	count               uint64
+	sum                 rowHash
 	// cached holds the rows of the small parts in parts, by part name, for
 	// a tracker that keeps no rows.
 	cached map[string][]finalRow
@@ -189,14 +190,15 @@ func (f *finalRows) identity() string {
 type finalRowsChange struct {
 	// full replaces cached and rows; otherwise cached adds parts and set
 	// updates rows.
-	full   bool
-	parts  map[string]partInfo
-	uuid   string
-	count  uint64
-	sum    rowHash
-	cached map[string][]finalRow
-	rows   map[string]finalFields
-	set    map[string]finalFields
+	full                bool
+	parts               map[string]partInfo
+	uuid                string
+	publicationSessions string
+	count               uint64
+	sum                 rowHash
+	cached              map[string][]finalRow
+	rows                map[string]finalFields
+	set                 map[string]finalFields
 	// rowParts names the parts that gave a full read of kept rows at
 	// least one returned row; see settle.
 	rowParts map[string]bool
@@ -241,6 +243,7 @@ func (c *finalRowsChange) settle(fresh tableParts) bool {
 
 func (f *finalRows) apply(c *finalRowsChange) {
 	f.parts, f.uuid, f.count, f.sum = c.parts, c.uuid, c.count, c.sum
+	f.publicationSessions = c.publicationSessions
 	if c.full {
 		f.cached, f.rows = c.cached, c.rows
 		return
@@ -279,10 +282,23 @@ func partsClause(names []string) string {
 
 // prepareFinalRows reads what changed since the tracker's state, against
 // the table's parts in the snapshot. It returns nil when nothing did.
-func (s *Store) prepareFinalRows(ctx context.Context, f *finalRows, tp tableParts) (*finalRowsChange, error) {
+func (s *Store) prepareFinalRows(ctx context.Context, f *finalRows, tp tableParts, publicationSessions string) (*finalRowsChange, error) {
 	cur, err := s.finalRowsParts(ctx, f, tp)
 	if err != nil {
 		return nil, err
+	}
+	if f.spec.table == usageSessionSnapshotTable {
+		// The sessions table decides which snapshot is visible. A session
+		// insert can change that choice without changing snapshot parts.
+		if publicationSessions != "" && publicationSessions == f.publicationSessions && f.uuid == tp.uuid && maps.EqualFunc(f.parts, cur, func(a, b partInfo) bool { return a == b }) {
+			return nil, nil
+		}
+		change, err := s.readFinalRows(ctx, f, nil, false)
+		if err != nil {
+			return nil, err
+		}
+		change.parts, change.uuid, change.publicationSessions = cur, tp.uuid, publicationSessions
+		return change, nil
 	}
 	// Block numbers relate parts only within one table. A table swapped in
 	// under the same name, such as the rebuilt snapshot table, needs a full
@@ -694,6 +710,10 @@ func (s *Store) readFinalRows(ctx context.Context, f *finalRows, cur map[string]
 		return change, nil
 	}
 	where := f.filter()
+	table := f.spec.table
+	if table == usageSessionSnapshotTable {
+		table = "published_" + table
+	}
 	if restrict {
 		where += " AND " + partsClause(slices.Collect(maps.Keys(cur)))
 	}
@@ -706,7 +726,7 @@ func (s *Store) readFinalRows(ctx context.Context, f *finalRows, cur map[string]
 			columns += ", _part"
 		}
 		rows, err := s.scanFinalKeys(f.queryContext(ctx, nil), finalRowsQueryMark+`SELECT `+columns+
-			` FROM `+f.spec.table+` WHERE `+where, true, change.rowParts)
+			` FROM `+table+` WHERE `+where, true, change.rowParts)
 		if err != nil {
 			return nil, err
 		}
@@ -719,7 +739,7 @@ func (s *Store) readFinalRows(ctx context.Context, f *finalRows, cur map[string]
 		var sum string
 		err := s.queryRowContext(f.queryContext(ctx, nil), finalRowsQueryMark+`SELECT count(),
 			reinterpretAsFixedString(sumWithOverflow(reinterpretAsUInt128(sipHash128Reference(tuple(`+f.spec.hash+`)))))
-			FROM `+f.spec.table+` WHERE `+where).Scan(&change.count, &sum)
+			FROM `+table+` WHERE `+where).Scan(&change.count, &sum)
 		if err != nil {
 			return nil, fmt.Errorf("counting %s rows: %w", f.spec.table, err)
 		}

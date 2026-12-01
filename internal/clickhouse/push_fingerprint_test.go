@@ -130,9 +130,9 @@ func TestPlanSessionWrite(t *testing.T) {
 	local := sessionFingerprint{full: "full-new", content: "content-a", messages: 3}
 	stored := mirrorSession{
 		fingerprint: "full-new", contentFingerprint: "content-a",
-		archiveID: "archive", contentVersion: 7, rowCurrent: true,
+		archiveID: "archive", contentVersion: 7, keptThrough: 4, rowCurrent: true,
 	}
-	rowOnly := sessionWrite{row: true, keptContent: "content-a", keptVersion: 7}
+	rowOnly := sessionWrite{row: true, keptContent: "content-a", keptVersion: 7, keptThrough: 4}
 	grown := sessionFingerprint{full: "full-other", content: "content-b", messages: 3}
 	withRows := func(m *mirrorSession) { m.messageRows, m.leadingRows, m.storedMessages = "rows", "leading", 2 }
 	for _, tc := range []struct {
@@ -155,7 +155,7 @@ func TestPlanSessionWrite(t *testing.T) {
 			name: "content changed after the stored messages", found: true,
 			local: grown, stored: withRows,
 			want: sessionWrite{
-				row: true, content: true, keptVersion: 7,
+				row: true, content: true, keptVersion: 7, keptThrough: 4,
 				keptMessageRows: "rows", keptLeadingRows: "leading", keepMessages: 2,
 			},
 		},
@@ -175,7 +175,7 @@ func TestPlanSessionWrite(t *testing.T) {
 			name: "row-only write records the stored message rows", found: true,
 			local:  sessionFingerprint{full: "full-other", content: "content-a"},
 			stored: withRows,
-			want:   sessionWrite{row: true, keptContent: "content-a", keptVersion: 7, keptMessageRows: "rows", keptLeadingRows: "leading"},
+			want:   sessionWrite{row: true, keptContent: "content-a", keptVersion: 7, keptThrough: 4, keptMessageRows: "rows", keptLeadingRows: "leading"},
 		},
 		{
 			name: "session fields changed", found: true,

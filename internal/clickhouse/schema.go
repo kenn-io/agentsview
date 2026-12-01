@@ -21,7 +21,7 @@ import (
 // Version 12 moves pricing metadata out of model_pricing (see
 // movePricingMeta) and stores pricing times as timestamps (see
 // typePricingTimes). Version 13 records launcher-link provenance.
-const SchemaVersion = 13
+const SchemaVersion = 14
 
 // Metadata keys shared by every archive that pushes into the mirror.
 const (
@@ -115,12 +115,19 @@ func (t tableSpec) createSQL() string {
 		cols = append(cols, c.ddl())
 	}
 	cols = append(cols, pushVersionCol+" "+tVersion)
+	if publicationTable(t.name) {
+		cols = append(cols, "publication UInt64")
+	}
 	for _, i := range t.indexes {
 		cols = append(cols, "INDEX "+i.definition())
 	}
+	order := t.orderBy
+	if publicationTable(t.name) {
+		order = append(slices.Clone(order), "publication")
+	}
 	return "CREATE TABLE IF NOT EXISTS " + t.name + " (\n\t" +
 		strings.Join(cols, ",\n\t") + "\n) ENGINE = ReplacingMergeTree(" +
-		pushVersionCol + ")" + t.partitionSQL() + " ORDER BY (" + strings.Join(t.orderBy, ", ") + ")"
+		pushVersionCol + ")" + t.partitionSQL() + " ORDER BY (" + strings.Join(order, ", ") + ")"
 }
 
 func (t tableSpec) partitionSQL() string {
@@ -327,6 +334,7 @@ var mirrorTables = []tableSpec{
 			// recognizable as unpublished; see keptRowsPublished. Rows
 			// written before the column existed read it from push_version.
 			colDefault("rows_version", tVersion, pushVersionCol),
+			colDefault("kept_through_ordinal", tInt, "9223372036854775807"),
 		},
 		indexes: []indexSpec{sessionIDTailIndex},
 		orderBy: []string{"id"},
@@ -827,6 +835,9 @@ func EnsureSchemaOn(ctx context.Context, conn *sql.DB) error {
 			}
 		}
 	}
+	if err := upgradePublicationTables(ctx, conn, existing); err != nil {
+		return err
+	}
 	if err := ensureUsageMessages(ctx, conn, existing["usage_messages"]); err != nil {
 		return err
 	}
@@ -1111,6 +1122,14 @@ func CheckSchemaCompat(ctx context.Context, conn *sql.DB) error {
 			if _, has := cols[c.name]; !has {
 				missing = append(missing, t.name+"."+c.name)
 			}
+		}
+	}
+	for _, table := range publicationTables {
+		if _, has := existing[table]["publication"]; !has {
+			missing = append(missing, table+".publication")
+		}
+		if _, has := existing["published_"+table]; !has {
+			missing = append(missing, "published_"+table)
 		}
 	}
 	if snapshot, err := usageSessionSnapshotSpec(); err != nil {

@@ -16,7 +16,7 @@ const revisionCol = `(SELECT any(transcript_revision) FROM sessions WHERE id = ?
 func (s *Store) GetResumeModelCounts(ctx context.Context, sessionID string) ([]db.ModelCount, error) {
 	rows, err := s.pageQueryContext(ctx, `
 		SELECT model, toInt64(COUNT(*))
-		FROM messages
+		FROM published_messages
 		WHERE session_id = ?
 			AND role = 'assistant'
 			AND model != ''
@@ -73,7 +73,7 @@ func (s *Store) queryTurnRows(ctx context.Context, sess *db.Session) ([]db.TurnR
 			role, is_system,
 			CASE WHEN `+db.ClickHouseSystemPrefixSQL("content", "role")+` THEN false ELSE true END,
 			source_subtype, content_length
-		FROM messages
+		FROM published_messages
 		WHERE session_id = ?
 			AND `+db.ExcludeClaudeHooksSQL("source_subtype")+`
 		ORDER BY ordinal`+systemPrefixSettings, sess.ID)
@@ -125,11 +125,11 @@ func (s *Store) queryCallRows(ctx context.Context, sessionID string) ([]db.CallR
 			tc.subagent_session_id, tc.input_json,
 			started.started_at, completed.completed_at,
 			s_sub.started_at, s_sub.ended_at
-		FROM tool_calls tc
+		FROM published_tool_calls tc
 		LEFT JOIN (
 			SELECT tool_call_message_ordinal, call_index,
 				argMin(timestamp, event_index) AS started_at
-			FROM tool_result_events
+			FROM published_tool_result_events
 			WHERE session_id = ? AND source = 'tool_execution'
 				AND status = 'started' AND timestamp IS NOT NULL
 			GROUP BY tool_call_message_ordinal, call_index
@@ -138,7 +138,7 @@ func (s *Store) queryCallRows(ctx context.Context, sessionID string) ([]db.CallR
 		LEFT JOIN (
 			SELECT tool_call_message_ordinal, call_index,
 				argMax(timestamp, event_index) AS completed_at
-			FROM tool_result_events
+			FROM published_tool_result_events
 			WHERE session_id = ? AND source = 'tool_execution'
 				AND status IN ('completed', 'errored') AND timestamp IS NOT NULL
 			GROUP BY tool_call_message_ordinal, call_index

@@ -26,16 +26,16 @@ const systemPrefixSettings = " SETTINGS short_circuit_function_evaluation = 'for
 
 // toolCallMessageJoin joins tool calls to their message on the mirror's
 // stable (session_id, ordinal) key.
-const toolCallMessageJoin = `JOIN messages m ON m.session_id = tc.session_id
+const toolCallMessageJoin = `JOIN published_messages m ON m.session_id = tc.session_id
 			AND m.ordinal = tc.message_ordinal`
 
 // imageTextCallJoin and imageTextEventJoin attach image text to the tool
 // call result or result event that held the image. The small image table
 // is the join's build side.
-const imageTextCallJoin = `JOIN image_text it ON it.session_id = tc.session_id
+const imageTextCallJoin = `JOIN published_image_text it ON it.session_id = tc.session_id
 			AND it.message_ordinal = tc.message_ordinal AND it.call_index = tc.call_index`
 
-const imageTextEventJoin = `JOIN image_text it ON it.session_id = tre.session_id
+const imageTextEventJoin = `JOIN published_image_text it ON it.session_id = tre.session_id
 			AND it.message_ordinal = tre.tool_call_message_ordinal
 			AND it.call_index = tre.call_index AND it.event_index = tre.event_index`
 
@@ -53,7 +53,7 @@ func imageTextResultBranches(f db.ContentSearchFilter, scopeWhere, callPredicate
 					COALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts,
 					5 AS src, tc.message_id AS row_id,
 					tc.call_index AS call_index, toInt64(0) AS event_index` + extra + `
-				FROM tool_calls tc ` + imageTextCallJoin + `
+				FROM published_tool_calls tc ` + imageTextCallJoin + `
 				JOIN sessions s ON s.id = tc.session_id
 				` + toolCallMessageJoin + `
 				WHERE it.source_kind = 'tool_call' AND it.push_version >= s.content_version
@@ -67,9 +67,9 @@ func imageTextResultBranches(f db.ContentSearchFilter, scopeWhere, callPredicate
 					COALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts,
 					6 AS src, 0 AS row_id,
 					tre.call_index AS call_index, tre.event_index AS event_index` + extra + `
-				FROM tool_result_events tre ` + imageTextEventJoin + `
+				FROM published_tool_result_events tre ` + imageTextEventJoin + `
 				JOIN sessions s ON s.id = tre.session_id
-				` + db.LexicalEventAnchorJoinSQL(f.Scope) + `
+				` + publishedReadSQL(db.LexicalEventAnchorJoinSQL(f.Scope)) + `
 				WHERE it.source_kind = 'event' AND it.push_version >= s.content_version
 					AND it.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `) AND ` +
 			db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()) + eventPredicate,
@@ -79,7 +79,7 @@ func imageTextResultBranches(f db.ContentSearchFilter, scopeWhere, callPredicate
 // toolCallWithoutEvents excludes tool calls whose result events are stored
 // separately, so a result is not reported twice.
 const toolCallWithoutEvents = `NOT (tc.tool_use_id <> '' AND (tc.session_id, tc.tool_use_id) IN (
-				SELECT session_id, tool_use_id FROM tool_result_events))`
+				SELECT session_id, tool_use_id FROM published_tool_result_events))`
 
 func (s *Store) Search(ctx context.Context, f db.SearchFilter) (db.SearchPage, error) {
 	if f.Query == "" {
@@ -187,7 +187,7 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 						COALESCE(s.ended_at, s.started_at, s.created_at)),
 					tuple(positionCaseInsensitiveUTF8(m.content, ?), m.ordinal, m.id)
 				) AS winner
-			FROM messages m JOIN sessions s ON s.id = m.session_id
+			FROM published_messages m JOIN sessions s ON s.id = m.session_id
 			WHERE `+msgTermPredicate+`
 				AND `+embeddableMessagePredicate("m")+`
 				AND s.deleted_at IS NULL `+project+`
@@ -201,7 +201,7 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 			FROM msg_grouped g
 		),
 		image_candidates AS (
-			SELECT DISTINCT it.session_id AS session_id FROM image_text it WHERE `+imageTermPredicate+`
+			SELECT DISTINCT it.session_id AS session_id FROM published_image_text it WHERE `+imageTermPredicate+`
 		),
 		-- Sessions that only image text matches rank with name matches,
 		-- anchored at the visible message holding the image's tool call.
@@ -216,12 +216,12 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 					ORDER BY it.message_ordinal ASC, it.call_index ASC, it.event_index ASC,
 						it.image_index ASC, it.source_kind ASC, it.processor ASC
 				) AS rn
-			FROM image_text it
+			FROM published_image_text it
 			JOIN sessions s ON s.id = it.session_id
 			WHERE `+imageTermPredicate+` AND it.push_version >= s.content_version
 				AND s.deleted_at IS NULL
 				AND (it.session_id, it.message_ordinal) IN (
-					SELECT mx.session_id, mx.ordinal FROM messages mx
+					SELECT mx.session_id, mx.ordinal FROM published_messages mx
 					WHERE mx.session_id IN (SELECT session_id FROM image_candidates)
 						AND `+embeddableMessagePredicate("mx")+`
 				)
@@ -260,7 +260,7 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 			FROM sessions s
 			WHERE s.id IN (SELECT id FROM name_candidates)
 				AND s.id IN (
-					SELECT mx.session_id FROM messages mx
+					SELECT mx.session_id FROM published_messages mx
 					WHERE mx.session_id IN (SELECT id FROM name_candidates)
 						AND `+embeddableMessagePredicate("mx")+`
 				)
@@ -317,11 +317,11 @@ func (s *Store) SearchSession(ctx context.Context, sessionID, query string) ([]i
 	pattern := "%" + db.EscapeLikePattern(query) + "%"
 	rows, err := s.queryContext(ctx, `
 		SELECT DISTINCT m.ordinal
-		FROM messages m
-		LEFT JOIN tool_calls tc
+		FROM published_messages m
+		LEFT JOIN published_tool_calls tc
 			ON tc.session_id = m.session_id
 			AND tc.message_ordinal = m.ordinal
-		LEFT JOIN tool_result_events tre
+		LEFT JOIN published_tool_result_events tre
 			ON tre.session_id = tc.session_id
 			AND tre.tool_call_message_ordinal = m.ordinal
 			AND tre.call_index = tc.call_index
@@ -454,7 +454,7 @@ func (s *Store) collectContentSubstringMatches(
 func (s *Store) collectContentSubstringPass(
 	ctx context.Context, f db.ContentSearchFilter, words db.ContentWords, ranked, all bool,
 ) ([]db.ContentMatch, error) {
-	eventAnchorJoin := db.LexicalEventAnchorJoinSQL(f.Scope)
+	eventAnchorJoin := publishedReadSQL(db.LexicalEventAnchorJoinSQL(f.Scope))
 
 	scopeWhere, scopeArgs := contentScope(f)
 	var branches []string
@@ -487,7 +487,7 @@ func (s *Store) collectContentSubstringPass(
 					COALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts,
 					0 AS src, m.id AS row_id,
 					toInt64(0) AS call_index, toInt64(0) AS event_index
-				FROM messages m JOIN sessions s ON s.id = m.session_id
+				FROM published_messages m JOIN sessions s ON s.id = m.session_id
 				WHERE `+contentPred+`
 					AND `+sysPred+`
 					AND m.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()))
@@ -510,7 +510,7 @@ func (s *Store) collectContentSubstringPass(
 					COALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts,
 					4 AS src, m.id AS row_id,
 					toInt64(0) AS call_index, toInt64(0) AS event_index
-				FROM messages m JOIN sessions s ON s.id = m.session_id
+				FROM published_messages m JOIN sessions s ON s.id = m.session_id
 				WHERE `+contentPred+`
 					AND `+sysPred+`
 					AND m.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()))
@@ -525,7 +525,7 @@ func (s *Store) collectContentSubstringPass(
 					COALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts,
 					1 AS src, tc.message_id AS row_id,
 					tc.call_index AS call_index, toInt64(0) AS event_index
-				FROM tool_calls tc JOIN sessions s ON s.id = tc.session_id
+				FROM published_tool_calls tc JOIN sessions s ON s.id = tc.session_id
 				`+toolCallMessageJoin+`
 				WHERE `+inputPred+`
 					AND tc.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()))
@@ -540,7 +540,7 @@ func (s *Store) collectContentSubstringPass(
 					COALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts,
 					2 AS src, tc.message_id AS row_id,
 					tc.call_index AS call_index, 0 AS event_index
-				FROM tool_calls tc JOIN sessions s ON s.id = tc.session_id
+				FROM published_tool_calls tc JOIN sessions s ON s.id = tc.session_id
 				`+toolCallMessageJoin+`
 				WHERE `+contentPred+`
 					AND `+toolCallWithoutEvents+`
@@ -556,7 +556,7 @@ func (s *Store) collectContentSubstringPass(
 					3 AS src, 0 AS row_id,
 					tre.call_index AS call_index,
 					tre.event_index AS event_index
-				FROM tool_result_events tre JOIN sessions s ON s.id = tre.session_id
+				FROM published_tool_result_events tre JOIN sessions s ON s.id = tre.session_id
 				`+eventAnchorJoin+`
 				WHERE `+eventPred+`
 					AND tre.session_id IN (SELECT id FROM sessions WHERE `+scopeWhere+`) AND `+db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()))
@@ -678,7 +678,7 @@ func boundRegexRequiredText(literals []db.RegexText) []db.RegexText {
 func (s *Store) collectContentSource(
 	ctx context.Context, source, scopeWhere string, scopeArgs []any, literals []db.RegexText, f db.ContentSearchFilter,
 ) ([]contentCandidate, error) {
-	eventAnchorJoin := db.LexicalEventAnchorJoinSQL(f.Scope)
+	eventAnchorJoin := publishedReadSQL(db.LexicalEventAnchorJoinSQL(f.Scope))
 
 	var query string
 	args := append([]any{}, scopeArgs...)
@@ -698,7 +698,7 @@ func (s *Store) collectContentSource(
 			COALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts,
 			0 AS src, m.id AS row_id,
 			toInt64(0) AS call_index, toInt64(0) AS event_index, false AS legacy_thinking
-			FROM messages m JOIN sessions s ON s.id = m.session_id
+			FROM published_messages m JOIN sessions s ON s.id = m.session_id
 			WHERE m.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `) AND ` + db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect())
 		if f.ExcludeSystem {
 			query += " AND " + embeddableMessagePredicate("m")
@@ -712,7 +712,7 @@ func (s *Store) collectContentSource(
 			COALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts,
 			4 AS src, m.id AS row_id,
 			toInt64(0) AS call_index, toInt64(0) AS event_index, m.dialogue_text IS NULL AS legacy_thinking
-			FROM messages m JOIN sessions s ON s.id = m.session_id
+			FROM published_messages m JOIN sessions s ON s.id = m.session_id
 			WHERE m.thinking_text <> '' AND m.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `) AND ` + db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect())
 		if f.ExcludeSystem {
 			query += " AND " + embeddableMessagePredicate("m")
@@ -726,7 +726,7 @@ func (s *Store) collectContentSource(
 			COALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts,
 			1 AS src, tc.message_id AS row_id,
 			tc.call_index AS call_index, toInt64(0) AS event_index, false AS legacy_thinking
-			FROM tool_calls tc JOIN sessions s ON s.id = tc.session_id
+			FROM published_tool_calls tc JOIN sessions s ON s.id = tc.session_id
 			` + toolCallMessageJoin + `
 			WHERE tc.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `) AND ` + db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()) +
 			prefixFilter("tc.input_json") + `
@@ -750,7 +750,7 @@ func (s *Store) collectContentSource(
 					COALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts,
 					2 AS src, tc.message_id AS row_id,
 					tc.call_index AS call_index, 0 AS event_index, false AS legacy_thinking
-				FROM tool_calls tc JOIN sessions s ON s.id = tc.session_id
+				FROM published_tool_calls tc JOIN sessions s ON s.id = tc.session_id
 				` + toolCallMessageJoin + `
 				WHERE tc.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `) AND ` + db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()) + `
 					AND ` + toolCallWithoutEvents + resultFilter + `
@@ -762,7 +762,7 @@ func (s *Store) collectContentSource(
 					COALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts,
 					3 AS src, 0 AS row_id,
 					tre.call_index AS call_index, tre.event_index AS event_index, false AS legacy_thinking
-				FROM tool_result_events tre JOIN sessions s ON s.id = tre.session_id
+				FROM published_tool_result_events tre JOIN sessions s ON s.id = tre.session_id
 				` + eventAnchorJoin + `
 				WHERE tre.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `) AND ` + db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()) + eventFilter + `
 				UNION ALL` + images[0] + `
