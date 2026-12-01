@@ -240,6 +240,17 @@ func TestCommitLinksResyncAndPolicy(t *testing.T) {
 	rebuilt := testDB(t)
 	insertSession(t, rebuilt, "s1", "project-a")
 	require.NoError(t, rebuilt.CopyCommitTrailersFrom(t.Context(), source.Path()))
+	var storedSHAs []string
+	rows, err := rebuilt.getReader().QueryContext(t.Context(), `SELECT sha FROM commit_trailers ORDER BY sha`)
+	require.NoError(t, err)
+	defer rows.Close()
+	for rows.Next() {
+		var sha string
+		require.NoError(t, rows.Scan(&sha))
+		storedSHAs = append(storedSHAs, sha)
+	}
+	require.NoError(t, rows.Err())
+	assert.Equal(t, []string{testFullSHA1}, storedSHAs)
 	got, err := rebuilt.SessionCommitLinks(t.Context(), "s1")
 	require.NoError(t, err)
 	require.Len(t, got.Commits, 1)

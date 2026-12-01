@@ -11,7 +11,7 @@ import (
 
 func TestPGRetainedCommitLinksAfterNarrowRebuild(t *testing.T) {
 	t.Parallel()
-	for _, policy := range []config.ArchiveContent{config.ArchiveContentTranscripts} {
+	for _, policy := range []config.ArchiveContent{config.ArchiveContentTranscripts, config.ArchiveContentUsage} {
 		for _, full := range []bool{false, true} {
 			t.Run(string(policy)+map[bool]string{false: "/generation", true: "/full"}[full], func(t *testing.T) {
 				syncer, a, pg, ctx := newSessionProvenancePushSync(t, "agentsview")
@@ -35,15 +35,26 @@ func TestPGRetainedCommitLinksAfterNarrowRebuild(t *testing.T) {
 					result, err := syncer.Push(ctx, full, nil)
 					require.NoError(t, err)
 					require.True(t, i > 0 || result.Full)
-					dbtest.AssertSharedCommitLinks(t, store, 1, "dddddddddddddddddddddddddddddddddddddddd")
+					if policy == config.ArchiveContentTranscripts {
+						dbtest.AssertSharedCommitLinks(t, store, 1, "cccccccccccccccccccccccccccccccccccccccc", "dddddddddddddddddddddddddddddddddddddddd")
+					} else {
+						dbtest.AssertSharedCommitLinks(t, store, 1, "dddddddddddddddddddddddddddddddddddddddd")
+					}
 				}
 				syncer.local = dbtest.RebuildCommitArchive(t, b, policy)
 				_, err = syncer.Push(ctx, full, nil)
 				require.NoError(t, err)
-				dbtest.AssertSharedCommitLinks(t, store, 1)
-				links, err := store.SessionCommitLinks(ctx, "shared")
-				require.NoError(t, err)
-				require.Equal(t, "legacy", links.Commits[0].Subject)
+				if policy == config.ArchiveContentTranscripts {
+					dbtest.AssertSharedCommitLinks(t, store, 1, "cccccccccccccccccccccccccccccccccccccccc", "dddddddddddddddddddddddddddddddddddddddd")
+					links, err := store.SessionCommitLinks(ctx, "shared")
+					require.NoError(t, err)
+					require.Equal(t, "Save the change", links.Commits[0].Subject)
+				} else {
+					dbtest.AssertSharedCommitLinks(t, store, 1)
+					links, err := store.SessionCommitLinks(ctx, "shared")
+					require.NoError(t, err)
+					require.Equal(t, "legacy", links.Commits[0].Subject)
+				}
 			})
 		}
 	}

@@ -36,9 +36,10 @@ func TestPGRetainedCommitLinkPublicationRace(t *testing.T) {
 			a, localA, pg, _ := newSessionProvenancePushSync(t, "agentsview")
 			localB := testDB(t)
 			dbtest.SeedCommitLinks(t, localA)
-			dbtest.SeedCommitLinks(t, localB)
-			if !withPrompt {
-				require.NoError(t, localB.ReplaceSessionMessages(ctx, "commit-live", nil))
+			if withPrompt {
+				dbtest.SeedCommitLinks(t, localB)
+			} else {
+				dbtest.SeedSession(t, localB, "commit-live", "commit-project")
 			}
 			b := &Sync{pg: pg, local: localB, machine: "workstation", schema: a.schema, schemaDone: true}
 			require.NoError(t, localA.DeleteSession(ctx, "commit-live"))
