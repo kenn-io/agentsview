@@ -349,6 +349,26 @@ describe("AgentDirSettings", () => {
     await unmount(component);
   });
 
+  it("removes a scan folder while its edited field has focus", async () => {
+    const save = serveScanDirs(["/sessions/claude"]);
+    const component = mount(AgentDirSettings, { target: document.body });
+    await tick();
+    const input = field("Claude Code scan folder /sessions/claude");
+    input.focus();
+    type(input, "/sessions/edited");
+    const remove = document.body.querySelector<HTMLButtonElement>(
+      'button[aria-label="Remove Claude Code scan folder /sessions/claude"]',
+    )!;
+    const pointerDown = new MouseEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 });
+    if (remove.dispatchEvent(pointerDown)) remove.focus();
+    remove.click();
+    await tick();
+    await tick();
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledWith({ scan_dirs: { claude: [] } });
+    await unmount(component);
+  });
+
   it("adds, removes, and resets scan folders with whole-list saves", async () => {
     const save = serveScanDirs(["/sessions/claude"]);
     const component = mount(AgentDirSettings, { target: document.body });

@@ -170,6 +170,14 @@
     if (await saveScanDirs(provider.id, [...provider.scan_dirs, next])) clearScanDraft(key);
   }
 
+  function keepScanFocus(button: HTMLButtonElement) {
+    const preventFocus = (event: PointerEvent) => {
+      if (event.button === 0) event.preventDefault();
+    };
+    button.addEventListener("pointerdown", preventFocus);
+    return () => button.removeEventListener("pointerdown", preventFocus);
+  }
+
   function removeScanDir(provider: SessionProvider, dir: string) {
     void saveScanDirs(
       provider.id,
@@ -238,6 +246,7 @@
                 />
                 {/key}
                 <IconButton
+                  {@attach keepScanFocus}
                   size="sm"
                   disabled={busy()}
                   ariaLabel={m.settings_scan_dirs_remove_aria({
