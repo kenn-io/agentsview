@@ -544,7 +544,7 @@ func (s *Sync) syncCursorUsageTable(ctx context.Context, databaseID string, conv
 
 	key := s.archiveKey(cursorUsageMaxIDKeyBase)
 	if conversations {
-		key = s.archiveKey(cursorConversationMaxIDKeyBase)
+		key = s.archiveKey(cursorConvMaxIDKeyBase)
 	}
 	stored, err := readMetadata(ctx, s.conn, key)
 	if err != nil {
@@ -607,10 +607,8 @@ func (s *Sync) syncCursorUsageTable(ctx context.Context, databaseID string, conv
 	if conversations {
 		table = "cursor_usage_conversations"
 	}
-	if len(rows) > 0 {
-		if err := insertRows(ctx, s.conn, table, rows); err != nil {
-			return err
-		}
+	if err := insertRows(ctx, s.conn, table, rows); err != nil {
+		return err
 	}
 	if s.hooks != nil && s.hooks.beforeCursorUsagePosition != nil {
 		if err := s.hooks.beforeCursorUsagePosition(); err != nil {
