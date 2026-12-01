@@ -927,12 +927,52 @@ func TestCompactFailedBackupLinkDoesNotTruncateSource(t *testing.T) {
 	require.NotNil(t, session)
 }
 
+func TestCompactBusyBeforePreflight(t *testing.T) {
+	database := testDB(t)
+	busy := errors.New("sync busy")
+	staging := filepath.Join(t.TempDir(), "missing", "staging")
+	_, err := database.Compact(t.Context(), CompactOptions{
+		StagingDir:   staging,
+		RunExclusive: func(func() error) error { return busy },
+	})
+	require.ErrorIs(t, err, busy)
+	require.NoDirExists(t, staging)
+}
+
+func TestCompactBusyAfterPreflight(t *testing.T) {
+	database := testDB(t)
+	busy := errors.New("sync busy")
+	staging := t.TempDir()
+	calls := 0
+	_, err := database.Compact(t.Context(), CompactOptions{
+		StagingDir: staging,
+		RunExclusive: func(work func() error) error {
+			calls++
+			if calls == 2 {
+				return busy
+			}
+			return work()
+		},
+	})
+	require.ErrorIs(t, err, busy)
+	require.Equal(t, 2, calls)
+	entries, err := os.ReadDir(staging)
+	require.NoError(t, err)
+	require.Empty(t, entries)
+	insertSession(t, database, "after-refusal", "project-a")
+}
+
 func TestCompactReestimatesAtWriterBarrier(t *testing.T) {
 	database := testDB(t)
 	var barrier CompactEstimate
+	calls := 0
 	result, err := database.Compact(t.Context(), CompactOptions{
 		StagingDir: t.TempDir(),
 		RunExclusive: func(work func() error) error {
+			calls++
+			if calls == 1 {
+				return work()
+			}
 			if err := database.Update(t.Context(), func(tx *sql.Tx) error {
 				_, err := tx.ExecContext(t.Context(), `CREATE TABLE compact_preflight_growth (payload BLOB); INSERT INTO compact_preflight_growth VALUES (zeroblob(8388608)); DELETE FROM compact_preflight_growth`)
 				return err
@@ -1023,9 +1063,14 @@ func TestCompactRecoveryQuickCheckDetectsCorruptIndex(t *testing.T) {
 func TestCompactResultMeasuresBeforeResumedWrite(t *testing.T) {
 	database := testDB(t)
 	var committed CompactEstimate
+	calls := 0
 	result, err := database.Compact(t.Context(), CompactOptions{
 		StagingDir: t.TempDir(),
 		RunExclusive: func(work func() error) error {
+			calls++
+			if calls == 1 {
+				return work()
+			}
 			if err := work(); err != nil {
 				return err
 			}

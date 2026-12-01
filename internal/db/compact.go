@@ -360,6 +360,13 @@ func (db *DB) Compact(ctx context.Context, options CompactOptions) (result Compa
 	if db.writerClosed.Load() {
 		return result, ErrWriterClosed
 	}
+	// Refuse an active sync before estimating or pruning, then acquire the
+	// lock again at the writer barrier to cover a sync started during preflight.
+	if options.RunExclusive != nil {
+		if err := options.RunExclusive(func() error { return nil }); err != nil {
+			return result, err
+		}
+	}
 
 	estimate, err := db.EstimateCompact(ctx)
 	if err != nil {
