@@ -28,6 +28,7 @@ func TestCLIArchiveStaleWarning(t *testing.T) {
 			ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
 				if stale {
 					w.Header().Set(apiclient.ArchiveStaleHeader, "true")
+					w.Header().Set(apiclient.NotCollectingHeader, "true")
 				}
 				switch r.URL.Path {
 				case "/api/v1/sessions":
@@ -46,6 +47,8 @@ func TestCLIArchiveStaleWarning(t *testing.T) {
 				wantWarnings = 1
 			}
 			assert.Equal(t, wantWarnings, strings.Count(stderr.String(), apiclient.ArchiveStaleWarning))
+			assert.Equal(t, wantWarnings, strings.Count(stderr.String(), apiclient.NotCollectingWarning))
+			assert.NotContains(t, stdout.String(), apiclient.NotCollectingWarning)
 		})
 	}
 }
@@ -401,5 +404,36 @@ func TestServeCommandsAcceptHiddenPprofFlag(t *testing.T) {
 			assert.True(t, cmd.Flags().Lookup("pprof").Hidden,
 				"--pprof is a developer flag and stays out of help")
 		})
+	}
+}
+
+func TestCLICollectionOffSearchAndMissing(t *testing.T) {
+	newAgentDataDir(t)
+	ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(apiclient.NotCollectingHeader, "true")
+		if r.URL.Path == "/api/v1/search/content" {
+			writeJSONResponse(w, `{"matches":[]}`)
+			return
+		}
+		http.NotFound(w, r)
+	})
+	for _, tc := range []struct {
+		args    []string
+		missing bool
+	}{
+		{[]string{"session", "search", "example", "--server", ts.URL, "--json"}, false},
+		{[]string{"session", "get", "codex:missing", "--server", ts.URL, "--json"}, true},
+	} {
+		var stdout, stderr bytes.Buffer
+		err := executeCLIWithLegacyFlagCompat(tc.args, &stdout, &stderr)
+		if tc.missing {
+			require.Error(t, err)
+		} else {
+			require.NoError(t, err)
+			var result map[string]any
+			require.NoError(t, json.Unmarshal([]byte(stdout.String()), &result))
+		}
+		assert.Equal(t, 1, strings.Count(stderr.String(), "Warning: "+apiclient.NotCollectingWarning))
+		assert.NotContains(t, stdout.String(), apiclient.NotCollectingWarning)
 	}
 }

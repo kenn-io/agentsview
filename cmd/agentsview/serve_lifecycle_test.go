@@ -826,3 +826,12 @@ func TestServeStatusLinesLifetime(t *testing.T) {
 	rt := &DaemonRuntime{Record: testWritableRecord(79, "")}
 	assert.Contains(t, serveStatusLines(rt)[1], "pid:")
 }
+
+func TestServeStatusCollectionOff(t *testing.T) {
+	for _, tc := range []struct{ noSync, readOnly, want bool }{
+		{true, false, true}, {false, false, false}, {true, true, false},
+	} {
+		rt := &DaemonRuntime{NoSync: tc.noSync, ReadOnly: tc.readOnly}
+		assert.Equal(t, tc.want, strings.Contains(strings.Join(serveStatusLines(rt), "\n"), "  sync:    off"))
+	}
+}

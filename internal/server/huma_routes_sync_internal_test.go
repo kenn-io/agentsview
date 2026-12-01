@@ -3034,3 +3034,34 @@ func TestSyncStatusRemoteHosts(t *testing.T) {
 		})
 	}
 }
+
+func TestCollectionOffStatusAndHeaders(t *testing.T) {
+	f := newSyncRouteFixture(t)
+	for _, off := range []bool{false, true} {
+		f.srv.cfg.NoSync = off
+		for _, path := range []string{"/api/v1/sessions", "/api/v1/sessions/missing"} {
+			w := serveJSON(t, f.handler, http.MethodGet, path, nil)
+			if off {
+				assert.Equal(t, "true", w.Header().Get(apiclient.NotCollectingHeader))
+			} else {
+				assert.Empty(t, w.Header().Get(apiclient.NotCollectingHeader))
+			}
+		}
+		checkStatus := func() {
+			w := serveJSON(t, f.handler, http.MethodGet, "/api/v1/sync/status", nil)
+			require.Equal(t, http.StatusOK, w.Code)
+			assert.Empty(t, w.Header().Get(apiclient.NotCollectingHeader))
+			var status map[string]any
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &status))
+			assert.Equal(t, off, status["collection_off"])
+		}
+		checkStatus()
+		if off {
+			_, err := f.srv.syncEngineForRequest(t.Context())
+			require.NoError(t, err)
+			assert.Nil(t, f.srv.engine)
+			require.NotNil(t, f.srv.onDemandEngine)
+			checkStatus()
+		}
+	}
+}

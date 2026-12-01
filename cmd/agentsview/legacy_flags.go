@@ -29,8 +29,11 @@ func executeCLIWithLegacyFlagCompat(args []string, stdout, stderr io.Writer) err
 		return contextualizeCLIError(cmd, err, false)
 	}
 	cmd.SetArgs(normalized)
-	ctx, _ := apiclient.TrackArchiveFreshness(context.Background(), func() {
-		fmt.Fprintln(stderr, apiclient.ArchiveStaleWarning)
+	ctx, _ := apiclient.TrackArchiveFreshness(context.Background(), func(warning string) {
+		if warning == apiclient.NotCollectingWarning {
+			warning = "Warning: " + warning
+		}
+		fmt.Fprintln(stderr, warning)
 	})
 	executed, err := cmd.ExecuteContextC(ctx)
 	if executed == nil {
