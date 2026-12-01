@@ -125,6 +125,36 @@ const (
 func (db *DB) RecordCursorAccountPoll(ctx context.Context, assignments map[string][]string, polledAt time.Time, hours []CursorAccountHour) error {
 	stamp := polledAt.UTC().Format("2006-01-02T15:04:05.000000Z")
 	return db.Update(ctx, func(tx *sql.Tx) error {
+		// A refresh stamped by a clock that ran ahead can't outrank this one; keep those stamps' order, below it.
+		rows, err := tx.QueryContext(ctx, `SELECT account_polled_at FROM cursor_usage_events WHERE account_polled_at > ? UNION SELECT polled_at FROM cursor_account_polls WHERE polled_at > ? ORDER BY 1 DESC`, stamp, stamp)
+		if err != nil {
+			return fmt.Errorf("reading future Cursor poll stamps: %w", err)
+		}
+		var stamps []string
+		for rows.Next() {
+			var future string
+			if err := rows.Scan(&future); err != nil {
+				rows.Close()
+				return err
+			}
+			stamps = append(stamps, future)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		for i, future := range stamps {
+			adjusted := polledAt.UTC().Truncate(time.Microsecond).Add(-time.Duration(i+1) * time.Microsecond).Format("2006-01-02T15:04:05.000000Z")
+			if _, err := tx.ExecContext(ctx, `UPDATE cursor_usage_events SET account_polled_at = ? WHERE account_polled_at = ?`, adjusted, future); err != nil {
+				return fmt.Errorf("adjusting Cursor event poll stamp: %w", err)
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE cursor_account_polls SET polled_at = ? WHERE polled_at = ?`, adjusted, future); err != nil {
+				return fmt.Errorf("adjusting Cursor account poll stamp: %w", err)
+			}
+		}
 		for id, keys := range assignments {
 			encoded, err := json.Marshal(keys)
 			if err != nil {

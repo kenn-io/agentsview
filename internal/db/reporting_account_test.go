@@ -57,7 +57,7 @@ func TestCursorAccountReassignmentAndClearing(t *testing.T) {
 			if owner != "" {
 				require.NoError(t, d.RecordCursorAccountPoll(ctx, nil, first.Add(2*time.Hour), []CursorAccountHour{{UserID: owner, Start: start}}))
 			}
-			require.NoError(t, d.RecordCursorAccountPoll(ctx, map[string][]string{"12": {CursorUsageEventDedupKey(event)}}, first.Add(time.Hour), nil))
+			// A later refresh wins whatever its stamp.
 			hours, err := d.CursorAccountHours(ctx, start, start.Add(time.Hour))
 			require.NoError(t, err)
 			assert.Contains(t, hours, CursorAccountHour{UserID: "12", Start: start})
@@ -110,9 +110,9 @@ func TestCursorAccountReporting(t *testing.T) {
 	require.NoError(t, d.InsertCursorUsageEvents(ctx, []CursorUsageEvent{a, b, c, unassigned}))
 	first := time.Date(2026, 7, 29, 1, 0, 0, 0, time.UTC)
 	hourStart := time.Date(2026, 7, 28, 10, 0, 0, 0, time.UTC)
+	require.NoError(t, d.RecordCursorAccountPoll(ctx, map[string][]string{"34": {CursorUsageEventDedupKey(c)}}, first, []CursorAccountHour{{UserID: "34", Start: hourStart}}))
 	require.NoError(t, d.RecordCursorAccountPoll(ctx, map[string][]string{"12": {CursorUsageEventDedupKey(a)}}, first, []CursorAccountHour{{UserID: "12", Start: hourStart}}))
 	require.NoError(t, d.RecordCursorAccountPoll(ctx, map[string][]string{"12": {CursorUsageEventDedupKey(b)}}, first.Add(time.Hour), []CursorAccountHour{{UserID: "12", Start: hourStart}}))
-	require.NoError(t, d.RecordCursorAccountPoll(ctx, map[string][]string{"34": {CursorUsageEventDedupKey(c)}}, first, []CursorAccountHour{{UserID: "34", Start: hourStart}}))
 	var raw, id, stamp string
 	require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT user_id,account_user_id,account_polled_at FROM cursor_usage_events WHERE dedup_key=?`, CursorUsageEventDedupKey(a)).Scan(&raw, &id, &stamp))
 	assert.Equal(t, "152683922", raw)
@@ -329,4 +329,54 @@ func TestCursorAccountConversationIDRefetch(t *testing.T) {
 	require.NoError(t, d.Reader().QueryRowContext(t.Context(), `SELECT count(*), max(conversation_id) FROM cursor_usage_events`).Scan(&count, &conversation))
 	assert.Equal(t, 1, count)
 	assert.Equal(t, "conversation-a", conversation)
+}
+
+func TestCursorAccountRefreshAfterClockSetBack(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, "local"))
+	start := time.Date(2026, 7, 28, 10, 0, 0, 0, time.UTC)
+	now := start.Add(2 * time.Hour)
+	future := now.Add(24 * time.Hour)
+	events := []CursorUsageEvent{
+		{OccurredAt: "2026-07-28T10:01:00Z", Model: "event", OutputTokens: 7},
+		{OccurredAt: "2026-07-28T10:02:00Z", Model: "stale", OutputTokens: 11},
+		{OccurredAt: "2026-07-28T10:03:00Z", Model: "former", OutputTokens: 5},
+		{OccurredAt: "2026-07-28T09:01:00Z", Model: "old", OutputTokens: 3},
+		{OccurredAt: "2026-07-28T09:02:00Z", Model: "new", OutputTokens: 5},
+	}
+	require.NoError(t, d.InsertCursorUsageEvents(ctx, events))
+	key := func(i int) string { return CursorUsageEventDedupKey(events[i]) }
+	require.NoError(t, d.RecordCursorAccountPoll(ctx, map[string][]string{"12": {key(0), key(1)}, "56": {key(2), key(3)}}, future, []CursorAccountHour{{UserID: "12", Start: start}, {UserID: "56", Start: start}, {UserID: "56", Start: start.Add(-time.Hour)}}))
+	require.NoError(t, d.RecordCursorAccountPoll(ctx, map[string][]string{"56": {key(4)}}, future.Add(time.Hour), []CursorAccountHour{{UserID: "56", Start: start.Add(-time.Hour)}}))
+	require.NoError(t, d.RecordCursorAccountPoll(ctx, map[string][]string{"34": {key(0)}}, now, []CursorAccountHour{{UserID: "12", Start: start}, {UserID: "34", Start: start}}))
+	for _, version := range []int{6, 7} {
+		day, err := d.ExportReportingDay(ctx, ReportingExportOptions{Date: start.Truncate(24 * time.Hour), Now: now, SchemaVersion: version, ByMachine: true})
+		require.NoError(t, err)
+		if version == 6 {
+			assert.EqualValues(t, 7, day.Hours[10].Machines["cursor-account:34"].Usage.Totals.OutputTokens)
+			assert.Zero(t, day.Hours[10].Machines["cursor-account:12"].Usage.Totals.OutputTokens)
+			assert.EqualValues(t, 5, day.Hours[10].Machines["cursor-account:56"].Usage.Totals.OutputTokens)
+			assert.EqualValues(t, 5, day.Hours[9].Machines["cursor-account:56"].Usage.Totals.OutputTokens)
+			var archiveTokens int64
+			for id, machine := range day.Hours[10].Machines {
+				if strings.HasPrefix(id, "archive:") {
+					archiveTokens += machine.Usage.Totals.OutputTokens
+				}
+			}
+			assert.EqualValues(t, 11, archiveTokens)
+		}
+		limit := now.Format("2006-01-02T15:04:05.000000Z")
+		for _, hour := range []int{9, 10} {
+			for _, machine := range day.Hours[hour].Machines {
+				assert.LessOrEqual(t, machine.PolledAt, limit)
+			}
+			for _, event := range day.Hours[hour].CursorEvents {
+				assert.LessOrEqual(t, event.PolledAt, limit)
+			}
+			for _, poll := range day.Hours[hour].CursorPolls {
+				assert.LessOrEqual(t, poll.PolledAt, limit)
+			}
+		}
+	}
 }

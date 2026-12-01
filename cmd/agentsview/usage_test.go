@@ -1753,6 +1753,66 @@ func TestCursorSyncMatchesMembers(t *testing.T) {
 	}
 }
 
+func TestCursorSyncLaterRefreshWinsAfterClockSetBack(t *testing.T) {
+	t.Setenv("TZ", "UTC")
+	dataDir := cursorUsageTestDataDir(t)
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
+	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "local"))
+	start := time.Date(2026, 7, 28, 10, 0, 0, 0, time.UTC)
+	event := db.CursorUsageEvent{OccurredAt: "2026-07-28T10:03:00Z", Model: "model-a", OutputTokens: 7}
+	stale := db.CursorUsageEvent{OccurredAt: "2026-07-28T10:04:00Z", Model: "model-b", OutputTokens: 3}
+	unrelated := db.CursorUsageEvent{OccurredAt: "2026-07-27T10:03:00Z", Model: "model-c", OutputTokens: 5}
+	future := time.Now().Add(24 * time.Hour).UTC()
+	require.NoError(t, database.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{event, stale, unrelated}))
+	require.NoError(t, database.RecordCursorAccountPoll(t.Context(), map[string][]string{"12": {db.CursorUsageEventDedupKey(event), db.CursorUsageEventDedupKey(stale), db.CursorUsageEventDedupKey(unrelated)}}, future, []db.CursorAccountHour{{UserID: "12", Start: start}, {UserID: "12", Start: start.Add(-24 * time.Hour)}}))
+	require.NoError(t, database.Close())
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if !assert.NoError(t, json.UnmarshalRead(r.Body, &body)) {
+			return
+		}
+		if r.URL.Path == "/teams/daily-usage-data" {
+			_, _ = w.Write([]byte(`{"data":[{"userId":12},{"userId":34}],"pagination":{"hasNextPage":false}}`))
+			return
+		}
+		if body["userId"] == float64(12) {
+			_, _ = w.Write([]byte(`{"totalUsageEventsCount":0,"usageEvents":[]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"totalUsageEventsCount":1,"usageEvents":[{"timestamp":"2026-07-28T10:03:00Z","model":"model-a","tokenUsage":{"outputTokens":7}}]}`))
+	}))
+	defer server.Close()
+	require.NoError(t, syncCursorUsage(t, server.URL, "--since", "2026-07-28", "--until", "2026-07-28"))
+	database = dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
+	var account, stamp string
+	require.NoError(t, database.Reader().QueryRow(t.Context(), `SELECT account_user_id, account_polled_at FROM cursor_usage_events WHERE model='model-a'`).Scan(&account, &stamp))
+	assert.Equal(t, "34", account)
+	now := time.Now().UTC()
+	assert.LessOrEqual(t, stamp, now.Format("2006-01-02T15:04:05.000000Z"))
+	day, err := database.ExportReportingDay(t.Context(), db.ReportingExportOptions{Date: start.Truncate(24 * time.Hour), Now: now, SchemaVersion: 6, ByMachine: true})
+	require.NoError(t, err)
+	assert.EqualValues(t, 7, day.Hours[10].Machines["cursor-account:34"].Usage.Totals.OutputTokens)
+	for _, machine := range day.Hours[10].Machines {
+		assert.LessOrEqual(t, machine.PolledAt, now.Format("2006-01-02T15:04:05.000000Z"))
+	}
+	day, err = database.ExportReportingDay(t.Context(), db.ReportingExportOptions{Date: start.Truncate(24 * time.Hour), Now: now, SchemaVersion: 7, ByMachine: true})
+	require.NoError(t, err)
+	var eventAccount string
+	for _, exported := range day.Hours[10].CursorEvents {
+		assert.LessOrEqual(t, exported.PolledAt, now.Format("2006-01-02T15:04:05.000000Z"))
+		if exported.Key == db.CursorUsageEventDedupKey(event) {
+			eventAccount = exported.Account
+		}
+	}
+	assert.Equal(t, "34", eventAccount)
+	for _, poll := range day.Hours[10].CursorPolls {
+		assert.LessOrEqual(t, poll.PolledAt, now.Format("2006-01-02T15:04:05.000000Z"))
+	}
+	require.NoError(t, database.Reader().QueryRow(t.Context(), `SELECT account_user_id, account_polled_at FROM cursor_usage_events WHERE model='model-c'`).Scan(&account, &stamp))
+	assert.Equal(t, "12", account)
+	assert.LessOrEqual(t, stamp, now.Format("2006-01-02T15:04:05.000000Z"))
+}
+
 func TestCursorSyncDoesNotCoverIncompleteHours(t *testing.T) {
 	for _, tc := range []struct {
 		name, tz, since, until, events string
