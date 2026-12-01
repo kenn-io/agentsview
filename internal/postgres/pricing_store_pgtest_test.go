@@ -162,42 +162,6 @@ func TestHostedPricingRejectsUnsupportedStorageVersion(t *testing.T) {
 	}
 }
 
-type pausedPricingStore struct {
-	*PricingStore
-	read    chan struct{}
-	release chan struct{}
-}
-
-func (s *pausedPricingStore) pause(ctx context.Context) error {
-	close(s.read)
-	select {
-	case <-s.release:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
-
-func (s *pausedPricingStore) ListModelPricing(ctx context.Context) ([]db.ModelPricing, error) {
-	rows, err := s.PricingStore.ListModelPricing(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if err := s.pause(ctx); err != nil {
-		return nil, err
-	}
-	return rows, nil
-}
-
-func (s *pausedPricingStore) ReconcilePricingCatalog(ctx context.Context, catalog pricing.Catalog) error {
-	if err := s.pause(ctx); err != nil {
-		return err
-	}
-	return any(s.PricingStore).(interface {
-		ReconcilePricingCatalog(context.Context, pricing.Catalog) error
-	}).ReconcilePricingCatalog(ctx, catalog)
-}
-
 func TestHostedPricingConcurrentRefreshPreservesOwnership(t *testing.T) {
 	t.Parallel()
 	f := newProjectionFixture(t)
@@ -210,47 +174,61 @@ func TestHostedPricingConcurrentRefreshPreservesOwnership(t *testing.T) {
 	store := NewPricingStore(h.DB())
 	base := pricing.Catalog{LiteLLM: []pricing.ModelPricing{{ModelPattern: "unrelated-model", InputPerMTok: money.MustParseDollars("1")}}}
 	require.NoError(t, pricingrefresh.RefreshStore(t.Context(), store, func(context.Context) (pricing.Catalog, error) { return base, nil }))
+	openRouterModel := "provider-a/concurrent-synthetic-model"
+	full := base
+	full.OpenRouter = []pricing.ModelPricing{{ModelPattern: openRouterModel, InputPerMTok: money.MustParseDollars("9")}}
 
-	slow := &pausedPricingStore{PricingStore: store, read: make(chan struct{}), release: make(chan struct{})}
-	var releaseOnce sync.Once
+	// Reconciliation writes model rows only after reading ownership and prices.
+	f.parkOn(t, "INSERT", "model_pricing", "true")
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	gate, err := f.admin.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	var refreshes sync.WaitGroup
+	defer func() {
+		_ = gate.Rollback()
+		cancel()
+		refreshes.Wait()
+	}()
+	_, err = gate.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, f.schema)
+	require.NoError(t, err)
 	slowDone := make(chan error, 1)
-	finished := make(chan struct{})
-	t.Cleanup(func() {
-		releaseOnce.Do(func() { close(slow.release) })
-		select {
-		case <-finished:
-		case <-time.After(30 * time.Second):
-			t.Error("slow refresh did not stop")
-		}
-	})
+	refreshes.Add(1)
 	go func() {
-		defer close(finished)
-		slowDone <- pricingrefresh.RefreshStore(t.Context(), slow, func(context.Context) (pricing.Catalog, error) {
+		defer refreshes.Done()
+		slowDone <- pricingrefresh.RefreshStore(ctx, store, func(context.Context) (pricing.Catalog, error) { return full, nil })
+	}()
+	require.Eventually(t, func() bool {
+		var parked bool
+		err := f.admin.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE usename=$1 AND wait_event='advisory')`, f.role).Scan(&parked)
+		return err == nil && parked
+	}, 3*time.Second, 10*time.Millisecond)
+
+	fastDone := make(chan error, 1)
+	refreshes.Add(1)
+	go func() {
+		defer refreshes.Done()
+		fastDone <- pricingrefresh.RefreshStore(ctx, store, func(context.Context) (pricing.Catalog, error) {
 			return base, errors.New("OpenRouter unavailable")
 		})
 	}()
-	select {
-	case <-slow.read:
-	case <-time.After(30 * time.Second):
-		t.Fatal("slow refresh did not reach reconciliation")
-	}
-
-	openRouterModel := "provider-a/concurrent-synthetic-model"
-	fast := base
-	fast.OpenRouter = []pricing.ModelPricing{{ModelPattern: openRouterModel, InputPerMTok: money.MustParseDollars("9")}}
-	require.NoError(t, pricingrefresh.RefreshStore(t.Context(), store, func(context.Context) (pricing.Catalog, error) { return fast, nil }))
-	owned, err := store.GetPricingMetaContext(t.Context(), pricing.OpenRouterModelsMetaKey)
-	require.NoError(t, err)
-	assert.Contains(t, owned, openRouterModel)
-
-	releaseOnce.Do(func() { close(slow.release) })
+	require.Eventually(t, func() bool {
+		var blocked bool
+		err := f.admin.QueryRowContext(ctx, `SELECT EXISTS (
+			SELECT 1 FROM pg_stat_activity slow JOIN pg_stat_activity fast ON slow.pid = ANY(pg_blocking_pids(fast.pid))
+			WHERE slow.usename=$1 AND slow.wait_event='advisory' AND fast.usename=$1 AND fast.wait_event_type='Lock'
+		)`, f.role).Scan(&blocked)
+		return err == nil && blocked
+	}, 3*time.Second, 10*time.Millisecond, "the competing refresh must wait for the snapshot owner")
+	require.NoError(t, gate.Commit())
 	select {
 	case err := <-slowDone:
-		require.ErrorContains(t, err, "OpenRouter unavailable")
+		require.NoError(t, err)
 	case <-time.After(30 * time.Second):
 		t.Fatal("slow refresh did not finish")
 	}
-	owned, err = store.GetPricingMetaContext(t.Context(), pricing.OpenRouterModelsMetaKey)
+	require.ErrorContains(t, <-fastDone, "OpenRouter unavailable")
+	owned, err := store.GetPricingMetaContext(t.Context(), pricing.OpenRouterModelsMetaKey)
 	require.NoError(t, err)
 	assert.Contains(t, owned, openRouterModel, "a concurrent partial refresh must retain the successful refresh's ownership")
 
