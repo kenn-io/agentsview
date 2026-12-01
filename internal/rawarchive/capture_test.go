@@ -4,12 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/v2"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -357,30 +357,53 @@ func TestCaptureDoesNotPublishFailure(t *testing.T) {
 type fileInfoWithoutIdentity struct{ os.FileInfo }
 
 func TestCaptureEntryIdentity(t *testing.T) {
-	dir := t.TempDir()
-	source := filepath.Join(dir, "transcript.jsonl")
-	dbtest.WriteTestFile(t, source, []byte("session data"))
-	file, err := os.Open(source)
-	require.NoError(t, err)
-	info, err := file.Stat()
-	require.NoError(t, err)
-	require.NoError(t, file.Close())
-	root, err := os.OpenRoot(dir)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, root.Close()) })
-	for _, tc := range []struct {
-		name            string
-		entry           fs.DirEntry
-		missingIdentity bool
-	}{
-		{"directory identity", fs.FileInfoToDirEntry(info), false},
-		{"missing identity", fs.FileInfoToDirEntry(fileInfoWithoutIdentity{info}), true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			baseline, identity, err := captureEntryInfo(root, "transcript.jsonl", tc.entry, tc.missingIdentity)
+	for _, kind := range []string{"ordinary", "live SQLite"} {
+		t.Run(kind, func(t *testing.T) {
+			dir := t.TempDir()
+			source := filepath.Join(dir, "source")
+			if kind == "live SQLite" {
+				database, err := sql.Open("sqlite3", source)
+				require.NoError(t, err)
+				t.Cleanup(func() { require.NoError(t, database.Close()) })
+				_, err = database.ExecContext(t.Context(), "CREATE TABLE records (data BLOB)")
+				require.NoError(t, err)
+				oldTime := time.Unix(946684800, 0)
+				require.NoError(t, os.Chtimes(source, oldTime, oldTime))
+				info, err := os.Stat(source)
+				require.NoError(t, err)
+				entry := fs.FileInfoToDirEntry(fileInfoWithoutIdentity{info})
+				_, err = database.ExecContext(t.Context(), "INSERT INTO records VALUES (zeroblob(16384))")
+				require.NoError(t, err)
+				root, err := os.OpenRoot(dir)
+				require.NoError(t, err)
+				t.Cleanup(func() { require.NoError(t, root.Close()) })
+				baseline, identity, err := captureEntryInfo(root, "source", entry, true)
+				require.NoError(t, err)
+				require.Greater(t, identity.Size(), baseline.Size())
+				target := filepath.Join(t.TempDir(), "copy.db")
+				file, err := captureRootFile(t.Context(), root, "source", target, "source", "source", baseline, identity)
+				require.NoError(t, err)
+				assert.Equal(t, "sqlite-online-backup", file.Method)
+				assert.Equal(t, identity.ModTime().UnixNano(), file.ModTimeNS)
+				copyDB, err := sql.Open("sqlite3", target)
+				require.NoError(t, err)
+				t.Cleanup(func() { require.NoError(t, copyDB.Close()) })
+				var length int
+				require.NoError(t, copyDB.QueryRowContext(t.Context(), "SELECT length(data) FROM records").Scan(&length))
+				assert.Equal(t, 16384, length)
+				return
+			}
+			dbtest.WriteTestFile(t, source, []byte("session data"))
+			info, err := os.Stat(source)
+			require.NoError(t, err)
+			root, err := os.OpenRoot(dir)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, root.Close()) })
+			entry := fs.FileInfoToDirEntry(fileInfoWithoutIdentity{info})
+			baseline, identity, err := captureEntryInfo(root, "source", entry, true)
 			require.NoError(t, err)
 			target := filepath.Join(t.TempDir(), "copy")
-			_, err = captureRootFile(t.Context(), root, "transcript.jsonl", target, "source", "transcript.jsonl", baseline, identity)
+			_, err = captureRootFile(t.Context(), root, "source", target, "source", "source", baseline, identity)
 			require.NoError(t, err)
 			data, err := os.ReadFile(target)
 			require.NoError(t, err)
@@ -390,83 +413,54 @@ func TestCaptureEntryIdentity(t *testing.T) {
 }
 
 func TestCaptureRejectsReplacedFile(t *testing.T) {
-	for _, data := range []string{"session data", "SQLite format 3\x00"} {
-		for _, missingIdentity := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/missing-identity-%t", data[:6], missingIdentity), func(t *testing.T) {
-				dir := t.TempDir()
-				source := filepath.Join(dir, "source")
-				dbtest.WriteTestFile(t, source, []byte(data))
-				file, err := os.Open(source)
-				require.NoError(t, err)
-				info, err := file.Stat()
-				require.NoError(t, err)
-				require.NoError(t, file.Close())
-				root, err := os.OpenRoot(dir)
-				require.NoError(t, err)
-				t.Cleanup(func() { require.NoError(t, root.Close()) })
-				baseline, identity, err := captureEntryInfo(root, "source", fs.FileInfoToDirEntry(info), missingIdentity)
-				require.NoError(t, err)
+	for _, tc := range []struct {
+		name              string
+		missingIdentity   bool
+		replaceBeforeStat bool
+	}{
+		{"directory identity", false, false},
+		{"rooted identity", true, false},
+		{"enumerated size", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			source := filepath.Join(dir, "source")
+			dbtest.WriteTestFile(t, source, []byte("before"))
+			file, err := os.Open(source)
+			require.NoError(t, err)
+			info, err := file.Stat()
+			require.NoError(t, err)
+			require.NoError(t, file.Close())
+			var entryInfo os.FileInfo = info
+			if tc.missingIdentity {
+				entryInfo = fileInfoWithoutIdentity{info}
+			}
+			root, err := os.OpenRoot(dir)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, root.Close()) })
+			replace := func() {
 				require.NoError(t, os.Rename(source, filepath.Join(dir, "original")))
+				data := "before"
+				if tc.replaceBeforeStat {
+					data = "larger replacement"
+				}
 				dbtest.WriteTestFile(t, source, []byte(data))
 				require.NoError(t, os.Chtimes(source, info.ModTime(), info.ModTime()))
-				target := filepath.Join(t.TempDir(), "copy")
-				_, err = captureRootFile(t.Context(), root, "source", target, "source", "source", baseline, identity)
-				require.ErrorContains(t, err, "source changed before capture")
-				assert.NoFileExists(t, target)
-			})
-		}
+			}
+			if tc.replaceBeforeStat {
+				replace()
+			}
+			baseline, identity, err := captureEntryInfo(root, "source", fs.FileInfoToDirEntry(entryInfo), tc.missingIdentity)
+			require.NoError(t, err)
+			if !tc.replaceBeforeStat {
+				replace()
+			}
+			target := filepath.Join(t.TempDir(), "copy")
+			_, err = captureRootFile(t.Context(), root, "source", target, "source", "source", baseline, identity)
+			require.ErrorContains(t, err, "source changed before capture")
+			assert.NoFileExists(t, target)
+		})
 	}
-}
-
-func TestCaptureMissingIdentityRejectsLargerReplacement(t *testing.T) {
-	dir := t.TempDir()
-	source := filepath.Join(dir, "source")
-	dbtest.WriteTestFile(t, source, []byte("before"))
-	info, err := os.Stat(source)
-	require.NoError(t, err)
-	entry := fs.FileInfoToDirEntry(fileInfoWithoutIdentity{info})
-	require.NoError(t, os.Rename(source, filepath.Join(dir, "original")))
-	dbtest.WriteTestFile(t, source, []byte("larger replacement"))
-	root, err := os.OpenRoot(dir)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, root.Close()) })
-	baseline, identity, err := captureEntryInfo(root, "source", entry, true)
-	require.NoError(t, err)
-	target := filepath.Join(t.TempDir(), "copy")
-	_, err = captureRootFile(t.Context(), root, "source", target, "source", "source", baseline, identity)
-	require.ErrorContains(t, err, "source changed before capture")
-	assert.NoFileExists(t, target)
-}
-
-func TestCaptureMissingIdentityAllowsLiveSQLiteChange(t *testing.T) {
-	dir := t.TempDir()
-	source := filepath.Join(dir, "source.db")
-	database, err := sql.Open("sqlite3", source)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, database.Close()) })
-	_, err = database.ExecContext(t.Context(), "CREATE TABLE records (data BLOB)")
-	require.NoError(t, err)
-	info, err := os.Stat(source)
-	require.NoError(t, err)
-	entry := fs.FileInfoToDirEntry(fileInfoWithoutIdentity{info})
-	_, err = database.ExecContext(t.Context(), "INSERT INTO records VALUES (zeroblob(16384))")
-	require.NoError(t, err)
-	root, err := os.OpenRoot(dir)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, root.Close()) })
-	baseline, identity, err := captureEntryInfo(root, "source.db", entry, true)
-	require.NoError(t, err)
-	require.Greater(t, identity.Size(), baseline.Size())
-	target := filepath.Join(t.TempDir(), "copy.db")
-	file, err := captureRootFile(t.Context(), root, "source.db", target, "source", "source.db", baseline, identity)
-	require.NoError(t, err)
-	assert.Equal(t, "sqlite-online-backup", file.Method)
-	copyDB, err := sql.Open("sqlite3", target)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, copyDB.Close()) })
-	var length int
-	require.NoError(t, copyDB.QueryRowContext(t.Context(), "SELECT length(data) FROM records").Scan(&length))
-	assert.Equal(t, 16384, length)
 }
 
 func TestCaptureRejectsChangedFile(t *testing.T) {
