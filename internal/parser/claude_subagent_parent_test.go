@@ -89,11 +89,14 @@ func TestClaudeSubagentContinuationMetadata(t *testing.T) {
 				content, err := os.ReadFile(path)
 				require.NoError(t, err)
 				fields, title := `"agentSetting":"reviewer","cwd":"/project/early",`, tc.earlier
+				parent, stamp, run := subagentParentOne, "2026-08-05T03:41:00Z", launchedOther
 				if i == 1 {
 					fields, title = `"agentSetting":"later","entrypoint":"cli","sessionKind":"bg","cwd":"/project/late","gitBranch":"feature",`, tc.later
+					parent, stamp, run = subagentParentTwo, "2026-08-05T03:43:00Z", launchedID
 				}
+				launch := `{"type":"assistant","uuid":"l-` + parent + `","parentUuid":"a-` + parent + `","sessionId":"` + subagentAgentID + `","timestamp":"` + stamp + `","message":{"content":[{"type":"tool_use","id":"call-` + parent + `","name":"Bash","input":{"command":"claude -p --session-id ` + run + `"}}]}}`
 				updated := strings.Replace(string(content), `"type":"user",`, `"type":"user",`+fields, 1)
-				require.NoError(t, os.WriteFile(path, []byte(updated+title+"\n"), 0o600))
+				require.NoError(t, os.WriteFile(path, []byte(updated+launch+"\n"+title+"\n"), 0o600))
 			}
 			for i, path := range []string{first, second} {
 				result := parseSubagentTranscript(t, root, path)
@@ -103,6 +106,7 @@ func TestClaudeSubagentContinuationMetadata(t *testing.T) {
 				assert.Equal(t, "bg", result.Session.SessionKind)
 				assert.Equal(t, "/project/early", result.Session.Cwd)
 				assert.Equal(t, "feature", result.Session.GitBranch)
+				assert.Equal(t, []string{launchedID, launchedOther}, result.Session.LaunchedRuns)
 				assert.Equal(t, path, result.Session.File.Path)
 				assert.Equal(t, []string{subagentParentOne, subagentParentTwo}[i], result.Session.ParentSessionID)
 			}

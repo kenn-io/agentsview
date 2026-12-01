@@ -2518,6 +2518,14 @@ session on Linux and Windows. Parent linking on macOS is unverified. Codex
 launchers link to the thread. Codex requires you to trust a new hook in
 `/hooks`.
 
+Without the hook, sync links a `codex exec` or `claude -p` run to the session
+whose shell call started it when that same call shows the run's session ID: the
+`session id:` line or `thread.started` event Codex prints, or a `--session-id`
+or JSON `session_id` from Claude. A call that starts several runs or shows
+conflicting IDs links nothing, an ID that appears only in another call's output
+links nothing, a resumed run (`codex exec resume`, `claude --resume` or
+`--continue`) links nothing, and a link the hook recorded stays.
+
 A ClickHouse sidebar hides automated launched runs.
 
 Setup registers `agentsview mcp --profile memory` without server flags. The

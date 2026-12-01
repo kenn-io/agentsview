@@ -470,6 +470,11 @@ type Session struct {
 	// UsageAutomationProjected keeps repeated projections from treating the
 	// prompt they already discarded as missing classification evidence.
 	UsageAutomationProjected bool `json:"-"`
+
+	// LaunchedRuns is transient write intent: the runs this session's
+	// transcript shows it started. A write saves each as the run's launcher
+	// link unless the run already has one.
+	LaunchedRuns []string `json:"-"`
 }
 
 // SessionCursor is the opaque pagination token. EndedAt carries the
@@ -2010,6 +2015,9 @@ func upsertSessionExec(
 		if _, err := applySessionExternalParentsFor(ctx, exec, queryRow, []string{s.ID}); err != nil {
 			return sessionUpsertResult{}, err
 		}
+	}
+	if err := saveLaunchedRuns(ctx, exec, queryRow, s.ID, s.LaunchedRuns); err != nil {
+		return sessionUpsertResult{}, err
 	}
 	return result, nil
 }

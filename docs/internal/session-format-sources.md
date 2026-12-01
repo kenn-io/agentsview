@@ -161,6 +161,12 @@ evidence; they do not establish whether a tool helped the task.
   checked-in `claude/valid_session.jsonl` fixture exercises the transcript's
   `tool_use.input.file_path` shape; reporting sync retains this structured
   path for repository attribution.
+- **Launched runs (checked 2026-11-27):** The
+  [CLI reference](https://code.claude.com/docs/en/cli-reference) documents
+  `-p`, `--session-id`, and `--output-format json`, whose result carries
+  `session_id`. The parser reads a run's ID only from the Bash `tool_use` that
+  started it and that call's own `tool_result`; the
+  `data-version-corpus/claude/project/launched_run.jsonl` fixture covers both.
 
 - **Modified-time refresh without a write (observed 2026-11-15):** On a machine
   running Claude Code 2.1.325, four transcripts of open sessions received new
@@ -805,6 +811,14 @@ fixtures retain this field; missing identities remain source-local.
   `internal/parser/cowork_paths.go`, and `internal/parser/cowork_provider.go`.
 
 ## Codex (`codex`)
+
+- **Launched runs (rechecked 2026-11-30):** The pinned
+  [exec event schema](https://github.com/openai/codex/blob/87b7bdbf2efb9cb6fb15d821ef535061012c0138/codex-rs/exec/src/exec_events.rs)
+  defines `thread.started` and its `thread_id`, and the
+  [human-output processor](https://github.com/openai/codex/blob/87b7bdbf2efb9cb6fb15d821ef535061012c0138/codex-rs/exec/src/event_processor_with_human_output.rs)
+  prints the session ID in the startup summary. The parser reads either only
+  from the shell call that started the run; the `data-version-corpus/codex`
+  rollout `88888888-…` covers an `exec_command` result.
 
 - **Reasoning, compaction, and usage repeats (checked 2026-11-11 at
   `87b7bdbf2efb9cb6fb15d821ef535061012c0138`):** The pinned
