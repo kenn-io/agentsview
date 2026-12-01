@@ -153,8 +153,7 @@
     shownResult
       ? shownResult.imported +
           shownResult.updated +
-          shownResult.skipped +
-          shownResult.errors
+          shownResult.skipped
       : 0,
   );
 
@@ -453,7 +452,7 @@
             {/if}
             {#if !browserSync.running && browserSync.progress && (browserSync.error || browserSync.flag)}
               {@const p = browserSync.progress}
-              <p class="hint">{m.import_processed({ count: p.imported + p.updated + p.skipped + p.errors })}</p>
+              <p class="hint">{m.import_processed({ count: p.imported + p.updated + p.skipped })}</p>
               {@render counts(p)}
             {/if}
           </div>

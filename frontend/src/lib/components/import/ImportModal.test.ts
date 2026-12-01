@@ -256,7 +256,7 @@ it("shows a result or failure that arrived while the dialog was closed, until th
 
 it.each([
   { result: stats, total: 312, counts: ["12", "3", "297"] },
-  { result: { imported: 0, updated: 40, skipped: 0, errors: 2 }, total: 42, counts: ["40", "2"] },
+  { result: { imported: 0, updated: 40, skipped: 0, errors: 2 }, total: 40, counts: ["40", "2"] },
 ])("reuses results and returns to Ready with Import more", async ({ result, total, counts }) => {
   syncBrowser.mockResolvedValueOnce(result);
   const p = props();
@@ -417,7 +417,7 @@ it.each([
   const p = props();
   render(ImportModal, p);
   await clickSync();
-  await waitFor(() => expect(screen.getByText("139 conversations processed")).toBeTruthy());
+  await waitFor(() => expect(screen.getByText("138 conversations processed")).toBeTruthy());
   for (const value of ["128", "3", "7", "1"]) expect(screen.getByText(value)).toBeTruthy();
   for (const label of [
     m.import_new(),
@@ -437,7 +437,7 @@ it.each([
   if (!(error instanceof ApiError)) {
     await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(screen.getByText("312 conversations processed")).toBeTruthy());
-    expect(screen.queryByText("139 conversations processed")).toBeNull();
+    expect(screen.queryByText("138 conversations processed")).toBeNull();
   }
 });
 
