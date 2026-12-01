@@ -995,8 +995,32 @@ func TestServingReportsSearchEndpoint(t *testing.T) {
 		require.NoError(t, resp.Body.Close())
 		require.Equal(t, http.StatusOK, resp.StatusCode)
 		require.Len(t, body.Generations, 1)
-		assert.Equal(t, "http://127.0.0.1:1/v1", body.Generations[0].SearchEndpoint)
+		if store == "messages" {
+			assert.Equal(t, "http://127.0.0.1:1/v1", body.Generations[0].SearchEndpoint)
+		} else {
+			assert.Empty(t, body.Generations[0].SearchEndpoint)
+		}
 	}
+}
+
+func TestServingOmitsEndpointForStaleGeneration(t *testing.T) {
+	dataDir := t.TempDir()
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
+	cfg := vectorTestConfig(dataDir)
+	old := cfg.Vector.Embeddings
+	old.QueryPrefix = "old query: "
+	ix, err := vector.Open(t.Context(), cfg.Vector.ResolvedDBPath(dataDir), false, cfg.Vector.Embeddings.MaxInputChars)
+	require.NoError(t, err)
+	_, err = ix.EnsureGeneration(t.Context(), vectorGeneration(old), sqlitevec.StateActive)
+	require.NoError(t, err)
+	require.NoError(t, ix.Close())
+	vs, err := setupVectorServing(t.Context(), cfg, database, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, vs.Close()) })
+	gens, err := vs.manager.Generations(t.Context())
+	require.NoError(t, err)
+	require.Len(t, gens, 1)
+	assert.Empty(t, gens[0].SearchEndpoint)
 }
 
 func TestRecallSchedulerBackstopRemovesArchivedEntryVectors(t *testing.T) {
@@ -1422,6 +1446,22 @@ func TestRecallSearchServesIndexWithinRevisionLag(t *testing.T) {
 	require.True(t, started)
 	_, _, _, err = searcher.SearchRecall(t.Context(), "connection reuse", 5)
 	require.NoError(t, err)
+}
+
+func TestRecallSearchEndpointTracksCorpusRevision(t *testing.T) {
+	l := newLaggedRecallSearch(t, 0)
+	l.mgr.SearchEndpoint = searchableEndpoint(l.searcher.ix, l.database, l.searcher.cfg, vector.RecallIndexSpec(), func(context.Context) (string, error) {
+		return "https://example.com/v1", nil
+	})
+	gens, err := l.mgr.Generations(t.Context())
+	require.NoError(t, err)
+	require.Len(t, gens, 1)
+	assert.Equal(t, "https://example.com/v1", gens[0].SearchEndpoint)
+	require.NoError(t, l.mutate(t.Context(), `UPDATE recall_entries SET title = 'Pool policy' WHERE id = 'entry-1'`))
+	gens, err = l.mgr.Generations(t.Context())
+	require.NoError(t, err)
+	require.Len(t, gens, 1)
+	assert.Empty(t, gens[0].SearchEndpoint)
 }
 
 func TestRecallRevisionFresh(t *testing.T) {

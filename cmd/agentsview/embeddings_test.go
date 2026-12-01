@@ -455,6 +455,29 @@ func TestEmbeddingsListJSONFormat(t *testing.T) {
 	assert.Equal(t, "http://127.0.0.1:1", body.Generations[0].SearchEndpoint)
 }
 
+func TestEmbeddingsListOmitsEndpointForStaleGeneration(t *testing.T) {
+	dataDir := testDataDir(t)
+	writeEmbeddingsTestConfig(t, dataDir, "http://127.0.0.1:1")
+	cfg, err := config.LoadMinimal()
+	require.NoError(t, err)
+	oldConfig := cfg.Vector.Embeddings
+	oldConfig.QueryPrefix = "old query: "
+	ix, err := vector.Open(t.Context(), cfg.Vector.ResolvedDBPath(cfg.DataDir), false, cfg.Vector.Embeddings.MaxInputChars)
+	require.NoError(t, err)
+	_, err = ix.EnsureGeneration(t.Context(), vectorGeneration(oldConfig), sqlitevec.StateActive)
+	require.NoError(t, err)
+	require.NoError(t, ix.Close())
+
+	var out bytes.Buffer
+	require.NoError(t, runEmbeddingsList(t.Context(), &out, true, "messages"))
+	var body struct {
+		Generations []vector.GenerationInfo `json:"generations"`
+	}
+	require.NoError(t, json.Unmarshal(out.Bytes(), &body))
+	require.Len(t, body.Generations, 1)
+	assert.Empty(t, body.Generations[0].SearchEndpoint)
+}
+
 // TestEmbeddingsListEmptyIndexReturnsNoRows asserts `embeddings list`
 // against a data dir where vectors.db was never built prints only the
 // header, without erroring.

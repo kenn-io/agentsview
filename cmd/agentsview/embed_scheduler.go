@@ -503,6 +503,28 @@ func (a recallSearcherAdapter) revisionFresh(completed, want string) bool {
 	return ok && lag >= 0 && lag <= int64(maxLag)
 }
 
+func searchableEndpoint(ix *vector.Index, database *db.DB, cfg config.Config, spec vector.IndexSpec, endpoint func(context.Context) (string, error)) func(context.Context) (string, error) {
+	return func(ctx context.Context) (string, error) {
+		gen := vectorGeneration(cfg.Vector.Embeddings)
+		space := vectorSpace(cfg.Vector.Embeddings, gen)
+		var revision string
+		var fresh func(string, string) bool
+		if spec.Name == vector.RecallIndexSpec().Name {
+			adapter := recallSearcherAdapter{ix: ix, database: database, cfg: cfg}
+			identity, recallSpace, err := adapter.corpusIdentity(ctx)
+			if err != nil {
+				return "", err
+			}
+			space, revision, fresh = recallSpace, identity.CorpusRevision, adapter.revisionFresh
+		}
+		stale, err := ix.StaleActiveWithin(ctx, space, revision, fresh)
+		if err != nil || stale {
+			return "", err
+		}
+		return endpoint(ctx)
+	}
+}
+
 func (a recallSearcherAdapter) MaxRecallSearchCandidates() int {
 	return a.ix.MaxSearchCandidates()
 }
@@ -779,8 +801,8 @@ func setupVectorServing(
 	recallMgr := embeddingManager(
 		recallIX, database, encoders, cfg, vector.RecallIndexSpec().Name,
 	)
-	mgr.SearchEndpoint = queryEnc.Endpoint
-	recallMgr.SearchEndpoint = queryEnc.Endpoint
+	mgr.SearchEndpoint = searchableEndpoint(ix, database, cfg, vector.MessageIndexSpec(), queryEnc.Endpoint)
+	recallMgr.SearchEndpoint = searchableEndpoint(recallIX, database, cfg, vector.RecallIndexSpec(), queryEnc.Endpoint)
 	database.SetVectorSearcher(newSearcherAdapter(
 		ix, queryEnc.Encode, vectorSpace(cfg.Vector.Embeddings, gen),
 	))

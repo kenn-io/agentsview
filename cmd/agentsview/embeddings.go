@@ -1176,7 +1176,22 @@ func runEmbeddingsList(ctx context.Context, out io.Writer, jsonOutput bool, stor
 			return err
 		}
 		if encoder, err := newVectorQueryEncoder(cfg.Vector.Embeddings, ""); err == nil {
-			vector.StampSearchEndpoint(ctx, gens, encoder.Endpoint)
+			vector.StampSearchEndpoint(ctx, gens, func(ctx context.Context) (string, error) {
+				ix, err := vector.OpenSpec(ctx, cfg.Vector.ResolvedDBPath(cfg.DataDir), spec, true, cfg.Vector.Embeddings.MaxInputChars)
+				if err != nil {
+					return "", err
+				}
+				defer ix.Close()
+				var database *db.DB
+				if spec.Name == vector.RecallIndexSpec().Name {
+					database, err = openReadOnlyDB(ctx, cfg)
+					if err != nil {
+						return "", err
+					}
+					defer database.Close()
+				}
+				return searchableEndpoint(ix, database, cfg, spec, encoder.Endpoint)(ctx)
+			})
 		}
 	}
 	for i := range gens {
