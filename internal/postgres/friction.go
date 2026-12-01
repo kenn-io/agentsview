@@ -13,14 +13,14 @@ func insertPGFrictionFindings(
 	findings []db.FrictionFinding,
 ) error {
 	const batch = 50
-	const cols = 16
+	const cols = 15
 	for i := 0; i < len(findings); i += batch {
 		chunk := findings[i:min(i+batch, len(findings))]
 		var b strings.Builder
 		b.WriteString(`INSERT INTO friction_findings (
 			session_id, kind, detector, message_ordinal, call_index,
 			tool_name, label, text, evidence, title, fingerprint,
-			occurred_at, seq, rules_version, error_key, repair_ordinal) VALUES `)
+			occurred_at, seq, rules_version, error_key) VALUES `)
 		args := make([]any, 0, len(chunk)*cols)
 		for j, f := range chunk {
 			if j > 0 {
@@ -42,7 +42,7 @@ func insertPGFrictionFindings(
 				sessionID, f.Kind, f.Detector, f.MessageOrdinal, f.CallIndex,
 				sanitizePG(f.ToolName), sanitizePG(f.Label), sanitizePG(f.Text),
 				sanitizePG(f.Evidence), sanitizePG(f.Title), f.Fingerprint,
-				occurred, f.Seq, f.RulesVersion, f.ErrorKey, f.RepairOrdinal,
+				occurred, f.Seq, f.RulesVersion, f.ErrorKey,
 			)
 		}
 		if _, err := tx.ExecContext(ctx, b.String(), args...); err != nil {

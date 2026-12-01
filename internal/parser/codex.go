@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1016,13 +1015,14 @@ func (b *codexSessionBuilder) handleFunctionCallOutput(ctx context.Context,
 	}
 	defer b.forgetToolCall(callID)
 
-	output, text, explicitText := parseCodexFunctionOutput(payload, b.agent)
-	if text == "" && !explicitText {
-		return
+	output, raw := parseCodexFunctionOutput(payload, b.agent)
+	if !output.Exists() {
+		if strings.TrimSpace(raw) == "" {
+			return
+		}
 	}
 
-	toolName := b.toolCallNameForOutput(callID)
-	switch toolName {
+	switch b.toolCallNameForOutput(callID) {
 	case "spawn_agent":
 		agentID := strings.Clone(strings.TrimSpace(output.Get("agent_id").Str))
 		if agentID == "" {
@@ -1056,22 +1056,24 @@ func (b *codexSessionBuilder) handleFunctionCallOutput(ctx context.Context,
 			return true
 		})
 	default:
-		source := "function_call_output"
-		status := ""
-		if payload.Get("type").Str == "custom_tool_call_output" {
-			source = "custom_tool_call_output"
-			status = strings.Clone(payload.Get("status").Str)
-			if status == "" {
-				status = "completed"
+		if text := strings.TrimSpace(raw); text != "" {
+			source := "function_call_output"
+			status := ""
+			if payload.Get("type").Str == "custom_tool_call_output" {
+				source = "custom_tool_call_output"
+				status = strings.Clone(payload.Get("status").Str)
+				if status == "" {
+					status = "completed"
+				}
 			}
+			b.appendToolResultEvent(ctx, callID, ParsedToolResultEvent{
+				ToolUseID: callID,
+				Source:    source,
+				Status:    status,
+				Content:   text,
+				Timestamp: ts,
+			})
 		}
-		b.appendToolResultEvent(ctx, callID, ParsedToolResultEvent{
-			ToolUseID: callID,
-			Source:    source,
-			Status:    status,
-			Content:   text,
-			Timestamp: ts,
-		})
 	}
 }
 
@@ -1618,113 +1620,53 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
-const codexWallTimeLine = `Wall time: [0-9]+(?:\.[0-9]+)? seconds?\r?\n`
-
-var codexOutputHeader = regexp.MustCompile(`^(?:Exit code: (-?[0-9]+)\r?\n` + codexWallTimeLine + `Output:|` +
-	`Chunk ID: [^\r\n]+\r?\n` + codexWallTimeLine + `Process exited with code (-?[0-9]+)\r?\n(?:Original token count: [0-9]+\r?\n)?(?:Final output|Output):)(?:\r?\n|$)`)
-
-// CodexExitHeader reports the body offset and success of a textual execution
-// result. A zero offset means the output has no complete exit header.
-func CodexExitHeader(text string) (end int, success bool) {
-	match := codexOutputHeader.FindStringSubmatchIndex(text)
-	if match == nil {
-		return 0, false
-	}
-	start, stop := match[2], match[3]
-	if start < 0 {
-		start, stop = match[4], match[5]
-	}
-	return match[1], strings.TrimLeft(text[start:stop], "-0") == ""
-}
-
-var codexRunningHeader = regexp.MustCompile(`^(?:Chunk ID: [^\r\n]+\r?\n)?(?:Wall time:? [^\r\n]+\r?\n)?(?:Process running with session ID|Script running with cell ID)\b`)
-
-// CodexRunningHeader recognizes the wire header of a pending command or cell.
-func CodexRunningHeader(text string) bool { return codexRunningHeader.MatchString(text) }
-
-// CodexTextSegments isolates JSON objects (including truncated objects reaching
-// EOF) from plain text, preserving block boundaries outside the objects.
-func CodexTextSegments(run []string) [][]string {
-	var dst [][]string
-	run = slices.Clone(run) // splitting a trailing block must not modify the wire run
-	joined := strings.Join(run, "")
-	for len(run) > 0 {
-		i := slices.IndexFunc(run, func(s string) bool { return strings.HasPrefix(strings.TrimSpace(s), "{") })
-		if i < 0 {
-			return append(dst, run)
-		}
-		if i > 0 {
-			dst = append(dst, run[:i])
-			for _, block := range run[:i] {
-				joined = joined[len(block):]
-			}
-			run = run[i:]
-		}
-		end := codexObjectSpan(joined, run[0])
-		dst = append(dst, []string{joined[:end]})
-		joined = joined[end:]
-		for len(run) > 0 && len(run[0]) <= end {
-			end -= len(run[0])
-			run = run[1:]
-		}
-		if end > 0 {
-			run[0] = run[0][end:] // trailing text in the object's last block
-		}
-	}
-	return dst
-}
-
-func codexObjectSpan(joined, first string) int {
-	// The block starts with an object after trimming display whitespace.
-	start := strings.IndexByte(first, '{')
-	dec := jsontext.NewDecoder(strings.NewReader(joined[start:]), jsontext.AllowDuplicateNames(true))
-	err := dec.SkipValue()
-	if err == nil {
-		return start + int(dec.InputOffset())
-	}
-	if errors.Is(err, io.ErrUnexpectedEOF) {
-		return len(joined) // an unclosed JSON object reaching EOF; keep all blocks together
-	}
-	return len(first)
-}
-
 func parseCodexFunctionOutput(
 	payload gjson.Result, agent AgentType,
-) (value gjson.Result, raw string, explicitText bool) {
+) (gjson.Result, string) {
 	out := payload.Get("output")
-	raw = out.Raw
-	switch {
-	case out.Type == gjson.Null: // missing or null
-		return gjson.Result{}, "", false
-	case out.Type == gjson.String:
-		raw, explicitText = out.Str, true
-	case agent == AgentTraeX && out.IsArray():
-		if blocks := traexOutputTextBlocks(out); len(blocks) > 0 {
-			raw, explicitText = strings.Join(blocks, ""), true
-		}
+	if !out.Exists() {
+		return gjson.Result{}, ""
 	}
-	raw = strings.TrimSpace(raw)
-	if gjson.Valid(raw) {
-		value = gjson.Parse(raw)
-	}
-	return value, raw, explicitText
-}
 
-func traexOutputTextBlocks(out gjson.Result) []string {
-	var texts []string
-	for _, block := range out.Array() {
-		switch block.Get("type").Str {
-		case "input_text", "output_text", "text":
-			text := block.Get("text")
-			if text.Type != gjson.String {
-				return nil
+	// Codex keeps raw JSON for array outputs.
+	if agent == AgentTraeX && out.IsArray() && len(out.Array()) > 0 {
+		allText := true
+		var texts []string
+		for _, block := range out.Array() {
+			switch block.Get("type").Str {
+			case "input_text", "output_text", "text":
+				text := block.Get("text")
+				allText = allText && text.Type == gjson.String
+				texts = append(texts, text.Str)
+			default:
+				allText = false
 			}
-			texts = append(texts, text.Str)
-		default:
-			return nil
+		}
+		if allText {
+			out = gjson.Result{Type: gjson.String, Str: strings.Join(texts, "")}
 		}
 	}
-	return texts
+
+	switch out.Type {
+	case gjson.String:
+		s := strings.TrimSpace(out.Str)
+		if s == "" {
+			return gjson.Result{}, ""
+		}
+		if gjson.Valid(s) {
+			return gjson.Parse(s), s
+		}
+		return gjson.Result{}, s
+	default:
+		raw := strings.TrimSpace(out.Raw)
+		if raw == "" {
+			return gjson.Result{}, ""
+		}
+		if gjson.Valid(raw) {
+			return gjson.Parse(raw), raw
+		}
+		return gjson.Result{}, raw
+	}
 }
 
 func codexWaitAgentIDs(args gjson.Result) []string {
@@ -3309,11 +3251,11 @@ func (b *codexSessionBuilder) codexResponseItemNeedsFullParse(payload gjson.Resu
 		args, _ := parseCodexFunctionArgs(payload)
 		return !isCodexExecCellWait(name, args)
 	case "function_call_output", "custom_tool_call_output":
-		output, raw, explicitText := parseCodexFunctionOutput(payload, b.agent)
+		output, raw := parseCodexFunctionOutput(payload, b.agent)
 		if isCodexSubagentFunctionOutput(output) {
 			return true
 		}
-		if raw == "" && !explicitText {
+		if strings.TrimSpace(raw) == "" {
 			return false
 		}
 		name := b.toolCallNameForOutput(payload.Get("call_id").Str)

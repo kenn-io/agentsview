@@ -1,4 +1,0 @@
-{"type":"session_meta","timestamp":"2026-01-01T00:00:00Z","payload":{"id":"33333333-3333-4333-8333-333333333333","cwd":"/workspace","originator":"codex_cli_rs"}}
-{"type":"response_item","timestamp":"2026-01-01T00:00:01Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Build"}]}}
-{"type":"response_item","timestamp":"2026-01-01T00:00:02Z","payload":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"make\"}","call_id":"a"}}
-{"type":"response_item","timestamp":"2026-01-01T00:00:03Z","payload":{"type":"function_call_output","call_id":"a","output":""}}

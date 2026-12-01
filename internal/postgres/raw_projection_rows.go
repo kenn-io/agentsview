@@ -214,10 +214,9 @@ func (s *RawProjectionStore) refreshStaleRawFriction(
 	ctx context.Context, tx *sql.Tx, id, revision string,
 ) error {
 	var storedVersion string
-	var storedDataVersion int
 	if err := tx.QueryRowContext(ctx,
-		`SELECT friction_rules_version, data_version FROM sessions WHERE id=$1 FOR UPDATE`, id,
-	).Scan(&storedVersion, &storedDataVersion); err != nil {
+		`SELECT friction_rules_version FROM sessions WHERE id=$1 FOR UPDATE`, id,
+	).Scan(&storedVersion); err != nil {
 		return err
 	}
 	if storedVersion == friction.RulesVersion || storedVersion == friction.SkippedRulesVersion {
@@ -231,8 +230,8 @@ func (s *RawProjectionStore) refreshStaleRawFriction(
 	p.Session.FilePath = nil
 	p.Session.Machine = "hosted"
 	p.Session.TranscriptRevision = &revision
-	p.Session.DataVersion = storedDataVersion
-	if err := ingest.RefreshArchivedFriction(&p, s.options.Content); err != nil {
+	p.Session.DataVersion = db.CurrentDataVersion()
+	if err := ingest.RefreshFriction(&p, s.options.Content); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET friction_count=$2,

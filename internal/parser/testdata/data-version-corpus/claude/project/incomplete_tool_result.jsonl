@@ -1,3 +1,0 @@
-{"type":"user","timestamp":"2026-01-01T00:00:00Z","message":{"content":"Check the build"}}
-{"type":"assistant","timestamp":"2026-01-01T00:00:01Z","message":{"content":[{"type":"tool_use","id":"a","name":"Bash","input":{"command":"make"}}]}}
-{"type":"user","timestamp":"2026-01-01T00:00:02Z","message":{"content":[{"type":"tool_result","tool_use_id":"a"}]}}

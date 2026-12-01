@@ -727,8 +727,7 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // description fields when the transcript has no title of its own. Re-parse
 // Claude sources in place; source and session identities are unchanged.)
 // (197: capture repository touches for Claude and Codex sessions.)
-// (198: preserve result presence and lossless command inputs for retry matching.)
-const dataVersion = 198
+const dataVersion = 197
 
 const archiveOnlyVersionBase = 1 << 20
 
@@ -3198,10 +3197,6 @@ func schemaColumnMigrations() []schemaColumnMigration {
 		{
 			"friction_findings", "error_key",
 			"ALTER TABLE friction_findings ADD COLUMN error_key TEXT NOT NULL DEFAULT ''",
-		},
-		{
-			"friction_findings", "repair_ordinal",
-			"ALTER TABLE friction_findings ADD COLUMN repair_ordinal INTEGER",
 		},
 		{
 			"recall_extract_progress", "content_stamped_at",

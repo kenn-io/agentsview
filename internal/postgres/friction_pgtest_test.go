@@ -61,7 +61,7 @@ func pgFrictionFindings(t *testing.T, ps *Sync, id string) []db.FrictionFinding 
 	rows, err := ps.pg.QueryContext(t.Context(), `
 		SELECT session_id, kind, detector, message_ordinal, call_index,
 		       tool_name, label, text, evidence, title, fingerprint,
-		       occurred_at, seq, rules_version, error_key, repair_ordinal
+		       occurred_at, seq, rules_version, error_key
 		FROM friction_findings WHERE session_id = $1 ORDER BY seq`, id)
 	require.NoError(t, err)
 	defer rows.Close()
@@ -71,7 +71,7 @@ func pgFrictionFindings(t *testing.T, ps *Sync, id string) []db.FrictionFinding 
 		require.NoError(t, rows.Scan(&f.SessionID, &f.Kind, &f.Detector,
 			&f.MessageOrdinal, &f.CallIndex, &f.ToolName, &f.Label, &f.Text,
 			&f.Evidence, &f.Title, &f.Fingerprint, &f.OccurredAt, &f.Seq,
-			&f.RulesVersion, &f.ErrorKey, &f.RepairOrdinal))
+			&f.RulesVersion, &f.ErrorKey))
 		if f.OccurredAt != nil {
 			utc := f.OccurredAt.UTC()
 			f.OccurredAt = &utc
@@ -99,8 +99,7 @@ func testFrictionRows(id string) []db.FrictionFinding {
 			Text:  `{"error":"bash: go: command not found","success":false}`,
 			Title: "[friction/error] Bash: error", Fingerprint: "fl1:bb",
 			Seq: 1, RulesVersion: friction.RulesVersion, OccurredAt: &at,
-			ErrorKey:      friction.ErrorKey("Bash", `{"error":"bash: go: command not found","success":false}`),
-			RepairOrdinal: new(2),
+			ErrorKey: friction.ErrorKey("Bash", `{"error":"bash: go: command not found","success":false}`),
 		},
 	}
 	return findings
@@ -138,11 +137,31 @@ func TestPGPushFrictionRoundTrip(t *testing.T) {
 	assert.Equal(t, friction.RulesVersion, version)
 	assert.Equal(t, hash, pgHash)
 
+	const peerID = "friction-sess-101"
+	seedFrictionSession(t, local, peerID)
+	peer := testFrictionRows(peerID)[1:]
+	require.NoError(t, local.UpdateSessionSignals(ctx, peerID, db.SessionSignalUpdate{
+		Friction: &db.SessionFrictionUpdate{
+			Findings: peer, RulesVersion: friction.RulesVersion, Hash: db.FrictionHash(peer, friction.RulesVersion),
+		},
+	}))
+	res, err = ps.Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, res.SessionsPushed)
+
 	store, err := NewStore(ctx, pgURL, "agentsview", true)
 	require.NoError(t, err)
 	defer store.Close()
+	group, err := store.LookupFrictionErrors(ctx, db.FrictionLookupQuery{Text: findings[1].ErrorKey})
+	require.NoError(t, err)
+	require.Len(t, group.Patterns, 1)
+	assert.Equal(t, 2, group.Patterns[0].SessionCount)
+	assert.Equal(t, 2, group.Patterns[0].OccurrenceCount)
+	require.Len(t, group.Occurrences, 2)
+	assert.Equal(t, peerID, group.Occurrences[1].SessionID)
 	for _, query := range []db.FrictionLookupQuery{
 		{Text: findings[1].Text},
+		{Text: findings[1].ErrorKey},
 		{Text: findings[1].Text, Tool: "Bash", Limit: 1},
 		{Text: findings[1].Text, Tool: "Edit"},
 		{Text: "command not found"},
@@ -155,7 +174,7 @@ func TestPGPushFrictionRoundTrip(t *testing.T) {
 	}
 
 	// Upgrade a populated previous schema without dropping its findings.
-	_, err = ps.pg.ExecContext(ctx, `ALTER TABLE friction_findings DROP COLUMN error_key, DROP COLUMN repair_ordinal`)
+	_, err = ps.pg.ExecContext(ctx, `ALTER TABLE friction_findings DROP COLUMN error_key`)
 	require.NoError(t, err)
 	assert.False(t, pushSchemaCurrent(ctx, ps.pg))
 	q := db.FrictionLookupQuery{Text: "command not found"}
@@ -163,7 +182,8 @@ func TestPGPushFrictionRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, legacy.Patterns, 1)
 	assert.Empty(t, legacy.Patterns[0].ErrorKey)
-	assert.Empty(t, legacy.Repairs)
+	require.Len(t, legacy.Occurrences, 2)
+	assert.Equal(t, id, legacy.Occurrences[0].SessionID)
 	for range 2 {
 		require.NoError(t, EnsureSchema(ctx, ps.pg, "agentsview"))
 		got, err := store.LookupFrictionErrors(ctx, q)

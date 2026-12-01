@@ -8,7 +8,6 @@ export interface DbFrictionErrorPattern {
   fingerprint: string;
   last_seen_date?: string;
   occurrence_count: number;
-  repaired_count: number;
   session_count: number;
   title: string;
   tool_name: string;

@@ -148,9 +148,6 @@ func parseToolResult(block gjson.Result) (ParsedToolResult, bool) {
 	status := ""
 	if block.Get("is_error").Type == gjson.True {
 		status = "errored"
-	} else if trimmed := strings.TrimSpace(contentRaw); trimmed == "" || trimmed == "null" {
-		// An incomplete record cannot attest to a successful silent call.
-		status = "unknown"
 	}
 	return ParsedToolResult{
 		ToolUseID:                 strings.Clone(tuid),

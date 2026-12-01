@@ -2652,7 +2652,7 @@ agentsview friction run [--date YYYY-MM-DD] [--rebuild] [--dry-run] [--format hu
 agentsview friction digest [--date D | --from D --to D] [--format md|json | --json]
 agentsview friction findings [--date D] [--kind K] [--session ID] [--limit N] [--cursor C] [--format table|json | --json]
 agentsview friction patterns [--kind K] [--since D] [--limit N] [--cursor C] [--format table|json | --json]
-agentsview friction lookup [error-text] [--tool TOOL] [--limit N] [--format table|json | --json]
+agentsview friction lookup [error-text-or-key] [--tool TOOL] [--limit N] [--format table|json | --json]
 agentsview friction file <fingerprint> [--dry-run] [--format human|json | --json]
 agentsview friction link <fingerprint> <issue>
 agentsview friction unlink <fingerprint>
@@ -2673,35 +2673,33 @@ agentsview friction unlink <fingerprint>
   Kata already holds for it, and `friction link` and `friction unlink` set or
   remove a pattern's issue by hand. Only the AgentsView hub files.
 
-Use `friction lookup` to find an earlier failure and the first later passing call
-with the same tool and retained arguments in that session. Pass error text as
-one argument, or pipe multiline output on stdin. For logs larger than 64 KiB,
-pass the relevant error lines. `--tool` filters by the exact recorded name;
-omit it to search across tools.
+Use `friction lookup` to find previously observed tool failures. Pass error text
+as one argument, or pipe multiline output on stdin. For logs larger than 64 KiB,
+pass the relevant error lines. `--tool` filters by the exact recorded name.
 
 ```bash
 agentsview friction lookup 'error TS2322: Type mismatch' --json
 agentsview friction lookup --tool Bash --json < build-error.txt
-agentsview session messages SESSION_ID --around FAILING_ORDINAL --before 0 --after ORDINAL_DISTANCE
+agentsview session messages SESSION_ID --around FAILING_ORDINAL
 ```
 
-Set `ORDINAL_DISTANCE` to `repair_ordinal - failing_ordinal` as the initial
-message count. If the last returned ordinal falls short, page forward or open the
-passing ordinal directly.
+Lookup groups matching findings by tool and stable error key. It uses recognized
+compiler codes and test IDs, or text normalized to ignore volatile values such
+as paths and durations. Pass the `ek1:` key from the JSON result to look up the
+same group, or pass an exact `fl1:` fingerprint to find that filing signature.
+If error text matches no stable key, lookup searches the stored error excerpt
+for a case-sensitive literal substring. Older findings gain stable keys as
+review catches up; until then, they group by filing fingerprint.
 
-Lookup ranks matching error groups and repair windows separately. With
-`--limit 1`, you get the most recent group and the most recent repair, even if
-they come from different tools. The default limit is 20; the maximum is 100.
-Compiler codes, known test IDs, and normalized text match across changes in
-output. You can also pass an exact `fl1:` fingerprint. If no stable key matches,
-lookup searches the stored error excerpt for a case-sensitive literal substring.
-Calls with missing inputs or no later pass have no repair window. Older
-findings gain keys and repair windows as review catches up.
+Results include occurrence and session counts and recent failure references for
+returned groups. Use a reference's session ID and failing ordinal to inspect the
+archived message. References wait for review after a transcript changes.
+`--limit` caps groups and references separately (default 20, maximum 100).
 
-The same lookup is available via `POST /api/v1/friction/lookup`
-with JSON fields `text` (up to 65,536 bytes), `tool` (optional, up to 256 bytes),
-and `limit` (optional). SQLite archives and ordinary PostgreSQL mirrors support
-lookup. Hosted raw archives derive findings but do not expose this read.
+The same lookup is available via `POST /api/v1/friction/lookup` with JSON fields
+`text` (up to 65,536 bytes), `tool` (optional, up to 256 bytes), and `limit`
+(optional). SQLite archives and ordinary PostgreSQL mirrors support lookup.
+Hosted raw archives derive findings but do not expose this read.
 
 Read commands use the running daemon, starting one when needed, or an explicit
 `--server <url>` or `--pg` for the configured PostgreSQL hub. Supply a

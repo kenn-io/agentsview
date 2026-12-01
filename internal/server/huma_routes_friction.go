@@ -31,7 +31,7 @@ func (s *Server) registerFrictionRoutes() {
 		"Get friction digest as Markdown", "text/markdown", s.humaFrictionDigestMarkdown)
 	s.get(group, "/friction/findings", "List friction findings", s.humaListFrictionFindings)
 	s.get(group, "/friction/patterns", "List friction patterns", s.humaListFrictionPatterns)
-	s.post(group, "/friction/lookup", "Look up a tool error and its repair windows", s.humaLookupFrictionErrors)
+	s.post(group, "/friction/lookup", "Look up historical tool errors by text or key", s.humaLookupFrictionErrors)
 	s.postLong(group, "/friction/run", "Run friction review", s.humaRunFrictionReview)
 	s.post(group, "/diagnostics", "Append a diagnostic", s.humaAppendDiagnostic)
 	s.registerFrictionIssueRoutes(group)
@@ -236,9 +236,9 @@ func (s *Server) humaLookupFrictionErrors(ctx context.Context, in *frictionLooku
 		return nil, frictionStoreError("look up friction errors", err)
 	}
 	base := s.frictionPublicURL()
-	for i := range out.Repairs {
-		r := &out.Repairs[i]
-		r.WebURL = friction.SessionURL(base, r.SessionID, &r.FailingOrdinal)
+	for i := range out.Occurrences {
+		o := &out.Occurrences[i]
+		o.WebURL = friction.SessionURL(base, o.SessionID, &o.FailingOrdinal)
 	}
 	return &jsonOutput[db.FrictionLookupResult]{Body: *out}, nil
 }

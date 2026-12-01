@@ -168,7 +168,7 @@ export const getPostApiV1FrictionLookupUrl = () => {
 };
 
 /**
- * @summary Look up a tool error and its repair windows
+ * @summary Look up historical tool errors by text or key
  */
 export const postApiV1FrictionLookup = async (
   dbFrictionLookupQuery: DbFrictionLookupQuery,

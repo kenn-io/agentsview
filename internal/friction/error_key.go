@@ -2,13 +2,10 @@ package friction
 
 import (
 	"crypto/sha256"
-	"encoding/json/v2"
 	"fmt"
 	"path"
 	"regexp"
 	"strings"
-
-	"go.kenn.io/agentsview/internal/parser"
 )
 
 var errorColor = regexp.MustCompile(`\x1b\[[0-9:;]*m`)
@@ -45,46 +42,18 @@ var errorNoise = []struct {
 	{regexp.MustCompile(`(^|[^\w./\\])(?:[a-zA-Z]:[/\\]|\\\\|/[^/\s:"'<>|,;()\[\]])[^\s:"'<>|,;()\[\]]*`), `${1}<path>`},
 }
 
-// Strip execution metadata only for lookup keys. Display text and filing
-// fingerprints continue to use the original result.
-func errorKeyBody(text string) string {
-	// A typed text array alone can be ordinary business data. Only unwrap
-	// it when a block actually contains an execution envelope.
-	var blocks []string
-	unwrapped := false
-	for _, run := range codexTextRuns(text) {
-		// A leading exit header owns the entire run, as in codexRunOutcome.
-		joined := strings.TrimSpace(strings.Join(run, ""))
-		if end, _ := parser.CodexExitHeader(joined); end != 0 && CleanErrorText(joined[end:]) != "" {
-			blocks = append(blocks, joined[end:])
-			unwrapped = true
-			continue
-		}
-		for _, seg := range parser.CodexTextSegments(run) {
-			for _, block := range seg {
-				block = strings.TrimSpace(block)
-				body := codexErrorBody(block)
-				blocks = append(blocks, body)
-				unwrapped = unwrapped || body != block
-			}
-		}
-	}
-	if unwrapped {
-		return strings.Join(blocks, "\n")
-	}
-	return codexErrorBody(text)
-}
+const wallTimeLine = `Wall time: [0-9]+(?:\.[0-9]+)? seconds?\r?\n`
 
-func codexErrorBody(text string) string {
-	e, ok := parser.ParseCodexExecEnvelope(text)
-	if _, exited := e.ExitCode(); ok && exited && e.Output.Kind() == '"' {
-		var output string
-		if json.Unmarshal(e.Output, &output) == nil && CleanErrorText(output) != "" {
-			return output
+var execDisplayHeader = regexp.MustCompile(`^(?:Exit code: -?[0-9]+\r?\n` + wallTimeLine + `Output:|` +
+	`Chunk ID: [^\r\n]+\r?\n` + wallTimeLine + `Process exited with code -?[0-9]+\r?\n(?:Original token count: [0-9]+\r?\n)?(?:Final output|Output):)\r?\n`)
+
+// Strip a complete execution display header only when making a lookup key.
+// The failure detector, displayed text and filing fingerprint are unchanged.
+func errorKeyBody(text string) string {
+	if header := execDisplayHeader.FindStringIndex(text); header != nil {
+		if body := text[header[1]:]; CleanErrorText(body) != "" {
+			return body
 		}
-	}
-	if end, _ := parser.CodexExitHeader(text); end != 0 && CleanErrorText(text[end:]) != "" {
-		return text[end:]
 	}
 	return text
 }

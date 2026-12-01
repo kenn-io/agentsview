@@ -619,21 +619,9 @@ func crushParseToolResult(part gjson.Result) (ParsedToolResult, bool) {
 	if toolUseID == "" {
 		return ParsedToolResult{}, false
 	}
-	status := ""
-	if data.Get("is_error").Type == gjson.True {
-		status = "errored"
-	}
 	content := data.Get("content")
 	if !content.Exists() || content.Type == gjson.Null {
-		if status == "" {
-			status = "unknown"
-		}
-		return ParsedToolResult{
-			ToolUseID:  "crush:" + toolUseID,
-			Source:     "tool_result",
-			Status:     status,
-			ContentRaw: "null",
-		}, true
+		return ParsedToolResult{ToolUseID: "crush:" + toolUseID, ContentRaw: "null"}, true
 	}
 	var quoted []byte
 	if content.Type == gjson.String {
@@ -643,8 +631,6 @@ func crushParseToolResult(part gjson.Result) (ParsedToolResult, bool) {
 	}
 	return ParsedToolResult{
 		ToolUseID:     "crush:" + toolUseID,
-		Source:        "tool_result",
-		Status:        status,
 		ContentLength: len(content.Str),
 		ContentRaw:    string(quoted),
 	}, true

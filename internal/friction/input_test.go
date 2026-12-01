@@ -16,7 +16,7 @@ func inputAt(minutes int) time.Time { return inputTestStart.Add(time.Duration(mi
 
 func TestBuildSessionInput(t *testing.T) {
 	bashFail := RawToolCall{MessageOrdinal: 1, CallIndex: 0, ToolName: "Bash", Category: "Bash", InputJSON: `{"command":"make"}`, EventStatus: "errored", LastEventContent: "boom"}
-	readOK := RawToolCall{MessageOrdinal: 1, CallIndex: 1, ToolName: "Read", Category: "Read", InputJSON: `{"file_path":"a.go"}`, EventSource: "tool_result", EventStatus: "completed", ResultContent: "package a"}
+	readOK := RawToolCall{MessageOrdinal: 1, CallIndex: 1, ToolName: "Read", Category: "Read", InputJSON: `{"file_path":"a.go"}`, EventStatus: "completed", ResultContent: "package a"}
 
 	t.Run("filtered rows and sorted calls", func(t *testing.T) {
 		msgs := []RawMessage{
@@ -34,8 +34,8 @@ func TestBuildSessionInput(t *testing.T) {
 		assert.Equal(t, []Message{
 			{Ordinal: 0, Role: "user", Text: "build it", Timestamp: inputAt(0)},
 			{Ordinal: 1, Role: "assistant", Text: "Building.", Timestamp: inputAt(1)},
-			{Ordinal: 1, Role: "tool", ToolName: "Bash", NoiseName: "bash", Text: "boom", Failed: true, InputJSON: bashFail.InputJSON, Timestamp: inputAt(1)},
-			{Ordinal: 1, Role: "tool", ToolName: "Read", NoiseName: "read", Text: "package a", CallIndex: 1, Passed: true, InputJSON: readOK.InputJSON, Timestamp: inputAt(1)},
+			{Ordinal: 1, Role: "tool", ToolName: "Bash", NoiseName: "bash", Text: "boom", Failed: true, Timestamp: inputAt(1)},
+			{Ordinal: 1, Role: "tool", ToolName: "Read", NoiseName: "read", Text: "package a", CallIndex: 1, Timestamp: inputAt(1)},
 			{Ordinal: 5, Role: "user", Text: "correct it", Timestamp: inputAt(5)},
 			{Ordinal: 7, Role: "assistant", Text: "Fixed.", Timestamp: inputAt(7)},
 		}, in.Messages)
@@ -108,9 +108,9 @@ func TestBuildSessionInput(t *testing.T) {
 	})
 
 	t.Run("no rows and trailing calls", func(t *testing.T) {
-		call := RawToolCall{MessageOrdinal: 9, ToolName: "Read", Category: "Read", EventSource: "tool_result", EventStatus: "completed"}
+		call := RawToolCall{MessageOrdinal: 9, ToolName: "Read", Category: "Read", EventStatus: "completed"}
 		in := BuildSessionInput("s1", Dims{}, false, nil, []RawToolCall{call}, BuildOptions{})
-		assert.Equal(t, []Message{{Ordinal: 9, Role: "tool", ToolName: "Read", NoiseName: "read", Passed: true}}, in.Messages)
+		assert.Equal(t, []Message{{Ordinal: 9, Role: "tool", ToolName: "Read", NoiseName: "read"}}, in.Messages)
 		assert.Equal(t, []time.Time{{}}, in.Patterns.CallTimes)
 		assert.Empty(t, in.Patterns.UserOrdinals)
 	})
@@ -165,7 +165,7 @@ func TestBuildSessionInputToolResults(t *testing.T) {
 		},
 		{
 			"empty content stays empty",
-			RawToolCall{ToolName: "Read", Category: "Read", EventSource: "tool_result", EventStatus: "completed"},
+			RawToolCall{ToolName: "Read", Category: "Read", EventStatus: "completed"},
 			"", false,
 		},
 		{

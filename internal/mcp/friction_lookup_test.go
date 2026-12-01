@@ -19,7 +19,7 @@ import (
 
 func TestLookupFrictionErrorTool(t *testing.T) {
 	d := dbtest.OpenTestDB(t)
-	dbtest.SeedFrictionRepair(t, d)
+	dbtest.SeedFrictionError(t, d)
 	st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: service.NewDirectBackend(d, nil)}))
 	defer func() {
 		require.NoError(t, ct.Close())
@@ -62,11 +62,11 @@ func TestLookupFrictionErrorTool(t *testing.T) {
 			var out db.FrictionLookupResult
 			require.NoError(t, json.Unmarshal(b, &out))
 			require.Len(t, out.Patterns, tc.want)
-			require.Len(t, out.Repairs, tc.want)
+			require.Len(t, out.Occurrences, tc.want)
 			if tc.want > 0 {
-				assert.Equal(t, "claude:repair", out.Repairs[0].SessionID)
-				assert.Equal(t, out.Patterns[0].ErrorKey, out.Repairs[0].ErrorKey)
-				assert.Equal(t, 3, out.Repairs[0].RepairOrdinal)
+				assert.Equal(t, "claude:compiler-error", out.Occurrences[0].SessionID)
+				assert.Equal(t, out.Patterns[0].ErrorKey, out.Occurrences[0].ErrorKey)
+				assert.Equal(t, 1, out.Occurrences[0].FailingOrdinal)
 			}
 		})
 	}
@@ -78,7 +78,7 @@ func TestRemoteFrictionLookupCatalog(t *testing.T) {
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				assert.Equal(t, "/api/v1/friction/lookup", r.URL.Path)
 				w.Header().Set("Content-Type", "application/json")
-				_, _ = fmt.Fprint(w, `{"patterns":[],"repairs":[]}`)
+				_, _ = fmt.Fprint(w, `{"patterns":[],"occurrences":[]}`)
 			}))
 			t.Cleanup(ts.Close)
 			svc := servicehttp.NewHTTPBackendForServer(ts.URL, "", servicehttp.HTTPServerCapabilities{APIVersion: version, FrictionReadable: true})

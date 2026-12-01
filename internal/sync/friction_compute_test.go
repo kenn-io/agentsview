@@ -262,20 +262,10 @@ func TestSyncPersistsFrictionFindings(t *testing.T) {
 	path := writeFrictionClaudeSession(t, fx.claudeDir, "friction-a",
 		testjsonl.ClaudeAssistantJSON([]map[string]any{{
 			"type": "tool_use", "id": "toolu_1", "name": "Bash",
-			"input": map[string]string{"command": "go fmt ./..."},
+			"input": map[string]string{"command": "go test ./..."},
 		}}, "2026-09-16T01:00:04Z"),
 		testjsonl.ClaudeToolResultUserJSON("toolu_1",
 			"bash: go: command not found", "2026-09-16T01:00:05Z"),
-		testjsonl.ClaudeAssistantJSON([]map[string]any{{
-			"type": "tool_use", "id": "toolu_2", "name": "Bash",
-			"input": map[string]string{"command": "go fmt ./..."},
-		}}, "2026-09-16T01:00:06Z"),
-		testjsonl.ClaudeToolResultUserJSON("toolu_2", "exit status 1", "2026-09-16T01:00:07Z"),
-		testjsonl.ClaudeAssistantJSON([]map[string]any{{
-			"type": "tool_use", "id": "toolu_3", "name": "Bash",
-			"input": map[string]string{"command": "go fmt ./..."},
-		}}, "2026-09-16T01:00:08Z"),
-		testjsonl.ClaudeToolResultUserJSON("toolu_3", "", "2026-09-16T01:00:09Z"),
 	)
 	stats := fx.engine.SyncAll(t.Context(), nil)
 	require.NotZero(t, stats.Synced)
@@ -284,32 +274,83 @@ func TestSyncPersistsFrictionFindings(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, synced.FrictionRulesVersion, "sync leaves review to the background pass")
 	assert.Empty(t, frictionKinds(t, fx.db, id))
-	// A session already reviewed with the old semantics must be revisited.
-	require.NoError(t, fx.db.UpdateSessionSignals(t.Context(), id, db.SessionSignalUpdate{
-		Friction: &db.SessionFrictionUpdate{RulesVersion: "friction-v3"},
-	}))
+
 	_, err = fx.engine.BackfillFriction(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, []string{
 		"correction:correction.coding",
 		"error:error",
 		"workaround:workaround",
-		"pattern:pattern.retry_loop",
 	}, frictionKinds(t, fx.db, id))
 	s, err := fx.db.GetSessionFull(t.Context(), id)
 	require.NoError(t, err)
-	assert.Equal(t, 4, s.FrictionCount)
+	assert.Equal(t, 3, s.FrictionCount)
 	assert.Equal(t, friction.RulesVersion, s.FrictionRulesVersion)
 	assert.NotEmpty(t, s.FrictionHash)
+}
 
-	q := db.FrictionLookupQuery{Text: "bash: go: command not found", Tool: "Bash"}
-	lookup, err := fx.db.LookupFrictionErrors(t.Context(), q)
+func TestFrictionLookupBackfillsArchivedErrors(t *testing.T) {
+	t.Parallel()
+	fx := newFrictionFixture(t)
+	ctx := t.Context()
+	const first = "Permission denied reading /tmp/build-a/input after 20ms"
+	const second = "Permission denied reading /tmp/build-b/input after 50ms"
+	const distinct = "Permission denied writing /tmp/build-b/input after 50ms"
+	outputs := []string{first, second, distinct}
+	paths := make([]string, 0, len(outputs))
+	for i, text := range outputs {
+		paths = append(paths, writeFrictionClaudeSession(t, fx.claudeDir, fmt.Sprintf("failure-%d", i),
+			testjsonl.ClaudeAssistantJSON([]map[string]any{{
+				"type": "tool_use", "id": "toolu_build", "name": "Bash",
+				"input": map[string]string{"command": "make build"},
+			}}, "2026-09-16T01:00:04Z"),
+			testjsonl.ClaudeToolResultUserJSON("toolu_build", text, "2026-09-16T01:00:05Z"),
+		))
+	}
+	stats := syncAndReview(t, fx)
+	require.Equal(t, len(outputs), stats.Synced)
+
+	// Recreate findings from an archive before stable keys were recorded.
+	ids := make([]string, 0, len(paths))
+	for _, path := range paths {
+		id := fx.sessionIDFor(t, path)
+		ids = append(ids, id)
+		findings, err := fx.db.SessionFrictionFindings(ctx, id)
+		require.NoError(t, err)
+		for i := range findings {
+			findings[i].ErrorKey = ""
+		}
+		const oldRules = "friction-v2"
+		require.NoError(t, fx.db.UpdateSessionSignals(ctx, id, db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{
+			Findings: findings, RulesVersion: oldRules, Hash: db.FrictionHash(findings, oldRules),
+		}}))
+		// Backfill must work from the archived transcript after the source is gone.
+		require.NoError(t, os.Remove(path))
+	}
+	q := db.FrictionLookupQuery{Text: "Permission denied reading /tmp/another/input after 80ms", Tool: "Bash"}
+	before, err := fx.db.LookupFrictionErrors(ctx, q)
 	require.NoError(t, err)
-	require.Len(t, lookup.Patterns, 1)
-	require.Len(t, lookup.Repairs, 1)
-	assert.Equal(t, id, lookup.Repairs[0].SessionID)
-	assert.Equal(t, 8, lookup.Repairs[0].RepairOrdinal)
-	assert.Equal(t, 1, lookup.Patterns[0].RepairedCount)
+	assert.Empty(t, before.Patterns)
+	count, err := fx.engine.BackfillFriction(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, len(paths), count)
+
+	got, err := fx.db.LookupFrictionErrors(ctx, q)
+	require.NoError(t, err)
+	require.Len(t, got.Patterns, 1)
+	assert.Equal(t, 2, got.Patterns[0].OccurrenceCount)
+	assert.Equal(t, 2, got.Patterns[0].SessionCount)
+	require.Len(t, got.Occurrences, 2)
+	assert.ElementsMatch(t, ids[:2], []string{got.Occurrences[0].SessionID, got.Occurrences[1].SessionID})
+	byKey, err := fx.db.LookupFrictionErrors(ctx, db.FrictionLookupQuery{Text: got.Patterns[0].ErrorKey})
+	require.NoError(t, err)
+	assert.Equal(t, got, byKey)
+	other, err := fx.db.LookupFrictionErrors(ctx, db.FrictionLookupQuery{Text: distinct})
+	require.NoError(t, err)
+	require.Len(t, other.Patterns, 1)
+	require.Len(t, other.Occurrences, 1)
+	assert.NotEqual(t, got.Patterns[0].ErrorKey, other.Patterns[0].ErrorKey)
+	assert.Equal(t, ids[2], other.Occurrences[0].SessionID)
 }
 
 func TestFrictionRefreshesAfterIncrementalAppend(t *testing.T) {
@@ -697,59 +738,4 @@ func TestDrainStaleFrictionLockedInsidePushWork(t *testing.T) {
 		return nil
 	})
 	require.NoError(t, err)
-}
-
-func TestFrictionRepairEvidence(t *testing.T) {
-	fx := newFrictionFixture(t)
-	const input = `{"command":"build"}`
-	terminal := db.ToolResultEvent{Source: "tool_result"}
-	for _, tc := range []struct {
-		name, agent, args, summary string
-		event                      *db.ToolResultEvent
-		linked                     bool
-	}{
-		{"silent result", "claude", input, "", &terminal, true},
-		{"known cloud arguments", "codex-cloud", input, "ok", &db.ToolResultEvent{Source: "tool_result", Content: "ok"}, true},
-		{"terminal status without source", "opencode", input, "", &db.ToolResultEvent{Status: "completed"}, true},
-		{"known copilot zero args", "copilot", "{}", "", &db.ToolResultEvent{Source: "tool_execution", Status: "completed"}, true},
-		{"known zero args", "claude", "{}", "", &terminal, true},
-		{"ambiguous crush inputs", "crush", "{}", "ok", &terminal, false},
-		{"output without arguments", "codex-cloud", "{}", "ok", &terminal, false},
-		{"damaged input", "crush", "{", "ok", &terminal, false},
-		{"no event", "claude", input, "stale summary", nil, false},
-		{"child completed", "codex", input, "", &db.ToolResultEvent{Source: "wait_output", Status: "completed"}, false},
-		{"child notification", "codex", input, "", &db.ToolResultEvent{Source: "subagent_notification", Status: "completed"}, false},
-		{"only progress", "claude", input, "partial", &db.ToolResultEvent{Source: "progress", Content: "partial"}, false},
-		{"pending", "claude", input, "", &db.ToolResultEvent{Source: "tool_execution", Status: "pending"}, false},
-		{"running", "claude", input, "partial", &db.ToolResultEvent{Source: "tool_execution", Status: "running"}, false},
-		{"cancelled", "claude", input, "", &db.ToolResultEvent{Source: "tool_execution", Status: "cancelled"}, false},
-		{"suppressed result", "claude", input, "", &db.ToolResultEvent{Source: "tool_result", ContentLength: 19, Status: "completed"}, false},
-		{"nonzero exit", "codex", input, "exit status 1", &db.ToolResultEvent{Source: "function_call_output", Content: "exit status 1"}, false},
-		{"failed summary", "claude", input, "FAIL example/build", &db.ToolResultEvent{Source: "tool_result", Content: "FAIL example/build"}, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			failure := db.ToolCall{ToolName: "Bash", Category: "Bash", InputJSON: tc.args, ResultEvents: []db.ToolResultEvent{{Source: "tool_result", Status: "errored", Content: "build failed"}}}
-			retry := db.ToolCall{ToolName: "Bash", Category: "Bash", InputJSON: tc.args, ResultContent: tc.summary}
-			if tc.event != nil {
-				retry.ResultEvents = []db.ToolResultEvent{*tc.event}
-			}
-			id := tc.name
-			msgs := []db.Message{{SessionID: id, Ordinal: 1, Role: "assistant", ToolCalls: []db.ToolCall{failure}}, {SessionID: id, Ordinal: 2, Role: "assistant", ToolCalls: []db.ToolCall{retry}}}
-			require.NoError(t, fx.db.UpsertSession(t.Context(), db.Session{ID: id, Agent: tc.agent, Machine: "local", Project: "p"}))
-			require.NoError(t, fx.db.ReplaceSessionMessages(t.Context(), id, msgs))
-			// These events model the current parser, including explicit silent results.
-			require.NoError(t, fx.db.SetSessionDataVersion(t.Context(), id, db.CurrentDataVersion()))
-			_, err := fx.engine.BackfillFriction(t.Context())
-			require.NoError(t, err)
-			findings, err := fx.db.SessionFrictionFindings(t.Context(), id)
-			require.NoError(t, err)
-			require.NotEmpty(t, findings)
-			assert.Equal(t, new(1), findings[0].MessageOrdinal)
-			if tc.linked {
-				assert.Equal(t, new(2), findings[0].RepairOrdinal)
-			} else {
-				assert.Nil(t, findings[0].RepairOrdinal)
-			}
-		})
-	}
 }

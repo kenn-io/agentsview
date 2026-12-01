@@ -11328,7 +11328,7 @@ func (c *Client) GetAPIV1FrictionFindingsWithResponse(ctx context.Context, optio
 	}
 }
 
-// PostAPIV1FrictionLookup Look up a tool error and its repair windows
+// PostAPIV1FrictionLookup Look up historical tool errors by text or key
 func (c *Client) PostAPIV1FrictionLookupWithResponse(ctx context.Context, options *PostAPIV1FrictionLookupRequestOptions, reqEditors ...runtime.RequestEditorFn) (*PostAPIV1FrictionLookupResp, error) {
 	var err error
 	reqParams := runtime.RequestOptionsParameters{
@@ -29712,6 +29712,22 @@ func (d DBDistributionBucketV1) Validate() error {
 	return errors
 }
 
+type DBFrictionErrorOccurrence struct {
+	CallIndex      *int64  `json:"call_index,omitempty"`
+	ErrorKey       *string `json:"error_key,omitempty"`
+	FailingOrdinal int64   `json:"failing_ordinal"`
+
+	// Fingerprint Representative fingerprint of the matched pattern
+	Fingerprint string     `json:"fingerprint" validate:"required"`
+	OccurredAt  *time.Time `json:"occurred_at" validate:"required"`
+	SessionID   string     `json:"session_id" validate:"required"`
+	WebURL      *string    `json:"web_url,omitempty"`
+}
+
+func (d DBFrictionErrorOccurrence) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(d))
+}
+
 type DBFrictionErrorPattern struct {
 	ErrorKey *string `json:"error_key,omitempty"`
 
@@ -29719,29 +29735,12 @@ type DBFrictionErrorPattern struct {
 	Fingerprint     string  `json:"fingerprint" validate:"required"`
 	LastSeenDate    *string `json:"last_seen_date,omitempty"`
 	OccurrenceCount int64   `json:"occurrence_count"`
-	RepairedCount   int64   `json:"repaired_count"`
 	SessionCount    int64   `json:"session_count"`
 	Title           string  `json:"title" validate:"required"`
 	ToolName        string  `json:"tool_name" validate:"required"`
 }
 
 func (d DBFrictionErrorPattern) Validate() error {
-	return runtime.ConvertValidatorError(typesValidator.Struct(d))
-}
-
-type DBFrictionErrorRepair struct {
-	ErrorKey       *string `json:"error_key,omitempty"`
-	FailingOrdinal int64   `json:"failing_ordinal"`
-
-	// Fingerprint Representative fingerprint of the matched pattern
-	Fingerprint   string     `json:"fingerprint" validate:"required"`
-	OccurredAt    *time.Time `json:"occurred_at" validate:"required"`
-	RepairOrdinal int64      `json:"repair_ordinal"`
-	SessionID     string     `json:"session_id" validate:"required"`
-	WebURL        *string    `json:"web_url,omitempty"`
-}
-
-func (d DBFrictionErrorRepair) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(d))
 }
 

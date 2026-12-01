@@ -238,10 +238,10 @@ func (b *httpBackend) LookupFrictionErrors(ctx context.Context, q db.FrictionLoo
 	if out == nil {
 		return nil, errors.New("friction lookup: missing JSON response")
 	}
-	for i := range out.Repairs {
-		r := &out.Repairs[i]
-		if r.WebURL == "" {
-			r.WebURL = friction.SessionURL(b.browserPath(""), r.SessionID, &r.FailingOrdinal)
+	for i := range out.Occurrences {
+		o := &out.Occurrences[i]
+		if o.WebURL == "" {
+			o.WebURL = friction.SessionURL(b.browserPath(""), o.SessionID, &o.FailingOrdinal)
 		}
 	}
 	return out, nil

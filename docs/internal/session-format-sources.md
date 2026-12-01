@@ -468,9 +468,7 @@ fixtures retain this field; missing identities remain source-local.
   field, not the CLI's persistence schema. Local transcript inspection also
   found this field on persisted tool results. Agentsview retains it as an
   `errored` result event during full parsing and incremental result pairing;
-  an absent or false flag does not invent a success status. For a result
-  without a payload, the parser records an unknown status. An explicit empty
-  string or block array remains a result (see `TestClaudeRepairPayload`). Data version 116
+  an absent or false flag does not invent a success status. Data version 116
   reparses stored sources to recover the previously discarded status. Late
   result events inherit the call's resolved subagent session ID when they do
   not carry an explicit one, matching full imports. Reverified with full and
@@ -806,11 +804,6 @@ fixtures retain this field; missing identities remain source-local.
   `internal/parser/cowork_paths.go`, and `internal/parser/cowork_provider.go`.
 
 ## Codex (`codex`)
-
-- **Execution results:** A paired `function_call_output` with an explicit
-  empty output string is a result; an absent output is not. For command
-  retries the top-level execution envelope carries stdout in `output` and
-  its exit code in `metadata.exit_code` (see `TestCodexExecRepair`).
 
 - **Reasoning, compaction, and usage repeats (checked 2026-11-11 at
   `87b7bdbf2efb9cb6fb15d821ef535061012c0138`):** The pinned
@@ -4675,10 +4668,6 @@ schemas keep their existing ordering behavior.
   login found it answers `thread/goal/get`: both chats it listed returned
   `{"goal": null}`. AgentsView assumes the hosted resume runs the same idle
   step.
-- **Command identity:** `commandExecution.command` can be a shell string or
-  an argument vector. The mirror parser renders the display command as text
-  and retains `argv` alongside `cwd` and the display string. `argv` is null
-  for shell strings (see `TestCodexCloudRepairRequiresIdenticalArgv`).
 - **Items with no text:** A read-only survey of the maintainer's mirror files on
   2026-10-29 found `agentMessage` items with `phase: "final_answer"` and an
   empty `text`. Four of the five ended a turn whose last tool item was
@@ -6432,10 +6421,6 @@ schemas keep their existing ordering behavior.
   tagged with the most recent assistant message's model, and reports no
   per-message token data.
 
-- **Paired results:** A `tool_result` part with a call ID and content
-  supplies a result event. Matching a retry also requires retained input;
-  the parser's empty-object substitute for damaged input is ambiguous.
-  See `TestCrushRepairInput`.
 - **Agentsview:** `internal/parser/crush.go` and
   `internal/parser/crush_provider.go` require the `messages.parts` column as
   the format marker (the `goose_db_version` table belongs to Crush's vendored

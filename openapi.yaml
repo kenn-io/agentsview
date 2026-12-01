@@ -1616,6 +1616,35 @@ components:
         - units_total
         - entries
       type: object
+    DbFrictionErrorOccurrence:
+      additionalProperties: false
+      properties:
+        call_index:
+          format: int64
+          type: integer
+        error_key:
+          type: string
+        failing_ordinal:
+          format: int64
+          type: integer
+        fingerprint:
+          description: Representative fingerprint of the matched pattern
+          type: string
+        occurred_at:
+          format: date-time
+          type:
+            - string
+            - "null"
+        session_id:
+          type: string
+        web_url:
+          type: string
+      required:
+        - fingerprint
+        - session_id
+        - failing_ordinal
+        - occurred_at
+      type: object
     DbFrictionErrorPattern:
       additionalProperties: false
       properties:
@@ -1627,9 +1656,6 @@ components:
         last_seen_date:
           type: string
         occurrence_count:
-          format: int64
-          type: integer
-        repaired_count:
           format: int64
           type: integer
         session_count:
@@ -1645,54 +1671,23 @@ components:
         - title
         - occurrence_count
         - session_count
-        - repaired_count
-      type: object
-    DbFrictionErrorRepair:
-      additionalProperties: false
-      properties:
-        error_key:
-          type: string
-        failing_ordinal:
-          format: int64
-          type: integer
-        fingerprint:
-          description: Representative fingerprint of the matched pattern
-          type: string
-        occurred_at:
-          format: date-time
-          type:
-            - string
-            - "null"
-        repair_ordinal:
-          format: int64
-          type: integer
-        session_id:
-          type: string
-        web_url:
-          type: string
-      required:
-        - fingerprint
-        - session_id
-        - failing_ordinal
-        - repair_ordinal
-        - occurred_at
       type: object
     DbFrictionLookupQuery:
       additionalProperties: false
       properties:
         limit:
-          description: Maximum patterns and maximum repairs, separately (default 20)
+          description: Maximum patterns and occurrence references, each (default 20)
           format: int64
           maximum: 100
           minimum: 0
           type: integer
         text:
-          description: Error text or exact fl1 fingerprint
+          description: Error text, exact ek1 error key, or exact fl1 fingerprint
           maxLength: 65536
           minLength: 1
           type: string
         tool:
-          description: Exact tool name; omit to match across tools
+          description: Exact tool name; omit to search across tools
           type: string
       required:
         - text
@@ -1700,17 +1695,17 @@ components:
     DbFrictionLookupResult:
       additionalProperties: false
       properties:
+        occurrences:
+          items:
+            $ref: "#/components/schemas/DbFrictionErrorOccurrence"
+          type: array
         patterns:
           items:
             $ref: "#/components/schemas/DbFrictionErrorPattern"
           type: array
-        repairs:
-          items:
-            $ref: "#/components/schemas/DbFrictionErrorRepair"
-          type: array
       required:
         - patterns
-        - repairs
+        - occurrences
       type: object
     DbHeatmapEntry:
       additionalProperties: false
@@ -15569,7 +15564,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Gateway Timeout
-      summary: Look up a tool error and its repair windows
+      summary: Look up historical tool errors by text or key
       tags:
         - Friction
   /api/v1/friction/patterns:

@@ -394,9 +394,8 @@ func newServer(opts ServeOptions) *mcp.Server {
 	}
 	if !memoryOnly && service.SupportsFrictionLookup(opts.Service) {
 		mcp.AddTool(s, &mcp.Tool{
-			Name: ToolLookupFrictionError,
-			Description: "Look up an archived tool error by text. Returns matching patterns and the most recent " +
-				"repair windows. Read session messages from failing_ordinal through repair_ordinal to see what changed.",
+			Name:        ToolLookupFrictionError,
+			Description: "Find matching historical tool errors by text or key. Inspect an occurrence with get_messages at its failing_ordinal.",
 			Annotations: readOnly,
 		}, t.lookupFrictionError)
 	}

@@ -30,7 +30,6 @@ type FrictionFinding struct {
 	Title          string
 	Fingerprint    string
 	ErrorKey       string
-	RepairOrdinal  *int
 	OccurredAt     *time.Time
 	Seq            int
 	RulesVersion   string
@@ -76,7 +75,6 @@ func FrictionHash(
 		write(f.Title)
 		write(f.Fingerprint)
 		write(f.ErrorKey)
-		write(optFrictionInt(f.RepairOrdinal))
 		write(formatFrictionTime(f.OccurredAt))
 		write(strconv.Itoa(f.Seq))
 	}
@@ -156,7 +154,7 @@ func replaceSessionFrictionRowsTx(
 		}
 	}
 	// Keep each statement below 999 variables.
-	const cols = 16
+	const cols = 15
 	const rowsPerStmt = 999 / cols
 	sessionArg, rulesArg := any(sessionID), any(u.RulesVersion)
 	for start := 0; start < len(u.Findings); start += rowsPerStmt {
@@ -167,14 +165,14 @@ func replaceSessionFrictionRowsTx(
 			args = append(args,
 				sessionArg, f.Kind, f.Detector, f.MessageOrdinal, f.CallIndex,
 				f.ToolName, f.Label, f.Text, f.Evidence, f.Title, f.Fingerprint,
-				frictionTimeArg(f.OccurredAt), f.Seq, rulesArg, f.ErrorKey, f.RepairOrdinal,
+				frictionTimeArg(f.OccurredAt), f.Seq, rulesArg, f.ErrorKey,
 			)
 		}
 		if _, err := tx.Exec(`
 			INSERT INTO friction_findings (
 				session_id, kind, detector, message_ordinal, call_index,
 				tool_name, label, text, evidence, title, fingerprint,
-				occurred_at, seq, rules_version, error_key, repair_ordinal
+				occurred_at, seq, rules_version, error_key
 			) VALUES `+multiRowPlaceholders(len(batch), cols), args...,
 		); err != nil {
 			return false, fmt.Errorf("inserting friction finding for %s: %w", sessionID, err)
@@ -231,14 +229,13 @@ func (db *DB) ReplaceSessionFrictionAtRevision(
 		currentRevision, currentParent    sql.NullString
 		currentRelationship, currentAgent string
 		currentPressure                   sql.NullFloat64
-		currentDataVersion                int
 	)
 	err = tx.QueryRowContext(ctx,
 		`SELECT transcript_revision, parent_session_id, relationship_type,
-		        agent, context_pressure_max, data_version
+		        agent, context_pressure_max
 		 FROM sessions WHERE id = ?`, expected.ID,
 	).Scan(&currentRevision, &currentParent, &currentRelationship,
-		&currentAgent, &currentPressure, &currentDataVersion)
+		&currentAgent, &currentPressure)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -260,7 +257,7 @@ func (db *DB) ReplaceSessionFrictionAtRevision(
 	}
 	if currentRevision.String != expectedRevision || !parentMatches ||
 		currentRelationship != expected.RelationshipType ||
-		currentAgent != expected.Agent || currentDataVersion != expected.DataVersion || !pressureMatches {
+		currentAgent != expected.Agent || !pressureMatches {
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE sessions
 			SET friction_rules_version = '',
@@ -293,7 +290,7 @@ func (db *DB) SessionFrictionFindings(
 	rows, err := db.getReader().QueryContext(ctx, `
 		SELECT session_id, kind, detector, message_ordinal, call_index,
 		       tool_name, label, text, evidence, title, fingerprint,
-		       occurred_at, seq, rules_version, error_key, repair_ordinal
+		       occurred_at, seq, rules_version, error_key
 		FROM friction_findings
 		WHERE session_id = ?
 		ORDER BY seq, id`, sessionID)
@@ -308,7 +305,7 @@ func (db *DB) SessionFrictionFindings(
 			&f.SessionID, &f.Kind, &f.Detector, &f.MessageOrdinal,
 			&f.CallIndex, &f.ToolName, &f.Label, &f.Text, &f.Evidence,
 			&f.Title, &f.Fingerprint, &occurred, &f.Seq, &f.RulesVersion,
-			&f.ErrorKey, &f.RepairOrdinal,
+			&f.ErrorKey,
 		); err != nil {
 			return nil, fmt.Errorf("scanning friction finding: %w", err)
 		}

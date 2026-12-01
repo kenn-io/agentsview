@@ -1448,7 +1448,6 @@ CREATE TABLE IF NOT EXISTS friction_findings (
     title           TEXT NOT NULL,
     fingerprint     TEXT NOT NULL,
     error_key       TEXT NOT NULL DEFAULT '',
-    repair_ordinal  INTEGER,
     occurred_at     TEXT,
     seq             INTEGER NOT NULL,
     rules_version   TEXT NOT NULL,

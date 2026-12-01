@@ -1183,7 +1183,7 @@ func TestEnsureSchemaGroupsMissingColumnMigrationsByTable(t *testing.T) {
 	// thinking_text; usage_events: provider_id; cursor_usage_events: agent;
 	// source_project_identity_observations: repository/worktree/checkout/remote
 	// context; excluded_sessions: include_codex_pages; tool_calls: the tool
-	// observation columns; friction_findings: lookup key and repair ordinal).
+	// observation columns; friction_findings: error key).
 	// Per-table batching means one ALTER exec each.
 	// Already-present raw job columns are probed without issuing a redundant ALTER.
 	assert.Equal(t, 10, state.alterTableExecCount(), "ALTER TABLE execs")

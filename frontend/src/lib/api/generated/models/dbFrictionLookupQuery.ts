@@ -4,17 +4,17 @@
 
 export interface DbFrictionLookupQuery {
   /**
-   * Maximum patterns and maximum repairs, separately (default 20)
+   * Maximum patterns and occurrence references, each (default 20)
    * @minimum 0
    * @maximum 100
    */
   limit?: number;
   /**
-   * Error text or exact fl1 fingerprint
+   * Error text, exact ek1 error key, or exact fl1 fingerprint
    * @minLength 1
    * @maxLength 65536
    */
   text: string;
-  /** Exact tool name; omit to match across tools */
+  /** Exact tool name; omit to search across tools */
   tool?: string;
 }

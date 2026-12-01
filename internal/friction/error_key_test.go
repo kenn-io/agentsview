@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 func TestCodexTextErrorKey(t *testing.T) {
@@ -18,39 +17,6 @@ func TestCodexTextErrorKey(t *testing.T) {
 	assert.NotEmpty(t, ErrorKey("exec_command", `{"output":" ","metadata":{"exit_code":1}}`))
 }
 
-func TestCodexMixedBlockErrorKey(t *testing.T) {
-	const rust = `[{"type":"text","text":"log"},{"type":"output_text","text":"{\"output\":\"error[E0277]: bad type\",\"metadata\":{\"exit_code\":1,\"duration_seconds\":0.5}}"}]`
-	assert.Equal(t, ErrorKeyPrefix("E0277"), ErrorKeyPrefix(rust))
-
-	const split = `[{"type":"text","text":"log"},{"type":"text","text":"{\"output\":\"permission "},{"type":"output_text","text":"denied\",\"metadata\":{\"exit_code\":1}}"}]`
-	assert.Equal(t, ErrorKeyPrefix("log\npermission denied"), ErrorKeyPrefix(split))
-}
-
-func TestCodexSplitExitHeaderErrorKey(t *testing.T) {
-	const header = `Exit code: 1\nWall time: 1 second\nOutput:\n`
-	want := ErrorKeyPrefix("command not found")
-	require.Equal(t, want, ErrorKeyPrefix("Exit code: 1\nWall time: 1 second\nOutput:\ncommand not found"))
-	for _, tc := range []struct{ name, text string }{
-		{"header block then body", `[{"type":"output_text","text":"` + header + `"},{"type":"output_text","text":"command not found"}]`},
-		{"header split across blocks", `[{"type":"output_text","text":"Exit code: 1\n"},{"type":"output_text","text":"Wall time: 1 second\nOutput:\ncommand not found"}]`},
-		{"body split across blocks", `[{"type":"output_text","text":"` + header + `command "},{"type":"output_text","text":"not found"}]`},
-		{"chunk header", `[{"type":"output_text","text":"Chunk ID: c1\nWall time: 1 second\nProcess exited with code 1\nOutput:\n"},{"type":"output_text","text":"command not found"}]`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, want, ErrorKeyPrefix(tc.text))
-		})
-	}
-	// Stdout after the header is not another envelope to unwrap.
-	const stdoutJSON = `[{"type":"output_text","text":"` + header + `"},{"type":"output_text","text":"{\"output\":\"permission denied\",\"metadata\":{\"exit_code\":1}}"}]`
-	assert.NotEqual(t, ErrorKeyPrefix("permission denied"), ErrorKeyPrefix(stdoutJSON))
-	// A header with no body keeps the whole text, like the string form.
-	const empty = `[{"type":"output_text","text":"Exit code: 1\n"},{"type":"output_text","text":"Wall time: 1 second\nOutput:\n"}]`
-	assert.NotEmpty(t, ErrorKeyPrefix(empty))
-	// An image ends the run, so a header before it does not own later text.
-	const image = `[{"type":"output_text","text":"` + header + `"},{"type":"input_image","image_url":"data:image/png;base64,AAEC"},{"type":"output_text","text":"command not found"}]`
-	assert.NotEqual(t, want, ErrorKeyPrefix(image))
-}
-
 func TestErrorKeyKeepsBusinessMetadata(t *testing.T) {
 	const body = "operation failed"
 	const quota = `{"output":"operation failed","metadata":{"error_code":"quota_exhausted"}}`
@@ -61,8 +27,6 @@ func TestErrorKeyKeepsBusinessMetadata(t *testing.T) {
 	const quotaDur = `{"output":"request failed","metadata":{"exit_code":1,"duration_seconds":{"code":"quota_exhausted"}}}`
 	const disabledDur = `{"output":"request failed","metadata":{"exit_code":1,"duration_seconds":{"code":"account_disabled"}}}`
 	assert.NotEqual(t, ErrorKeyPrefix(quotaDur), ErrorKeyPrefix(disabledDur))
-	assert.Equal(t, ErrorKeyPrefix("permission denied"), ErrorKeyPrefix(`[{"type":"text","text":"{\"output\":\"permission denied\",\"metadata\":{\"exit_code\":1}}"}]`))
-	assert.Equal(t, ErrorKeyPrefix("permission denied"), ErrorKeyPrefix(`[{"type":"output_text","text":"Exit code: 1\nWall time: 0.1 seconds\nOutput:\npermission denied"}]`))
 	assert.NotEqual(t, ErrorKeyPrefix(quota), ErrorKeyPrefix(disabled))
 	for _, result := range []string{
 		quota, disabled,

@@ -14,7 +14,7 @@ import (
 
 func TestFrictionLookupRoute(t *testing.T) {
 	te := setup(t)
-	dbtest.SeedFrictionRepair(t, te.db)
+	dbtest.SeedFrictionError(t, te.db)
 	for _, tc := range []struct {
 		name, body string
 		match      bool
@@ -37,19 +37,19 @@ func TestFrictionLookupRoute(t *testing.T) {
 			var out db.FrictionLookupResult
 			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
 			require.NotNil(t, out.Patterns)
-			require.NotNil(t, out.Repairs)
+			require.NotNil(t, out.Occurrences)
 			if !tc.match {
 				assert.Empty(t, out.Patterns)
-				assert.Empty(t, out.Repairs)
+				assert.Empty(t, out.Occurrences)
 				return
 			}
 			require.Len(t, out.Patterns, 1)
-			require.Len(t, out.Repairs, 1)
+			require.Len(t, out.Occurrences, 1)
 			assert.Equal(t, 1, out.Patterns[0].SessionCount)
-			assert.Equal(t, 1, out.Patterns[0].RepairedCount)
-			assert.Equal(t, "claude:repair", out.Repairs[0].SessionID)
-			assert.Equal(t, 1, out.Repairs[0].FailingOrdinal)
-			assert.Equal(t, 3, out.Repairs[0].RepairOrdinal)
+			assert.Equal(t, 1, out.Patterns[0].OccurrenceCount)
+			assert.Equal(t, "claude:compiler-error", out.Occurrences[0].SessionID)
+			assert.Equal(t, 1, out.Occurrences[0].FailingOrdinal)
+			assert.Equal(t, new(0), out.Occurrences[0].CallIndex)
 		})
 	}
 }

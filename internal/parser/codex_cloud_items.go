@@ -171,15 +171,7 @@ func codexCloudToolCall(item codexCloudItem, raw jsontext.Value) (ParsedToolCall
 	case "commandExecution":
 		command := codexCloudCommand(item.Command)
 		call.ToolName, call.Category = "shell_command", "Bash"
-		// Keep the display field for existing renderers. argv is null for
-		// a shell string and an exact vector for an array command.
-		if command != "" {
-			var argv jsontext.Value
-			if item.Command.Kind() == '[' {
-				argv = item.Command
-			}
-			call.InputJSON = codexCloudJSON(map[string]any{"command": command, "cwd": item.Cwd, "argv": argv})
-		}
+		call.InputJSON = codexCloudJSON(map[string]string{"command": command, "cwd": item.Cwd})
 		call.Rendering = "[Bash]\n$ " + command
 		result = codexCloudJoinResult(item.AggregatedOutput, codexCloudCommandFooter(item))
 	case "mcpToolCall":
@@ -345,7 +337,7 @@ func codexCloudPayload(result, errValue jsontext.Value) string {
 	return string(result)
 }
 
-func codexCloudJSON[T any](fields map[string]T) string {
+func codexCloudJSON(fields map[string]string) string {
 	data, err := json.Marshal(fields, json.Deterministic(true))
 	if err != nil {
 		return "{}"

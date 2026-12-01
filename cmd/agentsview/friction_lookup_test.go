@@ -23,7 +23,7 @@ func TestFrictionLookupCLI(t *testing.T) {
 	dataDir := testDataDir(t)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	d := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
-	dbtest.SeedFrictionRepair(t, d)
+	dbtest.SeedFrictionError(t, d)
 	ts := localServerProxy(t, d, dataDir)
 
 	for _, tc := range []struct {
@@ -34,6 +34,8 @@ func TestFrictionLookupCLI(t *testing.T) {
 		wantErr string
 	}{
 		{"argument", []string{"--json", "--tool", "Bash", "TS2322"}, "", true, ""},
+		{"daemon disabled", []string{"TS2322"}, "", false, "daemon autostart is disabled"},
+		{"no match", []string{"--json", "--tool", "Edit", "TS2322"}, "", true, ""},
 		{"multiline stdin over HTTP", []string{"--format=json", "--limit=1"}, "src.ts:8:1: error TS2322: different\nmore detail\n", true, ""},
 		{"truecolor only", nil, "\x1b[38:2::1:2:3m", false, "text must be nonblank"},
 		{"blank stdin", nil, " \n", false, "text must be nonblank"},
@@ -62,14 +64,17 @@ func TestFrictionLookupCLI(t *testing.T) {
 			require.NoError(t, err, stderr.String())
 			var result db.FrictionLookupResult
 			require.NoError(t, json.Unmarshal(stdout.Bytes(), &result))
+			if tc.name == "no match" {
+				assert.JSONEq(t, `{"patterns":[],"occurrences":[]}`, stdout.String())
+				return
+			}
 			require.Len(t, result.Patterns, 1)
-			require.Len(t, result.Repairs, 1)
+			require.Len(t, result.Occurrences, 1)
 			assert.Equal(t, "Bash", result.Patterns[0].ToolName)
-			assert.Equal(t, "claude:repair", result.Repairs[0].SessionID)
-			assert.Equal(t, 1, result.Repairs[0].FailingOrdinal)
-			assert.Equal(t, 3, result.Repairs[0].RepairOrdinal)
+			assert.Equal(t, "claude:compiler-error", result.Occurrences[0].SessionID)
+			assert.Equal(t, 1, result.Occurrences[0].FailingOrdinal)
 			if tc.remote {
-				assert.Equal(t, ts.URL+"/sessions/claude/repair?msg=1", result.Repairs[0].WebURL)
+				assert.Equal(t, ts.URL+"/sessions/claude/compiler-error?msg=1", result.Occurrences[0].WebURL)
 			}
 		})
 	}

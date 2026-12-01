@@ -18,9 +18,9 @@ func newFrictionLookupCommand() *cobra.Command {
 	var asJSON bool
 	var format string
 	cmd := &cobra.Command{
-		Use:          "lookup [error-text]",
-		Short:        "Find matching tool errors and their repair windows",
-		Long:         "Look up an archived tool error by text. With no argument, read the error from stdin.",
+		Use:          "lookup [error-text-or-key]",
+		Short:        "Find matching historical tool errors",
+		Long:         "Look up an archived tool error by text or key. With no argument, read the error from stdin.",
 		Args:         cobra.MaximumNArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -56,7 +56,7 @@ func newFrictionLookupCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&query.Tool, "tool", "", "Exact tool name")
-	cmd.Flags().IntVar(&query.Limit, "limit", 0, "Maximum patterns and maximum repairs (default 20, max 100)")
+	cmd.Flags().IntVar(&query.Limit, "limit", 0, "Maximum patterns and occurrence references, each (default 20, max 100)")
 	cmd.Flags().StringVar(&format, "format", "table", "Output format: table or json")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Print JSON (alias for --format json)")
 	return cmd
@@ -68,17 +68,16 @@ func printFrictionLookup(w io.Writer, out *db.FrictionLookupResult) error {
 		return err
 	}
 	tw := tabwriter.NewWriter(w, 0, 2, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "COUNT\tSESSIONS\tREPAIRED\tLAST SEEN\tTITLE")
+	_, _ = fmt.Fprintln(tw, "COUNT\tSESSIONS\tLAST SEEN\tTITLE")
 	for _, p := range out.Patterns {
-		_, _ = fmt.Fprintf(tw, "%d\t%d\t%d\t%s\t%s\n", p.OccurrenceCount, p.SessionCount,
-			p.RepairedCount, sanitizeTerminal(p.LastSeenDate), sanitizeTerminal(p.Title))
+		_, _ = fmt.Fprintf(tw, "%d\t%d\t%s\t%s\n", p.OccurrenceCount, p.SessionCount,
+			sanitizeTerminal(p.LastSeenDate), sanitizeTerminal(p.Title))
 	}
-	if len(out.Repairs) == 0 {
-		return tw.Flush()
-	}
-	_, _ = fmt.Fprintln(tw, "\nSESSION\tFAILING MSG\tREPAIR MSG")
-	for _, r := range out.Repairs {
-		_, _ = fmt.Fprintf(tw, "%s\t%d\t%d\n", sanitizeTerminal(r.SessionID), r.FailingOrdinal, r.RepairOrdinal)
+	if len(out.Occurrences) > 0 {
+		_, _ = fmt.Fprintln(tw, "\nSESSION\tFAILING MSG")
+		for _, o := range out.Occurrences {
+			_, _ = fmt.Fprintf(tw, "%s\t%d\n", sanitizeTerminal(o.SessionID), o.FailingOrdinal)
+		}
 	}
 	return tw.Flush()
 }
