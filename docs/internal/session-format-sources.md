@@ -4594,7 +4594,7 @@ schemas keep their existing ordering behavior.
   metadata. Detail 404 responses count as skipped; 401 or
   `error.details.error_code` equal to `account_session_invalid` in a non-2xx
   response stop Sync with a sign-in error. Other detail failures stop Sync
-  after two chats fail in a row. Unchanged and skipped chats, successful
+  after five chats fail in a row. Unchanged and skipped chats, successful
   writes, 404s, and oversized responses reset the streak. See
   [Sync Claude.ai chats](https://agentsview.io/docs/chat-import/#sync-claudeai-chats)
   for failure handling. Organization responses must decode to an array; null
