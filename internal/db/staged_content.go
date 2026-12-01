@@ -472,7 +472,19 @@ func (db *DB) replaceSessionContentStaged(
 	if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
 		return err
 	}
-	if err := reconcileConversationMessagesTx(tx, sessionID, msgs, true, false); err != nil {
+	// The floor compares message rows only; loading tool content would undo
+	// the bounded memory staging exists for.
+	var stored []Message
+	active, err := conversationExportActiveTx(tx)
+	if err != nil {
+		return err
+	}
+	if hadStoredContent && active {
+		if stored, err = sessionMessageRowsTx(ctx, tx, sessionID); err != nil {
+			return err
+		}
+	}
+	if err := reconcileRewrittenConversationTx(tx, sessionID, stored, msgs, false); err != nil {
 		return err
 	}
 	if err := replaceSessionMessagesTxStaged(
