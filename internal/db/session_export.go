@@ -667,7 +667,7 @@ func sessionExportWatermarkQuery(
 	order string,
 ) (string, []any) {
 	if order == sessionExportIDOrder {
-		return `SELECT COALESCE(MAX(created_at), ''), 0 FROM sessions`, nil
+		return `SELECT COALESCE(MAX(id), ''), 0 FROM sessions`, nil
 	}
 	if source.materialized {
 		return `SELECT last_activity_at, last_activity_sort
@@ -840,7 +840,7 @@ func sessionExportRowsQuery(
 			cursor.LastActivitySort, cursor.LastActivitySort, cursor.LastID)
 	}
 	if cursor.Order == sessionExportIDOrder {
-		cursorWhere = where + " AND sessions.created_at <= ? AND sessions.id > ?"
+		cursorWhere = where + " AND sessions.id <= ? AND sessions.id > ?"
 		queryArgs = append(append([]any{}, args...), cursor.Watermark, cursor.LastID)
 		orderBy = "sessions.id ASC"
 	}

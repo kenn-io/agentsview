@@ -1898,6 +1898,30 @@ func TestSessionExportIDOrderPreexistingLateMatcher(t *testing.T) {
 	assert.Contains(t, seen, "z-running")
 }
 
+func TestSessionExportIDOrderBoundsNewSessions(t *testing.T) {
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+	for _, id := range []string{"a", "b", "c"} {
+		insertExportSession(t, d, Session{ID: id, Project: "alpha"})
+	}
+	result, err := d.ExportSessionSummaries(ctx, SessionExportOptions{SchemaVersion: export.SessionSummaryIDOrderSchemaVersion, Limit: 1})
+	require.NoError(t, err)
+	require.Equal(t, []string{"a"}, sessionExportRowIDs(result.Rows))
+	for _, id := range []string{"bb", "z"} {
+		insertExportSession(t, d, Session{ID: id, Project: "alpha"})
+	}
+	// Give the new sessions the same creation time as the starting set.
+	_, err = d.getWriter().ExecContext(ctx, `UPDATE sessions SET created_at = '2026-01-01T00:00:00.000Z'`)
+	require.NoError(t, err)
+	seen := []string{"a"}
+	for result.NextCursor != "" {
+		result, err = d.ExportSessionSummaries(ctx, SessionExportOptions{Cursor: result.NextCursor, UseCursorFilter: true, Limit: 1})
+		require.NoError(t, err)
+		seen = append(seen, sessionExportRowIDs(result.Rows)...)
+	}
+	assert.Equal(t, []string{"a", "b", "bb", "c"}, seen)
+}
+
 func TestSessionExportIDOrderContinuesDuringActivity(t *testing.T) {
 	d := testSessionExportDB(t)
 	ctx := t.Context()
