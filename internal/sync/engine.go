@@ -6669,15 +6669,14 @@ func (e *Engine) syncAllLocked(
 	}
 	var scopedDB map[parser.AgentType]*scopedDBDiscovery
 	if orderedFirstImport || pendingUpgrade {
-		var dbFiles []parser.DiscoveredFile
 		err := e.forEachFirstImportDBFile(ctx, scope, func(file parser.DiscoveredFile) {
 			if pendingUpgrade {
-				dbFiles = append(dbFiles, file)
 				group := getOrCreateScopedDBDiscovery(&scopedDB, file.Agent)
-				group.sources = append(group.sources, *file.ProviderSource)
+				group.sources = append(group.sources, file.ProviderSource)
+				all = append(all, file)
 				return
 			}
-			if wave == nil || !wave.partial {
+			if !wave.partial {
 				all = append(all, file)
 			} else if _, ok := wave.selected[firstImportSource{file.Agent, file.Path}]; ok {
 				all = append(all, file)
@@ -6689,24 +6688,6 @@ func (e *Engine) syncAllLocked(
 		})
 		if err != nil {
 			return SyncStats{Aborted: true, Warnings: []string{err.Error()}}
-		}
-		if pendingUpgrade && len(dbFiles) > 0 {
-			snapshot, err := e.loadSourceFreshnessSnapshot(ctx, dbFiles, false)
-			if err != nil {
-				return SyncStats{Aborted: true, Warnings: []string{err.Error()}}
-			}
-			for _, file := range dbFiles {
-				_, version, active, found := snapshot.State(string(file.Agent), e.effectiveSourcePath(file.Path))
-				if found && active && version >= db.CurrentDataVersion() {
-					continue
-				}
-				group := getOrCreateScopedDBDiscovery(&scopedDB, file.Agent)
-				if group.early == nil {
-					group.early = make(map[string]struct{})
-				}
-				group.early[file.Path] = struct{}{}
-				all = append(all, file)
-			}
 		}
 	}
 
@@ -6806,8 +6787,8 @@ func (e *Engine) syncAllLocked(
 	if pendingUpgrade && len(scopedDB) > 0 {
 		var earlyFiles []parser.DiscoveredFile
 		for agent, group := range scopedDB {
-			for path := range group.early {
-				earlyFiles = append(earlyFiles, parser.DiscoveredFile{Agent: agent, Path: path})
+			for _, source := range group.sources {
+				earlyFiles = append(earlyFiles, parser.DiscoveredFile{Agent: agent, Path: providerDiscoveredPath(*source)})
 			}
 		}
 		snapshot, err := e.loadSourceFreshnessSnapshot(ctx, earlyFiles, false)
@@ -7747,9 +7728,8 @@ func (e *Engine) expandSourceBaselinesByStoredAttribution(
 }
 
 type scopedDBDiscovery struct {
-	sources []parser.SourceRef
+	sources []*parser.SourceRef
 	err     error
-	early   map[string]struct{}
 	after   *db.SourceFreshnessSnapshot
 }
 
@@ -7868,13 +7848,11 @@ func (e *Engine) syncProviderDBBacked(
 			}
 		}
 		if cached != nil {
-			if _, attempted := cached.early[providerDiscoveredPath(source)]; attempted {
-				_, version, active, found := cached.after.State(string(agent), e.effectiveSourcePath(providerDiscoveredPath(source)))
-				if found && active && version >= db.CurrentDataVersion() {
-					return queueBaseline(source)
-				}
-				return nil
+			_, version, active, found := cached.after.State(string(agent), e.effectiveSourcePath(providerDiscoveredPath(source)))
+			if found && active && version >= db.CurrentDataVersion() {
+				return queueBaseline(source)
 			}
+			return nil
 		}
 		var piebaldFailure piebaldFailureLookup
 		piebaldRetry := false
@@ -7961,7 +7939,7 @@ func (e *Engine) syncProviderDBBacked(
 		err = discoverer.DiscoverEach(ctx, visit)
 	} else {
 		for _, source := range cached.sources {
-			if err = visit(source); err != nil {
+			if err = visit(*source); err != nil {
 				break
 			}
 		}
@@ -8146,7 +8124,7 @@ func (e *Engine) syncProviderDBBackedAgent(
 	}
 	if cached != nil {
 		// The ordered pass already counted the sources it attempted.
-		discovered = max(0, discovered-len(cached.early))
+		discovered = max(0, discovered-len(cached.sources))
 	}
 	advanceDBProgress(discovered, indexedMessages)
 	return ctx.Err() != nil
@@ -8289,6 +8267,9 @@ type collectAndBatchOptions struct {
 	flushOnNoWrite bool
 }
 
+// The collector clears pointer-bearing entries before reslicing completed batches
+// so their parsed messages and source metadata become collectible immediately,
+// rather than remaining live until overwritten or the pass returns.
 func (e *Engine) collectAndBatchWithOptions(
 	ctx context.Context,
 	results <-chan syncJob, total int, progressTotal int,
@@ -8309,6 +8290,7 @@ func (e *Engine) collectAndBatchWithOptions(
 	}
 
 	var pending []pendingWrite
+	scannedSinceFlush := 0
 	var pendingBytes int64
 	var pendingLeases []*parseRetentionLease
 	var pendingStaged []*codexStagingSink
@@ -8642,11 +8624,8 @@ func (e *Engine) collectAndBatchWithOptions(
 			progress.MessagesIndexed += outcome.writtenMessages
 			stats.messagesIndexed = progress.MessagesIndexed
 		}()
-		// The collector reuses these backing arrays for the next batch. Clear
-		// pointer-bearing entries before reslicing so the completed batch's
-		// parsed messages and source metadata become collectible immediately,
-		// rather than remaining live until the next batch overwrites every slot
-		// or the whole pass returns.
+		// Clear the completed batch before reusing its backing arrays.
+		scannedSinceFlush = 0
 		clear(pending)
 		pending = pending[:0]
 		clear(pendingLeases)
@@ -8711,6 +8690,7 @@ func (e *Engine) collectAndBatchWithOptions(
 			}
 			break
 		}
+		scannedSinceFlush++
 		if options.observeResult != nil {
 			options.observeResult(r)
 		}
@@ -8720,9 +8700,8 @@ func (e *Engine) collectAndBatchWithOptions(
 			drainResults(results, total-i-1)
 			goto flush
 		}
-		// A scoped upgrade may reach unchanged sources before filling a batch.
-		// Publish the refreshed rows before scanning the remaining backlog.
-		if options.flushOnNoWrite && len(pending) > 0 && (r.err != nil || r.skip || (len(r.results) == 0 && r.incremental == nil)) {
+		// Publish the first partial batch promptly, then limit refreshes while scanning unchanged sources.
+		if options.flushOnNoWrite && len(pending) > 0 && (scannedSinceFlush >= firstImportWaveSize || (stats.Synced == 0 && (r.err != nil || r.skip || (len(r.results) == 0 && r.incremental == nil)))) {
 			flushPending()
 		}
 		resultRetentionBytes := int64(0)
@@ -9208,7 +9187,7 @@ func (e *Engine) collectAndBatchWithOptions(
 					sourceFingerprint: r.sourceFingerprint,
 				})
 			}
-			if len(pending) >= pendingBatchLimit(ctx) ||
+			if len(pending) >= pendingBatchLimit(ctx) || (options.flushOnNoWrite && stats.Synced == 0 && len(pending) >= 10) ||
 				(archiveRetention &&
 					pendingRetentionBytes >= pendingRetentionLimit) ||
 				(!archiveRetention && (budget.underPressure() ||
