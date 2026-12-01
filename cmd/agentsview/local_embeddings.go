@@ -126,20 +126,15 @@ func lazyLocalEncoder(c config.VectorEmbeddingsConfig, name string, server confi
 		mu.Lock()
 		current := cached
 		mu.Unlock()
-		if current == nil {
-			endpoint, err := localEmbeddingEndpoint(ctx, embedlocal.Options{SkipOllama: server.Local})
-			if err != nil {
-				return "", err
-			}
-			mu.Lock()
-			current = cached
-			mu.Unlock()
-			if current == nil {
-				deployment := server
-				deployment.Endpoint = endpoint
-				return deployment.EmbedDeployment().Canonical()
-			}
+		if current != nil {
+			return current.Endpoint(ctx)
 		}
-		return current.Endpoint(ctx)
+		endpoint, err := localEmbeddingEndpoint(ctx, embedlocal.Options{SkipOllama: server.Local})
+		if err != nil {
+			return "", err
+		}
+		deployment := server
+		deployment.Endpoint = endpoint
+		return deployment.EmbedDeployment().Canonical()
 	}}
 }

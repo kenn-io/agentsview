@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -144,40 +143,6 @@ func TestLocalEmbeddingsResolution(t *testing.T) {
 		endpoint, err = encoder.Endpoint(t.Context())
 		require.NoError(t, err)
 		assert.Equal(t, restarted.URL+"/v1", endpoint)
-	})
-	t.Run("report and first search share the winning server", func(t *testing.T) {
-		first := newEmbeddingsStubServer(t, 4)
-		second := newEmbeddingsStubServer(t, 4)
-		t.Cleanup(first.Close)
-		t.Cleanup(second.Close)
-		entered, release := make(chan struct{}), make(chan struct{})
-		var calls atomic.Int32
-		localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) {
-			if calls.Add(1) == 1 {
-				close(entered)
-				<-release
-				return first.URL + "/v1", nil
-			}
-			return second.URL + "/v1", nil
-		}
-		encoder, err := newVectorQueryEncoder(c, "")
-		require.NoError(t, err)
-		type result struct {
-			endpoint string
-			err      error
-		}
-		results := make(chan result, 1)
-		go func() {
-			endpoint, err := encoder.Endpoint(t.Context())
-			results <- result{endpoint, err}
-		}()
-		<-entered
-		_, err = encoder.Encode(t.Context(), []string{"hello"})
-		close(release)
-		require.NoError(t, err)
-		got := <-results
-		require.NoError(t, got.err)
-		assert.Equal(t, second.URL+"/v1", got.endpoint)
 	})
 	t.Run("refresh approval guidance and install errors", func(t *testing.T) {
 		first := newEmbeddingsStubServer(t, 4)

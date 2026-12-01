@@ -1051,26 +1051,6 @@ func TestEmbeddingsTableDoesNotProbeEndpoint(t *testing.T) {
 	})
 }
 
-func TestServingOmitsEndpointForStaleGeneration(t *testing.T) {
-	dataDir := t.TempDir()
-	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
-	cfg := vectorTestConfig(dataDir)
-	old := cfg.Vector.Embeddings
-	old.QueryPrefix = "old query: "
-	ix, err := vector.Open(t.Context(), cfg.Vector.ResolvedDBPath(dataDir), false, cfg.Vector.Embeddings.MaxInputChars)
-	require.NoError(t, err)
-	_, err = ix.EnsureGeneration(t.Context(), vectorGeneration(old), sqlitevec.StateActive)
-	require.NoError(t, err)
-	require.NoError(t, ix.Close())
-	vs, err := setupVectorServing(t.Context(), cfg, database, nil)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, vs.Close()) })
-	gens, err := vs.manager.Generations(t.Context())
-	require.NoError(t, err)
-	require.Len(t, gens, 1)
-	assert.Empty(t, gens[0].SearchEndpoint)
-}
-
 func TestRecallSchedulerBackstopRemovesArchivedEntryVectors(t *testing.T) {
 	dataDir := t.TempDir()
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))

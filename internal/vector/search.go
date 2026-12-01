@@ -507,10 +507,10 @@ SELECT doc_key, ordinal, ordinal_end, subordinate
 func (ix *Index) StaleActive(
 	ctx context.Context, space embedmodel.Descriptor, wantRevision string,
 ) (bool, error) {
-	return ix.StaleActiveWithin(ctx, space, wantRevision, sameRevision)
+	return ix.StaleActiveWithin(ctx, space, wantRevision, func(completed, want string) bool {
+		return completed == want
+	})
 }
-
-func sameRevision(completed, want string) bool { return completed == want }
 
 // StaleActiveWithin is StaleActive with a caller-supplied revision test:
 // fresh(completed, want) reports whether an active generation completed at

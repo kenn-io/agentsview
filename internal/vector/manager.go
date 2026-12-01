@@ -228,7 +228,7 @@ type BuildTarget struct {
 
 // SearchReport describes the search that Generations reports on: Endpoint
 // returns its server, and RevisionFresh is the revision test search passes to
-// StaleActiveWithin (exact match when nil).
+// StaleActiveWithin.
 type SearchReport struct {
 	Endpoint      func(context.Context) (string, error)
 	RevisionFresh func(completed, want string) bool
@@ -433,10 +433,6 @@ func (m *Manager) Generations(ctx context.Context) ([]GenerationInfo, error) {
 	if err != nil || m.search.Endpoint == nil {
 		return gens, err
 	}
-	fresh := m.search.RevisionFresh
-	if fresh == nil {
-		fresh = sameRevision
-	}
 	for i := range gens {
 		if gens[i].State != "active" {
 			continue
@@ -445,7 +441,7 @@ func (m *Manager) Generations(ctx context.Context) ([]GenerationInfo, error) {
 		if targetErr != nil {
 			break
 		}
-		stale, staleErr := m.ix.generationStale(ctx, gens[i].key, target.Space, target.CorpusRevision, fresh)
+		stale, staleErr := m.ix.generationStale(ctx, gens[i].key, target.Space, target.CorpusRevision, m.search.RevisionFresh)
 		if staleErr == nil && !stale {
 			endpoint, endpointErr := m.search.Endpoint(ctx)
 			if endpointErr == nil {

@@ -276,13 +276,11 @@ func (s *Server) humaEmbeddingsGenerations(
 	if manager == nil {
 		return nil, s.embeddingsUnavailableError()
 	}
-	var gens []vector.GenerationInfo
-	var err error
+	list := manager.Generations
 	if in.OmitSearchEndpoint {
-		gens, err = manager.GenerationsWithoutEndpoint(ctx)
-	} else {
-		gens, err = manager.Generations(ctx)
+		list = manager.GenerationsWithoutEndpoint
 	}
+	gens, err := list(ctx)
 	if err != nil {
 		return nil, internalError("list embedding generations", err)
 	}
