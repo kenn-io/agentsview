@@ -111,8 +111,7 @@ func (f *lazyFTS) restore(ctx context.Context) error {
 	if f.onIndexing != nil {
 		f.onIndexing()
 	}
-	// Rebuild after cancellation too, or search stays broken until restart.
-	if err := f.sus.RebuildFTS(context.WithoutCancel(ctx)); err != nil {
+	if err := f.sus.RebuildFTS(ctx); err != nil {
 		return fmt.Errorf("rebuilding FTS index: %w", err)
 	}
 	return nil
@@ -126,8 +125,11 @@ func (f *lazyFTS) restore(ctx context.Context) error {
 // User-renamed display names are preserved. Excluded (deleted)
 // sessions are counted as skipped. Refused conversations are
 // counted as errors and listed in Refusals with a reason.
+// restoreCtx keeps search restoration alive after import cancellation and can
+// stop it when the owner shuts down.
 func ImportClaudeAIWithOptions(
 	ctx context.Context,
+	restoreCtx context.Context,
 	store db.Store,
 	r io.Reader,
 	cb *ImportCallbacks,
@@ -136,7 +138,7 @@ func ImportClaudeAIWithOptions(
 ) (stats ImportStats, retErr error) {
 	fts := newLazyFTS(ctx, store, cb.indexing)
 	defer func() {
-		if err := fts.restore(ctx); err != nil {
+		if err := fts.restore(restoreCtx); err != nil {
 			retErr = errors.Join(retErr, err)
 		}
 	}()
@@ -343,9 +345,11 @@ func (a *assetResolverAdapter) Copy(
 // the store. Existing sessions are extended when the export contains
 // their archived messages followed by new ones; see
 // upsertChatGPTConversation. Sessions opts lists may be replaced when
-// that import refuses them (see ImportOptions).
+// that import refuses them (see ImportOptions). restoreCtx keeps search
+// restoration alive after import cancellation and can stop it at shutdown.
 func ImportChatGPTWithOptions(
 	ctx context.Context,
+	restoreCtx context.Context,
 	store db.Store,
 	dir string,
 	assetsDir string,
@@ -355,7 +359,7 @@ func ImportChatGPTWithOptions(
 ) (stats ImportStats, retErr error) {
 	fts := newLazyFTS(ctx, store, cb.indexing)
 	defer func() {
-		if err := fts.restore(ctx); err != nil {
+		if err := fts.restore(restoreCtx); err != nil {
 			retErr = errors.Join(retErr, err)
 		}
 	}()

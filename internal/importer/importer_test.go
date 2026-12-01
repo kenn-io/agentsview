@@ -1922,7 +1922,7 @@ func (f chatGPTReplaceFixture) write(t *testing.T, data string) {
 
 func (f chatGPTReplaceFixture) importWith(t *testing.T, store db.Store, replace ...string) ImportStats {
 	t.Helper()
-	stats, err := ImportChatGPTWithOptions(t.Context(), store, f.dir, f.assetsDir, nil, ImportOptions{Replace: replace})
+	stats, err := ImportChatGPTWithOptions(t.Context(), t.Context(), store, f.dir, f.assetsDir, nil, ImportOptions{Replace: replace})
 	require.NoError(t, err)
 	return stats
 }
@@ -2079,7 +2079,7 @@ func TestImportClaudeAIReplace(t *testing.T) {
 	}
 	replace := func(t *testing.T, d *db.DB) ImportStats {
 		t.Helper()
-		stats, err := ImportClaudeAIWithOptions(t.Context(), d,
+		stats, err := ImportClaudeAIWithOptions(t.Context(), t.Context(), d,
 			strings.NewReader(claudeAIConversationWithMessages(t, 2)), nil,
 			ImportOptions{Replace: []string{id}})
 		require.NoError(t, err)

@@ -30,7 +30,7 @@ func ImportClaudeAI(
 	cb *ImportCallbacks,
 	machine ...string,
 ) (ImportStats, error) {
-	return ImportClaudeAIWithOptions(ctx, store, r, cb, ImportOptions{}, machine...)
+	return ImportClaudeAIWithOptions(ctx, context.WithoutCancel(ctx), store, r, cb, ImportOptions{}, machine...)
 }
 
 // ImportChatGPT imports a ChatGPT export directory with default options; see ImportChatGPTWithOptions.
@@ -42,7 +42,7 @@ func ImportChatGPT(
 	cb *ImportCallbacks,
 	machine ...string,
 ) (ImportStats, error) {
-	return ImportChatGPTWithOptions(ctx, store, dir, assetsDir, cb, ImportOptions{}, machine...)
+	return ImportChatGPTWithOptions(ctx, context.WithoutCancel(ctx), store, dir, assetsDir, cb, ImportOptions{}, machine...)
 }
 
 // sessionReplacer is the archive capability replace mode needs.

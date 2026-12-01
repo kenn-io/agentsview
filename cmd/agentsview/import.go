@@ -124,7 +124,7 @@ func runClaudeAIImport(
 	defer f.Close()
 
 	return importer.ImportClaudeAIWithOptions(
-		ctx, database, f, &importer.ImportCallbacks{
+		ctx, context.WithoutCancel(ctx), database, f, &importer.ImportCallbacks{
 			OnProgress: func(s importer.ImportStats) {
 				n := s.Imported + s.Updated + s.Skipped
 				fmt.Fprintf(
@@ -147,7 +147,7 @@ func runChatGPTImport(
 	dir, assetsDir, machine string, replace []string,
 ) (importer.ImportStats, error) {
 	return importer.ImportChatGPTWithOptions(
-		ctx, database, dir, assetsDir,
+		ctx, context.WithoutCancel(ctx), database, dir, assetsDir,
 		&importer.ImportCallbacks{
 			OnProgress: func(s importer.ImportStats) {
 				n := s.Imported + s.Skipped
