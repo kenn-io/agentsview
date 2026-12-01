@@ -2259,7 +2259,7 @@
   "worktree_layout_repo_dot_worktrees": "{repo}.worktrees/{branch}",
   "worktree_layout_pattern": "Şablon",
   "worktree_pattern": "Şablon",
-  "worktree_pattern_hint": "Ana qovluğun altındakı qovluqlar. {placeholder} layihə adıdır; * bir qovluq daxilində istənilən mətnə uyğun gəlir.",
+  "worktree_pattern_hint": "Hər qovluq adında * istənilən mətnə uyğun gəlir, {placeholder} isə ən qısa uyğunluğu seçir. {placeholder}.* nümunəsi next.js.feature qovluğunu next layihəsinə aid edir. Repozitoriya adlarında işlənməyən ayırıcı seçin.",
   "worktree_pattern_required": "Şablon uyğunlaşdırmaları üçün tələb olunur.",
   "worktree_project_derived_pattern": "{placeholder} ilə uyğun gələn qovluqdan müəyyən edilir.",
   "worktree_config_rule": "config.toml",

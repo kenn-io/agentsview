@@ -2271,7 +2271,7 @@
   "worktree_layout_repo_dot_worktrees": "{repo}.worktrees/{branch}",
   "worktree_layout_pattern": "Motif",
   "worktree_pattern": "Motif",
-  "worktree_pattern_hint": "Dossiers sous le répertoire parent. {placeholder} est le nom du projet ; * correspond à n'importe quel texte dans un dossier.",
+  "worktree_pattern_hint": "Dans chaque nom de dossier, * accepte n’importe quel texte et {placeholder} retient la correspondance la plus courte. Avec {placeholder}.*, next.js.feature est associé au projet next. Choisissez un séparateur absent des noms de vos dépôts.",
   "worktree_pattern_required": "Obligatoire pour les mappages par motif.",
   "worktree_project_derived_pattern": "Dérivé du dossier qui correspond à {placeholder}.",
   "worktree_config_rule": "config.toml",

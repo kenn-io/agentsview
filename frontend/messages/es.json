@@ -2274,7 +2274,7 @@
   "worktree_layout_repo_dot_worktrees": "{repo}.worktrees/{branch}",
   "worktree_layout_pattern": "Patrón",
   "worktree_pattern": "Patrón",
-  "worktree_pattern_hint": "Carpetas dentro del directorio principal. {placeholder} es el nombre del proyecto; * coincide con cualquier texto dentro de una carpeta.",
+  "worktree_pattern_hint": "En cada nombre de carpeta, * coincide con cualquier texto y {placeholder} toma la coincidencia más corta. Con {placeholder}.*, next.js.feature se asigna a next. Elige un separador que no aparezca en los nombres de tus repositorios.",
   "worktree_pattern_required": "Obligatorio para las asignaciones por patrón.",
   "worktree_project_derived_pattern": "Derivado de la carpeta que coincide con {placeholder}.",
   "worktree_config_rule": "config.toml",

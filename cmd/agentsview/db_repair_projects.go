@@ -80,6 +80,7 @@ func missingWorktreeIdentityError(ctx context.Context, cfg config.Config) error 
 	} else if err != nil {
 		return fmt.Errorf(unreadable, err)
 	}
+	applyClassifierConfig(cfg)
 	database, err := db.OpenReadOnly(ctx, cfg.DBPath)
 	if err != nil {
 		return fmt.Errorf(unreadable, err)

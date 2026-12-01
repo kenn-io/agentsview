@@ -201,7 +201,7 @@ func TestDBRepairProjectsMissingIdentityWithoutReadableArchive(t *testing.T) {
 	require.ErrorContains(t, err, "restore the original telemetry-install-id file")
 	assert.Contains(t, err.Error(), "agentsview db adopt-machine")
 	assert.NotContains(t, err.Error(), "start AgentsView once")
-	assert.NotNil(t, errors.Unwrap(err))
+	assert.Error(t, errors.Unwrap(err))
 }
 
 func TestRepositoryProjectUpgradeUsesConfiguredWorktreeMappings(t *testing.T) {

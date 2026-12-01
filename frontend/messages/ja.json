@@ -2241,7 +2241,7 @@
   "worktree_layout_repo_dot_worktrees": "{repo}.worktrees/{branch}",
   "worktree_layout_pattern": "パターン",
   "worktree_pattern": "パターン",
-  "worktree_pattern_hint": "親ディレクトリ配下のフォルダー。{placeholder} はプロジェクト名、* は 1 つのフォルダー内の任意の文字列に一致します。",
+  "worktree_pattern_hint": "フォルダー名の中で、* は任意の文字列に一致し、{placeholder} は最短の一致をプロジェクト名にします。たとえば {placeholder}.* では next.js.feature は next に分類されます。リポジトリ名に含まれない区切り文字を選んでください。",
   "worktree_pattern_required": "パターン マッピングでは必須です。",
   "worktree_project_derived_pattern": "{placeholder} に一致するフォルダーから派生します。",
   "worktree_config_rule": "config.toml",

@@ -2172,7 +2172,7 @@
   "worktree_layout_repo_dot_worktrees": "{repo}.worktrees/{branch}",
   "worktree_layout_pattern": "패턴",
   "worktree_pattern": "패턴",
-  "worktree_pattern_hint": "상위 디렉터리 아래의 폴더입니다. {placeholder}는 프로젝트 이름이고, *는 한 폴더 안의 모든 텍스트와 일치합니다.",
+  "worktree_pattern_hint": "폴더 이름에서 *는 임의의 문자열과 일치하고 {placeholder}는 가장 짧게 일치하는 부분을 프로젝트 이름으로 사용합니다. 예를 들어 {placeholder}.* 패턴은 next.js.feature를 next로 분류합니다. 저장소 이름에 없는 구분자를 선택하세요.",
   "worktree_pattern_required": "패턴 매핑에 필요합니다.",
   "worktree_project_derived_pattern": "{placeholder}와 일치하는 폴더에서 파생됩니다.",
   "worktree_config_rule": "config.toml",
