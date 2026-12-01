@@ -475,6 +475,9 @@ func (s *Sync) pushWithOptions(
 					"missing; PG was reset, forcing full push",
 			)
 			lastPush = ""
+			if err := state.SetSyncState(ctx, setAsideStateKey, ""); err != nil {
+				return result, err
+			}
 			full = true
 			noteFull("PG push marker missing")
 			if len(legacyMarkerMachines) == 0 {
@@ -691,6 +694,30 @@ func (s *Sync) pushWithOptions(
 			}
 		}
 	}
+	setAside, err := readSetAsideSessions(ctx, state)
+	if err != nil {
+		return result, err
+	}
+	if err := setAside.prune(ctx, s.local); err != nil {
+		return result, err
+	}
+	failedSessions := make(map[string]struct{})
+	for id, entry := range setAside {
+		if entry.Failures >= setAsideLimit {
+			failedSessions[id] = struct{}{}
+		}
+	}
+	if !opts.Full {
+		for id := range sessionByID {
+			if setAside.isSetAside(id, sessionFingerprints[id]) {
+				delete(sessionByID, id)
+				failedSessions[id] = struct{}{}
+				log.Printf("pgsync: session %s set aside after repeated failures", id)
+			} else {
+				delete(failedSessions, id)
+			}
+		}
+	}
 	// Sessions the interrupted run committed still belong in the boundary
 	// state this push records, since PG holds them at these fingerprints.
 	var runCommitted []db.Session
@@ -716,7 +743,7 @@ func (s *Sync) pushWithOptions(
 
 	if len(sessions) == 0 {
 		if err := s.savePushState(ctx, state, lastPush, cutoff, runCommitted,
-			priorFingerprints, sessionFingerprints, result.Errors,
+			priorFingerprints, sessionFingerprints, result.Errors, setAside,
 		); err != nil {
 			return result, err
 		}
@@ -777,7 +804,7 @@ func (s *Sync) pushWithOptions(
 		}
 		result.Vectors, err = s.runVectorPushPhase(
 			ctx, full || opts.FullVectors, vectorScope,
-			opts.LastReconciledVectorGeneration, nil, onProgress,
+			opts.LastReconciledVectorGeneration, failedSessions, onProgress,
 		)
 		if err != nil {
 			return result, err
@@ -793,7 +820,6 @@ func (s *Sync) pushWithOptions(
 	// Sessions whose individual retry also failed: their PG sessions/messages
 	// rows are stale or absent, so the vector phase must not push their newer
 	// local vectors ahead of them.
-	var failedSessions map[string]struct{}
 	batchSize := 50
 	if s.pushBatchSize > 0 {
 		batchSize = s.pushBatchSize
@@ -832,12 +858,14 @@ func (s *Sync) pushWithOptions(
 					result.SkippedConflicts += sr.skippedConflicts
 				} else {
 					result.Errors++
-					if failedSessions == nil {
-						failedSessions = make(map[string]struct{})
-					}
+					setAside.recordFailure(sess.ID, sessionFingerprints[sess.ID], sr.failure, time.Now())
 					failedSessions[sess.ID] = struct{}{}
 				}
 			}
+		}
+		for _, sess := range pushed[committedBefore:] {
+			delete(setAside, sess.ID)
+			delete(failedSessions, sess.ID)
 		}
 		if err := run.recordSessions(
 			ctx, pushed[committedBefore:], sessionFingerprints,
@@ -860,7 +888,7 @@ func (s *Sync) pushWithOptions(
 
 	if err := s.savePushState(ctx, state, lastPush, cutoff,
 		append(pushed, runCommitted...), priorFingerprints, sessionFingerprints,
-		result.Errors,
+		result.Errors, setAside,
 	); err != nil {
 		return result, err
 	}
@@ -1397,6 +1425,7 @@ func (s *Sync) pushMarkerID(ctx context.Context) (string, error) {
 }
 
 type batchResult struct {
+	failure          error
 	ok               bool
 	sessions         int
 	messages         int
@@ -1535,7 +1564,7 @@ func (s *Sync) pushBatchAttempt(
 				log.Printf("pgsync: friction metadata %s: %v", sess.ID, err)
 				_ = tx.Rollback()
 				*pushed = (*pushed)[:len(*pushed)-n]
-				return batchResult{}, nil
+				return batchResult{failure: err}, nil
 			}
 		}
 		imageRows, err := s.local.SessionImageTextRows(ctx, sess.ID)
@@ -1543,7 +1572,7 @@ func (s *Sync) pushBatchAttempt(
 			log.Printf("pgsync: reading local image text %s: %v", sess.ID, err)
 			_ = tx.Rollback()
 			*pushed = (*pushed)[:len(*pushed)-n]
-			return batchResult{}, nil
+			return batchResult{failure: err}, nil
 		}
 		mirrored := sess
 		mirrored.DataVersion = db.MirrorDataVersion(sess.DataVersion, len(imageRows) > 0)
@@ -1564,7 +1593,7 @@ func (s *Sync) pushBatchAttempt(
 			)
 			_ = tx.Rollback()
 			*pushed = (*pushed)[:len(*pushed)-n]
-			return batchResult{}, nil
+			return batchResult{failure: err}, nil
 		}
 
 		msgCount, messagesChanged, err := s.pushMessages(
@@ -1578,7 +1607,7 @@ func (s *Sync) pushBatchAttempt(
 			)
 			_ = tx.Rollback()
 			*pushed = (*pushed)[:len(*pushed)-n]
-			return batchResult{}, nil
+			return batchResult{failure: err}, nil
 		}
 
 		findingsChanged, err := s.pushSecretFindings(ctx, tx, sess.ID)
@@ -1589,21 +1618,21 @@ func (s *Sync) pushBatchAttempt(
 			)
 			_ = tx.Rollback()
 			*pushed = (*pushed)[:len(*pushed)-n]
-			return batchResult{}, nil
+			return batchResult{failure: err}, nil
 		}
 		commitLinksChanged, err := s.pushCommitLinks(ctx, tx, sess.ID)
 		if err != nil {
 			log.Printf("pgsync: commit links %s: %v", sess.ID, err)
 			_ = tx.Rollback()
 			*pushed = (*pushed)[:len(*pushed)-n]
-			return batchResult{}, nil
+			return batchResult{failure: err}, nil
 		}
 		imageTextChanged, err := s.pushImageText(ctx, tx, sess.ID, imageRows)
 		if err != nil {
 			log.Printf("pgsync: image text %s: %v", sess.ID, err)
 			_ = tx.Rollback()
 			*pushed = (*pushed)[:len(*pushed)-n]
-			return batchResult{}, nil
+			return batchResult{failure: err}, nil
 		}
 		frictionChanged := false
 		if !frictionUnchanged {
@@ -1612,7 +1641,7 @@ func (s *Sync) pushBatchAttempt(
 				log.Printf("pgsync: friction findings %s: %v", sess.ID, err)
 				_ = tx.Rollback()
 				*pushed = (*pushed)[:len(*pushed)-n]
-				return batchResult{}, nil
+				return batchResult{failure: err}, nil
 			}
 		}
 
@@ -1624,7 +1653,7 @@ func (s *Sync) pushBatchAttempt(
 			)
 			_ = tx.Rollback()
 			*pushed = (*pushed)[:len(*pushed)-n]
-			return batchResult{}, nil
+			return batchResult{failure: err}, nil
 		}
 
 		sessionTotalChanged, err := s.replaceSessionUsageTotal(ctx, tx, sess.ID)
@@ -1635,7 +1664,7 @@ func (s *Sync) pushBatchAttempt(
 			)
 			_ = tx.Rollback()
 			*pushed = (*pushed)[:len(*pushed)-n]
-			return batchResult{}, nil
+			return batchResult{failure: err}, nil
 		}
 
 		// Publish findings, commit links, image text, friction, plan usage,
@@ -1655,7 +1684,7 @@ func (s *Sync) pushBatchAttempt(
 				)
 				_ = tx.Rollback()
 				*pushed = (*pushed)[:len(*pushed)-n]
-				return batchResult{}, nil
+				return batchResult{failure: err}, nil
 			}
 		}
 
@@ -1682,7 +1711,7 @@ func (s *Sync) pushBatchAttempt(
 			"pgsync: batch commit failed: %v", err,
 		)
 		*pushed = (*pushed)[:len(*pushed)-n]
-		return batchResult{}, nil
+		return batchResult{failure: err}, nil
 	}
 	return batchResult{ok: true, sessions: n, messages: msgs, skippedConflicts: skippedConflicts}, nil
 }
@@ -1749,6 +1778,9 @@ func finalizeFilteredPushState(ctx context.Context,
 // clearPushState resets the active watermark and boundary state so
 // that the next push for this sync-state scope starts from scratch.
 func clearPushState(ctx context.Context, local syncStateStore) error {
+	if err := local.SetSyncState(ctx, setAsideStateKey, ""); err != nil {
+		return err
+	}
 	if err := local.SetSyncState(ctx,
 		lastPushBoundaryStateKey, "",
 	); err != nil {
@@ -2051,8 +2083,16 @@ func (s *Sync) savePushState(ctx context.Context,
 	priorFingerprints map[string]string,
 	sessionFingerprints map[string]string,
 	sessionErrors int,
+	setAside setAsideSessions,
 ) error {
 	batch := newSyncStateBatch()
+	raw, err := json.Marshal(setAside)
+	if err != nil {
+		return err
+	}
+	if err := batch.SetSyncState(ctx, setAsideStateKey, string(raw)); err != nil {
+		return err
+	}
 	// Filtered pushes use filter-scoped sync state, so they can advance
 	// their own watermark without moving the unfiltered/global cursor.
 	finalize := finalizeUnfilteredPushState
@@ -2074,7 +2114,7 @@ func (s *Sync) savePushState(ctx context.Context,
 	if !ok {
 		return fmt.Errorf("sync state store %T cannot save push state in one transaction", state)
 	}
-	err := writer.SetSyncStatesForDatabase(ctx, s.databaseGeneration, batch.values)
+	err = writer.SetSyncStatesForDatabase(ctx, s.databaseGeneration, batch.values)
 	if errors.Is(err, db.ErrDatabaseReplaced) {
 		return errors.New("the local archive was rebuilt while this push ran. " +
 			"The next push will resend every session")

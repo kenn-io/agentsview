@@ -526,6 +526,8 @@ watcher. Both work as described for
 [`clickhouse status`](/docs/clickhouse-sync/#agentsview-clickhouse-status); the
 record is `pg-watch-health.json`.
 
+A session refused on three consecutive pushes with unchanged content is set aside. Later pushes continue with other sessions. Status lists each set-aside session and its last error. Editing the session or running `pg push --full` retries it.
+
 Output:
 
 ```
@@ -541,6 +543,7 @@ PG messages: 47291
 | Last push   | Timestamp of last successful push ("never" if no push yet) |
 | PG sessions | Total session count in PostgreSQL (all machines)           |
 | PG messages | Total message count in PostgreSQL (all machines)           |
+| Set aside | Session ID, time of first failure, and last error |
 
 <a id="agentsview-pg-service"></a>
 

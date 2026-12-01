@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"sort"
 	"strconv"
+	"strings"
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -252,12 +254,32 @@ func (b Backend) Status(
 	if err != nil {
 		return storage.ReplicaStatus{}, err
 	}
-	return storage.ReplicaStatus{Rows: []storage.StatusRow{
+	rows := []storage.StatusRow{
 		{Label: "Machine:", Value: status.Machine},
 		{Label: "Last push:", Value: db.ValueOrNever(status.LastPushAt)},
 		{Label: "PG sessions:", Value: strconv.Itoa(status.PGSessions)},
 		{Label: "PG messages:", Value: strconv.Itoa(status.PGMessages)},
-	}}, nil
+	}
+	if local != nil {
+		entries, err := ReadSetAsideSessions(ctx, local, target.SyncStateTarget(), projects, excludeProjects)
+		if err != nil {
+			log.Printf("warning: reading set-aside sessions: %v", err)
+		} else {
+			ids := make([]string, 0, len(entries))
+			for id, entry := range entries {
+				if entry.Failures >= setAsideLimit {
+					ids = append(ids, id)
+				}
+			}
+			sort.Strings(ids)
+			for _, id := range ids {
+				entry := entries[id]
+				first, _, _ := strings.Cut(entry.LastError, "\n")
+				rows = append(rows, storage.StatusRow{Label: "Set aside:", Value: fmt.Sprintf("%s (since %s): %s", id, entry.Since.Local().Format("2006-01-02 15:04"), first)})
+			}
+		}
+	}
+	return storage.ReplicaStatus{Rows: rows}, nil
 }
 
 // LastPushAt reads the per-target watermark PostgreSQL pushes keep in the

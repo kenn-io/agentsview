@@ -348,3 +348,53 @@ func TestErroredFullPushRunDroppedWhenNoFullPushRequired(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, stored, "the errored run record is cleared")
 }
+
+func TestPushSetsAsideRefusedSession(t *testing.T) {
+	f := newResumeFixture(t)
+	_, err := f.pg.ExecContext(t.Context(), `CREATE FUNCTION refuse_session() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id = 'mid' THEN RAISE EXCEPTION 'refused'; END IF; RETURN NEW; END $$; CREATE TRIGGER refuse_session BEFORE INSERT OR UPDATE ON sessions FOR EACH ROW EXECUTE FUNCTION refuse_session()`)
+	require.NoError(t, err)
+	s := f.sync()
+	for i := 0; i < 3; i++ {
+		result, err := s.Push(t.Context(), false, nil)
+		require.NoError(t, err)
+		assert.Equal(t, 1, result.Errors)
+		watermark, err := f.local.GetSyncState(t.Context(), "last_push_at")
+		require.NoError(t, err)
+		assert.Empty(t, watermark)
+	}
+	result, err := s.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	assert.Zero(t, result.Errors)
+	watermark, err := f.local.GetSyncState(t.Context(), "last_push_at")
+	require.NoError(t, err)
+	assert.NotEmpty(t, watermark)
+	entries, err := readSetAsideSessions(t.Context(), f.local)
+	require.NoError(t, err)
+	assert.Equal(t, 3, entries["mid"].Failures)
+	assert.Contains(t, entries["mid"].LastError, "refused")
+	status, err := (Backend{}).Status(t.Context(), f.local, storage.ConfiguredReplica{Target: storage.ReplicaTarget{
+		URL: testPGSchemaURL(t, f.schema), Schema: f.schema, MachineName: "machine", AllowInsecure: true,
+	}}, nil, nil)
+	require.NoError(t, err)
+	require.Len(t, status.Rows, 5)
+	assert.Equal(t, "Set aside:", status.Rows[4].Label)
+	assert.Contains(t, status.Rows[4].Value, "mid (since ")
+	assert.Contains(t, status.Rows[4].Value, "refused")
+	result, err = s.Push(t.Context(), true, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, result.Errors)
+	_, err = f.pg.ExecContext(t.Context(), `DROP TRIGGER refuse_session ON sessions`)
+	require.NoError(t, err)
+	sess, err := f.local.GetSession(t.Context(), "mid")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	sess.Project = "changed"
+	require.NoError(t, f.local.UpsertSession(t.Context(), *sess))
+	result, err = s.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	assert.Zero(t, result.Errors)
+	assert.Equal(t, 1, result.SessionsPushed)
+	entries, err = readSetAsideSessions(t.Context(), f.local)
+	require.NoError(t, err)
+	assert.Empty(t, entries)
+}
