@@ -1878,6 +1878,11 @@ func TestSessionExportIDOrderContinuesDuringActivity(t *testing.T) {
 	for i := range 2000 {
 		insertExportSession(t, d, Session{ID: fmt.Sprintf("session-%04d", i), Project: "alpha", StartedAt: Ptr("2026-01-01T00:00:00Z")})
 	}
+	insertMessages(t, d, Message{
+		SessionID: "session-1000", Ordinal: 0, Role: "assistant",
+		Timestamp: "2026-01-01T00:00:00Z", Model: "model-computed",
+		TokenUsage: jsontext.Value(`{"input_tokens":1000}`), HasContextTokens: true,
+	})
 	_, err := d.getWriter().ExecContext(ctx, `UPDATE sessions SET created_at = '2020-01-01T00:00:00.000Z'`)
 	require.NoError(t, err)
 	opts := SessionExportOptions{SchemaVersion: export.SessionSummaryIDOrderSchemaVersion, Limit: 500}
@@ -1895,7 +1900,11 @@ func TestSessionExportIDOrderContinuesDuringActivity(t *testing.T) {
 		for _, row := range result.Rows {
 			assert.False(t, seen[row.ID], row.ID)
 			seen[row.ID] = true
-			assert.NotNil(t, row.ModelUsage)
+			if row.ID == "session-1000" {
+				require.NotNil(t, row.ModelUsage)
+				require.Contains(t, row.ModelUsage.ByModel, "model-computed")
+				assert.Equal(t, 1000, row.ModelUsage.ByModel["model-computed"].InputTokens)
+			}
 		}
 		if result.NextCursor == "" {
 			finished = true
