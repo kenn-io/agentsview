@@ -23,6 +23,9 @@ import (
 
 const testHTTPIdle = 400 * time.Millisecond
 
+// NewTestHTTPIdleClient lets the external integration test exercise the real client.
+func NewTestHTTPIdleClient(idle time.Duration) *http.Client { return newHTTPClient(idle) }
+
 func TestRemoteSyncSilentReleasesLocalSync(t *testing.T) {
 	remote := newMirrorTestRemote(t)
 	remote.writeSession(t, "remote.jsonl", time.Now(), "remote session")
