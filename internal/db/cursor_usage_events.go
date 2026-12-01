@@ -126,7 +126,7 @@ func (db *DB) RecordCursorAccountPoll(ctx context.Context, assignments map[strin
 	stamp := polledAt.UTC().Format("2006-01-02T15:04:05.000000Z")
 	return db.Update(ctx, func(tx *sql.Tx) error {
 		// A refresh stamped by a clock that ran ahead can't outrank this one; keep those stamps' order, below it.
-		rows, err := tx.QueryContext(ctx, `SELECT account_polled_at FROM cursor_usage_events WHERE account_polled_at > ? UNION SELECT polled_at FROM cursor_account_polls WHERE polled_at > ? ORDER BY 1 DESC`, stamp, stamp)
+		rows, err := tx.QueryContext(ctx, `SELECT account_polled_at FROM cursor_usage_events WHERE account_polled_at >= ? UNION SELECT polled_at FROM cursor_account_polls WHERE polled_at >= ? ORDER BY 1 DESC`, stamp, stamp)
 		if err != nil {
 			return fmt.Errorf("reading future Cursor poll stamps: %w", err)
 		}
@@ -171,13 +171,19 @@ func (db *DB) RecordCursorAccountPoll(ctx context.Context, assignments map[strin
 				return err
 			}
 		}
-		for i := len(stamps) - 1; i >= 0; i-- {
-			future := stamps[i]
-			adjusted := polledAt.UTC().Truncate(time.Microsecond).Add(-time.Duration(i+1) * time.Microsecond).Format("2006-01-02T15:04:05.000000Z")
-			if _, err := tx.ExecContext(ctx, `UPDATE cursor_usage_events SET account_polled_at = ? WHERE account_polled_at = ?`, adjusted, future); err != nil {
+		if len(stamps) > 0 {
+			mapping := make(map[string]string, len(stamps))
+			for i, old := range stamps {
+				mapping[old] = polledAt.UTC().Truncate(time.Microsecond).Add(-time.Duration(i+1) * time.Microsecond).Format("2006-01-02T15:04:05.000000Z")
+			}
+			encoded, err := json.Marshal(mapping)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `WITH mapping AS MATERIALIZED (SELECT key AS old, value AS new FROM json_each(?)) UPDATE cursor_usage_events SET account_polled_at = mapping.new FROM mapping WHERE account_polled_at = mapping.old`, string(encoded)); err != nil {
 				return fmt.Errorf("adjusting Cursor event poll stamp: %w", err)
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE cursor_account_polls SET polled_at = ? WHERE polled_at = ?`, adjusted, future); err != nil {
+			if _, err := tx.ExecContext(ctx, `WITH mapping AS MATERIALIZED (SELECT key AS old, value AS new FROM json_each(?)) UPDATE cursor_account_polls SET polled_at = mapping.new FROM mapping WHERE polled_at = mapping.old`, string(encoded)); err != nil {
 				return fmt.Errorf("adjusting Cursor account poll stamp: %w", err)
 			}
 		}
