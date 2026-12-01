@@ -700,23 +700,35 @@ func TestDataStripImagesReadOnlyArchive(t *testing.T) {
 }
 
 func TestDataCompactEndpointUsesDaemonRunner(t *testing.T) {
-	called := false
-	te := setupWithServerOpts(t, []server.Option{
-		server.WithLocalCompactRunner(func(
-			_ context.Context, options db.CompactOptions,
-		) (db.CompactResult, error) {
-			called = true
-			assert.Empty(t, options.StagingDir,
-				"the daemon must not accept a client-controlled staging path")
-			return db.CompactResult{ReclaimedBytes: 42}, nil
-		}),
-	})
-	w := te.post(t, "/api/v1/data/compact", `{}`)
-	assertStatus(t, w, http.StatusOK)
-	assert.True(t, called)
-	var result db.CompactResult
-	decodeInto(t, w, &result)
-	assert.Equal(t, int64(42), result.ReclaimedBytes)
+	for _, accept := range []string{"application/json", "text/event-stream"} {
+		t.Run(accept, func(t *testing.T) {
+			called := false
+			te := setupWithServerOpts(t, []server.Option{server.WithLocalCompactRunner(func(_ context.Context, options db.CompactOptions) (db.CompactResult, error) {
+				called = true
+				assert.Empty(t, options.StagingDir)
+				if options.Progress != nil {
+					options.Progress(db.CompactProgress{Phase: "building", Bytes: 42, TotalBytes: 100})
+				}
+				return db.CompactResult{ReclaimedBytes: 42}, nil
+			})})
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/data/compact", strings.NewReader(`{}`))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Accept", accept)
+			w := httptest.NewRecorder()
+			te.handler.ServeHTTP(w, req)
+			assertStatus(t, w, http.StatusOK)
+			assert.True(t, called)
+			if accept == "text/event-stream" {
+				assert.Contains(t, w.Body.String(), `"phase":"building","bytes":42,"total_bytes":100`)
+				assert.Contains(t, w.Body.String(), "event: done")
+				assert.Contains(t, w.Body.String(), `"reclaimed_bytes":42`)
+			} else {
+				var result db.CompactResult
+				decodeInto(t, w, &result)
+				assert.Equal(t, int64(42), result.ReclaimedBytes)
+			}
+		})
+	}
 }
 
 func TestDataCompactEndpointRejectsClientStagingDir(t *testing.T) {
@@ -733,21 +745,44 @@ func TestDataCompactEndpointRejectsClientStagingDir(t *testing.T) {
 }
 
 func TestDataCompactEndpointMapsBusyBarrierToConflict(t *testing.T) {
-	for name, busy := range map[string]error{
-		"sync in progress":    syncpkg.ErrSyncInProgress,
-		"compact in progress": db.ErrCompactInProgress,
+	for _, tt := range []struct {
+		name    string
+		failure error
+		status  int
+		retry   string
+	}{
+		{name: "sync", failure: syncpkg.ErrSyncInProgress, status: http.StatusConflict},
+		{name: "compact", failure: db.ErrCompactInProgress, status: http.StatusConflict},
+		{name: "writer closed", failure: db.ErrWriterClosed, status: http.StatusServiceUnavailable, retry: "5"},
 	} {
-		t.Run(name, func(t *testing.T) {
-			te := setupWithServerOpts(t, []server.Option{
-				server.WithLocalCompactRunner(func(
-					context.Context, db.CompactOptions,
-				) (db.CompactResult, error) {
-					return db.CompactResult{}, busy
-				}),
+		for _, accept := range []string{"application/json", "text/event-stream"} {
+			t.Run(tt.name+"/"+accept, func(t *testing.T) {
+				te := setupWithServerOpts(t, []server.Option{server.WithLocalCompactRunner(func(_ context.Context, options db.CompactOptions) (db.CompactResult, error) {
+					if options.Progress != nil {
+						options.Progress(db.CompactProgress{Phase: "pruning"})
+					}
+					return db.CompactResult{}, tt.failure
+				})})
+				req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/data/compact", strings.NewReader(`{}`))
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Accept", accept)
+				w := httptest.NewRecorder()
+				te.handler.ServeHTTP(w, req)
+				if accept == "text/event-stream" {
+					assertStatus(t, w, http.StatusOK)
+					assert.Contains(t, w.Body.String(), "event: error")
+					assert.Contains(t, w.Body.String(), fmt.Sprintf(`"status":%d`, tt.status))
+					if tt.retry != "" {
+						assert.Contains(t, w.Body.String(), `"Retry-After":["`+tt.retry+`"]`)
+					}
+				} else {
+					assertStatus(t, w, tt.status)
+					if tt.retry != "" {
+						assert.Equal(t, tt.retry, w.Header().Get("Retry-After"))
+					}
+				}
 			})
-			w := te.post(t, "/api/v1/data/compact", `{}`)
-			assertStatus(t, w, http.StatusConflict)
-		})
+		}
 	}
 }
 
@@ -814,44 +849,6 @@ func TestDataCompactWriterClosedRetryAfter(t *testing.T) {
 			te.handler.ServeHTTP(w, req)
 			assertStatus(t, w, http.StatusServiceUnavailable)
 			assert.Equal(t, "5", w.Header().Get("Retry-After"))
-		})
-	}
-}
-
-func TestDataCompactStreamProgressAndDone(t *testing.T) {
-	for _, tt := range []struct {
-		name       string
-		failure    error
-		status     int
-		retryAfter string
-	}{
-		{name: "done"},
-		{name: "busy after pruning", failure: syncpkg.ErrSyncInProgress, status: http.StatusConflict},
-		{name: "writer closed", failure: db.ErrWriterClosed, status: http.StatusServiceUnavailable, retryAfter: "5"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			te := setupWithServerOpts(t, []server.Option{server.WithLocalCompactRunner(func(_ context.Context, options db.CompactOptions) (db.CompactResult, error) {
-				options.Progress(db.CompactProgress{Phase: "pruning"})
-				options.Progress(db.CompactProgress{Phase: "building", Bytes: 42, TotalBytes: 100})
-				return db.CompactResult{ReclaimedBytes: 42}, tt.failure
-			})})
-			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/data/compact", strings.NewReader(`{}`))
-			req.Header.Set("Content-Type", "application/json")
-			req.Header.Set("Accept", "text/event-stream")
-			w := httptest.NewRecorder()
-			te.handler.ServeHTTP(w, req)
-			assertStatus(t, w, http.StatusOK)
-			assert.Contains(t, w.Body.String(), `"phase":"building","bytes":42,"total_bytes":100`)
-			if tt.failure == nil {
-				assert.Contains(t, w.Body.String(), "event: done")
-				assert.Contains(t, w.Body.String(), `"reclaimed_bytes":42`)
-			} else {
-				assert.Contains(t, w.Body.String(), "event: error")
-				assert.Contains(t, w.Body.String(), fmt.Sprintf(`"status":%d`, tt.status))
-			}
-			if tt.retryAfter != "" {
-				assert.Contains(t, w.Body.String(), `"Retry-After":["`+tt.retryAfter+`"]`)
-			}
 		})
 	}
 }

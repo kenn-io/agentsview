@@ -100,7 +100,7 @@ func TestCompactSpaceRequirementsIncludeInstallingCopy(t *testing.T) {
 	)
 }
 
-func TestCompactCloseFailureReopensUnchangedArchive(t *testing.T) {
+func TestCompactFailureBeforeInstallRestoresArchive(t *testing.T) {
 	t.Run("close failure", func(t *testing.T) {
 		database := testDB(t)
 		require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
@@ -218,7 +218,7 @@ func TestCompactKeepsBarrierWhenAbortLeavesManifest(t *testing.T) {
 	require.NoError(t, removeIfExists(compactManifestPath(database.Path())))
 }
 
-func TestCompactKeepBackupRetainsOnlyOriginal(t *testing.T) {
+func TestCompactBackupAndInstallLinksAndPermissions(t *testing.T) {
 	for _, tt := range []struct {
 		name            string
 		backup, install bool
@@ -825,6 +825,11 @@ func TestCompactBusyBeforeAndAfterPreflight(t *testing.T) {
 				RunExclusive: func(work func() error) error {
 					calls++
 					if calls == busyCall {
+						if calls == 2 {
+							entries, readErr := os.ReadDir(staging)
+							require.NoError(t, readErr)
+							require.Empty(t, entries)
+						}
 						return busy
 					}
 					return work()
@@ -928,10 +933,15 @@ func TestCompactRecoveryRemovesBackupLinkedToLiveArchive(t *testing.T) {
 	require.NoError(t, err)
 	verification, err := database.captureVerification(t.Context())
 	require.NoError(t, err)
+	candidate := filepath.Join(dir, compactCandidateName)
+	_, err = database.getWriter().Exec(t.Context(), `VACUUM INTO ?`, candidate)
+	require.NoError(t, err)
+	candidateHash, candidateSize, err := sha256File(candidate)
+	require.NoError(t, err)
 	manifest := compactManifest{
 		Version: compactManifestVersion, Phase: compactPhasePrepared, DatabasePath: database.Path(),
-		CompactedPath: filepath.Join(dir, compactCandidateName), OriginalBackupPath: backup, InstallingPath: database.Path() + ".installing",
-		OriginalSHA256: hash, OriginalBytes: size, CompactedSHA256: strings.Repeat("a", 64), ExpectedCompactedBytes: size,
+		CompactedPath: candidate, OriginalBackupPath: backup, InstallingPath: database.Path() + ".installing",
+		OriginalSHA256: hash, OriginalBytes: size, CompactedSHA256: candidateHash, ExpectedCompactedBytes: candidateSize,
 		ExpectedUserVersion: verification.UserVersion, ExpectedSchemaHash: verification.SchemaHash,
 		ExpectedCounts: verification.Counts, KeepBackup: true,
 	}
@@ -950,29 +960,4 @@ func TestCompactReportsProgressPhases(t *testing.T) {
 	}})
 	require.NoError(t, err)
 	require.Equal(t, []string{"pruning", "building", "verifying", "staging"}, phases)
-}
-
-func TestCompactDefersStagingUntilExclusiveLock(t *testing.T) {
-	database := testDB(t)
-	insertSession(t, database, "before", "project-a")
-	staging := t.TempDir()
-	calls := 0
-	busy := errors.New("sync busy")
-	_, err := database.Compact(t.Context(), CompactOptions{
-		StagingDir: staging,
-		RunExclusive: func(work func() error) error {
-			calls++
-			if calls == 2 {
-				entries, readErr := os.ReadDir(staging)
-				require.NoError(t, readErr)
-				require.Empty(t, entries)
-				return busy
-			}
-			return work()
-		},
-	})
-	require.ErrorIs(t, err, busy)
-	session, err := database.GetSession(t.Context(), "before")
-	require.NoError(t, err)
-	require.NotNil(t, session)
 }
