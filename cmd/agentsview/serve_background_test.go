@@ -2296,6 +2296,20 @@ func testRunServeBackgroundAdoptsPersistenceWithoutNoSync(t *testing.T, persiste
 func TestRunServeBackgroundConfigOnlyIgnoresNoSync(t *testing.T) {
 	dir := runtimeTestDir(t)
 	require.NoError(t, os.MkdirAll(dir, 0o700))
+	oldHost, oldPort := testPingServer(t)
+	_, err := writeRuntimeRecordForTest(dir, daemonRuntimeRecord(
+		oldHost, oldPort, withRuntimeVersion("1.0.0"),
+		withRuntimeNoSync(true), withRuntimeAPIVersion(0),
+	))
+	require.NoError(t, err)
+	setTestVersion(t, "1.1.0")
+	stubStopDaemonRuntimeForUpgrade(t, func(ctx context.Context,
+		_ config.Config, rt *DaemonRuntime,
+	) error {
+		assert.True(t, rt.NoSync)
+		RemoveDaemonRuntime(dir)
+		return nil
+	})
 	host, port := testPingServer(t)
 
 	oldStart := startServeBackgroundProcessForRun
