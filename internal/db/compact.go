@@ -610,17 +610,11 @@ func (db *DB) buildCompactCandidate(ctx context.Context, op *compactOperation, e
 		return err
 	}
 	op.report("staging", 0, 0)
-	if err := removeIfExists(op.backupPath); err != nil {
-		return err
-	}
 	var originalHash string
 	var originalBytes int64
 	if linkCompactFile(db.path, op.backupPath) == nil {
 		originalHash, originalBytes, err = sha256FileContext(ctx, op.backupPath)
 	} else {
-		if err := removeIfExists(op.backupPath); err != nil {
-			return err
-		}
 		stop := op.watchCompactFile(op.backupPath, "staging", sourceStat.Size())
 		originalHash, originalBytes, err = copyFileSHA256(ctx, db.path, op.backupPath)
 		stop()

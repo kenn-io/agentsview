@@ -292,7 +292,7 @@ func compactPhaseLabel(phase string) string {
 	case "pruning":
 		return "Removing deleted-message records"
 	case "paused":
-		return "Saving paused"
+		return "Archive writes paused"
 	case "building":
 		return "Writing compacted copy"
 	case "verifying":
@@ -300,7 +300,7 @@ func compactPhaseLabel(phase string) string {
 	case "staging":
 		return "Preparing the replacement"
 	case "resumed":
-		return "Saving resumed"
+		return "Archive writes resumed"
 	default:
 		return phase
 	}

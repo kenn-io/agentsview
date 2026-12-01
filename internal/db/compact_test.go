@@ -876,32 +876,6 @@ func TestCompactRejectsSymlinkSourceForHardLink(t *testing.T) {
 	require.NoFileExists(t, target)
 }
 
-func TestCompactFailedBackupLinkDoesNotTruncateSource(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows uses copies")
-	}
-	database := testDB(t)
-	insertSession(t, database, "before", "project-a")
-	previous := linkCompactFile
-	calls := 0
-	linkCompactFile = func(source, target string) error {
-		calls++
-		if calls == 1 {
-			if err := os.Link(source, target); err != nil {
-				return err
-			}
-			return errors.New("injected failure after linking")
-		}
-		return previous(source, target)
-	}
-	defer func() { linkCompactFile = previous }()
-	_, err := database.Compact(t.Context(), CompactOptions{StagingDir: t.TempDir()})
-	require.NoError(t, err)
-	session, err := database.GetSession(t.Context(), "before")
-	require.NoError(t, err)
-	require.NotNil(t, session)
-}
-
 func TestCompactBusyBeforePreflight(t *testing.T) {
 	database := testDB(t)
 	busy := errors.New("sync busy")

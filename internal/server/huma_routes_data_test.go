@@ -841,3 +841,49 @@ func TestDataCompactStreamWithoutFlusherDoesNotRun(t *testing.T) {
 	assertStatus(t, w, http.StatusInternalServerError)
 	assert.False(t, called)
 }
+
+func TestDataCompactWriterClosedRetryAfter(t *testing.T) {
+	te := setup(t)
+	require.NoError(t, te.db.CloseWriter())
+	defer func() { assert.NoError(t, te.db.ReopenWriter()) }()
+	for _, accept := range []string{"application/json", "text/event-stream"} {
+		t.Run(accept, func(t *testing.T) {
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/data/compact", strings.NewReader(`{}`))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Accept", accept)
+			w := httptest.NewRecorder()
+			te.handler.ServeHTTP(w, req)
+			assertStatus(t, w, http.StatusServiceUnavailable)
+			assert.Equal(t, "5", w.Header().Get("Retry-After"))
+		})
+	}
+}
+
+func TestDataCompactStreamPreservesErrorStatus(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		failure    error
+		status     int
+		retryAfter string
+	}{
+		{name: "busy after pruning", failure: syncpkg.ErrSyncInProgress, status: http.StatusConflict},
+		{name: "writer closed", failure: db.ErrWriterClosed, status: http.StatusServiceUnavailable, retryAfter: "5"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			te := setupWithServerOpts(t, []server.Option{server.WithLocalCompactRunner(func(_ context.Context, options db.CompactOptions) (db.CompactResult, error) {
+				options.Progress(db.CompactProgress{Phase: "pruning"})
+				return db.CompactResult{}, tt.failure
+			})})
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/data/compact", strings.NewReader(`{}`))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Accept", "text/event-stream")
+			w := httptest.NewRecorder()
+			te.handler.ServeHTTP(w, req)
+			assertStatus(t, w, http.StatusOK)
+			assert.Contains(t, w.Body.String(), fmt.Sprintf(`"status":%d`, tt.status))
+			if tt.retryAfter != "" {
+				assert.Contains(t, w.Body.String(), `"Retry-After":["`+tt.retryAfter+`"]`)
+			}
+		})
+	}
+}

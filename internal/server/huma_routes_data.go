@@ -300,17 +300,28 @@ func (s *Server) humaDataCompact(
 		}
 		result, err := run()
 		if err != nil {
-			if stream != nil {
-				stream.SendJSON("error", map[string]string{"error": err.Error()})
-				return
-			}
 			status := http.StatusInternalServerError
 			var statusErr huma.StatusError
 			if errors.As(err, &statusErr) {
 				status = statusErr.GetStatus()
 			}
-			if errors.Is(err, db.ErrWriterClosed) {
-				_ = writerClosedResponse(hctx.AppendHeader, s.archiveStale())
+			var headers http.Header
+			var headersErr huma.HeadersError
+			if errors.As(err, &headersErr) {
+				headers = headersErr.GetHeaders()
+			}
+			if stream != nil {
+				stream.SendJSON("error", struct {
+					Error   string      `json:"error"`
+					Status  int         `json:"status"`
+					Headers http.Header `json:"headers,omitempty"`
+				}{err.Error(), status, headers})
+				return
+			}
+			for name, values := range headers {
+				for _, value := range values {
+					hctx.AppendHeader(name, value)
+				}
 			}
 			writeHumaJSON(hctx, status, apiResponseError{Status: status, Message: err.Error()})
 			return

@@ -1212,8 +1212,8 @@ instead of queueing. Deleted-message records removed before a refusal stay
 removed, as they would after the daemon's own cleanup.
 
 Saving continues while the command removes deleted-message records. It then
-prints `Saving paused` with the elapsed time, and writes return a retryable
-archive-maintenance error until it prints `Saving resumed`, after success or
+prints `Archive writes paused` with the elapsed time, and writes return a retryable
+archive-maintenance error until it prints `Archive writes resumed`, after success or
 after a failure it rolled back. Reads continue throughout, except for a brief
 pause during the final swap. While saving is paused, the command prints each
 step on stderr. The build and any fallback copies show bytes written every

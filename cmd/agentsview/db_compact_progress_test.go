@@ -27,7 +27,7 @@ func TestCompactProgressPrinter(t *testing.T) {
 	clock.now = clock.now.Add(time.Second)
 	printer.Print(db.CompactProgress{Phase: "building", Bytes: 1 << 30, TotalBytes: 2 << 30})
 	printer.Print(db.CompactProgress{Phase: "resumed"})
-	assert.Equal(t, "[0s] Saving paused\n[1s] Writing compacted copy: 1.0 GB of about 2.0 GB\n[1s] Saving resumed\n", out.String())
+	assert.Equal(t, "[0s] Archive writes paused\n[1s] Writing compacted copy: 1.0 GB of about 2.0 GB\n[1s] Archive writes resumed\n", out.String())
 }
 
 func compactSSEServer(t *testing.T, body string) *httptest.Server {
