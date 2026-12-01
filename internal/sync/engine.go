@@ -6695,10 +6695,9 @@ func (e *Engine) syncAllLocked(
 			if err != nil {
 				return SyncStats{Aborted: true, Warnings: []string{err.Error()}}
 			}
-			staleIdentities := e.staleDataVersionIdentitySet(ctx)
 			for _, file := range dbFiles {
 				_, version, active, found := snapshot.State(string(file.Agent), e.effectiveSourcePath(file.Path))
-				if found && active && version >= db.CurrentDataVersion() && !e.pathInStaleIdentitySet(staleIdentities, file.Agent, file.Path) {
+				if found && active && version >= db.CurrentDataVersion() {
 					continue
 				}
 				group := getOrCreateScopedDBDiscovery(&scopedDB, file.Agent)

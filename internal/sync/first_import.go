@@ -142,8 +142,7 @@ func (e *Engine) forEachFirstImportDBFile(ctx context.Context, scope *rootSyncSc
 			continue
 		}
 		err := discoverer.DiscoverEach(ctx, func(source parser.SourceRef) error {
-			path := providerDiscoveredPath(source)
-			visit(parser.DiscoveredFile{Agent: agent, Path: path, ProviderSource: &source, ProviderProcess: true})
+			visit(parser.DiscoveredFile{Agent: agent, Path: providerDiscoveredPath(source), ProviderSource: &source, ProviderProcess: true})
 			return ctx.Err()
 		})
 		if done != nil {

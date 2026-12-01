@@ -397,16 +397,13 @@ func discoveredFileOrderingMtime(ctx context.Context, file parser.DiscoveredFile
 		mtime, ok = parser.SourceWatermarkOnlyMTimeNS(*file.ProviderSource)
 	}
 	if !ok {
-		if strings.HasPrefix(file.Path, "s3://") {
-			return file.SourceMtime
-		}
 		var err error
 		mtime, err = discoveredFileMtime(ctx, file)
 		if err != nil {
 			return 0
 		}
 	}
-	if file.Agent == parser.AgentClaude && !strings.HasPrefix(file.Path, "s3://") {
+	if file.Agent == parser.AgentClaude {
 		if companionMtime, err := claudeSubagentMetaEffectiveMtime(ctx, file.Path, mtime); err == nil {
 			mtime = companionMtime
 		}
