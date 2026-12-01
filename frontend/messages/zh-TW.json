@@ -2170,7 +2170,7 @@
   "worktree_layout_repo_dot_worktrees": "{repo}.worktrees/{branch}",
   "worktree_layout_pattern": "模式",
   "worktree_pattern": "模式",
-  "worktree_pattern_hint": "在單一資料夾名稱內，* 比對任意文字，{placeholder} 取最短的相符文字作為專案名稱。例如，使用 {placeholder}.* 時，next.js.feature 會歸入 next。請選擇儲存庫名稱中不會出現的分隔符號。",
+  "worktree_pattern_hint": "* 比對單一資料夾名稱中的一個或多個字元。使用 {placeholder}.* 時，最短的相符前綴就是專案名稱：next.js.feature 會歸入 next。請選擇儲存庫名稱中不會出現的分隔符號。",
   "worktree_pattern_required": "模式映射必填。",
   "worktree_project_derived_pattern": "由符合 {placeholder} 的資料夾推導。",
   "worktree_config_rule": "config.toml",
