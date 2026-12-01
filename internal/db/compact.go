@@ -392,20 +392,15 @@ func (db *DB) Compact(ctx context.Context, options CompactOptions) (result Compa
 	// and nothing frees their pages for the VACUUM below to reclaim.
 	op.report("pruning", 0, 0)
 	if _, err := db.PruneConversationTombstones(ctx); err != nil {
-		_ = os.Remove(op.opDir)
 		return result, fmt.Errorf("remove deleted conversation records: %w", err)
 	}
-	entered := false
-	work := func() error { entered = true; return db.compactLocked(ctx, op, &result) }
+	work := func() error { return db.compactLocked(ctx, op, &result) }
 	if options.RunExclusive != nil {
 		err = options.RunExclusive(work)
 	} else {
 		err = work()
 	}
 	if err != nil {
-		if !entered {
-			err = errors.Join(err, removeIfExists(op.opDir))
-		}
 		return result, err
 	}
 	if op.options.KeepBackup {
@@ -416,6 +411,9 @@ func (db *DB) Compact(ctx context.Context, options CompactOptions) (result Compa
 }
 
 func (db *DB) compactLocked(ctx context.Context, op *compactOperation, result *CompactResult) error {
+	if err := db.createCompactOperationDir(op); err != nil {
+		return err
+	}
 	var err error
 	if err := db.CloseWriter(); err != nil {
 		primary := fmt.Errorf("close archive writer for compaction: %w", err)
@@ -480,8 +478,7 @@ func (db *DB) compactLocked(ctx context.Context, op *compactOperation, result *C
 }
 
 // prepareCompactStaging resolves the staging layout, settles any leftover
-// state from a previous compaction, and checks free space. It creates the
-// per-operation directory only after those gates pass.
+// state from a previous compaction, and checks free space.
 func (db *DB) prepareCompactStaging(
 	options CompactOptions, estimate CompactEstimate,
 ) (*compactOperation, error) {
@@ -504,29 +501,33 @@ func (db *DB) prepareCompactStaging(
 	if err := checkCompactSpace(db.path, stagingDir, estimate); err != nil {
 		return nil, err
 	}
-	opDir, err := os.MkdirTemp(stagingDir, compactOpDirPrefixFor(db.path))
-	if err != nil {
-		return nil, fmt.Errorf("create compact staging: %w", err)
-	}
 	op := &compactOperation{
 		options:        options,
 		stagingDir:     stagingDir,
-		opDir:          opDir,
-		candidatePath:  filepath.Join(opDir, compactCandidateName),
-		backupPath:     filepath.Join(opDir, compactBackupName),
 		installingPath: db.path + ".installing",
 		manifestPath:   manifestPath,
 	}
 	op.manifest = compactManifest{
-		Version:            compactManifestVersion,
-		Phase:              compactPhasePrepared,
-		DatabasePath:       db.path,
-		OriginalBackupPath: op.backupPath,
-		CompactedPath:      op.candidatePath,
-		InstallingPath:     op.installingPath,
-		KeepBackup:         options.KeepBackup,
+		Version:        compactManifestVersion,
+		Phase:          compactPhasePrepared,
+		DatabasePath:   db.path,
+		InstallingPath: op.installingPath,
+		KeepBackup:     options.KeepBackup,
 	}
 	return op, nil
+}
+
+func (db *DB) createCompactOperationDir(op *compactOperation) error {
+	dir, err := os.MkdirTemp(op.stagingDir, compactOpDirPrefixFor(db.path))
+	if err != nil {
+		return fmt.Errorf("create compact staging: %w", err)
+	}
+	op.opDir = dir
+	op.candidatePath = filepath.Join(dir, compactCandidateName)
+	op.backupPath = filepath.Join(dir, compactBackupName)
+	op.manifest.OriginalBackupPath = op.backupPath
+	op.manifest.CompactedPath = op.candidatePath
+	return nil
 }
 
 // settleLeftoverCompactManifest resolves a manifest left by an earlier

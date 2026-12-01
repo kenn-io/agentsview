@@ -951,3 +951,28 @@ func TestCompactReportsProgressPhases(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"pruning", "building", "verifying", "staging"}, phases)
 }
+
+func TestCompactDefersStagingUntilExclusiveLock(t *testing.T) {
+	database := testDB(t)
+	insertSession(t, database, "before", "project-a")
+	staging := t.TempDir()
+	calls := 0
+	busy := errors.New("sync busy")
+	_, err := database.Compact(t.Context(), CompactOptions{
+		StagingDir: staging,
+		RunExclusive: func(work func() error) error {
+			calls++
+			if calls == 2 {
+				entries, readErr := os.ReadDir(staging)
+				require.NoError(t, readErr)
+				require.Empty(t, entries)
+				return busy
+			}
+			return work()
+		},
+	})
+	require.ErrorIs(t, err, busy)
+	session, err := database.GetSession(t.Context(), "before")
+	require.NoError(t, err)
+	require.NotNil(t, session)
+}
