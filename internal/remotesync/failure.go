@@ -31,9 +31,11 @@ type remoteRefusalError interface {
 
 // isRemoteRefusal reports a remote that understood the request and refused
 // it, which prepareMirror answers by retrying a delta as a full archive.
+// Temporary and server errors fail the pass so a later pass can retry.
 func isRemoteRefusal(err error) bool {
-	if _, ok := errors.AsType[*StatusError](err); ok {
-		return true
+	if status, ok := errors.AsType[*StatusError](err); ok {
+		return status.Code != http.StatusRequestTimeout && status.Code != http.StatusTooManyRequests &&
+			(status.Code < 500 || status.Code >= 600 || status.Code == http.StatusNotImplemented)
 	}
 	refusal, ok := errors.AsType[remoteRefusalError](err)
 	return ok && refusal.RemoteRefused()

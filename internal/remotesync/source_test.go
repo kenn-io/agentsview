@@ -121,8 +121,9 @@ func TestRemoteSyncImportsThroughNonHTTPSource(t *testing.T) {
 type paddedSource struct {
 	dirSource
 	padDir      string
-	refuseDelta bool
+	deltaStatus int
 	deltas      *[]int
+	fulls       *int
 }
 
 func (s paddedSource) Manifest(
@@ -160,9 +161,12 @@ func (s paddedSource) Archive(ctx context.Context, request ArchiveRequest) (*Arc
 			size += len(path)
 		}
 		*s.deltas = append(*s.deltas, size)
-		if s.refuseDelta {
-			return nil, &StatusError{Code: 400, Status: "400 Bad Request"}
+		if s.deltaStatus != 0 {
+			return nil, &StatusError{Code: s.deltaStatus}
 		}
+	}
+	if request.DeltaFiles == nil {
+		*s.fulls++
 	}
 	return s.dirSource.Archive(ctx, request)
 }
@@ -170,11 +174,12 @@ func (s paddedSource) Archive(ctx context.Context, request ArchiveRequest) (*Arc
 func TestRemoteSyncAppliesAChangeTooLargeToHoldInMemory(t *testing.T) {
 	tests := []struct {
 		name        string
-		refuseDelta bool
+		deltaStatus int
 		wantDeltas  int
 	}{
-		{"in delta batches", false, 2},
-		{"from the full archive after a refused delta", true, 1},
+		{"in delta batches", 0, 2},
+		{"from the full archive after a refused delta", 400, 1},
+		{"server error", 500, 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -210,17 +215,26 @@ func TestRemoteSyncAppliesAChangeTooLargeToHoldInMemory(t *testing.T) {
 				filepath.Join(padDir, "000", "00000000-"+strings.Repeat("a", 200)), "old",
 				time.Date(2026, 7, 8, 10, 0, 0, 0, time.UTC))
 			var deltas []int
+			var fulls int
 			var progress []syncpkg.Progress
 
 			stats, err := RemoteSync{
 				Host: "devbox", DataDir: dataDir, DB: database,
 				Source: paddedSource{
 					dirSource: source, padDir: padDir,
-					refuseDelta: tt.refuseDelta, deltas: &deltas,
+					deltaStatus: tt.deltaStatus, deltas: &deltas, fulls: &fulls,
 				},
 				Progress: func(p syncpkg.Progress) { progress = append(progress, p) },
 			}.Run(t.Context())
 
+			if tt.deltaStatus == 500 {
+				require.Error(t, err)
+				assert.Equal(t, "HTTP remote sync failed: remote daemon returned 500 Internal Server Error", FailureSummary(err))
+				assert.Len(t, deltas, 1)
+				assert.Zero(t, fulls)
+				assert.NotContains(t, uniqueProgressDetails(progress), "devbox refused a partial download; downloading the full session archive instead")
+				return
+			}
 			require.NoError(t, err)
 			assert.Equal(t, FullImportJournalOverflow, stats.FullReason)
 			assert.Len(t, deltas, tt.wantDeltas)
@@ -242,7 +256,7 @@ func TestRemoteSyncAppliesAChangeTooLargeToHoldInMemory(t *testing.T) {
 				}
 			}
 			fallback := "devbox refused a partial download; downloading the full session archive instead"
-			if tt.refuseDelta {
+			if tt.deltaStatus != 0 {
 				// The first batch is refused before any of it downloads.
 				assert.Empty(t, batches)
 				assert.Contains(t, details, fallback)
