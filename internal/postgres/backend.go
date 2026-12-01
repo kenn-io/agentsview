@@ -262,6 +262,9 @@ func (b Backend) Status(
 	}
 	if local != nil {
 		entries, err := ReadSetAsideSessions(ctx, local, target.SyncStateTarget(), projects, excludeProjects)
+		if err == nil {
+			err = entries.prune(ctx, local, projects, excludeProjects)
+		}
 		if err != nil {
 			log.Printf("warning: reading set-aside sessions: %v", err)
 		} else {

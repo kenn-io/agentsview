@@ -1,7 +1,10 @@
 package postgres
 
 import (
+	"context"
 	"errors"
+
+	"github.com/jackc/pgx/v5/pgconn"
 	"testing"
 	"time"
 
@@ -21,4 +24,22 @@ func TestSetAsideFailureRetryOnChange(t *testing.T) {
 	assert.Equal(t, 1, entries["session"].Failures)
 	assert.Equal(t, now.Add(time.Hour), entries["session"].Since)
 	assert.Equal(t, "new error", entries["session"].LastError)
+}
+
+func TestSessionRefusal(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"constraint", &pgconn.PgError{Code: "23514"}, true},
+		{"invalid data", &pgconn.PgError{Code: "22001"}, true},
+		{"trigger", &pgconn.PgError{Code: "P0001"}, true},
+		{"permission", &pgconn.PgError{Code: "42501"}, false},
+		{"connection", &pgconn.PgError{Code: "08006"}, false},
+		{"deadlock", &pgconn.PgError{Code: "40P01"}, false},
+		{"canceled", context.Canceled, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) { assert.Equal(t, tc.want, isSessionRefusal(tc.err)) })
+	}
 }

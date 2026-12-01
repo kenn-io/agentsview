@@ -3,7 +3,12 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
+	"strings"
+
+	"github.com/jackc/pgx/v5/pgconn"
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
@@ -28,7 +33,13 @@ func readSetAsideSessions(ctx context.Context, state syncStateStore) (setAsideSe
 		return nil, err
 	}
 	entries := make(setAsideSessions)
-	if err := json.Unmarshal([]byte(raw), &entries); err != nil || entries == nil {
+	if raw != "" {
+		if err := json.Unmarshal([]byte(raw), &entries); err != nil {
+			log.Printf("warning: reading set-aside sessions: %v", err)
+			entries = make(setAsideSessions)
+		}
+	}
+	if entries == nil {
 		entries = make(setAsideSessions)
 	}
 	return entries, nil
@@ -50,7 +61,17 @@ func (entries setAsideSessions) isSetAside(id, fingerprint string) bool {
 	return entry.Failures >= setAsideLimit && entry.Fingerprint == runFingerprintHash(fingerprint)
 }
 
-func (entries setAsideSessions) prune(ctx context.Context, local *db.DB) error {
+// A constraint or data error belongs to the session. Other errors, such as
+// privilege, connection, and transaction failures, can affect every session.
+func isSessionRefusal(err error) bool {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) {
+		return false
+	}
+	return strings.HasPrefix(pgErr.Code, "22") || strings.HasPrefix(pgErr.Code, "23") || pgErr.Code == "P0001"
+}
+
+func (entries setAsideSessions) prune(ctx context.Context, local *db.DB, projects, excludeProjects []string) error {
 	ids := make([]string, 0, len(entries))
 	for id := range entries {
 		ids = append(ids, id)
@@ -61,7 +82,8 @@ func (entries setAsideSessions) prune(ctx context.Context, local *db.DB) error {
 			return err
 		}
 		for _, id := range chunk {
-			if _, ok := present[id]; !ok {
+			project, ok := present[id]
+			if !ok || projectFailsFilter(project, projects, excludeProjects) {
 				delete(entries, id)
 			}
 		}
