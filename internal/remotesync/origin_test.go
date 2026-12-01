@@ -15,17 +15,18 @@ import (
 
 func TestPrepareWarnsWhenRemoteSendsNoIdentity(t *testing.T) {
 	for _, tc := range []struct {
-		host    string
-		message []string
+		name, host, identity string
+		message              []string
 	}{
-		{host: "devbox", message: []string{`remote "devbox"`, "counted twice", `Upgrade AgentsView on "devbox", then run "agentsview sync" there once`}},
-		{host: "local", message: []string{"Rename this remote", `run "agentsview sync" there once`}},
+		{name: "missing", host: "devbox", message: []string{`remote "devbox"`, "counted twice", `Install or upgrade AgentsView on "devbox"`, "next remote sync"}},
+		{name: "local missing", host: "local", message: []string{"Rename this remote", "if it sends no installation identity"}},
+		{name: "local valid", host: "local", identity: "fedcba9876543210fedcba9876543210", message: []string{"Rename this remote", "if it sends no installation identity"}},
 	} {
-		t.Run(tc.host, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			server := newCurrentProtocolServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/api/v1/remote-sync/targets":
-					_, _ = w.Write([]byte(`{}`))
+					_ = json.MarshalWrite(w, TargetSet{InstallationID: tc.identity})
 				case "/api/v1/remote-sync/manifest":
 					_, _ = w.Write([]byte(`{"files":[]}`))
 				default:

@@ -20,15 +20,15 @@ const MachineOriginKeyPrefix = "machine_origin:"
 // installation identity, and a consumer that keeps one copy per originating
 // machine counts them twice. A missing or malformed identity, as from an older
 // remote, keeps the host name. So does this archive's own identity, which a
-// host cannot claim. It returns whether the caller should warn about a missing identity.
+// host cannot claim. It returns whether the caller should warn about attribution.
 func (db *DB) RecordRemoteMachineOrigin(ctx context.Context, host, identity string) (bool, error) {
 	if host == "" {
 		return false, nil
 	}
+	if host == "local" {
+		return true, nil
+	}
 	if err := config.ValidateInstallationID(identity); err != nil {
-		if host == "local" {
-			return true, nil
-		}
 		origin, err := db.GetSyncState(ctx, MachineOriginKeyPrefix+host)
 		if err != nil {
 			return false, err
@@ -38,9 +38,6 @@ func (db *DB) RecordRemoteMachineOrigin(ctx context.Context, host, identity stri
 			return false, err
 		}
 		return origin == "" && alias == "", nil
-	}
-	if host == "local" {
-		return false, nil
 	}
 	err := db.Update(ctx, func(tx *sql.Tx) error {
 		var local, existing string

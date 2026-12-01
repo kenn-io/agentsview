@@ -9,7 +9,6 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -712,13 +711,10 @@ func (s *Server) runRemoteSyncRequest(
 	req remoteSyncRequest,
 	progress func(syncpkg.Progress),
 ) (response remoteSyncResponse) {
-	var warningsMu sync.Mutex
 	report := progress
 	progress = func(p syncpkg.Progress) {
 		if p.Warning {
-			warningsMu.Lock()
 			response.Warnings = append(response.Warnings, p.Detail)
-			warningsMu.Unlock()
 			return
 		}
 		if report != nil {
