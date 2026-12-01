@@ -21,7 +21,10 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-const sessionExportOrder = "last_activity_at DESC, id ASC"
+const (
+	sessionExportOrder   = "last_activity_at DESC, id ASC"
+	sessionExportIDOrder = "id ASC"
+)
 
 const (
 	sessionExportActivityTable = "_export_activity_sort"
@@ -46,8 +49,9 @@ var (
 )
 
 type SessionExportOptions struct {
-	Filter SessionFilter
-	Cursor string
+	SchemaVersion int
+	Filter        SessionFilter
+	Cursor        string
 	// UseCursorFilter resumes with the cursor's embedded filter instead of
 	// requiring Filter to repeat it. CLI callers set this after flag validation.
 	UseCursorFilter bool
@@ -131,6 +135,7 @@ type SessionExportWorktree struct {
 }
 
 type sessionExportCursorPayload struct {
+	SchemaVersion    int                        `json:"schema_version,omitzero"`
 	DatabaseID       string                     `json:"database_id"`
 	Filters          sessionExportCursorFilters `json:"filters"`
 	Order            string                     `json:"order"`
@@ -302,6 +307,16 @@ func (db *DB) exportSessionSummariesTx(
 	if opts.Format == "" {
 		opts.Format = "json"
 	}
+	if opts.SchemaVersion == 0 {
+		opts.SchemaVersion = export.SessionSummarySchemaVersion
+	}
+	if opts.SchemaVersion != export.SessionSummarySchemaVersion && opts.SchemaVersion != export.SessionSummaryIDOrderSchemaVersion {
+		return SessionExportResult{}, fmt.Errorf("unsupported session export schema version: %d", opts.SchemaVersion)
+	}
+	order := sessionExportOrder
+	if opts.SchemaVersion == export.SessionSummaryIDOrderSchemaVersion {
+		order = sessionExportIDOrder
+	}
 	opts.Filter = canonicalSessionExportFilter(opts.Filter)
 
 	filters := sessionExportFilters(opts.Filter)
@@ -313,10 +328,16 @@ func (db *DB) exportSessionSummariesTx(
 		if err != nil {
 			return SessionExportResult{}, err
 		}
-		if cursor.Order != sessionExportOrder {
+		switch cursor.Order {
+		case sessionExportOrder:
+			opts.SchemaVersion = export.SessionSummarySchemaVersion
+		case sessionExportIDOrder:
+			opts.SchemaVersion = export.SessionSummaryIDOrderSchemaVersion
+		default:
 			return SessionExportResult{}, fmt.Errorf(
 				"%w: order changed", ErrSessionExportCursorConflict)
 		}
+		order = cursor.Order
 		if opts.UseCursorFilter {
 			opts.Filter = sessionExportFilterFromCursor(cursor.Filters)
 			filters = cursor.Filters
@@ -358,16 +379,14 @@ func (db *DB) exportSessionSummariesTx(
 	watermark := cursor.Watermark
 	watermarkSort := cursor.WatermarkSort
 	if watermark == "" {
-		watermark, watermarkSort, err = db.sessionExportWatermarkFrom(
-			ctx, tx, where, args, activitySource,
-		)
+		watermark, watermarkSort, err = db.sessionExportWatermarkFrom(ctx, tx, where, args, activitySource, order)
 		if err != nil {
 			return SessionExportResult{}, err
 		}
 	}
 	if watermark == "" {
 		return SessionExportResult{
-			SchemaVersion: export.SessionSummarySchemaVersion,
+			SchemaVersion: opts.SchemaVersion,
 			ArchiveID:     archiveID,
 			DatabaseID:    databaseID,
 			Rows:          []SessionSummaryRow{},
@@ -402,6 +421,9 @@ func (db *DB) exportSessionSummariesTx(
 		}
 	}
 
+	if order == sessionExportIDOrder {
+		cursor.Order, cursor.Watermark = order, watermark
+	}
 	rows, err := db.querySessionExportRowsFrom(
 		ctx, tx, where, args, watermarkSort, cursor, opts.Limit,
 		activitySource,
@@ -417,7 +439,7 @@ func (db *DB) exportSessionSummariesTx(
 		last := resultRows[len(resultRows)-1]
 		var snapshotCount, prefixCount int
 		var snapshotDigest, prefixDigest string
-		if cursorIntegrity {
+		if cursorIntegrity && order == sessionExportOrder {
 			snapshotCount, snapshotDigest, err = db.sessionExportSnapshotFingerprint(
 				ctx, tx, where, args, watermarkSort)
 			if err != nil {
@@ -429,10 +451,15 @@ func (db *DB) exportSessionSummariesTx(
 				return SessionExportResult{}, err
 			}
 		}
+		cursorVersion := 0
+		if order == sessionExportIDOrder {
+			cursorVersion = opts.SchemaVersion
+		}
 		next = db.encodeSessionExportCursor(sessionExportCursorPayload{
+			SchemaVersion:    cursorVersion,
 			DatabaseID:       databaseID,
 			Filters:          filters,
-			Order:            sessionExportOrder,
+			Order:            order,
 			Watermark:        watermark,
 			WatermarkSort:    watermarkSort,
 			LastActivityAt:   last.LastActivityAt,
@@ -504,7 +531,7 @@ func (db *DB) exportSessionSummariesTx(
 		}
 	}
 	return SessionExportResult{
-		SchemaVersion: export.SessionSummarySchemaVersion,
+		SchemaVersion: opts.SchemaVersion,
 		ArchiveID:     archiveID,
 		DatabaseID:    databaseID,
 		Rows:          resultRows,
@@ -576,7 +603,7 @@ func (db *DB) resolveSessionExportFilter(
 	if err != nil {
 		return SessionFilter{}, err
 	}
-	if cursor.Order != sessionExportOrder {
+	if cursor.Order != sessionExportOrder && cursor.Order != sessionExportIDOrder {
 		return SessionFilter{}, fmt.Errorf(
 			"%w: order changed", ErrSessionExportCursorConflict)
 	}
@@ -645,7 +672,11 @@ func sessionExportWatermarkQuery(
 	source sessionExportActivitySource,
 	where string,
 	args []any,
+	order string,
 ) (string, []any) {
+	if order == sessionExportIDOrder {
+		return `SELECT COALESCE(MAX(created_at), ''), 0 FROM sessions`, nil
+	}
 	if source.materialized {
 		return `SELECT last_activity_at, last_activity_sort
 		FROM ` + sessionExportActivityTable + ` INDEXED BY ` +
@@ -667,8 +698,9 @@ func (db *DB) sessionExportWatermarkFrom(
 	where string,
 	args []any,
 	source sessionExportActivitySource,
+	order string,
 ) (string, float64, error) {
-	query, queryArgs := sessionExportWatermarkQuery(source, where, args)
+	query, queryArgs := sessionExportWatermarkQuery(source, where, args, order)
 	if source.observe != nil {
 		source.observe(query, append([]any(nil), queryArgs...))
 	}
@@ -814,6 +846,11 @@ func sessionExportRowsQuery(
 			activitySortColumn + " = ? AND " + idColumn + " > ?))"
 		queryArgs = append(queryArgs,
 			cursor.LastActivitySort, cursor.LastActivitySort, cursor.LastID)
+	}
+	if cursor.Order == sessionExportIDOrder {
+		cursorWhere = where + " AND sessions.created_at <= ? AND sessions.id > ?"
+		queryArgs = append(append([]any{}, args...), cursor.Watermark, cursor.LastID)
+		orderBy = "sessions.id ASC"
 	}
 	queryArgs = append(queryArgs, limit+1)
 	query := `
@@ -1407,6 +1444,9 @@ func (db *DB) decodeSessionExportCursor(
 	if !hmac.Equal(sig, mac.Sum(nil)) {
 		return sessionExportCursorPayload{},
 			fmt.Errorf("%w: signature mismatch", ErrInvalidCursor)
+	}
+	if (payload.Order == sessionExportOrder && payload.SchemaVersion != 0) || (payload.Order == sessionExportIDOrder && payload.SchemaVersion != export.SessionSummaryIDOrderSchemaVersion) {
+		return sessionExportCursorPayload{}, fmt.Errorf("%w: unsupported cursor version", ErrSessionExportCursorConflict)
 	}
 	return payload, nil
 }

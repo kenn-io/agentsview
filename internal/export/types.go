@@ -10,9 +10,10 @@ import (
 )
 
 const (
-	UsageDailySchemaVersion     = 6
-	ActivityReportSchemaVersion = 9
-	SessionSummarySchemaVersion = 7
+	UsageDailySchemaVersion            = 6
+	ActivityReportSchemaVersion        = 9
+	SessionSummarySchemaVersion        = 7
+	SessionSummaryIDOrderSchemaVersion = 8
 )
 
 // CostSource is a closed contract enum. Adding a value requires a schema version
