@@ -123,11 +123,12 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 
 	polledAt := time.Now().UTC()
 	rows := make([]db.CursorUsageEvent, 0, len(events))
-	fetched := make(map[string]bool, len(events))
+	fetched := make(map[string][]string, len(events))
 	for _, ev := range events {
 		row := cursorUsageRow(ev)
 		rows = append(rows, row)
-		fetched[db.CursorUsageEventDedupKey(row)] = true
+		key := db.CursorUsageEventDedupKey(row)
+		fetched[key] = append(fetched[key], row.ConversationID)
 	}
 	if err := database.InsertCursorUsageEvents(ctx, rows); err != nil {
 		return err
@@ -211,7 +212,7 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 							continue
 						}
 						key := db.CursorUsageEventDedupKey(row)
-						if !fetched[key] {
+						if _, ok := fetched[key]; !ok {
 							continue
 						}
 						keyHours[key] = hour
@@ -232,6 +233,11 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 			for key, match := range owners {
 				hour := db.CursorAccountHour{UserID: match, Start: keyHours[key]}
 				byUser[match] = append(byUser[match], key)
+				for _, conversation := range fetched[key] {
+					if conversation != "" {
+						byUser[match] = append(byUser[match], key+":"+conversation)
+					}
+				}
 				if match != "" {
 					coveredSet[hour] = true
 				}

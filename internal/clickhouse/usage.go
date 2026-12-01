@@ -169,7 +169,8 @@ SELECT
 	CAST(NULL AS Nullable(DateTime64(6, 'UTC'))) AS started_at,
 	cu.occurred_at AS activity_at
 FROM cursor_usage_events cu
-WHERE %s`
+WHERE %s AND ` + db.CursorUsageMirrorPredicate + `
+`
 
 // chUsageMessageSourceEligibility is the condition a message meets when its
 // usage counts, before the join to its session.

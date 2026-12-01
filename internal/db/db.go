@@ -743,7 +743,8 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (201: reparse Codex-format sessions to count unmirrored usage records and
 // retain reasoning tokens.)
 // (202: record the first starting folder for Claude and Codex.)
-const dataVersion = 202
+// (203: preserve Cursor conversation keys when exporting usage.)
+const dataVersion = 203
 
 const archiveOnlyVersionBase = 1 << 20
 

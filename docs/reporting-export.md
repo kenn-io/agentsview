@@ -156,10 +156,10 @@ the same machine ID hashing as schema 6, and also hashes machine IDs starting
 with `codex-cloud-account:`.
 
 Events without a conversation ID and older rows that have not been fetched again
-retain fingerprint-only ambiguity. Each archive stores one row per fingerprint,
-so two events with the same fingerprint and different conversation IDs in one
-archive still count as one. A later fetch fills a missing conversation ID
-without replacing one already stored.
+retain fingerprint-only ambiguity. Each archive stores events with distinct
+conversation IDs separately. Mirrors apply the same reconciliation rule, and
+`key` remains the fingerprint for every conversation. A later fetch fills a
+missing conversation ID.
 
 Schema 7 reports Codex Cloud chats under `codex-cloud-account:<key>`. These
 chats run on OpenAI's servers, and every computer that syncs the same ChatGPT

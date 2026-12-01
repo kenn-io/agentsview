@@ -576,7 +576,7 @@ func (s *Sync) syncCursorUsageEvents(ctx context.Context, databaseID string) err
 			db.SanitizeUTF8(ev.UserID),
 			db.SanitizeUTF8(ev.UserEmail),
 			ev.IsHeadless,
-			db.SanitizeUTF8(ev.DedupKey),
+			db.SanitizeUTF8(db.CursorUsageMirrorKey(ev)),
 			version,
 		})
 		if ev.ID > maxID {

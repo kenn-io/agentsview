@@ -674,7 +674,8 @@ SELECT
 	cu.agent,
 	'' AS machine
 FROM cursor_usage_events cu
-WHERE %s`
+WHERE %s AND ` + db.CursorUsageMirrorPredicate + `
+`
 
 func pgCursorUsageRowsSQLForBounds(
 	pb *paramBuilder, f db.UsageFilter, b pgUsageBounds,
