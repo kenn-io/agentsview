@@ -20,12 +20,6 @@
   type Metric = "minutes" | "cost";
   let metric = $state<Metric>("minutes");
 
-  // by_* fields are typed `any[] | null` by the codegen; cast each
-  // to the generated element model for field-level type safety.
-  function asKeyMinutes(arr: any[] | null): ActivityKeyMinutes[] {
-    return arr ?? [];
-  }
-
   function rowValue(row: ActivityKeyMinutes): number {
     return metric === "cost" ? row.cost.microdollars : row.agent_minutes;
   }
@@ -49,8 +43,8 @@
   // cost-only row contributes nothing to the minutes view (and would otherwise
   // render as an empty "0" bar), and a zero-cost row drops from the cost view.
   // The backend pre-sorts by minutes, so re-sort for the cost view.
-  function rankedRows(arr: any[] | null): ActivityKeyMinutes[] {
-    return asKeyMinutes(arr)
+  function rankedRows(arr: ActivityKeyMinutes[]): ActivityKeyMinutes[] {
+    return arr
       .filter((r) => rowValue(r) > 0)
       .sort((a, b) => rowValue(b) - rowValue(a));
   }

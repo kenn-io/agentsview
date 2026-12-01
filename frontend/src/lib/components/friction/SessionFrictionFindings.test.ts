@@ -12,7 +12,7 @@ import { ui } from "../../stores/ui.svelte.js";
 // @ts-ignore
 import SessionFrictionFindings from "./SessionFrictionFindings.svelte";
 // @ts-ignore
-import { SESSION_FINDINGS_REFRESH_MS } from "./SessionFrictionFindings.svelte";
+import { SESSION_FINDINGS_REFRESH_MS } from "./sessionFindings.js";
 
 function finding(overrides: Record<string, unknown>) {
   return {

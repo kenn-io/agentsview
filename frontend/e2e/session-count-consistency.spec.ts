@@ -21,7 +21,7 @@ test.describe("Session count consistency", () => {
     const headerText = await sp.sessionListHeader.textContent();
     const listMatch = headerText?.match(/(\d[\d,]*)\s+sessions/);
     expect(listMatch, "session list header must show a count").toBeTruthy();
-    const listCount = parseInt(listMatch![1].replace(/,/g, ""), 10);
+    const listCount = parseInt(listMatch![1]!.replace(/,/g, ""), 10);
 
     // 2. Status bar (bottom left) — uses /api/v1/stats
     const statusBar = page.locator(".kit-status-bar__section--left");
@@ -29,7 +29,7 @@ test.describe("Session count consistency", () => {
     const statusText = await statusBar.textContent();
     const statsMatch = statusText?.match(/(\d[\d,]*)\s+sessions/);
     expect(statsMatch, "status bar must show a session count").toBeTruthy();
-    const statsCount = parseInt(statsMatch![1].replace(/,/g, ""), 10);
+    const statsCount = parseInt(statsMatch![1]!.replace(/,/g, ""), 10);
 
     // 3. Analytics summary card — uses /api/v1/analytics/summary
     //    The analytics page is visible by default (no session selected).
