@@ -2078,7 +2078,6 @@
   "settings_github_saving": "正在儲存...",
   "settings_github_save_token": "儲存 token",
   "settings_embeddings_title": "語意嵌入",
-  "settings_embeddings_status_label": "狀態",
   "settings_embeddings_description": "根據內容尋找工作階段。",
   "settings_embeddings_loading": "正在載入嵌入狀態...",
   "settings_embeddings_unavailable": "此伺服器不支援語意搜尋嵌入。",

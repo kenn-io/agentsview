@@ -2181,7 +2181,6 @@
   "settings_github_saving": "Guardando...",
   "settings_github_save_token": "Guardar token",
   "settings_embeddings_title": "Embeddings",
-  "settings_embeddings_status_label": "Estado",
   "settings_embeddings_description": "Encuentra sesiones por su contenido.",
   "settings_embeddings_loading": "Cargando el estado de los embeddings...",
   "settings_embeddings_unavailable": "Los embeddings de búsqueda semántica no están disponibles en este servidor.",

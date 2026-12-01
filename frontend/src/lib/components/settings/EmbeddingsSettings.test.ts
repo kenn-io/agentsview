@@ -387,7 +387,7 @@ describe("EmbeddingsSettings", () => {
 
     expect(document.body.textContent).toContain("encode batch: connection refused");
     expect(document.body.querySelector(".kit-search-by-meaning")?.textContent).toMatch(
-      /^\s*Status\s+On\s*$/,
+      /Search by meaning\s+On\s*$/,
     );
 
     unmount(component);

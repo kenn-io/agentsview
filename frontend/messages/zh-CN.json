@@ -2078,7 +2078,6 @@
   "settings_github_saving": "正在保存...",
   "settings_github_save_token": "保存令牌",
   "settings_embeddings_title": "语义嵌入",
-  "settings_embeddings_status_label": "状态",
   "settings_embeddings_description": "根据内容查找会话。",
   "settings_embeddings_loading": "正在加载嵌入状态...",
   "settings_embeddings_unavailable": "此服务器不支持语义搜索嵌入。",
