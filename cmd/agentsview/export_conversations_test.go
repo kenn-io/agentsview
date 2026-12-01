@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -120,6 +122,59 @@ func assertFirstConversationExportBuildsProjection(t *testing.T, path string) {
 	stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes", "--checkpoint", page.Checkpoint)
 	require.NoError(t, err)
 	assert.Contains(t, stdout, `"changes":[]`)
+}
+
+func TestFirstConversationExportDuringScopedWorkerInitialization(t *testing.T) {
+	dataDir := testDataDir(t)
+	path := filepath.Join(dataDir, "sessions.db")
+	database := dbtest.OpenTestDBAt(t, path)
+	insertExportSessionsTestSession(t, database, db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "gemini"})
+	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{SessionID: "chat", Role: "assistant", Content: "Saved reply", SourceUUID: "reply-one"}}))
+	require.NoError(t, database.Close())
+	promoteScopedUpgradeForTest(t, path)
+
+	lock := acquireWriteOwnerLockForTest(t, dataDir)
+	worker, err := db.Open(t.Context(), path)
+	require.NoError(t, err)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	done := make(chan error, 1)
+	workerCtx := context.WithoutCancel(t.Context())
+	go func() {
+		err := worker.Update(workerCtx, func(tx *sql.Tx) error {
+			if _, err := tx.ExecContext(workerCtx, "UPDATE stats SET value=value WHERE key='scoped_upgrade_pending'"); err != nil {
+				return err
+			}
+			close(started)
+			<-release
+			return nil
+		})
+		if err == nil {
+			_, err = worker.EnsureConversationExportInitialized(workerCtx)
+		}
+		if closeErr := worker.Close(); err == nil {
+			err = closeErr
+		}
+		if closeErr := lock.Close(); err == nil {
+			err = closeErr
+		}
+		done <- err
+	}()
+	<-started
+	timer := time.AfterFunc(time.Second, func() { releaseOnce.Do(func() { close(release) }) })
+	t.Cleanup(func() {
+		timer.Stop()
+		releaseOnce.Do(func() { close(release) })
+		assert.NoError(t, <-done)
+	})
+	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
+	require.NoError(t, err)
+	var page db.ConversationExportResult
+	require.NoError(t, json.Unmarshal([]byte(stdout), &page))
+	require.Len(t, page.Changes, 1)
+	assert.Equal(t, "chat", page.Changes[0].SessionID)
+	assert.NotEmpty(t, page.Checkpoint)
 }
 
 func TestExportConversationsEmptyCheckpoint(t *testing.T) {

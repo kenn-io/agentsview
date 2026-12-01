@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -565,6 +566,21 @@ func TestRunActivityReportOfflineUsesReadOnlyDBWhenWriteLockHeld(t *testing.T) {
 
 	assert.Contains(t, out, "Activity 2026-04-04 to 2026-04-05")
 	assert.Contains(t, out, "Sessions")
+}
+
+func TestActivityReportOfflineWarnsDuringScopedUpgrade(t *testing.T) {
+	dataDir := setupGoldenStatsDataDir(t)
+	promoteScopedUpgradeForTest(t, sessionsDBPath(dataDir))
+	var out string
+	stderr := captureStderr(t, func() {
+		out = captureStdout(t, func() {
+			runActivityReport(t.Context(), ActivityReportConfig{
+				Preset: "day", Date: "2026-04-04", Timezone: "UTC", Offline: true,
+			})
+		})
+	})
+	assert.Contains(t, out, "Activity 2026-04-04 to 2026-04-05")
+	assert.Contains(t, stderr, apiclient.ArchiveStaleWarning)
 }
 
 func TestActivityReportGolden(t *testing.T) {
