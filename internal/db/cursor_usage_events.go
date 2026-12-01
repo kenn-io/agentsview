@@ -133,9 +133,9 @@ func stampBefore(polledAt time.Time, n int) string {
 	return polledAt.UTC().Truncate(time.Microsecond).Add(-time.Duration(n) * time.Microsecond).Format(cursorPollLayout)
 }
 
-// RecordCursorAccountPoll commits matched events and completed prior hours together.
 const cursorPollStampsQuery = `SELECT account_polled_at FROM cursor_usage_events UNION SELECT polled_at FROM cursor_account_polls ORDER BY 1 DESC`
 
+// RecordCursorAccountPoll commits matched events and completed prior hours together.
 func (db *DB) RecordCursorAccountPoll(ctx context.Context, assignments map[string][]string, polledAt time.Time, hours []CursorAccountHour) error {
 	stamp := polledAt.UTC().Format(cursorPollLayout)
 	return db.Update(ctx, func(tx *sql.Tx) error {
