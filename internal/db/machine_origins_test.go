@@ -15,6 +15,12 @@ const (
 	testRemoteInstallation = "fedcba9876543210fedcba9876543210"
 )
 
+func recordRemoteOrigin(t *testing.T, database *DB, host, identity string) {
+	t.Helper()
+	_, err := database.RecordRemoteMachineOrigin(t.Context(), host, identity)
+	require.NoError(t, err)
+}
+
 // A remote host's own archive reports its sessions under its installation
 // identity. The collector must name the same origin, or a consumer that keeps
 // one copy per originating machine counts the host's activity twice.
@@ -42,7 +48,7 @@ func TestRemoteMachineOriginNamesReportingSnapshots(t *testing.T) {
 				('devbox~a',1,'assistant','end','2026-07-28T10:02:00Z','model-a')`)
 			require.NoError(t, err)
 
-			require.NoError(t, d.RecordRemoteMachineOrigin(ctx, "devbox", tt.reported))
+			recordRemoteOrigin(t, d, "devbox", tt.reported)
 
 			day, err := d.ExportReportingDay(ctx, ReportingExportOptions{
 				Date:          time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC),
@@ -79,15 +85,15 @@ func TestRemoteMachineOriginRepublishesHostSessions(t *testing.T) {
 		return rev
 	}
 
-	require.NoError(t, d.RecordRemoteMachineOrigin(ctx, "devbox", testRemoteInstallation))
+	recordRemoteOrigin(t, d, "devbox", testRemoteInstallation)
 	first := revision("devbox~a")
 	assert.Positive(t, first)
 	assert.Zero(t, revision("other~b"))
 
-	require.NoError(t, d.RecordRemoteMachineOrigin(ctx, "devbox", testRemoteInstallation))
+	recordRemoteOrigin(t, d, "devbox", testRemoteInstallation)
 	assert.Equal(t, first, revision("devbox~a"))
 
-	require.NoError(t, d.RecordRemoteMachineOrigin(ctx, "devbox", "00000000000000000000000000000001"))
+	recordRemoteOrigin(t, d, "devbox", "00000000000000000000000000000001")
 	assert.Greater(t, revision("devbox~a"), first)
 }
 
@@ -116,7 +122,7 @@ func TestRemoteMachineOriginRepublishesAcrossChangeStreamPages(t *testing.T) {
 		}
 	}
 
-	require.NoError(t, d.RecordRemoteMachineOrigin(ctx, "devbox", testRemoteInstallation))
+	recordRemoteOrigin(t, d, "devbox", testRemoteInstallation)
 
 	delivered := map[string]int{}
 	for {
@@ -156,7 +162,7 @@ func TestRemoteMachineOriginSurvivesDatabaseReplacement(t *testing.T) {
 			ctx := t.Context()
 			source := testDB(t)
 			require.NoError(t, source.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
-			require.NoError(t, source.RecordRemoteMachineOrigin(ctx, "devbox", testRemoteInstallation))
+			recordRemoteOrigin(t, source, "devbox", testRemoteInstallation)
 
 			replacement := testDB(t)
 			require.NoError(t, tt.copy(ctx, replacement, source.Path()))

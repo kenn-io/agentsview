@@ -15,7 +15,6 @@ import (
 	"sync"
 	"time"
 
-	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
@@ -475,23 +474,14 @@ func (hs RemoteSync) prepare(
 	if err := validateTargetSetPaths(targets); err != nil {
 		return nil, err
 	}
-	if err := hs.DB.RecordRemoteMachineOrigin(ctx, hs.Host, targets.InstallationID); err != nil {
+	warn, err := hs.DB.RecordRemoteMachineOrigin(ctx, hs.Host, targets.InstallationID)
+	if err != nil {
 		return nil, fmt.Errorf("record origin of %s: %w", hs.Host, err)
 	}
-	if hs.Host == "local" && config.ValidateInstallationID(targets.InstallationID) != nil {
+	if warn && hs.Host == "local" {
 		hs.reportWarning(`remote "local" sends no installation identity and its sessions are credited to this installation, so combined reports may count them twice. Rename this remote, then install or upgrade AgentsView on it and run "agentsview sync" there once to create its identity for future syncs; existing sessions remain credited to this installation.`)
-	} else if hs.Host != "local" && config.ValidateInstallationID(targets.InstallationID) != nil {
-		origin, err := hs.DB.GetSyncState(ctx, db.MachineOriginKeyPrefix+hs.Host)
-		if err != nil {
-			return nil, fmt.Errorf("record origin of %s: %w", hs.Host, err)
-		}
-		alias, err := hs.DB.GetSyncState(ctx, db.MachineAliasKeyPrefix+hs.Host)
-		if err != nil {
-			return nil, fmt.Errorf("record origin of %s: %w", hs.Host, err)
-		}
-		if origin == "" && alias == "" {
-			hs.reportWarning(fmt.Sprintf("remote %q sends no installation identity; its sessions are reported as %q and may be counted twice in combined reports. Install or upgrade AgentsView on %q, then run \"agentsview sync\" there once to create its identity.", hs.Host, hs.Host, hs.Host))
-		}
+	} else if warn {
+		hs.reportWarning(fmt.Sprintf("remote %q sends no installation identity; its sessions are reported as %q and may be counted twice in combined reports. Install or upgrade AgentsView on %q, then run \"agentsview sync\" there once to create its identity.", hs.Host, hs.Host, hs.Host))
 	}
 	prepared := &PreparedRemote{
 		sync:                      hs,
