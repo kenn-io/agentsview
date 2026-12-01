@@ -742,7 +742,7 @@ func TestScopedUpgradePublishesDatabaseBatches(t *testing.T) {
 		}
 		var n int
 		err := archive.Reader().QueryRowContext(t.Context(), `SELECT count(*) FROM messages WHERE content = 'Changed source.'`).Scan(&n)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		committed = append(committed, n)
 	})
 	engine = NewEngine(t.Context(), archive, cfg)
@@ -770,12 +770,14 @@ func TestScopedUpgradeInterleavedRefreshCount(t *testing.T) {
 	}
 	archive := openTestDB(t)
 	var emits atomic.Int32
-	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", DeferStartupMaintenance: true,
+	cfg := EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", DeferStartupMaintenance: true,
 		Emitter: emitterFunc(func(s string) {
 			if s == "sessions" {
 				emits.Add(1)
 			}
-		})}
+		}),
+	}
 	engine := NewEngine(t.Context(), archive, cfg)
 	require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
 	engine.Close()
@@ -808,7 +810,7 @@ func TestScopedUpgradeFlushesWithinScanWindow(t *testing.T) {
 	const total = 252
 	results := make(chan syncJob, total)
 	for i := range total {
-		job := syncJob{processResult: processResult{skip: true}}
+		job := syncJob{skip: true}
 		if i == 0 || i == 100 || i == 200 {
 			path := filepath.Join(t.TempDir(), fmt.Sprintf("%d.jsonl", i))
 			job = syncJob{results: []parser.ParseResult{{Session: parser.ParsedSession{ID: fmt.Sprintf("session-%d", i), Project: "project", Machine: "local", Agent: parser.AgentClaude, File: parser.FileInfo{Path: path, Size: 1, Mtime: 1}}}}, agent: parser.AgentClaude, path: path, machine: "local"}

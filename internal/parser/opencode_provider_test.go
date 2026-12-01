@@ -1229,7 +1229,6 @@ func TestOpenCodeProviderSQLiteDiscoversAllListedSessions(t *testing.T) {
 	})
 	require.True(t, ok)
 	assert.Zero(t, partial.DiscoveryMTimeNS)
-
 }
 
 // TestOpenCodeProviderSQLiteFingerprintUsesDiscoveryMeta pins that
