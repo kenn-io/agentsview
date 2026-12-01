@@ -111,7 +111,8 @@ func (f *lazyFTS) restore(ctx context.Context) error {
 	if f.onIndexing != nil {
 		f.onIndexing()
 	}
-	if err := f.sus.RebuildFTS(ctx); err != nil {
+	// Rebuild after cancellation too, or search stays broken until restart.
+	if err := f.sus.RebuildFTS(context.WithoutCancel(ctx)); err != nil {
 		return fmt.Errorf("rebuilding FTS index: %w", err)
 	}
 	return nil
