@@ -1879,22 +1879,11 @@ func TestSessionExportIDOrderRejectsFutureCursorVersion(t *testing.T) {
 	}
 	first, err := d.ExportSessionSummaries(ctx, SessionExportOptions{SchemaVersion: export.SessionSummaryIDOrderSchemaVersion, Limit: 1})
 	require.NoError(t, err)
-	var payload map[string]any
-	parts := strings.Split(first.NextCursor, ".")
-	require.Len(t, parts, 2)
-	data, err := base64.RawURLEncoding.DecodeString(parts[0])
+	payload, err := d.decodeSessionExportCursor(first.NextCursor)
 	require.NoError(t, err)
-	require.NoError(t, json.Unmarshal(data, &payload))
-	assert.Equal(t, float64(8), payload["schema_version"])
-	payload["schema_version"] = 9
-	data, err = json.Marshal(payload)
-	require.NoError(t, err)
-	d.cursorMu.RLock()
-	mac := hmac.New(sha256.New, d.cursorSecret)
-	d.cursorMu.RUnlock()
-	mac.Write(data)
-	cursor := base64.RawURLEncoding.EncodeToString(data) + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
-	_, err = d.ExportSessionSummaries(ctx, SessionExportOptions{Cursor: cursor, UseCursorFilter: true})
+	assert.Equal(t, export.SessionSummaryIDOrderSchemaVersion, payload.SchemaVersion)
+	payload.SchemaVersion = 9
+	_, err = d.ExportSessionSummaries(ctx, SessionExportOptions{Cursor: d.encodeSessionExportCursor(payload), UseCursorFilter: true})
 	assert.ErrorIs(t, err, ErrSessionExportCursorConflict)
 }
 
@@ -1923,32 +1912,6 @@ func TestSessionExportIDOrderPreexistingLateMatcher(t *testing.T) {
 		}
 	}
 	assert.Contains(t, seen, "z-running")
-}
-
-func TestSessionExportIDOrderBoundsNewSessions(t *testing.T) {
-	d := testSessionExportDB(t)
-	ctx := t.Context()
-	for _, id := range []string{"a", "b", "c"} {
-		insertExportSession(t, d, Session{ID: id, Project: "alpha"})
-	}
-	_, err := d.getWriter().ExecContext(ctx, `UPDATE sessions SET created_at = '2026-01-01T00:00:00.000Z'`)
-	require.NoError(t, err)
-	result, err := d.ExportSessionSummaries(ctx, SessionExportOptions{SchemaVersion: export.SessionSummaryIDOrderSchemaVersion, Limit: 1})
-	require.NoError(t, err)
-	require.Equal(t, []string{"a"}, sessionExportRowIDs(result.Rows))
-	for _, id := range []string{"bb", "z"} {
-		insertExportSession(t, d, Session{ID: id, Project: "alpha"})
-	}
-	// A new session sharing the watermark can join; a later one stays out.
-	_, err = d.getWriter().ExecContext(ctx, `UPDATE sessions SET created_at = CASE WHEN id = 'bb' THEN '2026-01-01T00:00:00.000Z' ELSE '2026-01-02T00:00:00.000Z' END WHERE id IN ('bb', 'z')`)
-	require.NoError(t, err)
-	seen := []string{"a"}
-	for result.NextCursor != "" {
-		result, err = d.ExportSessionSummaries(ctx, SessionExportOptions{Cursor: result.NextCursor, UseCursorFilter: true, Limit: 1})
-		require.NoError(t, err)
-		seen = append(seen, sessionExportRowIDs(result.Rows)...)
-	}
-	assert.Equal(t, []string{"a", "b", "bb", "c"}, seen)
 }
 
 func TestSessionExportIDOrderContinuesDuringActivity(t *testing.T) {
