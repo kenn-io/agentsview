@@ -135,28 +135,10 @@ func TestDaemonIngestionReloadAppliesProviderSettings(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, reloaded.DisabledAgents)
 
-	// The engine switches before the replacement watcher registers, so wait
-	// for the whole apply; a file written in between would go unseen.
-	ingestion.applying.Wait()
-	require.Equal(t,
-		[]string{primary, alternate},
-		engine.ReconciliationRootsForAgent(string(parser.AgentGemini)),
-		"the engine switches to the saved provider set")
-	assert.False(t, sessionImported(t, database, "gemini:primary"),
-		"a reload does not sync by itself")
-
-	// A session written after the change is picked up by the replacement
-	// watcher, which covers the new root.
-	writeReloadGeminiSession(t, alternate, "later")
+	require.Equal(t, []string{primary, alternate}, engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
 	assert.Eventually(t, func() bool {
-		return sessionImported(t, database, "gemini:later")
-	}, 20*time.Second, 50*time.Millisecond,
-		"the watcher follows the new provider settings")
-
-	// Sessions that were already on disk arrive with the next sync.
-	engine.SyncAll(t.Context(), nil)
-	assert.True(t, sessionImported(t, database, "gemini:primary"))
-	assert.True(t, sessionImported(t, database, "gemini:alternate"))
+		return sessionImported(t, database, "gemini:primary") && sessionImported(t, database, "gemini:alternate")
+	}, 20*time.Second, 50*time.Millisecond, "existing sessions are discovered without a file change")
 }
 
 type ingestionLifecycleFixture struct {
@@ -679,4 +661,27 @@ func TestToolIndexUpgradeWaitsForCatchup(t *testing.T) {
 		require.FailNow(t, "freshness wait did not finish")
 	}
 	require.True(t, sessionImported(t, database, "gemini:changed"))
+}
+
+func TestReloadWaitsForRunningSync(t *testing.T) {
+	f := newIngestionLifecycleFixture(t)
+	entered, release, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(finished)
+		_ = f.engine.RunExclusive(func() error { close(entered); <-release; return nil })
+	}()
+	<-entered
+	done := make(chan error, 1)
+	go func() { _, err := f.ingestion.Reload(t.Context()); done <- err }()
+	select {
+	case err := <-done:
+		close(release)
+		<-finished
+		require.FailNow(t, "reload returned before the sync finished", "%v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+	<-finished
+	require.NoError(t, <-done)
+	require.Empty(t, f.engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
 }

@@ -6049,3 +6049,46 @@ func TestSettingsProviderChangesApplyThroughIngestionReloader(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []parser.AgentType{parser.AgentGemini}, persisted.DisabledAgents)
 }
+
+func TestSettingsScanDirsAndIntervals(t *testing.T) {
+	t.Parallel()
+	te := setup(t)
+	put := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		te.handler.ServeHTTP(w, req)
+		return w
+	}
+	w := put(`{"scan_dirs":{"gemini":["/sessions/a"]},"sync_interval":"30s","background_sync_interval":"1m"}`)
+	assertStatus(t, w, http.StatusOK)
+	var got struct {
+		SyncInterval           string `json:"sync_interval"`
+		BackgroundSyncInterval string `json:"background_sync_interval"`
+		SessionProviders       []struct {
+			ID       parser.AgentType `json:"id"`
+			ScanDirs []string         `json:"scan_dirs"`
+			State    string           `json:"scan_dirs_state"`
+		} `json:"session_providers"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+	require.Equal(t, "30s", got.SyncInterval)
+	require.Equal(t, "1m0s", got.BackgroundSyncInterval)
+	for _, provider := range got.SessionProviders {
+		if provider.ID == parser.AgentGemini {
+			require.Equal(t, []string{"/sessions/a"}, provider.ScanDirs)
+			require.Equal(t, "saved", provider.State)
+		}
+	}
+	assertStatus(t, put(`{"sync_interval":"-1s"}`), http.StatusBadRequest)
+	assertStatus(t, put(`{"scan_dirs":{"gemini":["relative"]}}`), http.StatusBadRequest)
+	assertStatus(t, put(`{"scan_dirs":{"gemini":[]},"reset_scan_dirs":["gemini"]}`), http.StatusBadRequest)
+	w = put(`{"reset_scan_dirs":["gemini"]}`)
+	assertStatus(t, w, http.StatusOK)
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+	for _, provider := range got.SessionProviders {
+		if provider.ID == parser.AgentGemini {
+			require.Equal(t, "default", provider.State)
+		}
+	}
+}

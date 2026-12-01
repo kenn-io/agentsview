@@ -64,6 +64,12 @@ func (c *Config) applyAgentDirectories(value any) error {
 			}
 			c.agentHomes[def.Type] = dedupeTrimmedStrings(entry.Homes)
 		}
+		if entry.Dirs != nil {
+			if c.fileAgentDirs == nil {
+				c.fileAgentDirs = make(map[parser.AgentType][]string)
+			}
+			c.fileAgentDirs[def.Type] = slices.Clone(entry.Dirs)
+		}
 		if entry.Dirs != nil && c.agentDirSource[def.Type] != dirEnv {
 			c.AgentDirs[def.Type] = entry.Dirs
 			c.agentDirSource[def.Type] = dirFile
@@ -91,7 +97,7 @@ func agentDirectoryArray(key string, value any) []string {
 	return values
 }
 
-func setAgentHomes(config map[string]any, homes map[parser.AgentType][]string) error {
+func setAgentList(config map[string]any, key string, homes map[parser.AgentType][]string) error {
 	if len(homes) == 0 {
 		return nil
 	}
@@ -104,10 +110,10 @@ func setAgentHomes(config map[string]any, homes map[parser.AgentType][]string) e
 		if err != nil {
 			return err
 		}
-		if len(dirs) == 0 {
-			delete(entry, "homes")
+		if dirs == nil || (key == "homes" && len(dirs) == 0) {
+			delete(entry, key)
 		} else {
-			entry["homes"] = dirs
+			entry[key] = dirs
 		}
 		if len(entry) == 0 {
 			delete(agents, string(agent))
@@ -243,6 +249,11 @@ func (c *Config) AdoptSessionSources(src Config) {
 	c.DisabledAgents = slices.Clone(src.DisabledAgents)
 	c.AgentDirs = cloneAgentMap(src.AgentDirs, slices.Clone)
 	c.agentHomes = cloneAgentMap(src.agentHomes, slices.Clone)
+	c.fileAgentDirs = cloneAgentMap(src.fileAgentDirs, slices.Clone)
+	c.defaultAgentDirs = cloneAgentMap(src.defaultAgentDirs, slices.Clone)
+	c.envAgentDirs = cloneAgentMap(src.envAgentDirs, slices.Clone)
+	c.SyncInterval = src.SyncInterval
+	c.BackgroundSyncInterval = src.BackgroundSyncInterval
 	c.agentDirSource = maps.Clone(src.agentDirSource)
 	c.SessionSources = slices.Clone(src.SessionSources)
 	c.SourceMachines = cloneAgentMap(src.SourceMachines, maps.Clone)

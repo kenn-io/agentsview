@@ -1253,7 +1253,10 @@ type Config struct {
 
 	// agentDirSource tracks how each agent's dirs were
 	// set so loadFile doesn't override env-set values.
-	agentDirSource map[parser.AgentType]dirSource
+	agentDirSource   map[parser.AgentType]dirSource
+	fileAgentDirs    map[parser.AgentType][]string
+	defaultAgentDirs map[parser.AgentType][]string
+	envAgentDirs     map[parser.AgentType][]string
 
 	ResultContentBlockedCategories []string         `json:"result_content_blocked_categories,omitempty" toml:"result_content_blocked_categories"`
 	ToolResultImages               ToolResultImages `json:"tool_result_images,omitempty" toml:"tool_result_images"`
@@ -1557,6 +1560,7 @@ func Default() (Config, error) {
 
 	agentDirs := make(map[parser.AgentType][]string)
 	agentDirSource := make(map[parser.AgentType]dirSource)
+	defaultAgentDirs := make(map[parser.AgentType][]string)
 	for _, def := range parser.Registry {
 		dirs := make([]string, 0, len(def.DefaultDirs))
 		root := ""
@@ -1611,6 +1615,7 @@ func Default() (Config, error) {
 			dirs = append(dirs, resolveMetaHarnessDefaultDirs(def.Type, home)...)
 		}
 		agentDirs[def.Type] = dirs
+		defaultAgentDirs[def.Type] = slices.Clone(dirs)
 		agentDirSource[def.Type] = dirDefault
 	}
 
@@ -1625,6 +1630,9 @@ func Default() (Config, error) {
 		LocalMachineName:               hostname,
 		AgentDirs:                      agentDirs,
 		agentDirSource:                 agentDirSource,
+		defaultAgentDirs:               defaultAgentDirs,
+		fileAgentDirs:                  make(map[parser.AgentType][]string),
+		envAgentDirs:                   make(map[parser.AgentType][]string),
 		SourceMachines:                 make(map[parser.AgentType]map[string]string),
 		WatchExcludePatterns:           []string{".git", "node_modules", "__pycache__", ".venv", "venv", "vendor", ".next", "*.lock*"},
 		ResultContentBlockedCategories: []string{"Read", "Glob"},
@@ -2560,6 +2568,60 @@ func (c *Config) ConfiguredAgentHomes(agent parser.AgentType) []string {
 	return append([]string(nil), homes...)
 }
 
+// ScanDirs returns the primary configured roots, excluding homes and sources.
+func (c *Config) ScanDirs(agent parser.AgentType) ([]string, string) {
+	if dirs, ok := c.envAgentDirs[agent]; ok {
+		return slices.Clone(dirs), "env"
+	}
+	if dirs, ok := c.fileAgentDirs[agent]; ok {
+		return slices.Clone(dirs), "saved"
+	}
+	return slices.Clone(c.defaultAgentDirs[agent]), "default"
+}
+
+// SavedAgentDirs returns the file value, with nil meaning the key is absent.
+func (c *Config) SavedAgentDirs(agent parser.AgentType) []string {
+	return slices.Clone(c.fileAgentDirs[agent])
+}
+
+// NormalizeAgentDirs validates editable roots while retaining their spelling.
+func (c *Config) NormalizeAgentDirs(values map[string][]string) (map[parser.AgentType][]string, error) {
+	out := make(map[parser.AgentType][]string, len(values))
+	for name, dirs := range values {
+		agent := parser.AgentType(strings.ToLower(strings.TrimSpace(name)))
+		def, ok := parser.AgentByType(agent)
+		if !ok || (!def.FileBased && def.EnvVar == "") || def.DataDirRoot != "" {
+			return nil, fmt.Errorf("scan_dirs: unsupported session provider %q", name)
+		}
+		if _, ok := out[agent]; ok {
+			return nil, fmt.Errorf("scan_dirs: duplicate provider %q", name)
+		}
+		if _, ok := c.envAgentDirs[agent]; ok {
+			return nil, fmt.Errorf("scan_dirs: an environment variable controls %s folders", agent)
+		}
+		if dirs == nil {
+			out[agent] = nil
+			continue
+		}
+		cleaned := make([]string, 0, len(dirs))
+		for _, raw := range dirs {
+			dir := strings.TrimSpace(raw)
+			if dir == "" || slices.Contains(cleaned, dir) {
+				continue
+			}
+			if _, _, err := normalizeRuntimeSessionRoot(agent, dir); err != nil {
+				return nil, fmt.Errorf("scan_dirs: %s: %w", agent, err)
+			}
+			if !filepath.IsAbs(dir) && !strings.HasPrefix(dir, "~/") && !strings.HasPrefix(strings.ToLower(dir), "s3://") && !slices.Contains(c.fileAgentDirs[agent], dir) {
+				return nil, fmt.Errorf("scan_dirs: %q: use an absolute path or ~/...", dir)
+			}
+			cleaned = append(cleaned, dir)
+		}
+		out[agent] = cleaned
+	}
+	return out, nil
+}
+
 // NormalizeAgentHomes validates a settings update for alternate agent
 // homes. It rejects agents without home support and empty or S3 entries,
 // trims whitespace, and drops repeated spellings while keeping order.
@@ -2707,6 +2769,7 @@ func (c *Config) loadEnv() {
 			}
 			c.AgentDirs[def.Type] = []string{v}
 			c.agentDirSource[def.Type] = dirEnv
+			c.envAgentDirs[def.Type] = []string{v}
 		}
 	}
 	if v := dataDirFromEnv(); v != "" {
@@ -3250,6 +3313,10 @@ func sessionSourceComparisonKey(dir string) (string, error) {
 // directory is linked into another home.
 func normalizeRuntimeSessionRoot(agent parser.AgentType, raw string) (dir, metadataDir string, err error) {
 	if strings.HasPrefix(strings.ToLower(raw), "s3://") {
+		u, parseErr := url.Parse(raw)
+		if parseErr != nil || u.Host == "" {
+			return "", "", fmt.Errorf("S3 root %q must include a bucket", raw)
+		}
 		return raw, "", nil
 	}
 	expanded, err := normalizeSessionSourceDir(raw)
@@ -4133,6 +4200,32 @@ func (c *Config) SaveSettings(patch map[string]any) error {
 		agentHomes = normalized
 		delete(patch, "agent_homes")
 	}
+	var agentDirs map[parser.AgentType][]string
+	if value, ok := patch["agent_dirs"]; ok {
+		dirs, ok := value.(map[parser.AgentType][]string)
+		if !ok {
+			return errors.New("agent_dirs must use typed session provider values")
+		}
+		raw := make(map[string][]string, len(dirs))
+		for agent, list := range dirs {
+			raw[string(agent)] = list
+		}
+		var err error
+		agentDirs, err = c.NormalizeAgentDirs(raw)
+		if err != nil {
+			return err
+		}
+		delete(patch, "agent_dirs")
+	}
+	for _, key := range []string{"sync_interval", "background_sync_interval"} {
+		if value, ok := patch[key]; ok {
+			duration, ok := value.(time.Duration)
+			if !ok || duration < 0 {
+				return fmt.Errorf("%s must be a non-negative duration", key)
+			}
+			patch[key] = duration.String()
+		}
+	}
 	return c.withConfigLock(func() error {
 		existing, err := c.readConfigMap()
 		if err != nil {
@@ -4142,10 +4235,13 @@ func (c *Config) SaveSettings(patch map[string]any) error {
 		if _, err := convertAgentTableMap(existing); err != nil {
 			return err
 		}
-		if err := setAgentHomes(existing, agentHomes); err != nil {
+		if err := setAgentList(existing, "homes", agentHomes); err != nil {
 			return err
 		}
 
+		if err := setAgentList(existing, "dirs", agentDirs); err != nil {
+			return err
+		}
 		for key, value := range patch {
 			if value == nil {
 				delete(existing, key)
@@ -4225,6 +4321,22 @@ func (c *Config) SaveSettings(patch map[string]any) error {
 				continue
 			}
 			c.agentHomes[agent] = append([]string(nil), dirs...)
+		}
+		for agent, dirs := range agentDirs {
+			if c.fileAgentDirs == nil {
+				c.fileAgentDirs = make(map[parser.AgentType][]string)
+			}
+			if dirs == nil {
+				delete(c.fileAgentDirs, agent)
+			} else {
+				c.fileAgentDirs[agent] = slices.Clone(dirs)
+			}
+		}
+		if v, ok := patch["sync_interval"].(string); ok {
+			c.SyncInterval, _ = time.ParseDuration(v)
+		}
+		if v, ok := patch["background_sync_interval"].(string); ok {
+			c.BackgroundSyncInterval, _ = time.ParseDuration(v)
 		}
 		return nil
 	})

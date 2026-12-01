@@ -169,3 +169,38 @@ func TestAgentTablesRejectInvalidProviders(t *testing.T) {
 		})
 	}
 }
+
+func TestScanDirsSaveResetAndValidation(t *testing.T) {
+	dir := setupTestEnv(t)
+	t.Setenv("GEMINI_DIR", "")
+	cfg, err := LoadMinimal()
+	require.NoError(t, err)
+	defaults, state := cfg.ScanDirs(parser.AgentGemini)
+	require.Equal(t, "default", state)
+	dirs, err := cfg.NormalizeAgentDirs(map[string][]string{"gemini": {" ~/sessions ", "~/sessions", ""}})
+	require.NoError(t, err)
+	require.Equal(t, []string{"~/sessions"}, dirs[parser.AgentGemini])
+	require.NoError(t, cfg.SaveSettings(map[string]any{"agent_dirs": dirs}))
+	cfg, err = LoadMinimal()
+	require.NoError(t, err)
+	got, state := cfg.ScanDirs(parser.AgentGemini)
+	require.Equal(t, "saved", state)
+	require.Equal(t, []string{"~/sessions"}, got)
+	require.NoError(t, cfg.SaveSettings(map[string]any{"agent_dirs": map[parser.AgentType][]string{parser.AgentGemini: {}}}))
+	cfg, err = LoadMinimal()
+	require.NoError(t, err)
+	got, state = cfg.ScanDirs(parser.AgentGemini)
+	require.Equal(t, "saved", state)
+	require.Empty(t, got)
+	require.NoError(t, cfg.SaveSettings(map[string]any{"agent_dirs": map[parser.AgentType][]string{parser.AgentGemini: nil}}))
+	cfg, err = LoadMinimal()
+	require.NoError(t, err)
+	got, state = cfg.ScanDirs(parser.AgentGemini)
+	require.Equal(t, "default", state)
+	require.Equal(t, defaults, got)
+	for _, root := range []string{"relative", "s3://", "/bad\x00path"} {
+		_, err = cfg.NormalizeAgentDirs(map[string][]string{"gemini": {root}})
+		require.Error(t, err, root)
+	}
+	require.FileExists(t, filepath.Join(dir, "config.toml"))
+}

@@ -10,6 +10,7 @@ import type { TerminalResponse } from "./terminalResponse.ts";
 export interface SettingsResponse {
   agent_dirs: SettingsResponseAgentDirs;
   auth_token?: string;
+  background_sync_interval: string;
   chart_palette: string;
   disabled_agents: string[];
   github_configured: boolean;
@@ -22,6 +23,8 @@ export interface SettingsResponse {
   restart_required: boolean;
   restart_supported: boolean;
   session_providers: SessionProviderResponse[];
+  sync_idle_after: string;
+  sync_interval: string;
   terminal: TerminalResponse;
   /** Inline tool-result image retention applied to ingestion after a daemon restart */
   tool_result_images: SettingsResponseToolResultImages;

@@ -6,6 +6,7 @@ import (
 	"log"
 	"math"
 	"reflect"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -506,21 +507,23 @@ func (d *daemonIngestion) fullPassCovers(ctx context.Context, changedAt time.Tim
 		!d.engine.LastSyncFinishedAt(ctx).Before(started)
 }
 
-// Reload reads the saved configuration and applies it in the background. It
-// returns once the configuration loads; applying it waits for any in-flight
-// sync pass. Reload does not sync: sessions already on disk under newly
-// enabled roots are picked up by the next sync.
+// Reload applies the loaded settings before returning to the caller.
 func (d *daemonIngestion) Reload(context.Context) (config.Config, error) {
+	d.mu.Lock()
+	if d.stopped {
+		d.mu.Unlock()
+		return config.Config{}, errIngestionStopped
+	}
+	d.applying.Add(1)
+	d.mu.Unlock()
+	defer d.applying.Done()
+	d.applyMu.Lock()
+	defer d.applyMu.Unlock()
 	cfg, err := d.load()
 	if err != nil {
 		return config.Config{}, err
 	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.stopped {
-		return config.Config{}, errIngestionStopped
-	}
-	d.applying.Go(d.applySaved)
+	d.applySaved(cfg)
 	return cfg, nil
 }
 
@@ -546,22 +549,18 @@ func (d *daemonIngestion) Stop() {
 
 // applySaved switches the engine, watchers, and polling to the saved
 // configuration.
-func (d *daemonIngestion) applySaved() {
-	d.applyMu.Lock()
-	defer d.applyMu.Unlock()
+func (d *daemonIngestion) applySaved(next config.Config) {
 	if d.ctx.Err() != nil {
 		return
 	}
-	next, err := d.load()
-	if err != nil {
-		log.Printf("reload session provider settings: %v", err)
-		return
-	}
 	prev := d.Config()
-	d.cfg.Store(&next)
-	if reflect.DeepEqual(engineSourceConfig(prev), engineSourceConfig(next)) {
+	sourcesChanged := !reflect.DeepEqual(engineSourceConfig(prev), engineSourceConfig(next))
+	intervalsChanged := prev.SyncInterval != next.SyncInterval || prev.BackgroundSyncInterval != next.BackgroundSyncInterval
+	if !sourcesChanged && !intervalsChanged {
+		d.cfg.Store(&next)
 		return
 	}
+	d.cfg.Store(&next)
 	// Register the replacement watcher before the engine switches, so once
 	// the engine reports a new root, every later change under it is seen.
 	// Registration can take tens of milliseconds, and a session written in
@@ -577,9 +576,13 @@ func (d *daemonIngestion) applySaved() {
 	if active {
 		watchers = d.startWatchers(next)
 	}
-	d.engine.ReconfigureSources(engineSourceConfig(next))
+	if sourcesChanged {
+		d.engine.ReconfigureSources(engineSourceConfig(next))
+	}
 	d.mu.Lock()
-	d.sourcesChangedAt = time.Now()
+	if sourcesChanged {
+		d.sourcesChangedAt = time.Now()
+	}
 	old, oldLive := d.watchers, d.live
 	flushOld := false
 	if watchers != nil && !d.stopped {
@@ -587,6 +590,22 @@ func (d *daemonIngestion) applySaved() {
 		// open watcher syncs them first. A paused one cannot, so the
 		// replacement owes a full pass when the pause ends.
 		flushOld = d.dispatchOpen && !d.paused
+		if sourcesChanged {
+			var added []string
+			for agent, dirs := range next.AgentDirs {
+				if slices.Contains(next.DisabledAgents, agent) {
+					continue
+				}
+				for _, dir := range dirs {
+					if slices.Contains(prev.DisabledAgents, agent) || !slices.Contains(prev.AgentDirs[agent], dir) {
+						added = append(added, dir)
+					}
+				}
+			}
+			if len(added) > 0 {
+				watchers.queueRetry(agentsync.WatchBatch{ReconcileRoots: added})
+			}
+		}
 		if d.paused {
 			watchers.queueRetry(agentsync.WatchBatch{FullSync: true})
 		}
@@ -601,7 +620,13 @@ func (d *daemonIngestion) applySaved() {
 	}
 	if old != nil {
 		if flushOld {
-			if err := old.flushPending(d.ctx); err != nil && d.ctx.Err() == nil {
+			if err := old.flushRetry(d.ctx); err != nil && d.ctx.Err() == nil {
+				var retry agentsync.WatchRetryError
+				batch := agentsync.WatchBatch{FullSync: true}
+				if errors.As(err, &retry) {
+					batch = retry.WatchRetryBatch()
+				}
+				d.QueueWatchRetry(batch)
 				log.Printf("syncing changes held before provider settings changed: %v", err)
 			}
 		}

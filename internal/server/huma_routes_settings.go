@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -96,7 +97,12 @@ func (s *Server) humaGetSettings(
 		if homes == nil {
 			homes = []string{}
 		}
+		scanDirs, scanState := s.cfg.ScanDirs(def.Type)
+		if scanDirs == nil {
+			scanDirs = []string{}
+		}
 		providers = append(providers, sessionProviderResponse{
+			ScanDirs: scanDirs, ScanDirsState: scanState,
 			ID:                 def.Type,
 			DisplayName:        def.DisplayName,
 			Dirs:               d,
@@ -111,9 +117,12 @@ func (s *Server) humaGetSettings(
 	}
 	githubToken := s.cfg.GithubToken
 	resp := settingsResponse{
-		AgentDirs:        dirs,
-		SessionProviders: providers,
-		DisabledAgents:   append([]parser.AgentType{}, s.cfg.DisabledAgents...),
+		SyncInterval:           s.cfg.SyncInterval.String(),
+		BackgroundSyncInterval: s.cfg.BackgroundSyncInterval.String(),
+		SyncIdleAfter:          s.cfg.SyncIdleAfter.String(),
+		AgentDirs:              dirs,
+		SessionProviders:       providers,
+		DisabledAgents:         append([]parser.AgentType{}, s.cfg.DisabledAgents...),
 		Terminal: terminalResponse{
 			Mode:       tc.Mode,
 			CustomBin:  tc.CustomBin,
@@ -187,16 +196,48 @@ func (s *Server) humaUpdateSettings(
 		}
 		patch["agent_homes"] = homes
 	}
+	for key, value := range map[string]*string{"sync_interval": in.Body.SyncInterval, "background_sync_interval": in.Body.BackgroundSyncInterval} {
+		if value != nil {
+			duration, err := time.ParseDuration(*value)
+			if err != nil || duration < 0 {
+				return nil, apiError(http.StatusBadRequest, key+" must be a non-negative duration")
+			}
+			patch[key] = duration
+		}
+	}
 	if in.Body.AuthToken != nil {
 		patch["auth_token"] = *in.Body.AuthToken
 	}
 	if in.Body.RequireAuth != nil {
 		patch["require_auth"] = *in.Body.RequireAuth
 	}
-	if len(patch) > 0 {
+	if len(patch) > 0 || in.Body.ScanDirs != nil || in.Body.ResetScanDirs != nil {
 		s.settingsApplyMu.Lock()
 		defer s.settingsApplyMu.Unlock()
 		s.mu.Lock()
+		if in.Body.ScanDirs != nil || in.Body.ResetScanDirs != nil {
+			raw := make(map[string][]string)
+			if in.Body.ScanDirs != nil {
+				for agent, dirs := range *in.Body.ScanDirs {
+					raw[agent] = dirs
+				}
+			}
+			if in.Body.ResetScanDirs != nil {
+				for _, agent := range *in.Body.ResetScanDirs {
+					if _, exists := raw[agent]; exists {
+						s.mu.Unlock()
+						return nil, apiError(http.StatusBadRequest, "cannot reset and replace the same scan folders")
+					}
+					raw[agent] = nil
+				}
+			}
+			dirs, err := s.cfg.NormalizeAgentDirs(raw)
+			if err != nil {
+				s.mu.Unlock()
+				return nil, apiError(http.StatusBadRequest, err.Error())
+			}
+			patch["agent_dirs"] = dirs
+		}
 		rollback := s.ingestionRollbackLocked(patch)
 		err := s.cfg.SaveSettings(patch)
 		if err == nil && s.cfg.RequireAuth {
@@ -241,20 +282,15 @@ func (s *Server) applyIngestionSettings(
 	onDemand := s.onDemandEngine
 	s.mu.Unlock()
 	if onDemand != nil {
-		// Reconfiguring waits for an in-flight manual sync, so it runs in the
-		// background. Each update reads the latest adopted settings, so the
-		// last one to run applies the newest selection.
-		go func() {
-			s.onDemandReconfigureMu.Lock()
-			defer s.onDemandReconfigureMu.Unlock()
-			cfg := s.ingestionConfig()
-			onDemand.ReconfigureSources(syncpkg.SourceConfig{
-				AgentDirs:        cfg.AgentDirs,
-				SourceMachines:   cfg.SourceMachines,
-				ProviderMetadata: cfg.ProviderMetadata,
-				DisabledAgents:   cfg.DisabledAgents,
-			})
-		}()
+		s.onDemandReconfigureMu.Lock()
+		cfg := s.ingestionConfig()
+		onDemand.ReconfigureSources(syncpkg.SourceConfig{
+			AgentDirs:        cfg.AgentDirs,
+			SourceMachines:   cfg.SourceMachines,
+			ProviderMetadata: cfg.ProviderMetadata,
+			DisabledAgents:   cfg.DisabledAgents,
+		})
+		s.onDemandReconfigureMu.Unlock()
 	}
 	return nil
 }
@@ -275,6 +311,19 @@ func (s *Server) ingestionRollbackLocked(patch map[string]any) map[string]any {
 			previous[agent] = append([]string{}, s.cfg.ConfiguredAgentHomes(agent)...)
 		}
 		rollback["agent_homes"] = previous
+	}
+	if dirs, ok := patch["agent_dirs"].(map[parser.AgentType][]string); ok {
+		previous := make(map[parser.AgentType][]string, len(dirs))
+		for agent := range dirs {
+			previous[agent] = s.cfg.SavedAgentDirs(agent)
+		}
+		rollback["agent_dirs"] = previous
+	}
+	if _, ok := patch["sync_interval"]; ok {
+		rollback["sync_interval"] = s.cfg.SyncInterval
+	}
+	if _, ok := patch["background_sync_interval"]; ok {
+		rollback["background_sync_interval"] = s.cfg.BackgroundSyncInterval
 	}
 	if len(rollback) == 0 {
 		return nil
