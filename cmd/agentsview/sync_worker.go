@@ -302,7 +302,9 @@ func runSyncWorkerResyncBuild(
 		return fmt.Errorf("resync-build: open read-only archive: %w", err)
 	}
 	defer origRO.Close()
-	origRO.SetConfiguredWorktreeMappings(cfg.InstallationID, cfg.WorktreeMappings)
+	if err := origRO.BindConfiguredWorktreeMappings(ctx, cfg.WorktreeMappings); err != nil {
+		return fmt.Errorf("resync-build: %w", err)
+	}
 
 	engine := sync.NewEngine(ctx, origRO, workerEngineConfig(cfg))
 	defer engine.Close()

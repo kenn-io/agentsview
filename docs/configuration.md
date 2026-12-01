@@ -2104,21 +2104,28 @@ it does not have to exist on the ingest host.
 
 ```toml
 [[worktree_mappings]]
-path_prefix = "~/code/sample-app/.claude/worktrees"
+path_prefix = "/home/user/code/sample-app/.claude/worktrees"
 project = "sample-app"
 
 [[worktree_mappings]]
-path_prefix = "/code"
+path_prefix = "/home/user/code"
 pattern = "{repo}.*"
 ```
 
 - `path_prefix` is required. `~/` expands to the home directory of the process
-  loading the config. You can declare each normalized prefix only once.
+  loading the config, which in a container is usually not the home directory
+  the agent recorded, so write the recorded path in full there. You can declare
+  each normalized prefix only once.
 - `layout` defaults to `explicit`, which requires `project`. A rule with a
   `pattern` and no `layout` uses the `pattern` layout. Leave `project` unset or
   empty for `pattern` and `repo_dot_worktrees`.
-- Config rules are enabled and scoped to the local installation's machine key.
-  The longest matching prefix wins. An enabled archive rule owns its exact
+- Config rules are enabled and apply to the machine key the archive records
+  for its local installation, which local sessions carry. Sessions from
+  `remote_hosts` or from a `[[session_sources]]` root with its own `machine`
+  keep only their archive rules. Until AgentsView first records a local
+  installation, commands leave the repository name repair pending rather than
+  run it without the config rules.
+- The longest matching prefix wins. An enabled archive rule owns its exact
   prefix and replaces any config rule at that prefix. Per-session project
   assignments take precedence over both.
 - The **Rules** view on the Data page lists config rules beside stored rules,

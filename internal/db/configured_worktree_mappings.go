@@ -1,6 +1,8 @@
 package db
 
 import (
+	"context"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -14,17 +16,40 @@ type configuredWorktreeMappings struct {
 	rules   []WorktreeProjectMapping
 }
 
-// WithConfiguredWorktreeMappings binds validated config rules to the local
-// installation before a writable open can repair repository project names.
-func WithConfiguredWorktreeMappings(machine string, rules []worktree.Rule) OpenOption {
-	mappings := newConfiguredWorktreeMappings(machine, rules)
-	return func(opts *openOptions) { opts.configuredWorktrees = mappings }
+// WithConfiguredWorktreeMappings gives a writable open the validated config
+// rules. The open binds them once it has adopted archive ownership, before it
+// repairs repository project names. If the archive records no local
+// installation, the rules stay unbound and the open leaves that repair pending.
+func WithConfiguredWorktreeMappings(rules []worktree.Rule) OpenOption {
+	return func(opts *openOptions) { opts.configuredWorktreeRules = rules }
 }
 
-// SetConfiguredWorktreeMappings binds validated config rules to this
-// installation, not to any remote machine ingested by the same archive.
+// BindConfiguredWorktreeMappings binds config rules to the machine key the
+// archive records for its local installation, which is the key local sessions
+// carry. Config rules never apply to remote machines in the same archive.
+func (db *DB) BindConfiguredWorktreeMappings(ctx context.Context, rules []worktree.Rule) error {
+	if len(rules) == 0 {
+		db.SetConfiguredWorktreeMappings("", nil)
+		return nil
+	}
+	machine, err := db.GetSyncState(ctx, artifactLocalInstallationStateKey)
+	if err != nil {
+		return fmt.Errorf("reading local installation for worktree mappings: %w", err)
+	}
+	db.SetConfiguredWorktreeMappings(machine, rules)
+	return nil
+}
+
+// SetConfiguredWorktreeMappings binds validated config rules to machine. An
+// empty machine leaves them unbound.
 func (db *DB) SetConfiguredWorktreeMappings(machine string, rules []worktree.Rule) {
 	db.configuredWorktrees.Store(newConfiguredWorktreeMappings(machine, rules))
+}
+
+// ConfiguredWorktreeMappingsBound reports whether config rules are bound to a
+// machine and therefore apply to its sessions.
+func (db *DB) ConfiguredWorktreeMappingsBound() bool {
+	return db.configuredWorktrees.Load() != nil
 }
 
 func newConfiguredWorktreeMappings(machine string, rules []worktree.Rule) *configuredWorktreeMappings {

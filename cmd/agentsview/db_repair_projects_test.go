@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json/v2"
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -129,18 +128,24 @@ func TestDBRepairProjectsPreviewAndApply(t *testing.T) {
 	})
 }
 
-func TestDBRepairProjectsRefusesToIgnoreConfiguredWorktreeMappings(t *testing.T) {
+func TestDBRepairProjectsConfiguredWorktreeMappingsFollowArchiveOwner(t *testing.T) {
 	for _, tc := range []struct {
-		name, problem string
-		args          []string
-		dropIdentity  bool
-		initialized   bool
+		name         string
+		args         []string
+		dropIdentity bool
+		adopted      bool
+		problem      string
 	}{
-		{"uninitialized_missing_identity_preview", "no telemetry-install-id", nil, true, false},
-		{"uninitialized_missing_identity_apply", "no telemetry-install-id", []string{"--apply"}, true, false},
-		{"initialized_missing_identity_preview", "no telemetry-install-id", nil, true, true},
-		{"initialized_missing_identity_apply", "no telemetry-install-id", []string{"--apply"}, true, true},
-		{"unadopted_archive_preview", "not been adopted", nil, false, false},
+		// The archive records its local owner, so a missing identity file
+		// does not stop repair from applying config rules to its sessions.
+		{"adopted_missing_identity_preview", nil, true, true, ""},
+		{"adopted_missing_identity_apply", []string{"--apply"}, true, true, ""},
+		// With no recorded owner and no identity, nothing names the machine
+		// the rules belong to.
+		{"unadopted_missing_identity_preview", nil, true, false, "no local installation"},
+		{"unadopted_missing_identity_apply", []string{"--apply"}, true, false, "no local installation"},
+		// Apply would adopt first; a read-only preview cannot.
+		{"unadopted_preview", nil, false, false, "no local installation"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -148,7 +153,7 @@ func TestDBRepairProjectsRefusesToIgnoreConfiguredWorktreeMappings(t *testing.T)
 			var database *db.DB
 			var err error
 			machine := "local"
-			if tc.initialized {
+			if tc.adopted {
 				database, err = openDB(ctx, cfg)
 				machine = cfg.InstallationID
 			} else {
@@ -165,15 +170,14 @@ func TestDBRepairProjectsRefusesToIgnoreConfiguredWorktreeMappings(t *testing.T)
 
 			cmd := newDBRepairProjectsCommand()
 			cmd.SetContext(ctx)
-			_, err = executeCommand(cmd, tc.args...)
-			require.ErrorContains(t, err, tc.problem)
-			if tc.initialized {
-				assert.Contains(t, err.Error(), "restore the original telemetry-install-id file")
-				assert.Contains(t, err.Error(), "agentsview db adopt-machine "+cfg.InstallationID)
-				assert.NotContains(t, err.Error(), "start AgentsView once")
-			} else if tc.dropIdentity {
-				assert.Contains(t, err.Error(), "start AgentsView once")
-				assert.NotContains(t, err.Error(), "already initialized")
+			output, err := executeCommand(cmd, append([]string{"--format", "json"}, tc.args...)...)
+			if tc.problem != "" {
+				require.ErrorContains(t, err, tc.problem)
+			} else {
+				require.NoError(t, err)
+				var report db.RepositoryProjectRepair
+				require.NoError(t, json.Unmarshal([]byte(output), &report))
+				assert.Empty(t, report.Changes)
 			}
 
 			reader, err := db.OpenReadOnly(ctx, cfg.DBPath)
@@ -184,24 +188,53 @@ func TestDBRepairProjectsRefusesToIgnoreConfiguredWorktreeMappings(t *testing.T)
 	}
 }
 
-func TestDBRepairProjectsMissingIdentityWithoutReadableArchive(t *testing.T) {
-	cfg := loadRepositoryProjectRepairConfig(t)
-	require.NoError(t, os.Remove(filepath.Join(cfg.DataDir, "telemetry-install-id")))
+// Maintenance commands such as db strip load config without creating an
+// installation identity, then open the archive for writing. That open must
+// not run the startup repository repair without the config rules.
+func TestWritableOpenWithoutIdentityKeepsConfiguredWorktreeMappings(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		adopted      bool
+		wantRepaired bool
+	}{
+		{"adopted_archive_repairs_with_rules", true, true},
+		{"unadopted_archive_defers_repair", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			cfg := loadRepositoryProjectRepairConfig(t)
+			var database *db.DB
+			var err error
+			machine := "local"
+			if tc.adopted {
+				database, err = openDB(ctx, cfg)
+				machine = cfg.InstallationID
+			} else {
+				database, err = db.Open(ctx, cfg.DBPath)
+			}
+			require.NoError(t, err)
+			seedLegacyRepositoryProject(t, database, db.Session{
+				ID: "configured", Agent: "codex", Machine: machine, Cwd: "/workspace/app.dev", Project: "app",
+			}, "https://example.com/team/other.git")
+			clearRepositoryProjectRepairMarker(t, database)
+			require.NoError(t, database.Close())
+			require.NoError(t, os.Remove(filepath.Join(cfg.DataDir, "telemetry-install-id")))
 
-	cmd := newDBRepairProjectsCommand()
-	cmd.SetContext(t.Context())
-	_, err := executeCommand(cmd, "--apply")
-	require.ErrorContains(t, err, "start AgentsView once")
-	require.NoFileExists(t, cfg.DBPath)
+			readOnlyCfg, err := config.LoadReadOnlyFor(config.ScopeLocal)
+			require.NoError(t, err)
+			require.Empty(t, readOnlyCfg.InstallationID)
+			require.Len(t, readOnlyCfg.WorktreeMappings, 1)
+			database, err = openDB(ctx, readOnlyCfg)
+			require.NoError(t, err)
+			require.NoError(t, database.Close())
 
-	require.NoError(t, os.WriteFile(cfg.DBPath, []byte("not a database"), 0o600))
-	cmd = newDBRepairProjectsCommand()
-	cmd.SetContext(t.Context())
-	_, err = executeCommand(cmd, "--apply")
-	require.ErrorContains(t, err, "restore the original telemetry-install-id file")
-	assert.Contains(t, err.Error(), "agentsview db adopt-machine")
-	assert.NotContains(t, err.Error(), "start AgentsView once")
-	assert.Error(t, errors.Unwrap(err))
+			reader, err := db.OpenReadOnly(ctx, cfg.DBPath)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, reader.Close()) })
+			assertRepositorySessionProject(t, reader, "configured", "app")
+			assert.Equal(t, tc.wantRepaired, repositoryProjectRepairCompleted(t, reader))
+		})
+	}
 }
 
 func TestRepositoryProjectUpgradeUsesConfiguredWorktreeMappings(t *testing.T) {

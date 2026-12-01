@@ -1974,12 +1974,11 @@ func openDBWithOpener(
 	return database, nil
 }
 
-// localArchiveOpenOptions binds config.toml worktree rules to this installation
-// and adopts the archive's recorded local owner before startup repairs
-// repository project names, so local sessions carry the machine key those
-// rules are bound to.
+// localArchiveOpenOptions adopts the archive's recorded local owner and binds
+// config.toml worktree rules to that owner's machine key before startup
+// repairs repository project names.
 func localArchiveOpenOptions(cfg config.Config) []db.OpenOption {
-	options := []db.OpenOption{db.WithConfiguredWorktreeMappings(cfg.InstallationID, cfg.WorktreeMappings)}
+	options := []db.OpenOption{db.WithConfiguredWorktreeMappings(cfg.WorktreeMappings)}
 	if cfg.InstallationID == "" {
 		return options
 	}
@@ -2004,7 +2003,10 @@ func openReadOnlyDB(ctx context.Context, cfg config.Config) (*db.DB, error) {
 		return nil, schemaUpgradeHint(err)
 	}
 	database.SetArchiveContent(cfg.ArchiveContent)
-	database.SetConfiguredWorktreeMappings(cfg.InstallationID, cfg.WorktreeMappings)
+	if err := database.BindConfiguredWorktreeMappings(ctx, cfg.WorktreeMappings); err != nil {
+		database.Close()
+		return nil, err
+	}
 	if database.NeedsResync() {
 		database.Close()
 		return nil, appendDaemonRestartUpgradeHint(

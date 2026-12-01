@@ -26,6 +26,7 @@ import (
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/kept"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/worktree"
 )
 
 const projectIdentityRemoteScrubCompletedKey = "project_identity_remote_scrub_v1"
@@ -1734,7 +1735,7 @@ type openOptions struct {
 	deferRepositoryProjectRepair bool
 	deferMessageFTSRepair        bool
 	deferPRLinksBackfill         bool
-	configuredWorktrees          *configuredWorktreeMappings
+	configuredWorktreeRules      []worktree.Rule
 	adoptArchiveOwnership        func(context.Context, *DB) error
 }
 
@@ -1823,7 +1824,13 @@ func open(
 			return closeOnError(err)
 		}
 	}
-	if !options.deferRepositoryProjectRepair {
+	if err := d.BindConfiguredWorktreeMappings(ctx, options.configuredWorktreeRules); err != nil {
+		return closeOnError(err)
+	}
+	// Repairing without the config rules could rename the sessions they
+	// label, so wait for an open that knows the archive's local machine.
+	unboundRules := len(options.configuredWorktreeRules) > 0 && !d.ConfiguredWorktreeMappingsBound()
+	if !options.deferRepositoryProjectRepair && !unboundRules {
 		if err := d.migrateRepositoryProjects(ctx, progress); err != nil {
 			return closeOnError(fmt.Errorf("repairing repository project names: %w", err))
 		}
@@ -5599,7 +5606,6 @@ func openAndInit(
 		activityKept:      newActivityKeptMemo(),
 		sessionStatsFacts: newSessionStatsFactsMemo(),
 	}
-	db.configuredWorktrees.Store(options.configuredWorktrees)
 	reader := db.openReader(path)
 	db.usageCache.attachArchive(db)
 	db.writer.Store(writer)
