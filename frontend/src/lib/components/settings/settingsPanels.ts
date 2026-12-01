@@ -75,8 +75,6 @@ export function settingsPanels(): SettingsPanelMeta[] {
         m.settings_language_title(),
         m.settings_date_ranges_title(),
         m.settings_terminal_title(),
-        m.settings_language_label(),
-        m.settings_date_ranges_link(),
       ].join(" "),
     },
     {
