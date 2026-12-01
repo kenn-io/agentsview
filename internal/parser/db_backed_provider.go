@@ -71,12 +71,18 @@ func (f dbBackedProviderFactory) Capabilities() Capabilities {
 
 func (f dbBackedProviderFactory) NewProvider(cfg ProviderConfig) Provider {
 	cfg = cfg.Clone()
+	// Keep the roots as the operator spelled them. Expansion drops a
+	// container once its last visible store disappears, but an archived
+	// store beneath that container still proves its database vanished
+	// rather than its threads.
+	configuredRoots := cleanJSONLRoots(cfg.Roots)
 	var origins map[string]string
 	if f.normalizeRoots != nil {
 		cfg.Roots, origins = f.normalizeRoots(cfg.Roots)
 	}
 	spec := f.spec(cfg.StableSourceSnapshots)
 	sources := newDBBackedSourceSet(spec, cfg.Roots)
+	sources.configuredRoots = configuredRoots
 	sources.origins = origins
 	sources.tracker = f.tracker
 	sources.stableSnapshot = cfg.StableSourceSnapshots
@@ -362,18 +368,34 @@ func (p *dbBackedProvider) PersistentArchiveSource(
 	if sessionID != rawSessionID || filepath.Base(dbPath) != p.spec.dbName {
 		return "", false
 	}
-	for _, root := range p.sources.roots {
-		root = filepath.Clean(root)
-		// A configured root can be the store's own directory, the projects
-		// container above it, or a separate project directory. Recognizing
-		// any store below the root keeps its archived threads resolvable
-		// after the app removes the project directory itself.
-		_, below := relUnder(root, dbPath)
-		if samePath(dbPath, filepath.Join(root, p.spec.dbName)) || below {
-			return dbPath, true
+	if !p.sources.archivePathRecognized(dbPath) {
+		return "", false
+	}
+	return dbPath, true
+}
+
+// archivePathRecognized reports whether dbPath is a store this provider reads:
+// one the expanded roots produced, or one beneath the roots as the operator
+// configured them. Expansion drops a container once its last visible store
+// disappears, so the configured spelling is what keeps a vanished sibling's
+// archived threads resolvable while another store still exists.
+func (s dbBackedSourceSet) archivePathRecognized(dbPath string) bool {
+	for _, roots := range [][]string{s.roots, s.configuredRoots} {
+		for _, root := range roots {
+			root = filepath.Clean(root)
+			// A root can be the store's own directory, the projects container
+			// above it, the store file itself, or a separate project
+			// directory. Recognizing any store below the root keeps its
+			// archived threads resolvable after the app removes the project
+			// directory itself.
+			_, below := relUnder(root, dbPath)
+			if samePath(dbPath, root) ||
+				samePath(dbPath, filepath.Join(root, s.spec.dbName)) || below {
+				return true
+			}
 		}
 	}
-	return "", false
+	return false
 }
 
 func (p *dbBackedProvider) Parse(
@@ -457,6 +479,11 @@ type dbBackedSource struct {
 type dbBackedSourceSet struct {
 	spec  dbBackedProviderSpec
 	roots []string
+	// configuredRoots keeps the roots as the operator spelled them, before
+	// expansion replaced a container with the project directories that held
+	// a store. An archived store beneath a container stays resolvable even
+	// after expansion stops listing it.
+	configuredRoots []string
 	// origins maps an expanded root to the configured location it collapsed
 	// from. Only roots whose configured spelling named a store file carry
 	// one; a root that did not move keeps no configured root.

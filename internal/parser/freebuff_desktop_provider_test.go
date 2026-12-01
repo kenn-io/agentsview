@@ -298,6 +298,55 @@ func TestFreebuffDesktopPersistentArchiveFindsStoreUnderContainerRoot(t *testing
 	assert.Equal(t, dbPath, physical)
 }
 
+// TestFreebuffDesktopPersistentArchiveKeepsAVanishedSiblingStore proves a
+// stored thread stays resolvable when its store disappears while another
+// project store under the same configured container survives. Expansion only
+// lists project directories that currently carry a database, so with a
+// surviving sibling the container itself is the only configured evidence that
+// the vanished store really was one this provider read.
+func TestFreebuffDesktopPersistentArchiveKeepsAVanishedSiblingStore(t *testing.T) {
+	root := newFreebuffDesktopTestRoot(t)
+	newFreebuffDesktopTestStore(t, root, "demo-a")
+	vanished := newFreebuffDesktopTestStore(t, root, "demo-b")
+	factory := newFreebuffDesktopProviderFactory(AgentDef{
+		Type: AgentFreebuffDesktop, IDPrefix: "freebuff-desktop:",
+	})
+	sourcePath := VirtualSourcePath(vanished.dbPath, "thread-001")
+
+	resolver, ok := factory.NewProvider(ProviderConfig{
+		Roots: []string{root},
+	}).(PersistentArchiveSourceResolver)
+	require.True(t, ok)
+	physical, found := resolver.PersistentArchiveSource(
+		sourcePath, "freebuff-desktop:thread-001",
+	)
+	require.True(t, found)
+	assert.Equal(t, vanished.dbPath, physical)
+
+	// demo-a still holds a store, so expansion no longer lists demo-b.
+	require.NoError(t, os.RemoveAll(vanished.projectDir))
+	resolver, ok = factory.NewProvider(ProviderConfig{
+		Roots: []string{root},
+	}).(PersistentArchiveSourceResolver)
+	require.True(t, ok)
+	physical, found = resolver.PersistentArchiveSource(
+		sourcePath, "freebuff-desktop:thread-001",
+	)
+	require.True(t, found,
+		"the configured container still recognizes the vanished store")
+	assert.Equal(t, vanished.dbPath, physical)
+
+	outside := filepath.Join(
+		filepath.Dir(root), "elsewhere", FreebuffDesktopDBName,
+	)
+	_, found = resolver.PersistentArchiveSource(
+		VirtualSourcePath(outside, "thread-001"),
+		"freebuff-desktop:thread-001",
+	)
+	assert.False(t, found,
+		"a store outside every configured root is not this provider's source")
+}
+
 // TestFreebuffDesktopReconciliationScopeMapsStoreFileToDirectory proves a
 // scope requested by the store file traverses its directory, so a scheduled
 // sync can enumerate the threads that file holds.

@@ -169,20 +169,21 @@ func ReconcileProviderHistory(
 	}
 }
 
-// freebuffDesktopFinalTurnPending reports whether the last non-system
+// freebuffDesktopFinalTurnPending reports whether the most recent non-system
 // assistant turn still has a call without a completed result, following
 // parser.Classify's rule: only the final turn decides whether the session is
 // parked on an open call. Calls from older turns may have lost their results
 // long before the archive existed and must not keep a finished turn pending.
+// A user reply after that turn does not close it: the store can still be
+// waiting on a call whose result was never archived, so the scan walks past
+// replies to the assistant turn they answered.
 func freebuffDesktopFinalTurnPending(messages []db.Message) bool {
 	last := -1
 	for i, message := range slices.Backward(messages) {
-		if message.IsSystem {
+		if message.IsSystem || message.Role != "assistant" {
 			continue
 		}
-		if message.Role == "assistant" {
-			last = i
-		}
+		last = i
 		break
 	}
 	if last == -1 {

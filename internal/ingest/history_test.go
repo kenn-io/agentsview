@@ -694,6 +694,94 @@ func TestReconcileProviderHistoryFreebuffCompletionUsesTheFinalTurn(t *testing.T
 		*result.Candidate.Session.TerminationStatus)
 }
 
+// TestReconcileProviderHistoryFreebuffPendingSurvivesAUserReply pins the other
+// half of the final-turn rule: a reply after the assistant turn does not end
+// it, so a call in that turn with no archived result still leaves the session
+// pending after a different call's archived result is restored.
+func TestReconcileProviderHistoryFreebuffPendingSurvivesAUserReply(t *testing.T) {
+	tests := []struct {
+		name         string
+		archivedOpen bool
+		want         parser.TerminationStatus
+	}{
+		{
+			name: "another call stays unresolved",
+			want: parser.TerminationToolCallPending,
+		},
+		{
+			name:         "every call completes",
+			archivedOpen: true,
+			want:         parser.TerminationClean,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pending := string(parser.TerminationToolCallPending)
+			archivedDone := db.ToolCall{
+				ToolUseID: "call-done", ToolName: "read_files", Category: "Read",
+				ResultEvents: []db.ToolResultEvent{{
+					ToolUseID: "call-done", Source: "session", Status: "completed",
+					Content:       "the archived output",
+					ContentLength: len("the archived output"),
+				}},
+			}
+			priorCalls := []db.ToolCall{archivedDone}
+			if tt.archivedOpen {
+				priorCalls = append(priorCalls, db.ToolCall{
+					ToolUseID: "call-open", ToolName: "read_files", Category: "Read",
+					ResultEvents: []db.ToolResultEvent{{
+						ToolUseID: "call-open", Source: "session", Status: "completed",
+						Content:       "the other output",
+						ContentLength: len("the other output"),
+					}},
+				})
+			}
+			prior := &ingest.PriorSession{
+				Session: db.Session{
+					ID:    "freebuff-desktop:thread-1",
+					Agent: string(parser.AgentFreebuffDesktop),
+				},
+				Messages: []db.Message{{
+					Ordinal: 0, Role: "assistant", ToolCalls: priorCalls,
+				}},
+			}
+			candidate := ingest.Candidate{
+				Session: db.Session{
+					ID:                "freebuff-desktop:thread-1",
+					Agent:             string(parser.AgentFreebuffDesktop),
+					TerminationStatus: &pending,
+				},
+				Messages: []db.Message{
+					{Ordinal: 0, Role: "assistant", ToolCalls: []db.ToolCall{
+						{ToolUseID: "call-done", ToolName: "read_files", Category: "Read"},
+						{ToolUseID: "call-open", ToolName: "read_files", Category: "Read"},
+					}},
+					{Ordinal: 1, Role: "user", Content: "continue",
+						ContentLength: len("continue")},
+				},
+				Parsed: parser.ParseResult{Session: parser.ParsedSession{
+					ID: "thread-1", Agent: parser.AgentFreebuffDesktop,
+					TerminationStatus: parser.TerminationToolCallPending,
+				}},
+			}
+
+			result, err := ingest.ReconcileProviderHistory(
+				t.Context(), candidate, prior, ingest.ContentOptions{},
+			)
+			require.NoError(t, err)
+			assert.Equal(t, ingest.HistoryMerge, result.Action)
+			require.Len(t,
+				result.Candidate.Messages[0].ToolCalls[0].ResultEvents, 1)
+			assert.Equal(t, tt.want,
+				result.Candidate.Parsed.Session.TerminationStatus,
+				"the answered turn alone decides whether the session is pending")
+			require.NotNil(t, result.Candidate.Session.TerminationStatus)
+			assert.Equal(t, string(tt.want),
+				*result.Candidate.Session.TerminationStatus)
+		})
+	}
+}
+
 func openCodeHistoryCandidate(hash, content string) ingest.Candidate {
 	return ingest.Candidate{
 		Session: db.Session{
