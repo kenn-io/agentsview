@@ -19,7 +19,7 @@ func (s *Server) registerConversationExportRoutes() {
 
 type conversationExportInitializeResponse struct {
 	DatabaseID  string `json:"database_id" doc:"Archive generation that now serves conversation exports"`
-	Initialized bool   `json:"initialized" doc:"Whether this request advanced the projection"`
+	Initialized bool   `json:"initialized" doc:"Whether this request processed a projection batch"`
 }
 
 // The export CLI reads the archive read-only, so a cold archive asks the
