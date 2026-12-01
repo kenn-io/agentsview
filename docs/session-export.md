@@ -325,7 +325,7 @@ cursor-reset error so you can restart from a fresh first page. Rows inserted
 under the watermark mid-pagination also trigger a reset instead of slipping into
 the in-flight run.
 
-Version 8 orders by session ID and bounds the walk by the latest creation time among matching sessions on the first page. Activity does not move a session. Deletion or a filter change can drop a session, and only a database ID change resets the cursor. Sessions created after the first page stay out, except when an insertion shares the watermark millisecond, the clock moves backward, or an orphan copy retains its original creation time.
+Version 8 orders by session ID and bounds the walk by the latest creation time among all sessions on the first page. Activity does not move a session. Deletion or a filter change can drop a session, and only a database ID change resets the cursor. Sessions created after the first page stay out, except when an insertion shares the watermark millisecond, the clock moves backward, or an orphan copy retains its original creation time.
 
 Each page reads its session rows, usage, pricing, project snapshots, worktree
 observations, and archive metadata inside a single SQLite read transaction.
@@ -392,7 +392,7 @@ the local daemon if needed and wait for this work before exporting, run
 ## Versioning
 
 `agentsview export sessions --format json|ndjson` has its own schema version.
-Version 7 is the default. Request version 8 with `--schema-version 8`; it cannot be combined with `--all`.
+Version 7 is the default. Request version 8 with `--schema-version 8`.
 
 - **Version 1.** Shipped in 0.37.1. Releases 0.38.0 and 0.38.1 introduced the
   current privacy-bounded project, repository, worktree, and checkout evidence

@@ -297,12 +297,6 @@ func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
 			return err
 		}
 	}
-	if cfg.SchemaVersion != export.SessionSummarySchemaVersion && cfg.SchemaVersion != export.SessionSummaryIDOrderSchemaVersion {
-		return fmt.Errorf("unsupported session export schema version: %d", cfg.SchemaVersion)
-	}
-	if cfg.All && cfg.SchemaVersion == export.SessionSummaryIDOrderSchemaVersion {
-		return errors.New("--all cannot be combined with --schema-version 8")
-	}
 	if cfg.Limit <= 0 || cfg.Limit > db.MaxSessionLimit {
 		return fmt.Errorf(
 			"--limit must be between 1 and %d", db.MaxSessionLimit)

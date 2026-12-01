@@ -192,6 +192,17 @@ func TestExportSessionsAllJSONEmitsOneDocument(t *testing.T) {
 		"--all must not concatenate JSON documents")
 }
 
+func TestExportSessionsAllVersion8(t *testing.T) {
+	seedExportSessionsArchive(t)
+	stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--all", "--schema-version", "8", "--limit", "1")
+	require.NoError(t, err)
+	assert.Empty(t, stderr)
+	doc := decodeExportSessionsDocument(t, stdout)
+	assert.Equal(t, 8, doc.SchemaVersion)
+	assert.Len(t, doc.Sessions, 2)
+	assert.Empty(t, doc.Cursor.Next)
+}
+
 func TestExportSessionsAllJSONMergesPricingAcrossPages(t *testing.T) {
 	setupExportGoldenDataDir(t)
 
@@ -549,19 +560,14 @@ func TestExportSessionsCursorResetMainHelperProcess(t *testing.T) {
 func TestExportSessionsExitCode4ReservedForCursorReset(t *testing.T) {
 	seedExportSessionsArchive(t)
 	for _, tc := range []struct {
-		name           string
-		args           []string
-		message        string
-		missingArchive bool
+		name    string
+		args    []string
+		message string
 	}{
-		{"format", []string{"--format", "xml"}, "", false},
-		{"version", []string{"--schema-version", "9"}, "unsupported session export schema version: 9", true},
-		{"all version 8", []string{"--all", "--schema-version", "8"}, "--all cannot be combined with --schema-version 8", false},
+		{"format", []string{"--format", "xml"}, ""},
+		{"version", []string{"--schema-version", "9"}, "unsupported session export schema version: 9"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.missingArchive {
-				t.Setenv("AGENTSVIEW_DATA_DIR", t.TempDir())
-			}
 			stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), append([]string{"export", "sessions"}, tc.args...)...)
 			require.Error(t, err)
 			assert.NotEqual(t, 4, exitCodeFromError(err))

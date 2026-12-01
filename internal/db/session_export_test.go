@@ -1460,7 +1460,7 @@ func TestSessionExportCursorPrefixUsesSameSnapshotAsPageQuery(t *testing.T) {
 	defer func() { require.NoError(t, tx.Rollback(), "rollback read snapshot") }()
 
 	_, watermarkSort, err := d.sessionExportWatermarkFrom(
-		ctx, tx, where, args, sessionExportActivitySource{},
+		ctx, tx, where, args, sessionExportActivitySource{}, sessionExportOrder,
 	)
 	require.NoError(t, err, "snapshot watermark")
 	rows, err := d.querySessionExportRowsFrom(
@@ -1871,6 +1871,33 @@ func TestSessionExportIDOrderEmpty(t *testing.T) {
 	assert.Empty(t, result.Rows)
 }
 
+func TestSessionExportIDOrderPreexistingLateMatcher(t *testing.T) {
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+	for _, id := range []string{"a", "b", "c"} {
+		insertExportSession(t, d, Session{ID: id, Project: "alpha", MessageCount: 4, UserMessageCount: 2})
+	}
+	insertExportSession(t, d, Session{ID: "z-running", Project: "alpha", MessageCount: 1, UserMessageCount: 1})
+	_, err := d.getWriter().ExecContext(ctx, `UPDATE sessions SET created_at = CASE WHEN id = 'z-running' THEN '2020-01-02T00:00:00.000Z' ELSE '2020-01-01T00:00:00.000Z' END`)
+	require.NoError(t, err)
+	opts := SessionExportOptions{SchemaVersion: export.SessionSummaryIDOrderSchemaVersion, Limit: 1, Filter: SessionFilter{ExcludeOneShot: true}}
+	result, err := d.ExportSessionSummaries(ctx, opts)
+	require.NoError(t, err)
+	require.Len(t, result.Rows, 1)
+	_, err = d.resolveSessionExportFilter(SessionExportOptions{Cursor: result.NextCursor, UseCursorFilter: true})
+	require.NoError(t, err)
+	insertExportSession(t, d, Session{ID: "z-running", Project: "alpha", MessageCount: 4, UserMessageCount: 2})
+	seen := []string{result.Rows[0].ID}
+	for result.NextCursor != "" {
+		result, err = d.ExportSessionSummaries(ctx, SessionExportOptions{Cursor: result.NextCursor, UseCursorFilter: true, Limit: 1})
+		require.NoError(t, err)
+		for _, row := range result.Rows {
+			seen = append(seen, row.ID)
+		}
+	}
+	assert.Contains(t, seen, "z-running")
+}
+
 func TestSessionExportIDOrderContinuesDuringActivity(t *testing.T) {
 	d := testSessionExportDB(t)
 	ctx := t.Context()
@@ -1883,8 +1910,6 @@ func TestSessionExportIDOrderContinuesDuringActivity(t *testing.T) {
 		Timestamp: "2026-01-01T00:00:00Z", Model: "model-computed",
 		TokenUsage: jsontext.Value(`{"input_tokens":1000}`), HasContextTokens: true,
 	})
-	_, err := d.getWriter().ExecContext(ctx, `UPDATE sessions SET created_at = '2020-01-01T00:00:00.000Z'`)
-	require.NoError(t, err)
 	opts := SessionExportOptions{SchemaVersion: export.SessionSummaryIDOrderSchemaVersion, Limit: 500}
 	finished := false
 	seen := make(map[string]bool)

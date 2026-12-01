@@ -30,7 +30,6 @@ const (
 )
 
 type sessionExportActivitySource struct {
-	idOrder      bool
 	materialized bool
 	where        string
 	args         []any
@@ -377,8 +376,7 @@ func (db *DB) exportSessionSummariesTx(
 	watermark := cursor.Watermark
 	watermarkSort := cursor.WatermarkSort
 	if watermark == "" {
-		activitySource.idOrder = order == sessionExportIDOrder
-		watermark, watermarkSort, err = db.sessionExportWatermarkFrom(ctx, tx, where, args, activitySource)
+		watermark, watermarkSort, err = db.sessionExportWatermarkFrom(ctx, tx, where, args, activitySource, order)
 		if err != nil {
 			return SessionExportResult{}, err
 		}
@@ -597,7 +595,7 @@ func (db *DB) resolveSessionExportFilter(
 	if err != nil {
 		return SessionFilter{}, err
 	}
-	if cursor.Order != sessionExportOrder {
+	if cursor.Order != sessionExportOrder && cursor.Order != sessionExportIDOrder {
 		return SessionFilter{}, fmt.Errorf(
 			"%w: order changed", ErrSessionExportCursorConflict)
 	}
@@ -666,9 +664,10 @@ func sessionExportWatermarkQuery(
 	source sessionExportActivitySource,
 	where string,
 	args []any,
+	order string,
 ) (string, []any) {
-	if source.idOrder {
-		return `SELECT COALESCE(MAX(created_at), ''), 0 FROM sessions WHERE ` + where, args
+	if order == sessionExportIDOrder {
+		return `SELECT COALESCE(MAX(created_at), ''), 0 FROM sessions`, nil
 	}
 	if source.materialized {
 		return `SELECT last_activity_at, last_activity_sort
@@ -691,8 +690,9 @@ func (db *DB) sessionExportWatermarkFrom(
 	where string,
 	args []any,
 	source sessionExportActivitySource,
+	order string,
 ) (string, float64, error) {
-	query, queryArgs := sessionExportWatermarkQuery(source, where, args)
+	query, queryArgs := sessionExportWatermarkQuery(source, where, args, order)
 	if source.observe != nil {
 		source.observe(query, append([]any(nil), queryArgs...))
 	}
