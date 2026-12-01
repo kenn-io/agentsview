@@ -506,7 +506,16 @@ func fillAntigravityDBStepsFromBrain(
 	for i := range result.steps {
 		step := &result.steps[i]
 		entry, ok := byStep[step.idx]
-		if !ok || (entry.content == "" && entry.thinking == "") {
+		if !ok {
+			continue
+		}
+		if entry.content == "" && entry.thinking == "" {
+			// A cleared planner the transcript logged with nothing more than
+			// its calls lost nothing the database cannot show.
+			if step.lost && step.decoded && step.msg.Role == RoleAssistant &&
+				entry.source == "MODEL" && len(entry.toolCalls) == len(step.msg.ToolCalls) {
+				step.unread = false
+			}
 			continue
 		}
 		filled, resolved := fillAntigravityDBStep(step, entry)
@@ -560,13 +569,17 @@ func fillAntigravityDBStep(
 			}
 			filled = true
 		}
-		return filled, filled
+		// The transcript line accounts for the turn's text and thinking;
+		// calls it records that the database could not restore stay missing.
+		return filled, len(entry.toolCalls) <= len(msg.ToolCalls)
 	case step.decoded:
 		return false, false
 	default:
 		// A step that showed nothing, such as a cleared system message.
 		role, isSystem := roleForAntigravityBrainSource(entry.source)
-		resolved = true
+		// A planner line whose calls the database could not restore shows
+		// its text but stays missing those calls.
+		resolved = len(entry.toolCalls) == 0
 		if role == RoleAssistant && entry.stepType != antigravityBrainPlannerResponseType {
 			// Tool output with no call to pair with.
 			role, isSystem = RoleUser, true
@@ -601,9 +614,6 @@ func fillAntigravityDBStep(
 	msg.ReasoningEffort = prior.ReasoningEffort
 	msg.ContextTokens, msg.HasContextTokens = prior.ContextTokens, prior.HasContextTokens
 	msg.OutputTokens, msg.HasOutputTokens = prior.OutputTokens, prior.HasOutputTokens
-	if msg.Timestamp.IsZero() {
-		msg.Timestamp = entry.createdAt
-	}
 	step.decoded = true
 	return true, resolved
 }

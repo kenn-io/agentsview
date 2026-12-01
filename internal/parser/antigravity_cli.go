@@ -1641,6 +1641,11 @@ type agySystemMessage struct {
 }
 
 type agyCheckpoint struct {
+	// CapturedUserRequests is what current builds write; UserRequests is
+	// the deprecated field older builds wrote.
+	CapturedUserRequests []struct {
+		Text string `json:"text"`
+	} `json:"capturedUserRequests"`
 	UserRequests   []string `json:"userRequests"`
 	SessionSummary string   `json:"sessionSummary"`
 }
@@ -1995,8 +2000,14 @@ func parseAntigravityCLITrajectory(
 			}
 			cp := step.Checkpoint
 			var parts []string
-			if len(cp.UserRequests) > 0 {
-				parts = append(parts, "User Requests: "+strings.Join(cp.UserRequests, ", "))
+			requests := slices.Clone(cp.UserRequests)
+			for _, captured := range cp.CapturedUserRequests {
+				if captured.Text != "" {
+					requests = append(requests, captured.Text)
+				}
+			}
+			if len(requests) > 0 {
+				parts = append(parts, "User Requests: "+strings.Join(requests, ", "))
 			}
 			if cp.SessionSummary != "" {
 				parts = append(parts, cp.SessionSummary)

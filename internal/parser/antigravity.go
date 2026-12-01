@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	_ "github.com/mattn/go-sqlite3"
 )
@@ -168,6 +169,17 @@ func (p *antigravityProvider) parseSession(ctx context.Context,
 	if sidecarWins {
 		messages = tRes.messages
 		transcriptFidelity = TranscriptFidelityFull
+	} else if dbOK && dbResult.lostSteps() > 0 {
+		// Content Antigravity cleared is missing and nothing supplied it,
+		// for example because the brain transcript is unreadable. This
+		// provider force-replaces stored messages and has no retry status,
+		// so fail the parse, as for an unreadable database: stored history
+		// keeps the content and the engine retries until a copy supplies it.
+		// Steps no reader knows are not waited for; they stay out.
+		return nil, nil, nil, fmt.Errorf(
+			"antigravity session %s: %d cleared steps have no source for their content",
+			id, dbResult.lostSteps(),
+		)
 	}
 	// Coverage gates usage just like the transcript: a lagging sidecar
 	// carries only the generations it has seen, so persisting those would
@@ -413,18 +425,19 @@ func loadAntigravityStepsWithRawCount(ctx context.Context,
 		// unread marks a step whose content the decoder could not read: a
 		// payload that does not parse, or a body this decoder does not know.
 		unread := len(payload) > 0 && !parsed
+		var lost bool
 		if parsed {
 			kind = parsedStep.kind
 			createdAt = parsedStep.timestamp
 			msg, decoded = decodeAntigravityParsedStep(parsedStep)
 			ranCall = antigravityStepRanCall(parsedStep.fields)
-			unread = antigravityStepHasUnknownBody(parsedStep.fields) ||
-				antigravityStepLostContent(parsedStep.fields, msg, decoded)
+			lost = antigravityStepLostContent(parsedStep.fields, msg, decoded)
+			unread = antigravityStepHasUnknownBody(parsedStep.fields) || lost
 		}
 		stepPositions[idx] = len(steps)
 		steps = append(steps, antigravityLoadedStep{
 			idx: idx, kind: kind, msg: msg, decoded: decoded,
-			ranCall: ranCall, createdAt: createdAt, unread: unread,
+			ranCall: ranCall, createdAt: createdAt, unread: unread, lost: lost,
 		})
 		result.rawStepCount++
 	}
@@ -493,6 +506,19 @@ func (r antigravityStepLoadResult) unreadSteps() int {
 	return n
 }
 
+// lostSteps counts unread steps whose content Antigravity cleared from the
+// database. Unlike a body no reader knows, that content exists and a brain
+// transcript normally supplies it, so it is worth waiting for.
+func (r antigravityStepLoadResult) lostSteps() int {
+	n := 0
+	for _, step := range r.steps {
+		if step.unread && step.lost {
+			n++
+		}
+	}
+	return n
+}
+
 type antigravityLoadedStep struct {
 	idx     int
 	kind    antigravityStepKind
@@ -502,13 +528,16 @@ type antigravityLoadedStep struct {
 	ranCall   ParsedToolCall
 	createdAt time.Time
 	unread    bool
+	// lost marks a cleared step whose content the database no longer holds.
+	lost bool
 }
 
 // restoreAntigravityClearedToolCalls puts back calls that a cleared planner
 // step lost. When Antigravity clears steps it drops each planner step's
 // tool_calls, while the steps that ran those calls keep a full copy of the
 // call in metadata.tool_call. Each such call returns to the latest planner
-// step of the same turn, so its output still has a call to pair with.
+// step of the same turn, so its output still has a call to pair with. With no
+// planner in the turn, the tool step shows the call beside its output.
 func restoreAntigravityClearedToolCalls(steps []antigravityLoadedStep) {
 	known := make(map[string]bool)
 	for _, step := range steps {
@@ -527,17 +556,31 @@ func restoreAntigravityClearedToolCalls(steps []antigravityLoadedStep) {
 			continue
 		}
 		call := steps[i].ranCall
-		if planner < 0 || call.ToolUseID == "" || call.ToolName == "" ||
-			known[call.ToolUseID] {
+		if call.ToolUseID == "" || call.ToolName == "" || known[call.ToolUseID] {
 			continue
 		}
 		known[call.ToolUseID] = true
+		if planner < 0 {
+			// No planner in this turn, as for a background task that ends
+			// after the next prompt: the step shows its own call and output.
+			call.Rendering = formatToolHeader(
+				call.Category, agyToolDetail(call.ToolName, call.InputJSON),
+			)
+			t := &steps[i]
+			t.msg.Role = RoleAssistant
+			t.msg.Content = call.Rendering
+			t.msg.ContentLength = len(call.Rendering)
+			t.msg.ToolCalls = []ParsedToolCall{call}
+			t.msg.HasToolUse = true
+			t.decoded = true
+			continue
+		}
 		p := &steps[planner]
 		if !p.decoded {
-			// A cleared planner whose only content was its calls has it back.
+			// A cleared planner whose body is gone shows its calls again.
+			// Whether it lost anything else is for a copy to confirm.
 			p.msg = ParsedMessage{Role: RoleAssistant, Timestamp: p.createdAt}
 			p.decoded = true
-			p.unread = false
 		}
 		// A turn without prose shows its call headers as its text, and only
 		// then does a call carry the header it contributes.
@@ -1416,9 +1459,10 @@ var agStepReadBodies = map[int]bool{
 // whose content Antigravity removed from the database.
 const agStepStatusCleared = 5
 
-// antigravityStepLostContent reports whether a cleared step lost content the
-// database no longer holds: a tool output, or a body with nothing to show.
-// Until a copy supplies it, the step counts as unread.
+// antigravityStepLostContent reports whether a cleared step may have lost
+// content the database no longer holds: a tool output, a planner's thinking or
+// calls, or a body with nothing to show. Until a copy accounts for it, the
+// step counts as unread.
 func antigravityStepLostContent(
 	fields []agProtoField, msg ParsedMessage, decoded bool,
 ) bool {
@@ -1426,7 +1470,9 @@ func antigravityStepLostContent(
 	if !ok || status.Wire != pbWireVarint || status.Varint != agStepStatusCleared {
 		return false
 	}
-	if !decoded {
+	if !decoded || msg.Role == RoleAssistant {
+		// A cleared planner may have lost its thinking and its calls; the
+		// database cannot tell lost thinking from none.
 		return true
 	}
 	return len(msg.ToolResults) == 1 && msg.ToolResults[0].ContentLength == 0
@@ -1695,11 +1741,14 @@ func antigravityUserInputText(fields []agProtoField) string {
 			continue
 		}
 		if name := antigravitySlashCommandName(item); name != "" {
+			if prefix.Len() > 0 {
+				prefix.WriteByte(' ')
+			}
 			prefix.WriteString("/" + name)
 			continue
 		}
 		if text := agProtoNestedString(item, agTextOrScopeItemTextField); strings.TrimSpace(text) != "" {
-			if prefix.Len() > 0 && !unicode.IsSpace(rune(text[0])) {
+			if first, _ := utf8.DecodeRuneInString(text); prefix.Len() > 0 && !unicode.IsSpace(first) {
 				prefix.WriteByte(' ')
 			}
 			return strings.TrimSpace(prefix.String() + text)
