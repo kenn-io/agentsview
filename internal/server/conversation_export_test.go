@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/server"
 )
 
 func TestInitializeConversationExportBuildsProjectionOnce(t *testing.T) {
@@ -45,7 +46,7 @@ func TestInitializeConversationExportBuildsProjectionOnce(t *testing.T) {
 }
 
 func TestInitializeConversationExportFinishesAfterCallerLeaves(t *testing.T) {
-	te := setup(t)
+	te := setupWithServerOpts(t, []server.Option{server.WithBaseContext(t.Context())})
 	te.seedSession(t, "chat", "alpha", 1)
 	require.NoError(t, te.db.InsertMessages(t.Context(), []db.Message{{
 		SessionID: "chat", Role: "assistant", Content: "Saved reply", SourceUUID: "reply-one",
@@ -75,4 +76,15 @@ func TestInitializeConversationExportFinishesAfterCallerLeaves(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
 	assert.False(t, response.Initialized)
+}
+
+func TestInitializeConversationExportStopsWithServer(t *testing.T) {
+	baseCtx, cancel := context.WithCancel(t.Context())
+	te := setupWithServerOpts(t, []server.Option{server.WithBaseContext(baseCtx)})
+	cancel()
+
+	te.requestJSON(t, http.MethodPost, "/api/v1/export/conversations/initialize", "")
+	active, err := te.db.ConversationExportActive(t.Context())
+	require.NoError(t, err)
+	assert.False(t, active)
 }
