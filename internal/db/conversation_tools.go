@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"go.kenn.io/agentsview/internal/export"
 )
 
 // ConversationToolSummary describes what a session's tool calls did, without
@@ -115,6 +117,7 @@ func journalConversationToolSessionTx(tx transactionQueries, sessionID string) e
 //   - the classification of a call's result, which is written later. A
 //     write that rebuilds tool call rows journals the session itself
 //     (journalConversationToolSessionTx);
+//   - repository evidence saved after the transcript;
 //   - its start and end, which clip measured time;
 //   - the start, end and existence of a subagent session, which time the
 //     parent's delegating call;
@@ -163,6 +166,8 @@ func conversationToolTriggersSQL() string {
 		changed("started_at", "ended_at")+" AND "+active, journalParents("NEW.id"))
 	trigger("conversation_tool_call_outcome", "UPDATE OF observed_outcome ON tool_calls",
 		changed("observed_outcome")+" AND "+active, journal("NEW.session_id"))
+	trigger("conversation_tool_call_touches", "UPDATE OF repository_touches ON tool_calls",
+		changed("repository_touches")+" AND "+active, journal("NEW.session_id"))
 	// The usage policy can settle a stored session without rewriting it. The
 	// session's change row is created by its first session change.
 	trigger("conversation_tool_session_gap_insert", "INSERT ON conversation_session_changes",
@@ -341,4 +346,53 @@ func attachConversationToolSummaries(ctx context.Context, tx *sql.Tx, changes []
 		change.ToolSummary = summary
 	}
 	return nil
+}
+
+// attachConversationRepositories lists each session's repositories in first-touch order.
+func attachConversationRepositories(ctx context.Context, tx *sql.Tx, changes []ConversationChange) error {
+	ids := make([]string, 0, len(changes))
+	bySession := make(map[string]int)
+	for i := range changes {
+		c := &changes[i]
+		if c.Type == conversationToolChangeType && !c.Deleted && c.Gap == "" {
+			c.Repositories = []export.ProjectReference{}
+			ids = append(ids, c.SessionID)
+			bySession[c.SessionID] = i
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	encoded, err := json.Marshal(ids)
+	if err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT t.session_id,t.repository_touches FROM tool_calls t JOIN messages m ON m.id=t.message_id WHERE t.session_id IN (SELECT value FROM json_each(?)) AND t.repository_touches IS NOT NULL ORDER BY t.session_id,m.ordinal,COALESCE(t.call_index,0),t.id`, string(encoded))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	seen := make(map[string]map[export.ProjectIdentity]bool)
+	for rows.Next() {
+		var id, raw string
+		if err := rows.Scan(&id, &raw); err != nil {
+			return err
+		}
+		refs, err := decodeArtifactRepositoryTouches(raw)
+		if err != nil {
+			return err
+		}
+		if seen[id] == nil {
+			seen[id] = make(map[export.ProjectIdentity]bool)
+		}
+		for _, ref := range refs {
+			if ref.Identity == nil || seen[id][*ref.Identity] {
+				continue
+			}
+			seen[id][*ref.Identity] = true
+			i := bySession[id]
+			changes[i].Repositories = append(changes[i].Repositories, ref)
+		}
+	}
+	return rows.Err()
 }

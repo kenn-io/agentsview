@@ -401,8 +401,18 @@ agentsview export conversations changes --tool-summaries
 agentsview export conversations changes --tool-summaries --checkpoint SAVED_CHECKPOINT
 ```
 
-With this flag, the listing also includes `tool_summary` changes, one per
-session. Each carries the session's project reference and a `tool_summary`
+Add `--repositories` with `--tool-summaries` to include a `repositories` array
+on each live summary, in first-touch order. The `session` command accepts the
+same flags. For example, a session that works in `app`, then `lib`, then `app`
+again lists `app` and `lib` once each. A session with no recorded touches
+lists `[]`. Claude Code and Codex record tool working directories and explicit
+file paths as evidence. References omit local paths and remote root keys.
+Changing repository evidence lists the summary again, even when its totals stay
+the same. A checkpoint made without `--repositories` restarts the tool journal
+when the flag is first added.
+
+With `--tool-summaries`, the listing also includes `tool_summary` changes, one
+per session. Each carries the session's project reference and a `tool_summary`
 object with the session's complete current totals:
 
 ```json

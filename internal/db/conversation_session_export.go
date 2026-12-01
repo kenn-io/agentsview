@@ -28,6 +28,7 @@ type ConversationSessionOptions struct {
 	MaxBytes int
 	// ToolSummaries adds the session's tool_summary record.
 	ToolSummaries bool
+	Repositories  bool
 	// RevealSecrets writes stored text unchanged instead of masking detected
 	// secrets.
 	RevealSecrets bool
@@ -65,9 +66,10 @@ type ConversationSessionChange struct {
 	Digest    string  `json:"digest,omitempty"`
 	// TextBytes counts the text the stream writes, which is masked when
 	// Redacted is set. Digest still names the stored text.
-	TextBytes   int64                    `json:"text_bytes"`
-	Redacted    bool                     `json:"redacted,omitzero"`
-	ToolSummary *ConversationToolSummary `json:"tool_summary,omitempty"`
+	TextBytes    int64                     `json:"text_bytes"`
+	Redacted     bool                      `json:"redacted,omitzero"`
+	ToolSummary  *ConversationToolSummary  `json:"tool_summary,omitempty"`
+	Repositories []export.ProjectReference `json:"repositories,omitzero"`
 }
 
 // ConversationSessionText is one bounded UTF-8 chunk of the message before it.
@@ -200,6 +202,11 @@ func (db *DB) ExportConversationSession(ctx context.Context, opts ConversationSe
 			if err := attachConversationToolSummaries(ctx, tx, summary, time.Now().UTC()); err != nil {
 				return err
 			}
+			if opts.Repositories {
+				if err := attachConversationRepositories(ctx, tx, summary); err != nil {
+					return err
+				}
+			}
 		}
 	}
 
@@ -253,7 +260,7 @@ func (db *DB) ExportConversationSession(ctx context.Context, opts ConversationSe
 		}
 	}
 	for _, change := range summary {
-		if err := write(ConversationSessionChange{Type: change.Type, Revision: change.Revision, Deleted: change.Deleted, Gap: change.Gap, ToolSummary: change.ToolSummary}); err != nil {
+		if err := write(ConversationSessionChange{Type: change.Type, Revision: change.Revision, Deleted: change.Deleted, Gap: change.Gap, ToolSummary: change.ToolSummary, Repositories: change.Repositories}); err != nil {
 			return err
 		}
 	}

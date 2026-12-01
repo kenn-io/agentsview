@@ -11,6 +11,8 @@ The latest release is
 
 **Improvements**
 
+- Conversation exports can list repositories each session worked in, in first-touch order.
+
 - Reporting schema 8 credits Claude Code and Codex replies to the last
   repository their tools touched, and includes touched repositories in the
   project catalog.

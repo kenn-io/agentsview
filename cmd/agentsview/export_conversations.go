@@ -46,6 +46,9 @@ func newConversationChangesCommand() *cobra.Command {
 			"  agentsview export conversations changes --text-mode stored --limit 100 --checkpoint <checkpoint>",
 		Args: cobra.NoArgs, SilenceUsage: true,
 		RunE: func(command *cobra.Command, _ []string) error {
+			if options.Repositories && !options.ToolSummaries {
+				return errors.New("--repositories requires --tool-summaries")
+			}
 			if options.Checkpoint != "" && options.Cursor != "" {
 				return errors.New("--checkpoint and --cursor are mutually exclusive")
 			}
@@ -64,6 +67,7 @@ func newConversationChangesCommand() *cobra.Command {
 	command.Flags().StringVar(&options.Cursor, "cursor", "", "Continue an unfinished changes walk")
 	command.Flags().IntVar(&options.Limit, "limit", db.MaxSessionLimit, "Maximum changes in this page")
 	command.Flags().BoolVar(&options.ToolSummaries, "tool-summaries", false, "Also list a tool_summary change per session: calls, errors and measured time by tool category, and skills by name")
+	command.Flags().BoolVar(&options.Repositories, "repositories", false, "Include repositories in first-touch order (requires --tool-summaries)")
 	return command
 }
 
@@ -125,6 +129,9 @@ func newConversationSessionCommand() *cobra.Command {
 			"  agentsview export conversations session <session-id> --text-mode visible --tool-summaries --max-bytes 65536",
 		Args: cobra.ExactArgs(1), SilenceUsage: true,
 		RunE: func(command *cobra.Command, args []string) error {
+			if options.Repositories && !options.ToolSummaries {
+				return errors.New("--repositories requires --tool-summaries")
+			}
 			if options.MaxBytes < 4 {
 				return errors.New("--max-bytes must be at least 4")
 			}
@@ -142,6 +149,7 @@ func newConversationSessionCommand() *cobra.Command {
 	command.Flags().StringVar(&options.TextMode, "text-mode", "stored", "Text selection: stored or visible prose")
 	command.Flags().IntVar(&options.MaxBytes, "max-bytes", 64*1024, "Maximum bytes of message text per chunk record")
 	command.Flags().BoolVar(&options.ToolSummaries, "tool-summaries", false, "Include the session's tool_summary record")
+	command.Flags().BoolVar(&options.Repositories, "repositories", false, "Include repositories in first-touch order (requires --tool-summaries)")
 	command.Flags().BoolVar(&options.RevealSecrets, "reveal", false, "Show full secret values (unredacted)")
 	return command
 }

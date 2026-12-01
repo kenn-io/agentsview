@@ -2,11 +2,13 @@ package db
 
 import (
 	"database/sql"
+	"encoding/json/v2"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/export"
 )
 
 // toolSummaryChanges walks to the checkpoint in pages of limit and returns the
@@ -544,4 +546,42 @@ func TestConversationExportToolSummaryOfRemovedSessions(t *testing.T) {
 	require.NoError(t, d.getReader().QueryRowContext(t.Context(),
 		`SELECT COUNT(*) FROM conversation_tool_changes WHERE session_id='deleted'`).Scan(&journaled))
 	assert.Zero(t, journaled, "a deleted session leaves no journal row behind")
+}
+
+func TestConversationRepositoriesCheckpoint(t *testing.T) {
+	d := testDB(t)
+	first := export.ProjectReference{DisplayLabel: "app", Identity: &export.ProjectIdentity{Key: "app", Kind: export.ProjectKindGitRemote, RootKey: "private-root"}}
+	second := export.ProjectReference{DisplayLabel: "lib", Identity: &export.ProjectIdentity{Key: "lib", Kind: export.ProjectKindGitRemote}}
+	toolSession(t, d, "chat", ToolCall{ToolName: "Read", ToolUseID: "call", RepositoryTouches: []export.ProjectReference{first, second, first}})
+	toolSession(t, d, "empty")
+	_, _, checkpoint := toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true})
+	opts := ConversationExportOptions{ToolSummaries: true, Repositories: true, Checkpoint: checkpoint, Limit: 1}
+	summaries, _, checkpoint := toolSummaryChanges(t, d, opts)
+	require.Len(t, summaries["chat"].Repositories, 2)
+	assert.Equal(t, "app", summaries["chat"].Repositories[0].DisplayLabel)
+	assert.Equal(t, "lib", summaries["chat"].Repositories[1].DisplayLabel)
+	assert.Empty(t, summaries["chat"].Repositories[0].Identity.RootKey)
+	assert.NotNil(t, summaries["empty"].Repositories)
+	encoded, err := json.Marshal(summaries["empty"])
+	require.NoError(t, err)
+	assert.Contains(t, string(encoded), `"repositories":[]`)
+	save := func() {
+		tx, err := d.getWriter().BeginTx(t.Context(), nil)
+		require.NoError(t, err)
+		defer tx.Rollback()
+		require.NoError(t, saveObservedRepositoryTouches(tx, "chat", []Message{{Ordinal: 1, ToolCalls: []ToolCall{{ToolUseID: "call", RepositoryTouches: []export.ProjectReference{second}}}}}))
+		require.NoError(t, tx.Commit())
+	}
+	save()
+	opts.Checkpoint, opts.Cursor = checkpoint, ""
+	summaries, others, checkpoint := toolSummaryChanges(t, d, opts)
+	assert.Empty(t, others)
+	require.Len(t, summaries, 1)
+	require.Len(t, summaries["chat"].Repositories, 1)
+	assert.Equal(t, "lib", summaries["chat"].Repositories[0].DisplayLabel)
+	save()
+	opts.Checkpoint = checkpoint
+	summaries, others, _ = toolSummaryChanges(t, d, opts)
+	assert.Empty(t, summaries)
+	assert.Empty(t, others)
 }

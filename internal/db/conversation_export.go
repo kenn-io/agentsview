@@ -36,6 +36,7 @@ type ConversationExportOptions struct {
 	// ToolSummaries adds a tool_summary change for each session whose tool
 	// calls changed.
 	ToolSummaries bool
+	Repositories  bool
 }
 
 // ConversationSession describes the session independently of optional usage summaries.
@@ -59,7 +60,8 @@ type ConversationChange struct {
 	TextBytes int64                   `json:"text_bytes"`
 	Project   export.ProjectReference `json:"project"`
 	// ToolSummary is set on a live tool_summary change whose calls are stored.
-	ToolSummary *ConversationToolSummary `json:"tool_summary,omitempty"`
+	ToolSummary  *ConversationToolSummary  `json:"tool_summary,omitempty"`
+	Repositories []export.ProjectReference `json:"repositories,omitzero"`
 }
 
 type ConversationExportResult struct {
@@ -113,8 +115,9 @@ type conversationPosition struct {
 	// which has its own revisions. A position issued without tool summaries
 	// has neither, so the first walk that asks for them starts from the
 	// beginning of the journal.
-	ToolAfter   int64 `json:"tool_summary_after,string,omitzero"`
-	ToolThrough int64 `json:"tool_summary_through,string,omitzero"`
+	ToolAfter    int64 `json:"tool_summary_after,string,omitzero"`
+	ToolThrough  int64 `json:"tool_summary_through,string,omitzero"`
+	Repositories bool  `json:"repositories,omitzero"`
 }
 
 const conversationChangeColumns = `session_id, message_id, CAST(revision AS TEXT), ordinal,
@@ -246,6 +249,10 @@ func (db *DB) ExportConversationChanges(ctx context.Context, opts ConversationEx
 	} else {
 		position.After = position.Through
 	}
+	if opts.Repositories && !position.Repositories {
+		position.ToolAfter, position.ToolThrough = 0, 0
+	}
+	position.Repositories = opts.Repositories
 	if !opts.ToolSummaries {
 		position.ToolAfter, position.ToolThrough = 0, 0
 	} else {
@@ -277,6 +284,11 @@ func (db *DB) ExportConversationChanges(ctx context.Context, opts ConversationEx
 	}
 	if err := attachConversationToolSummaries(ctx, tx, result.Changes, time.Now().UTC()); err != nil {
 		return result, err
+	}
+	if opts.Repositories {
+		if err := attachConversationRepositories(ctx, tx, result.Changes); err != nil {
+			return result, err
+		}
 	}
 	position.Kind = "checkpoint"
 	if more {

@@ -112,6 +112,61 @@ func TestNativeParserRepositoryTouches(t *testing.T) {
 	}
 }
 
+func TestConversationExportRepositoryTouches(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"app", "lib"} {
+		dir := filepath.Join(root, name, ".git")
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "config"), []byte("[remote \"origin\"]\nurl = https://example.com/"+name+".git\n"), 0o644))
+	}
+	const uuid = "019eb791-cf7d-75c1-8439-9ed74c1229e1"
+	sourceRoot := filepath.Join(root, "sources")
+	path := filepath.Join(sourceRoot, "project", uuid+".jsonl")
+	content := testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("work", "2026-07-28T12:00:00Z", root), testjsonl.ClaudeAssistantJSON([]map[string]any{
+		{"type": "tool_use", "id": "a", "name": "Edit", "input": map[string]any{"file_path": filepath.Join(root, "lib", "file")}},
+		{"type": "tool_use", "id": "b", "name": "Edit", "input": map[string]any{"file_path": filepath.Join(root, "app", "file")}},
+		{"type": "tool_use", "id": "c", "name": "Read", "input": map[string]any{"file_path": filepath.Join(root, "lib", "file")}},
+	}, "2026-07-28T12:01:00Z"))
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+	provider, ok := parser.NewProvider(parser.AgentClaude, parser.ProviderConfig{Roots: []string{sourceRoot}, Machine: "local"})
+	require.True(t, ok)
+	sources, err := provider.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	parsed, err := provider.Parse(t.Context(), parser.ParseRequest{Source: sources[0]})
+	require.NoError(t, err)
+	require.Len(t, parsed.Results, 1)
+	database := openTestDB(t)
+	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
+	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+	result := parsed.Results[0].Result
+	outcome := engine.writeBatchWithOutcome([]pendingWrite{{sess: result.Session, msgs: result.Messages}}, syncWriteDefault, true)
+	require.Equal(t, 1, outcome.writtenSessions)
+	require.Zero(t, outcome.failedSessions)
+	page, err := database.ExportConversationChanges(t.Context(), db.ConversationExportOptions{ToolSummaries: true, Repositories: true})
+	require.NoError(t, err)
+	var refs []export.ProjectReference
+	for _, change := range page.Changes {
+		if change.Type == "tool_summary" {
+			refs = change.Repositories
+		}
+	}
+	require.Len(t, refs, 2)
+	assert.Equal(t, "lib", refs[0].DisplayLabel)
+	assert.Equal(t, "app", refs[1].DisplayLabel)
+	var streamed []export.ProjectReference
+	err = database.ExportConversationSession(t.Context(), db.ConversationSessionOptions{SessionID: result.Session.ID, ToolSummaries: true, Repositories: true}, func(record any) error {
+		if change, ok := record.(db.ConversationSessionChange); ok && change.Type == "tool_summary" {
+			streamed = change.Repositories
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, refs, streamed)
+}
+
 func TestObserveRepositoryTouches(t *testing.T) {
 	database := openTestDB(t)
 	root := t.TempDir()
