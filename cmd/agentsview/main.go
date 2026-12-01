@@ -3886,12 +3886,10 @@ func remoteHostSyncFunc(
 // boundedRemoteRun starts the host budget only after admission to the shared locks.
 func boundedRemoteRun(run remoteSyncRunner) remoteSyncRunner {
 	return func(ctx context.Context, cfg config.Config, database *db.DB, host config.RemoteHost, full bool) (remotesync.SyncStats, error) {
-		budget := startRemoteAttempt(
-			ctx, host, remoteAttemptStartsFull(ctx, cfg, database, host, full),
-		)
-		defer budget.release()
-		stats, err := run(budget.ctx, cfg, database, host, full)
-		if budget.deadlineExceeded(ctx) {
+		attempt, release := startRemoteAttempt(ctx, host)
+		defer release()
+		stats, err := run(attempt, cfg, database, host, full)
+		if ctx.Err() == nil && errors.Is(context.Cause(attempt), context.DeadlineExceeded) {
 			return stats, &remotesync.AttemptDeadlineError{Err: errors.Join(err, context.DeadlineExceeded)}
 		}
 		return stats, err

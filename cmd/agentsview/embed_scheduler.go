@@ -372,14 +372,16 @@ func resetTimer(t *time.Timer, d time.Duration) {
 }
 
 // notifyTeeEmitter fans a successful sync event out to another bounded
-// background consumer after preserving the primary emitter's delivery.
+// background consumer after preserving the primary emitter's delivery, if any.
 type notifyTeeEmitter struct {
 	primary sync.Emitter
 	notify  func()
 }
 
 func (t notifyTeeEmitter) Emit(scope string) {
-	t.primary.Emit(scope)
+	if t.primary != nil {
+		t.primary.Emit(scope)
+	}
 	t.notify()
 }
 

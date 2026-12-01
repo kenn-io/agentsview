@@ -722,12 +722,7 @@ func pgWatchStartupSync(cfg config.Config, database *db.DB, hosts []config.Remot
 				})
 			return remotesync.SyncStats{}, err
 		}
-		var err error
-		if len(hosts) > 0 {
-			_, err = httpRemoteCleanupRegistry.RunCtx(ctx, run)
-		} else {
-			_, err = run()
-		}
+		_, err := httpRemoteCleanupRegistry.RunCtx(ctx, run)
 		reportRemoteFailures(failures)
 		if err != nil {
 			return didResync, err

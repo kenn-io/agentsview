@@ -833,11 +833,14 @@ func (b *localArchiveWriteBackend) ReplicaPushWatch(
 	if len(hosts) > 0 {
 		watch.startupSync = pgWatchStartupSync(b.appCfg, b.database, hosts)
 		watch.startRemotes = func(ctx context.Context, loop *pushLoop) {
+			emitter := notifyTeeEmitter{notify: loop.NotifyDirty}
+			if embedder != nil {
+				emitter.primary = embedder
+			}
 			var workers stdsync.WaitGroup
 			for _, host := range hosts {
 				workers.Go(func() {
 					attempt := remoteHostSyncFunc(ctx, b.appCfg, b.database, engine, host, boundedRemoteRun(runRemoteHostSync))
-					emitter := remotePushEmitter{loop: loop, embedder: embedder}
 					runRemoteHostSyncLoop(ctx, host.Host, host.Interval, notifyPartialRemote(attempt, emitter), emitter, nil, nil)
 				})
 			}
@@ -854,18 +857,6 @@ func notifyPartialRemote(attempt func() (int, error), emitter syncpkg.Emitter) f
 			emitter.Emit("sessions")
 		}
 		return n, err
-	}
-}
-
-type remotePushEmitter struct {
-	loop     *pushLoop
-	embedder *replicaEmbedder
-}
-
-func (e remotePushEmitter) Emit(scope string) {
-	e.loop.NotifyDirty()
-	if e.embedder != nil {
-		e.embedder.Emit(scope)
 	}
 }
 

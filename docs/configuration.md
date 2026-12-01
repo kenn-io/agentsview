@@ -638,10 +638,10 @@ values must be nonnegative. These timeouts apply to the watcher, not the daemon'
 scheduled syncs.
 
 Each limit counts from the moment the host starts, not from the wait for other
-syncs. When the archive alone cannot show whether a pull is full, the watcher
-allows the larger of the two limits while it contacts the host and compares its
-manifest. It then applies the limit for the import it found, still counted from
-the start, so a stalled incremental pull can run up to the larger limit
+syncs. Whether a pull is full is known only after the watcher contacts the host
+and compares its manifest, so until then it allows the larger of the two
+limits. It then applies the limit for the import it found, still counted from
+the start. A stalled incremental pull can therefore run up to the larger limit
 before that comparison finishes.
 
 `destination` is the argument passed to `ssh`: a `~/.ssh/config` alias or

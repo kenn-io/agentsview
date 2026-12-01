@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net"
-	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -196,6 +195,7 @@ func TestScheduledHostBudgetStartsAfterLockAdmission(t *testing.T) {
 	<-locked
 	called := make(chan error, 1)
 	attempt := remoteHostSyncFunc(t.Context(), cfg, database, engine, host, boundedRemoteRun(func(ctx context.Context, _ config.Config, _ *db.DB, _ config.RemoteHost, _ bool) (remotesync.SyncStats, error) {
+		reportRemoteImportScope(ctx)(true)
 		called <- ctx.Err()
 		return remotesync.SyncStats{}, ctx.Err()
 	}))
@@ -223,6 +223,7 @@ func TestScheduledHostBudgetExcludesEngineWait(t *testing.T) {
 	<-locked
 	called := make(chan error, 1)
 	attempt := remoteHostSyncFunc(t.Context(), cfg, database, engine, host, boundedRemoteRun(func(ctx context.Context, _ config.Config, _ *db.DB, _ config.RemoteHost, _ bool) (remotesync.SyncStats, error) {
+		reportRemoteImportScope(ctx)(true)
 		called <- ctx.Err()
 		return remotesync.SyncStats{}, ctx.Err()
 	}))
@@ -243,6 +244,7 @@ func TestWatchStartupStalledFirstHostDoesNotBlockHealthyHost(t *testing.T) {
 	t.Cleanup(func() { runRemoteHostSync = old })
 	runRemoteHostSync = func(ctx context.Context, _ config.Config, database *db.DB, host config.RemoteHost, _ bool) (remotesync.SyncStats, error) {
 		if host.Host == "stalled" {
+			reportRemoteImportScope(ctx)(true)
 			<-ctx.Done()
 			return remotesync.SyncStats{}, ctx.Err()
 		}
@@ -333,27 +335,12 @@ func TestRemoteAttemptSelectsFullBudget(t *testing.T) {
 	})
 	_, err := run(t.Context(), cfg, database, host, false)
 	require.NoError(t, err)
-	assert.Greater(t, remaining, 59*time.Minute, "empty mirror gets the full budget")
-	require.NoError(t, os.MkdirAll(remotesync.MirrorDir(cfg.DataDir, host.Host), 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(remotesync.MirrorDir(cfg.DataDir, host.Host), "fixture"), []byte("synthetic"), 0o600))
-	require.NoError(t, database.SetRemoteImportDataVersion(t.Context(), host.Host, db.CurrentDataVersion()))
-	_, err = run(t.Context(), cfg, database, host, false)
-	require.NoError(t, err)
 	assert.Greater(t, remaining, 59*time.Minute, "an unreported scope is held to the larger budget")
 	reportIncremental = true
 	_, err = run(t.Context(), cfg, database, host, false)
 	var deadlineErr *remotesync.AttemptDeadlineError
 	require.ErrorAs(t, err, &deadlineErr)
 	assert.Zero(t, remaining, "an incremental scope expires at sync_timeout")
-	reportIncremental = false
-	require.NoError(t, database.SetRemoteImportDataVersion(t.Context(), host.Host, db.CurrentDataVersion()-1))
-	_, err = run(t.Context(), cfg, database, host, false)
-	require.NoError(t, err)
-	assert.Greater(t, remaining, 59*time.Minute, "a version change gets the full budget")
-	require.NoError(t, database.SetRemoteImportDataVersion(t.Context(), host.Host, db.CurrentDataVersion()))
-	_, err = run(t.Context(), cfg, database, host, true)
-	require.NoError(t, err)
-	assert.Greater(t, remaining, 59*time.Minute, "explicit full gets the full budget")
 }
 
 func TestRemoteAttemptDeadlineSummaryIsTransportNeutral(t *testing.T) {
@@ -361,6 +348,7 @@ func TestRemoteAttemptDeadlineSummaryIsTransportNeutral(t *testing.T) {
 	cfg := config.Config{DataDir: t.TempDir()}
 	host := config.RemoteHost{Host: "fixture", Transport: config.RemoteTransportSSH, FullSyncTimeout: time.Millisecond}
 	run := boundedRemoteRun(func(ctx context.Context, _ config.Config, _ *db.DB, _ config.RemoteHost, _ bool) (remotesync.SyncStats, error) {
+		reportRemoteImportScope(ctx)(true)
 		<-ctx.Done()
 		return remotesync.SyncStats{}, ctx.Err()
 	})
@@ -394,9 +382,6 @@ func TestRemoteAttemptFullScopeKeepsSmallerFullBudget(t *testing.T) {
 	database := dbtest.OpenTestDB(t)
 	cfg := config.Config{DataDir: t.TempDir()}
 	host := config.RemoteHost{Host: "fixture", SyncTimeout: time.Hour, FullSyncTimeout: 50 * time.Millisecond}
-	require.NoError(t, os.MkdirAll(remotesync.MirrorDir(cfg.DataDir, host.Host), 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(remotesync.MirrorDir(cfg.DataDir, host.Host), "fixture"), []byte("synthetic"), 0o600))
-	require.NoError(t, database.SetRemoteImportDataVersion(t.Context(), host.Host, db.CurrentDataVersion()))
 	run := boundedRemoteRun(func(ctx context.Context, _ config.Config, _ *db.DB, _ config.RemoteHost, _ bool) (remotesync.SyncStats, error) {
 		deadline, ok := ctx.Deadline()
 		require.True(t, ok)

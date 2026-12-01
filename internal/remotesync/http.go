@@ -37,9 +37,10 @@ type RemoteSync struct {
 	BlockedResultCategories []string
 	Progress                syncpkg.ProgressFunc
 	Lifecycle               *RemoteSyncLifecycle
-	// ImportScope, when set, is called once during preparation with the
-	// import's real full/incremental decision, before the work that decision
-	// governs (large downloads and the import itself) begins.
+	// ImportScope, when set, is called once during preparation with whether
+	// the import is full, before the downloads and import that decision
+	// governs. It counts a pending data-version rebuild and a legacy
+	// whole-archive download as full.
 	ImportScope        func(full bool)
 	runPrepare         func(context.Context) (*PreparedRemote, error)
 	removeArchiveSpool func(string) error
@@ -334,7 +335,8 @@ func (hs RemoteSync) downloadAndExtract(
 	ctx context.Context,
 	targets TargetSet,
 ) (root string, err error) {
-	hs.reportImportScope(hs.Full)
+	// A legacy download replaces the whole archive on every run.
+	hs.reportImportScope(true)
 	downloadStarted := time.Now()
 	stream, err := hs.Source.Archive(ctx, ArchiveRequest{TargetSet: targets})
 	if err != nil {
