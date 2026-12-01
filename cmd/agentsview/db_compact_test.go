@@ -10,6 +10,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -94,7 +95,7 @@ func TestRequestDBCompactResponse(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				require.Contains(t, r.Header.Get("Accept"), "text/event-stream")
+				assert.Contains(t, r.Header.Get("Accept"), "text/event-stream")
 				if stream {
 					w.Header().Set("Content-Type", "text/event-stream")
 					_, _ = io.WriteString(w, "event: progress\ndata: {\"phase\":\"building\",\"bytes\":5,\"total_bytes\":10}\n\nevent: done\ndata: {\"reclaimed_bytes\":42,\"duration_millis\":7}\n\n")
