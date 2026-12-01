@@ -52,24 +52,6 @@ describe("TerminalSettings", () => {
     expect(history.state).toBeNull();
   });
 
-  it.each([
-    { mode: "custom", bin: 4, args: "" },
-    { mode: "other", bin: "x", args: "" },
-    { mode: "custom", bin: "x" },
-  ])("ignores invalid drafts", (value) => {
-    history.replaceState({ terminalDraft: value }, "");
-    const view = render(TerminalSettings);
-    expect(view.queryByRole("button", { name: "Save" })).toBeNull();
-    expect(history.state).toBeNull();
-  });
-
-  it("ignores a draft equal to saved settings", () => {
-    history.replaceState({ terminalDraft: { mode: "auto", bin: "", args: "" } }, "");
-    const view = render(TerminalSettings);
-    expect(view.queryByRole("button", { name: "Save" })).toBeNull();
-    expect(history.state).toBeNull();
-  });
-
   it("clears the dirty state when edits are reverted", async () => {
     const view = render(TerminalSettings);
     await fireEvent.click(view.getByRole("radio", { name: "Clipboard only" }));

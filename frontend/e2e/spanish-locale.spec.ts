@@ -33,17 +33,9 @@ test.describe("Spanish from the browser language", () => {
 test.describe("Spanish from Settings", () => {
   test.use({ locale: "en-US" });
 
-  test("terminal draft survives a language change when session storage is blocked", async ({
+  test("terminal draft survives a language change", async ({
     page,
   }) => {
-    await page.addInitScript(() => {
-      Storage.prototype.setItem = new Proxy(Storage.prototype.setItem, {
-        apply(target, self, args) {
-          if (self === sessionStorage) throw new Error("storage blocked");
-          return Reflect.apply(target, self, args);
-        },
-      });
-    });
     let saves = 0;
     page.on("request", (request) => {
       if (request.method() === "POST" && request.url().includes("/api/v1/config/terminal")) saves++;

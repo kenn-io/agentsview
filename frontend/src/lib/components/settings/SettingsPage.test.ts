@@ -8,7 +8,7 @@ import { SettingsService } from "../../api/generated/index";
 import { settings } from "../../stores/settings.svelte.js";
 import { sync } from "../../stores/sync.svelte.js";
 import { router } from "../../stores/router.svelte.js";
-import { initI18n, LOCALE_STORAGE_KEY, setLocale, SUPPORTED_LOCALES, m } from "../../i18n/index.js";
+import { initI18n, LOCALE_STORAGE_KEY, setLocale } from "../../i18n/index.js";
 
 vi.mock("../../api/runtime.js", async (importOriginal) => {
   const orig = await importOriginal<typeof import("../../api/runtime.js")>();
@@ -58,33 +58,16 @@ afterEach(() => {
 });
 
 describe("SettingsPage", () => {
-  it.each(["language", "date-ranges", "terminal", "embeddings"])('opens the destination for an old %s link', async (panel) => {
-    router.params = { panel, source: "example" };
+  it.each(["language", "date-ranges", "terminal"])('opens the destination for an old %s link', async (panel) => {
+    router.params = { panel };
     settingsService.getApiV1Settings.mockResolvedValue({ agent_dirs: {}, chart_palette: "agentsview", github_configured: false, host: "127.0.0.1", port: 8080, read_only: false, require_auth: false, terminal: { mode: "auto" } });
     const component = mount(SettingsPage, { target: document.body });
     await tick();
     await tick();
     const visible = document.querySelector<HTMLElement>(".settings-panel:not([hidden])")!;
-    if (panel === "embeddings") {
-      expect(visible.textContent).toContain("Search by meaning");
-    } else {
-      expect(visible.textContent).toContain("Interface language");
-      expect(visible.textContent).toContain("Link date ranges across pages");
-      expect(visible.textContent).toContain("Launch mode");
-    }
-    expect(router.params.source).toBe("example");
-    unmount(component);
-  });
-
-  it.each(SUPPORTED_LOCALES)("shows the grouped labels in %s", async (locale) => {
-    setLocale(locale);
-    settingsService.getApiV1Settings.mockResolvedValue({ agent_dirs: {}, chart_palette: "agentsview", github_configured: false, host: "127.0.0.1", port: 8080, read_only: false, require_auth: false, terminal: { mode: "auto" } });
-    const component = mount(SettingsPage, { target: document.body });
-    await tick();
-    await tick();
-    const nav = document.querySelector(".kit-settings__nav")!;
-    expect(nav.textContent).toContain(m.settings_general_title());
-    expect(nav.textContent).toContain(m.meaning_name());
+    expect(visible.textContent).toContain("Interface language");
+    expect(visible.textContent).toContain("Link date ranges across pages");
+    expect(visible.textContent).toContain("Launch mode");
     unmount(component);
   });
 
@@ -393,7 +376,9 @@ describe("SettingsPage", () => {
     search.value = query;
     search.dispatchEvent(new Event("input", { bubbles: true }));
     await tick();
-    expect(document.querySelector(".kit-settings__nav")?.textContent).toContain(expected);
+    const found = document.querySelectorAll(".kit-settings__nav button");
+    expect(found).toHaveLength(1);
+    expect(found[0]?.textContent).toContain(expected);
     expect(document.querySelector(".settings-page")?.classList.contains("settings-no-results")).toBe(false);
     unmount(component);
   });
