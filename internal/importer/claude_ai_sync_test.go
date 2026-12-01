@@ -404,6 +404,7 @@ func TestSyncClaudeAIDetailProcessingFailureStreak(t *testing.T) {
 		unchanged, emptyLeaf, stored bool
 	}
 	failure := chat{detail: "null"}
+	retry := chat{status: 503}
 	oversized := chat{status: 413}
 	good := chat{stored: true}
 	for _, tt := range []struct {
@@ -411,7 +412,9 @@ func TestSyncClaudeAIDetailProcessingFailureStreak(t *testing.T) {
 		chats                                                    []chat
 		failWrite, wantStop                                      bool
 		wantCalls, wantErrors, wantImport, wantSkipped, wantLast int
+		wantError                                                string
 	}{
+		{name: "exhausted retries stop at limit", chats: []chat{retry, retry, retry, retry, retry, {}}, wantCalls: 25, wantErrors: 5, wantStop: true, wantError: "Claude.ai returned HTTP 503"},
 		{name: "malformed details and uuid mismatches stop at limit", chats: []chat{failure, {detail: syncDetail}, failure, failure, failure, {}}, wantCalls: 5, wantErrors: 5, wantStop: true},
 		{name: "valid write resets streak", chats: []chat{failure, failure, failure, failure, good, failure, failure, failure, failure}, wantCalls: 9, wantErrors: 8, wantImport: 1, wantLast: 1},
 		{name: "write failures stop at limit", chats: []chat{{}, {}, {}, {}, {}, {}}, failWrite: true, wantCalls: 5, wantErrors: 5, wantStop: true},
@@ -483,6 +486,9 @@ func TestSyncClaudeAIDetailProcessingFailureStreak(t *testing.T) {
 				}, BrowserSyncOptions{}, &ImportCallbacks{OnProgress: func(stats ImportStats) { progress = stats }})
 				if tt.wantStop {
 					require.Error(t, err)
+					if tt.wantError != "" {
+						assert.ErrorContains(t, err, tt.wantError)
+					}
 				} else {
 					require.NoError(t, err)
 				}

@@ -728,11 +728,11 @@ func TestSyncChatGPTRenameWithSameMessagesCountsUpdate(t *testing.T) {
 	}
 }
 
-// chatGPTPopulatedList returns a full first page of distinct conversation IDs.
-func chatGPTPopulatedList(t *testing.T) string {
+// chatGPTPopulatedList returns distinct conversation IDs.
+func chatGPTPopulatedList(t *testing.T, count int) string {
 	t.Helper()
-	items := make([]string, 0, 50)
-	for i := range 50 {
+	items := make([]string, 0, count)
+	for i := range count {
 		items = append(items, fmt.Sprintf(`{"id":"%08x-0000-4000-8000-000000000000","update_time":1}`, i+1))
 	}
 	return fmt.Sprintf(`{"items":[%s],"total":%d}`, strings.Join(items, ","), len(items))
@@ -755,7 +755,7 @@ func TestSyncChatGPTFormatErrorReportedAfterListEnds(t *testing.T) {
 					return BrowserResponse{Status: 200, Body: []byte(`{"items":[],"total":0}`)}, nil
 				}
 				if path == chatGPTRequest(chatGPTListRequest, "", 0, false) {
-					return BrowserResponse{Status: 200, Body: []byte(chatGPTPopulatedList(t))}, nil
+					return BrowserResponse{Status: 200, Body: []byte(chatGPTPopulatedList(t, 50))}, nil
 				}
 				for i := 1; i <= 50; i++ {
 					id := fmt.Sprintf("%08x-0000-4000-8000-000000000000", i)
@@ -1163,13 +1163,13 @@ func TestSyncChatGPTPagesActiveAndArchivedLists(t *testing.T) {
 				case "/backend-api/conversations?offset=0&limit=50&order=updated&is_archived=false":
 					body = `{"items":[{"id":"` + chatGPTSyncID + `","update_time":1}]}`
 					if tc.withTotal {
-						body = strings.Replace(chatGPTPopulatedList(t), `"total":50`, `"total":51`, 1)
+						body = strings.Replace(chatGPTPopulatedList(t, 50), `"total":50`, `"total":51`, 1)
 					}
 				case "/backend-api/conversations?offset=0&limit=50&order=updated&is_archived=true":
 					body = `{"items":[]}`
 					if tc.withTotal {
 						// Shared summaries exercise deduplication when a chat moves between lists.
-						body = strings.Replace(chatGPTPopulatedList(t), `"total":50`, `"total":51`, 1)
+						body = strings.Replace(chatGPTPopulatedList(t, 50), `"total":50`, `"total":51`, 1)
 					}
 				case "/backend-api/conversations?offset=1&limit=50&order=updated&is_archived=false":
 					require.False(t, tc.withTotal, "unexpected request %s", path)

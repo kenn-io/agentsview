@@ -44,16 +44,12 @@ func TestSyncBrowserAdjacentFailures(t *testing.T) {
 			detail: func(id string) string { return chatGPTRequest(chatGPTDetailRequest, id, 0, false) },
 			fetch: func(t *testing.T, ids []string) BrowserFetch {
 				t.Helper()
-				var items []string
-				for _, id := range ids {
-					items = append(items, fmt.Sprintf(`{"id":%q,"update_time":1}`, id))
-				}
 				return func(_ context.Context, path string) (BrowserResponse, error) {
 					if path == chatGPTRequest(chatGPTListRequest, "", 0, true) {
 						return BrowserResponse{Status: 200, Body: []byte(`{"items":[],"total":0}`)}, nil
 					}
 					if path == chatGPTRequest(chatGPTListRequest, "", 0, false) {
-						return BrowserResponse{Status: 200, Body: []byte(fmt.Sprintf(`{"items":[%s],"total":%d}`, strings.Join(items, ","), len(items)))}, nil
+						return BrowserResponse{Status: 200, Body: []byte(chatGPTPopulatedList(t, len(ids)))}, nil
 					}
 					for _, id := range ids {
 						if path == chatGPTRequest(chatGPTDetailRequest, id, 0, false) {
