@@ -197,6 +197,9 @@ func exportConversationChanges(command *cobra.Command, options db.ConversationEx
 	}
 	if pending && err == nil || errors.Is(err, db.ErrConversationInitializationRequired) {
 		if resumeErr := resumeConversationExport(command); resumeErr != nil {
+			if err == nil && len(result.Changes) > 0 {
+				return result, nil
+			}
 			return result, resumeErr
 		}
 		database, openErr := openConversationExportDB(command)

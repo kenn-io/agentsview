@@ -19,91 +19,90 @@ import (
 )
 
 func TestConversationExportRetriesPendingProjection(t *testing.T) {
-	for _, interrupted := range []bool{false, true} {
-		for _, first := range []string{"changes", "session"} {
-			t.Run(fmt.Sprintf("interrupted=%t/%s", interrupted, first), func(t *testing.T) {
-				testConversationExportRetry(t, interrupted, first)
-			})
-		}
-	}
-}
-
-func testConversationExportRetry(t *testing.T, interrupted bool, first string) {
-	t.Helper()
-	dataDir := testDataDir(t)
-	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
-	for i := 0; i < 513; i++ {
-		id := fmt.Sprintf("session-%03d", i)
-		insertExportSessionsTestSession(t, database, db.Session{ID: id, Project: "sample", Machine: "local", Agent: "claude", StartedAt: new(string("2024-01-01T00:00:00Z"))})
-		require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{SessionID: id, Role: "user", Content: id}}))
-	}
-	if interrupted {
-		require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-			_, err := tx.ExecContext(t.Context(), `CREATE TRIGGER fail_pending_projection BEFORE INSERT ON conversation_messages WHEN NEW.session_id='session-000' BEGIN SELECT RAISE(ABORT,'interrupted'); END`)
-			return err
-		}))
-		_, err := database.EnsureConversationExportInitialized(t.Context())
-		require.ErrorContains(t, err, "interrupted")
-	}
-	require.NoError(t, database.Close())
-	if first == "session" && !interrupted {
-		stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "session", "session-000")
-		require.ErrorContains(t, err, "retry shortly")
-		assert.Empty(t, stdout)
-	} else if !interrupted {
-		stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
-		require.NoError(t, err)
-		var page db.ConversationExportResult
-		require.NoError(t, json.Unmarshal([]byte(stdout), &page))
-		require.Len(t, page.Changes, 256)
-	}
-	if interrupted {
-		stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "session", "session-512")
-		require.NoError(t, err, "a published session remains readable when the next batch fails")
-		assert.Contains(t, stdout, "session-512")
-		raw, err := sql.Open("sqlite3", filepath.Join(dataDir, "sessions.db"))
-		require.NoError(t, err)
-		_, err = raw.ExecContext(t.Context(), `DROP TRIGGER fail_pending_projection`)
-		require.NoError(t, err)
-		require.NoError(t, raw.Close())
-	}
-	if first == "session" {
-		stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "session", "session-000")
-		require.NoError(t, err)
-		var record db.ConversationSessionHeader
-		require.NoError(t, json.Unmarshal([]byte(strings.Split(stdout, "\n")[0]), &record))
-		assert.Equal(t, "session-000", record.SessionID)
-	}
-	var prior map[string]string
-	for range 2 {
-		seen := make(map[string]string)
-		checkpoint, cursor := "", ""
-		for len(seen) < 513 {
-			args := []string{"export", "conversations", "changes"}
-			if cursor != "" {
-				args = append(args, "--cursor", cursor)
-			} else if checkpoint != "" {
-				args = append(args, "--checkpoint", checkpoint)
+	for _, first := range []string{"changes", "session"} {
+		t.Run(first, func(t *testing.T) {
+			dataDir := testDataDir(t)
+			database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
+			for i := 0; i < 513; i++ {
+				id := fmt.Sprintf("session-%03d", i)
+				insertExportSessionsTestSession(t, database, db.Session{ID: id, Project: "sample", Machine: "local", Agent: "claude", StartedAt: new(string("2024-01-01T00:00:00Z"))})
+				require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{SessionID: id, Role: "user", Content: id}}))
 			}
-			stdout, _, err := executeExportSessionsCommand(newRootCommand(), args...)
+			require.NoError(t, database.Close())
+			if first == "session" {
+				stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "session", "session-000")
+				require.ErrorContains(t, err, "retry shortly")
+				assert.Empty(t, stdout)
+			} else {
+				stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
+				require.NoError(t, err)
+				var page db.ConversationExportResult
+				require.NoError(t, json.Unmarshal([]byte(stdout), &page))
+				require.Len(t, page.Changes, 256)
+			}
+			raw, err := sql.Open("sqlite3", filepath.Join(dataDir, "sessions.db"))
 			require.NoError(t, err)
-			var page db.ConversationExportResult
-			require.NoError(t, json.Unmarshal([]byte(stdout), &page))
-			require.NotEmpty(t, page.Changes)
-			for _, change := range page.Changes {
-				if change.Type == "message" {
-					seen[change.SessionID] = change.MessageID
+			_, err = raw.ExecContext(t.Context(), `CREATE TRIGGER fail_pending_projection BEFORE INSERT ON conversation_messages WHEN NEW.session_id='session-000' BEGIN SELECT RAISE(ABORT,'interrupted'); END`)
+			require.NoError(t, err)
+			stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "session", "session-512")
+			require.NoError(t, err, "a published session remains readable when the next batch fails")
+			assert.Contains(t, stdout, "session-512")
+			if first == "changes" {
+				stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
+				require.NoError(t, err)
+				var page db.ConversationExportResult
+				require.NoError(t, json.Unmarshal([]byte(stdout), &page))
+				require.Len(t, page.Changes, 256)
+				stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes", "--checkpoint", page.Checkpoint)
+				require.ErrorContains(t, err, "interrupted")
+				assert.Empty(t, stdout)
+			} else {
+				stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "session", "session-000")
+				require.ErrorContains(t, err, "interrupted")
+				assert.Empty(t, stdout)
+			}
+			_, err = raw.ExecContext(t.Context(), `DROP TRIGGER fail_pending_projection`)
+			require.NoError(t, err)
+			require.NoError(t, raw.Close())
+			if first == "session" {
+				stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "session", "session-000")
+				require.NoError(t, err)
+				var record db.ConversationSessionHeader
+				require.NoError(t, json.Unmarshal([]byte(strings.Split(stdout, "\n")[0]), &record))
+				assert.Equal(t, "session-000", record.SessionID)
+			}
+			var prior map[string]string
+			for range 2 {
+				seen := make(map[string]string)
+				checkpoint, cursor := "", ""
+				for len(seen) < 513 {
+					args := []string{"export", "conversations", "changes"}
+					if cursor != "" {
+						args = append(args, "--cursor", cursor)
+					} else if checkpoint != "" {
+						args = append(args, "--checkpoint", checkpoint)
+					}
+					stdout, _, err := executeExportSessionsCommand(newRootCommand(), args...)
+					require.NoError(t, err)
+					var page db.ConversationExportResult
+					require.NoError(t, json.Unmarshal([]byte(stdout), &page))
+					require.NotEmpty(t, page.Changes)
+					for _, change := range page.Changes {
+						if change.Type == "message" {
+							seen[change.SessionID] = change.MessageID
+						}
+					}
+					cursor = page.NextCursor
+					if page.Checkpoint != "" {
+						checkpoint = page.Checkpoint
+					}
 				}
+				if prior != nil {
+					assert.Equal(t, prior, seen)
+				}
+				prior = seen
 			}
-			cursor = page.NextCursor
-			if page.Checkpoint != "" {
-				checkpoint = page.Checkpoint
-			}
-		}
-		if prior != nil {
-			assert.Equal(t, prior, seen)
-		}
-		prior = seen
+		})
 	}
 }
 
