@@ -25,7 +25,6 @@ type conversationChurnScan struct {
 // PruneChurnedConversationTombstones removes source-less tombstones from
 // sessions whose deleted records far outnumber their live messages.
 func (db *DB) PruneChurnedConversationTombstones(ctx context.Context) (int64, error) {
-	batchLimit := conversationChurnBatchLimit
 	active, err := db.ConversationExportActive(ctx)
 	if err != nil || !active {
 		return 0, err
@@ -39,9 +38,24 @@ func (db *DB) PruneChurnedConversationTombstones(ctx context.Context) (int64, er
 		return 0, db.saveConversationChurn(ctx, generation, state)
 	}
 	var pruned int64
+	var batches int
+	drain := func() (bool, error) {
+		for batches < conversationChurnBatchLimit {
+			n, err := db.deleteChurnedConversationBatch(ctx, generation, state)
+			if err != nil {
+				return false, err
+			}
+			batches++
+			pruned += n
+			if n < conversationPruneRowidBatch {
+				state.Session = ""
+				return true, db.saveConversationChurn(ctx, generation, state)
+			}
+		}
+		return false, nil
+	}
 	if state.Session != "" {
-		n, done, err := db.drainChurnedConversationSession(ctx, generation, &state, &batchLimit)
-		pruned += n
+		done, err := drain()
 		if err != nil || !done {
 			return pruned, err
 		}
@@ -71,8 +85,7 @@ func (db *DB) PruneChurnedConversationTombstones(ctx context.Context) (int64, er
 			if err := db.saveConversationChurn(ctx, generation, state); err != nil {
 				return pruned, err
 			}
-			n, done, err := db.drainChurnedConversationSession(ctx, generation, &state, &batchLimit)
-			pruned += n
+			done, err := drain()
 			if err != nil || !done {
 				return pruned, err
 			}
@@ -91,15 +104,6 @@ func (db *DB) PruneChurnedConversationTombstones(ctx context.Context) (int64, er
 	return pruned, nil
 }
 
-func (db *DB) drainChurnedConversationSession(ctx context.Context, generation string, state *conversationChurnScan, budget *int) (int64, bool, error) {
-	n, done, err := db.deleteChurnedConversationTombstonesLimited(ctx, generation, *state, budget)
-	if err != nil || !done {
-		return n, done, err
-	}
-	state.Session = ""
-	return n, true, db.saveConversationChurn(ctx, generation, *state)
-}
-
 func (db *DB) saveConversationChurn(ctx context.Context, generation string, state conversationChurnScan) error {
 	return db.Update(ctx, func(tx *sql.Tx) error {
 		if err := requireConversationGenerationTx(ctx, tx, generation); err != nil {
@@ -115,41 +119,33 @@ func (db *DB) saveConversationChurn(ctx context.Context, generation string, stat
 	})
 }
 
-func (db *DB) deleteChurnedConversationTombstonesLimited(ctx context.Context, generation string, state conversationChurnScan, budget *int) (int64, bool, error) {
-	var total int64
-	for *budget > 0 {
-		var count int64
-		err := db.Update(ctx, func(tx *sql.Tx) error {
-			if err := requireConversationGenerationTx(ctx, tx, generation); err != nil {
-				return err
-			}
-			var floor, maxRowID int64
-			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(MAX(revision), 0), COALESCE(MAX(rowid), 0) FROM (
-			 SELECT rowid, revision FROM conversation_messages INDEXED BY idx_conversation_messages_source
-			 WHERE session_id = ? AND source_id = '' AND removed = 1 AND revision <= ? ORDER BY rowid LIMIT ?)`,
-				state.Session, state.Head, conversationPruneRowidBatch).Scan(&count, &floor, &maxRowID); err != nil {
-				return err
-			}
-			if count == 0 {
-				return nil
-			}
-			if err := raiseConversationPrunedFloorTx(ctx, tx, floor); err != nil {
-				return err
-			}
-			_, err := tx.ExecContext(ctx, `DELETE FROM conversation_messages WHERE session_id = ? AND source_id = ''
-			 AND removed = 1 AND revision <= ? AND rowid <= ?`, state.Session, state.Head, maxRowID)
+func (db *DB) deleteChurnedConversationBatch(ctx context.Context, generation string, state conversationChurnScan) (int64, error) {
+	var count int64
+	err := db.Update(ctx, func(tx *sql.Tx) error {
+		if err := requireConversationGenerationTx(ctx, tx, generation); err != nil {
 			return err
-		})
-		if err != nil {
-			return total, false, err
 		}
-		*budget--
-		total += count
-		if count < conversationPruneRowidBatch {
-			return total, true, nil
+		var floor, maxRowID int64
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(MAX(revision), 0), COALESCE(MAX(rowid), 0) FROM (
+		 SELECT rowid, revision FROM conversation_messages INDEXED BY idx_conversation_messages_source
+		 WHERE session_id = ? AND source_id = '' AND removed = 1 AND revision <= ? ORDER BY rowid LIMIT ?)`,
+			state.Session, state.Head, conversationPruneRowidBatch).Scan(&count, &floor, &maxRowID); err != nil {
+			return err
 		}
+		if count == 0 {
+			return nil
+		}
+		if err := raiseConversationPrunedFloorTx(ctx, tx, floor); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM conversation_messages WHERE session_id = ? AND source_id = ''
+		 AND removed = 1 AND revision <= ? AND rowid <= ?`, state.Session, state.Head, maxRowID)
+		return err
+	})
+	if err != nil {
+		return 0, err
 	}
-	return total, false, nil
+	return count, nil
 }
 
 func (db *DB) readConversationChurnState(ctx context.Context) (state conversationChurnScan, generation string, head int64, err error) {

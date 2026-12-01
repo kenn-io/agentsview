@@ -295,8 +295,7 @@ func TestPruneConversationTombstonesStopsOnReplacedArchive(t *testing.T) {
 			return err
 		}},
 		{"batch", func() error {
-			budget := 1
-			_, _, err := d.deleteChurnedConversationTombstonesLimited(ctx, "an-earlier-generation", state, &budget)
+			_, err := d.deleteChurnedConversationBatch(ctx, "an-earlier-generation", state)
 			return err
 		}},
 		{"save", func() error { return d.saveConversationChurn(ctx, "an-earlier-generation", state) }},
@@ -644,12 +643,11 @@ func TestPruneChurnedConversationTombstonesKeepsNewerLowRowID(t *testing.T) {
 	require.NoError(t, err)
 	_, generation, cutoff, err := d.readConversationChurnState(ctx)
 	require.NoError(t, err)
+	require.NoError(t, d.saveConversationChurn(ctx, generation, conversationChurnScan{Version: conversationChurnVersion, Session: "chat", Head: cutoff}))
 	_, err = d.getWriter().ExecContext(ctx, `UPDATE conversation_messages SET removed=1 WHERE session_id='chat' AND removed=0`)
 	require.NoError(t, err)
-	budget := 1
-	n, done, err := d.deleteChurnedConversationTombstonesLimited(ctx, generation, conversationChurnScan{Session: "chat", Head: cutoff}, &budget)
+	n, err := d.PruneChurnedConversationTombstones(ctx)
 	require.NoError(t, err)
-	assert.True(t, done)
 	assert.EqualValues(t, 2, n)
 	var removed int
 	var revision int64
