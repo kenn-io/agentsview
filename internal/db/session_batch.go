@@ -540,7 +540,7 @@ func (db *DB) writeOneSessionBatchTx(
 		if err := carry(queries, write.Session.ID, msgs); err != nil {
 			return 0, err
 		}
-		if err := reconcileConversationMessagesTx(queries, write.Session.ID, msgs, true, usageOnly); err != nil {
+		if err := reconcileRewrittenConversationTx(queries, write.Session.ID, stored, msgs, usageOnly); err != nil {
 			return 0, err
 		}
 		if replacementTranscriptChanged && !sourceIDsOnly {
@@ -761,6 +761,20 @@ func (db *DB) writeOneSessionBatchTx(
 func sessionMessagesTx(
 	ctx context.Context, tx *sql.Tx, sessionID string,
 ) ([]Message, error) {
+	msgs, err := sessionMessageRowsTx(ctx, tx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if err := attachToolCallsWithQuerier(ctx, tx, msgs); err != nil {
+		return nil, err
+	}
+	return msgs, nil
+}
+
+// sessionMessageRowsTx reads a session's message rows without their tool calls.
+func sessionMessageRowsTx(
+	ctx context.Context, tx *sql.Tx, sessionID string,
+) ([]Message, error) {
 	rows, err := tx.QueryContext(ctx, fmt.Sprintf(`
 		SELECT %s
 		FROM messages
@@ -780,9 +794,6 @@ func sessionMessagesTx(
 	}
 	if closeErr != nil {
 		return nil, closeErr
-	}
-	if err := attachToolCallsWithQuerier(ctx, tx, msgs); err != nil {
-		return nil, err
 	}
 	return msgs, nil
 }
