@@ -1,13 +1,17 @@
 package servicehttp
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 )
 
@@ -28,4 +32,147 @@ func TestSameOriginStatusErrorKeepsIdentity(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, status)
 	assert.Equal(t, "private-response", message)
 	assert.True(t, IsRequestRejected(err))
+}
+
+// TestSameOriginCompactionProbeKeepsCredentialOnOrigin redirects the
+// capability probe that guards compaction reads to another port on the same
+// host. A saved target must not send its credential there.
+func TestSameOriginCompactionProbeKeepsCredentialOnOrigin(t *testing.T) {
+	t.Setenv("AGENTSVIEW_SIGNING_URL", "")
+	var leaked atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			leaked.Add(1)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"api_version":20}`))
+	}))
+	t.Cleanup(other.Close)
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusFound)
+	}))
+	t.Cleanup(hub.Close)
+	for _, tc := range []struct {
+		name  string
+		saved bool
+	}{{"saved", true}, {"explicit", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			leaked.Store(0)
+			var options []Option
+			if tc.saved {
+				options = append(options, WithSameOrigin())
+			}
+			backend := NewHTTPBackend(hub.URL, "synthetic-secret", false, "", options...).(*httpBackend)
+			err := backend.CheckCompactionSummaries(t.Context())
+			if tc.saved {
+				require.ErrorContains(t, err, "redirect to another origin refused")
+				assert.Zero(t, leaked.Load())
+				return
+			}
+			require.NoError(t, err, "explicit targets keep following redirects")
+		})
+	}
+}
+
+// TestSameOriginProbeRejectsNewerAPIVersion checks that a saved target refuses
+// a server newer than this client before trusting a probed capability, while
+// an explicit target keeps its existing behavior.
+func TestSameOriginProbeRejectsNewerAPIVersion(t *testing.T) {
+	t.Setenv("AGENTSVIEW_SIGNING_URL", "")
+	var queries atomic.Int32
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/v1/version" {
+			fmt.Fprintf(w, `{"api_version":%d}`, service.APIVersion+1)
+			return
+		}
+		queries.Add(1)
+		_, _ = w.Write([]byte(`{"query_id":"q","entries":[],"trusted_only":true}`))
+	}))
+	t.Cleanup(hub.Close)
+	req := service.RecallQuery{Query: "needle", SkipRecording: true}
+
+	saved := NewHTTPBackend(hub.URL, "", false, "", WithSameOrigin())
+	_, err := saved.QueryRecallEntries(t.Context(), req)
+	require.ErrorContains(t, err, fmt.Sprintf("server API version %d is newer than this client supports", service.APIVersion+1))
+	assert.Zero(t, queries.Load())
+	_, err = ProbeHTTPServerCapabilities(t.Context(), hub.URL, "", WithSameOrigin())
+	var newer *newerAPIVersionError
+	require.ErrorAs(t, err, &newer)
+
+	capabilities, err := ProbeHTTPServerCapabilities(t.Context(), hub.URL, "")
+	require.NoError(t, err)
+	assert.Equal(t, service.APIVersion+1, capabilities.APIVersion)
+	_, err = NewHTTPBackend(hub.URL, "", false, "").QueryRecallEntries(t.Context(), req)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, queries.Load())
+}
+
+// TestSameOriginConvertedErrorsHideBodyAndPath covers errors the backend
+// rebuilds from 501 and 503 answers: their classification survives, but a
+// saved target's response text and URL path do not.
+func TestSameOriginConvertedErrorsHideBodyAndPath(t *testing.T) {
+	t.Setenv("AGENTSVIEW_SIGNING_URL", "")
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+		call   func(service.SessionService) error
+		is     error
+	}{
+		{name: "content search 501", status: http.StatusNotImplemented, body: `{"error":"semantic search not available: private-response"}`, is: db.ErrSemanticUnavailable,
+			call: func(svc service.SessionService) error {
+				_, err := svc.SearchContent(t.Context(), service.ContentSearchRequest{Pattern: "needle", Mode: "semantic"})
+				return err
+			}},
+		{name: "recall vector 501", status: http.StatusNotImplemented, body: `{"error":"private-response"}`, is: db.ErrSemanticUnavailable,
+			call: func(svc service.SessionService) error {
+				_, err := svc.QueryRecallEntries(t.Context(), service.RecallQuery{Query: "needle", Mode: db.RecallQueryModeVector})
+				return err
+			}},
+		{name: "recall vector 503", status: http.StatusServiceUnavailable, body: `{"error":"private-response"}`, is: db.ErrSemanticTransient,
+			call: func(svc service.SessionService) error {
+				_, err := svc.QueryRecallEntries(t.Context(), service.RecallQuery{Query: "needle", Mode: db.RecallQueryModeVector})
+				return err
+			}},
+		{name: "recall list read-only", status: http.StatusNotImplemented, body: `{"error":"private-response"}`, is: db.ErrReadOnly,
+			call: func(svc service.SessionService) error {
+				_, err := svc.ListRecallEntries(t.Context(), service.RecallFilter{Limit: 1})
+				return err
+			}},
+		{name: "recall get read-only", status: http.StatusNotImplemented, body: `{"error":"private-response"}`, is: db.ErrReadOnly,
+			call: func(svc service.SessionService) error {
+				_, err := svc.GetRecallEntry(t.Context(), "entry")
+				return err
+			}},
+		{name: "recall query read-only", status: http.StatusNotImplemented, body: `{"error":"not available in remote mode"}`, is: db.ErrReadOnly,
+			call: func(svc service.SessionService) error {
+				_, err := svc.QueryRecallEntries(t.Context(), service.RecallQuery{Query: "needle"})
+				return err
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			t.Cleanup(hub.Close)
+			base := hub.URL + "/private-path-secret"
+
+			err := tc.call(NewHTTPBackend(base, "", false, "", WithSameOrigin()))
+			require.ErrorIs(t, err, tc.is)
+			assert.NotContains(t, err.Error(), "private-response")
+			assert.NotContains(t, err.Error(), "private-path-secret")
+
+			err = tc.call(NewHTTPBackend(base, "", false, ""))
+			require.ErrorIs(t, err, tc.is)
+			if strings.Contains(tc.body, "private-response") && tc.is != db.ErrReadOnly {
+				assert.Contains(t, err.Error(), "private-response", "explicit targets keep the server's reason")
+			}
+			if tc.is == db.ErrReadOnly {
+				assert.Contains(t, err.Error(), "private-path-secret", "explicit targets keep naming their endpoint")
+			}
+		})
+	}
 }

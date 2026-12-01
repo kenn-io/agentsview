@@ -661,6 +661,8 @@ func TestSavedRemoteMemoryHostedReaderTargetPrecedence(t *testing.T) {
 		env        map[string]string
 		wantServer string
 		wantMode   memorySessionStartMode
+		wantPG     bool
+		wantTarget string
 		wantErr    string
 	}{
 		{name: "explicit mode prefers memory server env", args: []string{"--mode", "hosted-reader"}, env: map[string]string{"AGENTSVIEW_MEMORY_SERVER": "https://memory.example"}, wantServer: "https://memory.example", wantMode: memoryModeHostedReader},
@@ -668,6 +670,11 @@ func TestSavedRemoteMemoryHostedReaderTargetPrecedence(t *testing.T) {
 		{name: "explicit server wins over env and saved", args: []string{"--mode", "hosted-reader", "--server", "https://flag.example"}, env: map[string]string{"AGENTSVIEW_MEMORY_SERVER": "https://memory.example"}, wantServer: "https://flag.example", wantMode: memoryModeHostedReader},
 		{name: "explicit mode without env uses saved", args: []string{"--mode", "hosted-reader"}, wantServer: "https://hub.example", wantMode: memoryModeHostedReader},
 		{name: "local mode ignores memory server env", args: []string{"--mode", "local"}, env: map[string]string{"AGENTSVIEW_MEMORY_SERVER": "https://memory.example"}, wantMode: memoryModeLocal},
+		{name: "explicit mode prefers memory pg env", args: []string{"--mode", "hosted-reader"}, env: map[string]string{"AGENTSVIEW_MEMORY_PG": "true"}, wantMode: memoryModeHostedReader, wantPG: true},
+		{name: "explicit mode prefers named memory pg target", args: []string{"--mode", "hosted-reader"}, env: map[string]string{"AGENTSVIEW_MEMORY_PG": "true", "AGENTSVIEW_MEMORY_TARGET": "team"}, wantMode: memoryModeHostedReader, wantPG: true, wantTarget: "team"},
+		{name: "environment mode prefers memory pg env", env: map[string]string{"AGENTSVIEW_MEMORY_MODE": "hosted-reader", "AGENTSVIEW_MEMORY_PG": "true", "AGENTSVIEW_MEMORY_TARGET": "team"}, wantMode: memoryModeHostedReader, wantPG: true, wantTarget: "team"},
+		{name: "explicit pg flag wins over memory server env", args: []string{"--mode", "hosted-reader", "--pg"}, env: map[string]string{"AGENTSVIEW_MEMORY_SERVER": "https://memory.example"}, wantMode: memoryModeHostedReader, wantPG: true},
+		{name: "explicit contributor ignores memory target env", args: []string{"--mode", "hosted-contributor"}, env: map[string]string{"AGENTSVIEW_MEMORY_TARGET": "team"}, wantMode: memoryModeHostedContributor},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := newAgentDataDir(t)
@@ -684,6 +691,8 @@ func TestSavedRemoteMemoryHostedReaderTargetPrecedence(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantMode, got.Mode)
 			assert.Equal(t, tc.wantServer, got.Server)
+			assert.Equal(t, tc.wantPG, got.PG)
+			assert.Equal(t, tc.wantTarget, got.Target)
 		})
 	}
 }
@@ -755,4 +764,27 @@ func TestSavedRemoteRecallRefusesServerThatWouldRecord(t *testing.T) {
 			assert.Zero(t, queries)
 		})
 	}
+}
+
+func TestSavedRemoteCompactionsKeepCredentialOnOrigin(t *testing.T) {
+	isolateDirectCLISources(t)
+	dir := newAgentDataDir(t)
+	clearSavedRemoteEnv(t)
+	t.Setenv("AGENTSVIEW_SERVER_TOKEN", "synthetic-secret")
+	var leaked atomic.Int64
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			leaked.Add(1)
+		}
+		writeJSONResponse(w, `{"api_version":20}`)
+	}))
+	defer other.Close()
+	hub, _ := countingHub(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusFound)
+	})
+	writeTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+"'\n")
+	stdout, stderr, code := runSavedRemoteCLI(t, "session", "compactions", "--active-since", "2024-06-01T00:00:00Z", "--json")
+	assert.NotZero(t, code)
+	assert.Empty(t, stdout)
+	assert.Zero(t, leaked.Load(), stderr)
 }

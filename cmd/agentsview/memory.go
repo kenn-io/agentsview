@@ -189,17 +189,22 @@ func applyMemorySessionEnv(cmd *cobra.Command) error {
 			return nil
 		}
 	}
-	explicitMode := cmd.Flags().Changed("mode")
-	if !explicitMode {
-		for _, item := range []struct{ flag, env string }{
-			{"mode", "AGENTSVIEW_MEMORY_MODE"},
-			{"target", "AGENTSVIEW_MEMORY_TARGET"},
-		} {
+	type envFlag struct{ flag, env string }
+	set := func(items ...envFlag) error {
+		for _, item := range items {
 			if value := strings.TrimSpace(os.Getenv(item.env)); value != "" {
 				if err := cmd.Flags().Set(item.flag, value); err != nil {
 					return fmt.Errorf("memory session-start: invalid %s: %w", item.env, err)
 				}
 			}
+		}
+		return nil
+	}
+	target := envFlag{"target", "AGENTSVIEW_MEMORY_TARGET"}
+	explicitMode := cmd.Flags().Changed("mode")
+	if !explicitMode {
+		if err := set(envFlag{"mode", "AGENTSVIEW_MEMORY_MODE"}, target); err != nil {
+			return err
 		}
 	}
 	mode, err := cmd.Flags().GetString("mode")
@@ -212,27 +217,18 @@ func applyMemorySessionEnv(cmd *cobra.Command) error {
 	if memorySessionStartMode(strings.TrimSpace(mode)) != memoryModeHostedReader {
 		return nil
 	}
-	targets := []struct{ flag, env string }{
+	readTargets := []envFlag{
 		{"server", "AGENTSVIEW_MEMORY_SERVER"},
 		{"server-token-file", "AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE"},
 		{"pg", "AGENTSVIEW_MEMORY_PG"},
 	}
+	// An explicit --mode hosted-reader without target flags still takes its
+	// whole read target, including a named PostgreSQL target, from the memory
+	// environment before the saved [remote] default.
 	if explicitMode {
-		// An explicit --mode hosted-reader with no target flag still prefers
-		// the memory server target over the saved [remote] default.
-		if strings.TrimSpace(os.Getenv("AGENTSVIEW_MEMORY_SERVER")) == "" {
-			return nil
-		}
-		targets = targets[:2]
+		readTargets = append(readTargets, target)
 	}
-	for _, item := range targets {
-		if value := strings.TrimSpace(os.Getenv(item.env)); value != "" {
-			if err := cmd.Flags().Set(item.flag, value); err != nil {
-				return fmt.Errorf("memory session-start: invalid %s: %w", item.env, err)
-			}
-		}
-	}
-	return nil
+	return set(readTargets...)
 }
 
 func reportMemoryPluginConflicts(ctx context.Context, out io.Writer, pluginRoot string) {

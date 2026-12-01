@@ -82,7 +82,6 @@ func autoStartBackgroundServe(
 // transport captures how to reach the session-data layer from a
 // CLI subcommand. Either the HTTP daemon (URL set) or the local DB.
 type transport struct {
-	SavedRemote        bool
 	Mode               transportMode
 	URL                string
 	BrowserURL         string

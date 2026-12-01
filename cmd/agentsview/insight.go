@@ -239,9 +239,8 @@ func resolveInsightTransport(
 			return transport{}, "", err
 		}
 		return transport{
-			Mode:        transportHTTP,
-			URL:         remote,
-			SavedRemote: savedRemoteSelected(cmd),
+			Mode: transportHTTP,
+			URL:  remote,
 		}, token, nil
 	}
 
@@ -295,7 +294,8 @@ func doInsightRequest(
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	httpClient := &http.Client{Timeout: 0}
-	if tr.SavedRemote {
+	_, saved := savedRemoteFromContext(ctx)
+	if saved {
 		httpClient = apiclient.SameOriginClient(baseURL, httpClient)
 	}
 	client, err := requestsign.ClientFromEnvironment(baseURL, httpClient)
@@ -311,7 +311,7 @@ func doInsightRequest(
 		responseBody, _ := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
 		message := daemonErrorMessage(resp.StatusCode, responseBody)
-		if tr.SavedRemote {
+		if saved {
 			message = fmt.Sprintf("server error (HTTP %d)", resp.StatusCode)
 		}
 		return nil, &insightHTTPError{

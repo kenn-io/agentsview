@@ -200,11 +200,30 @@ func ProbeHTTPServerCapabilities(
 	for _, option := range options {
 		option(b)
 	}
+	return b.probeCapabilities(ctx)
+}
+
+// probeCapabilities probes this backend's server over its own transport, so a
+// saved target's probe keeps the same-origin policy. A saved target must not
+// trust capabilities from a newer API than this client understands.
+func (b *httpBackend) probeCapabilities(ctx context.Context) (HTTPServerCapabilities, error) {
 	api, err := b.apiClient(b.client)
 	if err != nil {
 		return HTTPServerCapabilities{}, err
 	}
-	return probeHTTPServerCapabilities(ctx, api)
+	capabilities, err := probeHTTPServerCapabilities(ctx, api)
+	if err == nil && b.sameOrigin && capabilities.APIVersion > service.APIVersion {
+		return HTTPServerCapabilities{}, &newerAPIVersionError{version: capabilities.APIVersion}
+	}
+	return capabilities, err
+}
+
+// newerAPIVersionError reports a server whose API version is newer than this
+// client understands.
+type newerAPIVersionError struct{ version int }
+
+func (e *newerAPIVersionError) Error() string {
+	return fmt.Sprintf("server API version %d is newer than this client supports; upgrade the client", e.version)
 }
 
 func probeHTTPServerCapabilities(ctx context.Context, api *apiclient.Client) (HTTPServerCapabilities, error) {
@@ -338,7 +357,7 @@ func (b *httpBackend) FindSessionIDsByRawSuffix(
 
 // CheckCompactionSummaries probes once per request because the daemon can change.
 func (b *httpBackend) CheckCompactionSummaries(ctx context.Context) error {
-	capabilities, err := ProbeHTTPServerCapabilities(ctx, b.baseURL, b.token)
+	capabilities, err := b.probeCapabilities(ctx)
 	if err != nil {
 		return err
 	}
@@ -352,11 +371,7 @@ func (b *httpBackend) CheckCompactionSummaries(ctx context.Context) error {
 func (b *httpBackend) requireAPIVersion(ctx context.Context, minVersion int, feature string) error {
 	version := b.apiVersion
 	if version == 0 {
-		var options []Option
-		if b.sameOrigin {
-			options = append(options, WithSameOrigin())
-		}
-		capabilities, err := ProbeHTTPServerCapabilities(ctx, b.baseURL, b.token, options...)
+		capabilities, err := b.probeCapabilities(ctx)
 		if err != nil {
 			return err
 		}
@@ -705,7 +720,7 @@ func (b *httpBackend) Sync(
 		// transport.
 		return nil, fmt.Errorf(
 			"sync: daemon at %s is read-only: %w",
-			b.baseURL, db.ErrReadOnly,
+			b.errorEndpoint(), db.ErrReadOnly,
 		)
 	}
 	api, err := b.apiClient(b.longRunningClient)
@@ -724,7 +739,7 @@ func (b *httpBackend) Sync(
 	}
 	detail := response.JSON200
 	if response.StatusCode == http.StatusNotImplemented {
-		return nil, fmt.Errorf("sync: daemon at %s: %w", b.baseURL, db.ErrReadOnly)
+		return nil, fmt.Errorf("sync: daemon at %s: %w", b.errorEndpoint(), db.ErrReadOnly)
 	}
 	if err := serviceResponseError(response.HTTPResponse, response.Body, err); err != nil {
 		if response.StatusCode == http.StatusConflict {
@@ -832,7 +847,7 @@ func (b *httpBackend) Stats(
 	err = serviceResponseError(response.HTTPResponse, response.Body, err)
 	if errors.Is(err, errHTTPNotImplemented) {
 		return nil, fmt.Errorf(
-			"stats: daemon at %s: %w", b.baseURL, db.ErrReadOnly,
+			"stats: daemon at %s: %w", b.errorEndpoint(), db.ErrReadOnly,
 		)
 	}
 	if err != nil {
@@ -1033,7 +1048,7 @@ func (b *httpBackend) SearchContent(
 	err = serviceResponseError(response.HTTPResponse, response.Body, err)
 	if err != nil {
 		if notImpl, ok := errors.AsType[*notImplementedBodyError](err); ok {
-			return nil, wrapSemanticUnavailable(notImpl.message)
+			return nil, b.semanticUnavailable(notImpl.message)
 		}
 		return nil, err
 	}
@@ -1178,7 +1193,7 @@ func (b *httpBackend) UsageSummary(
 		// A read-only daemon (pg serve) returns 501 for usage; surface
 		// the shared sentinel so callers can errors.Is it.
 		return nil, fmt.Errorf(
-			"usage summary: daemon at %s: %w", b.baseURL, db.ErrReadOnly,
+			"usage summary: daemon at %s: %w", b.errorEndpoint(), db.ErrReadOnly,
 		)
 	}
 	if err != nil {
@@ -1383,7 +1398,7 @@ func (b *httpBackend) UsagePairwiseComparison(
 	err = serviceResponseError(response.HTTPResponse, response.Body, err)
 	if errors.Is(err, errHTTPNotImplemented) {
 		return nil, fmt.Errorf(
-			"usage pairwise comparison: daemon at %s: %w", b.baseURL, db.ErrReadOnly,
+			"usage pairwise comparison: daemon at %s: %w", b.errorEndpoint(), db.ErrReadOnly,
 		)
 	}
 	if err != nil {
@@ -1416,7 +1431,7 @@ func (b *httpBackend) ListRecallEntries(
 	if err != nil {
 		if errors.Is(err, errHTTPNotImplemented) {
 			return nil, fmt.Errorf(
-				"recall list: daemon at %s: %w", b.baseURL, db.ErrReadOnly,
+				"recall list: daemon at %s: %w", b.errorEndpoint(), db.ErrReadOnly,
 			)
 		}
 		if response.HTTPResponse.StatusCode == http.StatusConflict {
@@ -1452,7 +1467,7 @@ func (b *httpBackend) GetRecallEntry(
 	}
 	if errors.Is(err, errHTTPNotImplemented) {
 		return nil, fmt.Errorf(
-			"recall get: daemon at %s: %w", b.baseURL, db.ErrReadOnly,
+			"recall get: daemon at %s: %w", b.errorEndpoint(), db.ErrReadOnly,
 		)
 	}
 	if err != nil {
@@ -1506,10 +1521,10 @@ func (b *httpBackend) QueryRecallEntries(
 				mode == db.RecallQueryModeHybrid) &&
 				hasNotImpl &&
 				notImpl.message != "not available in remote mode" {
-				return nil, wrapSemanticUnavailable(notImpl.message)
+				return nil, b.semanticUnavailable(notImpl.message)
 			}
 			return nil, fmt.Errorf(
-				"recall query: daemon at %s: %w", b.baseURL, db.ErrReadOnly,
+				"recall query: daemon at %s: %w", b.errorEndpoint(), db.ErrReadOnly,
 			)
 		}
 		statusErr, hasStatusErr := errors.AsType[*httpStatusError](err)
@@ -1517,7 +1532,7 @@ func (b *httpBackend) QueryRecallEntries(
 			mode == db.RecallQueryModeHybrid) &&
 			hasStatusErr &&
 			statusErr.statusCode == http.StatusServiceUnavailable {
-			return nil, wrapSemanticTransient(statusErr.message())
+			return nil, b.semanticTransient(statusErr.message())
 		}
 		return nil, err
 	}
@@ -1566,7 +1581,7 @@ func (b *httpBackend) ImportRecallEntries(
 		// daemon and returning a bare endpoint error.
 		return nil, fmt.Errorf(
 			"import: daemon at %s is read-only: %w",
-			b.baseURL, db.ErrReadOnly,
+			b.errorEndpoint(), db.ErrReadOnly,
 		)
 	}
 	q := &apiclient.PostAPIV1RecallImportQuery{}
@@ -1596,7 +1611,7 @@ func (b *httpBackend) ImportRecallEntries(
 	}
 	out := response.JSON200
 	if response.StatusCode == http.StatusNotImplemented {
-		return nil, fmt.Errorf("daemon at %s is read-only: %w", b.baseURL, db.ErrReadOnly)
+		return nil, fmt.Errorf("daemon at %s is read-only: %w", b.errorEndpoint(), db.ErrReadOnly)
 	}
 	if err := serviceResponseError(response.HTTPResponse, response.Body, err); err != nil {
 		return nil, err
@@ -1728,7 +1743,7 @@ func (b *httpBackend) ScanSecrets(
 ) (*service.SecretScanSummary, error) {
 	if b.readOnly {
 		return nil, fmt.Errorf("scan: daemon at %s is read-only: %w",
-			b.baseURL, db.ErrReadOnly)
+			b.errorEndpoint(), db.ErrReadOnly)
 	}
 	q := &apiclient.PostAPIV1SecretsScanQuery{}
 	if in.Backfill {
@@ -1760,7 +1775,7 @@ func (b *httpBackend) ScanSecrets(
 	}
 	response, err := api.PostAPIV1SecretsScanStreamWithResponse(ctx, &apiclient.PostAPIV1SecretsScanRequestOptions{Query: q})
 	if response != nil && response.StatusCode == http.StatusNotImplemented {
-		return nil, fmt.Errorf("scan: daemon at %s: %w", b.baseURL, db.ErrReadOnly)
+		return nil, fmt.Errorf("scan: daemon at %s: %w", b.errorEndpoint(), db.ErrReadOnly)
 	}
 	if err != nil {
 		return nil, err
@@ -1815,6 +1830,37 @@ func parseScanStream(
 	default:
 		return nil, errors.New("scan: stream ended before summary")
 	}
+}
+
+// errorEndpoint names the backend in error text. A saved target's path can
+// carry a secret, so only its origin is named.
+func (b *httpBackend) errorEndpoint() string {
+	if !b.sameOrigin {
+		return b.baseURL
+	}
+	u, err := url.Parse(b.baseURL)
+	if err != nil || u.Host == "" {
+		return "<redacted endpoint>"
+	}
+	return (&url.URL{Scheme: u.Scheme, Host: u.Host}).String()
+}
+
+// semanticUnavailable keeps a 501's semantic classification. A saved target's
+// response text is not replayed; the error points at the server instead.
+func (b *httpBackend) semanticUnavailable(message string) error {
+	if b.sameOrigin {
+		return db.NewSemanticUnavailableError("check the server's embeddings status")
+	}
+	return wrapSemanticUnavailable(message)
+}
+
+// semanticTransient keeps a 503's retryable classification without replaying
+// a saved target's response text.
+func (b *httpBackend) semanticTransient(message string) error {
+	if b.sameOrigin {
+		return db.ErrSemanticTransient
+	}
+	return wrapSemanticTransient(message)
 }
 
 func (b *httpBackend) apiClient(client *http.Client) (*apiclient.Client, error) {

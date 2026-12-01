@@ -259,9 +259,6 @@ func requireRemoteSubagentUsageSupport(
 	if err != nil {
 		return err
 	}
-	if _, saved := savedRemoteFromContext(ctx); saved && capabilities.APIVersion > server.APIVersion {
-		return fmt.Errorf("server API version %d is newer than this client supports; upgrade the client", capabilities.APIVersion)
-	}
 	if capabilities.APIVersion < server.SubagentUsageAPIVersion {
 		return fmt.Errorf(
 			"server API version %d does not support combined subagent usage; "+

@@ -36,8 +36,16 @@ func LoadRemote() (RemoteConfig, error) {
 		return RemoteConfig{}, fmt.Errorf("loading remote config: %w", err)
 	}
 	if err == nil {
-		if _, err := toml.Decode(string(data), &file); err != nil {
+		meta, err := toml.Decode(string(data), &file)
+		if err != nil {
 			return RemoteConfig{}, fmt.Errorf("loading remote config: %w", err)
+		}
+		// A misspelled key such as token_fil would otherwise send requests
+		// without the intended credential.
+		for _, key := range meta.Undecoded() {
+			if key[0] == "remote" {
+				return RemoteConfig{}, fmt.Errorf("%s: unknown config key; a value written here has no effect", key.String())
+			}
 		}
 	}
 	remote := file.Remote
