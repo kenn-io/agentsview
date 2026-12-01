@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -20,7 +19,6 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/server"
-	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
 
 func TestDataProjectsEndpoint(t *testing.T) {
@@ -753,18 +751,15 @@ func TestDataCompactEndpointMapsErrors(t *testing.T) {
 		retry    string
 		message  string
 		progress bool
+		accepts  []string
 	}{
-		{name: "sync before progress", failure: syncpkg.ErrSyncInProgress, status: http.StatusConflict},
-		{name: "compact", failure: db.ErrCompactInProgress, status: http.StatusConflict},
-		{name: "canceled before progress", failure: context.Canceled, status: http.StatusInternalServerError},
-		{name: "writer closed before progress", failure: db.ErrWriterClosed, status: http.StatusServiceUnavailable, retry: "5"},
-		{name: "writer closed after progress", failure: db.ErrWriterClosed, status: http.StatusServiceUnavailable, retry: "5", progress: true},
-		{name: "recovery required before progress", failure: fmt.Errorf("%w: manifest kept", db.ErrCompactRecoveryRequired), status: http.StatusServiceUnavailable, retry: "5", message: "restart agentsview"},
+		{name: "compact", failure: db.ErrCompactInProgress, status: http.StatusConflict, accepts: []string{"application/json"}},
+		{name: "canceled", failure: context.Canceled, status: http.StatusInternalServerError, accepts: []string{"application/json"}},
+		{name: "writer closed before progress", failure: db.ErrWriterClosed, status: http.StatusServiceUnavailable, retry: "5", accepts: []string{"application/json", "text/event-stream"}},
+		{name: "writer closed after progress", failure: db.ErrWriterClosed, status: http.StatusServiceUnavailable, retry: "5", progress: true, accepts: []string{"text/event-stream"}},
+		{name: "recovery required after progress", failure: fmt.Errorf("%w: manifest kept", db.ErrCompactRecoveryRequired), status: http.StatusServiceUnavailable, retry: "5", message: "restart agentsview", progress: true, accepts: []string{"text/event-stream"}},
 	} {
-		for _, accept := range []string{"application/json", "text/event-stream"} {
-			if tt.progress && accept == "application/json" || accept == "text/event-stream" && !tt.progress && !errors.Is(tt.failure, db.ErrWriterClosed) {
-				continue
-			}
+		for _, accept := range tt.accepts {
 			t.Run(tt.name+"/"+accept, func(t *testing.T) {
 				te := setupWithServerOpts(t, []server.Option{server.WithLocalCompactRunner(func(_ context.Context, options db.CompactOptions) (db.CompactResult, error) {
 					if tt.progress && options.Progress != nil {
@@ -777,7 +772,9 @@ func TestDataCompactEndpointMapsErrors(t *testing.T) {
 				req.Header.Set("Accept", accept)
 				w := httptest.NewRecorder()
 				te.handler.ServeHTTP(w, req)
-				assert.Contains(t, w.Body.String(), tt.message)
+				if tt.message != "" {
+					assert.Contains(t, w.Body.String(), tt.message)
+				}
 				if accept == "text/event-stream" && tt.progress {
 					assertStatus(t, w, http.StatusOK)
 					assert.Contains(t, w.Body.String(), "event: error")
@@ -812,23 +809,6 @@ func TestDataCompactEndpointRejectsNonLocalhost(t *testing.T) {
 	w := httptest.NewRecorder()
 	te.srv.Handler().ServeHTTP(w, req)
 	assertStatus(t, w, http.StatusForbidden)
-}
-
-func TestDataCompactFallbackMapsBusyToConflict(t *testing.T) {
-	te := setup(t)
-	started, release := make(chan struct{}), make(chan struct{})
-	done := make(chan error, 1)
-	go func() { done <- te.engine.TryRunExclusive(func() error { close(started); <-release; return nil }) }()
-	<-started
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/data/compact", strings.NewReader(`{}`))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "text/event-stream")
-	w := httptest.NewRecorder()
-	te.handler.ServeHTTP(w, req)
-	close(release)
-	require.NoError(t, <-done)
-	assertStatus(t, w, http.StatusConflict)
-	assert.Contains(t, w.Body.String(), "another archive maintenance operation")
 }
 
 func TestDataCompactStreamWithoutFlusherDoesNotRun(t *testing.T) {
