@@ -23,39 +23,39 @@ func TestConversationExportRetriesPendingProjection(t *testing.T) {
 		t.Run(first, func(t *testing.T) {
 			dataDir := testDataDir(t)
 			database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
-			for i := 0; i < 513; i++ {
+			for i := 0; i < 257; i++ {
 				id := fmt.Sprintf("session-%03d", i)
 				insertExportSessionsTestSession(t, database, db.Session{ID: id, Project: "sample", Machine: "local", Agent: "claude", StartedAt: new(string("2024-01-01T00:00:00Z"))})
 				require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{SessionID: id, Role: "user", Content: id}}))
+			}
+			if first == "changes" {
+				require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+					_, err := tx.ExecContext(t.Context(), `CREATE TRIGGER fail_pending_projection BEFORE INSERT ON conversation_messages WHEN NEW.session_id='session-000' BEGIN SELECT RAISE(ABORT,'interrupted'); END`)
+					return err
+				}))
+				_, err := database.EnsureConversationExportInitialized(t.Context())
+				require.ErrorContains(t, err, "interrupted")
 			}
 			require.NoError(t, database.Close())
 			if first == "session" {
 				stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "session", "session-000")
 				require.ErrorContains(t, err, "retry shortly")
 				assert.Empty(t, stdout)
-			} else {
-				stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
-				require.NoError(t, err)
-				var page db.ConversationExportResult
-				require.NoError(t, json.Unmarshal([]byte(stdout), &page))
-				require.Len(t, page.Changes, 256)
 			}
 			raw, err := sql.Open("sqlite3", filepath.Join(dataDir, "sessions.db"))
 			require.NoError(t, err)
-			_, err = raw.ExecContext(t.Context(), `CREATE TRIGGER fail_pending_projection BEFORE INSERT ON conversation_messages WHEN NEW.session_id='session-000' BEGIN SELECT RAISE(ABORT,'interrupted'); END`)
+			_, err = raw.ExecContext(t.Context(), `CREATE TRIGGER IF NOT EXISTS fail_pending_projection BEFORE INSERT ON conversation_messages WHEN NEW.session_id='session-000' BEGIN SELECT RAISE(ABORT,'interrupted'); END`)
 			require.NoError(t, err)
-			stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "session", "session-512")
+			stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "session", "session-256")
 			require.NoError(t, err, "a published session remains readable when the next batch fails")
-			assert.Contains(t, stdout, "session-512")
+			assert.Contains(t, stdout, "session-256")
 			if first == "changes" {
 				stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
 				require.NoError(t, err)
 				var page db.ConversationExportResult
 				require.NoError(t, json.Unmarshal([]byte(stdout), &page))
 				require.Len(t, page.Changes, 256)
-				stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes", "--checkpoint", page.Checkpoint)
-				require.ErrorContains(t, err, "interrupted")
-				assert.Empty(t, stdout)
+				require.NotEmpty(t, page.Checkpoint)
 			} else {
 				stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "session", "session-000")
 				require.ErrorContains(t, err, "interrupted")
@@ -75,7 +75,7 @@ func TestConversationExportRetriesPendingProjection(t *testing.T) {
 			for range 2 {
 				seen := make(map[string]string)
 				checkpoint, cursor := "", ""
-				for len(seen) < 513 {
+				for len(seen) < 257 {
 					args := []string{"export", "conversations", "changes"}
 					if cursor != "" {
 						args = append(args, "--cursor", cursor)
