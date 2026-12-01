@@ -544,22 +544,24 @@ func TestAntigravityDBUnparsedPlannerStaysUnread(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, status.NeedsRetry)
 
-	t.Run("brain prose gives the rebuilt turn its time and place", func(t *testing.T) {
-		root := filepath.Dir(filepath.Dir(path))
-		transcript := antigravityBrainTranscriptPath(root, id)
-		mustMkdir(t, filepath.Dir(transcript))
-		mustWrite(t, transcript, []byte(agTestBrainLine(t, map[string]any{
-			"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "content": "Building.",
-			"created_at": "2026-05-17T06:40:10Z",
-			"tool_calls": []any{map[string]any{"name": "run_command", "args": map[string]any{}}},
-		})))
-		_, msgs, err := parseAntigravityCLITestSession(t, path, "", "m")
-		require.NoError(t, err)
-		require.Len(t, msgs, 3)
-		assert.Equal(t, "build it", msgs[0].Content)
-		assert.Equal(t, "Building.", msgs[1].Content)
-		assert.False(t, msgs[1].Timestamp.IsZero())
-	})
+	for _, content := range []string{"Building.", ""} {
+		t.Run(fmt.Sprintf("transcript line %q gives the rebuilt turn its time and place", content), func(t *testing.T) {
+			root := filepath.Dir(filepath.Dir(path))
+			transcript := antigravityBrainTranscriptPath(root, id)
+			mustMkdir(t, filepath.Dir(transcript))
+			mustWrite(t, transcript, []byte(agTestBrainLine(t, map[string]any{
+				"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "content": content,
+				"created_at": "2026-05-17T06:40:10Z",
+				"tool_calls": []any{map[string]any{"name": "run_command", "args": map[string]any{}}},
+			})))
+			_, msgs, err := parseAntigravityCLITestSession(t, path, "", "m")
+			require.NoError(t, err)
+			require.Len(t, msgs, 3)
+			assert.Equal(t, "build it", msgs[0].Content)
+			assert.Equal(t, RoleAssistant, msgs[1].Role)
+			assert.False(t, msgs[1].Timestamp.IsZero())
+		})
+	}
 }
 
 // TestAntigravityBrainPlannerWithUnrestoredCallsStaysUnread pins that filling
@@ -839,6 +841,20 @@ func TestAntigravityClearedStepEdges(t *testing.T) {
 			_, _, _, err = parseAntigravityTestSession(t, path, "", "m")
 			require.NoError(t, err)
 		}
+	})
+	t.Run("cleared typed tool body with a known call is waited for", func(t *testing.T) {
+		view := agTestToolCall{id: "call_view", name: "view_file", args: `{"AbsolutePath":"/w/a.go"}`}
+		path := antigravityCLIBrainFixture{
+			setupDB: agTestInsertSteps(
+				agTestUserStep(1779000000, "show a.go"),
+				agTestPlannerStep(1779000010, "", "", view),
+				agTestWithStatus(t, agTestStep(8, 1779000020,
+					[]pbField{{num: 4, wire: pbWireBytes, bytes: view.encode()}},
+					pbField{num: 41, wire: pbWireBytes, bytes: []byte("x")}), 5),
+			),
+		}.write(t, id)
+		_, _, _, err := parseAntigravityTestSession(t, path, "", "m")
+		require.Error(t, err)
 	})
 	t.Run("cleared body no reader knows is not waited for", func(t *testing.T) {
 		path := antigravityCLIBrainFixture{

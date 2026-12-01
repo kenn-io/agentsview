@@ -435,9 +435,11 @@ func loadAntigravityStepsWithRawCount(ctx context.Context,
 			msg, decoded = decodeAntigravityParsedStep(parsedStep)
 			ranCall = antigravityStepRanCall(parsedStep.fields)
 			unknown := antigravityStepHasUnknownBody(parsedStep.fields)
-			// Content Antigravity cleared from a body this decoder reads is
-			// worth waiting for; a body no reader knows is not.
-			lost = !unknown && antigravityStepLostContent(parsedStep.fields, msg, decoded)
+			// Cleared content is worth waiting for when this decoder can
+			// place it: a body it reads, or a tool step whose call it knows.
+			// A body no reader knows, with nothing to show, is not.
+			lost = (!unknown || decoded) &&
+				antigravityStepLostContent(parsedStep.fields, msg, decoded)
 			unread = unknown || lost
 		}
 		stepPositions[idx] = len(steps)
