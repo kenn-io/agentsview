@@ -1990,9 +1990,15 @@ func openReadOnlyDB(ctx context.Context, cfg config.Config) (*db.DB, error) {
 	}
 	database.SetArchiveContent(cfg.ArchiveContent)
 	if database.NeedsResync() {
-		database.Close()
-		return nil, appendDaemonRestartUpgradeHint(
-			errors.New("opening read-only database: archive data needs resync"))
+		readable, err := database.ScopedUpgradeReadable(ctx)
+		if err != nil || !readable {
+			database.Close()
+			if err != nil {
+				return nil, fmt.Errorf("checking read-only database: %w", err)
+			}
+			return nil, appendDaemonRestartUpgradeHint(
+				errors.New("opening read-only database: archive data needs resync"))
+		}
 	}
 	applyCustomPricing(database, cfg)
 	if err := applyCursorSecret(database, cfg); err != nil {

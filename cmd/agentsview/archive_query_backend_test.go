@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -329,6 +330,44 @@ func TestLocalDailyUsageWarnsForScopedUpgrade(t *testing.T) {
 		require.NoError(t, err)
 	})
 	assert.Contains(t, stderr, apiclient.ArchiveStaleWarning)
+}
+
+func TestOfflineReportsWarnForPendingScopedUpgrade(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	writer := dbtest.OpenTestDBAt(t, path)
+	require.NoError(t, writer.UpsertSession(t.Context(), db.Session{ID: "saved", Agent: "claude", Project: "project-a", TotalOutputTokens: 42, HasTotalOutputTokens: true}))
+	require.NoError(t, writer.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), "INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
+		return err
+	}))
+	reader, err := openReadOnlyDB(t.Context(), config.Config{DBPath: path})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reader.Close()) })
+	backend := localArchiveQueryBackend{database: reader, offline: true, skipFreshData: true}
+	for name, run := range map[string]func(*testing.T){
+		"daily": func(t *testing.T) {
+			t.Helper()
+			_, err := backend.DailyUsage(t.Context(), dailyUsageQuery{NoDefaultRange: true})
+			require.NoError(t, err)
+		},
+		"activity": func(t *testing.T) {
+			t.Helper()
+			_, err := backend.ActivityReport(t.Context(), ActivityReportConfig{Preset: "day", Date: "2026-01-01", Timezone: "UTC"})
+			require.NoError(t, err)
+		},
+		"session": func(t *testing.T) {
+			t.Helper()
+			out, _, err := backend.SessionUsage(t.Context(), sessionUsageQuery{SessionID: "saved"})
+			require.NoError(t, err)
+			require.NotNil(t, out)
+			assert.Equal(t, 42, out.TotalOutputTokens)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			stderr := captureStderr(t, func() { run(t) })
+			assert.Equal(t, 1, strings.Count(stderr, apiclient.ArchiveStaleWarning))
+		})
+	}
 }
 
 func TestLocalSessionUsageReportsNotFoundWhenStale(t *testing.T) {

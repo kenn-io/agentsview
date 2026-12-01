@@ -899,3 +899,8 @@ actions-lock-check: gh-actions-lock-install
 .PHONY: lint-workflow-retries
 lint-workflow-retries:
 	GOOS= GOARCH= $(KIT_TOOL) kennlint workflow-retries
+
+.PHONY: test-scoped-upgrade-reads
+SCOPED_UPGRADE_READ_TESTS ?= ^(TestExportSessionsPendingScopedUpgrade|TestExportSessionsUpgradesRecordedRepositoryColumn|TestExportConversationsPagesBodiesAndCorrections|TestExportConversationSchemaIsRequiredOnlyForConversations|TestExportReportingRunsWhileWriteOwnerLockHeld|TestOfflineReportsWarnForPendingScopedUpgrade|TestLocalDailyUsageWarnsForScopedUpgrade|TestLocalSessionUsageStaleArchiveReturnsStoredUsage|TestOpenReadOnlyDBRejectsStaleArchive|TestOpenReadOnlyDBRejectsUnpromotedOrNewerArchive)$$
+test-scoped-upgrade-reads: pricing-snapshot ensure-embed-dir
+	go test $(GO_TEST_P_FLAG) -tags "fts5" ./cmd/agentsview -run '$(SCOPED_UPGRADE_READ_TESTS)' -count=1

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -283,6 +284,10 @@ func TestExportReportingRequiresExistingArchiveWithoutCreatingOne(t *testing.T) 
 func TestExportReportingRunsWhileWriteOwnerLockHeld(t *testing.T) {
 	dataDir := testDataDir(t)
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
+	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), "INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
+		return err
+	}))
 	require.NoError(t, database.Close())
 	holdWriteOwnerLockForTest(t, dataDir)
 

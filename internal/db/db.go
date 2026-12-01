@@ -5528,6 +5528,21 @@ func (db *DB) NeedsResync() bool {
 	return db.dataStale.Load()
 }
 
+// ScopedUpgradeReadable reports whether saved rows can be read while a scoped
+// upgrade is pending, without bypassing a required rebuild or schema repair.
+func (db *DB) ScopedUpgradeReadable(ctx context.Context) (bool, error) {
+	reader, release, err := db.getReader().acquirePool(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer release()
+	schema, _, full, err := probeDatabaseConn(ctx, reader, true)
+	if err != nil || schema || full {
+		return false, err
+	}
+	return scopedUpgradePending(ctx, reader)
+}
+
 // MarkDataCurrent records that a successful full resync has rebuilt the
 // archive at the current parser data version.
 func (db *DB) MarkDataCurrent() {

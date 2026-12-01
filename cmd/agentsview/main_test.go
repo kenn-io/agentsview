@@ -3243,6 +3243,8 @@ func TestOpenReadOnlyDBRejectsStaleArchive(t *testing.T) {
 	require.NoError(t, err)
 	_, err = raw.ExecContext(t.Context(), "PRAGMA user_version = 129")
 	require.NoError(t, err)
+	_, err = raw.ExecContext(t.Context(), "INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
+	require.NoError(t, err)
 	require.NoError(t, raw.Close())
 
 	// Recovery must still be able to read the archive to build its replacement.
@@ -3258,6 +3260,27 @@ func TestOpenReadOnlyDBRejectsStaleArchive(t *testing.T) {
 	require.Error(t, err)
 	assert.Nil(t, reader)
 	assert.Contains(t, err.Error(), "agentsview daemon restart")
+}
+
+func TestOpenReadOnlyDBRejectsUnpromotedOrNewerArchive(t *testing.T) {
+	for name, version := range map[string]int{
+		"unpromoted": db.CurrentDataVersion() - 1,
+		"newer":      db.CurrentDataVersion() + 1,
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "sessions.db")
+			writer := dbtest.OpenTestDBAt(t, path)
+			require.NoError(t, writer.Close())
+			raw, err := sql.Open("sqlite3", path)
+			require.NoError(t, err)
+			_, err = raw.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", version))
+			require.NoError(t, err)
+			require.NoError(t, raw.Close())
+			reader, err := openReadOnlyDB(t.Context(), config.Config{DBPath: path})
+			require.Error(t, err)
+			assert.Nil(t, reader)
+		})
+	}
 }
 
 func TestSchemaUpgradeHint(t *testing.T) {

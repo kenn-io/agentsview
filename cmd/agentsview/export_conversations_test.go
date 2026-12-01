@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -214,6 +215,19 @@ func TestExportConversationsPagesBodiesAndCorrections(t *testing.T) {
 	require.Len(t, page.Changes, 1)
 	require.NotEmpty(t, page.NextCursor)
 	assert.Empty(t, page.Checkpoint)
+	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), "INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
+		return err
+	}))
+	whole, wholeErr, err := executeExportSessionsCommand(newRootCommand(),
+		"export", "conversations", "session", "conversation-a")
+	require.NoError(t, err)
+	assert.Empty(t, wholeErr)
+	assert.Contains(t, whole, "αβγ")
+	for line := range strings.SplitSeq(strings.TrimSpace(whole), "\n") {
+		var record map[string]any
+		require.NoError(t, json.Unmarshal([]byte(line), &record))
+	}
 	var messages []db.ConversationChange
 	for {
 		for _, change := range page.Changes {

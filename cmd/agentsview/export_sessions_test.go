@@ -1589,3 +1589,33 @@ func nonEmptyLines(s string) []string {
 	}
 	return lines
 }
+
+func TestExportSessionsPendingScopedUpgrade(t *testing.T) {
+	dataDir := testDataDir(t)
+	dbPath := filepath.Join(dataDir, "sessions.db")
+	seedExportSessionsArchiveAt(t, dbPath)
+	raw, err := sql.Open("sqlite3", dbPath)
+	require.NoError(t, err)
+	_, err = raw.ExecContext(t.Context(), "INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
+	require.NoError(t, err)
+	require.NoError(t, raw.Close())
+	holdWriteOwnerLockForTest(t, dataDir)
+
+	stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--format", "json")
+	require.NoError(t, err)
+	assert.Empty(t, stderr)
+	assert.Len(t, decodeExportSessionsDocument(t, stdout).Sessions, 2)
+	reader, err := db.OpenReadOnly(t.Context(), dbPath)
+	require.NoError(t, err)
+	defer reader.Close()
+	assert.True(t, reader.NeedsResync())
+	pending, err := reader.ScopedUpgradePending(t.Context())
+	require.NoError(t, err)
+	assert.True(t, pending)
+	raw, err = sql.Open("sqlite3", dbPath)
+	require.NoError(t, err)
+	defer raw.Close()
+	var version int
+	require.NoError(t, raw.QueryRowContext(t.Context(), "PRAGMA user_version").Scan(&version))
+	assert.Equal(t, db.CurrentDataVersion(), version)
+}
