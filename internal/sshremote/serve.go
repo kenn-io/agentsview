@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/klauspost/compress/zstd"
 
@@ -24,7 +25,7 @@ const maxServeRequestBytes = 64 << 20
 // Serve runs one operation. It reads the JSON request from in and writes the
 // zstd-compressed response to out. Failures are *ServeError values.
 func Serve(ctx context.Context, op Op, cfg config.Config, in io.Reader, out io.Writer) error {
-	req, err := readServeRequest(ctx, in)
+	req, err := readServeRequest(ctx, &serveProgressReader{Reader: in, out: out, last: time.Now()})
 	if err != nil {
 		return err
 	}
@@ -47,6 +48,24 @@ func Serve(ctx context.Context, op Op, cfg config.Config, in io.Reader, out io.W
 		return &ServeError{Code: CodeInternal, Message: "finish response: " + err.Error()}
 	}
 	return nil
+}
+
+type serveProgressReader struct {
+	io.Reader
+	out  io.Writer
+	last time.Time
+}
+
+func (r *serveProgressReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if n > 0 && time.Since(r.last) >= time.Second {
+		// An empty zstd skippable frame reports progress without changing the response.
+		if _, writeErr := r.out.Write([]byte{0x50, 0x2a, 0x4d, 0x18, 0, 0, 0, 0}); writeErr != nil {
+			return n, writeErr
+		}
+		r.last = time.Now()
+	}
+	return n, err
 }
 
 // requireSourcePublishing refuses to publish sources from an archive-only

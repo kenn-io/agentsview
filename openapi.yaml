@@ -19527,6 +19527,10 @@ paths:
           required: true
           schema:
             type: string
+        - in: header
+          name: X-AgentsView-Remote-Sync-Progress-Interval
+          schema:
+            type: string
       requestBody:
         content:
           application/json:
@@ -19622,6 +19626,10 @@ paths:
         - in: header
           name: X-AgentsView-Remote-Sync-Version
           required: true
+          schema:
+            type: string
+        - in: header
+          name: X-AgentsView-Remote-Sync-Progress-Interval
           schema:
             type: string
       requestBody:

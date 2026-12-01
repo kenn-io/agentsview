@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/klauspost/compress/zstd"
@@ -72,6 +73,39 @@ func requireRemoteSyncProtocol(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
+type remoteSyncProgressBody struct {
+	io.Reader
+	w              http.ResponseWriter
+	idle, interval time.Duration
+	last           time.Time
+}
+
+func (b *remoteSyncProgressBody) Read(p []byte) (int, error) {
+	n, err := b.Reader.Read(p)
+	// net/http clears the deadline at EOF before starting its background read.
+	if n > 0 && err == nil {
+		_ = http.NewResponseController(b.w).SetReadDeadline(time.Now().Add(b.idle))
+		if b.interval > 0 && time.Since(b.last) >= b.interval {
+			b.w.WriteHeader(http.StatusProcessing)
+			b.last = time.Now()
+		}
+	}
+	return n, err
+}
+
+func (s *Server) remoteSyncBody(w http.ResponseWriter, r *http.Request) io.Reader {
+	idle := s.remoteSyncBodyIdle
+	if idle <= 0 {
+		idle = 3 * time.Minute
+	}
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(idle))
+	var interval time.Duration
+	if ms, err := strconv.ParseInt(r.Header.Get(remotesync.ProgressIntervalHeader), 10, 64); err == nil && ms > 0 {
+		interval = time.Duration(max(10, min(ms, 60000))) * time.Millisecond
+	}
+	return &remoteSyncProgressBody{Reader: r.Body, w: w, idle: idle, interval: interval}
+}
+
 func (s *Server) remoteSyncManifestHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -85,7 +119,7 @@ func (s *Server) remoteSyncManifestHTTP(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var req remotesync.TargetSet
-	if err := json.UnmarshalRead(r.Body, &req); err != nil {
+	if err := json.UnmarshalRead(s.remoteSyncBody(w, r), &req); err != nil {
 		http.Error(w, "invalid manifest request", http.StatusBadRequest)
 		return
 	}
@@ -128,7 +162,7 @@ func (s *Server) remoteSyncArchiveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req remotesync.ArchiveRequest
-	if err := json.UnmarshalRead(r.Body, &req); err != nil {
+	if err := json.UnmarshalRead(s.remoteSyncBody(w, r), &req); err != nil {
 		http.Error(w, "invalid archive request", http.StatusBadRequest)
 		return
 	}

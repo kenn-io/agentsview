@@ -375,3 +375,27 @@ func TestRunnerCallerCancelIsNotIdle(t *testing.T) {
 	_, ok := errors.AsType[idleError](err)
 	assert.False(t, ok, "a caller's cancellation is not remote silence: %v", err)
 }
+
+func TestRunnerSlowServeRequest(t *testing.T) {
+	ssh := newFakeSSH(t)
+	runner := Runner{Destination: "devbox", SSHPath: ssh.Path, idleTimeout: 1500 * time.Millisecond}
+	reader, writer := io.Pipe()
+	defer reader.Close()
+	go func() {
+		defer writer.Close()
+		for range 12 {
+			if _, err := writer.Write([]byte(" ")); err != nil {
+				return
+			}
+			time.Sleep(400 * time.Millisecond) //nolint:kennlint // sleeptest: keep the request moving over the idle limit
+		}
+		_, _ = writer.Write([]byte(`{"protocol_version":2}`))
+	}()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	stream, err := runner.Stream(ctx, os.Args[0]+" remote-sync serve --op targets", reader)
+	require.NoError(t, err)
+	checked := newZstdChecked(stream)
+	_ = decodeServeResponse(t, checked)
+	require.NoError(t, checked.Close())
+}

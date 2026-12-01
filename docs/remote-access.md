@@ -142,7 +142,7 @@ specific fix:
 - DNS and timeout messages point back to the configured `url`.
 
 An HTTP remote that sends nothing for three minutes times out; transfers that
-keep sending can take longer.
+keep making progress can take longer.
 
 A bare `agentsview source sync` treats offline, unreachable, and timed-out
 configured HTTP hosts as absent fleet members. It prints a skipped-host progress
@@ -274,8 +274,8 @@ stops answering for about a minute, `ssh` exits with
 AgentsView reports that as a failure instead of skipping the host.
 
 A remote command that sends nothing for three minutes is stopped and reported
-the same way, even while the host still answers. During an install, the remote
-reports the bytes it has received, so a slow upload keeps going.
+the same way, even while the host still answers. During requests and installs,
+the remote reports the bytes it has received, so a slow upload keeps going.
 
 ### Limits
 

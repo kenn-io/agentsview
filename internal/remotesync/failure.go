@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"syscall"
 
@@ -107,7 +108,7 @@ func FailureSummary(err error) string {
 	}
 
 	netErr, hasNetErr := errors.AsType[net.Error](err)
-	if errors.Is(err, context.DeadlineExceeded) ||
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) ||
 		(hasNetErr && netErr.Timeout()) {
 		return "HTTP remote sync failed: connection timed out; check " +
 			"that the remote host is reachable and the url is correct"
@@ -141,7 +142,7 @@ func IsHostUnavailable(err error) bool {
 	if _, ok := errors.AsType[*net.DNSError](err); ok {
 		return true
 	}
-	if errors.Is(err, context.DeadlineExceeded) ||
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) ||
 		isAnyErrno(err, connRefusedErrnos) ||
 		isAnyErrno(err, unreachableErrnos) {
 		return true

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,10 +18,14 @@ import (
 
 // HTTPSource fetches remote sync data from a remote agentsview daemon.
 type HTTPSource struct {
-	URL    string
-	Token  string
-	Client *http.Client
+	URL         string
+	Token       string
+	Client      *http.Client
+	idleTimeout time.Duration
 }
+
+// ProgressIntervalHeader requests upload progress responses at a millisecond interval.
+const ProgressIntervalHeader = "X-AgentsView-Remote-Sync-Progress-Interval"
 
 // httpConnectTimeout bounds connecting to a remote daemon, matching the SSH
 // transport's ConnectTimeout. An offline host often drops packets rather
@@ -200,6 +205,11 @@ func (s HTTPSource) transferHeaders(_ context.Context, req *http.Request) error 
 	SetProtocolHeader(req.Header)
 	if req.Method == http.MethodPost {
 		req.Header.Set("Accept-Encoding", "zstd, gzip")
+		idle := s.idleTimeout
+		if idle == 0 {
+			idle = httpIdleTimeout
+		}
+		req.Header.Set(ProgressIntervalHeader, strconv.FormatInt((idle/10).Milliseconds(), 10))
 	}
 	return nil
 }
