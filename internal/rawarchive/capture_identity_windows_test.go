@@ -15,7 +15,7 @@ func TestDirectoryIdentityUnavailable(t *testing.T) {
 	root, err := os.OpenRoot(dir)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, root.Close()) })
-	missing, err := directoryIdentityUnavailable(root, ".")
+	missing, err := directoryIdentityUnavailable(root)
 	require.NoError(t, err)
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
@@ -27,7 +27,6 @@ func TestDirectoryIdentityUnavailable(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, file.Close()) })
 	opened, err := file.Stat()
 	require.NoError(t, err)
+	// This probes the test volume; ReFS needs a runner backed by ReFS.
 	assert.Equal(t, missing, !os.SameFile(entryInfo, opened))
-	_, err = directoryIdentityUnavailable(root, "absent")
-	assert.Error(t, err)
 }

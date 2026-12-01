@@ -7,9 +7,10 @@ import (
 )
 
 // Go's Windows directory entries lack file IDs when the volume does not
-// report object ID support. Handle-based stats still provide file IDs.
-func directoryIdentityUnavailable(root *os.Root, name string) (bool, error) {
-	dir, err := root.Open(name)
+// report object ID support. Handle-based stats still provide file IDs. A walk
+// of root stays on its volume: mount points are reparse points it skips.
+func directoryIdentityUnavailable(root *os.Root) (bool, error) {
+	dir, err := root.Open(".")
 	if err != nil {
 		return false, err
 	}

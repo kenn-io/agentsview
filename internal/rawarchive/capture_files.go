@@ -26,9 +26,12 @@ func captureTree(ctx context.Context, source, target string, binding RootSpec) (
 	if err := os.MkdirAll(target, 0o700); err != nil {
 		return nil, nil, err
 	}
+	missingIdentity, err := directoryIdentityUnavailable(root)
+	if err != nil {
+		return nil, nil, err
+	}
 	var files []CaptureFile
 	var omitted []CaptureOmission
-	directoryIdentities := make(map[string]bool)
 	err = fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -74,16 +77,6 @@ func captureTree(ctx context.Context, source, target string, binding RootSpec) (
 			}
 		}
 		sourceName := filepath.FromSlash(name)
-		dir := filepath.Dir(sourceName)
-		missingIdentity, ok := directoryIdentities[dir]
-		if !ok {
-			unavailable, err := directoryIdentityUnavailable(root, dir)
-			if err != nil {
-				return fmt.Errorf("capture %s: %w", name, err)
-			}
-			missingIdentity = unavailable
-			directoryIdentities[dir] = missingIdentity
-		}
 		info, identity, err := captureEntryInfo(root, sourceName, entry, missingIdentity)
 		if err != nil {
 			return err
