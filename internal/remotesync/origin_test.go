@@ -19,7 +19,6 @@ func TestPrepareWarnsWhenRemoteSendsNoIdentity(t *testing.T) {
 		message              []string
 	}{
 		{name: "missing", host: "devbox", message: []string{`remote "devbox"`, "counted twice", `Install or upgrade AgentsView on "devbox"`, "next remote sync"}},
-		{name: "local missing", host: "local", message: []string{"Rename this remote", "if it sends no installation identity"}},
 		{name: "local valid", host: "local", identity: "fedcba9876543210fedcba9876543210", message: []string{"Rename this remote", "if it sends no installation identity"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

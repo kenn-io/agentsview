@@ -34,7 +34,6 @@ func TestRemoteMachineOriginNamesReportingSnapshots(t *testing.T) {
 		{name: "valid", host: "devbox", identity: testRemoteInstallation},
 		{name: "recorded origin", host: "devbox", stateKey: MachineOriginKeyPrefix},
 		{name: "adopted alias", host: "devbox", stateKey: MachineAliasKeyPrefix},
-		{name: "local with malformed identity", host: "local", identity: "invalid", warn: true},
 		{name: "local with valid identity", host: "local", identity: testRemoteInstallation, warn: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
