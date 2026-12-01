@@ -6092,3 +6092,28 @@ func TestSettingsScanDirsAndIntervals(t *testing.T) {
 		}
 	}
 }
+
+func TestSettingsScanDirsAndIntervalsRollback(t *testing.T) {
+	t.Parallel()
+	te := setupWithServerOpts(t, []server.Option{server.WithIngestionReloader(func(context.Context) (config.Config, error) { return config.Config{}, errors.New("reload failed") })}, func(cfg *config.Config) {
+		cfg.SyncInterval = 5 * time.Second
+		cfg.BackgroundSyncInterval = 10 * time.Minute
+	})
+	put := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		te.handler.ServeHTTP(w, req)
+		return w
+	}
+	w := put(`{"scan_dirs":{"gemini":["/sessions/new"]},"sync_interval":"30s","background_sync_interval":"1m"}`)
+	assertStatus(t, w, http.StatusInternalServerError)
+	data, err := os.ReadFile(filepath.Join(te.dataDir, "config.toml"))
+	require.NoError(t, err)
+	var saved map[string]any
+	_, err = toml.Decode(string(data), &saved)
+	require.NoError(t, err)
+	assert.NotContains(t, saved, "agents")
+	assert.Equal(t, "5s", saved["sync_interval"])
+	assert.Equal(t, "10m0s", saved["background_sync_interval"])
+}
