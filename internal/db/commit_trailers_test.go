@@ -103,22 +103,23 @@ func TestTrailerCommitLinksOrdering(t *testing.T) {
 	insertSession(t, d, "session-a", "project-a")
 	prompt := userMsg("session-a", 0, "Save the edit")
 	prompt.Timestamp = "2026-10-30T10:00:00Z"
-	const transcriptSHA = "abc1234567890123456789012345678901234567"
-	commit := commitMessages("session-a", `{"command":"git commit -m fix"}`, "[main "+transcriptSHA+"] Exact")[2]
-	commit.Ordinal = 1
-	commit.Timestamp = "2026-10-30T10:30:00Z"
-	insertMessages(t, d, prompt, commit)
-	sha := strings.Repeat("b", 40)
-	_, err := d.StoreTrailerCommitLinks(t.Context(), "repo", "", []gitlog.TrailerCommit{{
-		SHA: sha, CommittedAt: "2026-10-30T10:34:00Z", Sessions: []string{"claude:session-a"},
-	}})
+	later := userMsg("session-a", 1, "Follow up")
+	later.Timestamp = "2026-10-30T10:30:00Z"
+	insertMessages(t, d, prompt, later)
+	firstSHA := strings.Repeat("a", 40)
+	secondSHA := strings.Repeat("b", 40)
+	_, err := d.StoreTrailerCommitLinks(t.Context(), "repo", "", []gitlog.TrailerCommit{
+		{SHA: firstSHA, CommittedAt: "2026-10-30T10:01:00Z", Sessions: []string{"claude:session-a"}},
+		{SHA: secondSHA, CommittedAt: "2026-10-30T10:34:00Z", Sessions: []string{"claude:session-a"}},
+	})
 	require.NoError(t, err)
 
 	list, err := d.SessionCommitLinks(t.Context(), "session-a")
 	require.NoError(t, err)
 	require.Len(t, list.Commits, 2)
-	assert.Equal(t, transcriptSHA, list.Commits[0].SHA)
-	assert.Equal(t, sha, list.Commits[1].SHA)
+	assert.Equal(t, firstSHA, list.Commits[0].SHA)
+	assert.Equal(t, 0, list.Commits[0].MessageOrdinal)
+	assert.Equal(t, secondSHA, list.Commits[1].SHA)
 	assert.Equal(t, "trailer", list.Commits[1].Source)
 	assert.Equal(t, 1, list.Commits[1].MessageOrdinal)
 }

@@ -2,13 +2,12 @@ package service_test
 
 import (
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	gitlog "go.kenn.io/agentsview/internal/db/git"
 	"go.kenn.io/agentsview/internal/dbtest"
-	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
 )
@@ -16,21 +15,17 @@ import (
 func TestCommitLinksBothBackends(t *testing.T) {
 	const fullSHA = "abc1234567890123456789012345678901234567"
 	env := newHTTPBackendEnv(t)
-	dbtest.SeedSession(t, env.DB, "claude:commit", "project-a")
-	require.NoError(t, env.DB.UpsertProjectIdentityObservation(t.Context(), export.ProjectIdentityObservation{
-		SessionID:  "claude:commit",
-		Project:    "project-a",
-		Machine:    "local",
-		GitRemote:  "https://github.com/example/app.git",
-		ObservedAt: time.Date(2026, 10, 30, 10, 0, 0, 0, time.UTC),
-	}))
+	dbtest.SeedSession(t, env.DB, "commit-session", "project-a")
 	dbtest.SeedMessages(t, env.DB,
-		db.Message{SessionID: "claude:commit", Ordinal: 0, Role: "user", Content: "Fix parser"},
-		db.Message{SessionID: "claude:commit", Ordinal: 1, Role: "assistant", HasToolUse: true, ToolCalls: []db.ToolCall{{SessionID: "claude:commit", Category: "Bash", ToolName: "Bash", ToolUseID: "commit-call", InputJSON: `{"command":"git commit -m fix"}`, ResultContent: "[main " + fullSHA + "] Fix parser", ResultEvents: []db.ToolResultEvent{{Source: "tool_result", Content: "[main " + fullSHA + "] Fix parser"}}}}},
+		db.Message{SessionID: "commit-session", Ordinal: 0, Role: "user", Content: "Fix parser", Timestamp: "2026-10-30T10:00:00Z"},
 	)
+	_, err := env.DB.StoreTrailerCommitLinks(t.Context(), "/work/app", "https://github.com/example/app.git", []gitlog.TrailerCommit{{
+		SHA: fullSHA, Branch: "main", Subject: "Fix parser", CommittedAt: "2026-10-30T10:01:00Z", Sessions: []string{"claude:commit-session"},
+	}})
+	require.NoError(t, err)
 	for name, svc := range map[string]service.SessionService{"direct": service.NewDirectBackend(env.DB, nil), "http": env.Backend("", false)} {
 		t.Run(name, func(t *testing.T) {
-			session, err := svc.SessionCommits(t.Context(), "claude:commit")
+			session, err := svc.SessionCommits(t.Context(), "commit-session")
 			require.NoError(t, err)
 			require.Len(t, session.Commits, 1)
 			assert.Equal(t, fullSHA, session.Commits[0].SHA)

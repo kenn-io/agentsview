@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json/v2"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -93,12 +92,13 @@ func TestWhyHumanCommitEvidence(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = d.Close() })
 			require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
-				{SessionID: "s-commit", Ordinal: 0, Role: "user", Content: "Fix the parser"},
-				{SessionID: "s-commit", Ordinal: 1, Role: "assistant", Timestamp: "2026-01-02T03:04:05Z", ToolCalls: []db.ToolCall{
-					{SessionID: "s-commit", ToolName: "Bash", Category: "Bash", InputJSON: `{"command":"true"}`},
-					{SessionID: "s-commit", CallIndex: 1, ToolName: "Bash", Category: "Bash", ToolUseID: "commit-call-two", InputJSON: `{"command":"git commit -m fix","workdir":"/work/example"}`, ResultContent: "[feature/parser abc1234567890123456789012345678901234567] Fix parser"},
-				}},
+				{SessionID: "s-commit", Ordinal: 0, Role: "user", Content: "Fix the parser", Timestamp: "2026-01-02T03:03:00Z"},
 			}))
+			_, err = d.StoreTrailerCommitLinks(t.Context(), "/work/example", "https://github.com/example/app.git", []gitlog.TrailerCommit{{
+				SHA: "abc1234567890123456789012345678901234567", Branch: "feature/parser", Subject: "Fix parser",
+				CommittedAt: "2026-01-02T03:04:05Z", Sessions: []string{"claude:s-commit"},
+			}})
+			require.NoError(t, err)
 			switch state {
 			case "trashed":
 				require.NoError(t, d.SoftDeleteSession(t.Context(), "s-commit"))
@@ -108,12 +108,16 @@ func TestWhyHumanCommitEvidence(t *testing.T) {
 			require.NoError(t, d.Close())
 			out, err := executeCommand(newRootCommand(), "why", "--commit", "abc1234")
 			require.NoError(t, err)
-			assert.Contains(t, out, "transcript  s-commit  /work/example  Fix parser")
+			assert.Contains(t, out, "commit message  s-commit  /work/example  Fix parser")
 			assert.Contains(t, out, "feature/parser")
 			assert.Contains(t, out, "2026-01-02T03:04:05Z")
-			assert.Contains(t, out, "message 1  call 1  commit-call-two")
+			if state == "deleted" {
+				assert.NotContains(t, out, "message 0")
+			} else {
+				assert.Contains(t, out, "message 0")
+			}
 			if state == "active" {
-				assert.Contains(t, out, "    Fix the parser")
+				assert.Contains(t, out, "    Fix the parser (estimated)")
 			} else {
 				assert.Contains(t, out, "(deleted or in trash)")
 				assert.NotContains(t, out, "Fix the parser")
@@ -209,18 +213,19 @@ func TestWhyRecordedPrompts(t *testing.T) {
 	secondSHA := strings.TrimSpace(string(out))
 
 	dataDir := newAgentDataDir(t)
-	seedSession(t, dataDir, "claude:recorded", "project-a")
+	seedSession(t, dataDir, "recorded", "project-a")
 	d, err := db.Open(t.Context(), sessionsDBPath(dataDir))
 	require.NoError(t, err)
 	recordFixtureInstallation(t, d)
-	messages := []db.Message{}
-	for i, entry := range []struct{ sha, prompt string }{{firstSHA, "Change the second line"}, {secondSHA, "Indent the third line"}} {
-		messages = append(messages,
-			db.Message{SessionID: "claude:recorded", Ordinal: 2 * i, Role: "user", Content: entry.prompt},
-			db.Message{SessionID: "claude:recorded", Ordinal: 2*i + 1, Role: "assistant", HasToolUse: true, ToolCalls: []db.ToolCall{{SessionID: "claude:recorded", ToolName: "Bash", Category: "Bash", ToolUseID: fmt.Sprintf("commit-%d", i), InputJSON: `{"command":"git commit -am change","workdir":"/work/example"}`, ResultContent: fmt.Sprintf("[main %s] Accept recorded prompt %d", entry.sha, i)}}},
-		)
-	}
-	require.NoError(t, d.InsertMessages(t.Context(), messages))
+	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
+		{SessionID: "recorded", Ordinal: 0, Role: "user", Content: "Change the second line", Timestamp: "2026-01-02T03:00:00Z"},
+		{SessionID: "recorded", Ordinal: 1, Role: "user", Content: "Indent the third line", Timestamp: "2026-01-02T03:10:00Z"},
+	}))
+	_, err = d.StoreTrailerCommitLinks(t.Context(), "/work/example", "https://github.com/example/app.git", []gitlog.TrailerCommit{
+		{SHA: firstSHA, Branch: "main", Subject: "Change second line", CommittedAt: "2026-01-02T03:01:00Z", Sessions: []string{"claude:recorded"}},
+		{SHA: secondSHA, Branch: "main", Subject: "Indent third line", CommittedAt: "2026-01-02T03:11:00Z", Sessions: []string{"claude:recorded"}},
+	})
+	require.NoError(t, err)
 	require.NoError(t, d.Close())
 	t.Chdir(repo)
 	t.Run("JSON links match commits", func(t *testing.T) {
@@ -232,8 +237,8 @@ func TestWhyRecordedPrompts(t *testing.T) {
 			assert.Equal(t, want.sha, got.Commits[i].SHA)
 			require.Len(t, got.Commits[i].Links, 1)
 			link := got.Commits[i].Links[0]
-			assert.Equal(t, "transcript", link.Source)
-			assert.Equal(t, "claude:recorded", link.SessionID)
+			assert.Equal(t, "trailer", link.Source)
+			assert.Equal(t, "recorded", link.SessionID)
 			require.NotNil(t, link.Turn)
 			assert.Equal(t, want.prompt, link.Turn.Text)
 		}
@@ -262,8 +267,8 @@ func TestWhyRecordedPrompts(t *testing.T) {
 			})
 		})
 		assert.Contains(t, stdout, "Initial lines")
-		assert.Contains(t, stdout, "message 1  call 0  commit-0\n    Change the second line\n")
-		assert.Contains(t, stdout, "message 3  call 0  commit-1\n    Indent the third line\n")
+		assert.Contains(t, stdout, "message 0\n    Change the second line (estimated)\n")
+		assert.Contains(t, stdout, "message 1\n    Indent the third line (estimated)\n")
 		assert.Contains(t, stdout, "No recorded session.")
 		assert.Contains(t, stdout, "1 selected lines are not committed yet.")
 		assert.Empty(t, stderr)

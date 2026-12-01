@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -1330,29 +1329,6 @@ func (d *DB) CopyExcludedSessionsFrom(
 			}
 		}
 	}
-	if d.ArchiveContent() == config.ArchiveContentFull {
-		var hasLinks bool
-		if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM old_db.sqlite_master WHERE type='table' AND name='commit_links')`).Scan(&hasLinks); err != nil {
-			return err
-		}
-		if hasLinks {
-			var hasOrigin bool
-			if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pragma_table_info('commit_links', 'old_db') WHERE name='origin')`).Scan(&hasOrigin); err != nil {
-				return err
-			}
-			originExpr := "''"
-			if hasOrigin {
-				originExpr = "l.origin"
-			}
-			if _, err := conn.ExecContext(ctx, `INSERT OR IGNORE INTO commit_links
-    (session_id,sha,branch,subject,repository,origin,message_ordinal,call_index,tool_use_id,committed_at,project)
-    SELECT l.session_id,l.sha,l.branch,l.subject,l.repository,`+originExpr+`,l.message_ordinal,l.call_index,l.tool_use_id,l.committed_at,l.project
-    FROM old_db.commit_links l WHERE length(l.sha) IN (40,64) AND l.sha NOT GLOB '*[^0-9a-f]*' AND NOT EXISTS (SELECT 1 FROM old_db.sessions s WHERE s.id=l.session_id)`); err != nil {
-				return fmt.Errorf("copying excluded commit links: %w", err)
-			}
-		}
-	}
-
 	return nil
 }
 
@@ -2257,9 +2233,6 @@ func (d *DB) CopySessionMetadataFrom(
 	if err := restoreBranchPushLinksTx(ctx, tx); err != nil {
 		return err
 	}
-	if err := restoreCommitLinkOriginsTx(ctx, tx); err != nil {
-		return err
-	}
 	if err := copyRepositoryTouchEvidence(ctx, tx, d.usageOnlyStorage()); err != nil {
 		return fmt.Errorf("copying repository touches: %w", err)
 	}
@@ -2829,19 +2802,6 @@ FROM old_db.branch_pushes p JOIN `+tempIDsTable+` copied ON copied.source_id=p.s
 			return fmt.Errorf(
 				"copying tool_result_events: %w", err,
 			)
-		}
-	}
-
-	if oldDBHasTable(ctx, tx, "commit_links") {
-		originExpr := "''"
-		if oldDBHasColumn(ctx, tx, "commit_links", "origin") {
-			originExpr = "origin"
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO commit_links
-   (session_id,sha,branch,subject,repository,origin,message_ordinal,call_index,tool_use_id,committed_at,project)
-   SELECT `+sessionID+`,sha,branch,subject,repository,`+originExpr+`,message_ordinal,call_index,tool_use_id,committed_at,project
-   FROM old_db.commit_links WHERE length(sha) IN (40,64) AND sha NOT GLOB '*[^0-9a-f]*' AND session_id IN (SELECT source_id FROM `+tempIDsTable+`)`); err != nil {
-			return fmt.Errorf("copying commit links: %w", err)
 		}
 	}
 

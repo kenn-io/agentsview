@@ -1303,32 +1303,6 @@ func upsertSessionProjectIdentitySnapshotExec(
 	if err != nil {
 		return fmt.Errorf("upserting session project identity snapshot: %w", err)
 	}
-	if obs.NormalizedRemote != "" {
-		res, err := exec.ExecContext(ctx, `
-			UPDATE commit_links SET origin = ?
-			WHERE session_id = ? AND origin = ''
-			  AND (repository = '' OR repository = (SELECT cwd FROM sessions WHERE id = ?))
-			  AND NOT EXISTS (
-				SELECT 1 FROM tool_calls tc
-				JOIN messages m ON m.id = tc.message_id
-				WHERE tc.session_id = commit_links.session_id
-				  AND m.ordinal = commit_links.message_ordinal
-				  AND COALESCE(tc.call_index, 0) = commit_links.call_index
-				  AND (tc.input_json LIKE '%--git-dir%' OR tc.input_json LIKE '%GIT_DIR=%')
-			  )`,
-			obs.NormalizedRemote, obs.SessionID, obs.SessionID,
-		)
-		if err != nil {
-			return fmt.Errorf("updating commit link origin from project identity: %w", err)
-		}
-		if n, err := res.RowsAffected(); err == nil && n > 0 {
-			if _, err := exec.ExecContext(ctx, `
-				UPDATE sessions SET local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-				WHERE id = ?`, obs.SessionID); err != nil {
-				return fmt.Errorf("marking session modified after commit origin update: %w", err)
-			}
-		}
-	}
 	if existingMachine != "" && existingRemote == "" && obs.SourceRecorded {
 		// Reconcile the old evidence key across source and effective labels,
 		// even if the checkout disappeared and discovery now returns cwd.

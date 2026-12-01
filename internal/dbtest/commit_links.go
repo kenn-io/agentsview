@@ -10,6 +10,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	gitlog "go.kenn.io/agentsview/internal/db/git"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 func SeedCommitLinks(t *testing.T, d *db.DB) {
@@ -154,14 +155,24 @@ func AssertRetainedCommitLink(t *testing.T, reader db.CommitLinkReader, want boo
 func seedCommitTranscript(t *testing.T, d *db.DB, id, sha string) {
 	t.Helper()
 	SeedSession(t, d, id, "commit-project")
-	result := "[main " + sha + "] Save the change"
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), id, []db.Message{
-		{SessionID: id, Ordinal: 0, Role: "user", Content: "Record the parser fix"},
-		{SessionID: id, Ordinal: 1, Role: "assistant", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "Bash", Category: "Bash", ToolUseID: "commit-call", InputJSON: `{"command":"git commit -m change"}`, ResultContent: result, ResultEvents: []db.ToolResultEvent{{Source: "tool_result", Content: result}}}}},
+		{SessionID: id, Ordinal: 0, Role: "user", Content: "Record the parser fix", Timestamp: "2026-01-01T00:00:00Z"},
 	}))
+	trailerID := "claude:" + id
+	if def, ok := parser.AgentByPrefix(id); ok && def.IDPrefix != "" {
+		trailerID = id
+	}
+	_, err := d.StoreTrailerCommitLinks(t.Context(), "/work/commit-repo", "https://github.com/example/commit-repo.git", []gitlog.TrailerCommit{{
+		SHA:         sha,
+		Branch:      "main",
+		Subject:     "Save the change",
+		CommittedAt: "2026-01-01T00:01:00Z",
+		Sessions:    []string{trailerID},
+	}})
+	require.NoError(t, err)
 }
 
-// SeedRetainedCommitLink creates transcript evidence for a deleted session.
+// SeedRetainedCommitLink creates trailer evidence for a deleted session.
 func SeedRetainedCommitLink(t *testing.T, d *db.DB, id, sha string) {
 	t.Helper()
 	seedCommitTranscript(t, d, id, sha)
