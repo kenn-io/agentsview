@@ -434,9 +434,13 @@ func TestReplacementServeCollectsAfterNoSyncDaemon(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(cfg.AgentDirs[parser.AgentClaude][0], "-home-proj0"), 0o755))
 	startRestartFixture(t, dataDir, "background", "--no-sync")
 	old := waitForRestartRuntime(t, dataDir)
+	record := old.Record
+	record.Version = "1.0.0"
+	_, err = runtimeStore(dataDir).Write(record)
+	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
 	t.Cleanup(cancel)
-	cmd := exec.CommandContext(ctx, os.Args[0], "serve", "--replace", "--host=127.0.0.1", "--port=0", "--no-browser", "--no-update-check")
+	cmd := exec.CommandContext(ctx, os.Args[0], "serve", "--host=127.0.0.1", "--port=0", "--no-browser", "--no-update-check")
 	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output
 	require.NoError(t, cmd.Start())
