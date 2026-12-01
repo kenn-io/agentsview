@@ -241,10 +241,8 @@ func (s *Server) humaDataCompact(
 		return nil, apiError(http.StatusNotImplemented, "not available in remote mode")
 	}
 	options := db.CompactOptions{}
-	if in != nil {
-		if in.Body.KeepBackup != nil {
-			options.KeepBackup = *in.Body.KeepBackup
-		}
+	if in.Body.KeepBackup != nil {
+		options.KeepBackup = *in.Body.KeepBackup
 	}
 	run := func() (db.CompactResult, error) {
 		var result db.CompactResult
@@ -272,7 +270,7 @@ func (s *Server) humaDataCompact(
 		}
 		return result, nil
 	}
-	if in == nil || !strings.Contains(in.Accept, "text/event-stream") {
+	if !strings.Contains(in.Accept, "text/event-stream") {
 		result, err := run()
 		if err != nil {
 			return nil, err

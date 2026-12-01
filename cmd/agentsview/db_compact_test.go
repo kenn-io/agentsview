@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/storage"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -88,24 +89,29 @@ func TestDBCompactResultJSONNewline(t *testing.T) {
 }
 
 func TestRequestDBCompactResponse(t *testing.T) {
-	for _, stream := range []bool{false, true} {
-		name := "empty success"
-		if stream {
-			name = "SSE stream"
-		}
+	for _, name := range []string{"empty success", "SSE stream", "stream without done"} {
 		t.Run(name, func(t *testing.T) {
 			endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				assert.Contains(t, r.Header.Get("Accept"), "text/event-stream")
-				if stream {
+				if name != "empty success" {
 					w.Header().Set("Content-Type", "text/event-stream")
-					_, _ = io.WriteString(w, "event: progress\ndata: {\"phase\":\"building\",\"bytes\":5,\"total_bytes\":10}\n\nevent: done\ndata: {\"reclaimed_bytes\":42,\"duration_millis\":7}\n\n")
+					_, _ = io.WriteString(w, "event: progress\ndata: {\"phase\":\"building\",\"bytes\":5,\"total_bytes\":10}\n\n")
+					if name == "SSE stream" {
+						_, _ = io.WriteString(w, "event: done\ndata: {\"reclaimed_bytes\":42,\"duration_millis\":7}\n\n")
+					}
 				}
 			}))
 			defer endpoint.Close()
 			var phases []string
 			result, err := requestDBCompact(t.Context(), transport{URL: endpoint.URL}, "", db.CompactOptions{Progress: func(p db.CompactProgress) { phases = append(phases, p.Phase) }})
-			if !stream {
+			if name == "empty success" {
 				require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+				return
+			}
+			if name == "stream without done" {
+				require.ErrorContains(t, err, "compaction outcome is unknown")
+				var notStarted storage.PushNotStartedError
+				require.NotErrorAs(t, err, &notStarted)
 				return
 			}
 			require.NoError(t, err)

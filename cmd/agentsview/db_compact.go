@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/storage"
 )
 
 func newDBCommand() *cobra.Command {
@@ -222,7 +223,11 @@ func requestDBCompact(
 		if err != nil {
 			return db.CompactResult{}, err
 		}
-		return consumeDaemonPushEvents[db.CompactResult](response.Stream200, options.Progress)
+		result, err := consumeDaemonPushEvents[db.CompactResult](response.Stream200, options.Progress)
+		if incomplete, ok := errors.AsType[storage.PushNotStartedError](err); ok {
+			return result, fmt.Errorf("compaction outcome is unknown; the next writable start attempts recovery if needed: %w", incomplete.Err)
+		}
+		return result, err
 	}
 	if len(response.Body) == 0 {
 		return db.CompactResult{}, fmt.Errorf("decode archive compaction result: %w", io.ErrUnexpectedEOF)
