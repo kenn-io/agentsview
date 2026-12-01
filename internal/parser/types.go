@@ -1660,6 +1660,11 @@ type ParsedSession struct {
 	// ended. Empty string = unknown (parser did not classify, or
 	// agent format does not yet support classification).
 	TerminationStatus TerminationStatus
+	// TerminationStatusFromSource reports that TerminationStatus came from an
+	// explicit source outcome rather than being inferred from the parsed
+	// messages. Archive reconciliation that restores a tool result may
+	// recompute an inferred status but must keep a recorded one.
+	TerminationStatusFromSource bool
 
 	// ClaudeLinearParse reports whether the Claude full parser fell
 	// back to linear processing for this session's file (multi-root or

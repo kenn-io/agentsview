@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 )
 
 type dbBackedSessionMeta struct {
@@ -251,6 +252,33 @@ func (p *dbBackedProvider) Discover(ctx context.Context) ([]SourceRef, error) {
 	return p.sources.Discover(ctx)
 }
 
+// ResolveReconciliationScopes maps a request that names a store file or one
+// of its virtual members to the directory that holds it, so a scheduled scope
+// enumerates the store's threads instead of traversing one file and finding no
+// members.
+func (p *dbBackedProvider) ResolveReconciliationScopes(
+	_ context.Context, req ReconciliationScopeRequest,
+) (ReconciliationScopePlan, error) {
+	requested := make([]string, 0, len(req.Roots))
+	for _, root := range req.Roots {
+		root = filepath.Clean(root)
+		if dbPath, _, virtual := ParseVirtualSourcePath(root); virtual {
+			root = filepath.Dir(dbPath)
+		} else if filepath.Base(root) == p.spec.dbName {
+			root = filepath.Dir(root)
+		}
+		requested = append(requested, root)
+	}
+	if err := ValidateReconciliationScopeRoots(
+		p.Def.Type, p.Config.Roots, requested,
+	); err != nil {
+		return ReconciliationScopePlan{}, err
+	}
+	return containerAwareReconciliationScopePlan(
+		p.Config.Roots, requested, nil,
+	), nil
+}
+
 func (p *dbBackedProvider) DiscoverEach(
 	ctx context.Context, yield func(SourceRef) error,
 ) error {
@@ -299,14 +327,29 @@ func (p *dbBackedProvider) PersistentArchiveSource(
 	if p.spec.normalizeRaw != nil {
 		rawSessionID = p.spec.normalizeRaw(rawSessionID)
 	}
+	dbPath, sessionID, ok := ParseVirtualSourcePath(path)
+	if !ok || rawSessionID == "" {
+		return "", false
+	}
+	if p.spec.caps.Source.SharedSessionIDs == CapabilitySupported {
+		// Stores can hold independent threads with the same id; the
+		// archived alternate carries a path-derived suffix that names the
+		// same thread in a different store.
+		sessionID = BaseSessionID(sessionID)
+		rawSessionID = BaseSessionID(rawSessionID)
+	}
+	if sessionID != rawSessionID || filepath.Base(dbPath) != p.spec.dbName {
+		return "", false
+	}
 	for _, root := range p.sources.roots {
-		source, ok := p.sources.sourceRef(root, path, true)
-		if !ok {
-			continue
-		}
-		src, ok := p.sources.sourceFromRef(source)
-		if ok && rawSessionID != "" && src.SessionID == rawSessionID {
-			return src.DBPath, true
+		root = filepath.Clean(root)
+		// A configured root can be the store's own directory, the projects
+		// container above it, or a separate project directory. Recognizing
+		// any store below the root keeps its archived threads resolvable
+		// after the app removes the project directory itself.
+		_, below := relUnder(root, dbPath)
+		if samePath(dbPath, filepath.Join(root, p.spec.dbName)) || below {
+			return dbPath, true
 		}
 	}
 	return "", false
@@ -397,6 +440,48 @@ type dbBackedSourceSet struct {
 	// rely on reconciliation; providers without one keep full event listings.
 	tracker        *sqliteChangeTracker
 	stableSnapshot bool
+	gaps           *discoveryGapLog
+}
+
+// discoveryGapLog records the stores one discovery pass could not read. The
+// log is shared by copies of the source set, which use value receivers.
+type discoveryGapLog struct {
+	mu     sync.Mutex
+	byPath map[string]DiscoveryScope
+}
+
+func (log *discoveryGapLog) add(root, path string) {
+	if log == nil {
+		return
+	}
+	log.mu.Lock()
+	defer log.mu.Unlock()
+	if log.byPath == nil {
+		log.byPath = make(map[string]DiscoveryScope)
+	}
+	log.byPath[path] = DiscoveryScope{Root: root, Path: path}
+}
+
+func (log *discoveryGapLog) reset() {
+	if log == nil {
+		return
+	}
+	log.mu.Lock()
+	defer log.mu.Unlock()
+	log.byPath = nil
+}
+
+func (log *discoveryGapLog) list() []DiscoveryScope {
+	if log == nil {
+		return nil
+	}
+	log.mu.Lock()
+	defer log.mu.Unlock()
+	out := make([]DiscoveryScope, 0, len(log.byPath))
+	for _, gap := range log.byPath {
+		out = append(out, gap)
+	}
+	return out
 }
 
 func newDBBackedSourceSet(
@@ -406,6 +491,7 @@ func newDBBackedSourceSet(
 	return dbBackedSourceSet{
 		spec:  spec,
 		roots: cleanJSONLRoots(roots),
+		gaps:  &discoveryGapLog{},
 	}
 }
 
@@ -416,6 +502,7 @@ func (s dbBackedSourceSet) Discover(ctx context.Context) ([]SourceRef, error) {
 func (s dbBackedSourceSet) DiscoverEach(
 	ctx context.Context, yield func(SourceRef) error,
 ) error {
+	s.gaps.reset()
 	// Capture every root before enumeration, and publish only after the whole
 	// pass succeeds. Rows written during discovery remain visible to watchers.
 	var watermarks []sqliteDiscoveryWatermark
@@ -454,6 +541,7 @@ func (s dbBackedSourceSet) DiscoverEach(
 			// contributes no members and no watermark: an unreadable
 			// schema must never read as an empty, authoritative store
 			// and retire the sessions archived from it.
+			s.gaps.add(root, dbPath)
 			continue
 		}
 		err = s.spec.streamMeta(ctx, dbPath, func(meta dbBackedSessionMeta) error {
@@ -484,6 +572,16 @@ func (s dbBackedSourceSet) storeSupported(ctx context.Context, dbPath string) (b
 		return true, nil
 	}
 	return s.spec.storeSupported(ctx, dbPath)
+}
+
+func (s dbBackedSourceSet) discoveryGaps() []DiscoveryScope {
+	return s.gaps.list()
+}
+
+// DiscoveryGaps exposes the stores this pass skipped as unreadable so the
+// caller can withhold deletion authority for their archived threads.
+func (p *dbBackedProvider) DiscoveryGaps() []DiscoveryScope {
+	return p.sources.discoveryGaps()
 }
 
 func (s dbBackedSourceSet) WatchPlan(context.Context) (WatchPlan, error) {

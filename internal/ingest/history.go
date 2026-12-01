@@ -257,6 +257,16 @@ func reconcileFreebuffDesktopToolResults(
 			return HistoryResult{}, err
 		}
 	}
+	// Restoring the trailing result can resolve the turn's only open call,
+	// but the parser classified termination before this merge. Recompute an
+	// inferred status; a status the source recorded stays as it is.
+	if !candidate.Parsed.Session.TerminationStatusFromSource &&
+		candidate.Parsed.Session.TerminationStatus == parser.TerminationToolCallPending &&
+		!HasToolCallsWithoutResults(candidate.Messages) {
+		candidate.Parsed.Session.TerminationStatus = parser.TerminationClean
+		status := string(parser.TerminationClean)
+		candidate.Session.TerminationStatus = &status
+	}
 	result.Candidate = candidate
 	result.Action = HistoryMerge
 	result.PriorContributed = true

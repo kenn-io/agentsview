@@ -278,6 +278,14 @@ type PersistentArchiveSourceResolver interface {
 	) (physicalPath string, ok bool)
 }
 
+// DiscoveryGapProvider reports containers a completed discovery pass could not
+// read, such as a store with an unrecognized schema. Their presence is not
+// evidence that archived members were deleted, so reconciliation withholds
+// deletion authority for paths under them.
+type DiscoveryGapProvider interface {
+	DiscoveryGaps() []DiscoveryScope
+}
+
 // StoredSourceHintScope identifies one bounded stored-path prefix. Providers
 // explicitly declare virtual-member ownership because filename shape cannot
 // distinguish extensionless containers from ordinary paths.

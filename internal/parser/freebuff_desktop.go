@@ -830,6 +830,11 @@ func buildFreebuffDesktopMessage(
 
 	var text, thinking, notices strings.Builder
 	toolCalls := 0
+	compacted := false
+	// A row can carry a compaction receipt beside real conversation, such as
+	// the first turn after the app reduced context. Only a receipt on its own
+	// is a divider; treating a mixed row as one hides its tools and results.
+	otherContent := false
 	for _, part := range decodeFreebuffDesktopParts(row.partsJSON) {
 		switch part.Kind {
 		case "tool":
@@ -842,23 +847,30 @@ func buildFreebuffDesktopMessage(
 			)
 			toolCalls++
 			message.HasToolUse = true
+			otherContent = true
 		case "text":
+			before := text.Len()
 			freebuffDesktopAppendText(&text, part.Text)
+			otherContent = otherContent || text.Len() > before
 		case "reasoning":
 			if strings.TrimSpace(part.Text) == "" {
 				continue
 			}
 			message.HasThinking = true
 			freebuffDesktopAppendText(&thinking, part.Text)
+			otherContent = true
 		case "changes":
+			before := text.Len()
 			freebuffDesktopAppendText(
 				&text, freebuffDesktopChangeSummary(part.Files),
 			)
+			otherContent = otherContent || text.Len() > before
 		case "compaction":
 			// A compaction part marks a successful context reduction. It is
-			// its own system row so the boundary stays legible rather than
-			// reading as the agent's prose.
-			message.IsCompactBoundary = true
+			// its own system row only when the row carries nothing else, so
+			// the boundary stays legible rather than reading as the agent's
+			// prose without hiding a mixed turn's content.
+			compacted = true
 			freebuffDesktopAppendText(
 				&text, freebuffDesktopCompactionSummary(part.Receipt),
 			)
@@ -875,6 +887,9 @@ func buildFreebuffDesktopMessage(
 			// result, so it is dropped. A message whose parts are only
 			// placements still survives as an assistant turn with no content.
 		}
+	}
+	if compacted && !otherContent {
+		message.IsCompactBoundary = true
 	}
 	if notices.Len() > 0 {
 		conversational := text.Len() > 0 || thinking.Len() > 0 ||
@@ -1127,22 +1142,23 @@ func freebuffDesktopSession(
 	}
 
 	return ParsedSession{
-		ID:                sessionID,
-		Project:           row.projectHint,
-		Machine:           machine,
-		Agent:             AgentFreebuffDesktop,
-		AgentLabel:        "Freebuff Desktop",
-		Cwd:               row.projectPath,
-		GitBranch:         row.branch,
-		FirstMessage:      firstMessage,
-		SessionName:       freebuffDesktopSessionName(row, firstMessage),
-		StartedAt:         startedAt,
-		EndedAt:           endedAt,
-		MessageCount:      len(thread.messages),
-		UserMessageCount:  userMessages,
-		SourceSessionID:   row.id,
-		SourceVersion:     FreebuffDesktopSourceVersion,
-		TerminationStatus: freebuffDesktopTermination(thread),
+		ID:                          sessionID,
+		Project:                     row.projectHint,
+		Machine:                     machine,
+		Agent:                       AgentFreebuffDesktop,
+		AgentLabel:                  "Freebuff Desktop",
+		Cwd:                         row.projectPath,
+		GitBranch:                   row.branch,
+		FirstMessage:                firstMessage,
+		SessionName:                 freebuffDesktopSessionName(row, firstMessage),
+		StartedAt:                   startedAt,
+		EndedAt:                     endedAt,
+		MessageCount:                len(thread.messages),
+		UserMessageCount:            userMessages,
+		SourceSessionID:             row.id,
+		SourceVersion:               FreebuffDesktopSourceVersion,
+		TerminationStatus:           freebuffDesktopTermination(thread),
+		TerminationStatusFromSource: freebuffDesktopExplicitOutcome(thread),
 		File: FileInfo{
 			Path:  row.sourcePath,
 			Size:  row.fileSize,
@@ -1211,11 +1227,22 @@ func freebuffDesktopSessionName(
 func freebuffDesktopTermination(
 	thread *freebuffDesktopThread,
 ) TerminationStatus {
-	switch thread.row.lastTurnOutcome {
-	case "error", "stopped", "closed":
+	if freebuffDesktopExplicitOutcome(thread) {
 		return TerminationTruncated
 	}
 	return Classify(thread.messages, "", false)
+}
+
+// freebuffDesktopExplicitOutcome reports whether the store recorded how the
+// turn ended, as opposed to the status being inferred from its messages.
+// Archive reconciliation may recompute an inferred status after restoring a
+// result, but must keep a recorded error or stop.
+func freebuffDesktopExplicitOutcome(thread *freebuffDesktopThread) bool {
+	switch thread.row.lastTurnOutcome {
+	case "error", "stopped", "closed":
+		return true
+	}
+	return false
 }
 
 // freebuffDesktopCounts returns the first user prompt and the user-message

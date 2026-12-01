@@ -198,20 +198,29 @@ func Update(
 	})
 }
 
-// UnflushedKeys returns the keys this process met. A caller replacing its
-// in-memory table with a fresh load uses this to carry those keys across a
-// reload without also resurrecting names the operator deleted from the file.
-func (t *Table) UnflushedKeys() []string {
+// Reload replaces the table's names with the file's current contents while
+// keeping this table's identity and the keys it has recorded. A parser already
+// holding the table therefore sees newer operator names, and a key recorded
+// before the reload is still pending for the next Flush. A missing file clears
+// the names; a malformed or unreadable one leaves the current names in place,
+// matching Load's tolerance for a side file the operator is editing.
+func (t *Table) Reload(dataDir string) error {
 	if t == nil {
 		return nil
 	}
-	t.mu.RLock()
-	defer t.mu.RUnlock()
-	keys := make([]string, 0, len(t.seen))
-	for key := range t.seen {
-		keys = append(keys, key)
+	models, err := readModelsFile(AliasesPath(dataDir))
+	if err != nil {
+		return err
 	}
-	return keys
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.aliases = models
+	for key := range t.seen {
+		if _, ok := t.aliases[key]; !ok {
+			t.aliases[key] = ""
+		}
+	}
+	return nil
 }
 
 // withAliasesLock serializes one read-merge-write sequence against

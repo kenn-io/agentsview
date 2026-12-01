@@ -465,7 +465,8 @@ func TestFreebuffDesktopPartMapping(t *testing.T) {
 	assert.Contains(t, first.Content, "180000 tokens before")
 	assert.Contains(t, first.Content, "40000 after")
 	assert.Contains(t, first.Content, "[Freebuff notice: turn-resumed]")
-	assert.True(t, first.IsCompactBoundary)
+	assert.False(t, first.IsCompactBoundary,
+		"a compaction receipt beside real content must not hide the turn")
 	// Sponsored placement is neither conversation content nor a result.
 	assert.NotContains(t, strings.ToLower(first.Content), "sponsor")
 	assert.NotContains(t, strings.ToLower(first.Content), "acme")
@@ -474,6 +475,29 @@ func TestFreebuffDesktopPartMapping(t *testing.T) {
 	assert.Equal(t, RoleAssistant, second.Role)
 	assert.Empty(t, second.Content)
 	assert.Empty(t, second.ToolCalls)
+}
+
+// TestFreebuffDesktopCompactionOnlyRowStaysABoundary keeps the divider shape
+// for a row that carries nothing but the context-reduction receipt.
+func TestFreebuffDesktopCompactionOnlyRowStaysABoundary(t *testing.T) {
+	root := newFreebuffDesktopTestRoot(t)
+	store := newFreebuffDesktopTestStore(t, root, "demo")
+	store.write(t, freebuffDesktopTestThread{
+		ID: "thread-compact", Title: "Compact", CreatedAt: freebuffDesktopTestTS,
+		Messages: []freebuffDesktopTestMessage{{
+			Role: "assistant",
+			Parts: freebuffDesktopTestParts(
+				`{"kind":"compaction","id":"cp-1","receipt":{"trigger":"auto","thresholdTokens":400000,"preTokens":180000,"postTokens":40000,"durationMs":812}}`,
+			),
+			TS: freebuffDesktopTestTS,
+		}},
+	})
+
+	_, messages := store.parse(t, "thread-compact")
+
+	require.Len(t, messages, 1)
+	assert.True(t, messages[0].IsCompactBoundary)
+	assert.Contains(t, messages[0].Content, "Context compacted")
 }
 
 // TestFreebuffDesktopMixedNoticeKeepsAttribution proves a diagnostic the app
@@ -1681,6 +1705,8 @@ func TestFreebuffDesktopAbortOutcomesAreNotClean(t *testing.T) {
 			session, _ := store.parse(t, "thread-outcome")
 
 			assert.Equal(t, want, session.TerminationStatus)
+			assert.Equal(t, outcome != "completed", session.TerminationStatusFromSource,
+				"a recorded outcome survives reconciliation; an inferred one may be recomputed")
 		})
 	}
 }

@@ -442,17 +442,25 @@ never replaced; a result that was never archived stays unresolved. The sync
 engine loads the archived rows only when a call actually lacks a result, so an
 ordinary reparse stays read-free. The restore re-applies the configured
 blocked-category and tool-result image policies before the summary is
-recomputed.
+recomputed, and clears an inferred pending-call status when no call remains
+unresolved. A status the store recorded as an error or stop stays truncated.
 
 A store that is present is authoritative for a thread's absence: a deleted
 thread stops being an active session and keeps its archived transcript. A
 store file that disappears keeps its threads, because this provider also
-declares `PersistentArchive`. A store whose schema the parser does not
-recognize is skipped before any tracking query runs, so it neither fails
-discovery for its sibling projects nor reads as an empty store whose
-archived threads should be retired. Raw capture is unsupported: the parser
+declares `PersistentArchive`, and an archived store path resolves beneath any
+configured root, including a projects container whose project directory has
+been removed. A store whose schema the parser does not recognize is skipped
+before any tracking query runs and reported as a discovery gap, so it neither
+fails discovery for its sibling projects nor grants deletion authority over
+the threads archived from it. Raw capture is unsupported: the parser
 reads the sibling `project.json` as well, and a SQLite capture carries only
 the database.
+
+A compaction part marks a context-reduction boundary only when the row holds
+nothing else. Beside text, reasoning, tools, changes, or a notice it stays
+ordinary content, so the turn's tools and results remain visible and
+searchable.
 
 ### Codex deletion scope
 

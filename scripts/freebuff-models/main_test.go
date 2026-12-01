@@ -267,9 +267,9 @@ func TestRunEndToEnd(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Contains(t, summary, "model aliases: 1 named, 1 kept, 1 still blank")
-	assert.Contains(t, summary, "agentsview source sync --full",
-		"naming models is only half the job; the summary must say how to "+
-			"re-read existing sessions")
+	assert.Contains(t, summary,
+		"AGENTSVIEW_DATA_DIR=<data-dir> agentsview source sync --full",
+		"with --data-dir the follow-up command must select the same archive")
 	data, err := os.ReadFile(filepath.Join(dataDir, "model-aliases.json"))
 	require.NoError(t, err)
 	assert.Contains(t, string(data), `"m-7e20df6765": "z-ai/glm-5.3-flash"`)

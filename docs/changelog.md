@@ -40,7 +40,14 @@ The latest release is
 - A diagnostic notice the app injects into a Freebuff Desktop turn no longer
   hides that turn's model or token usage.
 - Naming Freebuff Desktop models no longer risks losing names when the helper
-  and a running server write `model-aliases.json` at the same time.
+  and a running server write `model-aliases.json` at the same time. The helper's
+  follow-up command now selects a custom data directory when one was passed.
+- A Freebuff Desktop turn that combines a context-reduction notice with real
+  content keeps its tools and results instead of collapsing into a divider, and
+  two stores that use the same thread ID both stay active after a reconciliation.
+- Freebuff Desktop keeps archived threads when a store becomes unreadable or its
+  project directory disappears, and a restored trailing tool result no longer
+  leaves the session marked as waiting on a call.
 
 **Improvements**
 

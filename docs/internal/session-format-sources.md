@@ -6338,7 +6338,9 @@ schemas keep their existing ordering behavior.
   fingerprint covers the resolved project path, thread row, messages, and
   run state. This detects project metadata changes and in-place turn edits
   that leave the thread timestamp unchanged. When two stores share a thread
-  ID, source collision handling preserves both archived sessions. Every thread
+  ID, source collision handling preserves both archived sessions, and a later
+  reconciliation keeps both active: the archived alternate's path-derived id
+  resolves back to its own store rather than reading as a deletion. Every thread
   in a project shares one database file, so a session records the store's size
   but the thread's own logical
   modification time (the newer of `threads.updated_at` and the thread's own
@@ -6352,14 +6354,23 @@ schemas keep their existing ordering behavior.
   that leaves that window is restored from the archived session by
   `ingest.ReconcileProviderHistory`, matched by `toolCallId`; a result the
   current parse did carry always wins, and a result that was never archived
-  stays unresolved rather than invented. A `notice` part does not reclassify a
+  stays unresolved rather than invented. Restoring the trailing result also
+  clears an inferred pending-call status; a status the store recorded as an
+  error or stop stays truncated. A `notice` part does not reclassify a
   turn that also carries text, reasoning, tools, changes, or a compaction, so
   its model and usage survive; a notice-only row stays a system message. A
-  store that is present is authoritative for a thread's absence, so a deleted
-  thread is retired from the active list while its transcript stays archived;
-  a store file that vanishes preserves its threads through
-  `PersistentArchive`. Raw capture is not supported: the parser also reads the
-  sibling `project.json`, which a SQLite capture cannot carry, so a replay
+  `compaction` part is a boundary only when the row carries nothing else:
+  beside real content it stays ordinary content, so its tools and results
+  remain searchable. A store that is present is authoritative for a thread's
+  absence, so a deleted thread is retired from the active list while its
+  transcript stays archived; a store file that vanishes preserves its threads
+  through `PersistentArchive`, including when its project directory is gone
+  and only a configured projects container remains. A store whose schema is no
+  longer recognized contributes a discovery gap instead of an empty
+  container, so reconciliation withholds deletion authority for the threads
+  archived from it while sibling stores still import. Raw capture is not
+  supported: the parser also reads the sibling `project.json`, which a SQLite
+  capture cannot carry, so a replay
   would misattribute threads to the container directory. Model resolution
   prefers a readable name from any step — the thread's `model` column,
   a BYOK inference model, or the run state's agent-template catalog —

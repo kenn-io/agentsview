@@ -615,12 +615,10 @@ type Engine struct {
 	lastReconciliation         ReconciliationResult
 	reconciliationSpoolFactory func(context.Context, string) (reconciliationSpoolStore, error)
 	// modelAliases names opaque model keys a provider records
-	// instead of a model id. Nil when ModelAliasesDir is empty or
-	// the alias file is absent; parsers consult it through
-	// parsePolicyContext. Guarded by modelAliasesMu because reloads
-	// swap it while parse contexts may still hold the old table.
-	modelAliasesMu gosync.RWMutex
-	modelAliases   *modelalias.Table
+	// instead of a model id. Nil when ModelAliasesDir is empty. A
+	// reload updates this table in place, so a parser holding it
+	// sees newer names and no key it records is lost to a swap.
+	modelAliases *modelalias.Table
 	// modelAliasesDir is where the table flushes back to. Empty
 	// when no alias file is configured.
 	modelAliasesDir string
@@ -1966,8 +1964,8 @@ func (e *Engine) applyChangedPathSyncLocked(
 // alias-consuming parser resolves opaque model keys against the operator's
 // table.
 func (e *Engine) parsePolicyContext(ctx context.Context) context.Context {
-	if table := e.modelAliasTable(); table != nil {
-		ctx = parser.WithModelAliases(ctx, table)
+	if e.modelAliases != nil {
+		ctx = parser.WithModelAliases(ctx, e.modelAliases)
 	}
 	if e.disableProjectDiscovery {
 		return parser.WithoutFilesystemProjectDiscovery(ctx)
@@ -1987,46 +1985,31 @@ func (e *Engine) flushModelAliases() {
 		// or a remote import, not a local source ingestion.
 		return
 	}
-	table := e.modelAliasTable()
-	if table == nil {
+	if e.modelAliases == nil {
 		return
 	}
-	if err := table.Flush(e.modelAliasesDir); err != nil {
+	if err := e.modelAliases.Flush(e.modelAliasesDir); err != nil {
 		log.Printf("flushing model aliases: %v", err)
 	}
-}
-
-// modelAliasTable returns the current table under its lock. Parsers keep the
-// pointer they were handed, so a reload can swap the engine's table without
-// disturbing an in-flight parse.
-func (e *Engine) modelAliasTable() *modelalias.Table {
-	e.modelAliasesMu.RLock()
-	defer e.modelAliasesMu.RUnlock()
-	return e.modelAliases
 }
 
 // beginModelAliases reloads the table before a writable pass. The alias file
 // is shared with the freebuff-models helper and with a daemon worker, so a
 // long-lived engine must not keep using its startup snapshot: names the
 // operator added after startup would otherwise be replaced by raw keys on the
-// next import. Keys this engine recorded but has not flushed survive the
-// reload, because the fresh table merges them without claiming their names.
+// next import. The table is updated in place, so overlapping passes and their
+// parsers all keep one table and no recorded key is lost across a reload.
 func (e *Engine) beginModelAliases() {
 	if e.modelAliasesDir == "" {
 		return
 	}
-	fresh := modelalias.Load(e.modelAliasesDir)
-	e.modelAliasesMu.RLock()
-	previous := e.modelAliases
-	e.modelAliasesMu.RUnlock()
-	if previous != nil {
-		for _, key := range previous.UnflushedKeys() {
-			fresh.Record(key)
-		}
+	if e.modelAliases == nil {
+		e.modelAliases = modelalias.Load(e.modelAliasesDir)
+		return
 	}
-	e.modelAliasesMu.Lock()
-	e.modelAliases = fresh
-	e.modelAliasesMu.Unlock()
+	if err := e.modelAliases.Reload(e.modelAliasesDir); err != nil {
+		log.Printf("reloading model aliases: %v", err)
+	}
 }
 
 // finishModelAliases persists the keys this pass met and then reloads, so the
@@ -5670,6 +5653,15 @@ func (e *Engine) streamReconciliationCandidates(
 				}
 				failedRoots = append(failedRoots, retryRoots...)
 				incompleteScopes = append(incompleteScopes, excluded...)
+			}
+			if gaps, ok := scopeProvider.(parser.DiscoveryGapProvider); ok {
+				for _, gap := range gaps.DiscoveryGaps() {
+					// A store this pass could not read contributes no members,
+					// so its absence proves nothing about archived threads.
+					incompleteScopes = append(incompleteScopes, reconciliationSourceScope{
+						Provider: agent, Path: gap.Path,
+					})
+				}
 			}
 			for _, scope := range group.scopes {
 				coverage := scope.CoverageIdentities

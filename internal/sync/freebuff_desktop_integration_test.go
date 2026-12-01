@@ -532,6 +532,91 @@ func TestSyncFreebuffDesktopKeepsArchivedToolResultWhenTheWindowPrunes(
 		freebuffDesktopToolResultText(t, database, "freebuff-desktop:thread-tool"),
 		"the archived output",
 		"a pruned result is restored from the archive instead of dropped")
+	session, err := database.GetSessionFull(
+		t.Context(), "freebuff-desktop:thread-tool",
+	)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	require.NotNil(t, session.TerminationStatus)
+	assert.Equal(t, string(parser.TerminationClean), *session.TerminationStatus,
+		"a restored trailing result clears the pending-call classification")
+}
+
+// TestReconcileFreebuffDesktopKeepsThreadsWhenTheStoreBecomesUnsupported
+// proves a store that changes to a schema this parser cannot read does not
+// prove its archived threads were deleted. Supported sibling stores still
+// reconcile normally.
+func TestReconcileFreebuffDesktopKeepsThreadsWhenTheStoreBecomesUnsupported(
+	t *testing.T,
+) {
+	projectsRoot := t.TempDir()
+	dbPath := writeSyncFreebuffDesktopStore(
+		t, projectsRoot, "demo-a",
+		syncFreebuffDesktopFixtureThread("thread-001"),
+	)
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentFreebuffDesktop: {projectsRoot},
+		},
+		Machine: "devbox",
+	})
+	t.Cleanup(engine.Close)
+	runSyncAndAssert(t, engine, SyncStats{TotalSessions: 1, Synced: 1})
+
+	store, err := sql.Open("sqlite3", dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	mustExecProcessProviderSQL(t, store,
+		`ALTER TABLE messages RENAME TO messages_gone`)
+
+	require.NoError(t, engine.ReconcileProviderRoots(
+		t.Context(), parser.AgentFreebuffDesktop, []string{projectsRoot},
+	))
+
+	session, err := database.GetSessionFull(
+		t.Context(), "freebuff-desktop:thread-001",
+	)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Nil(t, session.SourceMissingAt,
+		"an unreadable store is not evidence that its threads were deleted")
+}
+
+// TestReconcileFreebuffDesktopKeepsThreadsWhenTheProjectDirectoryVanishes
+// proves the PersistentArchive guarantee still holds after the app removes a
+// project directory: the configured projects root is the only configured
+// structure left, and the archived store path stays resolvable beneath it.
+func TestReconcileFreebuffDesktopKeepsThreadsWhenTheProjectDirectoryVanishes(
+	t *testing.T,
+) {
+	projectsRoot := t.TempDir()
+	dbPath := writeSyncFreebuffDesktopStore(
+		t, projectsRoot, "demo-a",
+		syncFreebuffDesktopFixtureThread("thread-001"),
+	)
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentFreebuffDesktop: {projectsRoot},
+		},
+		Machine: "devbox",
+	})
+	t.Cleanup(engine.Close)
+	runSyncAndAssert(t, engine, SyncStats{TotalSessions: 1, Synced: 1})
+
+	require.NoError(t, os.RemoveAll(filepath.Dir(dbPath)))
+	require.NoError(t, engine.ReconcileProviderRoots(
+		t.Context(), parser.AgentFreebuffDesktop, []string{projectsRoot},
+	))
+
+	session, err := database.GetSessionFull(
+		t.Context(), "freebuff-desktop:thread-001",
+	)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Nil(t, session.SourceMissingAt,
+		"a vanished store keeps its archived threads")
 }
 
 // TestProviderSourceSupportsPersistedFreshnessExcludesFreebuffDesktop pins the
@@ -698,6 +783,20 @@ func TestSyncFreebuffDesktopKeepsThreadsSharingAnID(t *testing.T) {
 	assert.Equal(t, "freebuff-desktop:same-thread", byCwd["/workspace/a"])
 	altID := byCwd["/workspace/b"]
 	require.Contains(t, altID, "_alt-")
+
+	// A reconciliation pass re-reads group membership. The alternate session's
+	// id carries a path-derived suffix; rejecting it would tombstone a thread
+	// that is still present in its store.
+	require.NoError(t, engine.ReconcileProviderRoots(
+		t.Context(), parser.AgentFreebuffDesktop, []string{root},
+	))
+	page, err = archive.ListSessions(t.Context(), db.SessionFilter{})
+	require.NoError(t, err)
+	require.Len(t, page.Sessions, 2)
+	for _, session := range page.Sessions {
+		assert.Nil(t, session.SourceMissingAt,
+			"both stores still hold their thread: %s", session.ID)
+	}
 
 	provider, ok := parser.NewProvider(parser.AgentFreebuffDesktop, parser.ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)

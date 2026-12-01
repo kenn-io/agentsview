@@ -260,6 +260,44 @@ func TestWriteRoundTripsThroughLoad(t *testing.T) {
 	assertPrivateMode(t, AliasesPath(dir))
 }
 
+// TestReloadAppliesNewNamesAndKeepsRecordedKeys pins the in-place reload a
+// long-lived server uses. Replacing the table instead would drop keys recorded
+// by a parser that still holds the old table.
+func TestReloadAppliesNewNamesAndKeepsRecordedKeys(t *testing.T) {
+	dir := t.TempDir()
+	table := Load(dir)
+	table.Record("m-recorded")
+
+	operator := Load(dir)
+	operator.Merge(map[string]string{
+		"m-recorded": "z-ai/glm-5.3-flash",
+	})
+	require.NoError(t, operator.Write(AliasesPath(dir)))
+
+	require.NoError(t, table.Reload(dir))
+
+	assert.Equal(t, "z-ai/glm-5.3-flash", table.Resolve("m-recorded"),
+		"the operator's newer name applies without a restart")
+	require.NoError(t, table.Flush(dir))
+	data, err := os.ReadFile(AliasesPath(dir))
+	require.NoError(t, err)
+	assert.Contains(t, string(data), `"m-recorded": "z-ai/glm-5.3-flash"`,
+		"a key recorded before the reload stays pending for the flush")
+}
+
+func TestReloadMissingFileClearsDeletedNames(t *testing.T) {
+	dir := t.TempDir()
+	table := Load(dir)
+	table.Merge(map[string]string{"m-gone": "old/name"})
+	require.NoError(t, table.Write(AliasesPath(dir)))
+
+	require.NoError(t, os.Remove(AliasesPath(dir)))
+	require.NoError(t, table.Reload(dir))
+
+	assert.Empty(t, table.Resolve("m-gone"),
+		"a name the operator removed is not resurrected by the reload")
+}
+
 func TestMergeKeepsExistingEntries(t *testing.T) {
 	table := Load(t.TempDir())
 

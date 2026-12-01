@@ -263,6 +263,53 @@ func TestFreebuffDesktopUnreadableStoreGenerationIsRefused(t *testing.T) {
 // unreadable schema does not fail the pass for its siblings. The unsupported
 // store yields no members and no watermark, so it can never read as an empty
 // authoritative container that retires the threads archived from it.
+// TestFreebuffDesktopPersistentArchiveFindsStoreUnderContainerRoot proves a
+// stored thread stays resolvable when its project directory is gone but the
+// configured projects root remains. The root no longer lists a child store, so
+// resolution may not depend on the current directory layout.
+func TestFreebuffDesktopPersistentArchiveFindsStoreUnderContainerRoot(t *testing.T) {
+	root := newFreebuffDesktopTestRoot(t)
+	dbPath := filepath.Join(root, "demo-a", FreebuffDesktopDBName)
+	provider := newFreebuffDesktopProviderFactory(AgentDef{
+		Type: AgentFreebuffDesktop, IDPrefix: "freebuff-desktop:",
+	}).NewProvider(ProviderConfig{Roots: []string{root}})
+	resolver, ok := provider.(PersistentArchiveSourceResolver)
+	require.True(t, ok)
+
+	physical, found := resolver.PersistentArchiveSource(
+		VirtualSourcePath(dbPath, "thread-001"),
+		"freebuff-desktop:thread-001",
+	)
+	require.True(t, found, "the archived store path is under the configured root")
+	assert.Equal(t, dbPath, physical)
+
+	sourcePath := VirtualSourcePath(dbPath, "thread-001")
+	altID := AltSessionID("freebuff-desktop:thread-001", sourcePath)
+	physical, found = resolver.PersistentArchiveSource(sourcePath, altID)
+	require.True(t, found,
+		"a duplicate thread's path-derived session id resolves to the same store")
+	assert.Equal(t, dbPath, physical)
+}
+
+// TestFreebuffDesktopReconciliationScopeMapsStoreFileToDirectory proves a
+// scope requested by the store file traverses its directory, so a scheduled
+// sync can enumerate the threads that file holds.
+func TestFreebuffDesktopReconciliationScopeMapsStoreFileToDirectory(t *testing.T) {
+	root := newFreebuffDesktopTestRoot(t)
+	store := newFreebuffDesktopTestStore(t, root, "demo-a")
+	provider := newFreebuffDesktopProviderFactory(AgentDef{
+		Type: AgentFreebuffDesktop, IDPrefix: "freebuff-desktop:",
+	}).NewProvider(ProviderConfig{Roots: []string{root}})
+
+	plan, err := provider.ResolveReconciliationScopes(
+		t.Context(), ReconciliationScopeRequest{Roots: []string{store.dbPath}},
+	)
+	require.NoError(t, err)
+	require.Len(t, plan.Scopes, 1)
+	assert.Equal(t, []string{filepath.Clean(store.projectDir)},
+		plan.Scopes[0].TraversalRoots)
+}
+
 func TestFreebuffDesktopDiscoverySkipsForeignStore(t *testing.T) {
 	root := newFreebuffDesktopTestRoot(t)
 	valid := newFreebuffDesktopTestStore(t, root, "demo-valid")

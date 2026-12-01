@@ -163,7 +163,15 @@ func run(ctx context.Context, dataDirFlag, configRootFlag string, client *http.C
 		added, kept, unresolved,
 	)
 	if added > 0 {
-		summary += "\nRun `agentsview source sync --full` so existing sessions show the new names."
+		syncCommand := "agentsview source sync --full"
+		if dataDirFlag != "" {
+			// The flag applies to this run only. Name the variable rather
+			// than echo a private path, so the operator's next command
+			// syncs the archive that was just named.
+			syncCommand = "AGENTSVIEW_DATA_DIR=<data-dir> " + syncCommand
+		}
+		summary += "\nRun `" + syncCommand +
+			"` so existing sessions show the new names."
 	}
 	return summary, nil
 }
