@@ -3236,30 +3236,42 @@ func TestPrintSyncSummaryAnomalySection(t *testing.T) {
 }
 
 func TestOpenReadOnlyDBRejectsStaleArchive(t *testing.T) {
-	for _, allowScoped := range []bool{false, true} {
-		t.Run(fmt.Sprintf("allowScoped=%v", allowScoped), func(t *testing.T) {
+	for _, tc := range []struct {
+		name                           string
+		allowScoped, promoted, wantErr bool
+	}{
+		{"strict promoted", false, true, true},
+		{"scoped unpromoted", true, false, true},
+		{"scoped promoted", true, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "sessions.db")
 			writer := dbtest.OpenTestDBAt(t, path)
 			require.NoError(t, writer.Close())
-			if allowScoped {
+			if tc.promoted {
+				promoteScopedUpgradeForTest(t, path)
+			} else {
 				raw, err := sql.Open("sqlite3", path)
 				require.NoError(t, err)
 				_, err = raw.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", db.CurrentDataVersion()-1))
 				require.NoError(t, err)
 				require.NoError(t, raw.Close())
-			} else {
-				promoteScopedUpgradeForTest(t, path)
 			}
 			var reader *db.DB
 			var err error
-			if allowScoped {
+			if tc.allowScoped {
 				reader, err = openReadOnlyDBAllowScoped(t.Context(), config.Config{DBPath: path})
 			} else {
 				reader, err = openReadOnlyDB(t.Context(), config.Config{DBPath: path})
 			}
-			require.Error(t, err)
-			assert.Nil(t, reader)
-			assert.Contains(t, err.Error(), "agentsview daemon restart")
+			if tc.wantErr {
+				require.Error(t, err)
+				assert.Nil(t, reader)
+				assert.Contains(t, err.Error(), "agentsview daemon restart")
+			} else {
+				require.NoError(t, err)
+				require.NoError(t, reader.Close())
+			}
 		})
 	}
 }

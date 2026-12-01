@@ -123,7 +123,7 @@ func TestPrepareScopedConversationExport(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "sessions.db")
 		database := dbtest.OpenTestDBAt(t, path)
 		require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-			_, err := tx.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = 133; INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', %d)", db.CurrentDataVersion()))
+			_, err := tx.ExecContext(t.Context(), "PRAGMA user_version = 133; INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', 133)")
 			return err
 		}))
 		require.NoError(t, database.Close())
