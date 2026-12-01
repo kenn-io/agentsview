@@ -1323,7 +1323,8 @@ func TestToolSubstringScopedUpgrade(t *testing.T) {
 		}
 		return advanceDataVersion(ctx, tx, 170)
 	}))
-	requireToolSubstringAbsent(t, d)
+	requireToolSubstringRetired(t, d)
+	requireToolSubstringTables(t, d)
 	_, err = d.getWriter().ExecContext(ctx, "DELETE FROM tool_result_events")
 	require.NoError(t, err)
 	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
@@ -1333,10 +1334,10 @@ func TestToolSubstringScopedUpgrade(t *testing.T) {
 	scan := substringHits(t, d, filter)
 	require.Len(t, scan, 1)
 	require.NoError(t, d.RebuildFTS(ctx))
-	requireToolSubstringAbsent(t, d)
+	requireToolSubstringRetired(t, d)
 	require.NoError(t, d.Close())
 	d = openArchive()
-	requireToolSubstringAbsent(t, d)
+	requireToolSubstringRetired(t, d)
 	assert.Equal(t, scan, substringHits(t, d, filter))
 	require.NoError(t, d.CompleteScopedUpgrade(ctx))
 	require.True(t, hasToolSubstringIndex(ctx, d.getReader()))
@@ -1344,12 +1345,53 @@ func TestToolSubstringScopedUpgrade(t *testing.T) {
 	assert.Empty(t, substringHits(t, d, ContentSearchFilter{Pattern: "oldneedle", Sources: []string{"tool_result"}, Limit: 10}))
 }
 
-func requireToolSubstringAbsent(t *testing.T, d *DB) {
+func TestToolSubstringRetainedTablesRecreatedAfterReparse(t *testing.T) {
+	ctx := t.Context()
+	d := testDB(t)
+	seedSearchSession(t, d, "s", "proj", [][2]string{{"assistant", "running"}})
+	require.NoError(t, d.SetSessionDataVersion(ctx, "s", 169))
+	_, err := d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index) VALUES('s',0,'','stdout','success','oldneedle',9,0)`)
+	require.NoError(t, err)
+	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+		if err := writeUserVersion(ctx, tx, 169); err != nil {
+			return err
+		}
+		return advanceDataVersion(ctx, tx, 170)
+	}))
+	requireToolSubstringTables(t, d)
+	_, err = d.getWriter().ExecContext(ctx, "UPDATE tool_result_events SET content='newneedle' WHERE session_id='s'")
+	require.NoError(t, err)
+	filter := ContentSearchFilter{Pattern: "newneedle", Sources: []string{"tool_result"}, Limit: 10}
+	scan := substringHits(t, d, filter)
+	require.Len(t, scan, 1)
+	require.NoError(t, d.CompleteScopedUpgrade(ctx))
+	require.NoError(t, d.RepairMessageFTS(ctx))
+	require.True(t, hasToolSubstringIndex(ctx, d.getReader()))
+	for needle, want := range map[string]int{"old": 0, "new": 1} {
+		var count int
+		require.NoError(t, d.getReader().QueryRow(ctx, "SELECT count(*) FROM tool_event_trigram_fts WHERE tool_event_trigram_fts MATCH ?", needle).Scan(&count))
+		assert.Equal(t, want, count)
+	}
+	assert.Equal(t, scan, substringHits(t, d, filter))
+}
+
+func requireToolSubstringRetired(t *testing.T, d *DB) {
 	t.Helper()
 	var count int
-	err := d.getReader().QueryRow(t.Context(), `SELECT count(*) FROM sqlite_master WHERE (type='table' AND name IN ('tool_input_trigram_fts','tool_result_trigram_fts','tool_event_trigram_fts')) OR (type='trigger' AND name IN ('tool_input_trigram_fts_ai','tool_input_trigram_fts_ad','tool_input_trigram_fts_au','tool_result_trigram_fts_ai','tool_result_trigram_fts_ad','tool_result_trigram_fts_au','tool_event_trigram_fts_ai','tool_event_trigram_fts_ad','tool_event_trigram_fts_au'))`).Scan(&count)
+	err := d.getReader().QueryRow(t.Context(), `SELECT count(*) FROM sqlite_master WHERE (type='trigger' AND name IN ('tool_input_trigram_fts_ai','tool_input_trigram_fts_ad','tool_input_trigram_fts_au','tool_result_trigram_fts_ai','tool_result_trigram_fts_ad','tool_result_trigram_fts_au','tool_event_trigram_fts_ai','tool_event_trigram_fts_ad','tool_event_trigram_fts_au'))`).Scan(&count)
 	require.NoError(t, err)
 	assert.Zero(t, count)
+	assert.False(t, hasToolSubstringIndex(t.Context(), d.getReader()))
+	var state int
+	require.NoError(t, d.getReader().QueryRow(t.Context(), "SELECT count(*) FROM stats WHERE key=?", toolSubstringStateKey).Scan(&state))
+	assert.Zero(t, state)
+}
+
+func requireToolSubstringTables(t *testing.T, d *DB) {
+	t.Helper()
+	var count int
+	require.NoError(t, d.getReader().QueryRow(t.Context(), "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('tool_input_trigram_fts','tool_result_trigram_fts','tool_event_trigram_fts')").Scan(&count))
+	require.Equal(t, 3, count)
 }
 
 func TestToolSubstringPendingUpgradeRestart(t *testing.T) {
@@ -1364,7 +1406,8 @@ func TestToolSubstringPendingUpgradeRestart(t *testing.T) {
 	d, err = Open(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = d.Close() })
-	requireToolSubstringAbsent(t, d)
+	requireToolSubstringRetired(t, d)
+	requireToolSubstringTables(t, d)
 	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index) VALUES('s',0,'','stdout','success','newneedle',9,0)`)
 	require.NoError(t, err)
 	assert.Len(t, substringHits(t, d, ContentSearchFilter{Pattern: "newneedle", Sources: []string{"tool_result"}, Limit: 10}), 1)

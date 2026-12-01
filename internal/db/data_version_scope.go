@@ -316,7 +316,7 @@ func promoteUnaffectedSessions(
 }
 
 // dropPendingToolSubstringIndex removes write triggers only if stored sessions
-// still need a reparse for a scoped version.
+// still need a reparse for a scoped version. The tables are removed after the reparse.
 func dropPendingToolSubstringIndex(ctx context.Context, tx *sql.Tx) error {
 	var target int
 	if err := tx.QueryRowContext(ctx, "SELECT value FROM stats WHERE key=?", scopedUpgradePendingKey).Scan(&target); err != nil {
@@ -353,7 +353,7 @@ func dropPendingToolSubstringIndex(ctx context.Context, tx *sql.Tx) error {
 	if err != nil || !affected {
 		return err
 	}
-	for _, stmt := range dropToolSubstringSQL() {
+	for _, stmt := range dropToolSubstringTriggersSQL() {
 		if _, err := tx.ExecContext(ctx, stmt); err != nil {
 			return err
 		}

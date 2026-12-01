@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/service"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -107,11 +108,20 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			var seed bytes.Buffer
 			require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &seed))
 			if tc.scoped {
-				const oldVersion = 188
-				require.NotEmpty(t, db.ScopedDataVersionProviders(oldVersion, 189),
+				const oldVersion = 197
+				require.NotEmpty(t, db.ScopedDataVersionProviders(oldVersion, 198),
 					"fixture must exercise a scoped parser upgrade")
 				require.Equal(t, 202, db.CurrentDataVersion(), "update fixture for the latest parser upgrade")
+				archive, err := db.Open(t.Context(), cfg.DBPath)
+				require.NoError(t, err)
+				require.NoError(t, archive.RepairMessageFTS(t.Context()))
+				require.NoError(t, archive.Close())
 				conn, err := sql.Open("sqlite3", cfg.DBPath)
+				require.NoError(t, err)
+				var ready string
+				require.NoError(t, conn.QueryRowContext(t.Context(), `SELECT value FROM stats WHERE key='tool_substring_index_ready'`).Scan(&ready))
+				require.Equal(t, "1:ready", ready)
+				_, err = conn.ExecContext(t.Context(), `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index) VALUES(?,0,'','stdout','success','old-tool-needle',15,0)`, sessionID)
 				require.NoError(t, err)
 				_, err = conn.ExecContext(t.Context(), `UPDATE messages SET content='old transcript' WHERE session_id IN (SELECT id FROM sessions WHERE agent='claude') AND content LIKE 'visible-seed-%'`)
 				require.NoError(t, err)
@@ -172,6 +182,22 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				contents := restartContents(t, base+"/api/v1/sessions/"+sessionID+"/messages")
 				require.Contains(t, contents, "old transcript")
 				assert.NotContains(t, contents, sessionID)
+				var result service.ContentSearchResult
+				body := restartGet(t, base+"/api/v1/search/content?pattern=old-tool-needle&mode=substring&in=tool_result")
+				require.NoError(t, json.Unmarshal([]byte(body), &result))
+				require.Len(t, result.Matches, 1)
+				assert.Equal(t, sessionID, result.Matches[0].SessionID)
+				assert.Contains(t, result.Matches[0].Snippet, "old-tool-needle")
+				conn, err := sql.Open("sqlite3", "file:"+cfg.DBPath+"?mode=ro")
+				require.NoError(t, err)
+				var tables, triggers, state int
+				require.NoError(t, conn.QueryRowContext(t.Context(), `SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('tool_input_trigram_fts','tool_result_trigram_fts','tool_event_trigram_fts')`).Scan(&tables))
+				require.NoError(t, conn.QueryRowContext(t.Context(), `SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name IN ('tool_input_trigram_fts_ai','tool_input_trigram_fts_ad','tool_input_trigram_fts_au','tool_result_trigram_fts_ai','tool_result_trigram_fts_ad','tool_result_trigram_fts_au','tool_event_trigram_fts_ai','tool_event_trigram_fts_ad','tool_event_trigram_fts_au')`).Scan(&triggers))
+				require.NoError(t, conn.QueryRowContext(t.Context(), `SELECT count(*) FROM stats WHERE key='tool_substring_index_ready'`).Scan(&state))
+				assert.Equal(t, 3, tables)
+				assert.Zero(t, triggers)
+				assert.Zero(t, state)
+				require.NoError(t, conn.Close())
 			}
 			if tc.scoped && !tc.persisted && !tc.fail {
 				require.Eventually(t, func() bool {
