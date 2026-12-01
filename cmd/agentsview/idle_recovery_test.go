@@ -55,6 +55,7 @@ func TestExportReportingWakesIdleDaemon(t *testing.T) {
 				message := testjsonl.GeminiAssistantMsg("reply", "2026-08-09T10:01:00Z", "hello", &testjsonl.GeminiMsgOpts{Model: "gemini-test"})
 				message["tokens"] = map[string]int{"input": 700, "output": 50}
 				require.NoError(t, os.WriteFile(path, []byte(testjsonl.GeminiSessionJSON(id, "project", "2026-08-09T10:00:00Z", "2026-08-09T10:01:00Z", []map[string]any{message})), 0o644))
+				collectWhilePaused(ingestion, path)
 			}
 			ts := serveIngestionArchive(t, cfg, database, engine, ingestion)
 			ep := serverEndpoint(t, ts)
@@ -118,9 +119,9 @@ func TestExportReportingRetriesFailedSync(t *testing.T) {
 	var attempts atomic.Int32
 	ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/api/v1/codex-cloud/status":
-			http.NotFound(w, r)
 		case "/api/v1/sync":
+			assert.Equal(t, "true", r.URL.Query().Get("changes_only"))
+			assert.Equal(t, "true", r.URL.Query().Get("wait"))
 			if attempts.Add(1) <= 2 {
 				w.Header().Set("Content-Type", "text/event-stream")
 				_, _ = io.WriteString(w, "event: error\ndata: {\"error\":\"source sync failed\"}\n\n")
@@ -147,9 +148,7 @@ func TestExportReportingRetriesFailedSync(t *testing.T) {
 		}
 	}
 	assert.EqualValues(t, 3, attempts.Load())
-}
 
-func TestExportReportingIncompleteSync(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		stats agentsync.SyncStats

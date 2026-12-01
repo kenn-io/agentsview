@@ -307,7 +307,7 @@ func syncReportingArchive(ctx context.Context, cfg config.Config) error {
 	if rt.NoSync {
 		return nil
 	}
-	stats, err := runDaemonSync(ctx, transportFromRuntime(rt), cfg.AuthToken, false, false, nil)
+	stats, err := runDaemonSync(ctx, transportFromRuntime(rt), cfg.AuthToken, false, true, nil)
 	if err == nil && !stats.ProcessingComplete() {
 		err = errors.New("daemon source sync did not finish successfully")
 	}
