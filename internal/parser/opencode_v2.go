@@ -238,23 +238,40 @@ func openCodeV2AggregateSQL(format openCodeProjectionFormat, parts openCodeProje
 	) v ON v.session_id = s.id`, orderColumn)
 	}
 	partMaxAgg := "0"
+	singlePartMax := "0"
+	partTimeExpr := "0"
 	if parts.hasTimeUpdated {
-		partMaxAgg = "COALESCE(MAX(time_updated), 0)"
+		partMaxAgg = "COALESCE(MAX(ptime), 0)"
+		singlePartMax = "COALESCE((SELECT MAX(time_updated) FROM session_part WHERE session_id = s.id), 0)"
+		partTimeExpr = "time_updated"
+	}
+	partIDExpr := "CAST(rowid AS TEXT)"
+	if parts.hasID {
+		partIDExpr = "id"
+	} else if parts.hasOrdinal {
+		partIDExpr = "message_id || ':' || ordinal"
+	}
+	partOrderExpr := "rowid"
+	if parts.hasOrdinal {
+		partOrderExpr = "ordinal"
+	} else if parts.hasTimeCreated {
+		partOrderExpr = "time_created"
 	}
 	if single {
 		return fmt.Sprintf(`, MAX(
 		COALESCE((SELECT MAX(time_updated) FROM session_message WHERE session_id = s.id), 0),
-		(SELECT %s FROM session_part WHERE session_id = s.id)
+		%s
 	),
 	(SELECT COUNT(*) FROM session_message WHERE session_id = s.id) + (SELECT COUNT(*) FROM session_part WHERE session_id = s.id),
 	(SELECT COALESCE(group_concat(id || ':' || ordering || ':' || time_updated), '')
 	 FROM (SELECT id, %s AS ordering, time_updated FROM session_message WHERE session_id = s.id ORDER BY id)) ||
 	CASE WHEN (SELECT COUNT(*) FROM session_part WHERE session_id = s.id) > 0
-		THEN '|parts:' || (SELECT COUNT(*) FROM session_part WHERE session_id = s.id) || ':' || (SELECT %s FROM session_part WHERE session_id = s.id)
+		THEN '|parts:' || (SELECT COALESCE(group_concat(pid || ':' || pord || ':' || ptime), '')
+		 FROM (SELECT %s AS pid, %s AS pord, %s AS ptime FROM session_part WHERE session_id = s.id ORDER BY pid, pord))
 		ELSE ''
-	END`, partMaxAgg, orderColumn, partMaxAgg), ""
+	END`, singlePartMax, orderColumn, partIDExpr, partOrderExpr, partTimeExpr), ""
 	}
-	return `, MAX(COALESCE(v.mx, 0), COALESCE(vp.pmx, 0)), COALESCE(v.n, 0) + COALESCE(vp.pn, 0), COALESCE(v.ident, '') || CASE WHEN COALESCE(vp.pn, 0) > 0 THEN '|parts:' || vp.pn || ':' || COALESCE(vp.pmx, 0) ELSE '' END`, fmt.Sprintf(`
+	return `, MAX(COALESCE(v.mx, 0), COALESCE(vp.pmx, 0)), COALESCE(v.n, 0) + COALESCE(vp.pn, 0), COALESCE(v.ident, '') || CASE WHEN COALESCE(vp.pn, 0) > 0 THEN '|parts:' || COALESCE(vp.pident, '') ELSE '' END`, fmt.Sprintf(`
 	LEFT JOIN (
 		SELECT session_id, MAX(time_updated) mx, COUNT(*) n,
 		       group_concat(id || ':' || ordering || ':' || time_updated) ident
@@ -262,10 +279,11 @@ func openCodeV2AggregateSQL(format openCodeProjectionFormat, parts openCodeProje
 		GROUP BY session_id
 	) v ON v.session_id = s.id
 	LEFT JOIN (
-		SELECT session_id, COUNT(*) pn, %s pmx
-		FROM session_part
+		SELECT session_id, COUNT(*) pn, %s pmx,
+		       group_concat(pid || ':' || pord || ':' || ptime) pident
+		FROM (SELECT session_id, %s AS pid, %s AS pord, %s AS ptime FROM session_part ORDER BY session_id, pid, pord)
 		GROUP BY session_id
-	) vp ON vp.session_id = s.id`, orderColumn, partMaxAgg)
+	) vp ON vp.session_id = s.id`, orderColumn, partMaxAgg, partIDExpr, partOrderExpr, partTimeExpr)
 }
 
 type openCodeV2Message struct {
@@ -368,6 +386,26 @@ func openCodeV2ErrorMessage(raw jsontext.Value) string {
 	return ""
 }
 
+func ensureOpenCodePartType(raw, partType string) string {
+	if extractOpenCodePartType(raw) == partType {
+		return raw
+	}
+	var obj map[string]jsontext.Value
+	if err := json.Unmarshal([]byte(raw), &obj, jsontext.AllowInvalidUTF8(true)); err != nil || obj == nil {
+		return raw
+	}
+	encodedType, err := json.Marshal(partType)
+	if err != nil {
+		return raw
+	}
+	obj["type"] = jsontext.Value(encodedType)
+	updated, err := json.Marshal(obj, jsontext.AllowInvalidUTF8(true))
+	if err != nil {
+		return raw
+	}
+	return string(updated)
+}
+
 func loadOpenCodeV2Parts(
 	ctx context.Context,
 	db *sql.DB,
@@ -422,7 +460,7 @@ func loadOpenCodeV2Parts(
 		if item.Type == "step-finish" {
 			rawByMsg[msgID] = append(rawByMsg[msgID], openCodePartRow{
 				messageID: msgID,
-				data:      raw,
+				data:      ensureOpenCodePartType(raw, "step-finish"),
 			})
 		}
 	}

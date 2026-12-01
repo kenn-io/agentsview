@@ -733,4 +733,71 @@ CREATE TABLE session_part (
 	require.NoError(t, err)
 	require.Len(t, updatedMsgs, 4)
 	assert.Contains(t, updatedMsgs[1].Content, "Updated summary")
+
+	// Updating another part's timestamp without changing MAX(time_updated) still changes ChildDigest.
+	_, err = writer.ExecContext(t.Context(), `UPDATE session_part SET time_updated = 1700000005000,
+		data = '{"id":"prt_1","type":"reasoning","text":"Updated reasoning"}' WHERE id = 'prt_1'`)
+	require.NoError(t, err)
+
+	tieMeta, err := ListOpenCodeSessionMeta(t.Context(), path)
+	require.NoError(t, err)
+	require.Len(t, tieMeta, 1)
+	assert.Equal(t, afterMeta[0].FileMtime, tieMeta[0].FileMtime)
+	assert.NotEqual(t, afterMeta[0].ChildDigest, tieMeta[0].ChildDigest)
+
+	tieMtime, tieDigest, _, err := openCodeSessionCompositeMtime(t.Context(), writer, path, "ses_parts")
+	require.NoError(t, err)
+	assert.Equal(t, tieMeta[0].FileMtime, tieMtime*1_000_000)
+	assert.Equal(t, tieMeta[0].ChildDigest, tieDigest)
+}
+
+func TestOpenCodeV2SessionPartColumnOnlyStepFinishAndMinimalSchema(t *testing.T) {
+	path, seed, writer := newTestDB(t)
+	t.Cleanup(func() { writer.Close() })
+	seed.AddProject("project-a", "/workspace/project-a")
+	seed.AddSession("ses_parts_only", "project-a", "", "Step finish", 1700000000000, 1700000002000)
+	seed.AddSession("ses_inline_only", "project-a", "", "No parts", 1700000000000, 1700000001000)
+
+	// session_part without time_updated column, and type stored only in table column.
+	_, err := writer.ExecContext(t.Context(), openCodeV2TestSchema+`
+CREATE TABLE session_part (
+	session_id TEXT NOT NULL,
+	message_id TEXT NOT NULL,
+	ordinal INTEGER NOT NULL,
+	type TEXT NOT NULL,
+	data TEXT NOT NULL
+);`)
+	require.NoError(t, err)
+
+	_, err = writer.ExecContext(t.Context(), `INSERT INTO session_message VALUES
+		('msg_u1', 'ses_parts_only', 'user', 1, 1700000000000, 1700000000000, '{"text":"Run"}'),
+		('msg_a1', 'ses_parts_only', 'assistant', 2, 1700000001000, 1700000001000, '{"model":{"id":"gpt-5.4"},"content":[]}'),
+		('msg_u2', 'ses_inline_only', 'user', 1, 1700000000000, 1700000000000, '{"text":"Hi"}')`)
+	require.NoError(t, err)
+
+	_, err = writer.ExecContext(t.Context(), `INSERT INTO session_part VALUES
+		('ses_parts_only', 'msg_a1', 0, 'step-finish', '{"tokens":{"input":12,"output":8,"reasoning":2,"cache":{"read":4,"write":0}},"cost":0.0025}')`)
+	require.NoError(t, err)
+
+	// Single-session composite mtime and full discovery must both succeed and agree even when a session has 0 parts.
+	metas, err := ListOpenCodeSessionMeta(t.Context(), path)
+	require.NoError(t, err)
+	require.Len(t, metas, 2)
+	for _, meta := range metas {
+		mtime, digest, composite, err := openCodeSessionCompositeMtime(t.Context(), writer, path, meta.SessionID)
+		require.NoError(t, err)
+		assert.True(t, composite)
+		assert.Equal(t, meta.FileMtime, mtime*1_000_000)
+		assert.Equal(t, meta.ChildDigest, digest)
+	}
+
+	_, msgs, err := parseOpenCodeDBSession(path, "ses_parts_only", "host-a")
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	assert.JSONEq(t, `{"input_tokens":12,"output_tokens":10,"reasoning_tokens":2,"cache_read_input_tokens":4,"cache_creation_input_tokens":0,"recorded_cost_microdollars":2500}`, string(msgs[1].TokenUsage))
+	assert.Equal(t, 10, msgs[1].OutputTokens)
+	assert.Equal(t, 16, msgs[1].ContextTokens)
+	cost, ok := msgs[1].RecordedCost()
+	require.True(t, ok)
+	assert.Equal(t, int64(2500), cost.Microdollars)
 }
