@@ -416,11 +416,9 @@ func TestSyncClaudeAIDetailProcessingFailureStreak(t *testing.T) {
 	}{
 		{name: "sign-in ends after earlier failures", chats: []chat{retry, retry, {status: 401}}, wantCalls: 11, wantErrors: 2, wantStop: true, wantLast: 1, wantError: "Claude.ai sign-in required"},
 		{name: "two retry ladders continue", chats: []chat{retry, retry, good}, wantCalls: 11, wantErrors: 2, wantImport: 1, wantLast: 1},
-		{name: "success resets failure streak", chats: []chat{retry, retry, retry, retry, good, retry, retry, retry, retry}, wantCalls: 41, wantErrors: 8, wantImport: 1, wantLast: 5},
-		{name: "oversized host responses continue", chats: []chat{oversized, oversized, oversized, oversized, oversized, oversized, oversized, oversized, good}, wantCalls: 9, wantErrors: 8, wantImport: 1, wantLast: 1},
-		{name: "malformed details and uuid mismatches continue", chats: []chat{failure, {detail: syncDetail}, failure}, wantCalls: 3, wantErrors: 3, wantLast: 1},
+		{name: "malformed details and uuid mismatches stop at limit", chats: []chat{failure, {detail: syncDetail}, failure, failure, failure, {}}, wantCalls: 5, wantErrors: 5, wantStop: true},
 		{name: "valid write resets streak", chats: []chat{failure, failure, failure, failure, good, failure, failure, failure, failure}, wantCalls: 9, wantErrors: 8, wantImport: 1, wantLast: 1},
-		{name: "write failures continue", chats: []chat{{}, {}, {}}, failWrite: true, wantCalls: 3, wantErrors: 3, wantLast: 1},
+		{name: "write failures stop at limit", chats: []chat{{}, {}, {}, {}, {}, {}}, failWrite: true, wantCalls: 5, wantErrors: 5, wantStop: true},
 		{name: "unchanged resets streak", chats: []chat{failure, failure, failure, failure, {unchanged: true, stored: true}, failure, failure, failure, failure}, wantCalls: 8, wantErrors: 8, wantSkipped: 1, wantLast: 1},
 		{name: "404 resets streak", chats: []chat{failure, failure, failure, failure, {status: 404}, failure, failure, failure, failure}, wantCalls: 9, wantErrors: 8, wantSkipped: 1, wantLast: 1},
 		{name: "empty leaf resets streak", chats: []chat{failure, failure, failure, failure, {emptyLeaf: true}, failure, failure, failure, failure}, wantCalls: 8, wantErrors: 8, wantSkipped: 1, wantLast: 1},

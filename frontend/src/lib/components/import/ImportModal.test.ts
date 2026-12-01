@@ -254,25 +254,16 @@ it("shows a result or failure that arrived while the dialog was closed, until th
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-it("counts failed chats in a completed Sync total", async () => {
-  const partial = { imported: 0, updated: 40, skipped: 0, errors: 2 };
-  syncBrowser.mockImplementationOnce(async (_platform, _host, callbacks) => {
-    callbacks.onProgress(partial);
-    return partial;
-  });
-  render(ImportModal, props());
-  await clickSync();
-  await waitFor(() => expect(screen.getByText("42 conversations processed")).toBeTruthy());
-  expect(screen.getByText("40")).toBeTruthy();
-  expect(screen.getByText("2")).toBeTruthy();
-});
-
-it("reuses results and returns to Ready with Import more", async () => {
+it.each([
+  { result: stats, total: 312, counts: ["12", "3", "297"] },
+  { result: { imported: 0, updated: 40, skipped: 0, errors: 2 }, total: 42, counts: ["40", "2"] },
+])("reuses results and returns to Ready with Import more", async ({ result, total, counts }) => {
+  syncBrowser.mockResolvedValueOnce(result);
   const p = props();
   render(ImportModal, p);
   await clickSync();
-  await waitFor(() => expect(screen.getByText("312 conversations processed")).toBeTruthy());
-  for (const count of ["12", "3", "297"]) expect(screen.getByText(count)).toBeTruthy();
+  await waitFor(() => expect(screen.getByText(`${total} conversations processed`)).toBeTruthy());
+  for (const count of counts) expect(screen.getByText(count)).toBeTruthy();
   expect(p.onimported).toHaveBeenCalledOnce();
   await fireEvent.click(screen.getByRole("button", { name: "Import more" }));
   expect(screen.getByText("Connected")).toBeTruthy();
