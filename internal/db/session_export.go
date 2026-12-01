@@ -246,9 +246,6 @@ func (db *DB) exportAllSessionSummaries(
 	afterPage func(int, *sql.Tx) error,
 	observe func(string, []any),
 ) ([]SessionExportResult, error) {
-	if opts.SchemaVersion == export.SessionSummaryIDOrderSchemaVersion {
-		return nil, errors.New("complete session export requires schema version 7")
-	}
 	if ctx == nil {
 		ctx = context.Background()
 	}

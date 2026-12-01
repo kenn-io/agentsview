@@ -1862,15 +1862,13 @@ func TestAllSessionExportHonorsCancellation(t *testing.T) {
 	assert.ErrorIs(t, err, context.Canceled)
 }
 
-func TestSessionExportIDOrderEmptyAndAll(t *testing.T) {
+func TestSessionExportIDOrderEmpty(t *testing.T) {
 	d := testSessionExportDB(t)
 	opts := SessionExportOptions{SchemaVersion: export.SessionSummaryIDOrderSchemaVersion}
 	result, err := d.ExportSessionSummaries(t.Context(), opts)
 	require.NoError(t, err)
 	assert.Equal(t, export.SessionSummaryIDOrderSchemaVersion, result.SchemaVersion)
 	assert.Empty(t, result.Rows)
-	_, err = d.ExportAllSessionSummaries(t.Context(), opts)
-	require.Error(t, err)
 }
 
 func TestSessionExportIDOrderContinuesDuringActivity(t *testing.T) {
