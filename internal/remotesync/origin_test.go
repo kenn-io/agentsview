@@ -59,7 +59,7 @@ func TestPrepareWarnsWhenRemoteSendsNoIdentity(t *testing.T) {
 				require.Len(t, warnings, 1)
 				assert.Contains(t, warnings[0], `remote "devbox"`)
 				assert.Contains(t, warnings[0], "counted twice")
-				assert.Contains(t, warnings[0], `Upgrade AgentsView on "devbox"`)
+				assert.Contains(t, warnings[0], `Install or upgrade AgentsView on "devbox", then run "agentsview sync" there once`)
 				targets.InstallationID = identity
 				warnings = nil
 				prepared, err = hs.Prepare(t.Context())
@@ -99,7 +99,7 @@ func TestPrepareWarnsAboutReservedRemoteName(t *testing.T) {
 	require.NoError(t, prepared.Close())
 	require.Len(t, warnings, 1)
 	assert.Contains(t, warnings[0], "Rename this remote")
-	assert.Contains(t, warnings[0], "upgrade AgentsView")
+	assert.Contains(t, warnings[0], `install or upgrade AgentsView on it and run "agentsview sync" there once`)
 }
 
 // The collector records the installation identity the remote reports, so
