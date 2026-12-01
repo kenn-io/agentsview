@@ -281,7 +281,7 @@ func TestPruneConversationTombstonesStopsOnReplacedArchive(t *testing.T) {
 	ctx := t.Context()
 	_, _, head, err := d.readConversationChurnState(ctx)
 	require.NoError(t, err)
-	state := conversationChurnScan{Version: conversationChurnVersion, Head: head, Session: "chat", Cutoff: head}
+	state := conversationChurnScan{Version: conversationChurnVersion, Head: head, Session: "chat"}
 	for _, tc := range []struct {
 		name string
 		run  func() error
@@ -300,8 +300,8 @@ func TestPruneConversationTombstonesStopsOnReplacedArchive(t *testing.T) {
 			return err
 		}},
 		{"save", func() error { return d.saveConversationChurn(ctx, "an-earlier-generation", state) }},
-		{"cutoff", func() error {
-			_, err := d.conversationChurnCutoff(ctx, "an-earlier-generation", "chat", head, 1)
+		{"eligibility", func() error {
+			_, err := d.conversationChurnEligible(ctx, "an-earlier-generation", "chat", head, 1)
 			return err
 		}},
 	} {
@@ -427,7 +427,7 @@ func TestPruneChurnedConversationTombstonesState(t *testing.T) {
 		{"broken", "invalid conversation churn scan"},
 		{`{}`, "invalid conversation churn scan"},
 		{`{"version":1,"scan":9,"head":1}`, "invalid conversation churn scan"},
-		{`{"version":1,"scan":0,"head":1,"session":"chat"}`, "invalid conversation churn scan"},
+		{`{"version":1,"scan":0,"head":0,"session":"chat"}`, "invalid conversation churn scan"},
 		{`{"version":2,"head":"invalid"}`, "unsupported conversation churn scan version"},
 	} {
 		t.Run(tc.raw, func(t *testing.T) {
@@ -569,13 +569,9 @@ func TestConversationChurnCutoffThresholds(t *testing.T) {
 			}
 			_, generation, head, err := d.readConversationChurnState(ctx)
 			require.NoError(t, err)
-			cutoff, err := d.conversationChurnCutoff(ctx, generation, "chat", head, conversationChurnRatio)
+			eligible, err := d.conversationChurnEligible(ctx, generation, "chat", head, conversationChurnRatio)
 			require.NoError(t, err)
-			if tc.want {
-				assert.Positive(t, cutoff)
-			} else {
-				assert.Zero(t, cutoff)
-			}
+			assert.Equal(t, tc.want, eligible)
 		})
 	}
 }
@@ -673,7 +669,7 @@ func TestPruneChurnedConversationTombstonesKeepsNewerLowRowID(t *testing.T) {
 	_, err = d.getWriter().ExecContext(ctx, `UPDATE conversation_messages SET removed=1 WHERE session_id='chat' AND removed=0`)
 	require.NoError(t, err)
 	budget := 1
-	n, done, err := d.deleteChurnedConversationTombstonesLimited(ctx, generation, conversationChurnScan{Session: "chat", Cutoff: cutoff}, &budget)
+	n, done, err := d.deleteChurnedConversationTombstonesLimited(ctx, generation, conversationChurnScan{Session: "chat", Head: cutoff}, &budget)
 	require.NoError(t, err)
 	assert.True(t, done)
 	assert.EqualValues(t, 2, n)
