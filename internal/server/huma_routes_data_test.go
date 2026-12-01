@@ -750,6 +750,7 @@ func TestDataCompactEndpointMapsErrors(t *testing.T) {
 		failure  error
 		status   int
 		retry    string
+		message  string
 		progress bool
 	}{
 		{name: "sync before progress", failure: syncpkg.ErrSyncInProgress, status: http.StatusConflict},
@@ -758,6 +759,8 @@ func TestDataCompactEndpointMapsErrors(t *testing.T) {
 		{name: "canceled after progress", failure: context.Canceled, status: http.StatusInternalServerError, progress: true},
 		{name: "writer closed before progress", failure: db.ErrWriterClosed, status: http.StatusServiceUnavailable, retry: "5"},
 		{name: "writer closed after progress", failure: db.ErrWriterClosed, status: http.StatusServiceUnavailable, retry: "5", progress: true},
+		{name: "recovery required before progress", failure: fmt.Errorf("%w: manifest kept", db.ErrCompactRecoveryRequired), status: http.StatusServiceUnavailable, retry: "5", message: "restart agentsview"},
+		{name: "recovery required after progress", failure: fmt.Errorf("%w: manifest kept", db.ErrCompactRecoveryRequired), status: http.StatusServiceUnavailable, retry: "5", message: "restart agentsview", progress: true},
 	} {
 		for _, accept := range []string{"application/json", "text/event-stream"} {
 			if tt.progress && accept == "application/json" {
@@ -775,6 +778,7 @@ func TestDataCompactEndpointMapsErrors(t *testing.T) {
 				req.Header.Set("Accept", accept)
 				w := httptest.NewRecorder()
 				te.handler.ServeHTTP(w, req)
+				assert.Contains(t, w.Body.String(), tt.message)
 				if accept == "text/event-stream" && tt.progress {
 					assertStatus(t, w, http.StatusOK)
 					assert.Contains(t, w.Body.String(), "event: error")

@@ -146,6 +146,11 @@ type compactSpaceRequirements struct {
 // this archive's staging and manifest paths.
 var ErrCompactInProgress = errors.New("archive compaction already in progress")
 
+// ErrCompactRecoveryRequired reports a failed compaction that left writes
+// barred: only a writable restart's recovery can settle the archive.
+var ErrCompactRecoveryRequired = errors.New(
+	"archive compaction did not finish; saving stays paused until agentsview restarts and recovers the archive")
+
 var compactCoreTables = []string{
 	"sessions",
 	"messages",
@@ -410,11 +415,10 @@ func (db *DB) Compact(ctx context.Context, options CompactOptions) (result Compa
 	return result, nil
 }
 
-func (db *DB) compactLocked(ctx context.Context, op *compactOperation, result *CompactResult) error {
+func (db *DB) compactLocked(ctx context.Context, op *compactOperation, result *CompactResult) (err error) {
 	if err := db.createCompactOperationDir(op); err != nil {
 		return err
 	}
-	var err error
 	if err := db.CloseWriter(); err != nil {
 		primary := fmt.Errorf("close archive writer for compaction: %w", err)
 		_ = os.Remove(op.opDir)
@@ -424,6 +428,14 @@ func (db *DB) compactLocked(ctx context.Context, op *compactOperation, result *C
 		}
 		return primary
 	}
+	op.report("paused", 0, 0)
+	defer func() {
+		if !db.writerClosed.Load() {
+			op.report("resumed", 0, 0)
+		} else if err != nil {
+			err = fmt.Errorf("%w: %w", ErrCompactRecoveryRequired, err)
+		}
+	}()
 
 	result.Before, err = db.EstimateCompact(ctx)
 	if err != nil {

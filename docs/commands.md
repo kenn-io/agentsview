@@ -1214,8 +1214,10 @@ removed, as they would after the daemon's own cleanup.
 Saving continues while the command removes deleted-message records. Writes
 then return a retryable archive-maintenance error until compaction finishes or
 rolls back. Reads continue throughout, except for a brief pause during the
-final swap. The command prints each step on stderr. The build and any fallback
-copies show bytes written every 15 seconds; the build total is an estimate.
+final swap. The command prints each step on stderr, including `Saving paused`
+and `Saving resumed` when writes stop and return, even after a rollback. The
+build and any fallback copies show bytes written every 15 seconds; the build
+total is an estimate.
 
 Where the filesystem supports hard links, the backup and the installed archive
 are links instead of copies, which shortens the pause; otherwise the command
@@ -1225,11 +1227,14 @@ schema, core tables, and checksum without scanning every page.
 If compaction fails or is interrupted partway through, the archive stays safe.
 A recovery manifest named `compact-recovery.json` beside the database records
 the operation, and the next writable start finishes or rolls back the
-replacement before opening the archive. Until that happens, the daemon can keep
-refusing writes with an error naming the manifest; restarting the daemon
-resolves it. Once a compaction commits, recovery only cleans up leftover
-staging files and never replaces the archive, so sessions ingested afterward
-stay safe. Do not delete the manifest or database files by hand.
+replacement before opening the archive. When a failed compaction leaves that
+manifest in place, the command says saving stays paused and asks you to
+restart agentsview; until then, the daemon refuses writes. If the connection to
+the daemon drops, the command reports that the outcome, including whether
+saving resumed, is unknown; restarting the daemon resolves it. Once a
+compaction commits, recovery only cleans up leftover staging files and never
+replaces the archive, so sessions ingested afterward stay safe. Do not delete
+the manifest or database files by hand.
 
 ______________________________________________________________________
 

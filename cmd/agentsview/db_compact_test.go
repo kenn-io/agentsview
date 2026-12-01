@@ -110,6 +110,7 @@ func TestRequestDBCompactResponse(t *testing.T) {
 			}
 			if name == "stream without done" {
 				require.ErrorContains(t, err, "compaction outcome is unknown")
+				require.ErrorContains(t, err, "whether saving resumed")
 				var notStarted storage.PushNotStartedError
 				require.NotErrorAs(t, err, &notStarted)
 				return

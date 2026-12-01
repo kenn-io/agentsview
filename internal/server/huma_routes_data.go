@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"reflect"
 	"strings"
@@ -255,6 +256,13 @@ func (s *Server) humaDataCompact(
 		}
 		if errors.Is(err, syncpkg.ErrSyncInProgress) || errors.Is(err, db.ErrCompactInProgress) {
 			return result, apiError(http.StatusConflict, "another archive maintenance operation is already running")
+		}
+		if errors.Is(err, db.ErrCompactRecoveryRequired) {
+			log.Printf("compact local archive error: %v", err)
+			headers := http.Header{}
+			response := writerClosedResponse(headers.Add, false)
+			response.Message = "archive compaction did not finish and saving stays paused; restart agentsview to recover the archive, then retry"
+			return result, huma.ErrorWithHeaders(response, headers)
 		}
 		if errors.Is(err, context.Canceled) {
 			return result, err

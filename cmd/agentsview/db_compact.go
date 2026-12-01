@@ -225,7 +225,7 @@ func requestDBCompact(
 		}
 		result, err := consumeDaemonPushEvents[db.CompactResult](response.Stream200, options.Progress)
 		if incomplete, ok := errors.AsType[storage.PushNotStartedError](err); ok {
-			return result, fmt.Errorf("compaction outcome is unknown; the next writable start attempts recovery if needed: %w", incomplete.Err)
+			return result, fmt.Errorf("lost the daemon's compaction stream, so the compaction outcome is unknown, including whether saving resumed; restart the daemon to finish or roll back an interrupted compaction: %w", incomplete.Err)
 		}
 		return result, err
 	}
@@ -287,12 +287,16 @@ func compactPhaseLabel(phase string) string {
 	switch phase {
 	case "pruning":
 		return "Removing deleted-message records"
+	case "paused":
+		return "Saving paused"
 	case "building":
 		return "Writing compacted copy"
 	case "verifying":
 		return "Checking compacted copy"
 	case "staging":
 		return "Preparing the replacement"
+	case "resumed":
+		return "Saving resumed"
 	default:
 		return phase
 	}

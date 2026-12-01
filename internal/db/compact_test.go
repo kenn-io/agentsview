@@ -186,9 +186,15 @@ func TestCompactKeepsBarrierWhenAbortLeavesManifest(t *testing.T) {
 	defer func() { removeCompactManifest = prevRemove }()
 
 	staging := t.TempDir()
-	_, err = database.Compact(t.Context(), CompactOptions{StagingDir: staging})
+	var phases []string
+	_, err = database.Compact(t.Context(), CompactOptions{StagingDir: staging, Progress: func(p CompactProgress) {
+		phases = append(phases, p.Phase)
+	}})
 	require.ErrorIs(t, err, injected)
+	require.ErrorIs(t, err, ErrCompactRecoveryRequired)
 	require.ErrorContains(t, err, "writes stay barred")
+	require.Contains(t, phases, "paused")
+	require.NotContains(t, phases, "resumed")
 	require.FileExists(t, compactManifestPath(database.Path()))
 
 	writeErr := database.Update(t.Context(), func(tx *sql.Tx) error {
@@ -947,5 +953,24 @@ func TestCompactReportsProgressPhases(t *testing.T) {
 		phases = append(phases, p.Phase)
 	}})
 	require.NoError(t, err)
-	require.Equal(t, []string{"pruning", "building", "verifying", "staging"}, phases)
+	require.Equal(t, []string{"pruning", "paused", "building", "verifying", "staging", "resumed"}, phases)
+}
+
+func TestCompactRollbackReportsResumed(t *testing.T) {
+	database := testDB(t)
+	compactTestHookAfterInstall = func() {
+		// A non-empty directory at the manifest's temporary path makes the
+		// commit record fail, forcing the rollback.
+		blocker := compactManifestPath(database.Path()) + ".tmp"
+		assert.NoError(t, os.MkdirAll(filepath.Join(blocker, "child"), 0o700))
+	}
+	defer func() { compactTestHookAfterInstall = nil }()
+	var phases []string
+	_, err := database.Compact(t.Context(), CompactOptions{StagingDir: t.TempDir(), Progress: func(p CompactProgress) {
+		phases = append(phases, p.Phase)
+	}})
+	require.ErrorContains(t, err, "record committed archive compaction")
+	require.NotErrorIs(t, err, ErrCompactRecoveryRequired)
+	require.Equal(t, "resumed", phases[len(phases)-1])
+	require.NoError(t, database.UpsertProviderStatHash(t.Context(), parser.AgentCodex, "probe.jsonl", 1))
 }
