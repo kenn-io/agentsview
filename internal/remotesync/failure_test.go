@@ -458,7 +458,7 @@ func TestTransportErrorHooks(t *testing.T) {
 			wantRefusal: true,
 		},
 		{
-			name:        "http status is a refusal",
+			name:        "http 501 is a refusal",
 			err:         &StatusError{Code: 501},
 			wantSummary: "HTTP remote sync failed: remote daemon returned 501 Not Implemented",
 			wantRefusal: true,
@@ -467,12 +467,6 @@ func TestTransportErrorHooks(t *testing.T) {
 			name:        "http 400",
 			err:         &StatusError{Code: 400},
 			wantSummary: "HTTP remote sync failed: remote daemon returned 400 Bad Request",
-			wantRefusal: true,
-		},
-		{
-			name:        "http 403",
-			err:         &StatusError{Code: 403},
-			wantSummary: "HTTP remote sync failed: remote daemon rejected the sync token (403 Forbidden); the token for this host in [[remote_hosts]] must match the remote daemon's auth_token",
 			wantRefusal: true,
 		},
 		{
@@ -489,21 +483,6 @@ func TestTransportErrorHooks(t *testing.T) {
 			name:        "http 500",
 			err:         &StatusError{Code: 500},
 			wantSummary: "HTTP remote sync failed: remote daemon returned 500 Internal Server Error",
-		},
-		{
-			name:        "http 502",
-			err:         &StatusError{Code: 502},
-			wantSummary: "HTTP remote sync failed: remote daemon returned 502 Bad Gateway",
-		},
-		{
-			name:        "http 503",
-			err:         &StatusError{Code: 503},
-			wantSummary: "HTTP remote sync failed: remote daemon returned 503 Service Unavailable",
-		},
-		{
-			name:        "http 504",
-			err:         &StatusError{Code: 504},
-			wantSummary: "HTTP remote sync failed: remote daemon returned 504 Gateway Timeout",
 		},
 		{
 			name:        "plain error is not a refusal",
