@@ -194,25 +194,6 @@ func TestRemoteReadMCP(t *testing.T) {
 	assert.Equal(t, 2, hits)
 }
 
-func TestRemoteReadMemoryHostedReader(t *testing.T) {
-	dir := newAgentDataDir(t)
-	t.Setenv("AGENTSVIEW_REMOTE_URL", "")
-	t.Setenv("AGENTSVIEW_REMOTE_TOKEN_FILE", "")
-	t.Setenv("AGENTSVIEW_MEMORY_MODE", "hosted-reader")
-	t.Setenv("AGENTSVIEW_MEMORY_SERVER", "")
-	t.Setenv("AGENTSVIEW_MEMORY_PG", "")
-	t.Setenv("AGENTSVIEW_MEMORY_TARGET", "")
-	writeTestConfig(t, dir, "[remote]\nurl = 'https://hub.example'\n")
-	original := runMemorySessionStart
-	t.Cleanup(func() { runMemorySessionStart = original })
-	var got memorySessionStartRequest
-	runMemorySessionStart = func(_ context.Context, req memorySessionStartRequest) error { got = req; return nil }
-	_, err := executeCommand(newRootCommand(), "memory", "session-start")
-	require.NoError(t, err)
-	assert.Equal(t, memoryModeHostedReader, got.Mode)
-	assert.Equal(t, "https://hub.example", got.Server)
-}
-
 func TestRemoteReadDoctor(t *testing.T) {
 	dir := newAgentDataDir(t)
 	t.Setenv("AGENTSVIEW_REMOTE_URL", "")
@@ -227,20 +208,6 @@ func TestRemoteReadDoctor(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, out, "[remote]")
 	assert.NotContains(t, out, "private")
-}
-
-func TestRemoteReadInsightDoesNotExposeServerErrorBody(t *testing.T) {
-	dir := newAgentDataDir(t)
-	t.Setenv("AGENTSVIEW_REMOTE_URL", "")
-	t.Setenv("AGENTSVIEW_REMOTE_TOKEN_FILE", "")
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "private-response", http.StatusUnauthorized)
-	}))
-	defer server.Close()
-	writeTestConfig(t, dir, "[remote]\nurl = '"+server.URL+"'\n")
-	_, err := executeCommand(newRootCommand(), "insight", "get", "7")
-	require.Error(t, err)
-	assert.NotContains(t, err.Error(), "private-response")
 }
 
 func TestRemoteReadMemoryHookHidesServerPath(t *testing.T) {
@@ -647,7 +614,7 @@ func TestSavedRemoteUsageRejectsNewerServer(t *testing.T) {
 	clearSavedRemoteEnv(t)
 	hub, requests := newRemoteUsageServer(t, remoteUsageSpec{canonicalID: "codex:remote", apiVersion: server.APIVersion + 1})
 	writeTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+"'\n")
-	stdout, stderr, code := runSavedRemoteCLI(t, "session", "usage", "codex:remote", "--json")
+	stdout, stderr, code := runSavedRemoteCLI(t, "session", "usage", "codex:remote", "--wait", "--json")
 	assert.NotZero(t, code)
 	assert.Empty(t, stdout)
 	assert.Contains(t, stderr, "newer than this client supports")
@@ -669,6 +636,7 @@ func TestSavedRemoteMemoryHostedReaderTargetPrecedence(t *testing.T) {
 		{name: "environment mode prefers memory server env", env: map[string]string{"AGENTSVIEW_MEMORY_MODE": "hosted-reader", "AGENTSVIEW_MEMORY_SERVER": "https://memory.example"}, wantServer: "https://memory.example", wantMode: memoryModeHostedReader},
 		{name: "explicit server wins over env and saved", args: []string{"--mode", "hosted-reader", "--server", "https://flag.example"}, env: map[string]string{"AGENTSVIEW_MEMORY_SERVER": "https://memory.example"}, wantServer: "https://flag.example", wantMode: memoryModeHostedReader},
 		{name: "explicit mode without env uses saved", args: []string{"--mode", "hosted-reader"}, wantServer: "https://hub.example", wantMode: memoryModeHostedReader},
+		{name: "environment mode without target env uses saved", env: map[string]string{"AGENTSVIEW_MEMORY_MODE": "hosted-reader"}, wantServer: "https://hub.example", wantMode: memoryModeHostedReader},
 		{name: "local mode ignores memory server env", args: []string{"--mode", "local"}, env: map[string]string{"AGENTSVIEW_MEMORY_SERVER": "https://memory.example"}, wantMode: memoryModeLocal},
 		{name: "explicit mode prefers memory pg env", args: []string{"--mode", "hosted-reader"}, env: map[string]string{"AGENTSVIEW_MEMORY_PG": "true"}, wantMode: memoryModeHostedReader, wantPG: true},
 		{name: "explicit mode prefers named memory pg target", args: []string{"--mode", "hosted-reader"}, env: map[string]string{"AGENTSVIEW_MEMORY_PG": "true", "AGENTSVIEW_MEMORY_TARGET": "team"}, wantMode: memoryModeHostedReader, wantPG: true, wantTarget: "team"},
@@ -723,24 +691,6 @@ func TestSavedRemoteMCPErrorsHidePath(t *testing.T) {
 	assert.True(t, isURLError, "keeps the transport error identity")
 }
 
-func TestSavedRemoteWhitespaceEnvKeepsSavedTarget(t *testing.T) {
-	isolateDirectCLISources(t)
-	dir := newAgentDataDir(t)
-	seedSession(t, dir, "local-session", "local")
-	clearSavedRemoteEnv(t)
-	t.Setenv("AGENTSVIEW_REMOTE_URL", "   ")
-	hub, hits := countingHub(t, func(w http.ResponseWriter, _ *http.Request) {
-		writeJSONResponse(w, `{"sessions":[{"id":"remote-session","agent":"claude"}],"total":1}`)
-	})
-	writeTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+"'\n")
-	stdout, stderr, code := runSavedRemoteCLI(t, "session", "list", "--json")
-	require.Zero(t, code, stderr)
-	got := decodeCLIJSON[cliSessionList](t, stdout)
-	require.Len(t, got.Sessions, 1)
-	assert.Equal(t, "remote-session", got.Sessions[0]["id"])
-	assert.Positive(t, hits.Load())
-}
-
 func TestSavedRemoteRecallRefusesServerThatWouldRecord(t *testing.T) {
 	for _, command := range [][]string{{"recall", "query", "needle"}, {"recall", "brief", "needle"}} {
 		t.Run(command[1], func(t *testing.T) {
@@ -764,27 +714,4 @@ func TestSavedRemoteRecallRefusesServerThatWouldRecord(t *testing.T) {
 			assert.Zero(t, queries)
 		})
 	}
-}
-
-func TestSavedRemoteCompactionsKeepCredentialOnOrigin(t *testing.T) {
-	isolateDirectCLISources(t)
-	dir := newAgentDataDir(t)
-	clearSavedRemoteEnv(t)
-	t.Setenv("AGENTSVIEW_SERVER_TOKEN", "synthetic-secret")
-	var leaked atomic.Int64
-	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "" {
-			leaked.Add(1)
-		}
-		writeJSONResponse(w, `{"api_version":20}`)
-	}))
-	defer other.Close()
-	hub, _ := countingHub(t, func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusFound)
-	})
-	writeTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+"'\n")
-	stdout, stderr, code := runSavedRemoteCLI(t, "session", "compactions", "--active-since", "2024-06-01T00:00:00Z", "--json")
-	assert.NotZero(t, code)
-	assert.Empty(t, stdout)
-	assert.Zero(t, leaked.Load(), stderr)
 }

@@ -172,8 +172,11 @@ func resolveSessionUsageBackend(cmd *cobra.Command, noSync bool) (*sessionUsageB
 			if err != nil {
 				return nil, err
 			}
-			if capabilities.APIVersion > server.APIVersion {
-				return nil, fmt.Errorf("server API version %d is newer than this client supports; upgrade the client", capabilities.APIVersion)
+			// A saved target's probe has already refused a newer server.
+			if !savedRemoteSelected(cmd) {
+				if err := servicehttp.RequireKnownAPIVersion(capabilities.APIVersion); err != nil {
+					return nil, err
+				}
 			}
 			minimum := server.UsageWaitAPIVersion
 			if query.OwnOnly || query.NoSync {

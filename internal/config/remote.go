@@ -3,7 +3,6 @@ package config
 import (
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -91,20 +90,8 @@ func (c RemoteConfig) Validate() error {
 		}
 		return nil
 	}
-	u, err := url.Parse(c.URL)
-	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return errors.New("[remote] url must be an http or https URL with a host")
-	}
-	if u.User != nil {
-		return errors.New("[remote] url must not contain credentials")
-	}
-	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return errors.New("[remote] url must not contain query or fragment")
-	}
-	if u.Scheme == "http" && !c.AllowInsecureHTTP && !isLoopbackHost(u.Hostname()) {
-		return errors.New("[remote] url requires https or allow_insecure_http = true")
-	}
-	return nil
+	_, err := validateEndpoint("[remote] url", "allow_insecure_http", c.URL, c.AllowInsecureHTTP, false)
+	return err
 }
 
 // ReadToken applies the common secret-file safety policy to this target.

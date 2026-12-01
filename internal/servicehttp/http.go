@@ -212,14 +212,24 @@ func (b *httpBackend) probeCapabilities(ctx context.Context) (HTTPServerCapabili
 		return HTTPServerCapabilities{}, err
 	}
 	capabilities, err := probeHTTPServerCapabilities(ctx, api)
-	if err == nil && b.sameOrigin && capabilities.APIVersion > service.APIVersion {
-		return HTTPServerCapabilities{}, &newerAPIVersionError{version: capabilities.APIVersion}
+	if err == nil && b.sameOrigin {
+		err = RequireKnownAPIVersion(capabilities.APIVersion)
 	}
-	return capabilities, err
+	if err != nil {
+		return HTTPServerCapabilities{}, err
+	}
+	return capabilities, nil
 }
 
-// newerAPIVersionError reports a server whose API version is newer than this
+// RequireKnownAPIVersion refuses a server whose API version is newer than this
 // client understands.
+func RequireKnownAPIVersion(version int) error {
+	if version > service.APIVersion {
+		return &newerAPIVersionError{version: version}
+	}
+	return nil
+}
+
 type newerAPIVersionError struct{ version int }
 
 func (e *newerAPIVersionError) Error() string {
@@ -1838,11 +1848,8 @@ func (b *httpBackend) errorEndpoint() string {
 	if !b.sameOrigin {
 		return b.baseURL
 	}
-	u, err := url.Parse(b.baseURL)
-	if err != nil || u.Host == "" {
-		return "<redacted endpoint>"
-	}
-	return (&url.URL{Scheme: u.Scheme, Host: u.Host}).String()
+	u, _ := url.Parse(b.baseURL)
+	return apiclient.Origin(u)
 }
 
 // semanticUnavailable keeps a 501's semantic classification. A saved target's

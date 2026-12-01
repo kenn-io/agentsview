@@ -633,13 +633,20 @@ a default remote is configured, `--server-token-file` without `--server` is a
 usage error rather than a local read. Errors from the default remote name the
 problem without the URL path or response body, keeping only a short validation
 message. `recall query` and `recall brief` ask the default remote not to record
-the query. When a command checks the default remote's capabilities, it refuses a
-server whose API version is newer than the client; an explicit `--server` keeps
-its existing behavior. A saved remote's session usage reads recorded usage
-without starting a sync and warns that results may lag. Writes, session watch,
-sync, export and label, insight generation, and aggregate reports keep their
-existing target selection. Use `agentsview doctor remote` to inspect and probe
-the selected target.
+the query.
+
+Reads that already probe the server's capabilities refuse a default remote whose
+API version is newer than the client. These are MCP startup, `doctor remote`,
+session usage and diagnose without `--own-only`, compaction reads,
+hosted-reader memory hooks, and reads that need a newer server feature. Other
+reads send no extra probe. An explicit `--server` keeps its existing behavior.
+
+`session usage` and `session diagnose` read the default remote's recorded usage
+without starting a sync, and warn that results may lag. Writes, `session watch`,
+`sync`, `export` and `label`, `recall import` and `extract`, `why`, friction
+commands, insight generation, and aggregate reports keep their existing target
+selection. Use `agentsview doctor remote` to inspect and probe the selected
+target.
 
 ## Remote Hosts
 

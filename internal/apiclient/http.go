@@ -57,7 +57,7 @@ func (c httpTransport) Do(ctx context.Context, req *http.Request) (*http.Respons
 	response, err := c.Client.Do(req.WithContext(ctx))
 	ObserveArchiveFreshness(ctx, response)
 	if err != nil && c.redact {
-		err = &originError{origin: originOf(req.URL), err: err}
+		err = &originError{origin: Origin(req.URL), err: err}
 	}
 	return response, err
 }
@@ -97,7 +97,9 @@ func (e *originError) Error() string {
 
 func (e *originError) Unwrap() error { return e.err }
 
-func originOf(u *url.URL) string {
+// Origin names u by scheme and host only, for errors that must not show a
+// path, query or credential.
+func Origin(u *url.URL) string {
 	if u == nil || u.Host == "" {
 		return "<redacted endpoint>"
 	}

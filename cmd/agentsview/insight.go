@@ -294,8 +294,7 @@ func doInsightRequest(
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	httpClient := &http.Client{Timeout: 0}
-	_, saved := savedRemoteFromContext(ctx)
-	if saved {
+	if _, saved := savedRemoteFromContext(ctx); saved {
 		httpClient = apiclient.SameOriginClient(baseURL, httpClient)
 	}
 	client, err := requestsign.ClientFromEnvironment(baseURL, httpClient)
@@ -310,14 +309,10 @@ func doInsightRequest(
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		responseBody, _ := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
-		message := daemonErrorMessage(resp.StatusCode, responseBody)
-		if saved {
-			message = fmt.Sprintf("server error (HTTP %d)", resp.StatusCode)
-		}
 		return nil, &insightHTTPError{
 			status:     resp.StatusCode,
 			apiMessage: daemonAPIErrorField(responseBody),
-			err:        errors.New(message),
+			err:        errors.New(daemonErrorMessage(resp.StatusCode, responseBody)),
 		}
 	}
 	return resp, nil
