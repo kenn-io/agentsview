@@ -272,6 +272,9 @@ func openReportingExportDB(
 	if err != nil {
 		return nil, func() {}, fmt.Errorf("loading config: %w", err)
 	}
+	if owned, stale := wakeDaemonIngestion(cmd.Context(), appConfig); owned && stale {
+		return nil, func() {}, cliUnavailableError(fmt.Errorf("local archive %s is not current: the AgentsView daemon has not finished collecting session files", appConfig.DBPath), "retry the export shortly")
+	}
 	database, err := openExportReadOnlyDB(cmd.Context(), appConfig)
 	if err != nil {
 		return nil, func() {}, err

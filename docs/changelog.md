@@ -45,6 +45,9 @@ The latest release is
 - Archive capture works on Windows ReFS volumes whose directory entries lack
   file identity information.
 
+- Reporting exports wake an idle daemon to include recent sessions, and fail
+  when the archive cannot catch up in time.
+
 - Claude Code and Codex can start the AgentsView MCP server when agentsview
   is installed in a folder that isn't on `PATH`, as app managers often do on
   Windows. `agentsview agent setup` now registers the server with

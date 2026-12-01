@@ -685,6 +685,9 @@ all. It does not switch to PostgreSQL or ClickHouse. The local archive is the
 canonical source for the device's reporting payload, deduplication order,
 pricing view, and archive-scoped project keys.
 
+A running daemon catches up before export; if the archive is still stale, the
+command exits with an error so you can retry.
+
 Costs use reported charges when available and catalog estimates otherwise.
 Estimates come from the pricing catalog visible at export time, not the catalog
 revision from when an hour closed. A later pricing update can therefore change

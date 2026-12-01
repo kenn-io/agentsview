@@ -3,12 +3,14 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -20,10 +22,70 @@ import (
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/server"
 	agentsync "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
+
+func TestExportReportingWakesIdleDaemon(t *testing.T) {
+	for _, slow := range []bool{false, true} {
+		name := "fresh"
+		if slow {
+			name = "catch-up exceeds wait budget"
+		}
+		t.Run(name, func(t *testing.T) {
+			dataDir := testDataDir(t)
+			root := t.TempDir()
+			cfg := config.Config{DataDir: dataDir, DBPath: filepath.Join(dataDir, "sessions.db"), Host: "127.0.0.1", AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}}
+			database := dbtest.OpenTestDBAt(t, cfg.DBPath)
+			engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{AgentDirs: cfg.AgentDirs, Machine: "test-machine"})
+			t.Cleanup(engine.Close)
+			engine.SyncAll(t.Context(), nil)
+			ingestion := newDaemonIngestion(t.Context(), cfg, engine, database, server.NewIdleTracker(0, func() {}), nil)
+			t.Cleanup(ingestion.Stop)
+			pauseAfterStartup(t, ingestion)
+			path := reloadGeminiSessionPath(root, "overnight")
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+			message := testjsonl.GeminiAssistantMsg("reply", "2026-08-09T10:01:00Z", "hello", &testjsonl.GeminiMsgOpts{Model: "gemini-test"})
+			message["tokens"] = map[string]int{"input": 700, "output": 50}
+			require.NoError(t, os.WriteFile(path, []byte(testjsonl.GeminiSessionJSON("overnight", "project", "2026-08-09T10:00:00Z", "2026-08-09T10:01:00Z", []map[string]any{message})), 0o644))
+			collectWhilePaused(ingestion, path)
+			ts := serveIngestionArchive(t, cfg, database, engine, ingestion)
+			ep := serverEndpoint(t, ts)
+			_, err := WriteDaemonRuntime(dataDir, ep.Host, ep.Port, "test", false)
+			require.NoError(t, err)
+
+			if slow {
+				entered, release, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
+				defer func() { close(release); <-finished }()
+				go func() {
+					defer close(finished)
+					_ = engine.RunExclusive(func() error { close(entered); <-release; return nil })
+				}()
+				<-entered
+			}
+
+			stdout, _, err := executeExportSessionsCommand(newExportReportingTestRoot(time.Date(2026, 8, 10, 0, 0, 0, 0, time.UTC)), "export", "hour", "2026-08-09-10")
+			if slow {
+				require.Error(t, err)
+				var diagnostic *cliDiagnosticError
+				require.ErrorAs(t, err, &diagnostic)
+				assert.Equal(t, cliUnavailableExitCode, diagnostic.code)
+				assert.ErrorContains(t, err, "is not current")
+				assert.ErrorContains(t, err, cfg.DBPath)
+				assert.Empty(t, stdout)
+				return
+			}
+			require.NoError(t, err)
+			var hour export.ReportingHour
+			require.NoError(t, json.Unmarshal([]byte(stdout), &hour))
+			assert.Equal(t, int64(700), hour.Usage.Totals.InputTokens)
+			assert.Equal(t, int64(50), hour.Usage.Totals.OutputTokens)
+		})
+	}
+}
 
 func TestRestartDoesNotWaitForIdleCatchup(t *testing.T) {
 	f := newIngestionLifecycleFixture(t)
