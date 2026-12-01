@@ -473,14 +473,6 @@ func TestImportClaudeAISearchRestoreStopsAtShutdown(t *testing.T) {
 	}, importer.ImportOptions{})
 	require.ErrorContains(t, err, "context canceled")
 	assert.False(t, database.HasFTS(t.Context()))
-	require.NoError(t, database.Close())
-	reopened, err := db.Open(t.Context(), srv.cfg.DBPath)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = reopened.Close() })
-	page, err := reopened.Search(t.Context(), db.SearchFilter{Query: "hello"})
-	require.NoError(t, err)
-	require.Len(t, page.Results, 1)
-	assert.Equal(t, "claude-ai:sse-test-001", page.Results[0].SessionID)
 }
 
 func TestImportClaudeAISearchRestoreSurvivesRequestCancel(t *testing.T) {

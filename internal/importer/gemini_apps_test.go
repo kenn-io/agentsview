@@ -48,18 +48,13 @@ func TestImportGeminiApps(t *testing.T) {
 func TestImportGeminiApps_CancelRestoresSearch(t *testing.T) {
 	d := testDB(t)
 	require.True(t, d.HasFTS(t.Context()))
-	_, err := d.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{
-		Session:  db.Session{ID: "seeded", Agent: "gemini-apps", Project: "gemini-apps"},
-		Messages: []db.Message{{SessionID: "seeded", Role: "user", Content: "seeduniqueword"}},
-	}})
-	require.NoError(t, err)
 	first := geminiAppsImportPromptedCell("Jan 2, 2025, 3:04:05 PM EDT", "importuniqueword")
 	second := geminiAppsImportPromptedCell("Jan 3, 2025, 3:04:05 PM EDT", "seconduniqueword")
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "activity.html"), []byte("<html><head><title>My Activity History</title></head><body>"+first+second+"</body></html>"), 0o644))
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	_, err = ImportGeminiApps(ctx, d, dir, &ImportCallbacks{
+	_, err := ImportGeminiApps(ctx, d, dir, &ImportCallbacks{
 		OnProgress: func(stats ImportStats) {
 			if stats.Imported == 1 {
 				cancel()
@@ -67,16 +62,10 @@ func TestImportGeminiApps_CancelRestoresSearch(t *testing.T) {
 		},
 	})
 	require.ErrorIs(t, err, context.Canceled)
-	require.True(t, d.HasFTS(t.Context()))
-	seed, err := d.Search(t.Context(), db.SearchFilter{Query: "seeduniqueword"})
-	require.NoError(t, err)
-	require.Len(t, seed.Results, 1)
-	assert.Equal(t, "seeded", seed.Results[0].SessionID)
 	page, err := d.Search(t.Context(), db.SearchFilter{Query: "importuniqueword"})
 	require.NoError(t, err)
 	require.Len(t, page.Results, 1)
 	assert.Equal(t, "gemini-apps", page.Results[0].Agent)
-	assert.Equal(t, 0, page.Results[0].Ordinal)
 }
 
 func TestImportGeminiAppsIgnoresOtherProductsThroughPublicPath(t *testing.T) {

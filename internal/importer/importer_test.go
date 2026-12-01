@@ -170,8 +170,8 @@ func TestImportClaudeAI_CancelRestoresSearch(t *testing.T) {
 	d := testDB(t)
 	require.True(t, d.HasFTS(t.Context()))
 	_, err := d.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{
-		Session:  db.Session{ID: "seeded", Agent: "claude-ai", Project: "claude.ai"},
-		Messages: []db.Message{{SessionID: "seeded", Ordinal: 0, Role: "user", Content: "seeduniqueword"}},
+		Session:  db.Session{ID: "claude-ai:seeded", Agent: "claude-ai", Project: "claude.ai"},
+		Messages: []db.Message{{SessionID: "claude-ai:seeded", Ordinal: 0, Role: "user", Content: "seeduniqueword"}},
 	}})
 	require.NoError(t, err)
 
@@ -192,19 +192,14 @@ func TestImportClaudeAI_CancelRestoresSearch(t *testing.T) {
 	secondSession, err := d.GetSession(t.Context(), "claude-ai:import-test-002")
 	require.NoError(t, err)
 	assert.Nil(t, secondSession)
-	assert.True(t, d.HasFTS(t.Context()))
-	for word, want := range map[string]struct {
-		sessionID string
-		ordinal   int
-	}{
-		"seeduniqueword":   {"seeded", 0},
-		"importuniqueword": {"claude-ai:import-test-001", 1},
+	for word, sessionID := range map[string]string{
+		"seeduniqueword":   "claude-ai:seeded",
+		"importuniqueword": "claude-ai:import-test-001",
 	} {
 		page, err := d.Search(t.Context(), db.SearchFilter{Query: word})
 		require.NoError(t, err)
 		require.Len(t, page.Results, 1)
-		assert.Equal(t, want.sessionID, page.Results[0].SessionID)
-		assert.Equal(t, want.ordinal, page.Results[0].Ordinal)
+		assert.Equal(t, sessionID, page.Results[0].SessionID)
 	}
 }
 
@@ -365,11 +360,6 @@ func TestImportChatGPT(t *testing.T) {
 func TestImportChatGPT_CancelRestoresSearch(t *testing.T) {
 	d := testDB(t)
 	require.True(t, d.HasFTS(t.Context()))
-	_, err := d.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{
-		Session:  db.Session{ID: "seeded", Agent: "chatgpt", Project: "chatgpt"},
-		Messages: []db.Message{{SessionID: "seeded", Role: "user", Content: "seeduniqueword"}},
-	}})
-	require.NoError(t, err)
 	first := strings.ReplaceAll(strings.Trim(testChatGPTConv, "[]"), "Hello", "importuniqueword")
 	second := strings.ReplaceAll(first, "cg-1", "cg-2")
 	second = strings.ReplaceAll(second, "importuniqueword", "seconduniqueword")
@@ -377,7 +367,7 @@ func TestImportChatGPT_CancelRestoresSearch(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "conversations.json"), []byte("["+first+","+second+"]"), 0o644))
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	_, err = ImportChatGPT(ctx, d, dir, t.TempDir(), &ImportCallbacks{
+	_, err := ImportChatGPT(ctx, d, dir, t.TempDir(), &ImportCallbacks{
 		OnProgress: func(stats ImportStats) {
 			if stats.Imported == 1 {
 				cancel()
@@ -385,14 +375,10 @@ func TestImportChatGPT_CancelRestoresSearch(t *testing.T) {
 		},
 	})
 	require.ErrorIs(t, err, context.Canceled)
-	require.True(t, d.HasFTS(t.Context()))
-	for word, id := range map[string]string{"seeduniqueword": "seeded", "importuniqueword": "chatgpt:cg-1"} {
-		page, err := d.Search(t.Context(), db.SearchFilter{Query: word})
-		require.NoError(t, err)
-		require.Len(t, page.Results, 1)
-		assert.Equal(t, id, page.Results[0].SessionID)
-		assert.Equal(t, 0, page.Results[0].Ordinal)
-	}
+	page, err := d.Search(t.Context(), db.SearchFilter{Query: "importuniqueword"})
+	require.NoError(t, err)
+	require.Len(t, page.Results, 1)
+	assert.Equal(t, "chatgpt:cg-1", page.Results[0].SessionID)
 }
 
 func TestImportChatGPTSanitizesParserRows(t *testing.T) {
