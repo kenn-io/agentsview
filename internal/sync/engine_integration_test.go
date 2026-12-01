@@ -16689,6 +16689,41 @@ func TestSyncAllTrashedSessionAppendUsesSkipPath(t *testing.T) {
 	require.Equal(t, 2, full.MessageCount, "MessageCount = %v, want preserved count 2", full)
 }
 
+func TestIncrementalSyncClaudeStartFolderAfterAssistant(t *testing.T) {
+	for _, tc := range []struct{ name, firstFolder, want string }{
+		{"known", "/first", "/first"},
+		{"unknown", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+			env.engine.Close()
+			env.db.SetArchiveContent(config.ArchiveContentUsage)
+			engine := sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {env.claudeDir}},
+				Machine:   "local", ArchiveContent: config.ArchiveContentUsage,
+			})
+			t.Cleanup(engine.Close)
+			path := env.writeClaudeSession(t, "proj", "start-folder.jsonl", testjsonl.NewSessionBuilder().AddClaudeAssistant(tsZero, "reply").String())
+			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+			f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+			require.NoError(t, err)
+			_, err = f.WriteString(testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("first", tsZeroS1, tc.firstFolder)))
+			require.NoError(t, err)
+			require.NoError(t, f.Close())
+			engine.SyncPaths([]string{path})
+			f, err = os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+			require.NoError(t, err)
+			_, err = f.WriteString(testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("later", tsEarly, "/later")))
+			require.NoError(t, err)
+			require.NoError(t, f.Close())
+			engine.SyncPaths([]string{path})
+			var folder string
+			require.NoError(t, env.db.Reader().QueryRowContext(t.Context(), `SELECT start_cwd FROM sessions WHERE id=?`, "start-folder").Scan(&folder))
+			assert.Equal(t, tc.want, folder)
+		})
+	}
+}
+
 func TestIncrementalSync_ClaudeClearOnlyRepairedOnAppend(t *testing.T) {
 	t.Parallel()
 	env := setupTestEnv(t)

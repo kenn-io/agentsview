@@ -355,6 +355,7 @@ func TestParseClaudeSession_Metadata(t *testing.T) {
 			},
 			wantResultLen: 1,
 			wantSession: func(t *testing.T, s ParsedSession) {
+				t.Helper()
 				assert.Empty(t, s.StartCwd)
 				assert.Equal(t, "/later", s.Cwd)
 			},

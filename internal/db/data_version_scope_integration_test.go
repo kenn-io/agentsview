@@ -2855,7 +2855,6 @@ func TestStartFolderScopedUpgradeReparsesInPlace(t *testing.T) {
 				_, err := tx.ExecContext(ctx, `UPDATE sessions SET start_cwd='/stale', data_version=197; PRAGMA user_version=197`)
 				return err
 			}))
-			require.NoError(t, os.WriteFile(source, []byte(body("/corrected")), 0o644))
 			path := database.Path()
 			require.NoError(t, database.Close())
 			database, err = db.OpenIsolated(ctx, path)
@@ -2872,7 +2871,7 @@ func TestStartFolderScopedUpgradeReparsesInPlace(t *testing.T) {
 			}
 			var start string
 			require.NoError(t, database.Reader().QueryRowContext(ctx, `SELECT start_cwd FROM sessions WHERE id=?`, sessionID).Scan(&start))
-			assert.Equal(t, "/corrected", start)
+			assert.Equal(t, "/old", start)
 			assert.Equal(t, 198, database.GetSessionDataVersion(ctx, sessionID))
 		})
 	}

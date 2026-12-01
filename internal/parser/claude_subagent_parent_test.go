@@ -105,12 +105,26 @@ func TestClaudeSubagentContinuationMetadata(t *testing.T) {
 				assert.Equal(t, "cli", result.Session.Entrypoint)
 				assert.Equal(t, "bg", result.Session.SessionKind)
 				assert.Equal(t, "/project/early", result.Session.Cwd)
+				assert.Equal(t, "/project/early", result.Session.StartCwd)
 				assert.Equal(t, "feature", result.Session.GitBranch)
 				assert.Equal(t, []string{launchedID, launchedOther}, result.Session.LaunchedRuns)
 				assert.Equal(t, path, result.Session.File.Path)
 				assert.Equal(t, []string{subagentParentOne, subagentParentTwo}[i], result.Session.ParentSessionID)
 			}
 		})
+	}
+}
+
+func TestClaudeSubagentContinuationUnknownStartCwd(t *testing.T) {
+	root := t.TempDir()
+	project := filepath.Join(root, "project")
+	first := writeSubagentTranscript(t, project, subagentParentOne, "first", "reply", "2026-08-05T03:40:00Z", "2026-08-05T03:41:00Z")
+	second := writeSubagentTranscript(t, project, subagentParentTwo, "second", "reply", "2026-08-05T03:42:00Z", "2026-08-05T03:43:00Z")
+	content, err := os.ReadFile(second)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(second, []byte(strings.Replace(string(content), `"type":"user",`, `"type":"user","cwd":"/later",`, 1)), 0o600))
+	for _, path := range []string{first, second} {
+		assert.Empty(t, parseSubagentTranscript(t, root, path).Session.StartCwd)
 	}
 }
 

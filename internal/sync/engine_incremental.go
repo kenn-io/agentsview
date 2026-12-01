@@ -440,6 +440,11 @@ func (e *Engine) tryIncrementalJSONL(
 		)
 		return processResult{forceReplace: true}, false
 	}
+	// Until a user message is stored, an append may contain the first user
+	// record and its starting folder, including an explicitly unknown folder.
+	if agent == parser.AgentClaude && inc.UserMsgCount == 0 {
+		return processResult{}, false
+	}
 
 	// Persist the same effective file_mtime a full parse would store. Codex
 	// folds in session_index.jsonl (parser.CodexEffectiveMtime),

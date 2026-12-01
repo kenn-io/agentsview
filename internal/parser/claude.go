@@ -523,6 +523,7 @@ func claudeParseFile(
 		sourceVersion:   sourceVersion,
 		cwd:             cwd,
 		startCwd:        startCwd,
+		startCwdSeen:    startCwdSeen,
 		gitBranch:       gitBranch,
 		displayName:     displayName,
 		agentLabel:      agentLabel,
@@ -1720,6 +1721,7 @@ type claudeSessionMeta struct {
 	sourceVersion   string
 	cwd             string
 	startCwd        string
+	startCwdSeen    bool
 	gitBranch       string
 	displayName     string
 	agentLabel      string
@@ -1736,6 +1738,7 @@ func (m claudeSessionMeta) applyTo(sess *ParsedSession) {
 	sess.SourceVersion = m.sourceVersion
 	sess.Cwd = m.cwd
 	sess.StartCwd = m.startCwd
+	sess.claudeStartCwdSeen = m.startCwdSeen
 	sess.GitBranch = m.gitBranch
 	sess.SessionName = m.displayName
 	sess.AgentLabel = m.agentLabel
@@ -2027,9 +2030,11 @@ func parseDAG(
 		sess.LaunchedRuns = launchedRuns(messages)
 		// A fork owns only its branch's entries, not its parent's first folder.
 		sess.StartCwd = ""
+		sess.claudeStartCwdSeen = false
 		for _, entry := range branchEntries {
 			if entry.entryType == "user" {
 				sess.StartCwd = entry.cwd
+				sess.claudeStartCwdSeen = true
 				break
 			}
 		}

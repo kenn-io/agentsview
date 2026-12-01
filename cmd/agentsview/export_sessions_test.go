@@ -624,83 +624,93 @@ func TestExportSessionsRequiresExistingDatabaseID(t *testing.T) {
 
 func TestExportSessionsUpgradesRecordedRepositoryColumn(t *testing.T) {
 	const host = "0123456789abcdef0123456789abcdef"
-	for _, stale := range []bool{false, true} {
-		t.Run(fmt.Sprintf("parser_resync_%t", stale), func(t *testing.T) {
-			ctx := t.Context()
-			dataDir := testDataDir(t)
-			require.NoError(t, os.WriteFile(filepath.Join(dataDir, "telemetry-install-id"), []byte(host), 0o600))
-			dbPath := filepath.Join(dataDir, "sessions.db")
-			database := seedExportSessionsArchiveAt(t, dbPath)
-			require.NoError(t, database.SetSyncState(ctx, "artifact_local_installation_id", host))
-			require.NoError(t, database.Close())
-			raw, err := sql.Open("sqlite3", dbPath)
-			require.NoError(t, err)
-			if stale {
-				_, err = raw.ExecContext(ctx, "PRAGMA user_version=197")
-				require.NoError(t, err)
-			}
-			var versionBefore int
-			require.NoError(t, raw.QueryRowContext(ctx, "PRAGMA user_version").Scan(&versionBefore))
-			_, err = raw.ExecContext(ctx, `ALTER TABLE session_project_identity_snapshots DROP COLUMN recorded_git_remote; ALTER TABLE sessions DROP COLUMN start_cwd`)
-			require.NoError(t, err)
-			require.NoError(t, raw.Close())
-			for _, flag := range []string{"", "--start-folders"} {
-				args := []string{"export", "sessions", "--format", "json"}
-				if flag != "" {
-					args = append(args, flag)
-				}
-				stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), args...)
-				assert.Empty(t, stderr)
-				if stale {
-					require.ErrorContains(t, err, "archive data needs resync")
-					assert.Empty(t, stdout)
-				} else {
+	for _, columns := range []struct{ name, sql string }{
+		{"start_folder_only", `ALTER TABLE sessions DROP COLUMN start_cwd`},
+		{"recorded_repository_only", `ALTER TABLE session_project_identity_snapshots DROP COLUMN recorded_git_remote`},
+		{"both_columns", `ALTER TABLE session_project_identity_snapshots DROP COLUMN recorded_git_remote; ALTER TABLE sessions DROP COLUMN start_cwd`},
+	} {
+		t.Run(columns.name, func(t *testing.T) {
+			for _, stale := range []bool{false, true} {
+				t.Run(fmt.Sprintf("parser_resync_%t", stale), func(t *testing.T) {
+					ctx := t.Context()
+					dataDir := testDataDir(t)
+					require.NoError(t, os.WriteFile(filepath.Join(dataDir, "telemetry-install-id"), []byte(host), 0o600))
+					dbPath := filepath.Join(dataDir, "sessions.db")
+					database := seedExportSessionsArchiveAt(t, dbPath)
+					require.NoError(t, database.SetSyncState(ctx, "artifact_local_installation_id", host))
+					require.NoError(t, database.Close())
+					raw, err := sql.Open("sqlite3", dbPath)
 					require.NoError(t, err)
-					assert.Len(t, decodeExportSessionsDocument(t, stdout).Sessions, 2)
-					assert.NotContains(t, stdout, "start_folder")
-				}
-			}
-			raw, err = sql.Open("sqlite3", dbPath)
-			require.NoError(t, err)
-			var versionAfter int
-			require.NoError(t, raw.QueryRowContext(ctx, "PRAGMA user_version").Scan(&versionAfter))
-			assert.Equal(t, versionBefore, versionAfter)
-			var count int
-			require.NoError(t, raw.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info('sessions') WHERE name='start_cwd'`).Scan(&count))
-			assert.Equal(t, 1, count)
-			if !stale {
-				_, err = raw.ExecContext(ctx, `UPDATE sessions SET start_cwd='/current/start' WHERE id='alpha-new'`)
-				require.NoError(t, err)
-			}
-			require.NoError(t, raw.Close())
-			if stale {
-				root := t.TempDir()
-				project := filepath.Join(root, "project")
-				require.NoError(t, os.MkdirAll(project, 0o755))
-				content := testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("hello", "2026-06-01T10:00:00Z", "/post-sync"), testjsonl.ClaudeAssistantJSON("reply", "2026-06-01T10:01:00Z"), testjsonl.ClaudeUserJSON("follow-up", "2026-06-01T10:02:00Z", "/post-sync"))
-				require.NoError(t, os.WriteFile(filepath.Join(project, "new.jsonl"), []byte(content), 0o600))
-				database, err = db.OpenIsolated(ctx, dbPath)
-				require.NoError(t, err)
-				engine := agentsync.NewEngine(ctx, database, agentsync.EngineConfig{Machine: host, AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}})
-				stats := engine.SyncAll(ctx, nil)
-				assert.Zero(t, stats.Failed)
-				engine.Close()
-				require.NoError(t, database.Close())
-			}
-			for _, flag := range []string{"", "--start-folders"} {
-				args := []string{"export", "sessions"}
-				if flag != "" {
-					args = append(args, flag)
-				}
-				stdout, _, err := executeExportSessionsCommand(newRootCommand(), args...)
-				require.NoError(t, err)
-				if flag == "" {
-					assert.NotContains(t, stdout, "start_folder")
-				} else if stale {
-					assert.Contains(t, stdout, "/post-sync")
-				} else {
-					assert.Contains(t, stdout, "/current/start")
-				}
+					if stale {
+						_, err = raw.ExecContext(ctx, "PRAGMA user_version=197")
+						require.NoError(t, err)
+					}
+					var versionBefore int
+					require.NoError(t, raw.QueryRowContext(ctx, "PRAGMA user_version").Scan(&versionBefore))
+					_, err = raw.ExecContext(ctx, columns.sql)
+					require.NoError(t, err)
+					require.NoError(t, raw.Close())
+					for _, flag := range []string{"", "--start-folders"} {
+						args := []string{"export", "sessions", "--format", "json"}
+						if flag != "" {
+							args = append(args, flag)
+						}
+						stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), args...)
+						assert.Empty(t, stderr)
+						if stale {
+							require.ErrorContains(t, err, "archive data needs resync")
+							assert.Empty(t, stdout)
+						} else {
+							require.NoError(t, err)
+							doc := decodeExportSessionsDocument(t, stdout)
+							assert.Len(t, doc.Sessions, 2)
+							assert.Equal(t, "export-sessions-test-db", doc.DatabaseID)
+							assert.NotContains(t, stdout, "start_folder")
+						}
+					}
+					raw, err = sql.Open("sqlite3", dbPath)
+					require.NoError(t, err)
+					var versionAfter int
+					require.NoError(t, raw.QueryRowContext(ctx, "PRAGMA user_version").Scan(&versionAfter))
+					assert.Equal(t, versionBefore, versionAfter)
+					var count int
+					require.NoError(t, raw.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info('sessions') WHERE name='start_cwd'`).Scan(&count))
+					assert.Equal(t, 1, count)
+					if !stale {
+						_, err = raw.ExecContext(ctx, `UPDATE sessions SET start_cwd='/current/start' WHERE id='alpha-new'`)
+						require.NoError(t, err)
+					}
+					require.NoError(t, raw.Close())
+					if stale {
+						root := t.TempDir()
+						project := filepath.Join(root, "project")
+						require.NoError(t, os.MkdirAll(project, 0o755))
+						content := testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("hello", "2026-06-01T10:00:00Z", "/post-sync"), testjsonl.ClaudeAssistantJSON("reply", "2026-06-01T10:01:00Z"), testjsonl.ClaudeUserJSON("follow-up", "2026-06-01T10:02:00Z", "/post-sync"))
+						require.NoError(t, os.WriteFile(filepath.Join(project, "new.jsonl"), []byte(content), 0o600))
+						database, err = db.OpenIsolated(ctx, dbPath)
+						require.NoError(t, err)
+						engine := agentsync.NewEngine(ctx, database, agentsync.EngineConfig{Machine: host, AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}})
+						stats := engine.SyncAll(ctx, nil)
+						assert.Zero(t, stats.Failed)
+						engine.Close()
+						require.NoError(t, database.Close())
+					}
+					for _, flag := range []string{"", "--start-folders"} {
+						args := []string{"export", "sessions"}
+						if flag != "" {
+							args = append(args, flag)
+						}
+						stdout, _, err := executeExportSessionsCommand(newRootCommand(), args...)
+						require.NoError(t, err)
+						if flag == "" {
+							assert.NotContains(t, stdout, "start_folder")
+						} else if stale {
+							assert.Contains(t, stdout, "/post-sync")
+						} else {
+							assert.Contains(t, stdout, "/current/start")
+						}
+					}
+				})
 			}
 		})
 	}
