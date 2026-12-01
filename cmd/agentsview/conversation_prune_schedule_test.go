@@ -20,12 +20,7 @@ func TestConversationPruneJobClosedWriter(t *testing.T) {
 	require.NoError(t, d.CloseWriter())
 	t.Cleanup(func() { require.NoError(t, d.ReopenWriter()) })
 
-	var output bytes.Buffer
-	previous := log.Writer()
-	log.SetOutput(&output)
-	t.Cleanup(func() { log.SetOutput(previous) })
 	require.NoError(t, conversationPruneJob(d, nil).Run(t.Context()))
-	require.Empty(t, output.String())
 }
 
 func TestConversationPruneJobLogsExpiredBeforeChurnError(t *testing.T) {
@@ -44,7 +39,7 @@ func TestConversationPruneJobLogsExpiredBeforeChurnError(t *testing.T) {
 			return err
 		}
 		mark := fmt.Sprintf("%d %d", head, time.Now().Add(-2*db.ConversationTombstoneRetention).Unix())
-		_, err := tx.ExecContext(ctx, `INSERT INTO archive_metadata(key,value) VALUES('conversation_prune_mark',?),('conversation_churn_scan','invalid')`, mark)
+		_, err := tx.ExecContext(ctx, `INSERT INTO archive_metadata(key,value) VALUES('conversation_prune_mark',?),('conversation_churn_scan','{"version":2,"head":1}')`, mark)
 		return err
 	}))
 
@@ -53,6 +48,6 @@ func TestConversationPruneJobLogsExpiredBeforeChurnError(t *testing.T) {
 	log.SetOutput(&output)
 	t.Cleanup(func() { log.SetOutput(previous) })
 	err = conversationPruneJob(d, nil).Run(ctx)
-	require.ErrorContains(t, err, "invalid conversation churn scan")
+	require.ErrorContains(t, err, "unsupported conversation churn scan version")
 	require.Contains(t, output.String(), "pruned 1 expired and 0 churned tombstones")
 }

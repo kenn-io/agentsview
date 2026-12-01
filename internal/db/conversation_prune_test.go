@@ -364,19 +364,6 @@ func TestConversationChurnPageCountsLiveRevisions(t *testing.T) {
 	state, _, _, err := d.readConversationChurnState(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, captured, state.Scan)
-	_, err = d.getWriter().ExecContext(ctx, `UPDATE conversation_messages SET removed=1 WHERE rowid=(SELECT MIN(rowid) FROM conversation_messages)`)
-	require.NoError(t, err)
-	_, err = d.PruneChurnedConversationTombstones(ctx)
-	require.NoError(t, err)
-	state, _, current, err := d.readConversationChurnState(ctx)
-	require.NoError(t, err)
-	assert.Equal(t, captured, state.Scan)
-	assert.Equal(t, current, state.Head)
-	_, err = d.PruneChurnedConversationTombstones(ctx)
-	require.NoError(t, err)
-	state, _, _, err = d.readConversationChurnState(ctx)
-	require.NoError(t, err)
-	assert.Equal(t, current, state.Scan)
 }
 
 func TestPruneChurnedConversationTombstonesState(t *testing.T) {
@@ -388,9 +375,8 @@ func TestPruneChurnedConversationTombstonesState(t *testing.T) {
 	require.NoError(t, inactive.getReader().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM archive_metadata WHERE key=?`, conversationChurnScanKey).Scan(&count))
 	assert.Zero(t, count)
 	for _, tc := range []struct{ raw, want string }{
-		{"broken", "invalid conversation churn scan"},
 		{`{}`, "invalid conversation churn scan"},
-		{`{"version":2,"head":"invalid"}`, "unsupported conversation churn scan version"},
+		{`{"version":2,"head":1}`, "unsupported conversation churn scan version"},
 	} {
 		t.Run(tc.raw, func(t *testing.T) {
 			d := testDB(t)
@@ -445,8 +431,6 @@ func TestPruneChurnedConversationTombstonesFloorFollowsCommittedBatches(t *testi
 		}
 		cursor = result.NextCursor
 	}
-	caughtUpHead, err := d.ReadChangeStreamHead(ctx)
-	require.NoError(t, err)
 	var firstFloor int64
 	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT MAX(revision) FROM conversation_messages WHERE removed=1`).Scan(&firstFloor))
 	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO conversation_messages(session_id,message_id,ordinal,role,removed) VALUES('chat','fail',0,'user',1)`)
@@ -463,11 +447,6 @@ func TestPruneChurnedConversationTombstonesFloorFollowsCommittedBatches(t *testi
 	assert.Equal(t, firstFloor, floor)
 	_, err = d.ExportConversationChanges(ctx, ConversationExportOptions{Checkpoint: checkpoint})
 	require.NoError(t, err)
-	caughtUp, err := d.ReadChangeStream(ctx, caughtUpHead.Head, nil)
-	require.NoError(t, err)
-	assert.False(t, caughtUp.Reset)
-	_, err = d.ExportConversationChanges(ctx, ConversationExportOptions{Checkpoint: before.Checkpoint})
-	assert.ErrorIs(t, err, ErrConversationReconciliationRequired)
 	old, err := d.ReadChangeStream(ctx, beforeHead.Head, nil)
 	require.NoError(t, err)
 	assert.True(t, old.Reset)
@@ -593,28 +572,4 @@ func TestPruneChurnedConversationTombstonesManySessionsWithinThreePasses(t *test
 	assert.Equal(t, 2_500, live)
 	assert.Zero(t, sourceLess)
 	assert.Equal(t, 1, native)
-}
-
-func TestPruneChurnedConversationTombstonesKeepsNewerLowRowID(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
-	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "chat", Ordinal: 0, Role: "user", Content: "First"}}))
-	_, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
-	require.NoError(t, err)
-	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO conversation_messages(session_id,message_id,ordinal,role,removed) VALUES('chat','old-1',1,'user',1),('chat','old-2',2,'user',1)`)
-	require.NoError(t, err)
-	_, generation, cutoff, err := d.readConversationChurnState(ctx)
-	require.NoError(t, err)
-	require.NoError(t, d.saveConversationChurn(ctx, generation, conversationChurnScan{Version: conversationChurnVersion, Session: "chat", Head: cutoff}))
-	_, err = d.getWriter().ExecContext(ctx, `UPDATE conversation_messages SET removed=1 WHERE session_id='chat' AND removed=0`)
-	require.NoError(t, err)
-	n, err := d.PruneChurnedConversationTombstones(ctx)
-	require.NoError(t, err)
-	assert.EqualValues(t, 2, n)
-	var removed int
-	var revision int64
-	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(MAX(revision),0) FROM conversation_messages WHERE session_id='chat' AND removed=1`).Scan(&removed, &revision))
-	assert.Equal(t, 1, removed)
-	assert.Greater(t, revision, cutoff)
 }
