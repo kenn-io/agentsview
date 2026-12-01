@@ -124,7 +124,7 @@ func TestExportConversationsRetryAfterCancellation(t *testing.T) {
 	select {
 	case <-started:
 	case err := <-firstDone:
-		t.Fatalf("first export returned before the build started: %v", err)
+		require.FailNow(t, "first export returned before the build started", "error: %v", err)
 	}
 	cancel()
 	require.ErrorIs(t, <-firstDone, context.Canceled)
