@@ -409,7 +409,7 @@ lists `[]`. Claude Code and Codex record tool working directories and explicit
 file paths as evidence. References omit local paths and remote root keys.
 Changing repository evidence lists the summary again, even when its totals stay
 the same. A checkpoint made without `--repositories` restarts the tool journal
-when the flag is first added.
+whenever the flag is enabled again.
 
 With `--tool-summaries`, the listing also includes `tool_summary` changes, one
 per session. Each carries the session's project reference and a `tool_summary`

@@ -199,13 +199,8 @@ func (db *DB) ExportConversationSession(ctx context.Context, opts ConversationSe
 		}
 		if err == nil {
 			summary = []ConversationChange{change}
-			if err := attachConversationToolSummaries(ctx, tx, summary, time.Now().UTC()); err != nil {
+			if err := attachConversationToolSummaries(ctx, tx, summary, time.Now().UTC(), opts.Repositories); err != nil {
 				return err
-			}
-			if opts.Repositories {
-				if err := attachConversationRepositories(ctx, tx, summary); err != nil {
-					return err
-				}
 			}
 		}
 	}

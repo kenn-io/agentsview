@@ -282,13 +282,8 @@ func (db *DB) ExportConversationChanges(ctx context.Context, opts ConversationEx
 	if err := db.attachConversationMetadata(ctx, tx, result.ArchiveID, result.Changes, mode); err != nil {
 		return result, err
 	}
-	if err := attachConversationToolSummaries(ctx, tx, result.Changes, time.Now().UTC()); err != nil {
+	if err := attachConversationToolSummaries(ctx, tx, result.Changes, time.Now().UTC(), opts.Repositories); err != nil {
 		return result, err
-	}
-	if opts.Repositories {
-		if err := attachConversationRepositories(ctx, tx, result.Changes); err != nil {
-			return result, err
-		}
 	}
 	position.Kind = "checkpoint"
 	if more {
