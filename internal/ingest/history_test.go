@@ -756,8 +756,10 @@ func TestReconcileProviderHistoryFreebuffPendingSurvivesAUserReply(t *testing.T)
 						{ToolUseID: "call-done", ToolName: "read_files", Category: "Read"},
 						{ToolUseID: "call-open", ToolName: "read_files", Category: "Read"},
 					}},
-					{Ordinal: 1, Role: "user", Content: "continue",
-						ContentLength: len("continue")},
+					{
+						Ordinal: 1, Role: "user",
+						Content: "continue", ContentLength: len("continue"),
+					},
 				},
 				Parsed: parser.ParseResult{Session: parser.ParsedSession{
 					ID: "thread-1", Agent: parser.AgentFreebuffDesktop,
