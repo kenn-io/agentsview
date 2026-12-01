@@ -117,7 +117,10 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 			pendingStart, startErr := time.Parse(time.RFC3339Nano, parts[0])
 			pendingEnd, endErr := time.Parse(time.RFC3339Nano, parts[1])
 			if startErr == nil && endErr == nil && pendingStart.Before(pendingEnd) {
-				start, end = pendingStart, pendingEnd
+				start = pendingStart
+				if pendingEnd.After(end) {
+					end = pendingEnd
+				}
 			}
 		}
 	}

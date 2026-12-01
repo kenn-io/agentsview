@@ -1871,6 +1871,61 @@ func TestCursorSyncRetryCrossesMidnight(t *testing.T) {
 	assert.Equal(t, 2, count)
 }
 
+func TestCursorSyncRetryIncludesNewlyClosedHour(t *testing.T) {
+	t.Setenv("TZ", "UTC")
+	path := filepath.Join(cursorUsageTestDataDir(t), "sessions.db")
+	now := time.Date(2026, 7, 28, 10, 30, 0, 0, time.UTC)
+	originalNow := cursorUsageNow
+	cursorUsageNow = func() time.Time { return now }
+	t.Cleanup(func() { cursorUsageNow = originalNow })
+	rosterFails := true
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/teams/daily-usage-data" {
+			if rosterFails {
+				http.Error(w, "forbidden", http.StatusForbidden)
+				return
+			}
+			_, _ = w.Write([]byte(`{"data":[{"userId":12}],"pagination":{"hasNextPage":false}}`))
+			return
+		}
+		var request struct {
+			Start int64 `json:"startDate"`
+			End   int64 `json:"endDate"`
+		}
+		if !assert.NoError(t, json.UnmarshalRead(r.Body, &request)) {
+			return
+		}
+		var events []map[string]any
+		for _, timestamp := range []string{"2026-07-28T09:15:00Z", "2026-07-28T10:15:00Z"} {
+			at, err := time.Parse(time.RFC3339, timestamp)
+			if !assert.NoError(t, err) {
+				return
+			}
+			if at.UnixMilli() >= request.Start && at.UnixMilli() <= request.End {
+				events = append(events, map[string]any{"timestamp": timestamp, "model": "model-a"})
+			}
+		}
+		payload, err := json.Marshal(map[string]any{"totalUsageEventsCount": len(events), "usageEvents": events})
+		if assert.NoError(t, err) {
+			_, _ = w.Write(payload)
+		}
+	}))
+	defer server.Close()
+
+	require.Error(t, syncCursorUsage(t, server.URL, "--all"))
+	now = time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
+	rosterFails = false
+	require.NoError(t, syncCursorUsage(t, server.URL, "--all"))
+	database := dbtest.OpenTestDBAt(t, path)
+	defer database.Close()
+	var count int
+	require.NoError(t, database.Reader().QueryRow(t.Context(), "SELECT COUNT(*) FROM cursor_usage_events WHERE account_user_id = '12'").Scan(&count))
+	assert.Equal(t, 2, count)
+	pending, err := database.GetSyncState(t.Context(), db.CursorAttributionPendingPrefix+"all")
+	require.NoError(t, err)
+	assert.Empty(t, pending)
+}
+
 func TestCursorSyncRetryDisjointWindows(t *testing.T) {
 	t.Setenv("TZ", "UTC")
 	originalNow := cursorUsageNow
