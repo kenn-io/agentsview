@@ -96,7 +96,8 @@ func TestDBRepairProjectsPreviewAndApply(t *testing.T) {
 	t.Run("configured_only", func(t *testing.T) {
 		ctx := t.Context()
 		cfg := loadRepositoryProjectRepairConfig(t)
-		database, err := db.Open(ctx, cfg.DBPath)
+		// A normal open adopts the archive, as AgentsView's first start does.
+		database, err := openDB(ctx, cfg)
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = database.Close() })
 		seedLegacyRepositoryProject(t, database, db.Session{
@@ -125,6 +126,42 @@ func TestDBRepairProjectsPreviewAndApply(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, rules)
 	})
+}
+
+func TestDBRepairProjectsRefusesToIgnoreConfiguredWorktreeMappings(t *testing.T) {
+	for _, tc := range []struct {
+		name, problem string
+		args          []string
+		dropIdentity  bool
+	}{
+		{"missing_identity_preview", "no telemetry-install-id", nil, true},
+		{"missing_identity_apply", "no telemetry-install-id", []string{"--apply"}, true},
+		{"unadopted_archive_preview", "not been adopted", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			cfg := loadRepositoryProjectRepairConfig(t)
+			database, err := db.Open(ctx, cfg.DBPath)
+			require.NoError(t, err)
+			seedLegacyRepositoryProject(t, database, db.Session{
+				ID: "configured", Agent: "codex", Machine: "local", Cwd: "/workspace/app.dev", Project: "app",
+			}, "https://example.com/team/other.git")
+			require.NoError(t, database.Close())
+			if tc.dropIdentity {
+				require.NoError(t, os.Remove(filepath.Join(cfg.DataDir, "telemetry-install-id")))
+			}
+
+			cmd := newDBRepairProjectsCommand()
+			cmd.SetContext(ctx)
+			_, err = executeCommand(cmd, tc.args...)
+			require.ErrorContains(t, err, tc.problem)
+
+			reader, err := db.OpenReadOnly(ctx, cfg.DBPath)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, reader.Close()) })
+			assertRepositorySessionProject(t, reader, "configured", "app")
+		})
+	}
 }
 
 func TestRepositoryProjectUpgradeUsesConfiguredWorktreeMappings(t *testing.T) {

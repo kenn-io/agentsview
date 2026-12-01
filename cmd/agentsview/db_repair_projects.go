@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 
@@ -22,6 +23,14 @@ func newDBRepairProjectsCommand() *cobra.Command {
 			cfg, err := config.LoadReadOnlyFor(config.ScopeLocal)
 			if err != nil {
 				return err
+			}
+			// Config rules bind to this installation's machine key. Without
+			// that key, repair would ignore the rules and could rename the
+			// sessions they label.
+			if len(cfg.WorktreeMappings) > 0 && cfg.InstallationID == "" {
+				return errors.New("config.toml declares worktree_mappings, but this data directory " +
+					"has no telemetry-install-id; start AgentsView once, or restore the original file, " +
+					"then rerun this command")
 			}
 			var report db.RepositoryProjectRepair
 			if apply {
@@ -44,6 +53,9 @@ func newDBRepairProjectsCommand() *cobra.Command {
 					return err
 				}
 				defer database.Close()
+				if err := requireClaimedArchiveForPreview(cmd.Context(), cfg, database); err != nil {
+					return err
+				}
 				report, err = database.PreviewRepositoryProjects(cmd.Context(), project)
 				if err != nil {
 					return err
@@ -81,6 +93,26 @@ func writeRepositoryProjectRepair(w io.Writer, report db.RepositoryProjectRepair
 	if !applied {
 		_, err := fmt.Fprintln(w, "Preview only. Use --apply to save these corrections.")
 		return err
+	}
+	return nil
+}
+
+// requireClaimedArchiveForPreview stops a preview that would disagree with
+// apply. Apply first adopts the archive's local sessions under this
+// installation's machine key, where config rules apply. A read-only preview
+// cannot adopt them, so before the first adoption it would propose renames
+// that apply then skips.
+func requireClaimedArchiveForPreview(ctx context.Context, cfg config.Config, database *db.DB) error {
+	if len(cfg.WorktreeMappings) == 0 {
+		return nil
+	}
+	installed, err := database.GetSyncState(ctx, "artifact_local_installation_id")
+	if err != nil {
+		return err
+	}
+	if installed == "" {
+		return errors.New("this archive has not been adopted by this installation yet, so the preview " +
+			"cannot apply config.toml worktree_mappings; start AgentsView once, then preview again")
 	}
 	return nil
 }
