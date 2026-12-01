@@ -1146,6 +1146,15 @@ conflict. See
 [repair worktree project names](/docs/data/#repair-worktree-project-names) for
 the naming rules and preservation guarantees.
 
+When `config.toml` declares `[[worktree_mappings]]`, the command stops rather
+than repair without those rules in two cases:
+
+- The archive does not record a local installation yet. Start AgentsView once,
+  then rerun the command.
+- The archive's local sessions belong to another installation, for example
+  after `telemetry-install-id` was replaced. Restore the original file, or run
+  `agentsview db adopt-machine` with the installation ID the error names.
+
 ______________________________________________________________________
 
 ### `agentsview db compact`

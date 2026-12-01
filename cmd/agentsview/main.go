@@ -1982,7 +1982,13 @@ func localArchiveOpenOptions(cfg config.Config) []db.OpenOption {
 	if cfg.InstallationID == "" {
 		return options
 	}
-	return append(options, db.WithArchiveOwnership(func(ctx context.Context, database *db.DB) error {
+	return append(options, db.WithArchiveOwnership(adoptLocalInstallation(cfg)))
+}
+
+// adoptLocalInstallation records this installation as the archive's local
+// owner on a writable open.
+func adoptLocalInstallation(cfg config.Config) func(context.Context, *db.DB) error {
+	return func(ctx context.Context, database *db.DB) error {
 		unowned, err := database.EnsureInstallationIdentity(ctx, cfg.InstallationID)
 		if err != nil {
 			return fmt.Errorf("adopting installation identity: %w", err)
@@ -1993,7 +1999,7 @@ func localArchiveOpenOptions(cfg config.Config) []db.OpenOption {
 				unowned)
 		}
 		return nil
-	}))
+	}
 }
 
 func openReadOnlyDB(ctx context.Context, cfg config.Config) (*db.DB, error) {

@@ -130,22 +130,27 @@ func TestDBRepairProjectsPreviewAndApply(t *testing.T) {
 
 func TestDBRepairProjectsConfiguredWorktreeMappingsFollowArchiveOwner(t *testing.T) {
 	for _, tc := range []struct {
-		name         string
-		args         []string
-		dropIdentity bool
-		adopted      bool
-		problem      string
+		name            string
+		args            []string
+		dropIdentity    bool
+		replaceIdentity bool
+		adopted         bool
+		problem         string
 	}{
 		// The archive records its local owner, so a missing identity file
 		// does not stop repair from applying config rules to its sessions.
-		{"adopted_missing_identity_preview", nil, true, true, ""},
-		{"adopted_missing_identity_apply", []string{"--apply"}, true, true, ""},
+		{"adopted_missing_identity_preview", nil, true, false, true, ""},
+		{"adopted_missing_identity_apply", []string{"--apply"}, true, false, true, ""},
+		// A replaced identity file names a new installation that does not own
+		// the archive's sessions, so the rules would no longer cover them.
+		{"adopted_replaced_identity_preview", nil, false, true, true, "belong to installation"},
+		{"adopted_replaced_identity_apply", []string{"--apply"}, false, true, true, "belong to installation"},
 		// With no recorded owner and no identity, nothing names the machine
 		// the rules belong to.
-		{"unadopted_missing_identity_preview", nil, true, false, "no local installation"},
-		{"unadopted_missing_identity_apply", []string{"--apply"}, true, false, "no local installation"},
+		{"unadopted_missing_identity_preview", nil, true, false, false, "no local installation"},
+		{"unadopted_missing_identity_apply", []string{"--apply"}, true, false, false, "no local installation"},
 		// Apply would adopt first; a read-only preview cannot.
-		{"unadopted_preview", nil, false, false, "no local installation"},
+		{"unadopted_preview", nil, false, false, false, "no local installation"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -167,6 +172,10 @@ func TestDBRepairProjectsConfiguredWorktreeMappingsFollowArchiveOwner(t *testing
 			if tc.dropIdentity {
 				require.NoError(t, os.Remove(filepath.Join(cfg.DataDir, "telemetry-install-id")))
 			}
+			if tc.replaceIdentity {
+				require.NoError(t, os.WriteFile(filepath.Join(cfg.DataDir, "telemetry-install-id"),
+					[]byte("0123456789abcdef0123456789abcdef\n"), 0o600))
+			}
 
 			cmd := newDBRepairProjectsCommand()
 			cmd.SetContext(ctx)
@@ -184,6 +193,11 @@ func TestDBRepairProjectsConfiguredWorktreeMappingsFollowArchiveOwner(t *testing
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, reader.Close()) })
 			assertRepositorySessionProject(t, reader, "configured", "app")
+			owner, err := reader.GetSyncState(ctx, "artifact_local_installation_id")
+			require.NoError(t, err)
+			if tc.adopted {
+				assert.Equal(t, cfg.InstallationID, owner, "a refused repair must not change the recorded owner")
+			}
 		})
 	}
 }
