@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -58,8 +59,20 @@ func TestExportConversationSchemaIsRequiredOnlyForConversations(t *testing.T) {
 				stdout, _, err := executeExportSessionsCommand(newRootCommand(), args...)
 				require.Error(t, err)
 				assert.True(t, db.IsSchemaUpgradeRequired(err))
-				assert.Contains(t, err.Error(), "agentsview daemon restart")
+				assert.Equal(t, 1, strings.Count(err.Error(), "agentsview daemon restart"))
 				assert.Empty(t, stdout)
+			}
+			// While another process starts the daemon, the advice is to wait.
+			holdExternalDaemonStartLock(t, filepath.Dir(path))
+			for _, args := range [][]string{
+				{"export", "conversations", "changes"},
+				{"export", "conversations", "message", "alpha-new", "message-a", "--revision", "1", "--database-id", "export-sessions-test-db"},
+			} {
+				_, _, err := executeExportSessionsCommand(newRootCommand(), args...)
+				require.Error(t, err)
+				assert.True(t, db.IsSchemaUpgradeRequired(err))
+				assert.Contains(t, err.Error(), "AgentsView is starting and upgrading this archive")
+				assert.NotContains(t, err.Error(), "daemon restart")
 			}
 			after, err := os.ReadFile(path)
 			require.NoError(t, err)

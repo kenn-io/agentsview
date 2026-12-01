@@ -2020,8 +2020,14 @@ func appendReadOnlyUpgradeHint(ctx context.Context, cfg config.Config, err error
 	if !isExternalDaemonStarting(ctx, dir) {
 		return appendDaemonRestartUpgradeHint(err)
 	}
-	return fmt.Errorf("%w\n\n%s", err, daemonStartingUpgradeHint(readStartupState(dir), time.Now()))
+	return upgradeHintedError{fmt.Errorf("%w\n\n%s", err, daemonStartingUpgradeHint(readStartupState(dir), time.Now()))}
 }
+
+// upgradeHintedError marks an error that already carries upgrade advice, so
+// a caller that adds advice to schema errors leaves it alone.
+type upgradeHintedError struct{ error }
+
+func (e upgradeHintedError) Unwrap() error { return e.error }
 
 func daemonStartingUpgradeHint(st *startupState, now time.Time) string {
 	var details []string
@@ -2044,7 +2050,7 @@ func daemonStartingUpgradeHint(st *startupState, now time.Time) string {
 }
 
 func appendDaemonRestartUpgradeHint(err error) error {
-	return fmt.Errorf("%w\n\n%s", err, daemonRestartUpgradeHint())
+	return upgradeHintedError{fmt.Errorf("%w\n\n%s", err, daemonRestartUpgradeHint())}
 }
 
 func daemonRestartUpgradeHint() string {
