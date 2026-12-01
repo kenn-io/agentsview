@@ -13,15 +13,18 @@ import (
 )
 
 type closedChurnWriter struct {
-	expired, churned     int64
-	expiredErr, churnErr error
+	expired, churned         int64
+	expiredErr, churnErr     error
+	expiredCalls, churnCalls int
 }
 
-func (f closedChurnWriter) PruneExpiredConversationTombstones(context.Context, time.Time, time.Duration) (int64, error) {
+func (f *closedChurnWriter) PruneExpiredConversationTombstones(context.Context, time.Time, time.Duration) (int64, error) {
+	f.expiredCalls++
 	return f.expired, f.expiredErr
 }
 
-func (f closedChurnWriter) PruneChurnedConversationTombstones(context.Context) (int64, error) {
+func (f *closedChurnWriter) PruneChurnedConversationTombstones(context.Context) (int64, error) {
+	f.churnCalls++
 	return f.churned, f.churnErr
 }
 
@@ -47,7 +50,8 @@ func TestConversationPruneJobLogsCountsOnErrors(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			output.Reset()
-			err := conversationPruneJob(tc.writer, nil).Run(t.Context())
+			writer := tc.writer
+			err := conversationPruneJob(&writer, nil).Run(t.Context())
 			if tc.wantErr == nil {
 				require.NoError(t, err)
 			} else {
@@ -57,6 +61,12 @@ func TestConversationPruneJobLogsCountsOnErrors(t *testing.T) {
 				require.Empty(t, output.String())
 			} else {
 				require.Contains(t, output.String(), tc.log)
+			}
+			require.Equal(t, 1, writer.expiredCalls)
+			if writer.expiredErr == nil {
+				require.Equal(t, 1, writer.churnCalls)
+			} else {
+				require.Zero(t, writer.churnCalls)
 			}
 		})
 	}

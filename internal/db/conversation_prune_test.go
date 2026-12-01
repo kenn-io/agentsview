@@ -291,7 +291,7 @@ func TestPruneConversationTombstonesStopsOnReplacedArchive(t *testing.T) {
 			return err
 		}},
 		{"page", func() error {
-			_, _, err := d.scanConversationChurnPage(ctx, "an-earlier-generation", 0, head, 1)
+			_, _, err := d.scanConversationChurnPage(ctx, "an-earlier-generation", 0, head)
 			return err
 		}},
 		{"batch", func() error {
@@ -301,7 +301,7 @@ func TestPruneConversationTombstonesStopsOnReplacedArchive(t *testing.T) {
 		}},
 		{"save", func() error { return d.saveConversationChurn(ctx, "an-earlier-generation", state) }},
 		{"eligibility", func() error {
-			_, err := d.conversationChurnEligible(ctx, "an-earlier-generation", "chat", head, 1)
+			_, err := d.conversationChurnEligible(ctx, "an-earlier-generation", "chat", head)
 			return err
 		}},
 	} {
@@ -322,11 +322,13 @@ func TestPruneChurnedConversationTombstonesRetry(t *testing.T) {
 	d := testDB(t)
 	seedConversationTombstones(t, d)
 	ctx := t.Context()
-	_, err := d.pruneChurnedConversationTombstones(ctx, 1, 2)
+	_, err := d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<18) INSERT INTO conversation_messages(session_id,message_id,ordinal,role,removed) SELECT 'chat',printf('retry-%d',i),i,'user',1 FROM n`)
+	require.NoError(t, err)
+	_, err = d.PruneChurnedConversationTombstones(ctx)
 	require.NoError(t, err)
 	_, err = d.getWriter().ExecContext(ctx, `CREATE TRIGGER fail_churn_delete BEFORE DELETE ON conversation_messages BEGIN SELECT RAISE(ABORT, 'delete failed'); END`)
 	require.NoError(t, err)
-	_, err = d.pruneChurnedConversationTombstones(ctx, 1, 2)
+	_, err = d.PruneChurnedConversationTombstones(ctx)
 	require.ErrorContains(t, err, "delete failed")
 	state, _, _, err := d.readConversationChurnState(ctx)
 	require.NoError(t, err)
@@ -334,9 +336,9 @@ func TestPruneChurnedConversationTombstonesRetry(t *testing.T) {
 	require.Equal(t, "chat", state.Session)
 	_, err = d.getWriter().ExecContext(ctx, `DROP TRIGGER fail_churn_delete`)
 	require.NoError(t, err)
-	n, err := d.pruneChurnedConversationTombstones(ctx, 10, 2)
+	n, err := d.PruneChurnedConversationTombstones(ctx)
 	require.NoError(t, err)
-	assert.EqualValues(t, 2, n)
+	assert.EqualValues(t, 20, n)
 	_, removed := conversationTombstoneCounts(t, d)
 	assert.Zero(t, removed)
 }
@@ -351,73 +353,69 @@ func TestPruneChurnedConversationTombstonesHoldback(t *testing.T) {
 	require.NoError(t, err)
 	msgs[0].Content = "Second"
 	require.NoError(t, d.ReplaceSessionMessages(ctx, "chat", msgs))
-	n, err := d.pruneChurnedConversationTombstones(ctx, 1, 1)
+	_, err = d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<9) INSERT INTO conversation_messages(session_id,message_id,ordinal,role,removed) SELECT 'chat',printf('old-%d',i),i,'user',1 FROM n`)
+	require.NoError(t, err)
+	n, err := d.PruneChurnedConversationTombstones(ctx)
 	require.NoError(t, err)
 	assert.Zero(t, n)
 	msgs[0].Content = "Third"
 	require.NoError(t, d.ReplaceSessionMessages(ctx, "chat", msgs))
-	n, err = d.pruneChurnedConversationTombstones(ctx, 1, 1)
+	n, err = d.PruneChurnedConversationTombstones(ctx)
 	require.NoError(t, err)
-	assert.EqualValues(t, 1, n)
+	assert.EqualValues(t, 10, n)
 	_, removed := conversationTombstoneCounts(t, d)
 	assert.Equal(t, 1, removed)
-	n, err = d.pruneChurnedConversationTombstones(ctx, 1, 1)
+	n, err = d.PruneChurnedConversationTombstones(ctx)
 	require.NoError(t, err)
-	assert.EqualValues(t, 1, n)
+	assert.Zero(t, n)
 }
 
-func TestPruneChurnedConversationTombstonesPageLimit(t *testing.T) {
+func TestConversationChurnPageCountsLiveRevisions(t *testing.T) {
 	d := testDB(t)
-	seedConversationTombstones(t, d)
 	ctx := t.Context()
-	_, err := d.pruneChurnedConversationTombstonesLimited(ctx, 10, 1, 1, 1)
+	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
+	_, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
 	require.NoError(t, err)
-	state, _, captured, err := d.readConversationChurnState(ctx)
+	_, err = d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<10001) INSERT INTO conversation_messages(session_id,message_id,ordinal,role,removed) SELECT 'chat',printf('live-%d',i),i,'user',0 FROM n`)
 	require.NoError(t, err)
-	assert.Equal(t, captured, state.Head)
-	assert.Zero(t, state.Scan)
-	_, err = d.pruneChurnedConversationTombstonesLimited(ctx, 10, 1, 1, 1)
+	_, generation, captured, err := d.readConversationChurnState(ctx)
+	require.NoError(t, err)
+	sessions, boundary, err := d.scanConversationChurnPage(ctx, generation, 0, captured)
+	require.NoError(t, err)
+	assert.Empty(t, sessions)
+	assert.Less(t, boundary, captured)
+	var count int
+	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT COUNT(*) FROM conversation_messages WHERE revision<=?`, boundary).Scan(&count))
+	assert.Equal(t, conversationChurnPage, count)
+	sessions, next, err := d.scanConversationChurnPage(ctx, generation, boundary, captured)
+	require.NoError(t, err)
+	assert.Empty(t, sessions)
+	assert.Equal(t, captured, next)
+	_, err = d.PruneChurnedConversationTombstones(ctx)
+	require.NoError(t, err)
+	_, err = d.PruneChurnedConversationTombstones(ctx)
+	require.NoError(t, err)
+	state, _, _, err := d.readConversationChurnState(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, captured, state.Scan)
+	_, err = d.getWriter().ExecContext(ctx, `UPDATE conversation_messages SET removed=1 WHERE rowid=(SELECT MIN(rowid) FROM conversation_messages)`)
+	require.NoError(t, err)
+	_, err = d.PruneChurnedConversationTombstones(ctx)
+	require.NoError(t, err)
+	state, _, current, err := d.readConversationChurnState(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, captured, state.Scan)
+	assert.Equal(t, current, state.Head)
+	_, err = d.PruneChurnedConversationTombstones(ctx)
 	require.NoError(t, err)
 	state, _, _, err = d.readConversationChurnState(ctx)
 	require.NoError(t, err)
-	assert.Positive(t, state.Scan)
-	assert.Less(t, state.Scan, state.Head)
-	_, err = d.getWriter().ExecContext(ctx, `UPDATE conversation_messages SET role='assistant' WHERE removed=0 AND role='user'`)
-	require.NoError(t, err)
-	for state.Scan < captured {
-		_, err = d.pruneChurnedConversationTombstonesLimited(ctx, 10, 1, 1, 1)
-		require.NoError(t, err)
-		state, _, _, err = d.readConversationChurnState(ctx)
-		require.NoError(t, err)
-	}
-	assert.Equal(t, captured, state.Scan)
-	assert.Greater(t, state.Head, captured)
-}
-
-func TestPruneChurnedConversationTombstonesBatchLimit(t *testing.T) {
-	d := testDB(t)
-	seedConversationTombstones(t, d)
-	ctx := t.Context()
-	_, err := d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < ?) INSERT INTO conversation_messages(session_id,message_id,ordinal,role,removed) SELECT 'chat',printf('batch-%d',i),i,'user',1 FROM n`, conversationPruneRowidBatch)
-	require.NoError(t, err)
-	_, err = d.pruneChurnedConversationTombstonesLimited(ctx, 1, 1, 10, 1)
-	require.NoError(t, err)
-	n, err := d.pruneChurnedConversationTombstonesLimited(ctx, 1, 1, 10, 1)
-	require.NoError(t, err)
-	assert.EqualValues(t, conversationPruneRowidBatch, n)
-	state, _, _, err := d.readConversationChurnState(ctx)
-	require.NoError(t, err)
-	assert.Equal(t, "chat", state.Session)
-	n, err = d.pruneChurnedConversationTombstonesLimited(ctx, 1, 1, 10, 1)
-	require.NoError(t, err)
-	assert.EqualValues(t, 2, n)
-	_, removed := conversationTombstoneCounts(t, d)
-	assert.Zero(t, removed)
+	assert.Equal(t, current, state.Scan)
 }
 
 func TestPruneChurnedConversationTombstonesState(t *testing.T) {
 	inactive := testDB(t)
-	n, err := inactive.pruneChurnedConversationTombstones(t.Context(), 1, 2)
+	n, err := inactive.PruneChurnedConversationTombstones(t.Context())
 	require.NoError(t, err)
 	assert.Zero(t, n)
 	var count int
@@ -436,7 +434,7 @@ func TestPruneChurnedConversationTombstonesState(t *testing.T) {
 			ctx := t.Context()
 			_, err := d.getWriter().ExecContext(ctx, `INSERT INTO archive_metadata(key,value) VALUES (?,?)`, conversationChurnScanKey, tc.raw)
 			require.NoError(t, err)
-			_, err = d.pruneChurnedConversationTombstones(ctx, 1, 2)
+			_, err = d.PruneChurnedConversationTombstones(ctx)
 			require.ErrorContains(t, err, tc.want)
 			var after string
 			require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT value FROM archive_metadata WHERE key = ?`, conversationChurnScanKey).Scan(&after))
@@ -448,7 +446,7 @@ func TestPruneChurnedConversationTombstonesState(t *testing.T) {
 func TestConversationChurnScanExcludedFromRebuild(t *testing.T) {
 	source := testDB(t)
 	seedConversationTombstones(t, source)
-	_, err := source.pruneChurnedConversationTombstones(t.Context(), 10, 2)
+	_, err := source.PruneChurnedConversationTombstones(t.Context())
 	require.NoError(t, err)
 	rebuilt := testDB(t)
 	require.NoError(t, rebuilt.CopySessionMetadataFrom(t.Context(), source.Path()))
@@ -491,9 +489,9 @@ func TestPruneChurnedConversationTombstonesFloorFollowsCommittedBatches(t *testi
 	require.NoError(t, err)
 	_, err = d.getWriter().ExecContext(ctx, `CREATE TRIGGER fail_second_churn_batch BEFORE DELETE ON conversation_messages WHEN OLD.message_id='fail' BEGIN SELECT RAISE(ABORT, 'second batch failed'); END`)
 	require.NoError(t, err)
-	_, err = d.pruneChurnedConversationTombstones(ctx, 1, 10000)
+	_, err = d.PruneChurnedConversationTombstones(ctx)
 	require.NoError(t, err)
-	n, err := d.pruneChurnedConversationTombstones(ctx, 1, 10000)
+	n, err := d.PruneChurnedConversationTombstones(ctx)
 	require.ErrorContains(t, err, "second batch failed")
 	assert.EqualValues(t, conversationPruneRowidBatch, n)
 	var floor int64
@@ -511,32 +509,11 @@ func TestPruneChurnedConversationTombstonesFloorFollowsCommittedBatches(t *testi
 	assert.True(t, old.Reset)
 	_, err = d.getWriter().ExecContext(ctx, `DROP TRIGGER fail_second_churn_batch`)
 	require.NoError(t, err)
-	n, err = d.pruneChurnedConversationTombstones(ctx, 1, 10000)
+	n, err = d.PruneChurnedConversationTombstones(ctx)
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, n)
 	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT CAST(value AS INTEGER) FROM archive_metadata WHERE key=?`, conversationPrunedRevisionKey).Scan(&floor))
 	assert.Greater(t, floor, firstFloor)
-}
-
-func TestConversationChurnPageCountsLiveRevisions(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
-	require.NoError(t, d.InsertMessages(ctx, []Message{
-		{SessionID: "chat", Ordinal: 0, Role: "user", Content: "First"},
-		{SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "Second"},
-	}))
-	_, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
-	require.NoError(t, err)
-	_, generation, head, err := d.readConversationChurnState(ctx)
-	require.NoError(t, err)
-	var first int64
-	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT MIN(revision) FROM conversation_messages`).Scan(&first))
-	sessions, boundary, err := d.scanConversationChurnPage(ctx, generation, 0, head, 1)
-	require.NoError(t, err)
-	assert.Empty(t, sessions)
-	assert.Equal(t, first, boundary)
-	assert.Less(t, boundary, head)
 }
 
 func TestConversationChurnCutoffThresholds(t *testing.T) {
@@ -569,7 +546,7 @@ func TestConversationChurnCutoffThresholds(t *testing.T) {
 			}
 			_, generation, head, err := d.readConversationChurnState(ctx)
 			require.NoError(t, err)
-			eligible, err := d.conversationChurnEligible(ctx, generation, "chat", head, conversationChurnRatio)
+			eligible, err := d.conversationChurnEligible(ctx, generation, "chat", head)
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, eligible)
 		})
@@ -642,9 +619,10 @@ func TestPruneChurnedConversationTombstonesManySessionsWithinThreePasses(t *test
 	require.NoError(t, err)
 	assert.Zero(t, n)
 	var total int64
-	for range 3 {
+	for _, want := range []int64{10_000, 10_000, 5_000} {
 		n, err := d.PruneChurnedConversationTombstones(ctx)
 		require.NoError(t, err)
+		assert.Equal(t, want, n)
 		total += n
 	}
 	assert.EqualValues(t, 25_000, total)

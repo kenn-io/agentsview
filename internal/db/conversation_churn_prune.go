@@ -25,14 +25,7 @@ type conversationChurnScan struct {
 // PruneChurnedConversationTombstones removes source-less tombstones from
 // sessions whose deleted records far outnumber their live messages.
 func (db *DB) PruneChurnedConversationTombstones(ctx context.Context) (int64, error) {
-	return db.pruneChurnedConversationTombstones(ctx, conversationChurnRatio, conversationChurnPage)
-}
-
-func (db *DB) pruneChurnedConversationTombstones(ctx context.Context, ratio int64, pageSize int) (int64, error) {
-	return db.pruneChurnedConversationTombstonesLimited(ctx, ratio, pageSize, conversationChurnPageLimit, conversationChurnBatchLimit)
-}
-
-func (db *DB) pruneChurnedConversationTombstonesLimited(ctx context.Context, ratio int64, pageSize, pageLimit, batchLimit int) (int64, error) {
+	batchLimit := conversationChurnBatchLimit
 	active, err := db.ConversationExportActive(ctx)
 	if err != nil || !active {
 		return 0, err
@@ -54,8 +47,8 @@ func (db *DB) pruneChurnedConversationTombstonesLimited(ctx context.Context, rat
 		}
 	}
 	seen := make(map[string]struct{})
-	for pages := 0; state.Scan < state.Head && pages < pageLimit; pages++ {
-		sessions, boundary, err := db.scanConversationChurnPage(ctx, generation, state.Scan, state.Head, pageSize)
+	for pages := 0; state.Scan < state.Head && pages < conversationChurnPageLimit; pages++ {
+		sessions, boundary, err := db.scanConversationChurnPage(ctx, generation, state.Scan, state.Head)
 		if err != nil {
 			return pruned, err
 		}
@@ -63,11 +56,11 @@ func (db *DB) pruneChurnedConversationTombstonesLimited(ctx context.Context, rat
 			if _, ok := seen[session]; ok {
 				continue
 			}
-			if len(seen) == pageSize {
+			if len(seen) == conversationChurnPage {
 				clear(seen)
 			}
 			seen[session] = struct{}{}
-			eligible, err := db.conversationChurnEligible(ctx, generation, session, state.Head, ratio)
+			eligible, err := db.conversationChurnEligible(ctx, generation, session, state.Head)
 			if err != nil {
 				return pruned, err
 			}
@@ -203,7 +196,7 @@ func (db *DB) readConversationChurnState(ctx context.Context) (state conversatio
 	return
 }
 
-func (db *DB) scanConversationChurnPage(ctx context.Context, generation string, after, head int64, pageSize int) (map[string]struct{}, int64, error) {
+func (db *DB) scanConversationChurnPage(ctx context.Context, generation string, after, head int64) (map[string]struct{}, int64, error) {
 	release, err := db.acquireBulkRead(ctx)
 	if err != nil {
 		return nil, 0, err
@@ -218,7 +211,7 @@ func (db *DB) scanConversationChurnPage(ctx context.Context, generation string, 
 		return nil, 0, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT session_id, removed, revision FROM conversation_messages
-	 WHERE revision > ? AND revision <= ? ORDER BY revision LIMIT ?`, after, head, pageSize)
+	 WHERE revision > ? AND revision <= ? ORDER BY revision LIMIT ?`, after, head, conversationChurnPage)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -245,13 +238,13 @@ func (db *DB) scanConversationChurnPage(ctx context.Context, generation string, 
 	if err != nil {
 		return nil, 0, err
 	}
-	if count < pageSize {
+	if count < conversationChurnPage {
 		boundary = head
 	}
 	return sessions, boundary, tx.Commit()
 }
 
-func (db *DB) conversationChurnEligible(ctx context.Context, generation, session string, head, ratio int64) (bool, error) {
+func (db *DB) conversationChurnEligible(ctx context.Context, generation, session string, head int64) (bool, error) {
 	release, err := db.acquireBulkRead(ctx)
 	if err != nil {
 		return false, err
@@ -272,5 +265,5 @@ func (db *DB) conversationChurnEligible(ctx context.Context, generation, session
 	if err != nil {
 		return false, err
 	}
-	return live > 0 && removed/live >= ratio, tx.Commit()
+	return live > 0 && removed/live >= conversationChurnRatio, tx.Commit()
 }
