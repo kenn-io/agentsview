@@ -17,9 +17,8 @@ const (
 	conversationPruneJitter   = 5 * time.Minute
 )
 
-// conversationPruneJob removes conversation export tombstones once they are
-// past retention, so deleted and replaced messages stop holding disk space
-// without an operator running db compact.
+// conversationPruneJob prunes expired tombstones and tombstones from churned
+// sessions while the daemon serves requests.
 func conversationPruneJob(database *db.DB, idle *server.IdleTracker) poller.Job {
 	return poller.Job{
 		Name:       conversationPruneJobName,
