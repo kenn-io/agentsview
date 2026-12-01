@@ -260,6 +260,25 @@ func TestCursorConversationMirrorReconciliation(t *testing.T) {
 	assert.Equal(t, 30, result.Totals.InputTokens)
 }
 
+func TestCursorConversationMirrorIdleUpgrade(t *testing.T) {
+	local := dbtest.OpenTestDB(t)
+	require.NoError(t, local.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{{OccurredAt: "2026-11-04T13:00:00Z", Model: "test", InputTokens: 10, ConversationID: "a"}}))
+	dsn, database := chtest.FreshDatabase(t)
+	syncer := newTestSync(t, local, Target{URL: dsn, Database: database}, storage.PusherOptions{})
+	_, err := syncer.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	_, err = syncer.conn.ExecContext(t.Context(), `TRUNCATE TABLE cursor_usage_conversations`)
+	require.NoError(t, err)
+	require.NoError(t, writeMetadata(t.Context(), syncer.conn, map[string]string{syncer.archiveKey(cursorConvMaxIDKeyBase): ""}))
+	_, err = syncer.PushWithOptions(t.Context(), storage.PushOptions{SkipIfUnchanged: true}, nil)
+	require.NoError(t, err)
+	var count uint64
+	require.NoError(t, syncer.conn.QueryRowContext(t.Context(), `SELECT count() FROM cursor_usage_conversations`).Scan(&count))
+	assert.EqualValues(t, 1, count)
+	require.NoError(t, syncer.conn.QueryRowContext(t.Context(), `SELECT count() FROM cursor_usage_events FINAL`).Scan(&count))
+	assert.EqualValues(t, 1, count)
+}
+
 func TestCursorConversationMirrorPreservesOlderReader(t *testing.T) {
 	local := dbtest.OpenTestDB(t)
 	require.NoError(t, local.UpsertSession(t.Context(), db.Session{ID: "session-a", Agent: "claude", Project: "project-a", Machine: "machine-a"}))

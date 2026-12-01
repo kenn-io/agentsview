@@ -4591,7 +4591,7 @@ func nilIfEmpty(s string) any {
 // cursorUsageHighWaterKeyPrefix, followed by the source archive id, names
 // the sync_metadata row recording the largest local cursor_usage_events id
 // this target holds, as "<id>:<database generation>".
-const cursorUsageHighWaterKeyPrefix = "cursor_usage_max_id_v2:"
+const cursorUsageHighWaterKeyPrefix = "cursor_usage_max_id:"
 
 // syncCursorUsageEvents sends the account usage rows the target has not
 // received from this archive yet. Local ids only grow within one database

@@ -96,7 +96,7 @@ func (s *Sync) pushWithOptions(
 		s.archiveKey(databaseIDKeyBase),
 		s.archiveKey(fullPushRunKeyBase),
 		s.archiveKey(curationFingerprintKeyBase),
-		s.archiveKey(cursorUsageMaxIDKeyBase),
+		s.archiveKey(cursorConvMaxIDKeyBase),
 	)
 	if err != nil {
 		return result, err
@@ -546,7 +546,8 @@ func (s *Sync) unchangedSinceLastPush(
 		return false, nil
 	}
 	if !s.isFiltered() {
-		events, _, err := s.pendingCursorUsageEvents(ctx, meta[s.archiveKey(cursorUsageMaxIDKeyBase)], databaseID)
+		// The conversation high-water never passes the legacy one.
+		events, _, err := s.pendingCursorUsageEvents(ctx, meta[s.archiveKey(cursorConvMaxIDKeyBase)], databaseID)
 		if err != nil {
 			return false, err
 		}

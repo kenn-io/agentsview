@@ -489,7 +489,7 @@ func (s *Sync) readCursorPricingParts(ctx context.Context) (cursorPricingParts, 
 			return cursorPricingParts{}, fmt.Errorf("scanning clickhouse cursor pricing parts: %w", err)
 		}
 		if table == "cursor_usage_events" || table == "cursor_usage_conversations" {
-			_, _ = fmt.Fprintf(cursor, "%d:%s%d:%s%d:%s", len(table), table, len(name), name, len(files), files)
+			_, _ = fmt.Fprintf(cursor, "%d:%s%d:%s", len(name), name, len(files), files)
 			cursorParts++
 			continue
 		}
