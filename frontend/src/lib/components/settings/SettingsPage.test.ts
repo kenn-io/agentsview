@@ -8,7 +8,7 @@ import { SettingsService } from "../../api/generated/index";
 import { settings } from "../../stores/settings.svelte.js";
 import { sync } from "../../stores/sync.svelte.js";
 import { router } from "../../stores/router.svelte.js";
-import { initI18n, LOCALE_STORAGE_KEY, setLocale } from "../../i18n/index.js";
+import { initI18n, LOCALE_STORAGE_KEY, setLocale, SUPPORTED_LOCALES, m } from "../../i18n/index.js";
 
 vi.mock("../../api/runtime.js", async (importOriginal) => {
   const orig = await importOriginal<typeof import("../../api/runtime.js")>();
@@ -58,6 +58,36 @@ afterEach(() => {
 });
 
 describe("SettingsPage", () => {
+  it.each(["language", "date-ranges", "terminal", "embeddings"])('opens the destination for an old %s link', async (panel) => {
+    router.params = { panel, source: "example" };
+    settingsService.getApiV1Settings.mockResolvedValue({ agent_dirs: {}, chart_palette: "agentsview", github_configured: false, host: "127.0.0.1", port: 8080, read_only: false, require_auth: false, terminal: { mode: "auto" } });
+    const component = mount(SettingsPage, { target: document.body });
+    await tick();
+    await tick();
+    const visible = document.querySelector<HTMLElement>(".settings-panel:not([hidden])")!;
+    if (panel === "embeddings") {
+      expect(visible.textContent).toContain("Search by meaning");
+    } else {
+      expect(visible.textContent).toContain("Interface language");
+      expect(visible.textContent).toContain("Link date ranges across pages");
+      expect(visible.textContent).toContain("Launch mode");
+    }
+    expect(router.params.source).toBe("example");
+    unmount(component);
+  });
+
+  it.each(SUPPORTED_LOCALES)("shows the grouped labels in %s", async (locale) => {
+    setLocale(locale);
+    settingsService.getApiV1Settings.mockResolvedValue({ agent_dirs: {}, chart_palette: "agentsview", github_configured: false, host: "127.0.0.1", port: 8080, read_only: false, require_auth: false, terminal: { mode: "auto" } });
+    const component = mount(SettingsPage, { target: document.body });
+    await tick();
+    await tick();
+    const nav = document.querySelector(".kit-settings__nav")!;
+    expect(nav.textContent).toContain(m.settings_general_title());
+    expect(nav.textContent).toContain(m.meaning_name());
+    unmount(component);
+  });
+
   it("writes the selected panel while preserving other parameters", async () => {
     router.route = "settings";
     router.params = { source: "example" };
@@ -192,13 +222,13 @@ describe("SettingsPage", () => {
     await tick();
     await tick();
 
-    expect(document.body.textContent).toContain("Date ranges");
+    expect(document.body.textContent).toContain("General");
     expect(document.body.textContent).toContain("Link date ranges across pages");
     // Classification rules live on the Data page; Settings has no panel for them.
     const navLabels = Array.from(document.body.querySelectorAll(".kit-settings__nav button")).map(
       (button) => button.textContent ?? "",
     );
-    expect(navLabels.some((label) => label.includes("Date ranges"))).toBe(true);
+    expect(navLabels.some((label) => label.includes("General"))).toBe(true);
     expect(navLabels.some((label) => label.includes("Worktree mappings"))).toBe(false);
     expect(document.body.textContent).not.toContain("Open Data › Rules");
     expect(document.body.textContent).not.toContain("available in local mode only");
@@ -279,7 +309,7 @@ describe("SettingsPage", () => {
 
     // Every destination carries an icon so the list scans by shape.
     const navItems = Array.from(nav!.querySelectorAll<HTMLElement>(".kit-settings__nav-item"));
-    expect(navItems).toHaveLength(9);
+    expect(navItems).toHaveLength(7);
     for (const item of navItems) {
       expect(
         item.querySelector(".kit-settings__nav-icon svg"),
@@ -295,7 +325,7 @@ describe("SettingsPage", () => {
     scroller.scrollTop = 240;
 
     const terminal = Array.from(nav!.querySelectorAll("button")).find((button) =>
-      button.textContent?.includes("Terminal"),
+      button.textContent?.includes("General"),
     );
     expect(terminal).toBeTruthy();
     terminal!.click();
@@ -346,6 +376,28 @@ describe("SettingsPage", () => {
     },
   );
 
+  it.each([
+    ["en", "Activity", "General"],
+    ["zh-TW", "語意嵌入", "依含義搜尋"],
+  ] as const)("finds the moved settings for the old %s query %s", async (locale, query, expected) => {
+    setLocale(locale);
+    settingsService.getApiV1Settings.mockResolvedValue({
+      agent_dirs: {}, chart_palette: "agentsview", github_configured: false,
+      host: "127.0.0.1", port: 8080, read_only: false, require_auth: false,
+      terminal: { mode: "auto" },
+    });
+    const component = mount(SettingsPage, { target: document.body });
+    await tick();
+    await tick();
+    const search = document.querySelector<HTMLInputElement>('input[type="search"]')!;
+    search.value = query;
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    await tick();
+    expect(document.querySelector(".kit-settings__nav")?.textContent).toContain(expected);
+    expect(document.querySelector(".settings-page")?.classList.contains("settings-no-results")).toBe(false);
+    unmount(component);
+  });
+
   it("filters settings by keywords and restores the selected panel", async () => {
     settingsService.getApiV1Settings.mockResolvedValue({
       agent_dirs: {},
@@ -365,7 +417,7 @@ describe("SettingsPage", () => {
 
     const nav = document.body.querySelector('nav[aria-label="Settings"]')!;
     const terminal = Array.from(nav.querySelectorAll("button")).find((button) =>
-      button.textContent?.includes("Terminal"),
+      button.textContent?.includes("General"),
     )!;
     terminal.click();
     await tick();
@@ -375,12 +427,12 @@ describe("SettingsPage", () => {
     );
     expect(search).not.toBeNull();
 
-    search!.value = "vectors";
+    search!.value = "embeddings";
     search!.dispatchEvent(new Event("input", { bubbles: true }));
     await tick();
 
     expect(nav.querySelectorAll("button")).toHaveLength(1);
-    expect(nav.textContent).toContain("Embeddings");
+    expect(nav.textContent).toContain("Search by meaning");
 
     search!.value = "no such setting";
     search!.dispatchEvent(new Event("input", { bubbles: true }));
@@ -410,11 +462,11 @@ describe("SettingsPage", () => {
     restoredSearch.dispatchEvent(new Event("input", { bubbles: true }));
     await tick();
 
-    expect(restoredNav.querySelectorAll("button")).toHaveLength(9);
+    expect(restoredNav.querySelectorAll("button")).toHaveLength(7);
     expect(
       document.body.querySelector(".settings-page")?.classList.contains("settings-no-results"),
     ).toBe(false);
-    expect(restoredNav.querySelector('[aria-current="true"]')?.textContent).toContain("Terminal");
+    expect(restoredNav.querySelector('[aria-current="true"]')?.textContent).toContain("General");
 
     unmount(component);
   });
@@ -489,7 +541,7 @@ describe("SettingsPage", () => {
 
     const nav = document.body.querySelector('nav[aria-label="Settings"]')!;
     const terminal = Array.from(nav.querySelectorAll("button")).find((button) =>
-      button.textContent?.includes("Terminal"),
+      button.textContent?.includes("General"),
     )!;
     terminal.click();
     await tick();
@@ -564,7 +616,7 @@ describe("SettingsPage", () => {
 
     const nav = document.body.querySelector('nav[aria-label="设置"]')!;
     expect(nav.querySelectorAll("button")).toHaveLength(1);
-    expect(nav.textContent).toContain("语义嵌入");
+    expect(nav.textContent).toContain("按含义搜索");
     expect(document.body.querySelector('button[aria-label="清除搜索"]')).not.toBeNull();
 
     search.value = "vectors";
@@ -572,8 +624,8 @@ describe("SettingsPage", () => {
     await tick();
 
     expect(nav.querySelectorAll("button")).toHaveLength(1);
-    expect(nav.textContent).toContain("语义嵌入");
-    expect(document.body.querySelector('[role="status"]')?.textContent).toContain("显示：语义嵌入");
+    expect(nav.textContent).toContain("按含义搜索");
+    expect(document.body.querySelector('[role="status"]')?.textContent).toContain("显示：按含义搜索");
 
     unmount(component);
   });
@@ -647,7 +699,7 @@ describe("SettingsPage in Spanish", () => {
 
     const nav = document.body.querySelector('nav[aria-label="Configuración"]')!;
     expect(nav.querySelectorAll("button")).toHaveLength(1);
-    expect(nav.textContent).toContain("Idioma");
+    expect(nav.textContent).toContain("General");
 
     unmount(component);
   });

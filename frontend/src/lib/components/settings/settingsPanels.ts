@@ -1,27 +1,29 @@
 import type { Component } from "svelte";
 import { m } from "../../i18n/index.js";
 import {
-  CalendarRangeIcon,
   GlobeIcon,
   ImageIcon,
-  LanguagesIcon,
   PaletteIcon,
   PlugIcon,
   SparklesIcon,
-  SquareTerminalIcon,
+  SettingsIcon,
 } from "../../icons.js";
 import GithubIcon from "../shared/GithubIcon.svelte";
 
 export type SettingsPanelId =
   | "appearance"
-  | "language"
-  | "date-ranges"
-  | "terminal"
+  | "general"
   | "agent-directories"
   | "tool-result-images"
   | "embeddings"
   | "github"
   | "remote-access";
+
+export const movedSettingsPanels = new Map([
+  ["language", "general"],
+  ["date-ranges", "general"],
+  ["terminal", "general"],
+]);
 
 export interface SettingsPanelMeta {
   id: SettingsPanelId;
@@ -57,31 +59,25 @@ export function settingsPanels(): SettingsPanelMeta[] {
       ].join(" "),
     },
     {
-      id: "language",
-      icon: LanguagesIcon,
-      label: m.settings_language_title(),
-      title: m.settings_language_title(),
-      description: m.settings_language_description(),
+      id: "general",
+      icon: SettingsIcon,
+      label: m.settings_general_title(),
+      title: m.settings_general_title(),
+      description: m.settings_general_description(),
       group: preferences,
-      keywords: m.settings_search_keywords_language(),
-    },
-    {
-      id: "date-ranges",
-      icon: CalendarRangeIcon,
-      label: m.settings_date_ranges_title(),
-      title: m.settings_date_ranges_title(),
-      description: m.settings_date_ranges_description(),
-      group: preferences,
-      keywords: m.settings_search_keywords_date_ranges(),
-    },
-    {
-      id: "terminal",
-      icon: SquareTerminalIcon,
-      label: m.settings_terminal_title(),
-      title: m.settings_terminal_title(),
-      description: m.settings_terminal_description(),
-      group: preferences,
-      keywords: m.settings_search_keywords_terminal(),
+      keywords: [
+        m.settings_search_keywords_language(),
+        m.settings_search_keywords_date_ranges(),
+        m.settings_search_keywords_terminal(),
+        m.settings_language_description(),
+        m.settings_date_ranges_description(),
+        m.settings_terminal_description(),
+        m.settings_language_title(),
+        m.settings_date_ranges_title(),
+        m.settings_terminal_title(),
+        m.settings_language_label(),
+        m.settings_date_ranges_link(),
+      ].join(" "),
     },
     {
       id: "agent-directories",
@@ -104,11 +100,15 @@ export function settingsPanels(): SettingsPanelMeta[] {
     {
       id: "embeddings",
       icon: SparklesIcon,
-      label: m.settings_embeddings_title(),
-      title: m.settings_embeddings_title(),
+      label: m.meaning_name(),
+      title: m.meaning_name(),
       description: m.settings_embeddings_description(),
       group: data,
-      keywords: m.settings_search_keywords_embeddings(),
+      keywords: [
+        m.settings_search_keywords_embeddings(),
+        m.settings_embeddings_title(),
+        m.settings_search_previous_embeddings_description(),
+      ].join(" "),
     },
     {
       id: "github",

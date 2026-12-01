@@ -23,12 +23,61 @@ const configService = ConfigService as unknown as {
 describe("TerminalSettings", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    history.replaceState(null, "");
     settings.terminal = { mode: "auto" };
     settings.saving = false;
   });
 
   afterEach(() => {
     cleanup();
+  });
+
+  it.each(["auto", "custom", "clipboard"])("hands off and restores a %s draft", async (mode) => {
+    settings.terminal = { mode: mode === "auto" ? "custom" : "auto" };
+    const first = render(TerminalSettings);
+    const labels: Record<string, string> = {
+      auto: "Auto-detect",
+      custom: "Custom",
+      clipboard: "Clipboard only",
+    };
+    await fireEvent.click(first.getByRole("radio", { name: labels[mode] }));
+    first.component.handOffDraft();
+    expect(history.state.terminalDraft).toMatchObject({ mode });
+    first.unmount();
+    const restored = render(TerminalSettings);
+    expect(restored.getByRole("radio", { name: labels[mode] }).getAttribute("aria-checked")).toBe(
+      "true",
+    );
+    expect(restored.getByRole("button", { name: "Save" })).toBeTruthy();
+    expect(history.state).toBeNull();
+  });
+
+  it.each([
+    { mode: "custom", bin: 4, args: "" },
+    { mode: "other", bin: "x", args: "" },
+    { mode: "custom", bin: "x" },
+  ])("ignores invalid drafts", (value) => {
+    history.replaceState({ terminalDraft: value, other: "kept" }, "");
+    const view = render(TerminalSettings);
+    expect(view.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(history.state).toEqual({ other: "kept" });
+  });
+
+  it("ignores a draft equal to saved settings", () => {
+    history.replaceState({ terminalDraft: { mode: "auto", bin: "", args: "" } }, "");
+    const view = render(TerminalSettings);
+    expect(view.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(history.state).toBeNull();
+  });
+
+  it("clears the dirty state when edits are reverted", async () => {
+    const view = render(TerminalSettings);
+    await fireEvent.click(view.getByRole("radio", { name: "Clipboard only" }));
+    expect(view.getByRole("button", { name: "Save" })).toBeTruthy();
+    await fireEvent.click(view.getByRole("radio", { name: "Auto-detect" }));
+    expect(view.queryByRole("button", { name: "Save" })).toBeNull();
+    view.component.handOffDraft();
+    expect(history.state).toBeNull();
   });
 
   it("shows why a refused save failed and keeps the edited choice", async () => {

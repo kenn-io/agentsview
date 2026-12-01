@@ -171,7 +171,7 @@ test.describe("Scrollbar layout", () => {
     const nav = page.getByRole("navigation", { name: "Settings" });
     const scroller = page.locator(".kit-settings__scroll");
     const panel = page.locator(".kit-settings__panel");
-    await nav.locator("button", { hasText: "Terminal" }).click();
+    await nav.locator("button", { hasText: "General" }).click();
     await expect(page.getByRole("heading", { name: "Terminal" })).toBeVisible();
     expect(await overflows(scroller)).toBe(false);
     const before = await leftEdge(panel);

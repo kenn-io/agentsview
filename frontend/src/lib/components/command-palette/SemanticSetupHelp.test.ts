@@ -194,6 +194,19 @@ describe("SemanticSetupHelp", () => {
     unmount(component);
   });
 
+  it("shows the walkthrough for the generic search error from a remote daemon", async () => {
+    const generic =
+      "semantic search not available: run 'agentsview index embeddings build' or turn it on in Settings → Embeddings → Turn on";
+    embeddingsService.getApiV1EmbeddingsStatus.mockRejectedValue(
+      new ApiError(501, "embeddings manager not available"),
+    );
+    const { component } = mountHelp(vi.fn(), generic);
+    await settle();
+    expect(text()).toContain("Semantic search isn't set up");
+    expect(text()).not.toContain(generic);
+    unmount(component);
+  });
+
   it("refreshes setup after turning on the built-in server", async () => {
     const setup = {
       enabled: false,
