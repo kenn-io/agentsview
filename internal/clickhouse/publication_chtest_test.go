@@ -4,6 +4,7 @@ package clickhouse
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -327,17 +328,51 @@ func TestRefusedTailRemovalKeepsPublishedMessages(t *testing.T) {
 	}
 }
 
-func TestPublicationCleanupDoesNotDeleteOtherArchiveInFlight(t *testing.T) {
+func TestRefusedRetryLeavesNoCandidateCopies(t *testing.T) {
 	t.Parallel()
-	for _, afterSnapshot := range []bool{false, true} {
-		t.Run(map[bool]string{false: "before snapshot", true: "after snapshot"}[afterSnapshot], func(t *testing.T) {
-			t.Parallel()
-			testPublicationCleanupDoesNotDeleteOtherArchiveInFlight(t, afterSnapshot)
-		})
+	ctx := t.Context()
+	local, target := seedFixture(t)
+	s := newTestSync(t, local, target, storage.PusherOptions{})
+	_, err := s.Push(ctx, false, nil)
+	require.NoError(t, err)
+	appendMessage(t, local, fixtureAlphaID, "new message", "2026-01-10T00:30:00.000Z")
+	s.hooks = &pushHooks{
+		afterUsageSnapshots:      func([]db.Session) error { return errors.New("simulated refusal") },
+		beforePublicationCleanup: func() error { return errors.New("simulated cleanup failure") },
+	}
+	for range 2 {
+		result, err := s.Push(ctx, false, nil)
+		require.NoError(t, err)
+		require.Positive(t, result.Errors)
+	}
+	s.hooks = nil
+	result, err := s.Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.Zero(t, result.Errors)
+	conn := chtest.Open(t, target.URL, target.Database)
+	meta, err := readMetadata(ctx, conn, s.archiveKey(publicationCleanupKeyBase))
+	require.NoError(t, err)
+	require.Empty(t, meta[s.archiveKey(publicationCleanupKeyBase)])
+	for _, table := range publicationTables {
+		id, _ := publicationKey(table)
+		require.Equal(t, chtest.Count(t, conn, "published_"+table, id+" = ?", fixtureAlphaID),
+			chtest.Count(t, conn, table, id+" = ?", fixtureAlphaID), table)
 	}
 }
 
-func testPublicationCleanupDoesNotDeleteOtherArchiveInFlight(t *testing.T, afterSnapshot bool) {
+func TestPublicationCleanupDoesNotDeleteOtherArchiveInFlight(t *testing.T) {
+	t.Parallel()
+	for _, afterSnapshot := range []bool{false, true} {
+		for _, refuse := range []bool{false, true} {
+			t.Run(fmt.Sprintf("snapshot=%t/refused=%t", afterSnapshot, refuse), func(t *testing.T) {
+				t.Parallel()
+				testPublicationCleanupDoesNotDeleteOtherArchiveInFlight(t, afterSnapshot, refuse)
+			})
+		}
+	}
+}
+
+func testPublicationCleanupDoesNotDeleteOtherArchiveInFlight(t *testing.T, afterSnapshot, refuse bool) {
 	ctx := t.Context()
 	first := seedFixtureArchive(t)
 	second := seedFixtureArchive(t)
@@ -352,6 +387,15 @@ func testPublicationCleanupDoesNotDeleteOtherArchiveInFlight(t *testing.T, after
 	marker := newPushVersion()
 	require.NoError(t, writeMetadata(ctx, cleaner.conn, map[string]string{cleaner.archiveKey(publicationCleanupKeyBase): strconv.FormatUint(marker, 10)}))
 	appendMessage(t, first, fixtureAlphaID, "in-flight message", "2026-01-10T00:30:00.000Z")
+	const newID = "first-only"
+	newSession := fixtureSession(newID, "alpha", "first", "2026-01-10T00:00:00.000Z", 1)
+	_, err = first.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{Session: newSession, Messages: []db.Message{fixtureMessage(newID, 0, "user", "first message", "2026-01-10T00:00:00.000Z")}, ReplaceMessages: true, DataVersion: 1}})
+	require.NoError(t, err)
+	if refuse {
+		appendMessage(t, second, fixtureAlphaID, "refused message", "2026-01-10T00:40:00.000Z")
+		cleaner.hooks = &pushHooks{afterUsageSnapshots: func([]db.Session) error { return errors.New("simulated refusal") }}
+	}
+
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	finished := make(chan error, 1)
@@ -384,7 +428,11 @@ func testPublicationCleanupDoesNotDeleteOtherArchiveInFlight(t *testing.T, after
 	}
 	result, err := cleaner.PushWithOptions(ctx, storage.PushOptions{SkipIfUnchanged: true}, nil)
 	require.NoError(t, err)
-	require.Zero(t, result.SessionsPushed)
+	if refuse {
+		require.Positive(t, result.Errors)
+	} else {
+		require.Zero(t, result.SessionsPushed)
+	}
 	unblock()
 	select {
 	case err := <-finished:
@@ -399,4 +447,7 @@ func testPublicationCleanupDoesNotDeleteOtherArchiveInFlight(t *testing.T, after
 	require.NoError(t, err)
 	require.Len(t, messages, 3)
 	require.Equal(t, "in-flight message", messages[2].Content)
+	firstOnly, err := store.GetAllMessages(ctx, newID)
+	require.NoError(t, err)
+	require.Len(t, firstOnly, 1)
 }

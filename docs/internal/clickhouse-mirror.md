@@ -129,7 +129,7 @@ its session row lands. The `published_*` views select only rows named by the
 current session row. A failed first push has no published rows.
 
 After each batch, cleanup removes rows outside those views through that push's
-version. A marker records unfinished cleanup before the first content write.
+version. An archive-scoped marker records each unfinished push version before its first content write. Cleanup preserves another archive's unpublished rows when their version is newer than the published session.
 The next push resumes it before planning, including when the archive has not
 changed. Cleanup failures are logged and leave the marker for another push.
 Secret findings, pins, and commit links keep their separate latest-wins rules.

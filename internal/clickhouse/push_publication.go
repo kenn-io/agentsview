@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -27,7 +28,7 @@ func publicationKey(table string) (string, []string) {
 
 // cleanupPublication keeps exactly the rows named by the current session row.
 // The version bound prevents this push from deleting a later push's rows.
-func (s *Sync) cleanupPublication(ctx context.Context, ids []string, version uint64) error {
+func (s *Sync) cleanupPublication(ctx context.Context, ids []string, pending []uint64, version uint64) error {
 	if s.hooks != nil && s.hooks.beforePublicationCleanup != nil {
 		if err := s.hooks.beforePublicationCleanup(); err != nil {
 			return err
@@ -38,7 +39,7 @@ func (s *Sync) cleanupPublication(ctx context.Context, ids []string, version uin
 		for _, table := range publicationTables {
 			id, key := publicationKey(table)
 			keys := strings.Join(key, ", ")
-			query := "DELETE FROM " + table + " WHERE " + id + " IN (" + placeholders + ") AND push_version <= ? AND (" + keys + ") NOT IN (SELECT " + keys + " FROM published_" + table + " WHERE " + id + " IN (" + placeholders + ") SETTINGS final = 1) SETTINGS lightweight_deletes_sync = 2"
+			query := "DELETE FROM " + table + " WHERE " + id + " IN (" + placeholders + ") AND push_version <= ? AND (push_version IN (" + versionList(pending) + ") OR (" + id + ", push_version) IN (SELECT r." + id + ", r.push_version FROM " + table + " AS r INNER JOIN (SELECT id, push_version FROM sessions FINAL) AS s ON r." + id + " = s.id WHERE r.push_version <= s.push_version)) AND (" + keys + ") NOT IN (SELECT " + keys + " FROM published_" + table + " WHERE " + id + " IN (" + placeholders + ") SETTINGS final = 1) SETTINGS lightweight_deletes_sync = 2"
 			args := slices.Concat(idArgs, []any{version}, idArgs)
 			if _, err := s.conn.ExecContext(ctx, query, args...); err != nil {
 				return fmt.Errorf("cleaning publication rows in %s: %w", table, err)
@@ -48,11 +49,19 @@ func (s *Sync) cleanupPublication(ctx context.Context, ids []string, version uin
 	return nil
 }
 
-func (s *Sync) resumePublicationCleanup(ctx context.Context, from, through uint64) error {
+func versionList(versions []uint64) string {
+	values := make([]string, len(versions))
+	for i, version := range versions {
+		values[i] = strconv.FormatUint(version, 10)
+	}
+	return strings.Join(values, ",")
+}
+
+func (s *Sync) resumePublicationCleanup(ctx context.Context, pending []uint64, through uint64) error {
 	var parts []string
 	for _, table := range publicationTables {
 		id, _ := publicationKey(table)
-		parts = append(parts, fmt.Sprintf("SELECT %s AS id FROM %s WHERE push_version >= %d AND push_version <= %d", id, table, from, through))
+		parts = append(parts, fmt.Sprintf("SELECT %s AS id FROM %s WHERE push_version IN (%s)", id, table, versionList(pending)))
 	}
 	ids, err := func() ([]string, error) {
 		rows, err := s.conn.QueryContext(ctx, "SELECT DISTINCT id FROM ("+strings.Join(parts, " UNION ALL ")+")")
@@ -73,5 +82,5 @@ func (s *Sync) resumePublicationCleanup(ctx context.Context, from, through uint6
 	if err != nil {
 		return err
 	}
-	return s.cleanupPublication(ctx, ids, through)
+	return s.cleanupPublication(ctx, ids, pending, through)
 }

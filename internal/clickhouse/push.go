@@ -50,7 +50,7 @@ func (s *Sync) PushWithOptions(
 ) (storage.PushResult, error) {
 	s.fullRunRecorded = false
 	s.usageWritten = false
-	s.publicationCleanupPending = false
+	s.publicationCleanupVersions = nil
 	s.publicationCleanupFailed = false
 	result, err := s.pushWithOptions(ctx, opts, onProgress)
 	if err != nil {
@@ -105,22 +105,26 @@ func (s *Sync) pushWithOptions(
 		return result, err
 	}
 	if marker := meta[s.archiveKey(publicationCleanupKeyBase)]; marker != "" {
-		from, parseErr := strconv.ParseUint(marker, 10, 64)
-		if parseErr != nil {
-			return result, fmt.Errorf("invalid publication cleanup marker: %w", parseErr)
+		for _, entry := range strings.Split(marker, ",") {
+			pending, parseErr := strconv.ParseUint(entry, 10, 64)
+			if parseErr != nil {
+				return result, fmt.Errorf("invalid publication cleanup marker: %w", parseErr)
+			}
+			s.publicationCleanupVersions = append(s.publicationCleanupVersions, pending)
 		}
-		if err := s.resumePublicationCleanup(ctx, from, version); err != nil {
+		if err := s.resumePublicationCleanup(ctx, s.publicationCleanupVersions, version); err != nil {
 			log.Printf("clickhouse push: publication cleanup remains pending: %v", err)
-			s.publicationCleanupPending, s.publicationCleanupFailed = true, true
+			s.publicationCleanupFailed = true
 		} else if err := writeMetadata(ctx, conn, map[string]string{s.archiveKey(publicationCleanupKeyBase): ""}); err != nil {
 			log.Printf("clickhouse push: publication cleanup marker remains pending: %v", err)
-			s.publicationCleanupPending, s.publicationCleanupFailed = true, true
+			s.publicationCleanupFailed = true
 		} else {
+			s.publicationCleanupVersions = nil
 			meta[s.archiveKey(publicationCleanupKeyBase)] = ""
 		}
 	}
 	defer func() {
-		if s.publicationCleanupPending && !s.publicationCleanupFailed {
+		if len(s.publicationCleanupVersions) > 0 && !s.publicationCleanupFailed {
 			if err := writeMetadata(ctx, conn, map[string]string{s.archiveKey(publicationCleanupKeyBase): ""}); err != nil {
 				log.Printf("clickhouse push: publication cleanup marker remains pending: %v", err)
 			}
@@ -1339,14 +1343,19 @@ func (s *Sync) pushSessionBatch(
 		written = append(written, sessionWritten{write: w, messages: n})
 	}
 	if len(published) > 0 {
-		if !s.publicationCleanupPending {
-			if err := writeMetadata(ctx, s.conn, map[string]string{s.archiveKey(publicationCleanupKeyBase): strconv.FormatUint(version, 10)}); err != nil {
+		if !slices.Contains(s.publicationCleanupVersions, version) {
+			versions := append(slices.Clone(s.publicationCleanupVersions), version)
+			entries := make([]string, len(versions))
+			for i, v := range versions {
+				entries[i] = strconv.FormatUint(v, 10)
+			}
+			if err := writeMetadata(ctx, s.conn, map[string]string{s.archiveKey(publicationCleanupKeyBase): strings.Join(entries, ",")}); err != nil {
 				return nil, err
 			}
-			s.publicationCleanupPending = true
+			s.publicationCleanupVersions = versions
 		}
 		defer func() {
-			if err := s.cleanupPublication(ctx, sessionIDs(sessionsOf(published)), version); err != nil {
+			if err := s.cleanupPublication(ctx, sessionIDs(sessionsOf(published)), s.publicationCleanupVersions, version); err != nil {
 				log.Printf("clickhouse push: publication cleanup remains pending: %v", err)
 				s.publicationCleanupFailed = true
 			}

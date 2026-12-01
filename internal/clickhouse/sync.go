@@ -57,9 +57,9 @@ type Sync struct {
 	// digest: the inputs of the prepared usage stamp. A push that changed
 	// none of them skips the prepared usage check; see
 	// preparedUsageRebuildDue.
-	usageWritten              bool
-	publicationCleanupPending bool
-	publicationCleanupFailed  bool
+	usageWritten               bool
+	publicationCleanupVersions []uint64
+	publicationCleanupFailed   bool
 
 	// unownedPruned records that this Sync already removed this machine's
 	// mirror sessions without an archive id that the archive no longer
