@@ -61,7 +61,7 @@ func TestScopedPreparationFailurePreventsStartupFallback(t *testing.T) {
 		timeout <- time.Now()
 		ran, err := runDeferredStartupSyncFallback(t.Context(), cfg, engine, database, lock, nil, timeout, false)
 		require.ErrorIs(t, err, errWorkerPreparation)
-		assert.ErrorContains(t, err, "projection failed")
+		require.ErrorContains(t, err, "projection failed")
 		assert.False(t, ran)
 		assert.False(t, launched)
 		assert.False(t, engine.StartupReconciled())

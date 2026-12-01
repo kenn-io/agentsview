@@ -69,7 +69,6 @@ func TestConversationExportRetriesPendingProjection(t *testing.T) {
 				require.NoError(t, json.Unmarshal([]byte(strings.Split(stdout, "\n")[0]), &record))
 				assert.Equal(t, "session-000", record.SessionID)
 			}
-
 		})
 	}
 }

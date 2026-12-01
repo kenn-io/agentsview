@@ -40,5 +40,4 @@ func TestInitializeConversationExportBuildsProjectionOnce(t *testing.T) {
 	pending, err := te.db.ConversationExportPending(t.Context())
 	require.NoError(t, err)
 	require.True(t, pending)
-
 }
