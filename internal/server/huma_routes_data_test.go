@@ -744,6 +744,24 @@ func TestDataCompactEndpointRejectsClientStagingDir(t *testing.T) {
 	assertStatus(t, w, http.StatusBadRequest)
 }
 
+func TestDataCompactEndpointCompletesAfterLateCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	te := setupWithServerOpts(t, []server.Option{server.WithLocalCompactRunner(func(_ context.Context, options db.CompactOptions) (db.CompactResult, error) {
+		options.Progress(db.CompactProgress{Phase: "building"})
+		cancel()
+		return db.CompactResult{ReclaimedBytes: 42}, nil
+	})})
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/data/compact", strings.NewReader(`{}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "text/event-stream")
+	w := httptest.NewRecorder()
+	te.handler.ServeHTTP(w, req)
+	assertStatus(t, w, http.StatusOK)
+	assert.Contains(t, w.Body.String(), "event: done")
+	assert.Contains(t, w.Body.String(), `"reclaimed_bytes":42`)
+}
+
 func TestDataCompactEndpointMapsErrors(t *testing.T) {
 	for _, tt := range []struct {
 		name     string
@@ -755,6 +773,8 @@ func TestDataCompactEndpointMapsErrors(t *testing.T) {
 		{name: "sync before progress", failure: syncpkg.ErrSyncInProgress, status: http.StatusConflict},
 		{name: "sync after progress", failure: syncpkg.ErrSyncInProgress, status: http.StatusConflict, progress: true},
 		{name: "compact", failure: db.ErrCompactInProgress, status: http.StatusConflict},
+		{name: "canceled before progress", failure: context.Canceled, status: http.StatusInternalServerError},
+		{name: "canceled after progress", failure: context.Canceled, status: http.StatusInternalServerError, progress: true},
 		{name: "writer closed before progress", failure: db.ErrWriterClosed, status: http.StatusServiceUnavailable, retry: "5"},
 		{name: "writer closed after progress", failure: db.ErrWriterClosed, status: http.StatusServiceUnavailable, retry: "5", progress: true},
 	} {

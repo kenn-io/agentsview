@@ -256,6 +256,9 @@ func (s *Server) humaDataCompact(
 		if errors.Is(err, syncpkg.ErrSyncInProgress) || errors.Is(err, db.ErrCompactInProgress) {
 			return result, apiError(http.StatusConflict, "another archive maintenance operation is already running")
 		}
+		if errors.Is(err, context.Canceled) {
+			return result, err
+		}
 		if handled := handleHumaContextError(err); handled != nil {
 			return result, handled
 		}
