@@ -9,7 +9,6 @@ import (
 )
 
 const conversationChurnScanKey = "conversation_churn_scan"
-const conversationChurnMinimum = 10_000
 const conversationChurnRatio = 10
 const conversationChurnPage = 10_000
 const conversationChurnPageLimit = 1_000
@@ -27,14 +26,14 @@ type conversationChurnScan struct {
 // PruneChurnedConversationTombstones removes source-less tombstones from
 // sessions whose deleted records far outnumber their live messages.
 func (db *DB) PruneChurnedConversationTombstones(ctx context.Context) (int64, error) {
-	return db.pruneChurnedConversationTombstones(ctx, conversationChurnMinimum, conversationChurnRatio, conversationChurnPage)
+	return db.pruneChurnedConversationTombstones(ctx, conversationChurnRatio, conversationChurnPage)
 }
 
-func (db *DB) pruneChurnedConversationTombstones(ctx context.Context, minimum, ratio int64, pageSize int) (int64, error) {
-	return db.pruneChurnedConversationTombstonesLimited(ctx, minimum, ratio, pageSize, conversationChurnPageLimit, conversationChurnBatchLimit)
+func (db *DB) pruneChurnedConversationTombstones(ctx context.Context, ratio int64, pageSize int) (int64, error) {
+	return db.pruneChurnedConversationTombstonesLimited(ctx, ratio, pageSize, conversationChurnPageLimit, conversationChurnBatchLimit)
 }
 
-func (db *DB) pruneChurnedConversationTombstonesLimited(ctx context.Context, minimum, ratio int64, pageSize, pageLimit, batchLimit int) (int64, error) {
+func (db *DB) pruneChurnedConversationTombstonesLimited(ctx context.Context, ratio int64, pageSize, pageLimit, batchLimit int) (int64, error) {
 	active, err := db.ConversationExportActive(ctx)
 	if err != nil || !active {
 		return 0, err
@@ -76,7 +75,7 @@ func (db *DB) pruneChurnedConversationTombstonesLimited(ctx context.Context, min
 				clear(seen)
 			}
 			seen[session] = struct{}{}
-			cutoff, err := db.conversationChurnCutoff(ctx, generation, session, state.Head, minimum, ratio)
+			cutoff, err := db.conversationChurnCutoff(ctx, generation, session, state.Head, ratio)
 			if err != nil {
 				return pruned, err
 			}
@@ -206,12 +205,18 @@ func (db *DB) readConversationChurnState(ctx context.Context) (state conversatio
 			Session string `json:"session"`
 			Cutoff  int64  `json:"cutoff"`
 		}
-		decodeErr := json.Unmarshal([]byte(raw), &saved)
-		if decodeErr == nil && saved.Version != nil && saved.Head != nil && saved.Scan != nil {
-			state = conversationChurnScan{Version: *saved.Version, Head: *saved.Head, Scan: *saved.Scan, Session: saved.Session, Cutoff: saved.Cutoff}
-			if state.Scan < 0 || state.Head < state.Scan || state.Head > head || state.Cutoff < 0 || state.Cutoff > state.Head || (state.Session == "") != (state.Cutoff == 0) {
-				state = conversationChurnScan{}
-			}
+		if decodeErr := json.Unmarshal([]byte(raw), &saved); decodeErr != nil {
+			err = fmt.Errorf("invalid conversation churn scan: %w", decodeErr)
+			return
+		}
+		if saved.Version == nil || saved.Head == nil || saved.Scan == nil {
+			err = errors.New("invalid conversation churn scan: missing required fields")
+			return
+		}
+		state = conversationChurnScan{Version: *saved.Version, Head: *saved.Head, Scan: *saved.Scan, Session: saved.Session, Cutoff: saved.Cutoff}
+		if state.Scan < 0 || state.Head < state.Scan || state.Head > head || state.Cutoff < 0 || state.Cutoff > state.Head || (state.Session == "") != (state.Cutoff == 0) {
+			err = errors.New("invalid conversation churn scan: inconsistent fields")
+			return
 		}
 	}
 	err = tx.Commit()
@@ -266,7 +271,7 @@ func (db *DB) scanConversationChurnPage(ctx context.Context, generation string, 
 	return sessions, boundary, tx.Commit()
 }
 
-func (db *DB) conversationChurnCutoff(ctx context.Context, generation, session string, head, minimum, ratio int64) (int64, error) {
+func (db *DB) conversationChurnCutoff(ctx context.Context, generation, session string, head, ratio int64) (int64, error) {
 	release, err := db.acquireBulkRead(ctx)
 	if err != nil {
 		return 0, err
@@ -288,7 +293,7 @@ func (db *DB) conversationChurnCutoff(ctx context.Context, generation, session s
 	if err != nil {
 		return 0, err
 	}
-	if removed < minimum || (live > 0 && removed/live < ratio) {
+	if removed == 0 || (live > 0 && removed/live < ratio) {
 		cutoff = 0
 	}
 	return cutoff, tx.Commit()
