@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/config"
@@ -28,9 +29,7 @@ func newDBRepairProjectsCommand() *cobra.Command {
 			// that key, repair would ignore the rules and could rename the
 			// sessions they label.
 			if len(cfg.WorktreeMappings) > 0 && cfg.InstallationID == "" {
-				return errors.New("config.toml declares worktree_mappings, but this data directory " +
-					"has no telemetry-install-id; start AgentsView once, or restore the original file, " +
-					"then rerun this command")
+				return missingWorktreeIdentityError(cmd.Context(), cfg)
 			}
 			var report db.RepositoryProjectRepair
 			if apply {
@@ -68,6 +67,34 @@ func newDBRepairProjectsCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&apply, "apply", false, "Apply corrections (requires exclusive access to the archive)")
 	registerFormatFlags(cmd.Flags())
 	return cmd
+}
+
+func missingWorktreeIdentityError(ctx context.Context, cfg config.Config) error {
+	const missing = "config.toml declares worktree_mappings, but this data directory has no telemetry-install-id"
+	const initialize = missing + "; start AgentsView once to initialize it, then rerun this command"
+	const unreadable = missing + "; restore the original telemetry-install-id file or explicitly adopt the historical machine " +
+		"with agentsview db adopt-machine before rerunning this command; could not read the archive identity: %w"
+
+	if _, err := os.Stat(cfg.DBPath); errors.Is(err, os.ErrNotExist) {
+		return errors.New(initialize)
+	} else if err != nil {
+		return fmt.Errorf(unreadable, err)
+	}
+	database, err := db.OpenReadOnly(ctx, cfg.DBPath)
+	if err != nil {
+		return fmt.Errorf(unreadable, err)
+	}
+	defer database.Close()
+	installed, err := database.GetSyncState(ctx, "artifact_local_installation_id")
+	if err != nil {
+		return fmt.Errorf(unreadable, err)
+	}
+	if installed == "" {
+		return errors.New(initialize)
+	}
+	return fmt.Errorf(missing+"; the archive is already initialized under installation %q; "+
+		"restore the original telemetry-install-id file or run agentsview db adopt-machine %s before rerunning this command",
+		installed, installed)
 }
 
 func writeRepositoryProjectRepair(w io.Writer, report db.RepositoryProjectRepair, jsonOutput, applied bool) error {

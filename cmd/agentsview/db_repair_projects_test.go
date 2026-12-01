@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json/v2"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -133,18 +134,29 @@ func TestDBRepairProjectsRefusesToIgnoreConfiguredWorktreeMappings(t *testing.T)
 		name, problem string
 		args          []string
 		dropIdentity  bool
+		initialized   bool
 	}{
-		{"missing_identity_preview", "no telemetry-install-id", nil, true},
-		{"missing_identity_apply", "no telemetry-install-id", []string{"--apply"}, true},
-		{"unadopted_archive_preview", "not been adopted", nil, false},
+		{"uninitialized_missing_identity_preview", "no telemetry-install-id", nil, true, false},
+		{"uninitialized_missing_identity_apply", "no telemetry-install-id", []string{"--apply"}, true, false},
+		{"initialized_missing_identity_preview", "no telemetry-install-id", nil, true, true},
+		{"initialized_missing_identity_apply", "no telemetry-install-id", []string{"--apply"}, true, true},
+		{"unadopted_archive_preview", "not been adopted", nil, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			cfg := loadRepositoryProjectRepairConfig(t)
-			database, err := db.Open(ctx, cfg.DBPath)
+			var database *db.DB
+			var err error
+			machine := "local"
+			if tc.initialized {
+				database, err = openDB(ctx, cfg)
+				machine = cfg.InstallationID
+			} else {
+				database, err = db.Open(ctx, cfg.DBPath)
+			}
 			require.NoError(t, err)
 			seedLegacyRepositoryProject(t, database, db.Session{
-				ID: "configured", Agent: "codex", Machine: "local", Cwd: "/workspace/app.dev", Project: "app",
+				ID: "configured", Agent: "codex", Machine: machine, Cwd: "/workspace/app.dev", Project: "app",
 			}, "https://example.com/team/other.git")
 			require.NoError(t, database.Close())
 			if tc.dropIdentity {
@@ -155,6 +167,14 @@ func TestDBRepairProjectsRefusesToIgnoreConfiguredWorktreeMappings(t *testing.T)
 			cmd.SetContext(ctx)
 			_, err = executeCommand(cmd, tc.args...)
 			require.ErrorContains(t, err, tc.problem)
+			if tc.initialized {
+				assert.Contains(t, err.Error(), "restore the original telemetry-install-id file")
+				assert.Contains(t, err.Error(), "agentsview db adopt-machine "+cfg.InstallationID)
+				assert.NotContains(t, err.Error(), "start AgentsView once")
+			} else if tc.dropIdentity {
+				assert.Contains(t, err.Error(), "start AgentsView once")
+				assert.NotContains(t, err.Error(), "already initialized")
+			}
 
 			reader, err := db.OpenReadOnly(ctx, cfg.DBPath)
 			require.NoError(t, err)
@@ -162,6 +182,26 @@ func TestDBRepairProjectsRefusesToIgnoreConfiguredWorktreeMappings(t *testing.T)
 			assertRepositorySessionProject(t, reader, "configured", "app")
 		})
 	}
+}
+
+func TestDBRepairProjectsMissingIdentityWithoutReadableArchive(t *testing.T) {
+	cfg := loadRepositoryProjectRepairConfig(t)
+	require.NoError(t, os.Remove(filepath.Join(cfg.DataDir, "telemetry-install-id")))
+
+	cmd := newDBRepairProjectsCommand()
+	cmd.SetContext(t.Context())
+	_, err := executeCommand(cmd, "--apply")
+	require.ErrorContains(t, err, "start AgentsView once")
+	require.NoFileExists(t, cfg.DBPath)
+
+	require.NoError(t, os.WriteFile(cfg.DBPath, []byte("not a database"), 0o600))
+	cmd = newDBRepairProjectsCommand()
+	cmd.SetContext(t.Context())
+	_, err = executeCommand(cmd, "--apply")
+	require.ErrorContains(t, err, "restore the original telemetry-install-id file")
+	assert.Contains(t, err.Error(), "agentsview db adopt-machine")
+	assert.NotContains(t, err.Error(), "start AgentsView once")
+	assert.NotNil(t, errors.Unwrap(err))
 }
 
 func TestRepositoryProjectUpgradeUsesConfiguredWorktreeMappings(t *testing.T) {
