@@ -162,6 +162,22 @@ func TestHostedPricingRejectsUnsupportedStorageVersion(t *testing.T) {
 	}
 }
 
+type waitingPricingStore struct {
+	*PricingStore
+	ready   chan struct{}
+	release chan struct{}
+}
+
+func (s *waitingPricingStore) ReconcilePricingCatalog(ctx context.Context, catalog pricing.Catalog) error {
+	close(s.ready)
+	select {
+	case <-s.release:
+		return s.PricingStore.ReconcilePricingCatalog(ctx, catalog)
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 func TestHostedPricingConcurrentRefreshPreservesOwnership(t *testing.T) {
 	t.Parallel()
 	f := newProjectionFixture(t)
@@ -179,7 +195,7 @@ func TestHostedPricingConcurrentRefreshPreservesOwnership(t *testing.T) {
 	full.OpenRouter = []pricing.ModelPricing{{ModelPattern: openRouterModel, InputPerMTok: money.MustParseDollars("9")}}
 
 	// Reconciliation writes model rows only after reading ownership and prices.
-	f.parkOn(t, "INSERT", "model_pricing", "true")
+	f.parkOn(t, "INSERT", "model_pricing", "NEW.model_pattern = 'provider-a/concurrent-synthetic-model'")
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	gate, err := f.admin.BeginTx(ctx, nil)
@@ -192,6 +208,23 @@ func TestHostedPricingConcurrentRefreshPreservesOwnership(t *testing.T) {
 	}()
 	_, err = gate.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, f.schema)
 	require.NoError(t, err)
+	// Wait until the partial refresh has finished both seed phases before the
+	// full refresh takes the lock, so its next operation is reconciliation.
+	waiting := &waitingPricingStore{PricingStore: store, ready: make(chan struct{}), release: make(chan struct{})}
+	fastDone := make(chan error, 1)
+	refreshes.Add(1)
+	go func() {
+		defer refreshes.Done()
+		fastDone <- pricingrefresh.RefreshStore(ctx, waiting, func(context.Context) (pricing.Catalog, error) {
+			return base, errors.New("OpenRouter unavailable")
+		})
+	}()
+	select {
+	case <-waiting.ready:
+	case <-ctx.Done():
+		t.Fatal("partial refresh did not reach reconciliation")
+	}
+
 	slowDone := make(chan error, 1)
 	refreshes.Add(1)
 	go func() {
@@ -204,14 +237,7 @@ func TestHostedPricingConcurrentRefreshPreservesOwnership(t *testing.T) {
 		return err == nil && parked
 	}, 3*time.Second, 10*time.Millisecond)
 
-	fastDone := make(chan error, 1)
-	refreshes.Add(1)
-	go func() {
-		defer refreshes.Done()
-		fastDone <- pricingrefresh.RefreshStore(ctx, store, func(context.Context) (pricing.Catalog, error) {
-			return base, errors.New("OpenRouter unavailable")
-		})
-	}()
+	close(waiting.release)
 	require.Eventually(t, func() bool {
 		var blocked bool
 		err := f.admin.QueryRowContext(ctx, `SELECT EXISTS (
