@@ -1459,6 +1459,9 @@ func (c Config) ValidateRemoteHosts() error {
 		if h.Host == "" {
 			problems = append(problems,
 				fmt.Sprintf("entry %d: host is required", i+1))
+		} else if h.Host == "local" {
+			problems = append(problems,
+				fmt.Sprintf("entry %d: host %q is reserved", i+1, h.Host))
 		}
 		if h.Interval < 0 {
 			problems = append(problems,
