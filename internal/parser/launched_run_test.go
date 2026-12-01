@@ -117,6 +117,9 @@ func TestCodexTranscriptLaunchedRuns(t *testing.T) {
 		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call-6", map[string]any{"cmd": "codex exec long"}, "2026-10-01T10:00:08Z"),
 		testjsonl.CodexFunctionCallOutputJSON("call-6", "Process running with session ID 7", "2026-10-01T10:00:09Z"),
 		testjsonl.CodexFunctionCallOutputJSON("call-6", codexBannerFor(lateBanner), "2026-10-01T10:00:10Z"),
+		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call-7", map[string]any{"cmd": "codex exec review"}, "2026-10-01T10:00:11Z"),
+		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call-7", map[string]any{"cmd": "cat banner.txt"}, "2026-10-01T10:00:12Z"),
+		testjsonl.CodexFunctionCallOutputJSON("call-7", codexBannerFor("88888888-8888-4888-8888-888888888888"), "2026-10-01T10:00:13Z"),
 	}, "\n") + "\n"
 	sess, _ := runCodexParserTest(t, "rollout-2026-10-01T10-00-00-"+parent+".jsonl", content, false)
 	require.NotNil(t, sess)

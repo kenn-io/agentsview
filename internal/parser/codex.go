@@ -907,12 +907,12 @@ func (b *codexSessionBuilder) handleFunctionCall(
 		Rendering: content,
 		SkillName: skillName,
 	}
+	// A reused call ID starts a new call, so judge the previous one now.
+	b.judgeLaunchCall(callID)
 	if callID != "" && call.Category == "Bash" && mentionsLauncher(inputJSON) {
 		if b.launchedCalls == nil {
 			b.launchedCalls = make(map[string]*codexLaunchCall)
 		}
-		// A reused call ID starts a new call, so judge the previous one now.
-		b.judgeLaunchCall(callID)
 		b.launchedCalls[callID] = &codexLaunchCall{input: inputJSON}
 	}
 	toolCalls := []ParsedToolCall{call}
