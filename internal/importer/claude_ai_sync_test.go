@@ -399,9 +399,9 @@ func (s failedSyncStore) WriteSessionBatchAtomic(context.Context, []db.SessionBa
 
 func TestSyncClaudeAIDetailProcessingFailureStreak(t *testing.T) {
 	type chat struct {
-		status            int
-		detail            string
-		unchanged, stored bool
+		status                       int
+		detail                       string
+		unchanged, emptyLeaf, stored bool
 	}
 	failure := chat{detail: "null"}
 	oversized := chat{status: 413}
@@ -417,6 +417,7 @@ func TestSyncClaudeAIDetailProcessingFailureStreak(t *testing.T) {
 		{name: "write failures stop at limit", chats: []chat{{}, {}, {}, {}, {}, {}}, failWrite: true, wantCalls: 5, wantErrors: 5, wantStop: true},
 		{name: "unchanged resets streak", chats: []chat{failure, failure, failure, failure, {unchanged: true, stored: true}, failure, failure, failure, failure}, wantCalls: 8, wantErrors: 8, wantSkipped: 1, wantLast: 1},
 		{name: "404 resets streak", chats: []chat{failure, failure, failure, failure, {status: 404}, failure, failure, failure, failure}, wantCalls: 9, wantErrors: 8, wantSkipped: 1, wantLast: 1},
+		{name: "empty leaf resets streak", chats: []chat{failure, failure, failure, failure, {emptyLeaf: true}, failure, failure, failure, failure}, wantCalls: 8, wantErrors: 8, wantSkipped: 1, wantLast: 1},
 		{name: "oversized resets streak", chats: []chat{failure, failure, failure, failure, oversized, failure, failure, failure, failure}, wantCalls: 9, wantErrors: 9, wantLast: 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -437,8 +438,12 @@ func TestSyncClaudeAIDetailProcessingFailureStreak(t *testing.T) {
 					}
 				}
 				var summaries []string
-				for _, id := range ids {
-					summaries = append(summaries, strings.ReplaceAll(syncSummary, "22222222-2222-4222-8222-222222222222", id))
+				for i, id := range ids {
+					summary := strings.ReplaceAll(syncSummary, "22222222-2222-4222-8222-222222222222", id)
+					if tt.chats[i].emptyLeaf {
+						summary = strings.Replace(summary, `"current_leaf_message_uuid":"reply"`, `"current_leaf_message_uuid":null`, 1)
+					}
+					summaries = append(summaries, summary)
 				}
 				calls, last := 0, 0
 				var progress ImportStats
