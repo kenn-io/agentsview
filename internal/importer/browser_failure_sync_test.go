@@ -122,11 +122,11 @@ func TestSyncBrowserAdjacentFailures(t *testing.T) {
 				stats, err := tt.platform.Sync(t.Context(), d, wrapped, BrowserSyncOptions{}, nil)
 				if allFail {
 					require.Error(t, err)
-					assert.Len(t, calls, 5)
-					for _, id := range ids[:5] {
+					assert.Len(t, calls, browserFailureLimit)
+					for _, id := range ids[:browserFailureLimit] {
 						assert.Equal(t, 1, calls[id])
 					}
-					assert.Equal(t, 5, stats.Errors)
+					assert.Equal(t, browserFailureLimit, stats.Errors)
 					return
 				}
 				require.NoError(t, err)

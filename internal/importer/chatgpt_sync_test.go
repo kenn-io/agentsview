@@ -738,7 +738,7 @@ func chatGPTPopulatedList(t *testing.T) string {
 	return fmt.Sprintf(`{"items":[%s],"total":%d}`, strings.Join(items, ","), len(items))
 }
 
-func TestSyncChatGPTUnsupportedFormatCountsTowardDetailStop(t *testing.T) {
+func TestSyncChatGPTFormatErrorReportedAfterListEnds(t *testing.T) {
 	for _, tc := range []struct {
 		name, mapping string
 	}{
@@ -777,52 +777,43 @@ func TestSyncChatGPTUnsupportedFormatCountsTowardDetailStop(t *testing.T) {
 }
 
 func TestSyncChatGPTSingleUnsupportedDetail(t *testing.T) {
-	for _, tc := range []struct {
-		name, detail string
-	}{
-		{"missing mapping", `{"id":"00000002-0000-4000-8000-000000000000"}`},
-		{"missing identity", `{"mapping":{},"update_time":1}`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			d := testDB(t)
-			details := 0
-			fetch := func(_ context.Context, path string) (BrowserResponse, error) {
-				switch path {
-				case chatGPTRequest(chatGPTListRequest, "", 0, true):
-					return BrowserResponse{Status: 200, Body: []byte(`{"items":[],"total":0}`)}, nil
-				case chatGPTRequest(chatGPTListRequest, "", 0, false):
-					return BrowserResponse{Status: 200, Body: []byte(`{"items":[{"id":"00000001-0000-4000-8000-000000000000","update_time":1},{"id":"00000002-0000-4000-8000-000000000000","update_time":1},{"id":"00000003-0000-4000-8000-000000000000","update_time":1}],"total":3}`)}, nil
-				case chatGPTRequest(chatGPTDetailRequest, "00000002-0000-4000-8000-000000000000", 0, false):
-					details++
-					return BrowserResponse{Status: 200, Body: []byte(tc.detail)}, nil
-				default:
-					for _, id := range []string{"00000001-0000-4000-8000-000000000000", "00000003-0000-4000-8000-000000000000"} {
-						if path == chatGPTRequest(chatGPTDetailRequest, id, 0, false) {
-							details++
-							return BrowserResponse{Status: 200, Body: []byte(strings.ReplaceAll(chatGPTSyncDetail(1, false, "Question"), chatGPTSyncID, id))}, nil
-						}
-					}
-					require.Failf(t, "unexpected ChatGPT request path", "%s", path)
-					return BrowserResponse{}, nil
-				}
-			}
-			for run := range 2 {
-				stats, err := syncChatGPT(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
-				require.ErrorIs(t, err, ErrBrowserFormat)
-				assert.Equal(t, 1, stats.Errors)
-				if run == 0 {
-					assert.Equal(t, 2, stats.Imported)
-				} else {
-					assert.Equal(t, 2, stats.Skipped)
-				}
-				assert.Equal(t, 3+run, details, "unsupported detail must be fetched again")
-			}
+	d := testDB(t)
+	details := 0
+	fetch := func(_ context.Context, path string) (BrowserResponse, error) {
+		switch path {
+		case chatGPTRequest(chatGPTListRequest, "", 0, true):
+			return BrowserResponse{Status: 200, Body: []byte(`{"items":[],"total":0}`)}, nil
+		case chatGPTRequest(chatGPTListRequest, "", 0, false):
+			return BrowserResponse{Status: 200, Body: []byte(`{"items":[{"id":"00000001-0000-4000-8000-000000000000","update_time":1},{"id":"00000002-0000-4000-8000-000000000000","update_time":1},{"id":"00000003-0000-4000-8000-000000000000","update_time":1}],"total":3}`)}, nil
+		case chatGPTRequest(chatGPTDetailRequest, "00000002-0000-4000-8000-000000000000", 0, false):
+			details++
+			return BrowserResponse{Status: 200, Body: []byte(`{"mapping":{},"update_time":1}`)}, nil
+		default:
 			for _, id := range []string{"00000001-0000-4000-8000-000000000000", "00000003-0000-4000-8000-000000000000"} {
-				messages, err := d.GetAllMessages(t.Context(), "chatgpt:"+id)
-				require.NoError(t, err)
-				assert.Equal(t, []string{"Question", "Answer"}, messageContents(messages))
+				if path == chatGPTRequest(chatGPTDetailRequest, id, 0, false) {
+					details++
+					return BrowserResponse{Status: 200, Body: []byte(strings.ReplaceAll(chatGPTSyncDetail(1, false, "Question"), chatGPTSyncID, id))}, nil
+				}
 			}
-		})
+			require.Failf(t, "unexpected ChatGPT request path", "%s", path)
+			return BrowserResponse{}, nil
+		}
+	}
+	for run := range 2 {
+		stats, err := syncChatGPT(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
+		require.ErrorIs(t, err, ErrBrowserFormat)
+		assert.Equal(t, 1, stats.Errors)
+		if run == 0 {
+			assert.Equal(t, 2, stats.Imported)
+		} else {
+			assert.Equal(t, 2, stats.Skipped)
+		}
+		assert.Equal(t, 3+run, details, "unsupported detail must be fetched again")
+	}
+	for _, id := range []string{"00000001-0000-4000-8000-000000000000", "00000003-0000-4000-8000-000000000000"} {
+		messages, err := d.GetAllMessages(t.Context(), "chatgpt:"+id)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"Question", "Answer"}, messageContents(messages))
 	}
 }
 

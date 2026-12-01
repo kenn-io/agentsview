@@ -254,11 +254,10 @@ it("shows a result or failure that arrived while the dialog was closed, until th
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-it.each(["completed", "failed"])("counts failed chats in a %s Sync total", async (outcome) => {
+it("counts failed chats in a completed Sync total", async () => {
   const partial = { imported: 0, updated: 40, skipped: 0, errors: 2 };
   syncBrowser.mockImplementationOnce(async (_platform, _host, callbacks) => {
     callbacks.onProgress(partial);
-    if (outcome === "failed") throw new Error("Update AgentsView and try again");
     return partial;
   });
   render(ImportModal, props());

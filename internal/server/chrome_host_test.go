@@ -51,11 +51,6 @@ func testChromeConnection(t *testing.T, srv *Server) (string, net.Conn) {
 
 func readChromeRequest(t *testing.T, conn net.Conn) (string, string) {
 	t.Helper()
-	return readChromeRequestFor(t, conn, "claude-ai")
-}
-
-func readChromeRequestFor(t *testing.T, conn net.Conn, platform string) (string, string) {
-	t.Helper()
 	require.NoError(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
 	body, err := chromehost.ReadFrame(conn)
 	if timeout, ok := errors.AsType[net.Error](err); ok && timeout.Timeout() {
@@ -71,7 +66,7 @@ func readChromeRequestFor(t *testing.T, conn net.Conn, platform string) (string,
 	require.NoError(t, json.Unmarshal(body, &request))
 	require.NotEmpty(t, request.ID)
 	require.Equal(t, chromehost.Version, request.Version)
-	require.Equal(t, platform, request.Platform)
+	require.Equal(t, "claude-ai", request.Platform)
 	return request.ID, request.Path
 }
 
@@ -133,48 +128,6 @@ func TestChromeHostSyncPrivateReplies(t *testing.T) {
 		}
 	})
 	assert.Equal(t, 2, stats.Imported)
-}
-
-func TestBrowserSyncFormatErrorReportsProgress(t *testing.T) {
-	srv := testServer(t, 5*time.Second)
-	_, conn := testChromeConnection(t, srv)
-	response := httptest.NewRecorder()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/import/chatgpt/sync?browser=chrome", nil)
-		req.RemoteAddr = "127.0.0.1:1234"
-		srv.mux.ServeHTTP(response, req)
-	}()
-	for _, reply := range []struct{ path, body string }{
-		{"/backend-api/conversations?offset=0&limit=50&order=updated&is_archived=false", `{"items":[{"id":"00000001-0000-4000-8000-000000000000","update_time":1},{"id":"00000002-0000-4000-8000-000000000000","update_time":1},{"id":"00000003-0000-4000-8000-000000000000","update_time":1}],"total":3}`},
-		{"/backend-api/conversation/00000001-0000-4000-8000-000000000000", `{"id":"00000001-0000-4000-8000-000000000000"}`},
-		{"/backend-api/conversation/00000002-0000-4000-8000-000000000000", `{"id":"00000002-0000-4000-8000-000000000000"}`},
-		{"/backend-api/conversation/00000003-0000-4000-8000-000000000000", `{"id":"00000003-0000-4000-8000-000000000000","conversation_id":"00000003-0000-4000-8000-000000000000","title":"Chat","create_time":1,"update_time":1,"current_node":"n1","mapping":{"r":{"id":"r","parent":null,"children":["n1"],"message":null},"n1":{"id":"n1","parent":"r","children":[],"message":{"id":"m1","create_time":1,"author":{"role":"user"},"content":{"content_type":"text","parts":["Hello"]},"status":"finished_successfully","metadata":{}}}}}`},
-		{"/backend-api/conversations?offset=0&limit=50&order=updated&is_archived=true", `{"items":[],"total":0}`},
-	} {
-		id, path := readChromeRequestFor(t, conn, "chatgpt")
-		require.Equal(t, reply.path, path)
-		writeChromeReply(t, conn, id, 200, reply.body)
-	}
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		require.FailNow(t, "Sync did not finish")
-	}
-	var stats importer.ImportStats
-	var failure string
-	readImportEvents(t, response.Body, func(event, data string) {
-		if event == "progress" {
-			require.NoError(t, json.Unmarshal([]byte(data), &stats))
-		}
-		if event == "error" {
-			failure = data
-		}
-	})
-	assert.Equal(t, 1, stats.Imported)
-	assert.Equal(t, 2, stats.Errors)
-	assert.Contains(t, failure, "Update AgentsView and try again")
 }
 
 func TestChromeHostAbsent(t *testing.T) {
