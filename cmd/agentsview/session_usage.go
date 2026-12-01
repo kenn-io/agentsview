@@ -141,12 +141,21 @@ func resolveSessionUsageBackend(cmd *cobra.Command, noSync bool) (*sessionUsageB
 	ctx := cmd.Context()
 	if ctx == nil {
 		ctx = context.Background()
+		cmd.SetContext(ctx)
 	}
+	if err := applySavedRemote(cmd); err != nil {
+		return nil, err
+	}
+	ctx = cmd.Context()
 
 	ownOnly, _ := cmd.Flags().GetBool("own-only")
 	wait, _ := cmd.Flags().GetBool("wait")
 	query := sessionUsageQuery{
 		OwnOnly: ownOnly, NoSync: noSync, Wait: wait,
+	}
+	if savedRemoteSelected(cmd) {
+		query.NoSync = true
+		fmt.Fprintln(cmd.ErrOrStderr(), "usage read from the remote archive; not synced, results may lag")
 	}
 
 	remote, _ := cmd.Flags().GetString("server")
@@ -159,7 +168,7 @@ func resolveSessionUsageBackend(cmd *cobra.Command, noSync bool) (*sessionUsageB
 			return nil, err
 		}
 		if query.Wait {
-			capabilities, err := servicehttp.ProbeHTTPServerCapabilities(ctx, remote, token)
+			capabilities, err := servicehttp.ProbeHTTPServerCapabilities(ctx, remote, token, savedRemoteOptions(cmd)...)
 			if err != nil {
 				return nil, err
 			}
@@ -182,7 +191,7 @@ func resolveSessionUsageBackend(cmd *cobra.Command, noSync bool) (*sessionUsageB
 			}
 		}
 		return &sessionUsageBackend{
-			service: servicehttp.NewHTTPBackend(remote, token, false, ""),
+			service: servicehttp.NewHTTPBackend(remote, token, false, "", savedRemoteOptions(cmd)...),
 			read: func(id string) (*sessionUsageOutput, int, error) {
 				query.SessionID = id
 				return httpSessionUsageData(ctx, remote, token, query)
@@ -245,7 +254,7 @@ func requireRemoteSubagentUsageSupport(
 	ctx context.Context, baseURL, token string, refresh bool,
 ) error {
 	capabilities, err := servicehttp.ProbeHTTPServerCapabilities(
-		ctx, baseURL, token,
+		ctx, baseURL, token, savedRemoteOptionsContext(ctx)...,
 	)
 	if err != nil {
 		return err
@@ -286,7 +295,7 @@ func httpSessionUsageData(
 		ctx = context.Background()
 	}
 	sessionID := query.SessionID
-	backend := servicehttp.NewHTTPBackend(baseURL, token, false, "")
+	backend := servicehttp.NewHTTPBackend(baseURL, token, false, "", savedRemoteOptionsContext(ctx)...)
 	waitCtx := ctx
 	if query.Wait {
 		var cancel context.CancelFunc
@@ -457,7 +466,13 @@ func refreshSessionUsage(ctx context.Context, backend service.SessionService, id
 func httpSessionSyncStatus(
 	ctx context.Context, baseURL, token string,
 ) (startupPending, archiveStale, upgradePending, syncPending bool, err error) {
-	api, err := apiclient.NewHTTPClient(baseURL, token, sessionUsageHTTPClient)
+	client := sessionUsageHTTPClient
+	if remote, ok := ctx.Value(savedRemoteKey{}).(config.RemoteConfig); ok {
+		copy := *client
+		copy.CheckRedirect = apiclient.SameOriginRedirects(remote.URL)
+		client = &copy
+	}
+	api, err := apiclient.NewHTTPClient(baseURL, token, client)
 	if err != nil {
 		return false, false, false, false, err
 	}
@@ -469,6 +484,9 @@ func httpSessionSyncStatus(
 		return false, false, false, false, io.ErrUnexpectedEOF
 	}
 	if response.JSON200 == nil {
+		if _, ok := ctx.Value(savedRemoteKey{}).(config.RemoteConfig); ok {
+			return false, false, false, false, fmt.Errorf("sync status: HTTP %d", response.StatusCode)
+		}
 		return false, false, false, false, fmt.Errorf(
 			"sync status: HTTP %d: %s", response.StatusCode, response.Body,
 		)

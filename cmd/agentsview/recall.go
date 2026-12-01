@@ -41,6 +41,7 @@ func newRecallCommand() *cobra.Command {
 		},
 	}
 	registerFormatFlags(cmd.PersistentFlags())
+	cmd.PersistentFlags().Bool("local", false, "Read the local archive")
 	cmd.PersistentFlags().String(
 		"server", "",
 		"Remote daemon URL for recall API requests",
@@ -63,6 +64,14 @@ func newRecallCommand() *cobra.Command {
 func resolveRecallEntryService(
 	cmd *cobra.Command,
 ) (service.SessionService, func(), error) {
+	if err := applySavedRemote(cmd); err != nil {
+		return nil, nil, err
+	}
+	return resolveExplicitRecallEntryService(cmd)
+}
+
+// resolveExplicitRecallEntryService keeps extraction on its explicit/local target.
+func resolveExplicitRecallEntryService(cmd *cobra.Command) (service.SessionService, func(), error) {
 	remote, _ := cmd.Flags().GetString("server")
 	remote = strings.TrimSpace(remote)
 	if remote == "" {
@@ -72,7 +81,7 @@ func resolveRecallEntryService(
 	if err != nil {
 		return nil, nil, err
 	}
-	return servicehttp.NewHTTPBackend(remote, token, false, ""), func() {}, nil
+	return servicehttp.NewHTTPBackend(remote, token, false, "", savedRemoteOptions(cmd)...), func() {}, nil
 }
 
 // resolveWritableRecallEntryService is the write-capable counterpart of

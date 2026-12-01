@@ -126,6 +126,11 @@ func runMemorySessionStartCommand(
 		return err
 	}
 	mode, _ := cmd.Flags().GetString("mode")
+	if memorySessionStartMode(strings.TrimSpace(mode)) == memoryModeHostedReader {
+		if err := applySavedRemote(cmd); err != nil {
+			return err
+		}
+	}
 	target, _ := cmd.Flags().GetString("target")
 	server, _ := cmd.Flags().GetString("server")
 	serverTokenFile, _ := cmd.Flags().GetString("server-token-file")
@@ -377,7 +382,12 @@ func resolveMemoryPGTarget(
 }
 
 func probeHostedReaderHTTP(ctx context.Context, server, token string) error {
-	_, err := servicehttp.ProbeHTTPServerCapabilities(ctx, server, token)
+	_, err := servicehttp.ProbeHTTPServerCapabilities(ctx, server, token, savedRemoteOptionsContext(ctx)...)
+	if err != nil {
+		if _, ok := ctx.Value(savedRemoteKey{}).(config.RemoteConfig); ok {
+			return &savedRemoteRequestError{err: err}
+		}
+	}
 	return err
 }
 

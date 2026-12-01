@@ -2,6 +2,7 @@ package apiclient
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -66,5 +67,19 @@ func ObserveArchiveFreshness(ctx context.Context, response *http.Response) {
 	}
 	if freshness, ok := ctx.Value(archiveFreshnessKey{}).(*archiveFreshness); ok && freshness.stale.CompareAndSwap(false, true) && freshness.onStale != nil {
 		freshness.onStale()
+	}
+}
+
+// SameOriginRedirects prevents a saved server credential from crossing origins.
+func SameOriginRedirects(base string) func(*http.Request, []*http.Request) error {
+	origin, _ := url.Parse(base)
+	return func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		if origin == nil || !strings.EqualFold(req.URL.Scheme, origin.Scheme) || !strings.EqualFold(req.URL.Host, origin.Host) {
+			return errors.New("redirect to another origin refused")
+		}
+		return nil
 	}
 }

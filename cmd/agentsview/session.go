@@ -40,6 +40,7 @@ func newSessionCommand() *cobra.Command {
 		},
 	}
 	registerFormatFlags(cmd.PersistentFlags())
+	cmd.PersistentFlags().Bool("local", false, "Read the local archive")
 	cmd.PersistentFlags().String(
 		"server", "",
 		"Remote daemon URL",
@@ -88,7 +89,7 @@ func resolveService(
 		if err != nil {
 			return nil, nil, err
 		}
-		return servicehttp.NewHTTPBackend(remote, token, false, ""),
+		return servicehttp.NewHTTPBackend(remote, token, false, "", savedRemoteOptions(cmd)...),
 			func() {}, nil
 	}
 	scope := config.ScopeLocal
@@ -250,6 +251,9 @@ func pgReadRequested(cmd *cobra.Command) bool {
 func explicitServerToken(cmd *cobra.Command) (string, error) {
 	if cmd == nil {
 		return "", nil
+	}
+	if remote, ok := savedRemote(cmd); ok {
+		return remote.ReadToken()
 	}
 	path, err := cmd.Flags().GetString("server-token-file")
 	if err == nil && strings.TrimSpace(path) != "" {

@@ -53,6 +53,7 @@ func newInsightCommand() *cobra.Command {
 		},
 	}
 	registerFormatFlags(cmd.PersistentFlags())
+	cmd.PersistentFlags().Bool("local", false, "Read the local archive")
 	cmd.PersistentFlags().String(
 		"server", "", "Remote daemon URL for insight API requests",
 	)
@@ -78,6 +79,9 @@ func newInsightListCommand() *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := applySavedRemote(cmd); err != nil {
+				return err
+			}
 			tr, token, err := resolveInsightTransport(cmd)
 			if err != nil {
 				return err
@@ -136,6 +140,9 @@ func newInsightGetCommand() *cobra.Command {
 			id, err := strconv.ParseInt(args[0], 10, 64)
 			if err != nil {
 				return fmt.Errorf("invalid insight ID %q: %w", args[0], err)
+			}
+			if err := applySavedRemote(cmd); err != nil {
+				return err
 			}
 			tr, token, err := resolveInsightTransport(cmd)
 			if err != nil {
@@ -230,8 +237,9 @@ func resolveInsightTransport(
 			return transport{}, "", err
 		}
 		return transport{
-			Mode: transportHTTP,
-			URL:  remote,
+			Mode:        transportHTTP,
+			URL:         remote,
+			SavedRemote: savedRemoteSelected(cmd),
 		}, token, nil
 	}
 
@@ -284,7 +292,11 @@ func doInsightRequest(
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	client, err := requestsign.ClientFromEnvironment(baseURL, &http.Client{Timeout: 0})
+	httpClient := &http.Client{Timeout: 0}
+	if tr.SavedRemote {
+		httpClient.CheckRedirect = apiclient.SameOriginRedirects(baseURL)
+	}
+	client, err := requestsign.ClientFromEnvironment(baseURL, httpClient)
 	if err != nil {
 		return nil, err
 	}
@@ -296,9 +308,13 @@ func doInsightRequest(
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		responseBody, _ := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
+		message := daemonErrorMessage(resp.StatusCode, responseBody)
+		if tr.SavedRemote {
+			message = fmt.Sprintf("server error (HTTP %d)", resp.StatusCode)
+		}
 		return nil, &insightHTTPError{
 			status: resp.StatusCode,
-			err:    errors.New(daemonErrorMessage(resp.StatusCode, responseBody)),
+			err:    errors.New(message),
 		}
 	}
 	return resp, nil

@@ -9,6 +9,10 @@ on a non-loopback address or put the server behind a proxy, and require a bearer
 token for API access. In current releases, `require_auth` controls bearer-token
 auth.
 
+To use a server as the default for supported CLI reads, configure a
+[default remote read target](/docs/configuration/#default-remote-reads).
+Use `--local` when a supported read should use this workstation instead.
+
 ## Quick setup
 
 For a one-off background server, enable auth in `~/.agentsview/config.toml`:

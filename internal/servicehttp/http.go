@@ -114,6 +114,14 @@ type HTTPServerCapabilities struct {
 	DocbankEnabled   bool `json:"docbank_enabled"`
 }
 
+// Option configures the HTTP backend transport.
+type Option func(*httpBackend)
+
+// WithRedirectPolicy applies a redirect policy to short and long requests.
+func WithRedirectPolicy(policy func(*http.Request, []*http.Request) error) Option {
+	return func(b *httpBackend) { b.client.CheckRedirect = policy; b.longRunningClient.CheckRedirect = policy }
+}
+
 // NewHTTPBackend constructs a SessionService that proxies to a
 // running agentsview daemon at baseURL. When readOnly is true,
 // Sync returns a clear error without making the HTTP round-trip.
@@ -121,8 +129,11 @@ type HTTPServerCapabilities struct {
 // on every request so the backend works against daemons running
 // with require_auth=true. browserURL selects the browser-facing address;
 // an empty value uses baseURL.
-func NewHTTPBackend(baseURL, token string, readOnly bool, browserURL string) service.SessionService {
+func NewHTTPBackend(baseURL, token string, readOnly bool, browserURL string, options ...Option) service.SessionService {
 	b := newHTTPBackend(baseURL, token, readOnly, !readOnly)
+	for _, option := range options {
+		option(b)
+	}
 	b.friction = true
 	if browserURL != "" {
 		b.browserURL = browserURL
@@ -133,7 +144,7 @@ func NewHTTPBackend(baseURL, token string, readOnly bool, browserURL string) ser
 // NewHTTPBackendForServer constructs a backend whose advertised capabilities
 // are limited by metadata probed from an explicitly selected daemon.
 func NewHTTPBackendForServer(
-	baseURL, token string, capabilities HTTPServerCapabilities,
+	baseURL, token string, capabilities HTTPServerCapabilities, options ...Option,
 ) service.SessionService {
 	b := newHTTPBackend(
 		baseURL,
@@ -142,6 +153,9 @@ func NewHTTPBackendForServer(
 		(!capabilities.ReadOnly || capabilities.NonRecordingRecall) &&
 			capabilities.APIVersion >= recallNonRecordingAPIVersion,
 	)
+	for _, option := range options {
+		option(b)
+	}
 	b.apiVersion = capabilities.APIVersion
 	b.friction = capabilities.FrictionReadable
 	b.docbankEnabled = capabilities.DocbankEnabled
@@ -172,9 +186,12 @@ func (b *httpBackend) SupportsFileReferences() bool { return !b.signed && b.docb
 // ProbeHTTPServerCapabilities reads the metadata needed to expose tools safely
 // for an explicit daemon URL. Such callers do not have a local runtime record.
 func ProbeHTTPServerCapabilities(
-	ctx context.Context, baseURL, token string,
+	ctx context.Context, baseURL, token string, options ...Option,
 ) (HTTPServerCapabilities, error) {
 	b := newHTTPBackend(baseURL, token, false, false)
+	for _, option := range options {
+		option(b)
+	}
 	api, err := b.apiClient(b.client)
 	if err != nil {
 		return HTTPServerCapabilities{}, err

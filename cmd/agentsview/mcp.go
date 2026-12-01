@@ -134,6 +134,9 @@ Add to your MCP client config (e.g. Claude Desktop):
 				opts.Token = token
 				opts.DiscoveryDirectory = filepath.Join(cfg.DataDir, "mcp")
 				opts.BackendURL, _ = cmd.Flags().GetString("server")
+				if savedRemoteSelected(cmd) {
+					opts.BackendURL = config.RedactedEndpoint(opts.BackendURL)
+				}
 				if opts.BackendURL == "" && !pgReadRequested(cmd) {
 					if runtime := FindDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken); runtime != nil {
 						opts.BackendURL = urlFromDaemonRuntime(runtime)
@@ -166,6 +169,7 @@ Add to your MCP client config (e.g. Claude Desktop):
 	// Transport-selection flags, mirroring the `session` command.
 	// Implicit local SQLite reads are daemon-backed; explicit --server
 	// and --pg select their requested remote/read-store backends.
+	cmd.Flags().Bool("local", false, "Read the local archive")
 	cmd.Flags().String("server", "", "Remote daemon URL")
 	cmd.Flags().String("server-token-file", "",
 		"File containing bearer token for explicit --server requests")
@@ -183,7 +187,7 @@ func applyMemoryTargetEnv(cmd *cobra.Command, profileName string) error {
 		return nil
 	}
 	explicit := false
-	for _, name := range []string{"server", "server-token-file", "pg"} {
+	for _, name := range []string{"server", "server-token-file", "pg", "local"} {
 		if cmd.Flags().Changed(name) {
 			explicit = true
 			break
@@ -225,6 +229,9 @@ func applyMemoryTargetEnv(cmd *cobra.Command, profileName string) error {
 func resolveMCPService(
 	cmd *cobra.Command,
 ) (service.SessionService, func(), error) {
+	if err := applySavedRemote(cmd); err != nil {
+		return nil, nil, err
+	}
 	remote, _ := cmd.Flags().GetString("server")
 	if remote != "" {
 		if pgReadRequested(cmd) {
@@ -237,12 +244,12 @@ func resolveMCPService(
 			return nil, nil, err
 		}
 		capabilities, err := servicehttp.ProbeHTTPServerCapabilities(
-			cmd.Context(), remote, token,
+			cmd.Context(), remote, token, savedRemoteOptions(cmd)...,
 		)
 		if err != nil {
 			return nil, nil, err
 		}
-		return servicehttp.NewHTTPBackendForServer(remote, token, capabilities),
+		return servicehttp.NewHTTPBackendForServer(remote, token, capabilities, savedRemoteOptions(cmd)...),
 			func() {}, nil
 	}
 	cfg, err := config.LoadPFlagsFor(cmd.Flags(), config.ScopeVector)

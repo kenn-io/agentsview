@@ -602,6 +602,34 @@ do, but they do not sandbox it. A forced `command=` breaks sync, because sync
 runs several different commands. Before relying on `from=`, check which source
 address the remote's `sshd` logs for the container.
 
+## Default remote reads
+
+A workstation can use a server as its default for session reads, recall,
+insight list and get, MCP, and hosted-reader memory hooks:
+
+```toml
+[remote]
+url = "https://hub.example.com"
+token_file = "~/.agentsview/hub-token"
+```
+
+The token file must meet the ownership and permissions checks used for secret
+files. A relative TOML path is relative to the configuration directory.
+Nonempty `AGENTSVIEW_REMOTE_URL` and `AGENTSVIEW_REMOTE_TOKEN_FILE` override
+those fields independently; a relative environment path is relative to the
+working directory. If no token file is selected, `AGENTSVIEW_SERVER_TOKEN`
+supplies the token. HTTPS is required except for loopback or when
+`allow_insecure_http = true`. URLs cannot include credentials, a query, or a
+fragment.
+
+Explicit `--server` and `--pg` selections and memory target environment values
+win over the default. Pass `--local` to session, recall, insight, or MCP reads
+to use the workstation archive. A saved remote's session usage reads recorded
+usage without starting a sync and warns that results may lag. Writes, session
+watch, sync, export and label, insight generation, and aggregate reports keep
+their existing target selection. Use `agentsview doctor remote` to inspect and
+probe the selected target.
+
 ## Remote Hosts
 
 Add `[[remote_hosts]]` entries when you want a bare `agentsview source sync` to

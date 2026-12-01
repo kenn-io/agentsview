@@ -71,7 +71,7 @@ func newSessionSearchCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			svc, cleanup, err := resolveService(cmd)
+			svc, cleanup, err := resolveSavedReadService(cmd)
 			if err != nil {
 				return err
 			}
