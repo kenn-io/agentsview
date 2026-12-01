@@ -359,9 +359,14 @@ test-frontend:
 
 # Run the cacheable unit/integration suite. The external-service lanes below
 # intentionally retain `-count=1` because they require fresh state.
+TEST_PACKAGES ?= ./...
 test: pricing-snapshot ensure-embed-dir
-	go test $(GO_TEST_P_FLAG) -tags "fts5" ./... -skip '^TestActiveAppendGrowth$$' -v
+ifeq ($(origin TEST_PACKAGES):$(origin TEST_ARGS),file:undefined)
+	go test $(GO_TEST_P_FLAG) -tags "fts5" $(TEST_PACKAGES) -skip '^TestActiveAppendGrowth$$' -v
 	go test -tags "fts5" ./cmd/perfsim -run '^TestActiveAppendGrowth$$' -v
+else
+	go test $(GO_TEST_P_FLAG) -tags "fts5" $(TEST_PACKAGES) $(TEST_ARGS) -v
+endif
 
 .PHONY: test-message-usage-counters
 test-message-usage-counters: pricing-snapshot ensure-embed-dir
