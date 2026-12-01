@@ -21,6 +21,7 @@ import (
 )
 
 func TestLiveActivityPollerRefreshesOpenCodexActivityAndUsage(t *testing.T) {
+	t.Parallel()
 	const (
 		uuid      = "019f0000-0000-7000-8000-000000000003"
 		sessionID = "codex:" + uuid
@@ -182,6 +183,7 @@ func TestLiveActivityPollerRefreshesOpenCodexActivityAndUsage(t *testing.T) {
 // FSEvents does not report those appends. Stored recent activity must still
 // make the live-activity poller pick them up.
 func TestLiveActivityPollerRefreshesOpenCodexRolloutWithoutHistoryHints(t *testing.T) {
+	t.Parallel()
 	const (
 		uuid      = "019f0000-0000-7000-8000-000000000004"
 		sessionID = "codex:" + uuid
@@ -286,6 +288,7 @@ func TestLiveActivityPollerRefreshesOpenCodexRolloutWithoutHistoryHints(t *testi
 // shared mount of another machine's Codex sessions. Recent-activity polling
 // must still cover it.
 func TestLiveActivityPollerRefreshesRecentSessionsFromPeerLabeledSource(t *testing.T) {
+	t.Parallel()
 	const (
 		uuid      = "019f0000-0000-7000-8000-000000000005"
 		sessionID = "codex:" + uuid
@@ -346,6 +349,7 @@ func TestLiveActivityPollerRefreshesRecentSessionsFromPeerLabeledSource(t *testi
 }
 
 func TestLiveActivityIndexedLookupReturnsExactStoredMetadata(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	path := filepath.Join(t.TempDir(), "rollout.jsonl")
 	size := int64(123)
@@ -385,6 +389,7 @@ func TestLiveActivityIndexedLookupReturnsExactStoredMetadata(t *testing.T) {
 }
 
 func TestLiveActivityIndexedLookupSchedulesRowsWithoutCompleteStat(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	path := filepath.Join(t.TempDir(), "rollout.jsonl")
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
@@ -464,6 +469,7 @@ func requireActivityBucketMembership(
 }
 
 func TestLiveActivityLookupFollowsNewestCodexRevertPage(t *testing.T) {
+	t.Parallel()
 	const thread = "codex:11111111-1111-4111-8111-111111111111"
 	database := dbtest.OpenTestDB(t)
 	dir := t.TempDir()

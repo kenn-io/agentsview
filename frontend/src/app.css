@@ -215,6 +215,25 @@
   --message-role-tint: 14%;
 }
 
+/* kit-ui's named themes (themes.css, active under data-kit-theme) set their
+   own --accent-teal at higher specificity than the blocks above. Repeat the
+   app's teal here, after themes.css, so teal stays apart from --accent-cyan
+   under every theme. */
+:root[data-kit-theme] {
+  --accent-teal: #0d9488; /* kit-ui-check-ignore: app token definition */
+}
+
+:root.dark[data-kit-theme] {
+  --accent-teal: #2dd4bf; /* kit-ui-check-ignore: app token definition */
+}
+
+/* Quiet swaps in the OS system faces. Keep the bundled Inter and JetBrains
+   Mono (fonts.css), which body's font-feature-settings target. */
+:root[data-kit-theme="quiet"] {
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  --font-mono: "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+}
+
 /* High contrast: the folded "Other" tail stays quieter than the named
    series but still reads as a 3:1 mark against the surface. */
 :root.high-contrast {
@@ -322,8 +341,9 @@ body {
   flex-direction: column;
 }
 
-/* Selection */
-::selection {
+/* Selection. Named themes tint the selection with a translucent accent and
+   keep the text color, which white foreground ink would wash out. */
+:root:not([data-kit-theme]) ::selection {
   background: var(--accent-blue);
   color: var(--accent-blue-foreground);
 }

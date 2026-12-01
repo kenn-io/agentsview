@@ -87,6 +87,7 @@ func TestVerifiedSourceGatePromotionAndInvalidation(t *testing.T) {
 }
 
 func TestVerifiedSourceGateSeparatesAgentsAtSharedPath(t *testing.T) {
+	t.Parallel()
 	e := &Engine{}
 	path := "archive/shared.jsonl"
 	signature := verifiedSourceSignatureForTest(1)
@@ -101,6 +102,7 @@ func TestVerifiedSourceGateSeparatesAgentsAtSharedPath(t *testing.T) {
 }
 
 func TestVerifiedSourceGateFullPassPruning(t *testing.T) {
+	t.Parallel()
 	e := &Engine{}
 	keepSignature := verifiedSourceSignatureForTest(1)
 	dropSignature := verifiedSourceSignatureForTest(2)
@@ -139,6 +141,7 @@ func TestVerifiedSourceGateFullPassPruning(t *testing.T) {
 }
 
 func TestVerifiedSourceGateInvalidationSurvivesActivePassPruning(t *testing.T) {
+	t.Parallel()
 	const path = "archive/session.jsonl"
 	e := &Engine{}
 	signature := verifiedSourceSignatureForTest(1)

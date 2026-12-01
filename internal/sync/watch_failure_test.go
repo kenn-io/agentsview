@@ -263,6 +263,7 @@ func (p *fingerprintCountingProvider) Fingerprint(
 func TestSyncPathsContextPropagatesChangedPathClassificationFailure(
 	t *testing.T,
 ) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	changedPath := filepath.Join(root, "replacement.jsonl")
@@ -297,6 +298,7 @@ func TestSyncPathsContextPropagatesChangedPathClassificationFailure(
 }
 
 func TestSyncPathsContextPropagatesChangedPathWatchRootFailure(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	changedPath := filepath.Join(root, "session.jsonl")
@@ -316,6 +318,7 @@ func TestSyncPathsContextPropagatesChangedPathWatchRootFailure(t *testing.T) {
 }
 
 func TestSyncPathsContextPropagatesStoredHintCancellation(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	changedPath := filepath.Join(root, "container.db")
@@ -339,6 +342,7 @@ func TestSyncPathsContextPropagatesStoredHintCancellation(t *testing.T) {
 }
 
 func TestSyncPathsContextDoesNotTombstoneAfterIncompleteReplacement(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	changedPath := filepath.Join(root, "replacement.jsonl")
@@ -385,6 +389,7 @@ func TestSyncPathsContextDoesNotTombstoneAfterIncompleteReplacement(t *testing.T
 }
 
 func TestReconcileWatchRootsCommitsHealthyProvidersAndScopesFailedRetry(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	healthyRoot := t.TempDir()
 	failedRoot := t.TempDir()
@@ -499,6 +504,7 @@ func TestReconcileWatchRootsCommitsHealthyProvidersAndScopesFailedRetry(t *testi
 // tombstoned, so they must join the retry roots instead of staying stale
 // indefinitely behind a retry that only re-runs the failed provider.
 func TestReconcileWatchRootsLinkingFailureExpandsRetryToCompletedScopes(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	healthyRoot := t.TempDir()
 	failedRoot := t.TempDir()
@@ -603,6 +609,7 @@ func TestReconcileWatchRootsLinkingFailureExpandsRetryToCompletedScopes(t *testi
 }
 
 func TestReconcileWatchRootsRetainsPartialFailedProviderWithoutDeletionProof(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	failedRoot := t.TempDir()
 	healthyRoot := t.TempDir()
@@ -722,6 +729,7 @@ func TestReconcileWatchRootsRetainsPartialFailedProviderWithoutDeletionProof(t *
 }
 
 func TestWatchDiscoveryFailurePreservesSessionsAndNarrowsRetry(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "sessions#branch")
 	require.NoError(t, os.Mkdir(root, 0o755))
 	target := filepath.Join(t.TempDir(), "target")
@@ -837,9 +845,11 @@ func TestWatchDiscoveryFailurePreservesSessionsWithRelativeRoot(t *testing.T) {
 }
 
 func TestWatchDiscoveryFailureRetryDoesNotTraverseHealthySiblings(t *testing.T) {
+	t.Parallel()
 	for _, healthySources := range []int{1, 64} {
 		for _, previouslyImported := range []bool{false, true} {
 			t.Run(fmt.Sprintf("healthy=%d/imported=%t", healthySources, previouslyImported), func(t *testing.T) {
+				t.Parallel()
 				root := t.TempDir()
 				target := filepath.Join(t.TempDir(), "target")
 				require.NoError(t, os.Mkdir(target, 0o755))
@@ -901,6 +911,7 @@ func TestWatchDiscoveryFailureRetryDoesNotTraverseHealthySiblings(t *testing.T) 
 }
 
 func TestWatchDiscoveryRetryPreservesCompletedFreshness(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		preserve bool
@@ -912,6 +923,7 @@ func TestWatchDiscoveryRetryPreservesCompletedFreshness(t *testing.T) {
 		{"replacement engine", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			if err := os.Symlink(filepath.Join(t.TempDir(), "missing"), filepath.Join(root, "broken")); err != nil {
 				t.Skipf("symlink not supported: %v", err)
@@ -960,6 +972,7 @@ func TestWatchDiscoveryRetryPreservesCompletedFreshness(t *testing.T) {
 }
 
 func TestReconcileWatchRootsJoinsProviderAndLaterProcessingFailures(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	failedRoot := t.TempDir()
 	healthyRoot := t.TempDir()
@@ -1023,6 +1036,7 @@ func TestReconcileWatchRootsJoinsProviderAndLaterProcessingFailures(t *testing.T
 }
 
 func TestReconciliationCandidateDoesNotHashStableClaudeSource(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	path := filepath.Join(root, "stable-session.jsonl")

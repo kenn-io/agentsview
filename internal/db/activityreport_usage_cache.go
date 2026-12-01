@@ -177,7 +177,7 @@ func (db *DB) activityReportCachedUsage(
 			continue
 		}
 		f := fact.row
-		row := activity.UsageRow{SessionID: f.SessionID, UsageSource: f.UsageSource, Model: f.Model, ProviderID: f.ProviderID, ClaudeMessageID: f.ClaudeMessageID, ClaudeRequestID: f.ClaudeRequestID, SourceUUID: f.SourceUUID, UsageDedupKey: f.UsageDedupKey, Timestamp: f.Timestamp, Project: f.Project, Machine: f.Machine, Agent: f.Agent, MessageOrdinal: f.MessageOrdinal, WebSearchRequests: f.WebSearchRequests, InputTokens: fact.tokens.input, OutputTokens: fact.tokens.output, CacheCreationTokens: fact.tokens.cacheCreation, CacheReadTokens: fact.tokens.cacheRead}
+		row := activity.UsageRow{SessionID: f.SessionID, SourceSessionID: f.SessionID, UsageSource: f.UsageSource, Model: f.Model, ProviderID: f.ProviderID, ClaudeMessageID: f.ClaudeMessageID, ClaudeRequestID: f.ClaudeRequestID, SourceUUID: f.SourceUUID, UsageDedupKey: f.UsageDedupKey, Timestamp: f.Timestamp, Project: f.Project, Machine: f.Machine, Agent: f.Agent, MessageOrdinal: f.MessageOrdinal, WebSearchRequests: f.WebSearchRequests, InputTokens: fact.tokens.input, OutputTokens: fact.tokens.output, CacheCreationTokens: fact.tokens.cacheCreation, CacheReadTokens: fact.tokens.cacheRead}
 		reported := fact.reported
 		if fact.costSource == CopilotReportedCostSource && reported.Valid {
 			row.SessionCost = &money.Money{Microdollars: reported.Int64}

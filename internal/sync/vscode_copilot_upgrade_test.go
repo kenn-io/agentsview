@@ -15,6 +15,7 @@ import (
 )
 
 func TestVSCodeCopilotSharedToolCallIDResyncPreservesIdentity(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	uuid := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 	path := filepath.Join(root, "workspaceStorage", "abc123", "chatSessions", uuid+".json")

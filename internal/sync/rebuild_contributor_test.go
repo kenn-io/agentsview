@@ -23,6 +23,7 @@ import (
 )
 
 func TestMergeSyncStatsIncludesAdditiveRebuildFields(t *testing.T) {
+	t.Parallel()
 	dst := SyncStats{
 		OrphanedCopied: 2,
 		Tombstoned:     1,
@@ -50,6 +51,7 @@ func TestMergeSyncStatsIncludesAdditiveRebuildFields(t *testing.T) {
 }
 
 func TestResyncAllLegacyOmitsContributorDiagnostics(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
 	require.NoError(t, err)
@@ -75,6 +77,7 @@ func TestResyncAllLegacyOmitsContributorDiagnostics(t *testing.T) {
 }
 
 func TestResyncContributorsRunInOrderWithCumulativeProgress(t *testing.T) {
+	t.Parallel()
 	localRoot := t.TempDir()
 	rootA := t.TempDir()
 	rootB := t.TempDir()
@@ -187,6 +190,7 @@ func TestResyncContributorsRunInOrderWithCumulativeProgress(t *testing.T) {
 }
 
 func TestResyncAbortsWhenContributorLosesHistoricalSource(t *testing.T) {
+	t.Parallel()
 	localRoot := t.TempDir()
 	remoteRoot := t.TempDir()
 	writeSession := func(root, project, name, content string) string {
@@ -230,6 +234,7 @@ func TestResyncAbortsWhenContributorLosesHistoricalSource(t *testing.T) {
 }
 
 func TestResyncPreservesAllOfflineRemoteHistoryAsOrphans(t *testing.T) {
+	t.Parallel()
 	localRoot := t.TempDir()
 	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
 	require.NoError(t, err)
@@ -262,6 +267,7 @@ func TestResyncPreservesAllOfflineRemoteHistoryAsOrphans(t *testing.T) {
 func TestResyncAbortsWhenLabeledLocalSourceDisappearsAlongsideHealthyContributor(
 	t *testing.T,
 ) {
+	t.Parallel()
 	localRoot := t.TempDir()
 	remoteRoot := t.TempDir()
 	localPath := filepath.Join(localRoot, "local", "local.jsonl")
@@ -321,6 +327,7 @@ func TestResyncAbortsWhenLabeledLocalSourceDisappearsAlongsideHealthyContributor
 }
 
 func TestResyncDoesNotTreatSameNamedContributorAsLocalHistory(t *testing.T) {
+	t.Parallel()
 	localRoot := t.TempDir()
 	remoteRoot := t.TempDir()
 	remotePath := filepath.Join(remoteRoot, "project", "remote.jsonl")
@@ -358,6 +365,7 @@ func TestResyncDoesNotTreatSameNamedContributorAsLocalHistory(t *testing.T) {
 }
 
 func TestResyncContributorPostSwapReopenFailureReturnsCoordinatorError(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
 	require.NoError(t, err)
@@ -403,6 +411,7 @@ func TestResyncContributorPostSwapReopenFailureReturnsCoordinatorError(t *testin
 // transient reopen failure after the rename must not fail the resync — the
 // swap retries the reopen and completes, recording the retry as a warning.
 func TestResyncContributorPostSwapReopenRecoversOnRetry(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
 	require.NoError(t, err)
@@ -443,6 +452,7 @@ func TestResyncContributorPostSwapReopenRecoversOnRetry(t *testing.T) {
 }
 
 func TestResyncContributorFTSFailureAbortsAndCleansTempDB(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
 	require.NoError(t, err)
@@ -554,6 +564,7 @@ func (f trackingRebuildFactory) NewProvider(parser.ProviderConfig) parser.Provid
 }
 
 func TestResyncContributorCancellationPreservesArchiveAndCleansTempDB(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		root := t.TempDir()
 		database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
@@ -708,6 +719,7 @@ func (f incompleteContributorFactory) NewProvider(
 }
 
 func TestSyncThenRunWithRebuildRejectsIncompleteContributor(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "deferred.jsonl")
 	require.NoError(t, os.WriteFile(path, []byte("{}\n"), 0o600))
@@ -774,6 +786,7 @@ func TestSyncThenRunWithRebuildRejectsIncompleteContributor(t *testing.T) {
 }
 
 func TestResyncAllPreservesDeferredLocalReplacement(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "deferred.jsonl")
 	require.NoError(t, os.WriteFile(path, []byte("{}\n"), 0o600))
@@ -823,6 +836,7 @@ func TestResyncAllPreservesDeferredLocalReplacement(t *testing.T) {
 }
 
 func TestResyncLocalCancellationPreventsContributors(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		root := t.TempDir()
 		database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
@@ -945,6 +959,7 @@ func (p *staticUsageRebuildProvider) Parse(
 }
 
 func TestResyncContributorForceParseReachesProvider(t *testing.T) {
+	t.Parallel()
 	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
@@ -1023,6 +1038,7 @@ func newStaticUsageRebuildProvider(id, path string, input, output int) *staticUs
 }
 
 func TestResyncContributorBatchFailureAbortsAndCleansTempDB(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
 	require.NoError(t, err)
@@ -1113,6 +1129,7 @@ func (f malformedRebuildFactory) NewProvider(parser.ProviderConfig) parser.Provi
 }
 
 func TestResyncContributorParserFailuresAbortAndCleanTempDB(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
 	require.NoError(t, err)
@@ -1201,6 +1218,7 @@ func seedRebuildStaleForkFixture(
 }
 
 func TestResyncBuildFailureDoesNotReportDiscardedTombstones(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
 	require.NoError(t, err)
@@ -1304,6 +1322,7 @@ func countArchiveUsageIndexes(t *testing.T, path string) int {
 }
 
 func TestResyncDropsAndRebuildsUsageIndexes(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
 	require.NoError(t, err)
@@ -1339,6 +1358,7 @@ func TestResyncDropsAndRebuildsUsageIndexes(t *testing.T) {
 }
 
 func TestResyncUsageIndexRebuildFailureAbortsSwap(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
 	require.NoError(t, err)
@@ -1373,12 +1393,14 @@ func TestResyncUsageIndexRebuildFailureAbortsSwap(t *testing.T) {
 }
 
 func TestResyncOrphanRelinkCountsAndAbortsOnFailure(t *testing.T) {
+	t.Parallel()
 	for _, injectFailure := range []bool{false, true} {
 		name := "success_count"
 		if injectFailure {
 			name = "failed_link_swap"
 		}
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			engine, database, _ := newResyncSplitEngine(t)
 			require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 				ID: "archived-parent", Agent: "claude", Project: "project", Machine: "local", MessageCount: 1,

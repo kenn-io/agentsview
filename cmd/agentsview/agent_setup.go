@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -158,14 +160,44 @@ func setupItems(agent string, force, withMCP bool) ([]agentsetup.Item, error) {
 // records which session launched a new one.
 func sessionStartHookOptions() agenthook.InstallOptions {
 	return agenthook.InstallOptions{
-		Executable: "agentsview",
+		Executable: hookExecutable(os.Executable, exec.LookPath),
 		Arguments:  []string{"memory", "session-start", "--hook"},
-		Marker:     "agentsview memory session-start",
+		// The arguments alone, so the marker matches whatever path names
+		// agentsview, including hooks written with the bare name before.
+		Marker: "memory session-start --hook",
 		Hooks: []agenthook.Hook{{
 			Event:   agenthook.EventSessionStart,
 			Timeout: 10 * time.Second,
 		}},
 	}
+}
+
+// hookExecutable names the agentsview a hook runs. The bare name works only
+// when PATH finds this same binary. Kenn installs apps outside PATH on
+// Windows, where a bare name leaves the hook unable to start, so the hook
+// names this binary's path instead.
+func hookExecutable(running func() (string, error), lookPath func(string) (string, error)) string {
+	self, err := running()
+	if err != nil {
+		return "agentsview"
+	}
+	if self, err = filepath.Abs(self); err != nil {
+		return "agentsview"
+	}
+	if found, err := lookPath("agentsview"); err == nil && sameFile(found, self) {
+		return "agentsview"
+	}
+	return self
+}
+
+// sameFile follows symlinks, so a PATH entry linked to this binary counts.
+func sameFile(a, b string) bool {
+	first, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	second, err := os.Stat(b)
+	return err == nil && os.SameFile(first, second)
 }
 
 var setupHooks = agentsetup.Hooks

@@ -43,6 +43,7 @@ const crushSyncTestSchema = `
 `
 
 func TestSyncCrushReparsesWhenRegistryProjectPathChanges(t *testing.T) {
+	t.Parallel()
 	dataDir, _, _ := writeSyncCrushDB(t)
 	oldProjectDir := filepath.Join(t.TempDir(), "old-project")
 	newProjectDir := filepath.Join(t.TempDir(), "new-project")
@@ -84,6 +85,7 @@ func TestSyncCrushReparsesWhenRegistryProjectPathChanges(t *testing.T) {
 }
 
 func TestReconcileProviderRootsCrushDBFileRootPreservesDeletedSourceSession(t *testing.T) {
+	t.Parallel()
 	_, dbPath, sourceDB := writeSyncCrushDB(t)
 	database := openTestDB(t)
 	// Configure the database-file root that normalizeCrushRoots accepts and
@@ -181,6 +183,8 @@ func TestCrushRepairInput(t *testing.T) {
 		{"is_error empty", build, build, `"content":"","is_error":true`, 0},
 		{"is_error null", build, build, `"content":null,"is_error":true`, 0},
 		{"is_error missing content", build, build, `"is_error":true`, 0},
+		{"non-error null content", build, build, `"content":null`, 0},
+		{"non-error missing content", build, build, `"is_error":false`, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, path, source := writeSyncCrushDB(t)
@@ -200,6 +204,62 @@ func TestCrushRepairInput(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, result.Patterns, 1)
 			assert.Len(t, result.Repairs, tc.repairs)
+		})
+	}
+	const viewArgs = `{\"file_path\":\"auth.go\"}`
+	for _, tc := range []struct {
+		name, firstResult, secondResult string
+		wantFirstStatus                 string
+		wantSecondStatus                string
+		wantRepaired                    bool
+	}{
+		{"failed null content repaired", `"content":null,"is_error":true`, `"content":"ok"`, "errored", "", true},
+		{"failed missing content repaired", `"is_error":true`, `"content":"ok"`, "errored", "", true},
+		{"failed null content not repaired by missing content", `"content":null,"is_error":true`, `"is_error":false`, "errored", "unknown", false},
+		{"failed missing content not repaired by null content", `"is_error":true`, `"content":null`, "errored", "unknown", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			_, path, source := writeSyncCrushDB(t)
+			const start int64 = 1789093630
+			insertSyncCrushMessage(t, source, "call-1", "assistant", `[{"type":"tool_call","data":{"id":"a","name":"view","input":"`+viewArgs+`"}}]`, start, "")
+			insertSyncCrushMessage(t, source, "result-1", "tool", `[{"type":"tool_result","data":{"tool_call_id":"a",`+tc.firstResult+`}}]`, start+1, "")
+			insertSyncCrushMessage(t, source, "call-2", "assistant", `[{"type":"tool_call","data":{"id":"b","name":"view","input":"`+viewArgs+`"}}]`, start+2, "")
+			insertSyncCrushMessage(t, source, "result-2", "tool", `[{"type":"tool_result","data":{"tool_call_id":"b",`+tc.secondResult+`}}]`, start+3, "")
+			archive := openTestDB(t)
+			engine := NewEngine(ctx, archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCrush: {path}}, Machine: "local"})
+			t.Cleanup(engine.Close)
+			engine.frictionEnabled = true
+			runSyncAndAssert(t, engine, SyncStats{TotalSessions: 1, Synced: 1})
+			_, err := engine.BackfillFriction(ctx)
+			require.NoError(t, err)
+
+			var firstStatus, secondStatus string
+			require.NoError(t, archive.Reader().QueryRow(ctx,
+				`SELECT status FROM tool_result_events WHERE session_id = 'crush:sess-001' AND tool_use_id = 'crush:a'`,
+			).Scan(&firstStatus))
+			require.NoError(t, archive.Reader().QueryRow(ctx,
+				`SELECT status FROM tool_result_events WHERE session_id = 'crush:sess-001' AND tool_use_id = 'crush:b'`,
+			).Scan(&secondStatus))
+			assert.Equal(t, tc.wantFirstStatus, firstStatus)
+			assert.Equal(t, tc.wantSecondStatus, secondStatus)
+
+			findings, err := archive.SessionFrictionFindings(ctx, "crush:sess-001")
+			require.NoError(t, err)
+			var errors []db.FrictionFinding
+			for _, f := range findings {
+				if f.Kind == "error" {
+					errors = append(errors, f)
+				}
+			}
+			require.Len(t, errors, 1)
+			require.NotNil(t, errors[0].MessageOrdinal)
+			if tc.wantRepaired {
+				require.NotNil(t, errors[0].RepairOrdinal)
+				assert.Greater(t, *errors[0].RepairOrdinal, *errors[0].MessageOrdinal)
+			} else {
+				assert.Nil(t, errors[0].RepairOrdinal)
+			}
 		})
 	}
 }

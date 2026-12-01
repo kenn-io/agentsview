@@ -19,6 +19,7 @@ import (
 // CurrentQualitySignalVersion and remains a backfill candidate on the
 // next startup instead of silently keeping stale findings forever.
 func TestRecomputeSignalsFailedFindingsLeavesSessionStale(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	d := dbtest.OpenTestDBAt(t, path)

@@ -19,6 +19,7 @@ import (
 // earlier one, so the next sync over the unchanged file sees a matching size
 // with a newer mtime and re-parses the whole transcript.
 func TestIncrementalAppendStoresMtimeForTheParsedOffset(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	database := openTestDB(t)
 	root := t.TempDir()
@@ -110,6 +111,7 @@ func TestIncrementalAppendStoresMtimeForTheParsedOffset(t *testing.T) {
 // path: when nothing writes during the parse, the stored size and mtime still
 // describe the same moment and the next sync skips the unchanged transcript.
 func TestIncrementalAppendUnchangedSourceStillSkips(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	database := openTestDB(t)
 	root := t.TempDir()

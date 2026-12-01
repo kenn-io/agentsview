@@ -64,6 +64,7 @@ func seedCodebuffSingleSession(t *testing.T) (root, chatPath string) {
 // write-failure invariant for both agent labels — a separate Freebuff test
 // would exercise identical code paths with no additional coverage.
 func TestSyncCodebuffWriteFailureDoesNotPersistStatHash(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}

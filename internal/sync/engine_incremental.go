@@ -92,7 +92,8 @@ func (inc *incrementalUpdate) hasCompactBoundary() bool {
 // rescan the affected call instead of stamping it current.
 func (inc *incrementalUpdate) hasResultSubagentLink() bool {
 	for _, link := range inc.links {
-		if link.HasResult && strings.TrimSpace(link.ResultContentRaw) != "" {
+		if link.HasResult && (link.ResultContentText != "" ||
+			strings.TrimSpace(link.ResultContentRaw) != "") {
 			return true
 		}
 	}
@@ -184,10 +185,8 @@ func (e *Engine) tryProviderIncrementalAppend(
 	parseFn := func(
 		_ string, inc *db.IncrementalInfo,
 	) ([]parser.ParsedMessage, []parser.ClaudeSubagentLink, []parser.ParsedToolCallUpdate, []parser.ParsedMessageTokenUsageUpdate, time.Time, int64, *string, []byte, error) {
-		// The Claude parser needs the stored tail's provider message id
-		// so its queued-command masking fallback fires only for a real
-		// same-message.id continuation; without it, every routine queued
-		// command followed by a fresh response would force a full parse.
+		// Claude needs the tail message ID for split detection. Usage archives
+		// also need the session end time, since they drop trailing hook rows.
 		var storedLastClaudeMessageID *string
 		var storedTailTimestamp time.Time
 		var storedSessionName *string
@@ -197,11 +196,9 @@ func (e *Engine) tryProviderIncrementalAppend(
 			storedLastClaudeMessageID = &id
 			var tailTimestamp string
 			terr := e.db.Reader().QueryRow(ctx, `
-				SELECT COALESCE(timestamp, '') FROM messages
-				WHERE session_id = ? AND ordinal < ?
-				ORDER BY ordinal DESC LIMIT 1`,
-				inc.ID, inc.NextOrdinal,
-			).Scan(&tailTimestamp)
+				SELECT COALESCE((SELECT NULLIF(ended_at, '') FROM sessions WHERE id = ? AND ?),
+				 (SELECT timestamp FROM messages WHERE session_id = ? AND ordinal < ? ORDER BY ordinal DESC LIMIT 1), '')`,
+				inc.ID, e.db.ArchiveContent().UsageOnly(), inc.ID, inc.NextOrdinal).Scan(&tailTimestamp)
 			if terr != nil && !errors.Is(terr, sql.ErrNoRows) {
 				return nil, nil, nil, nil, time.Time{}, 0, nil, nil,
 					parser.ErrIncrementalNeedsFullParse

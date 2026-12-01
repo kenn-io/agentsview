@@ -17,9 +17,11 @@ import (
 // Historical events are deliberately independent of the current message's
 // usage. Codex's native rollout parser emits message usage, not these events.
 func TestCodexForkAccountingReviewResolvedHistoricalEvents(t *testing.T) {
+	t.Parallel()
 	for _, provenance := range []bool{true, false} {
 		for _, rebuild := range []bool{false, true} {
 			t.Run("provenance="+strconv.FormatBool(provenance)+"/rebuild="+strconv.FormatBool(rebuild), func(t *testing.T) {
+				t.Parallel()
 				e, d, cp, pp, meta := forkReviewEngine(t, 1, parser.AgentCodex)
 				id := "codex:" + forkReviewChild
 				body := meta + testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime), testjsonl.CodexMsgJSON("assistant", "child answer", forkReviewTime))
@@ -58,8 +60,10 @@ func TestCodexForkAccountingReviewResolvedHistoricalEvents(t *testing.T) {
 }
 
 func TestCodexForkAccountingReviewHistoricalAndMessageTotals(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []int64{1, 1 << 30} {
 		t.Run(strconv.FormatInt(stage, 10), func(t *testing.T) {
+			t.Parallel()
 			e, d, cp, pp, meta := forkReviewEngine(t, stage, parser.AgentCodex)
 			id := "codex:" + forkReviewChild
 			body := meta + testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime), testjsonl.CodexMsgJSON("assistant", "new answer", forkReviewTime), testjsonl.CodexTokenCountJSON(forkReviewTime, 20, 7, 0))
@@ -92,8 +96,10 @@ func TestCodexForkAccountingReviewHistoricalAndMessageTotals(t *testing.T) {
 }
 
 func TestCodexForkAccountingReviewOnlyHistoricalUsageKeepsActivity(t *testing.T) {
+	t.Parallel()
 	for _, withMessage := range []bool{false, true} {
 		t.Run("withMessage="+strconv.FormatBool(withMessage), func(t *testing.T) {
+			t.Parallel()
 			e, d, cp, pp, meta := forkReviewEngine(t, 1, parser.AgentCodex)
 			id := "codex:" + forkReviewChild
 			const later = "2026-09-01T11:00:00Z"
@@ -127,6 +133,7 @@ func TestCodexForkAccountingReviewOnlyHistoricalUsageKeepsActivity(t *testing.T)
 }
 
 func TestCodexForkAccountingReviewFractionalActivity(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, oldStart, oldEnd, newStart, newEnd, wantStart, wantEnd string
 	}{
@@ -134,6 +141,7 @@ func TestCodexForkAccountingReviewFractionalActivity(t *testing.T) {
 		{"latest", forkReviewTime, "2026-09-01T10:00:00.11Z", forkReviewTime, "2026-09-01T10:00:00.1Z", forkReviewTime, "2026-09-01T10:00:00.11Z"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			e, d, cp, _, _ := forkReviewEngine(t, 1, parser.AgentCodex)
 			id := "codex:" + forkReviewChild
 			oldBody := testjsonl.JoinJSONL(testjsonl.CodexForkedSessionMetaJSON(forkReviewChild, forkReviewParent, "/work/project", "user", tc.oldStart), testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", tc.oldStart), testjsonl.CodexMsgJSON("assistant", "saved answer", tc.oldEnd))
@@ -158,6 +166,7 @@ func TestCodexForkAccountingReviewFractionalActivity(t *testing.T) {
 // that Codex events are accepted archive rows, without claiming that today's
 // native Codex rollout parser originates them.
 func TestCodexForkAccountingReviewImportedEventIngress(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cp := filepath.Join(root, "rollout-2026-09-01T11-00-00-"+forkReviewChild+".jsonl")
 	pp := filepath.Join(root, "rollout-2026-09-01T10-00-00-"+forkReviewParent+".jsonl")

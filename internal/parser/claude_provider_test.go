@@ -11,9 +11,11 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"unsafe"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -836,7 +838,7 @@ func TestClaudeProviderParseResolvesPersistedToolResultsThroughStoredPathResolve
 	toolResults := messages[2].ToolResults
 	require.Len(t, toolResults, 1)
 	assert.Equal(t, len(fullOutput), toolResults[0].ContentLength)
-	assert.Equal(t, fullOutput, DecodeContent(toolResults[0].ContentRaw),
+	assert.Equal(t, fullOutput, toolResults[0].DecodedContent(),
 		"a stored persisted-output path must resolve through ParseRequest.StoredPathResolver")
 }
 
@@ -1683,4 +1685,305 @@ func claudeProviderFixture(firstMessage string) string {
 		testjsonl.ClaudeUserJSON(firstMessage, tsEarly),
 		testjsonl.ClaudeAssistantJSON("Done.", tsEarlyS1),
 	)
+}
+
+func TestClaudeParseSourceSizeIncludesToolResultsSidecars(t *testing.T) {
+	root := t.TempDir()
+	project := filepath.Join(root, "proj")
+	sessionPath := filepath.Join(project, "parent-1.jsonl")
+	sessionContent := claudeProviderFixture("parent")
+	writeSourceFile(t, sessionPath, sessionContent)
+
+	smallSidecar := filepath.Join(project, "parent-1", "tool-results", "small.txt")
+	smallPayload := strings.Repeat("x", 4096)
+	writeSourceFile(t, smallSidecar, smallPayload)
+
+	oversizedSidecar := filepath.Join(project, "parent-1", "tool-results", "oversized.txt")
+	writeSourceFile(t, oversizedSidecar, "head")
+	require.NoError(t, os.Truncate(oversizedSidecar, maxPersistedToolResultSize+8192))
+
+	sub1 := filepath.Join(project, "parent-1", "subagents", "agent-a1.jsonl")
+	sub2 := filepath.Join(project, "parent-2", "subagents", "agent-a1.jsonl")
+	sub1Content := claudeProviderFixture("sub1")
+	sub2Content := claudeProviderFixture("sub2")
+	writeSourceFile(t, sub1, sub1Content)
+	writeSourceFile(t, sub2, sub2Content)
+
+	subOwnSidecar := filepath.Join(project, "parent-1", "subagents", "agent-a1", "tool-results", "sub.txt")
+	subOwnPayload := strings.Repeat("y", 2048)
+	writeSourceFile(t, subOwnSidecar, subOwnPayload)
+
+	parent2Sidecar := filepath.Join(project, "parent-2", "tool-results", "p2.txt")
+	parent2Payload := strings.Repeat("z", 1024)
+	writeSourceFile(t, parent2Sidecar, parent2Payload)
+
+	provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	sizer := provider.(ParseSourceSizer)
+
+	parentRef, found, err := provider.FindSource(t.Context(), FindSourceRequest{StoredFilePath: sessionPath})
+	require.NoError(t, err)
+	require.True(t, found)
+	gotParent, err := sizer.ParseSourceSize(t.Context(), parentRef)
+	require.NoError(t, err)
+	wantParent := int64(len(sessionContent)) + int64(len(smallPayload)) + int64(maxPersistedToolResultSize)
+	assert.Equal(t, wantParent, gotParent)
+
+	subRef, found, err := provider.FindSource(t.Context(), FindSourceRequest{StoredFilePath: sub1})
+	require.NoError(t, err)
+	require.True(t, found)
+	gotSub, err := sizer.ParseSourceSize(t.Context(), subRef)
+	require.NoError(t, err)
+	wantSub := int64(len(sub1Content)+len(sub2Content)) +
+		int64(len(smallPayload)) + int64(maxPersistedToolResultSize) +
+		int64(len(subOwnPayload)) + int64(len(parent2Payload))
+	assert.Equal(t, wantSub, gotSub)
+}
+
+func TestClaudeParseClonesMetadataSubstringsFromLargeLines(t *testing.T) {
+	dir := t.TempDir()
+	sessionPath := filepath.Join(dir, "proj", "session-clone.jsonl")
+	bigPayload := strings.Repeat("tool output line 0123456789\n", 20000)
+	inline := mustJSONString(t, bigPayload)
+	content := strings.Join([]string{
+		`{"type":"user","timestamp":"2026-01-01T00:00:00Z","uuid":"u-root","promptSource":"cli","cwd":"/tmp/p","message":{"role":"user","content":"run"}}`,
+		`{"type":"assistant","timestamp":"2026-01-01T00:00:01Z","uuid":"a-1","parentUuid":"u-root","effort":"high","requestId":"req-1","message":{"id":"msg-1","role":"assistant","model":"claude-sonnet-4","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"cat big.txt"}}]}}`,
+		`{"type":"user","timestamp":"2026-01-01T00:00:02Z","uuid":"u-result","parentUuid":"a-1","promptSource":"tool","message":{"role":"user","content":[{"type":"text","text":"checked"},{"type":"tool_result","tool_use_id":"toolu_1","content":` + inline + `,"is_error":false}]}}`,
+	}, "\n") + "\n"
+	writeSourceFile(t, sessionPath, content)
+
+	results, err := parseClaudeSession(sessionPath, "proj", "local")
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	require.Len(t, results[0].Messages, 3)
+
+	resMsg := results[0].Messages[2]
+	require.Len(t, resMsg.ToolResults, 1)
+	raw := resMsg.ToolResults[0].ContentRaw
+	require.Greater(t, len(raw), 500_000)
+
+	rawStart := uintptr(unsafe.Pointer(unsafe.StringData(raw)))
+	rawEnd := rawStart + uintptr(len(raw))
+	const slack = 4096
+
+	assertNotPinnedToRaw := func(name, s string) {
+		t.Helper()
+		require.NotEmpty(t, s, name)
+		ptr := uintptr(unsafe.Pointer(unsafe.StringData(s)))
+		nearRaw := ptr+slack >= rawStart && ptr <= rawEnd+slack
+		assert.False(t, nearRaw, "%s must be cloned so it does not pin the large tool_result line", name)
+	}
+
+	assertNotPinnedToRaw("SourceUUID", resMsg.SourceUUID)
+	assertNotPinnedToRaw("SourceParentUUID", resMsg.SourceParentUUID)
+	assertNotPinnedToRaw("PromptSource", resMsg.PromptSource)
+	assertNotPinnedToRaw("Content", resMsg.Content)
+	assertNotPinnedToRaw("ToolUseID", resMsg.ToolResults[0].ToolUseID)
+	assert.Equal(t, "u-result", resMsg.SourceUUID)
+	assert.Equal(t, "a-1", resMsg.SourceParentUUID)
+	assert.Equal(t, "tool", resMsg.PromptSource)
+	assert.Equal(t, "checked", resMsg.Content)
+	assert.Equal(t, "toolu_1", resMsg.ToolResults[0].ToolUseID)
+	assert.Equal(t, bigPayload, DecodeContent(raw))
+}
+
+// The resolved line must be the bytes json.Marshal with json.Deterministic
+// produces for it: sorted keys and minimal JSON for values it passes through.
+// A block whose saved output was read keeps its placeholder and names the
+// output by index.
+func TestResolveClaudePersistedToolResultsOutput(t *testing.T) {
+	dir := t.TempDir()
+	sessionPath := filepath.Join(dir, "proj", "s.jsonl")
+	found := filepath.Join(dir, "proj", "s", "tool-results", "found.txt")
+	copied := filepath.Join(dir, "proj", "s", "tool-results", "copied.txt")
+	empty := filepath.Join(dir, "proj", "s", "tool-results", "empty.txt")
+	missing := filepath.Join(dir, "proj", "s", "tool-results", "missing.txt")
+	const output = "line1\n\"quoted\"\t\x1b[0m \u00e9 \U0001F600 \\ end"
+	writeSourceFile(t, found, output)
+	writeSourceFile(t, copied, output)
+	writeSourceFile(t, empty, "")
+
+	stub := func(path string) string {
+		return mustJSONString(t, "<persisted-output>\nFull output saved to: "+path+"\n</persisted-output>")
+	}
+	line := `{"z" : 1, "type":"user", "k\"q":true, "k#":null, "message" : {"role":"user", "content":[ ` +
+		`{"type":"text", "text":"a\/bA"}, ` +
+		`{"type":"tool_result","tool_use_id":"t1","content":` + stub(found) + `}, ` +
+		`{"type":"tool_result","tool_use_id":"t2","content":` + stub(missing) + `}, ` +
+		`{"type":"tool_result","tool_use_id":"t3","content":[ {"type":"text","text":"inline"} ]}, ` +
+		`{"type":"tool_result","tool_use_id":"t4","content":` + stub(empty) + `}, ` +
+		`{"type":"tool_result","tool_use_id":"t5","content":` + stub(copied) + `} ]}}`
+
+	outputs := newClaudeSavedOutputs()
+	got, err := resolveClaudePersistedToolResultsContext(t.Context(), sessionPath, line, nil, outputs)
+	require.NoError(t, err)
+
+	key := mustJSONString(t, outputs.key)
+	want := `{"k\"q":true,"k#":null,"message":{"content":[` +
+		`{"type":"text","text":"a/bA"},` +
+		`{` + key + `:0,"content":` + stub(found) + `,"tool_use_id":"t1","type":"tool_result"},` +
+		`{"_persistedOutputUnresolved":true,"content":` + stub(missing) + `,"tool_use_id":"t2","type":"tool_result"},` +
+		`{"type":"tool_result","tool_use_id":"t3","content":[{"type":"text","text":"inline"}]},` +
+		`{` + key + `:1,"content":` + stub(empty) + `,"tool_use_id":"t4","type":"tool_result"},` +
+		// Equal outputs share an index, so equal blocks stay equal.
+		`{` + key + `:0,"content":` + stub(copied) + `,"tool_use_id":"t5","type":"tool_result"}` +
+		`],"role":"user"},"type":"user","z":1}`
+	require.Equal(t, want, got)
+
+	var results []ParsedToolResult
+	gjson.Get(got, "message.content").ForEach(func(_, block gjson.Result) bool {
+		if result, ok := outputs.toolResult(block); ok {
+			results = append(results, result)
+		}
+		return true
+	})
+	assert.Equal(t, []ParsedToolResult{
+		{ToolUseID: "t1", Source: "tool_result", ContentLength: len(output), ContentText: output},
+		{
+			ToolUseID: "t2", Source: "tool_result", ContentLength: len(gjson.Parse(stub(missing)).Str),
+			ContentRaw: stub(missing), PersistedOutputUnresolved: true,
+		},
+		{ToolUseID: "t3", Source: "tool_result", ContentLength: len("inline"), ContentRaw: `[{"type":"text","text":"inline"}]`},
+		{ToolUseID: "t4", Source: "tool_result", ContentRaw: `""`},
+		{ToolUseID: "t5", Source: "tool_result", ContentLength: len(output), ContentText: output},
+	}, results)
+}
+
+func TestResolveClaudePersistedToolResultsKeepsLineWhenOutputIsNotUTF8(t *testing.T) {
+	dir := t.TempDir()
+	sessionPath := filepath.Join(dir, "proj", "s.jsonl")
+	textPath := filepath.Join(dir, "proj", "s", "tool-results", "text.txt")
+	binaryPath := filepath.Join(dir, "proj", "s", "tool-results", "binary.bin")
+	writeSourceFile(t, textPath, "text output")
+	writeSourceFile(t, binaryPath, "binary \xff\xfe output")
+	stub := func(path string) string {
+		return mustJSONString(t, "<persisted-output>\nFull output saved to: "+path+"\n</persisted-output>")
+	}
+	line := `{"type":"user","message":{"content":[` +
+		`{"type":"tool_result","tool_use_id":"t1","content":` + stub(textPath) + `},` +
+		`{"type":"tool_result","tool_use_id":"t2","content":` + stub(binaryPath) + `}]}}`
+
+	outputs := newClaudeSavedOutputs()
+	got, err := resolveClaudePersistedToolResultsContext(t.Context(), sessionPath, line, nil, outputs)
+	require.NoError(t, err)
+	assert.Equal(t, line, got)
+	// The text output read before the failure is not kept for a line that
+	// does not name it, and reading it again starts from a clean table.
+	assert.Empty(t, outputs.texts)
+	outputs.add("text output")
+	assert.Equal(t, []string{"text output"}, outputs.texts)
+}
+
+// A transcript can hold a block that an earlier parse rewrote, byte for byte.
+// The key that named the earlier parse's output names nothing in a later
+// parse, so the block keeps its own content.
+func TestParseClaudeSessionIgnoresAnEarlierParsesOutputKey(t *testing.T) {
+	dir := t.TempDir()
+	sessionPath := filepath.Join(dir, "proj", "s.jsonl")
+	sidecarPath := filepath.Join(dir, "proj", "s", "tool-results", "saved.txt")
+	writeSourceFile(t, sidecarPath, "saved output")
+	const placeholder = "<persisted-output>\npreview\n</persisted-output>"
+	resolved := `{"type":"user","timestamp":"2026-01-01T00:00:02Z","uuid":"u-1","parentUuid":"a-1",` +
+		`"toolUseResult":{"persistedOutputPath":` + mustJSONString(t, sidecarPath) + `},"message":{"role":"user","content":[` +
+		`{"type":"tool_result","tool_use_id":"toolu_saved","content":` + mustJSONString(t, placeholder) + `}]}}`
+	earlier, err := resolveClaudePersistedToolResultsContext(
+		t.Context(), sessionPath, resolved, nil, newClaudeSavedOutputs(),
+	)
+	require.NoError(t, err)
+	rewrittenBlock := gjson.Get(earlier, "message.content.0").Raw
+	require.Contains(t, rewrittenBlock, persistedOutputIndexKeyPrefix)
+	writeSourceFile(t, sessionPath, strings.Join([]string{
+		`{"type":"user","timestamp":"2026-01-01T00:00:00Z","uuid":"u-0","cwd":"/tmp/p","message":{"role":"user","content":"run"}}`,
+		`{"type":"assistant","timestamp":"2026-01-01T00:00:01Z","uuid":"a-1","parentUuid":"u-0","message":{"id":"msg-1","role":"assistant","model":"claude-sonnet-4","content":[` +
+			`{"type":"tool_use","id":"toolu_saved","name":"Bash","input":{"command":"a"}}]}}`,
+		resolved,
+		`{"type":"user","timestamp":"2026-01-01T00:00:03Z","uuid":"u-2","parentUuid":"u-1","message":{"role":"user","content":[` +
+			rewrittenBlock + `]}}`,
+	}, "\n")+"\n")
+
+	results, err := parseClaudeSession(sessionPath, "proj", "local")
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	var got []string
+	for _, message := range results[0].Messages {
+		for _, result := range message.ToolResults {
+			got = append(got, result.DecodedContent())
+		}
+	}
+	assert.Equal(t, []string{"saved output", placeholder}, got)
+}
+
+// A session that records no git branch is read twice, once for project hints
+// and once to parse. Neither read may copy a large line more than once.
+func TestClaudeProviderParseCopiesLargeToolResultLineOnce(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "proj", "large.jsonl")
+	payload := strings.Repeat("line of tool output with \"quotes\"\n", 110_000) // ~3.7 MiB
+	raw := mustJSONString(t, payload)
+	lines := []string{
+		`{"type":"user","timestamp":"2026-01-01T00:00:00Z","uuid":"u-0","cwd":"/tmp/p","message":{"role":"user","content":"run"}}`,
+		`{"type":"assistant","timestamp":"2026-01-01T00:00:01Z","uuid":"a-1","parentUuid":"u-0","message":{"id":"msg-1","role":"assistant","model":"claude-sonnet-4","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"cat log"}}]}}`,
+		`{"type":"user","timestamp":"2026-01-01T00:00:02Z","uuid":"u-1","parentUuid":"a-1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":` + raw + `}]}}`,
+	}
+	writeSourceFile(t, path, strings.Join(lines, "\n")+"\n")
+	provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	sources, err := provider.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+
+	var outcome ParseOutcome
+	allocated := allocatedBytes(t, func() {
+		outcome, err = provider.Parse(t.Context(), ParseRequest{Source: sources[0]})
+	})
+	require.NoError(t, err)
+	require.Len(t, outcome.Results, 1)
+	messages := outcome.Results[0].Result.Messages
+	require.Len(t, messages, 3)
+	require.Len(t, messages[2].ToolResults, 1)
+	assert.Equal(t, raw, messages[2].ToolResults[0].ContentRaw)
+	assert.Equal(t, len(payload), messages[2].ToolResults[0].ContentLength)
+	// Each read grows a line buffer to at most twice the line by doubling,
+	// and the parse keeps one compact copy of it. Before, the two reads and
+	// the tool result lookups made more than a dozen copies.
+	assert.Less(t, allocated, uint64(len(raw))*7)
+}
+
+// A parse must allocate a saved tool output once, as the string the parsed
+// result holds. It used to allocate the output three times: a buffer for the
+// file, the line with the output written into it, and the decoded string.
+func TestClaudeProviderParseReadsSavedToolResultOnce(t *testing.T) {
+	if raceEnabled {
+		t.Skip("allocation counts are unreliable under the race detector")
+	}
+	root := t.TempDir()
+	path := filepath.Join(root, "proj", "saved.jsonl")
+	sidecarPath := filepath.Join(root, "proj", "saved", "tool-results", "big.txt")
+	payload := strings.Repeat("line of tool output with \"quotes\"\n", 120_000) // ~4 MiB
+	writeSourceFile(t, sidecarPath, payload)
+	placeholder := mustJSONString(t, "<persisted-output>\nFull output saved to: "+sidecarPath+"\n</persisted-output>")
+	lines := []string{
+		`{"type":"user","timestamp":"2026-01-01T00:00:00Z","uuid":"u-0","cwd":"/tmp/p","gitBranch":"main","message":{"role":"user","content":"run"}}`,
+		`{"type":"assistant","timestamp":"2026-01-01T00:00:01Z","uuid":"a-1","parentUuid":"u-0","message":{"id":"msg-1","role":"assistant","model":"claude-sonnet-4","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"cat log"}}]}}`,
+		`{"type":"user","timestamp":"2026-01-01T00:00:02Z","uuid":"u-1","parentUuid":"a-1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":` + placeholder + `}]}}`,
+	}
+	writeSourceFile(t, path, strings.Join(lines, "\n")+"\n")
+	provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	sources, err := provider.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+
+	var outcome ParseOutcome
+	allocated := allocatedBytes(t, func() {
+		outcome, err = provider.Parse(t.Context(), ParseRequest{Source: sources[0]})
+	})
+	require.NoError(t, err)
+	require.Len(t, outcome.Results, 1)
+	messages := outcome.Results[0].Result.Messages
+	require.Len(t, messages, 3)
+	require.Len(t, messages[2].ToolResults, 1)
+	assert.Equal(t, payload, messages[2].ToolResults[0].DecodedContent())
+	assert.Equal(t, len(payload), messages[2].ToolResults[0].ContentLength)
+	assert.Less(t, allocated, uint64(len(payload))*3/2)
 }

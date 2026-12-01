@@ -66,6 +66,7 @@ const gooseSyncTestSchema = `
 `
 
 func TestSyncGooseTranscriptAndChangedDatabase(t *testing.T) {
+	t.Parallel()
 	pathRoot, dbPath, sourceDB := writeSyncGooseDB(t)
 	database := openTestDB(t)
 	engine := NewEngine(t.Context(), database, EngineConfig{
@@ -168,6 +169,7 @@ func TestSyncGooseTranscriptAndChangedDatabase(t *testing.T) {
 }
 
 func TestReconcileProviderRootsGooseSkipsUnchangedSession(t *testing.T) {
+	t.Parallel()
 	pathRoot, _, _ := writeSyncGooseDB(t)
 	engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
@@ -194,6 +196,7 @@ func TestReconcileProviderRootsGooseSkipsUnchangedSession(t *testing.T) {
 }
 
 func TestSyncGoosePreservesHumanUserMessageCount(t *testing.T) {
+	t.Parallel()
 	pathRoot, _, sourceDB := writeSyncGooseDB(t)
 	insertSyncGooseMessage(t, sourceDB, "user", `[
 		{"type":"toolResponse","id":"call-read","toolResult":{"status":"success","value":{"content":[{"type":"text","text":"package auth"}]}}},
@@ -217,6 +220,7 @@ func TestSyncGoosePreservesHumanUserMessageCount(t *testing.T) {
 }
 
 func TestProcessFileGooseChangedDatabaseUsesOneVirtualSource(t *testing.T) {
+	t.Parallel()
 	pathRoot, dbPath, sourceDB := writeSyncGooseDB(t)
 	// A second, never-changed session proves the classification is bounded to
 	// the changed rows instead of fanning out to every stored session.
@@ -261,6 +265,7 @@ func TestProcessFileGooseChangedDatabaseUsesOneVirtualSource(t *testing.T) {
 }
 
 func TestSyncAllGooseMissingDBPreservesArchive(t *testing.T) {
+	t.Parallel()
 	pathRoot, dbPath, sourceDB := writeSyncGooseDB(t)
 	database := openTestDB(t)
 	engine := NewEngine(t.Context(), database, EngineConfig{

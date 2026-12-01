@@ -16,6 +16,7 @@ import (
 )
 
 func TestSyncAllAttributesHermesSiblingStateDBFromSessionsRoot(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionsRoot := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(sessionsRoot, 0o755))
@@ -43,6 +44,7 @@ func TestSyncAllAttributesHermesSiblingStateDBFromSessionsRoot(t *testing.T) {
 }
 
 func TestSyncPathsAttributesHermesSiblingStateDBFromSessionsRoot(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionsRoot := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(sessionsRoot, 0o755))
@@ -69,6 +71,7 @@ func TestSyncPathsAttributesHermesSiblingStateDBFromSessionsRoot(t *testing.T) {
 func TestSyncSingleSessionAttributesHermesSiblingStateDBFromSessionsRoot(
 	t *testing.T,
 ) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionsRoot := filepath.Join(root, "sessions")
 	require.NoError(t, os.MkdirAll(sessionsRoot, 0o755))
@@ -96,6 +99,7 @@ func TestSyncSingleSessionAttributesHermesSiblingStateDBFromSessionsRoot(
 }
 
 func TestSyncPathsHermesStateDBEventRefreshesArchive(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -121,6 +125,7 @@ func TestSyncPathsHermesStateDBEventRefreshesArchive(t *testing.T) {
 }
 
 func TestSyncPathsHermesArchiveTranscriptEventRefreshesArchive(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}

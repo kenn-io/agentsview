@@ -41,6 +41,7 @@ func requireSessionState(
 }
 
 func TestReconfigureSourcesAppliesWithoutNewEngine(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	base := t.TempDir()
 	primary := filepath.Join(base, "gemini")

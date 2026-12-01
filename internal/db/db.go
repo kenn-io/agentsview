@@ -726,8 +726,9 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (196: read Claude Code subagent titles from sibling agent-*.meta.json
 // description fields when the transcript has no title of its own. Re-parse
 // Claude sources in place; source and session identities are unchanged.)
-// (197: preserve result presence and lossless command inputs for retry matching.)
-const dataVersion = 197
+// (197: capture repository touches for Claude and Codex sessions.)
+// (198: preserve result presence and lossless command inputs for retry matching.)
+const dataVersion = 198
 
 const archiveOnlyVersionBase = 1 << 20
 
@@ -1030,6 +1031,9 @@ type DB struct {
 	searchIndexRepairPending   atomic.Bool
 	toolSubstringRepairPending atomic.Bool
 	prLinksBackfillPending     atomic.Bool
+	// scopedRepairOwed is set once a scoped upgrade clears its marker and
+	// stays set until the repair it started finishes.
+	scopedRepairOwed atomic.Bool
 	// writerClosed is set while the writer pool is intentionally closed for a
 	// worker maintenance pass (CloseWriter). It lets write attempts report
 	// ErrWriterClosed instead of the generic read-only error.
@@ -1830,10 +1834,39 @@ func open(
 		}
 	}
 
+	if err := d.prepareToolIndexLocked(ctx, progress, options.deferMessageFTSRepair); err != nil {
+		return closeOnError(fmt.Errorf("preparing tool search index: %w", err))
+	}
 	if err := ctx.Err(); err != nil {
 		return closeOnError(err)
 	}
 	return d, nil
+}
+
+func (db *DB) prepareToolIndexLocked(ctx context.Context, progress OpenProgressFunc, deferBuild bool) error {
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	w := db.getWriter()
+	pending, err := prepareToolSubstringIndex(ctx, w)
+	if err != nil || !pending {
+		return err
+	}
+	if !deferBuild {
+		progress.report("Building tool search index")
+		log.Print("building SQLite tool search index; scanning tool text")
+		builder := newToolSubstringBuilder()
+		for {
+			done, err := buildToolSubstringBatch(ctx, w, builder)
+			if err != nil {
+				return err
+			}
+			if done {
+				return nil
+			}
+		}
+	}
+	db.toolSubstringRepairPending.Store(true)
+	return nil
 }
 
 const projectIdentityRevisionSchemaSQL = `
@@ -3238,6 +3271,10 @@ func schemaColumnMigrations() []schemaColumnMigration {
 			"ALTER TABLE tool_calls ADD COLUMN call_index INTEGER",
 		},
 		{
+			"tool_calls", "repository_touches",
+			"ALTER TABLE tool_calls ADD COLUMN repository_touches TEXT",
+		},
+		{
 			"worktree_project_mappings", "layout",
 			"ALTER TABLE worktree_project_mappings ADD COLUMN layout TEXT NOT NULL DEFAULT 'explicit'",
 		},
@@ -3758,27 +3795,6 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 	}
 	if deferred {
 		db.searchIndexRepairPending.Store(true)
-	}
-	toolPending, err := prepareToolSubstringIndex(ctx, w)
-	if err != nil {
-		return err
-	}
-	if toolPending {
-		if deferMessageFTSRepair {
-			db.toolSubstringRepairPending.Store(true)
-		} else {
-			progress.report("Building tool search index")
-			log.Print("building SQLite tool search index; scanning tool text")
-			for {
-				done, err := buildToolSubstringBatch(ctx, w)
-				if err != nil {
-					return err
-				}
-				if done {
-					break
-				}
-			}
-		}
 	}
 	if err := ctx.Err(); err != nil {
 		return err

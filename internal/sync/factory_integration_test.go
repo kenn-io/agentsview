@@ -34,6 +34,7 @@ func copyFactoryFixture(t *testing.T) string {
 }
 
 func TestSyncFactoryTranscript(t *testing.T) {
+	t.Parallel()
 	root := copyFactoryFixture(t)
 	database := openTestDB(t)
 	engine := NewEngine(t.Context(), database, EngineConfig{
@@ -94,6 +95,7 @@ func TestSyncFactoryTranscript(t *testing.T) {
 }
 
 func TestSyncFactoryLateToolResultUpdatesStoredCall(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dir := filepath.Join(root, "-home-dev-demo")
 	require.NoError(t, os.MkdirAll(dir, 0o755))
@@ -127,6 +129,7 @@ func TestSyncFactoryLateToolResultUpdatesStoredCall(t *testing.T) {
 }
 
 func TestSyncFactorySettingsChangeResyncsUsage(t *testing.T) {
+	t.Parallel()
 	root := copyFactoryFixture(t)
 	settings := filepath.Join(root, "-home-dev-workspace-demo-app",
 		factoryIntegrationID+".settings.json")
@@ -160,6 +163,7 @@ func TestSyncFactorySettingsChangeResyncsUsage(t *testing.T) {
 }
 
 func TestSyncFactoryUnreadableSettingsKeepsTranscript(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("permission bits do not block reads on Windows")
 	}
@@ -189,6 +193,7 @@ func TestSyncFactoryUnreadableSettingsKeepsTranscript(t *testing.T) {
 }
 
 func TestSyncFactorySameSizeSettingsRewriteResyncs(t *testing.T) {
+	t.Parallel()
 	root := copyFactoryFixture(t)
 	dir := filepath.Join(root, "-home-dev-workspace-demo-app")
 	settings := filepath.Join(dir, factoryIntegrationID+".settings.json")
@@ -289,6 +294,7 @@ func factoryIntegrationSettingsPath(transcript string) string {
 }
 
 func TestSyncFactoryEmptiedTranscriptClearsStoredMessages(t *testing.T) {
+	t.Parallel()
 	root := copyFactoryFixture(t)
 	transcript := filepath.Join(root, "-home-dev-workspace-demo-app", factoryIntegrationID+".jsonl")
 	database := openTestDB(t)

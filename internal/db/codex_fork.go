@@ -7,6 +7,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"slices"
 
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -248,7 +249,7 @@ func CodexForkMessageKey(m Message) ([32]byte, error) {
 	return sha256.Sum256(encoded), err
 }
 
-func refreshCopiedCodexForkDigestsTx(ctx context.Context, tx *sql.Tx, tempIDsTable string) error {
+func refreshCopiedCodexForkDigestsTx(ctx context.Context, tx *sql.Tx, tempIDsTable string, usageOnly bool) error {
 	rows, err := tx.QueryContext(ctx, `SELECT f.session_id, f.state_json
  FROM codex_fork_state f JOIN `+tempIDsTable+` copied ON copied.id=f.session_id`)
 	if err != nil {
@@ -280,6 +281,9 @@ func refreshCopiedCodexForkDigestsTx(ctx context.Context, tx *sql.Tx, tempIDsTab
 		for _, m := range messages {
 			if m.Ordinal >= len(state.Messages) {
 				continue
+			}
+			if usageOnly {
+				m.ToolCalls = slices.DeleteFunc(m.ToolCalls, func(call ToolCall) bool { return call.ToolName == "" && call.Category == "" })
 			}
 			state.Messages[m.Ordinal].Digest, err = CodexForkMessageKey(m)
 			if err != nil {

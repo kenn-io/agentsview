@@ -418,8 +418,8 @@ func (b *codexSessionBuilder) processLine(ctx context.Context,
 		if b.suppresses(codexTypeTurnContext, payload) {
 			return false, nil
 		}
-		b.model = payload.Get("model").Str
-		b.reasoningEffort = payload.Get("effort").Str
+		b.model = strings.Clone(payload.Get("model").Str)
+		b.reasoningEffort = strings.Clone(payload.Get("effort").Str)
 	case codexTypeResponseItem:
 		if b.suppresses(codexTypeResponseItem, payload) {
 			return false, nil
@@ -488,18 +488,18 @@ func (b *codexSessionBuilder) handleSessionMeta(
 	ctx context.Context, payload gjson.Result, envelopeTS time.Time,
 ) (skip bool) {
 	// Legacy forks copy foreign metadata without explicit lineage fields.
-	if !codexAcceptSessionMetaID(&b.sessionID, payload.Get("id").Str) {
+	if !codexAcceptSessionMetaID(&b.sessionID, strings.Clone(payload.Get("id").Str)) {
 		return false
 	}
-	b.metaSessionID = payload.Get("session_id").Str
-	b.historyBase = strings.TrimSpace(payload.Get("history_base.thread_id").Str)
-	b.forkedFromID = strings.TrimSpace(payload.Get("forked_from_id").Str)
+	b.metaSessionID = strings.Clone(payload.Get("session_id").Str)
+	b.historyBase = strings.Clone(strings.TrimSpace(payload.Get("history_base.thread_id").Str))
+	b.forkedFromID = strings.Clone(strings.TrimSpace(payload.Get("forked_from_id").Str))
 	b.forkBaseInherited = codexForkBaseInherited(payload, b.historyBase, b.forkedFromID)
-	b.agentPath = strings.TrimSpace(payload.Get("agent_path").Str)
+	b.agentPath = strings.Clone(strings.TrimSpace(payload.Get("agent_path").Str))
 	if b.agentPath == "" {
-		b.agentPath = strings.TrimSpace(
+		b.agentPath = strings.Clone(strings.TrimSpace(
 			payload.Get("source.subagent.thread_spawn.agent_path").Str,
-		)
+		))
 	}
 	b.parentSessionID = codexSubagentParentThreadID(payload)
 	if b.parentSessionID != "" {
@@ -519,16 +519,16 @@ func (b *codexSessionBuilder) handleSessionMeta(
 	}
 
 	if cwd := payload.Get("cwd").Str; cwd != "" {
-		b.cwd = cwd
-		branch := payload.Get("git.branch").Str
+		b.cwd = strings.Clone(cwd)
+		branch := strings.Clone(payload.Get("git.branch").Str)
 		b.gitBranch = branch
 		// Codex replays omit git to keep the previous repository; only a
 		// git object replaces the recorded URL.
 		if git := payload.Get("git"); git.Exists() {
-			b.gitRemote = export.SanitizeGitRemoteForStorage(git.Get("repository_url").Str)
+			b.gitRemote = strings.Clone(export.SanitizeGitRemoteForStorage(git.Get("repository_url").Str))
 		}
 		if proj := ExtractProjectFromCwdWithBranchContext(
-			ctx, cwd, branch,
+			ctx, b.cwd, branch,
 		); proj != "" {
 			b.project = proj
 		} else {
@@ -562,17 +562,22 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 		return
 	}
 
-	role := payload.Get("role").Str
-	if role != "user" && role != "assistant" {
+	var msgRole RoleType
+	switch payload.Get("role").Str {
+	case "user":
+		msgRole = RoleUser
+	case "assistant":
+		msgRole = RoleAssistant
+	default:
 		return
 	}
 
 	content := extractCodexContent(payload)
-	if role == "user" && b.handleSubagentNotification(ctx, content, ts) {
+	if msgRole == RoleUser && b.handleSubagentNotification(ctx, content, ts) {
 		return
 	}
 
-	if role == "user" {
+	if msgRole == RoleUser {
 		if isCodexTurnAbortedMessage(content) {
 			b.markFirstUserReplayPossible()
 		}
@@ -582,7 +587,7 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 		return
 	}
 
-	if role == "user" {
+	if msgRole == RoleUser {
 		first, replay := b.observeUserPrompt(content)
 		if first {
 			b.firstMessage = truncate(
@@ -603,14 +608,14 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 
 	msg := ParsedMessage{
 		CodexOrigin:   CodexMessageOrigin{Line: b.sourceLine, TurnID: b.sourceTurnID, InTurn: b.sourceInTurn, TurnContext: len(b.sourceTurnContexts)},
-		Role:          RoleType(role),
+		Role:          msgRole,
 		Content:       content,
 		DialogueText:  new(content),
 		Timestamp:     ts,
 		ContentLength: len(content),
 		Model:         b.model,
 	}
-	if role == string(RoleAssistant) {
+	if msgRole == RoleAssistant {
 		msg.ReasoningEffort = b.reasoningEffort
 		msg.ProviderID = b.serviceTierProviderID
 	}
@@ -835,8 +840,8 @@ func (b *codexSessionBuilder) appendUsageOnlyMessage(raw string) {
 func (b *codexSessionBuilder) handleCollabAgentSpawnEnd(
 	payload gjson.Result,
 ) {
-	callID := payload.Get("call_id").Str
-	agentID := strings.TrimSpace(payload.Get("new_thread_id").Str)
+	callID := strings.Clone(payload.Get("call_id").Str)
+	agentID := strings.Clone(strings.TrimSpace(payload.Get("new_thread_id").Str))
 	if callID == "" || agentID == "" {
 		return
 	}
@@ -853,8 +858,8 @@ func (b *codexSessionBuilder) handleSubagentActivity(
 	if payload.Get("kind").Str != "started" {
 		return
 	}
-	callID := payload.Get("event_id").Str
-	agentID := strings.TrimSpace(payload.Get("agent_thread_id").Str)
+	callID := strings.Clone(payload.Get("event_id").Str)
+	agentID := strings.Clone(strings.TrimSpace(payload.Get("agent_thread_id").Str))
 	if callID == "" || agentID == "" {
 		return
 	}
@@ -868,11 +873,11 @@ func (b *codexSessionBuilder) handleSubagentActivity(
 func (b *codexSessionBuilder) handleFunctionCall(
 	ctx context.Context, payload gjson.Result, ts time.Time,
 ) {
-	name := payload.Get("name").Str
+	name := strings.Clone(payload.Get("name").Str)
 	if name == "" {
 		return
 	}
-	callID := payload.Get("call_id").Str
+	callID := strings.Clone(payload.Get("call_id").Str)
 
 	content := formatCodexFunctionCall(name, payload)
 	inputJSON := extractCodexInputJSON(payload)
@@ -1005,7 +1010,7 @@ func (b *codexSessionBuilder) handleImageGenerationCall(ctx context.Context,
 func (b *codexSessionBuilder) handleFunctionCallOutput(ctx context.Context,
 	payload gjson.Result, ts time.Time,
 ) {
-	callID := payload.Get("call_id").Str
+	callID := strings.Clone(payload.Get("call_id").Str)
 	if callID == "" {
 		return
 	}
@@ -1019,7 +1024,7 @@ func (b *codexSessionBuilder) handleFunctionCallOutput(ctx context.Context,
 	toolName := b.toolCallNameForOutput(callID)
 	switch toolName {
 	case "spawn_agent":
-		agentID := strings.TrimSpace(output.Get("agent_id").Str)
+		agentID := strings.Clone(strings.TrimSpace(output.Get("agent_id").Str))
 		if agentID == "" {
 			return
 		}
@@ -1034,7 +1039,7 @@ func (b *codexSessionBuilder) handleFunctionCallOutput(ctx context.Context,
 			return
 		}
 		status.ForEach(func(key, entry gjson.Result) bool {
-			agentID := key.Str
+			agentID := strings.Clone(key.Str)
 			statusName, text := codexTerminalSubagentEvent(entry)
 			if text == "" {
 				return true
@@ -1055,7 +1060,7 @@ func (b *codexSessionBuilder) handleFunctionCallOutput(ctx context.Context,
 		status := ""
 		if payload.Get("type").Str == "custom_tool_call_output" {
 			source = "custom_tool_call_output"
-			status = payload.Get("status").Str
+			status = strings.Clone(payload.Get("status").Str)
 			if status == "" {
 				status = "completed"
 			}
@@ -2057,7 +2062,9 @@ func (p *codexProvider) parentTurnResolver(
 		for _, path := range paths {
 			_, err := readCodexJSONLFromContext(ctx, path, 0, func(line string) {
 				if gjson.Get(line, "type").Str == codexTypeTurnContext {
-					turnIDs[gjson.Get(line, "payload.turn_id").Str] = struct{}{}
+					// Clone the turn ID so the cached set does not pin the full
+					// turn_context line (which can hold large developer instructions).
+					turnIDs[strings.Clone(gjson.Get(line, "payload.turn_id").Str)] = struct{}{}
 				}
 			})
 			if err != nil && !errors.Is(err, errCodexIncrementalNeedsFullParse) {
@@ -2136,7 +2143,7 @@ func codexReplayParentIDContext(
 	if scanner.Err() != nil || parentID == "" || !resolutionNeeded {
 		return "", false
 	}
-	return parentID, true
+	return strings.Clone(parentID), true
 }
 
 // parseSessionSnapshot parses exactly the raw-size snapshot captured from f.
@@ -2623,7 +2630,7 @@ func ParseCodexSessionIndexTitles(r io.Reader) (map[string]string, error) {
 		if id == "" || !threadName.Exists() {
 			continue
 		}
-		titles[id] = strings.TrimSpace(threadName.Str)
+		titles[strings.Clone(id)] = strings.Clone(strings.TrimSpace(threadName.Str))
 	}
 	if err := s.Err(); err != nil {
 		return nil, err

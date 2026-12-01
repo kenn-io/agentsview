@@ -21,6 +21,7 @@ import (
 )
 
 func TestDeepSeekHarnessSyncDiscoversV4AndUpgradesV3(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
@@ -41,6 +42,7 @@ func TestDeepSeekHarnessSyncDiscoversV4AndUpgradesV3(t *testing.T) {
 }
 
 func TestDeepSeekHarnessSyncReplacesPartialResponseAndDeduplicatesSeedUsage(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -181,6 +183,7 @@ func TestDeepSeekHarnessSyncReplacesPartialResponseAndDeduplicatesSeedUsage(t *t
 }
 
 func TestDeepSeekHarnessSyncRetainsMixedEncodingSessionAndSwitchesAfterDeletion(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -229,6 +232,7 @@ func TestDeepSeekHarnessSyncRetainsMixedEncodingSessionAndSwitchesAfterDeletion(
 // the native message ids, the stored rows, and their pins, and the final
 // reply must take over the partial row instead of duplicating it.
 func TestDeepSeekHarnessSyncKeepsNativeMessageIDsAcrossAppends(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{

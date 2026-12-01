@@ -80,9 +80,11 @@ func newAntigravitySummaryEngine(
 // before the store recorded them, gains both on a full sync although its
 // own files are unchanged. This includes archives that keep usage only.
 func TestAntigravitySummaryStoreFillsArchivedSessions(t *testing.T) {
+	t.Parallel()
 	for name, tc := range antigravitySummaryCases() {
 		for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
 			t.Run(name+"/"+string(policy), func(t *testing.T) {
+				t.Parallel()
 				root := t.TempDir()
 				tc.write(t, root)
 				engine, archive := newAntigravitySummaryEngine(t, tc.agent, root, policy)
@@ -122,8 +124,10 @@ func TestAntigravitySummaryStoreFillsArchivedSessions(t *testing.T) {
 // source fingerprint. A cleared parent shows this: unlike a moved workspace,
 // it does not change the source's cwd authority.
 func TestAntigravitySummaryStoreChangeReachesNextFullSync(t *testing.T) {
+	t.Parallel()
 	for name, tc := range antigravitySummaryCases() {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			tc.write(t, root)
 			testjsonl.WriteAntigravitySummaries(t, root, map[string]testjsonl.AntigravitySummary{
@@ -149,8 +153,10 @@ func TestAntigravitySummaryStoreChangeReachesNextFullSync(t *testing.T) {
 // directory survives, and once the store reads again the next full sync
 // restores everything the store supplies.
 func TestAntigravityUnreadableSummaryStoreRecovers(t *testing.T) {
+	t.Parallel()
 	for name, tc := range antigravitySummaryCases() {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			tc.write(t, root)
 			store := testjsonl.WriteAntigravitySummaries(t, root, map[string]testjsonl.AntigravitySummary{
@@ -188,6 +194,7 @@ func antigravityStoredSession(t *testing.T, archive *db.DB, id string) *db.Sessi
 // project, and parent metadata when conversation_summaries.db (or its WAL)
 // changes, while title-only edits select no transcripts.
 func TestAntigravitySummaryStoreChangedPathSyncRefreshesMetadata(t *testing.T) {
+	t.Parallel()
 	const (
 		changedID = "11111111-2222-3333-4444-555555555551"
 		siblingID = "11111111-2222-3333-4444-555555555552"
@@ -222,6 +229,7 @@ func TestAntigravitySummaryStoreChangedPathSyncRefreshesMetadata(t *testing.T) {
 	for name, tc := range cases {
 		for _, mode := range []string{"sync_paths", "watch_batch"} {
 			t.Run(name+"/"+mode, func(t *testing.T) {
+				t.Parallel()
 				base := t.TempDir()
 				configuredRoot := base
 				sessionRoot := base

@@ -12,8 +12,10 @@ import (
 )
 
 func TestCodexForkResultReviewRestoredOrder(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []int64{1, 1 << 30} {
 		t.Run(strconv.FormatInt(stage, 10), func(t *testing.T) {
+			t.Parallel()
 			e, d, childPath, _, meta := forkReviewEngine(t, stage, parser.AgentCodex)
 			prefix := meta + testjsonl.JoinJSONL(
 				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime),
@@ -59,8 +61,10 @@ func TestCodexForkResultReviewRestoredOrder(t *testing.T) {
 }
 
 func TestCodexForkResultReviewSanitizedParticipation(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []int64{1, 1 << 30} {
 		t.Run(strconv.FormatInt(stage, 10), func(t *testing.T) {
+			t.Parallel()
 			e, d, childPath, _, meta := forkReviewEngine(t, stage, parser.AgentCodex)
 			prefix := meta + testjsonl.JoinJSONL(
 				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime),

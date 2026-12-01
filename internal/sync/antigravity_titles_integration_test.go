@@ -33,8 +33,10 @@ func nativeStoredTitle(t *testing.T, archive *db.DB, id string) *string {
 }
 
 func TestAntigravityTitlesFollowStore(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"brain", "database"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			transcript := dbtest.WriteAntigravityTitleTranscript(t, root, "hello")
 			if mode == "database" {
@@ -90,6 +92,7 @@ func TestAntigravityTitlesFollowStore(t *testing.T) {
 }
 
 func TestAntigravityTitlesReachSessionsWithoutTranscript(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	transcript := dbtest.WriteAntigravityTitleTranscript(t, root, "hello")
 	store := dbtest.SetAntigravityTitle(t, root, "First")
@@ -105,11 +108,13 @@ func TestAntigravityTitlesReachSessionsWithoutTranscript(t *testing.T) {
 }
 
 func TestAntigravityUnreadableTitleStoreKeepsTitle(t *testing.T) {
+	t.Parallel()
 	for name, schema := range map[string]string{
 		"corrupt":       "",
 		"missing_table": "CREATE TABLE other (title TEXT)",
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			transcript := dbtest.WriteAntigravityTitleTranscript(t, root, "hello")
 			store := dbtest.SetAntigravityTitle(t, root, "First")
@@ -143,6 +148,7 @@ func TestAntigravityUnreadableTitleStoreKeepsTitle(t *testing.T) {
 }
 
 func TestAntigravityFullSyncBackfillsTitles(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	transcript := dbtest.WriteAntigravityTitleTranscript(t, root, "hello")
 	archive := dbtest.OpenTestDB(t)
@@ -155,6 +161,7 @@ func TestAntigravityFullSyncBackfillsTitles(t *testing.T) {
 }
 
 func TestAntigravityTitleStoreRenamesOnlyItsOwnSessions(t *testing.T) {
+	t.Parallel()
 	owner, other := t.TempDir(), t.TempDir()
 	transcript := dbtest.WriteAntigravityTitleTranscript(t, owner, "hello")
 	dbtest.SetAntigravityTitle(t, owner, "Owner title")
@@ -168,6 +175,7 @@ func TestAntigravityTitleStoreRenamesOnlyItsOwnSessions(t *testing.T) {
 }
 
 func TestAntigravityRebuildKeepsRenamesOfSessionsWithoutTranscript(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	transcript := dbtest.WriteAntigravityTitleTranscript(t, root, "hello")
 	dbtest.SetAntigravityTitle(t, root, "First")
@@ -185,6 +193,7 @@ func TestAntigravityRebuildKeepsRenamesOfSessionsWithoutTranscript(t *testing.T)
 }
 
 func TestAntigravityTitleRenamesRespectCwdFilter(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"applied", "rebuild"} {
 		for _, tc := range []struct {
 			name string
@@ -194,6 +203,7 @@ func TestAntigravityTitleRenamesRespectCwdFilter(t *testing.T) {
 			{name: "allowed", want: "Later"},
 		} {
 			t.Run(mode+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
 				root, claudeRoot, workspace := t.TempDir(), t.TempDir(), t.TempDir()
 				transcript := dbtest.WriteAntigravityTitleTranscript(t, root, "hello")
 				store := dbtest.SetAntigravityTitle(t, root, "First")
@@ -227,6 +237,7 @@ func TestAntigravityTitleRenamesRespectCwdFilter(t *testing.T) {
 }
 
 func TestAntigravityTrashedSessionRestoresWithCurrentTitle(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	transcript := dbtest.WriteAntigravityTitleTranscript(t, root, "hello")
 	store := dbtest.SetAntigravityTitle(t, root, "First")
@@ -254,8 +265,10 @@ func writeAntigravityCLITitleConversation(t *testing.T, root, prompt string) str
 }
 
 func TestAntigravityCLITitlesFollowStore(t *testing.T) {
+	t.Parallel()
 	for _, layout := range []string{"standalone", "container"} {
 		t.Run(layout, func(t *testing.T) {
+			t.Parallel()
 			base := t.TempDir()
 			configuredRoot := base
 			sessionRoot := base
@@ -312,6 +325,7 @@ func TestAntigravityCLITitlesFollowStore(t *testing.T) {
 }
 
 func TestAntigravityCLIFullSyncBackfillsTitlesInContainer(t *testing.T) {
+	t.Parallel()
 	container := filepath.Join(t.TempDir(), ".t3", "userdata", "providers", "antigravity")
 	rootA := filepath.Join(container, "instance-a", "antigravity-acp")
 	rootB := filepath.Join(container, "instance-b", "antigravity-acp")

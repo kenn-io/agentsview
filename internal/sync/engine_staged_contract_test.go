@@ -13,6 +13,7 @@ import (
 )
 
 func TestStagedImportHonorsDisabledSignalRecomputation(t *testing.T) {
+	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122e01"
 	database := openTestDB(t)
 	root := writeCodexTranscriptRoot(t, uuid, codexParityTranscript(uuid))
@@ -43,6 +44,7 @@ func TestStagedImportHonorsDisabledSignalRecomputation(t *testing.T) {
 }
 
 func TestClaudeImportDoesNotBuildCodexSignalState(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	project := filepath.Join(root, "project-a")

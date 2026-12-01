@@ -189,6 +189,26 @@ func reconcileReplacedConversationTx(
 	return reconcileConversationMessagesTx(tx, sessionID, msgs, true, usageOnly)
 }
 
+// reconcileRewrittenConversationTx reconciles the conversation index for a
+// writer that deletes and reinserts message rows. The rows the message diff
+// planner would leave in place keep their IDs, as they do for diffed writes.
+// Tool calls never reach the index, and staged writers keep tool results
+// outside msgs, so the plan compares neither.
+func reconcileRewrittenConversationTx(
+	tx transactionQueries, sessionID string, stored, msgs []Message, usageOnly bool,
+) error {
+	withoutToolCalls := func(in []Message) []Message {
+		out := make([]Message, len(in))
+		for i, m := range in {
+			m.ToolCalls = nil
+			out[i] = m
+		}
+		return out
+	}
+	plan, ok := planSessionMessageDiff(withoutToolCalls(stored), withoutToolCalls(msgs))
+	return reconcileReplacedConversationTx(tx, sessionID, msgs, plan, ok, usageOnly)
+}
+
 // planStoredMessageDiff loads the session's stored messages and
 // plans an in-place diff against msgs. ok=false means the caller
 // must use the full replace path; a load failure also degrades to

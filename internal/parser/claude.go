@@ -5,6 +5,7 @@ package parser
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"encoding/xml"
@@ -15,13 +16,13 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/tidwall/gjson"
-	"go.kenn.io/agentsview/internal/ctxio"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
 
@@ -46,6 +47,11 @@ var (
 // since it sits beside "content" on the block, not inside it.
 const persistedOutputUnresolvedKey = "_persistedOutputUnresolved"
 
+// persistedOutputIndexKeyPrefix starts the key that marks a tool_result block,
+// within the line resolveClaudePersistedToolResultsContext rewrites, whose
+// saved output was read. claudeSavedOutputs completes the key.
+const persistedOutputIndexKeyPrefix = "_persistedOutputIndex_"
+
 const (
 	initialScanBufSize         = 64 * 1024        // 64KB
 	maxLineSize                = 64 * 1024 * 1024 // 64MB
@@ -62,6 +68,8 @@ type dagEntry struct {
 	lineIndex  int
 	line       string
 	timestamp  time.Time
+	// outputs holds the saved tool outputs that blocks of line name by index.
+	outputs *claudeSavedOutputs
 }
 
 // claudeAttachment carries one Claude Code attachment that the parser
@@ -143,6 +151,7 @@ func claudeParseFile(
 	attachmentParents := make(map[string]string)
 	var (
 		entries          = make([]dagEntry, 0)
+		savedOutputs     = newClaudeSavedOutputs()
 		attachments      []claudeAttachment
 		hasAnyUUID       bool
 		allHaveUUID      bool
@@ -393,7 +402,7 @@ func claudeParseFile(
 		}
 		line, err := resolveClaudePersistedToolResultsContext(
 			ctx, path, compactClaudeEntry(lineBytes),
-			opts.persistedOutputPathResolver,
+			opts.persistedOutputPathResolver, savedOutputs,
 		)
 		if err != nil {
 			return nil, nil, err
@@ -401,7 +410,7 @@ func claudeParseFile(
 
 		// Collect subagent links and cwd/gitBranch from user entries.
 		if entryType == "user" {
-			collectToolResultAgentID(line, subagentMap)
+			collectToolResultAgentID(line, savedOutputs, subagentMap)
 			if cwd == "" {
 				cwd = strings.Clone(gjson.GetBytes(lineBytes, "cwd").Str)
 			}
@@ -423,8 +432,8 @@ func claudeParseFile(
 			}
 		}
 
-		uuid := gjson.Get(line, "uuid").Str
-		parentUuid := gjson.Get(line, "parentUuid").Str
+		uuid := strings.Clone(gjson.Get(line, "uuid").Str)
+		parentUuid := strings.Clone(gjson.Get(line, "parentUuid").Str)
 		if lineage != nil && parentUuid != "" {
 			if _, dropped := lineage.dropUUIDs[parentUuid]; dropped {
 				// The replay boundary entry references a dropped
@@ -449,6 +458,7 @@ func claudeParseFile(
 			lineIndex:  lineIndex,
 			line:       line,
 			timestamp:  ts,
+			outputs:    savedOutputs,
 		})
 		lineIndex++
 	}
@@ -654,126 +664,195 @@ func isValidClaudeUploadIdentity(id string) bool {
 	return true
 }
 
+// claudeCompactField is one field compactClaudeEntry keeps. raw is the
+// field's JSON text, borrowed from the line, and nil when the line lacks it.
 type claudeCompactField struct {
-	name   string
-	result gjson.Result
+	name string
+	raw  []byte
+}
+
+// claudeCompactEntry holds the fields compactClaudeEntry keeps from one line:
+// some top-level fields, and some fields of four nested objects.
+type claudeCompactEntry struct {
+	top           [10]claudeCompactField
+	snapshot      [1]claudeCompactField
+	message       [5]claudeCompactField
+	toolUseResult [3]claudeCompactField
+	origin        [1]claudeCompactField
+
+	// Only the first occurrence of a nested object is read.
+	seenSnapshot, seenMessage, seenToolUseResult, seenOrigin bool
+}
+
+func newClaudeCompactEntry() claudeCompactEntry {
+	return claudeCompactEntry{
+		top: [...]claudeCompactField{
+			{name: "uuid"},
+			{name: "parentUuid"},
+			{name: "timestamp"},
+			{name: "isCompactSummary"},
+			{name: "isSidechain"},
+			{name: "isMeta"},
+			{name: "requestId"},
+			{name: "promptSource"},
+			{name: "turnOrigin"},
+			{name: "effort"},
+		},
+		snapshot: [...]claudeCompactField{{name: "timestamp"}},
+		message: [...]claudeCompactField{
+			{name: "content"},
+			{name: "id"},
+			{name: "stop_reason"},
+			{name: "model"},
+			{name: "usage"},
+		},
+		// searchCount is how many billed server-side web searches a
+		// WebSearch tool result performed; it is the only surviving record
+		// of them in a Claude Code transcript.
+		toolUseResult: [...]claudeCompactField{
+			{name: "agentId"},
+			{name: "persistedOutputPath"},
+			{name: "searchCount"},
+		},
+		origin: [...]claudeCompactField{{name: "kind"}},
+	}
 }
 
 func compactClaudeEntry(line []byte) string {
-	topFields := []claudeCompactField{
-		{name: "uuid"},
-		{name: "parentUuid"},
-		{name: "timestamp"},
-		{name: "isCompactSummary"},
-		{name: "isSidechain"},
-		{name: "isMeta"},
-		{name: "requestId"},
-		{name: "promptSource"},
-		{name: "turnOrigin"},
-		{name: "effort"},
-	}
-	messageFields := []claudeCompactField{
-		{name: "content"},
-		{name: "id"},
-		{name: "stop_reason"},
-		{name: "model"},
-		{name: "usage"},
-	}
-	snapshotFields := []claudeCompactField{
-		{name: "timestamp"},
-	}
-	originFields := []claudeCompactField{{name: "kind"}}
-	// searchCount is how many billed server-side web searches a
-	// WebSearch tool result performed; it is the only surviving record
-	// of them in a Claude Code transcript.
-	toolResultFields := []claudeCompactField{
-		{name: "agentId"},
-		{name: "persistedOutputPath"},
-		{name: "searchCount"},
-	}
-
 	// Fill all field groups in a single pass over the entry. This runs
 	// for every retained message during a full parse, and one gjson
 	// scan per field made it the dominant per-line parse cost. Only the
 	// first occurrence of a key is kept, matching gjson.Get's
 	// duplicate-key behavior.
-	var seenMessage, seenSnapshot, seenToolResult, seenOrigin bool
-	gjson.Parse(string(line)).ForEach(func(key, value gjson.Result) bool {
-		switch key.Str {
-		case "message":
-			if !seenMessage {
-				seenMessage = true
-				setClaudeCompactFields(messageFields, value)
+	//
+	// The fields borrow their text from line, so a multi-megabyte entry is
+	// copied once, into the compact string. gjson.ParseBytes would copy the
+	// whole line first.
+	entry := newClaudeCompactEntry()
+	if !entry.scan(line) {
+		// The line is not in the strict form the scanner reads, so let
+		// gjson, which tolerates more, pick the fields.
+		entry = newClaudeCompactEntry()
+		entry.scanLenient(line)
+	}
+	return entry.String()
+}
+
+// nested returns the fields kept from the nested object called name, and
+// whether an object of that name was already read. fields is nil when name is
+// not one of the nested objects.
+func (e *claudeCompactEntry) nested(name []byte) (fields []claudeCompactField, seen *bool) {
+	switch string(name) {
+	case "message":
+		return e.message[:], &e.seenMessage
+	case "snapshot":
+		return e.snapshot[:], &e.seenSnapshot
+	case "toolUseResult":
+		return e.toolUseResult[:], &e.seenToolUseResult
+	case "origin":
+		return e.origin[:], &e.seenOrigin
+	}
+	return nil, nil
+}
+
+// scan fills the entry from line. It returns false, with the entry partly
+// filled, when forEachObjectMember cannot read the line or a nested object.
+func (e *claudeCompactEntry) scan(line []byte) bool {
+	nestedOK := true
+	ok := forEachObjectMember(line, func(name, value []byte) bool {
+		fields, seen := e.nested(name)
+		if fields == nil {
+			setClaudeCompactField(e.top[:], name, value)
+			return true
+		}
+		if !*seen {
+			*seen = true
+			// gjson treats a nested value that is not an object as empty.
+			if len(value) > 0 && value[0] == '{' {
+				nestedOK = forEachObjectMember(value, func(name, value []byte) bool {
+					setClaudeCompactField(fields, name, value)
+					return true
+				})
 			}
-		case "snapshot":
-			if !seenSnapshot {
-				seenSnapshot = true
-				setClaudeCompactFields(snapshotFields, value)
+		}
+		return nestedOK
+	})
+	return ok && nestedOK
+}
+
+// scanLenient is scan done with gjson.
+func (e *claudeCompactEntry) scanLenient(line []byte) {
+	gjson.ParseBytes(line).ForEach(func(key, value gjson.Result) bool {
+		fields, seen := e.nested([]byte(key.Str))
+		if fields == nil {
+			setClaudeCompactField(e.top[:], []byte(key.Str), []byte(value.Raw))
+			return true
+		}
+		if !*seen {
+			*seen = true
+			if value.IsObject() {
+				value.ForEach(func(key, value gjson.Result) bool {
+					setClaudeCompactField(fields, []byte(key.Str), []byte(value.Raw))
+					return true
+				})
 			}
-		case "toolUseResult":
-			if !seenToolResult {
-				seenToolResult = true
-				setClaudeCompactFields(toolResultFields, value)
-			}
-		case "origin":
-			if !seenOrigin {
-				seenOrigin = true
-				setClaudeCompactFields(originFields, value)
-			}
-		default:
-			setClaudeCompactField(topFields, key.Str, value)
 		}
 		return true
 	})
+}
 
+func (e *claudeCompactEntry) String() string {
+	nested := [...]struct {
+		name   string
+		fields []claudeCompactField
+	}{
+		{"snapshot", e.snapshot[:]},
+		{"message", e.message[:]},
+		{"toolUseResult", e.toolUseResult[:]},
+		{"origin", e.origin[:]},
+	}
+	// Size the builder for the whole entry, so a multi-megabyte line is
+	// not copied again when the builder grows. Each field adds quotes, a
+	// colon, and a comma; each nested object adds those and its braces.
+	size := 2 + claudeCompactFieldsSize(e.top[:])
+	for _, object := range nested {
+		size += len(object.name) + 6 + claudeCompactFieldsSize(object.fields)
+	}
 	var b strings.Builder
-	b.Grow(compactClaudeEntrySize(
-		topFields, snapshotFields, messageFields, toolResultFields, originFields,
-	))
+	b.Grow(size)
 	b.WriteByte('{')
 	first := true
-	writeClaudeCompactFields(&b, &first, topFields)
-	writeClaudeCompactObject(&b, &first, "snapshot", snapshotFields)
-	writeClaudeCompactObject(&b, &first, "message", messageFields)
-	writeClaudeCompactObject(&b, &first, "toolUseResult", toolResultFields)
-	writeClaudeCompactObject(&b, &first, "origin", originFields)
+	writeClaudeCompactFields(&b, &first, e.top[:])
+	for _, object := range nested {
+		writeClaudeCompactObject(&b, &first, object.name, object.fields)
+	}
 	b.WriteByte('}')
 	return b.String()
 }
 
-// setClaudeCompactFields fills fields from the keys of an object
-// value, keeping the first occurrence of each key.
-func setClaudeCompactFields(fields []claudeCompactField, obj gjson.Result) {
-	if !obj.IsObject() {
-		return
-	}
-	obj.ForEach(func(key, value gjson.Result) bool {
-		setClaudeCompactField(fields, key.Str, value)
-		return true
-	})
-}
-
-func setClaudeCompactField(
-	fields []claudeCompactField, name string, value gjson.Result,
-) {
-	for i := range fields {
-		if fields[i].name == name && !fields[i].result.Exists() {
-			fields[i].result = value
-			return
-		}
-	}
-}
-
-func compactClaudeEntrySize(groups ...[]claudeCompactField) int {
-	size := 2
-	for _, fields := range groups {
-		for _, field := range fields {
-			if field.result.Exists() {
-				size += len(field.name) + len(field.result.Raw) + 4
-			}
+func claudeCompactFieldsSize(fields []claudeCompactField) int {
+	size := 0
+	for _, field := range fields {
+		if field.raw != nil {
+			size += len(field.name) + len(field.raw) + 4
 		}
 	}
 	return size
+}
+
+// setClaudeCompactField records value as the field called name, unless that
+// field is already set or is not one of fields.
+func setClaudeCompactField(fields []claudeCompactField, name, value []byte) {
+	if len(value) == 0 {
+		// gjson reports a member with no value text as absent.
+		return
+	}
+	for i := range fields {
+		if fields[i].name == string(name) && fields[i].raw == nil {
+			fields[i].raw = value
+			return
+		}
+	}
 }
 
 func writeClaudeCompactObject(
@@ -781,7 +860,7 @@ func writeClaudeCompactObject(
 ) {
 	hasFields := false
 	for _, field := range fields {
-		if field.result.Exists() {
+		if field.raw != nil {
 			hasFields = true
 			break
 		}
@@ -802,14 +881,14 @@ func writeClaudeCompactFields(
 	b *strings.Builder, first *bool, fields []claudeCompactField,
 ) {
 	for _, field := range fields {
-		if !field.result.Exists() {
+		if field.raw == nil {
 			continue
 		}
 		writeClaudeCompactSeparator(b, first)
 		b.WriteByte('"')
 		b.WriteString(field.name)
 		b.WriteString("\":")
-		b.WriteString(field.result.Raw)
+		b.Write(field.raw)
 	}
 }
 
@@ -859,6 +938,9 @@ type ClaudeSubagentLink struct {
 	ToolUseID         string
 	SubagentSessionID string
 	ResultContentRaw  string
+	// ResultContentText takes the place of ResultContentRaw when the parser
+	// read the result as text; see ParsedToolResult.ContentText.
+	ResultContentText string
 	ResultContentLen  int
 	ResultStatus      string
 	ResultTimestamp   time.Time
@@ -921,10 +1003,11 @@ func claudeParseSessionFrom(
 	startOrdinal := scan.startOrdinal
 	stored := scan.stored
 	var (
-		entries     []dagEntry
-		attachments []claudeAttachment
-		subagentMap = make(map[string]string)
-		lineIndex   = startOrdinal
+		entries      []dagEntry
+		savedOutputs = newClaudeSavedOutputs()
+		attachments  []claudeAttachment
+		subagentMap  = make(map[string]string)
+		lineIndex    = startOrdinal
 		// Track latest timestamp from all lines, including
 		// non-message events (progress, queue-operation) so
 		// callers can update ended_at even when no new
@@ -943,7 +1026,7 @@ func claudeParseSessionFrom(
 			// Its only error is cancellation, which the later
 			// context-aware passes report.
 			if resolved, err := resolveClaudePersistedToolResultsContext(
-				ctx, path, line, nil,
+				ctx, path, line, nil, savedOutputs,
 			); err == nil {
 				line = resolved
 			}
@@ -966,14 +1049,14 @@ func claudeParseSessionFrom(
 				if value := strings.TrimSpace(
 					gjson.Get(line, "aiTitle").Str,
 				); value != "" {
-					appendedAITitle = value
+					appendedAITitle = strings.Clone(value)
 				}
 			}
 			if entryType == "custom-title" {
 				if value := strings.TrimSpace(
 					gjson.Get(line, "customTitle").Str,
 				); value != "" {
-					appendedCustomTitle = value
+					appendedCustomTitle = strings.Clone(value)
 				}
 				return
 			}
@@ -1024,7 +1107,7 @@ func claudeParseSessionFrom(
 							}
 						}
 						if tuid != "" && taskID != "" {
-							subagentMap[tuid] = "agent-" + taskID
+							subagentMap[strings.Clone(tuid)] = "agent-" + strings.Clone(taskID)
 						}
 					}
 				}
@@ -1035,7 +1118,7 @@ func claudeParseSessionFrom(
 					tuid := gjson.Get(line, "parentToolUseID").Str
 					agentID := gjson.Get(line, "data.agentId").Str
 					if tuid != "" && agentID != "" {
-						subagentMap[tuid] = "agent-" + agentID
+						subagentMap[strings.Clone(tuid)] = "agent-" + strings.Clone(agentID)
 					}
 				}
 				return
@@ -1046,12 +1129,13 @@ func claudeParseSessionFrom(
 			}
 			ts := extractTimestamp(line)
 			entries = append(entries, dagEntry{
-				uuid:       gjson.Get(line, "uuid").Str,
-				parentUuid: gjson.Get(line, "parentUuid").Str,
-				entryType:  entryType,
+				uuid:       strings.Clone(gjson.Get(line, "uuid").Str),
+				parentUuid: strings.Clone(gjson.Get(line, "parentUuid").Str),
+				entryType:  strings.Clone(entryType),
 				lineIndex:  lineIndex,
 				line:       line,
 				timestamp:  ts,
+				outputs:    savedOutputs,
 			})
 			lineIndex++
 		},
@@ -1315,7 +1399,7 @@ func collectClaudeUnmatchedToolResults(
 			if part.Get("type").Str != "tool_result" {
 				return true
 			}
-			result, ok := parseToolResult(part)
+			result, ok := e.outputs.toolResult(part)
 			if !ok {
 				return true
 			}
@@ -1326,12 +1410,13 @@ func collectClaudeUnmatchedToolResults(
 				return true
 			}
 			out = append(out, ClaudeSubagentLink{
-				ToolUseID:        result.ToolUseID,
-				ResultContentRaw: result.ContentRaw,
-				ResultContentLen: result.ContentLength,
-				ResultStatus:     result.Status,
-				ResultTimestamp:  parseTimestamp(gjson.Get(e.line, "timestamp").Str),
-				HasResult:        true,
+				ToolUseID:         result.ToolUseID,
+				ResultContentRaw:  result.ContentRaw,
+				ResultContentText: result.ContentText,
+				ResultContentLen:  result.ContentLength,
+				ResultStatus:      result.Status,
+				ResultTimestamp:   parseTimestamp(gjson.Get(e.line, "timestamp").Str),
+				HasResult:         true,
 			})
 			return true
 		})
@@ -1345,12 +1430,13 @@ func collectClaudeSubagentLinks(entries []dagEntry) []ClaudeSubagentLink {
 		if entry.entryType != "user" {
 			continue
 		}
-		link, ok := extractToolResultAgentIDLink(entry.line)
+		link, ok := extractToolResultAgentIDLink(entry.line, entry.outputs)
 		if !ok {
 			continue
 		}
 		if gjson.Get(entry.line, "isMeta").Bool() {
 			link.ResultContentRaw = ""
+			link.ResultContentText = ""
 			link.ResultContentLen = 0
 			link.ResultStatus = ""
 			link.ResultTimestamp = time.Time{}
@@ -1478,7 +1564,7 @@ func extractMessagesFrom(
 				SourceUUID:        e.uuid,
 				SourceParentUUID:  e.parentUuid,
 				IsSidechain:       gjson.Get(e.line, "isSidechain").Bool(),
-				PromptSource:      gjson.Get(e.line, "promptSource").Str,
+				PromptSource:      strings.Clone(gjson.Get(e.line, "promptSource").Str),
 				IsCompactBoundary: true,
 			})
 			ordinal++
@@ -1492,7 +1578,7 @@ func extractMessagesFrom(
 		}
 
 		content := gjson.Get(e.line, "message.content")
-		text, thinkingText, dialogueText, hasThinking, hasToolUse, tcs, trs := ExtractTextContent(ctx, content)
+		text, thinkingText, dialogueText, hasThinking, hasToolUse, tcs, trs := extractTextContent(ctx, content, e.outputs.toolResult)
 		originalContent := text
 
 		// Convert command/skill invocation XML into readable
@@ -1535,7 +1621,7 @@ func extractMessagesFrom(
 					SourceUUID:       e.uuid,
 					SourceParentUUID: e.parentUuid,
 					IsSidechain:      gjson.Get(e.line, "isSidechain").Bool(),
-					PromptSource:     gjson.Get(e.line, "promptSource").Str,
+					PromptSource:     strings.Clone(gjson.Get(e.line, "promptSource").Str),
 				})
 				ordinal++
 				continue
@@ -1587,7 +1673,7 @@ func extractMessagesFrom(
 			SourceUUID:         e.uuid,
 			SourceParentUUID:   e.parentUuid,
 			IsSidechain:        gjson.Get(e.line, "isSidechain").Bool(),
-			PromptSource:       gjson.Get(e.line, "promptSource").Str,
+			PromptSource:       strings.Clone(gjson.Get(e.line, "promptSource").Str),
 			tokenPresenceKnown: e.entryType == "assistant",
 
 			claudeChannelOrigin: gjson.Get(e.line, "origin.kind").Str == "channel",
@@ -1595,7 +1681,7 @@ func extractMessagesFrom(
 
 		if e.entryType == "assistant" {
 			extractClaudeTokenFields(&msg, e.line)
-			msg.StopReason = gjson.Get(e.line, "message.stop_reason").Str
+			msg.StopReason = strings.Clone(gjson.Get(e.line, "message.stop_reason").Str)
 		}
 
 		messages = append(messages, msg)
@@ -1937,8 +2023,10 @@ func parseDAG(
 	return results, owners, nil
 }
 
-func collectToolResultAgentID(line string, subagentMap map[string]string) {
-	link, ok := extractToolResultAgentIDLink(line)
+func collectToolResultAgentID(
+	line string, outputs *claudeSavedOutputs, subagentMap map[string]string,
+) {
+	link, ok := extractToolResultAgentIDLink(line, outputs)
 	if !ok {
 		return
 	}
@@ -1947,7 +2035,9 @@ func collectToolResultAgentID(line string, subagentMap map[string]string) {
 	}
 }
 
-func extractToolResultAgentIDLink(line string) (ClaudeSubagentLink, bool) {
+func extractToolResultAgentIDLink(
+	line string, outputs *claudeSavedOutputs,
+) (ClaudeSubagentLink, bool) {
 	agentID := gjson.Get(line, "toolUseResult.agentId").Str
 	if agentID == "" {
 		return ClaudeSubagentLink{}, false
@@ -1955,6 +2045,8 @@ func extractToolResultAgentIDLink(line string) (ClaudeSubagentLink, bool) {
 	sessionID := agentID
 	if !strings.HasPrefix(sessionID, "agent-") {
 		sessionID = "agent-" + sessionID
+	} else {
+		sessionID = strings.Clone(sessionID)
 	}
 
 	content := gjson.Get(line, "message.content")
@@ -1966,7 +2058,7 @@ func extractToolResultAgentIDLink(line string) (ClaudeSubagentLink, bool) {
 		if block.Get("type").Str != "tool_result" {
 			return true
 		}
-		result, ok := parseToolResult(block)
+		result, ok := outputs.toolResult(block)
 		if !ok {
 			return true
 		}
@@ -1984,6 +2076,7 @@ func extractToolResultAgentIDLink(line string) (ClaudeSubagentLink, bool) {
 		ToolUseID:         toolResult.ToolUseID,
 		SubagentSessionID: sessionID,
 		ResultContentRaw:  toolResult.ContentRaw,
+		ResultContentText: toolResult.ContentText,
 		ResultContentLen:  toolResult.ContentLength,
 		ResultStatus:      toolResult.Status,
 		ResultTimestamp:   parseTimestamp(gjson.Get(line, "timestamp").Str),
@@ -2007,8 +2100,8 @@ func extractQueuedCommand(line string) (claudeAttachment, bool) {
 		return claudeAttachment{}, false
 	}
 	return claudeAttachment{
-		prompt:       prompt,
-		promptSource: gjson.Get(line, "promptSource").Str,
+		prompt:       strings.Clone(prompt),
+		promptSource: strings.Clone(gjson.Get(line, "promptSource").Str),
 		timestamp:    extractTimestamp(line),
 	}, true
 }
@@ -2519,16 +2612,9 @@ func splitCleanPath(path string) []string {
 	return parts
 }
 
-func resolveClaudePersistedToolResults(sessionPath, line string) string {
-	resolved, _ := resolveClaudePersistedToolResultsContext(
-		context.Background(), sessionPath, line, nil,
-	)
-	return resolved
-}
-
 func resolveClaudePersistedToolResultsContext(
 	ctx context.Context, sessionPath, line string,
-	pathResolver func(string) (string, bool),
+	pathResolver func(string) (string, bool), outputs *claudeSavedOutputs,
 ) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -2559,6 +2645,13 @@ func resolveClaudePersistedToolResultsContext(
 	}
 	toolResultCount := countClaudeToolResultBlocks(blocks)
 
+	// A line that cannot be rewritten stays as it was, without the outputs
+	// read for it.
+	kept := len(outputs.texts)
+	unchanged := func() (string, error) {
+		outputs.truncate(kept)
+		return line, nil
+	}
 	changed := false
 	for i, rawBlock := range blocks {
 		var block map[string]jsontext.Value
@@ -2591,29 +2684,24 @@ func resolveClaudePersistedToolResultsContext(
 			ctx, sessionPath, path,
 		)
 		if err != nil {
+			outputs.truncate(kept)
 			return "", err
 		}
-		if !ok {
+		switch {
+		case !ok:
 			block[persistedOutputUnresolvedKey] = jsontext.Value("true")
-			marked, err := json.Marshal(block, json.Deterministic(true))
-			if err != nil {
-				// Marking failed; leave this block as the parser's own
-				// original text rather than fail the whole line.
-				continue
-			}
-			blocks[i] = marked
-			changed = true
-			continue
+		case !utf8.ValidString(output):
+			// The output used to be written into the line as a JSON string,
+			// which fails for text that is not UTF-8.
+			return unchanged()
+		default:
+			block[outputs.key] = jsontext.Value(strconv.Itoa(outputs.add(output)))
 		}
-		contentData, err := json.Marshal(output)
+		rewritten, err := json.Marshal(block, json.Deterministic(true))
 		if err != nil {
-			return line, nil //nolint:nilerr // Optional persisted-output enrichment preserves the original transcript on failure.
+			return unchanged()
 		}
-		block["content"] = contentData
-		blocks[i], err = json.Marshal(block, json.Deterministic(true))
-		if err != nil {
-			return line, nil //nolint:nilerr // Optional persisted-output enrichment preserves the original transcript on failure.
-		}
+		blocks[i] = rewritten
 		changed = true
 	}
 	if !changed {
@@ -2622,19 +2710,82 @@ func resolveClaudePersistedToolResultsContext(
 
 	contentData, err := json.Marshal(blocks)
 	if err != nil {
-		return line, nil //nolint:nilerr // Optional persisted-output enrichment preserves the original transcript on failure.
+		return unchanged()
 	}
 	msg["content"] = contentData
 	messageData, err := json.Marshal(msg, json.Deterministic(true))
 	if err != nil {
-		return line, nil //nolint:nilerr // Optional persisted-output enrichment preserves the original transcript on failure.
+		return unchanged()
 	}
 	top["message"] = messageData
 	encoded, err := json.Marshal(top, json.Deterministic(true))
 	if err != nil {
-		return line, nil //nolint:nilerr // Optional persisted-output enrichment preserves the original transcript on failure.
+		return unchanged()
 	}
 	return string(encoded), nil
+}
+
+// claudeSavedOutputs holds the tool outputs one parse read from side files.
+// A resolved tool_result block names its output by index under key, and the
+// output reaches the parsed result as the string it was read into. Writing a
+// multi-megabyte output into its line as a JSON string, and decoding it back
+// out for storage, allocated it twice more.
+type claudeSavedOutputs struct {
+	// key ends in a random token drawn for this parse, so no block in the
+	// transcript can carry it and claim an output.
+	key   string
+	texts []string
+	// index finds an output's place in texts without comparing it with every
+	// earlier output.
+	index map[string]int
+}
+
+func newClaudeSavedOutputs() *claudeSavedOutputs {
+	return &claudeSavedOutputs{key: persistedOutputIndexKeyPrefix + rand.Text()}
+}
+
+// add returns the index of text. Equal outputs share one index, so two blocks
+// that differ only in which file held the same output stay byte-identical, as
+// they were when the output was written into the block.
+func (o *claudeSavedOutputs) add(text string) int {
+	if i, ok := o.index[text]; ok {
+		return i
+	}
+	if o.index == nil {
+		o.index = make(map[string]int)
+	}
+	o.index[text] = len(o.texts)
+	o.texts = append(o.texts, text)
+	return len(o.texts) - 1
+}
+
+func (o *claudeSavedOutputs) truncate(n int) {
+	for _, text := range o.texts[n:] {
+		delete(o.index, text)
+	}
+	clear(o.texts[n:])
+	o.texts = o.texts[:n]
+}
+
+// toolResult is parseToolResult for a block of a line that
+// resolveClaudePersistedToolResultsContext may have rewritten.
+func (o *claudeSavedOutputs) toolResult(block gjson.Result) (ParsedToolResult, bool) {
+	result, ok := parseToolResult(block)
+	if !ok || o == nil {
+		return result, ok
+	}
+	index := block.Get(o.key)
+	if !index.Exists() {
+		return result, true
+	}
+	text := o.texts[index.Int()]
+	if text == "" {
+		result.ContentRaw = `""`
+	} else {
+		result.ContentRaw, result.ContentText = "", text
+	}
+	result.ContentLength = len(text)
+	return result, true
 }
 
 func countClaudeToolResultBlocks(blocks []jsontext.Value) int {
@@ -2662,15 +2813,6 @@ func persistedOutputPathFromContent(content string) string {
 	return strings.TrimSpace(match[1])
 }
 
-func readClaudePersistedToolResult(
-	sessionPath, resultPath string,
-) (string, bool) {
-	output, ok, _ := readClaudePersistedToolResultContext(
-		context.Background(), sessionPath, resultPath,
-	)
-	return output, ok
-}
-
 func readClaudePersistedToolResultContext(
 	ctx context.Context, sessionPath, resultPath string,
 ) (string, bool, error) {
@@ -2692,7 +2834,7 @@ func readClaudePersistedToolResultContext(
 		if err != nil {
 			return "", false, nil //nolint:nilerr // Optional persisted-output enrichment preserves the original transcript on failure.
 		}
-		b, readErr := readPersistedToolResultBytes(ctxio.Reader{Context: ctx, Reader: f})
+		text, readErr := readPersistedToolResultText(ctx, f)
 		closeErr := f.Close()
 		if errors.Is(readErr, context.Canceled) ||
 			errors.Is(readErr, context.DeadlineExceeded) {
@@ -2701,7 +2843,7 @@ func readClaudePersistedToolResultContext(
 		if readErr != nil || closeErr != nil {
 			return "", false, nil //nolint:nilerr // Optional persisted-output enrichment preserves the original transcript on failure.
 		}
-		return persistedToolResultText(b), true, nil
+		return text, true, nil
 	}
 	return "", false, nil
 }
@@ -2840,7 +2982,7 @@ func extractMessagesContext(
 				SourceUUID:        e.uuid,
 				SourceParentUUID:  e.parentUuid,
 				IsSidechain:       gjson.Get(e.line, "isSidechain").Bool(),
-				PromptSource:      gjson.Get(e.line, "promptSource").Str,
+				PromptSource:      strings.Clone(gjson.Get(e.line, "promptSource").Str),
 				IsCompactBoundary: true,
 			})
 			ordinal++
@@ -2855,7 +2997,7 @@ func extractMessagesContext(
 		}
 
 		content := gjson.Get(e.line, "message.content")
-		text, thinkingText, dialogueText, hasThinking, hasToolUse, tcs, trs := ExtractTextContent(ctx, content)
+		text, thinkingText, dialogueText, hasThinking, hasToolUse, tcs, trs := extractTextContent(ctx, content, e.outputs.toolResult)
 		originalContent := text
 
 		// Convert command/skill invocation XML into readable
@@ -2898,7 +3040,7 @@ func extractMessagesContext(
 					SourceUUID:       e.uuid,
 					SourceParentUUID: e.parentUuid,
 					IsSidechain:      gjson.Get(e.line, "isSidechain").Bool(),
-					PromptSource:     gjson.Get(e.line, "promptSource").Str,
+					PromptSource:     strings.Clone(gjson.Get(e.line, "promptSource").Str),
 				})
 				ordinal++
 				continue
@@ -2948,7 +3090,7 @@ func extractMessagesContext(
 			SourceUUID:         e.uuid,
 			SourceParentUUID:   e.parentUuid,
 			IsSidechain:        gjson.Get(e.line, "isSidechain").Bool(),
-			PromptSource:       gjson.Get(e.line, "promptSource").Str,
+			PromptSource:       strings.Clone(gjson.Get(e.line, "promptSource").Str),
 			claudeSDKOrigin:    claudeSDKPrompt(e.line),
 			tokenPresenceKnown: e.entryType == "assistant",
 
@@ -2957,7 +3099,7 @@ func extractMessagesContext(
 
 		if e.entryType == "assistant" {
 			extractClaudeTokenFields(&msg, e.line)
-			msg.StopReason = gjson.Get(e.line, "message.stop_reason").Str
+			msg.StopReason = strings.Clone(gjson.Get(e.line, "message.stop_reason").Str)
 		}
 
 		messages = append(messages, msg)
@@ -3001,7 +3143,7 @@ func claudeBlankUsageMessage(e dagEntry, ordinal int) (ParsedMessage, bool) {
 	if msg.ContextTokens == 0 && msg.OutputTokens == 0 {
 		return ParsedMessage{}, false
 	}
-	msg.StopReason = gjson.Get(e.line, "message.stop_reason").Str
+	msg.StopReason = strings.Clone(gjson.Get(e.line, "message.stop_reason").Str)
 	return msg, true
 }
 
@@ -3010,10 +3152,10 @@ func claudeBlankUsageMessage(e dagEntry, ordinal int) (ParsedMessage, bool) {
 // ClaudeRequestID on a ParsedMessage from a Claude JSONL line.
 // Used by both full and incremental parsing paths.
 func extractClaudeTokenFields(msg *ParsedMessage, line string) {
-	msg.Model = gjson.Get(line, "message.model").String()
-	msg.ReasoningEffort = gjson.Get(line, "effort").Str
-	msg.ClaudeMessageID = gjson.Get(line, "message.id").String()
-	msg.ClaudeRequestID = gjson.Get(line, "requestId").String()
+	msg.Model = strings.Clone(gjson.Get(line, "message.model").String())
+	msg.ReasoningEffort = strings.Clone(gjson.Get(line, "effort").Str)
+	msg.ClaudeMessageID = strings.Clone(gjson.Get(line, "message.id").String())
+	msg.ClaudeRequestID = strings.Clone(gjson.Get(line, "requestId").String())
 
 	usageResult := gjson.Get(line, "message.usage")
 	if usageResult.Exists() {
@@ -3147,20 +3289,22 @@ func ExtractClaudeProjectHints(
 	lr := newLineReader(f, maxLineSize)
 	defer releaseLineReader(lr)
 
+	// A session with no git branch is read to the end, so borrow each line
+	// from the reader. gjson's byte lookups copy only the value they return.
 	for {
-		line, ok := lr.next()
+		line, ok := lr.nextBytes()
 		if !ok {
 			break
 		}
-		if !gjson.Valid(line) {
+		if !gjson.ValidBytes(line) {
 			continue
 		}
-		if gjson.Get(line, "type").Str == "user" {
+		if gjson.GetBytes(line, "type").Str == "user" {
 			if cwd == "" {
-				cwd = gjson.Get(line, "cwd").Str
+				cwd = gjson.GetBytes(line, "cwd").Str
 			}
 			if gitBranch == "" {
-				gitBranch = gjson.Get(line, "gitBranch").Str
+				gitBranch = gjson.GetBytes(line, "gitBranch").Str
 			}
 			if cwd != "" && gitBranch != "" {
 				return cwd, gitBranch

@@ -107,10 +107,10 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			var seed bytes.Buffer
 			require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &seed))
 			if tc.scoped {
-				const oldVersion = 196
-				require.Contains(t, db.ScopedDataVersionProviders(oldVersion, 197), parser.AgentClaude,
+				const oldVersion = 197
+				require.Contains(t, db.ScopedDataVersionProviders(oldVersion, 198), parser.AgentClaude,
 					"fixture must reparse the saved Claude session in place")
-				require.Equal(t, 197, db.CurrentDataVersion(), "update fixture for the latest parser upgrade")
+				require.Equal(t, 198, db.CurrentDataVersion(), "update fixture for the latest parser upgrade")
 				conn, err := sql.Open("sqlite3", cfg.DBPath)
 				require.NoError(t, err)
 				_, err = conn.ExecContext(t.Context(), `UPDATE messages SET content='old transcript' WHERE session_id IN (SELECT id FROM sessions WHERE agent='claude') AND content LIKE 'visible-seed-%'`)

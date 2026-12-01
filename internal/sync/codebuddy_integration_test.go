@@ -12,9 +12,11 @@ import (
 )
 
 func TestSyncCodeBuddySameSizeSameMtimeRewrite(t *testing.T) {
+	t.Parallel()
 	for _, warmCache := range []bool{false, true} {
 		for _, target := range []string{"message", "workspace", "usage"} {
 			t.Run(fmt.Sprintf("%s/warm=%t", target, warmCache), func(t *testing.T) {
+				t.Parallel()
 				root := t.TempDir()
 				workspace := filepath.Join(root, "history", "ws_test")
 				dir := filepath.Join(workspace, "conv_test")
@@ -75,6 +77,7 @@ func TestSyncCodeBuddySameSizeSameMtimeRewrite(t *testing.T) {
 }
 
 func TestSyncCodeBuddyEmptyReplacement(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, manifest, message string
 		remove, preserve        bool
@@ -88,6 +91,7 @@ func TestSyncCodeBuddyEmptyReplacement(t *testing.T) {
 		{name: "object messages", manifest: `{"messages":{}}`, preserve: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			dir := filepath.Join(root, "history", "ws_test", "conv_test")
 			require.NoError(t, os.MkdirAll(filepath.Join(dir, "messages"), 0o755))
