@@ -362,6 +362,39 @@ func TestImportChatGPT(t *testing.T) {
 	assert.Equal(t, "workstation", s.Machine)
 }
 
+func TestImportChatGPT_CancelRestoresSearch(t *testing.T) {
+	d := testDB(t)
+	require.True(t, d.HasFTS(t.Context()))
+	_, err := d.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{
+		Session:  db.Session{ID: "seeded", Agent: "chatgpt", Project: "chatgpt"},
+		Messages: []db.Message{{SessionID: "seeded", Role: "user", Content: "seeduniqueword"}},
+	}})
+	require.NoError(t, err)
+	first := strings.ReplaceAll(strings.Trim(testChatGPTConv, "[]"), "Hello", "importuniqueword")
+	second := strings.ReplaceAll(first, "cg-1", "cg-2")
+	second = strings.ReplaceAll(second, "importuniqueword", "seconduniqueword")
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "conversations.json"), []byte("["+first+","+second+"]"), 0o644))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	_, err = ImportChatGPT(ctx, d, dir, t.TempDir(), &ImportCallbacks{
+		OnProgress: func(stats ImportStats) {
+			if stats.Imported == 1 {
+				cancel()
+			}
+		},
+	})
+	require.ErrorIs(t, err, context.Canceled)
+	require.True(t, d.HasFTS(t.Context()))
+	for word, id := range map[string]string{"seeduniqueword": "seeded", "importuniqueword": "chatgpt:cg-1"} {
+		page, err := d.Search(t.Context(), db.SearchFilter{Query: word})
+		require.NoError(t, err)
+		require.Len(t, page.Results, 1)
+		assert.Equal(t, id, page.Results[0].SessionID)
+		assert.Equal(t, 0, page.Results[0].Ordinal)
+	}
+}
+
 func TestImportChatGPTSanitizesParserRows(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
@@ -1922,7 +1955,7 @@ func (f chatGPTReplaceFixture) write(t *testing.T, data string) {
 
 func (f chatGPTReplaceFixture) importWith(t *testing.T, store db.Store, replace ...string) ImportStats {
 	t.Helper()
-	stats, err := ImportChatGPTWithOptions(t.Context(), t.Context(), store, f.dir, f.assetsDir, nil, ImportOptions{Replace: replace})
+	stats, err := ImportChatGPTWithOptions(t.Context(), RestoreContext{t.Context()}, store, f.dir, f.assetsDir, nil, ImportOptions{Replace: replace})
 	require.NoError(t, err)
 	return stats
 }
@@ -2079,7 +2112,7 @@ func TestImportClaudeAIReplace(t *testing.T) {
 	}
 	replace := func(t *testing.T, d *db.DB) ImportStats {
 		t.Helper()
-		stats, err := ImportClaudeAIWithOptions(t.Context(), t.Context(), d,
+		stats, err := ImportClaudeAIWithOptions(t.Context(), RestoreContext{t.Context()}, d,
 			strings.NewReader(claudeAIConversationWithMessages(t, 2)), nil,
 			ImportOptions{Replace: []string{id}})
 		require.NoError(t, err)

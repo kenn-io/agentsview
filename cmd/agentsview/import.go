@@ -124,7 +124,7 @@ func runClaudeAIImport(
 	defer f.Close()
 
 	return importer.ImportClaudeAIWithOptions(
-		ctx, context.WithoutCancel(ctx), database, f, &importer.ImportCallbacks{
+		ctx, importer.RestoreContext{Context: context.WithoutCancel(ctx)}, database, f, &importer.ImportCallbacks{
 			OnProgress: func(s importer.ImportStats) {
 				n := s.Imported + s.Updated + s.Skipped
 				fmt.Fprintf(
@@ -147,7 +147,7 @@ func runChatGPTImport(
 	dir, assetsDir, machine string, replace []string,
 ) (importer.ImportStats, error) {
 	return importer.ImportChatGPTWithOptions(
-		ctx, context.WithoutCancel(ctx), database, dir, assetsDir,
+		ctx, importer.RestoreContext{Context: context.WithoutCancel(ctx)}, database, dir, assetsDir,
 		&importer.ImportCallbacks{
 			OnProgress: func(s importer.ImportStats) {
 				n := s.Imported + s.Skipped
@@ -170,7 +170,7 @@ func runGeminiAppsImport(
 	ctx context.Context, database *db.DB, path, machine string,
 ) (importer.ImportStats, error) {
 	return importer.ImportGeminiApps(
-		ctx, database, path,
+		ctx, importer.RestoreContext{Context: context.WithoutCancel(ctx)}, database, path,
 		&importer.ImportCallbacks{
 			OnProgress: func(s importer.ImportStats) {
 				n := s.Imported + s.Updated + s.Skipped

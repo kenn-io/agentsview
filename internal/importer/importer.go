@@ -72,6 +72,9 @@ type ftsSuspender interface {
 	RebuildFTS(ctx context.Context) error
 }
 
+// RestoreContext sets the lifetime of search restoration after an import.
+type RestoreContext struct{ context.Context }
+
 // lazyFTS suspends FTS triggers on first call to suspend()
 // and rebuilds on restore(). If suspend() is never called
 // (no message work happened), restore() is a no-op. This
@@ -129,7 +132,7 @@ func (f *lazyFTS) restore(ctx context.Context) error {
 // stop it when the owner shuts down.
 func ImportClaudeAIWithOptions(
 	ctx context.Context,
-	restoreCtx context.Context,
+	restoreCtx RestoreContext,
 	store db.Store,
 	r io.Reader,
 	cb *ImportCallbacks,
@@ -349,7 +352,7 @@ func (a *assetResolverAdapter) Copy(
 // restoration alive after import cancellation and can stop it at shutdown.
 func ImportChatGPTWithOptions(
 	ctx context.Context,
-	restoreCtx context.Context,
+	restoreCtx RestoreContext,
 	store db.Store,
 	dir string,
 	assetsDir string,

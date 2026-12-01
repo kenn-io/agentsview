@@ -295,11 +295,11 @@ func (s *Server) importClaudeAIFromFile(
 }
 
 // Search restoration outlives a disconnected request but stops at shutdown.
-func (s *Server) importRestoreContext(ctx context.Context) context.Context {
+func (s *Server) importRestoreContext(ctx context.Context) importer.RestoreContext {
 	if s.baseCtx != nil {
-		return s.baseCtx
+		return importer.RestoreContext{Context: s.baseCtx}
 	}
-	return context.WithoutCancel(ctx)
+	return importer.RestoreContext{Context: context.WithoutCancel(ctx)}
 }
 
 func (s *Server) importClaudeAIFromFileWithCallbacks(
