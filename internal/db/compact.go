@@ -14,7 +14,9 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/cenkalti/backoff/v7"
@@ -323,7 +325,9 @@ func (op *compactOperation) report(phase string, bytes, total int64) {
 	}
 }
 
-func (op *compactOperation) watchCompactFile(path, phase string, total int64) func() {
+// watchCompactProgress reports bytes() against total every
+// compactProgressInterval until the returned stop function runs.
+func (op *compactOperation) watchCompactProgress(phase string, total int64, bytes func() int64) func() {
 	if op.options.Progress == nil {
 		return func() {}
 	}
@@ -337,13 +341,33 @@ func (op *compactOperation) watchCompactFile(path, phase string, total int64) fu
 			case <-stop:
 				return
 			case <-ticker.C:
-				if size, err := optionalFileSize(path); err == nil {
-					op.report(phase, size, total)
-				}
+				op.report(phase, bytes(), total)
 			}
 		}
 	}()
 	return func() { close(stop); <-done }
+}
+
+func compactFileSize(path string) func() int64 {
+	return func() int64 {
+		size, _ := optionalFileSize(path)
+		return size
+	}
+}
+
+// compactByteCounter counts the bytes a checksum pass has read.
+type compactByteCounter struct{ atomic.Int64 }
+
+func (c *compactByteCounter) Write(p []byte) (int, error) {
+	c.Add(int64(len(p)))
+	return len(p), nil
+}
+
+func (op *compactOperation) sha256CompactFile(ctx context.Context, path, phase string, total int64) (string, int64, error) {
+	var read compactByteCounter
+	stop := op.watchCompactProgress(phase, total, read.Load)
+	defer stop()
+	return sha256FileContext(ctx, path, &read)
 }
 
 // Compact builds a verified compact database in staging and installs it with a
@@ -568,7 +592,7 @@ func settleLeftoverCompactManifest(databasePath, manifestPath string) error {
 // then records the prepared manifest and stages the install copy.
 func (db *DB) buildCompactCandidate(ctx context.Context, op *compactOperation, estimate CompactEstimate) error {
 	op.report("building", 0, estimate.EstimatedDatabaseBytes)
-	stop := op.watchCompactFile(op.candidatePath, "building", estimate.EstimatedDatabaseBytes)
+	stop := op.watchCompactProgress("building", estimate.EstimatedDatabaseBytes, compactFileSize(op.candidatePath))
 	err := db.vacuumIntoCandidate(ctx, op.candidatePath)
 	stop()
 	if err != nil {
@@ -592,13 +616,14 @@ func (db *DB) buildCompactCandidate(ctx context.Context, op *compactOperation, e
 	op.manifest.ExpectedUserVersion = verification.UserVersion
 	op.manifest.ExpectedSchemaHash = verification.SchemaHash
 	op.manifest.ExpectedCounts = maps.Clone(verification.Counts)
-	if err := verifyArchiveFile(ctx, op.candidatePath, verification, false); err != nil {
-		return fmt.Errorf("verify compacted archive: %w", err)
-	}
-
-	compactedHash, compactedBytes, err := sha256FileContext(ctx, op.candidatePath)
+	compactedHash, compactedBytes, err := op.sha256CompactFile(
+		ctx, op.candidatePath, "verifying", estimate.EstimatedDatabaseBytes)
 	if err != nil {
 		return fmt.Errorf("hash compacted archive: %w", err)
+	}
+	// Hashing first leaves the candidate's pages cached for the b-tree walk.
+	if err := verifyArchiveFile(ctx, op.candidatePath, verification, verifyArchiveBtrees); err != nil {
+		return fmt.Errorf("verify compacted archive: %w", err)
 	}
 	op.manifest.CompactedSHA256 = compactedHash
 	op.manifest.ExpectedCompactedBytes = compactedBytes
@@ -618,9 +643,9 @@ func (db *DB) buildCompactCandidate(ctx context.Context, op *compactOperation, e
 	var originalHash string
 	var originalBytes int64
 	if linkCompactFile(db.path, op.backupPath) == nil {
-		originalHash, originalBytes, err = sha256FileContext(ctx, op.backupPath)
+		originalHash, originalBytes, err = op.sha256CompactFile(ctx, op.backupPath, "staging", sourceStat.Size())
 	} else {
-		stop := op.watchCompactFile(op.backupPath, "staging", sourceStat.Size())
+		stop := op.watchCompactProgress("staging", sourceStat.Size(), compactFileSize(op.backupPath))
 		originalHash, originalBytes, err = copyFileSHA256(ctx, db.path, op.backupPath)
 		stop()
 	}
@@ -645,7 +670,7 @@ func (db *DB) buildCompactCandidate(ctx context.Context, op *compactOperation, e
 		return fmt.Errorf("write compact recovery manifest: %w", err)
 	}
 	if err := linkCompactFile(op.candidatePath, op.installingPath); err != nil {
-		stop := op.watchCompactFile(op.installingPath, "staging", compactedBytes)
+		stop := op.watchCompactProgress("staging", compactedBytes, compactFileSize(op.installingPath))
 		err := copyFileVerified(ctx, op.candidatePath, op.installingPath, compactedHash)
 		stop()
 		if err != nil {
@@ -1080,6 +1105,53 @@ func verifyQuickCheck(ctx context.Context, conn *sql.DB) error {
 	return nil
 }
 
+var partialIndexWhere = regexp.MustCompile(`(?is)\)\s*WHERE\s+(.+)$`)
+
+// verifyArchiveBtrees counts every table and index through its own b-tree, so
+// a damaged page fails as it would under quick_check, without quick_check's
+// per-cell checks that take hours on a large archive.
+func verifyArchiveBtrees(ctx context.Context, conn *sql.DB) error {
+	rows, err := conn.QueryContext(ctx, `
+		SELECT m.type, m.name, m.tbl_name, COALESCE(m.sql, ''),
+			COALESCE((SELECT partial FROM pragma_index_list(m.tbl_name) WHERE name = m.name), 0)
+		FROM sqlite_master m WHERE m.rootpage > 0`)
+	if err != nil {
+		return err
+	}
+	var queries []string
+	for rows.Next() {
+		var typ, name, table, sqlText string
+		var partial bool
+		if err := rows.Scan(&typ, &name, &table, &sqlText, &partial); err != nil {
+			rows.Close()
+			return err
+		}
+		query := "SELECT count(*) FROM " + quoteCompactIdent(table) + " NOT INDEXED"
+		if typ == "index" {
+			query = "SELECT count(*) FROM " + quoteCompactIdent(table) + " INDEXED BY " + quoteCompactIdent(name)
+		}
+		if where := partialIndexWhere.FindStringSubmatch(sqlText); partial && where != nil {
+			query += " WHERE " + where[1]
+		}
+		queries = append(queries, query)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, query := range queries {
+		var count int64
+		if err := conn.QueryRowContext(ctx, query).Scan(&count); err != nil {
+			return fmt.Errorf("read %s: %w", query, err)
+		}
+	}
+	return nil
+}
+
+func quoteCompactIdent(name string) string {
+	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
+}
+
 func pragmaInt64DB(ctx context.Context, conn *sql.DB, name string) (int64, error) {
 	var value int64
 	if err := conn.QueryRowContext(ctx, "PRAGMA "+name).Scan(&value); err != nil {
@@ -1137,17 +1209,17 @@ func sameCounts(a, b map[string]int64) bool {
 }
 
 func sha256File(path string) (string, int64, error) {
-	return sha256FileContext(context.Background(), path)
+	return sha256FileContext(context.Background(), path, io.Discard)
 }
 
-func sha256FileContext(ctx context.Context, path string) (string, int64, error) {
+func sha256FileContext(ctx context.Context, path string, counter io.Writer) (string, int64, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", 0, err
 	}
 	defer f.Close()
 	hash := sha256.New()
-	n, err := io.CopyBuffer(hash, ctxio.Reader{Context: ctx, Reader: f}, make([]byte, 1<<20))
+	n, err := io.CopyBuffer(io.MultiWriter(hash, counter), ctxio.Reader{Context: ctx, Reader: f}, make([]byte, 1<<20))
 	if err != nil {
 		return "", 0, err
 	}
@@ -1417,7 +1489,7 @@ func recoverPreparedCompact(
 		// installed candidate to WAL mode. Content verification decides;
 		// row counts could not have moved while the write barrier held.
 		if err := verifyArchiveFile(
-			context.Background(), databasePath, expected, true,
+			context.Background(), databasePath, expected, verifyQuickCheck,
 		); err == nil {
 			return finishCompactRecovery(databasePath, manifestPath, manifest)
 		}
@@ -1513,22 +1585,22 @@ func compactRecoveryFileState(
 	if hash != expectedHash || size != expectedBytes {
 		return false, nil
 	}
-	if err := verifyArchiveFile(context.Background(), path, expected, true); err != nil {
+	if err := verifyArchiveFile(context.Background(), path, expected, verifyQuickCheck); err != nil {
 		return false, nil //nolint:nilerr // A candidate that fails integrity verification is ineligible for recovery.
 	}
 	return true, nil
 }
 
-func verifyArchiveFile(ctx context.Context, path string, expected archiveVerification, quick bool) error {
+func verifyArchiveFile(
+	ctx context.Context, path string, expected archiveVerification, check func(context.Context, *sql.DB) error,
+) error {
 	conn, err := sql.Open(sqliteUsageDriverName, makeDSN(path, true))
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
-	if quick {
-		if err := verifyQuickCheck(ctx, conn); err != nil {
-			return err
-		}
+	if err := check(ctx, conn); err != nil {
+		return err
 	}
 	return verifyArchiveConn(ctx, conn, expected)
 }

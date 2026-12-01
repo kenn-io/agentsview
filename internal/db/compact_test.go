@@ -915,6 +915,52 @@ func TestCompactRecoveryQuickCheckDetectsCorruptIndex(t *testing.T) {
 	require.False(t, valid)
 }
 
+func TestCompactRejectsCandidateWithDamagedIndex(t *testing.T) {
+	database := testDB(t)
+	staging := t.TempDir()
+	compactTestHookDuringBuild = func() {
+		matches, err := filepath.Glob(filepath.Join(staging, "*", compactCandidateName))
+		require.NoError(t, err)
+		require.Len(t, matches, 1)
+		candidate, err := sql.Open(sqliteUsageDriverName, makeDSN(matches[0], true))
+		require.NoError(t, err)
+		var root, pageSize int64
+		require.NoError(t, candidate.QueryRowContext(t.Context(), `SELECT rootpage FROM sqlite_master WHERE name = 'idx_messages_sidechain'`).Scan(&root))
+		require.NoError(t, candidate.QueryRowContext(t.Context(), `PRAGMA page_size`).Scan(&pageSize))
+		require.NoError(t, candidate.Close())
+		file, err := os.OpenFile(matches[0], os.O_WRONLY, 0)
+		require.NoError(t, err)
+		_, err = file.WriteAt([]byte{0}, (root-1)*pageSize)
+		require.NoError(t, err)
+		require.NoError(t, file.Close())
+	}
+	defer func() { compactTestHookDuringBuild = nil }()
+	_, err := database.Compact(t.Context(), CompactOptions{StagingDir: staging})
+	require.ErrorContains(t, err, "verify compacted archive")
+	require.NoFileExists(t, compactManifestPath(database.Path()))
+	var result string
+	require.NoError(t, database.rawReader().QueryRowContext(t.Context(), `PRAGMA quick_check`).Scan(&result))
+	require.Equal(t, "ok", result)
+	require.NoError(t, database.UpsertProviderStatHash(t.Context(), parser.AgentCodex, "probe.jsonl", 1))
+}
+
+func TestCompactReportsChecksumProgress(t *testing.T) {
+	database := testDB(t)
+	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `CREATE TABLE compact_hash_payload (payload BLOB); INSERT INTO compact_hash_payload VALUES (zeroblob(33554432))`)
+		return err
+	}))
+	restore := compactProgressInterval
+	compactProgressInterval = time.Millisecond
+	defer func() { compactProgressInterval = restore }()
+	var checked bool
+	_, err := database.Compact(t.Context(), CompactOptions{StagingDir: t.TempDir(), Progress: func(p CompactProgress) {
+		checked = checked || (p.Phase == "verifying" && p.Bytes > 0 && p.TotalBytes > 0)
+	}})
+	require.NoError(t, err)
+	require.True(t, checked, "hashing the compacted copy reports bytes read")
+}
+
 func TestCompactRecoveryRemovesBackupLinkedToLiveArchive(t *testing.T) {
 	database := testDB(t)
 	require.NoError(t, database.CheckpointWALTruncateWithRetry(t.Context()))

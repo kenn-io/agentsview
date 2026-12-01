@@ -1216,13 +1216,14 @@ then return a retryable archive-maintenance error until compaction finishes or
 rolls back. Reads continue throughout, except for a brief pause during the
 final swap. The command prints each step on stderr, including `Saving paused`
 and `Saving resumed` when writes stop and return, even after a rollback. The
-build and any fallback copies show bytes written every 15 seconds; the build
-total is an estimate.
+build, checksums, and any fallback copies show bytes every 15 seconds; the
+build total is an estimate.
 
 Where the filesystem supports hard links, the backup and the installed archive
 are links instead of copies, which shortens the pause; otherwise the command
 copies and verifies them. Checks of the compacted database confirm its version,
-schema, core tables, and checksum without scanning every page.
+schema, core tables, and checksum, and read every table and index without
+SQLite's slower full integrity check.
 
 If compaction fails or is interrupted partway through, the archive stays safe.
 A recovery manifest named `compact-recovery.json` beside the database records
