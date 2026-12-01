@@ -35,7 +35,14 @@ var errorNoise = []struct {
 	{regexp.MustCompile(`(?i)\b0x[0-9a-f]+\b`), `<address>`},
 	{regexp.MustCompile(`\b(?:\d+(?:\.\d+)?(?:ns|us|µs|μs|ms|s|m|h))+\b`), `<duration>`},
 	{regexp.MustCompile(`(?i)\b(line|column)\s+\d+\b`), `${1} <position>`},
-	{regexp.MustCompile(`(?:\b|/):\d+(?::\d+)?\b`), `<position>`},
+	// A bare token (even a dotted hostname or image name) followed by a
+	// number is not enough to identify a source location. Keep the filename
+	// and the delimiter; mask only numeric coordinates after a source suffix.
+	{regexp.MustCompile(`(?i)([\pL\pN_-]+\.(?:` +
+		`go|rs|[cm]?js|[cm]?ts|jsx|tsx|py[iw]?|rb|php|java|kt|kts|scala|` +
+		`c|cc|cpp|cxx|h|hh|hpp|hxx|cs|fs|swift|m|mm|sh|bash|zsh|lua|dart|` +
+		`ex|exs|erl|hrl|clj|cljs|vue|svelte|html|css|scss|sql` +
+		`)):\d+(?::\d+)?($|[\s:,;)\]}"'<>])`), `${1}<position>${2}`},
 	{regexp.MustCompile(`"(?:[a-zA-Z]:[/\\]|\\\\|/)[^"\r\n]+"`), `"<path>"`},
 	{regexp.MustCompile(`'(?:[a-zA-Z]:[/\\]|\\\\|/)[^'\r\n]+'`), `'<path>'`},
 	// A single leading slash starts a Unix path; do not match the // in a URL.

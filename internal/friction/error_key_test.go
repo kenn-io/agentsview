@@ -65,6 +65,13 @@ func TestErrorKey(t *testing.T) {
 		{"system error code", "error 0x80070005", "error 0x80070005", "error 0x80004005"},
 		{"keep URLs", "could not reach https://first.example/api", "could not reach https://first.example/api", "could not reach https://second.example/api"},
 		{"keep relative paths", "could not read src/main.go", "could not read src/main.go", "could not read lib/main.go"},
+		{"source position", "src/main.go:12:3: unexpected token", "src/main.go:84:9: unexpected token", "src/other.go:12:3: unexpected token"},
+		{"source line", "main.py:12", "main.py:39", "other.py:12"},
+		{"status code", "request failed (status:401) after 12ms", "request failed (status:401) after 75ms", "request failed (status:503) after 12ms"},
+		{"numeric image tag", "manifest for postgres:91 not found", "manifest for postgres:91 not found", "manifest for postgres:92 not found"},
+		{"dotted image tag", "manifest for registry.example/team.db:91 not found", "manifest for registry.example/team.db:91 not found", "manifest for registry.example/team.db:92 not found"},
+		{"registry port", "dial registry.example:5000 failed", "dial registry.example:5000 failed", "dial registry.example:5001 failed"},
+		{"alphanumeric image tag", "manifest for team.go:91-alpine not found", "manifest for team.go:91-alpine not found", "manifest for team.go:92-alpine not found"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			key := ErrorKey("Bash", tc.a)

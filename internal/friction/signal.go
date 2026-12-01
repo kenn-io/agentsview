@@ -11,8 +11,9 @@ import (
 )
 
 // RulesVersion identifies the detector rule set. Bump it whenever a
-// detector's output can change for the same input.
-const RulesVersion = "friction-v8"
+// detector's stored output, including stable error keys, can change for
+// the same input.
+const RulesVersion = "friction-v9"
 
 // SkippedRulesVersion marks a session over the review budget: current, so
 // backfill leaves it alone, but never reviewed.
