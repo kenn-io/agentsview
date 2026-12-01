@@ -34,14 +34,30 @@ func TestNormalizeRule(t *testing.T) {
 		want    Rule
 		problem string
 	}{
-		{"explicit default", Rule{PathPrefix: "/code/app/", Project: " app "},
-			Rule{PathPrefix: "/code/app", Layout: LayoutExplicit, Project: "app"}, ""},
-		{"pattern implies layout", Rule{PathPrefix: "/code", Pattern: ` \{repo}.*\ `},
-			Rule{PathPrefix: "/code", Layout: LayoutPattern, Pattern: "{repo}.*"}, ""},
-		{"pattern with explicit project", Rule{PathPrefix: "/code", Layout: LayoutPattern, Pattern: "{repo}/*", Project: "app"},
-			Rule{}, "project must be empty"},
-		{"pattern on explicit layout", Rule{PathPrefix: "/code", Layout: LayoutExplicit, Project: "app", Pattern: "{repo}/*"},
-			Rule{}, "pattern is only allowed"},
+		{
+			"explicit default",
+			Rule{PathPrefix: "/code/app/", Project: " app "},
+			Rule{PathPrefix: "/code/app", Layout: LayoutExplicit, Project: "app"},
+			"",
+		},
+		{
+			"pattern implies layout",
+			Rule{PathPrefix: "/code", Pattern: ` \{repo}.*\ `},
+			Rule{PathPrefix: "/code", Layout: LayoutPattern, Pattern: "{repo}.*"},
+			"",
+		},
+		{
+			"pattern with explicit project",
+			Rule{PathPrefix: "/code", Layout: LayoutPattern, Pattern: "{repo}/*", Project: "app"},
+			Rule{},
+			"project must be empty",
+		},
+		{
+			"pattern on explicit layout",
+			Rule{PathPrefix: "/code", Layout: LayoutExplicit, Project: "app", Pattern: "{repo}/*"},
+			Rule{},
+			"pattern is only allowed",
+		},
 		{"pattern missing", Rule{PathPrefix: "/code", Layout: LayoutPattern}, Rule{}, "pattern is required"},
 		{"no placeholder", Rule{PathPrefix: "/code", Pattern: "*/*"}, Rule{}, "exactly once"},
 		{"two placeholders", Rule{PathPrefix: "/code", Pattern: "{repo}/{repo}"}, Rule{}, "exactly once"},
