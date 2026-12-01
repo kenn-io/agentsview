@@ -157,7 +157,7 @@ func (db *DB) RecordCursorAccountPoll(ctx context.Context, assignments map[strin
 				return fmt.Errorf("assigning Cursor usage account: %w", err)
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE cursor_usage_events SET account_user_id='', account_polled_at='' WHERE id IN (SELECT id FROM (SELECT e.id, e.account_polled_at, max(e.account_polled_at) OVER (PARTITION BY e.account_user_id, `+reportingCursorHour+`) AS latest, COALESCE((SELECT p.polled_at FROM cursor_account_polls p WHERE p.account_user_id=e.account_user_id AND p.hour_start=`+reportingCursorHour+`), '') AS poll FROM cursor_usage_events e WHERE e.account_polled_at > ? AND e.account_user_id != '') WHERE account_polled_at < max(latest, poll))`, stamp); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE cursor_usage_events SET account_user_id='', account_polled_at='' WHERE id IN (SELECT id FROM (SELECT e.id, e.account_polled_at, max(e.account_polled_at) OVER (PARTITION BY e.account_user_id, `+reportingCursorHour+`) AS latest, COALESCE((SELECT p.polled_at FROM cursor_account_polls p WHERE p.account_user_id=e.account_user_id AND p.hour_start=`+reportingCursorHour+`), '') AS poll FROM cursor_usage_events e WHERE e.account_polled_at >= ? AND e.account_user_id != '') WHERE account_polled_at < max(latest, poll))`, stamp); err != nil {
 			return fmt.Errorf("clearing superseded Cursor snapshots: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE cursor_usage_events SET account_polled_at=max(?, strftime('%Y-%m-%dT%H:%M:%S.000000Z', `+reportingCursorHour+`+3600, 'unixepoch')) WHERE account_polled_at > ?`, stamp, stamp); err != nil {
