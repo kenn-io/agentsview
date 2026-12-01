@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/signals"
@@ -54,7 +56,13 @@ type RawToolCall struct {
 
 // Summaries that contradict a successful exit veto repair links only. The
 // historical failure detector intentionally uses a narrower set of signals.
-var negativeResult = regexp.MustCompile(`(?im)\bexit(?:ed with)? (?:status|code)[:=]?\s*-?[1-9][0-9]*\b|^\s*(?:--- FAIL:|FAIL(?:ED)?(?:\s|$)|build failed\b|(?:fatal|error):\s)|\b[1-9][0-9]* (?:tests? )?failed\b|^(?:Process running with session ID|Script running with cell ID)\b`)
+var (
+	negativeResult = regexp.MustCompile(`(?im)\bexit(?:ed with)? (?:status|code)[:=]?\s*-?[1-9][0-9]*\b|^\s*(?:--- FAIL:|FAIL(?:ED)?(?:\s|$)|build failed\b|(?:fatal|error):\s)|\b[1-9][0-9]* (?:tests? )?failed\b|^(?:Process running with session ID|Script running with cell ID)\b`)
+	// Anchored subsets of negativeResult for mid-line block boundaries so
+	// fragmented block arrays stay linear in total text length.
+	negativeResultIndented = regexp.MustCompile(`(?i)^(?:--- FAIL:|FAIL(?:ED)?(?:\s|$)|build failed\b|(?:fatal|error):\s)`)
+	negativeResultRunning  = regexp.MustCompile(`(?i)^(?:Process running with session ID|Script running with cell ID)\b`)
+)
 
 type repairOutcome int
 
@@ -219,15 +227,56 @@ func codexExecOutcome(text string, failed bool) (repairOutcome, bool) {
 		return repairFailed, true
 	}
 	for _, run := range runs {
-		suffix := strings.Join(run, "")
-		for _, block := range run {
-			if negativeResult.MatchString(block) || negativeResult.MatchString(suffix) {
-				return repairFailed, true
-			}
-			suffix = suffix[len(block):]
+		if runHasNegativeResult(run) {
+			return repairFailed, true
 		}
 	}
 	return repairPassed, true
+}
+
+func runHasNegativeResult(run []string) bool {
+	joined := strings.Join(run, "")
+	if negativeResult.MatchString(joined) {
+		return true
+	}
+	// Check individual non-empty blocks (sum of lengths == len(joined)) and
+	// anchored prefixes at each distinct block boundary without rescanning
+	// the entire remaining suffix.
+	const maxAnchoredPrefix = 64
+	offset := 0
+	wsEnd := 0
+	lastOffset := -1
+	lastTrim := -1
+	for _, block := range run {
+		if block != "" && negativeResult.MatchString(block) {
+			return true
+		}
+		if offset != lastOffset && offset < len(joined) {
+			lastOffset = offset
+			if negativeResultRunning.MatchString(joined[offset:min(len(joined), offset+maxAnchoredPrefix)]) {
+				return true
+			}
+		}
+		if wsEnd < offset {
+			wsEnd = offset
+		}
+		for wsEnd < len(joined) {
+			switch joined[wsEnd] {
+			case ' ', '\t', '\r', '\f':
+				wsEnd++
+				continue
+			}
+			break
+		}
+		if wsEnd != lastTrim && wsEnd < len(joined) {
+			lastTrim = wsEnd
+			if negativeResultIndented.MatchString(joined[wsEnd:min(len(joined), wsEnd+maxAnchoredPrefix)]) {
+				return true
+			}
+		}
+		offset += len(block)
+	}
+	return false
 }
 
 // A leading exit header owns the entire run, including stdout in later blocks.
@@ -237,23 +286,69 @@ func codexRunOutcome(run []string) (repairOutcome, bool) {
 	}
 	outcome, recognized := repairPassed, false
 	for _, seg := range parser.CodexTextSegments(run) {
-		suffix := strings.Join(seg, "")
+		joined := strings.Join(seg, "")
+		offset := 0
+		wsEnd := 0
+		lastTrim := -1
 		for i, block := range seg {
-			if o, ok := codexTextOutcome(strings.TrimSpace(block)); ok {
-				outcome, recognized = min(outcome, o), true
+			if block != "" {
+				if o, ok := codexTextOutcome(strings.TrimSpace(block)); ok {
+					outcome, recognized = min(outcome, o), true
+				}
 			}
 			if i+1 < len(seg) {
-				if o, ok := codexHeaderOutcome(strings.TrimSpace(suffix)); ok {
-					outcome, recognized = min(outcome, o), true
+				if wsEnd < offset {
+					wsEnd = offset
+				}
+				for wsEnd < len(joined) {
+					r, size := utf8.DecodeRuneInString(joined[wsEnd:])
+					if !unicode.IsSpace(r) {
+						break
+					}
+					wsEnd += size
+				}
+				if wsEnd != lastTrim && wsEnd < len(joined) {
+					lastTrim = wsEnd
+					if hasCodexHeaderPrefix(joined[wsEnd:]) {
+						if o, ok := codexHeaderOutcome(codexHeaderPrefix(joined[wsEnd:])); ok {
+							outcome, recognized = min(outcome, o), true
+						}
+					}
 				}
 			}
 			if outcome == repairUnknown {
 				return outcome, true
 			}
-			suffix = suffix[len(block):]
+			offset += len(block)
 		}
 	}
 	return outcome, recognized
+}
+
+func hasCodexHeaderPrefix(s string) bool {
+	return strings.HasPrefix(s, "Exit code: ") ||
+		strings.HasPrefix(s, "Chunk ID: ") ||
+		strings.HasPrefix(s, "Wall time") ||
+		strings.HasPrefix(s, "Process running with session ID") ||
+		strings.HasPrefix(s, "Script running with cell ID")
+}
+
+// codexHeaderPrefix bounds header regex input to at most 5 lines / 1 KiB.
+func codexHeaderPrefix(s string) string {
+	const maxBytes = 1024
+	if len(s) > maxBytes {
+		s = s[:maxBytes]
+	}
+	lines := 0
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\n' {
+			lines++
+			if lines == 5 {
+				return s[:i+1]
+			}
+		}
+	}
+	return s
 }
 
 func codexHeaderOutcome(text string) (repairOutcome, bool) {

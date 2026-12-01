@@ -2,6 +2,7 @@ package friction
 
 import (
 	"encoding/json/v2"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -264,4 +265,48 @@ func TestErrorRepair(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCodexFragmentedBlocksLinearScan(t *testing.T) {
+	const blockCount = 32768
+	payload := strings.Repeat("ordinary output line\n", 50_000) // ~1 MiB
+
+	buildWire := func(parts []string) string {
+		blocks := make([]map[string]string, 0, len(parts))
+		for _, part := range parts {
+			blocks = append(blocks, map[string]string{"type": "text", "text": part})
+		}
+		raw, err := json.Marshal(blocks)
+		require.NoError(t, err)
+		return string(raw)
+	}
+
+	t.Run("many empty blocks before large text", func(t *testing.T) {
+		parts := make([]string, blockCount+1)
+		parts[blockCount] = payload
+		got, handled := codexExecOutcome(buildWire(parts), false)
+		require.True(t, handled)
+		assert.Equal(t, repairPassed, got)
+	})
+
+	t.Run("many space blocks before split failure", func(t *testing.T) {
+		parts := make([]string, 0, blockCount+3)
+		parts = append(parts, "log")
+		for range blockCount {
+			parts = append(parts, " ")
+		}
+		parts = append(parts, "build fail", "ed\n"+payload)
+		got, handled := codexExecOutcome(buildWire(parts), false)
+		require.True(t, handled)
+		assert.Equal(t, repairFailed, got)
+	})
+
+	t.Run("many empty blocks before split running header", func(t *testing.T) {
+		parts := make([]string, blockCount+2)
+		parts[blockCount] = "Process run"
+		parts[blockCount+1] = "ning with session ID 1\n" + payload
+		got, handled := codexExecOutcome(buildWire(parts), false)
+		require.True(t, handled)
+		assert.Equal(t, repairUnknown, got)
+	})
 }
