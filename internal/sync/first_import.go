@@ -2,7 +2,6 @@ package sync
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"slices"
 	"strings"
@@ -140,14 +139,11 @@ func (e *Engine) forEachFirstImportDBFile(ctx context.Context, scope *rootSyncSc
 		provider := factory.NewProvider(parser.ProviderConfig{Roots: roots, Machine: e.machine, SourceMachines: e.sources().sourceMachines[agent]})
 		discoverer, ok := provider.(parser.StreamingDiscoverer)
 		if !ok || provider.Capabilities().Source.StreamingDiscovery != parser.CapabilitySupported {
-			if done != nil {
-				done(agent, fmt.Errorf("sync %s: provider lacks streaming discovery", agent))
-			}
 			continue
 		}
 		err := discoverer.DiscoverEach(ctx, func(source parser.SourceRef) error {
 			path := providerDiscoveredPath(source)
-			visit(parser.DiscoveredFile{Agent: agent, Path: path, Machine: e.machineForProviderSource(agent, source, path), ProviderSource: &source, ProviderProcess: true})
+			visit(parser.DiscoveredFile{Agent: agent, Path: path, ProviderSource: &source, ProviderProcess: true})
 			return ctx.Err()
 		})
 		if done != nil {

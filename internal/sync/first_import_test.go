@@ -433,7 +433,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	factories := []parser.ProviderFactory{claudeFactory, countingDBFactory{ProviderFactory: forgeFactory, unchanged: &unchangedChecks}, gooseFactory}
 	archive := openTestDB(t)
 	engine := NewEngine(t.Context(), archive, EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}, parser.AgentForge: {forgeRoot}, parser.AgentGoose: {gooseRoot}}, SourceMachines: map[parser.AgentType]map[string]string{parser.AgentForge: {forgeRoot: "archivebox"}}, Machine: "local", DeferStartupMaintenance: true, ProviderFactories: factories,
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}, parser.AgentForge: {forgeRoot}, parser.AgentGoose: {gooseRoot}}, Machine: "local", DeferStartupMaintenance: true, ProviderFactories: factories,
 	})
 	t.Cleanup(engine.Close)
 	engine.workerCountOverride = 1
@@ -466,7 +466,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	engine.Close()
 	refresh := make(chan string, 1)
 	engine = NewEngine(t.Context(), archive, EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}, parser.AgentForge: {forgeRoot}, parser.AgentGoose: {gooseRoot}}, SourceMachines: map[parser.AgentType]map[string]string{parser.AgentForge: {forgeRoot: "archivebox"}}, Machine: "local", DeferStartupMaintenance: true, ProviderFactories: factories,
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}, parser.AgentForge: {forgeRoot}, parser.AgentGoose: {gooseRoot}}, Machine: "local", DeferStartupMaintenance: true, ProviderFactories: factories,
 		Emitter: emitterFunc(func(scope string) {
 			if scope == "sessions" {
 				select {

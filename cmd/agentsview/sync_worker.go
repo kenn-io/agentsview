@@ -133,9 +133,6 @@ func runSyncWorkerContext(
 	emit := func(line workerLine) {
 		emitMu.Lock()
 		defer emitMu.Unlock()
-		if emittedResult && line.Result == nil {
-			return
-		}
 		if line.Result != nil {
 			emittedResult = true
 		}
