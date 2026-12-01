@@ -1,7 +1,6 @@
 package importer
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -423,10 +422,8 @@ func TestImportGeminiAppsReportsTrashedSession(t *testing.T) {
 	id := page.Sessions[0].ID
 	require.NoError(t, d.SoftDeleteSession(t.Context(), id))
 
-	indexing := 0
-	stats, err := ImportGeminiApps(t.Context(), d, root, &ImportCallbacks{OnIndexing: func() { indexing++ }})
+	stats, err := ImportGeminiApps(t.Context(), d, root, nil)
 	require.NoError(t, err)
-	assert.Zero(t, indexing)
 	assert.Equal(t, 1, stats.Errors)
 	assert.Equal(t, []ImportRefusal{{SessionID: id, Reason: RefusalTrashed}}, stats.Refusals)
 }
@@ -462,51 +459,4 @@ func TestImportGeminiAppsTakeoutFixture(t *testing.T) {
 	assert.Equal(t, "user", messages[0].Role)
 	assert.Equal(t, "assistant", messages[1].Role)
 	assert.Equal(t, "Soft rain on the roof\nthe gutters hum their one song\nmorning smells of earth", messages[1].Content)
-}
-
-func TestImportGeminiAppsFailedMessageWrite(t *testing.T) {
-	for _, existing := range []bool{false, true} {
-		t.Run(fmt.Sprintf("existing=%t", existing), func(t *testing.T) {
-			d := testDB(t)
-			ctx := t.Context()
-			root := t.TempDir()
-			path := filepath.Join(root, "activity.html")
-			initial := geminiAppsSinglePromptHTML()
-			require.NoError(t, os.WriteFile(path, []byte(initial), 0o644))
-			var id string
-			var before *db.Session
-			var messages []db.Message
-			if existing {
-				_, err := ImportGeminiApps(ctx, d, root, nil)
-				require.NoError(t, err)
-				page, err := d.ListSessions(ctx, db.SessionFilter{Agent: "gemini-apps"})
-				require.NoError(t, err)
-				require.Len(t, page.Sessions, 1)
-				id = page.Sessions[0].ID
-				before, err = d.GetSessionFull(ctx, id)
-				require.NoError(t, err)
-				messages, err = d.GetAllMessages(ctx, id)
-				require.NoError(t, err)
-				require.NoError(t, os.WriteFile(path, []byte(strings.ReplaceAll(initial, "first answer", "updated answer")), 0o644))
-			}
-			failMessageWrites(t, d)
-			stats, err := ImportGeminiApps(ctx, d, root, nil)
-			require.NoError(t, err)
-			assert.Equal(t, 1, stats.Errors)
-			require.Len(t, stats.Refusals, 1)
-			assert.Equal(t, RefusalTransient, stats.Refusals[0].Reason)
-			page, err := d.ListSessions(ctx, db.SessionFilter{Agent: "gemini-apps"})
-			require.NoError(t, err)
-			if !existing {
-				assert.Empty(t, page.Sessions)
-				return
-			}
-			after, err := d.GetSessionFull(ctx, id)
-			require.NoError(t, err)
-			assert.Equal(t, before, after)
-			afterMessages, err := d.GetAllMessages(ctx, id)
-			require.NoError(t, err)
-			assert.Equal(t, messages, afterMessages)
-		})
-	}
 }

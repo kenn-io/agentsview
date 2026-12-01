@@ -2089,12 +2089,20 @@ func failMessageWrites(t *testing.T, d *db.DB) {
 }
 
 func TestImportClaudeAIFailedMessageWrite(t *testing.T) {
-	for _, existing := range []bool{false, true} {
-		t.Run(fmt.Sprintf("existing=%t", existing), func(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		existing bool
+		input    string
+	}{
+		{name: "new", input: testConversationsJSON},
+		{name: "append", existing: true, input: claudeAIConversationWithMessages(t, 4)},
+		{name: "update", existing: true, input: strings.ReplaceAll(testConversationsJSON, "Hi there!", "Updated answer")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			d := testDB(t)
 			ctx := t.Context()
 			const id = "claude-ai:import-test-001"
-			if existing {
+			if tc.existing {
 				_, err := ImportClaudeAI(ctx, d, strings.NewReader(testConversationsJSON), nil)
 				require.NoError(t, err)
 			}
@@ -2103,11 +2111,7 @@ func TestImportClaudeAIFailedMessageWrite(t *testing.T) {
 			messages, err := d.GetAllMessages(ctx, id)
 			require.NoError(t, err)
 			failMessageWrites(t, d)
-			input := testConversationsJSON
-			if existing {
-				input = claudeAIConversationWithMessages(t, 4)
-			}
-			stats, err := ImportClaudeAI(ctx, d, strings.NewReader(input), nil)
+			stats, err := ImportClaudeAI(ctx, d, strings.NewReader(tc.input), nil)
 			require.NoError(t, err)
 			assert.Equal(t, 1, stats.Errors)
 			assert.Equal(t, []ImportRefusal{{SessionID: id, Reason: RefusalTransient}}, stats.Refusals)
