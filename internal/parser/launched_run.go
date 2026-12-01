@@ -213,7 +213,7 @@ func launchedRuns(messages []ParsedMessage) []string {
 	for i := range messages {
 		for j := range messages[i].ToolCalls {
 			call := &messages[i].ToolCalls[j]
-			if call.Category == "Bash" && call.ToolUseID != "" {
+			if call.Category == "Bash" && call.ToolUseID != "" && mentionsLauncher(call.InputJSON) {
 				calls = append(calls, call)
 				outputs[call.ToolUseID] = ""
 			}
