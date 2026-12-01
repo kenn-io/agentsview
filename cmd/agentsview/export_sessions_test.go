@@ -556,8 +556,8 @@ func TestExportSessionsCursorResetMainHelperProcess(t *testing.T) {
 func TestExportSessionsExitCode4ReservedForCursorReset(t *testing.T) {
 	seedExportSessionsArchive(t)
 	for _, tc := range []struct {
-		name    string
-		args    []string
+		name string
+		args []string
 	}{
 		{"format", []string{"--format", "xml"}},
 		{"version", []string{"--schema-version", "9"}},

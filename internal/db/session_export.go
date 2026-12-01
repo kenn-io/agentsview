@@ -21,8 +21,10 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-const sessionExportOrder = "last_activity_at DESC, id ASC"
-const sessionExportIDOrder = "id ASC"
+const (
+	sessionExportOrder   = "last_activity_at DESC, id ASC"
+	sessionExportIDOrder = "id ASC"
+)
 
 const (
 	sessionExportActivityTable = "_export_activity_sort"
