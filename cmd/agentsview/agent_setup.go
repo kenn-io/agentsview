@@ -142,11 +142,11 @@ func setupItems(agent string, force, withMCP bool) ([]agentsetup.Item, error) {
 			if err != nil {
 				return err
 			}
-			plan, err := agentmcp.PlanInstall(agentmcp.Agent(agent), agentmcp.InstallOptions{Name: "agentsview", Server: memoryMCPServer()})
+			owned, err := ownMCPEntry(agentmcp.Agent(agent))
 			if err != nil {
 				return err
 			}
-			if status.State != agentsetup.StateMissing && plan.Changed {
+			if status.State != agentsetup.StateMissing && !owned {
 				return errors.New(
 					"existing agentsview MCP entry differs; rerun with --force")
 			}
@@ -160,7 +160,7 @@ func setupItems(agent string, force, withMCP bool) ([]agentsetup.Item, error) {
 // records which session launched a new one.
 func sessionStartHookOptions() agenthook.InstallOptions {
 	return agenthook.InstallOptions{
-		Executable: hookExecutable(os.Executable, exec.LookPath),
+		Executable: agentsviewCommand(os.Executable, exec.LookPath),
 		Arguments:  []string{"memory", "session-start", "--hook"},
 		// The arguments alone, so the marker matches whatever path names
 		// agentsview, including hooks written with the bare name before.
@@ -172,11 +172,12 @@ func sessionStartHookOptions() agenthook.InstallOptions {
 	}
 }
 
-// hookExecutable names the agentsview a hook runs. The bare name works only
-// when PATH finds this same binary. Kenn installs apps outside PATH on
-// Windows, where a bare name leaves the hook unable to start, so the hook
-// names this binary's path instead.
-func hookExecutable(running func() (string, error), lookPath func(string) (string, error)) string {
+// agentsviewCommand names the agentsview that a hook or MCP server runs. The
+// bare name works only when PATH finds this same binary. An app manager can
+// install agentsview in a folder that isn't on PATH, where a bare name leaves
+// the agent unable to start it, so the command names this binary's path
+// instead.
+func agentsviewCommand(running func() (string, error), lookPath func(string) (string, error)) string {
 	self, err := running()
 	if err != nil {
 		return "agentsview"
@@ -207,8 +208,37 @@ func setupMCP(agent string) agentsetup.Item {
 }
 
 func memoryMCPServer() agentmcp.Server {
+	return memoryMCPServerRunning(agentsviewCommand(os.Executable, exec.LookPath))
+}
+
+func memoryMCPServerRunning(command string) agentmcp.Server {
 	return agentmcp.Server{
-		Command: "agentsview",
+		Command: command,
 		Args:    []string{"mcp", "--profile", "memory"},
 	}
+}
+
+// ownMCPEntry reports whether the existing agentsview MCP entry is one that
+// setup wrote: the memory server run by the bare name, as earlier releases
+// wrote it, or by this binary's path. Setup may move such an entry between
+// the two without --force.
+func ownMCPEntry(agent agentmcp.Agent) (bool, error) {
+	commands := []string{"agentsview"}
+	if self, err := os.Executable(); err == nil {
+		if self, err = filepath.Abs(self); err == nil {
+			commands = append(commands, self)
+		}
+	}
+	for _, command := range commands {
+		plan, err := agentmcp.PlanInstall(agent, agentmcp.InstallOptions{
+			Name: "agentsview", Server: memoryMCPServerRunning(command),
+		})
+		if err != nil {
+			return false, err
+		}
+		if !plan.Changed {
+			return true, nil
+		}
+	}
+	return false, nil
 }

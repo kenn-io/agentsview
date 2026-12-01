@@ -288,7 +288,8 @@ func (c *emptyTrashProbeConn) ExecContext(
 	defer c.state.mu.Unlock()
 
 	switch {
-	case strings.Contains(normalized, "update commit_links"):
+	case strings.HasPrefix(strings.TrimSpace(normalized), "delete from commit_links"),
+		strings.Contains(normalized, "update commit_links"):
 		return driver.RowsAffected(0), nil
 	case strings.Contains(normalized, "set deleted_at = deleted_at"):
 		return driver.RowsAffected(c.state.trashedCountLocked()), nil

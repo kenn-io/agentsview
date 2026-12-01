@@ -247,6 +247,13 @@ func ContentSessionFilter(f ContentSearchFilter) SessionFilter {
 	}
 }
 
+// ContentSearchHasSessionScope reports whether session filters differ from the default scope.
+func ContentSearchHasSessionScope(f ContentSearchFilter, dialect QueryDialect) bool {
+	where, args := BuildContentScopeSQL(f, dialect)
+	baseline, _ := BuildContentScopeSQL(ContentSearchFilter{Mode: f.Mode, Scope: f.Scope}, dialect)
+	return where != baseline || len(args) > 0
+}
+
 // BuildContentScopeSQL returns the sessions-table WHERE clause that scopes a
 // substring/regex/fts content search, without the ExcludeSessionIDs
 // predicate (its bind syntax is backend-specific).

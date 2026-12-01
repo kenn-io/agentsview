@@ -100,6 +100,9 @@ test.describe("Session list", () => {
   let sp: SessionsPage;
 
   test.beforeEach(async ({ page }) => {
+    // Rolling ranges refresh on entry. Keep today stable when comparing
+    // selected and restored dates across navigation, even across midnight.
+    await page.clock.setFixedTime(new Date());
     sp = new SessionsPage(page);
     await sp.goto();
   });

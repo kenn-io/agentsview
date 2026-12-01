@@ -1841,6 +1841,7 @@ CREATE TABLE IF NOT EXISTS commit_trailers (
     branch TEXT NOT NULL,
     subject TEXT NOT NULL,
     repository TEXT NOT NULL,
+    origin TEXT NOT NULL DEFAULT '',
     committed_at TEXT NOT NULL,
     project TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (session_id, sha)

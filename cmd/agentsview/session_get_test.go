@@ -860,6 +860,6 @@ func (s *stubGetService) SessionCommits(context.Context, string) (*db.SessionCom
 	panic("SessionCommits not expected")
 }
 
-func (s *stubGetService) CommitSessions(context.Context, []string) (*db.CommitSessionList, error) {
+func (s *stubGetService) CommitSessions(context.Context, []string, string) (*db.CommitSessionList, error) {
 	panic("CommitSessions not expected")
 }

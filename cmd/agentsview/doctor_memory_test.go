@@ -389,6 +389,7 @@ func TestDoctorMemoryRedactsMCPFailure(t *testing.T) {
 			home := t.TempDir()
 			setDoctorMemoryTestEnvironment(t, home)
 			fakeAgent(t, "claude", tc.response)
+			putSelfOnPath(t)
 			require.NoError(t, os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"mcpServers":{"agentsview":{"type":"stdio","command":"agentsview","args":["mcp","--profile","memory"]}}}`), 0o600))
 			selection := doctorMemoryTargetSelection{Kind: "local"}
 			client := inspectDoctorAgentSetup(t.Context(), inspectDoctorMemoryClient("", selection))

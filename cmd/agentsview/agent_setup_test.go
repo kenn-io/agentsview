@@ -20,10 +20,6 @@ import (
 )
 
 func TestAgentSetupReplacesExistingMCP(t *testing.T) {
-	type serverConfig struct {
-		Command string   `json:"command" toml:"command"`
-		Args    []string `json:"args" toml:"args"`
-	}
 	for _, tc := range []struct {
 		agent, config, content string
 	}{
@@ -55,18 +51,179 @@ func TestAgentSetupReplacesExistingMCP(t *testing.T) {
 			out, err = executeCommand(
 				newRootCommand(), "agent", "setup", "--agent", tc.agent, "--force")
 			require.NoError(t, err, out)
-			got, err = os.ReadFile(path)
+			self, err := os.Executable()
 			require.NoError(t, err)
-			var config struct {
-				Servers map[string]serverConfig `json:"mcpServers" toml:"mcp_servers"`
-			}
-			if tc.agent == "claude" {
-				require.NoError(t, json.Unmarshal(got, &config))
-			} else {
-				require.NoError(t, toml.Unmarshal(got, &config))
-			}
-			require.Equal(t, "agentsview", config.Servers["agentsview"].Command)
-			require.Equal(t, []string{"mcp", "--profile", "memory"}, config.Servers["agentsview"].Args)
+			self, err = filepath.Abs(self)
+			require.NoError(t, err)
+			require.Equal(t,
+				mcpEntry{Command: self, Args: []string{"mcp", "--profile", "memory"}},
+				readMCPEntry(t, tc.agent, path))
+		})
+	}
+}
+
+type mcpEntry struct {
+	Command string   `json:"command" toml:"command"`
+	Args    []string `json:"args" toml:"args"`
+}
+
+var mcpConfigs = []struct{ agent, config, bare, foreign string }{
+	{
+		agent:   "claude",
+		config:  ".claude.json",
+		bare:    `{"mcpServers":{"agentsview":{"type":"stdio","command":"agentsview","args":["mcp","--profile","memory"]}}}`,
+		foreign: `{"mcpServers":{"agentsview":{"type":"stdio","command":"custom-command","args":["mcp","--profile","memory"]}}}`,
+	},
+	{
+		agent:   "codex",
+		config:  ".codex/config.toml",
+		bare:    "[mcp_servers.agentsview]\ncommand = 'agentsview'\nargs = ['mcp', '--profile', 'memory']\n",
+		foreign: "[mcp_servers.agentsview]\ncommand = 'custom-command'\nargs = ['mcp', '--profile', 'memory']\n",
+	},
+}
+
+func readMCPEntry(t *testing.T, agent, path string) mcpEntry {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var config struct {
+		Servers map[string]mcpEntry `json:"mcpServers" toml:"mcp_servers"`
+	}
+	if agent == "claude" {
+		require.NoError(t, json.Unmarshal(data, &config), string(data))
+	} else {
+		require.NoError(t, toml.Unmarshal(data, &config), string(data))
+	}
+	require.Contains(t, config.Servers, "agentsview", string(data))
+	return config.Servers["agentsview"]
+}
+
+func requireMCPCheckOK(t *testing.T, agent string) {
+	t.Helper()
+	out, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", agent, "--check", "--json")
+	var report struct {
+		Rows []struct {
+			Piece  string `json:"piece"`
+			State  string `json:"state"`
+			Reason string `json:"reason"`
+		} `json:"rows"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &report), out)
+	found := false
+	for _, row := range report.Rows {
+		if row.Piece == "mcp agentsview" {
+			found = true
+			require.Equal(t, "ok", row.State, row.Reason)
+		}
+	}
+	require.True(t, found, out)
+	require.NoError(t, err, out)
+}
+
+// putSelfOnPath makes PATH find the running binary as agentsview.
+func putSelfOnPath(t *testing.T) {
+	t.Helper()
+	self, err := os.Executable()
+	require.NoError(t, err)
+	name := "agentsview"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	link := filepath.Join(os.Getenv("PATH"), name)
+	if err := os.Symlink(self, link); err != nil {
+		if err := os.Link(self, link); err != nil {
+			t.Skipf("cannot link the test binary onto PATH: %v", err)
+		}
+	}
+}
+
+func TestAgentSetupRegistersMCPWithReachableCommand(t *testing.T) {
+	self, err := os.Executable()
+	require.NoError(t, err)
+	self, err = filepath.Abs(self)
+	require.NoError(t, err)
+	memoryArgs := []string{"mcp", "--profile", "memory"}
+	for _, config := range mcpConfigs {
+		for _, tc := range []struct {
+			name     string
+			existing string
+			onPath   bool
+			want     string
+		}{
+			{name: "new entry off PATH", want: self},
+			{name: "new entry on PATH", onPath: true, want: "agentsview"},
+			{name: "bare entry off PATH", existing: config.bare, want: self},
+			{name: "bare entry on PATH", existing: config.bare, onPath: true, want: "agentsview"},
+		} {
+			t.Run(config.agent+" "+tc.name, func(t *testing.T) {
+				home := t.TempDir()
+				setDoctorMemoryTestEnvironment(t, home)
+				fakeAgent(t, config.agent, "")
+				if tc.onPath {
+					putSelfOnPath(t)
+				}
+				path := filepath.Join(home, config.config)
+				if tc.existing != "" {
+					require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+					require.NoError(t, os.WriteFile(path, []byte(tc.existing), 0o600))
+				}
+
+				out, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", config.agent)
+				require.NoError(t, err, out)
+				got := readMCPEntry(t, config.agent, path)
+				require.Equal(t, mcpEntry{Command: tc.want, Args: memoryArgs}, got)
+				if tc.existing != "" && tc.onPath {
+					data, err := os.ReadFile(path)
+					require.NoError(t, err)
+					require.Equal(t, tc.existing, string(data), "setup rewrote an entry PATH already reaches")
+				}
+				requireMCPCheckOK(t, config.agent)
+			})
+		}
+	}
+}
+
+func TestAgentSetupMovesItsOwnPathEntryToBareName(t *testing.T) {
+	self, err := os.Executable()
+	require.NoError(t, err)
+	self, err = filepath.Abs(self)
+	require.NoError(t, err)
+	for _, config := range mcpConfigs {
+		t.Run(config.agent, func(t *testing.T) {
+			home := t.TempDir()
+			setDoctorMemoryTestEnvironment(t, home)
+			fakeAgent(t, config.agent, "")
+			path := filepath.Join(home, config.config)
+			out, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", config.agent)
+			require.NoError(t, err, out)
+			require.Equal(t, self, readMCPEntry(t, config.agent, path).Command)
+
+			// The user later puts this binary on PATH.
+			putSelfOnPath(t)
+			out, err = executeCommand(newRootCommand(), "agent", "setup", "--agent", config.agent)
+			require.NoError(t, err, out)
+			require.Equal(t, "agentsview", readMCPEntry(t, config.agent, path).Command)
+			requireMCPCheckOK(t, config.agent)
+		})
+	}
+}
+
+func TestAgentSetupKeepsForeignMCPEntryWithoutForce(t *testing.T) {
+	for _, config := range mcpConfigs {
+		t.Run(config.agent, func(t *testing.T) {
+			home := t.TempDir()
+			setDoctorMemoryTestEnvironment(t, home)
+			fakeAgent(t, config.agent, "")
+			path := filepath.Join(home, config.config)
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+			require.NoError(t, os.WriteFile(path, []byte(config.foreign), 0o600))
+
+			out, err := executeCommand(newRootCommand(), "agent", "setup", "--agent", config.agent, "--json")
+			require.Error(t, err, out)
+			require.Contains(t, out, "existing agentsview MCP entry differs; rerun with --force")
+			data, err := os.ReadFile(path)
+			require.NoError(t, err)
+			require.Equal(t, config.foreign, string(data))
 		})
 	}
 }
@@ -86,6 +243,7 @@ func TestAgentSetupPreservesCodexOptions(t *testing.T) {
 	home := t.TempDir()
 	setDoctorMemoryTestEnvironment(t, home)
 	fakeAgent(t, "codex", "")
+	putSelfOnPath(t)
 	path := filepath.Join(home, ".codex", "config.toml")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 	config := "[mcp_servers.agentsview]\ncommand = 'agentsview'\nargs = ['mcp', '--profile', 'memory']\nenabled_tools = ['get_memory_status']\n"
@@ -536,7 +694,7 @@ func TestAgentSetupInstallsSessionStartHook(t *testing.T) {
 	}
 }
 
-func TestHookExecutableNamesThisBinaryWhenPathFindsAnother(t *testing.T) {
+func TestAgentsviewCommandNamesThisBinaryWhenPathFindsAnother(t *testing.T) {
 	dir := t.TempDir()
 	self := filepath.Join(dir, "apps", "agentsview")
 	other := filepath.Join(dir, "elsewhere", "agentsview")
@@ -546,13 +704,13 @@ func TestHookExecutableNamesThisBinaryWhenPathFindsAnother(t *testing.T) {
 	}
 	running := func() (string, error) { return self, nil }
 
-	// Kenn installs apps outside PATH on Windows: nothing on PATH.
+	// An app manager installed agentsview in a folder that isn't on PATH.
 	notFound := func(string) (string, error) { return "", exec.ErrNotFound }
-	require.Equal(t, self, hookExecutable(running, notFound), "with nothing on PATH")
-	// PATH finds a different agentsview, which the hook must not run.
+	require.Equal(t, self, agentsviewCommand(running, notFound), "with nothing on PATH")
+	// PATH finds a different agentsview, which the agent must not run.
 	found := func(string) (string, error) { return other, nil }
-	require.Equal(t, self, hookExecutable(running, found), "with another agentsview on PATH")
+	require.Equal(t, self, agentsviewCommand(running, found), "with another agentsview on PATH")
 	// PATH finds this binary, so the bare name keeps working across updates.
 	same := func(string) (string, error) { return self, nil }
-	require.Equal(t, "agentsview", hookExecutable(running, same), "with this binary on PATH")
+	require.Equal(t, "agentsview", agentsviewCommand(running, same), "with this binary on PATH")
 }

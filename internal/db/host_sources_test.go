@@ -125,7 +125,7 @@ func TestClearHostSources(t *testing.T) {
 			`INSERT INTO worktree_project_mappings(machine,path_prefix,project) VALUES('machine','/work','project')`,
 			`INSERT INTO project_identity_observations(project,machine,observed_at) VALUES('project','machine','now')`,
 			`INSERT INTO repository_project_names VALUES('remote','project','reason')`,
-			`INSERT INTO commit_links VALUES('a','sha','','','/work/repo',0,0,'','','/work/project')`,
+			`INSERT INTO commit_links(session_id,sha,branch,subject,repository,message_ordinal,call_index,tool_use_id,committed_at,project) VALUES('a','sha','','','/work/repo',0,0,'','','/work/project')`,
 			`INSERT INTO commit_trailers(session_id,sha,branch,subject,repository,committed_at,project) VALUES('a','sha','','','/work/repo','','/work/project')`,
 			`INSERT INTO git_cache VALUES('cache', 'log', '{"repo":"/host/repo"}', '2026-01-01')`,
 			`INSERT INTO friction_issue_links VALUES('fp', 'instance', 'project', 'issue', 'id', 'https://example.com', 'local', '2026-01-01')`,

@@ -1177,7 +1177,8 @@ func TestEnsureSchemaGroupsMissingColumnMigrationsByTable(t *testing.T) {
 
 	require.NoError(t, EnsureSchema(t.Context(), db, "agentsview"))
 
-	// Eight tables have missing columns (sessions: termination_status;
+	// Ten tables have missing columns (commit_links: origin;
+	// retained_commit_links: origin; sessions: termination_status;
 	// messages: source_parent_uuid, is_sidechain, is_compact_boundary,
 	// thinking_text; usage_events: provider_id; cursor_usage_events: agent;
 	// source_project_identity_observations: repository/worktree/checkout/remote
@@ -1185,7 +1186,7 @@ func TestEnsureSchemaGroupsMissingColumnMigrationsByTable(t *testing.T) {
 	// observation columns; friction_findings: lookup key and repair ordinal).
 	// Per-table batching means one ALTER exec each.
 	// Already-present raw job columns are probed without issuing a redundant ALTER.
-	assert.Equal(t, 8, state.alterTableExecCount(), "ALTER TABLE execs")
+	assert.Equal(t, 10, state.alterTableExecCount(), "ALTER TABLE execs")
 	assert.Contains(t, state.alterTableSQL(), "ADD COLUMN IF NOT EXISTS observed_outcome TEXT, ADD COLUMN IF NOT EXISTS observed_repeat TEXT, ADD COLUMN IF NOT EXISTS sequence_ending TEXT")
 }
 

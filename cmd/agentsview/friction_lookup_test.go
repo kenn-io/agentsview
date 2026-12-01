@@ -76,7 +76,7 @@ func TestFrictionLookupCLI(t *testing.T) {
 }
 
 func TestFrictionLookupCLIOldServer(t *testing.T) {
-	for _, version := range []int{0, 34} {
+	for _, version := range []int{0, 35} {
 		t.Run(strconv.Itoa(version), func(t *testing.T) {
 			var posts atomic.Int32
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

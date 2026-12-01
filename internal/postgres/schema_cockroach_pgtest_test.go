@@ -31,3 +31,20 @@ func TestCockroachSchemaAndCodexScope(t *testing.T) {
 	require.True(t, excluded)
 	require.True(t, trashed)
 }
+
+func TestPGToolSearchCockroachWithoutExtension(t *testing.T) {
+	pgURL := testPGURL(t)
+	server, _ := testPGServer(t)
+	if !server.cockroach {
+		t.Skip("CockroachDB only")
+	}
+	const schema = "agentsview_cockroach_tool_search"
+	cleanNamedPGSchema(t, pgURL, schema)
+	pg, err := Open(t.Context(), pgURL, schema, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, pg.Close()) })
+	require.NoError(t, EnsureSchema(t.Context(), pg, schema))
+	complete, err := createMissingToolSearchIndexesPG(t.Context(), pg, schema, true)
+	require.NoError(t, err)
+	require.False(t, complete)
+}

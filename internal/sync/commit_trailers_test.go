@@ -68,7 +68,7 @@ func TestResyncAbortsOnCommitTrailerCopyFailure(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, stats.Aborted)
 	assert.NoFileExists(t, engine.ResyncTempPath())
-	found, err := database.CommitSessionLinks(t.Context(), []string{first})
+	found, err := database.CommitSessionLinks(t.Context(), []string{first}, "")
 	require.NoError(t, err)
 	require.Len(t, found.Commits[0].Links, 1)
 	assert.Equal(t, first, found.Commits[0].Links[0].SHA)
@@ -227,7 +227,7 @@ func TestReconcileCommitTrailersProtectedGitConfig(t *testing.T) {
 			engine.goos = "darwin"
 			engine.homeDir = home
 			engine.ReconcileCommitTrailers(t.Context())
-			found, err := database.CommitSessionLinks(t.Context(), []string{sha})
+			found, err := database.CommitSessionLinks(t.Context(), []string{sha}, "")
 			require.NoError(t, err)
 			require.Len(t, found.Commits, 1)
 			if tt.wantLink {
@@ -290,7 +290,7 @@ func TestReconcileCommitTrailersNewCommit(t *testing.T) {
 				assert.Equal(t, 1, engine.LastSyncStats().LinksUpdated)
 			}
 			assert.Equal(t, []string{"sessions"}, emitter.got())
-			found, err := database.CommitSessionLinks(t.Context(), []string{second[:7]})
+			found, err := database.CommitSessionLinks(t.Context(), []string{second[:7]}, "")
 			require.NoError(t, err)
 			require.Len(t, found.Commits[0].Links, 1)
 			assert.Equal(t, second, found.Commits[0].Links[0].SHA)
@@ -408,4 +408,75 @@ func TestReconcileCommitTrailersSkipsPrunedWorktree(t *testing.T) {
 
 	assert.Zero(t, engine.reconcileCommitTrailersWithBudget(t.Context(), time.Minute))
 	assert.NotContains(t, logs.String(), "commit trailers in")
+}
+
+func TestReconcileCommitTrailersRecordsUpdatedOrigin(t *testing.T) {
+	database, engine, repo, first, runGit := commitTrailerFixture(t)
+	runGit(repo, "remote", "add", "origin", "https://github.com/example/first-origin.git")
+	engine.ReconcileCommitTrailers(t.Context())
+
+	runGit(repo, "remote", "set-url", "origin", "https://github.com/example/second-origin.git")
+	runGit(repo, "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "Second\n\nAgent-Session: claude:editor-session")
+	second := runGit(repo, "rev-parse", "HEAD")
+	engine.ReconcileCommitTrailers(t.Context())
+
+	list, err := database.SessionCommitLinks(t.Context(), "editor-session")
+	require.NoError(t, err)
+	require.Len(t, list.Commits, 2)
+	bySHA := map[string]string{}
+	for _, c := range list.Commits {
+		bySHA[c.SHA] = c.Origin
+	}
+	assert.Equal(t, "github.com/example/first-origin", bySHA[first])
+	assert.Equal(t, "github.com/example/second-origin", bySHA[second])
+}
+
+func TestReconcileCommitTrailersQuotedRemoteOrigin(t *testing.T) {
+	runCase := func(t *testing.T, configLine, queryOrigin, wantOrigin string) (string, *db.CommitSessionList) {
+		t.Helper()
+		database, engine, repo, sha, _ := commitTrailerFixture(t)
+		cfgPath := filepath.Join(repo, ".git", "config")
+		existing, err := os.ReadFile(cfgPath)
+		require.NoError(t, err)
+		updated := string(existing) + "\n[remote \"origin\"]\n\t" + configLine + "\n"
+		require.NoError(t, os.WriteFile(cfgPath, []byte(updated), 0o644))
+
+		engine.ReconcileCommitTrailers(t.Context())
+
+		list, err := database.SessionCommitLinks(t.Context(), "editor-session")
+		require.NoError(t, err)
+		require.Len(t, list.Commits, 1)
+		assert.Equal(t, wantOrigin, list.Commits[0].Origin)
+
+		matches, err := database.CommitSessionLinks(t.Context(), []string{sha}, queryOrigin)
+		require.NoError(t, err)
+		require.Len(t, matches.Commits, 1)
+		require.Len(t, matches.Commits[0].Links, 1)
+		assert.Equal(t, sha, matches.Commits[0].Links[0].SHA)
+		assert.Equal(t, wantOrigin, matches.Commits[0].Links[0].Origin)
+		return list.Commits[0].Origin, matches
+	}
+
+	unquotedOrigin, unquotedMatches := runCase(
+		t,
+		`url = https://github.com/example/quoted-origin.git`,
+		"https://github.com/example/quoted-origin.git",
+		"github.com/example/quoted-origin",
+	)
+	quotedOrigin, quotedMatches := runCase(
+		t,
+		`url = "https://github.com/example/quoted-origin.git" ; inline comment`,
+		"https://github.com/example/quoted-origin.git",
+		"github.com/example/quoted-origin",
+	)
+	assert.Equal(t, unquotedOrigin, quotedOrigin)
+	assert.Equal(t, unquotedMatches.Commits[0].Links[0].Origin, quotedMatches.Commits[0].Links[0].Origin)
+
+	// Git quotes remote URLs containing '#' or spaces so '#' is not treated as a comment.
+	runCase(
+		t,
+		`url = "https://github.com/example/repo%20name.git" # trailing comment`,
+		"github.com/example/repo name",
+		"github.com/example/repo name",
+	)
 }
