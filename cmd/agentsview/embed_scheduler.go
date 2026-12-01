@@ -779,11 +779,13 @@ func setupVectorServing(
 	recallMgr := embeddingManager(
 		recallIX, database, encoders, cfg, vector.RecallIndexSpec().Name,
 	)
+	mgr.SearchEndpoint = queryEnc.Endpoint
+	recallMgr.SearchEndpoint = queryEnc.Endpoint
 	database.SetVectorSearcher(newSearcherAdapter(
-		ix, queryEnc, vectorSpace(cfg.Vector.Embeddings, gen),
+		ix, queryEnc.Encode, vectorSpace(cfg.Vector.Embeddings, gen),
 	))
 	database.SetRecallVectorSearcher(recallSearcherAdapter{
-		ix: recallIX, enc: queryEnc, database: database, cfg: cfg,
+		ix: recallIX, enc: queryEnc.Encode, database: database, cfg: cfg,
 	})
 	scheduler := newEmbedScheduler(
 		mgr, embedDebounceInterval, backstop, cfg.Vector.IncludeAutomated, idle,
@@ -904,11 +906,11 @@ func installDirectVectorSearcher(ctx context.Context, cfg config.Config, d *db.D
 	}
 	if ix != nil {
 		gen := vectorGeneration(cfg.Vector.Embeddings)
-		d.SetVectorSearcher(newSearcherAdapter(ix, enc, vectorSpace(cfg.Vector.Embeddings, gen)))
+		d.SetVectorSearcher(newSearcherAdapter(ix, enc.Encode, vectorSpace(cfg.Vector.Embeddings, gen)))
 	}
 	if recallIX != nil {
 		d.SetRecallVectorSearcher(recallSearcherAdapter{
-			ix: recallIX, enc: enc, database: d, cfg: cfg,
+			ix: recallIX, enc: enc.Encode, database: d, cfg: cfg,
 		})
 	}
 	return func() error {

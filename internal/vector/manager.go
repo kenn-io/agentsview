@@ -80,10 +80,11 @@ func validateBuildRequest(req BuildRequest) error {
 // their check-then-act refusal invariants (Missing coverage, the
 // active-generation check) hold under concurrent calls.
 type Manager struct {
-	ix            *Index
-	encoders      EncoderSet
-	gen           kitvec.Generation
-	resolveTarget func(context.Context) (BuildTarget, error)
+	SearchEndpoint func(context.Context) (string, error)
+	ix             *Index
+	encoders       EncoderSet
+	gen            kitvec.Generation
+	resolveTarget  func(context.Context) (BuildTarget, error)
 
 	// opMu serializes lifecycle operations: build starts (begin) and the
 	// whole of Activate/Retire. It is never held across a running build —
@@ -418,7 +419,11 @@ func (m *Manager) Shutdown() {
 // Generations delegates to the underlying Index, listing every generation
 // with its coverage of the current mirror.
 func (m *Manager) Generations(ctx context.Context) ([]GenerationInfo, error) {
-	return m.ix.Generations(ctx)
+	gens, err := m.ix.Generations(ctx)
+	if err == nil {
+		StampSearchEndpoint(ctx, gens, m.SearchEndpoint)
+	}
+	return gens, err
 }
 
 // Activate transitions the generation identified by id to active, retiring

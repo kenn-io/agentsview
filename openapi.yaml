@@ -9119,6 +9119,8 @@ components:
           type: integer
         model:
           type: string
+        search_endpoint:
+          type: string
         state:
           type: string
         store:

@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/embedmodel"
 	kitvec "go.kenn.io/kit/vector"
+	"go.kenn.io/kit/vector/sqlitevec"
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -793,7 +794,7 @@ func TestSearcherAdapterVersionMismatchedIndexReturnsSemanticUnavailable(t *test
 
 	enc, err := newVectorQueryEncoder(cfg.Vector.Embeddings, "")
 	require.NoError(t, err)
-	adapter := newSearcherAdapter(ix, enc, vectorSpace(
+	adapter := newSearcherAdapter(ix, enc.Encode, vectorSpace(
 		cfg.Vector.Embeddings, vectorGeneration(cfg.Vector.Embeddings),
 	))
 
@@ -958,6 +959,43 @@ func liveVectorServingFixture(t *testing.T, cfg config.Config, database *db.DB, 
 		cfg: cfg, database: database, serving: serving,
 		reload: func() (config.Config, error) { return cfg, nil },
 		push:   &vectorPushSource{cfg: cfg},
+	}
+}
+
+func TestServingReportsSearchEndpoint(t *testing.T) {
+	dataDir := t.TempDir()
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
+	ln, port := listenLoopback(t)
+	cfg := vectorTestConfig(dataDir)
+	cfg.Host, cfg.Port = "127.0.0.1", port
+	for _, spec := range []vector.IndexSpec{vector.MessageIndexSpec(), vector.RecallIndexSpec()} {
+		ix, err := vector.OpenSpec(t.Context(), cfg.Vector.ResolvedDBPath(dataDir), spec, false, cfg.Vector.Embeddings.MaxInputChars)
+		require.NoError(t, err)
+		_, err = ix.EnsureGeneration(t.Context(), vectorGeneration(cfg.Vector.Embeddings), sqlitevec.StateActive)
+		require.NoError(t, err)
+		require.NoError(t, ix.Close())
+	}
+	vs, err := setupVectorServing(t.Context(), cfg, database, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, vs.Close()) })
+	changed := cfg.Vector.Embeddings.Servers["local"]
+	changed.Endpoint = "https://example.com/changed"
+	cfg.Vector.Embeddings.Servers["local"] = changed
+	srv := server.New(cfg, database, nil, liveVectorServingFixture(t, cfg, database, vs).ServerOptions()...)
+	ts := startTestServer(t, ln, srv.Handler())
+	for _, store := range []string{"messages", "recall"} {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+"/api/v1/embeddings/generations?store="+store, nil)
+		require.NoError(t, err)
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		var body struct {
+			Generations []vector.GenerationInfo `json:"generations"`
+		}
+		require.NoError(t, json.UnmarshalRead(resp.Body, &body))
+		require.NoError(t, resp.Body.Close())
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		require.Len(t, body.Generations, 1)
+		assert.Equal(t, "http://127.0.0.1:1/v1", body.Generations[0].SearchEndpoint)
 	}
 }
 
@@ -1333,10 +1371,10 @@ func newLaggedRecallSearch(t *testing.T, maxLag int) laggedRecallSearch {
 	queryEncoder, err := newVectorQueryEncoder(cfg.Vector.Embeddings, "")
 	require.NoError(t, err)
 	searcher := recallSearcherAdapter{
-		ix: ix, enc: queryEncoder, database: database, cfg: cfg,
+		ix: ix, enc: queryEncoder.Encode, database: database, cfg: cfg,
 	}
 	return laggedRecallSearch{
-		database: database, mgr: mgr, searcher: searcher, queryEncoder: queryEncoder,
+		database: database, mgr: mgr, searcher: searcher, queryEncoder: queryEncoder.Encode,
 	}
 }
 

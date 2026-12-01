@@ -805,6 +805,11 @@ STORE     ID  STATE   MODEL             DIM  EMBEDDED  MISSING  FINGERPRINT
 messages  1   active  nomic-embed-text  768  482       0        3f2a9c1e0b7d
 ```
 
+Run `agentsview index embeddings list --format json` to see `search_endpoint` on
+the active generation, for example `https://embeddings.example.com/v1`. It is
+the server search uses, without credentials. The field is omitted when the
+endpoint is unknown.
+
 Generations move from **building** to **active** to **retired**. A first build
 activates automatically once it reaches full coverage.
 

@@ -259,7 +259,7 @@ func TestNewVectorEncoderWiresOllamaCPUFallback(t *testing.T) {
 	}, "local", embedconfig.RoleDocument, false)
 	require.NoError(t, err)
 
-	out, err := enc(t.Context(), []string{"alpha"})
+	out, err := enc.Encode(t.Context(), []string{"alpha"})
 	require.NoError(t, err)
 	assert.Equal(t, [][]float32{{1, 2, 3}}, out)
 	assert.Equal(t, int32(3), nativeCalls.Load())
@@ -452,6 +452,7 @@ func TestEmbeddingsListJSONFormat(t *testing.T) {
 	require.Len(t, body.Generations, 1)
 	assert.Equal(t, "active", body.Generations[0].State)
 	assert.Equal(t, "messages", body.Generations[0].Store)
+	assert.Equal(t, "http://127.0.0.1:1", body.Generations[0].SearchEndpoint)
 }
 
 // TestEmbeddingsListEmptyIndexReturnsNoRows asserts `embeddings list`
@@ -1396,7 +1397,7 @@ func TestEmbeddingsListDispatchesToDaemon(t *testing.T) {
 			_ = json.MarshalWrite(w, map[string]any{
 				"generations": []vector.GenerationInfo{{
 					ID: 1, State: "active", Model: "daemon-model", Dimension: 3,
-					Fingerprint: "abcdef0123456789", Embedded: 7,
+					Fingerprint: "abcdef0123456789", Embedded: 7, SearchEndpoint: "https://example.com/v1",
 				}},
 			})
 		},
@@ -1405,12 +1406,12 @@ func TestEmbeddingsListDispatchesToDaemon(t *testing.T) {
 	cmd := newEmbeddingsListCommand()
 	var out bytes.Buffer
 	cmd.SetOut(&out)
-	cmd.SetArgs(nil)
+	cmd.SetArgs([]string{"--format", "json"})
 	require.NoError(t, cmd.Execute())
 
 	assert.True(t, listCalled.Load(), "list must route through the daemon endpoint")
 	assert.Contains(t, out.String(), "daemon-model")
-	assert.Contains(t, out.String(), "abcdef012345")
+	assert.Contains(t, out.String(), `"search_endpoint":"https://example.com/v1"`)
 	assert.NoFileExists(t, filepath.Join(dataDir, "vectors.db"),
 		"daemon-dispatched list must not open vectors.db directly")
 }
@@ -1636,7 +1637,7 @@ func TestEmbeddingsSwitchKitResetRecipe(t *testing.T) {
 	assert.Empty(t, cfg.Vector.Embeddings.InputSuffix)
 	document, err := newVectorEncoder(cfg.Vector.Embeddings, "", embedconfig.RoleDocument, false)
 	require.NoError(t, err)
-	_, err = document(t.Context(), []string{"hello"})
+	_, err = document.Encode(t.Context(), []string{"hello"})
 	require.NoError(t, err)
 	require.Len(t, inputs, 2)
 	assert.Equal(t, embedconfig.RoleQuery, inputs[0].Role)

@@ -159,7 +159,7 @@ func TestKitMigrationReusesExistingGenerationForIndexingAndSearch(t *testing.T) 
 
 	queryEncoder, err := newVectorQueryEncoder(cfg.Vector.Embeddings, "")
 	require.NoError(t, err)
-	searcher := newSearcherAdapter(ix, queryEncoder, space)
+	searcher := newSearcherAdapter(ix, queryEncoder.Encode, space)
 	hits, err := dbtest.SemanticSearch(ctx, searcher, "hello", 10)
 	require.NoError(t, err, "the stored generation is not reported stale")
 	assert.Len(t, hits, 3)
