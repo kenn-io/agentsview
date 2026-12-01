@@ -900,11 +900,15 @@ actions-lock-check: gh-actions-lock-install
 lint-workflow-retries:
 	GOOS= GOARCH= $(KIT_TOOL) kennlint workflow-retries
 
-SCOPED_UPGRADE_SYNC_RUN ?= TestScopedUpgradeRefreshesRecentFilesFirst|TestSortDiscoveredFilesKeepsAgentRecency|TestFirstImportRefreshesWhileOlderSessionsAreWritten|TestFirstImportNewestWaveSurvivesListingFailure|TestSyncPiebaldSingleBulkAndIncremental|TestSyncPiebaldLegacySchema
+SCOPED_UPGRADE_SYNC_RUN ?= TestScopedUpgradeRefreshesRecentFilesFirst|TestScopedUpgradeDoesNotRetryFailedDatabaseSource|TestScopedUpgradePrioritizesRecentZCode|TestScopedUpgradePrioritizesClaudeCompanionChange|TestSortDiscoveredFilesKeepsAgentRecency|TestSortDiscoveredFilesIncludesClaudeCompanion|TestDiscoveredFileWatermarkCutoffRequiresLiveCapture|TestFirstImportRefreshesWhileOlderSessionsAreWritten|TestFirstImportNewestWaveSurvivesListingFailure|TestSyncPiebaldSingleBulkAndIncremental|TestSyncPiebaldLegacySchema
+SCOPED_UPGRADE_PARSER_RUN ?= TestOpenCodeProviderSQLiteFingerprintUsesDiscoveryMeta|TestZCodeDiscoveryOrdersBySessionActivity|TestZCodeFingerprintTracksDBMtimeForUsageOnlyChanges
 
-.PHONY: test-scoped-upgrade-sync
-test-scoped-upgrade-sync: pricing-snapshot ensure-embed-dir
+.PHONY: test-scoped-upgrade-sync test-scoped-upgrade-sync-cases test-scoped-upgrade-parser
+test-scoped-upgrade-sync-cases: pricing-snapshot ensure-embed-dir
 	go test $(GO_TEST_P_FLAG) -tags "fts5" ./internal/sync -run '^($(SCOPED_UPGRADE_SYNC_RUN))$$' -count=1
 
-	go test $(GO_TEST_P_FLAG) -tags "fts5" ./internal/parser -run '^TestOpenCodeProviderSQLiteFingerprintUsesDiscoveryMeta$$' -count=1
+test-scoped-upgrade-parser: pricing-snapshot ensure-embed-dir
+	go test $(GO_TEST_P_FLAG) -tags "fts5" ./internal/parser -run '^($(SCOPED_UPGRADE_PARSER_RUN))$$' -count=1
+
+test-scoped-upgrade-sync: test-scoped-upgrade-sync-cases test-scoped-upgrade-parser
 	go test $(GO_TEST_P_FLAG) -tags "fts5" ./cmd/agentsview -run '^(TestSyncWorkerStreamsScopedUpgradeRefresh|TestWorkerSyncRelaysSessionRefreshBeforeCompletion)$$' -count=1

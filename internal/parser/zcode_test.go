@@ -2,6 +2,7 @@ package parser
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -914,6 +915,24 @@ func TestZCodeFingerprintTracksDBMtimeForUsageOnlyChanges(t *testing.T) {
 	fingerprint, err := provider.Fingerprint(t.Context(), sources[0])
 	require.NoError(t, err)
 	assert.Equal(t, dbMtime.UnixNano(), fingerprint.MTimeNS)
+}
+
+func TestZCodeDiscoveryOrdersBySessionActivity(t *testing.T) {
+	fixture := newZCodeTestFixture(t)
+	for i, updated := range []string{"2024-01-01T00:00:00Z", "2025-01-01T00:00:00Z"} {
+		fixture.insertSession(t, fmt.Sprintf("session-%d", i), "/project", "session", updated, updated, "", "")
+	}
+	physical := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
+	require.NoError(t, os.Chtimes(fixture.DBPath, physical, physical))
+	provider, ok := NewProvider(AgentZCode, ProviderConfig{Roots: []string{fixture.CLIRoot}})
+	require.True(t, ok)
+	sources, err := provider.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, sources, 2)
+	assert.Less(t, sources[0].DiscoveryMTimeNS, sources[1].DiscoveryMTimeNS)
+	fingerprint, err := provider.Fingerprint(t.Context(), sources[0])
+	require.NoError(t, err)
+	assert.Equal(t, physical.UnixNano(), fingerprint.MTimeNS)
 }
 
 func TestZCodeFingerprintIgnoresShmIndexMtime(t *testing.T) {

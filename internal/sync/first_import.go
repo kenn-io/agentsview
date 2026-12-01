@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"slices"
 	"strings"
@@ -97,7 +98,7 @@ func (e *Engine) firstImportSelect(ctx context.Context, files []parser.Discovere
 	}
 	err := e.forEachFirstImportDBFile(ctx, scope, func(file parser.DiscoveredFile) {
 		candidates = append(candidates, firstImportCandidate{firstImportSource{file.Agent, file.Path}, max(file.ProviderSource.DiscoveryMTimeNS, 0)})
-	})
+	}, nil)
 	if err != nil {
 		return err
 	}
@@ -124,7 +125,7 @@ func (e *Engine) firstImportSelect(ctx context.Context, files []parser.Discovere
 	return nil
 }
 
-func (e *Engine) forEachFirstImportDBFile(ctx context.Context, scope *rootSyncScope, visit func(parser.DiscoveredFile)) error {
+func (e *Engine) forEachFirstImportDBFile(ctx context.Context, scope *rootSyncScope, visit func(parser.DiscoveredFile), done func(parser.AgentType, error)) error {
 	for _, agent := range []parser.AgentType{parser.AgentWarp, parser.AgentForge, parser.AgentPiebald, parser.AgentZCode, parser.AgentGoose, parser.AgentCrush} {
 		var roots []string
 		for _, root := range e.sources().agentDirs[agent] {
@@ -139,13 +140,20 @@ func (e *Engine) forEachFirstImportDBFile(ctx context.Context, scope *rootSyncSc
 		provider := factory.NewProvider(parser.ProviderConfig{Roots: roots, Machine: e.machine, SourceMachines: e.sources().sourceMachines[agent]})
 		discoverer, ok := provider.(parser.StreamingDiscoverer)
 		if !ok || provider.Capabilities().Source.StreamingDiscovery != parser.CapabilitySupported {
+			if done != nil {
+				done(agent, fmt.Errorf("sync %s: provider lacks streaming discovery", agent))
+			}
 			continue
 		}
-		if err := discoverer.DiscoverEach(ctx, func(source parser.SourceRef) error {
+		err := discoverer.DiscoverEach(ctx, func(source parser.SourceRef) error {
 			path := providerDiscoveredPath(source)
 			visit(parser.DiscoveredFile{Agent: agent, Path: path, Machine: e.machineForProviderSource(agent, source, path), ProviderSource: &source, ProviderProcess: true})
 			return ctx.Err()
-		}); err != nil {
+		})
+		if done != nil {
+			done(agent, err)
+		}
+		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}

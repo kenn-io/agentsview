@@ -371,11 +371,17 @@ func TestFirstImportClearsMarkerAfterSourceFailure(t *testing.T) {
 
 type countingDBProvider struct {
 	parser.Provider
-	unchanged *atomic.Int32
+	unchanged  *atomic.Int32
+	discovered *atomic.Int32
 }
 
 func (p countingDBProvider) DiscoverEach(ctx context.Context, yield func(parser.SourceRef) error) error {
-	return p.Provider.(parser.StreamingDiscoverer).DiscoverEach(ctx, yield)
+	return p.Provider.(parser.StreamingDiscoverer).DiscoverEach(ctx, func(source parser.SourceRef) error {
+		if p.discovered != nil {
+			p.discovered.Add(1)
+		}
+		return yield(source)
+	})
 }
 
 func (p countingDBProvider) Fingerprint(ctx context.Context, source parser.SourceRef) (parser.SourceFingerprint, error) {
@@ -387,11 +393,12 @@ func (p countingDBProvider) Fingerprint(ctx context.Context, source parser.Sourc
 
 type countingDBFactory struct {
 	parser.ProviderFactory
-	unchanged *atomic.Int32
+	unchanged  *atomic.Int32
+	discovered *atomic.Int32
 }
 
 func (f countingDBFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
-	return countingDBProvider{f.ProviderFactory.NewProvider(cfg), f.unchanged}
+	return countingDBProvider{f.ProviderFactory.NewProvider(cfg), f.unchanged, f.discovered}
 }
 
 func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
@@ -420,7 +427,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	gooseFactory, ok := parser.ProviderFactoryByType(parser.AgentGoose)
 	require.True(t, ok)
 	var unchangedChecks atomic.Int32
-	factories := []parser.ProviderFactory{claudeFactory, countingDBFactory{forgeFactory, &unchangedChecks}, gooseFactory}
+	factories := []parser.ProviderFactory{claudeFactory, countingDBFactory{ProviderFactory: forgeFactory, unchanged: &unchangedChecks}, gooseFactory}
 	archive := openTestDB(t)
 	engine := NewEngine(t.Context(), archive, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}, parser.AgentForge: {forgeRoot}, parser.AgentGoose: {gooseRoot}}, SourceMachines: map[parser.AgentType]map[string]string{parser.AgentForge: {forgeRoot: "archivebox"}}, Machine: "local", DeferStartupMaintenance: true, ProviderFactories: factories,
@@ -552,6 +559,62 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	assert.Equal(t, "Changed at same time", name)
 }
 
+func TestScopedUpgradeDoesNotRetryFailedDatabaseSource(t *testing.T) {
+	root := t.TempDir()
+	path := writeProcessProviderForgeDB(t, root)
+	source, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	defer source.Close()
+	for _, id := range []string{"conv-002", "conv-003"} {
+		_, err = source.ExecContext(t.Context(), `INSERT INTO conversations SELECT ?, title, workspace_id, REPLACE(context, 'conv-001', ?), created_at, updated_at, metrics FROM conversations WHERE conversation_id='conv-001'`, id, id)
+		require.NoError(t, err)
+	}
+	factory, ok := parser.ProviderFactoryByType(parser.AgentForge)
+	require.True(t, ok)
+	var fingerprints, discovered atomic.Int32
+	archive := openTestDB(t)
+	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentForge: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{countingDBFactory{ProviderFactory: factory, unchanged: &fingerprints, discovered: &discovered}}})
+	t.Cleanup(engine.Close)
+	engine.workerCountOverride = 1
+	initial := engine.SyncAll(t.Context(), nil)
+	require.Zero(t, initial.Failed)
+	discovered.Store(0)
+	fingerprints.Store(0)
+	_, err = source.ExecContext(t.Context(), `UPDATE conversations SET context=REPLACE(context, 'Run provider process.', 'Changed source.'), updated_at='2030-01-01 00:00:00' WHERE conversation_id='conv-001'`)
+	require.NoError(t, err)
+	require.NoError(t, archive.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `UPDATE sessions SET data_version=? WHERE id='forge:conv-001';
+			INSERT OR REPLACE INTO stats(key,value) VALUES('scoped_upgrade_pending',1);
+			CREATE TRIGGER fail_forge_insert BEFORE INSERT ON messages WHEN NEW.session_id='forge:conv-001' BEGIN SELECT RAISE(ABORT,'blocked'); END;
+			CREATE TRIGGER fail_forge_update BEFORE UPDATE ON messages WHEN NEW.session_id='forge:conv-001' BEGIN SELECT RAISE(ABORT,'blocked'); END`, db.CurrentDataVersion()-1)
+		return err
+	}))
+	stats := engine.SyncAll(t.Context(), nil)
+	assert.Equal(t, 1, stats.Failed)
+	assert.EqualValues(t, 3, discovered.Load())
+	assert.EqualValues(t, 2, fingerprints.Load())
+	pending, err := archive.ScopedUpgradePending(t.Context())
+	require.NoError(t, err)
+	assert.True(t, pending)
+	messages, err := archive.GetAllMessages(t.Context(), "forge:conv-001")
+	require.NoError(t, err)
+	require.NotEmpty(t, messages)
+	assert.Equal(t, "Run provider process.", messages[0].Content)
+	require.NoError(t, archive.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `DROP TRIGGER fail_forge_insert; DROP TRIGGER fail_forge_update`)
+		return err
+	}))
+	retry := engine.SyncAll(t.Context(), nil)
+	assert.Zero(t, retry.Failed)
+	pending, err = archive.ScopedUpgradePending(t.Context())
+	require.NoError(t, err)
+	assert.False(t, pending)
+	messages, err = archive.GetAllMessages(t.Context(), "forge:conv-001")
+	require.NoError(t, err)
+	require.NotEmpty(t, messages)
+	assert.Equal(t, "Changed source.", messages[0].Content)
+}
+
 func TestSortDiscoveredFilesKeepsAgentRecency(t *testing.T) {
 	files := []parser.DiscoveredFile{
 		{Agent: parser.AgentClaude, Path: "same", ProviderSource: &parser.SourceRef{DiscoveryMTimeNS: 30}},
@@ -562,4 +625,155 @@ func TestSortDiscoveredFilesKeepsAgentRecency(t *testing.T) {
 	assert.Equal(t, []string{"same", "middle", "same"}, []string{files[0].Path, files[1].Path, files[2].Path})
 	assert.Equal(t, parser.AgentClaude, files[0].Agent)
 	assert.Equal(t, parser.AgentCodex, files[2].Agent)
+}
+
+func TestSortDiscoveredFilesIncludesClaudeCompanion(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "project", "parent", "subagents")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	var files []parser.DiscoveredFile
+	for _, id := range []string{"old", "recent"} {
+		path := filepath.Join(dir, "agent-"+id+".jsonl")
+		require.NoError(t, os.WriteFile(path, []byte("{}\n"), 0o600))
+		meta := filepath.Join(dir, "agent-"+id+".meta.json")
+		require.NoError(t, os.WriteFile(meta, []byte(`{"description":"title"}`), 0o600))
+		when := time.Now().Add(time.Hour)
+		if id == "recent" {
+			when = when.Add(time.Hour)
+		}
+		require.NoError(t, os.Chtimes(meta, when, when))
+		files = append(files, parser.DiscoveredFile{Agent: parser.AgentClaude, Path: path, ProviderSource: &parser.SourceRef{DiscoveryMTimeNS: 1}})
+	}
+	sortDiscoveredFilesByMtime(t.Context(), files)
+	assert.Contains(t, files[0].Path, "agent-recent.jsonl")
+}
+
+func TestScopedUpgradePrioritizesClaudeCompanionChange(t *testing.T) {
+	root := t.TempDir()
+	project := filepath.Join(root, "project")
+	require.NoError(t, os.MkdirAll(project, 0o755))
+	for i := range 130 {
+		writeFirstImportClaudeSession(t, project, i, time.Now().Add(time.Hour))
+	}
+	dir := filepath.Join(project, "parent", "subagents")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	transcript := filepath.Join(dir, "agent-sub1.jsonl")
+	content := `{"parentUuid":null,"isSidechain":true,"agentId":"sub1","type":"user","timestamp":"2024-01-01T00:00:00Z","uuid":"u1","sessionId":"parent","message":{"role":"user","content":"Check this"}}` + "\n"
+	require.NoError(t, os.WriteFile(transcript, []byte(content), 0o600))
+	meta := filepath.Join(dir, "agent-sub1.meta.json")
+	require.NoError(t, os.WriteFile(meta, []byte(`{"description":"Old title"}`), 0o600))
+	archive := openTestDB(t)
+	refresh := make(chan struct{}, 1)
+	release := make(chan struct{})
+	defer close(release)
+	var enabled atomic.Bool
+	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", Emitter: emitterFunc(func(scope string) {
+		if enabled.Load() && scope == "sessions" {
+			select {
+			case refresh <- struct{}{}:
+				select {
+				case <-release:
+				case <-t.Context().Done():
+				}
+			default:
+			}
+		}
+	})})
+	t.Cleanup(engine.Close)
+	engine.workerCountOverride = 1
+	require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
+	require.NoError(t, os.WriteFile(meta, []byte(`{"description":"Recent title"}`), 0o600))
+	when := time.Now().Add(2 * time.Hour)
+	require.NoError(t, os.Chtimes(meta, when, when))
+	require.NoError(t, archive.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `UPDATE sessions SET data_version=? WHERE agent='claude'; INSERT OR REPLACE INTO stats(key,value) VALUES('scoped_upgrade_pending',1)`, db.CurrentDataVersion()-1)
+		return err
+	}))
+	enabled.Store(true)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan SyncStats, 1)
+	go func() { done <- engine.SyncAll(ctx, nil) }()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(30 * time.Second):
+			assert.Fail(t, "sync did not stop")
+		}
+	})
+	select {
+	case <-refresh:
+	case <-time.After(30 * time.Second):
+		require.FailNow(t, "no committed batch")
+	}
+	name, found, err := archive.GetSessionName(t.Context(), "agent-sub1")
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, "Recent title", name)
+}
+
+func TestScopedUpgradePrioritizesRecentZCode(t *testing.T) {
+	root := t.TempDir()
+	path := writeProcessProviderZCodeDB(t, root)
+	source, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	defer source.Close()
+	_, err = source.ExecContext(t.Context(), `UPDATE session SET time_updated='2025-01-01T00:00:00Z' WHERE id='session-001'`)
+	require.NoError(t, err)
+	for i := 2; i <= 105; i++ {
+		id, message := fmt.Sprintf("session-%03d", i), fmt.Sprintf("msg-%03d", i)
+		updated := fmt.Sprintf("2025-01-01T00:%02d:%02dZ", i/60, i%60)
+		_, err = source.ExecContext(t.Context(), `INSERT INTO session SELECT ?,project_id,workspace_id,directory,title,time_created,? FROM session WHERE id='session-001';
+			INSERT INTO message SELECT ?,?,time_created,data FROM message WHERE id='msg-1';
+			INSERT INTO part SELECT ?,?,?,data FROM part WHERE id='part-1'`, id, updated, message, id, "part-"+id, message, id)
+		require.NoError(t, err)
+	}
+	archive := openTestDB(t)
+	refresh := make(chan struct{}, 1)
+	release := make(chan struct{})
+	defer close(release)
+	var enabled atomic.Bool
+	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentZCode: {root}}, Machine: "local", Emitter: emitterFunc(func(scope string) {
+		if enabled.Load() && scope == "sessions" {
+			select {
+			case refresh <- struct{}{}:
+				select {
+				case <-release:
+				case <-t.Context().Done():
+				}
+			default:
+			}
+		}
+	})})
+	t.Cleanup(engine.Close)
+	engine.workerCountOverride = 1
+	require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
+	_, err = source.ExecContext(t.Context(), `UPDATE part SET data='{"type":"text","text":"Current text"}' WHERE id='part-session-105'`)
+	require.NoError(t, err)
+	physical := time.Now().Add(time.Hour)
+	require.NoError(t, os.Chtimes(path, physical, physical))
+	require.NoError(t, archive.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `UPDATE sessions SET data_version=? WHERE agent='zcode'; INSERT OR REPLACE INTO stats(key,value) VALUES('scoped_upgrade_pending',1)`, db.CurrentDataVersion()-1)
+		return err
+	}))
+	enabled.Store(true)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan SyncStats, 1)
+	go func() { done <- engine.SyncAll(ctx, nil) }()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(30 * time.Second):
+			assert.Fail(t, "sync did not stop")
+		}
+	})
+	select {
+	case <-refresh:
+	case <-time.After(30 * time.Second):
+		require.FailNow(t, "no committed batch")
+	}
+	messages, err := archive.GetAllMessages(t.Context(), "zcode:session-105")
+	require.NoError(t, err)
+	require.NotEmpty(t, messages)
+	assert.Equal(t, "Current text", messages[0].Content)
 }

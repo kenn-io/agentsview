@@ -392,12 +392,24 @@ func sortDiscoveredFilesByMtime(ctx context.Context, files []parser.DiscoveredFi
 }
 
 func discoveredFileOrderingMtime(ctx context.Context, file parser.DiscoveredFile) int64 {
-	if mtime, ok := parseDiffDiscoveryMtime(file); ok {
-		return mtime
+	mtime, ok := parseDiffDiscoveryMtime(file)
+	if !ok && file.ProviderSource != nil {
+		mtime, ok = parser.SourceWatermarkOnlyMTimeNS(*file.ProviderSource)
 	}
-	mtime, err := discoveredFileMtime(ctx, file)
-	if err != nil {
-		return 0
+	if !ok {
+		if strings.HasPrefix(file.Path, "s3://") {
+			return file.SourceMtime
+		}
+		var err error
+		mtime, err = discoveredFileMtime(ctx, file)
+		if err != nil {
+			return 0
+		}
+	}
+	if file.Agent == parser.AgentClaude && !strings.HasPrefix(file.Path, "s3://") {
+		if companionMtime, err := claudeSubagentMetaEffectiveMtime(ctx, file.Path, mtime); err == nil {
+			mtime = companionMtime
+		}
 	}
 	return mtime
 }

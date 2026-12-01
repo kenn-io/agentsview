@@ -6668,9 +6668,21 @@ func (e *Engine) syncAllLocked(
 		}
 	}
 	earlyDBCounts := make(map[parser.AgentType]int)
+	var scopedDB map[parser.AgentType]*scopedDBDiscovery
 	if orderedFirstImport || pendingUpgrade {
+		if pendingUpgrade {
+			scopedDB = make(map[parser.AgentType]*scopedDBDiscovery)
+		}
+		var dbFiles []parser.DiscoveredFile
 		err := e.forEachFirstImportDBFile(ctx, scope, func(file parser.DiscoveredFile) {
-			if pendingUpgrade && e.db.GetDataVersionByAgentPath(ctx, e.effectiveSourcePath(file.Path), string(file.Agent)) >= db.CurrentDataVersion() {
+			if pendingUpgrade {
+				dbFiles = append(dbFiles, file)
+				group := scopedDB[file.Agent]
+				if group == nil {
+					group = &scopedDBDiscovery{}
+					scopedDB[file.Agent] = group
+				}
+				group.sources = append(group.sources, *file.ProviderSource)
 				return
 			}
 			if wave == nil || !wave.partial {
@@ -6679,9 +6691,37 @@ func (e *Engine) syncAllLocked(
 			} else if _, ok := wave.selected[firstImportSource{file.Agent, file.Path}]; ok {
 				all = append(all, file)
 			}
+		}, func(agent parser.AgentType, err error) {
+			if pendingUpgrade {
+				if scopedDB[agent] == nil {
+					scopedDB[agent] = &scopedDBDiscovery{}
+				}
+				scopedDB[agent].err = err
+			}
 		})
 		if err != nil {
 			return SyncStats{Aborted: true, Warnings: []string{err.Error()}}
+		}
+		if pendingUpgrade && len(dbFiles) > 0 {
+			agents, paths := scopedDBSnapshotInputs(e, dbFiles)
+			snapshot, err := e.db.LoadSourceFreshnessSnapshot(ctx, agents, paths)
+			if err != nil {
+				return SyncStats{Aborted: true, Warnings: []string{err.Error()}}
+			}
+			staleIdentities := e.staleDataVersionIdentitySet(ctx)
+			for _, file := range dbFiles {
+				_, version, active, found := snapshot.State(string(file.Agent), e.effectiveSourcePath(file.Path))
+				if found && active && version >= db.CurrentDataVersion() && !e.pathInStaleIdentitySet(staleIdentities, file.Agent, file.Path) {
+					continue
+				}
+				group := scopedDB[file.Agent]
+				if group.early == nil {
+					group.early = make(map[string]struct{})
+				}
+				group.early[file.Path] = struct{}{}
+				all = append(all, file)
+				earlyDBCounts[file.Agent]++
+			}
 		}
 	}
 
@@ -6778,6 +6818,26 @@ func (e *Engine) syncAllLocked(
 		stats.Aborted = true
 		return stats
 	}
+	if pendingUpgrade && len(scopedDB) > 0 {
+		var earlyFiles []parser.DiscoveredFile
+		for agent, group := range scopedDB {
+			for path := range group.early {
+				earlyFiles = append(earlyFiles, parser.DiscoveredFile{Agent: agent, Path: path})
+			}
+		}
+		if len(earlyFiles) > 0 {
+			agents, paths := scopedDBSnapshotInputs(e, earlyFiles)
+			snapshot, err := e.db.LoadSourceFreshnessSnapshot(ctx, agents, paths)
+			if err != nil {
+				stats.Aborted = true
+				stats.Warnings = append(stats.Warnings, err.Error())
+				return stats
+			}
+			for _, group := range scopedDB {
+				group.after = snapshot
+			}
+		}
+	}
 
 	dbProgress := Progress{
 		Phase:           PhaseSyncing,
@@ -6830,7 +6890,7 @@ func (e *Engine) syncAllLocked(
 		currentDBAgent = parser.AgentWarp
 		if e.syncProviderDBBackedAgent(
 			ctx, parser.AgentWarp, "warp",
-			writeMode, verbose, scope, &stats, advanceDBProgress,
+			writeMode, verbose, scope, &stats, advanceDBProgress, scopedDB[parser.AgentWarp],
 		) {
 			stats.Aborted = true
 			return stats
@@ -6840,7 +6900,7 @@ func (e *Engine) syncAllLocked(
 		currentDBAgent = parser.AgentForge
 		if e.syncProviderDBBackedAgent(
 			ctx, parser.AgentForge, "forge",
-			writeMode, verbose, scope, &stats, advanceDBProgress,
+			writeMode, verbose, scope, &stats, advanceDBProgress, scopedDB[parser.AgentForge],
 		) {
 			stats.Aborted = true
 			return stats
@@ -6850,7 +6910,7 @@ func (e *Engine) syncAllLocked(
 		currentDBAgent = parser.AgentPiebald
 		if e.syncProviderDBBackedAgent(
 			ctx, parser.AgentPiebald, "piebald",
-			writeMode, verbose, scope, &stats, advanceDBProgress,
+			writeMode, verbose, scope, &stats, advanceDBProgress, scopedDB[parser.AgentPiebald],
 		) {
 			stats.Aborted = true
 			return stats
@@ -6860,7 +6920,7 @@ func (e *Engine) syncAllLocked(
 		currentDBAgent = parser.AgentZCode
 		if e.syncProviderDBBackedAgent(
 			ctx, parser.AgentZCode, "zcode",
-			writeMode, verbose, scope, &stats, advanceDBProgress,
+			writeMode, verbose, scope, &stats, advanceDBProgress, scopedDB[parser.AgentZCode],
 		) {
 			stats.Aborted = true
 			return stats
@@ -6870,7 +6930,7 @@ func (e *Engine) syncAllLocked(
 		currentDBAgent = parser.AgentGoose
 		if e.syncProviderDBBackedAgent(
 			ctx, parser.AgentGoose, "goose",
-			writeMode, verbose, scope, &stats, advanceDBProgress,
+			writeMode, verbose, scope, &stats, advanceDBProgress, scopedDB[parser.AgentGoose],
 		) {
 			stats.Aborted = true
 			return stats
@@ -6880,7 +6940,7 @@ func (e *Engine) syncAllLocked(
 		currentDBAgent = parser.AgentCrush
 		if e.syncProviderDBBackedAgent(
 			ctx, parser.AgentCrush, "crush",
-			writeMode, verbose, scope, &stats, advanceDBProgress,
+			writeMode, verbose, scope, &stats, advanceDBProgress, scopedDB[parser.AgentCrush],
 		) {
 			stats.Aborted = true
 			return stats
@@ -6943,7 +7003,7 @@ func (e *Engine) syncAllLocked(
 		e.recordSyncFinished(ctx)
 	}
 	// Only a full, authoritative pass has visited every affected source.
-	if recordSyncState && since.IsZero() && !e.ephemeral &&
+	if recordSyncState && since.IsZero() && !e.ephemeral && stats.Failed == 0 &&
 		startupReconciliationSucceeded(ctx, stats, nil) {
 		if err := e.db.CompleteScopedUpgrade(ctx); err != nil {
 			log.Printf("persist scoped upgrade completion: %v", err)
@@ -7713,6 +7773,27 @@ func (e *Engine) expandSourceBaselinesByStoredAttribution(
 	return candidates, admitted, nil
 }
 
+type scopedDBDiscovery struct {
+	sources []parser.SourceRef
+	err     error
+	early   map[string]struct{}
+	after   *db.SourceFreshnessSnapshot
+}
+
+func scopedDBSnapshotInputs(e *Engine, files []parser.DiscoveredFile) ([]parser.AgentType, []string) {
+	var agents []parser.AgentType
+	var paths []string
+	seen := make(map[parser.AgentType]bool)
+	for _, file := range files {
+		if !seen[file.Agent] {
+			agents = append(agents, file.Agent)
+			seen[file.Agent] = true
+		}
+		paths = append(paths, e.effectiveSourcePath(file.Path))
+	}
+	return agents, paths
+}
+
 // syncProviderDBBacked enumerates a DB-backed provider's sources, parses only
 // the changed ones through the provider facade, and flushes each source before
 // parsing the next. Change detection compares the provider fingerprint mtime
@@ -7720,7 +7801,7 @@ func (e *Engine) expandSourceBaselinesByStoredAttribution(
 // current, reproducing the legacy *PendingSessionIDs behavior.
 func (e *Engine) syncProviderDBBacked(
 	ctx context.Context, agent parser.AgentType, scope *rootSyncScope,
-	flush func([]pendingWrite) bool,
+	flush func([]pendingWrite) bool, cached *scopedDBDiscovery,
 ) (int, int, error) {
 	roots := make([]string, 0, len(e.sources().agentDirs[agent]))
 	for _, dir := range e.sources().agentDirs[agent] {
@@ -7803,7 +7884,7 @@ func (e *Engine) syncProviderDBBacked(
 	if agent == parser.AgentPiebald {
 		piebaldPruneRoots = piebaldAuthoritativeRoots(roots, os.Stat)
 	}
-	err := discoverer.DiscoverEach(ctx, func(source parser.SourceRef) error {
+	visit := func(source parser.SourceRef) error {
 		discovered++
 		if agent == parser.AgentPiebald {
 			if key, _, ok := piebaldFailureSourcePaths(source); ok {
@@ -7812,6 +7893,15 @@ func (e *Engine) syncProviderDBBacked(
 		}
 		if wave != nil && wave.partial {
 			if _, ok := wave.selected[firstImportSource{agent, providerDiscoveredPath(source)}]; !ok {
+				return nil
+			}
+		}
+		if cached != nil {
+			if _, attempted := cached.early[providerDiscoveredPath(source)]; attempted {
+				_, version, active, found := cached.after.State(string(agent), e.effectiveSourcePath(providerDiscoveredPath(source)))
+				if found && active && version >= db.CurrentDataVersion() {
+					return queueBaseline(source)
+				}
 				return nil
 			}
 		}
@@ -7894,7 +7984,20 @@ func (e *Engine) syncProviderDBBacked(
 			}
 		}
 		return ctx.Err()
-	})
+	}
+	var err error
+	if cached == nil {
+		err = discoverer.DiscoverEach(ctx, visit)
+	} else {
+		for _, source := range cached.sources {
+			if err = visit(source); err != nil {
+				break
+			}
+		}
+		if err == nil {
+			err = cached.err
+		}
+	}
 	if err != nil {
 		log.Printf("sync %s: %v", agent, err)
 		return discovered, sourceFailures, err
@@ -7974,7 +8077,7 @@ func (e *Engine) syncProviderDBBackedAgent(
 	ctx context.Context, agent parser.AgentType, label string,
 	writeMode syncWriteMode, verbose bool, scope *rootSyncScope,
 	stats *SyncStats,
-	advanceDBProgress func(total, indexedMessages int),
+	advanceDBProgress func(total, indexedMessages int), cached *scopedDBDiscovery,
 ) bool {
 	start := time.Now()
 	useWorktreeResolver := agent != parser.AgentPiebald
@@ -8042,7 +8145,7 @@ func (e *Engine) syncProviderDBBackedAgent(
 		return complete
 	}
 	discovered, sourceFailures, discoveryErr := e.syncProviderDBBacked(
-		ctx, agent, scope, flush,
+		ctx, agent, scope, flush, cached,
 	)
 	for range sourceFailures {
 		stats.recordProviderProcessingFailure()
