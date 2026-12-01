@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"strconv"
 	"syscall"
+
+	"go.kenn.io/agentsview/internal/httputil"
 )
 
 // Transports outside this package classify their own errors through these
@@ -34,8 +36,7 @@ type remoteRefusalError interface {
 // Temporary and server errors fail the pass so a later pass can retry.
 func isRemoteRefusal(err error) bool {
 	if status, ok := errors.AsType[*StatusError](err); ok {
-		return status.Code != http.StatusRequestTimeout && status.Code != http.StatusTooManyRequests &&
-			(status.Code < 500 || status.Code >= 600 || status.Code == http.StatusNotImplemented)
+		return status.Code >= 600 || !httputil.IsTransientStatus(status.Code)
 	}
 	refusal, ok := errors.AsType[remoteRefusalError](err)
 	return ok && refusal.RemoteRefused()

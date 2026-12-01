@@ -180,7 +180,6 @@ func TestRemoteSyncAppliesAChangeTooLargeToHoldInMemory(t *testing.T) {
 	}{
 		{"in delta batches", 0, 2},
 		{"from the full archive after a refused delta", 400, 1},
-		{"server error", 500, 2},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -223,29 +222,11 @@ func TestRemoteSyncAppliesAChangeTooLargeToHoldInMemory(t *testing.T) {
 				Host: "devbox", DataDir: dataDir, DB: database,
 				Source: paddedSource{
 					dirSource: source, padDir: padDir,
-					deltaStatus: tt.deltaStatus, failBatch: tt.wantDeltas, deltas: &deltas, fulls: &fulls,
+					deltaStatus: tt.deltaStatus, failBatch: 1, deltas: &deltas, fulls: &fulls,
 				},
 				Progress: func(p syncpkg.Progress) { progress = append(progress, p) },
 			}.Run(t.Context())
 
-			if tt.deltaStatus == 500 {
-				require.Error(t, err)
-				assert.Equal(t, "HTTP remote sync failed: remote daemon returned 500 Internal Server Error", FailureSummary(err))
-				assert.Len(t, deltas, 2)
-				assert.Zero(t, fulls)
-				assert.NotContains(t, uniqueProgressDetails(progress), "devbox refused a partial download; downloading the full session archive instead")
-				stats, err = RemoteSync{
-					Host: "devbox", DataDir: dataDir, DB: database,
-					Source: paddedSource{dirSource: source, padDir: padDir, deltas: &deltas, fulls: &fulls},
-				}.Run(t.Context())
-				require.NoError(t, err)
-				assert.Greater(t, len(deltas), 2)
-				assert.Zero(t, fulls)
-				sessions, err := database.ListSessions(t.Context(), db.SessionFilter{})
-				require.NoError(t, err)
-				assert.Len(t, sessions.Sessions, 2)
-				return
-			}
 			require.NoError(t, err)
 			assert.Equal(t, FullImportJournalOverflow, stats.FullReason)
 			assert.Len(t, deltas, tt.wantDeltas)
@@ -292,4 +273,56 @@ func TestRemoteSyncAppliesAChangeTooLargeToHoldInMemory(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRemoteSyncFailsLargeChangeOnServerError(t *testing.T) {
+	remoteDir := filepath.Join(t.TempDir(), "claude-projects")
+	writeSession := func(project, message string) {
+		path := filepath.Join(remoteDir, project, project+".jsonl")
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(
+			testjsonl.NewSessionBuilder().
+				AddClaudeUser("2024-01-01T00:00:00Z", message).
+				String(),
+		), 0o644))
+	}
+	writeSession("project-a", "first session")
+	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	dataDir := t.TempDir()
+	source := dirSource{targets: TargetSet{Dirs: map[parser.AgentType][]string{
+		parser.AgentClaude: {remoteDir},
+	}}}
+	_, err = RemoteSync{Host: "devbox", DataDir: dataDir, DB: database, Source: source}.Run(t.Context())
+	require.NoError(t, err)
+	writeSession("project-b", "second session")
+	padDir := filepath.Join(remoteDir, "padding")
+	var deltas []int
+	var fulls int
+	var progress []syncpkg.Progress
+
+	_, err = RemoteSync{
+		Host: "devbox", DataDir: dataDir, DB: database,
+		Source: paddedSource{
+			dirSource: source, padDir: padDir,
+			deltaStatus: 500, failBatch: 2, deltas: &deltas, fulls: &fulls,
+		},
+		Progress: func(p syncpkg.Progress) { progress = append(progress, p) },
+	}.Run(t.Context())
+	require.Error(t, err)
+	assert.Equal(t, "HTTP remote sync failed: remote daemon returned 500 Internal Server Error", FailureSummary(err))
+	assert.Len(t, deltas, 2)
+	assert.Zero(t, fulls)
+	assert.NotContains(t, uniqueProgressDetails(progress), "devbox refused a partial download; downloading the full session archive instead")
+	_, err = RemoteSync{
+		Host: "devbox", DataDir: dataDir, DB: database,
+		Source: paddedSource{dirSource: source, padDir: padDir, deltas: &deltas, fulls: &fulls},
+	}.Run(t.Context())
+	require.NoError(t, err)
+	assert.Greater(t, len(deltas), 2)
+	assert.Zero(t, fulls)
+	sessions, err := database.ListSessions(t.Context(), db.SessionFilter{})
+	require.NoError(t, err)
+	assert.Len(t, sessions.Sessions, 2)
 }
