@@ -8,12 +8,14 @@ import (
 	"fmt"
 )
 
-const conversationChurnScanKey = "conversation_churn_scan"
-const conversationChurnRatio = 10
-const conversationChurnPage = 10_000
-const conversationChurnPageLimit = 1_000
-const conversationChurnBatchLimit = 1_000
-const conversationChurnVersion = 1
+const (
+	conversationChurnScanKey    = "conversation_churn_scan"
+	conversationChurnRatio      = 10
+	conversationChurnPage       = 10_000
+	conversationChurnPageLimit  = 1_000
+	conversationChurnBatchLimit = 1_000
+	conversationChurnVersion    = 1
+)
 
 type conversationChurnScan struct {
 	Version int    `json:"version"`
@@ -164,11 +166,10 @@ func (db *DB) readConversationChurnState(ctx context.Context) (state conversatio
 	}
 	var raw string
 	err = tx.QueryRowContext(ctx, `SELECT value FROM archive_metadata WHERE key = ?`, conversationChurnScanKey).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		err = nil
-	} else if err != nil {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return
-	} else {
+	}
+	if err == nil {
 		decodeErr := json.Unmarshal([]byte(raw), &state)
 		if state.Version != 0 && state.Version != conversationChurnVersion {
 			err = fmt.Errorf("unsupported conversation churn scan version %d", state.Version)
@@ -194,27 +195,22 @@ func (db *DB) scanConversationChurnPage(ctx context.Context, after, head int64) 
 	if err != nil {
 		return nil, 0, err
 	}
+	defer func() { _ = rows.Close() }()
 	sessions := make(map[string]struct{})
 	var boundary int64
 	var count int
 	for rows.Next() {
 		var session string
 		var removed bool
-		if err = rows.Scan(&session, &removed, &boundary); err != nil {
-			break
+		if err := rows.Scan(&session, &removed, &boundary); err != nil {
+			return nil, 0, err
 		}
 		if removed {
 			sessions[session] = struct{}{}
 		}
 		count++
 	}
-	if err == nil {
-		err = rows.Err()
-	}
-	if closeErr := rows.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
+	if err := rows.Err(); err != nil {
 		return nil, 0, err
 	}
 	if count < conversationChurnPage {
