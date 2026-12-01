@@ -110,6 +110,21 @@ func TestInitializeConversationExportRetryWaitsAfterDisconnect(t *testing.T) {
 	assert.True(t, active)
 }
 
+func TestInitializeConversationExportStopsResponseAfterDisconnect(t *testing.T) {
+	te := setupWithServerOpts(t, []server.Option{server.WithBaseContext(t.Context())})
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	te.db.SetConversationBuildStartedForTest(cancel)
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/export/conversations/initialize", nil)
+	w := httptest.NewRecorder()
+	te.handler.ServeHTTP(w, req)
+
+	active, err := te.db.ConversationExportActive(t.Context())
+	require.NoError(t, err)
+	assert.True(t, active, "the shared build finishes")
+	assert.Empty(t, w.Body.String(), "a canceled request does not receive an initialization response")
+}
+
 func TestInitializeConversationExportStopsWithServer(t *testing.T) {
 	baseCtx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
