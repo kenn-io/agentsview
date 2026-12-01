@@ -2044,13 +2044,14 @@ func TestBasePathDaemonDiscoveryAndAPITransport(t *testing.T) {
 }
 
 func TestDaemonRuntimePublishesLifetime(t *testing.T) {
-	for _, lifetime := range []daemonLifetime{{IdleTimeout: 2 * time.Second}, {Persistent: true}} {
+	for _, lifetime := range []daemonLifetime{{IdleTimeout: 2 * time.Second, NoSyncExplicit: true}, {Persistent: true}} {
 		t.Run(strconv.FormatBool(lifetime.Persistent), func(t *testing.T) {
 			dir := runtimeTestDir(t)
 			path, err := WriteDaemonRuntimeWithAuthAndNoSync(&lifetime, dir, "127.0.0.1", 8080, "test", "", false, false, false, nil)
 			require.NoError(t, err)
 			rt := daemonRuntimeFromRecord(readRuntimeRecord(t, path))
 			assert.Equal(t, lifetime.Persistent, rt.Persistent)
+			assert.Equal(t, lifetime.NoSyncExplicit, rt.NoSyncExplicit)
 			require.NotNil(t, rt.IdleTimeout)
 			assert.Equal(t, lifetime.IdleTimeout, *rt.IdleTimeout)
 		})
@@ -2072,11 +2073,12 @@ func TestRuntimePublicationFailurePreservesLifetimeThroughUpdate(t *testing.T) {
 			path, err := runtimeStore(dir).Path(os.Getpid())
 			require.NoError(t, err)
 			require.NoError(t, os.Mkdir(path, 0o700))
-			_, err = WriteDaemonRuntimeWithAuthAndNoSync(nil, dir, host, port, "test", "", false, false, false, nil)
+			_, err = WriteDaemonRuntimeWithAuthAndNoSync(&daemonLifetime{NoSyncExplicit: true}, dir, host, port, "test", "", false, false, true, nil)
 			require.Error(t, err)
 			rt := FindWritableDaemonRuntime(t.Context(), dir)
 			require.NotNil(t, rt)
 			assert.Equal(t, persistent, rt.Persistent)
+			assert.True(t, rt.NoSyncExplicit)
 			require.NotNil(t, rt.IdleTimeout)
 			assert.Zero(t, *rt.IdleTimeout)
 			oldStop := stopDaemonRuntimeForUpgrade

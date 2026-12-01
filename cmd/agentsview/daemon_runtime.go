@@ -45,6 +45,7 @@ const (
 	runtimePersistent      = "persistent"
 	runtimeIdleTimeout     = "idle_timeout"
 	runtimeNoSync          = "no_sync"
+	runtimeNoSyncExplicit  = "no_sync_explicit"
 	runtimeAPIVersion      = "api_version"
 	runtimeDataVersion     = "data_version"
 	runtimeCreateTime      = "create_time"
@@ -77,6 +78,7 @@ type DaemonRuntime struct {
 	Persistent       bool
 	IdleTimeout      *time.Duration
 	NoSync           bool
+	NoSyncExplicit   bool
 	API              int
 	Data             int
 	RuntimeFallback  bool
@@ -170,8 +172,9 @@ func WriteDaemonRuntimeWithAuth(
 }
 
 type daemonLifetime struct {
-	Persistent  bool
-	IdleTimeout time.Duration
+	Persistent     bool
+	NoSyncExplicit bool
+	IdleTimeout    time.Duration
 }
 
 func WriteDaemonRuntimeWithAuthAndNoSync(
@@ -195,6 +198,7 @@ func WriteDaemonRuntimeWithAuthAndNoSync(
 	}
 	if !readOnly && lifetime != nil {
 		rec.Metadata[runtimePersistent] = strconv.FormatBool(lifetime.Persistent)
+		rec.Metadata[runtimeNoSyncExplicit] = strconv.FormatBool(lifetime.NoSyncExplicit)
 		rec.Metadata[runtimeIdleTimeout] = lifetime.IdleTimeout.String()
 	}
 	if explicitPort != nil {
@@ -219,7 +223,7 @@ func WriteDaemonRuntimeWithAuthAndNoSync(
 	path, err := runtimeStore(dataDir).Write(rec)
 	if err != nil {
 		if !readOnly {
-			publishStartupStateFallback(dataDir, host, port, browserURL, requireAuth, noSync, explicitPort, caddy, err)
+			publishStartupStateFallback(dataDir, host, port, browserURL, requireAuth, noSync, lifetime != nil && lifetime.NoSyncExplicit, explicitPort, caddy, err)
 		}
 		return "", err
 	}
@@ -455,6 +459,7 @@ func findStartupStateFallback(ctx context.Context, dataDir, authToken string) *D
 	}
 	if st.NoSyncKnown {
 		rec.Metadata[runtimeNoSync] = strconv.FormatBool(st.NoSync)
+		rec.Metadata[runtimeNoSyncExplicit] = strconv.FormatBool(st.NoSyncExplicit)
 	}
 	if st.CaddyPID > 0 {
 		rec.Metadata[runtimeCaddyPID] = strconv.Itoa(st.CaddyPID)
@@ -668,6 +673,7 @@ func daemonRuntimeFromRecord(rec daemon.RuntimeRecord) *DaemonRuntime {
 		idleTimeout = &parsed
 	}
 	persistent, _ := strconv.ParseBool(rec.Metadata[runtimePersistent])
+	noSyncExplicit, _ := strconv.ParseBool(rec.Metadata[runtimeNoSyncExplicit])
 	return &DaemonRuntime{
 		Persistent: persistent, IdleTimeout: idleTimeout,
 		Record:           rec,
@@ -680,6 +686,7 @@ func daemonRuntimeFromRecord(rec daemon.RuntimeRecord) *DaemonRuntime {
 		RequireAuth:      requireAuth,
 		RequireAuthKnown: requireAuthKnown,
 		NoSync:           noSync,
+		NoSyncExplicit:   noSyncExplicit,
 		API:              apiVersion,
 		Data:             dataVersion,
 	}

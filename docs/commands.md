@@ -1470,7 +1470,7 @@ agentsview report usage daily [flags]
 | `--agent`     |               | Filter by agent name                                                     |
 | `--breakdown` | `false`       | Show per-model rows and populate detailed JSON breakdown arrays          |
 | `--offline`   | `false`       | Read the archive directly without sync or pricing fetches                |
-| `--no-sync`   | `false`       | Skip source refresh; a new daemon starts without automatic sync          |
+| `--no-sync`   | `false`       | Skip source refresh; a new daemon collects in the background          |
 | `--timezone`  | system        | IANA timezone name for date bucketing                                    |
 
 When the window includes Codex Cloud sessions that have only plan usage, the

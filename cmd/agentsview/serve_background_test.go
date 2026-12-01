@@ -2130,16 +2130,16 @@ func TestEnsureBackgroundServePassesSkipInitialSyncToChild(t *testing.T) {
 }
 
 func TestEnsureBackgroundServePreservesLaunchOptionsWhenReplacingOlderDaemon(t *testing.T) {
-	for _, persistent := range []bool{false, true} {
-		t.Run(strconv.FormatBool(persistent), func(t *testing.T) { testEnsureBackgroundServePreservesLaunchOptions(t, persistent) })
+	for _, tc := range []struct{ persistent, explicit bool }{{false, false}, {true, false}, {false, true}} {
+		t.Run(fmt.Sprintf("persistent=%t/explicit=%t", tc.persistent, tc.explicit), func(t *testing.T) { testEnsureBackgroundServePreservesLaunchOptions(t, tc.persistent, tc.explicit) })
 	}
 }
 
-func testEnsureBackgroundServePreservesLaunchOptions(t *testing.T, persistent bool) {
+func testEnsureBackgroundServePreservesLaunchOptions(t *testing.T, persistent, explicit bool) {
 	t.Helper()
 	dir := runtimeTestDir(t)
 	host, port := testPingServer(t)
-	_, err := WriteDaemonRuntimeWithAuthAndNoSync(&daemonLifetime{Persistent: persistent},
+	_, err := WriteDaemonRuntimeWithAuthAndNoSync(&daemonLifetime{Persistent: persistent, NoSyncExplicit: explicit},
 		dir, host, port, "1.0.0", "", false, false, true, nil,
 	)
 	require.NoError(t, err)
@@ -2188,7 +2188,7 @@ func testEnsureBackgroundServePreservesLaunchOptions(t *testing.T, persistent bo
 	require.NoError(t, err)
 	require.NotNil(t, rt)
 	assert.Equal(t, newPort, rt.Port)
-	if persistent {
+	if persistent || explicit {
 		assert.Equal(t, []string{"serve", "--no-sync"}, gotArgs)
 	} else {
 		assert.Equal(t, []string{"serve"}, gotArgs)
