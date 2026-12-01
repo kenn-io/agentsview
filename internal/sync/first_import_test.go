@@ -401,6 +401,15 @@ func (f countingDBFactory) NewProvider(cfg parser.ProviderConfig) parser.Provide
 	return countingDBProvider{f.ProviderFactory.NewProvider(cfg), f.unchanged, f.discovered}
 }
 
+func TestGetOrCreateScopedDBDiscovery(t *testing.T) {
+	groups := make(map[parser.AgentType]*scopedDBDiscovery)
+	first := getOrCreateScopedDBDiscovery(groups, parser.AgentForge)
+	require.NotNil(t, first)
+	assert.Same(t, first, groups[parser.AgentForge])
+	assert.Same(t, first, getOrCreateScopedDBDiscovery(groups, parser.AgentForge))
+	assert.NotSame(t, first, getOrCreateScopedDBDiscovery(groups, parser.AgentGoose))
+}
+
 func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	root := t.TempDir()
 	project := filepath.Join(root, "project")

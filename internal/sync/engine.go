@@ -6677,11 +6677,7 @@ func (e *Engine) syncAllLocked(
 		err := e.forEachFirstImportDBFile(ctx, scope, func(file parser.DiscoveredFile) {
 			if pendingUpgrade {
 				dbFiles = append(dbFiles, file)
-				group := scopedDB[file.Agent]
-				if group == nil {
-					group = &scopedDBDiscovery{}
-					scopedDB[file.Agent] = group
-				}
+				group := getOrCreateScopedDBDiscovery(scopedDB, file.Agent)
 				group.sources = append(group.sources, *file.ProviderSource)
 				return
 			}
@@ -6693,10 +6689,7 @@ func (e *Engine) syncAllLocked(
 			}
 		}, func(agent parser.AgentType, err error) {
 			if pendingUpgrade {
-				if scopedDB[agent] == nil {
-					scopedDB[agent] = &scopedDBDiscovery{}
-				}
-				scopedDB[agent].err = err
+				getOrCreateScopedDBDiscovery(scopedDB, agent).err = err
 			}
 		})
 		if err != nil {
@@ -6714,11 +6707,7 @@ func (e *Engine) syncAllLocked(
 				if found && active && version >= db.CurrentDataVersion() && !e.pathInStaleIdentitySet(staleIdentities, file.Agent, file.Path) {
 					continue
 				}
-				group := scopedDB[file.Agent]
-				if group == nil {
-					group = &scopedDBDiscovery{}
-					scopedDB[file.Agent] = group
-				}
+				group := getOrCreateScopedDBDiscovery(scopedDB, file.Agent)
 				if group.early == nil {
 					group.early = make(map[string]struct{})
 				}
@@ -7782,6 +7771,15 @@ type scopedDBDiscovery struct {
 	err     error
 	early   map[string]struct{}
 	after   *db.SourceFreshnessSnapshot
+}
+
+func getOrCreateScopedDBDiscovery(groups map[parser.AgentType]*scopedDBDiscovery, agent parser.AgentType) *scopedDBDiscovery {
+	group := groups[agent]
+	if group == nil {
+		group = &scopedDBDiscovery{}
+		groups[agent] = group
+	}
+	return group
 }
 
 func scopedDBSnapshotInputs(e *Engine, files []parser.DiscoveredFile) ([]parser.AgentType, []string) {
