@@ -691,7 +691,6 @@ func (s *Sync) pushWithOptions(
 	if err != nil {
 		return result, err
 	}
-	hadSetAside := len(setAside) > 0
 	if err := setAside.prune(ctx, s.local, s.projects, s.excludeProjects); err != nil {
 		return result, err
 	}
@@ -742,8 +741,8 @@ func (s *Sync) pushWithOptions(
 	}
 
 	if len(sessions) == 0 {
-		if result.Errors == 0 && (full || hadSetAside) {
-			if err := s.reconcilePushDeletions(ctx, full, markerID, legacyMarkerMachines); err != nil {
+		if full && result.Errors == 0 {
+			if err := s.reconcilePGMissingSessions(ctx, markerID, legacyMarkerMachines); err != nil {
 				return result, err
 			}
 		}
@@ -888,8 +887,8 @@ func (s *Sync) pushWithOptions(
 		}
 	}
 
-	if result.Errors == 0 && (full || hadSetAside) {
-		if err := s.reconcilePushDeletions(ctx, full, markerID, legacyMarkerMachines); err != nil {
+	if full && result.Errors == 0 {
+		if err := s.reconcilePGMissingSessions(ctx, markerID, legacyMarkerMachines); err != nil {
 			return result, err
 		}
 	}
@@ -2347,38 +2346,10 @@ func purgePGExcludedPushSessions(
 	return deletePGExcludedSessionRows(ctx, pg, purgeIDs)
 }
 
-// Incremental pushes use the archive's deletion journal to limit reconciliation
-// to deleted IDs while a refusal remains set aside.
-func (s *Sync) reconcilePushDeletions(ctx context.Context, full bool, markerID string, legacyMarkerMachines []string) error {
-	if full {
-		return s.reconcilePGMissingSessions(ctx, markerID, legacyMarkerMachines)
-	}
-	revision, err := s.local.SessionDeletionPublicationRevision(ctx)
-	if err != nil {
-		return err
-	}
-	deleted, err := s.local.LoadSessionDeletionDelta(ctx, 0, revision, s.projects, s.excludeProjects)
-	if err != nil {
-		return err
-	}
-	if len(deleted) == 0 {
-		return nil
-	}
-	ids := make([]string, 0, len(deleted))
-	for _, item := range deleted {
-		ids = append(ids, item.SessionID)
-	}
-	return s.reconcilePGMissingSessionIDs(ctx, markerID, legacyMarkerMachines, ids)
-}
-
 // Reconcile after publishing sessions so Codex page curation transfers finish
 // before deletion cascades. The unfinished full run keeps failed cleanup retryable.
-func (s *Sync) reconcilePGMissingSessions(ctx context.Context, ownerMarker string, legacyMarkerMachines []string) error {
-	return s.reconcilePGMissingSessionIDs(ctx, ownerMarker, legacyMarkerMachines, nil)
-}
-
-func (s *Sync) reconcilePGMissingSessionIDs(
-	ctx context.Context, ownerMarker string, legacyMarkerMachines []string, candidates []string,
+func (s *Sync) reconcilePGMissingSessions(
+	ctx context.Context, ownerMarker string, legacyMarkerMachines []string,
 ) error {
 	// Empty Codex thread anchors still own remote restore/purge scope.
 	where := "owner_marker = $1 AND NOT (trash_includes_codex_pages AND deleted_at IS NOT NULL)"
@@ -2390,10 +2361,6 @@ func (s *Sync) reconcilePGMissingSessionIDs(
 	if len(s.excludeProjects) > 0 {
 		args = append(args, s.excludeProjects)
 		where += fmt.Sprintf(" AND project <> ALL($%d)", len(args))
-	}
-	if candidates != nil {
-		args = append(args, candidates)
-		where += fmt.Sprintf(" AND id = ANY($%d)", len(args))
 	}
 	rows, err := s.pg.QueryContext(ctx,
 		"SELECT id, agent, COALESCE(file_path, '') FROM sessions WHERE "+where, args...)

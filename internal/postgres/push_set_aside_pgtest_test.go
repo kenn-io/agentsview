@@ -28,8 +28,12 @@ func TestFilteredRefusalEventuallyAdvances(t *testing.T) {
 func TestDeletedAfterRefusal(t *testing.T) {
 	f := newResumeFixture(t)
 	s := f.sync()
-	_, err := f.pg.ExecContext(t.Context(), `CREATE FUNCTION refuse_review() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id = 'mid' THEN RAISE EXCEPTION 'refused'; END IF; RETURN NEW; END $$; CREATE TRIGGER refuse_review BEFORE INSERT OR UPDATE ON sessions FOR EACH ROW EXECUTE FUNCTION refuse_review()`)
+	_, err := s.Push(t.Context(), false, nil)
 	require.NoError(t, err)
+	_, err = f.pg.ExecContext(t.Context(), `CREATE FUNCTION refuse_review() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id = 'mid' THEN RAISE EXCEPTION 'refused'; END IF; RETURN NEW; END $$; CREATE TRIGGER refuse_review BEFORE INSERT OR UPDATE ON sessions FOR EACH ROW EXECUTE FUNCTION refuse_review()`)
+	require.NoError(t, err)
+	name := "changed"
+	require.NoError(t, f.local.RefreshSessionName(t.Context(), "mid", &name))
 	for i := 0; i < 4; i++ {
 		res, e := s.Push(t.Context(), false, nil)
 		require.NoError(t, e)
@@ -39,10 +43,52 @@ func TestDeletedAfterRefusal(t *testing.T) {
 			require.Zero(t, res.Errors)
 		}
 	}
-	require.NoError(t, f.local.DeleteSession(t.Context(), "old"))
-	_, err = s.Push(t.Context(), false, nil)
+	require.NoError(t, f.local.DeleteSession(t.Context(), "mid"))
+	_, err = f.pg.ExecContext(t.Context(), `DROP TRIGGER refuse_review ON sessions`)
 	require.NoError(t, err)
-	require.NotContains(t, f.sessionIDs(t), "old", "deleted local session must leave PostgreSQL")
+	_, err = s.Push(t.Context(), true, nil)
+	require.NoError(t, err)
+	require.NotContains(t, f.sessionIDs(t), "mid", "full push removes the deleted session")
+}
+
+func TestMultipleChangedSessionsSetAside(t *testing.T) {
+	f := newResumeFixture(t)
+	s := f.sync()
+	_, err := s.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	_, err = f.pg.ExecContext(t.Context(), `CREATE FUNCTION refuse_changed() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id IN ('mid', 'old') THEN RAISE EXCEPTION 'refused'; END IF; RETURN NEW; END $$; CREATE TRIGGER refuse_changed BEFORE INSERT OR UPDATE ON sessions FOR EACH ROW EXECUTE FUNCTION refuse_changed()`)
+	require.NoError(t, err)
+	name := "changed"
+	for _, id := range []string{"mid", "old"} {
+		require.NoError(t, f.local.RefreshSessionName(t.Context(), id, &name))
+	}
+	for i := 0; i < 4; i++ {
+		result, err := s.Push(t.Context(), false, nil)
+		require.NoError(t, err)
+		if i < 3 {
+			require.Equal(t, 2, result.Errors)
+		} else {
+			require.Zero(t, result.Errors)
+		}
+	}
+}
+
+func TestPostgresOutageRecoversAfterPartialPush(t *testing.T) {
+	f := newResumeFixture(t)
+	_, err := f.pg.ExecContext(t.Context(), `CREATE FUNCTION outage() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id <> 'new' THEN RAISE EXCEPTION 'disk full' USING ERRCODE = '53100'; END IF; RETURN NEW; END $$; CREATE TRIGGER outage BEFORE INSERT OR UPDATE ON sessions FOR EACH ROW EXECUTE FUNCTION outage()`)
+	require.NoError(t, err)
+	s := f.sync()
+	for i := 0; i < 3; i++ {
+		result, err := s.Push(t.Context(), false, nil)
+		require.NoError(t, err)
+		require.Equal(t, 2, result.Errors)
+	}
+	_, err = f.pg.ExecContext(t.Context(), `DROP TRIGGER outage ON sessions`)
+	require.NoError(t, err)
+	result, err := s.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	require.Zero(t, result.Errors)
+	require.ElementsMatch(t, []string{"old", "mid", "new"}, f.sessionIDs(t))
 }
 
 func TestRevertedSessionClearsStatus(t *testing.T) {
