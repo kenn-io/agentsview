@@ -402,12 +402,12 @@ func (f countingDBFactory) NewProvider(cfg parser.ProviderConfig) parser.Provide
 }
 
 func TestGetOrCreateScopedDBDiscovery(t *testing.T) {
-	groups := make(map[parser.AgentType]*scopedDBDiscovery)
-	first := getOrCreateScopedDBDiscovery(groups, parser.AgentForge)
+	var groups map[parser.AgentType]*scopedDBDiscovery
+	first := getOrCreateScopedDBDiscovery(&groups, parser.AgentForge)
 	require.NotNil(t, first)
 	assert.Same(t, first, groups[parser.AgentForge])
-	assert.Same(t, first, getOrCreateScopedDBDiscovery(groups, parser.AgentForge))
-	assert.NotSame(t, first, getOrCreateScopedDBDiscovery(groups, parser.AgentGoose))
+	assert.Same(t, first, getOrCreateScopedDBDiscovery(&groups, parser.AgentForge))
+	assert.NotSame(t, first, getOrCreateScopedDBDiscovery(&groups, parser.AgentGoose))
 }
 
 func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
