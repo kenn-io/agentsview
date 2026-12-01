@@ -775,6 +775,8 @@ func TestDataCompactEndpointMapsErrors(t *testing.T) {
 		{name: "compact", failure: db.ErrCompactInProgress, status: http.StatusConflict},
 		{name: "canceled before progress", failure: context.Canceled, status: http.StatusInternalServerError},
 		{name: "canceled after progress", failure: context.Canceled, status: http.StatusInternalServerError, progress: true},
+		{name: "deadline before progress", failure: context.DeadlineExceeded, status: http.StatusGatewayTimeout},
+		{name: "deadline after progress", failure: context.DeadlineExceeded, status: http.StatusGatewayTimeout, progress: true},
 		{name: "writer closed before progress", failure: db.ErrWriterClosed, status: http.StatusServiceUnavailable, retry: "5"},
 		{name: "writer closed after progress", failure: db.ErrWriterClosed, status: http.StatusServiceUnavailable, retry: "5", progress: true},
 	} {

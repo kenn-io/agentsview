@@ -259,9 +259,6 @@ func (s *Server) humaDataCompact(
 		if errors.Is(err, context.Canceled) {
 			return result, err
 		}
-		if handled := handleHumaContextError(err); handled != nil {
-			return result, handled
-		}
 		if handled := handleHumaReadOnly(err); handled != nil {
 			if errors.Is(handled, db.ErrWriterClosed) {
 				return result, writerClosedError(s.archiveStale())
