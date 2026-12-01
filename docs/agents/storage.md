@@ -263,12 +263,12 @@ its export ID.
   clock at the current head. Each tombstone survives one to two retention
   periods unless the session is pruned early due to churn. Freed pages are
   reused by later writes; the file shrinks only on `db compact`.
-- The same job prunes a session early when its source-less tombstones are at
-  least ten times its live messages, or when it has tombstones and no live
-  messages. It saves progress and any unfinished session in
-  `conversation_churn_scan`. The first run records the current revision. Later
-  runs scan up to a revision saved on an earlier run in bounded pages and
-  revisit sessions with new tombstones, including those with native source IDs.
+- The same job prunes a session early when it has live messages and at least
+  ten times as many source-less tombstones. It saves progress and any
+  unfinished session in `conversation_churn_scan`. The first run records the
+  current revision. Later runs scan up to a revision saved on an earlier run
+  in bounded pages and revisit sessions with new tombstones, including those
+  with native source IDs.
   Each run limits pages and delete batches; unfinished work resumes next run.
   Each delete batch raises the reader restart floor to the newest revision it
   removes in the same transaction.

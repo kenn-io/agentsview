@@ -12,7 +12,7 @@ const conversationChurnScanKey = "conversation_churn_scan"
 const conversationChurnRatio = 10
 const conversationChurnPage = 10_000
 const conversationChurnPageLimit = 1_000
-const conversationChurnBatchLimit = 100
+const conversationChurnBatchLimit = 1_000
 const conversationChurnVersion = 1
 
 type conversationChurnScan struct {
@@ -293,7 +293,7 @@ func (db *DB) conversationChurnCutoff(ctx context.Context, generation, session s
 	if err != nil {
 		return 0, err
 	}
-	if removed == 0 || (live > 0 && removed/live < ratio) {
+	if live == 0 || removed/live < ratio {
 		cutoff = 0
 	}
 	return cutoff, tx.Commit()
