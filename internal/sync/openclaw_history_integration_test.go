@@ -15,6 +15,7 @@ import (
 )
 
 func TestOpenClawShortenedLegacySourcePreservesArchive(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		remote bool
@@ -25,6 +26,7 @@ func TestOpenClawShortenedLegacySourcePreservesArchive(t *testing.T) {
 		{name: "remote changed path", remote: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root, other := t.TempDir(), t.TempDir()
 			path := filepath.Join(root, "main", "sessions", "shortened.jsonl")
 			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
@@ -95,6 +97,7 @@ func TestOpenClawShortenedLegacySourcePreservesArchive(t *testing.T) {
 }
 
 func TestReconcileWatchRootsOpenClawRanksAcrossRoots(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name         string
 		firstSuffix  string
@@ -105,6 +108,7 @@ func TestReconcileWatchRootsOpenClawRanksAcrossRoots(t *testing.T) {
 		{name: "equal timestamps use path"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			first, preferred := filepath.Join(root, "z-first"), filepath.Join(root, "a-preferred")
 			firstPath := filepath.Join(first, "main", "sessions", "duplicate.jsonl"+tc.firstSuffix)

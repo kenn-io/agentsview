@@ -92,6 +92,7 @@ func createCodebuffSingleSession(t *testing.T) (root, chatPath string) {
 // bytes. The stat-only freshness gate (providerSourceFreshBeforeFingerprint)
 // should prevent the fingerprint from being called for unchanged sources.
 func TestSyncAllCodebuffBoundedPerEventWork(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -335,6 +336,7 @@ func newCodebuffCountingEngine(
 // regression that scales per-event work with archive size surfaces as
 // fingerprint count > 1 only on the larger archive.
 func TestSyncCodebuffPerEventWorkIsCardinalityIndependent(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -465,6 +467,7 @@ func codebuffMetaOnlySessionFiles(
 // reconciliation pass, or the db.Session write — surfaces as
 // MessageCount == 0 here.
 func TestSyncCodebuffMetaOnlySessionKeepsCounts(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -523,6 +526,7 @@ func TestSyncCodebuffMetaOnlySessionKeepsCounts(t *testing.T) {
 //
 // chat-messages.json and run-state.json stay on disk untouched.
 func TestSyncCodebuffMetaOnlyDriftReparsesSession(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -574,6 +578,7 @@ func TestSyncCodebuffMetaOnlyDriftReparsesSession(t *testing.T) {
 //
 // chat-messages.json and chat-meta.json stay on disk untouched.
 func TestSyncCodebuffRunStateOnlyDriftReparsesSession(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -638,6 +643,7 @@ func TestSyncCodebuffRunStateOnlyDriftReparsesSession(t *testing.T) {
 // the two files removes a subtle flake risk if the host filesystem
 // has a coarser-than-10ms mtime resolution.
 func TestSyncCodebuffMetaAndRunStateCompositeDriftReparsesSession(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -704,6 +710,7 @@ func TestSyncCodebuffMetaAndRunStateCompositeDriftReparsesSession(t *testing.T) 
 // detect companion-file deletions that would otherwise be invisible to
 // the individual-file mtime composite.
 func TestSyncCodebuffCompanionFileDeletionReparsesSession(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -758,6 +765,7 @@ func TestSyncCodebuffCompanionFileDeletionReparsesSession(t *testing.T) {
 // MultiFileStatHasher type assertion would not surface the inner
 // codebuffSourceSet through the wrapper.
 func TestSyncCodebuffProviderStatHashSideTable(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -818,6 +826,7 @@ func TestSyncCodebuffProviderStatHashSideTable(t *testing.T) {
 // inputs (the rewritten logical key instead of the physical file, Issue 3)
 // sees the digest stay constant and the warm sync also continues to skip.
 func TestSyncCodebuffProviderStatHashSiblingDriftForcesReparse(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -894,6 +903,7 @@ func TestSyncCodebuffProviderStatHashSiblingDriftForcesReparse(t *testing.T) {
 // to prove the digest is computed from the physical on-disk file
 // (not the logical path that would stat-empty).
 func TestSyncCodebuffProviderStatHashRemoteStoresUnderLogicalKey(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1013,6 +1023,7 @@ func TestSyncCodebuffProviderStatHashRemoteStoresUnderLogicalKey(t *testing.T) {
 //     per-row gate suppressed digest persist despite a non-nil
 //     staged hash.
 func TestSyncCodebuffCwdFilteredSourceDoesNotPersistStatHash(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1072,6 +1083,7 @@ func TestSyncCodebuffCwdFilteredSourceDoesNotPersistStatHash(t *testing.T) {
 // would never reach the tombstone, only mark the source via the
 // in-memory skip cache.
 func TestSyncCodebuffMissingSourceClearsProviderStatHash(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1148,6 +1160,7 @@ func TestSyncCodebuffMissingSourceClearsProviderStatHash(t *testing.T) {
 // the staging block stamps the digest, so the warm sync must
 // repopulate the row.
 func TestSyncCodebuffColdStartForcesFingerprintUntilStamped(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1215,6 +1228,7 @@ func TestSyncCodebuffColdStartForcesFingerprintUntilStamped(t *testing.T) {
 // match and short-circuit the source, leaving classification, costs, or
 // metadata stale despite FingerprintHashRequiredForFreshness.
 func TestSyncCodebuffSameSizeSameMtimeRewriteIsDetected(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1311,6 +1325,7 @@ func TestSyncCodebuffSameSizeSameMtimeRewriteIsDetected(t *testing.T) {
 // parameter so the source reaches the per-component digest gate, which
 // then forces a full fingerprint and detects the content drift.
 func TestSyncCodebuffIncrementalCutoffDetectsCtimeDrift(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1401,6 +1416,7 @@ func TestSyncCodebuffIncrementalCutoffDetectsCtimeDrift(t *testing.T) {
 // per-row gate for the single-session path surfaces here as a
 // missing digest after SyncSingleSession.
 func TestSyncCodebuffSingleSessionWritesProviderStatHash(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1452,6 +1468,7 @@ func TestSyncCodebuffSingleSessionWritesProviderStatHash(t *testing.T) {
 // persisted stat digest spares a full-content fingerprint on every
 // fresh-process sweep.
 func TestSyncEngineProviderStatHashersRegistrationIsCapabilityGated(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1506,6 +1523,7 @@ func TestSyncEngineProviderStatHashersRegistrationIsCapabilityGated(t *testing.T
 // (b); a sum-of-sizes reduction would miss (a). The watcher polls
 // SourceMtime continuously, so the lookup must stay stat-only.
 func TestSourceMtimeCodebuffUsesPerFileHash(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
@@ -1628,6 +1646,7 @@ func codebuffAssertSessionMessageCount(
 // for debug siblings and atomic-write temp files do not reparse the session,
 // while events for data files still do.
 func TestSyncCodebuffNonDataWatchEventsDoNotReparse(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1670,6 +1689,7 @@ func TestSyncCodebuffNonDataWatchEventsDoNotReparse(t *testing.T) {
 // nested blocks reach the archive as a child session linked to its parent's
 // Task call.
 func TestSyncCodebuffNestedSubagentSessionsPersist(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1775,6 +1795,7 @@ func writeCodebuffSubagentTranscript(
 // resync never resurrects a trashed session, and a subagent whose block left
 // the transcript is kept as a source-missing archive row.
 func TestSyncCodebuffSubagentSessionLifecycleIsPerSession(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1819,6 +1840,7 @@ func TestSyncCodebuffSubagentSessionLifecycleIsPerSession(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			root, chatPath := createCodebuffSingleSession(t)
 			writeCodebuffSubagentTranscript(
 				t, chatPath, []string{"agent-a", "agent-b"}, 0,
@@ -1873,6 +1895,7 @@ func TestSyncCodebuffSubagentSessionLifecycleIsPerSession(t *testing.T) {
 // left live beside the new one, and a session the user trashed under the old
 // classification is not brought back under the new one.
 func TestSyncCodebuffReclassificationKeepsOneLiveIdentity(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -1905,6 +1928,7 @@ func TestSyncCodebuffReclassificationKeepsOneLiveIdentity(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			root, chatPath := createCodebuffSingleSession(t)
 			writeCodebuffSubagentTranscript(
 				t, chatPath, []string{"agent-a"}, 0,

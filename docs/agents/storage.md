@@ -38,6 +38,13 @@ writable connection. Its read-only identity probe uses an uncached connection.
 Replay admission keeps its immediate transactions, rollback journal, and EXTRA
 synchronous setting.
 
+Package `db` turns off SQLite's memory statistics for the whole process when it
+initializes, because SQLite guards those counters with one mutex that every
+allocation on every connection takes. `sqlite3_memory_used`, `sqlite3_status`
+memory counters, and `PRAGMA soft_heap_limit` or `hard_heap_limit` therefore do
+nothing in a process that imports it. Do not open SQLite from a package `init`;
+the setting must be applied before SQLite initializes.
+
 The startup worker snapshots freshness for digest-capable providers while it
 holds the archive write lock, before the daemon opens the archive; later passes
 query live state.

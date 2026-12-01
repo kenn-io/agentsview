@@ -19,6 +19,7 @@ import (
 )
 
 func TestProviderParseFailureIsCachedUntilSourceChanges(t *testing.T) {
+	t.Parallel()
 	const agent parser.AgentType = "sticky-failure"
 
 	_, engine, provider, _, path := newChangedPathOutcomeEngine(
@@ -63,6 +64,7 @@ func TestProviderParseFailureIsCachedUntilSourceChanges(t *testing.T) {
 }
 
 func TestAiderParseFailureDoesNotUseMtimeFailureCache(t *testing.T) {
+	t.Parallel()
 	const agent parser.AgentType = parser.AgentAider
 
 	_, engine, provider, _, path := newChangedPathOutcomeEngine(
@@ -97,6 +99,7 @@ func TestAiderParseFailureDoesNotUseMtimeFailureCache(t *testing.T) {
 }
 
 func TestChangedPathSyncPersistsProviderFailure(t *testing.T) {
+	t.Parallel()
 	const agent parser.AgentType = "changed-path-failure"
 
 	database, engine, provider, _, path := newChangedPathOutcomeEngine(
@@ -117,6 +120,7 @@ func TestChangedPathSyncPersistsProviderFailure(t *testing.T) {
 }
 
 func TestFailedReconciliationPersistsProviderFailure(t *testing.T) {
+	t.Parallel()
 	const agent parser.AgentType = "reconcile-failure"
 
 	database, engine, provider, root, path := newChangedPathOutcomeEngine(
@@ -139,6 +143,7 @@ func TestFailedReconciliationPersistsProviderFailure(t *testing.T) {
 }
 
 func TestSyncSingleSessionPersistsProviderFailure(t *testing.T) {
+	t.Parallel()
 	const sessionID = "single-session-failure"
 
 	database, engine, provider, _, path := newChangedPathOutcomeEngine(
@@ -163,6 +168,7 @@ func TestSyncSingleSessionPersistsProviderFailure(t *testing.T) {
 }
 
 func TestCanceledSyncSingleSessionDoesNotPersistProviderFailure(t *testing.T) {
+	t.Parallel()
 	const sessionID = "single-session-canceled-failure"
 
 	database, engine, provider, _, path := newChangedPathOutcomeEngine(
@@ -192,6 +198,7 @@ func TestCanceledSyncSingleSessionDoesNotPersistProviderFailure(t *testing.T) {
 }
 
 func TestMissingSourceFailureIsCachedUntilSourceAppears(t *testing.T) {
+	t.Parallel()
 	const agent parser.AgentType = "missing-failure"
 
 	_, engine, provider, _, path := newChangedPathOutcomeEngine(
@@ -237,6 +244,7 @@ func TestMissingSourceFailureIsCachedUntilSourceAppears(t *testing.T) {
 }
 
 func TestPersistedSourceFailureSuppressesParseAfterRestart(t *testing.T) {
+	t.Parallel()
 	const agent parser.AgentType = "persisted-failure"
 
 	database, engine, provider, root, path := newChangedPathOutcomeEngine(
@@ -278,6 +286,7 @@ func TestPersistedSourceFailureSuppressesParseAfterRestart(t *testing.T) {
 }
 
 func TestTransientProviderFailureDoesNotUseFailureCache(t *testing.T) {
+	t.Parallel()
 	const agent parser.AgentType = "transient-failure"
 
 	_, engine, provider, _, path := newChangedPathOutcomeEngine(
@@ -304,6 +313,7 @@ func TestTransientProviderFailureDoesNotUseFailureCache(t *testing.T) {
 }
 
 func TestCompositeProviderFailureBypassesFailureCache(t *testing.T) {
+	t.Parallel()
 	const agent parser.AgentType = "composite-failure"
 
 	_, engine, provider, _, path := newChangedPathOutcomeEngine(
@@ -331,6 +341,7 @@ func TestCompositeProviderFailureBypassesFailureCache(t *testing.T) {
 }
 
 func TestFailureCacheBypassesStaleDataVersion(t *testing.T) {
+	t.Parallel()
 	const agent parser.AgentType = "stale-failure"
 
 	database, engine, provider, _, path := newChangedPathOutcomeEngine(
@@ -363,6 +374,7 @@ func TestFailureCacheBypassesStaleDataVersion(t *testing.T) {
 }
 
 func TestSourceParseFailureCacheableClassifiesTransientErrors(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name string
 		err  error
@@ -374,6 +386,7 @@ func TestSourceParseFailureCacheableClassifiesTransientErrors(t *testing.T) {
 		{name: "locked", err: errors.New("database is locked"), want: false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			assert.Equal(t, test.want, sourceParseFailureCacheable(test.err))
 		})
 	}
@@ -382,6 +395,7 @@ func TestSourceParseFailureCacheableClassifiesTransientErrors(t *testing.T) {
 // A resync is how a parser upgrade reaches sources that never produced a
 // session row, so it must retry sources that failed under the old parser.
 func TestResyncRetriesCachedSourceFailure(t *testing.T) {
+	t.Parallel()
 	engine, database, provider, _, path := newResyncFailureEngine(t)
 	info, err := os.Stat(path)
 	require.NoError(t, err)
@@ -404,6 +418,7 @@ func TestResyncRetriesCachedSourceFailure(t *testing.T) {
 // cache. Resetting it before the incremental catch-up retries sources that
 // failed under the previous parser, matching in-process resync abort.
 func TestResetFailureCacheRetriesCachedSourceFailure(t *testing.T) {
+	t.Parallel()
 	const agent parser.AgentType = "reset-failure"
 
 	database, engine, provider, root, path := newChangedPathOutcomeEngine(
@@ -455,6 +470,7 @@ func TestResetFailureCacheRetriesCachedSourceFailure(t *testing.T) {
 }
 
 func TestWatcherOverflowRetriesCachedSourceFailure(t *testing.T) {
+	t.Parallel()
 	const agent parser.AgentType = "overflow-failure"
 
 	database, engine, provider, _, path := newChangedPathOutcomeEngine(
@@ -487,6 +503,7 @@ func TestWatcherOverflowRetriesCachedSourceFailure(t *testing.T) {
 }
 
 func TestSuccessfulSingleSessionRefreshForgetsFailureDurably(t *testing.T) {
+	t.Parallel()
 	const sessionID = "single-session-recovered"
 
 	database, engine, provider, _, path := newChangedPathOutcomeEngine(
@@ -516,6 +533,7 @@ func TestSuccessfulSingleSessionRefreshForgetsFailureDurably(t *testing.T) {
 
 // An epoch mtime is a real value, so an absent marker must not match it.
 func TestClaudeRowlessFreshnessRequiresMarkerForEpochMtime(t *testing.T) {
+	t.Parallel()
 	_, engine, _, _, path := newChangedPathOutcomeEngine(
 		t, parser.AgentClaude, func(string) parser.ParseOutcome {
 			return parser.ParseOutcome{}
@@ -525,6 +543,7 @@ func TestClaudeRowlessFreshnessRequiresMarkerForEpochMtime(t *testing.T) {
 }
 
 func TestFailureCacheRealProviders(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		agent                parser.AgentType
 		path, first, changed string
@@ -533,6 +552,7 @@ func TestFailureCacheRealProviders(t *testing.T) {
 		{parser.AgentCline, "data/sessions/session-1/session-1.json", `[]`, `42`},
 	} {
 		t.Run(string(tc.agent), func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			path := filepath.Join(root, tc.path)
 			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
@@ -558,6 +578,7 @@ func TestFailureCacheRealProviders(t *testing.T) {
 }
 
 func TestSingleSessionTransientFailureForgetsCachedFailure(t *testing.T) {
+	t.Parallel()
 	database, engine, provider, _, path := newChangedPathOutcomeEngine(t, parser.AgentClaude,
 		func(string) parser.ParseOutcome { return parser.ParseOutcome{} })
 	provider.allowFindSource = true
@@ -575,6 +596,7 @@ func TestSingleSessionTransientFailureForgetsCachedFailure(t *testing.T) {
 }
 
 func TestChangedPathTombstoneForgetsCachedFailure(t *testing.T) {
+	t.Parallel()
 	database, engine, provider, _, path := newChangedPathOutcomeEngine(t, parser.AgentClaude,
 		func(string) parser.ParseOutcome { return parser.ParseOutcome{} })
 	seedActiveBaselineSource(t, database, parser.AgentClaude, "deleted-failure", path)
@@ -597,11 +619,13 @@ func TestChangedPathTombstoneForgetsCachedFailure(t *testing.T) {
 }
 
 func TestFailureCacheClearAcceptsPathAndProcessKey(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct{ name, suffix string }{
 		{"bare", ""},
 		{"hashed", "?agent=clear-failure?source_hash=abc"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			_, engine, provider, _, path := newChangedPathOutcomeEngine(t, "clear-failure",
 				func(string) parser.ParseOutcome { return parser.ParseOutcome{} })
 			info, err := os.Stat(path)
@@ -621,6 +645,7 @@ func TestFailureCacheClearAcceptsPathAndProcessKey(t *testing.T) {
 }
 
 func TestFailureCacheKeepsPreParseIdentity(t *testing.T) {
+	t.Parallel()
 	_, engine, provider, _, path := newChangedPathOutcomeEngine(t, "append-failure",
 		func(string) parser.ParseOutcome { return parser.ParseOutcome{} })
 	info, err := os.Stat(path)
@@ -646,6 +671,7 @@ func TestFailureCacheKeepsPreParseIdentity(t *testing.T) {
 }
 
 func TestFailureClassifierIgnoresSourcePath(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		path, message string
 		want          bool
@@ -655,6 +681,7 @@ func TestFailureClassifierIgnoresSourcePath(t *testing.T) {
 		{"/code/parse/session.json", "permission denied", false},
 	} {
 		t.Run(test.path, func(t *testing.T) {
+			t.Parallel()
 			assert.Equal(t, test.want, sourceParseFailureCacheable(fmt.Errorf("%s: %s", test.path, test.message), test.path))
 		})
 	}
@@ -662,8 +689,10 @@ func TestFailureClassifierIgnoresSourcePath(t *testing.T) {
 
 // Schema repair must invalidate a cached failure even without a chat timestamp change.
 func TestFailureCachePiebaldSchemaRepair(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"changed-path", "full-sync"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			path := filepath.Join(root, "app.db")
 			sourceDB, err := sql.Open("sqlite3", path)
@@ -706,6 +735,7 @@ func TestFailureCachePiebaldSchemaRepair(t *testing.T) {
 }
 
 func TestAbortedContributorKeepsSourceFailures(t *testing.T) {
+	t.Parallel()
 	parent, database, _ := newResyncSplitEngine(t)
 	_, _, provider, contributorRoot, path := newChangedPathOutcomeEngine(t, "contributor-failure",
 		func(string) parser.ParseOutcome { return parser.ParseOutcome{} })
@@ -736,6 +766,7 @@ func TestAbortedContributorKeepsSourceFailures(t *testing.T) {
 }
 
 func TestFailureClassifierIgnoresCompanionPath(t *testing.T) {
+	t.Parallel()
 	var value struct{}
 	err := json.Unmarshal([]byte(`{"broken":?}`), &value)
 	require.Error(t, err)
@@ -746,6 +777,7 @@ func TestFailureClassifierIgnoresCompanionPath(t *testing.T) {
 }
 
 func TestFailureCacheMissingGrokSummary(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "project", "session-1", "summary.json")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
@@ -775,6 +807,7 @@ func TestFailureCacheMissingGrokSummary(t *testing.T) {
 }
 
 func TestCachedOpenCodeFailureDoesNotVerifyContainer(t *testing.T) {
+	t.Parallel()
 	schema, err := os.ReadFile("../parser/testdata/opencode_v2/beta.sql")
 	require.NoError(t, err)
 	root := t.TempDir()

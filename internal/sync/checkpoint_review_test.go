@@ -23,6 +23,7 @@ import (
 //  5. the checkpoint-bypassing audit must repair same-stat in-place rewrites.
 
 func TestCodexCheckpointHashStateBoundedToCommittedOffset(t *testing.T) {
+	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122c99"
 	root := t.TempDir()
 	day := filepath.Join(root, "2024", "01", "01")
@@ -99,6 +100,7 @@ func TestCodexCheckpointHashStateBoundedToCommittedOffset(t *testing.T) {
 }
 
 func TestBuildCodexFullParseCheckpointUsesParseSnapshotIdentity(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
 	t.Cleanup(engine.Close)
@@ -142,6 +144,7 @@ func TestBuildCodexFullParseCheckpointUsesParseSnapshotIdentity(t *testing.T) {
 }
 
 func TestCodexCheckpointTraeXLoadsPersistedCheckpoint(t *testing.T) {
+	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122d99"
 	root := t.TempDir()
 	day := filepath.Join(root, "2024", "01", "01")
@@ -189,6 +192,7 @@ func TestCodexCheckpointTraeXLoadsPersistedCheckpoint(t *testing.T) {
 }
 
 func TestCodexCheckpointStaleCannotResumeFromNewerDBOffset(t *testing.T) {
+	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122e99"
 	root := t.TempDir()
 	day := filepath.Join(root, "2024", "01", "01")
@@ -259,6 +263,7 @@ func TestCodexCheckpointStaleCannotResumeFromNewerDBOffset(t *testing.T) {
 }
 
 func TestCodexCheckpointColdRestartResumeParity(t *testing.T) {
+	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122f99"
 	root := t.TempDir()
 	day := filepath.Join(root, "2024", "01", "01")
@@ -318,6 +323,7 @@ func TestCodexCheckpointColdRestartResumeParity(t *testing.T) {
 }
 
 func TestCodexCheckpointAuditRepairsSameStatRewrite(t *testing.T) {
+	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122a99"
 	root := t.TempDir()
 	day := filepath.Join(root, "2024", "01", "01")
@@ -371,6 +377,7 @@ func TestCodexCheckpointAuditRepairsSameStatRewrite(t *testing.T) {
 }
 
 func TestCodexIncrementalDuplicateCallIDTargetsExactOccurrence(t *testing.T) {
+	t.Parallel()
 	const (
 		uuid   = "019eb791-cf7d-75c1-8439-9ed74c122daa"
 		callID = "reused-call"

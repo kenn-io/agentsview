@@ -214,6 +214,7 @@ func TestProcessS3CursorForceParseBypassesUnchangedSourceShortcut(t *testing.T) 
 }
 
 func TestProcessFileS3UnsupportedAgent(t *testing.T) {
+	t.Parallel()
 	e := &Engine{db: openTestDB(t), machine: "central"}
 	res := e.processFile(t.Context(), parser.DiscoveredFile{
 		Agent:       parser.AgentGrok,

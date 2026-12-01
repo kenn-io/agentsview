@@ -20,6 +20,7 @@ import (
 // polling work with transcript size and archive cardinality instead
 // of the changed batch.
 func TestRooCodeFreshBeforeFingerprintUsesCompositeStat(t *testing.T) {
+	t.Parallel()
 	taskDir := t.TempDir()
 	historyPath := filepath.Join(taskDir, "history_item.json")
 	messagesPath := filepath.Join(taskDir, "ui_messages.json")

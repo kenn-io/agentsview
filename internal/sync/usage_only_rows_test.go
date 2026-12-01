@@ -267,8 +267,10 @@ func writeCodexUsageOnlySession(t *testing.T, dir string) {
 // contract end to end: each parser's usage-only record reaches the archive
 // and the cost as a row the transcript hides.
 func TestUsageOnlyRecordsReachStoredUsage(t *testing.T) {
+	t.Parallel()
 	for _, tc := range usageOnlyCases() {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			tc.write(t, dir)
 			database := dbtest.OpenTestDB(t)
@@ -317,8 +319,10 @@ func TestUsageOnlyRecordsReachStoredUsage(t *testing.T) {
 // scoped upgrade reparses the source in place: the usage returns, and the
 // session and a pinned message keep their identities.
 func TestUsageOnlyUpgradeRestoresUsageInPlace(t *testing.T) {
+	t.Parallel()
 	for _, tc := range usageOnlyCases() {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			ctx := t.Context()
 			dir := t.TempDir()
 			tc.write(t, dir)

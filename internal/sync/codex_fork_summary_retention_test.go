@@ -12,10 +12,12 @@ import (
 )
 
 func TestCodexForkRetainsSummaryWithoutOutput(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []int64{1, 1 << 30} {
 		for _, callState := range []string{"kept", "absent", "idless"} {
 			for _, blocked := range []bool{false, true} {
 				t.Run(strconv.FormatInt(stage, 10)+"/call="+callState+"/blocked="+strconv.FormatBool(blocked), func(t *testing.T) {
+					t.Parallel()
 					e, d, cp, pp, meta := forkReviewEngine(t, stage, parser.AgentCodex)
 					prefix := meta + testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime), testjsonl.CodexFunctionCallJSON("exec_command", "", forkReviewTime))
 					require.NoError(t, os.WriteFile(cp, []byte(prefix), 0o600))
@@ -67,8 +69,10 @@ func TestCodexForkRetainsSummaryWithoutOutput(t *testing.T) {
 }
 
 func TestCodexForkIdlessResultFindingKeepsCoordinates(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []int64{1, 1 << 30} {
 		t.Run(strconv.FormatInt(stage, 10), func(t *testing.T) {
+			t.Parallel()
 			e, d, cp, _, meta := forkReviewEngine(t, stage, parser.AgentCodex)
 			// This synthetic key is shared with the existing secret-scan fixtures.
 			const output = "AWS_ACCESS_KEY_ID=AKIA7QHWN2DKR4FYPLJM"
@@ -105,8 +109,10 @@ func TestCodexForkIdlessResultFindingKeepsCoordinates(t *testing.T) {
 }
 
 func TestCodexForkIdlessResultSignalsKeepOccurrences(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []int64{1, 1 << 30} {
 		t.Run(strconv.FormatInt(stage, 10), func(t *testing.T) {
+			t.Parallel()
 			e, d, cp, _, meta := forkReviewEngine(t, stage, parser.AgentCodex)
 			source := meta + testjsonl.JoinJSONL(
 				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime),

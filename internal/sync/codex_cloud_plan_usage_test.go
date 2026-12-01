@@ -20,6 +20,7 @@ import (
 // session's plan usage row through each write path: a sync, a single
 // session refresh, and the bulk writes of a full resync.
 func TestCodexCloudPlanUsageReachesArchive(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}

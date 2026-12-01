@@ -61,6 +61,7 @@ func (f digestFingerprintCountingFactory) NewProvider(
 // source-level outcome for Claude DAG transcripts. One committed branch cannot
 // make the shared transcript fresh while another branch still needs a write.
 func TestSyncClaudeForkWriteFailureRetriesWholeSource(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	projectDir := filepath.Join(root, "project-a")
@@ -265,6 +266,7 @@ func TestRestartedDigestGateIgnoresStaleTrashedClaudeMembers(t *testing.T) {
 }
 
 func TestSyncClaudeDAGIntentionalSkipCompletesActiveMembers(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		trashed    bool
@@ -276,6 +278,7 @@ func TestSyncClaudeDAGIntentionalSkipCompletesActiveMembers(t *testing.T) {
 		{name: "sync_single/trashed", trashed: true, syncSingle: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			database := openTestDB(t)
 			root := t.TempDir()
 			projectDir := filepath.Join(root, "project-a")

@@ -16,9 +16,11 @@ import (
 )
 
 func TestClaudeExcludedBranchConflictPreservesExistingSessions(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"batch", "single"} {
 		for _, conflict := range []string{"ownership", "policy"} {
 			t.Run(mode+"/"+conflict, func(t *testing.T) {
+				t.Parallel()
 				database := openTestDB(t)
 				const device = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 				key := db.ArchiveAttachmentKey{RepositoryID: "repository", SnapshotID: "snapshot"}
@@ -101,9 +103,11 @@ func TestClaudeExcludedBranchConflictPreservesExistingSessions(t *testing.T) {
 }
 
 func TestAttachedClaudeDAGCollisionPreservesExistingSessions(t *testing.T) {
+	t.Parallel()
 	for _, collision := range []string{"forked", "forked-i"} {
 		for _, owner := range []string{"attached source", "ordinary route"} {
 			t.Run(collision+"/"+owner, func(t *testing.T) {
+				t.Parallel()
 				database := openTestDB(t)
 				const device = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 				key := db.ArchiveAttachmentKey{RepositoryID: "repository", SnapshotID: "snapshot"}
@@ -183,8 +187,10 @@ func TestAttachedClaudeDAGCollisionPreservesExistingSessions(t *testing.T) {
 }
 
 func TestOrdinarySourceCannotReplaceAttachedHistory(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"parser exclusion", "rebuild replacement", "rebuild parser exclusion"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			database := openTestDB(t)
 			const device = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 			const id = device + "~owned"

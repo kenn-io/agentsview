@@ -10,6 +10,7 @@ import (
 )
 
 func TestIncrementalResultSanitizationRespectsCategory(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name          string
 		blocked, link bool
@@ -20,6 +21,7 @@ func TestIncrementalResultSanitizationRespectsCategory(t *testing.T) {
 		{name: "blocked_late_event", blocked: true, want: "", wantLength: 5},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			database := openTestDB(t)
 			cfg := EngineConfig{DisableSignalRecomputation: true}
 			if tt.blocked {
@@ -53,6 +55,7 @@ func TestIncrementalResultSanitizationRespectsCategory(t *testing.T) {
 }
 
 func TestCodexAppendedResultRetainsRawIdentity(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	engine := NewEngine(t.Context(), database, EngineConfig{DisableSignalRecomputation: true})
 	t.Cleanup(engine.Close)

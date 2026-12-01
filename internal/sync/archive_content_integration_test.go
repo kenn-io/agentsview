@@ -22,6 +22,7 @@ import (
 )
 
 func TestUsageOnlyStoragePreservesUsageWithoutTranscriptContent(t *testing.T) {
+	t.Parallel()
 	codexRoot := t.TempDir()
 	sessionID := "019eb791-cf7d-75c1-8439-9ed74c1229e1"
 	path := filepath.Join(
@@ -220,6 +221,7 @@ func TestUsageOnlyStoragePreservesUsageWithoutTranscriptContent(t *testing.T) {
 }
 
 func TestUsageOnlyStorageClaudeContextFirstWorker(t *testing.T) {
+	t.Parallel()
 	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentUsage} {
 		for _, tc := range []struct {
 			name, origin, relationship string
@@ -228,6 +230,7 @@ func TestUsageOnlyStorageClaudeContextFirstWorker(t *testing.T) {
 			{"human", "human", ""},
 		} {
 			t.Run(string(policy)+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
 				root := t.TempDir()
 				path := filepath.Join(root, "project", "context-first.jsonl")
 				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
@@ -303,6 +306,7 @@ func TestUsageOnlyStorageClaudeContextFirstWorker(t *testing.T) {
 }
 
 func TestUsageOnlyStorageClaudeUserAppendStaysIncremental(t *testing.T) {
+	t.Parallel()
 	claudeRoot := t.TempDir()
 	sessionID := "usage-only-incremental-claude"
 	path := filepath.Join(claudeRoot, "project", sessionID+".jsonl")
@@ -352,6 +356,7 @@ func TestUsageOnlyStorageClaudeUserAppendStaysIncremental(t *testing.T) {
 }
 
 func TestUsageOnlyStorageClaudeAITitleAppendStaysIncremental(t *testing.T) {
+	t.Parallel()
 	claudeRoot := t.TempDir()
 	sessionID := "usage-only-ai-title"
 	path := filepath.Join(claudeRoot, "project", sessionID+".jsonl")
@@ -410,6 +415,7 @@ func TestUsageOnlyStorageClaudeAITitleAppendStaysIncremental(t *testing.T) {
 }
 
 func TestUsageOnlyStorageSettlesLegacySignalBackfillOnce(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "legacy-usage.db")
 	seedDatabase, err := db.Open(t.Context(), path)
 	require.NoError(t, err)
@@ -475,6 +481,7 @@ func TestUsageOnlyStorageSettlesLegacySignalBackfillOnce(t *testing.T) {
 func TestUsageOnlyStoragePreservesNestedToolLinkedSubagentUsage(
 	t *testing.T,
 ) {
+	t.Parallel()
 	fullDB := dbtest.OpenTestDB(t)
 	usageDB := dbtest.OpenTestDB(t)
 	usageDB.SetArchiveContent(config.ArchiveContentUsage)
@@ -630,6 +637,7 @@ func joinedContent(messages []db.Message) string {
 func TestTranscriptsArchiveContentSyncKeepsTranscriptWithoutToolPayloads(
 	t *testing.T,
 ) {
+	t.Parallel()
 	claudeRoot := t.TempDir()
 	const sessionID = "transcripts-claude-session"
 	writeTranscriptsFixture(t, claudeRoot, sessionID)
@@ -683,10 +691,12 @@ func TestTranscriptsArchiveContentSyncKeepsTranscriptWithoutToolPayloads(
 // is gone, so the rebuild restores it through the orphan copy path rather than
 // the parser, and that path must apply the same projection.
 func TestResyncProjectsArchivedSessionsOntoArchiveContent(t *testing.T) {
+	t.Parallel()
 	for _, policy := range []config.ArchiveContent{
 		config.ArchiveContentTranscripts, config.ArchiveContentUsage,
 	} {
 		t.Run(string(policy), func(t *testing.T) {
+			t.Parallel()
 			claudeRoot := t.TempDir()
 			sessionID := "archived-" + string(policy)
 			sourcePath := writeTranscriptsFixture(t, claudeRoot, sessionID)
@@ -763,6 +773,7 @@ func TestResyncProjectsArchivedSessionsOntoArchiveContent(t *testing.T) {
 // recall entries, which resync copies from the old archive rather than
 // rebuilding from source files. Both carry transcript-derived text.
 func TestResyncCopiesDerivedTextOnlyOutsideUsagePolicy(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		policy config.ArchiveContent
 		kept   bool
@@ -771,6 +782,7 @@ func TestResyncCopiesDerivedTextOnlyOutsideUsagePolicy(t *testing.T) {
 		{policy: config.ArchiveContentUsage, kept: false},
 	} {
 		t.Run(string(tc.policy), func(t *testing.T) {
+			t.Parallel()
 			claudeRoot := t.TempDir()
 			sessionID := "derived-" + string(tc.policy)
 			writeTranscriptsFixture(t, claudeRoot, sessionID)
@@ -896,6 +908,7 @@ func TestArchivePolicyCortexToolResultsDoNotChangeAutomation(t *testing.T) {
 }
 
 func TestFrictionBackfillProjectsRowsAfterPolicyTightens(t *testing.T) {
+	t.Parallel()
 	claudeRoot := t.TempDir()
 	const sessionID = "friction-policy-transition-session"
 	writeTranscriptsFixture(t, claudeRoot, sessionID)

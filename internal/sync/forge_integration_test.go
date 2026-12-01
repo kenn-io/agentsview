@@ -172,6 +172,7 @@ func forgeTestContext(userPrompt, finalAnswer string) string {
 }
 
 func TestSyncEngineForgeBulkSync(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	forge := createForgeDB(t, env.forgeDir)
 	forge.addConversation(
@@ -200,6 +201,7 @@ func TestSyncEngineForgeBulkSync(t *testing.T) {
 }
 
 func TestReconcileWatchRootsGenericDBBackedProviderPreservesArchive(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentForge)
 	forge := createForgeDB(t, env.forgeDir)
 	forge.addConversation(
@@ -226,6 +228,7 @@ func TestReconcileWatchRootsGenericDBBackedProviderPreservesArchive(t *testing.T
 }
 
 func TestReconcileWatchRootsForgeDeletedMemberTombstonesSession(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentForge)
 	forge := createForgeDB(t, env.forgeDir)
 	for _, id := range []string{"deleted-member", "surviving-member"} {
@@ -263,6 +266,7 @@ func TestReconcileWatchRootsForgeDeletedMemberTombstonesSession(t *testing.T) {
 }
 
 func TestReconcileWatchRootsForgeScopedPassPreservesUnscannedReplacement(t *testing.T) {
+	t.Parallel()
 	rootA := t.TempDir()
 	rootB := t.TempDir()
 	env := setupSingleAgentTestEnvWithDirs(
@@ -300,6 +304,7 @@ func TestReconcileWatchRootsForgeScopedPassPreservesUnscannedReplacement(t *test
 }
 
 func TestSyncSingleSessionForge(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	forge := createForgeDB(t, env.forgeDir)
 	forge.addConversation(
@@ -338,6 +343,7 @@ func TestSyncSingleSessionForge(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestSyncForgeMultiConversationIncremental(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	forge := createForgeDB(t, env.forgeDir)
 
@@ -392,6 +398,7 @@ func TestSyncForgeMultiConversationIncremental(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestSyncForgeMissingConversation(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	forge := createForgeDB(t, env.forgeDir)
 
@@ -428,6 +435,7 @@ func TestSyncForgeMissingConversation(t *testing.T) {
 }
 
 func TestSyncForgeSyncSingleNonExistent(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	// Create an empty .forge.db so the provider discovers the DB.
 	createForgeDB(t, env.forgeDir)
@@ -476,6 +484,7 @@ func forgeParentContext(childConvID string) string {
 }
 
 func TestSyncForgeSubagentLinking(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	forge := createForgeDB(t, env.forgeDir)
 
@@ -529,6 +538,7 @@ func TestSyncForgeSubagentLinking(t *testing.T) {
 }
 
 func TestSyncForgeSubagentLinkFailureRetriesOnUnchangedPoll(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentForge)
 	forge := createForgeDB(t, env.forgeDir)
 	forge.addConversation(t, "parent-conv", "Parent",
@@ -662,6 +672,7 @@ func TestSyncForgeCanceledImportRetriesLinksOnUnchangedPoll(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestSyncForgeFailureIsolation(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	forge := createForgeDB(t, env.forgeDir)
 

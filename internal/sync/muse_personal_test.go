@@ -34,6 +34,7 @@ func musePersonalSyncFile(t *testing.T, body string) (string, string) {
 }
 
 func TestMusePersonalArchiveReplacementAndIndexPolling(t *testing.T) {
+	t.Parallel()
 	user := musePersonalSyncItem(0, `{"type":"message","role":"user","text":"original"}`)
 	call := musePersonalSyncItem(1, `{"type":"function_call","call_id":"late","name":"exec","arguments":"{}"}`)
 	root, path := musePersonalSyncFile(t, user+call)
@@ -96,6 +97,7 @@ func TestMusePersonalArchiveReplacementAndIndexPolling(t *testing.T) {
 }
 
 func TestMusePersonalPartialDiscoverySyncsHealthySourcesWithoutTombstones(t *testing.T) {
+	t.Parallel()
 	root, existingPath := musePersonalSyncFile(t, musePersonalSyncItem(0, `{"type":"message","role":"user","text":"existing"}`))
 	database := openTestDB(t)
 	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentMusePersonal: {root}}, Machine: "local"})
@@ -136,6 +138,7 @@ func TestMusePersonalPartialDiscoverySyncsHealthySourcesWithoutTombstones(t *tes
 }
 
 func TestMusePersonalSyncAllSinceIncludesIndexOnlyChanges(t *testing.T) {
+	t.Parallel()
 	root, transcript := musePersonalSyncFile(t, musePersonalSyncItem(0, `{"type":"message","role":"user","text":"indexed"}`))
 	index := filepath.Join(filepath.Dir(transcript), "sessions.json")
 	indexText := `{"version":1,"sessions":[{"session_id":"11111111-2222-4333-8444-555555555555","agent_id":"66666666-7777-4888-8999-000000000000","created_at":"2026-10-05T15:04:05Z","updated_at":"2026-10-05T16:00:00Z"}]}`
@@ -203,8 +206,10 @@ func TestMusePersonalSyncAllSinceIncludesIndexOnlyChanges(t *testing.T) {
 
 // A shared index edit must replace only the session whose identity changed.
 func TestMusePersonalIndexRefreshesOnlyChangedSession(t *testing.T) {
+	t.Parallel()
 	for _, watcher := range []bool{false, true} {
 		t.Run(strconv.FormatBool(watcher), func(t *testing.T) {
+			t.Parallel()
 			root, path := musePersonalSyncFile(t, musePersonalSyncItem(0, `{"type":"message","role":"user","text":"original"}`))
 			secondID := "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
 			second := filepath.Join(filepath.Dir(path), secondID+".jsonl")
@@ -283,6 +288,7 @@ func TestMusePersonalIndexRefreshesOnlyChangedSession(t *testing.T) {
 }
 
 func TestMusePersonalPollingWithUnusableIndex(t *testing.T) {
+	t.Parallel()
 	body := musePersonalSyncItem(0, `{"type":"message","role":"user","text":"first"}`)
 	root, path := musePersonalSyncFile(t, body)
 	// A directory stands in for an unusable optional index: it forces the zero

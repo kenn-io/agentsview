@@ -13,6 +13,7 @@ import (
 )
 
 func TestEngineClassifyQoderPaths(t *testing.T) {
+	t.Parallel()
 	db := openTestDB(t)
 	root := t.TempDir()
 	engine := NewEngine(t.Context(), db, EngineConfig{
@@ -61,6 +62,7 @@ func TestEngineClassifyQoderPaths(t *testing.T) {
 }
 
 func TestEngineClassifyQoderProjectNamedSubagentsAsMainSession(t *testing.T) {
+	t.Parallel()
 	db := openTestDB(t)
 	root := t.TempDir()
 	engine := NewEngine(t.Context(), db, EngineConfig{
@@ -83,6 +85,7 @@ func TestEngineClassifyQoderProjectNamedSubagentsAsMainSession(t *testing.T) {
 }
 
 func TestEngineSyncQoderSameMessageIDAppendForceReplaces(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	engine := NewEngine(t.Context(), database, EngineConfig{
@@ -123,6 +126,7 @@ func TestEngineSyncQoderSameMessageIDAppendForceReplaces(t *testing.T) {
 }
 
 func TestProcessFileQoderSameSizeSameMtimeSidecarRewriteReparses(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		seedCache bool
@@ -134,6 +138,7 @@ func TestProcessFileQoderSameSizeSameMtimeSidecarRewriteReparses(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			database := openTestDB(t)
 			root := t.TempDir()
 			engine := NewEngine(t.Context(), database, EngineConfig{
@@ -203,6 +208,7 @@ func TestProcessFileQoderSameSizeSameMtimeSidecarRewriteReparses(t *testing.T) {
 }
 
 func TestSourceMtimeQoderIncludesSidecarMtime(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
 	engine := NewEngine(t.Context(), database, EngineConfig{
