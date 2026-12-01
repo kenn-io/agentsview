@@ -20,3 +20,17 @@ func TestRemoteConfigLayering(t *testing.T) {
 	assert.Equal(t, "https://override.example", cfg.URL)
 	assert.Equal(t, filepath.Join(dir, "token"), cfg.TokenFile)
 }
+
+func TestRemoteConfigWhitespaceOverrideIsUnset(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
+	t.Setenv("AGENTSVIEW_REMOTE_URL", " \t ")
+	t.Setenv("AGENTSVIEW_REMOTE_TOKEN_FILE", "  ")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[remote]\nurl = 'https://hub.example'\ntoken_file = 'token'\n"), 0o600))
+	cfg, err := LoadRemote()
+	require.NoError(t, err)
+	assert.Equal(t, "https://hub.example", cfg.URL)
+	assert.Equal(t, "[remote]", cfg.URLOrigin)
+	assert.Equal(t, filepath.Join(dir, "token"), cfg.TokenFile)
+	assert.Equal(t, "[remote] token_file", cfg.TokenOrigin)
+}

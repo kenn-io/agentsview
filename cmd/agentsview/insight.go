@@ -30,7 +30,9 @@ type insightListResponse struct {
 // the server's normal daemon error text.
 type insightHTTPError struct {
 	status int
-	err    error
+	// apiMessage is the response's JSON error field, empty for other bodies.
+	apiMessage string
+	err        error
 }
 
 func (e *insightHTTPError) Error() string { return e.err.Error() }
@@ -53,7 +55,6 @@ func newInsightCommand() *cobra.Command {
 		},
 	}
 	registerFormatFlags(cmd.PersistentFlags())
-	cmd.PersistentFlags().Bool("local", false, "Read the local archive")
 	cmd.PersistentFlags().String(
 		"server", "", "Remote daemon URL for insight API requests",
 	)
@@ -61,6 +62,7 @@ func newInsightCommand() *cobra.Command {
 		"server-token-file", "",
 		"File containing bearer token for explicit --server requests",
 	)
+	addLocalReadFlag(cmd, cmd.PersistentFlags())
 
 	cmd.AddCommand(newInsightListCommand())
 	cmd.AddCommand(newInsightGetCommand())
@@ -294,7 +296,7 @@ func doInsightRequest(
 	}
 	httpClient := &http.Client{Timeout: 0}
 	if tr.SavedRemote {
-		httpClient.CheckRedirect = apiclient.SameOriginRedirects(baseURL)
+		httpClient = apiclient.SameOriginClient(baseURL, httpClient)
 	}
 	client, err := requestsign.ClientFromEnvironment(baseURL, httpClient)
 	if err != nil {
@@ -313,8 +315,9 @@ func doInsightRequest(
 			message = fmt.Sprintf("server error (HTTP %d)", resp.StatusCode)
 		}
 		return nil, &insightHTTPError{
-			status: resp.StatusCode,
-			err:    errors.New(message),
+			status:     resp.StatusCode,
+			apiMessage: daemonAPIErrorField(responseBody),
+			err:        errors.New(message),
 		}
 	}
 	return resp, nil

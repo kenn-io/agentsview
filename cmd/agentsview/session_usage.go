@@ -168,7 +168,7 @@ func resolveSessionUsageBackend(cmd *cobra.Command, noSync bool) (*sessionUsageB
 			return nil, err
 		}
 		if query.Wait {
-			capabilities, err := servicehttp.ProbeHTTPServerCapabilities(ctx, remote, token, savedRemoteOptions(cmd)...)
+			capabilities, err := servicehttp.ProbeHTTPServerCapabilities(ctx, remote, token, savedRemoteOptions(cmd.Context())...)
 			if err != nil {
 				return nil, err
 			}
@@ -191,7 +191,7 @@ func resolveSessionUsageBackend(cmd *cobra.Command, noSync bool) (*sessionUsageB
 			}
 		}
 		return &sessionUsageBackend{
-			service: servicehttp.NewHTTPBackend(remote, token, false, "", savedRemoteOptions(cmd)...),
+			service: servicehttp.NewHTTPBackend(remote, token, false, "", savedRemoteOptions(cmd.Context())...),
 			read: func(id string) (*sessionUsageOutput, int, error) {
 				query.SessionID = id
 				return httpSessionUsageData(ctx, remote, token, query)
@@ -254,10 +254,13 @@ func requireRemoteSubagentUsageSupport(
 	ctx context.Context, baseURL, token string, refresh bool,
 ) error {
 	capabilities, err := servicehttp.ProbeHTTPServerCapabilities(
-		ctx, baseURL, token, savedRemoteOptionsContext(ctx)...,
+		ctx, baseURL, token, savedRemoteOptions(ctx)...,
 	)
 	if err != nil {
 		return err
+	}
+	if _, saved := savedRemoteFromContext(ctx); saved && capabilities.APIVersion > server.APIVersion {
+		return fmt.Errorf("server API version %d is newer than this client supports; upgrade the client", capabilities.APIVersion)
 	}
 	if capabilities.APIVersion < server.SubagentUsageAPIVersion {
 		return fmt.Errorf(
@@ -295,7 +298,7 @@ func httpSessionUsageData(
 		ctx = context.Background()
 	}
 	sessionID := query.SessionID
-	backend := servicehttp.NewHTTPBackend(baseURL, token, false, "", savedRemoteOptionsContext(ctx)...)
+	backend := servicehttp.NewHTTPBackend(baseURL, token, false, "", savedRemoteOptions(ctx)...)
 	waitCtx := ctx
 	if query.Wait {
 		var cancel context.CancelFunc
@@ -466,13 +469,12 @@ func refreshSessionUsage(ctx context.Context, backend service.SessionService, id
 func httpSessionSyncStatus(
 	ctx context.Context, baseURL, token string,
 ) (startupPending, archiveStale, upgradePending, syncPending bool, err error) {
-	client := sessionUsageHTTPClient
-	if remote, ok := ctx.Value(savedRemoteKey{}).(config.RemoteConfig); ok {
-		copy := *client
-		copy.CheckRedirect = apiclient.SameOriginRedirects(remote.URL)
-		client = &copy
+	_, saved := savedRemoteFromContext(ctx)
+	newClient := apiclient.NewHTTPClient
+	if saved {
+		newClient = apiclient.NewSameOriginHTTPClient
 	}
-	api, err := apiclient.NewHTTPClient(baseURL, token, client)
+	api, err := newClient(baseURL, token, sessionUsageHTTPClient)
 	if err != nil {
 		return false, false, false, false, err
 	}
@@ -484,7 +486,7 @@ func httpSessionSyncStatus(
 		return false, false, false, false, io.ErrUnexpectedEOF
 	}
 	if response.JSON200 == nil {
-		if _, ok := ctx.Value(savedRemoteKey{}).(config.RemoteConfig); ok {
+		if saved {
 			return false, false, false, false, fmt.Errorf("sync status: HTTP %d", response.StatusCode)
 		}
 		return false, false, false, false, fmt.Errorf(

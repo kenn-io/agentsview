@@ -99,6 +99,7 @@ type httpBackend struct {
 	apiVersion int
 	friction   bool
 	token      string
+	sameOrigin bool
 }
 
 const recallNonRecordingAPIVersion = 4
@@ -117,9 +118,10 @@ type HTTPServerCapabilities struct {
 // Option configures the HTTP backend transport.
 type Option func(*httpBackend)
 
-// WithRedirectPolicy applies a redirect policy to short and long requests.
-func WithRedirectPolicy(policy func(*http.Request, []*http.Request) error) Option {
-	return func(b *httpBackend) { b.client.CheckRedirect = policy; b.longRunningClient.CheckRedirect = policy }
+// WithSameOrigin keeps every request, redirect and transport error on the
+// backend's origin; see apiclient.NewSameOriginHTTPClient.
+func WithSameOrigin() Option {
+	return func(b *httpBackend) { b.sameOrigin = true }
 }
 
 // NewHTTPBackend constructs a SessionService that proxies to a
@@ -344,7 +346,11 @@ func (b *httpBackend) CheckCompactionSummaries(ctx context.Context) error {
 func (b *httpBackend) requireAPIVersion(ctx context.Context, minVersion int, feature string) error {
 	version := b.apiVersion
 	if version == 0 {
-		capabilities, err := ProbeHTTPServerCapabilities(ctx, b.baseURL, b.token)
+		var options []Option
+		if b.sameOrigin {
+			options = append(options, WithSameOrigin())
+		}
+		capabilities, err := ProbeHTTPServerCapabilities(ctx, b.baseURL, b.token, options...)
 		if err != nil {
 			return err
 		}
@@ -1466,6 +1472,13 @@ func (b *httpBackend) QueryRecallEntries(
 	if req.StrictRecording {
 		return nil, errors.New("strict recall recording requires a direct backend")
 	}
+	// Servers before API version 4 ignore skip_recording and would record a
+	// saved target's default read on the hub.
+	if req.SkipRecording && b.sameOrigin {
+		if err := b.requireAPIVersion(ctx, recallNonRecordingAPIVersion, "non-recording recall queries"); err != nil {
+			return nil, err
+		}
+	}
 	mode := db.NormalizeRecallQuery(db.RecallQuery{Mode: req.Mode}).Mode
 	httpClient := b.client
 	if mode == db.RecallQueryModeVector || mode == db.RecallQueryModeHybrid {
@@ -1799,6 +1812,9 @@ func parseScanStream(
 }
 
 func (b *httpBackend) apiClient(client *http.Client) (*apiclient.Client, error) {
+	if b.sameOrigin {
+		return apiclient.NewSameOriginHTTPClient(b.baseURL, b.token, client)
+	}
 	return apiclient.NewHTTPClient(b.baseURL, b.token, client)
 }
 

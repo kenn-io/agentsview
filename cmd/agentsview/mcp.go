@@ -169,12 +169,12 @@ Add to your MCP client config (e.g. Claude Desktop):
 	// Transport-selection flags, mirroring the `session` command.
 	// Implicit local SQLite reads are daemon-backed; explicit --server
 	// and --pg select their requested remote/read-store backends.
-	cmd.Flags().Bool("local", false, "Read the local archive")
 	cmd.Flags().String("server", "", "Remote daemon URL")
 	cmd.Flags().String("server-token-file", "",
 		"File containing bearer token for explicit --server requests")
 	cmd.Flags().Bool("pg", false,
 		"Read session data from configured PostgreSQL")
+	addLocalReadFlag(cmd, cmd.Flags())
 	cmd.Flags().StringVar(&profileName, "profile", string(mcpserver.ProfileFull),
 		"Tool profile to advertise (full or memory)")
 
@@ -244,12 +244,12 @@ func resolveMCPService(
 			return nil, nil, err
 		}
 		capabilities, err := servicehttp.ProbeHTTPServerCapabilities(
-			cmd.Context(), remote, token, savedRemoteOptions(cmd)...,
+			cmd.Context(), remote, token, savedRemoteOptions(cmd.Context())...,
 		)
 		if err != nil {
 			return nil, nil, err
 		}
-		return servicehttp.NewHTTPBackendForServer(remote, token, capabilities, savedRemoteOptions(cmd)...),
+		return servicehttp.NewHTTPBackendForServer(remote, token, capabilities, savedRemoteOptions(cmd.Context())...),
 			func() {}, nil
 	}
 	cfg, err := config.LoadPFlagsFor(cmd.Flags(), config.ScopeVector)

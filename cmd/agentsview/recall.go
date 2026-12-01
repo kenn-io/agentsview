@@ -41,7 +41,6 @@ func newRecallCommand() *cobra.Command {
 		},
 	}
 	registerFormatFlags(cmd.PersistentFlags())
-	cmd.PersistentFlags().Bool("local", false, "Read the local archive")
 	cmd.PersistentFlags().String(
 		"server", "",
 		"Remote daemon URL for recall API requests",
@@ -50,6 +49,7 @@ func newRecallCommand() *cobra.Command {
 		"server-token-file", "",
 		"File containing bearer token for explicit --server requests",
 	)
+	addLocalReadFlag(cmd, cmd.PersistentFlags())
 
 	cmd.AddCommand(newRecallListCommand())
 	cmd.AddCommand(newRecallGetCommand())
@@ -81,7 +81,7 @@ func resolveExplicitRecallEntryService(cmd *cobra.Command) (service.SessionServi
 	if err != nil {
 		return nil, nil, err
 	}
-	return servicehttp.NewHTTPBackend(remote, token, false, "", savedRemoteOptions(cmd)...), func() {}, nil
+	return servicehttp.NewHTTPBackend(remote, token, false, "", savedRemoteOptions(cmd.Context())...), func() {}, nil
 }
 
 // resolveWritableRecallEntryService is the write-capable counterpart of
@@ -392,6 +392,8 @@ func newRecallQueryCommand() *cobra.Command {
 				return err
 			}
 			defer cleanup()
+			// A default read must not leave query events on a shared hub.
+			req.SkipRecording = savedRemoteSelected(cmd)
 			req.Query = args[0]
 			req.Surface = db.RecallQuerySurfaceQuery
 			if err := applyRecallEntryCurrentScope(cmd.Context(),
@@ -556,6 +558,7 @@ func newRecallBriefCommand() *cobra.Command {
 				return err
 			}
 			defer cleanup()
+			req.SkipRecording = savedRemoteSelected(cmd)
 			req.Query = args[0]
 			req.Surface = db.RecallQuerySurfaceBrief
 			req.IncludeContext = true

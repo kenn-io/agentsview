@@ -40,7 +40,6 @@ func newSessionCommand() *cobra.Command {
 		},
 	}
 	registerFormatFlags(cmd.PersistentFlags())
-	cmd.PersistentFlags().Bool("local", false, "Read the local archive")
 	cmd.PersistentFlags().String(
 		"server", "",
 		"Remote daemon URL",
@@ -53,6 +52,7 @@ func newSessionCommand() *cobra.Command {
 		"pg", false,
 		"Read session data from configured PostgreSQL",
 	)
+	addLocalReadFlag(cmd, cmd.PersistentFlags())
 
 	cmd.AddCommand(newSessionGetCommand())
 	cmd.AddCommand(newSessionUsageCommand())
@@ -89,7 +89,7 @@ func resolveService(
 		if err != nil {
 			return nil, nil, err
 		}
-		return servicehttp.NewHTTPBackend(remote, token, false, "", savedRemoteOptions(cmd)...),
+		return servicehttp.NewHTTPBackend(remote, token, false, "", savedRemoteOptions(cmd.Context())...),
 			func() {}, nil
 	}
 	scope := config.ScopeLocal

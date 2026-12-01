@@ -23,18 +23,11 @@ type RemoteConfig struct {
 
 // LoadRemote reads only remote settings and does not open the credential file.
 func LoadRemote() (RemoteConfig, error) {
-	dir := dataDirFromEnv()
-	if dir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return RemoteConfig{}, err
-		}
-		dir = filepath.Join(home, ".agentsview")
-	}
-	cfg := Config{DataDir: dir}
-	if err := expandDataDir(&cfg); err != nil {
+	dataDir, err := ResolveDataDir()
+	if err != nil {
 		return RemoteConfig{}, err
 	}
+	cfg := Config{DataDir: dataDir}
 	var file struct {
 		Remote RemoteConfig `toml:"remote"`
 	}
@@ -55,11 +48,13 @@ func LoadRemote() (RemoteConfig, error) {
 		remote.TokenOrigin = "[remote] token_file"
 	}
 	base := filepath.Dir(cfg.configPath())
-	if value := os.Getenv("AGENTSVIEW_REMOTE_URL"); value != "" {
+	// A whitespace-only override is unset, so the saved [remote] value stays
+	// selected rather than an empty URL silently selecting the local archive.
+	if value := strings.TrimSpace(os.Getenv("AGENTSVIEW_REMOTE_URL")); value != "" {
 		remote.URL = value
 		remote.URLOrigin = "AGENTSVIEW_REMOTE_URL"
 	}
-	if value := os.Getenv("AGENTSVIEW_REMOTE_TOKEN_FILE"); value != "" {
+	if value := strings.TrimSpace(os.Getenv("AGENTSVIEW_REMOTE_TOKEN_FILE")); value != "" {
 		remote.TokenFile = value
 		remote.TokenOrigin = "AGENTSVIEW_REMOTE_TOKEN_FILE"
 		base, err = os.Getwd()

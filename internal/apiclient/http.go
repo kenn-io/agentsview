@@ -14,6 +14,17 @@ import (
 
 // NewHTTPClient connects the generated API to the selected daemon transport.
 func NewHTTPClient(baseURL, token string, client *http.Client) (*Client, error) {
+	return newHTTPClient(baseURL, token, client, false)
+}
+
+// NewSameOriginHTTPClient connects to a saved target. Redirects stay on
+// baseURL's scheme and host, and transport errors name only that origin, so
+// neither the credential nor a secret in the URL path leaves the target.
+func NewSameOriginHTTPClient(baseURL, token string, client *http.Client) (*Client, error) {
+	return newHTTPClient(baseURL, token, SameOriginClient(baseURL, client), true)
+}
+
+func newHTTPClient(baseURL, token string, client *http.Client, redact bool) (*Client, error) {
 	client, err := requestsign.ClientFromEnvironment(baseURL, client)
 	if err != nil {
 		return nil, err
@@ -23,7 +34,7 @@ func NewHTTPClient(baseURL, token string, client *http.Client) (*Client, error) 
 		return nil, err
 	}
 	origin.Path, origin.RawPath, origin.RawQuery, origin.Fragment = "", "", "", ""
-	return NewDefaultClient(strings.TrimSuffix(baseURL, "/"), runtime.WithHTTPClient(httpTransport{client}), runtime.WithRequestEditorFn(func(_ context.Context, req *http.Request) error {
+	return NewDefaultClient(strings.TrimSuffix(baseURL, "/"), runtime.WithHTTPClient(httpTransport{client, redact}), runtime.WithRequestEditorFn(func(_ context.Context, req *http.Request) error {
 		if token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)
 		}
@@ -34,12 +45,48 @@ func NewHTTPClient(baseURL, token string, client *http.Client) (*Client, error) 
 	}))
 }
 
-type httpTransport struct{ *http.Client }
+type httpTransport struct {
+	*http.Client
+	redact bool
+}
 
 func (c httpTransport) Do(ctx context.Context, req *http.Request) (*http.Response, error) {
 	response, err := c.Client.Do(req.WithContext(ctx))
 	ObserveArchiveFreshness(ctx, response)
+	if err != nil && c.redact {
+		err = &originError{origin: originOf(req.URL), err: err}
+	}
 	return response, err
+}
+
+// originError names only the target's origin. The wrapped error keeps its
+// identity and cause for errors.Is and errors.As, but its text, which can carry
+// the request path, a redirect Location or other server-supplied detail, is
+// never printed.
+type originError struct {
+	origin string
+	err    error
+}
+
+func (e *originError) Error() string {
+	if errors.Is(e.err, errRedirectRefused) {
+		return "request to " + e.origin + ": " + errRedirectRefused.Error()
+	}
+	for _, stop := range []error{context.Canceled, context.DeadlineExceeded} {
+		if errors.Is(e.err, stop) {
+			return "request to " + e.origin + " stopped: " + stop.Error()
+		}
+	}
+	return "request to " + e.origin + " failed"
+}
+
+func (e *originError) Unwrap() error { return e.err }
+
+func originOf(u *url.URL) string {
+	if u == nil || u.Host == "" {
+		return "<redacted endpoint>"
+	}
+	return (&url.URL{Scheme: u.Scheme, Host: u.Host}).String()
 }
 
 const (
@@ -70,15 +117,29 @@ func ObserveArchiveFreshness(ctx context.Context, response *http.Response) {
 	}
 }
 
-// SameOriginRedirects prevents a saved server credential from crossing origins.
-func SameOriginRedirects(base string) func(*http.Request, []*http.Request) error {
+// SameOriginClient returns a copy of client that follows at most ten redirects,
+// each on base's scheme and host. A scheme change counts as another origin, so
+// an https target never downgrades and an http target never upgrades with the
+// credential attached. Default ports are compared as written.
+func SameOriginClient(base string, client *http.Client) *http.Client {
+	if client == nil {
+		client = &http.Client{}
+	}
+	copied := *client
+	copied.CheckRedirect = sameOriginRedirects(base)
+	return &copied
+}
+
+var errRedirectRefused = errors.New("redirect to another origin refused")
+
+func sameOriginRedirects(base string) func(*http.Request, []*http.Request) error {
 	origin, _ := url.Parse(base)
 	return func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 10 {
 			return errors.New("stopped after 10 redirects")
 		}
 		if origin == nil || !strings.EqualFold(req.URL.Scheme, origin.Scheme) || !strings.EqualFold(req.URL.Host, origin.Host) {
-			return errors.New("redirect to another origin refused")
+			return errRedirectRefused
 		}
 		return nil
 	}

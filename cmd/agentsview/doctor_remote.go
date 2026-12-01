@@ -52,7 +52,7 @@ func newDoctorRemoteCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, err = servicehttp.ProbeHTTPServerCapabilities(cmd.Context(), remote, token, savedRemoteOptions(cmd)...)
+			_, err = servicehttp.ProbeHTTPServerCapabilities(cmd.Context(), remote, token, savedRemoteOptions(cmd.Context())...)
 			if err != nil {
 				return err
 			}
@@ -63,6 +63,6 @@ func newDoctorRemoteCommand() *cobra.Command {
 	cmd.Flags().String("server", "", "Remote daemon URL")
 	cmd.Flags().String("server-token-file", "", "Bearer token file")
 	cmd.Flags().Bool("pg", false, "Use configured PostgreSQL")
-	cmd.Flags().Bool("local", false, "Use the local archive")
+	addLocalReadFlag(cmd, cmd.Flags())
 	return cmd
 }

@@ -60,6 +60,9 @@ func sessionUsageBatchDataForCommand(cmd *cobra.Command, ids []string) (*session
 		result := sessionUsageBatchResult{RequestedID: id, ExitCode: code, Usage: usage}
 		if err != nil {
 			result.Error = err.Error()
+			if savedRemoteSelected(cmd) {
+				result.Error = presentCLIError(cmd, err)
+			}
 		} else if code == tokenUseExitNotFound {
 			result.Error = "session not found: " + id
 		}

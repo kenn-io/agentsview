@@ -614,21 +614,28 @@ token_file = "~/.agentsview/hub-token"
 ```
 
 The token file must meet the ownership and permissions checks used for secret
-files. A relative TOML path is relative to the configuration directory.
-Nonempty `AGENTSVIEW_REMOTE_URL` and `AGENTSVIEW_REMOTE_TOKEN_FILE` override
-those fields independently; a relative environment path is relative to the
-working directory. If no token file is selected, `AGENTSVIEW_SERVER_TOKEN`
-supplies the token. HTTPS is required except for loopback or when
-`allow_insecure_http = true`. URLs cannot include credentials, a query, or a
-fragment.
+files. A relative TOML path is relative to the configuration directory. Nonempty
+`AGENTSVIEW_REMOTE_URL` and `AGENTSVIEW_REMOTE_TOKEN_FILE` override those fields
+independently; a value of only spaces counts as unset. A relative environment
+path is relative to the working directory. If no token file is selected,
+`AGENTSVIEW_SERVER_TOKEN` supplies the token. HTTPS is required except for
+loopback or when `allow_insecure_http = true`. URLs cannot include credentials,
+a query, or a fragment.
 
 Explicit `--server` and `--pg` selections and memory target environment values
-win over the default. Pass `--local` to session, recall, insight, or MCP reads
-to use the workstation archive. A saved remote's session usage reads recorded
-usage without starting a sync and warns that results may lag. Writes, session
-watch, sync, export and label, insight generation, and aggregate reports keep
-their existing target selection. Use `agentsview doctor remote` to inspect and
-probe the selected target.
+win over the default, including `AGENTSVIEW_MEMORY_SERVER` for `memory
+session-start --mode hosted-reader`. Pass `--local` to session, recall, insight,
+or MCP commands to use the workstation archive; `--local` with `--server` or
+`--pg` is a usage error, and it opens no remote credential. While a default
+remote is configured, `--server-token-file` without `--server` is a usage error
+rather than a local read. Errors from the default remote name the problem
+without the URL path or response body, keeping only a short validation message.
+`recall query` and `recall brief` ask the default remote not to record the
+query. A saved remote's session usage reads recorded usage without starting a
+sync and warns that results may lag. Writes, session watch, sync, export and
+label, insight generation, and aggregate reports keep their existing target
+selection. Use `agentsview doctor remote` to inspect and probe the selected
+target.
 
 ## Remote Hosts
 

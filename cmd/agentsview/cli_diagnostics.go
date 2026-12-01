@@ -293,6 +293,10 @@ func recoveryCommandName(cmd *cobra.Command) string {
 }
 
 func applyCLIRecovery(cmd *cobra.Command, err error, d *cliDiagnosticError) {
+	if d.kind == "usage" && localSelectorConflict(cmd) {
+		d.display, d.hint = localSelectorConflictText, "choose one read target"
+		return
+	}
 	if _, ok := errors.AsType[toml.ParseError](err); ok {
 		d.hint = configRecoveryHint
 		return
@@ -332,29 +336,18 @@ func applyCLIRecovery(cmd *cobra.Command, err error, d *cliDiagnosticError) {
 		}
 		return
 	}
-	if insightErr, ok := errors.AsType[*insightHTTPError](err); ok && savedRemoteSelected(cmd) && (insightErr.status == http.StatusUnauthorized || insightErr.status == http.StatusForbidden) {
-		d.kind, d.display = "authentication", "server rejected authentication"
-		d.hint = "check [remote] url and token_file in config.toml and the hub status, or pass --local"
+	if savedRemoteSelected(cmd) && applySavedRemoteRecovery(cmd, err, d) {
 		return
 	}
 	if status, message, ok := servicehttp.HTTPErrorDetails(err); ok {
-		if savedRemoteSelected(cmd) {
-			message = ""
-		}
 		switch status {
 		case http.StatusUnauthorized:
 			d.kind, d.display = "authentication", "server rejected authentication"
 			d.hint = "check --server-token-file or AGENTSVIEW_SERVER_TOKEN for an explicit --server; for a local daemon, check its saved authentication configuration"
-			if savedRemoteSelected(cmd) {
-				d.hint = "check [remote] url and token_file in config.toml and the hub status, or pass --local"
-			}
 		case http.StatusForbidden:
 			if message == "" {
 				d.kind, d.display = "authentication", "server rejected authentication"
 				d.hint = "check --server-token-file or AGENTSVIEW_SERVER_TOKEN for an explicit --server; for a local daemon, check its saved authentication configuration"
-				if savedRemoteSelected(cmd) {
-					d.hint = "check [remote] url and token_file in config.toml and the hub status, or pass --local"
-				}
 			} else {
 				d.kind, d.display = "forbidden", message
 				d.hint = commandHelpHint(cmd)
@@ -401,9 +394,6 @@ func applyCLIRecovery(cmd *cobra.Command, err error, d *cliDiagnosticError) {
 		if remote != "" {
 			d.display = "cannot reach server"
 			d.hint = "check --server URL and the server's status on that host, then retry; " + commandHelpHint(cmd)
-			if savedRemoteSelected(cmd) {
-				d.hint = "check [remote] url and token_file in config.toml and the hub status, or pass --local"
-			}
 		} else if slices.Contains([]string{"session", "stats", "usage", "activity", "health"}, recoveryName) {
 			d.display = "cannot reach server"
 			d.hint = "run `agentsview daemon status` to check the local server; " + commandHelpHint(cmd)
