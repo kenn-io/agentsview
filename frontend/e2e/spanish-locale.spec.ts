@@ -33,9 +33,7 @@ test.describe("Spanish from the browser language", () => {
 test.describe("Spanish from Settings", () => {
   test.use({ locale: "en-US" });
 
-  test("terminal draft survives a language change", async ({
-    page,
-  }) => {
+  test("terminal draft survives a language change", async ({ page }) => {
     let saves = 0;
     page.on("request", (request) => {
       if (request.method() === "POST" && request.url().includes("/api/v1/config/terminal")) saves++;

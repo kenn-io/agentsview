@@ -58,18 +58,30 @@ afterEach(() => {
 });
 
 describe("SettingsPage", () => {
-  it.each(["language", "date-ranges", "terminal"])('opens the destination for an old %s link', async (panel) => {
-    router.params = { panel };
-    settingsService.getApiV1Settings.mockResolvedValue({ agent_dirs: {}, chart_palette: "agentsview", github_configured: false, host: "127.0.0.1", port: 8080, read_only: false, require_auth: false, terminal: { mode: "auto" } });
-    const component = mount(SettingsPage, { target: document.body });
-    await tick();
-    await tick();
-    const visible = document.querySelector<HTMLElement>(".settings-panel:not([hidden])")!;
-    expect(visible.textContent).toContain("Interface language");
-    expect(visible.textContent).toContain("Link date ranges across pages");
-    expect(visible.textContent).toContain("Launch mode");
-    unmount(component);
-  });
+  it.each(["language", "date-ranges", "terminal"])(
+    "opens the destination for an old %s link",
+    async (panel) => {
+      router.params = { panel };
+      settingsService.getApiV1Settings.mockResolvedValue({
+        agent_dirs: {},
+        chart_palette: "agentsview",
+        github_configured: false,
+        host: "127.0.0.1",
+        port: 8080,
+        read_only: false,
+        require_auth: false,
+        terminal: { mode: "auto" },
+      });
+      const component = mount(SettingsPage, { target: document.body });
+      await tick();
+      await tick();
+      const visible = document.querySelector<HTMLElement>(".settings-panel:not([hidden])")!;
+      expect(visible.textContent).toContain("Interface language");
+      expect(visible.textContent).toContain("Link date ranges across pages");
+      expect(visible.textContent).toContain("Launch mode");
+      unmount(component);
+    },
+  );
 
   it("writes the selected panel while preserving other parameters", async () => {
     router.route = "settings";
@@ -362,26 +374,36 @@ describe("SettingsPage", () => {
   it.each([
     ["en", "Activity", "General"],
     ["zh-TW", "語意嵌入", "依含義搜尋"],
-  ] as const)("finds the moved settings for the old %s query %s", async (locale, query, expected) => {
-    setLocale(locale);
-    settingsService.getApiV1Settings.mockResolvedValue({
-      agent_dirs: {}, chart_palette: "agentsview", github_configured: false,
-      host: "127.0.0.1", port: 8080, read_only: false, require_auth: false,
-      terminal: { mode: "auto" },
-    });
-    const component = mount(SettingsPage, { target: document.body });
-    await tick();
-    await tick();
-    const search = document.querySelector<HTMLInputElement>('input[type="search"]')!;
-    search.value = query;
-    search.dispatchEvent(new Event("input", { bubbles: true }));
-    await tick();
-    const found = document.querySelectorAll(".kit-settings__nav button");
-    expect(found).toHaveLength(1);
-    expect(found[0]?.textContent).toContain(expected);
-    expect(document.querySelector(".settings-page")?.classList.contains("settings-no-results")).toBe(false);
-    unmount(component);
-  });
+  ] as const)(
+    "finds the moved settings for the old %s query %s",
+    async (locale, query, expected) => {
+      setLocale(locale);
+      settingsService.getApiV1Settings.mockResolvedValue({
+        agent_dirs: {},
+        chart_palette: "agentsview",
+        github_configured: false,
+        host: "127.0.0.1",
+        port: 8080,
+        read_only: false,
+        require_auth: false,
+        terminal: { mode: "auto" },
+      });
+      const component = mount(SettingsPage, { target: document.body });
+      await tick();
+      await tick();
+      const search = document.querySelector<HTMLInputElement>('input[type="search"]')!;
+      search.value = query;
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+      await tick();
+      const found = document.querySelectorAll(".kit-settings__nav button");
+      expect(found).toHaveLength(1);
+      expect(found[0]?.textContent).toContain(expected);
+      expect(
+        document.querySelector(".settings-page")?.classList.contains("settings-no-results"),
+      ).toBe(false);
+      unmount(component);
+    },
+  );
 
   it("filters settings by keywords and restores the selected panel", async () => {
     settingsService.getApiV1Settings.mockResolvedValue({
@@ -610,7 +632,9 @@ describe("SettingsPage", () => {
 
     expect(nav.querySelectorAll("button")).toHaveLength(1);
     expect(nav.textContent).toContain("按含义搜索");
-    expect(document.body.querySelector('[role="status"]')?.textContent).toContain("显示：按含义搜索");
+    expect(document.body.querySelector('[role="status"]')?.textContent).toContain(
+      "显示：按含义搜索",
+    );
 
     unmount(component);
   });

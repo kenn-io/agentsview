@@ -225,9 +225,7 @@ test.describe("Settings layout", () => {
     // Panels with a single setting do not reserve the shared label column:
     // the control follows its label one 16px gap later, and anything under
     // the control (GitHub's token field) starts on that same edge.
-    const compactPanels = [
-      ["GitHub", "GitHub integration", ".status-value"],
-    ] as const;
+    const compactPanels = [["GitHub", "GitHub integration", ".status-value"]] as const;
     for (const [name, heading, control] of compactPanels) {
       await openPanel(name, heading);
       const row = panel.locator(".setting-row").first();
@@ -486,7 +484,11 @@ test("Embeddings status values stay inside the panel on a phone", async ({ page 
   );
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto("/settings");
-  await page.locator(".kit-settings__nav").getByText("Search by meaning", { exact: true }).first().click();
+  await page
+    .locator(".kit-settings__nav")
+    .getByText("Search by meaning", { exact: true })
+    .first()
+    .click();
   const grid = page.locator(".status-grid").first();
   await expect(grid).toBeVisible();
   const layout = await grid.evaluate((element) => {
