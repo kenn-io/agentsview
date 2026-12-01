@@ -61,15 +61,32 @@ describe("StatusBar", () => {
     sync.remoteHosts = [
       { host: "alpha", last_error: "incompatible", last_sync: "2026-04-06T05:00:00Z" },
       { host: "beta", last_error: "timeout", last_sync: "" },
+      { host: "gamma", last_error: "", last_sync: "2026-04-08T04:59:00Z" },
     ];
     const component = mount(StatusBar, { target: document.body });
     await tick();
-    expect(document.body.textContent).toContain("Sync failed");
-    expect(document.body.textContent).toContain("alpha: incompatible, last synced 2d ago");
-    expect(document.body.textContent).toContain("beta: timeout, never synced");
-    sync.remoteHosts = [];
+    expect(document.querySelector(".sync-error:not(.remote-sync-error)")?.textContent?.trim()).toBe(
+      "Sync failed",
+    );
+    const lines = [...document.querySelectorAll(".remote-sync-error")];
+    expect(lines.map((line) => line.textContent)).toEqual([
+      "alpha: incompatible, last synced 2d ago",
+      "beta: timeout, never synced",
+    ]);
+    // A clipped line opens in full on a tap or Enter and stays open.
+    const trigger = lines[0]!.closest<HTMLButtonElement>("button");
+    trigger!.click();
     await tick();
-    expect(document.body.textContent).not.toContain("alpha: incompatible");
+    expect(trigger!.getAttribute("aria-expanded")).toBe("true");
+    expect(
+      document.getElementById(trigger!.getAttribute("aria-controls")!)?.textContent?.trim(),
+    ).toBe("alpha: incompatible, last synced 2d ago");
+    trigger!.dispatchEvent(new MouseEvent("mouseleave"));
+    await tick();
+    expect(document.querySelector(".remote-sync-detail")).not.toBeNull();
+    sync.remoteHosts = [{ host: "gamma", last_error: "", last_sync: "2026-04-08T04:59:00Z" }];
+    await tick();
+    expect(document.querySelector(".remote-sync-error")).toBeNull();
     await unmount(component);
   });
 

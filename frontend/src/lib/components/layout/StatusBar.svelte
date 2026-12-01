@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { StatusBar, Tooltip } from "@kenn-io/kit-ui";
+  import { StatusBar, Tooltip, autoReposition, dismissable } from "@kenn-io/kit-ui";
   import { m } from "../../i18n/index.js";
   import { sync } from "../../stores/sync.svelte.js";
   import { perf } from "../../stores/perf.svelte.js";
@@ -83,6 +83,50 @@
         ? m.status_bar_remote_sync_failed({ host: host.host, reason: host.last_error, time: formatRelativeTime(host.last_sync) })
         : m.status_bar_remote_sync_failed_never({ host: host.host, reason: host.last_error }),
     }));
+  });
+
+  // A remote failure opens its full text on click, tap or Enter and stays
+  // open until dismissed; a hover tooltip closes right after a touch tap.
+  const REMOTE_PANEL_ID = "remote-sync-detail";
+  const REMOTE_PANEL_GAP = 8;
+  let openRemoteHost = $state<string | null>(null);
+  let remotePanelEl = $state<HTMLElement>();
+  let remotePanelStyle = $state("");
+  const remoteTriggers: Record<string, HTMLButtonElement | undefined> = {};
+  let openRemote = $derived(
+    failedRemoteHosts.find((host) => host.host === openRemoteHost) ?? null,
+  );
+
+  function toggleRemoteHost(host: string): void {
+    openRemoteHost = openRemoteHost === host ? null : host;
+  }
+
+  $effect(() => {
+    const host = openRemote?.host;
+    const panel = remotePanelEl;
+    const trigger = host ? remoteTriggers[host] : undefined;
+    if (!host || !panel || !trigger) return;
+    const place = () => {
+      const rect = trigger.getBoundingClientRect();
+      const width = panel.offsetWidth;
+      const left = Math.max(
+        REMOTE_PANEL_GAP,
+        Math.min(rect.right - width, window.innerWidth - width - REMOTE_PANEL_GAP),
+      );
+      const top = Math.max(REMOTE_PANEL_GAP, rect.top - panel.offsetHeight - REMOTE_PANEL_GAP);
+      remotePanelStyle = `left: ${left}px; top: ${top}px`;
+    };
+    place();
+    const stopRepositioning = autoReposition(() => [panel, trigger], place);
+    const stopDismiss = dismissable({
+      owners: () => [panel, trigger],
+      dismiss: () => (openRemoteHost = null),
+      escapeFocus: () => trigger,
+    });
+    return () => {
+      stopRepositioning();
+      stopDismiss();
+    };
   });
 
   let showSyncError = $derived(!sync.syncing && sync.lastSyncError !== null);
@@ -266,11 +310,28 @@
     {/if}
     {#each failedRemoteHosts as host, index (host.host)}
       {#if sync.versionMismatch || showArchiveNotice || showSyncError || index > 0}<span class="sep">&middot;</span>{/if}
-      <Tooltip focusable align="end" class="tooltip">
-        {#snippet content()}<span class="remote-sync-detail">{host.text}</span>{/snippet}
+      <button
+        class="remote-sync-trigger"
+        bind:this={remoteTriggers[host.host]}
+        aria-expanded={openRemote?.host === host.host}
+        aria-controls={openRemote?.host === host.host ? REMOTE_PANEL_ID : undefined}
+        onclick={() => toggleRemoteHost(host.host)}
+      >
         <span class="sync-error remote-sync-error" role="alert">{host.text}</span>
-      </Tooltip>
+      </button>
     {/each}
+    {#if openRemote}
+      <!-- Fixed, so the scrolling right group does not clip it; the tooltip
+           class opts it into the overlay zoom compensation in app.css. -->
+      <div
+        id={REMOTE_PANEL_ID}
+        class="kit-popover-card tooltip remote-sync-detail"
+        style={remotePanelStyle}
+        bind:this={remotePanelEl}
+      >
+        <span>{openRemote.text}</span>
+      </div>
+    {/if}
     {#if progressText}
       {#if sync.versionMismatch || showArchiveNotice || showSyncError || failedRemoteHosts.length}<span class="sep">&middot;</span>{/if}
       <span class="sync-progress" title={progressTitle ?? undefined}>
@@ -327,20 +388,53 @@
     font-weight: 500;
   }
 
-  :global(.kit-tooltip-trigger:has(.remote-sync-error)) {
-    min-width: 0;
+  /* The counts keep only their own width, so the right group, where sync
+     failures sit, gets the rest of the bar. Below 760px the counts are
+     hidden and the empty section would otherwise hold half the bar.
+     The extra class outranks kit-ui's scoped rule. */
+  :global(.kit-status-bar .kit-status-bar__section.kit-status-bar__section--left) {
+    flex: 0 1 auto;
+  }
+
+  /* When the right group does not fit, it overflows at its end rather than
+     its start: the warnings and errors that come first stay in view, and
+     the rest scrolls in by swipe or keyboard focus instead of being cut off
+     out of reach. The Perf toggle's auto margin keeps the group
+     right-aligned whenever it fits. */
+  :global(.kit-status-bar .kit-status-bar__section.kit-status-bar__section--right) {
+    justify-content: flex-start;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  /* A remote failure is the only right-group item that shrinks; its host
+     stays visible and the rest is one focus or tap away in the tooltip. */
+  .remote-sync-trigger {
+    display: inline-flex;
+    min-width: 5.5em;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+  }
+
+  .remote-sync-trigger:hover .remote-sync-error {
+    text-decoration: underline;
   }
 
   .remote-sync-detail {
-    display: block;
-    max-width: min(24rem, 80vw);
+    position: fixed;
+    z-index: var(--z-popover);
+    width: max-content;
+    max-width: min(24rem, calc(100vw - 16px));
+    padding: var(--space-4) var(--space-5);
+    color: var(--text-primary);
+    font-size: var(--font-size-sm);
+    line-height: 1.45;
     white-space: normal;
     overflow-wrap: anywhere;
   }
 
   .remote-sync-error {
     min-width: 0;
-    max-width: 28rem;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -371,6 +465,7 @@
   }
 
   .perf-toggle {
+    margin-left: auto;
     height: 18px;
     display: flex;
     align-items: center;
