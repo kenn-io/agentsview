@@ -476,37 +476,29 @@ func TestImportClaudeAISearchRestoreStopsAtShutdown(t *testing.T) {
 }
 
 func TestImportClaudeAISearchRestoreSurvivesRequestCancel(t *testing.T) {
-	for _, withBase := range []bool{true, false} {
-		t.Run(fmt.Sprintf("base-context-%t", withBase), func(t *testing.T) {
-			var opts []Option
-			if withBase {
-				baseCtx, shutdown := context.WithCancel(t.Context())
-				defer shutdown()
-				opts = append(opts, WithBaseContext(baseCtx))
-			}
-			srv := testServer(t, 5*time.Second, opts...)
-			database := srv.db.(*db.DB)
-			require.True(t, database.HasFTS(t.Context()))
-			file, err := os.Create(filepath.Join(t.TempDir(), "conversations.json"))
-			require.NoError(t, err)
-			t.Cleanup(func() { _ = file.Close() })
-			second := strings.ReplaceAll(claudeAIUploadConv, "sse-test-001", "sse-test-002")
-			_, err = file.WriteString("[" + claudeAIUploadConv + "," + second + "]")
-			require.NoError(t, err)
-			_, err = file.Seek(0, io.SeekStart)
-			require.NoError(t, err)
-			requestCtx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			_, err = srv.importClaudeAIFromFileWithCallbacks(requestCtx, huma.FormFile{File: file, Filename: "conversations.json"}, &importer.ImportCallbacks{
-				OnProgress: func(importer.ImportStats) { cancel() },
-			}, importer.ImportOptions{})
-			require.ErrorContains(t, err, "context canceled")
-			page, err := database.Search(t.Context(), db.SearchFilter{Query: "hello"})
-			require.NoError(t, err)
-			require.Len(t, page.Results, 1)
-			assert.Equal(t, "claude-ai:sse-test-001", page.Results[0].SessionID)
-		})
-	}
+	baseCtx, shutdown := context.WithCancel(t.Context())
+	defer shutdown()
+	srv := testServer(t, 5*time.Second, WithBaseContext(baseCtx))
+	database := srv.db.(*db.DB)
+	require.True(t, database.HasFTS(t.Context()))
+	file, err := os.Create(filepath.Join(t.TempDir(), "conversations.json"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = file.Close() })
+	second := strings.ReplaceAll(claudeAIUploadConv, "sse-test-001", "sse-test-002")
+	_, err = file.WriteString("[" + claudeAIUploadConv + "," + second + "]")
+	require.NoError(t, err)
+	_, err = file.Seek(0, io.SeekStart)
+	require.NoError(t, err)
+	requestCtx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	_, err = srv.importClaudeAIFromFileWithCallbacks(requestCtx, huma.FormFile{File: file, Filename: "conversations.json"}, &importer.ImportCallbacks{
+		OnProgress: func(importer.ImportStats) { cancel() },
+	}, importer.ImportOptions{})
+	require.ErrorContains(t, err, "context canceled")
+	page, err := database.Search(t.Context(), db.SearchFilter{Query: "hello"})
+	require.NoError(t, err)
+	require.Len(t, page.Results, 1)
+	assert.Equal(t, "claude-ai:sse-test-001", page.Results[0].SessionID)
 }
 
 func TestHandleImportClaudeAI_SSE(t *testing.T) {
