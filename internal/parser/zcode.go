@@ -951,7 +951,12 @@ func zcodeSessionFileMtime(
 	if err != nil {
 		return 0, err
 	}
-	// The shared database timestamp belongs to the fingerprint, not ordering.
+	// Usage read failures belong to per-session parsing, not discovery of the
+	// whole container. Preserve the session and physical database mtimes.
+	// The -shm index is excluded on purpose: readers rewrite it, this
+	// provider's own read connection included, so folding its mtime into the
+	// fingerprint made every scan report the whole container as changed.
+	// Content changes always touch the main file or the -wal sibling.
 	if physicalMtime, err := sqliteDBCompositeMtime(dbPath, sqliteDBJournalSuffixes); err == nil {
 		maxMtime = max(maxMtime, physicalMtime)
 	}

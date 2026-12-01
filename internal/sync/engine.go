@@ -6667,12 +6667,8 @@ func (e *Engine) syncAllLocked(
 			log.Printf("cannot prioritize scoped upgrade: %v", err)
 		}
 	}
-	earlyDBCounts := make(map[parser.AgentType]int)
 	var scopedDB map[parser.AgentType]*scopedDBDiscovery
 	if orderedFirstImport || pendingUpgrade {
-		if pendingUpgrade {
-			scopedDB = make(map[parser.AgentType]*scopedDBDiscovery)
-		}
 		var dbFiles []parser.DiscoveredFile
 		err := e.forEachFirstImportDBFile(ctx, scope, func(file parser.DiscoveredFile) {
 			if pendingUpgrade {
@@ -6683,7 +6679,6 @@ func (e *Engine) syncAllLocked(
 			}
 			if wave == nil || !wave.partial {
 				all = append(all, file)
-				earlyDBCounts[file.Agent]++
 			} else if _, ok := wave.selected[firstImportSource{file.Agent, file.Path}]; ok {
 				all = append(all, file)
 			}
@@ -6696,8 +6691,7 @@ func (e *Engine) syncAllLocked(
 			return SyncStats{Aborted: true, Warnings: []string{err.Error()}}
 		}
 		if pendingUpgrade && len(dbFiles) > 0 {
-			agents, paths := scopedDBSnapshotInputs(e, dbFiles)
-			snapshot, err := e.db.LoadSourceFreshnessSnapshot(ctx, agents, paths)
+			snapshot, err := e.loadSourceFreshnessSnapshot(ctx, dbFiles, false)
 			if err != nil {
 				return SyncStats{Aborted: true, Warnings: []string{err.Error()}}
 			}
@@ -6713,7 +6707,6 @@ func (e *Engine) syncAllLocked(
 				}
 				group.early[file.Path] = struct{}{}
 				all = append(all, file)
-				earlyDBCounts[file.Agent]++
 			}
 		}
 	}
@@ -6818,17 +6811,14 @@ func (e *Engine) syncAllLocked(
 				earlyFiles = append(earlyFiles, parser.DiscoveredFile{Agent: agent, Path: path})
 			}
 		}
-		if len(earlyFiles) > 0 {
-			agents, paths := scopedDBSnapshotInputs(e, earlyFiles)
-			snapshot, err := e.db.LoadSourceFreshnessSnapshot(ctx, agents, paths)
-			if err != nil {
-				stats.Aborted = true
-				stats.Warnings = append(stats.Warnings, err.Error())
-				return stats
-			}
-			for _, group := range scopedDB {
-				group.after = snapshot
-			}
+		snapshot, err := e.loadSourceFreshnessSnapshot(ctx, earlyFiles, false)
+		if err != nil {
+			stats.Aborted = true
+			stats.Warnings = append(stats.Warnings, err.Error())
+			return stats
+		}
+		for _, group := range scopedDB {
+			group.after = snapshot
 		}
 	}
 
@@ -6842,15 +6832,12 @@ func (e *Engine) syncAllLocked(
 		dbProgress.SessionsDone = progressTotal
 	}
 
-	var currentDBAgent parser.AgentType
 	advanceDBProgress := func(total, indexedMessages int) {
 		if total == 0 {
 			return
 		}
 		if orderedFirstImport {
 			total = 0
-		} else if pendingUpgrade {
-			total = max(0, total-earlyDBCounts[currentDBAgent])
 		}
 		progressTotal += total
 		dbProgress.SessionsTotal = progressTotal
@@ -6880,7 +6867,6 @@ func (e *Engine) syncAllLocked(
 	// session, so the provider facade enumerates sources and parses only the
 	// changed ones.
 	if scope.includesAny(e.sources().agentDirs[parser.AgentWarp]) {
-		currentDBAgent = parser.AgentWarp
 		if e.syncProviderDBBackedAgent(
 			ctx, parser.AgentWarp, "warp",
 			writeMode, verbose, scope, &stats, advanceDBProgress, scopedDB[parser.AgentWarp],
@@ -6890,7 +6876,6 @@ func (e *Engine) syncAllLocked(
 		}
 	}
 	if scope.includesAny(e.sources().agentDirs[parser.AgentForge]) {
-		currentDBAgent = parser.AgentForge
 		if e.syncProviderDBBackedAgent(
 			ctx, parser.AgentForge, "forge",
 			writeMode, verbose, scope, &stats, advanceDBProgress, scopedDB[parser.AgentForge],
@@ -6900,7 +6885,6 @@ func (e *Engine) syncAllLocked(
 		}
 	}
 	if scope.includesAny(e.sources().agentDirs[parser.AgentPiebald]) {
-		currentDBAgent = parser.AgentPiebald
 		if e.syncProviderDBBackedAgent(
 			ctx, parser.AgentPiebald, "piebald",
 			writeMode, verbose, scope, &stats, advanceDBProgress, scopedDB[parser.AgentPiebald],
@@ -6910,7 +6894,6 @@ func (e *Engine) syncAllLocked(
 		}
 	}
 	if scope.includesAny(e.sources().agentDirs[parser.AgentZCode]) {
-		currentDBAgent = parser.AgentZCode
 		if e.syncProviderDBBackedAgent(
 			ctx, parser.AgentZCode, "zcode",
 			writeMode, verbose, scope, &stats, advanceDBProgress, scopedDB[parser.AgentZCode],
@@ -6920,7 +6903,6 @@ func (e *Engine) syncAllLocked(
 		}
 	}
 	if scope.includesAny(e.sources().agentDirs[parser.AgentGoose]) {
-		currentDBAgent = parser.AgentGoose
 		if e.syncProviderDBBackedAgent(
 			ctx, parser.AgentGoose, "goose",
 			writeMode, verbose, scope, &stats, advanceDBProgress, scopedDB[parser.AgentGoose],
@@ -6930,7 +6912,6 @@ func (e *Engine) syncAllLocked(
 		}
 	}
 	if scope.includesAny(e.sources().agentDirs[parser.AgentCrush]) {
-		currentDBAgent = parser.AgentCrush
 		if e.syncProviderDBBackedAgent(
 			ctx, parser.AgentCrush, "crush",
 			writeMode, verbose, scope, &stats, advanceDBProgress, scopedDB[parser.AgentCrush],
@@ -7785,20 +7766,6 @@ func getOrCreateScopedDBDiscovery(groups *map[parser.AgentType]*scopedDBDiscover
 	return group
 }
 
-func scopedDBSnapshotInputs(e *Engine, files []parser.DiscoveredFile) ([]parser.AgentType, []string) {
-	var agents []parser.AgentType
-	var paths []string
-	seen := make(map[parser.AgentType]bool)
-	for _, file := range files {
-		if !seen[file.Agent] {
-			agents = append(agents, file.Agent)
-			seen[file.Agent] = true
-		}
-		paths = append(paths, e.effectiveSourcePath(file.Path))
-	}
-	return agents, paths
-}
-
 // syncProviderDBBacked enumerates a DB-backed provider's sources, parses only
 // the changed ones through the provider facade, and flushes each source before
 // parsing the next. Change detection compares the provider fingerprint mtime
@@ -8177,6 +8144,10 @@ func (e *Engine) syncProviderDBBackedAgent(
 			"%s sync: %s",
 			label, time.Since(start).Round(time.Millisecond),
 		)
+	}
+	if cached != nil {
+		// The ordered pass already counted the sources it attempted.
+		discovered = max(0, discovered-len(cached.early))
 	}
 	advanceDBProgress(discovered, indexedMessages)
 	return ctx.Err() != nil
