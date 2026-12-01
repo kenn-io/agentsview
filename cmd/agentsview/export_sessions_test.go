@@ -1357,6 +1357,40 @@ func TestExportSessionsCursorResumesFilteredExport(t *testing.T) {
 	assert.Empty(t, second.Cursor.Next)
 }
 
+func TestExportSessionsCursorContinuesAfterActivity(t *testing.T) {
+	database := seedExportSessionsArchive(t)
+	stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--limit", "1", "--schema-version", "8")
+	require.NoError(t, err)
+	require.Empty(t, stderr)
+	first := decodeExportSessionsDocument(t, stdout)
+	require.NotEmpty(t, first.Cursor.Next)
+	insertExportSessionsTestSession(t, database, db.Session{
+		ID: "alpha-new", Project: "alpha", Machine: "local", Agent: "codex",
+		StartedAt: dbtest.Ptr("2026-06-01T10:00:00Z"), EndedAt: dbtest.Ptr("2026-06-01T11:00:00Z"), MessageCount: 2, UserMessageCount: 2,
+	})
+	stdout, stderr, err = executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--cursor", first.Cursor.Next)
+	require.NoError(t, err)
+	require.Empty(t, stderr)
+	second := decodeExportSessionsDocument(t, stdout)
+	assert.Equal(t, 8, second.SchemaVersion)
+	require.Len(t, second.Sessions, 1)
+	assert.Equal(t, "alpha-old", second.Sessions[0].ID)
+}
+
+func TestExportSessionsSchemaVersionValidation(t *testing.T) {
+	for _, args := range [][]string{
+		{"--cursor", "cursor", "--schema-version", "8"},
+		{"--schema-version", "9"},
+		{"--all", "--schema-version", "8"},
+	} {
+		t.Run(strings.Join(args, "_"), func(t *testing.T) {
+			_, _, err := executeExportSessionsCommand(newRootCommand(), append([]string{"export", "sessions"}, args...)...)
+			require.Error(t, err)
+			assert.NotEqual(t, 4, exitCodeFromError(err))
+		})
+	}
+}
+
 func TestExportSessionsJSONGolden(t *testing.T) {
 	setupExportGoldenDataDir(t)
 

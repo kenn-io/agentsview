@@ -1862,6 +1862,61 @@ func TestAllSessionExportHonorsCancellation(t *testing.T) {
 	assert.ErrorIs(t, err, context.Canceled)
 }
 
+func TestSessionExportIDOrderEmptyAndAll(t *testing.T) {
+	d := testSessionExportDB(t)
+	opts := SessionExportOptions{SchemaVersion: export.SessionSummaryIDOrderSchemaVersion}
+	result, err := d.ExportSessionSummaries(t.Context(), opts)
+	require.NoError(t, err)
+	assert.Equal(t, export.SessionSummaryIDOrderSchemaVersion, result.SchemaVersion)
+	assert.Empty(t, result.Rows)
+	_, err = d.ExportAllSessionSummaries(t.Context(), opts)
+	require.Error(t, err)
+}
+
+func TestSessionExportIDOrderContinuesDuringActivity(t *testing.T) {
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+	seedSessionExportPricing(t, d)
+	for i := range 2000 {
+		insertExportSession(t, d, Session{ID: fmt.Sprintf("session-%04d", i), Project: "alpha", StartedAt: Ptr("2026-01-01T00:00:00Z")})
+	}
+	_, err := d.getWriter().ExecContext(ctx, `UPDATE sessions SET created_at = '2020-01-01T00:00:00.000Z'`)
+	require.NoError(t, err)
+	opts := SessionExportOptions{SchemaVersion: export.SessionSummaryIDOrderSchemaVersion, Limit: 500}
+	finished := false
+	seen := make(map[string]bool)
+	for page := range 5 {
+		result, err := d.ExportSessionSummaries(ctx, opts)
+		require.NoError(t, err)
+		assert.Equal(t, export.SessionSummaryIDOrderSchemaVersion, result.SchemaVersion)
+		assert.NotEmpty(t, result.ArchiveID)
+		assert.NotEmpty(t, result.DatabaseID)
+		assert.NotEmpty(t, result.Projects)
+		assert.NotNil(t, result.Pricing)
+		require.LessOrEqual(t, len(result.Rows), 500)
+		for _, row := range result.Rows {
+			assert.False(t, seen[row.ID], row.ID)
+			seen[row.ID] = true
+			assert.NotNil(t, row.ModelUsage)
+		}
+		if result.NextCursor == "" {
+			finished = true
+			break
+		}
+		opts.Cursor = result.NextCursor
+		opts.SchemaVersion = 0
+		for _, id := range []string{result.Rows[0].ID, "session-1999"} {
+			insertExportSession(t, d, Session{ID: id, Project: "alpha", StartedAt: Ptr("2026-01-01T00:00:00Z"), EndedAt: Ptr("2026-12-01T00:00:00Z")})
+		}
+		insertExportSession(t, d, Session{ID: fmt.Sprintf("zzz-new-%d", page), Project: "alpha"})
+	}
+	assert.True(t, finished)
+	require.Len(t, seen, 2000)
+	for i := range 2000 {
+		assert.True(t, seen[fmt.Sprintf("session-%04d", i)])
+	}
+}
+
 func TestSessionExportCursorResetsWhenRowMovesBeforeCursor(t *testing.T) {
 	d := testSessionExportDB(t)
 	ctx := t.Context()

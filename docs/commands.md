@@ -2109,6 +2109,7 @@ agentsview export sessions [flags]
 | --------------------- | ------- | --------------------------------------------------------- |
 | `--format`            | `json`  | Output format: `json` or `ndjson`                         |
 | `--limit`             | `500`   | Maximum sessions to return; max `db.MaxSessionLimit`      |
+| `--schema-version`    | `7`     | Session export schema version (`7` or `8`)                |
 | `--cursor`            |         | Opaque cursor from a previous response                    |
 | `--all`               | `false` | Export every eligible page as one output stream           |
 | `--wait`              | `false` | Wait for project identification                           |

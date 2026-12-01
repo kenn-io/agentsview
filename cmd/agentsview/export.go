@@ -55,6 +55,7 @@ type exportSessionsConfig struct {
 	MinToolFailures    int
 	HasSecret          bool
 	Cursor             string
+	SchemaVersion      int
 	Limit              int
 	Format             exportSessionsFormat
 	JSON               bool
@@ -245,6 +246,7 @@ func newExportSessionsCommand() *cobra.Command {
 		"Minimum tool-failure signal count (0 is a valid filter)")
 	flags.BoolVar(&cfg.HasSecret, "has-secret", false,
 		"Only sessions with detected secret leaks")
+	flags.IntVar(&cfg.SchemaVersion, "schema-version", export.SessionSummarySchemaVersion, "Session export schema version")
 	flags.StringVar(&cfg.Cursor, "cursor", "",
 		"Pagination cursor from a previous response")
 	flags.IntVar(&cfg.Limit, "limit", db.MaxSessionLimit,
@@ -294,6 +296,12 @@ func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
 		if err := validateExportSessionsCursorFlags(cmd.Flags()); err != nil {
 			return err
 		}
+	}
+	if cfg.SchemaVersion != export.SessionSummarySchemaVersion && cfg.SchemaVersion != export.SessionSummaryIDOrderSchemaVersion {
+		return fmt.Errorf("unsupported session export schema version: %d", cfg.SchemaVersion)
+	}
+	if cfg.All && cfg.SchemaVersion == export.SessionSummaryIDOrderSchemaVersion {
+		return errors.New("--all cannot be combined with --schema-version 8")
 	}
 	if cfg.Limit <= 0 || cfg.Limit > db.MaxSessionLimit {
 		return fmt.Errorf(
@@ -544,6 +552,7 @@ func validateExportSessionsCursorFlags(flags *pflag.FlagSet) error {
 		"min-tool-failures",
 		"has-secret",
 		"all",
+		"schema-version",
 	} {
 		if flags.Changed(name) {
 			return fmt.Errorf(
@@ -557,6 +566,7 @@ func collectExportSessionPages(
 	ctx context.Context, database *db.DB, cfg exportSessionsConfig,
 ) ([]db.SessionExportResult, error) {
 	opts := db.SessionExportOptions{
+		SchemaVersion:   cfg.SchemaVersion,
 		Filter:          exportSessionsFilter(cfg),
 		Cursor:          cfg.Cursor,
 		UseCursorFilter: cfg.Cursor != "",
