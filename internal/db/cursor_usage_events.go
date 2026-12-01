@@ -121,8 +121,9 @@ func (db *DB) CursorAccountHours(ctx context.Context, start, end time.Time) ([]C
 }
 
 const (
-	cursorAccountPreviousPollQuery = `INSERT INTO cursor_account_polls(account_user_id,hour_start,polled_at) SELECT account_user_id, ` + reportingCursorHour + `, ? FROM cursor_usage_events WHERE account_user_id != '' AND account_user_id != ? AND dedup_key != '' AND dedup_key IN (SELECT value FROM json_each(?)) AND account_polled_at < ? ON CONFLICT(account_user_id,hour_start) DO UPDATE SET polled_at = max(polled_at,excluded.polled_at)`
-	cursorAccountAssignQuery       = `UPDATE cursor_usage_events SET account_user_id = ?, account_polled_at = ? WHERE dedup_key != '' AND dedup_key IN (SELECT value FROM json_each(?)) AND account_polled_at < ?`
+	cursorAccountKeyMatch          = `dedup_key != '' AND dedup_key IN (SELECT value FROM json_each(?3) UNION SELECT substr(value,1,64) FROM json_each(?3) WHERE substr(value,65,1) = ':') AND (dedup_key IN (SELECT value FROM json_each(?3)) OR (conversation_id != '' AND substr(dedup_key,1,64) || ':' || conversation_id IN (SELECT value FROM json_each(?3))))`
+	cursorAccountPreviousPollQuery = `INSERT INTO cursor_account_polls(account_user_id,hour_start,polled_at) SELECT account_user_id, ` + reportingCursorHour + `, ? FROM cursor_usage_events WHERE account_user_id != '' AND account_user_id != ? AND ` + cursorAccountKeyMatch + ` AND account_polled_at < ? ON CONFLICT(account_user_id,hour_start) DO UPDATE SET polled_at = max(polled_at,excluded.polled_at)`
+	cursorAccountAssignQuery       = `UPDATE cursor_usage_events SET account_user_id = ?, account_polled_at = ? WHERE ` + cursorAccountKeyMatch + ` AND account_polled_at < ?`
 )
 
 // RecordCursorAccountPoll commits matched events and completed prior hours together.

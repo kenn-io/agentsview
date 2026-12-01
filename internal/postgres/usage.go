@@ -674,7 +674,7 @@ SELECT
 	cu.agent,
 	'' AS machine
 FROM cursor_usage_events cu
-WHERE %s AND ` + db.CursorUsageMirrorPredicate + `
+WHERE %s AND %s
 `
 
 func pgCursorUsageRowsSQLForBounds(
@@ -716,7 +716,9 @@ func pgCursorUsageRowsSQLForBounds(
 	where = appendPGUsageColumnBounds(
 		where, "cu.occurred_at", b,
 	)
-	return fmt.Sprintf(pgDailyCursorUsageRowsSQLTemplate, where), true
+	legacyWhere := appendPGUsageColumnBounds("substr(dedup_key,65,1) = ':'", "occurred_at", b)
+	legacyPredicate := "cu.dedup_key NOT IN (SELECT substr(dedup_key,1,64) FROM cursor_usage_events WHERE " + legacyWhere + ")"
+	return fmt.Sprintf(pgDailyCursorUsageRowsSQLTemplate, where, legacyPredicate), true
 }
 
 func pgDailyUsageRowQuery(pb *paramBuilder, f db.UsageFilter, hasCursorTable bool, dialect db.QueryDialect) string {

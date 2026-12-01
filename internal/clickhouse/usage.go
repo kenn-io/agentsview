@@ -169,7 +169,7 @@ SELECT
 	CAST(NULL AS Nullable(DateTime64(6, 'UTC'))) AS started_at,
 	cu.occurred_at AS activity_at
 FROM cursor_usage_events cu
-WHERE %s AND ` + db.CursorUsageMirrorPredicate + `
+WHERE %s AND %s
 `
 
 // chUsageMessageSourceEligibility is the condition a message meets when its
@@ -397,7 +397,9 @@ func chCursorUsageRowsSQLForBounds(
 	if !ok {
 		return "", nil, false
 	}
-	return fmt.Sprintf(chDailyCursorUsageRowsSQLTemplate, where), args, true
+	legacyWhere, args := appendChUsageColumnBounds("substr(dedup_key,65,1) = ':'", "occurred_at", b, args)
+	legacyPredicate := "cu.dedup_key NOT IN (SELECT substr(dedup_key,1,64) FROM cursor_usage_events WHERE " + legacyWhere + ")"
+	return fmt.Sprintf(chDailyCursorUsageRowsSQLTemplate, where, legacyPredicate), args, true
 }
 
 // cursorUsageRowsInBounds reports whether a daily read under f selects any
