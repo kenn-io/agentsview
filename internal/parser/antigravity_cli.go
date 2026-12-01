@@ -225,13 +225,14 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 			hasTrajectory = true
 			transcriptFidelity = TranscriptFidelityFull
 		case dbOK:
-			// Steps nothing could read stay out; no later parse will read
-			// them either, so this is the session's full transcript.
+			// Some steps' content is still missing. Store what the database
+			// holds, but leave the row stale so saved history is kept until
+			// a copy that covers those steps arrives.
 			messages = mergeAntigravityDBHistoryMessages(
 				dbResult.messages, historyMsgs,
 			)
 			hasTrajectory = true
-			transcriptFidelity = TranscriptFidelityFull
+			status.NeedsRetry = true
 		case brainTranscriptErr != nil:
 			return nil, nil, nil, status, brainTranscriptErr
 		case brainTranscriptOK && brainTranscriptCovers:
@@ -2065,9 +2066,7 @@ func extractAgyGeneratorUsage(
 		}
 
 		// Keep MODEL_PLACEHOLDER_* verbatim: it is lossless and
-		// groupable in the Usage view. isNoisyAntigravityStepString
-		// filters MODEL_PLACEHOLDER_ from message CONTENT only; the
-		// Model field is data.
+		// groupable in the Usage view. The Model field is data.
 		model := gen.ChatModel.Model
 		if model == "" {
 			model = usage.Model

@@ -418,7 +418,8 @@ func loadAntigravityStepsWithRawCount(ctx context.Context,
 			createdAt = parsedStep.timestamp
 			msg, decoded = decodeAntigravityParsedStep(parsedStep)
 			ranCall = antigravityStepRanCall(parsedStep.fields)
-			unread = antigravityStepHasUnknownBody(parsedStep.fields)
+			unread = antigravityStepHasUnknownBody(parsedStep.fields) ||
+				antigravityStepLostContent(parsedStep.fields, msg, decoded)
 		}
 		stepPositions[idx] = len(steps)
 		steps = append(steps, antigravityLoadedStep{
@@ -533,13 +534,19 @@ func restoreAntigravityClearedToolCalls(steps []antigravityLoadedStep) {
 		known[call.ToolUseID] = true
 		p := &steps[planner]
 		if !p.decoded {
+			// A cleared planner whose only content was its calls has it back.
 			p.msg = ParsedMessage{Role: RoleAssistant, Timestamp: p.createdAt}
 			p.decoded = true
+			p.unread = false
 		}
+		// A turn without prose shows its call headers as its text, and only
+		// then does a call carry the header it contributes.
 		headersOnly := p.msg.Content == antigravityToolHeaders(p.msg.ToolCalls)
-		call.Rendering = formatToolHeader(
-			call.Category, agyToolDetail(call.ToolName, call.InputJSON),
-		)
+		if headersOnly {
+			call.Rendering = formatToolHeader(
+				call.Category, agyToolDetail(call.ToolName, call.InputJSON),
+			)
+		}
 		p.msg.ToolCalls = append(p.msg.ToolCalls, call)
 		p.msg.HasToolUse = true
 		if headersOnly {
@@ -1361,8 +1368,10 @@ const (
 	agSlashCommandScopeItemInfoField    = 1
 	agSlashCommandInfoNameField         = 1
 
-	agCheckpointSessionSummaryField = 5
-	agCheckpointUserRequestsField   = 19
+	agCheckpointSessionSummaryField       = 5
+	agCheckpointUserRequestsField         = 19 // deprecated; older builds
+	agCheckpointCapturedUserRequestsField = 30
+	agCapturedUserRequestTextField        = 1
 
 	agPlannerResponseTextField         = 1
 	agPlannerResponseThinkingField     = 3
@@ -1387,12 +1396,13 @@ const (
 
 // agStepSharedFields are the gemini_coder.Step fields beside the step oneof:
 // type, status, metadata, subtrajectory, error, requested_interaction,
-// user_annotations, permissions, completed_interactions, task_details, and
-// attachments. Any other field is the step's body.
+// user_annotations, permissions, completed_interactions, task_details,
+// attachments, custom_extensions, and generic_step. Any other field is the
+// step's body.
 var agStepSharedFields = map[int]bool{
 	1: true, 4: true, agStepMetadataField: true, 6: true,
 	agStepErrorField: true, 56: true, 69: true, 133: true,
-	147: true, 148: true, 155: true,
+	147: true, 148: true, 155: true, 158: true, 159: true,
 }
 
 // agStepReadBodies are the step bodies this decoder reads.
@@ -1400,6 +1410,26 @@ var agStepReadBodies = map[int]bool{
 	agStepUserInputField: true, agStepPlannerResponseField: true,
 	agStepErrorMessageField: true, agStepCheckpointField: true,
 	agStepSystemMessageField: true, agStepGenericField: true,
+}
+
+// agStepStatusCleared is CORTEX_STEP_STATUS_CLEARED, the status of a step
+// whose content Antigravity removed from the database.
+const agStepStatusCleared = 5
+
+// antigravityStepLostContent reports whether a cleared step lost content the
+// database no longer holds: a tool output, or a body with nothing to show.
+// Until a copy supplies it, the step counts as unread.
+func antigravityStepLostContent(
+	fields []agProtoField, msg ParsedMessage, decoded bool,
+) bool {
+	status, ok := agProtoFind(fields, 4)
+	if !ok || status.Wire != pbWireVarint || status.Varint != agStepStatusCleared {
+		return false
+	}
+	if !decoded {
+		return true
+	}
+	return len(msg.ToolResults) == 1 && msg.ToolResults[0].ContentLength == 0
 }
 
 // antigravityStepHasUnknownBody reports whether a step carries a body this
@@ -1558,8 +1588,10 @@ func decodeAntigravityPlannerResponse(
 func antigravityStepToolOutput(fields []agProtoField) string {
 	if generic, ok := agProtoFind(fields, agStepGenericField); ok {
 		if result, ok := agProtoFind(generic.Nested, agGenericResultField); ok {
-			if text := agProtoNestedString(result, agGenericResultTextField); text != "" {
-				return antigravityToolOutputText(text)
+			if text := antigravityToolOutputText(
+				agProtoNestedString(result, agGenericResultTextField),
+			); text != "" {
+				return text
 			}
 		}
 	}
@@ -1585,15 +1617,22 @@ func antigravityErrorMessageText(errMsg agProtoField) string {
 
 // antigravityCheckpointText renders a compaction checkpoint the way the
 // trajectory sidecar reader does: the user requests it captured, then the
-// summary that replaces the compacted steps.
+// summary that replaces the compacted steps. Current builds write the
+// requests to captured_user_requests; older ones to user_requests.
 func antigravityCheckpointText(checkpoint agProtoField) string {
 	var requests []string
 	for _, f := range checkpoint.Nested {
-		if f.Number != agCheckpointUserRequestsField {
-			continue
+		var text string
+		switch f.Number {
+		case agCheckpointCapturedUserRequestsField:
+			text = agProtoNestedString(f, agCapturedUserRequestTextField)
+		case agCheckpointUserRequestsField:
+			if s, ok := agProtoString(f); ok {
+				text = strings.ReplaceAll(s, "\x00", "\uFFFD")
+			}
 		}
-		if s, ok := agProtoString(f); ok && s != "" {
-			requests = append(requests, strings.ReplaceAll(s, "\x00", "\uFFFD"))
+		if text != "" {
+			requests = append(requests, text)
 		}
 	}
 	var parts []string
@@ -1641,7 +1680,8 @@ func agProtoNestedString(msg agProtoField, number int) string {
 
 // antigravityUserInputText returns the typed text of a user-input step: the
 // first text item of user_input.items, with any slash commands before it
-// written as /name, trimmed, or "" when there is no text item. Later items are
+// written as /name, trimmed; a bare slash command alone; or "" when there is
+// neither. Later items are
 // left out: in observed prompts they are harness wrappers such as T3 Code's
 // runtime_info.
 func antigravityUserInputText(fields []agProtoField) string {
@@ -1659,10 +1699,14 @@ func antigravityUserInputText(fields []agProtoField) string {
 			continue
 		}
 		if text := agProtoNestedString(item, agTextOrScopeItemTextField); strings.TrimSpace(text) != "" {
+			if prefix.Len() > 0 && !unicode.IsSpace(rune(text[0])) {
+				prefix.WriteByte(' ')
+			}
 			return strings.TrimSpace(prefix.String() + text)
 		}
 	}
-	return ""
+	// A bare slash command, such as /compact, is the whole prompt.
+	return prefix.String()
 }
 
 // antigravitySlashCommandName returns the slash command a TextOrScopeItem

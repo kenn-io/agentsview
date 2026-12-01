@@ -1628,12 +1628,13 @@ func TestAntigravityCLIBrainTranscriptSourceSelection(t *testing.T) {
 			wantContents: []string{"user prompt text goes here", "assistant reply content body"},
 		},
 		{
-			name: "undecodable middle step missing from brain transcript keeps db decode",
+			name: "undecodable middle step missing from brain transcript keeps db decode and retries",
 			fixture: antigravityCLIBrainFixture{
 				setupDB:    decodedStepsAroundUndecodableTool,
 				transcript: userLine + replyLine(2),
 			},
-			wantContents: []string{"user prompt text goes here", "assistant reply content body"},
+			wantNeedsRetry: true,
+			wantContents:   []string{"user prompt text goes here", "assistant reply content body"},
 		},
 		{
 			name: "empty brain line covers an undecodable middle step",

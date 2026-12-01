@@ -5541,7 +5541,9 @@ schemas keep their existing ordering behavior.
   `user_response` 2), `planner_response` 20 (`response` 1, `thinking` 3,
   `tool_calls` 7 as `ChatToolCall` with `id` 1, `name` 2, `arguments_json` 3),
   `error_message` 24 (`error` 3 → `user_error_message` 1), `checkpoint` 30
-  (`user_requests` 19, `session_summary` 5, a compaction summary),
+  (`captured_user_requests` 30 → `text` 1, `session_summary` 5, a compaction
+  summary; older builds wrote the requests to the deprecated
+  `user_requests` 19, which none of 46 local checkpoints uses),
   `system_message` 114 (`message` 1), and `generic` 140 (`result` 2 →
   `result` 1, the tool's output). A slash command in a prompt is an `items`
   entry of its own (`item` 2 → `slash_command` 27 → `info` 1 → `name` 1) and

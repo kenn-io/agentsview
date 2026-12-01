@@ -509,37 +509,40 @@ func fillAntigravityDBStepsFromBrain(
 		if !ok || (entry.content == "" && entry.thinking == "") {
 			continue
 		}
-		if fillAntigravityDBStep(step, entry) {
+		filled, resolved := fillAntigravityDBStep(step, entry)
+		if resolved {
 			step.unread = false
-			changed = true
 		}
+		changed = changed || filled
 	}
 	if changed {
 		result.rebuildMessages()
 	}
 }
 
-// fillAntigravityDBStep fills one step's gaps from its transcript line and
-// reports whether it changed anything.
+// fillAntigravityDBStep fills one step's gaps from its transcript line. It
+// reports whether it changed anything, and whether the step is now complete:
+// a tool output with no call to pair with is shown but stays unread, so a
+// covering sidecar that pairs it still wins.
 func fillAntigravityDBStep(
 	step *antigravityLoadedStep, entry antigravityBrainTranscriptEntry,
-) bool {
+) (filled, resolved bool) {
 	msg := &step.msg
 	prior := *msg
 	switch {
 	case step.decoded && len(msg.ToolResults) == 1:
 		// A tool result the database kept no output for.
 		if msg.ToolResults[0].ContentLength > 0 || !isAntigravityBrainToolOutput(entry) {
-			return false
+			return false, false
 		}
 		output := antigravityToolOutputText(entry.content)
 		raw, err := json.Marshal(output)
 		if err != nil || output == "" {
-			return false
+			return false, false
 		}
 		msg.ToolResults[0].ContentRaw = string(raw)
 		msg.ToolResults[0].ContentLength = len(output)
-		return true
+		return true, true
 	case step.decoded && msg.Role == RoleAssistant:
 		// A model turn whose text or thinking was cleared.
 		filled := false
@@ -549,38 +552,25 @@ func fillAntigravityDBStep(
 			filled = true
 		}
 		if entry.content != "" && msg.Content == antigravityToolHeaders(msg.ToolCalls) {
+			// Prose replaces the call headers, so no call carries one.
 			msg.Content = entry.content
 			msg.ContentLength = len(msg.Content)
+			for i := range msg.ToolCalls {
+				msg.ToolCalls[i].Rendering = ""
+			}
 			filled = true
 		}
-		return filled
+		return filled, filled
 	case step.decoded:
-		return false
-	case step.ranCall.ToolUseID != "":
-		// A tool step whose output the decoder could not read.
-		if !isAntigravityBrainToolOutput(entry) {
-			return false
-		}
-		output := antigravityToolOutputText(entry.content)
-		raw, err := json.Marshal(output)
-		if err != nil || output == "" {
-			return false
-		}
-		*msg = ParsedMessage{
-			Role:      RoleUser,
-			Timestamp: step.createdAt,
-			ToolResults: []ParsedToolResult{{
-				ToolUseID:     step.ranCall.ToolUseID,
-				ContentRaw:    string(raw),
-				ContentLength: len(output),
-			}},
-		}
+		return false, false
 	default:
 		// A step that showed nothing, such as a cleared system message.
 		role, isSystem := roleForAntigravityBrainSource(entry.source)
+		resolved = true
 		if role == RoleAssistant && entry.stepType != antigravityBrainPlannerResponseType {
 			// Tool output with no call to pair with.
 			role, isSystem = RoleUser, true
+			resolved = false
 		}
 		if role == RoleSystem {
 			role = RoleUser
@@ -590,7 +580,7 @@ func fillAntigravityDBStep(
 			content = antigravityToolOutputText(content)
 		}
 		if content == "" && entry.thinking == "" {
-			return false
+			return false, false
 		}
 		timestamp := step.createdAt
 		if timestamp.IsZero() {
@@ -615,5 +605,5 @@ func fillAntigravityDBStep(
 		msg.Timestamp = entry.createdAt
 	}
 	step.decoded = true
-	return true
+	return true, resolved
 }
