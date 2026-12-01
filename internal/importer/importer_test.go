@@ -193,15 +193,18 @@ func TestImportClaudeAI_CancelRestoresSearch(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, secondSession)
 	assert.True(t, d.HasFTS(t.Context()))
-	for word, sessionID := range map[string]string{
-		"seeduniqueword":   "seeded",
-		"importuniqueword": "claude-ai:import-test-001",
+	for word, want := range map[string]struct {
+		sessionID string
+		ordinal   int
+	}{
+		"seeduniqueword":   {"seeded", 0},
+		"importuniqueword": {"claude-ai:import-test-001", 1},
 	} {
 		page, err := d.Search(t.Context(), db.SearchFilter{Query: word})
 		require.NoError(t, err)
 		require.Len(t, page.Results, 1)
-		assert.Equal(t, sessionID, page.Results[0].SessionID)
-		assert.GreaterOrEqual(t, page.Results[0].Ordinal, 0)
+		assert.Equal(t, want.sessionID, page.Results[0].SessionID)
+		assert.Equal(t, want.ordinal, page.Results[0].Ordinal)
 	}
 }
 
