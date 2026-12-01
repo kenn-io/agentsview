@@ -4357,7 +4357,6 @@ func TestCodexStartCwdFirstOwnerRecord(t *testing.T) {
 			sess, _ := runCodexParserTest(t, "test.jsonl", content, false)
 			require.NotNil(t, sess)
 			assert.Equal(t, tc.want, sess.StartCwd)
-			assert.True(t, sess.StartCwdSeen)
 			assert.Equal(t, "/shared", sess.Cwd)
 		})
 	}

@@ -155,13 +155,6 @@ evidence; they do not establish whether a tool helped the task.
 
 ## Claude Code (`claude`)
 
-- **Starting folder (checked 2026-12-01):** The checked-in `claude` corpus has
-  `cwd` on user records; no authoritative transcript schema is published.
-  AgentsView records the first user record's `cwd`, including
-  an absent value as unknown, separately from its existing working directory.
-  The archive distinguishes a missing user record from an unknown folder.
-  Data version 199 reparses Claude.
-
 - **Tool paths (rechecked 2026-11-29):** The
   [hooks reference](https://code.claude.com/docs/en/hooks#pretooluse-input)
   describes `file_path` as an absolute path for Read, Write, and Edit. The
@@ -826,14 +819,6 @@ fixtures retain this field; missing identities remain source-local.
   prints the session ID in the startup summary. The parser reads either only
   from the shell call that started the run; the `data-version-corpus/codex`
   rollout `88888888-…` covers an `exec_command` result.
-
-- **Starting folder (checked 2026-12-01):** The upstream
-  [rollout reader](https://github.com/openai/codex/blob/87b7bdbf2efb9cb6fb15d821ef535061012c0138/codex-rs/rollout/src/list.rs)
-  reads `cwd` from the first session metadata and notes that later metadata can
-  be copied from fork history. AgentsView records the first accepted owner's
-  metadata `cwd` separately from the latest working directory. An absent first
-  value stays unknown. The archive distinguishes absent metadata from an unknown
-  folder. Data version 199 reparses Codex.
 
 - **Reasoning, compaction, and usage repeats (checked 2026-11-11 at
   `87b7bdbf2efb9cb6fb15d821ef535061012c0138`):** The pinned

@@ -945,9 +945,9 @@ func TestFullResyncPreservesImportedCodexCloudAccount(t *testing.T) {
 func TestCopyOrphanedDataKeepsStartCwd(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
-		folder *string
+		folder string
 	}{
-		{"unseen", nil}, {"unknown", Ptr("")}, {"known", Ptr("/work/start")},
+		{"unknown", ""}, {"known", "/work/start"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -958,10 +958,8 @@ func TestCopyOrphanedDataKeepsStartCwd(t *testing.T) {
 			require.NoError(t, err)
 			var folder sql.NullString
 			require.NoError(t, destination.getReader().QueryRowContext(ctx, `SELECT start_cwd FROM sessions WHERE id = 'orphan-start'`).Scan(&folder))
-			assert.Equal(t, tc.folder != nil, folder.Valid)
-			if tc.folder != nil {
-				assert.Equal(t, *tc.folder, folder.String)
-			}
+			assert.True(t, folder.Valid)
+			assert.Equal(t, tc.folder, folder.String)
 		})
 	}
 }
@@ -984,6 +982,7 @@ func TestStartCwdMigrationLeavesExistingRowsUnknown(t *testing.T) {
 	var start sql.NullString
 	var cwd string
 	require.NoError(t, migrated.getReader().QueryRowContext(ctx, `SELECT start_cwd, cwd FROM sessions WHERE id = 'existing'`).Scan(&start, &cwd))
-	assert.False(t, start.Valid)
+	assert.True(t, start.Valid)
+	assert.Empty(t, start.String)
 	assert.Equal(t, "/work/later", cwd)
 }

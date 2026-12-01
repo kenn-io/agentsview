@@ -348,6 +348,18 @@ func TestParseClaudeSession_Metadata(t *testing.T) {
 			},
 		},
 		{
+			name: "assistant first folder",
+			lines: []map[string]any{
+				{"type": "assistant", "timestamp": tsZero, "cwd": "/first", "message": map[string]any{"content": []map[string]any{{"type": "text", "text": "reply"}}}},
+				{"type": "user", "timestamp": tsZeroS1, "cwd": "/later", "message": map[string]any{"content": "next"}},
+			},
+			wantResultLen: 1,
+			wantSession: func(t *testing.T, s ParsedSession) {
+				t.Helper()
+				assert.Equal(t, "/first", s.StartCwd)
+			},
+		},
+		{
 			name: "first user has no cwd",
 			lines: []map[string]any{
 				{"type": "user", "timestamp": tsZero, "message": map[string]any{"content": "first"}},
@@ -357,7 +369,6 @@ func TestParseClaudeSession_Metadata(t *testing.T) {
 			wantSession: func(t *testing.T, s ParsedSession) {
 				t.Helper()
 				assert.Empty(t, s.StartCwd)
-				assert.True(t, s.StartCwdSeen)
 				assert.Equal(t, "/later", s.Cwd)
 			},
 		},
@@ -476,7 +487,7 @@ func TestParseClaudeSession_MetadataOnForkSessions(
 
 	// Fork from b
 	forkMsgs := []map[string]any{
-		{"type": "user", "timestamp": "2024-01-01T10:01:00Z", "uuid": "fork-u1", "parentUuid": "b", "cwd": "/private", "message": map[string]any{"content": "forked question"}},
+		{"type": "assistant", "timestamp": "2024-01-01T10:01:00Z", "uuid": "fork-u1", "parentUuid": "b", "cwd": "/private", "message": map[string]any{"content": []map[string]any{{"type": "text", "text": "forked answer"}}}},
 		{"type": "assistant", "timestamp": "2024-01-01T10:01:01Z", "uuid": "fork-a1", "parentUuid": "fork-u1", "message": map[string]any{"content": []map[string]any{{"type": "text", "text": "forked answer"}}}},
 	}
 	for _, m := range forkMsgs {

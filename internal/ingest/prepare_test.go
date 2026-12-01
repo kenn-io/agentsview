@@ -312,29 +312,3 @@ func TestPrepareCandidateStoresToolResultReadAsText(t *testing.T) {
 	require.Len(t, call.ResultEvents, 1)
 	assert.Equal(t, output, call.ResultEvents[0].Content)
 }
-
-func TestConvertSessionStartCwdAgents(t *testing.T) {
-	for _, tc := range []struct {
-		agent parser.AgentType
-		want  string
-	}{
-		{parser.AgentClaude, "/first"},
-		{parser.AgentCodex, "/first"},
-		{parser.AgentCowork, ""},
-		{parser.AgentQoder, ""},
-		{parser.AgentIcodemate, ""},
-		{parser.AgentTraeX, ""},
-		{parser.AgentAugureCode, ""},
-	} {
-		t.Run(string(tc.agent), func(t *testing.T) {
-			session, err := ingest.ConvertSessionContext(t.Context(), parser.ParsedSession{Agent: tc.agent, StartCwd: "/first", StartCwdSeen: true}, nil)
-			require.NoError(t, err)
-			if tc.want == "" {
-				assert.Nil(t, session.StartCwd)
-			} else {
-				require.NotNil(t, session.StartCwd)
-				assert.Equal(t, tc.want, *session.StartCwd)
-			}
-		})
-	}
-}

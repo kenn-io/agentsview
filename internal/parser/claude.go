@@ -160,8 +160,6 @@ func claudeParseFile(
 		sourceSessionID  string
 		sourceVersion    string
 		cwd              string
-		startCwd         string
-		startCwdSeen     bool
 		gitBranch        string
 		displayName      string
 		renameSeen       bool
@@ -413,10 +411,6 @@ func claudeParseFile(
 
 		// Collect subagent links and cwd/gitBranch from user entries.
 		if entryType == "user" {
-			if !startCwdSeen {
-				startCwd = strings.Clone(gjson.GetBytes(lineBytes, "cwd").Str)
-				startCwdSeen = true
-			}
 			collectToolResultAgentID(line, savedOutputs, subagentMap)
 			if cwd == "" {
 				cwd = strings.Clone(gjson.GetBytes(lineBytes, "cwd").Str)
@@ -522,8 +516,6 @@ func claudeParseFile(
 		sourceSessionID: sourceSessionID,
 		sourceVersion:   sourceVersion,
 		cwd:             cwd,
-		startCwd:        startCwd,
-		startCwdSeen:    startCwdSeen,
 		gitBranch:       gitBranch,
 		displayName:     displayName,
 		agentLabel:      agentLabel,
@@ -971,10 +963,9 @@ type claudeStoredIdentity struct {
 // claudeIncrementalScan carries the per-session stored state an
 // incremental parse needs beyond the file path and byte offset.
 type claudeIncrementalScan struct {
-	captureStartCwd bool
-	startOrdinal    int
-	lastEntryUUID   string
-	stored          claudeStoredIdentity
+	startOrdinal  int
+	lastEntryUUID string
+	stored        claudeStoredIdentity
 	// storedLinearParse mirrors the session's persisted
 	// claude_linear_parse flag: whether the last full parse fell back
 	// to linear processing (multi-root or unresolvable-parent DAG).
@@ -1030,7 +1021,6 @@ func claudeParseSessionFrom(
 		appendedCustomTitle    string
 		sawNewPRLink           bool
 		sawCostState           bool
-		sawFirstUserRecord     bool
 	)
 
 	consumed, err := readJSONLFrom(
@@ -1048,9 +1038,6 @@ func claudeParseSessionFrom(
 				}
 			}
 			entryType := gjson.Get(line, "type").Str
-			if scan.captureStartCwd && entryType == "user" {
-				sawFirstUserRecord = true
-			}
 			if claudeSessionIdentityUpdate(line, stored) {
 				sawSessionIdentityEdit = true
 			}
@@ -1206,7 +1193,7 @@ func claudeParseSessionFrom(
 		*scan.storedSessionName != appendedCustomTitle {
 		return nil, nil, time.Time{}, 0, ErrClaudeIncrementalNeedsFullParse
 	}
-	if sawFirstUserRecord || sawSessionIdentityEdit {
+	if sawSessionIdentityEdit {
 		return nil, nil, time.Time{}, 0, ErrClaudeIncrementalNeedsFullParse
 	}
 	if sawNewPRLink {
@@ -1725,8 +1712,6 @@ type claudeSessionMeta struct {
 	sourceSessionID string
 	sourceVersion   string
 	cwd             string
-	startCwd        string
-	startCwdSeen    bool
 	gitBranch       string
 	displayName     string
 	agentLabel      string
@@ -1742,8 +1727,6 @@ func (m claudeSessionMeta) applyTo(sess *ParsedSession) {
 	sess.SourceSessionID = m.sourceSessionID
 	sess.SourceVersion = m.sourceVersion
 	sess.Cwd = m.cwd
-	sess.StartCwd = m.startCwd
-	sess.StartCwdSeen = m.startCwdSeen
 	sess.GitBranch = m.gitBranch
 	sess.SessionName = m.displayName
 	sess.AgentLabel = m.agentLabel
@@ -1800,6 +1783,7 @@ func parseLinear(
 		ClaudeLinearParse: &linear,
 	}
 	meta.applyTo(&sess)
+	sess.StartCwd = entries[0].cwd
 	sess.LaunchedRuns = launchedRuns(messages)
 	if err := accumulateMessageTokenUsageContext(ctx, &sess, messages); err != nil {
 		return nil, err
@@ -2033,16 +2017,7 @@ func parseDAG(
 		}
 		meta.applyTo(&sess)
 		sess.LaunchedRuns = launchedRuns(messages)
-		// A fork owns only its branch's entries, not its parent's first folder.
-		sess.StartCwd = ""
-		sess.StartCwdSeen = false
-		for _, entry := range branchEntries {
-			if entry.entryType == "user" {
-				sess.StartCwd = entry.cwd
-				sess.StartCwdSeen = true
-				break
-			}
-		}
+		sess.StartCwd = entries[b.indices[0]].cwd
 		if err := accumulateMessageTokenUsageContext(
 			ctx, &sess, messages,
 		); err != nil {

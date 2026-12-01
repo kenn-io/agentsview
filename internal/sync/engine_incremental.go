@@ -236,7 +236,6 @@ func (e *Engine) tryProviderIncrementalAppend(
 				StoredEntrypoint:          inc.Entrypoint,
 				StoredSessionKind:         inc.SessionKind,
 				StoredUserMessageCount:    inc.UserMsgCount,
-				CaptureClaudeStartCwd:     !inc.StartCwdSeen,
 				StoredClaudeLinearParse:   inc.ClaudeLinearParse,
 				StoredLastClaudeMessageID: storedLastClaudeMessageID,
 				StoredTailTimestamp:       storedTailTimestamp,

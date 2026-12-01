@@ -73,16 +73,15 @@ type SessionExportResult struct {
 }
 
 type SessionSummaryRow struct {
-	ID                    string                  `json:"id"`
-	TranscriptRevision    string                  `json:"transcript_revision"`
-	LocalModifiedAt       *string                 `json:"local_modified_at"`
-	Project               string                  `json:"-"`
-	ProjectReference      export.ProjectReference `json:"project"`
-	Machine               string                  `json:"-"`
-	Agent                 string                  `json:"agent"`
-	Cwd                   string                  `json:"-"`
-	StartFolder           string                  `json:"start_folder,omitempty"`
-	startCwd              string
+	ID                    string                       `json:"id"`
+	TranscriptRevision    string                       `json:"transcript_revision"`
+	LocalModifiedAt       *string                      `json:"local_modified_at"`
+	Project               string                       `json:"-"`
+	ProjectReference      export.ProjectReference      `json:"project"`
+	Machine               string                       `json:"-"`
+	Agent                 string                       `json:"agent"`
+	Cwd                   string                       `json:"-"`
+	StartFolder           string                       `json:"start_folder,omitempty"`
 	GitBranch             string                       `json:"-"`
 	StartedAt             *string                      `json:"started_at"`
 	EndedAt               *string                      `json:"ended_at"`
@@ -157,6 +156,7 @@ type sessionExportCursorPayload struct {
 }
 
 type sessionExportCursorFilters struct {
+	StartFolders         bool     `json:"start_folders,omitempty"`
 	Project              string   `json:"project,omitempty"`
 	ExcludeProject       string   `json:"exclude_project,omitempty"`
 	Machine              string   `json:"machine,omitempty"`
@@ -226,12 +226,8 @@ func (db *DB) ExportSessionSummaries(
 			"starting session export snapshot: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	identities, err := sessionExportMachineIdentities(ctx, tx, opts.StartFolders)
-	if err != nil {
-		return SessionExportResult{}, err
-	}
 	result, err := db.exportSessionSummariesTx(
-		ctx, tx, opts, true, sessionExportActivitySource{}, identities,
+		ctx, tx, opts, true, sessionExportActivitySource{},
 	)
 	if err != nil {
 		return SessionExportResult{}, err
@@ -275,17 +271,13 @@ func (db *DB) exportAllSessionSummaries(
 	); err != nil {
 		return nil, err
 	}
-	identities, err := sessionExportMachineIdentities(ctx, tx, opts.StartFolders)
-	if err != nil {
-		return nil, err
-	}
 	pages := []SessionExportResult{}
 	for {
 		result, err := db.exportSessionSummariesTx(
 			ctx, tx, opts, false,
 			sessionExportActivitySource{
 				materialized: true, where: where, args: args, observe: observe,
-			}, identities,
+			},
 		)
 		if err != nil {
 			return nil, err
@@ -310,17 +302,9 @@ func (db *DB) exportAllSessionSummaries(
 	return pages, nil
 }
 
-func sessionExportMachineIdentities(ctx context.Context, tx *sql.Tx, requested bool) (*machineIdentities, error) {
-	if !requested {
-		return nil, nil
-	}
-	ids, err := loadMachineIdentities(ctx, tx)
-	return &ids, err
-}
-
 func (db *DB) exportSessionSummariesTx(
 	ctx context.Context, tx *sql.Tx, opts SessionExportOptions,
-	cursorIntegrity bool, activitySource sessionExportActivitySource, ids *machineIdentities,
+	cursorIntegrity bool, activitySource sessionExportActivitySource,
 ) (SessionExportResult, error) {
 	if opts.Limit <= 0 || opts.Limit > MaxSessionLimit {
 		opts.Limit = MaxSessionLimit
@@ -341,6 +325,7 @@ func (db *DB) exportSessionSummariesTx(
 	opts.Filter = canonicalSessionExportFilter(opts.Filter)
 
 	filters := sessionExportFilters(opts.Filter)
+	filters.StartFolders = opts.StartFolders
 
 	var cursor sessionExportCursorPayload
 	var err error
@@ -361,6 +346,7 @@ func (db *DB) exportSessionSummariesTx(
 		order = cursor.Order
 		if opts.UseCursorFilter {
 			opts.Filter = sessionExportFilterFromCursor(cursor.Filters)
+			opts.StartFolders = cursor.Filters.StartFolders
 			filters = cursor.Filters
 		} else if !sessionExportFiltersEqual(cursor.Filters, filters) {
 			return SessionExportResult{}, fmt.Errorf(
@@ -531,13 +517,22 @@ func (db *DB) exportSessionSummariesTx(
 			PrefixDigest:     prefixDigest,
 		})
 	}
-	if ids != nil {
+	if opts.StartFolders {
+		ids, err := loadMachineIdentities(ctx, tx)
+		if err != nil {
+			return SessionExportResult{}, err
+		}
 		local := db.reportingMachine
 		for i := range resultRows {
 			row := &resultRows[i]
-			if local != "" && ids.origin(row.Machine, archiveID) == local && (row.Agent == "claude" || row.Agent == "codex") {
-				row.StartFolder = row.startCwd
+			if local == "" || ids.origin(row.Machine, archiveID) != local {
+				row.StartFolder = ""
 			}
+		}
+	}
+	if !opts.StartFolders {
+		for i := range resultRows {
+			resultRows[i].StartFolder = ""
 		}
 	}
 	pricing, err := db.attachSessionExportUsage(ctx, tx, resultRows)
@@ -664,6 +659,7 @@ func (db *DB) resolveSessionExportFilter(
 ) (SessionFilter, error) {
 	opts.Filter = canonicalSessionExportFilter(opts.Filter)
 	filters := sessionExportFilters(opts.Filter)
+	filters.StartFolders = opts.StartFolders
 	if opts.Cursor == "" {
 		return opts.Filter, nil
 	}
@@ -1014,7 +1010,7 @@ SELECT
 	sessions.machine,
 	sessions.agent,
 	sessions.cwd,
-	COALESCE(sessions.start_cwd, ''),
+	sessions.start_cwd,
 	sessions.git_branch,
 	sessions.started_at,
 	sessions.ended_at,
@@ -1079,7 +1075,7 @@ func (db *DB) querySessionExportRowsFrom(
 			&row.Machine,
 			&row.Agent,
 			&row.Cwd,
-			&row.startCwd,
+			&row.StartFolder,
 			&row.GitBranch,
 			&startedAt,
 			&endedAt,

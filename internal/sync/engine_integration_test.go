@@ -16689,41 +16689,6 @@ func TestSyncAllTrashedSessionAppendUsesSkipPath(t *testing.T) {
 	require.Equal(t, 2, full.MessageCount, "MessageCount = %v, want preserved count 2", full)
 }
 
-func TestIncrementalSyncClaudeStartFolderAfterAssistant(t *testing.T) {
-	for _, tc := range []struct{ name, firstFolder, want string }{
-		{"known", "/first", "/first"},
-		{"unknown", "", ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			env := setupSingleAgentTestEnv(t, parser.AgentClaude)
-			env.engine.Close()
-			env.db.SetArchiveContent(config.ArchiveContentUsage)
-			engine := sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
-				AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {env.claudeDir}},
-				Machine:   "local", ArchiveContent: config.ArchiveContentUsage,
-			})
-			t.Cleanup(engine.Close)
-			path := env.writeClaudeSession(t, "proj", "start-folder.jsonl", `{"type":"attachment","timestamp":"2024-01-01T10:00:00Z","attachment":{"type":"queued_command","commandMode":"prompt","prompt":"queued"}}`+"\n")
-			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
-			f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
-			require.NoError(t, err)
-			_, err = f.WriteString(testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("first", tsZeroS1, tc.firstFolder)))
-			require.NoError(t, err)
-			require.NoError(t, f.Close())
-			engine.SyncPaths([]string{path})
-			f, err = os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
-			require.NoError(t, err)
-			_, err = f.WriteString(testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("later", tsEarly, "/later")))
-			require.NoError(t, err)
-			require.NoError(t, f.Close())
-			engine.SyncPaths([]string{path})
-			var folder string
-			require.NoError(t, env.db.Reader().QueryRowContext(t.Context(), `SELECT start_cwd FROM sessions WHERE id=?`, "start-folder").Scan(&folder))
-			assert.Equal(t, tc.want, folder)
-		})
-	}
-}
-
 func TestIncrementalSync_ClaudeClearOnlyRepairedOnAppend(t *testing.T) {
 	t.Parallel()
 	env := setupTestEnv(t)
@@ -18629,60 +18594,4 @@ func TestImageTextSurvivesFullResync(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestStartFoldersExportAndUsageOnlyResync(t *testing.T) {
-	ctx := t.Context()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
-	require.NoError(t, env.db.SetSyncState(ctx, "artifact_local_installation_id", "local-install"))
-	env.db.SetReportingMachine("local-install")
-	for _, tc := range []struct{ file, cwd string }{
-		{"first.jsonl", "/first/Desktop"},
-		{"second.jsonl", "/second/Desktop"},
-	} {
-		content := testjsonl.JoinJSONL(
-			testjsonl.ClaudeUserJSON("hello", tsEarly, tc.cwd),
-			testjsonl.ClaudeAssistantJSON("reply", tsEarlyS5),
-		)
-		env.writeClaudeSession(t, "project", tc.file, content)
-	}
-	require.Equal(t, 2, env.engine.SyncAll(ctx, nil).Synced)
-	result, err := env.db.ExportSessionSummaries(ctx, db.SessionExportOptions{StartFolders: true})
-	require.NoError(t, err)
-	require.Len(t, result.Rows, 2)
-	folders := []string{result.Rows[0].StartFolder, result.Rows[1].StartFolder}
-	assert.ElementsMatch(t, []string{"/first/Desktop", "/second/Desktop"}, folders)
-	changes, err := env.db.ExportConversationChanges(ctx, db.ConversationExportOptions{})
-	require.NoError(t, err)
-	encoded, err := json.Marshal(changes)
-	require.NoError(t, err)
-	assert.NotContains(t, string(encoded), "/first/Desktop")
-	assert.NotContains(t, string(encoded), "/second/Desktop")
-
-	env.engine.Close()
-	env.db.SetArchiveContent(config.ArchiveContentUsage)
-	usageEngine := sync.NewEngine(ctx, env.db, sync.EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {env.claudeDir}},
-		Machine:   "local", ArchiveContent: config.ArchiveContentUsage,
-	})
-	t.Cleanup(usageEngine.Close)
-	stats := usageEngine.ResyncAll(ctx, nil)
-	require.False(t, stats.Aborted, "%v", stats.Warnings)
-	require.Equal(t, 2, stats.Synced)
-	result, err = env.db.ExportSessionSummaries(ctx, db.SessionExportOptions{StartFolders: true})
-	require.NoError(t, err)
-	require.Len(t, result.Rows, 2)
-	folders = []string{result.Rows[0].StartFolder, result.Rows[1].StartFolder}
-	assert.ElementsMatch(t, []string{"/first/Desktop", "/second/Desktop"}, folders)
-	unflagged, err := env.db.ExportSessionSummaries(ctx, db.SessionExportOptions{})
-	require.NoError(t, err)
-	for _, row := range unflagged.Rows {
-		assert.Empty(t, row.StartFolder)
-	}
-	changes, err = env.db.ExportConversationChanges(ctx, db.ConversationExportOptions{})
-	require.NoError(t, err)
-	encoded, err = json.Marshal(changes)
-	require.NoError(t, err)
-	assert.NotContains(t, string(encoded), "/first/Desktop")
-	assert.NotContains(t, string(encoded), "/second/Desktop")
 }

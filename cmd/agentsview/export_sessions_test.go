@@ -1667,7 +1667,7 @@ func TestExportSessionsStartFolders(t *testing.T) {
 	const host = "0123456789abcdef0123456789abcdef"
 	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(database.Path()), "telemetry-install-id"), []byte(host), 0o600))
 	require.NoError(t, database.SetSyncState(t.Context(), "artifact_local_installation_id", host))
-	insertExportSessionsTestSession(t, database, db.Session{ID: "start-folder", Project: "alpha", Machine: "local", Agent: "claude", StartCwd: dbtest.Ptr("/work/start"), StartedAt: dbtest.Ptr("2026-06-01T09:30:00Z"), MessageCount: 2, UserMessageCount: 2})
+	insertExportSessionsTestSession(t, database, db.Session{ID: "start-folder", Project: "alpha", Machine: "local", Agent: "claude", StartCwd: "/work/start", StartedAt: dbtest.Ptr("2026-06-01T09:30:00Z"), MessageCount: 2, UserMessageCount: 2})
 	for _, format := range []string{"json", "ndjson"} {
 		t.Run(format, func(t *testing.T) {
 			stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--start-folders", "--format", format, "--all")
@@ -1675,13 +1675,15 @@ func TestExportSessionsStartFolders(t *testing.T) {
 			assert.Contains(t, stdout, `"start_folder":"/work/start"`)
 		})
 	}
-	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--limit", "1")
+	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--limit", "1", "--start-folders")
 	require.NoError(t, err)
 	cursor := decodeExportSessionsDocument(t, stdout).Cursor.Next
 	require.NotEmpty(t, cursor)
-	stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--cursor", cursor, "--start-folders")
+	stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--cursor", cursor)
 	require.NoError(t, err)
 	assert.Contains(t, stdout, `"start_folder":"/work/start"`)
+	_, _, err = executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--cursor", cursor, "--start-folders")
+	require.ErrorContains(t, err, "--cursor cannot be combined with --start-folders")
 }
 
 func TestExportSessionsStartFoldersRestoredArchive(t *testing.T) {
@@ -1701,9 +1703,9 @@ func TestExportSessionsStartFoldersRestoredArchive(t *testing.T) {
 			require.NoError(t, database.SetDatabaseIDForTest(t.Context(), "export-db"))
 			require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "origin-a"))
 			for _, session := range []db.Session{
-				{ID: "restored", Project: "project", Machine: "local", Agent: "claude", StartCwd: dbtest.Ptr("/old-host"), MessageCount: 2, UserMessageCount: 2},
-				{ID: "host", Project: "project", Machine: installation, Agent: "codex", StartCwd: dbtest.Ptr("/current-host"), MessageCount: 2, UserMessageCount: 2},
-				{ID: "override", Project: "project", Machine: override, Agent: "claude", StartCwd: dbtest.Ptr("/override-host"), MessageCount: 2, UserMessageCount: 2},
+				{ID: "restored", Project: "project", Machine: "local", Agent: "claude", StartCwd: "/old-host", MessageCount: 2, UserMessageCount: 2},
+				{ID: "host", Project: "project", Machine: installation, Agent: "codex", StartCwd: "/current-host", MessageCount: 2, UserMessageCount: 2},
+				{ID: "override", Project: "project", Machine: override, Agent: "claude", StartCwd: "/override-host", MessageCount: 2, UserMessageCount: 2},
 			} {
 				insertExportSessionsTestSession(t, database, session)
 			}

@@ -26,8 +26,7 @@ Pass `--start-folders` to include `start_folder` for local Claude Code and Codex
 sessions. It is the first folder recorded by the session, even if its working
 folder changes later. An absent field means the folder is unknown, the session
 originated elsewhere, or the agent is unsupported. Keep these paths on the
-computer; conversation exports do not include them. Repeat `--start-folders`
-on each cursor page. Starting folders are available under every archive content
+computer; conversation exports do not include them. Starting folders are available under every archive content
 policy.
 
 ## Output shapes
@@ -354,9 +353,8 @@ complete offline artifacts.
 Each cursor embeds the archive `database_id`, filter parameters, ordering,
 watermark, last keyset position, and limit. Version 7 cursors also carry snapshot and prefix digests.
 Combining `--cursor` with any query-affecting flag is an error. You can pair
-`--cursor` only with `--format`, `--json`, `--limit`, `--wait`, and
-`--start-folders`. You cannot pair it with `--project`, `--exclude-project`,
-`--machine`, `--git-branch`,
+`--cursor` only with `--format`, `--json`, `--limit`, and `--wait`. You cannot
+pair it with `--project`, `--exclude-project`, `--machine`, `--git-branch`,
 `--agent`, date filters, `--active-since`, message-count filters,
 `--include-one-shot`, `--include-automated`, `--include-children`, `--outcome`,
 `--health-grade`, `--min-tool-failures`, `--has-secret`, `--schema-version`, or `--all`.
@@ -386,9 +384,7 @@ the archive read-only. It never creates a missing
 `cursor_usage_events` table. An existing table with any other missing column is
 not eligible. The command does not initialize unrelated tables, run data
 repairs, or reclassify sessions. Any other missing core schema still requires
-the normal writable daemon migration or a full resync. An archive with an older
-parser data version still needs a writable sync before any session export,
-including exports without `--start-folders`.
+the normal writable daemon migration or a full resync.
 
 When an older archive lacks per-session identity snapshots, the writable daemon
 reconstructs them in a resumable background migration. That reconstruction is

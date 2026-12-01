@@ -65,7 +65,7 @@ type rawRelationshipProvenance struct {
 
 func encodeRawPayload(p ingest.PreparedSession) ([]byte, error) {
 	// The starting folder belongs only to the local archive. Gob ignores JSON tags.
-	p.Session.StartCwd = nil
+	p.Session.StartCwd = ""
 	// Dialogue belongs to mutable derived state, outside immutable content.
 	p.Messages = slices.Clone(p.Messages)
 	for i := range p.Messages {

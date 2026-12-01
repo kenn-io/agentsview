@@ -537,6 +537,7 @@ func ensureExportSessionsPricing(
 
 func validateExportSessionsCursorFlags(flags *pflag.FlagSet) error {
 	for _, name := range []string{
+		"start-folders",
 		"project",
 		"exclude-project",
 		"machine",

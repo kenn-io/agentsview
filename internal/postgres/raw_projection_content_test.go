@@ -351,7 +351,7 @@ func TestRawContentRevisionJSONRepresentation(t *testing.T) {
 }
 
 func TestRawPayloadOmitsStartCwd(t *testing.T) {
-	p := ingest.PreparedSession{Session: db.Session{StartCwd: new("/private/start")}}
+	p := ingest.PreparedSession{Session: db.Session{StartCwd: "/private/start"}}
 	withFolder, err := rawContentRevision(p)
 	require.NoError(t, err)
 	raw, err := encodeRawPayload(p)
@@ -359,7 +359,7 @@ func TestRawPayloadOmitsStartCwd(t *testing.T) {
 	decoded, err := decodeRawPayload(raw)
 	require.NoError(t, err)
 	assert.Empty(t, decoded.Session.StartCwd)
-	p.Session.StartCwd = new("")
+	p.Session.StartCwd = ""
 	withoutFolder, err := rawContentRevision(p)
 	require.NoError(t, err)
 	assert.Equal(t, withoutFolder, withFolder)

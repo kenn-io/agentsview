@@ -84,8 +84,7 @@ type codexSessionBuilder struct {
 	startedAt                   time.Time
 	endedAt                     time.Time
 	sessionID                   string
-	startCwd                    string
-	startCwdSeen                bool
+	startCwd                    *string
 	parentSessionID             string
 	relationshipType            RelationshipType
 	historyBase                 string
@@ -503,9 +502,9 @@ func (b *codexSessionBuilder) handleSessionMeta(
 	if !codexAcceptSessionMetaID(&b.sessionID, strings.Clone(payload.Get("id").Str)) {
 		return false
 	}
-	if !b.startCwdSeen {
-		b.startCwd = strings.Clone(payload.Get("cwd").Str)
-		b.startCwdSeen = true
+	if b.startCwd == nil {
+		cwd := strings.Clone(payload.Get("cwd").Str)
+		b.startCwd = &cwd
 	}
 	b.metaSessionID = strings.Clone(payload.Get("session_id").Str)
 	b.historyBase = strings.Clone(strings.TrimSpace(payload.Get("history_base.thread_id").Str))
@@ -2414,8 +2413,7 @@ func (p *codexProvider) parseCodexSessionSnapshotStreaming(
 		RelationshipType:   relationshipType,
 		SessionKind:        b.sessionKind,
 		Cwd:                b.cwd,
-		StartCwd:           b.startCwd,
-		StartCwdSeen:       b.startCwdSeen,
+		StartCwd:           codexStartFolder(b.startCwd),
 		GitBranch:          b.gitBranch,
 		GitRemote:          b.gitRemote,
 		FirstMessage:       b.firstMessage,
@@ -3348,4 +3346,11 @@ func (b *codexSessionBuilder) codexResponseItemNeedsFullParse(payload gjson.Resu
 		)
 		return agentID != "" && text != ""
 	}
+}
+
+func codexStartFolder(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }

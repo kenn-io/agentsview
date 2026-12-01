@@ -1583,10 +1583,8 @@ type ParsedSession struct {
 	RelationshipType RelationshipType
 	Cwd              string
 	// StartCwd is the first recorded working folder; empty means unknown.
-	StartCwd string
-	// StartCwdSeen records whether the source supplied its first qualifying record.
-	StartCwdSeen bool `json:"-"`
-	GitBranch    string
+	StartCwd  string
+	GitBranch string
 	// GitRemote is the sanitized repository URL recorded by the provider.
 	// It remains evidence when the original checkout is no longer available.
 	GitRemote          string

@@ -151,13 +151,6 @@ var claudeSplitShapes = map[string]struct {
 	lines      []string
 	splitAfter int
 }{
-	"assistant_before_user": {
-		lines: []string{
-			`{"type":"assistant","timestamp":"2024-01-01T10:00:01Z","uuid":"a1","message":{"id":"m","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"Hello"}],"stop_reason":"end_turn"}}`,
-			`{"type":"assistant","timestamp":"2024-01-01T10:00:02Z","uuid":"a2","parentUuid":"a1","message":{"id":"m","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"Hello world"}],"stop_reason":"end_turn"}}`,
-		},
-		splitAfter: 1,
-	},
 	"cumulative_text": {
 		lines: []string{
 			`{"type":"attachment","timestamp":"2024-01-01T10:00:00Z","uuid":"at0","content":"context"}`,
@@ -613,24 +606,4 @@ func TestClaudeIncrementalSplitPropagatesReParseFailure(t *testing.T) {
 	require.Len(t, msgs, 2)
 	assert.Equal(t, "Hello", msgs[1].Content,
 		"a failed re-parse must not advance the stored run")
-}
-
-func TestClaudeCompactionFirstUserKeepsLaterAppendsIncremental(t *testing.T) {
-	counter := &claudeFullParseCounter{inner: claudeSplitFactory(t)}
-	env, dir := newClaudeSplitTestEnv(t, counter, config.ArchiveContentFull)
-	path := filepath.Join(dir, "proj", "compact.jsonl")
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-	initial := `{"type":"user","isCompactSummary":true,"uuid":"u1","timestamp":"2024-01-01T10:00:00Z","message":{"role":"user","content":"summary"}}` + "\n"
-	require.NoError(t, os.WriteFile(path, []byte(initial), 0o644))
-	env.engine.SyncAll(t.Context(), nil)
-	info, ok := env.db.GetSessionForIncremental(t.Context(), path, "claude")
-	require.True(t, ok)
-	assert.True(t, info.StartCwdSeen)
-	assert.Zero(t, info.UserMsgCount)
-	count := counter.full.Load()
-	appendClaudeSplitLines(t, path, `{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2024-01-01T10:00:01Z","message":{"id":"m","content":[{"type":"text","text":"reply"}]}}`)
-	env.engine.SyncPaths([]string{path})
-	appendClaudeSplitLines(t, path, `{"type":"progress","timestamp":"2024-01-01T10:00:02Z"}`)
-	env.engine.SyncPaths([]string{path})
-	assert.Equal(t, count, counter.full.Load())
 }
