@@ -3,11 +3,10 @@ package server_test
 import (
 	"context"
 	"encoding/json/v2"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -50,18 +49,23 @@ func TestInitializeConversationExportBuildsProjectionOnce(t *testing.T) {
 func TestInitializeConversationExportRetryWaitsAfterDisconnect(t *testing.T) {
 	te := setupWithServerOpts(t, []server.Option{server.WithBaseContext(t.Context())})
 	te.seedSession(t, "chat", "alpha", 1)
-	messages := make([]db.Message, 30000)
-	for i := range messages {
-		messages[i] = db.Message{SessionID: "chat", Ordinal: i, Role: "assistant", Content: fmt.Sprintf("Reply %d", i)}
-	}
-	require.NoError(t, te.db.InsertMessages(t.Context(), messages))
+	require.NoError(t, te.db.InsertMessages(t.Context(), []db.Message{{
+		SessionID: "chat", Role: "assistant", Content: "Saved reply", SourceUUID: "reply-one",
+	}}))
 
-	started := make(chan struct{})
-	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		close(started)
-		te.handler.ServeHTTP(w, r)
-	}))
+	buildStarted := make(chan struct{})
+	releaseBuild := make(chan struct{})
+	var releaseOnce sync.Once
+	var buildOnce sync.Once
+	te.db.SetConversationBuildStartedForTest(func() {
+		buildOnce.Do(func() {
+			close(buildStarted)
+			<-releaseBuild
+		})
+	})
+	httpServer := httptest.NewServer(te.handler)
 	t.Cleanup(httpServer.Close)
+	t.Cleanup(func() { releaseOnce.Do(func() { close(releaseBuild) }) })
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	firstDone := make(chan error, 1)
@@ -78,9 +82,7 @@ func TestInitializeConversationExportRetryWaitsAfterDisconnect(t *testing.T) {
 		firstDone <- err
 	}()
 
-	<-started
-	// Give the handler time to start the build; the cold-index check below ensures it hasn't finished.
-	time.Sleep(100 * time.Millisecond)
+	<-buildStarted
 	active, err := te.db.ConversationExportActive(t.Context())
 	require.NoError(t, err)
 	require.False(t, active, "build must still be in progress")
@@ -90,7 +92,18 @@ func TestInitializeConversationExportRetryWaitsAfterDisconnect(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, active, "retry must arrive while the build is in progress")
 
-	w := te.requestJSON(t, http.MethodPost, "/api/v1/export/conversations/initialize", "")
+	retryStarted := make(chan struct{})
+	retryDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		close(retryStarted)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/export/conversations/initialize", nil)
+		w := httptest.NewRecorder()
+		te.handler.ServeHTTP(w, req)
+		retryDone <- w
+	}()
+	<-retryStarted
+	releaseOnce.Do(func() { close(releaseBuild) })
+	w := <-retryDone
 	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
 	var response struct {
 		Initialized bool `json:"initialized"`

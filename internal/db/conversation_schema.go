@@ -122,6 +122,12 @@ func (db *DB) ConversationExportActive(ctx context.Context) (bool, error) {
 	return active, err
 }
 
+// SetConversationBuildStartedForTest observes a cold build inside its transaction.
+// Call before starting builds.
+func (db *DB) SetConversationBuildStartedForTest(started func()) {
+	db.conversationTestHook = started
+}
+
 // EnsureConversationExportInitialized builds the message projection from the
 // stored archive the first time an export needs it, and reports whether this
 // call did so. Later writes maintain the projection in their own transactions.
@@ -138,6 +144,9 @@ func (db *DB) EnsureConversationExportInitialized(ctx context.Context) (bool, er
 	defer func() { _ = tx.Rollback() }()
 	if active, err := conversationExportActiveTx(contextTransaction{ctx: ctx, tx: tx}); err != nil || active {
 		return false, err
+	}
+	if db.conversationTestHook != nil {
+		db.conversationTestHook()
 	}
 	if err := initializeConversationExportTx(ctx, tx, db.usageOnlyStorage()); err != nil {
 		return false, err

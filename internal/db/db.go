@@ -989,6 +989,7 @@ type DB struct {
 	analyticsKept        kept.Reads[any]
 	searchKept           kept.Reads[SearchPage]
 	afterSearchRead      func()
+	conversationTestHook func()
 	trendsDisk           kept.Disk
 	trendsDiskOnce       sync.Once
 	dashboardFlights     kept.Flights[dashboardPartsResult]
