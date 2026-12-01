@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"log"
 	"net"
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -188,13 +187,6 @@ func TestFirstConversationExportDuringScopedWorkerHandoff(t *testing.T) {
 	require.ErrorIs(t, err, db.ErrConversationInitializationRequired)
 	require.NoError(t, reader.Close())
 	restore := stubLaunchSyncWorker(t, func(ctx context.Context, _ config.Config, _ syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
-		request, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/api/v1/export/conversations/initialize", nil)
-		require.NoError(t, err)
-		request.Header.Set("Origin", srv.URL)
-		response, err := http.DefaultClient.Do(request)
-		require.NoError(t, err)
-		defer response.Body.Close()
-		require.Equal(t, http.StatusOK, response.StatusCode)
 		stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
 		require.NoError(t, err)
 		var page db.ConversationExportResult

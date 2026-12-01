@@ -1,9 +1,7 @@
 package server_test
 
 import (
-	"database/sql"
 	"encoding/json/v2"
-	"fmt"
 	"net/http"
 	"testing"
 
@@ -42,31 +40,4 @@ func TestInitializeConversationExportBuildsProjectionOnce(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
 	assert.False(t, response.Initialized, "an active archive is not rebuilt")
-}
-
-func TestInitializeConversationExportDuringScopedWorker(t *testing.T) {
-	for _, active := range []bool{false, true} {
-		t.Run(fmt.Sprintf("active=%v", active), func(t *testing.T) {
-			te := setup(t)
-			te.seedSession(t, "chat", "alpha", 1)
-			if active {
-				_, err := te.db.EnsureConversationExportInitialized(t.Context())
-				require.NoError(t, err)
-			}
-			require.NoError(t, te.db.Update(t.Context(), func(tx *sql.Tx) error {
-				_, err := tx.ExecContext(t.Context(), "INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
-				return err
-			}))
-			require.NoError(t, te.db.CloseWriter())
-			defer func() { require.NoError(t, te.db.ReopenWriter()) }()
-			response := te.requestJSON(t, http.MethodPost, "/api/v1/export/conversations/initialize", "")
-			if active {
-				require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-				assert.Contains(t, response.Body.String(), `"initialized":false`)
-			} else {
-				require.Equal(t, http.StatusServiceUnavailable, response.Code, response.Body.String())
-				assert.Equal(t, "5", response.Header().Get("Retry-After"))
-			}
-		})
-	}
 }

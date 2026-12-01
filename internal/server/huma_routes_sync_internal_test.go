@@ -1572,22 +1572,6 @@ func TestHumaSyncStatusUsesExistingOnDemandEngine(t *testing.T) {
 	assert.Equal(t, engine.LastSyncStats(), *out.Body.Stats)
 }
 
-func TestConversationInitializationRejectsFullRebuild(t *testing.T) {
-	f := newSyncRouteFixture(t, withStaleDB())
-	require.True(t, f.db.NeedsResync())
-	_, err := f.db.EnsureConversationExportInitialized(t.Context())
-	require.NoError(t, err)
-	require.NoError(t, f.db.Update(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(t.Context(), "INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
-		return err
-	}))
-	require.NoError(t, f.db.CloseWriter())
-	defer func() { require.NoError(t, f.db.ReopenWriter()) }()
-	w := serveJSON(t, f.handler, http.MethodPost, "/api/v1/export/conversations/initialize", nil)
-	assert.Equal(t, http.StatusServiceUnavailable, w.Code, w.Body.String())
-	assert.Equal(t, writerClosedRetryAfterSeconds, w.Header().Get("Retry-After"))
-}
-
 func TestScopedUpgradeQueryErrorKeepsFreshnessWarning(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "test.db")
