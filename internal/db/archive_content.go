@@ -153,6 +153,7 @@ func sessionForStoragePolicy(
 			session.UserMessageCount <= 1
 		session.UsageAutomationProjected = true
 	}
+	session.StartCwd = ""
 	session.FirstMessage = nil
 	session.DisplayName = nil
 	session.SessionName = nil
@@ -847,7 +848,7 @@ func compactCopiedSessionsForUsageTx(
 		{"session titles", `
 			UPDATE sessions
 			SET first_message = NULL, display_name = NULL,
-			    session_name = NULL, secret_leak_count = 0,
+			    session_name = NULL, start_cwd = '', secret_leak_count = 0,
 			    secrets_rules_version = '', pr_links = structured_pr_links
 			WHERE id` + inCopied},
 		{"pin notes", `

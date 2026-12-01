@@ -18595,3 +18595,51 @@ func TestImageTextSurvivesFullResync(t *testing.T) {
 		})
 	}
 }
+
+func TestStartFoldersExportAndUsageOnlyResync(t *testing.T) {
+	ctx := t.Context()
+	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	require.NoError(t, env.db.SetSyncState(ctx, "artifact_local_installation_id", "local-install"))
+	for _, tc := range []struct{ file, cwd string }{
+		{"first.jsonl", "/first/Desktop"},
+		{"second.jsonl", "/second/Desktop"},
+	} {
+		content := testjsonl.JoinJSONL(
+			testjsonl.ClaudeUserJSON("hello", tsEarly, tc.cwd),
+			testjsonl.ClaudeAssistantJSON("reply", tsEarlyS5),
+		)
+		env.writeClaudeSession(t, "project", tc.file, content)
+	}
+	require.Equal(t, 2, env.engine.SyncAll(ctx, nil).Synced)
+	result, err := env.db.ExportSessionSummaries(ctx, db.SessionExportOptions{StartFolders: true})
+	require.NoError(t, err)
+	require.Len(t, result.Rows, 2)
+	folders := []string{result.Rows[0].StartFolder, result.Rows[1].StartFolder}
+	assert.ElementsMatch(t, []string{"/first/Desktop", "/second/Desktop"}, folders)
+	changes, err := env.db.ExportConversationChanges(ctx, db.ConversationExportOptions{})
+	require.NoError(t, err)
+	encoded, err := json.Marshal(changes)
+	require.NoError(t, err)
+	assert.NotContains(t, string(encoded), "/first/Desktop")
+	assert.NotContains(t, string(encoded), "/second/Desktop")
+
+	env.engine.Close()
+	env.db.SetArchiveContent(config.ArchiveContentUsage)
+	usageEngine := sync.NewEngine(ctx, env.db, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {env.claudeDir}},
+		Machine:   "local", ArchiveContent: config.ArchiveContentUsage,
+	})
+	t.Cleanup(usageEngine.Close)
+	stats := usageEngine.ResyncAll(ctx, nil)
+	require.False(t, stats.Aborted, "%v", stats.Warnings)
+	require.Equal(t, 2, stats.Synced)
+	result, err = env.db.ExportSessionSummaries(ctx, db.SessionExportOptions{StartFolders: true})
+	require.NoError(t, err)
+	require.Len(t, result.Rows, 2)
+	for _, row := range result.Rows {
+		assert.Empty(t, row.StartFolder)
+	}
+	var retained int
+	require.NoError(t, env.db.Reader().QueryRowContext(ctx, `SELECT count(*) FROM sessions WHERE start_cwd <> ''`).Scan(&retained))
+	assert.Zero(t, retained)
+}

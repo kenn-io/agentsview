@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -1511,6 +1512,62 @@ func TestUsageOnlyReplyBoundariesOnlySupportedAgents(t *testing.T) {
 			messages := []Message{{SessionID: "s", Role: "user", Content: "private prompt"}}
 			_, projected := ProjectSessionForStoragePolicy(session, messages, config.ArchiveContentUsage)
 			require.Equal(t, tc.want, len(projected) > 0)
+		})
+	}
+}
+
+func TestStartFolderFollowsArchiveContentPolicy(t *testing.T) {
+	ctx := t.Context()
+	for _, tc := range []struct {
+		policy config.ArchiveContent
+		want   string
+	}{
+		{config.ArchiveContentFull, "/first/Desktop"},
+		{config.ArchiveContentTranscripts, "/first/Desktop"},
+		{config.ArchiveContentUsage, ""},
+	} {
+		t.Run(string(tc.policy), func(t *testing.T) {
+			d := testSessionExportDB(t)
+			d.SetArchiveContent(tc.policy)
+			require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", "local-install"))
+			insertExportSession(t, d, Session{ID: "session", Agent: "claude", Machine: "local", StartCwd: "/first/Desktop", Cwd: "/current"})
+			var start, cwd string
+			require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT start_cwd, cwd FROM sessions WHERE id='session'`).Scan(&start, &cwd))
+			assert.Equal(t, tc.want, start)
+			assert.Equal(t, "/current", cwd)
+			result, err := d.ExportSessionSummaries(ctx, SessionExportOptions{StartFolders: true})
+			require.NoError(t, err)
+			require.Len(t, result.Rows, 1)
+			assert.Equal(t, tc.want, result.Rows[0].StartFolder)
+		})
+	}
+}
+
+func TestUsageCopyDropsStartFolder(t *testing.T) {
+	for _, trashed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("trashed=%t", trashed), func(t *testing.T) {
+			ctx := t.Context()
+			source := testDB(t)
+			insertSession(t, source, "copied", "project", func(s *Session) {
+				s.StartCwd = "/private/start"
+				s.Cwd = "/current"
+			})
+			if trashed {
+				require.NoError(t, source.SoftDeleteSession(ctx, "copied"))
+			}
+			destination := testDB(t)
+			destination.SetArchiveContent(config.ArchiveContentUsage)
+			var err error
+			if trashed {
+				_, err = destination.CopyTrashedDataFrom(ctx, source.Path())
+			} else {
+				_, err = destination.CopyOrphanedDataFrom(ctx, source.Path())
+			}
+			require.NoError(t, err)
+			var start, cwd string
+			require.NoError(t, destination.getReader().QueryRowContext(ctx, `SELECT start_cwd, cwd FROM sessions WHERE id='copied'`).Scan(&start, &cwd))
+			assert.Empty(t, start)
+			assert.Equal(t, "/current", cwd)
 		})
 	}
 }

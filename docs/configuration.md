@@ -97,7 +97,11 @@ archive_content = "transcripts"
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `"full"`        | Parsed messages, reasoning, titles, tools, and results. Tool-result category and image settings still apply.                                                                                                                                                                                                                                       |
 | `"transcripts"` | Message text, thinking text, titles, and tool call metadata: names, categories, skill names, the file path a call targeted, result lengths, statuses, and subagent links. Tool inputs and tool results, usually most of a large archive, are dropped, and the one-line tool summaries inside message text keep only the tool name and target path. |
-| `"usage"`       | Session metadata, usage values, activity timestamps, timed, content-free Claude Code and Codex reply boundaries, repository references, opaque call-matching keys, and the identifiers needed to connect subagents. Transcript text, thinking text, original tool identifiers, paths, inputs, results, and session titles are dropped.                                                                                                                                            |
+| `"usage"`       | Session metadata, usage values, activity timestamps, timed, content-free Claude Code and Codex reply boundaries, repository references, opaque call-matching keys, and the identifiers needed to connect subagents. Transcript text, thinking text, original tool identifiers, tool paths, starting folders, inputs, results, and session titles are dropped.                                                                                                                                            |
+
+Usage-only archives retain the session's current working directory as local
+metadata for project identity. They discard the separately recorded starting
+folder.
 
 The daemon reads this policy at startup, so changes take effect after you run
 `agentsview daemon restart`. Because the policy applies when rows are written,

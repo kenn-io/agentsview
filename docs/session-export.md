@@ -27,7 +27,7 @@ sessions. It is the first folder recorded by the session, even if its working
 folder changes later. An absent field means the folder is unknown, the session
 originated elsewhere, or the agent is unsupported. Keep these paths on the
 computer; conversation exports do not include them. Repeat `--start-folders`
-on each cursor page.
+on each cursor page. Usage-only archives do not retain starting folders.
 
 ## Output shapes
 
@@ -269,7 +269,8 @@ filters by activity time and does not catch every correction to older sessions.
 Session summary exports leave out transcript text, first-message text, thinking
 text, tool input, tool output, and raw transcript bytes. They can include
 session metadata such as sanitized project labels, branch names, model names,
-token totals, and cost totals, and they never emit raw working-directory paths.
+token totals, and cost totals. With `--start-folders`, they also include known
+local starting folders.
 Because no message text leaves the archive, this command has no secret masking
 and no `--reveal` flag. Exports that return message text, such as
 [conversation export](conversation-export.md#secrets-are-masked-by-default),
