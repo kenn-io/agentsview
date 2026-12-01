@@ -2275,8 +2275,6 @@
   "worktree_layout_pattern": "Patrón",
   "worktree_pattern": "Patrón",
   "worktree_pattern_hint": "* coincide con uno o más caracteres dentro del nombre de una carpeta. Con {placeholder}.*, el prefijo más corto que encaja es el nombre del proyecto: next.js.feature se asigna a next. Elige un separador que no aparezca en los nombres de tus repositorios.",
-  "worktree_pattern_required": "Obligatorio para las asignaciones por patrón.",
-  "worktree_project_derived_pattern": "Derivado de la carpeta que coincide con {placeholder}.",
   "worktree_config_rule": "config.toml",
   "worktree_config_rule_hint": "Declarada en config.toml. Edita el archivo y reinicia para cambiarla.",
   "worktree_parent_directory": "Directorio principal",

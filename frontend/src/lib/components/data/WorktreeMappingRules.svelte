@@ -120,7 +120,15 @@
     })),
   );
   const isDynamicLayout = $derived(layout !== explicitLayout);
-  const canApply = $derived(!readOnly && mappingsLoaded && machine !== "" && !applying);
+  // Apply only does something when an enabled rule, stored or from
+  // config.toml, is listed for the machine.
+  const canApply = $derived(
+    !readOnly &&
+      mappingsLoaded &&
+      machine !== "" &&
+      !applying &&
+      mappings.some((mapping) => mapping.enabled),
+  );
   const canSave = $derived(
     pathPrefix.trim() !== "" &&
       (layout === explicitLayout

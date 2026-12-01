@@ -84,3 +84,22 @@ func TestConfiguredAndArchiveWorktreeMappingPrecedence(t *testing.T) {
 	assert.Equal(t, 1, targetingCounts["unlisted"], "the winning pattern rule targets its derived project")
 	assert.Zero(t, targetingCounts["initial"])
 }
+
+func TestProjectRulesListConfiguredMachineWithoutSessions(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	d.SetConfiguredWorktreeMappings("config-only", []worktree.Rule{
+		{PathPrefix: "/code", Layout: worktree.LayoutPattern, Pattern: "{repo}.*"},
+	})
+	insertSession(t, d, "peer-session", "initial", func(s *Session) { s.Machine = "peer" })
+
+	rules, err := d.ListProjectRules(ctx, "peer")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"config-only", "peer"}, rules.Machines)
+	assert.Empty(t, rules.Rules)
+
+	rules, err = d.ListProjectRules(ctx, "config-only")
+	require.NoError(t, err)
+	require.Len(t, rules.Rules, 1)
+	assert.True(t, rules.Rules[0].FromConfig)
+}

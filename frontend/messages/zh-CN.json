@@ -2171,8 +2171,6 @@
   "worktree_layout_pattern": "模式",
   "worktree_pattern": "模式",
   "worktree_pattern_hint": "* 匹配单个文件夹名中的一个或多个字符。使用 {placeholder}.* 时，最短的匹配前缀就是项目名：next.js.feature 会归入 next。请选择仓库名中不会出现的分隔符。",
-  "worktree_pattern_required": "模式映射必填。",
-  "worktree_project_derived_pattern": "从匹配 {placeholder} 的文件夹派生。",
   "worktree_config_rule": "config.toml",
   "worktree_config_rule_hint": "在 config.toml 中声明。编辑该文件并重启以更改。",
   "worktree_parent_directory": "父目录",

@@ -2271,8 +2271,6 @@
   "worktree_layout_pattern": "Pattern",
   "worktree_pattern": "Pattern",
   "worktree_pattern_hint": "* matches one or more characters within a folder name. With {placeholder}.*, the shortest matching prefix is the project name: next.js.feature maps to next. Choose a separator that never appears in your repository names.",
-  "worktree_pattern_required": "Required for pattern mappings.",
-  "worktree_project_derived_pattern": "Derived from the folder that matches {placeholder}.",
   "worktree_config_rule": "config.toml",
   "worktree_config_rule_hint": "Declared in config.toml. Edit the file and restart to change it.",
   "worktree_parent_directory": "Parent directory",

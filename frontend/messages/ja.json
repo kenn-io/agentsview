@@ -2242,8 +2242,6 @@
   "worktree_layout_pattern": "パターン",
   "worktree_pattern": "パターン",
   "worktree_pattern_hint": "* はフォルダー名の中の 1 文字以上に一致します。{placeholder}.* では、一致する最短の接頭辞がプロジェクト名になるため、next.js.feature は next に分類されます。リポジトリ名に含まれない区切り文字を選んでください。",
-  "worktree_pattern_required": "パターン マッピングでは必須です。",
-  "worktree_project_derived_pattern": "{placeholder} に一致するフォルダーから派生します。",
   "worktree_config_rule": "config.toml",
   "worktree_config_rule_hint": "config.toml で宣言されています。変更するにはファイルを編集して再起動してください。",
   "worktree_parent_directory": "親ディレクトリ",

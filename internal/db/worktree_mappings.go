@@ -312,7 +312,7 @@ func (db *DB) GetWorktreeProjectMapping(
 }
 
 // ListWorktreeProjectMappingMachines returns every distinct machine represented
-// by a live session or a stored mapping.
+// by a live session, a stored mapping, or bound config rules.
 func (db *DB) ListWorktreeProjectMappingMachines(
 	ctx context.Context,
 ) ([]string, error) {
@@ -336,6 +336,11 @@ func (db *DB) ListWorktreeProjectMappingMachines(
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterating worktree mapping machines: %w", err)
+	}
+	// Config rules are listed under their machine even before it has sessions.
+	if configured := db.installedWorktreeMappings(); configured != nil && !slices.Contains(machines, configured.machine) {
+		machines = append(machines, configured.machine)
+		slices.Sort(machines)
 	}
 	return machines, nil
 }

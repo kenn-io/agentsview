@@ -397,8 +397,21 @@ describe("WorktreeMappingRules", () => {
     });
   });
 
-  it("applies mappings for the selected machine even without any stored mappings", async () => {
-    dataService.getApiV1DataProjectRules.mockResolvedValue(response("local-host"));
+  it("applies config.toml rules for a machine without stored rules", async () => {
+    dataService.getApiV1DataProjectRules.mockResolvedValue(
+      response("local-host", [
+        rule({
+          id: 0,
+          machine: "local-host",
+          path_prefix: "/code",
+          layout: "pattern",
+          project: "",
+          pattern: "{repo}.*",
+          original_project: "",
+          from_config: true,
+        }),
+      ]),
+    );
     settingsService.postApiV1SettingsWorktreeMappingsApply.mockResolvedValue({
       machine: "local-host",
       updated_sessions: 1,
@@ -415,8 +428,20 @@ describe("WorktreeMappingRules", () => {
     expect(settingsService.postApiV1SettingsWorktreeMappingsApply).toHaveBeenCalledWith({
       machine: "local-host",
     });
-    expect(screen.getByText("No worktree mappings configured.")).toBeTruthy();
-    expect(document.querySelector("table")).toBeNull();
+  });
+
+  it("keeps Apply disabled when no enabled rule is listed", async () => {
+    for (const rules of [[], [rule({ enabled: false })]]) {
+      dataService.getApiV1DataProjectRules.mockResolvedValue(response("remote-host", rules));
+      component = mountRules();
+      await flush();
+
+      expect(
+        screen.getByRole<HTMLButtonElement>("button", { name: "Apply mappings" }).disabled,
+      ).toBe(true);
+      unmount(component);
+      component = null;
+    }
   });
 
   it("does not offer Apply on a read-only store with no stored mappings", async () => {
@@ -430,11 +455,14 @@ describe("WorktreeMappingRules", () => {
 
   it("keeps Apply disabled when rules fail to load for the selected machine", async () => {
     dataService.getApiV1DataProjectRules
-      .mockResolvedValueOnce(response("local-host"))
+      .mockResolvedValueOnce(response("local-host", [rule({ machine: "local-host" })]))
       .mockRejectedValueOnce(new Error("rules load failed"));
 
     component = mountRules({ onMachineChange: undefined });
     await flush();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Apply mappings" }).disabled).toBe(
+      false,
+    );
 
     await fireEvent.click(screen.getByRole("button", { name: /^Select machine:/ }));
     await fireEvent.mouseDown(screen.getByRole("option", { name: "remote-host" }));

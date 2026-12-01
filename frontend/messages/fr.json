@@ -2272,8 +2272,6 @@
   "worktree_layout_pattern": "Motif",
   "worktree_pattern": "Motif",
   "worktree_pattern_hint": "* correspond à un ou plusieurs caractères dans un nom de dossier. Avec {placeholder}.*, le préfixe le plus court qui convient donne le nom du projet : next.js.feature est associé à next. Choisissez un séparateur absent des noms de vos dépôts.",
-  "worktree_pattern_required": "Obligatoire pour les mappages par motif.",
-  "worktree_project_derived_pattern": "Dérivé du dossier qui correspond à {placeholder}.",
   "worktree_config_rule": "config.toml",
   "worktree_config_rule_hint": "Déclaré dans config.toml. Modifiez le fichier puis redémarrez pour le changer.",
   "worktree_parent_directory": "Répertoire parent",
