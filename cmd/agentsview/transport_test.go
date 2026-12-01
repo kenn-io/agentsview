@@ -567,7 +567,7 @@ func TestEnsureTransport_ReplacesDifferentDaemonVersion(t *testing.T) {
 					_ context.Context, gotCfg *config.Config, _ time.Duration, _ bool,
 				) (*DaemonRuntime, error) {
 					started = true
-					assert.True(t, gotCfg.NoSync)
+					assert.False(t, gotCfg.NoSync)
 					return &DaemonRuntime{Host: "127.0.0.1", Port: 23456}, nil
 				})
 				cfg := config.Config{DataDir: dir}
@@ -708,7 +708,7 @@ func TestEnsureTransport_ArchiveWriteRestartsDifferentDaemonAPI(t *testing.T) {
 				_ context.Context, gotCfg *config.Config, _ time.Duration, _ bool,
 			) (*DaemonRuntime, error) {
 				started = true
-				assert.True(t, gotCfg.NoSync)
+				assert.False(t, gotCfg.NoSync)
 				return &DaemonRuntime{Host: "127.0.0.1", Port: 23456}, nil
 			})
 			cfg := config.Config{DataDir: dir}
@@ -763,7 +763,7 @@ func TestEnsureTransport_ReadIntentRestartsIncompatibleOlderDaemon(t *testing.T)
 		_ context.Context, gotCfg *config.Config, _ time.Duration, _ bool,
 	) (*DaemonRuntime, error) {
 		started = true
-		assert.True(t, gotCfg.NoSync)
+		assert.False(t, gotCfg.NoSync)
 		return &DaemonRuntime{
 			Host: "127.0.0.1",
 			Port: 23456,
@@ -798,7 +798,7 @@ func TestEnsureTransport_ArchiveWriteRestartsIncompatibleDaemonAfterExternalStar
 	) (*DaemonRuntime, error) {
 		started = true
 		assert.Equal(t, dir, gotCfg.DataDir)
-		assert.True(t, gotCfg.NoSync)
+		assert.False(t, gotCfg.NoSync)
 		return &DaemonRuntime{
 			Host: "127.0.0.1",
 			Port: 23456,

@@ -451,7 +451,7 @@ func prepareAutoStartReplacement(ctx context.Context, cfg *config.Config, rt *Da
 	if err := prepareBackgroundReplacement(ctx, &effective, rt, true); err != nil {
 		return err
 	}
-	cfg.NoSync = effective.NoSync
+	cfg.NoSync = effective.NoSync && (cfg.NoSync || rt.Persistent)
 	cfg.PersistentDaemon = effective.PersistentDaemon
 	return nil
 }

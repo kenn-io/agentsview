@@ -2188,7 +2188,11 @@ func testEnsureBackgroundServePreservesLaunchOptions(t *testing.T, persistent bo
 	require.NoError(t, err)
 	require.NotNil(t, rt)
 	assert.Equal(t, newPort, rt.Port)
-	assert.Equal(t, []string{"serve", "--no-sync"}, gotArgs)
+	if persistent {
+		assert.Equal(t, []string{"serve", "--no-sync"}, gotArgs)
+	} else {
+		assert.Equal(t, []string{"serve"}, gotArgs)
+	}
 }
 
 func TestRunServeBackgroundAdoptsPersistenceWithoutNoSyncWhenReplacingOlderDaemon(t *testing.T) {

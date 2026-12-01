@@ -48,7 +48,7 @@ func newSessionUsageCommand() *cobra.Command {
 			"--own-only reports the named transcript's usage.\n\n" +
 			"Missing daemon IDs return a retry error while startup ingestion or an archive rebuild is pending; " +
 			"otherwise they return exit 2. --wait retries missing IDs for up to 30 seconds after daemon discovery; at the deadline, a confirmed absence with clear status returns exit 2, and an incomplete check returns a retry error. Known sessions can refresh during catch-up. Direct and --pg reads do not wait. " +
-			"HTTP --own-only reads archived usage and can start deferred ingestion with --wait. --no-sync never starts source sync. " +
+			"HTTP --own-only reads archived usage and can start deferred ingestion with --wait. --no-sync answers from the archive without waiting for source sync. " +
 			"If refresh is refused or fails, the command shows archived usage with a warning; " +
 			"JSON sets refresh_incomplete. Direct mode keeps its targeted source lookup.\n\n" +
 			"Exit 0 means token data, cost, or plan figures are present. " +
