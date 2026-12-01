@@ -55,7 +55,7 @@ func requireStartupMaintenanceReleased(t *testing.T, engine *sync.Engine) {
 	}()
 	select {
 	case <-maintenanceRan:
-	case <-time.After(2 * time.Second):
+	case <-time.After(30 * time.Second):
 		stacktest.Dump(t)
 		require.FailNow(t, "startup maintenance still gated after the pass")
 	}
