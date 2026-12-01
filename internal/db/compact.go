@@ -1111,32 +1111,34 @@ var partialIndexWhere = regexp.MustCompile(`(?is)\)\s*WHERE\s+(.+)$`)
 // a damaged page fails as it would under quick_check, without quick_check's
 // per-cell checks that take hours on a large archive.
 func verifyArchiveBtrees(ctx context.Context, conn *sql.DB) error {
-	rows, err := conn.QueryContext(ctx, `
-		SELECT m.type, m.name, m.tbl_name, COALESCE(m.sql, ''),
-			COALESCE((SELECT partial FROM pragma_index_list(m.tbl_name) WHERE name = m.name), 0)
-		FROM sqlite_master m WHERE m.rootpage > 0`)
-	if err != nil {
-		return err
-	}
 	var queries []string
-	for rows.Next() {
-		var typ, name, table, sqlText string
-		var partial bool
-		if err := rows.Scan(&typ, &name, &table, &sqlText, &partial); err != nil {
-			rows.Close()
+	err := func() error {
+		rows, err := conn.QueryContext(ctx, `
+			SELECT m.type, m.name, m.tbl_name, COALESCE(m.sql, ''),
+				COALESCE((SELECT partial FROM pragma_index_list(m.tbl_name) WHERE name = m.name), 0)
+			FROM sqlite_master m WHERE m.rootpage > 0`)
+		if err != nil {
 			return err
 		}
-		query := "SELECT count(*) FROM " + quoteCompactIdent(table) + " NOT INDEXED"
-		if typ == "index" {
-			query = "SELECT count(*) FROM " + quoteCompactIdent(table) + " INDEXED BY " + quoteCompactIdent(name)
+		defer rows.Close()
+		for rows.Next() {
+			var typ, name, table, sqlText string
+			var partial bool
+			if err := rows.Scan(&typ, &name, &table, &sqlText, &partial); err != nil {
+				return err
+			}
+			query := "SELECT count(*) FROM " + quoteCompactIdent(table) + " NOT INDEXED"
+			if typ == "index" {
+				query = "SELECT count(*) FROM " + quoteCompactIdent(table) + " INDEXED BY " + quoteCompactIdent(name)
+			}
+			if where := partialIndexWhere.FindStringSubmatch(sqlText); partial && where != nil {
+				query += " WHERE " + where[1]
+			}
+			queries = append(queries, query)
 		}
-		if where := partialIndexWhere.FindStringSubmatch(sqlText); partial && where != nil {
-			query += " WHERE " + where[1]
-		}
-		queries = append(queries, query)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+		return rows.Err()
+	}()
+	if err != nil {
 		return err
 	}
 	for _, query := range queries {

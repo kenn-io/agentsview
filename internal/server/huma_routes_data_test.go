@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -761,7 +762,7 @@ func TestDataCompactEndpointMapsErrors(t *testing.T) {
 		{name: "recovery required before progress", failure: fmt.Errorf("%w: manifest kept", db.ErrCompactRecoveryRequired), status: http.StatusServiceUnavailable, retry: "5", message: "restart agentsview"},
 	} {
 		for _, accept := range []string{"application/json", "text/event-stream"} {
-			if tt.progress && accept == "application/json" || accept == "text/event-stream" && !tt.progress && tt.failure != db.ErrWriterClosed {
+			if tt.progress && accept == "application/json" || accept == "text/event-stream" && !tt.progress && !errors.Is(tt.failure, db.ErrWriterClosed) {
 				continue
 			}
 			t.Run(tt.name+"/"+accept, func(t *testing.T) {
