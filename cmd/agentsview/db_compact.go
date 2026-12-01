@@ -225,7 +225,7 @@ func requestDBCompact(
 			return db.CompactResult{}, err
 		}
 		result, err := consumeDaemonPushEvents[db.CompactResult](response.Stream200, options.Progress)
-		if err != nil && response.Stream200.Err() != nil {
+		if err != nil && (response.Stream200.Err() != nil || errors.Is(err, errDaemonPushMissingDone)) {
 			err = fmt.Errorf("%w: %w", errCompactStreamLost, err)
 		}
 		return result, err
@@ -265,8 +265,9 @@ func writeDBCompactResult(out io.Writer, result db.CompactResult, jsonOutput boo
 	return nil
 }
 
-// errCompactStreamLost marks a daemon compaction whose event stream broke
-// before it reported an outcome, so the CLI cannot tell whether saving resumed.
+// errCompactStreamLost marks a daemon compaction whose event stream broke or
+// ended before it reported an outcome, so the CLI cannot tell whether saving
+// resumed.
 var errCompactStreamLost = errors.New("lost the daemon's compaction stream")
 
 // compactPipeInterval bounds byte updates written to a pipe or log.

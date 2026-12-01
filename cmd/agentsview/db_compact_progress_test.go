@@ -152,10 +152,11 @@ func TestRequestDBCompactStream(t *testing.T) {
 			wantErr:    "insufficient space",
 		},
 		{
-			name:       "stream without done fails",
+			name:       "stream without done leaves the outcome unknown",
 			body:       pausing,
 			wantPhases: []string{"pausing"},
 			wantErr:    "missing done event",
+			wantLost:   true,
 		},
 	}
 	for _, tt := range tests {
@@ -168,7 +169,11 @@ func TestRequestDBCompactStream(t *testing.T) {
 			assert.Equal(t, tt.wantPhases, phases)
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
-				assert.NotErrorIs(t, err, errCompactStreamLost)
+				if tt.wantLost {
+					assert.ErrorIs(t, err, errCompactStreamLost)
+				} else {
+					assert.NotErrorIs(t, err, errCompactStreamLost)
+				}
 				return
 			}
 			require.NoError(t, err)
