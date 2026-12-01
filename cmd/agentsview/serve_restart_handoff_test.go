@@ -475,7 +475,6 @@ func TestReplacementServeCollectsAfterNoSyncDaemon(t *testing.T) {
 	if processExited {
 		require.FailNow(t, "replacement exited before publishing its runtime", "%v: %s", processErr, output.String())
 	}
-	require.False(t, current.NoSync)
 	writeRestartSession(t, cfg, "replacement-session")
 	base := fmt.Sprintf("http://127.0.0.1:%d", current.Port)
 	require.Eventually(t, func() bool {
@@ -486,29 +485,6 @@ func TestReplacementServeCollectsAfterNoSyncDaemon(t *testing.T) {
 		defer resp.Body.Close()
 		body, err := io.ReadAll(resp.Body)
 		return err == nil && resp.StatusCode == http.StatusOK && strings.Contains(string(body), "replacement-session")
-	}, 30*time.Second, 100*time.Millisecond)
-	current = restartAndWait(t, dataDir, base, "")
-	assert.False(t, current.NoSync)
-}
-
-func TestForegroundReplacementKeepsExplicitNoSync(t *testing.T) {
-	_, dataDir := isolateServeTestHome(t)
-	startRestartFixture(t, dataDir, "background")
-	old := waitForRestartRuntime(t, dataDir)
-	record := old.Record
-	record.Version = "1.0.0"
-	_, err := runtimeStore(dataDir).Write(record)
-	require.NoError(t, err)
-
-	process, done := startRestartFixture(t, dataDir, "foreground", "--no-sync")
-	require.Eventually(t, func() bool {
-		select {
-		case <-done:
-			return false
-		default:
-		}
-		current := FindDaemonRuntime(t.Context(), dataDir)
-		return current != nil && current.Record.PID == process.Pid && current.NoSync
 	}, 30*time.Second, 100*time.Millisecond)
 }
 

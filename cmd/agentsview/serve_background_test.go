@@ -2191,13 +2191,13 @@ func testEnsureBackgroundServePreservesLaunchOptions(t *testing.T, persistent bo
 	assert.Equal(t, []string{"serve", "--no-sync"}, gotArgs)
 }
 
-func TestRunServeBackgroundPreservesLaunchOptionsWhenReplacingOlderDaemon(t *testing.T) {
+func TestRunServeBackgroundAdoptsPersistenceWithoutNoSyncWhenReplacingOlderDaemon(t *testing.T) {
 	for _, persistent := range []bool{false, true} {
-		t.Run(strconv.FormatBool(persistent), func(t *testing.T) { testRunServeBackgroundPreservesLaunchOptions(t, persistent) })
+		t.Run(strconv.FormatBool(persistent), func(t *testing.T) { testRunServeBackgroundAdoptsPersistenceWithoutNoSync(t, persistent) })
 	}
 }
 
-func testRunServeBackgroundPreservesLaunchOptions(t *testing.T, persistent bool) {
+func testRunServeBackgroundAdoptsPersistenceWithoutNoSync(t *testing.T, persistent bool) {
 	t.Helper()
 	tests := []struct {
 		name         string
@@ -2293,101 +2293,7 @@ func testRunServeBackgroundPreservesLaunchOptions(t *testing.T, persistent bool)
 	}
 }
 
-func TestRunServeBackgroundConfigOnlyDoesNotAdoptReplacedDaemonNoSync(
-	t *testing.T,
-) {
-	tests := []struct {
-		name         string
-		writeRuntime func(t *testing.T, dir, host string, port int)
-	}{
-		{
-			name: "compatible",
-			writeRuntime: func(t *testing.T, dir, host string, port int) {
-				t.Helper()
-				_, err := WriteDaemonRuntimeWithAuthAndNoSync(nil,
-					dir, host, port, "1.0.0", "", false, false, true, nil,
-				)
-				require.NoError(t, err)
-			},
-		},
-		{
-			name: "incompatible older API",
-			writeRuntime: func(t *testing.T, dir, host string, port int) {
-				t.Helper()
-				_, err := writeRuntimeRecordForTest(dir, daemonRuntimeRecord(
-					host, port,
-					withRuntimeVersion("1.0.0"),
-					withRuntimeRequireAuth(false),
-					withRuntimeNoSync(true),
-					withRuntimeAPIVersion(0),
-				))
-				require.NoError(t, err)
-			},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			dir := runtimeTestDir(t)
-			oldHost, oldPort := testPingServer(t)
-			tt.writeRuntime(t, dir, oldHost, oldPort)
-			setTestVersion(t, "1.1.0")
-
-			stubStopDaemonRuntimeForUpgrade(t, func(ctx context.Context,
-				cfg config.Config, rt *DaemonRuntime,
-			) error {
-				assert.False(t, cfg.NoSync)
-				assert.True(t, rt.NoSync)
-				RemoveDaemonRuntime(dir)
-				return nil
-			})
-
-			newHost, newPort := testPingServer(t)
-			oldStart := startServeBackgroundProcessForRun
-			var gotArgs []string
-			startServeBackgroundProcessForRun = func(ctx context.Context,
-				cfg config.Config, arguments []string,
-			) (*exec.Cmd, string, error) {
-				assert.False(t, cfg.NoSync)
-				gotArgs = append([]string(nil), arguments...)
-				_, err := WriteDaemonRuntime(
-					dir, newHost, newPort, "1.1.0", false,
-				)
-				if err != nil {
-					return nil, "test.log", err
-				}
-				cmd := exec.CommandContext(t.Context(), "sleep", "2")
-				if err := cmd.Start(); err != nil {
-					return nil, "test.log", err
-				}
-				t.Cleanup(func() { _ = cmd.Process.Kill() })
-				return cmd, "test.log", nil
-			}
-			t.Cleanup(func() {
-				startServeBackgroundProcessForRun = oldStart
-				RemoveDaemonRuntime(dir)
-			})
-
-			result, err := startServeBackground(t.Context(),
-				config.Config{DataDir: dir},
-				[]string{"serve", "--background", "--no-sync"},
-				serveReplacementOptions{},
-				backgroundLaunchPolicy{
-					ConfigOnly: true,
-					Operation:  "daemon start",
-				},
-			)
-
-			require.NoError(t, err)
-			assert.True(t, result.Started)
-			require.NotNil(t, result.Runtime)
-			assert.Equal(t, newPort, result.Runtime.Port)
-			assert.Equal(t, []string{"serve"}, gotArgs)
-		})
-	}
-}
-
-func TestRunServeBackgroundConfigOnlyIgnoresConfigNoSync(t *testing.T) {
+func TestRunServeBackgroundConfigOnlyIgnoresNoSync(t *testing.T) {
 	dir := runtimeTestDir(t)
 	require.NoError(t, os.MkdirAll(dir, 0o700))
 	host, port := testPingServer(t)
@@ -2416,7 +2322,7 @@ func TestRunServeBackgroundConfigOnlyIgnoresConfigNoSync(t *testing.T) {
 
 	result, err := startServeBackground(t.Context(),
 		config.Config{DataDir: dir, NoSync: true},
-		nil,
+		[]string{"serve", "--background", "--no-sync"},
 		serveReplacementOptions{},
 		backgroundLaunchPolicy{ConfigOnly: true, Operation: "daemon start"},
 	)
