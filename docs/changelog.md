@@ -50,6 +50,9 @@ The latest release is
   single session of about 10,000 messages, and exports walked every one of them
   as a change.
 
+- Editing or re-reading a long Codex session no longer re-sends unchanged
+  messages to conversation export readers.
+
 - The agent session-start hook no longer starts a server when none is running.
   It used to start one that could lock out a managed AgentsView service while
   it restarted. A server syncs when it starts, so nothing is missed.
