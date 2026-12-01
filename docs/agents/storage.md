@@ -267,7 +267,7 @@ its export ID.
   messages. It saves progress and any unfinished session in
   `conversation_churn_scan`. The first run records the current revision. Later
   runs scan up to a revision saved on an earlier run in bounded pages and
-  revisit sessions with new tombstones.
+  revisit sessions with new tombstones, including those with native source IDs.
   Each run limits pages and delete batches; unfinished work resumes next run.
   Each delete batch raises the reader restart floor to the newest revision it
   removes in the same transaction.

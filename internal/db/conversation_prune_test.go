@@ -669,3 +669,45 @@ func TestPruneChurnedConversationTombstonesProductionThreshold(t *testing.T) {
 	assert.Equal(t, 2, live)
 	assert.Equal(t, 2, removed)
 }
+
+func TestPruneChurnedConversationTombstonesNativeDeletionRechecksSession(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	for _, id := range []string{"mixed", "other", "native"} {
+		require.NoError(t, d.UpsertSession(ctx, Session{ID: id, Project: "sample", Machine: "local", Agent: "claude"}))
+	}
+	require.NoError(t, d.InsertMessages(ctx, []Message{
+		{SessionID: "mixed", Ordinal: 0, Role: "user", Content: "Question", SourceUUID: "native-message"},
+		{SessionID: "other", Ordinal: 0, Role: "user", Content: "Other"},
+		{SessionID: "native", Ordinal: 0, Role: "user", Content: "Native", SourceUUID: "native-other"},
+	}))
+	_, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
+	require.NoError(t, err)
+	_, err = d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 9) INSERT INTO conversation_messages(session_id,message_id,ordinal,role,removed) SELECT 'mixed',printf('old-%d',i),i,'user',1 FROM n`)
+	require.NoError(t, err)
+	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO conversation_messages(session_id,message_id,ordinal,role,removed) VALUES('other','other-old',1,'user',1)`)
+	require.NoError(t, err)
+	for range 2 {
+		n, err := d.PruneChurnedConversationTombstones(ctx)
+		require.NoError(t, err)
+		assert.Zero(t, n)
+	}
+	require.NoError(t, d.DeleteSession(ctx, "mixed"))
+	// The holdback first captures the deletion and the next pass assesses it.
+	n, err := d.PruneChurnedConversationTombstones(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, n)
+	n, err = d.PruneChurnedConversationTombstones(ctx)
+	require.NoError(t, err)
+	assert.EqualValues(t, 9, n)
+	var sourceLess, native, other, otherNative int
+	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT
+	 (SELECT COUNT(*) FROM conversation_messages WHERE session_id='mixed' AND removed=1 AND source_id=''),
+	 (SELECT COUNT(*) FROM conversation_messages WHERE session_id='mixed' AND removed=1 AND source_id='native-message'),
+	 (SELECT COUNT(*) FROM conversation_messages WHERE session_id='other'),
+	 (SELECT COUNT(*) FROM conversation_messages WHERE session_id='native' AND removed=0 AND source_id='native-other')`).Scan(&sourceLess, &native, &other, &otherNative))
+	assert.Zero(t, sourceLess)
+	assert.Equal(t, 1, native)
+	assert.Equal(t, 2, other)
+	assert.Equal(t, 1, otherNative)
+}

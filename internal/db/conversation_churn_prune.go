@@ -251,7 +251,7 @@ func (db *DB) scanConversationChurnPage(ctx context.Context, generation string, 
 		if err = rows.Scan(&session, &removed, &sourceID, &boundary); err != nil {
 			break
 		}
-		if removed && sourceID == "" {
+		if removed {
 			sessions[session] = struct{}{}
 		}
 		count++
