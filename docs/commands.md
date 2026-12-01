@@ -1149,8 +1149,9 @@ the naming rules and preservation guarantees.
 When `config.toml` declares `[[worktree_mappings]]`, the command stops rather
 than repair without those rules in two cases:
 
-- The archive does not record a local installation yet. Start AgentsView once,
-  then rerun the command.
+- The archive does not record a local installation yet. A preview stops; start
+  AgentsView once, then preview again. `--apply` records this installation
+  first and continues, unless `telemetry-install-id` is also missing.
 - The archive's local sessions belong to another installation, for example
   after `telemetry-install-id` was replaced. Restore the original file, or run
   `agentsview db adopt-machine` with the installation ID the error names.
