@@ -384,7 +384,8 @@ func (o *PostAPIV1CommitsSessionsRequestOptions) GetHeader() (map[string]string,
 
 // PostAPIV1DataCompactRequestOptions is the options needed to make a request to PostAPIV1DataCompact.
 type PostAPIV1DataCompactRequestOptions struct {
-	Body *PostAPIV1DataCompactBody
+	Body   *PostAPIV1DataCompactBody
+	Header *PostAPIV1DataCompactHeaders
 }
 
 // Validate validates all the fields in the options.
@@ -396,6 +397,14 @@ func (o *PostAPIV1DataCompactRequestOptions) Validate() error {
 		if v, ok := any(o.Body).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append("Body", err)
+			}
+		}
+	}
+
+	if o.Header != nil {
+		if v, ok := any(o.Header).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Header", err)
 			}
 		}
 	}
@@ -423,7 +432,7 @@ func (o *PostAPIV1DataCompactRequestOptions) GetBody() any {
 
 // GetHeader returns the headers as a map.
 func (o *PostAPIV1DataCompactRequestOptions) GetHeader() (map[string]string, error) {
-	return nil, nil
+	return runtime.AsMap[string](o.Header)
 }
 
 // PostAPIV1DiagnosticsRequestOptions is the options needed to make a request to PostAPIV1Diagnostics.
@@ -23679,6 +23688,11 @@ type GetStartupProbeHeaders struct {
 
 func (g GetStartupProbeHeaders) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(g))
+}
+
+type PostAPIV1DataCompactHeaders struct {
+	// Accept Use text/event-stream to stream progress
+	Accept *string `json:"Accept,omitempty"`
 }
 
 type PostAPIV1RawSyncManifestsHeaders struct {

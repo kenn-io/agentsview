@@ -73,11 +73,9 @@ func newDBCompactCommand() *cobra.Command {
 					return nil
 				}
 			}
-			fmt.Fprintln(cmd.ErrOrStderr(), "Measuring and removing deleted-message records...")
-			printer := newCompactProgressPrinter(cmd.ErrOrStderr(), isTerminalWriter(cmd.ErrOrStderr()), time.Now)
+			printer := newCompactProgressPrinter(cmd.ErrOrStderr(), time.Now)
 			options.Progress = printer.Print
 			result, err := runDBCompact(ctx, cfg, options)
-			printer.Finish(err)
 			if err != nil {
 				return err
 			}
@@ -270,109 +268,39 @@ func writeDBCompactResult(out io.Writer, result db.CompactResult, jsonOutput boo
 // resumed.
 var errCompactStreamLost = errors.New("lost the daemon's compaction stream")
 
-// compactPipeInterval bounds byte updates written to a pipe or log.
-const compactPipeInterval = 15 * time.Second
-
-// compactProgressPrinter renders the shared direct and daemon progress events.
+// compactProgressPrinter renders direct and daemon progress events.
 type compactProgressPrinter struct {
-	out               io.Writer
-	now               func() time.Time
-	terminal          bool
-	started, lastLine time.Time
-	phase             string
-	paused, inPlace   bool
+	out     io.Writer
+	now     func() time.Time
+	started time.Time
 }
 
-func newCompactProgressPrinter(out io.Writer, terminal bool, now func() time.Time) *compactProgressPrinter {
-	return &compactProgressPrinter{out: out, now: now, terminal: terminal, started: now()}
+func newCompactProgressPrinter(out io.Writer, now func() time.Time) *compactProgressPrinter {
+	return &compactProgressPrinter{out: out, now: now, started: now()}
 }
 
 func (p *compactProgressPrinter) Print(progress db.CompactProgress) {
-	changed := p.phase != progress.Phase
-	p.phase = progress.Phase
-	switch progress.Phase {
-	case "pausing":
-		p.endLine()
-		p.paused = true
-		fmt.Fprintf(p.out, "Saving paused at %s\n", p.elapsed())
-		return
-	case "aborted":
-		p.resumed()
-		return
-	}
-	line := compactPhaseLabel(progress.Phase) + ": " + p.elapsed().String()
+	line := fmt.Sprintf("[%s] %s", p.now().Sub(p.started).Round(time.Second), compactPhaseLabel(progress.Phase))
 	if progress.TotalBytes > 0 {
-		of := "of"
-		if progress.Phase == "building" {
-			of = "of about"
-		}
-		line += fmt.Sprintf(", %s %s %s", formatBytes(progress.Bytes), of, formatBytes(progress.TotalBytes))
+		line += fmt.Sprintf(": %s of about %s", formatBytes(progress.Bytes), formatBytes(progress.TotalBytes))
 	}
-	switch {
-	case p.terminal && progress.TotalBytes > 0:
-		if changed {
-			p.endLine()
-		}
-		fmt.Fprintf(p.out, "\r%s\x1b[K", line)
-		p.inPlace = true
-	case changed || (!p.terminal && p.now().Sub(p.lastLine) >= compactPipeInterval):
-		p.endLine()
-		fmt.Fprintln(p.out, line)
-		p.lastLine = p.now()
-	}
-}
-
-// Finish closes any in-place line and, when saving was paused, says whether
-// it resumed. A failure that did not report "aborted" kept the write barrier
-// up for startup recovery.
-func (p *compactProgressPrinter) Finish(err error) {
-	if err == nil {
-		p.resumed()
-		return
-	}
-	p.endLine()
-	if !p.paused {
-		return
-	}
-	if errors.Is(err, errCompactStreamLost) {
-		fmt.Fprintln(p.out, "Saving may still be paused; restarting agentsview resumes it")
-	} else {
-		fmt.Fprintln(p.out, "Saving remains paused until agentsview restarts")
-	}
-	p.paused = false
-}
-
-func (p *compactProgressPrinter) resumed() {
-	p.endLine()
-	if p.paused {
-		fmt.Fprintf(p.out, "Saving resumed at %s\n", p.elapsed())
-		p.paused = false
-	}
-}
-
-func (p *compactProgressPrinter) endLine() {
-	if p.inPlace {
-		fmt.Fprintln(p.out)
-		p.inPlace = false
-	}
-}
-
-func (p *compactProgressPrinter) elapsed() time.Duration {
-	return p.now().Sub(p.started).Round(time.Second)
+	fmt.Fprintln(p.out, line)
 }
 
 func compactPhaseLabel(phase string) string {
 	switch phase {
+	case "pruning":
+		return "Removing deleted-message records"
+	case "paused":
+		return "Saving paused"
 	case "building":
 		return "Writing compacted copy"
 	case "verifying":
 		return "Checking compacted copy"
-	case "hashing":
-		return "Computing checksum"
-	case "backing-up":
-		return "Backing up original"
-	case "installing":
-		return "Replacing archive"
+	case "staging":
+		return "Preparing the replacement"
+	case "resumed":
+		return "Saving resumed"
 	default:
 		return phase
 	}

@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"bytes"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -20,98 +19,15 @@ type compactTestClock struct{ now time.Time }
 
 func (c *compactTestClock) Now() time.Time { return c.now }
 
-type compactTestStep struct {
-	advance  time.Duration
-	progress db.CompactProgress
-}
-
 func TestCompactProgressPrinter(t *testing.T) {
-	const gib = int64(1 << 30)
-	pause := compactTestStep{progress: db.CompactProgress{Phase: "pausing"}}
-	tests := []struct {
-		name     string
-		terminal bool
-		steps    []compactTestStep
-		err      error
-		want     string
-	}{
-		{
-			name: "pipe throttles byte updates to 15 seconds",
-			steps: []compactTestStep{
-				{advance: 2 * time.Second, progress: db.CompactProgress{Phase: "pausing"}},
-				{progress: db.CompactProgress{Phase: "building", Bytes: 0, TotalBytes: 10 * gib}},
-				{advance: 14 * time.Second, progress: db.CompactProgress{Phase: "building", Bytes: 3 * gib, TotalBytes: 10 * gib}},
-				{advance: time.Second, progress: db.CompactProgress{Phase: "building", Bytes: 4 * gib, TotalBytes: 10 * gib}},
-				{advance: time.Second, progress: db.CompactProgress{Phase: "building", Bytes: 10 * gib, TotalBytes: 10 * gib}},
-				{progress: db.CompactProgress{Phase: "verifying"}},
-				{advance: time.Second, progress: db.CompactProgress{Phase: "hashing", Bytes: 5 * gib, TotalBytes: 5 * gib}},
-				{advance: time.Second},
-			},
-			want: "Saving paused at 2s\n" +
-				"Writing compacted copy: 2s, 0 B of about 10.0 GB\n" +
-				"Writing compacted copy: 17s, 4.0 GB of about 10.0 GB\n" +
-				"Checking compacted copy: 18s\n" +
-				"Computing checksum: 19s, 5.0 GB of 5.0 GB\n" +
-				"Saving resumed at 20s\n",
-		},
-		{
-			name:     "terminal updates bytes in place",
-			terminal: true,
-			steps: []compactTestStep{
-				pause,
-				{advance: time.Second, progress: db.CompactProgress{Phase: "building", Bytes: 1 * gib, TotalBytes: 2 * gib}},
-				{advance: time.Second, progress: db.CompactProgress{Phase: "building", Bytes: 2 * gib, TotalBytes: 2 * gib}},
-				{progress: db.CompactProgress{Phase: "verifying"}},
-			},
-			want: "Saving paused at 0s\n" +
-				"\rWriting compacted copy: 1s, 1.0 GB of about 2.0 GB\x1b[K" +
-				"\rWriting compacted copy: 2s, 2.0 GB of about 2.0 GB\x1b[K\n" +
-				"Checking compacted copy: 2s\n" +
-				"Saving resumed at 2s\n",
-		},
-		{
-			name: "recoverable failure resumes saving",
-			steps: []compactTestStep{
-				pause,
-				{advance: 3 * time.Second, progress: db.CompactProgress{Phase: "aborted"}},
-			},
-			err:  errors.New("not enough space"),
-			want: "Saving paused at 0s\nSaving resumed at 3s\n",
-		},
-		{
-			name:  "unrecoverable failure keeps saving paused",
-			steps: []compactTestStep{pause, {progress: db.CompactProgress{Phase: "installing", Bytes: 1, TotalBytes: 2}}},
-			err:   errors.New("restore original archive after failed install"),
-			want: "Saving paused at 0s\n" +
-				"Replacing archive: 0s, 1 B of 2 B\n" +
-				"Saving remains paused until agentsview restarts\n",
-		},
-		{
-			name:  "lost daemon stream leaves the outcome unknown",
-			steps: []compactTestStep{pause},
-			err:   fmt.Errorf("%w: unexpected EOF", errCompactStreamLost),
-			want:  "Saving paused at 0s\nSaving may still be paused; restarting agentsview resumes it\n",
-		},
-		{
-			name: "refused before pausing prints nothing",
-			err:  errors.New("another archive maintenance operation is already running"),
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			clock := &compactTestClock{now: time.Unix(1_700_000_000, 0)}
-			var out bytes.Buffer
-			printer := newCompactProgressPrinter(&out, tt.terminal, clock.Now)
-			for _, step := range tt.steps {
-				clock.now = clock.now.Add(step.advance)
-				if step.progress.Phase != "" {
-					printer.Print(step.progress)
-				}
-			}
-			printer.Finish(tt.err)
-			assert.Equal(t, tt.want, out.String())
-		})
-	}
+	clock := &compactTestClock{now: time.Unix(1_700_000_000, 0)}
+	var out bytes.Buffer
+	printer := newCompactProgressPrinter(&out, clock.Now)
+	printer.Print(db.CompactProgress{Phase: "paused"})
+	clock.now = clock.now.Add(time.Second)
+	printer.Print(db.CompactProgress{Phase: "building", Bytes: 1 << 30, TotalBytes: 2 << 30})
+	printer.Print(db.CompactProgress{Phase: "resumed"})
+	assert.Equal(t, "[0s] Saving paused\n[1s] Writing compacted copy: 1.0 GB of about 2.0 GB\n[1s] Saving resumed\n", out.String())
 }
 
 func compactSSEServer(t *testing.T, body string) *httptest.Server {

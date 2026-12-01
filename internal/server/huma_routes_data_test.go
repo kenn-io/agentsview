@@ -823,7 +823,7 @@ func TestDataCompactFallbackBusyKeepsArchiveWritable(t *testing.T) {
 	close(release)
 	require.NoError(t, <-done)
 	assertStatus(t, w, http.StatusConflict)
-	assert.NotContains(t, w.Header().Get("Content-Type"), "text/event-stream")
+	assert.Contains(t, w.Body.String(), "another archive maintenance operation")
 	require.NoError(t, te.db.UpsertProviderStatHash(t.Context(), parser.AgentCodex, "probe.jsonl", 1))
 }
 

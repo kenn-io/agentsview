@@ -52,7 +52,8 @@ type dataCandidatesResponse struct {
 }
 
 type dataCompactInput struct {
-	Body dataCompactRequest
+	Accept string `header:"Accept" doc:"Use text/event-stream to stream progress"`
+	Body   dataCompactRequest
 }
 
 type dataCompactRequest struct {
@@ -245,30 +246,7 @@ func (s *Server) humaDataCompact(
 			options.KeepBackup = *in.Body.KeepBackup
 		}
 	}
-	return &huma.StreamResponse{Body: func(hctx huma.Context) {
-		streaming := strings.Contains(hctx.Header("Accept"), "text/event-stream")
-		var stream *SSEStream
-		if streaming {
-			writer, ok := hctx.BodyWriter().(http.ResponseWriter)
-			if !ok {
-				writeHumaJSON(hctx, http.StatusInternalServerError, apiResponseError{Message: "streaming not supported"})
-				return
-			}
-			if _, ok := writer.(http.Flusher); !ok {
-				writeHumaJSON(hctx, http.StatusInternalServerError, apiResponseError{Message: "streaming not supported"})
-				return
-			}
-			options.Progress = func(progress db.CompactProgress) {
-				if stream == nil {
-					var ok bool
-					stream, ok = newHumaSSEStream(hctx)
-					if !ok {
-						return
-					}
-				}
-				stream.SendJSON("progress", progress)
-			}
-		}
+	run := func() (db.CompactResult, error) {
 		var result db.CompactResult
 		var err error
 		if s.localCompactRunner != nil {
@@ -277,47 +255,72 @@ func (s *Server) humaDataCompact(
 			options.RunExclusive = func(work func() error) error { return s.tryArchiveWrite(ctx, work) }
 			result, err = local.Compact(ctx, options)
 		}
+		if errors.Is(err, syncpkg.ErrSyncInProgress) || errors.Is(err, db.ErrCompactInProgress) {
+			return result, apiError(http.StatusConflict, "another archive maintenance operation is already running")
+		}
+		if handled := handleHumaContextError(err); handled != nil {
+			return result, handled
+		}
+		if handled := handleHumaReadOnly(err); handled != nil {
+			if errors.Is(handled, db.ErrWriterClosed) {
+				return result, writerClosedError(s.archiveStale())
+			}
+			return result, handled
+		}
 		if err != nil {
-			var publicErr error
-			if errors.Is(err, syncpkg.ErrSyncInProgress) || errors.Is(err, db.ErrCompactInProgress) {
-				publicErr = apiError(http.StatusConflict, "another archive maintenance operation is already running")
-			} else if handled := handleHumaContextError(err); handled != nil {
-				publicErr = handled
-			} else if handled := handleHumaReadOnly(err); handled != nil {
-				publicErr = handled
-			} else {
-				publicErr = internalError("compact local archive error", err)
-			}
-			if publicErr == nil {
-				return
-			}
-			if errors.Is(publicErr, db.ErrWriterClosed) {
-				publicErr = writerClosedResponse(hctx.AppendHeader, s.archiveStale())
-			}
-			responseErr, ok := errors.AsType[*apiResponseError](publicErr)
-			if !ok {
-				responseErr = &apiResponseError{Status: http.StatusInternalServerError, Message: publicErr.Error()}
+			return result, internalError("compact local archive error", err)
+		}
+		return result, nil
+	}
+	if in == nil || !strings.Contains(in.Accept, "text/event-stream") {
+		result, err := run()
+		if err != nil {
+			return nil, err
+		}
+		return jsonStreamResponse(result), nil
+	}
+	return &huma.StreamResponse{Body: func(hctx huma.Context) {
+		writer, ok := hctx.BodyWriter().(http.ResponseWriter)
+		if !ok {
+			writeHumaJSON(hctx, http.StatusInternalServerError, apiResponseError{Message: "streaming not supported"})
+			return
+		}
+		if _, ok := writer.(http.Flusher); !ok {
+			writeHumaJSON(hctx, http.StatusInternalServerError, apiResponseError{Message: "streaming not supported"})
+			return
+		}
+		var stream *SSEStream
+		options.Progress = func(progress db.CompactProgress) {
+			if stream == nil {
+				stream, _ = newHumaSSEStream(hctx)
 			}
 			if stream != nil {
-				stream.SendJSON("error", responseErr)
+				stream.SendJSON("progress", progress)
+			}
+		}
+		result, err := run()
+		if err != nil {
+			if stream != nil {
+				stream.SendJSON("error", map[string]string{"error": err.Error()})
 				return
 			}
-			writeHumaJSON(hctx, responseErr.Status, responseErr)
-			return
-		}
-		if streaming {
-			if stream == nil {
-				var ok bool
-				stream, ok = newHumaSSEStream(hctx)
-				if !ok {
-					writeHumaJSON(hctx, http.StatusInternalServerError, apiResponseError{Message: "streaming not supported"})
-					return
-				}
+			status := http.StatusInternalServerError
+			var statusErr huma.StatusError
+			if errors.As(err, &statusErr) {
+				status = statusErr.GetStatus()
 			}
-			stream.SendJSON("done", result)
+			if errors.Is(err, db.ErrWriterClosed) {
+				_ = writerClosedResponse(hctx.AppendHeader, s.archiveStale())
+			}
+			writeHumaJSON(hctx, status, apiResponseError{Status: status, Message: err.Error()})
 			return
 		}
-		writeHumaJSON(hctx, http.StatusOK, result)
+		if stream == nil {
+			stream, _ = newHumaSSEStream(hctx)
+		}
+		if stream != nil {
+			stream.SendJSON("done", result)
+		}
 	}}, nil
 }
 

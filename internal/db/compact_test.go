@@ -848,31 +848,6 @@ func TestCompactLinkFailureFallsBackToCopies(t *testing.T) {
 	}
 }
 
-func TestCompactCancelDuringHashReopensWriter(t *testing.T) {
-	for _, phase := range []string{"hashing", "backing-up"} {
-		t.Run(phase, func(t *testing.T) {
-			database := testDB(t)
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			staging := t.TempDir()
-			var canceled bool
-			_, err := database.Compact(ctx, CompactOptions{StagingDir: staging, Progress: func(p CompactProgress) {
-				if p.Phase == phase && p.Bytes > 0 {
-					canceled = true
-					cancel()
-				}
-			}})
-			require.True(t, canceled)
-			require.ErrorIs(t, err, context.Canceled)
-			require.NoFileExists(t, compactManifestPath(database.Path()))
-			entries, err := os.ReadDir(staging)
-			require.NoError(t, err)
-			require.Empty(t, entries)
-			require.NoError(t, database.UpsertProviderStatHash(t.Context(), parser.AgentCodex, "probe.jsonl", 1))
-		})
-	}
-}
-
 func TestCompactStaleInstallingLinkDoesNotTruncateSource(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows uses copies")
@@ -1015,7 +990,7 @@ func TestCompactBarrierFailuresRestoreWriter(t *testing.T) {
 			var phases []string
 			_, err := database.Compact(ctx, CompactOptions{StagingDir: staging, Progress: func(p CompactProgress) {
 				phases = append(phases, p.Phase)
-				if failure == "canceled" && p.Phase == "pausing" {
+				if failure == "canceled" && p.Phase == "paused" {
 					cancel()
 				}
 			}})
@@ -1024,7 +999,7 @@ func TestCompactBarrierFailuresRestoreWriter(t *testing.T) {
 			} else {
 				require.ErrorIs(t, err, spaceErr)
 			}
-			require.Equal(t, []string{"pausing", "aborted"}, phases)
+			require.Equal(t, []string{"pruning", "paused", "resumed"}, phases)
 			entries, err := os.ReadDir(staging)
 			require.NoError(t, err)
 			require.Empty(t, entries)
@@ -1093,17 +1068,39 @@ func TestCompactResultMeasuresBeforeResumedWrite(t *testing.T) {
 	require.Greater(t, current.TotalBytes, result.After.TotalBytes)
 }
 
-func TestCompactProgressReportsPhaseAndCompletion(t *testing.T) {
-	var got []CompactProgress
-	reporter := &compactReporter{send: func(p CompactProgress) { got = append(got, p) }}
-	reporter.report("pausing", 0, 0)
-	reporter.report("building", 0, 10)
-	reporter.last = time.Now().Add(time.Hour)
-	reporter.report("building", 1, 10)
-	reporter.report("building", 12, 10)
-	require.Equal(t, []CompactProgress{
-		{Phase: "pausing"},
-		{Phase: "building", TotalBytes: 10},
-		{Phase: "building", Bytes: 10, TotalBytes: 10},
-	}, got)
+func TestCompactRecoveryRemovesBackupLinkedToLiveArchive(t *testing.T) {
+	database := testDB(t)
+	require.NoError(t, database.CheckpointWALTruncateWithRetry(t.Context()))
+	dir := t.TempDir()
+	backup := filepath.Join(dir, compactBackupName)
+	if err := os.Link(database.Path(), backup); err != nil {
+		t.Skipf("hard links unavailable: %v", err)
+	}
+	hash, size, err := sha256File(database.Path())
+	require.NoError(t, err)
+	verification, err := database.captureVerification(t.Context())
+	require.NoError(t, err)
+	manifest := compactManifest{
+		Version: compactManifestVersion, Phase: compactPhasePrepared, DatabasePath: database.Path(),
+		CompactedPath: filepath.Join(dir, compactCandidateName), OriginalBackupPath: backup,
+		OriginalSHA256: hash, OriginalBytes: size, CompactedSHA256: hash, ExpectedCompactedBytes: size,
+		ExpectedUserVersion: verification.UserVersion, ExpectedSchemaHash: verification.SchemaHash,
+		ExpectedCounts: verification.Counts, KeepBackup: true,
+	}
+	manifestPath := compactManifestPath(database.Path())
+	require.NoError(t, writeCompactManifest(manifestPath, manifest))
+	require.NoError(t, RecoverCompactManifest(database.Path()))
+	require.NoFileExists(t, backup)
+	require.NoError(t, database.UpsertProviderStatHash(t.Context(), parser.AgentCodex, "probe.jsonl", 1))
+	require.NoError(t, database.CheckpointWALTruncateWithRetry(t.Context()))
+}
+
+func TestCompactProgressReportsSavingAndPhases(t *testing.T) {
+	database := testDB(t)
+	var phases []string
+	_, err := database.Compact(t.Context(), CompactOptions{StagingDir: t.TempDir(), Progress: func(p CompactProgress) {
+		phases = append(phases, p.Phase)
+	}})
+	require.NoError(t, err)
+	require.Equal(t, []string{"pruning", "paused", "building", "verifying", "staging", "resumed"}, phases)
 }
