@@ -188,6 +188,9 @@ func fetchHTTPActivityReport(
 	} else if err := json.Unmarshal(response.Body, &r); err != nil {
 		return activity.Report{}, savedReportError(ctx, err, savedReportUnreadable)
 	}
+	if err := rejectNewerSavedReport(ctx, r.SchemaVersion, export.ActivityReportSchemaVersion); err != nil {
+		return activity.Report{}, err
+	}
 	if r.Projects == nil {
 		r.Projects = map[string]export.ProjectMapEntry{}
 	}
@@ -272,6 +275,9 @@ func fetchHTTPActivitySessionPage(
 	}
 	page := result.JSON200
 	if page.Report != nil {
+		if err := rejectNewerSavedReport(ctx, page.Report.SchemaVersion, export.ActivityReportSchemaVersion); err != nil {
+			return activity.Report{}, err
+		}
 		return *page.Report, nil
 	}
 	if cfg.SessionsReportID != "" {

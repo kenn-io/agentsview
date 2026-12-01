@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/export"
 )
 
 // The command boundary owns endpoint, filter and credential handoff. Lower-layer
@@ -168,7 +169,7 @@ func TestRemoteReportFailureDoesNotFallBack(t *testing.T) {
 	}))
 	t.Cleanup(hub.Close)
 	t.Setenv("AGENTSVIEW_REMOTE_URL", hub.URL)
-	for _, args := range [][]string{{"usage", "daily"}, {"usage", "statusline"}, {"activity", "report"}, {"projects"}} {
+	for _, args := range [][]string{{"usage", "daily"}, {"usage", "statusline"}, {"activity", "report"}, {"projects"}, {"health"}, {"stats"}} {
 		t.Run(args[len(args)-1], func(t *testing.T) {
 			_, stderr, code := runSavedRemoteCLI(t, args...)
 			assert.NotZero(t, code)
@@ -371,6 +372,118 @@ func TestRemoteReportUndecodableResponseHidesSavedHubText(t *testing.T) {
 	}
 }
 
+// schemaVersionHub answers each report endpoint with schema_version version,
+// left out when it is zero. The usage and activity bodies carry a marker so a
+// rendered report is told apart from a refused one. Activity answers the
+// initial report as a progress stream when sse is set.
+func schemaVersionHub(t *testing.T, version int, sse bool) *httptest.Server {
+	t.Helper()
+	field := ""
+	if version != 0 {
+		field = fmt.Sprintf(`"schema_version":%d,`, version)
+	}
+	usage := `{` + field + `"daily":[],"totals":{"totalCost":{"microdollars":4137000}}}`
+	report := `{` + field + `"report_id":"report-4137"}`
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := r.URL.Path
+		switch {
+		case strings.HasSuffix(path, "/usage/summary/stream"):
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "event: done\ndata: "+usage+"\n\n")
+		case strings.HasSuffix(path, "/usage/summary"):
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, usage)
+		case strings.HasSuffix(path, "/sessions"):
+			w.Header().Set("Content-Type", "application/json")
+			if r.URL.Query().Get("include_report") == "true" {
+				fmt.Fprint(w, `{"report_id":"report-4137","sessions":[],"total":0,"report":`+report+`}`)
+			} else {
+				fmt.Fprint(w, `{"report_id":"report-4137","sessions":[],"total":7}`)
+			}
+		case sse:
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "event: done\ndata: "+report+"\n\n")
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, report)
+		}
+	}))
+	t.Cleanup(hub.Close)
+	return hub
+}
+
+// A saved hub that reports a newer schema than this client reads is refused
+// with fixed text, on every usage and activity path that decodes a report: the
+// usage stream the CLI always requests, the buffered statusline read, and the
+// activity report as JSON, as a stream, and as the report a continued page
+// includes. An absent, older or current version still renders, and so does any
+// version from an explicit --server.
+func TestRemoteReportSavedNewerSchema(t *testing.T) {
+	isolateDirectCLISources(t)
+	dir := newAgentDataDir(t)
+	clearSavedRemoteEnv(t)
+	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
+	usageVersion, activityVersion := export.UsageDailySchemaVersion, export.ActivityReportSchemaVersion
+	for _, tc := range []struct {
+		name    string
+		args    []string
+		sse     bool
+		current int
+		marker  string
+	}{
+		{"usage daily", []string{"usage", "daily", "--json"}, false, usageVersion, "4137000"},
+		{"usage statusline", []string{"usage", "statusline", "--json"}, false, usageVersion, "4137000"},
+		{"activity json", []string{"activity", "report", "--json"}, false, activityVersion, "report-4137"},
+		{"activity stream", []string{"activity", "report", "--json"}, true, activityVersion, "report-4137"},
+		{"activity continued", []string{"activity", "report", "--json", "--sessions-report-id", "report-4137"}, false, activityVersion, "report-4137"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, version := range []int{999, tc.current + 1} {
+				hub := schemaVersionHub(t, version, tc.sse)
+				t.Setenv("AGENTSVIEW_REMOTE_URL", hub.URL)
+				stdout, stderr, code := runSavedRemoteCLI(t, tc.args...)
+				assert.NotZero(t, code, version)
+				assert.Empty(t, stdout, version)
+				assert.Contains(t, stderr, "server sent a newer report format than this client reads", version)
+				assert.Contains(t, stderr, "update agentsview, or pass --local", version)
+				assert.NotContains(t, stderr, "999", version)
+				assert.NotContains(t, stderr, tc.marker, version)
+				assert.NotContains(t, stderr, "/api/v1", version)
+				assert.NotContains(t, stderr, hub.URL, version)
+				assert.NoFileExists(t, filepath.Join(dir, "sessions.db"))
+			}
+			for _, version := range []int{0, 1, tc.current} {
+				hub := schemaVersionHub(t, version, tc.sse)
+				t.Setenv("AGENTSVIEW_REMOTE_URL", hub.URL)
+				stdout, stderr, code := runSavedRemoteCLI(t, tc.args...)
+				assert.Zero(t, code, "version %d: %s", version, stderr)
+				assert.Contains(t, stdout, tc.marker, version)
+			}
+			hub := schemaVersionHub(t, 999, tc.sse)
+			t.Setenv("AGENTSVIEW_REMOTE_URL", hub.URL)
+			stdout, stderr, code := runSavedRemoteCLI(t, append(append([]string{}, tc.args...), "--server", hub.URL)...)
+			assert.Zero(t, code, stderr)
+			assert.Contains(t, stdout, tc.marker)
+		})
+	}
+}
+
+// The page-only response a customized activity report fetches after the
+// initial report carries no schema version, so it is never refused for lacking
+// one: the initial report was already checked and keeps its own version.
+func TestRemoteActivityPageOnlyResponseHasNoVersionCheck(t *testing.T) {
+	isolateDirectCLISources(t)
+	newAgentDataDir(t)
+	clearSavedRemoteEnv(t)
+	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
+	hub := schemaVersionHub(t, export.ActivityReportSchemaVersion, false)
+	t.Setenv("AGENTSVIEW_REMOTE_URL", hub.URL)
+	stdout, stderr, code := runSavedRemoteCLI(t, "activity", "report", "--json", "--sessions-limit", "1")
+	require.Zero(t, code, stderr)
+	assert.Contains(t, stdout, `"report_id": "report-4137"`)
+	assert.Contains(t, stdout, `"sessions_total": 7`)
+}
+
 // The saved-hub usage stream reports a local progress label and hides the
 // hub's error text while keeping it as the error's cause.
 func TestRemoteUsageStreamSavedProgressAndCause(t *testing.T) {
@@ -412,7 +525,7 @@ func TestRemoteReportRefusesCrossOriginRedirect(t *testing.T) {
 	}))
 	t.Cleanup(hub.Close)
 	t.Setenv("AGENTSVIEW_REMOTE_URL", hub.URL)
-	for _, args := range [][]string{{"usage", "daily"}, {"usage", "statusline"}, {"activity", "report"}, {"projects"}, {"health"}} {
+	for _, args := range [][]string{{"usage", "daily"}, {"usage", "statusline"}, {"activity", "report"}, {"projects"}, {"health"}, {"stats"}} {
 		_, stderr, code := runSavedRemoteCLI(t, args...)
 		assert.Equal(t, cliUnavailableExitCode, code, args)
 		assert.Contains(t, stderr, "cannot reach server", args)

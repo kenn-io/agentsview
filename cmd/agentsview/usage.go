@@ -755,6 +755,9 @@ func fetchHTTPDailyUsage(
 	if out.SchemaVersion != nil {
 		schemaVersion = int(*out.SchemaVersion)
 	}
+	if err := rejectNewerSavedReport(ctx, schemaVersion, export.UsageDailySchemaVersion); err != nil {
+		return dailyUsageReport{}, err
+	}
 	report := dailyUsageReport{
 		SchemaVersion: schemaVersion,
 		Pricing:       out.Pricing,

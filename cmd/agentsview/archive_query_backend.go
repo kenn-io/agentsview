@@ -522,6 +522,27 @@ func savedReportError(ctx context.Context, err error, display string) error {
 	}
 }
 
+// savedReportNewer is the display for a saved target whose report carries a
+// schema version above this client's.
+const savedReportNewer = "server sent a newer report format than this client reads"
+
+// rejectNewerSavedReport refuses a saved target's report whose schema version
+// got is above current, the newest this client reads. An absent or older
+// version is legacy and stays accepted, and explicit and local targets never
+// carry the saved marker. The text names neither version, as the hub chose it.
+func rejectNewerSavedReport(ctx context.Context, got, current int) error {
+	if _, saved := savedRemoteFromContext(ctx); !saved || got <= current {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return &cliDiagnosticError{
+		err: errors.New(savedReportNewer), kind: "error", display: savedReportNewer,
+		hint: "update agentsview, or pass --local",
+	}
+}
+
 func openReportPGStore(cmd *cobra.Command) (db.Store, func(), error) {
 	cfg, err := config.LoadPFlagsFor(cmd.Flags(), config.ScopeLocal)
 	if err != nil {
