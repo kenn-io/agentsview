@@ -8,6 +8,8 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"io"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -108,70 +110,6 @@ const (
 	openCodeProjectionSequenced
 )
 
-type openCodeProjectionPartsSchema struct {
-	hasParts       bool
-	hasOrdinal     bool
-	hasType        bool
-	hasTimeUpdated bool
-	hasTimeCreated bool
-	hasID          bool
-}
-
-func openCodeProjectionPartsCached(ctx context.Context, db *sql.DB, dbPath string) (openCodeProjectionPartsSchema, error) {
-	state, cacheable := StatSQLiteContainerState(dbPath)
-	openCodeSessionSchemaCacheMu.Lock()
-	entry, hit := openCodeSessionSchemaCache[dbPath]
-	openCodeSessionSchemaCacheMu.Unlock()
-	if cacheable && hit && entry.state == state && entry.projectionPartsOnce {
-		return entry.projectionParts, nil
-	}
-	rows, err := db.QueryContext(ctx, `SELECT name FROM pragma_table_info('session_part')`)
-	if err != nil {
-		return openCodeProjectionPartsSchema{}, fmt.Errorf("listing opencode session_part table info: %w", err)
-	}
-	defer rows.Close()
-	var schema openCodeProjectionPartsSchema
-	var hasData, hasMessageID bool
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return openCodeProjectionPartsSchema{}, fmt.Errorf("scanning opencode session_part column: %w", err)
-		}
-		switch name {
-		case "data":
-			hasData = true
-		case "message_id":
-			hasMessageID = true
-		case "ordinal":
-			schema.hasOrdinal = true
-		case "type":
-			schema.hasType = true
-		case "time_updated":
-			schema.hasTimeUpdated = true
-		case "time_created":
-			schema.hasTimeCreated = true
-		case "id":
-			schema.hasID = true
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return openCodeProjectionPartsSchema{}, err
-	}
-	schema.hasParts = hasData && hasMessageID
-	if !cacheable {
-		return schema, nil
-	}
-	openCodeSessionSchemaCacheMu.Lock()
-	previous := openCodeSessionSchemaCache[dbPath]
-	if previous.state != state {
-		previous = openCodeSessionSchemaCacheEntry{state: state}
-	}
-	previous.projectionParts, previous.projectionPartsOnce = schema, true
-	openCodeSessionSchemaCache[dbPath] = previous
-	openCodeSessionSchemaCacheMu.Unlock()
-	return schema, nil
-}
-
 // OpenCode v2 stores complete message states, updated in place. Released Kilo
 // databases order them by creation time and ID; newer schemas add event seq.
 func openCodeProjectionFormatCached(ctx context.Context, db *sql.DB, dbPath string) (openCodeProjectionFormat, error) {
@@ -211,10 +149,35 @@ func openCodeProjectionFormatCached(ctx context.Context, db *sql.DB, dbPath stri
 	return format, nil
 }
 
+// OpenCode 2.4 adds session_part: each assistant content item is its own row,
+// and the message's inline content is left empty.
+func openCodePartRowsCached(ctx context.Context, db *sql.DB, dbPath string) (bool, error) {
+	state, cacheable := StatSQLiteContainerState(dbPath)
+	openCodeSessionSchemaCacheMu.Lock()
+	entry, hit := openCodeSessionSchemaCache[dbPath]
+	openCodeSessionSchemaCacheMu.Unlock()
+	if cacheable && hit && entry.state == state && entry.partRowsOnce {
+		return entry.hasPartRows, nil
+	}
+	has, err := openCodeTableHasColumn(ctx, db, "session_part", "data")
+	if err != nil || !cacheable {
+		return has, err
+	}
+	openCodeSessionSchemaCacheMu.Lock()
+	previous := openCodeSessionSchemaCache[dbPath]
+	if previous.state != state {
+		previous = openCodeSessionSchemaCacheEntry{state: state}
+	}
+	previous.hasPartRows, previous.partRowsOnce = has, true
+	openCodeSessionSchemaCache[dbPath] = previous
+	openCodeSessionSchemaCacheMu.Unlock()
+	return has, nil
+}
+
 // Full discovery groups the projection table once. Polls and single-session
 // fingerprints use the producer's session_id index and never read other sessions.
 // Include the ordering column in the identity to detect transcript reordering.
-func openCodeV2AggregateSQL(format openCodeProjectionFormat, parts openCodeProjectionPartsSchema, single bool) (columns, joins string) {
+func openCodeV2AggregateSQL(format openCodeProjectionFormat, partRows, single bool) (columns, joins string) {
 	if format == openCodeProjectionAbsent {
 		return ", 0, 0, ''", ""
 	}
@@ -222,7 +185,7 @@ func openCodeV2AggregateSQL(format openCodeProjectionFormat, parts openCodeProje
 	if format == openCodeProjectionChronological {
 		orderColumn = "time_created"
 	}
-	if !parts.hasParts {
+	if !partRows {
 		if single {
 			return fmt.Sprintf(`, COALESCE((SELECT MAX(time_updated) FROM session_message WHERE session_id = s.id), 0),
 		(SELECT COUNT(*) FROM session_message WHERE session_id = s.id),
@@ -237,44 +200,20 @@ func openCodeV2AggregateSQL(format openCodeProjectionFormat, parts openCodeProje
 		GROUP BY session_id
 	) v ON v.session_id = s.id`, orderColumn)
 	}
-	partMaxAgg := "0"
-	singlePartMax := "0"
-	partTimeExpr := "hex(COALESCE(data, ''))"
-	if parts.hasType {
-		partTimeExpr = "hex(COALESCE(type, '')) || ':' || hex(COALESCE(data, ''))"
-	}
-	if parts.hasTimeUpdated {
-		partMaxAgg = "COALESCE(MAX(ptime), 0)"
-		singlePartMax = "COALESCE((SELECT MAX(time_updated) FROM session_part WHERE session_id = s.id), 0)"
-		partTimeExpr = "time_updated"
-	}
-	partIDExpr := "CAST(rowid AS TEXT)"
-	if parts.hasID {
-		partIDExpr = "id"
-	} else if parts.hasOrdinal {
-		partIDExpr = "message_id || ':' || ordinal"
-	}
-	partOrderExpr := "rowid"
-	if parts.hasOrdinal {
-		partOrderExpr = "ordinal"
-	} else if parts.hasTimeCreated {
-		partOrderExpr = "time_created"
-	}
+	// Part rows are keyed by (message_id, ordinal), and OpenCode stamps
+	// time_updated on every insert and rewrite. A session without parts keeps
+	// the digest it had before part rows existed.
 	if single {
-		return fmt.Sprintf(`, MAX(
-		COALESCE((SELECT MAX(time_updated) FROM session_message WHERE session_id = s.id), 0),
-		%s
-	),
-	(SELECT COUNT(*) FROM session_message WHERE session_id = s.id) + (SELECT COUNT(*) FROM session_part WHERE session_id = s.id),
-	(SELECT COALESCE(group_concat(id || ':' || ordering || ':' || time_updated), '')
-	 FROM (SELECT id, %s AS ordering, time_updated FROM session_message WHERE session_id = s.id ORDER BY id)) ||
-	CASE WHEN (SELECT COUNT(*) FROM session_part WHERE session_id = s.id) > 0
-		THEN '|parts:' || (SELECT COALESCE(group_concat(pid || ':' || pord || ':' || ptime), '')
-		 FROM (SELECT %s AS pid, %s AS pord, %s AS ptime FROM session_part WHERE session_id = s.id ORDER BY pid, pord))
-		ELSE ''
-	END`, singlePartMax, orderColumn, partIDExpr, partOrderExpr, partTimeExpr), ""
+		return fmt.Sprintf(`, MAX(COALESCE((SELECT MAX(time_updated) FROM session_message WHERE session_id = s.id), 0),
+		    COALESCE((SELECT MAX(time_updated) FROM session_part WHERE session_id = s.id), 0)),
+		(SELECT COUNT(*) FROM session_message WHERE session_id = s.id) +
+		    (SELECT COUNT(*) FROM session_part WHERE session_id = s.id),
+		(SELECT COALESCE(group_concat(id || ':' || ordering || ':' || time_updated), '')
+		 FROM (SELECT id, %s AS ordering, time_updated FROM session_message WHERE session_id = s.id ORDER BY id)) ||
+		COALESCE('|parts:' || (SELECT group_concat(message_id || ':' || ordinal || ':' || time_updated)
+		 FROM (SELECT message_id, ordinal, time_updated FROM session_part WHERE session_id = s.id ORDER BY message_id, ordinal)), '')`, orderColumn), ""
 	}
-	return `, MAX(COALESCE(v.mx, 0), COALESCE(vp.pmx, 0)), COALESCE(v.n, 0) + COALESCE(vp.pn, 0), COALESCE(v.ident, '') || CASE WHEN COALESCE(vp.pn, 0) > 0 THEN '|parts:' || COALESCE(vp.pident, '') ELSE '' END`, fmt.Sprintf(`
+	return ", MAX(COALESCE(v.mx, 0), COALESCE(vp.mx, 0)), COALESCE(v.n, 0) + COALESCE(vp.n, 0), COALESCE(v.ident, '') || COALESCE('|parts:' || vp.ident, '')", fmt.Sprintf(`
 	LEFT JOIN (
 		SELECT session_id, MAX(time_updated) mx, COUNT(*) n,
 		       group_concat(id || ':' || ordering || ':' || time_updated) ident
@@ -282,11 +221,11 @@ func openCodeV2AggregateSQL(format openCodeProjectionFormat, parts openCodeProje
 		GROUP BY session_id
 	) v ON v.session_id = s.id
 	LEFT JOIN (
-		SELECT session_id, COUNT(*) pn, %s pmx,
-		       group_concat(pid || ':' || pord || ':' || ptime) pident
-		FROM (SELECT session_id, %s AS pid, %s AS pord, %s AS ptime FROM session_part ORDER BY session_id, pid, pord)
+		SELECT session_id, MAX(time_updated) mx, COUNT(*) n,
+		       group_concat(message_id || ':' || ordinal || ':' || time_updated) ident
+		FROM (SELECT session_id, message_id, ordinal, time_updated FROM session_part ORDER BY session_id, message_id, ordinal)
 		GROUP BY session_id
-	) vp ON vp.session_id = s.id`, orderColumn, partMaxAgg, partIDExpr, partOrderExpr, partTimeExpr)
+	) vp ON vp.session_id = s.id`, orderColumn)
 }
 
 type openCodeV2Message struct {
@@ -317,168 +256,62 @@ type openCodeV2Time struct {
 }
 
 type openCodeV2Content struct {
-	Type    string         `json:"type"`
-	ID      string         `json:"id"`
-	CallID  string         `json:"callID"`
-	Text    string         `json:"text"`
-	Content string         `json:"content"`
-	Name    string         `json:"name"`
-	Tool    string         `json:"tool"`
-	Time    openCodeV2Time `json:"time"`
-	State   struct {
-		Structured jsontext.Value               `json:"structured"`
-		Metadata   jsontext.Value               `json:"metadata"`
-		Status     string                       `json:"status"`
-		Input      jsontext.Value               `json:"input"`
-		Output     string                       `json:"output"`
-		Content    []openCodeV2ToolContentBlock `json:"content"`
-		Error      jsontext.Value               `json:"error"`
-		Time       struct {
-			Start int64 `json:"start"`
-			End   int64 `json:"end"`
-		} `json:"time"`
+	Type  string         `json:"type"`
+	ID    string         `json:"id"`
+	Text  string         `json:"text"`
+	Name  string         `json:"name"`
+	Time  openCodeV2Time `json:"time"`
+	State struct {
+		Structured jsontext.Value `json:"structured"`
+		Metadata   jsontext.Value `json:"metadata"`
+		Status     string         `json:"status"`
+		Input      jsontext.Value `json:"input"`
+		Content    []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+			Name string `json:"name"`
+			MIME string `json:"mime"`
+			URI  string `json:"uri"`
+		} `json:"content"`
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
 	} `json:"state"`
 }
 
-type openCodeV2ToolContentBlock struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
-	Name string `json:"name"`
-	MIME string `json:"mime"`
-	URI  string `json:"uri"`
-}
-
-func normalizeOpenCodeV2Content(item *openCodeV2Content, fallbackType string) {
-	if item.Type == "" {
-		item.Type = fallbackType
-	}
-	if item.ID == "" {
-		item.ID = item.CallID
-	}
-	if item.Name == "" {
-		item.Name = item.Tool
-	}
-	if item.Text == "" {
-		item.Text = item.Content
-	}
-	if item.Time.Ran == 0 && item.State.Time.Start > 0 {
-		item.Time.Ran = item.State.Time.Start
-	}
-	if item.Time.Completed == 0 && item.State.Time.End > 0 {
-		item.Time.Completed = item.State.Time.End
-	}
-	if len(item.State.Content) == 0 && item.State.Output != "" {
-		item.State.Content = []openCodeV2ToolContentBlock{{
-			Type: "text",
-			Text: item.State.Output,
-		}}
-	}
-}
-
-func openCodeV2ErrorMessage(raw jsontext.Value) string {
-	if len(raw) == 0 {
-		return ""
-	}
-	if msg := gjson.GetBytes(raw, "message").Str; msg != "" {
-		return msg
-	}
-	parsed := gjson.ParseBytes(raw)
-	if parsed.Type == gjson.String {
-		return parsed.Str
-	}
-	return ""
-}
-
-func ensureOpenCodePartType(raw, partType string) string {
-	if extractOpenCodePartType(raw) == partType {
-		return raw
-	}
-	var obj map[string]jsontext.Value
-	if err := json.Unmarshal([]byte(raw), &obj, jsontext.AllowInvalidUTF8(true)); err != nil || obj == nil {
-		return raw
-	}
-	encodedType, err := json.Marshal(partType)
+// loadOpenCodeV2Parts returns a session's part rows in OpenCode's read order,
+// grouped by message.
+func loadOpenCodeV2Parts(ctx context.Context, db *sql.DB, sessionID string, hash io.Writer) (map[string][]openCodeV2Content, error) {
+	rows, err := db.QueryContext(ctx, `SELECT message_id, ordinal, data FROM session_part WHERE session_id = ? ORDER BY message_id, ordinal`, sessionID)
 	if err != nil {
-		return raw
-	}
-	obj["type"] = jsontext.Value(encodedType)
-	updated, err := json.Marshal(obj, jsontext.AllowInvalidUTF8(true))
-	if err != nil {
-		return raw
-	}
-	return string(updated)
-}
-
-func loadOpenCodeV2Parts(
-	ctx context.Context,
-	db *sql.DB,
-	sessionID string,
-	schema openCodeProjectionPartsSchema,
-	hash ioWriter,
-) (map[string][]openCodeV2Content, map[string][]openCodePartRow, error) {
-	if !schema.hasParts {
-		return nil, nil, nil
-	}
-	ordinalSelect := "0"
-	if schema.hasOrdinal {
-		ordinalSelect = "COALESCE(ordinal, 0)"
-	}
-	typeSelect := "''"
-	if schema.hasType {
-		typeSelect = "COALESCE(type, '')"
-	}
-	order := "message_id, rowid"
-	if schema.hasOrdinal {
-		order = "message_id, ordinal, rowid"
-	} else if schema.hasTimeCreated && schema.hasID {
-		order = "message_id, time_created, id"
-	}
-	rows, err := db.QueryContext(
-		ctx,
-		fmt.Sprintf(`SELECT message_id, %s, %s, data FROM session_part WHERE session_id = ? ORDER BY %s`, ordinalSelect, typeSelect, order),
-		sessionID,
-	)
-	if err != nil {
-		return nil, nil, fmt.Errorf("loading opencode v2 parts: %w", err)
+		return nil, fmt.Errorf("loading opencode v2 parts: %w", err)
 	}
 	defer rows.Close()
-	partsByMsg := make(map[string][]openCodeV2Content)
-	rawByMsg := make(map[string][]openCodePartRow)
+	parts := make(map[string][]openCodeV2Content)
 	for rows.Next() {
-		var msgID, partType, raw string
+		var messageID, raw string
 		var ordinal int64
-		if err := rows.Scan(&msgID, &ordinal, &partType, &raw); err != nil {
-			return nil, nil, fmt.Errorf("scanning opencode v2 part: %w", err)
+		if err := rows.Scan(&messageID, &ordinal, &raw); err != nil {
+			return nil, fmt.Errorf("scanning opencode v2 part: %w", err)
 		}
-		fmt.Fprintf(hash, "part\x00%s\x00%d\x00%s\x00%s\x00", msgID, ordinal, partType, raw)
-		if strings.TrimSpace(raw) == "" {
-			continue
-		}
+		fmt.Fprintf(hash, "part\x00%s\x00%d\x00%s\x00", messageID, ordinal, raw)
 		var item openCodeV2Content
 		if err := json.Unmarshal([]byte(raw), &item, jsontext.AllowInvalidUTF8(true)); err != nil {
-			return nil, nil, fmt.Errorf("decoding opencode v2 part for %s: %w", msgID, err)
+			return nil, fmt.Errorf("decoding opencode v2 part %s/%d: %w", messageID, ordinal, err)
 		}
-		normalizeOpenCodeV2Content(&item, partType)
-		partsByMsg[msgID] = append(partsByMsg[msgID], item)
-		if item.Type == "step-finish" {
-			rawByMsg[msgID] = append(rawByMsg[msgID], openCodePartRow{
-				messageID: msgID,
-				data:      ensureOpenCodePartType(raw, "step-finish"),
-			})
-		}
+		parts[messageID] = append(parts[messageID], item)
 	}
-	return partsByMsg, rawByMsg, rows.Err()
+	return parts, rows.Err()
 }
 
-type ioWriter interface {
-	Write(p []byte) (int, error)
-}
-
-func loadOpenCodeV2Messages(ctx context.Context, db *sql.DB, sessionID, cwd string, format openCodeProjectionFormat, partsSchema openCodeProjectionPartsSchema) ([]ParsedMessage, bool, string, error) {
+func loadOpenCodeV2Messages(ctx context.Context, db *sql.DB, sessionID, cwd string, format openCodeProjectionFormat, partRows bool) ([]ParsedMessage, bool, string, error) {
 	hash := sha256.New()
-	partsByMsg, stepFinishByMsg, err := loadOpenCodeV2Parts(ctx, db, sessionID, partsSchema, hash)
-	if err != nil {
-		return nil, false, "", err
+	var parts map[string][]openCodeV2Content
+	if partRows {
+		var err error
+		if parts, err = loadOpenCodeV2Parts(ctx, db, sessionID, hash); err != nil {
+			return nil, false, "", err
+		}
 	}
 	order := "seq"
 	if format == openCodeProjectionChronological {
@@ -526,12 +359,10 @@ func loadOpenCodeV2Messages(ctx context.Context, db *sql.DB, sessionID, cwd stri
 			}
 		case "assistant":
 			pm.Role = RoleAssistant
-			items := data.Content
-			if len(items) == 0 {
-				items = partsByMsg[id]
-			}
+			// OpenCode reads part rows first, then inline content. A message an
+			// older build rewrote after its parts moved has both.
 			var texts []string
-			for _, item := range items {
+			for _, item := range slices.Concat(parts[id], data.Content) {
 				switch item.Type {
 				case "text":
 					if item.Text != "" {
@@ -552,9 +383,7 @@ func loadOpenCodeV2Messages(ctx context.Context, db *sql.DB, sessionID, cwd stri
 				}
 			}
 			pm.Content = strings.Join(texts, "\n")
-			stepParts := stepFinishByMsg[id]
-			applyOpenCodeTokenUsage(&pm, openCodeMessageData{ModelID: data.Model.ID}, raw, stepParts, true)
-			applyOpenCodeRecordedCost(&pm, stepParts)
+			applyOpenCodeTokenUsage(&pm, openCodeMessageData{ModelID: data.Model.ID}, raw, nil, true)
 		case "system", "synthetic", "skill", "compaction":
 			pm.Role, pm.IsSystem, pm.Content = RoleUser, true, data.Text
 			if kind == "compaction" {
@@ -661,8 +490,8 @@ func openCodeV2ToolCall(ctx context.Context, item openCodeV2Content, cwd string)
 			(gjson.Get(string(item.State.Metadata), "exit").Int() != 0 || gjson.Get(structured, "exit").Int() != 0)
 		if item.State.Status == "error" || shellFailed {
 			status = "errored"
-			if errMsg := openCodeV2ErrorMessage(item.State.Error); errMsg != "" {
-				appendText(errMsg)
+			if item.State.Error.Message != "" {
+				appendText(item.State.Error.Message)
 			}
 		}
 		content := strings.Join(texts, "\n")
