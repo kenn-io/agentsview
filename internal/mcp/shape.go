@@ -10,11 +10,13 @@ import (
 	"sort"
 	"time"
 
+	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 const (
 	responseBudgetBytes = 12_000
+	contentBudgetBytes  = responseBudgetBytes - len("Warning: ")*2 - len(apiclient.ArchiveStaleWarning) - len(apiclient.NotCollectingWarning)
 
 	// activeExclusionWindow is how recently a session must have been
 	// active for search tools to exclude it by default. This keeps an
@@ -99,7 +101,7 @@ func responseSize(out any) int {
 
 // fitsResponse reports whether the encoded response fits the byte budget.
 func fitsResponse(out any) bool {
-	return responseSize(out) <= responseBudgetBytes
+	return responseSize(out) <= contentBudgetBytes
 }
 
 // fitPrefix selects the largest fitting prefix and leaves it built.

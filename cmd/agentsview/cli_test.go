@@ -428,12 +428,20 @@ func TestCLICollectionOffSearchAndMissing(t *testing.T) {
 		err := executeCLIWithLegacyFlagCompat(tc.args, &stdout, &stderr)
 		if tc.missing {
 			require.Error(t, err)
+			writeCLIDiagnostic(&stderr, err)
+			var diagnostic struct {
+				Warnings []string `json:"warnings"`
+			}
+			require.NoError(t, json.Unmarshal(stderr.Bytes(), &diagnostic))
+			assert.Equal(t, []string{apiclient.NotCollectingWarning}, diagnostic.Warnings)
 		} else {
 			require.NoError(t, err)
 			var result map[string]any
 			require.NoError(t, json.Unmarshal([]byte(stdout.String()), &result))
 		}
-		assert.Equal(t, 1, strings.Count(stderr.String(), "Warning: "+apiclient.NotCollectingWarning))
+		if !tc.missing {
+			assert.Equal(t, 1, strings.Count(stderr.String(), "Warning: "+apiclient.NotCollectingWarning))
+		}
 		assert.NotContains(t, stdout.String(), apiclient.NotCollectingWarning)
 	}
 }

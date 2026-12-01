@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/integrations/docbank"
+	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
 )
@@ -603,4 +604,30 @@ func TestServerCollectionOffMissingSession(t *testing.T) {
 		}
 	}
 	assert.Equal(t, 1, count)
+}
+
+func TestServerCollectionOffBudget(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	dbtest.SeedSessionWithMessages(t, d, "codex:budget", "project", []db.Message{dbtest.UserMsg("codex:budget", 0, strings.Repeat("x", 20000))}, dbtest.WithMessageCounts(1, 1))
+	srv := server.New(config.Config{Host: "127.0.0.1", NoSync: true}, d, nil)
+	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Host = "127.0.0.1:0"
+		srv.Handler().ServeHTTP(w, r)
+	}))
+	defer httpServer.Close()
+	st, ct := newInMemoryPair(t, newServer(ServeOptions{Service: servicehttp.NewHTTPBackend(httpServer.URL, "", false, "")}))
+	defer func() { require.NoError(t, ct.Close()); require.NoError(t, st.Wait()) }()
+	result, err := ct.CallTool(t.Context(), callParams(ToolGetMessages, map[string]any{"session_id": "codex:budget", "max_chars_per_message": 20000}))
+	require.NoError(t, err)
+	require.False(t, result.IsError)
+	total := 0
+	for _, content := range result.Content {
+		if item, ok := content.(*mcp.TextContent); ok {
+			total += len(item.Text)
+		}
+	}
+	assert.LessOrEqual(t, total, responseBudgetBytes)
+	require.Len(t, result.Content, 2)
+	assert.Contains(t, result.Content[0].(*mcp.TextContent).Text, "body_cursor")
+	assert.Contains(t, result.Content[1].(*mcp.TextContent).Text, apiclient.NotCollectingWarning)
 }

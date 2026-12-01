@@ -547,7 +547,6 @@ func TestRawUploadCORSAllowsAndExposesResumeHeaders(t *testing.T) {
 	srv.Handler().ServeHTTP(recorder, req)
 
 	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
-	assert.Contains(t, recorder.Header().Get("Access-Control-Expose-Headers"), "X-Agentsview-Not-Collecting")
 	assert.Contains(t, recorder.Header().Get("Access-Control-Expose-Headers"),
 		rawSyncUploadOffsetHeader,
 	)

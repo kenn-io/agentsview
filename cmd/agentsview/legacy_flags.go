@@ -29,17 +29,21 @@ func executeCLIWithLegacyFlagCompat(args []string, stdout, stderr io.Writer) err
 		return contextualizeCLIError(cmd, err, false)
 	}
 	cmd.SetArgs(normalized)
-	ctx, _ := apiclient.TrackArchiveFreshness(context.Background(), func(warning string) {
-		if warning == apiclient.NotCollectingWarning {
-			warning = "Warning: " + warning
-		}
-		fmt.Fprintln(stderr, warning)
-	})
+	ctx, _ := apiclient.TrackArchiveFreshness(context.Background(), nil)
 	executed, err := cmd.ExecuteContextC(ctx)
 	if executed == nil {
 		executed = cmd
 	}
-	return contextualizeCLIError(executed, err, requestedErrorJSON(executed, normalized))
+	warnings := apiclient.ArchiveWarnings(ctx)
+	err = contextualizeCLIError(executed, err, requestedErrorJSON(executed, normalized))
+	if detail, ok := err.(*cliDiagnosticError); ok && detail.json {
+		detail.warnings = warnings
+	} else {
+		for _, warning := range warnings {
+			fmt.Fprintln(stderr, "Warning: "+warning)
+		}
+	}
+	return err
 }
 
 func collectLongFlags(root *cobra.Command) map[string]struct{} {

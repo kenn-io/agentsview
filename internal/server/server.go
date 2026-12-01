@@ -1072,7 +1072,7 @@ func (s *Server) archiveStaleMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			probe := archiveFreshnessProbe(r.URL.Path)
-			if !probe && s.collectionOff() {
+			if r.Method == http.MethodGet && (r.URL.Path == "/api/v1/sessions" || strings.HasPrefix(r.URL.Path, "/api/v1/sessions/") || r.URL.Path == "/api/v1/search" || strings.HasPrefix(r.URL.Path, "/api/v1/search/")) && s.collectionOff() {
 				w.Header().Set(apiclient.NotCollectingHeader, "true")
 			}
 			pending := false

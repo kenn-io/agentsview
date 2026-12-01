@@ -356,7 +356,7 @@ func continueToolResult(cursor toolResultCursor, tc db.ToolCall, maxChars int) (
 		return out
 	}
 	window := string(runes[cursor.Offset:min(cursor.Offset+maxChars, len(runes))])
-	chunk := fitText(window, responseBudgetBytes, func(s string) any { return toolCallsOut{ToolCalls: []toolCallOut{page(s)}} })
+	chunk := fitText(window, contentBudgetBytes, func(s string) any { return toolCallsOut{ToolCalls: []toolCallOut{page(s)}} })
 	return page(chunk), nil
 }
 

@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -53,6 +54,9 @@ func newSessionExportCommand() *cobra.Command {
 			}
 			if cfg.ArchiveContent.UsageOnly() {
 				return errors.New("session export is unavailable with archive_content=usage")
+			}
+			if rt := FindDaemonRuntime(cmd.Context(), cfg.DataDir, cfg.AuthToken); rt != nil && !rt.ReadOnly && rt.NoSync {
+				fmt.Fprintln(cmd.ErrOrStderr(), "Warning: "+apiclient.NotCollectingWarning)
 			}
 			d, err := openReadOnlyDBAllowScoped(cmd.Context(), cfg)
 			if err != nil {

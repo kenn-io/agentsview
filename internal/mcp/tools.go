@@ -859,7 +859,7 @@ func fitOneMessage(out *getMessagesOut, item *messageOut, cursor messageBodyCurs
 	start := cursor.Offset
 	cursor.Offset = item.FullLength
 	item.BodyCursor = encodeMessageBodyCursor(cursor)
-	item.Content = fitText(item.Content, responseBudgetBytes-responseSize(out), func(text string) any { m := *item; m.Content = text; return m })
+	item.Content = fitText(item.Content, contentBudgetBytes-responseSize(out), func(text string) any { m := *item; m.Content = text; return m })
 	cursor.Offset = start + utf8.RuneCountInString(item.Content)
 	item.BodyCursor = encodeMessageBodyCursor(cursor)
 	if cursor.EvidenceSource == "" || cursor.Revision == "" {
