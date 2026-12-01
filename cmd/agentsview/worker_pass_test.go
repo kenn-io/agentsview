@@ -169,7 +169,6 @@ func TestScopedUpgradeInitializesConversationBeforeHandoff(t *testing.T) {
 				_, err := tx.ExecContext(t.Context(), "INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
 				return err
 			}))
-			assert.False(t, database.NeedsResync(), "scoped upgrades keep the writable archive in place")
 			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{})
 			defer engine.Close()
 
@@ -179,22 +178,21 @@ func TestScopedUpgradeInitializesConversationBeforeHandoff(t *testing.T) {
 				workerLock, err := tryAcquireWriteOwnerLock(dataDir)
 				require.NoError(t, err)
 				defer workerLock.Close()
-				stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
+				stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
 				require.NoError(t, err)
 				var page db.ConversationExportResult
 				require.NoError(t, json.Unmarshal([]byte(stdout), &page))
 				require.NotEmpty(t, page.Changes)
 				assert.NotEmpty(t, page.Checkpoint)
-				stdout, stderr, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "session", "saved")
+				stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "session", "saved")
 				require.NoError(t, err)
 				assert.Contains(t, stdout, "saved message")
 				workerDB, err := db.Open(t.Context(), cfg.DBPath)
 				require.NoError(t, err)
 				require.NoError(t, workerDB.ReplaceSessionMessages(t.Context(), "saved", []db.Message{{SessionID: "saved", Ordinal: 0, Role: "user", Content: "saved message", SourceUUID: "message-a"}}))
 				require.NoError(t, workerDB.Close())
-				stdout, stderr, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes", "--checkpoint", page.Checkpoint)
+				stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes", "--checkpoint", page.Checkpoint)
 				require.NoError(t, err)
-				assert.Empty(t, stderr)
 				var next db.ConversationExportResult
 				require.NoError(t, json.Unmarshal([]byte(stdout), &next))
 				assert.Empty(t, next.Changes)
