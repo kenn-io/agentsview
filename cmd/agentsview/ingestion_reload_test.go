@@ -706,3 +706,32 @@ func TestReloadIntervalDoesNotDiscoverRoots(t *testing.T) {
 	assert.Equal(t, 30*time.Second, ingestion.Config().SyncInterval)
 	assert.Never(t, func() bool { return sessionImported(t, database, "gemini:waiting") }, 500*time.Millisecond, 50*time.Millisecond)
 }
+
+type reloadRetryError struct{ batch agentsync.WatchBatch }
+
+func (e reloadRetryError) Error() string                         { return "retry discovery" }
+func (e reloadRetryError) WatchRetryBatch() agentsync.WatchBatch { return e.batch }
+
+func TestReloadTransfersFailedWatcherRetry(t *testing.T) {
+	database := dbtest.OpenTestDB(t)
+	root := t.TempDir()
+	startup := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}, SyncInterval: time.Second}
+	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{AgentDirs: startup.AgentDirs, Machine: "test-machine"})
+	t.Cleanup(engine.Close)
+	engine.SyncAll(t.Context(), nil)
+	writeReloadGeminiSession(t, root, "retry")
+	next := startup
+	next.SyncInterval = 30 * time.Second
+	ingestion := newDaemonIngestion(t.Context(), startup, engine, database, server.NewIdleTracker(0, func() {}), func() (config.Config, error) { return next, nil })
+	t.Cleanup(ingestion.Stop)
+	ingestion.OpenWatcherDispatch()
+	ingestion.watchers.flushRetry = func(context.Context) error {
+		return reloadRetryError{batch: agentsync.WatchBatch{ReconcileRoots: []string{root}}}
+	}
+	_, err := ingestion.Reload(t.Context())
+	require.NoError(t, err)
+	next.SyncInterval = time.Minute
+	_, err = ingestion.Reload(t.Context())
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return sessionImported(t, database, "gemini:retry") }, 20*time.Second, 50*time.Millisecond)
+}
