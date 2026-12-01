@@ -259,3 +259,60 @@ func TestCursorConversationMirrorReconciliation(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 30, result.Totals.InputTokens)
 }
+
+func TestCursorConversationMirrorPreservesOlderReader(t *testing.T) {
+	local := dbtest.OpenTestDB(t)
+	require.NoError(t, local.UpsertSession(t.Context(), db.Session{ID: "session-a", Agent: "claude", Project: "project-a", Machine: "machine-a"}))
+	require.NoError(t, local.SetSessionDataVersion(t.Context(), "session-a", db.CurrentDataVersion()))
+	require.NoError(t, local.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{{OccurredAt: "2026-11-04T13:00:00Z", Model: "test", InputTokens: 10, ConversationID: "a"}, {OccurredAt: "2026-11-04T13:00:00Z", Model: "test", InputTokens: 10, ConversationID: "b"}}))
+	dsn, database := chtest.FreshDatabase(t)
+	syncer := newTestSync(t, local, Target{URL: dsn, Database: database}, storage.PusherOptions{})
+	_, err := syncer.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	var version int
+	require.NoError(t, syncer.conn.QueryRowContext(t.Context(), `SELECT MAX(data_version) FROM sessions`).Scan(&version))
+	assert.Equal(t, 197, version)
+	var key string
+	var count, tokens int
+	require.NoError(t, syncer.conn.QueryRowContext(t.Context(), `SELECT min(dedup_key), count(*), sum(input_tokens) FROM cursor_usage_events`).Scan(&key, &count, &tokens))
+	assert.Equal(t, db.CursorUsageEventDedupKey(db.CursorUsageEvent{OccurredAt: "2026-11-04T13:00:00Z", Model: "test", InputTokens: 10}), key)
+	assert.Equal(t, 1, count)
+	assert.Equal(t, 10, tokens)
+	peer := dbtest.OpenTestDB(t)
+	require.NoError(t, peer.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{{OccurredAt: "2026-11-04T13:00:00Z", Model: "test", InputTokens: 10, ConversationID: "b"}, {OccurredAt: "2026-11-04T13:00:00Z", Model: "test", InputTokens: 10, ConversationID: "a"}}))
+	peerSync := newTestSync(t, peer, Target{URL: dsn, Database: database}, storage.PusherOptions{})
+	peerSync.archiveID = "peer-archive"
+	_, err = peerSync.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	store, err := NewStore(t.Context(), Target{URL: dsn, Database: database})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	result, err := store.GetDailyUsage(t.Context(), db.UsageFilter{From: "2026-11-04", To: "2026-11-04", Timezone: "UTC"})
+	require.NoError(t, err)
+	assert.Equal(t, 20, result.Totals.InputTokens)
+}
+
+func TestCursorConversationMirrorBoundedRead(t *testing.T) {
+	local := dbtest.OpenTestDB(t)
+	dsn, database := chtest.FreshDatabase(t)
+	syncer := newTestSync(t, local, Target{URL: dsn, Database: database}, storage.PusherOptions{})
+	_, err := syncer.conn.ExecContext(t.Context(), `INSERT INTO cursor_usage_events (id, occurred_at, model, dedup_key)
+SELECT number + 1, toDateTime('2020-01-01 00:00:00', 'UTC') + toIntervalDay(intDiv(number, 300)), 'test', leftPad(toString(number), 64, '0') FROM numbers(300000)`)
+	require.NoError(t, err)
+	_, err = syncer.conn.ExecContext(t.Context(), `INSERT INTO cursor_usage_conversations (id, occurred_at, model, dedup_key, fingerprint)
+SELECT id, occurred_at, model, concat(dedup_key, ':a'), dedup_key FROM cursor_usage_events WHERE id % 2 = 0`)
+	require.NoError(t, err)
+	bounds := ` AND occurred_at >= '2021-01-01 00:00:00' AND occurred_at < '2021-01-02 00:00:00'`
+	var bounded, unbounded uint64
+	start := time.Now()
+	err = syncer.conn.QueryRowContext(t.Context(), `SELECT count() FROM cursor_usage_events cu WHERE 1`+bounds+` AND `+db.CursorUsageMirrorPredicate(bounds)).Scan(&bounded)
+	boundedTime := time.Since(start)
+	require.NoError(t, err)
+	start = time.Now()
+	err = syncer.conn.QueryRowContext(t.Context(), `SELECT count() FROM cursor_usage_events cu WHERE 1`+bounds+` AND `+db.CursorUsageMirrorPredicate("")).Scan(&unbounded)
+	unboundedTime := time.Since(start)
+	require.NoError(t, err)
+	assert.EqualValues(t, 150, bounded)
+	assert.Equal(t, bounded, unbounded)
+	t.Logf("bounded exclusion: %s; unbounded exclusion: %s", boundedTime, unboundedTime)
+}

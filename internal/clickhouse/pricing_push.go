@@ -531,11 +531,21 @@ func (s *Sync) pendingCursorUsageEvents(
 // not consumed yet, tracked by a high-water id in mirror sync_metadata.
 // Project-filtered pushes skip these rows: they are global and unattributed.
 func (s *Sync) syncCursorUsageEvents(ctx context.Context, databaseID string) error {
+	if err := s.syncCursorUsageTable(ctx, databaseID, false); err != nil {
+		return err
+	}
+	return s.syncCursorUsageTable(ctx, databaseID, true)
+}
+
+func (s *Sync) syncCursorUsageTable(ctx context.Context, databaseID string, conversations bool) error {
 	if s.isFiltered() {
 		return nil
 	}
 
 	key := s.archiveKey(cursorUsageMaxIDKeyBase)
+	if conversations {
+		key = s.archiveKey(cursorConversationMaxIDKeyBase)
+	}
 	stored, err := readMetadata(ctx, s.conn, key)
 	if err != nil {
 		return err
@@ -552,6 +562,15 @@ func (s *Sync) syncCursorUsageEvents(ctx context.Context, databaseID string) err
 	rows := make([][]any, 0, len(events))
 	maxID := sinceID
 	for _, ev := range events {
+		maxID = max(maxID, ev.ID)
+		if conversations {
+			if ev.ConversationID == "" {
+				continue
+			}
+			ev.DedupKey = db.CursorUsageMirrorKey(ev)
+		} else if ev.DedupKey != db.CursorUsageFingerprint(ev.DedupKey) {
+			continue
+		}
 		occurredAt, ok := parseTimestamp(ev.OccurredAt)
 		if !ok {
 			return fmt.Errorf("parsing cursor usage occurred_at %q", ev.OccurredAt)
@@ -561,7 +580,7 @@ func (s *Sync) syncCursorUsageEvents(ctx context.Context, databaseID string) err
 		if agent == "" {
 			agent = "cursor"
 		}
-		rows = append(rows, []any{
+		row := []any{
 			ev.ID,
 			db.SanitizeUTF8(agent),
 			&ts,
@@ -576,15 +595,22 @@ func (s *Sync) syncCursorUsageEvents(ctx context.Context, databaseID string) err
 			db.SanitizeUTF8(ev.UserID),
 			db.SanitizeUTF8(ev.UserEmail),
 			ev.IsHeadless,
-			db.SanitizeUTF8(db.CursorUsageMirrorKey(ev)),
-			version,
-		})
-		if ev.ID > maxID {
-			maxID = ev.ID
+			db.SanitizeUTF8(ev.DedupKey),
 		}
+		if conversations {
+			row = append(row, db.SanitizeUTF8(db.CursorUsageFingerprint(ev.DedupKey)))
+		}
+		row = append(row, version)
+		rows = append(rows, row)
 	}
-	if err := insertRows(ctx, s.conn, "cursor_usage_events", rows); err != nil {
-		return err
+	table := "cursor_usage_events"
+	if conversations {
+		table = "cursor_usage_conversations"
+	}
+	if len(rows) > 0 {
+		if err := insertRows(ctx, s.conn, table, rows); err != nil {
+			return err
+		}
 	}
 	if s.hooks != nil && s.hooks.beforeCursorUsagePosition != nil {
 		if err := s.hooks.beforeCursorUsagePosition(); err != nil {

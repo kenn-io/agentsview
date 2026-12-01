@@ -21,7 +21,8 @@ import (
 // Version 12 moves pricing metadata out of model_pricing (see
 // movePricingMeta) and stores pricing times as timestamps (see
 // typePricingTimes). Version 13 records launcher-link provenance.
-const SchemaVersion = 13
+// Version 14 adds Cursor conversation usage rows.
+const SchemaVersion = 14
 
 // Metadata keys shared by every archive that pushes into the mirror.
 const (
@@ -31,22 +32,23 @@ const (
 
 // Per-archive metadata key bases; see archiveMetadataKey.
 const (
-	lastPushCutoffKeyBase       = "agentsview_last_push_cutoff"
-	lastPushAtKeyBase           = "agentsview_last_push_at"
-	lastPushMachineKeyBase      = "agentsview_last_push_machine"
-	pushScopeKeyBase            = "agentsview_push_scope"
-	deletionRevisionKeyBase     = "agentsview_deletion_revision"
-	identityRevisionKeyBase     = "agentsview_identity_revision"
-	mappingRevisionKeyBase      = "agentsview_mapping_revision"
-	curationFingerprintKeyBase  = "agentsview_curation_fingerprint"
-	cursorUsageMaxIDKeyBase     = "agentsview_cursor_usage_max_id_v2"
-	usageSnapshotReadyKeyBase   = "agentsview_usage_snapshot_ready"
-	commitLinksReadyKeyBase     = "agentsview_commit_links_ready_v3"
-	messageDialogueReadyKeyBase = "agentsview_message_dialogue_ready"
-	storedCountRepairKeyBase    = "agentsview_stored_message_count_repair"
-	launcherRowsReadyKeyBase    = "agentsview_launcher_rows_ready"
-	databaseIDKeyBase           = "agentsview_source_database_id"
-	fullPushRunKeyBase          = "agentsview_full_push_run"
+	lastPushCutoffKeyBase          = "agentsview_last_push_cutoff"
+	lastPushAtKeyBase              = "agentsview_last_push_at"
+	lastPushMachineKeyBase         = "agentsview_last_push_machine"
+	pushScopeKeyBase               = "agentsview_push_scope"
+	deletionRevisionKeyBase        = "agentsview_deletion_revision"
+	identityRevisionKeyBase        = "agentsview_identity_revision"
+	mappingRevisionKeyBase         = "agentsview_mapping_revision"
+	curationFingerprintKeyBase     = "agentsview_curation_fingerprint"
+	cursorUsageMaxIDKeyBase        = "agentsview_cursor_usage_max_id_v2"
+	cursorConversationMaxIDKeyBase = "agentsview_cursor_conversation_max_id_v1"
+	usageSnapshotReadyKeyBase      = "agentsview_usage_snapshot_ready"
+	commitLinksReadyKeyBase        = "agentsview_commit_links_ready_v3"
+	messageDialogueReadyKeyBase    = "agentsview_message_dialogue_ready"
+	storedCountRepairKeyBase       = "agentsview_stored_message_count_repair"
+	launcherRowsReadyKeyBase       = "agentsview_launcher_rows_ready"
+	databaseIDKeyBase              = "agentsview_source_database_id"
+	fullPushRunKeyBase             = "agentsview_full_push_run"
 )
 
 // archiveMetadataKey scopes a sync_metadata key to one source archive so
@@ -445,6 +447,28 @@ var mirrorTables = []tableSpec{
 			col("user_email", tString),
 			col("is_headless", tBool),
 			col("dedup_key", tString),
+		},
+		orderBy: []string{"dedup_key", "id"},
+	},
+	{
+		name: "cursor_usage_conversations",
+		columns: []columnSpec{
+			col("id", tInt),
+			colDefault("agent", tString, "'cursor'"),
+			col("occurred_at", tNullTime),
+			col("model", tString),
+			col("kind", tString),
+			col("input_tokens", tInt),
+			col("output_tokens", tInt),
+			col("cache_write_tokens", tInt),
+			col("cache_read_tokens", tInt),
+			col("charged_microdollars", tInt),
+			col("cursor_token_fee_microdollars", tInt),
+			col("user_id", tString),
+			col("user_email", tString),
+			col("is_headless", tBool),
+			col("dedup_key", tString),
+			col("fingerprint", tString),
 		},
 		orderBy: []string{"dedup_key", "id"},
 	},

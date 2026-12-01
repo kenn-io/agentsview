@@ -1638,7 +1638,17 @@ func (c *usageFillCoordinator) installCursorBatch(
 	arrived := newUsageDedupIdentitySet()
 	for _, install := range installs {
 		arrived.add("", "", "", install.dedup)
-		if err := installCursorFact(ctx, tx, install); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO cursor_usage_facts(
+			source_id, agent, timestamp_ms, raw_timestamp, model,
+			input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens,
+			charged_microdollars, is_headless, dedup_key
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			install.id, install.agent, install.fact.TimestampMillis,
+			install.timestamp, install.model,
+			install.fact.InputTokens, install.fact.OutputTokens,
+			install.fact.CacheCreationTokens, install.fact.CacheReadTokens,
+			install.charged, install.headless, install.dedup,
+		); err != nil {
 			return err
 		}
 	}
@@ -1660,27 +1670,6 @@ func (c *usageFillCoordinator) installCursorBatch(
 	}
 	c.requeueSessions(sharers)
 	return nil
-}
-
-func installCursorFact(ctx context.Context, tx *sql.Tx, install usageCursorInstall) error {
-	// A claimed conversation moves to a new source ID while keeping its key.
-	if install.dedup != "" {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM cursor_usage_facts WHERE dedup_key = ? AND source_id != ?`, install.dedup, install.id); err != nil {
-			return err
-		}
-	}
-	_, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO cursor_usage_facts(
-		source_id, agent, timestamp_ms, raw_timestamp, model,
-		input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens,
-		charged_microdollars, is_headless, dedup_key
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		install.id, install.agent, install.fact.TimestampMillis,
-		install.timestamp, install.model,
-		install.fact.InputTokens, install.fact.OutputTokens,
-		install.fact.CacheCreationTokens, install.fact.CacheReadTokens,
-		install.charged, install.headless, install.dedup,
-	)
-	return err
 }
 
 func (m *usageCacheManager) NotifySessions(sessionIDs []string) {

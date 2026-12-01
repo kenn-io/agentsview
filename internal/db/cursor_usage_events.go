@@ -248,7 +248,7 @@ func CursorUsageMirrorKey(ev CursorUsageEvent) string {
 // CursorUsageMirrorPredicate drops legacy rows when a conversation is known.
 // bounds limits the subquery to the selected event-time range.
 func CursorUsageMirrorPredicate(bounds string) string {
-	return `cu.dedup_key NOT IN (SELECT substr(dedup_key,1,64) FROM cursor_usage_events WHERE substr(dedup_key,65,1) = ':'` + bounds + `)`
+	return `cu.dedup_key NOT IN (SELECT fingerprint FROM cursor_usage_conversations WHERE 1=1` + bounds + `)`
 }
 
 // CursorUsageEventDedupKey returns the stable cross-backend identity for a
