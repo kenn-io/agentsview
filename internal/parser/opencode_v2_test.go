@@ -58,6 +58,7 @@ func TestOpenCodeV2BetaWorkflow(t *testing.T) {
 	assert.Equal(t, "Read file /workspace/project-a/input.txt, lines 1-3\n1: alpha\n2: beta\n3: gamma", call.ResultEvents[1].Content)
 	assert.Contains(t, msgs[2].Content, "**Number of lines:** 3")
 	assert.Contains(t, msgs[4].Content, "[/Thinking]\nbeta")
+	assert.Contains(t, msgs[4].ThinkingText, "recall the second word")
 	assert.Equal(t, "big-pickle", msgs[4].Model)
 	assert.Equal(t, 26, msgs[4].OutputTokens)
 	assert.Equal(t, 7154, msgs[4].ContextTokens)

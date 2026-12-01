@@ -1457,6 +1457,7 @@ func TestParseOpenCodeDB_ToolParts(t *testing.T) {
 
 	ast := msgs[1]
 	assertEq(t, "HasThinking", ast.HasThinking, true)
+	assertEq(t, "ThinkingText", ast.ThinkingText, "Let me think about this...")
 	assertEq(t, "HasToolUse", ast.HasToolUse, true)
 
 	assertToolCalls(t, ast.ToolCalls, []ParsedToolCall{{
