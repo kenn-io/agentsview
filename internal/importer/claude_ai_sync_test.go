@@ -413,6 +413,7 @@ func TestSyncClaudeAIDetailProcessingFailureStreak(t *testing.T) {
 		wantError   string
 		wantStored  [3]bool
 	}{
+		{name: "sign-in ends after earlier failures", statuses: [3]int{503, 503, 401}, wantCalls: 11, wantErrors: 2, wantStop: true, wantThird: 1, wantError: "Claude.ai sign-in required"},
 		{name: "two retry ladders continue", statuses: [3]int{503, 503, 200}, wantCalls: 11, wantErrors: 2, wantImport: 1, wantThird: 1, wantStored: [3]bool{false, false, true}},
 		{name: "success resets failure streak", statuses: [3]int{503, 200, 503}, wantCalls: 11, wantErrors: 2, wantImport: 1, wantThird: 5, wantStored: [3]bool{false, true, false}},
 		{name: "two oversized host responses continue", statuses: [3]int{413, 413, 200}, wantCalls: 3, wantErrors: 2, wantImport: 1, wantThird: 1, wantStored: [3]bool{false, false, true}},

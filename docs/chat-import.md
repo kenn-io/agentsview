@@ -75,8 +75,6 @@ processed", with separate counts for new and updated conversations below it,
 plus unchanged and error counts when they are nonzero. The session list
 refreshes automatically.
 
-Sync continues past individual failed chats and retries them on the next run.
-
 ## Sync Claude.ai chats
 
 Chrome Sync registers Google Chrome only; Chromium, Edge, and Brave are not
@@ -209,9 +207,9 @@ Claude.ai restores those turns, while dropped pins and notes remain in the
 Trash copy. Trashed and permanently deleted chats stay deleted.
 
 Each chat has a 32 MiB response limit. Larger chats count as failed while Sync
-continues. An expired sign-in or five chat failures in a row ends Sync.
-Completed chats stay imported and refresh in the session list, and the next
-Sync fetches unfinished chats. After you click **Stop**, the server may briefly
+continues. Sync retries failed chats next time. An expired sign-in or five
+chat failures in a row ends Sync. Completed chats stay imported and refresh in
+the session list, and the next Sync fetches unfinished chats. After you click **Stop**, the server may briefly
 report that Chrome Sync is already running; wait a moment, then click
 **Retry**.
 

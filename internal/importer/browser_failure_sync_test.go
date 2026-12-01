@@ -8,14 +8,95 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"go.kenn.io/agentsview/internal/parser"
 )
 
-func TestSyncBrowserDetailFailures(t *testing.T) {
-	for _, provider := range []string{"ChatGPT", "ClaudeAI", "Gemini", "Grok"} {
+func TestSyncBrowserAdjacentFailures(t *testing.T) {
+	tests := []struct {
+		name     string
+		platform BrowserPlatform
+		id       func(int) string
+		detail   func(string) string
+		failure  int
+		fetch    func(*testing.T, []string) BrowserFetch
+	}{
+		{
+			name: "Claude.ai", platform: claudeAIPlatform(), id: browserTestID, failure: 400,
+			detail: func(id string) string { return "/chat_conversations/" + id + "?" },
+			fetch: func(t *testing.T, ids []string) BrowserFetch {
+				var summaries []string
+				for _, id := range ids {
+					summaries = append(summaries, strings.ReplaceAll(syncSummary, "22222222-2222-4222-8222-222222222222", id))
+				}
+				list := syncOneFetch(t, strings.Join(summaries, ","), nil)
+				return func(ctx context.Context, path string) (BrowserResponse, error) {
+					for _, id := range ids {
+						if strings.Contains(path, "/chat_conversations/"+id+"?") {
+							return BrowserResponse{Status: 200, Body: []byte(strings.ReplaceAll(syncDetail, "22222222-2222-4222-8222-222222222222", id))}, nil
+						}
+					}
+					return list(ctx, path)
+				}
+			},
+		},
+		{
+			name: "ChatGPT", platform: chatGPTPlatform(), id: browserTestID, failure: 403,
+			detail: func(id string) string { return chatGPTRequest(chatGPTDetailRequest, id, 0, false) },
+			fetch: func(t *testing.T, ids []string) BrowserFetch {
+				var items []string
+				for _, id := range ids {
+					items = append(items, fmt.Sprintf(`{"id":%q,"update_time":1}`, id))
+				}
+				return func(_ context.Context, path string) (BrowserResponse, error) {
+					if path == chatGPTRequest(chatGPTListRequest, "", 0, true) {
+						return BrowserResponse{Status: 200, Body: []byte(`{"items":[],"total":0}`)}, nil
+					}
+					if path == chatGPTRequest(chatGPTListRequest, "", 0, false) {
+						return BrowserResponse{Status: 200, Body: []byte(fmt.Sprintf(`{"items":[%s],"total":%d}`, strings.Join(items, ","), len(items)))}, nil
+					}
+					for _, id := range ids {
+						if path == chatGPTRequest(chatGPTDetailRequest, id, 0, false) {
+							return BrowserResponse{Status: 200, Body: []byte(strings.ReplaceAll(chatGPTSyncDetail(1, false, "Question"), chatGPTSyncID, id))}, nil
+						}
+					}
+					require.FailNow(t, "unexpected ChatGPT request", path)
+					return BrowserResponse{}, nil
+				}
+			},
+		},
+		{
+			name: "Gemini", platform: geminiAppsPlatform(), id: func(i int) string { return fmt.Sprintf("c_%016x", i) }, failure: 400,
+			detail: func(id string) string { return geminiRequest(geminiDetailRequest, id, "") },
+			fetch: func(t *testing.T, ids []string) BrowserFetch {
+				var entries []any
+				for _, id := range ids {
+					entries = append(entries, []any{id, "Chat", nil, nil, nil, []any{1790000000, 0}})
+				}
+				fake := &geminiFake{t: t, pages: map[string][]byte{geminiRequest(geminiListRequest, "", ""): geminiRPCBody(t, geminiListRPC, []any{nil, nil, entries})}}
+				for _, id := range ids {
+					fake.pages[geminiRequest(geminiDetailRequest, id, "")] = geminiRPCBody(t, geminiDetailRPC, []any{[]any{geminiSyncTurn("1", "Question", "Answer", 1790000000)}, nil, nil, []any{}})
+				}
+				return fake.fetch
+			},
+		},
+		{
+			name: "Grok", platform: grokWebPlatform(), id: browserTestID, failure: 400,
+			detail: func(id string) string { return grokRequest(grokResponsesRequest, id, "") },
+			fetch: func(t *testing.T, ids []string) BrowserFetch {
+				var items []string
+				for _, id := range ids {
+					items = append(items, fmt.Sprintf(`{"conversationId":%q,"title":"Chat","modifyTime":"2026-10-21T08:00:00Z"}`, id))
+				}
+				fake := &grokFake{t: t, pages: map[string][]byte{grokRequest(grokListRequest, "", ""): []byte(fmt.Sprintf(`{"conversations":[%s]}`, strings.Join(items, ",")))}}
+				for _, id := range ids {
+					fake.pages[grokRequest(grokResponsesRequest, id, "")] = grokFixture(t, "responses-linear.json")
+				}
+				return fake.fetch
+			},
+		},
+	}
+	for _, tt := range tests {
 		for _, allFail := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/allFail=%t", provider, allFail), func(t *testing.T) {
+			t.Run(fmt.Sprintf("%s/allFail=%t", tt.name, allFail), func(t *testing.T) {
 				d := testDB(t)
 				count := 3
 				if allFail {
@@ -23,93 +104,28 @@ func TestSyncBrowserDetailFailures(t *testing.T) {
 				}
 				ids := make([]string, count)
 				for i := range ids {
-					ids[i] = fmt.Sprintf("%08x-0000-4000-8000-000000000000", i+1)
-					if provider == "Gemini" {
-						ids[i] = fmt.Sprintf("c_%016x", i+1)
-					}
+					ids[i] = tt.id(i + 1)
 				}
+				fetch := tt.fetch(t, ids)
 				calls := map[string]int{}
-				fetch := func(ctx context.Context, path string) (BrowserResponse, error) {
+				wrapped := func(ctx context.Context, path string) (BrowserResponse, error) {
 					for i, id := range ids {
-						var detail string
-						switch provider {
-						case "ChatGPT":
-							detail = chatGPTRequest(chatGPTDetailRequest, id, 0, false)
-						case "ClaudeAI":
-							detail = "/chat_conversations/" + id + "?"
-						case "Gemini":
-							detail = geminiRequest(geminiDetailRequest, id, "")
-						case "Grok":
-							detail = grokRequest(grokResponsesRequest, id, "")
-						}
-						if (provider == "ClaudeAI" && strings.Contains(path, detail)) || (provider != "ClaudeAI" && path == detail) {
+						if strings.Contains(path, tt.detail(id)) {
 							calls[id]++
 							if allFail || i < 2 {
-								status := 400
-								if provider == "ChatGPT" {
-									status = 403
-								}
-								return BrowserResponse{Status: status}, nil
-							}
-							switch provider {
-							case "ChatGPT":
-								return BrowserResponse{Status: 200, Body: []byte(strings.ReplaceAll(chatGPTSyncDetail(1, false, "Question"), chatGPTSyncID, id))}, nil
-							case "ClaudeAI":
-								return BrowserResponse{Status: 200, Body: []byte(strings.ReplaceAll(syncDetail, "22222222-2222-4222-8222-222222222222", id))}, nil
-							case "Gemini":
-								return BrowserResponse{Status: 200, Body: geminiRPCBody(t, geminiDetailRPC, []any{[]any{geminiSyncTurn("1", "Question", "Answer", 1790000000)}, nil, nil, []any{}})}, nil
-							case "Grok":
-								return BrowserResponse{Status: 200, Body: grokFixture(t, "responses-linear.json")}, nil
+								return BrowserResponse{Status: tt.failure}, nil
 							}
 						}
 					}
-					switch provider {
-					case "ChatGPT":
-						if path == chatGPTRequest(chatGPTListRequest, "", 0, true) {
-							return BrowserResponse{Status: 200, Body: []byte(`{"items":[],"total":0}`)}, nil
-						}
-						items := make([]string, count)
-						for i, id := range ids {
-							items[i] = fmt.Sprintf(`{"id":%q,"update_time":1}`, id)
-						}
-						return BrowserResponse{Status: 200, Body: []byte(fmt.Sprintf(`{"items":[%s],"total":%d}`, strings.Join(items, ","), count))}, nil
-					case "ClaudeAI":
-						items := make([]string, count)
-						for i, id := range ids {
-							items[i] = strings.ReplaceAll(syncSummary, "22222222-2222-4222-8222-222222222222", id)
-						}
-						return syncOneFetch(t, strings.Join(items, ","), nil)(ctx, path)
-					case "Gemini":
-						items := make([]any, count)
-						for i, id := range ids {
-							items[i] = []any{id, "Chat", nil, nil, nil, []any{1790000000, 0}}
-						}
-						return BrowserResponse{Status: 200, Body: geminiRPCBody(t, geminiListRPC, []any{nil, nil, items})}, nil
-					case "Grok":
-						items := make([]string, count)
-						for i, id := range ids {
-							items[i] = fmt.Sprintf(`{"conversationId":%q,"title":"Chat","modifyTime":"2026-10-21T08:00:00Z"}`, id)
-						}
-						return BrowserResponse{Status: 200, Body: []byte(fmt.Sprintf(`{"conversations":[%s]}`, strings.Join(items, ",")))}, nil
-					}
-					panic("unknown provider")
+					return fetch(ctx, path)
 				}
-				var syncFn func(context.Context, BrowserSyncStore, BrowserFetch, BrowserSyncOptions, *ImportCallbacks) (ImportStats, error)
-				var agent parser.AgentType
-				switch provider {
-				case "ChatGPT":
-					syncFn, agent = syncChatGPT, chatGPTPlatform().Agent
-				case "ClaudeAI":
-					syncFn, agent = syncClaudeAI, claudeAIPlatform().Agent
-				case "Gemini":
-					syncFn, agent = syncGeminiApps, geminiAppsPlatform().Agent
-				case "Grok":
-					syncFn, agent = syncGrokWeb, grokWebPlatform().Agent
-				}
-				stats, err := syncFn(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
+				stats, err := tt.platform.Sync(t.Context(), d, wrapped, BrowserSyncOptions{}, nil)
 				if allFail {
 					require.Error(t, err)
 					assert.Len(t, calls, 5)
+					for _, id := range ids[:5] {
+						assert.Equal(t, 1, calls[id])
+					}
 					assert.Equal(t, 5, stats.Errors)
 					return
 				}
@@ -118,11 +134,11 @@ func TestSyncBrowserDetailFailures(t *testing.T) {
 				assert.Equal(t, 2, stats.Errors)
 				assert.Len(t, stats.Refusals, 2)
 				for _, id := range ids[:2] {
-					_, exists, err := d.GetProviderStatHash(t.Context(), agent, string(agent)+":"+id)
+					_, exists, err := d.GetProviderStatHash(t.Context(), tt.platform.Agent, string(tt.platform.Agent)+":"+id)
 					require.NoError(t, err)
 					assert.False(t, exists)
 				}
-				_, err = syncFn(t.Context(), d, fetch, BrowserSyncOptions{}, nil)
+				_, err = tt.platform.Sync(t.Context(), d, wrapped, BrowserSyncOptions{}, nil)
 				require.NoError(t, err)
 				assert.Equal(t, 2, calls[ids[0]])
 				assert.Equal(t, 2, calls[ids[1]])
@@ -130,3 +146,5 @@ func TestSyncBrowserDetailFailures(t *testing.T) {
 		}
 	}
 }
+
+func browserTestID(i int) string { return fmt.Sprintf("%08x-0000-4000-8000-000000000000", i) }
