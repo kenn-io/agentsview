@@ -607,17 +607,20 @@ func TestSortDiscoveredFilesByMtime(t *testing.T) {
 		check func(t *testing.T, files []parser.DiscoveredFile)
 	}{
 		{name: "agent recency", files: func(t *testing.T) []parser.DiscoveredFile {
+			t.Helper()
 			return []parser.DiscoveredFile{
 				{Agent: parser.AgentClaude, Path: "same", ProviderSource: &parser.SourceRef{DiscoveryMTimeNS: 30}},
 				{Agent: parser.AgentCodex, Path: "same", ProviderSource: &parser.SourceRef{DiscoveryMTimeNS: 10}},
 				{Agent: parser.AgentClaude, Path: "middle", ProviderSource: &parser.SourceRef{DiscoveryMTimeNS: 20}},
 			}
 		}, check: func(t *testing.T, files []parser.DiscoveredFile) {
+			t.Helper()
 			assert.Equal(t, []string{"same", "middle", "same"}, []string{files[0].Path, files[1].Path, files[2].Path})
 			assert.Equal(t, parser.AgentClaude, files[0].Agent)
 			assert.Equal(t, parser.AgentCodex, files[2].Agent)
 		}},
 		{name: "Claude companion", files: func(t *testing.T) []parser.DiscoveredFile {
+			t.Helper()
 			dir := filepath.Join(t.TempDir(), "project", "parent", "subagents")
 			require.NoError(t, os.MkdirAll(dir, 0o755))
 			var files []parser.DiscoveredFile
@@ -635,6 +638,7 @@ func TestSortDiscoveredFilesByMtime(t *testing.T) {
 			}
 			return files
 		}, check: func(t *testing.T, files []parser.DiscoveredFile) {
+			t.Helper()
 			assert.Contains(t, files[0].Path, "agent-recent.jsonl")
 		}},
 	} {
