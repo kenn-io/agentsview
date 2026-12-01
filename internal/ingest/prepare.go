@@ -47,9 +47,9 @@ type PreparedSession struct {
 func PrepareCandidate(
 	ctx context.Context, parsed parser.ParseResult, options ContentOptions,
 ) (Candidate, error) {
-	messages, err := ConvertMessagesContext(
-		ctx, parsed.Session.ID, parsed.Session.Agent, parsed.Messages,
-		options.BlockedResultCategories,
+	messages, err := ConvertMessagesWithCwdContext(
+		ctx, parsed.Session.ID, parsed.Session.Agent, parsed.Session.Cwd,
+		parsed.Messages, options.BlockedResultCategories,
 	)
 	if err != nil {
 		return Candidate{}, err

@@ -172,4 +172,130 @@ func TestPrepareCandidateSkillFrontmatterFallbackAndSessionCaching(t *testing.T)
 		require.Len(t, cand.Messages, 1)
 		assert.Empty(t, cand.Messages[0].ToolCalls[0].SkillName)
 	})
+
+	t.Run("superseding error or non-frontmatter tool result clears provisional fallback", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			status string
+			raw    string
+		}{
+			{name: "superseded_by_error", status: "errored", raw: `"command failed"`},
+			{name: "superseded_by_non_frontmatter", status: "", raw: `"plain output without frontmatter"`},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				parsed := parser.ParseResult{
+					Session: parser.ParsedSession{ID: "claude:multi-" + tc.name, Agent: parser.AgentClaude},
+					Messages: []parser.ParsedMessage{
+						{
+							Ordinal: 0, Role: parser.RoleAssistant, Content: "Reading", Timestamp: ts, HasToolUse: true,
+							ToolCalls: []parser.ParsedToolCall{{
+								ToolUseID: "tu-1",
+								ToolName:  "Read",
+								Category:  "Read",
+								InputJSON: `{"file_path":"` + nixPath + `"}`,
+							}},
+						},
+						{
+							Ordinal: 1, Role: parser.RoleUser, Timestamp: ts.Add(time.Second),
+							ToolResults: []parser.ParsedToolResult{
+								{
+									ToolUseID:     "tu-1",
+									ContentRaw:    `"---\nname: stale-first\n---\n"`,
+									ContentLength: 27,
+								},
+								{
+									ToolUseID:     "tu-1",
+									Status:        tc.status,
+									ContentRaw:    tc.raw,
+									ContentLength: len(tc.raw),
+								},
+							},
+						},
+					},
+				}
+				cand, err := ingest.PrepareCandidate(t.Context(), parsed, ingest.ContentOptions{})
+				require.NoError(t, err)
+				require.Len(t, cand.Messages, 1)
+				assert.Empty(t, cand.Messages[0].ToolCalls[0].SkillName)
+			})
+		}
+	})
+
+	t.Run("session cwd links relative and absolute SKILL.md reads", func(t *testing.T) {
+		parsed := parser.ParseResult{
+			Session: parser.ParsedSession{
+				ID:    "codex:cwd-share",
+				Agent: parser.AgentCodex,
+				Cwd:   "/workspace/demo",
+			},
+			Messages: []parser.ParsedMessage{
+				{
+					Ordinal: 0, Role: parser.RoleAssistant, Content: "grep", Timestamp: ts, HasToolUse: true,
+					ToolCalls: []parser.ParsedToolCall{{
+						ToolUseID: "call-1",
+						ToolName:  "exec_command",
+						Category:  "Bash",
+						InputJSON: `{"cmd":"grep usage /workspace/demo/SKILL.md"}`,
+						ResultEvents: []parser.ParsedToolResultEvent{{
+							ToolUseID: "call-1",
+							Source:    "function_call_output",
+							Content:   "Process exited with code 0\nOutput:\n10:usage",
+							Timestamp: ts.Add(time.Second),
+						}},
+					}},
+				},
+				{
+					Ordinal: 1, Role: parser.RoleAssistant, Content: "cat", Timestamp: ts.Add(2 * time.Second), HasToolUse: true,
+					ToolCalls: []parser.ParsedToolCall{{
+						ToolUseID: "call-2",
+						ToolName:  "exec_command",
+						Category:  "Bash",
+						InputJSON: `{"cmd":"cat SKILL.md"}`,
+						ResultEvents: []parser.ParsedToolResultEvent{{
+							ToolUseID: "call-2",
+							Source:    "function_call_output",
+							Content:   "Process exited with code 0\nOutput:\n---\nname: cwd-shared-skill\n---\n",
+							Timestamp: ts.Add(3 * time.Second),
+						}},
+					}},
+				},
+			},
+		}
+
+		cand, err := ingest.PrepareCandidate(t.Context(), parsed, ingest.ContentOptions{})
+		require.NoError(t, err)
+		require.Len(t, cand.Messages, 2)
+		assert.Equal(t, "cwd-shared-skill", cand.Messages[0].ToolCalls[0].SkillName)
+		assert.Equal(t, "cwd-shared-skill", cand.Messages[1].ToolCalls[0].SkillName)
+	})
+
+	t.Run("providers outside SkillMDInferenceProviders skip tool-result fallback", func(t *testing.T) {
+		parsed := parser.ParseResult{
+			Session: parser.ParsedSession{ID: "gemini:no-skill", Agent: parser.AgentGemini},
+			Messages: []parser.ParsedMessage{
+				{
+					Ordinal: 0, Role: parser.RoleAssistant, Content: "read", Timestamp: ts, HasToolUse: true,
+					ToolCalls: []parser.ParsedToolCall{{
+						ToolUseID: "g-1",
+						ToolName:  "read_file",
+						Category:  "Read",
+						InputJSON: `{"file_path":"` + nixPath + `"}`,
+					}},
+				},
+				{
+					Ordinal: 1, Role: parser.RoleUser, Timestamp: ts.Add(time.Second),
+					ToolResults: []parser.ParsedToolResult{{
+						ToolUseID:     "g-1",
+						Source:        "tool_result",
+						ContentRaw:    `"---\nname: gemini-should-skip\n---\n"`,
+						ContentLength: 34,
+					}},
+				},
+			},
+		}
+		cand, err := ingest.PrepareCandidate(t.Context(), parsed, ingest.ContentOptions{})
+		require.NoError(t, err)
+		require.Len(t, cand.Messages, 1)
+		assert.Empty(t, cand.Messages[0].ToolCalls[0].SkillName)
+	})
 }

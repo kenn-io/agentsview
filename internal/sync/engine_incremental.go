@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -658,6 +659,21 @@ func (e *Engine) tryIncrementalJSONL(
 		}
 	}
 
+	// Under archive_content="transcripts", stored tool_calls drop input_json
+	// and result content while retaining skill_name. When an incremental chunk
+	// touches SKILL.md calls or carries late tool results that could resolve
+	// or supersede a fallback skill name, fall back to a full parse so skill
+	// inference sees the complete transcript before storage projection strips
+	// tool payloads.
+	if e.db.ArchiveContent() == config.ArchiveContentTranscripts &&
+		parser.SupportsSkillMDInference(agent) &&
+		e.incrementalNeedsFullParseForTranscriptSkillFallback(
+			ctx, inc.ID, newMsgs, links, toolCallUpdates,
+		) {
+		lease.Release()
+		return processResult{forceReplace: true}, false
+	}
+
 	if len(newMsgs) == 0 {
 		// No new messages, but advance the offset past
 		// non-message lines (progress events, metadata)
@@ -837,6 +853,68 @@ func (e *Engine) tryIncrementalJSONL(
 		},
 		retentionLease: lease,
 	}, true
+}
+
+func (e *Engine) incrementalNeedsFullParseForTranscriptSkillFallback(
+	ctx context.Context,
+	sessionID string,
+	newMsgs []parser.ParsedMessage,
+	links []parser.ClaudeSubagentLink,
+	toolCallUpdates []parser.ParsedToolCallUpdate,
+) bool {
+	for i := range newMsgs {
+		for j := range newMsgs[i].ToolCalls {
+			if strings.Contains(newMsgs[i].ToolCalls[j].InputJSON, "SKILL.md") {
+				return true
+			}
+		}
+	}
+	var targetIDs []string
+	for i := range toolCallUpdates {
+		if toolCallUpdates[i].ToolUseID != "" {
+			targetIDs = append(targetIDs, toolCallUpdates[i].ToolUseID)
+		}
+		for j := range toolCallUpdates[i].ResultEvents {
+			ev := toolCallUpdates[i].ResultEvents[j]
+			if !parser.IsSkillToolResultErrorStatus(ev.Status) &&
+				parser.SkillNameFromToolResult(ev.Content) != "" {
+				return true
+			}
+		}
+	}
+	for i := range links {
+		if !links[i].HasResult {
+			continue
+		}
+		if links[i].ToolUseID != "" {
+			targetIDs = append(targetIDs, links[i].ToolUseID)
+		}
+		if !parser.IsSkillToolResultErrorStatus(links[i].ResultStatus) {
+			decoded := parser.DecodedToolResultContent(
+				links[i].ResultContentText, links[i].ResultContentRaw,
+			)
+			if parser.SkillNameFromToolResult(decoded) != "" {
+				return true
+			}
+		}
+	}
+	if len(targetIDs) == 0 {
+		return false
+	}
+	for _, id := range targetIDs {
+		var hasSkill bool
+		if err := e.db.Reader().QueryRowContext(ctx,
+			`SELECT EXISTS(
+				SELECT 1 FROM tool_calls
+				WHERE session_id = ? AND tool_use_id = ?
+				  AND COALESCE(skill_name, '') <> ''
+			)`,
+			sessionID, id,
+		).Scan(&hasSkill); err != nil || hasSkill {
+			return true
+		}
+	}
+	return false
 }
 
 // tryClaudeSplitSuffixUpdate re-parses the same-message.id assistant run

@@ -101,8 +101,8 @@ func toDBMessages(pw pendingWrite, blocked map[string]bool) []db.Message {
 func toDBMessagesContext(
 	ctx context.Context, pw pendingWrite, blocked map[string]bool,
 ) ([]db.Message, error) {
-	return ingest.ConvertMessagesContext(
-		ctx, pw.sess.ID, pw.sess.Agent, pw.msgs, blocked,
+	return ingest.ConvertMessagesWithCwdContext(
+		ctx, pw.sess.ID, pw.sess.Agent, pw.sess.Cwd, pw.msgs, blocked,
 	)
 }
 

@@ -120,6 +120,30 @@ func (c *SkillResultCache) ResolveToolCallWithKey(
 func (c *SkillResultCache) ResolveToolCallWithBase(
 	toolName, inputJSON, fallbackBaseDir, resultContent string,
 ) (name, cacheKey string) {
+	return c.resolveToolCall(toolName, inputJSON, fallbackBaseDir, func() string {
+		if resultContent == "" {
+			return ""
+		}
+		return skillNameFromToolResult(resultContent)
+	})
+}
+
+// ResolveToolCallFrontmatterWithBase resolves a tool call using a validated
+// frontmatter name already extracted from the paired tool result. Staged
+// streaming sinks use this so they can apply session cache precedence in
+// finalized transcript order without retaining raw tool outputs in memory.
+func (c *SkillResultCache) ResolveToolCallFrontmatterWithBase(
+	toolName, inputJSON, fallbackBaseDir, frontmatterName string,
+) (name, cacheKey string) {
+	return c.resolveToolCall(toolName, inputJSON, fallbackBaseDir, func() string {
+		return strings.Clone(validateSkillName(frontmatterName))
+	})
+}
+
+func (c *SkillResultCache) resolveToolCall(
+	toolName, inputJSON, fallbackBaseDir string,
+	extractFrontmatter func() string,
+) (name, cacheKey string) {
 	if !strings.Contains(inputJSON, "SKILL.md") {
 		return "", ""
 	}
@@ -132,10 +156,10 @@ func (c *SkillResultCache) ResolveToolCallWithBase(
 			return cached, cand.cacheKey
 		}
 	}
-	if !cand.allowResultFrontmatter || resultContent == "" {
+	if !cand.allowResultFrontmatter {
 		return "", cand.cacheKey
 	}
-	name = skillNameFromToolResult(resultContent)
+	name = extractFrontmatter()
 	if name == "" {
 		return "", cand.cacheKey
 	}
@@ -143,6 +167,32 @@ func (c *SkillResultCache) ResolveToolCallWithBase(
 		c.store(cand.cacheKey, name)
 	}
 	return name, cand.cacheKey
+}
+
+// SkillNameFromToolResult extracts and validates a YAML frontmatter skill name
+// from a tool result body (unwrapping known provider envelopes).
+func SkillNameFromToolResult(resultContent string) string {
+	return skillNameFromToolResult(resultContent)
+}
+
+// CanFallbackSupersedeSkillName reports whether a stored skill_name on a
+// SKILL.md read tool call could only have come from a provisional tool-result
+// fallback (no static path-based skill name), so a later superseding error or
+// non-frontmatter result event should reconsider it.
+func CanFallbackSupersedeSkillName(toolName, inputJSON, fallbackBaseDir string) bool {
+	if !strings.Contains(inputJSON, "SKILL.md") {
+		return false
+	}
+	cand := skillReadCandidateFromToolCall(toolName, inputJSON, fallbackBaseDir)
+	if !cand.ok || !cand.allowResultFrontmatter {
+		return false
+	}
+	if cand.rawPath != "" && !skillPathIsBare(cand.rawPath) && !skillFolderHasShellExpansion(cand.rawPath) {
+		if validateSkillName(skillNameFromParentDir(normalizeRawSkillPath(cand.rawPath))) != "" {
+			return false
+		}
+	}
+	return true
 }
 
 func (c *SkillResultCache) store(key, name string) {
@@ -193,6 +243,7 @@ type skillReadCandidate struct {
 	ok                     bool
 	allowResultFrontmatter bool
 	cacheKey               string
+	rawPath                string
 }
 
 func skillReadCandidateFromToolCall(toolName, inputJSON, fallbackBaseDir string) skillReadCandidate {
@@ -284,6 +335,7 @@ func skillReadCandidateFromJSON(inputJSON, fallbackBaseDir string) skillReadCand
 		ok:                     true,
 		allowResultFrontmatter: allowFrontmatter,
 		cacheKey:               normalizeSkillCachePath(unique, baseDir),
+		rawPath:                unique,
 	}
 }
 
@@ -376,6 +428,9 @@ func skillReadCandidateFromShell(cmd, baseDir string) skillReadCandidate {
 			sawCD = true
 			vars = nil
 			prefixActive = false
+			if len(stmt.Redirs) > 0 {
+				outputProducers++
+			}
 			continue
 		}
 		if stmtProducesNoStdout(stmt) {
@@ -439,6 +494,7 @@ func skillReadCandidateFromShell(cmd, baseDir string) skillReadCandidate {
 		ok:                     true,
 		allowResultFrontmatter: foundAllowFM,
 		cacheKey:               cacheKey,
+		rawPath:                foundPath,
 	}
 }
 
@@ -563,9 +619,17 @@ func scanCompoundForCacheKey(
 				}
 				return
 			}
+			switch cmd := v.Cmd.(type) {
+			case *syntax.FuncDecl, *syntax.ForClause, *syntax.WhileClause:
+				walk(cmd, inLoop, true)
+				return
+			}
 			syntax.Walk(v.Cmd, func(child syntax.Node) bool {
-				if child == nil || child == v.Cmd || *ambiguous {
+				if child == nil || *ambiguous {
 					return false
+				}
+				if child == v.Cmd {
+					return true
 				}
 				switch child.(type) {
 				case *syntax.FuncDecl, *syntax.ForClause, *syntax.WhileClause, *syntax.Stmt:
@@ -614,7 +678,7 @@ func stmtIsSimpleReadOrPipe(stmt *syntax.Stmt) bool {
 }
 
 func stmtIsCD(stmt *syntax.Stmt) bool {
-	if stmt == nil || stmt.Background || len(stmt.Redirs) > 0 {
+	if stmt == nil || stmt.Background {
 		return false
 	}
 	call, ok := stmt.Cmd.(*syntax.CallExpr)
@@ -715,7 +779,7 @@ func analyzeReadCall(
 			}
 		}
 	}
-	verbRaw, ok := evalShellWord(cmd.Args[0], vars)
+	verbRaw, ok := evalShellWordSingleArg(cmd.Args[0], vars)
 	if !ok {
 		return directReadResult{}
 	}
@@ -729,15 +793,16 @@ func analyzeReadCall(
 	args := make([]string, len(cmd.Args)-1)
 	unresolvedSafe := make([]bool, len(cmd.Args)-1)
 	for i := 1; i < len(cmd.Args); i++ {
-		if val, ok := evalShellWord(cmd.Args[i], vars); ok {
+		if val, ok := evalShellWordSingleArg(cmd.Args[i], vars); ok {
 			args[i-1] = val
 		} else if wordIsSingleUnresolvedSkillMD(cmd.Args[i]) {
 			args[i-1] = "$/SKILL.md"
 			unresolvedSafe[i-1] = true
 		} else {
 			// Preserve literal option prefixes (e.g. -i"$EXT", -C"$N")
-			// so option classification stays accurate.
-			args[i-1] = evalShellOperand(cmd.Args[i], vars)
+			// so option classification stays accurate without masking
+			// unsafe unquoted multi-word/glob variable expansions.
+			args[i-1] = evalShellOperand(cmd.Args[i], nil)
 		}
 	}
 
@@ -763,12 +828,12 @@ func analyzeReadCall(
 
 	for _, r := range redirs {
 		if r.Op == syntax.RdrIn && r.Word != nil {
-			if val, ok := evalShellWord(r.Word, vars); ok {
+			if val, ok := evalShellWordSingleArg(r.Word, vars); ok {
 				files = append(files, val)
 			} else if wordIsSingleUnresolvedSkillMD(r.Word) {
 				files = append(files, "$/SKILL.md")
 			} else {
-				val := evalShellOperand(r.Word, vars)
+				val := evalShellOperand(r.Word, nil)
 				if skillPathHasShellExpansion(val) && isSkillMarkdownPath(strings.TrimSpace(val)) {
 					unsafeUnresolvedSkill = true
 				}
@@ -1139,6 +1204,44 @@ func wordIsSingleUnresolvedSkillMD(w *syntax.Word) bool {
 	return strings.HasSuffix(tail, "/SKILL.md") || strings.HasSuffix(tail, `\SKILL.md`)
 }
 
+// evalShellWordSingleArg evaluates w like evalShellWord, and additionally
+// requires that any unquoted parameter expansion inside w cannot undergo Bash
+// word splitting, globbing, or empty-word elision.
+func evalShellWordSingleArg(w *syntax.Word, vars map[string]string) (string, bool) {
+	if w == nil || !wordPartsExpandToSingleArgWithVars(w.Parts, false, vars) {
+		return "", false
+	}
+	return evalShellWord(w, vars)
+}
+
+func wordPartsExpandToSingleArgWithVars(
+	parts []syntax.WordPart, inDblQuote bool, vars map[string]string,
+) bool {
+	for _, part := range parts {
+		switch v := part.(type) {
+		case *syntax.Lit, *syntax.SglQuoted:
+		case *syntax.DblQuoted:
+			if v.Dollar || !wordPartsExpandToSingleArgWithVars(v.Parts, true, vars) {
+				return false
+			}
+		case *syntax.ParamExp:
+			if !isSimpleParamExp(v) {
+				return false
+			}
+			val, ok := vars[v.Param.Value]
+			if !ok {
+				return false
+			}
+			if !inDblQuote && (val == "" || strings.ContainsAny(val, " \t\n\r*?[")) {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 func wordPartsExpandToSingleArg(parts []syntax.WordPart, inDblQuote bool) bool {
 	for _, part := range parts {
 		switch v := part.(type) {
@@ -1148,11 +1251,7 @@ func wordPartsExpandToSingleArg(parts []syntax.WordPart, inDblQuote bool) bool {
 				return false
 			}
 		case *syntax.ParamExp:
-			if !inDblQuote {
-				return false
-			}
-			if v.Param == nil || v.Param.Value == "@" || v.Param.Value == "*" ||
-				v.Index != nil || v.Names != 0 {
+			if !inDblQuote || !isSimpleParamExp(v) {
 				return false
 			}
 		case *syntax.CmdSubst:

@@ -242,15 +242,18 @@ func reconcileClaudePersistedToolResults(
 	// call is only re-blanked: its length was set by the first pass, which
 	// saw every event, and recomputing from the now-blank events would
 	// overwrite it with the restored event's length.
-	var skillCache parser.SkillResultCache
+	var finalResults map[*db.ToolCall]finalSkillResult
 	for _, pos := range touched {
 		call := &candidate.Messages[pos.mi].ToolCalls[pos.ci]
 		if options.BlockedResultCategories[call.Category] {
-			if call.SkillName == "" && strings.Contains(call.InputJSON, "SKILL.md") &&
-				!latestToolResultEventErrored(call.ResultEvents) {
-				if summary, err := SummarizeToolResultEventsContext(ctx, call.ResultEvents); err == nil && summary != "" {
-					if name := skillCache.ResolveToolCall(call.ToolName, call.InputJSON, summary); name != "" {
-						call.SkillName = name
+			if call.SkillName == "" && strings.Contains(call.InputJSON, "SKILL.md") {
+				if summary, err := SummarizeToolResultEventsContext(ctx, call.ResultEvents); err == nil {
+					if finalResults == nil {
+						finalResults = make(map[*db.ToolCall]finalSkillResult)
+					}
+					finalResults[call] = finalSkillResult{
+						content: summary,
+						errored: latestToolResultEventErrored(call.ResultEvents),
 					}
 				}
 			}
@@ -261,13 +264,13 @@ func reconcileClaudePersistedToolResults(
 			continue
 		}
 		if err := pairToolCallResultSummaryContext(
-			ctx, call, options.BlockedResultCategories, &skillCache,
+			ctx, call, options.BlockedResultCategories, true, &finalResults,
 		); err != nil {
 			return HistoryResult{}, err
 		}
 	}
-	if skillCache.Len() > 0 {
-		backfillSkillNamesFromCache(candidate.Messages, &skillCache)
+	if len(finalResults) > 0 {
+		resolveAndBackfillSkillFallbacks(candidate.Messages, finalResults, candidate.Session.Cwd)
 	}
 	result.Candidate = candidate
 	result.Action = HistoryMerge

@@ -9,6 +9,7 @@ import (
 	pathpkg "path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -37,6 +38,34 @@ var searchLongValueFlags = map[string]bool{
 	"--file": true, "--glob": true, "--max-columns": true,
 	"--max-count": true, "--max-depth": true, "--regexp": true,
 	"--replace": true, "--threads": true, "--type": true, "--type-not": true,
+}
+
+// skillMDInferenceProviders lists every registered provider whose parser
+// performs SKILL.md path/shell skill-name inference and paired tool-result
+// frontmatter fallback. Keeping this list as the single source of truth keeps
+// ingest fallback gating and dataVersionScopes in lockstep.
+var skillMDInferenceProviders = []AgentType{
+	AgentClaude, AgentCowork, AgentQoder, AgentIcodemate,
+	AgentCodex, AgentTraeX, AgentAugureCode, AgentInterpreter,
+	AgentOpenCode, AgentKilo, AgentMiMoCode,
+	AgentPi, AgentOMP, AgentOMO, AgentStepCode, AgentDirectAPI, AgentPrimeAgent,
+	AgentKimi, AgentKimiWork,
+	AgentAmp, AgentCline, AgentCrush, AgentCursor, AgentDevin,
+	AgentFactory, AgentGoose, AgentGrok, AgentIflow, AgentKiloLegacy,
+	AgentOpenClaude, AgentOpenClaw, AgentOpenHands, AgentPoolside,
+	AgentQClaw, AgentRooCode, AgentZCode,
+}
+
+// SkillMDInferenceProviders returns a copy of the registered providers that
+// participate in SKILL.md skill-name inference and paired tool-result fallback.
+func SkillMDInferenceProviders() []AgentType {
+	return slices.Clone(skillMDInferenceProviders)
+}
+
+// SupportsSkillMDInference reports whether agent participates in SKILL.md
+// skill-name inference and paired tool-result fallback.
+func SupportsSkillMDInference(agent AgentType) bool {
+	return slices.Contains(skillMDInferenceProviders, agent)
 }
 
 // inferToolSkillName infers a skill name for an assistant tool
@@ -903,7 +932,7 @@ func skillFolderHasShellExpansion(path string) bool {
 		return true
 	}
 	slashed := strings.ReplaceAll(path, "\\", "/")
-	if idx := strings.IndexAny(slashed, "$`"); idx >= 0 && strings.Contains(slashed[idx:], "..") {
+	if idx := strings.IndexAny(slashed, "$`"); idx >= 0 && slices.Contains(strings.Split(slashed[idx:], "/"), "..") {
 		return true
 	}
 	dir := pathpkg.Dir(pathpkg.Clean(slashed))

@@ -1406,3 +1406,288 @@ func TestCodexIncrementalLateToolResultResolvesAndBackfillsSkillName(t *testing.
 		})
 	}
 }
+
+func TestCodexStagedSkillFallbackWithOrdinalCompactionCachePrecedenceAndCwd(t *testing.T) {
+	nixPath := "/nix/store/1wblblvsqzpzfcp114z7rr0xgfxkyqm0-SKILL.md/SKILL.md"
+	nixCwd := "/nix/store/2wblblvsqzpzfcp114z7rr0xgfxkyqm0-SKILL.md"
+	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122cab"
+	const childID = "019df406-3bd3-7343-b3d8-f8d5996c428b"
+
+	notification := "<subagent_notification>\n" +
+		`{"agent_path":"` + childID + `","status":{"completed":"done"}}` + "\n" +
+		"</subagent_notification>"
+	spawnEnd := `{"timestamp":"2026-09-01T10:00:03Z","type":"event_msg","payload":{"type":"collab_agent_spawn_end","call_id":"call_spawn","sender_thread_id":"parent","new_thread_id":"` + childID + `","new_agent_nickname":"Helper","new_agent_role":"explorer","status":"pending_init"}}`
+
+	// Notification reserves an ordinal before wait_agent claims it, so Finalize
+	// compacts ordinals for all later tool calls. Also exercises:
+	// - cache-hit precedence (call_cat1 sets "alpha" before call_cat2's "beta")
+	// - session cwd cache sharing (relative cat SKILL.md + absolute grep <nixCwd>/SKILL.md)
+	body := testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON(uuid, nixCwd, "codex_cli_rs", "2026-09-01T10:00:00Z"),
+		testjsonl.CodexMsgJSON("user", "inspect skills", "2026-09-01T10:00:01Z"),
+		testjsonl.CodexFunctionCallWithCallIDJSON("spawn_agent", "call_spawn", `{"agent_type":"explorer","message":"check"}`, "2026-09-01T10:00:02Z"),
+		spawnEnd,
+		testjsonl.CodexFunctionCallOutputJSON("call_spawn", `{"agent_id":"`+childID+`","nickname":"Helper"}`, "2026-09-01T10:00:04Z"),
+		testjsonl.CodexMsgJSON("user", notification, "2026-09-01T10:00:05Z"),
+		testjsonl.CodexFunctionCallWithCallIDJSON("wait_agent", "call_wait", `{"targets":["`+childID+`"],"timeout_ms":10000}`, "2026-09-01T10:00:06Z"),
+		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call_grep_nix", `{"cmd":"grep usage `+nixPath+`"}`, "2026-09-01T10:00:07Z"),
+		testjsonl.CodexFunctionCallOutputJSON("call_grep_nix", "Process exited with code 0\nOutput:\n12:usage\n", "2026-09-01T10:00:08Z"),
+		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call_cat1", `{"cmd":"cat `+nixPath+`"}`, "2026-09-01T10:00:09Z"),
+		testjsonl.CodexFunctionCallOutputJSON("call_cat1", "Process exited with code 0\nOutput:\n---\nname: alpha\n---\n", "2026-09-01T10:00:10Z"),
+		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call_cat2", `{"cmd":"cat `+nixPath+`"}`, "2026-09-01T10:00:11Z"),
+		testjsonl.CodexFunctionCallOutputJSON("call_cat2", "Process exited with code 0\nOutput:\n---\nname: beta\n---\n", "2026-09-01T10:00:12Z"),
+		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call_grep_rel", `{"cmd":"grep usage `+nixCwd+`/SKILL.md"}`, "2026-09-01T10:00:13Z"),
+		testjsonl.CodexFunctionCallOutputJSON("call_grep_rel", "Process exited with code 0\nOutput:\n5:usage\n", "2026-09-01T10:00:14Z"),
+		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call_cat_rel", `{"cmd":"cat SKILL.md"}`, "2026-09-01T10:00:15Z"),
+		testjsonl.CodexFunctionCallOutputJSON("call_cat_rel", "Process exited with code 0\nOutput:\n---\nname: cwd-skill\n---\n", "2026-09-01T10:00:16Z"),
+	)
+
+	run := func(minBytes int64) []string {
+		root := t.TempDir()
+		day := filepath.Join(root, "2026", "09", "01")
+		require.NoError(t, os.MkdirAll(day, 0o755))
+		path := filepath.Join(day, "rollout-2026-09-01T10-00-00-"+uuid+".jsonl")
+		require.NoError(t, os.WriteFile(path, []byte(body), 0o644))
+
+		database := openTestDB(t)
+		engine := NewEngine(t.Context(), database, EngineConfig{
+			AgentDirs:                         map[parser.AgentType][]string{parser.AgentCodex: {root}},
+			Machine:                           "local",
+			StagedCodexParseMinBytes:          minBytes,
+			DisableFilesystemProjectDiscovery: true,
+		})
+		t.Cleanup(engine.Close)
+
+		stats := engine.SyncAll(t.Context(), nil)
+		require.Zero(t, stats.Failed)
+		require.Equal(t, 1, stats.Synced)
+
+		msgs, err := database.GetAllMessages(t.Context(), "codex:"+uuid)
+		require.NoError(t, err)
+		var skills []string
+		for _, m := range msgs {
+			for _, call := range m.ToolCalls {
+				skills = append(skills, call.SkillName)
+			}
+		}
+		return skills
+	}
+
+	want := []string{"", "", "alpha", "alpha", "alpha", "cwd-skill", "cwd-skill"}
+	assert.Equal(t, want, run(1<<30), "collecting path")
+	assert.Equal(t, want, run(1), "staged path must match collecting path")
+}
+
+func TestCodexIncrementalSkillFallbackEdgeCases(t *testing.T) {
+	nixPath := "/nix/store/1wblblvsqzpzfcp114z7rr0xgfxkyqm0-SKILL.md/SKILL.md"
+
+	t.Run("archive_content transcripts resolves late Nix skill without storing payloads", func(t *testing.T) {
+		const uuid = "019eb791-cf7d-75c1-8439-9ed74c122cac"
+		chunk1 := testjsonl.JoinJSONL(
+			testjsonl.CodexSessionMetaJSON(uuid, "/work", "codex_cli_rs", "2026-09-01T10:00:00Z"),
+			testjsonl.CodexMsgJSON("user", "inspect nix skill", "2026-09-01T10:00:01Z"),
+			testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call_grep", `{"cmd":"grep usage `+nixPath+`"}`, "2026-09-01T10:00:02Z"),
+			testjsonl.CodexFunctionCallOutputJSON("call_grep", "Process exited with code 0\nOutput:\n12:usage\n", "2026-09-01T10:00:03Z"),
+			testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call_cat", `{"cmd":"cat `+nixPath+`"}`, "2026-09-01T10:00:04Z"),
+		)
+		chunk2 := testjsonl.CodexFunctionCallOutputJSON(
+			"call_cat",
+			"Process exited with code 0\nOutput:\n---\nname: transcripts-nix\n---\n",
+			"2026-09-01T10:00:05Z",
+		) + "\n"
+
+		root := t.TempDir()
+		day := filepath.Join(root, "2026", "09", "01")
+		require.NoError(t, os.MkdirAll(day, 0o755))
+		path := filepath.Join(day, "rollout-2026-09-01T10-00-00-"+uuid+".jsonl")
+		require.NoError(t, os.WriteFile(path, []byte(chunk1), 0o644))
+
+		database := openTestDB(t)
+		database.SetArchiveContent(config.ArchiveContentTranscripts)
+		engine := NewEngine(t.Context(), database, EngineConfig{
+			AgentDirs:                         map[parser.AgentType][]string{parser.AgentCodex: {root}},
+			Machine:                           "local",
+			ArchiveContent:                    config.ArchiveContentTranscripts,
+			DisableFilesystemProjectDiscovery: true,
+		})
+		t.Cleanup(engine.Close)
+
+		require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+		require.NoError(t, err)
+		_, err = f.WriteString(chunk2)
+		require.NoError(t, err)
+		require.NoError(t, f.Close())
+
+		stats := engine.SyncAll(t.Context(), nil)
+		require.Zero(t, stats.Failed)
+		require.Equal(t, 1, stats.Synced)
+
+		msgs, err := database.GetAllMessages(t.Context(), "codex:"+uuid)
+		require.NoError(t, err)
+		var skills []string
+		for _, m := range msgs {
+			for _, call := range m.ToolCalls {
+				skills = append(skills, call.SkillName)
+				assert.Empty(t, call.InputJSON, "transcripts archive must omit input_json")
+				assert.Empty(t, call.ResultContent, "transcripts archive must omit result_content")
+			}
+		}
+		assert.Equal(t, []string{"transcripts-nix", "transcripts-nix"}, skills)
+	})
+
+	t.Run("late superseding non-frontmatter event clears provisional fallback but keeps static folder name", func(t *testing.T) {
+		const uuid = "019eb791-cf7d-75c1-8439-9ed74c122cad"
+		chunk1 := testjsonl.JoinJSONL(
+			testjsonl.CodexSessionMetaJSON(uuid, "/work", "codex_cli_rs", "2026-09-01T10:00:00Z"),
+			testjsonl.CodexMsgJSON("user", "read skills", "2026-09-01T10:00:01Z"),
+			testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call_nix", `{"cmd":"cat `+nixPath+`"}`, "2026-09-01T10:00:02Z"),
+			testjsonl.CodexFunctionCallOutputJSON("call_nix", "Process exited with code 0\nOutput:\n---\nname: provisional\n---\n", "2026-09-01T10:00:03Z"),
+			testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call_named", `{"cmd":"cat /skills/static-skill/SKILL.md"}`, "2026-09-01T10:00:04Z"),
+			testjsonl.CodexFunctionCallOutputJSON("call_named", "Process exited with code 0\nOutput:\nbody\n", "2026-09-01T10:00:05Z"),
+		)
+		chunk2 := testjsonl.JoinJSONL(
+			testjsonl.CodexFunctionCallOutputJSON("call_nix", "Process exited with code 1\nOutput:\nerror\n", "2026-09-01T10:00:06Z"),
+			testjsonl.CodexFunctionCallOutputJSON("call_named", "Process exited with code 1\nOutput:\nerror\n", "2026-09-01T10:00:07Z"),
+		)
+
+		root := t.TempDir()
+		day := filepath.Join(root, "2026", "09", "01")
+		require.NoError(t, os.MkdirAll(day, 0o755))
+		path := filepath.Join(day, "rollout-2026-09-01T10-00-00-"+uuid+".jsonl")
+		require.NoError(t, os.WriteFile(path, []byte(chunk1), 0o644))
+
+		database := openTestDB(t)
+		engine := NewEngine(t.Context(), database, EngineConfig{
+			AgentDirs:                         map[parser.AgentType][]string{parser.AgentCodex: {root}},
+			Machine:                           "local",
+			DisableFilesystemProjectDiscovery: true,
+		})
+		t.Cleanup(engine.Close)
+
+		require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+		require.NoError(t, err)
+		_, err = f.WriteString(chunk2)
+		require.NoError(t, err)
+		require.NoError(t, f.Close())
+
+		stats := engine.SyncAll(t.Context(), nil)
+		require.Zero(t, stats.Failed)
+		require.Equal(t, 1, stats.Synced)
+
+		msgs, err := database.GetAllMessages(t.Context(), "codex:"+uuid)
+		require.NoError(t, err)
+		var skills []string
+		for _, m := range msgs {
+			for _, call := range m.ToolCalls {
+				skills = append(skills, call.SkillName)
+			}
+		}
+		assert.Equal(t, []string{"", "static-skill"}, skills)
+	})
+
+	t.Run("incremental relative and absolute SKILL.md calls share session cwd cache", func(t *testing.T) {
+		const uuid = "019eb791-cf7d-75c1-8439-9ed74c122cae"
+		nixCwd := "/nix/store/2wblblvsqzpzfcp114z7rr0xgfxkyqm0-SKILL.md"
+		chunk1 := testjsonl.JoinJSONL(
+			testjsonl.CodexSessionMetaJSON(uuid, nixCwd, "codex_cli_rs", "2026-09-01T10:00:00Z"),
+			testjsonl.CodexMsgJSON("user", "inspect relative skill", "2026-09-01T10:00:01Z"),
+			testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call_grep", `{"cmd":"grep usage `+nixCwd+`/SKILL.md"}`, "2026-09-01T10:00:02Z"),
+			testjsonl.CodexFunctionCallOutputJSON("call_grep", "Process exited with code 0\nOutput:\n12:usage\n", "2026-09-01T10:00:03Z"),
+			testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call_cat", `{"cmd":"cat SKILL.md"}`, "2026-09-01T10:00:04Z"),
+		)
+		chunk2 := testjsonl.CodexFunctionCallOutputJSON(
+			"call_cat",
+			"Process exited with code 0\nOutput:\n---\nname: repo-root-skill\n---\n",
+			"2026-09-01T10:00:05Z",
+		) + "\n"
+
+		root := t.TempDir()
+		day := filepath.Join(root, "2026", "09", "01")
+		require.NoError(t, os.MkdirAll(day, 0o755))
+		path := filepath.Join(day, "rollout-2026-09-01T10-00-00-"+uuid+".jsonl")
+		require.NoError(t, os.WriteFile(path, []byte(chunk1), 0o644))
+
+		database := openTestDB(t)
+		engine := NewEngine(t.Context(), database, EngineConfig{
+			AgentDirs:                         map[parser.AgentType][]string{parser.AgentCodex: {root}},
+			Machine:                           "local",
+			DisableFilesystemProjectDiscovery: true,
+		})
+		t.Cleanup(engine.Close)
+
+		require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+		require.NoError(t, err)
+		_, err = f.WriteString(chunk2)
+		require.NoError(t, err)
+		require.NoError(t, f.Close())
+
+		stats := engine.SyncAll(t.Context(), nil)
+		require.Zero(t, stats.Failed)
+		require.Equal(t, 1, stats.Synced)
+
+		msgs, err := database.GetAllMessages(t.Context(), "codex:"+uuid)
+		require.NoError(t, err)
+		var skills []string
+		for _, m := range msgs {
+			for _, call := range m.ToolCalls {
+				skills = append(skills, call.SkillName)
+			}
+		}
+		assert.Equal(t, []string{"repo-root-skill", "repo-root-skill"}, skills)
+	})
+}
+
+func TestClaudeIncrementalLateToolResultBackfillsEarlierGrepSkillName(t *testing.T) {
+	nixPath := "/nix/store/1wblblvsqzpzfcp114z7rr0xgfxkyqm0-SKILL.md/SKILL.md"
+	const sessionID = "claude-late-nix-skill"
+
+	chunk1 := testjsonl.JoinJSONL(
+		`{"type":"user","timestamp":"2026-09-01T10:00:00Z","uuid":"u1","sessionId":"`+sessionID+`","cwd":"/work","message":{"role":"user","content":"inspect nix skill"}}`,
+		`{"type":"assistant","timestamp":"2026-09-01T10:00:01Z","uuid":"a1","parentUuid":"u1","sessionId":"`+sessionID+`","cwd":"/work","message":{"id":"m1","role":"assistant","content":[{"type":"tool_use","id":"tu_grep","name":"Bash","input":{"command":"grep usage `+nixPath+`"}}]}}`,
+		`{"type":"user","timestamp":"2026-09-01T10:00:02Z","uuid":"u2","parentUuid":"a1","sessionId":"`+sessionID+`","cwd":"/work","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu_grep","content":"12:usage"}]}}`,
+		`{"type":"assistant","timestamp":"2026-09-01T10:00:03Z","uuid":"a2","parentUuid":"u2","sessionId":"`+sessionID+`","cwd":"/work","message":{"id":"m2","role":"assistant","content":[{"type":"tool_use","id":"tu_cat","name":"Bash","input":{"command":"cat `+nixPath+`"}}]}}`,
+	)
+	chunk2 := `{"type":"user","timestamp":"2026-09-01T10:00:04Z","uuid":"u3","parentUuid":"a2","sessionId":"` + sessionID + `","cwd":"/work","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu_cat","content":"---\nname: claude-late-nix\n---\n"}]}}` + "\n"
+
+	root := t.TempDir()
+	projDir := filepath.Join(root, "-work")
+	require.NoError(t, os.MkdirAll(projDir, 0o755))
+	path := filepath.Join(projDir, sessionID+".jsonl")
+	require.NoError(t, os.WriteFile(path, []byte(chunk1), 0o644))
+
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs:                         map[parser.AgentType][]string{parser.AgentClaude: {root}},
+		Machine:                           "local",
+		DisableFilesystemProjectDiscovery: true,
+	})
+	t.Cleanup(engine.Close)
+
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+	require.NoError(t, err)
+	_, err = f.WriteString(chunk2)
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+
+	stats := engine.SyncAll(t.Context(), nil)
+	require.Zero(t, stats.Failed)
+	require.Equal(t, 1, stats.Synced)
+
+	msgs, err := database.GetAllMessages(t.Context(), sessionID)
+	require.NoError(t, err)
+	var skills []string
+	for _, m := range msgs {
+		for _, call := range m.ToolCalls {
+			skills = append(skills, call.SkillName)
+		}
+	}
+	assert.Equal(t, []string{"claude-late-nix", "claude-late-nix"}, skills)
+}

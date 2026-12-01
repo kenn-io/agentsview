@@ -83,18 +83,10 @@ type codexStagingSink struct {
 	// unrecoverable for this parse: events are no longer accepted and the
 	// publish must fail, so a disk-full or I/O error can never commit a
 	// "successful" archive missing tool outputs.
-	stageErr             error
-	validationStats      db.ValidationStats
-	forkSummaries        map[string]bool
-	pendingSkillCalls    map[string][]parser.ParsedToolCallPosition
-	stagedSkillByCallKey map[string]stagedSkillFallback
-	stagedSkillCallOrder []string
-}
-
-type stagedSkillFallback struct {
-	pos      parser.ParsedToolCallPosition
-	name     string
-	cacheKey string
+	stageErr               error
+	validationStats        db.ValidationStats
+	forkSummaries          map[string]bool
+	stagedSkillFMByCallKey map[string]string
 }
 
 // fail records the sticky staging failure. Later events and the publish
@@ -370,7 +362,7 @@ func stagedCodexParseOutcome(
 	if stageErr := sink.Err(); stageErr != nil {
 		return parser.ParseOutcome{}, stageErr
 	}
-	sink.applyStagedSkillFallbacks(msgs)
+	sink.applyStagedSkillFallbacks(msgs, sess.Cwd)
 	// The collecting provider copies the fingerprint hash onto the parsed
 	// session; the streaming entry point has no fingerprint parameter, so
 	// mirror that here. A staged full parse with a precomputed fingerprint
@@ -453,14 +445,6 @@ func (s *codexStagingSink) AppendMessage(m parser.ParsedMessage) int {
 			MessageOrdinal: ordinal,
 			CallIndex:      callIndex,
 		}
-		if tc.SkillName == "" {
-			if cacheKey := parser.SkillReadCacheKey(tc.ToolName, tc.InputJSON); cacheKey != "" {
-				if s.pendingSkillCalls == nil {
-					s.pendingSkillCalls = make(map[string][]parser.ParsedToolCallPosition)
-				}
-				s.pendingSkillCalls[cacheKey] = append(s.pendingSkillCalls[cacheKey], pos)
-			}
-		}
 		occurrence := s.callOccurrences[tc.ToolUseID]
 		s.callOccurrences[tc.ToolUseID] = occurrence + 1
 		stageKey := db.StagedToolCallKey(tc.ToolUseID, occurrence)
@@ -475,51 +459,56 @@ func (s *codexStagingSink) AppendMessage(m parser.ParsedMessage) int {
 	return ordinal
 }
 
-// applyStagedSkillFallbacks applies provisional tool-result skill fallbacks
-// after all events have been streamed (using each call's final superseding
-// event to match SummarizeToolResultEventsContext) and backfills
-// session-cached concrete SKILL.md paths onto msgs.
-func (s *codexStagingSink) applyStagedSkillFallbacks(msgs []parser.ParsedMessage) {
-	if len(s.stagedSkillByCallKey) == 0 {
+// applyStagedSkillFallbacks resolves provisional tool-result skill fallbacks
+// after Finalize has compacted ordinals, matching calls by occurrence-qualified
+// stageKey over finalized msgs and running one shared SkillResultCache in
+// transcript order to mirror collecting ingest.
+func (s *codexStagingSink) applyStagedSkillFallbacks(
+	msgs []parser.ParsedMessage, sessionCwd string,
+) {
+	if len(s.stagedSkillFMByCallKey) == 0 {
 		return
 	}
-	msgByOrdinal := make(map[int]*parser.ParsedMessage, len(msgs))
-	for i := range msgs {
-		msgByOrdinal[msgs[i].Ordinal] = &msgs[i]
-	}
 	var skillCache parser.SkillResultCache
-	for _, stageKey := range s.stagedSkillCallOrder {
-		fb := s.stagedSkillByCallKey[stageKey]
-		if fb.name == "" {
-			continue
-		}
-		if m := msgByOrdinal[fb.pos.MessageOrdinal]; m != nil &&
-			fb.pos.CallIndex >= 0 && fb.pos.CallIndex < len(m.ToolCalls) &&
-			m.ToolCalls[fb.pos.CallIndex].SkillName == "" {
-			m.ToolCalls[fb.pos.CallIndex].SkillName = fb.name
-		}
-		if fb.cacheKey != "" {
-			skillCache.Seed(fb.cacheKey, fb.name)
+	occ := make(map[string]int)
+	for i := range msgs {
+		for j := range msgs[i].ToolCalls {
+			tc := &msgs[i].ToolCalls[j]
+			if tc.ToolUseID == "" {
+				continue
+			}
+			occurrence := occ[tc.ToolUseID]
+			occ[tc.ToolUseID] = occurrence + 1
+			if tc.SkillName != "" {
+				continue
+			}
+			stageKey := db.StagedToolCallKey(tc.ToolUseID, occurrence)
+			fmName := s.stagedSkillFMByCallKey[stageKey]
+			if fmName == "" {
+				continue
+			}
+			if name, _ := skillCache.ResolveToolCallFrontmatterWithBase(
+				tc.ToolName, tc.InputJSON, sessionCwd, fmName,
+			); name != "" {
+				tc.SkillName = name
+			}
 		}
 	}
 	if skillCache.Len() == 0 {
 		return
 	}
-	for cacheKey, positions := range s.pendingSkillCalls {
-		for _, pos := range positions {
-			m := msgByOrdinal[pos.MessageOrdinal]
-			if m == nil || pos.CallIndex < 0 || pos.CallIndex >= len(m.ToolCalls) {
-				continue
-			}
-			tc := &m.ToolCalls[pos.CallIndex]
+	for i := range msgs {
+		for j := range msgs[i].ToolCalls {
+			tc := &msgs[i].ToolCalls[j]
 			if tc.SkillName != "" {
 				continue
 			}
-			if name := skillCache.LookupForToolCall(tc.ToolName, tc.InputJSON); name != "" {
+			if name := skillCache.LookupForToolCallWithBase(
+				tc.ToolName, tc.InputJSON, sessionCwd,
+			); name != "" {
 				tc.SkillName = name
 			}
 		}
-		delete(s.pendingSkillCalls, cacheKey)
 	}
 }
 
@@ -614,24 +603,15 @@ func (s *codexStagingSink) AppendToolResultEvent(ctx context.Context,
 	// matches SummarizeToolResultEventsContext even when later events supersede
 	// or fail an earlier output, or when the category is blocked.
 	if summaryParticipates {
-		if tc, pos, ok := s.ToolCallWithPosition(callID, target); ok && tc.SkillName == "" && strings.Contains(tc.InputJSON, "SKILL.md") {
-			if s.stagedSkillByCallKey == nil {
-				s.stagedSkillByCallKey = make(map[string]stagedSkillFallback)
+		if tc, _, ok := s.ToolCallWithPosition(callID, target); ok && tc.SkillName == "" && strings.Contains(tc.InputJSON, "SKILL.md") {
+			if s.stagedSkillFMByCallKey == nil {
+				s.stagedSkillFMByCallKey = make(map[string]string)
 			}
-			if _, seen := s.stagedSkillByCallKey[stageKey]; !seen {
-				s.stagedSkillCallOrder = append(s.stagedSkillCallOrder, stageKey)
-			}
-			var name, cacheKey string
+			var fmName string
 			if ev.Content != "" && !parser.IsSkillToolResultErrorStatus(ev.Status) {
-				var single parser.SkillResultCache
-				name, cacheKey = single.ResolveToolCallWithKey(tc.ToolName, tc.InputJSON, ev.Content)
-				name = strings.Clone(name)
+				fmName = parser.SkillNameFromToolResult(ev.Content)
 			}
-			s.stagedSkillByCallKey[stageKey] = stagedSkillFallback{
-				pos:      pos,
-				name:     name,
-				cacheKey: cacheKey,
-			}
+			s.stagedSkillFMByCallKey[stageKey] = fmName
 		}
 	}
 	if blanked == 0 {

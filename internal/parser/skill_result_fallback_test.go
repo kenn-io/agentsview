@@ -486,6 +486,82 @@ func TestSkillResultCacheSuppressesRelativeKeyAfterCD(t *testing.T) {
 		`{"cmd":"cd dirB && cat SKILL.md","workdir":"/work"}`,
 		"---\nname: skill-b\n---\n",
 	))
+	// Redirected cd still changes cwd and must not cache relative paths under initial workdir.
+	assert.Empty(t, SkillReadCacheKey(
+		"exec_command",
+		`{"cmd":"cd other 2>/dev/null && cat SKILL.md","workdir":"/work"}`,
+	))
+}
+
+func TestSkillResultFallbackCompoundShellAndUnsafeExpansions(t *testing.T) {
+	nixA := "/nix/store/1wblblvsqzpzfcp114z7rr0xgfxkyqm0-SKILL.md/SKILL.md"
+	nixB := "/nix/store/2wblblvsqzpzfcp114z7rr0xgfxkyqm0-SKILL.md/SKILL.md"
+
+	// Compound if with a single concrete path produces a cache key (never frontmatter)
+	// and can reuse a session-cached name.
+	var cache SkillResultCache
+	cache.Seed(nixA, "if-cached-skill")
+	assert.Equal(t, nixA, SkillReadCacheKey(
+		"exec_command",
+		`{"cmd":"if true; then cat `+nixA+`; fi"}`,
+	))
+	assert.Equal(t, "if-cached-skill", cache.LookupForToolCall(
+		"exec_command",
+		`{"cmd":"if true; then cat `+nixA+`; fi"}`,
+	))
+	// Compound if with frontmatter in result does not trust frontmatter without prior cache.
+	var fresh SkillResultCache
+	assert.Empty(t, fresh.ResolveToolCall(
+		"exec_command",
+		`{"cmd":"if true; then cat `+nixA+`; fi"}`,
+		"---\nname: untrusted-if\n---\n",
+	))
+	// Compound if with two distinct paths or a loop inside is ambiguous and yields no cache key.
+	assert.Empty(t, SkillReadCacheKey(
+		"exec_command",
+		`{"cmd":"if true; then cat `+nixA+`; else cat `+nixB+`; fi"}`,
+	))
+	assert.Empty(t, SkillReadCacheKey(
+		"exec_command",
+		`{"cmd":"if true; then for x in 1 2; do cat `+nixA+`; done; fi"}`,
+	))
+
+	// Unquoted resolved variables that contain IFS whitespace or globs can word-split/glob in Bash.
+	for _, cmd := range []string{
+		`p='/tmp/notes.md ` + nixA + `'; cat $p`,
+		`p='/tmp/a /tmp/b'; cat $p/SKILL.md`,
+		`p='/tmp/*'; cat $p/SKILL.md`,
+		`cat "${p:+"$@"}/SKILL.md"`,
+	} {
+		var c SkillResultCache
+		assert.Empty(t, c.ResolveToolCall(
+			"exec_command",
+			`{"cmd":`+quoteJSON(t, cmd)+`}`,
+			"---\nname: should-not-match\n---\n",
+		), "unsafe shell expansion must not infer frontmatter: %s", cmd)
+	}
+
+	// Properly double-quoted variable with space, or unquoted variable with no whitespace/glob, still resolves.
+	var quoted SkillResultCache
+	assert.Equal(t, "quoted-space", quoted.ResolveToolCall(
+		"exec_command",
+		`{"cmd":"p='/tmp/a /tmp/b'; cat \"$p/SKILL.md\""}`,
+		"---\nname: quoted-space\n---\n",
+	))
+	var cleanUnquoted SkillResultCache
+	assert.Equal(t, "clean-unquoted", cleanUnquoted.ResolveToolCall(
+		"exec_command",
+		`{"cmd":"p='`+nixA+`'; cat $p"}`,
+		"---\nname: clean-unquoted\n---\n",
+	))
+
+	// CanFallbackSupersedeSkillName distinguishes provisional fallback reads from static names.
+	assert.True(t, CanFallbackSupersedeSkillName("Read", `{"file_path":"`+nixA+`"}`, ""))
+	assert.True(t, CanFallbackSupersedeSkillName("exec_command", `{"cmd":"cat SKILL.md"}`, "/work"))
+	assert.True(t, CanFallbackSupersedeSkillName("exec_command", `{"cmd":"cat \"$p/SKILL.md\""}`, ""))
+	assert.False(t, CanFallbackSupersedeSkillName("Read", `{"file_path":"/skills/named-skill/SKILL.md"}`, ""))
+	assert.False(t, CanFallbackSupersedeSkillName("exec_command", `{"cmd":"grep usage `+nixA+`"}`, ""))
+	assert.False(t, CanFallbackSupersedeSkillName("Skill", `{"skill":"explicit-skill"}`, ""))
 }
 
 func TestOpenCodeV1StorageFrontmatterFallbackAndPiErrorStatus(t *testing.T) {

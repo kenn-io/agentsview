@@ -1621,6 +1621,10 @@ func TestInferSkillNameValidationAcrossParsers(t *testing.T) {
 			assert.Empty(t, inferPiSkillName(ctx, "read", `{"path":"C:/SKILL.md"}`, "/worktrees/demo"))
 			assert.Empty(t, inferPiSkillName(ctx, "read", `{"path":"C:\\SKILL.md"}`, "/worktrees/demo"))
 			assert.Equal(t, "foo", inferPiSkillName(ctx, "read", `{"path":"C:\\skills\\foo\\SKILL.md"}`, "/worktrees/demo"))
+
+			// Double dots inside a literal folder name are kept, while ".." traversal after an expansion is rejected.
+			assert.Equal(t, "foo..bar", inferSkillNameFromJSONPaths(ctx, `{"file_path":"$ROOT/foo..bar/SKILL.md"}`))
+			assert.Empty(t, inferSkillNameFromJSONPaths(ctx, `{"file_path":"$ROOT/../foo/SKILL.md"}`))
 		})
 	}
 }

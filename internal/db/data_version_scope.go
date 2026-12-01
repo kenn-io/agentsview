@@ -86,7 +86,7 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	195:                         {},
 	196:                         {parser.AgentClaude},
 	197:                         {parser.AgentClaude, parser.AgentCodex}, // Observe touched repositories while checkouts exist.
-	198:                         {parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate, parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter, parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent, parser.AgentKimi, parser.AgentKimiWork, parser.AgentAmp, parser.AgentCline, parser.AgentCrush, parser.AgentCursor, parser.AgentDevin, parser.AgentFactory, parser.AgentGoose, parser.AgentGrok, parser.AgentIflow, parser.AgentKiloLegacy, parser.AgentOpenClaude, parser.AgentOpenClaw, parser.AgentOpenHands, parser.AgentPoolside, parser.AgentQClaw, parser.AgentRooCode, parser.AgentZCode},
+	198:                         parser.SkillMDInferenceProviders(),
 }
 
 // firstScopedDataVersion is the oldest version that may be declared. Released
