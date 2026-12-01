@@ -1871,6 +1871,33 @@ func TestSessionExportIDOrderEmpty(t *testing.T) {
 	assert.Empty(t, result.Rows)
 }
 
+func TestSessionExportIDOrderRejectsFutureCursorVersion(t *testing.T) {
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+	for _, id := range []string{"a", "b"} {
+		insertExportSession(t, d, Session{ID: id, Project: "alpha"})
+	}
+	first, err := d.ExportSessionSummaries(ctx, SessionExportOptions{SchemaVersion: export.SessionSummaryIDOrderSchemaVersion, Limit: 1})
+	require.NoError(t, err)
+	var payload map[string]any
+	parts := strings.Split(first.NextCursor, ".")
+	require.Len(t, parts, 2)
+	data, err := base64.RawURLEncoding.DecodeString(parts[0])
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(data, &payload))
+	assert.Equal(t, float64(8), payload["schema_version"])
+	payload["schema_version"] = 9
+	data, err = json.Marshal(payload)
+	require.NoError(t, err)
+	d.cursorMu.RLock()
+	mac := hmac.New(sha256.New, d.cursorSecret)
+	d.cursorMu.RUnlock()
+	mac.Write(data)
+	cursor := base64.RawURLEncoding.EncodeToString(data) + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	_, err = d.ExportSessionSummaries(ctx, SessionExportOptions{Cursor: cursor, UseCursorFilter: true})
+	assert.ErrorIs(t, err, ErrSessionExportCursorConflict)
+}
+
 func TestSessionExportIDOrderPreexistingLateMatcher(t *testing.T) {
 	d := testSessionExportDB(t)
 	ctx := t.Context()

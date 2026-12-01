@@ -133,6 +133,7 @@ type SessionExportWorktree struct {
 }
 
 type sessionExportCursorPayload struct {
+	SchemaVersion    int                        `json:"schema_version,omitempty"`
 	DatabaseID       string                     `json:"database_id"`
 	Filters          sessionExportCursorFilters `json:"filters"`
 	Order            string                     `json:"order"`
@@ -448,7 +449,12 @@ func (db *DB) exportSessionSummariesTx(
 				return SessionExportResult{}, err
 			}
 		}
+		cursorVersion := 0
+		if order == sessionExportIDOrder {
+			cursorVersion = opts.SchemaVersion
+		}
 		next = db.encodeSessionExportCursor(sessionExportCursorPayload{
+			SchemaVersion:    cursorVersion,
 			DatabaseID:       databaseID,
 			Filters:          filters,
 			Order:            order,
@@ -1436,6 +1442,9 @@ func (db *DB) decodeSessionExportCursor(
 	if !hmac.Equal(sig, mac.Sum(nil)) {
 		return sessionExportCursorPayload{},
 			fmt.Errorf("%w: signature mismatch", ErrInvalidCursor)
+	}
+	if (payload.Order == sessionExportOrder && payload.SchemaVersion != 0) || (payload.Order == sessionExportIDOrder && payload.SchemaVersion != export.SessionSummaryIDOrderSchemaVersion) {
+		return sessionExportCursorPayload{}, fmt.Errorf("%w: unsupported cursor version", ErrSessionExportCursorConflict)
 	}
 	return payload, nil
 }
