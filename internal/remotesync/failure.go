@@ -36,7 +36,7 @@ type remoteRefusalError interface {
 // Temporary and server errors fail the pass so a later pass can retry.
 func isRemoteRefusal(err error) bool {
 	if status, ok := errors.AsType[*StatusError](err); ok {
-		return status.Code >= 600 || !httputil.IsTransientStatus(status.Code)
+		return !httputil.IsTransientStatus(status.Code)
 	}
 	refusal, ok := errors.AsType[remoteRefusalError](err)
 	return ok && refusal.RemoteRefused()

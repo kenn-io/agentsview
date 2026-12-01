@@ -485,6 +485,11 @@ func TestTransportErrorHooks(t *testing.T) {
 			wantSummary: "HTTP remote sync failed: remote daemon returned 500 Internal Server Error",
 		},
 		{
+			name:        "http 600",
+			err:         &StatusError{Code: 600},
+			wantSummary: "HTTP remote sync failed: remote daemon returned 600",
+		},
+		{
 			name:        "plain error is not a refusal",
 			err:         errors.New("boom"),
 			wantSummary: "remote sync failed",
