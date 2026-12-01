@@ -47,7 +47,7 @@ func (s *Server) humaInitializeConversationExport(
 		}
 		return nil, internalError("initialize conversation export", err)
 	}
-	databaseID, err := local.GetOrCreateDatabaseID(buildCtx)
+	databaseID, err := local.GetOrCreateDatabaseID(ctx)
 	if err != nil {
 		return nil, internalError("initialize conversation export", err)
 	}

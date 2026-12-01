@@ -57,6 +57,8 @@ func TestInitializeConversationExportRetryWaitsAfterDisconnect(t *testing.T) {
 	releaseBuild := make(chan struct{})
 	var releaseOnce sync.Once
 	var buildOnce sync.Once
+	buildCalls := make(chan struct{}, 2)
+	te.db.SetConversationBuildWaitForTest(func() { buildCalls <- struct{}{} })
 	te.db.SetConversationBuildStartedForTest(func() {
 		buildOnce.Do(func() {
 			close(buildStarted)
@@ -83,6 +85,7 @@ func TestInitializeConversationExportRetryWaitsAfterDisconnect(t *testing.T) {
 	}()
 
 	<-buildStarted
+	<-buildCalls
 	cancel()
 	require.Error(t, <-firstDone)
 
@@ -93,6 +96,7 @@ func TestInitializeConversationExportRetryWaitsAfterDisconnect(t *testing.T) {
 		te.handler.ServeHTTP(w, req)
 		retryDone <- w
 	}()
+	<-buildCalls
 	releaseOnce.Do(func() { close(releaseBuild) })
 	w := <-retryDone
 	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
@@ -108,11 +112,40 @@ func TestInitializeConversationExportRetryWaitsAfterDisconnect(t *testing.T) {
 
 func TestInitializeConversationExportStopsWithServer(t *testing.T) {
 	baseCtx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
 	te := setupWithServerOpts(t, []server.Option{server.WithBaseContext(baseCtx)})
+	te.seedSession(t, "chat", "alpha", 1)
+	require.NoError(t, te.db.InsertMessages(t.Context(), []db.Message{{
+		SessionID: "chat", Role: "assistant", Content: "Saved reply", SourceUUID: "reply-one",
+	}}))
+	buildStarted := make(chan struct{})
+	releaseBuild := make(chan struct{})
+	var releaseOnce sync.Once
+	t.Cleanup(func() { releaseOnce.Do(func() { close(releaseBuild) }) })
+	te.db.SetConversationBuildStartedForTest(func() {
+		close(buildStarted)
+		<-releaseBuild
+	})
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/export/conversations/initialize", nil)
+		w := httptest.NewRecorder()
+		te.handler.ServeHTTP(w, req)
+		done <- w
+	}()
+	<-buildStarted
 	cancel()
-
-	te.requestJSON(t, http.MethodPost, "/api/v1/export/conversations/initialize", "")
+	releaseOnce.Do(func() { close(releaseBuild) })
+	<-done
 	active, err := te.db.ConversationExportActive(t.Context())
 	require.NoError(t, err)
 	assert.False(t, active)
+
+	te.db.SetConversationBuildStartedForTest(nil)
+	initialized, err := te.db.EnsureConversationExportInitialized(t.Context())
+	require.NoError(t, err)
+	assert.True(t, initialized)
+	page, err := te.db.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
+	require.NoError(t, err)
+	require.Len(t, page.Changes, 1)
 }
