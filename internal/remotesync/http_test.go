@@ -387,7 +387,9 @@ func TestPrepareHTTPSyncReportsManifestComparisonBeforeTransfer(t *testing.T) {
 	_, hs := newMirrorSync(t, remote, t.TempDir())
 	var progress []syncpkg.Progress
 	hs.Progress = func(p syncpkg.Progress) {
-		progress = append(progress, p)
+		if !p.Warning {
+			progress = append(progress, p)
+		}
 	}
 
 	prepared, err := hs.Prepare(t.Context())
