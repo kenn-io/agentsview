@@ -301,13 +301,11 @@ func (s *Server) humaDataCompact(
 		result, err := run()
 		if err != nil {
 			status := http.StatusInternalServerError
-			var statusErr huma.StatusError
-			if errors.As(err, &statusErr) {
+			if statusErr, ok := errors.AsType[huma.StatusError](err); ok {
 				status = statusErr.GetStatus()
 			}
 			var headers http.Header
-			var headersErr huma.HeadersError
-			if errors.As(err, &headersErr) {
+			if headersErr, ok := errors.AsType[huma.HeadersError](err); ok {
 				headers = headersErr.GetHeaders()
 			}
 			if stream != nil {
