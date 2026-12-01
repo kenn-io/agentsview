@@ -39,8 +39,8 @@ func TestForegroundResyncRunnerFallsBackInProcess(t *testing.T) {
 }
 
 // requireStartupMaintenanceReleased asserts that RunStartupMaintenance is no
-// longer gated: its work function must run promptly instead of blocking on the
-// startup-maintenance gate until shutdown.
+// longer gated. The timeout guards against hangs while allowing normal sync
+// polls to finish holding the engine lock.
 func requireStartupMaintenanceReleased(t *testing.T, engine *sync.Engine) {
 	t.Helper()
 	maintenanceRan := make(chan struct{})
