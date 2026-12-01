@@ -2070,3 +2070,51 @@ func TestImportClaudeAIReplace(t *testing.T) {
 		assert.Empty(t, replacedCopies(t, d, ""))
 	})
 }
+
+func failMessageWrites(t *testing.T, d *db.DB) {
+	t.Helper()
+	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
+		for _, statement := range []string{
+			`CREATE TRIGGER fail_message_insert BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT, 'disk full'); END`,
+			`CREATE TRIGGER fail_message_update BEFORE UPDATE ON messages BEGIN SELECT RAISE(ABORT, 'disk full'); END`,
+		} {
+			if _, err := tx.ExecContext(t.Context(), statement); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+}
+
+func TestImportClaudeAIFailedMessageWrite(t *testing.T) {
+	for _, existing := range []bool{false, true} {
+		t.Run(fmt.Sprintf("existing=%t", existing), func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			const id = "claude-ai:import-test-001"
+			if existing {
+				_, err := ImportClaudeAI(ctx, d, strings.NewReader(testConversationsJSON), nil)
+				require.NoError(t, err)
+			}
+			before, err := d.GetSessionFull(ctx, id)
+			require.NoError(t, err)
+			messages, err := d.GetAllMessages(ctx, id)
+			require.NoError(t, err)
+			failMessageWrites(t, d)
+			input := testConversationsJSON
+			if existing {
+				input = claudeAIConversationWithMessages(t, 4)
+			}
+			stats, err := ImportClaudeAI(ctx, d, strings.NewReader(input), nil)
+			require.NoError(t, err)
+			assert.Equal(t, 1, stats.Errors)
+			assert.Equal(t, []ImportRefusal{{SessionID: id, Reason: RefusalTransient}}, stats.Refusals)
+			after, err := d.GetSessionFull(ctx, id)
+			require.NoError(t, err)
+			assert.Equal(t, before, after)
+			afterMessages, err := d.GetAllMessages(ctx, id)
+			require.NoError(t, err)
+			assert.Equal(t, messages, afterMessages)
+		})
+	}
+}

@@ -253,6 +253,13 @@ func (s trashDuringImportStore) UpsertSession(ctx context.Context, session db.Se
 	return s.DB.UpsertSession(ctx, session)
 }
 
+func (s trashDuringImportStore) UpsertSessionWithMessages(ctx context.Context, session db.Session, msgs []db.Message) error {
+	if err := s.SoftDeleteSession(ctx, session.ID); err != nil {
+		return err
+	}
+	return s.DB.UpsertSessionWithMessages(ctx, session, msgs)
+}
+
 func (s trashDuringImportStore) WriteSessionBatchAtomic(ctx context.Context, writes []db.SessionBatchWrite, beforeCommit ...func() error) (db.SessionBatchResult, error) {
 	if err := s.SoftDeleteSession(ctx, writes[0].Session.ID); err != nil {
 		return db.SessionBatchResult{}, err
