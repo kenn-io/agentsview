@@ -69,6 +69,7 @@
 </script>
 
 <div class="terminal-settings">
+  <h4 class="subsection-title">{m.settings_terminal_title()}</h4>
   <div class="setting-row">
     <span class="setting-label">{m.settings_terminal_launch_mode()}</span>
     <SegmentedControl
@@ -127,6 +128,13 @@
 </div>
 
 <style>
+  .subsection-title {
+    margin: var(--space-5) 0 0;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+
   .terminal-settings {
     display: flex;
     flex-direction: column;
