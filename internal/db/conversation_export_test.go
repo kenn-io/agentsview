@@ -1204,9 +1204,13 @@ func TestConversationProjectionPublishesAndResumesBatches(t *testing.T) {
 	stillPending, err := d.ConversationExportPending(ctx)
 	require.NoError(t, err)
 	require.True(t, stillPending)
-	d.mu.Lock()
+	d.conversationInitMu.Lock()
+	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE sessions SET project=project WHERE id='session-000'`)
+		return err
+	}))
 	changed, err := d.ContinueConversationExportInitialization(ctx)
-	d.mu.Unlock()
+	d.conversationInitMu.Unlock()
 	require.NoError(t, err)
 	require.False(t, changed, "a reader should not wait for an initializer holding the writer")
 	_, err = d.getWriter().ExecContext(ctx, `DROP TRIGGER projection_failure`)

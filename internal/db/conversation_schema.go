@@ -141,11 +141,8 @@ func (db *DB) ConversationExportPending(ctx context.Context) (bool, error) {
 // stored archive the first time an export needs it, and reports whether this
 // call did so. Later writes maintain the projection in their own transactions.
 func (db *DB) EnsureConversationExportInitialized(ctx context.Context) (bool, error) {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-	if db.writerClosed.Load() {
-		return false, ErrWriterClosed
-	}
+	db.conversationInitMu.Lock()
+	defer db.conversationInitMu.Unlock()
 	initialized := false
 	for {
 		done, changed, err := db.initializeConversationExportBatch(ctx)
@@ -162,18 +159,23 @@ func (db *DB) EnsureConversationExportInitialized(ctx context.Context) (bool, er
 // ContinueConversationExportInitialization advances one batch when the writer
 // is idle. A running initializer already makes progress without this request.
 func (db *DB) ContinueConversationExportInitialization(ctx context.Context) (bool, error) {
-	if !db.mu.TryLock() {
+	if !db.conversationInitMu.TryLock() {
 		return false, nil
 	}
-	defer db.mu.Unlock()
-	if db.writerClosed.Load() {
-		return false, nil
-	}
+	defer db.conversationInitMu.Unlock()
 	_, changed, err := db.initializeConversationExportBatch(ctx)
+	if errors.Is(err, ErrWriterClosed) {
+		return false, nil
+	}
 	return changed, err
 }
 
 func (db *DB) initializeConversationExportBatch(ctx context.Context) (bool, bool, error) {
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	if db.writerClosed.Load() {
+		return false, false, ErrWriterClosed
+	}
 	tx, err := db.getWriter().BeginTx(ctx, nil)
 	if err != nil {
 		return false, false, err
