@@ -76,7 +76,10 @@ func captureTree(ctx context.Context, source, target string, binding RootSpec) (
 		if err != nil {
 			return err
 		}
-		file, err := captureRootFile(ctx, root, filepath.FromSlash(name), destination, binding.ID, name, info)
+		sourceName := filepath.FromSlash(name)
+		file, err := captureRootFile(ctx, root, sourceName, destination, binding.ID, name, info, func() bool {
+			return directoryIdentityUnavailable(root, sourceName)
+		})
 		if err != nil {
 			return fmt.Errorf("capture %s: %w", name, err)
 		}
@@ -106,10 +109,10 @@ func captureFile(ctx context.Context, source, target, rootID, name string, info 
 		return CaptureFile{}, err
 	}
 	defer root.Close()
-	return captureRootFile(ctx, root, filepath.Base(source), target, rootID, name, info)
+	return captureRootFile(ctx, root, filepath.Base(source), target, rootID, name, info, nil)
 }
 
-func captureRootFile(ctx context.Context, root *os.Root, source, target, rootID, name string, info os.FileInfo) (CaptureFile, error) {
+func captureRootFile(ctx context.Context, root *os.Root, source, target, rootID, name string, info os.FileInfo, identityUnavailable func() bool) (CaptureFile, error) {
 	f, err := root.Open(source)
 	if err != nil {
 		return CaptureFile{}, err
@@ -123,8 +126,9 @@ func captureRootFile(ctx context.Context, root *os.Root, source, target, rootID,
 		return CaptureFile{}, errors.New("source changed before capture")
 	}
 	if !os.SameFile(info, opened) {
-		// Directory entries on filesystems without object IDs may lack the
-		// identity that SameFile needs. Compare the rooted path's identity.
+		if identityUnavailable == nil || !identityUnavailable() {
+			return CaptureFile{}, errors.New("source changed before capture")
+		}
 		current, err := root.Lstat(source)
 		if err != nil || !current.Mode().IsRegular() || !os.SameFile(current, opened) {
 			return CaptureFile{}, errors.New("source changed before capture")
