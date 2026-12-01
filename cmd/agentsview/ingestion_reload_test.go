@@ -685,3 +685,24 @@ func TestReloadWaitsForRunningSync(t *testing.T) {
 	require.NoError(t, <-done)
 	require.Empty(t, f.engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
 }
+
+func TestReloadIntervalDoesNotDiscoverRoots(t *testing.T) {
+	database := dbtest.OpenTestDB(t)
+	root := t.TempDir()
+	startup := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}, SyncInterval: time.Second}
+	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{AgentDirs: startup.AgentDirs, Machine: "test-machine"})
+	t.Cleanup(engine.Close)
+	engine.SyncAll(t.Context(), nil)
+	writeReloadGeminiSession(t, root, "waiting")
+	next := startup
+	next.SyncInterval = 30 * time.Second
+	ingestion := newDaemonIngestion(t.Context(), startup, engine, database, server.NewIdleTracker(0, func() {}), func() (config.Config, error) { return next, nil })
+	t.Cleanup(ingestion.Stop)
+	ingestion.OpenWatcherDispatch()
+	old := ingestion.watchers
+	_, err := ingestion.Reload(t.Context())
+	require.NoError(t, err)
+	require.NotSame(t, old, ingestion.watchers)
+	assert.Equal(t, 30*time.Second, ingestion.Config().SyncInterval)
+	assert.Never(t, func() bool { return sessionImported(t, database, "gemini:waiting") }, 500*time.Millisecond, 50*time.Millisecond)
+}
