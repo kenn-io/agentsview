@@ -360,3 +360,64 @@ func TestActivityReportWaitingLauncher(t *testing.T) {
 		}
 	}
 }
+
+func TestClickHouseGetActivityReportSubagentFallsBackToParentTitle(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	store, syncer, local := newPushedStore(t)
+
+	parent := fixtureSession("parent-named", "parent-proj", "parent prompt", "2026-06-14T09:00:00Z", 2)
+	parent.EndedAt = new("2026-06-14T10:00:00Z")
+	parent.SessionName = new("auth-refactor")
+	midDeleted := fixtureSession("mid-deleted", "mid-proj", "mid prompt", "2026-06-15T09:00:00Z", 2)
+	midDeleted.EndedAt = new("2026-06-15T10:00:00Z")
+	midDeleted.RelationshipType = "subagent"
+	midDeleted.ParentSessionID = &parent.ID
+	midDeleted.SessionName = new("deleted-mid-title")
+	childUnnamed := fixtureSession("child-unnamed", "child-proj", "private child prompt", "2026-06-16T10:00:00Z", 2)
+	childUnnamed.EndedAt = new("2026-06-16T10:05:00Z")
+	childUnnamed.RelationshipType = "subagent"
+	childUnnamed.ParentSessionID = &parent.ID
+	childThroughDeleted := fixtureSession("child-through-deleted", "child-proj", "private leaf prompt", "2026-06-16T10:06:00Z", 2)
+	childThroughDeleted.EndedAt = new("2026-06-16T10:09:00Z")
+	childThroughDeleted.RelationshipType = "subagent"
+	childThroughDeleted.ParentSessionID = &midDeleted.ID
+	childNamed := fixtureSession("child-named", "child-proj", "private child prompt", "2026-06-16T10:10:00Z", 2)
+	childNamed.EndedAt = new("2026-06-16T10:15:00Z")
+	childNamed.RelationshipType = "subagent"
+	childNamed.ParentSessionID = &parent.ID
+	childNamed.SessionName = new("Audit auth handler: token checks")
+
+	for _, sess := range []db.Session{parent, midDeleted, childUnnamed, childThroughDeleted, childNamed} {
+		msgs := []db.Message{
+			fixtureMessage(sess.ID, 0, "user", "go", *sess.StartedAt),
+			fixtureMessage(sess.ID, 1, "assistant", "done", *sess.EndedAt),
+		}
+		_, err := local.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{
+			Session: sess, Messages: msgs, DataVersion: db.CurrentDataVersion(), ReplaceMessages: true,
+		}})
+		require.NoError(t, err)
+	}
+	require.NoError(t, local.SoftDeleteSession(ctx, midDeleted.ID))
+	_, err := syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+
+	q, err := activity.ResolveQuery(activity.QueryInput{
+		Preset: "day", Date: "2026-06-16", Timezone: "UTC",
+	}, time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC))
+	require.NoError(t, err)
+	filter := db.AnalyticsFilter{Timezone: "UTC"}
+	want, err := local.GetActivityReport(ctx, filter, q)
+	require.NoError(t, err)
+	got, err := store.GetActivityReport(ctx, filter, q)
+	require.NoError(t, err)
+
+	titles := make(map[string]string, len(got.BySession))
+	for _, row := range got.BySession {
+		titles[row.SessionID] = row.Title
+	}
+	assert.Equal(t, "auth-refactor", titles[childUnnamed.ID])
+	assert.Equal(t, "auth-refactor", titles[childThroughDeleted.ID])
+	assert.Equal(t, "Audit auth handler: token checks", titles[childNamed.ID])
+	assert.Equal(t, want.BySession, got.BySession)
+}

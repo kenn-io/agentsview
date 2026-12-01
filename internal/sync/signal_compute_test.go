@@ -10,6 +10,7 @@ import (
 )
 
 func TestExtractToolCallRows(t *testing.T) {
+	t.Parallel()
 	msgs := []db.Message{
 		{Ordinal: 0, Role: "user", Content: "do stuff"},
 		{
@@ -95,6 +96,7 @@ func TestExtractToolCallRows(t *testing.T) {
 }
 
 func TestExtractToolCallRowsSequenceEvidence(t *testing.T) {
+	t.Parallel()
 	msgs := []db.Message{
 		{
 			Ordinal: 8,
@@ -137,6 +139,7 @@ func TestExtractToolCallRowsSequenceEvidence(t *testing.T) {
 }
 
 func TestExtractToolCallRowsStagedSummary(t *testing.T) {
+	t.Parallel()
 	msgs := []db.Message{
 		{
 			Ordinal: 8,
@@ -176,6 +179,7 @@ func TestExtractToolCallRowsStagedSummary(t *testing.T) {
 }
 
 func TestExtractToolCallRowsRestoresSingleEventSummary(t *testing.T) {
+	t.Parallel()
 	const content = "restored event text"
 	msgs := []db.Message{{
 		Ordinal: 8,
@@ -207,6 +211,7 @@ func TestExtractToolCallRowsRestoresSingleEventSummary(t *testing.T) {
 }
 
 func TestExtractContextTokens(t *testing.T) {
+	t.Parallel()
 	msgs := []db.Message{
 		{Ordinal: 0, Role: "user"},
 		{
@@ -231,6 +236,7 @@ func TestExtractContextTokens(t *testing.T) {
 }
 
 func TestExtractCompactBoundaryOrdinals(t *testing.T) {
+	t.Parallel()
 	msgs := []db.Message{
 		{Ordinal: 0, Role: "user"},
 		{Ordinal: 1, Role: "assistant"},
@@ -246,6 +252,7 @@ func TestExtractCompactBoundaryOrdinals(t *testing.T) {
 }
 
 func TestExtractMostCommonModel(t *testing.T) {
+	t.Parallel()
 	msgs := []db.Message{
 		{Role: "user"},
 		{Role: "assistant", Model: "claude-sonnet-4-5"},
@@ -266,6 +273,7 @@ func TestExtractMostCommonModel(t *testing.T) {
 }
 
 func TestExtractLastMessageRole(t *testing.T) {
+	t.Parallel()
 	msgs := []db.Message{
 		{Ordinal: 0, Role: "user", Content: "hi"},
 		{Ordinal: 1, Role: "assistant", Content: "hello"},
@@ -282,6 +290,7 @@ func TestExtractLastMessageRole(t *testing.T) {
 }
 
 func TestComputeSignalsFromMessages_Errors(t *testing.T) {
+	t.Parallel()
 	// Session with a final tool failure: outcome should be
 	// "errored" (recent enough to be pending), penalties should
 	// reflect the failure streak, and HasToolCalls is true.
@@ -331,6 +340,7 @@ func TestComputeSignalsFromMessages_Errors(t *testing.T) {
 }
 
 func TestComputeSignalsFromMessages_ProviderFailureStatuses(t *testing.T) {
+	t.Parallel()
 	msgs := []db.Message{{Ordinal: 1, Role: "assistant", ToolCalls: []db.ToolCall{
 		{ToolName: "Read", Category: "Read", ResultEvents: []db.ToolResultEvent{{Status: "error"}}},
 		{ToolName: "Read", Category: "Read", ResultEvents: []db.ToolResultEvent{{Status: "denied"}}},
@@ -341,6 +351,7 @@ func TestComputeSignalsFromMessages_ProviderFailureStatuses(t *testing.T) {
 }
 
 func TestComputeSignalsFromMessages_ExplicitBoundariesOverrideHeuristic(t *testing.T) {
+	t.Parallel()
 	// Two explicit boundaries should win over zero token-drops.
 	sess := db.Session{ID: "s1", MessageCount: 5}
 	msgs := []db.Message{
@@ -355,6 +366,7 @@ func TestComputeSignalsFromMessages_ExplicitBoundariesOverrideHeuristic(t *testi
 }
 
 func TestSignalsIgnoreToolResultPrompts(t *testing.T) {
+	t.Parallel()
 	messages := []db.Message{
 		{Ordinal: 0, Role: "user", Content: "help"},
 		{Ordinal: 1, Role: "assistant", Content: "Finished successfully."},

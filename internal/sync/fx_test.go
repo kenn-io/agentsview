@@ -11,6 +11,7 @@ import (
 )
 
 func TestFxSyncCompanionChangesAndCompaction(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dir := filepath.Join(root, "sync-session")
 	require.NoError(t, os.MkdirAll(dir, 0o755))

@@ -78,7 +78,7 @@ func (m machineIdentities) origin(machine, archiveID string) string {
 	return machine
 }
 
-func loadReportingMachineIdentity(ctx context.Context, tx *sql.Tx, schema int, s *reportingExportSource) error {
+func loadReportingMachineIdentity(ctx context.Context, tx *sql.Tx, schema int, reporting string, s *reportingExportSource) error {
 	if !export.IsJointReportingSchema(schema) {
 		return errors.New("machine snapshots require reporting schema 5 or 6")
 	}
@@ -89,7 +89,7 @@ func loadReportingMachineIdentity(ctx context.Context, tx *sql.Tx, schema int, s
 	if ids.local == "" {
 		return errors.New("machine snapshots require recorded installation identity; run agentsview source sync first")
 	}
-	s.localMachineID, s.machineAliases = ids.local, ids.aliases
+	s.localMachineID, s.machineAliases, s.reportingMachineID = ids.local, ids.aliases, reporting
 	return nil
 }
 
@@ -142,7 +142,7 @@ func (s reportingDaySource) origin(session activity.SessionMeta, schema int, rep
 func (s reportingDaySource) machineID(machine string, schema int) string {
 	machine = machineIdentities{local: s.localMachineID, aliases: s.machineAliases}.origin(machine, s.archiveID)
 	if export.IsAccountReportingSchema(schema) && (strings.HasPrefix(machine, cursorAccountPrefix) || strings.HasPrefix(machine, "machine:") ||
-		schema == export.ReportingCursorSchemaVersion && strings.HasPrefix(machine, codexCloudAccountPrefix)) {
+		export.IsCursorReportingSchema(schema) && strings.HasPrefix(machine, codexCloudAccountPrefix)) {
 		digest := sha256.Sum256([]byte(machine))
 		return "machine:" + hex.EncodeToString(digest[:])
 	}

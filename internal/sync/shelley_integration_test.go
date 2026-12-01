@@ -180,6 +180,7 @@ func mainConvoMsgs() []shelleyMsg {
 }
 
 func TestSyncSingleSessionShelleyUsesVirtualSourcePath(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dbPath := createShelleyMainDB(t, dir)
 
@@ -201,6 +202,7 @@ func TestSyncSingleSessionShelleyUsesVirtualSourcePath(t *testing.T) {
 }
 
 func TestSyncSingleSessionShelleyForceRewritesUnchangedSession(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dbPath := createShelleyMainDB(t, dir)
 
@@ -225,6 +227,7 @@ func TestSyncSingleSessionShelleyForceRewritesUnchangedSession(t *testing.T) {
 }
 
 func TestSyncPathsShelleyDeletedPhysicalDBPreservesSessions(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dbPath := createShelleyMainDB(t, dir)
 
@@ -248,6 +251,7 @@ func TestSyncPathsShelleyDeletedPhysicalDBPreservesSessions(t *testing.T) {
 // conversation's updated_at, not fall through to os.Stat (which fails on a
 // virtual path and returns 0, which the watcher reads as "source gone").
 func TestSourceMtimeShelleyResolvesVirtualPath(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	createShelleyMainDB(t, dir)
 
@@ -257,6 +261,7 @@ func TestSourceMtimeShelleyResolvesVirtualPath(t *testing.T) {
 }
 
 func TestShelleySyncAllAndResyncAllArchiveBehavior(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dbPath := createShelleyMainDB(t, dir)
 	seedShelleyConvo(t, dbPath, "cAUX1", "aux", "/home/u/dev/app",
@@ -328,6 +333,7 @@ func TestShelleySyncAllAndResyncAllArchiveBehavior(t *testing.T) {
 }
 
 func TestSyncShelleyRemotePathRewriterSkip(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dbPath := createShelleyMainDB(t, dir)
 
@@ -379,6 +385,7 @@ func TestSyncShelleyRemotePathRewriterSkip(t *testing.T) {
 // updated_at), a re-sync fully replaces the session's messages rather
 // than appending duplicates.
 func TestSyncShelleyForceReplaceOnInPlaceUpdate(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dbPath := createShelleyDB(t, dir)
 	seedShelleyConvo(t, dbPath, "cMAIN1", "main", "/home/u/dev/app",
@@ -426,6 +433,7 @@ func TestSyncShelleyForceReplaceOnInPlaceUpdate(t *testing.T) {
 // ListSessionsModifiedBetween would treat it as future. The stored
 // file_mtime must equal the conversation's real updated_at instant.
 func TestSyncShelleyStoresRealTimestamp(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dbPath := createShelleyDB(t, dir)
 	const updatedAt = "2026-06-15T10:00:05Z"
@@ -451,6 +459,7 @@ func TestSyncShelleyStoresRealTimestamp(t *testing.T) {
 // detects it, so a re-sync replaces the stored transcript instead of
 // skipping it as unchanged.
 func TestSyncShelleySameSecondInPlaceRewrite(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dbPath := createShelleyDB(t, dir)
 	seedShelleyConvo(t, dbPath, "cMAIN1", "main", "/home/u/dev/app",
@@ -530,6 +539,7 @@ func TestSyncShelleySameSecondInPlaceRewrite(t *testing.T) {
 // must change the stored fingerprint so the bulk skip re-parses the
 // conversation and refreshes session metadata.
 func TestSyncShelleySameSecondMetadataRewrite(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dbPath := createShelleyDB(t, dir)
 	seedShelleyConvo(t, dbPath, "cMAIN1", "main", "/home/u/dev/app",
@@ -592,6 +602,7 @@ func TestSyncShelleySameSecondMetadataRewrite(t *testing.T) {
 // real content digest detects it, so the re-sync must replace the stored
 // transcript rather than skip it.
 func TestSyncShelleyLengthPreservingRewrite(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dbPath := createShelleyDB(t, dir)
 	seedShelleyConvo(t, dbPath, "cMAIN1", "main", "/home/u/dev/app",

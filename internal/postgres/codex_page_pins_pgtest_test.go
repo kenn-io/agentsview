@@ -68,7 +68,7 @@ func TestCodexPageUpgradePreservesPostgresPins(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, before, 1)
 			if tc.name == "page_only" || tc.name == "other_owner" {
-				_, err = syncer.pg.ExecContext(ctx, `INSERT INTO commit_links (session_id,sha,branch,subject,repository,message_ordinal,call_index,tool_use_id,committed_at,turn_ordinal,turn_text,project,retained) VALUES ($1,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','','','',0,0,'','',0,'prompt','',false),($1,'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb','','','',0,0,'','',NULL,'','',true)`, thread)
+				_, err = syncer.pg.ExecContext(ctx, `INSERT INTO commit_links (session_id,sha,branch,subject,repository,message_ordinal,call_index,tool_use_id,committed_at,turn_ordinal,turn_text,project,retained) VALUES ($1,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','','','',0,-1,'','',0,'prompt','',false),($1,'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb','','','',-1,-1,'','',NULL,'','',true)`, thread)
 				require.NoError(t, err)
 			}
 			if tc.name == "missing_unpinned_page" || tc.name == "filtered_unpinned_page" {

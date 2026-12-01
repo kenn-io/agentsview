@@ -74,7 +74,7 @@ func TestPGPurgeKeepsMissingCommitLinks(t *testing.T) {
 				assert.Equal(t, "abc1234567890123456789012345678901234567", links.Commits[0].SHA)
 				assert.True(t, links.Commits[0].Missing)
 				assert.Nil(t, links.Commits[0].Turn)
-				matches, err := store.CommitSessionLinks(ctx, []string{"abc1234567890123456789012345678901234567"})
+				matches, err := store.CommitSessionLinks(ctx, []string{"abc1234567890123456789012345678901234567"}, "")
 				require.NoError(t, err)
 				assert.Contains(t, matches.Commits[0].Links, links.Commits[0])
 				var ordinal sql.NullInt64
@@ -117,8 +117,8 @@ func TestPGCommitLinkParity(t *testing.T) {
 	// The rollout marker must republish sessions whose cursor already exists.
 	_, err = pg.ExecContext(ctx, `UPDATE commit_links SET turn_text='damaged' WHERE session_id='commit-live'`)
 	require.NoError(t, err)
-	require.NoError(t, local.SetSyncState(ctx, "pg_commit_links_backfill_v2", ""))
-	require.NoError(t, local.SetSyncState(ctx, "pg_commit_links_backfill_v1", "1"))
+	require.NoError(t, local.SetSyncState(ctx, "pg_commit_links_backfill_v3", ""))
+	require.NoError(t, local.SetSyncState(ctx, "pg_commit_links_backfill_v2", "1"))
 	result, err := syncer.Push(ctx, false, nil)
 	require.NoError(t, err)
 	assert.Zero(t, result.Errors)
@@ -132,9 +132,9 @@ func TestPGCommitLinkParity(t *testing.T) {
 	gotDeleted, err := store.SessionCommitLinks(ctx, "commit-delete")
 	require.NoError(t, err)
 	assert.Equal(t, wantDeleted, gotDeleted)
-	wantLookup, err := local.CommitSessionLinks(ctx, []string{"abc1234567890123456789012345678901234567"})
+	wantLookup, err := local.CommitSessionLinks(ctx, []string{"abc1234567890123456789012345678901234567"}, "")
 	require.NoError(t, err)
-	gotLookup, err := store.CommitSessionLinks(ctx, []string{"abc1234567890123456789012345678901234567"})
+	gotLookup, err := store.CommitSessionLinks(ctx, []string{"abc1234567890123456789012345678901234567"}, "")
 	require.NoError(t, err)
 	assert.Equal(t, wantLookup, gotLookup)
 	// Refresh retained metadata, including an already retained row.
@@ -182,7 +182,7 @@ func TestPGCommitLinksBeforeUpgradePush(t *testing.T) {
 	require.NoError(t, err)
 	_, err = store.SessionCommitLinks(ctx, "commit-live")
 	require.ErrorIs(t, err, db.ErrCommitLinksUnavailable)
-	_, err = store.CommitSessionLinks(ctx, []string{"abc1234"})
+	_, err = store.CommitSessionLinks(ctx, []string{"abc1234"}, "")
 	require.ErrorIs(t, err, db.ErrCommitLinksUnavailable)
 }
 
@@ -242,7 +242,7 @@ func TestPGCommitLinksRemovedWithDeletedSession(t *testing.T) {
 	dbtest.SeedCommitLinks(t, local)
 	_, err := syncer.Push(ctx, true, nil)
 	require.NoError(t, err)
-	_, err = pg.ExecContext(ctx, `INSERT INTO commit_links (session_id,sha,branch,subject,repository,message_ordinal,call_index,tool_use_id,committed_at,turn_ordinal,turn_text,project,retained) VALUES ('commit-live','ffffffffffffffffffffffffffffffffffffffff','','legacy','',0,0,'','',NULL,'','',true)`)
+	_, err = pg.ExecContext(ctx, `INSERT INTO commit_links (session_id,sha,branch,subject,repository,message_ordinal,call_index,tool_use_id,committed_at,turn_ordinal,turn_text,project,retained) VALUES ('commit-live','ffffffffffffffffffffffffffffffffffffffff','','legacy','',-1,-1,'','',NULL,'','',true)`)
 	require.NoError(t, err)
 	require.NoError(t, local.DeleteSession(ctx, "commit-live"))
 	_, err = syncer.Push(ctx, true, nil)
@@ -251,4 +251,97 @@ func TestPGCommitLinksRemovedWithDeletedSession(t *testing.T) {
 	require.NoError(t, pg.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE NOT retained),count(*) FILTER (WHERE retained) FROM commit_links WHERE session_id='commit-live'`).Scan(&live, &retained))
 	require.Zero(t, live)
 	require.Equal(t, 1, retained)
+}
+
+func TestPGUpgradeCleansRetainedTranscriptLinksAndRefreshesOrigin(t *testing.T) {
+	t.Parallel()
+	syncer, local, pg, ctx := newSessionProvenancePushSync(t, "agentsview")
+	dbtest.SeedCommitLinks(t, local)
+	_, err := syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	store, err := NewStore(t.Context(), testPGURL(t), syncer.schema, true)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, store.Close()) }()
+
+	// Purge commit-live in PostgreSQL while keeping it locally, and delete
+	// commit-delete locally, then simulate pre-upgrade PostgreSQL state:
+	// retained trailer rows with empty origin plus retained 40-char abbreviated
+	// SHA-256 transcript rows (call_index >= 0), plus an unrelated legacy
+	// retained trailer row unknown to this archive.
+	require.NoError(t, store.SoftDeleteSession(ctx, "commit-live"))
+	_, err = store.DeleteSessionIfTrashed(ctx, "commit-live")
+	require.NoError(t, err)
+	require.NoError(t, local.DeleteSession(ctx, "commit-delete"))
+	_, err = syncer.Push(ctx, true, nil)
+	require.NoError(t, err)
+
+	const (
+		fullSHA        = "abc1234567890123456789012345678901234567"
+		abbrevSHA256A  = "1111111111111111111111111111111111111111"
+		abbrevSHA256B  = "2222222222222222222222222222222222222222"
+		legacyOtherSHA = "3333333333333333333333333333333333333333"
+		origin         = "github.com/example/commit-repo"
+	)
+	_, err = pg.ExecContext(ctx, `DELETE FROM retained_commit_links`)
+	require.NoError(t, err)
+	_, err = pg.ExecContext(ctx, `UPDATE commit_links SET origin='' WHERE session_id='commit-live'`)
+	require.NoError(t, err)
+	_, err = pg.ExecContext(ctx, `INSERT INTO commit_links (session_id,sha,branch,subject,repository,origin,message_ordinal,call_index,tool_use_id,committed_at,turn_ordinal,turn_text,project,retained) VALUES
+		('commit-live',$1,'main','Abbreviated SHA-256','/work/commit-repo','',1,0,'call-1','2026-01-01T00:01:00Z',NULL,'','commit-project',true),
+		('commit-delete',$2,'main','Save the change','/work/commit-repo','',-1,-1,'','2026-01-01T00:01:00Z',NULL,'','commit-project',true),
+		('commit-delete',$3,'main','Abbreviated SHA-256','/work/commit-repo','',1,0,'call-2','2026-01-01T00:01:00Z',NULL,'','commit-project',true),
+		('legacy-only',$4,'main','Legacy trailer','/work/legacy','',-1,-1,'','2026-01-01T00:01:00Z',NULL,'','commit-project',true)`,
+		abbrevSHA256A, fullSHA, abbrevSHA256B, legacyOtherSHA)
+	require.NoError(t, err)
+	require.NoError(t, local.SetSyncState(ctx, "pg_commit_links_backfill_v3", ""))
+	require.NoError(t, local.SetSyncState(ctx, "pg_commit_links_backfill_v2", "1"))
+
+	result, err := syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	assert.Zero(t, result.Errors)
+
+	// Deleted sessions must not be restored to sessions.
+	var restored int
+	require.NoError(t, pg.QueryRowContext(ctx, `SELECT count(*) FROM sessions WHERE id IN ('commit-live','commit-delete')`).Scan(&restored))
+	assert.Zero(t, restored)
+
+	// Retained transcript rows must be physically removed from commit_links.
+	var transcriptRows int
+	require.NoError(t, pg.QueryRowContext(ctx, `SELECT count(*) FROM commit_links WHERE sha IN ($1,$2)`, abbrevSHA256A, abbrevSHA256B).Scan(&transcriptRows))
+	assert.Zero(t, transcriptRows)
+
+	for _, id := range []string{"commit-live", "commit-delete"} {
+		links, err := store.SessionCommitLinks(ctx, id)
+		require.NoError(t, err)
+		require.Len(t, links.Commits, 1, "session=%s", id)
+		assert.Equal(t, fullSHA, links.Commits[0].SHA)
+		assert.Equal(t, origin, links.Commits[0].Origin)
+		assert.Equal(t, "trailer", links.Commits[0].Source)
+		assert.True(t, links.Commits[0].Missing)
+		assert.Nil(t, links.Commits[0].Turn)
+	}
+
+	// Origin-scoped lookups must match both deleted sessions and omit abbreviated rows.
+	matches, err := store.CommitSessionLinks(ctx, []string{fullSHA, abbrevSHA256A, abbrevSHA256B}, origin)
+	require.NoError(t, err)
+	require.Len(t, matches.Commits, 3)
+	var matchedSessions []string
+	for _, link := range matches.Commits[0].Links {
+		if link.SessionID == "commit-live" || link.SessionID == "commit-delete" {
+			matchedSessions = append(matchedSessions, link.SessionID)
+			assert.True(t, link.Missing)
+			assert.Nil(t, link.Turn)
+		}
+	}
+	assert.ElementsMatch(t, []string{"commit-live", "commit-delete"}, matchedSessions)
+	assert.Empty(t, matches.Commits[1].Links)
+	assert.Empty(t, matches.Commits[2].Links)
+
+	// Genuine legacy trailer links unknown to this archive must survive.
+	legacy, err := store.SessionCommitLinks(ctx, "legacy-only")
+	require.NoError(t, err)
+	require.Len(t, legacy.Commits, 1)
+	assert.Equal(t, legacyOtherSHA, legacy.Commits[0].SHA)
+	assert.True(t, legacy.Commits[0].Missing)
+	assert.Nil(t, legacy.Commits[0].Turn)
 }

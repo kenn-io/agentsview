@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -1181,7 +1180,34 @@ func (d *DB) CopyCommitTrailersFrom(ctx context.Context, sourcePath string) erro
 		return err
 	}
 	if hasTrailers {
-		if _, err := conn.ExecContext(ctx, `INSERT OR IGNORE INTO commit_trailers SELECT * FROM old_db.commit_trailers`); err != nil {
+		colRows, err := conn.QueryContext(ctx, `SELECT name FROM pragma_table_info('commit_trailers', 'old_db')`)
+		if err != nil {
+			return fmt.Errorf("inspecting commit trailers columns: %w", err)
+		}
+		defer colRows.Close()
+		hasOrigin := false
+		for colRows.Next() {
+			var name string
+			if err := colRows.Scan(&name); err != nil {
+				return fmt.Errorf("scanning commit trailers column: %w", err)
+			}
+			switch name {
+			case "session_id", "sha", "branch", "subject", "repository", "committed_at", "project":
+			case "origin":
+				hasOrigin = true
+			default:
+				return fmt.Errorf("copying commit trailers: unsupported column %q", name)
+			}
+		}
+		if err := colRows.Err(); err != nil {
+			return fmt.Errorf("reading commit trailers columns: %w", err)
+		}
+		colRows.Close()
+		originExpr := "''"
+		if hasOrigin {
+			originExpr = "origin"
+		}
+		if _, err := conn.ExecContext(ctx, `INSERT OR IGNORE INTO commit_trailers (session_id,sha,branch,subject,repository,origin,committed_at,project) SELECT session_id,sha,branch,subject,repository,`+originExpr+`,committed_at,project FROM old_db.commit_trailers WHERE length(sha) IN (40,64) AND sha NOT GLOB '*[^0-9a-f]*'`); err != nil {
 			return fmt.Errorf("copying commit trailers: %w", err)
 		}
 	}
@@ -1303,21 +1329,6 @@ func (d *DB) CopyExcludedSessionsFrom(
 			}
 		}
 	}
-	if d.ArchiveContent() == config.ArchiveContentFull {
-		var hasLinks bool
-		if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM old_db.sqlite_master WHERE type='table' AND name='commit_links')`).Scan(&hasLinks); err != nil {
-			return err
-		}
-		if hasLinks {
-			if _, err := conn.ExecContext(ctx, `INSERT OR IGNORE INTO commit_links
-    (session_id,sha,branch,subject,repository,message_ordinal,call_index,tool_use_id,committed_at,project)
-    SELECT l.session_id,l.sha,l.branch,l.subject,l.repository,l.message_ordinal,l.call_index,l.tool_use_id,l.committed_at,l.project
-    FROM old_db.commit_links l WHERE NOT EXISTS (SELECT 1 FROM old_db.sessions s WHERE s.id=l.session_id)`); err != nil {
-				return fmt.Errorf("copying excluded commit links: %w", err)
-			}
-		}
-	}
-
 	return nil
 }
 
@@ -2227,6 +2238,9 @@ func (d *DB) CopySessionMetadataFrom(
 	if err := restoreBranchPushLinksTx(ctx, tx); err != nil {
 		return err
 	}
+	if err := copyRepositoryTouchEvidence(ctx, tx, d.usageOnlyStorage()); err != nil {
+		return fmt.Errorf("copying repository touches: %w", err)
+	}
 	return tx.Commit()
 }
 
@@ -2732,7 +2746,7 @@ FROM old_db.branch_pushes p JOIN `+tempIDsTable+` copied ON copied.source_id=p.s
 		toolCallCols = append(toolCallCols, "call_index")
 		toolCallSelect = append(toolCallSelect, "NULL")
 	}
-	for _, column := range []string{"observed_outcome", "observed_repeat", "sequence_ending"} {
+	for _, column := range []string{"observed_outcome", "observed_repeat", "sequence_ending", "repository_touches"} {
 		toolCallCols = append(toolCallCols, column)
 		if oldDBHasColumn(ctx, tx, "tool_calls", column) {
 			toolCallSelect = append(toolCallSelect, "otc."+column)
@@ -2793,15 +2807,6 @@ FROM old_db.branch_pushes p JOIN `+tempIDsTable+` copied ON copied.source_id=p.s
 			return fmt.Errorf(
 				"copying tool_result_events: %w", err,
 			)
-		}
-	}
-
-	if oldDBHasTable(ctx, tx, "commit_links") {
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO commit_links
-   (session_id,sha,branch,subject,repository,message_ordinal,call_index,tool_use_id,committed_at,project)
-   SELECT `+sessionID+`,sha,branch,subject,repository,message_ordinal,call_index,tool_use_id,committed_at,project
-   FROM old_db.commit_links WHERE session_id IN (SELECT source_id FROM `+tempIDsTable+`)`); err != nil {
-			return fmt.Errorf("copying commit links: %w", err)
 		}
 	}
 

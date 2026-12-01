@@ -337,6 +337,9 @@ func (db *DB) commitStagedDerivedStateAndCheckpoint(
 		return err
 	}
 
+	if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
+		return err
+	}
 	if err := reconcileConversationMessagesTx(tx, sessionID, msgs, true, false); err != nil {
 		return err
 	}
@@ -466,7 +469,22 @@ func (db *DB) replaceSessionContentStaged(
 	}
 	var pendingRecallRevocations recallEvidenceRevocationEvents
 
-	if err := reconcileConversationMessagesTx(tx, sessionID, msgs, true, false); err != nil {
+	if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
+		return err
+	}
+	// The floor compares message rows only; loading tool content would undo
+	// the bounded memory staging exists for.
+	var stored []Message
+	active, err := conversationExportActiveTx(tx)
+	if err != nil {
+		return err
+	}
+	if hadStoredContent && active {
+		if stored, err = sessionMessageRowsTx(ctx, tx, sessionID); err != nil {
+			return err
+		}
+	}
+	if err := reconcileRewrittenConversationTx(tx, sessionID, stored, msgs, false); err != nil {
 		return err
 	}
 	if err := replaceSessionMessagesTxStaged(
@@ -668,7 +686,8 @@ func replaceSessionMessagesTxStaged(
 				SkillName:         m.ToolCalls[callIdx].SkillName,
 				SubagentSessionID: m.ToolCalls[callIdx].SubagentSessionID,
 				FilePath:          m.ToolCalls[callIdx].FilePath,
-				CallIndex:         callIdx,
+				CallIndex:         repositoryTouchCallIndex(callIdx, m.ToolCalls[callIdx]),
+				RepositoryTouches: m.ToolCalls[callIdx].RepositoryTouches, usageTouchCandidate: m.ToolCalls[callIdx].usageTouchCandidate, usageRebuildTouch: m.ToolCalls[callIdx].usageRebuildTouch,
 			}
 			occurrence := callOccurrences[tc.ToolUseID]
 			callOccurrences[tc.ToolUseID] = occurrence + 1

@@ -1,16 +1,19 @@
 package sync
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -33,9 +36,125 @@ func forkReviewEngine(t *testing.T, stage int64, agent parser.AgentType) (*Engin
 	return e, d, cp, pp, meta
 }
 
+func TestCodexForkTouchRecovery(t *testing.T) {
+	for _, stage := range []int64{1, 1 << 30} {
+		for _, tc := range []struct {
+			name                      string
+			policy                    config.ArchiveContent
+			patch, shortened, tracked bool
+			callID                    string
+		}{
+			{"full replay", config.ArchiveContentFull, false, false, true, ""},
+			{"usage replay", config.ArchiveContentUsage, false, false, true, ""},
+			{"usage patch replay", config.ArchiveContentUsage, true, false, true, ""},
+			{"usage shortened tracked", config.ArchiveContentUsage, false, true, true, "call"},
+			{"usage shortened tracked no ID", config.ArchiveContentUsage, false, true, true, ""},
+			{"full to usage shortened tracked", config.ArchiveContentFull, false, true, true, "call"},
+		} {
+			t.Run(fmt.Sprintf("%d/%s", stage, tc.name), func(t *testing.T) {
+				e, d, cp, pp, meta := forkReviewEngine(t, stage, parser.AgentCodex)
+				d.SetArchiveContent(tc.policy)
+				checkout := filepath.Join(t.TempDir(), "app")
+				if tc.tracked {
+					require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
+					e.disableProjectDiscovery = false
+					require.NoError(t, os.MkdirAll(filepath.Join(checkout, ".git"), 0o755))
+					require.NoError(t, os.WriteFile(filepath.Join(checkout, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/app.git\n"), 0o644))
+				}
+				turn := testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime)
+				user := testjsonl.CodexMsgJSON("user", "work", forkReviewTime)
+				call := testjsonl.CodexFunctionCallWithCallIDJSON("read_file", tc.callID, fmt.Sprintf(`{"file_path":%q}`, filepath.Join(checkout, "file")), forkReviewTime)
+				if tc.patch {
+					patch := fmt.Sprintf("*** Begin Patch\n*** Update File: %s\n@@\n-old\n+new\n*** Update File: %s\n@@\n-old\n+new\n*** End Patch", filepath.Join(t.TempDir(), "outside"), filepath.Join(checkout, "file"))
+					call = testjsonl.CodexFunctionCallWithCallIDJSON("apply_patch", "", map[string]any{"patch": patch}, forkReviewTime)
+				}
+				replay := ""
+				child := testjsonl.JoinJSONL(turn, user, call, testjsonl.CodexTokenCountJSON(forkReviewTime, 20, 5, 0))
+				if !tc.shortened {
+					replay = testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "parent-turn", forkReviewTime), testjsonl.CodexMsgJSON("assistant", "parent answer", forkReviewTime))
+					child = testjsonl.JoinJSONL(turn, call, testjsonl.CodexTokenCountJSON(forkReviewTime, 20, 5, 0))
+				}
+				require.NoError(t, os.WriteFile(cp, []byte(meta+replay+child), 0o600))
+				require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
+				if tc.name == "full to usage shortened tracked" {
+					d.SetArchiveContent(config.ArchiveContentUsage)
+				}
+				if tc.tracked {
+					require.NoError(t, os.Remove(filepath.Join(checkout, ".git", "config")))
+					require.NoError(t, os.Remove(filepath.Join(checkout, ".git")))
+					require.NoError(t, os.Remove(checkout))
+				}
+				if tc.shortened {
+					require.NoError(t, os.WriteFile(cp, []byte(meta+testjsonl.JoinJSONL(turn, user)), 0o600))
+				}
+				if tc.name == "full to usage shortened tracked" {
+					require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+forkReviewChild))
+					require.NoError(t, os.WriteFile(cp, []byte(meta+child), 0o600))
+				}
+				require.NoError(t, os.WriteFile(pp, []byte(testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(forkReviewParent, "/work/project", "user", forkReviewTime))+replay), 0o600))
+				require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+forkReviewChild))
+				usage, err := d.GetSessionUsage(t.Context(), "codex:"+forkReviewChild, true)
+				require.NoError(t, err)
+				require.NotNil(t, usage)
+				assert.Equal(t, 5, usage.TotalOutputTokens)
+				if tc.tracked {
+					ordinal := 0
+					if tc.shortened {
+						ordinal = 1
+					}
+					assert.Contains(t, storedRepositoryTouches(t, d, "codex:"+forkReviewChild)[ordinal], "example.com/app")
+				}
+				if tc.name == "full to usage shortened tracked" {
+					date := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+					day, err := d.ExportReportingDay(t.Context(), db.ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
+					require.NoError(t, err)
+					require.Len(t, day.Hours[10].Usage.ByProject, 1)
+					entry := day.Hours[10].Joint.Projects[day.Hours[10].Usage.ByProject[0].ProjectKey]
+					require.NotNil(t, entry.Identity)
+					assert.Equal(t, "example.com/app", entry.Identity.NormalizedRemote)
+				}
+			})
+		}
+	}
+	t.Run("rebuild with saved touch", func(t *testing.T) {
+		for _, stage := range []int64{1, 1 << 30} {
+			t.Run(strconv.FormatInt(stage, 10), func(t *testing.T) {
+				e, d, cp, pp, meta := forkReviewEngine(t, stage, parser.AgentCodex)
+				d.SetArchiveContent(config.ArchiveContentUsage)
+				require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
+				e.disableProjectDiscovery = false
+				checkout := filepath.Join(t.TempDir(), "app")
+				require.NoError(t, os.MkdirAll(filepath.Join(checkout, ".git"), 0o755))
+				require.NoError(t, os.WriteFile(filepath.Join(checkout, ".git", "config"), []byte("[remote \"origin\"]\nurl = https://example.com/app.git\n"), 0o644))
+				turn := testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime)
+				user := testjsonl.CodexMsgJSON("user", "work", forkReviewTime)
+				call := testjsonl.CodexFunctionCallWithCallIDJSON("read_file", "call", fmt.Sprintf(`{"file_path":%q}`, filepath.Join(checkout, "file")), forkReviewTime)
+				require.NoError(t, os.WriteFile(cp, []byte(meta+testjsonl.JoinJSONL(turn, user, call, testjsonl.CodexTokenCountJSON(forkReviewTime, 20, 5, 0))), 0o600))
+				require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
+				require.NoError(t, os.Remove(cp))
+				stats := e.ResyncAll(t.Context(), nil)
+				require.True(t, stats.ArchiveRebuilt)
+				require.NoError(t, os.Remove(filepath.Join(checkout, ".git", "config")))
+				require.NoError(t, os.Remove(filepath.Join(checkout, ".git")))
+				require.NoError(t, os.Remove(checkout))
+				require.NoError(t, os.WriteFile(cp, []byte(meta+testjsonl.JoinJSONL(turn, user)), 0o600))
+				require.NoError(t, os.WriteFile(pp, []byte(testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(forkReviewParent, "/work/project", "user", forkReviewTime))), 0o600))
+				require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), "codex:"+forkReviewChild))
+				usage, err := d.GetSessionUsage(t.Context(), "codex:"+forkReviewChild, true)
+				require.NoError(t, err)
+				require.NotNil(t, usage)
+				assert.Equal(t, 5, usage.TotalOutputTokens)
+				assert.Contains(t, storedRepositoryTouches(t, d, "codex:"+forkReviewChild)[1], "example.com/app")
+			})
+		}
+	})
+}
+
 func TestCodexForkReviewContentIdentity(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []int64{1, 1 << 30} {
 		t.Run(strconv.FormatInt(stage, 10), func(t *testing.T) {
+			t.Parallel()
 			e, d, cp, pp, meta := forkReviewEngine(t, stage, parser.AgentCodex)
 			turn := testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime))
 			require.NoError(t, os.WriteFile(cp, []byte(meta+turn+testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("assistant", "archived answer", forkReviewTime), testjsonl.CodexTokenCountJSON(forkReviewTime, 20, 5, 0))), 0o600))
@@ -58,6 +177,7 @@ func TestCodexForkReviewContentIdentity(t *testing.T) {
 }
 
 func TestCodexForkReviewSharedTraeXOrigin(t *testing.T) {
+	t.Parallel()
 	e, d, cp, _, meta := forkReviewEngine(t, 1, parser.AgentTraeX)
 	body := meta + testjsonl.JoinJSONL(
 		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime),
@@ -73,6 +193,7 @@ func TestCodexForkReviewSharedTraeXOrigin(t *testing.T) {
 }
 
 func TestCodexForkReviewNormalizedIdentity(t *testing.T) {
+	t.Parallel()
 	e, d, cp, _, meta := forkReviewEngine(t, 1, parser.AgentCodex)
 	body := meta + testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime), testjsonl.CodexMsgJSON("assistant", "answer\x00text", forkReviewTime))
 	require.NoError(t, os.WriteFile(cp, []byte(body), 0o600))
@@ -83,8 +204,10 @@ func TestCodexForkReviewNormalizedIdentity(t *testing.T) {
 }
 
 func TestCodexForkReviewRecoveryKeepsBorrowedMetadata(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []int64{1, 1 << 30} {
 		t.Run(strconv.FormatInt(stage, 10), func(t *testing.T) {
+			t.Parallel()
 			e, d, cp, pp, meta := forkReviewEngine(t, stage, parser.AgentCodex)
 			prefix := meta + testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime), testjsonl.CodexFunctionCallJSON("exec_command", "", forkReviewTime))
 			require.NoError(t, os.WriteFile(cp, []byte(prefix+testjsonl.JoinJSONL(testjsonl.CodexFunctionCallOutputJSON("call_test", "saved output", forkReviewTime), testjsonl.CodexTokenCountJSON(forkReviewTime, 20, 5, 0))), 0o600))
@@ -105,8 +228,10 @@ func TestCodexForkReviewRecoveryKeepsBorrowedMetadata(t *testing.T) {
 }
 
 func TestCodexForkReviewMergesResultEvents(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []int64{1, 1 << 30} {
 		t.Run(strconv.FormatInt(stage, 10), func(t *testing.T) {
+			t.Parallel()
 			e, d, cp, _, meta := forkReviewEngine(t, stage, parser.AgentCodex)
 			prefix := meta + testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime), testjsonl.CodexFunctionCallJSON("exec_command", "", forkReviewTime))
 			for _, output := range []string{"old output", "fresh output", "fresh output", "newest output"} {
@@ -128,6 +253,7 @@ func TestCodexForkReviewMergesResultEvents(t *testing.T) {
 }
 
 func TestCodexForkReviewRetainedActivityBounds(t *testing.T) {
+	t.Parallel()
 	e, d, cp, _, meta := forkReviewEngine(t, 1, parser.AgentCodex)
 	const later = "2026-09-01T11:00:00Z"
 	require.NoError(t, os.WriteFile(cp, []byte(meta+testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", later), testjsonl.CodexMsgJSON("user", "saved prompt", later))), 0o600))
@@ -142,9 +268,11 @@ func TestCodexForkReviewRetainedActivityBounds(t *testing.T) {
 }
 
 func TestCodexForkReviewHealthySkipsArchivedPayload(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []int64{1, 1 << 30} {
 		for _, ordinalUsage := range []bool{false, true} {
 			t.Run(strconv.FormatInt(stage, 10)+"/ordinalUsage="+strconv.FormatBool(ordinalUsage), func(t *testing.T) {
+				t.Parallel()
 				e, d, cp, pp, meta := forkReviewEngine(t, stage, parser.AgentCodex)
 				require.NoError(t, os.WriteFile(pp, []byte(testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(forkReviewParent, "/work/project", "user", forkReviewTime))), 0o600))
 				require.NoError(t, os.WriteFile(cp, []byte(meta+testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime), testjsonl.CodexFunctionCallJSON("exec_command", "", forkReviewTime), testjsonl.CodexFunctionCallOutputJSON("call_test", strings.Repeat("x", 32<<10), forkReviewTime))), 0o600))
@@ -170,8 +298,10 @@ func TestCodexForkReviewHealthySkipsArchivedPayload(t *testing.T) {
 }
 
 func TestCodexForkReviewBlockedRetainedResults(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []int64{1, 1 << 30} {
 		t.Run(strconv.FormatInt(stage, 10), func(t *testing.T) {
+			t.Parallel()
 			e, d, cp, _, meta := forkReviewEngine(t, stage, parser.AgentCodex)
 			call := testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime), testjsonl.CodexFunctionCallJSON("exec_command", "", forkReviewTime))
 			require.NoError(t, os.WriteFile(cp, []byte(meta+call+testjsonl.JoinJSONL(testjsonl.CodexFunctionCallOutputJSON("call_test", "saved output", forkReviewTime))), 0o600))
@@ -207,6 +337,7 @@ func TestCodexForkReviewBlockedRetainedResults(t *testing.T) {
 }
 
 func TestCodexForkReviewTurnWithoutIDAndPreview(t *testing.T) {
+	t.Parallel()
 	e, d, cp, pp, meta := forkReviewEngine(t, 1, parser.AgentCodex)
 	parentBody := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(forkReviewParent, "/work/project", "user", forkReviewTime), testjsonl.CodexTurnContextWithIDJSON("gpt-5", "parent-turn", forkReviewTime), testjsonl.CodexMsgJSON("user", "parent prompt", forkReviewTime))
 	require.NoError(t, os.WriteFile(pp, []byte(parentBody), 0o600))
@@ -224,6 +355,7 @@ func TestCodexForkReviewTurnWithoutIDAndPreview(t *testing.T) {
 }
 
 func TestCodexForkReviewLegacyUsage(t *testing.T) {
+	t.Parallel()
 	e, d, cp, _, meta := forkReviewEngine(t, 1, parser.AgentCodex)
 	oldID := "codex:" + forkReviewParent
 	require.NoError(t, os.WriteFile(cp, []byte(meta+testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime), testjsonl.CodexMsgJSON("assistant", "live answer", forkReviewTime))), 0o600))
@@ -247,6 +379,7 @@ func TestCodexForkReviewLegacyUsage(t *testing.T) {
 }
 
 func TestCodexForkReviewUsageOrdinalsAfterReplayRemoval(t *testing.T) {
+	t.Parallel()
 	e, d, cp, pp, meta := forkReviewEngine(t, 1, parser.AgentCodex)
 	id := "codex:" + forkReviewChild
 	replay := testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "parent-turn", forkReviewTime), testjsonl.CodexMsgJSON("assistant", "parent answer", forkReviewTime))
@@ -273,8 +406,10 @@ func TestCodexForkReviewUsageOrdinalsAfterReplayRemoval(t *testing.T) {
 }
 
 func TestCodexForkReviewCopiedProjection(t *testing.T) {
+	t.Parallel()
 	for _, policy := range []config.ArchiveContent{config.ArchiveContentTranscripts, config.ArchiveContentUsage} {
 		t.Run(string(policy), func(t *testing.T) {
+			t.Parallel()
 			e, d, cp, pp, meta := forkReviewEngine(t, 1, parser.AgentCodex)
 			body := meta + testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime), testjsonl.CodexFunctionCallArgsJSON("exec_command", `{"cmd":"echo fixture"}`, forkReviewTime), testjsonl.CodexTokenCountJSON(forkReviewTime, 20, 5, 0))
 			require.NoError(t, os.WriteFile(cp, []byte(body), 0o600))
@@ -294,6 +429,7 @@ func TestCodexForkReviewCopiedProjection(t *testing.T) {
 }
 
 func TestCodexForkReviewStagedFindingsOnlyPublishedCalls(t *testing.T) {
+	t.Parallel()
 	s, err := newCodexStagingSink(t.Context(), t.TempDir(), nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, s.Close()) })
@@ -304,8 +440,10 @@ func TestCodexForkReviewStagedFindingsOnlyPublishedCalls(t *testing.T) {
 }
 
 func TestCodexForkReviewRetainedTranscriptLength(t *testing.T) {
+	t.Parallel()
 	for _, arguments := range []string{"", `{"cmd":"echo fixture"}`} {
 		t.Run(arguments, func(t *testing.T) {
+			t.Parallel()
 			e, d, cp, _, meta := forkReviewEngine(t, 1<<30, parser.AgentCodex)
 			d.SetArchiveContent(config.ArchiveContentTranscripts)
 			prefix := meta + testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime), testjsonl.CodexFunctionCallArgsJSON("exec_command", arguments, forkReviewTime))
@@ -332,8 +470,10 @@ func TestCodexForkReviewRetainedTranscriptLength(t *testing.T) {
 }
 
 func TestCodexForkReviewSavedParentPage(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []int64{1, 1 << 30} {
 		t.Run(strconv.FormatInt(stage, 10), func(t *testing.T) {
+			t.Parallel()
 			e, d, cp, pp, meta := forkReviewEngine(t, stage, parser.AgentCodex)
 			pagePath := filepath.Join(filepath.Dir(pp), "rollout-2026-09-01T09-00-00-"+forkReviewParent+"_33333333-3333-4333-8333-333333333333.jsonl")
 			head := testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "head-turn", forkReviewTime), testjsonl.CodexMsgJSON("assistant", "head answer", forkReviewTime))
@@ -356,8 +496,10 @@ func TestCodexForkReviewSavedParentPage(t *testing.T) {
 }
 
 func TestCodexForkReviewStagedResultPrefix(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []int64{1, 1 << 30} {
 		t.Run(strconv.FormatInt(stage, 10), func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			cp := filepath.Join(root, "rollout-2026-09-01T11-00-00-"+forkReviewChild+".jsonl")
 			body := testjsonl.JoinJSONL(
@@ -390,9 +532,11 @@ func TestCodexForkReviewStagedResultPrefix(t *testing.T) {
 }
 
 func TestCodexForkRecoveredFullSourceStopsHydrating(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []int64{1, 1 << 30} {
 		for _, ordinalUsage := range []bool{false, true} {
 			t.Run(strconv.FormatInt(stage, 10)+"/ordinal="+strconv.FormatBool(ordinalUsage), func(t *testing.T) {
+				t.Parallel()
 				e, d, cp, pp, meta := forkReviewEngine(t, stage, parser.AgentCodex)
 				id := "codex:" + forkReviewChild
 				body := meta + testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime), testjsonl.CodexFunctionCallJSON("exec_command", "", forkReviewTime), testjsonl.CodexFunctionCallOutputJSON("call_test", strings.Repeat("x", 32<<10), forkReviewTime))

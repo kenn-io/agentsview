@@ -44,6 +44,7 @@ func checkpointCodexInitial() string {
 }
 
 func TestCodexCheckpointFullParsePersistsCheckpoint(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	initial := checkpointCodexInitial()
 	writeCheckpointCodexSession(t, env, initial)
@@ -66,6 +67,7 @@ func TestCodexCheckpointFullParsePersistsCheckpoint(t *testing.T) {
 }
 
 func TestCodexCheckpointIncrementalResumeAdvancesCheckpoint(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	ctx := t.Context()
 	initial := checkpointCodexInitial()
@@ -128,6 +130,7 @@ func TestCodexCheckpointIncrementalResumeAdvancesCheckpoint(t *testing.T) {
 }
 
 func TestCodexCheckpointTruncationFallsBackToFullParse(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	ctx := t.Context()
 	initial := checkpointCodexInitial()
@@ -154,6 +157,7 @@ func TestCodexCheckpointTruncationFallsBackToFullParse(t *testing.T) {
 }
 
 func TestCodexCheckpointAnchorMismatchFallsBackToFullParse(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	ctx := t.Context()
 	initial := checkpointCodexInitial()
@@ -191,6 +195,7 @@ func TestCodexCheckpointAnchorMismatchFallsBackToFullParse(t *testing.T) {
 }
 
 func TestCodexCheckpointInPlaceRewriteSameSizeSameMtimeIsRejected(t *testing.T) {
+	t.Parallel()
 	env := setupTestEnv(t)
 	ctx := t.Context()
 	initial := checkpointCodexInitial()

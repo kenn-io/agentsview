@@ -11,6 +11,7 @@ import (
 )
 
 func TestRecomputeHeapBytesCountsLoadedText(t *testing.T) {
+	t.Parallel()
 	callIndex := 0
 	eventIndex := 1
 	msgs := []db.Message{{
@@ -115,6 +116,7 @@ func TestRecomputeSignalsDoesNotReleaseHeapDirectly(t *testing.T) {
 }
 
 func TestBackfillSignalsRecomputesVersion2TerminalAPIErrorSession(t *testing.T) {
+	t.Parallel()
 	fx := newEngineFixture(t)
 	ctx := t.Context()
 	const id = "api-stale"

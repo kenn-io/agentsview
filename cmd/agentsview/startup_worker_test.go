@@ -404,6 +404,20 @@ func TestStartupWorkerOutcomeDiscriminatesSpawnFromRanFailed(t *testing.T) {
 	}
 }
 
+func TestFormatStartupWorkerIncompleteMessage(t *testing.T) {
+	syncErr := errors.New("startup worker: sync worker emitted 0 terminal results, want exactly 1")
+
+	inPlace := formatStartupWorkerIncompleteMessage(syncErr, false)
+	assert.Contains(t, inPlace, "already committed batches stay saved")
+	assert.Contains(t, inPlace, "skipped on the next sync or restart")
+	assert.Contains(t, inPlace, "not re-syncing in process")
+
+	rebuild := formatStartupWorkerIncompleteMessage(syncErr, true)
+	assert.Contains(t, rebuild, "temporary database")
+	assert.Contains(t, rebuild, "restart from scratch")
+	assert.Contains(t, rebuild, "not re-syncing in process")
+}
+
 // TestStartupWorkerRanFailedSurfacedWithoutResync exercises the Finding 1 daemon
 // path end to end: the worker ran and returned a valid terminal result with a
 // non-spawn error. The daemon must NOT fall back to the in-process initial sync

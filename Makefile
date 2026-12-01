@@ -69,7 +69,7 @@ override GOFLAGS += -trimpath
 endif
 export GOFLAGS
 
-.PHONY: build build-release homebrew install install-cjk-fts simple-fts frontend frontend-dev dev check-air air-install desktop-dev desktop-build desktop-macos-app desktop-macos-dmg desktop-windows-installer desktop-linux-appimage desktop-app docs-install docs-build docs-serve docs-check docs-screenshots docs-assets-branch docs-generated-assets-branch docs-deploy-staging docs-deploy test test-short test-api-version test-evalingest bench-backends bench-gate bench-gate-config bench-pg-usage test-postgres test-postgres-ci test-postgres-raw-sync-ci test-postgres-core-ci test-postgres-core-fast-ci test-postgres-core-heavy-ci test-s3 postgres-up postgres-down test-clickhouse test-clickhouse-ci clickhouse-up clickhouse-down e2e memory-e2e vet lint lint-ci lint-golangci lint-golangci-ci nilaway nilaway-golangci-build lint-tools tidy clean release release-darwin-arm64 release-darwin-amd64 release-linux-amd64 install-hooks ensure-embed-dir pricing-snapshot sqlite-vec-header dev-snapshot help
+.PHONY: build build-release homebrew install install-cjk-fts simple-fts frontend frontend-dev dev check-air air-install desktop-dev desktop-build desktop-macos-app desktop-macos-dmg desktop-windows-installer desktop-linux-appimage desktop-app docs-install docs-build docs-serve docs-check docs-screenshots docs-assets-branch docs-generated-assets-branch docs-deploy-staging docs-deploy test test-short test-api-version test-evalingest bench-backends bench-gate bench-gate-config bench-pg-usage test-postgres-tool-search test-postgres test-postgres-ci test-postgres-raw-sync-ci test-postgres-core-ci test-postgres-core-fast-ci test-postgres-core-heavy-ci test-s3 postgres-up postgres-down test-clickhouse test-clickhouse-ci clickhouse-up clickhouse-down e2e memory-e2e vet lint lint-ci lint-golangci lint-golangci-ci nilaway nilaway-golangci-build lint-tools tidy clean release release-darwin-arm64 release-darwin-amd64 release-linux-amd64 install-hooks ensure-embed-dir pricing-snapshot sqlite-vec-header dev-snapshot help
 
 # Ensure go:embed has at least one file (no-op if frontend is built)
 ensure-embed-dir:
@@ -373,6 +373,10 @@ test-message-usage-counters: pricing-snapshot ensure-embed-dir
 test-scoped-upgrade-startup: pricing-snapshot ensure-embed-dir
 	go test $(GO_TEST_P_FLAG) -tags "fts5" ./internal/db ./internal/server ./cmd/agentsview -run '^(TestArchiveResyncState|TestScopedUpgradePending|TestScopedUpgradeWaitsForAuthoritativeFullPass|TestScopedUpgradePendingAllowsReadCatchup|TestScopedUpgradeDiagnosticRejectsWriterHandoff|TestScopedUpgradeSessionSyncRejectsWriterHandoff|TestScopedUpgradeFreshnessStatusAndHeader|TestScopedUpgradeQueryErrorKeepsFreshnessWarning|TestLocalDailyUsageWarnsForScopedUpgrade|TestLocalSessionUsageRefreshesSubagentTranscripts|TestLocalSessionUsageStaleArchiveReturnsStoredUsage|TestServeLegacyImageTextAfterRestart|TestServeRestartServesSessionsBeforeStartupSync|TestServeSkipInitialSyncStillReparsesStaleArchive|TestSessionUsageResolvesMissingIDsBySyncStatus|TestSessionUsageWaitPendingFallback)$$' -count=1
 
+.PHONY: test-tool-substring-upgrade
+test-tool-substring-upgrade: pricing-snapshot ensure-embed-dir
+	go test $(GO_TEST_P_FLAG) -tags "fts5" ./internal/db -run '^(TestToolSubstringScopedUpgrade|TestToolSubstringPendingUpgradeRestart|TestToolSubstringUpgradePreparationRetry|TestToolSubstringUpgradeRepairRetriesAfterInterruptedSync|TestToolSubstringUpgradeUnaffectedSessions|TestCompleteScopedUpgradeWithoutPending)$$' -count=1
+
 .PHONY: test-scoped-upgrade-frontend
 test-scoped-upgrade-frontend:
 	cd frontend && npm run check
@@ -473,7 +477,7 @@ postgres-up:
 
 # Run opt-in PostgreSQL usage benchmarks against the pinned PG16 service.
 # Indirection keeps make -n from executing the service wrapper.
-.PHONY: bench-pg-usage-run test-postgres-run test-clickhouse-run
+.PHONY: bench-pg-usage-run test-postgres-tool-search-run test-postgres-run test-clickhouse-run
 TEST_SERVICE_MAKE = $(MAKE)
 bench-pg-usage: pricing-snapshot
 	./scripts/test-lease.sh ./scripts/test-service-compose.sh postgres 5432 $(TEST_SERVICE_MAKE) bench-pg-usage-run
@@ -481,6 +485,13 @@ bench-pg-usage: pricing-snapshot
 bench-pg-usage-run:
 	CGO_ENABLED=1 go test -tags "fts5,pgtest" ./internal/postgres \
 		-run '^$$' -bench 'BenchmarkPGUsage(Read|Refresh)' -benchmem -count=5
+
+test-postgres-tool-search: pricing-snapshot
+	./scripts/test-lease.sh ./scripts/test-service-compose.sh postgres 5432 $(TEST_SERVICE_MAKE) test-postgres-tool-search-run
+
+test-postgres-tool-search-run: ensure-embed-dir
+	CGO_ENABLED=1 go test -tags "fts5,pgtest" ./internal/postgres -run '^($(POSTGRES_TOOL_SEARCH_TESTS))$$' -count=1 -timeout=10m
+	CGO_ENABLED=1 go test -tags "fts5,pgtest" ./cmd/agentsview -run '^TestPGToolSearchIndexCommand$$' -count=1 -timeout=10m
 
 # Stop test PostgreSQL container
 postgres-down:
@@ -492,18 +503,19 @@ test-postgres: pricing-snapshot
 
 test-postgres-run: ensure-embed-dir
 	CGO_ENABLED=1 go test -tags "fts5,pgtest" -v ./cmd/agentsview \
-		-run 'TestRawSync.*CleanUploads|TestPGServeKataHubConnection|TestRawSyncBackfill|TestRawProjectionDialogueRolloutRequeuesCompletedProductionVersion|TestHostedRuntimeHealthRequiresStatusToken|TestReplicaRecipeQueryWithoutConfig|TestReplicaServeWatchPublication' -count=1
+		-run 'TestRawSync.*CleanUploads|TestPGServeKataHubConnection|TestRawSyncBackfill|TestRawProjectionDialogueRolloutRequeuesCompletedProductionVersion|TestHostedRuntimeHealthRequiresStatusToken|TestReplicaRecipeQueryWithoutConfig|TestReplicaServeWatchPublication|TestPGToolSearchIndexCommand' -count=1
 	CGO_ENABLED=1 go test -p 1 -tags "fts5,pgtest" -v ./internal/postgres/... ./internal/activity/... -count=1 -timeout=20m
 	CGO_ENABLED=1 go test -tags "fts5,pgtest" -v ./internal/service -run '^TestPlanUsageCountsParity$$' -count=1
 
 # PostgreSQL integration tests for CI (postgres already running as service)
+POSTGRES_TOOL_SEARCH_TESTS := TestPGToolSearch.*|TestPGSearchContentSubstringToolInput|TestPGSearchContentSubstringToolResult|TestPGSearchContentToolResultEvents|TestPGSearchContentToolResultDedup|TestPGSearchContentEmptyToolUseIDNotSuppressed|TestPGSearchContentSourcesSelector|TestPGContentSearchTrigramIndex|TestPGContentSearchTrigramIndexUpgrade|TestHostedReprovisionRestoresMigratedColumnsAndIndexes|TestHostedProvisioningKeepsTrigramInPublic
 POSTGRES_CORE_HEAVY_TEST := TestRawProjectionProofLookupsStayBounded
 test-postgres-ci:
 	$(MAKE) -j1 test-postgres-raw-sync-ci test-postgres-core-ci
 
 test-postgres-raw-sync-ci: pricing-snapshot ensure-embed-dir
 	CGO_ENABLED=1 $(call gotestsum,postgres-raw-sync,./cmd/agentsview) -tags "fts5,pgtest" \
-		-run 'TestRawSync.*CleanUploads|TestPGServeKataHubConnection|TestRawSyncBackfill|TestRawProjectionDialogueRolloutRequeuesCompletedProductionVersion|TestHostedRuntimeHealthRequiresStatusToken|TestReplicaRecipeQueryWithoutConfig|TestReplicaServeWatchPublication' -count=1
+		-run 'TestRawSync.*CleanUploads|TestPGServeKataHubConnection|TestRawSyncBackfill|TestRawProjectionDialogueRolloutRequeuesCompletedProductionVersion|TestHostedRuntimeHealthRequiresStatusToken|TestReplicaRecipeQueryWithoutConfig|TestReplicaServeWatchPublication|TestPGToolSearchIndexCommand' -count=1
 
 test-postgres-core-ci:
 	$(MAKE) -j1 test-postgres-core-fast-ci test-postgres-core-heavy-ci
@@ -828,6 +840,7 @@ help:
 	@echo "  bench-backends - Benchmark SQLite and PostgreSQL stores"
 	@echo "  bench-pg-usage - Run opt-in PostgreSQL usage benchmarks against PG16"
 	@echo "  bench-gate     - Run hot-path benchmarks for local comparison"
+	@echo "  test-postgres-tool-search - Run PostgreSQL tool search tests"
 	@echo "  test-postgres  - Run PostgreSQL integration tests"
 	@echo "  test-clickhouse - Run ClickHouse integration tests"
 	@echo "  test-s3        - Run S3 discovery integration tests (Docker)"

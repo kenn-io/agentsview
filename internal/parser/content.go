@@ -20,8 +20,18 @@ import (
 func ExtractTextContent(
 	ctx context.Context, content gjson.Result,
 ) (string, string, string, bool, bool, []ParsedToolCall, []ParsedToolResult) {
+	return extractTextContent(ctx, content, parseToolResult)
+}
+
+// extractTextContent is ExtractTextContent with the caller's reader for
+// tool_result blocks.
+func extractTextContent(
+	ctx context.Context, content gjson.Result,
+	toolResult func(gjson.Result) (ParsedToolResult, bool),
+) (string, string, string, bool, bool, []ParsedToolCall, []ParsedToolResult) {
 	if content.Type == gjson.String {
-		return content.Str, "", content.Str, false, false, nil, nil
+		s := strings.Clone(content.Str)
+		return s, "", s, false, false, nil, nil
 	}
 
 	if !content.IsArray() {
@@ -67,16 +77,27 @@ func ExtractTextContent(
 			}
 			parts = append(parts, rendering)
 		case "tool_result":
-			if tr, ok := parseToolResult(block); ok {
+			if tr, ok := toolResult(block); ok {
 				toolResults = append(toolResults, tr)
 			}
 		}
 		return true
 	})
 
-	return strings.Join(parts, "\n"),
-		strings.Join(thinkingParts, "\n\n"), strings.Join(dialogueParts, "\n"),
+	return joinCloned(parts, "\n"),
+		joinCloned(thinkingParts, "\n\n"), joinCloned(dialogueParts, "\n"),
 		hasThinking, hasToolUse, toolCalls, toolResults
+}
+
+func joinCloned(parts []string, sep string) string {
+	switch len(parts) {
+	case 0:
+		return ""
+	case 1:
+		return strings.Clone(parts[0])
+	default:
+		return strings.Join(parts, sep)
+	}
 }
 
 func parseToolCall(ctx context.Context, block gjson.Result) (ParsedToolCall, bool) {
@@ -86,21 +107,21 @@ func parseToolCall(ctx context.Context, block gjson.Result) (ParsedToolCall, boo
 	}
 	input := toolCallInput(block)
 	tc := ParsedToolCall{
-		ToolUseID: block.Get("id").Str,
-		ToolName:  name,
+		ToolUseID: strings.Clone(block.Get("id").Str),
+		ToolName:  strings.Clone(name),
 		Category:  NormalizeToolCategory(name),
-		InputJSON: input.Raw,
+		InputJSON: strings.Clone(input.Raw),
 	}
 	switch name {
 	case "Skill":
-		tc.SkillName = input.Get("skill").Str
+		tc.SkillName = strings.Clone(input.Get("skill").Str)
 	case "skill":
-		tc.SkillName = input.Get("skill").Str
+		tc.SkillName = strings.Clone(input.Get("skill").Str)
 		if tc.SkillName == "" {
-			tc.SkillName = input.Get("name").Str
+			tc.SkillName = strings.Clone(input.Get("name").Str)
 		}
 	default:
-		tc.SkillName = inferToolSkillName(ctx, name, tc.InputJSON)
+		tc.SkillName = strings.Clone(inferToolSkillName(ctx, name, tc.InputJSON))
 	}
 	return tc, true
 }
@@ -120,19 +141,33 @@ func parseToolResult(block gjson.Result) (ParsedToolResult, bool) {
 	if tuid == "" {
 		return ParsedToolResult{}, false
 	}
-	rc := block.Get("content")
+	contentRaw, ok := objectMemberRaw(block.Raw, "content")
+	if !ok {
+		contentRaw = block.Get("content").Raw
+	}
 	status := ""
 	if block.Get("is_error").Type == gjson.True {
 		status = "errored"
 	}
 	return ParsedToolResult{
-		ToolUseID:                 tuid,
+		ToolUseID:                 strings.Clone(tuid),
 		Source:                    "tool_result",
 		Status:                    status,
-		ContentLength:             toolResultContentLength(rc),
-		ContentRaw:                rc.Raw,
+		ContentLength:             rawToolResultContentLength(contentRaw),
+		ContentRaw:                contentRaw,
 		PersistedOutputUnresolved: block.Get(persistedOutputUnresolvedKey).Bool(),
 	}, true
+}
+
+// rawToolResultContentLength is toolResultContentLength for a raw content
+// value. It measures a string without decoding it.
+func rawToolResultContentLength(raw string) int {
+	if body, ok := jsonStringBody(raw); ok {
+		if n, ok := decodeJSONStringBody(body, nil); ok {
+			return n
+		}
+	}
+	return toolResultContentLength(gjson.Parse(raw))
 }
 
 func toolResultContentLength(content gjson.Result) int {
@@ -170,6 +205,9 @@ func toolResultContentLength(content gjson.Result) int {
 // image blocks into canonical input_image blocks alongside text), and iFlow
 // nested response objects.
 func DecodeContent(raw string) string {
+	if decoded, ok := decodeJSONString(raw); ok {
+		return decoded
+	}
 	return decodeContent(gjson.Parse(raw))
 }
 

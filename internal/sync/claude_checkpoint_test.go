@@ -80,6 +80,7 @@ func TestClaudeCheckpointAppendHashesOnlyNewBytes(t *testing.T) {
 }
 
 func TestClaudeCheckpointFullFallbackThenSameStatRewrite(t *testing.T) {
+	t.Parallel()
 	fx := newEngineFixture(t)
 	t.Cleanup(fx.engine.Close)
 	path := fx.writeClaudeSession(t, "proj", "checkpoint.jsonl", "OLD-MARKER")
@@ -120,8 +121,10 @@ func TestClaudeCheckpointFullFallbackThenSameStatRewrite(t *testing.T) {
 }
 
 func TestClaudeCheckpointFallbacks(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"same-stat rewrite", "anchor mismatch"} {
 		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
 			fx := newEngineFixture(t)
 			t.Cleanup(fx.engine.Close)
 			path := fx.writeClaudeSession(t, "proj", "checkpoint.jsonl", "first")
@@ -167,6 +170,7 @@ func TestClaudeCheckpointFallbacks(t *testing.T) {
 }
 
 func TestClaudeCheckpointProgressAndSplitAdvance(t *testing.T) {
+	t.Parallel()
 	fx := newEngineFixture(t)
 	t.Cleanup(fx.engine.Close)
 	path := fx.writeClaudeSession(t, "proj", "checkpoint.jsonl", "first")
@@ -186,6 +190,7 @@ func TestClaudeCheckpointProgressAndSplitAdvance(t *testing.T) {
 }
 
 func TestClaudeCheckpointRemoteArchiveExcluded(t *testing.T) {
+	t.Parallel()
 	fx := newEngineFixture(t)
 	t.Cleanup(fx.engine.Close)
 	fx.engine.pathRewriter = func(path string) string { return "remote:" + path }
@@ -288,6 +293,7 @@ func TestClaudeCheckpointRestrictedArchives(t *testing.T) {
 }
 
 func TestClaudeCheckpointRestrictedReplacesFullModeState(t *testing.T) {
+	t.Parallel()
 	fx := newEngineFixture(t)
 	t.Cleanup(fx.engine.Close)
 	path := fx.writeClaudeSession(t, "proj", "checkpoint.jsonl", "first")
@@ -311,9 +317,11 @@ func TestClaudeCheckpointRestrictedReplacesFullModeState(t *testing.T) {
 }
 
 func TestClaudeCheckpointRestrictedBlockBoundary(t *testing.T) {
+	t.Parallel()
 	const marker = "SOURCE-MARKER-7f3a"
 	for _, kind := range []string{"offset on a block boundary", "rewrite before offset"} {
 		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
 			fx := newEngineFixture(t)
 			t.Cleanup(fx.engine.Close)
 			fx.db.SetArchiveContent(config.ArchiveContentTranscripts)
@@ -367,6 +375,7 @@ func TestClaudeCheckpointRestrictedBlockBoundary(t *testing.T) {
 }
 
 func TestClaudeCheckpointFullArchiveResumesBlockAlignedState(t *testing.T) {
+	t.Parallel()
 	// A state written by a restricted archive records its own offset, so the
 	// same archive opened in full mode resumes from it.
 	fx := newEngineFixture(t)

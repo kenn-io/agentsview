@@ -39,6 +39,7 @@ func (s *providerHistoryReadSpy) GetAllMessages(
 }
 
 func TestReconcileProviderHistorySkipsPriorReadForICodeMateCLI(t *testing.T) {
+	t.Parallel()
 	archive := &providerHistoryReadSpy{}
 	engine := &Engine{db: openTestDB(t), archiveStore: archive}
 	candidate := ingest.Candidate{
@@ -65,6 +66,7 @@ func TestReconcileProviderHistorySkipsPriorReadForICodeMateCLI(t *testing.T) {
 // rather than silently proceeding as if no archived output existed, which
 // would let the current parse's placeholder overwrite it.
 func TestReconcileProviderHistoryPropagatesTransientArchiveReadError(t *testing.T) {
+	t.Parallel()
 	readErr := errors.New("transient read failure")
 	archive := &providerHistoryReadSpy{
 		session: &db.Session{ID: "claude:session-1"}, err: readErr,
@@ -100,6 +102,7 @@ func TestReconcileProviderHistoryPropagatesTransientArchiveReadError(t *testing.
 func TestClaudeForcedReparseKeepsArchivedToolResultAfterSidecarDeleted(
 	t *testing.T,
 ) {
+	t.Parallel()
 	root := t.TempDir()
 	projectDir := filepath.Join(root, "project")
 	sessionPath := filepath.Join(projectDir, "parent-session.jsonl")

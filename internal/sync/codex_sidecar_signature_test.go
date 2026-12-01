@@ -13,6 +13,7 @@ import (
 )
 
 func TestCodexSidecarSignatureCoversAliasHomeIndexes(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	primary := filepath.Join(base, "codex")
 	alias := filepath.Join(base, "codex-alt")

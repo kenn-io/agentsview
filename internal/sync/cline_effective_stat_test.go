@@ -11,6 +11,7 @@ import (
 )
 
 func TestClineEffectiveStat_TeammateFiles(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	sessDir := filepath.Join(dir, "sess-123")
 	require.NoError(t, os.MkdirAll(sessDir, 0o755))

@@ -12,6 +12,7 @@ import (
 )
 
 func TestSignalSchedulerRetriesExhaustedSnapshotConflicts(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	engine := NewEngine(t.Context(), database, EngineConfig{})
 	t.Cleanup(engine.Close)
@@ -59,6 +60,7 @@ func TestSignalSchedulerRetriesExhaustedSnapshotConflicts(t *testing.T) {
 }
 
 func TestSignalSchedulerDoesNotRetryFailedShutdownFlush(t *testing.T) {
+	t.Parallel()
 	h := newSchedulerHarness(10 * time.Second)
 	runs := 0
 	h.sched.run = func(_ context.Context, id string) {
@@ -78,6 +80,7 @@ func TestSignalSchedulerDoesNotRetryFailedShutdownFlush(t *testing.T) {
 // A push can be canceled while it flushes deferred signal recomputes. The
 // flush must stop, and the recompute must stay queued for a later flush.
 func TestCanceledPushFlushKeepsSignalRecomputeQueued(t *testing.T) {
+	t.Parallel()
 	fx := newEngineFixture(t)
 	path := fx.writeClaudeSession(t, "proj", "sig-flush-cancel.jsonl", "hello")
 	fx.engine.SyncAll(t.Context(), nil)

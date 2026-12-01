@@ -39,6 +39,7 @@ func agyCLIUnknownSchemaAnomaly(n int) sync.AnomalyStats {
 }
 
 func TestSyncEngineAntigravityCLI_HappyPath(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentAntigravityCLI)
 	uuid := "33333333-4444-5555-6666-777777777777"
 
@@ -141,6 +142,7 @@ func TestSyncEngineAntigravityCLI_HappyPath(t *testing.T) {
 // version alone must defeat the unchanged-source skip so an ordinary
 // incremental sync replaces the raw path with the normalized project name.
 func TestSyncEngineAntigravityCLI_StaleDataVersionRenormalizesProject(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentAntigravityCLI)
 	uuid := "aaaaaaaa-1111-4222-8333-bbbbbbbbbbbb"
 	sessionID := "antigravity-cli:" + uuid
@@ -190,6 +192,7 @@ func TestSyncEngineAntigravityCLI_StaleDataVersionRenormalizesProject(t *testing
 // basename, so a full sync that probes the filesystem stores the repository
 // name instead of the lexical basename and fails this test.
 func TestSyncEngineAntigravityCLI_DisabledProjectDiscoveryHonoredBySyncAll(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available in PATH")
 	}
@@ -249,6 +252,7 @@ func TestSyncEngineAntigravityCLI_DisabledProjectDiscoveryHonoredBySyncAll(t *te
 }
 
 func TestSyncEngineAntigravityCLI_ParentLinkArrivalOrder(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		firstChild bool
@@ -258,6 +262,7 @@ func TestSyncEngineAntigravityCLI_ParentLinkArrivalOrder(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			env := setupSingleAgentTestEnv(t, parser.AgentAntigravityCLI)
 			const (
 				parentID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
@@ -315,6 +320,7 @@ func TestSyncEngineAntigravityCLI_ParentLinkArrivalOrder(t *testing.T) {
 }
 
 func TestSyncEngineAntigravityCLI_SidecarUpdates(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentAntigravityCLI)
 	syncUUID := "44444444-5555-6666-7777-888888888888"
 	sinceUUID := "77777777-8888-9999-0000-111111111111"
@@ -399,6 +405,7 @@ func TestSyncEngineAntigravityCLI_SidecarUpdates(t *testing.T) {
 }
 
 func TestSyncEngineAntigravityCLI_SyncAllSinceReSyncsDBWalUpdate(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentAntigravityCLI)
 	uuid := "22222222-3333-4444-5555-777777777777"
 	sessionID := "antigravity-cli:" + uuid
@@ -453,6 +460,7 @@ func TestSyncEngineAntigravityCLI_SyncAllSinceReSyncsDBWalUpdate(t *testing.T) {
 }
 
 func TestSyncEngineAntigravityCLI_MalformedSidecarFallback(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentAntigravityCLI)
 	uuid := "55555555-6666-7777-8888-999999999999"
 
@@ -483,6 +491,7 @@ func TestSyncEngineAntigravityCLI_MalformedSidecarFallback(t *testing.T) {
 }
 
 func TestSyncEngineAntigravityCLI_DBFallbackRetries(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentAntigravityCLI)
 	malformedUUID := "77777777-8888-9999-aaaa-bbbbbbbbbbbb"
 	filteredUUID := "88888888-9999-aaaa-bbbb-cccccccccccc"
@@ -539,6 +548,7 @@ func TestSyncEngineAntigravityCLI_DBFallbackRetries(t *testing.T) {
 }
 
 func TestSyncEngineAntigravityCLI_UnreadableDBKeepsArchivedMessages(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentAntigravityCLI)
 	uuid := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 	sessionID := "antigravity-cli:" + uuid
@@ -579,6 +589,7 @@ func TestSyncEngineAntigravityCLI_UnreadableDBKeepsArchivedMessages(t *testing.T
 }
 
 func TestRebuildAntigravityCLIDeferredKeepsArchivedHistory(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentAntigravityCLI)
 	const uuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 	const healthy = "11111111-2222-4333-8444-555555555555"
@@ -625,6 +636,7 @@ func TestRebuildAntigravityCLIDeferredKeepsArchivedHistory(t *testing.T) {
 }
 
 func TestSyncSingleSessionAntigravityCLI_UnreadableDBKeepsArchivedMessages(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentAntigravityCLI)
 	uuid := "99999999-aaaa-bbbb-cccc-dddddddddddd"
 	sessionID := "antigravity-cli:" + uuid
@@ -744,6 +756,7 @@ func TestSyncEngineAntigravityCLI_InferredProjectWithoutConversationID(t *testin
 }
 
 func TestSyncSingleSessionAntigravityCLI_InferredProjectWithoutConversationID(t *testing.T) {
+	t.Parallel()
 	base := time.UnixMilli(1716244800000)
 	env := setupSingleAgentTestEnv(t, parser.AgentAntigravityCLI)
 	uuid := "cd34ef56-7777-8888-9999-aaaabbbbcccc"
@@ -766,6 +779,7 @@ func TestSyncSingleSessionAntigravityCLI_InferredProjectWithoutConversationID(t 
 }
 
 func TestSyncPathsAntigravityCLIHistoryOnlyUpdateRefreshesProject(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentAntigravityCLI)
 	uuid := "de45fa67-8888-9999-aaaa-bbbbccccdddd"
 	sessionID := "antigravity-cli:" + uuid
@@ -803,6 +817,7 @@ func TestSyncPathsAntigravityCLIHistoryOnlyUpdateRefreshesProject(t *testing.T) 
 }
 
 func TestSyncPathsAntigravityCLIHistoryRetagClearsRemovedProject(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentAntigravityCLI)
 	removedID := "ee45fa67-8888-9999-aaaa-bbbbccccdddd"
 	retaggedID := "ff45fa67-8888-9999-aaaa-bbbbccccdddd"
@@ -863,6 +878,7 @@ func TestSyncPathsAntigravityCLIHistoryRetagClearsRemovedProject(t *testing.T) {
 }
 
 func TestSyncEngineAntigravityCLI_MissingPbOrphanSidecar(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentAntigravityCLI)
 	uuid := "66666666-7777-8888-9999-000000000000"
 
@@ -981,6 +997,7 @@ func antigravityCLIStringPayload(s string) []byte {
 // A rebuild whose only work is a preserved low-fidelity fallback must still
 // install, or a required data-version rebuild could never finish.
 func TestAntigravityCLIRebuildInstallsWhenOnlyFallbackIsPreserved(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentAntigravityCLI)
 	const uuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 	const sessionID = "antigravity-cli:" + uuid
@@ -1011,6 +1028,7 @@ func TestAntigravityCLIRebuildInstallsWhenOnlyFallbackIsPreserved(t *testing.T) 
 }
 
 func TestAntigravityCLIT3ContainerSyncsRuntimeCreatedInstance(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	container := filepath.Join(t.TempDir(), ".t3", "userdata", "providers", "antigravity")
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
@@ -1062,6 +1080,7 @@ func TestAntigravityCLIT3ContainerSyncsRuntimeCreatedInstance(t *testing.T) {
 }
 
 func TestAntigravityCLIPartialDiscoverySyncsHealthyStandaloneWhenContainerUnreadable(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("chmod 000 permission test requires non-root unix")
 	}

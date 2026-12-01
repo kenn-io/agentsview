@@ -45,9 +45,11 @@ func (p failureFingerprintProvider) Fingerprint(ctx context.Context, source pars
 }
 
 func TestGrokWatcherMissingSummaryDoesNotRepeatFingerprint(t *testing.T) {
+	t.Parallel()
 	for _, companion := range []string{"signals.json", "chat_history.jsonl", "updates.jsonl", "prompt_context.json"} {
 		for _, removed := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/removed=%t", companion, removed), func(t *testing.T) {
+				t.Parallel()
 				root := t.TempDir()
 				dir := filepath.Join(root, "project", grokRetryID)
 				require.NoError(t, os.MkdirAll(dir, 0o755))
@@ -117,6 +119,7 @@ func TestGrokWatcherMissingSummaryDoesNotRepeatFingerprint(t *testing.T) {
 }
 
 func TestGrokWatcherCompanionChangesStillRefreshSession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dir := filepath.Join(root, "project", grokRetryID)
 	require.NoError(t, os.MkdirAll(dir, 0o755))
@@ -180,8 +183,10 @@ func TestGrokWatcherCompanionChangesStillRefreshSession(t *testing.T) {
 }
 
 func TestGrokWatcherFailureWorkIsIndependentOfArchiveSize(t *testing.T) {
+	t.Parallel()
 	for _, count := range []int{8, 80} {
 		t.Run(strconv.Itoa(count), func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			database := openTestDB(t)
 			for i := range count {

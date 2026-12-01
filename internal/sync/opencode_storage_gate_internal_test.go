@@ -15,10 +15,12 @@ import (
 // the exact case the event invalidation exists to catch — would be skipped
 // on every later pass.
 func TestOpenCodeStorageInvalidationVetoesStalePromotion(t *testing.T) {
+	t.Parallel()
 	const path = "/data/storage/session/proj/ses_1.json"
 	const state = "sig-before-event"
 
 	t.Run("invalidation after capture blocks promotion", func(t *testing.T) {
+		t.Parallel()
 		e := &Engine{}
 		snap := e.storageTrustSnapshotFor(path)
 		e.invalidateOpenCodeStorageSession(path)
@@ -28,6 +30,7 @@ func TestOpenCodeStorageInvalidationVetoesStalePromotion(t *testing.T) {
 	})
 
 	t.Run("clear after capture blocks promotion", func(t *testing.T) {
+		t.Parallel()
 		e := &Engine{}
 		snap := e.storageTrustSnapshotFor(path)
 		e.clearTrustedOpenCodeStorageSessions()
@@ -37,6 +40,7 @@ func TestOpenCodeStorageInvalidationVetoesStalePromotion(t *testing.T) {
 	})
 
 	t.Run("undisturbed capture promotes", func(t *testing.T) {
+		t.Parallel()
 		e := &Engine{}
 		snap := e.storageTrustSnapshotFor(path)
 		e.promoteOpenCodeStorageSession(path, state, snap)
@@ -45,6 +49,7 @@ func TestOpenCodeStorageInvalidationVetoesStalePromotion(t *testing.T) {
 	})
 
 	t.Run("own pass's in-flight drop does not veto", func(t *testing.T) {
+		t.Parallel()
 		e := &Engine{}
 		snap := e.storageTrustSnapshotFor(path)
 		// stageOpenCodeStorageTrust drops trust while staged results are
@@ -57,6 +62,7 @@ func TestOpenCodeStorageInvalidationVetoesStalePromotion(t *testing.T) {
 	})
 
 	t.Run("invalidation bumps only its own session", func(t *testing.T) {
+		t.Parallel()
 		e := &Engine{}
 		const other = "/data/storage/session/proj/ses_2.json"
 		snap := e.storageTrustSnapshotFor(path)

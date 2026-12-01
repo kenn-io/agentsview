@@ -33,6 +33,7 @@ func (f recordingProviderFactory) NewProvider(
 }
 
 func TestAiderPathRewriterSurvivesChangedAndParseDiffRoutes(t *testing.T) {
+	t.Parallel()
 	path := writeAiderHistory(t)
 	root := filepath.Dir(filepath.Dir(path))
 	rewriter := func(candidate string) string {

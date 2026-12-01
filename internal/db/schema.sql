@@ -404,7 +404,8 @@ CREATE TABLE IF NOT EXISTS tool_calls (
     call_index INTEGER,
     observed_outcome TEXT,
     observed_repeat TEXT,
-    sequence_ending TEXT
+    sequence_ending TEXT,
+    repository_touches TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_tool_calls_session
@@ -1839,6 +1840,7 @@ CREATE TABLE IF NOT EXISTS commit_trailers (
     branch TEXT NOT NULL,
     subject TEXT NOT NULL,
     repository TEXT NOT NULL,
+    origin TEXT NOT NULL DEFAULT '',
     committed_at TEXT NOT NULL,
     project TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (session_id, sha)

@@ -1485,6 +1485,7 @@ func TestFSNotifyBackendOverflowReinstallsShallowWatches(t *testing.T) {
 }
 
 func TestNativeEventQueueOverflowSurfacesLostEventsOnce(t *testing.T) {
+	t.Parallel()
 	queue := newNativeEventQueue()
 	stop := make(chan struct{})
 	queue.push(nativeItem{retry: true})

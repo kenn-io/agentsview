@@ -76,6 +76,7 @@ func (db *DB) applyArtifactImportedSession(
 	if err != nil {
 		return result, err
 	}
+	write.artifactImport = true
 	write.Messages = db.projectSessionBatchMessages(write)
 	write.Session, write.Messages = db.sessionAndMessagesForStorage(
 		write.Session, write.Messages,

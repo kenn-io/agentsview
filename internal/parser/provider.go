@@ -111,12 +111,18 @@ type StoredFingerprintProvider interface {
 }
 
 // ParseSourceSizer reports all bytes a full parse may read, including companion
-// sources. A negative size means unknown. It affects memory admission and
-// staging, never stored fingerprints or offsets. Providers without this
-// capability use the discovered source's size.
+// sources. A negative size means unknown. Returning ErrUseDefaultParseSourceSize
+// defers to the engine's default discovered-source sizing (for example, shared
+// SQLite container member-share estimates on hybrid providers). It affects
+// memory admission and staging, never stored fingerprints or offsets. Providers
+// without this capability use the discovered source's size.
 type ParseSourceSizer interface {
 	ParseSourceSize(context.Context, SourceRef) (int64, error)
 }
+
+// ErrUseDefaultParseSourceSize tells callers of ParseSourceSizer to keep the
+// engine's default discovered-source size estimate for this source.
+var ErrUseDefaultParseSourceSize = errors.New("use default parse source size")
 
 // SourceFingerprints, and normalized ParseResults without knowing whether the
 // backing data is a file, virtual DB row, sidecar set, remote canonical path, or

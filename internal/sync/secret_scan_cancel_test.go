@@ -37,6 +37,7 @@ func (c persistProbeContext) Err() error {
 // changed — an undercount would suppress the extraction-scheduler
 // notification for work that did commit.
 func TestScanSecretsCountsSessionPersistedBeforeCancellation(t *testing.T) {
+	t.Parallel()
 	fx := newEngineFixture(t)
 	require.NoError(t, fx.db.UpsertSession(t.Context(), db.Session{
 		ID: "s1", Project: "proj", Machine: "m", Agent: "claude",

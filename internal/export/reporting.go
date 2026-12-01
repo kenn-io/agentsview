@@ -26,6 +26,8 @@ const (
 	// ReportingCursorSchemaVersion adds Cursor event and poll ledgers and
 	// reports Codex cloud sessions under their account.
 	ReportingCursorSchemaVersion = 7
+	// ReportingTouchSchemaVersion attributes replies to touched repositories.
+	ReportingTouchSchemaVersion = 8
 )
 
 // IsSupportedReportingSchemaVersion reports whether reporting exports can
@@ -41,7 +43,12 @@ func IsJointReportingSchema(version int) bool {
 
 // IsAccountReportingSchema reports whether the schema includes account parts.
 func IsAccountReportingSchema(version int) bool {
-	return version == ReportingAccountSchemaVersion || version == ReportingCursorSchemaVersion
+	return version == ReportingAccountSchemaVersion || IsCursorReportingSchema(version)
+}
+
+// IsCursorReportingSchema reports whether the schema includes Cursor ledgers.
+func IsCursorReportingSchema(version int) bool {
+	return version == ReportingCursorSchemaVersion || version == ReportingTouchSchemaVersion
 }
 
 // ReportingCursorEvent identifies one Cursor billing event across archives.

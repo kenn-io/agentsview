@@ -720,6 +720,8 @@ components:
     CommitSessionsInputBody:
       additionalProperties: false
       properties:
+        origin:
+          type: string
         shas:
           items:
             type: string
@@ -1151,6 +1153,8 @@ components:
           type: integer
         missing:
           type: boolean
+        origin:
+          type: string
         repository:
           type: string
         session_id:

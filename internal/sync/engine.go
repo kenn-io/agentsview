@@ -37,6 +37,13 @@ const (
 	projectIdentityCacheTTL = time.Minute
 )
 
+var (
+	// syncProgressLogInterval bounds how often long bulk sync passes log
+	// aggregate file progress to debug.log.
+	syncProgressLogInterval = 30 * time.Second
+	syncProgressNow         = time.Now
+)
+
 type syncWriteMode int
 
 const (
@@ -1125,10 +1132,104 @@ func buildProviderStatHashers(
 // session row guarantees provider_freshness reflects the file state
 // the write actually committed.
 type pendingProviderStatHash struct {
-	agent        parser.AgentType
-	physicalPath string
-	targetKey    string
-	digest       uint64
+	agent         parser.AgentType
+	physicalPath  string
+	targetKey     string
+	digest        uint64
+	metaTargetKey string
+	metaDigest    uint64
+}
+
+func (e *Engine) newPendingProviderStatHash(
+	ctx context.Context,
+	agent parser.AgentType,
+	physicalPath, targetKey string,
+	digest uint64,
+) *pendingProviderStatHash {
+	h := &pendingProviderStatHash{
+		agent:        agent,
+		physicalPath: physicalPath,
+		targetKey:    targetKey,
+		digest:       digest,
+	}
+	if agent == parser.AgentClaude {
+		if metaPath, ok := parser.ClaudeSubagentMetaPath(physicalPath); ok {
+			if e.pathRewriter != nil {
+				h.metaTargetKey = e.pathRewriter(metaPath)
+				h.metaDigest = parser.ClaudeSubagentMetaContentHash(ctx, physicalPath)
+			} else {
+				h.metaTargetKey = metaPath
+				h.metaDigest = parser.ClaudeSubagentMetaStatHash(ctx, physicalPath)
+			}
+		}
+	}
+	return h
+}
+
+func (e *Engine) capturePendingProviderStatHash(
+	ctx context.Context,
+	agent parser.AgentType, physicalPath string,
+) *pendingProviderStatHash {
+	if physicalPath == "" {
+		return nil
+	}
+	hasher, ok := e.sources().providerStatHashers[agent]
+	if !ok {
+		return nil
+	}
+	targetKey := physicalPath
+	if e.pathRewriter != nil {
+		targetKey = e.pathRewriter(physicalPath)
+	}
+	if targetKey == "" {
+		return nil
+	}
+	if e.providerStatDigestEligible(agent) {
+		var digest uint64
+		if agent == parser.AgentClaude {
+			digest = parser.ClaudeMultiFileStatHash(ctx, physicalPath)
+		} else {
+			digest = hasher.ComputeMultiFileStatHash(physicalPath)
+		}
+		return e.newPendingProviderStatHash(
+			ctx, agent, physicalPath, targetKey, digest,
+		)
+	}
+	// Whole-archive remote imports keep temp-file stat digests disabled for
+	// transcripts, but Claude subagent companion titles still track a
+	// content-based digest under the stable rewritten key.
+	if agent == parser.AgentClaude {
+		if h := e.newPendingProviderStatHash(ctx, agent, physicalPath, targetKey, 0); h.metaDigest != 0 {
+			return h
+		}
+	}
+	return nil
+}
+
+func (e *Engine) upsertProviderStatHashPair(
+	ctx context.Context,
+	hash pendingProviderStatHash,
+) {
+	if hash.digest != 0 {
+		if err := e.db.UpsertProviderStatHash(
+			ctx, hash.agent, hash.targetKey, hash.digest,
+		); err != nil {
+			log.Printf(
+				"provider_freshness write for %s/%s: %v",
+				hash.agent, hash.targetKey, err,
+			)
+		}
+	}
+	if hash.metaTargetKey != "" && hash.metaDigest != 0 {
+		if err := e.db.UpsertProviderStatHash(
+			ctx, hash.agent, hash.metaTargetKey, hash.metaDigest,
+		); err != nil {
+			log.Printf(
+				"provider_freshness write for %s/%s: %v",
+				hash.agent, hash.metaTargetKey, err,
+			)
+		}
+	}
 }
 
 // recordProviderStatHash persists the pre-computed per-component stat
@@ -1147,7 +1248,7 @@ func (e *Engine) recordProviderStatHash(
 	ctx context.Context,
 	hash pendingProviderStatHash,
 ) {
-	if hash.digest == 0 {
+	if hash.digest == 0 && hash.metaDigest == 0 {
 		return
 	}
 	if _, ok := e.sources().providerStatHashers[hash.agent]; !ok {
@@ -1156,14 +1257,7 @@ func (e *Engine) recordProviderStatHash(
 	if !e.providerStatHashMetadataVerified(hash) {
 		return
 	}
-	if err := e.db.UpsertProviderStatHash(
-		ctx, hash.agent, hash.targetKey, hash.digest,
-	); err != nil {
-		log.Printf(
-			"provider_freshness write for %s/%s: %v",
-			hash.agent, hash.targetKey, err,
-		)
-	}
+	e.upsertProviderStatHashPair(ctx, hash)
 }
 
 // providerStatHashMetadataVerified prevents Codex freshness from outrunning
@@ -1647,6 +1741,7 @@ func (e *Engine) syncChangedPathsLocked(
 		Phase:  PhaseDiscovering,
 		Detail: "Preparing changed session paths",
 	})
+	ctx = parser.WithClaudeSubagentIndex(ctx, parser.NewLazyClaudeSubagentIndex())
 	ctx = parser.WithProjectRootMemo(ctx)
 	ctx = parser.WithCodexParentInventoryBatch(ctx)
 	ctx = withSettleUnresolvedCodexForks(ctx)
@@ -4621,6 +4716,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		stats.Aborted = true
 		return stats, metrics, 0, eligibility, nil, err
 	}
+	ctx = parser.WithClaudeSubagentIndex(ctx, parser.NewLazyClaudeSubagentIndex())
 	ctx = parser.WithProjectRootMemo(ctx)
 	ctx = parser.WithCodexParentInventoryBatch(ctx)
 	ctx = withSettleUnresolvedCodexForks(ctx)
@@ -6425,6 +6521,7 @@ func (e *Engine) syncAllLocked(
 		}
 	}()
 	ctx = e.parsePolicyContext(ctx)
+	ctx = parser.WithClaudeSubagentIndex(ctx, parser.NewLazyClaudeSubagentIndex())
 	ctx = parser.WithProjectRootMemo(ctx)
 	ctx = parser.WithCodexParentInventoryBatch(ctx)
 
@@ -6645,10 +6742,10 @@ func (e *Engine) syncAllLocked(
 		verifiedPassFinished = true
 	}
 	stats.nonContainerDiscovered = nonContainerDiscovered
-	if verbose {
+	if verbose || writeMode == syncWriteBulk || (since.IsZero() && scope == nil) {
 		log.Printf(
-			"file sync: %d synced, %d skipped in %s",
-			stats.Synced, stats.Skipped,
+			"file sync: %d files (%d synced, %d skipped, %d failed) in %s",
+			len(all), stats.Synced, stats.Skipped, stats.Failed,
 			time.Since(tWorkers).Round(time.Millisecond),
 		)
 	}
@@ -7255,14 +7352,54 @@ func (e *Engine) discoveredFileEffectiveMtime(
 	// Provider-authoritative sources resolve freshness through the provider
 	// Fingerprint so composite provider-owned source state participates in
 	// incremental-sync cutoff checks.
+	var (
+		mtime int64
+		ok    bool
+		err   error
+	)
 	if file.ProviderSource != nil && file.ProviderProcess {
-		if mtime, ok, err := e.providerSourceMtime(ctx, file); err != nil {
+		mtime, ok, err = e.providerSourceMtime(ctx, file)
+		if err != nil {
 			return 0, err
-		} else if ok {
-			return mtime, nil
 		}
 	}
-	return discoveredFileMtime(ctx, file)
+	if !ok {
+		mtime, err = discoveredFileMtime(ctx, file)
+		if err != nil {
+			return 0, err
+		}
+	}
+	if file.Agent == parser.AgentClaude {
+		mtime, err = claudeSubagentMetaEffectiveMtime(ctx, file.Path, mtime)
+		if err != nil {
+			return 0, err
+		}
+	}
+	return mtime, nil
+}
+
+// claudeSubagentMetaEffectiveMtime folds a Claude subagent transcript's sibling
+// .meta.json timestamps (and any continuation siblings' sidecars, or their
+// enclosing subagents directory timestamp when absent to expose deletions)
+// into the incremental-sync cutoff check without altering persisted file_mtime
+// or transcript-only hashes.
+func claudeSubagentMetaEffectiveMtime(ctx context.Context, path string, mtime int64) (int64, error) {
+	metaPaths, err := parser.ClaudeSubagentMetaPaths(ctx, path)
+	if err != nil {
+		return 0, err
+	}
+	for _, metaPath := range metaPaths {
+		if info, err := os.Stat(metaPath); err == nil {
+			changeTime, _ := fileChangeTime(metaPath, info)
+			mtime = max(mtime, info.ModTime().UnixNano(), changeTime)
+		} else if errors.Is(err, os.ErrNotExist) {
+			if dirInfo, dirErr := os.Stat(filepath.Dir(metaPath)); dirErr == nil {
+				changeTime, _ := fileChangeTime(filepath.Dir(metaPath), dirInfo)
+				mtime = max(mtime, dirInfo.ModTime().UnixNano(), changeTime)
+			}
+		}
+	}
+	return mtime, nil
 }
 
 // providerSourceMtime resolves a provider-sourced file's effective mtime through
@@ -8421,6 +8558,23 @@ func (e *Engine) collectAndBatchWithOptions(
 	budget := e.retentionBudget()
 	archiveRetention := budget.pendingCapacity > 0
 	pendingRetentionLimit := budget.pendingCapacity
+	passStart := syncProgressNow()
+	lastProgressLog := passStart
+	maybeLogProgress := func(filesDone int) {
+		if (!archiveRetention && writeMode != syncWriteBulk) || total <= 0 || syncProgressLogInterval <= 0 {
+			return
+		}
+		now := syncProgressNow()
+		if now.Sub(lastProgressLog) < syncProgressLogInterval {
+			return
+		}
+		lastProgressLog = now
+		log.Printf(
+			"sync progress: %d/%d files (%d synced, %d skipped, %d failed) in %s",
+			filesDone, total, stats.Synced, stats.Skipped, stats.Failed,
+			now.Sub(passStart).Round(time.Second),
+		)
+	}
 	defer func() {
 		if writeMode == syncWriteBulk && budget.scavengePending.Load() {
 			e.reportFinalizingProgress(
@@ -8488,6 +8642,7 @@ func (e *Engine) collectAndBatchWithOptions(
 			}
 			log.Printf("sync error: %v", r.err)
 			r.releaseAll()
+			maybeLogProgress(i + 1)
 			continue
 		}
 		if len(r.excludedSessionIDs) > 0 || len(r.sourceMissingMembers) > 0 {
@@ -8552,6 +8707,7 @@ func (e *Engine) collectAndBatchWithOptions(
 			progress.SessionsDone++
 			e.reportProgress(onProgress, progress)
 			r.releaseAll()
+			maybeLogProgress(i + 1)
 			continue
 		}
 		completionCtx := ctx
@@ -8710,6 +8866,7 @@ func (e *Engine) collectAndBatchWithOptions(
 			progress.SessionsDone++
 			e.reportProgress(onProgress, progress)
 			r.releaseAll()
+			maybeLogProgress(i + 1)
 			continue
 		}
 		if r.cacheSkip {
@@ -8768,6 +8925,7 @@ func (e *Engine) collectAndBatchWithOptions(
 			progress.SessionsDone++
 			e.reportProgress(onProgress, progress)
 			r.releaseAll()
+			maybeLogProgress(i + 1)
 			continue
 		}
 
@@ -8840,10 +8998,21 @@ func (e *Engine) collectAndBatchWithOptions(
 					r.releaseAll()
 					progress.SessionsDone++
 					e.reportProgress(onProgress, progress)
+					maybeLogProgress(i + 1)
 					continue
 				}
 			}
 			sourceNeedsRetry := presenceProofWithheld
+			// Charge actual parsed payload bytes so providers that
+			// underestimate ParseSourceSize (for example via sidecars or
+			// compression) still flush before pending grows past the bound.
+			parsedBytes := parsedResultsPayloadBytes(allowed)
+			if archiveRetention && parsedBytes > 0 {
+				resultRetentionBytes = max(
+					resultRetentionBytes,
+					budget.payloadRetainedBytes(parsedBytes),
+				)
+			}
 			if resultRetentionBytes > 0 && len(pending) > 0 &&
 				(pendingRetentionBytes >= pendingRetentionLimit ||
 					resultRetentionBytes > pendingRetentionLimit-pendingRetentionBytes) {
@@ -8896,7 +9065,7 @@ func (e *Engine) collectAndBatchWithOptions(
 					pw.staged = r.staged
 				}
 				pending = append(pending, pw)
-				pendingBytes += pw.sourceBytes
+				pendingBytes += max(pw.sourceBytes, parseResultPayloadBytes(pr))
 				if runtimeMetrics != nil {
 					runtimeMetrics.pendingWrites(len(pending))
 				}
@@ -8951,6 +9120,7 @@ func (e *Engine) collectAndBatchWithOptions(
 
 		progress.SessionsDone++
 		e.reportProgress(onProgress, progress)
+		maybeLogProgress(i + 1)
 	}
 
 flush:
@@ -9278,7 +9448,7 @@ func (e *Engine) applyProviderFilePathPolicies(
 	if provider.Capabilities().Source.MultiSessionSource == parser.CapabilitySupported {
 		if agent == parser.AgentCodebuff {
 			e.applyCodebuffClassificationPolicies(ctx, filePath, res)
-			e.stageProviderStatHash(agent, filePath, res)
+			e.stageProviderStatHash(ctx, agent, filePath, res)
 		}
 		return
 	}
@@ -9449,13 +9619,13 @@ func (e *Engine) applyProviderFilePathPolicies(
 		kept = append(kept, result)
 	}
 	res.results = kept
-	e.stageProviderStatHash(agent, filePath, res)
+	e.stageProviderStatHash(ctx, agent, filePath, res)
 }
 
 // stageProviderStatHash stages the per-component provider_freshness digest for
 // a source whose parse kept at least one result.
 func (e *Engine) stageProviderStatHash(
-	agent parser.AgentType, filePath string, res *processResult,
+	ctx context.Context, agent parser.AgentType, filePath string, res *processResult,
 ) {
 	if len(res.results) > 0 && filePath != "" {
 		// Per-event work gates the digest stage by what actually got kept
@@ -9482,29 +9652,15 @@ func (e *Engine) stageProviderStatHash(
 		// same digest-eligibility rule so a path-rewritten import of a
 		// content-authority provider never re-stages what the pre-parse
 		// site deliberately withheld.
-		if res.providerStatHash == nil &&
-			e.providerStatDigestEligible(agent) {
-			if hasher, ok := e.sources().providerStatHashers[agent]; ok {
-				targetKey := filePath
-				if e.pathRewriter != nil {
-					targetKey = e.pathRewriter(filePath)
-				}
-				if targetKey != "" {
-					res.providerStatHash = &pendingProviderStatHash{
-						agent:        agent,
-						physicalPath: filePath,
-						targetKey:    targetKey,
-						digest:       hasher.ComputeMultiFileStatHash(filePath),
-					}
-				}
-			}
+		if res.providerStatHash == nil {
+			res.providerStatHash = e.capturePendingProviderStatHash(ctx, agent, filePath)
 		}
 		// Test observability: this counter lets tests distinguish a
 		// regression that drops just the staging block from one that
 		// drops the entire freshness gate. See stagedProviderStatHashes
 		// on Engine and the per-row suppress test in
 		// codebuff_integration_test.go.
-		if res.providerStatHash != nil {
+		if res.providerStatHash != nil && res.providerStatHash.digest != 0 {
 			e.stagedProviderStatHashes.Add(1)
 		}
 	}
@@ -9710,10 +9866,74 @@ func (e *Engine) providerSourceUnchangedInDB(
 		DataVersion: e.db.GetDataVersionByAgentPath(ctx, lookupPath, string(agent)),
 	}
 	fresh := providerSourceMetadataFresh(stored)
+	if fresh && agent == parser.AgentClaude && e.claudeSubagentMetaTitleChanged(ctx, providerDiscoveredPath(source)) {
+		fresh = false
+	}
 	if fresh {
 		e.stampProviderStatHashForConfirmedSource(ctx, preParseStatHash)
 	}
 	return fresh
+}
+
+// claudeSubagentMetaTitleChanged reports whether a Claude subagent transcript's
+// sibling .meta.json sidecar (or any continuation sibling's sidecar) requires
+// a full reparse. Local sources compare per-file stat digests stored in
+// provider_freshness; path-rewritten remote imports compare content-based
+// digests under the stable rewritten key so fresh temp-file stats never cause
+// redundant reparses while edits and deletions refresh stored titles. When no
+// digest is stored yet, it falls back to checking whether any companion
+// description exists for an unnamed stored session.
+func (e *Engine) claudeSubagentMetaTitleChanged(
+	ctx context.Context, path string,
+) bool {
+	metaPath, ok := parser.ClaudeSubagentMetaPath(path)
+	if !ok {
+		return false
+	}
+	if _, err := parser.ClaudeSubagentMetaPaths(ctx, path); err != nil {
+		return true
+	}
+	if e.db.ArchiveContent().UsageOnly() {
+		return false
+	}
+	lookupMetaPath := metaPath
+	var currentDigest uint64
+	if e.pathRewriter != nil {
+		lookupMetaPath = e.pathRewriter(metaPath)
+		currentDigest = parser.ClaudeSubagentMetaContentHash(ctx, path)
+	} else if e.providerStatDigestEligible(parser.AgentClaude) {
+		currentDigest = parser.ClaudeSubagentMetaStatHash(ctx, path)
+	}
+	if currentDigest != 0 && lookupMetaPath != "" {
+		storedDigest, hasStored := sourceFreshnessSnapshotFrom(ctx).StatHash(
+			string(parser.AgentClaude), lookupMetaPath,
+		)
+		var hashErr error
+		if !hasStored {
+			storedDigest, hasStored, hashErr = e.db.GetProviderStatHash(
+				ctx, parser.AgentClaude, lookupMetaPath,
+			)
+		}
+		if hashErr == nil && hasStored {
+			return storedDigest != currentDigest
+		}
+		// Pre-existing remote Claude subagents imported before companion
+		// tracking have no stored companion digest; force one authoritative
+		// parse so edits or removals before upgrade are not stamped over.
+		if e.pathRewriter != nil {
+			return true
+		}
+	}
+	descs := parser.ClaudeSubagentMetaDescriptions(ctx, path)
+	if !slices.ContainsFunc(descs, func(d string) bool { return d != "" }) {
+		return false
+	}
+	id := e.idPrefix + strings.TrimSuffix(filepath.Base(path), ".jsonl")
+	storedName, found, err := e.db.GetSessionName(ctx, id)
+	if err != nil || !found {
+		return true
+	}
+	return storedName == ""
 }
 
 func providerSourceMetadataFresh(stored db.VirtualContainerMemberFreshness) bool {
@@ -9746,20 +9966,13 @@ func (e *Engine) stampProviderStatHashForConfirmedSource(
 	ctx context.Context,
 	statHash *pendingProviderStatHash,
 ) {
-	if statHash == nil || statHash.digest == 0 {
+	if statHash == nil || (statHash.digest == 0 && statHash.metaDigest == 0) {
 		return
 	}
 	if !e.providerStatHashMetadataVerified(*statHash) {
 		return
 	}
-	if err := e.db.UpsertProviderStatHash(
-		ctx, statHash.agent, statHash.targetKey, statHash.digest,
-	); err != nil {
-		log.Printf(
-			"provider_freshness write for %s/%s: %v",
-			statHash.agent, statHash.targetKey, err,
-		)
-	}
+	e.upsertProviderStatHashPair(ctx, *statHash)
 }
 
 func (e *Engine) providerFingerprintHashMatchesDB(ctx context.Context,
@@ -9878,6 +10091,9 @@ func (e *Engine) providerSingleSessionFresh(
 	sessionID := claudeSessionIDFromPath(path)
 	if sessionID == "" {
 		return 0, false, false, false
+	}
+	if e.claudeSubagentMetaTitleChanged(ctx, path) {
+		return 0, false, true, false
 	}
 	lookupPath := path
 	if e.pathRewriter != nil {
@@ -11720,7 +11936,7 @@ func (e *Engine) prepareSessionNormalizedContext(
 		ToolResultImages:        e.toolResultImages,
 		ArchiveContent:          e.db.ArchiveContent(),
 	}
-	rows, err := ingest.FinalizeRows(ctx, candidate, options)
+	rows, err := e.finalizeObservedRows(ctx, candidate, options, derive && !pw.sourceIdentityUnverified)
 	if err != nil {
 		return preparedSessionWrite{}, sessionWritePreserved, err
 	}
@@ -11742,7 +11958,7 @@ func (e *Engine) prepareSessionNormalizedContext(
 			prepared.Session.HasPeakContextTokens = prepared.Session.HasPeakContextTokens || contextTokens > 0
 		}
 		for _, m := range prepared.Messages {
-			digest, keyErr := db.CodexForkMessageKey(m)
+			digest, keyErr := e.codexForkProvenanceKey(candidate.Session, m)
 			if keyErr != nil {
 				return preparedSessionWrite{}, sessionWritePreserved, keyErr
 			}
@@ -12145,6 +12361,78 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 	sources := make([]batchSourceFile, 0, len(batch))
 	pendingByID := make(map[string]pendingWrite, len(batch))
 	resolveWorktreeProject := e.loadWorktreeProjectResolverContext(ctx)
+	batchBytesLimit := e.retentionBudget().writeBatchBytesLimit()
+	var assembledBytes int64
+
+	flushWrites := func() bool {
+		if len(writes) == 0 {
+			return true
+		}
+		if ctx.Err() != nil {
+			return false
+		}
+		tWrite := time.Now()
+		result, err := e.db.WriteSessionBatchContext(ctx, writes)
+		e.phaseStats.WriteNanos.Add(int64(time.Since(tWrite)))
+		e.phaseStats.Batches.Add(1)
+		e.phaseStats.WriteBatchSize.Add(int64(len(writes)))
+		e.phaseStats.BatchedWrites.Add(int64(result.WrittenSessions))
+		if err != nil {
+			outcome.err = errors.Join(outcome.err, err)
+			log.Printf("write session batch: %v", err)
+			for _, pw := range pendingByID {
+				e.markStaleFailedMemberWrite(ctx, pw)
+			}
+			outcome.failedSessions += len(writes)
+			clear(writes)
+			writes = writes[:0]
+			pendingIndexes = pendingIndexes[:0]
+			sources = sources[:0]
+			clear(pendingByID)
+			assembledBytes = 0
+			return false
+		}
+		for _, writtenIndex := range result.WrittenIndexes {
+			if writtenIndex >= 0 && writtenIndex < len(pendingIndexes) {
+				pendingIndex := pendingIndexes[writtenIndex]
+				outcome.written[pendingIndex] = true
+				outcome.resolved[pendingIndex] = true
+			}
+		}
+		for _, id := range result.FailedIDs {
+			if pw, ok := pendingByID[id]; ok {
+				e.markStaleFailedMemberWrite(ctx, pw)
+			}
+		}
+		// Resolve skips by write index: two sources in one batch can share a
+		// session id, and each skipped source must be skip-cached.
+		for _, excludedIndex := range result.ExcludedIndexes {
+			if excludedIndex < 0 || excludedIndex >= len(pendingIndexes) {
+				continue
+			}
+			pendingIndex := pendingIndexes[excludedIndex]
+			outcome.resolved[pendingIndex] = true
+			if source := sources[excludedIndex]; source.path != "" {
+				e.cacheSkip(
+					source.path, source.mtime, source.fingerprint,
+				)
+			}
+		}
+		for _, err := range result.Errors {
+			outcome.err = errors.Join(outcome.err, err)
+			log.Printf("write session batch: %v", err)
+		}
+		outcome.writtenSessions += result.WrittenSessions
+		outcome.writtenMessages += result.WrittenMessages
+		outcome.failedSessions += result.FailedSessions
+		clear(writes)
+		writes = writes[:0]
+		pendingIndexes = pendingIndexes[:0]
+		sources = sources[:0]
+		clear(pendingByID)
+		assembledBytes = 0
+		return true
+	}
 
 	for pendingIndex, pw := range batch {
 		if ctx.Err() != nil {
@@ -12155,7 +12443,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 			ctx, pw, resolveWorktreeProject, true,
 		)
 		if prepErr != nil {
-			outcome.err = prepErr
+			outcome.err = errors.Join(outcome.err, prepErr)
 			outcome.failedSessions++
 			return outcome
 		}
@@ -12169,7 +12457,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 		s, msgs := prepared.Session, prepared.Messages
 		provenance, err := e.sessionArchiveProvenance(&s, pw.sess.ID)
 		if err != nil {
-			outcome.err = err
+			outcome.err = errors.Join(outcome.err, err)
 			outcome.failedSessions++
 			return outcome
 		}
@@ -12225,9 +12513,18 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 		identityObservation, hasIdentityObservation := e.projectIdentityObservationForWrite(pw, s)
 		claudeSources, err := e.claudeSubagentWriteSources(ctx, pw)
 		if err != nil {
-			outcome.err = err
+			outcome.err = errors.Join(outcome.err, err)
 			outcome.failedSessions++
 			return outcome
+		}
+		// Restoring archived persisted tool results can expand small parsed
+		// sessions back to multi-MiB payloads during prepare. Flush assembled
+		// writes before this session pushes the batch past the byte bound.
+		preparedBytes := preparedSessionPayloadBytes(msgs)
+		if len(writes) > 0 && assembledBytes+preparedBytes > batchBytesLimit {
+			if !flushWrites() {
+				return outcome
+			}
 		}
 		writes = append(writes, db.SessionBatchWrite{
 			CodexForkState:      prepared.codexForkState,
@@ -12260,62 +12557,14 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 			mtime:       pw.sess.File.Mtime,
 			fingerprint: pw.sess.File.Hash,
 		})
-	}
-	if len(writes) == 0 {
-		return outcome
-	}
-	if ctx.Err() != nil {
-		return outcome
-	}
-
-	tWrite := time.Now()
-	result, err := e.db.WriteSessionBatchContext(ctx, writes)
-	e.phaseStats.WriteNanos.Add(int64(time.Since(tWrite)))
-	e.phaseStats.Batches.Add(1)
-	e.phaseStats.WriteBatchSize.Add(int64(len(writes)))
-	e.phaseStats.BatchedWrites.Add(int64(result.WrittenSessions))
-	if err != nil {
-		outcome.err = err
-		log.Printf("write session batch: %v", err)
-		for _, pw := range pendingByID {
-			e.markStaleFailedMemberWrite(ctx, pw)
-		}
-		outcome.failedSessions += len(writes)
-		return outcome
-	}
-	for _, writtenIndex := range result.WrittenIndexes {
-		if writtenIndex >= 0 && writtenIndex < len(pendingIndexes) {
-			pendingIndex := pendingIndexes[writtenIndex]
-			outcome.written[pendingIndex] = true
-			outcome.resolved[pendingIndex] = true
+		assembledBytes += preparedBytes
+		if assembledBytes >= batchBytesLimit {
+			if !flushWrites() {
+				return outcome
+			}
 		}
 	}
-	for _, id := range result.FailedIDs {
-		if pw, ok := pendingByID[id]; ok {
-			e.markStaleFailedMemberWrite(ctx, pw)
-		}
-	}
-	// Resolve skips by write index: two sources in one batch can share a
-	// session id, and each skipped source must be skip-cached.
-	for _, excludedIndex := range result.ExcludedIndexes {
-		if excludedIndex < 0 || excludedIndex >= len(pendingIndexes) {
-			continue
-		}
-		pendingIndex := pendingIndexes[excludedIndex]
-		outcome.resolved[pendingIndex] = true
-		if source := sources[excludedIndex]; source.path != "" {
-			e.cacheSkip(
-				source.path, source.mtime, source.fingerprint,
-			)
-		}
-	}
-	for _, err := range result.Errors {
-		outcome.err = errors.Join(outcome.err, err)
-		log.Printf("write session batch: %v", err)
-	}
-	outcome.writtenSessions = result.WrittenSessions
-	outcome.writtenMessages = result.WrittenMessages
-	outcome.failedSessions += result.FailedSessions
+	flushWrites()
 	return outcome
 }
 
@@ -13179,6 +13428,7 @@ func (e *Engine) syncSingleSessionContext(ctx context.Context, sessionID string,
 		)
 	}
 	ctx = e.parsePolicyContext(ctx)
+	ctx = parser.WithClaudeSubagentIndex(ctx, parser.NewLazyClaudeSubagentIndex())
 	if err := e.lockSync(try); err != nil {
 		return fmt.Errorf("%w: %w", ErrSessionRefreshNotStarted, err)
 	}

@@ -10,6 +10,7 @@ import (
 )
 
 func TestStoredSecretScansRespectArchiveContent(t *testing.T) {
+	t.Parallel()
 	for _, operation := range []string{"recompute", "scan"} {
 		for _, tc := range []struct {
 			policy       config.ArchiveContent
@@ -20,6 +21,7 @@ func TestStoredSecretScansRespectArchiveContent(t *testing.T) {
 			{config.ArchiveContentUsage, 0},
 		} {
 			t.Run(operation+"/"+string(tc.policy), func(t *testing.T) {
+				t.Parallel()
 				fx := newEngineFixture(t)
 				ctx := t.Context()
 				const id = "archive-policy"

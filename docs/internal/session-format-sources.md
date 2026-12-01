@@ -155,6 +155,13 @@ evidence; they do not establish whether a tool helped the task.
 
 ## Claude Code (`claude`)
 
+- **Tool paths (rechecked 2026-11-29):** The
+  [hooks reference](https://code.claude.com/docs/en/hooks#pretooluse-input)
+  describes `file_path` as an absolute path for Read, Write, and Edit. The
+  checked-in `claude/valid_session.jsonl` fixture exercises the transcript's
+  `tool_use.input.file_path` shape; reporting sync retains this structured path
+  for repository attribution.
+
 - **Modified-time refresh without a write (observed 2026-11-15):** On a machine
   running Claude Code 2.1.325, four transcripts of open sessions received new
   modified times exactly 3,600 seconds apart while their size and SHA-256
@@ -568,7 +575,16 @@ fixtures retain this field; missing identities remain source-local.
   `relationship_type = 'subagent'`, and attributes it to the parent at
   presentation time only — `session usage` and `?subagents=true` combine them,
   while daily and activity aggregates keep counting the child sessions
-  directly. Fork branches created inside a subagent subtree remain delegated
+  directly. Verified 2026-11-29 against 1,661 local Claude Code subagent
+  sidecars (Claude Code 2.1.332): subagent `.jsonl` files omit `custom-title`
+  and `ai-title` records, while each sibling `agent-<id>.meta.json` carries a
+  short `description` string (the parent `Agent` tool call's `description`
+  argument, up to 59 bytes observed). When a Claude subagent transcript has no
+  title of its own, AgentsView reads `description` from the sibling `.meta.json`
+  into `session_name`, includes the sidecar in raw capture, watch/changed-path
+  classification, stat-hash freshness, and S3 sidecar hydration, and reparses
+  Claude sources in place at data version 196. Fork branches created inside a
+  subagent subtree remain delegated
   usage and are included in that presentation-time total; root-level forks are
   still traversed only to discover nested subagents. Verified 2026-07-30
   against wire-captured billing for three local Claude Code sessions: parents
@@ -1402,7 +1418,11 @@ fixtures retain this field; missing identities remain source-local.
   from roborev. Reverified against an isolated
   `codex-proxy exec --thread-source roborev` rollout.
 
-- **apply_patch file paths (2026-09-21):** Issue
+- **apply_patch file paths (rechecked 2026-11-29):** The pinned Codex
+  [response model](https://github.com/openai/codex/blob/87b7bdbf2efb9cb6fb15d821ef535061012c0138/codex-rs/protocol/src/models.rs)
+  retains custom tool input, and its
+  [patch parser](https://github.com/openai/codex/blob/87b7bdbf2efb9cb6fb15d821ef535061012c0138/codex-rs/apply-patch/src/parser.rs)
+  defines file and move markers. Issue
   [#1899](https://github.com/kenn-io/agentsview/issues/1899) reports that
   `apply_patch` calls carry no `file_path`, so file-keyed views such as Recent
   Edits omit every Codex edit. The patch body names each touched file with
@@ -1410,6 +1430,13 @@ fixtures retain this field; missing identities remain source-local.
   markers; Agentsview maps those to `tool_calls.file_path` and emits one tool
   call per file. `custom_tool_call` items carry the same patch text under
   `input` instead of a JSON `patch` argument.
+
+- **Tool working directories (rechecked 2026-11-29):** The Codex
+  [`exec_command` schema](https://github.com/openai/codex/blob/main/codex-rs/core/src/tools/handlers/shell_spec.rs)
+  defines `cmd` and `workdir`; `TestParseCodexSession_FunctionCalls` exercises
+  retained input. The regression combining a working directory and a file path
+  in one call is synthetic; it covers inputs that contain both explicit
+  locations.
 
 - **Git metadata (branch checked 2026-10-09, repository URL checked
   2026-10-15):** Issue

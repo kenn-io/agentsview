@@ -62,6 +62,7 @@ func (p *reconciliationSourceStateTestProvider) ApplyReconciliationSourceState(
 }
 
 func TestReconciliationCandidateCarriesStateAcrossSpool(t *testing.T) {
+	t.Parallel()
 	container, _ := newContainerTestDB(t)
 	root := filepath.Dir(container)
 	archive := openTestDB(t)
@@ -115,6 +116,7 @@ func TestReconciliationCandidateCarriesStateAcrossSpool(t *testing.T) {
 }
 
 func TestReconciliationMalformedStateFallsBackToAuthoritativeSource(t *testing.T) {
+	t.Parallel()
 	source := parser.SourceRef{
 		Provider:       parser.AgentOpenCode,
 		DisplayPath:    "/data/opencode.db#ses_a",
@@ -209,6 +211,7 @@ func TestReconciliationStateFallsBackAfterContainerChanges(t *testing.T) {
 // change mid-pass must not reject its state application into the
 // path-matching fallback, which cannot match the promoted path.
 func TestReconciliationShadowPromotionSurvivesContainerChange(t *testing.T) {
+	t.Parallel()
 	container, conn := newContainerTestDB(t)
 	shadowPath := filepath.Join(t.TempDir(), "ses_a.json")
 	require.NoError(t, os.WriteFile(shadowPath, []byte("{}"), 0o600))
@@ -331,8 +334,10 @@ func seedCoveredVirtualMember(
 }
 
 func TestStoredMemberFreshnessPagerEmitsOnlyVouchableRows(t *testing.T) {
+	t.Parallel()
 	for _, allStale := range []bool{false, true} {
 		t.Run(strconv.FormatBool(allStale), func(t *testing.T) {
+			t.Parallel()
 			database := openTestDB(t)
 			const container = "/data/opencode.db"
 			for _, id := range []string{"a", "b", "c"} {
@@ -446,6 +451,7 @@ func TestClassifyChangedPathWatermarkMergeRelistsOnStaleCapture(t *testing.T) {
 // update. Without a live capture the effective mtime must resolve the live
 // composite instead.
 func TestDiscoveredFileWatermarkCutoffRequiresLiveCapture(t *testing.T) {
+	t.Parallel()
 	dbPath, conn := newCompositeContainerTestDB(t)
 	const sessionRow = int64(1779012000000)
 	const childWrite = int64(1779012500000)
@@ -1151,6 +1157,7 @@ func TestSQLiteContainerTrustLifecycle(t *testing.T) {
 // pass discovered, and only those may gate-skip; a newly exposed row was
 // never verified against the archive and must parse.
 func TestSQLiteContainerGateParsesNewlyUnshadowedSession(t *testing.T) {
+	t.Parallel()
 	archive := openTestDB(t)
 	e := &Engine{db: archive}
 	dbPath, _ := newContainerTestDB(t)
@@ -1195,6 +1202,7 @@ func TestSQLiteContainerGateParsesNewlyUnshadowedSession(t *testing.T) {
 }
 
 func TestSQLiteContainerGateUsesCarriedSourcePath(t *testing.T) {
+	t.Parallel()
 	archive := openTestDB(t)
 	e := &Engine{
 		db: archive,
@@ -1273,7 +1281,9 @@ func TestSQLiteContainerGateUsesCarriedSourcePath(t *testing.T) {
 // only a subset of roots, so absence there proves nothing and the entry
 // must survive.
 func TestSQLiteContainerFullPassDropsUndiscoveredTrust(t *testing.T) {
+	t.Parallel()
 	t.Run("newer record stays untouched", func(t *testing.T) {
+		t.Parallel()
 		archive := openTestDB(t)
 		path, _ := newContainerTestDB(t)
 		state, ok := parser.StatSQLiteContainerState(path)
@@ -1325,6 +1335,7 @@ func TestOpenCodeEphemeralVerificationIsLocal(t *testing.T) {
 }
 
 func TestOpenCodeContainerDiscoveryReplacementMovesAdmission(t *testing.T) {
+	t.Parallel()
 	const (
 		oldDB = "/data/opencode.db"
 		newDB = "/data/opencode-legacy.db"
@@ -1829,8 +1840,10 @@ func (p openCodeMemberFailureProvider) SourcesForChangedPath(ctx context.Context
 }
 
 func TestOpenCodePartialVerificationRejectsRollbackAcrossRestart(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"partial", "cutoff", "single session"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			path, conn := seededCompositeContainerTestDB(t)
 			_, err := conn.ExecContext(t.Context(), `INSERT INTO session SELECT 'ses-2', project_id, parent_id, title, time_created, time_updated FROM session;
 				INSERT INTO message SELECT 'msg-2', 'ses-2', data, time_created, time_updated FROM message WHERE id='msg-user';

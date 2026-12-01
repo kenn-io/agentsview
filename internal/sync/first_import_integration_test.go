@@ -13,6 +13,7 @@ import (
 )
 
 func TestFirstImportOrdersFilesAndDatabaseSessions(t *testing.T) {
+	t.Parallel()
 	env := setupFocusedTestEnv(t, parser.AgentClaude, parser.AgentWarp)
 	t.Cleanup(env.engine.Close)
 	warp := createWarpDB(t, env.warpDir)

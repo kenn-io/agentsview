@@ -25,6 +25,37 @@ type preparedSessionWrite struct {
 
 const codexForkUnresolvedWarning = "Fork parent unavailable. Messages remain visible; unverified history may include parent replay, and its token usage is withheld until reconciliation."
 
+func (e *Engine) codexForkHistoryLoader(reader *db.DB, load func(context.Context, string) ([]db.Message, error)) func(context.Context, string) ([]db.Message, error) {
+	return func(ctx context.Context, id string) ([]db.Message, error) {
+		messages, err := load(ctx, id)
+		if err == nil {
+			err = reader.LoadCodexForkRepositoryTouches(ctx, id, messages, e.db.ArchiveContent().UsageOnly())
+		}
+		return messages, err
+	}
+}
+
+func (e *Engine) codexForkComparisonKey(message db.Message) ([32]byte, error) {
+	if e.db.ArchiveContent().UsageOnly() {
+		message.ToolCalls = slices.DeleteFunc(slices.Clone(message.ToolCalls), func(call db.ToolCall) bool {
+			return call.ToolName == "" && call.Category == ""
+		})
+	}
+	return db.CodexForkMessageKey(message)
+}
+
+// Usage archives can discard candidate calls after projection. Exclude their
+// opaque identities from both saved provenance and subsequent comparisons.
+func (e *Engine) codexForkProvenanceKey(session db.Session, message db.Message) ([32]byte, error) {
+	if e.db.ArchiveContent().UsageOnly() {
+		_, projected := e.db.ProjectSessionForStorage(session, []db.Message{message})
+		if len(projected) > 0 {
+			return e.codexForkComparisonKey(projected[0])
+		}
+	}
+	return db.CodexForkMessageKey(message)
+}
+
 // reconcileCodexFork keeps available content while the replay parent is absent.
 // Source origins and replay evidence commit with the resulting transcript. A
 // restart therefore never mistakes a fallback for previously resolved history.
@@ -54,9 +85,9 @@ func (e *Engine) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 	for _, event := range retainedEvents {
 		needsHistory = needsHistory || event.MessageOrdinal != nil
 	}
-	loadHistory := store.GetAllMessages
+	loadHistory := e.codexForkHistoryLoader(reader, store.GetAllMessages)
 	if staged != nil || !retainMessages {
-		loadHistory = reader.GetCodexForkMessageMetadata
+		loadHistory = e.codexForkHistoryLoader(reader, reader.GetCodexForkMessageMetadata)
 	}
 	var prior []db.Message
 	if needsHistory {
@@ -172,7 +203,7 @@ func (e *Engine) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 			continue
 		}
 		db.SanitizeMessage(&projected[0])
-		key, err := db.CodexForkMessageKey(projected[0])
+		key, err := e.codexForkComparisonKey(projected[0])
 		if err != nil {
 			return c, nil, nil, err
 		}
@@ -194,7 +225,7 @@ func (e *Engine) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 		if err := ctx.Err(); err != nil {
 			return c, nil, nil, err
 		}
-		key, err := db.CodexForkMessageKey(m)
+		key, err := e.codexForkProvenanceKey(c.Session, m)
 		if err != nil {
 			return c, nil, nil, err
 		}
@@ -212,7 +243,7 @@ func (e *Engine) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 		}
 		_, projected := e.db.ProjectSessionForStorage(c.Session, []db.Message{m})
 		if len(projected) > 0 {
-			key, err = db.CodexForkMessageKey(projected[0])
+			key, err = e.codexForkComparisonKey(projected[0])
 			if err != nil {
 				return c, nil, nil, err
 			}
@@ -291,6 +322,9 @@ func (e *Engine) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 		retainMessage := retainMessages || (match < 0 && usageMessageOrdinals[m.Ordinal])
 		if retainMessage && len(m.ToolCalls) > 0 && (staged != nil || !retainMessages) {
 			loaded, err := store.GetMessages(ctx, priorID, m.Ordinal, 1, true)
+			if err == nil {
+				err = reader.LoadCodexForkRepositoryTouches(ctx, priorID, loaded, e.db.ArchiveContent().UsageOnly())
+			}
 			if err != nil {
 				return c, nil, nil, err
 			}
@@ -329,6 +363,15 @@ func (e *Engine) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 					current.message.HasContextTokens, current.message.HasOutputTokens = previousUsage.HasContextTokens, previousUsage.HasOutputTokens
 					if len(previousUsage.TokenUsage) > 0 || previousUsage.HasContextTokens || previousUsage.HasOutputTokens {
 						state.PreserveHistory = true
+					}
+				}
+				for j := range current.message.ToolCalls {
+					call := &current.message.ToolCalls[j]
+					for _, saved := range m.ToolCalls {
+						if call.ToolUseID == saved.ToolUseID && call.CallIndex == saved.CallIndex && len(saved.RepositoryTouches) > 0 {
+							call.RepositoryTouches = db.MergeRepositoryTouchEvidence(saved.RepositoryTouches, call.RepositoryTouches)
+							break
+						}
 					}
 				}
 				// Results are updates, not a completeness count. Equal-sized partial
@@ -478,7 +521,7 @@ func (e *Engine) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 				}
 			}
 		}
-		digest, err := db.CodexForkMessageKey(m)
+		digest, err := e.codexForkProvenanceKey(c.Session, m)
 		if err != nil {
 			return c, nil, nil, err
 		}

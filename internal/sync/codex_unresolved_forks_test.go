@@ -160,6 +160,7 @@ func TestUnresolvedCodexForkSettlesInWatcherAndWakesOnParentArrival(t *testing.T
 }
 
 func TestSyncAllSkipsRewritingUnchangedUnresolvedCodexFork(t *testing.T) {
+	t.Parallel()
 	requirePollChangeTimes(t)
 	const parent = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	const child = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
@@ -189,7 +190,9 @@ func TestSyncAllSkipsRewritingUnchangedUnresolvedCodexFork(t *testing.T) {
 }
 
 func TestWatcherAcknowledgesLifecycleOnDeferOnlyWatchBatch(t *testing.T) {
+	t.Parallel()
 	t.Run("defer-only acknowledges lifecycle immediately", func(t *testing.T) {
+		t.Parallel()
 		backend := newFakeWatchBackend()
 		gate := &recordingLifecycleGate{acknowledged: make(chan uint64, 1)}
 		calls := make(chan WatchBatch, 2)
@@ -234,6 +237,7 @@ func TestWatcherAcknowledgesLifecycleOnDeferOnlyWatchBatch(t *testing.T) {
 	})
 
 	t.Run("composed defer-only plus hard error withholds lifecycle acknowledgement", func(t *testing.T) {
+		t.Parallel()
 		pathErr := watchBatchReconciliationError(
 			&incompleteReconciliationError{
 				deferred:  1,
@@ -253,6 +257,7 @@ func TestWatcherAcknowledgesLifecycleOnDeferOnlyWatchBatch(t *testing.T) {
 }
 
 func TestPollProviderRootsGroupedSettlesOrphanCodexForksAndPreservesHealthySnapshots(t *testing.T) {
+	t.Parallel()
 	requirePollChangeTimes(t)
 	const parent = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	const ts = "2026-07-08T10:00:00Z"
@@ -333,6 +338,7 @@ func TestPollProviderRootsGroupedSettlesOrphanCodexForksAndPreservesHealthySnaps
 }
 
 func TestPollProviderRootsGroupedKeepsHealthyGroupSnapshotWhenAnotherGroupFails(t *testing.T) {
+	t.Parallel()
 	requirePollChangeTimes(t)
 	claudeRoot := t.TempDir()
 	codexRoot := t.TempDir()
@@ -373,12 +379,14 @@ func TestPollProviderRootsGroupedKeepsHealthyGroupSnapshotWhenAnotherGroupFails(
 }
 
 func TestUnresolvedCodexForkScalingAndDeletionCleanup(t *testing.T) {
+	t.Parallel()
 	requirePollChangeTimes(t)
 	const parent = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
 	const ts = "2026-07-08T10:00:00Z"
 
 	for _, count := range []int{1, 24} {
 		t.Run(fmt.Sprintf("orphans=%d", count), func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			paths := make([]string, 0, count)
 			for i := range count {
@@ -448,6 +456,7 @@ func TestUnresolvedCodexForkScalingAndDeletionCleanup(t *testing.T) {
 }
 
 func TestPollProviderRootsGroupedDoesNotKeepSnapshotOnMixedPageErrors(t *testing.T) {
+	t.Parallel()
 	requirePollChangeTimes(t)
 	const parent = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
 	const child = "019f43cc-4444-4444-8444-444444444444"
@@ -526,6 +535,7 @@ func TestPollProviderRootsGroupedDoesNotKeepSnapshotOnMixedPageErrors(t *testing
 }
 
 func TestPollProviderRootsGroupedWakesCrossRootCodexForkDuringScopedReconciliation(t *testing.T) {
+	t.Parallel()
 	requirePollChangeTimes(t)
 	const parent = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
 	const child = "019f44dd-5555-4555-8555-555555555555"
@@ -586,6 +596,7 @@ func TestPollProviderRootsGroupedWakesCrossRootCodexForkDuringScopedReconciliati
 }
 
 func TestIsSettledUnresolvedCodexForkOnlyErrorRejectsUnsettledDeferrals(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	engine := NewEngine(t.Context(), database, EngineConfig{
 		Machine:                           "local",
@@ -637,6 +648,7 @@ func TestIsSettledUnresolvedCodexForkOnlyErrorRejectsUnsettledDeferrals(t *testi
 }
 
 func TestDeferOnlyLostEventsRetryClearsLostEventsFlag(t *testing.T) {
+	t.Parallel()
 	// Simulate an overflowed defer-only reconciliation error during LostEvents
 	// recovery (e.g. > 256 unresolved Codex forks). The retry batch must clear
 	// LostEvents so the follow-up pass runs normal reconciliation and settles
@@ -671,6 +683,7 @@ func TestDeferOnlyLostEventsRetryClearsLostEventsFlag(t *testing.T) {
 }
 
 func TestAppendWaitingCodexForkPathsHandlesRemovedParentBeforeReplacement(t *testing.T) {
+	t.Parallel()
 	requirePollChangeTimes(t)
 	const parent = "ffffffff-ffff-4fff-8fff-ffffffffffff"
 	const child = "019f45ee-6666-4666-8666-666666666666"

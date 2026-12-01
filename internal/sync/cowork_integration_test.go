@@ -67,6 +67,7 @@ func writeCoworkSyncFixture(
 }
 
 func TestSyncAllSinceCoworkMetaUpdateTriggersResync(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -113,6 +114,7 @@ func TestSyncAllSinceCoworkMetaUpdateTriggersResync(t *testing.T) {
 }
 
 func TestSourceMtimeCoworkIncludesMetaMtime(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}
@@ -143,6 +145,7 @@ func TestSourceMtimeCoworkIncludesMetaMtime(t *testing.T) {
 }
 
 func TestSyncPathsCoworkReplacesUpdatedMessageOrdinal(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}

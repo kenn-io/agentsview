@@ -14,6 +14,7 @@ import (
 )
 
 func TestCodexPendingOverflowKeepsHashAndAppendPath(t *testing.T) {
+	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122e02"
 	const stamp = "2024-01-01T10:00:00Z"
 	fixture := testjsonl.NewSessionBuilder().AddCodexMeta(stamp, uuid, "/workspace/project-a", "codex_cli_rs").AddCodexMessage(stamp, "user", "run the commands")

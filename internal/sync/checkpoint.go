@@ -145,6 +145,9 @@ func (e *Engine) codexCheckpointFingerprint(
 	if file.Agent == parser.AgentCodex && e.codexIndexSessionNameChanged(ctx, path) {
 		return res, nil
 	}
+	if file.Agent == parser.AgentClaude && e.claudeSubagentMetaTitleChanged(ctx, path) {
+		return res, nil
+	}
 
 	info, err := os.Stat(path)
 	if err != nil {

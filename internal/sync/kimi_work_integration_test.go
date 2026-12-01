@@ -23,6 +23,7 @@ import (
 // kimi-work: ID prefix, skip auxiliary daimon sessions entirely, and
 // SyncSingleSession must re-derive the same identity on resync.
 func TestSyncPathsAndSingleSession_KimiWork(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("skipping integration test")
 	}

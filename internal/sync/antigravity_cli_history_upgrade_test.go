@@ -16,6 +16,7 @@ import (
 )
 
 func TestAntigravityCLIPromptEnvelopeUpgradeReparsesUnchangedSource(t *testing.T) {
+	t.Parallel()
 	const (
 		uuid            = "12121212-3434-5656-7878-909090909090"
 		sessionID       = "antigravity-cli:" + uuid
@@ -87,6 +88,7 @@ func TestAntigravityCLIPromptEnvelopeUpgradeReparsesUnchangedSource(t *testing.T
 // repeat. The upgrade must restore the repeated turn without the source
 // changing, because an unchanged source is otherwise skipped.
 func TestAntigravityCLIRepeatedHistoryPromptUpgradeReparsesUnchangedSource(t *testing.T) {
+	t.Parallel()
 	const (
 		uuid            = "12121212-3434-5656-7878-909090909090"
 		sessionID       = "antigravity-cli:" + uuid

@@ -835,7 +835,7 @@ func TestParseClaudeSession_SystemReminderPromotionPreservesToolResults(t *testi
 	require.Len(t, msgs[2].ToolResults, 1)
 	assert.Equal(t, "toolu_r", msgs[2].ToolResults[0].ToolUseID)
 	assert.Equal(t, "tool output",
-		DecodeContent(msgs[2].ToolResults[0].ContentRaw))
+		msgs[2].ToolResults[0].DecodedContent())
 }
 
 func TestParseClaudeSession_QueuedSystemMessageKinds(t *testing.T) {
@@ -1235,6 +1235,53 @@ func TestParseClaudeSessionFrom_ToolResultForStoredCallLinksIncrementally(
 	assert.True(t, links[0].HasResult)
 	assert.Equal(t, "tool output", DecodeContent(links[0].ResultContentRaw))
 	assert.Equal(t, len("tool output"), links[0].ResultContentLen)
+}
+
+// A late result whose output Claude Code saved to a side file reaches the
+// stored call as the file's text, not as the placeholder left in the line.
+func TestParseClaudeSessionFrom_SavedToolResultForStoredCallLinksIncrementally(
+	t *testing.T,
+) {
+	t.Parallel()
+
+	initial := testjsonl.JoinJSONL(
+		testjsonl.ClaudeUserJSON("hello", tsEarly),
+		testjsonl.ClaudeAssistantJSON("hi", tsEarlyS1),
+	)
+	path := createTestFile(t, "inc-saved-tool-result.jsonl", initial)
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+
+	// Text that reads as JSON must be stored as written, not decoded.
+	const output = `["saved","output"]` + "\nsecond line\n"
+	resultPath := filepath.Join(
+		filepath.Dir(path), "inc-saved-tool-result", "tool-results", "late.txt",
+	)
+	require.NoError(t, os.MkdirAll(filepath.Dir(resultPath), 0o755))
+	require.NoError(t, os.WriteFile(resultPath, []byte(output), 0o644))
+	placeholder := mustJSONString(t,
+		"<persisted-output>\nFull output saved to: "+resultPath+"\n</persisted-output>")
+
+	appended := `{"type":"user","timestamp":"` + tsEarlyS5 +
+		`","uuid":"u2","parentUuid":"a1","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_r","content":` +
+		placeholder + `,"is_error":false}]}}` + "\n"
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+	require.NoError(t, err)
+	_, err = f.WriteString(appended)
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+
+	_, links, _, _, err := callParseClaudeSessionFromWithLinks(
+		path, info.Size(), 2, "",
+	)
+	require.NoError(t, err)
+	require.Len(t, links, 1)
+	assert.Equal(t, "toolu_r", links[0].ToolUseID)
+	assert.True(t, links[0].HasResult)
+	assert.Equal(t, output, DecodedToolResultContent(
+		links[0].ResultContentText, links[0].ResultContentRaw,
+	))
+	assert.Equal(t, len(output), links[0].ResultContentLen)
 }
 
 // A tool_result matched by a tool_use inside the same append pairs at
@@ -1728,7 +1775,7 @@ func TestParseClaudeSession_ResolvesPersistedToolResultOutput(
 
 	got := results[0].Messages[2].ToolResults[0]
 	assert.Equal(t, len(fullOutput), got.ContentLength)
-	assert.Equal(t, fullOutput, DecodeContent(got.ContentRaw))
+	assert.Equal(t, fullOutput, got.DecodedContent())
 }
 
 func TestReadClaudePersistedToolResultTruncatesOversizedFile(
@@ -1744,7 +1791,8 @@ func TestReadClaudePersistedToolResultTruncatesOversizedFile(
 	require.NoError(t, os.Truncate(resultPath, maxPersistedToolResultSize+1))
 
 	sessionPath := filepath.Join(dir, "project", "parent-session.jsonl")
-	got, ok := readClaudePersistedToolResult(sessionPath, resultPath)
+	got, ok, err := readClaudePersistedToolResultContext(t.Context(), sessionPath, resultPath)
+	require.NoError(t, err)
 	require.True(t, ok)
 	assert.True(t, strings.HasPrefix(got, "prefix"))
 	assert.Len(t,
@@ -1790,8 +1838,8 @@ func TestParseClaudeSession_PersistedToolResultDoesNotOverwriteSiblings(
 	require.Len(t, results[0].Messages[2].ToolResults, 2)
 
 	toolResults := results[0].Messages[2].ToolResults
-	assert.Equal(t, fullOutput, DecodeContent(toolResults[0].ContentRaw))
-	assert.Equal(t, "small inline result", DecodeContent(toolResults[1].ContentRaw))
+	assert.Equal(t, fullOutput, toolResults[0].DecodedContent())
+	assert.Equal(t, "small inline result", toolResults[1].DecodedContent())
 	assert.Equal(t, len("small inline result"), toolResults[1].ContentLength)
 }
 
@@ -1810,10 +1858,12 @@ func TestResolveClaudePersistedToolResultsPreservesUntouchedNumbers(t *testing.T
 		`{"type":"tool_result","content":` + contentJSON + `}` +
 		`]},"toolUseResult":{"persistedOutputPath":` + resultPathJSON + `}}`
 
-	got := resolveClaudePersistedToolResults(sessionPath, line)
+	outputs := newClaudeSavedOutputs()
+	got, err := resolveClaudePersistedToolResultsContext(t.Context(), sessionPath, line, nil, outputs)
+	require.NoError(t, err)
 
 	assert.Equal(t, "9007199254740993", gjson.Get(got, "future_counter").Raw)
-	assert.Equal(t, "full output", gjson.Get(got, "message.content.0.content").Str)
+	assert.Equal(t, []string{"full output"}, outputs.texts)
 }
 
 func mustJSONString(t *testing.T, value string) string {
@@ -3191,11 +3241,11 @@ func TestParseClaudeSession_PersistedOutputUnresolvedOnlyOnUnresolvedOccurrence(
 
 	resolved := results[0].Messages[2].ToolResults[0]
 	assert.False(t, resolved.PersistedOutputUnresolved)
-	assert.Equal(t, fullOutput, DecodeContent(resolved.ContentRaw))
+	assert.Equal(t, fullOutput, resolved.DecodedContent())
 
 	unresolved := results[0].Messages[4].ToolResults[0]
 	assert.True(t, unresolved.PersistedOutputUnresolved)
-	assert.Equal(t, missingPlaceholder, DecodeContent(unresolved.ContentRaw))
+	assert.Equal(t, missingPlaceholder, unresolved.DecodedContent())
 }
 
 func TestParseClaudeSession_GenuineOutputMatchingTagShapeStaysUnflagged(
@@ -3223,7 +3273,7 @@ func TestParseClaudeSession_GenuineOutputMatchingTagShapeStaysUnflagged(
 
 	got := results[0].Messages[2].ToolResults[0]
 	assert.False(t, got.PersistedOutputUnresolved)
-	assert.Equal(t, genuine, DecodeContent(got.ContentRaw))
+	assert.Equal(t, genuine, got.DecodedContent())
 }
 
 // TestParseClaudeSession_BlankThinkingKeepsUsage covers an assistant
