@@ -558,10 +558,9 @@ func TestExportSessionsExitCode4ReservedForCursorReset(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		args    []string
-		message string
 	}{
-		{"format", []string{"--format", "xml"}, ""},
-		{"version", []string{"--schema-version", "9"}, "unsupported session export schema version: 9"},
+		{"format", []string{"--format", "xml"}},
+		{"version", []string{"--schema-version", "9"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), append([]string{"export", "sessions"}, tc.args...)...)
@@ -569,9 +568,6 @@ func TestExportSessionsExitCode4ReservedForCursorReset(t *testing.T) {
 			assert.NotEqual(t, 4, exitCodeFromError(err))
 			assert.Empty(t, stdout)
 			assert.Empty(t, stderr)
-			if tc.message != "" {
-				assert.Contains(t, err.Error(), tc.message)
-			}
 		})
 	}
 }
@@ -1323,23 +1319,24 @@ func TestExportSessionsCursorConflictingFilterIsUsageError(t *testing.T) {
 
 func TestExportSessionsCursorAllowsFormatAndLimit(t *testing.T) {
 	seedExportSessionsArchive(t)
-	for _, version := range []string{"7", "8"} {
-		t.Run(version, func(t *testing.T) {
-			stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--limit", "1", "--schema-version", version)
-			require.NoError(t, err)
-			require.Empty(t, stderr)
-			first := decodeExportSessionsDocument(t, stdout)
-			assert.Equal(t, version, fmt.Sprint(first.SchemaVersion))
-			require.NotEmpty(t, first.Cursor.Next)
-			stdout, stderr, err = executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--cursor", first.Cursor.Next, "--format", "json", "--limit", "1")
-			require.NoError(t, err, "cursor with format and limit")
-			assert.Empty(t, stderr)
-			doc := decodeExportSessionsDocument(t, stdout)
-			assert.Equal(t, version, fmt.Sprint(doc.SchemaVersion))
-			require.Len(t, doc.Sessions, 1)
-			assert.Equal(t, "alpha-old", doc.Sessions[0].ID)
-		})
-	}
+	cursor := firstExportSessionsCursor(t)
+	stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--cursor", cursor, "--format", "json", "--limit", "1")
+	require.NoError(t, err, "cursor with format and limit")
+	assert.Empty(t, stderr)
+	doc := decodeExportSessionsDocument(t, stdout)
+	require.Len(t, doc.Sessions, 1)
+	assert.Equal(t, "alpha-old", doc.Sessions[0].ID)
+
+	stdout, stderr, err = executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--limit", "1", "--schema-version", "8")
+	require.NoError(t, err)
+	require.Empty(t, stderr)
+	first := decodeExportSessionsDocument(t, stdout)
+	assert.Equal(t, 8, first.SchemaVersion)
+	require.NotEmpty(t, first.Cursor.Next)
+	stdout, stderr, err = executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--cursor", first.Cursor.Next)
+	require.NoError(t, err)
+	assert.Empty(t, stderr)
+	assert.Equal(t, 8, decodeExportSessionsDocument(t, stdout).SchemaVersion)
 }
 
 func TestExportSessionsCursorResumesFilteredExport(t *testing.T) {

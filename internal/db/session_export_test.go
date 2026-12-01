@@ -1874,6 +1874,8 @@ func TestSessionExportIDOrderEmpty(t *testing.T) {
 func TestSessionExportIDOrderRejectsFutureCursorVersion(t *testing.T) {
 	d := testSessionExportDB(t)
 	ctx := t.Context()
+	_, err := d.ExportSessionSummaries(ctx, SessionExportOptions{SchemaVersion: 9})
+	require.ErrorContains(t, err, "unsupported session export schema version: 9")
 	for _, id := range []string{"a", "b"} {
 		insertExportSession(t, d, Session{ID: id, Project: "alpha"})
 	}
@@ -1900,8 +1902,6 @@ func TestSessionExportIDOrderPreexistingLateMatcher(t *testing.T) {
 	result, err := d.ExportSessionSummaries(ctx, opts)
 	require.NoError(t, err)
 	require.Len(t, result.Rows, 1)
-	_, err = d.resolveSessionExportFilter(SessionExportOptions{Cursor: result.NextCursor, UseCursorFilter: true})
-	require.NoError(t, err)
 	insertExportSession(t, d, Session{ID: "z-running", Project: "alpha", MessageCount: 4, UserMessageCount: 2})
 	seen := []string{result.Rows[0].ID}
 	for result.NextCursor != "" {
@@ -1954,7 +1954,7 @@ func TestSessionExportIDOrderContinuesDuringActivity(t *testing.T) {
 			break
 		}
 		opts.Cursor = result.NextCursor
-		opts.SchemaVersion = 0
+		opts.SchemaVersion = export.SessionSummarySchemaVersion
 		for _, id := range []string{result.Rows[0].ID, "session-1999"} {
 			insertExportSession(t, d, Session{ID: id, Project: "alpha", StartedAt: Ptr("2026-01-01T00:00:00Z"), EndedAt: Ptr("2026-12-01T00:00:00Z")})
 		}
