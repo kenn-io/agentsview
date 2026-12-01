@@ -20,7 +20,7 @@ func TestCommandGroupsCanonicalHelp(t *testing.T) {
 		"source raw watch", "source raw backfill", "source raw status",
 		"source cursor sync-usage", "project list", "session health", "session prune",
 		"report stats", "report activity", "report usage daily", "report usage statusline",
-		"replica pg push", "replica pg vectors list", "replica pg service install",
+		"replica pg push", "replica pg vectors list", "replica pg service install", "replica pg index-tool-search",
 		"replica clickhouse status", "replica clickhouse push",
 		"index embeddings build", "index classifier rebuild", "archive diff", "sync",
 	} {
