@@ -167,10 +167,6 @@ func daemonRejectsPushFields(status int, body []byte, fields ...string) bool {
 	return false
 }
 
-// errDaemonPushMissingDone marks a daemon stream that ended cleanly without a
-// done or error event.
-var errDaemonPushMissingDone = errors.New("daemon push response missing done event")
-
 // consumeDaemonPushEvents applies daemon progress and terminal events decoded
 // by the generated client's stream. A stream that ends without a done or
 // error event counts as a push that never started, so a watch keeps its
@@ -221,7 +217,7 @@ func consumeDaemonPushEvents[T, P any](stream *runtime.Stream[[]byte], onProgres
 		return zero, pushErr
 	}
 	if !done {
-		return zero, startedIf(rebuilt, errDaemonPushMissingDone)
+		return zero, startedIf(rebuilt, errors.New("daemon push response missing done event"))
 	}
 	return result, nil
 }

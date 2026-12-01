@@ -23,11 +23,11 @@ func TestCompactProgressPrinter(t *testing.T) {
 	clock := &compactTestClock{now: time.Unix(1_700_000_000, 0)}
 	var out bytes.Buffer
 	printer := newCompactProgressPrinter(&out, clock.Now)
-	printer.Print(db.CompactProgress{Phase: "paused"})
+	printer.Print(db.CompactProgress{Phase: "pruning"})
 	clock.now = clock.now.Add(time.Second)
 	printer.Print(db.CompactProgress{Phase: "building", Bytes: 1 << 30, TotalBytes: 2 << 30})
-	printer.Print(db.CompactProgress{Phase: "resumed"})
-	assert.Equal(t, "[0s] Archive writes paused\n[1s] Writing compacted copy: 1.0 GB of about 2.0 GB\n[1s] Archive writes resumed\n", out.String())
+	printer.Print(db.CompactProgress{Phase: "verifying"})
+	assert.Equal(t, "[0s] Removing deleted-message records\n[1s] Writing compacted copy: 1.0 GB of about 2.0 GB\n[1s] Checking compacted copy\n", out.String())
 }
 
 func compactSSEServer(t *testing.T, body string) *httptest.Server {
@@ -42,7 +42,7 @@ func compactSSEServer(t *testing.T, body string) *httptest.Server {
 }
 
 func TestRequestDBCompactStream(t *testing.T) {
-	const paused = "event: progress\ndata: {\"phase\":\"paused\",\"bytes\":0,\"total_bytes\":0}\n\n"
+	const pruning = "event: progress\ndata: {\"phase\":\"pruning\",\"bytes\":0,\"total_bytes\":0}\n\n"
 	tests := []struct {
 		name       string
 		body       string
@@ -54,26 +54,26 @@ func TestRequestDBCompactStream(t *testing.T) {
 	}{
 		{
 			name: "progress then done",
-			body: paused +
+			body: pruning +
 				"event: progress\ndata: {\"phase\":\"building\",\"bytes\":5,\"total_bytes\":10}\n\n" +
 				"event: done\ndata: {\"reclaimed_bytes\":42,\"duration_millis\":7}\n\n",
-			wantPhases: []string{"paused", "building"},
+			wantPhases: []string{"pruning", "building"},
 			wantResult: 42,
 		},
 		{
 			name: "progress then error",
-			body: paused +
+			body: pruning +
 				"event: error\ndata: {\"error\":\"insufficient space\",\"status\":500}\n\n",
-			wantPhases: []string{"paused"},
+			wantPhases: []string{"pruning"},
 			wantError:  true,
 		},
 		{
-			name: "connection dropped mid-stream", dropped: true, wantPhases: []string{"paused"}, wantError: true, wantLost: true,
+			name: "connection dropped mid-stream", dropped: true, wantPhases: []string{"pruning"}, wantError: true, wantLost: true,
 		},
 		{
 			name:       "stream without done leaves the outcome unknown",
-			body:       paused,
-			wantPhases: []string{"paused"},
+			body:       pruning,
+			wantPhases: []string{"pruning"},
 			wantError:  true,
 			wantLost:   true,
 		},
@@ -101,10 +101,8 @@ func TestRequestDBCompactStream(t *testing.T) {
 			assert.Equal(t, tt.wantPhases, phases)
 			if tt.wantError {
 				require.Error(t, err)
-				if tt.wantLost {
-					require.ErrorIs(t, err, errCompactStreamLost)
-				} else {
-					require.NotErrorIs(t, err, errCompactStreamLost)
+				if !tt.dropped && tt.wantLost {
+					require.ErrorContains(t, err, "missing done event")
 				}
 				return
 			}
@@ -118,7 +116,7 @@ func TestRequestDBCompactStream(t *testing.T) {
 // writeTruncatedSSE promises more body than it sends, so the client sees the
 // connection drop mid-stream.
 func writeTruncatedSSE(buf *bufio.ReadWriter) {
-	event := "event: progress\ndata: {\"phase\":\"paused\",\"bytes\":0,\"total_bytes\":0}\n\n"
+	event := "event: progress\ndata: {\"phase\":\"pruning\",\"bytes\":0,\"total_bytes\":0}\n\n"
 	_, _ = buf.WriteString(strings.Join([]string{
 		"HTTP/1.1 200 OK",
 		"Content-Type: text/event-stream",

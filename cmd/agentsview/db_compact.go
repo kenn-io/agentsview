@@ -222,11 +222,7 @@ func requestDBCompact(
 		if err != nil {
 			return db.CompactResult{}, err
 		}
-		result, err := consumeDaemonPushEvents[db.CompactResult](response.Stream200, options.Progress)
-		if err != nil && (response.Stream200.Err() != nil || errors.Is(err, errDaemonPushMissingDone)) {
-			err = fmt.Errorf("%w: %w", errCompactStreamLost, err)
-		}
-		return result, err
+		return consumeDaemonPushEvents[db.CompactResult](response.Stream200, options.Progress)
 	}
 	if len(response.Body) == 0 {
 		return db.CompactResult{}, fmt.Errorf("decode archive compaction result: %w", io.ErrUnexpectedEOF)
@@ -263,11 +259,6 @@ func writeDBCompactResult(out io.Writer, result db.CompactResult, jsonOutput boo
 	return nil
 }
 
-// errCompactStreamLost marks a daemon compaction whose event stream broke or
-// ended before it reported an outcome, so the CLI cannot tell whether saving
-// resumed.
-var errCompactStreamLost = errors.New("lost the daemon's compaction stream")
-
 // compactProgressPrinter renders direct and daemon progress events.
 type compactProgressPrinter struct {
 	out     io.Writer
@@ -291,16 +282,12 @@ func compactPhaseLabel(phase string) string {
 	switch phase {
 	case "pruning":
 		return "Removing deleted-message records"
-	case "paused":
-		return "Archive writes paused"
 	case "building":
 		return "Writing compacted copy"
 	case "verifying":
 		return "Checking compacted copy"
 	case "staging":
 		return "Preparing the replacement"
-	case "resumed":
-		return "Archive writes resumed"
 	default:
 		return phase
 	}

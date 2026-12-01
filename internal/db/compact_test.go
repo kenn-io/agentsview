@@ -739,6 +739,7 @@ func TestCompactLinkFailureFallsBackToCopies(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			database := testDB(t)
 			insertSession(t, database, "before", "project-a")
+			require.NoError(t, os.Chmod(database.Path(), 0o600))
 			original, err := os.Stat(database.Path())
 			require.NoError(t, err)
 			previous := linkCompactFile
@@ -775,6 +776,9 @@ func TestCompactLinkFailureFallsBackToCopies(t *testing.T) {
 			result, err := database.Compact(t.Context(), CompactOptions{StagingDir: t.TempDir(), KeepBackup: true})
 			require.NoError(t, err)
 			require.NoError(t, hookErr)
+			if runtime.GOOS != "windows" {
+				require.Equal(t, os.FileMode(0o600), installedInfo.Mode().Perm())
+			}
 			require.Equal(t, 2, calls)
 			require.Equal(t, !tt.backup && runtime.GOOS != "windows", os.SameFile(original, backupInfo))
 			require.Equal(t, !tt.install && runtime.GOOS != "windows", os.SameFile(installedInfo, candidateInfo))
@@ -889,12 +893,12 @@ func TestCompactBarrierFailureRestoresWriter(t *testing.T) {
 	var phases []string
 	_, err := database.Compact(ctx, CompactOptions{StagingDir: staging, Progress: func(p CompactProgress) {
 		phases = append(phases, p.Phase)
-		if p.Phase == "paused" {
+		if p.Phase == "building" {
 			cancel()
 		}
 	}})
 	require.ErrorIs(t, err, context.Canceled)
-	require.Equal(t, []string{"pruning", "paused", "resumed"}, phases)
+	require.Equal(t, []string{"pruning", "building"}, phases)
 	entries, err := os.ReadDir(staging)
 	require.NoError(t, err)
 	require.Empty(t, entries)
@@ -962,5 +966,5 @@ func TestCompactReportsProgressPhases(t *testing.T) {
 		phases = append(phases, p.Phase)
 	}})
 	require.NoError(t, err)
-	require.Equal(t, []string{"pruning", "paused", "building", "verifying", "staging", "resumed"}, phases)
+	require.Equal(t, []string{"pruning", "building", "verifying", "staging"}, phases)
 }

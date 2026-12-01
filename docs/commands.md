@@ -1211,13 +1211,11 @@ during a sync, resync, or another compaction fails right away with a conflict
 instead of queueing. Deleted-message records removed before a refusal stay
 removed, as they would after the daemon's own cleanup.
 
-Saving continues while the command removes deleted-message records. It then
-prints `Archive writes paused` with the elapsed time, and writes return a retryable
-archive-maintenance error until it prints `Archive writes resumed`, after success or
-after a failure it rolled back. Reads continue throughout, except for a brief
-pause during the final swap. While saving is paused, the command prints each
-step on stderr. The build and any fallback copies show bytes written every
-15 seconds; the build total is an estimate.
+Saving continues while the command removes deleted-message records. Writes
+then return a retryable archive-maintenance error until compaction finishes or
+rolls back. Reads continue throughout, except for a brief pause during the
+final swap. The command prints each step on stderr. The build and any fallback
+copies show bytes written every 15 seconds; the build total is an estimate.
 
 Free space is checked before the command starts and against the built
 candidate's actual size. Where the filesystem supports hard

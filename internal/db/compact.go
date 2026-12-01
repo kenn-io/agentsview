@@ -424,13 +424,6 @@ func (db *DB) compactLocked(ctx context.Context, op *compactOperation, result *C
 		return errors.Join(primary, cleanupErr, reopenErr)
 	}
 
-	op.report("paused", 0, 0)
-	defer func() {
-		if !db.writerClosed.Load() {
-			op.report("resumed", 0, 0)
-		}
-	}()
-
 	result.Before, err = db.EstimateCompact(ctx)
 	if err != nil {
 		cleanupErr := removeIfExists(op.opDir)
@@ -669,6 +662,9 @@ func (db *DB) vacuumIntoCandidate(ctx context.Context, candidatePath string) err
 	quotedPath := "'" + strings.ReplaceAll(candidatePath, "'", "''") + "'"
 	if _, err := maint.ExecContext(ctx, "VACUUM INTO "+quotedPath); err != nil {
 		return fmt.Errorf("VACUUM INTO: %w", err)
+	}
+	if err := os.Chmod(candidatePath, 0o600); err != nil {
+		return fmt.Errorf("set compacted archive permissions: %w", err)
 	}
 	if err := maint.Close(); err != nil {
 		return fmt.Errorf("close maintenance connection: %w", err)
