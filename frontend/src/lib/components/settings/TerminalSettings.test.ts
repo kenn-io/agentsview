@@ -41,8 +41,8 @@ describe("TerminalSettings", () => {
       clipboard: "Clipboard only",
     };
     await fireEvent.click(first.getByRole("radio", { name: labels[mode] }));
-    first.component.handOffDraft();
-    expect(history.state.terminalDraft).toMatchObject({ mode });
+    (first.component as unknown as { handOffDraft: () => void }).handOffDraft();
+    expect(history.state as unknown).toMatchObject({ terminalDraft: { mode } });
     first.unmount();
     const restored = render(TerminalSettings);
     expect(restored.getByRole("radio", { name: labels[mode] }).getAttribute("aria-checked")).toBe(
@@ -58,7 +58,7 @@ describe("TerminalSettings", () => {
     expect(view.getByRole("button", { name: "Save" })).toBeTruthy();
     await fireEvent.click(view.getByRole("radio", { name: "Auto-detect" }));
     expect(view.queryByRole("button", { name: "Save" })).toBeNull();
-    view.component.handOffDraft();
+    (view.component as unknown as { handOffDraft: () => void }).handOffDraft();
     expect(history.state).toBeNull();
   });
 
