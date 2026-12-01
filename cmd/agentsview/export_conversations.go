@@ -162,6 +162,17 @@ func exportConversationSession(command *cobra.Command, options db.ConversationSe
 		return err
 	}
 	err = database.ExportConversationSession(command.Context(), options, write)
+	if errors.Is(err, db.ErrConversationInitializationRequired) {
+		active, checkErr := database.ConversationExportActive(command.Context())
+		if checkErr != nil {
+			database.Close()
+			return checkErr
+		}
+		if active {
+			database.Close()
+			return errors.New("conversation export for this session is still being prepared; retry shortly")
+		}
+	}
 	database.Close()
 	if !errors.Is(err, db.ErrConversationInitializationRequired) {
 		return err

@@ -327,13 +327,13 @@ func (db *DB) CopyArchiveIdentityFrom(ctx context.Context, sourcePath string) er
 		createdAt string
 		updatedAt string
 	}
-	metadata := make(map[string]metadataRow, 3)
+	metadata := make(map[string]metadataRow, 4)
 	// A rebuilt archive stays as cold or active as the archive it replaces.
 	rows, err := conn.QueryContext(ctx, `
 		SELECT key, value, created_at, updated_at
 		FROM identity_source.archive_metadata
-		WHERE key IN (?, ?, ?)`,
-		archiveMetadataArchiveIDKey, archiveMetadataArchiveSaltKey, conversationExportInitializedKey,
+		WHERE key IN (?, ?, ?, ?)`,
+		archiveMetadataArchiveIDKey, archiveMetadataArchiveSaltKey, conversationExportInitializedKey, conversationExportCursorKey,
 	)
 	if err != nil {
 		return fmt.Errorf("reading archive identity source: %w", err)
@@ -373,6 +373,7 @@ func (db *DB) CopyArchiveIdentityFrom(ctx context.Context, sourcePath string) er
 		archiveMetadataArchiveIDKey,
 		archiveMetadataArchiveSaltKey,
 		conversationExportInitializedKey,
+		conversationExportCursorKey,
 	} {
 		row, ok := metadata[key]
 		if !ok {

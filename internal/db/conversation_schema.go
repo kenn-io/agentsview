@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -105,6 +106,13 @@ func ensureConversationSchemaLocked(ctx context.Context, w *writerHandle) error 
 }
 
 const conversationExportInitializedKey = "conversation_export_initialized"
+const conversationExportCursorKey = "conversation_export_cursor"
+const conversationExportBatchSize = 256
+
+type conversationExportCursor struct {
+	ID   string   `json:"id"`
+	Seed []string `json:"seed"`
+}
 
 // conversationExportActiveTx reports whether the archive maintains its message
 // projection. A cold archive skips that work until its first export.
@@ -122,6 +130,13 @@ func (db *DB) ConversationExportActive(ctx context.Context) (bool, error) {
 	return active, err
 }
 
+// ConversationExportPending reports an interrupted initial projection.
+func (db *DB) ConversationExportPending(ctx context.Context) (bool, error) {
+	var pending bool
+	err := db.getReader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM archive_metadata WHERE key=?)`, conversationExportCursorKey).Scan(&pending)
+	return pending, err
+}
+
 // EnsureConversationExportInitialized builds the message projection from the
 // stored archive the first time an export needs it, and reports whether this
 // call did so. Later writes maintain the projection in their own transactions.
@@ -131,53 +146,110 @@ func (db *DB) EnsureConversationExportInitialized(ctx context.Context) (bool, er
 	if db.writerClosed.Load() {
 		return false, ErrWriterClosed
 	}
-	tx, err := db.getWriter().BeginTx(ctx, nil)
-	if err != nil {
-		return false, err
+	initialized := false
+	for {
+		tx, err := db.getWriter().BeginTx(ctx, nil)
+		if err != nil {
+			return initialized, err
+		}
+		done, changed, err := initializeConversationExportBatchTx(ctx, tx, db.usageOnlyStorage())
+		if err == nil {
+			err = tx.Commit()
+		}
+		_ = tx.Rollback()
+		if err != nil {
+			return initialized, err
+		}
+		initialized = initialized || changed
+		if done {
+			return initialized, nil
+		}
 	}
-	defer func() { _ = tx.Rollback() }()
-	if active, err := conversationExportActiveTx(contextTransaction{ctx: ctx, tx: tx}); err != nil || active {
-		return false, err
-	}
-	if err := initializeConversationExportTx(ctx, tx, db.usageOnlyStorage()); err != nil {
-		return false, err
-	}
-	return true, tx.Commit()
 }
 
-// initializeConversationExportTx projects every stored message once and marks
-// the archive active, so later writes maintain the projection themselves.
-func initializeConversationExportTx(ctx context.Context, tx *sql.Tx, usageOnly bool) error {
-	if err := refreshConversationMessagesFromArchiveTx(ctx, tx, conversationArchiveFilter(usageOnly)); err != nil {
-		return err
+// Each committed batch is visible to readers and leaves a cursor for retry.
+func initializeConversationExportBatchTx(ctx context.Context, tx *sql.Tx, usageOnly bool) (bool, bool, error) {
+	var active bool
+	var cursorText sql.NullString
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM archive_metadata WHERE key=?), (SELECT value FROM archive_metadata WHERE key=?)`, conversationExportInitializedKey, conversationExportCursorKey).Scan(&active, &cursorText); err != nil {
+		return false, false, err
 	}
-	if err := applyConversationPolicyGapsTx(ctx, tx, "1=1"); err != nil {
-		return err
+	if active && !cursorText.Valid {
+		return true, false, nil
+	}
+	var cursor conversationExportCursor
+	if cursorText.Valid {
+		if err := json.Unmarshal([]byte(cursorText.String), &cursor); err != nil {
+			return false, false, err
+		}
+	}
+	var rows *sql.Rows
+	var err error
+	if !cursorText.Valid {
+		rows, err = tx.QueryContext(ctx, `SELECT id FROM sessions s ORDER BY `+sidebarActivityExprSQLiteS+` DESC,id DESC LIMIT ?`, conversationExportBatchSize)
+	} else {
+		seed, marshalErr := json.Marshal(cursor.Seed)
+		if marshalErr != nil {
+			return false, false, marshalErr
+		}
+		rows, err = tx.QueryContext(ctx, `SELECT id FROM sessions WHERE id>? AND id NOT IN (SELECT value FROM json_each(?)) ORDER BY id LIMIT ?`, cursor.ID, string(seed), conversationExportBatchSize)
+	}
+	if err != nil {
+		return false, false, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return false, false, err
+		}
+		ids = append(ids, id)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return false, false, err
+	}
+	encoded, err := json.Marshal(ids)
+	if err != nil {
+		return false, false, err
+	}
+	filter := `session_id IN (SELECT value FROM json_each(?))`
+	if err := refreshConversationMessagesFromArchiveTx(ctx, tx, conversationArchiveFilter(usageOnly)+` AND `+filter, string(encoded)); err != nil {
+		return false, false, err
+	}
+	if err := applyConversationPolicyGapsTx(ctx, tx, filter, string(encoded)); err != nil {
+		return false, false, err
 	}
 	if usageOnly {
-		rows, err := tx.QueryContext(ctx, `SELECT id FROM sessions`)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				return err
-			}
+		for _, id := range ids {
 			if err := clearUsageOnlyConversationTx(contextTransaction{ctx: ctx, tx: tx}, id); err != nil {
-				return err
+				return false, false, err
 			}
 		}
-		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-			return err
+	}
+	if !active {
+		if err := journalConversationToolSessionsTx(ctx, tx); err != nil {
+			return false, false, err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO archive_metadata(key,value) VALUES (?,'1')`, conversationExportInitializedKey); err != nil {
+			return false, false, err
 		}
 	}
-	if err := journalConversationToolSessionsTx(ctx, tx); err != nil {
-		return err
+	if len(ids) < conversationExportBatchSize {
+		_, err = tx.ExecContext(ctx, `DELETE FROM archive_metadata WHERE key=?`, conversationExportCursorKey)
+		return true, true, err
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO archive_metadata(key,value) VALUES (?,'1')`, conversationExportInitializedKey)
-	return err
+	if !cursorText.Valid {
+		cursor.Seed = ids
+	} else {
+		cursor.ID = ids[len(ids)-1]
+	}
+	encoded, err = json.Marshal(cursor)
+	if err != nil {
+		return false, false, err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO archive_metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, conversationExportCursorKey, string(encoded))
+	return false, true, err
 }
 
 func conversationArchiveFilter(usageOnly bool) string {
@@ -189,9 +261,9 @@ func conversationArchiveFilter(usageOnly bool) string {
 
 // A session written under usage policy keeps its gap until a full rewrite,
 // even when the projection is rebuilt from text that is present again.
-func applyConversationPolicyGapsTx(ctx context.Context, tx *sql.Tx, where string) error {
+func applyConversationPolicyGapsTx(ctx context.Context, tx *sql.Tx, where string, args ...any) error {
 	_, err := tx.ExecContext(ctx, `UPDATE conversation_messages SET body=NULL,digest='',text_bytes=0,gap='archive_content_excluded',visible_digest='',visible_text_bytes=0,visible_gap='archive_content_excluded'
-	 WHERE removed=0 AND session_id IN (SELECT session_id FROM conversation_session_changes WHERE gap='archive_content_excluded') AND `+where)
+	 WHERE removed=0 AND session_id IN (SELECT session_id FROM conversation_session_changes WHERE gap='archive_content_excluded') AND `+where, args...)
 	return err
 }
 

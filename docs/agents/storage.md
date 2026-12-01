@@ -296,10 +296,13 @@ neither.
 
 An archive is cold until its first conversation export: sync writes no message
 projection rows, and the first `export conversations changes` builds the index
-from stored messages in one writer transaction, through the daemon when one owns
-the archive. From then on the archive is active and message writes maintain the
-index in their own transactions. A rebuild copies the source's cold or active
-state with the archive identity before any other copy, and copies between
+from stored messages, through the daemon when one owns the archive. It commits
+recent sessions first, then the rest in batches. A cursor resumes interrupted
+work, and each batch receives later revisions. A whole-session export reports
+pending while its session awaits projection. Once the first batch commits,
+message writes maintain the index in their own transactions. A rebuild copies
+the source's cold or active state and pending cursor with the archive identity
+before any other copy, and copies between
 archives in different states fail. Session-level records (policy gaps, deletion,
 project changes) stay transactional in both states. Copied orphans and trash use
 the same stored records; absent source files do not make their archived text

@@ -250,7 +250,11 @@ func prepareScopedConversationExport(ctx context.Context, database *db.DB) error
 	if err != nil {
 		return fmt.Errorf("checking scoped upgrade: %w", err)
 	}
-	if pending {
+	projectionPending, err := database.ConversationExportPending(ctx)
+	if err != nil {
+		return fmt.Errorf("checking conversation export: %w", err)
+	}
+	if pending || projectionPending {
 		if _, err := database.EnsureConversationExportInitialized(ctx); err != nil {
 			return fmt.Errorf("initializing conversation export: %w", err)
 		}

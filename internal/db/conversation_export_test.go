@@ -1169,6 +1169,54 @@ func conversationProjectionState(t *testing.T, d *DB) (rows int, active bool) {
 	return rows, active
 }
 
+func TestConversationProjectionPublishesAndResumesBatches(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	for i := 0; i <= conversationExportBatchSize; i++ {
+		id := fmt.Sprintf("session-%03d", i)
+		require.NoError(t, d.UpsertSession(ctx, Session{ID: id, Project: "sample", Machine: "local", Agent: "claude", StartedAt: new(string("2024-01-01T00:00:00Z"))}))
+		require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: id, Role: "user", Content: id}}))
+	}
+	tx, err := d.getWriter().BeginTx(ctx, nil)
+	require.NoError(t, err)
+	done, _, err := initializeConversationExportBatchTx(ctx, tx, false)
+	require.NoError(t, err)
+	require.False(t, done)
+	require.NoError(t, tx.Commit())
+	rebuilt := testDB(t)
+	require.NoError(t, rebuilt.CopyArchiveIdentityFrom(ctx, d.Path()))
+	rebuildPending, err := rebuilt.ConversationExportPending(ctx)
+	require.NoError(t, err)
+	require.True(t, rebuildPending)
+
+	reader, err := OpenReadOnly(ctx, d.Path())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reader.Close()) })
+	first, err := reader.ExportConversationChanges(ctx, ConversationExportOptions{})
+	require.NoError(t, err)
+	require.Len(t, first.Changes, conversationExportBatchSize)
+	err = reader.ExportConversationSession(ctx, ConversationSessionOptions{SessionID: "session-000"}, func(any) error { return nil })
+	require.ErrorIs(t, err, ErrConversationInitializationRequired)
+	_, err = d.getWriter().ExecContext(ctx, `CREATE TRIGGER projection_failure BEFORE INSERT ON conversation_messages BEGIN SELECT RAISE(ABORT, 'projection failure'); END`)
+	require.NoError(t, err)
+	_, err = d.EnsureConversationExportInitialized(ctx)
+	require.ErrorContains(t, err, "projection failure")
+	stillPending, err := d.ConversationExportPending(ctx)
+	require.NoError(t, err)
+	require.True(t, stillPending)
+	_, err = d.getWriter().ExecContext(ctx, `DROP TRIGGER projection_failure`)
+	require.NoError(t, err)
+	_, err = d.EnsureConversationExportInitialized(ctx)
+	require.NoError(t, err)
+	next, err := reader.ExportConversationChanges(ctx, ConversationExportOptions{Checkpoint: first.Checkpoint})
+	require.NoError(t, err)
+	require.Len(t, next.Changes, 1)
+	assert.Equal(t, "session-000", next.Changes[0].SessionID)
+	again, err := reader.ExportConversationChanges(ctx, ConversationExportOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, first.Changes[0].MessageID, again.Changes[0].MessageID)
+}
+
 func TestConversationExportStaysColdUntilFirstExport(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
