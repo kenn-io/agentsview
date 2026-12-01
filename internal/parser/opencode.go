@@ -278,7 +278,11 @@ func ForEachOpenCodeSessionMeta(
 			if err != nil {
 				return err
 			}
-			columns, joins := openCodeV2AggregateSQL(v2, false)
+			v2Parts, err := openCodeProjectionPartsCached(ctx, db, dbPath)
+			if err != nil {
+				return err
+			}
+			columns, joins := openCodeV2AggregateSQL(v2, v2Parts, false)
 			watermark, counts, baseJoins := openCodeCompositeMtimeExpr, openCodeCompositeCountsExpr, openCodeCompositeMtimeJoins
 			if table == "session_v2" {
 				watermark, counts, baseJoins = openCodeSessionRowWatermarkExpr, openCodeV2BaseCountsExpr, openCodeSessionCompositeMtimeJoins
@@ -359,7 +363,11 @@ func openCodeSessionCompositeMtime(ctx context.Context,
 		if err != nil {
 			return 0, "", false, err
 		}
-		columns, _ := openCodeV2AggregateSQL(v2, true)
+		v2Parts, err := openCodeProjectionPartsCached(ctx, db, dbPath)
+		if err != nil {
+			return 0, "", false, err
+		}
+		columns, _ := openCodeV2AggregateSQL(v2, v2Parts, true)
 		watermark, counts := openCodeSessionCompositeMtimeExpr, openCodeSessionCompositeCountsExpr
 		if table == "session_v2" {
 			watermark, counts = openCodeSessionRowWatermarkExpr, openCodeV2BaseCountsExpr
@@ -415,12 +423,19 @@ func openCodeSessionWatermark(ctx context.Context,
 		if err != nil {
 			return 0, false, err
 		}
+		v2Parts, err := openCodeProjectionPartsCached(ctx, db, dbPath)
+		if err != nil {
+			return 0, false, err
+		}
 		watermark := openCodeSessionCompositeMtimeExpr
 		if table == "session_v2" {
 			watermark = openCodeSessionRowWatermarkExpr
 		}
 		if v2 != openCodeProjectionAbsent {
 			watermark = "MAX(" + watermark + ", COALESCE((SELECT MAX(time_updated) FROM session_message WHERE session_id = s.id), 0))"
+			if v2Parts.hasParts && v2Parts.hasTimeUpdated {
+				watermark = "MAX(" + watermark + ", COALESCE((SELECT MAX(time_updated) FROM session_part WHERE session_id = s.id), 0))"
+			}
 		}
 		query = "SELECT " + watermark +
 			" FROM " + from + " s" + openCodeSessionCompositeMtimeJoins +
@@ -827,15 +842,17 @@ type openCodeSessionRow struct {
 // container. Each probe has its own "resolved" flag so populating one never
 // makes the other report a false negative from its zero value.
 type openCodeSessionSchemaCacheEntry struct {
-	state             SQLiteContainerState
-	directoryColumns  map[string]bool
-	hasComposite      bool
-	compositeOnce     bool
-	projectionFormat  openCodeProjectionFormat
-	v2Once            bool
-	sessionTables     []string
-	hasTimeIdle       bool
-	hasMigrationState bool
+	state               SQLiteContainerState
+	directoryColumns    map[string]bool
+	hasComposite        bool
+	compositeOnce       bool
+	projectionFormat    openCodeProjectionFormat
+	v2Once              bool
+	projectionParts     openCodeProjectionPartsSchema
+	projectionPartsOnce bool
+	sessionTables       []string
+	hasTimeIdle         bool
+	hasMigrationState   bool
 }
 
 // openCodeSessionSchemaCache memoizes whether session.directory exists for
@@ -1292,7 +1309,11 @@ func buildOpenCodeSessionContext(
 	var projected []ParsedMessage
 	var projectionHash string
 	if v2 != openCodeProjectionAbsent {
-		projected, _, projectionHash, err = loadOpenCodeV2Messages(ctx, db, s.id, cwd, v2)
+		v2Parts, err := openCodeProjectionPartsCached(ctx, db, dbPath)
+		if err != nil {
+			return nil, nil, err
+		}
+		projected, _, projectionHash, err = loadOpenCodeV2Messages(ctx, db, s.id, cwd, v2, v2Parts)
 		if err != nil {
 			return nil, nil, err
 		}
