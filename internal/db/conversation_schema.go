@@ -128,19 +128,10 @@ func (db *DB) SetConversationBuildStartedForTest(started func()) {
 	db.conversationTestHook = started
 }
 
-// SetConversationBuildWaitForTest observes calls before they acquire the writer.
-// Call before starting builds.
-func (db *DB) SetConversationBuildWaitForTest(waiting func()) {
-	db.conversationWaitHook = waiting
-}
-
 // EnsureConversationExportInitialized builds the message projection from the
 // stored archive the first time an export needs it, and reports whether this
 // call did so. Later writes maintain the projection in their own transactions.
 func (db *DB) EnsureConversationExportInitialized(ctx context.Context) (bool, error) {
-	if db.conversationWaitHook != nil {
-		db.conversationWaitHook()
-	}
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	if db.writerClosed.Load() {

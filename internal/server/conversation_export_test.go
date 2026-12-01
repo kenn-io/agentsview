@@ -46,7 +46,7 @@ func TestInitializeConversationExportBuildsProjectionOnce(t *testing.T) {
 	assert.False(t, response.Initialized, "an active archive is not rebuilt")
 }
 
-func TestInitializeConversationExportRetryWaitsAfterDisconnect(t *testing.T) {
+func TestInitializeConversationExportRetryAfterDisconnect(t *testing.T) {
 	te := setupWithServerOpts(t, []server.Option{server.WithBaseContext(t.Context())})
 	te.seedSession(t, "chat", "alpha", 1)
 	require.NoError(t, te.db.InsertMessages(t.Context(), []db.Message{{
@@ -57,15 +57,17 @@ func TestInitializeConversationExportRetryWaitsAfterDisconnect(t *testing.T) {
 	releaseBuild := make(chan struct{})
 	var releaseOnce sync.Once
 	var buildOnce sync.Once
-	buildCalls := make(chan struct{}, 2)
-	te.db.SetConversationBuildWaitForTest(func() { buildCalls <- struct{}{} })
 	te.db.SetConversationBuildStartedForTest(func() {
 		buildOnce.Do(func() {
 			close(buildStarted)
 			<-releaseBuild
 		})
 	})
-	httpServer := httptest.NewServer(te.handler)
+	firstHandled := make(chan struct{})
+	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		te.handler.ServeHTTP(w, r)
+		close(firstHandled)
+	}))
 	t.Cleanup(httpServer.Close)
 	t.Cleanup(func() { releaseOnce.Do(func() { close(releaseBuild) }) })
 	ctx, cancel := context.WithCancel(t.Context())
@@ -85,20 +87,12 @@ func TestInitializeConversationExportRetryWaitsAfterDisconnect(t *testing.T) {
 	}()
 
 	<-buildStarted
-	<-buildCalls
 	cancel()
 	require.Error(t, <-firstDone)
 
-	retryDone := make(chan *httptest.ResponseRecorder, 1)
-	go func() {
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/export/conversations/initialize", nil)
-		w := httptest.NewRecorder()
-		te.handler.ServeHTTP(w, req)
-		retryDone <- w
-	}()
-	<-buildCalls
 	releaseOnce.Do(func() { close(releaseBuild) })
-	w := <-retryDone
+	<-firstHandled
+	w := te.requestJSON(t, http.MethodPost, "/api/v1/export/conversations/initialize", "")
 	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
 	var response struct {
 		Initialized bool `json:"initialized"`

@@ -1,19 +1,27 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/server"
 )
 
 func TestExportConversationSchemaIsRequiredOnlyForConversations(t *testing.T) {
@@ -66,6 +74,70 @@ func TestExportConversationSchemaIsRequiredOnlyForConversations(t *testing.T) {
 			assert.Equal(t, before, after, "read-only export must not run archive migrations")
 		})
 	}
+}
+
+func TestExportConversationsRetryAfterCancellation(t *testing.T) {
+	dataDir := testDataDir(t)
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
+	insertExportSessionsTestSession(t, database, db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "gemini"})
+	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{
+		SessionID: "chat", Role: "assistant", Content: "Saved reply", SourceUUID: "reply-one",
+	}}))
+	started, release, handled := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	var handledOnce sync.Once
+	builds := 0
+	database.SetConversationBuildStartedForTest(func() {
+		builds++
+		if builds == 1 {
+			close(started)
+			<-release
+		}
+	})
+	handler := server.New(config.Config{Host: "127.0.0.1", DataDir: dataDir}, database, nil, server.WithBaseContext(t.Context())).Handler()
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Host = "127.0.0.1:0"
+		if r.Header.Get("Origin") != "" {
+			r.Header.Set("Origin", "http://127.0.0.1:0")
+		}
+		handler.ServeHTTP(w, r)
+		if r.URL.Path == "/api/v1/export/conversations/initialize" {
+			handledOnce.Do(func() { close(handled) })
+		}
+	}))
+	t.Cleanup(ts.Close)
+	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
+	host, portString, err := net.SplitHostPort(ts.Listener.Addr().String())
+	require.NoError(t, err)
+	port, err := strconv.Atoi(portString)
+	require.NoError(t, err)
+	writeRuntimeRecordFixture(t, dataDir, daemonRuntimeRecord(host, port))
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	firstDone := make(chan error, 1)
+	go func() {
+		root := newRootCommand()
+		root.SetContext(ctx)
+		_, _, err := executeExportSessionsCommand(root, "export", "conversations", "changes")
+		firstDone <- err
+	}()
+	select {
+	case <-started:
+	case err := <-firstDone:
+		t.Fatalf("first export returned before the build started: %v", err)
+	}
+	cancel()
+	require.ErrorIs(t, <-firstDone, context.Canceled)
+	releaseOnce.Do(func() { close(release) })
+	<-handled
+	stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
+	require.NoError(t, err)
+	assert.Empty(t, stderr)
+	var page db.ConversationExportResult
+	require.NoError(t, json.Unmarshal([]byte(stdout), &page))
+	require.Len(t, page.Changes, 1)
+	assert.Equal(t, "chat", page.Changes[0].SessionID)
+	assert.Equal(t, 1, builds)
 }
 
 func TestExportConversationsFirstExportBuildsProjection(t *testing.T) {
