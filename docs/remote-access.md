@@ -153,7 +153,8 @@ stop them.
 Run `agentsview source sync` on the collector to sync local sessions and every
 configured host. To have a running collector daemon sync a host periodically,
 set `interval` on its `[[remote_hosts]]` entry; omit `interval` or set it to
-`0s` for manual sync only. See
+`0s` for manual sync only. A PostgreSQL push watcher that owns the archive also
+collects scheduled hosts at startup and on their intervals. See
 [`agentsview source sync`](/docs/commands/#agentsview-sync) for single-host
 selection and failure behavior.
 

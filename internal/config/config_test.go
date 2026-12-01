@@ -3319,3 +3319,37 @@ func TestResolvePushLinksConfig(t *testing.T) {
 	require.NoError(t, cfg.applyConfigTOML("resolve_push_links = true"))
 	assert.True(t, cfg.ResolvePushLinks)
 }
+
+func TestValidateAutomaticRemoteHosts(t *testing.T) {
+	cfg := Config{RemoteHosts: []RemoteHost{
+		{Host: "manual"},
+		{Host: "automatic", Transport: RemoteTransportSSH, Interval: time.Minute},
+	}}
+	require.NoError(t, cfg.ValidateAutomaticRemoteHosts())
+	require.Error(t, cfg.ValidateRemoteHosts())
+	cfg.RemoteHosts[0].Host = "automatic"
+	require.ErrorContains(t, cfg.ValidateAutomaticRemoteHosts(), "duplicate host")
+	cfg.RemoteHosts[0].Host = "manual"
+	cfg.RemoteHosts[0].FullSyncTimeout = -time.Second
+	require.ErrorContains(t, cfg.ValidateAutomaticRemoteHosts(), "timeouts must not be negative")
+}
+
+func TestLoadFileRemoteHostTimeouts(t *testing.T) {
+	f := newConfigFixture(t)
+	f.WriteConfigText(t, `[[remote_hosts]]
+host = "fixture"
+transport = "ssh"
+interval = "5m"
+sync_timeout = "2m"
+full_sync_timeout = "30m"
+`)
+	cfg := f.LoadMinimal(t)
+	require.Len(t, cfg.RemoteHosts, 1)
+	assert.Equal(t, 2*time.Minute, cfg.RemoteHosts[0].SyncTimeout)
+	assert.Equal(t, 30*time.Minute, cfg.RemoteHosts[0].FullSyncTimeout)
+	require.NoError(t, cfg.SaveSettings(map[string]any{"require_auth": false}))
+	reloaded := f.LoadMinimal(t)
+	require.Len(t, reloaded.RemoteHosts, 1)
+	assert.Equal(t, 2*time.Minute, reloaded.RemoteHosts[0].SyncTimeout)
+	assert.Equal(t, 30*time.Minute, reloaded.RemoteHosts[0].FullSyncTimeout)
+}

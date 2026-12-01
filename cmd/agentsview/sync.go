@@ -696,6 +696,54 @@ func runConfiguredLocalAndRemotes(
 	return didResync, failures, coordinatorErr
 }
 
+func pgWatchStartupSync(cfg config.Config, database *db.DB, hosts []config.RemoteHost) func(context.Context, *sync.Engine, bool) (bool, error) {
+	return func(ctx context.Context, engine *sync.Engine, full bool) (bool, error) {
+		didResync := full || database.NeedsResync()
+		var stats sync.SyncStats
+		var failures []remoteHostFailure
+		run := func() (remotesync.SyncStats, error) {
+			var err error
+			stats, err = engine.SyncThenRunWithRebuild(ctx, full, nil,
+				func() (sync.RebuildOptions, sync.RebuildCleanup, error) { return sync.RebuildOptions{}, nil, nil }, nil,
+				func(forceFull, rebuilt bool) error {
+					var blocked error
+					failures, blocked = runRemoteHosts(hosts, forceFull, nil, func(host config.RemoteHost, remoteFull bool) error {
+						_, err := boundedRemoteRun(runRemoteHostSync)(ctx, cfg, database, host, remoteFull)
+						if _, ok := errors.AsType[interface {
+							error
+							RetryCleanup() error
+						}](err); ok {
+							return &remotesync.PendingCleanupError{Err: err}
+						}
+						return err
+					})
+					return blocked
+				})
+			return remotesync.SyncStats{}, err
+		}
+		var err error
+		if len(hosts) > 0 {
+			_, err = httpRemoteCleanupRegistry.RunCtx(ctx, run)
+		} else {
+			_, err = run()
+		}
+		reportRemoteFailures(failures)
+		if err != nil {
+			return didResync, err
+		}
+		if stats.Aborted {
+			return didResync, sync.ErrUnifiedRebuildAborted
+		}
+		if !stats.AuthoritativeDiscoveryComplete() {
+			return didResync, errors.New("startup sync discovery incomplete")
+		}
+		if !stats.ProcessingComplete() {
+			return didResync, errors.New("startup sync processing incomplete")
+		}
+		return didResync, nil
+	}
+}
+
 var runConfiguredLocalAndRemotesCLI = runConfiguredLocalAndRemotes
 
 func prepareConfiguredRemoteHosts(

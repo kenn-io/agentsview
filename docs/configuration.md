@@ -629,13 +629,22 @@ destination = "user@devbox.example.com" # optional; defaults to host
 interval = "15m" # optional; zero or omitted means manual sync only
 ```
 
+An archive-owning PostgreSQL push watcher collects positive-interval hosts at
+startup and on their intervals. Its `sync_timeout` bounds an incremental
+attempt and defaults to `"10m"` when omitted or zero. `full_sync_timeout`
+bounds full pulls, including the first pull and pulls after a data-version change;
+zero or omitted defaults to `"1h"`. Both values must be nonnegative. These timeouts
+apply to the watcher, not the daemon's scheduled syncs.
+
 `destination` is the argument passed to `ssh`: a `~/.ssh/config` alias or
 `user@hostname`. When omitted, AgentsView uses `host`. Configure the port, user,
 identity, and `ProxyJump` in `~/.ssh/config`. For setup, the files placed on the
 remote, and limits, see
 [Remote Access — SSH Remote Sync](/docs/remote-access/#ssh-remote-sync).
 
-AgentsView rejects the configuration if any of these apply:
+An explicit sync or daemon rejects the configuration if any of these apply.
+The PostgreSQL watcher checks transports only for scheduled hosts, while still
+checking every host's identity, uniqueness, intervals, and timeouts:
 
 - `transport` is anything other than `http` or `ssh`.
 - An HTTP entry (including one with `transport` omitted) has no `url` or no

@@ -730,6 +730,17 @@ func (b *localArchiveWriteBackend) ReplicaPushWatch(
 	interval time.Duration,
 ) error {
 	debounce, interval = watchTimings(debounce, interval)
+	var hosts []config.RemoteHost
+	if backend.Name() == "pg" {
+		if err := b.appCfg.ValidateAutomaticRemoteHosts(); err != nil {
+			return err
+		}
+		for _, host := range b.appCfg.RemoteHosts {
+			if host.Interval > 0 {
+				hosts = append(hosts, host)
+			}
+		}
+	}
 	var embedder *replicaEmbedder
 	var emitter syncpkg.Emitter
 	if cfg.Embed {
@@ -807,7 +818,7 @@ func (b *localArchiveWriteBackend) ReplicaPushWatch(
 		}
 		return err
 	}
-	return archivePushWatch{
+	watch := archivePushWatch{
 		hooks:    b.watchHooks,
 		appCfg:   b.appCfg,
 		engine:   engine,
@@ -818,7 +829,44 @@ func (b *localArchiveWriteBackend) ReplicaPushWatch(
 		full:     cfg.Full,
 		push:     ignoreWatchBatch(push),
 		wake:     cfg.LifecycleWake,
-	}.run(ctx)
+	}
+	if len(hosts) > 0 {
+		watch.startupSync = pgWatchStartupSync(b.appCfg, b.database, hosts)
+		watch.startRemotes = func(ctx context.Context, loop *pushLoop) {
+			var workers stdsync.WaitGroup
+			for _, host := range hosts {
+				workers.Go(func() {
+					attempt := remoteHostSyncFunc(ctx, b.appCfg, b.database, engine, host, boundedRemoteRun(runRemoteHostSync))
+					emitter := remotePushEmitter{loop: loop, embedder: embedder}
+					runRemoteHostSyncLoop(ctx, host.Host, host.Interval, notifyPartialRemote(attempt, emitter), emitter, nil, nil)
+				})
+			}
+			workers.Wait()
+		}
+	}
+	return watch.run(ctx)
+}
+
+func notifyPartialRemote(attempt func() (int, error), emitter syncpkg.Emitter) func() (int, error) {
+	return func() (int, error) {
+		n, err := attempt()
+		if n > 0 && err != nil {
+			emitter.Emit("sessions")
+		}
+		return n, err
+	}
+}
+
+type remotePushEmitter struct {
+	loop     *pushLoop
+	embedder *replicaEmbedder
+}
+
+func (e remotePushEmitter) Emit(scope string) {
+	e.loop.NotifyDirty()
+	if e.embedder != nil {
+		e.embedder.Emit(scope)
+	}
 }
 
 // startWatchEngine prepares a watch that owns the archive and returns the sync

@@ -304,6 +304,7 @@ func (pending *PreparedDeltaImport) Execute(
 	}
 	stats.ProcessingDuration = time.Since(processingStart)
 	stats.SessionsSynced = engineStats.Synced + engineStats.TitlesUpdated
+	stats.ArchiveChanged = engineStats.ChangedArchive()
 	stats.SessionsTotal = engineStats.TotalSessions
 	stats.Skipped = engineStats.Skipped
 	stats.Failed = engineStats.Failed
