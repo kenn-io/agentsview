@@ -367,6 +367,10 @@ test: pricing-snapshot ensure-embed-dir
 test-message-usage-counters: pricing-snapshot ensure-embed-dir
 	go test $(GO_TEST_P_FLAG) -tags "fts5" ./internal/db -run 'UsageCounter|^TestOpenLegacySchemasPreservesArchiveAndRequestsResync$$' -count=1
 
+.PHONY: test-conversation-prune
+test-conversation-prune: pricing-snapshot ensure-embed-dir
+	go test $(GO_TEST_P_FLAG) -tags "fts5" ./internal/db ./cmd/agentsview -run '^Test(Prune(ConversationTombstones|ExpiredConversationTombstones|ChurnedConversationTombstones)|CompactPrunesConversationTombstones|ConversationChurn|ConversationPruneJob)' -count=1
+
 # Keep this focused target separate: `make test` also runs perfsim's
 # unrelated TestActiveAppendGrowth case.
 .PHONY: test-scoped-upgrade-startup
