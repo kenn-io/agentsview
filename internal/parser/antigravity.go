@@ -134,7 +134,7 @@ func (p *antigravityProvider) parseSession(ctx context.Context,
 	// nothing of its own is replaced by a copy below instead.
 	dbOK := hasDisplayableAntigravityCLITrajectoryMessage(dbResult.messages)
 	if dbOK && brainErr == nil {
-		fillAntigravityDBStepsFromBrain(&dbResult, brainEntries)
+		dbResult = fillAntigravityDBStepsFromBrain(dbResult, brainEntries)
 	}
 	messages := dbResult.messages
 	// gen_metadata token usage describes the session's actual
@@ -488,23 +488,24 @@ func loadAntigravityStepsWithRawCount(ctx context.Context,
 		)
 	}
 	result.steps = steps
-	result.rebuildMessages()
+	result.messages = decodedAntigravityMessages(steps)
 	return result, nil
 }
 
-// rebuildMessages lists the decoded steps' messages in step order.
-func (r *antigravityStepLoadResult) rebuildMessages() {
-	r.messages = r.messages[:0]
-	for _, step := range r.steps {
+// decodedAntigravityMessages lists the decoded steps' messages in step order.
+func decodedAntigravityMessages(steps []antigravityLoadedStep) []ParsedMessage {
+	messages := make([]ParsedMessage, 0, len(steps))
+	for _, step := range steps {
 		if step.decoded {
-			r.messages = append(r.messages, step.msg)
+			messages = append(messages, step.msg)
 		}
 	}
+	return messages
 }
 
 // unreadSteps counts steps whose content neither the decoder nor a brain
 // transcript fill could supply.
-func (r antigravityStepLoadResult) unreadSteps() int {
+func (r *antigravityStepLoadResult) unreadSteps() int {
 	n := 0
 	for _, step := range r.steps {
 		if step.unread {
@@ -517,7 +518,7 @@ func (r antigravityStepLoadResult) unreadSteps() int {
 // lostSteps counts unread steps whose content Antigravity cleared from the
 // database. Unlike a body no reader knows, that content exists and a brain
 // transcript normally supplies it, so it is worth waiting for.
-func (r antigravityStepLoadResult) lostSteps() int {
+func (r *antigravityStepLoadResult) lostSteps() int {
 	n := 0
 	for _, step := range r.steps {
 		if step.unread && step.lost {

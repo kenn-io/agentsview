@@ -492,11 +492,11 @@ func parseAntigravityBrainTranscriptSession(
 // does not read. Only gaps are filled; content the database holds always wins.
 // A step filled here no longer counts as unread.
 func fillAntigravityDBStepsFromBrain(
-	result *antigravityStepLoadResult,
+	result antigravityStepLoadResult,
 	entries []antigravityBrainTranscriptEntry,
-) {
+) antigravityStepLoadResult {
 	if len(entries) == 0 {
-		return
+		return result
 	}
 	byStep := make(map[int]antigravityBrainTranscriptEntry, len(entries))
 	for _, entry := range entries {
@@ -535,8 +535,9 @@ func fillAntigravityDBStepsFromBrain(
 		changed = changed || filled
 	}
 	if changed {
-		result.rebuildMessages()
+		result.messages = decodedAntigravityMessages(result.steps)
 	}
+	return result
 }
 
 // fillAntigravityDBStep fills one step's gaps from its transcript line. It

@@ -153,7 +153,7 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 		dbDecodes = dbErr == nil &&
 			hasDisplayableAntigravityCLITrajectoryMessage(dbResult.messages)
 		if dbDecodes && brainTranscriptErr == nil {
-			fillAntigravityDBStepsFromBrain(&dbResult, brainTranscriptEntries)
+			dbResult = fillAntigravityDBStepsFromBrain(dbResult, brainTranscriptEntries)
 		}
 		for i := range dbResult.messages {
 			normalizeAntigravityCLIUserMessage(&dbResult.messages[i], historyPrompts)

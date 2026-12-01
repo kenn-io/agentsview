@@ -479,8 +479,10 @@ func TestAntigravityDBClearedPlannerNeedsTranscript(t *testing.T) {
 	}{
 		{
 			name: "transcript logs the planner with only its call",
-			transcript: agTestBrainLine(t, map[string]any{"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE",
-				"tool_calls": []any{map[string]any{"name": "run_command", "args": map[string]any{}}}}),
+			transcript: agTestBrainLine(t, map[string]any{
+				"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE",
+				"tool_calls": []any{map[string]any{"name": "run_command", "args": map[string]any{}}},
+			}),
 		},
 		{name: "no transcript", wantRetry: true},
 	}
@@ -504,8 +506,10 @@ func TestAntigravityDBClearedPlannerNeedsTranscript(t *testing.T) {
 				agTestToolStep(1779000020, run, "built"),
 				agTestToolStep(1779000030, second, "tested"),
 			),
-			transcript: agTestBrainLine(t, map[string]any{"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE",
-				"tool_calls": []any{map[string]any{"name": "run_command", "args": map[string]any{}}}}),
+			transcript: agTestBrainLine(t, map[string]any{
+				"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE",
+				"tool_calls": []any{map[string]any{"name": "run_command", "args": map[string]any{}}},
+			}),
 		}.write(t, id)
 		_, _, _, status, err := parseAntigravityCLITestSessionWithStatus(t, path, "", "m")
 		require.NoError(t, err)
@@ -577,9 +581,11 @@ func TestAntigravityBrainPlannerWithUnrestoredCallsStaysUnread(t *testing.T) {
 			mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 15, X'ffffff')`)
 		},
 		transcript: agTestBrainLine(t, map[string]any{"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "build it"}) +
-			agTestBrainLine(t, map[string]any{"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "content": "Building.",
+			agTestBrainLine(t, map[string]any{
+				"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "content": "Building.",
 				"created_at": "2026-05-17T06:40:10Z",
-				"tool_calls": []any{map[string]any{"name": "run_command", "args": map[string]any{}}}}),
+				"tool_calls": []any{map[string]any{"name": "run_command", "args": map[string]any{}}},
+			}),
 	}.write(t, id)
 
 	_, msgs, _, status, err := parseAntigravityCLITestSessionWithStatus(t, path, "", "m")
@@ -597,10 +603,12 @@ var agTestParsers = []struct {
 	parse func(t *testing.T, path string) ([]ParsedMessage, error)
 }{
 	{"cli", func(t *testing.T, path string) ([]ParsedMessage, error) {
+		t.Helper()
 		_, msgs, err := parseAntigravityCLITestSession(t, path, "", "m")
 		return msgs, err
 	}},
 	{"ide", func(t *testing.T, path string) ([]ParsedMessage, error) {
+		t.Helper()
 		_, msgs, _, err := parseAntigravityTestSession(t, path, "", "m")
 		return msgs, err
 	}},
@@ -723,9 +731,11 @@ func TestAntigravityBrainProseReplacesCallHeaders(t *testing.T) {
 			agTestPlannerStep(1779000010, "", "", run),
 			agTestToolStep(1779000020, run, "built"),
 		),
-		transcript: agTestBrainLine(t, map[string]any{"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE",
+		transcript: agTestBrainLine(t, map[string]any{
+			"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE",
 			"content": "Running make now.", "created_at": "2026-05-17T06:40:10Z",
-			"tool_calls": []any{map[string]any{"name": "run_command", "args": map[string]any{}}}}),
+			"tool_calls": []any{map[string]any{"name": "run_command", "args": map[string]any{}}},
+		}),
 	}.write(t, id)
 
 	_, msgs, err := parseAntigravityCLITestSession(t, path, "", "m")
@@ -872,8 +882,10 @@ func TestAntigravityClearedStepEdges(t *testing.T) {
 		{name: "no transcript"},
 		{
 			name: "transcript without the cleared step",
-			transcript: agTestBrainLine(t, map[string]any{"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT",
-				"content": "hello", "created_at": "2026-05-17T06:40:00Z"}),
+			transcript: agTestBrainLine(t, map[string]any{
+				"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT",
+				"content": "hello", "created_at": "2026-05-17T06:40:00Z",
+			}),
 		},
 	} {
 		t.Run("ide database with only cleared content and "+tt.name, func(t *testing.T) {
