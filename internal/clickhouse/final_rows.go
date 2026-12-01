@@ -167,6 +167,7 @@ type finalRows struct {
 	parts               map[string]partInfo
 	uuid                string
 	publicationSessions string
+	publicationTracker  *finalRows
 	count               uint64
 	sum                 rowHash
 	// cached holds the rows of the small parts in parts, by part name, for
@@ -194,11 +195,15 @@ type finalRowsChange struct {
 	parts               map[string]partInfo
 	uuid                string
 	publicationSessions string
+	publicationTracker  *finalRows
+	publicationChange   *finalRowsChange
+	publicationOwned    bool
 	count               uint64
 	sum                 rowHash
 	cached              map[string][]finalRow
 	rows                map[string]finalFields
 	set                 map[string]finalFields
+	removed             []string
 	// rowParts names the parts that gave a full read of kept rows at
 	// least one returned row; see settle.
 	rowParts map[string]bool
@@ -244,6 +249,12 @@ func (c *finalRowsChange) settle(fresh tableParts) bool {
 func (f *finalRows) apply(c *finalRowsChange) {
 	f.parts, f.uuid, f.count, f.sum = c.parts, c.uuid, c.count, c.sum
 	f.publicationSessions = c.publicationSessions
+	if c.publicationTracker != nil {
+		f.publicationTracker = c.publicationTracker
+		if c.publicationOwned && c.publicationChange != nil {
+			f.publicationTracker.apply(c.publicationChange)
+		}
+	}
 	if c.full {
 		f.cached, f.rows = c.cached, c.rows
 		return
@@ -252,6 +263,9 @@ func (f *finalRows) apply(c *finalRowsChange) {
 	maps.Copy(f.cached, c.cached)
 	if f.rows != nil {
 		maps.Copy(f.rows, c.set)
+		for _, key := range c.removed {
+			delete(f.rows, key)
+		}
 	}
 }
 
@@ -288,17 +302,7 @@ func (s *Store) prepareFinalRows(ctx context.Context, f *finalRows, tp tablePart
 		return nil, err
 	}
 	if f.spec.table == usageSessionSnapshotTable {
-		// The sessions table decides which snapshot is visible. A session
-		// insert can change that choice without changing snapshot parts.
-		if publicationSessions != "" && publicationSessions == f.publicationSessions && f.uuid == tp.uuid && maps.EqualFunc(f.parts, cur, func(a, b partInfo) bool { return a == b }) {
-			return nil, nil
-		}
-		change, err := s.readFinalRows(ctx, f, nil, false)
-		if err != nil {
-			return nil, err
-		}
-		change.parts, change.uuid, change.publicationSessions = cur, tp.uuid, publicationSessions
-		return change, nil
+		return s.preparePublishedSnapshots(ctx, f, tp, cur, publicationSessions, nil, nil)
 	}
 	// Block numbers relate parts only within one table. A table swapped in
 	// under the same name, such as the rebuilt snapshot table, needs a full
@@ -321,6 +325,111 @@ func (s *Store) prepareFinalRows(ctx context.Context, f *finalRows, tp tablePart
 		return nil, err
 	}
 	change.uuid = tp.uuid
+	return change, nil
+}
+
+// preparePublishedSnapshots tracks both the snapshot parts and the session
+// rows that select them. A change to either rereads only the affected IDs.
+func (s *Store) preparePublishedSnapshots(ctx context.Context, f *finalRows, tp tableParts, cur map[string]partInfo, sessionsDigest string, tracker *finalRows, sessions *finalRowsChange) (*finalRowsChange, error) {
+	owned := tracker == nil
+	if tracker == nil {
+		parts, err := s.readPartsSnapshot(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if sessionsDigest != "" && parts["sessions"].digest != sessionsDigest {
+			return nil, fmt.Errorf("sessions changed while reading snapshot identity")
+		}
+		tracker = f.publicationTracker
+		if tracker == nil {
+			tracker = &finalRows{spec: sessionsFinalTable}
+		}
+		sessions, err = s.prepareFinalRows(ctx, tracker, parts["sessions"], "")
+		if err != nil {
+			return nil, err
+		}
+	}
+	if f.parts != nil && f.uuid == tp.uuid && f.publicationSessions == sessionsDigest && sessions == nil && maps.EqualFunc(f.parts, cur, func(a, b partInfo) bool { return a == b }) {
+		return nil, nil
+	}
+	full := f.parts == nil || f.uuid != tp.uuid || (sessions != nil && sessions.full) || (sessions == nil && f.publicationSessions != sessionsDigest)
+	var plan finalRowsPlan
+	if !full {
+		var ok bool
+		plan, ok = f.plan(cur)
+		full = !ok
+	}
+	finish := func(change *finalRowsChange) *finalRowsChange {
+		change.parts, change.uuid, change.publicationSessions = cur, tp.uuid, sessionsDigest
+		change.publicationTracker, change.publicationChange = tracker, sessions
+		change.publicationOwned = owned
+		return change
+	}
+	if full {
+		change, err := s.readFinalRows(ctx, f, nil, false)
+		if err != nil {
+			return nil, err
+		}
+		return finish(change), nil
+	}
+	keys := map[string]bool{}
+	if sessions != nil {
+		for key := range sessions.set {
+			keys[key] = true
+		}
+	}
+	if len(plan.changed) > 0 {
+		names := make([]string, len(plan.changed))
+		for i, part := range plan.changed {
+			names[i] = part.name
+		}
+		rows, err := s.queryContext(ctx, "SELECT DISTINCT id FROM "+usageSessionSnapshotTable+" WHERE "+partsClause(names)+" SETTINGS final=0")
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var key string
+			if err := rows.Scan(&key); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			keys[key] = true
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(keys) > maxFinalKeys {
+		change, err := s.readFinalRows(ctx, f, nil, false)
+		if err != nil {
+			return nil, err
+		}
+		return finish(change), nil
+	}
+	change := finish(&finalRowsChange{count: f.count, sum: f.sum, set: map[string]finalFields{}})
+	if len(keys) == 0 {
+		return change, nil
+	}
+	keyList := slices.Sorted(maps.Keys(keys))
+	after, err := s.scanFinalKeys(f.queryContext(ctx, keyList), finalRowsQueryMark+"SELECT "+f.finalColumns()+" FROM published_"+usageSessionSnapshotTable+" WHERE has({final_keys:Array(String)}, id)", true, nil)
+	if err != nil {
+		return nil, err
+	}
+	for _, key := range keyList {
+		if old, ok := f.rows[key]; ok {
+			change.count--
+			change.sum = change.sum.sub(old.hash)
+		}
+		if row, ok := after[key]; ok {
+			change.count++
+			change.sum = change.sum.add(row.hash)
+			change.set[key] = row.fields
+		} else {
+			change.removed = append(change.removed, key)
+		}
+	}
 	return change, nil
 }
 

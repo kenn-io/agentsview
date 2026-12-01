@@ -165,9 +165,9 @@ func TestFinalRowsFollowSnapshots(t *testing.T) {
 	f := &finalRows{spec: snapshotsFinalTable}
 	requireTrackerFollows(t, store, f, want, []finalRowsStep{
 		{name: "first snapshots", full: true, sql: []string{"SYSTEM STOP MERGES usage_session_snapshots", insert("a", 1), insert("b", 1), publish("a", 1), publish("b", 1)}},
-		{name: "new snapshot", full: true, sql: []string{insert("a", 2), publish("a", 2)}},
-		{name: "merge alone", full: true, sql: []string{"SYSTEM START MERGES usage_session_snapshots", "OPTIMIZE TABLE usage_session_snapshots FINAL"}},
-		{name: "snapshot after the merge", full: true, sql: []string{"SYSTEM STOP MERGES usage_session_snapshots", insert("b", 3), publish("b", 3)}},
+		{name: "new snapshot", sql: []string{insert("a", 2), publish("a", 2)}},
+		{name: "merge alone", sql: []string{"SYSTEM START MERGES usage_session_snapshots", "OPTIMIZE TABLE usage_session_snapshots FINAL"}},
+		{name: "snapshot after the merge", sql: []string{"SYSTEM STOP MERGES usage_session_snapshots", insert("b", 3), publish("b", 3)}},
 	})
 }
 
@@ -332,7 +332,7 @@ func TestUsageCoverageRetryReadsOnlyMovedParts(t *testing.T) {
 		execPreparedUsage(t, store, "SYSTEM FLUSH LOGS query_log")
 		require.NoError(t, store.DB().QueryRowContext(ctx, `SELECT
 			countIf(query LIKE '%sipHash128Reference(tuple(*))%FROM sessions%'),
-			countIf(query LIKE '%sipHash128Reference(tuple(id, revision, push_version))%FROM usage_session_snapshots%')
+			countIf(query LIKE '%sipHash128Reference(tuple(id, revision, push_version))%FROM published_usage_session_snapshots%')
 			FROM system.query_log
 			WHERE current_database = currentDatabase() AND type = 'QueryFinish'
 				AND query NOT LIKE '%has(%' AND query NOT LIKE '% IN (SELECT %'
@@ -360,6 +360,30 @@ func TestUsageCoverageRetryReadsOnlyMovedParts(t *testing.T) {
 	want, err := store.readPreparedUsageState(ctx, false)
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
+}
+
+func TestSnapshotTrackerReadsOnlyChangedSessions(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	store := newFinalRowsStore(t)
+	_, err := store.DB().ExecContext(ctx, `INSERT INTO sessions (id, push_version, rows_version, content_version) SELECT toString(number), 1, 1, 1 FROM numbers(10000)`)
+	require.NoError(t, err)
+	_, err = store.DB().ExecContext(ctx, `INSERT INTO usage_session_snapshots (id, push_version, publication) SELECT toString(number), 1, 1 FROM numbers(10000)`)
+	require.NoError(t, err)
+	f := &finalRows{spec: snapshotsFinalTable}
+	parts, err := store.readPartsSnapshot(ctx)
+	require.NoError(t, err)
+	change, err := store.prepareFinalRows(ctx, f, parts[usageSessionSnapshotTable], parts["sessions"].digest)
+	require.NoError(t, err)
+	f.apply(change)
+	_, err = store.DB().ExecContext(ctx, `INSERT INTO sessions SELECT * REPLACE ('renamed' AS display_name) FROM sessions WHERE id = '0'`)
+	require.NoError(t, err)
+	parts, err = store.readPartsSnapshot(ctx)
+	require.NoError(t, err)
+	change, err = store.prepareFinalRows(ctx, f, parts[usageSessionSnapshotTable], parts["sessions"].digest)
+	require.NoError(t, err)
+	require.False(t, change.full)
+	require.Len(t, change.set, 1)
 }
 
 // A full read of kept rows that names parts a merge removes still

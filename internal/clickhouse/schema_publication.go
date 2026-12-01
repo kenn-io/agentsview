@@ -64,7 +64,7 @@ func ensurePublishedViews(ctx context.Context, conn *sql.DB) error {
 		if view.rule == "snapshot" {
 			predicate = "d.push_version = s.push_version"
 		} else if view.rule != "" {
-			predicate += " OR (d.push_version BETWEEN s.content_version AND s.rows_version AND " + view.rule + " <= s.kept_through_ordinal)"
+			predicate += " OR (" + view.rule + " <= s.kept_through_ordinal AND if(empty(s.kept_versions), d.push_version BETWEEN s.content_version AND s.rows_version, arrayExists((v, n) -> v = d.push_version AND " + view.rule + " <= n, s.kept_versions, s.kept_ordinals)))"
 		}
 		columns := "d.*"
 		if view.table == usageSessionSnapshotTable {

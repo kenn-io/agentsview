@@ -22,7 +22,7 @@ import (
 // The version test sits in maxIf, not the join condition, because servers
 // before inequality joins reject a non-equality ON clause.
 const terminalEventSnapshotSelect = `SELECT s.id AS session_id, s.push_version AS push_version,
- maxIf(tre.timestamp, tre.push_version = s.rows_version OR (tre.push_version >= s.content_version AND tre.push_version <= s.rows_version AND tre.tool_call_message_ordinal <= s.kept_through_ordinal)) AS last_terminal_at, %s AS revision
+ maxIf(tre.timestamp, tre.push_version = s.rows_version OR (tre.tool_call_message_ordinal <= s.kept_through_ordinal AND if(empty(s.kept_versions), tre.push_version BETWEEN s.content_version AND s.rows_version, arrayExists((v, n) -> v = tre.push_version AND tre.tool_call_message_ordinal <= n, s.kept_versions, s.kept_ordinals)))) AS last_terminal_at, %s AS revision
  FROM sessions s LEFT JOIN (
   SELECT session_id, push_version, timestamp, tool_call_message_ordinal FROM tool_result_events
   WHERE session_id IN (SELECT id FROM sessions)

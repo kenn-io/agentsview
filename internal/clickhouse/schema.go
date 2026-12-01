@@ -20,7 +20,8 @@ import (
 // with few distinct values to LowCardinality (see convertToLowCardinality).
 // Version 12 moves pricing metadata out of model_pricing (see
 // movePricingMeta) and stores pricing times as timestamps (see
-// typePricingTimes). Version 13 records launcher-link provenance.
+// typePricingTimes). Version 13 records launcher-link provenance. Version 14
+// keeps dependent rows by publication until their session row is written.
 const SchemaVersion = 14
 
 // Metadata keys shared by every archive that pushes into the mirror.
@@ -335,6 +336,8 @@ var mirrorTables = []tableSpec{
 			// written before the column existed read it from push_version.
 			colDefault("rows_version", tVersion, pushVersionCol),
 			colDefault("kept_through_ordinal", tInt, "9223372036854775807"),
+			col("kept_versions", "Array(UInt64)"),
+			col("kept_ordinals", "Array(Int64)"),
 		},
 		indexes: []indexSpec{sessionIDTailIndex},
 		orderBy: []string{"id"},
@@ -796,6 +799,9 @@ func ensureSchemaOpen(ctx context.Context, t Target) (*sql.DB, error) {
 // EnsureSchemaOn creates missing tables and columns on an open mirror
 // connection and records SchemaVersion.
 func EnsureSchemaOn(ctx context.Context, conn *sql.DB) error {
+	if err := checkSchemaVersion(ctx, conn); err != nil {
+		return err
+	}
 	if err := repartitionCacheTables(ctx, conn); err != nil {
 		return err
 	}
@@ -1103,10 +1109,33 @@ func convertToLowCardinality(
 	return nil
 }
 
+func checkSchemaVersion(ctx context.Context, conn *sql.DB) error {
+	meta, err := readMetadata(ctx, conn, schemaVersionKey)
+	if err != nil {
+		if isMissingTableError(err) {
+			return nil
+		}
+		return err
+	}
+	if value := meta[schemaVersionKey]; value != "" {
+		version, err := strconv.Atoi(value)
+		if err != nil {
+			return fmt.Errorf("invalid clickhouse schema version %q: %w", value, err)
+		}
+		if version > SchemaVersion {
+			return fmt.Errorf("clickhouse schema version %d is newer than supported version %d", version, SchemaVersion)
+		}
+	}
+	return nil
+}
+
 // CheckSchemaCompat verifies every mirror table and column exists. It names
 // what is missing so an operator knows to run `clickhouse push` (which runs
 // EnsureSchema) with a role that may create tables.
 func CheckSchemaCompat(ctx context.Context, conn *sql.DB) error {
+	if err := checkSchemaVersion(ctx, conn); err != nil {
+		return err
+	}
 	existing, err := readColumns(ctx, conn)
 	if err != nil {
 		return err

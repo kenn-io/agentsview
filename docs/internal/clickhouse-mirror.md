@@ -177,7 +177,9 @@ the rows stored in the tables keyed by message ordinal (`messages`,
 `agentsview_leading_message_rows_fingerprint` hashes the same rows without the
 last stored message's. `content_version` and `rows_version` bound the versions
 of the dependent rows, and `kept_through_ordinal` identifies the last message
-whose older rows an append kept. `push_version` names the session row itself.
+whose older rows an append kept. `kept_versions` and `kept_ordinals` record
+which versions and message boundaries the append retained, so another push's
+unpublished rows stay hidden. `push_version` names the session row itself.
 
 A push plans each session against its mirror row:
 

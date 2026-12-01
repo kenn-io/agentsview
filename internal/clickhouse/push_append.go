@@ -163,6 +163,39 @@ type keptRows struct {
 	counts         [len(keptRowsTables)]uint64
 }
 
+type keptGeneration struct {
+	version uint64
+	through int64
+}
+
+// keptGenerations records the exact versions currently visible in the prefix.
+func (s *Sync) keptGenerations(ctx context.Context, through map[string]int) (map[string][]keptGeneration, error) {
+	out := make(map[string][]keptGeneration, len(through))
+	for batch := range idBatches(slices.Sorted(maps.Keys(through))) {
+		placeholders, args := inArgs(batch)
+		bound, boundArgs := keptOrdinalBound("ordinal", "<=", batch, through)
+		rows, err := s.conn.QueryContext(ctx, "SELECT session_id, push_version, max(ordinal) FROM published_messages WHERE session_id IN ("+placeholders+")"+bound+" GROUP BY session_id, push_version SETTINGS final = 1", append(args, boundArgs...)...)
+		if err != nil {
+			return nil, fmt.Errorf("reading kept message generations: %w", err)
+		}
+		for rows.Next() {
+			var id string
+			var g keptGeneration
+			if err := rows.Scan(&id, &g.version, &g.through); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[id] = append(out[id], g)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
 // keptRowsTables are the tables whose kept rows an append checks.
 // usage_messages copies the messages rows, so checking messages covers it.
 var keptRowsTables = [...]string{"messages", "tool_calls", "tool_result_events", "image_text"}

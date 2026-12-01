@@ -2788,12 +2788,27 @@ func (s *Store) usageIdentitiesLocked(
 	var changed []string
 	var trackers []*finalRows
 	var changes []trackedChange
+	var sessionTracker *finalRows
+	var sessionChange *finalRowsChange
 	for _, table := range tables {
 		if f := s.finalRowsTracker(table, pricingDigest); f != nil {
-			change, err := s.prepareFinalRows(ctx, f, snapshot[table], snapshot["sessions"].digest)
+			var change *finalRowsChange
+			var err error
+			if table == usageSessionSnapshotTable && sessionTracker != nil {
+				var cur map[string]partInfo
+				cur, err = s.finalRowsParts(ctx, f, snapshot[table])
+				if err == nil {
+					change, err = s.preparePublishedSnapshots(ctx, f, snapshot[table], cur, snapshot["sessions"].digest, sessionTracker, sessionChange)
+				}
+			} else {
+				change, err = s.prepareFinalRows(ctx, f, snapshot[table], snapshot["sessions"].digest)
+			}
 			if err != nil {
 				s.logUsageReadiness(fmt.Sprintf("row identity probe failed, serving uncached: %v", err))
 				return nil, false
+			}
+			if table == "sessions" {
+				sessionTracker, sessionChange = f, change
 			}
 			trackers = append(trackers, f)
 			if change != nil {
@@ -2832,6 +2847,9 @@ func (s *Store) usageIdentitiesLocked(
 			// changed. The trackers may now stand at different parts, so
 			// their identities are not returned.
 			for _, c := range changes {
+				if c.change.publicationChange != nil && !c.change.publicationChange.settle(fresh["sessions"]) {
+					continue
+				}
 				if c.change.settle(fresh[c.tracker.spec.table]) {
 					c.tracker.apply(c.change)
 				}

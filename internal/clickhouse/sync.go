@@ -282,12 +282,18 @@ func ReadStatus(
 		return status, err
 	}
 	status.SchemaVersion, _ = strconv.Atoi(meta[schemaVersionKey])
+	if status.SchemaVersion > SchemaVersion {
+		return status, fmt.Errorf("clickhouse schema version %d is newer than supported version %d", status.SchemaVersion, SchemaVersion)
+	}
 	status.DataVersion, _ = strconv.Atoi(meta[sourceDataVersionKey])
 	status.LastPushAt = meta[archiveMetadataKey(lastPushAtKeyBase, archiveID)]
 	status.LastPushMachine = meta[archiveMetadataKey(lastPushMachineKeyBase, archiveID)]
 	status.Scope = meta[archiveMetadataKey(pushScopeKeyBase, archiveID)]
 	sessionSQL := `SELECT COUNT(*) FROM sessions`
 	messageSQL := `SELECT COUNT(*) FROM published_messages`
+	if status.SchemaVersion < 14 {
+		messageSQL = `SELECT COUNT(*) FROM messages`
+	}
 	var sessionArgs, messageArgs []any
 	if pred, args := statusProjectPredicate(projects, exclude); pred != "" {
 		sessionSQL += " WHERE " + pred

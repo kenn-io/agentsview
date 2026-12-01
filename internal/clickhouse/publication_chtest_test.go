@@ -283,6 +283,7 @@ func TestLargeAppendWritesOnlyChangedMessages(t *testing.T) {
 	require.Equal(t, 6, result.MessagesPushed)
 	require.NoError(t, conn.QueryRowContext(ctx, "SELECT rows_version FROM sessions WHERE id = ?", id).Scan(&version))
 	require.Equal(t, 6, chtest.Count(t, conn, "messages", "session_id = ? AND push_version = ?", id, version))
+	require.Equal(t, 10010, chtest.Count(t, conn, "published_messages", "session_id = ?", id))
 }
 
 func TestRefusedTailRemovalKeepsPublishedMessages(t *testing.T) {
@@ -379,6 +380,8 @@ func testPublicationCleanupDoesNotDeleteOtherArchiveInFlight(t *testing.T, after
 	ctx := t.Context()
 	first := seedFixtureArchive(t)
 	second := seedFixtureArchive(t)
+	require.NoError(t, first.SetArchiveIdentityForTest(ctx, "archive-a", strings.Repeat("a", 64)))
+	require.NoError(t, second.SetArchiveIdentityForTest(ctx, "archive-b", strings.Repeat("b", 64)))
 	dsn, database := chtest.FreshDatabase(t)
 	target := Target{URL: dsn, Database: database}
 	writer := newTestSync(t, first, target, storage.PusherOptions{})
@@ -453,4 +456,68 @@ func testPublicationCleanupDoesNotDeleteOtherArchiveInFlight(t *testing.T, after
 	firstOnly, err := store.GetAllMessages(ctx, newID)
 	require.NoError(t, err)
 	require.Len(t, firstOnly, 1)
+}
+func TestAppendKeepsLegacyMessageGenerations(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	local, syncer, conn := changedOnlyFixture(t)
+	growSession(t, local, fixtureBetaID, "second", "2026-01-11T00:10:00.000Z")
+	_, err := syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(ctx, `INSERT INTO sessions SELECT * REPLACE (CAST([], 'Array(UInt64)') AS kept_versions, CAST([], 'Array(Int64)') AS kept_ordinals) FROM sessions WHERE id = ?`, fixtureBetaID)
+	require.NoError(t, err)
+	growSession(t, local, fixtureBetaID, "third", "2026-01-11T00:20:00.000Z")
+	result, err := syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, result.SessionsAppended)
+	store := newTestStore(t, conn, syncer.target)
+	messages, err := store.GetAllMessages(ctx, fixtureBetaID)
+	require.NoError(t, err)
+	require.Len(t, messages, 3)
+}
+
+func TestConcurrentRewriteDuringAppendStaysUnpublished(t *testing.T) {
+	ctx := t.Context()
+	local, target := seedFixture(t)
+	writer := newTestSync(t, local, target, storage.PusherOptions{})
+	_, err := writer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	foreign := seedFixtureArchive(t)
+	require.NoError(t, foreign.SetArchiveIdentityForTest(ctx, "foreign-archive", strings.Repeat("b", 64)))
+	foreignWriter := newTestSync(t, foreign, target, storage.PusherOptions{})
+	sess, err := foreign.GetSessionFull(ctx, fixtureBetaID)
+	require.NoError(t, err)
+	msgs, err := foreign.GetAllMessages(ctx, fixtureBetaID)
+	require.NoError(t, err)
+	msgs[0].Content = "foreign unpublished rewrite"
+	_, err = foreign.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{Session: *sess, Messages: msgs, ReplaceMessages: true, DataVersion: 1}})
+	require.NoError(t, err)
+	sess, err = foreign.GetSessionFull(ctx, fixtureBetaID)
+	require.NoError(t, err)
+	payload, err := foreignWriter.loadPayload(ctx, *sess)
+	require.NoError(t, err)
+	growSession(t, local, fixtureBetaID, "published second", "2026-01-11T00:10:00.000Z")
+	injected := false
+	writer.hooks = &pushHooks{beforeSessionRows: func(_ []db.Session) error {
+		if injected {
+			return nil
+		}
+		injected = true
+		var v uint64
+		if err := writer.conn.QueryRowContext(ctx, "SELECT max(push_version) FROM messages WHERE session_id = ?", fixtureBetaID).Scan(&v); err != nil {
+			return err
+		}
+		return foreignWriter.insertDependents(ctx, []contentWrite{{payload: payload}}, v-1)
+	}}
+	result, err := writer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.True(t, injected)
+	require.Zero(t, result.Errors)
+	require.Equal(t, 1, result.SessionsAppended)
+	store, err := NewStore(ctx, target)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	actual, err := store.GetAllMessages(ctx, fixtureBetaID)
+	require.NoError(t, err)
+	require.Len(t, actual, 2, "the unpublished concurrent rewrite must stay invisible")
 }
