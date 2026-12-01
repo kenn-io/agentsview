@@ -15,6 +15,8 @@ import (
 	"go.kenn.io/agentsview/internal/money"
 )
 
+const CursorAttributionPendingPrefix = "cursor_attribution_pending_v1:"
+
 // CursorUsageEvent stores authoritative account billing data. Agent defaults
 // to cursor for Cursor admin API imports; xAI CSV imports identify each product.
 // Events are deduped by a stable fingerprint; account attribution can update existing rows.
