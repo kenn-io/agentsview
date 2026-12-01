@@ -258,6 +258,12 @@ func (b localArchiveQueryBackend) ActivityReport(
 	cfg ActivityReportConfig,
 ) (activity.Report, error) {
 	ensureFreshData(ctx, b.cfg, b.database, b.skipFreshData)
+	if b.offline {
+		pending, err := b.database.ScopedUpgradePending(ctx)
+		if err != nil || pending {
+			fmt.Fprintln(os.Stderr, apiclient.ArchiveStaleWarning)
+		}
+	}
 	return resolveActivityReportPriced(
 		ctx, cfg, b.database, b.cfg.CustomModelPricing,
 	)

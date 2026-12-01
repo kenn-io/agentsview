@@ -101,35 +101,22 @@ func TestSyncWorkerStartupModeSyncsAndEmitsTerminalResult(t *testing.T) {
 		"public SyncStats fields must survive the NDJSON protocol")
 }
 
-func TestScopedUpgradeStandaloneWorkerPreparesConversation(t *testing.T) {
+func TestPrepareScopedConversationExport(t *testing.T) {
 	for _, pending := range []bool{false, true} {
 		t.Run(fmt.Sprintf("pending=%v", pending), func(t *testing.T) {
-			cfg := testConfigWithClaudeFixture(t)
-			cfg.DataDir = testDataDir(t)
-			cfg.DBPath = filepath.Join(cfg.DataDir, "sessions.db")
-			database, err := db.Open(t.Context(), cfg.DBPath)
-			require.NoError(t, err)
-			require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "saved", Project: "project-a", Machine: "local", Agent: "claude"}))
-			require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{SessionID: "saved", Ordinal: 0, Role: "user", Content: "saved message", SourceUUID: "message-a"}}))
+			path := filepath.Join(t.TempDir(), "sessions.db")
+			database := dbtest.OpenTestDBAt(t, path)
 			require.NoError(t, database.Close())
 			if pending {
-				promoteScopedUpgradeForTest(t, cfg.DBPath)
+				promoteScopedUpgradeForTest(t, path)
 			}
-			observed := false
-			err = runSyncWorkerStartup(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, func(workerLine) {}, func(p sync.Progress) {
-				if p.Detail != "Preparing session sync" {
-					return
-				}
-				observed = true
-				reader, err := db.OpenReadOnly(t.Context(), cfg.DBPath)
-				require.NoError(t, err)
-				defer reader.Close()
-				active, err := reader.ConversationExportActive(t.Context())
-				require.NoError(t, err)
-				assert.Equal(t, pending, active)
-			})
+			database, err := db.Open(t.Context(), path)
 			require.NoError(t, err)
-			assert.True(t, observed)
+			t.Cleanup(func() { require.NoError(t, database.Close()) })
+			require.NoError(t, prepareScopedConversationExport(t.Context(), database))
+			active, err := database.ConversationExportActive(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, pending, active)
 		})
 	}
 	t.Run("full rebuild", func(t *testing.T) {
@@ -149,34 +136,6 @@ func TestScopedUpgradeStandaloneWorkerPreparesConversation(t *testing.T) {
 		require.NoError(t, err)
 		assert.False(t, active)
 	})
-}
-
-func TestScopedUpgradeContinuesWhenConversationInitializationFails(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
-	err := runSyncWorkerStartup(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, func(workerLine) {}, func(sync.Progress) {})
-	require.NoError(t, err)
-	promoteScopedUpgradeForTest(t, cfg.DBPath)
-
-	source := filepath.Join(cfg.AgentDirs[parser.AgentClaude][0], "-home-proj0", "session0.jsonl")
-	transcript := testjsonl.NewSessionBuilder().
-		AddClaudeUser("2026-01-01T00:00:00Z", "updated message").
-		AddClaudeAssistant("2026-01-01T00:00:01Z", "updated reply").String()
-	require.NoError(t, os.WriteFile(source, []byte(transcript), 0o644))
-	raw, err := sql.Open("sqlite3", cfg.DBPath)
-	require.NoError(t, err)
-	_, err = raw.ExecContext(t.Context(), `CREATE TRIGGER fail_conversation_initialization BEFORE INSERT ON archive_metadata WHEN NEW.key = 'conversation_export_initialized' BEGIN SELECT RAISE(ABORT, 'index initialization failed'); END`)
-	require.NoError(t, err)
-	require.NoError(t, raw.Close())
-
-	err = runSyncWorkerStartup(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, func(workerLine) {}, func(sync.Progress) {})
-	assert.NoError(t, err, "a failed conversation index build must not stop the scoped re-read")
-	reader, err := db.OpenReadOnly(t.Context(), cfg.DBPath)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, reader.Close()) })
-	messages, err := reader.GetMessages(t.Context(), "session0", 0, 0, true)
-	require.NoError(t, err)
-	require.NotEmpty(t, messages)
-	assert.Equal(t, "updated message", messages[0].Content)
 }
 
 func TestSyncWorkerRepairsMessageFTSExceptAtStartup(t *testing.T) {

@@ -4,9 +4,14 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"database/sql"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"log"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,7 +24,10 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 // openTestWriteDB opens a writable DB and acquires the write-owner lock for cfg,
@@ -153,6 +161,90 @@ func TestRunWorkerWritePassYieldsWriteOwnership(t *testing.T) {
 	assert.Equal(t, "ok", result.Status)
 	assertWriteOwnerLockHeld(t, cfg.DataDir, "flock reacquired after the worker")
 	assert.NoError(t, writeOneSession(t.Context(), database), "writer reopened")
+}
+
+func TestFirstConversationExportDuringScopedWorkerHandoff(t *testing.T) {
+	cfg := testConfigWithClaudeFixture(t)
+	cfg.DataDir = testDataDir(t)
+	cfg.DBPath = filepath.Join(cfg.DataDir, "sessions.db")
+	seed := dbtest.OpenTestDBAt(t, cfg.DBPath)
+	require.NoError(t, seed.UpsertSession(t.Context(), db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
+	require.NoError(t, seed.InsertMessages(t.Context(), []db.Message{{SessionID: "chat", Role: "user", Content: "saved message", SourceUUID: "message-a"}}))
+	require.NoError(t, seed.Close())
+	promoteScopedUpgradeForTest(t, cfg.DBPath)
+	database, lock := openTestWriteDB(t, cfg)
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{})
+	defer engine.Close()
+	srv := httptest.NewUnstartedServer(nil)
+	cfg.Host = "127.0.0.1"
+	cfg.Port = srv.Listener.Addr().(*net.TCPAddr).Port
+	srv.Config.Handler = server.New(cfg, database, engine).Handler()
+	srv.Start()
+	defer srv.Close()
+	registerSyncRouteTestRuntime(t, cfg.DataDir, srv.URL)
+	reader, err := db.OpenReadOnly(t.Context(), cfg.DBPath)
+	require.NoError(t, err)
+	_, err = reader.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
+	require.ErrorIs(t, err, db.ErrConversationInitializationRequired)
+	require.NoError(t, reader.Close())
+	restore := stubLaunchSyncWorker(t, func(ctx context.Context, _ config.Config, _ syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
+		request, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/api/v1/export/conversations/initialize", nil)
+		require.NoError(t, err)
+		request.Header.Set("Origin", srv.URL)
+		response, err := http.DefaultClient.Do(request)
+		require.NoError(t, err)
+		defer response.Body.Close()
+		require.Equal(t, http.StatusOK, response.StatusCode)
+		stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
+		require.NoError(t, err)
+		var page db.ConversationExportResult
+		require.NoError(t, json.Unmarshal([]byte(stdout), &page))
+		require.Len(t, page.Changes, 1)
+		assert.Equal(t, "chat", page.Changes[0].SessionID)
+		assert.NotEmpty(t, page.Checkpoint)
+		body, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "message", "chat", page.Changes[0].MessageID, "--revision", page.Changes[0].Revision, "--database-id", page.DatabaseID)
+		require.NoError(t, err)
+		assert.Contains(t, body, "saved message")
+		return workerResult{Status: "ok", DiscoveryComplete: true}, nil
+	})
+	defer restore()
+	_, err = runWorkerWritePass(t.Context(), t.Context(), cfg, engine, database, lock, "startup", nil)
+	require.NoError(t, err)
+}
+
+func TestScopedUpgradeContinuesWhenConversationInitializationFails(t *testing.T) {
+	cfg := testConfigWithClaudeFixture(t)
+	err := runSyncWorkerStartup(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, func(workerLine) {}, func(sync.Progress) {})
+	require.NoError(t, err)
+	raw, err := sql.Open("sqlite3", cfg.DBPath)
+	require.NoError(t, err)
+	_, err = raw.ExecContext(t.Context(), "UPDATE sessions SET data_version = 0 WHERE id = ?", "session0")
+	require.NoError(t, err)
+	require.NoError(t, raw.Close())
+	promoteScopedUpgradeForTest(t, cfg.DBPath)
+	source := filepath.Join(cfg.AgentDirs[parser.AgentClaude][0], "-home-proj0", "session0.jsonl")
+	transcript := testjsonl.NewSessionBuilder().AddClaudeUser("2026-01-01T00:00:00Z", "hello").AddClaudeAssistant("2026-01-01T00:00:01Z", "hi").AddClaudeUser("2026-01-01T00:00:02Z", "updated message").String()
+	require.NoError(t, os.WriteFile(source, []byte(transcript), 0o644))
+	changed := time.Now().Add(time.Minute)
+	require.NoError(t, os.Chtimes(source, changed, changed))
+	database, lock := openTestWriteDB(t, cfg)
+	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `CREATE TRIGGER fail_conversation_initialization BEFORE INSERT ON archive_metadata WHEN NEW.key = 'conversation_export_initialized' BEGIN SELECT RAISE(ABORT, 'index initialization failed'); END`)
+		return err
+	}))
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{})
+	defer engine.Close()
+	restore := stubLaunchSyncWorker(t, func(ctx context.Context, cfg config.Config, request syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
+		err := runSyncWorkerStartup(ctx, cfg, request, func(workerLine) {}, func(sync.Progress) {})
+		return workerResult{Status: "ok", DiscoveryComplete: true}, err
+	})
+	defer restore()
+	_, err = runWorkerWritePass(t.Context(), t.Context(), cfg, engine, database, lock, "startup", nil)
+	require.NoError(t, err)
+	messages, err := database.GetMessages(t.Context(), "session0", 0, 0, true)
+	require.NoError(t, err)
+	require.NotEmpty(t, messages)
+	assert.Equal(t, "updated message", messages[len(messages)-1].Content)
 }
 
 // TestRunWorkerWritePassReloadsSkipCacheBeforeReleasingLock checks the durable

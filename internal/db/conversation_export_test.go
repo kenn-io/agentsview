@@ -1234,6 +1234,27 @@ func TestConversationExportActiveArchiveExportsWhileWriterClosed(t *testing.T) {
 	assert.Empty(t, current.Changes)
 }
 
+func TestEnsureConversationExportInitializedWithClosedWriter(t *testing.T) {
+	for _, active := range []bool{false, true} {
+		t.Run(fmt.Sprintf("active=%v", active), func(t *testing.T) {
+			d := testDB(t)
+			if active {
+				_, err := d.EnsureConversationExportInitialized(t.Context())
+				require.NoError(t, err)
+			}
+			require.NoError(t, d.CloseWriter())
+			initialized, err := d.EnsureConversationExportInitialized(t.Context())
+			assert.False(t, initialized)
+			if active {
+				assert.NoError(t, err)
+			} else {
+				assert.ErrorIs(t, err, ErrWriterClosed)
+			}
+			require.NoError(t, d.ReopenWriter())
+		})
+	}
+}
+
 func TestConversationExportColdCopyKeepsSessionEvidence(t *testing.T) {
 	ctx := t.Context()
 	source := testDB(t)
