@@ -37,9 +37,13 @@ type RemoteSync struct {
 	BlockedResultCategories []string
 	Progress                syncpkg.ProgressFunc
 	Lifecycle               *RemoteSyncLifecycle
-	runPrepare              func(context.Context) (*PreparedRemote, error)
-	removeArchiveSpool      func(string) error
-	acquireMirrorLock       func(context.Context, string) (*MirrorLockHandle, error)
+	// ImportScope, when set, is called once during preparation with the
+	// import's real full/incremental decision, before the work that decision
+	// governs (large downloads and the import itself) begins.
+	ImportScope        func(full bool)
+	runPrepare         func(context.Context) (*PreparedRemote, error)
+	removeArchiveSpool func(string) error
+	acquireMirrorLock  func(context.Context, string) (*MirrorLockHandle, error)
 }
 
 // forceParseRequested distinguishes an operator-requested full sync from a
@@ -47,6 +51,12 @@ type RemoteSync struct {
 // retains the historical meaning of Full for direct callers.
 func (hs RemoteSync) forceParseRequested() bool {
 	return hs.Full && (hs.FullReason == "" || hs.FullReason == FullImportExplicit)
+}
+
+func (hs RemoteSync) reportImportScope(full bool) {
+	if hs.ImportScope != nil {
+		hs.ImportScope(full)
+	}
 }
 
 func (hs RemoteSync) forceFullParseAfterCacheRequested() bool {
@@ -324,6 +334,7 @@ func (hs RemoteSync) downloadAndExtract(
 	ctx context.Context,
 	targets TargetSet,
 ) (root string, err error) {
+	hs.reportImportScope(hs.Full)
 	downloadStarted := time.Now()
 	stream, err := hs.Source.Archive(ctx, ArchiveRequest{TargetSet: targets})
 	if err != nil {

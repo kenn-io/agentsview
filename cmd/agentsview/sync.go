@@ -544,6 +544,7 @@ var runRemoteHostSync = func(
 		DataDir:                 appCfg.DataDir,
 		DB:                      database,
 		BlockedResultCategories: appCfg.ResultContentBlockedCategories,
+		ImportScope:             reportRemoteImportScope(ctx),
 	}.Run(ctx)
 }
 

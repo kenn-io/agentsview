@@ -160,7 +160,7 @@ func (im Importer) PreparePending(
 		forceScope.FallbackProviders, request.ScopedProviders...,
 	)
 
-	full := request.Journal.FullImport || request.FullReason != "" || im.Full
+	full := importIsFull(request.Journal, request.FullReason, im.Full)
 	ensureVisualStudioCopilotRemoteSkipMigration(ctx, im.DB, im.Host)
 	remoteCache, err := loadPlannedRemoteSkipCache(
 		ctx, im.DB, im.Host, layout, plan, request.Journal, full,
@@ -239,6 +239,12 @@ func (im Importer) PreparePending(
 		requiredDataVersion: request.Journal.RequiredDataVersion,
 		progress:            im.Progress, save: im.saveSkipCache, apply: apply,
 	}, nil
+}
+
+// importIsFull reports whether an import replays every session. Preparation
+// and the importer share it so budgets follow the work actually performed.
+func importIsFull(journal MirrorChangeJournal, reason FullImportReason, full bool) bool {
+	return journal.FullImport || reason != "" || full
 }
 
 func journalForcesFullParse(journal MirrorChangeJournal) bool {

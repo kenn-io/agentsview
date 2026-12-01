@@ -1176,6 +1176,7 @@ func (hs RemoteSync) prepareMirror(
 	} else if fullReason == "" && bootstrap {
 		fullReason = FullImportBootstrap
 	}
+	hs.reportImportScope(importIsFull(journal, fullReason, hs.Full))
 	hasPending := journal.FullImport || journal.RequiredDataVersion != 0 ||
 		len(journal.Entries) > 0 || fullReason != "" || hs.Full
 	pendingTitles, err := prepared.antigravityTitlesPending()

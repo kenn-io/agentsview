@@ -314,12 +314,21 @@ func TestWatchStartupAbortedRebuildHoldsCollection(t *testing.T) {
 func TestRemoteAttemptSelectsFullBudget(t *testing.T) {
 	database := dbtest.OpenTestDB(t)
 	cfg := config.Config{DataDir: t.TempDir()}
-	host := config.RemoteHost{Host: "fixture", SyncTimeout: time.Second, FullSyncTimeout: time.Hour}
+	host := config.RemoteHost{Host: "fixture", SyncTimeout: 50 * time.Millisecond, FullSyncTimeout: time.Hour}
 	var remaining time.Duration
+	reportIncremental := false
 	run := boundedRemoteRun(func(ctx context.Context, _ config.Config, _ *db.DB, _ config.RemoteHost, _ bool) (remotesync.SyncStats, error) {
 		deadline, ok := ctx.Deadline()
 		require.True(t, ok)
 		remaining = time.Until(deadline)
+		if reportIncremental {
+			reportRemoteImportScope(ctx)(false)
+			select {
+			case <-ctx.Done():
+				remaining = 0
+			case <-time.After(5 * time.Second):
+			}
+		}
 		return remotesync.SyncStats{}, nil
 	})
 	_, err := run(t.Context(), cfg, database, host, false)
@@ -330,7 +339,13 @@ func TestRemoteAttemptSelectsFullBudget(t *testing.T) {
 	require.NoError(t, database.SetRemoteImportDataVersion(t.Context(), host.Host, db.CurrentDataVersion()))
 	_, err = run(t.Context(), cfg, database, host, false)
 	require.NoError(t, err)
-	assert.LessOrEqual(t, remaining, time.Second)
+	assert.Greater(t, remaining, 59*time.Minute, "an unreported scope is held to the larger budget")
+	reportIncremental = true
+	_, err = run(t.Context(), cfg, database, host, false)
+	var deadlineErr *remotesync.AttemptDeadlineError
+	require.ErrorAs(t, err, &deadlineErr)
+	assert.Zero(t, remaining, "an incremental scope expires at sync_timeout")
+	reportIncremental = false
 	require.NoError(t, database.SetRemoteImportDataVersion(t.Context(), host.Host, db.CurrentDataVersion()-1))
 	_, err = run(t.Context(), cfg, database, host, false)
 	require.NoError(t, err)
@@ -373,4 +388,29 @@ func TestRemotePartialChangeNotifiesOnError(t *testing.T) {
 	default:
 		require.FailNow(t, "partial change did not notify")
 	}
+}
+
+func TestRemoteAttemptFullScopeKeepsSmallerFullBudget(t *testing.T) {
+	database := dbtest.OpenTestDB(t)
+	cfg := config.Config{DataDir: t.TempDir()}
+	host := config.RemoteHost{Host: "fixture", SyncTimeout: time.Hour, FullSyncTimeout: 50 * time.Millisecond}
+	require.NoError(t, os.MkdirAll(remotesync.MirrorDir(cfg.DataDir, host.Host), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(remotesync.MirrorDir(cfg.DataDir, host.Host), "fixture"), []byte("synthetic"), 0o600))
+	require.NoError(t, database.SetRemoteImportDataVersion(t.Context(), host.Host, db.CurrentDataVersion()))
+	run := boundedRemoteRun(func(ctx context.Context, _ config.Config, _ *db.DB, _ config.RemoteHost, _ bool) (remotesync.SyncStats, error) {
+		deadline, ok := ctx.Deadline()
+		require.True(t, ok)
+		assert.Greater(t, time.Until(deadline), 59*time.Minute, "an unreported scope is held to the larger budget")
+		reportRemoteImportScope(ctx)(true)
+		select {
+		case <-ctx.Done():
+			return remotesync.SyncStats{}, ctx.Err()
+		case <-time.After(5 * time.Second):
+			return remotesync.SyncStats{}, nil
+		}
+	})
+	_, err := run(t.Context(), cfg, database, host, false)
+	var deadlineErr *remotesync.AttemptDeadlineError
+	require.ErrorAs(t, err, &deadlineErr)
+	assert.Equal(t, "exceeded its time limit; raise sync_timeout or full_sync_timeout for this host", remotesync.FailureSummary(err))
 }

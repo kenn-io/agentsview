@@ -632,9 +632,17 @@ interval = "15m" # optional; zero or omitted means manual sync only
 An archive-owning PostgreSQL push watcher collects positive-interval hosts at
 startup and on their intervals. Its `sync_timeout` bounds an incremental
 attempt and defaults to `"10m"` when omitted or zero. `full_sync_timeout`
-bounds full pulls, including the first pull and pulls after a data-version change;
-zero or omitted defaults to `"1h"`. Both values must be nonnegative. These timeouts
-apply to the watcher, not the daemon's scheduled syncs.
+bounds full pulls, including the first pull, pulls after a data-version change,
+and a resumed or oversized full import; zero or omitted defaults to `"1h"`. Both
+values must be nonnegative. These timeouts apply to the watcher, not the daemon's
+scheduled syncs.
+
+Each limit counts from the moment the host starts, not from the wait for other
+syncs. When the archive alone cannot show whether a pull is full, the watcher
+allows the larger of the two limits while it contacts the host and compares its
+manifest. It then applies the limit for the import it found, still counted from
+the start, so a stalled incremental pull can run up to the larger limit
+before that comparison finishes.
 
 `destination` is the argument passed to `ssh`: a `~/.ssh/config` alias or
 `user@hostname`. When omitted, AgentsView uses `host`. Configure the port, user,
