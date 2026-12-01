@@ -509,7 +509,8 @@ func fillAntigravityDBStepsFromBrain(
 		if !ok {
 			continue
 		}
-		if step.decoded && step.msg.Timestamp.IsZero() && !entry.createdAt.IsZero() {
+		if step.decoded && step.msg.Role == RoleAssistant &&
+			step.msg.Timestamp.IsZero() && !entry.createdAt.IsZero() {
 			// A turn rebuilt from a row that did not parse has no time of
 			// its own.
 			step.msg.Timestamp = entry.createdAt
