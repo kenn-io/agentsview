@@ -377,7 +377,7 @@ func (source *pgUsageCacheSource) StreamUsageAccounts(ctx context.Context, emit 
 	if err != nil {
 		return "", 0, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT `+pgCursorUsageCacheColumns+` FROM cursor_usage_events cu WHERE `+db.CursorUsageMirrorPredicate+` ORDER BY id`)
+	rows, err := tx.QueryContext(ctx, `SELECT `+pgCursorUsageCacheColumns+` FROM cursor_usage_events cu WHERE `+db.CursorUsageMirrorPredicate("")+` ORDER BY id`)
 	if err != nil {
 		return "", 0, err
 	}

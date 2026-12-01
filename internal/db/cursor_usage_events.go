@@ -250,7 +250,10 @@ func CursorUsageMirrorKey(ev CursorUsageEvent) string {
 }
 
 // CursorUsageMirrorPredicate drops legacy rows when a conversation is known.
-const CursorUsageMirrorPredicate = `cu.dedup_key NOT IN (SELECT substr(dedup_key,1,64) FROM cursor_usage_events WHERE substr(dedup_key,65,1) = ':')`
+// bounds limits the subquery to the selected event-time range.
+func CursorUsageMirrorPredicate(bounds string) string {
+	return `cu.dedup_key NOT IN (SELECT substr(dedup_key,1,64) FROM cursor_usage_events WHERE substr(dedup_key,65,1) = ':'` + bounds + `)`
+}
 
 // CursorUsageEventDedupKey returns the stable cross-backend identity for a
 // Cursor usage event.

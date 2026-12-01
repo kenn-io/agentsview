@@ -397,9 +397,8 @@ func chCursorUsageRowsSQLForBounds(
 	if !ok {
 		return "", nil, false
 	}
-	legacyWhere, args := appendChUsageColumnBounds("substr(dedup_key,65,1) = ':'", "occurred_at", b, args)
-	legacyPredicate := "cu.dedup_key NOT IN (SELECT substr(dedup_key,1,64) FROM cursor_usage_events WHERE " + legacyWhere + ")"
-	return fmt.Sprintf(chDailyCursorUsageRowsSQLTemplate, where, legacyPredicate), args, true
+	legacyBounds, args := appendChUsageColumnBounds("", "occurred_at", b, args)
+	return fmt.Sprintf(chDailyCursorUsageRowsSQLTemplate, where, db.CursorUsageMirrorPredicate(legacyBounds)), args, true
 }
 
 // cursorUsageRowsInBounds reports whether a daily read under f selects any

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"slices"
 	"strings"
 	"time"
 
@@ -150,12 +149,15 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 
 	polledAt := time.Now().UTC()
 	rows := make([]db.CursorUsageEvent, 0, len(events))
-	fetched := make(map[string][]string, len(events))
+	fetched := make(map[string]map[string]bool, len(events))
 	for _, ev := range events {
 		row := cursorUsageRow(ev)
 		rows = append(rows, row)
 		key := db.CursorUsageEventDedupKey(row)
-		fetched[key] = append(fetched[key], row.ConversationID)
+		if fetched[key] == nil {
+			fetched[key] = make(map[string]bool)
+		}
+		fetched[key][row.ConversationID] = true
 	}
 	if err := database.InsertCursorUsageEvents(ctx, rows); err != nil {
 		return err
@@ -251,17 +253,10 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 							continue
 						}
 						key := db.CursorUsageEventDedupKey(row)
-						conversations, ok := fetched[key]
-						if !ok {
-							continue
-						}
-						if row.ConversationID != "" {
-							if !slices.Contains(conversations, row.ConversationID) {
+						for conversation := range fetched[key] {
+							if !cursorUsageMemberMatches(fetched[key], conversation, row.ConversationID) {
 								continue
 							}
-							conversations = []string{row.ConversationID}
-						}
-						for _, conversation := range conversations {
 							matchKey := key
 							if conversation != "" {
 								matchKey += ":" + conversation
@@ -317,6 +312,10 @@ imported:
 		len(rows),
 	)
 	return withCLIHint(attributionErr, "rerun the same command to finish account attribution")
+}
+
+func cursorUsageMemberMatches(conversations map[string]bool, conversation, memberConversation string) bool {
+	return memberConversation != "" && memberConversation == conversation || memberConversation == "" && len(conversations) == 1
 }
 
 func cursorUsageRow(ev cursorusage.UsageEvent) db.CursorUsageEvent {
