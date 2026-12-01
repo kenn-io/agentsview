@@ -91,6 +91,32 @@ func TestPostgresOutageRecoversAfterPartialPush(t *testing.T) {
 	require.ElementsMatch(t, []string{"old", "mid", "new"}, f.sessionIDs(t))
 }
 
+func TestUnreadableSetAsideRetriesOlderSession(t *testing.T) {
+	f := newResumeFixture(t)
+	_, err := f.pg.ExecContext(t.Context(), `CREATE FUNCTION refuse_session() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id = 'mid' THEN RAISE EXCEPTION 'refused'; END IF; RETURN NEW; END $$; CREATE TRIGGER refuse_session BEFORE INSERT OR UPDATE ON sessions FOR EACH ROW EXECUTE FUNCTION refuse_session()`)
+	require.NoError(t, err)
+	for i := 0; i < 4; i++ {
+		result, err := f.sync().Push(t.Context(), false, nil)
+		require.NoError(t, err)
+		if i < 3 {
+			require.Equal(t, 1, result.Errors)
+		} else {
+			require.Zero(t, result.Errors)
+		}
+	}
+	require.NotContains(t, f.sessionIDs(t), "mid")
+	_, err = f.pg.ExecContext(t.Context(), `DROP TRIGGER refuse_session ON sessions`)
+	require.NoError(t, err)
+	require.NoError(t, f.local.SetSyncState(t.Context(), setAsideStateKey, "{invalid"))
+	result, err := f.sync().Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	require.True(t, result.Full)
+	require.Contains(t, f.sessionIDs(t), "mid")
+	raw, err := f.local.GetSyncState(t.Context(), setAsideStateKey)
+	require.NoError(t, err)
+	require.NotEqual(t, "{invalid", raw)
+}
+
 func TestRevertedSessionClearsStatus(t *testing.T) {
 	f := newResumeFixture(t)
 	s := f.sync()

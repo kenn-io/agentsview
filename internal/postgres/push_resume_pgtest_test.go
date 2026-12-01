@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
@@ -351,7 +352,15 @@ func TestErroredFullPushRunDroppedWhenNoFullPushRequired(t *testing.T) {
 
 func TestPushSetsAsideRefusedSession(t *testing.T) {
 	f := newResumeFixture(t)
-	_, err := f.pg.ExecContext(t.Context(), `CREATE FUNCTION refuse_session() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id = 'mid' THEN RAISE EXCEPTION 'refused'; END IF; RETURN NEW; END $$; CREATE TRIGGER refuse_session BEFORE INSERT OR UPDATE ON sessions FOR EACH ROW EXECUTE FUNCTION refuse_session()`)
+	require.NoError(t, f.local.UpsertProjectIdentityObservation(t.Context(), export.ProjectIdentityObservation{
+		SessionID: "new", Project: "proj", Machine: "machine", RootPath: "/workspace/proj",
+		GitRemote: "https://example.com/team/proj.git", ObservedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+	}))
+	_, err := f.local.CreateWorktreeProjectMapping(t.Context(), db.WorktreeProjectMapping{
+		Machine: "machine", PathPrefix: "/workspace/proj", Layout: db.WorktreeMappingLayoutExplicit, Project: "proj", Enabled: true,
+	})
+	require.NoError(t, err)
+	_, err = f.pg.ExecContext(t.Context(), `CREATE FUNCTION refuse_session() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id = 'mid' THEN RAISE EXCEPTION 'refused'; END IF; RETURN NEW; END $$; CREATE TRIGGER refuse_session BEFORE INSERT OR UPDATE ON sessions FOR EACH ROW EXECUTE FUNCTION refuse_session()`)
 	require.NoError(t, err)
 	s := f.sync()
 	for i := 0; i < 3; i++ {
@@ -365,6 +374,11 @@ func TestPushSetsAsideRefusedSession(t *testing.T) {
 	result, err := s.Push(t.Context(), false, nil)
 	require.NoError(t, err)
 	assert.Zero(t, result.Errors)
+	for _, table := range []string{"source_project_identity_observations", "source_worktree_project_mappings"} {
+		var count int
+		require.NoError(t, f.pg.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM "+table).Scan(&count))
+		assert.Equal(t, 1, count, table)
+	}
 	watermark, err := f.local.GetSyncState(t.Context(), "last_push_at")
 	require.NoError(t, err)
 	assert.NotEmpty(t, watermark)

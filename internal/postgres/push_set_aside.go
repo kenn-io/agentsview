@@ -5,18 +5,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
-
-	"github.com/jackc/pgx/v5/pgconn"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
 const setAsideStateKey = "push_set_aside_sessions_v1"
 const setAsideLimit = 3
+
+var errInvalidSetAside = errors.New("invalid set-aside state")
 
 type setAsideSession struct {
 	Fingerprint string
@@ -35,8 +35,7 @@ func readSetAsideSessions(ctx context.Context, state syncStateStore) (setAsideSe
 	entries := make(setAsideSessions)
 	if raw != "" {
 		if err := json.Unmarshal([]byte(raw), &entries); err != nil {
-			log.Printf("warning: reading set-aside sessions: %v", err)
-			entries = make(setAsideSessions)
+			return nil, fmt.Errorf("%w: %v", errInvalidSetAside, err)
 		}
 	}
 	if entries == nil {

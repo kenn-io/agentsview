@@ -400,11 +400,24 @@ func (s *Sync) pushWithOptions(
 		}
 	}
 	slices.Sort(backfills)
+	setAside, err := readSetAsideSessions(ctx, state)
+	invalidSetAside := errors.Is(err, errInvalidSetAside)
+	if invalidSetAside {
+		log.Printf("pgsync: %v; forcing full push", err)
+		setAside = make(setAsideSessions)
+		full = true
+		noteFull("recovering unreadable set-aside state")
+	} else if err != nil {
+		return result, err
+	}
 	pendingRun, runPending, resumed, err := s.pendingFullPushRun(
 		ctx, state, s.newFullPushRun("", markerID, backfills),
 	)
 	if err != nil {
 		return result, err
+	}
+	if invalidSetAside {
+		runPending, resumed = false, false
 	}
 	if runPending && pendingRun.Errored && !full {
 		// Before runs were recorded, the push after one that ended with
@@ -478,6 +491,7 @@ func (s *Sync) pushWithOptions(
 			if err := state.SetSyncState(ctx, setAsideStateKey, ""); err != nil {
 				return result, err
 			}
+			clear(setAside)
 			full = true
 			noteFull("PG push marker missing")
 			if len(legacyMarkerMachines) == 0 {
@@ -687,10 +701,6 @@ func (s *Sync) pushWithOptions(
 	}
 	reportPrepare(prepared)
 
-	setAside, err := readSetAsideSessions(ctx, state)
-	if err != nil {
-		return result, err
-	}
 	if err := setAside.prune(ctx, s.local, s.projects, s.excludeProjects); err != nil {
 		return result, err
 	}
