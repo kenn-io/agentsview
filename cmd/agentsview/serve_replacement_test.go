@@ -398,6 +398,47 @@ func TestPrepareForegroundServeDaemonKeepsLaunchLockThroughDBOpen(
 	require.NoError(t, launchLock.Unlock())
 }
 
+func TestPrepareForegroundServeDaemonTakesOverTemporaryDaemon(t *testing.T) {
+	dir := runtimeTestDir(t)
+	t.Cleanup(func() { UnmarkDaemonStarting(dir) })
+	host, port := testPingServer(t)
+	writeRuntimeRecordFixture(t, dir, daemonRuntimeRecord(host, port,
+		withRuntimeVersion("1.1.0"), withRuntimeMetadata(runtimePersistent, "false"),
+		withRuntimeNoSync(true),
+	))
+	setTestVersion(t, "1.1.0")
+	var stoppedPID int
+	stubStopDaemonRuntimeForUpgrade(t, func(_ context.Context, _ config.Config, rt *DaemonRuntime) error {
+		stoppedPID = rt.Record.PID
+		RemoveDaemonRuntime(dir)
+		return nil
+	})
+	cfg := config.Config{DataDir: dir}
+	out := captureStdout(t, func() {
+		cont, release, err := prepareForegroundServeDaemon(t.Context(), &cfg, serveReplacementOptions{})
+		t.Cleanup(release)
+		require.NoError(t, err)
+		assert.True(t, cont)
+	})
+	assert.Equal(t, os.Getpid(), stoppedPID)
+	assert.Contains(t, out, "Replacing agentsview daemon")
+	assert.False(t, cfg.NoSync)
+}
+
+func TestPrepareForegroundServeDaemonFailsWhenPersistentDaemonRuns(t *testing.T) {
+	dir := runtimeTestDir(t)
+	host, port := testPingServer(t)
+	writeRuntimeRecordFixture(t, dir, daemonRuntimeRecord(host, port,
+		withRuntimeVersion("1.1.0"), withRuntimeMetadata(runtimePersistent, "true"),
+	))
+	setTestVersion(t, "1.1.0")
+	forbidStopDaemonRuntimeForUpgrade(t, "persistent daemon must be left running")
+	cont, release, err := prepareForegroundServeDaemon(t.Context(), &config.Config{DataDir: dir}, serveReplacementOptions{})
+	t.Cleanup(release)
+	assert.False(t, cont)
+	require.ErrorContains(t, err, "agentsview already running at")
+}
+
 func TestPrepareForegroundServeDaemonFailsWhenCompatibleDaemonRuns(t *testing.T) {
 	dir := runtimeTestDir(t)
 	host, port := testPingServer(t)

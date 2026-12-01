@@ -2301,6 +2301,24 @@ func testRunServeBackgroundAdoptsPersistenceWithoutNoSync(t *testing.T, persiste
 	}
 }
 
+func TestStartServeBackgroundUsesTemporarySameVersionDaemon(t *testing.T) {
+	dir := runtimeTestDir(t)
+	host, port := testPingServer(t)
+	writeRuntimeRecordFixture(t, dir, daemonRuntimeRecord(host, port,
+		withRuntimeVersion("1.1.0"), withRuntimeMetadata(runtimePersistent, "false"),
+		withRuntimeNoSync(true),
+	))
+	setTestVersion(t, "1.1.0")
+	forbidStopDaemonRuntimeForUpgrade(t, "background launch must reuse the daemon")
+	result, err := startServeBackground(t.Context(), config.Config{DataDir: dir}, nil,
+		serveReplacementOptions{}, backgroundLaunchPolicy{})
+	require.NoError(t, err)
+	require.NotNil(t, result.Runtime)
+	assert.Equal(t, port, result.Runtime.Port)
+	assert.True(t, result.Runtime.NoSync)
+	assert.False(t, result.Started)
+}
+
 func TestRunServeBackgroundConfigOnlyIgnoresNoSync(t *testing.T) {
 	dir := runtimeTestDir(t)
 	require.NoError(t, os.MkdirAll(dir, 0o700))

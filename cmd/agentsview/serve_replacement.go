@@ -44,6 +44,12 @@ func prepareForegroundServeDaemon(ctx context.Context,
 		return false, noRelease, errors.New("nil config")
 	}
 	decision := decideServeDaemonReplacement(ctx, *cfg, opts)
+	takeover := decision.Action == serveReplacementUseExisting && !runningAsBackgroundChild() &&
+		decision.Runtime.Record.Metadata[runtimePersistent] == "false"
+	if takeover {
+		decision.Action = serveReplacementAuto
+		decision.Reason = "temporary background daemon; foreground server takes over"
+	}
 	switch decision.Action {
 	case serveReplacementNone:
 		if release, ok := foregroundServeLaunchLocks.Load(backgroundLaunchLockPath(cfg.DataDir)); ok {
