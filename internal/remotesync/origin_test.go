@@ -18,8 +18,8 @@ func TestPrepareWarnsWhenRemoteSendsNoIdentity(t *testing.T) {
 		name, host, identity string
 		message              []string
 	}{
-		{name: "missing", host: "devbox", message: []string{`remote "devbox"`, "counted twice", `Install or upgrade AgentsView on "devbox"`, "next remote sync"}},
-		{name: "local valid", host: "local", identity: "fedcba9876543210fedcba9876543210", message: []string{"Rename this remote", "if it sends no installation identity"}},
+		{name: "missing", host: "devbox", message: []string{`remote "devbox"`, "counted twice", `Install or upgrade AgentsView on "devbox"`, "agentsview source sync"}},
+		{name: "local valid", host: "local", identity: "fedcba9876543210fedcba9876543210"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := newCurrentProtocolServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -44,10 +44,27 @@ func TestPrepareWarnsWhenRemoteSendsNoIdentity(t *testing.T) {
 			}}).Prepare(t.Context())
 			require.NoError(t, err)
 			require.NoError(t, prepared.Close())
+			if len(tc.message) == 0 {
+				assert.Empty(t, warnings)
+				return
+			}
 			require.Len(t, warnings, 1)
 			for _, text := range tc.message {
 				assert.Contains(t, warnings[0].Detail, text)
 			}
+			tc.identity = "fedcba9876543210fedcba9876543210"
+			warnings = nil
+			prepared, err = (RemoteSync{Host: tc.host, Source: HTTPSource{URL: server.URL}, DataDir: t.TempDir(), DB: database, Progress: func(p syncpkg.Progress) {
+				if p.Warning {
+					warnings = append(warnings, p)
+				}
+			}}).Prepare(t.Context())
+			require.NoError(t, err)
+			require.NoError(t, prepared.Close())
+			assert.Empty(t, warnings)
+			origin, err := database.GetSyncState(t.Context(), db.MachineOriginKeyPrefix+tc.host)
+			require.NoError(t, err)
+			assert.Equal(t, tc.identity, origin)
 		})
 	}
 }
