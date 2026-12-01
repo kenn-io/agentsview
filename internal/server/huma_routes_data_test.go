@@ -744,21 +744,24 @@ func TestDataCompactEndpointRejectsClientStagingDir(t *testing.T) {
 	assertStatus(t, w, http.StatusBadRequest)
 }
 
-func TestDataCompactEndpointMapsBusyBarrierToConflict(t *testing.T) {
+func TestDataCompactEndpointMapsErrors(t *testing.T) {
 	for _, tt := range []struct {
-		name    string
-		failure error
-		status  int
-		retry   string
+		name     string
+		failure  error
+		status   int
+		retry    string
+		progress bool
 	}{
-		{name: "sync", failure: syncpkg.ErrSyncInProgress, status: http.StatusConflict},
+		{name: "sync before progress", failure: syncpkg.ErrSyncInProgress, status: http.StatusConflict},
+		{name: "sync after progress", failure: syncpkg.ErrSyncInProgress, status: http.StatusConflict, progress: true},
 		{name: "compact", failure: db.ErrCompactInProgress, status: http.StatusConflict},
-		{name: "writer closed", failure: db.ErrWriterClosed, status: http.StatusServiceUnavailable, retry: "5"},
+		{name: "writer closed before progress", failure: db.ErrWriterClosed, status: http.StatusServiceUnavailable, retry: "5"},
+		{name: "writer closed after progress", failure: db.ErrWriterClosed, status: http.StatusServiceUnavailable, retry: "5", progress: true},
 	} {
 		for _, accept := range []string{"application/json", "text/event-stream"} {
 			t.Run(tt.name+"/"+accept, func(t *testing.T) {
 				te := setupWithServerOpts(t, []server.Option{server.WithLocalCompactRunner(func(_ context.Context, options db.CompactOptions) (db.CompactResult, error) {
-					if options.Progress != nil {
+					if tt.progress && options.Progress != nil {
 						options.Progress(db.CompactProgress{Phase: "pruning"})
 					}
 					return db.CompactResult{}, tt.failure
@@ -768,7 +771,7 @@ func TestDataCompactEndpointMapsBusyBarrierToConflict(t *testing.T) {
 				req.Header.Set("Accept", accept)
 				w := httptest.NewRecorder()
 				te.handler.ServeHTTP(w, req)
-				if accept == "text/event-stream" {
+				if accept == "text/event-stream" && tt.progress {
 					assertStatus(t, w, http.StatusOK)
 					assert.Contains(t, w.Body.String(), "event: error")
 					assert.Contains(t, w.Body.String(), fmt.Sprintf(`"status":%d`, tt.status))

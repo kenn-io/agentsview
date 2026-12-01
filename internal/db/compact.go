@@ -632,9 +632,6 @@ func (db *DB) buildCompactCandidate(ctx context.Context, op *compactOperation, e
 	if err := writeCompactManifest(op.manifestPath, op.manifest); err != nil {
 		return fmt.Errorf("write compact recovery manifest: %w", err)
 	}
-	if err := removeIfExists(op.installingPath); err != nil {
-		return err
-	}
 	if err := linkCompactFile(op.candidatePath, op.installingPath); err != nil {
 		stop := op.watchCompactFile(op.installingPath, "staging", compactedBytes)
 		err := copyFileVerified(ctx, op.candidatePath, op.installingPath, compactedHash)

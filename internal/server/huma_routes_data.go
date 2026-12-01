@@ -278,12 +278,10 @@ func (s *Server) humaDataCompact(
 		return jsonStreamResponse(result), nil
 	}
 	return &huma.StreamResponse{Body: func(hctx huma.Context) {
-		writer, ok := hctx.BodyWriter().(http.ResponseWriter)
-		if !ok {
-			writeHumaJSON(hctx, http.StatusInternalServerError, apiResponseError{Message: "streaming not supported"})
-			return
-		}
-		if _, ok := writer.(http.Flusher); !ok {
+		if _, ok := hctx.BodyWriter().(interface {
+			http.ResponseWriter
+			http.Flusher
+		}); !ok {
 			writeHumaJSON(hctx, http.StatusInternalServerError, apiResponseError{Message: "streaming not supported"})
 			return
 		}
