@@ -2109,7 +2109,7 @@
   "update_close": "Fermer la fenêtre de mise à jour",
   "update_available": "Une nouvelle version est disponible\u202f: {version}",
   "update_current": "Vous utilisez la version {version}.",
-  "update_instructions": "Exécutez {cmd} en ligne de commande pour l'installer.",
+  "update_instructions": "Pour mettre à jour, utilisez la même source que celle avec laquelle vous avez installé AgentsView.",
   "update_latest": "Vous utilisez la dernière version ({version}).",
   "update_close_btn": "Fermer",
   "pinned_title": "Messages épinglés",

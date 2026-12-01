@@ -2009,7 +2009,7 @@
   "update_close": "關閉更新對話框",
   "update_available": "有新版本可用：{version}",
   "update_current": "目前執行版本 {version}。",
-  "update_instructions": "在命令列執行 {cmd} 以安裝。",
+  "update_instructions": "如需更新，請使用你安裝 AgentsView 時所用的同一來源。",
   "update_latest": "已是最新版本（{version}）。",
   "update_close_btn": "關閉",
   "pinned_title": "已釘選訊息",
