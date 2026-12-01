@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1519,9 +1520,20 @@ func BenchmarkScopedConversationProjection(b *testing.B) {
 	}))
 	b.ResetTimer()
 	for b.Loop() {
+		start := time.Now()
 		initialized, err := d.EnsureConversationExportInitialized(b.Context())
 		require.NoError(b, err)
 		require.True(b, initialized)
+		reader, err := OpenReadOnly(b.Context(), d.Path())
+		require.NoError(b, err)
+		_, err = reader.ExportConversationChanges(b.Context(), ConversationExportOptions{Limit: 1})
+		require.NoError(b, err)
+		b.ReportMetric(float64(time.Since(start).Microseconds())/1000, "cold-export-ms")
+		start = time.Now()
+		_, err = reader.ExportConversationChanges(b.Context(), ConversationExportOptions{Limit: 1})
+		require.NoError(b, err)
+		b.ReportMetric(float64(time.Since(start).Microseconds())/1000, "warm-export-ms")
+		require.NoError(b, reader.Close())
 	}
 }
 

@@ -2278,6 +2278,9 @@ agentsview session label <id> k=v ...    # add or remove labels
 agentsview session parent <id> <parent>  # record the launching session
 ```
 
+`session export` can locate the source through saved rows during a scoped
+parser upgrade. It reads the current source file.
+
 In `session compactions`, `--limit` counts sessions per page rather than
 response bytes, and `--limit 0` uses the default of 20. Keep the same
 `--active-since` when resuming with `--cursor`, even if a page has no

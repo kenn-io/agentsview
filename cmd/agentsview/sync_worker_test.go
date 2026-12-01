@@ -100,6 +100,41 @@ func TestSyncWorkerStartupModeSyncsAndEmitsTerminalResult(t *testing.T) {
 		"public SyncStats fields must survive the NDJSON protocol")
 }
 
+func TestScopedUpgradeStandaloneWorkerPreparesConversation(t *testing.T) {
+	cfg := testConfigWithClaudeFixture(t)
+	cfg.DataDir = testDataDir(t)
+	cfg.DBPath = filepath.Join(cfg.DataDir, "sessions.db")
+	database, err := db.Open(t.Context(), cfg.DBPath)
+	require.NoError(t, err)
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "saved", Project: "project-a", Machine: "local", Agent: "claude"}))
+	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{SessionID: "saved", Ordinal: 0, Role: "user", Content: "saved message", SourceUUID: "message-a"}}))
+	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), "INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
+		return err
+	}))
+	require.NoError(t, database.Close())
+	observed := false
+	err = runSyncWorkerStartup(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, func(workerLine) {}, func(p sync.Progress) {
+		if p.Detail != "Preparing session sync" {
+			return
+		}
+		observed = true
+		stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
+		require.NoError(t, err)
+		assert.Empty(t, stderr)
+		var page db.ConversationExportResult
+		require.NoError(t, json.Unmarshal([]byte(stdout), &page))
+		require.NotEmpty(t, page.Changes)
+		assert.NotEmpty(t, page.Checkpoint)
+		stdout, stderr, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "session", "saved")
+		require.NoError(t, err)
+		assert.Empty(t, stderr)
+		assert.Contains(t, stdout, "saved message")
+	})
+	require.NoError(t, err)
+	assert.True(t, observed)
+}
+
 func TestSyncWorkerRepairsMessageFTSExceptAtStartup(t *testing.T) {
 	for _, mode := range []string{"startup", "sync", "audit"} {
 		t.Run(mode, func(t *testing.T) {

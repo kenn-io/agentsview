@@ -158,56 +158,79 @@ func TestRunWorkerWritePassYieldsWriteOwnership(t *testing.T) {
 }
 
 func TestScopedUpgradeInitializesConversationBeforeHandoff(t *testing.T) {
-	dataDir := testDataDir(t)
-	cfg := config.Config{DataDir: dataDir, DBPath: filepath.Join(dataDir, "sessions.db")}
-	database, lock := openTestWriteDB(t, cfg)
-	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "saved", Project: "project-a", Machine: "local", Agent: "claude"}))
-	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{SessionID: "saved", Ordinal: 0, Role: "user", Content: "saved message", SourceUUID: "message-a"}}))
-	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(t.Context(), "INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
-		return err
-	}))
-	assert.False(t, database.NeedsResync(), "scoped upgrades keep the writable archive in place")
-	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{})
-	defer engine.Close()
+	for _, mode := range []string{"startup", "sync", "audit"} {
+		t.Run(mode, func(t *testing.T) {
+			dataDir := testDataDir(t)
+			cfg := config.Config{DataDir: dataDir, DBPath: filepath.Join(dataDir, "sessions.db")}
+			database, lock := openTestWriteDB(t, cfg)
+			require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "saved", Project: "project-a", Machine: "local", Agent: "claude"}))
+			require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{SessionID: "saved", Ordinal: 0, Role: "user", Content: "saved message", SourceUUID: "message-a"}}))
+			require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(t.Context(), "INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
+				return err
+			}))
+			assert.False(t, database.NeedsResync(), "scoped upgrades keep the writable archive in place")
+			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{})
+			defer engine.Close()
 
-	called := false
-	restore := stubLaunchSyncWorker(t, func(context.Context, config.Config, syncWorkerRequest, func(workerLine)) (workerResult, error) {
-		called = true
-		workerLock, err := tryAcquireWriteOwnerLock(dataDir)
-		require.NoError(t, err)
-		defer workerLock.Close()
-		stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
-		require.NoError(t, err)
-		assert.Empty(t, stderr)
-		var page db.ConversationExportResult
-		require.NoError(t, json.Unmarshal([]byte(stdout), &page))
-		require.NotEmpty(t, page.Changes)
-		assert.NotEmpty(t, page.Checkpoint)
-		stdout, stderr, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "session", "saved")
-		require.NoError(t, err)
-		assert.Empty(t, stderr)
-		assert.Contains(t, stdout, "saved message")
-		return workerResult{Status: "ok", DiscoveryComplete: true}, nil
-	})
-	defer restore()
+			called := false
+			restore := stubLaunchSyncWorker(t, func(context.Context, config.Config, syncWorkerRequest, func(workerLine)) (workerResult, error) {
+				called = true
+				workerLock, err := tryAcquireWriteOwnerLock(dataDir)
+				require.NoError(t, err)
+				defer workerLock.Close()
+				stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
+				require.NoError(t, err)
+				assert.Empty(t, stderr)
+				var page db.ConversationExportResult
+				require.NoError(t, json.Unmarshal([]byte(stdout), &page))
+				require.NotEmpty(t, page.Changes)
+				assert.NotEmpty(t, page.Checkpoint)
+				stdout, stderr, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "session", "saved")
+				require.NoError(t, err)
+				assert.Empty(t, stderr)
+				assert.Contains(t, stdout, "saved message")
+				workerDB, err := db.Open(t.Context(), cfg.DBPath)
+				require.NoError(t, err)
+				require.NoError(t, workerDB.ReplaceSessionMessages(t.Context(), "saved", []db.Message{{SessionID: "saved", Ordinal: 0, Role: "user", Content: "saved message", SourceUUID: "message-a"}}))
+				require.NoError(t, workerDB.Close())
+				stdout, stderr, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes", "--checkpoint", page.Checkpoint)
+				require.NoError(t, err)
+				assert.Empty(t, stderr)
+				var next db.ConversationExportResult
+				require.NoError(t, json.Unmarshal([]byte(stdout), &next))
+				assert.Empty(t, next.Changes)
+				return workerResult{Status: "ok", DiscoveryComplete: true}, nil
+			})
+			defer restore()
 
-	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(t.Context(), `CREATE TRIGGER fail_conversation_projection BEFORE INSERT ON conversation_messages BEGIN SELECT RAISE(ABORT, 'projection failed'); END`)
-		return err
-	}))
-	_, err := runWorkerWritePass(t.Context(), t.Context(), cfg, engine, database, lock, "sync", nil)
-	require.ErrorContains(t, err, "projection failed")
-	assert.False(t, called)
-	assertWriteOwnerLockHeld(t, dataDir, "failed preparation keeps the writer")
-	require.NoError(t, writeOneSession(t.Context(), database))
-	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(t.Context(), "DROP TRIGGER fail_conversation_projection")
-		return err
-	}))
-	_, err = runWorkerWritePass(t.Context(), t.Context(), cfg, engine, database, lock, "sync", nil)
-	require.NoError(t, err)
-	assert.True(t, called)
+			require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(t.Context(), `CREATE TRIGGER fail_conversation_projection BEFORE INSERT ON conversation_messages BEGIN SELECT RAISE(ABORT, 'projection failed'); END`)
+				return err
+			}))
+			_, err := runWorkerWritePass(t.Context(), t.Context(), cfg, engine, database, lock, mode, nil)
+			require.ErrorContains(t, err, "projection failed")
+			assert.True(t, workerNeverRan(err))
+			assert.False(t, called)
+			assertWriteOwnerLockHeld(t, dataDir, "failed preparation keeps the writer")
+			pending, err := database.ScopedUpgradePending(t.Context())
+			require.NoError(t, err)
+			assert.True(t, pending)
+			reader, err := db.OpenReadOnly(t.Context(), cfg.DBPath)
+			require.NoError(t, err)
+			_, err = reader.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
+			require.ErrorIs(t, err, db.ErrConversationInitializationRequired)
+			require.NoError(t, reader.Close())
+			require.NoError(t, writeOneSession(t.Context(), database))
+			require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(t.Context(), "DROP TRIGGER fail_conversation_projection")
+				return err
+			}))
+			_, err = runWorkerWritePass(t.Context(), t.Context(), cfg, engine, database, lock, mode, nil)
+			require.NoError(t, err)
+			assert.True(t, called)
+		})
+	}
 }
 
 func TestFullRebuildSkipsConversationPreparation(t *testing.T) {
@@ -240,6 +263,33 @@ func TestFullRebuildSkipsConversationPreparation(t *testing.T) {
 	_, err = runWorkerWritePass(t.Context(), t.Context(), cfg, engine, database, lock, "sync", nil)
 	require.NoError(t, err)
 	assert.True(t, called)
+}
+
+func TestScopedPreparationFailureAllowsStartupFallback(t *testing.T) {
+	cfg := testConfigWithClaudeFixture(t)
+	database, lock := openTestWriteDB(t, cfg)
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "saved", Project: "project-a", Machine: "local", Agent: "claude"}))
+	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{SessionID: "saved", Ordinal: 0, Role: "user", Content: "saved message", SourceUUID: "message-a"}}))
+	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `INSERT INTO stats(key,value) VALUES ('scoped_upgrade_pending',1); CREATE TRIGGER fail_conversation_projection BEFORE INSERT ON conversation_messages BEGIN SELECT RAISE(ABORT, 'projection failed'); END`)
+		return err
+	}))
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: cfg.AgentDirs})
+	defer engine.Close()
+	_, err := runWorkerWritePass(t.Context(), t.Context(), cfg, engine, database, lock, "startup", nil)
+	require.ErrorContains(t, err, "projection failed")
+	require.True(t, workerNeverRan(err))
+	pending, err := database.ScopedUpgradePending(t.Context())
+	require.NoError(t, err)
+	assert.True(t, pending)
+	_, ran, err := engine.RunStartupSyncFallback(t.Context(), nil)
+	require.NoError(t, err)
+	assert.True(t, ran)
+	messages, err := database.GetAllMessages(t.Context(), "saved")
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	assert.Equal(t, "saved message", messages[0].Content)
+	assertWriteOwnerLockHeld(t, cfg.DataDir, "fallback keeps writer ownership")
 }
 
 // TestRunWorkerWritePassReloadsSkipCacheBeforeReleasingLock checks the durable

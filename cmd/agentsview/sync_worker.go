@@ -191,6 +191,9 @@ func runSyncWorkerStartup(
 		return err
 	}
 	defer closeWriteDB(database, writeLock)
+	if err := prepareScopedConversationExport(ctx, database); err != nil {
+		return err
+	}
 	onProgress(sync.Progress{
 		Phase: sync.PhaseDiscovering, Detail: "Preparing session sync",
 		Resync: mode == "startup" && database.NeedsResync(),

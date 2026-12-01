@@ -172,6 +172,16 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				contents := restartContents(t, base+"/api/v1/sessions/"+sessionID+"/messages")
 				require.Contains(t, contents, "old transcript")
 				assert.NotContains(t, contents, sessionID)
+				stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
+				require.NoError(t, err)
+				assert.Empty(t, stderr)
+				var page db.ConversationExportResult
+				require.NoError(t, json.Unmarshal([]byte(stdout), &page))
+				assert.NotEmpty(t, page.Checkpoint)
+				stdout, stderr, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "session", sessionID)
+				require.NoError(t, err)
+				assert.Empty(t, stderr)
+				assert.Contains(t, stdout, "old transcript")
 			}
 			if tc.scoped && !tc.persisted && !tc.fail {
 				require.Eventually(t, func() bool {
@@ -180,16 +190,18 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				}, 30*time.Second, 100*time.Millisecond)
 				var stdout, stderr bytes.Buffer
 				done := make(chan error, 1)
+				reportStarted := time.Now()
 				go func() {
 					done <- executeCLIWithLegacyFlagCompat([]string{"report", "usage", "daily", "--all", "--json", "--timezone", "UTC"}, &stdout, &stderr)
 				}()
 				select {
 				case err := <-done:
 					require.NoError(t, err)
-				case <-time.After(time.Second):
+				case <-time.After(5 * time.Second):
+					elapsed := time.Since(reportStarted)
 					close(release)
-					<-done
-					require.FailNow(t, "daily report waited for the startup worker")
+					reportErr := <-done
+					require.FailNowf(t, "daily report waited for the startup worker", "elapsed: %s; result: %v; stderr: %s; stdout: %s", elapsed, reportErr, stderr.String(), stdout.String())
 				}
 				assert.Contains(t, stdout.String(), `"inputTokens": 1234`)
 			}

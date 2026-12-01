@@ -240,15 +240,27 @@ func runWorkerSyncPassExclusive(
 	return stats, ran, err
 }
 
-// workerWritePassLocked is the writer-handoff body: it closes the writer
-// (readers keep serving), releases the write lock, runs the worker, then
-// unconditionally reacquires the lock and reopens the writer. Losing write
-// ownership permanently is worse than a failed pass, so reacquisition and
-// reopen run even when the worker fails. The caller holds the engine's
-// exclusive sync lock. The two pre-launch exits — a failed writer close and a
-// failed lock release — wrap errWorkerHandoff: no worker ran, and both paths
-// restore the writer (keeping the flock) before returning, so callers may
-// fall back in process or retry.
+// prepareScopedConversationExport initializes the durable export index before
+// a scoped worker reparses saved messages.
+func prepareScopedConversationExport(ctx context.Context, database *db.DB) error {
+	if database.NeedsResync() {
+		return nil
+	}
+	pending, err := database.ScopedUpgradePending(ctx)
+	if err != nil {
+		return fmt.Errorf("checking scoped upgrade: %w", err)
+	}
+	if pending {
+		if _, err := database.EnsureConversationExportInitialized(ctx); err != nil {
+			return fmt.Errorf("initializing conversation export: %w", err)
+		}
+	}
+	return nil
+}
+
+// workerWritePassLocked hands the writer to a worker, then reacquires it even
+// when the worker fails. The caller holds the engine's exclusive sync lock.
+// Before launch, failures retain ownership and allow an in-process fallback.
 func workerWritePassLocked(
 	ctx context.Context,
 	recoveryCtx context.Context,
@@ -259,16 +271,8 @@ func workerWritePassLocked(
 	mode string,
 	onLine func(workerLine),
 ) (workerResult, error) {
-	if mode == "sync" {
-		pending, err := database.ScopedUpgradePending(ctx)
-		if err != nil {
-			return workerResult{}, fmt.Errorf("%w: checking scoped upgrade: %w", errWorkerHandoff, err)
-		}
-		if pending && !database.NeedsResync() {
-			if _, err := database.EnsureConversationExportInitialized(ctx); err != nil {
-				return workerResult{}, fmt.Errorf("%w: initializing conversation export: %w", errWorkerHandoff, err)
-			}
-		}
+	if err := prepareScopedConversationExport(ctx, database); err != nil {
+		return workerResult{}, fmt.Errorf("%w: %w", errWorkerHandoff, err)
 	}
 	if err := closeWriterForPass(recoveryCtx, database, mode+" pass"); err != nil {
 		return workerResult{}, fmt.Errorf("%w: %w", errWorkerHandoff, err)
