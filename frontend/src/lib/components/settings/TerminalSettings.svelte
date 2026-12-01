@@ -26,8 +26,8 @@
   }
 
   function takeDraft(): Draft | null {
-    const { terminalDraft, ...rest } = (history.state ?? {}) as Record<string, unknown>;
-    if (terminalDraft !== undefined) history.replaceState(Object.keys(rest).length ? rest : null, "");
+    const terminalDraft = (history.state as { terminalDraft?: unknown } | null)?.terminalDraft;
+    if (terminalDraft !== undefined) history.replaceState(null, "");
     if (!terminalDraft || typeof terminalDraft !== "object") return null;
     const value = terminalDraft as Record<string, unknown>;
     if (
@@ -49,8 +49,7 @@
 
   export function handOffDraft(): void {
     if (!draft) return;
-    const base = history.state && typeof history.state === "object" ? history.state : {};
-    history.replaceState({ ...base, terminalDraft: { mode: draft.mode, bin: draft.bin, args: draft.args } }, "");
+    history.replaceState({ terminalDraft: { mode: draft.mode, bin: draft.bin, args: draft.args } }, "");
   }
 
   let error: string | null = $state(null);

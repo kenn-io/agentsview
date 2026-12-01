@@ -57,10 +57,10 @@ describe("TerminalSettings", () => {
     { mode: "other", bin: "x", args: "" },
     { mode: "custom", bin: "x" },
   ])("ignores invalid drafts", (value) => {
-    history.replaceState({ terminalDraft: value, other: "kept" }, "");
+    history.replaceState({ terminalDraft: value }, "");
     const view = render(TerminalSettings);
     expect(view.queryByRole("button", { name: "Save" })).toBeNull();
-    expect(history.state).toEqual({ other: "kept" });
+    expect(history.state).toBeNull();
   });
 
   it("ignores a draft equal to saved settings", () => {
