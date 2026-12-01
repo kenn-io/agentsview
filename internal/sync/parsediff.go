@@ -363,7 +363,7 @@ func (e *Engine) resolveParseDiffAgents(
 func sortAndLimitParseDiffFiles(ctx context.Context,
 	files []parser.DiscoveredFile, limit int,
 ) ([]parser.DiscoveredFile, map[string]bool, bool) {
-	sortDiscoveredFilesByMtime(ctx, files)
+	sortDiscoveredFilesByMtime(ctx, files, false)
 	cutPaths := map[string]bool{}
 	limited := false
 	if limit > 0 && len(files) > limit {
@@ -376,10 +376,19 @@ func sortAndLimitParseDiffFiles(ctx context.Context,
 	return files, cutPaths, limited
 }
 
-func sortDiscoveredFilesByMtime(ctx context.Context, files []parser.DiscoveredFile) {
+func sortDiscoveredFilesByMtime(ctx context.Context, files []parser.DiscoveredFile, skipRemoteStats bool) {
 	mtimes := make(map[firstImportSource]int64, len(files))
 	for _, f := range files {
-		mtimes[firstImportSource{f.Agent, f.Path}] = discoveredFileOrderingMtime(ctx, f)
+		mtime := int64(0)
+		if skipRemoteStats && strings.HasPrefix(f.Path, "s3://") {
+			mtime = f.SourceMtime
+			if discovered, ok := parseDiffDiscoveryMtime(f); ok {
+				mtime = discovered
+			}
+		} else {
+			mtime = discoveredFileOrderingMtime(ctx, f)
+		}
+		mtimes[firstImportSource{f.Agent, f.Path}] = mtime
 	}
 	sort.SliceStable(files, func(i, j int) bool {
 		mi := mtimes[firstImportSource{files[i].Agent, files[i].Path}]

@@ -6667,10 +6667,15 @@ func (e *Engine) syncAllLocked(
 			log.Printf("cannot prioritize scoped upgrade: %v", err)
 		}
 	}
+	earlyDBCounts := make(map[parser.AgentType]int)
 	if orderedFirstImport || pendingUpgrade {
 		err := e.forEachFirstImportDBFile(ctx, scope, func(file parser.DiscoveredFile) {
+			if pendingUpgrade && e.db.GetDataVersionByAgentPath(ctx, e.effectiveSourcePath(file.Path), string(file.Agent)) >= db.CurrentDataVersion() {
+				return
+			}
 			if wave == nil || !wave.partial {
 				all = append(all, file)
+				earlyDBCounts[file.Agent]++
 			} else if _, ok := wave.selected[firstImportSource{file.Agent, file.Path}]; ok {
 				all = append(all, file)
 			}
@@ -6721,10 +6726,12 @@ func (e *Engine) syncAllLocked(
 	}
 	options := collectAndBatchOptions{}
 	if wave != nil || pendingUpgrade {
-		sortDiscoveredFilesByMtime(ctx, all)
+		sortDiscoveredFilesByMtime(ctx, all, pendingUpgrade)
 	}
 	if wave != nil {
 		options.afterWrite = wave.onWrite
+	} else if pendingUpgrade {
+		options.afterWrite = func() { e.emit("sessions") }
 	}
 	stats = e.collectAndBatchWithOptions(ctx, e.startWorkers(ctx, all), len(all), progressTotal, onProgress, writeMode, options)
 	stats.filesDiscovered = fileCount
@@ -6781,12 +6788,15 @@ func (e *Engine) syncAllLocked(
 		dbProgress.SessionsDone = progressTotal
 	}
 
+	var currentDBAgent parser.AgentType
 	advanceDBProgress := func(total, indexedMessages int) {
 		if total == 0 {
 			return
 		}
-		if orderedFirstImport || pendingUpgrade {
+		if orderedFirstImport {
 			total = 0
+		} else if pendingUpgrade {
+			total = max(0, total-earlyDBCounts[currentDBAgent])
 		}
 		progressTotal += total
 		dbProgress.SessionsTotal = progressTotal
@@ -6816,6 +6826,7 @@ func (e *Engine) syncAllLocked(
 	// session, so the provider facade enumerates sources and parses only the
 	// changed ones.
 	if scope.includesAny(e.sources().agentDirs[parser.AgentWarp]) {
+		currentDBAgent = parser.AgentWarp
 		if e.syncProviderDBBackedAgent(
 			ctx, parser.AgentWarp, "warp",
 			writeMode, verbose, scope, &stats, advanceDBProgress,
@@ -6825,6 +6836,7 @@ func (e *Engine) syncAllLocked(
 		}
 	}
 	if scope.includesAny(e.sources().agentDirs[parser.AgentForge]) {
+		currentDBAgent = parser.AgentForge
 		if e.syncProviderDBBackedAgent(
 			ctx, parser.AgentForge, "forge",
 			writeMode, verbose, scope, &stats, advanceDBProgress,
@@ -6834,6 +6846,7 @@ func (e *Engine) syncAllLocked(
 		}
 	}
 	if scope.includesAny(e.sources().agentDirs[parser.AgentPiebald]) {
+		currentDBAgent = parser.AgentPiebald
 		if e.syncProviderDBBackedAgent(
 			ctx, parser.AgentPiebald, "piebald",
 			writeMode, verbose, scope, &stats, advanceDBProgress,
@@ -6843,6 +6856,7 @@ func (e *Engine) syncAllLocked(
 		}
 	}
 	if scope.includesAny(e.sources().agentDirs[parser.AgentZCode]) {
+		currentDBAgent = parser.AgentZCode
 		if e.syncProviderDBBackedAgent(
 			ctx, parser.AgentZCode, "zcode",
 			writeMode, verbose, scope, &stats, advanceDBProgress,
@@ -6852,6 +6866,7 @@ func (e *Engine) syncAllLocked(
 		}
 	}
 	if scope.includesAny(e.sources().agentDirs[parser.AgentGoose]) {
+		currentDBAgent = parser.AgentGoose
 		if e.syncProviderDBBackedAgent(
 			ctx, parser.AgentGoose, "goose",
 			writeMode, verbose, scope, &stats, advanceDBProgress,
@@ -6861,6 +6876,7 @@ func (e *Engine) syncAllLocked(
 		}
 	}
 	if scope.includesAny(e.sources().agentDirs[parser.AgentCrush]) {
+		currentDBAgent = parser.AgentCrush
 		if e.syncProviderDBBackedAgent(
 			ctx, parser.AgentCrush, "crush",
 			writeMode, verbose, scope, &stats, advanceDBProgress,
@@ -14114,6 +14130,11 @@ const kiroSQLiteDBName = "data.sqlite3"
 // virtual-source-path resolver.
 func parseKiroSQLiteVirtualPath(path string) (string, string, bool) {
 	return parser.ParseVirtualSourcePathForBase(path, kiroSQLiteDBName)
+}
+
+// NotifySessionsChanged relays committed writes from an external sync worker.
+func (e *Engine) NotifySessionsChanged() {
+	e.emit("sessions")
 }
 
 // emit fires a refresh event if an emitter is wired. Safe to call

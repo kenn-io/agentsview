@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -368,6 +369,31 @@ func TestFirstImportClearsMarkerAfterSourceFailure(t *testing.T) {
 	require.NotNil(t, repaired)
 }
 
+type countingDBProvider struct {
+	parser.Provider
+	unchanged *atomic.Int32
+}
+
+func (p countingDBProvider) DiscoverEach(ctx context.Context, yield func(parser.SourceRef) error) error {
+	return p.Provider.(parser.StreamingDiscoverer).DiscoverEach(ctx, yield)
+}
+
+func (p countingDBProvider) Fingerprint(ctx context.Context, source parser.SourceRef) (parser.SourceFingerprint, error) {
+	if !strings.HasSuffix(source.DisplayPath, "#conv-001") {
+		p.unchanged.Add(1)
+	}
+	return p.Provider.Fingerprint(ctx, source)
+}
+
+type countingDBFactory struct {
+	parser.ProviderFactory
+	unchanged *atomic.Int32
+}
+
+func (f countingDBFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
+	return countingDBProvider{f.ProviderFactory.NewProvider(cfg), f.unchanged}
+}
+
 func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	root := t.TempDir()
 	project := filepath.Join(root, "project")
@@ -378,18 +404,38 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	}
 	forgeRoot := t.TempDir()
 	forgePath := writeProcessProviderForgeDB(t, forgeRoot)
+	forge, err := sql.Open("sqlite3", forgePath)
+	require.NoError(t, err)
+	for i := 2; i <= 502; i++ {
+		id := fmt.Sprintf("conv-%03d", i)
+		_, err = forge.ExecContext(t.Context(), `INSERT INTO conversations SELECT ?, title, workspace_id, REPLACE(context, 'conv-001', ?), created_at, updated_at, metrics FROM conversations WHERE conversation_id = 'conv-001'`, id, id)
+		require.NoError(t, err)
+	}
+	require.NoError(t, forge.Close())
+	claudeFactory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+	require.True(t, ok)
+	forgeFactory, ok := parser.ProviderFactoryByType(parser.AgentForge)
+	require.True(t, ok)
+	gooseRoot, _, goose := writeSyncGooseDB(t)
+	gooseFactory, ok := parser.ProviderFactoryByType(parser.AgentGoose)
+	require.True(t, ok)
+	var unchangedChecks atomic.Int32
+	factories := []parser.ProviderFactory{claudeFactory, countingDBFactory{forgeFactory, &unchangedChecks}, gooseFactory}
 	archive := openTestDB(t)
 	engine := NewEngine(t.Context(), archive, EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}, parser.AgentForge: {forgeRoot}}, SourceMachines: map[parser.AgentType]map[string]string{parser.AgentForge: {forgeRoot: "archivebox"}}, Machine: "local", DeferStartupMaintenance: true,
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}, parser.AgentForge: {forgeRoot}, parser.AgentGoose: {gooseRoot}}, SourceMachines: map[parser.AgentType]map[string]string{parser.AgentForge: {forgeRoot: "archivebox"}}, Machine: "local", DeferStartupMaintenance: true, ProviderFactories: factories,
 	})
 	t.Cleanup(engine.Close)
 	engine.workerCountOverride = 1
 	initial := engine.SyncAll(t.Context(), nil)
 	require.Zero(t, initial.Failed)
-	require.Equal(t, count+1, initial.Synced)
-	forge, err := sql.Open("sqlite3", forgePath)
+	require.Equal(t, count+503, initial.Synced)
+	unchangedChecks.Store(0)
+	_, err = goose.ExecContext(t.Context(), `UPDATE sessions SET name = 'Changed at same time' WHERE id = 'session-001'`)
 	require.NoError(t, err)
-	_, err = forge.ExecContext(t.Context(), `UPDATE conversations SET context = REPLACE(context, 'Run provider process.', 'Refreshed database.'), updated_at = '2030-01-01 00:00:00'`)
+	forge, err = sql.Open("sqlite3", forgePath)
+	require.NoError(t, err)
+	_, err = forge.ExecContext(t.Context(), `UPDATE conversations SET context = REPLACE(context, 'Run provider process.', 'Refreshed database.'), updated_at = '2030-01-01 00:00:00' WHERE conversation_id = 'conv-001'`)
 	require.NoError(t, err)
 	require.NoError(t, forge.Close())
 	for i := range count {
@@ -400,7 +446,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 		require.NoError(t, os.Chtimes(path, mtime, mtime))
 	}
 	require.NoError(t, archive.Update(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(t.Context(), `UPDATE sessions SET data_version = ?`, db.CurrentDataVersion()-1)
+		_, err := tx.ExecContext(t.Context(), `UPDATE sessions SET data_version = ? WHERE agent = 'claude' OR id = 'forge:conv-001'`, db.CurrentDataVersion()-1)
 		if err != nil {
 			return err
 		}
@@ -408,8 +454,17 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 		return err
 	}))
 	engine.Close()
+	refresh := make(chan string, 1)
 	engine = NewEngine(t.Context(), archive, EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}, parser.AgentForge: {forgeRoot}}, SourceMachines: map[parser.AgentType]map[string]string{parser.AgentForge: {forgeRoot: "archivebox"}}, Machine: "local", DeferStartupMaintenance: true,
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}, parser.AgentForge: {forgeRoot}, parser.AgentGoose: {gooseRoot}}, SourceMachines: map[parser.AgentType]map[string]string{parser.AgentForge: {forgeRoot: "archivebox"}}, Machine: "local", DeferStartupMaintenance: true, ProviderFactories: factories,
+		Emitter: emitterFunc(func(scope string) {
+			if scope == "sessions" {
+				select {
+				case refresh <- scope:
+				default:
+				}
+			}
+		}),
 	})
 	t.Cleanup(engine.Close)
 	engine.workerCountOverride = 1
@@ -441,6 +496,12 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		require.FailNow(t, "sync did not reach the first batch")
 	}
+	select {
+	case scope := <-refresh:
+		assert.Equal(t, "sessions", scope)
+	case <-time.After(30 * time.Second):
+		require.FailNow(t, "open consumer did not receive a refresh")
+	}
 	refreshedDB, err := archive.GetSession(t.Context(), "forge:conv-001")
 	require.NoError(t, err)
 	require.NotNil(t, refreshedDB)
@@ -466,7 +527,14 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, pending)
 	engine.workerCountOverride = 4
-	retry := engine.SyncAll(t.Context(), nil)
+	var finalProgress Progress
+	retry := engine.SyncAll(t.Context(), func(p Progress) {
+		if p.Phase == PhaseDone {
+			finalProgress = p
+		}
+	})
+	assert.Equal(t, count+503, finalProgress.SessionsTotal)
+	assert.Equal(t, finalProgress.SessionsTotal, finalProgress.SessionsDone)
 	assert.False(t, retry.Aborted)
 	assert.Zero(t, retry.Failed)
 	pending, err = archive.ScopedUpgradePending(t.Context())
@@ -477,6 +545,11 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	require.NotNil(t, oldest)
 	require.NotNil(t, oldest.FirstMessage)
 	assert.Equal(t, "refreshed", *oldest.FirstMessage)
+	assert.EqualValues(t, 501, unchangedChecks.Load())
+	name, found, err := archive.GetSessionName(t.Context(), "goose:session-001")
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, "Changed at same time", name)
 }
 
 func TestSortDiscoveredFilesKeepsAgentRecency(t *testing.T) {
@@ -485,8 +558,26 @@ func TestSortDiscoveredFilesKeepsAgentRecency(t *testing.T) {
 		{Agent: parser.AgentCodex, Path: "same", ProviderSource: &parser.SourceRef{DiscoveryMTimeNS: 10}},
 		{Agent: parser.AgentClaude, Path: "middle", ProviderSource: &parser.SourceRef{DiscoveryMTimeNS: 20}},
 	}
-	sortDiscoveredFilesByMtime(t.Context(), files)
+	sortDiscoveredFilesByMtime(t.Context(), files, false)
 	assert.Equal(t, []string{"same", "middle", "same"}, []string{files[0].Path, files[1].Path, files[2].Path})
 	assert.Equal(t, parser.AgentClaude, files[0].Agent)
 	assert.Equal(t, parser.AgentCodex, files[2].Agent)
+}
+
+func TestScopedUpgradeSortUsesCarriedRemoteTimes(t *testing.T) {
+	oldLookup := lookupS3Provider
+	t.Cleanup(func() { lookupS3Provider = oldLookup })
+	lookups := 0
+	lookupS3Provider = func(parser.AgentType) (parser.S3Provider, bool) {
+		lookups++
+		return nil, false
+	}
+	files := []parser.DiscoveredFile{
+		{Agent: parser.AgentClaude, Path: "s3://example/unknown"},
+		{Agent: parser.AgentClaude, Path: "s3://example/new", SourceMtime: 20},
+		{Agent: parser.AgentCodex, Path: "s3://example/middle", ProviderSource: &parser.SourceRef{DiscoveryMTimeNS: 10}},
+	}
+	sortDiscoveredFilesByMtime(t.Context(), files, true)
+	assert.Zero(t, lookups)
+	assert.Equal(t, []string{"s3://example/new", "s3://example/middle", "s3://example/unknown"}, []string{files[0].Path, files[1].Path, files[2].Path})
 }
