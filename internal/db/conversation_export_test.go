@@ -1647,7 +1647,7 @@ func TestConversationExportReplaceRefusedDiffReconcilesWholeSession(t *testing.T
 		stored, next  []string
 		deleted, live []int
 	}{
-		"drops an identical message":    {stored: []string{"Retry", "Retry"}, next: []string{"Retry"}, deleted: []int{1}},
+		"drops an identical message":    {stored: []string{"Retry", "Retry", "Retry", "Retry"}, next: []string{"Retry", "Retry", "Retry"}, deleted: []int{3}},
 		"rewrites most stored messages": {stored: []string{"Retry", "Old", "Retry"}, next: []string{"Retry", "Retry", "New"}, deleted: []int{1, 2}, live: []int{1, 2}},
 	}
 	messages := func(texts []string) []Message {
@@ -1679,6 +1679,7 @@ func TestConversationExportReplaceRefusedDiffReconcilesWholeSession(t *testing.T
 				for _, change := range next.Changes {
 					if change.Deleted {
 						deleted = append(deleted, change.Ordinal)
+						assert.Equal(t, initial.Changes[change.Ordinal].MessageID, change.MessageID)
 						continue
 					}
 					live = append(live, change.Ordinal)
@@ -1687,8 +1688,15 @@ func TestConversationExportReplaceRefusedDiffReconcilesWholeSession(t *testing.T
 				}
 				assert.ElementsMatch(t, tc.deleted, deleted)
 				assert.ElementsMatch(t, tc.live, live)
-				_, err = d.GetConversationMessage(ctx, ConversationMessageOptions{DatabaseID: initial.DatabaseID, SessionID: "chat", MessageID: initial.Changes[0].MessageID, Revision: initial.Changes[0].Revision})
-				require.NoError(t, err)
+				for i, text := range tc.next {
+					if text != tc.stored[i] {
+						continue
+					}
+					change := initial.Changes[i]
+					body, err := d.GetConversationMessage(ctx, ConversationMessageOptions{DatabaseID: initial.DatabaseID, SessionID: "chat", MessageID: change.MessageID, Revision: change.Revision})
+					require.NoError(t, err)
+					assert.Equal(t, change.Gap, body.Gap)
+				}
 			})
 		}
 	}
