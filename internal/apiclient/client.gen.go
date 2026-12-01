@@ -28930,7 +28930,8 @@ func (c CodexcloudHomeStatus) Validate() error {
 }
 
 type CommitSessionsInputBody struct {
-	Shas []string `json:"shas" validate:"required"`
+	Origin *string  `json:"origin,omitempty"`
+	Shas   []string `json:"shas" validate:"required"`
 }
 
 func (c CommitSessionsInputBody) Validate() error {

@@ -817,9 +817,13 @@ func deletePGTrashedSessionRows(
 		return 0, err
 	}
 	if hasCommitLinks {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM commit_links
+			WHERE session_id = ANY($1) AND call_index <> -1`, ids); err != nil {
+			return 0, err
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE commit_links
 			SET retained=TRUE,turn_ordinal=NULL,turn_text=''
-			WHERE session_id = ANY($1)`, ids); err != nil {
+			WHERE session_id = ANY($1) AND call_index = -1`, ids); err != nil {
 			return 0, err
 		}
 	}

@@ -72,6 +72,7 @@ const commitLinksDDL = `
 CREATE TABLE IF NOT EXISTS commit_links (
     session_id TEXT NOT NULL, sha TEXT NOT NULL,
     branch TEXT NOT NULL, subject TEXT NOT NULL, repository TEXT NOT NULL,
+    origin TEXT NOT NULL DEFAULT '',
     message_ordinal INTEGER NOT NULL, call_index INTEGER NOT NULL, tool_use_id TEXT NOT NULL,
     committed_at TEXT NOT NULL, turn_ordinal INTEGER, turn_text TEXT NOT NULL,
     project TEXT NOT NULL, retained BOOLEAN NOT NULL, PRIMARY KEY(session_id,sha)
@@ -96,6 +97,7 @@ const retainedCommitLinksDDL = `
 CREATE TABLE IF NOT EXISTS retained_commit_links (
     source_archive_id TEXT NOT NULL, session_id TEXT NOT NULL, sha TEXT NOT NULL,
     branch TEXT NOT NULL, subject TEXT NOT NULL, repository TEXT NOT NULL,
+    origin TEXT NOT NULL DEFAULT '',
     message_ordinal INTEGER NOT NULL, call_index INTEGER NOT NULL, tool_use_id TEXT NOT NULL,
     committed_at TEXT NOT NULL, PRIMARY KEY(source_archive_id,session_id,sha)
 );
@@ -2803,6 +2805,12 @@ func checkPushSchemaCompat(ctx context.Context, db *sql.DB) error {
 	if err != nil {
 		return fmt.Errorf(
 			"sessions table missing friction columns: %w", err)
+	}
+	if _, err = db.ExecContext(ctx, `SELECT origin FROM commit_links LIMIT 0`); err != nil {
+		return fmt.Errorf("commit_links table missing origin column: %w", err)
+	}
+	if _, err = db.ExecContext(ctx, `SELECT origin FROM retained_commit_links LIMIT 0`); err != nil {
+		return fmt.Errorf("retained_commit_links table missing origin column: %w", err)
 	}
 	return nil
 }

@@ -547,6 +547,7 @@ Find the recorded sessions and prompts behind a commit or specific file lines:
 ```bash
 agentsview why internal/db/messages.go:120-140
 agentsview why --commit 1a2b3c4
+agentsview why --commit 1a2b3c4 --origin github.com/owner/repo
 agentsview why main.go --format json
 ```
 
@@ -557,10 +558,12 @@ Whitespace changes count, and uncommitted lines show up as a separate count. A
 file name ending in `:digits` is treated as a line range and can't be blamed by
 that name.
 
-`--commit` accepts a SHA or prefix and works outside a checkout; ambiguous
-prefixes return every recorded candidate. For scripts, add `--format json` or
-`--json`. Each commit keeps its own session links and the prompt before each
-commit call, even when one session made several commits.
+`--commit` accepts a full SHA or prefix and works outside a checkout; ambiguous
+prefixes return every recorded candidate. Pass `--origin` with any Git remote
+URL or normalized `host/owner/repo` value to scope lookups to one repository
+origin. For scripts, add `--format json` or `--json`. Each commit keeps its own
+session links and the prompt before each commit call, even when one session
+made several commits.
 
 This command does not call a model. If you need newer records, run
 `agentsview source sync` first. A transcript link identifies the session that
@@ -2274,31 +2277,19 @@ ID and ordinal.
 `agentsview session commits <id>` lists transcript and Git trailer commits
 linked to a session. The `SOURCE` column separates `transcript` from
 `commit message`, while JSON keeps `source: "trailer"` for commit message
-links added by [`agentsview git-hook`](#agentsview-git-hook). Pass
-`--format json` for structured output. The table prints the session, exact
-message ordinal, call time, source, recorded SHA, branch, subject, and user
-turn, shortened to 100 terminal columns. Transcript links use the last real
-prompt before the commit call, whereas trailer links use the last real prompt
-at or before Git's author time and mark the turn as estimated. Trailer links
-require a session message within the five minutes before that time, so an idle
-session gets no suggested turn; the prompt itself can be older than five
-minutes if later messages keep the session active. Trashed or permanently
-deleted sessions include `missing: true` and omit the turn. For retention and
-lookup limits, see
+Pass `--format json` for structured output. The table prints the session,
+message ordinal, commit time, source, full SHA, branch, subject, and user turn,
+shortened to 100 terminal columns. Commit links come from `Agent-Session` Git
+commit trailers added by [`agentsview git-hook`](#agentsview-git-hook) and use
+the last real prompt at or before Git's author time, marked as estimated.
+Trailer links require a session message within the five minutes before that
+time, so an idle session gets no suggested turn; the prompt itself can be older
+than five minutes if later messages keep the session active. Trashed or
+permanently deleted sessions include `missing: true` and omit the turn. For
+retention and lookup limits, see
 [commit lookups](https://agentsview.io/docs/session-api/#commit-lookups).
-Transcript links require stored Git summaries with SHAs of 7 to 64 characters;
-quiet commits get no transcript link. Links also include Codex poll results
-paired with the original call. Calls that span repositories use the first
-directory, adjusted by the last `cd` before the first commit invocation.
-Archives that retain only transcripts keep trailer links, while usage-only
-archives have no links. Hosted PostgreSQL returns HTTP 501, and sessions
-permanently deleted before this release have no transcript links. JSON output
-keeps `call_index`. Code-mode scripts with exactly one tool call and a fixed command
-literal can link commits, including output without a process ID, though command
-literals containing `${` get no links. A single-call `write_stdin` script can
-poll an earlier commit execution, while scripts with multiple tool calls cannot
-start new commit links and need output process IDs matching an earlier commit
-call to poll.
+Archives that retain full or transcript content keep trailer links, while
+usage-only archives have no links. Hosted PostgreSQL returns HTTP 501.
 
 Pass `session list --label k=v` and `--pr owner/repo#123` to filter by
 [labels](/docs/session-api/#agentsview-session-label) and
