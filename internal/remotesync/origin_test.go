@@ -60,7 +60,7 @@ func TestPrepareWarnsWhenRemoteSendsNoIdentity(t *testing.T) {
 				require.Len(t, warnings, 1)
 				assert.Contains(t, warnings[0], `remote "devbox"`)
 				assert.Contains(t, warnings[0], "counted twice")
-				assert.Contains(t, warnings[0], `Upgrade AgentsView on "devbox" to credit its sessions to its own identity`)
+				assert.Contains(t, warnings[0], `Upgrade AgentsView on "devbox", then run "agentsview sync" there once`)
 				targets.InstallationID = identity
 				warnings = nil
 				prepared, err = hs.Prepare(t.Context())
@@ -75,7 +75,7 @@ func TestPrepareWarnsWhenRemoteSendsNoIdentity(t *testing.T) {
 	}
 }
 
-func TestPrepareDoesNotWarnAboutReservedRemoteName(t *testing.T) {
+func TestPrepareWarnsAboutReservedRemoteName(t *testing.T) {
 	server := newCurrentProtocolServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/remote-sync/targets":
@@ -98,7 +98,9 @@ func TestPrepareDoesNotWarnAboutReservedRemoteName(t *testing.T) {
 	}}).Prepare(t.Context())
 	require.NoError(t, err)
 	require.NoError(t, prepared.Close())
-	assert.Empty(t, warnings)
+	require.Len(t, warnings, 1)
+	assert.Contains(t, warnings[0], "Rename this remote")
+	assert.Contains(t, warnings[0], `run "agentsview sync" there once`)
 }
 
 func TestPrepareRepublishesExistingSessionsAfterRemoteUpgrade(t *testing.T) {
