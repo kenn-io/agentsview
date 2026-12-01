@@ -1,12 +1,14 @@
 package servicehttp
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 
+	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -176,6 +178,47 @@ func TestSameOriginConvertedErrorsHideBodyAndPath(t *testing.T) {
 				require.ErrorIs(t, err, db.ErrReadOnly)
 				assert.Contains(t, err.Error(), "private-path-secret", "explicit targets keep naming their endpoint")
 			}
+		})
+	}
+}
+
+// TestSameOriginMalformedOKResponseHidesResponseText sends a 200 answer the
+// generated client cannot decode through the real List call. A saved target's
+// error names neither the response text nor the URL path, and keeps the typed
+// decode error and its cause for errors.As. An explicit target keeps the
+// decoder's full text.
+func TestSameOriginMalformedOKResponseHidesResponseText(t *testing.T) {
+	t.Setenv("AGENTSVIEW_SIGNING_URL", "")
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{name: "not json", body: `private-response`},
+		{name: "wrong type", body: `{"sessions":"private-response"}`},
+		{name: "unknown value", body: `{"sessions":[{"id":"a","message_count":"private-response"}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			t.Cleanup(hub.Close)
+			base := hub.URL + "/private-path-secret"
+
+			_, err := NewHTTPBackend(base, "", false, "", WithSameOrigin()).List(t.Context(), service.ListFilter{Limit: 1})
+			require.Error(t, err)
+			assert.Equal(t, "GET request: HTTP 200: response could not be decoded", err.Error())
+			decode, ok := errors.AsType[*runtime.ResponseDecodeError](err)
+			require.True(t, ok, "typed decode error survives wrapping")
+			assert.Equal(t, http.StatusOK, decode.StatusCode)
+			assert.Equal(t, tc.body, string(decode.Body))
+			require.Error(t, decode.Err)
+			require.ErrorIs(t, err, decode.Err)
+
+			_, err = NewHTTPBackend(base, "", false, "").List(t.Context(), service.ListFilter{Limit: 1})
+			decode, ok = errors.AsType[*runtime.ResponseDecodeError](err)
+			require.True(t, ok)
+			assert.Equal(t, decode.Error(), err.Error(), "explicit targets keep the decoder's text")
 		})
 	}
 }

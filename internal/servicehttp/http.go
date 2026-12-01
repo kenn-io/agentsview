@@ -75,6 +75,20 @@ func (e *httpStatusError) Error() string {
 	)
 }
 
+// sameOriginDecodeError replaces the text of a saved target's undecodable 200
+// answer, which names the response's content and the decoder's offsets. The
+// wrapped *runtime.ResponseDecodeError stays reachable for errors.Is and
+// errors.As.
+type sameOriginDecodeError struct {
+	method string
+	err    error
+}
+
+func (e *sameOriginDecodeError) Error() string {
+	return e.method + " request: HTTP 200: response could not be decoded"
+}
+func (e *sameOriginDecodeError) Unwrap() error { return e.err }
+
 func (e *httpStatusError) message() string {
 	return notImplementedMessage(e.body)
 }
@@ -1912,6 +1926,9 @@ func serviceResponseError(response *http.Response, body []byte, err error) error
 	case http.StatusNotImplemented:
 		return &notImplementedBodyError{message: notImplementedMessage(body)}
 	case http.StatusOK:
+		if _, decode := errors.AsType[*runtime.ResponseDecodeError](err); decode && apiclient.SameOriginResponse(response) {
+			return &sameOriginDecodeError{method: response.Request.Method, err: err}
+		}
 		if err != nil {
 			return err
 		}
