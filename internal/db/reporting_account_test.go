@@ -25,6 +25,30 @@ func TestCursorAccountQueriesUseIndexes(t *testing.T) {
 	}
 }
 
+func TestCursorAccountPollStampIndexesOnOpen(t *testing.T) {
+	d := testDB(t)
+	check := func(d *DB) {
+		t.Helper()
+		for _, tc := range []struct{ query, index string }{
+			{"SELECT account_polled_at FROM cursor_usage_events WHERE account_polled_at >= ?", "idx_cursor_usage_events_polled_at"},
+			{"SELECT polled_at FROM cursor_account_polls WHERE polled_at >= ?", "idx_cursor_account_polls_polled_at"},
+		} {
+			plan := strings.Join(explainQueryPlan(t, d, tc.query, "2026"), "\n")
+			assert.Contains(t, plan, tc.index)
+			assert.Contains(t, plan, "SEARCH")
+		}
+	}
+	t.Run("fresh", func(t *testing.T) { check(d) })
+	_, err := d.rawWriter().ExecContext(t.Context(), `DROP INDEX IF EXISTS idx_cursor_usage_events_polled_at; DROP INDEX IF EXISTS idx_cursor_account_polls_polled_at`)
+	require.NoError(t, err)
+	path := d.Path()
+	require.NoError(t, d.Close())
+	upgraded, err := Open(t.Context(), path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = upgraded.Close() })
+	t.Run("upgrade", func(t *testing.T) { check(upgraded) })
+}
+
 func TestCursorAccountPollStatementsUseDedupIndex(t *testing.T) {
 	d := testDB(t)
 	for _, tc := range []struct {

@@ -886,6 +886,7 @@ func TestUpgradeExportSchemaInPlaceOnlyAddsExportIdentitySchema(t *testing.T) {
 		DROP TABLE remote_skipped_files;
 		DROP TABLE cursor_account_polls;
 		DROP INDEX idx_cursor_usage_events_account_time;
+		DROP INDEX idx_cursor_usage_events_polled_at;
 		ALTER TABLE cursor_usage_events DROP COLUMN account_user_id;
 		ALTER TABLE cursor_usage_events DROP COLUMN account_polled_at;
 		ALTER TABLE cursor_usage_events DROP COLUMN conversation_id;
@@ -5846,7 +5847,7 @@ func TestCopySessionMetadataFrom_PreservesCursorUsageEvents(t *testing.T) {
 		require.NoError(t, src.Close())
 		raw, err := sql.Open("sqlite3", path)
 		require.NoError(t, err)
-		_, err = raw.ExecContext(ctx, `DROP INDEX idx_cursor_usage_events_account_time; ALTER TABLE cursor_usage_events DROP COLUMN account_user_id; ALTER TABLE cursor_usage_events DROP COLUMN account_polled_at; ALTER TABLE cursor_usage_events DROP COLUMN conversation_id; DROP TABLE cursor_account_polls`)
+		_, err = raw.ExecContext(ctx, `DROP INDEX idx_cursor_usage_events_account_time; DROP INDEX idx_cursor_usage_events_polled_at; ALTER TABLE cursor_usage_events DROP COLUMN account_user_id; ALTER TABLE cursor_usage_events DROP COLUMN account_polled_at; ALTER TABLE cursor_usage_events DROP COLUMN conversation_id; DROP TABLE cursor_account_polls`)
 		require.NoError(t, err)
 		require.NoError(t, raw.Close())
 		dst := testDB(t)

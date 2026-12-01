@@ -110,7 +110,9 @@ data, not whether two different archives' account-wide billing is distinct. Do
 not treat it as a machine identity or merge it into a named machine.
 
 Schema 6 reports matched Cursor usage under `cursor-account:<user_id>` and sets
-`polled_at` to the completion time of the unfiltered event fetch. An unfiltered
+`polled_at` to the completion time of the unfiltered event fetch. If the machine
+clock moves backward, earlier poll stamps can be lowered to preserve their order,
+so they no longer represent the original fetch completion time. An unfiltered
 sync lists the team roster and fetches usage for each member, which adds
 requests for each roster page and member. A member's account receives only the
 events returned by that member's fetch for a fully closed hour. Filtered syncs

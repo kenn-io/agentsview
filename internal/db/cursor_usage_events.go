@@ -49,6 +49,10 @@ CREATE TABLE IF NOT EXISTS cursor_account_polls (
 const cursorAccountEventIndexSQL = `CREATE INDEX IF NOT EXISTS idx_cursor_usage_events_account_time
 ON cursor_usage_events(agent, account_user_id, occurred_at, account_polled_at)`
 
+const cursorPollStampIndexesSQL = `
+CREATE INDEX IF NOT EXISTS idx_cursor_usage_events_polled_at ON cursor_usage_events(account_polled_at);
+CREATE INDEX IF NOT EXISTS idx_cursor_account_polls_polled_at ON cursor_account_polls(polled_at);`
+
 func (db *DB) ensureCursorUsageEventsSchemaLocked(ctx context.Context, w *writerHandle) error {
 	if _, err := w.Exec(ctx, `
 		CREATE TABLE IF NOT EXISTS cursor_usage_events (
@@ -84,6 +88,9 @@ func (db *DB) ensureCursorUsageEventsSchemaLocked(ctx context.Context, w *writer
 	if _, err := w.Exec(ctx, cursorAccountEventIndexSQL); err != nil {
 		return fmt.Errorf("indexing Cursor account usage: %w", err)
 	}
+	if _, err := w.Exec(ctx, cursorPollStampIndexesSQL); err != nil {
+		return fmt.Errorf("indexing Cursor poll stamps: %w", err)
+	}
 	return nil
 }
 
@@ -117,33 +124,26 @@ func (db *DB) CursorAccountHours(ctx context.Context, start, end time.Time) ([]C
 }
 
 const (
+	cursorPollLayout               = "2006-01-02T15:04:05.000000Z"
 	cursorAccountPreviousPollQuery = `INSERT INTO cursor_account_polls(account_user_id,hour_start,polled_at) SELECT account_user_id, ` + reportingCursorHour + `, ? FROM cursor_usage_events WHERE account_user_id != '' AND account_user_id != ? AND dedup_key != '' AND dedup_key IN (SELECT value FROM json_each(?)) AND account_polled_at < ? ON CONFLICT(account_user_id,hour_start) DO UPDATE SET polled_at = max(polled_at,excluded.polled_at)`
 	cursorAccountAssignQuery       = `UPDATE cursor_usage_events SET account_user_id = ?, account_polled_at = ? WHERE dedup_key != '' AND dedup_key IN (SELECT value FROM json_each(?)) AND account_polled_at < ?`
 )
 
+func stampBefore(polledAt time.Time, n int) string {
+	return polledAt.UTC().Truncate(time.Microsecond).Add(-time.Duration(n) * time.Microsecond).Format(cursorPollLayout)
+}
+
 // RecordCursorAccountPoll commits matched events and completed prior hours together.
 func (db *DB) RecordCursorAccountPoll(ctx context.Context, assignments map[string][]string, polledAt time.Time, hours []CursorAccountHour) error {
-	stamp := polledAt.UTC().Format("2006-01-02T15:04:05.000000Z")
+	stamp := polledAt.UTC().Format(cursorPollLayout)
 	return db.Update(ctx, func(tx *sql.Tx) error {
 		// A refresh stamped by a clock that ran ahead can't outrank this one; keep those stamps' order, below it.
 		rows, err := tx.QueryContext(ctx, `SELECT account_polled_at FROM cursor_usage_events WHERE account_polled_at >= ? UNION SELECT polled_at FROM cursor_account_polls WHERE polled_at >= ? ORDER BY 1 DESC`, stamp, stamp)
 		if err != nil {
 			return fmt.Errorf("reading future Cursor poll stamps: %w", err)
 		}
-		var stamps []string
-		for rows.Next() {
-			var future string
-			if err := rows.Scan(&future); err != nil {
-				rows.Close()
-				return err
-			}
-			stamps = append(stamps, future)
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return err
-		}
-		if err := rows.Close(); err != nil {
+		stamps, err := scanStrings(rows)
+		if err != nil {
 			return err
 		}
 		if len(stamps) > 0 {
@@ -157,7 +157,7 @@ func (db *DB) RecordCursorAccountPoll(ctx context.Context, assignments map[strin
 					rows.Close()
 					return err
 				}
-				next := polledAt.UTC().Truncate(time.Microsecond).Add(-time.Duration(len(stamps)+1) * time.Microsecond).Format("2006-01-02T15:04:05.000000Z")
+				next := stampBefore(polledAt, len(stamps)+1)
 				if older <= next {
 					break
 				}
@@ -174,7 +174,7 @@ func (db *DB) RecordCursorAccountPoll(ctx context.Context, assignments map[strin
 		if len(stamps) > 0 {
 			mapping := make(map[string]string, len(stamps))
 			for i, old := range stamps {
-				mapping[old] = polledAt.UTC().Truncate(time.Microsecond).Add(-time.Duration(i+1) * time.Microsecond).Format("2006-01-02T15:04:05.000000Z")
+				mapping[old] = stampBefore(polledAt, i+1)
 			}
 			encoded, err := json.Marshal(mapping)
 			if err != nil {
