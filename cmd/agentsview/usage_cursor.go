@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -212,18 +213,31 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 							continue
 						}
 						key := db.CursorUsageEventDedupKey(row)
-						if _, ok := fetched[key]; !ok {
+						conversations, ok := fetched[key]
+						if !ok {
 							continue
 						}
-						keyHours[key] = hour
-						if previous, ok := owners[key]; ok && previous != id {
-							if previous != "" {
-								ambiguous[db.CursorAccountHour{UserID: previous, Start: hour}] = true
+						if row.ConversationID != "" {
+							if !slices.Contains(conversations, row.ConversationID) {
+								continue
 							}
-							ambiguous[db.CursorAccountHour{UserID: id, Start: hour}] = true
-							owners[key] = ""
-						} else if !ok {
-							owners[key] = id
+							conversations = []string{row.ConversationID}
+						}
+						for _, conversation := range conversations {
+							matchKey := key
+							if conversation != "" {
+								matchKey += ":" + conversation
+							}
+							keyHours[matchKey] = hour
+							if previous, ok := owners[matchKey]; ok && previous != id {
+								if previous != "" {
+									ambiguous[db.CursorAccountHour{UserID: previous, Start: hour}] = true
+								}
+								ambiguous[db.CursorAccountHour{UserID: id, Start: hour}] = true
+								owners[matchKey] = ""
+							} else if !ok {
+								owners[matchKey] = id
+							}
 						}
 					}
 				}
@@ -233,11 +247,6 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 			for key, match := range owners {
 				hour := db.CursorAccountHour{UserID: match, Start: keyHours[key]}
 				byUser[match] = append(byUser[match], key)
-				for _, conversation := range fetched[key] {
-					if conversation != "" {
-						byUser[match] = append(byUser[match], key+":"+conversation)
-					}
-				}
 				if match != "" {
 					coveredSet[hour] = true
 				}
