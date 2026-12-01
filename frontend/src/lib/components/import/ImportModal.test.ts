@@ -254,6 +254,20 @@ it("shows a result or failure that arrived while the dialog was closed, until th
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
+it.each(["completed", "failed"])("counts failed chats in a %s Sync total", async (outcome) => {
+  const partial = { imported: 0, updated: 40, skipped: 0, errors: 2 };
+  syncBrowser.mockImplementationOnce(async (_platform, _host, callbacks) => {
+    callbacks.onProgress(partial);
+    if (outcome === "failed") throw new Error("Update AgentsView and try again");
+    return partial;
+  });
+  render(ImportModal, props());
+  await clickSync();
+  await waitFor(() => expect(screen.getByText("42 conversations processed")).toBeTruthy());
+  expect(screen.getByText("40")).toBeTruthy();
+  expect(screen.getByText("2")).toBeTruthy();
+});
+
 it("reuses results and returns to Ready with Import more", async () => {
   const p = props();
   render(ImportModal, p);

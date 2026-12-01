@@ -153,7 +153,8 @@
     shownResult
       ? shownResult.imported +
           shownResult.updated +
-          shownResult.skipped
+          shownResult.skipped +
+          shownResult.errors
       : 0,
   );
 
