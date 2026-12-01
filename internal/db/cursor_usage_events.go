@@ -146,7 +146,33 @@ func (db *DB) RecordCursorAccountPoll(ctx context.Context, assignments map[strin
 		if err := rows.Close(); err != nil {
 			return err
 		}
-		for i, future := range stamps {
+		if len(stamps) > 0 {
+			rows, err := tx.QueryContext(ctx, `SELECT account_polled_at FROM cursor_usage_events WHERE account_polled_at < ? AND account_polled_at != '' UNION SELECT polled_at FROM cursor_account_polls WHERE polled_at < ? AND polled_at != '' ORDER BY 1 DESC`, stamp, stamp)
+			if err != nil {
+				return fmt.Errorf("reading older Cursor poll stamps: %w", err)
+			}
+			for rows.Next() {
+				var older string
+				if err := rows.Scan(&older); err != nil {
+					rows.Close()
+					return err
+				}
+				next := polledAt.UTC().Truncate(time.Microsecond).Add(-time.Duration(len(stamps)+1) * time.Microsecond).Format("2006-01-02T15:04:05.000000Z")
+				if older <= next {
+					break
+				}
+				stamps = append(stamps, older)
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return err
+			}
+			if err := rows.Close(); err != nil {
+				return err
+			}
+		}
+		for i := len(stamps) - 1; i >= 0; i-- {
+			future := stamps[i]
 			adjusted := polledAt.UTC().Truncate(time.Microsecond).Add(-time.Duration(i+1) * time.Microsecond).Format("2006-01-02T15:04:05.000000Z")
 			if _, err := tx.ExecContext(ctx, `UPDATE cursor_usage_events SET account_polled_at = ? WHERE account_polled_at = ?`, adjusted, future); err != nil {
 				return fmt.Errorf("adjusting Cursor event poll stamp: %w", err)
