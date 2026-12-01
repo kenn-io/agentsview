@@ -765,8 +765,8 @@ func TestSyncChatGPTUnsupportedFormatCountsTowardDetailStop(t *testing.T) {
 				return BrowserResponse{Status: 200, Body: []byte(strings.ReplaceAll(chatGPTSyncDetail(1, false, "Question"), chatGPTSyncID, id))}, nil
 			}, BrowserSyncOptions{}, nil)
 			require.EqualError(t, err, "ChatGPT returned a conversation format this version can't read. Update AgentsView and try again")
-			assert.Equal(t, 3, details)
-			assert.Equal(t, 1, stats.Imported)
+			assert.Equal(t, 50, details)
+			assert.Equal(t, 48, stats.Imported)
 			assert.Equal(t, 2, stats.Errors)
 			require.Len(t, stats.Refusals, 2)
 			messages, err := d.GetAllMessages(t.Context(), "chatgpt:00000001-0000-4000-8000-000000000000")

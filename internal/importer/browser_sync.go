@@ -230,21 +230,25 @@ func fetchBrowser(ctx context.Context, platform BrowserPlatform, fetch BrowserFe
 	return body, err
 }
 
+// Five failures bound requests during a provider outage or revoked access:
+// about 15 seconds of paced ChatGPT 403s or 25 requests for a 5xx outage.
+const browserFailureLimit = 5
+
 // browserSync runs the per-conversation steps every platform shares: skip
 // trashed, excluded, and fresh chats; fetch, parse, and write the rest; record
-// freshness; and stop after two failed conversations in a row.
+// freshness; and stop after five failed conversations in a row.
 type browserSync struct {
-	store      BrowserSyncStore
-	agent      parser.AgentType
-	stats      *ImportStats
-	cb         *ImportCallbacks
-	machine    string
-	failedLast bool
+	store    BrowserSyncStore
+	agent    parser.AgentType
+	stats    *ImportStats
+	cb       *ImportCallbacks
+	machine  string
+	failures int
 	// refused marks a conversation the service declined to return. It counts
 	// as that conversation's failure and does not end the run.
 	refused error
 	// formatErr keeps the last unreadable conversation format. It counts
-	// toward the two-failures stop like any failed chat; adapters return it
+	// toward the failure limit like any failed chat; adapters return it
 	// when the list ends, so the user learns that an update is needed.
 	formatErr error
 }
@@ -280,7 +284,7 @@ func (s *browserSync) conversation(ctx context.Context, id string, chat browserC
 		}
 	}()
 	if s.store.IsSessionTrashed(ctx, id) || s.store.IsSessionExcluded(ctx, id) {
-		s.failedLast = false
+		s.failures = 0
 		s.stats.record(id, importSkipped, nil)
 		return nil
 	}
@@ -293,7 +297,7 @@ func (s *browserSync) conversation(ctx context.Context, id string, chat browserC
 		return err
 	}
 	if fresh && storedHash == chat.freshness(before) {
-		s.failedLast = false
+		s.failures = 0
 		s.stats.record(id, importSkipped, nil)
 		return nil
 	}
@@ -309,7 +313,7 @@ func (s *browserSync) conversation(ctx context.Context, id string, chat browserC
 			return err
 		}
 		if httpErr, ok := errors.AsType[*browserHTTPError](err); ok && httpErr.status == 404 {
-			s.failedLast = false
+			s.failures = 0
 			s.stats.record(id, importSkipped, nil)
 			return nil
 		}
@@ -318,14 +322,10 @@ func (s *browserSync) conversation(ctx context.Context, id string, chat browserC
 			s.formatErr = err
 		}
 		if errors.Is(err, ErrBrowserResponseTooLarge) || s.refused != nil && errors.Is(err, s.refused) {
-			s.failedLast = false
+			s.failures = 0
 			return nil
 		}
-		if s.failedLast {
-			return err
-		}
-		s.failedLast = true
-		return nil
+		return s.failure(err)
 	}
 	pending := chat.pending != nil && chat.pending(detail)
 	var detailErr error
@@ -403,9 +403,20 @@ func (s *browserSync) conversation(ctx context.Context, id string, chat browserC
 	if err != nil {
 		return err
 	}
-	if detailErr != nil && (stops(detailErr) || s.failedLast) {
-		return detailErr
+	if detailErr != nil {
+		if stops(detailErr) {
+			return detailErr
+		}
+		return s.failure(detailErr)
 	}
-	s.failedLast = detailErr != nil
+	s.failures = 0
+	return nil
+}
+
+func (s *browserSync) failure(err error) error {
+	s.failures++
+	if s.failures >= browserFailureLimit {
+		return err
+	}
 	return nil
 }
