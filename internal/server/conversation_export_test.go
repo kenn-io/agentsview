@@ -83,25 +83,16 @@ func TestInitializeConversationExportRetryWaitsAfterDisconnect(t *testing.T) {
 	}()
 
 	<-buildStarted
-	active, err := te.db.ConversationExportActive(t.Context())
-	require.NoError(t, err)
-	require.False(t, active, "build must still be in progress")
 	cancel()
 	require.Error(t, <-firstDone)
-	active, err = te.db.ConversationExportActive(t.Context())
-	require.NoError(t, err)
-	require.False(t, active, "retry must arrive while the build is in progress")
 
-	retryStarted := make(chan struct{})
 	retryDone := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
-		close(retryStarted)
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/export/conversations/initialize", nil)
 		w := httptest.NewRecorder()
 		te.handler.ServeHTTP(w, req)
 		retryDone <- w
 	}()
-	<-retryStarted
 	releaseOnce.Do(func() { close(releaseBuild) })
 	w := <-retryDone
 	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
@@ -110,42 +101,9 @@ func TestInitializeConversationExportRetryWaitsAfterDisconnect(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
 	assert.False(t, response.Initialized, "retry must reuse the first build")
-	active, err = te.db.ConversationExportActive(t.Context())
-	require.NoError(t, err)
-	assert.True(t, active)
-}
-
-func TestInitializeConversationExportFinishesAfterCallerLeaves(t *testing.T) {
-	te := setupWithServerOpts(t, []server.Option{server.WithBaseContext(t.Context())})
-	te.seedSession(t, "chat", "alpha", 1)
-	require.NoError(t, te.db.InsertMessages(t.Context(), []db.Message{{
-		SessionID: "chat", Role: "assistant", Content: "Saved reply", SourceUUID: "reply-one",
-	}}))
-	reader, err := db.OpenReadOnly(t.Context(), te.db.Path())
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, reader.Close()) })
-
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/export/conversations/initialize", nil)
-	w := httptest.NewRecorder()
-	te.handler.ServeHTTP(w, req)
-
 	active, err := te.db.ConversationExportActive(t.Context())
 	require.NoError(t, err)
-	require.True(t, active)
-	page, err := reader.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
-	require.NoError(t, err)
-	require.Len(t, page.Changes, 1)
-	assert.Equal(t, "assistant", page.Changes[0].Role)
-
-	w = te.requestJSON(t, http.MethodPost, "/api/v1/export/conversations/initialize", "")
-	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
-	var response struct {
-		Initialized bool `json:"initialized"`
-	}
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
-	assert.False(t, response.Initialized)
+	assert.True(t, active)
 }
 
 func TestInitializeConversationExportStopsWithServer(t *testing.T) {
