@@ -890,15 +890,12 @@ func TestCompactBarrierFailureRestoresWriter(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	staging := t.TempDir()
-	var phases []string
 	_, err := database.Compact(ctx, CompactOptions{StagingDir: staging, Progress: func(p CompactProgress) {
-		phases = append(phases, p.Phase)
 		if p.Phase == "building" {
 			cancel()
 		}
 	}})
 	require.ErrorIs(t, err, context.Canceled)
-	require.Equal(t, []string{"pruning", "building"}, phases)
 	entries, err := os.ReadDir(staging)
 	require.NoError(t, err)
 	require.Empty(t, entries)

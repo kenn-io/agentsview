@@ -419,9 +419,12 @@ func (db *DB) compactLocked(ctx context.Context, op *compactOperation, result *C
 	var err error
 	if err := db.CloseWriter(); err != nil {
 		primary := fmt.Errorf("close archive writer for compaction: %w", err)
-		cleanupErr := removeIfExists(op.opDir)
-		reopenErr := db.ReopenWriter()
-		return errors.Join(primary, cleanupErr, reopenErr)
+		_ = os.Remove(op.opDir)
+		if rerr := db.ReopenWriter(); rerr != nil {
+			return errors.Join(primary, fmt.Errorf(
+				"reopen archive writer after failed compaction barrier: %w", rerr))
+		}
+		return primary
 	}
 
 	result.Before, err = db.EstimateCompact(ctx)
@@ -1156,14 +1159,35 @@ func copyFileSHA256(ctx context.Context, source, target string) (string, int64, 
 	}
 	defer out.Close()
 	hash := sha256.New()
-	n, err := io.CopyBuffer(io.MultiWriter(out, hash), ctxio.Reader{Context: ctx, Reader: in}, make([]byte, 1<<20))
-	if err != nil {
-		return "", n, err
+	writer := io.MultiWriter(out, hash)
+	buffer := make([]byte, 1<<20)
+	var total int64
+	for {
+		if err := ctx.Err(); err != nil {
+			return "", total, err
+		}
+		n, readErr := in.Read(buffer)
+		if n > 0 {
+			written, writeErr := writer.Write(buffer[:n])
+			if writeErr != nil {
+				return "", total, writeErr
+			}
+			if written != n {
+				return "", total, io.ErrShortWrite
+			}
+			total += int64(n)
+		}
+		if readErr != nil {
+			if errors.Is(readErr, io.EOF) {
+				break
+			}
+			return "", total, readErr
+		}
 	}
 	if err := out.Sync(); err != nil {
-		return "", n, err
+		return "", total, err
 	}
-	return hex.EncodeToString(hash.Sum(nil)), n, nil
+	return hex.EncodeToString(hash.Sum(nil)), total, nil
 }
 
 func copyFileVerified(ctx context.Context, source, target, expectedHash string) error {

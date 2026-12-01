@@ -1217,9 +1217,7 @@ rolls back. Reads continue throughout, except for a brief pause during the
 final swap. The command prints each step on stderr. The build and any fallback
 copies show bytes written every 15 seconds; the build total is an estimate.
 
-Free space is checked before the command starts and against the built
-candidate's actual size. Where the filesystem supports hard
-links, the backup and the installed archive are links instead of copies, which
+Where the filesystem supports hard links, the backup and the installed archive are links instead of copies, which
 shortens the pause; otherwise the command copies and verifies them. Checks of
 the compacted database confirm its version, schema, core tables, and checksum
 without scanning every page.
