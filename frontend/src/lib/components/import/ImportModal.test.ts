@@ -256,7 +256,12 @@ it("shows a result or failure that arrived while the dialog was closed, until th
 
 it.each([
   { name: "shows successful conversations", result: stats, total: 312, counts: ["12", "3", "297"] },
-  { name: "excludes errors from the result total", result: { imported: 0, updated: 40, skipped: 0, errors: 2 }, total: 40, counts: ["40", "2"] },
+  {
+    name: "excludes errors from the result total",
+    result: { imported: 0, updated: 40, skipped: 0, errors: 2 },
+    total: 40,
+    counts: ["40", "2"],
+  },
 ])("$name and returns to Ready with Import more", async ({ result, total, counts }) => {
   syncBrowser.mockResolvedValueOnce(result);
   const p = props();
