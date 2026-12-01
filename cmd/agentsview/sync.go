@@ -304,7 +304,6 @@ type remoteProgressPrinter struct {
 	started  time.Time
 	inPlace  bool
 	finished bool
-	warnings map[string]bool
 }
 
 const remoteLocalSyncProgressLabel = "Syncing local sessions"
@@ -338,15 +337,6 @@ func (p *remoteProgressPrinter) Print(progress sync.Progress) {
 	if strings.HasPrefix(label, "Synced ") ||
 		strings.HasPrefix(label, "Skipped ") ||
 		strings.HasPrefix(label, remotesync.WarningPrefix) {
-		if strings.HasPrefix(label, remotesync.WarningPrefix) {
-			if p.warnings == nil {
-				p.warnings = make(map[string]bool)
-			}
-			if p.warnings[label] {
-				return
-			}
-			p.warnings[label] = true
-		}
 		p.finishCurrent()
 		fmt.Fprintf(p.w, "  %s\n", label)
 		return
@@ -1133,6 +1123,11 @@ func runDaemonRemoteSync(
 	var out apiclient.RemoteSyncResponse
 	if err := json.Unmarshal(response.Body, &out); err != nil {
 		return nil, err
+	}
+	if onProgress != nil {
+		for _, warning := range out.Warnings {
+			onProgress(sync.Progress{Detail: warning})
+		}
 	}
 	return daemonRemoteSyncResult(out)
 }

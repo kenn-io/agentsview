@@ -714,16 +714,10 @@ func (s *Server) runRemoteSyncRequest(
 	progress func(syncpkg.Progress),
 ) (response remoteSyncResponse) {
 	var warningsMu sync.Mutex
-	warnings := make(map[string]bool)
 	report := progress
 	progress = func(p syncpkg.Progress) {
 		if strings.HasPrefix(p.Detail, remotesync.WarningPrefix) {
 			warningsMu.Lock()
-			if warnings[p.Detail] {
-				warningsMu.Unlock()
-				return
-			}
-			warnings[p.Detail] = true
 			response.Warnings = append(response.Warnings, p.Detail)
 			warningsMu.Unlock()
 		}

@@ -1477,7 +1477,6 @@ func TestRemoteProgressPrinterStaysLineOrientedOnNonTerminalFile(t *testing.T) {
 	printer.Print(agentsync.Progress{Detail: "Synced 2 sessions"})
 	printer.Print(agentsync.Progress{Detail: "Skipped offline host"})
 	printer.Print(agentsync.Progress{Detail: "Warning: remote identity missing"})
-	printer.Print(agentsync.Progress{Detail: "Warning: remote identity missing"})
 	printer.Finish()
 	printer.Finish()
 	require.NoError(t, file.Close())
@@ -2318,9 +2317,11 @@ func TestRunDaemonRemoteSyncTrimsBaseURLTrailingSlash(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"failures":[]}`)
+		_, _ = io.WriteString(w, `{"failures":[],"warnings":["Warning: remote identity missing"]}`)
 	})
 
+	var out bytes.Buffer
+	printer := newRemoteProgressPrinter(&out, time.Now)
 	failures, err := runDaemonRemoteSync(
 		t.Context(),
 		transport{URL: ts.URL + "/"},
@@ -2329,10 +2330,12 @@ func TestRunDaemonRemoteSyncTrimsBaseURLTrailingSlash(t *testing.T) {
 		false,
 		false,
 		false,
-		nil,
+		printer.Print,
 	)
+	printer.Finish()
 	require.NoError(t, err)
 	assert.Empty(t, failures)
+	assert.Contains(t, out.String(), "  Warning: remote identity missing\n")
 }
 
 func TestRunDaemonRemoteSyncReportsProgressEvents(t *testing.T) {
