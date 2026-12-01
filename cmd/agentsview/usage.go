@@ -709,7 +709,7 @@ func fetchHTTPDailyUsage(
 		resp, payload = response.HTTPResponse, response.Body
 		if response.StatusCode == http.StatusOK {
 			if requestErr != nil {
-				return dailyUsageReport{}, requestErr
+				return dailyUsageReport{}, savedReportError(ctx, requestErr, savedReportUnreadable)
 			}
 			if len(response.Body) == 0 {
 				return dailyUsageReport{}, io.ErrUnexpectedEOF
@@ -730,16 +730,21 @@ func fetchHTTPDailyUsage(
 	}
 	if query.Progress != nil {
 		if !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
-			return dailyUsageReport{}, fmt.Errorf("usage summary: expected a progress stream, received %q", resp.Header.Get("Content-Type"))
+			return dailyUsageReport{}, savedReportError(ctx, fmt.Errorf("usage summary: expected a progress stream, received %q", resp.Header.Get("Content-Type")), savedReportUnreadable)
 		}
+		_, saved := savedRemoteFromContext(ctx)
 		data, err := consumeDaemonPushEvents[apiclient.UsageSummaryResponse](stream, func(p struct {
 			Detail string `json:"detail"`
 		},
 		) {
+			// A saved hub's progress text is its own; show a local label.
+			if saved {
+				p.Detail = savedUsageProgress
+			}
 			query.Progress(p.Detail)
 		})
 		if err != nil {
-			return dailyUsageReport{}, fmt.Errorf("usage summary: %w", err)
+			return dailyUsageReport{}, savedReportError(ctx, fmt.Errorf("usage summary: %w", err), savedReportStreamFailed)
 		}
 		out = data
 	}
@@ -766,6 +771,9 @@ func fetchHTTPDailyUsage(
 	}
 	return report, nil
 }
+
+// savedUsageProgress replaces a saved hub's usage progress text.
+const savedUsageProgress = "Waiting for the remote usage report"
 
 func newUsageProgressPrinter(w io.Writer) (func(string), func()) {
 	started := time.Now()

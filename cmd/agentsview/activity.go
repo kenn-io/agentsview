@@ -177,13 +177,16 @@ func fetchHTTPActivityReport(
 		var onProgress func(activity.Progress)
 		if cfg.ProgressWriter != nil {
 			onProgress = newActivityProgressPrinter(cfg.ProgressWriter)
+			if _, saved := savedRemoteFromContext(ctx); saved {
+				onProgress = savedActivityProgress(onProgress)
+			}
 		}
 		r, err = consumeDaemonPushEvents[activity.Report, activity.Progress](response.Stream200, onProgress)
 		if err != nil {
-			return activity.Report{}, err
+			return activity.Report{}, savedReportError(ctx, err, savedReportStreamFailed)
 		}
 	} else if err := json.Unmarshal(response.Body, &r); err != nil {
-		return activity.Report{}, err
+		return activity.Report{}, savedReportError(ctx, err, savedReportUnreadable)
 	}
 	if r.Projects == nil {
 		r.Projects = map[string]export.ProjectMapEntry{}
@@ -262,7 +265,7 @@ func fetchHTTPActivitySessionPage(
 		)
 	}
 	if err != nil {
-		return activity.Report{}, err
+		return activity.Report{}, savedReportError(ctx, err, savedReportUnreadable)
 	}
 	if len(result.Body) == 0 {
 		return activity.Report{}, io.ErrUnexpectedEOF
@@ -302,6 +305,21 @@ func newActivityProgressPrinter(writer io.Writer) func(activity.Progress) {
 			fmt.Fprintf(writer, "activity: %s\n",
 				strings.ReplaceAll(string(progress.Phase), "_", " "))
 		}
+	}
+}
+
+// savedActivityProgress prints a saved hub's progress with this client's phase
+// labels. A phase the client does not know is the hub's own text, so it prints
+// as a local label.
+func savedActivityProgress(show func(activity.Progress)) func(activity.Progress) {
+	return func(progress activity.Progress) {
+		switch progress.Phase {
+		case activity.ProgressLoadingSessions, activity.ProgressLoadingUsage,
+			activity.ProgressScanningActivity, activity.ProgressFinalizing, activity.ProgressDone:
+		default:
+			progress.Phase = "working"
+		}
+		show(progress)
 	}
 }
 

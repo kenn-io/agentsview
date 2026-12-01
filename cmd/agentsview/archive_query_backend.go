@@ -96,15 +96,11 @@ func resolveArchiveQueryBackend(
 			// --offline bypasses a saved remote; say so on stderr only.
 			noticeLocalArchive(cmd)
 		}
-		server, _ := cmd.Flags().GetString("server")
-		if server != "" && pgReadRequested(cmd) {
-			return nil, nil, errServerWithPG()
+		server, token, err := selectedServer(cmd)
+		if err != nil {
+			return nil, nil, err
 		}
 		if server != "" {
-			token, err := explicitServerToken(cmd)
-			if err != nil {
-				return nil, nil, err
-			}
 			backend := daemonArchiveQueryBackend{tr: transport{Mode: transportHTTP, URL: server}, authToken: token}
 			if remote, ok := savedRemote(cmd); ok {
 				backend.saved = &remote
@@ -498,6 +494,34 @@ func transportAPIClient(ctx context.Context, tr transport, token string, client 
 	return apiclient.NewHTTPClient(tr.URL, token, client)
 }
 
+// Displays for a saved target's report failures whose error text the hub
+// chose: a stream's error event, or a 200 body or Content-Type the client
+// could not decode.
+const (
+	savedReportStreamFailed = "server reported an error while streaming the report"
+	savedReportUnreadable   = "server sent a report this client cannot read"
+)
+
+// savedReportError keeps a saved target's report failure text off the
+// terminal. The hub wrote that text, so the CLI shows display and keeps the
+// cause wrapped. Explicit and local targets pass through unchanged, and so
+// does an error that wraps cancellation, whose text is local. Once the context
+// is done, any other error may still carry hub text from a frame that raced
+// the cancellation, so the context's own error replaces it.
+func savedReportError(ctx context.Context, err error, display string) error {
+	if _, saved := savedRemoteFromContext(ctx); !saved || err == nil ||
+		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+	return &cliDiagnosticError{
+		err: err, kind: "error", display: display,
+		hint: "retry the command and inspect the hub logs, or pass --local",
+	}
+}
+
 func openReportPGStore(cmd *cobra.Command) (db.Store, func(), error) {
 	cfg, err := config.LoadPFlagsFor(cmd.Flags(), config.ScopeLocal)
 	if err != nil {
@@ -507,15 +531,7 @@ func openReportPGStore(cmd *cobra.Command) (db.Store, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	store, cleanup, err := openPGReadStore(cmd.Context(), cfg, pgCfg)
-	if err != nil {
-		closeArchiveQueryBackend(cleanup)
-		return nil, nil, err
-	}
-	if priced, ok := store.(customPricingStore); ok {
-		priced.SetCustomPricing(cfg.CustomModelPricing)
-	}
-	return store, cleanup, nil
+	return openPricedPGReadStore(cmd.Context(), cfg, pgCfg)
 }
 
 type pgArchiveQueryBackend struct {

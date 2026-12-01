@@ -26,15 +26,11 @@ func readProjects(cmd *cobra.Command) ([]db.ProjectInfo, error) {
 		return nil, err
 	}
 	ctx := cmd.Context()
-	server, _ := cmd.Flags().GetString("server")
-	if server != "" && pgReadRequested(cmd) {
-		return nil, errServerWithPG()
+	server, token, err := selectedServer(cmd)
+	if err != nil {
+		return nil, err
 	}
 	if server != "" {
-		token, err := explicitServerToken(cmd)
-		if err != nil {
-			return nil, err
-		}
 		return fetchHTTPProjects(ctx, transport{URL: server}, token, false, false)
 	}
 	if pgReadRequested(cmd) {
@@ -81,7 +77,7 @@ func fetchHTTPProjects(
 		return nil, fmt.Errorf("projects: HTTP %d: %s", response.StatusCode, strings.TrimSpace(string(response.Body)))
 	}
 	if err != nil {
-		return nil, err
+		return nil, savedReportError(ctx, err, savedReportUnreadable)
 	}
 	if len(response.Body) == 0 {
 		return nil, io.ErrUnexpectedEOF

@@ -101,7 +101,7 @@ func newStatsCommand() *cobra.Command {
 		&includeProjects, &excludeProjects,
 		&includeGitOutcomes, &includeGHOutcomes,
 	)
-	registerRemoteReadFlags(cmd)
+	registerRemoteReadFlags(cmd, cmd.Flags())
 	return cmd
 }
 
@@ -176,15 +176,11 @@ func openStatsService(
 	if err := applySavedRemote(cmd); err != nil {
 		return nil, nil, err
 	}
-	server, _ := cmd.Flags().GetString("server")
-	if server != "" && pgReadRequested(cmd) {
-		return nil, nil, errServerWithPG()
+	server, token, err := selectedServer(cmd)
+	if err != nil {
+		return nil, nil, err
 	}
 	if server != "" {
-		token, err := explicitServerToken(cmd)
-		if err != nil {
-			return nil, nil, err
-		}
 		options := savedRemoteOptions(cmd.Context())
 		caps, err := servicehttp.ProbeHTTPServerCapabilities(cmd.Context(), server, token, options...)
 		if err != nil {

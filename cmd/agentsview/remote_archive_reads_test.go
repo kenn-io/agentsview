@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -9,11 +10,13 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -286,6 +289,113 @@ func TestRemoteReportSharedSelector(t *testing.T) {
 	assert.Contains(t, stdout, "explicit-project")
 	assert.Equal(t, int64(1), explicitHits.Load())
 	assert.Zero(t, savedHits.Load())
+}
+
+// reportStreamHub answers every report request with a progress stream that
+// carries hub-chosen text in its progress and error events.
+func reportStreamHub(t *testing.T) *httptest.Server {
+	t.Helper()
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		if strings.Contains(r.URL.Path, "/usage/") {
+			fmt.Fprint(w, "event: progress\ndata: {\"detail\":\"private-progress-marker\"}\n\n")
+		} else {
+			fmt.Fprint(w, "event: progress\ndata: {\"phase\":\"private-progress-marker\"}\n\n")
+			fmt.Fprint(w, "event: progress\ndata: {\"phase\":\"scanning_activity\",\"rows_processed\":5}\n\n")
+		}
+		fmt.Fprint(w, "event: error\ndata: {\"error\":\"private-error-marker\"}\n\n")
+	}))
+	t.Cleanup(hub.Close)
+	return hub
+}
+
+// A saved hub writes its report stream's progress and error text, so the CLI
+// shows only locally written text for it. An explicit --server keeps showing
+// the server's error, as it did before saved targets existed.
+func TestRemoteReportStreamHidesSavedHubText(t *testing.T) {
+	isolateDirectCLISources(t)
+	dir := newAgentDataDir(t)
+	clearSavedRemoteEnv(t)
+	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
+	hub := reportStreamHub(t)
+	t.Setenv("AGENTSVIEW_REMOTE_URL", hub.URL)
+	for _, args := range [][]string{{"usage", "daily"}, {"activity", "report"}} {
+		t.Run(args[0], func(t *testing.T) {
+			_, stderr, code := runSavedRemoteCLI(t, args...)
+			assert.NotZero(t, code)
+			assert.Contains(t, stderr, "fatal: server reported an error while streaming the report")
+			assert.Contains(t, stderr, "hint: retry the command and inspect the hub logs, or pass --local")
+			assert.NotContains(t, stderr, "private-error-marker")
+			assert.NotContains(t, stderr, "private-progress-marker")
+			if args[0] == "activity" {
+				assert.Contains(t, stderr, "activity: working\n")
+				assert.Contains(t, stderr, "activity: scanning rows (5 processed)\n")
+			}
+
+			_, stderr, code = runSavedRemoteCLI(t, append(args, "--server", hub.URL)...)
+			assert.NotZero(t, code)
+			assert.Contains(t, stderr, "private-error-marker")
+			assert.NoFileExists(t, filepath.Join(dir, "sessions.db"))
+		})
+	}
+}
+
+// A saved hub's 200 response that does not decode names neither its
+// Content-Type nor its JSON keys: the generated client's decode error quotes
+// the Content-Type, and a JSON pointer into a map such as projects quotes the
+// key. An explicit --server keeps the decode error.
+func TestRemoteReportUndecodableResponseHidesSavedHubText(t *testing.T) {
+	isolateDirectCLISources(t)
+	dir := newAgentDataDir(t)
+	clearSavedRemoteEnv(t)
+	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json; private-type-marker=1")
+		fmt.Fprint(w, `{"projects":{"private-key-marker":5}}`)
+	}))
+	t.Cleanup(hub.Close)
+	t.Setenv("AGENTSVIEW_REMOTE_URL", hub.URL)
+	for _, args := range [][]string{{"usage", "statusline"}, {"activity", "report"}, {"projects"}} {
+		t.Run(args[len(args)-1], func(t *testing.T) {
+			_, stderr, code := runSavedRemoteCLI(t, args...)
+			assert.NotZero(t, code)
+			assert.Contains(t, stderr, "fatal: server sent a report this client cannot read")
+			assert.NotContains(t, stderr, "private-type-marker")
+			assert.NotContains(t, stderr, "private-key-marker")
+
+			_, stderr, code = runSavedRemoteCLI(t, append(args, "--server", hub.URL)...)
+			assert.NotZero(t, code)
+			assert.Contains(t, stderr, "cannot unmarshal")
+			assert.NoFileExists(t, filepath.Join(dir, "sessions.db"))
+		})
+	}
+}
+
+// The saved-hub usage stream reports a local progress label and hides the
+// hub's error text while keeping it as the error's cause.
+func TestRemoteUsageStreamSavedProgressAndCause(t *testing.T) {
+	hub := reportStreamHub(t)
+	ctx := context.WithValue(t.Context(), savedRemoteKey{}, config.RemoteConfig{URL: hub.URL})
+	var progress []string
+	_, err := fetchHTTPDailyUsage(ctx, transport{Mode: transportHTTP, URL: hub.URL}, "", dailyUsageQuery{
+		Progress: func(detail string) { progress = append(progress, detail) },
+	})
+	require.Error(t, err)
+	assert.Equal(t, []string{savedUsageProgress}, progress)
+	require.ErrorContains(t, err, "private-error-marker")
+	d, ok := errors.AsType[*cliDiagnosticError](err)
+	require.True(t, ok)
+	assert.Equal(t, savedReportStreamFailed, d.display)
+
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	wrapped := fmt.Errorf("usage summary: %w", context.Canceled)
+	assert.Same(t, wrapped, savedReportError(canceled, wrapped, savedReportStreamFailed))
+	// A hub error that raced the cancellation reports the cancellation, not
+	// the hub's text.
+	raced := savedReportError(canceled, errors.New("private-error-marker"), savedReportStreamFailed)
+	require.ErrorIs(t, raced, context.Canceled)
+	assert.NotContains(t, raced.Error(), "private-error-marker")
 }
 
 // A saved target's report requests stay on its origin: a redirect elsewhere is

@@ -619,7 +619,7 @@ func newProjectsCommand() *cobra.Command {
 		},
 	}
 	registerFormatFlags(cmd.Flags())
-	registerRemoteReadFlags(cmd)
+	registerRemoteReadFlags(cmd, cmd.Flags())
 	return cmd
 }
 
@@ -646,7 +646,7 @@ func newHealthCommand() *cobra.Command {
 	cmd.Flags().IntVar(&cfg.Limit, "limit",
 		defaultHealthLimit,
 		"Number of sessions to list (max 500)")
-	registerRemoteReadFlags(cmd)
+	registerRemoteReadFlags(cmd, cmd.Flags())
 	return cmd
 }
 
@@ -698,7 +698,7 @@ func newUsageDailyCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&cfg.Offline, "offline", false, "Read the local archive with fallback pricing; bypasses a saved remote, not --server or --pg")
 	cmd.Flags().BoolVar(&cfg.NoSync, "no-sync", false, "Skip on-demand sync before querying (ignored for remote reads)")
 	cmd.Flags().StringVar(&cfg.Timezone, "timezone", "", "IANA timezone for date bucketing")
-	registerRemoteReadFlags(cmd)
+	registerRemoteReadFlags(cmd, cmd.Flags())
 	return cmd
 }
 
@@ -726,7 +726,7 @@ func newUsageStatuslineCommand() *cobra.Command {
 	cmd.Flags().StringVar(&cfg.Agent, "agent", "", "Filter by agent name")
 	cmd.Flags().BoolVar(&cfg.Offline, "offline", false, "Read the local archive with fallback pricing; bypasses a saved remote, not --server or --pg")
 	cmd.Flags().BoolVar(&cfg.NoSync, "no-sync", false, "Skip on-demand sync before querying (ignored for remote reads)")
-	registerRemoteReadFlags(cmd)
+	registerRemoteReadFlags(cmd, cmd.Flags())
 	return cmd
 }
 
@@ -774,7 +774,7 @@ func newActivityReportCommand() *cobra.Command {
 	cmd.Flags().StringVar(&cfg.Project, "project", "", "Filter by project")
 	cmd.Flags().StringVar(&cfg.Agent, "agent", "", "Filter by agent name")
 	cmd.Flags().StringVar(&cfg.Machine, "machine", "", machineFilterHelp)
-	registerRemoteReadFlags(cmd)
+	registerRemoteReadFlags(cmd, cmd.Flags())
 	cmd.Flags().IntVar(&cfg.SessionsLimit, "sessions-limit", activity.DefaultSessionPageLimit,
 		"Session rows per page (maximum 500)")
 	cmd.Flags().StringVar(&cfg.SessionsReportID, "sessions-report-id", "",
