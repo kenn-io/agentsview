@@ -386,6 +386,7 @@ describe("WorktreeMappingRules", () => {
       path_prefix: "/tmp/service",
       layout: "repo_dot_worktrees",
       project: "",
+      pattern: "",
       enabled: true,
       machine: "remote-host",
     });
@@ -414,7 +415,7 @@ describe("WorktreeMappingRules", () => {
     expect(settingsService.postApiV1SettingsWorktreeMappingsApply).toHaveBeenCalledWith({
       machine: "local-host",
     });
-    expect(screen.getByText("No worktree mappings stored in the archive.")).toBeTruthy();
+    expect(screen.getByText("No worktree mappings configured.")).toBeTruthy();
     expect(document.querySelector("table")).toBeNull();
   });
 
@@ -446,7 +447,7 @@ describe("WorktreeMappingRules", () => {
     expect(settingsService.postApiV1SettingsWorktreeMappingsApply).not.toHaveBeenCalled();
   });
 
-  it("saves a dot-suffix rule without the previous explicit project", async () => {
+  it("saves a pattern rule without the previous explicit project", async () => {
     dataService.getApiV1DataProjectRules.mockResolvedValue(response("remote-host"));
     settingsService.postApiV1SettingsWorktreeMappings.mockResolvedValue({});
     component = mountRules();
@@ -455,19 +456,54 @@ describe("WorktreeMappingRules", () => {
     await fireEvent.input(screen.getByRole("textbox", { name: "Project" }), {
       target: { value: "unused-project" },
     });
-    await fireEvent.click(screen.getByRole("radio", { name: "repo.suffix" }));
+    await fireEvent.click(screen.getByRole("radio", { name: "Pattern" }));
     await fireEvent.input(screen.getByRole("textbox", { name: "Parent directory" }), {
       target: { value: "/code" },
     });
-    await fireEvent.click(screen.getByRole("button", { name: "Add mapping" }));
+    const add = screen.getByRole<HTMLButtonElement>("button", { name: "Add mapping" });
+    expect(add.disabled).toBe(true);
+    await fireEvent.input(screen.getByRole("textbox", { name: "Pattern" }), {
+      target: { value: "{repo}.*" },
+    });
+    await fireEvent.click(add);
 
     expect(settingsService.postApiV1SettingsWorktreeMappings).toHaveBeenCalledWith({
       machine: "remote-host",
       path_prefix: "/code",
-      layout: "repo_dot_suffix",
+      layout: "pattern",
       project: "",
+      pattern: "{repo}.*",
       enabled: true,
     });
+  });
+
+  it("lists config.toml rules beside stored rules without edit or delete actions", async () => {
+    dataService.getApiV1DataProjectRules.mockResolvedValue(
+      response("remote-host", [
+        rule({ id: 7, path_prefix: "/code", project: "stored-project" }),
+        rule({
+          id: 0,
+          path_prefix: "/code",
+          layout: "pattern",
+          project: "",
+          pattern: "{repo}.*",
+          original_project: "",
+          from_config: true,
+          governed_sessions: 0,
+        }),
+      ]),
+    );
+
+    component = mountRules();
+    await flush();
+
+    const rows = Array.from(document.querySelectorAll("tbody tr"));
+    expect(rows).toHaveLength(2);
+    const configRow = rows.find((row) => row.textContent?.includes("config.toml"));
+    expect(configRow?.textContent).toContain("{repo}.*");
+    expect(configRow?.querySelector("button")).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Edit" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Delete" })).toHaveLength(1);
   });
 
   it("does not let a completed save overwrite the newly selected machine", async () => {
@@ -708,6 +744,7 @@ describe("WorktreeMappingRules", () => {
         machine: "remote-host",
         path_prefix: "/srv/worktrees/example",
         project: "canonical-project",
+        pattern: "",
       },
     );
   });

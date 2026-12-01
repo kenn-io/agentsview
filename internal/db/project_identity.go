@@ -1083,7 +1083,7 @@ func (db *DB) RestoreSessionProjectsFromIdentitySnapshots(
 			return 0, err
 		}
 	}
-	if _, err := db.repairRepositoryProjectsTx(ctx, tx, "", true, false); err != nil {
+	if _, err := db.repairRepositoryProjectsTx(ctx, tx, "", true); err != nil {
 		return 0, err
 	}
 	if err := tx.Commit(); err != nil {

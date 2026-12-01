@@ -48,11 +48,11 @@ func TestPushPublishesConfiguredWorktreeProjectNotRule(t *testing.T) {
 	t.Parallel()
 	pusher, local, pg, ctx := newSessionProvenancePushSync(t, pgPushTestSchema)
 	local.SetConfiguredWorktreeMappings("workstation", []worktree.Rule{
-		{PathPrefix: "/code", Layout: worktree.LayoutRepoDotSuffix},
+		{PathPrefix: "/code", Layout: worktree.LayoutPattern, Pattern: "{repo}.*"},
 	})
 	_, err := local.CreateWorktreeProjectMapping(ctx, db.WorktreeProjectMapping{
 		Machine: "workstation", PathPrefix: "/other",
-		Layout: db.WorktreeMappingLayoutRepoDotSuffix, Enabled: true,
+		Layout: db.WorktreeMappingLayoutPattern, Pattern: "{repo}/*", Enabled: true,
 	})
 	require.NoError(t, err)
 	require.NoError(t, local.UpsertSession(ctx, db.Session{
@@ -70,12 +70,13 @@ func TestPushPublishesConfiguredWorktreeProjectNotRule(t *testing.T) {
 	assert.Equal(t, "sample_app", project)
 
 	var count int
-	var layout string
+	var layout, pattern string
 	require.NoError(t, pg.QueryRowContext(ctx,
-		`SELECT count(*), min(layout) FROM source_worktree_project_mappings`,
-	).Scan(&count, &layout))
+		`SELECT count(*), min(layout), min(pattern) FROM source_worktree_project_mappings`,
+	).Scan(&count, &layout, &pattern))
 	assert.Equal(t, 1, count, "only the archive rule reaches the replica")
-	assert.Equal(t, db.WorktreeMappingLayoutRepoDotSuffix, layout)
+	assert.Equal(t, db.WorktreeMappingLayoutPattern, layout)
+	assert.Equal(t, "{repo}/*", pattern)
 }
 
 // TestPushMappingDeleteTombstones verifies that deleting a local mapping and

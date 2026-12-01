@@ -1,9 +1,7 @@
 package db
 
 import (
-	"context"
-	"database/sql"
-	"errors"
+	"slices"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/worktree"
@@ -31,14 +29,15 @@ func (db *DB) SetConfiguredWorktreeMappings(machine string, rules []worktree.Rul
 
 func newConfiguredWorktreeMappings(machine string, rules []worktree.Rule) *configuredWorktreeMappings {
 	machine = strings.TrimSpace(machine)
-	if len(rules) == 0 {
+	if machine == "" || len(rules) == 0 {
 		return nil
 	}
 	mappings := make([]WorktreeProjectMapping, 0, len(rules))
 	for _, rule := range rules {
 		mappings = append(mappings, WorktreeProjectMapping{
 			Machine: machine, PathPrefix: rule.PathPrefix,
-			Layout: rule.Layout, Project: rule.Project, Enabled: true,
+			Layout: rule.Layout, Project: rule.Project, Pattern: rule.Pattern,
+			Enabled: true,
 		})
 	}
 	return &configuredWorktreeMappings{machine: machine, rules: mappings}
@@ -50,15 +49,20 @@ func (db *DB) UseConfiguredWorktreeMappingsFrom(source *DB) {
 	db.configuredWorktrees.Store(source.configuredWorktrees.Load())
 }
 
-// Outside repository repair, a missing installation ID never identifies a
-// machine. Only the repair resolver reads unbound rules and archive ownership
-// together to recognize pre-adoption sessions.
+// installedWorktreeMappings returns the config rules bound to this
+// installation's machine key, or nil when there are none.
 func (db *DB) installedWorktreeMappings() *configuredWorktreeMappings {
-	configured := db.configuredWorktrees.Load()
-	if configured == nil || configured.machine == "" {
+	return db.configuredWorktrees.Load()
+}
+
+// configuredMappingsForMachine returns the config rules that apply to machine,
+// for display beside the archive's stored rules.
+func (db *DB) configuredMappingsForMachine(machine string) []WorktreeProjectMapping {
+	configured := db.installedWorktreeMappings()
+	if configured == nil || machine != configured.machine {
 		return nil
 	}
-	return configured
+	return slices.Clone(configured.rules)
 }
 
 // mergeConfiguredWorktreeMappings returns the effective rules in resolution
@@ -71,39 +75,6 @@ func (db *DB) mergeConfiguredWorktreeMappings(machine string, stored []WorktreeP
 		return stored
 	}
 	return configured.mergeForMachine(configured.machine, stored)
-}
-
-// Repair can run before installation adoption. Read ownership in the repair
-// transaction rather than migrating machines during a preview or scoped apply.
-func (configured *configuredWorktreeMappings) repairMappings(ctx context.Context, tx *sql.Tx, machine string, stored []WorktreeProjectMapping) ([]WorktreeProjectMapping, error) {
-	if configured == nil {
-		return stored, nil
-	}
-	if configured.machine == "" || machine != configured.machine {
-		var installed, former, alias string
-		err := tx.QueryRowContext(ctx, `SELECT
-			COALESCE((SELECT value FROM pg_sync_state WHERE key = 'artifact_local_installation_id'), ''),
-			COALESCE((SELECT value FROM pg_sync_state WHERE key = 'artifact_local_machine_name'), ''),
-			COALESCE((SELECT value FROM pg_sync_state WHERE key = ?), '')`, MachineAliasKeyPrefix+machine).Scan(&installed, &former, &alias)
-		if err != nil {
-			return nil, err
-		}
-		switch {
-		case configured.machine == "" && installed != "":
-			return nil, errors.New("archive already has an installation owner; restore telemetry-install-id in the data directory before repairing projects with configured worktree mappings")
-		case installed != "" && installed != configured.machine, alias != "" && alias != configured.machine:
-			return stored, nil
-		case machine == "", machine == "local":
-			// Local ingestion sentinels.
-		case installed == "" && machine == former:
-			// Recorded owner awaiting adoption.
-		case alias != "" && installed == configured.machine && alias == installed:
-			// Already adopted name still present on a session.
-		default:
-			return stored, nil
-		}
-	}
-	return configured.mergeForMachine(machine, stored), nil
 }
 
 func (configured *configuredWorktreeMappings) mergeForMachine(machine string, stored []WorktreeProjectMapping) []WorktreeProjectMapping {

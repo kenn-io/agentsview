@@ -166,7 +166,7 @@ func adoptMachineRowsTx(ctx context.Context, tx *sql.Tx, machine, identity strin
 		SELECT old.path_prefix FROM worktree_project_mappings old
 		JOIN worktree_project_mappings target ON target.machine = ? AND target.path_prefix = old.path_prefix
 		WHERE old.machine = ? AND (old.project != target.project OR old.layout != target.layout
-			OR old.enabled != target.enabled OR old.original_project != target.original_project)
+			OR old.pattern != target.pattern OR old.enabled != target.enabled OR old.original_project != target.original_project)
 		LIMIT 1`, identity, machine).Scan(&conflict)
 	if err == nil {
 		return fmt.Errorf("conflicting worktree rules for %q on %q and %q; reconcile these rules before adopting the machine", conflict, machine, identity)

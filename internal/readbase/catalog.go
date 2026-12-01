@@ -141,7 +141,7 @@ func (s *Catalog) projectInventoryMappings(
 		var m db.WorktreeProjectMapping
 		if err := rows.Scan(
 			&archiveID, &m.Machine, &m.PathPrefix, &m.Layout, &m.Project,
-			&m.OriginalProject, &m.Enabled, &m.UpdatedAt,
+			&m.Pattern, &m.OriginalProject, &m.Enabled, &m.UpdatedAt,
 		); err != nil {
 			return nil, nil, fmt.Errorf("scanning %s worktree mapping: %w", s.name, err)
 		}

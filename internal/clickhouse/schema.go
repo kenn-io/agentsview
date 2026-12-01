@@ -555,6 +555,7 @@ var mirrorTables = []tableSpec{
 			col("project", tString),
 			col("original_project", tString),
 			colDefault("enabled", tBool, "true"),
+			col("pattern", tString),
 			col("updated_at", tString),
 		},
 		orderBy: []string{"source_archive_id", "machine", "path_prefix"},

@@ -90,7 +90,7 @@ func (s *Sync) commitWorktreeMappingPublication(
 	for _, m := range mappings {
 		rows = append(rows, []any{
 			s.archiveID, m.Machine, m.PathPrefix, m.Layout, m.Project,
-			m.OriginalProject, m.Enabled, m.UpdatedAt, version,
+			m.OriginalProject, m.Enabled, m.UpdatedAt, m.Pattern, version,
 		})
 	}
 	if err := insertRows(ctx, s.conn, "source_worktree_project_mappings", rows); err != nil {

@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -18,6 +19,9 @@ type ProjectRule struct {
 	WorktreeProjectMapping
 	SourceArchiveID  string `json:"source_archive_id"`
 	GovernedSessions int    `json:"governed_sessions"`
+	// FromConfig marks a read-only rule declared in config.toml. It has no ID;
+	// edit the file to change it.
+	FromConfig bool `json:"from_config,omitempty"`
 }
 
 // ProjectRules is the full rules read for one machine: every rule for that
@@ -56,18 +60,23 @@ func (db *DB) ListProjectRules(ctx context.Context, machine string) (ProjectRule
 		return ProjectRules{}, fmt.Errorf("resolving archive id for project rules: %w", err)
 	}
 
+	configured := db.configuredMappingsForMachine(machine)
 	sessionsByRule, err := db.projectRulesGovernedCounts(ctx, archiveID, machine, mappings)
 	if err != nil {
 		return ProjectRules{}, err
 	}
 
-	rules := make([]ProjectRule, len(mappings))
-	for i, m := range mappings {
-		rules[i] = ProjectRule{
-			WorktreeProjectMapping: m,
-			SourceArchiveID:        archiveID,
-		}
-		if m.Enabled {
+	rules := make([]ProjectRule, 0, len(mappings)+len(configured))
+	for _, m := range mappings {
+		rules = append(rules, ProjectRule{WorktreeProjectMapping: m, SourceArchiveID: archiveID})
+	}
+	for _, m := range configured {
+		rules = append(rules, ProjectRule{WorktreeProjectMapping: m, SourceArchiveID: archiveID, FromConfig: true})
+	}
+	for i, m := range rules {
+		// A config rule at the same prefix as an enabled archive rule
+		// governs nothing; the evaluator credits the archive rule.
+		if m.Enabled && (!m.FromConfig || !hasEnabledMappingAt(mappings, m.PathPrefix)) {
 			rules[i].GovernedSessions = sessionsByRule[GovernedRuleKey{
 				SourceArchiveID: archiveID,
 				Machine:         m.Machine,
@@ -90,14 +99,8 @@ func (db *DB) ListProjectRules(ctx context.Context, machine string) (ProjectRule
 func (db *DB) projectRulesGovernedCounts(
 	ctx context.Context, archiveID, machine string, mappings []WorktreeProjectMapping,
 ) (map[GovernedRuleKey]int, error) {
-	hasEnabled := false
-	for _, m := range mappings {
-		if m.Enabled {
-			hasEnabled = true
-			break
-		}
-	}
-	if !hasEnabled {
+	effective := db.mergeConfiguredWorktreeMappings(machine, mappings)
+	if !slices.ContainsFunc(effective, func(m WorktreeProjectMapping) bool { return m.Enabled }) {
 		return nil, nil
 	}
 
@@ -108,10 +111,15 @@ func (db *DB) projectRulesGovernedCounts(
 		return nil, err
 	}
 
-	effective := db.mergeConfiguredWorktreeMappings(machine, mappings)
 	eval := EvaluateGovernedSessions(
 		[]ArchiveMappings{{SourceArchiveID: archiveID, Mappings: effective}},
 		candidates,
 	)
 	return eval.SessionsByRule, nil
+}
+
+func hasEnabledMappingAt(mappings []WorktreeProjectMapping, prefix string) bool {
+	return slices.ContainsFunc(mappings, func(m WorktreeProjectMapping) bool {
+		return m.Enabled && normalizedMappingPath(m.PathPrefix) == prefix
+	})
 }

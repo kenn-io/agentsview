@@ -40,7 +40,7 @@ func TestWatchStartupUsesConfiguredWorktreeMappings(t *testing.T) {
 		full                   bool
 	}{
 		{"baseline", "", "", false},
-		{"suffix", "layout = 'repo_dot_suffix'", "sample_app", false},
+		{"pattern", "pattern = '{repo}.*'", "sample_app", false},
 		{"change on resync", "project = 'canonical-app'", "canonical_app", true},
 		{"remove on resync", "", "", true},
 	} {
@@ -66,7 +66,7 @@ func TestWatchStartupUsesConfiguredWorktreeMappings(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(engine.Close)
 
-			if tc.name == "suffix" {
+			if tc.name == "pattern" {
 				seedRollout(t, freshID)
 				// Append to an existing session to exercise the incremental
 				// write path without a full reparse.
@@ -97,7 +97,7 @@ func TestWatchStartupUsesConfiguredWorktreeMappings(t *testing.T) {
 				assert.Equal(t, session.Project, fresh.Project, "new and existing sessions converge")
 				assert.Equal(t, 2, session.MessageCount)
 			}
-			if tc.name == "suffix" {
+			if tc.name == "pattern" {
 				assert.True(t, session.LastWriteIncremental)
 			}
 			rules, err := database.ListAllWorktreeProjectMappings(ctx)

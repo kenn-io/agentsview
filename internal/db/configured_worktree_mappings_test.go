@@ -10,29 +10,12 @@ import (
 	"go.kenn.io/agentsview/internal/worktree"
 )
 
-func TestUnboundWorktreeMappingsDoNotIdentifyAnActiveMachine(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	d.SetConfiguredWorktreeMappings("", []worktree.Rule{
-		{PathPrefix: "/workspace", Layout: worktree.LayoutExplicit, Project: "app"},
-	})
-	machines, err := d.ListActiveWorktreeProjectMappingMachines(ctx)
-	require.NoError(t, err)
-	assert.Empty(t, machines)
-	for _, machine := range []string{"", "local", "peer"} {
-		project, matched, err := d.ResolveWorktreeProjectMapping(ctx, machine, "/workspace/app.dev", "branch")
-		require.NoError(t, err)
-		assert.False(t, matched, "ordinary resolution cannot claim %q", machine)
-		assert.Equal(t, "branch", project)
-	}
-}
-
 func TestConfiguredAndArchiveWorktreeMappingPrecedence(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	root := filepath.ToSlash(t.TempDir())
 	d.SetConfiguredWorktreeMappings(defaultMachine, []worktree.Rule{
-		{PathPrefix: root, Layout: worktree.LayoutRepoDotSuffix},
+		{PathPrefix: root, Layout: worktree.LayoutPattern, Pattern: "{repo}.*"},
 		{PathPrefix: root + "/same.dev", Layout: worktree.LayoutExplicit, Project: "configured_same"},
 		{PathPrefix: root + "/disabled.dev", Layout: worktree.LayoutExplicit, Project: "configured_disabled"},
 		{PathPrefix: root + "/short.dev/nested", Layout: worktree.LayoutExplicit, Project: "configured_longer"},
@@ -71,16 +54,24 @@ func TestConfiguredAndArchiveWorktreeMappingPrecedence(t *testing.T) {
 		})
 	}
 
-	// The Rules page reports only archive rules and never attributes a
-	// configured rule's sessions to a shadowed or disabled archive rule.
+	// The Rules page lists config rules read-only beside archive rules. It
+	// never attributes a configured rule's sessions to a shadowed or disabled
+	// archive rule, and a config rule an archive rule overrides governs none.
 	rules, err := d.ListProjectRules(ctx, defaultMachine)
 	require.NoError(t, err)
-	gotGovernedCounts := map[string]int{}
-	for _, rule := range rules.Rules {
-		gotGovernedCounts[rule.Project] = rule.GovernedSessions
+	type ruleKey struct {
+		prefix     string
+		fromConfig bool
 	}
-	assert.Equal(t, map[string]int{
-		"archive_same": 1, "archive_disabled": 0, "archive_shorter": 0, "archive_longer": 1,
+	gotGovernedCounts := map[ruleKey]int{}
+	for _, rule := range rules.Rules {
+		gotGovernedCounts[ruleKey{rule.PathPrefix[len(root):], rule.FromConfig}] = rule.GovernedSessions
+	}
+	assert.Equal(t, map[ruleKey]int{
+		{"/same.dev", false}: 1, {"/disabled.dev", false}: 0,
+		{"/short.dev", false}: 0, {"/long.dev/nested", false}: 1,
+		{"", true}: 1, {"/same.dev", true}: 0, {"/disabled.dev", true}: 1,
+		{"/short.dev/nested", true}: 1,
 	}, gotGovernedCounts)
 
 	inventory, err := d.GetProjectInventory(ctx, ProjectDateFilter{})
@@ -90,6 +81,6 @@ func TestConfiguredAndArchiveWorktreeMappingPrecedence(t *testing.T) {
 	for _, project := range inventory.Projects {
 		targetingCounts[project.Label] = project.EnabledRulesTargeting
 	}
-	assert.Equal(t, 1, targetingCounts["unlisted"], "the winning suffix rule targets its derived project")
+	assert.Equal(t, 1, targetingCounts["unlisted"], "the winning pattern rule targets its derived project")
 	assert.Zero(t, targetingCounts["initial"])
 }

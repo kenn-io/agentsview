@@ -44,6 +44,7 @@ type WorktreeReclassificationDraft struct {
 	PathPrefix      string `json:"path_prefix"`
 	Layout          string `json:"layout"`
 	Project         string `json:"project"`
+	Pattern         string `json:"pattern"`
 	OriginalProject string `json:"original_project"`
 	Enabled         bool   `json:"enabled"`
 }
@@ -213,7 +214,7 @@ func normalizeWorktreeReclassificationDraft(
 	draft WorktreeReclassificationDraft,
 ) (WorktreeProjectMapping, error) {
 	normalized, err := normalizeWorktreeMapping(
-		draft.Machine, draft.PathPrefix, draft.Layout, draft.Project,
+		draft.Machine, draft.PathPrefix, draft.Layout, draft.Project, draft.Pattern,
 	)
 	if err != nil {
 		return WorktreeProjectMapping{}, err
@@ -254,8 +255,7 @@ func loadWorktreeMappingsForMachineTx(
 	machine string,
 ) ([]WorktreeProjectMapping, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT id, machine, path_prefix, layout, project, original_project,
-			enabled, created_at, updated_at
+		SELECT `+worktreeMappingColumns+`
 		FROM worktree_project_mappings
 		WHERE machine = ?
 		ORDER BY id`, machine)
@@ -484,7 +484,7 @@ func worktreeMappingSetToken(mappings []WorktreeProjectMapping) string {
 		fields := []string{
 			strconv.FormatInt(mapping.ID, 10), mapping.Machine,
 			normalizedMappingPath(mapping.PathPrefix), mapping.Layout,
-			mapping.Project, mapping.OriginalProject,
+			mapping.Project, mapping.Pattern, mapping.OriginalProject,
 			strconv.FormatBool(mapping.Enabled), mapping.UpdatedAt,
 		}
 		writeWorktreeTokenFields(hash, fields...)
@@ -506,7 +506,7 @@ func worktreeReclassificationToken(
 	writeWorktreeTokenFields(
 		hash, "reclassification-v2", worktreeMappingSetToken(stored),
 		draft.Machine, normalizedMappingPath(draft.PathPrefix), draft.Layout,
-		draft.Project, draft.OriginalProject, strconv.FormatBool(draft.Enabled),
+		draft.Project, draft.Pattern, draft.OriginalProject, strconv.FormatBool(draft.Enabled),
 		collisionID, evaluation.impactToken,
 	)
 	return hex.EncodeToString(hash.Sum(nil))
@@ -549,9 +549,9 @@ func upsertWorktreeReclassificationMappingTx(
 	if existing == nil {
 		result, err := tx.ExecContext(ctx, `
 			INSERT INTO worktree_project_mappings
-				(machine, path_prefix, layout, project, original_project, enabled)
-			VALUES (?, ?, ?, ?, ?, ?)`,
-			draft.Machine, draft.PathPrefix, draft.Layout, draft.Project,
+				(machine, path_prefix, layout, project, pattern, original_project, enabled)
+			VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			draft.Machine, draft.PathPrefix, draft.Layout, draft.Project, draft.Pattern,
 			draft.OriginalProject, enabled,
 		)
 		if err != nil {
@@ -564,13 +564,13 @@ func upsertWorktreeReclassificationMappingTx(
 		draft.ID = existing.ID
 		_, err := tx.ExecContext(ctx, `
 			UPDATE worktree_project_mappings
-			SET path_prefix = ?, layout = ?, project = ?,
+			SET path_prefix = ?, layout = ?, project = ?, pattern = ?,
 				original_project = CASE
 					WHEN original_project = '' THEN ? ELSE original_project END,
 				enabled = ?,
 				updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 			WHERE id = ? AND machine = ?`,
-			draft.PathPrefix, draft.Layout, draft.Project,
+			draft.PathPrefix, draft.Layout, draft.Project, draft.Pattern,
 			draft.OriginalProject, enabled, draft.ID, draft.Machine,
 		)
 		if err != nil {
@@ -579,9 +579,8 @@ func upsertWorktreeReclassificationMappingTx(
 			)
 		}
 	}
-	mapping, err := scanWorktreeMappingRow(tx.QueryRowContext(ctx, `
-		SELECT id, machine, path_prefix, layout, project, original_project,
-			enabled, created_at, updated_at
+	mapping, err := scanWorktreeMapping(tx.QueryRowContext(ctx, `
+		SELECT `+worktreeMappingColumns+`
 		FROM worktree_project_mappings WHERE id = ? AND machine = ?`,
 		draft.ID, draft.Machine))
 	if err != nil {

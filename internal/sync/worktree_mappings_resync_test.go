@@ -50,7 +50,7 @@ func TestResyncOrphansAfterRemovingConfiguredWorktreeMappings(t *testing.T) {
 	assert.Equal(t, export.ProjectResolutionResolved, snapshots[0].RemoteResolution)
 
 	env.db.SetConfiguredWorktreeMappings("local", []worktree.Rule{
-		{PathPrefix: prefix, Layout: worktree.LayoutRepoDotSuffix},
+		{PathPrefix: prefix, Layout: worktree.LayoutPattern, Pattern: "{repo}.*"},
 	})
 	applied, err := env.db.ApplyWorktreeProjectMappings(ctx, "local")
 	require.NoError(t, err)

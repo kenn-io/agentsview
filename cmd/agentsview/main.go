@@ -1938,22 +1938,7 @@ func openDBWithOpener(
 		return nil, err
 	}
 	applyClassifierConfig(cfg)
-	options := []db.OpenOption{db.WithConfiguredWorktreeMappings(cfg.InstallationID, cfg.WorktreeMappings)}
-	if cfg.InstallationID != "" {
-		options = append(options, db.WithArchiveOwnership(func(ctx context.Context, database *db.DB) error {
-			unowned, err := database.EnsureInstallationIdentity(ctx, cfg.InstallationID)
-			if err != nil {
-				return fmt.Errorf("adopting installation identity: %w", err)
-			}
-			if len(unowned) > 0 {
-				log.Printf("archive has sessions under machine keys %q with no recorded local owner; "+
-					"they stay separate until you run `agentsview db adopt-machine` with the keys you own",
-					unowned)
-			}
-			return nil
-		}))
-	}
-	database, err := open(ctx, cfg.DBPath, cfg.ArchiveContent, progress, options...)
+	database, err := open(ctx, cfg.DBPath, cfg.ArchiveContent, progress, localArchiveOpenOptions(cfg)...)
 	if err != nil {
 		return nil, err
 	}
@@ -1969,33 +1954,47 @@ func openDBWithOpener(
 	return database, nil
 }
 
+// localArchiveOpenOptions binds config.toml worktree rules to this installation
+// and adopts the archive's recorded local owner before startup repairs
+// repository project names, so local sessions carry the machine key those
+// rules are bound to.
+func localArchiveOpenOptions(cfg config.Config) []db.OpenOption {
+	options := []db.OpenOption{db.WithConfiguredWorktreeMappings(cfg.InstallationID, cfg.WorktreeMappings)}
+	if cfg.InstallationID == "" {
+		return options
+	}
+	return append(options, db.WithArchiveOwnership(func(ctx context.Context, database *db.DB) error {
+		unowned, err := database.EnsureInstallationIdentity(ctx, cfg.InstallationID)
+		if err != nil {
+			return fmt.Errorf("adopting installation identity: %w", err)
+		}
+		if len(unowned) > 0 {
+			log.Printf("archive has sessions under machine keys %q with no recorded local owner; "+
+				"they stay separate until you run `agentsview db adopt-machine` with the keys you own",
+				unowned)
+		}
+		return nil
+	}))
+}
+
 func openReadOnlyDB(ctx context.Context, cfg config.Config) (*db.DB, error) {
-	database, err := openCurrentArchive(ctx, cfg, db.OpenReadOnly)
+	applyClassifierConfig(cfg)
+	database, err := db.OpenReadOnly(ctx, cfg.DBPath)
 	if err != nil {
-		return nil, err
+		return nil, schemaUpgradeHint(err)
+	}
+	database.SetArchiveContent(cfg.ArchiveContent)
+	database.SetConfiguredWorktreeMappings(cfg.InstallationID, cfg.WorktreeMappings)
+	if database.NeedsResync() {
+		database.Close()
+		return nil, appendDaemonRestartUpgradeHint(
+			errors.New("opening read-only database: archive data needs resync"))
 	}
 	applyCustomPricing(database, cfg)
 	if err := applyCursorSecret(database, cfg); err != nil {
 		database.Close()
 		return nil, err
 	}
-	return database, nil
-}
-
-// Cold reads and explicit project repairs share the same compatibility gate;
-// both leave startup migrations to the daemon.
-func openCurrentArchive(ctx context.Context, cfg config.Config, open func(context.Context, string) (*db.DB, error)) (*db.DB, error) {
-	applyClassifierConfig(cfg)
-	database, err := open(ctx, cfg.DBPath)
-	if err != nil {
-		return nil, schemaUpgradeHint(err)
-	}
-	if database.NeedsResync() {
-		database.Close()
-		return nil, appendDaemonRestartUpgradeHint(errors.New("archive data needs resync"))
-	}
-	database.SetArchiveContent(cfg.ArchiveContent)
-	database.SetConfiguredWorktreeMappings(cfg.InstallationID, cfg.WorktreeMappings)
 	return database, nil
 }
 

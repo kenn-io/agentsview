@@ -127,207 +127,27 @@ func TestDBRepairProjectsPreviewAndApply(t *testing.T) {
 	})
 }
 
-func TestDBRepairProjectsLegacyOwnership(t *testing.T) {
-	t.Run("with_installation_id", func(t *testing.T) {
-		checkLegacyRepositoryRepair(t, loadRepositoryProjectRepairConfig(t))
-	})
-	t.Run("without_installation_id", func(t *testing.T) {
-		cfg := loadRepositoryProjectRepairConfig(t)
-		path := filepath.Join(cfg.DataDir, "telemetry-install-id")
-		require.NoError(t, os.Remove(path))
-		checkLegacyRepositoryRepair(t, cfg)
-		assert.NoFileExists(t, path, "repair must not adopt the archive")
-	})
-}
-
-func checkLegacyRepositoryRepair(t *testing.T, cfg config.Config) {
-	t.Helper()
-	ctx := t.Context()
-	database, err := db.Open(ctx, cfg.DBPath)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = database.Close() })
-	require.NoError(t, database.SetSyncState(ctx, "artifact_local_machine_name", "former"))
-	for _, s := range []db.Session{
-		{ID: "empty", Machine: "local", Project: "app", Cwd: "/workspace/app.dev"},
-		{ID: "local", Machine: "local", Project: "app", Cwd: "/workspace/app.dev"},
-		{ID: "former", Machine: "former", Project: "app", Cwd: "/workspace/app.dev"},
-		{ID: "peer", Machine: "remote-host", Project: "app", Cwd: "/workspace/app.dev"},
-		{ID: "unmapped", Machine: "local", Project: "app", Cwd: "/elsewhere"},
-		{ID: "excluded", Machine: "former", Project: "pr456", Cwd: "/elsewhere"},
-	} {
-		s.Agent = "codex"
-		seedLegacyRepositoryProject(t, database, s, "https://example.com/team/repo.git")
-	}
-	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, "UPDATE sessions SET machine = '' WHERE id = 'empty'")
-		return err
-	}))
-	excluded, err := database.GetSessionFull(ctx, "excluded")
-	require.NoError(t, err)
-	clearRepositoryProjectRepairMarker(t, database)
-	require.NoError(t, database.Close())
-
-	reader, err := db.OpenReadOnly(ctx, cfg.DBPath)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = reader.Close() })
-	// Compare on the same connection: data_version changes if another
-	// connection commits to any table, including ownership metadata.
-	watch, err := sql.Open("sqlite3", "file:"+cfg.DBPath+"?mode=ro")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = watch.Close() })
-	conn, err := watch.Conn(ctx)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = conn.Close() })
-	version := func() int {
-		var v int
-		require.NoError(t, conn.QueryRowContext(ctx, "PRAGMA data_version").Scan(&v))
-		return v
-	}
-	before := version()
-	preview := repairProjectsReport(t, "--project", "app")
-	assert.Equal(t, before, version(), "preview must not write")
-	require.NoError(t, conn.Close())
-	assert.Equal(t, 2, preview.Sessions)
-	assert.Equal(t, preview, repairProjectsReport(t, "--project", "app", "--apply"))
-	for id, want := range map[string]string{"empty": "app", "local": "app", "former": "app", "peer": "repo", "unmapped": "repo"} {
-		assertRepositorySessionProject(t, reader, id, want)
-	}
-	after, err := reader.GetSessionFull(ctx, "excluded")
-	require.NoError(t, err)
-	assert.Equal(t, excluded, after)
-	owner, err := reader.GetSyncState(ctx, "artifact_local_machine_name")
-	require.NoError(t, err)
-	assert.Equal(t, "former", owner)
-	installed, err := reader.GetSyncState(ctx, "artifact_local_installation_id")
-	require.NoError(t, err)
-	assert.Empty(t, installed)
-	assert.False(t, repositoryProjectRepairCompleted(t, reader))
-}
-
-func repairProjectsReport(t *testing.T, args ...string) db.RepositoryProjectRepair {
-	t.Helper()
-	cmd := newRootCommand()
-	cmd.SetContext(t.Context())
-	output, err := executeCommand(cmd, append([]string{"db", "repair-projects", "--format", "json"}, args...)...)
-	require.NoError(t, err)
-	var report db.RepositoryProjectRepair
-	require.NoError(t, json.Unmarshal([]byte(output), &report))
-	return report
-}
-
-func TestDBRepairProjectsMissingIDOnClaimedArchive(t *testing.T) {
-	ctx := t.Context()
-	cfg := loadRepositoryProjectRepairConfig(t)
-	path := filepath.Join(cfg.DataDir, "telemetry-install-id")
-	require.NoError(t, os.Remove(path))
-	database, err := db.Open(ctx, cfg.DBPath)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = database.Close() })
-	require.NoError(t, database.SetSyncState(ctx, "artifact_local_installation_id", cfg.InstallationID))
-	seedLegacyRepositoryProject(t, database, db.Session{
-		ID: "session", Machine: cfg.InstallationID, Project: "app", Agent: "codex", Cwd: "/workspace/app.dev",
-	}, "https://example.com/team/repo.git")
-	require.NoError(t, database.Close())
-
-	for _, args := range [][]string{{"--project", "app"}, {"--project", "app", "--apply"}} {
-		cmd := newDBRepairProjectsCommand()
-		cmd.SetContext(ctx)
-		_, err := executeCommand(cmd, args...)
-		require.ErrorContains(t, err, "telemetry-install-id")
-		assert.NoFileExists(t, path)
-	}
-	reader, err := db.OpenReadOnly(ctx, cfg.DBPath)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = reader.Close() })
-	assertRepositorySessionProject(t, reader, "session", "app")
-}
-
-func TestDBRepairProjectsDoesNotUpgradeIncompatibleSchema(t *testing.T) {
-	ctx := t.Context()
-	cfg := loadRepositoryProjectRepairConfig(t)
-	database, err := db.Open(ctx, cfg.DBPath)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = database.Close() })
-	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, "DROP TABLE pg_sync_state")
-		return err
-	}))
-	require.NoError(t, database.Close())
-
-	for _, args := range [][]string{{"--project", "app"}, {"--project", "app", "--apply"}} {
-		cmd := newDBRepairProjectsCommand()
-		cmd.SetContext(ctx)
-		_, err := executeCommand(cmd, args...)
-		var gap *db.SchemaUpgradeRequiredError
-		require.ErrorAs(t, err, &gap)
-		assert.Equal(t, "pg_sync_state", gap.Table)
-	}
-	watch, err := sql.Open("sqlite3", "file:"+cfg.DBPath+"?mode=ro")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = watch.Close() })
-	var tables int
-	require.NoError(t, watch.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE name = 'pg_sync_state'").Scan(&tables))
-	assert.Zero(t, tables, "apply must leave the schema untouched")
-}
-
-func TestDBRepairProjectsLeavesUnrelatedBackfillsPending(t *testing.T) {
-	ctx := t.Context()
-	cfg := loadRepositoryProjectRepairConfig(t)
-	database, err := db.Open(ctx, cfg.DBPath)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = database.Close() })
-	for _, project := range []string{"branch", "outside"} {
-		seedLegacyRepositoryProject(t, database, db.Session{
-			ID: project, Agent: "codex", Machine: "local", Project: project, Cwd: "/elsewhere",
-		}, "https://example.com/team/repo.git")
-	}
-	// An older archive can lack the names registry and have prompt links
-	// queued for backfill on its next normal writable open.
-	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `DROP TABLE repository_project_names;
-			INSERT INTO messages(session_id, ordinal, role, content, dialogue_is_content)
-			VALUES ('outside', 0, 'user', 'Review https://github.com/team/repo/pull/42', 1);
-			INSERT OR REPLACE INTO stats(key, value) VALUES ('pr_links_backfill_state', '1:all:')`)
-		return err
-	}))
-	require.NoError(t, database.Close())
-
-	preview := repairProjectsReport(t, "--project", "branch")
-	require.Equal(t, 1, preview.Sessions)
-	require.Equal(t, preview, repairProjectsReport(t, "--project", "branch", "--apply"))
-	reader, err := db.OpenReadOnly(ctx, cfg.DBPath)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = reader.Close() })
-	assertRepositorySessionProject(t, reader, "branch", "repo")
-	assertRepositorySessionProject(t, reader, "outside", "outside")
-	var links, state, name string
-	require.NoError(t, reader.Reader().QueryRowContext(ctx, "SELECT pr_links FROM sessions WHERE id = 'outside'").Scan(&links))
-	assert.Empty(t, links)
-	require.NoError(t, reader.Reader().QueryRowContext(ctx, "SELECT value FROM stats WHERE key = 'pr_links_backfill_state'").Scan(&state))
-	assert.Equal(t, "1:all:", state)
-	require.NoError(t, reader.Reader().QueryRowContext(ctx, "SELECT project FROM repository_project_names WHERE normalized_remote = 'example.com/team/repo'").Scan(&name))
-	assert.Equal(t, "repo", name)
-}
-
 func TestRepositoryProjectUpgradeUsesConfiguredWorktreeMappings(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
 		recordedOwner bool
-		upgrade       func(*testing.T, config.Config)
+		// Explicit repair leaves the startup migration pending.
+		explicitRepair bool
+		upgrade        func(*testing.T, config.Config)
 	}{
-		{"ordinary_open", true, func(t *testing.T, cfg config.Config) {
+		{"ordinary_open", true, false, func(t *testing.T, cfg config.Config) {
 			t.Helper()
 			database, err := openDB(t.Context(), cfg)
 			require.NoError(t, err)
 			require.NoError(t, database.Close())
 		}},
-		{"startup_worker", true, func(t *testing.T, cfg config.Config) {
+		{"startup_worker", true, false, func(t *testing.T, cfg config.Config) {
 			t.Helper()
 			database, lock, err := openWorkerWriteDB(t.Context(), cfg, true, nil)
 			require.NoError(t, err)
 			closeWriteDB(database, lock)
 		}},
-		{"adopt_machine", false, func(t *testing.T, cfg config.Config) {
+		{"adopt_machine", false, false, func(t *testing.T, cfg config.Config) {
 			t.Helper()
 			ctx := t.Context()
 			cmd := newDBAdoptMachineCommand()
@@ -344,6 +164,13 @@ func TestRepositoryProjectUpgradeUsesConfiguredWorktreeMappings(t *testing.T) {
 			cmd = newDBAdoptMachineCommand()
 			cmd.SetContext(ctx)
 			_, err = executeCommand(cmd, "former-machine")
+			require.NoError(t, err)
+		}},
+		{"repair_projects_apply", true, true, func(t *testing.T, cfg config.Config) {
+			t.Helper()
+			cmd := newDBRepairProjectsCommand()
+			cmd.SetContext(t.Context())
+			_, err := executeCommand(cmd, "--apply")
 			require.NoError(t, err)
 		}},
 	} {
@@ -391,7 +218,7 @@ func TestRepositoryProjectUpgradeUsesConfiguredWorktreeMappings(t *testing.T) {
 				assert.Equal(t, s.wantMachine, got.Machine, s.id)
 				assert.Equal(t, s.wantProject, got.Project, s.id)
 			}
-			assert.True(t, repositoryProjectRepairCompleted(t, reader))
+			assert.Equal(t, !tc.explicitRepair, repositoryProjectRepairCompleted(t, reader))
 			rules, err := reader.ListAllWorktreeProjectMappings(ctx)
 			require.NoError(t, err)
 			require.Len(t, rules, 1)
@@ -407,7 +234,7 @@ func loadRepositoryProjectRepairConfig(t *testing.T) config.Config {
 	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte(`
 [[worktree_mappings]]
 path_prefix = "/workspace"
-layout = "repo_dot_suffix"
+pattern = "{repo}.*"
 `), 0o600))
 	cfg, err := config.LoadMinimalFor(config.ScopeLocal)
 	require.NoError(t, err)

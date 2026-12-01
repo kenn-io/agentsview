@@ -14,83 +14,6 @@ import (
 	"go.kenn.io/agentsview/internal/worktree"
 )
 
-func TestRepositoryRepairConfiguredOwnership(t *testing.T) {
-	for _, tc := range []struct {
-		name, installed, machine, alias string
-		protected                       bool
-	}{
-		{"current", "other-id", "this-id", "", true},
-		{"local", "", "local", "", true},
-		{"empty", "", "", "", true},
-		{"former", "", "old-host", "", true},
-		{"conflicting_alias", "", "old-host", "other-id", false},
-		{"stored_prefix", "", "old-host", "", false},
-		{"unclaimed", "", "peer", "", false},
-		{"installed_local", "this-id", "local", "", true},
-		{"installed_empty", "this-id", "", "", true},
-		{"installed_alias", "this-id", "alias", "this-id", true},
-		{"other_install", "other-id", "other-id", "", false},
-		{"other_local", "other-id", "local", "", false},
-		{"other_empty", "other-id", "", "", false},
-		{"other_former", "other-id", "old-host", "", false},
-		{"other_alias", "other-id", "alias", "this-id", false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx := t.Context()
-			d := testDB(t)
-			s, obs := repositorySession("session", "branch", "https://example.com/team/repo.git")
-			s.Machine = tc.machine
-			if s.Machine == "" {
-				s.Machine = "local" // Current writes require a named machine.
-			}
-			obs.Machine = s.Machine
-			require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, obs, s.Project))
-			require.NoError(t, d.UpsertSession(ctx, s))
-			if tc.machine == "" {
-				require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
-					_, err := tx.ExecContext(ctx, "UPDATE sessions SET machine = '' WHERE id = ?", s.ID)
-					return err
-				}))
-			}
-			require.NoError(t, d.SetSyncState(ctx, "artifact_local_machine_name", "old-host"))
-			if tc.installed != "" {
-				require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", tc.installed))
-			}
-			if tc.alias != "" {
-				require.NoError(t, d.SetSyncState(ctx, MachineAliasKeyPrefix+tc.machine, tc.alias))
-			}
-			if tc.name == "stored_prefix" {
-				// The stored layout claims the configured prefix, but "branch"
-				// has no dot suffix, so repository attribution should proceed.
-				_, err := d.CreateWorktreeProjectMapping(ctx, WorktreeProjectMapping{
-					Machine: tc.machine, PathPrefix: "/workspace", Layout: WorktreeMappingLayoutRepoDotSuffix, Enabled: true,
-				})
-				require.NoError(t, err)
-			}
-			d.SetConfiguredWorktreeMappings("this-id", []worktree.Rule{
-				{PathPrefix: "/workspace", Layout: worktree.LayoutExplicit, Project: "branch"},
-			})
-
-			preview, err := d.PreviewRepositoryProjects(ctx, "branch")
-			require.NoError(t, err)
-			applied, err := d.RepairRepositoryProjects(ctx, "branch")
-			require.NoError(t, err)
-			assert.Equal(t, preview, applied)
-			row, err := d.GetSessionFull(ctx, s.ID)
-			require.NoError(t, err)
-			require.NotNil(t, row)
-			assert.Equal(t, tc.machine, row.Machine)
-			if tc.protected {
-				assert.Zero(t, preview.Sessions)
-				assert.Equal(t, "branch", row.Project)
-			} else {
-				assert.Equal(t, 1, preview.Sessions)
-				assert.Equal(t, "repo", row.Project)
-			}
-		})
-	}
-}
-
 func TestRepositoryProjectUpgradeOnOpen(t *testing.T) {
 	for _, archiveOnly := range []bool{false, true} {
 		name := "local"
@@ -267,50 +190,6 @@ func TestRepositoryProjectAttribution(t *testing.T) {
 	cleared, err := d.ClearSessionProjectAssignment(ctx, s.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "sample", cleared.Project)
-}
-
-func TestRepositoryProjectAttributionIgnoresUnboundMappings(t *testing.T) {
-	for _, tc := range []struct{ name, owner string }{
-		{"unclaimed", ""},
-		{"claimed", "archive-id"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx := t.Context()
-			d := testDB(t)
-			if tc.owner != "" {
-				require.NoError(t, d.SetSyncState(ctx, "artifact_local_installation_id", tc.owner))
-			}
-			s, obs := repositorySession("session", "branch", "https://example.com/team/repo.git")
-			s.Machine, obs.Machine = "local", "local"
-			d.SetConfiguredWorktreeMappings("", []worktree.Rule{
-				{PathPrefix: "/workspace", Layout: worktree.LayoutExplicit, Project: "branch"},
-			})
-
-			require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, obs, s.Project))
-			got, err := d.GetSessionFull(ctx, s.ID)
-			require.NoError(t, err)
-			require.NotNil(t, got)
-			assert.Equal(t, "repo", got.Project)
-
-			// Start from the parser label so clearing an override must resolve
-			// the recorded remote again, rather than restoring "repo" directly.
-			require.NoError(t, d.UpsertSession(ctx, s))
-			_, err = d.AssignSessionProject(ctx, s.ID, "chosen")
-			require.NoError(t, err)
-			cleared, err := d.ClearSessionProjectAssignment(ctx, s.ID)
-			require.NoError(t, err)
-			assert.Equal(t, "repo", cleared.Project)
-
-			// Full resync snapshot restore also stays outside manual repair.
-			require.NoError(t, d.UpsertSession(ctx, s))
-			_, err = d.RestoreSessionProjectsFromIdentitySnapshots(ctx)
-			require.NoError(t, err)
-			got, err = d.GetSessionFull(ctx, s.ID)
-			require.NoError(t, err)
-			require.NotNil(t, got)
-			assert.Equal(t, "repo", got.Project)
-		})
-	}
 }
 
 func TestRepositoryProjectAttributionPreservesFolderRules(t *testing.T) {

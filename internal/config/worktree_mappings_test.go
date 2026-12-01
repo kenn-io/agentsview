@@ -28,13 +28,13 @@ layout = "repo_dot_worktrees"
 
 [[worktree_mappings]]
 path_prefix = 'C:\code\'
-layout = "repo_dot_suffix"
+pattern = "{repo}.*"
 `), 0o600))
 
 	expected := []worktree.Rule{
 		{PathPrefix: filepath.ToSlash(filepath.Join(home, "code", "sample-app", ".claude", "worktrees")), Layout: worktree.LayoutExplicit, Project: "sample_app"},
 		{PathPrefix: "/worktrees", Layout: worktree.LayoutRepoDotWorktrees},
-		{PathPrefix: "C:/code", Layout: worktree.LayoutRepoDotSuffix},
+		{PathPrefix: "C:/code", Layout: worktree.LayoutPattern, Pattern: "{repo}.*"},
 	}
 	// Generating local runtime settings rewrites config.toml; preserve the
 	// array of rule tables on that path as well as on a read-only load.
@@ -54,7 +54,8 @@ func TestRejectInvalidConfiguredWorktreeMappings(t *testing.T) {
 		{"project missing", "path_prefix = '/code'", "project is required"},
 		{"prefix missing", "project = 'app'", "path_prefix is required"},
 		{"dot worktrees project", "path_prefix = '/code'\nlayout = 'repo_dot_worktrees'\nproject = 'app'", "project must be empty"},
-		{"dot suffix project", "path_prefix = '/code'\nlayout = 'repo_dot_suffix'\nproject = 'app'", "project must be empty"},
+		{"pattern project", "path_prefix = '/code'\npattern = '{repo}.*'\nproject = 'app'", "project must be empty"},
+		{"pattern placeholder", "path_prefix = '/code'\npattern = '*'", "exactly once"},
 		{"duplicate normalized prefix", "path_prefix = '/code/'\nproject = 'app'\n[[worktree_mappings]]\npath_prefix = '/code/.'\nproject = 'other'", "duplicate path_prefix"},
 		{"unknown field", "path_prefix = '/code'\nproject = 'app'\nenabled = false", "worktree_mappings.enabled"},
 		{"not an array", "", "worktree_mappings"},

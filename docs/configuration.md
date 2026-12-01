@@ -2061,10 +2061,25 @@ project's observed session folders:
     the rule. The `repo_dot_worktrees` layout takes the project from the first
     path segment under the prefix when it is named `<repo>.worktrees`, so a path
     such as `/code/agentsview.worktrees/feature/frontend` resolves to project
-    `agentsview`. The `repo_dot_suffix` layout takes the part before the first
-    dot in the first path segment: `/code/sample-app.dev.2/packages/ui` resolves
-    to `sample_app`. Both sides of the first dot must be nonempty. Plain and
-    hidden directories do not match the suffix layout.
+    `agentsview`.
+- The `pattern` layout derives the project from the folders below the prefix,
+    so one rule covers every repository that follows a naming convention. The
+    pattern is a folder path relative to the prefix. `{repo}` marks the text
+    that names the project and must appear exactly once. `*` matches one or more
+    characters within a single folder. Every other character matches itself.
+    A session matches when the folders at the start of its `cwd` below the prefix
+    match the pattern; folders deeper inside the worktree do not matter.
+
+    | Layout on disk                    | Prefix  | Pattern                     | Example `cwd`                         | Project      |
+    | --------------------------------- | ------- | --------------------------- | ------------------------------------- | ------------ |
+    | Sibling worktrees                 | `/code` | `{repo}.*`                  | `/code/sample-app.feat-x/src`         | `sample_app` |
+    | Root folder with a folder per repo| `/wt`   | `{repo}/*`                  | `/wt/sample-app/feat-x`               | `sample_app` |
+    | Worktrees inside the repository   | `/code` | `{repo}/.claude/worktrees/*`| `/code/sample-app/.claude/worktrees/x`| `sample_app` |
+
+    `{repo}` takes the shortest text that lets the rest of the folder match, so
+    `{repo}.*` splits `sample-app.v1.2` at the first dot. Pick a pattern with a
+    separator your repository names do not contain. The `repo_dot_worktrees`
+    layout is the same as the pattern `{repo}.worktrees/*`.
 - Rules created from the **Data** mapping editor record the mislabeled project
     they replaced as the rule's **original label**. That value is informational
     and set once; to revert a reclassification manually, edit the rule's target
@@ -2094,19 +2109,21 @@ project = "sample-app"
 
 [[worktree_mappings]]
 path_prefix = "/code"
-layout = "repo_dot_suffix"
+pattern = "{repo}.*"
 ```
 
 - `path_prefix` is required. `~/` expands to the home directory of the process
   loading the config. You can declare each normalized prefix only once.
-- `layout` defaults to `explicit`, which requires `project`. Leave `project`
-  unset or empty for `repo_dot_suffix` and `repo_dot_worktrees`.
+- `layout` defaults to `explicit`, which requires `project`. A rule with a
+  `pattern` and no `layout` uses the `pattern` layout. Leave `project` unset or
+  empty for `pattern` and `repo_dot_worktrees`.
 - Config rules are enabled and scoped to the local installation's machine key.
   The longest matching prefix wins. An enabled archive rule owns its exact
   prefix and replaces any config rule at that prefix. Per-session project
   assignments take precedence over both.
-- The Data rules editor and its settings API list only rules stored in the
-  archive. Config rules stay in the file, so edit them there. PostgreSQL and
+- The **Rules** view on the Data page lists config rules beside stored rules,
+  marked `config.toml`, with their governed-session counts. They are read-only
+  there and in the settings API, so edit them in the file. PostgreSQL and
   ClickHouse receive the resulting session project names; their rule tables
   contain only published archive rules.
 

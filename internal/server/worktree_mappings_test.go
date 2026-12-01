@@ -102,20 +102,26 @@ func TestRemoteMachineWorktreeMappingsAPI(t *testing.T) {
 }
 
 func TestWorktreeMappingsAPIHandlesLayouts(t *testing.T) {
-	for _, layout := range []string{db.WorktreeMappingLayoutRepoDotWorktrees, db.WorktreeMappingLayoutRepoDotSuffix} {
+	for _, tc := range []struct{ layout, pattern string }{
+		{db.WorktreeMappingLayoutRepoDotWorktrees, ""},
+		{db.WorktreeMappingLayoutPattern, "{repo}/*"},
+	} {
+		layout := tc.layout
 		t.Run(layout, func(t *testing.T) {
 			te := setup(t)
 			root := filepath.ToSlash(t.TempDir())
 			layoutPrefix := root + "/stored"
 			te.db.SetConfiguredWorktreeMappings("test", []worktree.Rule{
-				{PathPrefix: root, Layout: worktree.LayoutRepoDotSuffix},
+				{PathPrefix: root, Layout: worktree.LayoutPattern, Pattern: "{repo}.*"},
 			})
 
 			created := postWorktreeMapping(t, te, map[string]any{
 				"path_prefix": layoutPrefix,
 				"layout":      layout,
+				"pattern":     tc.pattern,
 			})
 			assert.Equal(t, layout, created.Layout)
+			assert.Equal(t, tc.pattern, created.Pattern)
 			assert.Empty(t, created.Project)
 			assert.True(t, created.Enabled, "created mapping should default enabled")
 
@@ -133,10 +139,12 @@ func TestWorktreeMappingsAPIHandlesLayouts(t *testing.T) {
 			updated := putWorktreeMapping(t, te, created.ID, map[string]any{
 				"path_prefix": layoutPrefix,
 				"layout":      layout,
+				"pattern":     tc.pattern,
 				"enabled":     false,
 			})
 			assert.False(t, updated.Enabled)
 			assert.Equal(t, layout, updated.Layout)
+			assert.Equal(t, tc.pattern, updated.Pattern)
 			assert.Empty(t, updated.Project)
 
 			for _, invalidLayout := range []string{"bogus", db.WorktreeMappingLayoutExplicit} {
@@ -146,6 +154,12 @@ func TestWorktreeMappingsAPIHandlesLayouts(t *testing.T) {
 				})
 				assertStatus(t, w, http.StatusBadRequest)
 			}
+			w = postRawWorktreeMapping(t, te, map[string]any{
+				"path_prefix": root + "/invalid",
+				"layout":      db.WorktreeMappingLayoutPattern,
+				"pattern":     "*/*",
+			})
+			assertStatus(t, w, http.StatusBadRequest)
 
 			require.NoError(t, te.db.UpsertSession(t.Context(), db.Session{
 				ID: "configured", Machine: "test", Agent: "claude",
@@ -215,7 +229,7 @@ func TestWorktreeMappingsAPIApplyWithoutStoredRules(t *testing.T) {
 	}{
 		{"no_rules", "branch", nil, 0},
 		{"config_only", "app", []worktree.Rule{
-			{PathPrefix: "/workspace", Layout: worktree.LayoutRepoDotSuffix},
+			{PathPrefix: "/workspace", Layout: worktree.LayoutPattern, Pattern: "{repo}.*"},
 		}, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -228,7 +242,13 @@ func TestWorktreeMappingsAPIApplyWithoutStoredRules(t *testing.T) {
 
 			w := te.get(t, "/api/v1/data/project-rules?machine=test")
 			assertStatus(t, w, http.StatusOK)
-			assert.Empty(t, decode[db.ProjectRules](t, w).Rules)
+			listed := decode[db.ProjectRules](t, w).Rules
+			require.Len(t, listed, len(tc.rules), "config rules are listed read-only")
+			for _, rule := range listed {
+				assert.True(t, rule.FromConfig)
+				assert.Zero(t, rule.ID)
+				assert.Equal(t, 1, rule.GovernedSessions)
+			}
 
 			w = te.post(t, "/api/v1/settings/worktree-mappings/apply", `{"machine":"test"}`)
 			assertStatus(t, w, http.StatusOK)
