@@ -433,7 +433,7 @@ func (a recallSearcherAdapter) SearchRecall(
 	if err != nil {
 		return nil, false, db.RecallVectorSnapshot{}, fmt.Errorf("%w: %w", db.ErrSemanticUnavailable, err)
 	}
-	stale, err := a.ix.StaleActiveWithin(ctx, space, identity.CorpusRevision, a.revisionFresh)
+	stale, err := a.stale(ctx, space, identity.CorpusRevision)
 	if err != nil {
 		return nil, false, db.RecallVectorSnapshot{}, translateRecallSearchError(err)
 	}
@@ -466,7 +466,7 @@ func (a recallSearcherAdapter) ValidateRecallSnapshot(
 	}
 	// The corpus may move during a search; the index only has to be within
 	// the lag bound of the corpus as it is now.
-	stale, err := a.ix.StaleActiveWithin(ctx, space, currentIdentity.CorpusRevision, a.revisionFresh)
+	stale, err := a.stale(ctx, space, currentIdentity.CorpusRevision)
 	if err != nil {
 		return translateRecallSearchError(err)
 	}
@@ -503,21 +503,31 @@ func (a recallSearcherAdapter) revisionFresh(completed, want string) bool {
 	return ok && lag >= 0 && lag <= int64(maxLag)
 }
 
+func (a recallSearcherAdapter) stale(ctx context.Context, space embedmodel.Descriptor, revision string) (bool, error) {
+	return a.ix.StaleActiveWithin(ctx, space, revision, a.revisionFresh)
+}
+
+func (a searcherAdapter) stale(ctx context.Context) (bool, error) {
+	return a.ix.StaleActive(ctx, a.space, "")
+}
+
 func searchableEndpoint(ix *vector.Index, database *db.DB, cfg config.Config, spec vector.IndexSpec, endpoint func(context.Context) (string, error)) func(context.Context) (string, error) {
 	return func(ctx context.Context) (string, error) {
-		gen := vectorGeneration(cfg.Vector.Embeddings)
-		space := vectorSpace(cfg.Vector.Embeddings, gen)
-		var revision string
-		var fresh func(string, string) bool
+		var stale bool
+		var err error
 		if spec.Name == vector.RecallIndexSpec().Name {
 			adapter := recallSearcherAdapter{ix: ix, database: database, cfg: cfg}
-			identity, recallSpace, err := adapter.corpusIdentity(ctx)
-			if err != nil {
-				return "", err
+			var identity db.RecallVectorSnapshot
+			var space embedmodel.Descriptor
+			identity, space, err = adapter.corpusIdentity(ctx)
+			if err == nil {
+				stale, err = adapter.stale(ctx, space, identity.CorpusRevision)
 			}
-			space, revision, fresh = recallSpace, identity.CorpusRevision, adapter.revisionFresh
+		} else {
+			gen := vectorGeneration(cfg.Vector.Embeddings)
+			adapter := newSearcherAdapter(ix, nil, vectorSpace(cfg.Vector.Embeddings, gen))
+			stale, err = adapter.stale(ctx)
 		}
-		stale, err := ix.StaleActiveWithin(ctx, space, revision, fresh)
 		if err != nil || stale {
 			return "", err
 		}
@@ -581,7 +591,7 @@ func (a searcherAdapter) SemanticReadiness(
 func (a searcherAdapter) PrepareSemanticSearch(
 	ctx context.Context, query string,
 ) (db.VectorSearchPage, int, error) {
-	stale, err := a.ix.StaleActive(ctx, a.space, "")
+	stale, err := a.stale(ctx)
 	if err != nil {
 		// StaleActive shares Search's error taxonomy (notably
 		// vector.ErrMirrorVersionMismatch from a version-mismatched
@@ -797,12 +807,10 @@ func setupVectorServing(
 	}
 
 	gen := vectorGeneration(cfg.Vector.Embeddings)
-	mgr := embeddingManager(ix, database, encoders, cfg, vector.MessageIndexSpec().Name)
+	mgr := embeddingManager(ix, database, encoders, cfg, vector.MessageIndexSpec().Name, searchableEndpoint(ix, database, cfg, vector.MessageIndexSpec(), queryEnc.Endpoint))
 	recallMgr := embeddingManager(
-		recallIX, database, encoders, cfg, vector.RecallIndexSpec().Name,
+		recallIX, database, encoders, cfg, vector.RecallIndexSpec().Name, searchableEndpoint(recallIX, database, cfg, vector.RecallIndexSpec(), queryEnc.Endpoint),
 	)
-	mgr.SearchEndpoint = searchableEndpoint(ix, database, cfg, vector.MessageIndexSpec(), queryEnc.Endpoint)
-	recallMgr.SearchEndpoint = searchableEndpoint(recallIX, database, cfg, vector.RecallIndexSpec(), queryEnc.Endpoint)
 	database.SetVectorSearcher(newSearcherAdapter(
 		ix, queryEnc.Encode, vectorSpace(cfg.Vector.Embeddings, gen),
 	))

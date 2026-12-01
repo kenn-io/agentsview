@@ -164,7 +164,7 @@ func TestManagerResolvesBuildTargetForEveryPass(t *testing.T) {
 		ix,
 		soloEncoders(fakeBuildEncoder()),
 		oldGeneration,
-		func(context.Context) (BuildTarget, error) { return target, nil },
+		func(context.Context) (BuildTarget, error) { return target, nil }, nil,
 	)
 
 	started, err := m.TryBuild(t.Context(), BuildRequest{})

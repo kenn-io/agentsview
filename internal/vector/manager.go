@@ -80,7 +80,7 @@ func validateBuildRequest(req BuildRequest) error {
 // their check-then-act refusal invariants (Missing coverage, the
 // active-generation check) hold under concurrent calls.
 type Manager struct {
-	SearchEndpoint func(context.Context) (string, error)
+	searchEndpoint func(context.Context) (string, error)
 	ix             *Index
 	encoders       EncoderSet
 	gen            kitvec.Generation
@@ -238,7 +238,7 @@ func NewManager(
 		ix, encoders, gen,
 		func(context.Context) (BuildTarget, error) {
 			return BuildTarget{Source: src, Generation: gen}, nil
-		},
+		}, nil,
 	)
 }
 
@@ -250,6 +250,7 @@ func NewResolvingManager(
 	encoders EncoderSet,
 	displayGen kitvec.Generation,
 	resolveTarget func(context.Context) (BuildTarget, error),
+	searchEndpoint func(context.Context) (string, error),
 ) *Manager {
 	wrapped := EncoderSet{Default: encoders.Default, ByName: make(map[string]ManagedEncoder, len(encoders.ByName))}
 	for name, me := range encoders.ByName {
@@ -258,7 +259,7 @@ func NewResolvingManager(
 	}
 	detachedCtx, cancelDetached := context.WithCancel(context.Background())
 	return &Manager{
-		ix: ix, encoders: wrapped, gen: displayGen,
+		searchEndpoint: searchEndpoint, ix: ix, encoders: wrapped, gen: displayGen,
 		resolveTarget: resolveTarget, now: time.Now,
 		detachedCtx: detachedCtx, cancelDetached: cancelDetached,
 	}
@@ -421,7 +422,7 @@ func (m *Manager) Shutdown() {
 func (m *Manager) Generations(ctx context.Context) ([]GenerationInfo, error) {
 	gens, err := m.ix.Generations(ctx)
 	if err == nil {
-		StampSearchEndpoint(ctx, gens, m.SearchEndpoint)
+		StampSearchEndpoint(ctx, gens, m.searchEndpoint)
 	}
 	return gens, err
 }

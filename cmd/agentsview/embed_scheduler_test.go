@@ -1387,7 +1387,7 @@ func newLaggedRecallSearch(t *testing.T, maxLag int) laggedRecallSearch {
 	t.Cleanup(func() { require.NoError(t, ix.Close()) })
 	encoders, err := vectorDocumentEncoderSet(cfg.Vector.Embeddings)
 	require.NoError(t, err)
-	mgr := embeddingManager(ix, database, encoders, cfg, vector.RecallIndexSpec().Name)
+	mgr := embeddingManager(ix, database, encoders, cfg, vector.RecallIndexSpec().Name, nil)
 	started, err := mgr.TryBuild(t.Context(), vector.BuildRequest{})
 	require.NoError(t, err)
 	require.True(t, started)
@@ -1450,18 +1450,16 @@ func TestRecallSearchServesIndexWithinRevisionLag(t *testing.T) {
 
 func TestRecallSearchEndpointTracksCorpusRevision(t *testing.T) {
 	l := newLaggedRecallSearch(t, 0)
-	l.mgr.SearchEndpoint = searchableEndpoint(l.searcher.ix, l.database, l.searcher.cfg, vector.RecallIndexSpec(), func(context.Context) (string, error) {
+	endpoint := searchableEndpoint(l.searcher.ix, l.database, l.searcher.cfg, vector.RecallIndexSpec(), func(context.Context) (string, error) {
 		return "https://example.com/v1", nil
 	})
-	gens, err := l.mgr.Generations(t.Context())
+	got, err := endpoint(t.Context())
 	require.NoError(t, err)
-	require.Len(t, gens, 1)
-	assert.Equal(t, "https://example.com/v1", gens[0].SearchEndpoint)
+	assert.Equal(t, "https://example.com/v1", got)
 	require.NoError(t, l.mutate(t.Context(), `UPDATE recall_entries SET title = 'Pool policy' WHERE id = 'entry-1'`))
-	gens, err = l.mgr.Generations(t.Context())
+	got, err = endpoint(t.Context())
 	require.NoError(t, err)
-	require.Len(t, gens, 1)
-	assert.Empty(t, gens[0].SearchEndpoint)
+	assert.Empty(t, got)
 }
 
 func TestRecallRevisionFresh(t *testing.T) {
@@ -2060,7 +2058,7 @@ func TestEmbedSchedulerFiltersAgents(t *testing.T) {
 		return out, nil
 	}
 	encoders := vector.EncoderSet{Default: "test", ByName: map[string]vector.ManagedEncoder{"test": {Encode: enc, Settings: vector.EncodeSettings{BatchSize: 10}}}}
-	mgr := embeddingManager(ix, database, encoders, cfg, vector.MessageIndexSpec().Name)
+	mgr := embeddingManager(ix, database, encoders, cfg, vector.MessageIndexSpec().Name, nil)
 	scheduler := newEmbedScheduler(mgr, time.Millisecond, 0, false, nil)
 	go scheduler.Run(t.Context())
 	defer scheduler.Stop()
