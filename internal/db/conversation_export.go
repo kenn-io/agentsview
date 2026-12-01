@@ -571,7 +571,7 @@ func reconcileConversationRangeTx(tx transactionQueries, sessionID string, msgs 
 // projectConversationMessagesTx writes the message rows of an active archive
 // at or after fromOrdinal.
 func projectConversationMessagesTx(tx transactionQueries, sessionID string, msgs []Message, replace, usageOnly bool, fromOrdinal int) error {
-	var incoming []conversationRow
+	incoming := make([]conversationRow, 0)
 	counts := map[string]int{}
 	for _, msg := range msgs {
 		msg.SessionID = sessionID
