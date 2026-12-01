@@ -2075,7 +2075,6 @@ func TestRunDaemonSyncTrimsBaseURLTrailingSlash(t *testing.T) {
 		"",
 		false,
 		false,
-		false,
 		nil,
 	)
 	require.NoError(t, err)
@@ -2125,7 +2124,7 @@ func TestRunDaemonSyncWaitsForBusyEngine(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 			var waiting bool
-			stats, err := runDaemonSync(ctx, transport{URL: ts.URL}, "", false, false, false,
+			stats, err := runDaemonSync(ctx, transport{URL: ts.URL}, "", false, false,
 				func(p agentsync.Progress) {
 					waiting = true
 					assert.Contains(t, p.Detail, "Waiting")
@@ -2176,7 +2175,7 @@ func TestRunDaemonSyncDetectsResyncRequired(t *testing.T) {
 			})
 
 			_, err := runDaemonSync(
-				t.Context(), transport{URL: ts.URL}, "", tt.full, false, false, nil,
+				t.Context(), transport{URL: ts.URL}, "", tt.full, false, nil,
 			)
 			require.Error(t, err)
 			assert.Equal(t, tt.wantResync,

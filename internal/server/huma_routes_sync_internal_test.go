@@ -1974,7 +1974,7 @@ func TestForegroundSyncReleasesDeferredStartupMaintenance(t *testing.T) {
 			name: "sync",
 			run: func(srv *Server, engine *syncpkg.Engine) {
 				srv.runSyncWithResyncFallback(
-					t.Context(), engine, nil, false,
+					t.Context(), engine, nil,
 				)
 			},
 		},
@@ -2042,7 +2042,7 @@ func TestCanceledForegroundSyncLeavesStartupFallbackEligible(t *testing.T) {
 
 	requestCtx, cancelRequest := context.WithCancel(t.Context())
 	cancelRequest()
-	srv.runSyncWithResyncFallback(requestCtx, engine, nil, false)
+	srv.runSyncWithResyncFallback(requestCtx, engine, nil)
 
 	_, ran, err := engine.RunStartupSyncFallback(t.Context(), nil)
 	require.NoError(t, err)

@@ -47,8 +47,8 @@ The latest release is
 
 - Reporting exports include sessions written while the daemon was idle,
   including in folders it polls, and exit with code 69 and no JSON when the
-  local archive cannot catch up within two seconds. Attached archives no longer
-  affect the export.
+  local archive cannot catch up within two seconds. Attached archives import in
+  the same pass, and an unreachable one makes the export fail.
 
 - Claude Code and Codex can start the AgentsView MCP server when agentsview
   is installed in a folder that isn't on `PATH`, as app managers often do on

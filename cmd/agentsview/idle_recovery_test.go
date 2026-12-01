@@ -67,16 +67,16 @@ func (d *reportingDaemon) publish() error {
 	return err
 }
 
-// requireLocalOnlySyncs checks that the exports made n sync requests, each
+// requireFullSyncs checks that the exports made n sync requests, each
 // for a waited, complete pass over local sources.
-func (d *reportingDaemon) requireLocalOnlySyncs(t *testing.T, n int) {
+func (d *reportingDaemon) requireFullSyncs(t *testing.T, n int) {
 	t.Helper()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	require.Len(t, d.syncs, n)
 	for _, query := range d.syncs {
 		assert.Equal(t, "true", query.Get("wait"))
-		assert.Equal(t, "true", query.Get("local_only"))
+		assert.Empty(t, query.Get("local_only"))
 		assert.Empty(t, query.Get("changes_only"))
 	}
 }
@@ -174,7 +174,7 @@ func TestExportReportingCatchesUpIdleDaemon(t *testing.T) {
 			stdout, err := exportReportingHour(t)
 			require.NoError(t, err)
 			requireReportingInputTokens(t, stdout, 2100)
-			daemon.requireLocalOnlySyncs(t, map[bool]int{false: 1, true: 2}[slow])
+			daemon.requireFullSyncs(t, map[bool]int{false: 1, true: 2}[slow])
 		})
 	}
 }
@@ -203,52 +203,65 @@ func TestExportReportingIncompleteSync(t *testing.T) {
 			stdout, err := exportReportingHour(t)
 			requireReportingArchiveNotCurrent(t, dataDir, stdout, err)
 			assert.EqualValues(t, 1, runs.Load())
-			daemon.requireLocalOnlySyncs(t, 1)
+			daemon.requireFullSyncs(t, 1)
 		})
 	}
 }
 
-// An attached archive that cannot import leaves reporting to the local files,
-// while an ordinary sync still attempts it and reports the failure.
-func TestExportReportingSkipsAttachedArchives(t *testing.T) {
-	for _, wiring := range []string{"daemon runner", "in-process"} {
-		t.Run(wiring, func(t *testing.T) {
-			dataDir := testDataDir(t)
-			root := t.TempDir()
-			cfg := config.Config{
-				DataDir: dataDir, DBPath: filepath.Join(dataDir, "sessions.db"), Host: "127.0.0.1",
-				AgentDirs:      map[parser.AgentType][]string{parser.AgentGemini: {root}},
-				ArchiveSources: []config.ArchiveSource{{Name: "offline", Repository: filepath.Join(t.TempDir(), "missing"), Snapshot: "missing"}},
+func TestExportReportingImportsAttachedHistoryWithWorker(t *testing.T) {
+	for _, offline := range []bool{false, true} {
+		name := "attached history"
+		if offline {
+			name = "unreachable archive"
+		}
+		t.Run(name, func(t *testing.T) {
+			cfg := testConfigWithClaudeFixture(t)
+			t.Setenv("AGENTSVIEW_DATA_DIR", cfg.DataDir)
+			t.Setenv(syncWorkerChildEnvVar, "1")
+			cfg.Host = "127.0.0.1"
+			cfg.ArchiveSources = []config.ArchiveSource{archiveSourceCommandFixture(t)}
+			if offline {
+				cfg.ArchiveSources[0].Repository = filepath.Join(t.TempDir(), "missing")
 			}
-			database := dbtest.OpenTestDBAt(t, cfg.DBPath)
-			engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{AgentDirs: cfg.AgentDirs, Machine: "test-machine"})
+			database, lock := openTestWriteDB(t, cfg)
+			engine := agentsync.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
 			t.Cleanup(engine.Close)
-			var options []server.Option
-			if wiring == "daemon runner" {
-				engine.SyncAll(t.Context(), nil)
-				ingestion := newDaemonIngestion(t.Context(), cfg, engine, database, server.NewIdleTracker(0, func() {}), nil)
-				t.Cleanup(ingestion.Stop)
-				attached, err := archivesource.NewManager(t.Context(), cfg, database, engine, ingestion.FlushPending)
-				require.NoError(t, err)
-				t.Cleanup(attached.Close)
-				ingestion.attached = attached
-				pauseAfterStartup(t, ingestion)
-				options = append(options, server.WithIngestionFreshness(ingestion), server.WithArchiveSources(attached),
-					server.WithLocalSyncRunner(ingestion.foregroundSync(newForegroundSyncRunner(t.Context(), cfg, engine, database, nil))))
-			}
-			writeReportingGeminiSession(t, root, "local")
-			daemon := newReportingDaemon(t, cfg, database, engine, options...)
-			require.NoError(t, daemon.publish())
-
-			stdout, err := exportReportingHour(t)
+			engine.SyncAll(t.Context(), nil)
+			ingestion := newDaemonIngestion(t.Context(), cfg, engine, database, server.NewIdleTracker(0, func() {}), nil)
+			attached, err := archivesource.NewManager(t.Context(), cfg, database, engine, ingestion.FlushPending)
 			require.NoError(t, err)
-			requireReportingInputTokens(t, stdout, 700)
-			daemon.requireLocalOnlySyncs(t, 1)
-
-			rt := FindWritableDaemonRuntime(t.Context(), dataDir)
-			require.NotNil(t, rt)
-			_, err = runDaemonSync(t.Context(), transportFromRuntime(rt), "", false, false, false, nil)
-			require.ErrorContains(t, err, "offline")
+			t.Cleanup(attached.Close)
+			t.Cleanup(ingestion.Stop)
+			ingestion.attached = attached
+			pauseAfterStartup(t, ingestion)
+			var workers atomic.Int32
+			restore := stubLaunchSyncWorker(t, func(ctx context.Context, c config.Config, request syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
+				workers.Add(1)
+				var wire bytes.Buffer
+				workerErr := runSyncWorkerContext(ctx, c, request, &wire)
+				result, err := readWorkerResult(&wire, nil)
+				return result, errors.Join(workerErr, err)
+			})
+			defer restore()
+			runner := func(ctx context.Context, _ func(agentsync.Progress)) (agentsync.SyncStats, error) {
+				stats, _, err := runForegroundWorkerSyncPass(ctx, t.Context(), cfg, engine, database, lock, nil)
+				return stats, err
+			}
+			daemon := newReportingDaemon(t, cfg, database, engine, server.WithIngestionFreshness(ingestion), server.WithArchiveSources(attached),
+				server.WithLocalSyncRunner(ingestion.foregroundSync(withAttachedSources(attached, runner))))
+			require.NoError(t, daemon.publish())
+			stdout, err := exportReportingHour(t)
+			assert.EqualValues(t, 1, workers.Load())
+			daemon.requireFullSyncs(t, 1)
+			if offline {
+				requireReportingArchiveNotCurrent(t, cfg.DataDir, stdout, err)
+				return
+			}
+			require.NoError(t, err)
+			messages, err := database.GetAllMessages(t.Context(), attachedSessionID)
+			require.NoError(t, err)
+			require.Len(t, messages, 1)
+			assert.Equal(t, "archived message", messages[0].Content)
 		})
 	}
 }
@@ -293,7 +306,7 @@ func TestExportReportingWaitsForStartingDaemon(t *testing.T) {
 			if publish {
 				require.NoError(t, err)
 				assert.NotEmpty(t, stdout)
-				daemon.requireLocalOnlySyncs(t, 1)
+				daemon.requireFullSyncs(t, 1)
 				return
 			}
 			requireReportingArchiveNotCurrent(t, dataDir, stdout, err)
@@ -609,7 +622,7 @@ func TestIdleManualWakeRunsOneFullPass(t *testing.T) {
 		stats, _, err := runForegroundWorkerSyncPass(ctx, t.Context(), cfg, engine, database, lock, nil)
 		return stats, err
 	})
-	ts := serveIngestionArchive(t, cfg, database, engine, ingestion, server.WithLocalSyncRunner(ingestion.foregroundSync(runner)))
+	ts := serveIngestionArchive(t, cfg, database, engine, ingestion, server.WithLocalSyncRunner(ingestion.foregroundSync(withAttachedSources(ingestion.attached, runner))))
 	client, err := apiclient.NewHTTPClient(ts.URL, "", ts.Client())
 	require.NoError(t, err)
 	request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, ts.URL+"/api/v1/sync", nil)

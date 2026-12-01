@@ -554,7 +554,7 @@ func TestDaemonSyncChangesOnly(t *testing.T) {
 	t.Cleanup(ingestion.Stop)
 	tr := transport{URL: serveIngestionArchive(t, cfg, database, engine, ingestion).URL}
 
-	stats, err := runDaemonSync(t.Context(), tr, "", false, true, false, nil)
+	stats, err := runDaemonSync(t.Context(), tr, "", false, true, nil)
 	require.NoError(t, err)
 	assert.False(t, stats.ChangesOnly, "before startup the daemon runs a discovery pass")
 	assert.True(t, sessionImported(t, database, "gemini:first"))
@@ -562,7 +562,7 @@ func TestDaemonSyncChangesOnly(t *testing.T) {
 	ingestion.OpenWatcherDispatch()
 	writeReloadGeminiSession(t, root, "second")
 	ingestion.QueueWatchRetry(agentsync.WatchBatch{Paths: []string{reloadGeminiSessionPath(root, "second")}})
-	stats, err = runDaemonSync(t.Context(), tr, "", false, true, false, nil)
+	stats, err = runDaemonSync(t.Context(), tr, "", false, true, nil)
 	require.NoError(t, err)
 	assert.True(t, stats.ChangesOnly)
 	assert.True(t, sessionImported(t, database, "gemini:second"))
@@ -604,12 +604,12 @@ func TestDaemonSyncChangesOnlyAfterSettingsChange(t *testing.T) {
 	require.NoError(t, err)
 	ingestion.applying.Wait()
 
-	stats, err := runDaemonSync(t.Context(), tr, "", false, true, false, nil)
+	stats, err := runDaemonSync(t.Context(), tr, "", false, true, nil)
 	require.NoError(t, err)
 	assert.False(t, stats.ChangesOnly, "new roots need a full pass")
 	assert.True(t, sessionImported(t, database, "gemini:existing"))
 
-	stats, err = runDaemonSync(t.Context(), tr, "", false, true, false, nil)
+	stats, err = runDaemonSync(t.Context(), tr, "", false, true, nil)
 	require.NoError(t, err)
 	assert.True(t, stats.ChangesOnly, "the full pass covered the new roots")
 }

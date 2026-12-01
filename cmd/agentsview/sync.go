@@ -161,7 +161,7 @@ func doSync(ctx context.Context, cfg SyncConfig) (hadRemoteFailures bool) {
 					onProgress = newSyncProgressPrinter(os.Stdout)
 				}
 				stats, err := runDaemonSync(
-					ctx, tr, appCfg.AuthToken, cfg.Full, !cfg.Rescan, false,
+					ctx, tr, appCfg.AuthToken, cfg.Full, !cfg.Rescan,
 					onProgress,
 				)
 				if progress != nil {
@@ -182,7 +182,7 @@ func doSync(ctx context.Context, cfg SyncConfig) (hadRemoteFailures bool) {
 					)
 					progress = newResyncProgressPrinter(os.Stdout, time.Now)
 					stats, err = runDaemonSync(
-						ctx, tr, appCfg.AuthToken, true, false, false,
+						ctx, tr, appCfg.AuthToken, true, false,
 						progress.Print,
 					)
 					if err != nil {
@@ -1018,7 +1018,7 @@ func runDaemonSync(
 	ctx context.Context,
 	tr transport,
 	authToken string,
-	full, changesOnly, localOnly bool,
+	full, changesOnly bool,
 	onProgress sync.ProgressFunc,
 ) (sync.SyncStats, error) {
 	api, err := apiclient.NewHTTPClient(tr.URL, authToken, &http.Client{Timeout: 0})
@@ -1038,9 +1038,6 @@ func runDaemonSync(
 		query := &apiclient.PostAPIV1SyncQuery{Wait: new(true)}
 		if changesOnly {
 			query.ChangesOnly = new(true)
-		}
-		if localOnly {
-			query.LocalOnly = new(true)
 		}
 		response, requestErr := api.PostAPIV1SyncStreamWithResponse(ctx, &apiclient.PostAPIV1SyncRequestOptions{Query: query})
 		if response == nil {

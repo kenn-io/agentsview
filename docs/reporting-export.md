@@ -691,7 +691,7 @@ waits up to two seconds for that pass, including any time spent waiting for a
 daemon that is still starting. If the pass cannot finish in time, the command
 exits with code 69, prints no JSON, and reports that the local archive is not
 current; retry a few seconds later for a large backlog. Attached archives import
-on the daemon's own schedule and do not affect the export. If the daemon is
+in the same pass, and an unreachable one makes the export fail. If the daemon is
 older than the CLI, restart it after the upgrade; if it is newer, upgrade the
 CLI. With automatic collection disabled or no writable daemon running, the
 export reads the saved archive.

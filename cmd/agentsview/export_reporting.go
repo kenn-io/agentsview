@@ -288,9 +288,8 @@ func openReportingExportDB(
 }
 
 // syncReportingArchive asks a running daemon for one complete pass over the
-// local session sources before an export reads the archive. Attached archives
-// import on the daemon's own schedule. Waiting for a starting daemon and the
-// pass share one budget.
+// local session sources and attached archives before an export reads the archive.
+// Waiting for a starting daemon and the pass share one budget.
 func syncReportingArchive(ctx context.Context, cfg config.Config) error {
 	ctx, cancel := context.WithTimeout(ctx, ingestionWaitBudget)
 	defer cancel()
@@ -317,7 +316,7 @@ func syncReportingArchive(ctx context.Context, cfg config.Config) error {
 	if rt.NoSync {
 		return nil
 	}
-	stats, err := runDaemonSync(ctx, transportFromRuntime(rt), cfg.AuthToken, false, false, true, nil)
+	stats, err := runDaemonSync(ctx, transportFromRuntime(rt), cfg.AuthToken, false, false, nil)
 	if err == nil && !stats.ProcessingComplete() {
 		err = errors.New("daemon source sync did not finish successfully")
 	}

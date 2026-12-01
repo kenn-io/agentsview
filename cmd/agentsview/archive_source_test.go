@@ -70,7 +70,8 @@ func TestArchiveSourceDaemonRemoteSyncIncludesAttachedHistory(t *testing.T) {
 			t.Cleanup(attached.Close)
 			srv := server.New(cfg, database, engine,
 				server.WithArchiveSources(attached),
-				server.WithLocalSyncRunner(newForegroundSyncRunner(t.Context(), cfg, engine, database, nil)),
+				server.WithLocalSyncRunner(withAttachedSources(attached,
+					newForegroundSyncRunner(t.Context(), cfg, engine, database, nil))),
 			)
 			body, err := json.Marshal(remoteSyncRequest{
 				Full: tc.full, IncludeLocal: tc.includeLocal, Hosts: cfg.RemoteHosts,
@@ -227,7 +228,7 @@ func TestChangesOnlySyncRetriesAttachedHistory(t *testing.T) {
 	}))
 	pauseAfterStartup(t, ingestion)
 
-	stats, err := runDaemonSync(t.Context(), tr, cfg.AuthToken, false, true, false, nil)
+	stats, err := runDaemonSync(t.Context(), tr, cfg.AuthToken, false, true, nil)
 
 	require.NoError(t, err)
 	assert.True(t, stats.ChangesOnly)
@@ -431,7 +432,7 @@ func TestArchiveSourceNoSyncDaemonManualSync(t *testing.T) {
 				require.NoError(t, err)
 				assert.Empty(t, failures)
 			} else {
-				stats, err := runDaemonSync(t.Context(), tr, cfg.AuthToken, tc.full, tc.changesOnly, false, nil)
+				stats, err := runDaemonSync(t.Context(), tr, cfg.AuthToken, tc.full, tc.changesOnly, nil)
 				require.NoError(t, err)
 				assert.Equal(t, 4, stats.Synced)
 			}
