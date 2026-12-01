@@ -91,6 +91,8 @@ func TestClaudeArchivedFrictionRetry(t *testing.T) {
 		{"legacy output", `,"content":"ok"`, "", 197, false, new(6)},
 		{"legacy completed", `,"content":""`, "completed", 197, false, new(6)},
 		{"reparse silent completion", `,"content":""`, "", 197, true, nil},
+		{"reparse missing", "", "", 197, true, nil},
+		{"reparse null", `,"content":null`, "", 197, true, nil},
 		{"current missing", "", "unknown", 198, false, nil},
 		{"current null", `,"content":null`, "unknown", 198, false, nil},
 	} {
@@ -103,10 +105,11 @@ func TestClaudeArchivedFrictionRetry(t *testing.T) {
 				require.NoError(t, os.Remove(path))
 			}
 			const retryEvent = " WHERE session_id = 'retry' AND tool_call_message_ordinal = 6"
-			if tc.status == "completed" {
-				// Model an archived event with independent completion evidence.
+			if tc.status == "completed" || tc.upgrade {
+				// Model the stored event, not the output of today's parser:
+				// v197 stored the same blank status for silent and absent results.
 				require.NoError(t, fx.db.Update(ctx, func(tx *sql.Tx) error {
-					_, err := tx.ExecContext(ctx, "UPDATE tool_result_events SET status = 'completed'"+retryEvent)
+					_, err := tx.ExecContext(ctx, "UPDATE tool_result_events SET status = ?"+retryEvent, tc.status)
 					return err
 				}))
 			}
@@ -123,17 +126,37 @@ func TestClaudeArchivedFrictionRetry(t *testing.T) {
 				require.NoError(t, err)
 				require.NotNil(t, s)
 				require.Equal(t, friction.RulesVersion, s.FrictionRulesVersion)
-				checkRepairFinding(t, fx.db, "retry", 4, want)
+				key := checkRepairFinding(t, fx.db, "retry", 4, want)
+				require.NotEmpty(t, key)
+				result, err := fx.db.LookupFrictionErrors(ctx, db.FrictionLookupQuery{Text: "missing file"})
+				require.NoError(t, err)
+				require.Len(t, result.Patterns, 1)
+				require.Equal(t, 1, result.Patterns[0].OccurrenceCount)
+				if want == nil {
+					require.Empty(t, result.Repairs)
+				} else {
+					require.Len(t, result.Repairs, 1)
+					require.Equal(t, *want, result.Repairs[0].RepairOrdinal)
+				}
 				return s
 			}
 			old := backfill(tc.repair)
 			require.Equal(t, tc.version, old.DataVersion)
 			if tc.upgrade {
 				require.Equal(t, 1, fx.engine.SyncAll(ctx, nil).Synced)
-				current := backfill(new(6))
+				var want *int
+				if tc.content == `,"content":""` {
+					want = new(6)
+				}
+				current := backfill(want)
 				require.Equal(t, db.CurrentDataVersion(), current.DataVersion)
-				require.NotNil(t, old.TranscriptRevision)
-				require.Equal(t, old.TranscriptRevision, current.TranscriptRevision)
+				if want != nil {
+					require.NotNil(t, old.TranscriptRevision)
+					require.Equal(t, old.TranscriptRevision, current.TranscriptRevision)
+				} else {
+					require.NoError(t, fx.db.Reader().QueryRow(ctx, "SELECT status FROM tool_result_events"+retryEvent).Scan(&status))
+					require.Equal(t, "unknown", status)
+				}
 			}
 		})
 	}

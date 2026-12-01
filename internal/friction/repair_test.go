@@ -128,6 +128,32 @@ func TestCodexSplitExecBlocks(t *testing.T) {
 	}
 }
 
+// Transport block boundaries must not change which retry repairs the failure.
+func TestCodexRepairAcrossTextBlockBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		name, output string
+		want         *int
+	}{
+		{"running", `{"output":"building","session_id":17}`, nil},
+		{"failed", "Exit code: 1\nWall time: 1 second\nOutput:\n", nil},
+		{"completed", "Exit code: 0\nWall time: 1 second\nOutput:\nFAIL sample", new(2)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fail := RawToolCall{MessageOrdinal: 1, Category: "Bash", ToolName: "exec_command", InputJSON: `{"cmd":"build"}`, EventSource: "function_call_output", ResultContent: "command not found", LastEventContent: "command not found"}
+			for cut := 0; cut <= len(tc.output); cut++ {
+				raw, err := json.Marshal([]map[string]string{{"type": "text", "text": tc.output[:cut]}, {"type": "text", "text": tc.output[cut:]}})
+				require.NoError(t, err)
+				retry := fail
+				retry.MessageOrdinal, retry.LastEventContent, retry.ResultContent = 2, string(raw), string(raw)
+				in := BuildSessionInput("retry", Dims{Agent: "codex"}, false, nil, []RawToolCall{fail, retry}, BuildOptions{})
+				got := DetectErrors(in.Messages, in.SubjectID)
+				require.NotEmpty(t, got)
+				require.Equal(t, tc.want, got[0].RepairOrdinal, "split at byte %d", cut)
+			}
+		})
+	}
+}
+
 func TestCodexCustomBashOutput(t *testing.T) {
 	call := RawToolCall{
 		Category: "Bash", EventSource: "custom_tool_call_output", EventStatus: "completed",
