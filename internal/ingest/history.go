@@ -112,6 +112,15 @@ func ReconcileProviderHistory(
 	}
 
 	switch agent {
+	case parser.AgentCodeBuddy:
+		if prior.Session.FilePath != nil &&
+			RestoresPersistedToolResults(parser.AgentCodeBuddy, *prior.Session.FilePath) {
+			result.Candidate.Session = prior.Session
+			result.Candidate.Messages = prior.Messages
+			result.Action = HistoryPreserve
+			result.PriorContributed = true
+		}
+		return result, ctx.Err()
 	case parser.AgentRooCode, parser.AgentKiloLegacy, parser.AgentCline:
 		if len(candidate.Messages) != 0 {
 			return result, ctx.Err()

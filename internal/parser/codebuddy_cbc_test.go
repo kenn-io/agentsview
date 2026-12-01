@@ -238,6 +238,44 @@ func TestCodeBuddyCBCReplayRewindAndCompaction(t *testing.T) {
 		assert.Equal(t, "fresh reply", res.Messages[1].Content)
 		assert.Equal(t, 1, res.Session.UserMessageCount)
 	})
+
+	t.Run("linked discarded branch does not drop unlinked replacement", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "projects", "p", "s8.jsonl")
+		writeCodeBuddyJSONL(t, path,
+			`{"id":"u1","type":"message","role":"user","timestamp":1793000000001,"content":"discarded prompt"}`,
+			`{"id":"a1","parentId":"u1","type":"message","role":"assistant","timestamp":1793000000002,"content":"discarded reply"}`,
+			`{"id":"notice","type":"resend-fork-notice","timestamp":1793000000003}`,
+			`{"id":"u2","type":"message","role":"user","timestamp":1793000000004,"content":"replacement prompt"}`,
+			`{"id":"a2","type":"message","role":"assistant","timestamp":1793000000005,"content":"replacement reply"}`,
+		)
+		res, ok, err := parseCodeBuddyCBCFile(t.Context(), codebuddyCBCParseInput{path: path, project: "p"})
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Len(t, res.Messages, 2)
+		assert.Equal(t, "replacement prompt", res.Messages[0].Content)
+		assert.Equal(t, "replacement reply", res.Messages[1].Content)
+	})
+
+	t.Run("retained response keeps unparented usage after rewind while discarded branch drops it", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "projects", "p", "s9.jsonl")
+		writeCodeBuddyJSONL(t, path,
+			`{"id":"u1","type":"message","role":"user","timestamp":1793000000001,"content":"kept prompt"}`,
+			`{"id":"a1","parentId":"u1","type":"message","role":"assistant","timestamp":1793000000002,"content":"kept reply","providerData":{"agent":"cli","conversationRequestId":"req-1","messageId":"m1","stepSeq":1,"model":"glm-5.1","rawUsage":{"prompt_tokens":100}}}`,
+			`{"id":"mu1","type":"model-usage","timestamp":1793000000003,"providerData":{"agent":"cli","conversationRequestId":"req-1","messageId":"m1","stepSeq":1,"model":"glm-5.1","rawUsage":{"completion_tokens":35}}}`,
+			`{"id":"u2","parentId":"a1","type":"message","role":"user","timestamp":1793000000004,"content":"discarded"}`,
+			`{"id":"mu2","type":"model-usage","timestamp":1793000000005,"providerData":{"agent":"cli","conversationRequestId":"req-2","messageId":"m2","stepSeq":1,"model":"glm-5.1","rawUsage":{"prompt_tokens":500,"completion_tokens":99}}}`,
+			`{"id":"notice","parentId":"a1","type":"resend-fork-notice","timestamp":1793000000006}`,
+		)
+		res, ok, err := parseCodeBuddyCBCFile(t.Context(), codebuddyCBCParseInput{path: path, project: "p"})
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Len(t, res.Messages, 2)
+		assert.Equal(t, 35, res.Messages[1].OutputTokens)
+		assert.Equal(t, 35, res.Session.TotalOutputTokens)
+		assert.Equal(t, 100, res.Session.PeakContextTokens)
+	})
 }
 
 func TestCodeBuddyCBCSubagentAndCatalog(t *testing.T) {
@@ -324,6 +362,23 @@ func TestCodeBuddyProviderClaudeLayoutAndLegacyCoexistence(t *testing.T) {
 	mainSrc, found, err := p.FindSource(t.Context(), FindSourceRequest{RawSessionID: "conv_shared"})
 	require.NoError(t, err)
 	require.True(t, found)
+
+	// ParseSourceSize includes persisted tool-results sidecars for 5.x and
+	// delegates 4.x sources to default sizing.
+	sizer, ok := p.(ParseSourceSizer)
+	require.True(t, ok)
+	mainInfo, err := os.Stat(cbcConverted)
+	require.NoError(t, err)
+	sidecarInfo, err := os.Stat(sidecar)
+	require.NoError(t, err)
+	gotSize, err := sizer.ParseSourceSize(t.Context(), mainSrc)
+	require.NoError(t, err)
+	assert.Equal(t, mainInfo.Size()+sidecarInfo.Size(), gotSize)
+	legacySrc, found, err := p.FindSource(t.Context(), FindSourceRequest{RawSessionID: "conv_legacy_only"})
+	require.NoError(t, err)
+	require.True(t, found)
+	_, err = sizer.ParseSourceSize(t.Context(), legacySrc)
+	require.ErrorIs(t, err, ErrUseDefaultParseSourceSize)
 	fp1, err := p.Fingerprint(t.Context(), mainSrc)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(sidecar, []byte("v2-updated"), 0o600))
@@ -474,6 +529,22 @@ func TestCodeBuddyCBCPartialThenCompleteUsage(t *testing.T) {
 	assert.Equal(t, 120, res2.Messages[1].OutputTokens)
 	assert.Equal(t, 100, res2.Messages[1].ContextTokens)
 	assert.JSONEq(t, `{"input_tokens":100,"output_tokens":120,"reasoning_tokens":40}`, string(res2.Messages[1].TokenUsage))
+
+	// Split standalone model-usage records (reasoning before output) merge
+	// before deciding whether to emit a single hidden usage row.
+	splitStandalonePath := filepath.Join(dir, "projects", "p", "split-standalone.jsonl")
+	writeCodeBuddyJSONL(t, splitStandalonePath,
+		`{"id":"u1","type":"message","role":"user","timestamp":1793000000001,"content":"go"}`,
+		`{"id":"mu-r","parentId":"u1","type":"model-usage","timestamp":1793000000002,"providerData":{"agent":"cli","conversationRequestId":"req-3","messageId":"m3","stepSeq":1,"model":"glm-5.1","rawUsage":{"completion_thinking_tokens":40}}}`,
+		`{"id":"mu-o","parentId":"u1","type":"model-usage","timestamp":1793000000003,"providerData":{"agent":"cli","conversationRequestId":"req-3","messageId":"m3","stepSeq":1,"model":"glm-5.1","rawUsage":{"completion_tokens":120}}}`,
+	)
+	res3, ok, err := parseCodeBuddyCBCFile(t.Context(), codebuddyCBCParseInput{path: splitStandalonePath, project: "p"})
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Len(t, res3.Messages, 2)
+	assert.True(t, res3.Messages[1].IsSystem)
+	assert.Equal(t, 120, res3.Messages[1].OutputTokens)
+	assert.JSONEq(t, `{"output_tokens":120,"reasoning_tokens":40}`, string(res3.Messages[1].TokenUsage))
 }
 
 func TestCodeBuddyProviderWatchRootsAndScopedDiscovery(t *testing.T) {

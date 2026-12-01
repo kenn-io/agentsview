@@ -12104,6 +12104,18 @@ func (e *Engine) reconcileProviderHistoryContext(
 		}
 	} else {
 		switch agent {
+		case parser.AgentCodeBuddy:
+			stored, err := e.historyStore().GetSessionFull(ctx, candidate.Session.ID)
+			if err != nil {
+				return ingest.HistoryResult{}, err
+			}
+			if stored != nil && stored.FilePath != nil &&
+				ingest.RestoresPersistedToolResults(parser.AgentCodeBuddy, *stored.FilePath) {
+				// An older 4.x manifest must never overwrite an archived 5.x
+				// transcript with the same session ID, even after the 5.x file
+				// is removed from disk.
+				return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
+			}
 		case parser.AgentOpenClaw:
 			path := candidate.Parsed.Session.File.Path
 			_, _, sqliteMember := parser.ParseVirtualSourcePathForBase(path, "openclaw-agent.sqlite")

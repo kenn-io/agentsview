@@ -25,6 +25,7 @@ var (
 	_ StreamingDiscoverer       = (*codebuddyProvider)(nil)
 	_ ScopedStreamingDiscoverer = (*codebuddyProvider)(nil)
 	_ WatchRootPlanner          = (*codebuddyProvider)(nil)
+	_ ParseSourceSizer          = (*codebuddyProvider)(nil)
 )
 
 type codebuddyProviderFactory struct {
@@ -203,6 +204,19 @@ func (p *codebuddyProvider) Fingerprint(
 		return p.cbc.Fingerprint(ctx, source)
 	}
 	return p.legacy.Fingerprint(ctx, source)
+}
+
+func (p *codebuddyProvider) ParseSourceSize(
+	ctx context.Context, source SourceRef,
+) (int64, error) {
+	if !p.isCBC(source) {
+		return 0, ErrUseDefaultParseSourceSize
+	}
+	path, ok := p.cbc.pathFromSource(source)
+	if !ok {
+		return 0, errors.New("codebuddy source path unavailable")
+	}
+	return claudeLayoutParseSourceSize(ctx, []string{path})
 }
 
 func (p *codebuddyProvider) Parse(

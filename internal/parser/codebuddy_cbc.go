@@ -416,7 +416,7 @@ func codebuddyStripImagePaths(text string) string {
 // standalone model-usage items attached to that path. It also reports when a
 // trailing resend-fork-notice rewinds the active path to empty.
 func codebuddyCBCReplay(items []codebuddyCBCItem) ([]int, bool) {
-	var hasCompacted, hasParent, hasFilter, hasResend bool
+	var hasCompacted, hasParent, hasFilter bool
 	for _, it := range items {
 		if it.logicalParentID != "" && it.parentID == "" {
 			hasCompacted = true
@@ -427,57 +427,81 @@ func codebuddyCBCReplay(items []codebuddyCBCItem) ([]int, bool) {
 		if it.providerData().Get("contentFilterNotice").Bool() {
 			hasFilter = true
 		}
-		if it.itemType == "resend-fork-notice" {
-			hasResend = true
-		}
 	}
 
 	var path []int
-	// A trailing resend notice means the user rewound without sending a new prompt.
-	trailingResend := false
-	for _, it := range slices.Backward(items) {
-		if it.itemType == "resend-fork-notice" {
-			trailingResend = true
-			if it.parentID != "" {
-				path = codebuddyActiveHistory(items, it.parentID, hasCompacted)
-			}
-			break
-		}
-		if !it.custom() {
-			break
-		}
-	}
 	lastResend := codebuddyLastResendIndex(items)
-	if !trailingResend {
-		switch {
-		case !hasParent && hasResend:
-			for i := lastResend + 1; i < len(items); i++ {
-				if !items[i].custom() {
-					path = append(path, i)
-				}
-			}
-		case !hasParent || (!hasFilter && !hasResend):
-			path = make([]int, 0, len(items))
-			for i, it := range items {
-				if !it.custom() {
-					path = append(path, i)
-				}
-			}
-		default:
-			path = codebuddyActiveHistory(items, codebuddyColdStartTarget(items), hasCompacted)
+	trailingResend := false
+	if lastResend >= 0 {
+		// Split around the final rewind notice so links in discarded history
+		// before it cannot alter how an unlinked replacement suffix replays.
+		var prefix []int
+		if noticeParent := items[lastResend].parentID; noticeParent != "" {
+			prefix = codebuddyActiveHistory(items[:lastResend], noticeParent, hasCompacted)
 		}
+		var suffix []int
+		suffixHasLinks := false
+		suffixLeaf := ""
+		for i := lastResend + 1; i < len(items); i++ {
+			it := items[i]
+			if it.parentID != "" || it.logicalParentID != "" {
+				suffixHasLinks = true
+			}
+			if !it.custom() {
+				suffix = append(suffix, i)
+				if it.id != "" {
+					suffixLeaf = it.id
+				}
+			}
+		}
+		switch {
+		case len(suffix) == 0:
+			trailingResend = true
+			path = prefix
+		case suffixHasLinks && suffixLeaf != "":
+			path = codebuddyActiveHistory(items, suffixLeaf, hasCompacted)
+		default:
+			path = slices.Concat(prefix, suffix)
+		}
+	} else if !hasParent || !hasFilter {
+		path = make([]int, 0, len(items))
+		for i, it := range items {
+			if !it.custom() {
+				path = append(path, i)
+			}
+		}
+	} else {
+		path = codebuddyActiveHistory(items, codebuddyColdStartTarget(items), hasCompacted)
 	}
 
 	trailingEmptyRewind := trailingResend && len(path) == 0
 	onPath := make(map[string]bool, len(path))
+	onPathUsage := make(map[string]bool, len(path))
 	for _, idx := range path {
 		if items[idx].id != "" {
 			onPath[items[idx].id] = true
 		}
+		if key := codebuddyUsageIdentity(items[idx].providerData()); key != "" {
+			onPathUsage[key] = true
+		}
 	}
 	out := slices.Clone(path)
 	for i, it := range items {
-		if it.itemType == "model-usage" && ((it.parentID == "" && !trailingResend && i > lastResend) || onPath[it.parentID]) {
+		if it.itemType != "model-usage" {
+			continue
+		}
+		if it.parentID != "" {
+			if onPath[it.parentID] {
+				out = append(out, i)
+			}
+			continue
+		}
+		// Unparented model-usage records attach if they supplement a retained
+		// response's billing identity, or if they belong to the active segment
+		// (whole file when there is no rewind, or the post-rewind suffix).
+		if key := codebuddyUsageIdentity(it.providerData()); key != "" && onPathUsage[key] {
+			out = append(out, i)
+		} else if lastResend < 0 || (!trailingResend && i > lastResend) {
 			out = append(out, i)
 		}
 	}
@@ -576,11 +600,6 @@ type codebuddyCBCBuilt struct {
 	subagentCalls map[string]string
 }
 
-type codebuddyClaimedUsage struct {
-	msgIdx int
-	usage  codebuddyCBCUsage
-}
-
 type codebuddyCBCBuilder struct {
 	persisted       codebuddyPersistedOutputs
 	taskAssignment  int
@@ -593,7 +612,8 @@ type codebuddyCBCBuilder struct {
 	currentUsage    codebuddyCBCUsage
 	hasCurrentUsage bool
 	currentUsageKey string
-	usageByKey      map[string]codebuddyClaimedUsage
+	mergedUsage     map[string]codebuddyCBCUsage
+	claimedUsage    map[string]bool
 }
 
 func buildCodeBuddyCBCMessages(
@@ -609,7 +629,8 @@ func buildCodeBuddyCBCMessages(
 		taskAssignment: taskAssignment,
 		hasTask:        hasTask,
 		built:          codebuddyCBCBuilt{subagentCalls: map[string]string{}},
-		usageByKey:     map[string]codebuddyClaimedUsage{},
+		mergedUsage:    collectCodeBuddyCBCUsage(items, indexes),
+		claimedUsage:   map[string]bool{},
 	}
 	for n, idx := range indexes {
 		if err := contextErrEvery(ctx, n); err != nil {
@@ -624,6 +645,29 @@ func buildCodeBuddyCBCMessages(
 		b.built.messages[i].Ordinal = i
 	}
 	return b.built, nil
+}
+
+// collectCodeBuddyCBCUsage merges all partial usage observations per billing
+// identity across the replayed path before messages are emitted, so partial
+// counts arriving in any order combine cleanly and clamp once on apply.
+func collectCodeBuddyCBCUsage(items []codebuddyCBCItem, indexes []int) map[string]codebuddyCBCUsage {
+	merged := map[string]codebuddyCBCUsage{}
+	for _, idx := range indexes {
+		pd := items[idx].providerData()
+		key := codebuddyUsageIdentity(pd)
+		if key == "" {
+			continue
+		}
+		u, ok := codebuddyCBCUsageFrom(pd)
+		if !ok {
+			continue
+		}
+		if prev, exists := merged[key]; exists {
+			u = mergeCodeBuddyCBCUsage(prev, u)
+		}
+		merged[key] = u
+	}
+	return merged
 }
 
 func (b *codebuddyCBCBuilder) observeTime(ts time.Time) {
@@ -828,35 +872,29 @@ func (b *codebuddyCBCBuilder) addResult(ctx context.Context, it codebuddyCBCItem
 }
 
 func (b *codebuddyCBCBuilder) addUsage(it codebuddyCBCItem) {
-	pd := it.providerData()
-	u, ok := codebuddyCBCUsageFrom(pd)
-	if !ok || b.current == nil {
+	if b.current == nil {
 		return
 	}
+	pd := it.providerData()
 	key := codebuddyUsageIdentity(pd)
 	if key != "" {
-		if claimed, exists := b.usageByKey[key]; exists {
-			merged := mergeCodeBuddyCBCUsage(claimed.usage, u)
-			claimed.usage = merged
-			b.usageByKey[key] = claimed
-			if claimed.msgIdx >= 0 {
-				merged.apply(&b.built.messages[claimed.msgIdx])
-			} else {
-				b.currentUsage = merged
-				b.hasCurrentUsage = true
-				merged.apply(b.current)
-			}
+		if b.claimedUsage[key] || b.hasCurrentUsage {
 			return
 		}
-		if b.hasCurrentUsage {
+		u, ok := b.mergedUsage[key]
+		if !ok {
 			return
 		}
-		b.usageByKey[key] = codebuddyClaimedUsage{msgIdx: -1, usage: u}
+		b.claimedUsage[key] = true
 		b.currentUsage = u
 		b.hasCurrentUsage = true
 		b.currentUsageKey = key
 		u.apply(b.current)
 		b.current.SourceUUID = key
+		return
+	}
+	u, ok := codebuddyCBCUsageFrom(pd)
+	if !ok {
 		return
 	}
 	if b.hasCurrentUsage {
@@ -873,15 +911,14 @@ func (b *codebuddyCBCBuilder) addUsage(it codebuddyCBCItem) {
 func (b *codebuddyCBCBuilder) addStandaloneUsage(it codebuddyCBCItem, pd gjson.Result, u codebuddyCBCUsage) {
 	key := codebuddyUsageIdentity(pd)
 	if key != "" {
-		if claimed, exists := b.usageByKey[key]; exists {
-			merged := mergeCodeBuddyCBCUsage(claimed.usage, u)
-			claimed.usage = merged
-			b.usageByKey[key] = claimed
-			if claimed.msgIdx >= 0 {
-				merged.apply(&b.built.messages[claimed.msgIdx])
-			}
+		if b.claimedUsage[key] {
 			return
 		}
+		merged, ok := b.mergedUsage[key]
+		if !ok {
+			return
+		}
+		u = merged
 	}
 	msg := ParsedMessage{
 		Role:       RoleAssistant,
@@ -892,7 +929,7 @@ func (b *codebuddyCBCBuilder) addStandaloneUsage(it codebuddyCBCItem, pd gjson.R
 	u.apply(&msg)
 	if row, ok := codebuddyUsageOnlyMessage(msg); ok {
 		if key != "" {
-			b.usageByKey[key] = codebuddyClaimedUsage{msgIdx: len(b.built.messages), usage: u}
+			b.claimedUsage[key] = true
 		}
 		b.built.messages = append(b.built.messages, row)
 	}
@@ -947,7 +984,6 @@ func (b *codebuddyCBCBuilder) flush() {
 	}
 	msg := *b.current
 	b.current = nil
-	usageKey := b.currentUsageKey
 	b.currentUsage = codebuddyCBCUsage{}
 	b.hasCurrentUsage = false
 	b.currentUsageKey = ""
@@ -973,21 +1009,12 @@ func (b *codebuddyCBCBuilder) flush() {
 	if msg.Content == "" {
 		row, ok := codebuddyUsageOnlyMessage(msg)
 		if !ok {
-			if usageKey != "" {
-				delete(b.usageByKey, usageKey)
-			}
 			return
 		}
 		msg = row
 	}
 	if msg.StopReason == "" && len(msg.ToolCalls) == 0 && dialogue != "" {
 		msg.StopReason = "end_turn"
-	}
-	if usageKey != "" {
-		if claimed, exists := b.usageByKey[usageKey]; exists {
-			claimed.msgIdx = len(b.built.messages)
-			b.usageByKey[usageKey] = claimed
-		}
 	}
 	b.built.messages = append(b.built.messages, msg)
 }

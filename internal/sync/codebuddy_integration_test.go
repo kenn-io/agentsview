@@ -269,3 +269,57 @@ func TestSyncCodeBuddyCBCTruncatedFirstLineAndEmptyRewind(t *testing.T) {
 	require.Len(t, msgs, 1)
 	assert.Equal(t, "Fresh prompt", msgs[0].Content)
 }
+
+func TestSyncCodeBuddyCBC5xWinsOver4xAfterDelete(t *testing.T) {
+	home := t.TempDir()
+	cbcPath := filepath.Join(home, "projects", "-workspace-demo", "conv_shared.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(cbcPath), 0o755))
+	cbcBody := `{"id":"u1","type":"message","role":"user","timestamp":1793000000001,"sessionId":"conv_shared","cwd":"/workspace/demo","content":"4x turn"}` + "\n" +
+		`{"id":"u2","parentId":"u1","type":"message","role":"user","timestamp":1793000000002,"content":"5x extended turn"}` + "\n"
+	require.NoError(t, os.WriteFile(cbcPath, []byte(cbcBody), 0o600))
+
+	for _, tc := range []struct {
+		id, text string
+	}{
+		{id: "conv_shared", text: "stale 4x turn"},
+		{id: "conv_legacy_only", text: "legacy only turn"},
+	} {
+		dir := filepath.Join(home, "history", "ws_1", tc.id)
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, "messages"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "index.json"), []byte(`{"messages":[{"id":"m1"}]}`), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "messages", "m1.json"), []byte(`{"role":"user","message":{"content":[{"type":"text","text":"`+tc.text+`"}]}}`), 0o600))
+	}
+
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentCodeBuddy: {home}},
+		Machine:   "test",
+	})
+	t.Cleanup(engine.Close)
+
+	require.Equal(t, 2, engine.SyncAll(t.Context(), nil).Synced)
+
+	// Delete the 5.x transcript while the older same-ID 4.x manifest stays on disk.
+	require.NoError(t, os.Remove(cbcPath))
+	engine.SyncAll(t.Context(), nil)
+
+	// Archived 5.x session is preserved and never downgraded by the stale 4.x copy.
+	sharedSess, err := database.GetSessionFull(t.Context(), "codebuddy:conv_shared")
+	require.NoError(t, err)
+	require.NotNil(t, sharedSess)
+	require.NotNil(t, sharedSess.FilePath)
+	assert.Equal(t, ".jsonl", filepath.Ext(*sharedSess.FilePath))
+	sharedMsgs, err := database.GetMessages(t.Context(), "codebuddy:conv_shared", 0, 100, true)
+	require.NoError(t, err)
+	require.Len(t, sharedMsgs, 2)
+	assert.Equal(t, "5x extended turn", sharedMsgs[1].Content)
+
+	// Unconverted 4.x-only sessions still import and update normally.
+	legacyMsgPath := filepath.Join(home, "history", "ws_1", "conv_legacy_only", "messages", "m1.json")
+	require.NoError(t, os.WriteFile(legacyMsgPath, []byte(`{"role":"user","message":{"content":[{"type":"text","text":"updated legacy turn"}]}}`), 0o600))
+	engine.SyncAll(t.Context(), nil)
+	legacyMsgs, err := database.GetMessages(t.Context(), "codebuddy:conv_legacy_only", 0, 100, true)
+	require.NoError(t, err)
+	require.Len(t, legacyMsgs, 1)
+	assert.Equal(t, "updated legacy turn", legacyMsgs[0].Content)
+}
