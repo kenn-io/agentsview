@@ -2080,6 +2080,7 @@
   "settings_github_saving": "저장 중...",
   "settings_github_save_token": "토큰 저장",
   "settings_embeddings_title": "시맨틱 임베딩",
+  "settings_embeddings_status_label": "상태",
   "settings_embeddings_description": "내용을 기준으로 세션을 찾습니다.",
   "settings_embeddings_loading": "임베딩 상태를 불러오는 중...",
   "settings_embeddings_unavailable": "이 서버에서는 시맨틱 검색 임베딩을 사용할 수 없습니다.",

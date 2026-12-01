@@ -2148,6 +2148,7 @@
   "settings_github_saving": "保存中...",
   "settings_github_save_token": "トークンの保存",
   "settings_embeddings_title": "埋め込み",
+  "settings_embeddings_status_label": "状態",
   "settings_embeddings_description": "内容に基づいてセッションを検索します。",
   "settings_embeddings_loading": "埋め込みステータスの読み込み中...",
   "settings_embeddings_unavailable": "このサーバーではセマンティック検索の埋め込みは利用できません。",

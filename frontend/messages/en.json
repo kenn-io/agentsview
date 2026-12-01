@@ -2177,6 +2177,7 @@
   "settings_github_saving": "Saving...",
   "settings_github_save_token": "Save token",
   "settings_embeddings_title": "Embeddings",
+  "settings_embeddings_status_label": "Status",
   "settings_embeddings_description": "Find sessions by what they're about.",
   "settings_embeddings_loading": "Loading embeddings status...",
   "settings_embeddings_unavailable": "Semantic search embeddings are not available on this server.",

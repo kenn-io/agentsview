@@ -4,9 +4,11 @@
   import { ApiError } from "../../api/runtime.js";
   import { getLocale, m } from "../../i18n/index.js";
 
-  let { status, hint = false, onchange = () => {} }: {
+  let { status, hint = false, name, onchange = () => {} }: {
     status: VectorBuildStatus | null;
     hint?: boolean;
+    // Row label; a page already titled "Search by meaning" passes a shorter one.
+    name?: string;
     onchange?: () => void;
   } = $props();
   let error = $state<string | null>(null);
@@ -22,7 +24,7 @@
   const shownBytes = $derived(setup?.provider === "built-in" ? (setup.missing_bytes ?? 0) : 0);
   const downloadLabel = $derived(m.meaning_download({ size: formatSize(setup?.missing_bytes ?? 0, getLocale()) }));
   const labels = $derived({
-    name: m.meaning_name(), off: m.meaning_off(),
+    name: name ?? m.meaning_name(), off: m.meaning_off(),
     on: m.meaning_on(),
     ollama: m.meaning_ollama(),
     turningOn: m.meaning_turning_on(), turnOn: m.meaning_turn_on(),

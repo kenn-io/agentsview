@@ -2166,6 +2166,7 @@
   "settings_github_saving": "Yadda saxlanılır...",
   "settings_github_save_token": "Tokeni yadda saxla",
   "settings_embeddings_title": "Semantik vektorlar",
+  "settings_embeddings_status_label": "Vəziyyət",
   "settings_embeddings_description": "Mövzusuna görə sessiyaları tapın.",
   "settings_embeddings_loading": "Semantik vektorların vəziyyəti yüklənir...",
   "settings_embeddings_unavailable": "Bu serverdə semantik axtarış vektorları əlçatan deyil.",
