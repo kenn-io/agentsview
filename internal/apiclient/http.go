@@ -51,12 +51,27 @@ type httpTransport struct {
 }
 
 func (c httpTransport) Do(ctx context.Context, req *http.Request) (*http.Response, error) {
+	if c.redact {
+		ctx = context.WithValue(ctx, sameOriginKey{}, true)
+	}
 	response, err := c.Client.Do(req.WithContext(ctx))
 	ObserveArchiveFreshness(ctx, response)
 	if err != nil && c.redact {
 		err = &originError{origin: originOf(req.URL), err: err}
 	}
 	return response, err
+}
+
+type sameOriginKey struct{}
+
+// SameOriginResponse reports whether response came from a NewSameOriginHTTPClient
+// request, whose errors must not show the request path or response body.
+func SameOriginResponse(response *http.Response) bool {
+	if response == nil || response.Request == nil {
+		return false
+	}
+	marked, _ := response.Request.Context().Value(sameOriginKey{}).(bool)
+	return marked
 }
 
 // originError names only the target's origin. The wrapped error keeps its

@@ -54,6 +54,9 @@ type httpStatusError struct {
 	path       string
 	statusCode int
 	body       []byte
+	// sameOrigin hides path and body from Error; HTTPErrorDetails still
+	// classifies from them.
+	sameOrigin bool
 }
 
 type sessionRefreshNotStartedError struct{ error }
@@ -64,6 +67,9 @@ func (e *sessionRefreshNotStartedError) Is(target error) bool {
 }
 
 func (e *httpStatusError) Error() string {
+	if e.sameOrigin {
+		return fmt.Sprintf("%s request: HTTP %d", e.method, e.statusCode)
+	}
 	return fmt.Sprintf(
 		"%s %s: HTTP %d: %s", e.method, e.path, e.statusCode, e.body,
 	)
@@ -1861,7 +1867,7 @@ func serviceResponseError(response *http.Response, body []byte, err error) error
 		}
 		return nil
 	default:
-		return &httpStatusError{method: response.Request.Method, path: response.Request.URL.RequestURI(), statusCode: response.StatusCode, body: body}
+		return &httpStatusError{method: response.Request.Method, path: response.Request.URL.RequestURI(), statusCode: response.StatusCode, body: body, sameOrigin: apiclient.SameOriginResponse(response)}
 	}
 }
 
