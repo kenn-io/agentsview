@@ -382,15 +382,12 @@ func TestHTTPSyncFullArchiveExtractsOnlyManifestFetchSet(t *testing.T) {
 
 func TestPrepareHTTPSyncReportsManifestComparisonBeforeTransfer(t *testing.T) {
 	remote := newMirrorTestRemote(t)
+	remote.targets.InstallationID = "fedcba9876543210fedcba9876543210"
 	remote.writeSession(t, "a.jsonl",
 		time.Date(2026, 7, 8, 10, 0, 0, 0, time.UTC), "session a")
 	_, hs := newMirrorSync(t, remote, t.TempDir())
 	var progress []syncpkg.Progress
-	hs.Progress = func(p syncpkg.Progress) {
-		if !p.Warning {
-			progress = append(progress, p)
-		}
-	}
+	hs.Progress = func(p syncpkg.Progress) { progress = append(progress, p) }
 
 	prepared, err := hs.Prepare(t.Context())
 	require.NoError(t, err)

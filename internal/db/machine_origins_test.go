@@ -21,10 +21,7 @@ func recordRemoteOrigin(t *testing.T, database *DB, host, identity string) {
 	require.NoError(t, err)
 }
 
-// A remote host's own archive reports its sessions under its installation
-// identity. The collector must name the same origin, or a consumer that keeps
-// one copy per originating machine counts the host's activity twice.
-func TestRemoteMachineOriginNamesReportingSnapshots(t *testing.T) {
+func TestRecordRemoteMachineOriginWarnsOnlyWithoutIdentityOrAlias(t *testing.T) {
 	for _, tt := range []struct {
 		name, host, identity, stateKey string
 		warn                           bool
@@ -34,7 +31,7 @@ func TestRemoteMachineOriginNamesReportingSnapshots(t *testing.T) {
 		{name: "valid", host: "devbox", identity: testRemoteInstallation},
 		{name: "recorded origin", host: "devbox", stateKey: MachineOriginKeyPrefix},
 		{name: "adopted alias", host: "devbox", stateKey: MachineAliasKeyPrefix},
-		{name: "local with valid identity", host: "local", identity: testRemoteInstallation},
+		{name: "local without identity", host: "local"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			d := testDB(t)
@@ -46,6 +43,12 @@ func TestRemoteMachineOriginNamesReportingSnapshots(t *testing.T) {
 			assert.Equal(t, tt.warn, warn)
 		})
 	}
+}
+
+// A remote host's own archive reports its sessions under its installation
+// identity. The collector must name the same origin, or a consumer that keeps
+// one copy per originating machine counts the host's activity twice.
+func TestRemoteMachineOriginNamesReportingSnapshots(t *testing.T) {
 	tests := []struct {
 		name     string
 		reported string

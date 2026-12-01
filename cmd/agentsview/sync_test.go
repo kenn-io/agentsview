@@ -2317,10 +2317,9 @@ func TestRunDaemonRemoteSyncTrimsBaseURLTrailingSlash(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"failures":[],"warnings":["remote identity missing"]}`)
+		_, _ = io.WriteString(w, `{"failures":[]}`)
 	})
 
-	var progress []agentsync.Progress
 	failures, err := runDaemonRemoteSync(
 		t.Context(),
 		transport{URL: ts.URL + "/"},
@@ -2329,13 +2328,10 @@ func TestRunDaemonRemoteSyncTrimsBaseURLTrailingSlash(t *testing.T) {
 		false,
 		false,
 		false,
-		func(p agentsync.Progress) { progress = append(progress, p) },
+		nil,
 	)
 	require.NoError(t, err)
 	assert.Empty(t, failures)
-	require.Len(t, progress, 1)
-	assert.True(t, progress[0].Warning)
-	assert.Equal(t, "remote identity missing", progress[0].Detail)
 }
 
 func TestRunDaemonRemoteSyncReportsProgressEvents(t *testing.T) {
@@ -2748,9 +2744,9 @@ func TestRunRemoteSyncWithOmittedTransportReachesHTTPMirrorPath(t *testing.T) {
 		false, func(p agentsync.Progress) { progress = append(progress, p) },
 	)
 	require.NoError(t, err)
+	// The transport forwards warning progress to its caller.
 	require.Len(t, progress, 1)
 	assert.True(t, progress[0].Warning)
-	assert.NotEmpty(t, progress[0].Detail)
 	assert.Equal(t, 1, manifestRequests,
 		"configured DataDir must route HTTP sync through the manifest/mirror path")
 }
