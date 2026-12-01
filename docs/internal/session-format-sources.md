@@ -5540,25 +5540,44 @@ schemas keep their existing ordering behavior.
   `step` oneof holds the body: `user_input` 19 (`items` 3 → `text` 1,
   `user_response` 2), `planner_response` 20 (`response` 1, `thinking` 3,
   `tool_calls` 7 as `ChatToolCall` with `id` 1, `name` 2, `arguments_json` 3),
-  `error_message` 24 (`error` 3 → `user_error_message` 1), `system_message`
-  114 (`message` 1), and `generic` 140 (`result` 2 → `result` 1, the tool's
-  output). A step that ran a call repeats that call in `metadata.tool_call`.
-  Agentsview reads these fields by number and shows nothing for a body it
-  does not read. When Antigravity clears steps it keeps their bodies but
-  drops the planner's `tool_calls`; the call is restored from the tool step's
-  `metadata.tool_call`. Data version 198 reparses `antigravity` and
+  `error_message` 24 (`error` 3 → `user_error_message` 1), `checkpoint` 30
+  (`user_requests` 19, `session_summary` 5, a compaction summary),
+  `system_message` 114 (`message` 1), and `generic` 140 (`result` 2 →
+  `result` 1, the tool's output). A slash command in a prompt is an `items`
+  entry of its own (`item` 2 → `slash_command` 27 → `info` 1 → `name` 1) and
+  is written as `/name`. A step that ran a call repeats that call in
+  `metadata.tool_call`. Agentsview reads these fields by number and shows
+  nothing for a body it does not read.
+- **Cleared steps (checked 2026-12-01):** Antigravity clears old steps'
+  content from the database (status `CLEARED`) while the brain transcript
+  keeps it. In one local conversation it cleared the output of 531 tool
+  steps, the thinking of 122 planner steps, the planners' `tool_calls`, and
+  the body of 38 system messages. Prompts and planner replies stayed. Each
+  lost call is restored from the tool step's `metadata.tool_call`, and every
+  other gap is filled from the brain transcript line with the same
+  `step_index`; content the database holds always wins. Across 185 local
+  conversations this restores 532 calls and fills 561 tool outputs, leaving
+  35 cancelled commands with no output anywhere. A step with a body this
+  decoder does not read, such as an older build's typed tool body, is filled
+  the same way. Data version 198 reparses `antigravity` and
   `antigravity-cli` sources in place.
 
 - **Agentsview:** `internal/parser/antigravity.go`,
   `internal/parser/antigravity_proto.go`,
   `internal/parser/antigravity_brain_transcript.go`, and
-  `internal/parser/antigravity_provider.go`. The database decode is the
-  transcript whenever it yields one; the trajectory sidecar and the brain
-  transcript stand in only when it does not.
+  `internal/parser/antigravity_provider.go`. The database decode, with
+  brain transcript fills, is the transcript whenever the database decodes
+  on its own. A trajectory sidecar that covers every step wins instead when
+  the database yields nothing or holds steps that neither the decoder nor a
+  fill could read. Otherwise the sidecar and the brain transcript stand in
+  only when the database yields nothing, and a brain transcript that cannot
+  be read fails the parse only then.
   [agentsview#3135](https://github.com/kenn-io/agentsview/issues/3135) reports
   `USER_INPUT` field 19 → 3 → 1 as typed text and 19 → 3 → 2 → 27 → 1 → 2 as
   the skill expansion; the schema names these `items[].text` and a scope
-  item, and the parser takes the first text item. The brain transcript needs
+  item, and the parser takes the first text item with any slash commands
+  before it. In the 133 local prompts with two text items, the second was
+  always T3 Code's `<runtime_info>` wrapper. The brain transcript needs
   no protobuf decoding: it is
   line-delimited JSON with named fields, verified 2026-09-26 against
   transcripts two Antigravity builds wrote, and it is read as untrusted
@@ -5745,10 +5764,9 @@ schemas keep their existing ordering behavior.
   of the call the database names, falls back to call order when no database
   is readable, and strips leading `Created At:`/`Completed At:` lines whose
   value is a timestamp. The transcript leaves out
-  `CORTEX_STEP_TYPE_ERROR_MESSAGE` (17) steps, such as quota errors, and the
-  bodies of 38 cleared system messages were missing from one local database
-  but present in its transcript. Since the database decodes by schema, the
-  transcript is read only when the database yields no transcript.
+  `CORTEX_STEP_TYPE_ERROR_MESSAGE` (17) steps, such as quota errors, and
+  names no call IDs, so with a database it supplies only the content of
+  cleared steps, as described under the `antigravity` entry.
 - **Change detection (checked 2026-10-20):** SQLite's
   [WAL-index format](https://sqlite.org/walformat.html#the_wal_index_or_shm_file)
   describes `-shm` as a transient index rather than database content.

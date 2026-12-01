@@ -35,18 +35,17 @@ import (
 // planner step that makes several calls is followed by one such step per call
 // in call order. Such a step is the call's result, not model prose, so it
 // becomes a tool result paired with its call. The transcript names no call
-// IDs. When the conversation's SQLite database is available, its steps supply
-// them: planner_response.tool_calls[].id on the planner step and
-// metadata.tool_call.id on the step that ran the call. Without the database,
-// results pair with the pending calls in order.
+// IDs, so results pair with the pending calls in order.
 //
 // This matters because a conversation's own stream, conversations/<uuid>.pb,
 // is AES-encrypted: without the key it holds nothing this parser can read,
 // while the brain transcript beside it is plaintext and carries the user's
 // turns, the model's turns, its reasoning and its tool calls. So the
 // transcript is a session source of its own whenever there is no
-// conversations/<uuid>.db for the same conversation, and a companion of that
-// database's session when there is one.
+// conversations/<uuid>.db for the same conversation. When there is one, the
+// database is the record, and its session takes from this transcript only the
+// content of steps the database left empty, such as the output of a cleared
+// tool step (see fillAntigravityDBStepsFromBrain).
 //
 // Trust posture (SECURITY.md, "Imports and new readers"): the transcript is
 // untrusted structured input. The read is size-capped, unknown sources and
@@ -225,7 +224,6 @@ func antigravityBrainToolCalls(calls gjson.Result) []ParsedToolCall {
 			continue
 		}
 		out = append(out, ParsedToolCall{
-			ToolUseID: call.Get("id").Str,
 			ToolName:  name,
 			Category:  NormalizeToolCategory(name),
 			InputJSON: call.Get("args").Raw,
@@ -304,31 +302,16 @@ func isAntigravityTimingLine(line string) bool {
 	return false
 }
 
-// takeAntigravityBrainResultID removes and returns the pending call a tool
-// output belongs to: the call the database names when it is pending, and
-// otherwise the oldest pending call.
-func takeAntigravityBrainResultID(pending *[]string, named string) string {
-	at := 0
-	if named != "" {
-		if i := slices.Index(*pending, named); i >= 0 {
-			at = i
-		}
-	}
-	id := (*pending)[at]
-	*pending = slices.Delete(*pending, at, at+1)
-	return id
-}
-
 // collectAntigravityBrainTranscriptSteps reads the transcript at path and
-// renders its steps. toolIDs, keyed by step index, may be nil.
+// renders its steps.
 func collectAntigravityBrainTranscriptSteps(
-	path string, toolIDs map[int]antigravityStepToolIDs,
+	path string,
 ) ([]antigravityBrainTranscriptStep, error) {
 	entries, err := readAntigravityBrainTranscript(path)
 	if err != nil {
 		return nil, err
 	}
-	return renderAntigravityBrainTranscriptSteps(entries, toolIDs), nil
+	return renderAntigravityBrainTranscriptSteps(entries), nil
 }
 
 // renderAntigravityBrainTranscriptSteps renders one step-indexed message per
@@ -338,7 +321,6 @@ func collectAntigravityBrainTranscriptSteps(
 // message of its own so its text is not lost.
 func renderAntigravityBrainTranscriptSteps(
 	entries []antigravityBrainTranscriptEntry,
-	toolIDs map[int]antigravityStepToolIDs,
 ) []antigravityBrainTranscriptStep {
 	steps := make([]antigravityBrainTranscriptStep, 0, len(entries))
 	// pending holds the IDs of the latest planner step's calls that have no
@@ -347,9 +329,10 @@ func renderAntigravityBrainTranscriptSteps(
 	for _, entry := range entries {
 		stepIndex := int(entry.stepIndex)
 		if isAntigravityBrainToolOutput(entry) && len(pending) > 0 {
-			id := takeAntigravityBrainResultID(
-				&pending, toolIDs[stepIndex].result,
-			)
+			// The transcript names no call IDs; outputs follow their calls
+			// in call order.
+			id := pending[0]
+			pending = pending[1:]
 			output := antigravityToolOutputText(entry.content)
 			raw, _ := json.Marshal(output)
 			steps = append(steps, antigravityBrainTranscriptStep{
@@ -373,18 +356,11 @@ func renderAntigravityBrainTranscriptSteps(
 		toolCalls := slices.Clone(entry.toolCalls)
 		if entry.source == "MODEL" && !isAntigravityBrainToolOutput(entry) {
 			// A new model turn: outputs that follow belong to its calls.
-			dbIDs := toolIDs[stepIndex].calls
 			pending = pending[:0]
 			for i := range toolCalls {
-				switch {
-				case toolCalls[i].ToolUseID != "":
-				case len(dbIDs) == len(toolCalls) && dbIDs[i] != "":
-					toolCalls[i].ToolUseID = dbIDs[i]
-				default:
-					toolCalls[i].ToolUseID = fmt.Sprintf(
-						"agy-brain-%d-%d", stepIndex, i,
-					)
-				}
+				toolCalls[i].ToolUseID = fmt.Sprintf(
+					"agy-brain-%d-%d", stepIndex, i,
+				)
 				pending = append(pending, toolCalls[i].ToolUseID)
 			}
 		} else if isAntigravityBrainToolOutput(entry) {
@@ -429,11 +405,9 @@ func renderAntigravityBrainTranscriptSteps(
 
 // collectAntigravityBrainTranscriptMessages renders one message per logged
 // step, in step order. Ordinals are assigned by the caller's own ordering
-// pass when the messages join a database session. toolIDs may be nil.
-func collectAntigravityBrainTranscriptMessages(
-	path string, toolIDs map[int]antigravityStepToolIDs,
-) ([]ParsedMessage, error) {
-	steps, err := collectAntigravityBrainTranscriptSteps(path, toolIDs)
+// pass when the messages join a database session.
+func collectAntigravityBrainTranscriptMessages(path string) ([]ParsedMessage, error) {
+	steps, err := collectAntigravityBrainTranscriptSteps(path)
 	if err != nil {
 		return nil, err
 	}
@@ -454,7 +428,7 @@ func parseAntigravityBrainTranscriptSession(
 	if err != nil {
 		return nil, nil, fmt.Errorf("stat %s: %w", path, err)
 	}
-	messages, err := collectAntigravityBrainTranscriptMessages(path, nil)
+	messages, err := collectAntigravityBrainTranscriptMessages(path)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -509,4 +483,137 @@ func parseAntigravityBrainTranscriptSession(
 	}
 	accumulateMessageTokenUsage(sess, messages)
 	return sess, messages, nil
+}
+
+// fillAntigravityDBStepsFromBrain fills in, from the brain transcript line
+// with the same step_index, content a database step lacks. Antigravity clears
+// old steps' content from the database to save context while the transcript
+// keeps it, and older builds store tool output in typed bodies this decoder
+// does not read. Only gaps are filled; content the database holds always wins.
+// A step filled here no longer counts as unread.
+func fillAntigravityDBStepsFromBrain(
+	result *antigravityStepLoadResult,
+	entries []antigravityBrainTranscriptEntry,
+) {
+	if len(entries) == 0 {
+		return
+	}
+	byStep := make(map[int]antigravityBrainTranscriptEntry, len(entries))
+	for _, entry := range entries {
+		byStep[int(entry.stepIndex)] = entry
+	}
+	changed := false
+	for i := range result.steps {
+		step := &result.steps[i]
+		entry, ok := byStep[step.idx]
+		if !ok || (entry.content == "" && entry.thinking == "") {
+			continue
+		}
+		if fillAntigravityDBStep(step, entry) {
+			step.unread = false
+			changed = true
+		}
+	}
+	if changed {
+		result.rebuildMessages()
+	}
+}
+
+// fillAntigravityDBStep fills one step's gaps from its transcript line and
+// reports whether it changed anything.
+func fillAntigravityDBStep(
+	step *antigravityLoadedStep, entry antigravityBrainTranscriptEntry,
+) bool {
+	msg := &step.msg
+	prior := *msg
+	switch {
+	case step.decoded && len(msg.ToolResults) == 1:
+		// A tool result the database kept no output for.
+		if msg.ToolResults[0].ContentLength > 0 || !isAntigravityBrainToolOutput(entry) {
+			return false
+		}
+		output := antigravityToolOutputText(entry.content)
+		raw, err := json.Marshal(output)
+		if err != nil || output == "" {
+			return false
+		}
+		msg.ToolResults[0].ContentRaw = string(raw)
+		msg.ToolResults[0].ContentLength = len(output)
+		return true
+	case step.decoded && msg.Role == RoleAssistant:
+		// A model turn whose text or thinking was cleared.
+		filled := false
+		if msg.ThinkingText == "" && entry.thinking != "" {
+			msg.ThinkingText = entry.thinking
+			msg.HasThinking = true
+			filled = true
+		}
+		if entry.content != "" && msg.Content == antigravityToolHeaders(msg.ToolCalls) {
+			msg.Content = entry.content
+			msg.ContentLength = len(msg.Content)
+			filled = true
+		}
+		return filled
+	case step.decoded:
+		return false
+	case step.ranCall.ToolUseID != "":
+		// A tool step whose output the decoder could not read.
+		if !isAntigravityBrainToolOutput(entry) {
+			return false
+		}
+		output := antigravityToolOutputText(entry.content)
+		raw, err := json.Marshal(output)
+		if err != nil || output == "" {
+			return false
+		}
+		*msg = ParsedMessage{
+			Role:      RoleUser,
+			Timestamp: step.createdAt,
+			ToolResults: []ParsedToolResult{{
+				ToolUseID:     step.ranCall.ToolUseID,
+				ContentRaw:    string(raw),
+				ContentLength: len(output),
+			}},
+		}
+	default:
+		// A step that showed nothing, such as a cleared system message.
+		role, isSystem := roleForAntigravityBrainSource(entry.source)
+		if role == RoleAssistant && entry.stepType != antigravityBrainPlannerResponseType {
+			// Tool output with no call to pair with.
+			role, isSystem = RoleUser, true
+		}
+		if role == RoleSystem {
+			role = RoleUser
+		}
+		content := entry.content
+		if isAntigravityBrainToolOutput(entry) {
+			content = antigravityToolOutputText(content)
+		}
+		if content == "" && entry.thinking == "" {
+			return false
+		}
+		timestamp := step.createdAt
+		if timestamp.IsZero() {
+			timestamp = entry.createdAt
+		}
+		*msg = ParsedMessage{
+			Role:          role,
+			IsSystem:      isSystem,
+			Content:       content,
+			ContentLength: len(content),
+			ThinkingText:  entry.thinking,
+			HasThinking:   entry.thinking != "",
+			Timestamp:     timestamp,
+		}
+	}
+	// Generation metadata the database attached to this step stays.
+	msg.Model = prior.Model
+	msg.ReasoningEffort = prior.ReasoningEffort
+	msg.ContextTokens, msg.HasContextTokens = prior.ContextTokens, prior.HasContextTokens
+	msg.OutputTokens, msg.HasOutputTokens = prior.OutputTokens, prior.HasOutputTokens
+	if msg.Timestamp.IsZero() {
+		msg.Timestamp = entry.createdAt
+	}
+	step.decoded = true
+	return true
 }

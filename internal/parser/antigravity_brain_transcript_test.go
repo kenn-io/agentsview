@@ -379,9 +379,8 @@ func TestAntigravityEncryptedStreamsStayUnstored(t *testing.T) {
 }
 
 // TestRenderAntigravityBrainToolOutputs pins how tool outputs, which the brain
-// logs as MODEL steps, pair with their calls. A conversation with no database
-// pairs them in call order with IDs derived from the step. The database's IDs
-// win when present, and an output with no pending call keeps its text.
+// logs as MODEL steps, pair with their calls: in call order, with IDs derived
+// from the step. An output with no pending call keeps its text.
 func TestRenderAntigravityBrainToolOutputs(t *testing.T) {
 	planner := antigravityBrainTranscriptEntry{
 		stepIndex: 3, source: "MODEL", stepType: "PLANNER_RESPONSE",
@@ -399,7 +398,6 @@ func TestRenderAntigravityBrainToolOutputs(t *testing.T) {
 	tests := []struct {
 		name        string
 		entries     []antigravityBrainTranscriptEntry
-		toolIDs     map[int]antigravityStepToolIDs
 		wantCalls   []string
 		wantResults [][2]string // tool use ID, output text
 		wantProse   []string    // content of messages without tool results
@@ -412,18 +410,6 @@ func TestRenderAntigravityBrainToolOutputs(t *testing.T) {
 			wantProse:   []string{"[Read: read_file]\n[Bash: run_command]"},
 		},
 		{
-			name:    "database IDs override call order",
-			entries: []antigravityBrainTranscriptEntry{planner, output(4, "exit 0"), output(5, "file text")},
-			toolIDs: map[int]antigravityStepToolIDs{
-				3: {calls: []string{"call_read", "call_run"}},
-				4: {result: "call_run"},
-				5: {result: "call_read"},
-			},
-			wantCalls:   []string{"call_read", "call_run"},
-			wantResults: [][2]string{{"call_run", "exit 0"}, {"call_read", "file text"}},
-			wantProse:   []string{"[Read: read_file]\n[Bash: run_command]"},
-		},
-		{
 			name:      "output without a pending call stays visible",
 			entries:   []antigravityBrainTranscriptEntry{output(4, "stray output")},
 			wantProse: []string{"stray output"},
@@ -431,7 +417,7 @@ func TestRenderAntigravityBrainToolOutputs(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			steps := renderAntigravityBrainTranscriptSteps(tt.entries, tt.toolIDs)
+			steps := renderAntigravityBrainTranscriptSteps(tt.entries)
 			var calls []string
 			var results [][2]string
 			var prose []string
