@@ -142,11 +142,9 @@ func (s *Server) humaChangeStream(
 	}}, nil
 }
 
-// initializeChangeStreamMessages builds the conversation index when the
-// archive has never had one, so a subscriber receives message changes without
-// a separate initialization step. The daemon owns the writer, so it runs the
-// same one-time build as the conversation export. Heartbeats continue while it
-// runs. It returns false when the stream must end.
+// initializeChangeStreamMessages finishes a cold or interrupted conversation
+// index before replay. Heartbeats continue while the daemon builds it. It
+// returns false when the stream must end.
 func (s *Server) initializeChangeStreamMessages(
 	ctx context.Context, local *db.DB, stream *SSEStream, heartbeat <-chan time.Time,
 ) bool {
@@ -160,7 +158,14 @@ func (s *Server) initializeChangeStreamMessages(
 		return false
 	}
 	if active {
-		return true
+		pending, err := local.ConversationExportPending(ctx)
+		if err != nil {
+			sendChangeStreamError(stream, err)
+			return false
+		}
+		if !pending {
+			return true
+		}
 	}
 	// The build serves every subscriber and later exports, so a subscriber
 	// that disconnects must not cancel it; the server's lifetime bounds it.
