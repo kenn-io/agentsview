@@ -84,11 +84,11 @@ func captureTree(ctx context.Context, source, target string, binding RootSpec) (
 			missingIdentity = unavailable
 			directoryIdentities[dir] = missingIdentity
 		}
-		info, err := captureEntryInfo(root, sourceName, entry, missingIdentity)
+		info, identity, err := captureEntryInfo(root, sourceName, entry, missingIdentity)
 		if err != nil {
 			return err
 		}
-		file, err := captureRootFile(ctx, root, sourceName, destination, binding.ID, name, info)
+		file, err := captureRootFile(ctx, root, sourceName, destination, binding.ID, name, info, identity)
 		if err != nil {
 			return fmt.Errorf("capture %s: %w", name, err)
 		}
@@ -98,11 +98,16 @@ func captureTree(ctx context.Context, source, target string, binding RootSpec) (
 	return files, omitted, err
 }
 
-func captureEntryInfo(root *os.Root, name string, entry fs.DirEntry, missingIdentity bool) (os.FileInfo, error) {
-	if missingIdentity {
-		return root.Lstat(name)
+func captureEntryInfo(root *os.Root, name string, entry fs.DirEntry, missingIdentity bool) (os.FileInfo, os.FileInfo, error) {
+	info, err := entry.Info()
+	if err != nil {
+		return nil, nil, err
 	}
-	return entry.Info()
+	if missingIdentity {
+		identity, err := root.Lstat(name)
+		return info, identity, err
+	}
+	return info, info, nil
 }
 
 func credentialCaptureName(name string) bool {
@@ -125,10 +130,10 @@ func captureFile(ctx context.Context, source, target, rootID, name string, info 
 		return CaptureFile{}, err
 	}
 	defer root.Close()
-	return captureRootFile(ctx, root, filepath.Base(source), target, rootID, name, info)
+	return captureRootFile(ctx, root, filepath.Base(source), target, rootID, name, info, info)
 }
 
-func captureRootFile(ctx context.Context, root *os.Root, source, target, rootID, name string, info os.FileInfo) (CaptureFile, error) {
+func captureRootFile(ctx context.Context, root *os.Root, source, target, rootID, name string, info, identity os.FileInfo) (CaptureFile, error) {
 	f, err := root.Open(source)
 	if err != nil {
 		return CaptureFile{}, err
@@ -138,13 +143,14 @@ func captureRootFile(ctx context.Context, root *os.Root, source, target, rootID,
 	if err != nil {
 		return CaptureFile{}, err
 	}
-	if !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+	if !opened.Mode().IsRegular() || !os.SameFile(identity, opened) {
 		return CaptureFile{}, errors.New("source changed before capture")
 	}
 	method := "copy"
 	wantHash := ""
 	if isSQLiteFile(f) {
 		method = "sqlite-online-backup"
+		info = identity
 		if err := rawcapture.SnapshotSQLite(ctx, filepath.Join(root.Name(), source), target, opened); err != nil {
 			return CaptureFile{}, err
 		}
