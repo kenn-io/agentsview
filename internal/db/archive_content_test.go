@@ -1524,7 +1524,7 @@ func TestStartFolderFollowsArchiveContentPolicy(t *testing.T) {
 	}{
 		{config.ArchiveContentFull, "/first/Desktop"},
 		{config.ArchiveContentTranscripts, "/first/Desktop"},
-		{config.ArchiveContentUsage, ""},
+		{config.ArchiveContentUsage, "/first/Desktop"},
 	} {
 		t.Run(string(tc.policy), func(t *testing.T) {
 			d := testSessionExportDB(t)
@@ -1543,7 +1543,7 @@ func TestStartFolderFollowsArchiveContentPolicy(t *testing.T) {
 	}
 }
 
-func TestUsageCopyDropsStartFolder(t *testing.T) {
+func TestUsageCopyKeepsStartFolder(t *testing.T) {
 	for _, trashed := range []bool{false, true} {
 		t.Run(fmt.Sprintf("trashed=%t", trashed), func(t *testing.T) {
 			ctx := t.Context()
@@ -1566,7 +1566,7 @@ func TestUsageCopyDropsStartFolder(t *testing.T) {
 			require.NoError(t, err)
 			var start, cwd string
 			require.NoError(t, destination.getReader().QueryRowContext(ctx, `SELECT start_cwd, cwd FROM sessions WHERE id='copied'`).Scan(&start, &cwd))
-			assert.Empty(t, start)
+			assert.Equal(t, "/private/start", start)
 			assert.Equal(t, "/current", cwd)
 		})
 	}

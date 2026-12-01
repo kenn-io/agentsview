@@ -18636,10 +18636,17 @@ func TestStartFoldersExportAndUsageOnlyResync(t *testing.T) {
 	result, err = env.db.ExportSessionSummaries(ctx, db.SessionExportOptions{StartFolders: true})
 	require.NoError(t, err)
 	require.Len(t, result.Rows, 2)
-	for _, row := range result.Rows {
+	folders = []string{result.Rows[0].StartFolder, result.Rows[1].StartFolder}
+	assert.ElementsMatch(t, []string{"/first/Desktop", "/second/Desktop"}, folders)
+	unflagged, err := env.db.ExportSessionSummaries(ctx, db.SessionExportOptions{})
+	require.NoError(t, err)
+	for _, row := range unflagged.Rows {
 		assert.Empty(t, row.StartFolder)
 	}
-	var retained int
-	require.NoError(t, env.db.Reader().QueryRowContext(ctx, `SELECT count(*) FROM sessions WHERE start_cwd <> ''`).Scan(&retained))
-	assert.Zero(t, retained)
+	changes, err = env.db.ExportConversationChanges(ctx, db.ConversationExportOptions{})
+	require.NoError(t, err)
+	encoded, err = json.Marshal(changes)
+	require.NoError(t, err)
+	assert.NotContains(t, string(encoded), "/first/Desktop")
+	assert.NotContains(t, string(encoded), "/second/Desktop")
 }
