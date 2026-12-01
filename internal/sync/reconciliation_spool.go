@@ -518,19 +518,15 @@ func (spool *reconciliationSpool) RetainAlternatives() {
 }
 
 func (spool *reconciliationSpool) addAlternative(ctx context.Context, candidate reconciliationCandidate, version uint8, payload []byte) error {
-	_, err := spool.db.ExecContext(ctx, `
-		INSERT INTO alternatives SELECT * FROM candidates WHERE provider = ? AND identity = ? AND NOT EXISTS (
-			SELECT 1 FROM alternatives WHERE provider = ? AND identity = ? AND path = candidates.path
-		);
-	`, string(candidate.Provider), candidate.Identity, string(candidate.Provider), candidate.Identity)
+	_, err := spool.db.ExecContext(ctx, `INSERT INTO alternatives SELECT * FROM candidates WHERE provider = ? AND identity = ?`,
+		string(candidate.Provider), candidate.Identity)
 	if err != nil {
 		return err
 	}
-	_, err = spool.db.ExecContext(ctx, `INSERT INTO alternatives SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (
-		SELECT 1 FROM alternatives WHERE provider = ? AND identity = ? AND path = ?
-	)`, string(candidate.Provider), candidate.Identity, candidate.Path, candidate.StoredPath, candidate.MemberIdentity,
+	_, err = spool.db.ExecContext(ctx, `INSERT INTO alternatives VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		string(candidate.Provider), candidate.Identity, candidate.Path, candidate.StoredPath, candidate.MemberIdentity,
 		candidate.WatchRoot, candidate.Machine, candidate.Project, version, payload, candidate.Preference1,
-		candidate.Preference2, candidate.Preference3, string(candidate.Provider), candidate.Identity, candidate.Path)
+		candidate.Preference2, candidate.Preference3)
 	return err
 }
 
