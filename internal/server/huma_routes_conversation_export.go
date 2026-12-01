@@ -31,14 +31,19 @@ func (s *Server) humaInitializeConversationExport(
 	if !ok {
 		return nil, apiError(http.StatusNotImplemented, "not available in remote mode")
 	}
-	initialized, err := local.EnsureConversationExportInitialized(ctx)
+	// The build serves later exports, so a caller leaving must not cancel it.
+	buildCtx := context.WithoutCancel(ctx)
+	if s.baseCtx != nil {
+		buildCtx = s.baseCtx
+	}
+	initialized, err := local.EnsureConversationExportInitialized(buildCtx)
 	if err != nil {
 		if handled := handleHumaReadOnly(err); handled != nil {
 			return nil, handled
 		}
 		return nil, internalError("initialize conversation export", err)
 	}
-	databaseID, err := local.GetOrCreateDatabaseID(ctx)
+	databaseID, err := local.GetOrCreateDatabaseID(buildCtx)
 	if err != nil {
 		return nil, internalError("initialize conversation export", err)
 	}

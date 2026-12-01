@@ -1,8 +1,10 @@
 package server_test
 
 import (
+	"context"
 	"encoding/json/v2"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -40,4 +42,37 @@ func TestInitializeConversationExportBuildsProjectionOnce(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
 	assert.False(t, response.Initialized, "an active archive is not rebuilt")
+}
+
+func TestInitializeConversationExportFinishesAfterCallerLeaves(t *testing.T) {
+	te := setup(t)
+	te.seedSession(t, "chat", "alpha", 1)
+	require.NoError(t, te.db.InsertMessages(t.Context(), []db.Message{{
+		SessionID: "chat", Role: "assistant", Content: "Saved reply", SourceUUID: "reply-one",
+	}}))
+	reader, err := db.OpenReadOnly(t.Context(), te.db.Path())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reader.Close()) })
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/export/conversations/initialize", nil)
+	w := httptest.NewRecorder()
+	te.handler.ServeHTTP(w, req)
+
+	active, err := te.db.ConversationExportActive(t.Context())
+	require.NoError(t, err)
+	require.True(t, active)
+	page, err := reader.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
+	require.NoError(t, err)
+	require.Len(t, page.Changes, 1)
+	assert.Equal(t, "assistant", page.Changes[0].Role)
+
+	w = te.requestJSON(t, http.MethodPost, "/api/v1/export/conversations/initialize", "")
+	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+	var response struct {
+		Initialized bool `json:"initialized"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+	assert.False(t, response.Initialized)
 }
