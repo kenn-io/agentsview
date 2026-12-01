@@ -86,13 +86,30 @@ func TestDBCompactResultJSONNewline(t *testing.T) {
 	require.Equal(t, byte('\n'), output.Bytes()[output.Len()-1])
 }
 
-func TestRequestDBCompactRejectsEmptySuccess(t *testing.T) {
-	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer endpoint.Close()
-
-	_, err := requestDBCompact(t.Context(), transport{URL: endpoint.URL}, "", db.CompactOptions{})
-
-	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+func TestRequestDBCompactResponse(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		name := "empty success"
+		if stream {
+			name = "SSE stream"
+		}
+		t.Run(name, func(t *testing.T) {
+			endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				require.Contains(t, r.Header.Get("Accept"), "text/event-stream")
+				if stream {
+					w.Header().Set("Content-Type", "text/event-stream")
+					_, _ = io.WriteString(w, "event: progress\ndata: {\"phase\":\"building\",\"bytes\":5,\"total_bytes\":10}\n\nevent: done\ndata: {\"reclaimed_bytes\":42,\"duration_millis\":7}\n\n")
+				}
+			}))
+			defer endpoint.Close()
+			var phases []string
+			result, err := requestDBCompact(t.Context(), transport{URL: endpoint.URL}, "", db.CompactOptions{Progress: func(p db.CompactProgress) { phases = append(phases, p.Phase) }})
+			if !stream {
+				require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, []string{"building"}, phases)
+			require.Equal(t, int64(42), result.ReclaimedBytes)
+		})
+	}
 }

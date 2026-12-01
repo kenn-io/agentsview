@@ -9,7 +9,7 @@ import (
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
 
-func TestForegroundCompactRunnerReturnsPopulatedResult(t *testing.T) {
+func TestForegroundCompactRunnerResultAndBusy(t *testing.T) {
 	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "sessions.db"))
 	require.NoError(t, err)
 	defer database.Close()
