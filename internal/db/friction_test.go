@@ -388,6 +388,10 @@ func TestReplaceSessionFrictionAtRevisionRejectsDerivedInputChanges(t *testing.T
 			query: `UPDATE sessions SET agent = 'codex' WHERE id = ?`,
 		},
 		{
+			name:  "data version",
+			query: `UPDATE sessions SET data_version = data_version + 1 WHERE id = ?`,
+		},
+		{
 			name:  "context pressure",
 			query: `UPDATE sessions SET context_pressure_max = 0.75 WHERE id = ?`,
 		},
@@ -434,6 +438,42 @@ func TestReplaceSessionFrictionAtRevisionRejectsDerivedInputChanges(t *testing.T
 			require.Empty(t, current.FrictionRulesVersion,
 				"a rejected snapshot must remain eligible for a later backfill")
 		})
+	}
+}
+
+func TestSetSessionDataVersionFriction(t *testing.T) {
+	for _, batch := range []bool{false, true} {
+		d := testDB(t)
+		for _, tc := range []struct {
+			agent    string
+			from, to int
+			want     string
+		}{
+			{"claude", 197, 198, ""},
+			{"claude", 0, 198, ""},
+			{"claude", 198, 197, ""},
+			{"claude", 198, 198, friction.RulesVersion},
+			{"claude", 196, 197, friction.RulesVersion},
+			{"gemini", 197, 198, friction.RulesVersion},
+		} {
+			id := tc.agent + "-" + strconv.Itoa(tc.from) + "-" + strconv.Itoa(tc.to)
+			t.Run("batch="+strconv.FormatBool(batch)+"/"+id, func(t *testing.T) {
+				ctx := t.Context()
+				_, err := d.getWriter().Exec(ctx, `INSERT INTO sessions(id, project, agent, data_version, friction_rules_version)
+					VALUES (?, 'project', ?, ?, ?)`, id, tc.agent, tc.from, friction.RulesVersion)
+				require.NoError(t, err)
+				if batch {
+					require.NoError(t, d.SetSessionDataVersionsContext(ctx, []string{id}, tc.to))
+				} else {
+					require.NoError(t, d.SetSessionDataVersion(ctx, id, tc.to))
+				}
+				s, err := d.GetSessionFull(ctx, id)
+				require.NoError(t, err)
+				require.NotNil(t, s)
+				assert.Equal(t, tc.to, s.DataVersion)
+				assert.Equal(t, tc.want, s.FrictionRulesVersion)
+			})
+		}
 	}
 }
 

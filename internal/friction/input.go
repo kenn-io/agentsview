@@ -73,7 +73,7 @@ const (
 )
 
 // outcomes decides whether to file this call and whether it repairs an earlier one.
-func (c RawToolCall) outcomes(agent string, failed bool) (bool, repairOutcome) {
+func (c RawToolCall) outcomes(agent string, failed, ambiguousEmpty bool) (bool, repairOutcome) {
 	switch c.EventStatus {
 	case "failed", "error", "errored", "denied", "cancelled":
 		return failed || agent == string(parser.AgentTraeX), repairFailed
@@ -93,6 +93,10 @@ func (c RawToolCall) outcomes(agent string, failed bool) (bool, repairOutcome) {
 	}
 	if c.LastEventContent == "" && c.EventContentLength != 0 {
 		return failed, repairUnknown // stripped by storage policy
+	}
+	if ambiguousEmpty && c.EventStatus == "" && c.LastEventContent == "" {
+		// Older archives recorded missing results just like silent completions.
+		return failed, repairUnknown
 	}
 	if c.Category == "Bash" || (c.Category == "" && parser.NormalizeToolCategory(c.ToolName) == "Bash") {
 		if (c.EventSource == "function_call_output" || c.EventSource == "custom_tool_call_output") && parser.IsCodexFormatAgent(parser.AgentType(agent)) {
@@ -226,10 +230,8 @@ func codexExecOutcome(text string, failed bool) (repairOutcome, bool) {
 	if failed {
 		return repairFailed, true
 	}
-	for _, run := range runs {
-		if runHasNegativeResult(run) {
-			return repairFailed, true
-		}
+	if slices.ContainsFunc(runs, runHasNegativeResult) {
+		return repairFailed, true
 	}
 	return repairPassed, true
 }
@@ -286,7 +288,7 @@ func codexRunOutcome(run []string) (repairOutcome, bool) {
 	}
 	outcome, recognized := repairPassed, false
 	for _, seg := range parser.CodexTextSegments(run) {
-		joined := strings.Join(seg, "")
+		joined := strings.TrimRightFunc(strings.Join(seg, ""), unicode.IsSpace)
 		offset := 0
 		wsEnd := 0
 		lastTrim := -1
@@ -333,14 +335,16 @@ func hasCodexHeaderPrefix(s string) bool {
 		strings.HasPrefix(s, "Script running with cell ID")
 }
 
-// codexHeaderPrefix bounds header regex input to at most 5 lines / 1 KiB.
+// codexHeaderPrefix bounds header matching to five lines or 1 KiB plus lookahead.
 func codexHeaderPrefix(s string) string {
 	const maxBytes = 1024
-	if len(s) > maxBytes {
+	orig := s
+	truncated := len(s) > maxBytes
+	if truncated {
 		s = s[:maxBytes]
 	}
 	lines := 0
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		if s[i] == '\n' {
 			lines++
 			if lines == 5 {
@@ -348,7 +352,18 @@ func codexHeaderPrefix(s string) string {
 			}
 		}
 	}
-	return s
+	if !truncated {
+		return s
+	}
+	// Preserve a real line ending at the cut. Otherwise keep the next byte
+	// for word boundaries and prevent a synthetic end-of-string match.
+	if orig[maxBytes] == '\n' {
+		return orig[:maxBytes+1]
+	}
+	if strings.HasPrefix(orig[maxBytes:], "\r\n") {
+		return orig[:maxBytes+2]
+	}
+	return orig[:maxBytes+1] + "\x00"
 }
 
 func codexHeaderOutcome(text string) (repairOutcome, bool) {
@@ -432,6 +447,9 @@ func (c RawToolCall) repairInput(agent string) string {
 
 // BuildOptions tunes BuildSessionInput.
 type BuildOptions struct {
+	// EmptyResultStatusAmbiguous marks archives where a missing result and
+	// an explicit silent completion both have empty content and status.
+	EmptyResultStatusAmbiguous bool
 	// RedactedToolRenderings prefers the redacted rendering when
 	// stripping tool calls from assistant text (storage policies that
 	// drop tool inputs store the redacted form).
@@ -510,7 +528,7 @@ func BuildSessionInput(subjectID string, dims Dims, isSubAgent bool, msgs []RawM
 		if c.EventStatus != "" && c.LastEventContent != "" {
 			text = c.LastEventContent
 		}
-		failed, outcome := c.outcomes(dims.Agent, signals.IsFailure(c.row()))
+		failed, outcome := c.outcomes(dims.Agent, signals.IsFailure(c.row()), opts.EmptyResultStatusAmbiguous)
 		in.Messages = append(in.Messages, Message{
 			Ordinal: c.MessageOrdinal, Role: "tool", Text: text,
 			Failed: failed, Passed: outcome == repairPassed, InputJSON: c.repairInput(dims.Agent),

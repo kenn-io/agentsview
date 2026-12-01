@@ -231,13 +231,14 @@ func (db *DB) ReplaceSessionFrictionAtRevision(
 		currentRevision, currentParent    sql.NullString
 		currentRelationship, currentAgent string
 		currentPressure                   sql.NullFloat64
+		currentDataVersion                int
 	)
 	err = tx.QueryRowContext(ctx,
 		`SELECT transcript_revision, parent_session_id, relationship_type,
-		        agent, context_pressure_max
+		        agent, context_pressure_max, data_version
 		 FROM sessions WHERE id = ?`, expected.ID,
 	).Scan(&currentRevision, &currentParent, &currentRelationship,
-		&currentAgent, &currentPressure)
+		&currentAgent, &currentPressure, &currentDataVersion)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -259,7 +260,7 @@ func (db *DB) ReplaceSessionFrictionAtRevision(
 	}
 	if currentRevision.String != expectedRevision || !parentMatches ||
 		currentRelationship != expected.RelationshipType ||
-		currentAgent != expected.Agent || !pressureMatches {
+		currentAgent != expected.Agent || currentDataVersion != expected.DataVersion || !pressureMatches {
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE sessions
 			SET friction_rules_version = '',

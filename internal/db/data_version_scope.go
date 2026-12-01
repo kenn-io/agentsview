@@ -10,6 +10,10 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
+// retryEvidenceDataVersion names the scope that started recording unknown
+// status for missing/null tool results.
+const retryEvidenceDataVersion = 198
+
 // dataVersionScopes maps a parser data version to the providers whose stored
 // output it changes. A declared version reparses those providers' sources in
 // place; an undeclared version requires a full rebuild.
@@ -86,7 +90,23 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	195:                         {},
 	196:                         {parser.AgentClaude},
 	197:                         {parser.AgentClaude, parser.AgentCodex}, // Observe touched repositories while checkouts exist.
-	198:                         {parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate, parser.AgentAmp, parser.AgentCursor, parser.AgentOpenClaude, parser.AgentFactory, parser.AgentIflow, parser.AgentOpenClaw, parser.AgentQClaw, parser.AgentDevin, parser.AgentOpenHands, parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter, parser.AgentCodexCloud, parser.AgentCrush},
+	retryEvidenceDataVersion:    {parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate, parser.AgentAmp, parser.AgentCursor, parser.AgentOpenClaude, parser.AgentFactory, parser.AgentIflow, parser.AgentOpenClaw, parser.AgentQClaw, parser.AgentDevin, parser.AgentOpenHands, parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter, parser.AgentCodexCloud, parser.AgentCrush},
+}
+
+func retryEvidenceAffectedAgents() []parser.AgentType {
+	var agents []parser.AgentType
+	for _, provider := range dataVersionScopes[retryEvidenceDataVersion] {
+		agents = append(agents, parser.ProviderStoredAgents(provider)...)
+	}
+	slices.Sort(agents)
+	return slices.Compact(agents)
+}
+
+// SessionHasAmbiguousEmptyToolResults reports whether an archived session
+// predates explicit unknown status for missing/null results from its parser.
+func SessionHasAmbiguousEmptyToolResults(agent string, sessionDataVersion int) bool {
+	return sessionDataVersion < retryEvidenceDataVersion &&
+		slices.Contains(retryEvidenceAffectedAgents(), parser.AgentType(agent))
 }
 
 // firstScopedDataVersion is the oldest version that may be declared. Released

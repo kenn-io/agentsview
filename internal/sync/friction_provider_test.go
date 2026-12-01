@@ -1,8 +1,10 @@
 package sync
 
 import (
+	"database/sql"
 	"encoding/json/v2"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 
@@ -24,7 +26,12 @@ func checkProviderRepair(t *testing.T, e *Engine, d *db.DB, id string, fail int,
 	session, err := d.GetSessionFull(ctx, id)
 	require.NoError(t, err)
 	require.Equal(t, friction.RulesVersion, session.FrictionRulesVersion)
-	findings, err := d.SessionFrictionFindings(ctx, id)
+	return checkRepairFinding(t, d, id, fail, repair)
+}
+
+func checkRepairFinding(t *testing.T, d *db.DB, id string, fail int, repair *int) string {
+	t.Helper()
+	findings, err := d.SessionFrictionFindings(t.Context(), id)
 	require.NoError(t, err)
 	for _, f := range findings {
 		if f.Kind == "error" && f.MessageOrdinal != nil && *f.MessageOrdinal == fail {
@@ -41,6 +48,20 @@ func checkProviderRepair(t *testing.T, e *Engine, d *db.DB, id string, fail int,
 	return ""
 }
 
+func writeClaudeRetry(t *testing.T, dir, tool, content string) string {
+	t.Helper()
+	args := map[string]string{"command": "build"}
+	if tool == "Read" {
+		args = map[string]string{"file_path": "errors.txt"}
+	}
+	call := func(id, ts string) string {
+		return testjsonl.ClaudeAssistantJSON([]map[string]any{{"type": "tool_use", "name": tool, "id": id, "input": args}}, ts)
+	}
+	return writeFrictionClaudeSession(t, dir, "retry", call("a", "2026-09-16T01:00:04Z"),
+		`{"type":"user","timestamp":"2026-09-16T01:00:05Z","message":{"content":[{"type":"tool_result","tool_use_id":"a","is_error":true,"content":"missing file"}]}}`,
+		call("b", "2026-09-16T01:00:06Z"), `{"type":"user","timestamp":"2026-09-16T01:00:07Z","message":{"content":[{"type":"tool_result","tool_use_id":"b"`+content+`}]}}`)
+}
+
 func TestClaudeRepairPayload(t *testing.T) {
 	for _, tc := range []struct {
 		name, tool, content string
@@ -52,17 +73,68 @@ func TestClaudeRepairPayload(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fx := newFrictionFixture(t)
-			args := map[string]string{"command": "build"}
-			if tc.tool == "Read" {
-				args = map[string]string{"file_path": "errors.txt"}
-			}
-			call := func(id, ts string) string {
-				return testjsonl.ClaudeAssistantJSON([]map[string]any{{"type": "tool_use", "name": tc.tool, "id": id, "input": args}}, ts)
-			}
-			writeFrictionClaudeSession(t, fx.claudeDir, "retry", call("a", "2026-09-16T01:00:04Z"),
-				`{"type":"user","timestamp":"2026-09-16T01:00:05Z","message":{"content":[{"type":"tool_result","tool_use_id":"a","is_error":true,"content":"missing file"}]}}`,
-				call("b", "2026-09-16T01:00:06Z"), `{"type":"user","timestamp":"2026-09-16T01:00:07Z","message":{"content":[{"type":"tool_result","tool_use_id":"b"`+tc.content+`}]}}`)
+			writeClaudeRetry(t, fx.claudeDir, tc.tool, tc.content)
 			checkProviderRepair(t, fx.engine, fx.db, "retry", 4, tc.want)
+		})
+	}
+}
+
+func TestClaudeArchivedFrictionRetry(t *testing.T) {
+	for _, tc := range []struct {
+		name, content, status string
+		version               int
+		upgrade               bool
+		repair                *int
+	}{
+		{"legacy empty", `,"content":""`, "", 197, false, nil},
+		{"unversioned empty", `,"content":""`, "", 0, false, nil},
+		{"legacy output", `,"content":"ok"`, "", 197, false, new(6)},
+		{"legacy completed", `,"content":""`, "completed", 197, false, new(6)},
+		{"reparse silent completion", `,"content":""`, "", 197, true, nil},
+		{"current missing", "", "unknown", 198, false, nil},
+		{"current null", `,"content":null`, "unknown", 198, false, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			fx := newFrictionFixture(t)
+			path := writeClaudeRetry(t, fx.claudeDir, "Bash", tc.content)
+			require.Equal(t, 1, fx.engine.SyncAll(ctx, nil).Synced)
+			if !tc.upgrade {
+				require.NoError(t, os.Remove(path))
+			}
+			const retryEvent = " WHERE session_id = 'retry' AND tool_call_message_ordinal = 6"
+			if tc.status == "completed" {
+				// Model an archived event with independent completion evidence.
+				require.NoError(t, fx.db.Update(ctx, func(tx *sql.Tx) error {
+					_, err := tx.ExecContext(ctx, "UPDATE tool_result_events SET status = 'completed'"+retryEvent)
+					return err
+				}))
+			}
+			var status string
+			require.NoError(t, fx.db.Reader().QueryRow(ctx, "SELECT status FROM tool_result_events"+retryEvent).Scan(&status))
+			require.Equal(t, tc.status, status)
+			require.NoError(t, fx.db.SetSessionDataVersion(ctx, "retry", tc.version))
+			require.NoError(t, fx.db.UpdateSessionSignals(ctx, "retry", db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{RulesVersion: "friction-v3"}}))
+			backfill := func(want *int) *db.Session {
+				t.Helper()
+				_, err := fx.engine.BackfillFriction(ctx)
+				require.NoError(t, err)
+				s, err := fx.db.GetSessionFull(ctx, "retry")
+				require.NoError(t, err)
+				require.NotNil(t, s)
+				require.Equal(t, friction.RulesVersion, s.FrictionRulesVersion)
+				checkRepairFinding(t, fx.db, "retry", 4, want)
+				return s
+			}
+			old := backfill(tc.repair)
+			require.Equal(t, tc.version, old.DataVersion)
+			if tc.upgrade {
+				require.Equal(t, 1, fx.engine.SyncAll(ctx, nil).Synced)
+				current := backfill(new(6))
+				require.Equal(t, db.CurrentDataVersion(), current.DataVersion)
+				require.NotNil(t, old.TranscriptRevision)
+				require.Equal(t, old.TranscriptRevision, current.TranscriptRevision)
+			}
 		})
 	}
 }

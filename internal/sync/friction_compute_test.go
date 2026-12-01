@@ -737,6 +737,8 @@ func TestFrictionRepairEvidence(t *testing.T) {
 			msgs := []db.Message{{SessionID: id, Ordinal: 1, Role: "assistant", ToolCalls: []db.ToolCall{failure}}, {SessionID: id, Ordinal: 2, Role: "assistant", ToolCalls: []db.ToolCall{retry}}}
 			require.NoError(t, fx.db.UpsertSession(t.Context(), db.Session{ID: id, Agent: tc.agent, Machine: "local", Project: "p"}))
 			require.NoError(t, fx.db.ReplaceSessionMessages(t.Context(), id, msgs))
+			// These events model the current parser, including explicit silent results.
+			require.NoError(t, fx.db.SetSessionDataVersion(t.Context(), id, db.CurrentDataVersion()))
 			_, err := fx.engine.BackfillFriction(t.Context())
 			require.NoError(t, err)
 			findings, err := fx.db.SessionFrictionFindings(t.Context(), id)

@@ -42,9 +42,11 @@ func (e *Engine) recomputeFrictionFromDatabase(
 		fu = db.SkippedFriction()
 		if withinBudget {
 			projectedSession, msgs := store.ProjectSessionForStorage(*sess, msgs)
+			opts := e.frictionOptionsForDB(store)
+			opts.EmptyResultStatusAmbiguous = db.SessionHasAmbiguousEmptyToolResults(projectedSession.Agent, projectedSession.DataVersion)
 			fu, err = ingest.ComputeSessionFriction(
 				projectedSession, msgs, projectedSession.ContextPressureMax,
-				e.frictionOptionsForDB(store),
+				opts,
 			)
 			if err != nil {
 				// Detectors are deterministic, so a retry would fail the same way.

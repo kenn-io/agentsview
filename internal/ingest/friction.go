@@ -15,8 +15,9 @@ import (
 // FrictionOptions controls the rendering policy used when
 // deriving a session's friction findings.
 type FrictionOptions struct {
-	RedactedToolRenderings bool
-	Review                 func(friction.SessionInput) []friction.Signal
+	RedactedToolRenderings     bool
+	EmptyResultStatusAmbiguous bool
+	Review                     func(friction.SessionInput) []friction.Signal
 }
 
 // ComputeSessionFriction derives the deterministic findings from the same
@@ -39,8 +40,9 @@ func ComputeSessionFriction(
 	in := friction.BuildSessionInput(
 		s.ID, dims, FrictionIsSubAgent(s), raw, calls,
 		friction.BuildOptions{
-			RedactedToolRenderings: o.RedactedToolRenderings,
-			PressureMax:            pressureMax,
+			RedactedToolRenderings:     o.RedactedToolRenderings,
+			PressureMax:                pressureMax,
+			EmptyResultStatusAmbiguous: o.EmptyResultStatusAmbiguous,
 		},
 	)
 	review := o.Review
@@ -89,6 +91,15 @@ func ComputeSessionFriction(
 // Call it after provider-history reconciliation so the output describes the
 // final projected rows.
 func RefreshFriction(p *PreparedSession, options ContentOptions) error {
+	return refreshFriction(p, options, false)
+}
+
+// RefreshArchivedFriction recomputes findings using the stored parser version.
+func RefreshArchivedFriction(p *PreparedSession, options ContentOptions) error {
+	return refreshFriction(p, options, p != nil && db.SessionHasAmbiguousEmptyToolResults(p.Session.Agent, p.Session.DataVersion))
+}
+
+func refreshFriction(p *PreparedSession, options ContentOptions, ambiguousEmpty bool) error {
 	if p == nil {
 		return errors.New("refresh friction: nil prepared session")
 	}
@@ -99,7 +110,8 @@ func RefreshFriction(p *PreparedSession, options ContentOptions) error {
 		p.Friction, err = ComputeSessionFriction(
 			p.Session, p.Messages, p.Signals.ContextPressureMax,
 			FrictionOptions{
-				RedactedToolRenderings: options.ArchiveContent == config.ArchiveContentTranscripts,
+				EmptyResultStatusAmbiguous: ambiguousEmpty,
+				RedactedToolRenderings:     options.ArchiveContent == config.ArchiveContentTranscripts,
 			},
 		)
 		if err != nil {

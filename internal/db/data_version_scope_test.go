@@ -13,6 +13,24 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
+func TestSessionHasAmbiguousEmptyToolResults(t *testing.T) {
+	for _, tc := range []struct {
+		agent   string
+		version int
+		want    bool
+	}{
+		{"claude", 0, true},
+		{"claude", 197, true},
+		{"codex", 197, true},
+		{"crush", 197, true},
+		{"claude", 198, false},
+		{"gemini", 0, false},
+		{"gemini", 197, false},
+	} {
+		assert.Equal(t, tc.want, SessionHasAmbiguousEmptyToolResults(tc.agent, tc.version), "%s v%d", tc.agent, tc.version)
+	}
+}
+
 func TestScopedDataVersionProviders(t *testing.T) {
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentCodex}, ScopedDataVersionProviders(196, 197))
 	t.Cleanup(InstallDataVersionScopesForTest(map[int][]parser.AgentType{

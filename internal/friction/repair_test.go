@@ -11,7 +11,7 @@ import (
 )
 
 func (c RawToolCall) repairOutcome(agent string, failed bool) repairOutcome {
-	_, repair := c.outcomes(agent, failed)
+	_, repair := c.outcomes(agent, failed, false)
 	return repair
 }
 
@@ -198,7 +198,24 @@ func TestCodexRunningRetry(t *testing.T) {
 			EventSource: "function_call_output", ResultContent: output, LastEventContent: output,
 		}
 	}
+	blocks := func(parts ...string) string {
+		var out []map[string]string
+		for _, part := range parts {
+			out = append(out, map[string]string{"type": "text", "text": part})
+		}
+		raw, err := json.Marshal(out)
+		require.NoError(t, err)
+		return string(raw)
+	}
+	const success = `{"output":"","metadata":{"exit_code":0}}`
+	const suffix = "\nWall time: 1 second\nProcess exited with code 0\nOutput:"
+	chunk := "Chunk ID: " + strings.Repeat("a", 1024-len("Chunk ID: ")-len(suffix))
 	for _, middle := range []struct{ name, output string }{
+		// A recognized failure or running header must override the earlier zero exit.
+		{"split exit with trailing spaces", blocks(success, "Exit code: 1\nWall time: 0.1 seconds\n", "Output:   ")},
+		{"long running header", blocks(success, "Process run", "ning with session ID "+strings.Repeat("1", 1100))},
+		// A byte cut just after Output: must not hide the failing stdout.
+		{"truncated non-header", blocks("log", chunk, suffix+" trailing prose\nFAIL sample")},
 		{"session json", `{"output":"starting","session_id":17}`},
 		{"script cell", "Script running with cell ID g1\nWall time 30 seconds"},
 		{"script cell block", `[{"type":"input_text","text":"Script running with cell ID g1"}]`},
@@ -227,6 +244,30 @@ func TestCodexRunningRetry(t *testing.T) {
 func TestLegacyCloudCommandIdentity(t *testing.T) {
 	call := RawToolCall{ToolName: "shell_command", InputJSON: `{"command":"run x y","cwd":"/src"}`}
 	assert.Empty(t, call.repairInput("codex-cloud"))
+}
+
+func TestEmptyResultRepair(t *testing.T) {
+	for _, tc := range []struct {
+		name, content, status string
+		ambiguous             bool
+		want                  *int
+	}{
+		{"legacy empty", "", "", true, nil},
+		{"legacy output", "ok", "", true, new(2)},
+		{"legacy completed", "", "completed", true, new(2)},
+		{"current silent", "", "", false, new(2)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fail := RawToolCall{MessageOrdinal: 1, ToolName: "Bash", InputJSON: `{"command":"build"}`, EventSource: "tool_result", EventStatus: "error"}
+			retry := fail
+			fail.ResultContent = "command not found"
+			retry.MessageOrdinal, retry.EventStatus, retry.LastEventContent = 2, tc.status, tc.content
+			in := BuildSessionInput("retry", Dims{Agent: "claude"}, false, nil, []RawToolCall{fail, retry}, BuildOptions{EmptyResultStatusAmbiguous: tc.ambiguous})
+			got := DetectErrors(in.Messages, in.SubjectID)
+			require.Len(t, got, 1)
+			assert.Equal(t, tc.want, got[0].RepairOrdinal)
+		})
+	}
 }
 
 func TestErrorRepair(t *testing.T) {

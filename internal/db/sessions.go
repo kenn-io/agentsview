@@ -3121,19 +3121,32 @@ func (db *DB) GetSessionDataVersion(ctx context.Context, id string) int {
 func (db *DB) SetSessionDataVersion(ctx context.Context, id string, version int) error {
 	db.mu.Lock()
 	defer db.mu.Unlock()
-	_, err := db.getWriter().Exec(ctx,
-		`UPDATE sessions SET
-			data_version = ?,
-			local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-		 WHERE id = ?`,
-		version, id,
-	)
+	query, args := sessionDataVersionUpdate(version)
+	_, err := db.getWriter().Exec(ctx, query, append(args, id)...)
 	if err != nil {
 		return fmt.Errorf(
 			"setting data_version for %s: %w", id, err,
 		)
 	}
 	return nil
+}
+
+// Invalidate findings when the same rows acquire different retry semantics,
+// even if reparsing did not change the transcript revision.
+func sessionDataVersionUpdate(version int) (string, []any) {
+	agents := retryEvidenceAffectedAgents()
+	args := []any{version, retryEvidenceDataVersion}
+	for _, agent := range agents {
+		args = append(args, string(agent))
+	}
+	return `UPDATE sessions SET
+		data_version = ?1,
+		friction_rules_version = CASE
+			WHEN friction_rules_version <> '' AND (data_version < ?2) <> (?1 < ?2)
+			  AND agent IN (` + listPlaceholders(len(agents)) + `) THEN ''
+			ELSE friction_rules_version END,
+		local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+		WHERE id = ?`, args
 }
 
 // SetSessionDataVersions atomically stamps the parser data_version on every
@@ -3177,15 +3190,9 @@ func (db *DB) setSessionDataVersions(
 		return fmt.Errorf("beginning data version update: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	query, args := sessionDataVersionUpdate(version)
 	for _, id := range ids {
-		result, err := tx.ExecContext(
-			ctx,
-			`UPDATE sessions SET
-				data_version = ?,
-				local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-			 WHERE id = ?`,
-			version, id,
-		)
+		result, err := tx.ExecContext(ctx, query, append(args, id)...)
 		if err != nil {
 			return fmt.Errorf(
 				"setting data_version for %s: %w", id, err,
