@@ -868,6 +868,10 @@ func (p vanishedSourceProvider) DiscoverEach(ctx context.Context, yield func(par
 	return p.Provider.(parser.StreamingDiscoverer).DiscoverEach(ctx, yield)
 }
 
+func (p vanishedSourceProvider) DiscoverScopesEach(ctx context.Context, scopes []parser.ReconciliationScope, yield func(parser.SourceRef) error) error {
+	return p.Provider.(parser.ScopedStreamingDiscoverer).DiscoverScopesEach(ctx, scopes, yield)
+}
+
 func (p vanishedSourceProvider) removeAt(stage string, source parser.SourceRef) error {
 	if p.stage == stage && source.DisplayPath == p.path {
 		return os.Remove(p.path)
@@ -928,4 +932,42 @@ func TestSyncAllSkipsSourceDeletedAfterDiscovery(t *testing.T) {
 			assert.NotNil(t, survivor)
 		})
 	}
+}
+
+func TestStartupGapSkipsSourceDeletedAfterDiscovery(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	path := writeClaudeProjectSession(t, root, "project", "gone")
+	writeClaudeProjectSession(t, root, "project", "survivor")
+	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+	require.True(t, ok)
+	database := openTestDB(t)
+	cfg := EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local",
+		ProviderFactories: []parser.ProviderFactory{factory},
+	}
+	initial := NewEngine(t.Context(), database, cfg)
+	initialStats := initial.SyncAll(t.Context(), nil)
+	require.True(t, initialStats.ProcessingComplete())
+	initial.Close()
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	require.NoError(t, err)
+	_, err = file.WriteString("\n")
+	require.NoError(t, err)
+	require.NoError(t, file.Close())
+
+	cfg.ProviderFactories = []parser.ProviderFactory{vanishedSourceFactory{factory, path, "fingerprint"}}
+	engine := NewEngine(t.Context(), database, cfg)
+	t.Cleanup(engine.Close)
+	require.NoError(t, engine.ReconcileStartupWatchRoots(t.Context(), []string{root}, false))
+	_, err = os.Stat(path)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	gone, err := database.GetSessionFull(t.Context(), "gone")
+	require.NoError(t, err)
+	require.NotNil(t, gone)
+	assertSourceMissingState(t, gone)
+	survivor, err := database.GetSessionFull(t.Context(), "survivor")
+	require.NoError(t, err)
+	require.NotNil(t, survivor)
+	assert.Nil(t, survivor.SourceMissingAt)
 }

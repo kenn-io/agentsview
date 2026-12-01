@@ -4280,6 +4280,12 @@ func (e *Engine) ReconcileWatchRoots(
 	return e.reconcileWatchRoots(ctx, roots, full, false)
 }
 
+// ReconcileStartupWatchRoots closes the startup worker's event gap.
+func (e *Engine) ReconcileStartupWatchRoots(ctx context.Context, roots []string, full bool) error {
+	_, _, err := e.reconcileScopedWatchRoots(ctx, "", roots, full, false, true, nil)
+	return err
+}
+
 // ReconcileWatchRootsWithStats is ReconcileWatchRoots plus the pass outcome and
 // progress callback: the archive-audit worker uses it so progress and synced or
 // tombstoned counts reach the daemon through the worker protocol.
@@ -4287,7 +4293,7 @@ func (e *Engine) ReconcileWatchRootsWithStats(
 	ctx context.Context, roots []string, full bool, onProgress ProgressFunc,
 ) (SyncStats, int, error) {
 	return e.reconcileScopedWatchRoots(
-		ctx, "", roots, full, false, onProgress,
+		ctx, "", roots, full, false, false, onProgress,
 	)
 }
 
@@ -4295,7 +4301,7 @@ func (e *Engine) reconcileWatchRoots(
 	ctx context.Context, roots []string, full, force bool,
 ) error {
 	_, _, err := e.reconcileScopedWatchRoots(
-		ctx, "", roots, full, force, nil,
+		ctx, "", roots, full, force, false, nil,
 	)
 	return err
 }
@@ -4312,7 +4318,7 @@ func (e *Engine) ReconcileProviderRoots(
 		return e.reconcileWatchRoots(ctx, roots, false, false)
 	}
 	_, _, err := e.reconcileScopedWatchRoots(
-		ctx, agent, roots, false, false, nil,
+		ctx, agent, roots, false, false, false, nil,
 	)
 	return err
 }
@@ -4378,7 +4384,7 @@ func (e *Engine) reconcileProviderRootsGroupedWithOutcomes(
 				e.groupedReconcileGroupHook(i)
 			}
 			stats, tombstoned, eligibility, err := e.reconcileScopedWatchRootsLocked(
-				deferredCtx, group.Agent, group.Roots, false, false, nil,
+				deferredCtx, group.Agent, group.Roots, false, false, false, nil,
 			)
 			changed = changed || stats.hasSessionChanges() || tombstoned > 0
 			repairEligible = repairEligible || eligibility.repair
@@ -4450,7 +4456,7 @@ func (e *Engine) reconcileProviderRootsGroupedWithOutcomes(
 }
 
 func (e *Engine) reconcileScopedWatchRoots(
-	ctx context.Context, agent parser.AgentType, roots []string, full, force bool,
+	ctx context.Context, agent parser.AgentType, roots []string, full, force, skipVanished bool,
 	onProgress ProgressFunc,
 ) (SyncStats, int, error) {
 	stats, tombstoned, _, err := func() (SyncStats, int, passEpilogueEligibility, error) {
@@ -4458,7 +4464,7 @@ func (e *Engine) reconcileScopedWatchRoots(
 		defer e.syncMu.Unlock()
 		defer e.clearCurrentProgress()
 		return e.reconcileScopedWatchRootsLocked(
-			ctx, agent, roots, full, force, onProgress,
+			ctx, agent, roots, full, force, skipVanished, onProgress,
 		)
 	}()
 	// Emit outside syncMu so an Emitter implementation cannot widen the
@@ -4475,7 +4481,7 @@ func (e *Engine) reconcileScopedWatchRoots(
 // per-pass epilogue gates so a deferring caller can run the shared epilogue
 // exactly when the pass itself would have.
 func (e *Engine) reconcileScopedWatchRootsLocked(
-	ctx context.Context, agent parser.AgentType, roots []string, full, force bool,
+	ctx context.Context, agent parser.AgentType, roots []string, full, force, skipVanished bool,
 	onProgress ProgressFunc,
 ) (SyncStats, int, passEpilogueEligibility, error) {
 	if e.sourceSyncErr != nil {
@@ -4501,7 +4507,7 @@ func (e *Engine) reconcileScopedWatchRootsLocked(
 		return SyncStats{}, 0, passEpilogueEligibility{}, nil
 	}
 	stats, metrics, tombstoned, eligibility, wakePaths, err := e.reconcileWatchRootsStreamedLocked(
-		ctx, plans, fullCoverage, force, onProgress,
+		ctx, plans, fullCoverage, force, skipVanished, onProgress,
 	)
 	if len(wakePaths) > 0 && ctx.Err() == nil && !stats.Aborted {
 		wakeStats, wakeTombstoned, wakeErr := e.syncChangedPathsLocked(ctx, wakePaths)
@@ -4684,7 +4690,7 @@ func reconciliationPlansNeedPass(plans []providerReconciliationPlan) bool {
 // provider scope resolution with a string slice.
 func (e *Engine) reconcileWatchRootsStreamedLocked(
 	ctx context.Context, plans []providerReconciliationPlan,
-	fullCoverage, force bool, onProgress ProgressFunc,
+	fullCoverage, force, skipVanished bool, onProgress ProgressFunc,
 ) (
 	stats SyncStats, metrics ReconciliationMetrics, tombstoned int,
 	eligibility passEpilogueEligibility, wakePaths []string, retErr error,
@@ -4842,9 +4848,18 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		pageCtx := context.WithValue(
 			ctx, reconciliationBaselineContextKey{}, baselineTracker,
 		)
-		pageStats := e.collectAndBatch(
+		var vanished map[db.SessionSourcePath]bool
+		pageStats := e.collectAndBatchWithOptions(
 			pageCtx, e.startWorkers(pageCtx, files), len(files), len(files), onProgress,
-			syncWriteDefault,
+			syncWriteDefault, collectAndBatchOptions{
+				skipVanishedSources: skipVanished,
+				onVanishedSource: func(job syncJob) {
+					if vanished == nil {
+						vanished = make(map[db.SessionSourcePath]bool)
+					}
+					vanished[db.SessionSourcePath{Agent: string(job.agent), FilePath: job.path}] = true
+				},
+			},
 		)
 		mergeReconciliationSyncStats(&stats, pageStats)
 		if pageStats.Aborted || pageStats.Failed > 0 {
@@ -4884,8 +4899,18 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			)
 			break
 		}
+		baselinePage := page
+		if len(vanished) > 0 {
+			// Keep ownership of vanished sources until missing-source reconciliation.
+			baselinePage = make([]reconciliationCandidate, 0, len(page))
+			for _, candidate := range page {
+				if !vanished[db.SessionSourcePath{Agent: string(candidate.Provider), FilePath: candidate.Path}] {
+					baselinePage = append(baselinePage, candidate)
+				}
+			}
+		}
 		baselineCandidates, baselineAdmitted, err := authority.eligibleBaselines(
-			ctx, page, baselineTracker.list(),
+			ctx, baselinePage, baselineTracker.list(),
 		)
 		cacheWrites := baselineTracker.listCacheWrites()
 		if err != nil {
@@ -8276,6 +8301,7 @@ type collectAndBatchOptions struct {
 	afterWrite          func()
 	skipVanishedSources bool
 	flushOnNoWrite      bool
+	onVanishedSource    func(syncJob)
 }
 
 // The collector clears pointer-bearing entries before reslicing completed batches
@@ -8731,6 +8757,9 @@ func (e *Engine) collectAndBatchWithOptions(
 				goto flush
 			}
 			if options.skipVanishedSources && errors.Is(r.err, os.ErrNotExist) && e.sourcePathMissing(parser.DiscoveredFile{Path: r.path}) {
+				if options.onVanishedSource != nil {
+					options.onVanishedSource(r)
+				}
 				stats.RecordSkip()
 				e.noteSQLiteContainerResult(r.containerResultPath(), false)
 				r.releaseAll()

@@ -513,7 +513,7 @@ func (e *Engine) SyncWatchBatchThenRun(
 	var reconcilePhaseErr error
 	if len(reconcileRoots) > 0 {
 		reconcileStats, tombstoned, _, reconcileErr := e.reconcileScopedWatchRootsLocked(
-			ctx, "", reconcileRoots, false, plan.lostEvents, nil,
+			ctx, "", reconcileRoots, false, plan.lostEvents, false, nil,
 		)
 		mergeSyncStats(&stats, reconcileStats)
 		changed = changed || reconcileStats.hasSessionChanges() || tombstoned > 0
