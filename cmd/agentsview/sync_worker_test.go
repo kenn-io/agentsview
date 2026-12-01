@@ -151,6 +151,34 @@ func TestScopedUpgradeStandaloneWorkerPreparesConversation(t *testing.T) {
 	})
 }
 
+func TestScopedUpgradeContinuesWhenConversationInitializationFails(t *testing.T) {
+	cfg := testConfigWithClaudeFixture(t)
+	err := runSyncWorkerStartup(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, func(workerLine) {}, func(sync.Progress) {})
+	require.NoError(t, err)
+	promoteScopedUpgradeForTest(t, cfg.DBPath)
+
+	source := filepath.Join(cfg.AgentDirs[parser.AgentClaude][0], "-home-proj0", "session0.jsonl")
+	transcript := testjsonl.NewSessionBuilder().
+		AddClaudeUser("2026-01-01T00:00:00Z", "updated message").
+		AddClaudeAssistant("2026-01-01T00:00:01Z", "updated reply").String()
+	require.NoError(t, os.WriteFile(source, []byte(transcript), 0o644))
+	raw, err := sql.Open("sqlite3", cfg.DBPath)
+	require.NoError(t, err)
+	_, err = raw.ExecContext(t.Context(), `CREATE TRIGGER fail_conversation_initialization BEFORE INSERT ON archive_metadata WHEN NEW.key = 'conversation_export_initialized' BEGIN SELECT RAISE(ABORT, 'index initialization failed'); END`)
+	require.NoError(t, err)
+	require.NoError(t, raw.Close())
+
+	err = runSyncWorkerStartup(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, func(workerLine) {}, func(sync.Progress) {})
+	assert.NoError(t, err, "a failed conversation index build must not stop the scoped re-read")
+	reader, err := db.OpenReadOnly(t.Context(), cfg.DBPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reader.Close()) })
+	messages, err := reader.GetMessages(t.Context(), "session0", 0, 0, true)
+	require.NoError(t, err)
+	require.NotEmpty(t, messages)
+	assert.Equal(t, "updated message", messages[0].Content)
+}
+
 func TestSyncWorkerRepairsMessageFTSExceptAtStartup(t *testing.T) {
 	for _, mode := range []string{"startup", "sync", "audit"} {
 		t.Run(mode, func(t *testing.T) {
