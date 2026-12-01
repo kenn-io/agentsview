@@ -65,6 +65,14 @@ func TestNormalizeRule(t *testing.T) {
 		{"parent segment", Rule{PathPrefix: "/code", Pattern: "../{repo}"}, Rule{}, "segment"},
 		{"empty segment", Rule{PathPrefix: "/code", Pattern: "{repo}//*"}, Rule{}, "segment"},
 		{"wildcard touches placeholder", Rule{PathPrefix: "/code", Pattern: "{repo}*"}, Rule{}, "separate {repo} from *"},
+		{"double wildcard", Rule{PathPrefix: "/code", Pattern: "{repo}/**"}, Rule{}, "** is not supported"},
+		{"wildcards around placeholder", Rule{PathPrefix: "/code", Pattern: "*.{repo}.*"}, Rule{}, "only one side"},
+		{
+			"wildcard on one side per folder",
+			Rule{PathPrefix: "/code", Pattern: "*/x-{repo}.*"},
+			Rule{PathPrefix: "/code", Layout: LayoutPattern, Pattern: "*/x-{repo}.*"},
+			"",
+		},
 		{"unknown layout", Rule{PathPrefix: "/code", Layout: "repo_dot_suffix"}, Rule{}, "layout must be"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

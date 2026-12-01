@@ -2066,7 +2066,9 @@ project's observed session folders:
     so one rule covers every repository that follows a naming convention. The
     pattern is a folder path relative to the prefix. `{repo}` marks the text
     that names the project and must appear exactly once. `*` matches one or more
-    characters within a single folder. Every other character matches itself.
+    characters within a single folder, so `**` is rejected. Within the folder
+    that holds `{repo}`, use `*` on only one side of it. Every other character
+    matches itself.
     A session matches when the folders at the start of its `cwd` below the prefix
     match the pattern; folders deeper inside the worktree do not matter.
 

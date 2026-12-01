@@ -23,6 +23,7 @@ func TestResolveWorktreePattern(t *testing.T) {
 		{"repo folder only", "/code", "{repo}", "/code/sample-app/src", "sample_app"},
 		{"literal prefix in segment", "/code", "wt-{repo}", "/code/wt-sample-app/src", "sample_app"},
 		{"repo takes the shortest match", "/code", "{repo}-*", "/code/sample-app-42", "sample"},
+		{"leading wildcard leaves the shortest repo", "/code", "wt*-{repo}", "/code/wt-a-sample", "sample"},
 		{"prefix itself", "/code", "{repo}/*", "/code", ""},
 		{"prefix boundary", "/code", "{repo}.*", "/code-other/foo.bar", ""},
 		{"clean path", "/code/./", "{repo}.*", "/code/other/../sample-app.dev/", "sample_app"},

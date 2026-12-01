@@ -102,10 +102,22 @@ func NormalizePattern(pattern string) (string, error) {
 	if strings.ContainsAny(strings.Replace(pattern, RepoPlaceholder, "", 1), "{}") {
 		return "", fmt.Errorf("pattern %q: only %s may use braces", pattern, RepoPlaceholder)
 	}
+	// "*" matches within one folder, so "**" would not mean "any depth".
+	if strings.Contains(pattern, "**") {
+		return "", fmt.Errorf("pattern %q: ** is not supported; * already matches within one folder", pattern)
+	}
 	// Without a literal between them, the split between {repo} and a wildcard
 	// would be arbitrary.
 	if strings.Contains(pattern, "*"+RepoPlaceholder) || strings.Contains(pattern, RepoPlaceholder+"*") {
 		return "", fmt.Errorf("pattern %q: separate %s from * with a literal character", pattern, RepoPlaceholder)
+	}
+	// With wildcards on both sides of {repo} in one folder, the first wildcard
+	// would take as much as it can, so {repo} would not be the shortest match.
+	for segment := range strings.SplitSeq(pattern, "/") {
+		before, after, found := strings.Cut(segment, RepoPlaceholder)
+		if found && strings.Contains(before, "*") && strings.Contains(after, "*") {
+			return "", fmt.Errorf("pattern %q: use * on only one side of %s within a folder", pattern, RepoPlaceholder)
+		}
 	}
 	return pattern, nil
 }
