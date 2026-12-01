@@ -28,7 +28,7 @@ func ConvertSessionContext(
 		TotalOutputTokens:    parsed.TotalOutputTokens,
 		PeakContextTokens:    parsed.PeakContextTokens,
 		HasTotalOutputTokens: hasTotal, HasPeakContextTokens: hasPeak,
-		Cwd: parsed.Cwd, GitBranch: parsed.GitBranch,
+		Cwd: parsed.Cwd, StartCwd: parsed.StartCwd, GitBranch: parsed.GitBranch,
 		SourceSessionID:      parsed.SourceSessionID,
 		SourceVersion:        parsed.SourceVersion,
 		GroupKey:             parsed.GroupKey,

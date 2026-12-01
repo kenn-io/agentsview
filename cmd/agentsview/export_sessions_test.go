@@ -1612,3 +1612,23 @@ func TestExportDayDuringLockedSchemaUpgradeSaysToWait(t *testing.T) {
 	assert.Contains(t, err.Error(), "AgentsView is starting and upgrading this archive")
 	assert.NotContains(t, err.Error(), "daemon restart")
 }
+
+func TestExportSessionsStartFolders(t *testing.T) {
+	database := seedExportSessionsArchive(t)
+	require.NoError(t, database.SetSyncState(t.Context(), "artifact_local_installation_id", "local-install"))
+	insertExportSessionsTestSession(t, database, db.Session{ID: "start-folder", Project: "alpha", Machine: "local", Agent: "claude", StartCwd: "/work/start", StartedAt: dbtest.Ptr("2026-06-01T09:30:00Z"), MessageCount: 2, UserMessageCount: 2})
+	for _, format := range []string{"json", "ndjson"} {
+		t.Run(format, func(t *testing.T) {
+			stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--start-folders", "--format", format, "--all")
+			require.NoError(t, err)
+			assert.Contains(t, stdout, `"start_folder":"/work/start"`)
+		})
+	}
+	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--limit", "1")
+	require.NoError(t, err)
+	cursor := decodeExportSessionsDocument(t, stdout).Cursor.Next
+	require.NotEmpty(t, cursor)
+	stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--cursor", cursor, "--start-folders")
+	require.NoError(t, err)
+	assert.Contains(t, stdout, `"start_folder":"/work/start"`)
+}

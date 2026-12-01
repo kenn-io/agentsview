@@ -408,6 +408,7 @@ type Session struct {
 	RunawayToolLoopCount        int    `json:"-"`
 	DataVersion                 int    `json:"-"`
 	Cwd                         string `json:"cwd,omitempty"`
+	StartCwd                    string `json:"-"`
 	GitBranch                   string `json:"git_branch,omitempty"`
 	ProjectAssigned             bool   `json:"project_assigned,omitempty"`
 	// PRLinks lists pull or merge requests from structured records and retained
@@ -1603,7 +1604,7 @@ const insertSessionSQL = `
 			has_total_output_tokens, has_peak_context_tokens,
 			is_automated,
 			termination_status,
-			cwd, git_branch, source_session_id,
+			cwd, start_cwd, git_branch, source_session_id,
 			source_version, group_key, transcript_fidelity,
 			parser_malformed_lines,
 			is_truncated,
@@ -1613,7 +1614,7 @@ const insertSessionSQL = `
 			file_inode, file_device, file_hash,
 			pr_links, structured_pr_links, parser_relationship_type,
 			relationship_inferred
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 // insertSessionIfAbsentSQL inserts a session only when its id does not already
 // exist, leaving an existing row untouched.
@@ -1655,6 +1656,7 @@ const upsertSessionBaseSQL = insertSessionSQL + `
 			is_automated = excluded.is_automated,
 			termination_status = excluded.termination_status,
 			cwd = excluded.cwd,
+			start_cwd = CASE WHEN sessions.start_cwd <> '' THEN sessions.start_cwd ELSE excluded.start_cwd END,
 			git_branch = excluded.git_branch,
 			source_session_id = excluded.source_session_id,
 			source_version = excluded.source_version,
@@ -1752,7 +1754,7 @@ func upsertSessionArgs(s Session) []any {
 		s.HasTotalOutputTokens, s.HasPeakContextTokens,
 		s.IsAutomated,
 		s.TerminationStatus,
-		s.Cwd, s.GitBranch, s.SourceSessionID,
+		s.Cwd, s.StartCwd, s.GitBranch, s.SourceSessionID,
 		s.SourceVersion, s.GroupKey, s.TranscriptFidelity,
 		s.ParserMalformedLines,
 		s.IsTruncated,

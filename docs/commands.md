@@ -2145,6 +2145,7 @@ agentsview export sessions [flags]
 | `--cursor`            |         | Opaque cursor from a previous response                    |
 | `--all`               | `false` | Export every eligible page as one output stream (schema 7 only) |
 | `--wait`              | `false` | Wait for project identification                           |
+| `--start-folders`     | `false` | Include known local starting folders                      |
 | `--project`           |         | Filter by exact project name                              |
 | `--exclude-project`   |         | Exclude sessions from the given project                   |
 | `--machine`           |         | ID, alias, ID/alias list, or unique display name          |

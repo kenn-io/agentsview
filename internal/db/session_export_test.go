@@ -2678,3 +2678,69 @@ func TestSessionExportV7SinglePassFingerprintsMatchAndAvoidRescan(t *testing.T) 
 	})
 	require.ErrorIs(t, err, ErrSessionExportCursorReset)
 }
+
+func TestSessionExportStartFolders(t *testing.T) {
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+	_, err := d.getWriter().ExecContext(ctx, `INSERT OR REPLACE INTO pg_sync_state (key, value) VALUES ('artifact_local_installation_id', 'this-machine')`)
+	require.NoError(t, err)
+	for _, s := range []Session{
+		{ID: "a", Machine: "local", Agent: "claude", StartCwd: "/a/Desktop", Cwd: "/later", StartedAt: Ptr("2026-01-01T00:00:00Z")},
+		{ID: "b", Machine: "local", Agent: "codex", StartCwd: "/b/Desktop", StartedAt: Ptr("2026-01-01T00:00:00Z")},
+		{ID: "foreign", Machine: "other-machine", Agent: "codex", StartCwd: "/foreign", StartedAt: Ptr("2026-01-01T00:00:00Z")},
+		{ID: "other-agent", Machine: "local", Agent: "cowork", StartCwd: "/other", StartedAt: Ptr("2026-01-01T00:00:00Z")},
+		{ID: "other-codex-agent", Machine: "local", Agent: "traex", StartCwd: "/traex", StartedAt: Ptr("2026-01-01T00:00:00Z")},
+		{ID: "unknown", Machine: "local", Agent: "codex", StartedAt: Ptr("2026-01-01T00:00:00Z")},
+	} {
+		insertExportSession(t, d, s)
+	}
+	require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Machine: "local", Agent: "claude", Cwd: "/new", StartedAt: Ptr("2026-01-01T00:00:00Z"), MessageCount: 1}))
+	for id, tokens := range map[string]int{"a": 10, "b": 20} {
+		require.NoError(t, d.ReplaceSessionUsageEvents(ctx, id, []UsageEvent{{Source: "provider", Model: "model", InputTokens: tokens, OccurredAt: "2026-01-01T00:00:00Z"}}))
+	}
+	var start, cwd string
+	require.NoError(t, d.getReader().QueryRowContext(ctx, `SELECT start_cwd, cwd FROM sessions WHERE id='a'`).Scan(&start, &cwd))
+	assert.Equal(t, "/a/Desktop", start)
+	assert.Equal(t, "/new", cwd)
+	pages, err := d.ExportAllSessionSummaries(ctx, SessionExportOptions{StartFolders: true, Limit: 1})
+	require.NoError(t, err)
+	rows := map[string]SessionSummaryRow{}
+	for _, page := range pages {
+		for _, row := range page.Rows {
+			rows[row.ID] = row
+		}
+	}
+	assert.Equal(t, "/a/Desktop", rows["a"].StartFolder)
+	assert.Equal(t, "/b/Desktop", rows["b"].StartFolder)
+	require.NotNil(t, rows["a"].ModelUsage)
+	require.NotNil(t, rows["b"].ModelUsage)
+	assert.Equal(t, 10, rows["a"].ModelUsage.InputTokens)
+	assert.Equal(t, 20, rows["b"].ModelUsage.InputTokens)
+	for _, id := range []string{"foreign", "other-agent", "other-codex-agent", "unknown"} {
+		assert.Empty(t, rows[id].StartFolder)
+	}
+	unflagged, err := d.ExportSessionSummaries(ctx, SessionExportOptions{})
+	require.NoError(t, err)
+	data, err := json.Marshal(unflagged)
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), "/a/Desktop")
+	assert.NotContains(t, string(data), "start_folder")
+	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "a", Ordinal: 0, Role: "user", Content: "hello", SourceUUID: "one"}}))
+	changes, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
+	require.NoError(t, err)
+	data, err = json.Marshal(changes)
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), "/a/Desktop")
+	var records []any
+	require.NoError(t, d.ExportConversationSession(ctx, ConversationSessionOptions{SessionID: "a"}, func(record any) error { records = append(records, record); return nil }))
+	data, err = json.Marshal(records)
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), "/a/Desktop")
+	_, err = d.getWriter().ExecContext(ctx, `DELETE FROM pg_sync_state WHERE key='artifact_local_installation_id'`)
+	require.NoError(t, err)
+	noIdentity, err := d.ExportSessionSummaries(ctx, SessionExportOptions{StartFolders: true})
+	require.NoError(t, err)
+	for _, row := range noIdentity.Rows {
+		assert.Empty(t, row.StartFolder)
+	}
+}

@@ -134,14 +134,15 @@ func TestParseCodexSession_GitBranchFromSessionMeta(t *testing.T) {
 }
 
 func TestParseCodexSession_GitBranchFollowsLatestCwd(t *testing.T) {
-	content := `{"payload":{"cwd":"/Users/alice/code/my-api","git":{"branch":"feat/123-rate-limit"},"id":"abc-123","originator":"user"},"timestamp":"2024-01-01T10:00:00Z","type":"session_meta"}
+	content := `{"payload":{"cwd":"/work/private/api","git":{"branch":"feat/123-rate-limit"},"id":"abc-123","originator":"user"},"timestamp":"2024-01-01T10:00:00Z","type":"session_meta"}
 {"payload":{"content":[{"text":"Add rate limiting","type":"input_text"}],"role":"user"},"timestamp":"2024-01-01T10:00:01Z","type":"response_item"}
-{"payload":{"cwd":"/Users/alice/scratch","id":"abc-123","originator":"user"},"timestamp":"2024-01-01T11:00:00Z","type":"session_meta"}
+{"payload":{"cwd":"/work/shared","id":"abc-123","originator":"user"},"timestamp":"2024-01-01T11:00:00Z","type":"session_meta"}
 `
 	sess, _ := runCodexParserTest(t, "test.jsonl", content, false)
 
 	require.NotNil(t, sess)
-	assert.Equal(t, "/Users/alice/scratch", sess.Cwd)
+	assert.Equal(t, "/work/shared", sess.Cwd)
+	assert.Equal(t, "/work/private/api", sess.StartCwd)
 	assert.Empty(t, sess.GitBranch)
 }
 
@@ -4341,4 +4342,22 @@ func TestCodexUsageOnlyRowAfterReasoningKeepsResumeOrdinals(t *testing.T) {
 	require.Len(t, cold.toolCallUpdates, 1)
 	assert.Equal(t, 4, cold.toolCallUpdates[0].MessageOrdinal)
 	assert.True(t, cold.toolCallUpdates[0].TargetKnown)
+}
+
+func TestCodexStartCwdFirstOwnerRecord(t *testing.T) {
+	for _, tc := range []struct{ name, first, want string }{
+		{"known", `"cwd":"/private",`, "/private"},
+		{"unknown", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			content := `{"type":"session_meta","payload":{` + tc.first + `"id":"owner"}}` + "\n" +
+				`{"type":"session_meta","payload":{"id":"foreign","cwd":"/foreign"}}` + "\n" +
+				`{"type":"session_meta","payload":{"id":"owner","cwd":"/shared"}}` + "\n" +
+				`{"type":"response_item","payload":{"role":"user","content":[{"type":"input_text","text":"hello"}]}}` + "\n"
+			sess, _ := runCodexParserTest(t, "test.jsonl", content, false)
+			require.NotNil(t, sess)
+			assert.Equal(t, tc.want, sess.StartCwd)
+			assert.Equal(t, "/shared", sess.Cwd)
+		})
+	}
 }

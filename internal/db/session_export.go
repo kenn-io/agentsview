@@ -53,6 +53,7 @@ var (
 type SessionExportOptions struct {
 	SchemaVersion int
 	Filter        SessionFilter
+	StartFolders  bool
 	Cursor        string
 	// UseCursorFilter resumes with the cursor's embedded filter instead of
 	// requiring Filter to repeat it. CLI callers set this after flag validation.
@@ -72,14 +73,16 @@ type SessionExportResult struct {
 }
 
 type SessionSummaryRow struct {
-	ID                    string                       `json:"id"`
-	TranscriptRevision    string                       `json:"transcript_revision"`
-	LocalModifiedAt       *string                      `json:"local_modified_at"`
-	Project               string                       `json:"-"`
-	ProjectReference      export.ProjectReference      `json:"project"`
-	Machine               string                       `json:"-"`
-	Agent                 string                       `json:"agent"`
-	Cwd                   string                       `json:"-"`
+	ID                    string                  `json:"id"`
+	TranscriptRevision    string                  `json:"transcript_revision"`
+	LocalModifiedAt       *string                 `json:"local_modified_at"`
+	Project               string                  `json:"-"`
+	ProjectReference      export.ProjectReference `json:"project"`
+	Machine               string                  `json:"-"`
+	Agent                 string                  `json:"agent"`
+	Cwd                   string                  `json:"-"`
+	StartFolder           string                  `json:"start_folder,omitempty"`
+	startCwd              string
 	GitBranch             string                       `json:"-"`
 	StartedAt             *string                      `json:"started_at"`
 	EndedAt               *string                      `json:"ended_at"`
@@ -223,8 +226,12 @@ func (db *DB) ExportSessionSummaries(
 			"starting session export snapshot: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	identities, err := sessionExportMachineIdentities(ctx, tx, opts.StartFolders)
+	if err != nil {
+		return SessionExportResult{}, err
+	}
 	result, err := db.exportSessionSummariesTx(
-		ctx, tx, opts, true, sessionExportActivitySource{},
+		ctx, tx, opts, true, sessionExportActivitySource{}, identities,
 	)
 	if err != nil {
 		return SessionExportResult{}, err
@@ -268,13 +275,17 @@ func (db *DB) exportAllSessionSummaries(
 	); err != nil {
 		return nil, err
 	}
+	identities, err := sessionExportMachineIdentities(ctx, tx, opts.StartFolders)
+	if err != nil {
+		return nil, err
+	}
 	pages := []SessionExportResult{}
 	for {
 		result, err := db.exportSessionSummariesTx(
 			ctx, tx, opts, false,
 			sessionExportActivitySource{
 				materialized: true, where: where, args: args, observe: observe,
-			},
+			}, identities,
 		)
 		if err != nil {
 			return nil, err
@@ -299,9 +310,17 @@ func (db *DB) exportAllSessionSummaries(
 	return pages, nil
 }
 
+func sessionExportMachineIdentities(ctx context.Context, tx *sql.Tx, requested bool) (*machineIdentities, error) {
+	if !requested {
+		return nil, nil
+	}
+	ids, err := loadMachineIdentities(ctx, tx)
+	return &ids, err
+}
+
 func (db *DB) exportSessionSummariesTx(
 	ctx context.Context, tx *sql.Tx, opts SessionExportOptions,
-	cursorIntegrity bool, activitySource sessionExportActivitySource,
+	cursorIntegrity bool, activitySource sessionExportActivitySource, ids *machineIdentities,
 ) (SessionExportResult, error) {
 	if opts.Limit <= 0 || opts.Limit > MaxSessionLimit {
 		opts.Limit = MaxSessionLimit
@@ -511,6 +530,14 @@ func (db *DB) exportSessionSummariesTx(
 			PrefixCount:      prefixCount,
 			PrefixDigest:     prefixDigest,
 		})
+	}
+	if ids != nil {
+		for i := range resultRows {
+			row := &resultRows[i]
+			if ids.local != "" && ids.origin(row.Machine, archiveID) == ids.local && (row.Agent == "claude" || row.Agent == "codex") {
+				row.StartFolder = row.startCwd
+			}
+		}
 	}
 	pricing, err := db.attachSessionExportUsage(ctx, tx, resultRows)
 	if err != nil {
@@ -986,6 +1013,7 @@ SELECT
 	sessions.machine,
 	sessions.agent,
 	sessions.cwd,
+	sessions.start_cwd,
 	sessions.git_branch,
 	sessions.started_at,
 	sessions.ended_at,
@@ -1050,6 +1078,7 @@ func (db *DB) querySessionExportRowsFrom(
 			&row.Machine,
 			&row.Agent,
 			&row.Cwd,
+			&row.startCwd,
 			&row.GitBranch,
 			&startedAt,
 			&endedAt,

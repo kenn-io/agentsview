@@ -230,6 +230,7 @@ func TestParseClaudeSession_Metadata(t *testing.T) {
 				t.Helper()
 
 				assert.Equal(t, "/home/user/project", s.Cwd)
+				assert.Equal(t, s.Cwd, s.StartCwd)
 				assert.Equal(t, "feat/cool-feature", s.GitBranch)
 				assert.Equal(t, "session-001", s.SourceSessionID)
 				assert.Equal(t, "1.0.42", s.SourceVersion)
@@ -347,6 +348,18 @@ func TestParseClaudeSession_Metadata(t *testing.T) {
 			},
 		},
 		{
+			name: "first user has no cwd",
+			lines: []map[string]any{
+				{"type": "user", "timestamp": tsZero, "message": map[string]any{"content": "first"}},
+				{"type": "user", "timestamp": tsZeroS1, "cwd": "/later", "message": map[string]any{"content": "second"}},
+			},
+			wantResultLen: 1,
+			wantSession: func(t *testing.T, s ParsedSession) {
+				assert.Empty(t, s.StartCwd)
+				assert.Equal(t, "/later", s.Cwd)
+			},
+		},
+		{
 			name: "cwd and gitBranch from first user entry only",
 			lines: []map[string]any{
 				{
@@ -372,6 +385,7 @@ func TestParseClaudeSession_Metadata(t *testing.T) {
 			wantSession: func(t *testing.T, s ParsedSession) {
 				t.Helper()
 				assert.Equal(t, "/first/cwd", s.Cwd)
+				assert.Equal(t, "/first/cwd", s.StartCwd)
 				assert.Equal(t, "main", s.GitBranch)
 			},
 		},

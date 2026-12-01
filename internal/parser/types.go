@@ -1582,7 +1582,9 @@ type ParsedSession struct {
 	ParentSessionID  string
 	RelationshipType RelationshipType
 	Cwd              string
-	GitBranch        string
+	// StartCwd is the first recorded working folder; empty means unknown.
+	StartCwd  string
+	GitBranch string
 	// GitRemote is the sanitized repository URL recorded by the provider.
 	// It remains evidence when the original checkout is no longer available.
 	GitRemote          string

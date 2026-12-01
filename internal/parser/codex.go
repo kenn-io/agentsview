@@ -84,6 +84,8 @@ type codexSessionBuilder struct {
 	startedAt                   time.Time
 	endedAt                     time.Time
 	sessionID                   string
+	startCwd                    string
+	startCwdSeen                bool
 	parentSessionID             string
 	relationshipType            RelationshipType
 	historyBase                 string
@@ -500,6 +502,10 @@ func (b *codexSessionBuilder) handleSessionMeta(
 	// Legacy forks copy foreign metadata without explicit lineage fields.
 	if !codexAcceptSessionMetaID(&b.sessionID, strings.Clone(payload.Get("id").Str)) {
 		return false
+	}
+	if !b.startCwdSeen {
+		b.startCwd = strings.Clone(payload.Get("cwd").Str)
+		b.startCwdSeen = true
 	}
 	b.metaSessionID = strings.Clone(payload.Get("session_id").Str)
 	b.historyBase = strings.Clone(strings.TrimSpace(payload.Get("history_base.thread_id").Str))
@@ -2408,6 +2414,7 @@ func (p *codexProvider) parseCodexSessionSnapshotStreaming(
 		RelationshipType:   relationshipType,
 		SessionKind:        b.sessionKind,
 		Cwd:                b.cwd,
+		StartCwd:           b.startCwd,
 		GitBranch:          b.gitBranch,
 		GitRemote:          b.gitRemote,
 		FirstMessage:       b.firstMessage,

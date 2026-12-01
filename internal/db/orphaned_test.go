@@ -941,3 +941,36 @@ func TestFullResyncPreservesImportedCodexCloudAccount(t *testing.T) {
 		`SELECT account_key FROM codex_cloud_accounts WHERE session_id = ?`, gid).Scan(&account))
 	assert.Equal(t, "0f1e2d3c4b5a69788796a5b4c3d2e1f0", account)
 }
+
+func TestCopyOrphanedDataKeepsStartCwd(t *testing.T) {
+	ctx := t.Context()
+	source := testDB(t)
+	insertSession(t, source, "orphan-start", "project", func(s *Session) { s.StartCwd = "/work/start" })
+	destination := testDB(t)
+	_, err := destination.CopyOrphanedDataFrom(ctx, source.Path())
+	require.NoError(t, err)
+	var cwd string
+	require.NoError(t, destination.getReader().QueryRowContext(ctx, `SELECT start_cwd FROM sessions WHERE id = 'orphan-start'`).Scan(&cwd))
+	assert.Equal(t, "/work/start", cwd)
+}
+
+func TestStartCwdMigrationLeavesExistingRowsUnknown(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "archive.db")
+	d, err := Open(ctx, path)
+	require.NoError(t, err)
+	insertSession(t, d, "existing", "project", func(s *Session) { s.Cwd = "/work/later" })
+	require.NoError(t, d.Close())
+	legacy, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	_, err = legacy.ExecContext(ctx, `ALTER TABLE sessions DROP COLUMN start_cwd`)
+	require.NoError(t, err)
+	require.NoError(t, legacy.Close())
+	migrated, err := Open(ctx, path)
+	require.NoError(t, err)
+	defer migrated.Close()
+	var start, cwd string
+	require.NoError(t, migrated.getReader().QueryRowContext(ctx, `SELECT start_cwd, cwd FROM sessions WHERE id = 'existing'`).Scan(&start, &cwd))
+	assert.Empty(t, start)
+	assert.Equal(t, "/work/later", cwd)
+}

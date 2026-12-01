@@ -159,6 +159,8 @@ func claudeParseFile(
 		sourceSessionID  string
 		sourceVersion    string
 		cwd              string
+		startCwd         string
+		startCwdSeen     bool
 		gitBranch        string
 		displayName      string
 		renameSeen       bool
@@ -410,6 +412,10 @@ func claudeParseFile(
 
 		// Collect subagent links and cwd/gitBranch from user entries.
 		if entryType == "user" {
+			if !startCwdSeen {
+				startCwd = strings.Clone(gjson.GetBytes(lineBytes, "cwd").Str)
+				startCwdSeen = true
+			}
 			collectToolResultAgentID(line, savedOutputs, subagentMap)
 			if cwd == "" {
 				cwd = strings.Clone(gjson.GetBytes(lineBytes, "cwd").Str)
@@ -514,6 +520,7 @@ func claudeParseFile(
 		sourceSessionID: sourceSessionID,
 		sourceVersion:   sourceVersion,
 		cwd:             cwd,
+		startCwd:        startCwd,
 		gitBranch:       gitBranch,
 		displayName:     displayName,
 		agentLabel:      agentLabel,
@@ -1710,6 +1717,7 @@ type claudeSessionMeta struct {
 	sourceSessionID string
 	sourceVersion   string
 	cwd             string
+	startCwd        string
 	gitBranch       string
 	displayName     string
 	agentLabel      string
@@ -1725,6 +1733,7 @@ func (m claudeSessionMeta) applyTo(sess *ParsedSession) {
 	sess.SourceSessionID = m.sourceSessionID
 	sess.SourceVersion = m.sourceVersion
 	sess.Cwd = m.cwd
+	sess.StartCwd = m.startCwd
 	sess.GitBranch = m.gitBranch
 	sess.SessionName = m.displayName
 	sess.AgentLabel = m.agentLabel

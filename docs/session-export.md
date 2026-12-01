@@ -22,6 +22,12 @@ agentsview export sessions --format ndjson
 The command reads your local SQLite archive directly. You do not need a running
 daemon, and the command does not stream source transcript files.
 
+Pass `--start-folders` to include `start_folder` for local Claude Code and Codex
+sessions. It is the first folder recorded by the session, even if its working
+folder changes later. An absent field means the folder is unknown, the session
+originated elsewhere, or the agent is unsupported. Keep these paths on the
+computer; conversation exports do not include them.
+
 ## Output shapes
 
 With `--format json`, the command writes one document:
