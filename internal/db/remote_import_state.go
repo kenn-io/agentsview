@@ -82,9 +82,13 @@ func (db *DB) SetRemoteImportDataVersion(
 }
 
 func remoteImportDataVersionMetadataKey(host string) (string, error) {
+	return remoteHostMetadataKey(remoteImportDataVersionMetadataPrefix, host, "remote import host is empty")
+}
+
+func remoteHostMetadataKey(prefix, host, emptyError string) (string, error) {
 	host = strings.TrimSpace(host)
 	if host == "" {
-		return "", errors.New("remote import host is empty")
+		return "", errors.New(emptyError)
 	}
-	return remoteImportDataVersionMetadataPrefix + host, nil
+	return prefix + host, nil
 }

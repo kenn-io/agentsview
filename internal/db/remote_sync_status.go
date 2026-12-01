@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 )
 
@@ -17,11 +16,7 @@ type RemoteSyncStatus struct {
 }
 
 func remoteSyncStatusKey(host string) (string, error) {
-	host = strings.TrimSpace(host)
-	if host == "" {
-		return "", errors.New("remote sync host is empty")
-	}
-	return "remote_sync_status:" + host, nil
+	return remoteHostMetadataKey("remote_sync_status:", host, "remote sync host is empty")
 }
 
 // RecordRemoteSyncOutcome retains the last success when a pass fails.
@@ -69,24 +64,40 @@ func (db *DB) RecordRemoteSyncOutcome(ctx context.Context, host string, at time.
 // RemoteSyncStatuses returns the recorded state for the requested hosts.
 func (db *DB) RemoteSyncStatuses(ctx context.Context, hosts []string) (map[string]RemoteSyncStatus, error) {
 	statuses := make(map[string]RemoteSyncStatus, len(hosts))
+	keys := make([]string, 0, len(hosts))
+	keyHosts := make(map[string][]string, len(hosts))
 	for _, host := range hosts {
 		key, err := remoteSyncStatusKey(host)
 		if err != nil {
 			return nil, err
 		}
-		var raw string
-		err = db.getReader().QueryRowContext(ctx, `SELECT value FROM archive_metadata WHERE key = ?`, key).Scan(&raw)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue
-		}
-		if err != nil {
+		keys = append(keys, key)
+		keyHosts[key] = append(keyHosts[key], host)
+	}
+	if len(keys) == 0 {
+		return statuses, nil
+	}
+	encoded, err := json.Marshal(keys)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := db.getReader().QueryContext(ctx, `SELECT key, value FROM archive_metadata WHERE key IN (SELECT value FROM json_each(?))`, string(encoded))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key, raw string
+		if err := rows.Scan(&key, &raw); err != nil {
 			return nil, err
 		}
 		var status RemoteSyncStatus
 		if err := json.Unmarshal([]byte(raw), &status); err != nil {
 			return nil, err
 		}
-		statuses[host] = status
+		for _, host := range keyHosts[key] {
+			statuses[host] = status
+		}
 	}
-	return statuses, nil
+	return statuses, rows.Err()
 }
