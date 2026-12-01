@@ -1412,6 +1412,11 @@ func TestEmbeddingsListDispatchesToDaemon(t *testing.T) {
 	assert.True(t, listCalled.Load(), "list must route through the daemon endpoint")
 	assert.Contains(t, out.String(), "daemon-model")
 	assert.Contains(t, out.String(), `"search_endpoint":"https://example.com/v1"`)
+	cmd = newEmbeddingsListCommand()
+	out.Reset()
+	cmd.SetOut(&out)
+	require.NoError(t, cmd.Execute())
+	assert.Contains(t, out.String(), "abcdef012345")
 	assert.NoFileExists(t, filepath.Join(dataDir, "vectors.db"),
 		"daemon-dispatched list must not open vectors.db directly")
 }
