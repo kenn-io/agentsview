@@ -685,12 +685,16 @@ all. It does not switch to PostgreSQL or ClickHouse. The local archive is the
 canonical source for the device's reporting payload, deduplication order,
 pricing view, and archive-scoped project keys.
 
-A running daemon syncs collected changes before export, as `agentsview sync`
-does. If it cannot finish within two seconds, the command exits without JSON;
-retry a few seconds later for a large backlog. Directories the daemon polls and
-attached archives follow the same schedule as `agentsview sync`. If the daemon
-version is incompatible, restart it after the upgrade. With automatic collection
-disabled or no writable daemon running, the export reads the saved archive.
+Before reading the archive, the export asks a running daemon for one complete
+pass over the local session folders, including folders the daemon polls. It
+waits up to two seconds for that pass, including any time spent waiting for a
+daemon that is still starting. If the pass cannot finish in time, the command
+exits with code 69, prints no JSON, and reports that the local archive is not
+current; retry a few seconds later for a large backlog. Attached archives import
+on the daemon's own schedule and do not affect the export. If the daemon is
+older than the CLI, restart it after the upgrade; if it is newer, upgrade the
+CLI. With automatic collection disabled or no writable daemon running, the
+export reads the saved archive.
 
 Costs use reported charges when available and catalog estimates otherwise.
 Estimates come from the pricing catalog visible at export time, not the catalog

@@ -5576,6 +5576,7 @@ func (c *Client) PostAPIV1SyncStreamWithResponse(ctx context.Context, options *P
 
 	queryEncoding := map[string]runtime.QueryEncoding{
 		"changes_only": {Style: "form", Explode: &[]bool{false}[0]},
+		"local_only":   {Style: "form", Explode: &[]bool{false}[0]},
 		"startup_only": {Style: "form", Explode: &[]bool{false}[0]},
 		"wait":         {Style: "form", Explode: &[]bool{false}[0]},
 	}
@@ -25181,6 +25182,9 @@ type PostAPIV1SyncQuery struct {
 
 	// ChangesOnly Sync only the changes the daemon's file watchers collected. The daemon runs a full discovery pass instead when its watchers cannot cover the archive, such as before its startup sync.
 	ChangesOnly *bool `json:"changes_only,omitempty"`
+
+	// LocalOnly Sync the configured session sources and skip importing attached archives
+	LocalOnly *bool `json:"local_only,omitempty"`
 }
 
 type GetAPIV1TrendsTermsQuery struct {

@@ -287,6 +287,10 @@ func openReportingExportDB(
 	}, nil
 }
 
+// syncReportingArchive asks a running daemon for one complete pass over the
+// local session sources before an export reads the archive. Attached archives
+// import on the daemon's own schedule. Waiting for a starting daemon and the
+// pass share one budget.
 func syncReportingArchive(ctx context.Context, cfg config.Config) error {
 	ctx, cancel := context.WithTimeout(ctx, ingestionWaitBudget)
 	defer cancel()
@@ -294,9 +298,15 @@ func syncReportingArchive(ctx context.Context, cfg config.Config) error {
 		return nil
 	}
 	rt := FindWritableDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken)
+	if rt == nil && WaitForDaemonStartupContext(ctx, cfg.DataDir, ingestionWaitBudget, cfg.AuthToken) {
+		rt = FindWritableDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken)
+	}
 	if rt == nil {
 		incompatible, err := findIncompatibleWritableDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken)
 		if err != nil {
+			if daemonRuntimeAhead(incompatible) {
+				return errors.New(staleClientUpgradeHint())
+			}
 			if incompatible.API == daemonAPIVersion {
 				err = fmt.Errorf("%w; restart the daemon after upgrading AgentsView", err)
 			}
@@ -307,7 +317,7 @@ func syncReportingArchive(ctx context.Context, cfg config.Config) error {
 	if rt.NoSync {
 		return nil
 	}
-	stats, err := runDaemonSync(ctx, transportFromRuntime(rt), cfg.AuthToken, false, true, nil)
+	stats, err := runDaemonSync(ctx, transportFromRuntime(rt), cfg.AuthToken, false, false, true, nil)
 	if err == nil && !stats.ProcessingComplete() {
 		err = errors.New("daemon source sync did not finish successfully")
 	}

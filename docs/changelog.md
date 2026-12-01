@@ -45,8 +45,10 @@ The latest release is
 - Archive capture works on Windows ReFS volumes whose directory entries lack
   file identity information.
 
-- Reporting exports wake an idle daemon to include recent sessions, and fail
-  when the archive cannot catch up in time.
+- Reporting exports include sessions written while the daemon was idle,
+  including in folders it polls, and exit with code 69 and no JSON when the
+  local archive cannot catch up within two seconds. Attached archives no longer
+  affect the export.
 
 - Claude Code and Codex can start the AgentsView MCP server when agentsview
   is installed in a folder that isn't on `PATH`, as app managers often do on

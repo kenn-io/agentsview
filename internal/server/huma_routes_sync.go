@@ -59,6 +59,7 @@ type syncInput struct {
 	Wait        bool `query:"wait" default:"false" doc:"Wait for an active sync or maintenance pass before starting this sync"`
 	StartupOnly bool `query:"startup_only" default:"false" doc:"Complete deferred startup ingestion without repeating a completed startup sync"`
 	ChangesOnly bool `query:"changes_only" default:"false" doc:"Sync only the changes the daemon's file watchers collected. The daemon runs a full discovery pass instead when its watchers cannot cover the archive, such as before its startup sync."`
+	LocalOnly   bool `query:"local_only" default:"false" doc:"Sync the configured session sources and skip importing attached archives"`
 }
 
 type remoteSyncInput struct {
@@ -368,7 +369,7 @@ func (s *Server) runSyncWhenReady(
 		if in.StartupOnly && (s.archiveStale() || engine == nil || engine.StartupReconciled()) {
 			return syncpkg.SyncStats{}, nil
 		}
-		if in.ChangesOnly {
+		if in.ChangesOnly && !in.LocalOnly {
 			if flushed, err := s.flushLocalChanges(ctx); flushed {
 				stats := syncpkg.SyncStats{ChangesOnly: true}
 				if err != nil {
@@ -377,7 +378,7 @@ func (s *Server) runSyncWhenReady(
 				return s.finishLocalSync(ctx, engine, stats, progress, false)
 			}
 		}
-		stats, err := s.runSyncWithResyncFallback(ctx, engine, progress)
+		stats, err := s.runSyncWithResyncFallback(ctx, engine, progress, in.LocalOnly)
 		if !in.Wait || !errors.Is(err, syncpkg.ErrSyncInProgress) {
 			return stats, err
 		}
@@ -464,9 +465,11 @@ func (s *Server) rejectStaleArchiveForSync() error {
 	)
 }
 
+// runSyncWithResyncFallback runs one full local discovery pass. Unless
+// localOnly is set, it then imports pending history from attached archives.
 func (s *Server) runSyncWithResyncFallback(
 	ctx context.Context, engine *syncpkg.Engine,
-	progress func(syncpkg.Progress),
+	progress func(syncpkg.Progress), localOnly bool,
 ) (syncpkg.SyncStats, error) {
 	if s.localSyncRunner != nil {
 		// The worker-backed "sync" runner refuses a stale-version archive rather
@@ -482,6 +485,11 @@ func (s *Server) runSyncWithResyncFallback(
 			}
 			return stats, err
 		}
+		if !localOnly {
+			if stats, err = s.finishLocalSync(ctx, engine, stats, progress, false); err != nil {
+				return stats, err
+			}
+		}
 		return stats, requireProcessingComplete(stats)
 	}
 	stats, err := engine.SyncThenRun(
@@ -490,7 +498,11 @@ func (s *Server) runSyncWithResyncFallback(
 	if err != nil {
 		return stats, err
 	}
-	stats, err = s.finishLocalSync(ctx, engine, stats, progress, false)
+	if !localOnly {
+		stats, err = s.finishLocalSync(ctx, engine, stats, progress, false)
+	} else if !stats.ProcessingCompleteOrRetrying() {
+		err = requireProcessingComplete(stats)
+	}
 	if err != nil {
 		return stats, err
 	}
