@@ -12,6 +12,12 @@ import (
 	"go.kenn.io/agentsview/internal/export"
 )
 
+// repositoryTouchOrderSQL keeps first-touch order consistent across exports.
+// Both callers join messages as m; the tool-call alias is supplied by the caller.
+func repositoryTouchOrderSQL(callAlias string) string {
+	return callAlias + ".session_id,m.ordinal,COALESCE(" + callAlias + ".call_index,0)," + callAlias + ".id"
+}
+
 func encodeRepositoryTouches(call ToolCall) (any, error) {
 	if len(call.RepositoryTouches) == 0 {
 		return nil, nil

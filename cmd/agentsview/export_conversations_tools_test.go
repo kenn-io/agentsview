@@ -63,3 +63,13 @@ func TestExportConversationsToolSummaries(t *testing.T) {
 		"skills": [{"name": "review-change", "calls": 1}]
 	}`, string(summaries.Changes[0].ToolSummary))
 }
+
+func TestExportConversationRepositoriesRequireSummaries(t *testing.T) {
+	for _, args := range [][]string{
+		{"export", "conversations", "changes", "--repositories"},
+		{"export", "conversations", "session", "chat", "--repositories"},
+	} {
+		_, _, err := executeExportSessionsCommand(newRootCommand(), args...)
+		require.ErrorContains(t, err, "--repositories requires --tool-summaries")
+	}
+}

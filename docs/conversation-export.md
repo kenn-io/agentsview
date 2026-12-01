@@ -401,8 +401,8 @@ agentsview export conversations changes --tool-summaries
 agentsview export conversations changes --tool-summaries --checkpoint SAVED_CHECKPOINT
 ```
 
-With this flag, the listing also includes `tool_summary` changes, one per
-session. Each carries the session's project reference and a `tool_summary`
+With `--tool-summaries`, the listing also includes `tool_summary` changes, one
+per session. Each carries the session's project reference and a `tool_summary`
 object with the session's complete current totals:
 
 ```json
@@ -434,11 +434,30 @@ object with the session's complete current totals:
 - Each subagent session has its own summary. Its parent's delegation call
   already spans it, so do not add a parent's totals to its subagents'.
 
-AgentsView sends a summary again whenever the session's transcript, start, or
-end changes, when a call's result is classified, when a delegated subagent
-session arrives, is deleted, or changes its start or end, when its storage
-policy gap changes, or when the session is trashed or restored. Replace the
-summary you hold; consecutive summaries can be identical. Additional rules:
+Add `--repositories` with `--tool-summaries` to include a `repositories` array
+on each live summary, in first-touch order. The `session` command accepts the
+same flags. A subagent's work appears on its own summary, not its parent's.
+For example, a session that works in `app`, then `lib`, then `app` again lists
+`app` and `lib` once each. A session with no recorded touches lists `[]`. Claude
+Code and Codex record tool working directories and explicit file paths as
+evidence. References omit local paths and remote root keys. Match
+repositories by `identity.key`, which matches `project.identity.key` for the
+same repository. Locally recorded repository references have empty
+`project_key`, `worktree.relationship`, and `checkout.state` fields. A
+checkpoint made without `--repositories` restarts the tool journal whenever the
+flag is enabled again. Keep `--repositories` unchanged when continuing a cursor.
+
+The replay can carry the same summary revision a consumer already saved,
+including one read with the `session` command. When revisions match, apply the
+replay's `repositories` field to the saved summary. If the saved revision is
+newer, keep it and read the session with both flags to get its repositories.
+
+AgentsView sends a summary again when the session's transcript, start, end, or
+repository evidence changes, when a call's result is classified, when a
+delegated subagent session arrives, is deleted, or changes its start or end,
+when its storage policy gap changes, or when the session is trashed or
+restored. Replace the summary you hold; consecutive summaries can be
+identical. Additional rules:
 
 - A trashed session's summary has `deleted: true` and no `tool_summary`. A
   permanently deleted session has no summary change; its session change reports
