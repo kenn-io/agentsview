@@ -22,10 +22,10 @@ const MachineOriginKeyPrefix = "machine_origin:"
 // remote, keeps the host name. So does this archive's own identity, which a
 // host cannot claim. It returns whether the caller should warn about a missing identity.
 func (db *DB) RecordRemoteMachineOrigin(ctx context.Context, host, identity string) (bool, error) {
+	if host == "" || host == "local" {
+		return false, nil
+	}
 	if err := config.ValidateInstallationID(identity); err != nil {
-		if host == "local" {
-			return true, nil
-		}
 		origin, err := db.GetSyncState(ctx, MachineOriginKeyPrefix+host)
 		if err != nil {
 			return false, err
@@ -35,9 +35,6 @@ func (db *DB) RecordRemoteMachineOrigin(ctx context.Context, host, identity stri
 			return false, err
 		}
 		return origin == "" && alias == "", nil
-	}
-	if host == "" || host == "local" {
-		return false, nil
 	}
 	err := db.Update(ctx, func(tx *sql.Tx) error {
 		var local, existing string

@@ -478,10 +478,8 @@ func (hs RemoteSync) prepare(
 	if err != nil {
 		return nil, fmt.Errorf("record origin of %s: %w", hs.Host, err)
 	}
-	if warn && hs.Host == "local" {
-		hs.reportWarning(`remote "local" sends no installation identity and its sessions are credited to this installation, so combined reports may count them twice. Rename this remote, then install or upgrade AgentsView on it and run "agentsview sync" there once to create its identity for future syncs; existing sessions remain credited to this installation.`)
-	} else if warn {
-		hs.reportWarning(fmt.Sprintf("remote %q sends no installation identity; its sessions are reported as %q and may be counted twice in combined reports. Install or upgrade AgentsView on %q, then run \"agentsview sync\" there once to create its identity.", hs.Host, hs.Host, hs.Host))
+	if warn {
+		hs.reportWarning(fmt.Sprintf("remote %q sends no installation identity; its sessions are reported as %q and may be counted twice in combined reports. Upgrade AgentsView on %q to credit its sessions to its own identity.", hs.Host, hs.Host, hs.Host))
 	}
 	prepared := &PreparedRemote{
 		sync:                      hs,
