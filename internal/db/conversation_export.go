@@ -640,7 +640,7 @@ func projectConversationMessagesTx(tx transactionQueries, sessionID string, msgs
 		row := &incoming[i]
 		previous, exists := oldByOrdinal[row.Ordinal]
 		keep := equal && i < len(old)
-		if !keep && !equal && exists && (row.sourceID == "" || previous.sourceID == "") {
+		if !equal && exists && (row.sourceID == "" || previous.sourceID == "") {
 			var err error
 			keep, err = matches(previous, *row)
 			if err != nil {
@@ -648,9 +648,6 @@ func projectConversationMessagesTx(tx transactionQueries, sessionID string, msgs
 			}
 		}
 		if keep {
-			if equal {
-				previous = old[i]
-			}
 			keepConversationIdentity(row, previous)
 		} else if row.sourceID != "" && fresh {
 			// No stored rows to match, so only in-batch duplicates are ambiguous.

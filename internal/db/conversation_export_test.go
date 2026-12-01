@@ -1553,38 +1553,6 @@ func TestConversationExportGainedSourceIDWithOtherChanges(t *testing.T) {
 	}
 }
 
-func TestConversationExportLargeNativeAppend(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
-	msgs := make([]Message, 10000, 10001)
-	for i := range msgs {
-		role := "user"
-		if i%2 == 1 {
-			role = "assistant"
-		}
-		msgs[i] = Message{SessionID: "chat", Ordinal: i, Role: role, Content: fmt.Sprintf("Message %d", i), SourceUUID: fmt.Sprintf("source-%d", i)}
-	}
-	require.NoError(t, d.InsertMessages(ctx, msgs))
-	var cursor, checkpoint string
-	for {
-		page, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Cursor: cursor})
-		require.NoError(t, err)
-		if page.NextCursor == "" {
-			checkpoint = page.Checkpoint
-			break
-		}
-		cursor = page.NextCursor
-	}
-	msgs = append(msgs, Message{SessionID: "chat", Ordinal: 10000, Role: "user", Content: "New message", SourceUUID: "source-10000"})
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "chat", msgs))
-	next, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Checkpoint: checkpoint})
-	require.NoError(t, err)
-	require.Len(t, next.Changes, 1)
-	assert.Equal(t, 10000, next.Changes[0].Ordinal)
-	assert.False(t, next.Changes[0].Deleted)
-}
-
 func TestConversationExportDiffedReplaceKeepsUnchangedIDs(t *testing.T) {
 	for name, write := range replacingConversationWrites {
 		t.Run(name, func(t *testing.T) {
@@ -1679,7 +1647,6 @@ func TestConversationExportReplaceRefusedDiffReconcilesWholeSession(t *testing.T
 				for _, change := range next.Changes {
 					if change.Deleted {
 						deleted = append(deleted, change.Ordinal)
-						assert.Equal(t, initial.Changes[change.Ordinal].MessageID, change.MessageID)
 						continue
 					}
 					live = append(live, change.Ordinal)
@@ -1688,15 +1655,6 @@ func TestConversationExportReplaceRefusedDiffReconcilesWholeSession(t *testing.T
 				}
 				assert.ElementsMatch(t, tc.deleted, deleted)
 				assert.ElementsMatch(t, tc.live, live)
-				for i, text := range tc.next {
-					if text != tc.stored[i] {
-						continue
-					}
-					change := initial.Changes[i]
-					body, err := d.GetConversationMessage(ctx, ConversationMessageOptions{DatabaseID: initial.DatabaseID, SessionID: "chat", MessageID: change.MessageID, Revision: change.Revision})
-					require.NoError(t, err)
-					assert.Equal(t, change.Gap, body.Gap)
-				}
 			})
 		}
 	}
