@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"log"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -218,9 +219,7 @@ func (s *Server) humaUpdateSettings(
 		if in.Body.ScanDirs != nil || in.Body.ResetScanDirs != nil {
 			raw := make(map[string][]string)
 			if in.Body.ScanDirs != nil {
-				for agent, dirs := range *in.Body.ScanDirs {
-					raw[agent] = dirs
-				}
+				maps.Copy(raw, *in.Body.ScanDirs)
 			}
 			if in.Body.ResetScanDirs != nil {
 				for _, agent := range *in.Body.ResetScanDirs {

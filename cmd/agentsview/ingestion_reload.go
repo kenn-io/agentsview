@@ -621,9 +621,8 @@ func (d *daemonIngestion) applySaved(next config.Config) {
 	if old != nil {
 		if flushOld {
 			if err := old.flushRetry(d.ctx); err != nil && d.ctx.Err() == nil {
-				var retry agentsync.WatchRetryError
 				batch := agentsync.WatchBatch{FullSync: true}
-				if errors.As(err, &retry) {
+				if retry, ok := errors.AsType[agentsync.WatchRetryError](err); ok {
 					batch = retry.WatchRetryBatch()
 				}
 				d.QueueWatchRetry(batch)

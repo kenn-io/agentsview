@@ -2613,7 +2613,7 @@ func (c *Config) NormalizeAgentDirs(values map[string][]string) (map[parser.Agen
 				return nil, fmt.Errorf("scan_dirs: %s: %w", agent, err)
 			}
 			if !filepath.IsAbs(dir) && !strings.HasPrefix(dir, "~/") && !strings.HasPrefix(strings.ToLower(dir), "s3://") && !slices.Contains(c.fileAgentDirs[agent], dir) {
-				return nil, fmt.Errorf("scan_dirs: %q: use an absolute path or ~/...", dir)
+				return nil, fmt.Errorf("scan_dirs: %q: use an absolute path or a path starting with ~/", dir)
 			}
 			cleaned = append(cleaned, dir)
 		}

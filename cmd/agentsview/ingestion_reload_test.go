@@ -673,12 +673,14 @@ func TestReloadWaitsForRunningSync(t *testing.T) {
 	<-entered
 	done := make(chan error, 1)
 	go func() { _, err := f.ingestion.Reload(t.Context()); done <- err }()
+	timer := time.NewTimer(100 * time.Millisecond)
+	defer timer.Stop()
 	select {
 	case err := <-done:
 		close(release)
 		<-finished
 		require.FailNow(t, "reload returned before the sync finished", "%v", err)
-	case <-time.After(100 * time.Millisecond):
+	case <-timer.C:
 	}
 	close(release)
 	<-finished
