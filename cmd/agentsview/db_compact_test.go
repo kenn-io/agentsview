@@ -89,14 +89,22 @@ func TestDBCompactResultJSONNewline(t *testing.T) {
 }
 
 func TestRequestDBCompactResponse(t *testing.T) {
-	for _, name := range []string{"empty success", "SSE stream", "stream without done"} {
-		t.Run(name, func(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		sse, done bool
+		wantErr   string
+	}{
+		{name: "empty success", wantErr: io.ErrUnexpectedEOF.Error()},
+		{name: "SSE stream", sse: true, done: true},
+		{name: "stream without done", sse: true, wantErr: "compaction outcome is unknown"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
 			endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				assert.Contains(t, r.Header.Get("Accept"), "text/event-stream")
-				if name != "empty success" {
+				if tt.sse {
 					w.Header().Set("Content-Type", "text/event-stream")
 					_, _ = io.WriteString(w, "event: progress\ndata: {\"phase\":\"building\",\"bytes\":5,\"total_bytes\":10}\n\n")
-					if name == "SSE stream" {
+					if tt.done {
 						_, _ = io.WriteString(w, "event: done\ndata: {\"reclaimed_bytes\":42,\"duration_millis\":7}\n\n")
 					}
 				}
@@ -104,12 +112,12 @@ func TestRequestDBCompactResponse(t *testing.T) {
 			defer endpoint.Close()
 			var phases []string
 			result, err := requestDBCompact(t.Context(), transport{URL: endpoint.URL}, "", db.CompactOptions{Progress: func(p db.CompactProgress) { phases = append(phases, p.Phase) }})
-			if name == "empty success" {
-				require.ErrorIs(t, err, io.ErrUnexpectedEOF)
-				return
-			}
-			if name == "stream without done" {
-				require.ErrorContains(t, err, "compaction outcome is unknown")
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				if !tt.sse {
+					require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+					return
+				}
 				require.ErrorContains(t, err, "whether saving resumed")
 				var notStarted storage.PushNotStartedError
 				require.NotErrorAs(t, err, &notStarted)

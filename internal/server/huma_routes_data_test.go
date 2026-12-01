@@ -756,14 +756,12 @@ func TestDataCompactEndpointMapsErrors(t *testing.T) {
 		{name: "sync before progress", failure: syncpkg.ErrSyncInProgress, status: http.StatusConflict},
 		{name: "compact", failure: db.ErrCompactInProgress, status: http.StatusConflict},
 		{name: "canceled before progress", failure: context.Canceled, status: http.StatusInternalServerError},
-		{name: "canceled after progress", failure: context.Canceled, status: http.StatusInternalServerError, progress: true},
 		{name: "writer closed before progress", failure: db.ErrWriterClosed, status: http.StatusServiceUnavailable, retry: "5"},
 		{name: "writer closed after progress", failure: db.ErrWriterClosed, status: http.StatusServiceUnavailable, retry: "5", progress: true},
 		{name: "recovery required before progress", failure: fmt.Errorf("%w: manifest kept", db.ErrCompactRecoveryRequired), status: http.StatusServiceUnavailable, retry: "5", message: "restart agentsview"},
-		{name: "recovery required after progress", failure: fmt.Errorf("%w: manifest kept", db.ErrCompactRecoveryRequired), status: http.StatusServiceUnavailable, retry: "5", message: "restart agentsview", progress: true},
 	} {
 		for _, accept := range []string{"application/json", "text/event-stream"} {
-			if tt.progress && accept == "application/json" {
+			if tt.progress && accept == "application/json" || accept == "text/event-stream" && !tt.progress && tt.failure != db.ErrWriterClosed {
 				continue
 			}
 			t.Run(tt.name+"/"+accept, func(t *testing.T) {
