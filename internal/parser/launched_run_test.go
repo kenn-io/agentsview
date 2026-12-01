@@ -56,6 +56,11 @@ func TestLaunchedRunID(t *testing.T) {
 		{"claude --resume", "claude --resume=" + launchedID + " -p --output-format json", result, ""},
 		{"claude --continue", "claude -p --continue --output-format json", result, ""},
 		{"claude -c", "claude -c -p --session-id " + launchedID, "", ""},
+		{"codex exec alias", "codex e x", banner, "codex:" + launchedID},
+		{"codex option before exec", "codex -m model exec hello", banner, "codex:" + launchedID},
+		{"claude option before print", "claude --model opus -p --session-id " + launchedID, "", launchedID},
+		{"codex directory named exec", "codex -C exec", banner, ""},
+		{"claude prompt flag value", "claude --append-system-prompt -p --session-id " + launchedID, "", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -85,6 +90,15 @@ func TestClaudeTranscriptLaunchedRuns(t *testing.T) {
 
 func TestCodexTranscriptLaunchedRuns(t *testing.T) {
 	const parent = "019eb791-cf7d-75c1-8439-9ed74c122c80"
+	const codeModeClaude = "22222222-2222-4222-8222-222222222222"
+	const codeModeCodex = "33333333-3333-4333-8333-333333333333"
+	codeModeCall := func(id, command string) string {
+		script := "const r = await tools.exec_command({cmd: " + strconv.Quote(command) + "}); text(r.output);"
+		return `{"type":"response_item","timestamp":"2026-10-01T10:00:06Z","payload":{"type":"custom_tool_call","name":"exec","call_id":"` + id + `","input":` + strconv.Quote(script) + `}}`
+	}
+	codeModeOutput := func(id, output string) string {
+		return `{"type":"response_item","timestamp":"2026-10-01T10:00:07Z","payload":{"type":"custom_tool_call_output","call_id":"` + id + `","output":[{"type":"input_text","text":"Script completed\nWall time 1 seconds\nOutput:\n"},{"type":"input_text","text":` + strconv.Quote(output) + `}]}}`
+	}
 	content := strings.Join([]string{
 		testjsonl.CodexSessionMetaJSON(parent, "/workspace/project", "cli", "2026-10-01T10:00:00Z"),
 		testjsonl.CodexMsgJSON("user", "Review", "2026-10-01T10:00:00Z"),
@@ -93,8 +107,12 @@ func TestCodexTranscriptLaunchedRuns(t *testing.T) {
 		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call-2", map[string]any{"cmd": "claude -p --session-id " + launchedOther + " review"}, "2026-10-01T10:00:03Z"),
 		testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call-3", map[string]any{"cmd": "rg 'session id' ~/.codex"}, "2026-10-01T10:00:04Z"),
 		testjsonl.CodexFunctionCallOutputJSON("call-3", codexBannerFor("99999999-9999-4999-8999-999999999999"), "2026-10-01T10:00:05Z"),
+		codeModeCall("call-4", "claude -p --session-id "+codeModeClaude+" review"),
+		codeModeOutput("call-4", "done\n"),
+		codeModeCall("call-5", "codex exec review"),
+		codeModeOutput("call-5", codexBannerFor(codeModeCodex)),
 	}, "\n") + "\n"
 	sess, _ := runCodexParserTest(t, "rollout-2026-10-01T10-00-00-"+parent+".jsonl", content, false)
 	require.NotNil(t, sess)
-	assert.Equal(t, []string{launchedOther, "codex:" + launchedID}, sess.LaunchedRuns)
+	assert.Equal(t, []string{codeModeClaude, launchedOther, "codex:" + launchedID, "codex:" + codeModeCodex}, sess.LaunchedRuns)
 }
