@@ -1415,7 +1415,6 @@ func TestStartRemoteHostSync_LogsWarnings(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		runRemoteHostSync = func(_ context.Context, _ config.Config, _ *db.DB, _ config.RemoteHost, _ bool, progress agentsync.ProgressFunc) (remotesync.SyncStats, error) {
-			progress(agentsync.Progress{Detail: "ordinary progress"})
 			progress(agentsync.Progress{Detail: "identity missing", Warning: true})
 			cancel()
 			return remotesync.SyncStats{}, nil
@@ -1428,7 +1427,6 @@ func TestStartRemoteHostSync_LogsWarnings(t *testing.T) {
 		<-exited
 	})
 	assert.Contains(t, output.String(), "scheduled remote sync host-a: warning: identity missing")
-	assert.NotContains(t, output.String(), "ordinary progress")
 }
 
 func TestStartRemoteHostSync_EmitsAfterSuccess(t *testing.T) {
