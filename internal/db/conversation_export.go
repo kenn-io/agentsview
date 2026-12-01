@@ -36,7 +36,8 @@ type ConversationExportOptions struct {
 	// ToolSummaries adds a tool_summary change for each session whose tool
 	// calls changed.
 	ToolSummaries bool
-	Repositories  bool
+	// Repositories adds first-touch references to live tool summaries; requires ToolSummaries.
+	Repositories bool
 }
 
 // ConversationSession describes the session independently of optional usage summaries.

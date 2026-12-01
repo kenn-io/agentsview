@@ -28,7 +28,8 @@ type ConversationSessionOptions struct {
 	MaxBytes int
 	// ToolSummaries adds the session's tool_summary record.
 	ToolSummaries bool
-	Repositories  bool
+	// Repositories adds first-touch references to the live tool summary; requires ToolSummaries.
+	Repositories bool
 	// RevealSecrets writes stored text unchanged instead of masking detected
 	// secrets.
 	RevealSecrets bool

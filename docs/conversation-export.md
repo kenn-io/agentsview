@@ -436,10 +436,11 @@ object with the session's complete current totals:
 
 Add `--repositories` with `--tool-summaries` to include a `repositories` array
 on each live summary, in first-touch order. The `session` command accepts the
-same flags. For example, a session that works in `app`, then `lib`, then `app`
-again lists `app` and `lib` once each. A session with no recorded touches lists
-`[]`. Claude Code and Codex record tool working directories and explicit file
-paths as evidence. References omit local paths and remote root keys. Match
+same flags. A subagent's work appears on its own summary, not its parent's.
+For example, a session that works in `app`, then `lib`, then `app` again lists
+`app` and `lib` once each. A session with no recorded touches lists `[]`. Claude
+Code and Codex record tool working directories and explicit file paths as
+evidence. References omit local paths and remote root keys. Match
 repositories by `identity.key`, which matches `project.identity.key` for the
 same repository. Locally recorded repository references have empty
 `project_key`, `worktree.relationship`, and `checkout.state` fields. A
