@@ -48,16 +48,9 @@ func (db *DB) pruneChurnedConversationTombstonesLimited(ctx context.Context, rat
 	}
 	var pruned int64
 	if state.Session != "" {
-		n, done, err := db.deleteChurnedConversationTombstonesLimited(ctx, generation, state, &batchLimit)
+		n, done, err := db.drainChurnedConversationSession(ctx, generation, &state, &batchLimit)
 		pruned += n
-		if err != nil {
-			return pruned, err
-		}
-		if !done {
-			return pruned, nil
-		}
-		state.Session, state.Cutoff = "", 0
-		if err := db.saveConversationChurn(ctx, generation, state); err != nil {
+		if err != nil || !done {
 			return pruned, err
 		}
 	}
@@ -86,16 +79,9 @@ func (db *DB) pruneChurnedConversationTombstonesLimited(ctx context.Context, rat
 			if err := db.saveConversationChurn(ctx, generation, state); err != nil {
 				return pruned, err
 			}
-			n, done, err := db.deleteChurnedConversationTombstonesLimited(ctx, generation, state, &batchLimit)
+			n, done, err := db.drainChurnedConversationSession(ctx, generation, &state, &batchLimit)
 			pruned += n
-			if err != nil {
-				return pruned, err
-			}
-			if !done {
-				return pruned, nil
-			}
-			state.Session, state.Cutoff = "", 0
-			if err := db.saveConversationChurn(ctx, generation, state); err != nil {
+			if err != nil || !done {
 				return pruned, err
 			}
 		}
@@ -111,6 +97,15 @@ func (db *DB) pruneChurnedConversationTombstonesLimited(ctx context.Context, rat
 		}
 	}
 	return pruned, nil
+}
+
+func (db *DB) drainChurnedConversationSession(ctx context.Context, generation string, state *conversationChurnScan, budget *int) (int64, bool, error) {
+	n, done, err := db.deleteChurnedConversationTombstonesLimited(ctx, generation, *state, budget)
+	if err != nil || !done {
+		return n, done, err
+	}
+	state.Session, state.Cutoff = "", 0
+	return n, true, db.saveConversationChurn(ctx, generation, *state)
 }
 
 func (db *DB) saveConversationChurn(ctx context.Context, generation string, state conversationChurnScan) error {
@@ -191,29 +186,15 @@ func (db *DB) readConversationChurnState(ctx context.Context) (state conversatio
 	} else if err != nil {
 		return
 	} else {
-		var envelope struct {
-			Version *int `json:"version"`
-		}
-		if json.Unmarshal([]byte(raw), &envelope) == nil && envelope.Version != nil && *envelope.Version != conversationChurnVersion {
-			err = fmt.Errorf("unsupported conversation churn scan version %d", *envelope.Version)
+		decodeErr := json.Unmarshal([]byte(raw), &state)
+		if state.Version != 0 && state.Version != conversationChurnVersion {
+			err = fmt.Errorf("unsupported conversation churn scan version %d", state.Version)
 			return
 		}
-		var saved struct {
-			Version *int   `json:"version"`
-			Head    *int64 `json:"head"`
-			Scan    *int64 `json:"scan"`
-			Session string `json:"session"`
-			Cutoff  int64  `json:"cutoff"`
-		}
-		if decodeErr := json.Unmarshal([]byte(raw), &saved); decodeErr != nil {
-			err = fmt.Errorf("invalid conversation churn scan: %w", decodeErr)
+		if decodeErr != nil || state.Version == 0 {
+			err = errors.New("invalid conversation churn scan")
 			return
 		}
-		if saved.Version == nil || saved.Head == nil || saved.Scan == nil {
-			err = errors.New("invalid conversation churn scan: missing required fields")
-			return
-		}
-		state = conversationChurnScan{Version: *saved.Version, Head: *saved.Head, Scan: *saved.Scan, Session: saved.Session, Cutoff: saved.Cutoff}
 		if state.Scan < 0 || state.Head < state.Scan || state.Head > head || state.Cutoff < 0 || state.Cutoff > state.Head || (state.Session == "") != (state.Cutoff == 0) {
 			err = errors.New("invalid conversation churn scan: inconsistent fields")
 			return
@@ -237,7 +218,7 @@ func (db *DB) scanConversationChurnPage(ctx context.Context, generation string, 
 	if err := requireConversationGenerationTx(ctx, tx, generation); err != nil {
 		return nil, 0, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT session_id, removed, source_id, revision FROM conversation_messages
+	rows, err := tx.QueryContext(ctx, `SELECT session_id, removed, revision FROM conversation_messages
 	 WHERE revision > ? AND revision <= ? ORDER BY revision LIMIT ?`, after, head, pageSize)
 	if err != nil {
 		return nil, 0, err
@@ -246,9 +227,9 @@ func (db *DB) scanConversationChurnPage(ctx context.Context, generation string, 
 	var boundary int64
 	var count int
 	for rows.Next() {
-		var session, sourceID string
+		var session string
 		var removed bool
-		if err = rows.Scan(&session, &removed, &sourceID, &boundary); err != nil {
+		if err = rows.Scan(&session, &removed, &boundary); err != nil {
 			break
 		}
 		if removed {
