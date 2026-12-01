@@ -3253,7 +3253,7 @@ func TestOpenReadOnlyDBRejectsStaleArchive(t *testing.T) {
 	assert.True(t, recovery.NeedsResync())
 	require.NoError(t, recovery.Close())
 
-	reader, err := openReadOnlyDB(t.Context(), config.Config{DBPath: path})
+	reader, err := openReadOnlyDBAllowScoped(t.Context(), config.Config{DBPath: path})
 	if reader != nil {
 		t.Cleanup(func() { reader.Close() })
 	}
@@ -3276,7 +3276,7 @@ func TestOpenReadOnlyDBRejectsUnpromotedOrNewerArchive(t *testing.T) {
 			_, err = raw.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", version))
 			require.NoError(t, err)
 			require.NoError(t, raw.Close())
-			reader, err := openReadOnlyDB(t.Context(), config.Config{DBPath: path})
+			reader, err := openReadOnlyDBAllowScoped(t.Context(), config.Config{DBPath: path})
 			require.Error(t, err)
 			assert.Nil(t, reader)
 		})

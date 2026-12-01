@@ -1502,6 +1502,32 @@ func TestConversationExportGainedSourceIDWithOtherChanges(t *testing.T) {
 	}
 }
 
+func BenchmarkScopedConversationProjection(b *testing.B) {
+	d := testDB(b)
+	require.NoError(b, d.Update(b.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(b.Context(), `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<90000)
+			INSERT INTO sessions(id,project,machine,agent) SELECT printf('session-%06d',i),'project-a','local',CASE WHEN i%2=0 THEN 'claude' ELSE 'codex' END FROM n`)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(b.Context(), `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<19)
+			INSERT INTO messages(session_id,ordinal,role,content,source_uuid)
+			SELECT id,i,CASE WHEN i%2=0 THEN 'user' ELSE 'assistant' END,
+			CASE WHEN i%5=0 THEN printf('%0500d',i) ELSE 'sample message' END,printf('message-%d',i)
+			FROM sessions CROSS JOIN n WHERE i < 2 + (CAST(substr(id,9) AS INTEGER) % 19)`)
+		return err
+	}))
+	b.ResetTimer()
+	for b.Loop() {
+		initialized, err := d.EnsureConversationExportInitialized(b.Context())
+		require.NoError(b, err)
+		require.True(b, initialized)
+	}
+}
+
+// A full-session write keeps the IDs of rows below the first ordinal its diff
+// writes, so growing a session without native source IDs leaves no tombstones
+// for messages before the first one that changed.
 func TestConversationExportDiffedReplaceKeepsUnchangedIDs(t *testing.T) {
 	for name, write := range replacingConversationWrites {
 		t.Run(name, func(t *testing.T) {

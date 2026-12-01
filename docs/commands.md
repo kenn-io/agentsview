@@ -2185,7 +2185,9 @@ user and assistant messages in bounded chunks. For identity, content,
 checkpoint, and coverage rules, see
 [Conversation Export](/docs/conversation-export/).
 These exports can read an initialized index during a scoped parser upgrade.
-The first export still needs writable access to initialize the index.
+The sync owner initializes a cold index before handing the archive to the
+upgrade worker; a large archive can delay the start of that worker. A first
+export outside that handoff still needs writable access.
 
 ```bash
 agentsview export conversations changes
@@ -2216,7 +2218,8 @@ changed hours from your local SQLite archive. A digest is a checksum of the
 exported content. For JSON fields, version rules, and the correction workflow,
 see [Reporting Export](/docs/reporting-export/).
 These exports can read saved rows during a scoped parser upgrade. A full rebuild
-or schema upgrade must finish first.
+or schema upgrade must finish first. When rows may be stale, the command writes
+a warning to stderr.
 
 ```bash
 agentsview export range

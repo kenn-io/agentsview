@@ -1600,6 +1600,9 @@ func TestExportSessionsPendingScopedUpgrade(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
 	holdWriteOwnerLockForTest(t, dataDir)
+	ordinary, err := openReadOnlyDB(t.Context(), config.Config{DBPath: dbPath})
+	require.ErrorContains(t, err, "archive data needs resync")
+	assert.Nil(t, ordinary)
 
 	stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--format", "json")
 	require.NoError(t, err)
@@ -1618,4 +1621,10 @@ func TestExportSessionsPendingScopedUpgrade(t *testing.T) {
 	var version int
 	require.NoError(t, raw.QueryRowContext(t.Context(), "PRAGMA user_version").Scan(&version))
 	assert.Equal(t, db.CurrentDataVersion(), version)
+	_, err = raw.ExecContext(t.Context(), "DELETE FROM stats WHERE key = 'scoped_upgrade_pending'")
+	require.NoError(t, err)
+	assert.True(t, reader.ScopedUpgradeReadable(), "the open retains its original freshness decision")
+	current, err := openReadOnlyDB(t.Context(), config.Config{DBPath: dbPath})
+	require.NoError(t, err)
+	require.NoError(t, current.Close())
 }

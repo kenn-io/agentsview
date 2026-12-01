@@ -901,6 +901,10 @@ lint-workflow-retries:
 	GOOS= GOARCH= $(KIT_TOOL) kennlint workflow-retries
 
 .PHONY: test-scoped-upgrade-reads
-SCOPED_UPGRADE_READ_TESTS ?= ^(TestExportSessionsPendingScopedUpgrade|TestExportSessionsUpgradesRecordedRepositoryColumn|TestExportConversationsPagesBodiesAndCorrections|TestExportConversationSchemaIsRequiredOnlyForConversations|TestExportReportingRunsWhileWriteOwnerLockHeld|TestOfflineReportsWarnForPendingScopedUpgrade|TestLocalDailyUsageWarnsForScopedUpgrade|TestLocalSessionUsageStaleArchiveReturnsStoredUsage|TestOpenReadOnlyDBRejectsStaleArchive|TestOpenReadOnlyDBRejectsUnpromotedOrNewerArchive)$$
+SCOPED_UPGRADE_READ_TESTS ?= ^(TestExportSessionsPendingScopedUpgrade|TestExportSessionsUpgradesRecordedRepositoryColumn|TestExportConversationsPagesBodiesAndCorrections|TestExportConversationSchemaIsRequiredOnlyForConversations|TestExportReportingRunsWhileWriteOwnerLockHeld|TestOfflineReportsWarnForPendingScopedUpgrade|TestLocalReportsWarnOnceWhileDaemonStarts|TestLocalDailyUsageWarnsForScopedUpgrade|TestLocalSessionUsageStaleArchiveReturnsStoredUsage|TestOpenReadOnlyDBRejectsStaleArchive|TestOpenReadOnlyDBRejectsUnpromotedOrNewerArchive|TestScopedUpgradeInitializesConversationBeforeHandoff|TestFullRebuildSkipsConversationPreparation)$$
 test-scoped-upgrade-reads: pricing-snapshot ensure-embed-dir
 	go test $(GO_TEST_P_FLAG) -tags "fts5" ./cmd/agentsview -run '$(SCOPED_UPGRADE_READ_TESTS)' -count=1
+
+.PHONY: bench-scoped-conversation-projection
+bench-scoped-conversation-projection: pricing-snapshot ensure-embed-dir
+	go test $(GO_TEST_P_FLAG) -tags "fts5" ./internal/db -run '^$$' -bench '^BenchmarkScopedConversationProjection$$' -benchtime=1x -count=1

@@ -424,9 +424,9 @@ func applyCustomPricing(database *db.DB, cfg config.Config) {
 // bypass via skip=true.
 func ensureFreshData(
 	ctx context.Context, appCfg config.Config, database *db.DB, skip bool,
-) {
+) bool {
 	if skip {
-		return
+		return false
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -459,7 +459,7 @@ func ensureFreshData(
 		stats := engine.ResyncAll(ctx, progress.Print)
 		progress.Finish()
 		printSyncSummaryStderr(stats, t)
-		return
+		return false
 	}
 
 	// A writable daemon owns ingestion even while starting or incompatible.
@@ -477,7 +477,7 @@ func ensureFreshData(
 		if stale {
 			fmt.Fprintln(os.Stderr, apiclient.ArchiveStaleWarning)
 		}
-		return
+		return stale
 	}
 
 	engine := sync.NewEngine(ctx, database, sync.EngineConfig{
@@ -498,6 +498,7 @@ func ensureFreshData(
 	}
 
 	engine.SyncAllSince(ctx, since, func(sync.Progress) {})
+	return false
 }
 
 // printSyncSummaryStderr mirrors printSyncSummary but writes to

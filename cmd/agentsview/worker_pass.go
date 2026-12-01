@@ -259,6 +259,17 @@ func workerWritePassLocked(
 	mode string,
 	onLine func(workerLine),
 ) (workerResult, error) {
+	if mode == "sync" {
+		pending, err := database.ScopedUpgradePending(ctx)
+		if err != nil {
+			return workerResult{}, fmt.Errorf("%w: checking scoped upgrade: %w", errWorkerHandoff, err)
+		}
+		if pending && !database.NeedsResync() {
+			if _, err := database.EnsureConversationExportInitialized(ctx); err != nil {
+				return workerResult{}, fmt.Errorf("%w: initializing conversation export: %w", errWorkerHandoff, err)
+			}
+		}
+	}
 	if err := closeWriterForPass(recoveryCtx, database, mode+" pass"); err != nil {
 		return workerResult{}, fmt.Errorf("%w: %w", errWorkerHandoff, err)
 	}

@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"database/sql"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"log"
@@ -153,6 +155,91 @@ func TestRunWorkerWritePassYieldsWriteOwnership(t *testing.T) {
 	assert.Equal(t, "ok", result.Status)
 	assertWriteOwnerLockHeld(t, cfg.DataDir, "flock reacquired after the worker")
 	assert.NoError(t, writeOneSession(t.Context(), database), "writer reopened")
+}
+
+func TestScopedUpgradeInitializesConversationBeforeHandoff(t *testing.T) {
+	dataDir := testDataDir(t)
+	cfg := config.Config{DataDir: dataDir, DBPath: filepath.Join(dataDir, "sessions.db")}
+	database, lock := openTestWriteDB(t, cfg)
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "saved", Project: "project-a", Machine: "local", Agent: "claude"}))
+	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{SessionID: "saved", Ordinal: 0, Role: "user", Content: "saved message", SourceUUID: "message-a"}}))
+	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), "INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
+		return err
+	}))
+	assert.False(t, database.NeedsResync(), "scoped upgrades keep the writable archive in place")
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{})
+	defer engine.Close()
+
+	called := false
+	restore := stubLaunchSyncWorker(t, func(context.Context, config.Config, syncWorkerRequest, func(workerLine)) (workerResult, error) {
+		called = true
+		workerLock, err := tryAcquireWriteOwnerLock(dataDir)
+		require.NoError(t, err)
+		defer workerLock.Close()
+		stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
+		require.NoError(t, err)
+		assert.Empty(t, stderr)
+		var page db.ConversationExportResult
+		require.NoError(t, json.Unmarshal([]byte(stdout), &page))
+		require.NotEmpty(t, page.Changes)
+		assert.NotEmpty(t, page.Checkpoint)
+		stdout, stderr, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "session", "saved")
+		require.NoError(t, err)
+		assert.Empty(t, stderr)
+		assert.Contains(t, stdout, "saved message")
+		return workerResult{Status: "ok", DiscoveryComplete: true}, nil
+	})
+	defer restore()
+
+	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `CREATE TRIGGER fail_conversation_projection BEFORE INSERT ON conversation_messages BEGIN SELECT RAISE(ABORT, 'projection failed'); END`)
+		return err
+	}))
+	_, err := runWorkerWritePass(t.Context(), t.Context(), cfg, engine, database, lock, "sync", nil)
+	require.ErrorContains(t, err, "projection failed")
+	assert.False(t, called)
+	assertWriteOwnerLockHeld(t, dataDir, "failed preparation keeps the writer")
+	require.NoError(t, writeOneSession(t.Context(), database))
+	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), "DROP TRIGGER fail_conversation_projection")
+		return err
+	}))
+	_, err = runWorkerWritePass(t.Context(), t.Context(), cfg, engine, database, lock, "sync", nil)
+	require.NoError(t, err)
+	assert.True(t, called)
+}
+
+func TestFullRebuildSkipsConversationPreparation(t *testing.T) {
+	dataDir := testDataDir(t)
+	cfg := config.Config{DataDir: dataDir, DBPath: filepath.Join(dataDir, "sessions.db")}
+	seed := dbtest.OpenTestDBAt(t, cfg.DBPath)
+	require.NoError(t, seed.Close())
+	raw, err := sql.Open("sqlite3", cfg.DBPath)
+	require.NoError(t, err)
+	_, err = raw.ExecContext(t.Context(), "PRAGMA user_version = 129")
+	require.NoError(t, err)
+	_, err = raw.ExecContext(t.Context(), "INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
+	require.NoError(t, err)
+	require.NoError(t, raw.Close())
+	database, lock := openTestWriteDB(t, cfg)
+	assert.True(t, database.NeedsResync(), "a full rebuild must keep its existing path")
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{})
+	defer engine.Close()
+	called := false
+	restore := stubLaunchSyncWorker(t, func(ctx context.Context, _ config.Config, _ syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
+		called = true
+		reader, err := db.OpenReadOnly(ctx, cfg.DBPath)
+		require.NoError(t, err)
+		defer reader.Close()
+		_, err = reader.ExportConversationChanges(ctx, db.ConversationExportOptions{})
+		require.ErrorIs(t, err, db.ErrConversationInitializationRequired)
+		return workerResult{Status: "ok", DiscoveryComplete: true}, nil
+	})
+	defer restore()
+	_, err = runWorkerWritePass(t.Context(), t.Context(), cfg, engine, database, lock, "sync", nil)
+	require.NoError(t, err)
+	assert.True(t, called)
 }
 
 // TestRunWorkerWritePassReloadsSkipCacheBeforeReleasingLock checks the durable

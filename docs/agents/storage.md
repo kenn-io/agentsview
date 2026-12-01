@@ -97,8 +97,10 @@ sources are gone keep their old parser version.
 
 The open also sets the `scoped_upgrade_pending` key in the `stats` table. While
 that key is set, startup runs its initial sync and direct exports and offline
-reports can read saved rows. Reports warn that those rows may be stale. A full,
-authoritative sync pass deletes the key,
+reports can read saved rows. Reports warn that those rows may be stale. Before
+handing a scoped sync to a worker, the writer initializes a cold conversation
+export index so reads can use it during the pass. A full, authoritative sync
+pass deletes the key,
 even when individual sources failed to parse. Incremental passes, aborted
 passes, and passes with provider failures or deferred sources leave it in place.
 Writable servers keep serving saved rows while affected sources reparse and mark

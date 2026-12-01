@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
@@ -78,7 +79,7 @@ func newExportHourCommand(deps exportReportingDeps) *cobra.Command {
 				return fmt.Errorf("reporting hour %q is unavailable", args[0])
 			}
 			return writeCanonicalReportingDocument(
-				cmd, day.Hours[index],
+				cmd, day.Hours[index], database,
 			)
 		},
 	}
@@ -131,7 +132,7 @@ func newExportDayCommand(deps exportReportingDeps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return writeCanonicalReportingDocument(cmd, day)
+			return writeCanonicalReportingDocument(cmd, day, database)
 		},
 	}
 	profile = bindExportProfile(command)
@@ -215,7 +216,7 @@ func newExportDigestCommand(deps exportReportingDeps) *cobra.Command {
 			if export.IsJointReportingSchema(*schemaVersion) {
 				digest.BucketSeconds = int(duration / time.Second)
 			}
-			return writeCanonicalReportingDocument(cmd, digest)
+			return writeCanonicalReportingDocument(cmd, digest, database)
 		},
 	}
 	profile = bindExportProfile(command)
@@ -283,7 +284,7 @@ func openReportingExportDB(
 }
 
 func writeCanonicalReportingDocument(
-	cmd *cobra.Command, document any,
+	cmd *cobra.Command, document any, database *db.DB,
 ) error {
 	canonical, err := export.MarshalCanonical(document)
 	if err != nil {
@@ -292,6 +293,9 @@ func writeCanonicalReportingDocument(
 	canonical = append(canonical, '\n')
 	if _, err := cmd.OutOrStdout().Write(canonical); err != nil {
 		return fmt.Errorf("write reporting export: %w", err)
+	}
+	if database.NeedsResync() {
+		fmt.Fprintln(cmd.ErrOrStderr(), apiclient.ArchiveStaleWarning)
 	}
 	return nil
 }

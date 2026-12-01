@@ -1021,10 +1021,11 @@ type DB struct {
 	// a later close reports success, or write ownership could be released
 	// (or the database file replaced) while a connection still holds the
 	// file. Guarded by connMu.
-	undrainedPools   []*sql.DB
-	readOnly         bool
-	toolResultImages config.ToolResultImages
-	assetsDir        string
+	undrainedPools        []*sql.DB
+	readOnly              bool
+	scopedUpgradeReadable bool
+	toolResultImages      config.ToolResultImages
+	assetsDir             string
 	// archiveContent indexes archiveContentRanks; see SetArchiveContent.
 	archiveContent atomic.Int32
 	// Rebuilds reserve attached IDs before their session rows are restored.
@@ -2288,7 +2289,7 @@ func OpenReadOnly(ctx context.Context, path string) (*DB, error) {
 		reader.Close()
 		return nil, err
 	}
-	schemaStale, dataStale, _, err := probeDatabaseConn(ctx, reader, true)
+	schemaStale, dataStale, fullRebuild, pending, err := probeDatabaseConn(ctx, reader, true)
 	if err != nil {
 		reader.Close()
 		return nil, fmt.Errorf(
@@ -2300,7 +2301,7 @@ func OpenReadOnly(ctx context.Context, path string) (*DB, error) {
 		return nil, errors.New("opening read-only database: schema is stale or incomplete")
 	}
 	db := &DB{
-		path: path, readOnly: true,
+		path: path, readOnly: true, scopedUpgradeReadable: pending && !fullRebuild,
 		usageCache: newUsageCacheManager(path),
 		usageKept:  newDailyUsageMemo(),
 	}
@@ -2579,18 +2580,19 @@ func probeDatabase(ctx context.Context, path string, includeScoped bool) (schema
 		)
 	}
 	defer conn.Close()
-	return probeDatabaseConn(ctx, conn, includeScoped)
+	schema, stale, full, _, err := probeDatabaseConn(ctx, conn, includeScoped)
+	return schema, stale, full, err
 }
 
 func probeDatabaseConn(ctx context.Context,
 	conn *sql.DB, includeScoped bool,
-) (schemaRepairNeeded, dataStale, fullRebuild bool, err error) {
+) (schemaRepairNeeded, dataStale, fullRebuild, pendingScoped bool, err error) {
 	version, archiveOnly, err := readUserVersion(ctx, conn)
 	if err != nil {
-		return false, false, false, err
+		return false, false, false, false, err
 	}
 	if version > dataVersion {
-		return false, false, false, &DataVersionTooNewError{
+		return false, false, false, false, &DataVersionTooNewError{
 			DatabaseVersion: version,
 			BinaryVersion:   dataVersion,
 		}
@@ -2598,10 +2600,10 @@ func probeDatabaseConn(ctx context.Context,
 
 	schema, err := needsSchemaRepair(ctx, conn)
 	if err != nil {
-		return false, false, false, err
+		return false, false, false, false, err
 	}
 	if schema {
-		return true, false, false, nil
+		return true, false, false, false, nil
 	}
 	fullRebuild = archiveOnly || version < fullRebuildDataVersion()
 	// Archive-only archives cannot reparse sources, so any stale version
@@ -2609,19 +2611,19 @@ func probeDatabaseConn(ctx context.Context,
 	countScoped := includeScoped || archiveOnly
 	if countScoped {
 		if pending, err := scopedUpgradePending(ctx, conn); err != nil || pending {
-			return false, pending, pending && fullRebuild, err
+			return false, pending, pending && fullRebuild, pending, err
 		}
 	}
 	if version >= dataVersion {
-		return false, false, false, nil
+		return false, false, false, false, nil
 	}
 	if !archiveOnly && !fullRebuild {
 		providers := ScopedDataVersionProviders(version, dataVersion)
 		if providers != nil && len(providers) == 0 {
-			return false, false, false, nil
+			return false, false, false, false, nil
 		}
 	}
-	return false, countScoped || fullRebuild, fullRebuild, nil
+	return false, countScoped || fullRebuild, fullRebuild, false, nil
 }
 
 // needsSchemaRepair probes for required legacy columns that may be missing in
@@ -5528,19 +5530,10 @@ func (db *DB) NeedsResync() bool {
 	return db.dataStale.Load()
 }
 
-// ScopedUpgradeReadable reports whether saved rows can be read while a scoped
-// upgrade is pending, without bypassing a required rebuild or schema repair.
-func (db *DB) ScopedUpgradeReadable(ctx context.Context) (bool, error) {
-	reader, release, err := db.getReader().acquirePool(ctx)
-	if err != nil {
-		return false, err
-	}
-	defer release()
-	schema, _, full, err := probeDatabaseConn(ctx, reader, true)
-	if err != nil || schema || full {
-		return false, err
-	}
-	return scopedUpgradePending(ctx, reader)
+// ScopedUpgradeReadable reports the read-only open's scoped-upgrade decision.
+// It stays stable if the pending marker clears after the open.
+func (db *DB) ScopedUpgradeReadable() bool {
+	return db.scopedUpgradeReadable
 }
 
 // MarkDataCurrent records that a successful full resync has rebuilt the
