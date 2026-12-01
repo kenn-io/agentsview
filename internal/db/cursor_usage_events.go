@@ -182,6 +182,25 @@ func (db *DB) InsertCursorUsageEvents(ctx context.Context,
 			return errors.New("cursor usage event dedup key is required")
 		}
 
+		conversationID := SanitizeUTF8(strings.TrimSpace(ev.ConversationID))
+		var storedConversation string
+		err := tx.QueryRowContext(ctx, `SELECT conversation_id FROM cursor_usage_events WHERE dedup_key=?`, ev.DedupKey).Scan(&storedConversation)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("querying cursor usage event: %w", err)
+		}
+		if err == nil {
+			if conversationID == "" || storedConversation == conversationID {
+				continue
+			}
+			if storedConversation == "" {
+				if _, err := tx.ExecContext(ctx, `UPDATE cursor_usage_events SET conversation_id=?, id=(SELECT MAX(id)+1 FROM cursor_usage_events) WHERE dedup_key=?`, conversationID, ev.DedupKey); err != nil {
+					return fmt.Errorf("updating Cursor conversation ID: %w", err)
+				}
+				continue
+			}
+			ev.DedupKey += ":" + conversationID
+		}
+
 		isHeadless := 0
 		if ev.IsHeadless {
 			isHeadless = 1
@@ -200,14 +219,9 @@ func (db *DB) InsertCursorUsageEvents(ctx context.Context,
 			ev.CacheWriteTokens, ev.CacheReadTokens,
 			ev.Charged.Microdollars, ev.CursorTokenFee.Microdollars,
 			SanitizeUTF8(ev.UserID), SanitizeUTF8(ev.UserEmail),
-			isHeadless, ev.DedupKey, SanitizeUTF8(strings.TrimSpace(ev.ConversationID)),
+			isHeadless, ev.DedupKey, conversationID,
 		); err != nil {
 			return fmt.Errorf("inserting cursor usage event: %w", err)
-		}
-		if conversationID := SanitizeUTF8(strings.TrimSpace(ev.ConversationID)); conversationID != "" {
-			if _, err := tx.ExecContext(ctx, `UPDATE cursor_usage_events SET conversation_id=? WHERE dedup_key=? AND conversation_id=''`, conversationID, ev.DedupKey); err != nil {
-				return fmt.Errorf("updating Cursor conversation ID: %w", err)
-			}
 		}
 	}
 
@@ -217,6 +231,25 @@ func (db *DB) InsertCursorUsageEvents(ctx context.Context,
 	db.notifyCursorUsage()
 	return nil
 }
+
+// CursorUsageFingerprint extracts the fingerprint from a conversation key.
+func CursorUsageFingerprint(key string) string {
+	if len(key) > 65 && key[64] == ':' {
+		return key[:64]
+	}
+	return key
+}
+
+// CursorUsageMirrorKey identifies the same conversation across archives.
+func CursorUsageMirrorKey(ev CursorUsageEvent) string {
+	if ev.ConversationID != "" {
+		return CursorUsageFingerprint(ev.DedupKey) + ":" + ev.ConversationID
+	}
+	return ev.DedupKey
+}
+
+// CursorUsageMirrorPredicate drops legacy rows when a conversation is known.
+const CursorUsageMirrorPredicate = `cu.dedup_key NOT IN (SELECT substr(dedup_key,1,64) FROM cursor_usage_events WHERE substr(dedup_key,65,1) = ':')`
 
 // CursorUsageEventDedupKey returns the stable cross-backend identity for a
 // Cursor usage event.
@@ -305,7 +338,7 @@ func (db *DB) GetCursorUsageEvents(
 			input_tokens, output_tokens,
 			cache_write_tokens, cache_read_tokens,
 			charged_microdollars, cursor_token_fee_microdollars,
-			user_id, user_email, is_headless, dedup_key
+			user_id, user_email, is_headless, dedup_key, conversation_id
 		FROM cursor_usage_events
 		WHERE id > ?
 		ORDER BY occurred_at, id`, sinceID)
@@ -323,7 +356,7 @@ func (db *DB) GetCursorUsageEvents(
 			&ev.InputTokens, &ev.OutputTokens,
 			&ev.CacheWriteTokens, &ev.CacheReadTokens,
 			&ev.Charged, &ev.CursorTokenFee,
-			&ev.UserID, &ev.UserEmail, &isHeadless, &ev.DedupKey,
+			&ev.UserID, &ev.UserEmail, &isHeadless, &ev.DedupKey, &ev.ConversationID,
 		); err != nil {
 			return nil, fmt.Errorf("scanning cursor usage event: %w", err)
 		}

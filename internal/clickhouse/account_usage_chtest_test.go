@@ -231,3 +231,31 @@ func TestAccountUsageRebuildResendsLateEvents(t *testing.T) {
 		})
 	}
 }
+
+func TestCursorConversationMirrorReconciliation(t *testing.T) {
+	local := dbtest.OpenTestDB(t)
+	event := db.CursorUsageEvent{OccurredAt: "2026-11-04T13:00:00Z", Model: "test", InputTokens: 10}
+	require.NoError(t, local.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{event}))
+	dsn, database := chtest.FreshDatabase(t)
+	target := Target{URL: dsn, Database: database}
+	syncer := newTestSync(t, local, target, storage.PusherOptions{})
+	_, err := syncer.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	a, b, c := event, event, event
+	a.ConversationID, b.ConversationID, c.ConversationID = "a", "b", "c"
+	require.NoError(t, local.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{a, c}))
+	_, err = syncer.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	peer := dbtest.OpenTestDB(t)
+	require.NoError(t, peer.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{b, c}))
+	peerSync := newTestSync(t, peer, target, storage.PusherOptions{})
+	peerSync.archiveID = "peer-archive"
+	_, err = peerSync.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	store, err := NewStore(t.Context(), target)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	result, err := store.GetDailyUsage(t.Context(), db.UsageFilter{From: "2026-11-04", To: "2026-11-04", Timezone: "UTC"})
+	require.NoError(t, err)
+	assert.Equal(t, 30, result.Totals.InputTokens)
+}

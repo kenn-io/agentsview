@@ -318,15 +318,39 @@ func TestCursorAccountReportingSharedUsageRead(t *testing.T) {
 
 func TestCursorAccountConversationIDRefetch(t *testing.T) {
 	d := testDB(t)
-	event := CursorUsageEvent{OccurredAt: "2026-07-28T10:01:00Z", Model: "a", OutputTokens: 1}
-	require.NoError(t, d.InsertCursorUsageEvents(t.Context(), []CursorUsageEvent{event}))
-	event.ConversationID = " conversation-a "
-	require.NoError(t, d.InsertCursorUsageEvents(t.Context(), []CursorUsageEvent{event}))
-	event.ConversationID = "conversation-b"
-	require.NoError(t, d.InsertCursorUsageEvents(t.Context(), []CursorUsageEvent{event}))
-	var count int
-	var conversation string
-	require.NoError(t, d.Reader().QueryRowContext(t.Context(), `SELECT count(*), max(conversation_id) FROM cursor_usage_events`).Scan(&count, &conversation))
-	assert.Equal(t, 1, count)
-	assert.Equal(t, "conversation-a", conversation)
+	ctx := t.Context()
+	event := CursorUsageEvent{OccurredAt: "2026-07-28T10:01:00Z", Model: "a", OutputTokens: 10}
+	key := CursorUsageEventDedupKey(event)
+	require.NoError(t, d.InsertCursorUsageEvents(ctx, []CursorUsageEvent{event}))
+	filter := UsageFilter{From: "2026-07-28", To: "2026-07-28", Timezone: "UTC"}
+	initial, err := d.GetDailyUsage(ctx, filter)
+	require.NoError(t, err)
+	assert.Equal(t, 10, initial.Totals.OutputTokens)
+	old, err := d.GetCursorUsageEvents(ctx, 0)
+	require.NoError(t, err)
+	a, b := event, event
+	a.ConversationID, b.ConversationID = "conversation-a", "conversation-b"
+	for range 2 {
+		require.NoError(t, d.InsertCursorUsageEvents(ctx, []CursorUsageEvent{a, b, event}))
+	}
+	rows, err := d.GetCursorUsageEvents(ctx, 0)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	usage, err := d.GetDailyUsage(ctx, filter)
+	require.NoError(t, err)
+	assert.Equal(t, 20, usage.Totals.OutputTokens)
+	assert.Greater(t, rows[0].ID, old[0].ID)
+	assert.Equal(t, key, rows[0].DedupKey)
+	assert.Equal(t, key+":conversation-b", rows[1].DedupKey)
+	start := time.Date(2026, 7, 28, 10, 0, 0, 0, time.UTC)
+	tx, err := d.getReader().BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	source, err := d.loadReportingExportSource(ctx, tx, start, start.Add(time.Hour), 7, nil)
+	require.NoError(t, err)
+	require.Len(t, source.cursorEvents, 2)
+	for _, row := range source.cursorEvents {
+		assert.Equal(t, key, row.event.Key)
+	}
+	assert.Equal(t, "xai:product", CursorUsageFingerprint("xai:product"))
 }

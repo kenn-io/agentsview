@@ -2324,3 +2324,23 @@ func TestCursorSyncDefersMemberEventsUntilTeamPoll(t *testing.T) {
 		assert.Equal(t, "12", account)
 	})
 }
+
+func TestCursorSyncCollidingConversations(t *testing.T) {
+	t.Setenv("TZ", "UTC")
+	dataDir := cursorUsageTestDataDir(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/teams/daily-usage-data" {
+			_, _ = w.Write([]byte(`{"data":[{"userId":12}],"pagination":{"hasNextPage":false}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"totalUsageEventsCount":2,"usageEvents":[{"timestamp":"2026-07-28T10:03:00Z","model":"a","conversationId":"a","tokenUsage":{"outputTokens":10}},{"timestamp":"2026-07-28T10:03:00Z","model":"a","conversationId":"b","tokenUsage":{"outputTokens":10}}]}`))
+	}))
+	defer server.Close()
+	for range 2 {
+		require.NoError(t, syncCursorUsage(t, server.URL, "--since", "2026-07-28", "--until", "2026-07-28"))
+	}
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
+	var count int
+	require.NoError(t, database.Reader().QueryRow(t.Context(), `SELECT count(*) FROM cursor_usage_events WHERE account_user_id='12'`).Scan(&count))
+	assert.Equal(t, 2, count)
+}
