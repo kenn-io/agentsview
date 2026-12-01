@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -659,15 +658,14 @@ func (e *Engine) tryIncrementalJSONL(
 		}
 	}
 
-	// Under archive_content="transcripts", stored tool_calls drop input_json
-	// and result content while retaining skill_name. When an incremental chunk
-	// touches SKILL.md calls or carries late tool results that could resolve
-	// or supersede a fallback skill name, fall back to a full parse so skill
-	// inference sees the complete transcript before storage projection strips
-	// tool payloads.
-	if e.db.ArchiveContent() == config.ArchiveContentTranscripts &&
+	// When an incremental chunk touches SKILL.md calls or carries late tool
+	// results for a SKILL.md / skill-attributed call, fall back to a full
+	// parse so session-scoped frontmatter fallback, cache-hit precedence,
+	// superseding result events, local-file vs fallback precedence, and
+	// archive_content="transcripts" projection all match full ingestion.
+	if !e.db.ArchiveContent().UsageOnly() &&
 		parser.SupportsSkillMDInference(agent) &&
-		e.incrementalNeedsFullParseForTranscriptSkillFallback(
+		e.incrementalNeedsFullParseForSkillFallback(
 			ctx, inc.ID, newMsgs, links, toolCallUpdates,
 		) {
 		lease.Release()
@@ -855,7 +853,7 @@ func (e *Engine) tryIncrementalJSONL(
 	}, true
 }
 
-func (e *Engine) incrementalNeedsFullParseForTranscriptSkillFallback(
+func (e *Engine) incrementalNeedsFullParseForSkillFallback(
 	ctx context.Context,
 	sessionID string,
 	newMsgs []parser.ParsedMessage,
@@ -869,16 +867,30 @@ func (e *Engine) incrementalNeedsFullParseForTranscriptSkillFallback(
 			}
 		}
 	}
+	omitsToolContent := e.db.ArchiveContent().OmitsToolContent()
 	var targetIDs []string
-	for i := range toolCallUpdates {
-		if toolCallUpdates[i].ToolUseID != "" {
-			targetIDs = append(targetIDs, toolCallUpdates[i].ToolUseID)
+	var seen map[string]bool
+	addTarget := func(id string) {
+		if id == "" {
+			return
 		}
-		for j := range toolCallUpdates[i].ResultEvents {
-			ev := toolCallUpdates[i].ResultEvents[j]
-			if !parser.IsSkillToolResultErrorStatus(ev.Status) &&
-				parser.SkillNameFromToolResult(ev.Content) != "" {
-				return true
+		if seen == nil {
+			seen = make(map[string]bool)
+		}
+		if !seen[id] {
+			seen[id] = true
+			targetIDs = append(targetIDs, id)
+		}
+	}
+	for i := range toolCallUpdates {
+		addTarget(toolCallUpdates[i].ToolUseID)
+		if omitsToolContent {
+			for j := range toolCallUpdates[i].ResultEvents {
+				ev := toolCallUpdates[i].ResultEvents[j]
+				if !parser.IsSkillToolResultErrorStatus(ev.Status) &&
+					parser.SkillNameFromToolResult(ev.Content) != "" {
+					return true
+				}
 			}
 		}
 	}
@@ -886,10 +898,8 @@ func (e *Engine) incrementalNeedsFullParseForTranscriptSkillFallback(
 		if !links[i].HasResult {
 			continue
 		}
-		if links[i].ToolUseID != "" {
-			targetIDs = append(targetIDs, links[i].ToolUseID)
-		}
-		if !parser.IsSkillToolResultErrorStatus(links[i].ResultStatus) {
+		addTarget(links[i].ToolUseID)
+		if omitsToolContent && !parser.IsSkillToolResultErrorStatus(links[i].ResultStatus) {
 			decoded := parser.DecodedToolResultContent(
 				links[i].ResultContentText, links[i].ResultContentRaw,
 			)
@@ -901,16 +911,21 @@ func (e *Engine) incrementalNeedsFullParseForTranscriptSkillFallback(
 	if len(targetIDs) == 0 {
 		return false
 	}
+	query := `SELECT EXISTS(
+		SELECT 1 FROM tool_calls
+		WHERE session_id = ? AND tool_use_id = ?
+		  AND (input_json LIKE '%SKILL.md%' OR COALESCE(skill_name, '') <> '')
+	)`
+	if omitsToolContent {
+		query = `SELECT EXISTS(
+			SELECT 1 FROM tool_calls
+			WHERE session_id = ? AND tool_use_id = ?
+			  AND COALESCE(skill_name, '') <> ''
+		)`
+	}
 	for _, id := range targetIDs {
-		var hasSkill bool
-		if err := e.db.Reader().QueryRowContext(ctx,
-			`SELECT EXISTS(
-				SELECT 1 FROM tool_calls
-				WHERE session_id = ? AND tool_use_id = ?
-				  AND COALESCE(skill_name, '') <> ''
-			)`,
-			sessionID, id,
-		).Scan(&hasSkill); err != nil || hasSkill {
+		var matched bool
+		if err := e.db.Reader().QueryRowContext(ctx, query, sessionID, id).Scan(&matched); err != nil || matched {
 			return true
 		}
 	}

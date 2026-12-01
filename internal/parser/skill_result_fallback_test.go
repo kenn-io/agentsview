@@ -554,14 +554,6 @@ func TestSkillResultFallbackCompoundShellAndUnsafeExpansions(t *testing.T) {
 		`{"cmd":"p='`+nixA+`'; cat $p"}`,
 		"---\nname: clean-unquoted\n---\n",
 	))
-
-	// CanFallbackSupersedeSkillName distinguishes provisional fallback reads from static names.
-	assert.True(t, CanFallbackSupersedeSkillName("Read", `{"file_path":"`+nixA+`"}`, ""))
-	assert.True(t, CanFallbackSupersedeSkillName("exec_command", `{"cmd":"cat SKILL.md"}`, "/work"))
-	assert.True(t, CanFallbackSupersedeSkillName("exec_command", `{"cmd":"cat \"$p/SKILL.md\""}`, ""))
-	assert.False(t, CanFallbackSupersedeSkillName("Read", `{"file_path":"/skills/named-skill/SKILL.md"}`, ""))
-	assert.False(t, CanFallbackSupersedeSkillName("exec_command", `{"cmd":"grep usage `+nixA+`"}`, ""))
-	assert.False(t, CanFallbackSupersedeSkillName("Skill", `{"skill":"explicit-skill"}`, ""))
 }
 
 func TestOpenCodeV1StorageFrontmatterFallbackAndPiErrorStatus(t *testing.T) {

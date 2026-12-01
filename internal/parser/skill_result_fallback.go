@@ -175,26 +175,6 @@ func SkillNameFromToolResult(resultContent string) string {
 	return skillNameFromToolResult(resultContent)
 }
 
-// CanFallbackSupersedeSkillName reports whether a stored skill_name on a
-// SKILL.md read tool call could only have come from a provisional tool-result
-// fallback (no static path-based skill name), so a later superseding error or
-// non-frontmatter result event should reconsider it.
-func CanFallbackSupersedeSkillName(toolName, inputJSON, fallbackBaseDir string) bool {
-	if !strings.Contains(inputJSON, "SKILL.md") {
-		return false
-	}
-	cand := skillReadCandidateFromToolCall(toolName, inputJSON, fallbackBaseDir)
-	if !cand.ok || !cand.allowResultFrontmatter {
-		return false
-	}
-	if cand.rawPath != "" && !skillPathIsBare(cand.rawPath) && !skillFolderHasShellExpansion(cand.rawPath) {
-		if validateSkillName(skillNameFromParentDir(normalizeRawSkillPath(cand.rawPath))) != "" {
-			return false
-		}
-	}
-	return true
-}
-
 func (c *SkillResultCache) store(key, name string) {
 	if key == "" || name == "" {
 		return
@@ -243,7 +223,6 @@ type skillReadCandidate struct {
 	ok                     bool
 	allowResultFrontmatter bool
 	cacheKey               string
-	rawPath                string
 }
 
 func skillReadCandidateFromToolCall(toolName, inputJSON, fallbackBaseDir string) skillReadCandidate {
@@ -335,7 +314,6 @@ func skillReadCandidateFromJSON(inputJSON, fallbackBaseDir string) skillReadCand
 		ok:                     true,
 		allowResultFrontmatter: allowFrontmatter,
 		cacheKey:               normalizeSkillCachePath(unique, baseDir),
-		rawPath:                unique,
 	}
 }
 
@@ -494,7 +472,6 @@ func skillReadCandidateFromShell(cmd, baseDir string) skillReadCandidate {
 		ok:                     true,
 		allowResultFrontmatter: foundAllowFM,
 		cacheKey:               cacheKey,
-		rawPath:                foundPath,
 	}
 }
 
