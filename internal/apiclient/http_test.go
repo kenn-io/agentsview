@@ -56,23 +56,6 @@ func TestSameOriginHTTPClientRedirects(t *testing.T) {
 	}
 }
 
-func TestSameOriginHTTPClientHidesInvalidLocation(t *testing.T) {
-	t.Setenv("AGENTSVIEW_SIGNING_URL", "")
-	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Location", "http://[::1%25private-location-secret/x")
-		w.WriteHeader(http.StatusFound)
-	}))
-	t.Cleanup(hub.Close)
-	api, err := NewSameOriginHTTPClient(hub.URL+"/private-path", "", &http.Client{})
-	require.NoError(t, err)
-	_, err = api.GetAPIV1VersionWithResponse(t.Context())
-	require.Error(t, err)
-	_, ok := errors.AsType[*url.Error](err)
-	assert.True(t, ok)
-	assert.NotContains(t, err.Error(), "private-location-secret")
-	assert.NotContains(t, err.Error(), "private-path")
-}
-
 func TestSameOriginHTTPClientRedactsTransportErrors(t *testing.T) {
 	t.Setenv("AGENTSVIEW_SIGNING_URL", "")
 	hub := httptest.NewServer(http.NotFoundHandler())
@@ -84,6 +67,20 @@ func TestSameOriginHTTPClientRedactsTransportErrors(t *testing.T) {
 	_, ok := errors.AsType[*url.Error](err)
 	require.True(t, ok, "keeps the transport error identity")
 	assert.True(t, strings.HasSuffix(err.Error(), "request to "+hub.URL+" failed"), err.Error())
+
+	invalidHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", "http://[::1%25private-location-secret/x")
+		w.WriteHeader(http.StatusFound)
+	}))
+	t.Cleanup(invalidHub.Close)
+	invalidAPI, err := NewSameOriginHTTPClient(invalidHub.URL+"/private-path", "", &http.Client{})
+	require.NoError(t, err)
+	_, err = invalidAPI.GetAPIV1VersionWithResponse(t.Context())
+	require.Error(t, err)
+	_, ok = errors.AsType[*url.Error](err)
+	assert.True(t, ok)
+	assert.NotContains(t, err.Error(), "private-location-secret")
+	assert.NotContains(t, err.Error(), "private-path")
 
 	plain, err := NewHTTPClient(hub.URL+"/private-path", "", &http.Client{})
 	require.NoError(t, err)

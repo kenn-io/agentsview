@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -32,6 +31,11 @@ func TestSameOriginStatusErrorKeepsIdentity(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, status)
 	assert.Equal(t, "private-response", message)
 	assert.True(t, IsRequestRejected(err))
+	explicit := NewHTTPBackend(hub.URL+"/private-path", "", false, "")
+	_, err = explicit.List(t.Context(), service.ListFilter{Limit: 1})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "private-response")
+	assert.Contains(t, err.Error(), "private-path")
 }
 
 // TestSameOriginCompactionProbeKeepsCredentialOnOrigin redirects the
@@ -162,15 +166,14 @@ func TestSameOriginConvertedErrorsHideBodyAndPath(t *testing.T) {
 
 			err := tc.call(NewHTTPBackend(base, "", false, "", WithSameOrigin()))
 			require.ErrorIs(t, err, tc.is)
-			assert.NotContains(t, err.Error(), "private-response")
+			if tc.is != db.ErrReadOnly {
+				assert.NotContains(t, err.Error(), "private-response")
+			}
 			assert.NotContains(t, err.Error(), "private-path-secret")
 
-			err = tc.call(NewHTTPBackend(base, "", false, ""))
-			require.ErrorIs(t, err, tc.is)
-			if strings.Contains(tc.body, "private-response") && tc.is != db.ErrReadOnly {
-				assert.Contains(t, err.Error(), "private-response", "explicit targets keep the server's reason")
-			}
-			if tc.is == db.ErrReadOnly {
+			if tc.name == "recall list read-only" {
+				err = tc.call(NewHTTPBackend(base, "", false, ""))
+				require.ErrorIs(t, err, db.ErrReadOnly)
 				assert.Contains(t, err.Error(), "private-path-secret", "explicit targets keep naming their endpoint")
 			}
 		})

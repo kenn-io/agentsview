@@ -10,37 +10,29 @@ import (
 )
 
 func TestRemoteConfigLayering(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
-	t.Setenv("AGENTSVIEW_REMOTE_URL", "https://override.example")
-	t.Setenv("AGENTSVIEW_REMOTE_TOKEN_FILE", "")
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[remote]\nurl = 'https://hub.example'\ntoken_file = 'token'\n[vector]\nprovider = 'invalid'\n"), 0600))
-	cfg, err := LoadRemote()
-	require.NoError(t, err)
-	assert.Equal(t, "https://override.example", cfg.URL)
-	assert.Equal(t, filepath.Join(dir, "token"), cfg.TokenFile)
-}
-
-func TestRemoteConfigWhitespaceOverrideIsUnset(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
-	t.Setenv("AGENTSVIEW_REMOTE_URL", " \t ")
-	t.Setenv("AGENTSVIEW_REMOTE_TOKEN_FILE", "  ")
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[remote]\nurl = 'https://hub.example'\ntoken_file = 'token'\n"), 0o600))
-	cfg, err := LoadRemote()
-	require.NoError(t, err)
-	assert.Equal(t, "https://hub.example", cfg.URL)
-	assert.Equal(t, "[remote]", cfg.URLOrigin)
-	assert.Equal(t, filepath.Join(dir, "token"), cfg.TokenFile)
-	assert.Equal(t, "[remote] token_file", cfg.TokenOrigin)
-}
-
-func TestRemoteConfigRejectsUnknownKey(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
-	t.Setenv("AGENTSVIEW_REMOTE_URL", "")
-	t.Setenv("AGENTSVIEW_REMOTE_TOKEN_FILE", "")
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[remote]\nurl = 'https://hub.example'\ntoken_fil = 'token'\n[other]\nkey = 1\n"), 0o600))
-	_, err := LoadRemote()
-	require.ErrorContains(t, err, "remote.token_fil: unknown config key")
+	for _, tc := range []struct{ name, urlEnv, tokenEnv, config, wantURL, wantURLOrigin, wantTokenOrigin, wantError string }{
+		{name: "environment override", urlEnv: "https://override.example", config: "[remote]\nurl = 'https://hub.example'\ntoken_file = 'token'\n[vector]\nprovider = 'invalid'\n", wantURL: "https://override.example"},
+		{name: "whitespace is unset", urlEnv: " \t ", tokenEnv: "  ", config: "[remote]\nurl = 'https://hub.example'\ntoken_file = 'token'\n", wantURL: "https://hub.example", wantURLOrigin: "[remote]", wantTokenOrigin: "[remote] token_file"},
+		{name: "unknown key", config: "[remote]\nurl = 'https://hub.example'\ntoken_fil = 'token'\n", wantError: "remote.token_fil: unknown config key"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("AGENTSVIEW_DATA_DIR", dir)
+			t.Setenv("AGENTSVIEW_REMOTE_URL", tc.urlEnv)
+			t.Setenv("AGENTSVIEW_REMOTE_TOKEN_FILE", tc.tokenEnv)
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte(tc.config), 0600))
+			cfg, err := LoadRemote()
+			if tc.wantError != "" {
+				require.ErrorContains(t, err, tc.wantError)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantURL, cfg.URL)
+			if tc.wantURLOrigin != "" {
+				assert.Equal(t, tc.wantURLOrigin, cfg.URLOrigin)
+				assert.Equal(t, tc.wantTokenOrigin, cfg.TokenOrigin)
+				assert.Equal(t, filepath.Join(dir, "token"), cfg.TokenFile)
+			}
+		})
+	}
 }

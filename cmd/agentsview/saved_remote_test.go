@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/v2"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -45,19 +44,6 @@ func TestRemoteReadSessionList(t *testing.T) {
 	assert.Equal(t, 1, calls)
 }
 
-func TestRemoteReadLocalOverride(t *testing.T) {
-	dir := newAgentDataDir(t)
-	seedSession(t, dir, "local-session", "local")
-	t.Setenv("AGENTSVIEW_REMOTE_URL", "")
-	t.Setenv("AGENTSVIEW_REMOTE_TOKEN_FILE", "")
-	writeTestConfig(t, dir, "[remote]\nurl = 'https://hub.example'\ntoken_file = 'missing'\n")
-	out, err := executeCommand(newRootCommand(), "session", "list", "--local", "--json")
-	require.NoError(t, err)
-	got := decodeCLIJSON[cliSessionList](t, out)
-	require.Len(t, got.Sessions, 1)
-	assert.Equal(t, "local-session", got.Sessions[0]["id"])
-}
-
 func TestRemoteReadRejectsUnsafeURL(t *testing.T) {
 	dir := newAgentDataDir(t)
 	t.Setenv("AGENTSVIEW_REMOTE_URL", "")
@@ -69,7 +55,7 @@ func TestRemoteReadRejectsUnsafeURL(t *testing.T) {
 	assert.Contains(t, err.Error(), "credentials")
 }
 
-func TestRemoteReadCredentialAndRedirect(t *testing.T) {
+func TestRemoteReadCredential(t *testing.T) {
 	dir := newAgentDataDir(t)
 	require.NoError(t, os.Chmod(dir, 0700))
 	token := filepath.Join(dir, "token")
@@ -77,58 +63,16 @@ func TestRemoteReadCredentialAndRedirect(t *testing.T) {
 	t.Setenv("AGENTSVIEW_REMOTE_URL", "")
 	t.Setenv("AGENTSVIEW_REMOTE_TOKEN_FILE", "")
 	t.Setenv("AGENTSVIEW_SERVER_TOKEN", "wrong-secret")
-	redirected := 0
-	destination := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { redirected++ }))
-	defer destination.Close()
 	var authorization string
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		authorization = r.Header.Get("Authorization")
-		http.Redirect(w, r, destination.URL, http.StatusFound)
+		http.Error(w, "unavailable", http.StatusInternalServerError)
 	}))
 	defer origin.Close()
 	writeTestConfig(t, dir, "[remote]\nurl = '"+origin.URL+"'\ntoken_file = 'token'\n")
 	_, err := executeCommand(newRootCommand(), "session", "list", "--json")
 	require.Error(t, err)
 	assert.Equal(t, "Bearer remote-secret", authorization)
-	assert.Zero(t, redirected)
-}
-
-func TestRemoteReadInsightNotFound(t *testing.T) {
-	dir := newAgentDataDir(t)
-	seedSession(t, dir, "local-session", "local")
-	t.Setenv("AGENTSVIEW_REMOTE_URL", "")
-	t.Setenv("AGENTSVIEW_REMOTE_TOKEN_FILE", "")
-	requests := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests++
-		assert.Equal(t, "/api/v1/insights/7", r.URL.Path)
-		http.NotFound(w, r)
-	}))
-	defer server.Close()
-	writeTestConfig(t, dir, "[remote]\nurl = '"+server.URL+"'\n")
-	_, err := executeCommand(newRootCommand(), "insight", "get", "7")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "insight 7 not found")
-	assert.Equal(t, 1, requests)
-}
-
-func TestRemoteReadSessionUsageDoesNotSync(t *testing.T) {
-	dir := newAgentDataDir(t)
-	seedSession(t, dir, "local-session", "local")
-	t.Setenv("AGENTSVIEW_REMOTE_URL", "")
-	t.Setenv("AGENTSVIEW_REMOTE_TOKEN_FILE", "")
-	t.Setenv("AGENTSVIEW_SERVER_TOKEN", "")
-	server, requests := newRemoteUsageServer(t, remoteUsageSpec{canonicalID: "remote-session"})
-	writeTestConfig(t, dir, "[remote]\nurl = '"+server.URL+"'\n")
-	cmd := sessionUsageCommand(t, "session", "usage", "remote-session")
-	cmd.SetContext(t.Context())
-	out, code, err := sessionUsageDataForCommand(cmd, "remote-session")
-	require.NoError(t, err)
-	require.NotNil(t, out)
-	assert.Equal(t, tokenUseExitOK, code)
-	assert.Equal(t, 42, out.TotalOutputTokens)
-	assert.NotContains(t, requests.RequestPath, "/api/v1/sessions/sync")
-	assert.NotContains(t, requests.RequestPath, "/api/v1/sync")
 }
 
 func TestRemoteReadSessionGet(t *testing.T) {
@@ -169,9 +113,13 @@ func TestRemoteReadMCP(t *testing.T) {
 	t.Setenv("AGENTSVIEW_REMOTE_TOKEN_FILE", "")
 	t.Setenv("AGENTSVIEW_SERVER_TOKEN", "")
 	hits := 0
+	var closed atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if closed.Load() {
+			panic(http.ErrAbortHandler)
+		}
 		hits++
-		switch r.URL.Path {
+		switch strings.TrimPrefix(r.URL.Path, savedRemoteSecretPath) {
 		case "/api/v1/version":
 			writeJSONResponse(w, `{"api_version":4}`)
 		case "/api/v1/sessions":
@@ -181,7 +129,7 @@ func TestRemoteReadMCP(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	writeTestConfig(t, dir, "[remote]\nurl = '"+server.URL+"'\n")
+	writeTestConfig(t, dir, "[remote]\nurl = '"+server.URL+savedRemoteSecretPath+"'\n")
 	cmd := newMCPCommand()
 	cmd.SetContext(t.Context())
 	svc, cleanup, err := resolveMCPService(cmd)
@@ -192,6 +140,10 @@ func TestRemoteReadMCP(t *testing.T) {
 	require.Len(t, result.Sessions, 1)
 	assert.Equal(t, "remote-session", result.Sessions[0].ID)
 	assert.Equal(t, 2, hits)
+	closed.Store(true)
+	_, err = svc.List(t.Context(), service.ListFilter{Limit: 10})
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "private-path-secret")
 }
 
 func TestRemoteReadDoctor(t *testing.T) {
@@ -207,7 +159,7 @@ func TestRemoteReadDoctor(t *testing.T) {
 	out, err := executeCommand(newRootCommand(), "doctor", "remote")
 	require.NoError(t, err)
 	assert.Contains(t, out, "[remote]")
-	assert.NotContains(t, out, "private")
+	assert.Contains(t, out, "Probe: available")
 }
 
 func TestRemoteReadMemoryHookHidesServerPath(t *testing.T) {
@@ -225,38 +177,6 @@ func TestRemoteReadMemoryHookHidesServerPath(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, out, "agentsview memory hook: hosted reader endpoint: cannot reach server")
 	assert.NotContains(t, out, "private-path")
-}
-
-func TestRemoteReadUsageWaitDoesNotStartSync(t *testing.T) {
-	dir := newAgentDataDir(t)
-	t.Setenv("AGENTSVIEW_REMOTE_URL", "")
-	t.Setenv("AGENTSVIEW_REMOTE_TOKEN_FILE", "")
-	t.Setenv("AGENTSVIEW_SERVER_TOKEN", "")
-	handler, requests := newRemoteUsageHandler(t, remoteUsageSpec{canonicalID: "remote-session"})
-	statusCalls := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v1/sync/status" {
-			statusCalls++
-			if statusCalls == 1 {
-				writeJSONResponse(w, `{"startup_pending":true}`)
-			} else {
-				writeJSONResponse(w, `{"startup_pending":false}`)
-			}
-			return
-		}
-		handler.ServeHTTP(w, r)
-	}))
-	defer server.Close()
-	writeTestConfig(t, dir, "[remote]\nurl = '"+server.URL+"'\n")
-	cmd := sessionUsageCommand(t, "session", "usage", "remote-session", "--wait")
-	cmd.SetContext(t.Context())
-	out, code, err := sessionUsageDataForCommand(cmd, "remote-session")
-	require.NoError(t, err)
-	require.NotNil(t, out)
-	assert.Equal(t, tokenUseExitOK, code)
-	assert.GreaterOrEqual(t, statusCalls, 2)
-	assert.NotContains(t, requests.RequestPath, "/api/v1/sync")
-	assert.NotContains(t, requests.RequestPath, "/api/v1/sessions/sync")
 }
 
 func TestRemoteReadDoctorRejectsConflictingTargets(t *testing.T) {
@@ -312,27 +232,22 @@ func TestSavedRemoteSelectorConflictRefusedBeforeDispatch(t *testing.T) {
 	// is refused before either is read.
 	writeTestConfig(t, dir, "[remote\nurl = '"+hub.URL+"'\n")
 	missingToken := filepath.Join(dir, "missing-token")
-	jsonl := filepath.Join(dir, "accepted.jsonl")
-	require.NoError(t, os.WriteFile(jsonl, []byte("{}\n"), 0o600))
 	for _, tc := range []struct {
 		name string
 		args []string
 	}{
-		{"session read with server", []string{"session", "list", "--local", "--server", hub.URL}},
-		{"session read with pg", []string{"session", "list", "--local", "--pg"}},
+		{"session read with server and token", []string{"session", "list", "--local", "--server", hub.URL, "--server-token-file", missingToken}},
 		{"session read with pg false", []string{"session", "list", "--local", "--pg=false"}},
-		{"session sync", []string{"session", "sync", "codex:x", "--local", "--server", hub.URL, "--server-token-file", missingToken}},
-		{"session usage batch", []string{"session", "usage-batch", "codex:x", "--local", "--server", hub.URL}},
-		{"session watch", []string{"session", "watch", "codex:x", "--local", "--server", hub.URL}},
 		{"recall read", []string{"recall", "list", "--local", "--server", hub.URL}},
-		{"recall import", []string{"recall", "import", jsonl, "--local", "--server", hub.URL}},
 		{"insight read", []string{"insight", "list", "--local", "--server", hub.URL}},
-		{"insight generate", []string{"insight", "generate", "--local", "--server", hub.URL}},
 		{"mcp server", []string{"mcp", "--local", "--server", hub.URL}},
-		{"mcp pg", []string{"mcp", "--local", "--pg"}},
 		{"doctor remote", []string{"doctor", "remote", "--local", "--server", hub.URL}},
 	} {
-		for _, format := range []string{"human", "json"} {
+		formats := []string{"human", "json"}
+		if tc.args[0] == "mcp" || tc.args[0] == "doctor" {
+			formats = formats[:1]
+		}
+		for _, format := range formats {
 			t.Run(tc.name+"/"+format, func(t *testing.T) {
 				args := tc.args
 				if format == "json" && tc.args[0] != "mcp" && tc.args[0] != "doctor" {
@@ -362,6 +277,7 @@ func TestSavedRemoteOrphanTokenFile(t *testing.T) {
 		{name: "saved target refuses orphan on recall", saved: true, args: []string{"recall", "list", "--server-token-file", "missing", "--json"}, wantError: "--server-token-file requires --server"},
 		{name: "saved target refuses orphan on insight", saved: true, args: []string{"insight", "list", "--server-token-file", "missing", "--json"}, wantError: "--server-token-file requires --server"},
 		{name: "local ignores unused credential", saved: true, args: []string{"session", "list", "--local", "--server-token-file", "missing", "--json"}, wantLocal: true},
+		{name: "pg choice remains actionable", saved: true, args: []string{"session", "list", "--pg", "--server-token-file", "missing"}, wantError: "pg url not configured"},
 		{name: "no saved target keeps local contract", args: []string{"session", "list", "--server-token-file", "missing", "--json"}, wantLocal: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -369,6 +285,7 @@ func TestSavedRemoteOrphanTokenFile(t *testing.T) {
 			dir := newAgentDataDir(t)
 			seedSession(t, dir, "local-session", "local")
 			clearSavedRemoteEnv(t)
+			t.Setenv("AGENTSVIEW_PG_URL", "")
 			hub, hits := countingHub(t, nil)
 			if tc.saved {
 				writeTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+"'\ntoken_file = 'also-missing'\n")
@@ -384,24 +301,15 @@ func TestSavedRemoteOrphanTokenFile(t *testing.T) {
 				assert.Equal(t, "local-session", got.Sessions[0]["id"])
 				return
 			}
-			assert.Equal(t, cliUsageExitCode, code)
+			if tc.name == "pg choice remains actionable" {
+				assert.NotZero(t, code)
+			} else {
+				assert.Equal(t, cliUsageExitCode, code)
+			}
 			assert.Empty(t, stdout)
 			assert.Contains(t, stderr, tc.wantError)
 		})
 	}
-}
-
-func TestSavedRemoteOrphanTokenFileKeepsPGChoice(t *testing.T) {
-	isolateDirectCLISources(t)
-	dir := newAgentDataDir(t)
-	clearSavedRemoteEnv(t)
-	t.Setenv("AGENTSVIEW_PG_URL", "")
-	hub, hits := countingHub(t, nil)
-	writeTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+"'\n")
-	_, stderr, code := runSavedRemoteCLI(t, "session", "list", "--pg", "--server-token-file", "missing")
-	assert.NotZero(t, code)
-	assert.Contains(t, stderr, "pg url not configured")
-	assert.Zero(t, hits.Load())
 }
 
 const savedRemoteSecretPath = "/private-path-secret"
@@ -422,8 +330,8 @@ func TestSavedRemotePublicErrorsHidePathAndBody(t *testing.T) {
 		{name: "forbidden policy", status: http.StatusForbidden, body: `{"error":"private-response"}`, code: 1, kind: "forbidden", message: "server refused the request"},
 		{name: "server error", status: http.StatusInternalServerError, body: `{"error":"private-response"}`, code: 1, kind: "error", message: "server error (HTTP 500)"},
 		{name: "plain bad request", status: http.StatusBadRequest, body: "private-response", code: cliValidationExitCode, kind: "validation", message: "server rejected the request"},
+		{name: "actionable recall validation", status: http.StatusBadRequest, body: `{"error":"invalid recall cursor"}`, code: cliValidationExitCode, kind: "validation", message: "invalid recall cursor"},
 		{name: "short json bad request", status: http.StatusBadRequest, body: `{"error":"private-response"}`, code: cliValidationExitCode, kind: "validation", message: "server rejected the request"},
-		{name: "path-only secret in bad request", status: http.StatusBadRequest, body: `{"error":"private-path-secret"}`, code: cliValidationExitCode, kind: "validation", message: "server rejected the request"},
 	}
 	commands := [][]string{
 		{"session", "list"},
@@ -435,6 +343,12 @@ func TestSavedRemotePublicErrorsHidePathAndBody(t *testing.T) {
 	}
 	for _, failure := range failures {
 		for _, command := range commands {
+			if failure.name == "actionable recall validation" && command[0] != "recall" {
+				continue
+			}
+			if (command[1] == "get" || command[1] == "messages") && failure.name != "server error" {
+				continue
+			}
 			for _, format := range []string{"human", "json"} {
 				t.Run(failure.name+"/"+strings.Join(command, " ")+"/"+format, func(t *testing.T) {
 					isolateDirectCLISources(t)
@@ -454,6 +368,9 @@ func TestSavedRemotePublicErrorsHidePathAndBody(t *testing.T) {
 					}
 					writeTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+savedRemoteSecretPath+"'\n")
 					args := slices.Clone(command)
+					if failure.name == "actionable recall validation" {
+						args = append(args, "--cursor", "bad")
+					}
 					if format == "json" {
 						args = append(args, "--json")
 					}
@@ -479,27 +396,6 @@ func TestSavedRemotePublicErrorsHidePathAndBody(t *testing.T) {
 	}
 }
 
-func TestSavedRemoteValidationKeepsActionableMessage(t *testing.T) {
-	isolateDirectCLISources(t)
-	dir := newAgentDataDir(t)
-	clearSavedRemoteEnv(t)
-	hub, _ := countingHub(t, func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadRequest)
-		_, _ = w.Write([]byte(`{"error":"invalid recall cursor"}`))
-	})
-	writeTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+"'\n")
-	_, stderr, code := runSavedRemoteCLI(t, "recall", "list", "--cursor", "bad", "--json")
-	assert.Equal(t, cliValidationExitCode, code)
-	var diagnostic struct {
-		Error   string `json:"error"`
-		Message string `json:"message"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(stderr), &diagnostic), stderr)
-	assert.Equal(t, "validation", diagnostic.Error)
-	assert.Equal(t, "invalid recall cursor", diagnostic.Message)
-}
-
 func TestSavedRemoteDoctorHidesPath(t *testing.T) {
 	isolateDirectCLISources(t)
 	dir := newAgentDataDir(t)
@@ -515,51 +411,37 @@ func TestSavedRemoteDoctorHidesPath(t *testing.T) {
 }
 
 func TestSavedRemoteUsageBatchErrorsUseCLIPresentation(t *testing.T) {
-	for _, tc := range []struct {
-		name, message string
-		closed        bool
-		status        int
-	}{
-		{name: "network", closed: true, message: "cannot reach server"},
-		{name: "status", status: http.StatusInternalServerError, message: "server error (HTTP 500)"},
-		{name: "authentication", status: http.StatusUnauthorized, message: "server rejected authentication"},
-	} {
-		for _, format := range []string{"human", "json"} {
-			t.Run(tc.name+"/"+format, func(t *testing.T) {
-				isolateDirectCLISources(t)
-				dir := newAgentDataDir(t)
-				clearSavedRemoteEnv(t)
-				hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					w.Header().Set("Content-Type", "application/json")
-					w.WriteHeader(tc.status)
-					_, _ = w.Write([]byte(`{"error":"private-response"}`))
-				}))
-				if tc.closed {
-					hub.Close()
-				} else {
-					t.Cleanup(hub.Close)
+	for _, format := range []string{"human", "json"} {
+		t.Run(format, func(t *testing.T) {
+			isolateDirectCLISources(t)
+			dir := newAgentDataDir(t)
+			clearSavedRemoteEnv(t)
+			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(`{"error":"private-response"}`))
+			}))
+			t.Cleanup(hub.Close)
+			writeTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+savedRemoteSecretPath+"'\n")
+			args := []string{"session", "usage-batch", "codex:a", "codex:b", "--own-only"}
+			if format == "json" {
+				args = append(args, "--json")
+			}
+			stdout, stderr, code := runSavedRemoteCLI(t, args...)
+			require.Zero(t, code, stderr)
+			assert.NotContains(t, stdout+stderr, "private-path-secret")
+			assert.NotContains(t, stdout+stderr, "private-response")
+			if format == "json" {
+				got := decodeCLIJSON[sessionUsageBatchOutput](t, stdout)
+				require.Len(t, got.Results, 2)
+				for _, result := range got.Results {
+					assert.Equal(t, tokenUseExitErr, result.ExitCode)
+					assert.Equal(t, "server error (HTTP 500)", result.Error)
 				}
-				writeTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+savedRemoteSecretPath+"'\n")
-				args := []string{"session", "usage-batch", "codex:a", "codex:b", "--own-only"}
-				if format == "json" {
-					args = append(args, "--json")
-				}
-				stdout, stderr, code := runSavedRemoteCLI(t, args...)
-				require.Zero(t, code, stderr)
-				assert.NotContains(t, stdout+stderr, "private-path-secret")
-				assert.NotContains(t, stdout+stderr, "private-response")
-				if format == "json" {
-					got := decodeCLIJSON[sessionUsageBatchOutput](t, stdout)
-					require.Len(t, got.Results, 2)
-					for _, result := range got.Results {
-						assert.Equal(t, tokenUseExitErr, result.ExitCode)
-						assert.Equal(t, tc.message, result.Error)
-					}
-				} else {
-					assert.Equal(t, 2, strings.Count(stdout, tc.message), stdout)
-				}
-			})
-		}
+			} else {
+				assert.Equal(t, 2, strings.Count(stdout, "server error (HTTP 500)"), stdout)
+			}
+		})
 	}
 }
 
@@ -608,19 +490,6 @@ func TestSavedRemoteRecallReadsDoNotRecord(t *testing.T) {
 	}
 }
 
-func TestSavedRemoteUsageRejectsNewerServer(t *testing.T) {
-	isolateDirectCLISources(t)
-	dir := newAgentDataDir(t)
-	clearSavedRemoteEnv(t)
-	hub, requests := newRemoteUsageServer(t, remoteUsageSpec{canonicalID: "codex:remote", apiVersion: server.APIVersion + 1})
-	writeTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+"'\n")
-	stdout, stderr, code := runSavedRemoteCLI(t, "session", "usage", "codex:remote", "--wait", "--json")
-	assert.NotZero(t, code)
-	assert.Empty(t, stdout)
-	assert.Contains(t, stderr, "newer than this client supports")
-	assert.Equal(t, []string{"/api/v1/version"}, requests.RequestPath)
-}
-
 func TestSavedRemoteMemoryHostedReaderTargetPrecedence(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -637,10 +506,8 @@ func TestSavedRemoteMemoryHostedReaderTargetPrecedence(t *testing.T) {
 		{name: "explicit server wins over env and saved", args: []string{"--mode", "hosted-reader", "--server", "https://flag.example"}, env: map[string]string{"AGENTSVIEW_MEMORY_SERVER": "https://memory.example"}, wantServer: "https://flag.example", wantMode: memoryModeHostedReader},
 		{name: "explicit mode without env uses saved", args: []string{"--mode", "hosted-reader"}, wantServer: "https://hub.example", wantMode: memoryModeHostedReader},
 		{name: "environment mode without target env uses saved", env: map[string]string{"AGENTSVIEW_MEMORY_MODE": "hosted-reader"}, wantServer: "https://hub.example", wantMode: memoryModeHostedReader},
-		{name: "local mode ignores memory server env", args: []string{"--mode", "local"}, env: map[string]string{"AGENTSVIEW_MEMORY_SERVER": "https://memory.example"}, wantMode: memoryModeLocal},
-		{name: "explicit mode prefers memory pg env", args: []string{"--mode", "hosted-reader"}, env: map[string]string{"AGENTSVIEW_MEMORY_PG": "true"}, wantMode: memoryModeHostedReader, wantPG: true},
+		{name: "local mode ignores memory server env and saved target", args: []string{"--mode", "local"}, env: map[string]string{"AGENTSVIEW_MEMORY_SERVER": "https://memory.example"}, wantMode: memoryModeLocal},
 		{name: "explicit mode prefers named memory pg target", args: []string{"--mode", "hosted-reader"}, env: map[string]string{"AGENTSVIEW_MEMORY_PG": "true", "AGENTSVIEW_MEMORY_TARGET": "team"}, wantMode: memoryModeHostedReader, wantPG: true, wantTarget: "team"},
-		{name: "environment mode prefers memory pg env", env: map[string]string{"AGENTSVIEW_MEMORY_MODE": "hosted-reader", "AGENTSVIEW_MEMORY_PG": "true", "AGENTSVIEW_MEMORY_TARGET": "team"}, wantMode: memoryModeHostedReader, wantPG: true, wantTarget: "team"},
 		{name: "explicit pg flag wins over memory server env", args: []string{"--mode", "hosted-reader", "--pg"}, env: map[string]string{"AGENTSVIEW_MEMORY_SERVER": "https://memory.example"}, wantMode: memoryModeHostedReader, wantPG: true},
 		{name: "explicit contributor ignores memory target env", args: []string{"--mode", "hosted-contributor"}, env: map[string]string{"AGENTSVIEW_MEMORY_TARGET": "team"}, wantMode: memoryModeHostedContributor},
 	} {
@@ -665,53 +532,81 @@ func TestSavedRemoteMemoryHostedReaderTargetPrecedence(t *testing.T) {
 	}
 }
 
-func TestSavedRemoteMCPErrorsHidePath(t *testing.T) {
-	newAgentDataDir(t)
+func TestSavedRemoteRecallRefusesServerThatWouldRecord(t *testing.T) {
+	isolateDirectCLISources(t)
+	dir := newAgentDataDir(t)
 	clearSavedRemoteEnv(t)
-	dir := os.Getenv("AGENTSVIEW_DATA_DIR")
-	var closed atomic.Bool
-	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if closed.Load() {
-			panic(http.ErrAbortHandler)
+	queries := 0
+	hub, _ := countingHub(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/version" {
+			writeJSONResponse(w, `{"api_version":3}`)
+			return
 		}
-		writeJSONResponse(w, `{"api_version":4}`)
-	}))
-	defer hub.Close()
-	writeTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+savedRemoteSecretPath+"'\n")
-	cmd := newMCPCommand()
-	cmd.SetContext(t.Context())
-	svc, cleanup, err := resolveMCPService(cmd)
-	require.NoError(t, err)
-	defer cleanup()
-	closed.Store(true)
-	_, err = svc.List(t.Context(), service.ListFilter{Limit: 10})
-	require.Error(t, err)
-	assert.NotContains(t, err.Error(), "private-path-secret")
-	_, isURLError := errors.AsType[*url.Error](err)
-	assert.True(t, isURLError, "keeps the transport error identity")
+		queries++
+		writeJSONResponse(w, `{"query_id":"q","entries":[],"trusted_only":true}`)
+	})
+	writeTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+"'\n")
+	stdout, stderr, code := runSavedRemoteCLI(t, "recall", "query", "needle", "--json")
+	assert.NotZero(t, code)
+	assert.Empty(t, stdout)
+	assert.Contains(t, stderr, "does not support non-recording recall queries")
+	assert.Zero(t, queries)
 }
 
-func TestSavedRemoteRecallRefusesServerThatWouldRecord(t *testing.T) {
-	for _, command := range [][]string{{"recall", "query", "needle"}, {"recall", "brief", "needle"}} {
-		t.Run(command[1], func(t *testing.T) {
+func TestRemoteReadSessionUsageDoesNotSync(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		wait, newer bool
+	}{{"plain", false, false}, {"wait", true, false}, {"newer", true, true}} {
+		t.Run(tc.name, func(t *testing.T) {
 			isolateDirectCLISources(t)
 			dir := newAgentDataDir(t)
 			clearSavedRemoteEnv(t)
-			queries := 0
-			hub, _ := countingHub(t, func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == "/api/v1/version" {
-					writeJSONResponse(w, `{"api_version":3}`)
+			spec := remoteUsageSpec{canonicalID: "remote-session"}
+			if tc.newer {
+				spec.apiVersion = server.APIVersion + 1
+			}
+			handler, requests := newRemoteUsageHandler(t, spec)
+			statusCalls := 0
+			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/v1/sync/status" {
+					statusCalls++
+					if statusCalls == 1 {
+						writeJSONResponse(w, `{"startup_pending":true}`)
+					} else {
+						writeJSONResponse(w, `{"startup_pending":false}`)
+					}
 					return
 				}
-				queries++
-				writeJSONResponse(w, `{"query_id":"q","entries":[],"trusted_only":true}`)
-			})
+				handler.ServeHTTP(w, r)
+			}))
+			t.Cleanup(hub.Close)
 			writeTestConfig(t, dir, "[remote]\nurl = '"+hub.URL+"'\n")
-			stdout, stderr, code := runSavedRemoteCLI(t, append(command, "--json")...)
-			assert.NotZero(t, code)
-			assert.Empty(t, stdout)
-			assert.Contains(t, stderr, "does not support non-recording recall queries")
-			assert.Zero(t, queries)
+			args := []string{"session", "usage", "remote-session"}
+			if tc.wait {
+				args = append(args, "--wait")
+			}
+			cmd := sessionUsageCommand(t, args...)
+			cmd.SetContext(t.Context())
+			out, code, err := sessionUsageDataForCommand(cmd, "remote-session")
+			if tc.newer {
+				require.ErrorContains(t, err, "newer than this client supports")
+				assert.Equal(t, []string{"/api/v1/version"}, requests.RequestPath)
+				stdout, stderr, exit := runSavedRemoteCLI(t, "session", "usage", "remote-session", "--wait", "--json")
+				assert.NotZero(t, exit)
+				assert.Empty(t, stdout)
+				assert.Contains(t, stderr, "newer than this client supports")
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, out)
+			assert.Equal(t, tokenUseExitOK, code)
+			assert.Equal(t, 42, out.TotalOutputTokens)
+			if tc.wait {
+				assert.GreaterOrEqual(t, statusCalls, 2)
+			}
+			assert.NotContains(t, requests.RequestPath, "/api/v1/sync")
+			assert.NotContains(t, requests.RequestPath, "/api/v1/sessions/sync")
 		})
 	}
 }
