@@ -141,6 +141,9 @@ specific fix:
   loopback, or uses a different port than the URL.
 - DNS and timeout messages point back to the configured `url`.
 
+An HTTP remote that sends nothing for three minutes times out; transfers that
+keep sending can take longer.
+
 A bare `agentsview source sync` treats offline, unreachable, and timed-out
 configured HTTP hosts as absent fleet members. It prints a skipped-host progress
 line, continues with local and reachable remote sources, and exits with success

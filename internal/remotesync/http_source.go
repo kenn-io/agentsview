@@ -27,17 +27,51 @@ type HTTPSource struct {
 // than refusing, so without it every sync would wait the default 30 seconds.
 const httpConnectTimeout = 10 * time.Second
 
+// httpIdleTimeout frees the local sync lock after a few minutes of silence,
+// allowing time for a remote to build its manifest or stage its snapshot.
+const httpIdleTimeout = 3 * time.Minute
+
 // defaultHTTPClient is shared so connections to a remote are reused. It sets
-// no overall timeout: archive responses can stream for hours, and ctx governs
-// their lifetime.
-var defaultHTTPClient = func() *http.Client {
+// no overall timeout: archive responses can stream for hours. Only silence is
+// bounded, and ctx governs their lifetime.
+var defaultHTTPClient = newHTTPClient(httpIdleTimeout)
+
+func newHTTPClient(idle time.Duration) *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.DialContext = (&net.Dialer{
+	dialer := &net.Dialer{
 		Timeout:   httpConnectTimeout,
 		KeepAlive: 30 * time.Second,
-	}).DialContext
+	}
+	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		conn, err := dialer.DialContext(ctx, network, address)
+		if err != nil {
+			return nil, err
+		}
+		return &idleConn{Conn: conn, idle: idle}, nil
+	}
+	transport.Protocols = new(http.Protocols)
+	transport.Protocols.SetHTTP1(true)
 	return &http.Client{Transport: transport}
-}()
+}
+
+type idleConn struct {
+	net.Conn
+	idle time.Duration
+}
+
+func (c *idleConn) Read(p []byte) (int, error) {
+	if err := c.SetReadDeadline(time.Now().Add(c.idle)); err != nil {
+		return 0, err
+	}
+	return c.Conn.Read(p)
+}
+
+func (c *idleConn) Write(p []byte) (int, error) {
+	if err := c.SetReadDeadline(time.Now().Add(c.idle)); err != nil {
+		return 0, err
+	}
+	return c.Conn.Write(p)
+}
 
 func (s HTTPSource) client() *http.Client {
 	if s.Client != nil {
