@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -21,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
@@ -46,12 +48,14 @@ func TestExportReportingWakesIdleDaemon(t *testing.T) {
 			ingestion := newDaemonIngestion(t.Context(), cfg, engine, database, server.NewIdleTracker(0, func() {}), nil)
 			t.Cleanup(ingestion.Stop)
 			pauseAfterStartup(t, ingestion)
-			path := reloadGeminiSessionPath(root, "overnight")
-			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-			message := testjsonl.GeminiAssistantMsg("reply", "2026-08-09T10:01:00Z", "hello", &testjsonl.GeminiMsgOpts{Model: "gemini-test"})
-			message["tokens"] = map[string]int{"input": 700, "output": 50}
-			require.NoError(t, os.WriteFile(path, []byte(testjsonl.GeminiSessionJSON("overnight", "project", "2026-08-09T10:00:00Z", "2026-08-09T10:01:00Z", []map[string]any{message})), 0o644))
-			collectWhilePaused(ingestion, path)
+			for i := range 3 {
+				id := "overnight-" + strconv.Itoa(i)
+				path := reloadGeminiSessionPath(root, id)
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+				message := testjsonl.GeminiAssistantMsg("reply", "2026-08-09T10:01:00Z", "hello", &testjsonl.GeminiMsgOpts{Model: "gemini-test"})
+				message["tokens"] = map[string]int{"input": 700, "output": 50}
+				require.NoError(t, os.WriteFile(path, []byte(testjsonl.GeminiSessionJSON(id, "project", "2026-08-09T10:00:00Z", "2026-08-09T10:01:00Z", []map[string]any{message})), 0o644))
+			}
 			ts := serveIngestionArchive(t, cfg, database, engine, ingestion)
 			ep := serverEndpoint(t, ts)
 			_, err := WriteDaemonRuntime(dataDir, ep.Host, ep.Port, "test", false)
@@ -81,10 +85,121 @@ func TestExportReportingWakesIdleDaemon(t *testing.T) {
 			require.NoError(t, err)
 			var hour export.ReportingHour
 			require.NoError(t, json.Unmarshal([]byte(stdout), &hour))
-			assert.Equal(t, int64(700), hour.Usage.Totals.InputTokens)
-			assert.Equal(t, int64(50), hour.Usage.Totals.OutputTokens)
+			assert.Equal(t, int64(2100), hour.Usage.Totals.InputTokens)
+			assert.Equal(t, int64(150), hour.Usage.Totals.OutputTokens)
 		})
 	}
+}
+
+func TestExportReportingIncompatibleDaemon(t *testing.T) {
+	for _, tc := range []struct{ name, key, value string }{
+		{"API", runtimeAPIVersion, strconv.Itoa(daemonAPIVersion - 1)},
+		{"data", runtimeDataVersion, strconv.Itoa(db.CurrentDataVersion() - 1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dataDir := testDataDir(t)
+			writeLiveRuntime(t, dataDir, false, withRuntimeMetadata(tc.key, tc.value))
+			stdout, _, err := executeExportSessionsCommand(newExportReportingTestRoot(time.Date(2026, 8, 10, 0, 0, 0, 0, time.UTC)), "export", "hour", "2026-08-09-10")
+			require.Error(t, err)
+			assert.ErrorContains(t, err, "daemon "+tc.name+" version")
+			assert.ErrorContains(t, err, "restart the daemon")
+			assert.ErrorContains(t, err, filepath.Join(dataDir, "sessions.db"))
+			assert.Empty(t, stdout)
+		})
+	}
+}
+
+func TestExportReportingRetriesFailedSync(t *testing.T) {
+	dataDir := testDataDir(t)
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
+	ts := httptest.NewUnstartedServer(nil)
+	cfg := config.Config{Host: "127.0.0.1", Port: ts.Listener.Addr().(*net.TCPAddr).Port}
+	handler := server.New(cfg, database, nil).Handler()
+	var attempts atomic.Int32
+	ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/codex-cloud/status":
+			http.NotFound(w, r)
+		case "/api/v1/sync":
+			if attempts.Add(1) <= 2 {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, "event: error\ndata: {\"error\":\"source sync failed\"}\n\n")
+				return
+			}
+			writeDoneSSE(t, w, agentsync.SyncStats{})
+		default:
+			handler.ServeHTTP(w, r)
+		}
+	})
+	ts.Start()
+	t.Cleanup(ts.Close)
+	ep := serverEndpoint(t, ts)
+	writeRuntimeRecordFixture(t, dataDir, runtimeRecordForEndpoint(ep))
+	for i := range 3 {
+		stdout, _, err := executeExportSessionsCommand(newExportReportingTestRoot(time.Date(2026, 8, 10, 0, 0, 0, 0, time.UTC)), "export", "hour", "2026-08-09-10")
+		if i < 2 {
+			require.ErrorContains(t, err, "source sync failed")
+			assert.ErrorContains(t, err, filepath.Join(dataDir, "sessions.db"))
+			assert.Empty(t, stdout)
+		} else {
+			require.NoError(t, err)
+			assert.NotEmpty(t, stdout)
+		}
+	}
+	assert.EqualValues(t, 3, attempts.Load())
+}
+
+func TestExportReportingIncompleteSync(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		stats agentsync.SyncStats
+	}{
+		{"failed", agentsync.SyncStats{Failed: 1}},
+		{"aborted", agentsync.SyncStats{Aborted: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dataDir := testDataDir(t)
+			database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
+			ts := httptest.NewUnstartedServer(nil)
+			cfg := config.Config{Host: "127.0.0.1", Port: ts.Listener.Addr().(*net.TCPAddr).Port}
+			handler := server.New(cfg, database, nil).Handler()
+			ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/v1/sync" {
+					writeDoneSSE(t, w, tc.stats)
+					return
+				}
+				handler.ServeHTTP(w, r)
+			})
+			ts.Start()
+			t.Cleanup(ts.Close)
+			writeRuntimeRecordFixture(t, dataDir, runtimeRecordForEndpoint(serverEndpoint(t, ts)))
+			stdout, _, err := executeExportSessionsCommand(newExportReportingTestRoot(time.Date(2026, 8, 10, 0, 0, 0, 0, time.UTC)), "export", "hour", "2026-08-09-10")
+			require.ErrorContains(t, err, "not current")
+			assert.Empty(t, stdout)
+		})
+	}
+}
+
+func TestExportReportingNoSyncDaemon(t *testing.T) {
+	dataDir := testDataDir(t)
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
+	ts := httptest.NewUnstartedServer(nil)
+	cfg := config.Config{Host: "127.0.0.1", Port: ts.Listener.Addr().(*net.TCPAddr).Port}
+	handler := server.New(cfg, database, nil).Handler()
+	var syncCalls atomic.Int32
+	ts.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/sync" {
+			syncCalls.Add(1)
+		}
+		handler.ServeHTTP(w, r)
+	})
+	ts.Start()
+	t.Cleanup(ts.Close)
+	writeRuntimeRecordFixture(t, dataDir, runtimeRecordForEndpoint(serverEndpoint(t, ts), withRuntimeMetadata(runtimeNoSync, "true")))
+	stdout, _, err := executeExportSessionsCommand(newExportReportingTestRoot(time.Date(2026, 8, 10, 0, 0, 0, 0, time.UTC)), "export", "hour", "2026-08-09-10")
+	require.NoError(t, err)
+	assert.NotEmpty(t, stdout)
+	assert.Zero(t, syncCalls.Load())
 }
 
 func TestRestartDoesNotWaitForIdleCatchup(t *testing.T) {

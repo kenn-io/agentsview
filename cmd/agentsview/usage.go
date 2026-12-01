@@ -462,7 +462,18 @@ func ensureFreshData(
 		return
 	}
 
-	if owned, stale := wakeDaemonIngestion(ctx, appCfg); owned {
+	// A writable daemon owns ingestion even while starting or incompatible.
+	if IsLocalDaemonActive(ctx, appCfg.DataDir, appCfg.AuthToken) {
+		stale := true
+		if rt := FindWritableDaemonRuntime(ctx, appCfg.DataDir, appCfg.AuthToken); rt != nil {
+			api, err := apiclient.NewHTTPClient(transportFromRuntime(rt).URL, appCfg.AuthToken, &http.Client{Timeout: 30 * time.Second})
+			if err == nil {
+				ctx, archiveStale := apiclient.TrackArchiveFreshness(ctx, nil)
+				// Wake idle ingestion through an in-memory status read.
+				response, err := api.GetAPIV1CodexCloudStatusWithResponse(ctx)
+				stale = err != nil || response == nil || response.StatusCode != http.StatusOK || archiveStale()
+			}
+		}
 		if stale {
 			fmt.Fprintln(os.Stderr, apiclient.ArchiveStaleWarning)
 		}
@@ -487,24 +498,6 @@ func ensureFreshData(
 	}
 
 	engine.SyncAllSince(ctx, since, func(sync.Progress) {})
-}
-
-func wakeDaemonIngestion(ctx context.Context, appCfg config.Config) (owned, stale bool) {
-	// A writable daemon owns ingestion even while starting or incompatible.
-	if !IsLocalDaemonActive(ctx, appCfg.DataDir, appCfg.AuthToken) {
-		return false, false
-	}
-	stale = true
-	if rt := FindWritableDaemonRuntime(ctx, appCfg.DataDir, appCfg.AuthToken); rt != nil {
-		api, err := apiclient.NewHTTPClient(transportFromRuntime(rt).URL, appCfg.AuthToken, &http.Client{Timeout: 30 * time.Second})
-		if err == nil {
-			ctx, archiveStale := apiclient.TrackArchiveFreshness(ctx, nil)
-			// Wake idle ingestion through an in-memory status read.
-			response, err := api.GetAPIV1CodexCloudStatusWithResponse(ctx)
-			stale = err != nil || response == nil || response.StatusCode != http.StatusOK || archiveStale()
-		}
-	}
-	return true, stale
 }
 
 // printSyncSummaryStderr mirrors printSyncSummary but writes to

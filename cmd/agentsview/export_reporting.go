@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -272,8 +273,8 @@ func openReportingExportDB(
 	if err != nil {
 		return nil, func() {}, fmt.Errorf("loading config: %w", err)
 	}
-	if owned, stale := wakeDaemonIngestion(cmd.Context(), appConfig); owned && stale {
-		return nil, func() {}, cliUnavailableError(fmt.Errorf("local archive %s is not current: the AgentsView daemon has not finished collecting session files", appConfig.DBPath), "retry the export shortly")
+	if err := syncReportingArchive(cmd.Context(), appConfig); err != nil {
+		return nil, func() {}, err
 	}
 	database, err := openExportReadOnlyDB(cmd.Context(), appConfig)
 	if err != nil {
@@ -284,6 +285,36 @@ func openReportingExportDB(
 	return database, func() {
 		_ = database.Close()
 	}, nil
+}
+
+func syncReportingArchive(ctx context.Context, cfg config.Config) error {
+	ctx, cancel := context.WithTimeout(ctx, ingestionWaitBudget)
+	defer cancel()
+	if !IsLocalDaemonActive(ctx, cfg.DataDir, cfg.AuthToken) {
+		return nil
+	}
+	rt := FindWritableDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken)
+	if rt == nil {
+		incompatible, err := findIncompatibleWritableDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken)
+		if err != nil {
+			if incompatible.API == daemonAPIVersion {
+				err = fmt.Errorf("%w; restart the daemon after upgrading AgentsView", err)
+			}
+			return cliUnavailableError(fmt.Errorf("local archive %s is not current: %w", cfg.DBPath, err), "restart the daemon")
+		}
+		return cliUnavailableError(fmt.Errorf("local archive %s is not current: the daemon is unavailable", cfg.DBPath), "retry the export shortly")
+	}
+	if rt.NoSync {
+		return nil
+	}
+	stats, err := runDaemonSync(ctx, transportFromRuntime(rt), cfg.AuthToken, false, false, nil)
+	if err == nil && !stats.ProcessingComplete() {
+		err = errors.New("daemon source sync did not finish successfully")
+	}
+	if err != nil {
+		return cliUnavailableError(fmt.Errorf("local archive %s is not current: %w", cfg.DBPath, err), "retry the export shortly")
+	}
+	return nil
 }
 
 func writeCanonicalReportingDocument(

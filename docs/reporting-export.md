@@ -685,8 +685,11 @@ all. It does not switch to PostgreSQL or ClickHouse. The local archive is the
 canonical source for the device's reporting payload, deduplication order,
 pricing view, and archive-scoped project keys.
 
-A running daemon catches up before export; if the archive is still stale, the
-command exits with an error so you can retry.
+A running daemon syncs source files before export. If it cannot finish within
+two seconds, the command exits without JSON; retry shortly. A large backlog may
+need more time. If the daemon version is incompatible, restart it after the
+upgrade. With automatic collection disabled or no writable daemon running,
+the export reads the saved archive.
 
 Costs use reported charges when available and catalog estimates otherwise.
 Estimates come from the pricing catalog visible at export time, not the catalog
