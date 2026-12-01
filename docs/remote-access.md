@@ -358,8 +358,8 @@ syncable source corpus for it.
    remote skip cache are durable.
 
 An explicit full import reparses the complete mirror without forcing unchanged
-bytes across the network. If a remote refuses a delta request and requires a
-full archive, the collector still imports only the affected sources.
+bytes across the network. If a rejected delta request requires a full archive,
+the collector still imports only the affected sources.
 
 Sync logs report target resolution time and manifest time, which includes the
 mirror comparison. They also report each archive's encoding, compressed byte
