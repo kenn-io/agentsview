@@ -133,7 +133,7 @@ type SessionExportWorktree struct {
 }
 
 type sessionExportCursorPayload struct {
-	SchemaVersion    int                        `json:"schema_version,omitempty"`
+	SchemaVersion    int                        `json:"schema_version,omitzero"`
 	DatabaseID       string                     `json:"database_id"`
 	Filters          sessionExportCursorFilters `json:"filters"`
 	Order            string                     `json:"order"`
