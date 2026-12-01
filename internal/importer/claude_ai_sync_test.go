@@ -487,7 +487,7 @@ func TestSyncClaudeAIDetailProcessingFailureStreak(t *testing.T) {
 				if tt.wantStop {
 					require.Error(t, err)
 					if tt.wantError != "" {
-						assert.ErrorContains(t, err, tt.wantError)
+						require.ErrorContains(t, err, tt.wantError)
 					}
 				} else {
 					require.NoError(t, err)
