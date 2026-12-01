@@ -6715,6 +6715,10 @@ func (e *Engine) syncAllLocked(
 					continue
 				}
 				group := scopedDB[file.Agent]
+				if group == nil {
+					group = &scopedDBDiscovery{}
+					scopedDB[file.Agent] = group
+				}
 				if group.early == nil {
 					group.early = make(map[string]struct{})
 				}

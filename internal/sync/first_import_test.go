@@ -413,11 +413,14 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	forgePath := writeProcessProviderForgeDB(t, forgeRoot)
 	forge, err := sql.Open("sqlite3", forgePath)
 	require.NoError(t, err)
+	forgeTx, err := forge.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
 	for i := 2; i <= 502; i++ {
 		id := fmt.Sprintf("conv-%03d", i)
-		_, err = forge.ExecContext(t.Context(), `INSERT INTO conversations SELECT ?, title, workspace_id, REPLACE(context, 'conv-001', ?), created_at, updated_at, metrics FROM conversations WHERE conversation_id = 'conv-001'`, id, id)
+		_, err = forgeTx.ExecContext(t.Context(), `INSERT INTO conversations SELECT ?, title, workspace_id, REPLACE(context, 'conv-001', ?), created_at, updated_at, metrics FROM conversations WHERE conversation_id = 'conv-001'`, id, id)
 		require.NoError(t, err)
 	}
+	require.NoError(t, forgeTx.Commit())
 	require.NoError(t, forge.Close())
 	claudeFactory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
 	require.True(t, ok)
@@ -442,7 +445,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	require.NoError(t, err)
 	forge, err = sql.Open("sqlite3", forgePath)
 	require.NoError(t, err)
-	_, err = forge.ExecContext(t.Context(), `UPDATE conversations SET context = REPLACE(context, 'Run provider process.', 'Refreshed database.'), updated_at = '2030-01-01 00:00:00' WHERE conversation_id = 'conv-001'`)
+	_, err = forge.ExecContext(t.Context(), `UPDATE conversations SET context = REPLACE(context, 'Run provider process.', 'Refreshed database.'), updated_at = '2030-01-01 00:00:00' WHERE conversation_id IN ('conv-001', 'conv-002')`)
 	require.NoError(t, err)
 	require.NoError(t, forge.Close())
 	for i := count - 20; i < count; i++ {
@@ -453,7 +456,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 		require.NoError(t, os.Chtimes(path, mtime, mtime))
 	}
 	require.NoError(t, archive.Update(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(t.Context(), `UPDATE sessions SET data_version = ? WHERE (agent = 'claude' AND id >= 'session-230') OR id = 'forge:conv-001'`, db.CurrentDataVersion()-1)
+		_, err := tx.ExecContext(t.Context(), `UPDATE sessions SET data_version = ? WHERE (agent = 'claude' AND id >= 'session-230') OR id IN ('forge:conv-001', 'forge:conv-002')`, db.CurrentDataVersion()-1)
 		if err != nil {
 			return err
 		}
@@ -482,7 +485,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	done := make(chan SyncStats, 1)
 	go func() {
 		done <- engine.SyncAll(ctx, func(p Progress) {
-			if p.Phase == PhaseSyncing && p.SessionsDone == 22 {
+			if p.Phase == PhaseSyncing && p.SessionsDone == 23 {
 				close(paused)
 				<-resume
 			}
@@ -515,6 +518,11 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	require.NotNil(t, refreshedDB.FirstMessage)
 	assert.Equal(t, "Refreshed database.", *refreshedDB.FirstMessage)
 	assert.Equal(t, "archivebox", refreshedDB.Machine)
+	secondDB, err := archive.GetSession(t.Context(), "forge:conv-002")
+	require.NoError(t, err)
+	require.NotNil(t, secondDB)
+	require.NotNil(t, secondDB.FirstMessage)
+	assert.Equal(t, "Refreshed database.", *secondDB.FirstMessage)
 	newest, err := archive.GetSession(t.Context(), "session-249")
 	require.NoError(t, err)
 	require.NotNil(t, newest)
@@ -552,7 +560,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 	require.NotNil(t, oldest)
 	require.NotNil(t, oldest.FirstMessage)
 	assert.Equal(t, "refreshed", *oldest.FirstMessage)
-	assert.EqualValues(t, 501, unchangedChecks.Load())
+	assert.EqualValues(t, 502, unchangedChecks.Load())
 	name, found, err := archive.GetSessionName(t.Context(), "goose:session-001")
 	require.NoError(t, err)
 	require.True(t, found)
