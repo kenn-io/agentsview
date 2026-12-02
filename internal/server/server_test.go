@@ -6148,10 +6148,11 @@ func TestSettingsScanDirsAndIntervalsRollback(t *testing.T) {
 	}
 	t.Run("restores saved scan folder", func(t *testing.T) {
 		t.Parallel()
+		previous := filepath.Join(t.TempDir(), "previous")
 		te := setupWithServerOpts(t, []server.Option{server.WithIngestionReloader(func(context.Context, bool) (config.Config, error) {
 			return config.Config{}, errors.New("reload failed")
 		})}, func(cfg *config.Config) {
-			require.NoError(t, cfg.SaveSettings(map[string]any{"agent_dirs": map[parser.AgentType][]string{parser.AgentGemini: {"/previous/folder"}}}))
+			require.NoError(t, cfg.SaveSettings(map[string]any{"agent_dirs": map[parser.AgentType][]string{parser.AgentGemini: {previous}}}))
 		})
 		folderJSON, err := json.Marshal(t.TempDir())
 		require.NoError(t, err)
@@ -6165,7 +6166,7 @@ func TestSettingsScanDirsAndIntervalsRollback(t *testing.T) {
 		}
 		_, err = toml.DecodeFile(filepath.Join(te.dataDir, "config.toml"), &saved)
 		require.NoError(t, err)
-		assert.Equal(t, []string{"/previous/folder"}, saved.Agents["gemini"].Dirs)
+		assert.Equal(t, []string{previous}, saved.Agents["gemini"].Dirs)
 	})
 }
 

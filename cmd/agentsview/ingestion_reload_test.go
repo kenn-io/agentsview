@@ -785,7 +785,6 @@ func TestReloadIntervalDoesNotDiscoverRoots(t *testing.T) {
 	require.NotSame(t, old, ingestion.watchers)
 	assert.Equal(t, 30*time.Second, ingestion.Config().SyncInterval)
 	assert.Never(t, func() bool { return sessionImported(t, database, "gemini:waiting") }, 500*time.Millisecond, 50*time.Millisecond)
-
 }
 
 func TestCanceledIntervalReloadRetainsWatcherWork(t *testing.T) {
