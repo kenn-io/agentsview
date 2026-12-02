@@ -57,9 +57,7 @@ type PreparedRemoteSyncs struct {
 	sources               []*PreparedRemote
 	unavailableIDPrefixes []string
 	closing               bool
-	committed             bool
 	borrows               int
-	recordOutcome         func(RemoteSync, error)
 }
 
 // PrepareRemoteSyncs prepares up to four remote hosts concurrently. Persistent
@@ -227,7 +225,6 @@ func prepareRemoteSyncsWithUnavailable(
 		source, err := prepare(workCtx, hs)
 		result := preparationResult{source: source}
 		if err != nil {
-			hs.recordOutcome(ctx, err)
 			result.err = &HostError{Host: hs.Host, Operation: "prepare", Err: err}
 			result.unavailable = skipUnavailable && source == nil &&
 				workCtx.Err() == nil && IsHostUnavailable(err)
@@ -338,7 +335,6 @@ func (p *PreparedRemoteSyncs) BorrowRebuildOptions(ctx context.Context) (
 	if p.closing {
 		return syncpkg.RebuildOptions{}, nil, ErrPreparedClosed
 	}
-	p.recordOutcome = func(hs RemoteSync, err error) { hs.recordOutcome(ctx, err) }
 	options.Contributors = make(
 		[]syncpkg.RebuildContributor, 0, len(p.sources),
 	)
@@ -406,24 +402,14 @@ func (p *PreparedRemoteSyncs) Commit() error {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.committed {
-		return nil
-	}
 	for _, source := range p.sources {
 		if source == nil {
 			continue
 		}
 		if err := source.Commit(); err != nil {
-			if p.recordOutcome != nil {
-				p.recordOutcome(source.sync, err)
-			}
 			return &HostError{Host: source.sync.Host, Operation: "commit rebuild", Err: err}
 		}
-		if p.recordOutcome != nil {
-			p.recordOutcome(source.sync, nil)
-		}
 	}
-	p.committed = true
 	return nil
 }
 
@@ -472,6 +458,11 @@ func (hs RemoteSync) Prepare(ctx context.Context) (*PreparedRemote, error) {
 func (hs RemoteSync) prepare(
 	ctx context.Context, configure func(*PreparedRemote),
 ) (result *PreparedRemote, err error) {
+	defer func() {
+		if err != nil {
+			hs.recordOutcome(ctx, err)
+		}
+	}()
 	if hs.Source == nil {
 		return nil, errors.New("remote sync source is required")
 	}
@@ -602,8 +593,11 @@ func (p *PreparedRemote) ImportActive(ctx context.Context) (SyncStats, error) {
 	}
 	if p.mirrorImport == nil {
 		if p.legacy {
-			return p.sync.importRoot(ctx, p.targets, p.root)
+			stats, err := p.sync.importRoot(ctx, p.targets, p.root)
+			p.sync.recordOutcome(ctx, err)
+			return stats, err
 		}
+		p.sync.recordOutcome(ctx, nil)
 		return SyncStats{}, nil
 	}
 	stats, err := p.mirrorImport.pending.Execute(ctx)
@@ -636,7 +630,19 @@ func (p *PreparedRemote) ImportActive(ctx context.Context) (SyncStats, error) {
 	return stats, nil
 }
 
+type incompleteImportError struct{ outcome JournalOutcome }
+
+func (e incompleteImportError) Error() string          { return "import incomplete: " + string(e.outcome) }
+func (e incompleteImportError) FailureSummary() string { return e.Error() }
+
 func (p *PreparedRemote) reportDeltaImport(stats SyncStats) {
+	switch stats.JournalOutcome {
+	case JournalRetired:
+		p.sync.recordOutcome(context.Background(), nil)
+	case JournalCancelled, JournalPendingSwap:
+	default:
+		p.sync.recordOutcome(context.Background(), incompleteImportError{stats.JournalOutcome})
+	}
 	if p.mirrorImport != nil {
 		p.mirrorImport.reported = true
 	}
@@ -750,9 +756,6 @@ func (p *PreparedRemote) RebuildContributor(
 	}
 	contributor.Finished = func(stats syncpkg.SyncStats, err error) {
 		p.commitReady = err == nil && stats.ProcessingComplete()
-		if err != nil {
-			p.sync.recordOutcome(ctx, err)
-		}
 		if p.mirrorImport != nil {
 			pendingStats := &p.mirrorImport.pending.Stats
 			pendingStats.SessionsSynced = stats.Synced
@@ -776,6 +779,9 @@ func (p *PreparedRemote) RebuildContributor(
 				}
 			}
 		}
+		if p.mirrorImport == nil && !p.commitReady && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+			p.sync.recordOutcome(ctx, incompleteImportError{JournalProcessingFailures})
+		}
 		if p.sync.Lifecycle != nil && p.sync.Lifecycle.RebuildFinished != nil {
 			p.sync.Lifecycle.RebuildFinished(stats, err)
 		}
@@ -785,7 +791,14 @@ func (p *PreparedRemote) RebuildContributor(
 
 // Commit retires a processed persistent journal after an atomic rebuild swap.
 func (p *PreparedRemote) Commit() error {
-	if p == nil || p.mirrorImport == nil || p.committed {
+	if p == nil || p.committed {
+		return nil
+	}
+	if p.mirrorImport == nil {
+		if p.commitReady {
+			p.sync.recordOutcome(context.Background(), nil)
+			p.committed = true
+		}
 		return nil
 	}
 	if !p.commitReady {
@@ -816,8 +829,7 @@ func (p *PreparedRemote) Close() error {
 	if p == nil || p.closed {
 		return nil
 	}
-	if p.mirrorImport != nil && !p.mirrorImport.reported &&
-		p.mirrorImport.outcome.Valid() && p.mirrorImport.outcome != JournalRetired {
+	if p.mirrorImport != nil && !p.mirrorImport.reported && p.mirrorImport.outcome != JournalRetired {
 		stats := p.mirrorImport.pending.Stats
 		stats.JournalOutcome = p.mirrorImport.outcome
 		p.reportDeltaImport(stats)

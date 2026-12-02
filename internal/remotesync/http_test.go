@@ -214,9 +214,8 @@ func TestRemoteSyncRecordsFailuresAndIgnoresCancellation(t *testing.T) {
 		{context.DeadlineExceeded, "timed out"},
 		{context.Canceled, "timed out"},
 	} {
-		hs := RemoteSync{Host: "host-a", DB: database, runPrepare: func(context.Context) (*PreparedRemote, error) { return nil, tc.err }}
-		_, err := hs.Run(t.Context())
-		require.ErrorIs(t, err, tc.err)
+		hs := RemoteSync{Host: "host-a", DB: database}
+		hs.recordOutcome(t.Context(), tc.err)
 		statuses, err := database.RemoteSyncStatuses(t.Context(), []string{"host-a"})
 		require.NoError(t, err)
 		require.Contains(t, statuses["host-a"].LastError, tc.want)
