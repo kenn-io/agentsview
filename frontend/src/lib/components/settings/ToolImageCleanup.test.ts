@@ -118,16 +118,15 @@ describe("ToolImageCleanup", () => {
     flushSync();
   }
 
-  it("defaults to moving images", async () => {
+  it("defaults to removing images", async () => {
     vi.useFakeTimers();
-    dataService.postApiV1DataMigrateImagesPreview.mockResolvedValue(reportWithPayloads());
     dataService.postApiV1DataStripImagesPreview.mockResolvedValue(reportWithPayloads());
     const component = mount(ToolImageCleanup, { target: document.body });
     await settle();
     clickPreview();
     await settle();
-    expect(dataService.postApiV1DataMigrateImagesPreview).toHaveBeenCalledOnce();
-    expect(findButton("Move images")).toBeDefined();
+    expect(dataService.postApiV1DataStripImagesPreview).toHaveBeenCalledOnce();
+    expect(findButton("Remove image payloads")).toBeDefined();
     unmount(component);
     vi.useRealTimers();
   });
