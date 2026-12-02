@@ -13,9 +13,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
@@ -103,7 +105,9 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				AddClaudeAssistantUsage("2026-01-02T00:00:01Z", "reply", testjsonl.ClaudeAssistantUsage{
 					MessageID: "message-a", RequestID: "request-a", Model: "claude-sonnet-4-5", InputTokens: 1234, OutputTokens: 42,
 				}).
-				AddClaudeUser("2026-01-02T00:00:02Z", "follow up").String()
+				AddClaudeUser("2026-01-02T00:00:02Z", "follow up").
+				AddRaw(`{"type":"assistant","timestamp":"2026-01-02T00:00:03Z","message":{"content":[{"type":"tool_use","id":"call-a","name":"Bash","input":{}}]}}`).
+				AddRaw(`{"type":"user","timestamp":"2026-01-02T00:00:04Z","message":{"content":[{"type":"tool_result","tool_use_id":"call-a","content":"old-tool-needle"}]}}`).String()
 			require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 			var seed bytes.Buffer
 			require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &seed))
@@ -125,8 +129,6 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				var ready string
 				require.NoError(t, conn.QueryRowContext(t.Context(), `SELECT value FROM stats WHERE key='tool_substring_index_ready'`).Scan(&ready))
 				require.Equal(t, "1:ready", ready)
-				_, err = conn.ExecContext(t.Context(), `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index) VALUES(?,0,'','stdout','success','old-tool-needle',15,0)`, sessionID)
-				require.NoError(t, err)
 				_, err = conn.ExecContext(t.Context(), `UPDATE messages SET content='old transcript' WHERE session_id IN (SELECT id FROM sessions WHERE agent='claude') AND content LIKE 'visible-seed-%'`)
 				require.NoError(t, err)
 				if tc.persisted {
@@ -146,6 +148,33 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				require.NoError(t, conn.Close())
 			}
 			writeRestartSession(t, cfg, "before-worker")
+			dropping, finishDrop := make(chan struct{}), make(chan struct{})
+			if tc.scoped && !tc.persisted && !tc.fail {
+				probe, err := sql.Open("agentsview_archive_sqlite3", cfg.DBPath)
+				require.NoError(t, err)
+				driver := probe.Driver().(*sqlite3.SQLiteDriver)
+				previous := driver.ConnectHook
+				var once sync.Once
+				driver.ConnectHook = func(conn *sqlite3.SQLiteConn) error {
+					if err := previous(conn); err != nil {
+						return err
+					}
+					conn.RegisterAuthorizer(func(op int, table, _, _ string) int {
+						if op == sqlite3.SQLITE_DROP_VTABLE && table == "tool_input_trigram_fts" {
+							once.Do(func() {
+								close(dropping)
+								select {
+								case <-finishDrop:
+								case <-t.Context().Done():
+								}
+							})
+						}
+						return sqlite3.SQLITE_OK
+					})
+					return nil
+				}
+				t.Cleanup(func() { driver.ConnectHook = previous; _ = probe.Close() })
+			}
 
 			started, release := make(chan syncWorkerRequest, 1), make(chan struct{})
 			restore := stubLaunchSyncWorker(t, func(ctx context.Context, cfg config.Config, req syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
@@ -253,6 +282,19 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			require.True(t, scanner.Scan())
 			require.Contains(t, scanner.Text(), "events_ready")
 			close(release)
+			if tc.scoped && !tc.persisted && !tc.fail {
+				select {
+				case <-dropping:
+				case <-time.After(30 * time.Second):
+					require.FailNow(t, "index removal did not start")
+				}
+				require.Contains(t, restartContents(t, base+"/api/v1/sessions/"+sessionID+"/messages"), "old transcript")
+				var result service.ContentSearchResult
+				require.NoError(t, json.Unmarshal([]byte(restartGet(t, base+"/api/v1/search/content?pattern=old-tool-needle&mode=substring&in=tool_result")), &result))
+				require.Len(t, result.Matches, 1)
+				assert.Equal(t, sessionID, result.Matches[0].SessionID)
+				close(finishDrop)
+			}
 			found := false
 			for scanner.Scan() {
 				if strings.Contains(scanner.Text(), `"scope":"sync"`) {
@@ -282,6 +324,12 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			contents := restartContents(t, base+"/api/v1/sessions/"+sessionID+"/messages")
 			require.Contains(t, contents, sessionID)
 			require.NotContains(t, contents, "old transcript")
+			if tc.scoped {
+				var result service.ContentSearchResult
+				require.NoError(t, json.Unmarshal([]byte(restartGet(t, base+"/api/v1/search/content?pattern=old-tool-needle&mode=substring&in=tool_result")), &result))
+				require.Len(t, result.Matches, 1)
+				assert.Equal(t, sessionID, result.Matches[0].SessionID)
+			}
 		})
 	}
 }
