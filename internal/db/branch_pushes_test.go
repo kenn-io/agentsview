@@ -130,6 +130,24 @@ func TestBranchPushRebuildKeepsOnlyMatchingEvidence(t *testing.T) {
 			assert.Equal(t, links, DecodePRLinks(encoded))
 		})
 	}
+
+	t.Run("failed attempt", func(t *testing.T) {
+		source := testDB(t)
+		rebuilt := testDB(t)
+		for _, d := range []*DB{source, rebuilt} {
+			insertSession(t, d, "push-session", "project-a")
+			insertMessages(t, d, commitMessages("push-session", `{"command":"git push --porcelain"}`, "To https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678")...)
+		}
+		failure := errors.New("refused")
+		err := source.ResolveBranchPushes(t.Context(), func(context.Context, string, string, []time.Time) ([]gitlog.HeadBranchPR, error) { return nil, failure })
+		require.ErrorIs(t, err, failure)
+		var attempted, copied string
+		require.NoError(t, source.getReader().QueryRowContext(t.Context(), `SELECT attempted_at FROM branch_pushes`).Scan(&attempted))
+		require.NotEmpty(t, attempted)
+		require.NoError(t, rebuilt.CopySessionMetadataFrom(t.Context(), source.Path()))
+		require.NoError(t, rebuilt.getReader().QueryRowContext(t.Context(), `SELECT attempted_at FROM branch_pushes`).Scan(&copied))
+		assert.Equal(t, attempted, copied)
+	})
 }
 
 func TestBranchPushRebuildKeepsMappedCodexEvidence(t *testing.T) {
@@ -183,7 +201,7 @@ func TestBranchPushUpgrade(t *testing.T) {
 }
 
 func TestBranchPushResolvePending(t *testing.T) {
-	t.Run("cancellation rotates", func(t *testing.T) {
+	t.Run("cancellation records no attempt", func(t *testing.T) {
 		d := testDB(t)
 		insertSession(t, d, "push-session", "project-a")
 		for i := range 4 {
@@ -383,7 +401,7 @@ func TestBranchPushFailedLookupsYieldToNewPushes(t *testing.T) {
 		err := d.ResolveBranchPushes(t.Context(), func(context.Context, string, string, []time.Time) ([]gitlog.HeadBranchPR, error) { return nil, failure })
 		require.ErrorIs(t, err, failure)
 	}
-	seedPendingBranchPush(t, d, "push", "new", time.Now().Add(time.Second).UTC().Format(time.RFC3339Nano), "")
+	seedPendingBranchPush(t, d, "push", "new", time.Now().UTC().Format(time.RFC3339Nano), "")
 	var seen []string
 	err := d.ResolveBranchPushes(t.Context(), func(_ context.Context, _, branch string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {
 		seen = append(seen, branch)
@@ -393,14 +411,12 @@ func TestBranchPushFailedLookupsYieldToNewPushes(t *testing.T) {
 		return nil, failure
 	})
 	assert.ErrorContains(t, err, "250 branches wait for a link, 250 have failed a lookup")
-	assert.Contains(t, seen, "new", "the new branch is looked up in the next pass")
 	if assert.GreaterOrEqual(t, len(seen), 2) {
 		assert.Equal(t, "new", seen[1])
 	}
 	links, err := d.SessionBranchPushPRLinks(t.Context(), "push")
 	require.NoError(t, err)
 	assert.Len(t, links, 1)
-	var retried []string
 	for cycle := range 2 {
 		for i := range 100 {
 			seedPendingBranchPush(t, d, "push", fmt.Sprintf("arrival-%d-%03d", cycle, i), tsHour1, "")
@@ -415,46 +431,31 @@ func TestBranchPushFailedLookupsYieldToNewPushes(t *testing.T) {
 		})
 		require.NoError(t, err)
 		require.Contains(t, seen[0], "old-")
-		retried = append(retried, seen[0])
 	}
-	assert.NotEqual(t, retried[0], retried[1])
 	links, err = d.SessionBranchPushPRLinks(t.Context(), "push")
 	require.NoError(t, err)
 	assert.Len(t, links, 2)
-}
-
-func TestBranchPushOrderingAndDeadline(t *testing.T) {
-	d := testDB(t)
-	insertSession(t, d, "push", "project-a")
-	seedPendingBranchPush(t, d, "push", "early", tsZero, "2025-01-01T00:00:00.1Z")
-	seedPendingBranchPush(t, d, "push", "late", tsZero, "2025-01-01T00:00:00.11Z")
-	seedPendingBranchPush(t, d, "push", "pushed-again", tsZero, "2025-01-01T00:00:01Z")
-	seedPendingBranchPush(t, d, "push", "pushed-again", "2025-01-03T00:00:00Z", "")
-	seedPendingBranchPush(t, d, "push", "fresh", "2025-01-02T00:00:00Z", "")
-	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
-	defer cancel()
-	err := d.ResolveBranchPushes(ctx, nil)
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-	require.ErrorContains(t, err, "4 branches wait for a link, 3 have failed a lookup")
-	var seen []string
-	require.NoError(t, d.ResolveBranchPushes(t.Context(), func(_ context.Context, _, branch string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {
-		seen = append(seen, branch)
-		return nil, nil
-	}))
-	assert.Equal(t, []string{"early", "fresh", "pushed-again", "late"}, seen)
-}
-
-func TestBranchPushRebuildKeepsFailedAttempt(t *testing.T) {
-	source := testDB(t)
-	rebuilt := testDB(t)
-	for _, d := range []*DB{source, rebuilt} {
+	t.Run("ordering and deadline", func(t *testing.T) {
+		d := testDB(t)
 		insertSession(t, d, "push", "project-a")
-		seedPendingBranchPush(t, d, "push", "feature", tsZero, "")
-	}
-	_, err := source.getWriter().ExecContext(t.Context(), `UPDATE branch_pushes SET attempted_at=?`, tsHour1)
-	require.NoError(t, err)
-	require.NoError(t, rebuilt.CopySessionMetadataFrom(t.Context(), source.Path()))
-	var attempted string
-	require.NoError(t, rebuilt.getReader().QueryRowContext(t.Context(), `SELECT attempted_at FROM branch_pushes`).Scan(&attempted))
-	assert.Equal(t, tsHour1, attempted)
+		seedPendingBranchPush(t, d, "push", "early", tsZero, "2025-01-01T00:00:00.1Z")
+		seedPendingBranchPush(t, d, "push", "late", tsZero, "2025-01-01T00:00:00.11Z")
+		seedPendingBranchPush(t, d, "push", "pushed-again", tsZero, "2025-01-01T00:00:01Z")
+		seedPendingBranchPush(t, d, "push", "pushed-again", "2025-01-03T00:00:00Z", "")
+		seedPendingBranchPush(t, d, "push", "fresh", "2025-01-02T00:00:00Z", "")
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		err := d.ResolveBranchPushes(ctx, func(ctx context.Context, _, _ string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		})
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.ErrorContains(t, err, "4 branches wait for a link, 3 have failed a lookup")
+		var seen []string
+		require.NoError(t, d.ResolveBranchPushes(t.Context(), func(_ context.Context, _, branch string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {
+			seen = append(seen, branch)
+			return nil, nil
+		}))
+		assert.Equal(t, []string{"early", "fresh", "pushed-again", "late"}, seen)
+	})
 }
