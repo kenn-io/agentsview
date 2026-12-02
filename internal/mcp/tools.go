@@ -1265,7 +1265,7 @@ func (t *toolset) searchContent(
 		}
 		kept = append(kept, i)
 	}
-	anchors, err := t.anchorMessages(ctx, res.Matches, kept, listing)
+	anchors, err := t.anchorMessages(ctx, res.Matches, kept)
 	if err != nil {
 		return nil, searchContentOut{}, err
 	}
@@ -1328,11 +1328,14 @@ func (t *toolset) searchContent(
 // anchorMessages returns, for each kept match in order, the stored message at
 // its ordinal. is_system is a persisted per-message flag that search results
 // do not carry, so every returned match costs one point read; a listing
-// needs the same row for its snippet. A listing reads with the match's
-// transcript revision so the body it shows is the one the search cited. A
-// match whose row is gone gets a zero Message, which reads as not system.
+// needs the same row for its snippet. Each read carries the transcript
+// revision the search cited, so a session rewritten by a concurrent sync
+// between the search and the read fails with ErrSourceChanged instead of
+// labelling a different message; a match without a revision (a backend that
+// does not track them) reads unbound. A match whose row is gone gets a zero
+// Message, which reads as not system.
 func (t *toolset) anchorMessages(
-	ctx context.Context, matches []db.ContentMatch, kept []int, revisionBound bool,
+	ctx context.Context, matches []db.ContentMatch, kept []int,
 ) ([]db.Message, error) {
 	anchors := make([]db.Message, len(kept))
 	for k, i := range kept {
@@ -1341,12 +1344,8 @@ func (t *toolset) anchorMessages(
 			continue
 		}
 		ordinal := m.Ordinal
-		expected := ""
-		if revisionBound {
-			expected = m.TranscriptRevision
-		}
 		list, err := t.svc.Messages(ctx, m.SessionID, service.MessageFilter{
-			From: &ordinal, Limit: 1, ExpectedRevision: expected,
+			From: &ordinal, Limit: 1, ExpectedRevision: m.TranscriptRevision,
 		})
 		if err != nil {
 			return nil, contentSearchError(err)

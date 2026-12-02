@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -171,6 +172,74 @@ func TestSearchContent_AnchorReadError(t *testing.T) {
 
 	_, _, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: "retry marker"})
 	require.ErrorIs(t, err, readErr)
+}
+
+// anchorRevisionService returns canned matches and records the transcript
+// revision each anchor read asks for. With rewritten set, every read reports
+// a transcript that moved on since the search.
+type anchorRevisionService struct {
+	service.SessionService
+	matches   []db.ContentMatch
+	rewritten bool
+	expected  []string
+}
+
+func (s *anchorRevisionService) SearchContent(
+	context.Context, service.ContentSearchRequest,
+) (*service.ContentSearchResult, error) {
+	return &service.ContentSearchResult{Matches: s.matches, ActiveFilterApplied: true}, nil
+}
+
+func (s *anchorRevisionService) Messages(
+	_ context.Context, _ string, f service.MessageFilter,
+) (*service.MessageList, error) {
+	s.expected = append(s.expected, f.ExpectedRevision)
+	if s.rewritten {
+		return nil, service.ErrSourceChanged
+	}
+	return &service.MessageList{}, nil
+}
+
+// Every anchor read is bound to the transcript revision the search cited, so
+// a session rewritten between the search and the read surfaces source_changed
+// instead of an is_system read off a different message. A match without a
+// revision, from a backend that does not track them, reads unbound.
+func TestSearchContent_AnchorReadBoundToCitedRevision(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		match     db.ContentMatch
+		rewritten bool
+		wantErr   error
+		expected  string
+	}{
+		{
+			name:      "rewritten transcript fails the search",
+			match:     db.ContentMatch{SessionID: "s1", Ordinal: 4, TranscriptRevision: "rev-1"},
+			rewritten: true,
+			wantErr:   service.ErrSourceChanged,
+			expected:  "rev-1",
+		},
+		{
+			name:     "backend without revisions reads unbound",
+			match:    db.ContentMatch{SessionID: "s1", Ordinal: 4},
+			expected: "",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := &anchorRevisionService{matches: []db.ContentMatch{tc.match}, rewritten: tc.rewritten}
+			ts := &toolset{svc: fake, now: func() time.Time { return fixedNow }}
+
+			_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{Pattern: "needle", IncludeActive: true})
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+			} else {
+				require.NoError(t, err)
+				require.Len(t, out.Matches, 1)
+				assert.False(t, out.Matches[0].IsSystem)
+			}
+			assert.Equal(t, []string{tc.expected}, fake.expected)
+		})
+	}
 }
 
 // Over the wire, exclude_system is an optional boolean on the tool schema,
