@@ -21,12 +21,13 @@ import (
 
 func TestLookupAutostartCollectsLaterSessions(t *testing.T) {
 	for _, tc := range []struct {
-		name, mode                                                           string
-		archiveOnly, collecting, sameVersion, noAutostart, legacy, badConfig bool
+		name, mode                                                                  string
+		archiveOnly, collecting, sameVersion, noAutostart, legacy, badConfig, fresh bool
 	}{
 		{name: "new", collecting: true},
 		{name: "temporary", mode: "background", collecting: true},
 		{name: "temporary-same-version", mode: "background", collecting: true, sameVersion: true},
+		{name: "temporary-same-version-fresh", mode: "background", collecting: true, sameVersion: true, fresh: true},
 		{name: "persistent", mode: "foreground"},
 		{name: "persistent-same-version", mode: "foreground", sameVersion: true},
 		{name: "archive-only-same-version", mode: "background", archiveOnly: true, sameVersion: true},
@@ -82,7 +83,11 @@ func TestLookupAutostartCollectsLaterSessions(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 			defer cancel()
-			out, err := exec.CommandContext(ctx, os.Args[0], "session", "usage", "stored", "--format", "json", "--no-sync").CombinedOutput()
+			args := []string{"session", "usage", "stored", "--format", "json"}
+			if !tc.fresh {
+				args = append(args, "--no-sync")
+			}
+			out, err := exec.CommandContext(ctx, os.Args[0], args...).CombinedOutput()
 			require.NoError(t, err, "%s", out)
 			require.Contains(t, string(out), "stored")
 			current := waitForRestartRuntime(t, dataDir)

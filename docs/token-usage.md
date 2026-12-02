@@ -1382,10 +1382,8 @@ and combined totals include archived descendants. See the
 refresh behavior, missing-session exit codes, and the `refresh_incomplete` JSON
 field.
 
-`--no-sync` skips source refresh. A source-backed daemon started by the query
-collects sessions in the background unless it replaces a persistent no-sync
-daemon or an older daemon whose record has no lifetime information.
-Archive-only daemons remain non-collecting.
+`--no-sync` skips source refresh. A daemon started by the query may collect
+sessions in the background.
 `--offline` reads the archive directly without starting a daemon, syncing
 sources, or fetching pricing. When daemon autostart is disabled, a direct
 online query still runs its incremental refresh before reading. Read-only

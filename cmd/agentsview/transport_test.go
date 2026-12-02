@@ -1531,7 +1531,18 @@ func TestShouldReplaceForLookup(t *testing.T) {
 			if tc.known {
 				rt.IdleTimeout = &idle
 			}
-			assert.Equal(t, tc.want, shouldReplaceForLookup(&config.Config{CollectOnNoSync: tc.collect}, rt))
+			assert.Equal(t, tc.want, shouldReplaceForLookup(t.Context(), &config.Config{CollectOnNoSync: tc.collect, DBPath: filepath.Join(t.TempDir(), "sessions.db")}, rt))
 		})
 	}
+	archivePath := filepath.Join(t.TempDir(), "sessions.db")
+	database, err := db.Open(t.Context(), archivePath)
+	require.NoError(t, err)
+	require.NoError(t, database.EnableArchiveOnly(t.Context()))
+	require.NoError(t, database.Close())
+	rt := &DaemonRuntime{Record: daemon.RuntimeRecord{Version: "1.1.0"}, NoSync: true, IdleTimeout: &idle}
+	cfg := &config.Config{CollectOnNoSync: true, DBPath: archivePath}
+	assert.False(t, shouldReplaceForLookup(t.Context(), cfg, rt))
+	cfg.DBPath = filepath.Join(t.TempDir(), "broken.db")
+	require.NoError(t, os.WriteFile(cfg.DBPath, []byte("not a database"), 0o600))
+	assert.False(t, shouldReplaceForLookup(t.Context(), cfg, rt))
 }

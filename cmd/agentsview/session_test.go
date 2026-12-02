@@ -1845,6 +1845,20 @@ func TestSessionUsage_PGFlagIncludesSubagentUsage(t *testing.T) {
 	assert.Equal(t, 42, out.TotalOutputTokens)
 }
 
+func TestSessionUsageNoSyncUsesReadOnlyDaemonWithMalformedLocalArchive(t *testing.T) {
+	dataDir := newAgentDataDir(t)
+	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "sessions.db"), []byte("not a database"), 0o600))
+	ts, paths := readOnlySessionUsageRuntimeServer(t)
+	registerTestRuntime(t, dataDir, ts.URL, true)
+	cmd := sessionUsageCommand(t, "session", "usage", "remote-session", "--no-sync")
+	out, code, err := sessionUsageDataForCommand(cmd, "remote-session")
+	require.NoError(t, err)
+	require.NotNil(t, out)
+	assert.Equal(t, tokenUseExitOK, code)
+	assert.Equal(t, 42, out.TotalOutputTokens)
+	assert.NotContains(t, *paths, "/api/v1/sessions/sync")
+}
+
 func TestSessionUsage_UsesDiscoveredDaemon(t *testing.T) {
 	for _, tc := range []struct {
 		name     string

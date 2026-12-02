@@ -499,7 +499,7 @@ func ensureBackgroundServe(
 		}
 		if rt := FindDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken); rt != nil &&
 			!rt.ReadOnly {
-			if allowReplacement && shouldReplaceForLookup(cfg, rt) {
+			if allowReplacement && shouldReplaceForLookup(ctx, cfg, rt) {
 				return nil, errors.New("agentsview serve --background is already in progress")
 			}
 			return rt, nil
@@ -533,7 +533,7 @@ func ensureBackgroundServe(
 probeDaemon:
 	if rt := FindDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken); rt != nil &&
 		!rt.ReadOnly {
-		if allowReplacement && shouldReplaceForLookup(cfg, rt) {
+		if allowReplacement && shouldReplaceForLookup(ctx, cfg, rt) {
 			if waited, err := waitForExternalServeStartupBeforeReplacement(
 				ctx, cfg.DataDir, cfg.AuthToken, waitTimeout,
 			); waited {
