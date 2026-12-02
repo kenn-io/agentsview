@@ -228,7 +228,7 @@ func (s *Sync) pushWithOptions(
 			"pgsync: %s; clearing local push watermark state",
 			reason,
 		)
-		if err := clearPushState(ctx, state); err != nil {
+		if err := clearPushIdentityState(ctx, state); err != nil {
 			return result, err
 		}
 		lastPush = ""
@@ -256,7 +256,7 @@ func (s *Sync) pushWithOptions(
 			return result, err
 		}
 		repairedPreviousArchiveID = storedArchiveID
-		if err := clearPushState(ctx, state); err != nil {
+		if err := clearPushIdentityState(ctx, state); err != nil {
 			return result, err
 		}
 		lastPush = ""
@@ -1783,9 +1783,6 @@ func finalizeFilteredPushState(ctx context.Context,
 // clearPushState resets the active watermark and boundary state so
 // that the next push for this sync-state scope starts from scratch.
 func clearPushState(ctx context.Context, local syncStateStore) error {
-	if err := local.SetSyncState(ctx, setAsideStateKey, ""); err != nil {
-		return err
-	}
 	if err := local.SetSyncState(ctx,
 		lastPushBoundaryStateKey, "",
 	); err != nil {
@@ -1801,6 +1798,13 @@ func clearPushState(ctx context.Context, local syncStateStore) error {
 		)
 	}
 	return nil
+}
+
+func clearPushIdentityState(ctx context.Context, local syncStateStore) error {
+	if err := local.SetSyncState(ctx, setAsideStateKey, ""); err != nil {
+		return err
+	}
+	return clearPushState(ctx, local)
 }
 
 // retireSourceArchiveMetadata removes governance metadata that belongs to an
