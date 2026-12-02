@@ -332,7 +332,7 @@ describe("AppearanceSettings", () => {
 
       const group = within(getByRole("group", { name: "Color for Tool calls" }));
       // --accent-amber in the light theme.
-      expect(group.getByRole("textbox", { name: "Hex color" })).toHaveProperty("value", "#d97706");
+      expect(group.getByRole("textbox", { name: "Hex color" })).toHaveProperty("value", "#a64b08");
       expect(queryByText(/hard to see|hard to read/)).toBeNull();
       expect(messageColors.isDefault).toBe(true);
     });

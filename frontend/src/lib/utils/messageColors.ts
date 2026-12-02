@@ -25,7 +25,8 @@ export type MessageColorPreset = "default" | "colorblind";
 
 /**
  * Okabe-Ito hues, the colors behind matplotlib's seaborn-v0_8-colorblind
- * style. User, assistant, and tool use them unchanged. Thinking and code
+ * style. User and assistant use them unchanged. Tool slightly darkens green
+ * to keep its marker visible on the theme's light surface. Thinking and code
  * darken its pink (#cc79a7) and yellow (#f0e442), which fail the contrast
  * checks below on light surfaces. Blue against vermillion is the pair that
  * stays apart under all common forms of color blindness, so it marks the
@@ -35,7 +36,7 @@ export const COLORBLIND_COLORS: Readonly<Record<MessageRole, string>> = {
   user: "#0072b2",
   assistant: "#d55e00",
   thinking: "#b8689a",
-  tool: "#009e73",
+  tool: "#00996f",
   code: "#8f7d00",
 };
 
