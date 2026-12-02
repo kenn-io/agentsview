@@ -3040,7 +3040,7 @@ func TestCollectionOffStatusAndHeaders(t *testing.T) {
 	dbtest.SeedSessionWithMessages(t, f.db, "codex:example", "project", []db.Message{dbtest.UserMsg("codex:example", 0, "hello")}, dbtest.WithMessageCounts(1, 1))
 	for _, off := range []bool{false, true} {
 		f.srv.cfg.NoSync = off
-		for _, path := range []string{"/api/v1/sessions", "/api/v1/sessions/missing", "/api/v1/search/content?q=example", "/api/v1/session-ids/resolve?partial=example", "/api/v1/session-ids/resolve?partial=missing"} {
+		for _, path := range []string{"/api/v1/sessions", "/api/v1/sessions/missing", "/api/v1/search/content?q=example", "/api/v1/recent-edits", "/api/v1/session-ids/resolve?partial=example", "/api/v1/session-ids/resolve?partial=missing"} {
 			w := serveJSON(t, f.handler, http.MethodGet, path, nil)
 			if off {
 				assert.Equal(t, "true", w.Header().Get(apiclient.NotCollectingHeader))

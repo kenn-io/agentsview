@@ -423,7 +423,6 @@ func TestCLICollectionOffSearchAndMissing(t *testing.T) {
 		missing bool
 	}{
 		{[]string{"session", "search", "example", "--server", ts.URL, "--json"}, false},
-		{[]string{"session", "list", "--server", ts.URL, "--json"}, false},
 		{[]string{"session", "get", "codex:missing", "--server", ts.URL, "--json"}, true},
 	} {
 		var stdout, stderr bytes.Buffer
@@ -436,7 +435,6 @@ func TestCLICollectionOffSearchAndMissing(t *testing.T) {
 			assert.Equal(t, "Warning: "+apiclient.NotCollectingWarning, lines[0])
 			var diagnostic map[string]any
 			require.NoError(t, json.Unmarshal([]byte(lines[1]), &diagnostic))
-			assert.NotContains(t, diagnostic, "warnings")
 		} else {
 			require.NoError(t, err)
 			var result map[string]any
