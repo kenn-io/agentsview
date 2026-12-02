@@ -64,14 +64,14 @@ describe("EmptyArchivePanel", () => {
       {
         id: "claude",
         display_name: "Claude Code",
-        dirs: ["/home/example/.claude/projects"],
+        dirs: ["/tmp/example/.claude/projects"],
         homes: [],
         homes_supported: false,
       },
       {
         id: "gemini",
         display_name: "Gemini CLI",
-        dirs: ["/home/example/.gemini/tmp"],
+        dirs: ["/tmp/example/.gemini/tmp"],
         homes: [],
         homes_supported: false,
       },
@@ -83,7 +83,7 @@ describe("EmptyArchivePanel", () => {
     const rows = [...document.querySelectorAll("li")].map((row) =>
       row.textContent?.replace(/\s+/g, " ").trim(),
     );
-    expect(rows).toEqual(["Claude Code: /home/example/.claude/projects"]);
+    expect(rows).toEqual(["Claude Code: /tmp/example/.claude/projects"]);
     const button = document.querySelector<HTMLButtonElement>(".empty-archive-choose")!;
     expect(button.textContent?.trim()).toBe("Choose folders");
     button.click();
