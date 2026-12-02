@@ -1201,10 +1201,9 @@ func TestCodexCloudToolTextUpgradeReparsesInPlace(t *testing.T) {
 }
 
 func TestPiSubagentRelationshipUpgradeReparsesInPlace(t *testing.T) {
-	scope := db.ScopedDataVersionProviders(166, 167)
+	scope := db.ScopedDataVersionProviders(155, 156)
 	assert.ElementsMatch(t, []parser.AgentType{
-		parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentPrimeAgent,
-		parser.AgentStepCode,
+		parser.AgentPi, parser.AgentOMO, parser.AgentPrimeAgent, parser.AgentStepCode,
 	}, scope)
 	version := db.CurrentDataVersion()
 	t.Cleanup(db.InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: scope}))
