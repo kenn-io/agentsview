@@ -766,6 +766,19 @@ components:
       required:
         - host
       type: object
+    ConfigSessionSource:
+      additionalProperties: false
+      properties:
+        agent:
+          type: string
+        dir:
+          type: string
+        machine:
+          type: string
+      required:
+        - agent
+        - dir
+      type: object
     ConversationExportInitializeResponse:
       additionalProperties: false
       properties:
@@ -8156,6 +8169,10 @@ components:
             - saved
             - env
           type: string
+        session_sources:
+          items:
+            $ref: "#/components/schemas/ConfigSessionSource"
+          type: array
       required:
         - scan_dirs
         - scan_dirs_state

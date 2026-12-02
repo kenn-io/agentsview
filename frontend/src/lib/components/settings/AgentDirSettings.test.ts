@@ -79,6 +79,18 @@ afterEach(() => {
 });
 
 describe("AgentDirSettings", () => {
+  it("shows session sources and their machine separately from editable folders", async () => {
+    settings.sessionProviders[0]!.session_sources = [
+      { agent: "claude", dir: "/sessions/other", machine: "host-a" },
+    ];
+    const component = mount(AgentDirSettings, { target: document.body });
+    await tick();
+    expect(document.body.textContent).toContain("session_sources");
+    expect(document.body.textContent).toContain("/sessions/other");
+    expect(document.body.textContent).toContain("host-a");
+    expect(document.body.querySelector('input[value="/sessions/other"]')).toBeNull();
+    await unmount(component);
+  });
   it("wraps paths only after a separator", async () => {
     settings.sessionProviders = [
       {
@@ -181,7 +193,7 @@ describe("AgentDirSettings", () => {
     expect(save).toHaveBeenCalledWith({ disabled_agents: [] });
     expect(providerSwitch("Enable Gemini session sync").checked).toBe(true);
     expect(document.body.querySelector('[role="status"]')?.textContent).toContain(
-      "applied these changes",
+      "Changes apply after the current sync finishes",
     );
     await unmount(component);
   });
@@ -309,7 +321,7 @@ describe("AgentDirSettings", () => {
       const homes = [...document.body.querySelectorAll("code")].map((el) => el.textContent);
       expect(homes).toContain(second);
       expect(document.body.querySelector('[role="status"]')?.textContent).toContain(
-        "applied these changes",
+        "Changes apply after the current sync finishes",
       );
       const remove = document.body.querySelector<HTMLButtonElement>(
         `button[aria-label="Remove ${name} home ${second}"]`,
@@ -379,6 +391,26 @@ describe("AgentDirSettings", () => {
         expect(save).toHaveBeenCalledWith({ scan_dirs: { claude: ["/mnt/drive/claude"] } });
         expect(field("Claude Code scan folder /mnt/drive/claude").value).toBe("/mnt/drive/claude");
         expect(document.body.textContent).toContain("Use defaults");
+      },
+    },
+    {
+      name: "resets while an edited scan folder has focus",
+      run: async (save: ReturnType<typeof serveScanDirs>) => {
+        settings.sessionProviders[0]!.scan_dirs_state = "saved";
+        await tick();
+        const input = field("Claude Code scan folder /sessions/claude");
+        input.focus();
+        type(input, "/sessions/edited");
+        const reset = [...document.body.querySelectorAll("button")].find(
+          (button) => button.textContent?.trim() === "Use defaults",
+        )!;
+        const pointerDown = new MouseEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 });
+        if (reset.dispatchEvent(pointerDown)) reset.focus();
+        reset.click();
+        await tick();
+        await tick();
+        expect(save).toHaveBeenCalledTimes(1);
+        expect(save).toHaveBeenCalledWith({ reset_scan_dirs: ["claude"] });
       },
     },
     {

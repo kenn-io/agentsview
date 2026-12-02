@@ -124,6 +124,7 @@ type Server struct {
 	// daemon; settingsApplyMu keeps saves and their reloads in order.
 	ingestionReloader IngestionReloader
 	settingsApplyMu   gosync.Mutex
+	scanFolderCheck   func(context.Context, parser.AgentType, string) error
 	// onDemandReconfigureMu serializes source updates to onDemandEngine.
 	onDemandReconfigureMu gosync.Mutex
 	onDemandUpdateCtx     context.Context

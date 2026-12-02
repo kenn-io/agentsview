@@ -109,8 +109,15 @@ func (s *Server) humaGetSettings(
 		if scanDirs == nil {
 			scanDirs = []string{}
 		}
+		var sources []config.SessionSource
+		for _, source := range s.cfg.SessionSources {
+			if source.Agent == def.Type {
+				sources = append(sources, source)
+			}
+		}
 		providers = append(providers, sessionProviderResponse{
 			ScanDirs: scanDirs, ScanDirsState: scanState,
+			SessionSources:     sources,
 			ID:                 def.Type,
 			DisplayName:        def.DisplayName,
 			Dirs:               d,
@@ -243,10 +250,19 @@ func (s *Server) humaUpdateSettings(
 				s.mu.Unlock()
 				return nil, apiError(http.StatusBadRequest, err.Error())
 			}
-			if err := validateScanDirs(ctx, s.cfg, raw, dirs); err != nil {
-				s.mu.Unlock()
+			previous := make(map[parser.AgentType][]string, len(dirs))
+			for agent := range dirs {
+				previous[agent], _ = s.cfg.ScanDirs(agent)
+			}
+			s.mu.Unlock()
+			check := s.scanFolderCheck
+			if check == nil {
+				check = checkScanFolder
+			}
+			if err := validateScanDirs(ctx, previous, raw, dirs, check); err != nil {
 				return nil, err
 			}
+			s.mu.Lock()
 			patch["agent_dirs"] = dirs
 		}
 		rollback := s.ingestionRollbackLocked(patch)
@@ -266,7 +282,7 @@ func (s *Server) humaUpdateSettings(
 }
 
 // validateScanDirs checks settings-only input before the rollback writer runs.
-func validateScanDirs(ctx context.Context, cfg config.Config, raw map[string][]string, dirs map[parser.AgentType][]string) error {
+func validateScanDirs(ctx context.Context, previous map[parser.AgentType][]string, raw map[string][]string, dirs map[parser.AgentType][]string, check func(context.Context, parser.AgentType, string) error) error {
 	for name, roots := range raw {
 		agent := parser.AgentType(strings.ToLower(strings.TrimSpace(name)))
 		if len(roots) > 0 && len(dirs[agent]) == 0 {
@@ -274,7 +290,6 @@ func validateScanDirs(ctx context.Context, cfg config.Config, raw map[string][]s
 		}
 	}
 	for agent, roots := range dirs {
-		previous, _ := cfg.ScanDirs(agent)
 		for _, root := range roots {
 			if strings.HasPrefix(strings.ToLower(root), "s3://") {
 				if !parser.AgentSupportsS3Discovery(agent) {
@@ -282,10 +297,10 @@ func validateScanDirs(ctx context.Context, cfg config.Config, raw map[string][]s
 				}
 				continue
 			}
-			if slices.Contains(previous, root) {
+			if slices.Contains(previous[agent], root) {
 				continue
 			}
-			if err := checkScanFolder(ctx, agent, root); err != nil {
+			if err := check(ctx, agent, root); err != nil {
 				return apiError(http.StatusBadRequest, fmt.Sprintf("cannot read scan folder %q: %v", root, err))
 			}
 		}
@@ -326,32 +341,16 @@ func checkScanFolder(ctx context.Context, agent parser.AgentType, root string) e
 }
 
 // applyIngestionSettings loads saved settings and asks the daemon to apply
-// them. Folder and interval changes apply before it returns; provider-only
-// changes apply in the background. A load or synchronous apply error restores
-// the previous settings.
+// them in the background. A load error restores the previous settings.
 func (s *Server) applyIngestionSettings(
 	ctx context.Context, rollback map[string]any,
 ) error {
 	if s.ingestionReloader == nil || len(rollback) == 0 {
 		return nil
 	}
-	_, dirsChanged := rollback["restore_agent_dirs"]
-	_, intervalChanged := rollback["sync_interval"]
-	_, backgroundChanged := rollback["background_sync_interval"]
-	reloaded, err := s.ingestionReloader(ctx, !dirsChanged && !intervalChanged && !backgroundChanged)
+	reloaded, err := s.ingestionReloader(ctx, true)
 	s.mu.Lock()
 	onDemand := s.onDemandEngine
-	if err == nil && dirsChanged && onDemand != nil {
-		s.mu.Unlock()
-		if err = lockctx.Lock(ctx, &s.onDemandReconfigureMu); err == nil {
-			defer s.onDemandReconfigureMu.Unlock()
-			err = onDemand.ReconfigureSources(ctx, syncpkg.SourceConfig{
-				AgentDirs: reloaded.AgentDirs, SourceMachines: reloaded.SourceMachines,
-				ProviderMetadata: reloaded.ProviderMetadata, DisabledAgents: reloaded.DisabledAgents,
-			})
-		}
-		s.mu.Lock()
-	}
 	if err != nil {
 		restoreErr := s.cfg.SaveSettings(rollback)
 		s.mu.Unlock()
@@ -368,7 +367,7 @@ func (s *Server) applyIngestionSettings(
 	s.activeDisabledAgents = append(
 		[]parser.AgentType(nil), reloaded.DisabledAgents...,
 	)
-	if onDemand != nil && !dirsChanged {
+	if onDemand != nil {
 		if s.onDemandUpdateCtx == nil {
 			// Saved settings outlive the request and stop with the server.
 			s.onDemandUpdateCtx, s.stopOnDemandUpdates = context.WithCancel(context.Background())

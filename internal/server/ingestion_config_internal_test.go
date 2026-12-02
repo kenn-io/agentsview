@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"slices"
 	"sync"
@@ -62,6 +63,54 @@ func TestIngestionConfigReadsOneReloadedSnapshot(t *testing.T) {
 	wg.Wait()
 }
 
+func TestSettingsReportsSessionSources(t *testing.T) {
+	source := config.SessionSource{Agent: parser.AgentGemini, Dir: "/sessions/other", Machine: "host-a"}
+	s := &Server{db: dbtest.OpenTestDB(t), cfg: config.Config{SessionSources: []config.SessionSource{source}}}
+	response, err := s.humaGetSettings(t.Context(), &emptyInput{})
+	require.NoError(t, err)
+	data, err := json.Marshal(response.Body)
+	require.NoError(t, err)
+	var decoded settingsResponse
+	require.NoError(t, json.Unmarshal(data, &decoded))
+	for _, provider := range decoded.SessionProviders {
+		if provider.ID == parser.AgentGemini {
+			assert.Equal(t, []config.SessionSource{source}, provider.SessionSources)
+			return
+		}
+	}
+	t.Fatal("Gemini provider missing")
+}
+
+func TestScanFolderValidationDoesNotBlockSettingsRead(t *testing.T) {
+	entered, unblock := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(unblock) })
+	s := &Server{db: dbtest.OpenTestDB(t), cfg: config.Config{DataDir: t.TempDir()}, scanFolderCheck: func(context.Context, parser.AgentType, string) error {
+		close(entered)
+		<-unblock
+		return nil
+	}}
+	dirs := map[string][]string{"gemini": {t.TempDir()}}
+	done := make(chan error, 1)
+	finished := make(chan struct{})
+	t.Cleanup(func() { release(); <-finished })
+	go func() {
+		defer close(finished)
+		_, err := s.humaUpdateSettings(t.Context(), &settingsInput{Body: settingsUpdateRequest{ScanDirs: &dirs}})
+		done <- err
+	}()
+	<-entered
+	read := make(chan error, 1)
+	go func() { _, err := s.humaGetSettings(t.Context(), &emptyInput{}); read <- err }()
+	select {
+	case err := <-read:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "settings read blocked on folder validation")
+	}
+	release()
+	require.NoError(t, <-done)
+}
+
 func TestProviderUpdateLifetime(t *testing.T) {
 	t.Run("request canceled", func(t *testing.T) {
 		root := t.TempDir()
@@ -96,6 +145,26 @@ func TestProviderUpdateLifetime(t *testing.T) {
 }
 
 func TestScanFolderReloadDuringFirstManualSync(t *testing.T) {
+	t.Run("overlapping saves apply latest folders", func(t *testing.T) {
+		first, latest := t.TempDir(), t.TempDir()
+		engine := syncpkg.NewEngine(t.Context(), dbtest.OpenTestDB(t), syncpkg.EngineConfig{})
+		t.Cleanup(engine.Close)
+		var saved atomic.Pointer[config.Config]
+		saved.Store(&config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {first}}})
+		s := &Server{onDemandEngine: engine, ingestionReloader: func(context.Context, bool) (config.Config, error) { return *saved.Load(), nil }}
+		s.onDemandReconfigureMu.Lock()
+		release := sync.OnceFunc(s.onDemandReconfigureMu.Unlock)
+		t.Cleanup(release)
+		require.NoError(t, s.applyIngestionSettings(t.Context(), map[string]any{"restore_agent_dirs": map[parser.AgentType][]string{}}))
+		saved.Store(&config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {latest}}})
+		require.NoError(t, s.applyIngestionSettings(t.Context(), map[string]any{"restore_agent_dirs": map[parser.AgentType][]string{}}))
+		release()
+		require.Eventually(t, func() bool {
+			return slices.Equal([]string{latest}, engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
+		}, 5*time.Second, 10*time.Millisecond)
+		require.NoError(t, s.Shutdown(t.Context()))
+		assert.Equal(t, []string{latest}, engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
+	})
 	t.Run("engine created mid-reload is reconfigured", func(t *testing.T) {
 		oldRoot, newRoot := t.TempDir(), t.TempDir()
 		database := dbtest.OpenTestDB(t)
@@ -117,9 +186,12 @@ func TestScanFolderReloadDuringFirstManualSync(t *testing.T) {
 		assert.Equal(t, []string{oldRoot}, engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
 		release()
 		require.NoError(t, <-result)
-		assert.Equal(t, []string{newRoot}, engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
+		require.Eventually(t, func() bool {
+			return slices.Equal([]string{newRoot}, engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
+		}, 5*time.Second, 10*time.Millisecond)
+		require.NoError(t, s.Shutdown(t.Context()))
 	})
-	t.Run("ordering lock covers adoption", func(t *testing.T) {
+	t.Run("save returns while sync holds engine", func(t *testing.T) {
 		root := t.TempDir()
 		engine := syncpkg.NewEngine(t.Context(), dbtest.OpenTestDB(t), syncpkg.EngineConfig{})
 		t.Cleanup(engine.Close)
@@ -138,24 +210,16 @@ func TestScanFolderReloadDuringFirstManualSync(t *testing.T) {
 		go func() {
 			result <- s.applyIngestionSettings(t.Context(), map[string]any{"restore_agent_dirs": map[parser.AgentType][]string{}})
 		}()
+		require.NoError(t, <-result)
+		assert.Equal(t, []string{root}, s.ingestionConfig().AgentDirs[parser.AgentGemini])
 		require.Eventually(t, func() bool {
 			return testutil.GoroutineBlockedOnMutexIn("lockctx.Lock.func1")
 		}, 5*time.Second, 10*time.Millisecond)
-		s.mu.Lock()
-		unlock := sync.OnceFunc(s.mu.Unlock)
-		t.Cleanup(unlock)
 		releaseOnce()
 		require.Eventually(t, func() bool {
 			return slices.Equal(engine.ReconciliationRootsForAgent(string(parser.AgentGemini)), []string{root})
 		}, 5*time.Second, 10*time.Millisecond)
-		acquired := s.onDemandReconfigureMu.TryLock()
-		if acquired {
-			s.onDemandReconfigureMu.Unlock()
-		}
-		unlock()
-		assert.False(t, acquired, "ordering lock must cover adoption")
-		require.NoError(t, <-result)
-		assert.Equal(t, []string{root}, s.ingestionConfig().AgentDirs[parser.AgentGemini])
+		require.NoError(t, s.Shutdown(t.Context()))
 	})
 }
 
@@ -180,7 +244,7 @@ func TestScanFolderSaveAfterReloadCancelsRequestWithoutEngine(t *testing.T) {
 func TestProviderSettingsTimeoutDuringSyncSaysSyncIsRunning(t *testing.T) {
 	s := &Server{
 		ingestionReloader: func(_ context.Context, async bool) (config.Config, error) {
-			assert.False(t, async)
+			assert.True(t, async)
 			return config.Config{}, context.DeadlineExceeded
 		},
 	}

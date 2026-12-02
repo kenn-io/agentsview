@@ -96,6 +96,7 @@
 </script>
 
 <div class="sync-settings">
+  <p class="setting-hint">{m.settings_sync_pending_hint()}</p>
   <div class="setting-row option-row">
     <span class="setting-label">{m.settings_sync_open()}</span>
     <div class="control-stack">

@@ -31,6 +31,7 @@ export * from "./codexcloudHomeStatus.ts";
 export * from "./commitSessionsInputBody.ts";
 export * from "./comparison.ts";
 export * from "./configRemoteHost.ts";
+export * from "./configSessionSource.ts";
 export * from "./conversationExportInitializeResponse.ts";
 export * from "./daemonPushRequest.ts";
 export * from "./daemonReplicaTarget.ts";

@@ -181,7 +181,7 @@
     }
   }
 
-  function keepScanFocus(button: HTMLButtonElement) {
+  function keepScanFocus(button: HTMLElement) {
     const preventFocus = (event: PointerEvent) => {
       if (event.button === 0) event.preventDefault();
     };
@@ -212,14 +212,16 @@
           <div class="provider-scan-header">
             <span class="provider-homes-title">{m.settings_scan_dirs_title()}</span>
             {#if provider.scan_dirs_state === "saved"}
-              <Button
-                size="sm"
-                surface="soft"
-                disabled={busy()}
-                onclick={() => void saveScanDirs(provider.id, null)}
-              >
-                {m.settings_scan_dirs_use_defaults()}
-              </Button>
+              <span {@attach keepScanFocus}>
+                <Button
+                  size="sm"
+                  surface="soft"
+                  disabled={busy()}
+                  onclick={() => void saveScanDirs(provider.id, null)}
+                >
+                  {m.settings_scan_dirs_use_defaults()}
+                </Button>
+              </span>
             {/if}
           </div>
           {#if provider.scan_dirs.length === 0}
@@ -305,6 +307,18 @@
             <p class="provider-scan-hint">{m.settings_scan_dirs_s3_hint()}</p>
           {/if}
         </div>
+        {#if provider.session_sources?.length}
+          <div class="provider-homes">
+            <span class="provider-homes-title"><code>session_sources</code></span>
+            {#each provider.session_sources as source}
+              <div class="provider-home">
+                <code class="provider-path">{#each pathSegments(source.dir) as seg, i (i)}<span
+                      class="provider-path-seg">{seg}</span><wbr />{/each}</code>
+                {#if source.machine}<span class="provider-homes-hint">{source.machine}</span>{/if}
+              </div>
+            {/each}
+          </div>
+        {/if}
         {#if provider.homes_supported}
           <div class="provider-homes">
             <span class="provider-homes-title">

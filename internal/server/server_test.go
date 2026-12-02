@@ -6025,7 +6025,7 @@ func TestSettingsProviderChangesApplyThroughIngestionReloader(t *testing.T) {
 	assertStatus(t, w, http.StatusOK)
 	assert.Equal(t, 1, reloads)
 	assert.Equal(t, []string{"/sessions/claude", reloadedDir}, claudeDirs(w),
-		"the response reports the roots the daemon now syncs")
+		"the response reports the accepted roots")
 
 	w = put(`{"disabled_agents":["gemini"]}`)
 	assertStatus(t, w, http.StatusOK)
@@ -6035,7 +6035,7 @@ func TestSettingsProviderChangesApplyThroughIngestionReloader(t *testing.T) {
 	for _, body := range []string{`{"sync_interval":"30s"}`, `{"background_sync_interval":"1m"}`} {
 		w = put(body)
 		assertStatus(t, w, http.StatusOK)
-		assert.False(t, asyncReloads[len(asyncReloads)-1])
+		assert.True(t, asyncReloads[len(asyncReloads)-1])
 	}
 	reloadErr = errors.New("config file is invalid")
 	w = put(`{"disabled_agents":[]}`)

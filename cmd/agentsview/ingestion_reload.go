@@ -42,6 +42,8 @@ var errIngestionStopped = errors.New("daemon ingestion is shutting down")
 // settings to all of them without restarting the daemon.
 type daemonIngestion struct {
 	ctx         context.Context
+	applyCtx    context.Context
+	stopApply   context.CancelFunc
 	engine      *agentsync.Engine
 	database    *db.DB
 	idleTracker *server.IdleTracker
@@ -71,6 +73,8 @@ type daemonIngestion struct {
 	dispatchOpen bool
 	live         *liveActivity
 	stopped      bool
+	applyRunning bool
+	applyWake    chan struct{}
 	applying     sync.WaitGroup
 	// paused holds watcher dispatch and polling after client inactivity. The
 	// watcher stays attached and keeps collecting changed paths.
@@ -121,8 +125,12 @@ func newDaemonIngestion(
 	idleTracker *server.IdleTracker,
 	load func() (config.Config, error),
 ) *daemonIngestion {
+	applyCtx, stopApply := context.WithCancel(ctx)
 	d := &daemonIngestion{
 		ctx:         ctx,
+		applyCtx:    applyCtx,
+		stopApply:   stopApply,
+		applyWake:   make(chan struct{}, 1),
 		engine:      engine,
 		database:    database,
 		idleTracker: idleTracker,
@@ -539,7 +547,7 @@ func (d *daemonIngestion) Reload(ctx context.Context) (config.Config, error) {
 }
 
 // ReloadProviders validates saved settings now and applies the latest settings
-// in the background, so a provider-only save does not wait for a sync.
+// in the background, so a save does not wait for a sync.
 func (d *daemonIngestion) ReloadProviders(context.Context) (config.Config, error) {
 	cfg, err := d.load()
 	if err != nil {
@@ -551,14 +559,53 @@ func (d *daemonIngestion) ReloadProviders(context.Context) (config.Config, error
 		return config.Config{}, errIngestionStopped
 	}
 	d.accepted.Store(&cfg)
-	d.applying.Go(func() {
-		d.applyMu.Lock()
-		defer d.applyMu.Unlock()
-		if err := d.applySaved(d.ctx, *d.accepted.Load()); err != nil && d.ctx.Err() == nil {
-			log.Printf("apply session provider settings: %v", err)
+	if !d.applyRunning {
+		d.applyRunning = true
+		d.applying.Go(d.applyAccepted)
+	} else {
+		select {
+		case d.applyWake <- struct{}{}:
+		default:
 		}
-	})
+	}
 	return cfg, nil
+}
+
+func (d *daemonIngestion) applyAccepted() {
+	backoff := time.Second
+	for {
+		if err := lockctx.Lock(d.applyCtx, &d.applyMu); err != nil {
+			return
+		}
+		cfg := d.accepted.Load()
+		err := d.applySaved(d.applyCtx, *cfg)
+		d.applyMu.Unlock()
+		if d.applyCtx.Err() != nil {
+			return
+		}
+		if err == nil {
+			d.mu.Lock()
+			if d.accepted.Load() == cfg {
+				d.applyRunning = false
+				d.mu.Unlock()
+				return
+			}
+			d.mu.Unlock()
+			backoff = time.Second
+			continue
+		}
+		log.Printf("apply session provider settings: %v", err)
+		timer := time.NewTimer(backoff)
+		select {
+		case <-d.applyCtx.Done():
+			timer.Stop()
+			return
+		case <-d.applyWake:
+			timer.Stop()
+		case <-timer.C:
+		}
+		backoff = min(backoff*2, 30*time.Second)
+	}
 }
 
 // Stop waits for in-flight reloads, then stops watchers, polling, and live
@@ -566,6 +613,7 @@ func (d *daemonIngestion) ReloadProviders(context.Context) (config.Config, error
 func (d *daemonIngestion) Stop() {
 	d.mu.Lock()
 	d.stopped = true
+	d.stopApply()
 	d.releaseReadHoldLocked()
 	d.mu.Unlock()
 	d.applying.Wait()
@@ -613,6 +661,18 @@ func (d *daemonIngestion) applySaved(ctx context.Context, next config.Config) er
 		}
 	}
 	if sourcesChanged {
+		d.mu.Lock()
+		old := d.watchers
+		flushOld := old != nil && d.dispatchOpen && !d.paused
+		d.mu.Unlock()
+		if flushOld {
+			if err := old.flushRetry(ctx); err != nil {
+				if watchers != nil {
+					d.applying.Go(watchers.stop)
+				}
+				return err
+			}
+		}
 		if err := d.engine.ReconfigureSources(ctx, engineSourceConfig(next)); err != nil {
 			if watchers != nil {
 				d.applying.Go(watchers.stop)

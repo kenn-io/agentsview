@@ -3,12 +3,15 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -747,6 +750,62 @@ func TestSourceReloadDuringRunningSync(t *testing.T) {
 }
 
 func TestReloadProvidersAppliesAfterRunningSync(t *testing.T) {
+	t.Run("retries a failed watcher drain", func(t *testing.T) {
+		f := newIngestionLifecycleFixture(t)
+		f.ingestion.OpenWatcherDispatch()
+		old := f.ingestion.watchers
+		flush := old.flushRetry
+		var calls atomic.Int32
+		attempted := make(chan struct{})
+		var saved atomic.Pointer[config.Config]
+		first := f.cfg
+		first.DisabledAgents = []parser.AgentType{parser.AgentGemini}
+		saved.Store(&first)
+		f.ingestion.load = func() (config.Config, error) { return *saved.Load(), nil }
+		old.flushRetry = func(ctx context.Context) error {
+			if calls.Add(1) == 1 {
+				close(attempted)
+				return errors.New("temporary drain failure")
+			}
+			return flush(ctx)
+		}
+		_, err := f.ingestion.ReloadProviders(t.Context())
+		require.NoError(t, err)
+		<-attempted
+		assert.Empty(t, f.ingestion.Config().DisabledAgents)
+		latest := f.cfg
+		root := t.TempDir()
+		latest.AgentDirs = map[parser.AgentType][]string{parser.AgentGemini: {root}}
+		saved.Store(&latest)
+		_, err = f.ingestion.ReloadProviders(t.Context())
+		require.NoError(t, err)
+		require.Eventually(t, func() bool {
+			return calls.Load() >= 2 && slices.Equal(f.engine.ReconciliationRootsForAgent(string(parser.AgentGemini)), []string{root})
+		}, 10*time.Second, 20*time.Millisecond)
+		assert.Equal(t, []string{root}, f.ingestion.Config().AgentDirs[parser.AgentGemini])
+	})
+	t.Run("shutdown stops retrying", func(t *testing.T) {
+		f := newIngestionLifecycleFixture(t)
+		f.ingestion.OpenWatcherDispatch()
+		attempted := make(chan struct{}, 1)
+		f.ingestion.watchers.flushRetry = func(context.Context) error {
+			select {
+			case attempted <- struct{}{}:
+			default:
+			}
+			return errors.New("temporary drain failure")
+		}
+		_, err := f.ingestion.ReloadProviders(t.Context())
+		require.NoError(t, err)
+		<-attempted
+		stopped := make(chan struct{})
+		go func() { f.ingestion.Stop(); close(stopped) }()
+		select {
+		case <-stopped:
+		case <-time.After(5 * time.Second):
+			require.FailNow(t, "shutdown waited for retry backoff")
+		}
+	})
 	t.Run("returns without waiting for sync", func(t *testing.T) {
 		f := newIngestionLifecycleFixture(t)
 		releaseOnce, _ := blockReloadEngine(t, f.engine)
@@ -870,6 +929,41 @@ func TestIntervalReload(t *testing.T) {
 		releaseOnce()
 		f.ingestion.applying.Wait()
 	})
+}
+
+func TestReloadDrainsRemovedRoot(t *testing.T) {
+	database := dbtest.OpenTestDB(t)
+	root := t.TempDir()
+	writeReloadGeminiSession(t, root, "pending")
+	startup := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}}
+	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{AgentDirs: startup.AgentDirs, Machine: "test-machine"})
+	t.Cleanup(engine.Close)
+	engine.SyncAll(t.Context(), nil)
+	require.True(t, sessionImported(t, database, "gemini:pending"))
+	next := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {}}}
+	ingestion := newDaemonIngestion(t.Context(), startup, engine, database, nil, func() (config.Config, error) { return next, nil })
+	t.Cleanup(ingestion.Stop)
+	ingestion.OpenWatcherDispatch()
+	old := ingestion.watchers
+	old.pauseDispatch()
+	path := reloadGeminiSessionPath(root, "pending")
+	contents, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, []byte(strings.ReplaceAll(string(contents), "hello from pending", "updated session")), 0o644))
+	old.queueRetry(agentsync.WatchBatch{Paths: []string{reloadGeminiSessionPath(root, "pending")}})
+	flush := old.flushRetry
+	old.flushRetry = func(ctx context.Context) error {
+		old.openDispatch()
+		return flush(ctx)
+	}
+	_, err = ingestion.Reload(t.Context())
+	require.NoError(t, err)
+	stored, err := database.GetSessionFull(t.Context(), "gemini:pending")
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	require.NotNil(t, stored.FirstMessage)
+	assert.Equal(t, "updated session", *stored.FirstMessage)
+	assert.Empty(t, engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
 }
 
 func TestAddedSourceRootsExcludesS3(t *testing.T) {
