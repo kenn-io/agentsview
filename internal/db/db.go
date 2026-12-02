@@ -727,12 +727,16 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // description fields when the transcript has no title of its own. Re-parse
 // Claude sources in place; source and session identities are unchanged.)
 // (197: capture repository touches for Claude and Codex sessions.)
-// (198: reject unresolved shell expansions, bare versions, and malformed
-// names during SKILL.md skill-name inference, strip Nix store hashes,
-// substitute simple preceding shell variable assignments, and fall back
-// to paired tool-result frontmatter for unnamed SKILL.md reads. Re-parse
-// affected providers in place; source and session identities are unchanged.)
-const dataVersion = 198
+// (198: record the codex exec and claude -p runs a transcript's shell calls
+// started, so archived runs link to their launcher. Re-parse the Claude and
+// Codex parsers' providers in place; identities are unchanged.)
+// (199: read Antigravity conversation databases by the gemini_coder.Step
+// schema instead of guessing from the strings in each step. The database is
+// the transcript whenever it decodes; steps it left empty, such as cleared
+// tool output, are filled from the brain transcript, and tool output is
+// stored as the result of the call that produced it. Re-parse Antigravity
+// sources in place; source and session identities are unchanged.)
+const dataVersion = 199
 
 const archiveOnlyVersionBase = 1 << 20
 

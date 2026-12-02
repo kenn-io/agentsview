@@ -45,7 +45,7 @@ func (e *Engine) writeIncremental(ctx context.Context,
 	dbMsgs, err := toDBMessagesContext(
 		ctx,
 		pendingWrite{
-			sess: parser.ParsedSession{ID: inc.sessionID, Agent: inc.agent, Cwd: inc.cwd},
+			sess: parser.ParsedSession{ID: inc.sessionID, Agent: inc.agent},
 			msgs: inc.msgs,
 		},
 		e.blockedResultCategories,

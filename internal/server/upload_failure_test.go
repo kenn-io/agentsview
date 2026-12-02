@@ -281,3 +281,18 @@ func TestUploadSession_ExplicitIdentityRetargetsCollision(t *testing.T) {
 	require.NotNil(t, newSession.FilePath)
 	assert.Equal(t, newPath, *newSession.FilePath)
 }
+
+func TestUploadedLauncherLinksChild(t *testing.T) {
+	const child = "codex:019eb791-cf7d-75c1-8439-9ed74c122c80"
+	te := setup(t)
+	te.seedSession(t, child, "project", 2)
+	banner := `OpenAI Codex v0.1.0\n--------\nsession id: 019eb791-cf7d-75c1-8439-9ed74c122c80\n--------\n`
+	launcher := `{"type":"user","uuid":"u1","timestamp":"2026-10-01T10:00:00Z","message":{"role":"user","content":"Review"}}` + "\n" +
+		`{"type":"assistant","uuid":"a1","parentUuid":"u1","timestamp":"2026-10-01T10:00:01Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"call-1","name":"Bash","input":{"command":"codex exec review"}}]}}` + "\n" +
+		`{"type":"user","uuid":"r1","parentUuid":"a1","timestamp":"2026-10-01T10:00:02Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call-1","content":"` + banner + `"}]}}` + "\n"
+	assertStatus(t, te.upload(t, "launcher.jsonl", launcher, "project=project"), http.StatusOK)
+	children, err := te.db.GetChildSessions(t.Context(), "launcher")
+	require.NoError(t, err)
+	require.Len(t, children, 1)
+	assert.Equal(t, child, children[0].ID)
+}

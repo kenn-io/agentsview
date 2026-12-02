@@ -126,11 +126,7 @@ func TestAntigravityBrainTranscriptIsItsOwnSession(t *testing.T) {
 	assert.Equal(t, path, found.DisplayPath, "round-trip path")
 }
 
-// TestAntigravityBrainTranscriptFoldsIntoItsDBSession pins that a transcript
-// belonging to a conversation the IDE database already holds is folded into
-// that session rather than stored beside it as a second session for the same
-// conversation.
-func TestAntigravityBrainTranscriptFoldsIntoItsDBSession(t *testing.T) {
+func TestAntigravityBrainTranscriptSharesDBSession(t *testing.T) {
 	id := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 
 	dbOnly := t.TempDir()
@@ -163,9 +159,7 @@ func TestAntigravityBrainTranscriptFoldsIntoItsDBSession(t *testing.T) {
 
 	results := parseAntigravitySources(t, provider, sources)
 	require.Len(t, results, 1, "one session, not two")
-	assert.Equal(t, baseline[0].Session.MessageCount+4,
-		results[0].Session.MessageCount,
-		"the transcript's entries join the database session")
+	assert.Equal(t, baseline[0].Messages, results[0].Messages, "the database supplies the transcript")
 	assert.Equal(t, baseline[0].Session.ID, results[0].Session.ID,
 		"the session keeps its conversation id")
 }
@@ -381,5 +375,68 @@ func TestAntigravityEncryptedStreamsStayUnstored(t *testing.T) {
 			ChangedPathRequest{Path: encrypted, EventKind: "write"})
 		require.NoError(t, err, "SourcesForChangedPath %s", encrypted)
 		assert.Empty(t, changed, "encrypted stream routed to a source")
+	}
+}
+
+// TestRenderAntigravityBrainToolOutputs pins how tool outputs, which the brain
+// logs as MODEL steps, pair with their calls: in call order, with IDs derived
+// from the step. An output with no pending call keeps its text.
+func TestRenderAntigravityBrainToolOutputs(t *testing.T) {
+	planner := antigravityBrainTranscriptEntry{
+		stepIndex: 3, source: "MODEL", stepType: "PLANNER_RESPONSE",
+		toolCalls: []ParsedToolCall{
+			{ToolName: "read_file", Category: "Read"},
+			{ToolName: "run_command", Category: "Bash"},
+		},
+	}
+	output := func(idx int64, text string) antigravityBrainTranscriptEntry {
+		return antigravityBrainTranscriptEntry{
+			stepIndex: idx, source: "MODEL", stepType: "GENERIC", status: "DONE",
+			content: "Created At: 2026-11-30T20:43:42Z\nCompleted At: 2026-11-30T20:43:43Z\n" + text,
+		}
+	}
+	tests := []struct {
+		name        string
+		entries     []antigravityBrainTranscriptEntry
+		wantCalls   []string
+		wantResults [][2]string // tool use ID, output text
+		wantProse   []string    // content of messages without tool results
+	}{
+		{
+			name:        "no database pairs in call order",
+			entries:     []antigravityBrainTranscriptEntry{planner, output(4, "file text"), output(5, "exit 0")},
+			wantCalls:   []string{"agy-brain-3-0", "agy-brain-3-1"},
+			wantResults: [][2]string{{"agy-brain-3-0", "file text"}, {"agy-brain-3-1", "exit 0"}},
+			wantProse:   []string{"[Read: read_file]\n[Bash: run_command]"},
+		},
+		{
+			name:      "output without a pending call stays visible",
+			entries:   []antigravityBrainTranscriptEntry{output(4, "stray output")},
+			wantProse: []string{"stray output"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			steps := renderAntigravityBrainTranscriptSteps(tt.entries)
+			var calls []string
+			var results [][2]string
+			var prose []string
+			for _, step := range steps {
+				for _, call := range step.msg.ToolCalls {
+					calls = append(calls, call.ToolUseID)
+				}
+				for _, result := range step.msg.ToolResults {
+					assert.Equal(t, RoleUser, step.msg.Role)
+					assert.Empty(t, step.msg.Content)
+					results = append(results, [2]string{result.ToolUseID, result.DecodedContent()})
+				}
+				if len(step.msg.ToolResults) == 0 {
+					prose = append(prose, step.msg.Content)
+				}
+			}
+			assert.Equal(t, tt.wantCalls, calls)
+			assert.Equal(t, tt.wantResults, results)
+			assert.Equal(t, tt.wantProse, prose)
+		})
 	}
 }

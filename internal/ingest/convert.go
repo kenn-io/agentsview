@@ -44,6 +44,7 @@ func ConvertSessionContext(
 		FileInode:         int64Ptr(parsed.File.Inode),
 		FileDevice:        int64Ptr(parsed.File.Device),
 		FileHash:          stringPtr(parsed.File.Hash),
+		LaunchedRuns:      slices.Clone(parsed.LaunchedRuns),
 	}
 	db.ApplyParsedSessionIdentity(&session, parsed)
 	if parsed.FirstMessage != "" {
@@ -65,16 +66,6 @@ func ConvertSessionContext(
 func ConvertMessagesContext(
 	ctx context.Context, sessionID string, agent parser.AgentType,
 	parsed []parser.ParsedMessage, blocked map[string]bool,
-) ([]db.Message, error) {
-	return ConvertMessagesWithCwdContext(ctx, sessionID, agent, "", parsed, blocked)
-}
-
-// ConvertMessagesWithCwdContext converts messages and applies result pairing
-// and carrier filtering using sessionCwd as the fallback base directory for
-// relative SKILL.md read cache keys.
-func ConvertMessagesWithCwdContext(
-	ctx context.Context, sessionID string, agent parser.AgentType,
-	sessionCwd string, parsed []parser.ParsedMessage, blocked map[string]bool,
 ) ([]db.Message, error) {
 	messages := make([]db.Message, len(parsed))
 	for i, message := range parsed {
@@ -121,8 +112,7 @@ func ConvertMessagesWithCwdContext(
 			ToolCalls:         toolCalls, ToolResults: toolResults,
 		}
 	}
-	skillFallback := agent == "" || parser.SupportsSkillMDInference(agent)
-	return pairAndFilterWithOptions(ctx, messages, blocked, skillFallback, sessionCwd)
+	return PairAndFilterContext(ctx, messages, blocked)
 }
 
 // ConvertUsageEventsContext converts, stamps the final session ID, and

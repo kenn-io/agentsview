@@ -9,6 +9,7 @@ import {
   type MessageColors,
   type MessageRole,
 } from "../utils/messageColors.js";
+import { isRecord } from "../utils/is-record.js";
 
 const STORAGE_KEY = "agentsview-message-colors";
 // Root attribute that switches the role bars from color alone to distinct
@@ -24,10 +25,11 @@ function readStored(): StoredMessageColors {
   try {
     const raw = localStorage?.getItem(STORAGE_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw);
+      const parsed: unknown = JSON.parse(raw);
+      const stored: Record<string, unknown> = isRecord(parsed) ? parsed : {};
       return {
-        colors: parseStoredColors(parsed?.colors),
-        patterns: parsed?.patterns === true,
+        colors: parseStoredColors(stored.colors),
+        patterns: stored.patterns === true,
       };
     }
   } catch {

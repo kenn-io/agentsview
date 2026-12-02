@@ -1,10 +1,5 @@
-<script module lang="ts">
-  export const SESSION_FINDINGS_LIMIT = 500;
-  // Review runs in the background after sync, so an open panel rechecks.
-  export const SESSION_FINDINGS_REFRESH_MS = 60_000;
-</script>
-
 <script lang="ts">
+  import { SESSION_FINDINGS_LIMIT, SESSION_FINDINGS_REFRESH_MS } from "./sessionFindings.js";
   import { Button, overlayScrollbars } from "@kenn-io/kit-ui";
   import { FrictionService, type FrictionFindingItem } from "../../api/generated/index.js";
   import { isAbortError } from "../../api/runtime.js";

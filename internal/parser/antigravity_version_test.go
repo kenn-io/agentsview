@@ -49,26 +49,12 @@ func createAntigravityBaselineSchemaDB(t *testing.T, path string) {
 	}
 	mustExec(t, db, "PRAGMA user_version = 1")
 
-	tsEarly := encodePB([]pbField{
-		{num: 1, wire: pbWireVarint, varint: 1779000000},
-	})
-	userPayload := encodePB([]pbField{
-		{num: 5, wire: pbWireBytes, bytes: tsEarly},
-		{num: 17, wire: pbWireBytes, bytes: []byte("user prompt text goes here")},
-	})
-	tsLate := encodePB([]pbField{
-		{num: 1, wire: pbWireVarint, varint: 1779000100},
-	})
-	asstPayload := encodePB([]pbField{
-		{num: 5, wire: pbWireBytes, bytes: tsLate},
-		{num: 17, wire: pbWireBytes, bytes: []byte("assistant reply content body")},
-	})
 	mustExec(t, db,
 		"INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)",
-		0, 14, userPayload)
+		0, 14, agTestUserStep(1779000000, "user prompt text goes here"))
 	mustExec(t, db,
 		"INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)",
-		1, 17, asstPayload)
+		1, 15, agTestPlannerStep(1779000100, "assistant reply content body", ""))
 }
 
 // openSchemaDB opens a fresh SQLite db at path and returns a handle the caller

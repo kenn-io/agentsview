@@ -1,52 +1,3 @@
-<script module lang="ts">
-  import {
-    primaryOrdinal,
-    type DisplayItem as PromptDisplayItem,
-  } from "./lib/utils/display-items.js";
-
-  export function findUserPromptOrdinal(
-    items: PromptDisplayItem[],
-    selected: number | null,
-    delta: number,
-    userVisible: boolean,
-  ): number | undefined {
-    if (!userVisible) return;
-
-    // One stop per displayed message, so each prompt in an empty group is
-    // its own stop.
-    const stops = items.flatMap((item) => {
-      switch (item.kind) {
-        case "message":
-          return [{
-            ordinal: primaryOrdinal(item),
-            prompt: item.message.role === "user" && !item.message.is_system,
-          }];
-        case "tool-group":
-          return item.ordinals.map((ordinal) => ({ ordinal, prompt: false }));
-        case "empty-group":
-          return item.messages.map((message) => ({
-            ordinal: message.ordinal,
-            prompt: message.role === "user",
-          }));
-      }
-    });
-    const selectedIndex = stops.findIndex((stop) => stop.ordinal === selected);
-    if (selectedIndex < 0) {
-      const prompts = stops.filter((stop) => stop.prompt);
-      return (delta > 0 ? prompts[0] : prompts[prompts.length - 1])?.ordinal;
-    }
-
-    for (
-      let index = selectedIndex + delta;
-      index >= 0 && index < stops.length;
-      index += delta
-    ) {
-      const stop = stops[index]!;
-      if (stop.prompt) return stop.ordinal;
-    }
-  }
-</script>
-
 <script lang="ts">
   import { FlashBanner, overlayScrollbars, showFlash } from "@kenn-io/kit-ui";
   import { onMount, untrack } from "svelte";
@@ -131,7 +82,11 @@
     // sync, pins, etc.) reinitialize with the new credentials.
     window.location.reload();
   }
-  import type { DisplayItem } from "./lib/utils/display-items.js";
+  import {
+    findUserPromptOrdinal,
+    primaryOrdinal,
+    type DisplayItem,
+  } from "./lib/utils/display-items.js";
   import {
     parseContent,
     enrichSegments,

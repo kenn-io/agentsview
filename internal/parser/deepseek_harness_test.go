@@ -700,7 +700,7 @@ func TestDeepSeekHarnessKnownV0Events(t *testing.T) {
 	for _, eventType := range []string{
 		"model/selection", "session-log-deepseek/delivery-accepted",
 		"subagent/model-selection-policy", "team/member",
-		"team/message/delivered", "team/message/queued", "team/task",
+		"team/message/delivered", "team/message/queued", "team/mode", "team/task",
 	} {
 		t.Run(eventType, func(t *testing.T) {
 			records := []any{

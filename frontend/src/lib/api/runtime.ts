@@ -1,3 +1,5 @@
+import { isRecord } from "../utils/is-record.js";
+
 export const SERVER_URL_KEY = "agentsview-server-url";
 /** Dispatched on window when this tab changes the selected server. */
 export const SERVER_URL_CHANGE_EVENT = "agentsview:server-url-change";
@@ -114,6 +116,22 @@ function generatedErrorCode(err: unknown): string | undefined {
   return undefined;
 }
 
+/** Returns a string field of a decoded JSON object, or undefined. */
+export function stringField(value: unknown, key: string): string | undefined {
+  const field = isRecord(value) ? value[key] : undefined;
+  return typeof field === "string" ? field : undefined;
+}
+
+/**
+ * Parses a JSON body that the daemon wrote for a response or stream event
+ * whose shape the OpenAPI contract declares. The generated types come from
+ * that contract, so this is the one place the client takes the daemon's
+ * word for a payload's shape instead of checking it.
+ */
+export function parseContractJson<T>(text: string): T {
+  return JSON.parse(text) as T;
+}
+
 export type ApiRequestOptions = RequestInit & {
   baseUrl?: string;
 };
@@ -178,7 +196,7 @@ export async function orvalFetch<T>(url: string, options: ApiRequestOptions): Pr
   const bodyAt = performance.now();
   if (!body) return undefined as T;
   if (response.headers.get("Content-Type")?.includes("json")) {
-    const data: T = JSON.parse(body);
+    const data = parseContractJson<T>(body);
     attachResponseTiming(data, { sentAt, headersAt, bodyAt });
     return data;
   }

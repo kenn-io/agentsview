@@ -637,11 +637,7 @@ func inferPiSkillName(ctx context.Context, toolName, inputJSON, sessionCwd strin
 		// directory first, mirroring the OpenCode parser.
 		for _, key := range []string{"path", "file_path"} {
 			fp := gjson.Get(inputJSON, key).Str
-			if isPiSkillURI(fp) {
-				// A recognized skill:// URI is authoritative: an invalid
-				// URI name must not fall through to filesystem-path
-				// inference (e.g. skill://0.3/references/SKILL.md -> "references").
-				skill, _ := piSkillURISkillName(fp)
+			if skill, ok := piSkillURISkillName(fp); ok {
 				return skill
 			}
 			if fp != "" && sessionCwd != "" {
@@ -653,10 +649,6 @@ func inferPiSkillName(ctx context.Context, toolName, inputJSON, sessionCwd strin
 		return inferSkillNameFromJSONPaths(ctx, inputJSON)
 	}
 	return inferCodexSkillNameWithBase(ctx, toolName, inputJSON, sessionCwd)
-}
-
-func isPiSkillURI(path string) bool {
-	return strings.HasPrefix(strings.TrimSpace(path), "skill://")
 }
 
 // piSkillURISkillName extracts the decoded skill name from the
@@ -676,11 +668,7 @@ func piSkillURISkillName(path string) (string, bool) {
 		return "", false
 	}
 	name, err := url.PathUnescape(rest)
-	if err != nil {
-		return "", false
-	}
-	name = validateSkillName(name)
-	if name == "" {
+	if err != nil || name == "" {
 		return "", false
 	}
 	return name, true
@@ -784,10 +772,6 @@ func parsePiToolResultMessage(
 	toolUseID := gjson.Get(line, "message.toolCallId").Str
 	content := gjson.Get(line, "message.content")
 	contentLen := toolResultContentLength(content)
-	status := ""
-	if gjson.Get(line, "message.isError").Type == gjson.True {
-		status = "errored"
-	}
 
 	ts := piTimestamp(line)
 
@@ -801,7 +785,6 @@ func parsePiToolResultMessage(
 		ToolResults: []ParsedToolResult{
 			{
 				ToolUseID:     toolUseID,
-				Status:        status,
 				ContentLength: contentLen,
 				ContentRaw:    content.Raw,
 			},

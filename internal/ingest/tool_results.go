@@ -2,41 +2,23 @@ package ingest
 
 import (
 	"context"
-	"slices"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/parser"
 )
-
-type finalSkillResult struct {
-	content string
-	errored bool
-}
 
 // PairAndFilterContext attaches result carriers to calls and removes empty
 // carrier messages without renumbering the remaining transcript.
 func PairAndFilterContext(
 	ctx context.Context, messages []db.Message, blocked map[string]bool,
 ) ([]db.Message, error) {
-	return pairAndFilterWithOptions(ctx, messages, blocked, true, "")
-}
-
-func pairAndFilterWithOptions(
-	ctx context.Context, messages []db.Message, blocked map[string]bool,
-	skillFallback bool, sessionCwd string,
-) ([]db.Message, error) {
-	var finalResults map[*db.ToolCall]finalSkillResult
-	if err := pairToolResultsContext(ctx, messages, blocked, skillFallback, &finalResults); err != nil {
+	if err := PairToolResultsContext(ctx, messages, blocked); err != nil {
 		return nil, err
 	}
-	if err := pairToolResultEventSummariesContext(
-		ctx, messages, blocked, skillFallback, &finalResults,
+	if err := PairToolResultEventSummariesContext(
+		ctx, messages, blocked,
 	); err != nil {
 		return nil, err
-	}
-	if skillFallback && len(finalResults) > 0 {
-		resolveAndBackfillSkillFallbacks(messages, finalResults, sessionCwd)
 	}
 	filtered := messages[:0]
 	for _, message := range messages {
@@ -55,20 +37,6 @@ func pairAndFilterWithOptions(
 // PairToolResultsContext attaches transient result carriers by tool-use ID.
 func PairToolResultsContext(
 	ctx context.Context, messages []db.Message, blocked map[string]bool,
-) error {
-	var finalResults map[*db.ToolCall]finalSkillResult
-	if err := pairToolResultsContext(ctx, messages, blocked, true, &finalResults); err != nil {
-		return err
-	}
-	if len(finalResults) > 0 {
-		resolveAndBackfillSkillFallbacks(messages, finalResults, "")
-	}
-	return nil
-}
-
-func pairToolResultsContext(
-	ctx context.Context, messages []db.Message, blocked map[string]bool,
-	skillFallback bool, finalResults *map[*db.ToolCall]finalSkillResult,
 ) error {
 	calls := make(map[string]*db.ToolCall)
 	for i := range messages {
@@ -91,10 +59,7 @@ func pairToolResultsContext(
 			if !ok {
 				continue
 			}
-			wantSkillFallback := skillFallback && call.SkillName == "" &&
-				strings.Contains(call.InputJSON, "SKILL.md")
-			isErr := parser.IsSkillToolResultErrorStatus(result.Status)
-			needDecode := result.Source != "" || !blocked[call.Category] || (wantSkillFallback && !isErr)
+			needDecode := result.Source != "" || !blocked[call.Category]
 			var decoded string
 			if needDecode {
 				decoded = result.DecodedContent()
@@ -108,15 +73,6 @@ func pairToolResultsContext(
 				event.ContentLength = db.ResolveResultContentLength(event.Content, result.ContentLength)
 				db.PrepareToolResultEvent(&event)
 				call.ResultEvents = append(call.ResultEvents, event)
-			}
-			if wantSkillFallback {
-				if *finalResults == nil {
-					*finalResults = make(map[*db.ToolCall]finalSkillResult)
-				}
-				(*finalResults)[call] = finalSkillResult{
-					content: decoded,
-					errored: isErr,
-				}
 			}
 			call.ResultContentLength = result.ContentLength
 			if !blocked[call.Category] {
@@ -135,27 +91,13 @@ func pairToolResultsContext(
 func PairToolResultEventSummariesContext(
 	ctx context.Context, messages []db.Message, blocked map[string]bool,
 ) error {
-	var finalResults map[*db.ToolCall]finalSkillResult
-	if err := pairToolResultEventSummariesContext(ctx, messages, blocked, true, &finalResults); err != nil {
-		return err
-	}
-	if len(finalResults) > 0 {
-		resolveAndBackfillSkillFallbacks(messages, finalResults, "")
-	}
-	return nil
-}
-
-func pairToolResultEventSummariesContext(
-	ctx context.Context, messages []db.Message, blocked map[string]bool,
-	skillFallback bool, finalResults *map[*db.ToolCall]finalSkillResult,
-) error {
 	for i := range messages {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		for j := range messages[i].ToolCalls {
 			if err := pairToolCallResultSummaryContext(
-				ctx, &messages[i].ToolCalls[j], blocked, skillFallback, finalResults,
+				ctx, &messages[i].ToolCalls[j], blocked,
 			); err != nil {
 				return err
 			}
@@ -168,7 +110,6 @@ func pairToolResultEventSummariesContext(
 // structured result events, clearing the content of a blocked category.
 func pairToolCallResultSummaryContext(
 	ctx context.Context, call *db.ToolCall, blocked map[string]bool,
-	skillFallback bool, finalResults *map[*db.ToolCall]finalSkillResult,
 ) error {
 	if len(call.ResultEvents) == 0 {
 		return nil
@@ -176,15 +117,6 @@ func pairToolCallResultSummaryContext(
 	summary, err := SummarizeToolResultEventsContext(ctx, call.ResultEvents)
 	if err != nil {
 		return err
-	}
-	if skillFallback && call.SkillName == "" && strings.Contains(call.InputJSON, "SKILL.md") {
-		if *finalResults == nil {
-			*finalResults = make(map[*db.ToolCall]finalSkillResult)
-		}
-		(*finalResults)[call] = finalSkillResult{
-			content: summary,
-			errored: latestToolResultEventErrored(call.ResultEvents),
-		}
 	}
 	call.ResultContentLength = len(summary)
 	if blocked[call.Category] {
@@ -196,65 +128,6 @@ func pairToolCallResultSummaryContext(
 	}
 	call.ResultContent = summary
 	return nil
-}
-
-// resolveAndBackfillSkillFallbacks resolves SKILL.md fallback names in
-// transcript order from each call's final winning result, then backfills
-// earlier or later partial reads of the same concrete path in the session.
-func resolveAndBackfillSkillFallbacks(
-	messages []db.Message, finalResults map[*db.ToolCall]finalSkillResult,
-	sessionCwd string,
-) {
-	var skillCache parser.SkillResultCache
-	for i := range messages {
-		for j := range messages[i].ToolCalls {
-			call := &messages[i].ToolCalls[j]
-			if call.SkillName != "" {
-				continue
-			}
-			res, ok := finalResults[call]
-			if !ok || res.errored || res.content == "" {
-				continue
-			}
-			if name, _ := skillCache.ResolveToolCallWithBase(
-				call.ToolName, call.InputJSON, sessionCwd, res.content,
-			); name != "" {
-				call.SkillName = name
-			}
-		}
-	}
-	if skillCache.Len() > 0 {
-		backfillSkillNamesFromCache(messages, &skillCache, sessionCwd)
-	}
-}
-
-func backfillSkillNamesFromCache(
-	messages []db.Message, skillCache *parser.SkillResultCache, sessionCwd string,
-) {
-	for i := range messages {
-		for j := range messages[i].ToolCalls {
-			call := &messages[i].ToolCalls[j]
-			if call.SkillName != "" {
-				continue
-			}
-			if name := skillCache.LookupForToolCallWithBase(call.ToolName, call.InputJSON, sessionCwd); name != "" {
-				call.SkillName = name
-			}
-		}
-	}
-}
-
-func latestToolResultEventErrored(events []db.ToolResultEvent) bool {
-	for _, ev := range slices.Backward(events) {
-		if ev.SummaryParticipates != nil && !*ev.SummaryParticipates {
-			continue
-		}
-		if strings.TrimSpace(ev.Content) == "" && ev.Status == "" {
-			continue
-		}
-		return parser.IsSkillToolResultErrorStatus(ev.Status)
-	}
-	return false
 }
 
 // SummarizeToolResultEventsContext returns the latest content per agent

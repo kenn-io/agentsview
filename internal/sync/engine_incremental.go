@@ -658,20 +658,6 @@ func (e *Engine) tryIncrementalJSONL(
 		}
 	}
 
-	// When an incremental chunk touches SKILL.md calls or carries late tool
-	// results for a SKILL.md / skill-attributed call, fall back to a full
-	// parse so session-scoped frontmatter fallback, cache-hit precedence,
-	// superseding result events, local-file vs fallback precedence, and
-	// archive_content="transcripts" projection all match full ingestion.
-	if !e.db.ArchiveContent().UsageOnly() &&
-		parser.SupportsSkillMDInference(agent) &&
-		e.incrementalNeedsFullParseForSkillFallback(
-			ctx, inc.ID, newMsgs, links, toolCallUpdates,
-		) {
-		lease.Release()
-		return processResult{forceReplace: true}, false
-	}
-
 	if len(newMsgs) == 0 {
 		// No new messages, but advance the offset past
 		// non-message lines (progress events, metadata)
@@ -851,85 +837,6 @@ func (e *Engine) tryIncrementalJSONL(
 		},
 		retentionLease: lease,
 	}, true
-}
-
-func (e *Engine) incrementalNeedsFullParseForSkillFallback(
-	ctx context.Context,
-	sessionID string,
-	newMsgs []parser.ParsedMessage,
-	links []parser.ClaudeSubagentLink,
-	toolCallUpdates []parser.ParsedToolCallUpdate,
-) bool {
-	for i := range newMsgs {
-		for j := range newMsgs[i].ToolCalls {
-			if strings.Contains(newMsgs[i].ToolCalls[j].InputJSON, "SKILL.md") {
-				return true
-			}
-		}
-	}
-	omitsToolContent := e.db.ArchiveContent().OmitsToolContent()
-	var targetIDs []string
-	var seen map[string]bool
-	addTarget := func(id string) {
-		if id == "" {
-			return
-		}
-		if seen == nil {
-			seen = make(map[string]bool)
-		}
-		if !seen[id] {
-			seen[id] = true
-			targetIDs = append(targetIDs, id)
-		}
-	}
-	for i := range toolCallUpdates {
-		addTarget(toolCallUpdates[i].ToolUseID)
-		if omitsToolContent {
-			for j := range toolCallUpdates[i].ResultEvents {
-				ev := toolCallUpdates[i].ResultEvents[j]
-				if !parser.IsSkillToolResultErrorStatus(ev.Status) &&
-					parser.SkillNameFromToolResult(ev.Content) != "" {
-					return true
-				}
-			}
-		}
-	}
-	for i := range links {
-		if !links[i].HasResult {
-			continue
-		}
-		addTarget(links[i].ToolUseID)
-		if omitsToolContent && !parser.IsSkillToolResultErrorStatus(links[i].ResultStatus) {
-			decoded := parser.DecodedToolResultContent(
-				links[i].ResultContentText, links[i].ResultContentRaw,
-			)
-			if parser.SkillNameFromToolResult(decoded) != "" {
-				return true
-			}
-		}
-	}
-	if len(targetIDs) == 0 {
-		return false
-	}
-	query := `SELECT EXISTS(
-		SELECT 1 FROM tool_calls
-		WHERE session_id = ? AND tool_use_id = ?
-		  AND (input_json LIKE '%SKILL.md%' OR COALESCE(skill_name, '') <> '')
-	)`
-	if omitsToolContent {
-		query = `SELECT EXISTS(
-			SELECT 1 FROM tool_calls
-			WHERE session_id = ? AND tool_use_id = ?
-			  AND COALESCE(skill_name, '') <> ''
-		)`
-	}
-	for _, id := range targetIDs {
-		var matched bool
-		if err := e.db.Reader().QueryRowContext(ctx, query, sessionID, id).Scan(&matched); err != nil || matched {
-			return true
-		}
-	}
-	return false
 }
 
 // tryClaudeSplitSuffixUpdate re-parses the same-message.id assistant run

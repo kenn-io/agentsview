@@ -633,3 +633,140 @@ func TestOpenCodeV2LoneSurrogate(t *testing.T) {
 	require.Len(t, messages[2].ToolCalls, 1)
 	assert.Contains(t, messages[2].ToolCalls[0].InputJSON, "echo \ufffd")
 }
+
+// openCodeV2PartTestSchema is OpenCode's session_part table from migration
+// 20261029002625_session_part (OpenCode 2.4).
+const openCodeV2PartTestSchema = `CREATE TABLE session_part (
+	message_id TEXT NOT NULL, session_id TEXT NOT NULL, ordinal INTEGER NOT NULL,
+	type TEXT NOT NULL, call_id TEXT, time_created INTEGER NOT NULL,
+	time_updated INTEGER NOT NULL, data TEXT NOT NULL,
+	CONSTRAINT session_part_pk PRIMARY KEY(message_id, ordinal)
+);
+CREATE INDEX session_part_session_message_idx ON session_part(session_id, message_id, ordinal);`
+
+func TestOpenCodeV2SessionPartRows(t *testing.T) {
+	path, seed, writer := newTestDB(t)
+	t.Cleanup(func() { writer.Close() })
+	seed.AddProject("project-a", "/workspace/project-a")
+	seed.AddSession("ses_parts", "project-a", "", "Parts", 1700000000000, 1700000001000)
+	_, err := writer.ExecContext(t.Context(), openCodeV2TestSchema+";"+openCodeV2PartTestSchema)
+	require.NoError(t, err)
+	_, err = writer.ExecContext(t.Context(), `INSERT INTO session_message VALUES
+	 ('msg_u', 'ses_parts', 'user', 1, 1700000000000, 1700000000000,
+	  '{"text":"Inspect README","files":[],"time":{"created":1700000000000}}'),
+	 ('msg_a', 'ses_parts', 'assistant', 2, 1700000001000, 1700000001000,
+	  '{"agent":"build","model":{"id":"gpt-5.4"},"content":[],"time":{"created":1700000001000}}'),
+	 ('msg_err', 'ses_parts', 'assistant', 3, 1700000002000, 1700000002000,
+	  '{"agent":"build","model":{"id":"gpt-5.4"},"content":[],"time":{"created":1700000002000}}'),
+	 ('msg_mixed', 'ses_parts', 'assistant', 4, 1700000003000, 1700000003000,
+	  '{"agent":"build","model":{"id":"gpt-5.4"},"content":[{"type":"text","text":"Inline tail"}],"time":{"created":1700000003000}}')`)
+	require.NoError(t, err)
+	// Inserted out of ordinal order; OpenCode reads them by ordinal.
+	_, err = writer.ExecContext(t.Context(), `INSERT INTO session_part VALUES
+	 ('msg_a', 'ses_parts', 2, 'text', NULL, 1700000001200, 1700000001200,
+	  '{"type":"text","text":"README says hello"}'),
+	 ('msg_a', 'ses_parts', 0, 'reasoning', NULL, 1700000001050, 1700000001050,
+	  '{"type":"reasoning","text":"Read the file first"}'),
+	 ('msg_a', 'ses_parts', 1, 'tool', 'call_read', 1700000001100, 1700000001150,
+	  '{"type":"tool","id":"call_read","name":"read","state":{"status":"completed","input":{"path":"README.md"},"content":[{"type":"text","text":"hello"}]},"time":{"created":1700000001100,"ran":1700000001110,"completed":1700000001150}}'),
+	 ('msg_err', 'ses_parts', 0, 'tool', 'call_bash', 1700000002100, 1700000002200,
+	  '{"type":"tool","id":"call_bash","name":"bash","state":{"status":"error","input":{"command":"false"},"error":{"type":"unknown","message":"exit status 1"}},"time":{"created":1700000002100}}'),
+	 ('msg_mixed', 'ses_parts', 0, 'text', NULL, 1700000003100, 1700000003100,
+	  '{"type":"text","text":"Part head"}')`)
+	require.NoError(t, err)
+
+	_, msgs, err := parseOpenCodeDBSession(path, "ses_parts", "host-a")
+	require.NoError(t, err)
+	require.Len(t, msgs, 4)
+	assert.Equal(t, "Inspect README", msgs[0].Content)
+
+	assert.Equal(t, "[Thinking]\nRead the file first\n[/Thinking]\nREADME says hello", msgs[1].Content)
+	assert.True(t, msgs[1].HasThinking)
+	require.Len(t, msgs[1].ToolCalls, 1)
+	assert.Equal(t, "call_read", msgs[1].ToolCalls[0].ToolUseID)
+	assert.Equal(t, "read", msgs[1].ToolCalls[0].ToolName)
+	assert.JSONEq(t, `{"path":"README.md"}`, msgs[1].ToolCalls[0].InputJSON)
+	require.NotEmpty(t, msgs[1].ToolCalls[0].ResultEvents)
+	assert.Equal(t, "hello", msgs[1].ToolCalls[0].ResultEvents[len(msgs[1].ToolCalls[0].ResultEvents)-1].Content)
+
+	require.Len(t, msgs[2].ToolCalls, 1)
+	require.NotEmpty(t, msgs[2].ToolCalls[0].ResultEvents)
+	failed := msgs[2].ToolCalls[0].ResultEvents[len(msgs[2].ToolCalls[0].ResultEvents)-1]
+	assert.Equal(t, "errored", failed.Status)
+	assert.Equal(t, "exit status 1", failed.Content)
+
+	// A message an older OpenCode build rewrote after its parts moved keeps
+	// both; OpenCode shows the part rows before the inline content.
+	assert.Equal(t, "Part head\nInline tail", msgs[3].Content)
+}
+
+func TestOpenCodeV2SessionPartFreshness(t *testing.T) {
+	path, seed, writer := newTestDB(t)
+	t.Cleanup(func() { writer.Close() })
+	seed.AddProject("project-a", "/workspace/project-a")
+	seed.AddSession("ses_parts", "project-a", "", "Parts", 1700000000000, 1700000001000)
+	seed.AddSession("ses_inline", "project-a", "", "Inline", 1700000000000, 1700000001000)
+	_, err := writer.ExecContext(t.Context(), openCodeV2TestSchema)
+	require.NoError(t, err)
+	_, err = writer.ExecContext(t.Context(), `INSERT INTO session_message VALUES
+	 ('msg_a', 'ses_parts', 'assistant', 1, 1700000001000, 1700000001000,
+	  '{"model":{"id":"gpt-5.4"},"content":[],"time":{"created":1700000001000}}'),
+	 ('msg_b', 'ses_inline', 'assistant', 1, 1700000001000, 1700000001000,
+	  '{"model":{"id":"gpt-5.4"},"content":[{"type":"text","text":"Inline"}],"time":{"created":1700000001000}}')`)
+	require.NoError(t, err)
+
+	metaByID := func(id string) OpenCodeSessionMeta {
+		t.Helper()
+		metas, err := ListOpenCodeSessionMeta(t.Context(), path)
+		require.NoError(t, err)
+		for _, meta := range metas {
+			if meta.SessionID != id {
+				continue
+			}
+			// Discovery and the single-session fingerprint must agree.
+			mtime, digest, composite, err := openCodeSessionCompositeMtime(t.Context(), writer, path, id)
+			require.NoError(t, err)
+			assert.True(t, composite)
+			assert.Equal(t, meta.FileMtime, mtime*1_000_000)
+			assert.Equal(t, meta.ChildDigest, digest)
+			return meta
+		}
+		require.FailNowf(t, "missing session", "%s", id)
+		return OpenCodeSessionMeta{}
+	}
+
+	// Upgrading OpenCode adds the table; sessions without parts keep their
+	// fingerprint, so an upgrade does not reparse the whole archive.
+	inlineBefore := metaByID("ses_inline")
+	_, err = writer.ExecContext(t.Context(), openCodeV2PartTestSchema)
+	require.NoError(t, err)
+	assert.Equal(t, inlineBefore.ChildDigest, metaByID("ses_inline").ChildDigest)
+
+	_, err = writer.ExecContext(t.Context(), `INSERT INTO session_part VALUES
+	 ('msg_a', 'ses_parts', 0, 'text', NULL, 1700000002000, 1700000002000, '{"type":"text","text":"Draft"}'),
+	 ('msg_a', 'ses_parts', 1, 'text', NULL, 1700000002500, 1700000002500, '{"type":"text","text":"More"}')`)
+	require.NoError(t, err)
+	streamed := metaByID("ses_parts")
+	assert.Equal(t, int64(1700000002500_000_000), streamed.FileMtime)
+	sess, _, err := parseOpenCodeDBSession(path, "ses_parts", "host-a")
+	require.NoError(t, err)
+	assert.Equal(t, int64(1700000002500_000_000), sess.File.Mtime)
+
+	// A rewrite of an earlier part leaves the newest time_updated alone, so
+	// only the per-part identity can notice it.
+	_, err = writer.ExecContext(t.Context(), `UPDATE session_part SET time_updated = 1700000002200,
+	 data = '{"type":"text","text":"Final"}' WHERE message_id = 'msg_a' AND ordinal = 0`)
+	require.NoError(t, err)
+	rewritten := metaByID("ses_parts")
+	assert.Equal(t, streamed.FileMtime, rewritten.FileMtime)
+	assert.NotEqual(t, streamed.ChildDigest, rewritten.ChildDigest)
+	_, msgs, err := parseOpenCodeDBSession(path, "ses_parts", "host-a")
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	assert.Equal(t, "Final\nMore", msgs[0].Content)
+
+	// OpenCode deletes stale trailing parts when a message's content shrinks.
+	_, err = writer.ExecContext(t.Context(), `DELETE FROM session_part WHERE message_id = 'msg_a' AND ordinal = 1`)
+	require.NoError(t, err)
+	assert.NotEqual(t, rewritten.ChildDigest, metaByID("ses_parts").ChildDigest)
+}

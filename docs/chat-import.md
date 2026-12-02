@@ -207,7 +207,7 @@ Claude.ai restores those turns, while dropped pins and notes remain in the
 Trash copy. Trashed and permanently deleted chats stay deleted.
 
 Each chat has a 32 MiB response limit. Larger chats count as failed while Sync
-continues. An expired sign-in or two chat failures in a row ends Sync.
+continues. An expired sign-in or five chat failures in a row ends Sync.
 Completed chats stay imported and refresh in the session list, and the next
 Sync fetches unfinished chats. After you click **Stop**, the server may briefly
 report that Chrome Sync is already running; wait a moment, then click
@@ -297,11 +297,11 @@ When Sync stops:
 
 - Each chat has a 32 MiB response limit. Larger chats count as failed while
   Sync continues.
-- Two failed chats in a row end Sync. Oversized chats do not count toward this
+- Five failed chats in a row end Sync. Oversized chats do not count toward this
   limit.
 - A rate limit that outlasts the retries, or a requested wait longer than 60
   seconds, ends Sync early. Run Sync again later to continue.
-- A chat in a format this version cannot read counts as a failed chat, so two
+- A chat in a format this version cannot read counts as a failed chat, so five
   in a row end Sync. Either way, Sync reports that AgentsView needs an update.
 - An expired sign-in ends Sync. Sign in to ChatGPT in Chrome and run Sync
   again.
@@ -375,11 +375,11 @@ When Sync stops:
 
 - Each chat has a 32 MiB limit across all its turn pages. Larger chats count as
   failed while Sync continues.
-- Two failed chats in a row end Sync. Oversized chats and chats Gemini refuses
+- Five failed chats in a row end Sync. Oversized chats and chats Gemini refuses
   to return count as failures, but do not count toward this limit.
 - A rate limit that outlasts the retries, or a requested wait longer than 60
   seconds, ends Sync early. Run Sync again later to continue.
-- A chat in a format this version cannot read counts as a failed chat, so two
+- A chat in a format this version cannot read counts as a failed chat, so five
   in a row end Sync. Either way, Sync reports that AgentsView needs an update.
   A chat list in an unreadable format ends Sync with the same message.
 - An expired sign-in ends Sync. Sign in to Gemini in Chrome and run Sync again.
@@ -450,11 +450,11 @@ When Sync stops:
 
 - Each chat has a 32 MiB limit. Larger chats count as failed while Sync
   continues.
-- Two failed chats in a row end Sync. Oversized chats count as failures, but do
+- Five failed chats in a row end Sync. Oversized chats count as failures, but do
   not count toward this limit.
 - A rate limit that outlasts the retries, or a requested wait longer than 60
   seconds, ends Sync early. Run Sync again later to continue.
-- A chat in a format this version cannot read counts as a failed chat, so two
+- A chat in a format this version cannot read counts as a failed chat, so five
   in a row end Sync. Either way, Sync reports that AgentsView needs an update.
   A chat list in an unreadable format ends Sync with the same message.
 - An expired sign-in (HTTP 401 or 403) ends Sync. Sign in to Grok in Chrome and

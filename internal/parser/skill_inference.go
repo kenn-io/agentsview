@@ -4,18 +4,13 @@ import (
 	"context"
 	"encoding/json/v2"
 	"io"
-	"maps"
 	"os"
-	pathpkg "path"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
-	"unicode"
+	"sync"
 
 	"github.com/tidwall/gjson"
-	"mvdan.cc/sh/v3/expand"
-	"mvdan.cc/sh/v3/syntax"
 )
 
 // maxSkillFrontmatterSize bounds how much of a SKILL.md file is
@@ -25,47 +20,20 @@ import (
 const maxSkillFrontmatterSize = 64 << 10
 
 var (
-	skillNameByPath = boundedSkillCache{maxEntries: 4096}
+	skillNameByPath sync.Map
 	skillPathRE     = regexp.MustCompile(`(?:"([^"]*[/\\]SKILL\.md)"|'([^']*[/\\]SKILL\.md)'|(\S*[/\\]SKILL\.md)|(?:^|[\s"'])(SKILL\.md))`)
+	shellSegmentRE  = regexp.MustCompile(`\s*(?:&&|\|\||;|&|\|)\s*`)
 )
 
-// searchLongValueFlags lists grep/rg long flags that consume the
-// following token as their value when not written with "=", so it is
-// neither the search pattern nor a file operand.
-var searchLongValueFlags = map[string]bool{
+// searchValueFlags lists grep/rg flags (short and long) that consume
+// the following token as their value, so it is neither the search
+// pattern nor a file operand.
+var searchValueFlags = map[string]bool{
+	"-A": true, "-B": true, "-C": true, "-m": true, "-d": true,
+	"-e": true, "-f": true, "-g": true, "-t": true, "-T": true,
 	"--after-context": true, "--before-context": true, "--context": true,
-	"--devices": true, "--directories": true, "--encoding": true,
-	"--file": true, "--glob": true, "--max-columns": true,
 	"--max-count": true, "--max-depth": true, "--regexp": true,
-	"--replace": true, "--threads": true, "--type": true, "--type-not": true,
-}
-
-// skillMDInferenceProviders lists every registered provider whose parser
-// performs SKILL.md path/shell skill-name inference and paired tool-result
-// frontmatter fallback. Keeping this list as the single source of truth keeps
-// ingest fallback gating and dataVersionScopes in lockstep.
-var skillMDInferenceProviders = []AgentType{
-	AgentClaude, AgentCowork, AgentQoder, AgentIcodemate,
-	AgentCodex, AgentTraeX, AgentAugureCode, AgentInterpreter,
-	AgentOpenCode, AgentKilo, AgentMiMoCode,
-	AgentPi, AgentOMP, AgentOMO, AgentStepCode, AgentDirectAPI, AgentPrimeAgent,
-	AgentKimi, AgentKimiWork,
-	AgentAmp, AgentCline, AgentCrush, AgentCursor, AgentDevin,
-	AgentFactory, AgentGoose, AgentGrok, AgentIflow, AgentKiloLegacy,
-	AgentOpenClaude, AgentOpenClaw, AgentOpenHands, AgentPoolside,
-	AgentQClaw, AgentRooCode, AgentZCode,
-}
-
-// SkillMDInferenceProviders returns a copy of the registered providers that
-// participate in SKILL.md skill-name inference and paired tool-result fallback.
-func SkillMDInferenceProviders() []AgentType {
-	return slices.Clone(skillMDInferenceProviders)
-}
-
-// SupportsSkillMDInference reports whether agent participates in SKILL.md
-// skill-name inference and paired tool-result fallback.
-func SupportsSkillMDInference(agent AgentType) bool {
-	return slices.Contains(skillMDInferenceProviders, agent)
+	"--file": true, "--glob": true, "--type": true, "--type-not": true,
 }
 
 // inferToolSkillName infers a skill name for an assistant tool
@@ -115,461 +83,27 @@ func inferCodexSkillNameWithBase(ctx context.Context, toolName, inputJSON, fallb
 }
 
 // skillPathsFromCommand extracts candidate SKILL.md paths from a shell
-// command using the Bash parser from mvdan.cc/sh/v3/syntax. Only read
-// commands (cat/head/tail/less/more, grep/rg, and non-in-place sed)
-// yield file paths, so SKILL.md in heredoc bodies, comments, write
-// redirects, or unrelated commands (e.g. `echo SKILL.md`) is ignored.
-//
-// Variable substitution is intentionally restricted to a leading
-// straight-line prefix of simple scalar NAME=value assignments (separated
-// by `;`, newline, or `&&`) immediately preceding a read command (or
-// pipeline). Once any non-assignment command, declaration builtin,
-// compound construct, redirection, or side effect appears, tracked
-// bindings are cleared and subsequent commands contribute only literal,
-// variable-free SKILL.md paths.
+// command. Each control-operator-delimited segment is handled by its
+// own leading verb: only read commands (cat/sed/... and grep/rg) yield
+// paths, so SKILL.md in an unrelated segment (e.g. `echo SKILL.md`) is
+// ignored, and a grep/rg search pattern is not mistaken for a file.
 func skillPathsFromCommand(cmd string) []string {
 	var paths []string
-	var vars map[string]string
-	prefixActive := true
-
-	for stmt, err := range syntax.NewParser(syntax.Variant(syntax.LangBash)).StmtsSeq(strings.NewReader(cmd)) {
-		if err != nil {
-			break
-		}
-		if prefixActive {
-			if nextVars, consumed := consumePureAssignStmt(stmt, vars); consumed {
-				vars = nextVars
-				continue
-			}
-			if chainPaths, nextVars, stillPrefix, handled := extractLeadingAndChain(stmt, vars); handled {
-				paths = append(paths, chainPaths...)
-				vars = nextVars
-				prefixActive = stillPrefix
-				continue
-			}
-			if len(vars) > 0 {
-				if stmtPaths, ok := extractSimpleReadStmt(stmt, vars); ok {
-					paths = append(paths, stmtPaths...)
-					vars = nil
-					prefixActive = false
-					continue
-				}
-			}
-			vars = nil
-			prefixActive = false
-		}
-		paths = append(paths, extractLiteralReadPaths(stmt)...)
+	for _, seg := range shellSegmentRE.Split(cmd, -1) {
+		paths = append(paths, skillPathsFromSegment(seg)...)
 	}
 	return paths
 }
 
-func cloneShellVars(vars map[string]string) map[string]string {
-	out := make(map[string]string, len(vars))
-	maps.Copy(out, vars)
-	return out
-}
-
-// consumePureAssignStmt evaluates a standalone assignment-only statement
-// (no verb, no redirections, no background/negation, no +=, no arrays,
-// and no expansion side effects) left-to-right against vars.
-func consumePureAssignStmt(stmt *syntax.Stmt, vars map[string]string) (map[string]string, bool) {
-	if stmt == nil || stmt.Background || stmt.Negated || len(stmt.Redirs) > 0 {
-		return nil, false
-	}
-	call, ok := stmt.Cmd.(*syntax.CallExpr)
-	if !ok || len(call.Args) > 0 || len(call.Assigns) == 0 {
-		return nil, false
-	}
-	next := cloneShellVars(vars)
-	for _, assign := range call.Assigns {
-		if assign.Name == nil || assign.Append || assign.Naked || assign.Index != nil || assign.Array != nil || isBashReadonlyVar(assign.Name.Value) {
-			return nil, false
-		}
-		if assign.Value == nil {
-			next[assign.Name.Value] = ""
-			continue
-		}
-		if !wordIsPure(assign.Value) {
-			return nil, false
-		}
-		val, resolved := evalShellWord(assign.Value, next)
-		if !resolved || skillPathHasShellExpansion(val) {
-			// A pure scalar assignment whose value cannot be resolved
-			// (e.g. x=$HOME) still exits 0 and only leaves its own target
-			// unknown without discarding unrelated bindings.
-			delete(next, assign.Name.Value)
-			continue
-		}
-		next[assign.Name.Value] = val
-	}
-	return next, true
-}
-
-func isBashReadonlyVar(name string) bool {
-	switch name {
-	case "BASHOPTS", "BASH_VERSINFO", "EUID", "PPID", "SHELLOPTS", "UID":
-		return true
-	default:
-		return false
-	}
-}
-
-// extractLeadingAndChain handles a top-level `&&` chain while the pure
-// assignment prefix is active. Pure assignment chains keep the prefix
-// active for subsequent statements; chains that transition into a simple
-// read command (or pipeline) resolve that first read with the accumulated
-// bindings and collect literal reads from any remaining segments.
-func extractLeadingAndChain(stmt *syntax.Stmt, vars map[string]string) (out []string, nextVars map[string]string, stillPrefix, handled bool) {
-	if stmt == nil || stmt.Background || stmt.Negated || len(stmt.Redirs) > 0 {
-		return nil, nil, false, false
-	}
-	bin, ok := stmt.Cmd.(*syntax.BinaryCmd)
-	if !ok || bin.Op != syntax.AndStmt {
-		return nil, nil, false, false
-	}
-	chain := flattenAndChain(bin)
-	i := 0
-	for i < len(chain) {
-		updated, consumed := consumePureAssignStmt(chain[i], vars)
-		if !consumed {
-			break
-		}
-		vars = updated
-		i++
-	}
-	if i == len(chain) {
-		return nil, vars, true, true
-	}
-	if i == 0 && len(vars) == 0 {
-		return nil, nil, false, false
-	}
-	if len(vars) > 0 {
-		if p, ok := extractSimpleReadStmt(chain[i], vars); ok {
-			out = append(out, p...)
-			i++
-		}
-	}
-	for ; i < len(chain); i++ {
-		out = append(out, extractLiteralReadPaths(chain[i])...)
-	}
-	return out, nil, false, true
-}
-
-func flattenAndChain(cmd *syntax.BinaryCmd) []*syntax.Stmt {
-	stmts := make([]*syntax.Stmt, 0, 2)
-	var walk func(*syntax.Stmt)
-	walk = func(s *syntax.Stmt) {
-		if s != nil && !s.Background && !s.Negated && len(s.Redirs) == 0 {
-			if b, ok := s.Cmd.(*syntax.BinaryCmd); ok && b.Op == syntax.AndStmt {
-				walk(b.X)
-				walk(b.Y)
-				return
-			}
-		}
-		stmts = append(stmts, s)
-	}
-	walk(cmd.X)
-	walk(cmd.Y)
-	return stmts
-}
-
-// extractSimpleReadStmt substitutes vars into a single read command (or
-// pipeline of simple commands) immediately following a pure assignment
-// prefix, provided no argument or redirection carries side effects.
-func extractSimpleReadStmt(stmt *syntax.Stmt, vars map[string]string) ([]string, bool) {
-	if stmt == nil || redirsHaveSideEffect(stmt.Redirs) {
-		return nil, false
-	}
-	switch cmd := stmt.Cmd.(type) {
-	case *syntax.CallExpr:
-		if len(cmd.Args) == 0 || len(cmd.Assigns) > 0 {
-			return nil, false
-		}
-		for _, arg := range cmd.Args {
-			if !wordIsPure(arg) {
-				return nil, false
-			}
-		}
-		return extractCallReadPaths(cmd, stmt.Redirs, vars), true
-	case *syntax.BinaryCmd:
-		if cmd.Op != syntax.Pipe && cmd.Op != syntax.PipeAll {
-			return nil, false
-		}
-		left, okL := extractSimpleReadStmt(cmd.X, vars)
-		if !okL {
-			left = extractLiteralReadPaths(cmd.X)
-		}
-		right, okR := extractSimpleReadStmt(cmd.Y, vars)
-		if !okR {
-			right = extractLiteralReadPaths(cmd.Y)
-		}
-		return append(left, right...), true
-	default:
-		return nil, false
-	}
-}
-
-func redirsHaveSideEffect(redirs []*syntax.Redirect) bool {
-	for _, r := range redirs {
-		if r.N != nil && isShellVarName(r.N.Value) {
-			return true
-		}
-		if r.Word != nil && !wordIsPure(r.Word) {
-			return true
-		}
-	}
-	return false
-}
-
-// extractLiteralReadPaths walks a parsed shell subtree (excluding function
-// definitions) and extracts variable-free SKILL.md paths from read commands.
-func extractLiteralReadPaths(node syntax.Node) []string {
-	var paths []string
-	syntax.Walk(node, func(n syntax.Node) bool {
-		if n == nil {
-			return false
-		}
-		switch v := n.(type) {
-		case *syntax.FuncDecl:
-			return false
-		case *syntax.Stmt:
-			if call, ok := v.Cmd.(*syntax.CallExpr); ok && len(call.Args) > 0 {
-				paths = append(paths, extractCallReadPaths(call, v.Redirs, nil)...)
-			}
-		}
-		return true
-	})
-	return paths
-}
-
-func extractCallReadPaths(cmd *syntax.CallExpr, redirs []*syntax.Redirect, vars map[string]string) []string {
-	verbRaw, ok := evalShellWord(cmd.Args[0], vars)
-	if !ok {
-		return nil
-	}
-	verb := commandVerb(verbRaw)
-	switch verb {
-	case "cat", "head", "tail", "less", "more", "grep", "rg", "sed":
-	default:
-		return nil
-	}
-
-	tokens := make([]string, len(cmd.Args))
-	tokens[0] = verbRaw
-	for i := 1; i < len(cmd.Args); i++ {
-		tokens[i] = evalShellOperand(cmd.Args[i], vars)
-	}
-	out := skillPathsFromTokens(tokens)
-	if verb != "sed" || !sedWritesInPlace(tokens[1:]) {
-		for _, r := range redirs {
-			if r.Op == syntax.RdrIn && r.Word != nil {
-				if val := evalShellOperand(r.Word, vars); isSkillMarkdownPath(strings.TrimSpace(val)) {
-					out = append(out, val)
-				}
-			}
-		}
-	}
-	return out
-}
-
-// evalShellOperand evaluates w like evalShellWord, except that each
-// unresolvable part is replaced in place with "$" instead of discarding
-// the whole word. Literal option prefixes (such as -i"$EXT", --in-place="$EXT",
-// -C"$N", or -e"$PAT") and trailing literal skill folders (such as
-// "$HOME/.claude/skills/foo/SKILL.md" -> "$/.claude/skills/foo/SKILL.md")
-// are both preserved, while the "$" keeps skillNameFromPath from reading
-// the file on disk.
-func evalShellOperand(w *syntax.Word, vars map[string]string) string {
-	var b strings.Builder
-	evalShellOperandParts(&b, w.Parts, vars, false)
-	return b.String()
-}
-
-func evalShellOperandParts(b *strings.Builder, parts []syntax.WordPart, vars map[string]string, inDblQuote bool) {
-	for _, part := range parts {
-		if dq, ok := part.(*syntax.DblQuoted); ok && !dq.Dollar {
-			evalShellOperandParts(b, dq.Parts, vars, true)
-			continue
-		}
-		s, ok := evalShellWordParts([]syntax.WordPart{part}, vars, inDblQuote)
-		if !ok {
-			b.WriteString("$")
-			continue
-		}
-		b.WriteString(s)
-	}
-}
-
-// wordIsPure reports whether w consists solely of literals, ordinary
-// single/double quotes, and simple $NAME/${NAME} parameter expansions,
-// with no command/process/arithmetic substitutions, slices, indices,
-// indirect expansions, or assignment operators.
-func wordIsPure(w *syntax.Word) bool {
-	if w == nil {
-		return true
-	}
-	return wordPartsArePure(w.Parts)
-}
-
-func wordPartsArePure(parts []syntax.WordPart) bool {
-	for _, part := range parts {
-		switch v := part.(type) {
-		case *syntax.Lit, *syntax.SglQuoted:
-			// Ordinary literals and single-quoted strings (including ANSI-C
-			// $'...') cannot mutate shell variables or fail.
-		case *syntax.DblQuoted:
-			if v.Dollar || !wordPartsArePure(v.Parts) {
-				return false
-			}
-		case *syntax.ParamExp:
-			if !isSimpleParamExp(v) {
-				return false
-			}
-		default:
-			return false
-		}
-	}
-	return true
-}
-
-func evalShellWord(w *syntax.Word, vars map[string]string) (string, bool) {
-	if w == nil {
-		return "", true
-	}
-	return evalShellWordParts(w.Parts, vars, false)
-}
-
-func evalShellWordParts(parts []syntax.WordPart, vars map[string]string, inDblQuote bool) (string, bool) {
-	var b strings.Builder
-	for _, part := range parts {
-		switch v := part.(type) {
-		case *syntax.Lit:
-			b.WriteString(unescapeShellLit(v.Value, inDblQuote))
-		case *syntax.SglQuoted:
-			if v.Dollar {
-				s, err := expand.Literal(nil, &syntax.Word{Parts: []syntax.WordPart{v}})
-				if err != nil {
-					return "", false
-				}
-				b.WriteString(s)
-				continue
-			}
-			b.WriteString(v.Value)
-		case *syntax.DblQuoted:
-			if v.Dollar {
-				return "", false
-			}
-			s, ok := evalShellWordParts(v.Parts, vars, true)
-			if !ok {
-				return "", false
-			}
-			b.WriteString(s)
-		case *syntax.ParamExp:
-			if !isSimpleParamExp(v) {
-				return "", false
-			}
-			val, found := vars[v.Param.Value]
-			if !found {
-				return "", false
-			}
-			b.WriteString(val)
-		default:
-			return "", false
-		}
-	}
-	return b.String(), true
-}
-
-func isSimpleParamExp(p *syntax.ParamExp) bool {
-	return p.Param != nil &&
-		isShellVarName(p.Param.Value) &&
-		!p.Excl && !p.Length && !p.Width && !p.IsSet &&
-		p.Index == nil && p.Slice == nil && p.Repl == nil &&
-		p.Exp == nil && p.Names == 0 && p.NestedParam == nil &&
-		len(p.Modifiers) == 0
-}
-
-func unescapeShellLit(s string, inDblQuote bool) string {
-	if !strings.ContainsRune(s, '\\') {
-		return s
-	}
-	var b strings.Builder
-	b.Grow(len(s))
-	for i := 0; i < len(s); i++ {
-		if s[i] == '\\' && i+1 < len(s) {
-			next := s[i+1]
-			if next == '\n' {
-				i++
-				continue
-			}
-			if next == '\r' && i+2 < len(s) && s[i+2] == '\n' {
-				i += 2
-				continue
-			}
-			if inDblQuote {
-				if isDoubleQuotedShellEscape(next) {
-					b.WriteByte(next)
-					i++
-					continue
-				}
-			} else if isUnquotedShellEscape(next) {
-				b.WriteByte(next)
-				i++
-				continue
-			}
-		}
-		b.WriteByte(s[i])
-	}
-	return b.String()
-}
-
-func isDoubleQuotedShellEscape(c byte) bool {
-	switch c {
-	case '"', '\\', '$', '`':
-		return true
-	default:
-		return false
-	}
-}
-
-func isUnquotedShellEscape(c byte) bool {
-	switch c {
-	case '\'', '"', '`', '$', '\\', ';', '|', '&', '>', '<', '(', ')', '#', ' ', '\t':
-		return true
-	default:
-		return false
-	}
-}
-
-func isShellVarName(s string) bool {
-	if s == "" || !isShellVarStart(s[0]) {
-		return false
-	}
-	for i := 1; i < len(s); i++ {
-		if !isShellVarPart(s[i]) {
-			return false
-		}
-	}
-	return true
-}
-
-func isShellVarStart(c byte) bool {
-	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
-}
-
-func isShellVarPart(c byte) bool {
-	return isShellVarStart(c) || (c >= '0' && c <= '9')
-}
-
-func skillPathsFromTokens(tokens []string) []string {
+func skillPathsFromSegment(seg string) []string {
+	tokens := tokenizeCommand(seg)
 	if len(tokens) == 0 {
 		return nil
 	}
 	args := tokens[1:]
-	verb := commandVerb(tokens[0])
-	switch verb {
+	switch commandVerb(tokens[0]) {
 	case "grep", "rg":
-		return skillPathsFromSearchArgs(verb, args)
+		return skillPathsFromSearchArgs(args)
 	case "sed":
 		// sed is a read verb, but -i / --in-place edits its operands in
 		// place, so a SKILL.md argument is written, not read.
@@ -605,6 +139,62 @@ func sedWritesInPlace(args []string) bool {
 	return false
 }
 
+// tokenizeCommand splits a command segment into tokens on unquoted
+// whitespace, honoring single and double quotes so a quoted argument
+// stays one token (e.g. the multi-word pattern in `grep "a b" f`).
+// Unlike a full shell lexer it treats backslash literally, preserving
+// Windows paths such as C:\skills\foo\SKILL.md.
+//
+// An unquoted output redirection (>, >>, 2>, ...) is dropped together
+// with its target token, because that target is written, not read.
+// Doing this during tokenization, rather than over the token slice
+// afterward, is what keeps a quoted ">" (a literal search pattern) from
+// being mistaken for a redirect operator once the quotes are stripped.
+func tokenizeCommand(seg string) []string {
+	var tokens []string
+	var cur strings.Builder
+	inToken := false
+	skipNext := false
+	var quote rune
+	flush := func() {
+		if !inToken {
+			return
+		}
+		if skipNext {
+			skipNext = false
+		} else {
+			tokens = append(tokens, cur.String())
+		}
+		cur.Reset()
+		inToken = false
+	}
+	for _, r := range seg {
+		switch {
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			} else {
+				cur.WriteRune(r)
+			}
+		case r == '\'' || r == '"':
+			quote = r
+			inToken = true
+		case r == ' ' || r == '\t' || r == '\n' || r == '\r':
+			flush()
+		case r == '>':
+			// Unquoted '>' starts an output redirect: emit any preceding
+			// source token, then drop the redirect target that follows.
+			flush()
+			skipNext = true
+		default:
+			cur.WriteRune(r)
+			inToken = true
+		}
+	}
+	flush()
+	return tokens
+}
+
 // commandVerb returns the lowercased base name of a command token,
 // dropping any leading path (e.g. "/usr/bin/grep" -> "grep").
 func commandVerb(token string) string {
@@ -632,24 +222,29 @@ func skillFilePaths(args []string) []string {
 // arguments. The search pattern (the value of -e/-f, or otherwise the
 // first non-flag operand) is skipped so it is not read as a file;
 // operands after it are files.
-func skillPathsFromSearchArgs(verb string, args []string) []string {
-	return skillFilePaths(searchFileOperands(verb, args))
-}
-
-func isSearchShortValueFlag(verb string, c byte) bool {
-	switch verb {
-	case "rg":
-		switch c {
-		case 'A', 'B', 'C', 'E', 'M', 'd', 'e', 'f', 'g', 'j', 'm', 'r', 't', 'T':
-			return true
+func skillPathsFromSearchArgs(args []string) []string {
+	var files []string
+	patternSeen := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg != "-" && strings.HasPrefix(arg, "-") {
+			flag, _, hasValue := strings.Cut(arg, "=")
+			if flag == "-e" || flag == "-f" ||
+				flag == "--regexp" || flag == "--file" {
+				patternSeen = true
+			}
+			if !hasValue && searchValueFlags[flag] {
+				i++
+			}
+			continue
 		}
-	default: // grep
-		switch c {
-		case 'A', 'B', 'C', 'D', 'd', 'e', 'f', 'm':
-			return true
+		if !patternSeen {
+			patternSeen = true
+			continue
 		}
+		files = append(files, arg)
 	}
-	return false
+	return skillFilePaths(files)
 }
 
 func inferSkillNameFromJSONPaths(ctx context.Context, inputJSON string) string {
@@ -679,14 +274,18 @@ func inferSkillNameFromJSONPaths(ctx context.Context, inputJSON string) string {
 		}
 		switch t := x.(type) {
 		case string:
-			// Each JSON string in a file-read tool's input is a single
-			// unescaped value. Validate it whole as a path and never
-			// rescan rejected strings for whitespace-delimited suffixes
-			// (which would turn "/skills/has space/SKILL.md" into "space"
-			// or "$ROOT/has space/foo/SKILL.md" into "foo").
+			// A JSON string value is already one unescaped path, so
+			// try it whole first — the free-text regex below splits
+			// on whitespace and would truncate paths with spaces.
 			if name := skillNameFromPath(ctx, t, baseDir); name != "" {
 				found = name
 				return
+			}
+			for _, path := range skillPathsFromText(t) {
+				if name := skillNameFromPath(ctx, path, baseDir); name != "" {
+					found = name
+					return
+				}
 			}
 		case []any:
 			for _, item := range t {
@@ -790,23 +389,13 @@ func skillNameFromPath(ctx context.Context, path, baseDir string) string {
 	if path == "" || skillPathIsGlob(path) || !isSkillMarkdownPath(path) {
 		return ""
 	}
-	if skillPathHasShellExpansion(path) {
-		// An expansion before the skill folder, as in
-		// "$HOME/.claude/skills/foo/SKILL.md", leaves the folder name
-		// intact. The file cannot be located, so name the skill from the
-		// folder without reading frontmatter or caching.
-		if skillFolderHasShellExpansion(path) {
-			return ""
-		}
-		return validateSkillName(skillNameFromParentDir(path))
-	}
 	if filesystemProjectDiscoveryDisabled(ctx) {
 		// Captured paths name another host. Do not expand the worker's home,
 		// read frontmatter, or reuse a cached local frontmatter name.
 		if skillPathIsBare(path) {
 			return ""
 		}
-		return validateSkillName(skillNameFromParentDir(strings.ReplaceAll(path, "\\", "/")))
+		return skillNameFromParentDir(strings.ReplaceAll(path, "\\", "/"))
 	}
 	resolved, readable := resolveSkillPath(path, baseDir)
 	clean := filepath.Clean(resolved)
@@ -815,10 +404,10 @@ func skillNameFromPath(ctx context.Context, path, baseDir string) string {
 		if skillPathIsBare(path) {
 			return ""
 		}
-		return validateSkillName(skillNameFromParentDir(clean))
+		return skillNameFromParentDir(clean)
 	}
-	if cached, ok := skillNameByPath.load(clean); ok {
-		return cached
+	if cached, ok := skillNameByPath.Load(clean); ok {
+		return cached.(string)
 	}
 
 	var name string
@@ -835,12 +424,7 @@ func skillNameFromPath(ctx context.Context, path, baseDir string) string {
 		// being miscounted as the working directory's name.
 		name = skillNameFromParentDir(clean)
 	}
-	name = validateSkillName(name)
-	// Do not cache rejected/empty names so a later valid frontmatter read
-	// at the same path is not hidden.
-	if name != "" {
-		skillNameByPath.store(clean, name)
-	}
+	skillNameByPath.Store(clean, name)
 	return name
 }
 
@@ -854,21 +438,10 @@ func resolveSkillPath(path, baseDir string) (string, bool) {
 	if filepath.IsAbs(path) {
 		return path, true
 	}
-	if isWindowsAbsPath(path) {
-		// Do not join a Windows drive or UNC path onto a Unix baseDir.
-		return path, false
-	}
 	if baseDir = expandSkillHome(strings.TrimSpace(baseDir)); filepath.IsAbs(baseDir) {
 		return filepath.Join(baseDir, path), true
 	}
 	return path, false
-}
-
-func isWindowsAbsPath(p string) bool {
-	if len(p) >= 3 && isWindowsDriveRoot(p[:2]) && (p[2] == '/' || p[2] == '\\') {
-		return true
-	}
-	return strings.HasPrefix(p, `\\`)
 }
 
 // expandSkillHome replaces a leading "~" or "~/" with the
@@ -917,28 +490,6 @@ func skillPathIsGlob(path string) bool {
 	return strings.ContainsAny(path, "*?[")
 }
 
-// skillPathHasShellExpansion reports whether a captured path contains
-// unresolved shell expansion syntax ($, backtick, $(, ${).
-func skillPathHasShellExpansion(path string) bool {
-	return strings.ContainsAny(path, "$`")
-}
-
-// skillFolderHasShellExpansion reports whether an expansion can reach the
-// folder that names the skill. Command substitutions and backticks may
-// contain slashes, so any of them makes the folder boundary unreliable.
-// "${a/b/c}/SKILL.md" leaves "c}" as the folder, which the brace rejects.
-func skillFolderHasShellExpansion(path string) bool {
-	if strings.Contains(path, "$(") || strings.ContainsRune(path, '`') {
-		return true
-	}
-	slashed := strings.ReplaceAll(path, "\\", "/")
-	if idx := strings.IndexAny(slashed, "$`"); idx >= 0 && slices.Contains(strings.Split(slashed[idx:], "/"), "..") {
-		return true
-	}
-	dir := pathpkg.Dir(pathpkg.Clean(slashed))
-	return strings.ContainsAny(pathpkg.Base(dir), "${}")
-}
-
 // skillPathIsBare reports whether a captured path is just "SKILL.md"
 // with no directory component, so the surrounding folder name is not
 // available as a skill-name fallback.
@@ -972,75 +523,31 @@ func skillNameFromFrontmatter(path string) string {
 	if err != nil {
 		return ""
 	}
-	return parseSkillFrontmatterName(string(b), 0)
-}
-
-func skillNameFromParentDir(rawPath string) string {
-	cleaned := pathpkg.Clean(strings.ReplaceAll(rawPath, "\\", "/"))
-	dir := pathpkg.Dir(cleaned)
-	base := pathpkg.Base(dir)
-	if base == "." || base == "/" || base == ".." || (dir == base && isWindowsDriveRoot(dir)) {
+	text := strings.TrimPrefix(string(b), "\ufeff")
+	if !strings.HasPrefix(text, "---") {
 		return ""
 	}
-	parent := pathpkg.Dir(dir)
-	if parent == "/nix/store" || parent == "nix/store" || strings.HasSuffix(parent, "/nix/store") {
-		hash, rest, ok := strings.Cut(base, "-")
-		if !ok || hash == "" || rest == "" || rest == "SKILL.md" {
+	lines := strings.Split(text, "\n")
+	for i := 1; i < len(lines); i++ {
+		line := strings.TrimSpace(lines[i])
+		if line == "---" || line == "..." {
 			return ""
 		}
-		return rest
+		key, value, ok := strings.Cut(line, ":")
+		if !ok || strings.TrimSpace(key) != "name" {
+			continue
+		}
+		value = strings.TrimSpace(value)
+		value = strings.Trim(value, `"'`)
+		return value
 	}
-	return base
+	return ""
 }
 
-func isWindowsDriveRoot(s string) bool {
-	if len(s) != 2 || s[1] != ':' {
-		return false
-	}
-	return (s[0] >= 'a' && s[0] <= 'z') || (s[0] >= 'A' && s[0] <= 'Z')
-}
-
-// validateSkillName accepts non-empty names starting with a letter or
-// digit and containing only letters, digits, '-', '_', '.', and ':'.
-// Bare dotted version strings such as "0.3" or "1.2.3" are rejected.
-func validateSkillName(name string) string {
-	if name == "" || isBareVersionString(name) {
+func skillNameFromParentDir(path string) string {
+	dir := filepath.Base(filepath.Dir(path))
+	if dir == "." || dir == string(filepath.Separator) {
 		return ""
 	}
-	for i, r := range name {
-		isAlphaNum := unicode.IsLetter(r) || unicode.IsDigit(r)
-		if i == 0 {
-			if !isAlphaNum {
-				return ""
-			}
-			continue
-		}
-		if !isAlphaNum && r != '-' && r != '_' && r != '.' && r != ':' {
-			return ""
-		}
-	}
-	return name
-}
-
-// isBareVersionString reports whether s is a dotted numeric version
-// such as "0.3" or "1.2.3".
-func isBareVersionString(s string) bool {
-	hasDot := false
-	prevDot := false
-	for i := range len(s) {
-		c := s[i]
-		if c == '.' {
-			if i == 0 || i == len(s)-1 || prevDot {
-				return false
-			}
-			hasDot = true
-			prevDot = true
-			continue
-		}
-		if c < '0' || c > '9' {
-			return false
-		}
-		prevDot = false
-	}
-	return hasDot
+	return dir
 }

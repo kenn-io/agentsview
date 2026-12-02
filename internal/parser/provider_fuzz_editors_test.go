@@ -195,9 +195,9 @@ func placeAntigravityIDEFuzzInput(t *testing.T, root string, data []byte) {
 	defer db.Close()
 	createAntigravityStepTables(t, db)
 	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
-		0, 14, antigravityTestStepPayload(1779000000, "Add retries to the push loop"))
+		0, 14, agTestUserStep(1779000000, "Add retries to the push loop"))
 	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
-		1, 17, data)
+		1, 15, data)
 }
 
 // placeAntigravityCLIFuzzInput writes an Antigravity CLI conversation

@@ -49,6 +49,7 @@ func (e *Engine) applyRemoteRewritesContext(
 		p := applyIDPrefixToID(e.idPrefix, *s.ParserParentSessionID)
 		s.ParserParentSessionID = &p
 	}
+	s.LaunchedRuns = applyIDPrefixToIDs(e.idPrefix, s.LaunchedRuns)
 	for i := range msgs {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -101,8 +102,8 @@ func toDBMessages(pw pendingWrite, blocked map[string]bool) []db.Message {
 func toDBMessagesContext(
 	ctx context.Context, pw pendingWrite, blocked map[string]bool,
 ) ([]db.Message, error) {
-	return ingest.ConvertMessagesWithCwdContext(
-		ctx, pw.sess.ID, pw.sess.Agent, pw.sess.Cwd, pw.msgs, blocked,
+	return ingest.ConvertMessagesContext(
+		ctx, pw.sess.ID, pw.sess.Agent, pw.msgs, blocked,
 	)
 }
 

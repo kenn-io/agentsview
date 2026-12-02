@@ -278,7 +278,11 @@ func ForEachOpenCodeSessionMeta(
 			if err != nil {
 				return err
 			}
-			columns, joins := openCodeV2AggregateSQL(v2, false)
+			partRows, err := openCodePartRowsCached(ctx, db, dbPath)
+			if err != nil {
+				return err
+			}
+			columns, joins := openCodeV2AggregateSQL(v2, partRows, false)
 			watermark, counts, baseJoins := openCodeCompositeMtimeExpr, openCodeCompositeCountsExpr, openCodeCompositeMtimeJoins
 			if table == "session_v2" {
 				watermark, counts, baseJoins = openCodeSessionRowWatermarkExpr, openCodeV2BaseCountsExpr, openCodeSessionCompositeMtimeJoins
@@ -359,7 +363,11 @@ func openCodeSessionCompositeMtime(ctx context.Context,
 		if err != nil {
 			return 0, "", false, err
 		}
-		columns, _ := openCodeV2AggregateSQL(v2, true)
+		partRows, err := openCodePartRowsCached(ctx, db, dbPath)
+		if err != nil {
+			return 0, "", false, err
+		}
+		columns, _ := openCodeV2AggregateSQL(v2, partRows, true)
 		watermark, counts := openCodeSessionCompositeMtimeExpr, openCodeSessionCompositeCountsExpr
 		if table == "session_v2" {
 			watermark, counts = openCodeSessionRowWatermarkExpr, openCodeV2BaseCountsExpr
@@ -415,12 +423,19 @@ func openCodeSessionWatermark(ctx context.Context,
 		if err != nil {
 			return 0, false, err
 		}
+		partRows, err := openCodePartRowsCached(ctx, db, dbPath)
+		if err != nil {
+			return 0, false, err
+		}
 		watermark := openCodeSessionCompositeMtimeExpr
 		if table == "session_v2" {
 			watermark = openCodeSessionRowWatermarkExpr
 		}
 		if v2 != openCodeProjectionAbsent {
 			watermark = "MAX(" + watermark + ", COALESCE((SELECT MAX(time_updated) FROM session_message WHERE session_id = s.id), 0))"
+			if partRows {
+				watermark = "MAX(" + watermark + ", COALESCE((SELECT MAX(time_updated) FROM session_part WHERE session_id = s.id), 0))"
+			}
 		}
 		query = "SELECT " + watermark +
 			" FROM " + from + " s" + openCodeSessionCompositeMtimeJoins +
@@ -833,6 +848,8 @@ type openCodeSessionSchemaCacheEntry struct {
 	compositeOnce     bool
 	projectionFormat  openCodeProjectionFormat
 	v2Once            bool
+	hasPartRows       bool
+	partRowsOnce      bool
 	sessionTables     []string
 	hasTimeIdle       bool
 	hasMigrationState bool
@@ -1292,7 +1309,11 @@ func buildOpenCodeSessionContext(
 	var projected []ParsedMessage
 	var projectionHash string
 	if v2 != openCodeProjectionAbsent {
-		projected, _, projectionHash, err = loadOpenCodeV2Messages(ctx, db, s.id, cwd, v2)
+		partRows, err := openCodePartRowsCached(ctx, db, dbPath)
+		if err != nil {
+			return nil, nil, err
+		}
+		projected, _, projectionHash, err = loadOpenCodeV2Messages(ctx, db, s.id, cwd, v2, partRows)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1371,7 +1392,6 @@ func decodeOpenCodeMessageRowsContext(
 	parts map[string][]openCodePartRow,
 ) (parsed []ParsedMessage, hasUserOrAst bool, malformed int) {
 	ordinal := 0
-	var skillCache SkillResultCache
 	for _, m := range msgs {
 		var md openCodeMessageData
 		if json.Unmarshal([]byte(m.data), &md) != nil {
@@ -1401,7 +1421,7 @@ func decodeOpenCodeMessageRowsContext(
 		}
 
 		pm := buildOpenCodeMessage(
-			ctx, ordinal, m.id, role, m.timeCreated, msgParts, cwd, &skillCache,
+			ctx, ordinal, m.id, role, m.timeCreated, msgParts, cwd,
 		)
 		applyOpenCodeTokenUsage(&pm, md, m.data, msgParts, false)
 		applyOpenCodeRecordedCost(&pm, msgParts)
@@ -1415,19 +1435,6 @@ func decodeOpenCodeMessageRowsContext(
 
 		parsed = append(parsed, pm)
 		ordinal++
-	}
-	if skillCache.Len() > 0 {
-		for i := range parsed {
-			for j := range parsed[i].ToolCalls {
-				tc := &parsed[i].ToolCalls[j]
-				if tc.SkillName != "" {
-					continue
-				}
-				if name := skillCache.LookupForToolCallWithBase(tc.ToolName, tc.InputJSON, cwd); name != "" {
-					tc.SkillName = name
-				}
-			}
-		}
 	}
 	return parsed, hasUserOrAst, malformed
 }
@@ -1713,7 +1720,6 @@ func buildOpenCodeMessage(
 	timeCreatedMs int64,
 	parts []openCodePartRow,
 	cwd string,
-	skillCache *SkillResultCache,
 ) ParsedMessage {
 	var (
 		texts       []string
@@ -1732,7 +1738,7 @@ func buildOpenCodeMessage(
 			}
 		case "tool":
 			hasToolUse = true
-			tc := extractOpenCodeToolCall(ctx, p.data, cwd, skillCache)
+			tc := extractOpenCodeToolCall(ctx, p.data, cwd)
 			if tc.ToolName != "" {
 				toolCalls = append(toolCalls, tc)
 			}
@@ -1818,9 +1824,7 @@ type openCodeToolMetadata struct {
 	Interrupted bool `json:"interrupted"`
 }
 
-func extractOpenCodeToolCall(
-	ctx context.Context, data, cwd string, skillCache *SkillResultCache,
-) ParsedToolCall {
+func extractOpenCodeToolCall(ctx context.Context, data, cwd string) ParsedToolCall {
 	var d openCodeToolData
 	if err := json.Unmarshal([]byte(data), &d); err != nil {
 		return ParsedToolCall{}
@@ -1864,15 +1868,6 @@ func extractOpenCodeToolCall(
 		}
 	default:
 		skillName = inferOpenCodeSkillName(ctx, d.ToolName, inputJSON, cwd)
-	}
-	// OpenCode v1/SQLite tool calls store completed tool output in
-	// state.output without retaining it on ResultEvents. Inspect it
-	// transiently as a frontmatter fallback for unnamed SKILL.md reads.
-	if skillName == "" && stateValid && state.Status == "completed" && !isFailure &&
-		d.ToolName != "invalid" && strings.Contains(inputJSON, "SKILL.md") {
-		if output := gjson.GetBytes(d.State, "output").Str; output != "" {
-			skillName, _ = skillCache.ResolveToolCallWithBase(d.ToolName, inputJSON, cwd, output)
-		}
 	}
 
 	tc := ParsedToolCall{

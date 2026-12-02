@@ -2109,8 +2109,9 @@ agentsview export sessions [flags]
 | --------------------- | ------- | --------------------------------------------------------- |
 | `--format`            | `json`  | Output format: `json` or `ndjson`                         |
 | `--limit`             | `500`   | Maximum sessions to return; max `db.MaxSessionLimit`      |
+| `--schema-version`    | `7`     | Session export schema version (`7` or `8`)                |
 | `--cursor`            |         | Opaque cursor from a previous response                    |
-| `--all`               | `false` | Export every eligible page as one output stream           |
+| `--all`               | `false` | Export every eligible page as one output stream (schema 7 only) |
 | `--wait`              | `false` | Wait for project identification                           |
 | `--project`           |         | Filter by exact project name                              |
 | `--exclude-project`   |         | Exclude sessions from the given project                   |
@@ -2517,6 +2518,14 @@ The SessionStart hook refreshes memory and links runs to their launching
 session on Linux and Windows. Parent linking on macOS is unverified. Codex
 launchers link to the thread. Codex requires you to trust a new hook in
 `/hooks`.
+
+Without the hook, sync links a `codex exec` or `claude -p` run to the session
+whose shell call started it when that same call shows the run's session ID: the
+`session id:` line or `thread.started` event Codex prints, or a `--session-id`
+or JSON `session_id` from Claude. A call that starts several runs or shows
+conflicting IDs links nothing, an ID that appears only in another call's output
+links nothing, a resumed run (`codex exec resume`, `claude --resume` or
+`--continue`) links nothing, and a link the hook recorded stays.
 
 A ClickHouse sidebar hides automated launched runs.
 

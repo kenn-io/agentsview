@@ -3,7 +3,6 @@ package ingest
 import (
 	"context"
 	"slices"
-	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -242,21 +241,9 @@ func reconcileClaudePersistedToolResults(
 	// call is only re-blanked: its length was set by the first pass, which
 	// saw every event, and recomputing from the now-blank events would
 	// overwrite it with the restored event's length.
-	var finalResults map[*db.ToolCall]finalSkillResult
 	for _, pos := range touched {
 		call := &candidate.Messages[pos.mi].ToolCalls[pos.ci]
 		if options.BlockedResultCategories[call.Category] {
-			if call.SkillName == "" && strings.Contains(call.InputJSON, "SKILL.md") {
-				if summary, err := SummarizeToolResultEventsContext(ctx, call.ResultEvents); err == nil {
-					if finalResults == nil {
-						finalResults = make(map[*db.ToolCall]finalSkillResult)
-					}
-					finalResults[call] = finalSkillResult{
-						content: summary,
-						errored: latestToolResultEventErrored(call.ResultEvents),
-					}
-				}
-			}
 			call.ResultContent = ""
 			for k := range call.ResultEvents {
 				call.ResultEvents[k].Content = ""
@@ -264,13 +251,10 @@ func reconcileClaudePersistedToolResults(
 			continue
 		}
 		if err := pairToolCallResultSummaryContext(
-			ctx, call, options.BlockedResultCategories, true, &finalResults,
+			ctx, call, options.BlockedResultCategories,
 		); err != nil {
 			return HistoryResult{}, err
 		}
-	}
-	if len(finalResults) > 0 {
-		resolveAndBackfillSkillFallbacks(candidate.Messages, finalResults, candidate.Session.Cwd)
 	}
 	result.Candidate = candidate
 	result.Action = HistoryMerge
