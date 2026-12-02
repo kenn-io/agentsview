@@ -108,7 +108,7 @@ client sees these tools:
 | `get_tool_usage`              | Count tool calls by category, agent, and tool name                                                        |
 | `get_quality_signals`         | Show health grades, outcomes, failures, and example sessions                                              |
 | `get_term_trends`             | Legacy term-frequency counts over time, kept for agent harnesses                                          |
-| `agentsview.skills`           | List and read the bundled conversation-history guide                                                      |
+| `agentsview_skills`           | List and read the bundled conversation-history guide                                                      |
 | `search_docs`                 | Search the AgentsView guides bundled with this version                                                    |
 | `get_friction_digest`         | Read a dated Friction Log digest as Markdown or the summary object                                        |
 | `list_friction_patterns`      | List recurring friction patterns ranked by occurrences                                                    |
@@ -144,7 +144,7 @@ tool results.
 With Docbank and every optional tool enabled, the full tool list is about 97 KB.
 `TestNewServer_CatalogFitsBudget` fails if it grows past 98 KB.
 
-Call `agentsview.skills` with `{}` to list the bundled guides, or with
+Call `agentsview_skills` with `{}` to list the bundled guides, or with
 `{"name":"agentsview-finding-history"}` to read the conversation-history
 workflow. The tool serves fixed shipped text without reading paths, querying the
 archive, or executing the guide. It is available in both profiles.
@@ -165,7 +165,7 @@ focused profile instead:
 }
 ```
 
-This profile exposes `agentsview.skills`, `get_memory_status`, `search_content`,
+This profile exposes `agentsview_skills`, `get_memory_status`, `search_content`,
 `get_messages`, and `get_compaction_summaries`. `get_memory_status` reports the
 authenticated archive backend, read-only mode, server version, lexical
 availability, semantic generation coverage, and whether per-source freshness
