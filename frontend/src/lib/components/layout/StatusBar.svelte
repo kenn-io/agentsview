@@ -327,6 +327,7 @@
         aria-controls={openRemote?.host === host.host ? REMOTE_PANEL_ID : undefined}
         onclick={() => toggleRemoteHost(host.host)}
       >
+        <span class="sync-error remote-sync-label">{m.status_bar_sync_failed()}</span>
         <span class="sync-error remote-sync-error">{host.text}</span>
       </button>
     {/each}
@@ -426,8 +427,24 @@
     cursor: pointer;
   }
 
-  .remote-sync-trigger:hover .remote-sync-error {
-    text-decoration: underline;
+  .remote-sync-trigger:hover {
+    box-shadow: inset 0 -1px var(--accent-red);
+  }
+
+  .remote-sync-label {
+    display: none;
+  }
+
+  @media (max-width: 760px) {
+    .remote-sync-trigger {
+      gap: var(--space-2);
+      min-width: 14em;
+    }
+
+    .remote-sync-label {
+      display: inline;
+      flex: none;
+    }
   }
 
   .remote-sync-detail {
@@ -435,6 +452,7 @@
     z-index: var(--z-popover);
     width: max-content;
     max-width: min(24rem, calc(100vw - 16px));
+    box-shadow: var(--shadow-sm);
     padding: var(--space-4) var(--space-5);
     color: var(--text-primary);
     font-size: var(--font-size-sm);
