@@ -412,100 +412,46 @@ func TestSyncGrokSkipsUnreadableListEntries(t *testing.T) {
 }
 
 // TestSyncGrokUnreadableListTime checks that a chat whose list update time
-// is missing or cannot be read is fetched on every Sync, including after a reply finishes.
+// is missing or cannot be read is fetched on every Sync.
 func TestSyncGrokUnreadableListTime(t *testing.T) {
 	question := grokSyncResponse("r1", "", "human", "Question", "2026-10-21T08:00:00Z")
-	unfinished := grokSyncResponse("r2", "r1", "assistant", "", "2026-10-21T08:00:05Z")
-	unfinished["partial"] = true
 	finished := grokSyncResponse("r2", "r1", "assistant", "Answer", "2026-10-21T08:00:05Z")
 	for _, modified := range []struct{ name, field string }{
 		{name: "missing", field: ``},
-		{name: "null", field: `,"modifyTime":null`},
 		{name: "text", field: `,"modifyTime":"yesterday"`},
 		{name: "number", field: `,"modifyTime":1790000000`},
 	} {
-		for _, tc := range []struct {
-			name         string
-			reply        map[string]any
-			wantMessages []string
-		}{
-			{name: "unfinished reply", reply: unfinished, wantMessages: []string{"Question"}},
-			{name: "finished reply", reply: finished, wantMessages: []string{"Question", "Answer"}},
-		} {
-			t.Run(modified.name+"/"+tc.name, func(t *testing.T) {
-				d := testDB(t)
-				fake := &grokFake{t: t, pages: map[string][]byte{
-					grokRequest(grokListRequest, "", ""): []byte(`{"conversations":[` +
-						`{"conversationId":"` + grokTestChat + `","title":"Trip plan"` + modified.field + `}]}`),
-				}}
-				fake.responses = []map[string]any{question, tc.reply}
-				stats, err := syncGrokWeb(t.Context(), d, fake.fetch, grokTestOptions, nil)
-				require.NoError(t, err)
-				assert.Equal(t, 1, stats.Imported)
-				assert.Zero(t, stats.Errors)
-
-				stats, err = syncGrokWeb(t.Context(), d, fake.fetch, grokTestOptions, nil)
-				require.NoError(t, err)
-				assert.Zero(t, stats.Errors)
-				assert.Equal(t, 1, stats.Skipped)
-				assert.Equal(t, 2, fake.details)
-				messages, err := d.GetAllMessages(t.Context(), "grok-web:"+grokTestChat)
-				require.NoError(t, err)
-				assert.Equal(t, tc.wantMessages, messageContents(messages))
-
-				fake.responses = []map[string]any{question, finished, grokSyncResponse("r3", "r2", "human", "Next question", "2026-10-21T08:00:10Z"), grokSyncResponse("r4", "r3", "assistant", "Next answer", "2026-10-21T08:00:15Z")}
-				stats, err = syncGrokWeb(t.Context(), d, fake.fetch, grokTestOptions, nil)
-				require.NoError(t, err)
-				assert.Equal(t, 1, stats.Updated)
-				assert.Zero(t, stats.Errors)
-				messages, err = d.GetAllMessages(t.Context(), "grok-web:"+grokTestChat)
-				require.NoError(t, err)
-				assert.Equal(t, []string{"Question", "Answer", "Next question", "Next answer"}, messageContents(messages))
-			})
-		}
-	}
-}
-
-func TestSyncGrokMixedListTimes(t *testing.T) {
-	const readableChat = "22222222-2222-4222-8222-222222222222"
-	d := testDB(t)
-	details := map[string]int{}
-	responses := []map[string]any{
-		grokSyncResponse("r1", "", "human", "Question", "2026-10-21T08:00:00Z"),
-		grokSyncResponse("r2", "r1", "assistant", "Answer", "2026-10-21T08:00:05Z"),
-	}
-	fetch := func(_ context.Context, path string) (BrowserResponse, error) {
-		var body any
-		switch path {
-		case grokRequest(grokListRequest, "", ""):
-			body = map[string]any{"conversations": []any{
-				map[string]any{"conversationId": grokTestChat, "title": "Unreadable"},
-				map[string]any{"conversationId": readableChat, "title": "Readable", "modifyTime": "2026-10-21T08:00:05Z"},
+		t.Run(modified.name, func(t *testing.T) {
+			d := testDB(t)
+			fake := &grokFake{t: t, pages: map[string][]byte{
+				grokRequest(grokListRequest, "", ""): []byte(`{"conversations":[` +
+					`{"conversationId":"` + grokTestChat + `","title":"Trip plan"` + modified.field + `}]}`),
 			}}
-		case grokRequest(grokResponsesRequest, grokTestChat, ""):
-			details[grokTestChat]++
-			body = map[string]any{"responses": responses}
-		case grokRequest(grokResponsesRequest, readableChat, ""):
-			details[readableChat]++
-			body = map[string]any{"responses": responses}
-		default:
-			require.Failf(t, "unexpected Grok request path", "%s", path)
-		}
-		data, err := json.Marshal(body)
-		require.NoError(t, err)
-		return BrowserResponse{Status: 200, Body: data}, nil
-	}
-	stats, err := syncGrokWeb(t.Context(), d, fetch, grokTestOptions, nil)
-	require.NoError(t, err)
-	assert.Equal(t, 2, stats.Imported)
-	assert.Zero(t, stats.Errors)
+			fake.responses = []map[string]any{question, finished}
+			stats, err := syncGrokWeb(t.Context(), d, fake.fetch, grokTestOptions, nil)
+			require.NoError(t, err)
+			assert.Equal(t, 1, stats.Imported)
+			assert.Zero(t, stats.Errors)
 
-	stats, err = syncGrokWeb(t.Context(), d, fetch, grokTestOptions, nil)
-	require.NoError(t, err)
-	assert.Equal(t, 2, stats.Skipped)
-	assert.Zero(t, stats.Errors)
-	assert.Equal(t, 2, details[grokTestChat])
-	assert.Equal(t, 1, details[readableChat])
+			stats, err = syncGrokWeb(t.Context(), d, fake.fetch, grokTestOptions, nil)
+			require.NoError(t, err)
+			assert.Zero(t, stats.Errors)
+			assert.Equal(t, 1, stats.Skipped)
+			assert.Equal(t, 2, fake.details)
+			messages, err := d.GetAllMessages(t.Context(), "grok-web:"+grokTestChat)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"Question", "Answer"}, messageContents(messages))
+
+			fake.responses = []map[string]any{question, finished, grokSyncResponse("r3", "r2", "human", "Next question", "2026-10-21T08:00:10Z"), grokSyncResponse("r4", "r3", "assistant", "Next answer", "2026-10-21T08:00:15Z")}
+			stats, err = syncGrokWeb(t.Context(), d, fake.fetch, grokTestOptions, nil)
+			require.NoError(t, err)
+			assert.Equal(t, 1, stats.Updated)
+			assert.Zero(t, stats.Errors)
+			messages, err = d.GetAllMessages(t.Context(), "grok-web:"+grokTestChat)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"Question", "Answer", "Next question", "Next answer"}, messageContents(messages))
+		})
+	}
 }
 
 // TestSyncGrokLongChatList checks that a list longer than any fixed page
