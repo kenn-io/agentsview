@@ -124,11 +124,21 @@ func TestBackfillUnreadableEmptyRootCannotComplete(t *testing.T) {
 	}
 	root := t.TempDir()
 	store, spec := backfillFixture(t, root)
+	laterRoot := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(laterRoot, "later.jsonl"), []byte("fixture\n"), 0o600))
+	later := newAuditProvider(laterRoot)
+	later.Def.Type = parser.AgentCodex
+	configured, err := store.ResolveConfiguredRoot(t.Context(), parser.AgentCodex, laterRoot)
+	require.NoError(t, err)
+	spec.Providers = append(spec.Providers, parser.AgentCodex)
+	spec.Roots = append(spec.Roots, rawcheckpoint.BackfillSelection{Provider: parser.AgentCodex, ConfiguredRootID: configured.ID})
+
 	require.NoError(t, os.Chmod(root, 0))
 	t.Cleanup(func() { require.NoError(t, os.Chmod(root, 0o700)) })
-	p, err := RunBackfill(t.Context(), store, rawcapture.New(store), rawupload.New(store, &recordingRawUploadTransport{}, "device-a"), BackfillOptions{Spec: spec, Providers: []parser.Provider{newAuditProvider(root)}, BatchSize: 1})
+	p, err := RunBackfill(t.Context(), store, rawcapture.New(store), rawupload.New(store, &recordingRawUploadTransport{}, "device-a"), BackfillOptions{Spec: spec, Providers: []parser.Provider{newAuditProvider(root), later}, BatchSize: 1})
 	require.Error(t, err)
 	require.False(t, p.Complete)
+	require.Zero(t, later.streamCalls, "an unavailable selected root stops the backfill")
 }
 
 func TestBackfillEarlierChangedCandidateRemainsIncomplete(t *testing.T) {

@@ -59,8 +59,18 @@ type ProviderConfig struct {
 	// RawCaptureProjectDirs preserves registry-derived project paths when a
 	// finite backfill rebuilds providers from its saved data directories.
 	RawCaptureProjectDirs map[string]string
-	Roots                 []string
-	Machine               string
+	// RawCaptureHermesProfilesContainerRoots preserves Hermes profile-container
+	// semantics when a backfill rebuilds a provider from canonical roots.
+	RawCaptureHermesProfilesContainerRoots map[string]bool
+	// RawCaptureHermesSpellings makes Hermes take each root's role from the
+	// root string itself (explicit state.db, bare sessions or plain home) and a
+	// linked profiles container's role from the spelling in MetadataDirs, which
+	// configuration resolved away. A bare sessions root that links to another
+	// directory inside its home also watches that home's database. Raw sync
+	// sets it at runtime; local sync keeps its resolved roots.
+	RawCaptureHermesSpellings bool
+	Roots                     []string
+	Machine                   string
 	// StableSourceSnapshots reports that source files cannot change during
 	// parsing. Bounded capture enables it after copying quiescent transcripts
 	// so providers can classify an invalid end-of-file record as durable.
@@ -88,6 +98,7 @@ func (cfg ProviderConfig) Clone() ProviderConfig {
 	cfg.Roots = cfg.RootsCopy()
 	cfg.MetadataDirs = cloneMetadataDirs(cfg.MetadataDirs)
 	cfg.RawCaptureProjectDirs = maps.Clone(cfg.RawCaptureProjectDirs)
+	cfg.RawCaptureHermesProfilesContainerRoots = maps.Clone(cfg.RawCaptureHermesProfilesContainerRoots)
 	cfg.SourceMachines = maps.Clone(cfg.SourceMachines)
 	return cfg
 }
@@ -800,6 +811,7 @@ func watchRootMetadata(roots []WatchRoot) []WatchRoot {
 		out = append(out, WatchRoot{
 			Path:             root.Path,
 			Recursive:        root.Recursive,
+			Optional:         root.Optional,
 			MaxDepth:         root.MaxDepth,
 			ExtraDirectories: append([]string(nil), root.ExtraDirectories...),
 			DebounceKey:      root.DebounceKey,
@@ -815,6 +827,10 @@ func watchRootMetadata(roots []WatchRoot) []WatchRoot {
 type WatchRoot struct {
 	Path      string
 	Recursive bool
+	// Optional roots remain watched but do not make an audit incomplete while
+	// the path is absent. Providers use this for directories that may be created
+	// after an archive or home becomes available.
+	Optional bool
 	// MaxDepth limits a recursive root to directories at most MaxDepth
 	// levels below Path; zero means no limit. Set it when a provider reads
 	// only a fixed depth under a root whose deeper subtrees it never

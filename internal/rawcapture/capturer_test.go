@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1461,7 +1462,8 @@ func TestCapturerPreservesAndSanitizesObservationIOErrors(t *testing.T) {
 }
 
 func TestAssessCaptureSanitizesOpenFileErrors(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "session.jsonl")
+	root := t.TempDir()
+	path := filepath.Join(root, "session.jsonl")
 	require.NoError(t, os.WriteFile(path, []byte("one\n"), 0o600))
 	file, err := os.Open(path)
 	require.NoError(t, err)
@@ -1470,18 +1472,26 @@ func TestAssessCaptureSanitizesOpenFileErrors(t *testing.T) {
 	identity := stableFileIdentity(file, info)
 	require.NotEmpty(t, identity)
 	require.NoError(t, file.Close())
+	rootHandle, err := os.OpenRoot(root)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, rootHandle.Close()) })
+	want := syscall.EIO
+	capturer := &Capturer{files: defaultFileOperations()}
+	capturer.files.openRoot = func(*os.Root, string) (*os.File, error) {
+		return nil, &os.PathError{Op: "open", Path: path, Err: want}
+	}
 	observed := []observedCaptureEntry{{
 		planned: parser.RawCaptureEntry{Path: "session.jsonl", Appendable: true},
-		file:    file, info: info, identity: identity,
+		root:    rootHandle, relative: "session.jsonl", info: info, identity: identity,
 	}}
 	base := rawcheckpoint.CaptureBaseState{Entries: []rawcheckpoint.CapturedEntry{{
 		Path: "session.jsonl", Length: info.Size(), FileIdentity: identity,
 		PrefixSHA256: strings.Repeat("a", 64), Appendable: true,
 	}}}
 
-	_, err = (&Capturer{}).assessCapture(t.Context(), observed, info.Size(), base, true)
+	_, err = capturer.assessCapture(t.Context(), observed, info.Size(), base, true)
 
-	require.Error(t, err)
+	require.ErrorIs(t, err, want)
 	assert.NotContains(t, err.Error(), path)
 	assert.Contains(t, err.Error(), `session.jsonl`)
 }
@@ -1590,6 +1600,51 @@ func TestCapturerRejectsFullReplacementOutsideManifestLimits(t *testing.T) {
 	_, ok, readErr := store.NextGeneration(t.Context())
 	require.NoError(t, readErr)
 	assert.False(t, ok)
+}
+
+func TestCapturerRejectsOversizedCanonicalManifestWithoutFailing(t *testing.T) {
+	store, _ := openCapturerTestStore(t, 1<<20)
+	provider, source, _ := captureFileProvider(t, "one\n")
+	capturer := New(store)
+	capturer.manifestLimits = rawsync.DefaultManifestLimits()
+	capturer.manifestLimits.MaxCanonicalBytes = 64
+	var logged strings.Builder
+	previous := log.Writer()
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(previous) })
+
+	result, err := capturer.Capture(t.Context(), provider, source)
+
+	require.NoError(t, err)
+	assert.Equal(t, StatusRejected, result.Status)
+	assert.Empty(t, result.CaptureID)
+	require.NotEmpty(t, result.Source.SourceKey)
+	assert.Contains(t, logged.String(), result.Source.SourceKey)
+	assert.Contains(t, logged.String(), "split it into smaller sources")
+	assert.Contains(t, logged.String(), "canonical manifest exceeds 64 bytes")
+	_, queued, readErr := store.NextGeneration(t.Context())
+	require.NoError(t, readErr)
+	assert.False(t, queued, "a rejected source is never queued")
+	usage, readErr := store.OutboxUsage(t.Context())
+	require.NoError(t, readErr)
+	assert.Zero(t, usage.ReservedBytes, "the reservation is released")
+}
+
+func TestCapturerCleanupFailureOverridesRejectedManifest(t *testing.T) {
+	store, _ := openCapturerTestStore(t, 1<<20)
+	provider, source, _ := captureFileProvider(t, "one\n")
+	capturer := New(store)
+	capturer.manifestLimits = rawsync.DefaultManifestLimits()
+	capturer.manifestLimits.MaxCanonicalBytes = 64
+	wantCleanup := errors.New("cleanup failed")
+	capturer.discardObjects = func(context.Context, []rawsync.ObjectRef) error {
+		return wantCleanup
+	}
+
+	result, err := capturer.Capture(t.Context(), provider, source)
+
+	require.ErrorIs(t, err, wantCleanup)
+	assert.Equal(t, Result{}, result)
 }
 
 func uploadCanonicalBytes(

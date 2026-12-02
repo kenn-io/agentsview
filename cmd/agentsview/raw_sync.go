@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/rawcapture"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
 	"go.kenn.io/agentsview/internal/rawclient"
@@ -458,10 +459,65 @@ func rawSyncProviderConfig(cfg config.Config, agent parser.AgentType) (parser.Pr
 		}
 		roots[index] = absoluteRoot
 	}
+	if agent == parser.AgentHermes {
+		roots = hermesRawSyncRoots(roots, cfg.ProviderMetadata[agent])
+	}
 	return parser.ProviderConfig{
 		Roots: roots, Machine: cfg.InstallationID,
-		SourceMachines: cfg.SourceMachines[agent],
+		SourceMachines:            cfg.SourceMachines[agent],
+		RawCaptureHermesSpellings: agent == parser.AgentHermes,
 	}, nil
+}
+
+// hermesRawSyncRoots restores, per recorded spelling, the selector that
+// configuration resolved away, so each role has its own string. A .../state.db
+// stays that file under its resolved parent (an unresolvable parent keeps the
+// spelling). A bare .../sessions linking outside its home selects the home's
+// state.db; one inside stays <home>/sessions, link leaf kept. A container that
+// collides with a real bare sessions root keeps its lexical selector. Any other
+// spelling keeps the resolved root unless that string would read as another
+// role, and then selects <root>/state.db. Local parsing keeps configured roots.
+func hermesRawSyncRoots(roots []string, spellings map[string][]string) []string {
+	out := make([]string, 0, len(roots))
+	add := func(root string) {
+		if !slices.Contains(out, root) {
+			out = append(out, root)
+		}
+	}
+	for _, root := range roots {
+		names := spellings[root]
+		if len(names) == 0 {
+			add(root)
+			continue
+		}
+		containerSpelled := slices.ContainsFunc(names, parser.IsHermesProfilesContainerPath)
+		collides := parser.HermesRawContainerCollides(root, names)
+		for _, spelling := range names {
+			name := filepath.Base(spelling)
+			home, err := pathutil.ResolveAbsolute(filepath.Dir(spelling))
+			switch {
+			case name == "state.db" && err != nil:
+				add(spelling)
+			case name == "state.db",
+				name == "sessions" && err == nil && !parser.RawCapturePathWithin(home, root):
+				// The selector keeps this directory as the home, named sessions or not.
+				add(filepath.Join(home, "state.db"))
+			case name == "sessions" && err == nil,
+				collides && parser.IsHermesProfilesContainerPath(spelling):
+				// Bare: the parent is the home. A colliding container keeps its
+				// lexical selector, since a real bare sessions dir selects root.
+				add(parser.HermesRawSelector(spelling))
+			case name == "sessions" || parser.IsHermesProfilesContainerPath(spelling):
+				add(root)
+			case containerSpelled || parser.IsHermesProfilesContainerPath(root) ||
+				filepath.Base(root) == "sessions" || filepath.Base(root) == "state.db":
+				add(filepath.Join(root, "state.db"))
+			default:
+				add(root)
+			}
+		}
+	}
+	return out
 }
 
 func rawSyncFilesystemRoots(roots []string) []string {
