@@ -50,20 +50,6 @@ func isRemoteRefusal(err error) bool {
 // summary instead. Unrecognized errors collapse to the generic
 // message rather than leaking their text.
 func FailureSummary(err error) string {
-	summary := failureSummary(err)
-	if len(cleanupRetriers(err)) > 0 {
-		if _, ok := errors.AsType[*PendingCleanupError](err); ok {
-			return summary
-		}
-		if cleanup, ok := errors.AsType[*PreparedCleanupError](err); ok && cleanup.primary != nil && !errors.Is(cleanup.primary, context.Canceled) {
-			return FailureSummary(cleanup.primary) + "; remote sync cleanup failed"
-		}
-		return "remote sync cleanup failed"
-	}
-	return summary
-}
-
-func failureSummary(err error) string {
 	const generic = "remote sync failed"
 	if err == nil {
 		return generic
@@ -71,6 +57,12 @@ func failureSummary(err error) string {
 	if _, ok := errors.AsType[*PendingCleanupError](err); ok {
 		return "remote sync blocked: cleanup from an earlier sync " +
 			"still owns resources"
+	}
+	if len(cleanupRetriers(err)) > 0 {
+		if cleanup, ok := errors.AsType[*PreparedCleanupError](err); ok && cleanup.primary != nil && !errors.Is(cleanup.primary, context.Canceled) {
+			return FailureSummary(cleanup.primary) + "; remote sync cleanup failed"
+		}
+		return "remote sync cleanup failed"
 	}
 	if summary, ok := errors.AsType[failureSummaryError](err); ok {
 		return summary.FailureSummary()
