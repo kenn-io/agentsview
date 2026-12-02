@@ -65,7 +65,7 @@ func applyCursorPending(pending string, start, end time.Time) (time.Time, time.T
 	if startErr != nil || endErr != nil {
 		return start, end, time.Time{}, time.Time{}, time.Time{}
 	}
-	if pendingEnd.Add(time.Millisecond).Before(start) || end.Add(time.Millisecond).Before(pendingStart) {
+	if pendingEnd.Add(time.Millisecond).Before(start) {
 		return start, end, pendingStart, pendingEnd, pendingEnd.Add(time.Millisecond)
 	}
 	if pendingStart.Before(start) {
@@ -84,33 +84,8 @@ func saveCursorPending(ctx context.Context, database *db.DB, key string, start, 
 	return database.SetSyncState(ctx, key, start.UTC().Format(time.RFC3339Nano)+","+end.Add(-time.Millisecond).UTC().Format(time.RFC3339Nano))
 }
 
-func finishCursorPending(ctx context.Context, database *db.DB, key string, end, pendingEnd time.Time) error {
-	if pendingEnd.After(end) {
-		return saveCursorPendingFuture(ctx, database, key, end, pendingEnd)
-	}
-	return database.DeleteSyncState(ctx, key)
-}
-
-func saveCursorPendingFuture(ctx context.Context, database *db.DB, key string, start, end time.Time) error {
-	if err := saveCursorPending(ctx, database, key, start, end, end); err != nil {
-		return err
-	}
-	return cursorPendingFutureError()
-}
-
 func cursorPendingFutureError() error {
 	return withCLIHint(errors.New("Cursor account attribution has hours awaiting a later clock time"), "rerun the same command to finish account attribution")
-}
-
-func cursorClosedWindowEnd(start, end, pendingEnd, closedThrough time.Time) (time.Time, error) {
-	windowEnd := end.Add(time.Millisecond)
-	if windowEnd.After(closedThrough) {
-		windowEnd = closedThrough
-	}
-	if !start.Before(windowEnd) && pendingEnd.After(windowEnd) {
-		return windowEnd, cursorPendingFutureError()
-	}
-	return windowEnd, nil
 }
 
 func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
@@ -177,46 +152,12 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 }
 
 func runCursorPendingWindows(ctx context.Context, cfg UsageCursorConfig, database *db.DB, apiKey, email, userID, key string, start, end, pendingStart, pendingLast, pendingEnd, closedThrough time.Time, loc *time.Location) error {
-	extraKey := key + ":later"
-	if !pendingStart.IsZero() && pendingStart.After(end) {
-		later, err := database.GetSyncState(ctx, extraKey)
-		if err != nil {
-			return err
-		}
-		if later != "" {
-			return cursorPendingFutureError()
-		}
-		if err := saveCursorPending(ctx, database, extraKey, pendingStart, pendingEnd, pendingEnd); err != nil {
-			return err
-		}
-		pendingStart, pendingEnd = time.Time{}, time.Time{}
-	}
 	if !pendingStart.IsZero() {
 		if err := runCursorUsageWindow(ctx, cfg, database, apiKey, email, userID, key, pendingStart, pendingLast, pendingEnd, closedThrough, loc); err != nil {
 			return err
 		}
 	}
-	if err := runCursorUsageWindow(ctx, cfg, database, apiKey, email, userID, key, start, end, pendingEnd, closedThrough, loc); err != nil {
-		return err
-	}
-	if key == "" {
-		return nil
-	}
-	later, err := database.GetSyncState(ctx, extraKey)
-	if err != nil || later == "" {
-		return err
-	}
-	if err := database.SetSyncState(ctx, key, later); err != nil {
-		return err
-	}
-	if err := database.DeleteSyncState(ctx, extraKey); err != nil {
-		return err
-	}
-	_, _, laterStart, laterLast, laterEnd := applyCursorPending(later, start, end)
-	if laterStart.IsZero() {
-		return cursorPendingFutureError()
-	}
-	return runCursorUsageWindow(ctx, cfg, database, apiKey, email, userID, key, laterStart, laterLast, laterEnd, closedThrough, loc)
+	return runCursorUsageWindow(ctx, cfg, database, apiKey, email, userID, key, start, end, pendingEnd, closedThrough, loc)
 }
 
 func runCursorUsageWindow(ctx context.Context, cfg UsageCursorConfig, database *db.DB, apiKey, email, userID, pendingKey string, start, end, pendingEnd, closedThrough time.Time, loc *time.Location) error {
@@ -258,9 +199,12 @@ func runCursorUsageWindow(ctx context.Context, cfg UsageCursorConfig, database *
 			fmt.Fprintf(os.Stdout, "Imported %d events; skipped account reporting until the archive rebuild finishes. Rerun this sync then.\n", len(rows))
 			return nil
 		}
-		windowEnd, err := cursorClosedWindowEnd(start, end, pendingEnd, closedThrough)
-		if err != nil {
-			return err
+		windowEnd := end.Add(time.Millisecond)
+		if windowEnd.After(closedThrough) {
+			windowEnd = closedThrough
+		}
+		if !start.Before(windowEnd) && pendingEnd.After(windowEnd) {
+			return cursorPendingFutureError()
 		}
 		if start.Before(windowEnd) {
 			if err := saveCursorPending(ctx, database, pendingKey, start, windowEnd, pendingEnd); err != nil {
@@ -376,7 +320,13 @@ func runCursorUsageWindow(ctx context.Context, cfg UsageCursorConfig, database *
 			if err := database.RecordCursorAccountPoll(ctx, byUser, polledAt, covered); err != nil {
 				return err
 			}
-			if err := finishCursorPending(ctx, database, pendingKey, windowEnd, pendingEnd); err != nil {
+			if pendingEnd.After(windowEnd) {
+				if err := saveCursorPending(ctx, database, pendingKey, windowEnd, pendingEnd, pendingEnd); err != nil {
+					return err
+				}
+				return cursorPendingFutureError()
+			}
+			if err := database.DeleteSyncState(ctx, pendingKey); err != nil {
 				return err
 			}
 		}
