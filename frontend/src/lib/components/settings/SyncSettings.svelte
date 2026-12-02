@@ -201,5 +201,11 @@
       white-space: normal;
       line-height: 1.2;
     }
+
+    /* Below the 340px cap, even out the lines so the last word isn't
+       left alone on its own line. */
+    .setting-hint {
+      text-wrap: balance;
+    }
   }
 </style>
