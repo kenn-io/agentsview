@@ -6508,6 +6508,10 @@ func (e *Engine) syncAllLocked(
 	if ctx.Err() != nil {
 		return SyncStats{Aborted: true}
 	}
+	if err := e.db.RemoveRetiredToolSubstringIndex(ctx); err != nil {
+		cause := fmt.Sprintf("removing retired tool search index: %v", err)
+		return SyncStats{Aborted: true, Warnings: []string{cause}, abortCause: cause}
+	}
 	e.invalidateNativeTitleCache(nil)
 	ctx, closeProviderCache, err := e.withProviderFingerprintCache(ctx, nil)
 	if err != nil {

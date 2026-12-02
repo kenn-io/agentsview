@@ -1455,6 +1455,7 @@ func TestToolSubstringUpgradeUnaffectedSessions(t *testing.T) {
 		}
 		return advanceDataVersion(ctx, tx, 194)
 	}))
+	require.NoError(t, d.RemoveRetiredToolSubstringIndex(ctx))
 	assert.True(t, hasToolSubstringIndex(ctx, d.getReader()))
 	require.NoError(t, d.CompleteScopedUpgrade(ctx))
 	assert.True(t, hasToolSubstringIndex(ctx, d.getReader()))
