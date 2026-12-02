@@ -1589,3 +1589,26 @@ func nonEmptyLines(s string) []string {
 	}
 	return lines
 }
+
+func TestExportDayDuringLockedSchemaUpgradeSaysToWait(t *testing.T) {
+	dir := testDataDir(t)
+	path := filepath.Join(dir, "sessions.db")
+	require.NoError(t, seedExportSessionsArchiveAt(t, path).Close())
+	raw, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, raw.Close()) })
+	_, err = raw.ExecContext(t.Context(), "ALTER TABLE session_project_identity_snapshots DROP COLUMN recorded_git_remote; PRAGMA user_version=129")
+	require.NoError(t, err)
+	tx, err := raw.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tx.Rollback() })
+	_, err = tx.ExecContext(t.Context(), "UPDATE archive_metadata SET value=value")
+	require.NoError(t, err)
+	holdExternalDaemonStartLock(t, dir)
+	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "day", "2026-06-01")
+	require.Error(t, err)
+	assert.Empty(t, stdout)
+	assert.Contains(t, err.Error(), "database is locked")
+	assert.Contains(t, err.Error(), "AgentsView is starting and upgrading this archive")
+	assert.NotContains(t, err.Error(), "daemon restart")
+}

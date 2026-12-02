@@ -286,10 +286,23 @@ func writeConversationExportError(command *cobra.Command, cause error) error {
 		code, result.Error = conversationRevisionChangedExitCode, "revision_changed"
 		result.Message = "this message revision was superseded; read the next changes cycle for its current state"
 	default:
-		return schemaUpgradeHint(cause)
+		return conversationUpgradeHint(command, cause)
 	}
 	if err := json.MarshalEncode(jsontext.NewEncoder(command.ErrOrStderr()), result); err != nil {
 		return err
 	}
 	return withSilentExitCode(cause, code)
+}
+
+// conversationUpgradeHint adds advice to schema errors that do not already carry it.
+func conversationUpgradeHint(command *cobra.Command, cause error) error {
+	_, hinted := errors.AsType[upgradeHintedError](cause)
+	if !db.IsSchemaUpgradeRequired(cause) || hinted {
+		return cause
+	}
+	cfg, err := config.LoadPFlagsFor(command.Flags(), config.ScopeLocal)
+	if err != nil {
+		return appendDaemonRestartUpgradeHint(cause)
+	}
+	return appendReadOnlyUpgradeHint(command.Context(), cfg, cause)
 }

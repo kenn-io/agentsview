@@ -2009,7 +2009,10 @@ func openReadOnlyDBWithScopedUpgrade(ctx context.Context, cfg config.Config, all
 	applyClassifierConfig(cfg)
 	database, err := db.OpenReadOnly(ctx, cfg.DBPath)
 	if err != nil {
-		return nil, schemaUpgradeHint(err)
+		if db.IsSchemaUpgradeRequired(err) {
+			return nil, appendReadOnlyUpgradeHint(ctx, cfg, err)
+		}
+		return nil, err
 	}
 	database.SetArchiveContent(cfg.ArchiveContent)
 	if err := database.BindConfiguredWorktreeMappings(ctx, cfg.WorktreeMappings); err != nil {
@@ -2019,7 +2022,7 @@ func openReadOnlyDBWithScopedUpgrade(ctx context.Context, cfg config.Config, all
 	if database.NeedsResync() {
 		if !allowScoped || !database.ScopedUpgradeReadable() {
 			database.Close()
-			return nil, appendDaemonRestartUpgradeHint(
+			return nil, appendReadOnlyUpgradeHint(ctx, cfg,
 				errors.New("opening read-only database: archive data needs resync"))
 		}
 	}
@@ -2031,22 +2034,26 @@ func openReadOnlyDBWithScopedUpgrade(ctx context.Context, cfg config.Config, all
 	return database, nil
 }
 
-// schemaUpgradeHint augments a read-only open failure with actionable guidance
-// when the archive is simply older than this binary. The pending migration only
-// runs on a writable open, which read-only commands never perform, so the user
-// must let the daemon (re)start to upgrade the archive. Without this, the raw
-// "schema missing tool_calls.file_path" error leaves upgraders with no path
-// forward; it is the failure reported in issue #929 after a version bump while
-// an older daemon still owned the archive.
-func schemaUpgradeHint(err error) error {
-	if !db.IsSchemaUpgradeRequired(err) {
-		return err
+// appendReadOnlyUpgradeHint tells a reader refused by an archive older than
+// this binary how it gets upgraded. Only a writable daemon start runs the
+// upgrade (issue #929), so the advice is to restart the daemon, unless another
+// process is already starting it: a restart then throws away the upgrade that
+// startup is running, so the advice is to wait.
+func appendReadOnlyUpgradeHint(ctx context.Context, cfg config.Config, err error) error {
+	dir := writeLockDataDir(cfg)
+	if !isExternalDaemonStartingReadOnly(ctx, dir) {
+		return appendDaemonRestartUpgradeHint(err)
 	}
-	return appendDaemonRestartUpgradeHint(err)
+	return upgradeHintedError{fmt.Errorf("%w\n\n%s", err, "AgentsView is starting and upgrading this archive. Try again once it's running.")}
 }
 
+// upgradeHintedError marks an error that already carries upgrade advice.
+type upgradeHintedError struct{ error }
+
+func (e upgradeHintedError) Unwrap() error { return e.error }
+
 func appendDaemonRestartUpgradeHint(err error) error {
-	return fmt.Errorf("%w\n\n%s", err, daemonRestartUpgradeHint())
+	return upgradeHintedError{fmt.Errorf("%w\n\n%s", err, daemonRestartUpgradeHint())}
 }
 
 func daemonRestartUpgradeHint() string {
@@ -2126,7 +2133,7 @@ func rejectLiveWritableDaemonBeforeDirectWrite(ctx context.Context, cfg config.C
 		return nil
 	}
 	dataDir := writeLockDataDir(cfg)
-	if isExternalDaemonStarting(ctx, dataDir) || isLegacyDaemonStarting(dataDir) {
+	if isExternalDaemonStarting(ctx, dataDir) || isLegacyDaemonStarting(dataDir, true) {
 		return errors.New("local daemon is starting and owns the SQLite archive; " +
 			"refusing to write directly. Retry once it is ready",
 		)
