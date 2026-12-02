@@ -26,7 +26,6 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
-	"go.kenn.io/kit/daemon"
 )
 
 func TestServeRestartArgsPreserveLaunchOptions(t *testing.T) {
@@ -989,77 +988,40 @@ func TestServeHandoffPortArgsWithoutKnownPort(t *testing.T) {
 	assert.Empty(t, serveHandoffPortArgs(0, nil))
 }
 
-func TestSessionExportRejectsNewerStartupFallback(t *testing.T) {
+func TestSessionExportIgnoresNewerDaemonAPI(t *testing.T) {
 	_, dataDir := isolateServeTestHome(t)
 	source := filepath.Join(t.TempDir(), "session.jsonl")
 	require.NoError(t, os.WriteFile(source, []byte("example\n"), 0o600))
 	seedSessionArchiveRows(t, dataDir, sessionSeed{id: "codex:example", project: "project", mut: func(s *db.Session) { s.FilePath = &source }})
 	host, port := testPingServer(t)
-	createTime, ok := processCreateTimeMillis(os.Getpid())
-	require.True(t, ok)
-	writeStartupFallbackFixture(t, dataDir, host, port, os.Getpid(), strconv.FormatInt(createTime, 10))
-	state := readStartupState(dataDir)
-	require.NotNil(t, state)
-	state.APIVersion = daemonAPIVersion + 1
-	data, err := json.Marshal(state)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(startupStatePath(dataDir), data, 0o600))
+	writeRuntimeRecordFixture(t, dataDir, daemonRuntimeRecord(host, port, withRuntimeAPIVersion(daemonAPIVersion+1), withRuntimeNoSync(true)))
 	var stdout, stderr bytes.Buffer
-	err = executeCLIWithLegacyFlagCompat([]string{"session", "export", "codex:example"}, &stdout, &stderr)
-	require.ErrorContains(t, err, "daemon API version")
-	assert.Empty(t, stdout.String())
+	require.NoError(t, executeCLIWithLegacyFlagCompat([]string{"session", "export", "codex:example"}, &stdout, &stderr))
+	assert.Contains(t, stdout.String(), "example")
+	assert.NotContains(t, stderr.String(), apiclient.NotCollectingWarning)
 }
 
-func TestSessionExportCollectionOffWithDeploymentTokenFile(t *testing.T) {
+func TestSessionExportUsesRuntimeWithoutNetworkProbe(t *testing.T) {
 	_, dataDir := isolateServeTestHome(t)
 	source := filepath.Join(t.TempDir(), "session.jsonl")
 	require.NoError(t, os.WriteFile(source, []byte("example\n"), 0o600))
 	seedSessionArchiveRows(t, dataDir, sessionSeed{id: "codex:example", project: "project", mut: func(s *db.Session) { s.FilePath = &source }})
-	tokenFile := filepath.Join(t.TempDir(), "token")
-	require.NoError(t, os.WriteFile(tokenFile, []byte("test-token\n"), 0o600))
-	t.Setenv("AGENTSVIEW_MODE", "serve")
-	t.Setenv("AGENTSVIEW_AUTH_TOKEN_FILE", tokenFile)
-	t.Setenv("AGENTSVIEW_HOST", "")
-	t.Setenv("AGENTSVIEW_REQUIRE_AUTH", "true")
-	ping := daemon.NewPingHandler(daemon.PingHandlerOptions{Service: daemonService, Version: "test"})
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer test-token" {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		ping.ServeHTTP(w, r)
+	pinged := make(chan struct{}, 1)
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		pinged <- struct{}{}
+		<-release
 	}))
-	t.Cleanup(ts.Close)
-	ep := serverEndpoint(t, ts)
+	t.Cleanup(server.Close)
+	defer close(release)
+	ep := serverEndpoint(t, server)
 	writeRuntimeRecordFixture(t, dataDir, daemonRuntimeRecord(ep.Host, ep.Port, withRuntimeNoSync(true)))
-	// A missing session must still warn before the archive lookup.
-	var stdout, stderr bytes.Buffer
-	err := executeCLIWithLegacyFlagCompat([]string{"session", "export", "codex:missing"}, &stdout, &stderr)
-	require.Error(t, err)
-	assert.Contains(t, stderr.String(), "Warning: "+apiclient.NotCollectingWarning)
-}
-
-func TestSessionExportSkipsReadOnlyDaemonProbes(t *testing.T) {
-	_, dataDir := isolateServeTestHome(t)
-	source := filepath.Join(t.TempDir(), "session.jsonl")
-	require.NoError(t, os.WriteFile(source, []byte("example\n"), 0o600))
-	seedSessionArchiveRows(t, dataDir, sessionSeed{id: "codex:example", project: "project", mut: func(s *db.Session) { s.FilePath = &source }})
-	writable := newPingDaemon(t)
-	mirror, pinged := newPingDaemonWithProbeSignal(t)
-	writeRecord := daemonRuntimeRecord(writable.Host, writable.Port, withRuntimeNoSync(true))
-	readRecord := daemonRuntimeRecord(mirror.Host, mirror.Port)
-	readRecord.Metadata[runtimeReadOnly] = "true"
-	previous := listDaemonRuntimeRecords
-	listDaemonRuntimeRecords = func(daemonRuntimeStore) ([]daemon.RuntimeRecord, error) {
-		return []daemon.RuntimeRecord{readRecord, writeRecord}, nil
-	}
-	t.Cleanup(func() { listDaemonRuntimeRecords = previous })
 	var stdout, stderr bytes.Buffer
 	require.NoError(t, executeCLIWithLegacyFlagCompat([]string{"session", "export", "codex:example"}, &stdout, &stderr))
 	assert.Contains(t, stderr.String(), apiclient.NotCollectingWarning)
 	select {
 	case <-pinged:
-		t.Error("export probed a read-only daemon")
+		t.Error("export probed the daemon")
 	default:
 	}
 }

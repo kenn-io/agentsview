@@ -310,12 +310,12 @@ var listDaemonRuntimeRecords = func(store daemonRuntimeStore) ([]daemon.RuntimeR
 // daemons when both are discoverable. When authToken is non-empty, it is sent
 // as a bearer token so require_auth daemons remain discoverable.
 func FindDaemonRuntime(ctx context.Context, dataDir string, authToken ...string) *DaemonRuntime {
-	rt, _ := findDaemonRuntime(ctx, dataDir, false, false, authToken...)
+	rt, _ := findDaemonRuntime(ctx, dataDir, false, authToken...)
 	return rt
 }
 
 // findDaemonRuntime classifies live compatible and incompatible daemon records.
-func findDaemonRuntime(ctx context.Context, dataDir string, includeIncompatible, writableOnly bool, authToken ...string) (*DaemonRuntime, *DaemonRuntime) {
+func findDaemonRuntime(ctx context.Context, dataDir string, includeIncompatible bool, authToken ...string) (*DaemonRuntime, *DaemonRuntime) {
 	migrateLegacyDaemonRuntimes(ctx, dataDir, authToken...)
 	store := runtimeStore(dataDir)
 	_, _ = store.CleanupDead()
@@ -336,9 +336,6 @@ func findDaemonRuntime(ctx context.Context, dataDir string, includeIncompatible,
 			continue
 		}
 		rt := daemonRuntimeFromRecord(rec)
-		if writableOnly && rt.ReadOnly {
-			continue
-		}
 		if !rt.ReadOnly {
 			writableRecordSeen = true
 		}
@@ -487,7 +484,7 @@ func findStartupStateFallback(ctx context.Context, dataDir, authToken string) *D
 func FindIncompatibleDaemonRuntime(
 	ctx context.Context, dataDir string, authToken ...string,
 ) (*DaemonRuntime, error) {
-	_, rt := findDaemonRuntime(ctx, dataDir, true, false, authToken...)
+	_, rt := findDaemonRuntime(ctx, dataDir, true, authToken...)
 	if rt == nil {
 		return nil, nil
 	}

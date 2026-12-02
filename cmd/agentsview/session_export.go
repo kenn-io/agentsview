@@ -55,14 +55,13 @@ func newSessionExportCommand() *cobra.Command {
 			if cfg.ArchiveContent.UsageOnly() {
 				return errors.New("session export is unavailable with archive_content=usage")
 			}
-			// Deployment auth is only needed for the optional daemon probe.
-			_ = cfg.ApplyDeploymentAuth()
-			rt, incompatible := findDaemonRuntime(cmd.Context(), cfg.DataDir, true, true, cfg.AuthToken)
-			if incompatible != nil && incompatible.API > daemonAPIVersion {
-				return daemonRuntimeCompatibilityError(incompatible)
-			}
-			if rt.collectionOff() {
-				fmt.Fprintln(cmd.ErrOrStderr(), "Warning: "+apiclient.NotCollectingWarning)
+			records, _ := writableDaemonRecordsFromStore(runtimeStore(cfg.DataDir))
+			for _, record := range records {
+				rt := daemonRuntimeFromRecord(record)
+				if rt.API <= daemonAPIVersion && rt.collectionOff() {
+					fmt.Fprintln(cmd.ErrOrStderr(), "Warning: "+apiclient.NotCollectingWarning)
+					break
+				}
 			}
 			d, err := openReadOnlyDBAllowScoped(cmd.Context(), cfg)
 			if err != nil {
