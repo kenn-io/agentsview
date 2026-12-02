@@ -766,7 +766,7 @@ keeps the default directories.
 | TraeX (TRAE CLI)      | `~/.trae/cli/sessions/` and `~/.trae/cli/archived_sessions/`                                                                                                     | Codex-compatible rollout JSONL per session                                                                                                                    |
 | Warp                  | (platform-specific, see below)                                                                                                                                   | SQLite database                                                                                                                                               |
 | WorkBuddy             | `~/.workbuddy/projects/`                                                                                                                                         | JSONL per session                                                                                                                                             |
-| CodeBuddy             | (platform-specific, see below)                                                                                                                                   | Hierarchical session JSON manifest (`index.json`) and message files (`messages/*.json`)                                                                       |
+| CodeBuddy             | (platform-specific, see below)                                                                                                                                   | CBC JSONL transcripts (`~/.codebuddy/projects/`) plus IDE 4.x manifests (`index.json`, `messages/*.json`)                                                     |
 | ZCode                 | `~/.zcode/cli/db/` or `~/.zcode/cli/`                                                                                                                            | SQLite database (`db.sqlite`) with usage rows                                                                                                                 |
 | Zed                   | (platform-specific, see below)                                                                                                                                   | SQLite database (`threads/threads.db`)                                                                                                                        |
 | Zencoder              | `~/.zencoder/sessions/`                                                                                                                                          | JSONL per session                                                                                                                                             |
@@ -1439,17 +1439,22 @@ documents the projection's limits.
 
 ### CodeBuddy
 
-Tencent CodeBuddy CN uses the `codebuddy` agent ID and reads `history` under the
-configured `CodeBuddyExtension/Data` directory. On Windows, the default follows
-`%LOCALAPPDATA%`, falling back to `~/AppData/Local` when that variable is unset
-or not absolute. macOS uses
-`~/Library/Application Support/CodeBuddyExtension/Data`, and Linux uses
-`~/.config/CodeBuddyExtension/Data`. Set `CODEBUDDY_DIR` to replace these
-defaults.
+Tencent CodeBuddy uses the `codebuddy` agent ID and reads two layouts under the
+same provider:
 
-Session projects use the working directory when present, falling back to the
-workspace identifier. Message changes, including deletion, refresh their owning
-session, and workspace index changes refresh sessions in that workspace. See the
+- **CLI and IDE 5.x:** CBC JSONL transcripts under `~/.codebuddy/projects/`
+  (with subagents under `<session>/subagents/agent-*.jsonl`, large tool outputs
+  under `<session>/tool-results/`, and optional IDE titles and fork links from
+  `~/.codebuddy/codebuddy.db`). Set `CODEBUDDY_CONFIG_DIR` to an absolute path
+  to relocate the `~/.codebuddy` home, matching CodeBuddy itself.
+- **IDE 4.x:** `history` manifests under `CodeBuddyExtension/Data`. On Windows,
+  the default follows `%LOCALAPPDATA%` (falling back to `~/AppData/Local` when
+  unset or relative). macOS uses
+  `~/Library/Application Support/CodeBuddyExtension/Data`, and Linux checks
+  `~/.local/share/CodeBuddyExtension/Data` and
+  `~/.config/CodeBuddyExtension/Data`.
+
+Set `CODEBUDDY_DIR` to replace all default roots. See the
 [format evidence](https://github.com/kenn-io/agentsview/blob/main/docs/internal/session-format-sources.md#codebuddy)
 for usage accounting assumptions and verification limits.
 

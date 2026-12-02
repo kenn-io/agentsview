@@ -30,17 +30,32 @@ func TestCodeBuddyDefaultAndOverride(t *testing.T) {
 		t.Run(appData, func(t *testing.T) {
 			t.Setenv("LOCALAPPDATA", appData)
 			t.Setenv("CODEBUDDY_DIR", "")
+			t.Setenv("CODEBUDDY_CONFIG_DIR", "")
 			cfg, err := Default()
 			require.NoError(t, err)
 			dirs := cfg.ResolveDirs(parser.AgentCodeBuddy)
-			require.Len(t, dirs, 3)
+			require.Len(t, dirs, 5)
 			expected := filepath.Join(home, "AppData", "Local", "CodeBuddyExtension", "Data")
 			if runtime.GOOS == "windows" && filepath.IsAbs(appData) {
 				expected = filepath.Join(appData, "CodeBuddyExtension", "Data")
 			}
 			assert.Equal(t, expected, dirs[0])
 			assert.Equal(t, filepath.Join(home, "Library", "Application Support", "CodeBuddyExtension", "Data"), dirs[1])
-			assert.Equal(t, filepath.Join(home, ".config", "CodeBuddyExtension", "Data"), dirs[2])
+			assert.Equal(t, filepath.Join(home, ".local", "share", "CodeBuddyExtension", "Data"), dirs[2])
+			assert.Equal(t, filepath.Join(home, ".config", "CodeBuddyExtension", "Data"), dirs[3])
+			assert.Equal(t, filepath.Join(home, ".codebuddy", "projects"), dirs[4])
+
+			customHome := canonicalTempDir(t)
+			t.Setenv("CODEBUDDY_CONFIG_DIR", customHome)
+			cfg, err = Default()
+			require.NoError(t, err)
+			assert.Equal(t, filepath.Join(customHome, "projects"), cfg.ResolveDirs(parser.AgentCodeBuddy)[4])
+
+			t.Setenv("CODEBUDDY_CONFIG_DIR", "relative-home")
+			cfg, err = Default()
+			require.NoError(t, err)
+			assert.Equal(t, filepath.Join(home, ".codebuddy", "projects"), cfg.ResolveDirs(parser.AgentCodeBuddy)[4])
+
 			custom := canonicalTempDir(t)
 			t.Setenv("CODEBUDDY_DIR", custom)
 			cfg.loadEnv()

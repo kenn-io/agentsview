@@ -24,8 +24,11 @@ func codebuddyDefaultDirs() []string {
 		"AppData/Local/CodeBuddyExtension/Data",
 		// macOS
 		"Library/Application Support/CodeBuddyExtension/Data",
-		// Linux
+		// Linux (4.x extension uses .local/share; .config kept for older configs)
+		".local/share/CodeBuddyExtension/Data",
 		".config/CodeBuddyExtension/Data",
+		// CodeBuddy CLI and IDE 5.x
+		".codebuddy/projects",
 	}
 }
 
