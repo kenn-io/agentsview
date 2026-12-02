@@ -4,6 +4,7 @@ package clickhouse
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -55,7 +56,7 @@ func TestAccountUsagePushKeepsAgentsUnknownModelsAndReportedCosts(t *testing.T) 
 	}}))
 	require.NoError(t, local.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{
 		{Agent: "grok", OccurredAt: "2026-11-05T00:30:00Z", InputTokens: 12 * billingScale,
-			OutputTokens: 7 * billingScale, CacheReadTokens: 128 * billingScale, DedupKey: "xai:item-a"},
+			OutputTokens: 7 * billingScale, CacheReadTokens: 128 * billingScale, DedupKey: "xai:" + strings.Repeat("a", 60) + ":item"},
 		{Agent: "grok-bot", OccurredAt: "2026-11-04T13:00:00Z", InputTokens: 11 * billingScale,
 			OutputTokens: 5 * billingScale, CacheWriteTokens: 32 * billingScale, CacheReadTokens: 64 * billingScale,
 			Charged: money.Money{Microdollars: 17}, DedupKey: "xai:item-b"},
