@@ -281,7 +281,7 @@ func TestCursorConversationMirrorIdleUpgrade(t *testing.T) {
 func TestCursorConversationMirrorPreservesOlderReader(t *testing.T) {
 	local := dbtest.OpenTestDB(t)
 	require.NoError(t, local.UpsertSession(t.Context(), db.Session{ID: "session-a", Agent: "claude", Project: "project-a", Machine: "machine-a"}))
-	require.NoError(t, local.SetSessionDataVersion(t.Context(), "session-a", 199))
+	require.NoError(t, local.SetSessionDataVersion(t.Context(), "session-a", 200))
 	require.NoError(t, local.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{{OccurredAt: "2026-11-04T13:00:00Z", Model: "test", InputTokens: 10, ConversationID: "a"}, {OccurredAt: "2026-11-04T13:00:00Z", Model: "test", InputTokens: 10, ConversationID: "b"}}))
 	dsn, database := chtest.FreshDatabase(t)
 	syncer := newTestSync(t, local, Target{URL: dsn, Database: database}, storage.PusherOptions{})
@@ -289,7 +289,7 @@ func TestCursorConversationMirrorPreservesOlderReader(t *testing.T) {
 	require.NoError(t, err)
 	var version int
 	require.NoError(t, syncer.conn.QueryRowContext(t.Context(), `SELECT MAX(data_version) FROM sessions`).Scan(&version))
-	assert.Equal(t, 198, version)
+	assert.Equal(t, 199, version)
 	var key string
 	var count, tokens int
 	require.NoError(t, syncer.conn.QueryRowContext(t.Context(), `SELECT min(dedup_key), count(*), sum(input_tokens) FROM cursor_usage_events`).Scan(&key, &count, &tokens))
