@@ -750,12 +750,12 @@ test.describe("Named kit-ui themes", () => {
     await sp.goto();
 
     expect(await kitTheme(page)).toBeNull();
-    expect(await rootToken(page, "--bg-primary")).toBe("#f5f6f8");
+    expect(await rootToken(page, "--bg-primary")).toBe("#f0f0ee");
 
     await page.getByRole("button", { name: "Toggle theme" }).click();
     await expect(page.locator("html")).toHaveClass(/\bdark\b/);
     expect(await kitTheme(page)).toBeNull();
-    expect(await rootToken(page, "--bg-primary")).toBe("#0d0d12");
+    expect(await rootToken(page, "--bg-primary")).toBe("#000");
   });
 
   test("a selected quiet theme keeps the app's teal, fonts, and selection ink", async ({

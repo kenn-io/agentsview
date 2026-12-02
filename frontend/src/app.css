@@ -91,19 +91,19 @@
   --accent-blue-ink: var(--accent-blue);
   --accent-purple-ink: var(--accent-purple);
   --accent-red-ink: var(--accent-red);
-  --accent-rose-ink: var(--accent-rose);
+  --accent-rose-ink: #d51b44; /* kit-ui-check-ignore: app token definition */
   --accent-black-ink: var(--accent-black);
   --accent-violet-ink: var(--accent-violet);
-  --accent-amber-ink: #b05f00; /* kit-ui-check-ignore: app token definition */
-  --accent-green-ink: #02845c; /* kit-ui-check-ignore: app token definition */
-  --accent-teal-ink: #028277; /* kit-ui-check-ignore: app token definition */
-  --accent-coral-ink: #db3529; /* kit-ui-check-ignore: app token definition */
-  --accent-indigo-ink: #5f62ec; /* kit-ui-check-ignore: app token definition */
-  --accent-orange-ink: #aa6203; /* kit-ui-check-ignore: app token definition */
-  --accent-sky-ink: #027ab8; /* kit-ui-check-ignore: app token definition */
-  --accent-pink-ink: #d42f85; /* kit-ui-check-ignore: app token definition */
-  --accent-lime-ink: #4e8103; /* kit-ui-check-ignore: app token definition */
-  --accent-cyan-ink: #017e9b; /* kit-ui-check-ignore: app token definition */
+  --accent-amber-ink: #a65a00; /* kit-ui-check-ignore: app token definition */
+  --accent-green-ink: #027c56; /* kit-ui-check-ignore: app token definition */
+  --accent-teal-ink: #027a70; /* kit-ui-check-ignore: app token definition */
+  --accent-coral-ink: #ce3227; /* kit-ui-check-ignore: app token definition */
+  --accent-indigo-ink: #595cde; /* kit-ui-check-ignore: app token definition */
+  --accent-orange-ink: #a25c03; /* kit-ui-check-ignore: app token definition */
+  --accent-sky-ink: #0273ae; /* kit-ui-check-ignore: app token definition */
+  --accent-pink-ink: #c72c7d; /* kit-ui-check-ignore: app token definition */
+  --accent-lime-ink: #497903; /* kit-ui-check-ignore: app token definition */
+  --accent-cyan-ink: #017692; /* kit-ui-check-ignore: app token definition */
   /* Tool-category color map (see internal/parser/taxonomy.go for normalized values) */
   --cat-read: #4a7ba8; /* Read, Grep, Glob */ /* kit-ui-check-ignore: app token definition */
   --cat-edit: #5a8b3a; /* Edit, Write */ /* kit-ui-check-ignore: app token definition */
@@ -184,6 +184,7 @@
   --accent-cyan-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
   --accent-violet-foreground: #07111f; /* kit-ui-check-ignore: app token definition */
   --accent-amber-ink: var(--accent-amber);
+  --accent-rose-ink: var(--accent-rose);
   --accent-green-ink: var(--accent-green);
   --accent-teal-ink: var(--accent-teal);
   --accent-coral-ink: var(--accent-coral);

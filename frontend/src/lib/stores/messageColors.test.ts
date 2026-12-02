@@ -85,4 +85,58 @@ describe("messageColors store", () => {
     expect(rootProperty("--role-assistant-accent")).toBe("");
     expect(document.documentElement.hasAttribute("data-message-role-patterns")).toBe(false);
   });
+
+  it("restores the previous color-blind preset with the corrected tool marker", async () => {
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        colors: {
+          user: "#0072b2",
+          assistant: "#d55e00",
+          thinking: "#b8689a",
+          tool: "#009e73",
+          code: "#8f7d00",
+        },
+        patterns: true,
+      }),
+    );
+
+    const store = await loadStore();
+    expect(store.preset).toBe("colorblind");
+    expect(rootProperty("--role-tool-accent")).toBe("#00996f");
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!)).toEqual({
+      colors: {
+        user: "#0072b2",
+        assistant: "#d55e00",
+        thinking: "#b8689a",
+        tool: "#00996f",
+        code: "#8f7d00",
+      },
+      patterns: true,
+    });
+  });
+
+  it.each(["user", "assistant", "thinking", "tool", "code", "patterns", "partial"])(
+    "preserves a saved palette with a customized %s setting",
+    async (setting) => {
+      const colors: Record<string, string> = {
+        user: "#0072b2",
+        assistant: "#d55e00",
+        thinking: "#b8689a",
+        tool: "#009e73",
+        code: "#8f7d00",
+      };
+      if (setting === "partial") delete colors.user;
+      else if (setting !== "patterns") colors[setting] = "#123456";
+      const saved = { colors, patterns: setting !== "patterns" };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
+
+      const store = await loadStore();
+      expect(store.preset).toBe("custom");
+      expect(store.colors).toEqual(saved.colors);
+      expect(store.patterns).toBe(saved.patterns);
+      expect(rootProperty("--role-tool-accent")).toBe(saved.colors.tool);
+      expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!)).toEqual(saved);
+    },
+  );
 });
