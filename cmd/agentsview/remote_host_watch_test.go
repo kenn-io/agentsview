@@ -139,7 +139,7 @@ func TestReplicaWatchJoinsRemoteWorkerOnShutdown(t *testing.T) {
 	select {
 	case <-done:
 		assert.Fail(t, "watch returned before its worker exited")
-	case <-time.After(100 * time.Millisecond):
+	case <-time.After(100 * time.Millisecond): //nolint:kennlint // deadlinetest: assert the worker remains joined while cleanup is held
 	}
 	close(release)
 	select {
@@ -163,7 +163,7 @@ func TestRemoteHostBudgetStartsAfterLockAdmission(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			database := dbtest.OpenTestDB(t)
 			cfg := config.Config{DataDir: t.TempDir(), DBPath: database.Path(), AgentDirs: map[parser.AgentType][]string{}}
-			host := config.RemoteHost{Host: "fixture", Transport: config.RemoteTransportSSH, FullSyncTimeout: 40 * time.Millisecond}
+			host := config.RemoteHost{Host: "fixture", Transport: config.RemoteTransportSSH, FullSyncTimeout: 40 * time.Millisecond} //nolint:kennlint // deadlinetest: exercise timeout after lock admission
 			engine := syncpkg.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
 			defer engine.Close()
 			old := runRemoteHostSync
@@ -197,7 +197,7 @@ func TestRemoteHostBudgetStartsAfterLockAdmission(t *testing.T) {
 				_, err := scheduledRemoteAttempt(t.Context(), cfg, database, engine, host)()
 				done <- err
 			}()
-			time.Sleep(100 * time.Millisecond)
+			time.Sleep(100 * time.Millisecond) //nolint:kennlint // sleeptest: keep the contender parked before releasing the lock
 			close(release)
 			require.NoError(t, <-lockDone)
 			require.NoError(t, <-done)
@@ -209,7 +209,7 @@ func TestRemoteHostBudgetStartsAfterLockAdmission(t *testing.T) {
 func TestWatchStartupStalledFirstHostDoesNotBlockHealthyHost(t *testing.T) {
 	database := dbtest.OpenTestDB(t)
 	cfg := config.Config{DataDir: t.TempDir(), DBPath: database.Path(), AgentDirs: map[parser.AgentType][]string{}}
-	hosts := []config.RemoteHost{{Host: "stalled", Transport: config.RemoteTransportSSH, FullSyncTimeout: 30 * time.Millisecond}, {Host: "healthy", Transport: config.RemoteTransportSSH}}
+	hosts := []config.RemoteHost{{Host: "stalled", Transport: config.RemoteTransportSSH, FullSyncTimeout: 30 * time.Millisecond}, {Host: "healthy", Transport: config.RemoteTransportSSH}} //nolint:kennlint // deadlinetest: bound the stalled host before the healthy host runs
 	old := runRemoteHostSync
 	t.Cleanup(func() { runRemoteHostSync = old })
 	runRemoteHostSync = func(ctx context.Context, _ config.Config, database *db.DB, host config.RemoteHost, _ bool) (remotesync.SyncStats, error) {

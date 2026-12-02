@@ -49,7 +49,7 @@ func TestRetainedFullJournalGetsFullWatcherBudget(t *testing.T) {
 	t.Cleanup(ts.Close)
 	database := dbtest.OpenTestDB(t)
 	cfg := config.Config{DataDir: t.TempDir()}
-	host := config.RemoteHost{Host: "fixture", Transport: config.RemoteTransportHTTP, URL: ts.URL, Token: "fixture-token", SyncTimeout: 100 * time.Millisecond, FullSyncTimeout: 3 * time.Second}
+	host := config.RemoteHost{Host: "fixture", Transport: config.RemoteTransportHTTP, URL: ts.URL, Token: "fixture-token", SyncTimeout: 100 * time.Millisecond, FullSyncTimeout: 3 * time.Second} //nolint:kennlint // deadlinetest: distinguish full preparation budget from incremental timeout
 	source, err := remotesource.For(host, remotesource.Options{DataDir: cfg.DataDir})
 	require.NoError(t, err)
 	remote := remotesync.RemoteSync{Host: host.Host, Source: source, DataDir: cfg.DataDir, DB: database}
