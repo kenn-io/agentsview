@@ -18,6 +18,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/lockctx"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/pathutil"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
@@ -256,8 +257,10 @@ func (s *Server) humaUpdateSettings(
 		if err != nil {
 			return nil, internalError("save settings", err)
 		}
-		if err := s.applyIngestionSettings(ctx, rollback); err != nil {
-			return nil, err
+		if len(rollback) > 0 {
+			if err := s.applyIngestionSettings(ctx, rollback); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return s.humaGetSettings(ctx, &emptyInput{})
@@ -329,13 +332,25 @@ func checkScanFolder(ctx context.Context, agent parser.AgentType, root string) e
 func (s *Server) applyIngestionSettings(
 	ctx context.Context, rollback map[string]any,
 ) error {
-	if s.ingestionReloader == nil || len(rollback) == 0 {
+	if s.ingestionReloader == nil {
 		return nil
 	}
-	reloaded, err := s.ingestionReloader(ctx)
-	if err != nil {
+	_, dirsChanged := rollback["restore_agent_dirs"]
+	_, intervalChanged := rollback["restore_sync_interval"]
+	_, backgroundChanged := rollback["restore_background_sync_interval"]
+	reloaded, err := s.ingestionReloader(ctx, !dirsChanged && !intervalChanged && !backgroundChanged)
+	s.mu.Lock()
+	onDemand := s.onDemandEngine
+	if err == nil && dirsChanged && onDemand != nil {
+		s.mu.Unlock()
+		err = s.reconfigureOnDemand(ctx, onDemand, reloaded)
 		s.mu.Lock()
-		restoreErr := s.cfg.SaveSettings(rollback)
+	}
+	if err != nil {
+		var restoreErr error
+		if len(rollback) > 0 {
+			restoreErr = s.cfg.SaveSettings(rollback)
+		}
 		s.mu.Unlock()
 		if restoreErr != nil {
 			log.Printf("restore session provider settings: %v", restoreErr)
@@ -346,28 +361,35 @@ func (s *Server) applyIngestionSettings(
 		}
 		return internalError("apply session provider settings", err)
 	}
-	s.mu.Lock()
 	s.cfg.AdoptSessionSources(reloaded)
 	s.activeDisabledAgents = append(
 		[]parser.AgentType(nil), reloaded.DisabledAgents...,
 	)
-	onDemand := s.onDemandEngine
 	s.mu.Unlock()
-	if onDemand != nil {
+	if onDemand != nil && !dirsChanged {
 		// A manual sync can hold the engine. Apply the latest settings in the background.
 		go func() {
 			s.onDemandReconfigureMu.Lock()
 			defer s.onDemandReconfigureMu.Unlock()
 			cfg := s.ingestionConfig()
 			onDemand.ReconfigureSources(syncpkg.SourceConfig{
-				AgentDirs:        cfg.AgentDirs,
-				SourceMachines:   cfg.SourceMachines,
-				ProviderMetadata: cfg.ProviderMetadata,
-				DisabledAgents:   cfg.DisabledAgents,
+				AgentDirs: cfg.AgentDirs, SourceMachines: cfg.SourceMachines,
+				ProviderMetadata: cfg.ProviderMetadata, DisabledAgents: cfg.DisabledAgents,
 			})
 		}()
 	}
 	return nil
+}
+
+func (s *Server) reconfigureOnDemand(ctx context.Context, engine *syncpkg.Engine, cfg config.Config) error {
+	if err := lockctx.Lock(ctx, &s.onDemandReconfigureMu); err != nil {
+		return err
+	}
+	defer s.onDemandReconfigureMu.Unlock()
+	return engine.ReconfigureSourcesCtx(ctx, syncpkg.SourceConfig{
+		AgentDirs: cfg.AgentDirs, SourceMachines: cfg.SourceMachines,
+		ProviderMetadata: cfg.ProviderMetadata, DisabledAgents: cfg.DisabledAgents,
+	})
 }
 
 // ingestionRollbackLocked returns the settings patch that restores the

@@ -31,7 +31,7 @@ func TestIngestionConfigReadsOneReloadedSnapshot(t *testing.T) {
 	}
 	var reloads atomic.Int64
 	s := &Server{
-		ingestionReloader: func(context.Context) (config.Config, error) {
+		ingestionReloader: func(context.Context, bool) (config.Config, error) {
 			return snapshots[reloads.Add(1)%2], nil
 		},
 	}
@@ -72,7 +72,7 @@ func TestProviderSettingsReconfigureOnDemandEngine(t *testing.T) {
 
 	s := &Server{
 		onDemandEngine: engine,
-		ingestionReloader: func(context.Context) (config.Config, error) {
+		ingestionReloader: func(context.Context, bool) (config.Config, error) {
 			return config.Config{
 				AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}},
 			}, nil
@@ -90,9 +90,85 @@ func TestProviderSettingsReconfigureOnDemandEngine(t *testing.T) {
 		"manual syncs use the saved provider selection")
 }
 
+func TestScanFolderReloadWaitsForOnDemandEngine(t *testing.T) {
+	root := t.TempDir()
+	engine := syncpkg.NewEngine(t.Context(), dbtest.OpenTestDB(t), syncpkg.EngineConfig{})
+	t.Cleanup(engine.Close)
+	s := &Server{onDemandEngine: engine, ingestionReloader: func(context.Context, bool) (config.Config, error) {
+		return config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}}, nil
+	}}
+	s.onDemandReconfigureMu.Lock()
+	result := make(chan error, 1)
+	go func() {
+		result <- s.applyIngestionSettings(t.Context(), map[string]any{"restore_agent_dirs": map[parser.AgentType][]string{}})
+	}()
+	select {
+	case err := <-result:
+		s.onDemandReconfigureMu.Unlock()
+		require.NoError(t, err)
+		assert.Equal(t, []string{root}, engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
+		return
+	case <-time.After(time.Second):
+	}
+	s.onDemandReconfigureMu.Unlock()
+	require.NoError(t, <-result)
+	assert.Equal(t, []string{root}, engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
+}
+
+func TestProviderOnlySaveDoesNotWaitForSync(t *testing.T) {
+	database := dbtest.OpenTestDB(t)
+	engine := syncpkg.NewEngine(t.Context(), database, syncpkg.EngineConfig{})
+	t.Cleanup(engine.Close)
+	entered, release, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(finished)
+		_ = engine.RunExclusive(func() error { close(entered); <-release; return nil })
+	}()
+	<-entered
+	var releaseOnce sync.Once
+	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }); <-finished })
+	reloaded := make(chan struct{}, 2)
+	s := &Server{db: database, cfg: config.Config{DataDir: t.TempDir()}, ingestionReloader: func(ctx context.Context, async bool) (config.Config, error) {
+		if async {
+			go func() { _ = engine.RunExclusiveCtx(t.Context(), func() error { return nil }); reloaded <- struct{}{} }()
+			return config.Config{}, nil
+		}
+		return config.Config{}, engine.RunExclusiveCtx(ctx, func() error { return nil })
+	}}
+	disabled := []string{"gemini"}
+	result := make(chan error, 1)
+	go func() {
+		_, err := s.humaUpdateSettings(t.Context(), &settingsInput{Body: settingsUpdateRequest{DisabledAgents: &disabled}})
+		result <- err
+	}()
+	select {
+	case err := <-result:
+		require.NoError(t, err)
+	case <-time.After(2 * time.Second):
+		releaseOnce.Do(func() { close(release) })
+		<-result
+		t.Fatal("provider-only save waited for a sync")
+	}
+	go func() {
+		_, err := s.humaUpdateSettings(t.Context(), &settingsInput{Body: settingsUpdateRequest{DisabledAgents: &disabled}})
+		result <- err
+	}()
+	select {
+	case err := <-result:
+		require.NoError(t, err)
+	case <-time.After(2 * time.Second):
+		releaseOnce.Do(func() { close(release) })
+		<-result
+		t.Fatal("second provider-only save waited for a sync")
+	}
+	releaseOnce.Do(func() { close(release) })
+	<-reloaded
+	<-reloaded
+}
+
 func TestProviderSettingsTimeoutDuringSyncSaysSyncIsRunning(t *testing.T) {
 	s := &Server{
-		ingestionReloader: func(context.Context) (config.Config, error) {
+		ingestionReloader: func(context.Context, bool) (config.Config, error) {
 			return config.Config{}, context.DeadlineExceeded
 		},
 	}

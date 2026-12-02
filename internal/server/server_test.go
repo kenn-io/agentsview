@@ -5975,7 +5975,7 @@ func TestSettingsProviderChangesApplyThroughIngestionReloader(t *testing.T) {
 	reloadedDir := filepath.Join(t.TempDir(), "claude-work", "projects")
 	reloads := 0
 	reloadErr := error(nil)
-	reloader := func(context.Context) (config.Config, error) {
+	reloader := func(context.Context, bool) (config.Config, error) {
 		reloads++
 		return config.Config{
 			AgentDirs: map[parser.AgentType][]string{
@@ -6110,7 +6110,9 @@ func TestSettingsScanDirsAndIntervals(t *testing.T) {
 func TestSettingsScanDirsAndIntervalsRollback(t *testing.T) {
 	t.Parallel()
 	t.Run("restores scan folders and intervals", func(t *testing.T) {
-		te := setupWithServerOpts(t, []server.Option{server.WithIngestionReloader(func(context.Context) (config.Config, error) { return config.Config{}, errors.New("reload failed") })}, func(cfg *config.Config) {
+		te := setupWithServerOpts(t, []server.Option{server.WithIngestionReloader(func(context.Context, bool) (config.Config, error) {
+			return config.Config{}, errors.New("reload failed")
+		})}, func(cfg *config.Config) {
 			cfg.SyncInterval = 5 * time.Second
 			cfg.BackgroundSyncInterval = 10 * time.Minute
 			require.NoError(t, os.WriteFile(filepath.Join(cfg.DataDir, "config.toml"), []byte("sync_interval = \"5s\"\nbackground_sync_interval = \"10m\"\n"), 0o600))
@@ -6145,7 +6147,9 @@ func TestSettingsScanDirsAndIntervalsRollback(t *testing.T) {
 	})
 	t.Run("keeps absent intervals absent", func(t *testing.T) {
 		t.Parallel()
-		te := setupWithServerOpts(t, []server.Option{server.WithIngestionReloader(func(context.Context) (config.Config, error) { return config.Config{}, errors.New("reload failed") })}, func(*config.Config) {})
+		te := setupWithServerOpts(t, []server.Option{server.WithIngestionReloader(func(context.Context, bool) (config.Config, error) {
+			return config.Config{}, errors.New("reload failed")
+		})}, func(*config.Config) {})
 		configPath := filepath.Join(te.dataDir, "config.toml")
 		require.NoError(t, os.WriteFile(configPath, []byte(""), 0o600))
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", strings.NewReader(`{"sync_interval":"30s","background_sync_interval":"1m"}`))
@@ -6163,7 +6167,9 @@ func TestSettingsScanDirsAndIntervalsRollback(t *testing.T) {
 	})
 	t.Run("restores negative interval", func(t *testing.T) {
 		t.Parallel()
-		te := setupWithServerOpts(t, []server.Option{server.WithIngestionReloader(func(context.Context) (config.Config, error) { return config.Config{}, errors.New("reload failed") })}, func(cfg *config.Config) {
+		te := setupWithServerOpts(t, []server.Option{server.WithIngestionReloader(func(context.Context, bool) (config.Config, error) {
+			return config.Config{}, errors.New("reload failed")
+		})}, func(cfg *config.Config) {
 			cfg.SyncInterval = -time.Second
 			require.NoError(t, os.WriteFile(filepath.Join(cfg.DataDir, "config.toml"), []byte("sync_interval = \"-1s\"\n"), 0o600))
 		})
@@ -6179,7 +6185,9 @@ func TestSettingsScanDirsAndIntervalsRollback(t *testing.T) {
 	})
 	t.Run("restores unsupported S3 folder", func(t *testing.T) {
 		t.Parallel()
-		te := setupWithServerOpts(t, []server.Option{server.WithIngestionReloader(func(context.Context) (config.Config, error) { return config.Config{}, errors.New("reload failed") })}, func(cfg *config.Config) {
+		te := setupWithServerOpts(t, []server.Option{server.WithIngestionReloader(func(context.Context, bool) (config.Config, error) {
+			return config.Config{}, errors.New("reload failed")
+		})}, func(cfg *config.Config) {
 			require.NoError(t, cfg.SaveSettings(map[string]any{"agent_dirs": map[parser.AgentType][]string{parser.AgentGemini: {"s3://bucket/old"}}}))
 		})
 		folderJSON, err := json.Marshal(t.TempDir())

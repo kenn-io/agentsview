@@ -523,6 +523,32 @@ func (d *daemonIngestion) Reload(ctx context.Context) (config.Config, error) {
 	return d.loadAndApply(ctx)
 }
 
+// ReloadProviders validates saved settings now and applies the latest settings
+// in the background, so a provider-only save does not wait for a sync.
+func (d *daemonIngestion) ReloadProviders(ctx context.Context) (config.Config, error) {
+	d.mu.Lock()
+	if d.stopped {
+		d.mu.Unlock()
+		return config.Config{}, errIngestionStopped
+	}
+	d.applying.Add(1)
+	d.mu.Unlock()
+	cfg, err := d.load()
+	if err != nil {
+		d.applying.Done()
+		return config.Config{}, err
+	}
+	go func() {
+		defer d.applying.Done()
+		d.applyMu.Lock()
+		defer d.applyMu.Unlock()
+		if _, err := d.loadAndApply(d.ctx); err != nil && d.ctx.Err() == nil {
+			log.Printf("apply session provider settings: %v", err)
+		}
+	}()
+	return cfg, nil
+}
+
 func (d *daemonIngestion) loadAndApply(ctx context.Context) (config.Config, error) {
 	cfg, err := d.load()
 	if err == nil {

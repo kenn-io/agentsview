@@ -708,6 +708,30 @@ func TestReloadWaitsForRunningSync(t *testing.T) {
 	require.Empty(t, f.engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
 }
 
+func TestReloadProvidersAppliesAfterRunningSync(t *testing.T) {
+	f := newIngestionLifecycleFixture(t)
+	entered, release, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	releaseOnce := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(func() { releaseOnce(); <-finished })
+	go func() {
+		defer close(finished)
+		_ = f.engine.RunExclusive(func() error { close(entered); <-release; return nil })
+	}()
+	<-entered
+	result := make(chan error, 1)
+	go func() { _, err := f.ingestion.ReloadProviders(t.Context()); result <- err }()
+	select {
+	case err := <-result:
+		require.NoError(t, err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("provider reload waited for a sync")
+	}
+	require.NotEmpty(t, f.engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
+	releaseOnce()
+	f.ingestion.applying.Wait()
+	require.Empty(t, f.engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
+}
+
 func TestReloadIntervalDoesNotDiscoverRoots(t *testing.T) {
 	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()

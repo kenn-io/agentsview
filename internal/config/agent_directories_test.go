@@ -209,6 +209,14 @@ func TestScanDirsSaveResetAndValidation(t *testing.T) {
 	}
 	_, err = cfg.NormalizeAgentDirs(map[string][]string{"claude": {"s3://bucket?region=us-east-1"}})
 	require.ErrorContains(t, err, "query")
+	for _, root := range []string{"s3://bucket/raw/100%/sessions", "s3://bucket/raw/a?b#c"} {
+		dirs, err := cfg.NormalizeAgentDirs(map[string][]string{"claude": {root}})
+		require.NoError(t, err)
+		require.NoError(t, cfg.SaveSettings(map[string]any{"agent_dirs": dirs}))
+		loaded, err := LoadMinimal()
+		require.NoError(t, err)
+		assert.Equal(t, []string{root}, loaded.AgentDirs[parser.AgentClaude])
+	}
 	dirs, err = cfg.NormalizeAgentDirs(map[string][]string{"gemini": {root}, "claude": {"S3://bucket/sessions"}})
 	require.NoError(t, err)
 	assert.Equal(t, []string{root}, dirs[parser.AgentGemini])
