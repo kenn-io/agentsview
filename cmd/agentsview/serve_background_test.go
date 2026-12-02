@@ -2130,12 +2130,12 @@ func TestEnsureBackgroundServePassesSkipInitialSyncToChild(t *testing.T) {
 }
 
 func TestEnsureBackgroundServePreservesLaunchOptionsWhenReplacingOlderDaemon(t *testing.T) {
-	for _, tc := range []struct{ persistent, explicit bool }{{false, false}, {true, false}, {false, true}} {
-		t.Run(fmt.Sprintf("persistent=%t/explicit=%t", tc.persistent, tc.explicit), func(t *testing.T) { testEnsureBackgroundServePreservesLaunchOptions(t, tc.persistent, tc.explicit) })
+	for _, persistent := range []bool{false, true} {
+		t.Run(strconv.FormatBool(persistent), func(t *testing.T) { testEnsureBackgroundServePreservesLaunchOptions(t, persistent) })
 	}
 }
 
-func testEnsureBackgroundServePreservesLaunchOptions(t *testing.T, persistent, explicit bool) {
+func testEnsureBackgroundServePreservesLaunchOptions(t *testing.T, persistent bool) {
 	t.Helper()
 	dir := runtimeTestDir(t)
 	host, port := testPingServer(t)
@@ -2187,12 +2187,12 @@ func testEnsureBackgroundServePreservesLaunchOptions(t *testing.T, persistent, e
 		RemoveDaemonRuntime(dir)
 	})
 
-	cfg := config.Config{DataDir: dir, NoSync: explicit}
+	cfg := config.Config{DataDir: dir}
 	rt, err := ensureBackgroundServe(t.Context(), &cfg, time.Second, true)
 	require.NoError(t, err)
 	require.NotNil(t, rt)
 	assert.Equal(t, newPort, rt.Port)
-	if persistent || explicit {
+	if persistent {
 		assert.Equal(t, []string{"serve", "--no-sync"}, gotArgs)
 	} else {
 		assert.Equal(t, []string{"serve"}, gotArgs)
@@ -3053,20 +3053,4 @@ func TestBackgroundServeSelectsLaunchLifetime(t *testing.T) {
 			assert.True(t, launched)
 		})
 	}
-}
-
-func TestEnsureBackgroundServeLookupWaitsForLaunchOwner(t *testing.T) {
-	dir := runtimeTestDir(t)
-	host, port := testPingServer(t)
-	setTestVersion(t, "1.1.0")
-	_, err := WriteDaemonRuntimeWithAuthAndNoSync(&daemonLifetime{IdleTimeout: time.Minute}, dir, host, port, "1.1.0", "", false, false, true, nil)
-	require.NoError(t, err)
-	t.Cleanup(func() { RemoveDaemonRuntime(dir) })
-	lock, ok := acquireBackgroundLaunchLock(dir)
-	require.True(t, ok)
-	t.Cleanup(func() { _ = lock.Unlock() })
-	cfg := config.Config{DataDir: dir, DBPath: filepath.Join(dir, "sessions.db"), CollectOnNoSync: true}
-	rt, err := ensureBackgroundServe(t.Context(), &cfg, time.Second, true)
-	require.ErrorContains(t, err, "already in progress")
-	assert.Nil(t, rt)
 }

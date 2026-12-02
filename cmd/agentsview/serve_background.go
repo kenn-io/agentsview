@@ -499,7 +499,7 @@ func ensureBackgroundServe(
 		}
 		if rt := FindDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken); rt != nil &&
 			!rt.ReadOnly {
-			if allowReplacement && shouldReplaceForLookup(ctx, cfg, rt) {
+			if allowReplacement && shouldReplaceDaemonRuntime(rt, version) {
 				return nil, errors.New("agentsview serve --background is already in progress")
 			}
 			return rt, nil

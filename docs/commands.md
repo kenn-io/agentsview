@@ -622,8 +622,7 @@ flags because persistent daemon settings belong in configuration. `--no-sync`
 is runtime-only and is not a `config.toml` setting. For a one-off detached
 server with sync disabled, run `agentsview serve --background --no-sync`. If
 a lookup replaces that daemon and its record identifies it as temporary, the
-replacement collects sessions on writable source-backed data. Older records
-without lifetime information keep their collection setting. Run foreground
+replacement collects sessions on writable source-backed data. Run foreground
 `agentsview serve --no-sync` to keep collection disabled across lookup
 replacements. In the same way, run `agentsview serve --background --host <address>` for a
 one-off unauthenticated non-loopback bind; a persistent non-loopback `host` in

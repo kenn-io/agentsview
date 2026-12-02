@@ -29,15 +29,11 @@ func TestLookupAutostartCollectsLaterSessions(t *testing.T) {
 		{name: "temporary-same-version", mode: "background", collecting: true, sameVersion: true},
 		{name: "temporary-same-version-fresh", mode: "background", collecting: true, sameVersion: true, fresh: true},
 		{name: "persistent", mode: "foreground"},
-		{name: "persistent-same-version", mode: "foreground", sameVersion: true},
 		{name: "background-idle-zero-same-version", mode: "background", sameVersion: true, zeroIdle: true},
-		{name: "background-idle-zero-older-version", mode: "background", zeroIdle: true},
-		{name: "archive-only-same-version", mode: "background", archiveOnly: true, sameVersion: true},
 		{name: "archive-only-invalid-config", mode: "background", archiveOnly: true, sameVersion: true, badConfig: true},
 		{name: "legacy-same-version", mode: "foreground", sameVersion: true, legacy: true},
 		{name: "legacy-older-version", mode: "foreground", legacy: true},
 		{name: "no-autostart-same-version", mode: "background", sameVersion: true, noAutostart: true},
-		{name: "archive-only", archiveOnly: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, dataDir := isolateServeTestHome(t)
@@ -68,11 +64,6 @@ func TestLookupAutostartCollectsLaterSessions(t *testing.T) {
 			if tc.mode != "" {
 				startRestartFixture(t, dataDir, tc.mode, "--no-sync")
 				old = waitForRestartRuntime(t, dataDir)
-				if tc.zeroIdle {
-					assert.False(t, old.Persistent)
-					require.NotNil(t, old.IdleTimeout)
-					assert.Zero(t, *old.IdleTimeout)
-				}
 				if !tc.sameVersion || tc.legacy {
 					record := old.Record
 					if !tc.sameVersion {
