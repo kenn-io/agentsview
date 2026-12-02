@@ -10,18 +10,45 @@ import (
 )
 
 func (e *Engine) sourceExcluded(ctx context.Context, file parser.DiscoveredFile) bool {
-	excluded, err := e.checkSourceExcluded(ctx, file)
+	excluded, err := e.checkSourceExcludedCheap(ctx, file)
 	return excluded || err != nil
 }
 
-func (e *Engine) checkSourceExcluded(ctx context.Context, file parser.DiscoveredFile) (bool, error) {
+func (e *Engine) checkSourceExcludedCheap(ctx context.Context, file parser.DiscoveredFile) (bool, error) {
 	if len(e.excludeSourcePatterns) == 0 {
 		return false, nil
 	}
-	path := file.Path
-	if strings.HasPrefix(path, "s3://") {
+	if strings.HasPrefix(file.Path, "s3://") {
 		return false, nil
 	}
+	path, root := e.sourceExclusionPathRoot(file)
+	if shouldExcludeForRoot(e.excludeSourcePatterns, path, root) {
+		return true, nil
+	}
+	for _, sibling := range parser.SQLiteDBJournalPaths(path)[1:] {
+		if e.sourceCompanionMatches(sibling, root) {
+			return true, nil
+		}
+	}
+	if file.ProviderSource == nil {
+		return false, nil
+	}
+	if file.ProviderSource.ContentPaths != nil {
+		paths, err := file.ProviderSource.ContentPaths(ctx)
+		if err != nil {
+			return false, err
+		}
+		for _, path := range paths {
+			if e.sourceCompanionMatches(path, root) {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+func (e *Engine) sourceExclusionPathRoot(file parser.DiscoveredFile) (string, string) {
+	path := file.Path
 	if container, _, ok := parser.ParseVirtualSourcePath(path); ok {
 		path = container
 	}
@@ -45,32 +72,31 @@ func (e *Engine) checkSourceExcluded(ctx context.Context, file parser.Discovered
 			root = filepath.Dir(root)
 		}
 	}
-	if shouldExcludeForRoot(e.excludeSourcePatterns, path, root) {
-		return true, nil
+	return path, root
+}
+
+func (e *Engine) sourceCompanionMatches(path, root string) bool {
+	if !shouldExcludeForRoot(e.excludeSourcePatterns, path, root) {
+		return false
 	}
-	if file.ProviderSource == nil {
+	_, err := os.Lstat(path)
+	return !os.IsNotExist(err)
+}
+
+func (e *Engine) checkSourceExcludedContent(ctx context.Context, file parser.DiscoveredFile) (bool, error) {
+	if len(e.excludeSourcePatterns) == 0 || strings.HasPrefix(file.Path, "s3://") || file.ProviderSource == nil || file.ProviderSource.ContentExcluded == nil {
 		return false, nil
 	}
-	matches := func(companion string) bool {
-		if !shouldExcludeForRoot(e.excludeSourcePatterns, companion, root) {
-			return false
-		}
-		_, err := os.Lstat(companion)
-		return !os.IsNotExist(err)
+	_, root := e.sourceExclusionPathRoot(file)
+	return file.ProviderSource.ContentExcluded(ctx, func(companion string) bool {
+		return e.sourceCompanionMatches(companion, root)
+	})
+}
+
+func (e *Engine) checkLookupSourceExcludedContent(ctx context.Context, file parser.DiscoveredFile) (bool, error) {
+	state, _, ok := e.openCodeStorageSessionGateState(file)
+	if ok && e.openCodeStorageSessionFresh(file.Path, state) {
+		return false, nil
 	}
-	if file.ProviderSource.ContentPaths != nil {
-		paths, err := file.ProviderSource.ContentPaths(ctx)
-		if err != nil {
-			return false, err
-		}
-		for _, path := range paths {
-			if matches(path) {
-				return true, nil
-			}
-		}
-	}
-	if file.ProviderSource.ContentExcluded != nil {
-		return file.ProviderSource.ContentExcluded(ctx, matches)
-	}
-	return false, nil
+	return e.checkSourceExcludedContent(ctx, file)
 }

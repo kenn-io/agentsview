@@ -101,32 +101,18 @@ func (p *fxSessionProvider) ParseSourceSize(ctx context.Context, source SourceRe
 		if info.Mode().IsRegular() {
 			size += info.Size()
 		} else if info.Mode().Type() == os.ModeDir && filepath.Base(companion) == "tool-results" {
-			f, err := os.Open(path)
+			refs, err := fxArtifactRefs(ctx, path)
 			if err != nil {
 				return 0, err
 			}
-			defer f.Close()
-			reader := newLineReaderContext(ctx, f, maxLineSize)
-			defer releaseLineReader(reader)
-			for {
-				line, ok := reader.nextBytes()
-				if !ok {
-					break
-				}
+			for _, ref := range refs {
 				if err := ctx.Err(); err != nil {
 					return 0, err
 				}
-				ref := gjson.GetBytes(line, "event.tool_result.artifact_ref").Str
-				if !fxArtifactRefValid(ref) {
-					continue
-				}
-				info, err := os.Lstat(filepath.Join(companion, ref))
+				info, err := os.Lstat(filepath.Join(companion, ref.name))
 				if err == nil && info != nil && info.Mode().IsRegular() {
 					size += min(info.Size(), int64(maxPersistedToolResultSize))
 				}
-			}
-			if err := reader.Err(); err != nil {
-				return 0, err
 			}
 		}
 	}
@@ -166,17 +152,36 @@ func fxParseFile(ctx context.Context, path string, req ParseRequest) ([]ParseRes
 }
 
 func fxArtifactPaths(ctx context.Context, path string) ([]string, error) {
+	refs, err := fxArtifactRefs(ctx, path)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, ref := range refs {
+		if ref.used {
+			paths = append(paths, filepath.Join(filepath.Dir(path), "tool-results", ref.name))
+		}
+	}
+	return paths, nil
+}
+
+type fxArtifactRef struct {
+	name string
+	used bool
+}
+
+func fxArtifactRefs(ctx context.Context, path string) ([]fxArtifactRef, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
 		return nil, err
 	}
 	defer f.Close()
 	reader := newLineReaderContext(ctx, f, maxLineSize)
 	defer releaseLineReader(reader)
-	var paths []string
+	var refs []fxArtifactRef
 	for {
 		line, ok := reader.nextBytes()
 		if !ok {
@@ -185,9 +190,9 @@ func fxArtifactPaths(ctx context.Context, path string) ([]string, error) {
 		result := gjson.GetBytes(line, "event.tool_result")
 		ref := result.Get("artifact_ref").Str
 		preview := result.Get("preview")
-		if fxArtifactRefValid(ref) && result.Get("stored_bytes").Int() > int64(len(preview.Str)) {
-			paths = append(paths, filepath.Join(filepath.Dir(path), "tool-results", ref))
+		if fxArtifactRefValid(ref) {
+			refs = append(refs, fxArtifactRef{name: ref, used: result.Get("stored_bytes").Int() > int64(len(preview.Str))})
 		}
 	}
-	return paths, reader.Err()
+	return refs, reader.Err()
 }

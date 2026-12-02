@@ -289,6 +289,9 @@ func findOpenCodeFormatSourceFile(ctx context.Context,
 			}
 		}
 		for _, dbPath := range src.DBPaths {
+			if sourcePathExcluded(ctx, f.agent, root, dbPath) {
+				continue
+			}
 			if OpenCodeSQLiteSessionExists(ctx, dbPath, sessionID) {
 				return OpenCodeSQLiteVirtualPath(dbPath, sessionID)
 			}
@@ -296,6 +299,9 @@ func findOpenCodeFormatSourceFile(ctx context.Context,
 		return ""
 	case OpenCodeSourceSQLite:
 		for _, dbPath := range src.DBPaths {
+			if sourcePathExcluded(ctx, f.agent, root, dbPath) {
+				continue
+			}
 			if OpenCodeSQLiteSessionExists(ctx, dbPath, sessionID) {
 				return OpenCodeSQLiteVirtualPath(dbPath, sessionID)
 			}

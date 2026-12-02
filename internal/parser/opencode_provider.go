@@ -591,16 +591,7 @@ func (s openCodeFormatSourceSet) discoverStorageEach(
 					}
 				}
 			}
-			excluded, err := s.storageExcluded(ctx, root, path)
-			if err != nil {
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				source := s.newSourceRef(root, path, "")
-				source.ContentExcluded = func(context.Context, func(string) bool) (bool, error) { return false, err }
-				return yield(source)
-			}
-			if excluded {
+			if sourcePathExcluded(ctx, s.spec.agent, root, path) || s.storageProjectExcluded(ctx, root, path) {
 				return yield(s.newSourceRef(root, path, ""))
 			}
 			s.indexStorageSession(root, path)
@@ -1651,11 +1642,7 @@ func (s openCodeFormatSourceSet) sourcesForChangedPathInRoot(
 		parts[0] == "storage" &&
 		parts[1] == sessionSubdir &&
 		strings.HasSuffix(parts[3], ".json"):
-		excluded, err := s.storageExcluded(ctx, root, path)
-		if err != nil {
-			return nil, true, err
-		}
-		if excluded {
+		if s.storageProjectExcluded(ctx, root, path) {
 			return []SourceRef{s.newSourceRef(root, path, "")}, true, nil
 		}
 		s.indexStorageSession(root, path)
@@ -1932,8 +1919,8 @@ func (s openCodeFormatSourceSet) ensureProjectMetadataIndex(
 // Project changes only affect sessions that need project metadata for cwd.
 // Keep unreadable or malformed sessions so their parse errors stay visible.
 func openCodeStorageSessionUsesProjectMetadata(path string) bool {
-	usesProject, _ := openCodeStorageSessionIndexState(path)
-	return usesProject
+	usesProject, malformed := openCodeStorageSessionIndexState(path)
+	return usesProject || malformed
 }
 
 func openCodeStorageSessionIndexState(path string) (usesProject, malformed bool) {
@@ -2091,34 +2078,22 @@ func (s openCodeFormatSourceSet) sourceRef(ctx context.Context,
 	if !s.isStorageSessionPath(root, path, true) {
 		return SourceRef{}, false
 	}
-	if hasSourcePathExclusion(ctx) {
-		excluded, err := s.storageExcluded(ctx, root, path)
-		if err != nil {
-			source := s.newSourceRef(root, path, "")
-			source.ContentExcluded = func(context.Context, func(string) bool) (bool, error) { return false, err }
-			return source, true
-		}
-		if excluded {
-			return s.newSourceRef(root, path, ""), true
-		}
+	if sourcePathExcluded(ctx, s.spec.agent, root, path) || s.storageProjectExcluded(ctx, root, path) {
+		return s.newSourceRef(root, path, ""), true
 	}
 	return s.sourceRefFromStoragePath(root, path)
 }
 
-func (s openCodeFormatSourceSet) storageExcluded(ctx context.Context, root, path string) (bool, error) {
-	if !hasSourcePathExclusion(ctx) {
-		return false, nil
+func (s openCodeFormatSourceSet) storageProjectExcluded(ctx context.Context, root, path string) bool {
+	project := openCodeProjectPath(path)
+	if !sourcePathExcluded(ctx, s.spec.agent, root, project) {
+		return false
 	}
-	if sourcePathExcluded(ctx, s.spec.agent, root, path) {
-		return true, nil
+	if _, err := os.Lstat(project); os.IsNotExist(err) {
+		return false
 	}
-	return openCodeStorageContentExcluded(ctx, path, func(candidate string) bool {
-		if !sourcePathExcluded(ctx, s.spec.agent, root, candidate) {
-			return false
-		}
-		_, err := os.Lstat(candidate)
-		return !os.IsNotExist(err)
-	})
+	usesProject, _ := openCodeStorageSessionIndexState(path)
+	return usesProject
 }
 
 func (s openCodeFormatSourceSet) sourceRefFromStoragePath(
@@ -2144,11 +2119,26 @@ func (s openCodeFormatSourceSet) newSourceRef(
 	}
 	return SourceRef{
 		Provider:        s.spec.agent,
+		ConfiguredRoot:  root,
 		ContentExcluded: excluded,
-		Key:             path,
-		DisplayPath:     path,
-		FingerprintKey:  path,
-		ProjectHint:     project,
+		ContentPaths: func(ctx context.Context) ([]string, error) {
+			if excluded == nil {
+				return nil, nil
+			}
+			project := openCodeProjectPath(path)
+			if hasSourcePathExclusion(ctx) && !sourcePathExcluded(ctx, s.spec.agent, root, project) {
+				return nil, nil
+			}
+			usesProject, malformed := openCodeStorageSessionIndexState(path)
+			if usesProject || malformed {
+				return []string{project}, nil
+			}
+			return nil, nil
+		},
+		Key:            path,
+		DisplayPath:    path,
+		FingerprintKey: path,
+		ProjectHint:    project,
 		Opaque: openCodeFormatSource{
 			Root: root,
 			Path: path,

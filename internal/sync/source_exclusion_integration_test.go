@@ -1,6 +1,7 @@
 package sync_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -66,6 +67,83 @@ func TestSourceExclusionSharedContainer(t *testing.T) {
 	assert.Nil(t, session)
 }
 
+func TestSourceExcludedOpenCodePolling(t *testing.T) {
+	root := t.TempDir()
+	oc := createOpenCodeDB(t, root)
+	oc.addProject(t, "project-a", "/workspace/project-a")
+	oc.addSession(t, "session-a", "project-a", 1000, 1000)
+	oc.addMessage(t, "message-a", "session-a", "user", 1000)
+	oc.addTextPart(t, "part-a", "session-a", "message-a", "hello", 1000)
+	database := dbtest.OpenTestDB(t)
+	config := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: {root}}, Machine: "local"}
+	allowed := sync.NewEngine(t.Context(), database, config)
+	t.Cleanup(allowed.Close)
+	allowed.SyncAll(t.Context(), nil)
+	assertSessionMessageCount(t, database, "opencode:session-a", 1)
+	config.ExcludeSourcePatterns = []string{"opencode.db"}
+	excluded := sync.NewEngine(t.Context(), database, config)
+	t.Cleanup(excluded.Close)
+	assert.Zero(t, excluded.SourceMtime(t.Context(), "opencode:session-a"))
+	assertSessionMessageCount(t, database, "opencode:session-a", 1)
+}
+
+func TestOpenCodeUnchangedSessionsDoNotReadMessagesWithPattern(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("file permissions cannot restrict root")
+	}
+	for _, count := range []int{30, 60} {
+		t.Run(fmt.Sprint(count), func(t *testing.T) {
+			root := t.TempDir()
+			storage := createOpenCodeStorageFixture(t, root)
+			var messages [][]string
+			var parts []string
+			for i := range count {
+				id := fmt.Sprintf("session-%03d", i)
+				storage.addSession(t, "project-a", id, "/project", "", 1000, 1000)
+				var paths []string
+				for j := range 30 {
+					msg := fmt.Sprintf("message-%03d-%03d", i, j)
+					paths = append(paths, storage.addMessage(t, id, msg, "user", int64(1000+j), nil))
+					part := storage.addTextPart(t, id, msg, "part", "hello", int64(1000+j))
+					if j == 0 {
+						parts = append(parts, part)
+					}
+				}
+				messages = append(messages, paths)
+			}
+			database := dbtest.OpenTestDB(t)
+			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: {root}}, Machine: "local", ExcludeSourcePatterns: []string{"unrelated"}})
+			t.Cleanup(engine.Close)
+			stats := engine.SyncAll(t.Context(), nil)
+			require.Zero(t, stats.Failed)
+			require.Equal(t, count, stats.Synced)
+			for _, session := range messages {
+				for _, path := range session {
+					require.NoError(t, os.Chmod(path, 0))
+				}
+			}
+			t.Cleanup(func() {
+				for _, session := range messages {
+					for _, path := range session {
+						_ = os.Chmod(path, 0o600)
+					}
+				}
+			})
+			stats = engine.SyncAll(t.Context(), nil)
+			require.Zero(t, stats.Failed)
+			assert.Equal(t, count, stats.Skipped)
+			for _, path := range messages[0] {
+				require.NoError(t, os.Chmod(path, 0o600))
+			}
+			require.NoError(t, os.WriteFile(parts[0], []byte(`{"id":"part","type":"text","text":"updated"}`), 0o600))
+			stats = engine.SyncAll(t.Context(), nil)
+			require.Zero(t, stats.Failed)
+			assert.Equal(t, 1, stats.Synced)
+			assert.Equal(t, count-1, stats.Skipped)
+		})
+	}
+}
+
 func TestSourceExclusionMixedInitialSync(t *testing.T) {
 	t.Parallel()
 	env := &testEnv{db: dbtest.OpenTestDB(t), claudeDir: t.TempDir()}
@@ -106,12 +184,36 @@ func TestSourceExclusionOpenCodeStoragePart(t *testing.T) {
 	cfg.ExcludeSourcePatterns = []string{"part-a.json"}
 	excluded := sync.NewEngine(t.Context(), database, cfg)
 	t.Cleanup(excluded.Close)
+	assert.Zero(t, excluded.SourceMtime(t.Context(), "opencode:session-a"))
 	require.NoError(t, excluded.SyncSingleSessionContext(t.Context(), "opencode:session-a"))
 	require.NoError(t, excluded.SyncPathsContext(t.Context(), []string{partPath}))
 	messages, err := database.GetAllMessages(t.Context(), "opencode:session-a")
 	require.NoError(t, err)
 	require.Len(t, messages, 1)
 	assert.Equal(t, "hello", messages[0].Content)
+}
+
+func TestSourceExcludedOpenCodeProjectBeforeFreshness(t *testing.T) {
+	root := t.TempDir()
+	storage := createOpenCodeStorageFixture(t, root)
+	storage.addSession(t, "project-a", "session-a", "", "", 1000, 1000)
+	storage.addMessage(t, "session-a", "message-a", "user", 1000, nil)
+	storage.addTextPart(t, "session-a", "message-a", "part-a", "hello", 1000)
+	storage.writeJSON(t, filepath.Join(root, "storage", "project", "project-a.json"), map[string]any{"id": "project-a", "worktree": "/project-a"})
+	database := dbtest.OpenTestDB(t)
+	config := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: {root}}, Machine: "local", ExcludeSourcePatterns: []string{"project-a.json"}}
+	engine := sync.NewEngine(t.Context(), database, config)
+	t.Cleanup(engine.Close)
+	stats := engine.SyncAll(t.Context(), nil)
+	require.Zero(t, stats.Failed)
+	session, err := database.GetSession(t.Context(), "opencode:session-a")
+	require.NoError(t, err)
+	assert.Nil(t, session)
+	config.ExcludeSourcePatterns = nil
+	again := sync.NewEngine(t.Context(), database, config)
+	t.Cleanup(again.Close)
+	again.SyncAll(t.Context(), nil)
+	assertSessionMessageCount(t, database, "opencode:session-a", 1)
 }
 
 func TestSourceExcludedCorruptOpenCodeDatabase(t *testing.T) {

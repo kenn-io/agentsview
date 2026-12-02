@@ -5451,7 +5451,7 @@ func (e *Engine) streamReconciliationCandidates(
 			err = discover(ctx, func(source parser.SourceRef) error {
 				emitted = true
 				path := providerDiscoveredPath(source)
-				excluded, err := e.checkSourceExcluded(ctx, parser.DiscoveredFile{Agent: agent, Path: path, ProviderSource: &source})
+				excluded, err := e.checkSourceExcludedCheap(ctx, parser.DiscoveredFile{Agent: agent, Path: path, ProviderSource: &source})
 				if err != nil {
 					return err
 				}
@@ -7861,7 +7861,7 @@ func (e *Engine) syncProviderDBBacked(
 		discovered++
 		path := providerDiscoveredPath(source)
 		file := parser.DiscoveredFile{Path: path, Agent: agent, ProviderSource: &source}
-		excluded, err := e.checkSourceExcluded(ctx, file)
+		excluded, err := e.checkSourceExcludedCheap(ctx, file)
 		if err != nil {
 			return err
 		}
@@ -13069,6 +13069,9 @@ func (e *Engine) findProviderSourceFile(
 	storedPath string,
 ) string {
 	ctx = e.parsePolicyContext(ctx)
+	if storedPath != "" && e.sourceExcluded(ctx, parser.DiscoveredFile{Agent: def.Type, Path: storedPath}) {
+		return storedPath
+	}
 	mode := e.providerMigrationModes[def.Type]
 	if mode != parser.ProviderMigrationProviderAuthoritative {
 		return ""
@@ -13097,6 +13100,13 @@ func (e *Engine) findProviderSourceFile(
 	}
 	if !found {
 		return ""
+	}
+	file := parser.DiscoveredFile{Agent: def.Type, Path: providerDiscoveredPath(source), ProviderSource: &source}
+	if excluded, err := e.checkSourceExcludedCheap(ctx, file); excluded || err != nil {
+		return file.Path
+	}
+	if excluded, err := e.checkLookupSourceExcludedContent(ctx, file); excluded || err != nil {
+		return file.Path
 	}
 	// A fork session ID (Piebald piebald:<chat>-<row>) resolves to its base
 	// chat source. Confirm the requested fork is actually produced before
@@ -13129,6 +13139,12 @@ func (e *Engine) providerSessionSourceMtime(
 	storedPath string,
 ) int64 {
 	ctx = e.parsePolicyContext(ctx)
+	if storedPath == "" {
+		storedPath = e.db.GetSessionFilePath(ctx, sessionID)
+	}
+	if storedPath != "" && e.sourceExcluded(ctx, parser.DiscoveredFile{Agent: def.Type, Path: storedPath}) {
+		return 0
+	}
 	factory, ok := e.sources().providerFactories[def.Type]
 	if !ok || factory == nil {
 		return 0
@@ -13152,6 +13168,13 @@ func (e *Engine) providerSessionSourceMtime(
 		return 0
 	}
 	if !found {
+		return 0
+	}
+	file := parser.DiscoveredFile{Agent: def.Type, Path: providerDiscoveredPath(source), ProviderSource: &source}
+	if excluded, err := e.checkSourceExcludedCheap(ctx, file); excluded || err != nil {
+		return 0
+	}
+	if excluded, err := e.checkLookupSourceExcludedContent(ctx, file); excluded || err != nil {
 		return 0
 	}
 	fingerprint, err := e.providerFingerprint(ctx, provider, source)
@@ -13283,6 +13306,13 @@ func (e *Engine) SourceMtime(ctx context.Context, sessionID string) int64 {
 		return 0
 	}
 	rawSessionID := strings.TrimPrefix(rawID, def.IDPrefix)
+	storedPath := e.db.GetSessionFilePath(ctx, sessionID)
+	if storedPath != "" && e.sourceExcluded(ctx, parser.DiscoveredFile{Agent: def.Type, Path: storedPath}) {
+		return 0
+	}
+	if len(e.excludeSourcePatterns) > 0 && e.isProviderAuthoritative(def.Type) {
+		return e.providerSessionSourceMtime(ctx, def, sessionID, rawSessionID, storedPath)
+	}
 	if !def.FileBased {
 		// Crush, Forge, Piebald, Warp, and ZCode are DB-backed providers:
 		// their per-session source mtime comes from the provider fingerprint

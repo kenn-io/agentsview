@@ -2266,7 +2266,7 @@ func TestOpenCodeExcludedMessageAndPart(t *testing.T) {
 	assert.True(t, excluded)
 }
 
-func TestOpenCodeDiscoveryChecksMessageOnce(t *testing.T) {
+func TestOpenCodeDiscoveryDoesNotScanMessages(t *testing.T) {
 	root := t.TempDir()
 	session := filepath.Join(root, "storage", "session", "project-a", "session-a.json")
 	message := filepath.Join(root, "storage", "message", "session-a", "message-a.json")
@@ -2282,7 +2282,7 @@ func TestOpenCodeDiscoveryChecksMessageOnce(t *testing.T) {
 	set := newOpenCodeFormatSourceSet([]string{root}, openCodeProviderSpecForAgent(AgentOpenCode), nil)
 	err := set.DiscoverEach(ctx, func(SourceRef) error { return nil })
 	require.NoError(t, err)
-	assert.Equal(t, 1, checks)
+	assert.Zero(t, checks)
 }
 
 func TestOpenCodeExcludedStorageKeepsPrecedenceAndContinues(t *testing.T) {

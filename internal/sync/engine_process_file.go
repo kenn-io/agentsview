@@ -243,7 +243,7 @@ func (e *Engine) processFile(
 	if e.sourceSyncErr != nil {
 		return processResult{err: e.sourceSyncErr}
 	}
-	excluded, err := e.checkSourceExcluded(ctx, file)
+	excluded, err := e.checkSourceExcludedCheap(ctx, file)
 	if err != nil {
 		return processResult{err: err}
 	}
@@ -685,18 +685,24 @@ func (e *Engine) processProviderFile(
 			),
 		}, failurecache.Identity{Missing: true}, e.sourcePathMissing(file)), true
 	}
-	if file.ProviderSource == nil || file.ProviderSource.Provider != source.Provider ||
-		file.ProviderSource.Key != source.Key || file.ProviderSource.DisplayPath != source.DisplayPath ||
-		file.ProviderSource.FingerprintKey != source.FingerprintKey || file.ProviderSource.ConfiguredRoot != source.ConfiguredRoot {
-		resolvedFile := file
-		resolvedFile.ProviderSource = &source
-		excluded, err := e.checkSourceExcluded(ctx, resolvedFile)
+	resolvedFile := file
+	resolvedFile.Path = providerDiscoveredPath(source)
+	resolvedFile.ProviderSource = &source
+	if file.ProviderSource == nil || resolvedFile.Path != file.Path || file.ProviderSource.ConfiguredRoot != source.ConfiguredRoot {
+		excluded, err := e.checkSourceExcludedCheap(ctx, resolvedFile)
 		if err != nil {
 			return processResult{err: err}, true
 		}
 		if excluded {
 			return processResult{skip: true, suppressPresenceSweep: true, sourceExcluded: true}, true
 		}
+	}
+	excluded, err := e.checkSourceExcludedContent(ctx, resolvedFile)
+	if err != nil {
+		return processResult{err: err}, true
+	}
+	if excluded {
+		return processResult{skip: true, suppressPresenceSweep: true, sourceExcluded: true}, true
 	}
 	if source.ConfiguredRoot != "" {
 		if sourceMachine, ok := e.configuredMachineForPath(

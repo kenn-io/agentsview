@@ -245,6 +245,36 @@ func TestSourceExcludedCrushLifecycle(t *testing.T) {
 	assert.Len(t, messages, 3)
 }
 
+func TestSourceExcludedCrushWAL(t *testing.T) {
+	root, path, source := writeSyncCrushDB(t)
+	_, err := source.ExecContext(t.Context(), `PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; DELETE FROM messages; DELETE FROM sessions; PRAGMA wal_checkpoint(TRUNCATE);`)
+	require.NoError(t, err)
+	_, err = source.ExecContext(t.Context(), `INSERT INTO sessions (id, title, created_at, updated_at, prompt_tokens, completion_tokens, cost) VALUES ('sess-001','test',1000,1000,0,0,0)`)
+	require.NoError(t, err)
+	insertSyncCrushMessage(t, source, "msg-wal", "user", `[{"type":"text","data":{"text":"WAL content"}}]`, 1000, "")
+	info, err := os.Stat(path + "-wal")
+	require.NoError(t, err)
+	require.Greater(t, info.Size(), int64(32))
+	database := openTestDB(t)
+	config := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCrush: {root}}, Machine: "local", ExcludeSourcePatterns: []string{"crush.db-wal"}}
+	excluded := NewEngine(t.Context(), database, config)
+	t.Cleanup(excluded.Close)
+	stats := excluded.SyncAll(t.Context(), nil)
+	require.Zero(t, stats.Failed)
+	session, err := database.GetSession(t.Context(), "crush:sess-001")
+	require.NoError(t, err)
+	assert.Nil(t, session)
+	config.ExcludeSourcePatterns = nil
+	allowed := NewEngine(t.Context(), database, config)
+	t.Cleanup(allowed.Close)
+	allowed.SyncAll(t.Context(), nil)
+	messages, err := database.GetAllMessages(t.Context(), "crush:sess-001")
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	assert.Equal(t, "WAL content", messages[0].Content)
+	assert.Zero(t, excluded.SourceMtime(t.Context(), "crush:sess-001"))
+}
+
 func TestSourceExcludedCrushFileRootRefresh(t *testing.T) {
 	t.Parallel()
 	_, path, source := writeSyncCrushDB(t)

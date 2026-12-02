@@ -86,6 +86,15 @@ const sqliteWALHeaderSize = int64(32)
 // scan report the container as changed and schedule the next scan.
 var sqliteDBJournalSuffixes = []string{"", "-wal"}
 
+// SQLiteDBJournalPaths returns the database and its content-bearing siblings.
+func SQLiteDBJournalPaths(path string) []string {
+	paths := make([]string, 0, len(sqliteDBJournalSuffixes))
+	for _, suffix := range sqliteDBJournalSuffixes {
+		paths = append(paths, path+suffix)
+	}
+	return paths
+}
+
 // sqliteDBCompositeMtime returns the freshest mtime across a SQLite database
 // file and the listed sibling suffixes (e.g. "-wal", "-shm").
 func sqliteDBCompositeMtime(dbPath string, suffixes []string) (int64, error) {
