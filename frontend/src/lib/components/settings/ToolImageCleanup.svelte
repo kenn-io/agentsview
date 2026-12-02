@@ -385,8 +385,10 @@
       <p class="applied-text">
         {#if applied.mode === "move"}
           {m.settings_image_cleanup_moved({
-            count: applied.report.changed,
-            countLabel: formatCount(applied.report.changed),
+            payloads: applied.report.payloads,
+            payloadsLabel: formatCount(applied.report.payloads),
+            sessions: applied.report.changed,
+            sessionsLabel: formatCount(applied.report.changed),
           })}
         {:else}
           {m.settings_image_cleanup_applied()}

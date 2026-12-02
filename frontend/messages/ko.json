@@ -2390,11 +2390,13 @@
   "settings_image_cleanup_moving": "이동 중…",
   "settings_image_cleanup_moved": [
     {
-      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": ["input payloads", "input payloadsLabel", "input sessions", "input sessionsLabel", "local payloadsPlural = payloads: plural", "local sessionsPlural = sessions: plural"],
+      "selectors": ["payloadsPlural", "sessionsPlural"],
       "match": {
-        "countPlural=one": "{countLabel}개 세션 이동됨",
-        "countPlural=other": "{countLabel}개 세션 이동됨"
+        "payloadsPlural=one, sessionsPlural=one": "세션 {sessionsLabel}개에서 이미지 {payloadsLabel}개를 이동했습니다",
+        "payloadsPlural=one, sessionsPlural=other": "세션 {sessionsLabel}개에서 이미지 {payloadsLabel}개를 이동했습니다",
+        "payloadsPlural=other, sessionsPlural=one": "세션 {sessionsLabel}개에서 이미지 {payloadsLabel}개를 이동했습니다",
+        "payloadsPlural=other, sessionsPlural=other": "세션 {sessionsLabel}개에서 이미지 {payloadsLabel}개를 이동했습니다"
       }
     }
   ],

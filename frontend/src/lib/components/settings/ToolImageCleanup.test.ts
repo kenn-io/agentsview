@@ -495,7 +495,8 @@ describe("ToolImageCleanup", () => {
     dataService.postApiV1DataMigrateImagesPreview.mockResolvedValue(reportWithPayloads());
     dataService.postApiV1DataMigrateImages.mockResolvedValue({
       ...reportWithPayloads(),
-      changed: 2,
+      changed: 1,
+      payloads: 1,
     });
 
     const component = mount(ToolImageCleanup, { target: document.body });
@@ -526,7 +527,7 @@ describe("ToolImageCleanup", () => {
     );
     expect(dataService.postApiV1DataStripImages).not.toHaveBeenCalled();
     expect(document.body.querySelector(".applied-text")?.textContent?.trim()).toBe(
-      "Moved 2 sessions",
+      "Moved 1 image payload in 1 session",
     );
 
     unmount(component);
@@ -584,7 +585,7 @@ describe("ToolImageCleanup", () => {
     findButton("Compact archive")!.click();
     await settle();
     expect(document.body.querySelector("[role=alert]")?.textContent).toContain("already running");
-    expect(document.body.querySelector(".applied-text")?.textContent).toContain("Moved 2 sessions");
+    expect(document.body.querySelector(".applied-text")?.textContent).toContain("Moved 3 image payloads in 2 sessions");
 
     findButton("Compact archive")!.click();
     await settle();

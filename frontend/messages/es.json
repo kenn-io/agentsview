@@ -2493,11 +2493,13 @@
   "settings_image_cleanup_moving": "Moviendo…",
   "settings_image_cleanup_moved": [
     {
-      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": ["input payloads", "input payloadsLabel", "input sessions", "input sessionsLabel", "local payloadsPlural = payloads: plural", "local sessionsPlural = sessions: plural"],
+      "selectors": ["payloadsPlural", "sessionsPlural"],
       "match": {
-        "countPlural=one": "{countLabel} sesión movida",
-        "countPlural=other": "{countLabel} sesiones movidas"
+        "payloadsPlural=one, sessionsPlural=one": "Se movió {payloadsLabel} imagen en {sessionsLabel} sesión",
+        "payloadsPlural=one, sessionsPlural=other": "Se movió {payloadsLabel} imagen en {sessionsLabel} sesiones",
+        "payloadsPlural=other, sessionsPlural=one": "Se movieron {payloadsLabel} imágenes en {sessionsLabel} sesión",
+        "payloadsPlural=other, sessionsPlural=other": "Se movieron {payloadsLabel} imágenes en {sessionsLabel} sesiones"
       }
     }
   ],

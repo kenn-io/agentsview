@@ -2390,11 +2390,13 @@
   "settings_image_cleanup_moving": "移動中…",
   "settings_image_cleanup_moved": [
     {
-      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": ["input payloads", "input payloadsLabel", "input sessions", "input sessionsLabel", "local payloadsPlural = payloads: plural", "local sessionsPlural = sessions: plural"],
+      "selectors": ["payloadsPlural", "sessionsPlural"],
       "match": {
-        "countPlural=one": "已移動 {countLabel} 個工作階段",
-        "countPlural=other": "已移動 {countLabel} 個工作階段"
+        "payloadsPlural=one, sessionsPlural=one": "已在 {sessionsLabel} 個工作階段中移動 {payloadsLabel} 個影像",
+        "payloadsPlural=one, sessionsPlural=other": "已在 {sessionsLabel} 個工作階段中移動 {payloadsLabel} 個影像",
+        "payloadsPlural=other, sessionsPlural=one": "已在 {sessionsLabel} 個工作階段中移動 {payloadsLabel} 個影像",
+        "payloadsPlural=other, sessionsPlural=other": "已在 {sessionsLabel} 個工作階段中移動 {payloadsLabel} 個影像"
       }
     }
   ],

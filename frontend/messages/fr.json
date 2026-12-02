@@ -2490,11 +2490,13 @@
   "settings_image_cleanup_moving": "Déplacement…",
   "settings_image_cleanup_moved": [
     {
-      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
+      "declarations": ["input payloads", "input payloadsLabel", "input sessions", "input sessionsLabel", "local payloadsPlural = payloads: plural", "local sessionsPlural = sessions: plural"],
+      "selectors": ["payloadsPlural", "sessionsPlural"],
       "match": {
-        "countPlural=one": "{countLabel} session déplacée",
-        "countPlural=other": "{countLabel} sessions déplacées"
+        "payloadsPlural=one, sessionsPlural=one": "{payloadsLabel} image déplacée dans {sessionsLabel} session",
+        "payloadsPlural=one, sessionsPlural=other": "{payloadsLabel} image déplacée dans {sessionsLabel} sessions",
+        "payloadsPlural=other, sessionsPlural=one": "{payloadsLabel} images déplacées dans {sessionsLabel} session",
+        "payloadsPlural=other, sessionsPlural=other": "{payloadsLabel} images déplacées dans {sessionsLabel} sessions"
       }
     }
   ],
