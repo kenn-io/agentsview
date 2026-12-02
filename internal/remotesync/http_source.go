@@ -51,9 +51,6 @@ func newHTTPClient(idle time.Duration) *http.Client {
 		}
 		return &idleConn{Conn: conn, idle: idle}, nil
 	}
-	transport.Protocols = new(http.Protocols)
-	transport.Protocols.SetHTTP1(true)
-	transport.Protocols.SetHTTP2(true)
 	return &http.Client{Transport: idleTransport{transport}}
 }
 
@@ -81,24 +78,13 @@ func (t idleTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			}
 			c = tlsConn.NetConn()
 		}
-		conn, _ = c.(*idleConn)
-		if conn != nil {
-			conn.setActive(true)
-		}
+		conn = c.(*idleConn)
+		conn.setActive(true)
 	}}
 	resp, err := transport.RoundTrip(req.Clone(httptrace.WithClientTrace(req.Context(), trace)))
-	if req.URL.Scheme == "https" {
-		if err != nil {
-			transport.CloseIdleConnections()
-			return nil, err
-		}
-		if conn == nil {
-			_ = resp.Body.Close()
-			transport.CloseIdleConnections()
-			return nil, fmt.Errorf("remote sync connection has no idle deadline")
-		}
+	if err == nil && req.URL.Scheme == "https" {
 		conn.setActive(false)
-		resp.Body = &idleBody{ReadCloser: resp.Body, conn: conn, transport: transport}
+		resp.Body = &idleBody{ReadCloser: resp.Body, conn: conn}
 	}
 	return resp, err
 }
@@ -132,20 +118,13 @@ func (c *idleConn) setActive(active bool) {
 
 type idleBody struct {
 	io.ReadCloser
-	conn      *idleConn
-	transport *http.Transport
+	conn *idleConn
 }
 
 func (b *idleBody) Read(p []byte) (int, error) {
 	b.conn.setActive(true)
 	defer b.conn.setActive(false)
 	return b.ReadCloser.Read(p)
-}
-
-func (b *idleBody) Close() error {
-	err := b.ReadCloser.Close()
-	b.transport.CloseIdleConnections()
-	return err
 }
 
 func (s HTTPSource) client() *http.Client {
