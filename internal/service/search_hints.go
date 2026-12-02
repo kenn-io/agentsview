@@ -430,10 +430,10 @@ func SearchContentHints(ctx context.Context, svc SessionService, req ContentSear
 
 // systemHints measures matches that exclude_system hid from an empty first
 // page: it reruns the search with system messages included and every other
-// argument unchanged. Terms mode always drops system rows, so the flag
-// cannot hide anything there.
+// argument unchanged. Terms mode and the semantic and hybrid searches always
+// drop system rows, so the flag cannot hide anything there.
 func systemHints(ctx context.Context, svc SessionService, req ContentSearchRequest, vector bool, keepMatch func(db.ContentMatch) bool) []ContentSearchHint {
-	if !req.ExcludeSystem || req.Mode == "terms" {
+	if !req.ExcludeSystem || vector || req.Mode == "terms" {
 		return nil
 	}
 	retry := req
@@ -442,10 +442,13 @@ func systemHints(ctx context.Context, svc SessionService, req ContentSearchReque
 	if err != nil {
 		return nil
 	}
+	// Caller-side activity filtering can drop matches on later pages too,
+	// so a page with more after it gives only a lower bound.
+	callerFiltered := keepMatch != nil && !page.ActiveFilterApplied
 	count := 0
-	lower := vector || page.CandidateTruncated
+	lower := page.CandidateTruncated || callerFiltered && page.NextCursor != 0
 	for _, match := range page.Matches {
-		if keepMatch != nil && !page.ActiveFilterApplied && !keepMatch(match) {
+		if callerFiltered && !keepMatch(match) {
 			lower = true
 			continue
 		}

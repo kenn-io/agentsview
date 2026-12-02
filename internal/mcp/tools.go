@@ -1000,9 +1000,10 @@ type searchContentIn struct {
 // contextMessage is a truncated view of a service-level db.Message, used
 // for search_content's inline context_before/context_after.
 type contextMessage struct {
-	Ordinal int    `json:"ordinal"`
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Ordinal  int    `json:"ordinal"`
+	Role     string `json:"role"`
+	Content  string `json:"content"`
+	IsSystem bool   `json:"is_system,omitzero" jsonschema:"True when this context message is archived system content, such as hook output. Omitted for ordinary messages."`
 }
 
 func toContextMessages(msgs []db.Message) []contextMessage {
@@ -1013,7 +1014,7 @@ func toContextMessages(msgs []db.Message) []contextMessage {
 	for _, m := range msgs {
 		content, _ := truncate(m.Content, contextMessageMaxChars)
 		out = append(out, contextMessage{
-			Ordinal: m.Ordinal, Role: m.Role, Content: content,
+			Ordinal: m.Ordinal, Role: m.Role, Content: content, IsSystem: m.IsSystem,
 		})
 	}
 	return out

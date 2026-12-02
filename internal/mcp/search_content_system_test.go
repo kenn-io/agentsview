@@ -322,3 +322,33 @@ func TestSearchContent_ExcludedSystemHint(t *testing.T) {
 		}
 	}
 }
+
+// The system filter covers inline context too: excluded system messages do
+// not come back as neighbours, and included ones are flagged.
+func TestSearchContent_ContextHonoursExcludeSystem(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		exclude *bool
+		after   []contextMessage
+	}{
+		{name: "default drops system neighbours"},
+		{
+			name: "included system neighbours are flagged", exclude: new(false),
+			after: []contextMessage{{Ordinal: 2, Role: "user", Content: "retry marker in hook output", IsSystem: true}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts, d := newTestToolset(t)
+			seedSystemSession(t, d)
+
+			_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{
+				Pattern: "looking into it", Mode: "substring", Context: 1, ExcludeSystem: tc.exclude,
+			})
+			require.NoError(t, err)
+			require.Len(t, out.Matches, 1)
+			assert.Equal(t, 1, out.Matches[0].Ordinal)
+			assert.Equal(t, []contextMessage{{Ordinal: 0, Role: "user", Content: "retry marker in a typed question"}}, out.Matches[0].ContextBefore)
+			assert.Equal(t, tc.after, out.Matches[0].ContextAfter)
+		})
+	}
+}
