@@ -33,6 +33,7 @@ type reportingExportSource struct {
 	activityEvents      []activity.ActivityEvent
 	usageSessions       []activity.SessionMeta
 	usageCandidates     []activityReportUsageCandidate
+	usageContextIDs     map[string]bool
 	standaloneUsage     []activity.UsageRow
 	accountUsage        []reportingAccountRow
 	cursorEvents        []reportingCursorEventRow
@@ -195,7 +196,59 @@ func (db *DB) loadReportingExportSource(
 			return source, err
 		}
 		reported := reportingSessionIDSet(reportedIDs)
-		usageCandidates = slices.DeleteFunc(usageCandidates, func(row activityReportUsageCandidate) bool { _, ok := reported[row.scan.sessionID]; return ok })
+		// Load sessions sharing message identities, including peers outside the
+		// padded range. Their rows decide which usage contributes to the total.
+		var uuids, messages []string
+		for _, row := range complete {
+			if row.scan.sourceUUID != "" {
+				uuids = append(uuids, row.scan.sourceUUID)
+			}
+			if row.scan.claudeMessageID != "" {
+				messages = append(messages, row.scan.claudeMessageID)
+			}
+		}
+		peerIDs := map[string]bool{}
+		for _, lookup := range []struct {
+			column string
+			values []string
+		}{{"source_uuid", uuids}, {"claude_message_id", messages}} {
+			if err := queryChunked(lookup.values, func(chunk []string) error {
+				placeholders, args := InPlaceholders(chunk)
+				rows, err := tx.QueryContext(ctx, `SELECT DISTINCT m.session_id FROM messages m JOIN sessions s ON s.id = m.session_id WHERE `+usageMessageEligibility+` AND m.`+lookup.column+` != '' AND m.`+lookup.column+` IN `+placeholders, args...)
+				if err != nil {
+					return err
+				}
+				defer rows.Close()
+				for rows.Next() {
+					var id string
+					if err := rows.Scan(&id); err != nil {
+						return err
+					}
+					if _, ok := reported[id]; !ok {
+						peerIDs[id] = true
+					}
+				}
+				return rows.Err()
+			}); err != nil {
+				return source, fmt.Errorf("querying reporting usage peers: %w", err)
+			}
+		}
+		if len(peerIDs) > 0 {
+			ids := make([]string, 0, len(peerIDs))
+			for id := range peerIDs {
+				ids = append(ids, id)
+			}
+			peers, _, err := db.loadReportingUsageCandidates(ctx, tx, ids, "0001-01-01T00:00:00Z", "9999-12-31T23:59:59Z")
+			if err != nil {
+				return source, err
+			}
+			complete = append(complete, peers...)
+			source.usageContextIDs = peerIDs
+		}
+		usageCandidates = slices.DeleteFunc(usageCandidates, func(row activityReportUsageCandidate) bool {
+			_, ok := reported[row.scan.sessionID]
+			return ok || peerIDs[row.scan.sessionID]
+		})
 		usageCandidates = append(usageCandidates, complete...)
 	}
 	standaloneUsage, err := db.reportingStandaloneUsageCandidatesFrom(
@@ -338,8 +391,15 @@ func (src reportingExportSource) forDate(
 			inDay[candidate.scan.sessionID] = true
 		}
 	}
+	hasReportedDay := false
+	for id := range reported {
+		if inDay[id] {
+			hasReportedDay = true
+			break
+		}
+	}
 	usageCandidates := filterReportingRows(src.usageCandidates, func(candidate *activityReportUsageCandidate) bool {
-		return (reported[candidate.scan.sessionID] && inDay[candidate.scan.sessionID]) || (candidate.scan.ts >= lowerBound && candidate.scan.ts <= upperBound)
+		return (reported[candidate.scan.sessionID] && inDay[candidate.scan.sessionID]) || (hasReportedDay && src.usageContextIDs[candidate.scan.sessionID]) || (candidate.scan.ts >= lowerBound && candidate.scan.ts <= upperBound)
 	})
 	usageIDs := make(map[string]struct{}, len(usageCandidates))
 	for i := range usageCandidates {

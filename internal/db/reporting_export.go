@@ -962,55 +962,83 @@ func finalizeReportingUsage(
 			reported[row.SessionID] = true
 		}
 	}
-	var complete []activity.UsageRow
-	var indices []int
-	for i, row := range rows {
-		if reported[row.SessionID] {
-			complete = append(complete, row)
-			indices = append(indices, i)
+	materialize := func(i int, attribution []string, webSearchRequests []int) (activity.UsageRow, error) {
+		row := rows[i]
+		row.SessionID = attribution[i]
+		if row.CostSource == export.CostSourceComputed &&
+			webSearchRequests[i] > row.WebSearchRequests {
+			additionalFee, err := export.WebSearchFee(
+				webSearchRequests[i] - row.WebSearchRequests)
+			if err != nil {
+				return row, err
+			}
+			row.Cost, err = money.Add(row.Cost, additionalFee)
+			if err != nil {
+				return row, err
+			}
 		}
-	}
-	if len(complete) > 0 {
-		fullMask, fullAttribution, fullSearches := activity.UsageSurvivorSelection(time.Time{}, time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC), time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC), complete)
-		for j, i := range indices {
-			mask[i], attribution[i], webSearchRequests[i] = fullMask[j], fullAttribution[j], fullSearches[j]
+		row.WebSearchRequests = webSearchRequests[i]
+		row.Contributes = row.Contributes || row.WebSearchRequests > 0
+		if session, ok := sessionByID[row.SessionID]; ok {
+			row.Agent = session.Agent
+			row.Project = session.Project
+			row.Machine = session.Machine
 		}
+		return row, nil
 	}
+	if len(reported) == 0 {
+		out := make([]activity.UsageRow, 0, len(rows))
+		for i, keep := range mask {
+			if keep {
+				row, err := materialize(i, attribution, webSearchRequests)
+				if err != nil {
+					return nil, err
+				}
+				out = append(out, row)
+			}
+		}
+		return out, nil
+	}
+	fullMask, fullAttribution, fullSearches := activity.UsageSurvivorSelection(time.Time{}, time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC), time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC), rows)
 	survivors := make([]activity.UsageRow, 0, len(rows))
-	for i, keep := range mask {
-		if keep {
-			row := rows[i]
-			row.SessionID = attribution[i]
-			if row.CostSource == export.CostSourceComputed &&
-				webSearchRequests[i] > row.WebSearchRequests {
-				additionalFee, err := export.WebSearchFee(
-					webSearchRequests[i] - row.WebSearchRequests)
-				if err != nil {
-					return nil, err
-				}
-				row.Cost, err = money.Add(row.Cost, additionalFee)
-				if err != nil {
-					return nil, err
-				}
-			}
-			row.WebSearchRequests = webSearchRequests[i]
-			row.Contributes = row.Contributes || row.WebSearchRequests > 0
-			if session, ok := sessionByID[row.SessionID]; ok {
-				row.Agent = session.Agent
-				row.Project = session.Project
-				row.Machine = session.Machine
-			}
-			survivors = append(survivors, row)
+	indices := make([]int, 0, len(rows))
+	for i, keep := range fullMask {
+		if !keep {
+			continue
 		}
+		row, err := materialize(i, fullAttribution, fullSearches)
+		if err != nil {
+			return nil, err
+		}
+		survivors = append(survivors, row)
+		indices = append(indices, i)
 	}
 	allocated, err := allocateReportingUsageCosts(survivors)
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(allocated, func(row activity.UsageRow) bool {
-		at, err := parseTimestamp(row.Timestamp)
-		return err != nil || at.Before(query.RangeStart) || !at.Before(query.RangeEnd) || !at.Before(query.EffectiveEnd)
-	}), nil
+	byIndex := make(map[int]activity.UsageRow, len(allocated))
+	for j, i := range indices {
+		byIndex[i] = allocated[j]
+	}
+	out := make([]activity.UsageRow, 0, len(allocated))
+	for i, keep := range mask {
+		if !keep {
+			continue
+		}
+		if reported[attribution[i]] {
+			if row, ok := byIndex[i]; ok {
+				out = append(out, row)
+			}
+		} else {
+			row, err := materialize(i, attribution, webSearchRequests)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, row)
+		}
+	}
+	return out, nil
 }
 
 func compareReportingMoneyPointers(a, b *money.Money) int {
