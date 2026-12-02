@@ -200,7 +200,7 @@ func (db *DB) loadReportingExportSource(
 	}
 	var complete []activityReportUsageCandidate
 	if len(reportedIDs) > 0 {
-		complete, err = db.queryActivityReportUsageCandidatesFrom(ctx, tx, SortedKeys(reportedIDs), "", "", true)
+		complete, err = db.queryActivityReportUsageCandidatesFrom(ctx, tx, SortedKeys(reportedIDs), "", "9999", true)
 		if err != nil {
 			return source, err
 		}
@@ -211,22 +211,10 @@ func (db *DB) loadReportingExportSource(
 		if err != nil {
 			return source, err
 		}
-		var first, last time.Time
-		for _, candidate := range complete {
-			if !candidate.validTS {
-				continue
-			}
-			if first.IsZero() || candidate.ts.Before(first) {
-				first = candidate.ts
-			}
-			if last.IsZero() || candidate.ts.After(last) {
-				last = candidate.ts
-			}
-		}
-		last = last.Add(time.Nanosecond)
+		last := time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
 		// Select across the full session before allocating its reported cost.
 		// The day export selects again with ordinary usage and session metadata.
-		rows, err = finalizeReportingUsage(activity.Query{RangeStart: first, RangeEnd: last, EffectiveEnd: last}, rows, nil)
+		rows, err = finalizeReportingUsage(activity.Query{RangeEnd: last, EffectiveEnd: last}, rows, nil)
 		if err != nil {
 			return source, err
 		}

@@ -1274,11 +1274,8 @@ func (db *DB) queryActivityReportUsageCandidatesFrom(
 		args = append(args, string(encodedIDs), string(encodedIDs), lowerBound, upperBound)
 	}
 	query := dailyUsageRowSelectFromRowsWithMachine(rowsSQL, true)
-	// Reporting passes two empty bounds to load a selected session's full history.
-	if !restrictToIDs || lowerBound != "" || upperBound != "" {
-		args = append(args, lowerBound, upperBound)
-		query += ` AND u.ts >= ? AND u.ts <= ?`
-	}
+	args = append(args, lowerBound, upperBound)
+	query += ` AND u.ts >= ? AND u.ts <= ?`
 
 	rows, err := source.QueryContext(ctx, query, args...)
 	if err != nil {
