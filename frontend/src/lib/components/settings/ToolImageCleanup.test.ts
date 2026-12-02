@@ -763,7 +763,7 @@ describe("ToolImageCleanup", () => {
       expect(findButton("Preview")?.disabled).toBe(true);
     }
 
-    resolveCompact?.({ reclaimed_bytes: bytes });
+    resolveCompact?.(Response.json({ reclaimed_bytes: bytes }));
     await settle();
 
     expect(document.body.querySelector("[role=status]")?.textContent?.trim()).toBe(
@@ -782,7 +782,7 @@ describe("ToolImageCleanup", () => {
     dataService.postApiV1DataCompact
       .mockRejectedValueOnce(new ApiError(409, "another archive maintenance operation"))
       .mockRejectedValueOnce(new ApiError(500, "compact: no space left on device"))
-      .mockResolvedValueOnce({ reclaimed_bytes: 2048 });
+      .mockResolvedValueOnce(Response.json({ reclaimed_bytes: 2048 }));
 
     const component = mount(ToolImageCleanup, { target: document.body });
     await settle();
@@ -821,7 +821,7 @@ describe("ToolImageCleanup", () => {
     vi.useFakeTimers();
     dataService.postApiV1DataStripImagesPreview.mockResolvedValue(reportWithPayloads());
     dataService.postApiV1DataStripImages.mockResolvedValue(reportWithPayloads());
-    dataService.postApiV1DataCompact.mockResolvedValue({ reclaimed_bytes: 80 * 1024 * 1024 });
+    dataService.postApiV1DataCompact.mockResolvedValue(Response.json({ reclaimed_bytes: 80 * 1024 * 1024 }));
 
     const component = mount(ToolImageCleanup, { target: document.body });
     await settle();

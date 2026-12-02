@@ -208,7 +208,8 @@
     compactPhase = "compacting";
     compactError = "";
     try {
-      const result = await DataService.postApiV1DataCompact({});
+      const response = await DataService.postApiV1DataCompact({});
+      const result: DbCompactResult = await response.json();
       if (disposed) return;
       compacted = result;
       compactPhase = "compacted";
