@@ -354,8 +354,9 @@ complete offline artifacts.
 Each cursor embeds the archive `database_id`, filter parameters, ordering,
 watermark, last keyset position, and limit. Version 7 cursors also carry snapshot and prefix digests.
 Combining `--cursor` with any query-affecting flag is an error. You can pair
-`--cursor` only with `--format`, `--json`, `--limit`, and `--wait`. You cannot
-pair it with `--project`, `--exclude-project`, `--machine`, `--git-branch`,
+`--cursor` only with `--format`, `--json`, `--limit`, `--start-folders`, and
+`--wait`. You cannot pair it with `--project`, `--exclude-project`, `--machine`,
+`--git-branch`,
 `--agent`, date filters, `--active-since`, message-count filters,
 `--include-one-shot`, `--include-automated`, `--include-children`, `--outcome`,
 `--health-grade`, `--min-tool-failures`, `--has-secret`, `--schema-version`, or `--all`.
