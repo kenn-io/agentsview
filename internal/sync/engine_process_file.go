@@ -243,7 +243,11 @@ func (e *Engine) processFile(
 	if e.sourceSyncErr != nil {
 		return processResult{err: e.sourceSyncErr}
 	}
-	if e.sourceExcluded(ctx, file) {
+	excluded, err := e.checkSourceExcluded(ctx, file)
+	if err != nil {
+		return processResult{err: err}
+	}
+	if excluded {
 		return processResult{skip: true, suppressPresenceSweep: true, sourceExcluded: true}
 	}
 	if res, ok := e.processProviderFile(ctx, file); ok {
@@ -683,7 +687,11 @@ func (e *Engine) processProviderFile(
 	}
 	resolvedFile := file
 	resolvedFile.ProviderSource = &source
-	if e.sourceExcluded(ctx, resolvedFile) {
+	excluded, err := e.checkSourceExcluded(ctx, resolvedFile)
+	if err != nil {
+		return processResult{err: err}, true
+	}
+	if excluded {
 		return processResult{skip: true, suppressPresenceSweep: true, sourceExcluded: true}, true
 	}
 	if source.ConfiguredRoot != "" {

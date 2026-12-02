@@ -117,7 +117,7 @@ type JSONLSourceSetOptions struct {
 	// providers describe companions once as transcript->companions and the base
 	// drives watch, freshness, and changed-path mapping from that single hook.
 	CompanionFiles         func(transcriptPath string) []string
-	AdditionalContentPaths func(context.Context, string) []string
+	AdditionalContentPaths func(context.Context, string) ([]string, error)
 	// OptionalCompanion lets unreadable companions contribute a marker.
 	OptionalCompanion func(companionPath string) bool
 	// OptionalCompanionDirectories names companions whose directory entries contribute metadata.
@@ -869,21 +869,30 @@ func (s JSONLSourceSet) sourceRefFromPath(
 		callPathFunc(s.options.Key, root, path),
 		displayPath,
 	)
-	var companions, additional func(context.Context) []string
-	if s.options.CompanionFiles != nil {
-		companions = func(context.Context) []string { return s.options.CompanionFiles(path) }
-	}
-	if s.options.AdditionalContentPaths != nil {
-		additional = func(ctx context.Context) []string { return s.options.AdditionalContentPaths(ctx, path) }
+	var companions func(context.Context) ([]string, error)
+	if s.options.CompanionFiles != nil || s.options.AdditionalContentPaths != nil {
+		companions = func(ctx context.Context) ([]string, error) {
+			var paths []string
+			if s.options.CompanionFiles != nil {
+				paths = append(paths, s.options.CompanionFiles(path)...)
+			}
+			if s.options.AdditionalContentPaths != nil {
+				additional, err := s.options.AdditionalContentPaths(ctx, path)
+				if err != nil {
+					return nil, err
+				}
+				paths = append(paths, additional...)
+			}
+			return paths, nil
+		}
 	}
 	return SourceRef{
-		Provider:               s.provider,
-		ContentPaths:           companions,
-		AdditionalContentPaths: additional,
-		Key:                    key,
-		DisplayPath:            displayPath,
-		FingerprintKey:         fingerprintKey,
-		ProjectHint:            callPathFunc(s.options.ProjectHint, root, path),
+		Provider:       s.provider,
+		ContentPaths:   companions,
+		Key:            key,
+		DisplayPath:    displayPath,
+		FingerprintKey: fingerprintKey,
+		ProjectHint:    callPathFunc(s.options.ProjectHint, root, path),
 		Opaque: JSONLSource{
 			Root:    root,
 			Path:    path,

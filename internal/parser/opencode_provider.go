@@ -368,6 +368,9 @@ func newOpenCodeFormatSourceSet(
 }
 
 func (s openCodeFormatSourceSet) Discover(ctx context.Context) ([]SourceRef, error) {
+	if hasSourcePathExclusion(ctx) {
+		return collectDiscoveredSources(ctx, s.DiscoverEach)
+	}
 	var sources []SourceRef
 	var incomplete error
 	seen := make(map[string]struct{})
@@ -498,6 +501,12 @@ func (s openCodeFormatSourceSet) discoverRootEach(
 	}
 	var incomplete error
 	for _, dbPath := range src.DBPaths {
+		if sourcePathExcluded(ctx, s.spec.agent, root, dbPath) {
+			if err := yield(SourceRef{Provider: s.spec.agent, ConfiguredRoot: root, Key: dbPath, DisplayPath: dbPath}); err != nil {
+				return false, err
+			}
+			continue
+		}
 		var callbackErr error
 		var membershipErr error
 		stream := s.spec.streamSQLite
@@ -574,9 +583,14 @@ func (s openCodeFormatSourceSet) discoverStorageEach(
 				return nil
 			}
 			path := filepath.Join(projectDir, entry.Name())
-			if !sourcePathExcluded(ctx, s.spec.agent, root, path) {
-				s.indexStorageSession(root, path)
+			excluded, err := s.storageExcluded(ctx, root, path)
+			if err != nil {
+				return err
 			}
+			if excluded {
+				return yield(s.newSourceRef(root, path, ""))
+			}
+			s.indexStorageSession(root, path)
 			source, ok := s.sourceRef(ctx, root, path, false)
 			if !ok {
 				return nil
@@ -742,6 +756,9 @@ func (s openCodeFormatSourceSet) SourcesForChangedPath(
 		for _, root := range s.roots {
 			if _, under := relUnder(root, dbPath); !under {
 				continue
+			}
+			if sourcePathExcluded(ctx, s.spec.agent, root, dbPath) {
+				return []SourceRef{s.newSourceRef(root, req.Path, "")}, nil
 			}
 			source, ok, err := s.canonicalVirtualSource(ctx, root, req.Path)
 			if err != nil || !ok {
@@ -1573,6 +1590,9 @@ func (s openCodeFormatSourceSet) sourcesForChangedPathInRoot(
 	}
 
 	if dbPath != "" {
+		if sourcePathExcluded(ctx, s.spec.agent, root, dbPath) {
+			return []SourceRef{{Provider: s.spec.agent, ConfiguredRoot: root, Key: dbPath, DisplayPath: dbPath}}, true, nil
+		}
 		if !IsRegularFile(dbPath) {
 			return nil, true, nil
 		}
@@ -1583,6 +1603,9 @@ func (s openCodeFormatSourceSet) sourcesForChangedPathInRoot(
 		for _, candidate := range s.spec.resolve(root).DBPaths {
 			if reconciliationScopeSamePath(candidate, dbPath) {
 				break
+			}
+			if sourcePathExcluded(ctx, s.spec.agent, root, candidate) {
+				continue
 			}
 			metas, err := s.spec.listSQLite(ctx, candidate)
 			if err != nil {
@@ -1609,6 +1632,9 @@ func (s openCodeFormatSourceSet) sourcesForChangedPathInRoot(
 	if src.Mode != OpenCodeSourceStorage {
 		return nil, false, nil
 	}
+	if sourcePathExcluded(ctx, s.spec.agent, root, path) {
+		return nil, true, nil
+	}
 	if projectID, ok := openCodeProjectIDFromPath(root, path); ok {
 		sources, err := s.sourcesForProject(root, projectID)
 		return sources, true, err
@@ -1621,6 +1647,13 @@ func (s openCodeFormatSourceSet) sourcesForChangedPathInRoot(
 		parts[0] == "storage" &&
 		parts[1] == sessionSubdir &&
 		strings.HasSuffix(parts[3], ".json"):
+		excluded, err := s.storageExcluded(ctx, root, path)
+		if err != nil {
+			return nil, true, err
+		}
+		if excluded {
+			return []SourceRef{s.newSourceRef(root, path, "")}, true, nil
+		}
 		s.indexStorageSession(root, path)
 		source, ok := s.sourceRef(ctx, root, path, false)
 		if !ok {
@@ -2037,6 +2070,9 @@ func (s openCodeFormatSourceSet) sourceRef(ctx context.Context,
 		if _, under := relUnder(root, dbPath); !under {
 			return SourceRef{}, false
 		}
+		if sourcePathExcluded(ctx, s.spec.agent, root, dbPath) {
+			return s.newSourceRef(root, path, ""), true
+		}
 		if promoteVirtual {
 			if selected := s.spec.find(ctx, root, sessionID); selected != "" &&
 				selected != path {
@@ -2051,7 +2087,34 @@ func (s openCodeFormatSourceSet) sourceRef(ctx context.Context,
 	if !s.isStorageSessionPath(root, path, true) {
 		return SourceRef{}, false
 	}
+	if hasSourcePathExclusion(ctx) {
+		excluded, err := s.storageExcluded(ctx, root, path)
+		if err != nil {
+			source := s.newSourceRef(root, path, "")
+			source.ContentExcluded = func(context.Context, func(string) bool) (bool, error) { return false, err }
+			return source, true
+		}
+		if excluded {
+			return s.newSourceRef(root, path, ""), true
+		}
+	}
 	return s.sourceRefFromStoragePath(root, path)
+}
+
+func (s openCodeFormatSourceSet) storageExcluded(ctx context.Context, root, path string) (bool, error) {
+	if !hasSourcePathExclusion(ctx) {
+		return false, nil
+	}
+	if sourcePathExcluded(ctx, s.spec.agent, root, path) {
+		return true, nil
+	}
+	return openCodeStorageContentExcluded(ctx, path, func(candidate string) bool {
+		if !sourcePathExcluded(ctx, s.spec.agent, root, candidate) {
+			return false
+		}
+		_, err := os.Lstat(candidate)
+		return !os.IsNotExist(err)
+	})
 }
 
 func (s openCodeFormatSourceSet) sourceRefFromStoragePath(
@@ -2069,9 +2132,9 @@ func (s openCodeFormatSourceSet) newSourceRef(
 	path string,
 	project string,
 ) SourceRef {
-	var excluded func(context.Context, func(string) bool) bool
+	var excluded func(context.Context, func(string) bool) (bool, error)
 	if _, _, virtual := s.spec.parseVirtual(path); !virtual {
-		excluded = func(ctx context.Context, matches func(string) bool) bool {
+		excluded = func(ctx context.Context, matches func(string) bool) (bool, error) {
 			return openCodeStorageContentExcluded(ctx, path, matches)
 		}
 	}
@@ -2184,41 +2247,73 @@ func openCodeFormatProviderCapabilities() Capabilities {
 
 // openCodeStorageContentExcluded checks message files before reading them to
 // identify the part files belonging to this session.
-func openCodeStorageContentExcluded(ctx context.Context, sessionPath string, matches func(string) bool) bool {
+func openCodeStorageContentExcluded(ctx context.Context, sessionPath string, matches func(string) bool) (bool, error) {
+	root := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(sessionPath))))
 	raw, err := os.ReadFile(sessionPath)
 	if err != nil {
-		return false
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
 	}
-	var session openCodeStorageSessionFile
-	if json.Unmarshal(raw, &session) != nil || session.ID == "" {
-		return false
+	var session struct {
+		ID        string `json:"id"`
+		Directory string `json:"directory"`
 	}
-	root := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(sessionPath))))
-	messageDir := filepath.Join(root, "storage", "message", session.ID)
+	if err := json.Unmarshal(raw, &session); err != nil {
+		return false, err
+	}
+	if !openCodeUsableWorktree(strings.TrimSpace(session.Directory)) && matches(openCodeProjectPath(sessionPath)) {
+		return true, nil
+	}
+	sessionID := session.ID
+	if sessionID == "" {
+		sessionID = strings.TrimSuffix(filepath.Base(sessionPath), ".json")
+	}
+	messageDir := filepath.Join(root, "storage", "message", sessionID)
 	entries, err := os.ReadDir(messageDir)
 	if err != nil {
-		return false
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
 	}
 	for _, entry := range entries {
 		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".json") && matches(filepath.Join(messageDir, entry.Name())) {
-			return true
+			return true, nil
 		}
 	}
-	messages, err := loadOpenCodeStorageMessages(root, session.ID)
-	if err != nil || ctx.Err() != nil {
-		return false
-	}
-	for _, message := range messages {
-		partDir := filepath.Join(root, "storage", "part", message.id)
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(messageDir, entry.Name()))
+		if err != nil {
+			return false, err
+		}
+		var message struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(raw, &message); err != nil {
+			return false, err
+		}
+		messageID := message.ID
+		partDir := filepath.Join(root, "storage", "part", messageID)
 		parts, err := os.ReadDir(partDir)
 		if err != nil {
-			continue
+			if os.IsNotExist(err) {
+				continue
+			}
+			return false, err
 		}
 		for _, part := range parts {
 			if !part.IsDir() && strings.HasSuffix(part.Name(), ".json") && matches(filepath.Join(partDir, part.Name())) {
-				return true
+				return true, nil
 			}
 		}
 	}
-	return false
+	return false, nil
 }

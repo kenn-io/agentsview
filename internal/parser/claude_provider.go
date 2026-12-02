@@ -972,6 +972,24 @@ func (s claudeSourceSet) sourceRefFromPath(root, path string) (SourceRef, bool) 
 	}
 	return SourceRef{
 		Provider:       s.spec.agent,
+		ConfiguredRoot: root,
+		ContentPaths: func(ctx context.Context) ([]string, error) {
+			paths, err := claudeSubagentSiblingTranscriptsContext(ctx, path)
+			if err != nil {
+				return nil, err
+			}
+			paths = append(paths, path)
+			var content []string
+			for _, transcript := range paths {
+				content = append(content, transcript)
+				sidecars, err := claudeLayoutSidecarFiles(ctx, transcript)
+				if err != nil {
+					return nil, err
+				}
+				content = append(content, sidecars...)
+			}
+			return content, nil
+		},
 		Key:            path,
 		DisplayPath:    path,
 		FingerprintKey: path,

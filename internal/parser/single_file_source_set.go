@@ -57,8 +57,9 @@ type singleFileConfig struct {
 	// of any sessions to exclude (remove). Empty results with no exclusions is a
 	// clean no-session. The full ParseRequest is passed so the closure can apply
 	// its own fingerprint stamping and project-hint fallback.
-	parseFile    func(ctx context.Context, src singleFileSource, req ParseRequest) ([]ParseResult, []string, error)
-	contentPaths func(path string) []string
+	parseFile             func(ctx context.Context, src singleFileSource, req ParseRequest) ([]ParseResult, []string, error)
+	contentPaths          func(path string) []string
+	contentPathsWithError func(context.Context, string) ([]string, error)
 	// alwaysComplete reports the result set as complete even when parseFile
 	// yields nothing, instead of emitting SkipNoSession. Providers whose parse
 	// drives session removal through exclusions (cowork) set this.
@@ -110,6 +111,10 @@ func WithFileFingerprint(
 
 func WithFileContentPaths(fn func(string) []string) SingleFileOption {
 	return func(c *singleFileConfig) { c.contentPaths = fn }
+}
+
+func WithFileContentPathsWithError(fn func(context.Context, string) ([]string, error)) SingleFileOption {
+	return func(c *singleFileConfig) { c.contentPathsWithError = fn }
 }
 
 func WithFileParse(
@@ -385,9 +390,12 @@ func (s singleFileSourceSet) Parse(
 func (s singleFileSourceSet) sourceRef(
 	root string, match singleFileMatch,
 ) SourceRef {
-	var companions func(context.Context) []string
+	var companions func(context.Context) ([]string, error)
 	if s.cfg.contentPaths != nil {
-		companions = func(context.Context) []string { return s.cfg.contentPaths(match.Path) }
+		companions = func(context.Context) ([]string, error) { return s.cfg.contentPaths(match.Path), nil }
+	}
+	if s.cfg.contentPathsWithError != nil {
+		companions = func(ctx context.Context) ([]string, error) { return s.cfg.contentPathsWithError(ctx, match.Path) }
 	}
 	return SourceRef{
 		Provider:       s.agent,

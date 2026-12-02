@@ -2225,3 +2225,56 @@ func TestOpenCodeExcludedSourceStillDiscoveredWithoutIndexing(t *testing.T) {
 	assert.Equal(t, path, discovered[0].DisplayPath)
 	assert.Empty(t, set.projectMetadataErrors)
 }
+
+func TestOpenCodeExcludedProjectAndDatabaseDiscovery(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "storage", "session", "project-a", "session-a.json")
+	project := filepath.Join(root, "storage", "project", "project-a.json")
+	database := filepath.Join(root, "opencode.db")
+	writeSourceFile(t, path, `{}`)
+	writeSourceFile(t, project, `invalid project`)
+	writeSourceFile(t, database, `invalid database`)
+	set := newOpenCodeFormatSourceSet([]string{root}, openCodeProviderSpecForAgent(AgentOpenCode), nil)
+	ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, candidate string) bool {
+		return candidate == project || candidate == database
+	})
+	var paths []string
+	err := set.DiscoverEach(ctx, func(source SourceRef) error {
+		paths = append(paths, source.DisplayPath)
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Contains(t, paths, path)
+	assert.Contains(t, paths, database)
+	assert.Empty(t, set.projectMetadataErrors)
+}
+
+func TestOpenCodeExcludedMessageAndPart(t *testing.T) {
+	root := t.TempDir()
+	session := filepath.Join(root, "storage", "session", "project-a", "session-a.json")
+	message := filepath.Join(root, "storage", "message", "session-a", "file.json")
+	part := filepath.Join(root, "storage", "part", "actual-id", "secret.json")
+	writeSourceFile(t, session, `{"id":"session-a","directory":"/project"}`)
+	writeSourceFile(t, message, `invalid json`)
+	writeSourceFile(t, part, `private secret`)
+	excluded, err := openCodeStorageContentExcluded(t.Context(), session, func(path string) bool { return path == message })
+	require.NoError(t, err)
+	assert.True(t, excluded)
+	writeSourceFile(t, message, `{"id":"actual-id"}`)
+	excluded, err = openCodeStorageContentExcluded(t.Context(), session, func(path string) bool { return path == part })
+	require.NoError(t, err)
+	assert.True(t, excluded)
+}
+
+func TestOpenCodeLookupRetainsContentPathError(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "storage", "session", "project-a", "session-a.json")
+	writeSourceFile(t, path, `invalid json`)
+	set := newOpenCodeFormatSourceSet([]string{root}, openCodeProviderSpecForAgent(AgentOpenCode), nil)
+	ctx := WithSourcePathExcluded(t.Context(), func(AgentType, string, string) bool { return false })
+	source, ok := set.sourceRef(ctx, root, path, false)
+	require.True(t, ok)
+	require.NotNil(t, source.ContentExcluded)
+	_, err := source.ContentExcluded(ctx, func(string) bool { return false })
+	require.Error(t, err)
+}

@@ -3339,16 +3339,19 @@ func TestResolvePushLinksConfig(t *testing.T) {
 func TestLoadFile_SyncExcludeSourcePatterns(t *testing.T) {
 	f := newConfigFixture(t)
 	assert.Empty(t, f.LoadMinimal(t).SyncExcludeSourcePatterns)
-	f.WriteConfigText(t, `sync_exclude_source_patterns = [" *.tmp.jsonl ", " ", "scratch"]`)
+	f.WriteConfigText(t, `sync_exclude_source_patterns = [" *.tmp.jsonl ", "scratch"]`)
 	cfg := f.LoadMinimal(t)
 	assert.Equal(t, []string{"*.tmp.jsonl", "scratch"}, cfg.SyncExcludeSourcePatterns)
 	f.WriteConfigText(t, `sync_exclude_source_patterns = ["new"]`)
 	require.NoError(t, cfg.loadFile())
 	assert.Equal(t, []string{"new"}, cfg.SyncExcludeSourcePatterns)
-	for _, pattern := range []string{"[", "secret*[", "/absolute"} {
+	for _, pattern := range []string{"[", "secret*[", "/absolute", " ", "../secret"} {
 		f.WriteConfigText(t, fmt.Sprintf("sync_exclude_source_patterns = [%q]", pattern))
 		assert.ErrorContains(t, f.LoadMinimalErr(t), "sync_exclude_source_patterns")
 	}
 	f.WriteConfigText(t, fmt.Sprintf("sync_exclude_source_patterns = [%q]", "project"+string(filepath.Separator)))
-	assert.Equal(t, []string{"project"}, f.LoadMinimal(t).SyncExcludeSourcePatterns)
+	assert.Equal(t, []string{"project" + string(filepath.Separator)}, f.LoadMinimal(t).SyncExcludeSourcePatterns)
+	patterns, err := NormalizeSourcePatterns([]string{filepath.Join(".", "private", "session.jsonl"), "project/../private/session.jsonl"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{filepath.Join("private", "session.jsonl")}, patterns)
 }

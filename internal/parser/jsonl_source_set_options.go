@@ -166,7 +166,7 @@ func WithCompanionFiles(fn func(transcriptPath string) []string) JSONLOption {
 }
 
 // WithAdditionalContentPaths identifies content files outside the freshness companions.
-func WithAdditionalContentPaths(fn func(context.Context, string) []string) JSONLOption {
+func WithAdditionalContentPaths(fn func(context.Context, string) ([]string, error)) JSONLOption {
 	return func(o *JSONLSourceSetOptions) { o.AdditionalContentPaths = fn }
 }
 

@@ -102,6 +102,9 @@ func zedFindMember(ctx context.Context, root, rawID string) (multiSessionMatch, 
 		return multiSessionMatch{}, false
 	}
 	path := filepath.Join(root, zedThreadsDBRelPath)
+	if sourcePathExcluded(ctx, AgentZed, root, path) {
+		return multiSessionMatch{}, false
+	}
 	if !ZedSQLiteSessionExists(ctx, path, rawID) {
 		return multiSessionMatch{}, false
 	}

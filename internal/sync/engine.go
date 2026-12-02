@@ -5450,6 +5450,18 @@ func (e *Engine) streamReconciliationCandidates(
 			}
 			err = discover(ctx, func(source parser.SourceRef) error {
 				emitted = true
+				path := providerDiscoveredPath(source)
+				excluded, err := e.checkSourceExcluded(ctx, parser.DiscoveredFile{Agent: agent, Path: path, ProviderSource: &source})
+				if err != nil {
+					return err
+				}
+				if excluded {
+					if container, _, ok := parser.ParseVirtualSourcePath(path); ok {
+						path = container
+					}
+					incompleteScopes = append(incompleteScopes, reconciliationSourceScope{Provider: agent, Path: path})
+					return nil
+				}
 				candidate, ok := e.reconciliationCandidate(ctx,
 					provider, source, rankingRoots, watchRoots,
 				)
@@ -7849,7 +7861,11 @@ func (e *Engine) syncProviderDBBacked(
 		discovered++
 		path := providerDiscoveredPath(source)
 		file := parser.DiscoveredFile{Path: path, Agent: agent, ProviderSource: &source}
-		if e.sourceExcluded(ctx, file) {
+		excluded, err := e.checkSourceExcluded(ctx, file)
+		if err != nil {
+			return err
+		}
+		if excluded {
 			if tracker := reconciliationBaselineTrackerFor(ctx); tracker != nil {
 				tracker.addNonAuthoritativeScope(agent, path)
 			}

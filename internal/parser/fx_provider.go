@@ -165,10 +165,13 @@ func fxParseFile(ctx context.Context, path string, req ParseRequest) ([]ParseRes
 	return []ParseResult{{Session: *session, Messages: messages, UsageEvents: session.UsageEvents}}, nil, nil
 }
 
-func fxArtifactPaths(ctx context.Context, path string) []string {
+func fxArtifactPaths(ctx context.Context, path string) ([]string, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
 	}
 	defer f.Close()
 	reader := newLineReaderContext(ctx, f, maxLineSize)
@@ -186,5 +189,5 @@ func fxArtifactPaths(ctx context.Context, path string) []string {
 			paths = append(paths, filepath.Join(filepath.Dir(path), "tool-results", ref))
 		}
 	}
-	return paths
+	return paths, reader.Err()
 }

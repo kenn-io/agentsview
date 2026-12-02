@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -286,15 +287,26 @@ func shouldExcludeForRoot(excludes []string, path string, root string) bool {
 	parts := strings.Split(rel, string(filepath.Separator))
 
 	for _, pattern := range excludes {
+		directoryOnly := strings.HasSuffix(pattern, string(filepath.Separator))
+		pattern = strings.TrimSuffix(pattern, string(filepath.Separator))
+		candidatePath := rel
+		candidateParts := parts
+		if directoryOnly {
+			info, err := os.Stat(clean)
+			if err != nil || !info.IsDir() {
+				candidatePath = filepath.Dir(rel)
+				candidateParts = parts[:len(parts)-1]
+			}
+		}
 		if strings.Contains(pattern, string(filepath.Separator)) {
-			for candidate := rel; candidate != "."; candidate = filepath.Dir(candidate) {
+			for candidate := candidatePath; candidate != "."; candidate = filepath.Dir(candidate) {
 				if ok, _ := filepath.Match(pattern, candidate); ok {
 					return true
 				}
 			}
 			continue
 		}
-		for _, part := range parts {
+		for _, part := range candidateParts {
 			if ok, _ := filepath.Match(pattern, part); ok {
 				return true
 			}

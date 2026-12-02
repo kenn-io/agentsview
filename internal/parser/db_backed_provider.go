@@ -401,6 +401,9 @@ func (s dbBackedSourceSet) DiscoverEach(
 	var watermarks []sqliteDiscoveryWatermark
 	if s.tracker != nil {
 		for _, root := range s.roots {
+			if sourcePathExcluded(ctx, s.spec.agent, root, filepath.Join(root, s.spec.dbName)) {
+				continue
+			}
 			if dbPath := s.spec.findDB(root); dbPath != "" {
 				state, err := s.tracker.read(ctx, dbPath, s.stableSnapshot)
 				if err != nil {
@@ -413,6 +416,13 @@ func (s dbBackedSourceSet) DiscoverEach(
 	for _, root := range s.roots {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		candidate := filepath.Join(root, s.spec.dbName)
+		if sourcePathExcluded(ctx, s.spec.agent, root, candidate) {
+			if err := yield(SourceRef{Provider: s.spec.agent, ConfiguredRoot: root, Key: candidate, DisplayPath: candidate}); err != nil {
+				return err
+			}
+			continue
 		}
 		dbPath := s.spec.findDB(root)
 		if dbPath == "" {
@@ -468,6 +478,9 @@ func (s dbBackedSourceSet) SourcesForChangedPath(
 		dbPath, ok := s.dbPathForEvent(root, req.Path)
 		if !ok {
 			continue
+		}
+		if sourcePathExcluded(ctx, s.spec.agent, root, dbPath) {
+			return []SourceRef{{Provider: s.spec.agent, ConfiguredRoot: root, Key: dbPath, DisplayPath: dbPath}}, nil
 		}
 		var snapshot sqliteTrackedDatabase
 		storedPaths := req.StoredSourcePaths
@@ -567,6 +580,9 @@ func (s dbBackedSourceSet) FindSource(
 				if req.RawSessionID != "" && src.SessionID != req.RawSessionID {
 					continue
 				}
+				if sourcePathExcluded(ctx, s.spec.agent, root, src.DBPath) {
+					return source, true, nil
+				}
 				if req.RequireFreshSource {
 					fresh, err := s.sourceExists(ctx, src)
 					if err != nil {
@@ -584,6 +600,9 @@ func (s dbBackedSourceSet) FindSource(
 		return SourceRef{}, false, nil
 	}
 	for _, root := range s.roots {
+		if sourcePathExcluded(ctx, s.spec.agent, root, filepath.Join(root, s.spec.dbName)) {
+			continue
+		}
 		dbPath := s.spec.findDB(root)
 		if dbPath == "" {
 			continue

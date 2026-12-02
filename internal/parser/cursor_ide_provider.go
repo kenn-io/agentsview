@@ -83,6 +83,9 @@ func cursorIDEFindMember(ctx context.Context, root, rawID string) (multiSessionM
 		return multiSessionMatch{}, false
 	}
 	dbPath := filepath.Join(root, CursorIDEDBRelPath)
+	if sourcePathExcluded(ctx, AgentCursorIDE, root, dbPath) {
+		return multiSessionMatch{}, false
+	}
 	if !CursorIDEComposerExists(ctx, dbPath, rawID) {
 		return multiSessionMatch{}, false
 	}

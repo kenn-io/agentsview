@@ -15,6 +15,21 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestWindsurfExcludedDatabaseDiscovery(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(windsurfWorkspaceRoot(root), "workspace-a", windsurfStateDBName)
+	writeSourceFile(t, path, "invalid database")
+	set := newWindsurfSourceSet([]string{root})
+	ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, candidate string) bool { return candidate == path })
+	var paths []string
+	err := set.DiscoverEach(ctx, func(source SourceRef) error {
+		paths = append(paths, source.DisplayPath)
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Contains(t, paths, path)
+}
+
 func TestWindsurfProviderDiscoversAndParsesWorkspaceSQLiteChat(t *testing.T) {
 	root, dbPath := windsurfProviderFixture(t, windsurfVSCodeSessionJSON(
 		"windsurf-session-1",

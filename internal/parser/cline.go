@@ -1219,19 +1219,12 @@ func clineFingerprintSource(ctx context.Context, path string) (SourceFingerprint
 		}
 	}
 
-	entries, err := os.ReadDir(sessionDir)
-	if err != nil && !os.IsNotExist(err) {
-		return SourceFingerprint{}, fmt.Errorf("read cline session dir %s: %w", sessionDir, err)
+	paths, err := clineContentPaths(ctx, path)
+	if err != nil {
+		return SourceFingerprint{}, err
 	}
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-		name := entry.Name()
-		if !IsClineTeammateMessagesFile(sessionID, name) {
-			continue
-		}
-		teammatePath := filepath.Join(sessionDir, name)
+	for _, teammatePath := range paths[1:] {
+		name := filepath.Base(teammatePath)
 		teammateInfo, err := siblingMetadataFileInfoStrict(teammatePath)
 		if err != nil {
 			return SourceFingerprint{}, err
@@ -1249,4 +1242,23 @@ func clineFingerprintSource(ctx context.Context, path string) (SourceFingerprint
 
 	fp.Hash = hex.EncodeToString(h.Sum(nil))
 	return fp, nil
+}
+
+func clineContentPaths(ctx context.Context, path string) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	dir := filepath.Dir(path)
+	id := filepath.Base(dir)
+	paths := []string{filepath.Join(dir, id+".messages.json")}
+	entries, err := os.ReadDir(dir)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, fmt.Errorf("read cline session dir %s: %w", dir, err)
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() && IsClineTeammateMessagesFile(id, entry.Name()) {
+			paths = append(paths, filepath.Join(dir, entry.Name()))
+		}
+	}
+	return paths, nil
 }

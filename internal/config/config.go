@@ -2259,20 +2259,9 @@ func (c *Config) applyConfigTOML(data string) error {
 		c.SyncIncludeCwdPrefixes = file.SyncIncludeCwdPrefixes
 	}
 	if file.SyncExcludeSourcePatterns != nil {
-		patterns := make([]string, 0, len(file.SyncExcludeSourcePatterns))
-		for _, pattern := range file.SyncExcludeSourcePatterns {
-			pattern = strings.TrimSpace(pattern)
-			if pattern == "" {
-				continue
-			}
-			if filepath.IsAbs(pattern) || filepath.VolumeName(pattern) != "" || strings.HasPrefix(pattern, string(filepath.Separator)) {
-				return fmt.Errorf("sync_exclude_source_patterns: pattern %q must be relative", pattern)
-			}
-			pattern = strings.TrimRight(pattern, string(filepath.Separator))
-			if err := validateSourcePattern(pattern); err != nil {
-				return fmt.Errorf("sync_exclude_source_patterns: invalid pattern %q: %w", pattern, err)
-			}
-			patterns = append(patterns, pattern)
+		patterns, err := NormalizeSourcePatterns(file.SyncExcludeSourcePatterns)
+		if err != nil {
+			return fmt.Errorf("sync_exclude_source_patterns: %w", err)
 		}
 		c.SyncExcludeSourcePatterns = patterns
 	}
@@ -4792,6 +4781,35 @@ func (c *Config) vectorSetupCandidateFrom(
 		return nil, Config{}, invalidVectorSetupError{err}
 	}
 	return existing, candidate, nil
+}
+
+// NormalizeSourcePatterns validates and normalizes root-relative source patterns.
+func NormalizeSourcePatterns(patterns []string) ([]string, error) {
+	result := make([]string, 0, len(patterns))
+	seen := make(map[string]struct{}, len(patterns))
+	for _, original := range patterns {
+		pattern := strings.TrimSpace(original)
+		if pattern == "" || filepath.IsAbs(pattern) || filepath.VolumeName(pattern) != "" {
+			return nil, fmt.Errorf("invalid relative pattern %q", original)
+		}
+		directory := strings.HasSuffix(pattern, string(filepath.Separator))
+		pattern = filepath.Clean(pattern)
+		if pattern == "." || pattern == ".." || strings.HasPrefix(pattern, ".."+string(filepath.Separator)) {
+			return nil, fmt.Errorf("invalid relative pattern %q", original)
+		}
+		if err := validateSourcePattern(pattern); err != nil {
+			return nil, fmt.Errorf("invalid pattern %q: %w", original, err)
+		}
+		if directory {
+			pattern += string(filepath.Separator)
+		}
+		if _, ok := seen[pattern]; ok {
+			continue
+		}
+		seen[pattern] = struct{}{}
+		result = append(result, pattern)
+	}
+	return result, nil
 }
 
 // validateSourcePattern checks every glob chunk, including those after a star.

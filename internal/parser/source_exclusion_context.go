@@ -13,3 +13,8 @@ func sourcePathExcluded(ctx context.Context, agent AgentType, root, path string)
 	excluded, _ := ctx.Value(sourcePathExcludedKey{}).(func(AgentType, string, string) bool)
 	return excluded != nil && excluded(agent, root, path)
 }
+
+func hasSourcePathExclusion(ctx context.Context) bool {
+	excluded, _ := ctx.Value(sourcePathExcludedKey{}).(func(AgentType, string, string) bool)
+	return excluded != nil
+}

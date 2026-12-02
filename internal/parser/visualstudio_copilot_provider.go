@@ -113,6 +113,9 @@ func vsCopilotDiscoverEach(
 			return nil
 		}
 		path := filepath.Join(root, entry.Name())
+		if sourcePathExcluded(ctx, AgentVSCopilot, root, path) {
+			return yield(multiSessionMatch{Path: path, Container: path})
+		}
 		info, err := entry.Info()
 		if err != nil {
 			return err
@@ -779,7 +782,17 @@ func vsCopilotClassifyPath(
 	return multiSessionMatch{}, false
 }
 
-func vsCopilotFindMember(_ context.Context, root, rawID string) (multiSessionMatch, bool) {
+func vsCopilotFindMember(ctx context.Context, root, rawID string) (multiSessionMatch, bool) {
+	if hasSourcePathExclusion(ctx) {
+		var found multiSessionMatch
+		_ = vsCopilotDiscoverEach(ctx, root, func(match multiSessionMatch) error {
+			if sameVisualStudioCopilotConversationID(match.MemberID, rawID) {
+				found = match
+			}
+			return nil
+		})
+		return found, found.Path != ""
+	}
 	path := findVisualStudioCopilotSourceFile(root, rawID)
 	if path == "" {
 		return multiSessionMatch{}, false

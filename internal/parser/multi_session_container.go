@@ -453,6 +453,9 @@ func (s multiSessionContainerSourceSet) StoredMemberFreshnessContainer(
 func (s multiSessionContainerSourceSet) Discover(
 	ctx context.Context,
 ) ([]SourceRef, error) {
+	if hasSourcePathExclusion(ctx) && s.cfg.discoverEach != nil {
+		return collectDiscoveredSources(ctx, s.DiscoverEach)
+	}
 	var sources []SourceRef
 	seen := make(map[string]struct{})
 	for _, root := range s.roots {
@@ -540,6 +543,9 @@ func (s multiSessionContainerSourceSet) SourcesForChangedPath(
 		match, ok := s.cfg.classifyPath(root, req.Path, true)
 		if !ok {
 			continue
+		}
+		if sourcePathExcluded(ctx, s.agent, root, match.Container) {
+			return []SourceRef{s.sourceRef(root, match)}, nil
 		}
 		tombstones := s.changedPathTombstones(ctx, root, match, req.StoredSourcePaths)
 		members, listed, err := s.changedTokenMembers(ctx, root, match, req)
@@ -834,6 +840,9 @@ func (s multiSessionContainerSourceSet) FindSource(
 			match, ok := s.cfg.classifyPath(root, path, false)
 			if !ok {
 				continue
+			}
+			if sourcePathExcluded(ctx, s.agent, root, match.Container) {
+				return s.sourceRef(root, match), true, nil
 			}
 			memberSrc := match.toSource(root)
 			if req.RequireFreshSource && !s.memberPresent(ctx, memberSrc) {

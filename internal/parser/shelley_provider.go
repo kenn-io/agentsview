@@ -98,6 +98,9 @@ func shelleyFindMember(ctx context.Context, root, rawID string) (multiSessionMat
 		return multiSessionMatch{}, false
 	}
 	dbPath := shelleyDBPath(root)
+	if sourcePathExcluded(ctx, AgentShelley, root, dbPath) {
+		return multiSessionMatch{}, false
+	}
 	if dbPath == "" || !ShelleyConversationExists(ctx, dbPath, rawID) {
 		return multiSessionMatch{}, false
 	}

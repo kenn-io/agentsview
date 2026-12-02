@@ -153,6 +153,9 @@ func traeMatch(dbPath, id string) multiSessionMatch {
 
 func traeFindMember(ctx context.Context, root, rawID string) (multiSessionMatch, bool) {
 	for _, db := range traeDBs(root) {
+		if sourcePathExcluded(ctx, AgentTrae, root, db.path) {
+			continue
+		}
 		snapshot, err := traeLoadSessionSnapshot(ctx, db.path)
 		if err != nil {
 			continue

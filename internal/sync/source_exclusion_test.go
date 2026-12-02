@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -39,6 +40,75 @@ func TestSourceExcludedFileRoot(t *testing.T) {
 	engine := &Engine{excludeSourcePatterns: []string{"state.db"}}
 	engine.sourceSet.Store(newEngineSources(nil, SourceConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCrush: {path}}}))
 	assert.True(t, engine.sourceExcluded(t.Context(), parser.DiscoveredFile{Path: path + "#session", Agent: parser.AgentCrush}))
+}
+
+func TestSourceExcludedDirectoryPattern(t *testing.T) {
+	root := t.TempDir()
+	pattern := "events.jsonl" + string(filepath.Separator)
+	assert.False(t, shouldExcludeForRoot([]string{pattern}, filepath.Join(root, "events.jsonl"), root))
+	assert.True(t, shouldExcludeForRoot([]string{pattern}, filepath.Join(root, "events.jsonl", "child"), root))
+}
+
+func TestSourceExcludedClaudeLayoutSidecar(t *testing.T) {
+	for _, agent := range []parser.AgentType{parser.AgentClaude, parser.AgentIcodemate} {
+		t.Run(string(agent), func(t *testing.T) {
+			root := t.TempDir()
+			project := filepath.Join(root, "project")
+			sidecar := filepath.Join(project, "session-a", "tool-results", "secret.txt")
+			require.NoError(t, os.MkdirAll(filepath.Dir(sidecar), 0o755))
+			require.NoError(t, os.WriteFile(sidecar, []byte("private secret"), 0o600))
+			path := filepath.Join(project, "session-a.jsonl")
+			resultPath, err := json.Marshal(sidecar)
+			require.NoError(t, err)
+			content, err := json.Marshal("<persisted-output>\nOutput too large. Full output saved to: " + sidecar + "\n\nPreview:\npreview only\n</persisted-output>")
+			require.NoError(t, err)
+			transcript := `{"type":"user","sessionId":"session-a","timestamp":"2024-01-01T00:00:00Z","uuid":"u1","message":{"content":"hello"}}` + "\n" +
+				`{"type":"assistant","timestamp":"2024-01-01T00:00:01Z","uuid":"a1","parentUuid":"u1","message":{"content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"cat"}}]}}` + "\n" +
+				`{"type":"user","timestamp":"2024-01-01T00:00:02Z","uuid":"u2","parentUuid":"a1","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1","content":` + string(content) + `}]},"toolUseResult":{"persistedOutputPath":` + string(resultPath) + `}}` + "\n"
+			require.NoError(t, os.WriteFile(path, []byte(transcript), 0o600))
+			database := openTestDB(t)
+			config := EngineConfig{AgentDirs: map[parser.AgentType][]string{agent: {root}}, Machine: "local", ExcludeSourcePatterns: []string{"secret.txt"}}
+			engine := NewEngine(t.Context(), database, config)
+			t.Cleanup(engine.Close)
+			engine.SyncAll(t.Context(), nil)
+			id := string(agent) + ":session-a"
+			if agent == parser.AgentClaude {
+				id = "session-a"
+			}
+			session, err := database.GetSession(t.Context(), id)
+			require.NoError(t, err)
+			assert.Nil(t, session)
+			config.ExcludeSourcePatterns = nil
+			again := NewEngine(t.Context(), database, config)
+			t.Cleanup(again.Close)
+			again.SyncAll(t.Context(), nil)
+			session, err = database.GetSession(t.Context(), id)
+			require.NoError(t, err)
+			assert.NotNil(t, session)
+			messages, err := database.GetAllMessages(t.Context(), id)
+			require.NoError(t, err)
+			require.Len(t, messages, 2)
+			require.Len(t, messages[1].ToolCalls, 1)
+			assert.Contains(t, messages[1].ToolCalls[0].ResultContent, "private secret")
+			file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+			require.NoError(t, err)
+			_, err = file.WriteString(`{"type":"user","sessionId":"session-a","uuid":"u3","parentUuid":"u2","message":{"content":"later"}}` + "\n")
+			require.NoError(t, err)
+			require.NoError(t, file.Close())
+			config.ExcludeSourcePatterns = []string{"secret.txt"}
+			excluded := NewEngine(t.Context(), database, config)
+			t.Cleanup(excluded.Close)
+			excluded.SyncAll(t.Context(), nil)
+			require.NoError(t, excluded.SyncSingleSessionContext(t.Context(), id))
+			stats := excluded.ResyncAll(t.Context(), nil)
+			require.False(t, stats.Aborted, "%v", stats.Warnings)
+			messages, err = database.GetAllMessages(t.Context(), id)
+			require.NoError(t, err)
+			assert.Len(t, messages, 2)
+			require.Len(t, messages[1].ToolCalls, 1)
+			assert.Contains(t, messages[1].ToolCalls[0].ResultContent, "private secret")
+		})
+	}
 }
 
 func TestSourceExcludedGrokCompanion(t *testing.T) {
