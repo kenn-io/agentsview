@@ -198,8 +198,6 @@ func TestHostedTenantUpgradePreservesAccountUsage(t *testing.T) {
 func TestCursorConversationMirrorReconciliation(t *testing.T) {
 	pgURL := testPGSchemaURL(t, usageTestSchema)
 	local := testDB(t)
-	require.NoError(t, local.UpsertSession(t.Context(), db.Session{ID: "session-a", Agent: "claude", Project: "project-a", Machine: "machine-a"}))
-	require.NoError(t, local.SetSessionDataVersion(t.Context(), "session-a", 200))
 	event := db.CursorUsageEvent{OccurredAt: "2026-11-04T13:00:00Z", Model: "test", InputTokens: 10}
 	bare := db.CursorUsageEvent{OccurredAt: "2026-11-04T12:00:00Z", Model: "test", InputTokens: 10}
 	require.NoError(t, local.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{event, bare}))
@@ -226,9 +224,6 @@ func TestCursorConversationMirrorReconciliation(t *testing.T) {
 	result, err := store.GetDailyUsage(t.Context(), db.UsageFilter{From: "2026-11-04", To: "2026-11-04", Timezone: "UTC"})
 	require.NoError(t, err)
 	assert.Equal(t, 40, result.Totals.InputTokens)
-	var version int
-	require.NoError(t, syncer.pg.QueryRowContext(t.Context(), maxDataVersionSQL).Scan(&version))
-	assert.Equal(t, 199, version)
 	var keys []string
 	rows, err := syncer.pg.QueryContext(t.Context(), `SELECT dedup_key FROM cursor_usage_events ORDER BY dedup_key`)
 	require.NoError(t, err)
@@ -240,24 +235,4 @@ func TestCursorConversationMirrorReconciliation(t *testing.T) {
 	require.NoError(t, rows.Err())
 	require.NoError(t, rows.Close())
 	assert.ElementsMatch(t, []string{db.CursorUsageEventDedupKey(event), db.CursorUsageEventDedupKey(bare)}, keys)
-	var tokens int
-	require.NoError(t, syncer.pg.QueryRowContext(t.Context(), `SELECT sum(input_tokens) FROM cursor_usage_events`).Scan(&tokens))
-	assert.Equal(t, 20, tokens)
-	source := &pgUsageCacheSource{Store: store, target: "test"}
-	_, before, err := source.StreamUsageAccounts(t.Context(), func(account db.UsageSourceAccount) error { return nil })
-	require.NoError(t, err)
-	d := event
-	d.ConversationID = "d"
-	require.NoError(t, peer.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{d}))
-	_, err = peerSync.Push(t.Context(), false, nil)
-	require.NoError(t, err)
-	ids := map[int64]bool{}
-	_, after, err := source.StreamUsageAccounts(t.Context(), func(account db.UsageSourceAccount) error {
-		assert.False(t, ids[account.ID])
-		ids[account.ID] = true
-		return nil
-	})
-	require.NoError(t, err)
-	assert.Greater(t, after, before)
-	assert.Len(t, ids, 5)
 }

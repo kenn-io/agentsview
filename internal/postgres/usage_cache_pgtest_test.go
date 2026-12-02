@@ -1701,6 +1701,18 @@ func TestPGUsageAccountRevisionTracksCommittedChanges(t *testing.T) {
 	require.Greater(t, after, before)
 	require.Len(t, rows, 1)
 	assert.Equal(t, int64(200), rows[0].ChargedMicrodollars)
+	_, err = syncer.pg.ExecContext(ctx, `INSERT INTO cursor_usage_conversations(id, occurred_at, model, dedup_key) VALUES(1, '2026-01-01', 'paid-a', 'conversation-one')`)
+	require.NoError(t, err)
+	ids := map[int64]bool{}
+	_, conversationRevision, err := source.StreamUsageAccounts(ctx, func(account db.UsageSourceAccount) error {
+		assert.False(t, ids[account.ID])
+		ids[account.ID] = true
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Greater(t, conversationRevision, after)
+	assert.Len(t, ids, 2)
+	after = conversationRevision
 	_, err = syncer.pg.ExecContext(ctx, `UPDATE cursor_usage_events SET charged_microdollars=charged_microdollars WHERE id=1`)
 	require.NoError(t, err)
 	_, unchanged, err := source.StreamUsageAccounts(ctx, func(db.UsageSourceAccount) error { return nil })
@@ -1720,7 +1732,7 @@ func TestPGUsageAccountRevisionTracksCommittedChanges(t *testing.T) {
 	_, rolledBack, err := source.StreamUsageAccounts(ctx, collect)
 	require.NoError(t, err)
 	assert.Equal(t, after, rolledBack)
-	require.Len(t, rows, 1)
+	require.Len(t, rows, 2)
 	_, err = syncer.pg.ExecContext(ctx, `DELETE FROM cursor_usage_events WHERE id=1`)
 	require.NoError(t, err)
 	_, deleted, err := source.StreamUsageAccounts(ctx, func(db.UsageSourceAccount) error { return nil })

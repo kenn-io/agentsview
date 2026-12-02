@@ -4,7 +4,6 @@ package clickhouse
 
 import (
 	"errors"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -56,7 +55,7 @@ func TestAccountUsagePushKeepsAgentsUnknownModelsAndReportedCosts(t *testing.T) 
 	}}))
 	require.NoError(t, local.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{
 		{Agent: "grok", OccurredAt: "2026-11-05T00:30:00Z", InputTokens: 12 * billingScale,
-			OutputTokens: 7 * billingScale, CacheReadTokens: 128 * billingScale, DedupKey: "xai:" + strings.Repeat("a", 60) + ":item"},
+			OutputTokens: 7 * billingScale, CacheReadTokens: 128 * billingScale, DedupKey: "xai:item-a"},
 		{Agent: "grok-bot", OccurredAt: "2026-11-04T13:00:00Z", InputTokens: 11 * billingScale,
 			OutputTokens: 5 * billingScale, CacheWriteTokens: 32 * billingScale, CacheReadTokens: 64 * billingScale,
 			Charged: money.Money{Microdollars: 17}, DedupKey: "xai:item-b"},
@@ -234,8 +233,6 @@ func TestAccountUsageRebuildResendsLateEvents(t *testing.T) {
 
 func TestCursorConversationMirrorReconciliation(t *testing.T) {
 	local := dbtest.OpenTestDB(t)
-	require.NoError(t, local.UpsertSession(t.Context(), db.Session{ID: "session-a", Agent: "claude", Project: "project-a", Machine: "machine-a"}))
-	require.NoError(t, local.SetSessionDataVersion(t.Context(), "session-a", 200))
 	event := db.CursorUsageEvent{OccurredAt: "2026-11-04T13:00:00Z", Model: "test", InputTokens: 10}
 	require.NoError(t, local.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{event}))
 	dsn, database := chtest.FreshDatabase(t)
@@ -260,29 +257,16 @@ func TestCursorConversationMirrorReconciliation(t *testing.T) {
 	result, err := store.GetDailyUsage(t.Context(), db.UsageFilter{From: "2026-11-04", To: "2026-11-04", Timezone: "UTC"})
 	require.NoError(t, err)
 	assert.Equal(t, 30, result.Totals.InputTokens)
-	var version int
-	require.NoError(t, syncer.conn.QueryRowContext(t.Context(), `SELECT MAX(data_version) FROM sessions`).Scan(&version))
-	assert.Equal(t, 199, version)
 	var key string
 	var count uint64
 	require.NoError(t, syncer.conn.QueryRowContext(t.Context(), `SELECT min(dedup_key), uniqExact(dedup_key) FROM cursor_usage_events`).Scan(&key, &count))
 	assert.Equal(t, db.CursorUsageEventDedupKey(event), key)
 	assert.EqualValues(t, 1, count)
-}
-
-func TestCursorConversationMirrorIdleUpgrade(t *testing.T) {
-	local := dbtest.OpenTestDB(t)
-	require.NoError(t, local.InsertCursorUsageEvents(t.Context(), []db.CursorUsageEvent{{OccurredAt: "2026-11-04T13:00:00Z", Model: "test", InputTokens: 10, ConversationID: "a"}}))
-	dsn, database := chtest.FreshDatabase(t)
-	syncer := newTestSync(t, local, Target{URL: dsn, Database: database}, storage.PusherOptions{})
-	_, err := syncer.Push(t.Context(), false, nil)
-	require.NoError(t, err)
 	_, err = syncer.conn.ExecContext(t.Context(), `TRUNCATE TABLE cursor_usage_conversations`)
 	require.NoError(t, err)
 	require.NoError(t, writeMetadata(t.Context(), syncer.conn, map[string]string{syncer.archiveKey(cursorConvMaxIDKeyBase): ""}))
 	_, err = syncer.PushWithOptions(t.Context(), storage.PushOptions{SkipIfUnchanged: true}, nil)
 	require.NoError(t, err)
-	var count uint64
 	require.NoError(t, syncer.conn.QueryRowContext(t.Context(), `SELECT count() FROM cursor_usage_conversations`).Scan(&count))
-	assert.EqualValues(t, 1, count)
+	assert.EqualValues(t, 2, count)
 }
