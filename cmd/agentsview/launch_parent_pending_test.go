@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"database/sql"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/service"
@@ -102,7 +105,7 @@ func TestPendingLauncherDoesNotWaitForWriter(t *testing.T) {
 	require.NoError(t, database.CloseWriter())
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
-	go func() { done <- launchParentJob(dir, database, engine, nil).Run(ctx) }()
+	go func() { done <- launchParentJob(dir, database, nil, nil).Run(ctx) }()
 	select {
 	case err := <-done:
 		require.NoError(t, err)
@@ -116,7 +119,7 @@ func TestPendingLauncherDoesNotWaitForWriter(t *testing.T) {
 	backend := service.NewDirectBackend(database, engine).(service.SessionAnnotator)
 	_, err := backend.SetSessionParent(t.Context(), "codex:child", "")
 	require.NoError(t, err)
-	require.NoError(t, launchParentJob(dir, database, engine, nil).Run(t.Context()))
+	require.NoError(t, launchParentJob(dir, database, nil, nil).Run(t.Context()))
 	_, err = database.GetSessionExternalParent(t.Context(), "codex:child")
 	assert.ErrorIs(t, err, sql.ErrNoRows)
 }
@@ -177,4 +180,74 @@ func TestPendingLauncherEditWaitHonorsCancellation(t *testing.T) {
 	cancel()
 	<-first
 	require.NoError(t, database.ReopenWriter())
+}
+
+func TestPendingLauncherExpiresDuringWriterHandoff(t *testing.T) {
+	dir := t.TempDir()
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+	job := launchParentJob(dir, database, nil, nil)
+	require.NoError(t, savePendingLaunch(dir, "codex:child", "claude:parent"))
+	path := service.PendingLauncherPath(dir, "codex:child")
+	require.NoError(t, database.CloseWriter())
+	require.NoError(t, job.Run(t.Context()))
+	old := time.Now().Add(-8 * 24 * time.Hour)
+	require.NoError(t, os.Chtimes(path, old, old))
+	require.NoError(t, database.ReopenWriter())
+	var output bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&output)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	require.NoError(t, job.Run(t.Context()))
+	_, err := database.GetSessionExternalParent(t.Context(), "codex:child")
+	assert.ErrorIs(t, err, sql.ErrNoRows)
+	_, err = os.Stat(path)
+	assert.ErrorIs(t, err, os.ErrNotExist)
+	assert.Contains(t, output.String(), path)
+	assert.Contains(t, output.String(), "expired")
+}
+
+func TestPendingLauncherNoSyncEmitsSessionEvent(t *testing.T) {
+	isolateServeTestHome(t)
+	cfg, err := config.Load(nil)
+	require.NoError(t, err)
+	cfg.Host = "127.0.0.1"
+	cfg.Port = 0
+	cfg.NoSync = true
+	cfg.EventsCoalesceInterval = 0
+	database, err := db.Open(t.Context(), cfg.DBPath)
+	require.NoError(t, err)
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "codex:child", Agent: "codex", Project: "project"}))
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "claude:parent", Agent: "claude", Project: "project"}))
+	require.NoError(t, database.Close())
+	base := startRestartServe(t, cfg, serveOptions{})
+	ctx, cancel := context.WithTimeout(t.Context(), 75*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v1/events", nil)
+	require.NoError(t, err)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	scanner := bufio.NewScanner(resp.Body)
+	require.True(t, scanner.Scan())
+	require.Contains(t, scanner.Text(), "events_ready")
+	require.NoError(t, savePendingLaunch(cfg.DataDir, "codex:child", "claude:parent"))
+	path := service.PendingLauncherPath(cfg.DataDir, "codex:child")
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(path)
+		return os.IsNotExist(err)
+	}, 70*time.Second, time.Second, "daemon should replay the link")
+	database, err = db.OpenReadOnly(t.Context(), cfg.DBPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, database.Close()) })
+	link, err := database.GetSessionExternalParent(t.Context(), "codex:child")
+	require.NoError(t, err)
+	assert.Equal(t, "claude:parent", link.ParentSessionID)
+	found := false
+	for scanner.Scan() {
+		if strings.Contains(scanner.Text(), `"scope":"sessions"`) {
+			found = true
+			break
+		}
+	}
+	assert.True(t, found, "replaying a link should notify open views: %v", scanner.Err())
 }
