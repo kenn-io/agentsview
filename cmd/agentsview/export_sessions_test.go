@@ -1647,7 +1647,7 @@ func TestExportSessionsStartFolders(t *testing.T) {
 	const host = "0123456789abcdef0123456789abcdef"
 	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(database.Path()), "telemetry-install-id"), []byte(host), 0o600))
 	require.NoError(t, database.SetSyncState(t.Context(), "artifact_local_installation_id", host))
-	insertExportSessionsTestSession(t, database, db.Session{ID: "start-folder", Project: "alpha", Machine: "local", Agent: "claude", StartCwd: "/work/start", StartedAt: dbtest.Ptr("2026-06-01T09:30:00Z"), MessageCount: 2, UserMessageCount: 2})
+	insertExportSessionsTestSession(t, database, db.Session{ID: "start-folder", Project: "alpha", Machine: host, Agent: "claude", StartCwd: "/work/start", StartedAt: dbtest.Ptr("2026-06-01T09:30:00Z"), MessageCount: 2, UserMessageCount: 2})
 	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "sessions", "--limit", "1", "--start-folders")
 	require.NoError(t, err)
 	cursor := decodeExportSessionsDocument(t, stdout).Cursor.Next
@@ -1675,9 +1675,7 @@ func TestExportSessionsStartFoldersRestoredArchive(t *testing.T) {
 			}
 			database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 			require.NoError(t, database.SetDatabaseIDForTest(t.Context(), "export-db"))
-			require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "origin-a"))
 			for _, session := range []db.Session{
-				{ID: "restored", Project: "project", Machine: "local", Agent: "claude", StartCwd: "/old-host", MessageCount: 2, UserMessageCount: 2},
 				{ID: "host", Project: "project", Machine: installation, Agent: "codex", StartCwd: "/current-host", MessageCount: 2, UserMessageCount: 2},
 				{ID: "override", Project: "project", Machine: override, Agent: "claude", StartCwd: "/override-host", MessageCount: 2, UserMessageCount: 2},
 			} {

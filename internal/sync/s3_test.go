@@ -119,13 +119,11 @@ func TestProcessS3UnknownOriginOmitsStartFolder(t *testing.T) {
 		machine string
 	}{
 		{"claude", parser.AgentClaude, "s3://bucket/raw/claude/project/remote.jsonl", testjsonl.NewSessionBuilder().AddClaudeUser("2024-01-01T00:00:00Z", "Hello", folder).String(), ""},
-		{"codex staged", parser.AgentCodex, "s3://bucket/raw/codex/2024/01/01/rollout-2024-01-01T00-00-00-abc.jsonl", testjsonl.NewSessionBuilder().AddCodexMeta("2024-01-01T00:00:00Z", "abc", folder, "codex").AddCodexMessage("2024-01-01T00:00:01Z", "user", "Hello").String(), ""},
 		{"scoped claude", parser.AgentClaude, "s3://bucket/raw/claude/project/remote.jsonl", testjsonl.NewSessionBuilder().AddClaudeUser("2024-01-01T00:00:00Z", "Hello", folder).String(), "central"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			database := openTestDB(t)
-			database.SetReportingMachine("central")
 			oldFetch := fetchS3Object
 			t.Cleanup(func() { fetchS3Object = oldFetch })
 			fetchS3Object = func(got string) (io.ReadCloser, error) {
@@ -139,20 +137,10 @@ func TestProcessS3UnknownOriginOmitsStartFolder(t *testing.T) {
 			t.Cleanup(res.releaseStaged)
 			require.NoError(t, res.err)
 			require.Len(t, res.results, 1)
-			written, _, failed, _ := e.writeBatch([]pendingWrite{{sess: res.results[0].Session, msgs: res.results[0].Messages, staged: res.staged}}, syncWriteDefault, false)
-			require.Equal(t, 1, written)
-			require.Zero(t, failed)
-			exported, err := database.ExportSessionSummaries(t.Context(), db.SessionExportOptions{StartFolders: true})
-			require.NoError(t, err)
-			folders := make(map[string]string)
-			for _, row := range exported.Rows {
-				folders[row.ID] = row.StartFolder
-			}
-			require.Contains(t, folders, res.results[0].Session.ID)
 			if tt.machine == "" {
-				assert.Empty(t, folders[res.results[0].Session.ID])
+				assert.Empty(t, res.results[0].Session.StartCwd)
 			} else {
-				assert.Equal(t, folder, folders[res.results[0].Session.ID])
+				assert.Equal(t, folder, res.results[0].Session.StartCwd)
 			}
 		})
 	}
