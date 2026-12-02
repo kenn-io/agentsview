@@ -1781,7 +1781,6 @@ func TestCursorSyncMatchesMembers(t *testing.T) {
 				assert.Equal(t, "99", account)
 				assert.Equal(t, "2026-07-29T01:00:00.000000Z", stamp)
 			}
-			require.NoError(t, database.Close())
 		})
 	}
 }
@@ -1889,7 +1888,6 @@ func TestCursorSyncRetryCompletesAttribution(t *testing.T) {
 					assert.Equal(t, 3, count)
 				}
 			}
-			defer database.Close()
 			pending, err := database.GetSyncState(t.Context(), db.CursorAttributionPendingPrefix+"since=,until=")
 			require.NoError(t, err)
 			assert.Empty(t, pending)

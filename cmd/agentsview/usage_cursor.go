@@ -162,10 +162,6 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 		if err := runCursorUsageWindow(ctx, cfg, database, apiKey, email, userID, pendingKey, pendingStart, pendingLast, pendingEnd, closedThrough, loc); err != nil {
 			return err
 		}
-		if pendingEnd.After(closedThrough) {
-			return errors.New("Cursor account attribution is waiting for the pending hours to close; rerun the same command")
-		}
-		pendingEnd = time.Time{}
 	}
 	return runCursorUsageWindow(ctx, cfg, database, apiKey, email, userID, pendingKey, start, end, pendingEnd, closedThrough, loc)
 }
