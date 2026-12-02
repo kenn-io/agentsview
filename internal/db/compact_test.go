@@ -1079,15 +1079,20 @@ func TestCompactReportsProgress(t *testing.T) {
 			}
 			var phases []string
 			var checked bool
+			var integrityEvents int
 			_, err := database.Compact(t.Context(), CompactOptions{StagingDir: t.TempDir(), Progress: func(p CompactProgress) {
 				phases = append(phases, p.Phase)
 				checked = checked || (p.Phase == "verifying" && p.Bytes > 0 && p.TotalBytes > 0)
+				if p.Phase == "checking" {
+					integrityEvents++
+				}
 			}})
 			require.NoError(t, err)
 			if checksum {
 				require.True(t, checked, "hashing the compacted copy reports bytes read")
+				require.Greater(t, integrityEvents, 1, "integrity checking reports a heartbeat")
 			} else {
-				require.Equal(t, []string{"pruning", "paused", "building", "verifying", "staging", "resumed"}, phases)
+				require.Equal(t, []string{"pruning", "paused", "building", "verifying", "checking", "staging", "resumed"}, phases)
 			}
 		})
 	}
