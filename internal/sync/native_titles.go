@@ -219,6 +219,13 @@ func (e *Engine) applyNativeStoreTitles(ctx context.Context, source nativeTitleS
 	if len(titles) == 0 {
 		return 0, nil
 	}
+	var provider parser.Provider
+	if e.pathRewriter == nil && len(e.excludeSourcePatterns) > 0 {
+		if factory := e.sources().providerFactories[source.agent]; factory != nil {
+			provider = factory.NewProvider(parser.ProviderConfig{Roots: []string{root}, Machine: e.machine})
+			ctx = e.parsePolicyContext(ctx)
+		}
+	}
 	prefix := e.idPrefix + string(source.agent) + ":"
 	ids := make([]string, 0, len(titles))
 	for id := range maps.Keys(titles) {
@@ -258,6 +265,29 @@ func (e *Engine) applyNativeStoreTitles(ctx context.Context, source nativeTitleS
 		}
 		if e.pathRewriter == nil && e.sourceExcluded(ctx, parser.DiscoveredFile{Agent: source.agent, Path: session.FilePath}) {
 			continue
+		}
+		if provider != nil {
+			ref, found, lookupErr := provider.FindSource(ctx, parser.FindSourceRequest{StoredFilePath: session.FilePath, RawSessionID: strings.TrimPrefix(id, prefix), PreferStoredSource: true, RequireFreshSource: true})
+			if lookupErr != nil {
+				return updated, lookupErr
+			}
+			if found {
+				file := parser.DiscoveredFile{Agent: source.agent, Path: providerDiscoveredPath(ref), ProviderSource: &ref}
+				excluded, checkErr := e.checkSourceExcludedCheap(ctx, file)
+				if checkErr != nil {
+					return updated, checkErr
+				}
+				if excluded {
+					continue
+				}
+				excluded, checkErr = e.checkSourceExcludedContent(ctx, file)
+				if checkErr != nil {
+					return updated, checkErr
+				}
+				if excluded {
+					continue
+				}
+			}
 		}
 		var name *string
 		if title != "" {

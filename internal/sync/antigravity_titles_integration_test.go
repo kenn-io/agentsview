@@ -264,6 +264,30 @@ func writeAntigravityCLITitleConversation(t *testing.T, root, prompt string) str
 	return dbPath
 }
 
+func TestAntigravityCLITitleRespectsExcludedHistory(t *testing.T) {
+	root := t.TempDir()
+	path := writeAntigravityCLITitleConversation(t, root, "hello")
+	require.NoError(t, os.WriteFile(filepath.Join(root, "history.jsonl"), []byte("{}\n"), 0o600))
+	store := dbtest.SetAntigravityTitle(t, root, "First")
+	archive := dbtest.OpenTestDB(t)
+	const id = "antigravity-cli:" + dbtest.AntigravityTitleID
+	require.NoError(t, newNativeTitleEngine(t, archive, parser.AgentAntigravityCLI, root).SyncPathsContext(t.Context(), []string{path}))
+	require.Equal(t, new("First"), nativeStoredTitle(t, archive, id))
+	dbtest.SetAntigravityTitle(t, root, "Second")
+	engine := sync.NewEngine(t.Context(), archive, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentAntigravityCLI: {root}}, Machine: "host-a", ExcludeSourcePatterns: []string{"history.jsonl"},
+	})
+	t.Cleanup(engine.Close)
+	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{store}))
+	assert.Equal(t, new("First"), nativeStoredTitle(t, archive, id))
+	allowed := sync.NewEngine(t.Context(), archive, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentAntigravityCLI: {root}}, Machine: "host-a", ExcludeSourcePatterns: []string{"unrelated.jsonl"},
+	})
+	t.Cleanup(allowed.Close)
+	allowed.SyncAll(t.Context(), nil)
+	assert.Equal(t, new("Second"), nativeStoredTitle(t, archive, id))
+}
+
 func TestAntigravityCLITitlesFollowStore(t *testing.T) {
 	t.Parallel()
 	for _, layout := range []string{"standalone", "container"} {
