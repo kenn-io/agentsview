@@ -2111,7 +2111,7 @@
   "update_close": "Close update dialog",
   "update_available": "A new version is available: {version}",
   "update_current": "You are running {version}.",
-  "update_instructions": "Run {cmd} on the command line to install.",
+  "update_instructions": "Update AgentsView the way you installed it.",
   "update_latest": "You're running the latest version ({version}).",
   "update_close_btn": "Close",
   "pinned_title": "Pinned messages",

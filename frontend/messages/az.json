@@ -2100,7 +2100,7 @@
   "update_close": "Yeniləmə dialoq pəncərəsini bağla",
   "update_available": "Yeni versiya əlçatandır: {version}",
   "update_current": "{version} versiyasından istifadə edirsiniz.",
-  "update_instructions": "Quraşdırmaq üçün əmr sətrində {cmd} əmrini icra edin.",
+  "update_instructions": "AgentsView-u quraşdırdığınız üsulla yeniləyin.",
   "update_latest": "Ən son versiyadan ({version}) istifadə edirsiniz.",
   "update_close_btn": "Bağla",
   "pinned_title": "Sancaqlanmış mesajlar",

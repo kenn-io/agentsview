@@ -2012,7 +2012,7 @@
   "update_close": "关闭更新对话框",
   "update_available": "有新版本可用：{version}",
   "update_current": "当前运行版本 {version}。",
-  "update_instructions": "在命令行运行 {cmd} 以安装。",
+  "update_instructions": "请用安装 AgentsView 时的方式更新。",
   "update_latest": "已是最新版本（{version}）。",
   "update_close_btn": "关闭",
   "pinned_title": "已固定消息",
