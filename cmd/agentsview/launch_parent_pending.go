@@ -1,0 +1,110 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"go.kenn.io/kit/atomicfile"
+
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/poller"
+	"go.kenn.io/agentsview/internal/server"
+	"go.kenn.io/agentsview/internal/service"
+	"go.kenn.io/agentsview/internal/sync"
+)
+
+type pendingLaunch struct {
+	SessionID       string `json:"session_id"`
+	ParentSessionID string `json:"parent_session_id"`
+}
+
+func savePendingLaunch(dataDir, child, parent string) error {
+	path := service.PendingLauncherPath(dataDir, child)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	data, err := json.Marshal(pendingLaunch{child, parent})
+	if err != nil {
+		return err
+	}
+	return atomicfile.WriteFile(path, data, atomicfile.WithPerm(0o600))
+}
+
+func launchParentJob(dataDir string, database *db.DB, engine *sync.Engine, idle *server.IdleTracker) poller.Job {
+	return poller.Job{Name: "pending-launcher-links", Interval: time.Minute, RunAtStart: true, Run: func(ctx context.Context) error {
+		paths, err := filepath.Glob(filepath.Join(dataDir, "pending-launcher-links", "*.json"))
+		if err != nil || len(paths) == 0 {
+			return err
+		}
+		done, ok := idle.BeginWork()
+		if !ok {
+			return nil
+		}
+		defer done()
+		var errs []error
+		for _, path := range paths {
+			if err := replayPendingLaunch(ctx, path, database, engine); err != nil && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, db.ErrWriterClosed) {
+				errs = append(errs, err)
+			}
+		}
+		return errors.Join(errs...)
+	}}
+}
+
+func replayPendingLaunch(ctx context.Context, path string, database *db.DB, engine *sync.Engine) error {
+	info, err := os.Stat(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var pending pendingLaunch
+	parseErr := json.Unmarshal(data, &pending)
+	if time.Since(info.ModTime()) > 7*24*time.Hour || parseErr != nil || strings.TrimSpace(pending.SessionID) == "" || strings.TrimSpace(pending.ParentSessionID) == "" {
+		log.Printf("discarding expired or invalid launcher link for %q to %q", pending.SessionID, pending.ParentSessionID)
+		return removePendingLaunch(path)
+	}
+	_, err = database.GetSessionExternalParent(ctx, pending.SessionID)
+	if err == nil {
+		return removePendingLaunch(path)
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	_, err = service.NewDirectBackend(database, engine).(service.SessionAnnotator).SetSessionParent(ctx, pending.SessionID, pending.ParentSessionID)
+	if errors.Is(err, db.ErrSessionExternalParentInvalid) {
+		log.Printf("discarding invalid launcher link for %q to %q: %v", pending.SessionID, pending.ParentSessionID, err)
+		return removePendingLaunch(path)
+	}
+	if errors.Is(err, db.ErrWriterClosed) || errors.Is(err, context.DeadlineExceeded) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("replay launcher link: %w", err)
+	}
+	return nil
+}
+
+func removePendingLaunch(path string) error {
+	err := os.Remove(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	return err
+}

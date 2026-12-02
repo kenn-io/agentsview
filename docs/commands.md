@@ -2659,6 +2659,7 @@ hosted data.
 
 The refresh returns within 1.9 seconds and does not wait for archive-scale
 work. With `--hook`, recording a launcher link can take another 6 seconds.
+If a link cannot be written, a running writable daemon retries it for up to seven days; setting or clearing the parent with this version cancels the waiting link.
 The hook records links only at startup, so resuming a run does not restore a
 missing link. If the Codex index or thread stays missing after a short retry,
 or its index or schema is newer than AgentsView supports, the link points to

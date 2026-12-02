@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -265,6 +266,8 @@ func TestCaptureLaunchParentWriteRetryPolicy(t *testing.T) {
 		{"read-only backend", db.ErrReadOnly, 1 << 30, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			dataDir := t.TempDir()
+			t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
 			synctest.Test(t, func(t *testing.T) {
 				annotator := &flakyAnnotator{failures: tc.failures, err: tc.err}
 				stubFlakyLaunchArchive(t, annotator)
@@ -285,13 +288,29 @@ func TestCaptureLaunchParentWriteRetryPolicy(t *testing.T) {
 					assert.Equal(t, "codex:"+codexLauncherID, annotator.parent)
 					return
 				}
-				require.ErrorIs(t, err, tc.err)
+				if tc.name == "rejected link" {
+					require.ErrorIs(t, err, tc.err)
+				} else {
+					require.NoError(t, err)
+				}
 				if tc.wantCalls == 0 {
 					assert.Greater(t, annotator.calls, 1)
 				} else {
 					assert.Equal(t, tc.wantCalls, annotator.calls)
 				}
 			})
+			path := service.PendingLauncherPath(dataDir, childSessionID)
+			_, err := os.Stat(path)
+			if tc.name == "unavailable writer" || tc.name == "read-only backend" {
+				require.NoError(t, err)
+				database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
+				require.NoError(t, launchParentJob(dataDir, database, nil, nil).Run(t.Context()))
+				link, readErr := database.GetSessionExternalParent(t.Context(), childSessionID)
+				require.NoError(t, readErr)
+				assert.Equal(t, "codex:"+codexLauncherID, link.ParentSessionID)
+				_, err = os.Stat(path)
+			}
+			assert.ErrorIs(t, err, os.ErrNotExist)
 		})
 	}
 }

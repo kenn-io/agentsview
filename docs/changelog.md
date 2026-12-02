@@ -61,6 +61,8 @@ The latest release is
 - Foreground `serve` replaces a same-version temporary background daemon, so a
   service can start after a command launched that daemon.
 
+- Launcher links that cannot be written wait up to seven days for a running writable daemon; setting or clearing the parent cancels the waiting link.
+
 - Archive capture works on Windows ReFS volumes whose directory entries lack
   file identity information.
 

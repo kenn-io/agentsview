@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
@@ -75,6 +77,11 @@ func (b *directBackend) SetSessionParent(
 	}
 	if err != nil {
 		return nil, err
+	}
+	if b.local != nil {
+		if err := os.Remove(PendingLauncherPath(filepath.Dir(b.local.Path()), id)); err != nil && !os.IsNotExist(err) {
+			return nil, err
+		}
 	}
 	return &link, nil
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/kit/agenthook"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/gittrailer"
 	"go.kenn.io/agentsview/internal/parser"
@@ -248,17 +249,24 @@ func captureLaunchParent(ctx context.Context, cmd *cobra.Command) error {
 // recordLaunchParent retries a busy archive or an unreachable daemon until
 // the hook's deadline.
 func recordLaunchParent(ctx context.Context, cmd *cobra.Command, childID, parentID string) error {
+	cfg, err := config.LoadPFlagsFor(cmd.Flags(), config.ScopeLocal)
+	if err != nil {
+		return err
+	}
 	delay := launchParentRetryDelay
 	for {
 		err := writeLaunchParent(ctx, cmd, childID, parentID)
-		if err == nil || errors.Is(err, db.ErrSessionExternalParentInvalid) || errors.Is(err, db.ErrReadOnly) {
+		if err == nil || errors.Is(err, db.ErrSessionExternalParentInvalid) {
 			return err
+		}
+		if errors.Is(err, db.ErrReadOnly) {
+			return errIfSaveFails(cfg.DataDir, childID, parentID, err)
 		}
 		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return err
+			return errIfSaveFails(cfg.DataDir, childID, parentID, err)
 		case <-timer.C:
 		}
 		delay = min(2*delay, launchParentRetryMaxDelay)
@@ -273,6 +281,13 @@ func writeLaunchParent(ctx context.Context, cmd *cobra.Command, childID, parentI
 	defer cleanup()
 	if _, err := annotator.SetSessionParent(ctx, childID, parentID); err != nil {
 		return fmt.Errorf("recording launcher: %w", err)
+	}
+	return nil
+}
+
+func errIfSaveFails(dataDir, childID, parentID string, writeErr error) error {
+	if err := savePendingLaunch(dataDir, childID, parentID); err != nil {
+		return errors.Join(writeErr, err)
 	}
 	return nil
 }
