@@ -98,6 +98,15 @@ describe("SyncSettings", () => {
     expect(extra.getAttribute("aria-checked")).toBe("true");
   });
 
+  it("keeps a saved background interval visible when the pause caps choices", () => {
+    settings.syncIdleAfter = "5m0s";
+    settings.backgroundSyncInterval = "10m0s";
+    render(SyncSettings);
+
+    expect(options("When nobody is watching")).toEqual(["Same as open", "1 min", "10m0s"]);
+    expect(within(group("When nobody is watching")).getByRole("radio", { name: "10m0s" }).getAttribute("aria-checked")).toBe("true");
+  });
+
   it("shows the server's reason under the row that failed", async () => {
     vi.spyOn(settings, "save").mockImplementation(async () => {
       settings.saveError = "sync_interval must not be negative";
