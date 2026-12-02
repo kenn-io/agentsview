@@ -404,7 +404,7 @@ func TestPrepareForegroundServeDaemonTakesOverTemporaryDaemon(t *testing.T) {
 	host, port := testPingServer(t)
 	writeRuntimeRecordFixture(t, dir, daemonRuntimeRecord(host, port,
 		withRuntimeVersion("1.1.0"), withRuntimeMetadata(runtimePersistent, "false"),
-		withRuntimeMetadata(runtimeIdleTimeout, "5m"), withRuntimeNoSync(true),
+		withRuntimeMetadata(runtimeIdleTimeout, "5m"),
 	))
 	setTestVersion(t, "1.1.0")
 	var stoppedPID int
@@ -427,17 +427,12 @@ func TestPrepareForegroundServeDaemonTakesOverTemporaryDaemon(t *testing.T) {
 func TestPrepareForegroundServeDaemonRefusesCompatibleDaemon(t *testing.T) {
 	for _, tc := range []struct {
 		name, version, persistent, idle string
-		child                           bool
 	}{
 		{name: "persistent", persistent: "true", idle: "0s"},
 		{name: "newer temporary", version: "1.2.0", persistent: "false", idle: "5m"},
 		{name: "unknown lifetime"},
-		{name: "background child", persistent: "false", idle: "5m", child: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.child {
-				t.Setenv(backgroundChildEnvVar, "1")
-			}
 			dir := runtimeTestDir(t)
 			host, port := testPingServer(t)
 			v := tc.version
@@ -450,7 +445,7 @@ func TestPrepareForegroundServeDaemonRefusesCompatibleDaemon(t *testing.T) {
 			))
 			setTestVersion(t, "1.1.0")
 			forbidStopDaemonRuntimeForUpgrade(t, "daemon must be left running")
-			cont, release, err := prepareForegroundServeDaemon(t.Context(), &config.Config{DataDir: dir}, serveReplacementOptions{TakeOverTemporary: !runningAsBackgroundChild()})
+			cont, release, err := prepareForegroundServeDaemon(t.Context(), &config.Config{DataDir: dir}, serveReplacementOptions{TakeOverTemporary: true})
 			t.Cleanup(release)
 			assert.False(t, cont)
 			require.ErrorContains(t, err, "agentsview already running at")

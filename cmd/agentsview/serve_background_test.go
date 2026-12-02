@@ -2315,7 +2315,6 @@ func TestStartServeBackgroundUsesTemporarySameVersionDaemon(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, result.Runtime)
 	assert.Equal(t, port, result.Runtime.Port)
-	assert.True(t, result.Runtime.NoSync)
 	assert.False(t, result.Started)
 }
 

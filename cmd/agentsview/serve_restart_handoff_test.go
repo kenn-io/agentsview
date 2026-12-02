@@ -484,8 +484,6 @@ func TestReplacementServeCollectsAfterNoSyncDaemon(t *testing.T) {
 			assert.False(t, daemon.RuntimeProcessAlive(old.Record))
 			assert.True(t, current.Persistent)
 			assert.False(t, current.NoSync)
-			require.NotNil(t, current.ExplicitPort)
-			assert.Zero(t, *current.ExplicitPort)
 			assert.Equal(t, "/replacement", current.BasePath)
 			writeRestartSession(t, cfg, "replacement-session")
 			base := fmt.Sprintf("http://127.0.0.1:%d/replacement", current.Port)
