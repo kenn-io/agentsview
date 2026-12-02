@@ -134,13 +134,17 @@ func InvalidateAntigravitySummaries(root string) {
 }
 
 func antigravityExcludedSharedInput(ctx context.Context, agent AgentType, root string) string {
+	return antigravityExcludedSharedInputAtRoot(ctx, agent, root, root)
+}
+
+func antigravityExcludedSharedInputAtRoot(ctx context.Context, agent AgentType, root, configuredRoot string) string {
 	store := filepath.Join(root, AntigravitySummariesDBName)
 	paths := []string{store, store + "-wal"}
 	if agent == AgentAntigravityCLI {
 		paths = append(paths, filepath.Join(root, "history.jsonl"), filepath.Join(root, "cache", "last_conversations.json"))
 	}
 	for _, path := range paths {
-		if sourcePathExcluded(ctx, agent, root, path) {
+		if sourcePathExcluded(ctx, agent, configuredRoot, path) {
 			if _, err := os.Lstat(path); !os.IsNotExist(err) {
 				return path
 			}
