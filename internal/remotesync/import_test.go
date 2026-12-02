@@ -166,7 +166,7 @@ func TestPreparedHTTPSyncRebuildContributor(t *testing.T) {
 		"reusing a prepared bootstrap import must preserve its full-parse scope")
 	release := prepared.releaseLock
 	prepared.releaseLock = func(*MirrorLockHandle) error { return os.ErrPermission }
-	assert.ErrorIs(t, group.Close(), os.ErrPermission)
+	require.ErrorIs(t, group.Close(), os.ErrPermission)
 	prepared.releaseLock = release
 	statuses, err := database.RemoteSyncStatuses(t.Context())
 	require.NoError(t, err)
