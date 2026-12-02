@@ -302,12 +302,12 @@ else still requires a full push; otherwise the next push is incremental and
 retries the failed sessions.
 
 After an archive rebuild, the next push sends all sessions again. Once every
-session publishes successfully, a full push also removes PostgreSQL sessions
+session publishes or is set aside, a full push also removes PostgreSQL sessions
 that this archive owns but no longer contains. Project filters limit this
 cleanup to the selected projects, and sessions owned by another archive, or
 whose owner is unknown, stay untouched. An interrupted push resumes before
-cleanup. Codex thread trash state remains available for restoring or permanently
-deleting its pages.
+cleanup. Backfills can also finish while a session is set aside. Codex thread
+trash state remains available for restoring or permanently deleting its pages.
 
 If any sessions fail to push, AgentsView does not advance the watermark so the
 next run retries them. The exit code is 1 when any errors occur, and 0
@@ -890,10 +890,10 @@ ______________________________________________________________________
 
 - **One-way sync.** Sessions flow from SQLite to PostgreSQL only. Changes in
   PostgreSQL do not propagate back to local machines.
-- **Permanent deletes not propagated.** Sessions you remove with
-  `agentsview session prune` are not deleted from PostgreSQL because the local
-  rows no longer exist at push time. Use a direct SQL DELETE to clean up
-  PostgreSQL if needed. Soft-deleted sessions (trash) sync normally.
+- **Permanent deletes wait for a full push.** Sessions you remove with
+  `agentsview session prune` remain in PostgreSQL until a successful full push
+  cleans up sessions this archive owns within its project filter. Soft-deleted
+  sessions (trash) sync normally.
 - **Schema compatibility.** Legacy `pg serve` applies pending schema migrations
   automatically on startup. If the PostgreSQL role lacks DDL permissions, run
   `agentsview replica pg push` from a machine with write access to update the
