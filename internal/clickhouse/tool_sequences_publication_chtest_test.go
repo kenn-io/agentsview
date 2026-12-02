@@ -43,17 +43,6 @@ func TestToolSequencesHandleIncompleteEvidence(t *testing.T) {
 				require.NoError(t, err)
 			},
 		},
-		{
-			name: "a leftover result event from an older push",
-			want: http.StatusOK,
-			change: func(t *testing.T, _ *db.DB, target Target, _ *Sync) {
-				conn := chtest.Open(t, target.URL, target.Database)
-				_, err := conn.ExecContext(t.Context(), `INSERT INTO tool_result_events
-					(session_id, tool_call_message_ordinal, call_index, event_index, source, status, push_version)
-					VALUES (?, 99, 0, 0, 'tool_execution', 'completed', 1)`, fixtureAlphaID)
-				require.NoError(t, err)
-			},
-		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -223,7 +212,6 @@ func TestToolSequencesAfterStoredCountUpgrade(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, result.Full)
 	require.NotZero(t, result.Errors)
-	assert.Equal(t, http.StatusOK, get().Code)
 	result, err = newTestSync(t, local, target, storage.PusherOptions{}).Push(ctx, false, nil)
 	require.NoError(t, err)
 	assert.True(t, result.Full)

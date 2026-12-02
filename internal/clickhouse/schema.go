@@ -1155,9 +1155,6 @@ func CheckSchemaCompat(ctx context.Context, conn *sql.DB) error {
 		}
 	}
 	for _, table := range publicationTables {
-		if _, has := existing[table]["publication"]; !has {
-			missing = append(missing, table+".publication")
-		}
 		if _, has := existing["published_"+table]; !has {
 			missing = append(missing, "published_"+table)
 		}

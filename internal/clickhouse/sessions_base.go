@@ -189,12 +189,12 @@ func (s *Store) GetSessionVersion(ctx context.Context, id string) (int, int64, b
 	return s.sessions().GetSessionVersion(ctx, id)
 }
 
-// Session and transcript reads run on the pages pool; see pageMaxOpenConns.
 func publishedReadSQL(query string) string {
 	query = strings.ReplaceAll(query, "FROM messages", "FROM published_messages")
 	return strings.ReplaceAll(query, "JOIN messages", "JOIN published_messages")
 }
 
+// Session and transcript reads run on the pages pool; see pageMaxOpenConns.
 func (s sessionsSQL) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
 	return s.pageQueryContext(ctx, publishedReadSQL(query), args...)
 }

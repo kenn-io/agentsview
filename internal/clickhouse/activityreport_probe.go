@@ -67,7 +67,7 @@ func (s *Store) ActivityReportSourceProbe(
 // the message and usage event parts whose highest ids it starts from.
 func (s *Store) readActivitySourceProbe(ctx context.Context) (activity.SourceProbe, error) {
 	var probe activity.SourceProbe
-	// Hash live membership, relationships, and publication selectors by value
+	// Hash live membership, relationships, and the published version by value
 	// so merges leave the probe unchanged and a newly published row invalidates it.
 	err := s.queryRowContext(ctx, `SELECT
 		(SELECT toInt64(count()) FROM sessions),
@@ -83,7 +83,7 @@ func (s *Store) readActivitySourceProbe(ctx context.Context) (activity.SourcePro
 			FROM sync_metadata
 			WHERE startsWith(key, ?)
 		), 0),
-		(SELECT if(count() = 0, '', hex(SHA256(toString(tuple(count(), sumWithOverflow(cityHash64(id, relationship_type, ifNull(is_launched, false), ifNull(parent_session_id, ''), push_version, content_version, rows_version, kept_versions, kept_ordinals)))))))
+		(SELECT if(count() = 0, '', hex(SHA256(toString(tuple(count(), sumWithOverflow(cityHash64(id, relationship_type, ifNull(is_launched, false), ifNull(parent_session_id, ''), push_version)))))))
 		 FROM sessions WHERE deleted_at IS NULL)`,
 		identityRevisionKeyBase).Scan(
 		&probe.SessionCount, &probe.MaxSessionModified, &probe.MaxDataVersion,

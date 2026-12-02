@@ -1383,11 +1383,7 @@ func (s *Sync) pushSessionBatch(
 	if len(published) > 0 {
 		if !slices.Contains(s.publicationCleanupVersions, version) {
 			versions := append(slices.Clone(s.publicationCleanupVersions), version)
-			entries := make([]string, len(versions))
-			for i, v := range versions {
-				entries[i] = strconv.FormatUint(v, 10)
-			}
-			if err := writeMetadata(ctx, s.conn, map[string]string{s.archiveKey(publicationCleanupKeyBase): strings.Join(entries, ",")}); err != nil {
+			if err := writeMetadata(ctx, s.conn, map[string]string{s.archiveKey(publicationCleanupKeyBase): versionList(versions)}); err != nil {
 				return nil, err
 			}
 			s.publicationCleanupVersions = versions

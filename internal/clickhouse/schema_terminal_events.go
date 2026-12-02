@@ -7,7 +7,7 @@ import (
 	"log"
 )
 
-// Session publication follows dependent inserts and removal of older versions.
+// Session publication follows dependent inserts.
 // Recompute the maximum there so corrections and empty replacements can lower it.
 // The session's events carry versions from its content_version through its
 // rows_version: a push that keeps them carries both over when it republishes

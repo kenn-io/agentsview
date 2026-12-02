@@ -132,7 +132,8 @@ After each batch, cleanup removes rows outside those views through that push's
 version. An archive-scoped marker records each unfinished push version before
 its first content write. Cleanup preserves another archive's unpublished rows
 when their version is newer than the published session. The next push resumes
-it before planning, including when the archive has not changed. Cleanup failures are logged and leave the marker for another push.
+it before planning, including when the archive has not changed. Cleanup failures
+are logged and leave the marker for another push.
 Secret findings, pins, and commit links keep their separate latest-wins rules.
 
 **A large rewrite ends in a compaction.** See
@@ -223,11 +224,11 @@ often runs while the last message waits on a tool result, and the result fills
 in that message's tool call row when it arrives. In a test on a real archive,
 three of five sessions that grew between two pushes had changed only that row.
 
-Before keeping rows, the push checks the versions and counts at or below the
-last kept ordinal in `messages`, `tool_calls`, `tool_result_events`, and
-`image_text`. An abandoned row or a count mismatch makes the push rewrite the
-session. An append writes the changed messages and the small usage tables,
-then publishes the session row with the retained ordinal and version range.
+Before keeping rows, the push counts the published rows at or below the last
+kept ordinal in `messages`, `tool_calls`, `tool_result_events`, and
+`image_text`. A count mismatch makes the push rewrite the session. An append
+writes the changed messages and the small usage tables, then publishes the
+session row with the retained ordinals and versions.
 Anything else that changes a kept row changes the hash, and the push rewrites
 the whole session at the new version: an edited or renumbered earlier message, a
 tool result filled in for a call before the last stored message, image text

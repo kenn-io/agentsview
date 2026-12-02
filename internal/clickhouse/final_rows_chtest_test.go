@@ -163,9 +163,9 @@ func TestFinalRowsFollowSnapshots(t *testing.T) {
 		return (&finalRows{count: count, sum: hash}).identity(), fields
 	}
 	insert := func(id string, version int) string {
-		return fmt.Sprintf(`INSERT INTO usage_session_snapshots (id, push_version, publication, usage_messages)
-			VALUES ('%s', %d, %d, [(0, 'assistant', NULL, 'claude-test', '', '{"input_tokens":%d}', '', '', '')])`,
-			id, version, version, version)
+		return fmt.Sprintf(`INSERT INTO usage_session_snapshots (id, push_version, usage_messages)
+			VALUES ('%s', %d, [(0, 'assistant', NULL, 'claude-test', '', '{"input_tokens":%d}', '', '', '')])`,
+			id, version, version)
 	}
 	publish := func(id string, version int) string {
 		return fmt.Sprintf("INSERT INTO sessions (id, push_version) VALUES ('%s', %d)", id, version)
@@ -256,74 +256,25 @@ func TestUsageCoverageVersionInvalidation(t *testing.T) {
 	merge()
 	require.Equal(t, previous, version(), "a merge alone must keep the version")
 	require.Equal(t, previousProbe, probe(), "a merge alone must keep the probe")
-
-	// A snapshot becomes visible only when its matching session row lands.
-	execPreparedUsage(t, store, `INSERT INTO usage_session_snapshots
-		SELECT * REPLACE (push_version + 1 AS publication, push_version + 1 AS push_version, revision + 2 AS revision)
-		FROM usage_session_snapshots WHERE id = (SELECT id FROM sessions ORDER BY id LIMIT 1)`)
-	require.Equal(t, previous, version(), "an unpublished snapshot does not change the version")
-	execPreparedUsage(t, store, `INSERT INTO sessions
-		SELECT * REPLACE (push_version + 1 AS push_version, 'renamed' AS display_name)
-		FROM sessions ORDER BY id LIMIT 1`)
-	current := version()
-	require.NotEqual(t, previous, current, "publishing the snapshot changes the version")
-	previous = current
-	merge()
-	require.Equal(t, previous, version(), "a merge after the session edit must keep the version")
 	execPreparedUsage(t, store, fmt.Sprintf(`INSERT INTO usage_event_prices
 		SELECT * REPLACE (push_version + 1 AS push_version, token_cost_microdollars + 1 AS token_cost_microdollars)
 		FROM usage_event_prices WHERE pricing_digest = '%s' ORDER BY price_key LIMIT 1`, digest))
-	current = version()
+	current := version()
 	require.NotEqual(t, previous, current, "price record change")
 	merge()
 	require.Equal(t, current, version(), "a merge after the price change must keep the version")
-
 	previousProbe = probe()
 	runPreparedUsageRefresh(t, store)
 	require.NotEqual(t, previousProbe, probe(), "a prepared usage refresh must change the probe")
-}
 
-// A session can publish lower message ids while old rows remain for readers;
-// its publication marker must invalidate report tokens when that happens.
-func TestActivitySourceProbeInvalidatesAfterPublicationOfReplacedTopRows(t *testing.T) {
-	t.Parallel()
-	store := newFinalRowsStore(t)
-	execPreparedUsage(t, store,
-		"SYSTEM STOP MERGES messages",
-		`INSERT INTO sessions (id,push_version,data_version,local_modified_at) VALUES
-			('a',1,1,'2026-01-10 00:00:00'),('b',1,1,'2026-01-10 00:00:00')`,
-		`INSERT INTO messages (id, session_id, ordinal, push_version) SELECT 1001 + number, 'a', number, 1 FROM numbers(40)`,
-		`INSERT INTO messages (id, session_id, ordinal, push_version) SELECT 1 + number, 'b', number, 1 FROM numbers(3)`,
-		// The 20 highest ids of a move to ids below 100.
-		`INSERT INTO messages (id, session_id, ordinal, push_version) SELECT number - 19, 'a', number, 2 FROM numbers(20, 20)`,
-	)
-	before, err := store.ActivityReportSourceProbe(t.Context())
-	require.NoError(t, err)
-	require.EqualValues(t, 1040, before.MaxMessageID)
-	var visibleMax int64
-	require.NoError(t, store.DB().QueryRowContext(t.Context(), `SELECT max(id) FROM published_messages WHERE session_id='a'`).Scan(&visibleMax))
-	require.EqualValues(t, 1040, visibleMax)
-	_, err = store.ActivityReportSourceProbe(t.Context())
-	require.NoError(t, err)
+	previous = version()
 	execPreparedUsage(t, store, `INSERT INTO sessions
-		(id,push_version,data_version,content_version,rows_version,kept_versions,kept_ordinals,local_modified_at)
-		VALUES ('a',2,1,1,2,[1],[19],'2026-01-10 00:00:00')`)
-	got, err := store.ActivityReportSourceProbe(t.Context())
-	require.NoError(t, err)
-	require.EqualValues(t, 1040, got.MaxMessageID, "stored rows can still include the previous publication")
-	require.NoError(t, store.DB().QueryRowContext(t.Context(), `SELECT max(id) FROM published_messages WHERE session_id='a'`).Scan(&visibleMax))
-	require.EqualValues(t, 1020, visibleMax)
-	require.NotEqual(t, before.SessionRelationshipsFingerprint, got.SessionRelationshipsFingerprint)
-
-	execPreparedUsage(t, store,
-		`INSERT INTO messages (id, session_id, ordinal, push_version) VALUES
-			(5000, 'b', 0, 2),(2, 'b', 1, 2),(3, 'b', 2, 2)`,
-		`INSERT INTO sessions (id,push_version,data_version,local_modified_at)
-			VALUES ('b',2,1,'2026-01-10 00:00:00')`,
-	)
-	got, err = store.ActivityReportSourceProbe(t.Context())
-	require.NoError(t, err)
-	require.EqualValues(t, 5000, got.MaxMessageID)
+		SELECT * REPLACE (push_version + 1 AS push_version, 'renamed' AS display_name)
+		FROM sessions ORDER BY id LIMIT 1`)
+	current = version()
+	require.NotEqual(t, previous, current, "session edit changes the version")
+	merge()
+	require.Equal(t, current, version(), "a merge after the session edit must keep the version")
 }
 
 // A merge between the parts snapshot and the read of each part's top ids

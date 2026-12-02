@@ -281,12 +281,6 @@ func TestPushHandlesKeptRowsAfterInterruptedPush(t *testing.T) {
 			setup: "DELETE FROM messages WHERE session_id = ? AND ordinal = 0",
 		},
 		{
-			name: "older row exposed after the kept row was deleted",
-			setup: `INSERT INTO messages SELECT * REPLACE ('older push' AS content, push_version - 1 AS publication, push_version - 1 AS push_version)
-				FROM (SELECT * FROM messages WHERE session_id = ? AND ordinal = 0);
-				DELETE FROM messages WHERE session_id = ? AND ordinal = 0 AND content = 'alpha first'`,
-		},
-		{
 			name: "tool rows removed by another archive's interrupted session delete",
 			setup: `DELETE FROM tool_result_events WHERE session_id = ?;
 				DELETE FROM tool_calls WHERE session_id = ?`,

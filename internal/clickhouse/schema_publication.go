@@ -42,35 +42,33 @@ func publishedRowPredicate(alias, ordinal string) string {
 // upgradePublicationTables adds a new sorting-key column in the same ALTER
 // as the key change. ClickHouse can do this without copying the table.
 func upgradePublicationTables(ctx context.Context, conn *sql.DB, existing map[string]map[string]string) error {
-	for _, publication := range publicationSpecs {
-		_, key := publicationKey(publication.table)
-		spec := tableSpec{name: publication.table, orderBy: key[:len(key)-1]}
-		if _, ok := existing[spec.name]; !ok {
+	for _, table := range publicationTables {
+		if _, ok := existing[table]; !ok {
 			continue
 		}
 		var sortingKey string
-		if err := conn.QueryRowContext(ctx, "SELECT sorting_key FROM system.tables WHERE database = currentDatabase() AND name = ?", spec.name).Scan(&sortingKey); err != nil {
-			return fmt.Errorf("reading sorting key for %s: %w", spec.name, err)
+		if err := conn.QueryRowContext(ctx, "SELECT sorting_key FROM system.tables WHERE database = currentDatabase() AND name = ?", table).Scan(&sortingKey); err != nil {
+			return fmt.Errorf("reading sorting key for %s: %w", table, err)
 		}
 		if !strings.Contains(sortingKey, "publication") {
-			if _, has := existing[spec.name]["publication"]; has {
-				if _, err := conn.ExecContext(ctx, "ALTER TABLE "+spec.name+" DROP COLUMN publication"); err != nil {
-					return fmt.Errorf("removing incomplete publication column from %s: %w", spec.name, err)
+			if _, has := existing[table]["publication"]; has {
+				if _, err := conn.ExecContext(ctx, "ALTER TABLE "+table+" DROP COLUMN publication"); err != nil {
+					return fmt.Errorf("removing incomplete publication column from %s: %w", table, err)
 				}
 			}
-			order := append(append([]string(nil), spec.orderBy...), "publication")
-			query := "ALTER TABLE " + spec.name + " ADD COLUMN publication UInt64, MODIFY ORDER BY (" + strings.Join(order, ", ") + ")"
+			_, key := publicationKey(table)
+			query := "ALTER TABLE " + table + " ADD COLUMN publication UInt64, MODIFY ORDER BY (" + strings.Join(key, ", ") + ")"
 			if _, err := conn.ExecContext(ctx, query); err != nil {
-				return fmt.Errorf("adding publication key to %s: %w", spec.name, err)
+				return fmt.Errorf("adding publication key to %s: %w", table, err)
 			}
 		}
 		var defaultExpression string
-		if err := conn.QueryRowContext(ctx, "SELECT default_expression FROM system.columns WHERE database = currentDatabase() AND table = ? AND name = 'publication'", spec.name).Scan(&defaultExpression); err != nil {
-			return fmt.Errorf("reading publication default on %s: %w", spec.name, err)
+		if err := conn.QueryRowContext(ctx, "SELECT default_expression FROM system.columns WHERE database = currentDatabase() AND table = ? AND name = 'publication'", table).Scan(&defaultExpression); err != nil {
+			return fmt.Errorf("reading publication default on %s: %w", table, err)
 		}
 		if defaultExpression != "push_version" {
-			if _, err := conn.ExecContext(ctx, "ALTER TABLE "+spec.name+" MODIFY COLUMN publication UInt64 DEFAULT push_version"); err != nil {
-				return fmt.Errorf("setting publication default on %s: %w", spec.name, err)
+			if _, err := conn.ExecContext(ctx, "ALTER TABLE "+table+" MODIFY COLUMN publication UInt64 DEFAULT push_version"); err != nil {
+				return fmt.Errorf("setting publication default on %s: %w", table, err)
 			}
 		}
 	}

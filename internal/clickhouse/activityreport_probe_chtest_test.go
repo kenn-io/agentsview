@@ -66,7 +66,7 @@ func TestActivitySourceProbeCachePreservesFreshness(t *testing.T) {
 		{`INSERT INTO messages (id,session_id,ordinal,push_version) VALUES (17,'probe',1999,2)`, activity.SourceProbe{SessionCount: 1, MaxSessionModified: want.MaxSessionModified, MaxDataVersion: 1, MaxMessageID: 2000}},
 		{`SYSTEM START MERGES messages`, activity.SourceProbe{SessionCount: 1, MaxSessionModified: want.MaxSessionModified, MaxDataVersion: 1, MaxMessageID: 2000}},
 		{`OPTIMIZE TABLE messages FINAL`, activity.SourceProbe{SessionCount: 1, MaxSessionModified: want.MaxSessionModified, MaxDataVersion: 1, MaxMessageID: 2000}},
-		{`DELETE FROM messages WHERE id=1999 SETTINGS lightweight_deletes_sync=2`, activity.SourceProbe{SessionCount: 1, MaxSessionModified: want.MaxSessionModified, MaxDataVersion: 1, MaxMessageID: 2000}},
+		{`DELETE FROM messages WHERE id=2000 SETTINGS lightweight_deletes_sync=2`, activity.SourceProbe{SessionCount: 1, MaxSessionModified: want.MaxSessionModified, MaxDataVersion: 1, MaxMessageID: 1999}},
 		{`TRUNCATE TABLE messages`, activity.SourceProbe{SessionCount: 1, MaxSessionModified: want.MaxSessionModified, MaxDataVersion: 1}},
 		{`INSERT INTO usage_events (id,session_id,push_version) VALUES (42,'probe',1)`, activity.SourceProbe{SessionCount: 1, MaxSessionModified: want.MaxSessionModified, MaxDataVersion: 1, MaxUsageID: 42}},
 		{`INSERT INTO sessions (id,push_version,data_version,local_modified_at) VALUES ('probe',2,2,'2026-01-10 00:00:00')`, activity.SourceProbe{SessionCount: 1, MaxSessionModified: want.MaxSessionModified, MaxDataVersion: 2, MaxUsageID: 42}},

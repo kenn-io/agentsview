@@ -866,12 +866,7 @@ func chPreparedActivityRangeSQL(lowerBound, upperBound string) (string, []any) {
 		[]any{lowerBound, upperBound, lowerBound, upperBound}
 }
 
-// A push writes a session's messages before it publishes the session row, and
-// an interrupted push may never publish it. Accept stored usage at or above the
-// published content version so that window shows the newer rows instead of no
-// usage. Rows a shorter republished session left behind stay below it and are
-// skipped. A push that keeps a session's messages republishes its row with the
-// messages' version as content_version.
+// The published views already select the session row's versions.
 const chUsageMessageCurrent = "1"
 
 // chStoredMessageUsable renders the condition a stored message meets when
@@ -886,9 +881,7 @@ func chStoredMessageUsable(present, model string) string {
 
 // chUsageStoredMessageEligibility is the condition a usage_messages row meets
 // when its usage counts. It reads the presence flag the view stores instead of
-// the raw JSON. Like the messages rows it mirrors, it takes no version check: a
-// push deletes the ordinals a session no longer has from both tables in the
-// same step.
+// the raw JSON.
 var chUsageStoredMessageEligibility = `
 			` + chStoredMessageUsable("m.usage_present", "m.model") + `
 			AND s.deleted_at IS NULL`
