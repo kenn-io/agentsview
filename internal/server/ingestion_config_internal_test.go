@@ -96,42 +96,70 @@ func TestProviderUpdateLifetime(t *testing.T) {
 }
 
 func TestScanFolderReloadDuringFirstManualSync(t *testing.T) {
-	oldRoot, newRoot := t.TempDir(), t.TempDir()
-	database := dbtest.OpenTestDB(t)
-	reloaded, proceed := make(chan struct{}), make(chan struct{})
-	release := sync.OnceFunc(func() { close(proceed) })
-	t.Cleanup(release)
-	s := &Server{db: database, cfg: config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {oldRoot}}}, ingestionReloader: func(context.Context, bool) (config.Config, error) {
-		close(reloaded)
-		<-proceed
-		return config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {newRoot}}}, nil
-	}}
-	result := make(chan error, 1)
-	go func() {
-		result <- s.applyIngestionSettings(t.Context(), map[string]any{"restore_agent_dirs": map[parser.AgentType][]string{}})
-	}()
-	<-reloaded
-	engine := s.syncEngineForLocal(t.Context(), database)
-	t.Cleanup(engine.Close)
-	assert.Equal(t, []string{oldRoot}, engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
-	release()
-	require.NoError(t, <-result)
-	assert.Equal(t, []string{newRoot}, engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
+	t.Run("engine created mid-reload is reconfigured", func(t *testing.T) {
+		oldRoot, newRoot := t.TempDir(), t.TempDir()
+		database := dbtest.OpenTestDB(t)
+		reloaded, proceed := make(chan struct{}), make(chan struct{})
+		release := sync.OnceFunc(func() { close(proceed) })
+		t.Cleanup(release)
+		s := &Server{db: database, cfg: config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {oldRoot}}}, ingestionReloader: func(context.Context, bool) (config.Config, error) {
+			close(reloaded)
+			<-proceed
+			return config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {newRoot}}}, nil
+		}}
+		result := make(chan error, 1)
+		go func() {
+			result <- s.applyIngestionSettings(t.Context(), map[string]any{"restore_agent_dirs": map[parser.AgentType][]string{}})
+		}()
+		<-reloaded
+		engine := s.syncEngineForLocal(t.Context(), database)
+		t.Cleanup(engine.Close)
+		assert.Equal(t, []string{oldRoot}, engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
+		release()
+		require.NoError(t, <-result)
+		assert.Equal(t, []string{newRoot}, engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
+	})
+	t.Run("ordering lock covers adoption", func(t *testing.T) {
+		root := t.TempDir()
+		engine := syncpkg.NewEngine(t.Context(), dbtest.OpenTestDB(t), syncpkg.EngineConfig{})
+		t.Cleanup(engine.Close)
+		entered, release, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		releaseOnce := sync.OnceFunc(func() { close(release) })
+		t.Cleanup(func() { releaseOnce(); <-finished })
+		go func() {
+			defer close(finished)
+			_ = engine.RunExclusive(func() error { close(entered); <-release; return nil })
+		}()
+		<-entered
+		s := &Server{onDemandEngine: engine, ingestionReloader: func(context.Context, bool) (config.Config, error) {
+			return config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}}, nil
+		}}
+		result := make(chan error, 1)
+		go func() {
+			result <- s.applyIngestionSettings(t.Context(), map[string]any{"restore_agent_dirs": map[parser.AgentType][]string{}})
+		}()
+		require.Eventually(t, func() bool {
+			return testutil.GoroutineBlockedOnMutexIn("lockctx.Lock.func1")
+		}, 5*time.Second, 10*time.Millisecond)
+		s.mu.Lock()
+		unlock := sync.OnceFunc(s.mu.Unlock)
+		t.Cleanup(unlock)
+		releaseOnce()
+		require.Eventually(t, func() bool {
+			return slices.Equal(engine.ReconciliationRootsForAgent(string(parser.AgentGemini)), []string{root})
+		}, 5*time.Second, 10*time.Millisecond)
+		acquired := s.onDemandReconfigureMu.TryLock()
+		if acquired {
+			s.onDemandReconfigureMu.Unlock()
+		}
+		unlock()
+		assert.False(t, acquired, "ordering lock must cover adoption")
+		require.NoError(t, <-result)
+		assert.Equal(t, []string{root}, s.ingestionConfig().AgentDirs[parser.AgentGemini])
+	})
 }
 
-func TestProviderOnlySaveUsesAsyncReload(t *testing.T) {
-	var async bool
-	s := &Server{db: dbtest.OpenTestDB(t), cfg: config.Config{DataDir: t.TempDir()}, ingestionReloader: func(_ context.Context, gotAsync bool) (config.Config, error) {
-		async = gotAsync
-		return config.Config{}, nil
-	}}
-	disabled := []string{"gemini"}
-	_, err := s.humaUpdateSettings(t.Context(), &settingsInput{Body: settingsUpdateRequest{DisabledAgents: &disabled}})
-	require.NoError(t, err)
-	assert.True(t, async)
-}
-
-func TestScanFolderSaveAfterBackgroundReloadCancellation(t *testing.T) {
+func TestScanFolderSaveAfterReloadCancelsRequestWithoutEngine(t *testing.T) {
 	dataDir, root := t.TempDir(), t.TempDir()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -165,43 +193,4 @@ func TestProviderSettingsTimeoutDuringSyncSaysSyncIsRunning(t *testing.T) {
 	require.ErrorAs(t, err, &apiErr)
 	assert.Equal(t, http.StatusConflict, apiErr.Status)
 	assert.Equal(t, "A sync is still running. Save again when it finishes.", apiErr.Message)
-}
-
-func TestScanFolderAdoptionKeepsOrderingLock(t *testing.T) {
-	root := t.TempDir()
-	engine := syncpkg.NewEngine(t.Context(), dbtest.OpenTestDB(t), syncpkg.EngineConfig{})
-	t.Cleanup(engine.Close)
-	entered, release, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	releaseOnce := sync.OnceFunc(func() { close(release) })
-	t.Cleanup(func() { releaseOnce(); <-finished })
-	go func() {
-		defer close(finished)
-		_ = engine.RunExclusive(func() error { close(entered); <-release; return nil })
-	}()
-	<-entered
-	s := &Server{onDemandEngine: engine, ingestionReloader: func(context.Context, bool) (config.Config, error) {
-		return config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}}, nil
-	}}
-	result := make(chan error, 1)
-	go func() {
-		result <- s.applyIngestionSettings(t.Context(), map[string]any{"restore_agent_dirs": map[parser.AgentType][]string{}})
-	}()
-	require.Eventually(t, func() bool {
-		return testutil.GoroutineBlockedOnMutexIn("lockctx.Lock.func1")
-	}, 5*time.Second, 10*time.Millisecond)
-	s.mu.Lock()
-	unlock := sync.OnceFunc(s.mu.Unlock)
-	t.Cleanup(unlock)
-	releaseOnce()
-	require.Eventually(t, func() bool {
-		return slices.Equal(engine.ReconciliationRootsForAgent(string(parser.AgentGemini)), []string{root})
-	}, 5*time.Second, 10*time.Millisecond)
-	acquired := s.onDemandReconfigureMu.TryLock()
-	if acquired {
-		s.onDemandReconfigureMu.Unlock()
-	}
-	unlock()
-	assert.False(t, acquired, "ordering lock must cover adoption")
-	require.NoError(t, <-result)
-	assert.Equal(t, []string{root}, s.ingestionConfig().AgentDirs[parser.AgentGemini])
 }

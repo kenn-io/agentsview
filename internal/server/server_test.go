@@ -5975,8 +5975,10 @@ func TestSettingsProviderChangesApplyThroughIngestionReloader(t *testing.T) {
 	reloadedDir := filepath.Join(t.TempDir(), "claude-work", "projects")
 	reloads := 0
 	reloadErr := error(nil)
-	reloader := func(context.Context, bool) (config.Config, error) {
+	var asyncReloads []bool
+	reloader := func(_ context.Context, async bool) (config.Config, error) {
 		reloads++
+		asyncReloads = append(asyncReloads, async)
 		return config.Config{
 			AgentDirs: map[parser.AgentType][]string{
 				parser.AgentClaude: {"/sessions/claude", reloadedDir},
@@ -6029,10 +6031,16 @@ func TestSettingsProviderChangesApplyThroughIngestionReloader(t *testing.T) {
 	assertStatus(t, w, http.StatusOK)
 	assert.Equal(t, 2, reloads)
 
+	assert.Equal(t, []bool{true, true}, asyncReloads)
+	for _, body := range []string{`{"sync_interval":"30s"}`, `{"background_sync_interval":"1m"}`} {
+		w = put(body)
+		assertStatus(t, w, http.StatusOK)
+		assert.False(t, asyncReloads[len(asyncReloads)-1])
+	}
 	reloadErr = errors.New("config file is invalid")
 	w = put(`{"disabled_agents":[]}`)
 	assertStatus(t, w, http.StatusInternalServerError)
-	assert.Equal(t, 3, reloads)
+	assert.Equal(t, 5, reloads)
 
 	// A failed reload restores the previous selection everywhere.
 	w = te.get(t, "/api/v1/settings")
@@ -6115,7 +6123,7 @@ func TestSettingsScanDirsAndIntervalsRollback(t *testing.T) {
 		syncInterval, backgroundInterval time.Duration
 	}{
 		{"present", "sync_interval = \"5s\"\nbackground_sync_interval = \"10m\"\n", map[string]any{"sync_interval": "5s", "background_sync_interval": "10m0s"}, 5 * time.Second, 10 * time.Minute},
-		{"absent", "", map[string]any{}, 0, 0},
+		{"absent", "", map[string]any{}, 5 * time.Second, 10 * time.Minute},
 		{"negative", "sync_interval = \"-1s\"\n", map[string]any{"sync_interval": "-1s"}, -time.Second, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -6170,31 +6178,30 @@ func TestSettingsScanDirsAndIntervalsRollback(t *testing.T) {
 	})
 }
 
-func TestSettingsAcceptsProviderDatabaseRoots(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct{ agent, filename string }{
-		{"goose", parser.GooseDBName},
-		{"crush", parser.CrushDBName},
-		{"hermes", "state.db"},
-		{"augure-desktop", "state.db"},
-	} {
-		t.Run(tc.agent, func(t *testing.T) {
-			t.Parallel()
-			path := filepath.Join(t.TempDir(), tc.filename)
-			require.NoError(t, os.WriteFile(path, []byte("fixture"), 0o600))
-			te := setup(t)
-			body, err := json.Marshal(map[string]any{"scan_dirs": map[string][]string{tc.agent: {path}}})
-			require.NoError(t, err)
-			req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", bytes.NewReader(body))
-			req.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-			te.handler.ServeHTTP(w, req)
-			assertStatus(t, w, http.StatusOK)
-		})
-	}
-}
-
 func TestSettingsRejectsUnavailableNewScanFolder(t *testing.T) {
+	t.Run("provider database roots", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct{ agent, filename string }{
+			{"goose", parser.GooseDBName},
+			{"crush", parser.CrushDBName},
+			{"hermes", "state.db"},
+			{"augure-desktop", "state.db"},
+		} {
+			t.Run(tc.agent, func(t *testing.T) {
+				t.Parallel()
+				path := filepath.Join(t.TempDir(), tc.filename)
+				require.NoError(t, os.WriteFile(path, []byte("fixture"), 0o600))
+				te := setup(t)
+				body, err := json.Marshal(map[string]any{"scan_dirs": map[string][]string{tc.agent: {path}}})
+				require.NoError(t, err)
+				req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings", bytes.NewReader(body))
+				req.Header.Set("Content-Type", "application/json")
+				w := httptest.NewRecorder()
+				te.handler.ServeHTTP(w, req)
+				assertStatus(t, w, http.StatusOK)
+			})
+		}
+	})
 	t.Parallel()
 	existing := filepath.Join(t.TempDir(), "old-missing")
 	te := setupWithServerOpts(t, nil, func(cfg *config.Config) {

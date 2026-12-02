@@ -228,16 +228,15 @@ func TestScanDirsSaveResetAndValidation(t *testing.T) {
 	assert.Equal(t, "saved", state)
 	assert.Equal(t, []string{"/sessions"}, got)
 	assert.Equal(t, []string{"/sessions", "/sessions"}, cfg.SavedAgentDirs(parser.AgentGemini))
-}
-
-func TestLoadScanDirsWithEmptyS3Bucket(t *testing.T) {
-	dir := setupTestEnv(t)
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[agents.gemini]\ndirs = [\"s3://\"]\n"), 0o600))
-	cfg, err := LoadMinimal()
-	require.NoError(t, err)
-	assert.Equal(t, []string{"s3://"}, cfg.AgentDirs[parser.AgentGemini])
-	_, err = cfg.NormalizeAgentDirs(map[string][]string{"gemini": {"s3://"}})
-	require.ErrorContains(t, err, "must include a bucket")
+	t.Run("empty S3 bucket", func(t *testing.T) {
+		dir := setupTestEnv(t)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[agents.gemini]\ndirs = [\"s3://\"]\n"), 0o600))
+		cfg, err := LoadMinimal()
+		require.NoError(t, err)
+		assert.Equal(t, []string{"s3://"}, cfg.AgentDirs[parser.AgentGemini])
+		_, err = cfg.NormalizeAgentDirs(map[string][]string{"gemini": {"s3://"}})
+		require.ErrorContains(t, err, "must include a bucket")
+	})
 }
 
 func TestScanDirsPreservesSourcesAndEnvOverride(t *testing.T) {
@@ -271,15 +270,22 @@ func TestScanDirsPreservesSourcesAndEnvOverride(t *testing.T) {
 	sources := data["session_sources"].([]map[string]any)
 	require.Len(t, sources, 1)
 	assert.Equal(t, "host-a", sources[0]["machine"])
-	// A failed apply restores the hand-edited folder after saving a new one.
-	require.NoError(t, cfg.SaveSettings(map[string]any{"agent_dirs": map[parser.AgentType][]string{parser.AgentClaude: {newDir}}}))
-	require.NoError(t, cfg.SaveSettings(map[string]any{"restore_agent_dirs": map[parser.AgentType][]string{parser.AgentClaude: {"relative-old"}}}))
-	cfg, err = LoadMinimal()
-	require.NoError(t, err)
-	assert.Equal(t, []string{"relative-old"}, cfg.SavedAgentDirs(parser.AgentClaude))
+
 }
 
 func TestRestoreScanDirsWithInaccessibleAncestor(t *testing.T) {
+	t.Run("relative path", func(t *testing.T) {
+		setupTestEnv(t)
+		cfg, err := LoadMinimal()
+		require.NoError(t, err)
+		newDir := t.TempDir()
+		// A failed apply restores the hand-edited folder after saving a new one.
+		require.NoError(t, cfg.SaveSettings(map[string]any{"agent_dirs": map[parser.AgentType][]string{parser.AgentClaude: {newDir}}}))
+		require.NoError(t, cfg.SaveSettings(map[string]any{"restore_agent_dirs": map[parser.AgentType][]string{parser.AgentClaude: {"relative-old"}}}))
+		cfg, err = LoadMinimal()
+		require.NoError(t, err)
+		assert.Equal(t, []string{"relative-old"}, cfg.SavedAgentDirs(parser.AgentClaude))
+	})
 	skipIfNotUnix(t)
 	setupTestEnv(t)
 	t.Setenv("GEMINI_DIR", "")
@@ -293,10 +299,15 @@ func TestRestoreScanDirsWithInaccessibleAncestor(t *testing.T) {
 	require.NoError(t, cfg.SaveSettings(map[string]any{"agent_dirs": map[parser.AgentType][]string{parser.AgentGemini: {t.TempDir()}}}))
 	require.NoError(t, os.Chmod(ancestor, 0o000))
 	t.Cleanup(func() { assert.NoError(t, os.Chmod(ancestor, 0o700)) })
+	if file, err := os.Open(ancestor); err == nil {
+		_ = file.Close()
+		t.Skip("filesystem permits reading despite permissions")
+	}
 	require.NoError(t, cfg.SaveSettings(map[string]any{"restore_agent_dirs": map[parser.AgentType][]string{parser.AgentGemini: previous}}))
 	assert.Equal(t, previous, cfg.SavedAgentDirs(parser.AgentGemini))
 	require.NoError(t, os.Chmod(ancestor, 0o700))
 	loaded, err := LoadMinimal()
 	require.NoError(t, err)
 	assert.Equal(t, previous, loaded.SavedAgentDirs(parser.AgentGemini))
+
 }

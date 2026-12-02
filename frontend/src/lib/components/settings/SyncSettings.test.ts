@@ -105,7 +105,7 @@ describe("SyncSettings", () => {
 
   it("shows the server's reason under the row that failed", async () => {
     vi.spyOn(settings, "save").mockImplementation(async () => {
-      settings.saveError = "sync_interval must not be negative";
+      settings.saveError = "sync_interval must be a non-negative duration";
       return false;
     });
     render(SyncSettings);
@@ -115,7 +115,7 @@ describe("SyncSettings", () => {
     const alerts = document.body.querySelectorAll('[role="alert"]');
     expect(alerts).toHaveLength(1);
     const alert = alerts.item(0);
-    expect(alert?.textContent).toBe("sync_interval must not be negative");
+    expect(alert?.textContent).toBe("sync_interval must be a non-negative duration");
     expect(group("While open").parentElement?.contains(alert)).toBe(true);
   });
 
