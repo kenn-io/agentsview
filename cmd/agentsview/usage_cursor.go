@@ -57,16 +57,19 @@ func newUsageCursorCommand() *cobra.Command {
 
 var cursorUsageNow = time.Now
 
-// applyCursorPending widens the window to a stored failed interval.
-func applyCursorPending(pending string, start, end time.Time) (time.Time, time.Time, time.Time) {
+// applyCursorPending merges overlapping windows and returns a separate older window when they are disjoint.
+func applyCursorPending(pending string, start, end time.Time) (time.Time, time.Time, time.Time, time.Time, time.Time) {
 	parts := strings.Split(pending, ",")
 	if len(parts) != 2 {
-		return start, end, time.Time{}
+		return start, end, time.Time{}, time.Time{}, time.Time{}
 	}
 	pendingStart, startErr := time.Parse(time.RFC3339Nano, parts[0])
 	pendingEnd, endErr := time.Parse(time.RFC3339Nano, parts[1])
 	if startErr != nil || endErr != nil {
-		return start, end, time.Time{}
+		return start, end, time.Time{}, time.Time{}, time.Time{}
+	}
+	if pendingEnd.Add(time.Millisecond).Before(start) {
+		return start, end, pendingStart, pendingEnd, pendingEnd.Add(time.Millisecond)
 	}
 	if pendingStart.Before(start) {
 		start = pendingStart
@@ -74,7 +77,7 @@ func applyCursorPending(pending string, start, end time.Time) (time.Time, time.T
 	if pendingEnd.After(end) {
 		end = pendingEnd
 	}
-	return start, end, pendingEnd.Add(time.Millisecond)
+	return start, end, time.Time{}, time.Time{}, pendingEnd.Add(time.Millisecond)
 }
 
 func cursorPendingValue(start, end time.Time) string {
@@ -140,7 +143,7 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 	}
 
 	closedThrough := cursorUsageNow().UTC().Truncate(time.Hour)
-	var pendingEnd time.Time
+	var pendingStart, pendingLast, pendingEnd time.Time
 	pendingKey := ""
 	if email == "" && userID == "" {
 		selection := "since=" + strings.TrimSpace(cfg.Since) + ",until=" + strings.TrimSpace(cfg.Until)
@@ -152,9 +155,22 @@ func runUsageCursor(ctx context.Context, cfg UsageCursorConfig) error {
 		if err != nil {
 			return err
 		}
-		start, end, pendingEnd = applyCursorPending(pending, start, end)
+		start, end, pendingStart, pendingLast, pendingEnd = applyCursorPending(pending, start, end)
 	}
 
+	if !pendingStart.IsZero() {
+		if err := runCursorUsageWindow(ctx, cfg, database, apiKey, email, userID, pendingKey, pendingStart, pendingLast, pendingEnd, closedThrough, loc); err != nil {
+			return err
+		}
+		if pendingEnd.After(closedThrough) {
+			return errors.New("Cursor account attribution is waiting for the pending hours to close; rerun the same command")
+		}
+		pendingEnd = time.Time{}
+	}
+	return runCursorUsageWindow(ctx, cfg, database, apiKey, email, userID, pendingKey, start, end, pendingEnd, closedThrough, loc)
+}
+
+func runCursorUsageWindow(ctx context.Context, cfg UsageCursorConfig, database *db.DB, apiKey, email, userID, pendingKey string, start, end, pendingEnd, closedThrough time.Time, loc *time.Location) error {
 	pageSize := cfg.PageSize
 	if pageSize <= 0 {
 		pageSize = 100

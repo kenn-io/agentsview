@@ -1865,6 +1865,28 @@ func TestCursorSyncRetryCompletesAttribution(t *testing.T) {
 	}
 }
 
+func TestCursorSyncRetrySkipsGap(t *testing.T) {
+	t.Setenv("TZ", "UTC")
+	path := filepath.Join(cursorUsageTestDataDir(t), "sessions.db")
+	now := time.Date(2026, 1, 31, 12, 0, 0, 0, time.UTC)
+	originalNow := cursorUsageNow
+	cursorUsageNow = func() time.Time { return now }
+	t.Cleanup(func() { cursorUsageNow = originalNow })
+	failure := "roster"
+	server := cursorRetryServer(t, &failure, "2026-01-15T10:00:00Z", "2026-03-15T10:00:00Z", "2026-05-15T10:00:00Z")
+	require.Error(t, syncCursorUsage(t, server.URL))
+	now = time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC)
+	failure = ""
+	require.NoError(t, syncCursorUsage(t, server.URL))
+	database := dbtest.OpenTestDBAt(t, path)
+	defer database.Close()
+	var count int
+	require.NoError(t, database.Reader().QueryRow(t.Context(), "SELECT COUNT(*) FROM cursor_usage_events WHERE occurred_at LIKE '2026-03-15%'").Scan(&count))
+	assert.Zero(t, count)
+	require.NoError(t, database.Reader().QueryRow(t.Context(), "SELECT COUNT(*) FROM cursor_usage_events WHERE account_user_id = '12'").Scan(&count))
+	assert.Equal(t, 2, count)
+}
+
 func TestCursorSyncRetryAfterClockMovesBackward(t *testing.T) {
 	t.Setenv("TZ", "UTC")
 	path := filepath.Join(cursorUsageTestDataDir(t), "sessions.db")
