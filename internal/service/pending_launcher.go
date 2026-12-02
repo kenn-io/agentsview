@@ -18,9 +18,12 @@ import (
 // PendingLauncherLifetime bounds how long queued links and edit markers remain.
 const PendingLauncherLifetime = 7 * 24 * time.Hour
 
+// PendingLauncherDir holds queued launcher links.
+func PendingLauncherDir(dataDir string) string { return filepath.Join(dataDir, "pending-launcher-links") }
+
 // PendingLauncherPath names the pending launcher link for a session.
 func PendingLauncherPath(dataDir, id string) string {
-	return filepath.Join(dataDir, "pending-launcher-links", url.QueryEscape(strings.TrimSpace(id))+".json")
+	return filepath.Join(PendingLauncherDir(dataDir), url.QueryEscape(strings.TrimSpace(id))+".json")
 }
 
 // PendingLauncherEditPath names the last explicit parent edit for a session.

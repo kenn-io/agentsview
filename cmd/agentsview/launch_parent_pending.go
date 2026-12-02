@@ -51,7 +51,7 @@ func launchParentJob(dataDir string, database *db.DB, emitter sync.Emitter, idle
 		if err := prunePendingLauncherEdits(ctx, dataDir); err != nil {
 			return err
 		}
-		dir := filepath.Join(dataDir, "pending-launcher-links")
+		dir := service.PendingLauncherDir(dataDir)
 		entries, err := os.ReadDir(dir)
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
