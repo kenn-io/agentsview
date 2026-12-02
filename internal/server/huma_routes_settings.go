@@ -348,7 +348,7 @@ func (s *Server) applyIngestionSettings(
 	if s.ingestionReloader == nil || len(rollback) == 0 {
 		return nil
 	}
-	reloaded, err := s.ingestionReloader(ctx, true)
+	reloaded, err := s.ingestionReloader(ctx)
 	s.mu.Lock()
 	onDemand := s.onDemandEngine
 	if err != nil {

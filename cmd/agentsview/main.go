@@ -436,12 +436,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		queueRebuildRetry = ingestion.QueueWatchRetry
 		defer ingestion.Stop()
 		if opts.ReloadConfig != nil {
-			reloadIngestion = func(ctx context.Context, async bool) (config.Config, error) {
-				if async {
-					return ingestion.ReloadProviders(ctx)
-				}
-				return ingestion.Reload(ctx)
-			}
+			reloadIngestion = ingestion.ReloadProviders
 		}
 		attachedSources, err = archivesource.NewManager(ctx, cfg, database, engine, ingestion.FlushPending)
 		if err != nil {
@@ -578,7 +573,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	} else if opts.ReloadConfig != nil {
 		// Without a background engine the server reconfigures its own
 		// on-demand engine from the reloaded settings.
-		reloadIngestion = func(context.Context, bool) (config.Config, error) {
+		reloadIngestion = func(context.Context) (config.Config, error) {
 			return opts.ReloadConfig()
 		}
 	}

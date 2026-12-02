@@ -33,7 +33,7 @@ func TestIngestionConfigReadsOneReloadedSnapshot(t *testing.T) {
 	}
 	var reloads atomic.Int64
 	s := &Server{
-		ingestionReloader: func(context.Context, bool) (config.Config, error) {
+		ingestionReloader: func(context.Context) (config.Config, error) {
 			return snapshots[reloads.Add(1)%2], nil
 		},
 	}
@@ -78,7 +78,7 @@ func TestSettingsReportsSessionSources(t *testing.T) {
 			return
 		}
 	}
-	t.Fatal("Gemini provider missing")
+	require.FailNow(t, "Gemini provider missing")
 }
 
 func TestScanFolderValidationDoesNotBlockSettingsRead(t *testing.T) {
@@ -115,7 +115,7 @@ func TestProviderUpdateLifetime(t *testing.T) {
 	t.Run("request canceled", func(t *testing.T) {
 		root := t.TempDir()
 		engine := syncpkg.NewEngine(t.Context(), dbtest.OpenTestDB(t), syncpkg.EngineConfig{DisabledAgents: []parser.AgentType{parser.AgentGemini}})
-		s := &Server{onDemandEngine: engine, ingestionReloader: func(context.Context, bool) (config.Config, error) {
+		s := &Server{onDemandEngine: engine, ingestionReloader: func(context.Context) (config.Config, error) {
 			return config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}}, nil
 		}}
 		s.onDemandReconfigureMu.Lock()
@@ -132,7 +132,7 @@ func TestProviderUpdateLifetime(t *testing.T) {
 	})
 	t.Run("server shutdown", func(t *testing.T) {
 		engine := syncpkg.NewEngine(t.Context(), dbtest.OpenTestDB(t), syncpkg.EngineConfig{})
-		s := &Server{onDemandEngine: engine, ingestionReloader: func(context.Context, bool) (config.Config, error) {
+		s := &Server{onDemandEngine: engine, ingestionReloader: func(context.Context) (config.Config, error) {
 			return config.Config{}, nil
 		}}
 		s.onDemandReconfigureMu.Lock()
@@ -151,7 +151,7 @@ func TestScanFolderReloadDuringFirstManualSync(t *testing.T) {
 		t.Cleanup(engine.Close)
 		var saved atomic.Pointer[config.Config]
 		saved.Store(&config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {first}}})
-		s := &Server{onDemandEngine: engine, ingestionReloader: func(context.Context, bool) (config.Config, error) { return *saved.Load(), nil }}
+		s := &Server{onDemandEngine: engine, ingestionReloader: func(context.Context) (config.Config, error) { return *saved.Load(), nil }}
 		s.onDemandReconfigureMu.Lock()
 		release := sync.OnceFunc(s.onDemandReconfigureMu.Unlock)
 		t.Cleanup(release)
@@ -171,7 +171,7 @@ func TestScanFolderReloadDuringFirstManualSync(t *testing.T) {
 		reloaded, proceed := make(chan struct{}), make(chan struct{})
 		release := sync.OnceFunc(func() { close(proceed) })
 		t.Cleanup(release)
-		s := &Server{db: database, cfg: config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {oldRoot}}}, ingestionReloader: func(context.Context, bool) (config.Config, error) {
+		s := &Server{db: database, cfg: config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {oldRoot}}}, ingestionReloader: func(context.Context) (config.Config, error) {
 			close(reloaded)
 			<-proceed
 			return config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {newRoot}}}, nil
@@ -203,7 +203,7 @@ func TestScanFolderReloadDuringFirstManualSync(t *testing.T) {
 			_ = engine.RunExclusive(func() error { close(entered); <-release; return nil })
 		}()
 		<-entered
-		s := &Server{onDemandEngine: engine, ingestionReloader: func(context.Context, bool) (config.Config, error) {
+		s := &Server{onDemandEngine: engine, ingestionReloader: func(context.Context) (config.Config, error) {
 			return config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}}, nil
 		}}
 		result := make(chan error, 1)
@@ -227,7 +227,7 @@ func TestScanFolderSaveAfterReloadCancelsRequestWithoutEngine(t *testing.T) {
 	dataDir, root := t.TempDir(), t.TempDir()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	s := &Server{db: dbtest.OpenTestDB(t), cfg: config.Config{DataDir: dataDir}, ingestionReloader: func(context.Context, bool) (config.Config, error) {
+	s := &Server{db: dbtest.OpenTestDB(t), cfg: config.Config{DataDir: dataDir}, ingestionReloader: func(context.Context) (config.Config, error) {
 		cfg, err := config.LoadReadOnlyAt(dataDir)
 		cancel()
 		return cfg, err
@@ -243,8 +243,7 @@ func TestScanFolderSaveAfterReloadCancelsRequestWithoutEngine(t *testing.T) {
 
 func TestProviderSettingsTimeoutDuringSyncSaysSyncIsRunning(t *testing.T) {
 	s := &Server{
-		ingestionReloader: func(_ context.Context, async bool) (config.Config, error) {
-			assert.True(t, async)
+		ingestionReloader: func(_ context.Context) (config.Config, error) {
 			return config.Config{}, context.DeadlineExceeded
 		},
 	}

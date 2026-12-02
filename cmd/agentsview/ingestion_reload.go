@@ -66,7 +66,8 @@ type daemonIngestion struct {
 	scheduled func(context.Context)
 
 	// applyMu serializes applications of accepted settings.
-	applyMu sync.Mutex
+	applyMu       sync.Mutex
+	drainFailures int
 	// mu guards the fields below.
 	mu           sync.Mutex
 	watchers     *ingestionWatchers
@@ -520,32 +521,6 @@ func (d *daemonIngestion) fullPassCovers(ctx context.Context, changedAt time.Tim
 		!d.engine.LastSyncFinishedAt(ctx).Before(started)
 }
 
-// Reload applies the loaded settings before returning to the caller. A
-// canceled ctx abandons the reload while a running sync holds the engine.
-func (d *daemonIngestion) Reload(ctx context.Context) (config.Config, error) {
-	d.mu.Lock()
-	if d.stopped {
-		d.mu.Unlock()
-		return config.Config{}, errIngestionStopped
-	}
-	d.applying.Add(1)
-	d.mu.Unlock()
-	defer d.applying.Done()
-	if err := lockctx.Lock(ctx, &d.applyMu); err != nil {
-		return config.Config{}, err
-	}
-	defer d.applyMu.Unlock()
-	cfg, err := d.load()
-	if err == nil {
-		err = d.applySaved(ctx, cfg)
-	}
-	if err != nil {
-		return config.Config{}, err
-	}
-	d.accepted.Store(&cfg)
-	return cfg, nil
-}
-
 // ReloadProviders validates saved settings now and applies the latest settings
 // in the background, so a save does not wait for a sync.
 func (d *daemonIngestion) ReloadProviders(context.Context) (config.Config, error) {
@@ -660,6 +635,7 @@ func (d *daemonIngestion) applySaved(ctx context.Context, next config.Config) er
 			d.onWatchersStarted(watchers)
 		}
 	}
+	abandonedDrain := false
 	if sourcesChanged {
 		d.mu.Lock()
 		old := d.watchers
@@ -667,10 +643,19 @@ func (d *daemonIngestion) applySaved(ctx context.Context, next config.Config) er
 		d.mu.Unlock()
 		if flushOld {
 			if err := old.flushRetry(ctx); err != nil {
-				if watchers != nil {
-					d.applying.Go(watchers.stop)
+				if ctx.Err() != nil || d.drainFailures < 2 {
+					if ctx.Err() == nil {
+						d.drainFailures++
+					}
+					if watchers != nil {
+						d.applying.Go(watchers.stop)
+					}
+					return err
 				}
-				return err
+				log.Printf("abandoning old watcher drain after three failures: %v", err)
+				abandonedDrain = true
+			} else {
+				d.drainFailures = 0
 			}
 		}
 		if err := d.engine.ReconfigureSources(ctx, engineSourceConfig(next)); err != nil {
@@ -679,6 +664,7 @@ func (d *daemonIngestion) applySaved(ctx context.Context, next config.Config) er
 			}
 			return err
 		}
+		d.drainFailures = 0
 	}
 	d.cfg.Store(&next)
 	d.mu.Lock()
@@ -695,7 +681,7 @@ func (d *daemonIngestion) applySaved(ctx context.Context, next config.Config) er
 		if added := addedSourceRoots(prev, next); len(added) > 0 {
 			watchers.queueRetry(agentsync.WatchBatch{ReconcileRoots: added})
 		}
-		if d.paused {
+		if d.paused || abandonedDrain {
 			watchers.queueRetry(agentsync.WatchBatch{FullSync: true})
 		}
 		d.installWatchersLocked(watchers, oldLive != nil)
@@ -708,7 +694,7 @@ func (d *daemonIngestion) applySaved(ctx context.Context, next config.Config) er
 		watchers.stop()
 	}
 	if old != nil {
-		if flushOld {
+		if flushOld && !abandonedDrain {
 			if err := old.flushRetry(ctx); err != nil && d.ctx.Err() == nil {
 				d.QueueWatchRetry(agentsync.WatchBatch{FullSync: true})
 				log.Printf("syncing changes held before provider settings changed: %v", err)

@@ -404,7 +404,11 @@ describe("AgentDirSettings", () => {
         const reset = [...document.body.querySelectorAll("button")].find(
           (button) => button.textContent?.trim() === "Use defaults",
         )!;
-        const pointerDown = new MouseEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 });
+        const pointerDown = new MouseEvent("pointerdown", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+        });
         if (reset.dispatchEvent(pointerDown)) reset.focus();
         reset.click();
         await tick();

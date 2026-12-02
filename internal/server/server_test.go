@@ -5975,10 +5975,8 @@ func TestSettingsProviderChangesApplyThroughIngestionReloader(t *testing.T) {
 	reloadedDir := filepath.Join(t.TempDir(), "claude-work", "projects")
 	reloads := 0
 	reloadErr := error(nil)
-	var asyncReloads []bool
-	reloader := func(_ context.Context, async bool) (config.Config, error) {
+	reloader := func(_ context.Context) (config.Config, error) {
 		reloads++
-		asyncReloads = append(asyncReloads, async)
 		return config.Config{
 			AgentDirs: map[parser.AgentType][]string{
 				parser.AgentClaude: {"/sessions/claude", reloadedDir},
@@ -6031,11 +6029,9 @@ func TestSettingsProviderChangesApplyThroughIngestionReloader(t *testing.T) {
 	assertStatus(t, w, http.StatusOK)
 	assert.Equal(t, 2, reloads)
 
-	assert.Equal(t, []bool{true, true}, asyncReloads)
 	for _, body := range []string{`{"sync_interval":"30s"}`, `{"background_sync_interval":"1m"}`} {
 		w = put(body)
 		assertStatus(t, w, http.StatusOK)
-		assert.True(t, asyncReloads[len(asyncReloads)-1])
 	}
 	reloadErr = errors.New("config file is invalid")
 	w = put(`{"disabled_agents":[]}`)
@@ -6127,7 +6123,7 @@ func TestSettingsScanDirsAndIntervalsRollback(t *testing.T) {
 		{"negative", "sync_interval = \"-1s\"\n", map[string]any{"sync_interval": "-1s"}, -time.Second, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			te := setupWithServerOpts(t, []server.Option{server.WithIngestionReloader(func(context.Context, bool) (config.Config, error) {
+			te := setupWithServerOpts(t, []server.Option{server.WithIngestionReloader(func(context.Context) (config.Config, error) {
 				return config.Config{}, errors.New("reload failed")
 			})}, func(cfg *config.Config) {
 				cfg.SyncInterval = tc.syncInterval
@@ -6157,7 +6153,7 @@ func TestSettingsScanDirsAndIntervalsRollback(t *testing.T) {
 	t.Run("restores saved scan folder", func(t *testing.T) {
 		t.Parallel()
 		previous := filepath.Join(t.TempDir(), "previous")
-		te := setupWithServerOpts(t, []server.Option{server.WithIngestionReloader(func(context.Context, bool) (config.Config, error) {
+		te := setupWithServerOpts(t, []server.Option{server.WithIngestionReloader(func(context.Context) (config.Config, error) {
 			return config.Config{}, errors.New("reload failed")
 		})}, func(cfg *config.Config) {
 			require.NoError(t, cfg.SaveSettings(map[string]any{"agent_dirs": map[parser.AgentType][]string{parser.AgentGemini: {previous}}}))

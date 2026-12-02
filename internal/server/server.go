@@ -419,10 +419,8 @@ func (s *Server) ingestionConfig() config.Config {
 type Option func(*Server)
 
 // IngestionReloader loads saved session settings and applies them to the
-// daemon's sync engine, watchers, and polling. When async is true, it loads
-// the settings before returning and applies them in the background. Otherwise,
-// it waits for the settings to take effect before returning.
-type IngestionReloader func(ctx context.Context, async bool) (config.Config, error)
+// daemon's sync engine, watchers, and polling in the background.
+type IngestionReloader func(ctx context.Context) (config.Config, error)
 
 // WithIngestionReloader applies provider settings changes without a daemon
 // restart.

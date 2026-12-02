@@ -135,9 +135,10 @@ func TestDaemonIngestionReloadAppliesProviderSettings(t *testing.T) {
 		},
 	}
 	mu.Unlock()
-	reloaded, err := ingestion.Reload(t.Context())
+	reloaded, err := ingestion.ReloadProviders(t.Context())
 	require.NoError(t, err)
 	assert.Empty(t, reloaded.DisabledAgents)
+	ingestion.applying.Wait()
 
 	require.Equal(t, []string{primary, alternate}, engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
 	assert.Eventually(t, func() bool {
@@ -356,7 +357,7 @@ func TestDaemonIngestionReloadWhileSuspended(t *testing.T) {
 	f.ingestion.Suspend()
 	f.ingestion.applying.Wait()
 	writeReloadGeminiSession(t, f.root, "overnight")
-	_, err := f.ingestion.Reload(t.Context())
+	_, err := f.ingestion.ReloadProviders(t.Context())
 	require.NoError(t, err)
 	f.ingestion.applying.Wait()
 	assert.Equal(t, []parser.AgentType{parser.AgentGemini}, f.ingestion.Config().DisabledAgents)
@@ -590,7 +591,7 @@ func TestDaemonSyncChangesOnlyAfterSettingsChange(t *testing.T) {
 	t.Cleanup(ingestion.Stop)
 	ingestion.OpenWatcherDispatch()
 	tr := transport{URL: serveIngestionArchive(t, startup, database, engine, ingestion).URL}
-	_, err := ingestion.Reload(t.Context())
+	_, err := ingestion.ReloadProviders(t.Context())
 	require.NoError(t, err)
 	ingestion.applying.Wait()
 
@@ -683,72 +684,6 @@ func blockReloadEngine(t *testing.T, engine *agentsync.Engine) (func(), <-chan s
 	return releaseOnce, finished
 }
 
-func TestSourceReloadDuringRunningSync(t *testing.T) {
-	setup := func(t *testing.T) (ingestionLifecycleFixture, func(), <-chan struct{}) {
-		t.Helper()
-		f := newIngestionLifecycleFixture(t)
-		releaseOnce, finished := blockReloadEngine(t, f.engine)
-		return f, releaseOnce, finished
-	}
-	t.Run("waits until sync finishes", func(t *testing.T) {
-		f, release, finished := setup(t)
-		result := make(chan error, 1)
-		var returned atomic.Bool
-		go func() { _, err := f.ingestion.Reload(t.Context()); returned.Store(true); result <- err }()
-		assert.Never(t, returned.Load, 100*time.Millisecond, 10*time.Millisecond, "reload waits for the running sync")
-		release()
-		<-finished
-		require.NoError(t, <-result)
-		require.Empty(t, f.engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
-	})
-	t.Run("cancellation retires blocked poller", func(t *testing.T) {
-		f, release, finished := setup(t)
-		started := make(chan error, 1)
-		f.ingestion.onWatchersStarted = func(w *ingestionWatchers) {
-			err := w.poller.AddObligation(pollingObligation{Key: "test", Scopes: []pollingScope{{Agent: parser.AgentGemini, Root: f.root}}})
-			w.poller.requestPoll()
-			started <- err
-		}
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		result := make(chan error, 1)
-		go func() { _, err := f.ingestion.Reload(ctx); result <- err }()
-		require.NoError(t, <-started)
-		require.Eventually(t, func() bool { return testutil.GoroutineBlockedOnMutexIn("PendingSubagentLinks") }, 10*time.Second, 5*time.Millisecond)
-		cancel()
-		select {
-		case err := <-result:
-			require.ErrorIs(t, err, context.Canceled)
-		case <-time.After(5 * time.Second):
-			require.FailNow(t, "canceled reload waited for the new poller")
-		}
-		assert.Empty(t, f.ingestion.Config().DisabledAgents)
-		release()
-		<-finished
-		f.ingestion.applying.Wait()
-	})
-	t.Run("cancellation while waiting for reload lock", func(t *testing.T) {
-		f := newIngestionLifecycleFixture(t)
-		f.ingestion.applyMu.Lock()
-		release := sync.OnceFunc(f.ingestion.applyMu.Unlock)
-		t.Cleanup(release)
-		ctx, cancel := context.WithCancel(t.Context())
-		result := make(chan error, 1)
-		go func() { _, err := f.ingestion.Reload(ctx); result <- err }()
-		require.Eventually(t, func() bool { return testutil.GoroutineBlockedOnMutexIn("lockctx.Lock") }, 10*time.Second, 5*time.Millisecond)
-		cancel()
-		select {
-		case err := <-result:
-			require.ErrorIs(t, err, context.Canceled)
-		case <-time.After(5 * time.Second):
-			require.FailNow(t, "canceled reload waited for the reload lock")
-		}
-		release()
-		_, err := f.ingestion.Reload(t.Context())
-		require.NoError(t, err)
-	})
-}
-
 func TestReloadProvidersAppliesAfterRunningSync(t *testing.T) {
 	t.Run("retries a failed watcher drain", func(t *testing.T) {
 		f := newIngestionLifecycleFixture(t)
@@ -783,6 +718,54 @@ func TestReloadProvidersAppliesAfterRunningSync(t *testing.T) {
 			return calls.Load() >= 2 && slices.Equal(f.engine.ReconciliationRootsForAgent(string(parser.AgentGemini)), []string{root})
 		}, 10*time.Second, 20*time.Millisecond)
 		assert.Equal(t, []string{root}, f.ingestion.Config().AgentDirs[parser.AgentGemini])
+	})
+	t.Run("applies removal after persistent drain failure", func(t *testing.T) {
+		database := dbtest.OpenTestDB(t)
+		removed, retained := t.TempDir(), t.TempDir()
+		startup := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {removed, retained}}}
+		engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{AgentDirs: startup.AgentDirs, Machine: "test-machine"})
+		t.Cleanup(engine.Close)
+		engine.SyncAll(t.Context(), nil)
+		next := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {retained}}}
+		ingestion := newDaemonIngestion(t.Context(), startup, engine, database, nil, func() (config.Config, error) { return next, nil })
+		t.Cleanup(ingestion.Stop)
+		ingestion.OpenWatcherDispatch()
+		ingestion.watchers.pauseDispatch()
+		writeReloadGeminiSession(t, retained, "retained")
+		require.False(t, sessionImported(t, database, "gemini:retained"))
+		var calls atomic.Int32
+		ingestion.watchers.flushRetry = func(context.Context) error {
+			calls.Add(1)
+			return errors.New("permanent drain failure")
+		}
+		recovery := make(chan agentsync.WatchBatch, 1)
+		ingestion.onWatchersStarted = func(w *ingestionWatchers) {
+			queue := w.queueRetry
+			w.queueRetry = func(batch agentsync.WatchBatch) {
+				queue(batch)
+				if batch.FullSync {
+					recovery <- batch
+				}
+			}
+		}
+		_, err := ingestion.ReloadProviders(t.Context())
+		require.NoError(t, err)
+		done := make(chan struct{})
+		go func() { ingestion.applying.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			require.FailNow(t, "apply worker did not finish")
+		}
+		assert.EqualValues(t, 3, calls.Load())
+		assert.Equal(t, []string{retained}, engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
+		select {
+		case batch := <-recovery:
+			assert.True(t, batch.FullSync)
+		default:
+			require.FailNow(t, "replacement watcher did not receive a full sync")
+		}
+		require.Eventually(t, func() bool { return sessionImported(t, database, "gemini:retained") }, 20*time.Second, 50*time.Millisecond)
 	})
 	t.Run("shutdown stops retrying", func(t *testing.T) {
 		f := newIngestionLifecycleFixture(t)
@@ -864,47 +847,10 @@ func TestIntervalReload(t *testing.T) {
 	t.Run("replaces watcher", func(t *testing.T) {
 		_, _, _, ingestion, _ := setup(t)
 		old := ingestion.watchers
-		_, err := ingestion.Reload(t.Context())
+		_, err := ingestion.ReloadProviders(t.Context())
 		require.NoError(t, err)
+		ingestion.applying.Wait()
 		require.NotSame(t, old, ingestion.watchers)
-	})
-	t.Run("cancellation retains watcher work", func(t *testing.T) {
-		database, root, engine, ingestion, next := setup(t)
-		releaseOnce, _ := blockReloadEngine(t, engine)
-		writeReloadGeminiSession(t, root, "pending")
-		ingestion.QueueWatchRetry(agentsync.WatchBatch{Paths: []string{reloadGeminiSessionPath(root, "pending")}})
-		recovery := make(chan agentsync.WatchBatch, 1)
-		ingestion.onWatchersStarted = func(w *ingestionWatchers) {
-			queue := w.queueRetry
-			w.queueRetry = func(batch agentsync.WatchBatch) {
-				queue(batch)
-				recovery <- batch
-			}
-		}
-		flushing := make(chan struct{})
-		flush := ingestion.watchers.flushRetry
-		ingestion.watchers.flushRetry = func(ctx context.Context) error { close(flushing); return flush(ctx) }
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		result := make(chan error, 1)
-		go func() { _, err := ingestion.Reload(ctx); result <- err }()
-		<-flushing
-		cancel()
-		select {
-		case err := <-result:
-			require.NoError(t, err)
-		case <-time.After(2 * time.Second):
-			require.FailNow(t, "canceled reload remained blocked on watcher work")
-		}
-		assert.Equal(t, next.SyncInterval, ingestion.Config().SyncInterval)
-		select {
-		case batch := <-recovery:
-			require.True(t, batch.FullSync)
-		case <-time.After(5 * time.Second):
-			require.FailNow(t, "replacement watcher did not receive recovery work")
-		}
-		releaseOnce()
-		require.Eventually(t, func() bool { return sessionImported(t, database, "gemini:pending") }, 20*time.Second, 50*time.Millisecond)
 	})
 	t.Run("does not wait for old poller", func(t *testing.T) {
 		f := newIngestionLifecycleFixture(t)
@@ -919,13 +865,14 @@ func TestIntervalReload(t *testing.T) {
 		next.SyncInterval = time.Minute
 		f.ingestion.load = func() (config.Config, error) { return next, nil }
 		result := make(chan error, 1)
-		go func() { _, err := f.ingestion.Reload(t.Context()); result <- err }()
+		go func() { _, err := f.ingestion.ReloadProviders(t.Context()); result <- err }()
 		select {
 		case err := <-result:
 			require.NoError(t, err)
 		case <-time.After(5 * time.Second):
 			require.FailNow(t, "reload waited for old poller")
 		}
+		require.Eventually(t, func() bool { return f.ingestion.Config().SyncInterval == time.Minute }, 5*time.Second, 20*time.Millisecond)
 		releaseOnce()
 		f.ingestion.applying.Wait()
 	})
@@ -956,8 +903,9 @@ func TestReloadDrainsRemovedRoot(t *testing.T) {
 		old.openDispatch()
 		return flush(ctx)
 	}
-	_, err = ingestion.Reload(t.Context())
+	_, err = ingestion.ReloadProviders(t.Context())
 	require.NoError(t, err)
+	ingestion.applying.Wait()
 	stored, err := database.GetSessionFull(t.Context(), "gemini:pending")
 	require.NoError(t, err)
 	require.NotNil(t, stored)
