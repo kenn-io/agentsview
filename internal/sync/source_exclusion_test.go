@@ -60,6 +60,19 @@ func TestSourceExcludedFileRoot(t *testing.T) {
 	assert.True(t, engine.sourceExcluded(t.Context(), parser.DiscoveredFile{Path: path + "#session", Agent: parser.AgentCrush}))
 }
 
+func TestSourceExcludedDevinTranscript(t *testing.T) {
+	root := t.TempDir()
+	writeProcessProviderDevinFixture(t, root, "session-001", "hello", 1700000000, 1700000005)
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentDevin: {root}}, Machine: "local", ExcludeSourcePatterns: []string{"transcripts"}})
+	t.Cleanup(engine.Close)
+	stats := engine.SyncAll(t.Context(), nil)
+	assert.Zero(t, stats.Failed)
+	session, err := database.GetSession(t.Context(), "devin:session-001")
+	require.NoError(t, err)
+	assert.Nil(t, session)
+}
+
 func TestSourceExcludedDirectoryPattern(t *testing.T) {
 	root := t.TempDir()
 	pattern := "events.jsonl" + string(filepath.Separator)
