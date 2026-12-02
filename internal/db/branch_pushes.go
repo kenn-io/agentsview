@@ -158,7 +158,7 @@ type branchPushPending struct{ id, at string }
 // ResolveBranchPushes resolves up to 100 pending branches, reserving one retry before new pushes.
 func (d *DB) ResolveBranchPushes(ctx context.Context, lookup BranchPushLookup) (result error) {
 	defer func() {
-		if result == nil || ctx.Err() == context.Canceled {
+		if result == nil {
 			return
 		}
 		// Count after a deadline so the error still describes the pending work.
@@ -176,9 +176,9 @@ func (d *DB) ResolveBranchPushes(ctx context.Context, lookup BranchPushLookup) (
 	if err := func() error {
 		rows, err := d.getReader().QueryContext(ctx, `SELECT repo,branch FROM branch_pushes WHERE pr_links IS NULL GROUP BY repo,branch
 ORDER BY MIN(attempted_at)='' OR ROW_NUMBER() OVER (PARTITION BY MIN(attempted_at)=''
-    ORDER BY MIN(julianday(attempted_at)),repo,branch)>1,
-  CASE WHEN MIN(attempted_at)<>'' THEN MIN(julianday(attempted_at)) END,
-  MIN(CASE WHEN attempted_at='' THEN julianday(call_at) END),repo,branch LIMIT 100`)
+    ORDER BY MIN(attempted_at),repo,branch)>1,
+  MIN(attempted_at),
+  MIN(CASE WHEN attempted_at='' THEN call_at END),repo,branch LIMIT 100`)
 		if err != nil {
 			return err
 		}

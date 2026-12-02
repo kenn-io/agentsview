@@ -438,8 +438,8 @@ func TestBranchPushFailedLookupsYieldToNewPushes(t *testing.T) {
 	t.Run("ordering and deadline", func(t *testing.T) {
 		d := testDB(t)
 		insertSession(t, d, "push", "project-a")
-		seedPendingBranchPush(t, d, "push", "early", tsZero, "2025-01-01T00:00:00.1Z")
-		seedPendingBranchPush(t, d, "push", "late", tsZero, "2025-01-01T00:00:00.11Z")
+		seedPendingBranchPush(t, d, "push", "early", tsZero, "2025-01-01T00:00:00Z")
+		seedPendingBranchPush(t, d, "push", "late", tsZero, "2025-01-01T00:00:01Z")
 		seedPendingBranchPush(t, d, "push", "pushed-again", tsZero, "2025-01-01T00:00:01Z")
 		seedPendingBranchPush(t, d, "push", "pushed-again", "2025-01-03T00:00:00Z", "")
 		seedPendingBranchPush(t, d, "push", "fresh", "2025-01-02T00:00:00Z", "")
