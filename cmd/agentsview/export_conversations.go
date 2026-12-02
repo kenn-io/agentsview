@@ -294,9 +294,7 @@ func writeConversationExportError(command *cobra.Command, cause error) error {
 	return withSilentExitCode(cause, code)
 }
 
-// conversationUpgradeHint adds upgrade advice to a schema error that a
-// conversation query raised after the archive opened. Open errors already
-// carry it from openReadOnlyDB.
+// conversationUpgradeHint adds advice to schema errors that do not already carry it.
 func conversationUpgradeHint(command *cobra.Command, cause error) error {
 	_, hinted := errors.AsType[upgradeHintedError](cause)
 	if !db.IsSchemaUpgradeRequired(cause) || hinted {

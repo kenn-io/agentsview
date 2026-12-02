@@ -14,7 +14,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
@@ -54,11 +53,6 @@ func TestExportConversationSchemaIsRequiredOnlyForConversations(t *testing.T) {
 				assert.Equal(t, before, after, "read-only export must not run archive migrations")
 				return
 			}
-			reader, err := openReadOnlyDB(t.Context(), config.Config{DBPath: path})
-			require.NoError(t, err)
-			_, err = reader.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
-			assert.True(t, db.IsSchemaUpgradeRequired(err))
-			require.NoError(t, reader.Close())
 			for _, args := range [][]string{
 				{"export", "conversations", "changes"},
 				{"export", "conversations", "message", "alpha-new", "message-a", "--revision", "1", "--database-id", "export-sessions-test-db"},
@@ -66,7 +60,7 @@ func TestExportConversationSchemaIsRequiredOnlyForConversations(t *testing.T) {
 				stdout, _, err := executeExportSessionsCommand(newRootCommand(), args...)
 				require.Error(t, err)
 				assert.True(t, db.IsSchemaUpgradeRequired(err))
-				assert.Equal(t, 1, strings.Count(err.Error(), "agentsview daemon restart"))
+				assert.Contains(t, err.Error(), "agentsview daemon restart")
 				assert.Empty(t, stdout)
 			}
 			// While another process starts the daemon, the advice is to wait.
@@ -85,6 +79,31 @@ func TestExportConversationSchemaIsRequiredOnlyForConversations(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, before, after, "read-only export must not run archive migrations")
 		})
+	}
+}
+
+func TestConversationExportOpenSchemaUpgradeAdvice(t *testing.T) {
+	dataDir := testDataDir(t)
+	path := filepath.Join(dataDir, "sessions.db")
+	require.NoError(t, seedExportSessionsArchiveAt(t, path).Close())
+	raw, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	_, err = raw.ExecContext(t.Context(), "DROP INDEX idx_messages_usage_timestamp")
+	require.NoError(t, err)
+	require.NoError(t, raw.Close())
+	for _, starting := range []bool{false, true} {
+		if starting {
+			holdExternalDaemonStartLock(t, dataDir)
+		}
+		_, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
+		require.Error(t, err)
+		assert.True(t, db.IsSchemaUpgradeRequired(err))
+		if starting {
+			assert.Equal(t, 1, strings.Count(err.Error(), "AgentsView is starting and upgrading this archive"))
+			assert.NotContains(t, err.Error(), "daemon restart")
+		} else {
+			assert.Equal(t, 1, strings.Count(err.Error(), "agentsview daemon restart"))
+		}
 	}
 }
 

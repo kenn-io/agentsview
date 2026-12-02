@@ -10,19 +10,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestStaleExportPreservesDirectoryPermissions(t *testing.T) {
-	dataDir, _ := staleExportArchive(t)
-	for _, starting := range []bool{false, true} {
-		if starting {
-			holdExternalDaemonStartLock(t, dataDir)
+func TestReadOnlyStartupProbePreservesDirectoryPermissions(t *testing.T) {
+	dir := runtimeTestDir(t)
+	for _, held := range []bool{false, true} {
+		if held {
+			holdExternalDaemonStartLock(t, dir)
 		}
-		for _, args := range staleArchiveExportCommands {
-			require.NoError(t, os.Chmod(dataDir, 0o750))
-			_, _, err := executeExportSessionsCommand(newRootCommand(), args...)
-			require.Error(t, err, args)
-			info, err := os.Stat(dataDir)
-			require.NoError(t, err)
-			assert.Equal(t, os.FileMode(0o750), info.Mode().Perm(), args)
-		}
+		require.NoError(t, os.Chmod(dir, 0o750))
+		assert.Equal(t, held, isExternalDaemonStartingReadOnly(t.Context(), dir))
+		info, err := os.Stat(dir)
+		require.NoError(t, err)
+		assert.Equal(t, os.FileMode(0o750), info.Mode().Perm())
 	}
 }

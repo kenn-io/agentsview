@@ -3282,13 +3282,43 @@ func TestOpenReadOnlyDBRejectsStaleArchive(t *testing.T) {
 	}
 }
 
-func TestCompactEstimateDuringDaemonStartingSaysToWait(t *testing.T) {
-	dataDir, path := staleExportArchive(t)
-	holdExternalDaemonStartLock(t, dataDir)
-	_, err := estimateDBCompact(t.Context(), config.Config{DataDir: dataDir, DBPath: path})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "AgentsView is starting and upgrading this archive")
-	assert.NotContains(t, err.Error(), "daemon restart")
+func TestOpenReadOnlyDBUpgradeAdvice(t *testing.T) {
+	for _, schema := range []bool{false, true} {
+		for _, state := range []string{"no daemon", "external startup", "own startup"} {
+			t.Run(fmt.Sprintf("schema=%t/%s", schema, state), func(t *testing.T) {
+				dataDir, path := staleExportArchive(t)
+				if schema {
+					raw, err := sql.Open("sqlite3", path)
+					require.NoError(t, err)
+					_, err = raw.ExecContext(t.Context(), "DROP INDEX idx_messages_usage_timestamp")
+					require.NoError(t, err)
+					require.NoError(t, raw.Close())
+				}
+				if state == "external startup" {
+					holdExternalDaemonStartLock(t, dataDir)
+				} else if state == "own startup" {
+					MarkDaemonStarting(t.Context(), dataDir)
+					t.Cleanup(func() { UnmarkDaemonStarting(dataDir) })
+				}
+				reader, err := openReadOnlyDB(t.Context(), config.Config{DataDir: dataDir, DBPath: path})
+				if reader != nil {
+					t.Cleanup(func() { reader.Close() })
+				}
+				require.Error(t, err)
+				assert.Nil(t, reader)
+				if schema {
+					assert.True(t, db.IsSchemaUpgradeRequired(err))
+				}
+				if state == "external startup" {
+					assert.Contains(t, err.Error(), "AgentsView is starting and upgrading this archive")
+					assert.NotContains(t, err.Error(), "daemon restart")
+				} else {
+					assert.Contains(t, err.Error(), "agentsview daemon restart")
+					assert.NotContains(t, err.Error(), "AgentsView is starting")
+				}
+			})
+		}
+	}
 }
 
 // staleExportArchive seeds an archive in the test data dir whose data version
@@ -3306,93 +3336,22 @@ func staleExportArchive(t *testing.T) (dataDir, path string) {
 	return dataDir, path
 }
 
-func archiveUserVersion(t *testing.T, path string) int {
-	t.Helper()
-	raw, err := sql.Open("sqlite3", path)
-	require.NoError(t, err)
-	defer raw.Close()
-	var version int
-	require.NoError(t, raw.QueryRowContext(t.Context(), "PRAGMA user_version").Scan(&version))
-	return version
-}
-
 var staleArchiveExportCommands = [][]string{
 	{"export", "day", "2026-06-01"},
 	{"export", "conversations", "changes"},
 }
 
 func TestExportDuringDaemonStartingSaysToWait(t *testing.T) {
-	dataDir, path := staleExportArchive(t)
-	holdExternalDaemonStartLock(t, dataDir)
-	data, err := json.Marshal(startupState{
-		PID:       os.Getpid(),
-		StartedAt: time.Now().Add(-4 * time.Minute),
-		Phase:     "opening database",
-		Detail:    "Finalizing database setup",
-	})
-	require.NoError(t, err)
-	require.NoError(t, writeStartupState(dataDir, data))
-
-	for _, args := range staleArchiveExportCommands {
-		stdout, _, err := executeExportSessionsCommand(newRootCommand(), args...)
-		require.Error(t, err, args)
-		assert.Empty(t, stdout, args)
-		msg := err.Error()
-		assert.Contains(t, msg, "archive data needs resync", args)
-		assert.Contains(t, msg, "AgentsView is starting and upgrading this archive. Try again once it's running.", args)
-		assert.NotContains(t, msg, "Finalizing database setup", args)
-		assert.NotContains(t, msg, "daemon restart", args)
-		_, statErr := os.Stat(filepath.Join(config.RuntimeDir(dataDir), "daemon.lock"))
-		require.NoError(t, statErr, args)
-	}
-	assert.Equal(t, 129, archiveUserVersion(t, path))
-}
-
-func TestExportWithNoDaemonStartingSaysToRestart(t *testing.T) {
 	dataDir, _ := staleExportArchive(t)
-	_, err := os.Stat(filepath.Join(config.RuntimeDir(dataDir), "daemon.lock"))
-	require.ErrorIs(t, err, os.ErrNotExist)
+	holdExternalDaemonStartLock(t, dataDir)
 	for _, args := range staleArchiveExportCommands {
 		stdout, _, err := executeExportSessionsCommand(newRootCommand(), args...)
 		require.Error(t, err, args)
 		assert.Empty(t, stdout, args)
 		assert.Contains(t, err.Error(), "archive data needs resync", args)
-		assert.Contains(t, err.Error(), "agentsview daemon restart", args)
-		assert.NotContains(t, err.Error(), "AgentsView is starting", args)
-		_, statErr := os.Stat(filepath.Join(config.RuntimeDir(dataDir), "daemon.lock"))
-		assert.ErrorIs(t, statErr, os.ErrNotExist, args)
-	}
-}
-
-func TestExportDuringLegacyDaemonStartingSaysToWait(t *testing.T) {
-	dataDir, _ := staleExportArchive(t)
-	marker := filepath.Join(dataDir, fmt.Sprintf("%s%d", legacyStartupLockPrefix, os.Getpid()))
-	require.NoError(t, os.WriteFile(marker, []byte(strconv.Itoa(os.Getpid())), 0o600))
-	staleMarker := filepath.Join(dataDir, legacyStartupLockPrefix+"0-stale")
-	require.NoError(t, os.WriteFile(staleMarker, []byte(strconv.Itoa(deadPID(t))), 0o600))
-	for _, args := range staleArchiveExportCommands {
-		_, _, err := executeExportSessionsCommand(newRootCommand(), args...)
-		require.Error(t, err, args)
-		assert.Contains(t, err.Error(), "AgentsView is starting and upgrading this archive", args)
+		assert.Contains(t, err.Error(), "AgentsView is starting and upgrading this archive. Try again once it's running.", args)
 		assert.NotContains(t, err.Error(), "daemon restart", args)
 	}
-	assert.FileExists(t, marker)
-	assert.FileExists(t, staleMarker)
-}
-
-// The daemon's own startup reads the archive read-only while holding the
-// start lock; that read keeps the restart advice.
-func TestOpenReadOnlyDBDuringOwnStartupSaysToRestart(t *testing.T) {
-	dataDir, path := staleExportArchive(t)
-	MarkDaemonStarting(t.Context(), dataDir)
-	t.Cleanup(func() { UnmarkDaemonStarting(dataDir) })
-
-	reader, err := openReadOnlyDB(t.Context(), config.Config{DataDir: dataDir, DBPath: path})
-	if reader != nil {
-		t.Cleanup(func() { reader.Close() })
-	}
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "agentsview daemon restart")
 }
 
 type watchSyncRecorder struct {

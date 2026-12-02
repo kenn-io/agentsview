@@ -2023,8 +2023,7 @@ func appendReadOnlyUpgradeHint(ctx context.Context, cfg config.Config, err error
 	return upgradeHintedError{fmt.Errorf("%w\n\n%s", err, "AgentsView is starting and upgrading this archive. Try again once it's running.")}
 }
 
-// upgradeHintedError marks an error that already carries upgrade advice, so
-// a caller that adds advice to schema errors leaves it alone.
+// upgradeHintedError marks an error that already carries upgrade advice.
 type upgradeHintedError struct{ error }
 
 func (e upgradeHintedError) Unwrap() error { return e.error }
