@@ -3347,7 +3347,7 @@ func TestLoadFile_SyncExcludeSourcePatterns(t *testing.T) {
 	assert.Equal(t, []string{"new"}, cfg.SyncExcludeSourcePatterns)
 	for _, pattern := range []string{"[", "secret*[", "/absolute", " ", "../secret"} {
 		f.WriteConfigText(t, fmt.Sprintf("sync_exclude_source_patterns = [%q]", pattern))
-		assert.ErrorContains(t, f.LoadMinimalErr(t), "sync_exclude_source_patterns")
+		require.ErrorContains(t, f.LoadMinimalErr(t), "sync_exclude_source_patterns")
 	}
 	f.WriteConfigText(t, fmt.Sprintf("sync_exclude_source_patterns = [%q]", "project"+string(filepath.Separator)))
 	assert.Equal(t, []string{"project" + string(filepath.Separator)}, f.LoadMinimal(t).SyncExcludeSourcePatterns)

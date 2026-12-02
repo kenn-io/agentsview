@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -41,10 +42,8 @@ func newVibeProviderFactory(def AgentDef) ProviderFactory {
 					if err != nil {
 						return false, err
 					}
-					for _, candidate := range paths {
-						if matches(candidate) {
-							return true, nil
-						}
+					if slices.ContainsFunc(paths, matches) {
+						return true, nil
 					}
 					return false, ctx.Err()
 				}),
@@ -63,7 +62,7 @@ func (f vibeProviderFactory) NewProvider(cfg ProviderConfig) Provider {
 type vibeProvider struct{ *SourceSetProvider }
 
 func (p *vibeProvider) ParseSourceSize(ctx context.Context, source SourceRef) (int64, error) {
-	src, ok := p.sources.(vibeSourceSet).sourceFromRef(source)
+	src, ok := p.sources.(vibeSourceSet).sourceFromRef(ctx, source)
 	if !ok {
 		return 0, errors.New("vibe source path unavailable")
 	}

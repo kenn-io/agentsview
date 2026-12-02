@@ -410,22 +410,26 @@ func (s kiroSourceSet) sourcePlan(ctx context.Context) (map[string]SourceRef, []
 		}
 		if dbPath != "" {
 			dbSource := s.newSourceRef(root, dbPath, dbPath, "", kiroSourceSQLiteDB)
-			metas, err := ListKiroSQLiteSessionMeta(ctx, dbPath)
-			if err != nil {
-				return nil, nil, fmt.Errorf("list Kiro SQLite sessions in %s: %w", dbPath, err)
+			if sourcePathExcluded(ctx, AgentKiro, root, dbPath) {
+				databases = append(databases, dbSource)
+			} else {
+				metas, err := ListKiroSQLiteSessionMeta(ctx, dbPath)
+				if err != nil {
+					return nil, nil, fmt.Errorf("list Kiro SQLite sessions in %s: %w", dbPath, err)
+				}
+				dbSourceSrc, ok := s.sourceFromRef(dbSource)
+				if !ok {
+					return nil, nil, fmt.Errorf("kiro SQLite source unavailable: %s", dbPath)
+				}
+				dbSourceSrc.SessionIDsTotal = len(metas)
+				dbSource.Opaque = dbSourceSrc
+				for _, meta := range metas {
+					member := s.newSourceRef(root, meta.VirtualPath, dbPath, meta.SessionID, kiroSourceSQLiteSession)
+					member.DiscoveryMTimeNS = meta.FileMtime
+					candidates[meta.SessionID] = append(candidates[meta.SessionID], member)
+				}
+				databases = append(databases, dbSource)
 			}
-			dbSourceSrc, ok := s.sourceFromRef(dbSource)
-			if !ok {
-				return nil, nil, fmt.Errorf("kiro SQLite source unavailable: %s", dbPath)
-			}
-			dbSourceSrc.SessionIDsTotal = len(metas)
-			dbSource.Opaque = dbSourceSrc
-			for _, meta := range metas {
-				member := s.newSourceRef(root, meta.VirtualPath, dbPath, meta.SessionID, kiroSourceSQLiteSession)
-				member.DiscoveryMTimeNS = meta.FileMtime
-				candidates[meta.SessionID] = append(candidates[meta.SessionID], member)
-			}
-			databases = append(databases, dbSource)
 		}
 		currentFiles, err := s.discoverCurrentJSONL(root)
 		if err != nil {
@@ -447,7 +451,7 @@ func (s kiroSourceSet) sourcePlan(ctx context.Context) (map[string]SourceRef, []
 				candidates[source.Key] = append(candidates[source.Key], source)
 			}
 		}
-		legacyFiles, err := s.discoverLegacyJSONL(root)
+		legacyFiles, err := s.discoverLegacyJSONL(ctx, root)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -516,7 +520,11 @@ func (s kiroSourceSet) DiscoverEach(ctx context.Context, yield func(SourceRef) e
 		if dbPathErr != nil {
 			return dbPathErr
 		}
-		if dbPath != "" {
+		if dbPath != "" && sourcePathExcluded(ctx, AgentKiro, root, dbPath) {
+			if err := yield(s.newSourceRef(root, dbPath, dbPath, "", kiroSourceSQLiteDB)); err != nil {
+				return err
+			}
+		} else if dbPath != "" {
 			store, err := OpenKiroSQLiteStore(dbPath)
 			if err != nil {
 				if firstErr == nil {
@@ -705,7 +713,7 @@ func (s kiroSourceSet) sourceForSession(
 		if err != nil {
 			return SourceRef{}, false, err
 		}
-		if dbPath != "" {
+		if dbPath != "" && !sourcePathExcluded(ctx, AgentKiro, root, dbPath) {
 			meta, found, err := KiroSQLiteSessionMetaForID(ctx, dbPath, sessionID)
 			if err != nil {
 				return SourceRef{}, false, fmt.Errorf(
@@ -931,7 +939,7 @@ func (s kiroSourceSet) FindSource(
 		if dbPathErr != nil {
 			return SourceRef{}, false, dbPathErr
 		}
-		if dbPath != "" {
+		if dbPath != "" && !sourcePathExcluded(ctx, AgentKiro, root, dbPath) {
 			exists, err := KiroSQLiteSessionExistsWithError(ctx, dbPath, req.RawSessionID)
 			if err != nil {
 				return SourceRef{}, false, fmt.Errorf(
@@ -973,7 +981,7 @@ func (s kiroSourceSet) FindSource(
 				candidates = append(candidates, source)
 			}
 		}
-		legacyFiles, err := s.discoverLegacyJSONL(root)
+		legacyFiles, err := s.discoverLegacyJSONL(ctx, root)
 		if err != nil {
 			return SourceRef{}, false, err
 		}
@@ -1309,7 +1317,7 @@ func (s kiroSourceSet) newSourceRef(
 	case kiroSourceSQLiteDB:
 		// Whole databases retain their path as the source key.
 	}
-	return SourceRef{
+	source := SourceRef{
 		Provider:       AgentKiro,
 		ConfiguredRoot: root,
 		Key:            key,
@@ -1323,6 +1331,21 @@ func (s kiroSourceSet) newSourceRef(
 			Kind:      kind,
 		},
 	}
+	switch kind {
+	case kiroSourceLegacyJSONL:
+		source.ContentPaths = func(context.Context) ([]string, error) {
+			return []string{strings.TrimSuffix(path, ".jsonl") + ".json"}, nil
+		}
+	case kiroSourceCurrentJSONL, kiroSourceSubagentJSONL:
+		src, _ := s.sourceFromRef(source)
+		transcript := kiroSessionTranscript(src)
+		source.ContentPaths = func(context.Context) ([]string, error) {
+			return []string{filepath.Join(filepath.Dir(transcript), "session.json")}, nil
+		}
+	case kiroSourceSQLiteDB, kiroSourceSQLiteSession:
+		// SQLite journals are checked by the shared source gate.
+	}
+	return source
 }
 
 func sourceMatchesKiroSession(source SourceRef, rawID string) bool {
@@ -1721,8 +1744,11 @@ func (s kiroSourceSet) discoverLegacyJSONLEach(ctx context.Context, root string,
 			if !regular {
 				return nil
 			}
-			if _, err := loadKiroMetaStrict(path); err != nil {
-				return err
+			meta := strings.TrimSuffix(path, ".jsonl") + ".json"
+			if !sourcePathExcluded(ctx, AgentKiro, root, meta) {
+				if _, err := loadKiroMetaStrict(path); err != nil {
+					return err
+				}
 			}
 			if source, ok := s.sourceRef(root, path, false); ok {
 				return yield(source)

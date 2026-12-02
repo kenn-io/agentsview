@@ -53,6 +53,8 @@ type ProviderFactory interface {
 
 // ProviderConfig is copied into a provider instance at construction time.
 type ProviderConfig struct {
+	// SourcePathExcluded checks the local sync policy before construction reads.
+	SourcePathExcluded func(AgentType, string, string) bool
 	// MetadataDirs maps absolute transcript roots to their resolved metadata
 	// directories. Each provider interprets its own native files there.
 	MetadataDirs map[string][]string

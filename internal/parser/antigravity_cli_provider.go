@@ -731,8 +731,10 @@ func antigravityCLISharedInputExcluded(ctx context.Context, root string) bool {
 }
 
 func antigravityCLIExcludedSharedSource(root, path, id string) SourceRef {
-	return SourceRef{Provider: AgentAntigravityCLI, ConfiguredRoot: root, Key: id, DisplayPath: path,
-		ContentPaths: func(context.Context) ([]string, error) { return antigravityCLISharedInputs(root), nil }}
+	return SourceRef{
+		Provider: AgentAntigravityCLI, ConfiguredRoot: root, Key: id, DisplayPath: path,
+		ContentPaths: func(context.Context) ([]string, error) { return antigravityCLISharedInputs(root), nil },
+	}
 }
 
 func antigravityCLISharedInputs(root string) []string {

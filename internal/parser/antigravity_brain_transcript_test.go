@@ -155,6 +155,11 @@ func TestAntigravityBrainTranscriptSharesDBSession(t *testing.T) {
 		return nil
 	})
 	require.NoError(t, err)
+	require.Len(t, streamed, len(sources))
+	for i := range sources {
+		sources[i].ContentPaths, sources[i].ContentExcluded = nil, nil
+		streamed[i].ContentPaths, streamed[i].ContentExcluded = nil, nil
+	}
 	assert.Equal(t, sources, streamed, "streaming discovery yields the database only once")
 
 	results := parseAntigravitySources(t, provider, sources)

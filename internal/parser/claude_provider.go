@@ -970,7 +970,7 @@ func (s claudeSourceSet) sourceRefFromPath(root, path string) (SourceRef, bool) 
 	if !ok {
 		return SourceRef{}, false
 	}
-	return SourceRef{
+	source := SourceRef{
 		Provider:       s.spec.agent,
 		ConfiguredRoot: root,
 		ContentPaths: func(ctx context.Context) ([]string, error) {
@@ -1001,7 +1001,13 @@ func (s claudeSourceSet) sourceRefFromPath(root, path string) (SourceRef, bool) 
 			Root: root,
 			Path: path,
 		},
-	}, true
+	}
+	if s.spec.agent == AgentClaude && claudeSourceIsProjectLevel(source, path) {
+		source.ContentExcluded = func(ctx context.Context, matches func(string) bool) (bool, error) {
+			return claudeLineageExcluded(ctx, path, matches)
+		}
+	}
+	return source, true
 }
 
 func (s claudeSourceSet) hasRoot(root string) bool {

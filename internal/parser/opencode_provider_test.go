@@ -44,6 +44,10 @@ func TestOpenCodeHybridStreamingDiscoveryReportsIncompleteSQLiteFailure(
 	assert.Equal(t, AgentOpenCode, incomplete.Provider)
 	require.ErrorContains(t, err, "SQLite")
 	requireSourcePathsMatch(t, streamed, []string{storagePath})
+	for i := range discovered {
+		discovered[i].ContentPaths, discovered[i].ContentExcluded = nil, nil
+		streamed[i].ContentPaths, streamed[i].ContentExcluded = nil, nil
+	}
 	assert.Equal(t, discovered, streamed,
 		"incomplete streaming discovery must still expose valid storage sources")
 }
@@ -2321,7 +2325,7 @@ func TestOpenCodeExcludedStorageKeepsPrecedenceAndContinues(t *testing.T) {
 	for _, source := range sources {
 		if source.DisplayPath == bad {
 			_, err := source.ContentExcluded(ctx, func(string) bool { return false })
-			assert.Error(t, err)
+			require.Error(t, err)
 		}
 	}
 	part := filepath.Join(root, "storage", "part", "message-a", "private.json")

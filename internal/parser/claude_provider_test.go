@@ -19,6 +19,21 @@ import (
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
+func TestClaudeForkExcludedSibling(t *testing.T) {
+	root := t.TempDir()
+	parent := filepath.Join(root, "project", "orig-1111.jsonl")
+	child := filepath.Join(root, "project", "fork-2222.jsonl")
+	writeSourceFile(t, parent, lineageOriginalContent())
+	writeSourceFile(t, child, lineageForkContent())
+	set := newClaudeSourceSet([]string{root})
+	source, ok := set.sourceRefFromPath(root, child)
+	require.True(t, ok)
+	require.NotNil(t, source.ContentExcluded)
+	excluded, err := source.ContentExcluded(t.Context(), func(path string) bool { return path == parent })
+	require.NoError(t, err)
+	assert.True(t, excluded)
+}
+
 func TestClaudeSubagentContentPathsIncludeContinuationMetadata(t *testing.T) {
 	root := t.TempDir()
 	first := filepath.Join(root, "project", "parent-a", "subagents", "agent-child.jsonl")

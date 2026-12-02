@@ -18,6 +18,19 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestMusePersonalExcludesSessionIndex(t *testing.T) {
+	p, path := musePersonalTestProvider(t, "")
+	index := filepath.Join(filepath.Dir(path), "sessions.json")
+	writeSourceFile(t, index, "{}")
+	sources, err := p.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	require.NotNil(t, sources[0].ContentPaths)
+	paths, err := sources[0].ContentPaths(t.Context())
+	require.NoError(t, err)
+	assert.Contains(t, paths, index)
+}
+
 func TestMusePersonalRawSourceIdentityAndCompanions(t *testing.T) {
 	p, path := musePersonalTestProvider(t, musePersonalTestItem(0, `{"type":"message","role":"user","text":"hello"}`))
 	index := filepath.Join(filepath.Dir(path), "sessions.json")

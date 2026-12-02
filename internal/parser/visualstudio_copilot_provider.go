@@ -51,6 +51,19 @@ type vsCopilotDiskCandidate struct {
 	MTimeNS int64  `json:"mtime_ns"`
 }
 
+func vsCopilotTraceExcluded(ctx context.Context, root, path string) (bool, error) {
+	if !hasSourcePathExclusion(ctx) || !isVisualStudioCopilotTraceFileName(filepath.Base(path)) {
+		return false, nil
+	}
+	paths, err := visualStudioCopilotSiblingTraceFiles(path)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(paths, func(path string) bool {
+		return sourcePathExcluded(ctx, AgentVSCopilot, root, path)
+	}), nil
+}
+
 // vsCopilotRootComposite memoizes the shared sibling trace fingerprint for
 // one discovery pass. Every trace file in the pass lives in the same
 // directory, so the composite (summed size, max mtime) is identical for all
@@ -107,13 +120,24 @@ func vsCopilotDiscoverEach(
 		return index.put(ctx, id, string(encoded), true)
 	}
 	root = filepath.Clean(root)
+	excludedTrace := false
+	if hasSourcePathExclusion(ctx) {
+		if err := streamDirectoryEntries(ctx, root, func(entry os.DirEntry) error {
+			if !entry.IsDir() && isVisualStudioCopilotTraceFileName(entry.Name()) && sourcePathExcluded(ctx, AgentVSCopilot, root, filepath.Join(root, entry.Name())) {
+				excludedTrace = true
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
 	var composite vsCopilotRootComposite
 	err = streamDirectoryEntries(ctx, root, func(entry os.DirEntry) error {
 		if entry.IsDir() || !isVisualStudioCopilotTraceFileName(entry.Name()) {
 			return nil
 		}
 		path := filepath.Join(root, entry.Name())
-		if sourcePathExcluded(ctx, AgentVSCopilot, root, path) {
+		if excludedTrace {
 			return yield(multiSessionMatch{Path: path, Container: path})
 		}
 		info, err := entry.Info()

@@ -32,7 +32,7 @@ type kiroMeta struct {
 // discoverLegacyJSONL finds all .jsonl session files under a Kiro
 // CLI sessions directory. Layout:
 // <sessionsDir>/<uuid>.jsonl  (with companion <uuid>.json)
-func (s kiroSourceSet) discoverLegacyJSONL(sessionsDir string) ([]DiscoveredFile, error) {
+func (s kiroSourceSet) discoverLegacyJSONL(ctx context.Context, sessionsDir string) ([]DiscoveredFile, error) {
 	var files []DiscoveredFile
 	for _, dir := range []string{sessionsDir, filepath.Join(sessionsDir, "cli")} {
 		entries, err := os.ReadDir(dir)
@@ -47,8 +47,11 @@ func (s kiroSourceSet) discoverLegacyJSONL(sessionsDir string) ([]DiscoveredFile
 				continue
 			}
 			path := filepath.Join(dir, e.Name())
-			if _, err := loadKiroMetaStrict(path); err != nil {
-				return nil, err
+			meta := strings.TrimSuffix(path, ".jsonl") + ".json"
+			if !sourcePathExcluded(ctx, AgentKiro, sessionsDir, meta) {
+				if _, err := loadKiroMetaStrict(path); err != nil {
+					return nil, err
+				}
 			}
 			regular, err := kiroRegularFileUnderRootChecked(sessionsDir, path)
 			if err != nil {

@@ -11,6 +11,30 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestIDEProvidersExcludedWorkspaceManifest(t *testing.T) {
+	for _, agent := range []AgentType{AgentVSCodeCopilot, AgentPositron} {
+		t.Run(string(agent), func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, "workspaceStorage", "workspace-hash")
+			manifest := filepath.Join(dir, "workspace.json")
+			path := filepath.Join(dir, "chatSessions", "session.json")
+			writeSourceFile(t, manifest, `{"folder":"file:///private/project"}`)
+			writeSourceFile(t, path, `{}`)
+			ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, path string) bool { return path == manifest })
+			provider, ok := NewProvider(agent, ProviderConfig{Roots: []string{root}})
+			require.True(t, ok)
+			sources, err := provider.Discover(ctx)
+			require.NoError(t, err)
+			require.Len(t, sources, 1)
+			assert.NotEqual(t, "project", sources[0].ProjectHint)
+			require.NotNil(t, sources[0].ContentPaths)
+			paths, err := sources[0].ContentPaths(ctx)
+			require.NoError(t, err)
+			assert.Contains(t, paths, manifest)
+		})
+	}
+}
+
 func TestVSCodeCopilotProviderSourceMethods(t *testing.T) {
 	root := t.TempDir()
 	sessionID := "vscode-provider"

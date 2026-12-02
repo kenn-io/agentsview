@@ -47,7 +47,8 @@ type singleFileConfig struct {
 	// classifyPath maps a stored or changed path (including a sidecar event) to
 	// its source. allowMissing relaxes existence checks for changed-path
 	// tombstones.
-	classifyPath func(root, path string, allowMissing bool) (singleFileMatch, bool)
+	classifyPath        func(root, path string, allowMissing bool) (singleFileMatch, bool)
+	classifyPathContext func(context.Context, string, string, bool) (singleFileMatch, bool)
 	// findFile resolves a raw session ID to its source under one root.
 	findFile func(ctx context.Context, root, rawID string) (singleFileMatch, bool)
 	// fingerprint returns the source freshness fingerprint (Size/MTime/Hash);
@@ -96,6 +97,10 @@ func WithFileChangedPathClassifier(
 	fn func(root, path string, allowMissing bool) (singleFileMatch, bool),
 ) SingleFileOption {
 	return func(c *singleFileConfig) { c.classifyPath = fn }
+}
+
+func WithContextFileChangedPathClassifier(fn func(context.Context, string, string, bool) (singleFileMatch, bool)) SingleFileOption {
+	return func(c *singleFileConfig) { c.classifyPathContext = fn }
 }
 
 func WithFileLookup(
@@ -160,7 +165,7 @@ func NewSingleFileSourceSet(
 		panic("single-file source set: missing WithFileDiscovery")
 	case cfg.watchRoots == nil:
 		panic("single-file source set: missing WithFileWatchRoots")
-	case cfg.classifyPath == nil:
+	case cfg.classifyPath == nil && cfg.classifyPathContext == nil:
 		panic("single-file source set: missing WithFileChangedPathClassifier")
 	case cfg.findFile == nil:
 		panic("single-file source set: missing WithFileLookup")
@@ -269,7 +274,7 @@ func (s singleFileSourceSet) SourcesForChangedPath(
 		for _, configured := range s.roots {
 			if watchRoot == configured || samePath(watchRoot, configured) ||
 				pathUnderRoot(configured, watchRoot) {
-				if match, ok := s.cfg.classifyPath(configured, req.Path, allowMissing); ok {
+				if match, ok := s.classifyPath(ctx, configured, req.Path, allowMissing); ok {
 					return []SourceRef{s.sourceRef(configured, match)}, nil
 				}
 				return nil, nil
@@ -278,7 +283,7 @@ func (s singleFileSourceSet) SourcesForChangedPath(
 		return nil, nil
 	}
 	for _, root := range s.roots {
-		if match, ok := s.cfg.classifyPath(root, req.Path, allowMissing); ok {
+		if match, ok := s.classifyPath(ctx, root, req.Path, allowMissing); ok {
 			return []SourceRef{s.sourceRef(root, match)}, nil
 		}
 	}
@@ -297,7 +302,7 @@ func (s singleFileSourceSet) FindSource(
 			continue
 		}
 		for _, root := range s.roots {
-			match, ok := s.cfg.classifyPath(root, path, false)
+			match, ok := s.classifyPath(ctx, root, path, false)
 			if !ok {
 				continue
 			}
@@ -327,6 +332,13 @@ func (s singleFileSourceSet) FindSource(
 	return SourceRef{}, false, nil
 }
 
+func (s singleFileSourceSet) classifyPath(ctx context.Context, root, path string, allowMissing bool) (singleFileMatch, bool) {
+	if s.cfg.classifyPathContext != nil {
+		return s.cfg.classifyPathContext(ctx, root, path, allowMissing)
+	}
+	return s.cfg.classifyPath(root, path, allowMissing)
+}
+
 func (s singleFileSourceSet) Fingerprint(
 	ctx context.Context,
 	source SourceRef,
@@ -334,7 +346,7 @@ func (s singleFileSourceSet) Fingerprint(
 	if err := ctx.Err(); err != nil {
 		return SourceFingerprint{}, err
 	}
-	src, ok := s.sourceFromRef(source)
+	src, ok := s.sourceFromRef(ctx, source)
 	if !ok {
 		return SourceFingerprint{}, fmt.Errorf(
 			"%s source path unavailable", s.agent,
@@ -361,7 +373,7 @@ func (s singleFileSourceSet) Parse(
 	if err := ctx.Err(); err != nil {
 		return ParseOutcome{}, err
 	}
-	src, ok := s.sourceFromRef(req.Source)
+	src, ok := s.sourceFromRef(ctx, req.Source)
 	if !ok {
 		return ParseOutcome{}, fmt.Errorf("%s source path unavailable", s.agent)
 	}
@@ -421,7 +433,7 @@ func (s singleFileSourceSet) sourceRef(
 }
 
 func (s singleFileSourceSet) sourceFromRef(
-	source SourceRef,
+	ctx context.Context, source SourceRef,
 ) (singleFileSource, bool) {
 	switch src := source.Opaque.(type) {
 	case singleFileSource:
@@ -438,7 +450,7 @@ func (s singleFileSourceSet) sourceFromRef(
 			continue
 		}
 		for _, root := range s.roots {
-			if match, ok := s.cfg.classifyPath(root, candidate, false); ok {
+			if match, ok := s.classifyPath(ctx, root, candidate, false); ok {
 				return match.toSource(root), true
 			}
 		}

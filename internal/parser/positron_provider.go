@@ -186,6 +186,9 @@ func newPositronSourceSet(roots []string) positronSourceSet {
 }
 
 func (s positronSourceSet) Discover(ctx context.Context) ([]SourceRef, error) {
+	if hasSourcePathExclusion(ctx) {
+		return collectDiscoveredSources(ctx, s.DiscoverEach)
+	}
 	var sources []SourceRef
 	seen := make(map[string]struct{})
 	for _, root := range s.roots {
@@ -218,7 +221,10 @@ func (s positronSourceSet) DiscoverEach(ctx context.Context, yield func(SourceRe
 			if !entry.IsDir() {
 				return nil
 			}
-			project := positronWorkspaceProject(root, entry.Name())
+			project := ideWorkspaceProject(ctx, AgentPositron, root, filepath.Join(workspaceRoot, entry.Name()))
+			if project == "" {
+				project = "unknown"
+			}
 			chatDir := filepath.Join(workspaceRoot, entry.Name(), "chatSessions")
 			return streamVSCodeSessionFiles(ctx, chatDir, project, AgentPositron, func(file DiscoveredFile) error {
 				source, ok := s.sourceRefWithProject(root, file.Path, file.Project)
@@ -330,11 +336,11 @@ func (s positronSourceSet) SourcesForChangedPath(
 		return nil, err
 	}
 	for _, root := range s.roots {
-		sources := s.sourcesForWorkspaceManifest(root, req.Path)
+		sources := s.sourcesForWorkspaceManifest(ctx, root, req.Path)
 		if len(sources) > 0 {
 			return sources, nil
 		}
-		source, ok := s.sourceRefForChangedPath(root, req)
+		source, ok := s.sourceRefForChangedPath(ctx, root, req)
 		if ok {
 			return []SourceRef{source}, nil
 		}
@@ -354,7 +360,7 @@ func (s positronSourceSet) FindSource(
 			continue
 		}
 		for _, root := range s.roots {
-			if source, ok := s.sourceRef(root, path); ok {
+			if source, ok := s.sourceRefWithPolicy(ctx, root, path); ok {
 				return source, true, nil
 			}
 		}
@@ -367,7 +373,7 @@ func (s positronSourceSet) FindSource(
 		if path == "" {
 			continue
 		}
-		if source, ok := s.sourceRef(root, path); ok {
+		if source, ok := s.sourceRefWithPolicy(ctx, root, path); ok {
 			return source, true, nil
 		}
 	}
@@ -437,6 +443,14 @@ func (s positronSourceSet) sourceRef(root, path string) (SourceRef, bool) {
 	return s.sourceRefWithProject(root, path, "")
 }
 
+func (s positronSourceSet) sourceRefWithPolicy(ctx context.Context, root, path string) (SourceRef, bool) {
+	manifest := s.workspaceManifestForSource(path)
+	if manifest != "" && sourcePathExcluded(ctx, AgentPositron, root, manifest) {
+		return s.sourceRefWithProject(root, path, "unknown")
+	}
+	return s.sourceRef(root, path)
+}
+
 // sourceRefWithProject builds a SourceRef using a caller-supplied workspace
 // project. Discovery resolves the project once per workspace dir and threads it
 // for every session under that dir; single-path callers pass "" and the
@@ -470,21 +484,21 @@ func (s positronSourceSet) sourceRefWithProject(
 }
 
 func (s positronSourceSet) sourceRefForChangedPath(
-	root string,
+	ctx context.Context, root string,
 	req ChangedPathRequest,
 ) (SourceRef, bool) {
 	path := req.Path
 	if req.EventKind != "remove" && vscodeCopilotJSONLPreferredOver(path) {
 		return SourceRef{}, false
 	}
-	if source, ok := s.sourceRef(root, path); ok {
+	if source, ok := s.sourceRefWithPolicy(ctx, root, path); ok {
 		return source, true
 	}
-	return s.syntheticSourceRef(root, path)
+	return s.syntheticSourceRef(ctx, root, path)
 }
 
 func (s positronSourceSet) syntheticSourceRef(
-	root, path string,
+	ctx context.Context, root, path string,
 ) (SourceRef, bool) {
 	root = filepath.Clean(root)
 	path = filepath.Clean(path)
@@ -502,12 +516,15 @@ func (s positronSourceSet) syntheticSourceRef(
 	if promoted := vscodeCopilotPreferredExistingPath(path); promoted != "" {
 		path = promoted
 	}
-	project := positronWorkspaceProject(root, parts[1])
+	project := ideWorkspaceProject(ctx, AgentPositron, root, filepath.Join(root, "workspaceStorage", parts[1]))
+	if project == "" {
+		project = "unknown"
+	}
 	return s.newSourceRef(root, path, project), true
 }
 
 func (s positronSourceSet) sourcesForWorkspaceManifest(
-	root, path string,
+	ctx context.Context, root, path string,
 ) []SourceRef {
 	root = filepath.Clean(root)
 	path = filepath.Clean(path)
@@ -527,12 +544,15 @@ func (s positronSourceSet) sourcesForWorkspaceManifest(
 	if err != nil {
 		return nil
 	}
-	project := positronWorkspaceProject(root, parts[1])
+	project := ideWorkspaceProject(ctx, AgentPositron, root, hashDir)
+	if project == "" {
+		project = "unknown"
+	}
 	files := discoverVSCodeSessionFiles(chatDir, entries, project, AgentPositron)
 	sources := make([]SourceRef, 0, len(files))
 	seen := make(map[string]struct{}, len(files))
 	for _, file := range files {
-		source, ok := s.sourceRef(root, file.Path)
+		source, ok := s.sourceRefWithProject(root, file.Path, project)
 		if !ok {
 			continue
 		}
@@ -573,6 +593,8 @@ func (s positronSourceSet) workspaceManifestForSource(path string) string {
 func (s positronSourceSet) newSourceRef(root, path, project string) SourceRef {
 	return SourceRef{
 		Provider:       AgentPositron,
+		ConfiguredRoot: root,
+		ContentPaths:   func(context.Context) ([]string, error) { return []string{s.workspaceManifestForSource(path)}, nil },
 		Key:            path,
 		DisplayPath:    path,
 		FingerprintKey: path,

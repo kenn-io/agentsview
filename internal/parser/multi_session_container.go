@@ -553,6 +553,15 @@ func (s multiSessionContainerSourceSet) SourcesForChangedPath(
 		if !ok {
 			continue
 		}
+		if s.agent == AgentVSCopilot {
+			excluded, err := vsCopilotTraceExcluded(ctx, root, match.Container)
+			if err != nil {
+				return nil, err
+			}
+			if excluded {
+				return []SourceRef{s.sourceRef(root, match)}, nil
+			}
+		}
 		if sourcePathExcluded(ctx, s.agent, root, match.Container) {
 			return []SourceRef{s.sourceRef(root, match)}, nil
 		}
@@ -859,6 +868,15 @@ func (s multiSessionContainerSourceSet) FindSource(
 			if !ok {
 				continue
 			}
+			if s.agent == AgentVSCopilot {
+				excluded, err := vsCopilotTraceExcluded(ctx, root, match.Container)
+				if err != nil {
+					return SourceRef{}, false, err
+				}
+				if excluded {
+					return s.sourceRef(root, match), true, nil
+				}
+			}
 			if sourcePathExcluded(ctx, s.agent, root, match.Container) {
 				return s.sourceRef(root, match), true, nil
 			}
@@ -1142,6 +1160,10 @@ func (s multiSessionContainerSourceSet) sourceRef(
 	if s.agent == AgentTrae && filepath.Base(filepath.Dir(match.Container)) != "globalStorage" {
 		source.ContentPaths = func(context.Context) ([]string, error) {
 			return []string{windsurfWorkspaceManifestPath(match.Container)}, nil
+		}
+	} else if s.agent == AgentVSCopilot && isVisualStudioCopilotTraceFileName(filepath.Base(match.Container)) {
+		source.ContentPaths = func(context.Context) ([]string, error) {
+			return visualStudioCopilotSiblingTraceFiles(match.Container)
 		}
 	}
 	return source

@@ -15,6 +15,25 @@ import (
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
+func TestGeminiExcludedProjectMetadata(t *testing.T) {
+	root := t.TempDir()
+	projects := filepath.Join(root, "projects.json")
+	writeSourceFile(t, projects, `{"projects":{"/private/project":"alias"}}`)
+	path := filepath.Join(root, "tmp", geminiPathHash("/private/project"), "chats", "session-test.json")
+	writeSourceFile(t, path, `{}`)
+	ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, path string) bool { return path == projects })
+	provider, ok := NewProvider(AgentGemini, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	sources, err := provider.Discover(ctx)
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	assert.NotEqual(t, "alias", sources[0].ProjectHint)
+	require.NotNil(t, sources[0].ContentPaths)
+	paths, err := sources[0].ContentPaths(ctx)
+	require.NoError(t, err)
+	assert.Contains(t, paths, projects)
+}
+
 func TestGeminiProviderSourceMethods(t *testing.T) {
 	root := t.TempDir()
 	sessionID := "gemini-provider"

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -49,6 +50,19 @@ func TestSourceExclusionSyncLifecycle(t *testing.T) {
 	assertSessionMessageCount(t, env.db, "new", 2)
 }
 
+func TestSourceExclusionKiroDatabaseWAL(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "data.sqlite3")
+	require.NoError(t, os.WriteFile(path, []byte("not sqlite"), 0o644))
+	require.NoError(t, os.WriteFile(path+"-wal", []byte("pending data"), 0o644))
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentKiro: {root}}, Machine: "local", ExcludeSourcePatterns: []string{"data.sqlite3-wal"}})
+	t.Cleanup(engine.Close)
+	stats := engine.SyncAll(t.Context(), nil)
+	assert.Zero(t, stats.Failed)
+	assert.Empty(t, stats.Warnings)
+}
+
 func TestSourceExclusionSharedContainer(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -92,7 +106,7 @@ func TestOpenCodeUnchangedSessionsDoNotReadMessagesWithPattern(t *testing.T) {
 		t.Skip("file permissions cannot restrict root")
 	}
 	for _, count := range []int{30, 60} {
-		t.Run(fmt.Sprint(count), func(t *testing.T) {
+		t.Run(strconv.Itoa(count), func(t *testing.T) {
 			root := t.TempDir()
 			storage := createOpenCodeStorageFixture(t, root)
 			var messages [][]string

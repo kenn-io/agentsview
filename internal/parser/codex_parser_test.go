@@ -2196,6 +2196,23 @@ func TestParseCodexSessionWithCursorActiveForkGateNeverPersistsCheckpoint(
 			"persist a checkpoint")
 }
 
+func TestCodexForkExcludedParent(t *testing.T) {
+	root := t.TempDir()
+	parentID := "019fc451-42d5-7dc1-9186-e6e41a43461d"
+	childID := "019ff37b-7bda-76c0-9120-81a7ffc8cf19"
+	parent := filepath.Join(root, "rollout-2024-01-01T09-00-00-"+parentID+".jsonl")
+	child := filepath.Join(root, "rollout-2024-01-01T10-00-00-"+childID+".jsonl")
+	writeSourceFile(t, parent, testjsonl.CodexSessionMetaJSON(parentID, "/tmp", "user", tsEarly)+"\n")
+	writeSourceFile(t, child, testjsonl.CodexForkedSessionMetaJSON(childID, parentID, "/tmp", "user", tsEarly)+"\n")
+	provider := newCodexTestProvider(t, root)
+	source, ok := provider.sources.sourceRef(root, child, true)
+	require.True(t, ok)
+	require.NotNil(t, source.ContentExcluded)
+	excluded, err := source.ContentExcluded(t.Context(), func(path string) bool { return path == parent })
+	require.NoError(t, err)
+	assert.True(t, excluded)
+}
+
 func TestParseCodexSession_ForkBoundaryTreatsTurnIDsAsOpaque(t *testing.T) {
 	t.Parallel()
 

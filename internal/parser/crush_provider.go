@@ -58,7 +58,17 @@ func (f *crushProviderFactory) NewProvider(cfg ProviderConfig) Provider {
 	cfg = cfg.Clone()
 	originalRoots := make([]string, len(cfg.Roots))
 	copy(originalRoots, cfg.Roots)
-	expandedRoots, registryMapping, projectMapping, rootErr := normalizeCrushRoots(cfg.Roots)
+	var includedRoots []string
+	excludedRegistry := false
+	for _, root := range cfg.Roots {
+		registry := filepath.Join(root, CrushProjectsFileName)
+		if filepath.Base(root) != CrushDBName && !IsRegularFile(filepath.Join(root, CrushDBName)) && IsRegularFile(registry) && cfg.SourcePathExcluded != nil && cfg.SourcePathExcluded(AgentCrush, root, registry) {
+			excludedRegistry = true
+			continue
+		}
+		includedRoots = append(includedRoots, root)
+	}
+	expandedRoots, registryMapping, projectMapping, rootErr := normalizeCrushRoots(includedRoots)
 	maps.Copy(projectMapping, cfg.RawCaptureProjectDirs)
 	if cfg.StableSourceSnapshots {
 		// crush.db does not store the project path, so hosted snapshots recover
@@ -82,10 +92,11 @@ func (f *crushProviderFactory) NewProvider(cfg ProviderConfig) Provider {
 	base.sources.stableSnapshot = cfg.StableSourceSnapshots
 	p := &crushProvider{
 		dbBackedProvider: base,
-		originalRoots:    originalRoots,
+		originalRoots:    includedRoots,
 		registryMapping:  registryMapping,
 		projectMapping:   projectMapping,
 		rootErr:          rootErr,
+		excludedRegistry: excludedRegistry,
 		configuredRoot:   crushConfiguredRootByExpanded(originalRoots, registryMapping),
 	}
 	// Replace the parse closure to capture the project mapping so
@@ -112,11 +123,12 @@ func (f *crushProviderFactory) NewProvider(cfg ProviderConfig) Provider {
 
 type crushProvider struct {
 	*dbBackedProvider
-	originalRoots   []string
-	registryMapping map[string][]string
-	projectMapping  map[string]string
-	rootErr         error
-	childCache      crushChildRelationshipsCache
+	originalRoots    []string
+	registryMapping  map[string][]string
+	projectMapping   map[string]string
+	rootErr          error
+	excludedRegistry bool
+	childCache       crushChildRelationshipsCache
 	// configuredRoot maps each expanded data directory back onto the
 	// configured registry, crush.db, or data-directory root that produced
 	// it, so source-machine mapping stays bound to the user's spelling.
@@ -169,7 +181,8 @@ func (p *crushProvider) DiscoverRawCaptureSourcesEach(
 	ctx context.Context, yield func(SourceRef) error,
 ) (bool, error) {
 	provider, _ := p.currentRawCaptureProvider()
-	return provider.DiscoverRawCaptureSourcesEach(ctx, yield)
+	complete, err := provider.DiscoverRawCaptureSourcesEach(ctx, yield)
+	return complete && !p.excludedRegistry, err
 }
 
 func (p *crushProvider) PlanRawCapture(
@@ -339,15 +352,25 @@ func (p *crushProvider) Discover(ctx context.Context) ([]SourceRef, error) {
 	if err != nil {
 		return nil, err
 	}
+	if p.excludedRegistry {
+		return p.withConfiguredRoots(sources), incompleteDiscoveryError(AgentCrush, "excluded project registry", errors.New("project registry excluded"))
+	}
 	return p.withConfiguredRoots(sources), nil
 }
 
 func (p *crushProvider) DiscoverEach(
 	ctx context.Context, yield func(SourceRef) error,
 ) error {
-	return p.dbBackedProvider.DiscoverEach(ctx, func(source SourceRef) error {
+	err := p.dbBackedProvider.DiscoverEach(ctx, func(source SourceRef) error {
 		return yield(p.withConfiguredRoot(source))
 	})
+	if err != nil {
+		return err
+	}
+	if p.excludedRegistry {
+		return incompleteDiscoveryError(AgentCrush, "excluded project registry", errors.New("project registry excluded"))
+	}
+	return nil
 }
 
 func (p *crushProvider) SourcesForChangedPath(

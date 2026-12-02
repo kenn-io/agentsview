@@ -4,6 +4,7 @@ package sync_test
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -14,6 +15,23 @@ import (
 	"go.kenn.io/agentsview/internal/sync"
 	"golang.org/x/sys/unix"
 )
+
+func TestExcludedCrushRegistryIsNotRead(t *testing.T) {
+	root := t.TempDir()
+	registry := filepath.Join(root, "projects.json")
+	require.NoError(t, os.WriteFile(registry, []byte(`{"projects":[]}`), 0o644))
+	info, err := os.Stat(registry)
+	require.NoError(t, err)
+	require.NoError(t, os.Chtimes(registry, time.Unix(1, 0), info.ModTime()))
+	var before, after unix.Stat_t
+	require.NoError(t, unix.Stat(registry, &before))
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCrush: {root}}, Machine: "local", ExcludeSourcePatterns: []string{"projects.json"}})
+	t.Cleanup(engine.Close)
+	engine.SyncAll(t.Context(), nil)
+	require.NoError(t, unix.Stat(registry, &after))
+	assert.Equal(t, before.Atim, after.Atim)
+}
 
 func TestExcludedOpenCodePollingDoesNotReadDatabase(t *testing.T) {
 	root := t.TempDir()
@@ -69,7 +87,7 @@ func TestExcludedAntigravityTitleStoreIsNotRead(t *testing.T) {
 			root := t.TempDir()
 			store := dbtest.SetAntigravityTitle(t, root, "First")
 			if suffix != "" {
-				require.NoError(t, os.WriteFile(store+suffix, []byte("test"), 0600))
+				require.NoError(t, os.WriteFile(store+suffix, []byte("test"), 0o600))
 			}
 			database := dbtest.OpenTestDB(t)
 			engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentAntigravity: {root}}, ExcludeSourcePatterns: []string{parser.AntigravitySummariesDBName + suffix}})

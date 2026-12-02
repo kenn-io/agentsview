@@ -879,7 +879,7 @@ func NewEngine(ctx context.Context,
 		SourceMachines:   cfg.SourceMachines,
 		ProviderMetadata: cfg.ProviderMetadata,
 		DisabledAgents:   cfg.DisabledAgents,
-	}))
+	}, e.constructionSourceExcluded))
 	if !cfg.Ephemeral {
 		if err := e.failures.Load(ctx, database); err != nil {
 			log.Printf("%v", err)
@@ -13311,7 +13311,9 @@ func (e *Engine) SourceMtime(ctx context.Context, sessionID string) int64 {
 		return 0
 	}
 	if len(e.excludeSourcePatterns) > 0 && e.isProviderAuthoritative(def.Type) {
-		return e.providerSessionSourceMtime(ctx, def, sessionID, rawSessionID, storedPath)
+		if e.providerSessionSourceMtime(ctx, def, sessionID, rawSessionID, storedPath) == 0 {
+			return 0
+		}
 	}
 	if !def.FileBased {
 		// Crush, Forge, Piebald, Warp, and ZCode are DB-backed providers:

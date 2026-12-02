@@ -11,6 +11,33 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestCoworkExcludedMetadataDiscovery(t *testing.T) {
+	root := t.TempDir()
+	cli := "c0000000-0000-4000-8000-000000000101"
+	meta, transcript := writeCoworkSession(t, root, coworkFixture{org: "org", workspace: "ws", sessionUUID: "50000000-0000-4000-8000-000000000101", cliSessionID: cli, encodedProject: "project", transcriptLines: coworkTranscriptLines(cli)})
+	subagent := filepath.Join(filepath.Dir(transcript), cli, "subagents", "agent-worker.jsonl")
+	writeSourceFile(t, subagent, "{}\n")
+	writeSourceFile(t, meta, "invalid metadata")
+	ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, path string) bool { return path == meta })
+	provider := coworkProviderForRoot(t, root, "local")
+	sources, err := provider.Discover(ctx)
+	require.NoError(t, err)
+	requireSourcePathsMatch(t, sources, []string{transcript, subagent})
+	for _, source := range sources {
+		require.NotNil(t, source.ContentPaths)
+		paths, err := source.ContentPaths(ctx)
+		require.NoError(t, err)
+		assert.Contains(t, paths, meta)
+	}
+	found, ok, err := provider.FindSource(ctx, FindSourceRequest{RawSessionID: cli, StoredFilePath: transcript})
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, transcript, found.DisplayPath)
+	changed, err := provider.SourcesForChangedPath(ctx, ChangedPathRequest{Path: meta, EventKind: "write", WatchRoot: root})
+	require.NoError(t, err)
+	requireSourcePathsMatch(t, changed, []string{transcript})
+}
+
 func TestCoworkProviderSourceMethods(t *testing.T) {
 	root := t.TempDir()
 	cli := "c0000000-0000-4000-8000-000000000101"

@@ -228,6 +228,18 @@ func TestCrushProviderParsesTranscriptToolsAndUsage(t *testing.T) {
 		"every tool call has a paired result message")
 }
 
+func TestCrushExcludedRegistryRawCaptureIncomplete(t *testing.T) {
+	root := t.TempDir()
+	registry := filepath.Join(root, CrushProjectsFileName)
+	writeSourceFile(t, registry, `{"projects":[]}`)
+	provider := newCrushProviderFactory(AgentDef{Type: AgentCrush, IDPrefix: "crush:"}).NewProvider(ProviderConfig{
+		Roots: []string{root}, SourcePathExcluded: func(_ AgentType, _, path string) bool { return path == registry },
+	})
+	complete, err := provider.(StreamingRawCaptureSourceProvider).DiscoverRawCaptureSourcesEach(t.Context(), func(SourceRef) error { return nil })
+	require.NoError(t, err)
+	assert.False(t, complete)
+}
+
 func TestCrushProviderDiscoveryAndRoots(t *testing.T) {
 	fixture := newCrushTestFixture(t)
 	const created = int64(1_789_093_626)

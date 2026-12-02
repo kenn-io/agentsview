@@ -4789,7 +4789,7 @@ func NormalizeSourcePatterns(patterns []string) ([]string, error) {
 	seen := make(map[string]struct{}, len(patterns))
 	for _, original := range patterns {
 		pattern := strings.TrimSpace(original)
-		if pattern == "" || filepath.IsAbs(pattern) || filepath.VolumeName(pattern) != "" {
+		if pattern == "" || strings.HasPrefix(pattern, "/") || filepath.IsAbs(pattern) || filepath.VolumeName(pattern) != "" {
 			return nil, fmt.Errorf("invalid relative pattern %q", original)
 		}
 		if err := validateSourcePattern(pattern); err != nil {
@@ -4828,7 +4828,7 @@ func validateSourcePattern(pattern string) error {
 		}
 		if r == '*' && !inClass {
 			if star {
-				return fmt.Errorf("** is not supported; use a bare name to match at any depth")
+				return errors.New("** is not supported; use a bare name to match at any depth")
 			}
 			star = true
 		} else {

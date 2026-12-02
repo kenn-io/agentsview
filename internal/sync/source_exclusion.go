@@ -9,6 +9,33 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
+func (e *Engine) constructionSourceExcluded(_ parser.AgentType, root, path string) bool {
+	return sourceShouldExcludeForRoot(e.excludeSourcePatterns, path, root)
+}
+
+func sourceShouldExcludeForRoot(patterns []string, path, root string) bool {
+	for _, pattern := range patterns {
+		candidate := filepath.Clean(path)
+		if trimmed, directoryOnly := strings.CutSuffix(pattern, string(filepath.Separator)); directoryOnly {
+			pattern = trimmed
+			if info, err := os.Stat(candidate); err != nil || !info.IsDir() {
+				candidate = filepath.Dir(candidate)
+			}
+		}
+		for pathAtOrBelow(root, candidate) {
+			rel, err := filepath.Rel(root, candidate)
+			if err != nil || rel == "." {
+				break
+			}
+			if shouldExcludeForRoot([]string{pattern}, candidate, root) {
+				return true
+			}
+			candidate = filepath.Dir(candidate)
+		}
+	}
+	return false
+}
+
 func (e *Engine) sourceExcluded(ctx context.Context, file parser.DiscoveredFile) bool {
 	excluded, err := e.checkSourceExcludedCheap(ctx, file)
 	return excluded || err != nil
@@ -22,7 +49,7 @@ func (e *Engine) checkSourceExcludedCheap(ctx context.Context, file parser.Disco
 		return false, nil
 	}
 	path, root := e.sourceExclusionPathRoot(file)
-	if shouldExcludeForRoot(e.excludeSourcePatterns, path, root) {
+	if sourceShouldExcludeForRoot(e.excludeSourcePatterns, path, root) {
 		return true, nil
 	}
 	for _, sibling := range parser.SQLiteDBJournalPaths(path)[1:] {
@@ -76,7 +103,7 @@ func (e *Engine) sourceExclusionPathRoot(file parser.DiscoveredFile) (string, st
 }
 
 func (e *Engine) sourceCompanionMatches(path, root string) bool {
-	if !shouldExcludeForRoot(e.excludeSourcePatterns, path, root) {
+	if !sourceShouldExcludeForRoot(e.excludeSourcePatterns, path, root) {
 		return false
 	}
 	_, err := os.Lstat(path)

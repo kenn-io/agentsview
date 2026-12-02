@@ -19,6 +19,44 @@ import (
 	"go.kenn.io/agentsview/internal/parsertest/hermesfixture"
 )
 
+func TestHermesExcludedCorruptDatabaseDiscovery(t *testing.T) {
+	root := t.TempDir()
+	dbPath := filepath.Join(root, "state.db")
+	writeSourceFile(t, dbPath, "not sqlite")
+	writeSourceFile(t, filepath.Join(root, "sessions", "session_child.json"), hermesProviderJSONFixture("question"))
+	ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, path string) bool { return path == dbPath })
+	provider, ok := NewProvider(AgentHermes, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	sources, err := provider.Discover(ctx)
+	require.NoError(t, err)
+	requireSourcePathsMatch(t, sources, []string{dbPath})
+	changed, err := provider.SourcesForChangedPath(ctx, ChangedPathRequest{Path: filepath.Join(root, "sessions", "session_child.json"), EventKind: "write", WatchRoot: root})
+	require.NoError(t, err)
+	requireSourcePathsMatch(t, changed, []string{dbPath})
+	found, ok, err := provider.FindSource(ctx, FindSourceRequest{RawSessionID: "child"})
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, VirtualSourcePath(dbPath, "child"), found.DisplayPath)
+}
+
+func TestHermesArchiveSourceIncludesTranscriptCandidates(t *testing.T) {
+	root := t.TempDir()
+	dbPath := filepath.Join(root, "state.db")
+	writeSourceFile(t, dbPath, "database")
+	jsonPath := filepath.Join(root, "sessions", "session_child.json")
+	jsonlPath := filepath.Join(root, "sessions", "child.jsonl")
+	writeSourceFile(t, jsonPath, "{}")
+	writeSourceFile(t, jsonlPath, "{}")
+	set := newHermesSourceSet(AgentHermes, []string{root})
+	source, ok := set.archiveSourceRef(root, dbPath)
+	require.True(t, ok)
+	require.NotNil(t, source.ContentPaths)
+	paths, err := source.ContentPaths(t.Context())
+	require.NoError(t, err)
+	assert.Contains(t, paths, jsonPath)
+	assert.Contains(t, paths, jsonlPath)
+}
+
 func TestHermesProviderTranscriptSourceMethods(t *testing.T) {
 	root := t.TempDir()
 	jsonlPath := filepath.Join(root, "child.jsonl")

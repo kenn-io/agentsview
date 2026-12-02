@@ -624,8 +624,10 @@ func (s windsurfSourceSet) excluded(ctx context.Context, root, dbPath string) bo
 }
 
 func (s windsurfSourceSet) excludedSource(root, dbPath string) SourceRef {
-	return SourceRef{Provider: AgentWindsurf, ConfiguredRoot: root, Key: dbPath, DisplayPath: dbPath,
-		ContentPaths: func(context.Context) ([]string, error) { return []string{windsurfWorkspaceManifestPath(dbPath)}, nil }}
+	return SourceRef{
+		Provider: AgentWindsurf, ConfiguredRoot: root, Key: dbPath, DisplayPath: dbPath,
+		ContentPaths: func(context.Context) ([]string, error) { return []string{windsurfWorkspaceManifestPath(dbPath)}, nil },
+	}
 }
 
 func (s windsurfSourceSet) sourcesForDB(ctx context.Context, root, dbPath string) ([]SourceRef, error) {

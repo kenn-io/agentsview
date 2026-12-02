@@ -363,6 +363,32 @@ func claudeScanUUIDs(
 	return lr.Err() == nil, nil
 }
 
+// claudeLineageExcluded checks potential lineage inputs before reading them.
+func claudeLineageExcluded(ctx context.Context, path string, matches func(string) bool) (bool, error) {
+	self, err := claudeSniffHead(ctx, path)
+	if err != nil {
+		return false, err
+	}
+	if parentID := claudeRecordedForkParent(path, self); parentID != "" {
+		parent := claudeFindForkParentTranscript(path, parentID)
+		return parent != "" && matches(parent), nil
+	}
+	if !self.ok || !self.rootIsBG {
+		return false, nil
+	}
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil {
+		return false, err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.IsDir() && name != filepath.Base(path) && strings.HasSuffix(name, ".jsonl") && !strings.HasPrefix(name, "agent-") && matches(filepath.Join(filepath.Dir(path), name)) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // claudeLineageCaptureSiblings returns the sibling transcripts the lineage
 // parser must be able to read for path: when path is a top-level project
 // transcript whose head is a bg-marked fork, every sibling .jsonl in the same

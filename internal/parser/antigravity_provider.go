@@ -555,8 +555,10 @@ func (s antigravitySourceSet) resolveSource(
 // another machine.
 func (s antigravitySourceSet) newSourceRef(ctx context.Context, src antigravitySource) SourceRef {
 	if excluded := antigravityExcludedSharedInput(ctx, AgentAntigravity, src.Root); excluded != "" {
-		return SourceRef{Provider: AgentAntigravity, ConfiguredRoot: src.Root, Key: src.Path, DisplayPath: src.Path,
-			ContentPaths: func(context.Context) ([]string, error) { return []string{excluded}, nil }, Opaque: src}
+		return SourceRef{
+			Provider: AgentAntigravity, ConfiguredRoot: src.Root, Key: src.Path, DisplayPath: src.Path,
+			ContentPaths: func(context.Context) ([]string, error) { return []string{excluded}, nil }, Opaque: src,
+		}
 	}
 	summaries := loadAntigravitySummaries(ctx, src.Root)
 	resolution := summaries.cwdResolution(src.ID)

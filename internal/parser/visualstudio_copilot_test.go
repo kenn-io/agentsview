@@ -28,6 +28,21 @@ func TestVisualStudioCopilotExcludedTraceDiscovery(t *testing.T) {
 	assert.Contains(t, paths, path)
 }
 
+func TestVisualStudioCopilotExcludedSiblingPreservesConversation(t *testing.T) {
+	root := t.TempDir()
+	first := filepath.Join(root, "20260611T145205_aaaa1111_VSGitHubCopilot_traces.jsonl")
+	second := filepath.Join(root, "20260612T145205_bbbb2222_VSGitHubCopilot_traces.jsonl")
+	line := vsCopilotTraceLineJSON("4a8f63f6-7626-4416-a874-fc7bd2c3f005", "chat gpt-5.5", "1781293600000000000", "1781293610000000000", map[string]string{"gen_ai.operation.name": "chat"})
+	writeSourceFile(t, first, line+"\n")
+	writeSourceFile(t, second, line+"\n")
+	ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, path string) bool { return path == first })
+	var matches []multiSessionMatch
+	require.NoError(t, vsCopilotDiscoverEach(ctx, root, func(match multiSessionMatch) error { matches = append(matches, match); return nil }))
+	for _, match := range matches {
+		assert.Empty(t, match.MemberID)
+	}
+}
+
 func TestDiscoverVisualStudioCopilotSessions(t *testing.T) {
 	root := t.TempDir()
 	tracesDir := filepath.Join(

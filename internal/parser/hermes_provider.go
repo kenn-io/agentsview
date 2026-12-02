@@ -580,6 +580,13 @@ func (s hermesSourceSet) DiscoverEach(ctx context.Context, yield func(SourceRef)
 			return err
 		}
 		if stateDB, sessionsDir, ok := hermesStatePaths(root); ok {
+			if sourcePathExcluded(ctx, s.agent, root, stateDB) {
+				source, _ := s.archiveSourceRef(root, stateDB)
+				if err := yield(source); err != nil {
+					return err
+				}
+				continue
+			}
 			yieldedAny, err := s.discoverStateEach(ctx, root, stateDB, yield)
 			if err != nil {
 				if cause, ok := discoveryYieldCause(err); ok {
@@ -1183,6 +1190,10 @@ func (s hermesSourceSet) changedPathSources(
 ) ([]SourceRef, error) {
 	path := req.Path
 	if stateDB, sessionsDir, ok := hermesStatePaths(root); ok {
+		if (hermesStatePathAffectsArchive(path, stateDB) || hermesPathInTranscriptDir(sessionsDir, path)) && sourcePathExcluded(ctx, s.agent, root, stateDB) {
+			source, _ := s.archiveSourceRef(root, stateDB)
+			return []SourceRef{source}, nil
+		}
 		if hermesStatePathAffectsArchive(path, stateDB) {
 			if samePath(path, stateDB+"-wal") && !sqliteWALHasFrames(path) {
 				return nil, nil
@@ -1291,6 +1302,11 @@ func (s hermesSourceSet) FindSource(
 		}
 		stateDB, sessionID, member := ParseVirtualSourcePathForBase(path, "state.db")
 		if member {
+			for _, root := range roots {
+				if candidate, _, ok := hermesStatePaths(root); ok && samePath(candidate, stateDB) && sourcePathExcluded(ctx, s.agent, root, stateDB) {
+					return s.stateMemberSourceRef(root, stateDB, sessionID), true, nil
+				}
+			}
 			if !IsRegularFile(stateDB) {
 				continue
 			}
@@ -1336,6 +1352,9 @@ func (s hermesSourceSet) FindSource(
 				stateDB, sessionsDir, ok := hermesStatePaths(root)
 				if !ok || !hermesPathInTranscriptDir(sessionsDir, path) {
 					continue
+				}
+				if sourcePathExcluded(ctx, s.agent, root, stateDB) {
+					return s.stateMemberSourceRef(root, stateDB, sessionID), true, nil
 				}
 				found, lookupErr := hermesStateDBHasSession(ctx, stateDB, sessionID)
 				if ctx.Err() != nil {
@@ -1407,6 +1426,9 @@ func (s hermesSourceSet) FindSource(
 	for _, root := range lookupRoots {
 		if stateDB, _, ok := hermesStatePaths(root); ok &&
 			isValidHermesSessionID(req.RawSessionID) {
+			if sourcePathExcluded(ctx, s.agent, root, stateDB) {
+				return s.stateMemberSourceRef(root, stateDB, req.RawSessionID), true, nil
+			}
 			found, err := hermesStateDBHasSession(ctx, stateDB, req.RawSessionID)
 			switch {
 			case err != nil:
@@ -1715,6 +1737,18 @@ func (s hermesSourceSet) archiveSourceRef(
 	return SourceRef{
 		Provider:       s.agent,
 		ConfiguredRoot: root,
+		ContentPaths: func(ctx context.Context) ([]string, error) {
+			sessions := filepath.Join(filepath.Dir(stateDB), "sessions")
+			var paths []string
+			err := streamDirectoryEntries(ctx, sessions, func(entry os.DirEntry) error {
+				name := entry.Name()
+				if !entry.IsDir() && (strings.HasSuffix(name, ".jsonl") || strings.HasPrefix(name, "session_") && strings.HasSuffix(name, ".json")) {
+					paths = append(paths, filepath.Join(sessions, name))
+				}
+				return nil
+			})
+			return paths, err
+		},
 		Key:            stateDB,
 		DisplayPath:    stateDB,
 		FingerprintKey: stateDB,
@@ -1732,6 +1766,10 @@ func (s hermesSourceSet) stateMemberSourceRef(
 	return SourceRef{
 		Provider:       s.agent,
 		ConfiguredRoot: filepath.Clean(root),
+		ContentPaths: func(context.Context) ([]string, error) {
+			sessions := filepath.Join(filepath.Dir(stateDB), "sessions")
+			return []string{filepath.Join(sessions, "session_"+sessionID+".json"), filepath.Join(sessions, sessionID+".jsonl")}, nil
+		},
 		Key:            path,
 		DisplayPath:    path,
 		FingerprintKey: path,

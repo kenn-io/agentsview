@@ -16,6 +16,50 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestKiroExcludedCorruptDatabaseDiscovery(t *testing.T) {
+	root := t.TempDir()
+	dbPath := filepath.Join(root, kiroSQLiteDBName)
+	writeSourceFile(t, dbPath, "not sqlite")
+	legacy := filepath.Join(root, "legacy-session.jsonl")
+	writeSourceFile(t, legacy, kiroProviderJSONLFixture("question"))
+	ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, path string) bool { return path == dbPath })
+	provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	sources, err := provider.Discover(ctx)
+	require.NoError(t, err)
+	requireSourcePathsMatch(t, sources, []string{dbPath, legacy})
+	var streamed []SourceRef
+	err = provider.(StreamingDiscoverer).DiscoverEach(ctx, func(source SourceRef) error { streamed = append(streamed, source); return nil })
+	require.NoError(t, err)
+	requireSourcePathsMatch(t, streamed, []string{dbPath, legacy})
+	_, _, err = provider.FindSource(ctx, FindSourceRequest{RawSessionID: "legacy-session"})
+	require.NoError(t, err)
+	_, err = provider.SourcesForChangedPath(ctx, ChangedPathRequest{Path: legacy, EventKind: "write", WatchRoot: root})
+	require.NoError(t, err)
+}
+
+func TestKiroExcludedLegacyMetadataDiscovery(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "legacy-session.jsonl")
+	meta := filepath.Join(root, "legacy-session.json")
+	writeSourceFile(t, path, kiroProviderJSONLFixture("question"))
+	writeSourceFile(t, meta, "invalid metadata")
+	ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, path string) bool { return path == meta })
+	provider, ok := NewProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	discovered, err := provider.Discover(ctx)
+	require.NoError(t, err)
+	requireSourcePathsMatch(t, discovered, []string{path})
+	var sources []SourceRef
+	err = provider.(StreamingDiscoverer).DiscoverEach(ctx, func(source SourceRef) error { sources = append(sources, source); return nil })
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	require.NotNil(t, sources[0].ContentPaths)
+	paths, err := sources[0].ContentPaths(ctx)
+	require.NoError(t, err)
+	assert.Contains(t, paths, meta)
+}
+
 func TestKiroProviderSourceMethods(t *testing.T) {
 	root := t.TempDir()
 	dbPath, db := newKiroProviderSQLiteDBAt(t, root)

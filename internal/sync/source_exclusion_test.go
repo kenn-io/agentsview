@@ -25,14 +25,14 @@ func TestSourceExcludedEscapedBracketFromConfig(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{`\[`}, cfg.SyncExcludeSourcePatterns)
 	root := t.TempDir()
-	assert.True(t, shouldExcludeForRoot(cfg.SyncExcludeSourcePatterns, filepath.Join(root, "[", "session.jsonl"), root))
-	assert.False(t, shouldExcludeForRoot(cfg.SyncExcludeSourcePatterns, filepath.Join(root, "other", "session.jsonl"), root))
+	assert.True(t, sourceShouldExcludeForRoot(cfg.SyncExcludeSourcePatterns, filepath.Join(root, "[", "session.jsonl"), root))
+	assert.False(t, sourceShouldExcludeForRoot(cfg.SyncExcludeSourcePatterns, filepath.Join(root, "other", "session.jsonl"), root))
 }
 
 func TestSourceExcluded(t *testing.T) {
 	root := filepath.Join(string(filepath.Separator), "sessions")
 	engine := &Engine{excludeSourcePatterns: []string{"scratch", "*.tmp.jsonl", filepath.Join("project", "hidden.jsonl")}}
-	engine.sourceSet.Store(newEngineSources(nil, SourceConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}}))
+	engine.sourceSet.Store(newEngineSources(nil, SourceConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}}, nil))
 	for _, tc := range []struct {
 		name, path string
 		want       bool
@@ -56,15 +56,15 @@ func TestSourceExcluded(t *testing.T) {
 func TestSourceExcludedFileRoot(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.db")
 	engine := &Engine{excludeSourcePatterns: []string{"state.db"}}
-	engine.sourceSet.Store(newEngineSources(nil, SourceConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCrush: {path}}}))
+	engine.sourceSet.Store(newEngineSources(nil, SourceConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCrush: {path}}}, nil))
 	assert.True(t, engine.sourceExcluded(t.Context(), parser.DiscoveredFile{Path: path + "#session", Agent: parser.AgentCrush}))
 }
 
 func TestSourceExcludedDirectoryPattern(t *testing.T) {
 	root := t.TempDir()
 	pattern := "events.jsonl" + string(filepath.Separator)
-	assert.False(t, shouldExcludeForRoot([]string{pattern}, filepath.Join(root, "events.jsonl"), root))
-	assert.True(t, shouldExcludeForRoot([]string{pattern}, filepath.Join(root, "events.jsonl", "child"), root))
+	assert.False(t, sourceShouldExcludeForRoot([]string{pattern}, filepath.Join(root, "events.jsonl"), root))
+	assert.True(t, sourceShouldExcludeForRoot([]string{pattern}, filepath.Join(root, "events.jsonl", "child"), root))
 }
 
 func TestSourceExcludedClaudeSubagentMetadata(t *testing.T) {

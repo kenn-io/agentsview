@@ -159,7 +159,14 @@ func musePersonalScanSessions(ctx context.Context, root, dir string, yield func(
 		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
 			return nil
 		}
-		match, ok, err := musePersonalInspectPath(root, filepath.Join(dir, entry.Name()), false)
+		path := filepath.Join(dir, entry.Name())
+		if sourcePathExcluded(ctx, AgentMusePersonal, root, filepath.Join(dir, "sessions.json")) {
+			if rel, ok := relUnder(root, path); ok && MusePersonalSessionFileShape(rel) && entry.Name() != "sessions.json" {
+				return yield(singleFileMatch{Path: path})
+			}
+			return nil
+		}
+		match, ok, err := musePersonalInspectPath(root, path, false)
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -300,6 +307,9 @@ func musePersonalProviderCapabilities() Capabilities {
 func (s musePersonalSourceSet) sourceRef(root string, match singleFileMatch) SourceRef {
 	ref := s.singleFileSourceSet.sourceRef(root, match)
 	ref.Key = "muse-personal:" + strings.TrimSuffix(filepath.Base(match.Path), ".jsonl")
+	ref.ContentPaths = func(context.Context) ([]string, error) {
+		return []string{filepath.Join(filepath.Dir(match.Path), "sessions.json")}, nil
+	}
 	return ref
 }
 
