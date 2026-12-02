@@ -312,7 +312,7 @@ func TestSourceExclusionFxNestedRoot(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "events.jsonl"), []byte(`{"schema_version":3,"timestamp_ms":1000,"event":{"user":{"text":"hello"}}}`+"\n"), 0o600))
 	}
 	database := dbtest.OpenTestDB(t)
-	config := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentFx: {outer, root}}, Machine: "local", ExcludeSourcePatterns: []string{"skip/events.jsonl"}}
+	config := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentFx: {outer, root}}, Machine: "local", ExcludeSourcePatterns: []string{filepath.Join("skip", "events.jsonl")}}
 	excluded := sync.NewEngine(t.Context(), database, config)
 	t.Cleanup(excluded.Close)
 	stats := excluded.SyncAll(t.Context(), nil)
@@ -556,4 +556,33 @@ func TestOpenCodeBadStorageDoesNotBlockOtherSourcesWithPattern(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, messages, 1)
 	assert.Equal(t, "storage message", messages[0].Content)
+}
+
+func TestAntigravityCLITitleRespectsExcludedHistoryWithOverlappingRoots(t *testing.T) {
+	container := filepath.Join(t.TempDir(), ".t3", "userdata", "providers", "antigravity")
+	root := filepath.Join(container, "inst-a", "antigravity-acp")
+	path := filepath.Join(root, "conversations", dbtest.AntigravityTitleID+".db")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	createAntigravityCLIDisplayStepDB(t, path, "hello")
+	dbtest.SetAntigravityTitle(t, root, "Original")
+	archive := dbtest.OpenTestDB(t)
+	config := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentAntigravityCLI: {filepath.Dir(container), container}}, Machine: "host-a"}
+	initial := sync.NewEngine(t.Context(), archive, config)
+	require.Zero(t, initial.SyncAll(t.Context(), nil).Failed)
+	initial.Close()
+	session, err := archive.GetSessionFull(t.Context(), "antigravity-cli:"+dbtest.AntigravityTitleID)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	require.Equal(t, new("Original"), session.SessionName)
+	dbtest.SetAntigravityTitle(t, root, "Changed")
+	cache := filepath.Join(root, "cache", "last_conversations.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(cache), 0o755))
+	require.NoError(t, os.WriteFile(cache, []byte(`{}`), 0o600))
+	config.ExcludeSourcePatterns = []string{filepath.Join("inst-a", "antigravity-acp", "cache", "last_conversations.json")}
+	excluded := sync.NewEngine(t.Context(), archive, config)
+	t.Cleanup(excluded.Close)
+	require.Zero(t, excluded.SyncAll(t.Context(), nil).Failed)
+	session, err = archive.GetSessionFull(t.Context(), "antigravity-cli:"+dbtest.AntigravityTitleID)
+	require.NoError(t, err)
+	require.Equal(t, new("Original"), session.SessionName)
 }

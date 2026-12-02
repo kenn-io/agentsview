@@ -2038,3 +2038,20 @@ func TestClaudeReferencedSidecarExcludedResolvesStoredPath(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, excluded)
 }
+
+func TestClaudeExcludedSidecarWithUnreadableDirectory(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "session.jsonl")
+	dir := filepath.Join(root, "session", "tool-results")
+	sidecar := filepath.Join(dir, "result.txt")
+	writeSourceFile(t, sidecar, "full output")
+	writeSourceFile(t, path, `{"type":"user","message":{"role":"user","content":"hello"}}`+"\n")
+	require.NoError(t, os.Chmod(dir, 0))
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if _, err := os.ReadDir(dir); err == nil {
+		t.Skip("directory permissions are ineffective")
+	}
+	excluded, err := claudeLocalReferencedSidecarExcluded(t.Context(), path, func(candidate string) bool { return candidate == sidecar })
+	require.NoError(t, err)
+	assert.False(t, excluded)
+}

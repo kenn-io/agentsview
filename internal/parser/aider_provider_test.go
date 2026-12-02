@@ -118,3 +118,22 @@ func TestAiderProviderFindSourceUsesCanonicalIdentity(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, localVirtualPath, foundByFingerprintKey.DisplayPath)
 }
+
+func TestAiderExcludedDiscoveryKeepsHealthyHistories(t *testing.T) {
+	root := t.TempDir()
+	healthy := filepath.Join(root, "healthy", aiderHistoryFile)
+	excluded := filepath.Join(root, "excluded", aiderHistoryFile)
+	writeSourceFile(t, healthy, "# aider chat started at 2026-07-14 12:00:00\n#### hello\n")
+	writeSourceFile(t, excluded, "# aider chat started at 2026-07-14 12:00:00\n#### secret\n")
+	require.NoError(t, os.Chmod(excluded, 0))
+	t.Cleanup(func() { _ = os.Chmod(excluded, 0o600) })
+	unreadable := filepath.Join(root, "unreadable")
+	require.NoError(t, os.Mkdir(unreadable, 0))
+	t.Cleanup(func() { _ = os.Chmod(unreadable, 0o700) })
+	provider, ok := NewProvider(AgentAider, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, candidate string) bool { return candidate == excluded })
+	sources, err := provider.Discover(ctx)
+	require.NoError(t, err)
+	require.Len(t, sources, 2)
+}

@@ -1235,7 +1235,10 @@ func claudeSidecarMayMatch(ctx context.Context, path string, matches func(string
 			return nil
 		})
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return false, err
+			if ctx.Err() != nil {
+				return false, ctx.Err()
+			}
+			return true, nil
 		}
 		if possible {
 			return true, nil

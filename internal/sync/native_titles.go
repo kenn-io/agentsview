@@ -222,7 +222,7 @@ func (e *Engine) applyNativeStoreTitles(ctx context.Context, source nativeTitleS
 	var provider parser.Provider
 	if e.pathRewriter == nil && len(e.excludeSourcePatterns) > 0 {
 		if factory := e.sources().providerFactories[source.agent]; factory != nil {
-			provider = factory.NewProvider(parser.ProviderConfig{Roots: []string{root}, Machine: e.machine})
+			provider = factory.NewProvider(parser.ProviderConfig{Roots: e.sources().agentDirs[source.agent], Machine: e.machine, SourceMachines: e.sources().sourceMachines[source.agent]})
 			ctx = e.parsePolicyContext(ctx)
 		}
 	}

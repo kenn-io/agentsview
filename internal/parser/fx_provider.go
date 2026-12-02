@@ -57,7 +57,7 @@ func newFxProviderFactory(def AgentDef) ProviderFactory {
 					return false, nil
 				}
 				if err != nil {
-					return false, err
+					return fxArtifactExcluded(ctx, path, matches)
 				}
 				possible := false
 				for _, entry := range entries {

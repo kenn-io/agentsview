@@ -33,6 +33,7 @@ func TestMusePersonalExcludesSessionIndex(t *testing.T) {
 
 func TestMusePersonalExcludedTranscriptDiscovery(t *testing.T) {
 	p, path := musePersonalTestProvider(t, "invalid")
+	require.NoError(t, os.WriteFile(path, []byte("invalid\n"), 0o600))
 	ctx := WithSourcePathExcluded(t.Context(), func(_ AgentType, _, candidate string) bool { return candidate == path })
 	sources, err := p.Discover(ctx)
 	require.NoError(t, err)
