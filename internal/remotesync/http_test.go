@@ -163,6 +163,22 @@ func TestHTTPSyncRejectsMismatchedRemoteProtocol(t *testing.T) {
 	}
 }
 
+func TestHTTPSyncRecordsMalformedTargets(t *testing.T) {
+	ts := newCurrentProtocolServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"secret":"private response",`))
+	}))
+	t.Cleanup(ts.Close)
+	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	_, err = (RemoteSync{Host: "host-a", DB: database, Source: HTTPSource{URL: ts.URL}}).Run(t.Context())
+	require.ErrorContains(t, err, "decode remote targets")
+	statuses, err := database.RemoteSyncStatuses(t.Context())
+	require.NoError(t, err)
+	assert.Contains(t, statuses["host-a"].LastError, "invalid targets response")
+	assert.NotContains(t, statuses["host-a"].LastError, "private response")
+}
+
 func TestRemoteSyncRecordsFailuresAndIgnoresCancellation(t *testing.T) {
 	t.Run("cleanup failure", func(t *testing.T) {
 		remote := newMirrorTestRemote(t)
