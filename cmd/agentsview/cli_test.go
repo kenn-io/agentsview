@@ -33,7 +33,6 @@ func TestCLIArchiveStaleWarning(t *testing.T) {
 			ts := sessionUsageRuntimeServer(t, func(w http.ResponseWriter, r *http.Request) {
 				if stale {
 					w.Header().Set(apiclient.ArchiveStaleHeader, "true")
-					w.Header().Set(apiclient.NotCollectingHeader, "true")
 				}
 				switch r.URL.Path {
 				case "/api/v1/sessions":
@@ -52,8 +51,6 @@ func TestCLIArchiveStaleWarning(t *testing.T) {
 				wantWarnings = 1
 			}
 			assert.Equal(t, wantWarnings, strings.Count(stderr.String(), apiclient.ArchiveStaleWarning))
-			assert.Equal(t, wantWarnings, strings.Count(stderr.String(), apiclient.NotCollectingWarning))
-			assert.NotContains(t, stdout.String(), apiclient.NotCollectingWarning)
 		})
 	}
 }

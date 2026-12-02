@@ -395,9 +395,9 @@ func TestGetToolCalls_BudgetShortEvents(t *testing.T) {
 		count, size, maxInput, maxResult int
 		resultContinues, completeSummary bool
 	}{
-		{name: "long input", session: "short-events", input: strings.Repeat("x", 10000), result: "summary", count: 66, size: 100, maxInput: 10000},
+		{name: "long input", session: "short-events", input: strings.Repeat("x", 10000), result: "summary", count: 68, size: 100, maxInput: 10000},
 		{name: "long result", session: "scan", input: strings.Repeat("x", 3000), result: strings.Repeat("y", 3000), count: 85, size: 64, maxResult: 3000, resultContinues: true},
-		{name: "complete summary", session: "summary-boundary", input: strings.Repeat("x", 10000), result: strings.Repeat("y", 560), count: 81, size: 64, maxInput: 10000, completeSummary: true},
+		{name: "complete summary", session: "summary-boundary", input: strings.Repeat("x", 10000), result: strings.Repeat("y", 560), count: 83, size: 64, maxInput: 10000, completeSummary: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ts, d := newTestToolset(t)

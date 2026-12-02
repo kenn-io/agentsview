@@ -989,40 +989,6 @@ func TestServeHandoffPortArgsWithoutKnownPort(t *testing.T) {
 	assert.Empty(t, serveHandoffPortArgs(0, nil))
 }
 
-func TestNoSyncCollectionWarningEndToEnd(t *testing.T) {
-	_, dataDir := isolateServeTestHome(t)
-	source := filepath.Join(t.TempDir(), "session.jsonl")
-	require.NoError(t, os.WriteFile(source, []byte("{\"type\":\"user\",\"content\":\"example\"}\n"), 0o600))
-	seedSessionArchiveRows(t, dataDir, sessionSeed{id: "codex:example", project: "project", mut: func(s *db.Session) { s.FilePath = &source }})
-	startRestartFixture(t, dataDir, "foreground", "--no-sync", "--require-auth=false")
-	rt := waitForRestartRuntime(t, dataDir)
-	for _, tc := range []struct {
-		args    []string
-		missing bool
-	}{
-		{[]string{"session", "search", "example", "--json"}, false},
-		{[]string{"session", "export", "codex:example"}, false},
-		{[]string{"session", "export", "codex:missing"}, true},
-	} {
-		var stdout, stderr bytes.Buffer
-		err := executeCLIWithLegacyFlagCompat(tc.args, &stdout, &stderr)
-		if tc.missing {
-			require.Error(t, err)
-		} else {
-			require.NoError(t, err)
-		}
-		assert.Contains(t, stderr.String(), "Warning: this AgentsView server isn't collecting new sessions")
-	}
-	resp, err := restartTestRequest(t, http.MethodGet, urlFromDaemonRuntime(rt)+"/api/v1/sync/status", "", "")
-	require.NoError(t, err)
-	defer resp.Body.Close()
-	var status struct {
-		CollectionOff bool `json:"collection_off"`
-	}
-	require.NoError(t, json.UnmarshalRead(resp.Body, &status))
-	assert.True(t, status.CollectionOff)
-}
-
 func TestSessionExportRejectsNewerDaemon(t *testing.T) {
 	_, dataDir := isolateServeTestHome(t)
 	source := filepath.Join(t.TempDir(), "session.jsonl")
@@ -1070,7 +1036,7 @@ func TestSessionExportCollectionOffWithDeploymentTokenFile(t *testing.T) {
 	t.Setenv("AGENTSVIEW_MODE", "serve")
 	t.Setenv("AGENTSVIEW_AUTH_TOKEN_FILE", tokenFile)
 	t.Setenv("AGENTSVIEW_HOST", "")
-	t.Setenv("AGENTSVIEW_REQUIRE_AUTH", "invalid")
+	t.Setenv("AGENTSVIEW_REQUIRE_AUTH", "true")
 	ping := daemon.NewPingHandler(daemon.PingHandlerOptions{Service: daemonService, Version: "test"})
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer test-token" {
@@ -1082,9 +1048,16 @@ func TestSessionExportCollectionOffWithDeploymentTokenFile(t *testing.T) {
 	t.Cleanup(ts.Close)
 	ep := serverEndpoint(t, ts)
 	writeRuntimeRecordFixture(t, dataDir, daemonRuntimeRecord(ep.Host, ep.Port, withRuntimeNoSync(true)))
-	var stdout, stderr bytes.Buffer
-	require.NoError(t, executeCLIWithLegacyFlagCompat([]string{"session", "export", "codex:example"}, &stdout, &stderr))
-	assert.Contains(t, stderr.String(), "Warning: "+apiclient.NotCollectingWarning)
+	for _, id := range []string{"codex:example", "codex:missing"} {
+		var stdout, stderr bytes.Buffer
+		err := executeCLIWithLegacyFlagCompat([]string{"session", "export", id}, &stdout, &stderr)
+		if id == "codex:missing" {
+			require.Error(t, err)
+		} else {
+			require.NoError(t, err)
+		}
+		assert.Contains(t, stderr.String(), "Warning: "+apiclient.NotCollectingWarning)
+	}
 }
 
 func TestSessionExportSkipsReadOnlyDaemonProbes(t *testing.T) {

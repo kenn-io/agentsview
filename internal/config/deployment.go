@@ -112,14 +112,6 @@ func (c *Config) ApplyDeploymentAuth() error {
 	} else if set {
 		c.RequireAuth = v
 	}
-	return c.ApplyDeploymentAuthToken()
-}
-
-// ApplyDeploymentAuthToken loads only the deployment token used by daemon clients.
-func (c *Config) ApplyDeploymentAuthToken() error {
-	if active, err := deploymentVarsActive("AGENTSVIEW_AUTH_TOKEN_FILE"); err != nil || !active {
-		return err
-	}
 	if path, set := os.LookupEnv("AGENTSVIEW_AUTH_TOKEN_FILE"); set {
 		if os.Getenv("AGENTSVIEW_AUTH_TOKEN") != "" {
 			return errors.New(

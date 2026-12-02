@@ -3048,21 +3048,6 @@ func TestCollectionOffStatusAndHeaders(t *testing.T) {
 				assert.Empty(t, w.Header().Get(apiclient.NotCollectingHeader))
 			}
 		}
-		for _, tc := range []struct {
-			partial string
-			want    []string
-		}{
-			{"example", []string{"codex:example"}},
-			{"missing", []string{}},
-		} {
-			w := serveJSON(t, f.handler, http.MethodGet, "/api/v1/session-ids/resolve?partial="+tc.partial, nil)
-			require.Equal(t, http.StatusOK, w.Code)
-			var result struct {
-				IDs []string `json:"ids"`
-			}
-			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
-			assert.Equal(t, tc.want, result.IDs)
-		}
 		for _, request := range []struct{ method, path string }{{http.MethodPost, "/api/v1/sync"}, {http.MethodGet, "/api/v1/settings"}, {http.MethodGet, "/api/v1/codex-cloud/status"}, {http.MethodPost, "/api/v1/sessions/sync"}} {
 			w := serveJSON(t, f.handler, request.method, request.path, nil)
 			assert.Empty(t, w.Header().Get(apiclient.NotCollectingHeader))

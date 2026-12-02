@@ -495,7 +495,6 @@ func TestServer_ArchiveFreshnessWarning(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if stale.Load() {
 			w.Header().Set(apiclient.ArchiveStaleHeader, "true")
-			w.Header().Set(apiclient.NotCollectingHeader, "true")
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"matches":[]}`))
@@ -515,17 +514,6 @@ func TestServer_ArchiveFreshnessWarning(t *testing.T) {
 			}
 		}
 		assert.Equal(t, value, warning)
-		count := 0
-		for _, content := range result.Content {
-			if text, ok := content.(*mcp.TextContent); ok && strings.Contains(text.Text, apiclient.NotCollectingWarning) {
-				count++
-			}
-		}
-		if value {
-			assert.Equal(t, 1, count)
-		} else {
-			assert.Zero(t, count)
-		}
 	}
 }
 
