@@ -783,6 +783,7 @@ func TestReloadProvidersAppliesAfterRunningSync(t *testing.T) {
 		<-attempted
 		// Wait until the failed drain returns and the apply worker releases its lock.
 		f.ingestion.applyMu.Lock()
+		assert.EqualValues(t, 1, calls.Load())
 		f.ingestion.applyMu.Unlock()
 		stopped := make(chan struct{})
 		go func() { f.ingestion.Stop(); close(stopped) }()
