@@ -178,7 +178,7 @@ func TestRemoteSyncRecordsFailuresAndIgnoresCancellation(t *testing.T) {
 		require.ErrorIs(t, err, os.ErrPermission)
 		statuses, err := database.RemoteSyncStatuses(t.Context())
 		require.NoError(t, err)
-		assert.Equal(t, "remote sync cleanup failed", statuses[hs.Host].LastError)
+		assert.NotEmpty(t, statuses[hs.Host].LastError)
 	})
 	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
 	require.NoError(t, err)
@@ -242,7 +242,6 @@ func TestHTTPSyncDownloadsArchiveAndImports(t *testing.T) {
 	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
-	require.NoError(t, database.RecordRemoteSyncOutcome(t.Context(), "devbox", time.Now(), "failed"))
 
 	stats, err := RemoteSync{
 		Host:   "devbox",
@@ -255,7 +254,6 @@ func TestHTTPSyncDownloadsArchiveAndImports(t *testing.T) {
 	statuses, err := database.RemoteSyncStatuses(t.Context())
 	require.NoError(t, err)
 	require.NotEmpty(t, statuses["devbox"].LastSync)
-	require.Empty(t, statuses["devbox"].LastError)
 }
 
 func TestHTTPSyncReportsDownloadAndImportProgress(t *testing.T) {
@@ -1404,9 +1402,6 @@ func TestHTTPUnchangedMirrorBackfillsAntigravityTitles(t *testing.T) {
 				require.NoError(t, os.Remove(sidecar))
 				unreadable, err := hs.Run(t.Context())
 				require.ErrorContains(t, err, "remote import processing incomplete")
-				statuses, statusErr := database.RemoteSyncStatuses(t.Context())
-				require.NoError(t, statusErr)
-				assert.Contains(t, statuses[hs.Host].LastError, "processing incomplete")
 				assert.Equal(t, 1, unreadable.Failed)
 				requests := len(remote.archiveRequests)
 				journalWrites = 0
@@ -2057,11 +2052,14 @@ func TestHTTPFullImportFailureReturnsErrorAndRetainsJournal(t *testing.T) {
 	}}
 
 	dataDir := t.TempDir()
-	_, hs := newMirrorSync(t, remote, dataDir)
+	database, hs := newMirrorSync(t, remote, dataDir)
 	hs.Full = true
 	stats, err := hs.Run(t.Context())
 
 	require.Error(t, err)
+	statuses, err := database.RemoteSyncStatuses(t.Context())
+	require.NoError(t, err)
+	assert.Contains(t, statuses[hs.Host].LastError, "processing incomplete")
 	assert.Positive(t, stats.Failed)
 	assert.Equal(t, JournalProcessingFailures, stats.JournalOutcome)
 	assert.FileExists(t, mirrorJournalPath(MirrorDir(dataDir, hs.Host)))

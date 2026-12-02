@@ -48,6 +48,11 @@ func TestFailureSummary(t *testing.T) {
 			want: "remote sync failed",
 		},
 		{
+			name: "cleanup failure",
+			err:  &PreparedCleanupError{cause: os.ErrPermission},
+			want: "remote sync cleanup failed",
+		},
+		{
 			name: "pending cleanup takes precedence over retained status",
 			err: &PendingCleanupError{Err: &StatusError{
 				Code: 403, Detail: "private retained response",
