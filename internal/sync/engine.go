@@ -6508,8 +6508,7 @@ func (e *Engine) syncAllLocked(
 	if ctx.Err() != nil {
 		return SyncStats{Aborted: true}
 	}
-	e.reportProgress(onProgress, Progress{Phase: PhasePreparingResync, Detail: "Preparing sync"})
-	if err := e.db.RemoveRetiredToolSubstringIndex(ctx); err != nil {
+	if err := e.db.RemoveRetiredToolSubstringIndex(ctx, func() { e.reportProgress(onProgress, Progress{Phase: PhasePreparingResync, Detail: "Preparing sync"}) }); err != nil {
 		cause := fmt.Sprintf("removing retired tool search index: %v", err)
 		return SyncStats{Aborted: true, Warnings: []string{cause}, abortCause: cause}
 	}

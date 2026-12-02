@@ -48,7 +48,9 @@ func TestScopedUpgradeReclaimsToolIndexBeforeSync(t *testing.T) {
 	engine = NewEngine(ctx, database, cfg)
 	defer engine.Close()
 	var observed bool
+	var phases []Phase
 	stats := engine.SyncAll(ctx, func(progress Progress) {
+		phases = append(phases, progress.Phase)
 		if progress.Phase == PhaseDiscovering && !observed {
 			observed = true
 			pending, err := database.ScopedUpgradePending(ctx)
@@ -59,7 +61,50 @@ func TestScopedUpgradeReclaimsToolIndexBeforeSync(t *testing.T) {
 			require.Zero(t, tables)
 		}
 	})
+	require.NotEmpty(t, phases)
+	require.Equal(t, PhasePreparingResync, phases[0])
 	require.True(t, observed)
 	require.Zero(t, stats.Failed)
 	require.Equal(t, 1, stats.Synced)
+}
+
+func TestScopedUpgradeRemovalErrorAbortsSync(t *testing.T) {
+	ctx := t.Context()
+	database, err := db.OpenIsolated(ctx, filepath.Join(t.TempDir(), "archive.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = database.Close() })
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		for _, stmt := range []string{
+			`INSERT OR REPLACE INTO stats (key, value) VALUES ('scoped_upgrade_pending', 198)`,
+			`DELETE FROM stats WHERE key='tool_substring_index_ready'`,
+			`DROP TABLE IF EXISTS tool_input_trigram_fts`,
+			`CREATE VIEW tool_input_trigram_fts AS SELECT 1 AS x`,
+		} {
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+	engine := NewEngine(ctx, database, EngineConfig{Machine: "local"})
+	defer engine.Close()
+	stats := engine.SyncAll(ctx, nil)
+	require.True(t, stats.Aborted)
+	require.NotEmpty(t, stats.Warnings)
+	require.Contains(t, stats.Warnings[0], "removing retired tool search index")
+	require.Contains(t, stats.abortCause, "removing retired tool search index")
+}
+
+func TestOrdinarySyncStartsWithDiscovery(t *testing.T) {
+	ctx := t.Context()
+	database, err := db.OpenIsolated(ctx, filepath.Join(t.TempDir(), "archive.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = database.Close() })
+	engine := NewEngine(ctx, database, EngineConfig{Machine: "local"})
+	defer engine.Close()
+	var phases []Phase
+	stats := engine.SyncAll(ctx, func(progress Progress) { phases = append(phases, progress.Phase) })
+	require.False(t, stats.Aborted)
+	require.NotEmpty(t, phases)
+	require.Equal(t, PhaseDiscovering, phases[0])
 }

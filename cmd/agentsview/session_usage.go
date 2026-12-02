@@ -296,7 +296,7 @@ func httpSessionUsageData(
 		extend = func() { timer.Reset(sessionUsageWaitTimeout) }
 		defer func() { timer.Stop(); cancel(nil) }()
 	}
-	resolvedID, err := resolveServiceSessionID(waitCtx, backend, sessionID)
+	resolvedID, err := resolveSessionUsageID(waitCtx, baseURL, token, backend, sessionID, query.Wait, extend)
 	missing := errors.Is(err, errSessionNotFound)
 	if err != nil && !missing && !query.Wait && waitCtx.Err() == nil {
 		return nil, tokenUseExitErr, err
@@ -363,6 +363,34 @@ func httpSessionUsageData(
 	return out, usageExitCode(out), nil
 }
 
+func resolveSessionUsageID(ctx context.Context, baseURL, token string, backend service.SessionService, sessionID string, wait bool, extend func()) (string, error) {
+	if !wait {
+		return resolveServiceSessionID(ctx, backend, sessionID)
+	}
+	statusCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(sessionUsagePollInterval)
+		defer ticker.Stop()
+		for {
+			_, _, pending, _, active, err := httpSessionSyncStatus(statusCtx, baseURL, token)
+			if err == nil && pending && active {
+				extend()
+			}
+			select {
+			case <-statusCtx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+	id, err := resolveServiceSessionID(ctx, backend, sessionID)
+	cancel()
+	<-done
+	return id, err
+}
+
 func sessionUsageRetryError(wait bool, err error) error {
 	if !wait {
 		return backoff.Permanent(err)
@@ -404,7 +432,7 @@ func waitSessionUsageReady(ctx context.Context, baseURL, token string, backend s
 			return resolvedID, backoff.Permanent(errors.New("session usage is not ready; wait for syncing, parser upgrades, or rebuilding to finish, then retry"))
 		}
 		if !startup && !stale && !upgradePending && resolvedID == "" {
-			found, lookupErr := resolveServiceSessionID(ctx, backend, sessionID)
+			found, lookupErr := resolveSessionUsageID(ctx, baseURL, token, backend, sessionID, wait, extend)
 			if lookupErr == nil {
 				resolvedID = found
 			} else if !errors.Is(lookupErr, errSessionNotFound) {

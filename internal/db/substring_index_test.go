@@ -1340,7 +1340,7 @@ func TestToolSubstringScopedUpgrade(t *testing.T) {
 	requireToolSubstringRetired(t, d)
 	requireToolSubstringTables(t, d)
 	assert.Equal(t, scan, substringHits(t, d, filter))
-	require.NoError(t, d.RemoveRetiredToolSubstringIndex(ctx))
+	require.NoError(t, d.RemoveRetiredToolSubstringIndex(ctx, nil))
 	var tables int
 	require.NoError(t, d.getReader().QueryRow(ctx, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('tool_input_trigram_fts','tool_result_trigram_fts','tool_event_trigram_fts')").Scan(&tables))
 	assert.Zero(t, tables)
@@ -1400,7 +1400,7 @@ func TestToolSubstringUpgradePreparationRetry(t *testing.T) {
 		}
 		return advanceDataVersion(ctx, tx, 194)
 	}))
-	require.NoError(t, d.RemoveRetiredToolSubstringIndex(ctx))
+	require.NoError(t, d.RemoveRetiredToolSubstringIndex(ctx, nil))
 	_, err = d.getWriter().ExecContext(ctx, `CREATE TRIGGER fail_tool_state BEFORE INSERT ON stats WHEN new.key='tool_substring_index_ready' BEGIN SELECT RAISE(FAIL,'injected'); END`)
 	require.NoError(t, err)
 	require.ErrorContains(t, d.CompleteScopedUpgrade(ctx), "injected")
