@@ -175,7 +175,7 @@
 
   /* Narrow enough that the English hint breaks between its two sentences. */
   .setting-hint {
-    max-width: 340px;
+    max-width: 300px;
     color: var(--text-muted);
   }
 
@@ -202,7 +202,7 @@
       line-height: 1.2;
     }
 
-    /* Below the 340px cap, even out the lines so the last word isn't
+    /* Below the 300px cap, even out the lines so the last word isn't
        left alone on its own line. */
     .setting-hint {
       text-wrap: balance;
