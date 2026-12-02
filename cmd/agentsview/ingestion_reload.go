@@ -654,12 +654,8 @@ func (d *daemonIngestion) applySaved(ctx context.Context, next config.Config) er
 				log.Printf("syncing changes held before provider settings changed: %v", err)
 			}
 		}
-	}
-	if old != nil || oldLive != nil {
 		d.applying.Go(func() {
-			if old != nil {
-				old.stop()
-			}
+			old.stop()
 			if oldLive != nil {
 				oldLive.stop()
 			}
@@ -739,18 +735,16 @@ func (d *daemonIngestion) startWatchers(cfg config.Config) *ingestionWatchers {
 }
 
 func (d *daemonIngestion) syncWatchBatch(
-	ctx context.Context, batch agentsync.WatchBatch,
+	_ context.Context, batch agentsync.WatchBatch,
 ) error {
 	done, ok := d.idleTracker.BeginWork()
 	if !ok {
 		return context.Canceled
 	}
 	defer done()
-	// Either watcher retirement or daemon shutdown interrupts reconciliation.
-	ctx, cancel := context.WithCancel(ctx)
-	stop := context.AfterFunc(d.ctx, cancel)
-	defer func() { stop(); cancel() }()
-	return syncWatchBatch(ctx, d.engine, batch, func() watchRecoveryScope {
+	// The serve ctx reaches watcher-driven syncs so SIGTERM can interrupt
+	// database reconciliation before Stop waits for it.
+	return syncWatchBatch(d.ctx, d.engine, batch, func() watchRecoveryScope {
 		return probeWatchRecoveryScope(d.Config())
 	})
 }

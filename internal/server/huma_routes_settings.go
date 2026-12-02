@@ -336,8 +336,8 @@ func (s *Server) applyIngestionSettings(
 		return nil
 	}
 	_, dirsChanged := rollback["restore_agent_dirs"]
-	_, intervalChanged := rollback["restore_sync_interval"]
-	_, backgroundChanged := rollback["restore_background_sync_interval"]
+	_, intervalChanged := rollback["sync_interval"]
+	_, backgroundChanged := rollback["background_sync_interval"]
 	reloaded, err := s.ingestionReloader(ctx, !dirsChanged && !intervalChanged && !backgroundChanged)
 	s.mu.Lock()
 	onDemand := s.onDemandEngine
@@ -368,7 +368,7 @@ func (s *Server) applyIngestionSettings(
 	s.activeDisabledAgents = append(
 		[]parser.AgentType(nil), reloaded.DisabledAgents...,
 	)
-	if onDemand != nil && !dirsChanged && !s.onDemandStopping {
+	if onDemand != nil && !dirsChanged {
 		if s.onDemandUpdateCtx == nil {
 			// Saved settings outlive the request and stop with the server.
 			s.onDemandUpdateCtx, s.stopOnDemandUpdates = context.WithCancel(context.Background())
@@ -433,9 +433,9 @@ func (s *Server) intervalRollbackLocked(patch, rollback map[string]any) {
 			continue
 		}
 		if s.cfg.SettingInFile(key) {
-			rollback["restore_"+key] = current
+			rollback[key] = current
 		} else {
-			rollback["restore_"+key] = nil
+			rollback[key] = nil
 		}
 	}
 }

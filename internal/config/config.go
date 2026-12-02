@@ -2574,11 +2574,6 @@ const (
 	defaultBackgroundSyncInterval = 10 * time.Minute
 )
 
-var intervalDefaults = map[string]time.Duration{
-	"sync_interval":            defaultSyncInterval,
-	"background_sync_interval": defaultBackgroundSyncInterval,
-}
-
 // ScanDirs returns the primary configured roots, excluding homes and sources.
 func (c *Config) ScanDirs(agent parser.AgentType) ([]string, string) {
 	if dirs, ok := c.envAgentDirs[agent]; ok {
@@ -2598,20 +2593,6 @@ func (c *Config) SavedAgentDirs(agent parser.AgentType) []string {
 // NormalizeAgentDirs validates editable roots while retaining their spelling,
 // except that an S3 scheme is lowercased to the form discovery recognizes.
 func (c *Config) NormalizeAgentDirs(values map[string][]string) (map[parser.AgentType][]string, error) {
-	return c.normalizeAgentDirs(values)
-}
-
-// canonicalS3Scheme lowercases an S3 root's scheme, leaving the bucket and
-// path as written.
-func canonicalS3Scheme(dir string) string {
-	if len(dir) >= len("s3://") && strings.EqualFold(dir[:len("s3://")], "s3://") {
-		return "s3://" + dir[len("s3://"):]
-	}
-	return dir
-}
-
-// normalizeAgentDirs validates roots.
-func (c *Config) normalizeAgentDirs(values map[string][]string) (map[parser.AgentType][]string, error) {
 	out := make(map[parser.AgentType][]string, len(values))
 	for name, dirs := range values {
 		agent := parser.AgentType(strings.ToLower(strings.TrimSpace(name)))
@@ -2641,8 +2622,8 @@ func (c *Config) normalizeAgentDirs(values map[string][]string) (map[parser.Agen
 			if _, _, err := normalizeRuntimeSessionRoot(agent, dir); err != nil {
 				return nil, fmt.Errorf("scan_dirs: %s: %w", agent, err)
 			}
-			if strings.HasPrefix(dir, "s3://") {
-				bucket, _, _ := strings.Cut(strings.TrimPrefix(dir, "s3://"), "/")
+			if rest, isS3 := strings.CutPrefix(dir, "s3://"); isS3 {
+				bucket, _, _ := strings.Cut(rest, "/")
 				u, err := url.Parse("s3://" + bucket)
 				if err != nil || u.Host == "" {
 					return nil, fmt.Errorf("scan_dirs: S3 root %q must include a bucket", dir)
@@ -2659,6 +2640,15 @@ func (c *Config) normalizeAgentDirs(values map[string][]string) (map[parser.Agen
 		out[agent] = cleaned
 	}
 	return out, nil
+}
+
+// canonicalS3Scheme lowercases an S3 root's scheme, leaving the bucket and
+// path as written.
+func canonicalS3Scheme(dir string) string {
+	if len(dir) >= len("s3://") && strings.EqualFold(dir[:len("s3://")], "s3://") {
+		return "s3://" + dir[len("s3://"):]
+	}
+	return dir
 }
 
 // containsSessionRoot reports whether roots holds a spelling of dir that the
@@ -4268,9 +4258,6 @@ func (c *Config) SaveSettings(patch map[string]any) error {
 	if err != nil {
 		return err
 	}
-	if err := prepareIntervals(patch); err != nil {
-		return err
-	}
 	return c.withConfigLock(func() error {
 		existing, err := c.readConfigMap()
 		if err != nil {
@@ -4382,53 +4369,18 @@ func (c *Config) SaveSettings(patch map[string]any) error {
 	})
 }
 
-// prepareIntervals rewrites interval values in patch to their file form. A
-// normal write must be a non-negative duration. The restore_ form carries the
-// value a failed apply puts back, which a hand-edited file may hold as a
-// negative duration, or nil when the file omitted the key.
-func prepareIntervals(patch map[string]any) error {
-	for key := range intervalDefaults {
-		restoreKey := "restore_" + key
-		if value, ok := patch[restoreKey]; ok {
-			delete(patch, restoreKey)
-			if value == nil {
-				patch[key] = nil
-				continue
-			}
-			duration, ok := value.(time.Duration)
-			if !ok {
-				return fmt.Errorf("%s must be a duration", restoreKey)
-			}
-			patch[key] = duration.String()
-			continue
-		}
-		if value, ok := patch[key]; ok {
-			duration, ok := value.(time.Duration)
-			if !ok || duration < 0 {
-				return fmt.Errorf("%s must be a non-negative duration", key)
-			}
-			patch[key] = duration.String()
-		}
-	}
-	return nil
-}
-
 // applyIntervalPatch updates the in-memory intervals from a saved patch. A nil
 // value removed the key from the file, so the built-in default applies again.
 func (c *Config) applyIntervalPatch(patch map[string]any) {
-	for key, dst := range map[string]*time.Duration{
-		"sync_interval":            &c.SyncInterval,
-		"background_sync_interval": &c.BackgroundSyncInterval,
-	} {
-		value, ok := patch[key]
-		if !ok {
-			continue
+	if value, ok := patch["sync_interval"]; ok {
+		if c.SyncInterval, ok = value.(time.Duration); !ok {
+			c.SyncInterval = defaultSyncInterval
 		}
-		if text, ok := value.(string); ok {
-			*dst, _ = time.ParseDuration(text)
-			continue
+	}
+	if value, ok := patch["background_sync_interval"]; ok {
+		if c.BackgroundSyncInterval, ok = value.(time.Duration); !ok {
+			c.BackgroundSyncInterval = defaultBackgroundSyncInterval
 		}
-		*dst = intervalDefaults[key]
 	}
 }
 
@@ -4456,7 +4408,7 @@ func (c *Config) agentDirsFromPatch(patch map[string]any) (map[parser.AgentType]
 	for agent, list := range dirs {
 		raw[string(agent)] = list
 	}
-	return c.normalizeAgentDirs(raw)
+	return c.NormalizeAgentDirs(raw)
 }
 
 // EnsureAuthToken generates and persists an auth token if one does

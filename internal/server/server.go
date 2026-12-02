@@ -129,7 +129,6 @@ type Server struct {
 	onDemandUpdateCtx     context.Context
 	stopOnDemandUpdates   context.CancelFunc
 	onDemandUpdates       gosync.WaitGroup
-	onDemandStopping      bool
 	// pushTurn lets one archive push run at a time.
 	pushTurn              pushTurn
 	db                    db.Store
@@ -1623,7 +1622,6 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	}
 	s.chrome.shutdown()
 	s.mu.Lock()
-	s.onDemandStopping = true
 	if s.stopOnDemandUpdates != nil {
 		s.stopOnDemandUpdates()
 	}

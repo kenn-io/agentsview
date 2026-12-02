@@ -20,21 +20,11 @@
     { value: "10m0s", seconds: 600 },
   ];
 
-  const GO_UNIT_SECONDS: Record<string, number> = {
-    h: 3600,
-    m: 60,
-    s: 1,
-    ms: 1e-3,
-    us: 1e-6,
-    µs: 1e-6,
-    ns: 1e-9,
-  };
-
-  /** Seconds in a Go duration string such as "30m0s", or null. */
-  function durationSeconds(text: string): number | null {
-    const parts = [...text.matchAll(/(\d+(?:\.\d+)?)(h|ms|m|s|us|µs|ns)/g)];
-    if (parts.length === 0 || parts.map((p) => p[0]).join("") !== text) return null;
-    return parts.reduce((sum, [, n, unit]) => sum + Number(n) * (GO_UNIT_SECONDS[unit ?? ""] ?? 0), 0);
+  /** Seconds in a Go duration string such as "30m0s", or 0 for any other text. */
+  function durationSeconds(text: string): number {
+    const [, hours = 0, minutes = 0, seconds = 0] =
+      /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?$/.exec(text) ?? [];
+    return Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds);
   }
 
   /** Short units keep four segments inside a 320px-wide row. */
@@ -61,7 +51,7 @@
     return [...choices, { value: saved, label: saved }];
   }
 
-  const idleSeconds = $derived(durationSeconds(settings.syncIdleAfter) ?? 0);
+  const idleSeconds = $derived(durationSeconds(settings.syncIdleAfter));
 
   const openOptions = $derived(
     withSaved(

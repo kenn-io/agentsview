@@ -272,11 +272,9 @@
             {/each}
             {@const newKey = scanKey(provider.id, NEW_FIELD)}
             <div class="provider-home-add">
-              {#key fieldRevision[newKey]}
               <TextInput
                 size="md"
                 block
-                autofocus={fieldRevision[newKey] !== undefined}
                 disabled={busy()}
                 invalid={fieldError?.key === newKey}
                 placeholder={m.settings_scan_dirs_placeholder()}
@@ -289,7 +287,6 @@
                   if (e.key === "Enter") void addScanDir(provider);
                 }}
               />
-              {/key}
               <Button
                 disabled={busy() || !(scanDrafts[newKey] ?? "").trim()}
                 onclick={() => void addScanDir(provider)}
