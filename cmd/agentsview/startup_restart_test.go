@@ -129,10 +129,14 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 				var ready string
 				require.NoError(t, conn.QueryRowContext(t.Context(), `SELECT value FROM stats WHERE key='tool_substring_index_ready'`).Scan(&ready))
 				require.Equal(t, "1:ready", ready)
-				// Make the index selective but omit the match so only a scan finds it.
 				_, err = conn.ExecContext(t.Context(), `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
  SELECT ?,0,'','stdout','success','unrelated result',16,i FROM (SELECT 1 AS i UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4)`, sessionID)
 				require.NoError(t, err)
+				var matches, toolRows int
+				require.NoError(t, conn.QueryRowContext(t.Context(), `SELECT (SELECT count(*) FROM tool_event_trigram_fts WHERE tool_event_trigram_fts MATCH '"old"'), (SELECT count(*) FROM tool_result_events)`).Scan(&matches, &toolRows))
+				require.Equal(t, 1, matches)
+				require.GreaterOrEqual(t, toolRows, 4*matches)
+				// Omit the match from the selective index so only a scan finds it.
 				_, err = conn.ExecContext(t.Context(), `DELETE FROM tool_event_trigram_fts WHERE rowid IN (SELECT id FROM tool_result_events WHERE content='old-tool-needle')`)
 				require.NoError(t, err)
 				_, err = conn.ExecContext(t.Context(), `UPDATE messages SET content='old transcript' WHERE session_id IN (SELECT id FROM sessions WHERE agent='claude') AND content LIKE 'visible-seed-%'`)
