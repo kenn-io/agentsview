@@ -74,31 +74,30 @@ func TestReportingDigestMatchesPerDateExport(t *testing.T) {
 	}
 }
 
-type reportingPricingConnector struct {
-	base  driver.Driver
-	dsn   string
-	reads atomic.Int64
+// Record executed queries without requiring SQLite trace support.
+type queryRecordingConnector struct {
+	base   driver.Driver
+	dsn    string
+	record func(string, []driver.NamedValue)
 }
 
-func (c *reportingPricingConnector) Driver() driver.Driver { return c.base }
+func (c *queryRecordingConnector) Driver() driver.Driver { return c.base }
 
-func (c *reportingPricingConnector) Connect(_ context.Context) (driver.Conn, error) {
+func (c *queryRecordingConnector) Connect(_ context.Context) (driver.Conn, error) {
 	conn, err := c.base.Open(c.dsn)
 	if err != nil {
 		return nil, err
 	}
-	return &reportingPricingConn{SQLiteConn: conn.(*sqlite3.SQLiteConn), recorder: c}, nil
+	return &queryRecordingConn{SQLiteConn: conn.(*sqlite3.SQLiteConn), recorder: c}, nil
 }
 
-type reportingPricingConn struct {
+type queryRecordingConn struct {
 	*sqlite3.SQLiteConn
-	recorder *reportingPricingConnector
+	recorder *queryRecordingConnector
 }
 
-func (c *reportingPricingConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
-	if strings.Contains(query, "FROM model_pricing p") {
-		c.recorder.reads.Add(1)
-	}
+func (c *queryRecordingConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	c.recorder.record(query, args)
 	return c.SQLiteConn.QueryContext(ctx, query, args)
 }
 
@@ -115,7 +114,12 @@ func TestReportingFullHistoryCandidatesSkipPricingReload(t *testing.T) {
 		{Source: "shutdown", Model: "copilot", Cost: &cost, CostSource: CopilotReportedCostSource, OccurredAt: start.AddDate(0, 0, 30).Format(time.RFC3339), DedupKey: "total"},
 	}))
 	original := d.rawReader()
-	recorder := &reportingPricingConnector{base: original.Driver(), dsn: makeDSN(d.Path(), true)}
+	var reads atomic.Int64
+	recorder := &queryRecordingConnector{base: original.Driver(), dsn: makeDSN(d.Path(), true), record: func(query string, _ []driver.NamedValue) {
+		if strings.Contains(query, "FROM model_pricing p") {
+			reads.Add(1)
+		}
+	}}
 	reader := sql.OpenDB(recorder)
 	d.reader.Store(reader)
 	t.Cleanup(func() {
@@ -125,7 +129,7 @@ func TestReportingFullHistoryCandidatesSkipPricingReload(t *testing.T) {
 	day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: start, Now: start.AddDate(0, 0, 31)})
 	require.NoError(t, err)
 	assert.Equal(t, money.MustParseDollars("0.50"), day.Hours[1].Usage.Totals.Cost)
-	assert.EqualValues(t, 1, recorder.reads.Load(), "export should load pricing once")
+	assert.EqualValues(t, 1, reads.Load(), "export should load pricing once")
 }
 
 func TestReportingDigestUsesOneReadSnapshot(t *testing.T) {

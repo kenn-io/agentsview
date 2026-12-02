@@ -3,50 +3,14 @@
 package db
 
 import (
-	"context"
 	"database/sql"
 	"database/sql/driver"
 	"strings"
 	"testing"
 
-	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// Record the executed SQL and bindings without requiring SQLite trace support.
-type usagePlanConnector struct {
-	base  driver.Driver
-	dsn   string
-	query string
-	args  []any
-}
-
-func (c *usagePlanConnector) Driver() driver.Driver { return c.base }
-
-func (c *usagePlanConnector) Connect(ctx context.Context) (driver.Conn, error) {
-	conn, err := c.base.Open(c.dsn)
-	if err != nil {
-		return nil, err
-	}
-	return &usagePlanConn{SQLiteConn: conn.(*sqlite3.SQLiteConn), recorder: c}, nil
-}
-
-type usagePlanConn struct {
-	*sqlite3.SQLiteConn
-	recorder *usagePlanConnector
-}
-
-func (c *usagePlanConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
-	if strings.HasPrefix(query, "SELECT s.session_id, s.project, s.baked_agent, s.machine, s.baked_started_at") {
-		c.recorder.query = query
-		c.recorder.args = nil
-		for _, arg := range args {
-			c.recorder.args = append(c.recorder.args, arg.Value)
-		}
-	}
-	return c.SQLiteConn.QueryContext(ctx, query, args)
-}
 
 func TestUsageDayTotalsOwnerLookupSeeksDates(t *testing.T) {
 	database := testDB(t)
@@ -54,7 +18,16 @@ func TestUsageDayTotalsOwnerLookupSeeksDates(t *testing.T) {
 	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", Project: "project"}
 	cache := warmJournaledUsage(t, database, filter)
 	original := cache.db
-	recorder := &usagePlanConnector{base: original.Driver(), dsn: makeDSN(cache.path, false)}
+	var query string
+	var args []any
+	recorder := &queryRecordingConnector{base: original.Driver(), dsn: makeDSN(cache.path, false), record: func(q string, values []driver.NamedValue) {
+		if strings.HasPrefix(q, "SELECT s.session_id, s.project, s.baked_agent, s.machine, s.baked_started_at") {
+			query, args = q, nil
+			for _, value := range values {
+				args = append(args, value.Value)
+			}
+		}
+	}}
 	cache.db = sql.OpenDB(recorder)
 	cache.db.SetMaxOpenConns(1)
 	defer func() {
@@ -68,15 +41,15 @@ func TestUsageDayTotalsOwnerLookupSeeksDates(t *testing.T) {
 	} {
 		t.Run(bounds.from+"/"+bounds.to, func(t *testing.T) {
 			filter.From, filter.To = bounds.from, bounds.to
-			recorder.query, recorder.args = "", nil
+			query, args = "", nil
 			got, err := database.GetDailyUsage(t.Context(), filter)
 			require.NoError(t, err)
 			assert.Equal(t, 100, got.Totals.InputTokens)
 			conn, err := cache.db.Conn(t.Context())
 			require.NoError(t, err)
 			defer conn.Close()
-			require.NotEmpty(t, recorder.query, "Summary must execute owner discovery")
-			rows, err := conn.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+recorder.query, recorder.args...)
+			require.NotEmpty(t, query, "Summary must execute owner discovery")
+			rows, err := conn.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
 			require.NoError(t, err)
 			defer rows.Close()
 			plan := strings.Join(explainQueryPlanDetails(t, rows), "\n")
