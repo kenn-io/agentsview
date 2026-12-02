@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -33,8 +32,8 @@ func readSetAsideSessions(ctx context.Context, state syncStateStore) (setAsideSe
 	}
 	entries := make(setAsideSessions)
 	if raw != "" {
-		if err := json.Unmarshal([]byte(raw), &entries); err != nil {
-			return nil, fmt.Errorf("%w: %v", errInvalidSetAside, err)
+		if err := json.Unmarshal([]byte(raw), &entries); err != nil || entries == nil {
+			return nil, errors.Join(errInvalidSetAside, err)
 		}
 	}
 	return entries, nil

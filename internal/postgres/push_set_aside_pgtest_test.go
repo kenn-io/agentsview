@@ -66,6 +66,45 @@ func TestNonRefusalFailureIsNotSetAside(t *testing.T) {
 	require.ElementsMatch(t, []string{"old", "mid", "new"}, f.sessionIDs(t))
 }
 
+func TestDeletedAfterProjectMoveWithSetAside(t *testing.T) {
+	f := newResumeFixture(t)
+	s := f.sync()
+	s.projects = []string{"proj"}
+	scope := pushSyncStateScope("", s.projects, nil)
+	s.syncState = newScopedSyncStateStore(handoffSyncState{f.local}, scope, false)
+	s.syncStateTarget = scope
+	_, err := s.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	installRefusal(t, f, "NEW.id = 'mid'")
+	name := "changed"
+	require.NoError(t, f.local.RefreshSessionName(t.Context(), "mid", &name))
+	pushUntilSetAside(t, s, 1)
+	sess, err := f.local.GetSession(t.Context(), "old")
+	require.NoError(t, err)
+	sess.Project = "other"
+	require.NoError(t, f.local.UpsertSession(t.Context(), *sess))
+	require.NoError(t, f.local.DeleteSession(t.Context(), "old"))
+	_, err = s.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	require.NotContains(t, f.sessionIDs(t), "old")
+}
+
+func TestNullSetAsideStateRetries(t *testing.T) {
+	f := newResumeFixture(t)
+	installRefusal(t, f, "NEW.id = 'mid'")
+	pushUntilSetAside(t, f.sync(), 1)
+	require.NoError(t, f.local.SetSyncState(t.Context(), setAsideStateKey, "null"))
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			t.Errorf("push panicked with null refusal state: %v", recovered)
+		}
+	}()
+	result, err := f.sync().Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	require.True(t, result.Full)
+	require.Equal(t, 1, result.Errors)
+}
+
 func unreadableSetAsideRetriesOlderSession(t *testing.T) {
 	f := newResumeFixture(t)
 	installRefusal(t, f, "NEW.id = 'mid'")

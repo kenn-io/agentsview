@@ -2356,7 +2356,7 @@ func (s *Sync) reconcilePushDeletions(ctx context.Context, full bool, markerID s
 	if err != nil {
 		return err
 	}
-	deleted, err := s.local.LoadSessionDeletionDelta(ctx, 0, revision, s.projects, s.excludeProjects)
+	deleted, err := s.local.LoadSessionDeletionDelta(ctx, 0, revision, nil, nil)
 	if err != nil || len(deleted) == 0 {
 		return err
 	}
