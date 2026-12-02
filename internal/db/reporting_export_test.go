@@ -1506,6 +1506,27 @@ func TestReportingExportReportedAndUnreportedSharedStoreKeys(t *testing.T) {
 	}
 }
 
+func TestReportingExportReportedSessionSharedMessageSource(t *testing.T) {
+	d := testDB(t)
+	start := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+	for _, id := range []string{"reported", "peer"} {
+		insertSession(t, d, id, "project-a", func(s *Session) {
+			s.Agent = "copilot"
+			s.StartedAt = Ptr(start.Format(time.RFC3339))
+			s.EndedAt = Ptr(start.AddDate(0, 0, 1).Format(time.RFC3339))
+		})
+	}
+	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "reported", []Message{{SessionID: "reported", Ordinal: 1, Role: "assistant", Model: "model-a", SourceUUID: "shared-message", Timestamp: start.Add(time.Hour + time.Minute).Format(time.RFC3339), TokenUsage: jsontext.Value(`{"input_tokens":100}`)}}))
+	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "peer", []Message{{SessionID: "peer", Ordinal: 1, Role: "assistant", Model: "model-b", SourceUUID: "shared-message", Timestamp: start.Add(time.Hour).Format(time.RFC3339), TokenUsage: jsontext.Value(`{"input_tokens":200}`)}}))
+	cost := money.MustParseDollars("40")
+	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "reported", []UsageEvent{{Source: "shutdown", DedupKey: "total", Model: "copilot", Cost: &cost, CostSource: CopilotReportedCostSource, CostStatus: "exact", OccurredAt: start.AddDate(0, 0, 1).Format(time.RFC3339)}}))
+	day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: start, Now: start.AddDate(0, 0, 2)})
+	require.NoError(t, err)
+	assert.Equal(t, int64(200), day.Hours[1].Usage.Totals.InputTokens)
+	require.Len(t, day.Hours[1].Usage.ByModel, 1)
+	assert.Equal(t, "model-b", day.Hours[1].Usage.ByModel[0].Key)
+}
+
 func TestReportingDigestReportedSessionPartialDayByMachine(t *testing.T) {
 	d := testDB(t)
 	require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), "local"))
