@@ -21,8 +21,8 @@ import (
 
 func TestLookupAutostartCollectsLaterSessions(t *testing.T) {
 	for _, tc := range []struct {
-		name, mode                                                                  string
-		archiveOnly, collecting, sameVersion, noAutostart, legacy, badConfig, fresh bool
+		name, mode                                                                            string
+		archiveOnly, collecting, sameVersion, noAutostart, legacy, badConfig, fresh, zeroIdle bool
 	}{
 		{name: "new", collecting: true},
 		{name: "temporary", mode: "background", collecting: true},
@@ -30,6 +30,8 @@ func TestLookupAutostartCollectsLaterSessions(t *testing.T) {
 		{name: "temporary-same-version-fresh", mode: "background", collecting: true, sameVersion: true, fresh: true},
 		{name: "persistent", mode: "foreground"},
 		{name: "persistent-same-version", mode: "foreground", sameVersion: true},
+		{name: "background-idle-zero-same-version", mode: "background", sameVersion: true, zeroIdle: true},
+		{name: "background-idle-zero-older-version", mode: "background", zeroIdle: true},
 		{name: "archive-only-same-version", mode: "background", archiveOnly: true, sameVersion: true},
 		{name: "archive-only-invalid-config", mode: "background", archiveOnly: true, sameVersion: true, badConfig: true},
 		{name: "legacy-same-version", mode: "foreground", sameVersion: true, legacy: true},
@@ -41,7 +43,11 @@ func TestLookupAutostartCollectsLaterSessions(t *testing.T) {
 			_, dataDir := isolateServeTestHome(t)
 			t.Setenv("AGENTSVIEW_NO_DAEMON", "")
 			require.NoError(t, os.MkdirAll(dataDir, 0o700))
-			require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte("host = '127.0.0.1'\nport = 0\nno_browser = true\n"), 0o600))
+			configText := "host = '127.0.0.1'\nport = 0\nno_browser = true\n"
+			if tc.zeroIdle {
+				configText += "daemon_idle_timeout = '0s'\n"
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config.toml"), []byte(configText), 0o600))
 			cfg, err := config.Load(nil)
 			require.NoError(t, err)
 			require.NoError(t, os.MkdirAll(filepath.Join(cfg.AgentDirs[parser.AgentClaude][0], "-home-proj0"), 0o700))
@@ -62,6 +68,11 @@ func TestLookupAutostartCollectsLaterSessions(t *testing.T) {
 			if tc.mode != "" {
 				startRestartFixture(t, dataDir, tc.mode, "--no-sync")
 				old = waitForRestartRuntime(t, dataDir)
+				if tc.zeroIdle {
+					assert.False(t, old.Persistent)
+					require.NotNil(t, old.IdleTimeout)
+					assert.Zero(t, *old.IdleTimeout)
+				}
 				if !tc.sameVersion || tc.legacy {
 					record := old.Record
 					if !tc.sameVersion {

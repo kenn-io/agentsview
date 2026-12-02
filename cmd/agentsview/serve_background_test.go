@@ -2139,7 +2139,11 @@ func testEnsureBackgroundServePreservesLaunchOptions(t *testing.T, persistent, e
 	t.Helper()
 	dir := runtimeTestDir(t)
 	host, port := testPingServer(t)
-	_, err := WriteDaemonRuntimeWithAuthAndNoSync(&daemonLifetime{Persistent: persistent},
+	idleTimeout := time.Minute
+	if persistent {
+		idleTimeout = 0
+	}
+	_, err := WriteDaemonRuntimeWithAuthAndNoSync(&daemonLifetime{Persistent: persistent, IdleTimeout: idleTimeout},
 		dir, host, port, "1.0.0", "", false, false, true, nil,
 	)
 	require.NoError(t, err)
@@ -3049,4 +3053,20 @@ func TestBackgroundServeSelectsLaunchLifetime(t *testing.T) {
 			assert.True(t, launched)
 		})
 	}
+}
+
+func TestEnsureBackgroundServeLookupWaitsForLaunchOwner(t *testing.T) {
+	dir := runtimeTestDir(t)
+	host, port := testPingServer(t)
+	setTestVersion(t, "1.1.0")
+	_, err := WriteDaemonRuntimeWithAuthAndNoSync(&daemonLifetime{IdleTimeout: time.Minute}, dir, host, port, "1.1.0", "", false, false, true, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { RemoveDaemonRuntime(dir) })
+	lock, ok := acquireBackgroundLaunchLock(dir)
+	require.True(t, ok)
+	t.Cleanup(func() { _ = lock.Unlock() })
+	cfg := config.Config{DataDir: dir, DBPath: filepath.Join(dir, "sessions.db"), CollectOnNoSync: true}
+	rt, err := ensureBackgroundServe(t.Context(), &cfg, time.Second, true)
+	require.ErrorContains(t, err, "already in progress")
+	assert.Nil(t, rt)
 }

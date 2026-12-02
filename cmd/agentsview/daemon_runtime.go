@@ -84,7 +84,7 @@ type DaemonRuntime struct {
 }
 
 func (rt *DaemonRuntime) temporary() bool {
-	return !rt.Persistent && rt.IdleTimeout != nil
+	return !rt.Persistent && rt.IdleTimeout != nil && *rt.IdleTimeout > 0
 }
 
 type daemonRuntimeStore struct {

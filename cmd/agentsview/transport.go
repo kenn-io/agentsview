@@ -290,7 +290,7 @@ func ensureTransportContext(
 	if tr.Mode == transportHTTP {
 		if allowReplacement && (intent == transportIntentRead ||
 			intent == transportIntentArchiveWrite) &&
-			(shouldReplaceDaemonRuntime(tr.Runtime, version) ||
+			((autostartDisabled && shouldReplaceDaemonRuntime(tr.Runtime, version)) ||
 				(!autostartDisabled && shouldReplaceForLookup(ctx, cfg, tr.Runtime))) {
 			if autostartDisabled {
 				if intent == transportIntentRead {
