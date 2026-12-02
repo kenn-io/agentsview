@@ -1,7 +1,7 @@
 {
-  "version": 199,
+  "version": 200,
   "bump": true,
-  "digest": "ed4ff21eba5d6c38371233451c98f33a2b4d97b824fb8097c8432250ff5b309c",
+  "digest": "1ec2ccb5f9612ca27b90b3ae444a64e605e732581211550c4b34866d2ec727a7",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "a78a35821ddca790da949aadc0217d71c285fad5d3e90496e2f3613f61b1cc6d"
@@ -10,15 +10,18 @@
       "T-019ca26f-aaaa-bbbb-cccc-dddddddddddd.json": "997198d49f97d402e930f18b3212587ab4d3d92b8d2459733a518cb46ace2451"
     },
     "antigravity": {
-      "conversations/aaaa1111-bbbb-cccc-dddd-eeeeeeeeeeee.db": "57f4ac1f43bb85c09b2a12cec910970dbd935645047c53c9a933c7998c555cda",
+      "conversations/aaaa1111-bbbb-cccc-dddd-eeeeeeeeeeee.db": "66a9e3a194fd2b8b23d1b57d86372425b25b95782757e6c3abf6c62b75e1bdfd",
       "conversations/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.db": "45a5a4ae3b318aacaa19f3b78cfb0713e4182c1073506f20d862a824e87b68c7",
-      "conversations/cccccccc-dddd-eeee-ffff-000000000000.db": "9a6364d2718fe2b13033e6a213c497d1eed8222a3498a325d31a72bfc807271d"
+      "conversations/cccccccc-dddd-eeee-ffff-000000000000.db": "9a6364d2718fe2b13033e6a213c497d1eed8222a3498a325d31a72bfc807271d",
+      "conversations/ffffffff-0000-1111-2222-333333333333.db": "bd3adf4271d2e736bb6b893ed05333f1f4946643e1d6c44d89681f9aeebc3d1f"
     },
     "antigravity-cli": {
-      "conversations/aaaa1111-bbbb-cccc-dddd-eeeeeeeeeeee.db": "620833a9f2837afa5574be3900d4e290c6d2114c15b8bdd084e724f0c1fa074e",
-      "conversations/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.db": "cbcc1a6aaa365cd2b4548d4ad27f0bfcccd0b8d4edb9a580f74249c2ae86528c",
-      "conversations/bbbbbbbb-cccc-dddd-eeee-ffffffffffff.db": "ae7d14bda562f3e0ab6a435dafbb37991999167051cf657ceb4dc9ce39475def",
-      "conversations/cccccccc-dddd-eeee-ffff-000000000000.db": "adb1c691380a07157178c13f45566537921fa2ce4054cb5866d44880b8014d88",
+      "conversations/aaaa1111-bbbb-cccc-dddd-eeeeeeeeeeee.db": "7cdb19f28796e737c737e251376f31d1ef15b4718be247896f63bac12646990c",
+      "conversations/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.db": "34447cc4b91827184288bd730d7220c4da4183bcc5689c80be0521c61958bf07",
+      "conversations/bbbbbbbb-cccc-dddd-eeee-ffffffffffff.db": "84b111d48b7cc706a19c5b99a062ee8bedd1935135731f775f310a02d9856249",
+      "conversations/cccccccc-dddd-eeee-ffff-000000000000.db": "08b89f4515fcdc2266c0ab4142387164b26c4110f132da81f6d792f6e4288a66",
+      "conversations/dddddddd-eeee-ffff-0000-111111111111.db": "269c3f49a15622a58c4eb3d072d197840adc17e1eac70b5a5c3045e08be67850",
+      "conversations/ffffffff-0000-1111-2222-333333333333.db": "6c9bf39eddab377a055ed38e43c3ac997cf3028b124ea1a7cd6224d2eb078a28",
       "implicit/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.pb": "75503fa6e29b4c41841cc67ad15599ac683af700f4ca04d9d8bfd6b4c6799875"
     },
     "augure-code": {
