@@ -737,7 +737,10 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // tool output, are filled from the brain transcript, and tool output is
 // stored as the result of the call that produced it. Re-parse Antigravity
 // sources in place; source and session identities are unchanged.)
-const dataVersion = 199
+// (200: drop skill names that came from unexpanded shell variables, version
+// folders, and Nix store hashes. Re-parse every provider that infers skills
+// from SKILL.md reads in place; source and session identities are unchanged.)
+const dataVersion = 200
 
 const archiveOnlyVersionBase = 1 << 20
 
