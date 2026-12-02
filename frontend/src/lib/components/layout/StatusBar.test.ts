@@ -87,6 +87,9 @@ describe("StatusBar", () => {
     sync.remoteHosts = [{ host: "gamma", last_error: "", last_sync: "2026-04-08T04:59:00Z" }];
     await tick();
     expect(document.querySelector(".remote-sync-error")).toBeNull();
+    sync.remoteHosts = [{ host: "alpha", last_error: "again", last_sync: "" }];
+    await tick();
+    expect(document.querySelector(".remote-sync-detail")).toBeNull();
     await unmount(component);
   });
 

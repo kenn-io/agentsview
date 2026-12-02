@@ -213,14 +213,16 @@ func (s *Server) humaSyncStatus(
 	if local, ok := s.db.(*db.DB); ok {
 		hosts := make([]string, 0, len(s.cfg.RemoteHosts))
 		for _, host := range s.cfg.RemoteHosts {
-			hosts = append(hosts, host.Host)
+			if strings.TrimSpace(host.Host) != "" {
+				hosts = append(hosts, host.Host)
+			}
 		}
-		statuses, err := local.RemoteSyncStatuses(ctx, hosts)
+		statuses, err := local.RemoteSyncStatuses(ctx)
 		if err != nil {
 			return nil, internalError("reading remote sync status", err)
 		}
 		for _, host := range hosts {
-			status := statuses[host]
+			status := statuses[strings.TrimSpace(host)]
 			remoteHosts = append(remoteHosts, remoteHostStatus{Host: host, LastSync: status.LastSync, LastError: status.LastError})
 		}
 	}

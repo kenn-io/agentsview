@@ -101,6 +101,9 @@
   let openRemote = $derived(
     failedRemoteHosts.find((host) => host.host === openRemoteHost) ?? null,
   );
+  $effect(() => {
+    if (openRemoteHost && !openRemote) openRemoteHost = null;
+  });
 
   function toggleRemoteHost(host: string): void {
     openRemoteHost = openRemoteHost === host ? null : host;

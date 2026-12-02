@@ -3025,10 +3025,13 @@ func TestSyncStatusRemoteHosts(t *testing.T) {
 	require.Empty(t, read().RemoteHosts[0].LastError)
 }
 
-func TestSyncStatusReportsRemoteStatusReadFailure(t *testing.T) {
+func TestSyncStatusSkipsBlankRemoteHost(t *testing.T) {
 	f := newSyncRouteFixture(t, withRemoteHosts(config.RemoteHost{Host: "alpha"}, config.RemoteHost{Host: ""}))
 	require.NoError(t, f.db.RecordRemoteSyncOutcome(t.Context(), "alpha", time.Now(), "failed"))
 	response := httptest.NewRecorder()
 	f.handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "http://127.0.0.1:0/api/v1/sync/status", nil))
-	require.Equal(t, http.StatusInternalServerError, response.Code)
+	require.Equal(t, http.StatusOK, response.Code)
+	var status syncStatusResponse
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &status))
+	require.Equal(t, []remoteHostStatus{{Host: "alpha", LastError: "failed"}}, status.RemoteHosts)
 }

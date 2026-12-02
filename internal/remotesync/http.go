@@ -85,6 +85,7 @@ func (e *PreparedCleanupError) RetryCleanup() error {
 }
 
 func (hs RemoteSync) Run(ctx context.Context) (stats SyncStats, err error) {
+	defer func() { hs.recordOutcome(ctx, err) }()
 	prepare := hs.Prepare
 	if hs.runPrepare != nil {
 		prepare = hs.runPrepare
@@ -121,7 +122,7 @@ func (hs RemoteSync) recordOutcome(ctx context.Context, err error) {
 		summary = FailureSummary(err)
 	}
 	// The pass can finish with a deadline; record its outcome after that deadline.
-	recordCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if recordErr := hs.DB.RecordRemoteSyncOutcome(recordCtx, hs.Host, time.Now(), summary); recordErr != nil {
 		log.Printf("remote sync status for %s: %v", hs.Host, recordErr)

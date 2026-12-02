@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/url"
@@ -113,6 +114,12 @@ func FailureSummary(err error) string {
 			"that the remote host is reachable and the url is correct"
 	}
 
+	if errors.Is(err, fs.ErrPermission) {
+		return "remote sync failed: permission denied writing the local archive"
+	}
+	if errors.Is(err, syscall.ENOSPC) {
+		return "remote sync failed: disk is full"
+	}
 	return generic
 }
 

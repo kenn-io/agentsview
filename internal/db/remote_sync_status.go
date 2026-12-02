@@ -2,7 +2,6 @@ package db
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -22,11 +21,12 @@ func (db *DB) RecordRemoteSyncOutcome(ctx context.Context, host string, at time.
 	if err := db.requireWritable(); err != nil {
 		return err
 	}
-	okKey, err := remoteHostMetadataKey(remoteSyncOKPrefix, host, "remote sync host is empty")
-	if err != nil {
-		return err
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return fmt.Errorf("remote sync host is empty")
 	}
-	errorKey := remoteSyncErrorPrefix + strings.TrimPrefix(okKey, remoteSyncOKPrefix)
+	okKey := remoteSyncOKPrefix + host
+	errorKey := remoteSyncErrorPrefix + host
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	tx, err := db.getWriter().BeginTx(ctx, nil)
@@ -48,29 +48,10 @@ func (db *DB) RecordRemoteSyncOutcome(ctx context.Context, host string, at time.
 	return tx.Commit()
 }
 
-// RemoteSyncStatuses returns the recorded state for the requested hosts.
-func (db *DB) RemoteSyncStatuses(ctx context.Context, hosts []string) (map[string]RemoteSyncStatus, error) {
-	statuses := make(map[string]RemoteSyncStatus, len(hosts))
-	keys := make([]string, 0, len(hosts)*2)
-	keyHosts := make(map[string][]string, len(hosts)*2)
-	for _, host := range hosts {
-		okKey, err := remoteHostMetadataKey(remoteSyncOKPrefix, host, "remote sync host is empty")
-		if err != nil {
-			return nil, err
-		}
-		for _, key := range []string{okKey, remoteSyncErrorPrefix + strings.TrimPrefix(okKey, remoteSyncOKPrefix)} {
-			keys = append(keys, key)
-			keyHosts[key] = append(keyHosts[key], host)
-		}
-	}
-	if len(keys) == 0 {
-		return statuses, nil
-	}
-	encoded, err := json.Marshal(keys)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := db.getReader().QueryContext(ctx, `SELECT key, value FROM archive_metadata WHERE key IN (SELECT value FROM json_each(?))`, string(encoded))
+// RemoteSyncStatuses returns all recorded remote host states.
+func (db *DB) RemoteSyncStatuses(ctx context.Context) (map[string]RemoteSyncStatus, error) {
+	statuses := make(map[string]RemoteSyncStatus)
+	rows, err := db.getReader().QueryContext(ctx, `SELECT key, value FROM archive_metadata WHERE key GLOB 'remote_sync_ok:*' OR key GLOB 'remote_sync_error:*'`)
 	if err != nil {
 		return nil, err
 	}
@@ -80,15 +61,18 @@ func (db *DB) RemoteSyncStatuses(ctx context.Context, hosts []string) (map[strin
 		if err := rows.Scan(&key, &value); err != nil {
 			return nil, err
 		}
-		for _, host := range keyHosts[key] {
-			status := statuses[host]
-			if strings.HasPrefix(key, remoteSyncOKPrefix) {
-				status.LastSync = value
-			} else {
-				status.LastError = value
-			}
-			statuses[host] = status
+		prefix := remoteSyncErrorPrefix
+		if strings.HasPrefix(key, remoteSyncOKPrefix) {
+			prefix = remoteSyncOKPrefix
 		}
+		host := strings.TrimPrefix(key, prefix)
+		status := statuses[host]
+		if prefix == remoteSyncOKPrefix {
+			status.LastSync = value
+		} else {
+			status.LastError = value
+		}
+		statuses[host] = status
 	}
 	return statuses, rows.Err()
 }
