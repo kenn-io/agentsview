@@ -44,7 +44,9 @@ func PrepareLocalSource(
 	sourcePaths := []string{storedPath}
 	if len(members) > 1 && storedPath == manifest.Manifest.SourceKey {
 		sourcePaths = nil
-		clientRoot, separator := clientSourceRoot(manifest.Manifest.SourceKey, manifestPrimaryEntry(manifest))
+		// Only Claude continuations have several members, so a source key
+		// directly under the filesystem root keeps meaning "no original root".
+		clientRoot, separator := clientSourceRoot(manifest.Manifest.SourceKey, manifestPrimaryEntry(manifest), false)
 		if clientRoot == "" {
 			return LocalSource{}, errors.New("continuation source has no original root")
 		}

@@ -15,17 +15,22 @@ import (
 	"go.kenn.io/agentsview/internal/rawsync"
 )
 
-// downgradeToVersionNine strips what version 10 added so the next Open
-// replays that migration against otherwise current state.
-func downgradeToVersionNine(t *testing.T, store *Store) {
+// downgradeToVersionNine strips schema changes after version 9 and returns a
+// transport snapshot with the legacy manifest metadata values.
+func downgradeToVersionNine(t *testing.T, store *Store) map[string][]string {
 	t.Helper()
+	transport := checkpointRows(t, store.db)
 	for _, statement := range []string{
 		`DROP INDEX raw_source_base_objects_object_idx`,
+		`ALTER TABLE outbox_generations DROP COLUMN root_aliases_json`,
+		`ALTER TABLE outbox_generations DROP COLUMN manifest_schema_version`,
+		`ALTER TABLE raw_sources DROP COLUMN head_root_aliases_json`,
 		`PRAGMA user_version = 9`,
 	} {
 		_, err := store.db.ExecContext(t.Context(), statement)
 		require.NoError(t, err)
 	}
+	return transport
 }
 
 // openCheckpointForTest closes the store when the test ends. Close is
@@ -284,12 +289,11 @@ func TestVersionNineUpgradePreservesTransportState(t *testing.T) {
 	}
 	acknowledgeNextTestGeneration(t, store, receipt)
 	queued := commitTestGeneration(t, store, 2, root, "source-queued", "", pending)
-	before := checkpointRows(t, store.db)
+	before := downgradeToVersionNine(t, store)
 	require.NotEmpty(t, before["raw_source_base_objects"])
 	require.NotEmpty(t, before["outbox_entry_objects"])
 	require.NotEmpty(t, before["backfill_runs"])
 
-	downgradeToVersionNine(t, store)
 	require.NoError(t, store.Close())
 	store = openCheckpointForTest(t, path)
 
@@ -305,11 +309,31 @@ func TestVersionNineUpgradePreservesTransportState(t *testing.T) {
 	assert.Equal(t, receipt.Receipt, head.Receipt)
 	assert.Equal(t, receipt.Generation, head.Generation)
 	assert.FileExists(t, store.ObjectPath(pending))
+	legacy, found, err := store.FinalizeNextManifest(t.Context(), "device-a")
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, 1, legacy.SchemaVersion)
 	next := rawsync.CommitResult{
 		ManifestID: validCheckpointDigest(5), Receipt: validCheckpointDigest(6),
 		Generation: 1, Created: true,
 	}
 	assert.Equal(t, queued.CaptureID, acknowledgeNextTestGeneration(t, store, next))
+
+	// The upgraded checkpoint stores root aliases for a new generation and
+	// finalizes it as a version 2 manifest that carries them.
+	aliasedObject := rawsync.ObjectRef{SHA256: validCheckpointDigest(7), Length: 1}
+	installOutboxTestObject(t, store, aliasedObject, []byte("r"))
+	aliased := testCapturedGeneration(3, root, "", aliasedObject)
+	aliased.Source.SourceKey = "source-aliased"
+	aliased.RootAliases = []string{"/configured/alias"}
+	reservation, err := store.ReserveSourceCapture(t.Context(), aliased.Source, 2048)
+	require.NoError(t, err)
+	require.NoError(t, store.CommitCapture(t.Context(), reservation.ID, aliased))
+	withAliases, found, err := store.FinalizeNextManifest(t.Context(), "device-a")
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, []string{"/configured/alias"}, withAliases.RootAliases)
+	assert.Equal(t, 2, withAliases.SchemaVersion)
 }
 
 func TestFreshAndUpgradedCheckpointsDefineTheSameIndexesAndTriggers(t *testing.T) {
