@@ -687,14 +687,13 @@ pricing view, and archive-scoped project keys.
 
 Before reading the archive, the export asks a running daemon for one complete
 pass over the local session folders, including folders the daemon polls. It
-waits up to two seconds for that pass, including any time spent waiting for a
-daemon that is still starting. If the pass cannot finish in time, the command
-exits with code 69, prints no JSON, and reports that the local archive is not
+waits up to two seconds for that pass. If the pass cannot finish in time, the
+command exits with code 69, prints no JSON, and reports that the local archive is not
 current; retry a few seconds later for a large backlog. Attached archives import
-in the same pass, and an unreachable one makes the export fail. If the daemon is
-older than the CLI, restart it after the upgrade; if it is newer, upgrade the
-CLI. With automatic collection disabled or no writable daemon running, the
-export reads the saved archive.
+in the same pass, and an unreachable one makes the export fail. A daemon that
+is starting or incompatible also makes the export fail. With automatic
+collection disabled or no writable daemon running, the export reads the saved
+archive.
 
 Costs use reported charges when available and catalog estimates otherwise.
 Estimates come from the pricing catalog visible at export time, not the catalog

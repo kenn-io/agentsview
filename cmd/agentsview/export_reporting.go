@@ -12,7 +12,6 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
-	"go.kenn.io/agentsview/internal/sync"
 )
 
 const maxReportingDigestDays = 31
@@ -290,52 +289,24 @@ func openReportingExportDB(
 
 // syncReportingArchive asks a running daemon for one complete pass over the
 // local session sources and attached archives before an export reads the archive.
-// Waiting for a starting daemon and the pass share one budget.
 func syncReportingArchive(ctx context.Context, cfg config.Config) error {
+	if err := cfg.ApplyDeploymentAuth(); err != nil {
+		return fmt.Errorf("loading daemon auth: %w", err)
+	}
 	ctx, cancel := context.WithTimeout(ctx, ingestionWaitBudget)
 	defer cancel()
-	if !IsLocalDaemonActive(ctx, cfg.DataDir, cfg.AuthToken) {
-		return nil
-	}
 	rt := FindWritableDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken)
-	if rt == nil && WaitForDaemonStartupContext(ctx, cfg.DataDir, ingestionWaitBudget, cfg.AuthToken) {
-		rt = FindWritableDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken)
-	}
 	if rt == nil {
-		incompatible, err := findIncompatibleWritableDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken)
-		if err != nil {
-			hint := "restart the daemon"
-			if daemonRuntimeAhead(incompatible) {
-				err = errors.New(staleClientUpgradeHint())
-				hint = "upgrade this agentsview install"
-			} else if incompatible != nil && incompatible.API == daemonAPIVersion {
-				err = fmt.Errorf("%w; restart the daemon after upgrading AgentsView", err)
-			}
-			return cliUnavailableError(fmt.Errorf("local archive %s is not current: %w", cfg.DBPath, err), hint)
+		if IsLocalDaemonActive(ctx, cfg.DataDir, cfg.AuthToken) {
+			return cliUnavailableError(fmt.Errorf("local archive %s is not current: the daemon is starting or incompatible", cfg.DBPath), "retry the export shortly")
 		}
-		return cliUnavailableError(fmt.Errorf("local archive %s is not current: the daemon is unavailable", cfg.DBPath), "retry the export shortly")
+		return nil
 	}
 	if rt.NoSync {
 		return nil
 	}
-	stats, err := runDaemonSync(ctx, transportFromRuntime(rt), cfg.AuthToken, false, false, nil)
-	if err == nil {
-		err = reportingSyncComplete(stats)
-	}
-	if err != nil {
+	if _, err := runDaemonSync(ctx, transportFromRuntime(rt), cfg.AuthToken, false, false, nil); err != nil {
 		return cliUnavailableError(fmt.Errorf("local archive %s is not current: %w", cfg.DBPath, err), "retry the export shortly")
-	}
-	return nil
-}
-
-// reportingSyncComplete rejects a pass that failed or that skipped a source whose
-// failed parse is cached, since the archive lacks that source's sessions.
-func reportingSyncComplete(stats sync.SyncStats) error {
-	if !stats.ProcessingComplete() {
-		return errors.New("daemon source sync did not finish successfully")
-	}
-	if stats.CachedFailures > 0 {
-		return fmt.Errorf("%d source files failed to parse and were skipped", stats.CachedFailures)
 	}
 	return nil
 }

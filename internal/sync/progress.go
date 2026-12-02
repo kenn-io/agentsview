@@ -67,11 +67,10 @@ type SyncResult struct {
 // produced at least one session — used by ResyncAll to compare
 // against Failed on the same unit.
 type SyncStats struct {
-	TotalSessions  int `json:"total_sessions"`
-	Synced         int `json:"synced"`
-	Skipped        int `json:"skipped"`
-	Failed         int `json:"failed"`
-	CachedFailures int `json:"cached_failures,omitempty"`
+	TotalSessions int `json:"total_sessions"`
+	Synced        int `json:"synced"`
+	Skipped       int `json:"skipped"`
+	Failed        int `json:"failed"`
 	// Deferred counts provider results retained for a later retry. It is
 	// run-local completion state, not a durable or API field.
 	Deferred       int      `json:"-"`

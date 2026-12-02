@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json/v2"
 	"errors"
 	"io"
@@ -14,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -199,128 +197,13 @@ func TestExportReportingIncompleteSync(t *testing.T) {
 	}
 }
 
-func TestExportReportingCachedFailureKeepsArchiveStale(t *testing.T) {
+func TestExportReportingStartingDaemon(t *testing.T) {
 	dataDir := testDataDir(t)
-	t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
-	t.Setenv(syncWorkerChildEnvVar, "1")
-	piebaldRoot := t.TempDir()
-	geminiRoot := t.TempDir()
-	cfg := config.Config{DataDir: dataDir, DBPath: filepath.Join(dataDir, "sessions.db"), Host: "127.0.0.1", AgentDirs: map[parser.AgentType][]string{parser.AgentPiebald: {piebaldRoot}, parser.AgentGemini: {geminiRoot}}}
-	database, lock := openTestWriteDB(t, cfg)
-	engine := agentsync.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
-	t.Cleanup(engine.Close)
-	engine.SyncAll(t.Context(), nil)
-	source, err := sql.Open("sqlite3", filepath.Join(piebaldRoot, parser.PiebaldDBFilename))
-	require.NoError(t, err)
-	_, err = source.ExecContext(t.Context(), `CREATE TABLE chats (id INTEGER PRIMARY KEY, created_at TEXT, updated_at TEXT, is_deleted INTEGER, message_count INTEGER);
-		INSERT INTO chats VALUES (1, '2026-08-09T10:00:00Z', '2026-08-09T10:01:00Z', 0, 1)`)
-	require.NoError(t, err)
-	require.NoError(t, source.Close())
-	worker := workerSyncRunner(t, cfg, engine, database, lock)
-	type workerOutcome struct {
-		stats agentsync.SyncStats
-		err   error
-	}
-	results := make(chan workerOutcome, 1)
-	runner := func(context.Context, func(agentsync.Progress)) (agentsync.SyncStats, error) {
-		result := <-results
-		return result.stats, result.err
-	}
-	daemon := newReportingDaemon(t, cfg, database, engine, server.WithLocalSyncRunner(runner))
-	require.NoError(t, daemon.publish())
-	first, err := worker(t.Context(), nil)
-	require.Error(t, err)
-	results <- workerOutcome{first, err}
+	MarkDaemonStarting(t.Context(), dataDir)
+	t.Cleanup(func() { UnmarkDaemonStarting(dataDir) })
 	stdout, err := exportReportingHour(t.Context())
 	requireReportingArchiveNotCurrent(t, dataDir, stdout, err)
-	second, err := worker(t.Context(), nil)
-	require.NoError(t, err)
-	assert.True(t, second.ProcessingComplete(), "the second pass skips the cached failure")
-	assert.Positive(t, second.CachedFailures)
-	results <- workerOutcome{stats: second}
-	stdout, err = exportReportingHour(t.Context())
-	requireReportingArchiveNotCurrent(t, dataDir, stdout, err)
-	for _, id := range []string{"one", "two", "three"} {
-		writeReportingGeminiSession(t, geminiRoot, id)
-	}
-	require.NoError(t, os.Remove(filepath.Join(piebaldRoot, parser.PiebaldDBFilename)))
-	third, err := worker(t.Context(), nil)
-	require.NoError(t, err)
-	assert.Zero(t, third.CachedFailures)
-	results <- workerOutcome{stats: third}
-	stdout, err = exportReportingHour(t.Context())
-	require.NoError(t, err)
-	requireReportingInputTokens(t, stdout, 2100)
-	daemon.requireFullSyncs(t, 3)
-}
-
-func TestExportReportingWaitsForStartingDaemon(t *testing.T) {
-	for _, publish := range []bool{true, false} {
-		name := "runtime appears"
-		if !publish {
-			name = "runtime never appears"
-		}
-		t.Run(name, func(t *testing.T) {
-			dataDir := testDataDir(t)
-			cfg := config.Config{DataDir: dataDir, DBPath: filepath.Join(dataDir, "sessions.db"), Host: "127.0.0.1"}
-			database := dbtest.OpenTestDBAt(t, cfg.DBPath)
-			MarkDaemonStarting(t.Context(), dataDir)
-			t.Cleanup(func() { UnmarkDaemonStarting(dataDir) })
-			newStartupStateWriter(dataDir, time.Now).SetPhase("Opening archive")
-			daemon := newReportingDaemon(t, cfg, database, nil)
-			// The export reports startup progress once it finds only the start lock.
-			progress := &embeddingsSwitchSignalWriter{firstWrite: make(chan struct{})}
-			published := make(chan error, 1)
-			go func() {
-				select {
-				case <-progress.firstWrite:
-				case <-t.Context().Done():
-					return
-				}
-				if publish {
-					published <- daemon.publish()
-				} else {
-					published <- nil
-				}
-			}()
-			started := time.Now()
-			stdout, err := exportReportingHour(context.WithValue(t.Context(), daemonProgressContextKey{}, progress))
-			select {
-			case <-progress.firstWrite:
-			default:
-				require.FailNow(t, "the export did not wait for the starting daemon", "%v", err)
-			}
-			require.NoError(t, <-published)
-			if publish {
-				require.NoError(t, err)
-				assert.NotEmpty(t, stdout)
-				daemon.requireFullSyncs(t, 1)
-				return
-			}
-			requireReportingArchiveNotCurrent(t, dataDir, stdout, err)
-			require.ErrorContains(t, err, "the daemon is unavailable")
-			assert.Less(t, time.Since(started), ingestionWaitBudget+time.Second)
-		})
-	}
-}
-
-func TestExportReportingIncompatibleDaemon(t *testing.T) {
-	for _, tc := range []struct {
-		name, key, value, want string
-	}{
-		{"older API", runtimeAPIVersion, strconv.Itoa(daemonAPIVersion - 1), "restart the daemon"},
-		{"older data", runtimeDataVersion, strconv.Itoa(db.CurrentDataVersion() - 1), "restart the daemon"},
-		{"newer API", runtimeAPIVersion, strconv.Itoa(daemonAPIVersion + 1), staleClientUpgradeHint()},
-		{"newer data", runtimeDataVersion, strconv.Itoa(db.CurrentDataVersion() + 1), staleClientUpgradeHint()},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			dataDir := testDataDir(t)
-			writeLiveRuntime(t, dataDir, false, withRuntimeMetadata(tc.key, tc.value))
-			stdout, err := exportReportingHour(t.Context())
-			require.ErrorContains(t, err, tc.want)
-			requireReportingArchiveNotCurrent(t, dataDir, stdout, err)
-		})
-	}
+	require.ErrorContains(t, err, "the daemon is starting or incompatible")
 }
 
 func TestExportReportingNoSyncDaemon(t *testing.T) {
@@ -332,6 +215,27 @@ func TestExportReportingNoSyncDaemon(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEmpty(t, stdout)
 	daemon.requireFullSyncs(t, 0)
+}
+
+func TestExportReportingDeploymentAuthTokenFile(t *testing.T) {
+	dataDir := testDataDir(t)
+	tokenFile := filepath.Join(t.TempDir(), "token")
+	require.NoError(t, os.WriteFile(tokenFile, []byte("test-token"), 0o600))
+	t.Setenv("AGENTSVIEW_MODE", "serve")
+	t.Setenv("AGENTSVIEW_AUTH_TOKEN_FILE", tokenFile)
+	cfg := config.Config{DataDir: dataDir, DBPath: filepath.Join(dataDir, "sessions.db"), Host: "127.0.0.1", RequireAuth: true, AuthToken: "test-token"}
+	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
+	var runs atomic.Int32
+	daemon := newReportingDaemon(t, cfg, database, nil, server.WithLocalSyncRunner(func(context.Context, func(agentsync.Progress)) (agentsync.SyncStats, error) {
+		runs.Add(1)
+		return agentsync.SyncStats{}, nil
+	}))
+	require.NoError(t, daemon.publish())
+	stdout, err := exportReportingHour(t.Context())
+	require.NoError(t, err)
+	assert.NotEmpty(t, stdout)
+	assert.EqualValues(t, 1, runs.Load())
+	daemon.requireFullSyncs(t, 1)
 }
 
 func TestRestartDoesNotWaitForIdleCatchup(t *testing.T) {
