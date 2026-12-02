@@ -175,6 +175,21 @@ func TestSourceExclusionCursorStore(t *testing.T) {
 	assert.Nil(t, session)
 }
 
+func TestSourceExclusionClaudeJournalName(t *testing.T) {
+	t.Parallel()
+	env := &testEnv{db: dbtest.OpenTestDB(t), claudeDir: t.TempDir()}
+	env.engine = sync.NewEngine(t.Context(), env.db, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {env.claudeDir}}, Machine: "local", ExcludeSourcePatterns: []string{"one.jsonl-wal"}})
+	t.Cleanup(env.engine.Close)
+	content := testjsonl.NewSessionBuilder().AddClaudeUser(tsEarly, "Hello", "/workspace").AddClaudeAssistant(tsEarlyS5, "ok").String()
+	path := env.writeClaudeSessionForProject(t, "/workspace", "one.jsonl", content)
+	env.writeClaudeSessionForProject(t, "/workspace", "two.jsonl", content)
+	require.NoError(t, os.WriteFile(path+"-wal", []byte("unrelated"), 0o600))
+	stats := env.engine.SyncAll(t.Context(), nil)
+	require.False(t, stats.Aborted)
+	assertSessionMessageCount(t, env.db, "one", 2)
+	assertSessionMessageCount(t, env.db, "two", 2)
+}
+
 func TestSourceExclusionSharedContainer(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()

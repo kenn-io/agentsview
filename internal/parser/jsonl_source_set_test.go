@@ -243,7 +243,7 @@ func TestJSONLScopedDiscoveryRetainsConfiguredSourceIdentity(t *testing.T) {
 	})
 	require.NoError(t, err, "an inaccessible unrequested sibling must not affect the scoped stream")
 	assert.Equal(t, []SourceRef{{
-		Provider: AgentType("filesystem"), Key: "project/child/session.jsonl",
+		Provider: AgentType("filesystem"), ConfiguredRoot: root, Key: "project/child/session.jsonl",
 		DisplayPath: path, FingerprintKey: path,
 		Opaque: JSONLSource{Root: root, Path: path, RelPath: "project/child/session.jsonl"},
 	}}, sources)

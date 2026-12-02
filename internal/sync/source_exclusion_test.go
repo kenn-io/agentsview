@@ -52,6 +52,26 @@ func TestSourceExcluded(t *testing.T) {
 	}
 }
 
+func TestSourceExcludedDatabaseJournals(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		agent    parser.AgentType
+		database string
+	}{
+		{"kiro", parser.AgentKiro, "data.sqlite3"},
+		{"devin", parser.AgentDevin, "sessions.db"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			path := filepath.Join(root, tc.database)
+			require.NoError(t, os.WriteFile(path+"-wal", []byte("journal"), 0o600))
+			engine := &Engine{excludeSourcePatterns: []string{tc.database + "-wal"}}
+			engine.sourceSet.Store(newEngineSources(nil, SourceConfig{AgentDirs: map[parser.AgentType][]string{tc.agent: {root}}}, nil))
+			assert.True(t, engine.sourceExcluded(t.Context(), parser.DiscoveredFile{Path: parser.VirtualSourcePath(path, "session"), Agent: tc.agent}))
+		})
+	}
+}
+
 func TestSourceExcludedFileRoot(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "crush.db")
 	engine := &Engine{excludeSourcePatterns: []string{"crush.db"}}

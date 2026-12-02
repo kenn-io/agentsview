@@ -126,9 +126,12 @@ func (e *Engine) checkSourceExcludedCheap(ctx context.Context, file parser.Disco
 	if sourceShouldExcludeForRoot(e.excludeSourcePatterns, path, root) {
 		return true, nil
 	}
-	for _, sibling := range parser.SQLiteDBJournalPaths(path)[1:] {
-		if e.sourceCompanionMatches(sibling, root) {
-			return true, nil
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".db", ".sqlite", ".sqlite3", ".vscdb":
+		for _, sibling := range parser.SQLiteDBJournalPaths(path)[1:] {
+			if e.sourceCompanionMatches(sibling, root) {
+				return true, nil
+			}
 		}
 	}
 	if file.ProviderSource == nil {
