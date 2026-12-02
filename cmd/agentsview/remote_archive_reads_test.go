@@ -26,7 +26,7 @@ import (
 // report tests cover aggregation and formatting against seeded archives.
 func TestRemoteArchiveCommandsReadOnlyServer(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("secret-file permission policy is not available on Windows")
+		t.Skip("fixture relies on POSIX permission bits Windows does not enforce")
 	}
 	localDir := t.TempDir()
 	isolateAgentHomes(t, localDir)
@@ -266,8 +266,12 @@ func TestRemoteReportSharedSelector(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing-token")
 	env := []string{"AGENTSVIEW_REMOTE_URL=" + saved.URL, "AGENTSVIEW_REMOTE_TOKEN_FILE=" + missing}
 	reports := [][]string{
-		{"usage", "daily"}, {"usage", "statusline"}, {"activity", "report"},
-		{"projects"}, {"health"}, {"stats"},
+		{"usage", "daily"},
+		{"usage", "statusline"},
+		{"activity", "report"},
+		{"projects"},
+		{"health"},
+		{"stats"},
 	}
 	for _, report := range reports {
 		args := append(append([]string{}, report...), "--server-token-file", missing)
@@ -550,8 +554,12 @@ func TestRemoteReportLocalConflictRefusedBeforeDispatch(t *testing.T) {
 	hub, hits := countingHub(t, nil)
 	writeTestConfig(t, dir, "[remote\nurl = '"+hub.URL+"'\n")
 	for _, report := range [][]string{
-		{"usage", "daily"}, {"usage", "statusline"}, {"activity", "report"},
-		{"projects"}, {"health"}, {"stats"},
+		{"usage", "daily"},
+		{"usage", "statusline"},
+		{"activity", "report"},
+		{"projects"},
+		{"health"},
+		{"stats"},
 	} {
 		for _, target := range [][]string{{"--server", hub.URL}, {"--pg"}} {
 			args := append(append(append([]string{}, report...), "--local"), target...)
