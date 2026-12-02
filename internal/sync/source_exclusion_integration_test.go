@@ -1,6 +1,7 @@
 package sync_test
 
 import (
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -63,6 +64,38 @@ func TestSourceExclusionKiroDatabaseWAL(t *testing.T) {
 	assert.Empty(t, stats.Warnings)
 }
 
+func TestSourceExclusionKiroPreservesDatabaseAgainstLegacy(t *testing.T) {
+	for _, pattern := range []string{"data.sqlite3", "data.sqlite3-wal"} {
+		t.Run(pattern, func(t *testing.T) {
+			root := t.TempDir()
+			store := createKiroSQLiteDB(t, root)
+			store.addSession(t, "/workspace", "overlap-session", readKiroSQLiteFixture(t, "overlap_payload.json"), 1779015600000, 1779015610000)
+			writeLegacyKiroSession(t, root, "overlap-session", "older copy")
+			database := dbtest.OpenTestDB(t)
+			config := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentKiro: {root}}, Machine: "local"}
+			allowed := sync.NewEngine(t.Context(), database, config)
+			t.Cleanup(allowed.Close)
+			stats := allowed.SyncAll(t.Context(), nil)
+			require.Zero(t, stats.Failed)
+			before, err := database.GetAllMessages(t.Context(), "kiro:overlap-session")
+			require.NoError(t, err)
+			require.NotEmpty(t, before)
+			if pattern == "data.sqlite3-wal" {
+				_, err = store.db.ExecContext(t.Context(), `PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; UPDATE conversations_v2 SET updated_at=updated_at+1`)
+				require.NoError(t, err)
+			}
+			config.ExcludeSourcePatterns = []string{pattern}
+			excluded := sync.NewEngine(t.Context(), database, config)
+			t.Cleanup(excluded.Close)
+			stats = excluded.SyncAll(t.Context(), nil)
+			assert.Zero(t, stats.Failed)
+			after, err := database.GetAllMessages(t.Context(), "kiro:overlap-session")
+			require.NoError(t, err)
+			assert.Equal(t, before, after)
+		})
+	}
+}
+
 func TestSourceExclusionKiloLegacyMessages(t *testing.T) {
 	root := t.TempDir()
 	for _, id := range []string{"skip", "keep"} {
@@ -107,6 +140,38 @@ func TestSourceExclusionOpenHandsEvents(t *testing.T) {
 			assert.Nil(t, session)
 		})
 	}
+}
+
+func TestSourceExclusionCursorStore(t *testing.T) {
+	root := t.TempDir()
+	projects := filepath.Join(root, "projects")
+	chats := filepath.Join(root, "chats")
+	id := "11111111-2222-4333-8444-555555555555"
+	transcript := filepath.Join(projects, "project", "agent-transcripts", id+".jsonl")
+	store := filepath.Join(chats, "workspace", id, "store.db")
+	require.NoError(t, os.MkdirAll(filepath.Dir(transcript), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Dir(store), 0o755))
+	require.NoError(t, os.WriteFile(transcript, []byte(`{"role":"user","message":{"content":"<user_query>hello</user_query>"}}`+"\n"), 0o600))
+	conn, err := sql.Open("sqlite3", store)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(t.Context(), `CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT); CREATE TABLE blobs (id TEXT PRIMARY KEY, data BLOB);`)
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
+	config := sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCursor: {projects}}, ProviderMetadata: map[parser.AgentType]map[string][]string{parser.AgentCursor: {projects: {chats}}}, Machine: "local"}
+	baseline := dbtest.OpenTestDB(t)
+	allowed := sync.NewEngine(t.Context(), baseline, config)
+	t.Cleanup(allowed.Close)
+	stats := allowed.SyncAll(t.Context(), nil)
+	require.Equal(t, 1, stats.Synced)
+	database := dbtest.OpenTestDB(t)
+	config.ExcludeSourcePatterns = []string{"store.db"}
+	excluded := sync.NewEngine(t.Context(), database, config)
+	t.Cleanup(excluded.Close)
+	stats = excluded.SyncAll(t.Context(), nil)
+	assert.Equal(t, 1, stats.Skipped)
+	session, err := database.GetSession(t.Context(), "cursor:"+id)
+	require.NoError(t, err)
+	assert.Nil(t, session)
 }
 
 func TestSourceExclusionSharedContainer(t *testing.T) {

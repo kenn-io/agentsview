@@ -697,6 +697,13 @@ func (e *Engine) processProviderFile(
 			return processResult{skip: true, suppressPresenceSweep: true, sourceExcluded: true}, true
 		}
 	}
+	if file.Agent == parser.AgentKiro && !parser.IsKiroSQLiteSource(source) && source.Key != "" {
+		id := applyIDPrefixToID(e.idPrefix, "kiro:"+source.Key)
+		stored := e.db.GetSessionFilePath(ctx, id)
+		if _, _, ok := parseKiroSQLiteVirtualPath(stored); ok && e.sourceExcluded(ctx, parser.DiscoveredFile{Agent: file.Agent, Path: stored}) {
+			return processResult{skip: true, suppressPresenceSweep: true, sourceExcluded: true}, true
+		}
+	}
 	excluded, err := e.checkSourceExcludedContent(ctx, resolvedFile)
 	if err != nil {
 		return processResult{err: err}, true
