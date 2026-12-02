@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json/jsontext"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -468,9 +469,9 @@ func TestReportingExportBoundsUnselectedReportedHistory(t *testing.T) {
 		{Source: "shutdown", Model: "copilot", Cost: &cost, CostStatus: "exact", CostSource: CopilotReportedCostSource, OccurredAt: start.AddDate(0, 0, 39).Format(time.RFC3339), DedupKey: "total"},
 	}
 	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "selected", selected))
-	padded := make([]UsageEvent, 100)
-	for i := range padded {
-		padded[i] = UsageEvent{Source: "usage-record", Model: "model-a", InputTokens: 1, OccurredAt: start.AddDate(0, 0, i+1).Format(time.RFC3339), DedupKey: fmt.Sprint(i)}
+	padded := make([]UsageEvent, 0, 101)
+	for i := range 100 {
+		padded = append(padded, UsageEvent{Source: "usage-record", Model: "model-a", InputTokens: 1, OccurredAt: start.AddDate(0, 0, i+1).Format(time.RFC3339), DedupKey: strconv.Itoa(i)})
 	}
 	padded = append(padded, UsageEvent{Source: "shutdown", Model: "copilot", Cost: &cost, CostStatus: "exact", CostSource: CopilotReportedCostSource, OccurredAt: start.AddDate(0, 0, 101).Format(time.RFC3339), DedupKey: "total"})
 	require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "padded", padded))

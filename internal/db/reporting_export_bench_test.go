@@ -2,6 +2,7 @@ package db
 
 import (
 	"fmt"
+	"strconv"
 	"testing"
 	"time"
 
@@ -94,13 +95,13 @@ func BenchmarkExportReportingDayReportedSession(b *testing.B) {
 	cost := money.MustParseDollars("40")
 	for _, id := range []string{"selected", "other-a", "other-b"} {
 		require.NoError(b, d.UpsertSession(b.Context(), Session{ID: id, Project: "project-a", Agent: "copilot", StartedAt: Ptr(start.Format(time.RFC3339))}))
-		events := make([]UsageEvent, 5000)
-		for i := range events {
+		events := make([]UsageEvent, 0, 5001)
+		for i := range 5000 {
 			day := i % 40
 			if id != "selected" {
 				day++
 			}
-			events[i] = UsageEvent{Source: "usage-record", Model: "model-a", InputTokens: 1, OccurredAt: start.AddDate(0, 0, day).Add(time.Hour).Format(time.RFC3339), DedupKey: fmt.Sprint(i)}
+			events = append(events, UsageEvent{Source: "usage-record", Model: "model-a", InputTokens: 1, OccurredAt: start.AddDate(0, 0, day).Add(time.Hour).Format(time.RFC3339), DedupKey: strconv.Itoa(i)})
 		}
 		events = append(events, UsageEvent{Source: "shutdown", Model: "copilot", Cost: &cost, CostStatus: "exact", CostSource: CopilotReportedCostSource, OccurredAt: start.AddDate(0, 0, 41).Format(time.RFC3339), DedupKey: "total"})
 		require.NoError(b, d.ReplaceSessionUsageEvents(b.Context(), id, events))
@@ -120,9 +121,9 @@ func BenchmarkReportingDigestReportedSessions(b *testing.B) {
 	for i := range 5 {
 		id := fmt.Sprintf("session-%d", i)
 		require.NoError(b, d.UpsertSession(b.Context(), Session{ID: id, Project: "project-a", Agent: "copilot", StartedAt: Ptr(start.Format(time.RFC3339))}))
-		events := make([]UsageEvent, 500)
-		for j := range events {
-			events[j] = UsageEvent{Source: "usage-record", Model: "model-a", InputTokens: 10, OccurredAt: start.AddDate(0, 0, j%14).Add(time.Hour).Format(time.RFC3339), DedupKey: fmt.Sprint(j)}
+		events := make([]UsageEvent, 0, 501)
+		for j := range 500 {
+			events = append(events, UsageEvent{Source: "usage-record", Model: "model-a", InputTokens: 10, OccurredAt: start.AddDate(0, 0, j%14).Add(time.Hour).Format(time.RFC3339), DedupKey: strconv.Itoa(j)})
 		}
 		events = append(events, UsageEvent{Source: "shutdown", Model: "copilot", Cost: &cost, CostStatus: "exact", CostSource: CopilotReportedCostSource, OccurredAt: start.AddDate(0, 0, 13).Add(2 * time.Hour).Format(time.RFC3339), DedupKey: "total"})
 		require.NoError(b, d.ReplaceSessionUsageEvents(b.Context(), id, events))

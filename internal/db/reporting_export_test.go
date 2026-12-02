@@ -4,6 +4,7 @@ import (
 	"encoding/json/jsontext"
 	"fmt"
 	"math"
+	"strconv"
 	"testing"
 	"time"
 
@@ -1359,7 +1360,7 @@ func TestReportingFirstSeenUsesEffectiveIntervals(t *testing.T) {
 
 func TestReportingExportCopilotCostAcrossDays(t *testing.T) {
 	for _, days := range []int{2, 15, 40} {
-		t.Run(fmt.Sprint(days), func(t *testing.T) {
+		t.Run(strconv.Itoa(days), func(t *testing.T) {
 			d := testDB(t)
 			start := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
 			end := start.AddDate(0, 0, days-1)
@@ -1369,9 +1370,9 @@ func TestReportingExportCopilotCostAcrossDays(t *testing.T) {
 				s.EndedAt = Ptr(end.Add(time.Hour).Format(time.RFC3339))
 			})
 			require.NoError(t, d.UpsertModelPricing([]ModelPricing{{ModelPattern: "model-a", InputPerMTok: money.MustParseDollars("10")}}))
-			events := make([]UsageEvent, days)
-			for i := range events {
-				events[i] = UsageEvent{Source: "usage-record", Model: "model-a", InputTokens: 1_000_000, OccurredAt: start.AddDate(0, 0, i).Add(time.Hour).Format(time.RFC3339), DedupKey: fmt.Sprint(i)}
+			events := make([]UsageEvent, 0, days+1)
+			for i := range days {
+				events = append(events, UsageEvent{Source: "usage-record", Model: "model-a", InputTokens: 1_000_000, OccurredAt: start.AddDate(0, 0, i).Add(time.Hour).Format(time.RFC3339), DedupKey: strconv.Itoa(i)})
 			}
 			require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), "copilot:multi-day", events))
 			now := end.AddDate(0, 0, 2)
