@@ -27,6 +27,7 @@ type finalRowsStep struct {
 	name string
 	sql  []string
 	full bool
+	keys int
 }
 
 // requireTrackerFollows applies each step and checks that the tracker's
@@ -41,7 +42,11 @@ func requireTrackerFollows(
 		t.Helper()
 		snapshot, err := store.readPartsSnapshot(ctx)
 		require.NoError(t, err)
-		change, err := store.prepareFinalRows(ctx, f, snapshot[f.spec.table], "")
+		sessionDigest := ""
+		if f.spec.table == usageSessionSnapshotTable {
+			sessionDigest = snapshot["sessions"].digest
+		}
+		change, err := store.prepareFinalRows(ctx, f, snapshot[f.spec.table], sessionDigest)
 		require.NoError(t, err)
 		if change != nil {
 			f.apply(change)
@@ -54,6 +59,9 @@ func requireTrackerFollows(
 		change := sync()
 		require.NotNil(t, change, step.name)
 		require.Equal(t, step.full, change.full, step.name)
+		if step.keys > 0 {
+			require.Len(t, change.set, step.keys, step.name)
+		}
 		identity, rows := want(ctx)
 		require.Equal(t, identity, f.identity(), step.name)
 		if rows != nil {
@@ -166,6 +174,8 @@ func TestFinalRowsFollowSnapshots(t *testing.T) {
 	requireTrackerFollows(t, store, f, want, []finalRowsStep{
 		{name: "first snapshots", full: true, sql: []string{"SYSTEM STOP MERGES usage_session_snapshots", insert("a", 1), insert("b", 1), publish("a", 1), publish("b", 1)}},
 		{name: "new snapshot", sql: []string{insert("a", 2), publish("a", 2)}},
+		{name: "stage snapshot", sql: []string{insert("a", 3)}},
+		{name: "publish only", sql: []string{publish("a", 3)}, keys: 1},
 		{name: "merge alone", sql: []string{"SYSTEM START MERGES usage_session_snapshots", "OPTIMIZE TABLE usage_session_snapshots FINAL"}},
 		{name: "snapshot after the merge", sql: []string{"SYSTEM STOP MERGES usage_session_snapshots", insert("b", 3), publish("b", 3)}},
 	})
@@ -247,27 +257,26 @@ func TestUsageCoverageVersionInvalidation(t *testing.T) {
 	require.Equal(t, previous, version(), "a merge alone must keep the version")
 	require.Equal(t, previousProbe, probe(), "a merge alone must keep the probe")
 
-	for _, change := range []struct {
-		name string
-		sql  string
-	}{
-		{"session edit without a message change", `INSERT INTO sessions
-			SELECT * REPLACE (push_version + 1 AS push_version, 'renamed' AS display_name)
-			FROM sessions ORDER BY id LIMIT 1`},
-		{"new snapshot", `INSERT INTO usage_session_snapshots
-			SELECT * REPLACE (push_version + 1 AS publication, push_version + 1 AS push_version, revision + 2 AS revision)
-			FROM usage_session_snapshots ORDER BY id LIMIT 1`},
-		{"price record change", fmt.Sprintf(`INSERT INTO usage_event_prices
-			SELECT * REPLACE (push_version + 1 AS push_version, token_cost_microdollars + 1 AS token_cost_microdollars)
-			FROM usage_event_prices WHERE pricing_digest = '%s' ORDER BY price_key LIMIT 1`, digest)},
-	} {
-		execPreparedUsage(t, store, change.sql)
-		current := version()
-		require.NotEqual(t, previous, current, change.name)
-		previous = current
-		merge()
-		require.Equal(t, previous, version(), "a merge after the %s must keep the version", change.name)
-	}
+	// A snapshot becomes visible only when its matching session row lands.
+	execPreparedUsage(t, store, `INSERT INTO usage_session_snapshots
+		SELECT * REPLACE (push_version + 1 AS publication, push_version + 1 AS push_version, revision + 2 AS revision)
+		FROM usage_session_snapshots WHERE id = (SELECT id FROM sessions ORDER BY id LIMIT 1)`)
+	require.Equal(t, previous, version(), "an unpublished snapshot does not change the version")
+	execPreparedUsage(t, store, `INSERT INTO sessions
+		SELECT * REPLACE (push_version + 1 AS push_version, 'renamed' AS display_name)
+		FROM sessions ORDER BY id LIMIT 1`)
+	current := version()
+	require.NotEqual(t, previous, current, "publishing the snapshot changes the version")
+	previous = current
+	merge()
+	require.Equal(t, previous, version(), "a merge after the session edit must keep the version")
+	execPreparedUsage(t, store, fmt.Sprintf(`INSERT INTO usage_event_prices
+		SELECT * REPLACE (push_version + 1 AS push_version, token_cost_microdollars + 1 AS token_cost_microdollars)
+		FROM usage_event_prices WHERE pricing_digest = '%s' ORDER BY price_key LIMIT 1`, digest))
+	current = version()
+	require.NotEqual(t, previous, current, "price record change")
+	merge()
+	require.Equal(t, current, version(), "a merge after the price change must keep the version")
 
 	previousProbe = probe()
 	runPreparedUsageRefresh(t, store)
@@ -360,30 +369,6 @@ func TestUsageCoverageRetryReadsOnlyMovedParts(t *testing.T) {
 	want, err := store.readPreparedUsageState(ctx, false)
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
-}
-
-func TestSnapshotTrackerReadsOnlyChangedSessions(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	store := newFinalRowsStore(t)
-	_, err := store.DB().ExecContext(ctx, `INSERT INTO sessions (id, push_version, rows_version, content_version) SELECT toString(number), 1, 1, 1 FROM numbers(10000)`)
-	require.NoError(t, err)
-	_, err = store.DB().ExecContext(ctx, `INSERT INTO usage_session_snapshots (id, push_version, publication) SELECT toString(number), 1, 1 FROM numbers(10000)`)
-	require.NoError(t, err)
-	f := &finalRows{spec: snapshotsFinalTable}
-	parts, err := store.readPartsSnapshot(ctx)
-	require.NoError(t, err)
-	change, err := store.prepareFinalRows(ctx, f, parts[usageSessionSnapshotTable], parts["sessions"].digest)
-	require.NoError(t, err)
-	f.apply(change)
-	_, err = store.DB().ExecContext(ctx, `INSERT INTO sessions SELECT * REPLACE ('renamed' AS display_name) FROM sessions WHERE id = '0'`)
-	require.NoError(t, err)
-	parts, err = store.readPartsSnapshot(ctx)
-	require.NoError(t, err)
-	change, err = store.prepareFinalRows(ctx, f, parts[usageSessionSnapshotTable], parts["sessions"].digest)
-	require.NoError(t, err)
-	require.False(t, change.full)
-	require.Len(t, change.set, 1)
 }
 
 // A full read of kept rows that names parts a merge removes still
@@ -545,25 +530,4 @@ func TestFinalRowsIncrementalReadKeepsToSnapshotParts(t *testing.T) {
 	f.apply(change)
 	assert.Equal(t, map[string]uint64{"a": 3, "b": 1, "c": 2}, versions())
 	assert.EqualValues(t, 3, f.count)
-}
-
-func TestSnapshotIdentityChangesWhenSessionPublishes(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	store := newFinalRowsStore(t)
-	execPreparedUsage(t, store,
-		`INSERT INTO sessions (id, push_version) VALUES ('published', 1)`,
-		`INSERT INTO usage_session_snapshots (id, push_version, publication) VALUES ('published', 1, 1)`)
-	version := func() string {
-		t.Helper()
-		v, ok, err := store.usageRowsVersion(ctx, chUsageCoverageTables, "")
-		require.NoError(t, err)
-		require.True(t, ok)
-		return v
-	}
-	before := version()
-	execPreparedUsage(t, store, `INSERT INTO usage_session_snapshots (id, push_version, publication) VALUES ('published', 2, 2)`)
-	require.Equal(t, before, version(), "an unpublished snapshot does not change the read")
-	execPreparedUsage(t, store, `INSERT INTO sessions (id, push_version) VALUES ('published', 2)`)
-	require.NotEqual(t, before, version(), "publishing the snapshot changes the read")
 }

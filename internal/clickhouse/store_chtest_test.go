@@ -40,24 +40,6 @@ func TestReadStatusHonorsProjectFilters(t *testing.T) {
 	assert.Equal(t, 1, notAlpha.Messages)
 }
 
-func TestReadStatusBeforePublicationUpgrade(t *testing.T) {
-	t.Parallel()
-	_, syncer, local := newPushedStore(t)
-	ctx := t.Context()
-	archiveID, err := local.GetArchiveID(ctx)
-	require.NoError(t, err)
-	_, err = syncer.conn.ExecContext(ctx, "DROP VIEW published_messages")
-	require.NoError(t, err)
-	require.NoError(t, writeMetadata(ctx, syncer.conn, map[string]string{schemaVersionKey: "13"}))
-	status, err := ReadStatus(ctx, syncer.target, fixtureMachine, archiveID, nil, nil)
-	require.NoError(t, err)
-	assert.Equal(t, 13, status.SchemaVersion)
-	assert.Equal(t, 4, status.Messages)
-	var views uint64
-	require.NoError(t, syncer.conn.QueryRowContext(ctx, "SELECT count() FROM system.tables WHERE database = currentDatabase() AND name = 'published_messages'").Scan(&views))
-	assert.Zero(t, views)
-}
-
 func TestStoreSessionsMessagesAndSearch(t *testing.T) {
 	t.Parallel()
 	store := newClonedReadStore(t)

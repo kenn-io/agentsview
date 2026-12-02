@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -21,8 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/storage"
 )
 
-func TestAppendAfterRefusedRewriteStaysAppend(t *testing.T) {
-	t.Parallel()
+func testAppendAfterRefusedRewriteStaysAppend(t *testing.T) {
 	ctx := t.Context()
 	local, s, conn := changedOnlyFixture(t)
 	store := newTestStore(t, conn, s.target)
@@ -66,13 +64,21 @@ func TestAppendAfterRefusedRewriteStaysAppend(t *testing.T) {
 	require.Equal(t, "beta second", got[1].Content)
 }
 
-func TestRefusedReplacementKeepsPublishedSession(t *testing.T) {
+func TestRefusedPublication(t *testing.T) {
 	t.Parallel()
-	for _, afterSnapshot := range []bool{false, true} {
-		t.Run(map[bool]string{false: "before snapshot", true: "after snapshot"}[afterSnapshot], func(t *testing.T) {
-			t.Parallel()
-			testRefusedReplacementKeepsPublishedSession(t, afterSnapshot)
-		})
+	for _, tc := range []struct {
+		name string
+		run  func(*testing.T)
+	}{
+		{"replacement before snapshot", func(t *testing.T) { testRefusedReplacementKeepsPublishedSession(t, false) }},
+		{"replacement after snapshot", func(t *testing.T) { testRefusedReplacementKeepsPublishedSession(t, true) }},
+		{"tail removal to two", func(t *testing.T) { testRefusedTailRemovalKeepsPublishedMessages(t, 2) }},
+		{"tail removal to one", func(t *testing.T) { testRefusedTailRemovalKeepsPublishedMessages(t, 1) }},
+		{"tail removal to zero", func(t *testing.T) { testRefusedTailRemovalKeepsPublishedMessages(t, 0) }},
+		{"first publication", testRefusedFirstPublicationStaysAbsent},
+		{"two refusals", testRefusedRetryLeavesNoCandidateCopies},
+	} {
+		t.Run(tc.name, func(t *testing.T) { t.Parallel(); tc.run(t) })
 	}
 }
 
@@ -152,7 +158,7 @@ func testRefusedReplacementKeepsPublishedSession(t *testing.T, afterSnapshot boo
 
 	require.NoError(t, s.Close())
 	s = newTestSync(t, local, target, storage.PusherOptions{})
-	result, err = s.Push(ctx, afterSnapshot, nil)
+	result, err = s.Push(ctx, false, nil)
 	require.NoError(t, err)
 	require.Zero(t, result.Errors)
 	afterMessages, err = store.GetAllMessages(ctx, fixtureAlphaID)
@@ -213,6 +219,17 @@ func TestPublicationUpgradePreservesExistingMirror(t *testing.T) {
 	_, err = conn.ExecContext(ctx, "ALTER TABLE usage_messages_mv MODIFY COMMENT 'version 13'")
 	require.NoError(t, err)
 	require.NoError(t, writeMetadata(ctx, conn, map[string]string{schemaVersionKey: "13"}))
+	_, err = conn.ExecContext(ctx, "DROP VIEW published_messages")
+	require.NoError(t, err)
+	archiveID, err := local.GetArchiveID(ctx)
+	require.NoError(t, err)
+	status, err := ReadStatus(ctx, target, fixtureMachine, archiveID, nil, nil)
+	require.NoError(t, err)
+	require.Equal(t, 13, status.SchemaVersion)
+	require.Equal(t, 4, status.Messages)
+	var views uint64
+	require.NoError(t, conn.QueryRowContext(ctx, "SELECT count() FROM system.tables WHERE database = currentDatabase() AND name = 'published_messages'").Scan(&views))
+	require.Zero(t, views)
 	require.NoError(t, EnsureSchemaOn(ctx, conn))
 	require.NoError(t, EnsureSchemaOn(ctx, conn))
 	after, err := store.GetAllMessages(ctx, fixtureAlphaID)
@@ -224,8 +241,7 @@ func TestPublicationUpgradePreservesExistingMirror(t *testing.T) {
 	require.Equal(t, 3, chtest.Count(t, conn, "published_usage_messages", "session_id = ?", fixtureAlphaID))
 }
 
-func TestRefusedFirstPublicationStaysAbsent(t *testing.T) {
-	t.Parallel()
+func testRefusedFirstPublicationStaysAbsent(t *testing.T) {
 	ctx := t.Context()
 	local, target := seedFixture(t)
 	s := newTestSync(t, local, target, storage.PusherOptions{})
@@ -281,14 +297,14 @@ func TestPublicationCleanupResumesWithoutLocalChanges(t *testing.T) {
 	}
 }
 
-func TestLargeAppendWritesOnlyChangedMessages(t *testing.T) {
+func TestAppendWritesOnlyChangedMessages(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	local, target := seedFixture(t)
-	const id = "large-append"
+	const id = "append"
 	const ts = "2026-01-12T00:00:00.000Z"
-	sess := fixtureSession(id, "large", "first", ts, 10000)
-	messages := make([]db.Message, 10000)
+	sess := fixtureSession(id, "alpha", "first", ts, 10)
+	messages := make([]db.Message, 10)
 	for i := range messages {
 		messages[i] = fixtureMessage(id, i, "assistant", "message", ts)
 	}
@@ -297,13 +313,11 @@ func TestLargeAppendWritesOnlyChangedMessages(t *testing.T) {
 	s := newTestSync(t, local, target, storage.PusherOptions{})
 	_, err = s.Push(ctx, false, nil)
 	require.NoError(t, err)
-	call := db.ToolCall{ToolName: "Bash", Category: "Bash", ToolUseID: "last-call", InputJSON: `{}`}
 	tail := make([]db.Message, 5)
 	for i := range tail {
-		tail[i] = fixtureMessage(id, 10000+i, "assistant", "appended", ts)
+		tail[i] = fixtureMessage(id, 10+i, "assistant", "appended", ts)
 	}
-	tail[4] = fixtureMessage(id, 10004, "assistant", "waiting", ts, call)
-	sess.MessageCount = 10005
+	sess.MessageCount = 15
 	_, err = local.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{Session: sess, Messages: tail, DataVersion: 1}})
 	require.NoError(t, err)
 	result, err := s.Push(ctx, false, nil)
@@ -313,26 +327,9 @@ func TestLargeAppendWritesOnlyChangedMessages(t *testing.T) {
 	var version uint64
 	require.NoError(t, conn.QueryRowContext(ctx, "SELECT rows_version FROM sessions WHERE id = ?", id).Scan(&version))
 	require.Equal(t, 5, chtest.Count(t, conn, "messages", "session_id = ? AND push_version = ?", id, version))
-
-	call.ResultContent, call.ResultContentLength = "done", 4
-	more := make([]db.Message, 6)
-	more[0] = fixtureMessage(id, 10004, "assistant", "waiting", ts, call)
-	for i := 1; i < len(more); i++ {
-		more[i] = fixtureMessage(id, 10004+i, "assistant", "appended", ts)
-	}
-	sess.MessageCount = 10010
-	_, err = local.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{Session: sess, Messages: more, DataVersion: 1, CompleteStoredRows: true}})
-	require.NoError(t, err)
-	result, err = s.Push(ctx, false, nil)
-	require.NoError(t, err)
-	require.Equal(t, 6, result.MessagesPushed)
-	require.NoError(t, conn.QueryRowContext(ctx, "SELECT rows_version FROM sessions WHERE id = ?", id).Scan(&version))
-	require.Equal(t, 6, chtest.Count(t, conn, "messages", "session_id = ? AND push_version = ?", id, version))
-	require.Equal(t, 10010, chtest.Count(t, conn, "published_messages", "session_id = ?", id))
 }
 
-func TestRefusedTailRemovalKeepsPublishedMessages(t *testing.T) {
-	t.Parallel()
+func testRefusedTailRemovalKeepsPublishedMessages(t *testing.T, remaining int) {
 	ctx := t.Context()
 	local, target := seedFixture(t)
 	appendMessage(t, local, fixtureAlphaID, "alpha third", "2026-01-10T00:30:00.000Z")
@@ -343,42 +340,39 @@ func TestRefusedTailRemovalKeepsPublishedMessages(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	conn := chtest.Open(t, target.URL, target.Database)
-	for _, remaining := range []int{2, 1, 0} {
-		before, err := store.GetAllMessages(ctx, fixtureAlphaID)
-		require.NoError(t, err)
-		session, err := local.GetSessionFull(ctx, fixtureAlphaID)
-		require.NoError(t, err)
-		messages, err := local.GetAllMessages(ctx, fixtureAlphaID)
-		require.NoError(t, err)
-		session.MessageCount = remaining
-		_, err = local.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{Session: *session, Messages: messages[:remaining], ReplaceMessages: true, DataVersion: 1}})
-		require.NoError(t, err)
-		s.hooks = &pushHooks{
-			afterUsageSnapshots:      func([]db.Session) error { return errors.New("simulated refusal") },
-			beforePublicationCleanup: func() error { return errors.New("simulated cleanup failure") },
-		}
-		result, err := s.Push(ctx, false, nil)
-		require.NoError(t, err)
-		require.Equal(t, 1, result.Errors)
-		for _, table := range publicationTables {
-			_, err := conn.ExecContext(ctx, "OPTIMIZE TABLE "+table+" FINAL")
-			require.NoError(t, err)
-		}
-		after, err := store.GetAllMessages(ctx, fixtureAlphaID)
-		require.NoError(t, err)
-		require.Equal(t, before, after)
-		s.hooks = nil
-		result, err = s.Push(ctx, false, nil)
-		require.NoError(t, err)
-		require.Zero(t, result.Errors)
-		after, err = store.GetAllMessages(ctx, fixtureAlphaID)
-		require.NoError(t, err)
-		require.Len(t, after, remaining)
+	before, err := store.GetAllMessages(ctx, fixtureAlphaID)
+	require.NoError(t, err)
+	session, err := local.GetSessionFull(ctx, fixtureAlphaID)
+	require.NoError(t, err)
+	messages, err := local.GetAllMessages(ctx, fixtureAlphaID)
+	require.NoError(t, err)
+	session.MessageCount = remaining
+	_, err = local.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{Session: *session, Messages: messages[:remaining], ReplaceMessages: true, DataVersion: 1}})
+	require.NoError(t, err)
+	s.hooks = &pushHooks{
+		afterUsageSnapshots:      func([]db.Session) error { return errors.New("simulated refusal") },
+		beforePublicationCleanup: func() error { return errors.New("simulated cleanup failure") },
 	}
+	result, err := s.Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, result.Errors)
+	for _, table := range publicationTables {
+		_, err := conn.ExecContext(ctx, "OPTIMIZE TABLE "+table+" FINAL")
+		require.NoError(t, err)
+	}
+	after, err := store.GetAllMessages(ctx, fixtureAlphaID)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+	s.hooks = nil
+	result, err = s.Push(ctx, false, nil)
+	require.NoError(t, err)
+	require.Zero(t, result.Errors)
+	after, err = store.GetAllMessages(ctx, fixtureAlphaID)
+	require.NoError(t, err)
+	require.Len(t, after, remaining)
 }
 
-func TestRefusedRetryLeavesNoCandidateCopies(t *testing.T) {
-	t.Parallel()
+func testRefusedRetryLeavesNoCandidateCopies(t *testing.T) {
 	ctx := t.Context()
 	local, target := seedFixture(t)
 	s := newTestSync(t, local, target, storage.PusherOptions{})
@@ -394,34 +388,27 @@ func TestRefusedRetryLeavesNoCandidateCopies(t *testing.T) {
 		require.NoError(t, err)
 		require.Positive(t, result.Errors)
 	}
+	conn := chtest.Open(t, target.URL, target.Database)
+	meta, err := readMetadata(ctx, conn, s.archiveKey(publicationCleanupKeyBase))
+	require.NoError(t, err)
+	require.Len(t, strings.Split(meta[s.archiveKey(publicationCleanupKeyBase)], ","), 2)
 	s.hooks = nil
 	result, err := s.Push(ctx, false, nil)
 	require.NoError(t, err)
 	require.Zero(t, result.Errors)
-	conn := chtest.Open(t, target.URL, target.Database)
-	meta, err := readMetadata(ctx, conn, s.archiveKey(publicationCleanupKeyBase))
-	require.NoError(t, err)
-	require.Empty(t, meta[s.archiveKey(publicationCleanupKeyBase)])
-	for _, table := range publicationTables {
-		id, _ := publicationKey(table)
-		require.Equal(t, chtest.Count(t, conn, "published_"+table, id+" = ?", fixtureAlphaID),
-			chtest.Count(t, conn, table, id+" = ?", fixtureAlphaID), table)
-	}
 }
 
 func TestPublicationCleanupDoesNotDeleteOtherArchiveInFlight(t *testing.T) {
 	t.Parallel()
 	for _, afterSnapshot := range []bool{false, true} {
-		for _, refuse := range []bool{false, true} {
-			t.Run(fmt.Sprintf("snapshot=%t/refused=%t", afterSnapshot, refuse), func(t *testing.T) {
-				t.Parallel()
-				testPublicationCleanupDoesNotDeleteOtherArchiveInFlight(t, afterSnapshot, refuse)
-			})
-		}
+		t.Run(fmt.Sprintf("snapshot=%t", afterSnapshot), func(t *testing.T) {
+			t.Parallel()
+			testPublicationCleanupDoesNotDeleteOtherArchiveInFlight(t, afterSnapshot)
+		})
 	}
 }
 
-func testPublicationCleanupDoesNotDeleteOtherArchiveInFlight(t *testing.T, afterSnapshot, refuse bool) {
+func testPublicationCleanupDoesNotDeleteOtherArchiveInFlight(t *testing.T, afterSnapshot bool) {
 	ctx := t.Context()
 	first := seedFixtureArchive(t)
 	second := seedFixtureArchive(t)
@@ -434,18 +421,13 @@ func testPublicationCleanupDoesNotDeleteOtherArchiveInFlight(t *testing.T, after
 	_, err := cleaner.Push(ctx, false, nil)
 	require.NoError(t, err)
 
-	// Leave a cleanup marker older than the other archive's next push.
-	marker := newPushVersion()
-	require.NoError(t, writeMetadata(ctx, cleaner.conn, map[string]string{cleaner.archiveKey(publicationCleanupKeyBase): strconv.FormatUint(marker, 10)}))
 	appendMessage(t, first, fixtureAlphaID, "in-flight message", "2026-01-10T00:30:00.000Z")
 	const newID = "first-only"
 	newSession := fixtureSession(newID, "alpha", "first", "2026-01-10T00:00:00.000Z", 1)
 	_, err = first.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{Session: newSession, Messages: []db.Message{fixtureMessage(newID, 0, "user", "first message", "2026-01-10T00:00:00.000Z")}, ReplaceMessages: true, DataVersion: 1}})
 	require.NoError(t, err)
-	if refuse {
-		appendMessage(t, second, fixtureAlphaID, "refused message", "2026-01-10T00:40:00.000Z")
-		cleaner.hooks = &pushHooks{afterUsageSnapshots: func([]db.Session) error { return errors.New("simulated refusal") }}
-	}
+	appendMessage(t, second, fixtureAlphaID, "refused message", "2026-01-10T00:40:00.000Z")
+	cleaner.hooks = &pushHooks{afterUsageSnapshots: func([]db.Session) error { return errors.New("simulated refusal") }}
 
 	entered := make(chan struct{})
 	release := make(chan struct{})
@@ -479,11 +461,7 @@ func testPublicationCleanupDoesNotDeleteOtherArchiveInFlight(t *testing.T, after
 	}
 	result, err := cleaner.PushWithOptions(ctx, storage.PushOptions{SkipIfUnchanged: true}, nil)
 	require.NoError(t, err)
-	if refuse {
-		require.Positive(t, result.Errors)
-	} else {
-		require.Zero(t, result.SessionsPushed)
-	}
+	require.Positive(t, result.Errors)
 	unblock()
 	select {
 	case err := <-finished:

@@ -12,6 +12,10 @@ import (
 
 func TestEveryTableIsVersionedReplacingMergeTree(t *testing.T) {
 	seen := map[string]bool{}
+	published := map[string]bool{
+		"messages": true, "tool_calls": true, "tool_result_events": true, "image_text": true,
+		"usage_messages": true, "usage_events": true, "session_plan_usage": true, "session_usage_totals": true, "usage_session_snapshots": true,
+	}
 	for _, spec := range mirrorTables {
 		t.Run(spec.name, func(t *testing.T) {
 			require.False(t, seen[spec.name], "duplicate table spec")
@@ -21,7 +25,7 @@ func TestEveryTableIsVersionedReplacingMergeTree(t *testing.T) {
 			assert.Contains(t, ddl, "push_version UInt64")
 			require.NotEmpty(t, spec.orderBy)
 			keys := strings.Join(spec.orderBy, ", ")
-			if publicationTable(spec.name) {
+			if published[spec.name] {
 				keys += ", publication"
 			}
 			assert.Contains(t, ddl, "ORDER BY ("+keys+")")

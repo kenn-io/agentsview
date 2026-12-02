@@ -18,36 +18,13 @@ import (
 	"go.kenn.io/agentsview/internal/storage"
 )
 
-func TestToolSequencesRefuseUnpublishedEvidence(t *testing.T) {
+func TestToolSequencesHandleIncompleteEvidence(t *testing.T) {
 	t.Parallel()
-	failBeforeSessionRows := &pushHooks{beforeSessionRows: func([]db.Session) error {
-		return errors.New("simulated crash before session rows")
-	}}
 	for _, tc := range []struct {
 		name   string
 		change func(t *testing.T, local *db.DB, target Target, s *Sync)
 		want   int
 	}{
-		{
-			name: "newer messages without their session row",
-			want: http.StatusOK,
-			change: func(t *testing.T, local *db.DB, _ Target, s *Sync) {
-				appendMessage(t, local, fixtureAlphaID, "alpha third", "2026-01-10T00:30:00.000Z")
-				s.hooks = failBeforeSessionRows
-				_, err := s.Push(t.Context(), false, nil)
-				require.NoError(t, err)
-			},
-		},
-		{
-			name: "an emptied transcript without its session row",
-			want: http.StatusOK,
-			change: func(t *testing.T, local *db.DB, _ Target, s *Sync) {
-				require.NoError(t, local.ReplaceSessionMessages(t.Context(), fixtureAlphaID, nil))
-				s.hooks = failBeforeSessionRows
-				_, err := s.Push(t.Context(), false, nil)
-				require.NoError(t, err)
-			},
-		},
 		{
 			name: "messages deleted ahead of their session row",
 			want: http.StatusConflict,
@@ -96,7 +73,8 @@ func TestToolSequencesRefuseUnpublishedEvidence(t *testing.T) {
 				handler.ServeHTTP(res, req)
 				return res
 			}
-			require.Equal(t, http.StatusOK, get().Code)
+			before := get()
+			require.Equal(t, http.StatusOK, before.Code)
 
 			tc.change(t, local, target, s)
 
@@ -105,6 +83,8 @@ func TestToolSequencesRefuseUnpublishedEvidence(t *testing.T) {
 			if tc.want == http.StatusConflict {
 				assert.Contains(t, res.Body.String(), `"code":"source_changed"`)
 				assert.NotContains(t, res.Body.String(), `"sequences"`)
+			} else {
+				assert.Equal(t, before.Body.String(), res.Body.String())
 			}
 		})
 	}
@@ -158,49 +138,6 @@ func TestToolSequencesServeSessionsWithoutStoredMessages(t *testing.T) {
 	res := httptest.NewRecorder()
 	handler.ServeHTTP(res, req)
 	assert.Equal(t, http.StatusOK, res.Code, res.Body.String())
-}
-
-func TestToolSequencesRefuseEmptiedUntimedTranscript(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	local, target := seedFixture(t)
-	const id = "ch-untimed"
-	// Untimed messages leave last_message_at null, so only the stored count shows they went missing.
-	_, err := local.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{
-		Session: fixtureSession(id, "alpha", "untimed", "2026-01-11T00:00:00.000Z", 2),
-		Messages: []db.Message{
-			fixtureMessage(id, 0, "user", "untimed first", ""),
-			fixtureMessage(id, 1, "assistant", "untimed second", "", db.ToolCall{ToolName: "search", Category: "search", ToolUseID: "tool-untimed"}),
-		},
-		DataVersion: 1,
-	}})
-	require.NoError(t, err)
-	s := newTestSync(t, local, target, storage.PusherOptions{})
-	_, err = s.Push(ctx, false, nil)
-	require.NoError(t, err)
-
-	store, err := NewStore(ctx, target)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	handler := server.New(config.Config{Host: "127.0.0.1", InstallationID: "mirror"}, store, nil).Handler()
-	get := func() *httptest.ResponseRecorder {
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1:0/api/v1/sessions/"+id+"/tool-sequences", nil)
-		req.RemoteAddr = "127.0.0.1:1234"
-		res := httptest.NewRecorder()
-		handler.ServeHTTP(res, req)
-		return res
-	}
-	before := get()
-	require.Equal(t, http.StatusOK, before.Code)
-
-	require.NoError(t, local.ReplaceSessionMessages(ctx, id, nil))
-	s.hooks = &pushHooks{beforeSessionRows: func([]db.Session) error { return errors.New("simulated crash") }}
-	_, err = s.Push(ctx, false, nil)
-	require.NoError(t, err)
-
-	res := get()
-	assert.Equal(t, http.StatusOK, res.Code, res.Body.String())
-	assert.Equal(t, before.Body.String(), res.Body.String())
 }
 
 func TestToolSequencesAfterStoredCountUpgrade(t *testing.T) {

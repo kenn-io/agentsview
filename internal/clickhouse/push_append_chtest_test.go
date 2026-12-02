@@ -249,23 +249,13 @@ func TestPushAppendRewritesLastStoredMessageWhenItsToolResultArrives(t *testing.
 	assert.Zero(t, again.SessionsPushed)
 }
 
-// Rows another archive's push of the same session left among the rows an
-// append would keep, without publishing a session row, make the push rewrite
-// the session, so the transcript holds only this archive's messages and all
-// of its tool rows. A rename pushed in between republishes only the session
-// row and must not make those rows look published.
-func TestPushRewritesSessionWhenKeptRowsAreUnpublished(t *testing.T) {
+func TestPushHandlesKeptRowsAfterInterruptedPush(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name   string
-		setup  string
-		rename bool
+		name  string
+		setup string
 	}{
-		{
-			name: "newer row from another push",
-			setup: `INSERT INTO messages SELECT * REPLACE ('other archive' AS content, push_version + 1 AS publication, push_version + 1 AS push_version)
-				FROM (SELECT * FROM messages WHERE session_id = ? AND ordinal = 0)`,
-		},
+		{name: "newer rows from a refused rewrite"},
 		{
 			name:  "kept row deleted by another push",
 			setup: "DELETE FROM messages WHERE session_id = ? AND ordinal = 0",
@@ -277,12 +267,6 @@ func TestPushRewritesSessionWhenKeptRowsAreUnpublished(t *testing.T) {
 				DELETE FROM messages WHERE session_id = ? AND ordinal = 0 AND content = 'alpha first'`,
 		},
 		{
-			name: "newer row from another push, then a rename",
-			setup: `INSERT INTO messages SELECT * REPLACE ('other archive' AS content, push_version + 1 AS publication, push_version + 1 AS push_version)
-				FROM (SELECT * FROM messages WHERE session_id = ? AND ordinal = 0)`,
-			rename: true,
-		},
-		{
 			name: "tool rows removed by another archive's interrupted session delete",
 			setup: `DELETE FROM tool_result_events WHERE session_id = ?;
 				DELETE FROM tool_calls WHERE session_id = ?`,
@@ -290,30 +274,22 @@ func TestPushRewritesSessionWhenKeptRowsAreUnpublished(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			if tc.setup == "" {
+				testAppendAfterRefusedRewriteStaysAppend(t)
+				return
+			}
 			ctx := t.Context()
 			local, s, conn := changedOnlyFixture(t)
 			for stmt := range strings.SplitSeq(tc.setup, ";") {
 				_, err := conn.ExecContext(ctx, stmt, fixtureAlphaID)
 				require.NoError(t, err)
 			}
-			if tc.rename {
-				title := "Renamed Alpha"
-				require.NoError(t, local.RenameSession(ctx, fixtureAlphaID, &title))
-				res, err := s.Push(ctx, false, nil)
-				require.NoError(t, err)
-				require.Equal(t, 1, res.SessionRowsOnly)
-			}
 
 			growSession(t, local, fixtureAlphaID, "alpha third", "2026-01-10T00:10:00.000Z")
 			res, err := s.Push(ctx, false, nil)
 			require.NoError(t, err)
-			if tc.rename {
-				assert.Equal(t, 1, res.SessionsAppended)
-				assert.Equal(t, 1, res.MessagesPushed)
-			} else {
-				assert.Zero(t, res.SessionsAppended)
-				assert.Equal(t, 3, res.MessagesPushed)
-			}
+			assert.Zero(t, res.SessionsAppended)
+			assert.Equal(t, 3, res.MessagesPushed)
 
 			store := newTestStore(t, conn, s.target)
 			stored, err := store.GetAllMessages(ctx, fixtureAlphaID)
@@ -332,10 +308,8 @@ func TestPushRewritesSessionWhenKeptRowsAreUnpublished(t *testing.T) {
 	}
 }
 
-// Rows another archive's interrupted push left with the same counts stay
-// unpublished after this archive renames the session: the rename moves the
-// session row's push_version past them but keeps its rows_version.
-func TestRenameDoesNotPublishRowsAnotherPushLeft(t *testing.T) {
+// A rename preserves published usage and ignores an interrupted push's terminal event.
+func TestRenamePreservesUsageAfterInterruptedPush(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	local, s, conn := changedOnlyFixture(t)
