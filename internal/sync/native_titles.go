@@ -267,7 +267,7 @@ func (e *Engine) applyNativeStoreTitles(ctx context.Context, source nativeTitleS
 			continue
 		}
 		if provider != nil {
-			ref, found, lookupErr := provider.FindSource(ctx, parser.FindSourceRequest{StoredFilePath: session.FilePath, RawSessionID: strings.TrimPrefix(id, prefix), PreferStoredSource: true, RequireFreshSource: true})
+			ref, found, lookupErr := provider.FindSource(ctx, parser.FindSourceRequest{StoredFilePath: session.FilePath, RawSessionID: strings.TrimPrefix(id, prefix), PreferStoredSource: true})
 			if lookupErr != nil {
 				return updated, lookupErr
 			}

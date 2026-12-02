@@ -286,6 +286,17 @@ func TestAntigravityCLITitleRespectsExcludedHistory(t *testing.T) {
 	t.Cleanup(allowed.Close)
 	allowed.SyncAll(t.Context(), nil)
 	assert.Equal(t, new("Second"), nativeStoredTitle(t, archive, id))
+
+	trajectory := filepath.Join(root, "conversations", dbtest.AntigravityTitleID+".trajectory.json")
+	require.NoError(t, os.WriteFile(trajectory, []byte("{}"), 0o600))
+	require.NoError(t, os.Remove(path))
+	dbtest.SetAntigravityTitle(t, root, "Third")
+	missing := sync.NewEngine(t.Context(), archive, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentAntigravityCLI: {root}}, Machine: "host-a", ExcludeSourcePatterns: []string{filepath.Base(trajectory)},
+	})
+	t.Cleanup(missing.Close)
+	require.NoError(t, missing.SyncPathsContext(t.Context(), []string{store}))
+	assert.Equal(t, new("Second"), nativeStoredTitle(t, archive, id))
 }
 
 func TestAntigravityCLITitlesFollowStore(t *testing.T) {
