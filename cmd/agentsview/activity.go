@@ -16,15 +16,18 @@ import (
 	"time"
 
 	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
+	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/servicehttp"
 )
 
 // ActivityReportConfig holds the flags for `agentsview activity report`.
 type ActivityReportConfig struct {
+	cmd                 *cobra.Command
 	Preset              string
 	Date                string
 	From                string
@@ -69,7 +72,13 @@ func runActivityReport(ctx context.Context, cfg ActivityReportConfig) error {
 				"Use --date YYYY-MM-DD, or --preset custom with --from/--to RFC3339; use an IANA --timezone and --bucket 5m, 15m, 1h, 1d, or 1w. Run `agentsview activity report --help` for details.")
 		}
 	}
+	if cfg.SessionsReportID != "" && pgReadRequested(cfg.cmd) {
+		return cliValidationError(
+			errors.New("--sessions-report-id cannot be used with --pg"),
+			"direct PostgreSQL reads resume a page from --sessions-cursor alone; omit --sessions-report-id")
+	}
 	backend, cleanup, err := resolveArchiveQueryBackend(ctx, archiveQueryPolicy{
+		Command:              cfg.cmd,
 		Offline:              cfg.Offline,
 		NoSync:               cfg.NoSync,
 		ReadOnlyDaemon:       archiveQueryUseReadOnlyDaemon,
@@ -143,7 +152,7 @@ func fetchHTTPActivityReport(
 		}
 		q.Date = &runtime.Date{Time: date}
 	}
-	api, err := apiclient.NewHTTPClient(tr.URL, authToken, &http.Client{Timeout: 0})
+	api, err := transportAPIClient(ctx, tr, authToken, &http.Client{Timeout: 0})
 	if err != nil {
 		return activity.Report{}, err
 	}
@@ -154,6 +163,9 @@ func fetchHTTPActivityReport(
 	resp := response.HTTPResponse
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		if apiclient.SameOriginResponse(resp) {
+			return activity.Report{}, servicehttp.ResponseError(resp, response.Body, err)
+		}
 		body := response.Body
 		return activity.Report{}, fmt.Errorf(
 			"activity report: HTTP %d: %s",
@@ -165,12 +177,18 @@ func fetchHTTPActivityReport(
 		var onProgress func(activity.Progress)
 		if cfg.ProgressWriter != nil {
 			onProgress = newActivityProgressPrinter(cfg.ProgressWriter)
+			if _, saved := savedRemoteFromContext(ctx); saved {
+				onProgress = savedActivityProgress(onProgress)
+			}
 		}
 		r, err = consumeDaemonPushEvents[activity.Report, activity.Progress](response.Stream200, onProgress)
 		if err != nil {
-			return activity.Report{}, err
+			return activity.Report{}, savedReportError(ctx, err, savedReportStreamFailed)
 		}
 	} else if err := json.Unmarshal(response.Body, &r); err != nil {
+		return activity.Report{}, savedReportError(ctx, err, savedReportUnreadable)
+	}
+	if err := rejectNewerSavedReport(ctx, r.SchemaVersion, export.ActivityReportSchemaVersion); err != nil {
 		return activity.Report{}, err
 	}
 	if r.Projects == nil {
@@ -228,7 +246,7 @@ func fetchHTTPActivitySessionPage(
 	if cfg.SessionsReportID != "" {
 		query.IncludeReport = new(true)
 	}
-	api, err := apiclient.NewHTTPClient(tr.URL, authToken, &http.Client{Timeout: 0})
+	api, err := transportAPIClient(ctx, tr, authToken, &http.Client{Timeout: 0})
 	if err != nil {
 		return activity.Report{}, err
 	}
@@ -240,6 +258,9 @@ func fetchHTTPActivitySessionPage(
 	}
 	response := result.HTTPResponse
 	if response.StatusCode != http.StatusOK {
+		if apiclient.SameOriginResponse(response) {
+			return activity.Report{}, servicehttp.ResponseError(response, result.Body, err)
+		}
 		body := result.Body
 		return activity.Report{}, fmt.Errorf(
 			"activity sessions: HTTP %d: %s",
@@ -247,13 +268,16 @@ func fetchHTTPActivitySessionPage(
 		)
 	}
 	if err != nil {
-		return activity.Report{}, err
+		return activity.Report{}, savedReportError(ctx, err, savedReportUnreadable)
 	}
 	if len(result.Body) == 0 {
 		return activity.Report{}, io.ErrUnexpectedEOF
 	}
 	page := result.JSON200
 	if page.Report != nil {
+		if err := rejectNewerSavedReport(ctx, page.Report.SchemaVersion, export.ActivityReportSchemaVersion); err != nil {
+			return activity.Report{}, err
+		}
 		return *page.Report, nil
 	}
 	if cfg.SessionsReportID != "" {
@@ -287,6 +311,21 @@ func newActivityProgressPrinter(writer io.Writer) func(activity.Progress) {
 			fmt.Fprintf(writer, "activity: %s\n",
 				strings.ReplaceAll(string(progress.Phase), "_", " "))
 		}
+	}
+}
+
+// savedActivityProgress prints a saved hub's progress with this client's phase
+// labels. A phase the client does not know is the hub's own text, so it prints
+// as a local label.
+func savedActivityProgress(show func(activity.Progress)) func(activity.Progress) {
+	return func(progress activity.Progress) {
+		switch progress.Phase {
+		case activity.ProgressLoadingSessions, activity.ProgressLoadingUsage,
+			activity.ProgressScanningActivity, activity.ProgressFinalizing, activity.ProgressDone:
+		default:
+			progress.Phase = "working"
+		}
+		show(progress)
 	}
 }
 
@@ -377,8 +416,14 @@ func resolveActivityReportPriced(
 // query, and runs the report against the database. It is the testable seam:
 // all validation (timezone, bounds, bucket allow-list, range limits) happens
 // inside activity.ResolveQuery before any database query.
+type activityCLIStore interface {
+	db.Store
+	db.ActivityReportArtifactStore
+	db.ActivityReportTokenStore
+}
+
 func resolveActivityReport(
-	ctx context.Context, cfg ActivityReportConfig, database *db.DB,
+	ctx context.Context, cfg ActivityReportConfig, database activityCLIStore,
 ) (activity.Report, error) {
 	var q activity.Query
 	var f db.AnalyticsFilter
@@ -496,7 +541,7 @@ func resolveCLIActivitySelection(
 }
 
 func decodeCLIActivitySessionCursor(
-	database *db.DB,
+	database db.ActivityReportTokenStore,
 	token string,
 ) (cliActivitySessionCursor, error) {
 	payload, err := database.DecodeActivityReportToken(token)

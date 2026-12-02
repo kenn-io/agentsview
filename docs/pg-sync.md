@@ -342,6 +342,18 @@ available provider roots. The interval sets a floor: even if filesystem events
 are missed or a root cannot be watched because of OS watch limits, the next
 interval push catches up.
 
+When the watcher owns the local archive, it also pulls each configured remote
+host with a positive `interval` before the first push and on that interval.
+Hosts with an omitted or zero interval remain manual, and their stored sessions
+survive a full rebuild. An offline host keeps its stored sessions; other host
+failures are logged and retried. A failed rebuild holds pushes until it succeeds.
+See [remote host configuration](/docs/configuration/#remote-hosts) for timeout
+settings. Startup waits for each host in order, up to the sum of their timeouts.
+A first pull that exceeds its full timeout will not finish until it is raised.
+Do not run another archive-writing sync beside the owning watcher.
+When a daemon owns the archive, its own host loop collects on the configured
+interval; the first push can precede that collection by one interval.
+
 Operational details:
 
 - Only one watcher can run per AgentsView data directory; a runtime lock

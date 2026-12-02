@@ -76,6 +76,7 @@ func newDoctorCommand() *cobra.Command {
 	}
 	cmd.AddCommand(newDoctorSyncCommand())
 	cmd.AddCommand(newDoctorMemoryCommand())
+	cmd.AddCommand(newDoctorRemoteCommand())
 	return cmd
 }
 

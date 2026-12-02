@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,34 +12,47 @@ import (
 	"strings"
 	"time"
 
+	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/servicehttp"
 )
 
 var projectsHTTPClient = &http.Client{Timeout: 30 * time.Second}
 
-func runProjects(ctx context.Context, jsonOutput bool) {
+func readProjects(cmd *cobra.Command) ([]db.ProjectInfo, error) {
+	if err := applySavedRemote(cmd); err != nil {
+		return nil, err
+	}
+	ctx := cmd.Context()
+	server, token, err := selectedServer(cmd)
+	if err != nil {
+		return nil, err
+	}
+	if server != "" {
+		return fetchHTTPProjects(ctx, transport{URL: server}, token, false, false)
+	}
+	if pgReadRequested(cmd) {
+		store, cleanup, err := openReportPGStore(cmd)
+		if err != nil {
+			return nil, err
+		}
+		defer cleanup()
+		return store.GetProjects(ctx, false, false)
+	}
 	appCfg, err := config.LoadMinimalFor(config.ScopeLocal)
 	if err != nil {
-		fatal("loading config: %v", err)
+		return nil, fmt.Errorf("loading config: %w", err)
 	}
-
 	tr, err := ensureTransportContext(ctx, &appCfg, transportIntentRead, 0)
 	if err != nil {
-		fatal("resolving transport: %v", err)
+		return nil, err
 	}
 	if tr.Mode != transportHTTP {
-		fatal("resolving transport: expected daemon transport")
+		return nil, errors.New("resolving transport: expected daemon transport")
 	}
-	projects, err := fetchHTTPProjects(
-		ctx, tr, appCfg.AuthToken, false, false,
-	)
-	if err != nil {
-		fatal("listing projects: %v", err)
-	}
-
-	writeProjects(projects, jsonOutput)
+	return fetchHTTPProjects(ctx, tr, appCfg.AuthToken, false, false)
 }
 
 func fetchHTTPProjects(
@@ -48,7 +62,7 @@ func fetchHTTPProjects(
 	excludeOneShot bool,
 	excludeAutomated bool,
 ) ([]db.ProjectInfo, error) {
-	api, err := apiclient.NewHTTPClient(tr.URL, authToken, projectsHTTPClient)
+	api, err := transportAPIClient(ctx, tr, authToken, projectsHTTPClient)
 	if err != nil {
 		return nil, err
 	}
@@ -57,10 +71,13 @@ func fetchHTTPProjects(
 		return nil, err
 	}
 	if response.StatusCode != http.StatusOK {
+		if apiclient.SameOriginResponse(response.HTTPResponse) {
+			return nil, servicehttp.ResponseError(response.HTTPResponse, response.Body, err)
+		}
 		return nil, fmt.Errorf("projects: HTTP %d: %s", response.StatusCode, strings.TrimSpace(string(response.Body)))
 	}
 	if err != nil {
-		return nil, err
+		return nil, savedReportError(ctx, err, savedReportUnreadable)
 	}
 	if len(response.Body) == 0 {
 		return nil, io.ErrUnexpectedEOF
