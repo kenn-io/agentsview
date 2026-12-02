@@ -452,9 +452,9 @@ func (s *Server) applyImageMaintenance(
 		// An error can follow per-session commits, even with an empty report.
 		if applyErr != nil || report.Changed > 0 {
 			s.notifySessionMutation()
-			if s.broadcaster != nil {
-				s.broadcaster.Emit("sessions")
-			}
+		}
+		if report.Changed > 0 && s.broadcaster != nil {
+			s.broadcaster.Emit("sessions")
 		}
 		return applyErr
 	})
@@ -473,13 +473,13 @@ func (s *Server) applyImageMaintenance(
 		if !ok || (statusError.GetStatus() != http.StatusGatewayTimeout && statusError.GetStatus() != http.StatusInternalServerError) {
 			return nil, mapped
 		}
-		session := "sessions"
-		if report.Changed == 1 {
-			session = "session"
+		payload := "image payloads"
+		if report.Payloads == 1 {
+			payload = "image payload"
 		}
 		response := &apiResponseError{
 			Status:          statusError.GetStatus(),
-			Message:         fmt.Sprintf("operation failed after changing %d %s; retry to finish", report.Changed, session),
+			Message:         fmt.Sprintf("operation failed after changing %d %s; retry to finish", report.Payloads, payload),
 			ChangedPayloads: &report.Payloads,
 		}
 		return nil, response

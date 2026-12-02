@@ -26,8 +26,8 @@ func TestImageMaintenancePartialErrors(t *testing.T) {
 		stale   bool
 		changed int
 	}{
-		{"failure", errors.New("disk full"), http.StatusInternalServerError, "", "operation failed after changing 2 sessions; retry to finish", false, 2},
-		{"deadline", context.DeadlineExceeded, http.StatusGatewayTimeout, "", "operation failed after changing 1 session; retry to finish", false, 1},
+		{"failure", errors.New("disk full"), http.StatusInternalServerError, "", "operation failed after changing 3 image payloads; retry to finish", false, 2},
+		{"deadline", context.DeadlineExceeded, http.StatusGatewayTimeout, "", "operation failed after changing 3 image payloads; retry to finish", false, 1},
 		{"writer closed", db.ErrWriterClosed, http.StatusServiceUnavailable, "5", "archive is read-only for a maintenance pass; retry after it finishes", false, 1},
 		{"writer closed during rebuild", db.ErrWriterClosed, http.StatusServiceUnavailable, "5", "archive is read-only while it rebuilds", true, 1},
 	} {
