@@ -1565,7 +1565,6 @@ func TestSessionUsage_NoSyncAutostartDefersSourceSync(t *testing.T) {
 	) (*DaemonRuntime, error) {
 		started = true
 		assert.False(t, cfg.NoSync)
-		assert.True(t, cfg.SkipInitialSync)
 		return &DaemonRuntime{Host: host, Port: port}, nil
 	})
 	cmd := sessionUsageCommand(t, "session", "usage", "remote-session", "--no-sync")

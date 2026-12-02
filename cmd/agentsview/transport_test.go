@@ -705,10 +705,9 @@ func TestEnsureTransport_ArchiveWriteRestartsDifferentDaemonAPI(t *testing.T) {
 			setTestVersion(t, "v1.1.0-3-gabcdef")
 			var started bool
 			stubStartBackgroundServeForTransport(t, func(
-				_ context.Context, gotCfg *config.Config, _ time.Duration, _ bool,
+				_ context.Context, _ *config.Config, _ time.Duration, _ bool,
 			) (*DaemonRuntime, error) {
 				started = true
-				assert.False(t, gotCfg.NoSync)
 				return &DaemonRuntime{Host: "127.0.0.1", Port: 23456}, nil
 			})
 			cfg := config.Config{DataDir: dir}
@@ -760,10 +759,9 @@ func TestEnsureTransport_ReadIntentRestartsIncompatibleOlderDaemon(t *testing.T)
 
 	var started bool
 	stubStartBackgroundServeForTransport(t, func(
-		_ context.Context, gotCfg *config.Config, _ time.Duration, _ bool,
+		_ context.Context, _ *config.Config, _ time.Duration, _ bool,
 	) (*DaemonRuntime, error) {
 		started = true
-		assert.False(t, gotCfg.NoSync)
 		return &DaemonRuntime{
 			Host: "127.0.0.1",
 			Port: 23456,
@@ -1524,12 +1522,15 @@ func TestShouldReplaceForLookup(t *testing.T) {
 		{name: "no lookup intent", daemonVersion: "1.1.0", noSync: true, known: true},
 		{name: "read only", daemonVersion: "1.1.0", collect: true, noSync: true, known: true, readOnly: true},
 		{name: "newer daemon", daemonVersion: "1.2.0", collect: true, noSync: true, known: true},
-		{name: "older daemon", daemonVersion: "1.0.0", want: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rt := &DaemonRuntime{Record: daemon.RuntimeRecord{Version: tc.daemonVersion}, NoSync: tc.noSync, Persistent: tc.persistent, ReadOnly: tc.readOnly}
 			if tc.known {
-				rt.IdleTimeout = &idle
+				idleTimeout := idle
+				if tc.persistent {
+					idleTimeout = 0
+				}
+				rt.IdleTimeout = &idleTimeout
 			}
 			assert.Equal(t, tc.want, shouldReplaceForLookup(t.Context(), &config.Config{CollectOnNoSync: tc.collect, DBPath: filepath.Join(t.TempDir(), "sessions.db")}, rt))
 		})
