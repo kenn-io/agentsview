@@ -13,7 +13,6 @@ func TestRemoteSyncStatusPersistsAndRecovers(t *testing.T) {
 	database, err := Open(t.Context(), path)
 	require.NoError(t, err)
 	first := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	require.Error(t, database.RecordRemoteSyncOutcome(t.Context(), "  ", first, "failed"))
 	require.NoError(t, database.RecordRemoteSyncOutcome(t.Context(), "host-a", first, ""))
 	require.NoError(t, database.RecordRemoteSyncOutcome(t.Context(), "host-a", first.Add(time.Hour), "failed"))
 	require.NoError(t, database.RecordRemoteSyncOutcome(t.Context(), "host-b", first, "offline"))

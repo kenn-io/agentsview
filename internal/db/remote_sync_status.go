@@ -12,18 +12,14 @@ const remoteSyncErrorPrefix = "remote_sync_error:"
 
 // RemoteSyncStatus records the last successful pass and the latest failure.
 type RemoteSyncStatus struct {
-	LastSync  string `json:"last_sync"`
-	LastError string `json:"last_error"`
+	LastSync  string
+	LastError string
 }
 
 // RecordRemoteSyncOutcome retains the last success when a pass fails.
 func (db *DB) RecordRemoteSyncOutcome(ctx context.Context, host string, at time.Time, summary string) error {
 	if err := db.requireWritable(); err != nil {
 		return err
-	}
-	host = strings.TrimSpace(host)
-	if host == "" {
-		return fmt.Errorf("remote sync host is empty")
 	}
 	okKey := remoteSyncOKPrefix + host
 	errorKey := remoteSyncErrorPrefix + host

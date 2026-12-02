@@ -1,6 +1,7 @@
 package remotesync
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -394,7 +395,7 @@ func (p *PreparedRemoteSyncs) Close() error {
 			})
 			continue
 		}
-		if source.rebuildCommitted && source.recordRebuildOutcome != nil {
+		if source.committed {
 			source.recordRebuildOutcome(nil)
 		}
 		p.sources[i] = nil
@@ -415,12 +416,10 @@ func (p *PreparedRemoteSyncs) Commit() error {
 			continue
 		}
 		if err := source.Commit(); err != nil {
-			if source.recordRebuildOutcome != nil {
-				source.recordRebuildOutcome(err)
-			}
+			source.recordRebuildOutcome(err)
 			return &HostError{Host: source.sync.Host, Operation: "commit rebuild", Err: err}
 		}
-		source.rebuildCommitted = true
+		source.committed = true
 	}
 	return nil
 }
@@ -446,7 +445,6 @@ type PreparedRemote struct {
 	applyRemoteSkippedChanges func(context.Context, string, []string, map[string]int64) error
 	commitReady               bool
 	committed                 bool
-	rebuildCommitted          bool
 	recordRebuildOutcome      func(error)
 }
 
@@ -750,11 +748,8 @@ func (p *PreparedRemote) RebuildContributor(
 	}
 	contributor.Finished = func(stats syncpkg.SyncStats, err error) {
 		p.recordRebuildOutcome = func(err error) { p.sync.recordOutcome(ctx, err) }
-		if err == nil && !stats.ProcessingComplete() {
-			err = requireCompleteProcessing(stats)
-		}
-		if err != nil {
-			p.recordRebuildOutcome(err)
+		if outcome := cmp.Or(err, requireCompleteProcessing(stats)); outcome != nil {
+			p.recordRebuildOutcome(outcome)
 		}
 		p.commitReady = err == nil && stats.ProcessingComplete()
 		if p.mirrorImport != nil {
