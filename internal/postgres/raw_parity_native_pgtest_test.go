@@ -43,10 +43,10 @@ func TestRawParityNativeParserWithRetainedPush(t *testing.T) {
 				_, err := tx.ExecContext(t.Context(), `UPDATE sessions SET source_session_id=''`)
 				return err
 			}))
+			legacyID := string(agent) + ":" + native
 			f := newProjectionFixture(t, func(pg *sql.DB) {
 				// Seed the retained legacy row directly. Hosted-owned projections
 				// reject the general PG pusher by design.
-				legacyID := string(agent) + ":" + native
 				_, err := pg.ExecContext(t.Context(), `INSERT INTO sessions(id,project,machine,agent,source_session_id,started_at,message_count,user_message_count) VALUES($1,'synthetic','archive',$2,'','2026-01-01T00:00:00Z',1,1)`, legacyID, agent)
 				require.NoError(t, err)
 				_, err = pg.ExecContext(t.Context(), `INSERT INTO messages(session_id,ordinal,role,content,content_length,timestamp) VALUES($1,0,'user','hello',5,'2026-01-01T00:00:01Z')`, native)
@@ -63,6 +63,12 @@ func TestRawParityNativeParserWithRetainedPush(t *testing.T) {
 				m, _ := f.accept(t, device, "native", "", agent)
 				require.NoError(t, f.sink.Project(t.Context(), f.lease(t, m), m, rawderive.ParsedManifest{Outcome: parsed}))
 			}
+			// A retained legacy push carries the hosted alias as an additional
+			// public identity on the raw group. Recreate that link directly.
+			_, err = f.runtime.ExecContext(t.Context(), `INSERT INTO raw_session_public_aliases(alias_id,group_id,anchor_branch)
+				SELECT hosted_legacy_alias($1),group_id,anchor_branch FROM raw_session_branches
+				WHERE member_id=$2 AND active ON CONFLICT(alias_id,group_id) DO NOTHING`, legacyID, string(agent)+":"+native)
+			require.NoError(t, err)
 			got, err := rawparity.Run(t.Context(), RawParityReader{Tx: parityTx(t, f.runtime), Version: "parser-1"}, rawparity.Scope{})
 			require.NoError(t, err)
 			assert.True(t, got.Pass)
