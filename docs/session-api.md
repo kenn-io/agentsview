@@ -736,8 +736,9 @@ skipped. Only `github.com` remotes are supported.
 For forks, lookup searches the fork and its parent. Failed lookups remain
 eligible for the next pass. Lookups run at startup and every ten minutes,
 processing up to 100 branches per pass. Each pass first retries the least
-recently attempted failed branch, then processes new pushes by push time,
-followed by other failed branches, newest push first. A failed pass logs how many branches await
+recently attempted failed branch, then the oldest and newest untried pushes.
+It processes the remaining untried pushes oldest first, followed by other
+failed branches, newest push first. A failed pass logs how many branches await
 links and how many have failed a lookup.
 
 All transcript-only and usage-only archives omit the inputs and results
