@@ -868,3 +868,66 @@ type reloadRetryError struct{ batch agentsync.WatchBatch }
 
 func (e reloadRetryError) Error() string                         { return "retry discovery" }
 func (e reloadRetryError) WatchRetryBatch() agentsync.WatchBatch { return e.batch }
+
+func TestProviderReloadDoesNotApplyCanceledSettings(t *testing.T) {
+	f := newIngestionLifecycleFixture(t)
+	f.ingestion.applyMu.Lock()
+	release := sync.OnceFunc(f.ingestion.applyMu.Unlock)
+	t.Cleanup(release)
+	accepted := f.cfg
+	accepted.DisabledAgents = []parser.AgentType{parser.AgentGemini}
+	var saved atomic.Pointer[config.Config]
+	saved.Store(&accepted)
+	f.ingestion.load = func() (config.Config, error) { return *saved.Load(), nil }
+	_, err := f.ingestion.ReloadProviders(t.Context())
+	require.NoError(t, err)
+	tentative := accepted
+	tentative.DisabledAgents = nil
+	tentative.SyncInterval = time.Minute
+	saved.Store(&tentative)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = f.ingestion.Reload(ctx)
+	require.ErrorIs(t, err, context.Canceled)
+	release()
+	f.ingestion.applying.Wait()
+	assert.Empty(t, f.engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
+	assert.Equal(t, accepted.SyncInterval, f.ingestion.Config().SyncInterval)
+}
+
+func TestAddedSourceRootsExcludesS3(t *testing.T) {
+	prev := config.Config{}
+	next := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {"s3://bucket/sessions", "/local"}}}
+	assert.Equal(t, []string{"/local"}, addedSourceRoots(prev, next))
+}
+
+func TestIntervalReloadDoesNotWaitForOldPoller(t *testing.T) {
+	f := newIngestionLifecycleFixture(t)
+	f.ingestion.OpenWatcherDispatch()
+	entered, release, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	releaseOnce := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(func() { releaseOnce(); <-finished })
+	go func() {
+		defer close(finished)
+		_ = f.engine.RunExclusive(func() error { close(entered); <-release; return nil })
+	}()
+	<-entered
+	old := f.ingestion.watchers
+	require.NoError(t, old.poller.AddObligation(pollingObligation{Key: "test", Scopes: []pollingScope{{Agent: parser.AgentGemini, Root: f.root}}}))
+	old.poller.requestPoll()
+	require.Eventually(t, func() bool { return testutil.GoroutineBlockedOnMutexIn("PendingSubagentLinks") }, 10*time.Second, 5*time.Millisecond)
+	old.flushRetry = func(context.Context) error { return nil }
+	next := f.ingestion.Config()
+	next.SyncInterval = time.Minute
+	f.ingestion.load = func() (config.Config, error) { return next, nil }
+	result := make(chan error, 1)
+	go func() { _, err := f.ingestion.Reload(t.Context()); result <- err }()
+	select {
+	case err := <-result:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "reload waited for old poller")
+	}
+	releaseOnce()
+	f.ingestion.applying.Wait()
+}

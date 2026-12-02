@@ -2147,6 +2147,7 @@
   "settings_session_providers_homes_remove_aria": "Quitar el directorio de inicio {home} de {provider}",
   "settings_scan_dirs_title": "Carpetas analizadas",
   "settings_scan_dirs_default_hint": "Carpetas integradas. Al editarlas se guarda tu propia lista.",
+  "settings_scan_dirs_s3_hint": "Las carpetas S3 se sincronizan cada 15 minutos mientras la recopilación está activa. Sincroniza manualmente para importarlas antes.",
   "settings_scan_dirs_env_hint": "Definidas por una variable de entorno.",
   "settings_scan_dirs_empty": "No hay carpetas de análisis configuradas",
   "settings_scan_dirs_use_defaults": "Usar predeterminadas",

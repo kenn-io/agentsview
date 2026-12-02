@@ -2044,6 +2044,7 @@
   "settings_session_providers_homes_remove_aria": "移除 {provider} 主目錄 {home}",
   "settings_scan_dirs_title": "掃描資料夾",
   "settings_scan_dirs_default_hint": "內建資料夾。編輯後會儲存為你自己的清單。",
+  "settings_scan_dirs_s3_hint": "收集處於活動狀態時，S3 資料夾每 15 分鐘同步一次。手動同步可更早匯入。",
   "settings_scan_dirs_env_hint": "由環境變數設定。",
   "settings_scan_dirs_empty": "未設定掃描資料夾",
   "settings_scan_dirs_use_defaults": "使用預設值",

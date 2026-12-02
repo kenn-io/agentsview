@@ -7,6 +7,7 @@ import (
 	"math"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -50,7 +51,8 @@ type daemonIngestion struct {
 	// onWatchersStarted lets lifecycle tests drive a new poller before adoption.
 	onWatchersStarted func(*ingestionWatchers)
 
-	cfg atomic.Pointer[config.Config]
+	cfg      atomic.Pointer[config.Config]
+	accepted atomic.Pointer[config.Config]
 	// syncInterval is shared by every watcher generation, so a shorter
 	// interval requested by the server survives provider reloads. While
 	// nothing holds it, the watcher syncs at the background interval.
@@ -61,8 +63,7 @@ type daemonIngestion struct {
 	// one runs it when the pause ends.
 	scheduled func(context.Context)
 
-	// applyMu serializes reloads. Each reload reads the saved configuration
-	// under it, so the last one to run applies the latest settings.
+	// applyMu serializes applications of accepted settings.
 	applyMu sync.Mutex
 	// mu guards the fields below.
 	mu           sync.Mutex
@@ -129,6 +130,7 @@ func newDaemonIngestion(
 		readHold:    readLiveHold,
 	}
 	d.cfg.Store(&cfg)
+	d.accepted.Store(&cfg)
 	d.watchers = d.startWatchers(cfg)
 	return d
 }
@@ -525,7 +527,15 @@ func (d *daemonIngestion) Reload(ctx context.Context) (config.Config, error) {
 		return config.Config{}, err
 	}
 	defer d.applyMu.Unlock()
-	return d.loadAndApply(ctx)
+	cfg, err := d.load()
+	if err == nil {
+		err = d.applySaved(ctx, cfg)
+	}
+	if err != nil {
+		return config.Config{}, err
+	}
+	d.accepted.Store(&cfg)
+	return cfg, nil
 }
 
 // ReloadProviders validates saved settings now and applies the latest settings
@@ -543,25 +553,15 @@ func (d *daemonIngestion) ReloadProviders(ctx context.Context) (config.Config, e
 		d.applying.Done()
 		return config.Config{}, err
 	}
+	d.accepted.Store(&cfg)
 	go func() {
 		defer d.applying.Done()
 		d.applyMu.Lock()
 		defer d.applyMu.Unlock()
-		if _, err := d.loadAndApply(d.ctx); err != nil && d.ctx.Err() == nil {
+		if err := d.applySaved(d.ctx, *d.accepted.Load()); err != nil && d.ctx.Err() == nil {
 			log.Printf("apply session provider settings: %v", err)
 		}
 	}()
-	return cfg, nil
-}
-
-func (d *daemonIngestion) loadAndApply(ctx context.Context) (config.Config, error) {
-	cfg, err := d.load()
-	if err == nil {
-		err = d.applySaved(ctx, cfg)
-	}
-	if err != nil {
-		return config.Config{}, err
-	}
 	return cfg, nil
 }
 
@@ -661,21 +661,16 @@ func (d *daemonIngestion) applySaved(ctx context.Context, next config.Config) er
 				log.Printf("syncing changes held before provider settings changed: %v", err)
 			}
 		}
-		if ctx.Err() != nil {
-			// The engine may still hold a sync lock. Keep shutdown responsible
-			// for retirement without making a canceled save wait for that lock.
-			d.applying.Go(func() {
-				old.stop()
-				if oldLive != nil {
-					oldLive.stop()
-				}
-			})
-			return nil //nolint:nilerr // The saved settings already took effect.
-		}
-		old.stop()
 	}
-	if oldLive != nil {
-		oldLive.stop()
+	if old != nil || oldLive != nil {
+		d.applying.Go(func() {
+			if old != nil {
+				old.stop()
+			}
+			if oldLive != nil {
+				oldLive.stop()
+			}
+		})
 	}
 
 	log.Printf("applied session provider settings: disabled=%v",
@@ -692,7 +687,7 @@ func addedSourceRoots(prev, next config.Config) []string {
 			continue
 		}
 		for _, dir := range dirs {
-			if slices.Contains(prev.DisabledAgents, agent) || !slices.Contains(prev.AgentDirs[agent], dir) {
+			if !strings.HasPrefix(strings.ToLower(dir), "s3://") && (slices.Contains(prev.DisabledAgents, agent) || !slices.Contains(prev.AgentDirs[agent], dir)) {
 				added = append(added, dir)
 			}
 		}

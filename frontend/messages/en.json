@@ -2143,6 +2143,7 @@
   "settings_session_providers_homes_remove_aria": "Remove {provider} home {home}",
   "settings_scan_dirs_title": "Scan folders",
   "settings_scan_dirs_default_hint": "Built-in folders. Editing saves your own list.",
+  "settings_scan_dirs_s3_hint": "S3 folders sync every 15 minutes while collection is active. Sync manually to import sooner.",
   "settings_scan_dirs_env_hint": "Set by an environment variable.",
   "settings_scan_dirs_empty": "No scan folders configured",
   "settings_scan_dirs_use_defaults": "Use defaults",

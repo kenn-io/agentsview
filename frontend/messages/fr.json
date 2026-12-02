@@ -2144,6 +2144,7 @@
   "settings_session_providers_homes_remove_aria": "Supprimer le répertoire {provider} {home}",
   "settings_scan_dirs_title": "Dossiers analysés",
   "settings_scan_dirs_default_hint": "Dossiers intégrés. Une modification enregistre votre propre liste.",
+  "settings_scan_dirs_s3_hint": "Les dossiers S3 sont synchronisés toutes les 15 minutes lorsque la collecte est active. Lancez une synchronisation manuelle pour les importer plus tôt.",
   "settings_scan_dirs_env_hint": "Défini par une variable d’environnement.",
   "settings_scan_dirs_empty": "Aucun dossier d’analyse configuré",
   "settings_scan_dirs_use_defaults": "Utiliser les valeurs par défaut",

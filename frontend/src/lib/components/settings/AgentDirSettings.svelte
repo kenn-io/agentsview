@@ -308,6 +308,9 @@
               <p class="provider-scan-hint">{m.settings_scan_dirs_default_hint()}</p>
             {/if}
           {/if}
+          {#if provider.scan_dirs.some((dir) => dir.toLowerCase().startsWith("s3://"))}
+            <p class="provider-scan-hint">{m.settings_scan_dirs_s3_hint()}</p>
+          {/if}
         </div>
         {#if provider.homes_supported}
           <div class="provider-homes">

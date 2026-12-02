@@ -2132,6 +2132,7 @@
   "settings_session_providers_homes_remove_aria": "{provider} üçün {home} ev qovluğunu çıxar",
   "settings_scan_dirs_title": "Skan qovluqları",
   "settings_scan_dirs_default_hint": "Daxili qovluqlar. Redaktə etmək öz siyahınızı saxlayır.",
+  "settings_scan_dirs_s3_hint": "Toplama aktiv olduqda S3 qovluqları hər 15 dəqiqədən bir sinxronlaşdırılır. Daha tez idxal etmək üçün əl ilə sinxronlaşdırın.",
   "settings_scan_dirs_env_hint": "Mühit dəyişəni ilə təyin edilib.",
   "settings_scan_dirs_empty": "Skan qovluğu təyin edilməyib",
   "settings_scan_dirs_use_defaults": "Defoltlardan istifadə et",

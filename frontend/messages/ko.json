@@ -2046,6 +2046,7 @@
   "settings_session_providers_homes_remove_aria": "{provider} 홈 {home} 제거",
   "settings_scan_dirs_title": "스캔 폴더",
   "settings_scan_dirs_default_hint": "기본 제공 폴더입니다. 편집하면 내 목록으로 저장됩니다.",
+  "settings_scan_dirs_s3_hint": "수집이 활성화된 동안 S3 폴더는 15분마다 동기화됩니다. 더 빨리 가져오려면 수동으로 동기화하세요.",
   "settings_scan_dirs_env_hint": "환경 변수로 설정되어 있습니다.",
   "settings_scan_dirs_empty": "설정된 스캔 폴더 없음",
   "settings_scan_dirs_use_defaults": "기본값 사용",

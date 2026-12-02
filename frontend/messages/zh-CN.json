@@ -2044,6 +2044,7 @@
   "settings_session_providers_homes_remove_aria": "移除 {provider} 主目录 {home}",
   "settings_scan_dirs_title": "扫描文件夹",
   "settings_scan_dirs_default_hint": "内置文件夹。编辑后会保存为你自己的列表。",
+  "settings_scan_dirs_s3_hint": "收集处于活动状态时，S3 文件夹每 15 分钟同步一次。手动同步可更早导入。",
   "settings_scan_dirs_env_hint": "由环境变量设置。",
   "settings_scan_dirs_empty": "未配置扫描文件夹",
   "settings_scan_dirs_use_defaults": "使用默认值",

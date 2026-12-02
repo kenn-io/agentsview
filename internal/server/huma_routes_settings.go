@@ -342,11 +342,22 @@ func (s *Server) applyIngestionSettings(
 	reloaded, err := s.ingestionReloader(ctx, !dirsChanged && !intervalChanged && !backgroundChanged)
 	s.mu.Lock()
 	onDemand := s.onDemandEngine
+	s.mu.Unlock()
+	locked := false
 	if err == nil && dirsChanged && onDemand != nil {
-		s.mu.Unlock()
-		err = s.reconfigureOnDemand(ctx, onDemand, reloaded)
-		s.mu.Lock()
+		err = lockctx.Lock(ctx, &s.onDemandReconfigureMu)
+		if err == nil {
+			locked = true
+			err = onDemand.ReconfigureSourcesCtx(ctx, syncpkg.SourceConfig{
+				AgentDirs: reloaded.AgentDirs, SourceMachines: reloaded.SourceMachines,
+				ProviderMetadata: reloaded.ProviderMetadata, DisabledAgents: reloaded.DisabledAgents,
+			})
+		}
 	}
+	if locked {
+		defer s.onDemandReconfigureMu.Unlock()
+	}
+	s.mu.Lock()
 	if err != nil {
 		var restoreErr error
 		if len(rollback) > 0 {
@@ -380,17 +391,6 @@ func (s *Server) applyIngestionSettings(
 		}()
 	}
 	return nil
-}
-
-func (s *Server) reconfigureOnDemand(ctx context.Context, engine *syncpkg.Engine, cfg config.Config) error {
-	if err := lockctx.Lock(ctx, &s.onDemandReconfigureMu); err != nil {
-		return err
-	}
-	defer s.onDemandReconfigureMu.Unlock()
-	return engine.ReconfigureSourcesCtx(ctx, syncpkg.SourceConfig{
-		AgentDirs: cfg.AgentDirs, SourceMachines: cfg.SourceMachines,
-		ProviderMetadata: cfg.ProviderMetadata, DisabledAgents: cfg.DisabledAgents,
-	})
 }
 
 // ingestionRollbackLocked returns the settings patch that restores the
