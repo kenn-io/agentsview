@@ -13708,6 +13708,52 @@ func TestIncrementalSync_ClaudeOrdinalDriftRebuildsSession(t *testing.T) {
 	}
 }
 
+func TestClaudeOrdinalDriftKeepsAmbiguousPinnedNote(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	path := env.writeClaudeSession(t, "proj", "drift-pin.jsonl", testjsonl.JoinJSONL(
+		testjsonl.ClaudeUserJSON("duplicate", tsZero),
+		testjsonl.ClaudeUserJSON("duplicate", tsZero),
+	))
+	require.Zero(t, env.engine.SyncAll(ctx, nil).Failed)
+	require.NoError(t, env.db.InsertMessages(ctx, []db.Message{
+		{SessionID: "drift-pin", Ordinal: 2, Role: "user", Content: "duplicate", Timestamp: tsZero},
+		{SessionID: "drift-pin", Ordinal: 3, Role: "user", Content: "duplicate", Timestamp: tsZero},
+	}))
+	old := fetchMessages(t, env.db, "drift-pin")
+	_, err := env.db.PinMessage(ctx, "drift-pin", old[3].ID, new("keep this note"))
+	require.NoError(t, err)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
+	require.NoError(t, err)
+	_, err = f.WriteString(testjsonl.ClaudeUserJSON("new message", tsZeroS5) + "\n")
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	conn, err := sql.Open("sqlite3", env.db.Path())
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, conn.Close()) })
+	_, err = conn.ExecContext(ctx, `CREATE TRIGGER fail_copy BEFORE INSERT ON messages
+		WHEN NEW.session_id LIKE 'drift-pin:replaced:%' BEGIN SELECT RAISE(ABORT, 'injected failure'); END`)
+	require.NoError(t, err)
+	require.Equal(t, 1, env.engine.SyncAll(ctx, nil).Failed)
+	assert.Equal(t, old, fetchMessages(t, env.db, "drift-pin"))
+	_, err = conn.ExecContext(ctx, `DROP TRIGGER fail_copy`)
+	require.NoError(t, err)
+	require.Zero(t, env.engine.SyncAll(ctx, nil).Failed)
+	assert.Len(t, fetchMessages(t, env.db, "drift-pin"), 3)
+	pins, err := env.db.ListPinnedMessages(ctx, "drift-pin", "")
+	require.NoError(t, err)
+	assert.Empty(t, pins)
+	trashed, err := env.db.ListTrashedSessions(ctx)
+	require.NoError(t, err)
+	require.Len(t, trashed, 1)
+	pins, err = env.db.ListPinnedMessages(ctx, trashed[0].ID, "")
+	require.NoError(t, err)
+	require.Len(t, pins, 1)
+	assert.Equal(t, new("keep this note"), pins[0].Note)
+	assert.Equal(t, 3, pins[0].Ordinal)
+}
+
 func TestClaudeOrdinalDriftFailedReplacementRetries(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"sync", "first import", "single session"} {

@@ -12642,15 +12642,16 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 			IdentityObservation: identityObservationOrZero(
 				identityObservation, hasIdentityObservation,
 			),
-			IdentitySnapshotProject: &snapshotProject,
-			Signals:                 update,
-			Findings:                findings,
-			SkipSignalUpdates:       e.disableSignalRecompute,
-			DataVersion:             dataVersionForWrite(pw),
-			ReplaceMessages:         replaceMessages,
-			Checkpoint:              checkpoint,
-			CheckpointBlobs:         checkpointBlobs,
-			ClaudeSubagentSources:   claudeSources,
+			IdentitySnapshotProject:      &snapshotProject,
+			Signals:                      update,
+			Findings:                     findings,
+			SkipSignalUpdates:            e.disableSignalRecompute,
+			DataVersion:                  dataVersionForWrite(pw),
+			ReplaceMessages:              replaceMessages,
+			KeepTrashedCopyOnlyOnPinLoss: pw.sess.Agent == parser.AgentClaude && pw.forceReplace,
+			Checkpoint:                   checkpoint,
+			CheckpointBlobs:              checkpointBlobs,
+			ClaudeSubagentSources:        claudeSources,
 		})
 		pendingIndexes = append(pendingIndexes, pendingIndex)
 		pendingByID[s.ID] = pw
