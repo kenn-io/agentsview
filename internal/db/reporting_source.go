@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -34,6 +35,7 @@ type reportingExportSource struct {
 	usageSessions       []activity.SessionMeta
 	usageCandidates     []activityReportUsageCandidate
 	usageContextIDs     map[string]bool
+	usageContextKeys    map[string]bool
 	standaloneUsage     []activity.UsageRow
 	accountUsage        []reportingAccountRow
 	cursorEvents        []reportingCursorEventRow
@@ -199,7 +201,11 @@ func (db *DB) loadReportingExportSource(
 		// Load sessions sharing message identities, including peers outside the
 		// padded range. Their rows decide which usage contributes to the total.
 		var uuids, messages []string
+		source.usageContextKeys = make(map[string]bool)
 		for _, row := range complete {
+			if row.scan.usageDedupKey != "" {
+				source.usageContextKeys[row.scan.usageDedupKey] = true
+			}
 			if row.scan.sourceUUID != "" {
 				uuids = append(uuids, row.scan.sourceUUID)
 			}
@@ -208,6 +214,42 @@ func (db *DB) loadReportingExportSource(
 			}
 		}
 		peerIDs := map[string]bool{}
+		keys := SortedKeys(source.usageContextKeys)
+		if len(keys) > 0 {
+			encoded, err := json.Marshal(keys)
+			if err != nil {
+				return source, fmt.Errorf("encoding reporting peer keys: %w", err)
+			}
+			prefixes := map[string]bool{}
+			for _, key := range keys {
+				for i := 0; i < len(key); i++ {
+					if key[i] == ':' && i > 0 {
+						prefixes[key[:i]] = true
+					}
+				}
+			}
+			if err := queryChunked(SortedKeys(prefixes), func(chunk []string) error {
+				placeholders, args := InPlaceholders(chunk)
+				args = append(args, string(encoded))
+				rows, err := tx.QueryContext(ctx, `SELECT DISTINCT session_id FROM usage_events WHERE session_id IN `+placeholders+` AND (CASE WHEN dedup_key != '' THEN session_id || ':' || source || ':' || dedup_key ELSE session_id || ':' || source || ':id:' || id END) IN (SELECT value FROM json_each(?))`, args...)
+				if err != nil {
+					return err
+				}
+				defer rows.Close()
+				for rows.Next() {
+					var id string
+					if err := rows.Scan(&id); err != nil {
+						return err
+					}
+					if _, ok := reported[id]; !ok {
+						peerIDs[id] = true
+					}
+				}
+				return rows.Err()
+			}); err != nil {
+				return source, fmt.Errorf("querying reporting usage key peers: %w", err)
+			}
+		}
 		for _, lookup := range []struct {
 			column string
 			values []string
@@ -252,7 +294,7 @@ func (db *DB) loadReportingExportSource(
 		usageCandidates = append(usageCandidates, complete...)
 	}
 	standaloneUsage, err := db.reportingStandaloneUsageCandidatesFrom(
-		ctx, tx, query, schemaVersion, &source,
+		ctx, tx, query, schemaVersion, &source, SortedKeys(source.usageContextKeys),
 	)
 	if err != nil {
 		return source, err
@@ -412,7 +454,7 @@ func (src reportingExportSource) forDate(
 		return ok
 	})
 	standaloneUsage := filterReportingRows(src.standaloneUsage, func(row *activity.UsageRow) bool {
-		return row.Timestamp >= lowerBound && row.Timestamp <= upperBound
+		return (hasReportedDay && src.usageContextKeys[row.UsageDedupKey]) || (row.Timestamp >= lowerBound && row.Timestamp <= upperBound)
 	})
 	var accountUsage []reportingAccountRow
 	for _, row := range src.accountUsage {
