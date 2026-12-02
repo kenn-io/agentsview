@@ -216,6 +216,9 @@ func (s *Server) humaSyncStatus(
 			return nil, internalError("reading remote sync status", err)
 		}
 		for _, host := range s.cfg.RemoteHosts {
+			if host.Host == "" {
+				continue
+			}
 			status := statuses[host.Host]
 			remoteHosts = append(remoteHosts, remoteHostStatus{Host: host.Host, LastSync: status.LastSync, LastError: status.LastError})
 		}
