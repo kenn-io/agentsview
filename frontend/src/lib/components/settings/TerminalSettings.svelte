@@ -129,7 +129,7 @@
 
 <style>
   .subsection-title {
-    margin: 0;
+    margin: var(--space-4) 0 calc(-1 * var(--space-2));
     font-size: 13px;
     font-weight: 600;
     color: var(--text-primary);
