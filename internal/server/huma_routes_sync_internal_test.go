@@ -3037,15 +3037,31 @@ func TestSyncStatusRemoteHosts(t *testing.T) {
 
 func TestCollectionOffStatusAndHeaders(t *testing.T) {
 	f := newSyncRouteFixture(t)
+	dbtest.SeedSessionWithMessages(t, f.db, "codex:example", "project", []db.Message{dbtest.UserMsg("codex:example", 0, "hello")}, dbtest.WithMessageCounts(1, 1))
 	for _, off := range []bool{false, true} {
 		f.srv.cfg.NoSync = off
-		for _, path := range []string{"/api/v1/sessions", "/api/v1/sessions/missing", "/api/v1/search/content?q=example"} {
+		for _, path := range []string{"/api/v1/sessions", "/api/v1/sessions/missing", "/api/v1/search/content?q=example", "/api/v1/session-ids/resolve?partial=example", "/api/v1/session-ids/resolve?partial=missing"} {
 			w := serveJSON(t, f.handler, http.MethodGet, path, nil)
 			if off {
 				assert.Equal(t, "true", w.Header().Get(apiclient.NotCollectingHeader))
 			} else {
 				assert.Empty(t, w.Header().Get(apiclient.NotCollectingHeader))
 			}
+		}
+		for _, tc := range []struct {
+			partial string
+			want    []string
+		}{
+			{"example", []string{"codex:example"}},
+			{"missing", []string{}},
+		} {
+			w := serveJSON(t, f.handler, http.MethodGet, "/api/v1/session-ids/resolve?partial="+tc.partial, nil)
+			require.Equal(t, http.StatusOK, w.Code)
+			var result struct {
+				IDs []string `json:"ids"`
+			}
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+			assert.Equal(t, tc.want, result.IDs)
 		}
 		for _, request := range []struct{ method, path string }{{http.MethodPost, "/api/v1/sync"}, {http.MethodGet, "/api/v1/settings"}, {http.MethodGet, "/api/v1/codex-cloud/status"}, {http.MethodPost, "/api/v1/sessions/sync"}} {
 			w := serveJSON(t, f.handler, request.method, request.path, nil)
@@ -3067,5 +3083,16 @@ func TestCollectionOffStatusAndHeaders(t *testing.T) {
 			require.NotNil(t, f.srv.onDemandEngine)
 			checkStatus()
 		}
+	}
+}
+
+func TestCollectionOffExcludesReadOnlyStores(t *testing.T) {
+	for _, store := range []db.Store{&postgres.Store{}, &clickhouse.Store{}} {
+		srv := &Server{db: store, cfg: config.Config{NoSync: true}}
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/session-ids/resolve?partial=example", nil)
+		srv.archiveStaleMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })).ServeHTTP(w, req)
+		assert.Equal(t, http.StatusOK, w.Code)
+		assert.Empty(t, w.Header().Get(apiclient.NotCollectingHeader))
 	}
 }

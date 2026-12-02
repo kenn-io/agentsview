@@ -835,8 +835,3 @@ func TestServeStatusCollectionOff(t *testing.T) {
 		assert.Equal(t, tc.want, strings.Contains(strings.Join(serveStatusLines(rt), "\n"), "  sync:    off"))
 	}
 }
-
-func TestServeStatusNewerDaemonCollectionUnknown(t *testing.T) {
-	rt := &DaemonRuntime{NoSync: true, API: daemonAPIVersion + 1}
-	assert.NotContains(t, strings.Join(serveStatusLines(rt), "\n"), "sync:    off")
-}

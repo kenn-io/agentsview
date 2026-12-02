@@ -88,7 +88,7 @@ func (rt *DaemonRuntime) temporary() bool {
 }
 
 func (rt *DaemonRuntime) collectionOff() bool {
-	return rt != nil && !rt.ReadOnly && rt.NoSync && rt.API <= daemonAPIVersion
+	return rt != nil && !rt.ReadOnly && rt.NoSync
 }
 
 type daemonRuntimeStore struct {
@@ -310,64 +310,65 @@ var listDaemonRuntimeRecords = func(store daemonRuntimeStore) ([]daemon.RuntimeR
 // daemons when both are discoverable. When authToken is non-empty, it is sent
 // as a bearer token so require_auth daemons remain discoverable.
 func FindDaemonRuntime(ctx context.Context, dataDir string, authToken ...string) *DaemonRuntime {
-	migrateLegacyDaemonRuntimes(ctx, dataDir, authToken...)
+	rt, _ := findDaemonRuntime(ctx, dataDir, false, authToken...)
+	return rt
+}
 
+// findDaemonRuntime also returns a newer writable daemon that cannot be interpreted.
+func findDaemonRuntime(ctx context.Context, dataDir string, includeFuture bool, authToken ...string) (*DaemonRuntime, *DaemonRuntime) {
+	migrateLegacyDaemonRuntimes(ctx, dataDir, authToken...)
 	store := runtimeStore(dataDir)
 	_, _ = store.CleanupDead()
-
 	token := firstAuthToken(authToken)
 	records, err := listDaemonRuntimeRecords(store)
 	if err != nil {
 		rt := findStartupStateFallback(ctx, dataDir, token)
-		if rt != nil && daemonRuntimeCompatibilityError(rt) == nil {
-			return rt
+		if daemonRuntimeCompatibilityError(rt) == nil {
+			return rt, nil
 		}
-		return nil
+		if rt != nil && !rt.ReadOnly && rt.API > daemonAPIVersion {
+			return nil, rt
+		}
+		return nil, nil
 	}
 
-	var readOnly *DaemonRuntime
+	var compatible, future *DaemonRuntime
 	writableRecordSeen := false
 	for _, rec := range records {
-		if rec.Service != "" && rec.Service != daemonService {
-			continue
-		}
-		if !daemon.RuntimeProcessAlive(rec) {
-			continue
-		}
-		if runtimeRecordHasMismatchedIdentity(store, rec) {
-			continue
-		}
-		if !daemonRuntimeFromRecord(rec).ReadOnly {
-			writableRecordSeen = true
-		}
-		info, err := probeRuntime(ctx, rec, token, daemon.ProbeOptions{
-			ExpectedService: daemonService,
-			Timeout:         500 * time.Millisecond,
-		})
-		if err != nil || info.PID != rec.PID {
+		if (rec.Service != "" && rec.Service != daemonService) || !daemon.RuntimeProcessAlive(rec) || runtimeRecordHasMismatchedIdentity(store, rec) {
 			continue
 		}
 		rt := daemonRuntimeFromRecord(rec)
-		rt.BackfillError = info.BackfillError
-		if daemonRuntimeCompatibilityError(rt) != nil {
+		if !rt.ReadOnly {
+			writableRecordSeen = true
+		}
+		info, err := probeRuntime(ctx, rec, token, daemon.ProbeOptions{ExpectedService: daemonService, Timeout: 500 * time.Millisecond})
+		if err != nil || info.PID != rec.PID {
 			continue
 		}
-		if !rt.ReadOnly {
-			return rt
+		rt.BackfillError = info.BackfillError
+		if daemonRuntimeCompatibilityError(rt) != nil {
+			if !rt.ReadOnly && rt.API > daemonAPIVersion && future == nil {
+				future = rt
+			}
+			continue
 		}
-		if readOnly == nil {
-			readOnly = rt
+		if compatible == nil || (compatible.ReadOnly && !rt.ReadOnly) {
+			compatible = rt
+		}
+		if !includeFuture && !rt.ReadOnly {
+			return rt, nil
 		}
 	}
 	if !writableRecordSeen {
 		if rt := findStartupStateFallback(ctx, dataDir, token); rt != nil {
 			if daemonRuntimeCompatibilityError(rt) != nil {
-				return nil
+				return nil, nil
 			}
-			return rt
+			return rt, future
 		}
 	}
-	return readOnly
+	return compatible, future
 }
 
 // FindWritableDaemonRuntime resolves the writable daemon used by lifecycle
