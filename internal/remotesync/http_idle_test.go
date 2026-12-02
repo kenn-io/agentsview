@@ -3,6 +3,7 @@ package remotesync
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -23,6 +24,64 @@ func idleTestGet(ctx context.Context, client *http.Client, url string) (*http.Re
 		return nil, err
 	}
 	return client.Do(req)
+}
+
+func TestHTTPSourcePartialHeadersTimeout(t *testing.T) {
+	done := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		conn, rw, err := w.(http.Hijacker).Hijack()
+		if !assert.NoError(t, err) {
+			return
+		}
+		defer conn.Close()
+		_, err = rw.WriteString("HTTP/1.1 200 OK\r\nContent-Type: application/")
+		if !assert.NoError(t, err) || !assert.NoError(t, rw.Flush()) {
+			return
+		}
+		<-done
+	}))
+	t.Cleanup(server.Close)
+	defer close(done)
+	source := HTTPSource{URL: server.URL, Client: newHTTPClient(testHTTPIdle)}
+	_, err := source.Targets(t.Context())
+	require.Error(t, err)
+	var netErr net.Error
+	if assert.ErrorAs(t, err, &netErr) {
+		assert.True(t, netErr.Timeout())
+	}
+	assert.Contains(t, FailureSummary(err), "connection timed out")
+	assert.True(t, IsHostUnavailable(err))
+}
+
+func TestHTTPSourceTimeoutRetryError(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1) == 1 {
+			_, _ = io.WriteString(w, "ok")
+			return
+		}
+		<-r.Context().Done()
+	}))
+	t.Cleanup(server.Close)
+	client := newHTTPClient(testHTTPIdle)
+	transport := client.Transport.(idleTransport).transport
+	dial := transport.DialContext
+	retryErr := errors.New("retry dial failed")
+	var dials atomic.Int32
+	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		if dials.Add(1) > 1 {
+			return nil, retryErr
+		}
+		return dial(ctx, network, address)
+	}
+	resp, err := idleTestGet(t.Context(), client, server.URL)
+	require.NoError(t, err)
+	_, err = io.Copy(io.Discard, resp.Body)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	_, err = idleTestGet(t.Context(), client, server.URL)
+	require.ErrorIs(t, err, retryErr)
+	assert.EqualValues(t, 2, dials.Load())
 }
 
 func TestHTTPSourceIdleTimeout(t *testing.T) {

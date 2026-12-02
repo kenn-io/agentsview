@@ -83,11 +83,11 @@ func (t idleTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		conn.setActive(true)
 	}}
 	resp, err := transport.RoundTrip(req.Clone(httptrace.WithClientTrace(req.Context(), trace)))
-	// A read timeout can close the connection while the upload is still writing.
-	// In that case net/http may return the resulting write error instead.
-	if err != nil && conn != nil && req.Context().Err() == nil && errors.Is(err, net.ErrClosed) {
+	// net/http can replace a read timeout with a write error or flatten it
+	// while parsing headers; preserve a later retry's distinct error.
+	if err != nil && conn != nil && req.Context().Err() == nil {
 		conn.mu.Lock()
-		if conn.readErr != nil {
+		if conn.readErr != nil && (errors.Is(err, net.ErrClosed) || strings.Contains(err.Error(), conn.readErr.Error())) {
 			err = conn.readErr
 		}
 		conn.mu.Unlock()
