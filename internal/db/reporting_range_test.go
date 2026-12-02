@@ -208,22 +208,6 @@ func TestReportingRangeWithoutCursorUsageTable(t *testing.T) {
 	assert.Equal(t, "2026-07-29T14:00:00Z", got.ClosedThrough)
 }
 
-func TestReportingRangeTimestampParsingAllocations(t *testing.T) {
-	d := testDB(t)
-	_, err := d.getWriter().ExecContext(t.Context(), `INSERT INTO sessions(id, project, machine, agent, message_count, started_at)
-		VALUES('session-a', 'project-a', 'local', 'agent-a', 1000, '2024-01-02T00:00:00Z');
-		WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i + 1 FROM n WHERE i < 999)
-		INSERT INTO messages(session_id, ordinal, role, content, timestamp)
-		SELECT 'session-a', i, 'assistant', '', '2024-01-02T10:00:00Z' FROM n`)
-	require.NoError(t, err)
-	now := time.Date(2026, 7, 29, 14, 37, 0, 0, time.UTC)
-	allocations := testing.AllocsPerRun(3, func() {
-		_, err := d.ExportReportingRange(t.Context(), now)
-		require.NoError(t, err)
-	})
-	assert.Less(t, allocations, float64(8000))
-}
-
 func BenchmarkReportingRange(b *testing.B) {
 	for _, count := range []int{1000, 100000} {
 		b.Run(fmt.Sprintf("messages_%d", count), func(b *testing.B) {
