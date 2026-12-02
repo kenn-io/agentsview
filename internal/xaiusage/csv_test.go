@@ -37,26 +37,35 @@ func TestReadCSVPreservesBillingUsage(t *testing.T) {
 }
 
 func TestReadCSVRejectsInvalidRowsWithoutPartialImport(t *testing.T) {
-	for _, tc := range []struct{ name, old, replacement string }{
-		{"missing identity", "item-b,", ","},
-		{"invalid timestamp", "2026-11-04T08:00:00-05:00", "yesterday"},
-		{"time before 2000", "2026-11-04T08:00:00-05:00", "1970-01-01T00:00:00Z"},
-		{"unsupported currency", ",USD,", ",EUR,"},
-		{"unsupported product", ",grok-bot,", ",unknown-product,"},
-		{"negative tokens", `""11""`, `""-11""`},
-		{"invalid usage JSON", `""cache-write-text-tokens""`, "not-json"},
-		{"invalid charge", "0.0123456789", "not-money"},
-		{"unknown token counter", "cache-write-text-tokens", "image-tokens"},
+	for _, tc := range []struct{ name, old, replacement, wantError string }{
+		{"missing identity", "item-b,", ",", ""},
+		{"invalid timestamp", "2026-11-04T08:00:00-05:00", "yesterday", ""},
+		{"time before 2000", "2026-11-04T08:00:00-05:00", "1970-01-01T00:00:00Z", `xAI CSV line 3: invalid Event Time "1970-01-01T00:00:00Z": before 2000`},
+		{"offset before 2000 UTC", "2026-11-04T08:00:00-05:00", "2000-01-01T00:00:00+01:00", `xAI CSV line 3: invalid Event Time "2000-01-01T00:00:00+01:00": before 2000`},
+		{"unsupported currency", ",USD,", ",EUR,", ""},
+		{"unsupported product", ",grok-bot,", ",unknown-product,", ""},
+		{"negative tokens", `""11""`, `""-11""`, ""},
+		{"invalid usage JSON", `""cache-write-text-tokens""`, "not-json", ""},
+		{"invalid charge", "0.0123456789", "not-money", ""},
+		{"unknown token counter", "cache-write-text-tokens", "image-tokens", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			events, err := ReadCSV(strings.NewReader(strings.Replace(sampleCSV, tc.old, tc.replacement, 1)))
 			require.Error(t, err)
 			assert.Empty(t, events)
-			if tc.name == "time before 2000" {
-				assert.ErrorContains(t, err, `xAI CSV line 3: invalid Event Time "1970-01-01T00:00:00Z": before 2000`)
+			if tc.wantError != "" {
+				assert.ErrorContains(t, err, tc.wantError)
 			}
 		})
 	}
 	_, err := ReadCSV(strings.NewReader("Event Time,Product\n2026-11-04T13:00:00Z,grok-build\n"))
 	require.Error(t, err)
+}
+
+func TestReadCSVAcceptsStartOf2000(t *testing.T) {
+	input := strings.Replace(sampleCSV, "2026-11-04T08:00:00-05:00", "2000-01-01T00:00:00Z", 1)
+	events, err := ReadCSV(strings.NewReader(input))
+	require.NoError(t, err)
+	require.Len(t, events, 3)
+	assert.Equal(t, "2000-01-01T00:00:00Z", events[1].OccurredAt)
 }
