@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"log"
 	"strings"
 	"time"
 
@@ -13,8 +14,6 @@ import (
 
 const setAsideStateKey = "push_set_aside_sessions_v1"
 const setAsideLimit = 3
-
-var errInvalidSetAside = errors.New("invalid set-aside state")
 
 type setAsideSession struct {
 	Fingerprint string
@@ -32,8 +31,12 @@ func readSetAsideSessions(ctx context.Context, state syncStateStore) (setAsideSe
 	}
 	entries := make(setAsideSessions)
 	if raw != "" {
-		if err := json.Unmarshal([]byte(raw), &entries); err != nil || entries == nil {
-			return nil, errors.Join(errInvalidSetAside, err)
+		if err := json.Unmarshal([]byte(raw), &entries); err != nil {
+			log.Printf("pgsync: ignoring unreadable set-aside state: %v", err)
+			return make(setAsideSessions), nil
+		}
+		if entries == nil {
+			entries = make(setAsideSessions)
 		}
 	}
 	return entries, nil

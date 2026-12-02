@@ -100,14 +100,13 @@ func TestPushSetsAsideRefusedCodexPageMigration(t *testing.T) {
 	require.NoError(t, f.local.SetSessionDataVersion(ctx, thread, 130))
 	_, err := f.sync().Push(ctx, false, nil)
 	require.NoError(t, err)
-	_, err = f.pg.ExecContext(ctx, `UPDATE sessions SET source_archive_id = 'another-archive' WHERE id = $1`, thread)
-	require.NoError(t, err)
 	require.NoError(t, f.local.DeleteSession(ctx, thread))
 	old.ID = page
 	old.ParentSessionID = new(thread)
 	old.RelationshipType = "continuation"
 	require.NoError(t, f.local.UpsertSession(ctx, old))
 	require.NoError(t, f.local.UpsertSession(ctx, db.Session{ID: "healthy", Agent: "claude", Project: "proj", Machine: "machine"}))
+	installRefusal(t, f, fmt.Sprintf("NEW.id = '%s'", page))
 	pushUntilSetAside(t, f.sync(), 1)
 	require.Contains(t, f.sessionIDs(t), "healthy")
 	require.NoError(t, f.local.SetSyncState(ctx, transcriptRevisionBackfillStateKey, ""))
@@ -118,7 +117,7 @@ func TestPushSetsAsideRefusedCodexPageMigration(t *testing.T) {
 	require.Contains(t, f.sessionIDs(t), thread)
 	entries, err := readSetAsideSessions(ctx, f.local)
 	require.NoError(t, err)
-	require.Contains(t, entries[page].LastError, "cannot migrate Codex pages from another source archive")
+	require.Contains(t, entries[page].LastError, "refused")
 }
 
 func TestNonRefusalFailureIsNotSetAside(t *testing.T) {

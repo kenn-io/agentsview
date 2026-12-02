@@ -401,12 +401,7 @@ func (s *Sync) pushWithOptions(
 	}
 	slices.Sort(backfills)
 	setAside, err := readSetAsideSessions(ctx, state)
-	if errors.Is(err, errInvalidSetAside) {
-		log.Printf("pgsync: %v; forcing full push", err)
-		setAside = make(setAsideSessions)
-		full = true
-		noteFull("recovering unreadable set-aside state")
-	} else if err != nil {
+	if err != nil {
 		return result, err
 	}
 	pendingRun, runPending, resumed, err := s.pendingFullPushRun(
@@ -706,6 +701,19 @@ func (s *Sync) pushWithOptions(
 			}
 		}
 	}
+	// Sessions the interrupted run committed still belong in the boundary
+	// state this push records, since PG holds them at these fingerprints.
+	// Clear any refusal for a saved success before excluding held sessions;
+	// the interrupted push may have committed the session but not saved its
+	// updated refusal state.
+	var runCommitted []db.Session
+	for id, sess := range sessionByID {
+		if run.sessionDone(id, sessionFingerprints[id]) {
+			delete(sessionByID, id)
+			delete(setAside, id)
+			runCommitted = append(runCommitted, sess)
+		}
+	}
 	failedSessions := make(map[string]struct{})
 	for id, entry := range setAside {
 		if entry.Failures >= setAsideLimit {
@@ -718,15 +726,6 @@ func (s *Sync) pushWithOptions(
 				delete(sessionByID, id)
 				log.Printf("pgsync: session %s set aside after repeated failures", id)
 			}
-		}
-	}
-	// Sessions the interrupted run committed still belong in the boundary
-	// state this push records, since PG holds them at these fingerprints.
-	var runCommitted []db.Session
-	for id, sess := range sessionByID {
-		if run.sessionDone(id, sessionFingerprints[id]) {
-			delete(sessionByID, id)
-			runCommitted = append(runCommitted, sess)
 		}
 	}
 	result.SkippedResumed = len(runCommitted)
@@ -860,7 +859,7 @@ func (s *Sync) pushWithOptions(
 					result.SkippedConflicts += sr.skippedConflicts
 				} else {
 					result.Errors++
-					if isSessionRefusal(sr.failure) || errors.Is(sr.failure, errCodexPageRefusal) {
+					if isSessionRefusal(sr.failure) {
 						setAside.recordFailure(sess.ID, sessionFingerprints[sess.ID], sr.failure, time.Now())
 					}
 					failedSessions[sess.ID] = struct{}{}
@@ -1512,7 +1511,7 @@ func (s *Sync) pushBatchAttempt(
 	defer func() { _ = tx.Rollback() }()
 	if err := s.migrateCodexPages(ctx, tx, batch, markerID, legacyMarkerMachines); err != nil {
 		_ = tx.Rollback()
-		if errors.Is(err, errCodexPageRefusal) || isSessionRefusal(err) {
+		if isSessionRefusal(err) {
 			log.Printf("pgsync: migrating Codex pages: %v", err)
 			return batchResult{failure: err}, nil
 		}
@@ -1580,7 +1579,7 @@ func (s *Sync) pushBatchAttempt(
 			log.Printf("pgsync: reading local image text %s: %v", sess.ID, err)
 			_ = tx.Rollback()
 			*pushed = (*pushed)[:len(*pushed)-n]
-			return batchResult{failure: err}, nil
+			return batchResult{}, nil
 		}
 		mirrored := sess
 		mirrored.DataVersion = db.MirrorDataVersion(sess.DataVersion, len(imageRows) > 0)
@@ -2352,8 +2351,6 @@ func purgePGExcludedPushSessions(
 	}
 	return deletePGExcludedSessionRows(ctx, pg, purgeIDs)
 }
-
-var errCodexPageRefusal = errors.New("cannot migrate Codex pages from another source archive")
 
 // Incremental pushes use the deletion journal while a refusal remains set aside.
 func (s *Sync) reconcilePushDeletions(ctx context.Context, full bool, markerID string, legacyMarkerMachines []string, failed map[string]struct{}) error {

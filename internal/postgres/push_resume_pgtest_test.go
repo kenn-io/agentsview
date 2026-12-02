@@ -146,6 +146,82 @@ func TestFullPushResumesAcrossRestarts(t *testing.T) {
 	assert.Zero(t, next.SessionsPushed)
 }
 
+func TestFullPushResumeClearsRefusalAndPublishesPendingVectors(t *testing.T) {
+	t.Parallel()
+	s, local, pg := newVectorPushTestSync(t)
+	seedVectorSession(t, local, "held")
+	s.fullRunCheckpointInterval = time.Nanosecond
+	source := &fakeVectorSource{
+		gen:    storage.VectorGenerationInfo{Fingerprint: "resume-refusal", Model: "m", Dimension: 4},
+		hasGen: true,
+		hashes: map[string]string{"held": "old"},
+		docs: map[string][]storage.VectorPushDoc{
+			"held": {vdoc("held", "held#0", 0, "old", "old", []float32{1, 0, 0, 0})},
+		},
+	}
+	s.vectorSource = source
+	_, err := s.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+
+	installRefusal(t, resumeFixture{pg: pg}, "NEW.id = 'held'")
+	name := "changed"
+	require.NoError(t, local.RefreshSessionName(t.Context(), "held", &name))
+	source.hashes["held"] = "new"
+	source.docs["held"] = []storage.VectorPushDoc{
+		vdoc("held", "held#0", 0, "new", "new", []float32{0, 1, 0, 0}),
+	}
+	for range setAsideLimit {
+		result, err := s.Push(t.Context(), false, nil)
+		require.NoError(t, err)
+		require.Equal(t, 1, result.Errors)
+	}
+	entries, err := readSetAsideSessions(t.Context(), local)
+	require.NoError(t, err)
+	require.Equal(t, setAsideLimit, entries["held"].Failures)
+
+	_, err = pg.ExecContext(t.Context(), `DROP TRIGGER refuse_session ON sessions`)
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	s.afterPushBatch = cancel
+	interrupted, err := s.Push(ctx, true, nil)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, 1, interrupted.SessionsPushed)
+	entries, err = readSetAsideSessions(t.Context(), local)
+	require.NoError(t, err)
+	require.Equal(t, setAsideLimit, entries["held"].Failures,
+		"the interrupted push hasn't saved its cleared refusal state")
+
+	restarted := &Sync{
+		pg: pg, local: local, machine: "test-machine", schema: vectorPushTestSchema,
+		schemaDone: true, vectorSource: source,
+		fullRunCheckpointInterval: time.Nanosecond,
+	}
+	resumed, err := restarted.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	require.True(t, resumed.Full)
+	require.Equal(t, 1, resumed.SkippedResumed)
+	require.Zero(t, resumed.Errors)
+	entries, err = readSetAsideSessions(t.Context(), local)
+	require.NoError(t, err)
+	require.Empty(t, entries)
+	status, err := (Backend{}).Status(t.Context(), local, storage.ConfiguredReplica{Target: storage.ReplicaTarget{
+		URL: testPGSchemaURL(t, vectorPushTestSchema), Schema: vectorPushTestSchema,
+		MachineName: "test-machine", AllowInsecure: true,
+	}}, nil, nil)
+	require.NoError(t, err)
+	for _, row := range status.Rows {
+		assert.NotEqual(t, "Set aside:", row.Label)
+	}
+	require.Equal(t, 1, resumed.Vectors.SessionsPushed)
+	require.Empty(t, resumed.Vectors.DeferredSessionIDs)
+
+	var content string
+	require.NoError(t, pg.QueryRowContext(t.Context(),
+		`SELECT content FROM vector_documents WHERE doc_key = 'held#0'`,
+	).Scan(&content))
+	require.Equal(t, "new", content)
+}
+
 // A run recorded against another archive generation is abandoned: sessions
 // it committed may predate the change, so every session is pushed again.
 func TestFullPushRestartsWhenArchiveChangedSinceInterruption(t *testing.T) {

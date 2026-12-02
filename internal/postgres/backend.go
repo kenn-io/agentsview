@@ -264,9 +264,6 @@ func (b Backend) Status(
 	if local != nil {
 		scope := pushSyncStateScope(target.SyncStateTarget(), projects, excludeProjects)
 		entries, err := readSetAsideSessions(ctx, newScopedSyncStateStore(local, scope, false))
-		if err == nil {
-			err = entries.prune(ctx, local, projects, excludeProjects)
-		}
 		if err != nil {
 			log.Printf("warning: reading set-aside sessions: %v", err)
 		} else {

@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -146,7 +147,7 @@ func (s *Sync) migrateCodexPages(
 			continue
 		}
 		if old.archive != "" && old.archive != s.archiveID {
-			return errCodexPageRefusal
+			return errors.New("cannot migrate Codex pages from another source archive")
 		}
 		pageID := old.id[:prefixEnd] + key
 		// Keep parser-owned names separate from user renames when publishing.
