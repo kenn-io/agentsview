@@ -126,9 +126,6 @@ func (c *idleConn) setActive(active bool) {
 	c.mu.Lock() //nolint:nilaway // Successful HTTP transport requests invoke GotConn before setActive.
 	defer c.mu.Unlock()
 	c.paused = !active
-	if active {
-		c.readErr = nil
-	}
 	deadline := time.Time{}
 	if active {
 		deadline = time.Now().Add(c.idle)
