@@ -1043,11 +1043,14 @@ func TestSessionToolCallsVariants(t *testing.T) {
 	})
 }
 
+// Version 199 reparses Antigravity sources; version 200 does not reparse any provider.
+const scopedUpgradeFixtureVersion = 198
+
 func promoteScopedUpgradeForTest(t *testing.T, path string) {
 	t.Helper()
 	raw, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
-	_, err = raw.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", db.CurrentDataVersion()-1))
+	_, err = raw.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", scopedUpgradeFixtureVersion))
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
 	database, err := db.OpenIsolated(t.Context(), path)
