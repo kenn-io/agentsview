@@ -11,6 +11,9 @@ The latest release is
 
 **Improvements**
 
+- Conversation exports can list repositories each session worked in, in
+  first-touch order.
+
 - Reporting schema 8 credits Claude Code and Codex replies to the last
   repository their tools touched, and includes touched repositories in the
   project catalog.
@@ -38,6 +41,9 @@ The latest release is
   sessions a minute. Pushes of sessions already in PostgreSQL work as before.
 
 **Bug fixes**
+
+- Archive capture works on Windows ReFS volumes whose directory entries lack
+  file identity information.
 
 - Claude Code and Codex can start the AgentsView MCP server when agentsview
   is installed in a folder that isn't on `PATH`, as app managers often do on

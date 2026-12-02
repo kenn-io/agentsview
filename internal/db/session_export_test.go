@@ -1460,7 +1460,7 @@ func TestSessionExportCursorPrefixUsesSameSnapshotAsPageQuery(t *testing.T) {
 	defer func() { require.NoError(t, tx.Rollback(), "rollback read snapshot") }()
 
 	_, watermarkSort, err := d.sessionExportWatermarkFrom(
-		ctx, tx, where, args, sessionExportActivitySource{},
+		ctx, tx, where, args, sessionExportActivitySource{}, sessionExportOrder,
 	)
 	require.NoError(t, err, "snapshot watermark")
 	rows, err := d.querySessionExportRowsFrom(
@@ -1860,6 +1860,111 @@ func TestAllSessionExportHonorsCancellation(t *testing.T) {
 	_, err := d.ExportAllSessionSummaries(ctx, SessionExportOptions{Limit: 1})
 	require.Error(t, err)
 	assert.ErrorIs(t, err, context.Canceled)
+}
+
+func TestSessionExportIDOrderEmpty(t *testing.T) {
+	d := testSessionExportDB(t)
+	opts := SessionExportOptions{SchemaVersion: export.SessionSummaryIDOrderSchemaVersion}
+	result, err := d.ExportSessionSummaries(t.Context(), opts)
+	require.NoError(t, err)
+	assert.Equal(t, export.SessionSummaryIDOrderSchemaVersion, result.SchemaVersion)
+	assert.Empty(t, result.Rows)
+}
+
+func TestSessionExportIDOrderRejectsFutureCursorVersion(t *testing.T) {
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+	_, err := d.ExportSessionSummaries(ctx, SessionExportOptions{SchemaVersion: 9})
+	require.ErrorContains(t, err, "unsupported session export schema version: 9")
+	for _, id := range []string{"a", "b"} {
+		insertExportSession(t, d, Session{ID: id, Project: "alpha"})
+	}
+	first, err := d.ExportSessionSummaries(ctx, SessionExportOptions{SchemaVersion: export.SessionSummaryIDOrderSchemaVersion, Limit: 1})
+	require.NoError(t, err)
+	payload, err := d.decodeSessionExportCursor(first.NextCursor)
+	require.NoError(t, err)
+	assert.Equal(t, export.SessionSummaryIDOrderSchemaVersion, payload.SchemaVersion)
+	payload.SchemaVersion = 9
+	_, err = d.ExportSessionSummaries(ctx, SessionExportOptions{Cursor: d.encodeSessionExportCursor(payload), UseCursorFilter: true})
+	assert.ErrorIs(t, err, ErrSessionExportCursorConflict)
+}
+
+func TestSessionExportIDOrderPreexistingLateMatcher(t *testing.T) {
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+	for _, id := range []string{"a", "b", "c"} {
+		insertExportSession(t, d, Session{ID: id, Project: "alpha", MessageCount: 4, UserMessageCount: 2})
+	}
+	insertExportSession(t, d, Session{ID: "z-running", Project: "alpha", MessageCount: 1, UserMessageCount: 1})
+	_, err := d.getWriter().ExecContext(ctx, `UPDATE sessions SET created_at = CASE WHEN id = 'z-running' THEN '2020-01-02T00:00:00.000Z' ELSE '2020-01-01T00:00:00.000Z' END`)
+	require.NoError(t, err)
+	opts := SessionExportOptions{SchemaVersion: export.SessionSummaryIDOrderSchemaVersion, Limit: 1, Filter: SessionFilter{ExcludeOneShot: true}}
+	result, err := d.ExportSessionSummaries(ctx, opts)
+	require.NoError(t, err)
+	require.Len(t, result.Rows, 1)
+	insertExportSession(t, d, Session{ID: "z-running", Project: "alpha", MessageCount: 4, UserMessageCount: 2})
+	seen := []string{result.Rows[0].ID}
+	for result.NextCursor != "" {
+		result, err = d.ExportSessionSummaries(ctx, SessionExportOptions{Cursor: result.NextCursor, UseCursorFilter: true, Limit: 1})
+		require.NoError(t, err)
+		for _, row := range result.Rows {
+			seen = append(seen, row.ID)
+		}
+	}
+	assert.Contains(t, seen, "z-running")
+}
+
+func TestSessionExportIDOrderContinuesDuringActivity(t *testing.T) {
+	d := testSessionExportDB(t)
+	ctx := t.Context()
+	seedSessionExportPricing(t, d)
+	for i := range 2000 {
+		insertExportSession(t, d, Session{ID: fmt.Sprintf("session-%04d", i), Project: "alpha", StartedAt: Ptr("2026-01-01T00:00:00Z")})
+	}
+	_, err := d.getWriter().ExecContext(ctx, `UPDATE sessions SET created_at = '2020-01-01T00:00:00.000Z'`)
+	require.NoError(t, err)
+	insertMessages(t, d, Message{
+		SessionID: "session-1000", Ordinal: 0, Role: "assistant",
+		Timestamp: "2026-01-01T00:00:00Z", Model: "model-computed",
+		TokenUsage: jsontext.Value(`{"input_tokens":1000}`), HasContextTokens: true,
+	})
+	opts := SessionExportOptions{SchemaVersion: export.SessionSummaryIDOrderSchemaVersion, Limit: 500}
+	finished := false
+	seen := make(map[string]bool)
+	for page := range 5 {
+		result, err := d.ExportSessionSummaries(ctx, opts)
+		require.NoError(t, err)
+		assert.Equal(t, export.SessionSummaryIDOrderSchemaVersion, result.SchemaVersion)
+		assert.NotEmpty(t, result.ArchiveID)
+		assert.NotEmpty(t, result.DatabaseID)
+		assert.NotEmpty(t, result.Projects)
+		assert.NotNil(t, result.Pricing)
+		require.LessOrEqual(t, len(result.Rows), 500)
+		for _, row := range result.Rows {
+			assert.False(t, seen[row.ID], row.ID)
+			seen[row.ID] = true
+			if row.ID == "session-1000" {
+				require.NotNil(t, row.ModelUsage)
+				require.Contains(t, row.ModelUsage.ByModel, "model-computed")
+				assert.Equal(t, 1000, row.ModelUsage.ByModel["model-computed"].InputTokens)
+			}
+		}
+		if result.NextCursor == "" {
+			finished = true
+			break
+		}
+		opts.Cursor = result.NextCursor
+		opts.SchemaVersion = export.SessionSummarySchemaVersion
+		for _, id := range []string{result.Rows[0].ID, "session-1999"} {
+			insertExportSession(t, d, Session{ID: id, Project: "alpha", StartedAt: Ptr("2026-01-01T00:00:00Z"), EndedAt: Ptr("2026-12-01T00:00:00Z")})
+		}
+		insertExportSession(t, d, Session{ID: fmt.Sprintf("zzz-new-%d", page), Project: "alpha"})
+	}
+	assert.True(t, finished)
+	require.Len(t, seen, 2000)
+	for i := range 2000 {
+		assert.True(t, seen[fmt.Sprintf("session-%04d", i)])
+	}
 }
 
 func TestSessionExportCursorResetsWhenRowMovesBeforeCursor(t *testing.T) {

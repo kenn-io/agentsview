@@ -254,12 +254,21 @@ it("shows a result or failure that arrived while the dialog was closed, until th
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-it("reuses results and returns to Ready with Import more", async () => {
+it.each([
+  { name: "shows successful conversations", result: stats, total: 312, counts: ["12", "3", "297"] },
+  {
+    name: "excludes errors from the result total",
+    result: { imported: 0, updated: 40, skipped: 0, errors: 2 },
+    total: 40,
+    counts: ["40", "2"],
+  },
+])("$name and returns to Ready with Import more", async ({ result, total, counts }) => {
+  syncBrowser.mockResolvedValueOnce(result);
   const p = props();
   render(ImportModal, p);
   await clickSync();
-  await waitFor(() => expect(screen.getByText("312 conversations processed")).toBeTruthy());
-  for (const count of ["12", "3", "297"]) expect(screen.getByText(count)).toBeTruthy();
+  await waitFor(() => expect(screen.getByText(`${total} conversations processed`)).toBeTruthy());
+  for (const count of counts) expect(screen.getByText(count)).toBeTruthy();
   expect(p.onimported).toHaveBeenCalledOnce();
   await fireEvent.click(screen.getByRole("button", { name: "Import more" }));
   expect(screen.getByText("Connected")).toBeTruthy();
@@ -413,7 +422,8 @@ it.each([
   const p = props();
   render(ImportModal, p);
   await clickSync();
-  await waitFor(() => expect(screen.getByText("139 conversations processed")).toBeTruthy());
+  await waitFor(() => expect(screen.getByText("138 conversations processed")).toBeTruthy());
+  for (const value of ["128", "3", "7", "1"]) expect(screen.getByText(value)).toBeTruthy();
   if (error instanceof ApiError) expect(screen.getByText("Signed out")).toBeTruthy();
   else {
     expect(screen.getByRole("alert").textContent).toContain("Sync failed");
@@ -424,7 +434,7 @@ it.each([
   if (!(error instanceof ApiError)) {
     await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(screen.getByText("312 conversations processed")).toBeTruthy());
-    expect(screen.queryByText("139 conversations processed")).toBeNull();
+    expect(screen.queryByText("138 conversations processed")).toBeNull();
   }
 });
 
