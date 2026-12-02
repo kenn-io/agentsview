@@ -14,6 +14,14 @@ The latest release is
 - Conversation exports can list repositories each session worked in, in
   first-touch order.
 
+- Save a default remote server for session, recall, insight and MCP reads,
+  with `--local` available for workstation reads. An explicit
+  memory session-start --mode hosted-reader now also takes its read target,
+  including a named PostgreSQL target, from the memory environment variables.
+
+- A PostgreSQL push watcher that owns the archive now collects scheduled remote
+  hosts before its first push and on their intervals. Manual hosts remain manual.
+
 - Reporting schema 8 credits Claude Code and Codex replies to the last
   repository their tools touched, and includes touched repositories in the
   project catalog.
@@ -39,6 +47,11 @@ The latest release is
   sends each group of up to 50 new sessions in a few round trips. With 100 ms
   of latency, a test push of new sessions went from about 27 to about 1,100
   sessions a minute. Pushes of sessions already in PostgreSQL work as before.
+
+- The Docker image can sync [SSH remote hosts](/docs/remote-access/#ssh-remote-sync)
+  without a custom build, because it now includes an SSH client. See
+  [SSH hosts from a container](/docs/configuration/#ssh-hosts-from-a-container)
+  for mounting a dedicated key.
 
 **Bug fixes**
 

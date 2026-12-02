@@ -74,10 +74,10 @@ type VersionInfo struct {
 }
 
 // APIVersion is shared by HTTP version reporting and local daemon discovery.
-// Bump it when a client-visible contract cannot be decoded safely by an older
-// CLI or daemon.
+// It aliases service.APIVersion so HTTP clients can compare against it; bump
+// it there.
 const (
-	APIVersion = 37
+	APIVersion = service.APIVersion
 	// SyncPendingAPIVersion reports catch-up in sync status.
 	SyncPendingAPIVersion = 15
 	// UsageWaitAPIVersion supports bounded usage waits and safe refresh retries.

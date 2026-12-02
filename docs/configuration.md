@@ -527,6 +527,127 @@ every connection. The PostgreSQL driver ignores a missing passfile, so a missing
 mount shows up as a PostgreSQL authentication error rather than an error naming
 the file.
 
+### SSH hosts from a container
+
+The image includes an SSH client, so a containerized AgentsView can collect
+sessions from [SSH remote hosts](/docs/remote-access/#ssh-remote-sync). The
+container runs as root and reads its SSH settings from `/root/.ssh`. Give it a
+dedicated key, not your personal `~/.ssh` directory or an SSH agent socket.
+
+The SSH client is new on `main`. Released images do not include it yet, so
+the steps below fail because `ssh` is missing until the next release.
+
+1. Create a directory, for example `container-ssh/`, holding only:
+
+   - `id_ed25519`: a key without a passphrase, authorized on the remote
+     account.
+   - `known_hosts`: the remote's host key.
+   - `config`: an entry for each host, such as:
+
+   ```sshconfig
+   Host devbox
+       HostName devbox.example.com
+       User collector
+       IdentityFile /root/.ssh/id_ed25519
+       IdentitiesOnly yes
+       StrictHostKeyChecking yes
+   ```
+
+1. Make the files owned by root inside the container. OpenSSH refuses a
+   `config` owned by anyone else with `Bad owner or permissions`, even on a
+   read-only mount. With rootful Docker on Linux:
+
+   ```bash
+   sudo chown -R 0:0 container-ssh
+   sudo chmod 0700 container-ssh
+   sudo chmod 0600 container-ssh/id_ed25519 container-ssh/config
+   sudo chmod 0644 container-ssh/known_hosts
+   ```
+
+   With rootless Docker or user namespace remapping, container root maps to a
+   different host user. Use that user's UID and GID in place of `0:0`.
+
+1. Add the host to the container's `config.toml`:
+
+   ```toml
+   [[remote_hosts]]
+   host = "devbox"
+   transport = "ssh"
+   ```
+
+1. Check the connection. It must exit 0 and print nothing:
+
+   ```bash
+   docker run --rm --entrypoint ssh \
+     --mount type=bind,src="$PWD/container-ssh",dst=/root/.ssh,readonly \
+     ghcr.io/kenn-io/agentsview:latest -o BatchMode=yes devbox true
+   ```
+
+1. Sync the host once, mounting the data directory that holds `config.toml`:
+
+   ```bash
+   docker run --rm \
+     --mount type=bind,src="$PWD/container-ssh",dst=/root/.ssh,readonly \
+     --mount type=bind,src="$PWD/agentsview-data",dst=/data \
+     ghcr.io/kenn-io/agentsview:latest source sync --host devbox
+   ```
+
+Add the same `/root/.ssh` mount to your long-running container and set
+`interval` on the entry to sync on a schedule.
+
+The container's key can run any command as the remote account. In
+`authorized_keys`, the options `from=`, `no-port-forwarding`,
+`no-agent-forwarding`, `no-X11-forwarding`, and `no-pty` narrow what the key can
+do, but they do not sandbox it. A forced `command=` breaks sync, because sync
+runs several different commands. Before relying on `from=`, check which source
+address the remote's `sshd` logs for the container.
+
+## Default remote reads
+
+A workstation can use a server as its default for session reads, recall,
+insight list and get, MCP, and hosted-reader memory hooks:
+
+```toml
+[remote]
+url = "https://hub.example.com"
+token_file = "~/.agentsview/hub-token"
+```
+
+The token file must meet the ownership and permissions checks used for secret
+files. A relative TOML path is relative to the configuration directory. Nonempty
+`AGENTSVIEW_REMOTE_URL` and `AGENTSVIEW_REMOTE_TOKEN_FILE` override those fields
+independently; a value of only spaces counts as unset. A relative environment
+path is relative to the working directory. If no token file is selected,
+`AGENTSVIEW_SERVER_TOKEN` supplies the token. HTTPS is required except for
+loopback or when `allow_insecure_http = true`. URLs cannot include credentials,
+a query, or a fragment. An unknown key under `[remote]`, such as a misspelled
+`token_file`, is an error rather than an unauthenticated read.
+
+Explicit `--server` and `--pg` selections and memory target environment values
+win over the default. For `memory session-start --mode hosted-reader`, target
+flags come first, then `AGENTSVIEW_MEMORY_SERVER` or `AGENTSVIEW_MEMORY_PG` with
+`AGENTSVIEW_MEMORY_TARGET`, then the default remote. Pass `--local` to session,
+recall, insight, or MCP commands to use the workstation archive; `--local` with
+`--server` or `--pg` is a usage error, and it opens no remote credential. While
+a default remote is configured, `--server-token-file` without `--server` is a
+usage error rather than a local read. Errors from the default remote name the
+problem without the URL path or response body, keeping only a short validation
+message. `recall query` and `recall brief` ask the default remote not to record
+the query.
+
+Reads that already probe the server's capabilities refuse a default remote whose
+API version is newer than the client. These are MCP startup, `doctor remote`,
+session usage and diagnose without `--own-only`, compaction reads,
+hosted-reader memory hooks, and reads that need a newer server feature. Other
+reads send no extra probe. An explicit `--server` keeps its existing behavior.
+
+`session usage` and `session diagnose` read the default remote's recorded usage
+without starting a sync, and warn that results may lag. Writes, `session watch`,
+`sync`, `export` and `label`, `recall import` and `extract`, `why`, friction
+commands, insight generation, and aggregate reports keep their existing target
+selection. Use `agentsview doctor remote` to inspect and probe the selected
+target.
+
 ## Remote Hosts
 
 Add `[[remote_hosts]]` entries when you want a bare `agentsview source sync` to
@@ -554,13 +675,30 @@ destination = "user@devbox.example.com" # optional; defaults to host
 interval = "15m" # optional; zero or omitted means manual sync only
 ```
 
+An archive-owning PostgreSQL push watcher collects positive-interval hosts at
+startup and on their intervals. Its `sync_timeout` bounds an incremental
+attempt and defaults to `"10m"` when omitted or zero. `full_sync_timeout`
+bounds full pulls, including the first pull, pulls after a data-version change,
+and a resumed or oversized full import; zero or omitted defaults to `"1h"`. Both
+values must be nonnegative. These timeouts apply to the watcher, not the daemon's
+scheduled syncs.
+
+Each limit counts from the moment the host starts, not from the wait for other
+syncs. Whether a pull is full is known only after the watcher contacts the host
+and compares its manifest, so until then it allows the larger of the two
+limits. It then applies the limit for the import it found, still counted from
+the start. A stalled incremental pull can therefore run up to the larger limit
+before that comparison finishes.
+
 `destination` is the argument passed to `ssh`: a `~/.ssh/config` alias or
 `user@hostname`. When omitted, AgentsView uses `host`. Configure the port, user,
 identity, and `ProxyJump` in `~/.ssh/config`. For setup, the files placed on the
 remote, and limits, see
 [Remote Access — SSH Remote Sync](/docs/remote-access/#ssh-remote-sync).
 
-AgentsView rejects the configuration if any of these apply:
+An explicit sync or daemon rejects the configuration if any of these apply.
+The PostgreSQL watcher checks transports only for scheduled hosts, while still
+checking every host's identity, uniqueness, intervals, and timeouts:
 
 - `transport` is anything other than `http` or `ssh`.
 - An HTTP entry (including one with `transport` omitted) has no `url` or no

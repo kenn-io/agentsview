@@ -26,7 +26,7 @@ func newSessionCompactionsCommand() *cobra.Command {
 			if len(args) == 1 && cursor != "" {
 				return cliUsageError(errors.New("--cursor requires --active-since"), "")
 			}
-			svc, cleanup, err := resolveService(cmd)
+			svc, cleanup, err := resolveSavedReadService(cmd)
 			if err != nil {
 				return err
 			}

@@ -954,6 +954,10 @@ remote directly. Unknown host names are rejected, and ad hoc remotes are not
 supported. `--host` runs an entry with `transport = "ssh"` the same way as an
 HTTP entry; see [SSH Remote Sync](/docs/remote-access/#ssh-remote-sync).
 
+An archive-owning `agentsview replica pg push --watch` also collects hosts with
+a positive `interval` at startup and on schedule. Hosts with no interval stay
+manual. See [the push watcher](/docs/pg-sync/#automatic-push-watcher).
+
 Local sync can also read Claude, Codex, and Cursor roots from S3-compatible
 object storage. Add `s3://` entries to `agents.claude.dirs`,
 `agents.codex.dirs`, or `agents.cursor.dirs` in `~/.agentsview/config.toml`,
@@ -2271,6 +2275,10 @@ Access session data programmatically from scripts, automation agents, and CI
 jobs. For full documentation, including stability guarantees, transport
 auto-detection, and every subcommand, see [Session API](/docs/session-api/).
 
+A configured [default remote](/docs/configuration/#default-remote-reads)
+serves ordinary reads. Use `--local` to select the workstation archive or
+`agentsview doctor remote` to inspect the selected target.
+
 Machine filters accept exact IDs, aliases, comma-separated ID or alias lists,
 or a unique whole display label. A valid 32-hex installation ID takes
 precedence even when it has no stored sessions, while unknown or ambiguous
@@ -2570,6 +2578,12 @@ agent starts the MCP server, and point the skill at the same server with
 [`agentsview skills install --server`](#agentsview-skills).
 
 ______________________________________________________________________
+
+### `agentsview doctor remote`
+
+Show the selected read target and its credential source, then probe an HTTP
+server. Use `--server`, `--server-token-file`, `--pg`, or `--local` to inspect
+an explicit selection.
 
 ### `agentsview doctor memory`
 

@@ -227,7 +227,7 @@ func (b *httpBackend) frictionError(op string, err error) error {
 	case errors.Is(err, errHTTPNotFound):
 		return service.ErrFrictionDigestNotFound
 	case errors.Is(err, errHTTPNotImplemented):
-		return fmt.Errorf("%s: daemon at %s: %w", op, b.baseURL, db.ErrReadOnly)
+		return fmt.Errorf("%s: daemon at %s: %w", op, b.errorEndpoint(), db.ErrReadOnly)
 	default:
 		return err
 	}
