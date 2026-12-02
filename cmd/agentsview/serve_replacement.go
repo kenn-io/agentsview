@@ -24,7 +24,8 @@ const (
 )
 
 type serveReplacementOptions struct {
-	Replace bool
+	Replace           bool
+	TakeOverTemporary bool
 }
 
 type serveReplacementDecision struct {
@@ -44,15 +45,6 @@ func prepareForegroundServeDaemon(ctx context.Context,
 		return false, noRelease, errors.New("nil config")
 	}
 	decision := decideServeDaemonReplacement(ctx, *cfg, opts)
-	// A missing persistence marker doesn't establish that a daemon is temporary.
-	takeover := decision.Runtime != nil && !runningAsBackgroundChild() &&
-		decision.Runtime.Record.Metadata[runtimePersistent] == "false"
-	implicitTakeover := takeover && decision.Action == serveReplacementUseExisting &&
-		decision.Runtime.Record.Version == version
-	if implicitTakeover {
-		decision.Action = serveReplacementAuto
-		decision.Reason = "temporary background daemon; foreground server takes over"
-	}
 	switch decision.Action {
 	case serveReplacementNone:
 		if release, ok := foregroundServeLaunchLocks.Load(backgroundLaunchLockPath(cfg.DataDir)); ok {
@@ -83,15 +75,6 @@ func prepareForegroundServeDaemon(ctx context.Context,
 		releaseReplacementLock, err := acquireForegroundServeLaunchLock(*cfg)
 		if err != nil {
 			return false, noRelease, err
-		}
-		if implicitTakeover {
-			current := FindDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken)
-			if current == nil || current.Record.PID != decision.Runtime.Record.PID ||
-				current.Record.Metadata[runtimePersistent] != "false" {
-				releaseReplacementLock()
-				return false, noRelease, errors.New("daemon changed during foreground startup; retry serve")
-			}
-			decision.Runtime = current
 		}
 
 		ownsStartLock, acquiredStartLock := markDaemonStarting(ctx, cfg.DataDir)
@@ -241,6 +224,11 @@ func decideCompatibleServeDaemonReplacement(
 	if shouldReplaceDaemonRuntime(rt, version) {
 		decision.Action = serveReplacementAuto
 		decision.Reason = serveDaemonVersionMismatchReason(rt)
+		return decision
+	}
+	if opts.TakeOverTemporary && rt.temporary() && rt.Record.Version == version {
+		decision.Action = serveReplacementAuto
+		decision.Reason = "temporary background daemon; foreground server takes over"
 		return decision
 	}
 	decision.Action = serveReplacementUseExisting

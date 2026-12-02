@@ -229,9 +229,9 @@ agentsview serve
 ```
 
 Bare `agentsview serve` runs in the foreground until you press `Ctrl+C`. If a
-temporary background daemon is running, `serve` replaces it. If a persistent
-compatible server is running, `serve` reports its URL and exits with an error
-(status 1).
+same-version temporary background daemon is running, `serve` replaces it. If a
+persistent compatible server is running, `serve` reports its URL and exits with
+an error (status 1).
 
 Running `agentsview serve`:
 

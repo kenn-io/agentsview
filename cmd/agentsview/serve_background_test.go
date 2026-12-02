@@ -2306,7 +2306,7 @@ func TestStartServeBackgroundUsesTemporarySameVersionDaemon(t *testing.T) {
 	host, port := testPingServer(t)
 	writeRuntimeRecordFixture(t, dir, daemonRuntimeRecord(host, port,
 		withRuntimeVersion("1.1.0"), withRuntimeMetadata(runtimePersistent, "false"),
-		withRuntimeNoSync(true),
+		withRuntimeMetadata(runtimeIdleTimeout, "5m"), withRuntimeNoSync(true),
 	))
 	setTestVersion(t, "1.1.0")
 	forbidStopDaemonRuntimeForUpgrade(t, "background launch must reuse the daemon")
