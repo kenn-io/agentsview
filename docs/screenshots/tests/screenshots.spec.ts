@@ -1683,12 +1683,12 @@ test.describe('Settings', () => {
 
   test('settings in Spanish', async ({ page }) => {
     await openSettings(page);
-    await openSettingsPanel(page, 'Language');
+    await openSettingsPanel(page, 'General');
     await page.locator('button[title="Interface language"]').click();
     await page.getByRole('option', { name: 'Español', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Configuración', exact: true }).first()).toBeVisible();
     await page.getByRole('navigation', { name: 'Configuración' })
-      .getByRole('button', { name: /^Idioma\b/ }).click();
+      .getByRole('button', { name: /^General\b/ }).click();
     await expect(page.locator('button[title="Idioma de la interfaz"]')).toHaveText('Español');
     await snap(page, 'settings-spanish');
   });
@@ -1841,7 +1841,7 @@ test.describe('Settings', () => {
     await openSettings(page);
     const embeddingsSection = await openSettingsPanel(
       page,
-      'Embeddings'
+      'Search by meaning'
     );
     await embeddingsSection.scrollIntoViewIfNeeded();
     await expect(

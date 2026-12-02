@@ -999,7 +999,7 @@ type mirrorTestRemote struct {
 	manifestHTML      bool   // true = mimic an old daemon's SPA catch-all
 	onManifest        func() // called before serving a manifest response
 	onManifestRequest func(*http.Request)
-	rejectDelta       bool
+	deltaStatus       int
 	// serveManifest and serveArchive, when set, replace the default
 	// response for that endpoint. Set them before any request: the server
 	// is already accepting connections, so swapping ts.Config.Handler
@@ -1082,8 +1082,8 @@ func newMirrorTestRemote(t *testing.T) *mirrorTestRemote {
 			if remote.onArchive != nil {
 				remote.onArchive(req)
 			}
-			if remote.rejectDelta && req.DeltaFiles != nil {
-				http.Error(w, "delta not allowed", http.StatusForbidden)
+			if remote.deltaStatus != 0 && req.DeltaFiles != nil {
+				http.Error(w, "delta failed", remote.deltaStatus)
 				return
 			}
 			// Serve the requested target subset, as the real handler
@@ -2784,29 +2784,48 @@ func TestHTTPSyncReportsAMirrorFailureAsLocal(t *testing.T) {
 		"for this host; check the data directory permissions", FailureSummary(err))
 }
 
-func TestHTTPSyncFallsBackToFullWhenDeltaRejected(t *testing.T) {
-	remote := newMirrorTestRemote(t)
-	base := time.Date(2026, 7, 8, 10, 0, 0, 0, time.UTC)
-	remote.writeSession(t, "a.jsonl", base, "session a")
-	remote.writeSession(t, "b.jsonl", base, "session b")
-	remote.writeSession(t, "c.jsonl", base, "session c")
-	dataDir := t.TempDir()
-	_, hs := newMirrorSync(t, remote, dataDir)
+func TestHTTPSyncDeltaFailure(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		status   int
+		wantFull bool
+	}{
+		{"refused", http.StatusForbidden, true},
+		{"server error", http.StatusInternalServerError, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			remote := newMirrorTestRemote(t)
+			base := time.Date(2026, 7, 8, 10, 0, 0, 0, time.UTC)
+			changed := remote.writeSession(t, "a.jsonl", base, "session a")
+			remote.writeSession(t, "b.jsonl", base, "session b")
+			remote.writeSession(t, "c.jsonl", base, "session c")
+			_, hs := newMirrorSync(t, remote, t.TempDir())
+			_, err := hs.Run(t.Context())
+			require.NoError(t, err)
 
-	_, err := hs.Run(t.Context())
-	require.NoError(t, err)
+			remote.deltaStatus = tt.status
+			remote.writeSession(t, "a.jsonl", base.Add(5*time.Second), "session a", "session a continued")
+			stats, err := hs.Run(t.Context())
+			if tt.wantFull {
+				require.NoError(t, err)
+				assert.Equal(t, 1, stats.SessionsSynced)
+				require.Len(t, remote.archiveRequests, 3)
+				assert.NotEmpty(t, remote.archiveRequests[1].DeltaFiles)
+				assert.Empty(t, remote.archiveRequests[2].DeltaFiles)
+				return
+			}
+			require.Error(t, err)
+			require.Len(t, remote.archiveRequests, 2)
+			assert.Equal(t, []string{changed}, remote.archiveRequests[1].DeltaFiles)
 
-	remote.rejectDelta = true
-	remote.writeSession(t, "a.jsonl", base.Add(5*time.Second),
-		"session a", "session a continued")
-
-	stats, err := hs.Run(t.Context())
-	require.NoError(t, err)
-	assert.Equal(t, 1, stats.SessionsSynced)
-	// Requests: bootstrap full, rejected delta, retried full.
-	require.Len(t, remote.archiveRequests, 3)
-	assert.NotEmpty(t, remote.archiveRequests[1].DeltaFiles)
-	assert.Empty(t, remote.archiveRequests[2].DeltaFiles)
+			remote.deltaStatus = 0
+			stats, err = hs.Run(t.Context())
+			require.NoError(t, err)
+			require.Len(t, remote.archiveRequests, 3)
+			assert.Equal(t, []string{changed}, remote.archiveRequests[2].DeltaFiles)
+			assert.Equal(t, 1, stats.SessionsSynced)
+		})
+	}
 }
 
 func TestHTTPSyncIncrementalMatchesFreshFullSync(t *testing.T) {

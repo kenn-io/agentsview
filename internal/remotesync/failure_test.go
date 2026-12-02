@@ -458,10 +458,15 @@ func TestTransportErrorHooks(t *testing.T) {
 			wantRefusal: true,
 		},
 		{
-			name:        "http status is a refusal",
+			name:        "http 501 is a refusal",
 			err:         &StatusError{Code: 501},
 			wantSummary: "HTTP remote sync failed: remote daemon returned 501 Not Implemented",
 			wantRefusal: true,
+		},
+		{
+			name:        "http 500",
+			err:         &StatusError{Code: 500},
+			wantSummary: "HTTP remote sync failed: remote daemon returned 500 Internal Server Error",
 		},
 		{
 			name:        "plain error is not a refusal",

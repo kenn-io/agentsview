@@ -496,6 +496,7 @@ CREATE TABLE IF NOT EXISTS source_worktree_project_mappings (
     original_project  TEXT NOT NULL DEFAULT '',
     enabled           BOOLEAN NOT NULL DEFAULT TRUE,
     updated_at        TEXT NOT NULL DEFAULT '',
+    pattern           TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (source_archive_id, machine, path_prefix)
 );
 
@@ -2766,7 +2767,7 @@ func CheckSchemaCompat(
 	}
 	_, err = db.ExecContext(ctx,
 		`SELECT source_archive_id, machine, path_prefix, layout, project,
-			original_project, enabled, updated_at
+			pattern, original_project, enabled, updated_at
 		 FROM source_worktree_project_mappings LIMIT 0`)
 	if err != nil {
 		return fmt.Errorf(

@@ -2154,6 +2154,8 @@ components:
           type: string
         enabled:
           type: boolean
+        from_config:
+          type: boolean
         governed_sessions:
           format: int64
           type: integer
@@ -2167,6 +2169,8 @@ components:
         original_project:
           type: string
         path_prefix:
+          type: string
+        pattern:
           type: string
         project:
           type: string
@@ -2182,6 +2186,7 @@ components:
         - path_prefix
         - layout
         - project
+        - pattern
         - original_project
         - enabled
         - created_at
@@ -4835,6 +4840,8 @@ components:
           type: string
         path_prefix:
           type: string
+        pattern:
+          type: string
         project:
           type: string
         updated_at:
@@ -4845,6 +4852,7 @@ components:
         - path_prefix
         - layout
         - project
+        - pattern
         - original_project
         - enabled
         - created_at
@@ -9265,6 +9273,8 @@ components:
           type: string
         path_prefix:
           type: string
+        pattern:
+          type: string
         project:
           type: string
       type: object
@@ -9304,6 +9314,8 @@ components:
           type: string
         path_prefix:
           type: string
+        pattern:
+          type: string
         project:
           type: string
       required:
@@ -9335,6 +9347,8 @@ components:
         original_project:
           type: string
         path_prefix:
+          type: string
+        pattern:
           type: string
         project:
           type: string

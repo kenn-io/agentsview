@@ -23,6 +23,8 @@ var (
 	skillNameByPath sync.Map
 	skillPathRE     = regexp.MustCompile(`(?:"([^"]*[/\\]SKILL\.md)"|'([^']*[/\\]SKILL\.md)'|(\S*[/\\]SKILL\.md)|(?:^|[\s"'])(SKILL\.md))`)
 	shellSegmentRE  = regexp.MustCompile(`\s*(?:&&|\|\||;|&|\|)\s*`)
+	skillNameRE     = regexp.MustCompile(`^[\pL\pN][\pL\pN._:-]*$`)
+	bareVersionRE   = regexp.MustCompile(`^\d+(\.\d+)+$`)
 )
 
 // searchValueFlags lists grep/rg flags (short and long) that consume
@@ -384,6 +386,8 @@ func skillPathMatchHasBoundary(text string, end int) bool {
 // Paths carrying shell glob metacharacters are rejected: they come
 // from discovery commands (e.g. "**/SKILL.md") rather than a
 // concrete file, and would otherwise yield a bogus name like "**".
+// Every name, from frontmatter or from the folder, must pass
+// validSkillName; a name that cannot be known is "".
 func skillNameFromPath(ctx context.Context, path, baseDir string) string {
 	path = strings.TrimSpace(path)
 	if path == "" || skillPathIsGlob(path) || !isSkillMarkdownPath(path) {
@@ -395,7 +399,7 @@ func skillNameFromPath(ctx context.Context, path, baseDir string) string {
 		if skillPathIsBare(path) {
 			return ""
 		}
-		return skillNameFromParentDir(strings.ReplaceAll(path, "\\", "/"))
+		return validSkillName(skillNameFromParentDir(strings.ReplaceAll(path, "\\", "/")))
 	}
 	resolved, readable := resolveSkillPath(path, baseDir)
 	clean := filepath.Clean(resolved)
@@ -404,7 +408,7 @@ func skillNameFromPath(ctx context.Context, path, baseDir string) string {
 		if skillPathIsBare(path) {
 			return ""
 		}
-		return skillNameFromParentDir(clean)
+		return validSkillName(skillNameFromParentDir(clean))
 	}
 	if cached, ok := skillNameByPath.Load(clean); ok {
 		return cached.(string)
@@ -412,7 +416,7 @@ func skillNameFromPath(ctx context.Context, path, baseDir string) string {
 
 	var name string
 	if readable {
-		name = skillNameFromFrontmatter(clean)
+		name = validSkillName(skillNameFromFrontmatter(clean))
 	}
 	if name == "" && !skillPathIsBare(path) {
 		// A path with a directory component names the skill via its
@@ -422,9 +426,24 @@ func skillNameFromPath(ctx context.Context, path, baseDir string) string {
 		// a resolvable file; this keeps a read command that merely
 		// references SKILL.md (e.g. `grep SKILL.md notes.txt`) from
 		// being miscounted as the working directory's name.
-		name = skillNameFromParentDir(clean)
+		name = validSkillName(skillNameFromParentDir(clean))
 	}
-	skillNameByPath.Store(clean, name)
+	// An unknown name is not cached, so a later read can still find
+	// frontmatter once the file exists.
+	if name != "" {
+		skillNameByPath.Store(clean, name)
+	}
+	return name
+}
+
+// validSkillName returns name when it can be a skill name and ""
+// otherwise. It rejects folder names left by an unexpanded shell
+// command, such as "$d" from `cat $d/SKILL.md`, and a bare version
+// directory such as "0.3".
+func validSkillName(name string) string {
+	if !skillNameRE.MatchString(name) || bareVersionRE.MatchString(name) {
+		return ""
+	}
 	return name
 }
 
@@ -544,10 +563,21 @@ func skillNameFromFrontmatter(path string) string {
 	return ""
 }
 
+// skillNameFromParentDir names a skill after the folder holding its
+// SKILL.md. A folder directly under a Nix store is "<hash>-<name>", so
+// the hash is dropped; a store folder with no name, or one named after
+// the file itself ("<hash>-SKILL.md"), names no skill.
 func skillNameFromParentDir(path string) string {
-	dir := filepath.Base(filepath.Dir(path))
+	parent := filepath.Dir(path)
+	dir := filepath.Base(parent)
 	if dir == "." || dir == string(filepath.Separator) {
 		return ""
+	}
+	if strings.HasSuffix(filepath.ToSlash(filepath.Dir(parent)), "/nix/store") {
+		_, dir, _ = strings.Cut(dir, "-")
+		if dir == "SKILL.md" {
+			return ""
+		}
 	}
 	return dir
 }

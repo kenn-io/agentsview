@@ -2184,6 +2184,10 @@ func (d *DB) CopySessionMetadataFrom(
 		if oldDBHasColumn(ctx, tx, "worktree_project_mappings", "layout") {
 			layoutSelect = "layout"
 		}
+		patternSelect := "''"
+		if oldDBHasColumn(ctx, tx, "worktree_project_mappings", "pattern") {
+			patternSelect = "pattern"
+		}
 		originalProjectSelect := "''"
 		if oldDBHasColumn(ctx, tx, "worktree_project_mappings", "original_project") {
 			originalProjectSelect = "original_project"
@@ -2201,16 +2205,17 @@ func (d *DB) CopySessionMetadataFrom(
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO main.worktree_project_mappings
-				(machine, path_prefix, layout, project, original_project,
+				(machine, path_prefix, layout, project, pattern, original_project,
 				 enabled, created_at, updated_at)
 			SELECT machine, replace(path_prefix, char(92), '/'),
-				`+layoutSelect+`, project,
+				`+layoutSelect+`, project, `+patternSelect+`,
 				`+originalProjectSelect+`, enabled, created_at, updated_at
 			FROM old_db.worktree_project_mappings
 			WHERE true
 			ON CONFLICT(machine, path_prefix) DO UPDATE SET
 				layout = excluded.layout,
 				project = excluded.project,
+				pattern = excluded.pattern,
 				original_project = CASE
 					WHEN worktree_project_mappings.original_project = ''
 						THEN excluded.original_project

@@ -75,7 +75,7 @@ func (db *DB) LoadWorktreeMappingPublicationDelta(
 	}
 
 	rows, err := db.getReader().QueryContext(ctx, `
-		SELECT m.id, m.machine, m.path_prefix, m.layout, m.project,
+		SELECT m.id, m.machine, m.path_prefix, m.layout, m.project, m.pattern,
 		       m.original_project, m.enabled, m.created_at, m.updated_at
 		FROM worktree_project_mapping_changes c
 		JOIN worktree_project_mappings m
@@ -131,8 +131,7 @@ func (db *DB) ListAllWorktreeProjectMappings(
 		ctx = context.Background()
 	}
 	rows, err := db.getReader().QueryContext(ctx, `
-		SELECT id, machine, path_prefix, layout, project,
-		       original_project, enabled, created_at, updated_at
+		SELECT `+worktreeMappingColumns+`
 		FROM worktree_project_mappings
 		ORDER BY machine, path_prefix`)
 	if err != nil {

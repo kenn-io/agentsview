@@ -13,15 +13,37 @@
     { value: "clipboard", label: m.settings_terminal_mode_clipboard() },
   ]);
 
-  let localMode: string = $state(settings.terminal.mode || "auto");
-  let localBin: string = $state(settings.terminal.custom_bin ?? "");
-  let localArgs: string = $state(settings.terminal.custom_args ?? "");
+  type Draft = { mode: string; bin: string; args: string };
 
-  $effect(() => {
-    localMode = settings.terminal.mode || "auto";
-    localBin = settings.terminal.custom_bin ?? "";
-    localArgs = settings.terminal.custom_args ?? "";
+  let saved = $derived({
+    mode: settings.terminal.mode || "auto",
+    bin: settings.terminal.custom_bin ?? "",
+    args: settings.terminal.custom_args ?? "",
   });
+
+  function equal(a: Draft, b: Draft): boolean {
+    return a.mode === b.mode && a.bin === b.bin && a.args === b.args;
+  }
+
+  function takeDraft(): Draft | null {
+    const terminalDraft = (history.state as { terminalDraft?: Draft } | null)?.terminalDraft;
+    if (terminalDraft) history.replaceState(null, "");
+    return terminalDraft ?? null;
+  }
+
+  let draft = $state<Draft | null>(takeDraft());
+  let shown = $derived(draft ?? saved);
+  let dirty = $derived(draft !== null);
+
+  function edit(patch: Partial<Draft>) {
+    const next = { ...shown, ...patch };
+    draft = equal(next, saved) ? null : next;
+  }
+
+  export function handOffDraft(): void {
+    if (!draft) return;
+    history.replaceState({ terminalDraft: { mode: draft.mode, bin: draft.bin, args: draft.args } }, "");
+  }
 
   let error: string | null = $state(null);
 
@@ -31,38 +53,34 @@
     try {
       await settings.runMutation(async () => {
         await ConfigService.postApiV1ConfigTerminal({
-          mode: localMode as TerminalConfigBody["mode"],
-          custom_bin: localBin || undefined,
-          custom_args: localArgs || undefined,
+          mode: shown.mode as TerminalConfigBody["mode"],
+          custom_bin: shown.bin || undefined,
+          custom_args: shown.args || undefined,
         });
       });
       // Reload settings after the mutation so hydration sees the saved config.
       await settings.load();
+      draft = null;
     } catch (e) {
       // Keep the edited values so the user can correct them and save again.
       error = e instanceof Error ? e.message : m.settings_save_failed();
     }
   }
-
-  let dirty = $derived(
-    localMode !== (settings.terminal.mode || "auto") ||
-      localBin !== (settings.terminal.custom_bin ?? "") ||
-      localArgs !== (settings.terminal.custom_args ?? ""),
-  );
 </script>
 
 <div class="terminal-settings">
+  <h4 class="subsection-title">{m.settings_terminal_title()}</h4>
   <div class="setting-row">
     <span class="setting-label">{m.settings_terminal_launch_mode()}</span>
     <SegmentedControl
       options={MODES}
-      value={localMode}
+      value={shown.mode}
       ariaLabel={m.settings_terminal_launch_mode()}
-      onchange={(value) => (localMode = value)}
+      onchange={(value) => edit({ mode: value })}
     />
   </div>
 
-  {#if localMode === "custom"}
+  {#if shown.mode === "custom"}
     <div class="setting-row">
       <label class="setting-label" for="terminal-bin">{m.settings_terminal_terminal_binary()}</label>
       <TextInput
@@ -72,7 +90,7 @@
         block
         type="text"
         placeholder="/usr/bin/kitty"
-        bind:value={localBin}
+        bind:value={() => shown.bin, (value) => edit({ bin: value })}
       />
     </div>
 
@@ -87,7 +105,7 @@
         block
         type="text"
         placeholder="-- bash -c {"{cmd}"}"
-        bind:value={localArgs}
+        bind:value={() => shown.args, (value) => edit({ args: value })}
       />
     </div>
   {/if}
@@ -110,6 +128,13 @@
 </div>
 
 <style>
+  .subsection-title {
+    margin: var(--space-4) 0 calc(-1 * var(--space-2));
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+
   .terminal-settings {
     display: flex;
     flex-direction: column;

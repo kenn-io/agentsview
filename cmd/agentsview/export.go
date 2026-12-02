@@ -173,7 +173,7 @@ func openExportReadOnlyDB(ctx context.Context, appCfg config.Config) (*db.DB, er
 		appCfg.DBPath, err,
 	); upgradeErr != nil {
 		return nil, fmt.Errorf(
-			"upgrade local archive schema for export: %w", upgradeErr)
+			"upgrade local archive schema for export: %w\n\n%w", upgradeErr, err)
 	}
 	database, err = openReadOnlyDBAllowScoped(ctx, appCfg)
 	if err != nil {

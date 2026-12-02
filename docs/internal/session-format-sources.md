@@ -881,7 +881,7 @@ fixtures retain this field; missing identities remain source-local.
   distinct responses with equal counters can still count. The parser stores
   `reasoning_output_tokens` separately. `output_tokens` already includes
   those tokens, so billing counts them once. Checkpoint version 9 retains this
-  state across appends. Data version 200 reparses Codex,
+  state across appends. Data version 201 reparses Codex,
   TraeX, Augure Code, and Open Interpreter. `TestCodexTokenUsageRecordAndMirror`
   covers mirrored, unmirrored, and repeated usage records.
   `TestCodexRecordMirrorUsesRecordThreadTotal` covers a first record and a
@@ -5920,44 +5920,52 @@ schemas keep their existing ordering behavior.
 
 ## CodeBuddy (`codebuddy`)
 
-- **Format:** Hierarchical session manifest (`index.json`) and individual
-  message files (`messages/*.json`). Workspace metadata lives in the parent
-  `index.json`. Message and `extra` envelopes accept JSON objects or encoded
-  JSON strings. Source text blocks are concatenated; working directories are
-  extracted independently from the user envelope. Explicit `thinking` and
-  `reasoning` content blocks are retained as thinking text.
+- **Format:** One provider reads two storage families. CLI and IDE 5.x write
+  Claude-layout CBC JSONL transcripts at
+  `<home>/projects/<project>/<session>.jsonl`, with subagents at
+  `<session>/subagents/agent-*.jsonl` and large tool outputs at
+  `<session>/tool-results/`. Items are `message`, `reasoning`,
+  `function_call`, and `function_call_result` linked by `parentId` (and
+  `logicalParentId` across compaction), plus custom items (`custom-title`,
+  `ai-title`, `topic`, `resend-fork-notice`, `model-usage`,
+  `acp-terminal-state`). Optional `<home>/codebuddy.db` supplies local IDE
+  `title`, `custom_title`, and `fork_source_id` metadata. IDE 4.x keeps a
+  hierarchical session manifest (`index.json`) and individual message files
+  (`messages/*.json`) under `CodeBuddyExtension/Data/history`, with workspace
+  metadata in the parent `index.json`.
 - **Evidence:** `no-public-source`.
-- **Upstream:** Tencent CodeBuddy's product site and public repositories were
-  searched 2026-09-17; no authoritative persistence producer or versioned
-  schema is publicly published. Storage format and accounting semantics were
-  verified against local Tencent CodeBuddy IDE and CodeBuddyExtension session
-  data under `CodeBuddyExtension/Data/history`.
-- **Usage and cost:** The parser interprets `lastStepInputTokens` as inclusive
-  input, subtracts `lastStepCachedInputTokens` for uncached input (floored at
-  zero), and preserves `lastStepOutputTokens` and
-  `statsSnapshot.thinkingTokens` separately. Missing, null, or negative
-  counters do not establish known usage; explicit zero does. Cache-only
-  records do not establish a complete context size. Monetary cost is
-  catalog-derived.
-- **Verification boundary:** Parser behavior was reverified on 2026-09-17 with
-  synthetic regression fixtures in `internal/parser/codebuddy_test.go`,
-  including thinking-only and usage-only messages, composite fingerprints,
-  workspace metadata changes, and deleted message events. Sync regression
-  fixtures in `internal/sync/codebuddy_integration_test.go` also verify that
-  equal-size rewrites with restored modification times invalidate both stored
-  freshness and warm skip caches through the composite content hash. Valid
-  manifests with no readable messages produce an empty session replacement,
-  clearing previously stored messages. Invalid JSON or a missing/non-array
-  `messages` field is a parse error and preserves the archive. Integration
-  fixtures cover empty manifests, deleted or invalid message files, and
-  invalid manifests after an initial import. These fixtures do not
-  independently establish producer counter semantics. The original local
-  artifact observation above has no pinned producer version; whether thinking
-  snapshots are cumulative and which releases include cached input in the input
-  counter remain unverified. Do not treat this as audited billing parity.
-- **Agentsview:** `internal/parser/codebuddy.go` and
-  `internal/parser/codebuddy_provider.go`; counter semantics are
-  implementation evidence.
+- **Upstream:** Tencent publishes no authoritative persistence producer source
+  or versioned schema (product site and public repositories searched
+  2026-09-17). The 4.x layout was verified against local CodeBuddy IDE and
+  CodeBuddyExtension session data under `CodeBuddyExtension/Data/history`. The
+  5.x CBC JSONL layout, replay rules, and `codebuddy.db` catalog schema were
+  documented from local CodeBuddy Code CLI 2.184.0 and CodeBuddy CN 1.122.1
+  installations in PR #3435.
+- **Usage and cost:** Monetary cost is catalog-derived for both families. For
+  CLI and IDE 5.x, `providerData.rawUsage` takes precedence over normalized
+  `providerData.usage`: `prompt_tokens` is inclusive input, cache-read and
+  cache-write tokens are subtracted (floored at zero), and reasoning tokens
+  are clamped to output tokens. Explicit zeros remain known while missing or
+  negative counters do not, and responses carry a billing identity
+  (`cb:<requestId>:<messageId>:<stepSeq>`) as `source_uuid`. For IDE 4.x,
+  `lastStepInputTokens` is inclusive input minus `lastStepCachedInputTokens`
+  (floored at zero), preserving `lastStepOutputTokens` and
+  `statsSnapshot.thinkingTokens` separately.
+- **Verification boundary:** CBC 5.x parsing, active replay, compaction,
+  persisted tool-result sidecars, subagents, `codebuddy.db` metadata, and
+  coexistence with 4.x manifests are covered by synthetic regression fixtures
+  in `internal/parser/codebuddy_cbc_test.go` and
+  `internal/sync/codebuddy_integration_test.go`. IDE 4.x behavior was
+  reverified on 2026-09-17 with `internal/parser/codebuddy_test.go` and
+  `internal/sync/codebuddy_integration_test.go` (composite fingerprints,
+  equal-size/same-mtime rewrites, workspace metadata changes, empty/invalid
+  manifests, deleted messages). Neither family has an upstream public schema;
+  do not treat counter semantics as audited billing parity.
+- **Agentsview:** `internal/parser/codebuddy_provider.go` composes the shared
+  `claudeSourceSet` (5.x) with the legacy `codeBuddySourceSet` (4.x);
+  `internal/parser/codebuddy_cbc.go` parses 5.x CBC transcripts and optional
+  `codebuddy.db` metadata; `internal/parser/codebuddy.go` parses 4.x
+  manifests. Counter semantics are implementation evidence.
 
 ## Zencoder (`zencoder`)
 

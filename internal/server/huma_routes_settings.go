@@ -349,8 +349,9 @@ func (s *Server) humaCreateWorktreeMapping(
 	mapping, err := localDB.CreateWorktreeProjectMapping(ctx, db.WorktreeProjectMapping{
 		Machine:         machine,
 		PathPrefix:      *in.Body.PathPrefix,
-		Layout:          valueOrDefault(in.Body.Layout, db.WorktreeMappingLayoutExplicit),
+		Layout:          stringValueOrEmpty(in.Body.Layout),
 		Project:         stringValueOrEmpty(in.Body.Project),
+		Pattern:         stringValueOrEmpty(in.Body.Pattern),
 		OriginalProject: stringValueOrEmpty(in.Body.OriginalProject),
 		Enabled:         enabled,
 	})
@@ -385,8 +386,9 @@ func (s *Server) humaUpdateWorktreeMapping(
 	}
 	mapping, err := localDB.UpdateWorktreeProjectMapping(ctx, existing.Machine, id, db.WorktreeProjectMapping{
 		PathPrefix:      *in.Body.PathPrefix,
-		Layout:          valueOrDefault(in.Body.Layout, db.WorktreeMappingLayoutExplicit),
+		Layout:          stringValueOrEmpty(in.Body.Layout),
 		Project:         stringValueOrEmpty(in.Body.Project),
+		Pattern:         stringValueOrEmpty(in.Body.Pattern),
 		OriginalProject: stringValueOrEmpty(in.Body.OriginalProject),
 		Enabled:         *in.Body.Enabled,
 	})
@@ -578,13 +580,6 @@ func humaWorktreeMappingError(err error) error {
 	default:
 		return internalError("worktree mapping write", err)
 	}
-}
-
-func valueOrDefault(value *string, fallback string) string {
-	if value == nil {
-		return fallback
-	}
-	return *value
 }
 
 func stringValueOrEmpty(value *string) string {

@@ -4,8 +4,8 @@ description: Correct project assignments with worktree rules and an opt-in proje
 ---
 
 Use **Data** to group sessions under the right project name. Open the **Data**
-tab in the header to manage [project mapping rules](#rules), which match
-session folders to projects.
+tab in the header to manage [project mapping rules](#rules), which match session
+folders to projects.
 
 For offline original-file retention and moving an archive to another machine,
 see [`agentsview archive`](/docs/commands/#agentsview-archive), available in
@@ -38,8 +38,8 @@ The screenshots below show an enabled build.
 
 With the workspace enabled, the inventory lists every project with its session,
 machine, and working-directory counts, the last activity date, and how many
-enabled rules target the project. A summary strip totals the projects,
-sessions, and sessions currently governed by classification rules.
+enabled rules target the project. A summary strip totals the projects, sessions,
+and sessions currently governed by classification rules.
 
 - You can sort the table by any column and filter it by project name.
 - Projects targeted by enabled rules carry a rule badge, and projects recorded
@@ -75,12 +75,12 @@ directly:
 - Selecting a folder opens one mapping row: **Path prefix → Project**. The
   suggested path prefix covers that group's working directories and stays
   editable, so you can shorten it to cover sibling folders when appropriate.
-- The **Project** typeahead suggests known projects and accepts a new name.
-  When the server normalizes the name (for example, `sample-service` becomes
+- The **Project** typeahead suggests known projects and accepts a new name. When
+  the server normalizes the name (for example, `sample-service` becomes
   `sample_service`), the editor shows the stored form before you apply it.
 - The **Full archive impact** preview is live and authoritative, counting
-  matching sessions across all dates for that machine. If a prefix touches more
-  than one existing project, AgentsView shows a warning with per-project
+  matching sessions across all dates for that machine. If a prefix touches
+  more than one existing project, AgentsView shows a warning with per-project
   counts, which usually means the prefix is too broad. You cannot apply a
   prefix that matches zero sessions.
 
@@ -95,8 +95,7 @@ previous and next navigation and a filter button to include automated sessions,
 which are hidden by default. Navigation loads another page of session records
 only when needed, and loads transcript messages only for the selected session.
 Sessions without stored messages remain available for mapping, showing a notice
-instead of a transcript. Collapse folder suggestions to give previews more
-room.
+instead of a transcript. Collapse folder suggestions to give previews more room.
 
 To correct only the session you are previewing, choose a target under **Session
 project** and click **Assign session**. That creates a manual override for that
@@ -130,18 +129,18 @@ or delete rules for one machine at a time. See
 [Worktree Project Mappings](/docs/configuration/#worktree-project-mappings) for
 the full rule semantics. Each rule row shows its **governed sessions** count
 (how many sessions the rule currently classifies) and the **original label**
-recorded when you created the rule through the mapping editor. Rule targets
-link back to the corresponding inventory row.
+recorded when you created the rule through the mapping editor. Rule targets link
+back to the corresponding inventory row.
 
 ## Repair worktree project names
 
-In 0.47.0 and later, SQLite imports use the repository URL recorded by the
-agent when a checkout cannot be identified on disk. That keeps temporary
-worktree folders from becoming separate projects. AgentsView reuses an existing
-project with the repository's name or a single established Git checkout name,
-and otherwise falls back to the repository name. Conflicting checkout names are
-left for an explicit rule. AgentsView saves the chosen name so later imports
-keep using it.
+In 0.47.0 and later, SQLite imports use the repository URL recorded by the agent
+when a checkout cannot be identified on disk. That keeps temporary worktree
+folders from becoming separate projects. AgentsView reuses an existing project
+with the repository's name or a single established Git checkout name, and
+otherwise falls back to the repository name. Conflicting checkout names are left
+for an explicit rule. AgentsView saves the chosen name so later imports keep
+using it.
 
 Session assignments and enabled folder rules take priority. The original parser
 label and repository evidence remain in the archive. AgentsView leaves sessions
@@ -166,8 +165,8 @@ To run a manual repair:
 1. Review the proposed names from `agentsview db repair-projects`.
 1. Stop the daemon or desktop app.
 1. Run the same command with `--apply`. Pass `--project` to limit the repair to
-   that label, even before the automatic upgrade has run. Any pending automatic
-   repair waits until the next normal writable startup.
+   that label, even before the automatic upgrade has run. Any pending
+   automatic repair waits until the next normal writable startup.
 1. Restart AgentsView.
 
 Subsequent imports and full resyncs retain the corrected attribution, and
@@ -184,8 +183,8 @@ suggestions, with editing controls replaced by a notice.
 
 ## Storage maintenance
 
-Decide what to keep before reclaiming disk space. Removing content and
-shrinking the SQLite file are separate steps.
+Decide what to keep before reclaiming disk space. Removing content and shrinking
+the SQLite file are separate steps.
 
 | What you want                                | What to use                                                                                                                                       |
 | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -195,12 +194,12 @@ shrinking the SQLite file are separate steps.
 | Keep transcripts or reporting metadata only  | Set `archive_content`, restart the daemon, then run `sync --full`. The rebuild also applies the policy to copied sessions whose sources are gone. |
 | Reclaim SQLite free space after cleanup      | Use **Compact archive** in Settings or run `db compact`. It keeps stored sessions and messages and does not change retention settings.            |
 
-Change these settings in `config.toml`, or choose the image policy in
-**Settings > Tool-result images**. Restart the daemon to apply a changed policy
-to new imports. Existing rows stay as they are until you resync or run the
-matching maintenance command. See
-[Archive content](/docs/configuration/#archive-content) for what each policy
-retains and which source files are needed to recover removed content.
+Change these settings in `config.toml`, or choose the image policy in **Settings
+\> Tool-result images**. Restart the daemon to apply a changed policy to new
+imports. Existing rows stay as they are until you resync or run the matching
+maintenance command. See [Archive content](/docs/configuration/#archive-content)
+for what each policy retains and which source files are needed to recover
+removed content.
 
 ### Remove archived images
 
@@ -214,8 +213,8 @@ gone. Provider transcripts and standalone image files stay unchanged.
 ![Stored tool-result image cleanup preview](/docs/assets/generated/screenshots/settings-image-cleanup.png)
 
 The command-line equivalent is
-[`agentsview db strip --images`](/docs/commands/#agentsview-db-strip-images).
-To run it from the CLI:
+[`agentsview db strip --images`](/docs/commands/#agentsview-db-strip-images). To
+run it from the CLI:
 
 1. Preview the changes with `--dry-run`.
 1. Stop the daemon.
@@ -264,11 +263,11 @@ For headless use, run
 
 Migration preserves image access, whereas `db strip --images` removes it.
 
-AgentsView names each asset `<sha256hex><ext>` from its content hash and
-writes the file before saving the reference in SQLite. It reuses an existing
-asset only when its byte count and hash match, and it can replace a missing or
-corrupt asset while the inline source bytes remain available. Stored
-`agentsview_image` blocks use `image_ref` for the `asset://` reference.
+AgentsView names each asset `<sha256hex><ext>` from its content hash and writes
+the file before saving the reference in SQLite. It reuses an existing asset only
+when its byte count and hash match, and it can replace a missing or corrupt
+asset while the inline source bytes remain available. Stored `agentsview_image`
+blocks use `image_ref` for the `asset://` reference.
 
 If an asset write fails during ingestion or copied-session resync, AgentsView
 keeps the original inline content. Restore access to the asset directory, then
@@ -280,19 +279,18 @@ sessions committed before a later failure.
 
 Back up `assets/` alongside the database. A separate local serving host needs
 both. PostgreSQL and CockroachDB retain the references, though they cannot
-resolve local image assets. Normalized Markdown session exports carry the
-stored content. Artifact exports carry references without asset files, and
-artifact imports replace those references with readable descriptions. HTML
-export keeps its own [export behavior](/docs/usage/#session-export). The raw
+resolve local image assets. Normalized Markdown session exports carry the stored
+content. Artifact exports carry references without asset files, and artifact
+imports replace those references with readable descriptions. HTML export keeps
+its own [export behavior](/docs/usage/#session-export). The raw
 `agentsview session export` command streams provider source bytes, including
 original inline payloads.
 
 The daemon may retain recently served canonical image bytes in a bounded
 in-process cache for up to seven days from generation. Entries can leave sooner
-under the 64-entry or 64 MiB limits, and process exit clears them. This cache
-is separate from the durable `{dataDir}/assets` store and from your browser's
-cache policy. Evicting a cache entry never changes the durable asset or its
-backup.
+under the 64-entry or 64 MiB limits, and process exit clears them. This cache is
+separate from the durable `{dataDir}/assets` store and from your browser's cache
+policy. Evicting a cache entry never changes the durable asset or its backup.
 
 ### Reclaim free space
 

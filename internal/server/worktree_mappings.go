@@ -13,6 +13,7 @@ type worktreeMappingRequest struct {
 	PathPrefix      *string `json:"path_prefix,omitempty"`
 	Layout          *string `json:"layout,omitempty"`
 	Project         *string `json:"project,omitempty"`
+	Pattern         *string `json:"pattern,omitempty"`
 	OriginalProject *string `json:"original_project,omitempty"`
 	Enabled         *bool   `json:"enabled,omitempty"`
 	Machine         *string `json:"machine,omitempty"`
@@ -32,6 +33,7 @@ type worktreeReclassificationRequest struct {
 	PathPrefix      string `json:"path_prefix"`
 	Layout          string `json:"layout,omitempty"`
 	Project         string `json:"project"`
+	Pattern         string `json:"pattern,omitempty"`
 	OriginalProject string `json:"original_project,omitempty"`
 	Enabled         *bool  `json:"enabled,omitempty"`
 }
@@ -41,13 +43,9 @@ func (r worktreeReclassificationRequest) draft() db.WorktreeReclassificationDraf
 	if r.Enabled != nil {
 		enabled = *r.Enabled
 	}
-	layout := r.Layout
-	if layout == "" {
-		layout = db.WorktreeMappingLayoutExplicit
-	}
 	return db.WorktreeReclassificationDraft{
-		Machine: r.Machine, PathPrefix: r.PathPrefix, Layout: layout,
-		Project: r.Project, OriginalProject: r.OriginalProject, Enabled: enabled,
+		Machine: r.Machine, PathPrefix: r.PathPrefix, Layout: r.Layout,
+		Project: r.Project, Pattern: r.Pattern, OriginalProject: r.OriginalProject, Enabled: enabled,
 	}
 }
 
@@ -56,6 +54,7 @@ type worktreeReclassificationApplyRequest struct {
 	PathPrefix      string `json:"path_prefix"`
 	Layout          string `json:"layout,omitempty"`
 	Project         string `json:"project"`
+	Pattern         string `json:"pattern,omitempty"`
 	OriginalProject string `json:"original_project,omitempty"`
 	Enabled         *bool  `json:"enabled,omitempty"`
 	MappingToken    string `json:"mapping_token"`
@@ -64,7 +63,7 @@ type worktreeReclassificationApplyRequest struct {
 func (r worktreeReclassificationApplyRequest) draft() db.WorktreeReclassificationDraft {
 	return worktreeReclassificationRequest{
 		Machine: r.Machine, PathPrefix: r.PathPrefix, Layout: r.Layout,
-		Project: r.Project, OriginalProject: r.OriginalProject, Enabled: r.Enabled,
+		Project: r.Project, Pattern: r.Pattern, OriginalProject: r.OriginalProject, Enabled: r.Enabled,
 	}.draft()
 }
 
