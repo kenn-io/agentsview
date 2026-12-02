@@ -180,6 +180,24 @@ func TestHTTPSyncRecordsMalformedTargets(t *testing.T) {
 }
 
 func TestRemoteSyncRecordsFailuresAndIgnoresCancellation(t *testing.T) {
+	t.Run("cancellation with cleanup failure", func(t *testing.T) {
+		remote := newMirrorTestRemote(t)
+		database, hs := newMirrorSync(t, remote, t.TempDir())
+		prepared, err := hs.Prepare(t.Context())
+		require.NoError(t, err)
+		release := prepared.releaseLock
+		prepared.releaseLock = func(*MirrorLockHandle) error { return os.ErrPermission }
+		t.Cleanup(func() { prepared.releaseLock = release; require.NoError(t, prepared.Close()) })
+		hs.runPrepare = func(ctx context.Context) (*PreparedRemote, error) { return prepared, ctx.Err() }
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		_, err = hs.Run(ctx)
+		require.ErrorIs(t, err, context.Canceled)
+		require.ErrorIs(t, err, os.ErrPermission)
+		statuses, err := database.RemoteSyncStatuses(t.Context())
+		require.NoError(t, err)
+		assert.NotEmpty(t, statuses[hs.Host].LastError)
+	})
 	t.Run("cleanup failure", func(t *testing.T) {
 		remote := newMirrorTestRemote(t)
 		remote.writeSession(t, "session.jsonl", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), "session")
