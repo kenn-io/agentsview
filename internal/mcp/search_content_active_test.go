@@ -135,6 +135,13 @@ func TestSearchContent_ActiveFilterHTTPCompatibility(t *testing.T) {
 					return
 				}
 				id := strings.TrimPrefix(r.URL.Path, "/api/v1/sessions/")
+				// The is_system lookup behind each returned match; these canned
+				// matches have no stored rows.
+				if strings.HasSuffix(id, "/messages") {
+					_, err := w.Write([]byte(`{"messages":[]}`))
+					assert.NoError(t, err)
+					return
+				}
 				lookups[id]++
 				activity, ok := map[string]string{
 					"active": "2024-06-15T11:59:00Z", "idle": "2024-06-15T10:00:00Z",

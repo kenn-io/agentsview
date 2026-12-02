@@ -1442,6 +1442,11 @@ func TestServer_SearchContentIncludeOneShot(t *testing.T) {
 			_, _ = w.Write([]byte(`{"sessions":[{"id":"one-shot","agent":"pi","user_message_count":1}]}`))
 			return
 		}
+		if r.URL.Path == "/api/v1/sessions/one-shot/messages" {
+			// The anchor read behind is_system.
+			_, _ = w.Write([]byte(`{"messages":[{"session_id":"one-shot","ordinal":0,"role":"user","content":"wire one-shot marker"}]}`))
+			return
+		}
 		requests = append(requests, r.URL.RawQuery)
 		assert.Equal(t, "/api/v1/search/content", r.URL.Path)
 		assert.Equal(t, "substring", query.Get("mode"))
@@ -1567,6 +1572,18 @@ func (f *fakeContentSearchService) Get(_ context.Context, id string) (*service.S
 		return &service.SessionDetail{ID: id}, nil
 	}
 	return nil, fmt.Errorf("unexpected session lookup: %s", id)
+}
+
+// noStoredMessages answers the per-match anchor read behind is_system for
+// fakes whose canned matches have no stored rows, so each reads as not system.
+func noStoredMessages(context.Context, string, service.MessageFilter) (*service.MessageList, error) {
+	return &service.MessageList{}, nil
+}
+
+func (f *fakeContentSearchService) Messages(
+	ctx context.Context, id string, filter service.MessageFilter,
+) (*service.MessageList, error) {
+	return noStoredMessages(ctx, id, filter)
 }
 
 func (f *fakeContentSearchService) SearchContent(
@@ -2567,6 +2584,12 @@ func (f *pagedContentSearchService) Get(_ context.Context, _ string) (*service.S
 	return nil, service.ErrSessionNotFound
 }
 
+func (f *pagedContentSearchService) Messages(
+	ctx context.Context, id string, filter service.MessageFilter,
+) (*service.MessageList, error) {
+	return noStoredMessages(ctx, id, filter)
+}
+
 func TestSearchContent_BudgetTotal(t *testing.T) {
 	for _, tc := range []struct {
 		name, mode     string
@@ -2710,6 +2733,9 @@ func TestOptionalSessionFiltersOlderServer(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/v1/sessions/unindexed":
 			w.WriteHeader(http.StatusNotFound)
+		case "/api/v1/sessions/other/messages":
+			// The anchor read behind is_system; no stored row backs this match.
+			_, _ = fmt.Fprint(w, `{"messages":[]}`)
 		case "/api/v1/search/content":
 			assert.Equal(t, "unindexed", r.URL.Query().Get("exclude_session"))
 			_, _ = fmt.Fprint(w, `{"matches":[{"session_id":"other","snippet":"needle"}],"active_filter_applied":true}`)
@@ -2767,6 +2793,12 @@ type deadlineContentService struct {
 func (s *deadlineContentService) SupportsRecallQueries() bool { return s.local }
 
 func (s *deadlineContentService) LocalContentScan() bool { return s.local }
+
+func (s *deadlineContentService) Messages(
+	ctx context.Context, id string, filter service.MessageFilter,
+) (*service.MessageList, error) {
+	return noStoredMessages(ctx, id, filter)
+}
 
 func (s *deadlineContentService) SearchContent(ctx context.Context, req service.ContentSearchRequest) (*service.ContentSearchResult, error) {
 	d, ok := ctx.Deadline()

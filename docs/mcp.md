@@ -293,6 +293,16 @@ sessions by default. Set `include_one_shot: true` or `include_automated: true`
 to include them, as an empty result can otherwise hide a matching one-shot or
 automated session.
 
+Archived system messages, such as hook output and context injected at session
+start, are included by default, and a match on one reports `is_system: true`.
+The flag is omitted for ordinary conversation, so treat a match without it as
+something the user typed or the assistant wrote. Set `exclude_system: true` to
+drop system messages before the result limit, the same filter as
+`agentsview session search --exclude-system`; the response then reports
+`exclusions.system`. The filter also drops user messages that begin with a known
+system prefix but were never flagged; `is_system` does not mark those.
+`get_messages` already omits system messages.
+
 For questions about past work, prefer `search_content` with `mode: "hybrid"`,
 especially when you do not know the exact wording. Hybrid combines semantic
 similarity with keyword matching, and you can pass `context` to include
@@ -389,7 +399,8 @@ edits keep the existing offset-pagination behavior.
 `exclusions.children` tells you whether child sessions were excluded, even on
 empty results. It is true for `scope: top` and for FTS searches without an exact
 `session_id`, and stays false for `scope: subordinate` because that scope keeps
-child sessions.
+child sessions. `exclusions.system` is true when you passed
+`exclude_system: true`.
 
 On SQLite and PostgreSQL, search matches also include `transcript_revision`,
 captured in the same storage query as the evidence, and a `revision_bound`

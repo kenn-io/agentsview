@@ -17,6 +17,12 @@ The latest release is
   live in `config.toml` under `[[worktree_mappings]]`, for example on a push
   container that has no web UI. The Data page lists these rules read-only.
 
+- MCP `search_content` can leave out archived system messages, such as hook
+  output, with `exclude_system: true`, the same filter as
+  `agentsview session search --exclude-system`. A match on such a message now
+  reports `is_system: true`, so an agent can tell injected context apart from
+  what the user typed.
+
 - Conversation exports can list repositories each session worked in, in
   first-touch order.
 
