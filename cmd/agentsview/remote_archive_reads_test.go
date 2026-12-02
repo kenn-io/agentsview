@@ -130,6 +130,7 @@ func isolateAgentHomes(t *testing.T, dir string) {
 func TestRemoteReportTargetPrecedence(t *testing.T) {
 	seedScopedConfigArchive(t)
 	isolateAgentHomes(t, t.TempDir())
+	// HTTP handlers run concurrently with the command under test.
 	var requests atomic.Int64
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
